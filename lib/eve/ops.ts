@@ -731,14 +731,19 @@ export const OPS_TOOLS: EveTool[] = [
       // The plain how-we-schedule profile first (2026-11-10); "practice" returns the numbers behind it.
       if (!q) return { ...head, profile: scheduleProfile(k), facts: k.facts.slice(0, 20) }
       if (/^(practice|profile|how)/i.test(q)) return { ...head, profile: scheduleProfile(k), practice: k.practice || null }
-      if (/^week/i.test(q)) return { ...head, week: k.week, note: 'demand = average departure cleans on that weekday over the window; supply = people rostered Working on that weekday over the next two weeks' }
+      // IN-HOUSE DEMAND BY THE CANONICAL MARKET MAP (2026-11-30). `week.demand` still sorts buildings with
+      // the old city regex (Hallandale and Pompano "Beach" land in Miami) and counts vendor buildings, so
+      // it read Miami Sunday 27.9 cleans and Broward 5.8 against the real 15.8 and 15.5. demandInHouse is
+      // the right table; the old one is no longer shown to her.
+      const demandFix = k.week.demandInHouse && Object.keys(k.week.demandInHouse).length ? k.week.demandInHouse : k.week.demand
+      if (/^week/i.test(q)) return { ...head, week: { demand: demandFix, supply: k.week.supply }, note: 'demand = average in-house departure cleans on that weekday over the window (vendor buildings out); supply = people rostered Working on that weekday over the next two weeks. For who actually works each weekday use schedule_study.' }
       const p = personIn(k, q); if (p) return { ...head, person: p }
       const b = Object.values(k.buildings).find(x => x.building.toLowerCase() === q.toLowerCase()) || Object.values(k.buildings).find(x => x.building.toLowerCase().includes(q.toLowerCase()))
       if (b) return { ...head, building: b, units: Object.values(k.units).filter(u => u.building === b.building).map(u => ({ unit: u.unit, n: u.n, medianMin: u.medianMin, p75Min: u.p75Min, standardMin: u.standardMin, usual: u.usual })).slice(0, 60) }
       const u = Object.values(k.units).find(x => x.unit.toLowerCase() === q.toLowerCase()) || Object.values(k.units).find(x => x.unit.toLowerCase().includes(q.toLowerCase()))
       if (u) return { ...head, unit: u }
-      const mk = Object.keys(k.week.demand).find(m => m.toLowerCase() === q.toLowerCase())
-      if (mk) return { ...head, market: mk, demand: k.week.demand[mk], supply: k.week.supply[mk] || null, people: Object.values(k.people).filter(x => x.market === mk).map(x => ({ name: x.name, perDayMedian: x.perDayMedian, perDayMax: x.perDayMax, minPerClean: x.minPerClean, buildings: Object.keys(x.buildings).slice(0, 3) })) }
+      const mk = Object.keys(demandFix).find(m => m.toLowerCase() === q.toLowerCase())
+      if (mk) return { ...head, market: mk, demand: demandFix[mk], supply: k.week.supply[mk] || null, people: Object.values(k.people).filter(x => x.market === mk).map(x => ({ name: x.name, perDayMedian: x.perDayMedian, perDayMax: x.perDayMax, minPerClean: x.minPerClean, buildings: Object.keys(x.buildings).slice(0, 3) })) }
       return { ...head, error: `Nothing learned about "${q}" — try a person, building, unit or market name, or "week".` }
     },
   },

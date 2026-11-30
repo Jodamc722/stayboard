@@ -188,6 +188,12 @@ export type ProbeResult = { id: string; kind: ProbeKind; question: string; expec
  * roughly: one cached system prompt write, then per probe a small uncached dynamic block, a short
  * answer and two Haiku calls — about a cent each.
  */
+/** An answer that is no answer: the model was never reached (budget, error) or gave up for want of steps. */
+export function isNoAnswer(answer: string): boolean {
+  const a = String(answer || '').trim()
+  return !a || a.startsWith('(no answer:') || /^I ran out of steps before I got to an answer/i.test(a) || /AI budget: .* is used up/i.test(a)
+}
+
 export async function runProbes(opts: { limit?: number } = {}): Promise<{ results: ProbeResult[]; usage: { input: number; output: number; cacheRead: number; cacheWrite: number }; error?: string }> {
   const db = supabaseAdmin()
   const limit = Math.min(MAX_PROBES_PER_RUN, Math.max(1, Number(opts.limit) || MAX_PROBES_PER_RUN))
@@ -200,6 +206,12 @@ export async function runProbes(opts: { limit?: number } = {}): Promise<{ result
     // Honesty probes ride along last so real retention probes are never crowded out by them.
     // MEMORY PROBES ONLY (2026-11-10): an answer-check question (with_tools = true, lib/eve/evals.ts)
     // lives in the same table and must never be asked here with her tools taken away.
+    // Facts retired as "forgotten" on a night she was never able to answer come back (see isNoAnswer below).
+    try {
+      const { data: wrong } = await db.from('eve_probes').select('id,last_answer').eq('active', false).eq('with_tools', false).like('last_why', 'forgotten%').limit(200)
+      const ids = ((wrong || []) as any[]).filter(r => isNoAnswer(str(r.last_answer))).map(r => str(r.id))
+      if (ids.length) { await db.from('eve_probes').update({ active: true, due_at: nowISO(), last_why: 'back in the rotation — it was retired on nights she could not answer at all' }).in('id', ids); try { await db.from('eve_probes').update({ fail_streak: 0 }).in('id', ids) } catch { /* column optional */ } }
+    } catch { /* the run goes on without them */ }
     const { data, error } = await db.from('eve_probes').select('*').eq('active', true).eq('with_tools', false).lte('due_at', nowISO()).order('due_at').limit(limit * 3)
     if (error) return { results, usage, error: error.message.slice(0, 200) }
     let rows = (data as any[]) || []
@@ -232,6 +244,14 @@ export async function runProbes(opts: { limit?: number } = {}): Promise<{ result
         usage.cacheRead += out.meta.usage.cacheRead; usage.cacheWrite += out.meta.usage.cacheWrite
       } else answer = `(no answer: ${out.error})`
     } catch (e: any) { answer = `(no answer: ${str(e?.message || e).slice(0, 160)})` }
+    // NOT ANSWERING IS NOT FORGETTING (2026-11-30). Eight of the fifteen facts marked "forgotten" had
+    // never been answered wrong: the run hit the daily AI budget ("AI is paused until midnight") or ran
+    // out of steps, the empty answer was judged a fail, and three such nights retired the fact. A probe
+    // that could not be asked is left exactly as it was and comes up again on the next run.
+    if (isNoAnswer(answer)) {
+      try { await db.from('eve_probes').update({ last_why: `not asked — ${clip(answer, 160)}` }).eq('id', p.id) } catch { /* next run */ }
+      continue
+    }
     const v = await judge(p, answer)
     const passCount = Number(p.pass_count || 0) + (v.pass ? 1 : 0)
     const failCount = Number(p.fail_count || 0) + (v.pass ? 0 : 1)
@@ -392,7 +412,7 @@ export function thinComponents(n: { retention?: number; memoryHit?: number; recu
 }
 
 /** Retention over the trailing week of probe results (all memory-backed probes, honesty ones excluded). */
-async function retentionWindow(days = 7): Promise<{ rate: number | null; asked: number; passed: number; taughtFailed: number; honesty: { asked: number; passed: number } }> {
+async function retentionWindow(days = 7): Promise<{ rate: number | null; asked: number; passed: number; taughtFailed: number; honesty: { asked: number; passed: number }; standing?: boolean; askedThisWeek?: number }> {
   const db = supabaseAdmin()
   try {
     const since = new Date(Date.now() - days * 864e5).toISOString()
@@ -405,6 +425,23 @@ async function retentionWindow(days = 7): Promise<{ rate: number | null; asked: 
       asked++
       if (r.last_pass) passed++
       else if (r.kind === 'taught') taughtFailed++
+    }
+    // A QUIET WEEK IS NOT A FORGOTTEN ONE (2026-11-30). A fact she keeps passing is asked again in 7, 30,
+    // then 90 days, so once she knows most of what she was taught, almost nothing is due in any one week:
+    // 46 facts passing and 15 forgotten read as "retention n=0", the score fell back on the one component
+    // with a sample (memory hits, 1%), and the page said she had collapsed from 51 to 1. With too few
+    // asked this week, retention is the STANDING record — the last result of every taught fact still
+    // live or forgotten (a probe retired because its memory was replaced is not a result).
+    if (asked < MIN_N) {
+      const all = await pageRows((a, b) => db.from('eve_probes').select('id,kind,expected,last_pass,last_why').eq('with_tools', false).not('last_pass', 'is', null).order('id').range(a, b))
+      let sAsked = 0, sPassed = 0, sTaughtFailed = 0
+      for (const r of (all.rows as any[])) {
+        if (r.expected === NO_SIGNAL || str(r.last_why).startsWith('retired')) continue
+        sAsked++
+        if (r.last_pass) sPassed++
+        else if (r.kind === 'taught') sTaughtFailed++
+      }
+      if (sAsked >= MIN_N) return { rate: pct(sPassed, sAsked), asked: sAsked, passed: sPassed, taughtFailed: sTaughtFailed, honesty: { asked: hAsked, passed: hPassed }, standing: true, askedThisWeek: asked }
     }
     return { rate: pct(passed, asked), asked, passed, taughtFailed, honesty: { asked: hAsked, passed: hPassed } }
   } catch { return { rate: null, asked: 0, passed: 0, taughtFailed: 0, honesty: { asked: 0, passed: 0 } } }

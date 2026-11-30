@@ -128,7 +128,7 @@ export function EveHub({ canEdit, loopsLevel, initialTab, isAdmin }: { canEdit: 
   // The inbox number shows on its section before anyone opens it (the inbox itself keeps it current).
   useEffect(() => { fetch('/api/eve/inbox?limit=1', { cache: 'no-store' }).then(x => x.json()).then(r => { if (r?.ok && r.summary) setInboxN(Number(r.summary.total) || 0) }).catch(() => {}) }, [])
   // The Guest issues count shows on its sub-view before anyone opens it.
-  useEffect(() => { fetch('/api/eve/issues', { cache: 'no-store' }).then(x => x.json()).then(r => { if (r?.ok) setICount((r.issues || []).filter((i: any) => i.urgency !== 'done').length) }).catch(() => {}) }, [])
+  useEffect(() => { fetch('/api/eve/issues?count=1', { cache: 'no-store' }).then(x => x.json()).then(r => { if (r?.ok) setICount(Number(r.open) || 0) }).catch(() => {}) }, [])
 
   // Deep links: /eve?tab=loops etc. Written back so a refresh lands on the same place.
   useEffect(() => {

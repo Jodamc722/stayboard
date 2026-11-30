@@ -138,6 +138,17 @@ async function learn(req: NextRequest, receipt: LearnReceipt): Promise<NextRespo
   try { lingo = await learnLingo() }
   catch (e: any) { lingo = { ok: false, error: String(e?.message || e).slice(0, 200) } }
 
+  // THE SCHEDULE, RE-READ EVERY NIGHT (2026-11-30). What she knows about the schedule was rebuilt only
+  // when somebody asked — and nobody had since Oct 2, so it sat two months stale. Both reads are the
+  // database only (no model): schedule-knowledge (cleans, minutes, who cleans what) and the study (who
+  // works which days, what they do, the order a day runs in). A failure costs one night.
+  let schedule: any = null
+  try {
+    const [{ scheduleKnowledge }, { scheduleStudy }] = await Promise.all([import('@/lib/eve/schedule-knowledge'), import('@/lib/eve/schedule-study')])
+    const [k, st] = await Promise.all([scheduleKnowledge({ force: true }), scheduleStudy({ force: true })])
+    schedule = { ok: true, knowledgeAsOf: k.asOf, cleansRead: k.cleansRead, studyPeople: st.people.length, studyTasks: st.tasks }
+  } catch (e: any) { schedule = { ok: false, error: String(e?.message || e).slice(0, 200) } }
+
   // DID ANY OF THAT TAKE? (2026-09-21, Jon: "audit and ensure Eve is really learning"). After the
   // learning, the test: up to ten due probes asked through the real loop with tools off and judged,
   // then the four learning numbers and the score, stored as tonight's run (lib/eve/learning-audit).
@@ -156,8 +167,8 @@ async function learn(req: NextRequest, receipt: LearnReceipt): Promise<NextRespo
 
   const key = process.env.ANTHROPIC_API_KEY
   if (!key) {
-    Object.assign(receipt, { ok: true, error: null, itemCount: 0, detail: { sweep, studied, vision, questions, audit, note: 'AI FAQ pass skipped: no ANTHROPIC_API_KEY' } })
-    return NextResponse.json({ ok: true, sweep, ota, studied, vision, questions, lingo, audit, note: 'Deterministic sweep ran; the AI FAQ pass was skipped (no ANTHROPIC_API_KEY).' })
+    Object.assign(receipt, { ok: true, error: null, itemCount: 0, detail: { sweep, studied, vision, questions, schedule, audit, note: 'AI FAQ pass skipped: no ANTHROPIC_API_KEY' } })
+    return NextResponse.json({ ok: true, sweep, ota, studied, vision, questions, lingo, schedule, audit, note: 'Deterministic sweep ran; the AI FAQ pass was skipped (no ANTHROPIC_API_KEY).' })
   }
 
   const cutoff = new Date(Date.now() - days * 86400000).toISOString()
@@ -188,8 +199,8 @@ async function learn(req: NextRequest, receipt: LearnReceipt): Promise<NextRespo
   }
 
   if (guestMsgs.length === 0 && reviewText.length === 0) {
-    Object.assign(receipt, { ok: true, error: null, itemCount: 0, detail: { sweep, studied, vision, questions, audit, note: 'no recent guest messages or reviews for the AI FAQ pass' } })
-    return NextResponse.json({ ok: true, sweep, ota, studied, vision, questions, lingo, audit, note: 'Sweep ran. No recent guest messages or reviews for the AI FAQ pass.', learned: 0 })
+    Object.assign(receipt, { ok: true, error: null, itemCount: 0, detail: { sweep, studied, vision, questions, schedule, audit, note: 'no recent guest messages or reviews for the AI FAQ pass' } })
+    return NextResponse.json({ ok: true, sweep, ota, studied, vision, questions, lingo, schedule, audit, note: 'Sweep ran. No recent guest messages or reviews for the AI FAQ pass.', learned: 0 })
   }
 
   const SYSTEM = `You analyze a short-term-rental manager's recent GUEST MESSAGES and REVIEWS to extract reusable operational knowledge. Return STRICT minified JSON only:
@@ -230,12 +241,12 @@ Generalize (don't repeat one guest's wording). Max 12 faqs, max 10 complaints. B
     const { error } = await sb.from('eve_knowledge').upsert(rows, { onConflict: 'id' })
     if (error) {
       // A failed write is a failed run — it used to answer HTTP 200 and write no receipt at all.
-      Object.assign(receipt, { ok: false, error: 'eve_knowledge upsert: ' + error.message, detail: { sweep, studied, vision, questions, audit } })
+      Object.assign(receipt, { ok: false, error: 'eve_knowledge upsert: ' + error.message, detail: { sweep, studied, vision, questions, schedule, audit } })
       return NextResponse.json({ ok: false, error: `eve_knowledge upsert: ${error.message}. Run migration 008.` }, { status: 500 })
     }
     learned = rows.length
   }
-  Object.assign(receipt, { ok: true, error: null, itemCount: learned, detail: { sweep, studied, vision, questions, learned, audit } })
-  return NextResponse.json({ ok: true, sweep, ota, studied, vision, questions, lingo, audit, learned, faqs: (parsed?.faqs || []).length, complaints: rows.filter(r => r.type === 'complaint').length, windowDays: days })
+  Object.assign(receipt, { ok: true, error: null, itemCount: learned, detail: { sweep, studied, vision, questions, schedule, learned, audit } })
+  return NextResponse.json({ ok: true, sweep, ota, studied, vision, questions, lingo, schedule, audit, learned, faqs: (parsed?.faqs || []).length, complaints: rows.filter(r => r.type === 'complaint').length, windowDays: days })
 }
 export const GET = POST

@@ -600,7 +600,7 @@ export async function eveHealthSnapshot(): Promise<Record<string, any>> {
     const latest = withRate[0] || null
     retention = {
       what: 'Taught facts she still knows with every tool removed — memory, not answer correctness.',
-      latest: latest ? { at: str(latest.at), rate: Number(latest.retention.rate), asked: Number(latest.retention.asked) || 0, forgotten: Number(latest.retention.taughtFailed) || 0 } : null,
+      latest: latest ? { at: str(latest.at), rate: Number(latest.retention.rate), asked: Number(latest.retention.asked) || 0, forgotten: Number(latest.retention.taughtFailed) || 0, standing: !!latest.retention.standing } : null,
       trend: withRate.slice().reverse().map(r => ({ at: str(r.at), rate: Number(r.retention.rate) })),
     }
   }

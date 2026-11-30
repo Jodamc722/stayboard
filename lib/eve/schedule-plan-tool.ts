@@ -34,4 +34,48 @@ export const SCHEDULE_PLAN_TOOLS: EveTool[] = [
       }
     },
   },
+  // THE DRAFTS AND THE STUDY (Jon, 2026-11-30: "start to understand so Eve can draft the weekly schedule
+  // and daily schedule when asked"). Core for the same reason as schedule_plan: before this, nobody had
+  // called a schedule tool in two months because they sat behind a domain. Read-only, drafts only.
+  {
+    name: 'draft_day_schedule',
+    description: 'DRAFT ONE DAY\'S CLEANING SCHEDULE. For "draft tomorrow\'s schedule", "who should clean what Saturday", "build the day for Broward": every in-house departure clean on that day placed with a person on shift (their own buildings, Broward staff never in Miami), each person\'s units in the order the team actually runs a day (one building at a time, same-day turns first, cleans from 11:00 AM) with a start and finish per unit, and any same-day turn that would land after its guest. Params: date (YYYY-MM-DD, default tomorrow), market ("Miami" or "Broward"; empty = both). Show `text` as it is, in a code block, then the late turns and the notes, then `basis` in one line. Say it is a DRAFT: nothing was assigned in Breezeway — the Scheduler is where it gets assigned. Vendor buildings are not in it.',
+    input_schema: obj({ date: S.str, market: S.str }),
+    run: async (input) => {
+      const { draftDay } = await import('./schedule-draft')
+      const d = await draftDay(input?.date ? String(input.date) : null, input?.market ? String(input.market) : null)
+      return { ...d, rows: d.rows.map(r => ({ name: r.name, market: r.market, usual_day: r.usualDay, cleans: r.cleans, from: r.from, to: r.to, usually_before_11: r.before11 })), where: 'Schedule page (assign and push to Breezeway). This draft assigned nothing.' }
+    },
+  },
+  {
+    name: 'draft_week_schedule',
+    description: 'DRAFT THE WEEK\'S ROSTER — who works which day. For "draft next week\'s schedule", "build the weekly schedule", "who should be on each day": per in-house market per day the cleans expected and the people needed (the next-week plan), filled with the cleaners who usually work that weekday (learned from twelve weeks of finished work), five days a person at most, roster marks already made kept; supervisors and maintenance on their own usual weekdays. "W?" = drafted on a day they do not usually work. Params: from (YYYY-MM-DD, the Sunday the week starts; default the coming Sunday), market ("Miami" or "Broward"; empty = both). Show `text` as it is, in a code block, then one line per short day and the notes. Say it is a DRAFT: nothing was changed in Homebase or the roster — the Week plan and Homebase are where it gets published.',
+    input_schema: obj({ from: S.str, market: S.str }),
+    run: async (input) => {
+      const { draftWeekSchedule } = await import('./schedule-draft')
+      const w = await draftWeekSchedule(input?.from ? String(input.from) : null, input?.market ? String(input.market) : null)
+      return { ...w, where: 'Week plan (the roster) and Homebase (the shifts). This draft changed neither.' }
+    },
+  },
+  {
+    name: 'schedule_study',
+    description: 'HOW THE TEAM ACTUALLY WORKS, from twelve weeks of finished Breezeway tasks of every department, by who finished each one: per person — the weekdays they work and are off, days a week, role (cleaner, supervisor, maintenance, vendor crew), cleans a day, what else they do (unit checks, exterior cleans, arrival inspections, repairs), their buildings, when their day starts and ends; and the practice — heavy and light weekdays per market with the people on, the order a day runs in, minutes a clean by size, time between cleans, how many same-day turns finish by 4:00 PM, which buildings are worked together. Use it for "what days does X work", "who is off Wednesdays", "what does X do all day", "who works Sundays in Broward", "how do we run a day". Param about: a person\'s name, "team" (everyone, one line each), a market, or empty for the practice.',
+    input_schema: obj({ about: S.str }),
+    run: async (input) => {
+      const { scheduleStudy } = await import('./schedule-study')
+      const { personLine, whoKey, DOW } = await import('@/lib/schedule-study-rules')
+      const s = await scheduleStudy()
+      const head = { learnedFrom: `${s.tasks} finished tasks, ${s.from} → ${s.to}`, asOf: s.asOf }
+      const q = String(input?.about || '').trim()
+      if (!q || /^(practice|how|order)/i.test(q)) return { ...head, practice: s.lines, numbers: s.practice }
+      const mk = ['Miami', 'Broward', 'North'].find(m => m.toLowerCase() === q.toLowerCase())
+      if (/^(team|everyone|all|people)/i.test(q) || mk) return { ...head, people: s.people.filter(p => p.active && (!mk || p.market === mk)).map(personLine) }
+      const wd = DOW.findIndex(d => q.toLowerCase().startsWith(d.toLowerCase()))
+      if (wd >= 0) return { ...head, weekday: DOW[wd], usually_working: s.people.filter(p => p.active && p.role !== 'vendor' && p.weekdays[wd] >= 0.5).map(p => `${p.name} (${p.role}, ${p.market || '?'})`), usually_off: s.people.filter(p => p.active && p.role !== 'vendor' && p.weekdays[wd] < 0.2).map(p => p.name) }
+      const k = whoKey(q)
+      const p = s.people.find(x => whoKey(x.name) === k) || s.people.find(x => whoKey(x.name).includes(k)) || s.people.find(x => whoKey(x.name).split(' ')[0] === k.split(' ')[0])
+      if (p) return { ...head, person: personLine(p), detail: p }
+      return { ...head, error: `Nobody called "${q}" finished three days of work in the window — try "team", a market, a weekday, or leave it empty for the practice.` }
+    },
+  },
 ]

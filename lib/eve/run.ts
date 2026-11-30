@@ -593,6 +593,16 @@ export async function runEve(input: RunEveInput): Promise<RunEveResult> {
       if (d.stop_reason === 'pause_turn') { pauses++; if (pauses > 4) break; continue }
 
       // Over the wall clock with another round of tools asked for: answer from what is known.
+      // THE LAST STEP IS FOR THE ANSWER (2026-11-30). A wide ask ("only assign the filter change to these
+      // five properties") used every step on lookups and ended on "I ran out of steps before I got to an
+      // answer" — twenty-two lookups and nothing said. With one step left and more lookups asked for, the
+      // lookups are refused and the last step goes out with no tools, so she answers from what she has.
+      if (d.stop_reason === 'tool_use' && turn >= limit - 2 && !outOfTime) {
+        outOfTime = true
+        const results = (d.content || []).filter((b: any) => b?.type === 'tool_use').map((b: any) => ({ type: 'tool_result', tool_use_id: b.id, content: JSON.stringify({ error: 'No steps left for more lookups. Answer now from what you already have: say what you found, what you could not check, and the one narrower question that would finish it.' }) }))
+        convo.push({ role: 'user', content: results })
+        continue
+      }
       if (d.stop_reason === 'tool_use' && Date.now() - startedAt > WALL_MS && !outOfTime) {
         outOfTime = true
         const results = (d.content || []).filter((b: any) => b?.type === 'tool_use').map((b: any) => ({ type: 'tool_result', tool_use_id: b.id, content: JSON.stringify({ error: 'Out of time for more lookups. Answer now from what you already have, and say plainly what you could not check.' }) }))

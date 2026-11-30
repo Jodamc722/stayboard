@@ -171,7 +171,7 @@ export function EveHealth() {
         <Tile label="Answers right" value={fmtPct(acc?.latest.accuracy)} valueClass={tone(acc?.latest.accuracy)}
           sub={acc ? `${acc.latest.passed} of ${acc.latest.graded} on the last check` : 'no check yet'} />
         <Tile label="Memory kept" value={fmtPct(ret?.latest?.rate)} valueClass={tone(ret?.latest?.rate)}
-          sub={ret?.latest ? `taught facts recalled with no tools · ${ret.latest.asked} asked this week` : 'no memory test yet'} />
+          sub={ret?.latest ? ((ret.latest as any).standing ? `of ${ret.latest.asked} taught facts, at each one's last check, no tools` : `taught facts recalled with no tools · ${ret.latest.asked} asked this week`) : 'no memory test yet'} />
         <Tile label="Thumbs up" value={fmtPct(fb?.upRate)} valueClass={tone(fb?.upRate)}
           sub={fb ? `${fb.up} up · ${fb.down} down · last 30 days` : 'no ratings read'} />
         <Tile label="Cost, 7 days" value={fmtUsd(cost?.eveUsd)}
@@ -215,7 +215,7 @@ export function EveHealth() {
             <div className="flex items-center gap-3">
               <Spark values={ret.trend.map(t => t.rate)} label="memory kept, each run" />
               <div className="text-[13px] text-ink">
-                <span className={'font-semibold ' + tone(ret.latest.rate)}>{fmtPct(ret.latest.rate)}</span> of {ret.latest.asked} taught facts recalled this week
+                <span className={'font-semibold ' + tone(ret.latest.rate)}>{fmtPct(ret.latest.rate)}</span> of {ret.latest.asked} taught facts {(ret.latest as any).standing ? 'still known at their last check (few were due this week)' : 'recalled this week'}
                 {ret.latest.forgotten > 0 && <span className="text-muted"> · {ret.latest.forgotten} forgotten</span>}
               </div>
             </div>
