@@ -147,6 +147,14 @@ async function learn(req: NextRequest, receipt: LearnReceipt): Promise<NextRespo
     const [{ scheduleKnowledge }, { scheduleStudy }] = await Promise.all([import('@/lib/eve/schedule-knowledge'), import('@/lib/eve/schedule-study')])
     const [k, st] = await Promise.all([scheduleKnowledge({ force: true }), scheduleStudy({ force: true })])
     schedule = { ok: true, knowledgeAsOf: k.asOf, cleansRead: k.cleansRead, studyPeople: st.people.length, studyTasks: st.tasks }
+    // The other two sources for "who should work" (Homebase days clocked, Slack days off), so the
+    // week draft opens from a warm read. A source that fails is named in the receipt, never fatal.
+    try {
+      const { clockedDays, slackDaysOff } = await import('@/lib/eve/schedule-signals')
+      const hbc = await clockedDays({ force: true })
+      const sl = await slackDaysOff(st.people.filter(p => p.active && p.role !== 'vendor').map(p => p.name), { force: true })
+      Object.assign(schedule, { homebasePeople: Object.keys(hbc.people).length, homebaseNote: hbc.note, slackRooms: sl.rooms.length, slackDaysOff: sl.mentions.length, slackNote: sl.note })
+    } catch (e: any) { Object.assign(schedule, { signalsError: String(e?.message || e).slice(0, 160) }) }
   } catch (e: any) { schedule = { ok: false, error: String(e?.message || e).slice(0, 200) } }
 
   // DID ANY OF THAT TAKE? (2026-09-21, Jon: "audit and ensure Eve is really learning"). After the

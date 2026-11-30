@@ -15,13 +15,23 @@
 // history where it has one (/api/schedule/clean-times); fewer people with fuller days (up to four
 // cleans, up to an hour over); supervisors clean only as a last resort, per the Ops presets roster;
 // and the board can be looked at one market at a time.
-import { useCallback, useEffect, useMemo, useState } from 'react'
+//
+// ROUND THREE (Jon, 2026-11-30: "a suggested schedule in the scheduler that will show you the schedule
+// based on who's working. You can add or subtract people … if you like the schedule the way it's
+// organized, you can push it"). Three things the sandbox did not do: it names the people who USUALLY
+// work that weekday (twelve weeks of finished work, Homebase's clocked days over it) so a day Homebase
+// has not published starts with them instead of with nobody; each person's cleans are in the order the
+// team runs a day (one building at a time, the earliest arrival first) with a start and finish, and a
+// same-day turn that would land after its guest is marked; and adding a person is a row of names, not
+// a menu. /schedule?suggest=YYYY-MM-DD opens it on that day (Eve's draft links here).
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Wand2, X, Loader2, RotateCcw, Check, UserPlus, AlertTriangle } from 'lucide-react'
 import { useModal } from '@/components/Modal'
 import { matchRoster, personKey } from '@/lib/roster-match'
 import { useOpsPresets } from '@/lib/useOpsPresets'
 import { suggestSchedule, planStats, isLocked, standardMinutes, loadFor, hubCentres, DEFAULT_CAPACITY_MIN, type SugClean, type SugPerson } from '@/lib/schedule-suggest'
+import { orderCleans, dayTimeline, clock } from '@/lib/schedule-study-rules'
 
 type Person = { id: number; name: string; region: string | null }
 type Row = SugClean & { raw: any; minSource: 'unit' | 'standard'; minN: number }
@@ -42,6 +52,17 @@ function marketFromRegion(r: string | null): string | null {
   if (/north|palm|lake\s*worth|capri|lucerne/.test(s)) return 'North'
   return null
 }
+/** "16:00" or "4:00 PM" → minutes past midnight; null when it cannot be read. */
+function minutesOfClock(t: any): number | null {
+  const m = /^(\d{1,2}):(\d{2})\s*(AM|PM)?/i.exec(String(t || '').trim())
+  if (!m) return null
+  let h = Number(m[1]); const mi = Number(m[2]); const ap = (m[3] || '').toUpperCase()
+  if (ap === 'PM' && h < 12) h += 12
+  if (ap === 'AM' && h === 12) h = 0
+  return h < 24 && mi < 60 ? h * 60 + mi : null
+}
+type StudyPerson = { name: string; role: string; market: string | null; share: number; buildings: string[]; cleansPerDay: number | null; startsAt: number | null }
+type Study = { weekday: string; weeks: number; gaps: { same: number | null; move: number | null }; people: StudyPerson[] }
 function descFor(c: any): string {
   return [c.unit, c.rebook ? 'RE-BOOK (same guest)' : '', c.doorCode ? 'Door code: ' + c.doorCode : '', c.guestOut ? 'Guest out: ' + c.guestOut : ''].filter(Boolean).join(' | ')
 }
@@ -49,6 +70,11 @@ function descFor(c: any): string {
 export function ScheduleSuggesterButton() {
   const [open, setOpen] = useState(false)
   const [pushed, setPushed] = useState(false)
+  const [startDate, setStartDate] = useState<string | undefined>(undefined)
+  // /schedule?suggest=2026-12-01 opens the sandbox on that day (the link Eve's day draft gives).
+  useEffect(() => {
+    try { const d = new URLSearchParams(window.location.search).get('suggest'); if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) { setStartDate(d); setOpen(true) } } catch { /* no window */ }
+  }, [])
   return (
     <>
       <button onClick={() => setOpen(true)}
@@ -56,14 +82,26 @@ export function ScheduleSuggesterButton() {
         <Wand2 size={14} /> Suggest<span className="hidden sm:inline">&nbsp;a schedule</span>
       </button>
       {open && typeof document !== 'undefined' ? createPortal(
-        <ScheduleSuggester onClose={() => { setOpen(false); if (pushed) window.location.reload() }} onPushed={() => setPushed(true)} />,
+        <ScheduleSuggester initialDate={startDate} onClose={() => { setOpen(false); if (pushed) window.location.reload() }} onPushed={() => setPushed(true)} />,
         document.body) : null}
     </>
   )
 }
 
-export function ScheduleSuggester({ onClose, onPushed }: { onClose: () => void; onPushed?: () => void }) {
-  const [date, setDate] = useState(etDate(1))
+export function ScheduleSuggester({ onClose, onPushed, initialDate }: { onClose: () => void; onPushed?: () => void; initialDate?: string }) {
+  const [date, setDate] = useState(initialDate || etDate(1))
+  // WHO USUALLY WORKS THIS WEEKDAY (/api/schedule/study), and the shift starts Homebase has.
+  const [study, setStudy] = useState<Study | null>(null)
+  const [startBy, setStartBy] = useState<Record<number, number>>({})
+  const [showAll, setShowAll] = useState(false)
+  const [seeded, setSeeded] = useState<string[]>([])
+  const seededFor = useRef('')
+  useEffect(() => {
+    let dead = false
+    setStudy(null)
+    fetch('/api/schedule/study?date=' + date, { cache: 'no-store' }).then(r => r.json()).then(j => { if (!dead && j?.ok) setStudy(j) }).catch(() => {})
+    return () => { dead = true }
+  }, [date])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
   const [rows, setRows] = useState<Row[]>([])
@@ -170,13 +208,16 @@ export function ScheduleSuggester({ onClose, onPushed }: { onClose: () => void; 
         // Who is on: Homebase shifts and anyone already holding a task that day (capacity), matched
         // to Breezeway people by the one strict matcher. Plus anyone already assigned a clean here.
         const caps: Record<number, number> = {}
+        const starts: Record<number, number> = {}
         const on = new Set<number>()
         for (const p of (cap?.people || [])) {
           const m = matchRoster(hk, String(p.person || ''))
           if (!m.ok) continue
           on.add(m.id)
           if (Number(p.capacityMinutes) > 0) caps[m.id] = Math.round(Number(p.capacityMinutes))
+          if (Number(p.shiftStartMin) > 0) starts[m.id] = Number(p.shiftStartMin)
         }
+        setStartBy(starts); setSeeded([]); setShowAll(false)
         for (const r of rs) for (const id of r.currentIds) if (hk.some(h => h.id === id)) on.add(id)
         const ws = Array.from(on)
         setRows(rs); setRoster(hk); setCapBy(caps); setWorking(ws)
@@ -208,6 +249,30 @@ export function ScheduleSuggester({ onClose, onPushed }: { onClose: () => void; 
     const s = suggestSchedule(sandbox, ps, { keepCurrent: true, targetCleans: target, overtimeMin: overtime, affinity })
     setAssign(s.assign); setWhy(w => { const o = { ...s.why }; for (const k of Object.keys(o)) if (o[k] === 'already assigned' && w[k]) o[k] = w[k]; return o })
   }
+  // The study's people matched to the Breezeway roster, most usual for this weekday first.
+  const usual = useMemo(() => {
+    const out: { id: number; name: string; share: number; buildings: string[]; role: string; market: string | null }[] = []
+    for (const sp of (study?.people || [])) {
+      const m = matchRoster(roster, sp.name)
+      if (!m.ok || out.some(o => o.id === m.id)) continue
+      out.push({ id: m.id, name: sp.name, share: sp.share, buildings: sp.buildings, role: sp.role, market: sp.market })
+    }
+    return out.sort((a, b) => b.share - a.share)
+  }, [study, roster])
+  const usualOff = usual.filter(u => u.role === 'cleaner' && u.share >= 0.5 && !working.includes(u.id))
+  // A DAY NOBODY HAS PUBLISHED starts with the people who usually work it, said plainly — once per day,
+  // and only when Homebase and Breezeway gave nobody. Anyone can be taken off with a tap.
+  useEffect(() => {
+    if (loading || !study || !rows.length || working.length || seededFor.current === date) return
+    const add = usual.filter(u => u.role === 'cleaner' && u.share >= 0.5 && (!u.market || rows.some(r => r.market === u.market)))
+    if (!add.length) return
+    seededFor.current = date
+    const next = add.map(u => u.id)
+    setWorking(next); setSeeded(add.map(u => first(u.name)))
+    const ps = next.map(pid => { const p = roster.find(r => r.id === pid); return { id: pid, name: p?.name || '', market: marketOfPerson(p), capacityMin: capBy[pid] || DEFAULT_CAPACITY_MIN, role: roleOf(p?.name || '') } })
+    runSuggest(rows, ps, keepCurrent)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, study, rows, working.length, usual, date])
   const move = (key: string, to: number | null) => { const r = rows.find(x => x.key === key); if (r && isLocked(r)) return; setAssign(a => ({ ...a, [key]: to })); setWhy(w => ({ ...w, [key]: 'moved by hand' })) }
 
   const centres = useMemo(() => hubCentres(rows), [rows])
@@ -215,9 +280,27 @@ export function ScheduleSuggester({ onClose, onPushed }: { onClose: () => void; 
     const byP: Record<string, Row[]> = { none: [] }
     for (const p of people) byP[p.id] = []
     for (const r of rows) { const to = assign[r.key]; (to != null && byP[to] ? byP[to] : byP.none).push(r) }
-    for (const k of Object.keys(byP)) byP[k].sort((a, b) => Number(b.sameDayTurn) - Number(a.sameDayTurn) || a.hub.localeCompare(b.hub) || a.unit.localeCompare(b.unit))
+    // THE ORDER THE TEAM RUNS A DAY (lib/schedule-study-rules): one building at a time, the building with
+    // the earliest arrival first, same-day turns first inside it.
+    for (const k of Object.keys(byP)) {
+      const ordered = orderCleans(byP[k].map(r => ({ key: r.key, unit: r.unit, building: r.hub, turn: !!r.sameDayTurn, minutes: r.minutes, due: r.sameDayTurn ? (minutesOfClock(r.raw?.checkInTime) ?? 960) : null })))
+      const at: Record<string, number> = {}
+      ordered.forEach((c, i) => { at[c.key] = i })
+      byP[k].sort((a, b) => at[a.key] - at[b.key])
+    }
     return byP
   }, [rows, people, assign])
+  // WHEN EACH CLEAN WOULD START AND END: from the shift start Homebase has (cleans never before 11:00),
+  // each unit's minutes, and the learned time between cleans. A turn landing after its guest is late.
+  const timed = useMemo(() => {
+    const out: Record<string, { start: number; end: number; late: boolean; due: number | null }> = {}
+    for (const p of people) {
+      const list = (cols[p.id] || []).map(r => ({ key: r.key, unit: r.unit, building: r.hub, turn: !!r.sameDayTurn, minutes: r.minutes, due: r.sameDayTurn ? (minutesOfClock(r.raw?.checkInTime) ?? 960) : null }))
+      for (const t of dayTimeline(list, { startMin: startBy[p.id] ?? null, gapSame: study?.gaps.same ?? null, gapMove: study?.gaps.move ?? null })) out[t.key] = { start: t.start, end: t.end, late: t.late, due: t.due ?? null }
+    }
+    return out
+  }, [cols, people, startBy, study])
+  const lateTurns = rows.filter(r => timed[r.key]?.late)
   const changed = rows.filter(r => { if (isLocked(r)) return false; const to = assign[r.key]; return to != null && !(r.currentIds.length === 1 && r.currentIds[0] === to) })
 
   const approve = async () => {
@@ -287,6 +370,11 @@ export function ScheduleSuggester({ onClose, onPushed }: { onClose: () => void; 
             {people.map(p => <option key={p.id} value={p.id}>{first(p.name)}</option>)}
           </select>
         </div>
+        {timed[r.key] && !locked ? (
+          <div className={'text-[10.5px] mt-0.5 tabular-nums ' + (timed[r.key].late ? 'text-rose-700 font-semibold' : 'text-muted')} title={timed[r.key].late ? 'This same-day turn would finish after the guest is due — move it earlier or to someone else' : 'When this clean would start and finish in this order'}>
+            {clock(timed[r.key].start)} – {clock(timed[r.key].end)}{timed[r.key].late ? ` · guest ${clock(timed[r.key].due)}` : ''}
+          </div>
+        ) : null}
         {why[r.key] ? <div className="text-[10px] text-faint mt-0.5">{why[r.key]}</div> : null}
       </div>
     )
@@ -309,6 +397,7 @@ export function ScheduleSuggester({ onClose, onPushed }: { onClose: () => void; 
           {id != null ? (
             <>
               <p className="text-[11px] text-muted">{load.cleans} clean{load.cleans === 1 ? '' : 's'} · {hm(load.minutes)} of {hm(cap || 0)}{load.hubs.length > 1 ? ` · ${load.hubs.length} bldgs` : ''}</p>
+              {list.length && timed[list[0].key] ? <p className="text-[11px] text-ink tabular-nums">{clock(timed[list[0].key].start)} to {clock(timed[list[list.length - 1].key]?.end)}</p> : null}
               <div className="h-1.5 rounded bg-line mt-1 overflow-hidden"><div className={'h-full ' + tone} style={{ width: Math.min(100, pct) + '%' }} /></div>
             </>
           ) : <p className="text-[11px] text-amber-800">{list.length ? 'Drag onto someone, or add a person' : 'Everything is placed'}</p>}
@@ -346,13 +435,7 @@ export function ScheduleSuggester({ onClose, onPushed }: { onClose: () => void; 
                   className="px-2 py-0.5 rounded-full bg-ink text-white text-[11.5px] inline-flex items-center gap-1">{first(p.name)} <X size={10} /></button>
               ))}
               {others.length ? (
-                <label className="inline-flex items-center gap-1 text-muted">
-                  <UserPlus size={13} />
-                  <select value="" disabled={busy} onChange={e => e.target.value && toggleWorking(Number(e.target.value))} className="text-[11.5px] border border-line rounded px-1 py-0.5 bg-white">
-                    <option value="">Add someone…</option>
-                    {others.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
-                  </select>
-                </label>
+                <button onClick={() => setShowAll(v => !v)} disabled={busy} className="inline-flex items-center gap-1 px-2 h-7 rounded-lg border border-line bg-white font-semibold text-ink"><UserPlus size={13} /> {showAll ? 'Hide the list' : 'Add someone'}</button>
               ) : null}
               <span className="flex-1" />
               <label className="inline-flex items-center gap-1 text-muted cursor-pointer">
@@ -362,6 +445,25 @@ export function ScheduleSuggester({ onClose, onPushed }: { onClose: () => void; 
               <button onClick={() => resuggest()} disabled={busy} className="inline-flex items-center gap-1 px-2 h-7 rounded-lg border border-line bg-white font-semibold"><RotateCcw size={12} /> Re-suggest</button>
             </div>
 
+            {/* WHO USUALLY WORKS THIS WEEKDAY and is not on yet — one tap adds them and the day is drafted again. */}
+            {(usualOff.length || seeded.length || showAll) ? (
+              <div className="px-4 py-1.5 border-b border-line text-[12px] flex items-center gap-1.5 flex-wrap">
+                {seeded.length ? <span className="text-amber-800">Nobody is published for this day yet, so it starts with the people who usually work a {study?.weekday}: {seeded.join(', ')}.</span> : null}
+                {usualOff.length ? <span className="font-semibold text-ink">Usually works {study?.weekday}, not on:</span> : null}
+                {usualOff.map(u => (
+                  <button key={u.id} onClick={() => toggleWorking(u.id)} disabled={busy} title={`Works ${Math.round(u.share * 100)}% of ${study?.weekday}s over the last ${study?.weeks} weeks${u.buildings.length ? ' · ' + u.buildings.join(', ') : ''}`}
+                    className="px-2 py-0.5 rounded-full border border-line bg-white text-ink text-[11.5px] inline-flex items-center gap-1 hover:border-ink/40">+ {first(u.name)} <span className="text-muted tabular-nums">{Math.round(u.share * 100)}%</span></button>
+                ))}
+                {showAll ? (
+                  <span className="w-full flex items-center gap-1.5 flex-wrap pt-0.5">
+                    <span className="text-muted">Everyone else:</span>
+                    {others.filter(o => !usualOff.some(u => u.id === o.id)).map(o => (
+                      <button key={o.id} onClick={() => toggleWorking(o.id)} disabled={busy} className="px-2 py-0.5 rounded-full border border-line bg-white text-muted text-[11.5px] hover:text-ink">+ {o.name}</button>
+                    ))}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
             {habits ? (
               <div className="px-4 py-1.5 border-b border-line text-[12px] flex items-center gap-2 flex-wrap bg-violet-50/40">
                 <span className="font-semibold text-violet-900">Eve's read of the last {habits.days} days</span>
@@ -403,6 +505,7 @@ export function ScheduleSuggester({ onClose, onPushed }: { onClose: () => void; 
               {rows.filter(r => r.sameDayTurn).length ? ` · ${rows.filter(r => r.sameDayTurn).length} same-day` : ''}
               {skipped ? ` · ${skipped} left out (vendor-cleaned, blocked, or not in Breezeway)` : ''}
               {unassigned.length ? <span className="text-amber-800 font-semibold"> · {unassigned.length} unassigned</span> : null}
+              {lateTurns.length ? <span className="text-rose-700 font-semibold"> · {lateTurns.length} same-day turn{lateTurns.length === 1 ? '' : 's'} would finish after the guest ({lateTurns.slice(0, 3).map(r => shortUnit(r.unit)).join(', ')})</span> : null}
               {people.filter(p => !(cols[p.id] || []).length).length ? ` · ${people.filter(p => !(cols[p.id] || []).length).length} not needed` : ''}
               {' · '}* no timing history yet, bedroom standard used
             </div>

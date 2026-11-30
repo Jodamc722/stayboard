@@ -9,6 +9,7 @@ import { CalendarRange, ChevronDown, Users } from 'lucide-react'
 import { LeanHead, Pill, type Tone } from '@/components/lean'
 import { CapacityPanel } from '@/components/OpsV2'
 import { ScheduleSuggesterButton } from '@/components/ScheduleSuggester'
+import { ScheduleWeekDraftButton } from '@/components/ScheduleWeekDraft'
 import { useCachedFetch } from '@/lib/swr'
 
 type Kpi = {
@@ -82,6 +83,8 @@ export function ScheduleHead() {
         </Pill>
         {/* The sandbox (Jon, 2026-09-23): a proposed day in a popup, moved around, then approved. */}
         <ScheduleSuggesterButton />
+        {/* The week, drafted the same way (Jon, 2026-11-30): who works each day, changed and saved. */}
+        <ScheduleWeekDraftButton />
       </LeanHead>
       {/* IS THE DAY DOABLE — the measured capacity model (lib/capacity), pointed at whichever day is
           being planned. The board below decides WHO takes each clean; this says whether the day fits

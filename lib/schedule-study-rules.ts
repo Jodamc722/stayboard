@@ -349,7 +349,7 @@ export type WeekDraft = {
  * their usual day. With too few person-days for the week, the shortage is spread across the days. Supervisors and maintenance keep their usual weekdays —
  * they are not counted against the cleans. A name in `fixed[date]` is on, whatever the pattern.
  */
-export function draftWeek(needs: WeekNeed[], people: PersonShape[], opts: { maxDays?: number; fixed?: Record<string, string[]> } = {}): WeekDraft {
+export function draftWeek(needs: WeekNeed[], people: PersonShape[], opts: { maxDays?: number; fixed?: Record<string, string[]>; off?: Record<string, string[]> } = {}): WeekDraft {
   const maxDays = opts.maxDays ?? 5
   const dates = Array.from(new Set(needs.map(n => n.date))).sort()
   const grid: Record<string, Record<string, string>> = {}
@@ -359,9 +359,11 @@ export function draftWeek(needs: WeekNeed[], people: PersonShape[], opts: { maxD
   for (const p of crew) { grid[p.name] = {}; used[p.name] = 0; for (const d of dates) grid[p.name][d] = 'OFF' }
   // The roster keeps first names ("Dayrene"), the tasks full ones ("Dayrene Mayari"): same first name is the same person here.
   const isFixed = (name: string, d: string) => (opts.fixed?.[d] || []).some(f => whoKey(f) === whoKey(name) || whoKey(f).split(' ')[0] === whoKey(name).split(' ')[0])
+  // A day somebody asked off (said in Slack) is never drafted, unless the roster already has them on.
+  const askedOff = (name: string, d: string) => !isFixed(name, d) && (opts.off?.[d] || []).some(f => whoKey(f) === whoKey(name) || whoKey(f).split(' ')[0] === whoKey(name).split(' ')[0])
   const put = (name: string, d: string, mark: string) => { if (grid[name][d] === 'OFF') used[name]++; grid[name][d] = mark }
   // Supervisors and maintenance: their own usual weekdays.
-  for (const p of crew) if (p.role !== 'cleaner') for (const d of dates) if (p.weekdays[dowOf(d)] >= USUAL || isFixed(p.name, d)) put(p.name, d, 'W')
+  for (const p of crew) if (p.role !== 'cleaner') for (const d of dates) if ((p.weekdays[dowOf(d)] >= USUAL && !askedOff(p.name, d)) || isFixed(p.name, d)) put(p.name, d, 'W')
   const perDay: WeekDraft['perDay'] = []
   const result: Record<string, string[]> = {}
   for (const market of Array.from(new Set(needs.map(n => n.market)))) {
@@ -379,7 +381,7 @@ export function draftWeek(needs: WeekNeed[], people: PersonShape[], opts: { maxD
     for (const n of mine) target[n.date] = total > supply && total > 0 ? Math.min(n.need, Math.max(n.need > 0 ? 1 : 0, Math.floor((n.need * supply) / total))) : n.need
     const pick = (n: WeekNeed, usualOnly: boolean): boolean => {
       const i = dowOf(n.date)
-      const free = pool.filter(p => !on[n.date].includes(p.name) && used[p.name] < maxDays)
+      const free = pool.filter(p => !on[n.date].includes(p.name) && used[p.name] < maxDays && !askedOff(p.name, n.date))
       const usual = free.filter(p => p.weekdays[i] >= 0.25).sort((a, b) => b.weekdays[i] - a.weekdays[i] || used[a.name] - used[b.name])
       if (usual.length) { put(usual[0].name, n.date, 'W'); on[n.date].push(usual[0].name); return true }
       if (usualOnly) return false
@@ -417,4 +419,103 @@ export function weekText(w: WeekDraft, market?: string | null): string {
   const head = 'Name'.padEnd(15) + dates.map(d => (DOW[dowOf(d)] + ' ' + d.slice(8)).padEnd(7)).join('')
   const body = rows.map(r => first(r.name).padEnd(15) + dates.map(d => String(w.grid[r.name]?.[d] === 'OFF' ? '·' : w.grid[r.name]?.[d] || '·').padEnd(7)).join(''))
   return [head, ...body].join('\n')
+}
+
+// ── the other two sources: Homebase (the days actually clocked) and Slack (the days said off) ────
+export type SlackLine = { who: string; text: string; date: string; channel: string }
+export type DayOffMention = { person: string; date: string; dow: string; quote: string; channel: string; by: string }
+const OFF_RE = /\b(days? off|d[ií]as? libres?|d[ií]a de descanso|pto|vacation|vacaciones|request(?:ed)? (?:the day |a day )?off|not working (?:today|tomorrow)|no trabajo)\b/i
+const MINE_RE = /\b(my days? off|i ?(?:'| a)?m off\b|i (?:had )?requested|i ?(?:'| a)?m not working|mi d[ií]a libre|no trabajo)\b/i
+const DAY_WORDS: [RegExp, number][] = [[/\b(sunday|domingo)\b/i, 0], [/\b(monday|lunes)\b/i, 1], [/\b(tuesday|martes)\b/i, 2], [/\b(wednesday|mi[eé]rcoles)\b/i, 3], [/\b(thursday|jueves)\b/i, 4], [/\b(friday|viernes)\b/i, 5], [/\b(saturday|s[aá]bado)\b/i, 6]]
+
+/**
+ * Who said (or was said to have) a day off, and which day. "Today is my day off" is the speaker,
+ * today. "Oscar will support Monday in his day off" is Oscar, the coming Monday. A line that names
+ * nobody on the team is left out: evidence for a person to read, never a guess.
+ */
+export function dayOffMentions(lines: SlackLine[], team: string[]): DayOffMention[] {
+  const firsts = team.map(n => ({ name: n, first: whoKey(n).split(' ')[0] })).filter(t => t.first.length >= 3)
+  const out: DayOffMention[] = [], seen = new Set<string>()
+  for (const l of lines) {
+    const text = String(l.text || '')
+    const m = OFF_RE.exec(text)
+    if (!m) continue
+    const low = text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+    let person: string | null = null
+    if (MINE_RE.test(text)) {
+      const sp = whoKey(l.who).split(' ')[0]
+      person = firsts.find(t => t.first === sp)?.name || null
+    } else {
+      // The team member named closest before the words (or, failing that, anywhere in the line).
+      let best = -1
+      for (const t of firsts) {
+        const re = new RegExp('(^|[^a-z])' + t.first.replace(/[^a-z]/g, '') + '([^a-z]|$)', 'g')
+        let x: RegExpExecArray | null
+        while ((x = re.exec(low))) { const at = x.index; const score = at <= m.index ? at : -1 + at / 100000; if (score > best) { best = score; person = t.name } }
+      }
+    }
+    if (!person) continue
+    let date = l.date
+    if (/\b(tomorrow|ma[nñ]ana)\b/i.test(text)) date = shiftYmd(l.date, 1)
+    else if (!/\b(today|hoy)\b/i.test(text)) {
+      const d = DAY_WORDS.find(([re]) => re.test(text))
+      if (d) date = shiftYmd(l.date, (d[1] - dowOf(l.date) + 7) % 7)
+    }
+    const key = whoKey(person) + '|' + date
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ person, date, dow: DOW[dowOf(date)], quote: text.replace(/\s+/g, ' ').trim().slice(0, 220), channel: l.channel, by: l.who })
+  }
+  return out.sort((a, b) => b.date.localeCompare(a.date))
+}
+
+/** Share of the window's weeks each person CLOCKED IN on each weekday, from Homebase timecards. */
+export function clockedPattern(cards: { name: string; date: string }[], from: string, to: string): Record<string, { name: string; weekdays: number[]; days: number }> {
+  const span = Math.max(1, dayNum(to) - dayNum(from) + 1)
+  const dowCount = [0, 0, 0, 0, 0, 0, 0]
+  for (let i = 0; i < span; i++) dowCount[dowOf(shiftYmd(from, i))]++
+  const by: Record<string, { name: string; dates: Set<string> }> = {}
+  for (const c of cards) {
+    if (!c || !c.name || !c.date || c.date < from || c.date > to) continue
+    const k = whoKey(c.name)
+    ;(by[k] ||= { name: c.name, dates: new Set() }).dates.add(c.date)
+  }
+  const out: Record<string, { name: string; weekdays: number[]; days: number }> = {}
+  for (const k of Object.keys(by)) {
+    const wd = [0, 0, 0, 0, 0, 0, 0]
+    by[k].dates.forEach(d => { wd[dowOf(d)]++ })
+    out[k] = { name: by[k].name, weekdays: wd.map((n, i) => dowCount[i] ? Math.min(1, Math.round((n / dowCount[i]) * 100) / 100) : 0), days: by[k].dates.size }
+  }
+  return out
+}
+
+export type Evidence = { breezeway: number[]; homebase: number[] | null; slack: DayOffMention[] }
+/**
+ * One weekday pattern from the sources there are. Homebase is the payroll record of a day worked, so
+ * where a person has timecards it carries more of the weight (60/40); Breezeway alone otherwise.
+ * `same` decides whether two names are one person (the app's own matcher on the server).
+ */
+export function withSignals(people: PersonShape[], clocked: Record<string, { name: string; weekdays: number[]; days: number }>, slack: DayOffMention[], same: (a: string, b: string) => boolean = (a, b) => whoKey(a) === whoKey(b)): { people: PersonShape[]; evidence: Record<string, Evidence> } {
+  const evidence: Record<string, Evidence> = {}
+  const hbList = Object.values(clocked)
+  const out = people.map(p => {
+    const hb = hbList.find(h => same(h.name, p.name)) || null
+    const sl = slack.filter(s => same(s.person, p.name) || whoKey(s.person).split(' ')[0] === whoKey(p.name).split(' ')[0])
+    evidence[p.name] = { breezeway: p.weekdays, homebase: hb && hb.days >= 3 ? hb.weekdays : null, slack: sl }
+    if (!hb || hb.days < 3) return p
+    const weekdays = p.weekdays.map((b, i) => Math.round((0.6 * hb.weekdays[i] + 0.4 * b) * 100) / 100)
+    return { ...p, weekdays, usualDays: DOW.filter((_, i) => weekdays[i] >= USUAL), usualOff: DOW.filter((_, i) => weekdays[i] < 0.2) }
+  })
+  return { people: out, evidence }
+}
+
+/** The evidence for one person on one weekday, in a few words. */
+export function evidenceLine(e: Evidence | undefined, dow: number, weeks: number): string {
+  if (!e) return ''
+  const n = (share: number) => `${Math.round(share * weeks)} of ${Math.round(weeks)}`
+  const parts = [`Breezeway: finished work on ${n(e.breezeway[dow] || 0)} ${DOW[dow]}s`]
+  if (e.homebase) parts.push(`Homebase: clocked in ${Math.round((e.homebase[dow] || 0) * 100)}% of ${DOW[dow]}s`)
+  const off = e.slack.filter(s => dowOf(s.date) === dow)
+  if (off.length) parts.push(`Slack: day off said ${off.slice(0, 2).map(s => s.date.slice(5)).join(', ')}`)
+  return parts.join(' · ')
 }

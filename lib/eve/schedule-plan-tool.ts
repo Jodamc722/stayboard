@@ -39,22 +39,25 @@ export const SCHEDULE_PLAN_TOOLS: EveTool[] = [
   // called a schedule tool in two months because they sat behind a domain. Read-only, drafts only.
   {
     name: 'draft_day_schedule',
-    description: 'DRAFT ONE DAY\'S CLEANING SCHEDULE. For "draft tomorrow\'s schedule", "who should clean what Saturday", "build the day for Broward": every in-house departure clean on that day placed with a person on shift (their own buildings, Broward staff never in Miami), each person\'s units in the order the team actually runs a day (one building at a time, same-day turns first, cleans from 11:00 AM) with a start and finish per unit, and any same-day turn that would land after its guest. Params: date (YYYY-MM-DD, default tomorrow), market ("Miami" or "Broward"; empty = both). Show `text` as it is, in a code block, then the late turns and the notes, then `basis` in one line. Say it is a DRAFT: nothing was assigned in Breezeway — the Scheduler is where it gets assigned. Vendor buildings are not in it.',
+    description: 'DRAFT ONE DAY\'S CLEANING SCHEDULE. For "draft tomorrow\'s schedule", "who should clean what Saturday", "build the day for Broward": every in-house departure clean on that day placed with a person on shift (their own buildings, Broward staff never in Miami), each person\'s units in the order the team actually runs a day (one building at a time, same-day turns first, cleans from 11:00 AM) with a start and finish per unit, and any same-day turn that would land after its guest. Params: date (YYYY-MM-DD, default tomorrow), market ("Miami" or "Broward"; empty = both). Show `text` as it is, in a code block, then the late turns and the notes, then `basis` in one line. Say it is a DRAFT: nothing was assigned in Breezeway, and give the link in `where`. Vendor buildings are not in it.',
     input_schema: obj({ date: S.str, market: S.str }),
     run: async (input) => {
       const { draftDay } = await import('./schedule-draft')
       const d = await draftDay(input?.date ? String(input.date) : null, input?.market ? String(input.market) : null)
-      return { ...d, rows: d.rows.map(r => ({ name: r.name, market: r.market, usual_day: r.usualDay, cleans: r.cleans, from: r.from, to: r.to, usually_before_11: r.before11 })), where: 'Schedule page (assign and push to Breezeway). This draft assigned nothing.' }
+      return { ...d, rows: d.rows.map(r => ({ name: r.name, market: r.market, usual_day: r.usualDay, cleans: r.cleans, from: r.from, to: r.to, usually_before_11: r.before11 })), where: `Scheduler → Suggest a schedule opens this day as a draft you can change and push: /schedule?suggest=${d.date}. This draft assigned nothing.` }
     },
   },
   {
     name: 'draft_week_schedule',
-    description: 'DRAFT THE WEEK\'S ROSTER — who works which day. For "draft next week\'s schedule", "build the weekly schedule", "who should be on each day": per in-house market per day the cleans expected and the people needed (the next-week plan), filled with the cleaners who usually work that weekday (learned from twelve weeks of finished work), five days a person at most, roster marks already made kept; supervisors and maintenance on their own usual weekdays. "W?" = drafted on a day they do not usually work. Each day carries need (the people the KPI asks for), usuallyOn (how many actually cleaned on that weekday, on average) and homebase (people published, null when not yet). Params: from (YYYY-MM-DD, the Sunday the week starts; default the coming Sunday), market ("Miami" or "Broward"; empty = both). Show `text` as it is, in a code block, then one line per short day and the notes. Say it is a DRAFT: nothing was changed in Homebase or the roster — the Week plan and Homebase are where it gets published.',
+    description: 'DRAFT THE WEEK\'S ROSTER — who works which day. For "draft next week\'s schedule", "build the weekly schedule", "who should be on each day": per in-house market per day the cleans expected and the people needed (the next-week plan), filled with the cleaners who usually work that weekday (learned from twelve weeks of finished work), five days a person at most, roster marks already made kept; supervisors and maintenance on their own usual weekdays. "W?" = drafted on a day they do not usually work. Each day carries need (the people the KPI asks for), usuallyOn (how many actually cleaned on that weekday, on average) and homebase (people published, null when not yet). Params: from (YYYY-MM-DD, the Sunday the week starts; default the coming Sunday), market ("Miami" or "Broward"; empty = both). Show `text` as it is, in a code block, then one line per short day and the notes. Who is suggested comes from three sources named in `sources`: Breezeway (work finished by weekday), Homebase (days clocked in, and shifts already published) and Slack (days somebody said were off). Say it is a DRAFT: nothing was changed in Homebase or the roster, and give the link in `where`.',
     input_schema: obj({ from: S.str, market: S.str }),
     run: async (input) => {
       const { draftWeekSchedule } = await import('./schedule-draft')
       const w = await draftWeekSchedule(input?.from ? String(input.from) : null, input?.market ? String(input.market) : null)
-      return { ...w, where: 'Week plan (the roster) and Homebase (the shifts). This draft changed neither.' }
+      // The pop-up needs each person's day-by-day cells and evidence; the conversation does not — `text`
+      // already carries the grid — so they are left out of what the model reads.
+      const people = w.people.map(p => ({ name: p.name, role: p.role, market: p.market, days: p.days, on: p.on, usual: p.usual, said_off: p.saidOff.map(s => s.date) }))
+      return { ...w, people, where: `Scheduler → Suggest the week opens this week as a draft you can change and save to the roster: /schedule?week=${w.from}. Homebase shifts are published in Homebase. This draft changed neither.` }
     },
   },
   {
