@@ -135,7 +135,7 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
   const board = tally(events, people, cfg.target)
   const [qs, pend, rooms] = await Promise.all([
     listQuestions('open', 40, { slim: true }).catch(() => []),
-    listPending(240).catch(() => ({ total: 0, shown: 0, groups: [] as any[] })),
+    listPending(600).catch(() => ({ total: 0, shown: 0, groups: [] as any[] })),
     knownRooms(),
   ])
   const questions: LearnQuestion[] = (qs as any[]).map(q => ({
@@ -151,7 +151,7 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
     // one-off channel) is not put in front of every team; a person is shown what was said in the rooms
     // their own team works in. Rows with no room at all are routed by their words.
     const team = room ? room.team : f.quote?.channelId ? 'admin' : teamOfRoom(f.quote?.where, f.text)
-    facts.push({ id: f.id, text: f.text, where: room ? room.label : (str(f.quote?.where) || 'Slack'), speaker: f.quote?.speaker || null, said: f.quote?.at || null, quote: f.quote?.text || null, teams: team ? [team] : [], at: f.created_at })
+    facts.push({ id: f.id, text: f.text, where: room ? room.label : (str(f.quote?.where) || 'Slack'), speaker: f.quote?.speaker || null, said: f.quote?.at || f.created_at || null, quote: f.quote?.text || null, teams: team ? [team] : [], at: f.created_at })
   }
   return {
     ...base,

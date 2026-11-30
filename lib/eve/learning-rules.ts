@@ -133,6 +133,7 @@ export function tally(events: LearnEvent[], roster: Learner[], target: number): 
 export function shortName(name: string | null | undefined, email: string): string {
   const n = String(name || '').trim()
   if (n) { const p = n.split(/\s+/); return p[0] + (p[1] ? ' ' + p[1][0].toUpperCase() + '.' : '') }
-  const local = String(email || '').split('@')[0].replace(/[._+-]+/g, ' ').trim()
+  // A mailbox name, tidied: no digits, and not the company's own name (guillermo.stayhospitality → Guillermo).
+  const local = String(email || '').split('@')[0].replace(/[._+-]+/g, ' ').replace(/\d+/g, ' ').replace(/\b(stay\s*hospitality|stayhospitality)\b/gi, ' ').replace(/\s+/g, ' ').trim()
   return local ? local.replace(/\b\w/g, c => c.toUpperCase()) : 'Someone'
 }
