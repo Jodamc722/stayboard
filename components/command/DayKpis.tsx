@@ -26,6 +26,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } fr
 import Link from 'next/link'
 import { ExternalLink, UserPlus, Loader2, Phone, PhoneCall, PhoneOff, Eye, Send } from 'lucide-react'
 import { Tag, type Tone } from '@/components/lean'
+import { EveLearningTab, LEARN_LIGHT_URL } from '@/components/EveLearningTab'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
 import type { CommandDay, NextItem, TaskRow } from '@/lib/command-day'
 import { InlineAssign, type Roster } from '@/components/CommandCockpit'
@@ -654,8 +655,16 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   // can see it" the way it was laid out): the same numbers as the tiles, read as one list in four
   // parts — right now, reach out today (future guests too), office, and the standing background.
   // Each line opens its tile below. A line at zero reads as done instead of disappearing.
-  const [view, setViewState] = useState<'tiles' | 'plan'>(() => { try { return localStorage.getItem('today.view') === 'plan' ? 'plan' : 'tiles' } catch { return 'tiles' } })
-  const setView = (v: 'tiles' | 'plan') => { setViewState(v); try { localStorage.setItem('today.view', v) } catch { /* fine */ } }
+  // LEARNING (Jon, 2026-11-30: "add Eve learning tab on Today page. This will be a KPI where the team will
+  // be required to teach Eve"). A third view beside By team and Today plan, for Customer Care, Ops and
+  // Admin; the tab carries the person's own count against the week's target. It is never the view the
+  // page opens on by itself (it is not remembered) — /command?tab=learning opens it.
+  const [view, setViewState] = useState<'tiles' | 'plan' | 'learn'>(() => {
+    try { if (new URLSearchParams(window.location.search).get('tab') === 'learning') return 'learn'; return localStorage.getItem('today.view') === 'plan' ? 'plan' : 'tiles' } catch { return 'tiles' }
+  })
+  const setView = (v: 'tiles' | 'plan' | 'learn') => { setViewState(v); if (v !== 'learn') { try { localStorage.setItem('today.view', v) } catch { /* fine */ } } }
+  const learn = useCachedFetch<{ ok: boolean; can: boolean; target?: number; me?: { total: number; met: boolean } }>(LEARN_LIGHT_URL, { ttl: 120_000, persist: false }).data
+  const canLearn = !!learn?.ok && !!learn.can
   type PlanLine = { key: Key; n: number; text: string; done: string; tone: 'rose' | 'amber' | 'slate' }
   const plan: { title: string; hint: string; lines: PlanLine[]; quiet?: boolean }[] = [
     { title: 'Right now', hint: 'on site, before 4pm', lines: [
@@ -701,9 +710,16 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
           {([['tiles', 'By team'], ['plan', 'Today plan']] as const).map(([k, label]) => (
             <button key={k} onClick={() => setView(k)} aria-pressed={view === k} className={'h-8 px-3 text-[12px] font-semibold ' + (view === k ? 'bg-ink text-white' : 'text-muted hover:text-ink')}>{label}</button>
           ))}
+          {canLearn ? (
+            <button onClick={() => setView('learn')} aria-pressed={view === 'learn'} title="Teach Eve: answer what she asks, check what she heard, tell her one thing"
+              className={'h-8 px-3 text-[12px] font-semibold inline-flex items-center gap-1.5 border-l border-line ' + (view === 'learn' ? 'bg-ink text-white' : 'text-muted hover:text-ink')}>
+              Learning <span className={'tabular-nums font-bold ' + (view === 'learn' ? 'text-white' : learn?.me?.met ? 'text-emerald-700' : 'text-ink')}>{learn?.me?.total ?? 0}/{learn?.target ?? 5}</span>
+            </button>
+          ) : null}
         </span>
-        <span className="ml-2 text-[11.5px] text-muted hidden sm:inline">{view === 'plan' ? 'Everything that needs doing today in one list — click a line to open it' : 'One tile per area — click a tile for its list'}</span>
+        <span className="ml-2 text-[11.5px] text-muted hidden sm:inline">{view === 'learn' ? 'Teach Eve: what she asks, what she heard, and this week by team' : view === 'plan' ? 'Everything that needs doing today in one list — click a line to open it' : 'One tile per area — click a tile for its list'}</span>
       </div>
+      {view === 'learn' ? <EveLearningTab /> : null}
       {view === 'plan' ? (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4 mb-2">
           {plan.map(sec => {
@@ -741,14 +757,14 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
       {/* EVERY TILE, ALWAYS (Jon, 2026-11-12: "I want to see all the tabs, not have to open or collapse").
           One grid, 15 tiles, in the order the team acts on them (ORDER, 2026-11-20). In the Today-plan
           view the grid is not drawn at all (it used to be drawn and hidden). */}
-      {view === 'plan' ? null : (
+      {view !== 'tiles' ? null : (
         <div id="day-kpis-tiles" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           {ORDER.map(k => tiles.find(x => x.key === k)).filter((x): x is typeof tiles[number] => !!x).map(x => (
             <Tile key={x.key} label={x.label} done={x.done} needed={x.needed} segs={x.segs} sub={x.sub} on={open === x.key} onClick={() => toggle(x.key)} title={x.title} state={x.state} big={x.big} word={x.word} />
           ))}
         </div>
       )}
-      {open && tile && (
+      {view !== 'learn' && open && tile && (
         <div className="mt-2 rounded-2xl border border-brand-200 bg-brand-50/30 p-2 sm:p-3">
           <div className="flex items-center gap-2 flex-wrap mb-2 px-1">
             <h3 className="text-[12px] font-bold text-ink">{tile.label}</h3>

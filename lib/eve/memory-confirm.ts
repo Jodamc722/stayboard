@@ -37,7 +37,7 @@ export type PendingFact = {
   /** 'slack' — overheard in a room; 'reflection' — her own nightly conclusion; 'eve' — anything else she filed herself. */
   origin: 'slack' | 'reflection' | 'eve'
   /** The words it came from, as far as they were kept. */
-  quote: { where: string; speaker: string | null; at: string | null; text: string | null; permalink: string | null }
+  quote: { where: string; speaker: string | null; at: string | null; text: string | null; permalink: string | null; /** The Slack room's id, when the row kept it. */ channelId?: string | null }
   /** The person-written memory this one disputes, when the write-time check found one. */
   disputes: { id: string; text: string } | null
 }
@@ -119,6 +119,7 @@ export async function listPending(limit = 300): Promise<{ total: number; shown: 
         at: ev.said_at ? str(ev.said_at) : (ev.day ? str(ev.day) : null),
         text: ev.quote ? str(ev.quote).slice(0, 400) : null,
         permalink: ev.permalink ? str(ev.permalink).slice(0, 300) : null,
+        channelId: ev.channel ? str(ev.channel).slice(0, 40) : null,
       },
       disputes: ev.conflicts_with && disputed[str(ev.conflicts_with)] ? { id: str(ev.conflicts_with), text: disputed[str(ev.conflicts_with)] } : null,
     }
@@ -136,8 +137,12 @@ export async function listPending(limit = 300): Promise<{ total: number; shown: 
  * Approve: the row becomes the approver's, at their tier's weight, with where it came from kept.
  * `text` (single id only) corrects the wording first. Rows that are not waiting are skipped.
  */
-export async function approvePending(ids: string[], approver: { email: string; teacher: Teacher }, opts: { text?: string } = {}): Promise<{ ok: boolean; approved: number; skipped: number; error?: string }> {
-  if (!mayApprove(approver.teacher)) return { ok: false, approved: 0, skipped: 0, error: 'Only Jon or a named teacher can approve what she learned.' }
+export async function approvePending(ids: string[], approver: { email: string; teacher: Teacher }, opts: { text?: string; anyTeacher?: boolean } = {}): Promise<{ ok: boolean; approved: number; skipped: number; error?: string }> {
+  // `anyTeacher` (the Learning tab on Today, Jon 2026-11-30: "CCS, Ops, Admin can teach Eve"): one fact at
+  // a time, anyone on a teaching team may stand behind it at their own tier's weight. The bulk list in
+  // Settings stays with Jon and the named teachers.
+  const teamCheck = !!opts.anyTeacher && !!approver.teacher?.teacher && (ids || []).length === 1
+  if (!mayApprove(approver.teacher) && !teamCheck) return { ok: false, approved: 0, skipped: 0, error: 'Only Jon or a named teacher can approve what she learned.' }
   const want = Array.from(new Set((ids || []).map(String).filter(Boolean))).slice(0, 300)
   if (!want.length) return { ok: false, approved: 0, skipped: 0, error: 'nothing selected' }
   const db = supabaseAdmin()
@@ -181,8 +186,9 @@ export async function approvePending(ids: string[], approver: { email: string; t
 }
 
 /** Reject: out of every prompt from today, marked with who and when. Never deleted. */
-export async function rejectPending(ids: string[], approver: { email: string; teacher: Teacher }): Promise<{ ok: boolean; rejected: number; error?: string }> {
-  if (!mayApprove(approver.teacher)) return { ok: false, rejected: 0, error: 'Only Jon or a named teacher can reject what she learned.' }
+export async function rejectPending(ids: string[], approver: { email: string; teacher: Teacher }, opts: { anyTeacher?: boolean } = {}): Promise<{ ok: boolean; rejected: number; error?: string }> {
+  const teamCheck = !!opts.anyTeacher && !!approver.teacher?.teacher && (ids || []).length === 1
+  if (!mayApprove(approver.teacher) && !teamCheck) return { ok: false, rejected: 0, error: 'Only Jon or a named teacher can reject what she learned.' }
   const want = Array.from(new Set((ids || []).map(String).filter(Boolean))).slice(0, 300)
   if (!want.length) return { ok: false, rejected: 0, error: 'nothing selected' }
   const db = supabaseAdmin()

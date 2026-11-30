@@ -28,7 +28,9 @@ async function post(body: any): Promise<{ ok: boolean; error?: string }> {
   } catch { return { ok: false, error: 'Could not reach the server.' } }
 }
 
-export function TrainEve() {
+// `checksOnly` (2026-11-30): inside the Learning tab on Today, which has its own questions and Teach box,
+// only the safety calls are drawn — and nothing at all when there are none.
+export function TrainEve({ checksOnly = false }: { checksOnly?: boolean } = {}) {
   const { data } = useCachedFetch<Resp>(URL, { ttl: 120_000, persist: false })
   const [gone, setGone] = useState<Record<string, true>>({})
   const [busy, setBusy] = useState('')
@@ -39,8 +41,9 @@ export function TrainEve() {
   const [saved, setSaved] = useState(false)
   if (!data?.ok || !data.can) return null
   const checks = (data.checks || []).filter(c => !gone['c:' + c.key])
-  const questions = (data.questions || []).filter(q => !gone['q:' + q.id])
+  const questions = checksOnly ? [] : (data.questions || []).filter(q => !gone['q:' + q.id])
   const n = checks.length + questions.length
+  if (checksOnly && !checks.length) return null
 
   const run = async (id: string, body: any) => {
     setBusy(id); setErr('')
@@ -62,7 +65,7 @@ export function TrainEve() {
   return (
     <section>
       <h2 className="text-[11px] font-bold uppercase tracking-wider mb-1.5 px-1 flex items-center gap-2 text-muted">
-        <GraduationCap size={13} /> Train Eve <span className="tabular-nums">{n}</span>
+        <GraduationCap size={13} /> {checksOnly ? 'Calls she is not sure of' : 'Train Eve'} <span className="tabular-nums">{n}</span>
         <Link href="/eve?tab=inbox" className="ml-auto normal-case tracking-normal font-medium hover:text-ink">Eve inbox</Link>
       </h2>
       <div className="rounded-2xl border border-line bg-white divide-y divide-line">
@@ -108,12 +111,12 @@ export function TrainEve() {
           )
         })}
         {n === 0 ? <p className="px-3 py-2 text-[12px] text-muted">Nothing she is unsure of right now.</p> : null}
-        <div className="px-3 py-2 flex flex-wrap items-center gap-1.5">
+        {checksOnly ? null : <div className="px-3 py-2 flex flex-wrap items-center gap-1.5">
           <input className={INPUT + ' flex-1 min-w-[200px]'} placeholder="Teach Eve one thing — e.g. At Elser, building security cannot enter a private unit." value={teach}
             onChange={e => { setTeach(e.target.value); setSaved(false) }} onKeyDown={e => { if (e.key === 'Enter') doTeach() }} />
           <button className={DARK} disabled={busy === 'teach' || !teach.trim()} onClick={doTeach}>{busy === 'teach' ? <Loader2 size={11} className="animate-spin" /> : null}Teach</button>
           {saved ? <span className="text-[12px] text-emerald-700 inline-flex items-center gap-1"><Check size={12} /> Saved with your name</span> : null}
-        </div>
+        </div>}
         {err ? <p className="px-3 py-2 text-[12px] text-rose-700">{err}</p> : null}
       </div>
     </section>
