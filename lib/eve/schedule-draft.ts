@@ -94,7 +94,7 @@ export async function draftDay(dateIn?: string | null, marketArg?: string | null
 export type WeekDraftOut = {
   ok: boolean; from: string; to: string; market: string | null
   basis: string
-  days: { date: string; day: string; market: string; cleans: number; need: number; drafted: number; short: number; names: string[]; homebase: number | null }[]
+  days: { date: string; day: string; market: string; cleans: number; need: number; usuallyOn: number | null; drafted: number; short: number; names: string[]; homebase: number | null }[]
   people: { name: string; role: string; market: string | null; days: number; on: string[]; buildings: string[] }[]
   notes: string[]
   text: string
@@ -123,11 +123,18 @@ export async function draftWeekSchedule(fromIn?: string | null, marketArg?: stri
   if (plan.rosterPublishedThrough && plan.rosterPublishedThrough >= from) notes.push(`Homebase is published through ${plan.rosterPublishedThrough}; where it is, compare the draft with it before changing anyone's day.`)
   else notes.push('Homebase has nothing published for this week yet, so the draft is from who usually works each weekday.')
   const markets = market ? [market] : IN_HOUSE
+  // The need is the KPI's; the team's own practice is fewer people doing more cleans each. Say both.
+  for (const m of markets) {
+    const mine = w.perDay.filter(d => d.market === m)
+    const need = mine.reduce((a, d) => a + d.need, 0), per = study.practice.cleansPerPersonDay[m]
+    const cleansWk = mine.reduce((a, d) => a + d.cleans, 0)
+    if (per && need > 0 && cleansWk / need < per.med - 0.4) notes.push(`${m}: the people needed are the KPI's (${Math.round((cleansWk / need) * 10) / 10} cleans a person). The team usually runs ${per.med} cleans a person and ${per.p90} on a heavy day, so a day marked short may still be covered the way it usually is.`)
+  }
   const text = markets.map(m => { const t = weekText(w, m); return t ? `${m}\n${t}` : '' }).filter(Boolean).join('\n\n')
   return {
     ok: true, from, to: dates[6], market,
     basis: `People needed each day are the next-week plan's (${plan.basis.slice(0, 220)}). Who is on comes from the last ${study.weeks} weeks of finished work: each cleaner on the weekdays they usually work, five days at most; supervisors and maintenance on their own usual weekdays.`,
-    days: w.perDay.map(d => ({ date: d.date, day: label(d.date), market: d.market, cleans: d.cleans, need: d.need, drafted: d.drafted, short: d.short, names: d.names, homebase: hb[d.market + '|' + d.date] ?? null })),
+    days: w.perDay.map(d => ({ date: d.date, day: label(d.date), market: d.market, cleans: d.cleans, need: d.need, usuallyOn: study.practice.peopleByDow[d.market]?.[dowOf(d.date)] ?? null, drafted: d.drafted, short: d.short, names: d.names, homebase: hb[d.market + '|' + d.date] ?? null })),
     people: w.rows.map(r => ({ name: r.name, role: r.role, market: r.market, days: r.days, on: dates.filter(d => w.grid[r.name]?.[d] && w.grid[r.name][d] !== 'OFF').map(d => DOW[dowOf(d)] + (w.grid[r.name][d] === 'W?' ? '?' : '')), buildings: r.buildings })),
     notes, text,
   }

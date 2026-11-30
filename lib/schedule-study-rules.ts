@@ -344,9 +344,9 @@ export type WeekDraft = {
 }
 
 /**
- * Cleaners are placed against the need, heaviest day first, each on the weekdays they usually work
- * and never more than `maxDays`; a day still short takes whoever has days left, marked "W?" so the
- * reader sees it is not their usual day. Supervisors and maintenance keep their usual weekdays —
+ * Cleaners are placed against the need, each on the weekdays they usually work and never more than
+ * `maxDays`; a day still short takes whoever has days left, marked "W?" so the reader sees it is not
+ * their usual day. With too few person-days for the week, the shortage is spread across the days. Supervisors and maintenance keep their usual weekdays —
  * they are not counted against the cleans. A name in `fixed[date]` is on, whatever the pattern.
  */
 export function draftWeek(needs: WeekNeed[], people: PersonShape[], opts: { maxDays?: number; fixed?: Record<string, string[]> } = {}): WeekDraft {
@@ -363,20 +363,37 @@ export function draftWeek(needs: WeekNeed[], people: PersonShape[], opts: { maxD
   // Supervisors and maintenance: their own usual weekdays.
   for (const p of crew) if (p.role !== 'cleaner') for (const d of dates) if (p.weekdays[dowOf(d)] >= USUAL || isFixed(p.name, d)) put(p.name, d, 'W')
   const perDay: WeekDraft['perDay'] = []
-  const order = needs.slice().sort((a, b) => b.need - a.need || a.date.localeCompare(b.date))
   const result: Record<string, string[]> = {}
-  for (const n of order) {
-    const i = dowOf(n.date)
-    const pool = crew.filter(p => p.role === 'cleaner' && p.market === n.market)
-    const names: string[] = []
-    for (const p of pool) if (isFixed(p.name, n.date)) { put(p.name, n.date, 'W'); names.push(p.name) }
-    const usual = pool.filter(p => !names.includes(p.name) && p.weekdays[i] >= 0.25).sort((a, b) => b.weekdays[i] - a.weekdays[i] || used[a.name] - used[b.name])
-    for (const p of usual) { if (names.length >= n.need) break; if (used[p.name] >= maxDays) continue; put(p.name, n.date, 'W'); names.push(p.name) }
-    if (names.length < n.need) {
-      const rest = pool.filter(p => !names.includes(p.name) && used[p.name] < maxDays).sort((a, b) => used[a.name] - used[b.name] || b.daysPerWeek - a.daysPerWeek)
-      for (const p of rest) { if (names.length >= n.need) break; put(p.name, n.date, 'W?'); names.push(p.name) }
+  for (const market of Array.from(new Set(needs.map(n => n.market)))) {
+    const mine = needs.filter(n => n.market === market)
+    const pool = crew.filter(p => p.role === 'cleaner' && p.market === market)
+    const on: Record<string, string[]> = {}
+    for (const n of mine) { on[n.date] = []; for (const p0 of pool) if (isFixed(p0.name, n.date)) { put(p0.name, n.date, 'W'); on[n.date].push(p0.name) } }
+    // WHEN THERE ARE NOT ENOUGH PERSON-DAYS, EVERY DAY IS SHORT A LITTLE — NOT ONE DAY EMPTY. Filling the
+    // heaviest day first to its full need left a Friday with nobody on it (the first live draft, Dec 6
+    // week, Miami). Each day's first target is its share of the person-days there are; what is left
+    // after that goes, one person at a time, to whichever day is furthest from its need.
+    const supply = pool.length * maxDays
+    const total = mine.reduce((a, n) => a + n.need, 0)
+    const target: Record<string, number> = {}
+    for (const n of mine) target[n.date] = total > supply && total > 0 ? Math.min(n.need, Math.max(n.need > 0 ? 1 : 0, Math.floor((n.need * supply) / total))) : n.need
+    const pick = (n: WeekNeed, usualOnly: boolean): boolean => {
+      const i = dowOf(n.date)
+      const free = pool.filter(p => !on[n.date].includes(p.name) && used[p.name] < maxDays)
+      const usual = free.filter(p => p.weekdays[i] >= 0.25).sort((a, b) => b.weekdays[i] - a.weekdays[i] || used[a.name] - used[b.name])
+      if (usual.length) { put(usual[0].name, n.date, 'W'); on[n.date].push(usual[0].name); return true }
+      if (usualOnly) return false
+      const rest = free.sort((a, b) => used[a.name] - used[b.name] || b.daysPerWeek - a.daysPerWeek)
+      if (!rest.length) return false
+      put(rest[0].name, n.date, 'W?'); on[n.date].push(rest[0].name); return true
     }
-    result[n.market + '|' + n.date] = names
+    const heavyFirst = mine.slice().sort((a, b) => b.need - a.need || a.date.localeCompare(b.date))
+    for (const usualOnly of [true, false]) for (const n of heavyFirst) while (on[n.date].length < target[n.date] && pick(n, usualOnly)) { /* one more */ }
+    for (let guard = 0; guard < 200; guard++) {
+      const open = mine.filter(n => on[n.date].length < n.need).sort((a, b) => (b.need - on[b.date].length) - (a.need - on[a.date].length) || a.date.localeCompare(b.date))
+      if (!open.some(n => pick(n, false))) break
+    }
+    for (const n of mine) result[market + '|' + n.date] = on[n.date]
   }
   for (const n of needs.slice().sort((a, b) => a.date.localeCompare(b.date) || a.market.localeCompare(b.market))) {
     const names = result[n.market + '|' + n.date] || []
