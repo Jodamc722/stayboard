@@ -79,7 +79,7 @@ export function ScheduleSuggesterButton() {
     <>
       <button onClick={() => setOpen(true)}
         className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-ink text-white text-[12.5px] font-bold">
-        <Wand2 size={14} /> Suggest<span className="hidden sm:inline">&nbsp;a schedule</span>
+        <Wand2 size={14} /> <span>Suggest<span className="hidden sm:inline"> a schedule</span></span>
       </button>
       {open && typeof document !== 'undefined' ? createPortal(
         <ScheduleSuggester initialDate={startDate} onClose={() => { setOpen(false); if (pushed) window.location.reload() }} onPushed={() => setPushed(true)} />,
@@ -238,7 +238,10 @@ export function ScheduleSuggester({ onClose, onPushed, initialDate }: { onClose:
   // The 30-day habits (home markets + affinity) also arrive after the first pass; suggest again
   // with them, or a Broward cleaner is placed in Miami before we knew where she works.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (rows.length && habits) resuggest() }, [habits])
+  // Also when the DAY lands after the habits did (the usual order on a slow day load): the load above
+  // ran with the markets it had when the pop-up opened — the Breezeway region, "Broward" for nearly
+  // everyone — so Miami's own cleaners read as crossing over (seen 2026-11-30 on Wed 12/2).
+  useEffect(() => { if (!loading && rows.length && habits) resuggest() }, [habits, loading])
   const toggleWorking = (id: number) => {
     const next = working.includes(id) ? working.filter(x => x !== id) : working.concat(id)
     setWorking(next)

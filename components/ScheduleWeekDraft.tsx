@@ -48,7 +48,7 @@ export function ScheduleWeekDraftButton() {
   return (
     <>
       <button onClick={() => setOpen(true)} className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-line bg-white text-ink text-[12.5px] font-bold hover:border-ink/40">
-        <CalendarDays size={14} /> <span className="hidden sm:inline">Suggest the&nbsp;</span>week
+        <CalendarDays size={14} /> <span><span className="hidden sm:inline">Suggest the </span>week</span>
       </button>
       {open && typeof document !== 'undefined' ? createPortal(<ScheduleWeekDraft initialFrom={start} onClose={() => setOpen(false)} />, document.body) : null}
     </>
@@ -129,7 +129,7 @@ export function ScheduleWeekDraft({ onClose, initialFrom }: { onClose: () => voi
     <tr key={p.name} className="border-t border-line">
       <td className="py-1.5 pr-2 align-top min-w-[150px]">
         <p className="text-[12.5px] font-bold text-ink leading-tight">{short(p.name)} <span className={'font-semibold tabular-nums ' + (daysOn(p.name) > 5 ? 'text-amber-700' : 'text-muted')}>{daysOn(p.name)}d</span></p>
-        <p className="text-[11px] text-muted leading-tight">{p.usual.length ? p.usual.join(' ') : 'no fixed days'}{p.buildings.length ? ' · ' + p.buildings.join(', ') : ''}</p>
+        <p className="text-[11px] text-muted leading-tight">{p.usual.length ? p.usual.join(' ') : 'days vary'}{p.buildings.length ? ' · ' + p.buildings.join(', ') : ''}</p>
       </td>
       {dates.map(d => <td key={d} className="p-0.5 align-top min-w-[58px]">{cellBtn(p, d)}</td>)}
     </tr>
@@ -214,21 +214,20 @@ export function ScheduleWeekDraft({ onClose, initialFrom }: { onClose: () => voi
 
               {data.notes.length ? (
                 <ul className="mt-2 text-[12px] text-muted list-disc pl-4 space-y-0.5">
-                  {data.notes.filter(n => !/short —/.test(n) && (n.indexOf(market) >= 0 || !MARKETS.some(m => n.startsWith(m + ':')))).slice(0, 6).map((n, i) => <li key={i}>{n}</li>)}
+                  {data.notes.filter(n => !/short —/.test(n) && !/^Not their usual day/.test(n) && (n.indexOf(market) >= 0 || !MARKETS.some(m => n.startsWith(m + ':')))).slice(0, 6).map((n, i) => <li key={i}>{n}</li>)}
                 </ul>
               ) : null}
             </div>
 
             <div className="px-4 py-2.5 border-t border-line flex items-center gap-2 flex-wrap">
               {saved ? (
-                <p className={'text-[12px] font-semibold ' + (saved.ok ? 'text-emerald-700' : 'text-amber-800')}>
+                <p className={'text-[12px] font-semibold flex-1 min-w-[220px] ' + (saved.ok ? 'text-emerald-700' : 'text-amber-800')}>
                   {saved.ok ? <Check size={13} className="inline -mt-0.5 mr-1" /> : <AlertTriangle size={13} className="inline -mt-0.5 mr-1" />}{saved.text}
                 </p>
-              ) : <p className="text-[12px] text-muted">{changed ? 'Changed from the suggestion.' : 'This is the suggestion as drafted.'} Saving marks each day Working or OFF on the Week plan roster for both markets.</p>}
-              <span className="flex-1" />
-              {changed ? <button onClick={reset} disabled={busy} className="text-[12.5px] font-semibold px-3 h-9 rounded-xl border border-line inline-flex items-center gap-1.5"><RotateCcw size={13} /> Back to the suggestion</button> : null}
+              ) : <p className="text-[12px] text-muted flex-1 min-w-[220px]">{changed ? 'Changed from the suggestion.' : 'This is the suggestion as drafted.'} Saving marks each day Working or OFF on the Week plan roster for both markets.</p>}
+              {changed ? <button onClick={reset} disabled={busy} className="text-[12.5px] font-semibold px-3 h-9 rounded-xl border border-line inline-flex items-center gap-1.5 whitespace-nowrap"><RotateCcw size={13} /> Undo changes</button> : null}
               <button onClick={onClose} disabled={busy} className="text-[12.5px] font-semibold px-3 h-9 rounded-xl border border-line">Close</button>
-              <button onClick={save} disabled={busy} className="text-[12.5px] font-bold px-3 h-9 rounded-xl bg-ink text-white disabled:bg-line disabled:text-faint inline-flex items-center gap-1.5">
+              <button onClick={save} disabled={busy} className="text-[12.5px] font-bold px-3 h-9 rounded-xl bg-ink text-white disabled:bg-line disabled:text-faint inline-flex items-center gap-1.5 whitespace-nowrap">
                 {busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />} Save to the roster
               </button>
             </div>
