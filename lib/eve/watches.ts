@@ -603,8 +603,17 @@ export async function setWatch(key: string, patch: { enabled?: boolean; cooldown
   if (patch.cooldownHours != null) row.cooldown_hours = Math.min(Math.max(Math.round(Number(patch.cooldownHours) || w.cooldownHours), 1), 24 * 30)
   if (patch.rungOverride !== undefined) row.rung_override = patch.rungOverride == null ? null : Math.max(0, Math.min(4, Math.round(Number(patch.rungOverride))))
   try {
-    const { error } = await supabaseAdmin().from('eve_watches').upsert(row, { onConflict: 'key' })
-    if (error) return { ok: false, error: /column|constraint|schema cache/i.test(error.message) ? 'Run migration 102 first.' : error.message.slice(0, 200) }
+    // UPDATE, THEN INSERT — not an upsert (2026-11-30). The unique index on `key` is partial (WHERE key
+    // IS NOT NULL), which ON CONFLICT (key) cannot use, so every save from Settings failed with "Run
+    // migration 102 first" and no watch could be switched off: Jon asked for guest reply drafts off and
+    // the switch would not move.
+    const db = supabaseAdmin()
+    const { data: hit, error } = await db.from('eve_watches').update(row).eq('key', key).select('key')
+    if (error) return { ok: false, error: /column|schema cache/i.test(error.message) ? 'Run migration 102 first.' : error.message.slice(0, 200) }
+    if (!hit || !hit.length) {
+      const ins = await db.from('eve_watches').insert(row)
+      if (ins.error) return { ok: false, error: ins.error.message.slice(0, 200) }
+    }
     await logAgent({ action: w.action, rung: 0, allowed: true, mode: 'observe', reason: `watch ${key} changed: ${JSON.stringify(patch)}`, summary: w.title, by: 'chat', actor: by })
     return { ok: true }
   } catch (e: any) { return { ok: false, error: String(e?.message || e).slice(0, 200) } }
