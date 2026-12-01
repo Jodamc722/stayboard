@@ -147,7 +147,10 @@ function humanise(text: string, n: Record<string, string>): string {
 }
 
 function toMsg(x: any, n: Record<string, string>): Msg | null {
-  if (!x || x.type !== 'message' || x.subtype || x.bot_id) return null
+  // A MESSAGE WITH A PHOTO IS STILL A MESSAGE (2026-11-30 audit). Every message with a subtype was dropped,
+  // and a message sent with a photo or a file carries one (file_share): the field's "this is leaking, see
+  // photo" was never read. A reply also sent to the channel (thread_broadcast) was dropped the same way.
+  if (!x || x.type !== 'message' || (x.subtype && x.subtype !== 'file_share' && x.subtype !== 'thread_broadcast') || x.bot_id) return null
   const text = humanise(x.text, n)
   if (!text) return null
   return {
@@ -585,12 +588,18 @@ export async function runSlackWatch(opts?: { digest?: boolean; nudge?: boolean }
   const { inPostWindow } = await import('./room-gate')
   const night = !inPostWindow()
   let nightSkipped = 0
-  for (const ch of rooms) {
+  // THE ROOM READ LONGEST AGO GOES FIRST (2026-11-30 audit). Rooms were read in a fixed order with eight
+  // model calls for twelve rooms, and a room's bookmark moved before the model had read it: the rooms at
+  // the end of the list (leadership, customer care) lost every message of an hour in which the budget
+  // ran out. Now the bookmark moves only once the room was really read (or had nothing worth a call),
+  // and whichever room has waited longest is first in line the next hour.
+  const order = rooms.slice().sort((a, b) => Number(cursors[a.id] || 0) - Number(cursors[b.id] || 0))
+  for (const ch of order) {
     const msgs = await history(ch.id, cursors[ch.id] || String(Math.floor((Date.now() - 36 * 3600_000) / 1000)))
     if (!msgs.length) continue
     if (night && !msgs.some(m => GUEST_ASK_SIG.test(m.text))) { nightSkipped++; continue }
     out.read += msgs.length
-    cursors[ch.id] = msgs[msgs.length - 1].ts
+    const readTo = msgs[msgs.length - 1].ts
 
     // ---- 3a. THE CHANNEL CLOSES LOOPS TOO (Sulaman, 2026-09-19 and again 2026-09-25: "please check
     // the whole channel instead of just the message thread. This issue was resolved by George
@@ -618,7 +627,7 @@ export async function runSlackWatch(opts?: { digest?: boolean; nudge?: boolean }
 
     // Candidates: a message with a signal, plus the thread it lives in, so the model sees replies.
     const cands = msgs.filter(m => signals(m.text).length)
-    if (!cands.length) continue
+    if (!cands.length) { cursors[ch.id] = readTo; continue }
     out.candidates += cands.length
     const batch = cands.slice(-MAX_CANDIDATES_PER_CALL)
     const withThreads: Msg[] = []
@@ -634,6 +643,7 @@ export async function runSlackWatch(opts?: { digest?: boolean; nudge?: boolean }
     out.modelCalls++
     const res = await readChannel(ch, withThreads, open.filter(i => i.channel === ch.id && i.status === 'open'))
     if (!res || res.error) { out.notes.push(`#${ch.label}: ${res?.error || 'no model'}`); continue }
+    cursors[ch.id] = readTo
 
     // Items.
     for (const it of (Array.isArray(res.items) ? res.items : []).slice(0, 40)) {

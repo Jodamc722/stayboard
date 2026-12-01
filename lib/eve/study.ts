@@ -65,6 +65,17 @@ function parseJson(raw: string): any | null {
 
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 
+/** An answer cut off before its closing brace: keep every rule that was written whole. */
+function salvageRules(raw: string): any | null {
+  const rules: { text: string; section: string }[] = []
+  const re = /\{\s*"text"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"section"\s*:\s*"((?:[^"\\]|\\.)*)"\s*\}/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(String(raw || '')))) {
+    try { rules.push({ text: JSON.parse('"' + m[1] + '"'), section: JSON.parse('"' + m[2] + '"') }) } catch { /* a broken escape: skip that one */ }
+  }
+  return rules.length ? { rules, conflicts: [], questions: [] } : null
+}
+
 // ---- The receipt ---------------------------------------------------------------------------------
 //
 // Stored in eve_knowledge rather than a new table, for the same reason lib/eve/ask.ts reuses
@@ -200,14 +211,17 @@ export async function studyDoc(docId: string, opts: { force?: boolean; by?: stri
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({
         model: await modelFor('learn'),
-        max_tokens: 3000,
+        // 3000 cut a full answer (twenty rules, the disagreements, the gaps) mid-JSON and the whole reading
+        // was thrown away ("could not read the model response", the first SOP, 2026-11-30).
+        max_tokens: 8000,
         system: SYSTEM,
         messages: [{ role: 'user', content: USER }],
       }),
     })
     const d: any = await r.json().catch(() => ({}))
     if (!r.ok) return empty({ ok: false, title: str(doc.title), error: str(d?.error?.message) || `anthropic ${r.status}` })
-    parsed = parseJson(Array.isArray(d?.content) ? d.content.map((x: any) => x?.text || '').join('') : '')
+    const raw = Array.isArray(d?.content) ? d.content.map((x: any) => x?.text || '').join('') : ''
+    parsed = parseJson(raw) || salvageRules(raw)
   } catch (e: any) {
     return empty({ ok: false, title: str(doc.title), error: String(e?.message || e).slice(0, 200) })
   }
