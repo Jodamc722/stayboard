@@ -43,6 +43,7 @@ import { saveMemory, loadMemories, words } from './memory'
 import { askQuestion } from './questions'
 import { chunkDoc } from './docs'
 import { aiFetch } from '@/lib/ai-usage'
+import { isSopSource, teamsOfSop } from './sop-text'
 
 const db = () => supabaseAdmin()
 
@@ -151,7 +152,7 @@ export async function studyDoc(docId: string, opts: { force?: boolean; by?: stri
 
   let doc: any = null
   try {
-    const { data } = await db().from('eve_docs').select('id,title,category,body,active,updated_at').eq('id', docId).maybeSingle()
+    const { data } = await db().from('eve_docs').select('id,title,category,source,body,active,updated_at').eq('id', docId).maybeSingle()
     doc = data
   } catch { /* handled below */ }
   if (!doc) return empty({ ok: false, error: 'document not found' })
@@ -159,6 +160,12 @@ export async function studyDoc(docId: string, opts: { force?: boolean; by?: stri
 
   const body = str(doc.body)
   const fp = fingerprint(body)
+  // A COMPANY SOP BROUGHT IN FROM THE ONBOARDING APP (lib/eve/sop-study.ts, 2026-11-30) is read the same
+  // way, and what it says WAITS: each rule is filed unconfirmed and put in front of the team that works
+  // that way ("Teach Eve" on Today: still true / not true any more). The SOPs were written in June; the
+  // team saying which lines still hold is the lesson. Nothing from one becomes a standing rule on its own.
+  const asks = isSopSource(doc.source)
+  const sopTeams = asks ? teamsOfSop(str(doc.title), str(doc.source)) : []
   if (!opts.force) {
     const prior = await getReceipt(docId)
     if (prior && prior.fingerprint === fp) {
@@ -235,12 +242,12 @@ export async function studyDoc(docId: string, opts: { force?: boolean; by?: stri
       text,
       why: `From the document "${str(doc.title)}"${r?.section ? `, section "${str(r.section).slice(0, 80)}"` : ''}.`,
       scope: 'portfolio',
-      weight: 7,
+      weight: asks ? 6 : 7,
       source: 'doc',
-      confidence: 0.9,
+      confidence: asks ? 0.7 : 0.9,
       created_by: opts.by || 'eve-study',
       // The citation the prompt prints: "<title> › <section>, updated <date>" (memory.ts memoryCitation).
-      evidence: { doc_id: docId, title: str(doc.title).slice(0, 160), section: str(r?.section).slice(0, 120), doc_updated_at: doc.updated_at || null },
+      evidence: { doc_id: docId, title: str(doc.title).slice(0, 160), section: str(r?.section).slice(0, 120), doc_updated_at: doc.updated_at || null, ...(asks ? { status: 'pending', teams: sopTeams } : {}) },
     }).catch(() => ({ ok: false } as any))
     if (saved?.ok) {
       learned.push(text.slice(0, 120))
@@ -263,7 +270,7 @@ export async function studyDoc(docId: string, opts: { force?: boolean; by?: stri
   // for what she read, so the learning audit could not say whether a playbook stuck. One probe per
   // NEW rule, at most eight per document (each is a small model call, and an upload is waiting on
   // this); the rest are picked up as rules without a probe.
-  if (freshIds.length) {
+  if (freshIds.length && !asks) {
     try {
       const { probeForMemory } = await import('./learning-audit')
       for (const id of freshIds.slice(0, 8)) { try { await probeForMemory(id, 'rule') } catch { /* the rule stands without its probe */ } }
@@ -290,6 +297,18 @@ export async function studyDoc(docId: string, opts: { force?: boolean; by?: stri
       mw.forEach(w => { if (wb.has(w)) inter++ })
       return inter / (wb.size + mw.size - inter) >= 0.6
     }).map(m => str(m.id)).slice(0, 3)
+    // From a company SOP the disagreement is one card with both sides, for the team to settle with a tap
+    // ("Teach Eve"), not a question: five questions wait at a time and a library of SOPs has more than that.
+    if (asks) {
+      const kept = await saveMemory({
+        kind: 'rule', text: docSays.slice(0, 600),
+        why: `From the document "${str(doc.title)}". It disagrees with what she has been working on.`,
+        scope: 'portfolio', weight: 6, source: 'doc', confidence: 0.6, created_by: opts.by || 'eve-study',
+        evidence: { doc_id: docId, title: str(doc.title).slice(0, 160), doc_updated_at: doc.updated_at || null, status: 'pending', teams: sopTeams, disputed_text: weBelieve.slice(0, 300), ...(memoryIds[0] ? { conflicts_with: memoryIds[0] } : {}) },
+      }).catch(() => ({ ok: false } as any))
+      if (kept?.ok) raised.push(`conflict: ${docSays.slice(0, 90)}`)
+      continue
+    }
     const res = await askQuestion({
       question: `"${str(doc.title)}" says: ${docSays}. But I've been working on: ${weBelieve}. Which one is right?`.slice(0, 500),
       why: str(c?.why_it_matters).trim() || 'These cannot both be true, and I am currently acting on the older one.',

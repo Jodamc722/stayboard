@@ -111,6 +111,43 @@ export function pickFor<T extends Askable>(team: LearnTeam | null, items: T[], l
     .slice(0, Math.max(0, limit))
 }
 
+// ---- The cards one person is dealt ----------------------------------------------------------------------
+
+export type DealCard = {
+  id: string; teams: LearnTeam[]; at: string
+  /** 'q' a question she asked · 'sop' a line read in a written SOP · 'heard' something overheard in a Slack room. */
+  type: 'q' | 'sop' | 'heard'
+  /** Handed to this person by a colleague ("Don't know" → a name). */
+  passedTo?: string | null
+  /** People who stepped aside from it. They are not shown it again. */
+  skips?: string[]
+  /** How much it is worth a tap (factWorth). Overheard cards below 2 are never dealt. */
+  worth?: number
+  /** Admin only, whatever the team (a contradiction in what she was taught). */
+  adminOnly?: boolean
+}
+
+/**
+ * The order one person is dealt cards in. First what a colleague handed them, then her own questions,
+ * then the written SOPs, then what she overheard; inside each, their own team's before what anyone can
+ * answer. Never: something they stepped aside from, another team's card nobody handed them, an overheard
+ * line that only says who posts where, or (unless they are admin) a contradiction.
+ */
+export function dealFor<T extends DealCard>(me: { email: string; team: LearnTeam | null; admin?: boolean }, cards: T[], limit: number): T[] {
+  const mine = lc(me.email)
+  const admin = !!me.admin || me.team === 'admin'
+  const handed = (c: T) => !!c.passedTo && lc(c.passedTo) === mine
+  const teamRank = (c: T) => (me.team && c.teams.includes(me.team) ? 0 : !c.teams.length ? 1 : 2)
+  const typeRank = (c: T) => (c.type === 'q' ? 0 : c.type === 'sop' ? 1 : 2)
+  return cards
+    .filter(c => !(c.skips || []).map(lc).includes(mine))
+    .filter(c => handed(c) || ((admin || (!c.adminOnly && teamRank(c) < 2)) && !(c.type === 'heard' && (c.worth ?? 0) < 2)))
+    // Handed to somebody else: theirs first. It comes back to everyone if they pass it on or step aside.
+    .filter(c => handed(c) || !c.passedTo || admin)
+    .sort((a, b) => (handed(a) ? 0 : 1) - (handed(b) ? 0 : 1) || typeRank(a) - typeRank(b) || teamRank(a) - teamRank(b) || (b.worth ?? 0) - (a.worth ?? 0) || (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+    .slice(0, Math.max(0, limit))
+}
+
 // ---- The count ----------------------------------------------------------------------------------------
 
 export type LearnKind = 'answer' | 'lesson' | 'confirm' | 'reject'
@@ -171,6 +208,31 @@ export function boardLines(t: Tally, other: Record<string, number>, zeros: boole
   })
   const unranked = zeros ? t.people.filter(p => p.total === 0).map(p => line(p, null)) : []
   return { ranked, unranked }
+}
+
+// ---- What is worth putting in front of a person ---------------------------------------------------------
+
+const NARRATION = /^(?:the )?(?:[A-Z][\w.'’-]+ ){1,3}(?:posts?|posted|updates?|updated|reports?|reported|shares?|shared|tags?|tagged|sends?|sent|confirms?|confirmed|asks?|asked|announces?|announced|notif(?:ies|ied)|assigns?|assigned|coordinates?|handles?|manages?)\b|\b(?:in|to) (?:this|the) (?:channel|room|chat)\b|\bare (?:posted|reported|shared|announced) (?:in|to)\b/
+/** A sentence that only describes who posts what where ("Karla posts the assignments in this channel"). Nobody learns from checking it. */
+export function isNarration(text: string): boolean { return NARRATION.test(String(text || '').trim()) }
+
+/**
+ * How much a thing she overheard is worth a person's tap, highest first: a rule or a decision before an
+ * observation, never a description of who posts where, and not something said months ago.
+ */
+export function factWorth(f: { kind?: string | null; text: string; at?: string | null }, now: number = Date.now()): number {
+  const kind = lc(f.kind)
+  let w = kind === 'rule' || kind === 'decision' || kind === 'correction' ? 3 : kind === 'preference' ? 2 : 1
+  if (isNarration(f.text)) w -= 3
+  const age = f.at ? (now - Date.parse(String(f.at))) / 86400000 : 0
+  if (Number.isFinite(age) && age > 60) w -= 1
+  return w
+}
+
+/** A question that takes Yes or No: it opens with a helping verb and is one sentence. */
+export function isYesNo(question: string): boolean {
+  const last = String(question || '').trim().split(/(?<=[.!?:”"])\s+/).pop() || ''
+  return /^(?:should|shall|is|are|was|were|do|does|did|can|could|may|will|would|have|has)\b[^?]*\?$/i.test(last.trim())
 }
 
 /** "Maria G." from a profile name, or the mailbox name when there is none. */

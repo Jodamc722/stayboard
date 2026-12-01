@@ -17,7 +17,7 @@ import {
 import { reviewStats, channelLine, NEVER_BLEND } from './reviews'
 import { LIVE_STAY_STATUSES, channelFeeOf, NET_BASIS_NOTE } from '@/lib/basis'
 import { isOwnerOrFriendsFamily } from '@/lib/owner-audit'
-import { loadMemories, saveMemory, normKind, MEMORY_KINDS } from './memory'
+import { loadMemories, saveMemory, normKind, MEMORY_KINDS, isPendingMemory } from './memory'
 import { METRICS } from './metrics'
 import { computeTrend, anomalyScan } from './trends'
 import { createRecommendation, scorecard } from './recommendations'
@@ -460,7 +460,14 @@ export const CORE_TOOLS: EveTool[] = [
       // searching for it. The text now goes into the query two ways and the results are merged:
       // full-text on the memory itself (word forms: "cleans" finds "cleaning") and a plain
       // contains-match on text / why / scope (fragments: "Botan", "1205") — the old reach, kept.
-      const cols = 'id,kind,text,why,scope,weight,source,use_count,created_at'
+      const cols = 'id,kind,text,why,scope,weight,source,use_count,created_at,expires_on,evidence'
+      // EXPIRED AND REJECTED ROWS ARE NOT KNOWLEDGE (2026-11-30 audit): the search filtered only on
+      // superseded_by, so a line a person had rejected still came back, with nothing saying so. They are
+      // left out, and every row now says whether a person stands behind it.
+      const today = new Date().toISOString().slice(0, 10)
+      const tidy = (rows: any[]) => rows
+        .filter(r => !(r.expires_on && String(r.expires_on) < today) && String(r?.evidence?.status || '') !== 'rejected')
+        .map(({ evidence, expires_on, ...r }: any) => ({ ...r, status: isPendingMemory({ source: r.source, evidence }) ? 'unconfirmed: nobody has checked this' : 'confirmed', ...(expires_on ? { expires_on } : {}) }))
       const base = () => {
         let q = ctx.db.from('eve_memory').select(cols).is('superseded_by', null)
         if (input?.kind) q = q.eq('kind', normKind(input.kind))
@@ -472,7 +479,7 @@ export const CORE_TOOLS: EveTool[] = [
       if (!query) {
         const { data, error } = await ordered(base())
         if (error) return { error: 'Memory not set up yet — migration 045 has not been run.' }
-        const rows = ((data as any[]) || [])
+        const rows = tidy((data as any[]) || [])
         return { count: Math.min(rows.length, lim), truncated: rows.length > lim, memories: rows.slice(0, lim) }
       }
       const like = query.replace(/[%_,()*"\\]/g, ' ').replace(/\s+/g, ' ').trim()
@@ -492,8 +499,9 @@ export const CORE_TOOLS: EveTool[] = [
         merged.push(r)
       }
       merged.sort((a, b) => (Number(b.weight) || 0) - (Number(a.weight) || 0))
+      const found = tidy(merged)
       return {
-        count: Math.min(merged.length, lim), truncated: merged.length > lim, memories: merged.slice(0, lim),
+        count: Math.min(found.length, lim), truncated: found.length > lim, memories: found.slice(0, lim),
         searched: fts?.error ? 'contains-match only (full-text was unavailable)' : sub?.error ? 'full-text only' : 'full-text + contains-match, before the limit',
       }
     },

@@ -3,11 +3,14 @@ import 'server-only'
 // where the team will be required to teach Eve" · "CCS, Ops, Admin can teach Eve" · "she needs to learn,
 // they can teach her, she asks questions").
 //
-// One place, three teams. What a person sees there:
-//   SHE ASKS      the questions she has raised that their team can answer
-//   SHE HEARD     things she overheard in Slack and nobody has checked — "is this right?"
-//   TEACH         one sentence she should know
-//   THE WEEK      how many each person has taught her against the weekly target, by team
+// One place, three teams, ONE CARD AT A TIME (rebuilt 2026-11-30 after the audit: Jon, "the learning process
+// is weird and doesn't feel intuitive enough"). A person is dealt cards, in this order:
+//   HANDED TO THEM  a colleague tapped "Don't know" and picked their name
+//   SHE ASKS        a question she raised that their team can answer
+//   THE SOPs        a line read in a written company SOP: is that still how we work?
+//   SHE HEARD       a rule or a decision overheard in one of their team's Slack rooms (never "X posts Y here")
+// and under the cards one box to teach her a sentence. True / Not true / Don't know; the result is said
+// back, a check can be undone the same day, and the last thing they taught shows what she did with it.
 //
 // THE COUNT IS READ, NOT KEPT. No new table and no ledger to drift: an answer is an eve_questions row
 // with who answered it, a lesson is an eve_memory row a person created, a check is the verified_by /
@@ -17,12 +20,12 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { isSuperadmin, type Access } from '@/lib/access'
 import { getSetting, getSettingFresh, setSetting } from '@/lib/app-settings'
 import { saveMemory, STAFF_MAX_WEIGHT } from './memory'
-import { listQuestions, answerQuestion, dismissQuestion, questionTopic } from './questions'
-import { listPending, approvePending, rejectPending } from './memory-confirm'
+import { listQuestions, answerQuestion, dismissQuestion, questionTopic, passQuestion } from './questions'
+import { listPending, approvePending, rejectPending, undoCheck, passPending, type PendingFact } from './memory-confirm'
 import { teacherFor, identityOfAccess, teacherSource, type Teacher } from './teachers'
 import {
-  normLearning, teamOfRole, weekStartET, teamsOfTopic, teamOfRoom, pickFor, tally, shortName, TEAM_LABEL, TEAMS,
-  type LearnEvent, type LearnTeam, type Learner, type LearningCfg, type TeamRow,
+  normLearning, teamOfRole, weekStartET, teamsOfTopic, teamOfRoom, dealFor, factWorth, isYesNo, tally, shortName, TEAM_LABEL, TEAMS,
+  type LearnEvent, type LearnTeam, type Learner, type LearningCfg, type TeamRow, type DealCard,
 } from './learning-rules'
 
 export const LEARNING_KEY = 'eve_learning'
@@ -105,18 +108,44 @@ async function knownRooms(): Promise<Record<string, { label: string; team: Learn
   return out
 }
 
-export type LearnQuestion = { id: string; question: string; why: string | null; teams: LearnTeam[]; at: string }
-export type LearnFact = { id: string; text: string; where: string; speaker: string | null; said: string | null; quote: string | null; teams: LearnTeam[]; at: string }
+/** One thing put in front of one person. Nothing here names who said it in a room: the room and the day are enough to check it. */
+export type LearnCard = {
+  key: string; id: string
+  /** 'q' she asked a question · 'sop' a line read in a written SOP · 'heard' overheard in a Slack room. */
+  type: 'q' | 'sop' | 'heard'
+  text: string
+  /** One line under it: why she asks, or where it came from. */
+  note: string | null
+  /** The words it was taken from, when they were kept. */
+  quote: string | null
+  /** What she has been working on instead, when the card disagrees with it. */
+  other: string | null
+  /** A question that takes Yes or No. */
+  yesNo?: boolean
+  /** The colleague who handed it over. */
+  from: string | null
+}
 export type LearningTab = {
-  ok: boolean; can: boolean; canDismiss?: boolean; week?: string; target?: number
+  ok: boolean; can: boolean; admin?: boolean; week?: string; target?: number
   me?: { name: string; team: LearnTeam | null; teamLabel: string; total: number; answers: number; lessons: number; checks: number; met: boolean }
-  teams?: TeamRow[]
-  board?: { name: string; team: LearnTeam; total: number; met: boolean; me: boolean }[]
-  questions?: LearnQuestion[]; facts?: LearnFact[]
-  waiting?: { questions: number; facts: number }
+  /** This person's own team, one line. Names are on Scorecards, not here. */
+  team?: TeamRow | null
+  cards?: LearnCard[]
+  /** How many more are waiting for this person beyond the cards sent. */
+  more?: number
+  /** Colleagues a card can be handed to. */
+  mates?: { email: string; name: string; team: LearnTeam }[]
+  /** The last thing this person taught her, and what she has done with it since. */
+  last?: { text: string; used: number; tested: 'pass' | 'fail' | null } | null
+  /** Admins: page work that is not a card. */
+  desk?: { playbook: boolean; overheard: number; sops: number } | null
 }
 
-/** The tab for one person. `light` = the count only (the number on the tab), no lists. */
+const dayLabel = (iso: string | null | undefined): string => {
+  const d = new Date(str(iso)); return Number.isFinite(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' }) : ''
+}
+
+/** The tab for one person. `light` = the count only (the number on the tab), no cards. */
 export async function learningTab(access: Who, opts: { light?: boolean } = {}): Promise<LearningTab> {
   const cfg = await learningCfg()
   const me = await learnerOf(access, cfg)
@@ -128,51 +157,113 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
   const t = tally(events, onRoster || !me.team ? people : people.concat([{ email: me.email, name: me.name, team: me.team }]), cfg.target)
   const mine = t.people.find(p => p.email === me.email)
   const base: LearningTab = {
-    ok: true, can: true, canDismiss: me.admin, week: wk.ymd, target: cfg.target,
+    ok: true, can: true, admin: me.admin, week: wk.ymd, target: cfg.target,
     me: { name: me.name, team: me.team, teamLabel: me.team ? TEAM_LABEL[me.team] : 'Teacher', total: mine?.total || 0, answers: mine?.answers || 0, lessons: mine?.lessons || 0, checks: mine?.checks || 0, met: !!mine?.met },
   }
   if (opts.light) return base
   const board = tally(events, people, cfg.target)
-  const [qs, pend, rooms] = await Promise.all([
-    listQuestions('open', 40, { slim: true }).catch(() => []),
+  const [qs, pend, rooms, last] = await Promise.all([
+    // Whole rows, not the slim ones: who a question belongs to is read from its evidence, and the slim
+    // rows carry none, so every question used to land on "anyone".
+    listQuestions('open', 40).catch(() => []),
     listPending(600).catch(() => ({ total: 0, shown: 0, groups: [] as any[] })),
     knownRooms(),
+    lastTaught(me.email).catch(() => null),
   ])
-  const questions: LearnQuestion[] = (qs as any[]).map(q => ({
-    id: str(q.id), question: str(q.question), why: q.why ? str(q.why) : null,
-    teams: teamsOfTopic(questionTopic({ question: str(q.question), why: q.why, kind: q.kind, evidence: q.evidence })), at: str(q.created_at),
-  }))
-  const facts: LearnFact[] = []
-  for (const g of (pend.groups || [])) for (const f of (g.items || [])) {
-    // What she concluded on her own overnight is not something a person heard said; only the rooms are asked about here.
-    if (f.origin !== 'slack') continue
+  const nameOf = (email: string | null | undefined): string | null => {
+    const e = lc(email); if (!e) return null
+    return people.find(p => p.email === e)?.name || shortName('', e)
+  }
+  // A card handed to one person is theirs for a week; after that it is anyone's on the team again.
+  const held = (to: any, at: any): string | null => (to && Date.now() - Date.parse(str(at)) < 7 * 864e5 ? str(to) : null)
+  type Dealt = DealCard & { card: LearnCard }
+  const pile: Dealt[] = []
+  let playbook = false
+  for (const q of (qs as any[])) {
+    const ev = obj(q.evidence)
+    const topic = questionTopic({ question: str(q.question), why: q.why, kind: q.kind, evidence: q.evidence })
+    // The channel playbook's blanks are filled on the playbook page, cell by cell. Not a card.
+    if (topic === 'ota') { playbook = true; continue }
+    if (topic === 'tracked') continue
+    const id = str(q.id), passedTo = held(ev.handoff?.to, ev.handoff?.at)
+    pile.push({
+      id: 'q:' + id, type: 'q', teams: teamsOfTopic(topic), at: str(q.created_at), adminOnly: topic === 'contradiction',
+      passedTo, skips: Array.isArray(ev.skips) ? ev.skips.map(str) : [],
+      card: { key: 'q:' + id, id, type: 'q', text: str(q.question), note: q.why ? str(q.why) : null, quote: null, other: null, yesNo: isYesNo(str(q.question)), from: passedTo && lc(passedTo) === me.email ? nameOf(ev.handoff?.from) : null },
+    })
+  }
+  let overheard = 0, sops = 0
+  for (const g of (pend.groups || [])) for (const f of (g.items as PendingFact[] || [])) {
+    // What she concluded on her own overnight is not something a person can check against what was said.
+    if (f.origin !== 'slack' && f.origin !== 'doc') continue
+    const passedTo = held(f.pass?.to, f.pass?.at)
+    const from = passedTo && lc(passedTo) === me.email ? nameOf(f.pass?.from) : null
+    if (f.origin === 'doc') {
+      sops++
+      const teams = (f.doc?.teams || []).filter((x: any) => TEAMS.includes(x)) as LearnTeam[]
+      pile.push({
+        id: 'f:' + f.id, type: 'sop', teams, at: f.created_at, passedTo, skips: f.pass?.skips || [],
+        card: { key: 'f:' + f.id, id: f.id, type: 'sop', text: f.text, note: [f.doc?.title || 'A written SOP', f.doc?.section].filter(Boolean).join(' · '), quote: null, other: f.disputes?.text || null, from },
+      })
+      continue
+    }
+    overheard++
     const room = f.quote?.channelId ? rooms[str(f.quote.channelId)] : null
     // A ROOM THE APP DOES NOT KNOW IS ADMIN'S TO CHECK. What was said in a private room (leadership, a
     // one-off channel) is not put in front of every team; a person is shown what was said in the rooms
     // their own team works in. Rows with no room at all are routed by their words.
     const team = room ? room.team : f.quote?.channelId ? 'admin' : teamOfRoom(f.quote?.where, f.text)
-    facts.push({ id: f.id, text: f.text, where: room ? room.label : (str(f.quote?.where) || 'Slack'), speaker: f.quote?.speaker || null, said: f.quote?.at || f.created_at || null, quote: f.quote?.text || null, teams: team ? [team] : [], at: f.created_at })
+    const said = f.quote?.at || f.created_at
+    pile.push({
+      id: 'f:' + f.id, type: 'heard', teams: team ? [team] : [], at: f.created_at, passedTo, skips: f.pass?.skips || [],
+      worth: factWorth({ kind: f.kind, text: f.text, at: said }),
+      card: { key: 'f:' + f.id, id: f.id, type: 'heard', text: f.text, note: ['Heard in ' + (room ? room.label : (str(f.quote?.where) || 'Slack')), dayLabel(said)].filter(Boolean).join(' · '), quote: f.quote?.text ? str(f.quote.text).slice(0, 220) : null, other: f.disputes?.text || null, from },
+    })
   }
+  const all = dealFor({ email: me.email, team: me.team, admin: me.admin }, pile, 500)
   return {
     ...base,
-    teams: board.teams,
-    board: board.people.map(p => ({ name: p.name, team: p.team, total: p.total, met: p.met, me: p.email === me.email })),
-    questions: pickFor(me.team, questions, 12),
-    facts: pickFor(me.team, facts, 30),
-    waiting: { questions: questions.length, facts: facts.length },
+    team: me.team ? (board.teams.find(x => x.team === me.team) || null) : null,
+    cards: all.slice(0, 15).map(x => x.card),
+    more: Math.max(0, all.length - 15),
+    mates: people.filter(p => p.email !== me.email).map(p => ({ email: p.email, name: p.name, team: p.team })).sort((a, b) => (a.team === me.team ? 0 : 1) - (b.team === me.team ? 0 : 1) || a.name.localeCompare(b.name)),
+    last,
+    desk: me.admin ? { playbook, overheard, sops } : null,
   }
+}
+
+/** The last thing this person taught her this month, how often she has used it, and whether she passed her check on it. */
+async function lastTaught(email: string): Promise<LearningTab['last']> {
+  const db = supabaseAdmin()
+  const since = new Date(Date.now() - 30 * 864e5).toISOString()
+  const [made, checked] = await Promise.all([
+    db.from('eve_memory').select('id,text,use_count,updated_at').eq('created_by', email).in('source', ['jon', 'staff']).is('superseded_by', null).gte('updated_at', since).order('updated_at', { ascending: false }).limit(1),
+    db.from('eve_memory').select('id,text,use_count,updated_at').eq('evidence->>verified_by', email).is('superseded_by', null).gte('updated_at', since).order('updated_at', { ascending: false }).limit(1),
+  ])
+  const rows = ([] as any[]).concat((made.data || []) as any[], (checked.data || []) as any[]).sort((a, b) => str(b.updated_at).localeCompare(str(a.updated_at)))
+  const m = rows[0]
+  if (!m) return null
+  let tested: 'pass' | 'fail' | null = null
+  try {
+    const { data } = await db.from('eve_probes').select('last_pass').eq('source_memory_id', m.id).not('last_pass', 'is', null).limit(1)
+    const p = ((data || []) as any[])[0]
+    if (p) tested = p.last_pass ? 'pass' : 'fail'
+  } catch { /* shown without the check */ }
+  return { text: str(m.text).slice(0, 220), used: Number(m.use_count) || 0, tested }
 }
 
 // ---- What a person can do there -----------------------------------------------------------------------
 
-type Done = { ok: boolean; error?: string }
+type Done = { ok: boolean; error?: string; note?: string }
 const NOT: Done = { ok: false, error: 'Teaching Eve is open to Customer Care, Ops and Admin.' }
 
 export async function learnAnswer(access: Who, id: string, answer: string): Promise<Done> {
   const me = await learnerOf(access)
   if (!me) return NOT
-  if (str(answer).trim().length < 2) return { ok: false, error: 'Write the answer.' }
-  const r = await answerQuestion(id, answer, me.email)
+  const text = str(answer).trim()
+  const yn = /^(yes|no)$/i.test(text)
+  if (!yn && text.length < 3) return { ok: false, error: 'Write the answer.' }
+  const r = await answerQuestion(id, yn ? text[0].toUpperCase() + text.slice(1).toLowerCase() : text, me.email, { yesNo: yn })
   return { ok: r.ok, error: r.error }
 }
 
@@ -187,7 +278,7 @@ export async function learnTeach(access: Who, text: string): Promise<Done> {
   const me = await learnerOf(access)
   if (!me) return NOT
   const t = str(text).trim()
-  if (t.length < 8) return { ok: false, error: 'Write a full sentence she can use.' }
+  if (t.length < 12 || t.split(/\s+/).length < 3) return { ok: false, error: 'Write a full sentence she can use.' }
   const who = teacherSource(me.teacher, 8, STAFF_MAX_WEIGHT)
   const r = await saveMemory({
     kind: 'rule', text: t.slice(0, 900),
@@ -195,12 +286,15 @@ export async function learnTeach(access: Who, text: string): Promise<Done> {
     scope: 'portfolio', weight: who.weight, maxWeight: who.maxWeight, source: who.source, confidence: 1, created_by: me.email,
     evidence: { train: 'teach', learn: 'tab', team: me.team, ...(who.source === 'staff' ? { teacher: me.teacher.label || me.name } : {}) },
   })
+  if (!r.ok) return { ok: false, error: r.error }
+  // She already holds it from a person: nothing new was taught, and the week's count does not move.
+  if (r.deduped) return { ok: true, note: 'known' }
   // What she is taught she is later asked: the nightly check picks this up on its 1, 7, 30 and 90 day schedule.
-  if (r.ok && r.id && !r.deduped) { try { const { probeForMemory } = await import('./learning-audit'); await probeForMemory(r.id, 'answered') } catch { /* saved either way */ } }
-  return { ok: r.ok, error: r.error }
+  if (r.id) { try { const { probeForMemory } = await import('./learning-audit'); await probeForMemory(r.id, 'answered') } catch { /* saved either way */ } }
+  return { ok: true }
 }
 
-/** "That's right" on something she overheard, optionally with the wording fixed first. */
+/** "True" on a line from an SOP or something she overheard, optionally with the wording fixed first. */
 export async function learnConfirm(access: Who, id: string, text?: string): Promise<Done> {
   const me = await learnerOf(access)
   if (!me) return NOT
@@ -209,12 +303,36 @@ export async function learnConfirm(access: Who, id: string, text?: string): Prom
   return r.approved ? { ok: true } : { ok: false, error: 'Somebody already checked that one.' }
 }
 
-export async function learnReject(access: Who, id: string): Promise<Done> {
+/** "Not true". With `right`, what is true instead is taught in the same step (one count, not two). */
+export async function learnReject(access: Who, id: string, right?: string): Promise<Done> {
   const me = await learnerOf(access)
   if (!me) return NOT
+  const fix = str(right).trim()
+  // The correction replaces the wrong line: it is the same row with the right words, confirmed.
+  if (fix.length >= 12) return learnConfirm(access, id, fix)
   const r = await rejectPending([id], { email: me.email, teacher: me.teacher }, { anyTeacher: true })
   if (!r.ok) return { ok: false, error: r.error }
   return r.rejected ? { ok: true } : { ok: false, error: 'Somebody already checked that one.' }
+}
+
+/** Take back a True or a Not true, the same day, by the person who tapped it. */
+export async function learnUndo(access: Who, id: string): Promise<Done> {
+  const me = await learnerOf(access)
+  if (!me) return NOT
+  return undoCheck(id, me.email)
+}
+
+/** "Don't know": hand the card to a colleague on a teaching team, or step aside from it. Not counted. */
+export async function learnPass(access: Who, kind: string, id: string, to?: string): Promise<Done> {
+  const me = await learnerOf(access)
+  if (!me) return NOT
+  let target: string | null = null
+  if (str(to).trim()) {
+    const people = await roster(await learningCfg()).catch(() => [] as Learner[])
+    target = people.find(p => p.email === lc(to) && p.email !== me.email)?.email || null
+    if (!target) return { ok: false, error: 'That person is not on a teaching team.' }
+  }
+  return kind === 'q' ? passQuestion(id, me.email, target) : passPending(id, me.email, target)
 }
 
 // ---- The setting: the weekly target and which roles sit in which team (Settings, Eve, Voice) ----------

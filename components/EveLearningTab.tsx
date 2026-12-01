@@ -1,235 +1,293 @@
 'use client'
-// THE LEARNING TAB ON TODAY (Jon, 2026-11-30: "add Eve learning tab on Today page. This will be a KPI
-// where the team will be required to teach Eve" · "CCS, Ops, Admin can teach Eve" · "she needs to learn,
-// they can teach her, she asks questions").
+// TEACH EVE, ON TODAY (Jon, 2026-11-30: "add Eve learning tab on Today page. This will be a KPI where the
+// team will be required to teach Eve" · then the same day: "The learning process is weird and doesn't feel
+// intuitive enough … fix the learning tab").
 //
-// Everything on one screen, nothing folded:
-//   the week      your count against the weekly target, and each team's
-//   she asks      her open questions your team can answer — answer in place
-//   she heard     things she overheard in Slack that nobody has checked — That's right / Not right / fix the wording
-//   teach         one sentence she should know
-//   who taught    every person on the three teams, this week
-// "Not mine" and "Not sure" only put a row aside on this device; they change nothing for anyone else.
-// The safety calls she is unsure of (admins, managers and the named trainers) sit at the bottom.
-import { useEffect, useMemo, useState } from 'react'
+// ONE THING AT A TIME. The first build put four lists on one screen (ten near-identical questions, 489
+// overheard lines, a box, a board) with four buttons a row, and the count was added up twice. Now:
+//   the week       five dots and "2 of 5 this week", and one line saying what counts
+//   one card       handed to you · she asks · a line from a written SOP · something heard in your team's room
+//                  True / Not true / Don't know (Don't know hands it to a colleague by name)
+//   what happened  one line after every tap, with Undo on a check
+//   teach          one sentence she should know, with a few ways to start it
+//   what she did   the last thing you taught her, and whether she has used it
+// Three cards a sitting; "3 more" deals the next three. The count is the server's and only the server's.
+// English or Spanish for the words around the cards (the field writes Spanish first).
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Loader2, GraduationCap, Check } from 'lucide-react'
-import { useCachedFetch, invalidateCache } from '@/lib/swr'
+import { invalidateCache } from '@/lib/swr'
 import { TrainEve } from '@/components/TrainEve'
 
 type Team = 'ccs' | 'ops' | 'admin'
-type TeamRow = { team: Team; label: string; people: number; met: number; taught: number; target: number }
-type Question = { id: string; question: string; why: string | null }
-type Fact = { id: string; text: string; where: string; speaker: string | null; said: string | null; quote: string | null }
+type Card = { key: string; id: string; type: 'q' | 'sop' | 'heard'; text: string; note: string | null; quote: string | null; other: string | null; yesNo?: boolean; from: string | null }
+type Me = { name: string; team: Team | null; teamLabel: string; total: number; answers: number; lessons: number; checks: number; met: boolean }
 type Resp = {
-  ok: boolean; can: boolean; canDismiss?: boolean; week?: string; target?: number
-  me?: { name: string; team: Team | null; teamLabel: string; total: number; answers: number; lessons: number; checks: number; met: boolean }
-  teams?: TeamRow[]; board?: { name: string; team: Team; total: number; met: boolean; me: boolean }[]
-  questions?: Question[]; facts?: Fact[]; waiting?: { questions: number; facts: number }
+  ok: boolean; can: boolean; admin?: boolean; week?: string; target?: number; me?: Me
+  team?: { team: Team; label: string; people: number; met: number; taught: number; target: number } | null
+  cards?: Card[]; more?: number
+  mates?: { email: string; name: string; team: Team }[]
+  last?: { text: string; used: number; tested: 'pass' | 'fail' | null } | null
+  desk?: { playbook: boolean; overheard: number; sops: number } | null
 }
 
 export const LEARN_URL = '/api/eve/learning-tab'
 export const LEARN_LIGHT_URL = '/api/eve/learning-tab?light=1'
-const SKIP_KEY = 'eve.learn.aside'
-const BTN = 'inline-flex items-center gap-1 rounded-lg px-2.5 min-h-[30px] text-[12px] font-semibold whitespace-nowrap disabled:opacity-50'
-const DARK = BTN + ' bg-ink text-white'
-const LIGHT = BTN + ' border border-line text-ink hover:bg-app/60'
-const QUIET = 'text-[12px] font-medium text-muted hover:text-ink px-1 min-h-[30px] disabled:opacity-50'
-const INPUT = 'w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-[13px] text-ink placeholder:text-muted'
-const CARD = 'rounded-2xl border border-line bg-white'
-const HEAD = 'text-[11px] font-bold uppercase tracking-wider text-muted'
-const md = (ymd: string) => { const d = new Date(ymd.slice(0, 10) + 'T12:00:00Z'); return Number.isFinite(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '' }
+const LANG_KEY = 'eve.learn.lang'
+const SITTING = 3
 
-async function post(body: any): Promise<{ ok: boolean; error?: string }> {
+const BTN = 'inline-flex items-center justify-center gap-1.5 rounded-xl px-4 min-h-[44px] text-[13.5px] font-semibold whitespace-nowrap disabled:opacity-50'
+const DARK = BTN + ' bg-ink text-white'
+const LIGHT = BTN + ' border border-line bg-white text-ink hover:bg-app/60'
+const QUIET = 'text-[13px] font-medium text-muted hover:text-ink underline-offset-2 hover:underline min-h-[44px] px-1 disabled:opacity-50'
+const INPUT = 'w-full rounded-xl border border-line bg-white px-3 py-2.5 text-[14px] text-ink placeholder:text-muted'
+const CARD = 'rounded-2xl border border-line bg-white'
+
+type Lang = 'en' | 'es'
+const T = {
+  en: {
+    title: 'Teach Eve', week: (n: number, of: number) => `${n} of ${of} this week`,
+    rule: 'An answer, a lesson, or a check counts once. Teaching her in the Eve chat counts too.',
+    kind: { q: 'She is asking', sop: 'From a written SOP. Is this still how we work?', heard: 'She heard this in Slack. Is it right?' },
+    passed: (who: string) => `${who} passed this to you`,
+    of: (i: number, n: number) => `${i} of ${n}`,
+    yes: 'True', no: 'Not true', dunno: 'Don’t know', qYes: 'Yes', qNo: 'No', send: 'Send', answer: 'Your answer',
+    other: 'She has been working on:', said: 'What was said:',
+    right: 'What is true instead? Leave it empty if you only know this is wrong.', saveNo: 'Save', back: 'Back',
+    who: 'Who would know?', nobody: 'Not sure who',
+    okTrue: 'Saved. She now treats this as a rule.', okFalse: 'Saved. She will stop saying this.', okFixed: 'Saved with your wording.',
+    okAnswer: 'Saved. She has your answer.', okPass: (who: string) => `Sent to ${who}.`, okSkip: 'Left for someone who knows.', undo: 'Undo', undone: 'Taken back.',
+    sat: (n: number) => `That is ${n}.`, moreBtn: (n: number) => `${n} more`, empty: 'Nothing is waiting for your team. Teach her one thing below.',
+    teachHead: 'Teach her one thing', teachPh: 'One sentence she should know. For example: At Elser, building security cannot enter a private unit.',
+    starts: ['At [building], ', 'When a guest asks ', 'Always ', 'Never '], teach: 'Teach', taught: 'Saved with your name. She is tested on it later.', known: 'She already knew that one, so it is not counted.',
+    last: 'The last thing you taught her', used: (n: number) => (n ? `She has used it ${n} ${n === 1 ? 'time' : 'times'}.` : 'She has not needed it yet.'), pass: 'She passed her check on it.', fail: 'She got it wrong when checked. Say it again in other words.',
+    team: (label: string, met: number, people: number, of: number) => `${label}: ${met} of ${people} ${people === 1 ? 'person' : 'people'} at ${of} this week`, board: 'Scorecards',
+    playbook: 'The channel playbook has blanks to fill', open: 'Open', backlog: (h: number, s: number) => `Waiting in all: ${s} from the SOPs, ${h} overheard`, backlogLink: 'Review in bulk',
+    loading: 'Opening what she needs to learn…', failed: 'This could not load. Try again in a minute.', closed: 'Teaching Eve is for Customer Care, Ops and Admin.',
+  },
+  es: {
+    title: 'Enseña a Eve', week: (n: number, of: number) => `${n} de ${of} esta semana`,
+    rule: 'Una respuesta, una lección o una revisión cuenta una vez. Enseñarle en el chat de Eve también cuenta.',
+    kind: { q: 'Ella pregunta', sop: 'De un SOP escrito. ¿Todavía trabajamos así?', heard: 'Lo escuchó en Slack. ¿Es correcto?' },
+    passed: (who: string) => `${who} te pasó esto`,
+    of: (i: number, n: number) => `${i} de ${n}`,
+    yes: 'Cierto', no: 'No es cierto', dunno: 'No sé', qYes: 'Sí', qNo: 'No', send: 'Enviar', answer: 'Tu respuesta',
+    other: 'Ella ha estado trabajando con:', said: 'Lo que se dijo:',
+    right: '¿Qué es lo correcto? Déjalo vacío si solo sabes que esto está mal.', saveNo: 'Guardar', back: 'Atrás',
+    who: '¿Quién lo sabría?', nobody: 'No sé quién',
+    okTrue: 'Guardado. Ahora lo trata como regla.', okFalse: 'Guardado. Dejará de decirlo.', okFixed: 'Guardado con tus palabras.',
+    okAnswer: 'Guardado. Ya tiene tu respuesta.', okPass: (who: string) => `Enviado a ${who}.`, okSkip: 'Queda para alguien que lo sepa.', undo: 'Deshacer', undone: 'Deshecho.',
+    sat: (n: number) => `Van ${n}.`, moreBtn: (n: number) => `${n} más`, empty: 'No hay nada esperando a tu equipo. Enséñale una cosa abajo.',
+    teachHead: 'Enséñale una cosa', teachPh: 'Una frase que ella debe saber. Por ejemplo: En Elser, la seguridad del edificio no puede entrar a una unidad privada.',
+    starts: ['En [edificio], ', 'Cuando un huésped pregunta ', 'Siempre ', 'Nunca '], teach: 'Enseñar', taught: 'Guardado con tu nombre. Después se le pregunta.', known: 'Ya lo sabía, así que no cuenta.',
+    last: 'Lo último que le enseñaste', used: (n: number) => (n ? `Lo ha usado ${n} ${n === 1 ? 'vez' : 'veces'}.` : 'Todavía no lo ha necesitado.'), pass: 'Lo respondió bien cuando se le preguntó.', fail: 'Se equivocó cuando se le preguntó. Dilo otra vez con otras palabras.',
+    team: (label: string, met: number, people: number, of: number) => `${label}: ${met} de ${people} ${people === 1 ? 'persona' : 'personas'} con ${of} esta semana`, board: 'Puntajes',
+    playbook: 'El manual de canales tiene espacios por llenar', open: 'Abrir', backlog: (h: number, s: number) => `En espera en total: ${s} de los SOP, ${h} escuchados`, backlogLink: 'Revisar en grupo',
+    loading: 'Abriendo lo que necesita aprender…', failed: 'No se pudo cargar. Intenta de nuevo en un minuto.', closed: 'Enseñar a Eve es para Atención al Cliente, Operaciones y Administración.',
+  },
+} as const
+
+async function call(body: any): Promise<{ ok: boolean; error?: string; note?: string }> {
   try {
     const r = await fetch(LEARN_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const j = await r.json().catch(() => ({}))
-    return { ok: !!j?.ok, error: j?.error || (r.ok ? undefined : 'Could not save.') }
+    return { ok: !!j?.ok, error: j?.error || (r.ok ? undefined : 'Could not save.'), note: j?.note }
   } catch { return { ok: false, error: 'Could not reach the server.' } }
 }
 
-function Bar({ n, of, done }: { n: number; of: number; done: boolean }) {
-  const pct = of > 0 ? Math.min(100, Math.round((n / of) * 100)) : 0
-  return <div className="h-1.5 rounded-full bg-line/70 overflow-hidden" aria-hidden><div className={'h-full rounded-full ' + (done ? 'bg-emerald-600' : 'bg-ink')} style={{ width: pct + '%' }} /></div>
-}
-
-export function EveLearningTab() {
-  const { data, loading } = useCachedFetch<Resp>(LEARN_URL, { ttl: 60_000, persist: false })
-  const [gone, setGone] = useState<Record<string, true>>({})
-  const [aside, setAside] = useState<string[]>([])
-  const [done, setDone] = useState(0)
+export function EveLearningTab({ onCount }: { onCount?: () => void } = {}) {
+  const [data, setData] = useState<Resp | null>(null)
+  const [me, setMe] = useState<Me | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [lang, setLangState] = useState<Lang>('en')
+  const [at, setAt] = useState(0)            // the card on screen
+  const [sat, setSat] = useState(0)          // cards dealt this sitting; at SITTING the deal pauses
+  const [mode, setMode] = useState<'' | 'no' | 'who'>('')
+  const [text, setText] = useState('')
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
-  const [ans, setAns] = useState<Record<string, string>>({})
-  const [fix, setFix] = useState<Record<string, string>>({})
+  const [said, setSaid] = useState<{ line: string; undo?: string } | null>(null)
   const [teach, setTeach] = useState('')
-  const [saved, setSaved] = useState(false)
-  const [more, setMore] = useState(false)
-  useEffect(() => { try { const v = JSON.parse(localStorage.getItem(SKIP_KEY) || '[]'); if (Array.isArray(v)) setAside(v.map(String)) } catch { /* nothing put aside */ } }, [])
-  const putAside = (id: string) => setAside(a => { const next = a.concat(id).slice(-400); try { localStorage.setItem(SKIP_KEY, JSON.stringify(next)) } catch { /* this visit only */ } return next })
+  const [taught, setTaught] = useState('')
+  const box = useRef<HTMLTextAreaElement>(null)
 
-  const hidden = useMemo(() => new Set(aside), [aside])
-  const questions = (data?.questions || []).filter(q => !gone['q:' + q.id] && !hidden.has('q:' + q.id))
-  const factsAll = (data?.facts || []).filter(f => !gone['f:' + f.id] && !hidden.has('f:' + f.id))
-  const facts = factsAll.slice(0, more ? 14 : 6)
+  useEffect(() => { try { if (localStorage.getItem(LANG_KEY) === 'es') setLangState('es') } catch { /* English */ } }, [])
+  const setLang = (l: Lang) => { setLangState(l); try { localStorage.setItem(LANG_KEY, l) } catch { /* this visit only */ } }
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch(LEARN_URL, { cache: 'no-store' })
+      const j: Resp = await r.json()
+      if (!j?.ok) { setFailed(true); return }
+      setData(j); setMe(j.me || null); setAt(0); setFailed(false)
+    } catch { setFailed(true) }
+  }, [])
+  useEffect(() => { load() }, [load])
+  // THE COUNT IS THE SERVER'S. After anything that could count, the number is read again; nothing is added up here.
+  const recount = useCallback(async () => {
+    try {
+      const j: Resp = await (await fetch(LEARN_LIGHT_URL, { cache: 'no-store' })).json()
+      if (j?.ok && j.me) setMe(j.me)
+    } catch { /* the number stays as it was until the next read */ }
+    invalidateCache(LEARN_LIGHT_URL); onCount?.()
+  }, [onCount])
 
-  if (loading && !data) return <div className={CARD + ' p-4 mb-2 text-[13px] text-muted inline-flex items-center gap-2 w-full'}><Loader2 size={14} className="animate-spin" /> Opening what she needs to learn…</div>
-  if (!data?.ok) return <div className={CARD + ' p-4 mb-2 text-[13px] text-muted'}>The Learning tab could not load. Try again in a minute.</div>
-  if (!data.can || !data.me) return <div className={CARD + ' p-4 mb-2 text-[13px] text-muted'}>Teaching Eve is for Customer Care, Ops and Admin.</div>
+  const t = T[lang]
+  if (failed) return <div className={CARD + ' p-4 mb-2 text-[13px] text-muted'}>{t.failed}</div>
+  if (!data) return <div className={CARD + ' p-4 mb-2 text-[13px] text-muted inline-flex items-center gap-2 w-full'}><Loader2 size={14} className="animate-spin" /> {t.loading}</div>
+  if (!data.can || !me) return <div className={CARD + ' p-4 mb-2 text-[13px] text-muted'}>{t.closed}</div>
 
   const target = data.target || 5
-  const mine = data.me.total + done
-  const metNow = mine >= target
-  const counted = () => { setDone(n => n + 1); invalidateCache(LEARN_URL); invalidateCache(LEARN_LIGHT_URL) }
-  const run = async (id: string, body: any) => {
-    setBusy(id); setErr('')
-    const r = await post(body)
-    setBusy('')
-    if (!r.ok) { setErr(r.error || 'Could not save.'); return false }
-    setGone(g => ({ ...g, [id]: true }))
-    if (body.op !== 'dismiss') counted()
-    return true
-  }
-  const doTeach = async () => {
-    if (teach.trim().length < 8) return
-    setBusy('teach'); setErr(''); setSaved(false)
-    const r = await post({ op: 'teach', text: teach })
+  const cards = data.cards || []
+  const card = at < cards.length ? cards[at] : null
+  const paused = sat >= SITTING && !!card
+  const left = cards.length - at + (data.more || 0)
+  const mates = data.mates || []
+  const act = async (body: any, line: string, opts: { counts?: boolean; undo?: string } = {}) => {
+    if (!card || busy) return
+    setBusy(body.op); setErr(''); setSaid(null)
+    const r = await call(body)
     setBusy('')
     if (!r.ok) { setErr(r.error || 'Could not save.'); return }
-    setTeach(''); setSaved(true); counted()
+    setSaid({ line, undo: opts.undo })
+    setSat(n => n + 1); setMode(''); setText('')
+    // The pile on hand ran out and more are waiting: deal them. Otherwise the next card on hand.
+    if (at + 1 >= cards.length && (data.more || 0) > 0) await load(); else setAt(i => i + 1)
+    if (opts.counts !== false) recount()
   }
-  const board = data.board || []
+  const undo = async () => {
+    if (!said?.undo || busy) return
+    setBusy('undo'); setErr('')
+    const r = await call({ op: 'undo', id: said.undo })
+    setBusy('')
+    if (!r.ok) { setErr(r.error || 'Could not undo.'); return }
+    setSaid({ line: t.undone }); setSat(n => Math.max(0, n - 1))
+    // The card is waiting again: read the pile fresh so it comes back.
+    await load(); recount()
+  }
+  const doTeach = async () => {
+    const v = teach.trim()
+    if (v.length < 12 || busy) return
+    setBusy('teach'); setErr(''); setTaught('')
+    const r = await call({ op: 'teach', text: v })
+    setBusy('')
+    if (!r.ok) { setErr(r.error || 'Could not save.'); return }
+    setTeach(''); setTaught(r.note === 'known' ? t.known : t.taught)
+    if (r.note !== 'known') recount()
+  }
+  const start = (s: string) => { setTeach(s); setTaught(''); requestAnimationFrame(() => { const el = box.current; if (el) { el.focus(); el.setSelectionRange(s.length, s.length) } }) }
+  const isFact = card?.type === 'sop' || card?.type === 'heard'
+  const passKind = card?.type === 'q' ? 'q' : 'f'
+  const total = me.total, met = total >= target
+  const noLine = text.trim().length >= 12 ? t.okFixed : t.okFalse
 
   return (
-    <div className="mb-2 space-y-3" id="eve-learning">
+    <div className="mb-2 space-y-3 max-w-[760px]" id="eve-learning">
       {/* THE WEEK */}
-      <div className={CARD + ' p-3'}>
-        <div className="flex items-baseline gap-x-2 gap-y-1 flex-wrap">
-          <h3 className="text-[13px] font-bold text-ink inline-flex items-center gap-1.5"><GraduationCap size={14} className="text-brand-500" /> Teach Eve</h3>
-          <span className="text-[12px] text-muted">Week of {md(data.week || '')} · everyone teaches her {target} things a week</span>
-          <span className={'ml-auto text-[13px] font-bold tabular-nums ' + (metNow ? 'text-emerald-700' : 'text-ink')}>
-            {metNow ? <Check size={13} className="inline -mt-0.5 mr-1" /> : null}You: {mine} of {target}
-          </span>
+      <div className="flex items-center gap-x-3 gap-y-1 flex-wrap px-1">
+        <h3 className="text-[14px] font-bold text-ink inline-flex items-center gap-1.5"><GraduationCap size={15} className="text-brand-500" /> {t.title}</h3>
+        <span className="inline-flex items-center gap-1" aria-hidden>
+          {Array.from({ length: Math.min(target, 12) }).map((_, i) => <span key={i} className={'h-2.5 w-2.5 rounded-full ' + (i < total ? (met ? 'bg-emerald-600' : 'bg-ink') : 'bg-line')} />)}
+        </span>
+        <span className={'text-[13px] font-bold tabular-nums ' + (met ? 'text-emerald-700' : 'text-ink')}>{met ? <Check size={13} className="inline -mt-0.5 mr-1" /> : null}{t.week(total, target)}</span>
+        <span className="ml-auto inline-flex rounded-lg border border-line overflow-hidden text-[12px] font-semibold">
+          {(['en', 'es'] as Lang[]).map(l => <button key={l} onClick={() => setLang(l)} aria-pressed={lang === l} className={'px-2.5 min-h-[32px] ' + (lang === l ? 'bg-ink text-white' : 'bg-white text-muted hover:text-ink')}>{l.toUpperCase()}</button>)}
+        </span>
+        <p className="basis-full text-[12.5px] text-muted">{t.rule}</p>
+      </div>
+
+      {said ? (
+        <p className="px-1 text-[13px] text-emerald-800 flex items-center gap-2 flex-wrap" role="status">
+          <Check size={14} /> {said.line}
+          {said.undo ? <button className="font-semibold underline underline-offset-2 text-ink disabled:opacity-50" disabled={busy === 'undo'} onClick={undo}>{t.undo}</button> : null}
+        </p>
+      ) : null}
+      {err ? <p className="text-[13px] text-rose-700 px-1" role="alert">{err}</p> : null}
+
+      {/* ONE CARD */}
+      {paused ? (
+        <div className={CARD + ' p-4 flex items-center gap-3 flex-wrap'}>
+          <p className="text-[14px] text-ink">{t.sat(sat)} <span className="text-muted">{t.week(total, target)}.</span></p>
+          <button className={LIGHT + ' ml-auto'} onClick={() => { setSat(0); setSaid(null) }}>{t.moreBtn(Math.min(SITTING, left))}</button>
         </div>
-        <div className="mt-2.5 grid gap-2 sm:grid-cols-3">
-          {(data.teams || []).map(t => {
-            const isMine = data.me?.team === t.team
-            const taught = t.taught + (isMine ? done : 0)
-            return (
-              <div key={t.team} className={'rounded-xl border px-3 py-2 ' + (isMine ? 'border-ink/40 bg-app/40' : 'border-line')}>
-                <div className="flex items-baseline gap-2">
-                  <span className="text-[12px] font-bold text-ink">{t.label}</span>
-                  <span className="ml-auto text-[12.5px] font-bold tabular-nums text-ink">{taught} <span className="font-medium text-muted">of {t.target}</span></span>
-                </div>
-                <div className="mt-1.5"><Bar n={taught} of={t.target} done={t.target > 0 && taught >= t.target} /></div>
-                <p className="mt-1 text-[11.5px] text-muted tabular-nums">{t.people ? `${t.met} of ${t.people} ${t.people === 1 ? 'person' : 'people'} at ${target} this week` : 'nobody on this team yet'}</p>
+      ) : card ? (
+        <div className={CARD + ' p-4'}>
+          <p className="text-[12px] font-semibold text-muted flex items-center gap-2 flex-wrap">
+            <span className="tabular-nums">{t.of(sat + 1, Math.min(SITTING, sat + left))}</span>
+            <span aria-hidden>·</span>
+            <span>{card.from ? t.passed(card.from) : t.kind[card.type]}</span>
+          </p>
+          <p className="mt-2 text-[16px] leading-snug text-ink">{card.text}</p>
+          {card.note ? <p className="mt-1.5 text-[12.5px] text-muted">{card.note}</p> : null}
+          {card.quote ? <p className="mt-1.5 text-[12.5px] text-muted">{t.said} “{card.quote}”</p> : null}
+          {card.other ? <p className="mt-2 rounded-xl bg-app/60 px-3 py-2 text-[13px] text-ink"><span className="text-muted">{t.other}</span> {card.other}</p> : null}
+
+          {mode === 'who' ? (
+            <div className="mt-3">
+              <p className="text-[12.5px] font-semibold text-muted mb-1.5">{t.who}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {mates.map(m => <button key={m.email} className={LIGHT} disabled={!!busy} onClick={() => act({ op: 'pass', kind: passKind, id: card.id, to: m.email }, t.okPass(m.name), { counts: false })}>{m.name}</button>)}
+                <button className={LIGHT} disabled={!!busy} onClick={() => act({ op: 'pass', kind: passKind, id: card.id }, t.okSkip, { counts: false })}>{t.nobody}</button>
+                <button className={QUIET} disabled={!!busy} onClick={() => setMode('')}>{t.back}</button>
               </div>
-            )
-          })}
+            </div>
+          ) : mode === 'no' && isFact ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <input autoFocus className={INPUT + ' flex-1 min-w-[220px]'} placeholder={t.right} value={text} onChange={e => setText(e.target.value)} aria-label={t.right}
+                onKeyDown={e => { if (e.key === 'Enter') act({ op: 'reject', id: card.id, right: text }, noLine, { undo: card.id }) }} />
+              <button className={DARK} disabled={!!busy} onClick={() => act({ op: 'reject', id: card.id, right: text }, noLine, { undo: card.id })}>{busy === 'reject' ? <Loader2 size={13} className="animate-spin" /> : null}{t.saveNo}</button>
+              <button className={QUIET} disabled={!!busy} onClick={() => { setMode(''); setText('') }}>{t.back}</button>
+            </div>
+          ) : isFact ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button className={DARK} disabled={!!busy} onClick={() => act({ op: 'confirm', id: card.id }, t.okTrue, { undo: card.id })}>{busy === 'confirm' ? <Loader2 size={13} className="animate-spin" /> : null}{t.yes}</button>
+              <button className={LIGHT} disabled={!!busy} onClick={() => setMode('no')}>{t.no}</button>
+              <button className={LIGHT} disabled={!!busy} onClick={() => setMode('who')}>{t.dunno}</button>
+            </div>
+          ) : (
+            <div className="mt-3 space-y-2">
+              {card.yesNo ? (
+                <div className="flex flex-wrap gap-2">
+                  <button className={DARK} disabled={!!busy} onClick={() => act({ op: 'answer', id: card.id, answer: 'Yes' }, t.okAnswer)}>{t.qYes}</button>
+                  <button className={LIGHT} disabled={!!busy} onClick={() => act({ op: 'answer', id: card.id, answer: 'No' }, t.okAnswer)}>{t.qNo}</button>
+                  <button className={LIGHT} disabled={!!busy} onClick={() => setMode('who')}>{t.dunno}</button>
+                </div>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                <input className={INPUT + ' flex-1 min-w-[220px]'} placeholder={t.answer} value={text} onChange={e => setText(e.target.value)} aria-label={t.answer}
+                  onKeyDown={e => { if (e.key === 'Enter' && text.trim().length >= 3) act({ op: 'answer', id: card.id, answer: text }, t.okAnswer) }} />
+                <button className={card.yesNo ? LIGHT : DARK} disabled={!!busy || text.trim().length < 3} onClick={() => act({ op: 'answer', id: card.id, answer: text }, t.okAnswer)}>{busy === 'answer' ? <Loader2 size={13} className="animate-spin" /> : null}{t.send}</button>
+                {!card.yesNo ? <button className={LIGHT} disabled={!!busy} onClick={() => setMode('who')}>{t.dunno}</button> : null}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className={CARD + ' p-4 text-[13.5px] text-muted'}>{t.empty}</div>
+      )}
+
+      {/* TEACH */}
+      <div className={CARD + ' p-4'}>
+        <p className="text-[12px] font-semibold text-muted">{t.teachHead}</p>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {t.starts.map(s => <button key={s} className="rounded-lg border border-line px-2.5 min-h-[32px] text-[12.5px] text-ink hover:bg-app/60" onClick={() => start(s)}>{s.trim()}…</button>)}
+        </div>
+        <textarea ref={box} className={INPUT + ' mt-2 min-h-[72px] resize-y'} placeholder={t.teachPh} value={teach} onChange={e => { setTeach(e.target.value); setTaught('') }} aria-label={t.teachHead} />
+        <div className="mt-2 flex items-center gap-3 flex-wrap">
+          <button className={DARK} disabled={!!busy || teach.trim().length < 12} onClick={doTeach}>{busy === 'teach' ? <Loader2 size={13} className="animate-spin" /> : null}{t.teach}</button>
+          {taught ? <span className="text-[12.5px] text-emerald-800 inline-flex items-center gap-1"><Check size={13} /> {taught}</span> : null}
         </div>
       </div>
 
-      {err ? <p className="text-[12.5px] text-rose-700 px-1">{err}</p> : null}
-
-      <div className="grid gap-3 lg:grid-cols-3 items-start">
-        <div className="lg:col-span-2 space-y-3 min-w-0">
-          {/* SHE ASKS */}
-          <section>
-            <h4 className={HEAD + ' mb-1.5 px-1'}>She is asking <span className="tabular-nums">{questions.length}</span></h4>
-            <div className={CARD + ' divide-y divide-line'}>
-              {questions.map(q => {
-                const id = 'q:' + q.id, b = busy === id
-                return (
-                  <div key={id} className="px-3 py-2">
-                    <p className="text-[13px] text-ink">{q.question}</p>
-                    {q.why ? <p className="text-[12px] text-muted">{q.why}</p> : null}
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      <input className={INPUT + ' flex-1 min-w-[180px]'} placeholder="Your answer" value={ans[id] || ''} onChange={e => setAns(a => ({ ...a, [id]: e.target.value }))}
-                        onKeyDown={e => { if (e.key === 'Enter' && (ans[id] || '').trim()) run(id, { op: 'answer', id: q.id, answer: ans[id] }) }} />
-                      <button className={DARK} disabled={b || !(ans[id] || '').trim()} onClick={() => run(id, { op: 'answer', id: q.id, answer: ans[id] || '' })}>{b ? <Loader2 size={11} className="animate-spin" /> : null}Answer</button>
-                      <button className={QUIET} disabled={b} onClick={() => putAside(id)} title="Leave it for someone who knows. Nothing changes for anyone else.">Not mine</button>
-                      {data.canDismiss ? <button className={QUIET} disabled={b} onClick={() => run(id, { op: 'dismiss', id: q.id })} title="Take this question away for everyone">Remove</button> : null}
-                    </div>
-                  </div>
-                )
-              })}
-              {!questions.length ? <p className="px-3 py-2 text-[12.5px] text-muted">She has no open question for your team right now.</p> : null}
-            </div>
-          </section>
-
-          {/* SHE HEARD */}
-          <section>
-            <h4 className={HEAD + ' mb-1.5 px-1'}>She heard this in Slack. Is it right? <span className="tabular-nums">{data.waiting?.facts ?? factsAll.length}</span> waiting</h4>
-            <div className={CARD + ' divide-y divide-line'}>
-              {facts.map(f => {
-                const id = 'f:' + f.id, b = busy === id, fixing = fix[id] != null
-                const from = [f.where, f.speaker, f.said ? md(f.said) : ''].filter(Boolean).join(' · ')
-                return (
-                  <div key={id} className="px-3 py-2">
-                    <p className="text-[13px] text-ink">{f.text}</p>
-                    <p className="text-[12px] text-muted">{from}{f.quote ? <span> · “{f.quote.length > 180 ? f.quote.slice(0, 180) + '…' : f.quote}”</span> : null}</p>
-                    {fixing ? (
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        <input className={INPUT + ' flex-1 min-w-[200px]'} value={fix[id]} onChange={e => setFix(x => ({ ...x, [id]: e.target.value }))} aria-label="The right wording" />
-                        <button className={DARK} disabled={b || (fix[id] || '').trim().length < 8} onClick={() => run(id, { op: 'confirm', id: f.id, text: fix[id] })}>{b ? <Loader2 size={11} className="animate-spin" /> : null}Save this wording</button>
-                        <button className={QUIET} disabled={b} onClick={() => setFix(x => { const n = { ...x }; delete n[id]; return n })}>Cancel</button>
-                      </div>
-                    ) : (
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        <button className={DARK} disabled={b} onClick={() => run(id, { op: 'confirm', id: f.id })}>{b ? <Loader2 size={11} className="animate-spin" /> : null}That’s right</button>
-                        <button className={LIGHT} disabled={b} onClick={() => run(id, { op: 'reject', id: f.id })}>Not right</button>
-                        <button className={LIGHT} disabled={b} onClick={() => setFix(x => ({ ...x, [id]: f.text }))}>Fix the wording</button>
-                        <button className={QUIET} disabled={b} onClick={() => putAside(id)} title="Leave it for someone who knows. Nothing changes for anyone else.">Not sure</button>
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-              {!facts.length ? <p className="px-3 py-2 text-[12.5px] text-muted">Nothing she overheard is waiting on your team.</p> : null}
-              {!more && factsAll.length > facts.length ? <button onClick={() => setMore(true)} className="w-full text-left px-3 py-2 text-[12.5px] font-semibold text-ink hover:bg-app/60">Show {Math.min(8, factsAll.length - facts.length)} more</button> : null}
-            </div>
-          </section>
-        </div>
-
-        <div className="space-y-3 min-w-0">
-          {/* TEACH */}
-          <section>
-            <h4 className={HEAD + ' mb-1.5 px-1'}>Teach her one thing</h4>
-            <div className={CARD + ' p-3'}>
-              <textarea className={INPUT + ' min-h-[76px] resize-y'} placeholder="One thing she should know. For example: At Elser, building security cannot enter a private unit." value={teach}
-                onChange={e => { setTeach(e.target.value); setSaved(false) }} />
-              <div className="mt-1.5 flex items-center gap-2 flex-wrap">
-                <button className={DARK} disabled={busy === 'teach' || teach.trim().length < 8} onClick={doTeach}>{busy === 'teach' ? <Loader2 size={11} className="animate-spin" /> : null}Teach</button>
-                {saved ? <span className="text-[12px] text-emerald-700 inline-flex items-center gap-1"><Check size={12} /> Saved with your name</span> : <span className="text-[12px] text-muted">Saved with your name. She is tested on it later.</span>}
-              </div>
-            </div>
-          </section>
-
-          {/* WHO TAUGHT */}
-          <section>
-            <h4 className={HEAD + ' mb-1.5 px-1 flex items-center'}>This week <Link href="/eve" className="ml-auto normal-case tracking-normal font-medium hover:text-ink">Eve</Link></h4>
-            <div className={CARD + ' p-3 space-y-2.5'}>
-              {(data.teams || []).filter(t => t.people).map(t => (
-                <div key={t.team}>
-                  <p className="text-[11.5px] font-bold text-ink mb-1">{t.label}</p>
-                  <ul className="space-y-0.5">
-                    {board.filter(p => p.team === t.team).map((p, i) => {
-                      const n = p.total + (p.me ? done : 0), ok = n >= target
-                      return (
-                        <li key={t.team + i} className="flex items-center gap-2 text-[12.5px]">
-                          <span className={'truncate ' + (p.me ? 'font-bold text-ink' : 'text-ink')}>{p.name}{p.me ? ' (you)' : ''}</span>
-                          <span className={'ml-auto tabular-nums font-semibold ' + (ok ? 'text-emerald-700' : n ? 'text-ink' : 'text-muted')}>{ok ? <Check size={12} className="inline -mt-0.5 mr-0.5" /> : null}{n} of {target}</span>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </div>
-              ))}
-              {!board.length ? <p className="text-[12.5px] text-muted">Nobody is on a teaching team yet.</p> : null}
-              <p className="text-[11.5px] text-muted">Counts an answer, a lesson, or a check of something she heard. Teaching her in the Eve chat counts too.</p>
-            </div>
-          </section>
-        </div>
+      {/* WHAT SHE DID WITH IT · THE TEAM */}
+      <div className="px-1 space-y-1 text-[12.5px] text-muted">
+        {data.last ? <p><span className="font-semibold text-ink">{t.last}:</span> “{data.last.text}” {t.used(data.last.used)}{data.last.tested ? ' ' + (data.last.tested === 'pass' ? t.pass : t.fail) : ''}</p> : null}
+        {data.team && data.team.people ? <p>{t.team(data.team.label, data.team.met, data.team.people, target)} · <Link href="/scoreboard?team=learning&period=week" className="font-semibold text-ink hover:underline">{t.board}</Link></p> : null}
+        {data.desk ? (
+          <p>
+            {data.desk.playbook ? <>{t.playbook} · <Link href="/users?tab=settings&panel=eve&section=ota" className="font-semibold text-ink hover:underline">{t.open}</Link> · </> : null}
+            {t.backlog(data.desk.overheard, data.desk.sops)} · <Link href="/users?tab=settings&panel=eve&section=memory" className="font-semibold text-ink hover:underline">{t.backlogLink}</Link>
+          </p>
+        ) : null}
       </div>
 
       {/* The safety calls she is unsure of: admins, managers and the named trainers only (the route decides). */}

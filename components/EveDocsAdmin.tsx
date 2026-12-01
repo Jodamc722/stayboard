@@ -33,6 +33,53 @@ const CATEGORY_HELP: Record<string, string> = {
   research: 'Findings and analysis. Context, not instruction.',
 }
 
+// THE COMPANY SOPs (2026-11-30). The onboarding app holds the written SOPs; this files them in her library
+// and has her read them. What they say waits for the team on "Teach Eve" (Today) before it is a rule.
+function SopStudy({ canEdit, onDone }: { canEdit: boolean; onDone: () => void }) {
+  const [st, setSt] = useState<{ published: number; filed: number; read: number; waiting: number } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [line, setLine] = useState('')
+  const [bad, setBad] = useState('')
+  const read = useCallback(async () => { try { const j = await fetch('/api/eve/sop-study', { cache: 'no-store' }).then(x => x.json()); if (j?.ok) setSt(j) } catch { /* the line stays empty */ } }, [])
+  useEffect(() => { read() }, [read])
+  const post = async (body: any) => fetch('/api/eve/sop-study', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(x => x.json())
+  const run = async () => {
+    setBusy(true); setBad(''); setLine('Filing the SOPs…')
+    try {
+      const imp = await post({ op: 'import' })
+      if (!imp?.ok) { setBad(imp?.error || 'Could not file them.'); return }
+      if (imp.status) setSt(imp.status)
+      // One short call at a time so no request runs long; stops on the first hard failure.
+      for (let i = 0; i < 20; i++) {
+        const r = await post({ op: 'study', limit: 3 })
+        if (r?.status) { setSt(r.status); setLine(`Reading… ${r.status.read} of ${r.status.filed} read`) }
+        if (!r?.ok) { setBad(r?.error || 'She could not read one. Try again later.'); break }
+        if (!r.left) break
+      }
+      setLine('')
+      onDone()
+    } catch (e: any) { setBad(String(e?.message || e)) } finally { setBusy(false); read() }
+  }
+  if (!st) return null
+  const left = Math.max(0, st.filed - st.read)
+  return (
+    <div className={`${card} p-4`}>
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div>
+          <p className="text-sm font-semibold text-ink inline-flex items-center gap-1.5"><FileText size={14} /> The company SOPs</p>
+          <p className="text-[13px] text-muted mt-1 max-w-2xl">
+            {st.published} published in the onboarding app · {st.filed} in her library · {st.read} read{st.waiting ? ` · ${st.waiting} lines waiting for the team on Teach Eve` : ''}.
+            She can quote an SOP as soon as it is filed. What it says becomes a rule only when someone on the team marks it true.
+          </p>
+          {line ? <p className="text-[13px] text-ink mt-1">{line}</p> : null}
+          {bad ? <p className="text-[13px] text-[#A32020] mt-1">{bad}</p> : null}
+        </div>
+        {canEdit ? <button onClick={run} disabled={busy} className={`${btn} bg-ink text-white disabled:opacity-50`}><RefreshCw size={13} className={busy ? 'animate-spin' : ''} />{st.filed && !left ? 'Check for changes' : 'Read the SOPs'}</button> : null}
+      </div>
+    </div>
+  )
+}
+
 export function EveDocsAdmin({ canEdit }: { canEdit: boolean }) {
   const [docs, setDocs] = useState<Doc[]>([])
   const [cats, setCats] = useState<string[]>(['sop', 'playbook', 'policy', 'reference', 'research'])
@@ -102,6 +149,8 @@ export function EveDocsAdmin({ canEdit }: { canEdit: boolean }) {
     <div className="space-y-4">
       {err && <p className="text-[13px] text-[#A32020] inline-flex items-start gap-1.5"><AlertTriangle size={13} className="mt-0.5 shrink-0" />{err}</p>}
       {note && <p className="text-[13px] text-[#1F7A4D] inline-flex items-start gap-1.5"><Check size={13} className="mt-0.5 shrink-0" />{note}</p>}
+
+      <SopStudy canEdit={canEdit} onDone={load} />
 
       <div className={`${card} p-4`}>
         <div className="flex items-start justify-between gap-3">

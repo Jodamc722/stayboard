@@ -34,12 +34,16 @@ export type PendingFact = {
   weight: number
   source: string
   created_at: string
-  /** 'slack' — overheard in a room; 'reflection' — her own nightly conclusion; 'eve' — anything else she filed herself. */
-  origin: 'slack' | 'reflection' | 'eve'
+  /** 'slack' — overheard in a room; 'reflection' — her own nightly conclusion; 'doc' — read in a written SOP and waiting for the team to say it is still how we work; 'eve' — anything else she filed herself. */
+  origin: 'slack' | 'reflection' | 'doc' | 'eve'
+  /** The document a 'doc' row was read in, and the team its tags point at. */
+  doc?: { title: string; section: string | null; teams: string[] } | null
   /** The words it came from, as far as they were kept. */
   quote: { where: string; speaker: string | null; at: string | null; text: string | null; permalink: string | null; /** The Slack room's id, when the row kept it. */ channelId?: string | null }
   /** The person-written memory this one disputes, when the write-time check found one. */
   disputes: { id: string; text: string } | null
+  /** Who it was handed to (Learning tab, "Don't know"), and who stepped aside from it. */
+  pass?: { to: string | null; from: string | null; at: string | null; skips: string[] }
 }
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -52,6 +56,7 @@ export function mayApprove(t: Teacher | null | undefined): boolean {
 
 function originOf(r: any): PendingFact['origin'] {
   const ev = evOf(r)
+  if (str(r.source) === 'doc' || ev.original_source === 'doc') return 'doc'
   if (str(r.source) === 'slack' || ev.learned_from === 'slack') return 'slack'
   if (ev.from === 'sleep') return 'reflection'
   return 'eve'
@@ -63,7 +68,7 @@ async function pendingRows(): Promise<any[]> {
   const today = new Date().toISOString().slice(0, 10)
   const { rows } = await pageRows<any>((a, b) => db.from('eve_memory')
     .select('id,kind,text,why,scope,weight,source,confidence,evidence,created_by,created_at,expires_on')
-    .is('superseded_by', null).in('source', ['slack', 'eve'])
+    .is('superseded_by', null).in('source', ['slack', 'eve', 'doc'])
     .order('created_at', { ascending: false }).order('id').range(a, b), 4)
   return rows.filter(r => !(r.expires_on && str(r.expires_on) < today) && isPendingMemory(r))
 }
@@ -114,14 +119,17 @@ export async function listPending(limit = 300): Promise<{ total: number; shown: 
       id: str(r.id), kind: str(r.kind), text: str(r.text), why: r.why ? str(r.why) : null, scope: str(r.scope),
       weight: Number(r.weight) || 0, source: str(r.source), created_at: str(r.created_at), origin,
       quote: {
-        where: origin === 'slack' ? (room || (/#\S+/.exec(str(r.why)) || [''])[0] || 'Slack') : origin === 'reflection' ? 'her nightly reflection' : 'her own note',
+        where: origin === 'slack' ? (room || (/#\S+/.exec(str(r.why)) || [''])[0] || 'Slack') : origin === 'doc' ? (str(ev.title) || 'a written SOP') : origin === 'reflection' ? 'her nightly reflection' : 'her own note',
         speaker: ev.speaker ? str(ev.speaker).slice(0, 60) : null,
         at: ev.said_at ? str(ev.said_at) : (ev.day ? str(ev.day) : null),
         text: ev.quote ? str(ev.quote).slice(0, 400) : null,
         permalink: ev.permalink ? str(ev.permalink).slice(0, 300) : null,
         channelId: ev.channel ? str(ev.channel).slice(0, 40) : null,
       },
-      disputes: ev.conflicts_with && disputed[str(ev.conflicts_with)] ? { id: str(ev.conflicts_with), text: disputed[str(ev.conflicts_with)] } : null,
+      disputes: ev.conflicts_with && disputed[str(ev.conflicts_with)] ? { id: str(ev.conflicts_with), text: disputed[str(ev.conflicts_with)] }
+        : ev.disputed_text ? { id: '', text: str(ev.disputed_text).slice(0, 300) } : null,
+      doc: origin === 'doc' ? { title: str(ev.title).slice(0, 160), section: ev.section ? str(ev.section).slice(0, 120) : null, teams: Array.isArray(ev.teams) ? ev.teams.map(str) : [] } : null,
+      pass: { to: ev.handoff?.to ? str(ev.handoff.to) : null, from: ev.handoff?.from ? str(ev.handoff.from) : null, at: ev.handoff?.at ? str(ev.handoff.at) : null, skips: Array.isArray(ev.skips) ? ev.skips.map(str) : [] },
     }
     const g = groupOf(r)
     ;(by[g] = by[g] || []).push(fact)
@@ -168,8 +176,9 @@ export async function approvePending(ids: string[], approver: { email: string; t
           confidence: Math.max(Number(r.confidence) || 0, t.source === 'jon' ? 0.95 : 0.85),
           evidence: {
             ...ev, status: 'confirmed', verified_by: approver.email, verified_at: now,
-            learned_from: origin === 'slack' ? 'slack' : 'reflection', learned_at: ev.learned_at || r.created_at,
+            learned_from: origin === 'slack' ? 'slack' : origin === 'doc' ? 'doc' : 'reflection', learned_at: ev.learned_at || r.created_at,
             original_source: str(r.source), original_created_by: r.created_by || null,
+            original_weight: Number(r.weight) || 0, original_confidence: Number(r.confidence) || 0, original_status: str(ev.status) || null,
             ...(t.source === 'staff' ? { teacher: approver.teacher.label || approver.email } : {}),
             ...(newText && newText !== str(r.text) ? { original_text: str(r.text).slice(0, 1000) } : {}),
           },
@@ -205,12 +214,61 @@ export async function rejectPending(ids: string[], approver: { email: string; te
       const res = await Promise.all(rows.slice(i, i + 10).map(async r => {
         const up = await db.from('eve_memory').update({
           expires_on: gone, updated_at: now,
-          evidence: { ...evOf(r), status: 'rejected', rejected_by: approver.email, rejected_at: now },
-        }).eq('id', r.id).in('source', ['slack', 'eve'])
+          evidence: { ...evOf(r), status: 'rejected', rejected_by: approver.email, rejected_at: now, original_expires_on: r.expires_on || null, original_status: str(evOf(r).status) || null },
+        }).eq('id', r.id).in('source', ['slack', 'eve', 'doc'])
         return !up.error
       }))
       rejected += res.filter(Boolean).length
     }
     return { ok: true, rejected }
   } catch (e: any) { return { ok: false, rejected: 0, error: String(e?.message || e).slice(0, 200) } }
+}
+
+/**
+ * UNDO a check, by the person who made it, for a day (Learning tab, 2026-11-30). One tap turns something
+ * overheard into a rule or retires it; a wrong tap has to be reversible. The row goes back to waiting,
+ * exactly as it was: its first source, weight, wording and expiry were kept when it was checked.
+ */
+export async function undoCheck(id: string, email: string): Promise<{ ok: boolean; error?: string }> {
+  const db = supabaseAdmin()
+  try {
+    const { data } = await db.from('eve_memory').select('id,text,weight,confidence,source,created_by,expires_on,evidence,superseded_by').eq('id', id).maybeSingle()
+    const r: any = data
+    if (!r || r.superseded_by) return { ok: false, error: 'That one cannot be undone any more.' }
+    const ev = evOf(r)
+    const mine = (a: any, at: any) => str(a).toLowerCase() === str(email).toLowerCase() && Date.now() - Date.parse(str(at)) < 864e5
+    const now = new Date().toISOString()
+    const back = (drop: string[]) => { const e: Record<string, any> = { ...ev, status: ev.original_status || (str(ev.original_source || r.source) === 'slack' ? undefined : 'pending') }; for (const k of drop) delete e[k]; if (e.status === undefined) delete e.status; return e }
+    if (ev.status === 'confirmed' && mine(ev.verified_by, ev.verified_at)) {
+      const { error } = await db.from('eve_memory').update({
+        source: str(ev.original_source) || 'slack', created_by: ev.original_created_by || null,
+        weight: Number(ev.original_weight) || Number(r.weight) || 0, confidence: Number(ev.original_confidence) || Number(r.confidence) || 0,
+        ...(ev.original_text ? { text: str(ev.original_text) } : {}), updated_at: now,
+        evidence: back(['verified_by', 'verified_at', 'teacher', 'original_source', 'original_created_by', 'original_weight', 'original_confidence', 'original_text', 'original_status']),
+      }).eq('id', id)
+      return error ? { ok: false, error: error.message.slice(0, 200) } : { ok: true }
+    }
+    if (ev.status === 'rejected' && mine(ev.rejected_by, ev.rejected_at)) {
+      const { error } = await db.from('eve_memory').update({
+        expires_on: ev.original_expires_on || null, updated_at: now,
+        evidence: back(['rejected_by', 'rejected_at', 'original_expires_on', 'original_status']),
+      }).eq('id', id)
+      return error ? { ok: false, error: error.message.slice(0, 200) } : { ok: true }
+    }
+    return { ok: false, error: 'Only the person who checked it can undo it, on the same day.' }
+  } catch (e: any) { return { ok: false, error: String(e?.message || e).slice(0, 200) } }
+}
+
+/** "I don't know" on something she overheard: hand it to a colleague, or just step aside from it. */
+export async function passPending(id: string, from: string, to: string | null): Promise<{ ok: boolean; error?: string }> {
+  const db = supabaseAdmin()
+  try {
+    const { data } = await db.from('eve_memory').select('id,source,evidence,superseded_by').eq('id', id).maybeSingle()
+    const r: any = data
+    if (!r || r.superseded_by || !isPendingMemory(r)) return { ok: false, error: 'Somebody already checked that one.' }
+    const ev = evOf(r)
+    const skips: string[] = Array.from(new Set([...(Array.isArray(ev.skips) ? ev.skips.map(str) : []), from])).slice(-40)
+    const { error } = await db.from('eve_memory').update({ evidence: { ...ev, skips, ...(to ? { handoff: { to, from, at: new Date().toISOString() } } : {}) } }).eq('id', id)
+    return error ? { ok: false, error: error.message.slice(0, 200) } : { ok: true }
+  } catch (e: any) { return { ok: false, error: String(e?.message || e).slice(0, 200) } }
 }

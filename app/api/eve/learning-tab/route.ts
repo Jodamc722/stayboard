@@ -3,11 +3,12 @@
 //   GET ?light=1   → only their own count against the weekly target (the number on the tab)
 //   GET ?settings=1 → the weekly target, which role teaches for which team, and how many people that is (admins)
 //   POST { op: 'settings', value: { target, roles: { ccs, ops, admin } } } → save them (admins)
-//   POST { op: 'answer', id, answer } · { op: 'teach', text } · { op: 'confirm', id, text? } · { op: 'reject', id } · { op: 'dismiss', id }
+//   POST { op: 'answer', id, answer } · { op: 'teach', text } · { op: 'confirm', id, text? } · { op: 'reject', id, right? } · { op: 'undo', id }
+//        { op: 'pass', kind: 'q' | 'f', id, to? } (hand a card to a colleague, or step aside) · { op: 'dismiss', id } (admins)
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/lib/access'
 import { isVrLogin } from '@/lib/vr-gate'
-import { learningTab, learnAnswer, learnTeach, learnConfirm, learnReject, learnDismiss, learningSettings, saveLearning } from '@/lib/eve/learning-tab'
+import { learningTab, learnAnswer, learnTeach, learnConfirm, learnReject, learnDismiss, learnUndo, learnPass, learningSettings, saveLearning } from '@/lib/eve/learning-tab'
 import { isSuperadmin } from '@/lib/access'
 
 export const dynamic = 'force-dynamic'
@@ -40,12 +41,14 @@ export async function POST(req: NextRequest) {
     if (!saved.ok) return NextResponse.json(saved, { status: /admin/i.test(saved.error || '') ? 403 : 400 })
     return NextResponse.json(await learningSettings(g.access))
   }
-  let r: { ok: boolean; error?: string }
+  let r: { ok: boolean; error?: string; note?: string }
   if (op === 'answer') r = await learnAnswer(g.access, id, String(body?.answer || ''))
   else if (op === 'teach') r = await learnTeach(g.access, String(body?.text || ''))
   else if (op === 'confirm') r = await learnConfirm(g.access, id, body?.text != null ? String(body.text) : undefined)
-  else if (op === 'reject') r = await learnReject(g.access, id)
+  else if (op === 'reject') r = await learnReject(g.access, id, body?.right != null ? String(body.right) : undefined)
+  else if (op === 'undo') r = await learnUndo(g.access, id)
+  else if (op === 'pass') r = await learnPass(g.access, String(body?.kind || ''), id, body?.to != null ? String(body.to) : undefined)
   else if (op === 'dismiss') r = await learnDismiss(g.access, id)
-  else return NextResponse.json({ ok: false, error: 'op must be answer, teach, confirm, reject, dismiss or settings' }, { status: 400 })
+  else return NextResponse.json({ ok: false, error: 'op must be answer, teach, confirm, reject, undo, pass, dismiss or settings' }, { status: 400 })
   return NextResponse.json(r, { status: r.ok ? 200 : 400 })
 }

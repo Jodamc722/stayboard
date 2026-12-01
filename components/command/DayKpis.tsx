@@ -663,7 +663,8 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
     try { if (new URLSearchParams(window.location.search).get('tab') === 'learning') return 'learn'; return localStorage.getItem('today.view') === 'plan' ? 'plan' : 'tiles' } catch { return 'tiles' }
   })
   const setView = (v: 'tiles' | 'plan' | 'learn') => { setViewState(v); if (v !== 'learn') { try { localStorage.setItem('today.view', v) } catch { /* fine */ } } }
-  const learn = useCachedFetch<{ ok: boolean; can: boolean; target?: number; me?: { total: number; met: boolean } }>(LEARN_LIGHT_URL, { ttl: 120_000, persist: false }).data
+  const learnQ = useCachedFetch<{ ok: boolean; can: boolean; target?: number; me?: { total: number; met: boolean } }>(LEARN_LIGHT_URL, { ttl: 120_000, persist: false })
+  const learn = learnQ.data
   const canLearn = !!learn?.ok && !!learn.can
   type PlanLine = { key: Key; n: number; text: string; done: string; tone: 'rose' | 'amber' | 'slate' }
   const plan: { title: string; hint: string; lines: PlanLine[]; quiet?: boolean }[] = [
@@ -711,15 +712,15 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
             <button key={k} onClick={() => setView(k)} aria-pressed={view === k} className={'h-8 px-3 text-[12px] font-semibold ' + (view === k ? 'bg-ink text-white' : 'text-muted hover:text-ink')}>{label}</button>
           ))}
           {canLearn ? (
-            <button onClick={() => setView('learn')} aria-pressed={view === 'learn'} title="Teach Eve: answer what she asks, check what she heard, tell her one thing"
+            <button onClick={() => setView('learn')} aria-pressed={view === 'learn'} title="Teach Eve: one card at a time, and one thing you tell her"
               className={'h-8 px-3 text-[12px] font-semibold inline-flex items-center gap-1.5 border-l border-line ' + (view === 'learn' ? 'bg-ink text-white' : 'text-muted hover:text-ink')}>
-              Learning <span className={'tabular-nums font-bold ' + (view === 'learn' ? 'text-white' : learn?.me?.met ? 'text-emerald-700' : 'text-ink')}>{learn?.me?.total ?? 0}/{learn?.target ?? 5}</span>
+              Teach Eve <span className={'tabular-nums font-bold ' + (view === 'learn' ? 'text-white' : learn?.me?.met ? 'text-emerald-700' : 'text-ink')}>{learn?.me?.total ?? 0}/{learn?.target ?? 5}</span>
             </button>
           ) : null}
         </span>
-        <span className="ml-2 text-[11.5px] text-muted hidden sm:inline">{view === 'learn' ? 'Teach Eve: what she asks, what she heard, and this week by team' : view === 'plan' ? 'Everything that needs doing today in one list — click a line to open it' : 'One tile per area — click a tile for its list'}</span>
+        <span className="ml-2 text-[11.5px] text-muted hidden sm:inline">{view === 'learn' ? 'One card at a time: true, not true, or pass it to someone who knows' : view === 'plan' ? 'Everything that needs doing today in one list — click a line to open it' : 'One tile per area — click a tile for its list'}</span>
       </div>
-      {view === 'learn' ? <EveLearningTab /> : null}
+      {view === 'learn' ? <EveLearningTab onCount={learnQ.refresh} /> : null}
       {view === 'plan' ? (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4 mb-2">
           {plan.map(sec => {

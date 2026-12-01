@@ -12,17 +12,32 @@ export type AnthropicCall = { ok: boolean; status: number; data: any; model: str
 
 /** `task` is the AI_TASKS key the call is billed to in the usage ledger (lib/ai-usage). */
 export async function anthropicMessages(key: string, body: Record<string, any>, fallbackModel = 'claude-sonnet-5', task = 'unknown'): Promise<AnthropicCall> {
-  const call = async (model: string) => {
+  const post = async (model: string, b: Record<string, any>) => {
     const r = await aiFetch(task, {
       method: 'POST',
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ ...body, model }),
+      body: JSON.stringify({ ...b, model }),
     })
     const data: any = await r.json().catch(() => ({}))
     return { ok: r.ok, status: r.status, data, model }
   }
+  // A MODEL THAT WILL NOT TAKE A FORCED TOOL CALL (2026-11-30). The weekly operator review and the Monday
+  // quality audit had not run since Nov 2: the current top-tier ids answer a forced tool_choice with a 400
+  // ("tool_choice ... not supported for this model"), and because that message contains the word "model"
+  // it was read as an unknown model and retried on a fallback that refuses it the same way. The same call
+  // is now retried once on the same model with the tool offered and the instruction to use it; every
+  // caller already reads the tool call first and the text second.
+  const call = async (model: string) => {
+    const r = await post(model, body)
+    const forced = body.tool_choice && body.tool_choice.type === 'tool' && body.tool_choice.name
+    if (!r.ok && r.status === 400 && forced && /tool_choice|tool choice/i.test(String(r.data?.error?.message || ''))) {
+      const ask = `\n\nDeliver your whole answer by calling the ${body.tool_choice.name} tool exactly once. Do not answer in prose.`
+      return post(model, { ...body, tool_choice: { type: 'auto' }, system: typeof body.system === 'string' ? body.system + ask : body.system })
+    }
+    return r
+  }
   const first = await call(String(body.model))
-  const unknownModel = first.status === 404 || (first.status === 400 && /model/i.test(String(first.data?.error?.message || '')))
+  const unknownModel = first.status === 404 || (first.status === 400 && /model/i.test(String(first.data?.error?.message || '')) && !/tool_choice|tool choice/i.test(String(first.data?.error?.message || '')))
   if (!first.ok && unknownModel && fallbackModel && fallbackModel !== body.model) return call(fallbackModel)
   return first
 }

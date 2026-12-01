@@ -28,6 +28,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { lc } from './ctx'
 import { saveMemory, personSource, STAFF_MAX_WEIGHT } from './memory'
 import { isSuperadmin } from '@/lib/access'
+import { isYesNo } from './learning-rules'
 
 export type EveQuestion = {
   id: string
@@ -129,8 +130,10 @@ async function foldOtaBlanks(cells: string[]): Promise<{ ok: boolean; id?: strin
     }
     const closed = rows.find(r => Date.now() - Date.parse(String(r.answered_at || r.updated_at || '')) < REASK_AFTER_MS)
     if (closed) return { ok: true, id: String(closed.id), repeated: true }
-    const { count } = await db.from('eve_questions').select('id', { count: 'exact', head: true }).eq('status', 'open')
-    if (Number(count || 0) >= MAX_OPEN) return { ok: false, error: `Not asked: ${MAX_OPEN} questions are already waiting on a person.` }
+    // NO CAP HERE (2026-11-30). The cap used to be checked before this insert, and the per-cell rows being
+    // folded counted toward it: ten of them were open, so the fold was refused every night, the ten were
+    // never closed, and with ten "open" she could not ask anything at all from Nov 10 on. The playbook row
+    // is page work, one row at most, and tidyQuestions trims the list afterwards.
     const { data: ins, error } = await db.from('eve_questions').insert({ question, why, scope: 'portfolio', kind: 'gap', evidence, source: 'system' }).select('id').maybeSingle()
     if (error) return { ok: false, error: error.message.slice(0, 200) }
     return { ok: true, id: (ins as any)?.id }
@@ -271,7 +274,8 @@ export async function askQuestion(input: {
     // the next time it comes up, and the dedupe above keeps that from becoming a pile).
     {
       const { data: openRows } = await db.from('eve_questions').select('id,question,kind,evidence,created_at').eq('status', 'open').order('created_at', { ascending: true }).limit(50)
-      const live = (openRows || []) as any[]
+      // The one "fill in the channel playbook" row is page work and does not take one of the places.
+      const live = ((openRows || []) as any[]).filter(r => String(r?.evidence?.dedupe_key || '') !== OTA_KEY && !r?.evidence?.ota_playbook)
       if (live.length >= MAX_OPEN) {
         const victim = topic === 'contradiction' ? live.find(r => questionTopic(r) !== 'contradiction') : null
         if (!victim) return { ok: false, error: `Not asked: ${MAX_OPEN} questions are already waiting on a person. Carry on with your assumption stated.` }
@@ -344,7 +348,7 @@ export async function countOpenQuestions(): Promise<number> {
  * rows are superseded by the answer, so she stops acting on the side that lost. A colleague's
  * answer never retires something Jon wrote.
  */
-export async function answerQuestion(id: string, answer: string, by: string): Promise<{ ok: boolean; memoryId?: string; error?: string }> {
+export async function answerQuestion(id: string, answer: string, by: string, opts: { yesNo?: boolean } = {}): Promise<{ ok: boolean; memoryId?: string; error?: string }> {
   const db = supabaseAdmin()
   const text = String(answer || '').trim()
   if (!text) return { ok: false, error: 'empty answer' }
@@ -352,6 +356,14 @@ export async function answerQuestion(id: string, answer: string, by: string): Pr
     const { data } = await db.from('eve_questions').select('*').eq('id', id).maybeSingle()
     const q: any = data
     if (!q) return { ok: false, error: 'question not found' }
+    // One answer a question: a second person answering a closed row used to file a second, different rule.
+    // (One the nightly tidy closed for age can still be answered late; that is welcome.)
+    if (String(q.status) === 'answered') return { ok: false, error: 'Somebody already answered that one.' }
+    // "ok", "idk", "I don't recall" are not answers. They used to be saved as standing rules.
+    // A Yes or a No given with the buttons, to a question that takes one, is a whole answer.
+    // On any surface (the buttons on Today, a reply on Telegram): to a yes-or-no question, "yes" answers it.
+    const yesNo = /^(yes|no|yep|yeah|nope|s[ií])[.!]?$/i.test(text) && (opts.yesNo || isYesNo(String(q.question || '')))
+    if (!yesNo && isNonAnswer(text)) return { ok: false, error: 'That is not something she can use. Write what is true, or pass the question on.' }
 
     const who = personSource(by, 8)
     const ev: any = q.evidence && typeof q.evidence === 'object' ? q.evidence : {}
@@ -360,12 +372,17 @@ export async function answerQuestion(id: string, answer: string, by: string): Pr
     const scope = ev.calibration && ev.building && !String(q.scope || '').includes(':') ? 'building:' + String(ev.building) : q.scope
     const saved = await saveMemory({
       kind: q.kind === 'conflict' ? 'correction' : 'rule',
-      text: `${q.question} — ${text}`.slice(0, 900),
+      // THE ANSWER FIRST. It was "question — answer", and every prompt outside chat cuts a rule at 220
+      // characters, so a long question pushed the answer off the end of the line she was given.
+      text: `${text.slice(0, 600)} (Asked: ${String(q.question).slice(0, 280)})`,
       why: `Answered by ${by} on ${new Date().toISOString().slice(0, 10)}, in response to a question Eve raised.`,
       scope, weight: who.weight, maxWeight: who.source === 'staff' ? STAFF_MAX_WEIGHT : undefined,
       source: who.source, confidence: 1,
       created_by: by, evidence: { question_id: String(q.id), asked_count: q.asked_count },
     })
+    // NOT SAVED IS NOT ANSWERED. A refused memory (a door code in the text, a database error) used to close
+    // the question anyway, so the answer was lost and never asked for again.
+    if (!saved.ok || !saved.id) return { ok: false, error: saved.error || 'She could not keep that answer. Try again, without codes or phone numbers.' }
     const settled: string[] = Array.isArray(ev.memory_ids) ? ev.memory_ids.map((x: any) => String(x)).filter(Boolean) : []
     if (saved.ok && saved.id && settled.length) {
       try {
@@ -494,4 +511,29 @@ export async function generateQuestions(): Promise<{ asked: number; repeated: nu
   } catch { /* a failed generator must never break the sweep it rides on */ }
 
   return { asked, repeated, considered }
+}
+
+const NON_ANSWER = /^(?:ok(?:ay)?|k|yes|yep|yeah|no|nope|n\/?a|none|idk|i ?d(?:on'?t|ont) ?know|no ?(?:idea|se|sé)|not sure|unsure|i ?d(?:on'?t|ont) ?(?:recall|remember|understand)(?: the questions?)?|no (?:lo )?s[eé]|\?+|\.+|-+|test|asdf\w*|x+)[\s.!?]*$/i
+/** A reply that tells her nothing. A real "yes" or "no" is given with the Yes / No buttons, which send a sentence. */
+export function isNonAnswer(text: string): boolean {
+  const t = String(text || '').trim()
+  return t.length < 3 || NON_ANSWER.test(t)
+}
+
+/**
+ * "I don't know" with somewhere to go. `to` = the colleague it is handed to (they see it first, with who
+ * sent it); no `to` = this person steps aside and it stays with everyone else. Kept on the row's evidence.
+ */
+export async function passQuestion(id: string, from: string, to: string | null): Promise<{ ok: boolean; error?: string }> {
+  const db = supabaseAdmin()
+  try {
+    const { data } = await db.from('eve_questions').select('id,status,evidence').eq('id', id).maybeSingle()
+    const q: any = data
+    if (!q || String(q.status) !== 'open') return { ok: false, error: 'That question is already closed.' }
+    const ev: any = q.evidence && typeof q.evidence === 'object' ? q.evidence : {}
+    const skips: string[] = Array.from(new Set([...(Array.isArray(ev.skips) ? ev.skips.map(String) : []), from])).slice(-40)
+    const next = { ...ev, skips, ...(to ? { handoff: { to, from, at: new Date().toISOString() } } : {}) }
+    const { error } = await db.from('eve_questions').update({ evidence: next, updated_at: new Date().toISOString() }).eq('id', id).eq('status', 'open')
+    return error ? { ok: false, error: error.message.slice(0, 200) } : { ok: true }
+  } catch (e: any) { return { ok: false, error: String(e?.message || e).slice(0, 200) } }
 }
