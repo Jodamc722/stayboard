@@ -12,7 +12,7 @@ import { LeanPick } from '@/components/lean'
 
 type Team = 'ccs' | 'ops' | 'admin'
 type Pick = Team | 'none'
-type Role = { key: string; label: string; people: number; team: Team | null }
+type Role = { key: string; label: string; people: number; team: Team | null; missing?: boolean }
 type Data = { ok: boolean; value: { target: number; roles: Record<Team, string[]> }; canEdit: boolean; roles: Role[]; people: Record<Team, number> }
 const TEAMS: [Team, string][] = [['ccs', 'Customer Care'], ['ops', 'Ops'], ['admin', 'Admin']]
 const OPTIONS: { v: Pick; label: string }[] = [...TEAMS.map(([v, label]) => ({ v: v as Pick, label })), { v: 'none', label: 'Not counted' }]
@@ -30,7 +30,12 @@ export function EveLearningSettings() {
     setPick(Object.fromEntries(j.roles.map(r => [r.key, (r.team || 'none') as Pick])))
   }
   useEffect(() => {
-    fetch('/api/eve/learning-tab?settings=1', { cache: 'no-store' }).then(r => r.json()).then(j => { if (j?.ok && j.value) take(j) }).catch(() => {})
+    fetch('/api/eve/learning-tab?settings=1', { cache: 'no-store' }).then(r => r.json()).then(j => {
+      if (!(j?.ok && j.value)) return
+      take(j)
+      // The card draws after its own read, so a link that names it (section=teaching) is scrolled to here.
+      try { if (new URLSearchParams(window.location.search).get('section') === 'teaching') setTimeout(() => document.getElementById('eve-learning')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 150) } catch { /* no link */ }
+    }).catch(() => {})
   }, [])
 
   async function save() {
@@ -73,7 +78,7 @@ export function EveLearningSettings() {
         {d.roles.map(r => (
           <li key={r.key} className="flex items-center gap-2 flex-wrap px-3 py-2">
             <span className="text-[13px] font-semibold text-ink min-w-[9rem]">{r.label}</span>
-            <span className="text-[11.5px] text-muted tabular-nums min-w-[4.5rem]">{r.people === 1 ? '1 person' : `${r.people} people`}</span>
+            <span className="text-[11.5px] text-muted tabular-nums min-w-[4.5rem]">{r.missing ? 'not in Roles any more' : r.people === 1 ? '1 person' : `${r.people} people`}</span>
             <div className="ml-auto">
               <LeanPick<Pick> size="sm" value={pick[r.key] || 'none'} disabled={!can} title={`The team ${r.label} teaches for`} options={OPTIONS}
                 onPick={v => { setPick(p => ({ ...p, [r.key]: v })); setDirty(true); setNote('') }} />

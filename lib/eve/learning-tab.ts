@@ -222,7 +222,7 @@ export async function learnReject(access: Who, id: string): Promise<Done> {
 export type LearningSettings = {
   ok: boolean; value: LearningCfg; canEdit: boolean
   /** Every Lighthouse role, how many active people hold it, and the team it teaches for today (null = not counted). */
-  roles: { key: string; label: string; people: number; team: LearnTeam | null }[]
+  roles: { key: string; label: string; people: number; team: LearnTeam | null; missing?: boolean }[]
   /** How many people the target applies to, a team. People with the old admin flag always count as Admin. */
   people: Record<LearnTeam, number>
 }
@@ -249,7 +249,7 @@ export async function learningSettings(access: Who): Promise<LearningSettings> {
     seen.add(key); roles.push({ key, label: str(r.label) || key, people: held[key] || 0, team: teamOfRole(cfg, key) })
   }
   // A role named in the setting that no longer exists in Roles is still shown, so it can be taken out.
-  for (const t of TEAMS) for (const key of cfg.roles[t]) if (!seen.has(key)) { seen.add(key); roles.push({ key, label: key, people: held[key] || 0, team: t }) }
+  for (const t of TEAMS) for (const key of cfg.roles[t]) if (!seen.has(key)) { seen.add(key); roles.push({ key, label: key, people: held[key] || 0, team: t, missing: true }) }
   return { ok: true, value: cfg, canEdit: isSuperadmin(lc(access.email)) || access.role === 'admin', roles, people }
 }
 

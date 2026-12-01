@@ -51,8 +51,8 @@ export async function learningScorecards(ymd: string): Promise<{ yesterday: Scor
     // ---- the teaching week ----
     const metW = tWeek.people.filter(p => p.met).length, metP = tPrev.people.filter(p => p.met).length
     const weekTiles: Tile[] = [
-      { key: 'taught', label: 'Taught this week', value: String(sum(tWeek)), sub: `target ${n * target}: ${n} people at ${target} each`, href: TAB },
-      { key: 'met', label: 'At target', value: `${metW} of ${n}`, sub: `${target} or more this week`, href: TAB },
+      { key: 'taught', label: 'Taught in the week', value: String(sum(tWeek)), sub: `${short(wk.ymd)} to ${short(wk.endYmd)} · target ${n * target}`, href: TAB },
+      { key: 'met', label: 'At target', value: `${metW} of ${n}`, sub: `${target} or more each`, href: TAB },
       ...tWeek.teams.map((t): Tile => ({ key: 'team_' + t.team, label: t.label, value: `${t.taught} of ${t.target}`, sub: `${t.met} of ${t.people} at target`, href: TAB })),
       { key: 'prev', label: 'Week before', value: `${metP} of ${n}`, sub: `at target · ${sum(tPrev)} taught`, href: TAB },
       asking,
@@ -84,7 +84,7 @@ export async function learningScorecards(ymd: string): Promise<{ yesterday: Scor
       team: 'learning', label: 'Teaching Eve', completed: dayTiles,
       leaderboard: {
         ranksBy: `What each person taught Eve on ${day(ymd)}: answers to her questions, lessons, and checks of what she overheard.`,
-        kpiLabel: 'Taught', countLabel: 'This week', minSample: 1,
+        kpiLabel: 'Taught', countLabel: 'In the week', minSample: 1,
         rows: bd.ranked.map(l => row(l, String(l.total))), unranked: [],
         note: `${off(tDay)}The weekly target is ${target} a person; the 7 days view shows who is at it.`,
       },
