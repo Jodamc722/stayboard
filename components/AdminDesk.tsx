@@ -279,7 +279,7 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
                 </>} />
             ))}
           </LeanList>
-          {expedia.promos.some(p => p.week === 0) && <p className="mt-1.5 px-1 text-[11.5px] text-muted">Earlier: {expedia.promos.filter(p => p.week === 0).map(p => p.name + ' (' + p.total + ' bookings, ' + shortDay(p.first) + ' to ' + shortDay(p.last) + ')').join(' · ')}</p>}
+          {expedia.promos.some(p => p.week === 0) && <p className="mt-1.5 px-1 text-[11.5px] text-muted">Earlier: {expedia.promos.filter(p => p.week === 0).map(p => p.name + ' (' + p.total + (p.total === 1 ? ' booking, ' : ' bookings, ') + shortDay(p.first) + (p.last !== p.first ? ' to ' + shortDay(p.last) : '') + ')').join(' · ')}</p>}
         </LeanSection>
       )}
 
