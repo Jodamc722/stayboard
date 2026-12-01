@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { listRecords, readRecord, saveRecord } from '@/lib/owner-onboard-server'
 import { matchPassword, sessionCookie, seen, canSend, emailMagicLink, accounts } from '@/lib/owner-onboard-auth'
+import { siteOrigin } from '@/lib/site-origin'
 
 export const dynamic = 'force-dynamic'
 const tries = new Map<string, number[]>()
@@ -25,7 +26,7 @@ export async function POST(req: NextRequest) {
   for (const x of all.filter(x => x.email === undefined).slice(0, 80)) { const r = await readRecord(x.code); if (r && String(r.custom.ownerEmail || '').trim().toLowerCase() === email) rows.push(x) }
   rows.splice(12)
   if (b.sendLink) {
-    for (const x of rows) { const r = await readRecord(x.code); if (!r || r.archived) continue; let any = false; for (const a of accounts(r)) { if (a.email.trim().toLowerCase() === email && canSend(r, a.id)) { await emailMagicLink(r, process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin, 'signin', a.id).catch(() => null); any = true } } if (any) await saveRecord(r, 'owner:' + email).catch(() => null) }
+    for (const x of rows) { const r = await readRecord(x.code); if (!r || r.archived) continue; let any = false; for (const a of accounts(r)) { if (a.email.trim().toLowerCase() === email && canSend(r, a.id)) { await emailMagicLink(r, siteOrigin(req.nextUrl.origin), 'signin', a.id).catch(() => null); any = true } } if (any) await saveRecord(r, 'owner:' + email).catch(() => null) }
     return NextResponse.json({ ok: true })   // never says whether the address is known
   }
   const pw = String(b.password || '')

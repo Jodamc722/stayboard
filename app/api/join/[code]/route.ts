@@ -13,6 +13,7 @@ import { sendHandoff } from '@/lib/owner-onboard-mail'
 import { notify } from '@/lib/notify'
 import { signedIn as ownerSignedIn, whoSignedIn, account as acctOf, accounts, emailHint, isProtected } from '@/lib/owner-onboard-auth'
 import { requireLevel } from '@/lib/access'
+import { siteOrigin } from '@/lib/site-origin'
 
 /** The owner signed in, or a teammate looking at the owner's view (Owner onboarding access). */
 async function signedIn(req: NextRequest, r: any): Promise<boolean> {
@@ -124,7 +125,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { code: stri
   }
   // Paperwork in → the handoff to accounting, once (the team can resend from the onboarding page).
   if (firstPayout) {
-    const origin = process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin
+    const origin = siteOrigin(req.nextUrl.origin)
     const h = await sendHandoff(r, origin).catch((e: any) => ({ ok: false, error: String(e?.message || e), to: [] as string[], cc: [] as string[] }))
     r.handoff = { at: new Date().toISOString(), to: h.to, cc: h.cc, ...(h.ok ? {} : { error: String(h.error || 'not sent').slice(0, 200) }) }
   }

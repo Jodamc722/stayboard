@@ -7,6 +7,7 @@ import { readRecord, saveRecord, itemsFor } from '@/lib/owner-onboard-server'
 import { remindState } from '@/lib/owner-onboard-remind'
 import { sendReminder } from '@/lib/owner-onboard-remind-run'
 import { teamView } from '@/lib/owner-onboard'
+import { siteOrigin } from '@/lib/site-origin'
 
 export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest, { params }: { params: { code: string } }) {
@@ -19,7 +20,7 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
   else if (b.action === 'send') {
     const p = remindState(r).plans.find(x => x.owner === String(b.owner || 'p'))
     if (!p) return NextResponse.json({ ok: false, error: 'There is nothing to remind this owner about right now.' }, { status: 400 })
-    const s = await sendReminder(r, p, process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin)
+    const s = await sendReminder(r, p, siteOrigin(req.nextUrl.origin))
     if (s.ok) note = 'Reminder sent to ' + p.email + '.'; else error = s.error || 'Not sent.'
   } else return NextResponse.json({ ok: false, error: 'Nothing to do.' }, { status: 400 })
   await saveRecord(r, g.access.email || null)

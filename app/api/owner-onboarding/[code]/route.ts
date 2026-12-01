@@ -8,6 +8,7 @@ import { requireLevel, requireAdmin, isSuperadmin } from '@/lib/access'
 import { readRecord, saveRecord, deleteRecord, itemsFor, cleanCustom, cleanMore, cleanOwners, mergeCounts, ensureWalk, linenCountsChanged } from '@/lib/owner-onboard-server'
 import { cleanHome, cleanDeal, OO_STEPS, teamView, readyForCall, type OOStep } from '@/lib/owner-onboard'
 import { maybeSendCallInvite } from '@/lib/owner-onboard-callinvite'
+import { siteOrigin } from '@/lib/site-origin'
 
 export const dynamic = 'force-dynamic'
 
@@ -54,7 +55,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { code: stri
   if (r.attach.listingId && r.attach.listingId !== hadListing) await syncFaq(r, g.access.email || null).catch(() => null)
   // PHOTOS AND LISTING JUST BECAME DONE: the owner gets the link to book the onboarding call, once. Only on the
   // change itself, so an onboarding that was already past this point is never emailed out of the blue.
-  const callInvite = Array.isArray(b.steps) && !wasReady && readyForCall(r) ? await maybeSendCallInvite(r, process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin, 'auto, after ' + String(g.access.email || '')).catch(() => 'failed' as const) : ''
+  const callInvite = Array.isArray(b.steps) && !wasReady && readyForCall(r) ? await maybeSendCallInvite(r, siteOrigin(req.nextUrl.origin), 'auto, after ' + String(g.access.email || '')).catch(() => 'failed' as const) : ''
   const w = await saveRecord(r, g.access.email || null)
   if (!w.ok) return NextResponse.json(w, { status: 500 })
   const items = await itemsFor(r)

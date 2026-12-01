@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { readRecord, saveRecord } from '@/lib/owner-onboard-server'
 import { whoSignedIn, sessionCookie, clearedCookie, seen, setPassword, matchPassword, useToken, canSend, emailMagicLink, accounts, account } from '@/lib/owner-onboard-auth'
+import { siteOrigin } from '@/lib/site-origin'
 
 export const dynamic = 'force-dynamic'
 const tries = new Map<string, number[]>()
@@ -49,7 +50,7 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
     // owner; without one, every owner on the link gets their own link at their own address.
     const email = String(b.email || '').trim().toLowerCase()
     let any = false
-    for (const a of accounts(r)) { if (!a.email || (email && a.email.trim().toLowerCase() !== email)) continue; if (canSend(r, a.id)) { await emailMagicLink(r, process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin, 'signin', a.id).catch(() => null); any = true } }
+    for (const a of accounts(r)) { if (!a.email || (email && a.email.trim().toLowerCase() !== email)) continue; if (canSend(r, a.id)) { await emailMagicLink(r, siteOrigin(req.nextUrl.origin), 'signin', a.id).catch(() => null); any = true } }
     if (any) await saveRecord(r, by)
     return NextResponse.json({ ok: true })
   }

@@ -9,6 +9,7 @@ import { requireLevel } from '@/lib/access'
 import { readRecord, saveRecord, ensureWalk, itemsFor, closeInventory } from '@/lib/owner-onboard-server'
 import { sendWalkRequest } from '@/lib/owner-onboard-mail'
 import { teamView } from '@/lib/owner-onboard'
+import { siteOrigin } from '@/lib/site-origin'
 
 export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest, { params }: { params: { code: string } }) {
@@ -21,7 +22,7 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
   const w = ensureWalk(r)
   let note = '', error = ''
   if (b.action === 'send') {
-    const s = await sendWalkRequest(r, process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin, Array.isArray(b.to) ? b.to : [], by)
+    const s = await sendWalkRequest(r, siteOrigin(req.nextUrl.origin), Array.isArray(b.to) ? b.to : [], by)
     if (s.ok) { w.sentAt = new Date().toISOString(); w.sentTo = s.to; note = 'Walkthrough request sent to ' + s.to.join(', ') + '.' } else error = s.error || 'Not sent.'
   } else if (b.action === 'close') { note = closeInventory(r, by.split('@')[0]) }
   else if (b.action === 'reopen') { delete w.doneAt; delete w.closedNote; note = 'The inventory is open again: the count sheet can be changed.' }
