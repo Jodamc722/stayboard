@@ -626,6 +626,8 @@ export function memoryCitation(r: Pick<EveMemory, 'source' | 'created_by' | 'cre
   if (r.source === 'doc') {
     // Read in a written SOP and not yet confirmed by the team as how we still work (lib/eve/sop-study.ts).
     if (pending) return ` — ${String(ev.title || 'a written SOP').slice(0, 80)}${ev.doc_updated_at ? ', written ' + shortDate(ev.doc_updated_at) : ''} — written SOP, not yet confirmed as current`
+    // Computed from the business's own records (lib/eve/study.ts studyRecords): what happened, with its period.
+    if (ev.from === 'records') return ` — from the records${ev.period ? ', ' + String(ev.period).slice(0, 60) : ''}${(r as any).kind === 'insight' ? ' (what the records show, not an instruction)' : ''}`
     if (ev.title) return ` — ${String(ev.title).slice(0, 80)}${ev.section ? ' › ' + String(ev.section).slice(0, 80) : ''}${ev.doc_updated_at ? ', updated ' + shortDate(ev.doc_updated_at) : on(learned)}`
     return ` — from a company document${on(learned)}`
   }

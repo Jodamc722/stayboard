@@ -43,7 +43,7 @@ import { saveMemory, loadMemories, words } from './memory'
 import { askQuestion } from './questions'
 import { chunkDoc } from './docs'
 import { aiFetch } from '@/lib/ai-usage'
-import { isSopSource, teamsOfSop } from './sop-text'
+import { isSopSource, teamsOfSop, isRecordsSource, recordsLines } from './sop-text'
 
 const db = () => supabaseAdmin()
 
@@ -159,7 +159,6 @@ export async function studyDoc(docId: string, opts: { force?: boolean; by?: stri
     ({ ok: true, docId, title: '', rules: 0, conflicts: 0, questions: 0, learned: [], raised: [], ...extra })
 
   const key = process.env.ANTHROPIC_API_KEY
-  if (!key) return empty({ ok: false, error: 'ANTHROPIC_API_KEY is not set' })
 
   let doc: any = null
   try {
@@ -171,6 +170,9 @@ export async function studyDoc(docId: string, opts: { force?: boolean; by?: stri
 
   const body = str(doc.body)
   const fp = fingerprint(body)
+  // A STUDY WRITTEN FROM THE RECORDS is taken line for line, with no model in between (below).
+  if (isRecordsSource(doc.source)) return studyRecords(doc, docId, fp, opts)
+  if (!key) return empty({ ok: false, error: 'ANTHROPIC_API_KEY is not set' })
   // A COMPANY SOP BROUGHT IN FROM THE ONBOARDING APP (lib/eve/sop-study.ts, 2026-11-30) is read the same
   // way, and what it says WAITS: each rule is filed unconfirmed and put in front of the team that works
   // that way ("Teach Eve" on Today: still true / not true any more). The SOPs were written in June; the
@@ -363,6 +365,61 @@ export async function studyDoc(docId: string, opts: { force?: boolean; by?: stri
     at: new Date().toISOString(),
   })
   return result
+}
+
+// ---- Learned from the records ---------------------------------------------------------------------
+
+/** How long a line taken from the records stands before it must be read from the records again. */
+const RECORDS_DAYS = 120
+
+/**
+ * A STUDY WRITTEN FROM THE RECORDS (Jon, 2026-12-01: "she needs to understand based on actual data. SOP can
+ * be a bit outdated"). The document is a list of findings computed from the business's own data: what the
+ * team really tells guests, where work is really tracked, how long things really take. Every bullet is
+ * saved as it is written, one line each, so nothing is reworded between the records and what she holds.
+ *   - a bullet under "What we tell guests" / "What we do …" is HOW THE WORK IS DONE (a rule she can answer from)
+ *   - a bullet under any other heading (counts, timings, where we fall short) is an INSIGHT: true, never to be copied
+ * A line from the records sits below anything a person told her (weight 6, and a contradiction with a
+ * person's rule is raised, not written over), and it EXPIRES after 120 days: numbers go stale, and a
+ * study that is not redone should stop speaking. Re-filing the study replaces what the last one said.
+ */
+async function studyRecords(doc: any, docId: string, fp: string, opts: { force?: boolean; by?: string }): Promise<StudyResult> {
+  const base: StudyResult = { ok: true, docId, title: str(doc.title), rules: 0, conflicts: 0, questions: 0, learned: [], raised: [] }
+  if (!opts.force) {
+    const prior = await getReceipt(docId)
+    if (prior && prior.fingerprint === fp) return { ...base, skipped: 'already studied, text unchanged', rules: prior.rules }
+  }
+  const lines = recordsLines(str(doc.body))
+  if (!lines.length) return { ...base, ok: false, error: 'This records study has no bullet lines to learn from.' }
+  let earlier: string[] = []
+  try {
+    const { data: prev } = await db().from('eve_memory').select('id').eq('source', 'doc').is('superseded_by', null).eq('evidence->>doc_id', docId).limit(300)
+    earlier = ((prev || []) as any[]).map(m => str(m.id))
+  } catch { earlier = [] }
+  const until = new Date(Date.now() + RECORDS_DAYS * 864e5).toISOString().slice(0, 10)
+  const period = str(doc.source).split('·').slice(1).join('·').trim().slice(0, 80)
+  const kept = new Set<string>()
+  for (const l of lines) {
+    const saved = await saveMemory({
+      kind: l.kind, text: l.text,
+      why: `From the records${period ? ` (${period})` : ''}: "${str(doc.title)}"${l.section ? `, ${l.section}` : ''}.`,
+      scope: 'portfolio', weight: 6, source: 'doc', confidence: 0.85, created_by: opts.by || 'eve-study', expires_on: until,
+      evidence: { doc_id: docId, title: str(doc.title).slice(0, 160), section: l.section, doc_updated_at: doc.updated_at || null, from: 'records', period },
+    }).catch(() => ({ ok: false } as any))
+    if (saved?.ok) {
+      base.learned.push(l.text.slice(0, 120))
+      if (saved.id) kept.add(str(saved.id))
+      if (saved.conflict) base.conflicts++
+    }
+  }
+  if (kept.size) {
+    const stale = earlier.filter(id => !kept.has(id))
+    const heir = Array.from(kept)[0]
+    if (stale.length) { try { await db().from('eve_memory').update({ superseded_by: heir, updated_at: new Date().toISOString() }).in('id', stale).eq('source', 'doc').is('superseded_by', null) } catch { /* they age out on their own date */ } }
+  }
+  base.rules = base.learned.length
+  await putReceipt({ docId, title: str(doc.title), fingerprint: fp, rules: base.rules, conflicts: base.conflicts, questions: 0, at: new Date().toISOString() })
+  return base
 }
 
 // ---- Staying on top of the library ---------------------------------------------------------------

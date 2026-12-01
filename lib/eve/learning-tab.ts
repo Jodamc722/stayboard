@@ -27,6 +27,7 @@ import {
   normLearning, teamOfRole, weekStartET, teamsOfTopic, teamOfRoom, dealFor, factWorth, isYesNo, tally, shortName, TEAM_LABEL, TEAMS,
   type LearnEvent, type LearnTeam, type Learner, type LearningCfg, type TeamRow, type DealCard,
 } from './learning-rules'
+import { recordsNote } from './sop-text'
 
 export const LEARNING_KEY = 'eve_learning'
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -204,7 +205,8 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
       const teams = (f.doc?.teams || []).filter((x: any) => TEAMS.includes(x)) as LearnTeam[]
       pile.push({
         id: 'f:' + f.id, type: 'sop', teams, at: f.created_at, passedTo, skips: f.pass?.skips || [],
-        card: { key: 'f:' + f.id, id: f.id, type: 'sop', text: f.text, note: [f.doc?.title || 'A written SOP', f.doc?.section].filter(Boolean).join(' · '), quote: null, other: f.disputes?.text ? str(f.disputes.text).replace(/^-?\s*\[[a-z]+\]\s*/i, '') : null, from },
+        // When the line leans on a tool the records show is no longer where the work runs, say so beside it.
+        card: { key: 'f:' + f.id, id: f.id, type: 'sop', text: f.text, note: [f.doc?.title || 'A written SOP', f.doc?.section].filter(Boolean).join(' · '), quote: null, other: f.disputes?.text ? str(f.disputes.text).replace(/^-?\s*\[[a-z]+\]\s*/i, '') : recordsNote(f.text), from },
       })
       continue
     }
