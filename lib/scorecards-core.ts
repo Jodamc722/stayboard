@@ -14,7 +14,7 @@
 //   4. A TILE THAT COULD NOT BE READ IS NOT A ZERO. It carries `degraded` with the reason.
 
 export type Period = 'yesterday' | 'week'
-export type TeamKey = 'admin' | 'ccs' | 'housekeeping' | 'maintenance' | 'inspections' | 'reviews'
+export type TeamKey = 'admin' | 'ccs' | 'housekeeping' | 'maintenance' | 'inspections' | 'reviews' | 'learning'
 export const TEAMS: { key: TeamKey; label: string }[] = [
   { key: 'admin', label: 'Admin' },
   { key: 'ccs', label: 'Guest support' },
@@ -22,6 +22,8 @@ export const TEAMS: { key: TeamKey; label: string }[] = [
   { key: 'maintenance', label: 'Maintenance' },
   { key: 'inspections', label: 'Inspections' },
   { key: 'reviews', label: 'Reviews' },
+  // What the three office teams taught Eve against the weekly target (lib/eve/learning-scorecard).
+  { key: 'learning', label: 'Teaching Eve' },
 ]
 
 /** Cleans or guest replies behind a person's rate before it is printed. */

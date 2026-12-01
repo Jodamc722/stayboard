@@ -185,6 +185,8 @@ async function assemble(day: string): Promise<Scorecards> {
   const yWin: Win = { from: day, to: day }
   const wWin: Win = { from: addDays(day, -6), to: day }
   const D = await readAll(wWin, today)
+  // Teaching Eve is read by its own module (the Learning tab's count); a failure there is one degraded card.
+  const learn = await import('./eve/learning-scorecard').then(m => m.learningScorecards(day))
 
   // ---- people: one spelling per person ----------------------------------------------------------
   // Office people are matched against the app's own accounts with the strict name test; the roster
@@ -618,14 +620,14 @@ async function assemble(day: string): Promise<Scorecards> {
       }
     })()
 
-    return { key, label: key === 'yesterday' ? niceDay(w.to) : `${shortDay(w.from)} to ${shortDay(w.to)}`, from: w.from, to: w.to, teams: { admin, ccs, housekeeping, maintenance, inspections, reviews } }
+    return { key, label: key === 'yesterday' ? niceDay(w.to) : `${shortDay(w.from)} to ${shortDay(w.to)}`, from: w.from, to: w.to, teams: { admin, ccs, housekeeping, maintenance, inspections, reviews, learning: learn[key] } }
   }
 
   return { ok: true, day, generatedAt: new Date().toISOString(), yesterday: build('yesterday', yWin), week: build('week', wWin) }
 }
 
 // A few minutes of cache: the page, the three morning briefs and a preview all read one build.
-const cached = unstable_cache(async (day: string) => assemble(day), ['scorecards-v1'], { revalidate: 300 })
+const cached = unstable_cache(async (day: string) => assemble(day), ['scorecards-v2'], { revalidate: 300 })
 
 /** Scorecards for `day` (an Eastern date; default yesterday, the last full day) and the 7 days ending on it. */
 export async function buildScorecards(opts: { day?: string } = {}): Promise<Scorecards> {

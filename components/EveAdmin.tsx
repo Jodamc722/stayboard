@@ -7,7 +7,7 @@
 // all but things to read and act on. Now FOUR tabs, each a kind of setting:
 //   Autonomy           agent mode rungs, pilots, approvers, quiet hours, budgets; the approvals channel
 //   Channels           the Slack rooms she is in, Telegram, where each report goes
-//   Voice              her voice, the team's lingo, who may teach her
+//   Voice              her voice, the team's lingo, who may teach her, the weekly teaching target and teams
 //   Knowledge sources  documents, the OTA playbook, the operating model, memory clean-up and
 //                      "Confirm what she learned"
 // What is not configuration (Thinking, Review/plans, Learning scores, Audits, Direction) lives on
@@ -23,6 +23,7 @@ import { TelegramAdmin } from '@/components/TelegramAdmin'
 import { EveDocsAdmin } from '@/components/EveDocsAdmin'
 import { EveAgentAdmin } from '@/components/EveAgentAdmin'
 import { EveTeachersAdmin } from '@/components/EveTeachersAdmin'
+import { EveLearningSettings } from '@/components/EveLearningSettings'
 import { EveMemoryConfirm } from '@/components/EveMemoryConfirm'
 import { OtaPlaybookAdmin } from '@/components/OtaPlaybookAdmin'
 
@@ -67,7 +68,7 @@ const MOVED: { key: string; label: string; to: EveSection }[] = [
 const OLD_SECTION: Record<string, { tab: EveTab; anchor?: string }> = {
   autonomy: { tab: 'autonomy' }, agent: { tab: 'autonomy' }, approvals: { tab: 'autonomy', anchor: 'eve-approvals' },
   channels: { tab: 'channels' }, telegram: { tab: 'channels', anchor: 'eve-telegram' }, slack: { tab: 'channels' }, reports: { tab: 'channels', anchor: 'eve-report-routing' },
-  voice: { tab: 'voice' }, lingo: { tab: 'voice', anchor: 'eve-lingo' }, teachers: { tab: 'voice', anchor: 'eve-teachers' },
+  voice: { tab: 'voice' }, lingo: { tab: 'voice', anchor: 'eve-lingo' }, teachers: { tab: 'voice', anchor: 'eve-teachers' }, teaching: { tab: 'voice', anchor: 'eve-learning' },
   knowledge: { tab: 'knowledge' }, memory: { tab: 'knowledge', anchor: 'memory-cleanup' }, confirm: { tab: 'knowledge', anchor: 'eve-memory-confirm' },
   docs: { tab: 'knowledge', anchor: 'eve-docs' }, library: { tab: 'knowledge', anchor: 'eve-docs' }, ota: { tab: 'knowledge', anchor: 'eve-ota' },
   'operating-model': { tab: 'knowledge', anchor: 'eve-operating-model' },
@@ -133,6 +134,7 @@ export function EveAdmin({ canEdit }: { canEdit: boolean }) {
           <EveVoiceAdmin canEdit={canEdit} />
           <div id="eve-lingo" className="scroll-mt-20"><EveLingoCard canEdit={canEdit} /></div>
           <div id="eve-teachers" className="scroll-mt-20"><EveTeachersAdmin /></div>
+          <div id="eve-learning" className="scroll-mt-20"><EveLearningSettings /></div>
         </div>
       )}
       {tab === 'knowledge' && (

@@ -15,13 +15,13 @@ import 'server-only'
 // her here. The rules (teams, the week, the routing, the tally) are lib/eve/learning-rules.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { isSuperadmin, type Access } from '@/lib/access'
-import { getSetting } from '@/lib/app-settings'
+import { getSetting, getSettingFresh, setSetting } from '@/lib/app-settings'
 import { saveMemory, STAFF_MAX_WEIGHT } from './memory'
 import { listQuestions, answerQuestion, dismissQuestion, questionTopic } from './questions'
 import { listPending, approvePending, rejectPending } from './memory-confirm'
 import { teacherFor, identityOfAccess, teacherSource, type Teacher } from './teachers'
 import {
-  normLearning, teamOfRole, weekStartET, teamsOfTopic, teamOfRoom, pickFor, tally, shortName, TEAM_LABEL,
+  normLearning, teamOfRole, weekStartET, teamsOfTopic, teamOfRoom, pickFor, tally, shortName, TEAM_LABEL, TEAMS,
   type LearnEvent, type LearnTeam, type Learner, type LearningCfg, type TeamRow,
 } from './learning-rules'
 
@@ -53,7 +53,7 @@ export async function learnerOf(access: Who, cfg?: LearningCfg): Promise<Learner
 }
 
 /** Everyone the weekly target applies to: active Lighthouse logins whose role sits in one of the three teams. */
-async function roster(cfg: LearningCfg): Promise<Learner[]> {
+export async function roster(cfg: LearningCfg): Promise<Learner[]> {
   const { data } = await supabaseAdmin().from('app_users').select('email,role,status,access_role,profile').limit(500) // deliberate cap: one row per login, ~20 today
   const out: Learner[] = []
   for (const u of ((data || []) as any[])) {
@@ -66,7 +66,7 @@ async function roster(cfg: LearningCfg): Promise<Learner[]> {
 }
 
 /** Every act of teaching since the week began, read from the rows it left. */
-async function eventsSince(iso: string): Promise<LearnEvent[]> {
+export async function eventsSince(iso: string): Promise<LearnEvent[]> {
   const db = supabaseAdmin()
   const [qa, made, conf, rej] = await Promise.all([
     db.from('eve_questions').select('answered_by,answered_at').eq('status', 'answered').gte('answered_at', iso).limit(2000),
@@ -215,4 +215,52 @@ export async function learnReject(access: Who, id: string): Promise<Done> {
   const r = await rejectPending([id], { email: me.email, teacher: me.teacher }, { anyTeacher: true })
   if (!r.ok) return { ok: false, error: r.error }
   return r.rejected ? { ok: true } : { ok: false, error: 'Somebody already checked that one.' }
+}
+
+// ---- The setting: the weekly target and which roles sit in which team (Settings, Eve, Voice) ----------
+
+export type LearningSettings = {
+  ok: boolean; value: LearningCfg; canEdit: boolean
+  /** Every Lighthouse role, how many active people hold it, and the team it teaches for today (null = not counted). */
+  roles: { key: string; label: string; people: number; team: LearnTeam | null }[]
+  /** How many people the target applies to, a team. People with the old admin flag always count as Admin. */
+  people: Record<LearnTeam, number>
+}
+
+export async function learningSettings(access: Who): Promise<LearningSettings> {
+  const db = supabaseAdmin()
+  const cfg = normLearning(await getSettingFresh<any>(LEARNING_KEY, null).catch(() => null))
+  const [rolesQ, usersQ] = await Promise.all([
+    db.from('app_roles').select('key,label,sort').order('sort', { ascending: true }),
+    db.from('app_users').select('email,role,status,access_role').limit(500), // deliberate cap: one row per login
+  ])
+  const users = ((usersQ.data || []) as any[]).filter(u => lc(u.status) === 'active' && !isSuperadmin(lc(u.email)))
+  const held: Record<string, number> = {}
+  const people: Record<LearnTeam, number> = { ccs: 0, ops: 0, admin: 0 }
+  for (const u of users) {
+    const k = lc(u.access_role); if (k) held[k] = (held[k] || 0) + 1
+    const team = lc(u.role) === 'admin' ? 'admin' : teamOfRole(cfg, u.access_role, u.role)
+    if (team) people[team]++
+  }
+  const seen = new Set<string>()
+  const roles: LearningSettings['roles'] = []
+  for (const r of ((rolesQ.data || []) as any[])) {
+    const key = lc(r.key); if (!key || seen.has(key)) continue
+    seen.add(key); roles.push({ key, label: str(r.label) || key, people: held[key] || 0, team: teamOfRole(cfg, key) })
+  }
+  // A role named in the setting that no longer exists in Roles is still shown, so it can be taken out.
+  for (const t of TEAMS) for (const key of cfg.roles[t]) if (!seen.has(key)) { seen.add(key); roles.push({ key, label: key, people: held[key] || 0, team: t }) }
+  return { ok: true, value: cfg, canEdit: isSuperadmin(lc(access.email)) || access.role === 'admin', roles, people }
+}
+
+/** Save the target and the teams. A role sits in one team at most; the first team that names it keeps it. */
+export async function saveLearning(access: Who, value: any): Promise<{ ok: boolean; value?: LearningCfg; error?: string }> {
+  if (!(isSuperadmin(lc(access.email)) || access.role === 'admin')) return { ok: false, error: 'Only an admin can change the teaching target and teams.' }
+  const t = Math.round(Number(value?.target))
+  if (!Number.isFinite(t) || t < 1 || t > 50) return { ok: false, error: 'The target is a number from 1 to 50 a week.' }
+  const cfg = normLearning({ target: t, roles: { ccs: value?.roles?.ccs || [], ops: value?.roles?.ops || [], admin: value?.roles?.admin || [] } })
+  const taken = new Set<string>()
+  for (const team of TEAMS) cfg.roles[team] = cfg.roles[team].filter(k => (taken.has(k) ? false : (taken.add(k), true)))
+  const r = await setSetting(LEARNING_KEY, cfg, lc(access.email))
+  return r.ok ? { ok: true, value: cfg } : { ok: false, error: r.error || 'could not save' }
 }
