@@ -4,6 +4,7 @@
 //        built. Cached five minutes in lib/admin-desk; ?refresh=1 (edit level) rebuilds it now.
 // POST { op: 'fee-exempt', id, on } (edit level) → marks a listing as having no cleaning fee on purpose
 //        (or takes the mark off): it leaves the red "No cleaning fee" list and Eve's Slack message.
+// The GET also carries the Expedia watch's last picture (lib/expedia-watch), drawn on the Desk tab.
 // Blocked units are read by the page from /api/blocked-units, so the slow Guesty calendar walk
 // never holds up the rest of the desk.
 import { NextRequest, NextResponse } from 'next/server'
@@ -11,6 +12,7 @@ import { revalidateTag } from 'next/cache'
 import { requireLevel } from '@/lib/access'
 import { buildAdminDesk, ADMIN_DESK_CACHE_TAG, FEE_EXEMPT_KEY } from '@/lib/admin-desk'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
+import { expediaDeskView } from '@/lib/expedia-watch'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -24,8 +26,8 @@ export async function GET(req: NextRequest) {
       if (!e.ok) return e.res
       revalidateTag(ADMIN_DESK_CACHE_TAG)
     }
-    const desk = await buildAdminDesk()
-    return NextResponse.json({ ok: true, ...desk })
+    const [desk, expedia] = await Promise.all([buildAdminDesk(), expediaDeskView()])
+    return NextResponse.json({ ok: true, ...desk, expedia })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 })
   }

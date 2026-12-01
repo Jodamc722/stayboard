@@ -57,6 +57,10 @@
       "schedule": "7 14 * * *"
     },
     {
+      "path": "/api/cron/expedia-watch",
+      "schedule": "17 14 * * *"
+    },
+    {
       "path": "/api/cron/sync-reviews",
       "schedule": "26 3,9,15,21 * * *"
     },

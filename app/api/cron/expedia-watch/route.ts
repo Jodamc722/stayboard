@@ -1,20 +1,32 @@
-// THE EXPEDIA WATCH (Jon, 2026-12-01): a jump in Expedia bookings, and whether a promotion is attached.
-// For now this route is the look at the live record that the watch needs first: `?probe=<reservation id>`
-// as a signed-in admin returns where Guesty mentions a promotion, a rate plan or a discount on that
-// booking (paths and short values; never guest or payment details). Posts nothing and changes nothing.
+// THE EXPEDIA WATCH, EACH MORNING (lib/expedia-watch; Jon, 2026-12-01). Reads every Expedia booking,
+// and tells the leadership room when a promotion is on our bookings or a building's bookings jump: the
+// first time each is seen, and on Mondays while one is still live. A quiet week says nothing.
+// BARE PATH ON PURPOSE — a Vercel cron pointed at a path WITH A QUERY STRING never fires.
+//
+// By hand, as a signed-in admin:
+//   ?dry=1               the picture and the message as they would read now. Posts nothing.
+//   ?probe=<booking id>  where Guesty mentions a promotion, a rate plan or a discount on that booking
+//                        (paths and short values; never guest or payment details).
 import { NextRequest, NextResponse } from 'next/server'
 import { requireCron } from '@/lib/cron-auth'
 import { probeReservation } from '@/lib/expedia-probe'
+import { runExpediaWatch } from '@/lib/expedia-watch'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 60
+export const maxDuration = 120
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const gate = await requireCron(req)
   if (!gate.ok) return gate.res
-  const ids = (req.nextUrl.searchParams.get('probe') || '').split(',').map(s => s.trim()).filter(s => /^[a-f0-9]{24}$/i.test(s)).slice(0, 4)
-  if (!ids.length) return NextResponse.json({ ok: true, note: 'Pass ?probe=<reservation id> to see where Guesty mentions a promotion on that booking.' })
-  const out = []
-  for (const id of ids) out.push(await probeReservation(id))
-  return NextResponse.json({ ok: true, probes: out })
+  const q = req.nextUrl.searchParams
+  const ids = (q.get('probe') || '').split(',').map(s => s.trim()).filter(s => /^[a-f0-9]{24}$/i.test(s)).slice(0, 4)
+  if (ids.length) {
+    const out = []
+    for (const id of ids) out.push(await probeReservation(id))
+    return NextResponse.json({ ok: true, probes: out })
+  }
+  const r = await runExpediaWatch({ reminder: true, dry: q.get('dry') === '1', by: 'expedia-watch' })
+  return NextResponse.json(r)
 }
+export async function GET(req: NextRequest) { return run(req) }
+export async function POST(req: NextRequest) { return run(req) }

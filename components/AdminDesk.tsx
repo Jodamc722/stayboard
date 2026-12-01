@@ -32,8 +32,9 @@ import { tierRank } from '@/lib/signal'
 import { isMajorChannel, noCleaningFee } from '@/lib/admin-desk-shared'
 import { CopyAuditTab } from '@/components/CopyAuditTab'
 import { AdminBaseRates } from '@/components/AdminBaseRates'
+import type { XStudy } from '@/lib/expedia-watch-rules'
 
-type DeskRes = { ok: boolean; error?: string; at: string; today: string; rows: AdminRow[]; channels: { key: string; label: string; major: boolean }[]; channelCheckedAt: string | null; read: { listings: number; reviews: number } }
+type DeskRes = { ok: boolean; error?: string; at: string; today: string; rows: AdminRow[]; channels: { key: string; label: string; major: boolean }[]; channelCheckedAt: string | null; read: { listings: number; reviews: number }; expedia?: { study: XStudy; at: string | null } | null }
 type BlockedRes = { ok: boolean; error?: string; runs?: any[]; linkedRuns?: any[]; liveNow?: number }
 type ProjectsRes = { ok?: boolean; projects?: any[] }
 
@@ -154,7 +155,7 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
       ]} />
 
       {tab === 'desk' && (
-        <DeskTab work={work} rows={rows} counts={counts} strip={strip} offline={offline} projects={adminProjects} projectsLoading={projects.loading} loading={desk.loading && !desk.data} blockedState={blocked.error ? 'error' : blocked.data ? 'ok' : 'loading'} onTile={openTile} onChannels={() => setTab('channels')} channelCheckedAt={desk.data?.channelCheckedAt || null} onExemptFee={canEdit ? exemptFee : undefined} />
+        <DeskTab work={work} rows={rows} counts={counts} strip={strip} offline={offline} projects={adminProjects} projectsLoading={projects.loading} loading={desk.loading && !desk.data} blockedState={blocked.error ? 'error' : blocked.data ? 'ok' : 'loading'} onTile={openTile} onChannels={() => setTab('channels')} channelCheckedAt={desk.data?.channelCheckedAt || null} onExemptFee={canEdit ? exemptFee : undefined} expedia={desk.data?.expedia?.study || null} />
       )}
       {tab === 'listings' && (
         <ListingsTab rows={rows} today={today} tile={tile} setTile={setTile} counts={counts} channels={(desk.data?.channels || []).filter(c => c.major || c.key === 'googleVacationRentals')} loading={desk.loading && !desk.data} />
@@ -175,10 +176,12 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
 // each one is lost bookings today; the ones that were booking there come first. Then the per-channel
 // picture (where "not connected" is the standing gap, in plain text), then the rest of the work, and
 // only then the twelve counts. The order used to be: counts, one long list, channels.
-function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading, loading, blockedState, onTile, onChannels, channelCheckedAt, onExemptFee }: {
+function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading, loading, blockedState, onTile, onChannels, channelCheckedAt, onExemptFee, expedia }: {
   work: WorkItem[]; rows: AdminRow[]; counts: Record<TileKey, number>; strip: ReturnType<typeof channelCounts>; offline: AdminRow[]
-  projects: any[]; projectsLoading: boolean; loading: boolean; blockedState: 'ok' | 'loading' | 'error'; onTile: (k: TileKey) => void; onChannels: () => void; channelCheckedAt: string | null; onExemptFee?: (id: string, on?: boolean) => Promise<void>
+  projects: any[]; projectsLoading: boolean; loading: boolean; blockedState: 'ok' | 'loading' | 'error'; onTile: (k: TileKey) => void; onChannels: () => void; channelCheckedAt: string | null; onExemptFee?: (id: string, on?: boolean) => Promise<void>; expedia?: XStudy | null
 }) {
+  // EXPEDIA (Jon, 2026-12-01): the buildings where Expedia bookings jumped, or carry a promotion, this week.
+  const expLines = useMemo(() => (expedia?.buildings || []).filter(b => b.jump || b.onPromo > 0), [expedia])
   const [exempting, setExempting] = useState('')
   const noFee = useMemo(() => { const byId = new Map(rows.map(r => [r.id, r])); return work.filter(w => w.kind === 'fee').map(w => ({ w, r: byId.get(w.listingId) })) }, [work, rows])
   // Marked "not needed" and still without a fee: named under the list, so a wrong click can be undone.
@@ -258,6 +261,27 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
           </LeanList>
         )}
       </LeanSection>
+
+      {/* EXPEDIA PROMOTIONS (Jon, 2026-12-01: "see if there's any influx in reservations and see if
+          there's a promotion attached to it; if so, flag it"). Only drawn when the morning's Expedia
+          watch found a promotion on this week's bookings or a building well above its typical week.
+          The same lines go to the leadership room (lib/expedia-watch). */}
+      {expedia && expLines.length > 0 && (
+        <LeanSection title="Expedia promotions" n={expLines.length}
+          right={<span className="text-[11px] text-muted">{expedia.week} bookings made {shortDay(expedia.from)} to {shortDay(expedia.to)} · a typical week is {expedia.typical}</span>}>
+          <LeanList>
+            {expLines.map(b => (
+              <LeanRow key={'exp:' + b.building} name={b.building}
+                meta={<>{b.week} booked · typical week {b.typical}{b.expNight != null && b.airNight != null ? ' · $' + b.expNight + ' a night, $' + b.airNight + ' on Airbnb' : ''}</>}
+                tags={<>
+                  {b.promos.map(p => <Tag key={p.name} tone="amber" title={p.count + ' of the ' + b.looked + ' bookings read this week carry this Expedia promotion. It is set in Expedia Partner Central, not in Guesty.'}>{p.name} · {p.count}</Tag>)}
+                  {b.jump ? <Tag title={'Twice a typical week or more: ' + b.week + ' against ' + b.typical}>jump</Tag> : null}
+                </>} />
+            ))}
+          </LeanList>
+          {expedia.promos.some(p => p.week === 0) && <p className="mt-1.5 px-1 text-[11.5px] text-muted">Earlier: {expedia.promos.filter(p => p.week === 0).map(p => p.name + ' (' + p.total + ' bookings, ' + shortDay(p.first) + ' to ' + shortDay(p.last) + ')').join(' · ')}</p>}
+        </LeanSection>
+      )}
 
       {/* BY CHANNEL — "not connected" is the standing gap: counted here, in plain text. */}
       <LeanSection title="By channel" right={<button onClick={onChannels} className="text-[11.5px] font-semibold text-muted hover:text-ink">Open Channels →</button>}>
