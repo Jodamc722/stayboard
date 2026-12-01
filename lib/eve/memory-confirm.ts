@@ -78,7 +78,7 @@ export async function countPending(): Promise<number> {
   try { return (await pendingRows()).length } catch { return 0 }
 }
 
-export async function listPending(limit = 300): Promise<{ total: number; shown: number; groups: { group: string; items: PendingFact[] }[] }> {
+export async function listPending(limit = 300): Promise<{ total: number; shown: number; groups: { group: string; items: PendingFact[] }[]; byOrigin?: Record<string, number> }> {
   const db = supabaseAdmin()
   const all = await pendingRows()
   const rows = all.slice(0, Math.max(1, Math.min(limit, 600)))
@@ -138,7 +138,10 @@ export async function listPending(limit = 300): Promise<{ total: number; shown: 
   const groups = Object.keys(by)
     .sort((a, b) => (last.indexOf(a) - last.indexOf(b)) || (by[b].length - by[a].length) || a.localeCompare(b))
     .map(g => ({ group: g, items: by[g] }))
-  return { total: all.length, shown: rows.length, groups }
+  // How many wait from each place, over ALL of them (the list above is cut to `limit`).
+  const byOrigin: Record<string, number> = {}
+  for (const r of all) { const o = originOf(r); byOrigin[o] = (byOrigin[o] || 0) + 1 }
+  return { total: all.length, shown: rows.length, groups, byOrigin }
 }
 
 /**

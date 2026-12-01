@@ -295,7 +295,8 @@ export async function studyDoc(docId: string, opts: { force?: boolean; by?: stri
   // "which is right?" makes the person go and look up what they are choosing between.
   for (const c of (parsed.conflicts || []).slice(0, 8)) {
     const docSays = str(c?.doc_says).trim()
-    const weBelieve = str(c?.we_believe).trim()
+    // The model quotes the belief as it was listed ("[rule] …"); the label is ours, not part of the belief.
+    const weBelieve = str(c?.we_believe).trim().replace(/^-?\s*\[[a-z]+\]\s*/i, '').replace(/\s*\(Jon told me this\)\s*$/i, '')
     if (!docSays || !weBelieve) continue
     // Which of her memories is the "we believe" side? Carried as evidence.memory_ids so that, once
     // a person answers, answerQuestion() supersedes the losing memory with the answer instead of

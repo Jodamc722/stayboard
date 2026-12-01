@@ -166,7 +166,7 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
     // Whole rows, not the slim ones: who a question belongs to is read from its evidence, and the slim
     // rows carry none, so every question used to land on "anyone".
     listQuestions('open', 40).catch(() => []),
-    listPending(600).catch(() => ({ total: 0, shown: 0, groups: [] as any[] })),
+    listPending(600).catch(() => ({ total: 0, shown: 0, groups: [] as any[], byOrigin: {} as Record<string, number> })),
     knownRooms(),
     lastTaught(me.email).catch(() => null),
   ])
@@ -189,7 +189,8 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
     pile.push({
       id: 'q:' + id, type: 'q', teams: teamsOfTopic(topic), at: str(q.created_at), adminOnly: topic === 'contradiction',
       passedTo, skips: Array.isArray(ev.skips) ? ev.skips.map(str) : [],
-      card: { key: 'q:' + id, id, type: 'q', text: str(q.question), note: q.why ? str(q.why) : null, quote: null, other: null, yesNo: isYesNo(str(q.question)), from: passedTo && lc(passedTo) === me.email ? nameOf(ev.handoff?.from) : null },
+      // A question raised while reading a document says which one: "the SOP" alone is not enough to answer it.
+      card: { key: 'q:' + id, id, type: 'q', text: str(q.question), note: [ev.doc_title ? 'From reading ' + str(ev.doc_title).slice(0, 120) : '', q.why ? str(q.why) : ''].filter(Boolean).join(' · ') || null, quote: null, other: null, yesNo: isYesNo(str(q.question)), from: passedTo && lc(passedTo) === me.email ? nameOf(ev.handoff?.from) : null },
     })
   }
   let overheard = 0, sops = 0
@@ -203,7 +204,7 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
       const teams = (f.doc?.teams || []).filter((x: any) => TEAMS.includes(x)) as LearnTeam[]
       pile.push({
         id: 'f:' + f.id, type: 'sop', teams, at: f.created_at, passedTo, skips: f.pass?.skips || [],
-        card: { key: 'f:' + f.id, id: f.id, type: 'sop', text: f.text, note: [f.doc?.title || 'A written SOP', f.doc?.section].filter(Boolean).join(' · '), quote: null, other: f.disputes?.text || null, from },
+        card: { key: 'f:' + f.id, id: f.id, type: 'sop', text: f.text, note: [f.doc?.title || 'A written SOP', f.doc?.section].filter(Boolean).join(' · '), quote: null, other: f.disputes?.text ? str(f.disputes.text).replace(/^-?\s*\[[a-z]+\]\s*/i, '') : null, from },
       })
       continue
     }
@@ -217,7 +218,7 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
     pile.push({
       id: 'f:' + f.id, type: 'heard', teams: team ? [team] : [], at: f.created_at, passedTo, skips: f.pass?.skips || [],
       worth: factWorth({ kind: f.kind, text: f.text, at: said }),
-      card: { key: 'f:' + f.id, id: f.id, type: 'heard', text: f.text, note: ['Heard in ' + (room ? room.label : (str(f.quote?.where) || 'Slack')), dayLabel(said)].filter(Boolean).join(' · '), quote: f.quote?.text ? str(f.quote.text).slice(0, 220) : null, other: f.disputes?.text || null, from },
+      card: { key: 'f:' + f.id, id: f.id, type: 'heard', text: f.text, note: ['Heard in ' + (room ? room.label : (str(f.quote?.where) || 'Slack')), dayLabel(said)].filter(Boolean).join(' · '), quote: f.quote?.text ? str(f.quote.text).slice(0, 220) : null, other: f.disputes?.text ? str(f.disputes.text).replace(/^-?\s*\[[a-z]+\]\s*/i, '') : null, from },
     })
   }
   const all = dealFor({ email: me.email, team: me.team, admin: me.admin }, pile, 500)
@@ -228,7 +229,7 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
     more: Math.max(0, all.length - 15),
     mates: people.filter(p => p.email !== me.email).map(p => ({ email: p.email, name: p.name, team: p.team })).sort((a, b) => (a.team === me.team ? 0 : 1) - (b.team === me.team ? 0 : 1) || a.name.localeCompare(b.name)),
     last,
-    desk: me.admin ? { playbook, overheard, sops } : null,
+    desk: me.admin ? { playbook, overheard: Number(pend.byOrigin?.slack ?? overheard), sops: Number(pend.byOrigin?.doc ?? sops) } : null,
   }
 }
 
