@@ -16,6 +16,7 @@ import { emailMagicLink, accounts, orderEmailPreview } from '@/lib/owner-onboard
 import { teamView, unitsOf } from '@/lib/owner-onboard'
 import { orderDoc } from '@/lib/owner-onboard-order-doc'
 import { syncFaq } from '@/lib/owner-onboard-faq'
+import { siteOrigin } from '@/lib/site-origin'
 
 export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest, { params }: { params: { code: string } }) {
@@ -37,7 +38,7 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
     r.order = { ...r.order, status: 'sent', sentAt: new Date().toISOString(), review: undefined }
     // every owner on the link with an email gets their own link to the list
     const to = accounts(r).filter(a => a.email)
-    if (to.length) { let sent = 0; for (const a of to) { const m = await emailMagicLink(r, process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin, 'order', a.id, undefined, { subject: typeof b.subject === 'string' ? b.subject : '', message: typeof b.message === 'string' ? b.message : '' }).catch(() => ({ ok: false })); if (m.ok) sent++ } note = sent === to.length ? (to.length > 1 ? `All ${to.length} owners were emailed a link to review it.` : 'The owner was emailed a link to review it.') : sent ? `It is on the owners’ page; ${sent} of ${to.length} emails sent.` : 'It is on the owner’s page, but the email did not send.' }
+    if (to.length) { let sent = 0; for (const a of to) { const m = await emailMagicLink(r, siteOrigin(req.nextUrl.origin), 'order', a.id, undefined, { subject: typeof b.subject === 'string' ? b.subject : '', message: typeof b.message === 'string' ? b.message : '' }).catch(() => ({ ok: false })); if (m.ok) sent++ } note = sent === to.length ? (to.length > 1 ? `All ${to.length} owners were emailed a link to review it.` : 'The owner was emailed a link to review it.') : sent ? `It is on the owners’ page; ${sent} of ${to.length} emails sent.` : 'It is on the owner’s page, but the email did not send.' }
     else note = 'It is on the owner’s page. There is no owner email, so send them the link yourself.'
   } else if (b.action === 'unsend' && r.order) {
     r.order = { ...r.order, status: 'draft' }

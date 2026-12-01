@@ -8,6 +8,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { sendGmail } from '@/lib/gmail-send'
 import { sendResendEmail } from '@/lib/resend-send'
 import { stayEmail, escHtml } from '@/lib/email-layout'
+import { siteOrigin } from '@/lib/site-origin'
 
 const ROOT = 'jodamc722@gmail.com'
 export const dynamic = 'force-dynamic'
@@ -18,7 +19,7 @@ export async function POST(req: NextRequest) {
   if (!gate.ok) return gate.res
   if (!isSuperadmin(gate.access.email)) return NextResponse.json({ error: 'Only the owner can do this.' }, { status: 403 })
   const sb: any = supabaseAdmin()
-  const origin = (process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin).replace(/\/$/, '')
+  const origin = (siteOrigin(req.nextUrl.origin)).replace(/\/$/, '')
   const redirectTo = origin + '/auth/callback'
 
   // 1. ensure the auth login exists (no password; the link signs them in and they set one after)

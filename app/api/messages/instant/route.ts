@@ -7,6 +7,7 @@ import { requireLevel } from '@/lib/access'
 import { atLeast } from '@/lib/features'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { readWebhookSettings, connectWebhook, disconnectWebhook } from '@/lib/guesty-webhooks'
+import { siteOrigin } from '@/lib/site-origin'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -45,7 +46,7 @@ export async function POST(req: NextRequest) {
     const by = String(g.access.email || '')
     try {
       if (action === 'disconnect') { await disconnectWebhook(by); return NextResponse.json({ ok: true, connected: false }) }
-      const origin = process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin
+      const origin = siteOrigin(req.nextUrl.origin)
       const r = await connectWebhook(origin, by)
       return NextResponse.json({ ok: true, connected: true, reused: r.reused, signed: !!r.secret })
     } catch (e: any) { return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 502 }) }
