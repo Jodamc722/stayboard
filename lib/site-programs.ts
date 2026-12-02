@@ -496,6 +496,12 @@ function resolvePlace(place: Place, ctx: Ctx): { homeId: number | null; where: s
   return n ? { homeId: Number(n.home_id), where: str(n.name), homeIds } : { homeId: null, where: '', homeIds }
 }
 
+/** Where a building's own task lands in Breezeway (its Exterior/Building home, else its first unit). Used by lib/dbpr. */
+export async function homeForBuilding(ref: string, label?: string): Promise<{ homeId: number | null; where: string }> {
+  const r = resolvePlace({ id: 'x', kind: 'building', ref, label: label || ref, days: [], alternate: false, onCleanDays: false } as Place, await context())
+  return { homeId: r.homeId, where: r.where }
+}
+
 const ids = (as: any): number[] => (Array.isArray(as) ? as : []).map((a: any) => Number(a?.id)).filter((n: number) => Number.isFinite(n))
 
 export async function planPrograms(day = ymdET(new Date()), only?: string): Promise<{ day: string; plans: PlacePlan[]; last: Record<string, LastDone> }> {

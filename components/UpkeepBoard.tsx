@@ -21,6 +21,7 @@ import { LeanHead, Pill, Tag, LeanEmpty, LeanPick, type Tone } from '@/component
 import type { Upkeep, UpkeepProgram, UpkeepRow, UpkeepState, UpkeepRows } from '@/app/api/upkeep/route'
 import { UpkeepCalendar } from '@/components/UpkeepCalendar'
 import { UpkeepPrograms } from '@/components/UpkeepPrograms'
+import { DbprInspection } from '@/components/DbprInspection'
 import { UpkeepProgramEdit } from '@/components/UpkeepProgramEdit'
 import { UpkeepAutomations } from '@/components/UpkeepAutomations'
 import type { CadenceDef } from '@/lib/cadences'
@@ -66,7 +67,14 @@ export function UpkeepBoard() {
   // Always opens on Programs (Jon, 2026-10-19); the calendar is one click away.
   // A FOURTH TAB (Jon, 2026-11-09: "automated task creations (should live in upkeep)"): every creator
   // of Breezeway tasks, its switch, cap and last run — components/UpkeepAutomations.
-  const [tab, setTab] = useState<'programs' | 'calendar' | 'property' | 'automations'>('programs')
+  // A FIFTH TAB (Jon, 2026-12-02: "create a DBPR inspection process"): the DBPR checklist per building,
+  // line by line — components/DbprInspection. The same checklist has its own page, /upkeep/dbpr, for
+  // the people doing the inspection who do not have the rest of Upkeep; ?tab=dbpr opens this tab.
+  const [tab, setTab] = useState<'programs' | 'calendar' | 'property' | 'automations' | 'dbpr'>('programs')
+  const [dbprPlace, setDbprPlace] = useState<string | null>(null)
+  useEffect(() => {
+    try { const q = new URLSearchParams(window.location.search); if (q.get('tab') === 'dbpr') { setTab('dbpr'); setDbprPlace(q.get('place')) } } catch { /* opens on Programs */ }
+  }, [])
   const [calProg, setCalProg] = useState<string>('')
   const [editProg, setEditProg] = useState<string | null>(null)   // cadence key, '' = new program, null = closed
   const [savedMsg, setSavedMsg] = useState('')
@@ -215,7 +223,7 @@ export function UpkeepBoard() {
 
       {/* ── THE TABS ── */}
       <div className="flex items-center gap-1 border-b border-line overflow-x-auto">
-        {([['programs', 'Programs', LayoutGrid], ['property', 'Property programs', Building2], ['calendar', 'Calendar', CalendarDays], ['automations', 'Automations', Zap]] as const).map(([k, label, Icon]) => (
+        {([['programs', 'Programs', LayoutGrid], ['property', 'Property programs', Building2], ['calendar', 'Calendar', CalendarDays], ['dbpr', 'DBPR inspection', ClipboardCheck], ['automations', 'Automations', Zap]] as const).map(([k, label, Icon]) => (
           <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k}
             className={'h-9 px-3 -mb-px shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 text-[13px] font-semibold border-b-2 ' + (tab === k ? 'border-ink text-ink' : 'border-transparent text-muted hover:text-ink')}>
             <Icon size={14} /> {label}
@@ -231,7 +239,7 @@ export function UpkeepBoard() {
         setSavedMsg('Saved ' + label + (isNew ? ' — its tile is on the board below; the numbers fill in as every unit is counted.' : ' — the tiles refresh with it.'))
         reload()
       }} /> : null}
-      {tab === 'automations' ? <UpkeepAutomations onOpenPrograms={() => setTab('property')} /> : tab === 'property' ? <UpkeepPrograms focusId={focusProp} onChanged={() => { prop.refresh() }} /> : tab === 'calendar' ? (
+      {tab === 'dbpr' ? <DbprInspection focus={dbprPlace} /> : tab === 'automations' ? <UpkeepAutomations onOpenPrograms={() => setTab('property')} /> : tab === 'property' ? <UpkeepPrograms focusId={focusProp} onChanged={() => { prop.refresh() }} /> : tab === 'calendar' ? (
         <section className="rounded-2xl border border-line bg-white overflow-hidden">
           <header className="px-3 py-2 border-b border-line flex items-center gap-2 flex-wrap">
             <span className="inline-flex items-center gap-1 flex-wrap">

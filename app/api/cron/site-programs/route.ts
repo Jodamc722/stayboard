@@ -7,6 +7,7 @@ import { requireCron } from '@/lib/cron-auth'
 import { withRouteReceipt } from '@/lib/automation-runs'
 import { runPrograms } from '@/lib/site-programs'
 import { rollOnboardingCleans } from '@/lib/onboarding-cleans'
+import { runDbpr } from '@/lib/dbpr'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -20,7 +21,12 @@ async function run(req: NextRequest) {
   let onboarding: Awaited<ReturnType<typeof rollOnboardingCleans>> | { ok: false; error: string }
   try { onboarding = await rollOnboardingCleans({ dryRun }) } catch (e: any) { onboarding = { ok: false, error: String(e?.message || e).slice(0, 160) } }
   const rolled = 'moved' in onboarding ? onboarding.moved.length : 0
-  return NextResponse.json({ ...r, plans: undefined, onboarding, count: r.created + r.moved + r.updated + r.cancelled + (dryRun ? 0 : rolled) })
+  // The DBPR inspection checklist (Jon, 2026-12-02): open a round that is due, keep its one task on
+  // today with what is left in the title, close a round whose every line is checked.
+  let dbpr: Awaited<ReturnType<typeof runDbpr>> | { ok: false; error: string }
+  try { dbpr = await runDbpr({ dryRun, by: 'site-programs' }) } catch (e: any) { dbpr = { ok: false, error: String(e?.message || e).slice(0, 160) } }
+  const dbprN = 'created' in dbpr ? dbpr.created + dbpr.moved + dbpr.updated + dbpr.closed : 0
+  return NextResponse.json({ ...r, plans: undefined, onboarding, dbpr, count: r.created + r.moved + r.updated + r.cancelled + (dryRun ? 0 : rolled + dbprN) })
 }
 const receipted = withRouteReceipt<NextRequest>('site-programs', run, { skipWhen: (req) => req.nextUrl.searchParams.get('dry') === '1' })
 export async function GET(req: NextRequest) { return receipted(req) }

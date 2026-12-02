@@ -77,6 +77,19 @@ const inspWho = (c: Ctx) => [c.ta.assignAlways, 'the market supervisor (' + Obje
 export const TASK_CREATORS: TaskCreatorDef[] = [
   // ── Programs ──────────────────────────────────────────────────────────────────────────────────
   {
+    // THE DBPR INSPECTION CHECKLIST (lib/dbpr; Jon, 2026-12-02).
+    key: 'dbpr', group: 'Programs', label: 'DBPR inspection checklist', kind: 'auto',
+    makes: 'One task per building while its DBPR checklist round is open in Lighthouse (Upkeep → DBPR inspection). Not finished → the same task moves to today with what is left in its title. Every line checked → the task is completed.',
+    schedule: 'Four times a day, with the property programs', runName: 'site-programs', countIsMade: false,
+    configKey: 'dbpr_inspections', toggle: false,
+    cap: () => 'One open task per building',
+    who: () => 'The people picked for each building on the DBPR inspection tab; nobody picked = no task',
+    settingsHref: '/upkeep/dbpr', settingsLabel: 'DBPR inspection page',
+    guard: 'The round remembers its task: it is filed once, then moved. A task removed or completed in Breezeway today is not filed again today. Plus the create guard.',
+    noService: 'No task at no-inspection buildings.',
+    note: 'Each building has its own On/Off under Settings on the DBPR inspection tab. The checklist itself lives in Lighthouse, not in Breezeway.',
+  },
+  {
     key: 'site-programs', group: 'Programs', label: 'Property programs', kind: 'auto',
     makes: 'The scheduled walk / check of each program at each building or unit (exterior walkthrough, parking check, Eden walk…). Not done → the same task moves to today.',
     schedule: 'Four times a day', runName: 'site-programs', countIsMade: false,
@@ -399,7 +412,7 @@ export type MadeToday = { total: number; moved: number; removed: number } | null
 export type TaskAutomationsPayload = { ok: boolean; creators: TaskCreatorState[]; rules: SharedRules; madeToday: MadeToday; isOwner: boolean; asOf: string; error?: string }
 
 /** Registry keys whose creator passes `source` to createBreezewayTask — the only rows a per-day count is honest for. */
-const LOGGED_SOURCES = new Set(['site-programs', 'cadence-suggest', 'suggestion-add', 'pm-recurrence', 'upkeep-approve', 'insp-prearrival', 'insp-arrival-feedback', 'insp-low-review', 'insp-deep-clean', 'guest-orders', 'eve-task-create'])
+const LOGGED_SOURCES = new Set(['site-programs', 'dbpr', 'cadence-suggest', 'suggestion-add', 'pm-recurrence', 'upkeep-approve', 'insp-prearrival', 'insp-arrival-feedback', 'insp-low-review', 'insp-deep-clean', 'guest-orders', 'eve-task-create'])
 
 /**
  * READ-ONLY: what the creation log (task_creations, written by lib/breezeway) says about today (ET).

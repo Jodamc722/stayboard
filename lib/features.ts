@@ -74,6 +74,12 @@ export const FEATURES: Feature[] = [
   // unit. Its own key so a role can read it without being able to file tasks from it. Admin and
   // manager inherit it through '*'; other roles get it when somebody switches it on in Roles.
   { key: 'upkeep',        label: 'Upkeep',            path: '/upkeep', group: 'Operations' },
+  // THE DBPR INSPECTION CHECKLIST (Jon, 2026-12-02): a live checklist per building, one Breezeway task
+  // while a round is open. Its own key so the people doing the inspection can mark lines without the
+  // rest of Upkeep: view reads, edit marks lines and closes a round, full picks buildings, people and
+  // the interval. Follows Work Orders until a role sets it (LEVEL_FALLBACK). Longest path wins, so
+  // /upkeep/dbpr is gated by this key; the same checklist is also a tab on Upkeep.
+  { key: 'dbpr',          label: 'DBPR inspection',   path: '/upkeep/dbpr', group: 'Operations' },
   { key: 'maintenance',   label: 'Maintenance',       path: '/maintenance', group: 'Operations' },
   // VENDORS (Jon, 2026-12-02: "create a vendor list in Lighthouse… Make sure everyone gets access"):
   // who to call, by trade and area. Everyone reads it (EVERYONE_VIEW_PAGES); adding and changing a
@@ -411,7 +417,7 @@ export type RoleDef = {
 // leadership → projects (2026-11-06): the Leadership board REPLACED Projects, so whoever could see
 // Projects sees the board until a role says otherwise.
 // scorecards → training (2026-11-20): the Scorecards page follows the inspection scoreboard's gate.
-const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests' }
+const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests' }
 export function roleLevel(role: RoleDef | null | undefined, featureKey: string): Level {
   if (!role || !role.perms || typeof role.perms !== 'object') return 'off'
   const explicit = role.perms[featureKey] ?? (LEVEL_FALLBACK[featureKey] ? role.perms[LEVEL_FALLBACK[featureKey]] : null)
