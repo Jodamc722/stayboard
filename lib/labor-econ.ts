@@ -109,6 +109,21 @@ async function pageAll(q: (a: number, b: number) => any, pages = 30): Promise<an
 // which is what keeps "Departure inspection" out.
 export const isDepartureCleanTask = (name: any) => isDepartureCleanName(name)
 
+// ONBOARDING CLEANS COUNT AS CLEANS (Jon, 2026-12-02: asked whether onboarding cleans belong in the cleans count
+// and cost per clean, "should count"). An onboarding clean is a whole-unit clean our housekeepers do before a
+// home's first guest; until today its hours sat in housekeeping payroll with no clean in the denominator, which
+// is how a market taking on new homes read several hundred dollars a clean. This narrows the 2026-08-17 rule
+// ("just departure"): the denominator is departure cleans plus PRICED onboarding cleans, and nothing else.
+//   · It needs its charge, like every other non-departure clean: an unpriced one is flagged on the billing desk
+//     (SHOULD BILL) and joins the count the moment it is priced.
+//   · Its money does not move. The charge stays on the charged-cleans line (or the doer's own billable line), so
+//     no revenue total changes; only the count of cleans does.
+//   · The ready check after it ("Post-Onboarding Ready Check") is an inspection, never a clean.
+export const isOnboardingCleanName = (name: any): boolean => {
+  const n = String(name || '')
+  return /onboarding[\s\-_]*clean/i.test(n) && !/post[\s\-_]*onboarding|ready check/i.test(n)
+}
+
 export type TaskKind = 'clean' | 'inspection' | 'maintenance' | 'other'
 
 export function kindOfTask(t: { name?: any; type_department?: any }): TaskKind {
@@ -980,7 +995,7 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
       if (day) {
         const L = (ledgerT[k] = ledgerT[k] || {})
         const e = (L[day] = L[day] || { cleans: 0, depCleans: 0, fee: 0, billable: 0 })
-        if (chargedCleanIds[String(t.id)]) { e.cleans++; e.billable = round2(e.billable + chargeOfRaw(t)) }
+        if (chargedCleanIds[String(t.id)]) { e.cleans++; if (isOnboardingCleanName(t.name) && chargeOfRaw(t) > 0) e.depCleans++; e.billable = round2(e.billable + chargeOfRaw(t)) }
         else if (kind === 'clean') { /* counted on its landed day in the cleansDone pass below */ }
         else e.billable = round2(e.billable + ch.billable)
       }
@@ -997,6 +1012,7 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
       else if (kind !== 'clean' && !(li && li.is17)) p.tasksNoCharge++
     } else {
       p.cleans++          // a revenue-generating clean, even though it is not a departure clean
+      if (isOnboardingCleanName(t.name) && chargeOfRaw(t) > 0) p.depCleans++   // a priced onboarding clean counts with the turns
     }
     if (li) { const mk = li.vendor ? 'vendor' : li.market; p._mk[mk] = (p._mk[mk] || 0) + 1 }
   }
@@ -1473,11 +1489,11 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
   const cleanRecs = (cleansDone.map(t => {
     const li = lmap[String(t.reference_property_id)]
     const mk = li ? (li.vendor ? 'vendor-inhouse' : li.market) : 'unassigned'
-    return { who: doer(t), market: mk, fee: feeByTask[String(t.id)] || 0, charged: false, expCost: li ? li.expCost : 0, expHours: li ? li.expHours : 0 }
+    return { who: doer(t), market: mk, fee: feeByTask[String(t.id)] || 0, charged: false, onb: false, expCost: li ? li.expCost : 0, expHours: li ? li.expHours : 0 }
   }).concat(chargedCleanTasks.map(t => {
     const li = lmap[String(t.reference_property_id)]
     const mk = li ? (li.vendor ? 'vendor-inhouse' : li.market) : 'unassigned'
-    return { who: doer(t), market: mk, fee: chargeOfRaw(t), charged: true, expCost: 0, expHours: 0 }
+    return { who: doer(t), market: mk, fee: chargeOfRaw(t), charged: true, onb: isOnboardingCleanName(t.name), expCost: 0, expHours: 0 }
   })))
     .filter(r => !!r.who)
     // A DEPARTURE CLEAN COUNTS BECAUSE IT WAS DONE, NOT BECAUSE ITS FEE MATCHED.
@@ -1485,9 +1501,10 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
     // while leaving the housekeeper's whole wage in the numerator — the single biggest reason
     // cost per clean read high. A CHARGED cleaning task still needs its charge, because the
     // charge is the only thing that makes it a countable job rather than housekeeping admin.
-    .filter(r => !r.charged || r.fee > 0) as { who: string; market: string; fee: number; charged: boolean; expCost: number; expHours: number }[]
+    .filter(r => !r.charged || r.fee > 0) as { who: string; market: string; fee: number; charged: boolean; onb: boolean; expCost: number; expHours: number }[]
 
-  // DEPARTURE CLEANS ONLY IN COST PER CLEAN (Jon, 2026-08-17: "just departure").
+  // DEPARTURE CLEANS, AND PRICED ONBOARDING CLEANS, IN COST PER CLEAN (Jon, 2026-08-17: "just departure";
+  // 2026-12-02: onboarding cleans "should count" — see isOnboardingCleanName).
   // A turnover and a linen refresh are different jobs at different prices; averaging them produced
   // a "cost per clean" that answered no question. So the headline denominator is the guest-paid
   // DEPARTURE clean and nothing else, and charged cleaning tasks — mid-stays, refreshes, re-cleans
@@ -1514,7 +1531,17 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
     if (rec.charged) {
       // Extra paid cleaning work. Counted as revenue, never as a turnover. A non-housekeeper's
       // charged job was already routed to their own billable line above.
-      if (byHk) { chargedCleanCount++; chargedCleanRevenue = round2(chargedCleanRevenue + rec.fee) }
+      if (byHk) { if (!rec.onb) chargedCleanCount++; chargedCleanRevenue = round2(chargedCleanRevenue + rec.fee) }
+      if (!rec.onb) continue
+      // A PRICED ONBOARDING CLEAN IS A CLEAN THE MARKET PRODUCED (isOnboardingCleanName above). It joins the
+      // count, and a housekeeper's wages follow it into this market exactly as they follow a turn. Its charge
+      // was counted just above and stays there, so this adds a clean and never a dollar.
+      const ob = bucketFor(rec.market)
+      ob.cleans++
+      depCleansByMk[rec.market] = (depCleansByMk[rec.market] || 0) + 1
+      if (!byHk) { depCleansByOthersMk[rec.market] = (depCleansByOthersMk[rec.market] || 0) + 1; continue }
+      hkCleansByPerson[rec.who] = hkCleansByPerson[rec.who] || {}
+      hkCleansByPerson[rec.who][rec.market] = (hkCleansByPerson[rec.who][rec.market] || 0) + 1
       continue
     }
     const b = bucketFor(rec.market)
