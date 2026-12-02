@@ -22,6 +22,8 @@ import { getToken as getGuestyToken } from './guesty'
 import { writeCustomFields, readCustomFields, fieldIdOf } from './guesty-custom-fields'
 import { getTaskAutomation, type TaskAutomationCfg } from './auto-inspections'
 import { formPdfBase64, formKind } from './building-form'
+import { cifFetch } from './guest-cif'
+import { VERIFY_BUCKET } from './guest-id-check'
 // ONE SYSTEM, TWO SESSIONS' PARTS (2026-08-19). A parallel session built the support-draft WATCH:
 // every 20 minutes (and on board load) it checks Gmail for drafts that left the Drafts folder and
 // marks those notices sent — locally AND in Guesty. This engine therefore only DRAFTS (with the
@@ -426,6 +428,61 @@ export async function runNoticeDrafts(opts: { dryRun?: boolean } = {}): Promise<
         }
       }
 
+      // ── PHOTO IDS (Jon, 2026-12-02, The Crosby). Where the building wants every occupant's photo ID with the
+      // notice, look in the two places a guest's ID actually lands, in this order, and attach what is there:
+      //   1. the completed Guesty check-in form (lib/guest-cif: the photos inside its PDF)
+      //   2. the ID uploaded through our own verification link (guest_checks.id_path)
+      // A photo a guest sent in MESSAGES is never attached on its own: it may be a picture of anything, and a
+      // building email is the wrong place to find that out. It is counted, so the red line can say "look there".
+      // Whatever is still missing is said in red at the top: "need to add". A failure here never stops the draft.
+      let idLine = ''
+      if (p.attachIds) {
+        const ids: GmailAttachment[] = []
+        let from = '', inMessages = 0
+        const who = str(n.guest_name).replace(/[^A-Za-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Guest'
+        const rid = str(n.reservation_id)
+        if (rid) {
+          try {
+            const f = await cifFetch(rid)
+            if (f && f.jpegs.length) { from = 'the check-in form'; f.jpegs.slice(0, 10).forEach((j, i) => ids.push({ filename: `Photo ID ${i + 1} - ${who}.jpg`, contentType: 'image/jpeg', content: j })) }
+          } catch (e: any) { if (base.errors.length < 6) base.errors.push('ids (check-in form) ' + str(n.unit_no) + ': ' + String(e?.message || e).slice(0, 100)) }
+          if (!ids.length) {
+            try {
+              const { data: gc } = await db.from('guest_checks').select('id_path').eq('reservation_id', rid).maybeSingle()
+              const path = str((gc as any)?.id_path)
+              if (path) {
+                const dl = await db.storage.from(VERIFY_BUCKET).download(path)
+                if (dl.data) {
+                  const ext = (/\.(png|jpe?g|webp|heic|pdf)$/i.exec(path)?.[1] || 'jpg').toLowerCase()
+                  const type = ext === 'pdf' ? 'application/pdf' : ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'heic' ? 'image/heic' : 'image/jpeg'
+                  ids.push({ filename: `Photo ID - ${who}.${ext}`, contentType: type, content: Buffer.from(await dl.data.arrayBuffer()) })
+                  from = 'the ID the guest uploaded'
+                }
+              }
+            } catch { /* nothing uploaded */ }
+          }
+          try {
+            const { data: conv } = await db.from('guesty_conversations').select('id').eq('reservation_id', rid).limit(5)
+            const cids = (conv || []).map((c: any) => str(c.id)).filter(Boolean)
+            if (cids.length) {
+              const { data: ms } = await db.from('guesty_messages').select('attachments').in('conversation_id', cids).eq('sender', 'guest').not('attachments', 'is', null).limit(200)
+              for (const m of ms || []) { const a = (m as any).attachments; if (Array.isArray(a)) inMessages += a.filter((x: any) => /jpe?g|png|heic|webp|pdf/i.test(str(x?.type) + ' ' + str(x?.origFileName))).length }
+            }
+          } catch { /* the count is a hint, never required */ }
+        }
+        const occupants = (Number(n.adults) || 0) + (Number(n.children) || 0)
+        const msgHint = inMessages ? ` The guest sent ${inMessages} photo${inMessages === 1 ? '' : 's'} in messages: check whether ${inMessages === 1 ? 'it is an ID' : 'they are IDs'}.` : ''
+        const red = (t: string) => `<p style="color:#b91c1c;font-weight:bold">&#9888; ${t} (Delete this line.)</p>`
+        if (ids.length) {
+          attachments = [...(attachments || []), ...ids]
+          idLine = occupants > ids.length
+            ? red(`NEED TO ADD: ${ids.length} ID photo${ids.length === 1 ? '' : 's'} attached from ${esc(from)}, and the booking has ${occupants} occupants. ${esc(p.name)} needs a photo ID for every occupant before check-in.${esc(msgHint)}`)
+            : `<p style="color:#b45309;font-weight:bold">&#9888; ${ids.length} ID photo${ids.length === 1 ? '' : 's'} attached from ${esc(from)}. Check ${ids.length === 1 ? 'it is' : 'they are'} readable and cover every occupant. (Delete this line.)</p>`
+        } else {
+          idLine = red(`NEED TO ADD: photo IDs for all occupants. None were found on the guest's check-in form or ID upload. ${esc(p.name)} requires them before check-in.${esc(msgHint)}`)
+        }
+      }
+
       const isSafety = !!(n as any)._safety
       const missingLine = missingOnForm.length
         ? `<p style="color:#b91c1c;font-weight:bold">&#9888; The registration form has no ${esc(missingOnForm.join(' and '))} — Guesty holds no value for it. Write it on the form before sending. (Delete this line.)</p>`
@@ -433,7 +490,7 @@ export async function runNoticeDrafts(opts: { dryRun?: boolean } = {}): Promise<
       const unpaidLine = unpaidDue != null
         ? `<p style="color:#b91c1c;font-weight:bold">&#9888; UNPAID — Guesty shows a balance due of $${unpaidDue.toFixed(2)} on this reservation. Confirm payment before sending. (Delete this line.)</p>`
         : ''
-      const reminder = missingLine + unpaidLine + (attachFailed
+      const reminder = idLine + missingLine + unpaidLine + (attachFailed
         ? `<p style="color:#b91c1c;font-weight:bold">⚠ The form could not be generated automatically — attach ${esc(d.attachName)} before sending. (Delete this line.)</p>`
         : '')
         + (isSafety
@@ -468,7 +525,7 @@ export async function runNoticeDrafts(opts: { dryRun?: boolean } = {}): Promise<
       }
       base.drafted++
       if (isSafety) base.safetyDrafted++
-      draftedList.push({ nid: str(n.id), unit: str(n.unit_no), guest: str(n.guest_name), property: str(p.name), form: !!attachments, safety: isSafety, missing: missingOnForm.join(' and ') })
+      draftedList.push({ nid: str(n.id), unit: str(n.unit_no), guest: str(n.guest_name), property: str(p.name), form: !!docName, safety: isSafety, missing: missingOnForm.join(' and ') })
     } catch (e: any) {
       base.failed++
       if (base.errors.length < 5) base.errors.push(str(n0.unit_no) + ': ' + String(e?.message || e).slice(0, 140))
