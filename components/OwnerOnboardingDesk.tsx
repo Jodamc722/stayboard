@@ -105,14 +105,14 @@ function Reminders({ rec, onRec }: { rec: Any; onRec: (r: Any) => void }) {
     <div className="mt-4 rounded-xl bg-app p-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><p className={lab + ' mr-auto'}>Automatic reminders</p>
         <button type="button" disabled={!!busy} onClick={() => act({ action: rec.remind?.paused ? 'resume' : 'pause' }, 'pause')} className="oo-noprint text-[12.5px] font-semibold text-ink underline">{rec.remind?.paused ? 'Turn reminders back on' : 'Pause reminders'}</button></div>
-      {!st.on ? <p className="text-[13px] text-ink mt-1">{st.why}</p> : !st.plans.length ? <p className="text-[13px] text-ink mt-1">{st.escalate.length ? 'Three reminders have gone unanswered. A call will probably do more than another email.' : st.why}</p> : (
+      {!st.on ? <p className="text-[13px] text-ink mt-1">{st.why}</p> : !st.plans.length ? <p className="text-[13px] text-ink mt-1">{st.why}</p> : (
         <ul className="mt-1 space-y-1.5">{st.plans.map(p => (
           <li key={p.owner} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink">
-            <span className="mr-auto"><b>{REMIND_LABEL[p.kind]}</b> · reminder {p.n} of 3 to {p.name || p.email} {p.due ? <span className="text-[#B4532A] font-semibold">goes out on the next weekday morning</span> : <>on or after <b>{day(p.dueAt)}</b></>}</span>
+            <span className="mr-auto"><b>{REMIND_LABEL[p.kind]}</b> · reminder {p.n} to {p.name || p.email} {p.due ? <span className="text-[#B4532A] font-semibold">goes out on the next weekday morning</span> : <>on or after <b>{day(p.dueAt)}</b></>}</span>
             <button type="button" disabled={!!busy} onClick={() => act({ action: 'send', owner: p.owner }, 's' + p.owner)} className="oo-noprint rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink disabled:opacity-50">{busy === 's' + p.owner ? 'Sending…' : 'Send it now'}</button>
           </li>))}</ul>
       )}
-      <p className="text-[11.5px] text-muted mt-2">Only two things are chased by email: getting into the portal, then the W-9 and bank details. Up to three reminders each, spaced further apart, at 10am Eastern on weekdays, and never two within two days. After the third, you are told so someone can call.</p>
+      <p className="text-[11.5px] text-muted mt-2">Only two things are chased by email: getting into the portal, then the W-9 and bank details. There is no limit: the first three are spaced further apart, then they keep going at that spacing until it is done or you pause them. They go at 10am Eastern on weekdays, never two within two days. After the third goes unanswered you are told once, so someone can call.</p>
       {log.length ? <details className="mt-1 text-[11.5px] text-muted"><summary className="cursor-pointer font-semibold text-ink">Sent so far ({log.length})</summary><ul className="mt-1 space-y-0.5">{log.slice(0, 30).map((l, i) => <li key={i}>{l.kind === 'escalate' ? 'Team told: no answer after three reminders (' + (REMIND_LABEL[l.about as keyof typeof REMIND_LABEL] || '').toLowerCase() + ')' : REMIND_LABEL[l.kind as keyof typeof REMIND_LABEL]} · {who(l.owner)} · {new Date(l.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</li>)}</ul></details> : null}
       {msg ? <p className="text-[12.5px] text-ink mt-1">{msg}</p> : null}
     </div>

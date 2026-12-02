@@ -105,7 +105,7 @@ export function OwnerJoin({ code }: { code: string }) {
     const go = async () => {
       // a magic link: spend its token, then drop it from the address bar
       const k = new URLSearchParams(window.location.search).get('k')
-      if (k) { const a = await auth({ magic: k }); window.history.replaceState(null, '', window.location.pathname); if (a?.ok && !a.hasPassword) setNeedPw(true); else if (!a?.ok) setMsg(a?.error || '') }
+      if (k) { const a = await auth({ magic: k }); window.history.replaceState(null, '', window.location.pathname); if (a?.ok && !a.hasPassword) setNeedPw(true); else if (a?.resent) setSent(true); else if (!a?.ok) setMsg(a?.error || '') }
       const d = await fetch('/api/join/' + code, { cache: 'no-store' }).then(r => r.json()).catch(() => null)
       if (!d) { setErr('Could not open this link. Check your connection and try again.'); return }
       if (d.need === 'signin') { setGate(d); return }
@@ -202,8 +202,8 @@ export function OwnerJoin({ code }: { code: string }) {
     {!gate.hasPassword && msg ? <p className="oj-err">{msg}</p> : null}
     <div className="oj-card oj-authcard">
       <p className="oj-lab">{gate.hasPassword ? 'Forgot it?' : 'Need a link?'}</p>
-      {sent ? <p className="oj-ok"><Check size={15} /> If we have an email for this link, a sign-in link is on its way{gate.emailHint && !gate.multi ? ' to ' + gate.emailHint : ''}. It works for 30 minutes.</p>
-        : <><p className="oj-p">We will email a one-time sign-in link{gate.multi ? ' to each owner’s own address (enter yours above to get only your own)' : gate.emailHint ? ' to ' + gate.emailHint : ' to the address we have for you'}.</p>
+      {sent ? <p className="oj-ok"><Check size={15} /> {gate.hasPassword ? 'If we have an email for this link, a sign-in link is on its way' : 'We have emailed you a new link'}{gate.emailHint && !gate.multi ? ' to ' + gate.emailHint : ''}. {gate.hasPassword ? 'It works for 30 minutes.' : 'It opens your portal whenever you need it, until you create your password.'}</p>
+        : <><p className="oj-p">We will email a sign-in link{gate.multi ? ' to each owner’s own address (enter yours above to get only your own)' : gate.emailHint ? ' to ' + gate.emailHint : ' to the address we have for you'}.</p>
           <button type="button" className="oj-ghost" onClick={async () => { await auth({ sendLink: 1, email: gate.multi && em.trim() ? em : undefined }); setSent(true) }}><Mail size={15} /> Email me a sign-in link</button></>}
     </div>
   </>)
