@@ -100,6 +100,8 @@ export const DESKS: Desk[] = [
       { to: '/briefs', label: 'Briefs', hint: 'The morning plan for Ops, Broward, Miami, North and Customer Care: top priorities, the schedule, arrivals, VIPs, cleans, cleans not assigned, glitches, claims. Add a note or change it before it goes out' },
       { to: '/checklist', label: 'Open & Close', hint: 'Opening and closing roadmap: who is in, every clean has a person, extensions, arrivals, glitches — sign off, carry to tomorrow, print' },
       { to: '/maintenance', label: 'Maintenance', hint: 'Work orders, open Breezeway maintenance and glitches in one aged list', match: ['/requests'] },
+      // Vendors (Jon, 2026-12-02): the vendor list, open to everyone, beside the work it is called for.
+      { to: '/vendors', label: 'Vendors', hint: 'Who to call, by trade and area: plumbers, A/C, roofing, pest, linen, staffing — with the phone number' },
       { to: '/blocked', label: 'Blocked units', hint: 'Units off the calendar right now, longest first, with the block note' },
       // Upkeep (Jon, 2026-10-03): the recurring programs — PM, deep cleans, A/C filters and coils, batteries, inspections, FF&E — late / due soon / on track, per unit.
       { to: '/upkeep', label: 'Upkeep', hint: 'PM audits, deep cleans, A/C filters & coils, batteries, inspections, FF&E — what is late, due soon and on track, per unit' },

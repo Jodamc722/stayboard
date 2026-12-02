@@ -189,10 +189,9 @@ export type Cadence = typeof CADENCES[number]
 export const CADENCE_LABEL: Record<Cadence, string> = { weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly', quarterly: 'Quarterly', yearly: 'Yearly' }
 export const CADENCE_DAYS: Record<Cadence, number> = { weekly: 7, biweekly: 14, monthly: 31, quarterly: 92, yearly: 366 }
 
-export const VENDOR_TRADES = [
-  'general', 'plumbing', 'electrical', 'hvac', 'appliance', 'cleaning', 'pest',
-  'flooring', 'paint', 'locks', 'pool', 'landscaping', 'roofing', 'furniture', 'other',
-] as const
+// The trades a vendor can be saved under. The list (and the everyday words for each) lives in
+// lib/vendor-find.ts, shared with the Vendors page and Eve.
+export { TRADE_LIST as VENDOR_TRADES } from './vendor-find'
 
 export const RATE_UNITS = ['hour', 'job', 'visit', 'month'] as const
 

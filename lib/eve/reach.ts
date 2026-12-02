@@ -21,7 +21,8 @@ import { unstable_cache } from 'next/cache'
 import { buildDueCalendar, type DueCalendar, type DueItem } from '@/lib/pm-calendar'
 import { blockedUnits, type BlockedReport } from '@/lib/blocked-units'
 import { getVendors } from '@/lib/staffing'
-import { vendorSummary } from '@/lib/project-vendors'
+import { vendorSummary, listVendors } from '@/lib/project-vendors'
+import { findVendors, tradeLabel } from '@/lib/vendor-find'
 import { spendNow } from '@/lib/ai-budget'
 import { CADENCE_KEY, resolveCadences } from '@/lib/cadences'
 import { getSetting } from '@/lib/app-settings'
@@ -402,7 +403,36 @@ const VENDOR_WORK: EveTool = {
   },
 }
 
-export const REACH_OPS_TOOLS: EveTool[] = [UPKEEP_DUE, INSPECTION_RESULTS, BLOCKED_UNITS, VENDOR_WORK]
+// THE VENDOR LIST (Jon, 2026-12-02: "create a vendor list in Lighthouse and have Eve learn"). She does
+// not memorise phone numbers: she reads the same list as the Vendors page, with the same search
+// (lib/vendor-find), so a number changed on the page is the number she gives a minute later. Open to
+// the whole team, like the page; never read out in a room with an outside company or a guest in it.
+const VENDOR_DIRECTORY: EveTool = {
+  name: 'vendor_directory',
+  description: 'WHO DO WE CALL — the vendor list (the Vendors page): the outside companies and people we use, each with trade, area, contact name, phone and email. Pass find: a trade in everyday words (plumber, a/c, roofer, pest, appliance, linen, staffing, handyman), an area or building (Fort Lauderdale, Miami, Salato), a company or a person; leave it empty for the whole list. Use it for "who is our plumber in Fort Lauderdale", "the roofer\'s number", "who do we call for pest control at Salato", "who is our contact at the staffing agency". When more than one fits, name each with its area and let the person choose. A vendor whose notes say new option has not been used by us yet: say so. This is contact details only; for what a vendor has done or been paid use vendor_work.',
+  input_schema: obj({ find: S.str }),
+  run: async (input, ctx) => {
+    if (guarded(ctx)) return { error: 'The vendor list is not read out in this room. Ask in a Stay Hospitality team room or open the Vendors page.' }
+    const all = await listVendors(false)
+    const text = String(input?.find || '').trim()
+    const { vendors, loose } = findVendors(all, text)
+    const rows = vendors.slice(0, 40).map(v => ({
+      name: v.label, contact: v.contact_name || undefined, trade: tradeLabel(v.trade) || undefined, area: v.address || undefined,
+      phone: v.phone || undefined, email: v.email || undefined, notes: v.notes ? String(v.notes).slice(0, 300) : undefined,
+      regular: v.regular || undefined,
+    }))
+    return {
+      asked: text || '(the whole list)', count: vendors.length, on_the_list: all.length, vendors: rows,
+      note: !all.length ? 'No vendors are saved yet. They are added on the Vendors page.'
+        : !vendors.length ? `Nobody on the vendor list fits "${text}". Say so; do not suggest a vendor from general knowledge. The list has ${all.length} vendors (call with no find to see them).`
+        : loose ? 'Nothing fits every word asked, so these fit part of it. Say which part.'
+        : vendors.length > rows.length ? `Showing ${rows.length} of ${vendors.length}.` : undefined,
+      _meta: toolMeta({ source: 'vendors (the Vendors page)', window: 'now', n: vendors.length, truncated: vendors.length > rows.length }),
+    }
+  },
+}
+
+export const REACH_OPS_TOOLS: EveTool[] = [UPKEEP_DUE, INSPECTION_RESULTS, BLOCKED_UNITS, VENDOR_WORK, VENDOR_DIRECTORY]
 
 // ───────────────────────────────────────────────────────────── guests drawer
 const CALLS: EveTool = {

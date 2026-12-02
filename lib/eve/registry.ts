@@ -51,7 +51,7 @@ const QUALITY: EveDomain = {
 // the relocated tools — new objects, never a mutation of an imported domain.
 const OPS: EveDomain = {
   ...OPS_DOMAIN,
-  blurb: OPS_DOMAIN.blurb + ' Also: what upkeep is due or late per unit (upkeep_due), the Breezeway inspection checklists and what failed on them (inspection_results), units blocked from sale and why (blocked_units), and what an outside vendor has done for us (vendor_work). From the nightly business brain: today\'s apartment health ranking (unit_health), what broke again (repeat_failures), upkeep cost against earnings (upkeep_rank), repair vs replace on one unit (upkeep_advise), a vendor by month (vendor_360).',
+  blurb: OPS_DOMAIN.blurb + ' Also: what upkeep is due or late per unit (upkeep_due), the Breezeway inspection checklists and what failed on them (inspection_results), units blocked from sale and why (blocked_units), what an outside vendor has done for us (vendor_work), and who to call with their phone number (vendor_directory: the vendor list, by trade, area or name). From the nightly business brain: today\'s apartment health ranking (unit_health), what broke again (repeat_failures), upkeep cost against earnings (upkeep_rank), repair vs replace on one unit (upkeep_advise), a vendor by month (vendor_360).',
   tools: OPS_DOMAIN.tools.concat([RELOCATED.field_work]).concat(REACH_OPS_TOOLS).concat(BRAIN_OPS_TOOLS),
 }
 // THE BUSINESS BRAIN (2026-11-10): one definition of revenue / occupancy / upkeep numbers (measure),

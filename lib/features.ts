@@ -75,6 +75,10 @@ export const FEATURES: Feature[] = [
   // manager inherit it through '*'; other roles get it when somebody switches it on in Roles.
   { key: 'upkeep',        label: 'Upkeep',            path: '/upkeep', group: 'Operations' },
   { key: 'maintenance',   label: 'Maintenance',       path: '/maintenance', group: 'Operations' },
+  // VENDORS (Jon, 2026-12-02: "create a vendor list in Lighthouse… Make sure everyone gets access"):
+  // who to call, by trade and area. Everyone reads it (EVERYONE_VIEW_PAGES); adding and changing a
+  // vendor follows Work Orders until a role sets it (LEVEL_FALLBACK).
+  { key: 'vendors',       label: 'Vendors (everyone)', path: '/vendors', group: 'Operations' },
   { key: 'schedule',      label: 'Scheduler',         path: '/schedule', group: 'Operations' },
   { key: 'glitches',      label: 'Glitches',          path: '/glitches', group: 'Guests' },
   // Lost & Found (Jon, 2026-11-04): what housekeeping found in a unit, pulled from the Slack channel
@@ -407,7 +411,7 @@ export type RoleDef = {
 // leadership → projects (2026-11-06): the Leadership board REPLACED Projects, so whoever could see
 // Projects sees the board until a role says otherwise.
 // scorecards → training (2026-11-20): the Scorecards page follows the inspection scoreboard's gate.
-const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist' }
+const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests' }
 export function roleLevel(role: RoleDef | null | undefined, featureKey: string): Level {
   if (!role || !role.perms || typeof role.perms !== 'object') return 'off'
   const explicit = role.perms[featureKey] ?? (LEVEL_FALLBACK[featureKey] ? role.perms[LEVEL_FALLBACK[featureKey]] : null)
@@ -460,7 +464,8 @@ export const EVERYONE_PAGES: string[] = ['command', 'inbox']
 /** A role's level for an everyone-page is never below full (Today's own buttons each check their own tab). */
 // OUR STORY IS FOR EVERYONE TOO (Jon, 2026-11-26: "give everyone access"), but to READ: the floor is
 // view, so adding milestones and photos stays with whoever a role gives edit to.
-export const EVERYONE_VIEW_PAGES: string[] = ['history']
+// THE VENDOR LIST TOO (Jon, 2026-12-02: "Make sure everyone gets access"): every login reads it.
+export const EVERYONE_VIEW_PAGES: string[] = ['history', 'vendors']
 export function everyoneFloor(key: string, lv: Level): Level {
   if (lv !== 'off') return lv
   return EVERYONE_PAGES.includes(key) ? 'full' : EVERYONE_VIEW_PAGES.includes(key) ? 'view' : lv

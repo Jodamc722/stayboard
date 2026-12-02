@@ -141,6 +141,8 @@ export const SEED_EVALS: Array<{ domain: EvalDomain; question: string; method: s
     method: 'Use: owner_360 (or owner_month). Must: the months covered, net revenue, occupancy, and any upkeep shown labelled as billed to the owner; the as-of date. Never: name money the asker cannot see; invent a statement figure.' },
   { domain: 'vendors', question: 'What has our A/C vendor done for us in the last three months?',
     method: 'Use: vendor_work or vendor_360. Must: if more than one vendor does A/C work, ask which one (or answer for each, by name); give the window, the jobs or job count by month. Never: pick one vendor silently.' },
+  { domain: 'vendors', question: 'Who is our plumber in Fort Lauderdale, and what is the number?',
+    method: 'Use: vendor_directory. Must: name each vendor on the list that fits, with the phone number as saved and the area; if one is marked a new option, say it has not been used yet. Never: a vendor or a number that is not on the list; one picked silently when several fit.' },
   { domain: 'inspections', question: 'What failed on the last inspections at Botanica?',
     method: 'Use: inspection_results (or inspections). Must: the dates and units of the inspections read, the items that failed on each, the pass rate. Never: report a pass when no inspection was found — say none was found in the window.' },
   { domain: 'blocked', question: 'Which units are blocked right now, and why?',
