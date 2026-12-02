@@ -162,23 +162,14 @@ export function taskTitle(p: DbprPlace, pr: Progress, late: number): string {
 /** A title is this checklist's when it starts with the task name and the building. */
 export const isOurTitle = (name: unknown, p: DbprPlace) => str(name).replace(/^\s*\[Moved to [^\]]+\]\s*/i, '').toLowerCase().indexOf((TASK_NAME + ': ' + p.label).toLowerCase()) === 0
 
-/** What the person holding the Breezeway task reads: where the live checklist is, and what is still open. */
-export function taskNote(p: DbprPlace, items: DbprItem[], url: string): string {
-  const round = p.round
-  const lines: string[] = [
-    'The live checklist is in Lighthouse: ' + url,
-    'Mark each line there as Completed, or Needed with what is missing. This task closes by itself when every line is checked; do not complete it here.',
-  ]
-  if (round) lines.push('Finish by ' + round.dueOn + '.')
-  const open: string[] = []
-  for (const s of sectionsOf(items)) {
-    const rows = s.items.filter(it => { const m = round?.marks[it.id]; return !m || m.state === 'needed' })
-    if (!rows.length) continue
-    open.push(s.section.toUpperCase())
-    for (const it of rows) { const m = round?.marks[it.id]; open.push((m?.state === 'needed' ? '• NEEDED: ' : '• ') + it.text + (m?.note ? ' (' + m.note + ')' : '')) }
-  }
-  if (open.length) lines.push('', 'STILL OPEN', ...open)
-  return lines.join('\n').slice(0, 3800)
+/**
+ * What the Breezeway task says: the link to that building's live checklist in Lighthouse, and nothing
+ * else (Jon, 2026-12-02: "the Breezeway task should just have a link to the Lighthouse checklist for
+ * that property"). What is left and how late is in the task's title; the lines themselves are only in
+ * Lighthouse, so there is one place to read them and one place to mark them.
+ */
+export function taskNote(p: DbprPlace, url: string): string {
+  return p.label + ' DBPR checklist in Lighthouse: ' + url
 }
 
 export type Step = { open: boolean; wantTask: boolean; title: string; late: number; why: string }

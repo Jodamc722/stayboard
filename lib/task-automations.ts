@@ -83,7 +83,7 @@ export const TASK_CREATORS: TaskCreatorDef[] = [
     schedule: 'Four times a day, with the property programs', runName: 'site-programs', countIsMade: false,
     configKey: 'dbpr_inspections', toggle: false,
     cap: () => 'One open task per building',
-    who: () => 'The people picked for each building on the DBPR inspection tab; nobody picked = no task',
+    who: () => 'The people picked for each building on the DBPR inspection page (Eden: Guillermo and Gehron); nobody picked = no task',
     settingsHref: '/upkeep/dbpr', settingsLabel: 'DBPR inspection page',
     guard: 'The round remembers its task: it is filed once, then moved. A task removed or completed in Breezeway today is not filed again today. Plus the create guard.',
     noService: 'No task at no-inspection buildings.',

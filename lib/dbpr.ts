@@ -7,8 +7,9 @@
 //
 // The Breezeway side runs with the property programs (app/api/cron/site-programs, four times a day):
 //   · a building whose interval is up gets a new round;
-//   · an open round has one task, on the building's own Breezeway home, for the people picked. It is
-//     filed once; an unfinished one is moved to today with what is left, and how late, in its title;
+//   · an open round has one task, on the building's own Breezeway home, for the people picked. Its
+//     note is only the link to that building's checklist. It is filed once; an unfinished one is
+//     moved to today with what is left, and how late, in its title;
 //   · a round with every line checked is closed and its task completed.
 // A task somebody removed or completed in Breezeway today is not filed again today. No-inspection
 // buildings (lib/no-service) never get a task. Nobody picked = the checklist is live, no task is filed.
@@ -34,6 +35,14 @@ async function load(): Promise<DbprState> {
   if (st.seeded < 1) {
     if (!st.places.some(p => p.id === 'eden')) st.places.push({ id: 'eden', ref: 'Eden', label: 'Eden', on: true, everyDays: DEFAULT_EVERY_DAYS, withinDays: DEFAULT_WITHIN_DAYS, people: [], round: null, history: [] })
     st.seeded = 1
+  }
+  // WHO GETS EDEN'S TASK (Jon, 2026-12-02: "Guillermo, maintenance"): the Broward supervisor and the
+  // maintenance lead, the same two Breezeway people the exterior programs already name. Set once, and
+  // only while nobody is picked; changed after that under Settings on the page.
+  if (st.seeded < 2) {
+    const eden = st.places.find(p => p.id === 'eden')
+    if (eden && !eden.people.length) eden.people = [{ id: 283509, name: 'Guillermo Hernandez' }, { id: 203520, name: 'Gehron Regis' }]
+    st.seeded = 2
   }
   return st
 }
@@ -161,7 +170,7 @@ export async function runDbpr(opts: { dryRun?: boolean; only?: string; by?: stri
       if (!p.people.length) { out.lines.push(p.label + ': nobody is picked for the task yet, so none is filed'); continue }
       const want = p.people.map(x => x.id)
       const round = p.round || openRound(p, day)
-      const note = taskNote({ ...p, round }, items, dbprUrl(p.id)), noteTag = tag(note)
+      const note = taskNote(p, dbprUrl(p.id)), noteTag = tag(note)
 
       // The task this round already has, as the mirror knows it.
       let t: any = null
