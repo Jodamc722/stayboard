@@ -7,10 +7,11 @@
 //       start      invited, but has not opened the portal and created a password
 //       paperwork  in the portal, but the W-9 and bank details are missing
 //     ('home', 'supplies' and 'order' remain as names only so older log lines still read; nothing sends them.)
-//   · Each step gets at most three reminders, spaced further apart each time, counted from the last thing that
-//     happened (the invite, their last visit, the day the order list was sent, the last reminder).
+//   · NO LIMIT (Jon, 2026-12-02: "there should be no limit to the reminders"). The first three are spaced further
+//     apart each time, counted from the last thing that happened (the invite, their last visit, the last reminder);
+//     after the third they keep going at the third's spacing until the owner does it, or the team pauses them.
 //   · Never two reminders to the same owner within two days, whatever they are about.
-//   · After the third goes unanswered, the team is told once, so someone can call.
+//   · After the third goes unanswered, the team is told once, so someone can call. The reminders carry on.
 //   · No reminders when the link is archived, paused, already live, or the owner was never invited by email.
 // Isomorphic and pure, so it is tested (lib/__tests__/owner-onboard-remind.test.mjs).
 import type { OORecord, OOAuth } from './owner-onboard'
@@ -18,12 +19,12 @@ import type { OORecord, OOAuth } from './owner-onboard'
 export type RemindKind = 'start' | 'home' | 'supplies' | 'paperwork' | 'order'
 export type RemindLog = { at: string; kind: RemindKind | 'escalate'; about?: RemindKind; owner: string; to?: string }
 export const REMIND_LABEL: Record<RemindKind, string> = { start: 'Set up the portal', home: 'Fill in the home', supplies: 'Supplies check', paperwork: 'W-9 and bank details', order: 'Review the order list' }
-/** Days to wait before the 1st, 2nd and 3rd reminder of each kind. */
+/** Days to wait before the 1st, 2nd and 3rd reminder of each kind; every one after that waits the 3rd's. */
 export const REMIND_GAPS: Record<RemindKind, [number, number, number]> = { start: [2, 3, 5], home: [3, 4, 7], supplies: [3, 4, 7], paperwork: [3, 4, 7], order: [2, 3, 5] }
 const MIN_BETWEEN_DAYS = 2, ESCALATE_AFTER_DAYS = 3, DAY = 86_400_000
 const t = (s?: string | null) => { const n = s ? Date.parse(s) : NaN; return Number.isFinite(n) ? n : 0 }
 
-export type RemindPlan = { owner: string; name: string; email: string; kind: RemindKind; n: 1 | 2 | 3; dueAt: number; due: boolean }
+export type RemindPlan = { owner: string; name: string; email: string; kind: RemindKind; /** 1 for the first, counting up with no ceiling */ n: number; dueAt: number; due: boolean }
 export type RemindState = { on: boolean; why: string; plans: RemindPlan[]; escalate: { owner: string; name: string; kind: RemindKind }[] }
 
 type Acct = { id: string; name: string; email: string; auth?: OOAuth | null }
@@ -54,15 +55,12 @@ export function remindState(r: OORecord, now = Date.now()): RemindState {
     const sent = mine.filter(l => l.kind === kind).sort((x, y) => t(x.at) - t(y.at))
     const anchor = kind === 'start' ? t(a.auth?.invitedAt) : kind === 'order' ? Math.max(t(r.order?.sentAt), t(a.auth?.lastSeenAt)) : Math.max(t(a.auth?.lastSeenAt), t(a.auth?.activatedAt))
     if (!anchor) continue
-    if (sent.length >= 3) {
-      // three sent and still nothing: the team hears about it once
-      if (now - t(sent[2].at) >= ESCALATE_AFTER_DAYS * DAY && !mine.some(l => l.kind === 'escalate' && l.about === kind)) escalate.push({ owner: a.id, name: a.name, kind })
-      continue
-    }
+    // three sent and still nothing: the team hears about it once. The owner keeps being reminded.
+    if (sent.length >= 3 && now - t(sent[2].at) >= ESCALATE_AFTER_DAYS * DAY && !mine.some(l => l.kind === 'escalate' && l.about === kind)) escalate.push({ owner: a.id, name: a.name, kind })
     const since = sent.length ? Math.max(t(sent[sent.length - 1].at), anchor) : anchor
     const lastAny = Math.max(0, ...mine.filter(l => l.kind !== 'escalate').map(l => t(l.at)))
-    const dueAt = Math.max(since + REMIND_GAPS[kind][sent.length] * DAY, lastAny ? lastAny + MIN_BETWEEN_DAYS * DAY : 0)
-    plans.push({ owner: a.id, name: a.name, email: a.email, kind, n: (sent.length + 1) as 1 | 2 | 3, dueAt, due: now >= dueAt })
+    const dueAt = Math.max(since + REMIND_GAPS[kind][Math.min(sent.length, 2)] * DAY, lastAny ? lastAny + MIN_BETWEEN_DAYS * DAY : 0)
+    plans.push({ owner: a.id, name: a.name, email: a.email, kind, n: sent.length + 1, dueAt, due: now >= dueAt })
   }
   return { on: true, why: plans.length || escalate.length ? '' : 'Nothing is waiting on the owner right now.', plans, escalate }
 }

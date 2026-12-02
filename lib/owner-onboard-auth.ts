@@ -1,8 +1,12 @@
 // THE OWNER'S SIGN-IN TO THEIR ONBOARDING LINK (Jon, 2026-11-12: "we should have them add a password. The
 // password and link should be sent to their email, magic link").
-//   · The team emails the owner a magic link (one use to sign in, good for 7 days). Opening it signs them in and
-//     asks them to create a password.
-//   · After that the link asks for the password, or emails a fresh magic link to the address on file (30 minutes).
+//   · The team emails the owner a link. Opening it signs them in and asks them to create a password.
+//   · THE LINK ALWAYS WORKS (Jon, 2026-12-02: "the link should always work"). Until an owner has created their
+//     password, every email to them carries the same setup link, which does not expire and can be opened again and
+//     again; creating the password retires it. An owner WITH a password gets a one-time link (7 days), because by
+//     then the portal holds their tax and bank details; when that one is spent or old, the page asks for their
+//     password and never shows a dead end. An old link from before this rule emails its owner a fresh one.
+//   · After that the link asks for the password, or emails a fresh link to the address on file (30 minutes).
 //   · A link made with no owner email stays open by its code until an email or password is added.
 // Passwords are stored as scrypt hashes; link tokens as SHA-256 hashes; the session is a signed, http-only cookie.
 // Server-only.
@@ -76,10 +80,15 @@ export function newToken(r: OORecord, minutes: number, id = 'p'): string {
   a.tokens = [...a.tokens.filter(x => x.exp > now).slice(-4), { h: sha(t), exp: now + minutes * 60_000 }]
   return t
 }
-/** Spend a token: returns whose it was, once, then never again. The caller saves the record. */
+/** THE SETUP LINK: one key per owner that works for as long as they have no password. Never stored; it is derived
+ *  from the server's secret, the link's code, the owner and the link's version, so it cannot be guessed. */
+export const setupKey = (r: OORecord, id = 'p') => 's' + crypto.createHmac('sha256', secret()).update('setup:' + r.code + ':' + id + ':' + (r.auth?.ver || 1)).digest('hex').slice(0, 47)
+/** Open a link: returns whose it was. A setup link opens every time until that owner has a password; a one-time
+ *  token is spent. The caller saves the record. */
 export function useToken(r: OORecord, t: string): string | null {
   if (!t) return null
   const h = sha(t), now = Date.now()
+  for (const a of accounts(r)) { if (!a.auth?.pass && same(h, sha(setupKey(r, a.id)))) return a.id }
   for (const a of accounts(r)) {
     const i = a.auth ? a.auth.tokens.findIndex(x => x.h === h && x.exp > now) : -1
     if (i >= 0) { a.auth!.tokens.splice(i, 1); return a.id }
@@ -113,7 +122,7 @@ export async function orderEmailPreview(r: OORecord) {
   return { to: to.map(a => ({ name: a.name, email: a.email })), cc, ...orderEmailDefaults(r), steps: ORDER_EMAIL_STEPS, button: 'Review my order list', note: 'Nothing is ordered until you approve the list.', from: gm.name }
 }
 const esc = (s: string) => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c])
-export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite' | 'signin' | 'order' | 'remind', id = 'p', remind?: { kind: RemindKind; n: 1 | 2 | 3 }, custom?: { subject?: string; message?: string }): Promise<{ ok: boolean; error?: string }> {
+export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite' | 'signin' | 'order' | 'remind', id = 'p', remind?: { kind: RemindKind; n: number }, custom?: { subject?: string; message?: string }): Promise<{ ok: boolean; error?: string }> {
   const who = account(r, id)
   const to = who?.email || ''
   if (!who || !to) return { ok: false, error: 'There is no email for this owner.' }
@@ -125,7 +134,9 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
   const shared = kind === 'invite' || kind === 'order'
   const cc = shared ? (await readOOSettings().catch(() => null))?.teamCc.filter(e => e !== to.toLowerCase()) || [] : []
   const needsPrivate = shared && (kind === 'invite' || !who.auth?.pass)
-  const token = shared ? '' : newToken(r, kind === 'signin' ? 30 : 60 * 24 * 7, id)
+  // no password yet → their setup link, which always works; a password → a one-time link
+  const setup = !who.auth?.pass
+  const token = shared ? '' : setup ? setupKey(r, id) : newToken(r, kind === 'signin' ? 30 : 60 * 24 * 7, id)
   const link = origin.replace(/\/$/, '') + '/join/' + r.code + (token ? '?k=' + token : '')
   const first = (who.name || '').split(' ')[0] || 'there'
   const gm = gmOf(r.custom.gm), home = [r.attach.property, r.attach.unitLabel ? 'Unit ' + r.attach.unitLabel : ''].filter(Boolean).join(', ')
@@ -154,15 +165,15 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
     note: 'Your tax ID and bank details are encrypted the moment you send them, and we will never ask for them by email.',
   } : {
     eyebrow: 'Owner portal', heading: 'Sign in to your owner portal',
-    pre: 'Your one-time sign-in link. It works for the next 30 minutes.',
-    paragraphs: [`Hi ${escHtml(first)},`, 'Use the button below to sign in to your owner portal. The link works once, for the next 30 minutes.'],
+    pre: setup ? 'Your link to your owner portal.' : 'Your one-time sign-in link. It works for the next 30 minutes.',
+    paragraphs: [`Hi ${escHtml(first)},`, setup ? 'Use the button below to open your owner portal and create your password.' : 'Use the button below to sign in to your owner portal. The link works once, for the next 30 minutes.'],
     cta: 'Sign in', after: [],
     note: 'Did not ask for this? You can safely ignore this email. Nobody can sign in without the link.',
   }
   const html = stayEmail({
     origin: site, preheader: copy.pre, eyebrow: copy.eyebrow, heading: copy.heading, paragraphs: copy.paragraphs, list: copy.list, lead: copy.lead,
     cta: { label: copy.cta, url: link },
-    ctaNote: shared ? (needsPrivate ? `For your security, your private sign-in link arrives in a separate email sent only to you. Use it the first time to create your password. After that, sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a> with your email and password.` : `Sign in with your email and password. If you have forgotten it, the sign-in page can email you a new link.`) : kind === 'remind' ? `This button signs you in once and works for 7 days. You can also sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a>.` : kind === 'signin' ? `You can also sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a> with your email and password.` : `This button signs you in once and works for 7 days. You will create a password on your first visit, and after that you can sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a>.`,
+    ctaNote: shared ? (needsPrivate ? `For your security, your private sign-in link arrives in a separate email sent only to you. Use it the first time to create your password. After that, sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a> with your email and password.` : `Sign in with your email and password. If you have forgotten it, the sign-in page can email you a new link.`) : setup ? `This button opens your portal whenever you need it, until you create your password. After that, sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a> with your email and password.` : kind === 'remind' ? `This button signs you in once and works for 7 days. After that, sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a> with your email and password.` : kind === 'signin' ? `You can also sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a> with your email and password.` : `This button signs you in once and works for 7 days. You will create a password on your first visit, and after that you can sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a>.`,
     note: copy.note, after: copy.after,
     sign: { name: gm.name, role: gm.role, phone: gm.phone, email: gm.email, photo: gm.photo ? (gm.photo.startsWith('/') ? site + gm.photo : gm.photo) : undefined },
   })
@@ -170,12 +181,12 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
   if (res.ok && kind === 'invite') authOf(r, id).invitedAt = new Date().toISOString()
   // the owner's own way in, to the owner alone
   if (res.ok && needsPrivate) {
-    const t = newToken(r, 60 * 24 * 7, id)
+    const t = setup ? setupKey(r, id) : newToken(r, 60 * 24 * 7, id)
     const mine = await sendOnboardingMail({ to: [to], subject: 'Your private sign-in link · Stay Hospitality owner portal', html: stayEmail({
       origin: site, preheader: 'Sent only to you. Use it to sign in and create your password.', eyebrow: 'Owner portal · private', heading: 'Your private sign-in link',
       paragraphs: [`Hi ${escHtml(first)},`, `This is your private link to your Stay Hospitality owner portal${at}. It is sent only to you. Use it to sign in${who.auth?.pass ? '' : ' and create your password'}.`],
       cta: { label: who.auth?.pass ? 'Sign in to my portal' : 'Set up my owner portal', url: site + '/join/' + r.code + '?k=' + t },
-      ctaNote: `This button signs you in once and works for 7 days. After you create your password you can sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a>.`,
+      ctaNote: setup ? `This button opens your portal whenever you need it, until you create your password. After that, sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a> with your email and password.` : `This button signs you in once and works for 7 days. You can also sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a> with your email and password.`,
       note: 'Please do not forward this email: the button signs in whoever clicks it.',
       sign: { name: gm.name, role: gm.role, phone: gm.phone, email: gm.email, photo: gm.photo ? (gm.photo.startsWith('/') ? site + gm.photo : gm.photo) : undefined },
     }) })
@@ -184,11 +195,12 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
   return { ok: res.ok, error: res.error }
 }
 
-// ── REMINDERS (lib/owner-onboard-remind): short, specific, and kinder each time. The third says it is the last. ──
+// ── REMINDERS (lib/owner-onboard-remind): short, specific, and kinder each time. There is no last one (Jon,
+//    2026-12-02), so none says it is; from the third on, each offers a call or a reply instead. ──
 const REMIND_SUBJECT: Record<RemindKind, string> = { start: 'Reminder: set up your Stay Hospitality owner portal', home: 'Reminder: tell us about your home', supplies: 'Reminder: your supplies check', paperwork: 'Reminder: your W-9 and payout details', order: 'Reminder: your order list is waiting for approval' }
-function remindCopy(m: { kind: RemindKind; n: 1 | 2 | 3 }, c: { first: string; at: string; gmPhone?: string }) {
+function remindCopy(m: { kind: RemindKind; n: number }, c: { first: string; at: string; gmPhone?: string }) {
   const hi = `Hi ${escHtml(c.first)},`
-  const last = m.n === 3 ? [`This is our last reminder. If now is not a good time, or something is holding you up, just reply${c.gmPhone ? ' or call me at ' + escHtml(c.gmPhone) : ''} and we will work around it.`] : ['If you have a question, reply to this email and it comes straight to me.']
+  const last = m.n >= 3 ? [`If now is not a good time, or something is holding you up, just reply${c.gmPhone ? ' or call me at ' + escHtml(c.gmPhone) : ''} and we will work around it.`] : ['If you have a question, reply to this email and it comes straight to me.']
   const by: Record<RemindKind, { heading: string; pre: string; paragraphs: string[]; list?: string[]; cta: string; note: string }> = {
     start: { heading: m.n === 1 ? 'Your owner portal is ready when you are' : 'Your owner portal is still waiting', pre: 'It takes about ten minutes and it is the first step to getting your home live.',
       paragraphs: [hi, `A quick reminder that your owner portal${c.at} is ready. Setting it up takes about ten minutes, and it is the first step to getting your home live and earning.`], list: ['Create your password', 'Tell us about the home', 'Send your W-9 and payout details securely'], cta: 'Set up my owner portal',
@@ -207,5 +219,5 @@ function remindCopy(m: { kind: RemindKind; n: 1 | 2 | 3 }, c: { first: string; a
       note: 'Getting the home stocked is usually what decides the go-live date, so an early answer helps.' },
   }
   const x = by[m.kind]
-  return { eyebrow: m.n === 3 ? 'Final reminder' : 'A quick reminder', heading: x.heading, pre: x.pre, paragraphs: x.paragraphs, list: x.list, lead: undefined as string[] | undefined, cta: x.cta, after: last, note: x.note }
+  return { eyebrow: 'A quick reminder', heading: x.heading, pre: x.pre, paragraphs: x.paragraphs, list: x.list, lead: undefined as string[] | undefined, cta: x.cta, after: last, note: x.note }
 }

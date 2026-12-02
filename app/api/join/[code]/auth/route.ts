@@ -1,5 +1,5 @@
 // The owner's sign-in to their onboarding link (lib/owner-onboard-auth). Public; everything is checked here.
-//   POST { magic }        → spend an emailed link token and sign in
+//   POST { magic }        → open an emailed link and sign in (a setup link opens every time until a password exists)
 //   POST { password }     → sign in with the password
 //   POST { setPassword }  → create or change the password (signed in only; 8+ characters)
 //   POST { signOut: 1 }   → sign out of this browser
@@ -20,7 +20,22 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
   const by = 'owner:' + (r.custom.ownerEmail || r.code)
   if (b.magic) {
     const id = useToken(r, String(b.magic))
-    if (!id) return NextResponse.json({ ok: false, error: 'That sign-in link has expired or was already used. Ask for a new one below.' }, { status: 401 })
+    if (!id) {
+      // THE LINK ALWAYS WORKS (Jon, 2026-12-02). A link that no longer opens is not a dead end:
+      //   · this browser is already signed in → carry on, nothing to say
+      //   · the owner has a password → the page asks for it
+      //   · one owner on the link and no password yet (an old email, from before setup links) → a fresh link is
+      //     emailed to them now, and the page says so
+      //   · several owners → we cannot tell whose old link it was, so the page offers each their own
+      if (whoSignedIn(req, r)) return NextResponse.json({ ok: true, hasPassword: !!account(r, whoSignedIn(req, r)!)?.auth?.pass })
+      const all = accounts(r), anyPass = all.some(a => !!a.auth?.pass)
+      if (all.length === 1 && !anyPass && all[0].email && canSend(r, all[0].id)) {
+        const s = await emailMagicLink(r, siteOrigin(req.nextUrl.origin), 'signin', all[0].id).catch(() => ({ ok: false }))
+        await saveRecord(r, by).catch(() => null)
+        if (s.ok) return NextResponse.json({ ok: false, resent: true, error: '' }, { status: 401 })
+      }
+      return NextResponse.json({ ok: false, error: anyPass ? 'That link has already been used. Sign in with your password, or have a new link emailed to you below.' : 'That link is an old one. Have a new one emailed to you below.' }, { status: 401 })
+    }
     seen(r, id)
     await saveRecord(r, by)
     const res = NextResponse.json({ ok: true, hasPassword: !!account(r, id)?.auth?.pass }); res.cookies.set(sessionCookie(r, id)); return res

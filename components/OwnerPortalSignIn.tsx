@@ -56,8 +56,8 @@ export function OwnerPortalSignIn() {
             <button type="submit" className="op-cta" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
           </form>
           <div className="op-card">
-            <p className="op-small" style={{ margin: 0 }}><b>Forgot your password, or have not created one yet?</b> We will email a one-time sign-in link to the address above.</p>
-            {sent ? <p className="op-ok">If that address has an owner account, a sign-in link is on its way. It works for 30 minutes.</p> : <button type="button" className="op-link" disabled={busy} onClick={link}>Email me a sign-in link</button>}
+            <p className="op-small" style={{ margin: 0 }}><b>Forgot your password, or have not created one yet?</b> We will email a sign-in link to the address above.</p>
+            {sent ? <p className="op-ok">If that address has an owner account, a sign-in link is on its way.</p> : <button type="button" className="op-link" disabled={busy} onClick={link}>Email me a sign-in link</button>}
           </div>
         </>)}
       </div>
