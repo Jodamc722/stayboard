@@ -116,8 +116,8 @@ export const isDepartureCleanTask = (name: any) => isDepartureCleanName(name)
 // ("just departure"): the denominator is departure cleans plus PRICED onboarding cleans, and nothing else.
 //   · It needs its charge, like every other non-departure clean: an unpriced one is flagged on the billing desk
 //     (SHOULD BILL) and joins the count the moment it is priced.
-//   · Its money does not move. The charge stays on the charged-cleans line (or the doer's own billable line), so
-//     no revenue total changes; only the count of cleans does.
+//   · Its charge is HOUSEKEEPING revenue, on the charged-cleans line, whoever did the clean (Jon, 2026-12-02), so
+//     it sits against housekeeping hours. It is never also counted on the doer's own billable line.
 //   · The ready check after it ("Post-Onboarding Ready Check") is an inspection, never a clean.
 export const isOnboardingCleanName = (name: any): boolean => {
   const n = String(name || '')
@@ -1126,6 +1126,10 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
   for (const t of chargedCleanTasks) {
     const w = doer(t); if (!w) continue
     const p = acc[keyFor(w)]; if (!p || p.dept === 'housekeeping') continue
+    // AN ONBOARDING CLEAN'S FEE IS HOUSEKEEPING'S, WHOEVER DID IT (Jon, 2026-12-02: the fees "associated with
+    // onboarding clean should count towards housekeeping hours"). Same rule as a departure turn's fee
+    // (2026-09-09). It is added to housekeeping's charged-clean revenue below, so it is not also his.
+    if (isOnboardingCleanName(t.name)) continue
     const chg = chargeOfRaw(t); if (!(chg > 0)) continue
     p.billableRevenue = round2(p.billableRevenue + chg)
     p.billableTasks++
@@ -1531,11 +1535,12 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
     if (rec.charged) {
       // Extra paid cleaning work. Counted as revenue, never as a turnover. A non-housekeeper's
       // charged job was already routed to their own billable line above.
-      if (byHk) { if (!rec.onb) chargedCleanCount++; chargedCleanRevenue = round2(chargedCleanRevenue + rec.fee) }
+      // A housekeeper's charged clean is housekeeping revenue; so is an onboarding clean's fee, whoever did it.
+      if (byHk || rec.onb) { if (!rec.onb) chargedCleanCount++; chargedCleanRevenue = round2(chargedCleanRevenue + rec.fee) }
       if (!rec.onb) continue
       // A PRICED ONBOARDING CLEAN IS A CLEAN THE MARKET PRODUCED (isOnboardingCleanName above). It joins the
       // count, and a housekeeper's wages follow it into this market exactly as they follow a turn. Its charge
-      // was counted just above and stays there, so this adds a clean and never a dollar.
+      // was counted just above, on housekeeping's charged-clean line, so this adds a clean and never a dollar.
       const ob = bucketFor(rec.market)
       ob.cleans++
       depCleansByMk[rec.market] = (depCleansByMk[rec.market] || 0) + 1

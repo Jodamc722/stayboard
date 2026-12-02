@@ -143,6 +143,32 @@ async function send(req: NextRequest) {
 
     // Store AFTER a successful build so a failed run never poisons the next comparison.
     await setSetting('labor_trueup_snapshot', snap, 'cron').catch(() => null)
+    // THE LAST TWO WEEKS, WEEK BY WEEK (Jon, 2026-12-02: asked for the weekly cost per clean, hours and revenue
+    // by market, and they could not be read back: payroll comes live from Homebase and only the 30 days were
+    // kept). Two seven-day windows ending yesterday, each through the same engine, stored beside the 30 days.
+    // A week with partial payroll is left out rather than stored understated, and nothing here can fail the
+    // run above: the 30-day snapshot is already saved.
+    const weekly: any[] = []
+    for (const [a, b] of [[-7, -1], [-14, -8]] as [number, number][]) {
+      const wf = dISO(addDays(now, a)), wt = dISO(addDays(now, b))
+      try {
+        const ec: any = await laborEconomics({ from: wf, to: wt, market: 'all' })
+        if (ec.payrollAudit && !ec.payrollAudit.complete) { weekly.push({ from: wf, to: wt, partialPayroll: true }); continue }
+        const k: any = ec.kpi
+        weekly.push({
+          from: wf, to: wt, takenAt: new Date().toISOString(),
+          cleans: k.housekeeping.cleans, cleaningRevenue: ec.cleaningRevenue, hkRevenue: k.housekeeping.revenue,
+          chargedCleanRevenue: k.housekeeping.chargedCleans ?? null,
+          billable: k.maintenance.billable, payroll: k.allIn.payroll, margin: k.allIn.margin,
+          hkPayroll: k.housekeeping.payroll, costPerClean: k.housekeeping.costPerClean, hoursPerClean: k.housekeeping.hoursPerClean ?? null,
+          markets: (ec.buckets || []).filter((x: any) => x.cleans > 0 || x.payroll > 0).map((x: any) => ({
+            key: String(x.key), label: String(x.label), inHouse: !!x.inHouse, cleans: x.cleans, revenue: x.cleaningRevenue,
+            payroll: x.payroll, hours: x.hours ?? null, costPerClean: x.laborCostPerClean, hoursPerClean: x.hoursPerClean, margin: x.margin, marginPct: x.marginPct,
+          })),
+        })
+      } catch (e: any) { weekly.push({ from: wf, to: wt, error: String(e?.message || e).slice(0, 200) }) }
+    }
+    await setSetting('labor_weekly_snapshot', { takenAt: new Date().toISOString(), weeks: weekly }, 'cron').catch(() => null)
     // Staffing planner learning: record today's forward bookings so the planner can learn
     // last-minute pickup per lead time. Cheap, once a day.
     const forward = await storeForwardSnapshot().catch(() => null)
