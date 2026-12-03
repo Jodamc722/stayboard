@@ -153,17 +153,19 @@ export function serviceOf(items: unknown): number {
   return r2(t)
 }
 /** Channel promotions and discounts on the invoice (a length-of-stay discount is our own pricing, not a promotion), and whether a Revenue Fee was charged. */
-export function invoiceOf(items: unknown): { promo: number; promoName: string; revFee: boolean; los: number } {
-  let promo = 0, promoName = '', revFee = false, los = 0
+export function invoiceOf(items: unknown): { promo: number; promoName: string; revFee: boolean; los: number; feeMarkup: number } {
+  let promo = 0, promoName = '', revFee = false, los = 0, feeMarkup = 0
   if (Array.isArray(items)) for (const i of items) {
     if (!i) continue
     const a = Number(i.amount), type = String(i.type || '')
     if (!Number.isFinite(a)) continue
     if ((type === 'PROMOTION' || type === 'GENERIC_CHANNEL_DISCOUNT') && a < 0) { promo += -a; if (!promoName) promoName = String(i.title || 'Promotion').trim() }
     if (/LENGTH_OF_STAY/i.test(type) && a < 0) los += -a
+    // Booking.com and Vrbo carry the channel markup on the cleaning fee as its own line; Guesty's cleaning total includes it.
+    if (/^markups? on fees$/i.test(String(i.title || '').trim()) && a > 0) feeMarkup += a
     if (/^revenue fee$/i.test(String(i.title || '').trim()) && a > 0) revFee = true
   }
-  return { promo: r2(promo), promoName, revFee, los: r2(los) }
+  return { promo: r2(promo), promoName, revFee, los: r2(los), feeMarkup: r2(feeMarkup) }
 }
 
 const base = (b: FBooking, kind: Kind) => ({ id: kind + ':' + b.id, resId: b.id, kind, code: b.code, name: b.name, building: b.building, channel: channelOf(b.source), day: b.day, checkIn: b.checkIn, nights: b.nights })
@@ -202,6 +204,21 @@ export function rateFlag(b: FBooking, usual: Map<string, number>): FFlag | null 
   const n = nightly(b), u = b.listingId ? usual.get(b.listingId) : undefined
   if (n == null || !u || b.nights >= 28 || noFeeExpected(b.source) || n >= u * RATE_PCT) return null
   return { ...base(b, 'rate'), charged: r2(n), expected: r2(u), short: 0, detail: usd(Math.round(n)) + ' a night · usually ' + usd(Math.round(u)) + ' (' + Math.round((n / u) * 100) + '%)' }
+}
+/**
+ * What we pushed and what we net on one booking, from Guesty's own figures.
+ *   pushed = rate before the channel markup − our own length-of-stay discount + the cleaning fee we set
+ *   net    = marked-up rate after every discount + cleaning as charged − the channel's fee
+ * THE CLEANING FEE WE SET is not always the one charged: Booking.com and Vrbo add the channel markup
+ * to it (the "Markups on fees" line), and Airbnb carries its own, higher fee on the listing. Both are
+ * there to pay the channel, so the pushed side takes the markup off and never counts more than the
+ * fee on the listing in Guesty. A fee charged UNDER the listing's is the fee check's business: here
+ * the pushed side follows it down, so one wrong fee is not counted twice.
+ */
+export function pushedNet(x: { gross: number; adjusted: number; los: number; cleaning: number; feeMarkup: number; listingFee: number | null; channelFee: number }): { pushed: number; net: number } {
+  const set = Math.max(0, x.cleaning - x.feeMarkup)
+  const cleanPushed = (Number(x.listingFee) || 0) > 0 ? Math.min(set, Number(x.listingFee)) : set
+  return { pushed: r2(x.gross - x.los + cleanPushed), net: r2(x.adjusted + x.cleaning - x.channelFee) }
 }
 /** Net ÷ pushed for one booking, or null when it was not read. */
 export const netRatio = (b: FBooking): number | null => { const p = fin(b.pushed), n = fin(b.net); return p == null || n == null || p <= 0 ? null : n / p }

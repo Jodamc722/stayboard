@@ -22,7 +22,7 @@ import { saveMemory, personSource, canonBuilding } from './eve/memory'
 import { FEE_EXEMPT_KEY } from './admin-desk'
 import { cleaningFeeOf } from './admin-desk-shared'
 import { EXPEDIA_KEY, cleanState as expediaState } from './expedia-watch-rules'
-import { FEE_WATCH_KEY, FEE_EMAIL_KEY, FEE_LEARN_KEY, cleanLearned, verdictLesson, type Verdict, cleanState, cleanEmail, serviceOf, invoiceOf, study, decide, emailDue, nextState, watchMessage, briefSubject, briefHtml, historyStart, addDays, type FBooking, type FStudy } from './fee-watch-rules'
+import { pushedNet, FEE_WATCH_KEY, FEE_EMAIL_KEY, FEE_LEARN_KEY, cleanLearned, verdictLesson, type Verdict, cleanState, cleanEmail, serviceOf, invoiceOf, study, decide, emailDue, nextState, watchMessage, briefSubject, briefHtml, historyStart, addDays, type FBooking, type FStudy } from './fee-watch-rules'
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
 const SENDER = 'jon@stay-hospitality.com'
@@ -60,7 +60,7 @@ async function bookings(today: string): Promise<FBooking[]> {
     // Pushed vs netted (Jon: "we are trying to net about the amount we push"): the Guesty rate before the
     // channel markup, less our own length-of-stay discount, plus cleaning; against the marked-up rate
     // after every discount, plus cleaning, less the channel's fee.
-    if (r.adj != null && r.gross != null && r.hsf != null && hasItems) { const clean = num(r.fee) + (b.service || 0); b.pushed = Math.round((num(r.gross) - inv.los + clean) * 100) / 100; b.net = Math.round((num(r.adj) + clean - num(r.hsf)) * 100) / 100 }
+    if (r.adj != null && r.gross != null && r.hsf != null && hasItems) { const pn = pushedNet({ gross: num(r.gross), adjusted: num(r.adj), los: inv.los, cleaning: num(r.fee) + (b.service || 0), feeMarkup: inv.feeMarkup, listingFee: l.fee, channelFee: num(r.hsf) }); b.pushed = pn.pushed; b.net = pn.net }
     if (hasItems) { b.promo = inv.promo; b.promoName = inv.promoName; b.revFee = inv.revFee }
     if (notePromo[id]) b.notePromo = notePromo[id]
     out.push(b)
