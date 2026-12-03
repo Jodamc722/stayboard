@@ -33,6 +33,17 @@ export function normPractice(v: any): PracticeCfg {
 }
 
 const str = (v: any) => (v == null ? '' : String(v))
+
+/** How many more calls the tightest of these tasks may make this hour, less a small margin. null = could not tell (the run goes ahead and the brake still stands). */
+export async function hourRoom(tasks: string[]): Promise<number | null> {
+  try {
+    const { spendNow } = await import('@/lib/ai-budget')
+    const { hourLimit } = await import('@/lib/ai-budget-rules')
+    const s = await spendNow(true)
+    if (!s.budget.on) return null
+    return Math.max(0, Math.min(...tasks.map(t => hourLimit(t, s.budget) - (s.hour[t] || 0))) - 2)
+  } catch { return null }
+}
 const keep = (s: string, n: number) => scrubStoredText(str(s).replace(/\s+/g, ' ').trim()).slice(0, n)
 
 export type PracticeRun = {
@@ -82,8 +93,17 @@ export async function runGuestPractice(opts: { limit?: number; hours?: number; d
   try {
     const cfg = normPractice(await getSettingFresh<any>(PRACTICE_KEY, null))
     if (!cfg.on && !opts.force) { out.skipped = 'practice is switched off'; return done() }
-    const limit = Math.max(0, Math.min(60, opts.limit ?? cfg.perNight))
+    let limit = Math.max(0, Math.min(60, opts.limit ?? cfg.perNight))
     if (!limit) { out.skipped = 'nothing to practise tonight (limit 0)'; return done() }
+    // INSIDE THE HOURLY BRAKE, NEVER INTO IT (2026-12-03). Three practice rounds in one morning made 54
+    // draft calls in an hour; the brake (lib/ai-budget-rules, 40 a task an hour) stopped the third
+    // round case by case and rang the admins' bell as a runaway. A round now asks how much room the
+    // hour has left and takes only that, or says plainly that it is waiting.
+    const room = await hourRoom(['practice-draft', 'practice-judge'])
+    if (room != null) {
+      if (room < 3) { out.skipped = 'the hourly AI limit for practice is nearly used; the next round can run within the hour'; return done() }
+      limit = Math.min(limit, room)
+    }
     if (!process.env.ANTHROPIC_API_KEY) { out.skipped = 'AI is not configured'; return done() }
     const db = supabaseAdmin()
     const hours = Math.max(6, Math.min(96, opts.hours ?? 30))
@@ -118,12 +138,14 @@ export async function runGuestPractice(opts: { limit?: number; hours?: number; d
     let lessonsLeft = cfg.lessonsPerNight
     const deadline = opts.deadline || (t0 + 240_000)
 
+    // Set when the AI budget stops a draft: the rest of the round is not attempted.
+    let stopped = ''
     const one = async (c: PracticeCase) => {
       const drop = (why: string) => { out.dropped[why] = (out.dropped[why] || 0) + 1 }
       if (Date.now() > deadline) return drop('out of time')
       // Her attempt, from the thread as it stood the moment before the team replied.
       const d = await draftGuestReply(c.conversationId, { before: c.replyAt, task: 'practice-draft' }).catch(() => ({ ok: false } as any))
-      if (!d?.ok || !d.draft) return drop('no draft: ' + str(d?.error || 'the writer failed').slice(0, 60))
+      if (!d?.ok || !d.draft) { if (/paused|budget|cap\b/i.test(str(d?.error))) stopped = str(d?.error).slice(0, 160); return drop('no draft: ' + str(d?.error || 'the writer failed').slice(0, 60)) }
       const res = await brainCall(JUDGE_SYSTEM, judgeUser({ guestMsg: c.guestMsg, answer: d.draft, reply: c.reply, unit: str(d.unit), channel: str(d.channel) }, known.map(k => k.text)), 900, 'practice-judge').catch(() => null)
       const v = cleanVerdict(res)
       if (!v) return drop('the judge gave no verdict')
@@ -171,6 +193,7 @@ export async function runGuestPractice(opts: { limit?: number; hours?: number; d
     // written inside a case, so a batch can at worst save one more than the cap.
     for (let i = 0; i < picked.length; i += 3) {
       if (Date.now() > deadline) break
+      if (stopped) { out.skipped = 'stopped early: ' + stopped; break }
       await Promise.all(picked.slice(i, i + 3).map(c => one(c).catch(() => undefined)))
     }
     return done()
