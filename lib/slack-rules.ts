@@ -43,6 +43,8 @@ export type EventKey =
   | 'no_cleaning_fee' | 'airbnb_offline'
   // The Expedia watch (Jon, 2026-12-01): a promotion on our Expedia bookings, or a jump in them.
   | 'expedia_promo'
+  // The unpaid watch (Jon, 2026-12-02): reservations with money owed, to collect within 48 hours.
+  | 'unpaid_reservations'
 
 export const EVENT_LABELS: Record<EventKey, string> = {
   late_cleans: 'Cleans running behind',
@@ -68,6 +70,7 @@ export const EVENT_LABELS: Record<EventKey, string> = {
   no_cleaning_fee: 'Property with no cleaning fee',
   airbnb_offline: 'Listing offline on Airbnb',
   expedia_promo: 'Expedia promotion or a jump in Expedia bookings',
+  unpaid_reservations: 'Unpaid reservations — collect within 48 hours',
 }
 
 /** The two rooms every area has. Safety issues ride with maintenance — there is no third channel. */
@@ -166,6 +169,8 @@ export const KARLA_SLACK_ID = 'U0AFT9LM0RH'
 export const SILVIA_SLACK_ID = 'U0BQJQ0EYKT'
 export const SULAMAN_SLACK_ID = 'U07PXLLK0LR'
 export const BERNADETTE_SLACK_ID = 'U0A0MS29MNG'
+/** The @ccs user group in Slack (the customer care team). A group is tagged as <!subteam^ID>, not <@ID>. */
+export const CCS_SLACK_GROUP_ID = 'S02UY6H1Y9G'
 
 // Jon's real channels, read off the workspace 2026-08-19. Seeded so this works on day one rather
 // than shipping empty and routing nothing; every one of them is editable in the admin.
@@ -360,6 +365,10 @@ export const DEFAULT_RULES: SlackRules = {
     // On from the start because he asked for it by name. Said once per new promotion or new jump, and
     // on Mondays while one is live; the group key carries the day, so no cooldown.
     expedia_promo: { enabled: true, approval: false, quietStart: 7 * 60, quietEnd: 20 * 60, cooldownMin: 0 },
+    // THE UNPAID WATCH (Jon, 2026-12-02: "send message in slack and tag CCS and Bernadette … collect
+    // payment in 48 hours or less. Please make this a new automation"). On from the start because he
+    // asked for it by name. Its group key carries the day and the reservations, so no cooldown.
+    unpaid_reservations: { enabled: true, approval: false, quietStart: 8 * 60, quietEnd: 20 * 60, cooldownMin: 0 },
   },
   approvers: [JON_SLACK_ID],
   approvalExpiryMin: 240,
@@ -441,7 +450,7 @@ function mergeRule(stored: any, dflt: EventRule): EventRule {
  * something a person sent us. Those do not come through here and are not affected.
  */
 /** Follow-ups Jon asked for by name: they speak through the master mute (each can still be switched off with its own toggle). */
-const ASKED_FOR = new Set<EventKey>(['owner_arrivals', 'no_cleaning_fee', 'airbnb_offline', 'expedia_promo'])
+const ASKED_FOR = new Set<EventKey>(['owner_arrivals', 'no_cleaning_fee', 'airbnb_offline', 'expedia_promo', 'unpaid_reservations'])
 export function broadcastAllowed(rules: SlackRules, key: EventKey): boolean {
   if (rules.onlyEvents && !rules.onlyEvents.includes(key) && !ASKED_FOR.has(key)) return false
   const rule = rules.events[key]
