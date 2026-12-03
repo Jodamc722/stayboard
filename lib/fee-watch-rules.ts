@@ -27,11 +27,20 @@
 //   when it nets under NET_PCT of what was pushed, at least NET_GAP points under what that channel
 //   usually nets, and at least $MIN_SHORT short. The channel's own figure is in the channel map:
 //   a channel that usually nets 93% is a markup that does not cover the fee, on every booking.
-// NO TAX OR LOW TAX ('tax'). A booking on any channel but Airbnb with $0 tax, or with tax under
-//   TAX_PCT of the taxable amount (fare after discounts + cleaning fee + Service line). The channels
-//   that pass tax to us run 11% to 14%; half of that or less means a tax is missing. Airbnb collects
-//   and remits the Florida taxes itself, so most Airbnb bookings carry none and are not checked.
-//   Stays over 182 nights are exempt and not checked.
+// NO TAX OR LOW TAX ('tax'). Jon, 2026-12-03, on a line that said "check whether Booking.com collects
+//   the tax": "You should know how all OTAs work." So it does, two ways.
+//   WHAT IS KNOWN (CHANNEL_KNOWN, with where it was read). Airbnb collects and pays Florida's 6%
+//   state tax and the county surtax itself everywhere, and the county tourist tax where it has an
+//   agreement with the county: Broward and Miami-Dade, not Palm Beach County, and not Miami Beach's
+//   city resort tax. So an Airbnb booking in Miami or Fort Lauderdale rightly carries no tax, one
+//   in Miami Beach must carry the city tax, and one in Palm Beach County must carry the county tax.
+//   WHAT THE OTHER BOOKINGS SHOW (taxNorms). For each channel in each city, how many of its bookings
+//   carry tax and at what share of the taxable amount (fare after discounts + cleaning + Service
+//   line). Where most of them carry it, that share is what a booking there should carry, and one
+//   with none, or under LOW_TAX of it, is flagged with the figure: "other Booking.com bookings in
+//   Miami carry about 10.3%". Where an Airbnb city carries none, none is expected. Where there are
+//   too few bookings to say, any channel but Airbnb is held to the old line: none, or under
+//   TAX_PCT, is a flag. Stays over 182 nights are exempt and not checked.
 // LOW RATE ('rate'). The nightly rate (accommodation fare after discounts ÷ nights) under RATE_PCT of
 //   what that listing usually books at: the median nightly rate of its bookings in the last RATE_DAYS
 //   days, when it has at least RATE_MIN of them. Stays of 28 nights or more are not checked (monthly
@@ -93,6 +102,12 @@ export const NET_PCT = 0.9
 export const NET_GAP = 0.05
 /** What the channels that pass tax to us usually carry, for pricing a booking that carried none. */
 export const TAX_USUAL = 0.12
+/** Under this much of what the channel's other bookings in that city carry is a tax missing. */
+export const LOW_TAX = 0.6
+/** What is known about how each channel handles Florida tax, and where it was read. Checked 2026-12-03. */
+export const CHANNEL_KNOWN: Record<string, { says: string; source: string }> = {
+  Airbnb: { says: 'Airbnb collects and pays Florida\u2019s 6% state tax and county surtax itself, and the county tourist tax in Broward and Miami-Dade. It does not collect Miami Beach\u2019s city resort tax or Palm Beach County\u2019s tourist tax: those must come through on the booking.', source: 'https://www.airbnb.com/help/article/2301' },
+}
 export const REV_NORM = 0.9
 /** Who the morning brief goes to until the setting says otherwise (Jon, 2026-12-02): Bethany, Bernadette, CCS, Karla and Jon. */
 export const BRIEF_TO = ['bethany@stay-hospitality.com', 'bernadette@stay-hospitality.com', 'support@stay-hospitality.com', 'karla@stay-hospitality.com', 'jon@stay-hospitality.com']
@@ -103,7 +118,7 @@ export const KIND_NAME: Record<Kind, string> = { fee: 'Low cleaning fee', net: '
 export const KIND_WHY: Record<Kind, string> = {
   fee: 'Cleaning fee charged (with Expedia’s bundled Service line split out) at least $' + MIN_SHORT + ' short and under ' + Math.round(PCT * 100) + '% of the fee on the listing in Guesty.',
   net: 'After the channel\u2019s fee the booking nets under ' + Math.round(NET_PCT * 100) + '% of what we pushed (the Guesty rate before markup, plus the cleaning fee), and well under what that channel usually nets.',
-  tax: 'No tax, or tax under ' + Math.round(TAX_PCT * 100) + '% of the fare and cleaning fee, on a channel that passes tax to us (those run 11% to 14%). Airbnb is not checked: it collects and remits the tax itself.',
+  tax: 'No tax, or well under what that channel\u2019s other bookings in the same city carry. Airbnb pays Florida\u2019s state tax and the Broward and Miami-Dade county taxes itself, so it is only held to what must come through: Miami Beach\u2019s city tax and Palm Beach County\u2019s tourist tax.',
   rate: 'Nightly rate under ' + Math.round(RATE_PCT * 100) + '% of what that listing usually books at (median of its last ' + RATE_DAYS + ' days).',
   promo: 'A channel promotion or discount took ' + Math.round(PROMO_PCT * 100) + '% or more off the fare.',
   revfee: 'No Revenue Fee line on a channel where nearly every booking has one.',
@@ -111,6 +126,8 @@ export const KIND_WHY: Record<Kind, string> = {
 
 export type FBooking = {
   id: string; code: string; listingId?: string; name: string; building: string; source: string; day: string; checkIn: string; nights: number
+  /** The listing's city, for what tax a booking there should carry. */
+  city?: string
   charged: number; service?: number; listingFee: number | null; exempt?: boolean
   /** Accommodation fare after discounts, and before them. Absent = not read, and the rate and promotion checks are skipped. */
   fare?: number; fareGross?: number
@@ -125,7 +142,9 @@ export type FBooking = {
   /** What we pushed (Guesty rate before markup, less our own length-of-stay discount, plus cleaning) and what we net after the channel's fee. Absent = not read. */
   pushed?: number; net?: number
 }
-export type FFlag = { id: string; resId: string; kind: Kind; code: string; name: string; building: string; channel: string; day: string; checkIn: string; nights: number; charged: number; expected: number; short: number; bundled?: boolean; detail: string }
+export type FFlag = { id: string; resId: string; kind: Kind; code: string; name: string; building: string; channel: string; day: string; checkIn: string; nights: number; charged: number; expected: number; short: number; bundled?: boolean; detail: string
+  /** Tax only: the share of the taxable amount this booking should carry, and the step that fixes it. */
+  rate?: number; hint?: string }
 export type Verdict = 'real' | 'expected' | 'false'
 export const VERDICT_NAME: Record<Verdict, string> = { real: 'Real', expected: 'Expected', false: 'False alarm' }
 /** What a person said about one line (a group key: kind|building|channel), and whether it was fixed. */
@@ -134,7 +153,9 @@ export type FLearnedMap = Record<string, FLearned>
 export type FFix = { state: 'waiting' | 'verified' | 'reopened' | 'looks-fixed'; since: string; clean: number; flagged: number }
 export type FGroup = { key: string; kind: Kind; building: string; channel: string; n: number; short: number; minCharged: number; maxCharged: number; minExpected: number; maxExpected: number; first: string; last: string; verdict?: Verdict; note?: string; by?: string; fix?: FFix
   /** Dollars at stake on this line, and how many of its guests have not arrived yet. */
-  impact: number; upcoming: number }
+  impact: number; upcoming: number
+  /** The step that fixes it, when the flags carry one (tax). */
+  hint?: string }
 /** What one channel does, read off the window's bookings. Shares are 0 to 1; null = too few to say. */
 export type FChan = { channel: string; n: number; net: number | null; netGap: number; feeFollows: number | null; feeDiff: number | null; bundled: number; taxPct: number | null; noTax: number; revFee: number | null; promo: number; says: string[] }
 export type FPromo = { channel: string; name: string; n: number; amount: number }
@@ -185,12 +206,12 @@ export function invoiceOf(items: unknown): { promo: number; promoName: string; r
   return { promo: r2(promo), promoName, revFee, los: r2(los), feeMarkup: r2(feeMarkup) }
 }
 
-const base = (b: FBooking, kind: Kind) => ({ id: kind + ':' + b.id, resId: b.id, kind, code: b.code, name: b.name, building: b.building, channel: channelOf(b.source), day: b.day, checkIn: b.checkIn, nights: b.nights })
+const base0 = (b: FBooking, kind: Kind) => ({ id: kind + ':' + b.id, resId: b.id, kind, code: b.code, name: b.name, building: b.building, channel: channelOf(b.source), day: b.day, checkIn: b.checkIn, nights: b.nights })
 
 /** Dollars at stake on one flag. */
 export function impactOf(f: FFlag): number {
   if (f.kind === 'fee' || f.kind === 'net' || f.kind === 'promo') return Math.max(0, f.short)
-  if (f.kind === 'tax') return r2(Math.max(0, f.expected * TAX_USUAL - f.charged))
+  if (f.kind === 'tax') return r2(Math.max(0, f.expected * (f.rate || TAX_USUAL) - f.charged))
   if (f.kind === 'rate') return r2(Math.max(0, (f.expected - f.charged) * Math.max(1, f.nights)))
   return 0
 }
@@ -200,16 +221,47 @@ export function flagOf(b: FBooking): FFlag | null {
   if (expected <= 0 || b.exempt || noFeeExpected(b.source)) return null
   const short = r2(expected - charged)
   if (short < MIN_SHORT || charged >= expected * PCT) return null
-  return { ...base(b, 'fee'), charged: r2(charged), expected: r2(expected), short, ...(service > 0 ? { bundled: true } : {}), detail: 'charged ' + usd(r2(charged)) + (service > 0 ? ' as a Service line' : '') + ' of ' + usd(r2(expected)) + ' · ' + usd(short) + ' short' }
+  return { ...base0(b, 'fee'), charged: r2(charged), expected: r2(expected), short, ...(service > 0 ? { bundled: true } : {}), detail: 'charged ' + usd(r2(charged)) + (service > 0 ? ' as a Service line' : '') + ' of ' + usd(r2(expected)) + ' · ' + usd(short) + ' short' }
 }
-export function taxFlag(b: FBooking): FFlag | null {
+const taxable = (b: FBooking) => (fin(b.fare) ?? 0) + (Number(b.charged) || 0) + Math.max(0, Number(b.service) || 0)
+const cityOf = (b: FBooking) => String(b.city || '').trim()
+export type TaxNorm = { n: number; withTax: number; pct: number | null }
+/** For each channel in each city: how many bookings carry tax, and at what share of the taxable amount (the median of those that do). */
+export function taxNorms(bookings: FBooking[]): Map<string, TaxNorm> {
+  const by = new Map<string, number[]>(), all = new Map<string, number>()
+  for (const b of bookings) {
+    const tax = fin(b.tax), fare = fin(b.fare), city = cityOf(b)
+    if (tax == null || fare == null || fare <= 0 || !city || noFeeExpected(b.source) || b.nights > 182) continue
+    const k = channelOf(b.source) + '|' + city
+    all.set(k, (all.get(k) || 0) + 1)
+    if (tax > 0) { const a = by.get(k) || []; a.push(tax / taxable(b)); by.set(k, a) }
+  }
+  const out = new Map<string, TaxNorm>()
+  all.forEach((n, k) => { const a = by.get(k) || []; out.set(k, { n, withTax: a.length, pct: a.length ? Math.round((median(a) as number) * 1000) / 1000 : null }) })
+  return out
+}
+const pct1 = (x: number) => (Math.round(x * 1000) / 10) + '%'
+export function taxFlag(b: FBooking, norms: Map<string, TaxNorm> = new Map()): FFlag | null {
   const tax = fin(b.tax), fare = fin(b.fare)
   if (tax == null || fare == null || fare <= 0 || noFeeExpected(b.source) || b.nights > 182) return null
-  if (channelOf(b.source) === 'Airbnb') return null
-  const taxable = fare + (Number(b.charged) || 0) + Math.max(0, Number(b.service) || 0)
-  if (tax <= 0) return { ...base(b, 'tax'), charged: 0, expected: r2(taxable), short: 0, detail: 'no tax on ' + usd(Math.round(taxable)) }
-  if (tax >= taxable * TAX_PCT) return null
-  return { ...base(b, 'tax'), charged: r2(tax), expected: r2(taxable), short: 0, detail: usd(Math.round(tax)) + ' tax on ' + usd(Math.round(taxable)) + ' (' + (Math.round((tax / taxable) * 1000) / 10) + '%)' }
+  const channel = channelOf(b.source), city = cityOf(b), base = taxable(b)
+  const norm = city ? norms.get(channel + '|' + city) : undefined
+  // Most of this channel's bookings in this city carry tax: that share is what this one should carry.
+  const set = !!norm && norm.n >= 6 && norm.pct != null && norm.withTax / norm.n >= 0.5
+  if (set) {
+    const want = norm!.pct as number
+    if (tax >= base * want * LOW_TAX) return null
+    const others = 'other ' + channel + ' bookings in ' + city + ' carry about ' + pct1(want)
+    const hint = channel === 'Airbnb'
+      ? 'Airbnb does not collect this tax in ' + city + ': it has to come through on the booking. Add it to the Airbnb tax setup for ' + b.building + ' in Guesty (Pricing & policies, Tax configuration).'
+      : 'Add the missing tax for ' + b.building + ' on ' + channel + ' (Guesty: Pricing & policies, Tax configuration, then check it reached ' + channel + ').'
+    return { ...base0(b, 'tax'), charged: r2(tax), expected: r2(base), short: 0, rate: want, hint, detail: (tax <= 0 ? 'no tax on ' + usd(Math.round(base)) : usd(Math.round(tax)) + ' tax on ' + usd(Math.round(base)) + ' (' + pct1(tax / base) + ')') + ' · ' + others }
+  }
+  // Airbnb pays the tax itself wherever its bookings carry none (and it is not judged on a handful).
+  if (channel === 'Airbnb') return null
+  if (tax <= 0) return { ...base0(b, 'tax'), charged: 0, expected: r2(base), short: 0, hint: 'No ' + channel + ' booking' + (city ? ' in ' + city : '') + ' shows what tax to expect yet. Check the tax setup for ' + b.building + ' on ' + channel + ' in Guesty (Pricing & policies, Tax configuration).', detail: 'no tax on ' + usd(Math.round(base)) }
+  if (tax >= base * TAX_PCT) return null
+  return { ...base0(b, 'tax'), charged: r2(tax), expected: r2(base), short: 0, detail: usd(Math.round(tax)) + ' tax on ' + usd(Math.round(base)) + ' (' + pct1(tax / base) + ')' }
 }
 export const nightly = (b: FBooking): number | null => { const f = fin(b.fare); return f == null || !(b.nights > 0) ? null : f / b.nights }
 /** What each listing usually books at: the median nightly rate of its bookings, where it has enough of them. */
@@ -227,7 +279,7 @@ export function usualRates(bookings: FBooking[]): Map<string, number> {
 export function rateFlag(b: FBooking, usual: Map<string, number>): FFlag | null {
   const n = nightly(b), u = b.listingId ? usual.get(b.listingId) : undefined
   if (n == null || !u || b.nights >= 28 || noFeeExpected(b.source) || n >= u * RATE_PCT) return null
-  return { ...base(b, 'rate'), charged: r2(n), expected: r2(u), short: 0, detail: usd(Math.round(n)) + ' a night · usually ' + usd(Math.round(u)) + ' (' + Math.round((n / u) * 100) + '%)' }
+  return { ...base0(b, 'rate'), charged: r2(n), expected: r2(u), short: 0, detail: usd(Math.round(n)) + ' a night · usually ' + usd(Math.round(u)) + ' (' + Math.round((n / u) * 100) + '%)' }
 }
 /**
  * What we pushed and what we net on one booking, from Guesty's own figures.
@@ -261,12 +313,12 @@ export function netFlag(b: FBooking, usual: Map<string, number>): FFlag | null {
   if (u != null && r >= u - NET_GAP) return null
   const short = r2((b.pushed as number) - (b.net as number))
   if (short < MIN_SHORT) return null
-  return { ...base(b, 'net'), charged: r2(b.net as number), expected: r2(b.pushed as number), short, detail: 'netted ' + usd(Math.round(b.net as number)) + ' of ' + usd(Math.round(b.pushed as number)) + ' pushed (' + Math.round(r * 100) + '%)' + (u != null ? ' · this channel usually nets ' + Math.round(u * 100) + '%' : '') + ((Number(b.promo) || 0) > 0 ? ' · ' + (b.promoName || 'promotion') + ' ' + usd(Math.round(Number(b.promo))) + ' off' : '') }
+  return { ...base0(b, 'net'), charged: r2(b.net as number), expected: r2(b.pushed as number), short, detail: 'netted ' + usd(Math.round(b.net as number)) + ' of ' + usd(Math.round(b.pushed as number)) + ' pushed (' + Math.round(r * 100) + '%)' + (u != null ? ' · this channel usually nets ' + Math.round(u * 100) + '%' : '') + ((Number(b.promo) || 0) > 0 ? ' · ' + (b.promoName || 'promotion') + ' ' + usd(Math.round(Number(b.promo))) + ' off' : '') }
 }
 export function promoFlag(b: FBooking): FFlag | null {
   const p = Number(b.promo) || 0, gross = fin(b.fareGross) ?? fin(b.fare) ?? 0
   if (p <= 0 || gross <= 0 || noFeeExpected(b.source) || p < gross * PROMO_PCT) return null
-  return { ...base(b, 'promo'), charged: r2(gross - p), expected: r2(gross), short: r2(p), detail: (b.promoName || 'Promotion') + ' · ' + usd(Math.round(p)) + ' off (' + Math.round((p / gross) * 100) + '%)' }
+  return { ...base0(b, 'promo'), charged: r2(gross - p), expected: r2(gross), short: r2(p), detail: (b.promoName || 'Promotion') + ' · ' + usd(Math.round(p)) + ' off (' + Math.round((p / gross) * 100) + '%)' }
 }
 
 const median = (a: number[]): number | null => { if (!a.length) return null; const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2 }
@@ -305,6 +357,8 @@ export function channelMap(inWin: FBooking[]): FChan[] {
     else if (taxPct != null) says.push('Tax passed to us is usually ' + (Math.round(taxPct * 1000) / 10) + '% of fare and cleaning' + (noTax >= 0.05 ? '; ' + pct(noTax) + ' of bookings carry none' : '') + '.')
     if (revFee != null) says.push(revFee >= REV_NORM ? 'Carries the Revenue Fee.' : revFee <= 0.05 ? 'Does not carry the Revenue Fee.' : 'Carries the Revenue Fee on ' + pct(revFee) + ' of bookings only.')
     if (promo >= 0.05) says.push(pct(promo) + ' of bookings came in on a promotion.')
+    // What is known about the channel, beside what its bookings show.
+    if (CHANNEL_KNOWN[channel]) says.push(CHANNEL_KNOWN[channel].says)
     out.push({ channel, n: a.length, net: net == null ? null : Math.round(net * 1000) / 1000, netGap, feeFollows, feeDiff: feeDiff == null ? null : r2(feeDiff), bundled: r2(bundled), taxPct: taxPct == null ? null : Math.round(taxPct * 1000) / 1000, noTax: r2(noTax), revFee: revFee == null ? null : r2(revFee), promo: r2(promo), says })
   })
   return out.sort((x, y) => y.n - x.n)
@@ -338,6 +392,7 @@ export function study(bookings: FBooking[], today: string, learned: FLearnedMap 
   const inWin = live.filter(b => b.day >= from)
   const usual = usualRates(live.filter(b => b.day >= historyStart(today)))
   const nets = usualNet(inWin)
+  const taxes = taxNorms(inWin)
   // The Revenue Fee: which channels nearly always carry it.
   const rev = new Map<string, { n: number; has: number }>()
   for (const b of inWin) { if (b.revFee == null) continue; const c = channelOf(b.source), x = rev.get(c) || { n: 0, has: 0 }; x.n++; if (b.revFee) x.has++; rev.set(c, x) }
@@ -353,8 +408,8 @@ export function study(bookings: FBooking[], today: string, learned: FLearnedMap 
     // a promotion is already on the list for that, with the promotion named. Listing it a second time
     // as a large promotion counted the same dollars twice.
     const nf = netFlag(b, nets)
-    for (const f of [flagOf(b), nf, taxFlag(b), rateFlag(b, usual), nf ? null : promoFlag(b)]) if (f) flags.push(f)
-    if (b.revFee === false && revNorm.has(channelOf(b.source))) flags.push({ ...base(b, 'revfee'), charged: 0, expected: 0, short: 0, detail: 'no Revenue Fee line' })
+    for (const f of [flagOf(b), nf, taxFlag(b, taxes), rateFlag(b, usual), nf ? null : promoFlag(b)]) if (f) flags.push(f)
+    if (b.revFee === false && revNorm.has(channelOf(b.source))) flags.push({ ...base0(b, 'revfee'), charged: 0, expected: 0, short: 0, detail: 'no Revenue Fee line' })
   }
   const all = flags.slice()
   // What people said: an Expected or False alarm line is set aside.
@@ -368,7 +423,7 @@ export function study(bookings: FBooking[], today: string, learned: FLearnedMap 
     if (!isMuted(f)) counts[f.kind]++
     const key = f.kind + '|' + f.building + '|' + f.channel
     const g = by.get(key) || { key, kind: f.kind, building: f.building, channel: f.channel, n: 0, short: 0, minCharged: f.charged, maxCharged: f.charged, minExpected: f.expected, maxExpected: f.expected, first: f.day, last: f.day, impact: 0, upcoming: 0 }
-    g.n++; g.short = r2(g.short + f.short); g.impact = r2(g.impact + impactOf(f)); if (f.checkIn > today) g.upcoming++
+    g.n++; g.short = r2(g.short + f.short); g.impact = r2(g.impact + impactOf(f)); if (f.checkIn > today) g.upcoming++; if (f.hint && !g.hint) g.hint = f.hint
     g.minCharged = Math.min(g.minCharged, f.charged); g.maxCharged = Math.max(g.maxCharged, f.charged)
     g.minExpected = Math.min(g.minExpected, f.expected); g.maxExpected = Math.max(g.maxExpected, f.expected)
     if (f.day < g.first) g.first = f.day
@@ -501,7 +556,7 @@ export function actionText(g: FGroup): string {
   const still = g.upcoming ? ' ' + plural(g.upcoming, 'guest has', 'guests have') + ' not arrived yet, so ' + (g.upcoming === 1 ? 'that booking' : 'those bookings') + ' can still be corrected.' : ''
   if (g.kind === 'fee') return (g.channel === 'Expedia' ? 'Set the cleaning fee for ' + g.building + ' in Expedia Partner Central to match Guesty.' : g.channel === 'Airbnb' ? 'Check the Airbnb cleaning fee on these listings in Guesty (Pricing, Basic fees).' : 'Check the cleaning fee ' + g.channel + ' is charging against the listing in Guesty.') + still + wait
   if (g.kind === 'net') return 'Open these bookings: most are a promotion or discount on ' + g.channel + '. Decide whether it stays on.' + wait
-  if (g.kind === 'tax') return 'Check whether ' + g.channel + ' is set to collect tax for ' + g.building + '. If ' + g.channel + ' pays the tax itself, mark this Expected.' + wait
+  if (g.kind === 'tax') return (g.hint || 'Check the tax setup for ' + g.building + ' on ' + g.channel + ' in Guesty (Pricing & policies, Tax configuration).') + still + wait
   if (g.kind === 'rate') return 'Check the rate that was live for those dates. If it was meant, mark this Expected.' + wait
   if (g.kind === 'promo') return 'Decide whether this promotion stays on for ' + g.building + '.' + wait
   return 'Add the Revenue Fee on ' + g.channel + ' for these listings, or mark this Expected if it is off on purpose.' + wait

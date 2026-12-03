@@ -40,14 +40,14 @@ async function bookings(today: string): Promise<FBooking[]> {
     // Confirmed only: a canceled booking charged nobody, and Guesty's "closed" Airbnb rows are $0 shells.
     pageRows<any>((a, b) => sb.from('guesty_reservations').select('id, listing_id, source, nights, created_at, check_in, confirmation_code, fee:raw->money->fareCleaning, adj:raw->money->fareAccommodationAdjusted, gross:raw->money->fareAccommodation, tax:raw->money->totalTaxes, hsf:raw->money->hostServiceFee, items:raw->money->invoiceItems')
       .gte('created_at', fromIso).eq('status', 'confirmed').order('id').range(a, b)),
-    pageRows<any>((a, b) => sb.from('guesty_listings').select('id, title, nickname, building, rawPrices:raw->prices, rawFinFee:raw->financials->cleaningFee').order('id').range(a, b)),
+    pageRows<any>((a, b) => sb.from('guesty_listings').select('id, title, nickname, building, rawPrices:raw->prices, rawFinFee:raw->financials->cleaningFee, city:raw->address->>city').order('id').range(a, b)),
     getSettingFresh<Record<string, any>>(FEE_EXEMPT_KEY, {}).catch(() => ({} as Record<string, any>)),
     // The promotion Expedia names in each booking's notes, as the Expedia watch last read it.
     getSettingFresh<unknown>(EXPEDIA_KEY, null).catch(() => null),
   ])
   const notePromo = expediaState(xraw).cache
-  const L = new Map<string, { name: string; building: string; fee: number | null }>()
-  for (const l of lst.rows) { const name = str(l.nickname) || str(l.title); L.set(str(l.id), { name, building: rollupBuilding(l.building, name), fee: cleaningFeeOf(l.rawPrices, l.rawFinFee) }) }
+  const L = new Map<string, { name: string; building: string; fee: number | null; city: string }>()
+  for (const l of lst.rows) { const name = str(l.nickname) || str(l.title); L.set(str(l.id), { name, building: rollupBuilding(l.building, name), fee: cleaningFeeOf(l.rawPrices, l.rawFinFee), city: str(l.city) }) }
   const out: FBooking[] = []
   for (const r of res.rows) {
     const id = str(r.id), listingId = str(r.listing_id), l = L.get(listingId)
@@ -55,6 +55,7 @@ async function bookings(today: string): Promise<FBooking[]> {
     const inv = invoiceOf(r.items), hasItems = Array.isArray(r.items) && r.items.length > 0
     const b: FBooking = { id, code: str(r.confirmation_code), listingId, name: l.name, building: l.building || 'Unassigned', source: str(r.source), day: etDay(new Date(r.created_at)), checkIn: str(r.check_in).slice(0, 10), nights: num(r.nights), charged: num(r.fee), service: serviceOf(r.items), listingFee: l.fee }
     if ((exempt || {})[listingId]) b.exempt = true
+    if (l.city) b.city = l.city
     if (r.adj != null || r.gross != null) { b.fare = r.adj != null ? num(r.adj) : num(r.gross); b.fareGross = r.gross != null ? num(r.gross) : b.fare }
     if (r.tax != null) b.tax = num(r.tax)
     // Pushed vs netted (Jon: "we are trying to net about the amount we push"): the Guesty rate before the
