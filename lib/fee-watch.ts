@@ -109,11 +109,13 @@ export async function runFeeWatch(opts: { dry?: boolean; by?: string } = {}): Pr
     const next = nextState(s, state, today, nowIso, posted, emailed)
     if (email.startsWith('failed')) next.lastError = email
     await setSetting(FEE_WATCH_KEY, next, by)
-    recordRun({ name: 'fee-watch', ok: !email.startsWith('failed'), itemCount: s.flags.length, detail: { looked: s.looked, issues: s.flags.length, bookings: s.bookings, counts: s.counts, short: s.short, fresh: d.fresh.length, groups: s.groups.slice(0, 8).map(g => g.kind + ' ' + g.building + ' ' + g.channel + ' ' + g.n), posted, why, email }, error: email.startsWith('failed') ? email : null, ms: Date.now() - started })
+    // AWAITED (2026-12-03). Fire-and-forget lost the receipt on three of the first five runs: the
+    // function returned and was frozen before the insert left. A run nobody can see is a run nobody trusts.
+    await recordRun({ name: 'fee-watch', ok: !email.startsWith('failed'), itemCount: s.flags.length, detail: { looked: s.looked, issues: s.flags.length, bookings: s.bookings, counts: s.counts, short: s.short, fresh: d.fresh.length, groups: s.groups.slice(0, 8).map(g => g.kind + ' ' + g.building + ' ' + g.channel + ' ' + g.n), posted, why, email }, error: email.startsWith('failed') ? email : null, ms: Date.now() - started })
     return { ok: true, posted, why, email, study: s }
   } catch (e: any) {
     const error = String(e?.message || e).slice(0, 300)
-    if (!opts.dry) recordRun({ name: 'fee-watch', ok: false, itemCount: 0, detail: null, error, ms: Date.now() - started })
+    if (!opts.dry) await recordRun({ name: 'fee-watch', ok: false, itemCount: 0, detail: null, error, ms: Date.now() - started })
     return { ok: false, posted: false, why: '', error }
   }
 }
