@@ -11,6 +11,15 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { clearVendorsCache } from './staffing'
 import { type VendorRecord, VENDOR_TRADES, RATE_UNITS, CADENCES } from './projects-shared'
+import { getSettingFresh, setSetting } from './app-settings'
+import { VENDOR_TAGS_KEY, cleanTags, tagsOf, withTags, type VendorTagMap } from './vendor-tags-rules'
+
+// THE TAGS (ours / new, and the markets) live in one setting, by vendor key: see lib/vendor-tags-rules.
+// FAIL-OPEN: a setting that cannot be read means no tags, never a broken vendor list.
+async function tagMap(): Promise<VendorTagMap> {
+  try { return cleanTags(await getSettingFresh<unknown>(VENDOR_TAGS_KEY, null)) } catch { return {} }
+}
+const tagged = (v: VendorRecord, map: VendorTagMap): VendorRecord => ({ ...v, ...tagsOf(map, v.key, v.address) })
 
 const str = (v: any) => (typeof v === 'string' ? v.trim() : '')
 const num = (v: any): number | null => { const n = Number(v); return Number.isFinite(n) ? n : null }
@@ -53,7 +62,8 @@ export async function listVendors(includeInactive = false): Promise<VendorRecord
   try {
     const { data, error } = await supabaseAdmin().from('vendors').select('*').order('sort').order('label').limit(1000) // deliberate cap: the vendor directory, a few dozen rows
     if (error) return []
-    const rows = ((data || []) as any[]).map(shape)
+    const map = await tagMap()
+    const rows = ((data || []) as any[]).map(r => tagged(shape(r), map))
     return includeInactive ? rows : rows.filter(v => v.active)
   } catch { return [] }
 }
@@ -63,7 +73,7 @@ export async function getVendor(key: string): Promise<VendorRecord | null> {
   try {
     const { data, error } = await supabaseAdmin().from('vendors').select('*').eq('key', k).maybeSingle()
     if (error || !data) return null
-    return shape(data)
+    return tagged(shape(data), await tagMap())
   } catch { return null }
 }
 
@@ -125,6 +135,12 @@ export async function saveVendor(v: Record<string, any>, by?: string): Promise<{
     // Every path that reaches here wrote the row. lib/staffing's getVendors caches this table for a
     // minute; a vendor saved from a project must show on the staffing and scheduler side next read.
     clearVendorsCache()
+    // The tags, when the form sent any. Read fresh and write back only this vendor's entry.
+    if (v.use !== undefined || Array.isArray(v.markets)) {
+      const cur = await tagMap()
+      const next = withTags(cur, key, { use: v.use, markets: Array.isArray(v.markets) ? v.markets : undefined })
+      if (next !== cur) await setSetting(VENDOR_TAGS_KEY, next, by || 'vendors')
+    }
     const saved = await getVendor(key)
     return saved ? { ok: true, vendor: saved } : { ok: false, error: 'Saved, but could not read it back.' }
   } catch (e: any) { return { ok: false, error: String(e?.message || e) } }

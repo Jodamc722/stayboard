@@ -7,9 +7,13 @@
 // Fort Lauderdale", "who does pest at Salato". So a word matches a vendor when it is in the vendor's
 // name, contact, trade, area or notes, or when it is an everyday word for the vendor's trade.
 
+import { marketLabel, tagRank } from './vendor-tags-rules'
+
 export type VendorLite = {
   key: string; label: string; contact_name?: string | null; phone?: string | null; email?: string | null
   trade?: string | null; address?: string | null; notes?: string | null; regular?: boolean; active?: boolean
+  /** The tags (lib/vendor-tags-rules): ours or new, and the markets they work in. */
+  use?: string | null; markets?: string[]
 }
 
 /** Everyday words for each trade. The trade itself always matches too. */
@@ -57,7 +61,10 @@ function words(text: string): string[] {
   const t = fold(text).replace(/\ba\s*[/.]\s*c\b\.?/g, ' ac ')
   return t.split(/[^a-z0-9]+/).filter(w => w && !STOP.has(w))
 }
-const hay = (v: VendorLite) => ' ' + fold([v.label, v.contact_name, v.trade, tradeLabel(v.trade), v.address, v.notes].filter(Boolean).join(' ')).replace(/[^a-z0-9]+/g, ' ') + ' '
+// The tags are searchable too: "broward plumber" finds the plumber whose area says Fort Lauderdale,
+// "new locksmith" the ones never used, "favorite roofer" the one we call first.
+const tagWords = (v: VendorLite) => [(v.markets || []).map(marketLabel).join(' '), v.use === 'ours' ? 'ours' : v.use === 'new' ? 'new never used' : '', v.regular ? 'favorite favourite' : ''].join(' ')
+const hay = (v: VendorLite) => ' ' + fold([v.label, v.contact_name, v.trade, tradeLabel(v.trade), v.address, v.notes, tagWords(v)].filter(Boolean).join(' ')).replace(/[^a-z0-9]+/g, ' ') + ' '
 function hits(v: VendorLite, w: string, h: string): boolean {
   // The start of any word in the record; a one- or two-letter word must be the whole word ("ac" is
   // not "Ace").
@@ -72,7 +79,8 @@ function hits(v: VendorLite, w: string, h: string): boolean {
  * plumbers), and `loose` says so. No words means the whole list.
  */
 export function findVendors<T extends VendorLite>(list: T[], text: string): { vendors: T[]; loose: boolean } {
-  const order = (a: T, b: T) => Number(!!b.regular) - Number(!!a.regular) || a.label.localeCompare(b.label, undefined, { numeric: true })
+  // Favorites first, then the vendors we use, then the ones nobody has tagged, then the never-used.
+  const order = (a: T, b: T) => tagRank(a) - tagRank(b) || a.label.localeCompare(b.label, undefined, { numeric: true })
   const ws = words(text)
   if (!ws.length) return { vendors: list.slice().sort(order), loose: false }
   const scored = list.map(v => { const h = hay(v); return { v, n: ws.filter(w => hits(v, w, h)).length } })

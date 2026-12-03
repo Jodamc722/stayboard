@@ -182,6 +182,9 @@ export type VendorRecord = {
   active: boolean; sort: number
   /** Jon, 2026-09-24: "a recurring vendor we use regularly" — pinned first in every picker. */
   regular: boolean; cadence: Cadence | null
+  /** The vendor tags (lib/vendor-tags-rules, Jon 2026-12-02): 'ours' = a vendor we use, 'new' = never
+   *  used by us; and the markets they work in. A favorite is `regular`. */
+  use?: 'ours' | 'new' | ''; markets?: string[]
 }
 
 export const CADENCES = ['weekly', 'biweekly', 'monthly', 'quarterly', 'yearly'] as const
