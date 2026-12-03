@@ -39,7 +39,7 @@ export const RECHECK_DAYS = 21
 export const EVIDENCE_MAX = 12
 export const EVIDENCE_MIN = 3
 
-export type Reply = { id: string; conv: string; by: string; at: string; text: string; toks?: string[] }
+export type Reply = { id: string; conv: string; by: string; at: string; text: string; toks?: string[]; building?: string }
 export type Mark = 'supports' | 'contradicts' | 'unrelated'
 export type CheckVerdict = 'confirmed' | 'contradicted' | 'unclear' | 'no_evidence'
 export type Check = { verdict: CheckVerdict; supports: number; contradicts: number; people: number; note: string }
@@ -48,7 +48,7 @@ export type Check = { verdict: CheckVerdict; supports: number; contradicts: numb
 // team's own routine ("By 2:00 PM confirm…", "post in the Slack channel every hour", "add the claim
 // to Asana", "notify HK"). A reply to a guest cannot show whether anyone posted in Slack. Those lines
 // are a person's to confirm; only what a guest is told or offered is checked against the replies.
-const ROUTINE = /\b(slack|asana|hostaway|guesty|breezeway|lighthouse|reports?|notify|hk|housekeeping|welcome calls?|manager|gm|ccs|om|cameras?|audit(?:s|or|ed)?|authorize\.net|matrix|dashboard|channel|tag(?:s|ging)?|shift|field (?:team|operations)|escalate|reservation notes|asana task|saved reply|phone script)\b|^(?:by|at|before|after) \d|#[a-z]/i
+const ROUTINE = /\b(slack|asana|hostaway|guesty|breezeway|lighthouse|reports?|notify|hk|housekeeping|welcome calls?|manager|gm|ccs|om|cameras?|audit(?:s|or|ed)?|authorize\.net|matrix|dashboard|channel|tag(?:s|ging)?|shift|field (?:team|operations)|escalate|reservation notes|asana task|saved reply|phone script|team members?|templates?|resolution center request|need-to-know|vr-[a-z-]+)\b|^(?:by|at|before|after) \d|^update\b|\bupdate [A-Z]|#[a-z]/i
 /** Guest replies can speak to this line: it is about what a guest is told or offered, not the team's own routine. */
 export function checkable(text: string): boolean {
   const t = String(text || '')
@@ -141,4 +141,38 @@ export function recordsLine(c: { verdict?: string; supports?: number; contradict
   if (!c || c.verdict !== 'contradicted') return null
   const n = Number(c.contradicts) || 0
   return `The team's replies say otherwise (${n} recent ${n === 1 ? 'reply' : 'replies'})${c.note ? ': ' + c.note : '.'}`
+}
+
+/**
+ * WHERE A CONFIRMED LINE HOLDS (2026-12-03). The first lines the replies confirmed were true and too
+ * wide: "all guests go to the front desk first and sign the building agreement" was shown by ten
+ * replies from five people, every one of them at a front-desk building, and it was about to stand for
+ * the whole portfolio, courtyard houses included. A line is only as wide as the replies behind it: when
+ * they come from fewer than WIDE_BUILDINGS buildings it holds at the building most of them came from.
+ */
+export const WIDE_BUILDINGS = 3
+export function narrowScope(scope: string, buildings: string[]): { scope: string; at: string[] } {
+  const named = buildings.filter(Boolean)
+  const count = new Map<string, number>()
+  for (const b of named) count.set(b, (count.get(b) || 0) + 1)
+  const ranked = Array.from(count.entries()).sort((a, b) => b[1] - a[1])
+  const at = ranked.map(r => r[0])
+  if (scope !== 'portfolio' || !ranked.length || ranked.length >= WIDE_BUILDINGS) return { scope, at }
+  return { scope: 'building:' + ranked[0][0], at }
+}
+
+/**
+ * THE BUILDING A LINE IS ABOUT, when its document or its own words name exactly one. "SOP: District 225
+ * – Guest Registration & Check-In" was read on 2026-11-30 into lines filed for the whole portfolio, and
+ * the first records check confirmed "issue 2 fobs at the front desk" from replies at other buildings.
+ * A line with a home is checked only against replies at that building, and stands only there.
+ * `names` are the buildings the replies come from; the longest name found wins ("Park Towers" over "Park").
+ */
+export function homeBuilding(texts: (string | null | undefined)[], names: string[]): string | null {
+  const hay = ' ' + texts.map(t => String(t || '')).join(' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' '
+  const hits = names.filter(n => n && n.length >= 3 && hay.includes(' ' + n.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' ')).sort((a, b) => b.length - a.length)
+  if (!hits.length) return null
+  // Two different buildings named (not one inside the other) is not a home.
+  const rest = hits.filter(h => !hits[0].toLowerCase().includes(h.toLowerCase()))
+  return rest.length ? null : hits[0]
 }

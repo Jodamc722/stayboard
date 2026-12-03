@@ -20,6 +20,7 @@ import { isPendingMemory, words } from './memory'
 import { isHuman } from './beliefs'
 import { scrubStoredText } from './redact'
 import { specialistOfLine, fitForGuestDraft, type SpecialistKey } from './specialists'
+import { topicOf } from './practice-rules'
 
 export type HouseRule = { id: string; text: string; kind: string; scope: string; weight: number; by: 'person' | 'observed' | 'records'; specialist: SpecialistKey | null; updatedAt: string }
 
@@ -104,14 +105,20 @@ export function pickRules(rules: HouseRule[], ask: RuleAsk): HouseRule[] {
   const wordsOf = new Map<string, string[]>()
   for (const r of pool) { const w = Array.from(new Set(words(r.text))); wordsOf.set(r.id, w); for (const x of w) df.set(x, (df.get(x) || 0) + 1) }
   const N = pool.length || 1
+  // THE SAME SUBJECT IN OTHER WORDS (2026-12-03). A guest who writes "could you do $1,400 for the
+  // week?" shares no word with "the team does not discount on request", and she passed the request
+  // to a teammate with the answer in her memory. A line about the subject the guest is asking about
+  // (lib/eve/practice-rules topicOf) is in the running even when no word matches.
+  const askTopic = ask.guestFacing ? topicOf(ask.text) : 'other'
   const scored: { r: HouseRule; s: number }[] = []
   for (const r of pool) {
     const shared = (wordsOf.get(r.id) || []).filter(w => q.has(w))
-    if (!shared.length) continue
+    const sameTopic = askTopic !== 'other' && topicOf(r.text) === askTopic
+    if (!shared.length && !sameTopic) continue
     const strong = shared.some(w => w.length >= 6)
     const scoped = r.scope !== 'portfolio'
-    if (shared.length < 2 && !strong && !scoped) continue
-    let s = 0
+    if (shared.length < 2 && !strong && !scoped && !sameTopic) continue
+    let s = sameTopic ? 2.5 : 0
     for (const w of shared) s += Math.log((N + 1) / ((df.get(w) || 0) + 1)) + 1
     if (scoped) s *= 1.6
     if (ask.specialist && r.specialist === ask.specialist) s *= 1.25

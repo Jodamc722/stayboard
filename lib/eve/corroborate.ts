@@ -18,7 +18,9 @@ import { agentAllowed } from './agent-mode'
 import { scrubStoredText } from './redact'
 import { isTeamReply } from './draft-grade-rules'
 import { worthLearningFrom } from './practice-rules'
-import { checkable, dueForCheck, indexReplies, evidenceFor, CHECK_SYSTEM, checkUser, marksOf, decide, EVIDENCE_MIN, type Reply, type Check } from './corroborate-rules'
+import { checkable, dueForCheck, indexReplies, evidenceFor, CHECK_SYSTEM, checkUser, marksOf, decide, narrowScope, homeBuilding, EVIDENCE_MIN, type Reply, type Check } from './corroborate-rules'
+import { canonBuilding } from './memory'
+import { rollupBuilding } from '@/lib/optimize-score'
 
 const str = (v: any) => (v == null ? '' : String(v))
 const REPLY_DAYS = 21
@@ -51,6 +53,23 @@ async function teamReplies(days = REPLY_DAYS): Promise<Reply[]> {
     }
     if (rows.length < 1000) break
   }
+  return out
+}
+
+/** conversation id → the building of its listing, as her memory names buildings. Unknown ones are left out. */
+async function buildingMap(convIds: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {}
+  try {
+    const ids = Array.from(new Set(convIds.filter(Boolean)))
+    const db = supabaseAdmin()
+    const { data: ls } = await db.from('guesty_listings').select('id,nickname,title,building').order('id').limit(1000)
+    const b: Record<string, string> = {}
+    for (const l of ((ls as any[]) || [])) { const name = rollupBuilding(l.building, str(l.nickname || l.title)); if (name && name !== 'Unassigned') b[str(l.id)] = canonBuilding(name) || name }
+    for (let i = 0; i < ids.length; i += 150) {
+      const { data: cs } = await db.from('guesty_conversations').select('id,listing_id').in('id', ids.slice(i, i + 150))
+      for (const c of ((cs as any[]) || [])) { const n = b[str(c.listing_id)]; if (n) out[str(c.id)] = n }
+    }
+  } catch { /* lines are then checked portfolio-wide, as before */ }
   return out
 }
 
@@ -102,7 +121,22 @@ export async function runCorroborate(opts: { limit?: number; deadline?: number }
     const replies = await teamReplies()
     out.replies = replies.length
     if (replies.length < 50) { out.skipped = 'too few team replies on record to check against'; return done() }
+    // Where each reply was sent from, so a line about one building is checked against that building only.
+    const convBuilding = await buildingMap(replies.map(r => r.conv))
+    for (const r of replies) r.building = convBuilding[r.conv] || ''
+    const names = Array.from(new Set(replies.map(r => r.building || '').filter(Boolean)))
     const idx = indexReplies(replies)
+    const perBuilding = new Map<string, ReturnType<typeof indexReplies>>()
+    const indexFor = (home: string | null) => {
+      if (!home) return idx
+      if (!perBuilding.has(home)) perBuilding.set(home, indexReplies(replies.filter(r => r.building === home).map(r => ({ ...r, toks: undefined }))))
+      return perBuilding.get(home)!
+    }
+    const homeOf = (r: any): string | null => {
+      const sc = str(r.scope)
+      if (sc.startsWith('building:')) return names.find(n => n.toLowerCase() === sc.slice(9).toLowerCase()) || sc.slice(9)
+      return homeBuilding([r.evidence?.title, r.text], names)
+    }
 
     const stamp = async (r: any, c: Check, ev: Reply[], marks: string[]) => {
       const now = new Date().toISOString()
@@ -112,6 +146,11 @@ export async function runCorroborate(opts: { limit?: number; deadline?: number }
       const next: any = { ...prior, records_check: { at: now, verdict: c.verdict, supports: c.supports, contradicts: c.contradicts, people: c.people, note: c.note, examples: shown } }
       const patch: any = { evidence: next, updated_at: now }
       if (c.verdict === 'confirmed') {
+        // A line holds where the replies behind it came from (corroborate-rules narrowScope).
+        const home = homeOf(r)
+        const where = home && !str(r.scope).startsWith('building:') ? { scope: 'building:' + home, at: [home] } : narrowScope(str(r.scope) || 'portfolio', ev.filter((_, i) => marks[i] === 'supports').map(x => x.building || ''))
+        if (where.scope !== (str(r.scope) || 'portfolio')) { patch.scope = where.scope; next.original_scope = str(r.scope) || 'portfolio' }
+        next.seen_at = where.at.slice(0, 8)
         next.status = 'confirmed'; next.verified_by = 'observed'; next.verified_at = now
         next.verified_note = `The team did this in ${c.supports} replies by ${c.people} people, and never the opposite.`
         next.original_status = str(prior.status) || null
@@ -123,7 +162,7 @@ export async function runCorroborate(opts: { limit?: number; deadline?: number }
 
     let calls = 0
     const one = async (r: any) => {
-      const ev = evidenceFor(str(r.text), idx)
+      const ev = evidenceFor(str(r.text), indexFor(homeOf(r)))
       if (ev.length < EVIDENCE_MIN) {
         if (await stamp(r, { verdict: 'no_evidence', supports: 0, contradicts: 0, people: 0, note: '' }, [], [])) { out.checked++; out.noEvidence++ }
         return
@@ -142,7 +181,7 @@ export async function runCorroborate(opts: { limit?: number; deadline?: number }
     // Lines with evidence get the calls; walk the due list until the call budget or the clock runs out.
     for (let i = 0; i < due.length && calls < limit && Date.now() < deadline; i += 4) {
       const batch = due.slice(i, i + 4)
-      calls += batch.filter(r => evidenceFor(str(r.text), idx).length >= EVIDENCE_MIN).length
+      calls += batch.filter(r => evidenceFor(str(r.text), indexFor(homeOf(r))).length >= EVIDENCE_MIN).length
       await Promise.all(batch.map(r => one(r).catch(() => undefined)))
     }
     return done()

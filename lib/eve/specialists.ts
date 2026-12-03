@@ -181,7 +181,11 @@ const INTERNAL = /\b(owners?|claims?|chargebacks?|payouts?|merchant|slack|ccs|gu
 export function fitForGuestDraft(text: string, by: 'person' | 'observed' | 'records'): boolean {
   const t = String(text || '')
   if (t.length < 12 || t.length > 420) return false
-  if (by === 'records') return true
+  // A records line that lists prices for several buildings at once is a table, not an answer. The first
+  // live rounds (2026-12-03): she quoted its Salato price to a guest whose booking includes parking, and
+  // its Elser price where the building runs parking itself. A price reaches a guest only from a line
+  // about that one thing.
+  if (by === 'records') return (t.match(/\$\s?\d/g) || []).length < 2
   if (INTERNAL.test(t)) return false
   if (by === 'observed') return true
   return /\bguests?\b|\bhu[eé]sped(?:es)?\b/i.test(t)

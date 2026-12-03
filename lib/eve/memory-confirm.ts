@@ -125,7 +125,7 @@ export async function listPending(limit = 300): Promise<{ total: number; shown: 
       id: str(r.id), kind: str(r.kind), text: str(r.text), why: r.why ? str(r.why) : null, scope: str(r.scope),
       weight: Number(r.weight) || 0, source: str(r.source), created_at: str(r.created_at), origin,
       quote: {
-        where: origin === 'slack' ? (room || (/#\S+/.exec(str(r.why)) || [''])[0] || 'Slack') : origin === 'doc' ? (str(ev.title) || 'a written SOP') : origin === 'reflection' ? 'her nightly reflection' : (str(ev.from) === 'draft-grade' || str(ev.from) === 'practice') ? REPLY_WHERE : 'her own note',
+        where: origin === 'slack' ? (room || (/#\S+/.exec(str(r.why)) || [''])[0] || 'Slack') : origin === 'doc' ? (str(ev.title) || 'a written SOP') : origin === 'reflection' ? 'her nightly reflection' : (str(ev.from) === 'draft-grade' || str(ev.from) === 'practice' || (str(ev.from) === 'study' && str(ev.subject) === 'guest')) ? REPLY_WHERE : 'her own note',
         speaker: ev.speaker ? str(ev.speaker).slice(0, 60) : null,
         at: ev.said_at ? str(ev.said_at) : (ev.day ? str(ev.day) : null),
         text: ev.quote ? str(ev.quote).slice(0, 400) : null,

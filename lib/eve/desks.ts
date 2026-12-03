@@ -74,7 +74,7 @@ export const DESKS: Desk[] = [
   {
     key: 'reviewer', label: 'Reviewer', lane: 'review',
     blurb: 'The Monday review, the quality audit, the expectations desk, the nightly learning audit and the Team-Member Score itself.',
-    receipts: ['eve-review', 'quality-audit', 'expectations', 'eve-learn', 'eve-metrics', 'eve-audit', 'eve-scorecard', 'learn', 'eve-practice', 'eve-corroborate'], aiTasks: ['eve-review', 'quality-audit', 'expectations', 'expectations-auto', 'learn', 'eve-brain', 'probe-writer', 'probe-judge', 'eval-run', 'eval-judge', 'practice-draft', 'practice-judge', 'corroborate'],
+    receipts: ['eve-review', 'quality-audit', 'expectations', 'eve-learn', 'eve-metrics', 'eve-audit', 'eve-scorecard', 'learn', 'eve-practice', 'eve-corroborate', 'eve-deep-study'], aiTasks: ['eve-review', 'quality-audit', 'expectations', 'expectations-auto', 'learn', 'eve-brain', 'probe-writer', 'probe-judge', 'eval-run', 'eval-judge', 'practice-draft', 'practice-judge', 'corroborate', 'deep-study'],
     sources: ['cron:eve-review', 'nightly', 'eve-sleep', 'coverage', 'system'],
     hands: 'Files plans and questions to the ledger; posts a short version to #leadership via the slack_post rung. Grades nothing of its own as worked.',
   },

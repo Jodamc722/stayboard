@@ -267,6 +267,13 @@ export const AI_TASKS: AiTask[] = [
   { key: 'corroborate', title: 'Eve — checking what she holds against the records', group: 'Background', def: 'haiku', background: true, inherit: 'probe-judge',
     what: 'Takes a line waiting to be confirmed, finds real replies the team sent on that subject, and says how many support it and how many contradict it.',
     matters: 'A line the team has shown often enough stands as observed; one the team contradicts is flagged for a person. A few dozen small calls a night.' },
+  // SHE STUDIES THE HISTORY (2026-12-03, lib/eve/deep-study.ts). One call reads a whole slice of the
+  // records (a building's replies on one subject, its guest issues, the claims, a Slack room, its
+  // reviews) and a second checks each line against the replies. Its own daily allowance on top of
+  // the automatic cap (setting eve_deep_study.dayUsd).
+  { key: 'deep-study', title: 'Eve — studying the history', group: 'Background', def: 'haiku', background: true,
+    what: 'Reads six months of one slice of the records at a time and writes what it shows as short lines, each naming the records it came from. A line with fewer than three records behind it is dropped.',
+    matters: 'This is how she learns what the team has always done without anyone typing it. A weak model proposes weaker lines; the count behind each line and the second reading are what keep a guess out of her memory.' },
   { key: 'review-removal', title: 'Admin morning — which low reviews are worth disputing', group: 'Background', def: 'sonnet', background: true,
     what: 'Once a morning, reads the last 30 days of low reviews against each channel\'s removal rules and says which could be removed and what proof it would take.',
     matters: 'Only a suggestion in the Admin morning brief. A person decides and files the request. Without it the brief falls back to keyword matching.' },
