@@ -129,6 +129,10 @@
       "schedule": "20 6 * * *"
     },
     {
+      "path": "/api/cron/eve-practice?phase=study",
+      "schedule": "35 7,11,15,19,23 * * *"
+    },
+    {
       "path": "/api/cron/claims",
       "schedule": "8 12,13 * * *"
     },

@@ -42,6 +42,11 @@ export async function POST(req: NextRequest) {
       recordRun({ name: 'eve-corroborate', ok: c.ok, itemCount: c.checked, detail: { ...c, by }, error: c.error || null, ms: c.ms } as any)
       return NextResponse.json({ ok: c.ok, corroborate: c })
     }
+    if (String(body?.phase) === 'study') {
+      const st = await (await import('@/lib/eve/deep-study')).runDeepStudy({ limit: Math.max(2, Math.min(40, Number(body?.limit) || 30)), deadline: t0 + 240_000, only: body?.only ? String(body.only) : undefined, force: true })
+      recordRun({ name: 'eve-deep-study', ok: st.ok, itemCount: st.learned.rules + st.learned.insights, detail: { ...st, by }, error: st.error || null, ms: st.ms } as any)
+      return NextResponse.json({ ok: st.ok, study: st })
+    }
     const p = await (await import('@/lib/eve/practice')).runGuestPractice({ limit, hours: Number(body?.hours) || undefined, deadline: t0 + 240_000, force: true })
     recordRun({ name: 'eve-practice', ok: p.ok, itemCount: p.graded, detail: { ...p, by }, error: p.error || null, ms: p.ms } as any)
     return NextResponse.json({ ok: p.ok, practice: p })

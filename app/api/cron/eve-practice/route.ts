@@ -8,7 +8,10 @@
 //   corroborate  lib/eve/corroborate.ts — the lines waiting to be confirmed are put next to the real
 //                replies on the same subject: confirmed as observed, flagged where the team does
 //                otherwise, or left alone.
-// An admin can run either by hand: ?phase=practice|corroborate, ?limit=N.
+//   study        lib/eve/deep-study.ts — ?phase=study, on its own cron lines: six months of one slice of
+//                the records (a building's replies on a subject, its guest issues, the claims, a Slack
+//                room, its reviews) read whole, each line kept only with the records behind it.
+// An admin can run any by hand: ?phase=practice|corroborate|study, ?limit=N.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireCron, tooSoon } from '@/lib/cron-auth'
 import { recordRun } from '@/lib/automation-runs'
@@ -26,7 +29,7 @@ async function run(req: NextRequest) {
   if (!allowed.ok) return allowed.res
   const human = !!allowed.access
   if (!allowed.viaSecret && !human) {
-    const skip = await tooSoon('eve-practice', 600)
+    const skip = await tooSoon(new URL(req.url).searchParams.get('phase') === 'study' ? 'eve-deep-study' : 'eve-practice', 50)
     if (skip) return NextResponse.json({ ok: true, ...skip })
   }
   const sp = new URL(req.url).searchParams
@@ -35,6 +38,12 @@ async function run(req: NextRequest) {
   const hours = Number(sp.get('hours')) || undefined
   const t0 = Date.now()
   const out: any = { ok: true }
+  // THE STUDY OF THE HISTORY rides its own cron lines (?phase=study): one slice of the records at a time.
+  if (phase === 'study') {
+    const st = await (await import('@/lib/eve/deep-study')).runDeepStudy({ limit, deadline: t0 + 270_000, only: String(sp.get('only') || '') || undefined })
+    recordRun({ name: 'eve-deep-study', ok: st.ok, itemCount: st.learned.rules + st.learned.insights, detail: st, error: st.error || null, ms: st.ms } as any)
+    return NextResponse.json({ ok: st.ok, study: st, ms: Date.now() - t0 })
+  }
   if (phase !== 'corroborate') {
     const p = await runGuestPractice({ limit, hours, deadline: t0 + (phase === 'practice' ? 270_000 : 150_000), force: human && sp.get('force') === '1' })
     out.practice = p

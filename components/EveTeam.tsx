@@ -26,6 +26,7 @@ type Snap = {
   house: { rules: number; observed: number; waiting: number; waitingAll: number }
   guest: { all: Score; last7: Score; prev7: Score; weeks: { week: string; score: Score }[]; topics: { topic: string; label: string; score: Score; lacked: Record<string, number> }[]; lacked: Record<string, number>; withRules: Score; withoutRules: Score; recent: Case[] } | null
   records: { checked: number; confirmed: number; contradicted: number; lastAt: string | null; disputes: { id: string; text: string; note: string; supports: number; contradicts: number; examples: { by: string | null; quote: string }[] }[]; newlyObserved: { id: string; text: string; note: string }[] }
+  study: { on: boolean; dayUsd: number; unitsDone: number; lastAt: string | null; lines: { rules: number; waiting: number; twoWays: number; insights: number }; bySubject: Record<string, number>; recent: { text: string; subject: string; unit: string; n: number | null; status: string }[]; spentToday: number | null } | null
   cfg: { on: boolean; perNight: number; lessonsPerNight: number }
   runs: { practice: { at: string; ok: boolean; graded: number; note: string } | null; corroborate: { at: string; ok: boolean; checked: number; note: string } | null }
   cost7: number | null
@@ -37,6 +38,7 @@ const STAGE_NAME: Record<string, string> = { study: 'Studying', shadow: 'Practis
 const OUT_TONE: Record<string, Tone> = { match: 'emerald', close: 'amber', different: 'rose', skip: 'slate' }
 const OUT_NAME: Record<string, string> = { match: 'Matched', close: 'Close', different: 'Different', skip: 'Not graded' }
 const LACK: Record<string, string> = { rule: 'a house rule', fact: 'a fact about the unit', moment: 'something only the team knew then' }
+const STUDY_SUBJECT: Record<string, string> = { guest: 'What the team tells guests', glitch: 'Guest issues', claims: 'Claims', slack: 'Slack', reviews: 'Reviews' }
 const rateTone = (r: number | null): Tone => (r == null ? 'slate' : r >= 80 ? 'emerald' : r >= 60 ? 'amber' : 'rose')
 const when = (iso: string | null | undefined) => { if (!iso) return ''; try { return new Date(iso).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) } catch { return '' } }
 const weekLabel = (ymd: string) => { try { return new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) } catch { return ymd } }
@@ -73,6 +75,7 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
       const r = await fetch('/api/eve/team', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(x => x.json())
       if (!r?.ok) setNote(r?.error || r?.practice?.error || r?.corroborate?.error || 'That did not go through.')
       else if (r.practice) setNote(r.practice.skipped ? 'Practice: ' + r.practice.skipped + '.' : `Practised ${r.practice.graded} cases: ${r.practice.byOutcome.match || 0} matched, ${r.practice.byOutcome.close || 0} close, ${r.practice.byOutcome.different || 0} different. ${r.practice.lessons.saved} new lessons, ${r.practice.lessons.promoted} now standing.`)
+      else if (r.study) setNote(r.study.skipped ? 'Study: ' + r.study.skipped + '.' : `Studied ${r.study.units} slices of the records in ${r.study.calls} readings: ${r.study.learned.rules} rules now standing, ${r.study.learned.waiting} waiting, ${r.study.learned.twoWays} the team does two ways, ${r.study.learned.insights} insights. ${r.study.unitsLeft} slices still to read.`)
       else if (r.corroborate) setNote(r.corroborate.skipped ? 'Records check: ' + r.corroborate.skipped + '.' : `Checked ${r.corroborate.checked} waiting lines against ${r.corroborate.replies} team replies: ${r.corroborate.confirmed} now stand as observed, ${r.corroborate.contradicted} the team does differently.`)
       await load()
     } catch (e: any) { setNote(String(e?.message || e)) }
@@ -102,6 +105,7 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
         <div className="flex items-center gap-1.5 flex-wrap mb-3 px-1">
           <button className={btn} disabled={!!busy} onClick={() => post({ op: 'run', phase: 'practice', limit: 12 }, 'practice')} title="She answers twelve guest questions the team already answered, privately, and is compared with the team's reply.">{busy === 'practice' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Practise now</button>
           <button className={btn} disabled={!!busy} onClick={() => post({ op: 'run', phase: 'corroborate', limit: 20 }, 'corroborate')} title="Twenty waiting lines are put next to the team's real replies on the same subject.">{busy === 'corroborate' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Check the records now</button>
+          <button className={btn} disabled={!!busy} onClick={() => post({ op: 'run', phase: 'study', limit: 30 }, 'study')} title="She reads the next slices of the last six months: a building's replies on one subject, its guest issues, the claims, a Slack room, its reviews.">{busy === 'study' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Study the history now</button>
           <button className={btn} disabled={!!busy} onClick={() => post({ op: 'practice', value: { on: !snap.cfg.on } }, 'toggle')}>{snap.cfg.on ? 'Nightly practice is on' : 'Nightly practice is off'}</button>
           <span className="text-[12px] text-muted">
             {snap.runs.practice ? `Last practice ${when(snap.runs.practice.at)}${snap.runs.practice.note ? ' (' + snap.runs.practice.note + ')' : ''}` : 'No practice run yet'}
@@ -180,6 +184,26 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
                   </>} />
               )
             })}
+          </LeanList>
+        </LeanSection>
+      ) : null}
+
+      {snap.study && (snap.study.unitsDone || snap.study.recent.length) ? (
+        <LeanSection title="What she has studied in the records" right={<span className="text-muted">{snap.study.unitsDone} slices read{snap.study.lastAt ? ' · last ' + when(snap.study.lastAt) : ''}{snap.study.spentToday != null ? ` · $${snap.study.spentToday.toFixed(2)} of $${snap.study.dayUsd.toFixed(2)} today` : ''}</span>}>
+          <div className="rounded-2xl border border-line bg-white px-4 py-2.5 mb-2 text-[12.5px]">
+            <b>{snap.study.lines.rules}</b> rules now standing from the team&apos;s own replies · <b>{snap.study.lines.waiting}</b> shown twice and waiting · <b>{snap.study.lines.twoWays}</b> the team answers two ways · <b>{snap.study.lines.insights}</b> insights from guest issues, claims, Slack and reviews. Every line names at least three records it came from.
+          </div>
+          <LeanList>
+            {snap.study.recent.map((r, k) => (
+              <LeanRow key={k} name={r.text.length > 120 ? r.text.slice(0, 120) + '…' : r.text}
+                tags={<>
+                  <Tag tone={r.status === 'rule' ? 'emerald' : r.status === 'two ways' ? 'amber' : r.status === 'waiting' ? 'slate' : 'sky'}>{r.status}</Tag>
+                  {r.n ? <Tag title="Records behind this line">{r.n} records</Tag> : null}
+                </>}>
+                <div className="text-[12.5px]">{r.text}</div>
+                <div className="text-[12px] text-muted">{STUDY_SUBJECT[r.subject] || r.subject}{r.unit ? ' · ' + r.unit.replace(/^[a-z]+:/, '').replace(/:/g, ' · ') : ''}</div>
+              </LeanRow>
+            ))}
           </LeanList>
         </LeanSection>
       ) : null}
