@@ -65,7 +65,13 @@ export async function runCorroborate(opts: { limit?: number; deadline?: number }
     const gate = await agentAllowed('memory_rule').catch(() => ({ mode: 'observe' } as any))
     if (gate.mode === 'observe') { out.skipped = 'memory rung is 0: she is not learning on her own'; return done() }
     const db = supabaseAdmin()
-    const limit = Math.max(1, Math.min(120, opts.limit ?? 40))
+    let limit = Math.max(1, Math.min(120, opts.limit ?? 36))
+    // Inside the hourly AI brake, never into it (lib/eve/practice.ts hourRoom).
+    const room = await (await import('./practice')).hourRoom(['corroborate'])
+    if (room != null) {
+      if (room < 3) { out.skipped = 'the hourly AI limit for the records check is nearly used; the next pass can run within the hour'; return done() }
+      limit = Math.min(limit, room)
+    }
     const deadline = opts.deadline || (t0 + 200_000)
     const today = new Date().toISOString().slice(0, 10)
 
