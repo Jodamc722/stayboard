@@ -26,7 +26,7 @@ import type { SpecialistKey } from './specialists'
 
 export const PRACTICE_KEY = 'eve_practice'
 export type PracticeCfg = { on: boolean; perNight: number; lessonsPerNight: number }
-export const DEFAULT_PRACTICE: PracticeCfg = { on: true, perNight: 24, lessonsPerNight: 8 }
+export const DEFAULT_PRACTICE: PracticeCfg = { on: true, perNight: 36, lessonsPerNight: 10 }
 export function normPractice(v: any): PracticeCfg {
   const n = (x: any, d: number, lo: number, hi: number) => { const k = Math.round(Number(x)); return Number.isFinite(k) ? Math.max(lo, Math.min(hi, k)) : d }
   return { on: v?.on !== false, perNight: n(v?.perNight, DEFAULT_PRACTICE.perNight, 0, 60), lessonsPerNight: n(v?.lessonsPerNight, DEFAULT_PRACTICE.lessonsPerNight, 0, 20) }

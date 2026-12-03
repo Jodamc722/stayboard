@@ -260,7 +260,7 @@ export const AI_TASKS: AiTask[] = [
   // (lib/eve/corroborate.ts). All three are automatic, so the automatic daily cap stops them.
   { key: 'practice-draft', title: 'Eve — practice (her private answer)', group: 'Background', def: 'sonnet', background: true, inherit: 'guest-reply',
     what: 'Each night writes the reply she WOULD have sent to a guest question the team already answered, from the thread as it stood then. Nobody sees it; it is compared with the team\'s reply.',
-    matters: 'Same writer as her real drafts, so the practice score means something. About two dozen short calls a night.' },
+    matters: 'Same writer as her real drafts, so the practice score means something. About three dozen short calls a night.' },
   { key: 'practice-judge', title: 'Eve — practice (the judge)', group: 'Background', def: 'haiku', background: true, inherit: 'probe-judge',
     what: 'Reads her private answer next to the reply the team sent and says match, close or different on substance, what she lacked, and the durable rule behind a difference if there is one.',
     matters: 'Decides the practice score per specialist and what she takes as a lesson. A lenient judge flatters the score; nothing reaches a person or a guest.' },
