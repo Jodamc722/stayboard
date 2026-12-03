@@ -15,6 +15,7 @@
 // taken on the other listing's calendar, so every line says "on this listing's calendar".
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
+import { scrubStoredText } from './eve/redact'
 
 import { clock, calendarLines, inquiryLine, addDays, day } from './guest-stay-rules'
 
@@ -28,14 +29,26 @@ export async function stayFacts(res: { id?: any; listing_id?: any; check_in?: an
   try {
     const db = supabaseAdmin()
     const ci = day(res.check_in), co = day(res.check_out)
-    const [{ data: l }, { data: rs }] = await Promise.all([
+    const [{ data: l }, { data: rs }, { data: bk }] = await Promise.all([
       db.from('guesty_listings').select('raw->>defaultCheckInTime,raw->>defaultCheckOutTime').eq('id', listingId).maybeSingle(),
       ci && co
         ? db.from('guesty_reservations').select('id,check_in,check_out').eq('listing_id', listingId).eq('status', 'confirmed').gte('check_out', addDays(ci, -1)).lte('check_in', addDays(co, 45)).order('check_in', { ascending: true }).limit(60)
         : Promise.resolve({ data: [] as any[] }),
+      // THE GUEST'S OWN GUIDEBOOK (2026-12-03). "I never received the Wi-Fi information" and "where do
+      // I park?" were answered by the team from the unit's book while she said the team would follow up.
+      db.from('guidebooks').select('status,sections->wifi,sections->arrival,updated_at').eq('listing_id', listingId).order('updated_at', { ascending: false }).limit(1),
     ])
     const tin = clock((l as any)?.defaultCheckInTime), tout = clock((l as any)?.defaultCheckOutTime)
     if (tin && tout) out.push(`This unit's own check-in time is ${tin} and its checkout time is ${tout}. These are the listing's times and they win over any general time in the house answers.`)
+    const book: any = ((bk as any[]) || [])[0]
+    if (book) {
+      const parking = scrubStoredText(str(book.arrival?.parking).replace(/\s+/g, ' ').trim()).slice(0, 320)
+      if (parking.length > 12) out.push(`This unit's guidebook says about parking: "${parking}"`)
+      const net = str(book.wifi?.network).trim(), pw = str(book.wifi?.password).trim()
+      // The password only for a guest with a confirmed stay who is in the unit or arrives today.
+      const staying = /^confirm/i.test(str(res.status)) && ci && co && ci <= today && co >= today
+      if (net) out.push(staying && pw ? `This unit's Wi-Fi network is "${net}" and the password is "${pw}".` : `This unit's Wi-Fi network is "${net}" (the password is in the guest's check-in details).`)
+    }
     const others = ((rs as any[]) || []).filter(r => str(r.id) !== str(res.id))
     // Someone asking before they book gets one line: are the nights they asked about open.
     if (/inquir/i.test(str(res.status))) { const l1 = inquiryLine({ checkIn: ci, checkOut: co }, others, today); return l1 ? out.concat([l1]) : out }
