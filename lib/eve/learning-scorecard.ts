@@ -14,8 +14,25 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import type { Scorecard, Tile, Row, Leaderboard } from '@/lib/scorecards-core'
 import { learningCfg, roster, eventsSince } from './learning-tab'
 import { weekOf, dayOf, eventsIn, tally, boardLines, partsText, TEAM_LABEL, type BoardLine, type Tally } from './learning-rules'
+import { selfLearning, type SelfLearning } from './draft-grade'
 
 const TAB = '/command?tab=learning'
+const MEMORY = '/users?tab=settings&panel=eve&section=memory'
+/**
+ * THE OTHER HALF OF THE KPI (Jon, 2026-12-02: "need to track how much we are training Eve" · "we need
+ * her to self learn"). What the team taught her is the tiles above these; these three are what she
+ * learned by watching the team's replies, how much of what she learned is still waiting for a person,
+ * and whether her drafts are landing: the share the team sent as she wrote them.
+ */
+function selfTiles(s: SelfLearning & { error?: string }, span: string, before: string): Tile[] {
+  if (s.error) return [{ key: 'self', label: 'She learned by watching', value: '\u2014', sub: 'could not read', degraded: s.error, href: MEMORY }]
+  const d = s.drafts, b = s.draftsBefore
+  return [
+    { key: 'self', label: 'She learned by watching', value: String(s.learned), sub: (s.learned === 1 ? 'lesson' : 'lessons') + ' from replies the team sent' + (s.observed ? ' \u00b7 ' + s.observed + ' confirmed by seeing it three times' : ''), href: MEMORY },
+    { key: 'drafts', label: 'Her drafts sent as written', value: d.usedRate == null ? '\u2014' : d.usedRate + '%', sub: d.graded ? `${d.used} of ${d.graded} graded ${span} \u00b7 ${d.edited} edited, ${d.different} replaced, ${d.unanswered} unanswered` + (b.usedRate != null ? ` \u00b7 ${before} ${b.usedRate}%` : '') : 'no drafts graded ' + span, href: TAB },
+    { key: 'waiting', label: 'Waiting to be checked', value: String(s.waiting), sub: 'things she learned on her own that nobody has confirmed yet', href: MEMORY },
+  ]
+}
 const SETTINGS = '/users?tab=settings&panel=eve&section=teaching'
 const day = (ymd: string) => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
 const short = (ymd: string) => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
@@ -31,9 +48,11 @@ export async function learningScorecards(ymd: string): Promise<{ yesterday: Scor
   try {
     const cfg = await learningCfg()
     const wk = weekOf(ymd), d = dayOf(ymd)
-    const [people, events, openQ] = await Promise.all([
+    const [people, events, selfWeek, selfDay, openQ] = await Promise.all([
       roster(cfg),
       eventsSince(wk.prevIso),
+      selfLearning(wk.iso, wk.endIso, wk.prevIso),
+      selfLearning(d.iso, d.endIso, wk.iso),
       supabaseAdmin().from('eve_questions').select('id', { count: 'exact', head: true }).eq('status', 'open').then((r: any) => (r.error ? null : Number(r.count) || 0), () => null),
     ])
     const target = cfg.target
@@ -56,6 +75,7 @@ export async function learningScorecards(ymd: string): Promise<{ yesterday: Scor
       ...tWeek.teams.map((t): Tile => ({ key: 'team_' + t.team, label: t.label, value: `${t.taught} of ${t.target}`, sub: `${t.met} of ${t.people} at target`, href: TAB })),
       { key: 'prev', label: 'Week before', value: `${metP} of ${n}`, sub: `at target · ${sum(tPrev)} taught`, href: TAB },
       asking,
+      ...selfTiles(selfWeek, 'in the week', 'week before'),
     ]
     const bw = boardLines(tWeek, totals(tPrev), true)
     const week: Scorecard = {
@@ -78,6 +98,7 @@ export async function learningScorecards(ymd: string): Promise<{ yesterday: Scor
       { key: 'people', label: 'People who taught', value: `${taughtBy.length} of ${n}`, href: TAB },
       ...tDay.teams.map((t): Tile => ({ key: 'team_' + t.team, label: t.label, value: String(t.taught), sub: `${tDay.people.filter(p => p.team === t.team && p.total > 0).length} of ${t.people} people`, href: TAB })),
       asking,
+      ...selfTiles(selfDay, 'that day', 'earlier in the week'),
     ]
     const bd = boardLines(tDay, totals(tWeek), false)
     const yesterday: Scorecard = {

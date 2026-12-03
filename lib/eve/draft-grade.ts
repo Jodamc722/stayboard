@@ -145,3 +145,38 @@ export async function draftScore(days = 56): Promise<{ since: string; all: Score
     return { since: since.slice(0, 10), all: score([]), weeks: [], error: str(e?.message || e).slice(0, 160) }
   }
 }
+
+export type SelfLearning = {
+  /** Lessons she drew from replies the team sent, in the window. */
+  learned: number
+  /** Of everything she holds from replies: confirmed in the window because the team showed it three times. */
+  observed: number
+  /** Everything she has learned on her own (replies, Slack, documents, her nightly pass) still waiting for a person to check. */
+  waiting: number
+  /** Her drafts graded in the window, and the same for the window before it. */
+  drafts: Score; draftsBefore: Score
+}
+/**
+ * WHAT SHE LEARNED WITHOUT BEING TAUGHT, for the Teaching Eve scorecard (Jon, 2026-12-02: "This will be
+ * a KPI we measure, need to track how much we are training Eve"). The team's own teaching is counted by
+ * lib/eve/learning-rules; this is the other half: what she picked up by watching, and whether her
+ * drafts are landing better for it.
+ */
+export async function selfLearning(fromIso: string, toIso: string, prevIso: string): Promise<SelfLearning & { error?: string }> {
+  const db = supabaseAdmin()
+  const none: SelfLearning = { learned: 0, observed: 0, waiting: 0, drafts: score([]), draftsBefore: score([]) }
+  try {
+    const [l, o, w, d] = await Promise.all([
+      db.from('eve_memory').select('id', { count: 'exact', head: true }).contains('evidence', { from: 'draft-grade' }).gte('created_at', fromIso).lt('created_at', toIso),
+      db.from('eve_memory').select('id', { count: 'exact', head: true }).contains('evidence', { from: 'draft-grade', verified_by: 'observed' }).gte('updated_at', fromIso).lt('updated_at', toIso),
+      db.from('eve_memory').select('id', { count: 'exact', head: true }).contains('evidence', { status: 'pending' }).is('superseded_by', null),
+      db.from('eve_agent_log').select('at,outcome').gte('at', prevIso).lt('at', toIso).eq('action', 'guest_reply_draft').eq('allowed', true).eq('mode', 'act').limit(3000),
+    ])
+    const err = l.error || o.error || w.error || d.error
+    if (err) throw err
+    const rows = ((d.data as any[]) || []).map(r => ({ at: str(r.at), outcome: r.outcome as string | null }))
+    return { learned: Number(l.count) || 0, observed: Number(o.count) || 0, waiting: Number(w.count) || 0, drafts: score(rows.filter(r => r.at >= fromIso)), draftsBefore: score(rows.filter(r => r.at < fromIso)) }
+  } catch (e: any) {
+    return { ...none, error: str(e?.message || e).slice(0, 160) }
+  }
+}
