@@ -117,8 +117,23 @@ export async function runFeeWatch(opts: { dry?: boolean; by?: string } = {}): Pr
 /** What the Listing desk shows: the last picture the audit drew, and when. */
 export async function feeDeskView(): Promise<{ study: FStudy; at: string | null } | null> {
   try {
-    const st = cleanState(await getSettingFresh<unknown>(FEE_WATCH_KEY, null))
-    return st.last ? { study: st.last, at: st.lastRun } : null
+    const rawSt = await getSettingFresh<any>(FEE_WATCH_KEY, null)
+    const st = cleanState(rawSt)
+    // When the picture was last drawn, by the cron or by this page.
+    const drawn = [st.lastRun, rawSt && typeof rawSt === 'object' ? rawSt.drawnAt : null].map(v => Date.parse(String(v || ''))).filter(Number.isFinite).sort((a, b) => b - a)[0] || 0
+    // NEVER AN EMPTY DESK WHILE THE CRON HAS NOT COME ROUND (2026-12-02: the audit went live at 10pm,
+    // its first run was due at 11:23pm, and until then the desk showed nothing at all, as if nothing
+    // had been built). With no picture yet, or one over three hours old, it is drawn now from the
+    // bookings and kept. What was said in Slack and the email day do not move: only the cron speaks.
+    const stale = !st.last || Date.now() - drawn > 3 * 3600_000
+    if (stale) {
+      const today = etDay(), nowIso = new Date().toISOString()
+      const [all, lraw] = await Promise.all([bookings(today), getSettingFresh<unknown>(FEE_LEARN_KEY, null)])
+      const s = study(all, today, cleanLearned(lraw))
+      await setSetting(FEE_WATCH_KEY, { ...st, last: s, lastRun: st.lastRun || null, drawnAt: nowIso }, 'admin-desk').catch(() => null)
+      return { study: s, at: nowIso }
+    }
+    return { study: st.last as FStudy, at: drawn ? new Date(drawn).toISOString() : st.lastRun }
   } catch { return null }
 }
 
