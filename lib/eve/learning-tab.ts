@@ -21,7 +21,7 @@ import { isSuperadmin, type Access } from '@/lib/access'
 import { getSetting, getSettingFresh, setSetting } from '@/lib/app-settings'
 import { saveMemory, STAFF_MAX_WEIGHT } from './memory'
 import { listQuestions, answerQuestion, dismissQuestion, questionTopic, passQuestion } from './questions'
-import { listPending, approvePending, rejectPending, undoCheck, passPending, type PendingFact } from './memory-confirm'
+import { listPending, approvePending, rejectPending, undoCheck, passPending, REPLY_WHERE, type PendingFact } from './memory-confirm'
 import { teacherFor, identityOfAccess, teacherSource, type Teacher } from './teachers'
 import {
   normLearning, teamOfRole, weekStartET, teamsOfTopic, teamOfRoom, dealFor, factWorth, isYesNo, tally, shortName, TEAM_LABEL, TEAMS,
@@ -215,12 +215,14 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
     // A ROOM THE APP DOES NOT KNOW IS ADMIN'S TO CHECK. What was said in a private room (leadership, a
     // one-off channel) is not put in front of every team; a person is shown what was said in the rooms
     // their own team works in. Rows with no room at all are routed by their words.
-    const team = room ? room.team : f.quote?.channelId ? 'admin' : teamOfRoom(f.quote?.where, f.text)
+    // What she learned from a reply the team sent to a guest is customer care's to check.
+    const fromReply = f.quote?.where === REPLY_WHERE
+    const team = fromReply ? 'ccs' : room ? room.team : f.quote?.channelId ? 'admin' : teamOfRoom(f.quote?.where, f.text)
     const said = f.quote?.at || f.created_at
     pile.push({
       id: 'f:' + f.id, type: 'heard', teams: team ? [team] : [], at: f.created_at, passedTo, skips: f.pass?.skips || [],
       worth: factWorth({ kind: f.kind, text: f.text, at: said }),
-      card: { key: 'f:' + f.id, id: f.id, type: 'heard', text: f.text, note: ['Heard in ' + (room ? room.label : (str(f.quote?.where) || 'Slack')), dayLabel(said)].filter(Boolean).join(' · '), quote: f.quote?.text ? str(f.quote.text).slice(0, 220) : null, other: f.disputes?.text ? str(f.disputes.text).replace(/^-?\s*\[[a-z]+\]\s*/i, '') : null, from },
+      card: { key: 'f:' + f.id, id: f.id, type: 'heard', text: f.text, note: [fromReply ? 'Learned from ' + REPLY_WHERE + (f.quote?.speaker ? ' (' + f.quote.speaker + ')' : '') + ', which differed from her draft' : 'Heard in ' + (room ? room.label : (str(f.quote?.where) || 'Slack')), dayLabel(said)].filter(Boolean).join(' · '), quote: f.quote?.text ? str(f.quote.text).slice(0, 220) : null, other: f.disputes?.text ? str(f.disputes.text).replace(/^-?\s*\[[a-z]+\]\s*/i, '') : null, from },
     })
   }
   const all = dealFor({ email: me.email, team: me.team, admin: me.admin }, pile, 500)

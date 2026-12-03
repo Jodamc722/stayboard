@@ -18,6 +18,7 @@
 // eve_watches (migration 045, undriven until migration 102) holds the switch, the cooldown, the
 // receipts and an optional rung override per watch; the trigger functions live here, keyed by
 // `key`. If migration 102 has not run the runner does nothing and says so.
+import { plainText } from '@/lib/message-text'
 import { dutyIsOurs } from './operating-model'
 import { complaintGist } from '@/lib/auto-inspections'
 import 'server-only'
@@ -197,7 +198,11 @@ async function guestUnanswered(env: WatchEnv): Promise<Prepared[]> {
         // template after the guest's question used to read as "we replied" and suppress the draft.
         const lastReal = all.find(m => m.sender === 'guest' || (m.sender === 'host' && m.is_automated !== true))
         if (!lastReal || lastReal.sender !== 'guest') return null
-        const thread = all.filter(m => m.sender === 'guest' || m.sender === 'host').slice().reverse().map(m => `${m.sender === 'guest' ? 'GUEST' : 'US'}: ${str(m.body).replace(/\s+/g, ' ').slice(0, 500)}`).join('\n')
+        // READ THE WORDS, NOT THE MARKUP (2026-12-02). Airbnb's Resolution Center notices arrive in the
+        // thread as a whole HTML page. The first 500 characters of one are DOCTYPE and style rules, so
+        // she was shown no words at all and wrote "your last message came through as page code" to
+        // the guest: 39 of her 267 drafts in November. plainText() strips the page down to what it says.
+        const thread = all.filter(m => m.sender === 'guest' || m.sender === 'host').slice().reverse().map(m => `${m.sender === 'guest' ? 'GUEST' : 'US'}: ${plainText(str(m.body)).replace(/\s+/g, ' ').slice(0, 500)}`).join('\n')
         if (!thread) return null
         const facts = res ? `Guest: ${guest}. Unit: ${unit}. Stay: ${str(res.check_in).slice(0, 10)} to ${str(res.check_out).slice(0, 10)} (${res.nights || '?'} nights). Channel: ${str(r.channel)}.` : `Channel: ${str(r.channel)}.`
         const { hostVoiceFor, hostVoicePrompt, applyHostVoice } = await import('@/lib/host-voice')
