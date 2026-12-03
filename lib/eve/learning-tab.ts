@@ -206,7 +206,7 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
       pile.push({
         id: 'f:' + f.id, type: 'sop', teams, at: f.created_at, passedTo, skips: f.pass?.skips || [],
         // When the line leans on a tool the records show is no longer where the work runs, say so beside it.
-        card: { key: 'f:' + f.id, id: f.id, type: 'sop', text: f.text, note: [f.doc?.title || 'A written SOP', f.doc?.section].filter(Boolean).join(' · '), quote: null, other: f.disputes?.text ? str(f.disputes.text).replace(/^-?\s*\[[a-z]+\]\s*/i, '') : recordsNote(f.text), from },
+        card: { key: 'f:' + f.id, id: f.id, type: 'sop', text: f.text, note: [f.doc?.title || 'A written SOP', f.doc?.section].filter(Boolean).join(' · '), quote: null, other: f.disputes?.text ? str(f.disputes.text).replace(/^-?\s*\[[a-z]+\]\s*/i, '') : (f.records || recordsNote(f.text)), from },
       })
       continue
     }
@@ -222,7 +222,7 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
     pile.push({
       id: 'f:' + f.id, type: 'heard', teams: team ? [team] : [], at: f.created_at, passedTo, skips: f.pass?.skips || [],
       worth: factWorth({ kind: f.kind, text: f.text, at: said }),
-      card: { key: 'f:' + f.id, id: f.id, type: 'heard', text: f.text, note: [fromReply ? 'Learned from ' + REPLY_WHERE + (f.quote?.speaker ? ' (' + f.quote.speaker + ')' : '') + ', which differed from her draft' : 'Heard in ' + (room ? room.label : (str(f.quote?.where) || 'Slack')), dayLabel(said)].filter(Boolean).join(' · '), quote: f.quote?.text ? str(f.quote.text).slice(0, 220) : null, other: f.disputes?.text ? str(f.disputes.text).replace(/^-?\s*\[[a-z]+\]\s*/i, '') : null, from },
+      card: { key: 'f:' + f.id, id: f.id, type: 'heard', text: f.text, note: [fromReply ? 'Learned from ' + REPLY_WHERE + (f.quote?.speaker ? ' (' + f.quote.speaker + ')' : '') + ', which differed from her draft' : 'Heard in ' + (room ? room.label : (str(f.quote?.where) || 'Slack')), dayLabel(said)].filter(Boolean).join(' · '), quote: f.quote?.text ? str(f.quote.text).slice(0, 220) : null, other: f.disputes?.text ? str(f.disputes.text).replace(/^-?\s*\[[a-z]+\]\s*/i, '') : (f.records || null), from },
     })
   }
   const all = dealFor({ email: me.email, team: me.team, admin: me.admin }, pile, 500)

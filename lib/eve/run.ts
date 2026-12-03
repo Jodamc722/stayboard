@@ -432,7 +432,31 @@ export async function runEve(input: RunEveInput): Promise<RunEveResult> {
   // THE FIRST CALL FOR A PLACE / ACCESS / AREA / HANDBOOK / OWNER QUESTION (lib/eve/domain-guess, tested): at
   // most two one-line hints, per turn — the stable prompt does not grow. Not in teach mode.
   const routeHints = !noTools && !input.teach ? firstToolHints(lastUser).join('\n') : ''
-  const surface = [source === 'telegram' ? TELEGRAM_NOTE : source === 'slack' ? SLACK_NOTE : '', voiceLessons, input.surfaceNote || '', emptyScope, teachNote, routeHints].filter(Boolean).join('\n')
+  // THE SPECIALIST ON DUTY (lib/eve/specialists.ts, 2026-12-03). A keyword vote sorts the question to
+  // one of her six specialists; its charter and the confirmed house rules that bear on the question
+  // (lib/eve/house-rules.ts, minus what recall already put in front of her) ride in this turn. No
+  // model call. Nobody on duty when the vote is a tie or says nothing: she answers as herself. Not for
+  // a probe (it tests what she remembers), teach mode, or a room an outside company reads.
+  let specialistKey: string | null = null
+  let specialistNote = ''
+  if (!noTools && !input.teach && !isProbe && !guestSafe) {
+    try {
+      const { routeSpecialist, charterNote, normSpecialistCfg } = await import('./specialists')
+      const routed = routeSpecialist(lastUser)
+      if (routed.key) {
+        const { houseRulesFor, noteRulesLoaded } = await import('./house-rules')
+        const { getSetting } = await import('@/lib/app-settings')
+        const [cfgRaw, rules] = await Promise.all([
+          safe(getSetting<any>('eve_specialists', null), null),
+          safe(houseRulesFor({ text: lastUser, specialist: routed.key, scopes, cap: 6, skip: memories.map(m => String(m.id)) }), [] as any[]),
+        ])
+        specialistKey = routed.key
+        specialistNote = charterNote(routed.key, normSpecialistCfg(cfgRaw).stages[routed.key], rules.map((r: any) => (canMoney ? r.text : maskMoneyText(r.text)).slice(0, 300)))
+        if (rules.length) void noteRulesLoaded(rules.map((r: any) => r.id))
+      }
+    } catch { /* she answers as herself */ }
+  }
+  const surface = [source === 'telegram' ? TELEGRAM_NOTE : source === 'slack' ? SLACK_NOTE : '', voiceLessons, input.surfaceNote || '', emptyScope, teachNote, routeHints, specialistNote].filter(Boolean).join('\n')
   // ORDER IS PRECEDENCE. The prompt tells the model these notes override what came before, so the
   // last word belongs to the narrowest instruction: house vocabulary first, then where she is
   // standing, then Jon's own hand-written voice notes, and the language rule last of all, because
@@ -739,9 +763,11 @@ export async function runEve(input: RunEveInput): Promise<RunEveResult> {
       // any of them runs, log the exchange with what the table has rather than losing it from the
       // learning loop — each attempt drops the newest column.
       // conversation_id arrived with migration 171 (2026-11-05); before it runs the next shape logs as before.
+      // Which specialist answered rides in the usage record (no new column), for the team page.
+      const usageRow = specialistKey ? { ...usage, specialist: specialistKey } : usage
       const attempts: any[] = [
-        ...(conversationId ? [{ ...row, source, usage, memory_hits: memoryHits, conversation_id: conversationId }] : []),
-        { ...row, source, usage, memory_hits: memoryHits }, { ...row, source, usage }, { ...row, source }, row,
+        ...(conversationId ? [{ ...row, source, usage: usageRow, memory_hits: memoryHits, conversation_id: conversationId }] : []),
+        { ...row, source, usage: usageRow, memory_hits: memoryHits }, { ...row, source, usage: usageRow }, { ...row, source }, row,
       ]
       for (const attempt of attempts) {
         try {

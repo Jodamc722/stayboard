@@ -24,6 +24,7 @@ import { buildingOf } from '@/lib/segments'
 import { pageRows } from './ctx'
 import { isPendingMemory } from './memory'
 import { teacherSource, type Teacher } from './teachers'
+import { recordsLine } from './corroborate-rules'
 
 export type PendingFact = {
   id: string
@@ -42,6 +43,8 @@ export type PendingFact = {
   quote: { where: string; speaker: string | null; at: string | null; text: string | null; permalink: string | null; /** The Slack room's id, when the row kept it. */ channelId?: string | null }
   /** The person-written memory this one disputes, when the write-time check found one. */
   disputes: { id: string; text: string } | null
+  /** What the team's own replies show, when the nightly check found they contradict this line (lib/eve/corroborate.ts). */
+  records?: string | null
   /** Who it was handed to (Learning tab, "Don't know"), and who stepped aside from it. */
   pass?: { to: string | null; from: string | null; at: string | null; skips: string[] }
 }
@@ -122,7 +125,7 @@ export async function listPending(limit = 300): Promise<{ total: number; shown: 
       id: str(r.id), kind: str(r.kind), text: str(r.text), why: r.why ? str(r.why) : null, scope: str(r.scope),
       weight: Number(r.weight) || 0, source: str(r.source), created_at: str(r.created_at), origin,
       quote: {
-        where: origin === 'slack' ? (room || (/#\S+/.exec(str(r.why)) || [''])[0] || 'Slack') : origin === 'doc' ? (str(ev.title) || 'a written SOP') : origin === 'reflection' ? 'her nightly reflection' : str(ev.from) === 'draft-grade' ? REPLY_WHERE : 'her own note',
+        where: origin === 'slack' ? (room || (/#\S+/.exec(str(r.why)) || [''])[0] || 'Slack') : origin === 'doc' ? (str(ev.title) || 'a written SOP') : origin === 'reflection' ? 'her nightly reflection' : (str(ev.from) === 'draft-grade' || str(ev.from) === 'practice') ? REPLY_WHERE : 'her own note',
         speaker: ev.speaker ? str(ev.speaker).slice(0, 60) : null,
         at: ev.said_at ? str(ev.said_at) : (ev.day ? str(ev.day) : null),
         text: ev.quote ? str(ev.quote).slice(0, 400) : null,
@@ -131,6 +134,7 @@ export async function listPending(limit = 300): Promise<{ total: number; shown: 
       },
       disputes: ev.conflicts_with && disputed[str(ev.conflicts_with)] ? { id: str(ev.conflicts_with), text: disputed[str(ev.conflicts_with)] }
         : ev.disputed_text ? { id: '', text: str(ev.disputed_text).slice(0, 300) } : null,
+      records: recordsLine(ev.records_check),
       doc: origin === 'doc' ? { title: str(ev.title).slice(0, 160), section: ev.section ? str(ev.section).slice(0, 120) : null, teams: Array.isArray(ev.teams) ? ev.teams.map(str) : [] } : null,
       pass: { to: ev.handoff?.to ? str(ev.handoff.to) : null, from: ev.handoff?.from ? str(ev.handoff.from) : null, at: ev.handoff?.at ? str(ev.handoff.at) : null, skips: Array.isArray(ev.skips) ? ev.skips.map(str) : [] },
     }

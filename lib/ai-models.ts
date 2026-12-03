@@ -254,6 +254,19 @@ export const AI_TASKS: AiTask[] = [
   { key: 'guest-reply-auto', title: 'Eve — guest reply drafts (written by a watch)', group: 'Background', def: 'sonnet', background: true, inherit: 'guest-reply',
     what: 'The draft the guest_unanswered_1h watch writes on its own every half hour. "Draft with Eve" on a thread is a person asking and stays on the key above.',
     matters: 'Counts against the automatic daily cap. Past the cap the watch still flags the waiting guest; it just does not write the draft.' },
+  // SHE PRACTISES ON REAL CASES (2026-12-03, lib/eve/practice.ts). Each night she privately answers
+  // guest questions the team already answered, and a separate small call compares the two. Then the
+  // lines waiting to be confirmed are checked against what the team actually sends
+  // (lib/eve/corroborate.ts). All three are automatic, so the automatic daily cap stops them.
+  { key: 'practice-draft', title: 'Eve — practice (her private answer)', group: 'Background', def: 'sonnet', background: true, inherit: 'guest-reply',
+    what: 'Each night writes the reply she WOULD have sent to a guest question the team already answered, from the thread as it stood then. Nobody sees it; it is compared with the team\'s reply.',
+    matters: 'Same writer as her real drafts, so the practice score means something. About three dozen short calls a night.' },
+  { key: 'practice-judge', title: 'Eve — practice (the judge)', group: 'Background', def: 'haiku', background: true, inherit: 'probe-judge',
+    what: 'Reads her private answer next to the reply the team sent and says match, close or different on substance, what she lacked, and the durable rule behind a difference if there is one.',
+    matters: 'Decides the practice score per specialist and what she takes as a lesson. A lenient judge flatters the score; nothing reaches a person or a guest.' },
+  { key: 'corroborate', title: 'Eve — checking what she holds against the records', group: 'Background', def: 'haiku', background: true, inherit: 'probe-judge',
+    what: 'Takes a line waiting to be confirmed, finds real replies the team sent on that subject, and says how many support it and how many contradict it.',
+    matters: 'A line the team has shown often enough stands as observed; one the team contradicts is flagged for a person. A few dozen small calls a night.' },
   { key: 'review-removal', title: 'Admin morning — which low reviews are worth disputing', group: 'Background', def: 'sonnet', background: true,
     what: 'Once a morning, reads the last 30 days of low reviews against each channel\'s removal rules and says which could be removed and what proof it would take.',
     matters: 'Only a suggestion in the Admin morning brief. A person decides and files the request. Without it the brief falls back to keyword matching.' },

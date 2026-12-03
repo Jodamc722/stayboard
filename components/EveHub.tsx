@@ -33,6 +33,9 @@ function NotReady() { return <LeanEmpty>This section is not ready yet.</LeanEmpt
 const EveKnowledge = dynamic<SectionProps>(() => import('@/components/EveKnowledge').then((m: any) => m.EveKnowledge || m.default || NotReady), {
   ssr: false, loading: () => <LeanEmpty><Loader2 size={14} className="animate-spin inline mr-1" /> Opening what she knows…</LeanEmpty>,
 })
+const EveTeam = dynamic<SectionProps>(() => import('@/components/EveTeam').then((m: any) => m.EveTeam || m.default || NotReady), {
+  ssr: false, loading: () => <LeanEmpty><Loader2 size={14} className="animate-spin inline mr-1" /> Reading her team…</LeanEmpty>,
+})
 const EveHealth = dynamic<SectionProps>(() => import('@/components/EveHealth').then((m: any) => m.EveHealth || m.default || NotReady), {
   ssr: false, loading: () => <LeanEmpty><Loader2 size={14} className="animate-spin inline mr-1" /> Reading how she is doing…</LeanEmpty>,
 })
@@ -46,7 +49,7 @@ class SectionBoundary extends Component<{ name: string; children: ReactNode }, {
   }
 }
 
-type Section = 'ask' | 'inbox' | 'knows' | 'did' | 'health'
+type Section = 'ask' | 'inbox' | 'team' | 'knows' | 'did' | 'health'
 type InboxView = 'queue' | 'questions' | 'expectations'
 type DidView = 'receipts' | 'day' | 'issues' | 'loops' | 'reports'
 type TabKey = string
@@ -56,6 +59,7 @@ type TabKey = string
 const BLURB: Record<Section, string> = {
   ask: 'Talk to her — and teach her. Switch on Teach Eve to give her a rule; what she keeps shows under her answer with Undo and Edit.',
   inbox: 'Everything she needs from a person, in one queue, most urgent first. The button on a row is the decision; "more" shows exactly what happens, why, and the links.',
+  team: 'Her team — the six specialists behind her. Each practises privately on real cases every night and is scored against what the team did; the stage it is at is yours to move.',
   knows: 'What she knows — the knowledge base she answers from, and what the team has taught her.',
   did: 'What she did — every action with its undo, her day, the guest issues she is following, what she is watching in Slack, and the long reports.',
   health: 'How she is doing — her scores, what she gets wrong, and whether each desk and night shift is on and actually ran.',
@@ -76,6 +80,7 @@ const TAB_MAP: Record<string, { s: Section; inbox?: InboxView; did?: DidView }> 
   chat: { s: 'ask' }, ask: { s: 'ask' },
   overview: { s: 'inbox', inbox: 'queue' }, inbox: { s: 'inbox', inbox: 'queue' }, needs: { s: 'inbox', inbox: 'queue' },
   questions: { s: 'inbox', inbox: 'questions' }, expectations: { s: 'inbox', inbox: 'expectations' },
+  team: { s: 'team' }, specialists: { s: 'team' }, practice: { s: 'team' },
   knows: { s: 'knows' }, knowledge: { s: 'knows' },
   did: { s: 'did', did: 'receipts' }, receipts: { s: 'did', did: 'receipts' }, day: { s: 'did', did: 'day' }, issues: { s: 'did', did: 'issues' },
   loops: { s: 'did', did: 'loops' }, watching: { s: 'did', did: 'loops' }, reports: { s: 'did', did: 'reports' },
@@ -150,6 +155,7 @@ export function EveHub({ canEdit, loopsLevel, initialTab, isAdmin }: { canEdit: 
   const tabs = useMemo(() => ([
     { key: 'ask' as Section, label: 'Ask Eve', n: null as number | null },
     { key: 'inbox' as Section, label: 'Inbox', n: inboxN || null },
+    { key: 'team' as Section, label: 'Her team', n: null as number | null },
     { key: 'knows' as Section, label: 'What she knows', n: null as number | null },
     { key: 'did' as Section, label: 'What she did', n: null as number | null },
     { key: 'health' as Section, label: 'How she is doing', n: null as number | null },
@@ -186,6 +192,8 @@ export function EveHub({ canEdit, loopsLevel, initialTab, isAdmin }: { canEdit: 
           {inboxView === 'expectations' && <ExpectationsTab canEdit={canEdit} onCount={setXCount} />}
         </div>
       )}
+
+      {section === 'team' && <SectionBoundary name="Her team"><EveTeam canEdit={canEdit} isAdmin={!!isAdmin} /></SectionBoundary>}
 
       {section === 'knows' && <SectionBoundary name="What she knows"><EveKnowledge canEdit={canEdit} isAdmin={!!isAdmin} /></SectionBoundary>}
 
