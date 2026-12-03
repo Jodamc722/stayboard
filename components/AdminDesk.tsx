@@ -33,7 +33,7 @@ import { isMajorChannel, noCleaningFee } from '@/lib/admin-desk-shared'
 import { CopyAuditTab } from '@/components/CopyAuditTab'
 import { AdminBaseRates } from '@/components/AdminBaseRates'
 import type { XStudy } from '@/lib/expedia-watch-rules'
-import { usd, groupText, kindHead, headline, promoText, KINDS, KIND_WHY, FEE_DAYS, type FStudy } from '@/lib/fee-watch-rules'
+import { usd, groupText, fixText, kindHead, headline, promoText, KINDS, KIND_WHY, KIND_NAME, VERDICT_NAME, FEE_DAYS, type FStudy, type FGroup, type Verdict } from '@/lib/fee-watch-rules'
 
 type DeskRes = { ok: boolean; error?: string; at: string; today: string; rows: AdminRow[]; channels: { key: string; label: string; major: boolean }[]; channelCheckedAt: string | null; read: { listings: number; reviews: number }; expedia?: { study: XStudy; at: string | null } | null; fees?: { study: FStudy; at: string | null } | null }
 type BlockedRes = { ok: boolean; error?: string; runs?: any[]; linkedRuns?: any[]; liveNow?: number }
@@ -126,6 +126,12 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
     await fetch(DESK_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'fee-exempt', id, on }) }).catch(() => null)
     invalidateCache(DESK_URL); await desk.refresh()
   }
+  // The booking audit learns: a verdict on one line, or that it was fixed (lib/fee-watch learnFromDesk).
+  const learnAudit = async (body: { key: string; verdict?: Verdict | null; note?: string; fixed?: boolean }) => {
+    const r = await fetch(DESK_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'audit-learn', ...body }) }).then(x => x.json()).catch(() => null)
+    invalidateCache(DESK_URL); await desk.refresh()
+    return !!(r && r.ok)
+  }
   const refresh = async () => {
     setRefreshing(true)
     try { await fetch(DESK_URL + '?refresh=1', { cache: 'no-store' }); invalidateCache(DESK_URL); await desk.refresh() } finally { setRefreshing(false) }
@@ -156,7 +162,7 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
       ]} />
 
       {tab === 'desk' && (
-        <DeskTab work={work} rows={rows} counts={counts} strip={strip} offline={offline} projects={adminProjects} projectsLoading={projects.loading} loading={desk.loading && !desk.data} blockedState={blocked.error ? 'error' : blocked.data ? 'ok' : 'loading'} onTile={openTile} onChannels={() => setTab('channels')} channelCheckedAt={desk.data?.channelCheckedAt || null} onExemptFee={canEdit ? exemptFee : undefined} expedia={desk.data?.expedia?.study || null} fees={desk.data?.fees?.study || null} />
+        <DeskTab work={work} rows={rows} counts={counts} strip={strip} offline={offline} projects={adminProjects} projectsLoading={projects.loading} loading={desk.loading && !desk.data} blockedState={blocked.error ? 'error' : blocked.data ? 'ok' : 'loading'} onTile={openTile} onChannels={() => setTab('channels')} channelCheckedAt={desk.data?.channelCheckedAt || null} onExemptFee={canEdit ? exemptFee : undefined} expedia={desk.data?.expedia?.study || null} fees={desk.data?.fees?.study || null} onLearn={canEdit ? learnAudit : undefined} />
       )}
       {tab === 'listings' && (
         <ListingsTab rows={rows} today={today} tile={tile} setTile={setTile} counts={counts} channels={(desk.data?.channels || []).filter(c => c.major || c.key === 'googleVacationRentals')} loading={desk.loading && !desk.data} />
@@ -177,9 +183,9 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
 // each one is lost bookings today; the ones that were booking there come first. Then the per-channel
 // picture (where "not connected" is the standing gap, in plain text), then the rest of the work, and
 // only then the twelve counts. The order used to be: counts, one long list, channels.
-function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading, loading, blockedState, onTile, onChannels, channelCheckedAt, onExemptFee, expedia, fees }: {
+function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading, loading, blockedState, onTile, onChannels, channelCheckedAt, onExemptFee, expedia, fees, onLearn }: {
   work: WorkItem[]; rows: AdminRow[]; counts: Record<TileKey, number>; strip: ReturnType<typeof channelCounts>; offline: AdminRow[]
-  projects: any[]; projectsLoading: boolean; loading: boolean; blockedState: 'ok' | 'loading' | 'error'; onTile: (k: TileKey) => void; onChannels: () => void; channelCheckedAt: string | null; onExemptFee?: (id: string, on?: boolean) => Promise<void>; expedia?: XStudy | null; fees?: FStudy | null
+  projects: any[]; projectsLoading: boolean; loading: boolean; blockedState: 'ok' | 'loading' | 'error'; onTile: (k: TileKey) => void; onChannels: () => void; channelCheckedAt: string | null; onExemptFee?: (id: string, on?: boolean) => Promise<void>; expedia?: XStudy | null; fees?: FStudy | null; onLearn?: (body: { key: string; verdict?: Verdict | null; note?: string; fixed?: boolean }) => Promise<boolean>
 }) {
   // EXPEDIA (Jon, 2026-12-01): the buildings where Expedia bookings jumped, or carry a promotion, this week.
   const expLines = useMemo(() => (expedia?.buildings || []).filter(b => b.jump || b.onPromo > 0), [expedia])
@@ -277,7 +283,12 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
               <LeanList>
                 {fees.groups.filter(g => g.kind === k).map(g => (
                   <LeanRow key={g.key} tint={k === 'fee' || k === 'tax' ? 'rose' : 'amber'} name={g.building + ' · ' + g.channel} meta={groupText(g)}
-                    tags={k === 'fee' ? <Tag tone="rose" title={'Listing fee minus the fee charged, added up over these ' + g.n + (g.n === 1 ? ' booking' : ' bookings')}>{usd(Math.round(g.short))} short</Tag> : <Tag tone={k === 'tax' ? 'rose' : 'amber'}>{g.n}</Tag>}>
+                    tags={<>
+                      {g.fix ? <Tag tone={g.fix.state === 'reopened' ? 'rose' : 'emerald'} title={fixText(g)}>{g.fix.state === 'reopened' ? 'back after fix' : g.fix.state === 'verified' ? 'fix verified' : g.fix.state === 'waiting' ? 'fix: ' + g.fix.clean + ' of 3 clean' : 'looks fixed'}</Tag> : null}
+                      {g.verdict ? <Tag title={(g.by ? g.by + ': ' : '') + (g.note || 'no note')}>{VERDICT_NAME[g.verdict]}</Tag> : null}
+                      {k === 'fee' ? <Tag tone="rose" title={'Listing fee minus the fee charged, added up over these ' + g.n + (g.n === 1 ? ' booking' : ' bookings')}>{usd(Math.round(g.short))} short</Tag> : <Tag tone={k === 'tax' ? 'rose' : 'amber'}>{g.n}</Tag>}
+                    </>}>
+                    {onLearn && <AuditLearn g={g} onLearn={onLearn} />}
                     <ul className="space-y-1 px-1 py-1 text-[12px]">
                       {fees.flags.filter(f => f.kind + '|' + f.building + '|' + f.channel === g.key).map(f => (
                         <li key={f.id} className="flex flex-wrap items-baseline gap-x-2">
@@ -292,6 +303,26 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
               </LeanList>
             </div>
           ))}
+          {fees.muted.length > 0 && (
+            <div className="mb-2">
+              <p className="px-1 pb-1 pt-1.5 text-[12px] font-semibold text-ink" title="Lines the team marked Expected or False alarm. They are off the Slack message and the email, and Eve was taught the reason.">Learned ({fees.muted.length} set aside, {fees.mutedFlags} {fees.mutedFlags === 1 ? 'flag' : 'flags'})</p>
+              <LeanList>
+                {fees.muted.map(g => (
+                  <LeanRow key={'m:' + g.key} name={g.building + ' · ' + g.channel} meta={<>{KIND_NAME[g.kind]} · {groupText(g)}{g.note ? ' · ' + g.note : ''}{g.by ? ' · ' + g.by.split('@')[0] : ''}</>}
+                    tags={<Tag>{g.verdict ? VERDICT_NAME[g.verdict] : ''}</Tag>}
+                    actions={onLearn ? <button onClick={() => { void onLearn({ key: g.key, verdict: null }) }} className="text-[11.5px] font-semibold text-muted hover:text-ink">Undo</button> : undefined} />
+                ))}
+              </LeanList>
+            </div>
+          )}
+          {fees.channels.length > 0 && (
+            <div className="mb-2">
+              <p className="px-1 pb-1 pt-1.5 text-[12px] font-semibold text-ink" title="Read off the same bookings on every run: what each channel actually does with the cleaning fee, the tax and the Revenue Fee.">How each channel is behaving</p>
+              <LeanList>
+                {fees.channels.map(c => <LeanRow key={'c:' + c.channel} name={c.channel} meta={c.says.join(' ')} tags={<Tag>{c.n} bookings</Tag>} />)}
+              </LeanList>
+            </div>
+          )}
           {fees.promos.length > 0 && <p className="mt-1.5 px-1 text-[11.5px] text-muted">Promotions on these bookings: {fees.promos.slice(0, 10).map(promoText).join(' · ')}</p>}
           <p className="mt-1.5 px-1 text-[11.5px] text-muted">Bookings from the last {FEE_DAYS} days; owner stays and manual bookings are not checked. Hover a heading for its rule.{fees.notes.length ? ' ' + fees.notes.join(' ') : ''}</p>
         </LeanSection>
@@ -729,5 +760,32 @@ function Stat({ label, value, sub, hint, tone, href }: { label: string; value: s
     <Tip label={hint}>
       {href ? <Link href={href} className={cls + ' hover:border-ink/30 w-full'}>{inner}</Link> : <div className={cls + ' w-full'}>{inner}</div>}
     </Tip>
+  )
+}
+
+
+/** The audit learns from here: say what a line is (Real, Expected, False alarm) and why, or that it was fixed. */
+function AuditLearn({ g, onLearn }: { g: FGroup; onLearn: (body: { key: string; verdict?: Verdict | null; note?: string; fixed?: boolean }) => Promise<boolean> }) {
+  const [pick, setPick] = useState<Verdict | 'fixed' | null>(null)
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const btn = 'rounded-md border border-line px-2 py-0.5 text-[11.5px] font-semibold hover:bg-slate-50 disabled:opacity-50'
+  const save = async () => {
+    if (!pick) return
+    setBusy(true)
+    try { await onLearn(pick === 'fixed' ? { key: g.key, fixed: true, note } : { key: g.key, verdict: pick, note }); setPick(null); setNote('') } finally { setBusy(false) }
+  }
+  return (
+    <div className="mb-1.5 flex flex-wrap items-center gap-1.5 border-b border-line px-1 pb-1.5 text-[11.5px] text-muted">
+      <span>Teach the audit:</span>
+      {(['real', 'expected', 'false'] as Verdict[]).map(v => <button key={v} disabled={busy} onClick={() => setPick(v)} className={btn + (pick === v || (!pick && g.verdict === v) ? ' bg-slate-100 text-ink' : '')} title={v === 'real' ? 'A real problem. It stays open until fixed.' : v === 'expected' ? 'This is how it is meant to be. Set the line aside and tell Eve why.' : 'The check is wrong here. Set the line aside and tell Eve why.'}>{VERDICT_NAME[v]}</button>)}
+      <button disabled={busy} onClick={() => setPick('fixed')} className={btn + (pick === 'fixed' ? ' bg-slate-100 text-ink' : '')} title="Fixed today. The audit checks the next bookings: three clean ones verify it, a flagged one reopens it.">{g.fix && g.fix.state !== 'looks-fixed' ? 'Fixed again' : 'Mark fixed'}</button>
+      {g.fix && g.fix.state !== 'looks-fixed' && <button disabled={busy} onClick={() => { setBusy(true); void onLearn({ key: g.key, fixed: false }).finally(() => setBusy(false)) }} className={btn}>Not fixed</button>}
+      {pick && <>
+        <input autoFocus value={note} onChange={e => setNote(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void save() }} maxLength={400} placeholder={pick === 'fixed' ? 'What was changed, and where (optional)' : 'Why? One sentence. Eve learns it.'} className="min-w-[220px] flex-1 rounded-md border border-line px-2 py-0.5 text-[12px] text-ink" />
+        <button disabled={busy || (pick !== 'fixed' && pick !== 'real' && note.trim().length < 4)} onClick={() => { void save() }} className={btn + ' bg-ink text-white hover:bg-ink'}>{busy ? 'Saving…' : 'Save'}</button>
+        <button disabled={busy} onClick={() => { setPick(null); setNote('') }} className={btn}>Cancel</button>
+      </>}
+    </div>
   )
 }

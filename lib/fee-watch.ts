@@ -18,10 +18,11 @@ import { getSlackRules } from './slack-rules'
 import { draft, ccLine } from './slack-queue'
 import { sendGmail } from './gmail-send'
 import { recordRun } from './automation-runs'
+import { saveMemory, personSource, canonBuilding } from './eve/memory'
 import { FEE_EXEMPT_KEY } from './admin-desk'
 import { cleaningFeeOf } from './admin-desk-shared'
 import { EXPEDIA_KEY, cleanState as expediaState } from './expedia-watch-rules'
-import { FEE_WATCH_KEY, FEE_EMAIL_KEY, cleanState, cleanEmail, serviceOf, invoiceOf, study, decide, emailDue, nextState, watchMessage, briefSubject, briefHtml, historyStart, addDays, type FBooking, type FStudy } from './fee-watch-rules'
+import { FEE_WATCH_KEY, FEE_EMAIL_KEY, FEE_LEARN_KEY, cleanLearned, verdictLesson, type Verdict, cleanState, cleanEmail, serviceOf, invoiceOf, study, decide, emailDue, nextState, watchMessage, briefSubject, briefHtml, historyStart, addDays, type FBooking, type FStudy } from './fee-watch-rules'
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
 const SENDER = 'jon@stay-hospitality.com'
@@ -70,9 +71,9 @@ export async function runFeeWatch(opts: { dry?: boolean; by?: string } = {}): Pr
   const started = Date.now(), by = opts.by || 'fee-watch'
   try {
     const now = new Date(), today = etDay(now), nowIso = now.toISOString()
-    const [all, rules, raw, eraw] = await Promise.all([bookings(today), getSlackRules(), getSettingFresh<unknown>(FEE_WATCH_KEY, null), getSettingFresh<unknown>(FEE_EMAIL_KEY, null)])
+    const [all, rules, raw, eraw, lraw] = await Promise.all([bookings(today), getSlackRules(), getSettingFresh<unknown>(FEE_WATCH_KEY, null), getSettingFresh<unknown>(FEE_EMAIL_KEY, null), getSettingFresh<unknown>(FEE_LEARN_KEY, null)])
     const state = cleanState(raw), mail = cleanEmail(eraw)
-    const s = study(all, today)
+    const s = study(all, today, cleanLearned(lraw))
     const d = decide(s, state, today)
     const channelId = rules.leadershipChannel || rules.opsChannel || rules.defaultChannel || rules.firehose
     const audience = rules.leadership.length ? rules.leadership : rules.core
@@ -119,4 +120,40 @@ export async function feeDeskView(): Promise<{ study: FStudy; at: string | null 
     const st = cleanState(await getSettingFresh<unknown>(FEE_WATCH_KEY, null))
     return st.last ? { study: st.last, at: st.lastRun } : null
   } catch { return null }
+}
+
+/**
+ * A person's word on one line of the audit (kind|building|channel): Real, Expected or False alarm with
+ * a sentence why, or that it was fixed today. Saved in the `fee_watch_learned` setting, taught to Eve
+ * as a rule (a verdict only), and the desk's picture is redrawn at once. Posts nothing to Slack.
+ */
+export async function learnFromDesk(input: { key: string; verdict?: Verdict | null; note?: string; fixed?: boolean | null }, by: string): Promise<{ ok: boolean; error?: string; taught?: boolean }> {
+  const key = str(input.key)
+  if (key.split('|').length !== 3) return { ok: false, error: 'Unknown line.' }
+  const cur = cleanLearned(await getSettingFresh<unknown>(FEE_LEARN_KEY, null))
+  const row = { ...(cur[key] || { key }) }
+  const note = str(input.note).slice(0, 400), nowIso = new Date().toISOString()
+  let lesson = ''
+  if (input.verdict === null) { delete row.verdict; delete row.note; delete row.by; delete row.at }
+  else if (input.verdict) { row.verdict = input.verdict; row.note = note; row.by = by; row.at = nowIso; lesson = verdictLesson(key, input.verdict, note) }
+  if (input.fixed === false) { delete row.fixedAt; delete row.fixedBy; delete row.fixNote }
+  else if (input.fixed) { row.fixedAt = etDay(); row.fixedBy = by; row.fixNote = note }
+  const next = { ...cur }
+  if (row.verdict || row.fixedAt) next[key] = row; else delete next[key]
+  const saved = await setSetting(FEE_LEARN_KEY, next, by)
+  if (!saved.ok) return { ok: false, error: saved.error || 'That did not save.' }
+  let taught = false
+  if (lesson) {
+    const who = personSource(by, 8)
+    const building = key.split('|')[1]
+    const m = await saveMemory({ kind: 'rule', text: lesson, scope: canonBuilding(building) ? building : 'global', weight: who.weight, source: who.source, created_by: by, evidence: { from: 'booking-audit', line: key, verdict: input.verdict } }).catch(() => ({ ok: false }))
+    taught = !!m.ok
+  }
+  // Redraw the desk's picture with the new word in it. The seen list and the days do not move.
+  try {
+    const today = etDay(), st = cleanState(await getSettingFresh<unknown>(FEE_WATCH_KEY, null))
+    st.last = study(await bookings(today), today, next)
+    await setSetting(FEE_WATCH_KEY, st, by)
+  } catch {}
+  return { ok: true, taught }
 }
