@@ -135,7 +135,13 @@ export async function houseRulesFor(ask: RuleAsk): Promise<HouseRule[]> {
 /** The block a guest draft is given. Empty when nothing confirmed bears on the thread. */
 export function houseAnswersBlock(rules: HouseRule[]): string {
   if (!rules.length) return ''
-  return 'HOUSE ANSWERS (how this team answers; confirmed by a person or shown by the team repeatedly). These count as FACTS. Where one answers the guest, use it instead of saying a teammate will confirm:\n' + rules.map(r => '- ' + r.text.slice(0, 320)).join('\n')
+  // WHAT IS KNOWN ABOUT THIS BUILDING GOES FIRST AND SAYS SO (2026-12-03). She held "extra towels are
+  // $10 a pair at Botanica" and a general "the team delivers towels", and offered a Botanica guest free
+  // towels: nothing in the list told her which line was about this guest's building.
+  const here = rules.filter(r => r.scope !== 'portfolio'), general = rules.filter(r => r.scope === 'portfolio')
+  const line = (r: HouseRule, tag: string) => '- ' + tag + r.text.slice(0, 320)
+  return 'HOUSE ANSWERS (how this team answers; confirmed by a person or shown by the team repeatedly). These count as FACTS. Where one answers the guest, use it instead of saying we will check. A line marked [THIS BUILDING] is about the guest\'s own building or channel and wins over a general line:\n'
+    + here.map(r => line(r, '[THIS BUILDING] ')).concat(general.map(r => line(r, ''))).join('\n')
 }
 
 /** Touch use_count for what was put in front of her, so the learning audit can see it was loaded. Best effort. */

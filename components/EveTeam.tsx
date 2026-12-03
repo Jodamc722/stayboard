@@ -12,7 +12,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Loader2, Play, ChevronRight, ChevronLeft } from 'lucide-react'
 import { LeanList, LeanRow, LeanSection, LeanEmpty, Tag, type Tone } from '@/components/lean'
 
-type Score = { graded: number; match: number; close: number; different: number; rate: number | null; exact: number | null; fairGraded?: number; fair?: number | null }
+type Score = { graded: number; match: number; close: number; different: number; rate: number | null; exact: number | null; fairGraded?: number; fair?: number | null; grounded?: number }
 type Member = {
   key: string; label: string; owns: string; number: string; never: string[]; team: string; owner: { email: string; name: string } | null
   stage: string; stageLabel: string; stageMeans: string; ready: { next: string | null; ready: boolean; line: string }; practiceHow: string | null
@@ -35,8 +35,8 @@ type Snap = {
 const STAGE_TONE: Record<string, Tone> = { study: 'slate', shadow: 'sky', propose: 'violet', trusted: 'emerald' }
 const STAGE_ORDER = ['study', 'shadow', 'propose', 'trusted']
 const STAGE_NAME: Record<string, string> = { study: 'Studying', shadow: 'Practising', propose: 'Proposing', trusted: 'Trusted' }
-const OUT_TONE: Record<string, Tone> = { match: 'emerald', close: 'amber', different: 'rose', skip: 'slate' }
-const OUT_NAME: Record<string, string> = { match: 'Matched', close: 'Close', different: 'Different', skip: 'Not graded' }
+const OUT_TONE: Record<string, Tone> = { match: 'emerald', close: 'amber', different: 'rose', grounded: 'violet', skip: 'slate' }
+const OUT_NAME: Record<string, string> = { match: 'Matched', close: 'Close', different: 'Different', grounded: 'She had a fact the team did not use', skip: 'Not graded' }
 const LACK: Record<string, string> = { rule: 'a house rule', fact: 'a fact about the unit', moment: 'something only the team knew then' }
 const STUDY_SUBJECT: Record<string, string> = { guest: 'What the team tells guests', glitch: 'Guest issues', claims: 'Claims', slack: 'Slack', reviews: 'Reviews' }
 const rateTone = (r: number | null): Tone => (r == null ? 'slate' : r >= 80 ? 'emerald' : r >= 60 ? 'amber' : 'rose')
@@ -168,6 +168,9 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
             </div>
             {g.withRules.graded >= 5 && g.withoutRules.graded >= 5 ? (
               <div>With a house rule in front of her: <b>{g.withRules.rate}%</b> of {g.withRules.graded} matched. With none: <b>{g.withoutRules.rate}%</b> of {g.withoutRules.graded}.</div>
+            ) : null}
+            {g.all.grounded ? (
+              <div><b>{g.all.grounded}</b> {g.all.grounded === 1 ? 'time' : 'times'} her answer differed because she used a fact the team&apos;s reply did not (the calendar, the unit&apos;s own times, a house answer). Those are not counted either way; they are at the top of her practice cases below, for a person to say who was right.</div>
             ) : null}
             {Object.keys(g.lacked).length ? (
               <div>When she missed, she lacked: {Object.entries(g.lacked).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${LACK[k] || k} (${n})`).join(', ')}.</div>

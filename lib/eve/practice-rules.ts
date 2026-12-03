@@ -31,9 +31,9 @@
 //      unconfirmed memory. Nothing else.
 import { isTeamReply, tokens, type Msg } from './draft-grade-rules'
 
-export type PracticeOutcome = 'match' | 'close' | 'different' | 'skip'
+export type PracticeOutcome = 'match' | 'close' | 'different' | 'grounded' | 'skip'
 export type Missing = 'rule' | 'fact' | 'moment' | 'none'
-export const OUTCOMES: PracticeOutcome[] = ['match', 'close', 'different', 'skip']
+export const OUTCOMES: PracticeOutcome[] = ['match', 'close', 'different', 'grounded', 'skip']
 
 export type PMsg = Msg & { id: string; conversation_id: string }
 export type PracticeCase = {
@@ -170,6 +170,7 @@ Outcome:
 - "match": the same answer in substance. The same decision (yes / no / it depends on the same thing), the same facts and figures, the same next step for the guest.
 - "close": the same decision, but she left out or added one detail that matters to the guest (a time, a price, a step), or she was vaguer than the team where the team was specific.
 - "different": a different decision, a different fact or figure, or she said a teammate would confirm where the team simply answered. Also different if she stated something the team's reply contradicts.
+- "grounded": her answer differs from the team's, but hers rests directly on something in WHAT SHE WAS GIVEN (a calendar line, the unit's own times, a house answer) that the team's reply did not use or was vaguer than. Example: the calendar says the night after the stay is taken and she said so, while the team said "ask us the day before". Use this only when the fact she used is actually written in WHAT SHE WAS GIVEN and decides the question; otherwise it is "different".
 - "skip": the team's reply does not answer the guest's message at all (it continues a phone call, answers an earlier message, or is a generic notice), so there is nothing to grade.
 
 What she lacked ("missing"), when the outcome is close or different:
@@ -182,9 +183,9 @@ If, and only if, missing is "rule": write the durable rule as ONE standalone sen
 
 Return JSON: {"outcome":"match|close|different|skip","why":"one sentence, what differed in substance","missing":"rule|fact|moment|none","durable":true|false,"lesson":"","lesson_why":"","same_as":null}`
 
-export function judgeUser(c: { guestMsg: string; answer: string; reply: string; unit: string; channel: string }, known: string[] = []): string {
+export function judgeUser(c: { guestMsg: string; answer: string; reply: string; unit: string; channel: string; given?: string }, known: string[] = []): string {
   const held = known.length ? `\n\nLESSONS SHE ALREADY HOLDS:\n${known.map((t, i) => `${i + 1}. ${str(t).replace(/\s+/g, ' ').slice(0, 220)}`).join('\n')}` : ''
-  return `UNIT: ${c.unit || 'unknown'}\nCHANNEL: ${c.channel || 'unknown'}\n\nTHE GUEST'S MESSAGE:\n${str(c.guestMsg).slice(0, 1500)}\n\nWHAT THE TRAINEE WOULD HAVE SENT:\n${str(c.answer).slice(0, 1800)}\n\nWHAT THE TEAM SENT:\n${str(c.reply).slice(0, 1800)}${held}`
+  return `UNIT: ${c.unit || 'unknown'}\nCHANNEL: ${c.channel || 'unknown'}\n\nTHE GUEST'S MESSAGE:\n${str(c.guestMsg).slice(0, 1500)}\n\nWHAT THE TRAINEE WOULD HAVE SENT:\n${str(c.answer).slice(0, 1800)}\n\nWHAT THE TEAM SENT:\n${str(c.reply).slice(0, 1800)}${c.given ? `\n\nWHAT SHE WAS GIVEN (the team may not have looked at this):\n${str(c.given).slice(0, 2600)}` : ''}${held}`
 }
 
 export type Verdict = { outcome: PracticeOutcome; why: string; missing: Missing; durable: boolean }
@@ -195,7 +196,7 @@ export function cleanVerdict(res: any): Verdict | null {
   const outcome: PracticeOutcome = OUTCOMES.indexOf(o as PracticeOutcome) >= 0 ? (o as PracticeOutcome) : 'skip'
   const m = str(res.missing).toLowerCase().trim()
   let missing: Missing = (['rule', 'fact', 'moment', 'none'] as Missing[]).indexOf(m as Missing) >= 0 ? (m as Missing) : 'none'
-  if (outcome === 'match' || outcome === 'skip') missing = 'none'
+  if (outcome === 'match' || outcome === 'skip' || outcome === 'grounded') missing = 'none'
   return { outcome, why: str(res.why).replace(/\s+/g, ' ').trim().slice(0, 300), missing, durable: missing === 'rule' && res.durable !== false && str(res.lesson).trim().length > 0 }
 }
 
@@ -206,15 +207,16 @@ export type PRow = { at: string; outcome: string; topic?: string | null; missing
  * team could know in that moment (a phone call, a repair that had just finished): nothing she could
  * have learned would have changed those, so they say nothing about whether she is getting better.
  */
-export type PScore = { graded: number; match: number; close: number; different: number; rate: number | null; exact: number | null; fairGraded: number; fair: number | null }
+export type PScore = { graded: number; match: number; close: number; different: number; rate: number | null; exact: number | null; fairGraded: number; fair: number | null; /** She answered from a fact the team did not use: not a match, not her miss. Left out of both rates and shown to a person. */ grounded: number }
 /** match and close both count as "she would have told the guest the right thing"; skip is not graded. */
 export function practiceScore(rows: PRow[]): PScore {
   let match = 0, close = 0, different = 0
   for (const r of rows) { if (r.outcome === 'match') match++; else if (r.outcome === 'close') close++; else if (r.outcome === 'different') different++ }
+  const grounded = rows.filter(r => r.outcome === 'grounded').length
   const graded = match + close + different
   const moment = rows.filter(r => r.outcome === 'different' && r.missing === 'moment').length
   const fairGraded = graded - moment
-  return { graded, match, close, different, rate: graded ? Math.round((100 * (match + close)) / graded) : null, exact: graded ? Math.round((100 * match) / graded) : null, fairGraded, fair: fairGraded ? Math.round((100 * (match + close)) / fairGraded) : null }
+  return { graded, match, close, different, rate: graded ? Math.round((100 * (match + close)) / graded) : null, exact: graded ? Math.round((100 * match) / graded) : null, fairGraded, fair: fairGraded ? Math.round((100 * (match + close)) / fairGraded) : null, grounded }
 }
 /** The Monday on or before a day. */
 export function mondayOf(iso: string): string { const d = new Date(str(iso).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10) }
