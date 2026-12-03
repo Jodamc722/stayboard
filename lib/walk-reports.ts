@@ -9,8 +9,18 @@
 //      not done, each issue with its photo and note, and what is still open from earlier walks;
 //   3. raises one maintenance task per issue, the photo and note in its description — through
 //      createBreezewayTask, so the same open issue tomorrow moves the task rather than duplicating it;
-//   4. emails the owners of the place (guesty_owners) and the program's extra addresses, on every
+//   4. writes the owners their letter (lib/walk-letter: the one checklist, nothing else) to the
+//      owners of the place (guesty_owners) and the owner-side addresses on the program, on every
 //      walk or only when something failed, as the program says; Monday brings the week's roll-up.
+//
+// ONE WALK A WEEK, ONE LETTER A WEEK (Jon, 2026-12-03: "just take it from that one inspection that we
+// created and generate the email each week"). Five weeks of Eden walks produced no letter, because
+// the letter waited on a task being FINISHED and the walks were filled in and never finished: two
+// were walked on a task somebody made by hand from the checklist, which this file did not know as
+// the program's. So: a task named for the program's template is the program's walk (programForWalk),
+// and a weekly walk nobody finished is looked at two days after its day (weeklyWalkCheck). Enough
+// lines answered and the letter is drafted from it as it stands; otherwise the reviewers get one note
+// that there is no walk this week. Either way a week no longer passes in silence.
 //
 // STORAGE: the walk_reports table (migration 168). Until that migration has been run the same
 // rows live in app_settings (walk_report:<code> + walk_reports_index), so nothing waits on SQL.
@@ -19,7 +29,10 @@ import { randomBytes } from 'crypto'
 import { supabaseAdmin } from './supabase-admin'
 import { getSetting, setSetting } from './app-settings'
 import { bzApi, breezewayConfigured, createBreezewayTask, listBreezewayComments, retrieveBreezewayTask } from './breezeway'
-import { loadPrograms, programForTask, reportOf, buildingKey, onDays, ymdET, type Program, type Place } from './site-programs'
+import { loadPrograms, programForTask, reportOf, buildingKey, onDays, ymdET, bareName, type Program, type Place } from './site-programs'
+import { letterHtml, letterSubject, letterParts, reviewFlags, isCloseOut, namedForTemplate, weekStart, weekVerdict, type LetterSign } from './walk-letter'
+import { LIGHTHOUSE_BCC } from './owner-mail'
+import { DEFAULT_GM } from './owner-onboard'
 import { isTaskDone, isTaskGone } from './task-categories'
 import { sendGmail, draftGmail, draftStatus } from './gmail-send'
 import { sendResendEmail } from './resend-send'
@@ -49,6 +62,8 @@ export type WalkReport = {
   emailedAt: string | null; emailedTo: string[]; emailError: string | null
   /** Approval flow: the Gmail draft to the owners waiting in the Lighthouse mailbox (null once sent or if none). */
   draftId?: string | null; draftTo?: string[]; draftedAt?: string | null; draftSentAt?: string | null
+  /** Filed from a walk nobody marked finished in Breezeway (the weekly check, or a person asking for it as it stands). */
+  unfinished?: boolean
   createdAt: string
 }
 export type IndexRow = { code: string; programId: string; taskId: string; date: string; finishedAt: string | null; finishedBy: string; passed: number; issues: number; open: number; place: string; mail: 'sent' | 'draft' | 'none' }
@@ -169,6 +184,29 @@ const fmtDate = (ymd: string) => { const d = new Date(ymd + 'T12:00:00Z'); retur
 const fmtTime = (iso: string | null) => { if (!iso) return ''; const d = new Date(iso); return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) }
 const esc = (s: any) => str(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
+/** Everyone on the owners' side the letter is addressed to: the Guesty owners of the place, and the program's own owner-side addresses. */
+async function ownerSide(rep: ReturnType<typeof reportOf>, place: Place | null): Promise<string[]> {
+  const owners = rep.owners ? await ownerEmailsFor(place).catch(() => [] as string[]) : []
+  return Array.from(new Set(owners.concat(rep.also || [])))
+}
+const isOurs = (e: string) => /@(stay-hospitality\.com|staysoflo\.com)$/i.test(e)
+/** The Lighthouse address rides blind on anything that reaches an owner, so the conversation shows on their page (lib/owner-mail). */
+const blind = (to: string[]) => (to.some(e => !isOurs(e)) ? [LIGHTHOUSE_BCC] : [])
+const SIGN: LetterSign = { first: DEFAULT_GM.name.split(' ')[0], lines: [DEFAULT_GM.name, DEFAULT_GM.role + ' · Stay Hospitality', [DEFAULT_GM.phone, DEFAULT_GM.email].filter(Boolean).join(' | '), 'stay-hospitality.com'] }
+
+/**
+ * Which reporting program a task is a walk of. The program's own tasks carry its title ("Eden:
+ * Exterior walk"); a walk somebody made by hand from the same checklist carries the template's name
+ * ("Eden Walk Weekly 1.0") and is the same walk, so it is matched too, for programs that report.
+ */
+export function programForWalk(task: any, programs: Program[]): { program: Program; place: Place | null } | null {
+  const hit = programForTask(task?.name, programs)
+  if (hit) return hit
+  const name = bareName(task?.name)
+  const p = programs.find(x => { const r = reportOf(x); return (r.mode !== 'off' || r.weekly) && !!x.templateName && namedForTemplate(name, x.templateName) })
+  return p ? { program: p, place: p.places.length === 1 ? p.places[0] : null } : null
+}
+
 // ── building one report ──────────────────────────────────────────────────────────────────────────
 
 /**
@@ -176,14 +214,16 @@ const esc = (s: any) => str(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').repl
  * Idempotent per task: a task that already has a report is left alone. `task` is the raw Breezeway
  * task object (the webhook's re-fetched copy, or a breezeway_tasks_sync row's `raw`).
  */
-export async function walkReportForTask(task: any, opts: { force?: boolean; programs?: Program[] } = {}): Promise<{ ok: boolean; code?: string; skipped?: string; error?: string }> {
+export async function walkReportForTask(task: any, opts: { force?: boolean; programs?: Program[]; asIs?: boolean; noFix?: boolean } = {}): Promise<{ ok: boolean; code?: string; skipped?: string; error?: string }> {
   try {
     const id = str(task?.id)
     if (!id) return { ok: false, skipped: 'no task id' }
     const status = str(task?.type_task_status?.code || task?.status?.code || task?.status)
-    if (!isTaskDone(status, task?.finished_at) || isTaskGone(status)) return { ok: false, skipped: 'not finished' }
+    const finished = isTaskDone(status, task?.finished_at) && !isTaskGone(status)
+    // AS IT STANDS: the weekly check, or a person on the Upkeep page, files a walk nobody finished.
+    if (!finished && !opts.asIs) return { ok: false, skipped: 'not finished' }
     const programs = opts.programs || await loadPrograms()
-    const hit = programForTask(task?.name, programs)
+    const hit = programForWalk(task, programs)
     if (!hit) return { ok: false, skipped: 'not a program task' }
     const { program, place } = hit
     const rep = reportOf(program)
@@ -197,36 +237,38 @@ export async function walkReportForTask(task: any, opts: { force?: boolean; prog
     const [items, cmts] = await Promise.all([requirements(id).catch(() => [] as WalkItem[]), listBreezewayComments(id).catch(() => ({ ok: false, comments: [] as { body: string; at: string }[] }))])
     const passed = items.filter(x => x.state === 'pass').length, issues = items.filter(x => x.state === 'issue').length, open = items.filter(x => x.state === 'open').length
     const mins = (() => { const p = str(t?.total_time).split(':').map(Number); return p.length === 3 && p.every(n => Number.isFinite(n)) ? Math.round(p[0] * 60 + p[1] + p[2] / 60) : null })()
+    if (!finished && !items.some(x => x.state !== 'open')) return { ok: false, skipped: 'nothing answered on the walk yet' }
     const scheduled = str(t?.scheduled_date).slice(0, 10) || (t?.finished_at ? ymdET(new Date(t.finished_at)) : ymdET(new Date()))
     const report: WalkReport = {
       code: randomBytes(8).toString('hex'), programId: program.id, programName: program.name, place: place ? place.label : str(t?.home?.name || ''), placeId: place ? place.id : null,
       taskId: id, taskName: str(t?.name), homeId: Number(t?.home_id ?? t?.home?.id) || null,
-      scheduledDate: scheduled, startedAt: t?.started_at || null, finishedAt: t?.finished_at || new Date().toISOString(),
-      finishedBy: str(t?.finished_by?.name || t?.finished_by?.full_name || (Array.isArray(t?.assignments) && t.assignments[0] && (t.assignments[0].name || t.assignments[0].full_name)) || ''),
-      minutes: mins, items, passed, issues, open,
+      scheduledDate: scheduled, startedAt: t?.started_at || null, finishedAt: t?.finished_at || (finished ? new Date().toISOString() : null),
+      // A walk nobody finished has no "finished by", and its first assignee is not who walked it.
+      finishedBy: str(t?.finished_by?.name || t?.finished_by?.full_name || (finished && Array.isArray(t?.assignments) && t.assignments[0] && (t.assignments[0].name || t.assignments[0].full_name)) || ''),
+      minutes: finished ? mins : null, items, passed, issues, open, ...(finished ? {} : { unfinished: true }),
       comments: (cmts.comments || []).map(c => ({ body: c.body, at: c.at })).slice(0, 20), photos: photoUrls(t?.photos), reportUrl: str(t?.report_url || t?.task_report_url),
       fixTasks: [], carried: [], emailedAt: null, emailedTo: [], emailError: null, createdAt: new Date().toISOString(),
     }
     // THE SWITCH (Upkeep → Automations, lib/task-creators; on unless someone turned it off): off = the
     // report is still written and sent, but no maintenance task is raised from its failed lines.
-    report.fixTasks = (await taskCreatorOn('walkFixTasks')) ? await raiseFixTasks(report, program).catch(() => []) : []
+    report.fixTasks = !opts.noFix && (await taskCreatorOn('walkFixTasks')) ? await raiseFixTasks(report, program).catch(() => []) : []
     report.carried = await carriedIssues(program, report).catch(() => [])
     await saveReport(report)
     const wantMail = rep.mode === 'always' || (rep.mode === 'issues' && issues > 0)
     if (wantMail) {
-      const owners = rep.owners ? await ownerEmailsFor(place).catch(() => [] as string[]) : []
+      const owners = await ownerSide(rep, place)
       if (rep.review) {
-        // Approval first: a Gmail draft to the owners, and a note to the reviewer that it is waiting.
-        const d = await draftForReview(report, Array.from(new Set(owners)), rep.to)
+        // Approval first: a Gmail draft to the owners, and the letter to the reviewers to read.
+        const d = await draftForReview(report, owners, rep.to, rep.greeting || '')
         report.draftId = d.ok ? d.draftId || null : null; report.draftTo = d.ok ? d.to : []; report.draftedAt = d.ok ? new Date().toISOString() : null
         report.emailError = d.ok ? null : d.error || 'draft not created'
       } else {
-        const sent = await emailReport(report, Array.from(new Set(owners.concat(rep.to))))
+        const sent = await emailReport(report, Array.from(new Set(owners.concat(rep.to))), rep.greeting || '')
         report.emailedAt = sent.ok ? new Date().toISOString() : null; report.emailedTo = sent.ok ? sent.to : []; report.emailError = sent.ok ? null : sent.error || 'not sent'
       }
       await saveReport(report)
     }
-    recordRun({ name: 'walk-reports', ok: true, itemCount: issues, detail: { code: report.code, program: program.name, passed, issues, open, emailed: report.emailedTo.length, drafted: !!report.draftId, fixTasks: report.fixTasks.length } })
+    recordRun({ name: 'walk-reports', ok: true, itemCount: issues, detail: { code: report.code, program: program.name, passed, issues, open, emailed: report.emailedTo.length, drafted: !!report.draftId, fixTasks: report.fixTasks.length, ...(finished ? {} : { unfinished: true }) } })
     return { ok: true, code: report.code }
   } catch (e: any) {
     const error = str(e?.message || e).slice(0, 300)
@@ -240,7 +282,8 @@ async function raiseFixTasks(r: WalkReport, program: Program): Promise<FixTask[]
   const out: FixTask[] = []
   if (!r.homeId) return out
   const today = ymdET(new Date())
-  for (const it of r.items.filter(x => x.state === 'issue').slice(0, 20)) {
+  // The close-out lines are the walker on the walk itself ("unresolved items carried forward"), not a thing to repair.
+  for (const it of r.items.filter(x => x.state === 'issue' && !isCloseOut(x.section)).slice(0, 20)) {
     const name = (program.name + ' fix: ' + it.action).slice(0, 110)
     const description = [
       'Found on the ' + program.name + ' walk of ' + fmtDate(r.scheduledDate) + (r.finishedBy ? ' by ' + r.finishedBy : '') + (it.section ? ' — ' + it.section : '') + '.',
@@ -281,13 +324,13 @@ async function mailSettings() {
   return { fromEmail: str(s?.fromEmail) || DEFAULT_FROM, cc: (Array.isArray(s?.cc) ? s.cc : []).map((x: any) => str(x).trim()).filter(Boolean) as string[], weeklySent: (s && typeof s.weeklySent === 'object' && s.weeklySent) || {} as Record<string, string> }
 }
 
-async function send(to: string[], subject: string, html: string): Promise<{ ok: boolean; to: string[]; error?: string }> {
+async function send(to: string[], subject: string, html: string, bcc: string[] = []): Promise<{ ok: boolean; to: string[]; error?: string }> {
   const cfg = await mailSettings()
   const list = Array.from(new Set(to.map(x => str(x).trim().toLowerCase()).filter(x => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x))))
   if (!list.length) return { ok: false, to: [], error: 'no recipients — no owner email on the place\'s units and no extra addresses on the program' }
-  const g = await sendGmail({ fromEmail: cfg.fromEmail, to: list, cc: cfg.cc, subject, html })
+  const g = await sendGmail({ fromEmail: cfg.fromEmail, to: list, cc: cfg.cc, bcc, subject, html })
   if (g.ok) return { ok: true, to: list }
-  const r = await sendResendEmail({ to: list.concat(cfg.cc), subject, html })
+  const r = await sendResendEmail({ to: list.concat(cfg.cc, bcc), subject, html })
   return r.ok ? { ok: true, to: list } : { ok: false, to: [], error: g.error || r.error }
 }
 
@@ -302,60 +345,51 @@ function itemHtml(it: { action: string; note?: string; photos?: string[]; sectio
     ${extra}${imgs ? `<div>${imgs}</div>` : ''}</div>`
 }
 
-export function reportEmailHtml(r: WalkReport): { subject: string; html: string } {
-  const when = fmtDate(r.scheduledDate)
-  const subject = `${r.programName} — ${when}: ${r.issues ? r.issues + ' issue' + (r.issues === 1 ? '' : 's') : 'all clear'}`
-  const link = APP() + '/walks/' + r.code
-  const fixes = new Map(r.fixTasks.map(f => [f.action, f]))
-  const issues = r.items.filter(x => x.state === 'issue').map(it => {
-    const f = fixes.get(it.action)
-    return itemHtml(it, f ? `<div style="font-size:12.5px;color:#0f6e56;margin-top:2px">Fix task raised for maintenance (${esc(fmtDate(f.raisedOn))})</div>` : '')
-  }).join('')
-  const carried = r.carried.map(c => itemHtml({ action: c.action, note: c.note, photos: c.photos }, `<div style="font-size:12.5px;color:#854f0b;margin-top:2px">Open since the walk of ${esc(fmtDate(c.date))}</div>`)).join('')
+/**
+ * THE OWNER EMAIL: the letter (lib/walk-letter), written from the walk's own lines and nothing else.
+ * `greeting` is who it greets, from the program's report settings.
+ */
+export function reportEmailHtml(r: WalkReport, greeting = ''): { subject: string; html: string } {
   const sample = r.programId.indexOf('sample:') === 0
-  const html = `<div style="${FONT};max-width:620px;margin:0 auto;font-size:14px;line-height:1.5">
-    ${sample ? `<p style="margin:0 0 12px;padding:8px 12px;border-radius:8px;background:#f9eeda;color:#633806;font-size:13px"><b>SAMPLE.</b> This is what ownership receives after a finished walk. The answers below are illustrative — the real ones come from the walk in the field app.</p>` : ''}
-    <p style="font-size:12px;color:#6b6a66;margin:0 0 4px">${esc(r.place || r.programName)}</p>
-    <h1 style="font-size:20px;margin:0 0 6px">${esc(r.programName)} — ${esc(when)}</h1>
-    <p style="margin:0 0 14px;color:#4a4946">${r.finishedBy ? 'Walked by ' + esc(r.finishedBy) : 'Walked'}${r.startedAt ? ', ' + esc(fmtTime(r.startedAt)) + (r.finishedAt ? ' to ' + esc(fmtTime(r.finishedAt)) : '') : r.finishedAt ? ' at ' + esc(fmtTime(r.finishedAt)) : ''}${r.minutes ? ' (' + r.minutes + ' min)' : ''}.</p>
-    <p style="margin:0 0 16px">${chip(r.passed + ' passed', '#e5f4e4', '#27500a')} &nbsp;${chip(r.issues + (r.issues === 1 ? ' issue' : ' issues'), r.issues ? '#fbebeb' : '#f0efec', r.issues ? '#791f1f' : '#444441')} &nbsp;${chip(r.open + ' not done', r.open ? '#f9eeda' : '#f0efec', r.open ? '#633806' : '#444441')}</p>
-    ${r.issues ? `<h2 style="font-size:15px;margin:18px 0 4px">Issues on this walk</h2>${issues}` : '<p style="margin:0 0 12px">Nothing failed on this walk.</p>'}
-    ${carried ? `<h2 style="font-size:15px;margin:18px 0 4px">Still open from earlier walks</h2>${carried}` : ''}
-    <p style="margin:18px 0 6px"><a href="${esc(link)}" style="color:#185fa5">Full report — every line, with photos</a>${r.reportUrl ? ` &nbsp;·&nbsp; <a href="${esc(r.reportUrl)}" style="color:#185fa5">Breezeway task report</a>` : ''}</p>
-    <p style="font-size:12px;color:#8a8984;margin:16px 0 0">Sent by Lighthouse, Stay Hospitality's operations system, when the walk was finished in Breezeway.</p>
-  </div>`
-  return { subject, html }
+  return { subject: letterSubject(r), html: letterHtml(r, { greeting, link: APP() + '/walks/' + r.code, sign: SIGN, sample }) }
 }
 
-async function emailReport(r: WalkReport, to: string[]) {
-  const { subject, html } = reportEmailHtml(r)
-  return send(to, subject, html)
+async function emailReport(r: WalkReport, to: string[], greeting = '') {
+  const { subject, html } = reportEmailHtml(r, greeting)
+  return send(to, subject, html, blind(to))
 }
 
 /**
  * APPROVAL FIRST (Jon, 2026-11-02: "let's not send anything without my approval — draft it, send it
- * to me, I will review and then push it"). The owner email is written as a Gmail DRAFT in the
- * Lighthouse mailbox, addressed to the owners (nobody is emailed by it), and the reviewer gets a
- * short note: what is waiting, who it is addressed to, the report link, and that sending the draft
- * is the approval. In Gmail, sending a draft deletes the draft object, which is how the sweep later
- * tells "sent" from "still waiting" (lib/gmail-send draftStatus). No owner address found = the draft
- * goes to the reviewer alone, so nothing is lost and the gap is visible.
+ * to me, I will review and then push it"; 2026-11-19: the supervisor reads it first and replies with
+ * changes, then Jon approves, then it goes). The owner letter is written as a Gmail DRAFT in the
+ * Lighthouse mailbox, addressed to the owners with the Lighthouse address blind-copied (nobody is
+ * emailed by it), and the reviewers get the letter itself to read: what to look at before it goes,
+ * who it is addressed to, and that sending the draft is the approval. A reviewer without the mailbox
+ * replies to that note with changes. In Gmail, sending a draft deletes the draft object, which is how
+ * the sweep later tells "sent" from "still waiting" (lib/gmail-send draftStatus). No owner address
+ * found = the draft goes to the reviewers alone, so nothing is lost and the gap is visible.
  */
-async function draftForReview(r: WalkReport, owners: string[], extra: string[]): Promise<{ ok: boolean; draftId?: string; to: string[]; error?: string }> {
+async function draftForReview(r: WalkReport, owners: string[], extra: string[], greeting = ''): Promise<{ ok: boolean; draftId?: string; to: string[]; error?: string }> {
   const cfg = await mailSettings()
   const reviewers = Array.from(new Set(extra.map(x => str(x).trim().toLowerCase()).filter(x => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x))))
   if (!reviewers.length) reviewers.push(cfg.fromEmail.toLowerCase())
   const to = owners.length ? owners : reviewers
-  const { subject, html } = reportEmailHtml(r)
-  const d = await draftGmail({ fromEmail: cfg.fromEmail, to, subject, html })
+  const { subject, html } = reportEmailHtml(r, greeting)
+  const d = await draftGmail({ fromEmail: cfg.fromEmail, to, bcc: blind(to), subject, html })
   if (!d.ok) return { ok: false, to: [], error: d.error }
   const link = APP() + '/walks/' + r.code
-  const note = `<div style="${FONT};max-width:620px;margin:0 auto;font-size:14px;line-height:1.5">
-    <h1 style="font-size:18px;margin:0 0 8px">Walk report ready for your review</h1>
-    <p style="margin:0 0 10px"><b>${esc(subject)}</b></p>
-    <p style="margin:0 0 10px">The owner email is drafted in your Gmail Drafts${owners.length ? ', addressed to ' + esc(owners.join(', ')) : ' — <b>no owner email is on file for this place</b>, so it is addressed to you'}. Open the draft, read it over, and press Send when it is right; edit it first if it is not. Nothing goes to the owners until you do.</p>
-    <p style="margin:0 0 10px">${r.issues ? r.issues + ' issue' + (r.issues === 1 ? '' : 's') + ' on this walk' + (r.fixTasks.length ? ', ' + r.fixTasks.length + ' fix task' + (r.fixTasks.length === 1 ? '' : 's') + ' raised' : '') : 'Nothing failed on this walk'}${r.carried.length ? ' · ' + r.carried.length + ' still open from earlier walks' : ''}.</p>
-    <p style="margin:0"><a href="${esc(link)}" style="color:#185fa5">The report itself</a> &nbsp;·&nbsp; <a href="https://mail.google.com/mail/u/0/#drafts" style="color:#185fa5">Your drafts</a></p>
+  const flags = reviewFlags(r)
+  const note = `<div style="${FONT};max-width:660px;margin:0 auto;font-size:14px;line-height:1.5">
+    <h1 style="font-size:18px;margin:0 0 8px">For your review: this week&rsquo;s letter to the owners</h1>
+    <p style="margin:0 0 10px">It is written from the one walk and nothing else. It is drafted in the ${esc(cfg.fromEmail)} mailbox${owners.length ? ', addressed to ' + esc(owners.join(', ')) : ' — <b>no owner email is on file for this place</b>, so it is addressed to the reviewers'}, and nothing goes to the owners until that draft is sent.</p>
+    <p style="margin:0 0 10px"><b>Reply to this email with any changes.</b> Whoever holds the mailbox opens the draft, makes them, and presses Send.</p>
+    ${flags.length ? `<ul style="margin:0 0 10px;padding-left:20px;color:#854f0b">${flags.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}
+    <p style="margin:0 0 14px">${r.fixTasks.length ? r.fixTasks.length + ' fix task' + (r.fixTasks.length === 1 ? '' : 's') + ' raised for maintenance. ' : ''}<a href="${esc(link)}" style="color:#185fa5">Every line of the walk</a> &nbsp;·&nbsp; <a href="https://mail.google.com/mail/u/0/#drafts" style="color:#185fa5">The drafts</a></p>
+    <div style="border:1px solid #e6e4df;border-radius:10px;padding:16px 18px;background:#fff">
+      <p style="margin:0 0 10px;font-size:12px;color:#6b6a66">Subject: ${esc(subject)}</p>
+      ${html}
+    </div>
   </div>`
   const n = await sendGmail({ fromEmail: cfg.fromEmail, to: reviewers, subject: 'Review: ' + subject, html: note })
   if (!n.ok) { const rr = await sendResendEmail({ to: reviewers, subject: 'Review: ' + subject, html: note }); if (!rr.ok) console.error('[walk-reports] review note not sent', n.error || rr.error) }
@@ -432,7 +466,7 @@ export async function sampleReportForTask(taskId: string, to: string[]): Promise
     carried: [], emailedAt: null, emailedTo: [], emailError: null, createdAt: new Date(now).toISOString(),
   }
   await saveReport(report)
-  const { subject, html } = reportEmailHtml(report)
+  const { subject, html } = reportEmailHtml(report, reportOf(program).greeting || '')
   const sent = await send(to, '[SAMPLE] ' + subject, html)
   if (sent.ok) { report.emailedAt = new Date().toISOString(); report.emailedTo = sent.to; await saveReport(report).catch(() => null) }
   return sent.ok ? { ok: true, code: report.code, to: sent.to } : { ok: false, code: report.code, to: [], error: sent.error }
@@ -448,8 +482,8 @@ export async function resendReport(code: string, to?: string[]): Promise<{ ok: b
   const program = programs.find(p => p.id === r.programId)
   const place = program ? program.places.find(pl => pl.id === r.placeId) || null : null
   const rep = reportOf(program)
-  const list = to && to.length ? to : (rep.owners ? await ownerEmailsFor(place) : []).concat(rep.to)
-  const sent = await emailReport(r, list)
+  const list = to && to.length ? to : (await ownerSide(rep, place)).concat(rep.to)
+  const sent = await emailReport(r, list, rep.greeting || '')
   if (sent.ok && !(to && to.length)) { r.emailedAt = new Date().toISOString(); r.emailedTo = sent.to; r.emailError = null; await saveReport(r) }
   return sent
 }
@@ -507,21 +541,21 @@ export async function sendWeeklyDigests(opts: { force?: boolean; onlyProgram?: s
       const openIssues = await carriedIssues(p, probe).catch(() => [])
       const { subject, html } = weeklyDigestHtml(p, from7, to7, reports, scheduled, openIssues)
       const place = p.places[0] || null
-      const owners = rep.owners ? await ownerEmailsFor(place).catch(() => [] as string[]) : []
+      const owners = await ownerSide(rep, place)
       const to = owners.concat(rep.to)
       if (opts.dryRun) { out.sent.push({ program: p.name, to, subject: (rep.review ? '[draft for review] ' : '') + subject }); continue }
       if (rep.review) {
         // Same approval rule as the per-walk report: a draft to the owners, a note to the reviewer.
         const cfg = await mailSettings()
         const reviewers = rep.to.length ? rep.to : [cfg.fromEmail]
-        const d = await draftGmail({ fromEmail: cfg.fromEmail, to: owners.length ? owners : reviewers, subject, html })
+        const d = await draftGmail({ fromEmail: cfg.fromEmail, to: owners.length ? owners : reviewers, bcc: blind(owners), subject, html })
         if (!d.ok) { out.errors.push(p.name + ': ' + (d.error || 'draft not created')); continue }
         await sendGmail({ fromEmail: cfg.fromEmail, to: reviewers, subject: 'Review: ' + subject, html: `<div style="${FONT};max-width:620px;margin:0 auto;font-size:14px;line-height:1.5"><p><b>${esc(subject)}</b> is drafted in your Gmail Drafts${owners.length ? ', addressed to ' + esc(owners.join(', ')) : ' — no owner email is on file, so it is addressed to you'}. Read it over and press Send when it is right. <a href="https://mail.google.com/mail/u/0/#drafts" style="color:#185fa5">Your drafts</a></p></div>` }).catch(() => null)
         weeklySent[p.id] = today
         out.sent.push({ program: p.name, to: owners.length ? owners : reviewers, subject: '[draft for review] ' + subject })
         continue
       }
-      const s = await send(to, subject, html)
+      const s = await send(to, subject, html, blind(to))
       if (!s.ok) { out.errors.push(p.name + ': ' + (s.error || 'not sent')); continue }
       weeklySent[p.id] = today
       out.sent.push({ program: p.name, to: s.to, subject })
@@ -541,11 +575,8 @@ export async function sweepFinishedWalks(days = 3): Promise<{ checked: number; f
   const programs = (await loadPrograms()).filter(p => { const r = reportOf(p); return r.mode !== 'off' || r.weekly })
   if (!programs.length) return out
   const since = shift(ymdET(new Date()), -days)
-  const db = supabaseAdmin()
   for (const p of programs) {
-    const { data } = await db.from('breezeway_tasks_sync').select('id,name,status,finished_at,scheduled_date,home_id,raw')
-      .ilike('name', p.name.trim().replace(/[%_]/g, '') + ':%').gte('scheduled_date', since).not('finished_at', 'is', null).limit(100)
-    for (const t of (data || []) as any[]) {
+    for (const t of await walkRows(p, since, true)) {
       if (!isTaskDone(t.status, t.finished_at) || isTaskGone(t.status)) continue
       out.checked++
       const r = await walkReportForTask({ ...(t.raw || {}), id: t.id, name: t.name, finished_at: t.finished_at, scheduled_date: t.scheduled_date, home_id: t.home_id, type_task_status: t.raw?.type_task_status || { code: t.status } }, { programs })
@@ -553,5 +584,120 @@ export async function sweepFinishedWalks(days = 3): Promise<{ checked: number; f
       else if (r.error) out.errors.push(str(t.id) + ': ' + r.error)
     }
   }
+  return out
+}
+
+/**
+ * The mirror rows that are a program's walks since a day: its own title ("Eden: …"), and tasks made by
+ * hand from its checklist, which carry the template's name (programForWalk decides which are its).
+ */
+async function walkRows(p: Program, since: string, finishedOnly: boolean): Promise<any[]> {
+  const db = supabaseAdmin()
+  const safe = (v: string) => v.trim().replace(/[%_]/g, '')
+  const patterns = [safe(p.name) + ':%']
+  const two = safe(str(p.templateName).split(/\s+/).slice(0, 2).join(' '))
+  if (two.split(' ').length === 2) patterns.push(two + '%')
+  const seen = new Set<string>(), out: any[] = []
+  for (const pat of patterns) {
+    let q = db.from('breezeway_tasks_sync').select('id,name,status,finished_at,scheduled_date,home_id,raw').ilike('name', pat).gte('scheduled_date', since)
+    if (finishedOnly) q = q.not('finished_at', 'is', null)
+    const { data } = await q.order('scheduled_date', { ascending: false }).limit(100)
+    for (const t of (data || []) as any[]) if (!seen.has(str(t.id)) && programForWalk(t, [p])) { seen.add(str(t.id)); out.push(t) }
+  }
+  return out
+}
+
+// ── a walk as it stands, and the weekly check ────────────────────────────────────────────────────
+
+/**
+ * LOOK at a task as a walk without filing, drafting or sending anything: its lines as Breezeway has
+ * them now, and the letter they would make. For checking a walk before it is filed, and for seeing
+ * what an unfinished one already holds.
+ */
+export async function lookAtWalk(taskId: string): Promise<{ ok: boolean; error?: string; task?: { id: string; name: string; status: string; scheduled: string; finished: boolean }; program?: string | null; counts?: { lines: number; answered: number; issues: number; noted: number; photos: number }; to?: string[]; bcc?: string[]; reviewers?: string[]; subject?: string; flags?: string[]; html?: string; lines?: { section: string; action: string; state: string; note: string; photos: number }[] }> {
+  const id = str(taskId).trim()
+  if (!/^\d+$/.test(id)) return { ok: false, error: 'taskId must be a Breezeway task id' }
+  if (!breezewayConfigured()) return { ok: false, error: 'Breezeway not configured' }
+  const cur = await retrieveBreezewayTask(id).catch(() => null)
+  const t: any = cur && cur.ok && cur.data ? (cur.data.task || cur.data) : null
+  if (!t || t.id == null) return { ok: false, error: 'Breezeway did not return task ' + id }
+  const status = str(t?.type_task_status?.code || t?.status?.code || t?.status)
+  const finished = isTaskDone(status, t?.finished_at) && !isTaskGone(status)
+  const programs = await loadPrograms()
+  const hit = programForWalk(t, programs)
+  const items = await requirements(id).catch(() => [] as WalkItem[])
+  const rep = hit ? reportOf(hit.program) : null
+  const walk = {
+    programName: hit ? hit.program.name : str(t?.name), place: hit && hit.place ? hit.place.label : str(t?.home?.name || ''),
+    scheduledDate: str(t?.scheduled_date).slice(0, 10), finishedBy: str(t?.finished_by?.name || ''), items, carried: [], unfinished: !finished,
+  }
+  const parts = letterParts(walk)
+  const to = hit && rep ? await ownerSide(rep, hit.place) : []
+  return {
+    ok: true, task: { id, name: str(t?.name), status, scheduled: walk.scheduledDate, finished }, program: hit ? hit.program.id : null,
+    counts: { lines: items.length, answered: parts.answered, issues: parts.attention.length, noted: parts.noted.length, photos: parts.photos },
+    to, bcc: blind(to), reviewers: rep ? rep.to : [], subject: letterSubject(walk), flags: reviewFlags(walk),
+    html: letterHtml(walk, { greeting: rep ? rep.greeting || '' : '', sign: SIGN }),
+    lines: items.map(x => ({ section: x.section, action: x.action, state: x.state, note: x.note, photos: x.photos.length })),
+  }
+}
+
+/**
+ * THE WEEKLY CHECK. For every reporting program whose place walks on a fixed weekday: two days after
+ * that day, if no letter has been filed this week, the week's open walk is read as it stands. Enough
+ * lines answered → the letter is filed and drafted from it (the reviewers are told it was not marked
+ * finished). Otherwise the reviewers get one note for the week that there is no walk to write from.
+ */
+export async function weeklyWalkCheck(opts: { today?: string; dryRun?: boolean } = {}): Promise<{ checked: number; filed: string[]; noted: string[]; lines: string[] }> {
+  const today = opts.today || ymdET(new Date())
+  const out = { checked: 0, filed: [] as string[], noted: [] as string[], lines: [] as string[] }
+  const programs = (await loadPrograms()).filter(p => p.active && reportOf(p).mode !== 'off')
+  if (!programs.length || !breezewayConfigured()) return out
+  const week = weekStart(today)
+  const cfg = await mailSettings()
+  const settings = await getSetting<any>(SETTINGS_KEY, {})
+  const noted: Record<string, string> = { ...((settings && typeof settings.walkNoted === 'object' && settings.walkNoted) || {}) }
+  let changed = false
+  for (const p of programs) {
+    for (const place of p.places) {
+      if (place.afterDays) continue
+      const key = p.id + ':' + place.id
+      const filedThisWeek = (await listReports({ programId: p.id, since: week, limit: 20 })).length > 0
+      // Cheap first: is anything due at all today? (answered is only read when it is.)
+      if (weekVerdict({ days: place.days, today, filedThisWeek, answered: 0, alreadyNoted: false }) === 'nothing') continue
+      out.checked++
+      const open = (await walkRows(p, week, false)).filter(t => !isTaskGone(t.status) && !isTaskDone(t.status, t.finished_at))
+      // The walk with the most answered is the week's walk.
+      let best: { t: any; answered: number; total: number } | null = null
+      for (const t of open.slice(0, 4)) {
+        const items = await requirements(str(t.id)).catch(() => [] as WalkItem[])
+        const answered = items.filter(x => x.state !== 'open').length
+        if (!best || answered > best.answered) best = { t, answered, total: items.length }
+      }
+      const verdict = weekVerdict({ days: place.days, today, filedThisWeek, answered: best ? best.answered : 0, alreadyNoted: noted[key] === week })
+      const tag = p.name + ' · ' + place.label
+      if (verdict === 'file' && best) {
+        if (opts.dryRun) { out.lines.push(tag + ': would draft the letter from task ' + best.t.id + ' as it stands (' + best.answered + ' answered)'); continue }
+        const r = await walkReportForTask({ ...(best.t.raw || {}), id: best.t.id, name: best.t.name, scheduled_date: best.t.scheduled_date, home_id: best.t.home_id }, { programs: [p], asIs: true })
+        if (r.ok && r.code && !r.skipped) { out.filed.push(r.code); out.lines.push(tag + ': letter drafted from the unfinished walk ' + best.t.id) }
+        else out.lines.push(tag + ': ' + (r.error || r.skipped || 'not filed'))
+      } else if (verdict === 'note') {
+        const line = best && best.answered ? `The week's walk has ${best.answered} of ${best.total} lines answered and is not finished.` : open.length ? 'The week\'s walk is on the board and has not been started.' : 'There is no open walk on the board this week.'
+        if (opts.dryRun) { out.lines.push(tag + ': would tell the reviewers there is no walk yet. ' + line); continue }
+        const rep = reportOf(p)
+        const reviewers = rep.to.length ? rep.to : [cfg.fromEmail]
+        const subject = `${p.name}: no ${place.label.toLowerCase()} this week yet`
+        const html = `<div style="${FONT};max-width:620px;margin:0 auto;font-size:14px;line-height:1.5">
+          <p style="margin:0 0 10px"><b>No letter to the owners has been drafted for ${esc(p.name)} this week.</b> ${esc(line)}</p>
+          <p style="margin:0 0 10px">The letter is written from the walk. Finish the walk in Breezeway and the letter is drafted for review as soon as it is finished. This note is sent once a week.</p>
+          ${best ? `<p style="margin:0"><a href="https://app.breezeway.io/task/${esc(best.t.id)}" style="color:#185fa5">The walk in Breezeway</a></p>` : ''}
+        </div>`
+        const n = await sendGmail({ fromEmail: cfg.fromEmail, to: reviewers, subject, html, source: 'walk-reports' })
+        if (n.ok) { noted[key] = week; changed = true; out.noted.push(key); out.lines.push(tag + ': reviewers told there is no walk yet') }
+        else out.lines.push(tag + ': note not sent (' + (n.error || 'unknown') + ')')
+      }
+    }
+  }
+  if (changed) { const s = await getSetting<any>(SETTINGS_KEY, {}); await setSetting(SETTINGS_KEY, { ...(s || {}), walkNoted: noted }, 'walk-reports').catch(() => null) }
   return out
 }

@@ -258,6 +258,9 @@ function Editor({ initial, options, busy, err, onCancel, onSave, onDelete }: {
   const setReport = (patch: Partial<ProgramReport>) => set({ report: { ...report, ...patch } })
   const [emailQ, setEmailQ] = useState('')
   const addEmail = () => { const e = emailQ.trim().toLowerCase(); if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && report.to.indexOf(e) < 0) setReport({ to: report.to.concat([e]) }); setEmailQ('') }
+  const also = report.also || []
+  const [alsoQ, setAlsoQ] = useState('')
+  const addAlso = () => { const e = alsoQ.trim().toLowerCase(); if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && also.indexOf(e) < 0) setReport({ also: also.concat([e]) }); setAlsoQ('') }
   const canSave = p.name.trim().length > 1 && p.places.length > 0 && p.places.every(x => x.days.length || x.alternate || x.onCleanDays || x.monthDay || (x as any).afterDays)
 
   const chip = (on: boolean) => 'h-7 px-2.5 rounded-full border text-[11.5px] font-semibold ' + (on ? 'bg-ink text-white border-ink' : 'bg-white text-ink border-line hover:border-ink/40')
@@ -375,7 +378,7 @@ function Editor({ initial, options, busy, err, onCancel, onSave, onDelete }: {
           </div>
           {report.mode !== 'off' || report.weekly ? (
             <>
-              <p className="text-[11.5px] text-muted">Every finished task becomes a report with its own link: each checklist line pass or issue, each issue with its photo and note, and what is still open from earlier walks. A failed line also raises a maintenance task for the program&rsquo;s people.</p>
+              <p className="text-[11.5px] text-muted">Every finished walk becomes a letter to the owners, written from that one checklist: what needs attention with its photo and note, what the walker noted, and what is still open from earlier walks. It also gets a report with its own link, and a failed line raises a maintenance task for the program&rsquo;s people.</p>
               <div className="flex gap-1.5 flex-wrap items-center">
                 <button onClick={() => setReport({ review: !report.review })} className={chip(report.review)} title="On: the owner email is written as a draft in the Lighthouse mailbox and you get a note; you read it and press Send. Off: it goes to the owners on its own.">{report.review ? '✓ ' : ''}I approve each one before it goes out</button>
                 <span className="mx-1 h-5 w-px bg-line" />
@@ -384,7 +387,15 @@ function Editor({ initial, options, busy, err, onCancel, onSave, onDelete }: {
                 <label className="flex items-center gap-1.5 h-7 rounded-full border border-line px-2.5"><Plus size={12} className="text-muted" />
                   <input value={emailQ} onChange={e => setEmailQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ',' || e.key === ' ') { e.preventDefault(); addEmail() } }} onBlur={addEmail} placeholder="Also email…" className="w-[160px] bg-transparent text-[12px] outline-none" /></label>
               </div>
-              <p className="text-[11px] text-muted">Owners come from the Guesty owner records on the place&rsquo;s units. Emails go out from the Lighthouse mailbox (jon@stay-hospitality.com).{report.review ? ' With approval on, each report is drafted there addressed to the owners, and the addresses above (else the mailbox) get a note that it is waiting — sending the draft is the approval.' : ''}</p>
+              <div className="flex gap-1.5 flex-wrap items-center">
+                <span className="text-[11.5px] text-muted">Owner email also to</span>
+                {also.map(e => <span key={e} className="h-7 pl-2.5 pr-1 rounded-full border border-line bg-white text-ink text-[11.5px] font-semibold inline-flex items-center gap-1">{e}<button onClick={() => setReport({ also: also.filter(x => x !== e) })} className="h-5 w-5 inline-flex items-center justify-center rounded-full hover:bg-ink/10" aria-label={'Remove ' + e}><X size={11} /></button></span>)}
+                <label className="flex items-center gap-1.5 h-7 rounded-full border border-line px-2.5"><Plus size={12} className="text-muted" />
+                  <input value={alsoQ} onChange={e => setAlsoQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ',' || e.key === ' ') { e.preventDefault(); addAlso() } }} onBlur={addAlso} placeholder="Owner side, not in Guesty…" aria-label="Another owner-side address" className="w-[180px] bg-transparent text-[12px] outline-none" /></label>
+                <label className="flex items-center gap-1.5 h-7 rounded-full border border-line px-2.5"><span className="text-[11.5px] text-muted">Hi</span>
+                  <input value={report.greeting || ''} onChange={e => setReport({ greeting: e.target.value })} placeholder="names the letter greets" aria-label="Who the letter greets" className="w-[170px] bg-transparent text-[12px] outline-none" /></label>
+              </div>
+              <p className="text-[11px] text-muted">Owners come from the Guesty owner records on the place&rsquo;s units. Emails go out from the Lighthouse mailbox (jon@stay-hospitality.com).{report.review ? ' With approval on, each letter is drafted there addressed to the owners, and the dark addresses above (else the mailbox) get it to read first, with a note that it is waiting. Sending the draft is the approval.' : ''} A weekly walk nobody finished is looked at two days after its day: enough answered and the letter is drafted from it as it stands, otherwise a note says there is no walk yet.</p>
             </>
           ) : null}
         </div>

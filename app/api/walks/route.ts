@@ -1,13 +1,16 @@
 // WALK REPORTS for the team (lib/walk-reports). GET: the latest reports of a program (?program=<id>,
-// ?limit=). POST { op }: file | resend | weekly.
-//   file    { taskId }        build (or rebuild with force) the report for a finished Breezeway task
+// ?limit=). POST { op }: look | file | resend | weekly.
+//   look    { taskId }        the walk as Breezeway has it now and the letter it would make; nothing is
+//                             filed, drafted or sent
+//   file    { taskId }        build (or rebuild with force) the report for a finished Breezeway task;
+//                             asIs files a walk nobody finished, noFix raises no maintenance tasks
 //   resend  { code, to? }     send a filed report again — to its owners, or to the addresses given
 //   weekly  { program?, dry? } the Monday roll-up now, for one program or all
 // Reading needs Upkeep view; anything that sends or files needs Upkeep edit.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { retrieveBreezewayTask, breezewayConfigured } from '@/lib/breezeway'
-import { listReports, walkReportForTask, resendReport, sendWeeklyDigests, sampleReportForTask } from '@/lib/walk-reports'
+import { listReports, walkReportForTask, resendReport, sendWeeklyDigests, sampleReportForTask, lookAtWalk } from '@/lib/walk-reports'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -27,6 +30,10 @@ export async function POST(req: NextRequest) {
   if (!gate.ok) return gate.res
   const body = await req.json().catch(() => ({} as any))
   const op = str(body?.op)
+  if (op === 'look') {
+    const r = await lookAtWalk(str(body?.taskId))
+    return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+  }
   if (op === 'file') {
     const id = str(body?.taskId).trim()
     if (!/^\d+$/.test(id)) return NextResponse.json({ error: 'taskId must be a Breezeway task id' }, { status: 400 })
@@ -34,7 +41,7 @@ export async function POST(req: NextRequest) {
     const cur = await retrieveBreezewayTask(id)
     const task = cur.ok ? (cur.data && (cur.data.task || cur.data)) : null
     if (!task || task.id == null) return NextResponse.json({ error: 'Breezeway did not return task ' + id + ' (' + cur.status + ')' }, { status: 404 })
-    const r = await walkReportForTask(task, { force: body?.force === true })
+    const r = await walkReportForTask(task, { force: body?.force === true, asIs: body?.asIs === true, noFix: body?.noFix === true })
     return NextResponse.json(r, { status: r.ok ? 200 : 400 })
   }
   // A sample of the owner email from a real task, to the signed-in person (or the addresses given).

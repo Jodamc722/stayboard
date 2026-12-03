@@ -76,7 +76,13 @@ export type Place = {
  *            report is written as a Gmail draft addressed to the owners in the Lighthouse mailbox,
  *            and the reviewer (the `to` addresses, else the mailbox) gets a note that it is ready.
  */
-export type ProgramReport = { mode: 'off' | 'issues' | 'always'; weekly: boolean; owners: boolean; to: string[]; review: boolean }
+/**
+ * `to` are the people on OUR side: they get the report, or with approval on, the note that a draft is
+ * waiting. `also` are people on the OWNERS' side who are not on the Guesty owner record (a partner, a
+ * property manager): the owner email is addressed to them too. `greeting` is who the letter greets
+ * ("Tom and Danielle"); empty greets nobody by name.
+ */
+export type ProgramReport = { mode: 'off' | 'issues' | 'always'; weekly: boolean; owners: boolean; to: string[]; review: boolean; also?: string[]; greeting?: string }
 export type Program = {
   id: string
   name: string
@@ -175,7 +181,8 @@ export function reportOf(p: Pick<Program, 'report'> | null | undefined): Program
   const mode = ['off', 'issues', 'always'].indexOf(r.mode) >= 0 ? r.mode : 'off'
   const to = (Array.isArray(r.to) ? r.to : []).map((x: any) => str(x).trim().toLowerCase()).filter((x: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)).slice(0, 20)
   // review defaults ON: a report never reaches an owner unless someone switched approval off on purpose.
-  return { mode, weekly: !!r.weekly, owners: r.owners !== false, to: Array.from(new Set(to)) as string[], review: r.review !== false }
+  const also = (Array.isArray(r.also) ? r.also : []).map((x: any) => str(x).trim().toLowerCase()).filter((x: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)).slice(0, 20)
+  return { mode, weekly: !!r.weekly, owners: r.owners !== false, to: Array.from(new Set(to)) as string[], review: r.review !== false, also: Array.from(new Set(also)) as string[], greeting: str(r.greeting).replace(/\s+/g, ' ').trim().slice(0, 80) }
 }
 
 /**

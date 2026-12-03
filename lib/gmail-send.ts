@@ -84,13 +84,16 @@ export type GmailAttachment = {
 
 // Build the RFC822 message. HTML-only stays a single text/html part (unchanged wire shape). With
 // attachments we nest: multipart/mixed [ multipart/related [ html, inline images ], files... ].
-function buildRaw(opts: { to: string[]; cc?: string[]; subject: string; html: string; attachments?: GmailAttachment[]; inReplyTo?: string; references?: string }): string {
+function buildRaw(opts: { to: string[]; cc?: string[]; bcc?: string[]; subject: string; html: string; attachments?: GmailAttachment[]; inReplyTo?: string; references?: string }): string {
   // A reply names the message it answers, so every mail program files it in the same conversation.
   const clean = (v?: string) => String(v || '').replace(/[\r\n]+/g, ' ').trim()
   const headReply = (clean(opts.inReplyTo) ? `In-Reply-To: ${clean(opts.inReplyTo)}\r\n` : '') + (clean(opts.references || opts.inReplyTo) ? `References: ${clean(opts.references || opts.inReplyTo)}\r\n` : '')
   const headTo = headReply + `To: ${opts.to.join(', ')}\r\n`
   const cc = (opts.cc || []).map(c => String(c || '').trim()).filter(Boolean)
-  const headCc = cc.length ? `Cc: ${cc.join(', ')}\r\n` : ''
+  // Blind copies ride in the headers: Gmail delivers to them and strips the line from what the
+  // other recipients receive. A draft keeps the line, so it is still there when a person presses Send.
+  const bcc = (opts.bcc || []).map(c => String(c || '').replace(/[\r\n,]+/g, ' ').trim()).filter(Boolean)
+  const headCc = (cc.length ? `Cc: ${cc.join(', ')}\r\n` : '') + (bcc.length ? `Bcc: ${bcc.join(', ')}\r\n` : '')
   const headSubj = `Subject: ${encodeHeader(opts.subject)}\r\n`
   const atts = (opts.attachments || []).filter(a => a && a.content)
 
@@ -166,6 +169,8 @@ export async function draftGmail(opts: {
   fromEmail: string
   to: string[]
   cc?: string[]
+  /** Blind copies, kept on the draft so they go when it is sent. */
+  bcc?: string[]
   subject: string
   html: string
   attachments?: GmailAttachment[]
@@ -175,7 +180,7 @@ export async function draftGmail(opts: {
   if (!to.length && !cc.length) return { ok: false, error: 'no recipients' }
   const { token, error } = await accessTokenFor(opts.fromEmail)
   if (!token) return { ok: false, error }
-  const raw = buildRaw({ to, cc, subject: opts.subject, html: opts.html, attachments: opts.attachments })
+  const raw = buildRaw({ to, cc, bcc: opts.bcc, subject: opts.subject, html: opts.html, attachments: opts.attachments })
   try {
     const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/drafts', {
       method: 'POST',
@@ -273,6 +278,7 @@ export async function sendGmail(opts: {
   fromEmail: string           // whose mailbox sends (must have a google_tokens row with gmail.send)
   to: string[]
   cc?: string[]               // carbon-copy recipients (also delivered to; shown as Cc)
+  bcc?: string[]              // blind copies (delivered to; shown to nobody)
   subject: string
   html: string
   attachments?: GmailAttachment[]
@@ -290,7 +296,7 @@ export async function sendGmail(opts: {
   if (!to.length && !cc.length) return { ok: false, error: 'no recipients' }
   const { token, error } = await accessTokenFor(opts.fromEmail)
   if (!token) return { ok: false, error }
-  const raw = buildRaw({ to, cc, subject: opts.subject, html: opts.html, attachments: opts.attachments, inReplyTo: opts.inReplyTo, references: opts.references })
+  const raw = buildRaw({ to, cc, bcc: opts.bcc, subject: opts.subject, html: opts.html, attachments: opts.attachments, inReplyTo: opts.inReplyTo, references: opts.references })
   try {
     let r: Response
     if (opts.largeUpload && raw.length > 1_000_000) {
