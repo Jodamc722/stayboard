@@ -81,7 +81,7 @@ export async function approveHire(id: string, edits: Edits, by: string): Promise
   const h = c.hire
   const tm = await import('./team-member')
   let personKey = '', emailed = false, emailError: string | undefined, assigned = 0, note: string | undefined
-  const r = await tm.onboard({ name: h.name, email: h.email, phone: h.phone, track: h.track, market: h.market, lang: h.lang, startDate: h.startDate }, by)
+  const r = await tm.onboard({ name: h.name, email: h.email, phone: h.phone, track: h.track, market: h.market, lang: h.lang, startDate: h.startDate, invite: true }, by)
   if (r.ok) { personKey = r.person.key; emailed = r.emailed; emailError = r.emailError; assigned = r.assigned }
   else if (/migration/i.test(r.error)) {
     const { ensurePerson, updatePerson } = await import('./training')

@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Loader2, RefreshCw, Plus, Play, Check, Copy, Link2, Pencil, Archive, RotateCcw, Users, Search, X, Upload, BookOpen, FileText, Video, Languages, ArrowUp, ArrowDown, ArrowRight, ExternalLink, ChevronDown, ClipboardCheck } from 'lucide-react'
 import { LeanHead, Pill, Tag, IconBtn, LeanList, LeanRow, LeanEmpty, LeanTabs, LeanPick, Tip } from '@/components/lean'
 import { Sheet } from '@/components/Sheet'
-import { ProfileSheet, OnboardSheet, PushSheet, QuizEditor, TRACKS as TRACK_OPTS } from '@/components/TeamOnboarding'
+import { ProfileSheet, OnboardSheet, BulkSheet, PushSheet, QuizEditor, TRACKS as TRACK_OPTS } from '@/components/TeamOnboarding'
 import { HireRequests } from '@/components/HireRequests'
 import { CourseView } from '@/components/TrainingModules'
 
@@ -82,6 +82,15 @@ export function TrainingDesk() {
   const [toast, setToast] = useState<string | null>(null)
   const [profileKey, setProfileKey] = useState<string | null>(null)
   const [onboarding, setOnboarding] = useState<{ key?: string; name?: string; email?: string | null; market?: string | null } | null>(null)
+  const [bulk, setBulk] = useState(false)
+  const inviteAll = async (keys: string[]) => {
+    try {
+      const r = await fetch('/api/training/member', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'invite.bulk', keys }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok || j?.ok === false) throw new Error(j?.error || `HTTP ${r.status}`)
+      say(`${j.sent.length} invited${j.failed?.length ? `. Failed: ${j.failed.map((f: any) => f.name).join(', ')}` : ''}.`); load(true)
+    } catch (e: any) { say(e?.message || String(e)) }
+  }
   const [pushing, setPushing] = useState(false)
   const say = (m: string) => { setToast(m); setTimeout(() => setToast(null), 6000) }
 
@@ -210,7 +219,7 @@ export function TrainingDesk() {
       {tab === 'people' && data && can.edit ? <HireRequests say={say} onChanged={() => load(true)} onOpen={setProfileKey} /> : null}
       {tab === 'people' && data && can.edit ? (
         <PeopleView people={people} byPerson={byPerson} itemById={itemById} today={today} lang={lang} onb={data.onboarding || {}}
-          onProfile={setProfileKey} onOnboard={(p) => setOnboarding(p ? { key: p.key, name: p.name, email: p.email, market: p.market } : {})} onPush={() => setPushing(true)}
+          onProfile={setProfileKey} onOnboard={(p) => setOnboarding(p ? { key: p.key, name: p.name, email: p.email, market: p.market } : {})} onPush={() => setPushing(true)} onBulk={() => setBulk(true)} onInviteAll={inviteAll}
           onAssign={(pk) => setAssigning({ itemIds: [], personKey: pk })} onCopy={copyLink} onLang={setPersonLang}
           onDone={(itemId, pk) => markDone(itemById[itemId], pk)} onUnassign={unassign} onReopen={reopen} onNewPerson={() => setAssigning({ itemIds: [] })} />
       ) : null}
@@ -236,6 +245,7 @@ export function TrainingDesk() {
       {profileKey ? <ProfileSheet personKey={profileKey} items={items} onClose={() => { setProfileKey(null); load(true) }} say={say} /> : null}
       {onboarding ? <OnboardSheet preset={onboarding} candidates={data?.candidates || []} onClose={() => setOnboarding(null)} onDone={(m, key) => { setOnboarding(null); say(m); load(true); setProfileKey(key) }} /> : null}
       {pushing ? <PushSheet onClose={() => setPushing(false)} say={say} /> : null}
+      {bulk ? <BulkSheet candidates={data?.candidates || []} haveKeys={people.filter(p => (data?.onboarding || {})[p.key]?.track).map(p => p.key)} onClose={() => setBulk(false)} onDone={(m) => { setBulk(false); say(m); load(true) }} /> : null}
       {toast ? <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] rounded-xl bg-ink text-white text-[12.5px] px-4 py-2 shadow-lg max-w-[90vw]">{toast}</div> : null}
     </div>
   )
@@ -333,13 +343,16 @@ function ItemRow({ item, lang, url, can, assigned, people, me, today, onDone, on
 }
 
 // ---------------------------------------------------------------- people
-function PeopleView({ people, byPerson, itemById, today, lang, onb, onProfile, onOnboard, onPush, onAssign, onCopy, onLang, onDone, onUnassign, onReopen, onNewPerson }: {
+function PeopleView({ people, byPerson, itemById, today, lang, onb, onProfile, onOnboard, onPush, onBulk, onInviteAll, onAssign, onCopy, onLang, onDone, onUnassign, onReopen, onNewPerson }: {
   people: Person[]; byPerson: Record<string, Assignment[]>; itemById: Record<string, Item>; today: string; lang: Lang
-  onb: Record<string, OnbSum>; onProfile: (pk: string) => void; onOnboard: (p: Person | null) => void; onPush: () => void
+  onb: Record<string, OnbSum>; onProfile: (pk: string) => void; onOnboard: (p: Person | null) => void; onPush: () => void; onBulk: () => void; onInviteAll: (keys: string[]) => void
   onAssign: (pk: string) => void; onCopy: (p: Person) => void; onLang: (p: Person, l: Lang) => void
   onDone: (itemId: string, pk: string) => void; onUnassign: (itemId: string, pk: string) => void; onReopen: (itemId: string, pk: string) => void; onNewPerson: () => void
 }) {
   const [filter, setFilter] = useState<'all' | 'onboarding' | 'retraining' | 'pending' | 'late' | 'done'>('all')
+  // Ready for an invite: on a track, an email on file, never invited. Sending is always two taps.
+  const toInvite = people.filter(p => onb[p.key]?.track && p.email && !onb[p.key]?.invitedAt)
+  const [arming, setArming] = useState(false)
   const rows = people.map(p => {
     const as = (byPerson[p.key] || []).filter(a => itemById[a.itemId])
     const done = as.filter(a => a.completedAt).length
@@ -353,29 +366,41 @@ function PeopleView({ people, byPerson, itemById, today, lang, onb, onProfile, o
         <LeanPick value={filter} size="sm" onPick={setFilter} options={[{ v: 'all', label: lang === 'es' ? 'Todos' : 'Everyone' }, { v: 'onboarding', label: lang === 'es' ? 'Incorporándose' : 'Onboarding' }, { v: 'retraining', label: lang === 'es' ? 'Reentrenando' : 'Retraining' }, { v: 'pending', label: lang === 'es' ? 'Con pendientes' : 'Has pending' }, { v: 'late', label: lang === 'es' ? 'Vencidos' : 'Overdue' }, { v: 'done', label: lang === 'es' ? 'Al día' : 'All done' }]} />
         <button onClick={onPush} className={`ml-auto ${btn('ghost')}`}><ClipboardCheck size={14} /> {lang === 'es' ? 'Publicar horario' : 'Post schedule'}</button>
         <button onClick={onNewPerson} className={btn('ghost')}><Users size={14} /> {lang === 'es' ? 'Asignar' : 'Assign'}</button>
+        <button onClick={onBulk} className={btn('ghost')}><Users size={14} /> {lang === 'es' ? 'Agregar equipo' : 'Add team from roster'}</button>
         <button onClick={() => onOnboard(null)} className={btn()}><Plus size={14} /> {lang === 'es' ? 'Incorporar' : 'Onboard new hire'}</button>
       </div>
+      {toInvite.length ? (
+        <div className="mb-3 flex items-center gap-2 flex-wrap rounded-xl border border-line bg-white px-3 py-2 text-[12.5px]">
+          <span><b>{toInvite.length}</b> {lang === 'es' ? 'sin invitar. Nadie recibe correo hasta que lo envíes.' : 'not invited yet. Nobody is emailed until you send it.'}</span>
+          {arming ? <>
+            <span className="ml-auto font-semibold text-rose-700">{lang === 'es' ? `¿Enviar ${toInvite.length} correos ahora?` : `Email ${toInvite.length} people their portal link now?`}</span>
+            <button onClick={() => setArming(false)} className={btn('ghost')}>{lang === 'es' ? 'No' : 'No'}</button>
+            <button onClick={() => { setArming(false); onInviteAll(toInvite.map(p => p.key)) }} className={btn()}>{lang === 'es' ? 'Sí, enviar' : 'Yes, send'}</button>
+          </> : <button onClick={() => setArming(true)} className={`ml-auto ${btn('ghost')}`}>{lang === 'es' ? 'Enviar invitaciones…' : 'Send invites…'}</button>}
+        </div>
+      ) : null}
       {!rows.length ? <LeanEmpty>{people.length ? (lang === 'es' ? 'Nadie con ese filtro.' : 'Nobody matches that filter.') : (lang === 'es' ? 'Nadie tiene capacitación asignada todavía.' : 'Nobody has training assigned yet. Assign a video to get started.')}</LeanEmpty> : (
         <LeanList>
           {rows.map(({ p, as, done, late, pending }) => (
             <LeanRow key={p.key}
-              lead={<button onClick={() => onProfile(p.key)} className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-ink text-white px-2.5 py-1.5 text-[12px] font-semibold">{lang === 'es' ? 'Perfil' : 'Profile'}</button>}
+              lead={<span className="shrink-0 inline-flex items-center gap-1"><button onClick={() => onProfile(p.key)} className="inline-flex items-center gap-1 rounded-lg bg-ink text-white px-2.5 py-1.5 text-[12px] font-semibold">{lang === 'es' ? 'Perfil' : 'Profile'}</button><a href={'/learn/' + p.code + '?preview=1'} target="_blank" rel="noopener noreferrer" title={lang === 'es' ? 'Ver su portal como lo ve' : 'See their portal exactly as they see it. Nothing is saved or logged.'} className="inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[12px] font-semibold hover:bg-app">Portal</a></span>}
               name={p.name}
               meta={[p.dept ? cap(p.dept) : null, p.market ? cap(p.market) : null, p.email].filter(Boolean).join(' · ')}
               tags={<>
                 {onb[p.key]?.track ? (onb[p.key].onboardedAt ? <Tag tone="emerald" title="Apps, training, quizzes and handbook all done">{lang === 'es' ? 'Incorporado' : 'Onboarded'}</Tag> : <Tag tone="amber" title={`Apps ${onb[p.key].apps}/4 · handbook ${onb[p.key].ack ? 'signed' : 'not signed'}`}>{lang === 'es' ? 'Incorporándose' : 'Onboarding'} · {onb[p.key].apps}/4 apps</Tag>) : null}
                 {onb[p.key]?.track ? <Tag>{TRACK_OPTS.find(x => x.v === onb[p.key].track)?.label || onb[p.key].track}</Tag> : null}
+                {onb[p.key]?.track ? (onb[p.key].invitedAt ? <Tag tone="sky">{lang === 'es' ? 'Invitado' : 'Invited'} {dayShort(onb[p.key].invitedAt!.slice(0, 10))}</Tag> : <Tag tone="slate" title="Their portal exists but they have not been emailed">{lang === 'es' ? 'Sin invitar' : 'Not invited'}</Tag>) : null}
                 {onb[p.key]?.openIssues ? <Tag tone="rose">{lang === 'es' ? 'Reentrenando' : 'Retraining'}</Tag> : null}
                 <Tag tone={as.length && pending === 0 ? 'emerald' : late ? 'rose' : pending ? 'amber' : 'slate'} title="Done of assigned">{done}/{as.length}</Tag>
                 {late ? <Tag tone="rose">{late} {lang === 'es' ? 'vencidos' : 'late'}</Tag> : null}
                 <Tag title="The language their link opens in">{p.lang.toUpperCase()}</Tag>
-                {!p.email ? <Tag tone="sky" title="No Lighthouse login — reaches them through their personal link">{lang === 'es' ? 'enlace' : 'link'}</Tag> : null}
+                {!p.email ? <Tag tone="amber" title="No email on file. Add one in their profile, or share their link.">{lang === 'es' ? 'sin correo' : 'no email'}</Tag> : null}
               </>}
               actions={<>
                 <IconBtn title={lang === 'es' ? 'Asignar' : 'Assign training'} onClick={() => onAssign(p.key)}><Plus size={14} /></IconBtn>
                 {!onb[p.key]?.track ? <IconBtn title={lang === 'es' ? 'Incorporar' : 'Start onboarding'} onClick={() => onOnboard(p)}><Users size={14} /></IconBtn> : null}
                 <IconBtn title={lang === 'es' ? 'Copiar su enlace personal' : 'Copy their personal link'} onClick={() => onCopy(p)}><Copy size={14} /></IconBtn>
-                <IconBtn title={lang === 'es' ? 'Abrir su página' : 'Open their page'} href={'/learn/' + p.code}><Link2 size={14} /></IconBtn>
+                
               </>}
             >
               <div className="flex items-center gap-2 flex-wrap text-[12px] text-muted">

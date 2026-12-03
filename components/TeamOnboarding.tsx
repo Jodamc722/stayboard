@@ -60,6 +60,7 @@ export function ProfileSheet({ personKey, items, onClose, say }: { personKey: st
     throw new Error('Only they can do that, from their own page.')
   }
   const invite = async () => {
+    if (!window.confirm(`Email ${data?.person.name || 'them'} their portal link now?`)) return
     setBusy('invite')
     try { await member({ action: 'invite', personKey }); say('Invite emailed.'); load() } catch (e: any) { say(e?.message || String(e)) } finally { setBusy(null) }
   }
@@ -79,7 +80,7 @@ export function ProfileSheet({ personKey, items, onClose, say }: { personKey: st
         <div className="flex items-center gap-2 flex-wrap mb-3">
           <button onClick={invite} disabled={!!busy || !data.person.email} title={data.person.email ? `Email ${data.person.email} their page` : 'Add an email first (Onboard)'} className={btn('ghost')}>{busy === 'invite' ? <Loader2 size={13} className="animate-spin" /> : <Mail size={13} />} {data.onboarding.invitedAt ? 'Resend invite' : 'Email invite'}</button>
           <button onClick={async () => { try { await navigator.clipboard.writeText(link); say('Link copied.') } catch { say(link) } }} className={btn('ghost')}><Copy size={13} /> Copy their link</button>
-          <a href={link} target="_blank" rel="noopener noreferrer" className={btn('ghost')}><Link2 size={13} /> Open as them</a>
+          <a href={link + '?preview=1'} target="_blank" rel="noopener noreferrer" className={btn()}><Link2 size={13} /> See their portal</a>
           <span className="ml-auto"><LeanPick<Lang> value={lang} size="sm" onPick={setLang} options={[{ v: 'en', label: 'EN' }, { v: 'es', label: 'ES' }]} /></span>
         </div>
         <MemberProfile data={data} lang={lang} mode="manager" act={act} onChanged={load}
@@ -136,7 +137,7 @@ function RetrainForm({ personKey, name, items, training, onSent }: { personKey: 
 
 // ---------------------------------------------------------------- a new hire
 export function OnboardSheet({ preset, candidates, onClose, onDone }: { preset?: { key?: string; name?: string; email?: string | null; market?: string | null } | null; candidates: { key: string; name: string; email: string | null; market: string | null; dept: string | null }[]; onClose: () => void; onDone: (m: string, key: string) => void }) {
-  const [f, setF] = useState({ key: preset?.key || '', name: preset?.name || '', email: preset?.email || '', phone: '', track: 'housekeeping', market: preset?.market || 'Miami', lang: 'es' as Lang, startDate: todayET() })
+  const [f, setF] = useState({ key: preset?.key || '', name: preset?.name || '', email: preset?.email || '', phone: '', track: 'housekeeping', market: preset?.market || 'Miami', lang: 'es' as Lang, startDate: todayET(), invite: false })
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -146,12 +147,12 @@ export function OnboardSheet({ preset, candidates, onClose, onDone }: { preset?:
     setBusy(true); setErr('')
     try {
       const r = await member({ action: 'onboard', ...f })
-      onDone(`${f.name} is onboarding: ${r.assigned} training item${r.assigned === 1 ? '' : 's'} assigned${r.emailed ? ', invite emailed' : r.emailError ? ` — invite not sent: ${r.emailError}` : ' — no email, share their link'}.`, r.person.key)
+      onDone(`${f.name} is onboarding: ${r.assigned} training item${r.assigned === 1 ? '' : 's'} assigned${r.emailed ? ', invite emailed' : r.emailError ? `. Invite not sent: ${r.emailError}` : '. No email sent'}.`, r.person.key)
     } catch (e: any) { setErr(e?.message || String(e)) } finally { setBusy(false) }
   }
   return (
-    <Sheet open onClose={onClose} title="Onboard a team member" subtitle="Their track's training is assigned and their page is emailed to them."
-      footer={<div className="flex items-center justify-between gap-2">{err ? <span className="text-[12px] text-rose-700">{err}</span> : <span className="text-[12px] text-muted">Due a week from the start date.</span>}<div className="flex gap-2"><button onClick={onClose} className={btn('ghost')}>Cancel</button><button onClick={go} disabled={busy || !f.name.trim()} className={btn()}>{busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Onboard + email</button></div></div>}>
+    <Sheet open onClose={onClose} title="Onboard a team member" subtitle="Their track's training is assigned and their portal is created. The invite email is your call."
+      footer={<div className="flex items-center justify-between gap-2">{err ? <span className="text-[12px] text-rose-700">{err}</span> : <span className="text-[12px] text-muted">Due a week from the start date.</span>}<div className="flex gap-2"><button onClick={onClose} className={btn('ghost')}>Cancel</button><button onClick={go} disabled={busy || !f.name.trim()} className={btn()}>{busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} {f.invite ? 'Add + email invite' : 'Add, no email'}</button></div></div>}>
       <div className="space-y-4">
         {!preset?.key ? <div>
           <Label hint="already on the roster? pick them so their hours and tasks match">Find on the roster</Label>
@@ -169,7 +170,53 @@ export function OnboardSheet({ preset, candidates, onClose, onDone }: { preset?:
           <div><Label>Market</Label><LeanPick value={f.market} size="sm" onPick={v => set('market', v)} options={MARKETS.map(m => ({ v: m, label: m }))} /></div>
           <div><Label>Language</Label><LeanPick<Lang> value={f.lang} size="sm" onPick={v => set('lang', v)} options={[{ v: 'es', label: 'Español' }, { v: 'en', label: 'English' }]} /></div>
         </div>
+        <div><Label hint="you can send it later from People">Invite email</Label><LeanPick value={f.invite ? 'yes' : 'no'} size="sm" onPick={v => set('invite', v === 'yes')} options={[{ v: 'no', label: 'Not yet' }, { v: 'yes', label: 'Email it now' }]} /></div>
         {f.key ? <p className="text-[12px] text-muted">Linked to roster record <b>{f.key}</b>.</p> : null}
+      </div>
+    </Sheet>
+  )
+}
+
+// ---------------------------------------------------------------- the team we already have
+const DEPT_OF: Record<string, string[]> = { housekeeping: ['housekeeping'], maintenance: ['maintenance'], ops: ['supervision'], ccs_admin: ['ccs', 'office'] }
+type BulkRow = { key: string; name: string; email: string; market: string; on: boolean }
+/** Add people already on the roster, a whole team at a time. Nothing is emailed from here. */
+export function BulkSheet({ candidates, haveKeys, onClose, onDone }: { candidates: { key: string; name: string; email: string | null; market: string | null; dept: string | null }[]; haveKeys: string[]; onClose: () => void; onDone: (m: string) => void }) {
+  const [track, setTrack] = useState('housekeeping')
+  const [rows, setRows] = useState<BulkRow[]>([])
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    const depts = DEPT_OF[track] || []
+    setRows(candidates.filter(c => depts.indexOf(String(c.dept || '').toLowerCase()) >= 0 && haveKeys.indexOf(c.key) < 0)
+      .map(c => ({ key: c.key, name: c.name, email: c.email || '', market: /brow/i.test(c.market || '') ? 'Broward' : /north|vendor/i.test(c.market || '') ? 'North' : 'Miami', on: true })))
+  }, [track, candidates, haveKeys])
+  const upd = (k: string, patch: Partial<BulkRow>) => setRows(rs => rs.map(r => r.key === k ? { ...r, ...patch } : r))
+  const picked = rows.filter(r => r.on)
+  const go = async () => {
+    setBusy(true); setErr('')
+    try {
+      const r = await member({ action: 'onboard.bulk', people: picked.map(p => ({ key: p.key, name: p.name, email: p.email.trim() || null, track, market: p.market, lang: 'es' })) })
+      onDone(`${r.added.length} added, no emails sent${r.failed?.length ? `. Not added: ${r.failed.map((f: any) => `${f.name} (${f.error})`).join(', ')}` : ''}.`)
+    } catch (e: any) { setErr(e?.message || String(e)) } finally { setBusy(false) }
+  }
+  return (
+    <Sheet open onClose={onClose} wide title="Add the team from the roster" subtitle="Everyone on the staff roster who is not in training yet. Their portal is created and their track is assigned. Nobody is emailed."
+      footer={<div className="flex items-center justify-between gap-2">{err ? <span className="text-[12px] text-rose-700">{err}</span> : <span className="text-[12px] text-muted">{picked.filter(p => !p.email.trim()).length} of {picked.length} have no email yet.</span>}<div className="flex gap-2"><button onClick={onClose} className={btn('ghost')}>Cancel</button><button onClick={go} disabled={busy || !picked.length} className={btn()}>{busy ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Add {picked.length}, no email</button></div></div>}>
+      <div className="space-y-3">
+        <div><Label>Team</Label><LeanPick value={track} size="sm" onPick={setTrack} options={TRACKS} /></div>
+        {!rows.length ? <p className="text-[13px] text-muted py-6 text-center">Everyone on this team is already in.</p> : (
+          <ul className="divide-y divide-line rounded-xl border border-line bg-white">
+            {rows.map(r => (
+              <li key={r.key} className={`flex items-center gap-2 px-3 py-2 text-[13px] flex-wrap ${r.on ? '' : 'opacity-50'}`}>
+                <button type="button" onClick={() => upd(r.key, { on: !r.on })} title={r.on ? 'Leave out' : 'Include'} className={`w-6 h-6 rounded-md border inline-flex items-center justify-center shrink-0 ${r.on ? 'bg-ink border-ink text-white' : 'border-line bg-white'}`}>{r.on ? <Check size={13} /> : null}</button>
+                <span className="font-semibold w-48 truncate">{r.name}</span>
+                <input type="email" value={r.email} onChange={e => upd(r.key, { email: e.target.value })} placeholder="email" className={field + ' !py-1.5 flex-1 min-w-[12rem]'} />
+                <LeanPick value={r.market} size="sm" onPick={v => upd(r.key, { market: v })} options={MARKETS.map(m => ({ v: m, label: m }))} />
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </Sheet>
   )

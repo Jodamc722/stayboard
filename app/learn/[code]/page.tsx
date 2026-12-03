@@ -5,6 +5,6 @@ import { LearnPage } from '@/components/LearnPage'
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Training — Stay Hospitality' }
 
-export default function Learn({ params }: { params: { code: string } }) {
-  return <LearnPage code={params.code} />
+export default function Learn({ params, searchParams }: { params: { code: string }; searchParams?: { preview?: string } }) {
+  return <LearnPage code={params.code} preview={searchParams?.preview === '1'} />
 }
