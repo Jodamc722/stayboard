@@ -105,7 +105,9 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
       const body = await r.text().catch(() => '')
       throw new Error(`Guesty ${path} ${r.status}: ${body.slice(0, 300)}`)
     }
-    return r.json() as Promise<T>
+    // Some writes (a webhook subscription's PUT) answer 200 with nothing in the body: that is a success, not a parse error.
+    const text = await r.text()
+    return (text.trim() ? JSON.parse(text) : {}) as T
   }
 }
 
