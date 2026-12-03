@@ -155,8 +155,8 @@ async function cbBlocks(from: string, to: string): Promise<CbBlock[]> {
         const end = D.test(endDay) && D.test(start) && endDay > start ? iso(ms(endDay) - DAY) : start
         seen.set(id, { id, reason: s(b.roomBlockReason || b.reason), type: s(b.roomBlockType || b.type), start, end, roomIds: (Array.isArray(b.rooms) ? b.rooms : []).map((r: any) => s(r.roomID)).filter(Boolean) })
       }
-      // Fewer than a page: the last one. A page with nothing new on it means Cloudbeds ignored the page number.
-      if (rows.length < 20 || (rows.length < CB_PAGE && rows.length !== 20) || !fresh) break
+      // The last page is the one that adds nothing. The page size Cloudbeds really uses is not assumed (it may cap what is asked for).
+      if (!rows.length || !fresh) break
     }
   }
   for (let i = 0; i < wins.length; i += 4) await Promise.all(wins.slice(i, i + 4).map(win))
@@ -357,7 +357,15 @@ export async function reconcileRoom(room: string, from: string, to: string, by: 
   // The shared read, if it is under a minute old: when it shows nothing to do and no double booking, the room is done without a lock or a write.
   const shared = pre?.cb && pre?.gy && Date.now() - pre.cb.at < 60_000 ? pre : undefined
   if (shared) {
-    try { const R = await readRoom(room, from, to, shared), p = plan(R, from, to, opts.protect); if (!describe(room, p).length && !p.conflicts.length) return { room, did: [], conflicts: [], nights: R.nights, ms: Date.now() - t0, verified: true } }
+    try {
+      const R = await readRoom(room, from, to, shared), p = plan(R, from, to, opts.protect)
+      if (!describe(room, p).length) {
+        // Nothing to write. A double booking is told to a person (once per night it starts on) and the room is left alone:
+        // it used to take the lock and read both systems again on every pass, for every double-booked room.
+        if (p.conflicts.length) await alert(`double|${room}|${p.conflicts[0].date}`, `Double booking: room ${room}, ${runs(p.conflicts.map(n => n.date)).map(([a, b]) => a === b ? a : `${a} → ${b}`).join(', ')}`, `Guesty and Cloudbeds each have a guest in room ${room} on ${p.conflicts.length === 1 ? 'this night' : 'these nights'}. ${p.conflicts[0].detail || ''} Nothing was changed; one of the two has to be moved.`)
+        return { room, did: [], conflicts: says(p), nights: R.nights, ms: Date.now() - t0, verified: true }
+      }
+    }
     catch { /* the room is read on its own below */ }
   }
   if (!(await lock(room))) { await setPending(room, 'busy: another run held the room for 20 seconds'); throw new Error(`Room ${room} is busy; it will be retried.`) }
@@ -397,7 +405,7 @@ export async function reconcileRoom(room: string, from: string, to: string, by: 
       verified = !left.addCb.length && !left.removeCb.length && !left.close.length && !left.open.length
       await note(room, [...did, ...conflicts.map(c => 'DOUBLE BOOKING ' + c), verified ? '' : 'NOT CONFIRMED on read-back'].filter(Boolean).join(' · '), by)
       if (!verified) { await alert(`verify|${room}|${new Date().toISOString().slice(0, 13)}`, `Calendar link: room ${room} did not confirm`, `A change was written for room ${room} but reading it back did not show it. It is being retried; check the room in both systems.`); throw new Error('Written, but the read-back did not show it.') }
-    } else if (conflicts.length) await note(room, conflicts.map(c => 'DOUBLE BOOKING ' + c).join(' · '), by)
+    }
     await setPendingIf(room)
     return { room, did, conflicts, nights, ms: Date.now() - t0, verified }
   } catch (e: any) {
@@ -415,24 +423,71 @@ function describe(room: string, p: ReturnType<typeof plan>): string[] {
 }
 
 /**
+ * ONE PASS OVER THE LINKED ROOMS AT A TIME, whoever asks (the Cloudbeds trigger, the sync that follows every Cloudbeds
+ * message, the half-hourly safety net, Refresh). With all 53 rooms linked several of these ran at once: each read both
+ * systems for the whole year, rooms were written by two runs at the same moment (which left odd blocks behind that the
+ * next pass took off and put back), and Cloudbeds and Guesty stopped answering (2026-12-03). A caller that finds a
+ * pass running leaves a note ("look again") and goes; the running pass is followed by one more.
+ */
+const PASS = `${KEY}_cbpass`, AGAIN = `${KEY}_cbpass_again`
+const stamp = () => new Date().toISOString()
+const passRow = (key: string) => ({ key, value: JSON.stringify({ at: stamp() }), updated_by: 'calendar-link', updated_at: stamp() })
+async function takePass(): Promise<boolean> {
+  const db = supabaseAdmin()
+  if (!(await db.from('app_settings').insert(passRow(PASS))).error) return true
+  // A pass that died without letting go is taken over after four minutes.
+  const { data } = await db.from('app_settings').delete().eq('key', PASS).lt('updated_at', new Date(Date.now() - 240_000).toISOString()).select('key')
+  return !!data?.length && !(await db.from('app_settings').insert(passRow(PASS))).error
+}
+const dropPass = () => supabaseAdmin().from('app_settings').delete().eq('key', PASS).then(() => null, () => null)
+const askAgain = () => supabaseAdmin().from('app_settings').upsert(passRow(AGAIN), { onConflict: 'key' }).then(() => null, () => null)
+/** Was "look again" left while a pass ran? Reading it clears it. */
+async function wantedAgain(): Promise<boolean> {
+  const { data } = await supabaseAdmin().from('app_settings').delete().eq('key', AGAIN).select('key').then(r => r, () => ({ data: null as any }))
+  return !!data?.length
+}
+
+/**
+ * The safety net (the Garden sync) runs a pass at most every 25 minutes. The sync itself now follows every Cloudbeds
+ * message, as often as once a minute, and the trigger already runs its own pass for each of those.
+ */
+export async function safetyNetDue(): Promise<boolean> {
+  const key = `${KEY}_net`, db = supabaseAdmin()
+  const { data } = await db.from('app_settings').select('updated_at').eq('key', key).maybeSingle().then(r => r, () => ({ data: null as any }))
+  if (data?.updated_at && Date.now() - Date.parse(data.updated_at) < 25 * 60_000) return false
+  await db.from('app_settings').upsert(passRow(key), { onConflict: 'key' }).then(() => null, () => null)
+  return true
+}
+
+/**
  * Every linked room over [from, to] — the Refresh button, the half-hourly safety net and the Cloudbeds trigger.
  * Both systems are read ONCE for all the rooms; a room that read shows in step is done there and then. Only a room
- * with something to do takes its lock and reads again for itself.
+ * with something to write takes its lock and reads again for itself.
+ *
+ * If either shared read fails, the pass stops there. It used to let every room read both systems for itself, which
+ * is 53 whole-year reads at the very moment Cloudbeds or Guesty was already refusing to answer.
  */
-export async function reconcileLinked(by: string, days = HORIZON_DAYS, window?: { from: string; to: string }, opts: RunOpts = {}): Promise<{ rooms: number; did: string[]; conflicts: string[]; errors: string[] }> {
+export async function reconcileLinked(by: string, days = HORIZON_DAYS, window?: { from: string; to: string }, opts: RunOpts = {}): Promise<{ rooms: number; did: string[]; conflicts: string[]; errors: string[]; skipped?: boolean }> {
   const st = await linkSettings(), from = window?.from || todayET(), to = window?.to || iso(ms(from) + days * DAY)
   const did: string[] = [], conflicts: string[] = [], errors: string[] = []
   if (!st.rooms.length) return { rooms: 0, did, conflicts, errors }
-  let map: Record<string, LinkedRoom>
-  try { map = await roomMap() } catch (e: any) { return { rooms: st.rooms.length, did, conflicts, errors: [String(e?.message || e).slice(0, 200)] } }
-  // If the shared read fails, each room still reads for itself (and fails safe by itself).
-  const [cb, gy] = await Promise.all([readCloudbeds(from, to, opts.protect ? 35 : undefined).catch(() => undefined), readGuesty(st.rooms.map(r => map[r]?.listingId).filter(Boolean) as string[], from, to).catch(() => undefined)])
-  for (let i = 0; i < st.rooms.length; i += 4) {
-    await Promise.all(st.rooms.slice(i, i + 4).map(async room => {
-      try { const r = await reconcileRoom(room, from, to, by, false, { map, st, cb, gy }, opts); did.push(...r.did.map(x => `${room}: ${x}`)); conflicts.push(...r.conflicts.map(x => `${room}: ${x}`)) }
-      catch (e: any) { errors.push(`${room}: ${String(e?.message || e).slice(0, 160)}`) }
-    }))
-  }
+  if (!(await takePass())) { await askAgain(); return { rooms: st.rooms.length, did, conflicts, errors, skipped: true } }
+  try {
+    const map = await roomMap()
+    // A whole-year pass that was asked to "look again" while it ran goes round again before letting go (twice at most).
+    for (let round = 0; round < 3; round++) {
+      if (round) { did.length = 0; conflicts.length = 0; errors.length = 0 }
+      const [cb, gy] = await Promise.all([readCloudbeds(from, to, opts.protect ? 35 : undefined), readGuesty(st.rooms.map(r => map[r]?.listingId).filter(Boolean) as string[], from, to)])
+      for (let i = 0; i < st.rooms.length; i += 2) {
+        await Promise.all(st.rooms.slice(i, i + 2).map(async room => {
+          try { const r = await reconcileRoom(room, from, to, by, false, { map, st, cb, gy }, opts); did.push(...r.did.map(x => `${room}: ${x}`)); conflicts.push(...r.conflicts.map(x => `${room}: ${x}`)) }
+          catch (e: any) { errors.push(`${room}: ${String(e?.message || e).slice(0, 160)}`) }
+        }))
+      }
+      if (window || !(await wantedAgain())) break
+    }
+  } catch (e: any) { errors.push(`Could not read both systems, so nothing was changed: ${String(e?.message || e).slice(0, 160)}`) }
+  finally { await dropPass() }
   return { rooms: st.rooms.length, did, conflicts, errors }
 }
 /** Rooms a run failed on, tried again (every five minutes). After six failures a person is told. */
@@ -477,37 +532,14 @@ export async function onGuestyEvent(listingId: string, hint?: { from?: string; t
 }
 /**
  * THE CLOUDBEDS TRIGGER. Its messages do not name the room reliably, so every linked room is checked: the named
- * nights first (protect only), then the year.
- *
- * ONE PASS AT A TIME. Every block the link writes in Cloudbeds comes back as a Cloudbeds message. With one room
- * linked that was nothing; with 53, a first sync wrote hundreds of blocks, each message started two passes over
- * every room, and the passes ran over each other until Cloudbeds and Guesty both stopped answering (2026-12-03).
- * So a message that arrives while a pass is running only leaves a note ("look again"); the running pass goes round
- * once more when it finishes. Nothing is dropped and no more than one pass runs.
+ * nights first (protect only), then the year. Every block the link writes in Cloudbeds comes back here as a message;
+ * reconcileLinked runs one pass at a time, so those only ask the running pass to go round once more.
  */
-const PASS = `${KEY}_cbpass`, AGAIN = `${KEY}_cbpass_again`
 export async function onCloudbedsEvent(hint?: { from?: string; to?: string } | null): Promise<number> {
   const st = await linkSettings(); if (!st.rooms.length) return 0
-  const db = supabaseAdmin(), now = () => new Date().toISOString()
-  const mark = () => db.from('app_settings').upsert({ key: AGAIN, value: JSON.stringify({ at: now() }), updated_by: 'calendar-link', updated_at: now() }, { onConflict: 'key' }).then(() => null, () => null)
-  const take = async () => {
-    const { error } = await db.from('app_settings').insert({ key: PASS, value: JSON.stringify({ at: now() }), updated_by: 'calendar-link', updated_at: now() })
-    if (!error) return true
-    // A pass that died without letting go is taken over after four minutes (a pass is cut off at two).
-    const { data } = await db.from('app_settings').delete().eq('key', PASS).lt('updated_at', new Date(Date.now() - 240_000).toISOString()).select('key')
-    return !!data?.length && !(await db.from('app_settings').insert({ key: PASS, value: JSON.stringify({ at: now() }), updated_by: 'calendar-link', updated_at: now() })).error
-  }
-  if (!(await take())) { await mark(); return 0 }
-  try {
-    const w = hintWindow(hint)
-    if (w) await reconcileLinked('cloudbeds trigger', HORIZON_DAYS, w, { protect: true }).catch(() => null)
-    for (let round = 0; round < 3; round++) {
-      await db.from('app_settings').delete().eq('key', AGAIN).then(() => null, () => null)
-      await reconcileLinked('cloudbeds trigger').catch(() => null)
-      const { data } = await db.from('app_settings').select('key').eq('key', AGAIN).maybeSingle()
-      if (!data) break
-    }
-  } finally { await db.from('app_settings').delete().eq('key', PASS).then(() => null, () => null) }
+  const w = hintWindow(hint)
+  if (w) { const r = await reconcileLinked('cloudbeds trigger', HORIZON_DAYS, w, { protect: true }).catch(() => null); if (r?.skipped) return 0 }
+  await reconcileLinked('cloudbeds trigger').catch(() => null)
   return st.rooms.length
 }
 
