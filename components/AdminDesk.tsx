@@ -280,14 +280,14 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
                     <li key={f.id} className="flex flex-wrap items-baseline gap-x-2">
                       <a href={'https://app.guesty.com/reservations/' + f.id + '/summary'} target="_blank" rel="noopener noreferrer" className="font-semibold text-ink hover:underline">{f.name}</a>
                       <span className="text-muted">{f.code ? f.code + ' · ' : ''}booked {shortDay(f.day)} · arrives {shortDay(f.checkIn)} · {f.nights} {f.nights === 1 ? 'night' : 'nights'}</span>
-                      <span className="ml-auto tabular-nums text-rose-700">{usd(f.charged)} of {usd(f.expected)} · {usd(f.short)} short</span>
+                      <span className="ml-auto tabular-nums text-rose-700">{usd(f.charged)}{f.bundled ? ' as a Service line' : ''} of {usd(f.expected)} · {usd(f.short)} short</span>
                     </li>
                   ))}
                 </ul>
               </LeanRow>
             ))}
           </LeanList>
-          <p className="mt-1.5 px-1 text-[11.5px] text-muted">Flagged when the fee charged is at least $20 short and under 85% of the listing's fee in Guesty. Bookings from the last {FEE_DAYS} days; owner stays and manual bookings are left out.{fees.bundled.n ? ' Not counted: ' + fees.bundled.n + ' of ' + fees.bundled.of + ' Expedia bookings have no cleaning line at all (Expedia folded it into the rate).' : ''}</p>
+          <p className="mt-1.5 px-1 text-[11.5px] text-muted">Flagged when the fee charged is at least $20 short and under 85% of the listing's fee in Guesty. Bookings from the last {FEE_DAYS} days; owner stays and manual bookings are left out.{fees.bundled.n ? ' ' + fees.bundled.n + ' of ' + fees.bundled.of + ' Expedia bookings carry the fee as one "Service" line and no cleaning fee: it is split out and counted as the cleaning fee.' : ''}</p>
         </LeanSection>
       )}
 

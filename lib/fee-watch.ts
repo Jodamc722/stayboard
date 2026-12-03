@@ -17,7 +17,7 @@ import { draft, ccLine } from './slack-queue'
 import { recordRun } from './automation-runs'
 import { FEE_EXEMPT_KEY } from './admin-desk'
 import { cleaningFeeOf } from './admin-desk-shared'
-import { FEE_WATCH_KEY, cleanState, study, decide, nextState, watchMessage, windowStart, addDays, type FBooking, type FStudy } from './fee-watch-rules'
+import { FEE_WATCH_KEY, cleanState, serviceOf, study, decide, nextState, watchMessage, windowStart, addDays, type FBooking, type FStudy } from './fee-watch-rules'
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
 const etDay = (d: Date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
@@ -30,7 +30,7 @@ async function bookings(today: string): Promise<FBooking[]> {
   const fromIso = new Date(addDays(windowStart(today), -1) + 'T00:00:00Z').toISOString()
   const [res, lst, exempt] = await Promise.all([
     // Confirmed only: a canceled booking charged nobody, and Guesty's "closed" Airbnb rows are $0 shells.
-    pageRows<any>((a, b) => sb.from('guesty_reservations').select('id, listing_id, source, nights, created_at, check_in, confirmation_code, fee:raw->money->fareCleaning')
+    pageRows<any>((a, b) => sb.from('guesty_reservations').select('id, listing_id, source, nights, created_at, check_in, confirmation_code, fee:raw->money->fareCleaning, items:raw->money->invoiceItems')
       .gte('created_at', fromIso).eq('status', 'confirmed').order('id').range(a, b)),
     pageRows<any>((a, b) => sb.from('guesty_listings').select('id, title, nickname, building, rawPrices:raw->prices, rawFinFee:raw->financials->cleaningFee').order('id').range(a, b)),
     getSettingFresh<Record<string, any>>(FEE_EXEMPT_KEY, {}).catch(() => ({} as Record<string, any>)),
@@ -41,7 +41,7 @@ async function bookings(today: string): Promise<FBooking[]> {
   for (const r of res.rows) {
     const l = L.get(str(r.listing_id))
     if (!l || !r.created_at) continue
-    out.push({ id: str(r.id), code: str(r.confirmation_code), name: l.name, building: l.building || 'Unassigned', source: str(r.source), day: etDay(new Date(r.created_at)), checkIn: str(r.check_in).slice(0, 10), nights: num(r.nights), charged: num(r.fee), listingFee: l.fee, ...((exempt || {})[str(r.listing_id)] ? { exempt: true } : {}) })
+    out.push({ id: str(r.id), code: str(r.confirmation_code), name: l.name, building: l.building || 'Unassigned', source: str(r.source), day: etDay(new Date(r.created_at)), checkIn: str(r.check_in).slice(0, 10), nights: num(r.nights), charged: num(r.fee), service: serviceOf(r.items), listingFee: l.fee, ...((exempt || {})[str(r.listing_id)] ? { exempt: true } : {}) })
   }
   return out
 }

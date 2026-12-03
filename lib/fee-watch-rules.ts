@@ -10,10 +10,15 @@
 // it is at least $MIN_SHORT short AND under PCT of the listing's fee, so a channel that rounds a fee
 // a few dollars down is not a flag and a fee a fifth low is. Short = listing fee − charged.
 //
+// THE BUNDLED FEE (Jon, 2026-12-02: "if the bulk fee is less than normal, we have to split it out, it
+// should flag cleaning fee error"). Expedia sends many bookings with no cleaning fee and one "Service"
+// line that carries it instead (every Expedia booking since Nov 29, 2026). That line is split out and
+// counted as the cleaning fee: charged = cleaning fee + Service line. A booking whose Service line is
+// $18 on a $140 listing is the same error as an $18 cleaning fee, and is flagged the same way; so is
+// an Expedia booking with neither line.
+//
 // NOT FLAGGED: owner stays and bookings typed in by hand (no fee is expected), a listing marked "no
-// fee needed" on the Listing desk, a listing with no fee at all (the listing watch already says so),
-// and an Expedia booking with NO cleaning line: Expedia folds the fee into the rate on those, so
-// there is nothing to compare. They are counted and the count is shown.
+// fee needed" on the Listing desk, and a listing with no fee at all (the listing watch already says so).
 //
 // WHEN IT SPEAKS. Once for each new flagged booking, and on Mondays while any are in the window.
 export const FEE_WATCH_KEY = 'fee_watch'
@@ -21,8 +26,8 @@ export const FEE_DAYS = 30
 export const MIN_SHORT = 20
 export const PCT = 0.85
 
-export type FBooking = { id: string; code: string; name: string; building: string; source: string; day: string; checkIn: string; nights: number; charged: number; listingFee: number | null; exempt?: boolean }
-export type FFlag = { id: string; code: string; name: string; building: string; channel: string; day: string; checkIn: string; nights: number; charged: number; expected: number; short: number }
+export type FBooking = { id: string; code: string; name: string; building: string; source: string; day: string; checkIn: string; nights: number; charged: number; service?: number; listingFee: number | null; exempt?: boolean }
+export type FFlag = { id: string; code: string; name: string; building: string; channel: string; day: string; checkIn: string; nights: number; charged: number; expected: number; short: number; bundled?: boolean }
 export type FGroup = { key: string; building: string; channel: string; n: number; short: number; minCharged: number; maxCharged: number; minExpected: number; maxExpected: number; first: string; last: string }
 export type FStudy = { from: string; to: string; looked: number; flags: FFlag[]; groups: FGroup[]; short: number; bundled: { n: number; of: number } }
 export type FState = { seen: Record<string, string>; lastDay: string; lastRun: string | null; lastError: string | null; last: FStudy | null }
@@ -44,15 +49,22 @@ export function channelOf(source: unknown): string {
 /** No cleaning fee is expected on these: the owner's own stay, and a booking the team typed in. */
 export const noFeeExpected = (source: unknown) => /^(owner|manual)/i.test(String(source || '').trim())
 
+/** The bundled fee on a booking: its "Service" invoice lines, added up. Guesty lists the line at 0 on bookings that itemize the cleaning fee. */
+export function serviceOf(items: unknown): number {
+  if (!Array.isArray(items)) return 0
+  let t = 0
+  for (const i of items) { if (i && /^service\b/i.test(String(i.title || '').trim())) { const a = Number(i.amount); if (Number.isFinite(a) && a > 0) t += a } }
+  return r2(t)
+}
+
 /** The flag for one booking, or null. */
 export function flagOf(b: FBooking): FFlag | null {
-  const expected = Number(b.listingFee) || 0, charged = Number(b.charged) || 0
+  const expected = Number(b.listingFee) || 0, service = Math.max(0, Number(b.service) || 0), charged = (Number(b.charged) || 0) + service
   if (expected <= 0 || b.exempt || noFeeExpected(b.source)) return null
   const channel = channelOf(b.source)
-  if (charged <= 0 && channel === 'Expedia') return null
   const short = r2(expected - charged)
   if (short < MIN_SHORT || charged >= expected * PCT) return null
-  return { id: b.id, code: b.code, name: b.name, building: b.building, channel, day: b.day, checkIn: b.checkIn, nights: b.nights, charged: r2(charged), expected: r2(expected), short }
+  return { id: b.id, code: b.code, name: b.name, building: b.building, channel, day: b.day, checkIn: b.checkIn, nights: b.nights, charged: r2(charged), expected: r2(expected), short, ...(service > 0 ? { bundled: true } : {}) }
 }
 
 export function study(bookings: FBooking[], today: string): FStudy {
@@ -75,7 +87,7 @@ export function study(bookings: FBooking[], today: string): FStudy {
     from, to: today, looked: inWin.length, flags,
     groups: Array.from(by.values()).sort((a, b) => b.short - a.short || a.key.localeCompare(b.key)),
     short: r2(flags.reduce((s, f) => s + f.short, 0)),
-    bundled: { n: exp.filter(b => !(Number(b.charged) > 0)).length, of: exp.length },
+    bundled: { n: exp.filter(b => Number(b.service) > 0).length, of: exp.length },
   }
 }
 
@@ -117,10 +129,10 @@ export function watchMessage(s: FStudy, fresh: string[], appUrl: string, cc = ''
   if (fresh.length && fresh.length < n) {
     out.push('*New:*')
     const fr = s.flags.filter(f => isNew.has(f.id))
-    for (const f of fr.slice(0, MAX_NEW)) out.push('• ' + esc(f.name) + ' · ' + esc(f.channel) + (f.code ? ' ' + esc(f.code) : '') + ' · charged ' + usd(f.charged) + ' of ' + usd(f.expected) + ' · arrives ' + shortDay(f.checkIn))
+    for (const f of fr.slice(0, MAX_NEW)) out.push('• ' + esc(f.name) + ' · ' + esc(f.channel) + (f.code ? ' ' + esc(f.code) : '') + ' · charged ' + usd(f.charged) + (f.bundled ? ' (as a Service line)' : '') + ' of ' + usd(f.expected) + ' · arrives ' + shortDay(f.checkIn))
     if (fr.length > MAX_NEW) out.push('…and ' + (fr.length - MAX_NEW) + ' more')
   }
-  if (s.bundled.n) out.push('Not counted: ' + s.bundled.n + ' of ' + s.bundled.of + ' Expedia bookings have no cleaning line at all (Expedia folded it into the rate), so there is nothing to compare.')
+  if (s.bundled.n) out.push(s.bundled.n + ' of ' + s.bundled.of + ' Expedia bookings carry the fee as one "Service" line and no cleaning fee. It is split out and counted as the cleaning fee here.')
   out.push('Bookings made in the last ' + FEE_DAYS + ' days, each against the cleaning fee on its listing in Guesty. The fee a channel charges is set on that channel: check it there and in Guesty before more bookings come in.')
   out.push('<' + appUrl + '/admin|Open the list>' + (cc && fresh.length ? '\n' + cc : ''))
   return { body: out.join('\n'), summary }

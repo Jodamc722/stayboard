@@ -237,7 +237,7 @@ export const AUTOMATIONS: AutomationDef[] = [
     receipt: 'automation_runs',
     notes: 'lib/expedia-watch.ts. One Slack event with its own switch in Users → Slack alerts: Expedia promotion or a jump in bookings. The same picture is on the Listing desk. Calls no model.' },
   { key: 'fee-watch', label: 'Cleaning fee watch — bookings that came in with a low fee', area: 'ops', path: '/api/cron/fee-watch',
-    what: 'Every two hours: checks the cleaning fee on every confirmed booking made in the last 30 days against the cleaning fee on its listing in Guesty. A booking is flagged when the fee charged is at least $20 short and under 85% of the listing\'s fee. Tells the leadership room once for each new flagged booking, and on Mondays while any remain. Owner stays, manual bookings, listings marked "no fee needed" and Expedia bookings with no cleaning line at all are not flagged.',
+    what: 'Every two hours: checks the cleaning fee on every confirmed booking made in the last 30 days against the cleaning fee on its listing in Guesty. A booking is flagged when the fee charged is at least $20 short and under 85% of the listing\'s fee. Tells the leadership room once for each new flagged booking, and on Mondays while any remain. Expedia\'s bundled "Service" line is split out and counted as the cleaning fee. Owner stays, manual bookings and listings marked "no fee needed" are not flagged.',
     receipt: 'automation_runs',
     notes: 'lib/fee-watch.ts, rules in lib/fee-watch-rules.ts. One Slack event with its own switch in Users → Slack alerts: Booking with a low cleaning fee. The same list is on the Listing desk. Calls no model and does not call Guesty.' },
   { key: 'mail-review', label: 'Email review', area: 'ops', path: '/api/cron/mail-review',
