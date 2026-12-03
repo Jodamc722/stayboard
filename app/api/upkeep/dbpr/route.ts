@@ -1,7 +1,9 @@
 // THE DBPR INSPECTION CHECKLIST on the Upkeep page (lib/dbpr; Jon, 2026-12-02).
 // GET  → every building on the list with its open round, line by line, and what the page may add.
 // POST { op }:
-//   mark    { place, item, state: 'done' | 'needed' | 'na' | null, note }  one line (edit)
+//   mark    { place, item, state: 'done' | 'needed' | 'na' | null, note, initials }  one line, signed (edit)
+//   photo   { place, item, url, remove }   a photo on a line, after /api/upkeep/dbpr/photo stored it (edit)
+//   schedule { place, date }          an inspection is on the calendar: open the round, finish by the day before (full)
 //   close   { place }                 every line is checked: close the round, complete the Breezeway task (edit)
 //   place   { id | ref, on, everyDays, withinDays, people }   add a building or change its settings (full)
 //   start   { place }                 open a round now (full)
@@ -10,7 +12,7 @@
 // Gated by the 'dbpr' key (lib/features.ts): view reads, edit does the inspection, full runs the list.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
-import { dbprView, markDbpr, closeDbpr, saveDbprPlace, removeDbprPlace, startDbpr, runDbpr, dbprBuildings } from '@/lib/dbpr'
+import { dbprView, markDbpr, closeDbpr, saveDbprPlace, removeDbprPlace, startDbpr, runDbpr, dbprBuildings, photoDbpr, scheduleDbpr } from '@/lib/dbpr'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -28,13 +30,20 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({} as any))
   const op = String(body?.op || '')
-  const gate = await requireLevel('dbpr', op === 'mark' || op === 'close' ? 'edit' : 'full')
+  const gate = await requireLevel('dbpr', op === 'mark' || op === 'close' || op === 'photo' ? 'edit' : 'full')
   if (!gate.ok) return gate.res
   const by = String(gate.access.email || 'dbpr')
   const done = (v: any) => NextResponse.json({ ...v, ...levelOf(gate.access), me: by }, { status: v.ok === false ? 400 : 200 })
   if (op === 'mark') {
     const state = body.state === 'done' || body.state === 'needed' || body.state === 'na' ? body.state : null
-    return done(await markDbpr({ place: String(body.place || ''), item: String(body.item || ''), state, note: String(body.note || '') }, by))
+    return done(await markDbpr({ place: String(body.place || ''), item: String(body.item || ''), state, note: String(body.note || ''), initials: String(body.initials || '') }, by))
+  }
+  if (op === 'photo') return done(await photoDbpr({ place: String(body.place || ''), item: String(body.item || ''), url: String(body.url || ''), remove: body.remove === true }, by))
+  if (op === 'schedule') {
+    const v = await scheduleDbpr(String(body.place || ''), String(body.date || ''), by)
+    let run = null
+    if (v.ok) { try { run = await runDbpr({ only: String(body.place || ''), by }) } catch { run = null } }
+    return done(run ? { ...(await dbprView(by)), run } : v)
   }
   if (op === 'close') return done(await closeDbpr(String(body.place || ''), by))
   if (op === 'place') {

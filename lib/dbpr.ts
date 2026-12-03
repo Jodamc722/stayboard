@@ -18,9 +18,9 @@ import { supabaseAdmin } from './supabase-admin'
 import { getSettingFresh, setSetting } from './app-settings'
 import { getNoService, skipsInspectionsIn } from './no-service'
 import { isTaskDone, isTaskGone } from './task-categories'
-import { breezewayConfigured, createBreezewayTask, updateBreezewayTask, completeBreezewayTask, cancelBreezewayTask, createBreezewayComment } from './breezeway'
+import { breezewayConfigured, createBreezewayTask, updateBreezewayTask, completeBreezewayTask, cancelBreezewayTask, createBreezewayComment, reopenBreezewayTask } from './breezeway'
 import { homeForBuilding, placeOptions, ymdET } from './site-programs'
-import { DBPR_KEY, DBPR_FORM_URL, cleanState, cleanPlace, itemsOf, progress, step, openRound, markItem, finishRound, lateDays, nextDue, taskTitle, taskNote, isOurTitle, slug, DEFAULT_EVERY_DAYS, DEFAULT_WITHIN_DAYS, type DbprState, type DbprPlace, type DbprItem, type MarkState, type Progress } from './dbpr-rules'
+import { DBPR_KEY, DBPR_FORM_URL, cleanState, cleanPlace, itemsOf, progress, step, openRound, markItem, finishRound, lateDays, scheduleInspection, addPhoto, removePhoto, nextDue, taskTitle, taskNote, isOurTitle, slug, DEFAULT_EVERY_DAYS, DEFAULT_WITHIN_DAYS, type DbprState, type DbprPlace, type DbprItem, type MarkState, type Progress } from './dbpr-rules'
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
 const str = (v: any) => (v == null ? '' : String(v)).trim()
@@ -69,11 +69,42 @@ export async function dbprView(by = 'dbpr'): Promise<DbprView> {
 }
 
 /** Mark one line Completed, Needed or Not applicable (state null clears it). Never closes the round: closing is its own step. */
-export async function markDbpr(input: { place: string; item: string; state: MarkState | null; note?: string }, by: string): Promise<DbprView> {
+export async function markDbpr(input: { place: string; item: string; state: MarkState | null; note?: string; initials?: string }, by: string): Promise<DbprView> {
   const st = await load(), day = ymdET(new Date()), items = itemsOf(st)
   const i = st.places.findIndex(p => p.id === slug(input.place))
   if (i < 0) return { ...viewOf(st, day), ok: false, error: 'That building is not on the DBPR list.' }
-  const r = markItem(st.places[i], items, slug(input.item), input.state, by, new Date().toISOString(), input.note)
+  const r = markItem(st.places[i], items, slug(input.item), input.state, by, new Date().toISOString(), input.note, input.initials)
+  if (!r.ok) return { ...viewOf(st, day), ok: false, error: r.error }
+  st.places[i] = r.place
+  const w = await save(st, by)
+  return w.ok ? viewOf(st, day) : { ...viewOf(st, day), ok: false, error: w.error || 'That did not save.' }
+}
+
+/** A photo on one line of the open round (optional), added after the upload or taken off by its address. */
+export async function photoDbpr(input: { place: string; item: string; url: string; remove?: boolean }, by: string): Promise<DbprView> {
+  const st = await load(), day = ymdET(new Date()), items = itemsOf(st)
+  const i = st.places.findIndex(p => p.id === slug(input.place))
+  if (i < 0) return { ...viewOf(st, day), ok: false, error: 'That building is not on the DBPR list.' }
+  if (input.remove) st.places[i] = removePhoto(st.places[i], slug(input.item), str(input.url))
+  else {
+    const r = addPhoto(st.places[i], items, slug(input.item), { url: str(input.url), by, at: new Date().toISOString() })
+    if (!r.ok) return { ...viewOf(st, day), ok: false, error: r.error }
+    st.places[i] = r.place
+  }
+  const w = await save(st, by)
+  return w.ok ? viewOf(st, day) : { ...viewOf(st, day), ok: false, error: w.error || 'That did not save.' }
+}
+
+/**
+ * AN INSPECTION IS ON THE CALENDAR (Jon, 2026-12-02: "this should be triggered anytime an inspection
+ * needs to be scheduled"). Opens the building's round if none is open and sets its finish-by day to
+ * the day before the inspection. The caller runs the pass after, so the task is filed at once.
+ */
+export async function scheduleDbpr(placeId: string, inspectionOn: string, by: string): Promise<DbprView> {
+  const st = await load(), day = ymdET(new Date())
+  const i = st.places.findIndex(p => p.id === slug(placeId))
+  if (i < 0) return { ...viewOf(st, day), ok: false, error: 'That building is not on the DBPR list.' }
+  const r = scheduleInspection(st.places[i], day, str(inspectionOn))
   if (!r.ok) return { ...viewOf(st, day), ok: false, error: r.error }
   st.places[i] = r.place
   const w = await save(st, by)
@@ -179,15 +210,34 @@ export async function runDbpr(opts: { dryRun?: boolean; only?: string; by?: stri
         t = ((data || []) as any[])[0] || null
       }
       const etDay = (v: any) => { const d = v ? new Date(str(v)) : null; return d && !isNaN(d.getTime()) ? ymdET(d) : '' }
-      if (t && (isTaskGone(t.status) || isTaskDone(t.status, t.finished_at))) {
-        const how = isTaskGone(t.status) ? 'removed' : 'completed'
-        const today = str(t.scheduled_date).slice(0, 10) === day || etDay(t.upd) === day || etDay(t.finished_at) === day || round.taskDay === day
-        if (today) { out.lines.push(p.label + ': task ' + round.taskId + ' was ' + how + ' in Breezeway today with ' + progress(items, round).left + ' lines open; not filed again today'); continue }
-        out.lines.push(p.label + ': task ' + round.taskId + ' was ' + how + ' in Breezeway with lines still open; a new one is filed')
+      // THE TASK CANNOT BE FINISHED WHILE LINES ARE OPEN (Jon, 2026-12-02: "the task can't be completed
+      // unless everything on that list has been marked"). Breezeway lets anyone tap Complete, so a
+      // task finished early is put back: reopened when Breezeway takes it, and otherwise replaced by
+      // a new one in this same run. A task somebody REMOVED is different: that is a person saying
+      // "not today", so it is not filed again until tomorrow.
+      if (t && !isTaskGone(t.status) && isTaskDone(t.status, t.finished_at)) {
+        const left = progress(items, round).left
+        if (opts.dryRun) { out.lines.push(p.label + ': task ' + round.taskId + ' was completed in Breezeway with ' + left + ' lines open; would reopen it'); continue }
+        const back = await reopenBreezewayTask(round.taskId as string).catch((e: any) => ({ ok: false, status: 0, data: null, text: String(e?.message || e) }))
+        if (back.ok) {
+          try { await createBreezewayComment(round.taskId as string, 'Reopened: ' + left + ' line' + (left === 1 ? ' is' : 's are') + ' still open on the checklist in Lighthouse (' + dbprUrl(p.id) + '). This task closes by itself when every line is marked.') } catch { /* the reopen is what matters */ }
+          out.lines.push(p.label + ': task ' + round.taskId + ' was completed in Breezeway with ' + left + ' lines open; reopened')
+          // The mirror still says finished until its next sync; say so here, or the next run would reopen (and comment) again.
+          try { await db.from('breezeway_tasks_sync').update({ status: 'created', finished_at: null }).eq('id', round.taskId) } catch { /* the sync catches up */ }
+          t = { ...t, status: 'created', finished_at: null }
+        } else {
+          out.lines.push(p.label + ': task ' + round.taskId + ' was completed in Breezeway with ' + left + ' lines open and could not be reopened; a new one is filed')
+          p = { ...p, round: { ...round, taskId: null, taskDay: null, taskNote: null } }; st.places[i] = p
+          t = null
+        }
+      } else if (t && isTaskGone(t.status)) {
+        const today = str(t.scheduled_date).slice(0, 10) === day || etDay(t.upd) === day || round.taskDay === day
+        if (today) { out.lines.push(p.label + ': task ' + round.taskId + ' was removed in Breezeway today with ' + progress(items, round).left + ' lines open; not filed again today'); continue }
+        out.lines.push(p.label + ': task ' + round.taskId + ' was removed in Breezeway with lines still open; a new one is filed')
         if (!opts.dryRun) { p = { ...p, round: { ...round, taskId: null, taskDay: null, taskNote: null } }; st.places[i] = p }
         t = null
       }
-      if (t && round.taskId) {
+      if (t && p.round?.taskId) {
         const body: any = {}
         const has: number[] = (Array.isArray(t.assignees) ? t.assignees : []).map((a: any) => Number(a?.id)).filter((n: number) => Number.isFinite(n))
         const moving = str(t.scheduled_date).slice(0, 10) < day
@@ -197,7 +247,7 @@ export async function runDbpr(opts: { dryRun?: boolean; only?: string; by?: stri
         if (round.taskNote !== noteTag) body.description = note
         if (!Object.keys(body).length) { out.lines.push(p.label + ': task ' + round.taskId + ' is up to date (' + s.why + ')'); continue }
         if (opts.dryRun) { out.lines.push(p.label + ': would ' + (moving ? 'move task ' + round.taskId + ' to today' : 'update task ' + round.taskId) + ' (' + s.title + ')'); continue }
-        const r = await updateBreezewayTask(round.taskId, body)
+        const r = await updateBreezewayTask(round.taskId as string, body)
         if (!r.ok) { out.lines.push(p.label + ': Breezeway said ' + r.status + ' ' + str(r.text).slice(0, 120)); st.lastError = p.label + ': Breezeway ' + r.status; continue }
         if (moving) out.moved++; else out.updated++
         st.places[i] = { ...p, round: { ...(p.round || round), taskDay: moving ? day : round.taskDay, taskNote: noteTag } }

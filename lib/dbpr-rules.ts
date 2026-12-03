@@ -8,8 +8,14 @@
 // live checklist that we assign one task in Breezeway until all the items are checked."
 //
 // HOW IT WORKS
-//   · A building on the list gets an INSPECTION ROUND: every requirement is its own line, marked
-//     Completed, Needed (with what is needed) or Not applicable, each with who and when.
+//   · A building on the list gets an INSPECTION ROUND: ONE checklist, every requirement its own line,
+//     marked Completed, Needed (with what is needed) or Not applicable. Whoever marks a line signs it
+//     with their initials, and the line carries the date. Photos can be added to any line; they are
+//     optional (Jon, 2026-12-02: "have option to upload photos for each of those … when you completed
+//     you sign your name on it, just your initials … each task should be dated when it was completed").
+//   · A round opens by itself when the building's interval is up, and whenever an inspection is put
+//     on the calendar ("this should be triggered anytime an inspection needs to be scheduled"): the
+//     inspection date becomes the round's finish-by day.
 //   · While any line is unchecked or Needed, ONE task is open in Breezeway for the building, assigned
 //     to the people picked for it. It is never a second task: an unfinished one is moved to today, and
 //     its title says how many lines are left and how many days late the round is.
@@ -30,9 +36,17 @@ export const DEFAULT_WITHIN_DAYS = 14
 
 export type DbprItem = { id: string; section: string; text: string; ifApplicable?: boolean }
 export type MarkState = 'done' | 'needed' | 'na'
-export type Mark = { state: MarkState; by: string; at: string; note?: string }
+export type Mark = { state: MarkState; by: string; at: string; note?: string; initials?: string }
+export type Photo = { url: string; by: string; at: string }
 export type Person = { id: number; name: string }
-export type Round = { startedOn: string; dueOn: string; marks: Record<string, Mark>; taskId: string | null; taskDay: string | null; taskNote?: string | null }
+export type Round = {
+  startedOn: string; dueOn: string; marks: Record<string, Mark>; taskId: string | null; taskDay: string | null; taskNote?: string | null
+  /** Optional photos per line. They belong to the round, so a line can carry them before it is marked. */
+  photos?: Record<string, Photo[]>
+  /** The day DBPR is coming, when the round was opened for a scheduled inspection. */
+  inspectionOn?: string | null
+}
+export const MAX_PHOTOS = 6
 export type Finished = { startedOn: string; completedOn: string; by: string; done: number; na: number; taskId: string | null }
 export type DbprPlace = {
   id: string; ref: string; label: string; on: boolean
@@ -83,17 +97,32 @@ export function sectionsOf(items: DbprItem[]): { section: string; items: DbprIte
   return out
 }
 
+/** Initials as signed: two to four letters, capitals. "j.m." and "jm" are both JM. Anything else is ''. */
+export function cleanInitials(v: unknown): string {
+  const s = str(v).replace(/[^A-Za-z]/g, '').toUpperCase()
+  return s.length >= 2 && s.length <= 4 ? s : ''
+}
 function cleanMark(v: any): Mark | null {
   const st = str(v?.state)
   if (st !== 'done' && st !== 'needed' && st !== 'na') return null
-  const note = str(v?.note).slice(0, 400)
-  return { state: st, by: str(v?.by).slice(0, 120), at: str(v?.at), ...(note ? { note } : {}) }
+  const note = str(v?.note).slice(0, 400), initials = cleanInitials(v?.initials)
+  return { state: st, by: str(v?.by).slice(0, 120), at: str(v?.at), ...(note ? { note } : {}), ...(initials ? { initials } : {}) }
 }
+const cleanPhoto = (v: any): Photo | null => (/^https:\/\//.test(str(v?.url)) ? { url: str(v.url).slice(0, 600), by: str(v?.by).slice(0, 120), at: str(v?.at) } : null)
 function cleanRound(v: any): Round | null {
   if (!v || typeof v !== 'object' || !YMD.test(str(v.startedOn))) return null
   const marks: Record<string, Mark> = {}
   if (v.marks && typeof v.marks === 'object') for (const k of Object.keys(v.marks)) { const m = cleanMark(v.marks[k]); if (m) marks[k] = m }
-  return { startedOn: str(v.startedOn), dueOn: YMD.test(str(v.dueOn)) ? str(v.dueOn) : addDays(str(v.startedOn), DEFAULT_WITHIN_DAYS), marks, taskId: str(v.taskId) || null, taskDay: YMD.test(str(v.taskDay)) ? str(v.taskDay) : null, taskNote: str(v.taskNote) || null }
+  const photos: Record<string, Photo[]> = {}
+  if (v.photos && typeof v.photos === 'object') for (const k of Object.keys(v.photos)) {
+    const list = (Array.isArray(v.photos[k]) ? v.photos[k] : []).map(cleanPhoto).filter(Boolean).slice(0, MAX_PHOTOS) as Photo[]
+    if (list.length) photos[k] = list
+  }
+  return {
+    startedOn: str(v.startedOn), dueOn: YMD.test(str(v.dueOn)) ? str(v.dueOn) : addDays(str(v.startedOn), DEFAULT_WITHIN_DAYS), marks,
+    taskId: str(v.taskId) || null, taskDay: YMD.test(str(v.taskDay)) ? str(v.taskDay) : null, taskNote: str(v.taskNote) || null,
+    photos, inspectionOn: YMD.test(str(v.inspectionOn)) ? str(v.inspectionOn) : null,
+  }
 }
 export function cleanPlace(v: any): DbprPlace | null {
   const ref = str(v?.ref), label = str(v?.label) || ref, id = slug(str(v?.id) || ref)
@@ -128,21 +157,55 @@ export function nextDue(p: DbprPlace, today: string): string {
   const last = p.history.length ? p.history[p.history.length - 1].completedOn : ''
   return last ? addDays(last, p.everyDays) : today
 }
-export const openRound = (p: DbprPlace, today: string): Round => ({ startedOn: today, dueOn: addDays(today, p.withinDays), marks: {}, taskId: null, taskDay: null, taskNote: null })
+export const openRound = (p: DbprPlace, today: string): Round => ({ startedOn: today, dueOn: addDays(today, p.withinDays), marks: {}, taskId: null, taskDay: null, taskNote: null, photos: {}, inspectionOn: null })
+
+/**
+ * An inspection is on the calendar: the building's round must be finished the day before it (today,
+ * when the inspection is today or tomorrow). Opens a round when none is open; an open one keeps its
+ * marks and photos and takes the new date. A date in the past is refused.
+ */
+export function scheduleInspection(p: DbprPlace, today: string, inspectionOn: string): { ok: boolean; place: DbprPlace; error?: string } {
+  if (!YMD.test(str(inspectionOn))) return { ok: false, place: p, error: 'Pick the inspection date.' }
+  if (inspectionOn < today) return { ok: false, place: p, error: 'That date has passed.' }
+  const before = addDays(inspectionOn, -1)
+  const round = p.round || openRound(p, today)
+  return { ok: true, place: { ...p, on: true, round: { ...round, inspectionOn, dueOn: before < today ? today : before } } }
+}
+
+/** Add a photo to a line of the open round (optional; up to MAX_PHOTOS a line), or take one off by its address. */
+export function addPhoto(p: DbprPlace, items: DbprItem[], itemId: string, photo: Photo): { ok: boolean; place: DbprPlace; error?: string } {
+  if (!p.round) return { ok: false, place: p, error: 'No inspection round is open for ' + p.label + '.' }
+  if (!items.some(i => i.id === itemId)) return { ok: false, place: p, error: 'That line is not on the checklist.' }
+  const clean = cleanPhoto(photo)
+  if (!clean) return { ok: false, place: p, error: 'That photo did not upload.' }
+  const have = (p.round.photos || {})[itemId] || []
+  if (have.length >= MAX_PHOTOS) return { ok: false, place: p, error: 'That line already has ' + MAX_PHOTOS + ' photos.' }
+  return { ok: true, place: { ...p, round: { ...p.round, photos: { ...(p.round.photos || {}), [itemId]: have.concat([clean]) } } } }
+}
+export function removePhoto(p: DbprPlace, itemId: string, url: string): DbprPlace {
+  if (!p.round) return p
+  const photos = { ...(p.round.photos || {}) }
+  const left = (photos[itemId] || []).filter(x => x.url !== url)
+  if (left.length) photos[itemId] = left; else delete photos[itemId]
+  return { ...p, round: { ...p.round, photos } }
+}
 
 /**
  * Mark one line (or clear it with state null). Needed says what is needed. Not applicable is free on
  * the lines that say "if applicable"; on any other line it needs the reason it does not apply here
- * (a building with no ice machine), so a line is never waved through without a word.
+ * (a building with no ice machine), so a line is never waved through without a word. Every mark is
+ * SIGNED: the initials of the person marking it are required, and the mark keeps the moment.
  */
-export function markItem(p: DbprPlace, items: DbprItem[], itemId: string, state: MarkState | null, by: string, at: string, note?: string): { ok: boolean; place: DbprPlace; error?: string } {
+export function markItem(p: DbprPlace, items: DbprItem[], itemId: string, state: MarkState | null, by: string, at: string, note?: string, initials?: string): { ok: boolean; place: DbprPlace; error?: string } {
   const it = items.find(i => i.id === itemId)
   if (!it) return { ok: false, place: p, error: 'That line is not on the checklist.' }
   if (!p.round) return { ok: false, place: p, error: 'No inspection round is open for ' + p.label + '.' }
   if (state === 'na' && !it.ifApplicable && !str(note)) return { ok: false, place: p, error: 'Say why this does not apply at ' + p.label + '.' }
+  const sign = cleanInitials(initials)
+  if (state != null && !sign) return { ok: false, place: p, error: 'Sign with your initials (two to four letters).' }
   const marks = { ...p.round.marks }
   if (state == null) delete marks[itemId]
-  else { const n = str(note).slice(0, 400); marks[itemId] = { state, by, at, ...(n ? { note: n } : {}) } }
+  else { const n = str(note).slice(0, 400); marks[itemId] = { state, by, at, ...(n ? { note: n } : {}), initials: sign } }
   return { ok: true, place: { ...p, round: { ...p.round, marks } } }
 }
 

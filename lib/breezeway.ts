@@ -599,6 +599,23 @@ export async function cancelBreezewayTask(taskId: string | number): Promise<{ ok
   return { ok: false, status: 422, data: null, text: 'Breezeway rejected every cancel status code' }
 }
 
+/**
+ * REOPEN a task that was finished before its work was (lib/dbpr: the DBPR task was completed in
+ * Breezeway while lines of the Lighthouse checklist were still open). Sets the status back to
+ * "created" and then READS THE TASK BACK: Breezeway has answered 200 to a status it did not apply
+ * before (see cancelBreezewayTask), so a reopen is only reported once a fresh read says it is open.
+ */
+export async function reopenBreezewayTask(taskId: string | number): Promise<{ ok: boolean; status: number; data: any; text: string }> {
+  const r = await bzApi(`/task/${encodeURIComponent(String(taskId))}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type_task_status: { code: 'created' } }) })
+  if (!landed(r)) return r
+  bustBoards()
+  const after = await retrieveBreezewayTask(taskId).catch(() => null)
+  const t = after?.data?.task || after?.data
+  const st = String(t?.type_task_status?.code || '').toLowerCase()
+  if (!after?.ok || !st || /cancel|delete|void|close|complete|finish/.test(st)) return { ok: false, status: 409, data: after?.data || null, text: 'Breezeway accepted the reopen but the task is still "' + (st || 'unknown') + '"' }
+  return r
+}
+
 export async function completeBreezewayTask(taskId: string | number): Promise<{ ok: boolean; status: number; data: any; text: string }> {
   // Breezeway's own statuses read `finished` and `closed` far more often than `complete`
   // (lib/task-done counted them), and it rejects a code it does not know. Walk the codes the way
