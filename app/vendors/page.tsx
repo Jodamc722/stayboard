@@ -16,7 +16,7 @@ export default async function VendorsPage() {
   const level = String(access.levels?.vendors || (access.role === 'admin' ? 'full' : 'view'))
   return (
     <Shell>
-      <VendorList canEdit={level === 'edit' || level === 'full'} />
+      <VendorList canEdit={level === 'edit' || level === 'full'} canRun={level === 'full'} />
     </Shell>
   )
 }

@@ -65,6 +65,10 @@
       "schedule": "41 * * * *"
     },
     {
+      "path": "/api/cron/vendor-work-read",
+      "schedule": "23 * * * *"
+    },
+    {
       "path": "/api/cron/fee-watch",
       "schedule": "23 */2 * * *"
     },

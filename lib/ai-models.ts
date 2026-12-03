@@ -196,6 +196,10 @@ export const AI_TASKS: AiTask[] = [
   { key: 'clean-invoice-read', title: 'Cleaning invoices — reading the lines', group: 'Operations', def: 'sonnet',
     what: 'Reads an uploaded cleaning invoice (PDF, photo or spreadsheet) into lines: date, unit, service, amount, plus the vendor, number and period.',
     matters: 'Every line is then checked against the cleans on record. A misread unit or date becomes a false flag the office has to clear by hand. One call per upload.' },
+  // Vendor work (Jon, 2026-12-02): the receipt attached to an owner charge is read for who did the work.
+  { key: 'vendor-receipt-read', title: 'Vendors — reading a receipt for who did the work', group: 'Operations', def: 'haiku', background: true,
+    what: 'Reads page one of the receipt or invoice attached to an owner statement charge: the business that issued it, its phone and email, the invoice number, the date, the total and what was done. Says whether it is an outside vendor, a shop receipt or our own staff.',
+    matters: 'The name is matched to the vendor list to build each vendor\'s work history. A misread name lands under "On receipts, not on the list" for a person to sort, so a weak read costs a tap, not a wrong record. Thirty an hour while the back-fill runs, then only new statement lines.' },
   // Email review (Jon, 2026-11-23): an email forwarded to jon+review@ is read with its attachments.
   { key: 'email-review', title: 'Email review — what it is, the documents, the steps', group: 'Operations', def: 'sonnet', background: true,
     what: 'Reads an email forwarded or copied to jon+review@stay-hospitality.com, with its PDFs, photos, Word and Excel files and the earlier messages of the conversation, and writes what it is, the answer to what Jon asked, what each document is and the steps needed. The answer goes to Jon only.',

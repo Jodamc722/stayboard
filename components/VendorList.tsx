@@ -25,6 +25,7 @@ import { Phone, Mail, Plus, Search, Truck, Star } from 'lucide-react'
 import { LeanHead, Tag, LeanSection, LeanList, LeanRow, LeanEmpty, IconBtn, LeanPick } from '@/components/lean'
 import { useVendorDirectory, saveVendorInline, type VendorHit } from '@/components/VendorCard'
 import { findVendors, tradeLabel, dialable, TRADE_LIST } from '@/lib/vendor-find'
+import { VendorWork, SeenOnReceipts } from '@/components/VendorWork'
 import { MARKETS, marketLabel, USE_LABEL, USE_TITLE, type VendorUse } from '@/lib/vendor-tags-rules'
 
 type Draft = { key: string | null; label: string; contact_name: string; phone: string; email: string; trade: string; address: string; notes: string; regular: boolean; use: VendorUse; markets: string[]; marketsTouched: boolean }
@@ -36,7 +37,9 @@ const ghost = 'inline-flex items-center gap-1 rounded-lg border border-line bg-w
 const chip = (on: boolean) => `inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${on ? 'bg-ink text-white border-ink' : 'bg-white border-line text-muted hover:text-ink hover:border-ink/40'}`
 type Show = 'all' | 'fav' | 'ours' | 'new'
 
-export function VendorList({ canEdit }: { canEdit: boolean }) {
+const etToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+
+export function VendorList({ canEdit, canRun = false }: { canEdit: boolean; canRun?: boolean }) {
   const { vendors, reload } = useVendorDirectory()
   const [q, setQ] = useState('')
   const [trade, setTrade] = useState('')
@@ -131,6 +134,8 @@ export function VendorList({ canEdit }: { canEdit: boolean }) {
                       {tel ? <IconBtn title={'Call ' + (v.phone || '')} href={'tel:+1' + tel}><Phone size={14} /></IconBtn> : null}
                       {v.email ? <IconBtn title={'Email ' + v.email} href={'mailto:' + v.email.split(/[\s/;,]+/)[0]}><Mail size={14} /></IconBtn> : null}
                     </>}>
+                    {/* Everything they have done for us, then the card itself (lib/vendor-work). */}
+                    <div className="mb-3"><VendorWork vendorKey={v.key} canEdit={canEdit} today={etToday()} /></div>
                     {canEdit
                       ? <VendorForm start={draftOf(v)} onDone={saved => { setOpenKey(''); if (saved) reload() }} />
                       : (
@@ -150,7 +155,8 @@ export function VendorList({ canEdit }: { canEdit: boolean }) {
             </LeanList>
           )}
       </LeanSection>
-      <p className="px-1 text-[11.5px] text-muted">Ours is a vendor we use; New has never been used by us. Eve reads this list: ask her “who is our plumber in Broward” and she answers from it.</p>
+      <SeenOnReceipts canEdit={canEdit} canRun={canRun} onChanged={reload} />
+      <p className="px-1 text-[11.5px] text-muted">Open a vendor to see the work on record for them. Ours is a vendor we use; New has never been used by us. Eve reads this list: ask her “who is our plumber in Broward” and she answers from it.</p>
     </div>
   )
 }

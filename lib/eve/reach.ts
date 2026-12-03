@@ -22,6 +22,7 @@ import { buildDueCalendar, type DueCalendar, type DueItem } from '@/lib/pm-calen
 import { blockedUnits, type BlockedReport } from '@/lib/blocked-units'
 import { getVendors } from '@/lib/staffing'
 import { vendorSummary, listVendors } from '@/lib/project-vendors'
+import { workFor } from '@/lib/vendor-work'
 import { findVendors, tradeLabel } from '@/lib/vendor-find'
 import { marketLabel } from '@/lib/vendor-tags-rules'
 import { spendNow } from '@/lib/ai-budget'
@@ -376,6 +377,8 @@ const VENDOR_WORK: EveTool = {
     }
     const median = (xs: number[]): number | null => { if (!xs.length) return null; const s = xs.slice().sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2 }
     const rec: any = sum ? sum.vendor : null
+    // The history (lib/vendor-work): work logged on the Vendors page or read off owner statement receipts.
+    const hist = await workFor(v.key).catch(() => null)
     return {
       found: true,
       vendor: { key: v.key, name: v.label, active: v.active, covers: v.buildings, billing: v.billing || undefined, trade: rec?.trade || undefined, regular: rec?.regular ? (rec?.cadence || true) : false, insurance_certificate: sum?.coi ? sum.coi.label : undefined },
@@ -394,6 +397,12 @@ const VENDOR_WORK: EveTool = {
         count: gl.rows.length, truncated: gl.truncated,
         by_category: Object.keys(byCat).map(c => ({ category: c, issues: byCat[c].n, still_open: byCat[c].open, median_hours_to_close: median(byCat[c].hours) == null ? null : round2(median(byCat[c].hours) as number), closed_with_a_recorded_time: byCat[c].hours.length })).sort((a, b) => b.issues - a.issues),
       },
+      work_history: hist && hist.summary.jobs ? {
+        what_this_is: 'Every piece of work on record for this vendor: logged by the team, or read off the receipt attached to an owner statement charge. Each has the day, the property, what was done and what the owner was charged. This is the list to answer "what has X done for us", "when were they last at <property>" and "how much have we spent with them".',
+        jobs: hist.summary.jobs, total_usd: Math.round(hist.summary.cents) / 100, first: hist.summary.first, last: hist.summary.last, properties: hist.summary.properties,
+        rows: hist.rows.slice(0, 40).map(r => ({ on: r.done_on, property: r.property, what: r.what, amount_usd: r.amount_cents == null ? null : Math.round(r.amount_cents) / 100, invoice_no: r.invoice_no || undefined, from: r.source === 'owner_statement' ? 'owner statement receipt' : 'logged by the team' })),
+        truncated: hist.rows.length > 40 || undefined,
+      } : { jobs: 0, note: 'No work is on record for this vendor yet. That means nothing has been logged or matched from a receipt, not that they never worked for us.' },
       invoices_approved_or_paid_12_months: sum ? { invoices: sum.invoices.count, amount_usd: Math.round(sum.invoices.cents) / 100 } : null,
       note: [
         sum ? '' : 'The vendor\'s project / request history could not be read; only guest issues are shown.',
