@@ -36,7 +36,7 @@ export const CONTRADICT_AT = 2
 /** A line is looked at again after this many days: the team's habits move, and so does the evidence. */
 export const RECHECK_DAYS = 21
 /** Replies shown to the judge for one line. */
-export const EVIDENCE_MAX = 8
+export const EVIDENCE_MAX = 12
 export const EVIDENCE_MIN = 3
 
 export type Reply = { id: string; conv: string; by: string; at: string; text: string; toks?: string[] }
@@ -44,9 +44,16 @@ export type Mark = 'supports' | 'contradicts' | 'unrelated'
 export type CheckVerdict = 'confirmed' | 'contradicted' | 'unclear' | 'no_evidence'
 export type Check = { verdict: CheckVerdict; supports: number; contradicts: number; people: number; note: string }
 
-/** Guest replies can speak to this line: it is about answering guests, or names something guests ask about. */
+// THE FIRST LIVE PASS (2026-12-03): 32 lines checked, 29 of them unclear, and 20 of those were the
+// team's own routine ("By 2:00 PM confirm…", "post in the Slack channel every hour", "add the claim
+// to Asana", "notify HK"). A reply to a guest cannot show whether anyone posted in Slack. Those lines
+// are a person's to confirm; only what a guest is told or offered is checked against the replies.
+const ROUTINE = /\b(slack|asana|hostaway|guesty|breezeway|lighthouse|reports?|notify|hk|housekeeping|welcome calls?|manager|gm|ccs|om|cameras?|audit(?:s|or|ed)?|authorize\.net|matrix|dashboard|channel|tag(?:s|ging)?|shift|field (?:team|operations)|escalate|reservation notes|asana task|saved reply|phone script)\b|^(?:by|at|before|after) \d|#[a-z]/i
+/** Guest replies can speak to this line: it is about what a guest is told or offered, not the team's own routine. */
 export function checkable(text: string): boolean {
-  return specialistOfLine(text) === 'guest_care' || topicOf(text) !== 'other'
+  const t = String(text || '')
+  if (ROUTINE.test(t)) return false
+  return specialistOfLine(t) === 'guest_care' || topicOf(t) !== 'other'
 }
 
 /** Not checked yet, or long enough ago to look again. */
