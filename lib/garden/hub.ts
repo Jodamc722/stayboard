@@ -86,8 +86,14 @@ export async function pullRoomBlocks(): Promise<number> {
   const seen = new Map<string, any>()
   for (let w = 0; w < 3; w++) {
     const start = ymd(new Date(Date.now() + (w * 34 - 7) * 86400000)), end = ymd(new Date(Date.now() + ((w + 1) * 34 - 7) * 86400000))
-    const { data } = await cbGet<any>('getRoomBlocks', { startDate: start, endDate: end })
-    for (const b of (Array.isArray(data) ? data : [data]).flatMap((x: any) => Array.isArray(x?.roomBlocks) ? x.roomBlocks : [x])) if (b && (b.roomBlockID || b.id)) seen.set(String(b.roomBlockID || b.id), b)
+    // Cloudbeds answers 20 blocks a page; every page is read (the first page alone hid blocks once there were more).
+    for (let page = 1; page <= 30; page++) {
+      const { data } = await cbGet<any>('getRoomBlocks', { startDate: start, endDate: end, pageNumber: page, pageSize: 100 })
+      const rows = (Array.isArray(data) ? data : data ? [data] : []).flatMap((x: any) => Array.isArray(x?.roomBlocks) ? x.roomBlocks : [x]).filter((b: any) => b && (b.roomBlockID || b.id))
+      let fresh = 0
+      for (const b of rows) { const id = String(b.roomBlockID || b.id); if (!seen.has(id)) fresh++; seen.set(id, b) }
+      if (rows.length < 20 || (rows.length < 100 && rows.length !== 20) || !fresh) break
+    }
   }
   const arr: any[] = Array.from(seen.values())
   const rows = arr.map((b: any) => {

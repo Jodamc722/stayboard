@@ -124,23 +124,52 @@ async function attempt<T>(label: string, f: () => Promise<T>): Promise<T> {
 
 // ── Cloudbeds ───────────────────────────────────────────────────────────────────────────────────
 type CbBlock = { id: string; reason: string; type: string; start: string; end: string; roomIds: string[] }
-/** Cloudbeds blocks touching [from, to], read live (35 days a call is Cloudbeds' limit; four calls at a time). */
+/**
+ * Cloudbeds blocks touching [from, to], read live (35 days a call is Cloudbeds' limit; four calls at a time).
+ *
+ * TWO THINGS LEARNT THE DAY THE LINK WAS SWITCHED ON FOR EVERY ROOM (2026-12-03):
+ *   pages      getRoomBlocks answers 20 blocks a page. Reading only the first page hid most of the blocks once
+ *              there were more than 20 in a window: the link then tried to block nights it had already blocked
+ *              ("Some date has another event assigned") and could not see its own blocks to take them off.
+ *              Every page is read; a window that is still full at the last page allowed is an error, never "no more".
+ *   end date   Cloudbeds' endDate is the day the block ENDS, like a checkout: a block 10 → 12 holds the nights of
+ *              the 10th and 11th. Tested live: a block ending on another booking's arrival day is accepted, a
+ *              block with the same start and end day is refused. Everywhere in this file a block's `end` is the
+ *              LAST NIGHT HELD, so one day comes off here and goes back on in cbBlockRoom.
+ */
+const CB_PAGE = 100
 async function cbBlocks(from: string, to: string): Promise<CbBlock[]> {
   const seen = new Map<string, CbBlock>()
   const wins: [string, string][] = []
   for (let a = ms(from); a <= ms(to); a += 34 * DAY) wins.push([iso(a), iso(Math.min(ms(to), a + 33 * DAY))])
-  for (let i = 0; i < wins.length; i += 4) {
-    const got = await Promise.all(wins.slice(i, i + 4).map(([x, y]) => attempt('Cloudbeds getRoomBlocks', () => cbGet<any>('getRoomBlocks', { startDate: x, endDate: y }))))
-    for (const { data } of got) for (const x of (Array.isArray(data) ? data : [data]).flatMap((y: any) => Array.isArray(y?.roomBlocks) ? y.roomBlocks : [y])) {
-      const id = s(x?.roomBlockID || x?.id); if (!id) continue
-      seen.set(id, { id, reason: s(x.roomBlockReason || x.reason), type: s(x.roomBlockType || x.type), start: s(x.startDate).slice(0, 10), end: s(x.endDate).slice(0, 10), roomIds: (Array.isArray(x.rooms) ? x.rooms : []).map((r: any) => s(r.roomID)).filter(Boolean) })
+  const rowsOf = (data: any): any[] => (Array.isArray(data) ? data : data ? [data] : []).flatMap((y: any) => Array.isArray(y?.roomBlocks) ? y.roomBlocks : [y]).filter((x: any) => x && (x.roomBlockID || x.id))
+  const win = async ([x, y]: [string, string]) => {
+    for (let page = 1; ; page++) {
+      if (page > 30) throw new Error('Cloudbeds has more room blocks than the link reads in one go — nothing was changed.')
+      const { data } = await attempt('Cloudbeds getRoomBlocks', () => cbGet<any>('getRoomBlocks', { startDate: x, endDate: y, pageNumber: page, pageSize: CB_PAGE }))
+      const rows = rowsOf(data)
+      let fresh = 0
+      for (const b of rows) {
+        const id = s(b.roomBlockID || b.id); if (!seen.has(id)) fresh++
+        const start = s(b.startDate).slice(0, 10), endDay = s(b.endDate).slice(0, 10)
+        const end = D.test(endDay) && D.test(start) && endDay > start ? iso(ms(endDay) - DAY) : start
+        seen.set(id, { id, reason: s(b.roomBlockReason || b.reason), type: s(b.roomBlockType || b.type), start, end, roomIds: (Array.isArray(b.rooms) ? b.rooms : []).map((r: any) => s(r.roomID)).filter(Boolean) })
+      }
+      // Fewer than a page: the last one. A page with nothing new on it means Cloudbeds ignored the page number.
+      if (rows.length < 20 || (rows.length < CB_PAGE && rows.length !== 20) || !fresh) break
     }
   }
+  for (let i = 0; i < wins.length; i += 4) await Promise.all(wins.slice(i, i + 4).map(win))
   return Array.from(seen.values())
 }
-/** A block on one room in Cloudbeds. The virtual room is the one blocked; Cloudbeds carries it to the linked physical room. */
+/**
+ * A block on one room in Cloudbeds, `from` → `to` being the FIRST and LAST NIGHT held. Cloudbeds wants the day the
+ * block ends (the morning after the last night), so one day is added; that is also what lets one night be held.
+ * The virtual room is the one blocked; Cloudbeds carries it to the linked physical room.
+ */
 export async function cbBlockRoom(roomId: string, from: string, to: string, reason: string): Promise<string | null> {
-  const j: any = await cbPostV('v1.3', 'postRoomBlock', { roomBlockType: 'blocked_dates', roomBlockReason: reason.slice(0, 120), startDate: from, endDate: to, 'rooms[0][roomID]': roomId })
+  if (!D.test(from) || !D.test(to) || to < from) throw new Error('a block needs a first and a last night')
+  const j: any = await cbPostV('v1.3', 'postRoomBlock', { roomBlockType: 'blocked_dates', roomBlockReason: reason.slice(0, 120), startDate: from, endDate: iso(ms(to) + DAY), 'rooms[0][roomID]': roomId })
   return s(j?.roomBlockID || j?.data?.roomBlockID) || null
 }
 export async function cbUnblock(blockId: string): Promise<void> {
@@ -348,11 +377,19 @@ export async function reconcileRoom(room: string, from: string, to: string, by: 
     const cbRoom = R.room.virtualId || R.room.physicalId!
     // Cloudbeds will not take two blocks on one night, so a block that has to shrink comes off first and what is still
     // held goes straight back on (about a second). If that second step fails the room is pending and retried.
-    for (const b of p.removeCb) await attempt(`Cloudbeds unblock ${room} ${b.start}→${b.end}`, () => cbUnblock(b.id))
-    for (const [a, b] of p.addCb) await attempt(`Cloudbeds block ${room} ${a}→${b}`, () => cbBlockRoom(cbRoom, a, b, `${MARK} · held in Guesty`))
-    for (const [a, b] of p.close) await attempt(`Guesty close ${room} ${a}→${b}`, () => gyBlock(R.room.listingId, a, b, `${MARK} · held in Cloudbeds`))
-    for (const [a, b] of p.open) await attempt(`Guesty open ${room} ${a}→${b}`, () => gyOpen(R.room.listingId, a, b))
+    // EVERY WRITE IS TRIED. One that is refused (a night Cloudbeds will not take) used to stop the run there, leaving the
+    // room's other nights unheld and its Guesty nights open. Now the rest still go through and the failures are raised at the end.
+    const failed: string[] = []
+    const each = async (label: string, f: () => Promise<unknown>) => { try { await attempt(label, f) } catch (e: any) { failed.push(String(e?.message || e).slice(0, 200)) } }
+    for (const b of p.removeCb) await each(`Cloudbeds unblock ${room} ${b.start}→${b.end}`, () => cbUnblock(b.id))
+    for (const [a, b] of p.addCb) await each(`Cloudbeds block ${room} ${a}→${b}`, () => cbBlockRoom(cbRoom, a, b, `${MARK} · held in Guesty`))
+    for (const [a, b] of p.close) await each(`Guesty close ${room} ${a}→${b}`, () => gyBlock(R.room.listingId, a, b, `${MARK} · held in Cloudbeds`))
+    for (const [a, b] of p.open) await each(`Guesty open ${room} ${a}→${b}`, () => gyOpen(R.room.listingId, a, b))
     let nights = R.nights, verified = true
+    if (failed.length) {
+      await note(room, [...did, `${failed.length} OF THESE REFUSED: ${failed.join(' | ')}`].join(' · '), by)
+      throw new Error(failed.join(' | ').slice(0, 230))
+    }
     if (did.length) {
       // READ IT BACK. What was written has to be there; if the rule would still do something, it did not take.
       const after = await readRoom(room, from, to, base), left = plan(after, from, to, opts.protect)
@@ -438,12 +475,39 @@ export async function onGuestyEvent(listingId: string, hint?: { from?: string; t
   try { fast = (await reconcileRoom(hit.room, w.from, w.to, 'guesty trigger', false, { map, st }, { protect: true })).did } catch { /* marked pending; the full pass and the retry follow */ }
   return { room: hit.room, fast, rest: full }
 }
-/** THE CLOUDBEDS TRIGGER. Its messages do not name the room reliably, so every linked room is checked: the named nights first (protect only), then the year. */
+/**
+ * THE CLOUDBEDS TRIGGER. Its messages do not name the room reliably, so every linked room is checked: the named
+ * nights first (protect only), then the year.
+ *
+ * ONE PASS AT A TIME. Every block the link writes in Cloudbeds comes back as a Cloudbeds message. With one room
+ * linked that was nothing; with 53, a first sync wrote hundreds of blocks, each message started two passes over
+ * every room, and the passes ran over each other until Cloudbeds and Guesty both stopped answering (2026-12-03).
+ * So a message that arrives while a pass is running only leaves a note ("look again"); the running pass goes round
+ * once more when it finishes. Nothing is dropped and no more than one pass runs.
+ */
+const PASS = `${KEY}_cbpass`, AGAIN = `${KEY}_cbpass_again`
 export async function onCloudbedsEvent(hint?: { from?: string; to?: string } | null): Promise<number> {
   const st = await linkSettings(); if (!st.rooms.length) return 0
-  const w = hintWindow(hint)
-  if (w) await reconcileLinked('cloudbeds trigger', HORIZON_DAYS, w, { protect: true }).catch(() => null)
-  await reconcileLinked('cloudbeds trigger')
+  const db = supabaseAdmin(), now = () => new Date().toISOString()
+  const mark = () => db.from('app_settings').upsert({ key: AGAIN, value: JSON.stringify({ at: now() }), updated_by: 'calendar-link', updated_at: now() }, { onConflict: 'key' }).then(() => null, () => null)
+  const take = async () => {
+    const { error } = await db.from('app_settings').insert({ key: PASS, value: JSON.stringify({ at: now() }), updated_by: 'calendar-link', updated_at: now() })
+    if (!error) return true
+    // A pass that died without letting go is taken over after four minutes (a pass is cut off at two).
+    const { data } = await db.from('app_settings').delete().eq('key', PASS).lt('updated_at', new Date(Date.now() - 240_000).toISOString()).select('key')
+    return !!data?.length && !(await db.from('app_settings').insert({ key: PASS, value: JSON.stringify({ at: now() }), updated_by: 'calendar-link', updated_at: now() })).error
+  }
+  if (!(await take())) { await mark(); return 0 }
+  try {
+    const w = hintWindow(hint)
+    if (w) await reconcileLinked('cloudbeds trigger', HORIZON_DAYS, w, { protect: true }).catch(() => null)
+    for (let round = 0; round < 3; round++) {
+      await db.from('app_settings').delete().eq('key', AGAIN).then(() => null, () => null)
+      await reconcileLinked('cloudbeds trigger').catch(() => null)
+      const { data } = await db.from('app_settings').select('key').eq('key', AGAIN).maybeSingle()
+      if (!data) break
+    }
+  } finally { await db.from('app_settings').delete().eq('key', PASS).then(() => null, () => null) }
   return st.rooms.length
 }
 
