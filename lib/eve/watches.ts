@@ -155,7 +155,7 @@ async function guestUnanswered(env: WatchEnv): Promise<Prepared[]> {
   const resIds = cands.map(r => str(r.reservation_id)).filter(Boolean)
   const resById: Record<string, any> = {}
   if (resIds.length) {
-    const { data: rs } = await db.from('guesty_reservations').select('id,guest_name,listing_name,check_in,check_out,nights,status').in('id', resIds.slice(0, 200))
+    const { data: rs } = await db.from('guesty_reservations').select('id,listing_id,guest_name,listing_name,check_in,check_out,nights,status').in('id', resIds.slice(0, 200))
     for (const r of ((rs as any[]) || [])) resById[str(r.id)] = r
   }
   const out: Prepared[] = []
@@ -209,9 +209,12 @@ async function guestUnanswered(env: WatchEnv): Promise<Prepared[]> {
         const hv = hostVoiceFor(unit)
         // 'guest-reply-auto' (2026-11-10): a watch writes this draft on its own, so it bills as an automatic
         // job and stops at the automatic daily cap; a person's "Draft with Eve" stays on 'guest-reply'.
+        // The listing's own times and what its calendar shows around the stay (lib/guest-stay-facts.ts).
+        const stay = res ? await (await import('@/lib/guest-stay-facts')).stayFacts(res, env.today) : []
+        const factsPlus = facts + (stay.length ? '\n' + stay.map(x => '- ' + x).join('\n') : '')
         // What the team has taught or shown her that bears on this thread (lib/eve/house-rules.ts, 2026-12-03).
         const house = await (await import('@/lib/guest-reply-draft')).houseAnswersFor({ text: all.slice(0, 3).map(m => plainText(str(m.body)).slice(0, 600)).join(' '), unit, channel: str(r.channel) })
-        const raw = await askModel('guest-reply-auto', GUEST_REPLY_SYSTEM + (hv ? hostVoicePrompt(hv) : ''), `FACTS: ${facts}${house.block ? '\n\n' + house.block : ''}\n\nTHREAD (oldest first):\n${thread}\n\nWrite our reply to the guest's last message.`)
+        const raw = await askModel('guest-reply-auto', GUEST_REPLY_SYSTEM + (hv ? hostVoicePrompt(hv) : ''), `FACTS: ${factsPlus}${house.block ? '\n\n' + house.block : ''}\n\nTHREAD (oldest first):\n${thread}\n\nWrite our reply to the guest's last message.`)
         if (!raw) return null
         const draft = hv ? applyHostVoice(raw, hv) : raw
         return { conversationId: convId, draft, guest, unit, channel: str(r.channel), why: `Guest waited ${waited} with no answer.` }

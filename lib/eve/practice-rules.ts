@@ -104,19 +104,20 @@ export function casesIn(thread: PMsg[], plain: (s: string) => string = s => s): 
 // ── Topics: what the guest is asking about. The ones the records show are asked most. ────────────
 const TOPICS: { key: string; label: string; re: RegExp }[] = [
   { key: 'access', label: 'Getting in', re: /\b(door|code|c[oó]digo|lock(?:ed)?|key|keys|llave|fob|gate|get in|access|entrance|entrar|lockbox|keypad)\b/i },
-  { key: 'parking', label: 'Parking', re: /\b(park(?:ing)?|garage|car|veh[ií]c(?:le|ulo)|estacionamiento|parqueo|valet|tow(?:ed)?)\b/i },
+  { key: 'parking', label: 'Parking', re: /\b(park(?:ing)?|garage|car|veh[ií]c(?:le|ulo)|estacionamiento|parqueo|valet|tow(?:ed)?|license plate|plate number|placa)\b/i },
   { key: 'early_checkin', label: 'Early check-in', re: /\b(early (?:check|arriv)|arrive early|check ?in (?:early|before|at)|llegar (?:antes|temprano)|drop (?:off )?(?:our |my )?(?:bags|luggage)|luggage|equipaje|maletas)\b/i },
   { key: 'late_checkout', label: 'Late checkout', re: /\b(late (?:check|depart)|check ?out (?:late|later|at)|stay (?:a bit |a little )?later|salir (?:mas|m[aá]s) tarde)\b/i },
-  { key: 'extension', label: 'Extending a stay', re: /\b(extend|extension|extra night|another night|one more night|stay longer|una noche m[aá]s|extender)\b/i },
+  { key: 'extension', label: 'Extending a stay', re: /\b(extend|extension|extra night|another night|one more night|stay longer|una noche m[aá]s|extender|prolong(?:er|ar|ation)|une nuit de plus)\b/i },
   { key: 'refund', label: 'Refunds and money back', re: /\b(refund|reembolso|money back|compensat\w*|credit|discount|descuento|partial)\b/i },
   { key: 'cancel', label: 'Cancelling or changing dates', re: /\b(cancel\w*|change (?:the |my |our )?dates?|reschedul\w*|modif\w* (?:the |my )?(?:booking|reservation)|cambiar (?:la )?fecha)\b/i },
-  { key: 'deposit', label: 'Deposit and ID', re: /\b(deposit|dep[oó]sito|hold|authorization|verif\w+|id\b|identification|passport|license|licencia)\b/i },
+  { key: 'deposit', label: 'Deposit and ID', re: /\b(deposit|dep[oó]sito|authorization hold|security hold|verif\w+|photo id|government id|identification|passport|driver'?s? licen[sc]e|licencia)\b/i },
   { key: 'wifi', label: 'Wi-Fi and TV', re: /\b(wi-?fi|internet|password|contrase[nñ]a|network|tv|television|remote|streaming|netflix)\b/i },
   { key: 'issue', label: 'Something wrong in the unit', re: /\b(broken|not working|doesn'?t work|no funciona|leak\w*|a\/?c|air condition\w*|aire|hot water|agua caliente|dirty|sucio|smell|bugs?|roach\w*|cucaracha\w*|ants?|noise|ruido|clog\w*|toilet|shower|power|electricity)\b/i },
   { key: 'supplies', label: 'Towels and supplies', re: /\b(towels?|toallas?|sheets?|s[aá]banas?|linen|pillow\w*|almohada\w*|blanket\w*|toilet paper|papel|soap|shampoo|coffee|trash bags?|supplies)\b/i },
   { key: 'pets', label: 'Pets', re: /\b(pets?|dogs?|cats?|perros?|gatos?|mascotas?|service animal|emotional support)\b/i },
   { key: 'amenities', label: 'Pool, gym and amenities', re: /\b(pool|piscina|gym|gimnasio|beach|playa|hot tub|jacuzzi|grill|bbq|laundry|washer|dryer|lavadora|elevator|rooftop)\b/i },
   { key: 'guests', label: 'Extra guests and visitors', re: /\b(extra (?:guest|person|people)|additional (?:guest|person)|visitor\w*|visit(?:a|as)\b|party|event|how many (?:people|guests)|max(?:imum)? (?:occupancy|guests))\b/i },
+  { key: 'invoice', label: 'Invoices and receipts', re: /\b(invoice|receipt|recibo|factura)\b/i },
   { key: 'booking', label: 'Booking and price questions', re: /\b(price|rate|precio|tarifa|fee|fees|tax|total|invoice|receipt|recibo|book(?:ing)?|reserv\w+|available|availability|disponib\w+)\b/i },
 ]
 export const TOPIC_LABEL: Record<string, string> = Object.fromEntries(TOPICS.map(t => [t.key, t.label]).concat([['other', 'Everything else']]))
