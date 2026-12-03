@@ -38,7 +38,7 @@ async function bookings(today: string): Promise<FBooking[]> {
   const fromIso = new Date(addDays(historyStart(today), -1) + 'T00:00:00Z').toISOString()
   const [res, lst, exempt, xraw] = await Promise.all([
     // Confirmed only: a canceled booking charged nobody, and Guesty's "closed" Airbnb rows are $0 shells.
-    pageRows<any>((a, b) => sb.from('guesty_reservations').select('id, listing_id, source, nights, created_at, check_in, confirmation_code, fee:raw->money->fareCleaning, adj:raw->money->fareAccommodationAdjusted, gross:raw->money->fareAccommodation, tax:raw->money->totalTaxes, items:raw->money->invoiceItems')
+    pageRows<any>((a, b) => sb.from('guesty_reservations').select('id, listing_id, source, nights, created_at, check_in, confirmation_code, fee:raw->money->fareCleaning, adj:raw->money->fareAccommodationAdjusted, gross:raw->money->fareAccommodation, tax:raw->money->totalTaxes, hsf:raw->money->hostServiceFee, items:raw->money->invoiceItems')
       .gte('created_at', fromIso).eq('status', 'confirmed').order('id').range(a, b)),
     pageRows<any>((a, b) => sb.from('guesty_listings').select('id, title, nickname, building, rawPrices:raw->prices, rawFinFee:raw->financials->cleaningFee').order('id').range(a, b)),
     getSettingFresh<Record<string, any>>(FEE_EXEMPT_KEY, {}).catch(() => ({} as Record<string, any>)),
@@ -57,6 +57,10 @@ async function bookings(today: string): Promise<FBooking[]> {
     if ((exempt || {})[listingId]) b.exempt = true
     if (r.adj != null || r.gross != null) { b.fare = r.adj != null ? num(r.adj) : num(r.gross); b.fareGross = r.gross != null ? num(r.gross) : b.fare }
     if (r.tax != null) b.tax = num(r.tax)
+    // Pushed vs netted (Jon: "we are trying to net about the amount we push"): the Guesty rate before the
+    // channel markup, less our own length-of-stay discount, plus cleaning; against the marked-up rate
+    // after every discount, plus cleaning, less the channel's fee.
+    if (r.adj != null && r.gross != null && r.hsf != null && hasItems) { const clean = num(r.fee) + (b.service || 0); b.pushed = Math.round((num(r.gross) - inv.los + clean) * 100) / 100; b.net = Math.round((num(r.adj) + clean - num(r.hsf)) * 100) / 100 }
     if (hasItems) { b.promo = inv.promo; b.promoName = inv.promoName; b.revFee = inv.revFee }
     if (notePromo[id]) b.notePromo = notePromo[id]
     out.push(b)

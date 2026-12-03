@@ -230,6 +230,10 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
     if (air.length) out.push({ key: 'airbnb', tone: 'rose', name: 'Listings off Airbnb', meta: names(air.map(x => x.w.name)) + (lost(air) ? ' · Airbnb sent these ' + lost(air) + ' bookings in the last 90 days' : ''), n: String(air.length), go: { section: 'Stopped selling' } })
     if (noFee.length) out.push({ key: 'nofee', tone: 'rose', name: 'Listings with no cleaning fee', meta: names(noFee.map(x => x.w.name)) + ' · every booking made meanwhile loses the fee', n: String(noFee.length), go: { section: 'No cleaning fee' } })
     if (fees && fees.counts.fee) out.push({ key: 'fee', tone: 'rose', name: 'Cleaning fee undercharged on bookings', meta: names(fees.groups.filter(g => g.kind === 'fee').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')) + ' · last ' + FEE_DAYS + ' days', n: usd(Math.round(fees.short)) + ' short', go: { section: 'Booking audit' } })
+    // What we net against what we push (Jon, 2026-12-02): first the channels whose markup does not cover their fee, then the bookings that fell well under even that.
+    const under = fees ? fees.channels.filter(c => c.net != null && c.net < 0.995 && c.netGap > 0) : []
+    if (under.length) out.push({ key: 'netchan', tone: 'rose', name: 'Channels netting under what we push', meta: under.map(c => c.channel + ' nets ' + (Math.round((c.net as number) * 1000) / 10) + '% (' + usd(Math.round(c.netGap)) + ' under in ' + FEE_DAYS + ' days)').join(' · '), n: usd(Math.round(under.reduce((a, c) => a + c.netGap, 0))) + ' under', go: { section: 'Booking audit' } })
+    if (fees && fees.counts.net) out.push({ key: 'net', tone: 'rose', name: 'Bookings netting well under what we pushed', meta: names(fees.groups.filter(g => g.kind === 'net').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')), n: String(fees.counts.net), go: { section: 'Booking audit' } })
     if (other.length) {
       const by: Record<string, number> = {}
       for (const x of other) { const c = channelLabel(x.w.channel || ''); by[c] = (by[c] || 0) + 1 }
@@ -329,11 +333,11 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
               <p className="px-1 pb-1 pt-1.5 text-[12px] font-semibold text-ink" title={KIND_WHY[k]}>{kindHead(fees, k)}</p>
               <LeanList>
                 {fees.groups.filter(g => g.kind === k).map(g => (
-                  <LeanRow key={g.key} tint={k === 'fee' || k === 'tax' ? 'rose' : 'amber'} name={g.building + ' · ' + g.channel} meta={groupText(g)}
+                  <LeanRow key={g.key} tint={k === 'fee' || k === 'tax' || k === 'net' ? 'rose' : 'amber'} name={g.building + ' · ' + g.channel} meta={groupText(g)}
                     tags={<>
                       {g.fix ? <Tag tone={g.fix.state === 'reopened' ? 'rose' : 'emerald'} title={fixText(g)}>{g.fix.state === 'reopened' ? 'back after fix' : g.fix.state === 'verified' ? 'fix verified' : g.fix.state === 'waiting' ? 'fix: ' + g.fix.clean + ' of 3 clean' : 'looks fixed'}</Tag> : null}
                       {g.verdict ? <Tag title={(g.by ? g.by + ': ' : '') + (g.note || 'no note')}>{VERDICT_NAME[g.verdict]}</Tag> : null}
-                      {k === 'fee' ? <Tag tone="rose" title={'Listing fee minus the fee charged, added up over these ' + g.n + (g.n === 1 ? ' booking' : ' bookings')}>{usd(Math.round(g.short))} short</Tag> : <Tag tone={k === 'tax' ? 'rose' : 'amber'}>{g.n}</Tag>}
+                      {k === 'fee' ? <Tag tone="rose" title={'Listing fee minus the fee charged, added up over these ' + g.n + (g.n === 1 ? ' booking' : ' bookings')}>{usd(Math.round(g.short))} short</Tag> : k === 'net' ? <Tag tone="rose" title="What we pushed minus what we netted after the channel's fee">{usd(Math.round(g.short))} under</Tag> : <Tag tone={k === 'tax' ? 'rose' : 'amber'}>{g.n}</Tag>}
                     </>}>
                     {onLearn && <AuditLearn g={g} onLearn={onLearn} />}
                     <ul className="space-y-1 px-1 py-1 text-[12px]">
@@ -341,7 +345,7 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
                         <li key={f.id} className="flex flex-wrap items-baseline gap-x-2">
                           <a href={'https://app.guesty.com/reservations/' + f.resId + '/summary'} target="_blank" rel="noopener noreferrer" className="font-semibold text-ink hover:underline">{f.name}</a>
                           <span className="text-muted">{f.code ? f.code + ' · ' : ''}booked {shortDay(f.day)} · arrives {shortDay(f.checkIn)} · {f.nights} {f.nights === 1 ? 'night' : 'nights'}</span>
-                          <span className={'ml-auto tabular-nums ' + (k === 'fee' || k === 'tax' ? 'text-rose-700' : 'text-amber-700')}>{f.detail}</span>
+                          <span className={'ml-auto tabular-nums ' + (k === 'fee' || k === 'tax' || k === 'net' ? 'text-rose-700' : 'text-amber-700')}>{f.detail}</span>
                         </li>
                       ))}
                     </ul>
