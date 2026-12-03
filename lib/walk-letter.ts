@@ -15,6 +15,8 @@
 export type LetterItem = { section: string; action: string; response?: string; note: string; photos: string[]; state: 'pass' | 'issue' | 'open' }
 export type LetterWalk = {
   programName: string; place: string; scheduledDate: string; finishedBy: string
+  /** The day the walk was finished (YYYY-MM-DD). Empty when nobody finished it: the letter then names no day. */
+  walkedOn?: string
   items: LetterItem[]
   carried?: { action: string; note: string; photos: string[]; date: string }[]
   /** Filed from a walk nobody marked finished: the letter is the same, the reviewers are told. */
@@ -60,6 +62,22 @@ export function itemCheck(action: unknown): string {
   return i > 0 ? a.slice(i + 1).trim() : a
 }
 
+/**
+ * A Breezeway photo as a small picture for the letter: their image address cuts it to size, so a
+ * letter with fifteen photos does not make a mail program fetch fifteen full-size ones. The link
+ * around it still opens the photo itself. Any other address is used as it is.
+ */
+export function thumbUrl(url: unknown): string {
+  const m = /^https:\/\/s3\.amazonaws\.com\/brzw-photos\/([A-Za-z0-9._-]+)$/.exec(str(url))
+  return m ? 'https://images.breezeway.io/320x240xfill/brzw-photos/' + m[1] : str(url)
+}
+
+/** Route order: the sections are numbered ("1. Street front", "2. Front building"), and Breezeway hands the lines back in no order. */
+export function inRouteOrder<T extends { section: string }>(items: T[]): T[] {
+  const n = (x: T) => { const m = /^\s*(\d+)/.exec(str(x.section)); return m ? Number(m[1]) : 9999 }
+  return items.map((x, i) => ({ x, i })).sort((a, b) => n(a.x) - n(b.x) || a.i - b.i).map(o => o.x)
+}
+
 export type LetterLine = { title: string; text: string; photos: string[]; hasNote: boolean; section: string }
 export type LetterParts = {
   attention: LetterLine[]; noted: LetterLine[]; followUp: string[]
@@ -71,14 +89,18 @@ export type LetterParts = {
 
 /** The walk, sorted into what the letter says. */
 export function letterParts(w: LetterWalk): LetterParts {
-  const items = Array.isArray(w.items) ? w.items : []
+  const items = inRouteOrder(Array.isArray(w.items) ? w.items : [])
   const body = items.filter(x => !isCloseOut(x.section))
   const line = (x: LetterItem, issue: boolean): LetterLine => {
     const note = str(x.note)
+    const whole = str(x.action).replace(/\?+$/, '')
+    // An issue nobody described still has to be said, and said as what it is: a line marked NO. With
+    // a colon the line splits into what it is about and the test; without one the whole line is both.
+    const bare = issue && !note
+    const split = whole.indexOf(':') > 0
     return {
-      title: itemTitle(x.action), section: str(x.section), photos: (x.photos || []).slice(0, 3), hasNote: !!note,
-      // An issue nobody described still has to be said, and said as what it is: a line marked NO.
-      text: note || (issue ? 'Marked as an issue on the walk. The check was: ' + itemCheck(x.action).replace(/[.\s]+$/, '') + '.' : ''),
+      title: bare && !split ? whole.replace(/[.\s]+$/, '').slice(0, 160) : itemTitle(x.action), section: str(x.section), photos: (x.photos || []).slice(0, 3), hasNote: !!note,
+      text: note || (bare ? 'Marked as an issue on the walk.' + (split ? ' The check was: ' + itemCheck(x.action).replace(/[.\s]+$/, '') + '.' : '') : ''),
     }
   }
   const attention = body.filter(x => x.state === 'issue').map(x => line(x, true))
@@ -96,11 +118,12 @@ export function letterParts(w: LetterWalk): LetterParts {
   }
 }
 
-/** "Eden, exterior walk, December 1 (with photos)". */
+/** "Harbor House, exterior walk, week of November 30 (with photos)": the letter is the week's, whatever day the walk was done. */
 export function letterSubject(w: LetterWalk): string {
   const p = letterParts(w)
   const what = str(w.place).toLowerCase() === str(w.programName).toLowerCase() ? '' : str(w.place).toLowerCase()
-  return [str(w.programName), what, longDay(w.scheduledDate)].filter(Boolean).join(', ') + (p.photos ? ' (with photos)' : '')
+  const week = longDay(weekStart(str(w.walkedOn) || str(w.scheduledDate)))
+  return [str(w.programName), what, week ? 'week of ' + week : ''].filter(Boolean).join(', ') + (p.photos ? ' (with photos)' : '')
 }
 
 /** What the people approving the draft should look at before it goes: said to them, never to the owners. */
@@ -118,14 +141,14 @@ export function reviewFlags(w: LetterWalk): string[] {
 
 const FONT = 'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1c1c1a'
 const H2 = 'font-size:15px;margin:20px 0 6px'
-const thumbs = (urls: string[]) => urls.length ? `<div style="margin:6px 0 2px">${urls.map(u => `<a href="${esc(u)}"><img src="${esc(u)}" alt="" style="width:150px;height:112px;object-fit:cover;border-radius:8px;margin:0 6px 6px 0;border:1px solid #e6e4df"></a>`).join('')}</div>` : ''
+const thumbs = (urls: string[]) => urls.length ? `<div style="margin:6px 0 2px">${urls.map(u => `<a href="${esc(u)}"><img src="${esc(thumbUrl(u))}" alt="" width="160" height="120" style="width:160px;height:120px;object-fit:cover;border-radius:8px;margin:0 6px 6px 0;border:1px solid #e6e4df"></a>`).join('')}</div>` : ''
 const listItem = (l: { title: string; text: string; photos: string[] }, extra = '') =>
   `<li style="margin:0 0 10px"><b>${esc(l.title)}.</b>${l.text ? ' ' + esc(l.text) : ''}${extra}${thumbs(l.photos)}</li>`
 
 /** The letter as HTML, ready to sit in a mailbox as a draft. */
 export function letterHtml(w: LetterWalk, opts: LetterOpts = {}): string {
   const p = letterParts(w)
-  const day = longDay(w.scheduledDate, true)
+  const day = longDay(str(w.walkedOn), true)
   const what = str(w.place) && str(w.place).toLowerCase() !== str(w.programName).toLowerCase() ? str(w.place).toLowerCase() + ' for ' + str(w.programName) : str(w.programName) + ' walk'
   const who = str(opts.greeting)
   const sign = opts.sign

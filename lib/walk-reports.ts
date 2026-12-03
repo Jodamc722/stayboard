@@ -351,7 +351,8 @@ function itemHtml(it: { action: string; note?: string; photos?: string[]; sectio
  */
 export function reportEmailHtml(r: WalkReport, greeting = ''): { subject: string; html: string } {
   const sample = r.programId.indexOf('sample:') === 0
-  return { subject: letterSubject(r), html: letterHtml(r, { greeting, link: APP() + '/walks/' + r.code, sign: SIGN, sample }) }
+  const walk = { ...r, walkedOn: !r.unfinished && r.finishedAt ? ymdET(new Date(r.finishedAt)) : '' }
+  return { subject: letterSubject(walk), html: letterHtml(walk, { greeting, link: APP() + '/walks/' + r.code, sign: SIGN, sample }) }
 }
 
 async function emailReport(r: WalkReport, to: string[], greeting = '') {
@@ -630,6 +631,7 @@ export async function lookAtWalk(taskId: string): Promise<{ ok: boolean; error?:
   const walk = {
     programName: hit ? hit.program.name : str(t?.name), place: hit && hit.place ? hit.place.label : str(t?.home?.name || ''),
     scheduledDate: str(t?.scheduled_date).slice(0, 10), finishedBy: str(t?.finished_by?.name || ''), items, carried: [], unfinished: !finished,
+    walkedOn: finished && t?.finished_at ? ymdET(new Date(t.finished_at)) : '',
   }
   const parts = letterParts(walk)
   const to = hit && rep ? await ownerSide(rep, hit.place) : []
