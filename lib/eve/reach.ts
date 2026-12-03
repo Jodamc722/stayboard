@@ -23,6 +23,7 @@ import { blockedUnits, type BlockedReport } from '@/lib/blocked-units'
 import { getVendors } from '@/lib/staffing'
 import { vendorSummary, listVendors } from '@/lib/project-vendors'
 import { findVendors, tradeLabel } from '@/lib/vendor-find'
+import { marketLabel } from '@/lib/vendor-tags-rules'
 import { spendNow } from '@/lib/ai-budget'
 import { CADENCE_KEY, resolveCadences } from '@/lib/cadences'
 import { getSetting } from '@/lib/app-settings'
@@ -409,7 +410,7 @@ const VENDOR_WORK: EveTool = {
 // the whole team, like the page; never read out in a room with an outside company or a guest in it.
 const VENDOR_DIRECTORY: EveTool = {
   name: 'vendor_directory',
-  description: 'WHO DO WE CALL — the vendor list (the Vendors page): the outside companies and people we use, each with trade, area, contact name, phone and email. Pass find: a trade in everyday words (plumber, a/c, roofer, pest, appliance, linen, staffing, handyman), an area or building (Fort Lauderdale, Miami, Salato), a company or a person; leave it empty for the whole list. Use it for "who is our plumber in Fort Lauderdale", "the roofer\'s number", "who do we call for pest control at Salato", "who is our contact at the staffing agency". When more than one fits, name each with its area and let the person choose. A vendor whose notes say new option has not been used by us yet: say so. This is contact details only; for what a vendor has done or been paid use vendor_work.',
+  description: 'WHO DO WE CALL — the vendor list (the Vendors page): the outside companies and people we use, each with trade, area, contact name, phone and email. Pass find: a trade in everyday words (plumber, a/c, roofer, pest, appliance, linen, staffing, handyman), an area or building (Fort Lauderdale, Miami, Salato), a company or a person; leave it empty for the whole list. Use it for "who is our plumber in Fort Lauderdale", "the roofer\'s number", "who do we call for pest control at Salato", "who is our contact at the staffing agency". When more than one fits, name each with its area and let the person choose. The list comes best first: favorites, then the vendors we use (status ours), then the rest; a market (Miami, Broward, Palm Beach) or the word favorite, ours or new can be part of find. A vendor whose status is NEW, or whose notes say new option, has never been used by us: name our own vendors first, and when you name a new one say plainly that we have not used them yet. This is contact details only; for what a vendor has done or been paid use vendor_work.',
   input_schema: obj({ find: S.str }),
   run: async (input, ctx) => {
     if (guarded(ctx)) return { error: 'The vendor list is not read out in this room. Ask in a Stay Hospitality team room or open the Vendors page.' }
@@ -419,7 +420,8 @@ const VENDOR_DIRECTORY: EveTool = {
     const rows = vendors.slice(0, 40).map(v => ({
       name: v.label, contact: v.contact_name || undefined, trade: tradeLabel(v.trade) || undefined, area: v.address || undefined,
       phone: v.phone || undefined, email: v.email || undefined, notes: v.notes ? String(v.notes).slice(0, 300) : undefined,
-      regular: v.regular || undefined,
+      favorite: v.regular || undefined, status: v.use === 'ours' ? 'ours: a vendor we use' : v.use === 'new' ? 'NEW: never used by us' : undefined,
+      markets: v.markets && v.markets.length ? v.markets.map(marketLabel) : undefined,
     }))
     return {
       asked: text || '(the whole list)', count: vendors.length, on_the_list: all.length, vendors: rows,
