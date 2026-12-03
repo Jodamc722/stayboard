@@ -160,6 +160,8 @@ export async function outcomeStats(days = 7): Promise<any> {
       guest_silent: silent.map(r => ({ at: r.at.slice(0, 16), summary: str(r.summary).slice(0, 120) })).slice(0, 15),
       reopened_after_cancel: reopened.map(r => ({ at: r.at.slice(0, 16), summary: str(r.summary).slice(0, 120) })).slice(0, 10),
     },
-    note: 'task_done_rate is done ÷ (created+assigned+noted) in the window. An overdue loop is a task she raised that nobody has finished past its date — those are yours to chase or hers to escalate.',
+    // HER DRAFTS (2026-12-02; lib/eve/draft-grade): how many of the replies she drafted the team sent as written, edited, or replaced.
+    drafts: await (await import('./draft-grade')).draftScore(Math.max(days, 28)).catch(() => null),
+    note: 'drafts.all is every reply you drafted in the last four weeks or more, graded against what a person on the team then sent: usedRate is used ÷ graded, keptRate is (used + edited) ÷ graded, and drafts.weeks shows whether it is improving. task_done_rate is done ÷ (created+assigned+noted) in the window. An overdue loop is a task she raised that nobody has finished past its date — those are yours to chase or hers to escalate.',
   }
 }

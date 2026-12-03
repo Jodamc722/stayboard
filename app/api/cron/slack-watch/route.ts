@@ -87,6 +87,15 @@ export async function POST(req: NextRequest) {
   const o0 = Date.now()
   const outcomes = await checkOutcomes().catch((e: any) => ({ checked: 0, updated: 0, byOutcome: {}, error: String(e?.message || e).slice(0, 160) }))
   if (outcomes.checked || outcomes.error) recordRun({ name: 'eve-outcomes', ok: !outcomes.error, itemCount: outcomes.updated, detail: outcomes, error: outcomes.error || null, ms: Date.now() - o0 })
+  // SHE LEARNS FROM THE REPLY THE TEAM SENT (Jon, 2026-12-02; lib/eve/draft-grade). Each reply she
+  // drafted is graded against what a person then sent in that thread, and a reply that differed is
+  // turned into at most four unconfirmed lessons a run. ?learn=0 skips it. Never fails the run.
+  if (req.nextUrl.searchParams.get('learn') !== '0') {
+    const g0 = Date.now()
+    const { gradeDrafts } = await import('@/lib/eve/draft-grade')
+    const graded = await gradeDrafts().catch((e: any) => ({ checked: 0, updated: 0, byOutcome: {}, lessons: { asked: 0, saved: 0, again: 0, promoted: 0, none: 0 }, error: String(e?.message || e).slice(0, 160) } as any))
+    if (graded.checked || graded.error) recordRun({ name: 'eve-draft-grade', ok: !graded.error, itemCount: graded.updated, detail: graded, error: graded.error || null, ms: Date.now() - g0 })
+  }
   // THE ONE MORNING POST and THE APPROVALS DIGEST (Eve audit 2026-10-07). The morning post (7–10am ET,
   // once a day) replaces the roll-up, the ops-desk plan and the empty handoffs; the digest lists every
   // queued proposal as one numbered post. Each in its own try, each with its own receipt.
