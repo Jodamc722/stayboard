@@ -94,7 +94,7 @@ export async function POST(req: NextRequest) {
     const g0 = Date.now()
     const { gradeDrafts } = await import('@/lib/eve/draft-grade')
     const graded = await gradeDrafts().catch((e: any) => ({ checked: 0, updated: 0, byOutcome: {}, lessons: { asked: 0, saved: 0, again: 0, promoted: 0, none: 0 }, error: String(e?.message || e).slice(0, 160) } as any))
-    if (graded.checked || graded.error) recordRun({ name: 'eve-draft-grade', ok: !graded.error, itemCount: graded.updated, detail: graded, error: graded.error || null, ms: Date.now() - g0 })
+    if (graded.checked || graded.error) await recordRun({ name: 'eve-draft-grade', ok: !graded.error, itemCount: graded.updated, detail: graded, error: graded.error || null, ms: Date.now() - g0 })
   }
   // THE ONE MORNING POST and THE APPROVALS DIGEST (Eve audit 2026-10-07). The morning post (7–10am ET,
   // once a day) replaces the roll-up, the ops-desk plan and the empty handoffs; the digest lists every

@@ -22,7 +22,7 @@ import { saveMemory, personSource, canonBuilding } from './eve/memory'
 import { FEE_EXEMPT_KEY } from './admin-desk'
 import { cleaningFeeOf } from './admin-desk-shared'
 import { EXPEDIA_KEY, cleanState as expediaState } from './expedia-watch-rules'
-import { FEE_WATCH_KEY, FEE_EMAIL_KEY, FEE_LEARN_KEY, cleanLearned, verdictLesson, type Verdict, cleanState, cleanEmail, serviceOf, invoiceOf, study, decide, emailDue, nextState, watchMessage, briefSubject, briefHtml, historyStart, addDays, type FBooking, type FStudy } from './fee-watch-rules'
+import { pushedNet, FEE_WATCH_KEY, FEE_EMAIL_KEY, FEE_LEARN_KEY, cleanLearned, verdictLesson, type Verdict, cleanState, cleanEmail, serviceOf, invoiceOf, study, decide, emailDue, nextState, watchMessage, briefSubject, briefHtml, historyStart, addDays, type FBooking, type FStudy } from './fee-watch-rules'
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
 const SENDER = 'jon@stay-hospitality.com'
@@ -38,16 +38,16 @@ async function bookings(today: string): Promise<FBooking[]> {
   const fromIso = new Date(addDays(historyStart(today), -1) + 'T00:00:00Z').toISOString()
   const [res, lst, exempt, xraw] = await Promise.all([
     // Confirmed only: a canceled booking charged nobody, and Guesty's "closed" Airbnb rows are $0 shells.
-    pageRows<any>((a, b) => sb.from('guesty_reservations').select('id, listing_id, source, nights, created_at, check_in, confirmation_code, fee:raw->money->fareCleaning, adj:raw->money->fareAccommodationAdjusted, gross:raw->money->fareAccommodation, tax:raw->money->totalTaxes, items:raw->money->invoiceItems')
+    pageRows<any>((a, b) => sb.from('guesty_reservations').select('id, listing_id, source, nights, created_at, check_in, confirmation_code, fee:raw->money->fareCleaning, adj:raw->money->fareAccommodationAdjusted, gross:raw->money->fareAccommodation, tax:raw->money->totalTaxes, hsf:raw->money->hostServiceFee, items:raw->money->invoiceItems')
       .gte('created_at', fromIso).eq('status', 'confirmed').order('id').range(a, b)),
-    pageRows<any>((a, b) => sb.from('guesty_listings').select('id, title, nickname, building, rawPrices:raw->prices, rawFinFee:raw->financials->cleaningFee').order('id').range(a, b)),
+    pageRows<any>((a, b) => sb.from('guesty_listings').select('id, title, nickname, building, rawPrices:raw->prices, rawFinFee:raw->financials->cleaningFee, city:raw->address->>city').order('id').range(a, b)),
     getSettingFresh<Record<string, any>>(FEE_EXEMPT_KEY, {}).catch(() => ({} as Record<string, any>)),
     // The promotion Expedia names in each booking's notes, as the Expedia watch last read it.
     getSettingFresh<unknown>(EXPEDIA_KEY, null).catch(() => null),
   ])
   const notePromo = expediaState(xraw).cache
-  const L = new Map<string, { name: string; building: string; fee: number | null }>()
-  for (const l of lst.rows) { const name = str(l.nickname) || str(l.title); L.set(str(l.id), { name, building: rollupBuilding(l.building, name), fee: cleaningFeeOf(l.rawPrices, l.rawFinFee) }) }
+  const L = new Map<string, { name: string; building: string; fee: number | null; city: string }>()
+  for (const l of lst.rows) { const name = str(l.nickname) || str(l.title); L.set(str(l.id), { name, building: rollupBuilding(l.building, name), fee: cleaningFeeOf(l.rawPrices, l.rawFinFee), city: str(l.city) }) }
   const out: FBooking[] = []
   for (const r of res.rows) {
     const id = str(r.id), listingId = str(r.listing_id), l = L.get(listingId)
@@ -55,8 +55,13 @@ async function bookings(today: string): Promise<FBooking[]> {
     const inv = invoiceOf(r.items), hasItems = Array.isArray(r.items) && r.items.length > 0
     const b: FBooking = { id, code: str(r.confirmation_code), listingId, name: l.name, building: l.building || 'Unassigned', source: str(r.source), day: etDay(new Date(r.created_at)), checkIn: str(r.check_in).slice(0, 10), nights: num(r.nights), charged: num(r.fee), service: serviceOf(r.items), listingFee: l.fee }
     if ((exempt || {})[listingId]) b.exempt = true
+    if (l.city) b.city = l.city
     if (r.adj != null || r.gross != null) { b.fare = r.adj != null ? num(r.adj) : num(r.gross); b.fareGross = r.gross != null ? num(r.gross) : b.fare }
     if (r.tax != null) b.tax = num(r.tax)
+    // Pushed vs netted (Jon: "we are trying to net about the amount we push"): the Guesty rate before the
+    // channel markup, less our own length-of-stay discount, plus cleaning; against the marked-up rate
+    // after every discount, plus cleaning, less the channel's fee.
+    if (r.adj != null && r.gross != null && r.hsf != null && hasItems) { const pn = pushedNet({ gross: num(r.gross), adjusted: num(r.adj), los: inv.los, cleaning: num(r.fee) + (b.service || 0), feeMarkup: inv.feeMarkup, listingFee: l.fee, channelFee: num(r.hsf) }); b.pushed = pn.pushed; b.net = pn.net }
     if (hasItems) { b.promo = inv.promo; b.promoName = inv.promoName; b.revFee = inv.revFee }
     if (notePromo[id]) b.notePromo = notePromo[id]
     out.push(b)
@@ -105,11 +110,13 @@ export async function runFeeWatch(opts: { dry?: boolean; by?: string } = {}): Pr
     const next = nextState(s, state, today, nowIso, posted, emailed)
     if (email.startsWith('failed')) next.lastError = email
     await setSetting(FEE_WATCH_KEY, next, by)
-    recordRun({ name: 'fee-watch', ok: !email.startsWith('failed'), itemCount: s.flags.length, detail: { looked: s.looked, issues: s.flags.length, bookings: s.bookings, counts: s.counts, short: s.short, fresh: d.fresh.length, groups: s.groups.slice(0, 8).map(g => g.kind + ' ' + g.building + ' ' + g.channel + ' ' + g.n), posted, why, email }, error: email.startsWith('failed') ? email : null, ms: Date.now() - started })
+    // AWAITED (2026-12-03). Fire-and-forget lost the receipt on three of the first five runs: the
+    // function returned and was frozen before the insert left. A run nobody can see is a run nobody trusts.
+    await recordRun({ name: 'fee-watch', ok: !email.startsWith('failed'), itemCount: s.flags.length, detail: { looked: s.looked, issues: s.flags.length, bookings: s.bookings, counts: s.counts, short: s.short, fresh: d.fresh.length, groups: s.groups.slice(0, 8).map(g => g.kind + ' ' + g.building + ' ' + g.channel + ' ' + g.n), posted, why, email }, error: email.startsWith('failed') ? email : null, ms: Date.now() - started })
     return { ok: true, posted, why, email, study: s }
   } catch (e: any) {
     const error = String(e?.message || e).slice(0, 300)
-    if (!opts.dry) recordRun({ name: 'fee-watch', ok: false, itemCount: 0, detail: null, error, ms: Date.now() - started })
+    if (!opts.dry) await recordRun({ name: 'fee-watch', ok: false, itemCount: 0, detail: null, error, ms: Date.now() - started })
     return { ok: false, posted: false, why: '', error }
   }
 }
@@ -117,8 +124,23 @@ export async function runFeeWatch(opts: { dry?: boolean; by?: string } = {}): Pr
 /** What the Listing desk shows: the last picture the audit drew, and when. */
 export async function feeDeskView(): Promise<{ study: FStudy; at: string | null } | null> {
   try {
-    const st = cleanState(await getSettingFresh<unknown>(FEE_WATCH_KEY, null))
-    return st.last ? { study: st.last, at: st.lastRun } : null
+    const rawSt = await getSettingFresh<any>(FEE_WATCH_KEY, null)
+    const st = cleanState(rawSt)
+    // When the picture was last drawn, by the cron or by this page.
+    const drawn = [st.lastRun, rawSt && typeof rawSt === 'object' ? rawSt.drawnAt : null].map(v => Date.parse(String(v || ''))).filter(Number.isFinite).sort((a, b) => b - a)[0] || 0
+    // NEVER AN EMPTY DESK WHILE THE CRON HAS NOT COME ROUND (2026-12-02: the audit went live at 10pm,
+    // its first run was due at 11:23pm, and until then the desk showed nothing at all, as if nothing
+    // had been built). With no picture yet, or one over three hours old, it is drawn now from the
+    // bookings and kept. What was said in Slack and the email day do not move: only the cron speaks.
+    const stale = !st.last || Date.now() - drawn > 3 * 3600_000
+    if (stale) {
+      const today = etDay(), nowIso = new Date().toISOString()
+      const [all, lraw] = await Promise.all([bookings(today), getSettingFresh<unknown>(FEE_LEARN_KEY, null)])
+      const s = study(all, today, cleanLearned(lraw))
+      await setSetting(FEE_WATCH_KEY, { ...st, last: s, lastRun: st.lastRun || null, drawnAt: nowIso }, 'admin-desk').catch(() => null)
+      return { study: s, at: nowIso }
+    }
+    return { study: st.last as FStudy, at: drawn ? new Date(drawn).toISOString() : st.lastRun }
   } catch { return null }
 }
 
