@@ -218,8 +218,8 @@ export async function practiceReport(specialist: SpecialistKey, opts: { days?: n
     return {
       days, all: practiceScore(pr), last7: practiceScore(pr.filter(r => within(r, 0, 7))), prev7: practiceScore(pr.filter(r => within(r, 7, 14))),
       weeks: scoreByWeek(pr), topics: scoreByTopic(pr.filter(r => within(r, 0, 28))), lacked,
-      withRules: practiceScore(rows.filter(r => Number(r.rules_used) > 0).map(r => ({ at: str(r.at), outcome: str(r.outcome) }))),
-      withoutRules: practiceScore(rows.filter(r => !(Number(r.rules_used) > 0)).map(r => ({ at: str(r.at), outcome: str(r.outcome) }))),
+      withRules: practiceScore(rows.filter(r => Number(r.rules_used) > 0).map(r => ({ at: str(r.at), outcome: str(r.outcome), missing: r.missing }))),
+      withoutRules: practiceScore(rows.filter(r => !(Number(r.rules_used) > 0)).map(r => ({ at: str(r.at), outcome: str(r.outcome), missing: r.missing }))),
       recent,
     }
   } catch (e: any) {

@@ -200,13 +200,20 @@ export function cleanVerdict(res: any): Verdict | null {
 
 // ── The score ─────────────────────────────────────────────────────────────────────────────────────
 export type PRow = { at: string; outcome: string; topic?: string | null; missing?: string | null }
-export type PScore = { graded: number; match: number; close: number; different: number; rate: number | null; exact: number | null }
+/**
+ * `rate` counts every graded case. `fair` leaves out the misses that came down to something only the
+ * team could know in that moment (a phone call, a repair that had just finished): nothing she could
+ * have learned would have changed those, so they say nothing about whether she is getting better.
+ */
+export type PScore = { graded: number; match: number; close: number; different: number; rate: number | null; exact: number | null; fairGraded: number; fair: number | null }
 /** match and close both count as "she would have told the guest the right thing"; skip is not graded. */
 export function practiceScore(rows: PRow[]): PScore {
   let match = 0, close = 0, different = 0
   for (const r of rows) { if (r.outcome === 'match') match++; else if (r.outcome === 'close') close++; else if (r.outcome === 'different') different++ }
   const graded = match + close + different
-  return { graded, match, close, different, rate: graded ? Math.round((100 * (match + close)) / graded) : null, exact: graded ? Math.round((100 * match) / graded) : null }
+  const moment = rows.filter(r => r.outcome === 'different' && r.missing === 'moment').length
+  const fairGraded = graded - moment
+  return { graded, match, close, different, rate: graded ? Math.round((100 * (match + close)) / graded) : null, exact: graded ? Math.round((100 * match) / graded) : null, fairGraded, fair: fairGraded ? Math.round((100 * (match + close)) / fairGraded) : null }
 }
 /** The Monday on or before a day. */
 export function mondayOf(iso: string): string { const d = new Date(str(iso).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10) }
