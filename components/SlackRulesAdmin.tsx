@@ -100,6 +100,8 @@ const ALERTS: { key: string; title: string; blurb: string; dest: Dest }[] = [
     blurb: 'An active listing Airbnb is not selling: the page is removed, or it is suspended, failed or disconnected. Said the first time it is seen and once each morning while any are offline. Listings never connected to Airbnb are not counted.' },
   { key: 'expedia_promo', title: 'Expedia promotion or a jump in bookings', dest: { kind: 'channel', field: 'leadershipChannel' },
     blurb: 'Reads every Expedia booking each morning. Says so the first time a promotion is named on a booking (Expedia sets its sales in Partner Central, not in Guesty, and has enrolled us on its own before), the first time a building\u2019s Expedia bookings jump to twice a typical week, and on Mondays while either is still true. The same picture is on the Listing desk.' },
+  { key: 'low_cleaning_fee', title: 'Booking with a low cleaning fee', dest: { kind: 'channel', field: 'leadershipChannel' },
+    blurb: 'A booking whose cleaning fee is well under the fee on its listing in Guesty: at least $20 short and under 85% of it. Checked every two hours over the last 30 days of bookings. Each booking is said once, with a recap on Mondays while any remain. The list is on the Listing desk.' },
   { key: 'channel_health', title: 'Listing dropped off a channel', dest: { kind: 'channel', field: 'leadershipChannel' },
     blurb: 'A listing that was live on Airbnb, Booking.com, Vrbo or Expedia now reads failed, disconnected, suspended or gone in Guesty. Checked after each listings sync; one message per run, only when something changed. The full picture is on Channels.' },
   { key: 'sync', title: 'A data feed stopped', dest: { kind: 'channel', field: 'defaultChannel' },

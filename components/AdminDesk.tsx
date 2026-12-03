@@ -33,8 +33,9 @@ import { isMajorChannel, noCleaningFee } from '@/lib/admin-desk-shared'
 import { CopyAuditTab } from '@/components/CopyAuditTab'
 import { AdminBaseRates } from '@/components/AdminBaseRates'
 import type { XStudy } from '@/lib/expedia-watch-rules'
+import { usd, span, FEE_DAYS, type FStudy } from '@/lib/fee-watch-rules'
 
-type DeskRes = { ok: boolean; error?: string; at: string; today: string; rows: AdminRow[]; channels: { key: string; label: string; major: boolean }[]; channelCheckedAt: string | null; read: { listings: number; reviews: number }; expedia?: { study: XStudy; at: string | null } | null }
+type DeskRes = { ok: boolean; error?: string; at: string; today: string; rows: AdminRow[]; channels: { key: string; label: string; major: boolean }[]; channelCheckedAt: string | null; read: { listings: number; reviews: number }; expedia?: { study: XStudy; at: string | null } | null; fees?: { study: FStudy; at: string | null } | null }
 type BlockedRes = { ok: boolean; error?: string; runs?: any[]; linkedRuns?: any[]; liveNow?: number }
 type ProjectsRes = { ok?: boolean; projects?: any[] }
 
@@ -155,7 +156,7 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
       ]} />
 
       {tab === 'desk' && (
-        <DeskTab work={work} rows={rows} counts={counts} strip={strip} offline={offline} projects={adminProjects} projectsLoading={projects.loading} loading={desk.loading && !desk.data} blockedState={blocked.error ? 'error' : blocked.data ? 'ok' : 'loading'} onTile={openTile} onChannels={() => setTab('channels')} channelCheckedAt={desk.data?.channelCheckedAt || null} onExemptFee={canEdit ? exemptFee : undefined} expedia={desk.data?.expedia?.study || null} />
+        <DeskTab work={work} rows={rows} counts={counts} strip={strip} offline={offline} projects={adminProjects} projectsLoading={projects.loading} loading={desk.loading && !desk.data} blockedState={blocked.error ? 'error' : blocked.data ? 'ok' : 'loading'} onTile={openTile} onChannels={() => setTab('channels')} channelCheckedAt={desk.data?.channelCheckedAt || null} onExemptFee={canEdit ? exemptFee : undefined} expedia={desk.data?.expedia?.study || null} fees={desk.data?.fees?.study || null} />
       )}
       {tab === 'listings' && (
         <ListingsTab rows={rows} today={today} tile={tile} setTile={setTile} counts={counts} channels={(desk.data?.channels || []).filter(c => c.major || c.key === 'googleVacationRentals')} loading={desk.loading && !desk.data} />
@@ -176,9 +177,9 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
 // each one is lost bookings today; the ones that were booking there come first. Then the per-channel
 // picture (where "not connected" is the standing gap, in plain text), then the rest of the work, and
 // only then the twelve counts. The order used to be: counts, one long list, channels.
-function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading, loading, blockedState, onTile, onChannels, channelCheckedAt, onExemptFee, expedia }: {
+function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading, loading, blockedState, onTile, onChannels, channelCheckedAt, onExemptFee, expedia, fees }: {
   work: WorkItem[]; rows: AdminRow[]; counts: Record<TileKey, number>; strip: ReturnType<typeof channelCounts>; offline: AdminRow[]
-  projects: any[]; projectsLoading: boolean; loading: boolean; blockedState: 'ok' | 'loading' | 'error'; onTile: (k: TileKey) => void; onChannels: () => void; channelCheckedAt: string | null; onExemptFee?: (id: string, on?: boolean) => Promise<void>; expedia?: XStudy | null
+  projects: any[]; projectsLoading: boolean; loading: boolean; blockedState: 'ok' | 'loading' | 'error'; onTile: (k: TileKey) => void; onChannels: () => void; channelCheckedAt: string | null; onExemptFee?: (id: string, on?: boolean) => Promise<void>; expedia?: XStudy | null; fees?: FStudy | null
 }) {
   // EXPEDIA (Jon, 2026-12-01): the buildings where Expedia bookings jumped, or carry a promotion, this week.
   const expLines = useMemo(() => (expedia?.buildings || []).filter(b => b.jump || b.onPromo > 0), [expedia])
@@ -261,6 +262,34 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
           </LeanList>
         )}
       </LeanSection>
+
+      {/* LOW CLEANING FEES (Jon, 2026-12-02: "any reservations that come in with a lower cleaning fee …
+          flag them in admin tab and slack the issues"). Each booking made in the last 30 days whose
+          cleaning fee is well under the fee on its listing. Only drawn when there is one. The same
+          list goes to the leadership room (lib/fee-watch). */}
+      {fees && fees.flags.length > 0 && (
+        <LeanSection title="Low cleaning fees" n={fees.flags.length}
+          right={<span className="text-[11px] text-muted">{usd(Math.round(fees.short))} short · {fees.looked.toLocaleString()} bookings made {shortDay(fees.from)} to {shortDay(fees.to)}</span>}>
+          <LeanList>
+            {fees.groups.map(g => (
+              <LeanRow key={'fee:' + g.key} tint="rose" name={g.building + ' · ' + g.channel}
+                meta={<>{g.n} {g.n === 1 ? 'booking' : 'bookings'} · charged {span(g.minCharged, g.maxCharged)} · listing fee {span(g.minExpected, g.maxExpected)} · booked {shortDay(g.first)}{g.last !== g.first ? ' to ' + shortDay(g.last) : ''}</>}
+                tags={<Tag tone="rose" title={'Listing fee minus the fee charged, added up over these ' + g.n + (g.n === 1 ? ' booking' : ' bookings')}>{usd(Math.round(g.short))} short</Tag>}>
+                <ul className="space-y-1 px-1 py-1 text-[12px]">
+                  {fees.flags.filter(f => f.building + '|' + f.channel === g.key).map(f => (
+                    <li key={f.id} className="flex flex-wrap items-baseline gap-x-2">
+                      <a href={'https://app.guesty.com/reservations/' + f.id + '/summary'} target="_blank" rel="noopener noreferrer" className="font-semibold text-ink hover:underline">{f.name}</a>
+                      <span className="text-muted">{f.code ? f.code + ' · ' : ''}booked {shortDay(f.day)} · arrives {shortDay(f.checkIn)} · {f.nights} {f.nights === 1 ? 'night' : 'nights'}</span>
+                      <span className="ml-auto tabular-nums text-rose-700">{usd(f.charged)} of {usd(f.expected)} · {usd(f.short)} short</span>
+                    </li>
+                  ))}
+                </ul>
+              </LeanRow>
+            ))}
+          </LeanList>
+          <p className="mt-1.5 px-1 text-[11.5px] text-muted">Flagged when the fee charged is at least $20 short and under 85% of the listing's fee in Guesty. Bookings from the last {FEE_DAYS} days; owner stays and manual bookings are left out.{fees.bundled.n ? ' Not counted: ' + fees.bundled.n + ' of ' + fees.bundled.of + ' Expedia bookings have no cleaning line at all (Expedia folded it into the rate).' : ''}</p>
+        </LeanSection>
+      )}
 
       {/* EXPEDIA PROMOTIONS (Jon, 2026-12-01: "see if there's any influx in reservations and see if
           there's a promotion attached to it; if so, flag it"). Only drawn when the morning's Expedia
