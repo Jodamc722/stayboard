@@ -142,7 +142,7 @@ export type FBooking = {
   /** What we pushed (Guesty rate before markup, less our own length-of-stay discount, plus cleaning) and what we net after the channel's fee. Absent = not read. */
   pushed?: number; net?: number
 }
-export type FFlag = { id: string; resId: string; kind: Kind; code: string; name: string; building: string; channel: string; day: string; checkIn: string; nights: number; charged: number; expected: number; short: number; bundled?: boolean; detail: string
+export type FFlag = { id: string; resId: string; kind: Kind; listingId?: string; code: string; name: string; building: string; channel: string; day: string; checkIn: string; nights: number; charged: number; expected: number; short: number; bundled?: boolean; detail: string
   /** Tax only: the share of the taxable amount this booking should carry, and the step that fixes it. */
   rate?: number; hint?: string }
 export type Verdict = 'real' | 'expected' | 'false'
@@ -206,7 +206,7 @@ export function invoiceOf(items: unknown): { promo: number; promoName: string; r
   return { promo: r2(promo), promoName, revFee, los: r2(los), feeMarkup: r2(feeMarkup) }
 }
 
-const base0 = (b: FBooking, kind: Kind) => ({ id: kind + ':' + b.id, resId: b.id, kind, code: b.code, name: b.name, building: b.building, channel: channelOf(b.source), day: b.day, checkIn: b.checkIn, nights: b.nights })
+const base0 = (b: FBooking, kind: Kind) => ({ id: kind + ':' + b.id, resId: b.id, kind, ...(b.listingId ? { listingId: b.listingId } : {}), code: b.code, name: b.name, building: b.building, channel: channelOf(b.source), day: b.day, checkIn: b.checkIn, nights: b.nights })
 
 /** Dollars at stake on one flag. */
 export function impactOf(f: FFlag): number {
@@ -445,7 +445,12 @@ export function study(bookings: FBooking[], today: string, learned: FLearnedMap 
     const l = learned[g.key]
     if (l?.verdict) { g.verdict = l.verdict; g.note = l.note || ''; g.by = l.by || '' }
     const since = l?.fixedAt || g.last
-    const after = inWin.filter(b => b.building === g.building && channelOf(b.source) === g.channel && b.day > since)
+    // THE SAME LISTINGS (2026-12-03). "Three clean bookings at that building" called a line fixed when
+    // the clean ones were other units: Eden's suites book clean while its one-bedrooms still come in
+    // $38 short, and the first morning's post said "looks fixed" on nearly every line. A clean booking
+    // now counts only on a listing that was flagged on this line.
+    const mine = new Set(all.filter(f => f.kind === g.kind && f.building === g.building && f.channel === g.channel).map(f => f.listingId || ''))
+    const after = inWin.filter(b => b.building === g.building && channelOf(b.source) === g.channel && b.day > since && (!b.listingId || mine.has(b.listingId)))
     const bad = after.filter(b => flagged.has(g.kind + ':' + b.id)).length, clean = after.length - bad
     if (l?.fixedAt) g.fix = { state: bad > 0 ? 'reopened' : clean >= FIX_CLEAN ? 'verified' : 'waiting', since, clean, flagged: bad }
     else if (clean >= FIX_CLEAN) g.fix = { state: 'looks-fixed', since, clean, flagged: 0 }
@@ -483,9 +488,12 @@ export function decide(s: FStudy, st: FState, today: string): { post: boolean; f
   if (isMonday(today) && st.lastDay !== today) return { post: true, fresh: [], why: 'Monday recap' }
   return { post: false, fresh: [], why: 'nothing new' }
 }
-/** The morning email: once a day, on the first run at or after 8 am Eastern, while it is switched on and has someone to go to. */
+/** The morning email: once a day, on the first run between 8 am and noon Eastern, while it is switched on and has someone to go to. */
 export function emailDue(st: FState, e: FEmail, today: string, hourET: number): boolean {
-  return e.auto && e.to.length > 0 && st.emailDay !== today && hourET >= 8
+  // MORNING ONLY (2026-12-03). "At or after 8" sent the first brief at 11:23 pm on the night it went
+  // live, and a second one the next morning. A day whose morning runs were missed gets no brief that
+  // day rather than one at night.
+  return e.auto && e.to.length > 0 && st.emailDay !== today && hourET >= 8 && hourET < 12
 }
 /** A flag is marked as said only when its message went out; one that left the window is forgotten. */
 export function nextState(s: FStudy, st: FState, today: string, nowIso: string, posted: boolean, emailed = false): FState {
@@ -572,6 +580,8 @@ export const standingText = (c: FChan) => c.channel + ' nets ' + (Math.round((c.
 export const atStake = (s: FStudy) => Math.round(s.groups.reduce((a, g) => a + (g.impact || 0), 0))
 export const headline2 = (s: FStudy) => plural(s.groups.length, 'thing', 'things') + ' to act on, about ' + usd(atStake(s)) + ' at stake'
 const TOP = 6, MAX_NEW = 8
+/** Under the outbox's 3,500-character cut (lib/slack-queue). */
+export const SLACK_ROOM = 3300
 
 export function watchMessage(s: FStudy, fresh: string[], appUrl: string, cc = ''): { body: string; summary: string } {
   const n = s.flags.length, isNew = new Set(fresh)
@@ -593,8 +603,13 @@ export function watchMessage(s: FStudy, fresh: string[], appUrl: string, cc = ''
     for (const f of fr.slice(0, MAX_NEW)) out.push('• ' + esc(f.name) + ' · ' + esc(f.channel) + (f.code ? ' ' + esc(f.code) : '') + ' · ' + esc(f.detail) + ' · arrives ' + shortDay(f.checkIn))
     if (fr.length > MAX_NEW) out.push('…and ' + (fr.length - MAX_NEW) + ' more')
   }
-  out.push('', '<' + appUrl + '/admin|Open the list> to see every booking and mark each line Real, Expected or Fixed.' + (cc && fresh.length ? '\n' + cc : ''))
-  return { body: out.join('\n'), summary }
+  const tail = ['', '<' + appUrl + '/admin|Open the list> to see every booking and mark each line Real, Expected or Fixed.' + (cc && fresh.length ? '\n' + cc : '')]
+  // IT ALWAYS FITS (2026-12-03). The outbox cuts a post at 3,500 characters, and the first morning's
+  // post ran past it: the link and the leadership team's names were cut off, so nobody was tagged.
+  // Lines come off the bottom of the body until the whole post, tail included, is under the limit.
+  const room = SLACK_ROOM - tail.join('\n').length - 1
+  while (out.length > 4 && out.join('\n').length > room) out.pop()
+  return { body: out.concat(tail).join('\n'), summary }
 }
 
 export const briefSubject = (s: FStudy) => 'Booking audit, ' + shortDay(s.to) + ': ' + (s.flags.length ? headline2(s) : 'no issues')
