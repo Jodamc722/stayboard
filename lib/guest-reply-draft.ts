@@ -141,7 +141,7 @@ export async function draftGuestReply(conversationId: string, opts: DraftOpts = 
   const house = await houseAnswersFor({ text: real.slice(-3).map(m => plainText(str(m.body)).slice(0, 600)).join(' '), unit: str(res?.listing_name), channel })
 
   // The listing's own times and what its calendar shows around the stay (lib/guest-stay-facts.ts).
-  const stay = res && !/cancel|declin/i.test(str(res.status)) ? await (await import('./guest-stay-facts')).stayFacts(res, today) : []
+  const stay = res && !/cancel|declin/i.test(str(res.status)) ? await (await import('./guest-stay-facts')).stayFacts(res, today, { replay: !!opts.before }) : []
   const factsPlus = facts + (stay.length ? '\n' + stay.map(x => '- ' + x).join('\n') : '')
 
   const { modelPairFor } = await import('./ai-models')

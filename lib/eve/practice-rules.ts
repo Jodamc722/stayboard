@@ -170,6 +170,7 @@ Outcome:
 - "match": the same answer in substance. The same decision (yes / no / it depends on the same thing), the same facts and figures, the same next step for the guest.
 - "close": the same decision, but she left out or added one detail that matters to the guest (a time, a price, a step), or she was vaguer than the team where the team was specific.
 - "different": a different decision, a different fact or figure, or she said a teammate would confirm where the team simply answered. Also different if she stated something the team's reply contradicts.
+- Something true she added that the team did not say (how the fee is paid, what happens next) is not a difference unless the team's reply contradicts it: grade the answer to what was asked. And when BOTH pass the request to the team to review and neither decides it, that is the same answer: "match".
 - "grounded": her answer differs from the team's, but hers rests directly on something in WHAT SHE WAS GIVEN (a calendar line, the unit's own times, a house answer) that the team's reply did not use or was vaguer than. Example: the calendar says the night after the stay is taken and she said so, while the team said "ask us the day before". Use this only when the fact she used is actually written in WHAT SHE WAS GIVEN and decides the question; otherwise it is "different".
 - "skip": the team's reply does not answer the guest's message at all (it continues a phone call, answers an earlier message, or is a generic notice), so there is nothing to grade.
 

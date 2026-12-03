@@ -22,7 +22,7 @@ import { clock, calendarLines, inquiryLine, addDays, day } from './guest-stay-ru
 const str = (v: any) => (v == null ? '' : String(v))
 
 /** Facts for a draft about one reservation: the listing's own times and what its calendar shows around the stay. Never throws. */
-export async function stayFacts(res: { id?: any; listing_id?: any; check_in?: any; check_out?: any; status?: any } | null, today: string): Promise<string[]> {
+export async function stayFacts(res: { id?: any; listing_id?: any; check_in?: any; check_out?: any; status?: any } | null, today: string, opts: { replay?: boolean } = {}): Promise<string[]> {
   const listingId = str(res?.listing_id)
   if (!res || !listingId) return []
   const out: string[] = []
@@ -51,6 +51,10 @@ export async function stayFacts(res: { id?: any; listing_id?: any; check_in?: an
     }
     const others = ((rs as any[]) || []).filter(r => str(r.id) !== str(res.id))
     // Someone asking before they book gets one line: are the nights they asked about open.
+    // IN PRACTICE THE CALENDAR IS TODAY'S, NOT THE DAY'S (2026-12-03). Replaying an old inquiry, the
+    // nights were "taken by a confirmed stay" three times in one round: the stay was the very booking
+    // the inquiry turned into, or one made after. An inquiry replayed gets no calendar line.
+    if (opts.replay && /inquir/i.test(str(res.status))) return out
     if (/inquir/i.test(str(res.status))) { const l1 = inquiryLine({ checkIn: ci, checkOut: co }, others, today); return l1 ? out.concat([l1]) : out }
     return out.concat(calendarLines({ checkIn: ci, checkOut: co }, others, today))
   } catch { return out }
