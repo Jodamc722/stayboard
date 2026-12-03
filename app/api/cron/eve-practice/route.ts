@@ -1,0 +1,50 @@
+// Nightly: Eve practises on real cases, then checks what she is holding against what the team does.
+//
+// Jon, 2026-12-03: "We need Eve and agents to self learn through observations and training."
+//
+// Two passes on one line, both private (nothing reaches a guest, a task or a Slack room):
+//   practice     lib/eve/practice.ts — she answers guest questions the team already answered, from
+//                the thread as it stood then, and is compared with the reply the team sent.
+//   corroborate  lib/eve/corroborate.ts — the lines waiting to be confirmed are put next to the real
+//                replies on the same subject: confirmed as observed, flagged where the team does
+//                otherwise, or left alone.
+// An admin can run either by hand: ?phase=practice|corroborate, ?limit=N.
+import { NextRequest, NextResponse } from 'next/server'
+import { requireCron, tooSoon } from '@/lib/cron-auth'
+import { recordRun } from '@/lib/automation-runs'
+import { runGuestPractice } from '@/lib/eve/practice'
+import { runCorroborate } from '@/lib/eve/corroborate'
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 300
+
+export async function POST(req: NextRequest) { return run(req) }
+export async function GET(req: NextRequest) { return run(req) }
+
+async function run(req: NextRequest) {
+  const allowed = await requireCron(req)
+  if (!allowed.ok) return allowed.res
+  const human = !!allowed.access
+  if (!allowed.viaSecret && !human) {
+    const skip = await tooSoon('eve-practice', 600)
+    if (skip) return NextResponse.json({ ok: true, ...skip })
+  }
+  const sp = new URL(req.url).searchParams
+  const phase = String(sp.get('phase') || '')
+  const limit = Number(sp.get('limit')) || undefined
+  const hours = Number(sp.get('hours')) || undefined
+  const t0 = Date.now()
+  const out: any = { ok: true }
+  if (phase !== 'corroborate') {
+    const p = await runGuestPractice({ limit, hours, deadline: t0 + (phase === 'practice' ? 270_000 : 150_000), force: human && sp.get('force') === '1' })
+    out.practice = p
+    recordRun({ name: 'eve-practice', ok: p.ok, itemCount: p.graded, detail: p, error: p.error || null, ms: p.ms } as any)
+  }
+  if (phase !== 'practice') {
+    const c = await runCorroborate({ limit, deadline: t0 + 275_000 })
+    out.corroborate = c
+    recordRun({ name: 'eve-corroborate', ok: c.ok, itemCount: c.checked, detail: c, error: c.error || null, ms: c.ms } as any)
+  }
+  out.ms = Date.now() - t0
+  return NextResponse.json(out)
+}

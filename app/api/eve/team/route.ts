@@ -1,0 +1,50 @@
+// HER TEAM (lib/eve/team.ts) — the six specialists behind Eve: stage, practice score, what each holds.
+//   GET                                   → the snapshot (anyone signed in on the VR side)
+//   POST { op: 'stage', key, stage }       → move a specialist's stage (admins)
+//   POST { op: 'owner', key, email }       → name the person who stands behind it (admins)
+//   POST { op: 'practice', value }         → { on, perNight, lessonsPerNight } (admins)
+//   POST { op: 'run', phase, limit }       → run a small practice or records check now (admins)
+import { NextRequest, NextResponse } from 'next/server'
+import { requireUser, isSuperadmin } from '@/lib/access'
+import { isVrLogin } from '@/lib/vr-gate'
+import { teamSnapshot, setStage, setOwner, setPractice } from '@/lib/eve/team'
+import { recordRun } from '@/lib/automation-runs'
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 300
+
+export async function GET() {
+  const g = await requireUser()
+  if (!g.ok) return g.res
+  if (!isVrLogin(g.access)) return NextResponse.json({ ok: false, error: 'Not available for this login.' }, { status: 403 })
+  const snap = await teamSnapshot()
+  const admin = g.access.role === 'admin' || isSuperadmin(g.access.email)
+  // Her private attempts quote guests and teammates: the cases are for admins; everyone sees the scores.
+  if (!admin && snap.guest) snap.guest = { ...snap.guest, recent: [] }
+  return NextResponse.json({ ...snap, admin })
+}
+
+export async function POST(req: NextRequest) {
+  const g = await requireUser()
+  if (!g.ok) return g.res
+  if (!(g.access.role === 'admin' || isSuperadmin(g.access.email))) return NextResponse.json({ ok: false, error: 'Admins only.' }, { status: 403 })
+  const body = await req.json().catch(() => ({} as any))
+  const op = String(body?.op || '')
+  const by = String(g.access.email || 'admin')
+  if (op === 'stage') { const r = await setStage(String(body?.key || ''), String(body?.stage || ''), by); return NextResponse.json(r, { status: r.ok ? 200 : 400 }) }
+  if (op === 'owner') { const r = await setOwner(String(body?.key || ''), String(body?.email || ''), by); return NextResponse.json(r, { status: r.ok ? 200 : 400 }) }
+  if (op === 'practice') { const r = await setPractice(body?.value, by); return NextResponse.json(r, { status: r.ok ? 200 : 400 }) }
+  if (op === 'run') {
+    const limit = Math.max(1, Math.min(30, Number(body?.limit) || 12))
+    const t0 = Date.now()
+    if (String(body?.phase) === 'corroborate') {
+      const c = await (await import('@/lib/eve/corroborate')).runCorroborate({ limit, deadline: t0 + 240_000 })
+      recordRun({ name: 'eve-corroborate', ok: c.ok, itemCount: c.checked, detail: { ...c, by }, error: c.error || null, ms: c.ms } as any)
+      return NextResponse.json({ ok: c.ok, corroborate: c })
+    }
+    const p = await (await import('@/lib/eve/practice')).runGuestPractice({ limit, hours: Number(body?.hours) || undefined, deadline: t0 + 240_000, force: true })
+    recordRun({ name: 'eve-practice', ok: p.ok, itemCount: p.graded, detail: { ...p, by }, error: p.error || null, ms: p.ms } as any)
+    return NextResponse.json({ ok: p.ok, practice: p })
+  }
+  return NextResponse.json({ ok: false, error: 'op must be stage, owner, practice or run' }, { status: 400 })
+}

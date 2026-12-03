@@ -125,6 +125,10 @@
       "schedule": "50 7,8,9 * * *"
     },
     {
+      "path": "/api/cron/eve-practice",
+      "schedule": "20 6 * * *"
+    },
+    {
       "path": "/api/cron/claims",
       "schedule": "8 12,13 * * *"
     },

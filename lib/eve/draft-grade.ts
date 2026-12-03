@@ -24,19 +24,31 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export type DraftGradeRun = { checked: number; updated: number; byOutcome: Record<string, number>; lessons: { asked: number; saved: number; again: number; promoted: number; none: number; skipped?: string }; error?: string }
 
 /** One more thread in which the team showed her this lesson. Confirms it when it has been shown often enough by enough people. */
-async function observed(id: string, s: Seen, at: string): Promise<'promoted' | 'noted' | 'no'> {
+/** Where a lesson learned by watching the team's replies comes from: a graded draft, or her nightly practice (lib/eve/practice.ts). */
+export const WATCHED_FROM = ['draft-grade', 'practice']
+export async function observed(id: string, s: Seen, at: string): Promise<'promoted' | 'noted' | 'no'> {
   const db = supabaseAdmin()
   try {
     const { data } = await db.from('eve_memory').select('id,evidence,weight').eq('id', id).maybeSingle()
     const ev = (data as any)?.evidence && typeof (data as any).evidence === 'object' ? { ...(data as any).evidence } : null
     // Only her own reading of replies is counted and promoted here. A row a person wrote or confirmed is left as it is.
-    if (!ev || ev.from !== 'draft-grade') return 'no'
+    if (!ev || WATCHED_FROM.indexOf(String(ev.from)) < 0) return 'no'
     const seen = addSeen(ev.seen, s)
     const promote = ev.status === 'pending' && shouldPromote(seen)
     const next = { ...ev, seen, ...(promote ? { status: 'confirmed', verified_by: 'observed', verified_at: at, verified_note: 'The team showed this in ' + seen.length + ' threads.' } : {}) }
     const { error } = await db.from('eve_memory').update({ evidence: next, ...(promote ? { weight: Math.max(Number((data as any).weight) || 5, 6) } : {}), updated_at: at }).eq('id', id)
     return error ? 'no' : promote ? 'promoted' : 'noted'
   } catch { return 'no' }
+}
+
+/** The lessons she already holds from watching replies (drafts and practice), newest first, so the same rule seen again is counted, not rewritten. */
+export async function heldLessons(limit = 40): Promise<{ id: string; text: string }[]> {
+  try {
+    const db = supabaseAdmin()
+    const got = await Promise.all(WATCHED_FROM.map(from => db.from('eve_memory').select('id,text,updated_at').is('superseded_by', null).eq('source', 'eve').contains('evidence', { from }).order('updated_at', { ascending: false }).limit(limit)))
+    const rows = got.reduce((a, r) => a.concat(((r.data as any[]) || [])), [] as any[])
+    return rows.sort((a, b) => str(b.updated_at).localeCompare(str(a.updated_at))).slice(0, limit).map(m => ({ id: str(m.id), text: str(m.text) }))
+  } catch { return [] }   // she learns without the list
 }
 
 export async function gradeDrafts(days = 14): Promise<DraftGradeRun> {
@@ -87,11 +99,7 @@ export async function gradeDrafts(days = 14): Promise<DraftGradeRun> {
         const keep: Record<string, string> = {}
         for (const k of Object.keys(asked)) if (asked[k] > cutoff) keep[k] = asked[k]
         // What she already holds from watching replies, so the same rule seen again is counted, not rewritten.
-        let known: { id: string; text: string }[] = []
-        try {
-          const { data: held } = await db.from('eve_memory').select('id,text').is('superseded_by', null).eq('source', 'eve').contains('evidence', { from: 'draft-grade' }).order('updated_at', { ascending: false }).limit(40)
-          known = ((held as any[]) || []).map(m => ({ id: str(m.id), text: str(m.text) }))
-        } catch { /* she learns without the list */ }
+        const known = await heldLessons()
         // One reply teaches once: three drafts in a thread answered by the same message are one lesson.
         const replyKey = (x: { a: any; g: Grade }) => 'reply:' + str(x.a.payload?.conversationId) + ':' + x.g.replyAt
         for (const t of toTeach.filter(x => !keep[str(x.a.id)])) {
