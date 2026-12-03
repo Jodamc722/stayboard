@@ -146,7 +146,7 @@ export async function runGuestPractice(opts: { limit?: number; hours?: number; d
       // Her attempt, from the thread as it stood the moment before the team replied.
       const d = await draftGuestReply(c.conversationId, { before: c.replyAt, task: 'practice-draft' }).catch(() => ({ ok: false } as any))
       if (!d?.ok || !d.draft) { if (/paused|budget|cap\b/i.test(str(d?.error))) stopped = str(d?.error).slice(0, 160); return drop('no draft: ' + str(d?.error || 'the writer failed').slice(0, 60)) }
-      const res = await brainCall(JUDGE_SYSTEM, judgeUser({ guestMsg: c.guestMsg, answer: d.draft, reply: c.reply, unit: str(d.unit), channel: str(d.channel) }, known.map(k => k.text)), 900, 'practice-judge').catch(() => null)
+      const res = await brainCall(JUDGE_SYSTEM, judgeUser({ guestMsg: c.guestMsg, answer: d.draft, reply: c.reply, unit: str(d.unit), channel: str(d.channel), given: str(d.given) }, known.map(k => k.text)), 900, 'practice-judge').catch(() => null)
       const v = cleanVerdict(res)
       if (!v) return drop('the judge gave no verdict')
       const at = new Date().toISOString()
@@ -187,7 +187,7 @@ export async function runGuestPractice(opts: { limit?: number; hours?: number; d
       })
       if (error) return drop('not written: ' + str(error.message).slice(0, 60))
       out.byOutcome[v.outcome] = (out.byOutcome[v.outcome] || 0) + 1
-      if (v.outcome !== 'skip') out.graded++
+      if (v.outcome !== 'skip' && v.outcome !== 'grounded') out.graded++
     }
     // Three at a time: quick enough for a night's two dozen, gentle on the rate limit. Lessons are
     // written inside a case, so a batch can at worst save one more than the cap.
@@ -236,7 +236,7 @@ export async function practiceReport(specialist: SpecialistKey, opts: { days?: n
     const lacked: Record<string, number> = {}
     for (const r of pr) if ((r.outcome === 'close' || r.outcome === 'different') && r.missing && r.missing !== 'none') lacked[r.missing] = (lacked[r.missing] || 0) + 1
     const n = Math.max(0, Math.min(40, opts.examples ?? 12))
-    const rank = (o: string) => (o === 'different' ? 0 : o === 'close' ? 1 : o === 'match' ? 2 : 3)
+    const rank = (o: string) => (o === 'grounded' ? 0 : o === 'different' ? 1 : o === 'close' ? 2 : o === 'match' ? 3 : 4)
     const recent = rows.slice(0, 120).sort((a, b) => rank(str(a.outcome)) - rank(str(b.outcome)) || str(b.at).localeCompare(str(a.at))).slice(0, n).map(r => ({
       id: str(r.id), at: str(r.at), unit: r.unit || null, channel: r.channel || null, topic: str(r.topic) || 'other', question: str(r.question), answer: str(r.answer), expected: str(r.expected),
       expectedBy: r.expected_by || null, outcome: str(r.outcome), why: r.why || null, missing: r.missing || null, rulesUsed: Number(r.rules_used) || 0, lesson: !!r.lesson_memory_id,

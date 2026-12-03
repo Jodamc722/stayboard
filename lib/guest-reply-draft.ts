@@ -21,6 +21,7 @@ HOW THIS TEAM ANSWERS (learned from the replies the team actually sends):
 - When one detail decides the answer (which door they are at, what they see on the screen, how many nights or hours), ask that one question instead of guessing or handing the guest off.
 - Only when the answer depends on something you do not have, say once that we will check and get back to them here. Never invent a fact, a price, a time or what a calendar shows.
 - Do not add promises the guest did not ask for: no extra updates, replacements, inspections or goodwill.
+- FACTS are for answering what was asked. Do not volunteer a check-in time, a calendar note, a fee or a deposit the guest did not ask about.
 - The unit's own times and calendar in FACTS win over a general line in HOUSE ANSWERS, and a HOUSE ANSWER that names this guest's building wins over one that does not.
 - The Wi-Fi network and password, when FACTS give them, may be given to the guest. They are not door codes.
 - A HOUSE ANSWER is the usual case, and it covers only the situation it describes: a line about luggage after checkout says nothing about dropping bags before check-in; a usual price is not the answer to "is it included in my booking?". When the guest asks about an exception, or whether something is already included or free, we check.
@@ -91,7 +92,7 @@ export type DraftOpts = {
   /** The usage-ledger task this draft is billed to. Default 'guest-reply' (a person pressed Draft with Eve). */
   task?: string
 }
-export type DraftResult = { ok: boolean; draft?: string; error?: string; warnings?: ReplyWarning[]; rulesUsed?: string[]; unit?: string; channel?: string; guestMsg?: string }
+export type DraftResult = { ok: boolean; draft?: string; error?: string; warnings?: ReplyWarning[]; rulesUsed?: string[]; unit?: string; channel?: string; guestMsg?: string; /** The facts and house answers she was given (for the practice judge). */ given?: string }
 
 export async function draftGuestReply(conversationId: string, opts: DraftOpts = {}): Promise<DraftResult> {
   const id = str(conversationId).trim()
@@ -140,7 +141,7 @@ export async function draftGuestReply(conversationId: string, opts: DraftOpts = 
   const house = await houseAnswersFor({ text: real.slice(-3).map(m => plainText(str(m.body)).slice(0, 600)).join(' '), unit: str(res?.listing_name), channel })
 
   // The listing's own times and what its calendar shows around the stay (lib/guest-stay-facts.ts).
-  const stay = res && !/cancel|declin/i.test(str(res.status)) ? await (await import('./guest-stay-facts')).stayFacts(res, today) : []
+  const stay = res && !/cancel|declin/i.test(str(res.status)) ? await (await import('./guest-stay-facts')).stayFacts(res, today, { replay: !!opts.before }) : []
   const factsPlus = facts + (stay.length ? '\n' + stay.map(x => '- ' + x).join('\n') : '')
 
   const { modelPairFor } = await import('./ai-models')
@@ -163,5 +164,5 @@ export async function draftGuestReply(conversationId: string, opts: DraftOpts = 
   if (!draft) return { ok: false, error: 'Eve came back with nothing to say.' }
   // The rails, checked on what actually came back. The reply box shows these beside the draft.
   const warnings = checkReply(draft, { channel, checkIn, today, signOff: hv ? hv.signOff : null })
-  return { ok: true, draft, warnings, rulesUsed: house.ids, unit: str(res?.listing_name), channel, guestMsg }
+  return { ok: true, draft, warnings, rulesUsed: house.ids, unit: str(res?.listing_name), channel, guestMsg, given: `FACTS: ${factsPlus}${house.block ? '\n\n' + house.block : ''}` }
 }

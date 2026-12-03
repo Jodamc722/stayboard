@@ -43,6 +43,7 @@ export function spread<T>(items: T[], max = ITEMS_MAX): T[] {
 const COMMON = `Rules for every line:
 - One plain sentence a new teammate could act on or needs to know. Name the building, the unit or the channel when the line only holds there.
 - Say only what the records show. No advice of your own, no "should", no guesses about why.
+- Leave out anything true by definition or of any company ("claims not yet decided have not been paid", "a partial settlement paid less than was asked"). A line must tell a teammate something they could not have guessed.
 - After the line, list the numbers of EVERY record that shows it ("cites"). A line needs at least ${CITE_MIN} records. If fewer show it, leave the line out.
 - No guest names, no phone numbers, no email addresses, no links, no door or access codes, no passwords.
 - At most ${LINES_MAX} lines, the ones that come up most first. Fewer is fine. If the records show nothing that repeats, return no lines.

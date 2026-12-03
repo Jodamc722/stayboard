@@ -121,7 +121,7 @@ export async function teamSnapshot(): Promise<TeamSnapshot> {
       if (s.key === 'guest_care' && guest && !guest.error) {
         const w14 = { graded: guest.last7.graded + guest.prev7.graded, match: guest.last7.match + guest.prev7.match, close: guest.last7.close + guest.prev7.close, different: guest.last7.different + guest.prev7.different }
         const fairGraded = guest.last7.fairGraded + guest.prev7.fairGraded
-        const window = { ...w14, rate: w14.graded ? Math.round((100 * (w14.match + w14.close)) / w14.graded) : null, exact: w14.graded ? Math.round((100 * w14.match) / w14.graded) : null, fairGraded, fair: fairGraded ? Math.round((100 * (w14.match + w14.close)) / fairGraded) : null }
+        const window = { ...w14, rate: w14.graded ? Math.round((100 * (w14.match + w14.close)) / w14.graded) : null, exact: w14.graded ? Math.round((100 * w14.match) / w14.graded) : null, fairGraded, fair: fairGraded ? Math.round((100 * (w14.match + w14.close)) / fairGraded) : null, grounded: guest.last7.grounded + guest.prev7.grounded }
         practice = { window, last7: guest.last7, prev7: guest.prev7, weeks: guest.weeks.slice(-8).map(w => ({ week: w.week, rate: w.score.rate, graded: w.score.graded })) }
         // The bar is judged on what she could have known: a miss only the team could know in the moment is not hers to learn.
         pStats = { graded: window.fairGraded, matched: window.match, close: window.close, different: window.fairGraded - window.match - window.close, rate: window.fair }
@@ -132,7 +132,7 @@ export async function teamSnapshot(): Promise<TeamSnapshot> {
         }
       } else if (s.key === 'scheduler' && shadow && typeof shadow.scored === 'number') {
         const rate = shadow.scored ? Math.round((100 * shadow.wins) / shadow.scored) : null
-        const sc = { graded: shadow.scored, match: shadow.wins, close: 0, different: shadow.scored - shadow.wins, rate, exact: rate, fairGraded: shadow.scored, fair: rate }
+        const sc = { graded: shadow.scored, match: shadow.wins, close: 0, different: shadow.scored - shadow.wins, rate, exact: rate, fairGraded: shadow.scored, fair: rate, grounded: 0 }
         practice = { window: sc, last7: sc, prev7: practiceScore([]), weeks: [] }
         pStats = { graded: shadow.scored, matched: shadow.wins, close: 0, different: shadow.scored - shadow.wins, rate }
         if (shadow.scored) working.push(`Her plan for the day held up on ${shadow.wins} of the last ${shadow.scored} scored days (ready at ${shadow.needed} of ${shadow.window}).`)
