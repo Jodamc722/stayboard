@@ -45,6 +45,8 @@ export type EventKey =
   | 'expedia_promo'
   // The unpaid watch (Jon, 2026-12-02): reservations with money owed, to collect within 48 hours.
   | 'unpaid_reservations'
+  // The booking audit (Jon, 2026-12-02): a booking with a low cleaning fee, no tax, a low rate, a large promotion or no Revenue Fee.
+  | 'booking_audit'
 
 export const EVENT_LABELS: Record<EventKey, string> = {
   late_cleans: 'Cleans running behind',
@@ -71,6 +73,7 @@ export const EVENT_LABELS: Record<EventKey, string> = {
   airbnb_offline: 'Listing offline on Airbnb',
   expedia_promo: 'Expedia promotion or a jump in Expedia bookings',
   unpaid_reservations: 'Unpaid reservations — collect within 48 hours',
+  booking_audit: 'Booking audit — low cleaning fee, no tax, low rate, large promotion, no Revenue Fee',
 }
 
 /** The two rooms every area has. Safety issues ride with maintenance — there is no third channel. */
@@ -369,6 +372,10 @@ export const DEFAULT_RULES: SlackRules = {
     // payment in 48 hours or less. Please make this a new automation"). On from the start because he
     // asked for it by name. Its group key carries the day and the reservations, so no cooldown.
     unpaid_reservations: { enabled: true, approval: false, quietStart: 8 * 60, quietEnd: 20 * 60, cooldownMin: 0 },
+    // THE BOOKING AUDIT (Jon, 2026-12-02: "flags them and notifies us in Slack and tags leadership
+    // team"). On from the start because he asked for it by name. Each flag is said once; the group
+    // key carries the day and the flags, so no cooldown.
+    booking_audit: { enabled: true, approval: false, quietStart: 7 * 60, quietEnd: 20 * 60, cooldownMin: 0 },
   },
   approvers: [JON_SLACK_ID],
   approvalExpiryMin: 240,
@@ -450,7 +457,7 @@ function mergeRule(stored: any, dflt: EventRule): EventRule {
  * something a person sent us. Those do not come through here and are not affected.
  */
 /** Follow-ups Jon asked for by name: they speak through the master mute (each can still be switched off with its own toggle). */
-const ASKED_FOR = new Set<EventKey>(['owner_arrivals', 'no_cleaning_fee', 'airbnb_offline', 'expedia_promo', 'unpaid_reservations'])
+const ASKED_FOR = new Set<EventKey>(['owner_arrivals', 'no_cleaning_fee', 'airbnb_offline', 'expedia_promo', 'unpaid_reservations', 'booking_audit'])
 export function broadcastAllowed(rules: SlackRules, key: EventKey): boolean {
   if (rules.onlyEvents && !rules.onlyEvents.includes(key) && !ASKED_FOR.has(key)) return false
   const rule = rules.events[key]

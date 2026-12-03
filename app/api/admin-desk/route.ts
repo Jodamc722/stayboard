@@ -13,6 +13,7 @@ import { requireLevel } from '@/lib/access'
 import { buildAdminDesk, ADMIN_DESK_CACHE_TAG, FEE_EXEMPT_KEY } from '@/lib/admin-desk'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
 import { expediaDeskView } from '@/lib/expedia-watch'
+import { feeDeskView, learnFromDesk } from '@/lib/fee-watch'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -26,8 +27,8 @@ export async function GET(req: NextRequest) {
       if (!e.ok) return e.res
       revalidateTag(ADMIN_DESK_CACHE_TAG)
     }
-    const [desk, expedia] = await Promise.all([buildAdminDesk(), expediaDeskView()])
-    return NextResponse.json({ ok: true, ...desk, expedia })
+    const [desk, expedia, fees] = await Promise.all([buildAdminDesk(), expediaDeskView(), feeDeskView()])
+    return NextResponse.json({ ok: true, ...desk, expedia, fees })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 })
   }
@@ -38,6 +39,12 @@ export async function POST(req: NextRequest) {
   if (!g.ok) return g.res
   try {
     const b: any = await req.json().catch(() => ({}))
+    // The booking audit learns: a verdict on one line, or that it was fixed (lib/fee-watch).
+    if (b.op === 'audit-learn') {
+      const verdict = b.verdict === null ? null : ['real', 'expected', 'false'].indexOf(b.verdict) >= 0 ? b.verdict : undefined
+      const r = await learnFromDesk({ key: String(b.key || ''), verdict, note: String(b.note || ''), fixed: typeof b.fixed === 'boolean' ? b.fixed : undefined }, String((g as any).access?.email || '') || 'admin-desk')
+      return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+    }
     const id = String(b.id || '').trim()
     if (b.op !== 'fee-exempt' || !/^[a-f0-9]{24}$/i.test(id)) return NextResponse.json({ ok: false, error: 'Unknown request.' }, { status: 400 })
     const who = String((g as any).access?.email || '') || 'admin-desk'
