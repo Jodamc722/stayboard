@@ -319,7 +319,7 @@ async function trainingPart(p: Person): Promise<TrainingPart> {
   const trainingTotal = training.filter(t => t.onTrack).length
   const appsDone = APPS.every(a => !!ob.apps[a.key])
   const steps = [
-    { key: 'invited' as const, done: !!ob.invitedAt || !!p.email, label: { en: 'Invited', es: 'Invitado' } },
+    { key: 'invited' as const, done: !!ob.invitedAt, label: { en: 'Invited', es: 'Invitado' } },
     { key: 'apps' as const, done: appsDone, label: { en: 'Apps set up', es: 'Apps listas' } },
     { key: 'training' as const, done: trainingTotal > 0 && trainingDone === trainingTotal, label: { en: 'Training + quizzes', es: 'Capacitación + pruebas' } },
     { key: 'handbook' as const, done: !!ob.ack, label: { en: 'Handbook signed', es: 'Manual firmado' } },
