@@ -1,0 +1,212 @@
+// THE UNPAID WATCH — the rules, pure, so plain node can test them (lib/__tests__/unpaid-watch.test.mjs).
+// The reading and the Slack posting are lib/unpaid-watch.ts.
+//
+// Jon, 2026-12-02: "unpaid reservations, we should send message in slack and tag CCS and Bernadette,
+// we should collect payment in 48 hours or less. Please make this a new automation."
+//
+// WHICH RESERVATIONS. The same list as the Unpaid page (lib/unpaid): stays we collect for ourselves
+// (direct, Vrbo, Google) with a balance on the folio. Owner stays, channel-paid stays and anything
+// marked waived are never in it.
+//
+// WHEN A BALANCE IS OURS TO CHASE. Guesty keeps the payment schedule on the booking. A balance whose
+// next payment is scheduled for a later day, on a booking that has already paid something, is on
+// schedule and nobody is chased. Otherwise the 48-hour clock runs:
+//   · nothing paid yet → from the moment it was booked (Jon, 2026-10-21: "guests have 48 hours to
+//     pay, assuming it's more than 3 days away"; booked within 3 days of arrival = due at once);
+//   · a later payment on the schedule whose day has come → from that day;
+//   · a guest already in the unit, or arriving today, with money owed → due now.
+// Inside the 48 hours it reads "collect by <when>"; after it, "overdue <how long>".
+//
+// WHEN IT SPEAKS, in the customer care room, tagging the CCS group and Bernadette:
+//   · the first time a reservation needs collecting, and the moment one goes overdue;
+//   · once each morning while anything is still owed, overdue first.
+// A day with nothing owed says nothing. A balance that is paid simply drops off.
+
+export const UNPAID_WATCH_KEY = 'unpaid_watch'
+export const COLLECT_HOURS = 48
+/** The morning list goes out on the first run at or after this hour (Eastern). */
+export const MORNING_HOUR = 9
+const HOUR = 3600_000
+
+/** One line of Guesty's payment schedule. `hold` is the security-deposit authorisation: it is not part of the balance. */
+export type Pay = { status: string; amount: number; dueAt: string | null; paidAt: string | null; hold?: boolean }
+export type WatchRow = {
+  id: string; unit: string; guest: string; source: string
+  checkIn: string; balance: number; paid: number
+  bookedAt: string | null
+  bucket: 'in_house' | 'today' | 'week' | 'later'
+  tracking: string
+  payments: Pay[]
+}
+export type DueState = 'overdue' | 'collect' | 'scheduled' | 'skip'
+export type Due = { state: DueState; deadline: string | null; hoursLate: number; why: string; nextPayment?: string | null }
+export type WatchItem = WatchRow & { due: Due }
+export type SeenRow = { first: string; overdueSaid: boolean }
+export type WatchState = { seen: Record<string, SeenRow>; lastDay: string; lastRun: string | null; lastError: string | null }
+
+const str = (v: any) => (v == null ? '' : String(v)).trim()
+const ms = (iso: string | null | undefined) => { const t = iso ? Date.parse(iso) : NaN; return Number.isFinite(t) ? t : null }
+const PAID_RE = /^(succeeded|success|paid|captured|completed|settled)$/i
+// A failed line is the record of an attempt, not a payment still scheduled: the retry is its own line.
+const DEAD_RE = /^(cancel+ed|voided|refunded|failed|declined|expired)$/i
+const FAILED_RE = /^(failed|declined)$/i
+
+/**
+ * The scheduled payments still to be made, earliest first. Not one: a payment with a paid date or a
+ * paid status, a cancelled or failed attempt, and the deposit hold (an authorisation, not money owed).
+ */
+export function openPayments(payments: Pay[]): Pay[] {
+  return (payments || []).filter(p => p && !p.hold && !p.paidAt && !PAID_RE.test(str(p.status)) && !DEAD_RE.test(str(p.status)) && p.amount > 0)
+    .slice().sort((a, b) => (ms(a.dueAt) ?? Infinity) - (ms(b.dueAt) ?? Infinity))
+}
+/** A charge was tried and refused, and nothing paid has replaced it. */
+const paymentFailed = (r: WatchRow) => (r.payments || []).some(p => !p.hold && FAILED_RE.test(str(p.status))) && !(r.paid > 1)
+
+/** Where one unpaid reservation stands right now. */
+export function dueOf(r: WatchRow, nowIso: string): Due {
+  const now = Date.parse(nowIso)
+  if (/^waived$/i.test(r.tracking)) return { state: 'skip', deadline: null, hoursLate: 0, why: 'waived' }
+  if (!(r.balance > 1)) return { state: 'skip', deadline: null, hoursLate: 0, why: 'nothing owed' }
+  const late = (deadline: number, why: string): Due => {
+    const h = (now - deadline) / HOUR
+    return h > 0 ? { state: 'overdue', deadline: new Date(deadline).toISOString(), hoursLate: Math.floor(h), why } : { state: 'collect', deadline: new Date(deadline).toISOString(), hoursLate: 0, why }
+  }
+  // In the unit, or arriving today, and money is owed: there is no window left.
+  if (r.bucket === 'in_house') return { state: 'overdue', deadline: nowIso, hoursLate: 0, why: 'guest is in the unit' }
+  if (r.bucket === 'today') return { state: 'overdue', deadline: nowIso, hoursLate: 0, why: 'arrives today' }
+  const open = openPayments(r.payments)
+  const next = open.find(p => { const t = ms(p.dueAt); return t != null && t > now }) || null
+  const ahead = open.filter(p => { const t = ms(p.dueAt); return t != null && t > now }).reduce((a, p) => a + p.amount, 0)
+  // Something is paid and what is left is scheduled for later days: on schedule.
+  if (r.paid > 1 && next && ahead >= r.balance - 1) return { state: 'scheduled', deadline: null, hoursLate: 0, why: 'on schedule', nextPayment: next.dueAt }
+  // A scheduled payment whose day has come, on a booking that has paid before: 48 hours from that day.
+  const pastDue = open.filter(p => { const t = ms(p.dueAt); return t != null && t <= now })
+  if (r.paid > 1 && pastDue.length) return late((ms(pastDue[pastDue.length - 1].dueAt) as number) + COLLECT_HOURS * HOUR, 'a scheduled payment is past its day')
+  // Nothing paid yet, or a part payment with nothing scheduled for the rest: 48 hours from the
+  // booking, or at once when it was booked inside three days of arrival.
+  const why = paymentFailed(r) ? 'the payment failed' : r.paid > 1 ? 'balance with no payment scheduled' : 'nothing paid'
+  const booked = ms(r.bookedAt)
+  if (booked == null) return { state: 'overdue', deadline: nowIso, hoursLate: 0, why }
+  const arrive = Date.parse(r.checkIn + 'T16:00:00-05:00')
+  const closeIn = Number.isFinite(arrive) && (arrive - booked) / (24 * HOUR) <= 3
+  return late(closeIn ? booked : booked + COLLECT_HOURS * HOUR, why)
+}
+
+/** The reservations to chase: a guest in the unit, then arriving today, then overdue by how soon they arrive, then the ones inside their 48 hours by deadline. */
+export function watchItems(rows: WatchRow[], nowIso: string): WatchItem[] {
+  const items = rows.map(r => ({ ...r, due: dueOf(r, nowIso) })).filter(i => i.due.state === 'overdue' || i.due.state === 'collect')
+  return items.sort((a, b) => rankOf(a) - rankOf(b)
+    || (a.due.state === 'collect' ? str(a.due.deadline).localeCompare(str(b.due.deadline)) : 0)
+    || a.checkIn.localeCompare(b.checkIn) || b.balance - a.balance)
+}
+const rankOf = (i: { bucket: string; due: Due }) => (i.bucket === 'in_house' ? 0 : i.bucket === 'today' ? 1 : i.due.state === 'overdue' ? 2 : 3)
+
+export function cleanWatchState(v: unknown): WatchState {
+  const x = (v && typeof v === 'object' ? v : {}) as any
+  const seen: Record<string, SeenRow> = {}
+  if (x.seen && typeof x.seen === 'object') for (const k of Object.keys(x.seen)) seen[k] = { first: str(x.seen[k]?.first), overdueSaid: !!x.seen[k]?.overdueSaid }
+  return { seen, lastDay: str(x.lastDay), lastRun: x.lastRun || null, lastError: x.lastError || null }
+}
+
+/** Should the room hear about it now? `hourET` is the hour of this run; the morning list goes out once a day. */
+export function decide(items: WatchItem[], st: WatchState, today: string, hourET: number): { post: boolean; fresh: string[]; crossed: string[]; why: string } {
+  if (!items.length) return { post: false, fresh: [], crossed: [], why: 'nothing to collect' }
+  const fresh = items.filter(i => !st.seen[i.id]).map(i => i.id)
+  const crossed = items.filter(i => i.due.state === 'overdue' && st.seen[i.id] && !st.seen[i.id].overdueSaid).map(i => i.id)
+  if (fresh.length || crossed.length) return { post: true, fresh, crossed, why: [fresh.length ? fresh.length + ' new' : '', crossed.length ? crossed.length + ' now overdue' : ''].filter(Boolean).join(', ') }
+  if (st.lastDay !== today && hourET >= MORNING_HOUR) return { post: true, fresh, crossed, why: 'morning list' }
+  return { post: false, fresh, crossed, why: st.lastDay === today ? 'nothing new' : 'before the morning list' }
+}
+
+/** What is remembered after a run. A reservation that is paid (or no longer owed) is forgotten. Only a message that went out marks anything as said. */
+export function nextWatchState(items: WatchItem[], st: WatchState, today: string, nowIso: string, posted: boolean): WatchState {
+  const seen: Record<string, SeenRow> = {}
+  for (const i of items) {
+    const was = st.seen[i.id]
+    if (was) seen[i.id] = { first: was.first, overdueSaid: was.overdueSaid || (posted && i.due.state === 'overdue') }
+    else if (posted) seen[i.id] = { first: nowIso, overdueSaid: i.due.state === 'overdue' }
+  }
+  return { seen, lastDay: posted ? today : st.lastDay, lastRun: nowIso, lastError: null }
+}
+
+// ── The words ───────────────────────────────────────────────────────────────────────────────────
+const esc = (v: string) => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const money = (n: number) => '$' + Math.round(n).toLocaleString('en-US')
+const dayOf = (ymd: string) => /^\d{4}-\d{2}-\d{2}$/.test(ymd) ? new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : ''
+const whenET = (iso: string | null) => { const t = ms(iso); return t == null ? '' : new Date(t).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) }
+/** "Maria Gonzalez" → "Maria G." — enough to find the booking, no more of the guest than that. */
+export const shortGuest = (name: string) => { const p = str(name).split(/\s+/).filter(Boolean); const first = p.length ? p[0].charAt(0).toUpperCase() + p[0].slice(1) : ''; return !p.length ? 'Guest' : p.length === 1 ? first : first + ' ' + p[p.length - 1].charAt(0).toUpperCase() + '.' }
+const CHANNEL: [RegExp, string][] = [[/vrbo|homeaway/i, 'Vrbo'], [/google/i, 'Google'], [/./, 'Direct']]
+export const channelWord = (source: string) => (CHANNEL.find(([re]) => re.test(str(source))) as [RegExp, string])[1]
+export function lateWord(hours: number): string {
+  if (hours < 1) return 'overdue'
+  if (hours < 48) return 'overdue ' + hours + ' hour' + (hours === 1 ? '' : 's')
+  const d = Math.floor(hours / 24)
+  return 'overdue ' + d + ' days'
+}
+const MAX_LINES = 12
+
+/**
+ * One line of the message. Usually one reservation; a GROUP when the same guest booked several units
+ * the same day and they stand the same way (twenty units held for one group read as one line with
+ * the count and the total, not twenty lines).
+ */
+export type WatchLine = { ids: string[]; unit: string; guest: string; source: string; firstIn: string; lastIn: string; balance: number; bucket: WatchRow['bucket']; due: Due; tracking: string }
+const bookedDay = (iso: string | null) => { const t = ms(iso); return t == null ? '' : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(t)) }
+const placeWord = (unit: string) => str(unit).split(/\s+-\s+|\s+/)[0] || ''
+export function watchLines(items: WatchItem[]): WatchLine[] {
+  const out: WatchLine[] = [], at = new Map<string, number>()
+  for (const i of items) {
+    const g = str(i.guest).toLowerCase(), day = bookedDay(i.bookedAt)
+    const key = g && g !== 'guest' && day ? [g, day, i.due.state, i.bucket === 'in_house' || i.bucket === 'today' ? i.bucket : 'ahead'].join('|') : ''
+    const k = key ? at.get(key) : undefined
+    if (k == null) {
+      if (key) at.set(key, out.length)
+      out.push({ ids: [i.id], unit: i.unit, guest: i.guest, source: i.source, firstIn: i.checkIn, lastIn: i.checkIn, balance: i.balance, bucket: i.bucket, due: i.due, tracking: i.tracking })
+      continue
+    }
+    const L = out[k]
+    // Same place for all of them → "17WEST · 3 reservations"; otherwise just the count.
+    const place = L.ids.length === 1 ? placeWord(L.unit) : (L.unit.indexOf(' · ') >= 0 ? L.unit.split(' · ')[0] : '')
+    L.ids.push(i.id)
+    L.unit = (place && place === placeWord(i.unit) ? place + ' · ' : '') + L.ids.length + ' reservations'
+    L.balance += i.balance
+    if (i.checkIn < L.firstIn) L.firstIn = i.checkIn
+    if (i.checkIn > L.lastIn) L.lastIn = i.checkIn
+    if (i.due.hoursLate > L.due.hoursLate || (i.due.state === 'collect' && str(i.due.deadline) < str(L.due.deadline))) L.due = i.due
+  }
+  return out
+}
+
+export function lineText(L: WatchLine, isNew: boolean): string {
+  const arrives = L.bucket === 'in_house' ? 'in the unit now' : L.bucket === 'today' ? 'arrives today' : 'arrives ' + dayOf(L.firstIn) + (L.lastIn !== L.firstIn ? ' to ' + dayOf(L.lastIn) : '')
+  const bits = [esc(shortGuest(L.guest)), channelWord(L.source), arrives, '*' + money(L.balance) + ' owed*']
+  bits.push(L.due.state === 'overdue' ? (L.bucket === 'in_house' || L.bucket === 'today' ? 'collect now' : lateWord(L.due.hoursLate)) : 'collect by ' + whenET(L.due.deadline))
+  if (L.due.why === 'the payment failed') bits.push('payment failed')
+  if (/^(contacted|promised|disputed)$/i.test(L.tracking)) bits.push(L.tracking.toLowerCase())
+  if (isNew) bits.push('*new*')
+  return '• *' + esc(L.unit) + '* · ' + bits.join(' · ')
+}
+
+/**
+ * The message. `tags` is the line of mentions it ends with (the CCS group and Bernadette); it is on
+ * every message, because every one of them is a request to collect.
+ */
+export function watchMessage(items: WatchItem[], d: { fresh: string[]; crossed: string[] }, appUrl: string, tags = ''): { body: string; summary: string } {
+  const over = items.filter(i => i.due.state === 'overdue').length, soon = items.length - over
+  const changed = new Set(d.fresh.concat(d.crossed)), fresh = new Set(d.fresh)
+  const counts = [over ? over + ' overdue' : '', soon ? soon + ' to collect within ' + COLLECT_HOURS + ' hours' : ''].filter(Boolean).join(', ')
+  const head = ':credit_card: *Unpaid reservation' + (items.length === 1 ? '' : 's') + ': ' + counts + '*'
+  // What changed leads, so the reason for the message is its first line.
+  const has = (L: WatchLine, set: Set<string>) => L.ids.some(id => set.has(id))
+  const all = watchLines(items)
+  const sorted = all.slice().sort((a, b) => Number(has(b, changed)) - Number(has(a, changed)))
+  const lines = sorted.slice(0, MAX_LINES).map(L => lineText(L, has(L, fresh) && d.fresh.length < items.length))
+  if (sorted.length > MAX_LINES) lines.push('…and ' + (sorted.length - MAX_LINES) + ' more on the Unpaid page')
+  const total = items.reduce((a, i) => a + i.balance, 0)
+  const body = [head, ...lines,
+    money(total) + ' owed in all. Collect each within ' + COLLECT_HOURS + ' hours, and mark it on the Unpaid page when the guest has been contacted or has paid.',
+    '<' + appUrl + '/reservations/unpaid|Open Unpaid>',
+    tags].filter(Boolean).join('\n')
+  return { body, summary: items.length + ' unpaid reservation' + (items.length === 1 ? '' : 's') + ': ' + counts }
+}

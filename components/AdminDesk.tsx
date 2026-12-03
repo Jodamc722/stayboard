@@ -33,7 +33,7 @@ import { isMajorChannel, noCleaningFee } from '@/lib/admin-desk-shared'
 import { CopyAuditTab } from '@/components/CopyAuditTab'
 import { AdminBaseRates } from '@/components/AdminBaseRates'
 import type { XStudy } from '@/lib/expedia-watch-rules'
-import { usd, span, FEE_DAYS, type FStudy } from '@/lib/fee-watch-rules'
+import { usd, groupText, kindHead, headline, promoText, KINDS, KIND_WHY, FEE_DAYS, type FStudy } from '@/lib/fee-watch-rules'
 
 type DeskRes = { ok: boolean; error?: string; at: string; today: string; rows: AdminRow[]; channels: { key: string; label: string; major: boolean }[]; channelCheckedAt: string | null; read: { listings: number; reviews: number }; expedia?: { study: XStudy; at: string | null } | null; fees?: { study: FStudy; at: string | null } | null }
 type BlockedRes = { ok: boolean; error?: string; runs?: any[]; linkedRuns?: any[]; liveNow?: number }
@@ -263,31 +263,37 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
         )}
       </LeanSection>
 
-      {/* LOW CLEANING FEES (Jon, 2026-12-02: "any reservations that come in with a lower cleaning fee …
-          flag them in admin tab and slack the issues"). Each booking made in the last 30 days whose
-          cleaning fee is well under the fee on its listing. Only drawn when there is one. The same
-          list goes to the leadership room (lib/fee-watch). */}
+      {/* THE BOOKING AUDIT (Jon, 2026-12-02: "an auditor that checks this daily and looks for issues,
+          flags them … promotions, low rates, missing fees, taxes"). Each booking made in the last 30
+          days with a low cleaning fee, no tax, a low rate, a large promotion or no Revenue Fee. Only
+          drawn when there is one. The same list goes to the leadership room and into the morning
+          email (lib/fee-watch). */}
       {fees && fees.flags.length > 0 && (
-        <LeanSection title="Low cleaning fees" n={fees.flags.length}
-          right={<span className="text-[11px] text-muted">{usd(Math.round(fees.short))} short · {fees.looked.toLocaleString()} bookings made {shortDay(fees.from)} to {shortDay(fees.to)}</span>}>
-          <LeanList>
-            {fees.groups.map(g => (
-              <LeanRow key={'fee:' + g.key} tint="rose" name={g.building + ' · ' + g.channel}
-                meta={<>{g.n} {g.n === 1 ? 'booking' : 'bookings'} · charged {span(g.minCharged, g.maxCharged)} · listing fee {span(g.minExpected, g.maxExpected)} · booked {shortDay(g.first)}{g.last !== g.first ? ' to ' + shortDay(g.last) : ''}</>}
-                tags={<Tag tone="rose" title={'Listing fee minus the fee charged, added up over these ' + g.n + (g.n === 1 ? ' booking' : ' bookings')}>{usd(Math.round(g.short))} short</Tag>}>
-                <ul className="space-y-1 px-1 py-1 text-[12px]">
-                  {fees.flags.filter(f => f.building + '|' + f.channel === g.key).map(f => (
-                    <li key={f.id} className="flex flex-wrap items-baseline gap-x-2">
-                      <a href={'https://app.guesty.com/reservations/' + f.id + '/summary'} target="_blank" rel="noopener noreferrer" className="font-semibold text-ink hover:underline">{f.name}</a>
-                      <span className="text-muted">{f.code ? f.code + ' · ' : ''}booked {shortDay(f.day)} · arrives {shortDay(f.checkIn)} · {f.nights} {f.nights === 1 ? 'night' : 'nights'}</span>
-                      <span className="ml-auto tabular-nums text-rose-700">{usd(f.charged)}{f.bundled ? ' as a Service line' : ''} of {usd(f.expected)} · {usd(f.short)} short</span>
-                    </li>
-                  ))}
-                </ul>
-              </LeanRow>
-            ))}
-          </LeanList>
-          <p className="mt-1.5 px-1 text-[11.5px] text-muted">Flagged when the fee charged is at least $20 short and under 85% of the listing's fee in Guesty. Bookings from the last {FEE_DAYS} days; owner stays and manual bookings are left out.{fees.bundled.n ? ' ' + fees.bundled.n + ' of ' + fees.bundled.of + ' Expedia bookings carry the fee as one "Service" line and no cleaning fee: it is split out and counted as the cleaning fee.' : ''}</p>
+        <LeanSection title="Booking audit" n={fees.flags.length}
+          right={<span className="text-[11px] text-muted">{headline(fees)} · {fees.looked.toLocaleString()} bookings made {shortDay(fees.from)} to {shortDay(fees.to)}</span>}>
+          {KINDS.filter(k => fees.counts[k] > 0).map(k => (
+            <div key={k} className="mb-2">
+              <p className="px-1 pb-1 pt-1.5 text-[12px] font-semibold text-ink" title={KIND_WHY[k]}>{kindHead(fees, k)}</p>
+              <LeanList>
+                {fees.groups.filter(g => g.kind === k).map(g => (
+                  <LeanRow key={g.key} tint={k === 'fee' || k === 'tax' ? 'rose' : 'amber'} name={g.building + ' · ' + g.channel} meta={groupText(g)}
+                    tags={k === 'fee' ? <Tag tone="rose" title={'Listing fee minus the fee charged, added up over these ' + g.n + (g.n === 1 ? ' booking' : ' bookings')}>{usd(Math.round(g.short))} short</Tag> : <Tag tone={k === 'tax' ? 'rose' : 'amber'}>{g.n}</Tag>}>
+                    <ul className="space-y-1 px-1 py-1 text-[12px]">
+                      {fees.flags.filter(f => f.kind + '|' + f.building + '|' + f.channel === g.key).map(f => (
+                        <li key={f.id} className="flex flex-wrap items-baseline gap-x-2">
+                          <a href={'https://app.guesty.com/reservations/' + f.resId + '/summary'} target="_blank" rel="noopener noreferrer" className="font-semibold text-ink hover:underline">{f.name}</a>
+                          <span className="text-muted">{f.code ? f.code + ' · ' : ''}booked {shortDay(f.day)} · arrives {shortDay(f.checkIn)} · {f.nights} {f.nights === 1 ? 'night' : 'nights'}</span>
+                          <span className={'ml-auto tabular-nums ' + (k === 'fee' || k === 'tax' ? 'text-rose-700' : 'text-amber-700')}>{f.detail}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </LeanRow>
+                ))}
+              </LeanList>
+            </div>
+          ))}
+          {fees.promos.length > 0 && <p className="mt-1.5 px-1 text-[11.5px] text-muted">Promotions on these bookings: {fees.promos.slice(0, 10).map(promoText).join(' · ')}</p>}
+          <p className="mt-1.5 px-1 text-[11.5px] text-muted">Bookings from the last {FEE_DAYS} days; owner stays and manual bookings are not checked. Hover a heading for its rule.{fees.notes.length ? ' ' + fees.notes.join(' ') : ''}</p>
         </LeanSection>
       )}
 

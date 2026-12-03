@@ -61,6 +61,10 @@
       "schedule": "17 14 * * *"
     },
     {
+      "path": "/api/cron/unpaid-watch",
+      "schedule": "41 * * * *"
+    },
+    {
       "path": "/api/cron/fee-watch",
       "schedule": "23 */2 * * *"
     },

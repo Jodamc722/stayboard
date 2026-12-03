@@ -38,6 +38,8 @@ export type UnpaidRow = {
   bookedAt: string | null
   payBy: string | null
   inGrace: boolean
+  /** Guesty's payment schedule on the booking (lib/unpaid-watch reads it: a balance whose next payment is still ahead is on schedule). */
+  payments?: { status: string; amount: number; dueAt: string | null; paidAt: string | null; hold?: boolean }[]
   /** What the guest thread shows (Jon, 2026-10-21: "it should read threads to see if we followed up"). */
   thread?: { askedAt: string | null; askedBy: string | null; automated: boolean; snippet: string | null; guestRepliedAt: string | null; guestSnippet: string | null } | null
 }
@@ -112,6 +114,7 @@ export async function loadUnpaid(opts: { from?: string; to?: string } = {}): Pro
       source: str(r.source), channelPays: channelPaysFor(str(r.source), raw),
       total: Math.round(total * 100) / 100, paid: Math.round(paid * 100) / 100, balance: Math.round(balance * 100) / 100, currency: str(r.money_currency) || 'USD',
       daysUntil, bucket, bookedAt, payBy, inGrace,
+      payments: (Array.isArray(m.payments) ? m.payments : []).slice(0, 24).map((p: any) => ({ status: str(p?.status), amount: num(p?.amount), dueAt: p?.shouldBePaidAt ? str(p.shouldBePaidAt) : null, paidAt: p?.paidAt ? str(p.paidAt) : null, hold: p?.isAuthorizationHold === true || p?.isSecurityDeposit === true })),
       guestyUrl: `https://app.guesty.com/reservations/${encodeURIComponent(str(r.id))}`,
       tracking: { status: (UNPAID_STATUSES as string[]).includes(str(t?.status)) ? t.status : 'open', notes: Array.isArray(t?.notes) ? t.notes : [], updatedAt: t?.updated_at ? str(t.updated_at) : null, updatedBy: t?.updated_by ? str(t.updated_by) : null },
     })
