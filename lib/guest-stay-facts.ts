@@ -16,12 +16,12 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 
-import { clock, calendarLines, addDays, day } from './guest-stay-rules'
+import { clock, calendarLines, inquiryLine, addDays, day } from './guest-stay-rules'
 
 const str = (v: any) => (v == null ? '' : String(v))
 
 /** Facts for a draft about one reservation: the listing's own times and what its calendar shows around the stay. Never throws. */
-export async function stayFacts(res: { id?: any; listing_id?: any; check_in?: any; check_out?: any } | null, today: string): Promise<string[]> {
+export async function stayFacts(res: { id?: any; listing_id?: any; check_in?: any; check_out?: any; status?: any } | null, today: string): Promise<string[]> {
   const listingId = str(res?.listing_id)
   if (!res || !listingId) return []
   const out: string[] = []
@@ -37,6 +37,8 @@ export async function stayFacts(res: { id?: any; listing_id?: any; check_in?: an
     const tin = clock((l as any)?.defaultCheckInTime), tout = clock((l as any)?.defaultCheckOutTime)
     if (tin && tout) out.push(`This unit's own check-in time is ${tin} and its checkout time is ${tout}. These are the listing's times and they win over any general time in the house answers.`)
     const others = ((rs as any[]) || []).filter(r => str(r.id) !== str(res.id))
+    // Someone asking before they book gets one line: are the nights they asked about open.
+    if (/inquir/i.test(str(res.status))) { const l1 = inquiryLine({ checkIn: ci, checkOut: co }, others, today); return l1 ? out.concat([l1]) : out }
     return out.concat(calendarLines({ checkIn: ci, checkOut: co }, others, today))
   } catch { return out }
 }

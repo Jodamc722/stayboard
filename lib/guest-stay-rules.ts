@@ -36,3 +36,12 @@ export function calendarLines(stay: { checkIn: string; checkOut: string }, other
   return out
 }
 
+/** For someone asking before they book: whether the nights they asked about are open on this listing's calendar. */
+export function inquiryLine(ask: { checkIn: string; checkOut: string }, others: Neighbour[], today: string): string | null {
+  const ci = day(ask.checkIn), co = day(ask.checkOut)
+  if (!ci || !co || co <= ci || ci < today) return null
+  const clash = others.map(o => ({ ci: day(o.check_in), co: day(o.check_out) })).filter(o => o.ci && o.co && o.ci < co && o.co > ci)
+  return clash.length
+    ? `On this listing's calendar the nights asked about (${pretty(ci)} to ${pretty(co)}) are NOT all open: a confirmed stay overlaps them.`
+    : `On this listing's calendar the nights asked about (${pretty(ci)} to ${pretty(co)}) are open as of now.`
+}

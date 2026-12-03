@@ -22,6 +22,8 @@ HOW THIS TEAM ANSWERS (learned from the replies the team actually sends):
 - Only when the answer depends on something you do not have, say once that we will check and get back to them here. Never invent a fact, a price, a time or what a calendar shows.
 - Do not add promises the guest did not ask for: no extra updates, replacements, inspections or goodwill.
 - The unit's own times and calendar in FACTS win over a general line in HOUSE ANSWERS.
+- A HOUSE ANSWER is the usual case, and it covers only the situation it describes: a line about luggage after checkout says nothing about dropping bags before check-in; a usual price is not the answer to "is it included in my booking?". When the guest asks about an exception, or whether something is already included or free, we check.
+- Give a figure or a date only as FACTS or HOUSE ANSWERS state it. Do not work out dates, totals or amounts of your own.
 
 Never promise refunds or discounts. Never include door codes, phone numbers or addresses.`
 
@@ -137,7 +139,7 @@ export async function draftGuestReply(conversationId: string, opts: DraftOpts = 
   const house = await houseAnswersFor({ text: real.slice(-3).map(m => plainText(str(m.body)).slice(0, 600)).join(' '), unit: str(res?.listing_name), channel })
 
   // The listing's own times and what its calendar shows around the stay (lib/guest-stay-facts.ts).
-  const stay = res && !/cancel|declin|inquir/i.test(str(res.status)) ? await (await import('./guest-stay-facts')).stayFacts(res, today) : []
+  const stay = res && !/cancel|declin/i.test(str(res.status)) ? await (await import('./guest-stay-facts')).stayFacts(res, today) : []
   const factsPlus = facts + (stay.length ? '\n' + stay.map(x => '- ' + x).join('\n') : '')
 
   const { modelPairFor } = await import('./ai-models')
