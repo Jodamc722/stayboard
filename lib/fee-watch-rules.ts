@@ -61,6 +61,19 @@
 //   bundled Service line), how much tax it passes to us, and whether it carries the Revenue Fee.
 //   Read fresh every run, so it follows the channels as they change.
 //
+// WHAT IT SAYS IS A LIST OF THINGS TO DO, BIGGEST FIRST (Jon, 2026-12-03, on the first morning's
+// post: "This needs to be easier to read, also needs to make sense. We need to take actionable steps
+// and should be organized by importance or impact"). The first post listed 136 issues under five
+// headings in the audit's own vocabulary and told nobody what to do. Now every line (one check at
+// one building on one channel) carries the dollars at stake and the step that fixes it, and the
+// message is those lines ranked by dollars: the top few in full, the rest counted. The dollars:
+//   fee, net, promo   what was short, under or taken off, as counted
+//   tax               about TAX_USUAL of the taxable amount, less any tax that was charged
+//   rate              (usual nightly rate − the rate booked) × nights
+//   revfee            not priced
+// A line that has gone quiet (three clean bookings since) says so instead of asking for a change,
+// and says how many of its guests have not arrived yet, because those bookings can still be corrected.
+//
 // WHEN IT SPEAKS. Slack: once for each new flag, and on Mondays while any are in the window, tagging
 // the leadership team on new ones. Email: one brief each morning to the people in the setting.
 export const FEE_WATCH_KEY = 'fee_watch'
@@ -78,6 +91,8 @@ export const PROMO_PCT = 0.2
 export const TAX_PCT = 0.08
 export const NET_PCT = 0.9
 export const NET_GAP = 0.05
+/** What the channels that pass tax to us usually carry, for pricing a booking that carried none. */
+export const TAX_USUAL = 0.12
 export const REV_NORM = 0.9
 /** Who the morning brief goes to until the setting says otherwise (Jon, 2026-12-02): Bethany, Bernadette, CCS, Karla and Jon. */
 export const BRIEF_TO = ['bethany@stay-hospitality.com', 'bernadette@stay-hospitality.com', 'support@stay-hospitality.com', 'karla@stay-hospitality.com', 'jon@stay-hospitality.com']
@@ -117,7 +132,9 @@ export const VERDICT_NAME: Record<Verdict, string> = { real: 'Real', expected: '
 export type FLearned = { key: string; verdict?: Verdict; note?: string; by?: string; at?: string; fixedAt?: string; fixedBy?: string; fixNote?: string }
 export type FLearnedMap = Record<string, FLearned>
 export type FFix = { state: 'waiting' | 'verified' | 'reopened' | 'looks-fixed'; since: string; clean: number; flagged: number }
-export type FGroup = { key: string; kind: Kind; building: string; channel: string; n: number; short: number; minCharged: number; maxCharged: number; minExpected: number; maxExpected: number; first: string; last: string; verdict?: Verdict; note?: string; by?: string; fix?: FFix }
+export type FGroup = { key: string; kind: Kind; building: string; channel: string; n: number; short: number; minCharged: number; maxCharged: number; minExpected: number; maxExpected: number; first: string; last: string; verdict?: Verdict; note?: string; by?: string; fix?: FFix
+  /** Dollars at stake on this line, and how many of its guests have not arrived yet. */
+  impact: number; upcoming: number }
 /** What one channel does, read off the window's bookings. Shares are 0 to 1; null = too few to say. */
 export type FChan = { channel: string; n: number; net: number | null; netGap: number; feeFollows: number | null; feeDiff: number | null; bundled: number; taxPct: number | null; noTax: number; revFee: number | null; promo: number; says: string[] }
 export type FPromo = { channel: string; name: string; n: number; amount: number }
@@ -170,6 +187,13 @@ export function invoiceOf(items: unknown): { promo: number; promoName: string; r
 
 const base = (b: FBooking, kind: Kind) => ({ id: kind + ':' + b.id, resId: b.id, kind, code: b.code, name: b.name, building: b.building, channel: channelOf(b.source), day: b.day, checkIn: b.checkIn, nights: b.nights })
 
+/** Dollars at stake on one flag. */
+export function impactOf(f: FFlag): number {
+  if (f.kind === 'fee' || f.kind === 'net' || f.kind === 'promo') return Math.max(0, f.short)
+  if (f.kind === 'tax') return r2(Math.max(0, f.expected * TAX_USUAL - f.charged))
+  if (f.kind === 'rate') return r2(Math.max(0, (f.expected - f.charged) * Math.max(1, f.nights)))
+  return 0
+}
 /** The cleaning fee flag for one booking, or null. */
 export function flagOf(b: FBooking): FFlag | null {
   const expected = Number(b.listingFee) || 0, service = Math.max(0, Number(b.service) || 0), charged = (Number(b.charged) || 0) + service
@@ -325,7 +349,11 @@ export function study(bookings: FBooking[], today: string, learned: FLearnedMap 
   })
   const flags: FFlag[] = []
   for (const b of inWin) {
-    for (const f of [flagOf(b), netFlag(b, nets), taxFlag(b), rateFlag(b, usual), promoFlag(b)]) if (f) flags.push(f)
+    // ONE BOOKING, ONE LINE FOR ITS PROMOTION: a booking that nets well under what we pushed because of
+    // a promotion is already on the list for that, with the promotion named. Listing it a second time
+    // as a large promotion counted the same dollars twice.
+    const nf = netFlag(b, nets)
+    for (const f of [flagOf(b), nf, taxFlag(b), rateFlag(b, usual), nf ? null : promoFlag(b)]) if (f) flags.push(f)
     if (b.revFee === false && revNorm.has(channelOf(b.source))) flags.push({ ...base(b, 'revfee'), charged: 0, expected: 0, short: 0, detail: 'no Revenue Fee line' })
   }
   const all = flags.slice()
@@ -339,8 +367,8 @@ export function study(bookings: FBooking[], today: string, learned: FLearnedMap 
   for (const f of all) {
     if (!isMuted(f)) counts[f.kind]++
     const key = f.kind + '|' + f.building + '|' + f.channel
-    const g = by.get(key) || { key, kind: f.kind, building: f.building, channel: f.channel, n: 0, short: 0, minCharged: f.charged, maxCharged: f.charged, minExpected: f.expected, maxExpected: f.expected, first: f.day, last: f.day }
-    g.n++; g.short = r2(g.short + f.short)
+    const g = by.get(key) || { key, kind: f.kind, building: f.building, channel: f.channel, n: 0, short: 0, minCharged: f.charged, maxCharged: f.charged, minExpected: f.expected, maxExpected: f.expected, first: f.day, last: f.day, impact: 0, upcoming: 0 }
+    g.n++; g.short = r2(g.short + f.short); g.impact = r2(g.impact + impactOf(f)); if (f.checkIn > today) g.upcoming++
     g.minCharged = Math.min(g.minCharged, f.charged); g.maxCharged = Math.max(g.maxCharged, f.charged)
     g.minExpected = Math.min(g.minExpected, f.expected); g.maxExpected = Math.max(g.maxExpected, f.expected)
     if (f.day < g.first) g.first = f.day
@@ -439,46 +467,97 @@ export const shortOf = (s: FStudy, k: Kind) => s.groups.filter(g => g.kind === k
 export const kindHead = (s: FStudy, k: Kind) => KIND_NAME[k] + ' (' + (s.counts[k] || 0) + (k === 'fee' ? ', ' + usd(Math.round(s.short)) + ' short' : k === 'net' ? ', ' + usd(Math.round(shortOf(s, 'net'))) + ' under' : '') + ')'
 export const headline = (s: FStudy) => plural(s.flags.length, 'issue', 'issues') + ' on ' + plural(s.bookings, 'booking', 'bookings')
 export const promoText = (p: FPromo) => p.channel + ' ' + p.name + ': ' + p.n + (p.amount > 0 ? ' (' + usd(Math.round(p.amount)) + ' off)' : '')
-const MAX_GROUPS = 6, MAX_NEW = 12
+
+/** A line that needs nothing changed any more: it went quiet by itself, or a marked fix held. */
+export const settled = (g: FGroup) => !!g.fix && (g.fix.state === 'looks-fixed' || g.fix.state === 'verified')
+/** One line as a headline a person can read cold: where, and what is wrong. */
+export function lineTitle(g: FGroup): string {
+  const where = g.building + ' on ' + g.channel + ': '
+  const n = plural(g.n, 'booking', 'bookings')
+  if (g.kind === 'fee') return where + 'cleaning fee charged ' + span(g.minCharged, g.maxCharged) + ' instead of ' + span(g.minExpected, g.maxExpected)
+  if (g.kind === 'net') return where + n + ' netted well under what we pushed'
+  if (g.kind === 'tax') return where + n + (g.maxCharged <= 0 ? ' with no tax' : ' with little or no tax')
+  if (g.kind === 'rate') return where + n + ' at under half the usual rate (' + span(Math.round(g.minCharged), Math.round(g.maxCharged)) + ' a night, usually ' + span(Math.round(g.minExpected), Math.round(g.maxExpected)) + ')'
+  if (g.kind === 'promo') return where + n + ' with a promotion of ' + Math.round(PROMO_PCT * 100) + '% or more'
+  return where + n + ' with no Revenue Fee'
+}
+/** What it costs, in a few words. */
+export function impactText(g: FGroup): string {
+  const n = plural(g.n, 'booking', 'bookings')
+  const d = usd(Math.round(g.impact))
+  if (g.kind === 'fee') return d + ' short on ' + n
+  if (g.kind === 'net') return d + ' under on ' + n
+  if (g.kind === 'tax') return 'about ' + d + ' of tax not collected'
+  if (g.kind === 'rate') return 'about ' + d + ' under the usual rate'
+  if (g.kind === 'promo') return d + ' taken off'
+  return 'not priced'
+}
+/** The step that fixes it. */
+export function actionText(g: FGroup): string {
+  const f = g.fix
+  if (f && f.state === 'reopened') return 'It came back after the fix on ' + shortDay(f.since) + ' (' + f.flagged + ' since). The change did not hold: check it again where it was made.'
+  if (settled(g)) return 'Back to normal since ' + shortDay((f as FFix).since) + '. ' + (g.upcoming ? plural(g.upcoming, 'of these guests has', 'of these guests have') + ' not arrived yet: correct ' + (g.upcoming === 1 ? 'that booking' : 'those bookings') + ' in Guesty.' : 'Nothing to change.')
+  const wait = f && f.state === 'waiting' ? ' Marked fixed ' + shortDay(f.since) + ': ' + f.clean + ' of ' + FIX_CLEAN + ' clean bookings so far.' : ''
+  const still = g.upcoming ? ' ' + plural(g.upcoming, 'guest has', 'guests have') + ' not arrived yet, so ' + (g.upcoming === 1 ? 'that booking' : 'those bookings') + ' can still be corrected.' : ''
+  if (g.kind === 'fee') return (g.channel === 'Expedia' ? 'Set the cleaning fee for ' + g.building + ' in Expedia Partner Central to match Guesty.' : g.channel === 'Airbnb' ? 'Check the Airbnb cleaning fee on these listings in Guesty (Pricing, Basic fees).' : 'Check the cleaning fee ' + g.channel + ' is charging against the listing in Guesty.') + still + wait
+  if (g.kind === 'net') return 'Open these bookings: most are a promotion or discount on ' + g.channel + '. Decide whether it stays on.' + wait
+  if (g.kind === 'tax') return 'Check whether ' + g.channel + ' is set to collect tax for ' + g.building + '. If ' + g.channel + ' pays the tax itself, mark this Expected.' + wait
+  if (g.kind === 'rate') return 'Check the rate that was live for those dates. If it was meant, mark this Expected.' + wait
+  if (g.kind === 'promo') return 'Decide whether this promotion stays on for ' + g.building + '.' + wait
+  return 'Add the Revenue Fee on ' + g.channel + ' for these listings, or mark this Expected if it is off on purpose.' + wait
+}
+/** Every open line, biggest first: dollars, then bookings. A line that needs nothing changed goes last. */
+export function actions(s: FStudy): FGroup[] {
+  const quiet = (g: FGroup) => (settled(g) && !g.upcoming ? 1 : 0)
+  return s.groups.slice().sort((a, b) => quiet(a) - quiet(b) || (b.impact || 0) - (a.impact || 0) || b.n - a.n || a.key.localeCompare(b.key))
+}
+/** A channel whose markup does not cover its fee: under on every booking, so it is one setting, not a list. */
+export const standing = (s: FStudy) => s.channels.filter(c => c.net != null && c.net < 0.995 && c.netGap > 0).sort((a, b) => b.netGap - a.netGap)
+export const standingText = (c: FChan) => c.channel + ' nets ' + (Math.round((c.net as number) * 1000) / 10) + '% of what we push, ' + usd(Math.round(c.netGap)) + ' under in ' + FEE_DAYS + ' days. Raise the ' + c.channel + ' markup in Guesty so it covers the channel’s fee.'
+export const atStake = (s: FStudy) => Math.round(s.groups.reduce((a, g) => a + (g.impact || 0), 0))
+export const headline2 = (s: FStudy) => plural(s.groups.length, 'thing', 'things') + ' to act on, about ' + usd(atStake(s)) + ' at stake'
+const TOP = 6, MAX_NEW = 8
 
 export function watchMessage(s: FStudy, fresh: string[], appUrl: string, cc = ''): { body: string; summary: string } {
   const n = s.flags.length, isNew = new Set(fresh)
-  const summary = 'Booking audit: ' + headline(s)
-  const out: string[] = [':red_circle: *Booking audit: ' + headline(s) + '*' + (fresh.length && fresh.length < n ? ' · ' + fresh.length + ' new' : '')]
-  for (const k of KINDS) {
-    if (!s.counts[k]) continue
-    out.push('*' + kindHead(s, k) + '*')
-    const gs = s.groups.filter(g => g.kind === k)
-    for (const g of gs.slice(0, MAX_GROUPS)) out.push('• *' + esc(g.building) + ' · ' + esc(g.channel) + '* · ' + groupText(g) + (g.fix ? ' · _' + fixText(g) + '_' : ''))
-    if (gs.length > MAX_GROUPS) out.push('…and ' + (gs.length - MAX_GROUPS) + ' more')
-  }
-  // On a first message everything is new, and the groups above already say it.
+  const summary = 'Booking audit: ' + headline2(s)
+  const out: string[] = [':red_circle: *Booking audit, ' + shortDay(s.to) + ': ' + headline2(s) + '*', '_Bookings made in the last ' + FEE_DAYS + ' days. Biggest first._', '']
+  const list = actions(s)
+  list.slice(0, TOP).forEach((g, i) => {
+    out.push('*' + (i + 1) + '. ' + esc(lineTitle(g)) + '*')
+    out.push('     ' + esc(impactText(g)) + ' · booked ' + shortDay(g.first) + (g.last !== g.first ? ' to ' + shortDay(g.last) : ''))
+    out.push('     :arrow_right: ' + esc(actionText(g)))
+  })
+  if (list.length > TOP) { const rest = list.slice(TOP); out.push('…and ' + plural(rest.length, 'smaller one', 'smaller ones') + ' (' + usd(Math.round(rest.reduce((a, g) => a + (g.impact || 0), 0))) + ') on the list.') }
+  const st = standing(s)
+  if (st.length) { out.push('', '*Every booking, not just these*'); for (const c of st) out.push('• ' + esc(standingText(c))) }
+  // On a first message everything is new, and the lines above already say it.
   if (fresh.length && fresh.length < n) {
-    out.push('*New:*')
     const fr = s.flags.filter(f => isNew.has(f.id))
-    for (const f of fr.slice(0, MAX_NEW)) out.push('• ' + KIND_NAME[f.kind] + ' · ' + esc(f.name) + ' · ' + esc(f.channel) + (f.code ? ' ' + esc(f.code) : '') + ' · ' + esc(f.detail) + ' · arrives ' + shortDay(f.checkIn))
+    out.push('', '*New since the last message (' + fr.length + ')*')
+    for (const f of fr.slice(0, MAX_NEW)) out.push('• ' + esc(f.name) + ' · ' + esc(f.channel) + (f.code ? ' ' + esc(f.code) : '') + ' · ' + esc(f.detail) + ' · arrives ' + shortDay(f.checkIn))
     if (fr.length > MAX_NEW) out.push('…and ' + (fr.length - MAX_NEW) + ' more')
   }
-  if (s.promos.length) out.push('*Promotions on these bookings:* ' + s.promos.slice(0, 8).map(p => esc(promoText(p))).join(' · '))
-  for (const t of s.notes) out.push(esc(t))
-  out.push(s.looked.toLocaleString('en-US') + ' bookings made in the last ' + FEE_DAYS + ' days were checked.')
-  out.push('<' + appUrl + '/admin|Open the list>' + (cc && fresh.length ? '\n' + cc : ''))
+  out.push('', '<' + appUrl + '/admin|Open the list> to see every booking and mark each line Real, Expected or Fixed.' + (cc && fresh.length ? '\n' + cc : ''))
   return { body: out.join('\n'), summary }
 }
 
-export const briefSubject = (s: FStudy) => 'Booking audit, ' + shortDay(s.to) + ': ' + (s.flags.length ? headline(s) : 'no issues')
+export const briefSubject = (s: FStudy) => 'Booking audit, ' + shortDay(s.to) + ': ' + (s.flags.length ? headline2(s) : 'no issues')
 /** The morning email. `since` is the day after the last brief: flags booked on or after it are listed one by one as new. */
 export function briefHtml(s: FStudy, appUrl: string, since: string): string {
   const td = 'padding:6px 10px;border-bottom:1px solid #e5e7eb;font-size:13px;vertical-align:top'
   const h: string[] = ['<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#111827;max-width:760px">']
   h.push('<h2 style="margin:0 0 4px;font-size:18px">Booking audit, ' + esc(shortDay(s.to)) + '</h2>')
-  h.push('<p style="margin:0 0 14px;font-size:13px;color:#4b5563">' + (s.flags.length ? '<b style="color:#b91c1c">' + esc(headline(s)) + '</b> among ' : 'No issues among ') + s.looked.toLocaleString('en-US') + ' bookings made ' + esc(shortDay(s.from)) + ' to ' + esc(shortDay(s.to)) + '.</p>')
-  for (const k of KINDS) {
-    if (!s.counts[k]) continue
-    h.push('<h3 style="margin:16px 0 2px;font-size:14px">' + esc(kindHead(s, k)) + '</h3><p style="margin:0 0 6px;font-size:12px;color:#6b7280">' + esc(KIND_WHY[k]) + '</p><table style="border-collapse:collapse;width:100%">')
-    for (const g of s.groups.filter(x => x.kind === k)) h.push('<tr><td style="' + td + ';white-space:nowrap"><b>' + esc(g.building) + '</b> · ' + esc(g.channel) + '</td><td style="' + td + '">' + esc(groupText(g)) + (g.fix ? '<br><span style="font-size:12px;color:' + (g.fix.state === 'reopened' ? '#b91c1c' : '#047857') + '">' + esc(fixText(g)) + '</span>' : '') + '</td></tr>')
+  h.push('<p style="margin:0 0 14px;font-size:13px;color:#4b5563">' + (s.flags.length ? '<b style="color:#b91c1c">' + esc(headline2(s)) + '</b> (' + esc(headline(s)) + ') among ' : 'No issues among ') + s.looked.toLocaleString('en-US') + ' bookings made ' + esc(shortDay(s.from)) + ' to ' + esc(shortDay(s.to)) + '.</p>')
+  const list = actions(s)
+  if (list.length) {
+    h.push('<h3 style="margin:16px 0 6px;font-size:14px">What to do, biggest first</h3><table style="border-collapse:collapse;width:100%">')
+    list.slice(0, 25).forEach((g, i) => h.push('<tr><td style="' + td + ';width:22px;color:#6b7280">' + (i + 1) + '</td><td style="' + td + '"><b>' + esc(lineTitle(g)) + '</b><br><span style="color:#b91c1c">' + esc(impactText(g)) + '</span><span style="color:#6b7280"> · booked ' + esc(shortDay(g.first)) + (g.last !== g.first ? ' to ' + esc(shortDay(g.last)) : '') + '</span><br><span style="color:' + (settled(g) ? '#047857' : '#111827') + '">' + esc(actionText(g)) + '</span></td></tr>'))
     h.push('</table>')
+    if (list.length > 25) h.push('<p style="font-size:12px;color:#6b7280">…and ' + (list.length - 25) + ' smaller ones on the list.</p>')
   }
+  const st = standing(s)
+  if (st.length) h.push('<h3 style="margin:18px 0 6px;font-size:14px">Every booking, not just these</h3><p style="margin:0;font-size:13px">' + st.map(c => esc(standingText(c))).join('<br>') + '</p>')
   const fresh = s.flags.filter(f => f.day >= since)
   if (fresh.length) {
     h.push('<h3 style="margin:18px 0 6px;font-size:14px">Booked since the last brief (' + fresh.length + ')</h3><table style="border-collapse:collapse;width:100%">')

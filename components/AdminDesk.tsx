@@ -33,7 +33,7 @@ import { isMajorChannel, noCleaningFee } from '@/lib/admin-desk-shared'
 import { CopyAuditTab } from '@/components/CopyAuditTab'
 import { AdminBaseRates } from '@/components/AdminBaseRates'
 import type { XStudy } from '@/lib/expedia-watch-rules'
-import { usd, groupText, fixText, kindHead, headline, promoText, KINDS, KIND_WHY, KIND_NAME, VERDICT_NAME, FEE_DAYS, type FStudy, type FGroup, type Verdict } from '@/lib/fee-watch-rules'
+import { usd, groupText, fixText, headline2, promoText, actions, settled, lineTitle, impactText, actionText, standing, standingText, KIND_WHY, KIND_NAME, VERDICT_NAME, FEE_DAYS, type FStudy, type FGroup, type Verdict } from '@/lib/fee-watch-rules'
 
 type DeskRes = { ok: boolean; error?: string; at: string; today: string; rows: AdminRow[]; channels: { key: string; label: string; major: boolean }[]; channelCheckedAt: string | null; read: { listings: number; reviews: number }; expedia?: { study: XStudy; at: string | null } | null; fees?: { study: FStudy; at: string | null } | null }
 type BlockedRes = { ok: boolean; error?: string; runs?: any[]; linkedRuns?: any[]; liveNow?: number }
@@ -326,34 +326,44 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
           drawn when there is one. The same list goes to the leadership room and into the morning
           email (lib/fee-watch). */}
       {fees && fees.flags.length > 0 && (
-        <LeanSection title="Booking audit" n={fees.flags.length}
-          right={<span className="text-[11px] text-muted">{headline(fees)} · {fees.looked.toLocaleString()} bookings made {shortDay(fees.from)} to {shortDay(fees.to)}</span>}>
-          {KINDS.filter(k => fees.counts[k] > 0).map(k => (
-            <div key={k} className="mb-2">
-              <p className="px-1 pb-1 pt-1.5 text-[12px] font-semibold text-ink" title={KIND_WHY[k]}>{kindHead(fees, k)}</p>
-              <LeanList>
-                {fees.groups.filter(g => g.kind === k).map(g => (
-                  <LeanRow key={g.key} tint={k === 'fee' || k === 'tax' || k === 'net' ? 'rose' : 'amber'} name={g.building + ' · ' + g.channel} meta={groupText(g)}
-                    tags={<>
-                      {g.fix ? <Tag tone={g.fix.state === 'reopened' ? 'rose' : 'emerald'} title={fixText(g)}>{g.fix.state === 'reopened' ? 'back after fix' : g.fix.state === 'verified' ? 'fix verified' : g.fix.state === 'waiting' ? 'fix: ' + g.fix.clean + ' of 3 clean' : 'looks fixed'}</Tag> : null}
-                      {g.verdict ? <Tag title={(g.by ? g.by + ': ' : '') + (g.note || 'no note')}>{VERDICT_NAME[g.verdict]}</Tag> : null}
-                      {k === 'fee' ? <Tag tone="rose" title={'Listing fee minus the fee charged, added up over these ' + g.n + (g.n === 1 ? ' booking' : ' bookings')}>{usd(Math.round(g.short))} short</Tag> : k === 'net' ? <Tag tone="rose" title="What we pushed minus what we netted after the channel's fee">{usd(Math.round(g.short))} under</Tag> : <Tag tone={k === 'tax' ? 'rose' : 'amber'}>{g.n}</Tag>}
-                    </>}>
-                    {onLearn && <AuditLearn g={g} onLearn={onLearn} />}
-                    <ul className="space-y-1 px-1 py-1 text-[12px]">
-                      {fees.flags.filter(f => f.kind + '|' + f.building + '|' + f.channel === g.key).map(f => (
-                        <li key={f.id} className="flex flex-wrap items-baseline gap-x-2">
-                          <a href={'https://app.guesty.com/reservations/' + f.resId + '/summary'} target="_blank" rel="noopener noreferrer" className="font-semibold text-ink hover:underline">{f.name}</a>
-                          <span className="text-muted">{f.code ? f.code + ' · ' : ''}booked {shortDay(f.day)} · arrives {shortDay(f.checkIn)} · {f.nights} {f.nights === 1 ? 'night' : 'nights'}</span>
-                          <span className={'ml-auto tabular-nums ' + (k === 'fee' || k === 'tax' || k === 'net' ? 'text-rose-700' : 'text-amber-700')}>{f.detail}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </LeanRow>
-                ))}
-              </LeanList>
+        <LeanSection title="Booking audit" n={fees.groups.length}
+          right={<span className="text-[11px] text-muted">{headline2(fees)} · {fees.looked.toLocaleString()} bookings made {shortDay(fees.from)} to {shortDay(fees.to)}</span>}>
+          {/* ONE LIST, BIGGEST FIRST (Jon, 2026-12-03: "needs to be easier to read … actionable steps …
+              organized by importance or impact"): each line says where and what is wrong, what it costs,
+              and the step that fixes it. Open a line for its bookings and to teach the audit. */}
+          <LeanList>
+            {actions(fees).map((g, i) => {
+              const k = g.kind, hot = k === 'fee' || k === 'tax' || k === 'net', done = settled(g)
+              return (
+                <LeanRow key={g.key} tint={done ? undefined : hot ? 'rose' : 'amber'}
+                  lead={<span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-100 text-[11px] font-bold tabular-nums text-ink">{i + 1}</span>}
+                  name={lineTitle(g)}
+                  meta={<><span className={done ? 'text-emerald-700' : 'text-ink'}>{actionText(g)}</span></>}
+                  tags={<>
+                    {g.fix ? <Tag tone={g.fix.state === 'reopened' ? 'rose' : 'emerald'} title={fixText(g)}>{g.fix.state === 'reopened' ? 'back after fix' : g.fix.state === 'verified' ? 'fix verified' : g.fix.state === 'waiting' ? 'fix: ' + g.fix.clean + ' of 3 clean' : 'looks fixed'}</Tag> : null}
+                    {g.verdict ? <Tag title={(g.by ? g.by + ': ' : '') + (g.note || 'no note')}>{VERDICT_NAME[g.verdict]}</Tag> : null}
+                    <Tag tone={done ? undefined : hot ? 'rose' : 'amber'} title={KIND_NAME[k] + ': ' + KIND_WHY[k]}>{impactText(g)}</Tag>
+                  </>}>
+                  {onLearn && <AuditLearn g={g} onLearn={onLearn} />}
+                  <ul className="space-y-1 px-1 py-1 text-[12px]">
+                    {fees.flags.filter(f => f.kind + '|' + f.building + '|' + f.channel === g.key).map(f => (
+                      <li key={f.id} className="flex flex-wrap items-baseline gap-x-2">
+                        <a href={'https://app.guesty.com/reservations/' + f.resId + '/summary'} target="_blank" rel="noopener noreferrer" className="font-semibold text-ink hover:underline">{f.name}</a>
+                        <span className="text-muted">{f.code ? f.code + ' · ' : ''}booked {shortDay(f.day)} · arrives {shortDay(f.checkIn)} · {f.nights} {f.nights === 1 ? 'night' : 'nights'}</span>
+                        <span className={'ml-auto tabular-nums ' + (hot ? 'text-rose-700' : 'text-amber-700')}>{f.detail}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </LeanRow>
+              )
+            })}
+          </LeanList>
+          {standing(fees).length > 0 && (
+            <div className="my-2">
+              <p className="px-1 pb-1 pt-1.5 text-[12px] font-semibold text-ink" title="A channel whose markup does not cover its fee is under on every booking: one setting to change, not a list of bookings.">Every booking, not just these</p>
+              <LeanList>{standing(fees).map(c => <LeanRow key={'st:' + c.channel} tint="rose" name={c.channel} meta={standingText(c)} tags={<Tag tone="rose">{usd(Math.round(c.netGap))} under</Tag>} />)}</LeanList>
             </div>
-          ))}
+          )}
           {fees.muted.length > 0 && (
             <div className="mb-2">
               <p className="px-1 pb-1 pt-1.5 text-[12px] font-semibold text-ink" title="Lines the team marked Expected or False alarm. They are off the Slack message and the email, and Eve was taught the reason.">Learned ({fees.muted.length} set aside, {fees.mutedFlags} {fees.mutedFlags === 1 ? 'flag' : 'flags'})</p>
@@ -375,7 +385,7 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
             </div>
           )}
           {fees.promos.length > 0 && <p className="mt-1.5 px-1 text-[11.5px] text-muted">Promotions on these bookings: {fees.promos.slice(0, 10).map(promoText).join(' · ')}</p>}
-          <p className="mt-1.5 px-1 text-[11.5px] text-muted">Bookings from the last {FEE_DAYS} days; owner stays and manual bookings are not checked. Hover a heading for its rule.{fees.notes.length ? ' ' + fees.notes.join(' ') : ''}</p>
+          <p className="mt-1.5 px-1 text-[11.5px] text-muted">Bookings from the last {FEE_DAYS} days; owner stays and manual bookings are not checked. Hover a dollar tag for its rule.{fees.notes.length ? ' ' + fees.notes.join(' ') : ''}</p>
         </LeanSection>
       )}
 
