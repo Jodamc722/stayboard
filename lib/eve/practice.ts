@@ -41,6 +41,8 @@ export type PracticeRun = {
   byOutcome: Record<string, number>
   lessons: { saved: number; again: number; promoted: number; skipped?: string }
   weakFirst: string[]
+  /** Cases picked that produced no row, and why (her draft failed, the judge gave nothing, the write failed, the clock ran out). */
+  dropped: Record<string, number>
   ms: number
 }
 
@@ -75,7 +77,7 @@ async function recentRows(specialist: SpecialistKey, days: number): Promise<PRow
  */
 export async function runGuestPractice(opts: { limit?: number; hours?: number; deadline?: number; force?: boolean } = {}): Promise<PracticeRun> {
   const t0 = Date.now()
-  const out: PracticeRun = { ok: true, found: 0, picked: 0, graded: 0, byOutcome: {}, lessons: { saved: 0, again: 0, promoted: 0 }, weakFirst: [], ms: 0 }
+  const out: PracticeRun = { ok: true, found: 0, picked: 0, graded: 0, byOutcome: {}, lessons: { saved: 0, again: 0, promoted: 0 }, weakFirst: [], dropped: {}, ms: 0 }
   const done = () => { out.ms = Date.now() - t0; return out }
   try {
     const cfg = normPractice(await getSettingFresh<any>(PRACTICE_KEY, null))
@@ -117,13 +119,14 @@ export async function runGuestPractice(opts: { limit?: number; hours?: number; d
     const deadline = opts.deadline || (t0 + 240_000)
 
     const one = async (c: PracticeCase) => {
-      if (Date.now() > deadline) return
+      const drop = (why: string) => { out.dropped[why] = (out.dropped[why] || 0) + 1 }
+      if (Date.now() > deadline) return drop('out of time')
       // Her attempt, from the thread as it stood the moment before the team replied.
       const d = await draftGuestReply(c.conversationId, { before: c.replyAt, task: 'practice-draft' }).catch(() => ({ ok: false } as any))
-      if (!d?.ok || !d.draft) return
+      if (!d?.ok || !d.draft) return drop('no draft: ' + str(d?.error || 'the writer failed').slice(0, 60))
       const res = await brainCall(JUDGE_SYSTEM, judgeUser({ guestMsg: c.guestMsg, answer: d.draft, reply: c.reply, unit: str(d.unit), channel: str(d.channel) }, known.map(k => k.text)), 900, 'practice-judge').catch(() => null)
       const v = cleanVerdict(res)
-      if (!v) return
+      if (!v) return drop('the judge gave no verdict')
       const at = new Date().toISOString()
       const named = buildingsNamedIn(str(d.unit))
       const building = named.length && canonBuilding(named[0]) ? canonBuilding(named[0]) : null
@@ -160,7 +163,7 @@ export async function runGuestPractice(opts: { limit?: number; hours?: number; d
         question: keep(c.guestMsg, 1200), answer: keep(d.draft, 1500), expected: keep(c.reply, 1500), expected_by: c.replyBy.slice(0, 80) || null, expected_at: c.replyAt,
         outcome: v.outcome, why: v.why || null, missing: v.missing, lesson_memory_id: lessonId, rules_used: Array.isArray(d.rulesUsed) ? d.rulesUsed.length : 0,
       })
-      if (error) return
+      if (error) return drop('not written: ' + str(error.message).slice(0, 60))
       out.byOutcome[v.outcome] = (out.byOutcome[v.outcome] || 0) + 1
       if (v.outcome !== 'skip') out.graded++
     }
@@ -218,8 +221,8 @@ export async function practiceReport(specialist: SpecialistKey, opts: { days?: n
     return {
       days, all: practiceScore(pr), last7: practiceScore(pr.filter(r => within(r, 0, 7))), prev7: practiceScore(pr.filter(r => within(r, 7, 14))),
       weeks: scoreByWeek(pr), topics: scoreByTopic(pr.filter(r => within(r, 0, 28))), lacked,
-      withRules: practiceScore(rows.filter(r => Number(r.rules_used) > 0).map(r => ({ at: str(r.at), outcome: str(r.outcome) }))),
-      withoutRules: practiceScore(rows.filter(r => !(Number(r.rules_used) > 0)).map(r => ({ at: str(r.at), outcome: str(r.outcome) }))),
+      withRules: practiceScore(rows.filter(r => Number(r.rules_used) > 0).map(r => ({ at: str(r.at), outcome: str(r.outcome), missing: r.missing }))),
+      withoutRules: practiceScore(rows.filter(r => !(Number(r.rules_used) > 0)).map(r => ({ at: str(r.at), outcome: str(r.outcome), missing: r.missing }))),
       recent,
     }
   } catch (e: any) {

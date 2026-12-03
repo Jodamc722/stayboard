@@ -12,7 +12,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Loader2, Play, ChevronRight, ChevronLeft } from 'lucide-react'
 import { LeanList, LeanRow, LeanSection, LeanEmpty, Tag, type Tone } from '@/components/lean'
 
-type Score = { graded: number; match: number; close: number; different: number; rate: number | null; exact: number | null }
+type Score = { graded: number; match: number; close: number; different: number; rate: number | null; exact: number | null; fairGraded?: number; fair?: number | null }
 type Member = {
   key: string; label: string; owns: string; number: string; never: string[]; team: string; owner: { email: string; name: string } | null
   stage: string; stageLabel: string; stageMeans: string; ready: { next: string | null; ready: boolean; line: string }; practiceHow: string | null
@@ -90,7 +90,7 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
     <div>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 mb-3">
         <Tile label="Practice, last 7 days" value={g && g.last7.rate != null ? g.last7.rate + '%' : 'No score yet'}
-          sub={g && g.last7.graded ? `${g.last7.match + g.last7.close} of ${g.last7.graded} answers matched the team${delta != null ? ` · ${delta >= 0 ? 'up' : 'down'} ${Math.abs(delta)} from the week before` : ''}` : 'She practises each night on guest questions the team already answered.'}
+          sub={g && g.last7.graded ? `${g.last7.match + g.last7.close} of ${g.last7.graded} answers matched the team${g.last7.fair != null && g.last7.fairGraded !== g.last7.graded ? ` · ${g.last7.fair}% of the ${g.last7.fairGraded} she could have known` : ''}${delta != null ? ` · ${delta >= 0 ? 'up' : 'down'} ${Math.abs(delta)} from the week before` : ''}` : 'She practises each night on guest questions the team already answered.'}
           tone={g && g.last7.rate != null ? (g.last7.rate >= 80 ? 'good' : g.last7.rate >= 60 ? 'warn' : 'bad') : undefined} />
         <Tile label="Learned by watching" value={String(snap.members.reduce((a, m) => a + m.rules.observed, 0) + (snap.house.observed || 0))}
           sub="Lines that now stand because the team showed them in three threads by two people." />
