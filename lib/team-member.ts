@@ -44,6 +44,7 @@ import { listModules, moduleItemIds } from './training-modules'
 import {
   listItems, playableUrls, assignmentsFor, personByKey, ensurePerson, complete as completeItem,
   type Person, type TrainingItem, type Assignment, type Lang,
+  crewKey,
 } from './training'
 
 export const MIGRATION = '182_team_onboarding.sql'
@@ -460,8 +461,10 @@ async function afterProgress(key: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------- the manager's actions
-/** Onboard someone: their row, track, email, start date; every track item assigned; the invite emailed. */
-export async function onboard(inp: { key?: string; name: string; email?: string | null; phone?: string | null; track: string; market?: string | null; lang?: Lang; startDate?: string | null; dept?: string | null }, by: string): Promise<{ ok: true; person: Person; assigned: number; emailed: boolean; emailError?: string } | { ok: false; error: string }> {
+/** Onboard someone: their row, track, email, start date; every track item assigned. The invite email goes
+ *  ONLY when `invite` is true (Jon, 2026-12-02: "do not send login emails yet") — adding a person and
+ *  emailing them are two separate decisions. `apps` ticks the apps we already know they are on. */
+export async function onboard(inp: { key?: string; name: string; email?: string | null; phone?: string | null; track: string; market?: string | null; lang?: Lang; startDate?: string | null; dept?: string | null; invite?: boolean; apps?: string[] }, by: string): Promise<{ ok: true; person: Person; assigned: number; emailed: boolean; emailError?: string } | { ok: false; error: string }> {
   const track = trackOf(inp.track)
   if (!track) return { ok: false, error: 'Pick a role track.' }
   const name = clean(inp.name, 80)
@@ -486,11 +489,46 @@ export async function onboard(inp: { key?: string; name: string; email?: string 
     const { data } = await db.from('training_assignments').upsert(rows, { onConflict: 'item_id,person_key', ignoreDuplicates: true }).select('id')
     assignedN = Array.isArray(data) ? data.length : 0
   }
-  await logActivity(person.key, 'onboard', { track, startDate, assigned: assignedN }, by)
+  const known = (inp.apps || []).filter(isApp)
+  if (known.length) {
+    const { row } = await onboardingRow(person.key)
+    const ob = row?.onboarding && typeof row.onboarding === 'object' ? { ...row.onboarding } : {}
+    const apps: Record<string, any> = { ...(ob.apps || {}) }
+    for (const a of known) if (!apps[a]) apps[a] = new Date().toISOString()
+    await db.from('training_people').update({ onboarding: { ...ob, apps } }).eq('key', person.key)
+  }
+  await logActivity(person.key, 'onboard', { track, startDate, assigned: assignedN, invite: inp.invite === true }, by)
   const fresh = (await personByKey(person.key)) || person
   let emailed = false, emailError: string | undefined
-  if (fresh.email) { const r = await sendInvite(fresh, by); emailed = r.ok; emailError = r.error }
+  if (inp.invite === true && fresh.email) { const r = await sendInvite(fresh, by); emailed = r.ok; emailError = r.error }
   return { ok: true, person: fresh, assigned: assignedN, emailed, emailError }
+}
+
+/** Add several people at once. NEVER emails: invites are sent later, on purpose, with inviteMany. */
+export async function onboardMany(list: { key?: string; name: string; email?: string | null; track: string; market?: string | null; lang?: Lang; apps?: string[] }[], by: string): Promise<{ ok: true; added: { key: string; name: string; email: string | null; assigned: number }[]; failed: { name: string; error: string }[] }> {
+  const added: { key: string; name: string; email: string | null; assigned: number }[] = []
+  const failed: { name: string; error: string }[] = []
+  for (const x of (list || []).slice(0, 80)) {
+    try {
+      const r = await onboard({ ...x, key: x.key || crewKey(str(x.name)), invite: false }, by)
+      if (r.ok) added.push({ key: r.person.key, name: r.person.name, email: r.person.email, assigned: r.assigned })
+      else failed.push({ name: str(x.name), error: r.error })
+    } catch (e: any) { failed.push({ name: str(x.name), error: str(e?.message || e) }) }
+  }
+  return { ok: true, added, failed }
+}
+/** Send the invite to everyone listed who has an email and has not been invited yet. */
+export async function inviteMany(keys: string[], by: string): Promise<{ ok: true; sent: string[]; failed: { name: string; error: string }[]; skipped: number }> {
+  const sent: string[] = [], failed: { name: string; error: string }[] = []
+  let skipped = 0
+  for (const k of Array.from(new Set((keys || []).map(str))).slice(0, 80)) {
+    const p = await personByKey(k)
+    const { row } = await onboardingRow(k)
+    if (!p || !p.email || row?.invited_at) { skipped++; continue }
+    const r = await sendInvite(p, by)
+    if (r.ok) sent.push(p.name); else failed.push({ name: p.name, error: r.error || 'not sent' })
+  }
+  return { ok: true, sent, failed, skipped }
 }
 
 /** Log an issue against a person and send the retraining: items re-opened, quizzes re-taken, an email. */
@@ -515,7 +553,9 @@ export async function retrain(inp: { personKey: string; kind: string; note?: str
   }
   await logActivity(p.key, 'issue', { issueId, kind, items: itemIds.length }, by)
   let emailed = false, emailError: string | undefined
-  if (itemIds.length && p.email) {
+  const invited = !!(await onboardingRow(p.key)).row?.invited_at
+  if (itemIds.length && p.email && !invited) emailError = 'Not invited yet, so nothing was emailed. It is on their page.'
+  else if (itemIds.length && p.email) {
     const items = (await listItems(true)).filter(i => itemIds.indexOf(i.id) >= 0)
     const r = await sendRetrain(p, items, kind, due)
     emailed = r.ok; emailError = r.error
@@ -539,6 +579,8 @@ export async function pushSchedule(weekStart: string, market: string, by: string
   for (const rp of working) {
     const tp = everyone.find(x => nameMatches(str(x.name), rp.name))
     if (!tp?.email) { missingEmail.push(rp.name); continue }
+    // Nobody hears from us before their invite (Jon, 2026-12-02): the week still shows on their page.
+    if (!tp.invited_at) { missingEmail.push(rp.name + ' (not invited yet)'); continue }
     const lang: Lang = tp.lang === 'es' ? 'es' : 'en'
     const days = roster.dates.map(d => ({ date: d, status: rp.days[d]?.status || 'OFF', shift: rp.days[d]?.shift || null }))
     const r = await sendSchedule({ name: str(tp.name), email: str(tp.email), code: str(tp.code), lang }, ws, market, days)

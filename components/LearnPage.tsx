@@ -10,7 +10,7 @@ import { MemberProfile, type Profile, type Lang } from '@/components/MemberProfi
 const BAD = { en: 'This link is not valid. Ask your supervisor for a new one.', es: 'Este enlace no es válido. Pide uno nuevo a tu supervisor.' }
 const serif: React.CSSProperties = { fontFamily: "'Iowan Old Style','Palatino Linotype',Palatino,'New York',Georgia,ui-serif,serif", letterSpacing: '-0.01em' }
 
-export function LearnPage({ code }: { code: string }) {
+export function LearnPage({ code, preview = false }: { code: string; preview?: boolean }) {
   const [data, setData] = useState<Profile | null>(null)
   const [lang, setLang] = useState<Lang>('en')
   const [err, setErr] = useState('')
@@ -18,21 +18,23 @@ export function LearnPage({ code }: { code: string }) {
   const url = '/api/public/training/' + encodeURIComponent(code)
 
   const act = useCallback(async (body: Record<string, any>) => {
+    // PREVIEW (a manager looking): nothing is saved, signed, ticked or logged as this person.
+    if (preview) { if (body?.action === 'lang' || body?.action === 'view') return { ok: true }; throw new Error('Preview only. Nothing is saved from here; they do this on their own phone.') }
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const j = await r.json().catch(() => ({}))
     if (!r.ok || j?.ok === false) throw new Error(j?.error || `HTTP ${r.status}`)
     return j
-  }, [url])
+  }, [url, preview])
 
   const load = useCallback(async (first = false) => {
     try {
-      const r = await fetch(url, { cache: 'no-store' })
+      const r = await fetch(url + (preview ? '?preview=1' : ''), { cache: 'no-store' })
       const j = await r.json()
       if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`)
       setData(j)
       if (first) setLang(j.person?.lang === 'es' ? 'es' : 'en')
     } catch (e: any) { setErr(e?.message || String(e)) } finally { setLoading(false) }
-  }, [url])
+  }, [url, preview])
   useEffect(() => { load(true) }, [load])
 
   const pickLang = (l: Lang) => { setLang(l); act({ action: 'lang', lang: l }).catch(() => {}) }
@@ -42,6 +44,7 @@ export function LearnPage({ code }: { code: string }) {
 
   return (
     <div className="min-h-[100dvh] bg-[#f6f4ef] text-neutral-900">
+      {preview ? <div className="sticky top-0 z-20 bg-neutral-900 text-white text-center text-[12.5px] font-semibold px-3 py-2">Preview of {data.person.name}'s portal. This is what they see. Nothing you tap here is saved.</div> : null}
       <div className="max-w-md mx-auto px-4 py-6 pb-16">
         <div className="flex items-start justify-between gap-3 mb-4">
           <div className="min-w-0">

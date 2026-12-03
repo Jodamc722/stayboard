@@ -4,7 +4,9 @@
 //   GET  ?pushes=<week start>                     which markets' weeks are pushed
 //   GET  ?quiz=<item id>                          an item's quiz, answers included (edit)
 //   POST { action, ... }  (edit)
-//     onboard        { name, email, phone, track, market, lang, startDate, key? }  row + track + assigned + invite email
+//     onboard        { name, email, phone, track, market, lang, startDate, key?, invite? }  row + track + assigned; emails ONLY with invite: true
+//     onboard.bulk   { people: [{ name, email, track, market, lang, apps }] }      add several, never emails
+//     invite.bulk    { keys }                                                      invite everyone listed not yet invited
 //     invite         { personKey }                                                 resend the invite email
 //     app            { personKey, app, on }                                        tick an app for them
 //     retrain        { personKey, kind, note, ref, itemIds, dueOn }                log the issue + send the retraining
@@ -13,7 +15,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { personByKey } from '@/lib/training'
-import { profileFor, onboard, sendInvite, setApp, retrain, saveQuiz, quizzesFor, pushSchedule, pushesFor } from '@/lib/team-member'
+import { profileFor, onboard, onboardMany, inviteMany, sendInvite, setApp, retrain, saveQuiz, quizzesFor, pushSchedule, pushesFor } from '@/lib/team-member'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -44,7 +46,9 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({} as any))
   try {
     switch (String(body?.action || '')) {
-      case 'onboard': return reply(await onboard(body, by))
+      case 'onboard': return reply(await onboard({ ...body, invite: body.invite === true }, by))
+      case 'onboard.bulk': return reply(await onboardMany(Array.isArray(body.people) ? body.people : [], by))
+      case 'invite.bulk': return reply(await inviteMany(Array.isArray(body.keys) ? body.keys : [], by))
       case 'invite': {
         const p = await personByKey(String(body.personKey || ''))
         if (!p) return bad('That person is not on file.', 404)

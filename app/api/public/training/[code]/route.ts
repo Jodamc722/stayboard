@@ -15,12 +15,13 @@ export const maxDuration = 60
 const bad = (error: string, status = 400) => NextResponse.json({ ok: false, error }, { status })
 const langOf = (v: any) => (String(v || '').toLowerCase() === 'es' ? 'es' : 'en') as 'en' | 'es'
 
-export async function GET(_req: NextRequest, { params }: { params: { code: string } }) {
+export async function GET(req: NextRequest, { params }: { params: { code: string } }) {
   const p = await personByCode(params.code)
   if (!p) return bad('This link is not valid.', 404)
   try {
     const prof = await profileFor(p, { manager: false })
-    logActivity(p.key, 'opened', {}).catch(() => {})
+    // A manager looking at someone's portal (?preview=1) is not that person opening it.
+    if (new URL(req.url).searchParams.get('preview') !== '1') logActivity(p.key, 'opened', {}).catch(() => {})
     return NextResponse.json(prof)
   } catch (e: any) { return bad(String(e?.message || e), 500) }
 }
