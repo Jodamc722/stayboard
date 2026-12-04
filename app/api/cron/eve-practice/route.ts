@@ -29,7 +29,7 @@ async function run(req: NextRequest) {
   if (!allowed.ok) return allowed.res
   const human = !!allowed.access
   if (!allowed.viaSecret && !human) {
-    const skip = await tooSoon(new URL(req.url).searchParams.get('phase') === 'study' ? 'eve-deep-study' : 'eve-practice', 50)
+    const skip = await tooSoon(new URL(req.url).searchParams.get('phase') === 'study' ? 'eve-deep-study' : new URL(req.url).searchParams.get('phase') === 'outside' ? 'eve-outside-study' : 'eve-practice', 50)
     if (skip) return NextResponse.json({ ok: true, ...skip })
   }
   const sp = new URL(req.url).searchParams
@@ -43,6 +43,12 @@ async function run(req: NextRequest) {
     const st = await (await import('@/lib/eve/deep-study')).runDeepStudy({ limit, deadline: t0 + 270_000, only: String(sp.get('only') || '') || undefined })
     recordRun({ name: 'eve-deep-study', ok: st.ok, itemCount: st.learned.rules + st.learned.insights, detail: st, error: st.error || null, ms: st.ms } as any)
     return NextResponse.json({ ok: st.ok, study: st, ms: Date.now() - t0 })
+  }
+  // HER OUTSIDE READING (?phase=outside): the next subjects on the reading list, searched on the web.
+  if (phase === 'outside') {
+    const o = await (await import('@/lib/eve/outside-study')).runOutsideStudy({ limit, deadline: t0 + 270_000, only: String(sp.get('only') || '') || undefined })
+    recordRun({ name: 'eve-outside-study', ok: o.ok, itemCount: o.kept, detail: o, error: o.error || null, ms: o.ms } as any)
+    return NextResponse.json({ ok: o.ok, outside: o, ms: Date.now() - t0 })
   }
   if (phase !== 'corroborate') {
     const p = await runGuestPractice({ limit, hours, deadline: t0 + (phase === 'practice' ? 270_000 : 150_000), force: human && sp.get('force') === '1' })

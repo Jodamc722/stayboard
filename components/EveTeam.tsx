@@ -27,11 +27,15 @@ type Snap = {
   guest: { all: Score; last7: Score; prev7: Score; weeks: { week: string; score: Score }[]; topics: { topic: string; label: string; score: Score; lacked: Record<string, number> }[]; lacked: Record<string, number>; withRules: Score; withoutRules: Score; recent: Case[] } | null
   records: { checked: number; confirmed: number; contradicted: number; lastAt: string | null; disputes: { id: string; text: string; note: string; supports: number; contradicts: number; examples: { by: string | null; quote: string }[] }[]; newlyObserved: { id: string; text: string; note: string }[] }
   study: { on: boolean; dayUsd: number; unitsDone: number; lastAt: string | null; lines: { rules: number; waiting: number; twoWays: number; insights: number }; bySubject: Record<string, number>; recent: { text: string; subject: string; unit: string; n: number | null; status: string }[]; spentToday: number | null } | null
+  outside: Outside | null
   cfg: { on: boolean; perNight: number; lessonsPerNight: number }
   runs: { practice: { at: string; ok: boolean; graded: number; note: string } | null; corroborate: { at: string; ok: boolean; checked: number; note: string } | null }
   cost7: number | null
 }
 
+type Outside = { on: boolean; dayUsd: number; subjects: number; read: number; lastAt: string | null; counts: { same: number; different: number; unknown: number }; recent: { text: string; area: string; url: string; source: string; compare: string; ours: string; idea: string }[]; spentToday: number | null }
+const COMPARE_TONE: Record<string, Tone> = { different: 'amber', unknown: 'slate', same: 'emerald' }
+const COMPARE_NAME: Record<string, string> = { different: 'We do it differently', unknown: 'Nothing on record for us', same: 'We already do this' }
 const STAGE_TONE: Record<string, Tone> = { study: 'slate', shadow: 'sky', propose: 'violet', trusted: 'emerald' }
 const STAGE_ORDER = ['study', 'shadow', 'propose', 'trusted']
 const STAGE_NAME: Record<string, string> = { study: 'Studying', shadow: 'Practising', propose: 'Proposing', trusted: 'Trusted' }
@@ -75,6 +79,7 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
       const r = await fetch('/api/eve/team', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(x => x.json())
       if (!r?.ok) setNote(r?.error || r?.practice?.error || r?.corroborate?.error || 'That did not go through.')
       else if (r.practice) setNote(r.practice.skipped ? 'Practice: ' + r.practice.skipped + '.' : `Practised ${r.practice.graded} cases: ${r.practice.byOutcome.match || 0} matched, ${r.practice.byOutcome.close || 0} close, ${r.practice.byOutcome.different || 0} different. ${r.practice.lessons.saved} new lessons, ${r.practice.lessons.promoted} now standing.`)
+      else if (r.outside) setNote(r.outside.skipped ? 'Outside reading: ' + r.outside.skipped + '.' : `Read ${r.outside.read.length} subjects outside and kept ${r.outside.kept} findings; ${r.outside.read.reduce((a: number, x: any) => a + x.different, 0)} where we do it differently. ${r.outside.left} subjects still to read.`)
       else if (r.study) setNote(r.study.skipped ? 'Study: ' + r.study.skipped + '.' : `Studied ${r.study.units} slices of the records in ${r.study.calls} readings: ${r.study.learned.rules} rules now standing, ${r.study.learned.waiting} waiting, ${r.study.learned.twoWays} the team does two ways, ${r.study.learned.insights} insights. ${r.study.unitsLeft} slices still to read.`)
       else if (r.corroborate) setNote(r.corroborate.skipped ? 'Records check: ' + r.corroborate.skipped + '.' : `Checked ${r.corroborate.checked} waiting lines against ${r.corroborate.replies} team replies: ${r.corroborate.confirmed} now stand as observed, ${r.corroborate.contradicted} the team does differently.`)
       await load()
@@ -106,6 +111,7 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
           <button className={btn} disabled={!!busy} onClick={() => post({ op: 'run', phase: 'practice', limit: 12 }, 'practice')} title="She answers twelve guest questions the team already answered, privately, and is compared with the team's reply.">{busy === 'practice' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Practise now</button>
           <button className={btn} disabled={!!busy} onClick={() => post({ op: 'run', phase: 'corroborate', limit: 20 }, 'corroborate')} title="Twenty waiting lines are put next to the team's real replies on the same subject.">{busy === 'corroborate' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Check the records now</button>
           <button className={btn} disabled={!!busy} onClick={() => post({ op: 'run', phase: 'study', limit: 30 }, 'study')} title="She reads the next slices of the last six months: a building's replies on one subject, its guest issues, the claims, a Slack room, its reviews.">{busy === 'study' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Study the history now</button>
+          <button className={btn} disabled={!!busy} onClick={() => post({ op: 'run', phase: 'outside', limit: 3 }, 'outside')} title="She searches the web on the next three subjects of her reading list and sets what she finds beside what we do.">{busy === 'outside' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Read outside now</button>
           <button className={btn} disabled={!!busy} onClick={() => post({ op: 'practice', value: { on: !snap.cfg.on } }, 'toggle')}>{snap.cfg.on ? 'Nightly practice is on' : 'Nightly practice is off'}</button>
           <span className="text-[12px] text-muted">
             {snap.runs.practice ? `Last practice ${when(snap.runs.practice.at)}${snap.runs.practice.note ? ' (' + snap.runs.practice.note + ')' : ''}` : 'No practice run yet'}
@@ -187,6 +193,25 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
                   </>} />
               )
             })}
+          </LeanList>
+        </LeanSection>
+      ) : null}
+
+      {snap.outside && (snap.outside.read || snap.outside.recent.length) ? (
+        <LeanSection title="What the best operators do, beside what we do" right={<span className="text-muted">{snap.outside.read} of {snap.outside.subjects} subjects read{snap.outside.lastAt ? ' · last ' + when(snap.outside.lastAt) : ''}{snap.outside.spentToday != null ? ` · $${snap.outside.spentToday.toFixed(2)} of $${snap.outside.dayUsd.toFixed(2)} today` : ''}</span>}>
+          <div className="rounded-2xl border border-line bg-white px-4 py-2.5 mb-2 text-[12.5px]">
+            From her reading on the web: <b>{snap.outside.counts.different}</b> where we do it differently · <b>{snap.outside.counts.unknown}</b> where our records say nothing · <b>{snap.outside.counts.same}</b> we already do. This is reading for a person to act on. It is never a house rule and never reaches a guest.
+          </div>
+          <LeanList>
+            {snap.outside.recent.map((r, k) => (
+              <LeanRow key={k} name={r.text.replace(/^Outside practice \([^)]*\):\s*/, '').slice(0, 120)}
+                tags={<><Tag tone={COMPARE_TONE[r.compare] || 'slate'}>{COMPARE_NAME[r.compare] || r.compare}</Tag><Tag>{r.area}</Tag></>}>
+                <div className="text-[12.5px]">{r.text.replace(/^Outside practice \([^)]*\):\s*/, '')}</div>
+                {r.ours ? <div className="text-[12.5px]"><b>We:</b> {r.ours}</div> : null}
+                {r.idea ? <div className="text-[12.5px]"><b>To try:</b> {r.idea}</div> : null}
+                <div className="text-[12px] text-muted">{r.url ? <a className="underline" href={r.url} target="_blank" rel="noreferrer">{r.source || r.url}</a> : r.source}</div>
+              </LeanRow>
+            ))}
           </LeanList>
         </LeanSection>
       ) : null}
