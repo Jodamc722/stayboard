@@ -283,7 +283,13 @@ export async function runExpectationsDesk(opts: { by?: string; days?: number } =
     written++
   }
   if (payload.length) {
-    const { error } = await db.from('eve_knowledge').upsert(payload, { onConflict: 'id' })
+    // TWO NOTES WITH ONE ID STOPPED THE WHOLE WRITE (2026-12-03). The Monday desk failed on Nov 16 and
+    // Nov 30 with "ON CONFLICT DO UPDATE command cannot affect row a second time": the model returned
+    // the same building and theme twice, both rows got the same id, and Postgres refuses a batch that
+    // touches a row twice. Nothing was saved either week. The later note for an id wins.
+    const byId = new Map<string, any>()
+    for (const row of payload) byId.set(String(row.id), row)
+    const { error } = await db.from('eve_knowledge').upsert(Array.from(byId.values()), { onConflict: 'id' })
     if (error) return { ok: false, error: clip(error.message, 200), pack: pack.stats }
   }
   return { ok: true, notes: out, written, reopened, model: answeredBy, pack: pack.stats, buildings: pack.buildings }

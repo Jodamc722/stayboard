@@ -22,12 +22,15 @@ export const AREA_AGENT: Record<string, SpecialistKey> = {
   revenue: 'pricing', owners: 'owners', training: 'product', ops: 'product', marketing: 'ads', admin: 'owners', platform: 'product', reviews: 'quality', risk: 'owners',
 }
 
-export type QuizCand = { id: string; text: string; createdBy: string; area?: string; category?: string }
+export type QuizCand = { id: string; text: string; createdBy: string; area?: string; category?: string; subject?: string }
+/** What she counted or read in the records goes to the agent whose work it is. */
+export const SUBJECT_AGENT: Record<string, SpecialistKey> = { bookings: 'pricing', tasks: 'maintenance', inspections: 'quality', calls: 'guest_care', guest: 'guest_care', glitch: 'maintenance', reviews: 'quality', claims: 'owners' }
 
 export function agentOf(c: QuizCand): SpecialistKey | 'house' {
   if (c.createdBy === 'outside-study' && c.area && AREA_AGENT[c.area]) return AREA_AGENT[c.area]
   // What a building's own site says is what a listing is written from, and what Owner Sales walks in knowing.
   if (c.createdBy === 'building-study') return c.category === 'rules' || c.category === 'about' ? 'sales' : c.category === 'parking' || c.category === 'hours' || c.category === 'access' || c.category === 'pets' ? 'guest_care' : 'listings'
+  if (c.subject && SUBJECT_AGENT[c.subject]) return SUBJECT_AGENT[c.subject]
   return specialistOfLine(c.text) || 'house'
 }
 

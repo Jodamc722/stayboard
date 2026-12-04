@@ -1,7 +1,13 @@
 // WALK REPORTS for the team (lib/walk-reports). GET: the latest reports of a program (?program=<id>,
-// ?limit=). POST { op }: look | file | resend | weekly.
-//   look    { taskId }        the walk as Breezeway has it now and the letter it would make; nothing is
-//                             filed, drafted or sent
+// ?limit=), or its list of open items as the owners see it (?issues=<id>). POST { op }:
+//   look    { taskId, write? } the walk as Breezeway has it now and the letter it would make; nothing is
+//                             filed, drafted or sent (write asks the writer for the plain words)
+//   issue-save  { programId, issue }  add an item to the list, or change one (words, status line,
+//                             Breezeway task, done, hidden)
+//   issue-raise { programId, id }     raise the maintenance task for an item that has none
+//   fixed   { code, fixed? }  what the walker said was fixed on that walk: read it, or reword it
+//   redraft { code }          write the letter again from the list, into the same waiting draft
+//   rewrite { code, noFix? }  put the walk into plain words again, then redraft
 //   file    { taskId }        build (or rebuild with force) the report for a finished Breezeway task;
 //                             asIs files a walk nobody finished, noFix raises no maintenance tasks
 //   resend  { code, to? }     send a filed report again — to its owners, or to the addresses given
@@ -10,7 +16,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { retrieveBreezewayTask, breezewayConfigured } from '@/lib/breezeway'
-import { listReports, walkReportForTask, resendReport, sendWeeklyDigests, sampleReportForTask, lookAtWalk } from '@/lib/walk-reports'
+import { listReports, getReport, walkReportForTask, resendReport, sendWeeklyDigests, sampleReportForTask, lookAtWalk, redraftReport, rewriteReport, saveProgramIssue, raiseTaskForIssue, saveReportFixed } from '@/lib/walk-reports'
+import { issuesView } from '@/lib/walk-issues'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -21,6 +28,11 @@ export async function GET(req: NextRequest) {
   const gate = await requireLevel('upkeep', 'view')
   if (!gate.ok) return gate.res
   const sp = req.nextUrl.searchParams
+  const issuesOf = str(sp.get('issues')).trim()
+  if (issuesOf) {
+    const v = await issuesView(issuesOf)
+    return NextResponse.json({ ok: true, link: v.link, open: v.view.open, done: v.view.done, hidden: v.list.items.filter(i => i.state === 'hidden').length })
+  }
   const rows = await listReports({ programId: str(sp.get('program')) || undefined, since: str(sp.get('since')) || undefined, limit: Number(sp.get('limit')) || 30 })
   return NextResponse.json({ ok: true, reports: rows })
 }
@@ -31,7 +43,29 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({} as any))
   const op = str(body?.op)
   if (op === 'look') {
-    const r = await lookAtWalk(str(body?.taskId))
+    const r = await lookAtWalk(str(body?.taskId), { write: body?.write === true })
+    return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+  }
+  if (op === 'issue-save') {
+    const r = await saveProgramIssue(str(body?.programId), body?.issue, str(gate.access.email) || 'upkeep')
+    return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+  }
+  if (op === 'issue-raise') {
+    const r = await raiseTaskForIssue(str(body?.programId), str(body?.id), str(gate.access.email) || 'upkeep')
+    return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+  }
+  // What the walker said was fixed on one walk: read it (no `fixed`), or reword it.
+  if (op === 'fixed') {
+    if (body?.fixed === undefined) { const r = await getReport(str(body?.code)); return NextResponse.json({ ok: !!r, fixed: r?.plain?.fixed || [] }, { status: r ? 200 : 404 }) }
+    const r = await saveReportFixed(str(body?.code), body.fixed)
+    return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+  }
+  if (op === 'redraft') {
+    const r = await redraftReport(str(body?.code))
+    return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+  }
+  if (op === 'rewrite') {
+    const r = await rewriteReport(str(body?.code), { noFix: body?.noFix === true })
     return NextResponse.json(r, { status: r.ok ? 200 : 400 })
   }
   if (op === 'file') {

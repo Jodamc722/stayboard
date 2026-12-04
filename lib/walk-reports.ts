@@ -30,11 +30,13 @@ import { supabaseAdmin } from './supabase-admin'
 import { getSetting, setSetting } from './app-settings'
 import { bzApi, breezewayConfigured, createBreezewayTask, listBreezewayComments, retrieveBreezewayTask } from './breezeway'
 import { loadPrograms, programForTask, reportOf, buildingKey, onDays, ymdET, bareName, type Program, type Place } from './site-programs'
-import { letterHtml, letterSubject, letterParts, reviewFlags, isCloseOut, namedForTemplate, weekStart, weekVerdict, type LetterSign } from './walk-letter'
+import { letterHtml, letterSubject, goodOrder, reviewFlags, namedForTemplate, weekStart, weekVerdict, type LetterSign, type Letter } from './walk-letter'
+import { flaggedLines, fallbackPlain, mergeWalk, listView, saveIssue, type Issue } from './walk-issues-rules'
+import { loadIssues, saveIssues, issuesView, taskStates, writePlain, todayET } from './walk-issues'
 import { LIGHTHOUSE_BCC } from './owner-mail'
 import { DEFAULT_GM } from './owner-onboard'
 import { isTaskDone, isTaskGone } from './task-categories'
-import { sendGmail, draftGmail, draftStatus } from './gmail-send'
+import { sendGmail, draftGmail, draftStatus, updateGmailDraft } from './gmail-send'
 import { sendResendEmail } from './resend-send'
 import { recordRun } from './automation-runs'
 import { taskCreatorOn } from './task-creators'
@@ -64,6 +66,12 @@ export type WalkReport = {
   draftId?: string | null; draftTo?: string[]; draftedAt?: string | null; draftSentAt?: string | null
   /** Filed from a walk nobody marked finished in Breezeway (the weekly check, or a person asking for it as it stands). */
   unfinished?: boolean
+  /**
+   * The walk in plain words (lib/walk-issues): who wrote them ('ai', or 'own words' and why), the
+   * items this walk added to the place's list, the open items it saw again, and what the walker
+   * said was put right. The letter is written from these and the list.
+   */
+  plain?: { by: string; why?: string; fresh: string[]; seenAgain: string[]; fixed: { title: string; detail: string }[] }
   createdAt: string
 }
 export type IndexRow = { code: string; programId: string; taskId: string; date: string; finishedAt: string | null; finishedBy: string; passed: number; issues: number; open: number; place: string; mail: 'sent' | 'draft' | 'none' }
@@ -251,7 +259,9 @@ export async function walkReportForTask(task: any, opts: { force?: boolean; prog
     }
     // THE SWITCH (Upkeep → Automations, lib/task-creators; on unless someone turned it off): off = the
     // report is still written and sent, but no maintenance task is raised from its failed lines.
-    report.fixTasks = !opts.noFix && (await taskCreatorOn('walkFixTasks')) ? await raiseFixTasks(report, program).catch(() => []) : []
+    // The flagged lines are put into plain words and folded into the place's list of open items;
+    // each new item gets its maintenance task there (fileIssues), unless the switch is off.
+    await fileIssues(report, program, { noFix: opts.noFix }).catch(e => { report.plain = undefined; console.error('[walk-reports] items not filed', e?.message || e) })
     report.carried = await carriedIssues(program, report).catch(() => [])
     await saveReport(report)
     const wantMail = rep.mode === 'always' || (rep.mode === 'issues' && issues > 0)
@@ -277,29 +287,50 @@ export async function walkReportForTask(task: any, opts: { force?: boolean; prog
   }
 }
 
-/** One maintenance task per issue, at the same Breezeway home, photo and note in the description. */
-async function raiseFixTasks(r: WalkReport, program: Program): Promise<FixTask[]> {
-  const out: FixTask[] = []
-  if (!r.homeId) return out
+/** One maintenance task for one item, at the walk's Breezeway home, in the item's plain words. */
+async function raiseIssueTask(home: number, program: Program, it: Issue, from: string): Promise<FixTask | null> {
   const today = ymdET(new Date())
-  // The close-out lines are the walker on the walk itself ("unresolved items carried forward"), not a thing to repair.
-  for (const it of r.items.filter(x => x.state === 'issue' && !isCloseOut(x.section)).slice(0, 20)) {
-    const name = (program.name + ' fix: ' + it.action).slice(0, 110)
-    const description = [
-      'Found on the ' + program.name + ' walk of ' + fmtDate(r.scheduledDate) + (r.finishedBy ? ' by ' + r.finishedBy : '') + (it.section ? ' — ' + it.section : '') + '.',
-      it.note ? 'Note: ' + it.note : '',
-      it.photos.length ? 'Photos: ' + it.photos.join(' ') : '',
-      'Walk report: ' + APP() + '/walks/' + r.code,
-      'Photograph the fix and finish this task; ownership sees it closed on the next report.',
-    ].filter(Boolean).join('\n')
-    const res = await createBreezewayTask({
-      home_id: r.homeId, name, type_department: 'maintenance', type_priority: /gate|rail|stair|wir|electric|hazard|leak/i.test(it.action + ' ' + it.note) ? 'high' : 'normal',
-      scheduled_date: today, description, template_id: null, ...(program.people.length ? { assignments: program.people.map(p => p.id) } : {}),
-    }).catch(() => null)
-    const taskId = res && res.ok && res.data ? str(res.data.id) : ''
-    if (taskId) out.push({ taskId, name, action: it.action, note: it.note, photos: it.photos, raisedOn: today })
+  const name = (program.name + ' fix: ' + it.title).slice(0, 110)
+  const description = [
+    it.detail, from,
+    it.photos.length ? 'Photos: ' + it.photos.join(' ') : '',
+    'Photograph the fix and finish this task; ownership sees it done on their list of open items.',
+  ].filter(Boolean).join('\n')
+  const res = await createBreezewayTask({
+    home_id: home, name, type_department: 'maintenance', type_priority: /gate|rail|stair|wir|electric|hazard|leak/i.test(it.title + ' ' + it.detail) ? 'high' : 'normal',
+    scheduled_date: today, description, template_id: null, ...(program.people.length ? { assignments: program.people.map(p => p.id) } : {}),
+  }).catch(() => null)
+  const taskId = res && res.ok && res.data ? str(res.data.id) : ''
+  return taskId ? { taskId, name, action: it.title, note: it.detail, photos: it.photos, raisedOn: today } : null
+}
+
+/**
+ * THE WALK INTO THE LIST. The flagged lines are written in plain words (one model call; the lines'
+ * own words when there is no writer), folded into the place's open items, and each NEW item gets one
+ * maintenance task (the walkFixTasks switch, on unless someone turned it off; `noFix` skips it for
+ * one filing). Running it again for the same walk rewrites its items and raises nothing twice.
+ */
+async function fileIssues(report: WalkReport, program: Program, opts: { noFix?: boolean } = {}): Promise<void> {
+  const rep = reportOf(program)
+  const flagged = flaggedLines(report.items)
+  const list = await loadIssues(program.id)
+  const tasks = await taskStates(list.items.map(i => i.taskId)).catch(() => [])
+  // What the writer may call "the same as": everything open that this walk did not itself add.
+  const open = listView(list, tasks, todayET()).open.filter(i => i.reportCode.indexOf(report.code + ':') !== 0).map(i => ({ id: i.id, title: i.title, detail: i.detail }))
+  const w = await writePlain({ programName: program.name, place: report.place, date: report.scheduledDate, facts: rep.facts || '', flagged, open })
+  const m = mergeWalk(list, w.plain, flagged, { code: report.code, date: report.scheduledDate })
+  const fix = report.fixTasks.slice()
+  if (!opts.noFix && report.homeId && (await taskCreatorOn('walkFixTasks'))) {
+    const from = 'Found on the ' + program.name + ' walk of ' + fmtDate(report.scheduledDate) + (report.finishedBy ? ' by ' + report.finishedBy : '') + '. Walk report: ' + APP() + '/walks/' + report.code
+    for (const it of m.fresh.filter(i => !i.taskId && i.state === 'open').slice(0, 20)) {
+      const t = await raiseIssueTask(report.homeId, program, it, from)
+      if (t) { it.taskId = t.taskId; fix.push(t) }
+    }
   }
-  return out
+  const saved = await saveIssues(m.list, 'walk-reports')
+  if (!saved.ok) throw new Error(saved.error || 'the list was not saved')
+  report.fixTasks = fix
+  report.plain = { by: w.by, ...(w.why ? { why: w.why } : {}), fresh: m.fresh.map(i => i.id), seenAgain: m.seenAgain, fixed: m.fixed }
 }
 
 /** Issues from the program's earlier reports whose fix task is still open in Breezeway. */
@@ -346,17 +377,45 @@ function itemHtml(it: { action: string; note?: string; photos?: string[]; sectio
 }
 
 /**
- * THE OWNER EMAIL: the letter (lib/walk-letter), written from the walk's own lines and nothing else.
- * `greeting` is who it greets, from the program's report settings.
+ * THE LETTER'S CONTENT, from the walk and the place's list as they are now: the items this walk
+ * added that are still open, everything else open with where it stands, and what was done since the
+ * last letter. A walk filed before the list existed, and a sample, speak in the lines' own words.
  */
-export function reportEmailHtml(r: WalkReport, greeting = ''): { subject: string; html: string } {
+async function letterFor(r: WalkReport): Promise<{ letter: Letter; listLink: string }> {
+  const good = goodOrder(r.items)
+  const base = {
+    programName: r.programName, place: r.place, scheduledDate: r.scheduledDate, walkedOn: !r.unfinished && r.finishedAt ? ymdET(new Date(r.finishedAt)) : '',
+    clean: good.clean, sections: good.sections, unfinished: !!r.unfinished, answered: good.answered, unanswered: good.unanswered,
+  }
   const sample = r.programId.indexOf('sample:') === 0
-  const walk = { ...r, walkedOn: !r.unfinished && r.finishedAt ? ymdET(new Date(r.finishedAt)) : '' }
-  return { subject: letterSubject(walk), html: letterHtml(walk, { greeting, link: APP() + '/walks/' + r.code, sign: SIGN, sample }) }
+  if (!r.plain || sample) {
+    const flagged = flaggedLines(r.items)
+    const plain = flagged.map(fallbackPlain)
+    return { listLink: '', letter: { ...base,
+      fresh: plain.filter(p => p.kind === 'attention').map(p => ({ title: p.title, detail: p.detail, photos: (flagged.find(f => f.n === p.n)?.photos || []).slice(0, 3), unsure: !sample })),
+      open: [], fixed: plain.filter(p => p.kind === 'fixed').map(p => ({ title: p.title, detail: p.detail })), writer: sample ? 'ai' : 'own words' } }
+  }
+  const { view, link } = await issuesView(r.programId)
+  const order = r.plain.fresh
+  const fresh = view.open.filter(i => order.indexOf(i.id) >= 0).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+  const prev = (await listReports({ programId: r.programId, limit: 12 }).catch(() => [] as IndexRow[])).filter(x => x.code !== r.code && x.date < r.scheduledDate)[0]
+  const floor = prev ? prev.date : shift(r.scheduledDate, -14)
+  return { listLink: link, letter: { ...base,
+    fresh: fresh.map(i => ({ title: i.title, detail: i.detail, photos: i.photos, unsure: !!i.unsure })),
+    open: view.open.filter(i => order.indexOf(i.id) < 0).map(i => ({ title: i.title, detail: i.detail, photos: i.photos, since: i.raisedOn, status: i.standing.label, note: i.note })),
+    fixed: r.plain.fixed.map(f => ({ title: f.title, detail: f.detail })).concat(view.done.filter(i => i.standing.doneOn && i.standing.doneOn >= floor).map(i => ({ title: i.title, detail: i.note, on: i.standing.doneOn }))),
+    writer: r.plain.by, writerWhy: r.plain.why } }
+}
+
+/** THE OWNER EMAIL: the letter (lib/walk-letter). `greeting` is who it greets, from the program's report settings. */
+export async function reportEmailHtml(r: WalkReport, greeting = ''): Promise<{ subject: string; html: string; letter: Letter; listLink: string }> {
+  const sample = r.programId.indexOf('sample:') === 0
+  const { letter, listLink } = await letterFor(r)
+  return { subject: letterSubject(letter), html: letterHtml(letter, { greeting, listLink, sign: SIGN, sample }), letter, listLink }
 }
 
 async function emailReport(r: WalkReport, to: string[], greeting = '') {
-  const { subject, html } = reportEmailHtml(r, greeting)
+  const { subject, html } = await reportEmailHtml(r, greeting)
   return send(to, subject, html, blind(to))
 }
 
@@ -371,22 +430,23 @@ async function emailReport(r: WalkReport, to: string[], greeting = '') {
  * the sweep later tells "sent" from "still waiting" (lib/gmail-send draftStatus). No owner address
  * found = the draft goes to the reviewers alone, so nothing is lost and the gap is visible.
  */
-async function draftForReview(r: WalkReport, owners: string[], extra: string[], greeting = ''): Promise<{ ok: boolean; draftId?: string; to: string[]; error?: string }> {
+async function draftForReview(r: WalkReport, owners: string[], extra: string[], greeting = '', withNote = true): Promise<{ ok: boolean; draftId?: string; to: string[]; error?: string }> {
   const cfg = await mailSettings()
   const reviewers = Array.from(new Set(extra.map(x => str(x).trim().toLowerCase()).filter(x => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x))))
   if (!reviewers.length) reviewers.push(cfg.fromEmail.toLowerCase())
   const to = owners.length ? owners : reviewers
-  const { subject, html } = reportEmailHtml(r, greeting)
+  const { subject, html, letter, listLink } = await reportEmailHtml(r, greeting)
   const d = await draftGmail({ fromEmail: cfg.fromEmail, to, bcc: blind(to), subject, html })
   if (!d.ok) return { ok: false, to: [], error: d.error }
+  if (!withNote) return { ok: true, draftId: d.draftId, to }
   const link = APP() + '/walks/' + r.code
-  const flags = reviewFlags(r)
+  const flags = reviewFlags(letter)
   const note = `<div style="${FONT};max-width:660px;margin:0 auto;font-size:14px;line-height:1.5">
     <h1 style="font-size:18px;margin:0 0 8px">For your review: this week&rsquo;s letter to the owners</h1>
-    <p style="margin:0 0 10px">It is written from the one walk and nothing else. It is drafted in the ${esc(cfg.fromEmail)} mailbox${owners.length ? ', addressed to ' + esc(owners.join(', ')) : ' — <b>no owner email is on file for this place</b>, so it is addressed to the reviewers'}, and nothing goes to the owners until that draft is sent.</p>
+    <p style="margin:0 0 10px">It is written from the one walk and the list of open items. It is drafted in the ${esc(cfg.fromEmail)} mailbox${owners.length ? ', addressed to ' + esc(owners.join(', ')) : ' — <b>no owner email is on file for this place</b>, so it is addressed to the reviewers'}, and nothing goes to the owners until that draft is sent.</p>
     <p style="margin:0 0 10px"><b>Reply to this email with any changes.</b> Whoever holds the mailbox opens the draft, makes them, and presses Send.</p>
     ${flags.length ? `<ul style="margin:0 0 10px;padding-left:20px;color:#854f0b">${flags.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}
-    <p style="margin:0 0 14px">${r.fixTasks.length ? r.fixTasks.length + ' fix task' + (r.fixTasks.length === 1 ? '' : 's') + ' raised for maintenance. ' : ''}<a href="${esc(link)}" style="color:#185fa5">Every line of the walk</a> &nbsp;·&nbsp; <a href="https://mail.google.com/mail/u/0/#drafts" style="color:#185fa5">The drafts</a></p>
+    <p style="margin:0 0 14px">${r.fixTasks.length ? r.fixTasks.length + ' fix task' + (r.fixTasks.length === 1 ? '' : 's') + ' raised for maintenance. ' : ''}<a href="${esc(link)}" style="color:#185fa5">Every line of the walk</a>${listLink ? ` &nbsp;·&nbsp; <a href="${esc(listLink)}" style="color:#185fa5">The open items the owners see</a>` : ''} &nbsp;·&nbsp; <a href="https://mail.google.com/mail/u/0/#drafts" style="color:#185fa5">The drafts</a></p>
     <div style="border:1px solid #e6e4df;border-radius:10px;padding:16px 18px;background:#fff">
       <p style="margin:0 0 10px;font-size:12px;color:#6b6a66">Subject: ${esc(subject)}</p>
       ${html}
@@ -467,7 +527,7 @@ export async function sampleReportForTask(taskId: string, to: string[]): Promise
     carried: [], emailedAt: null, emailedTo: [], emailError: null, createdAt: new Date(now).toISOString(),
   }
   await saveReport(report)
-  const { subject, html } = reportEmailHtml(report, reportOf(program).greeting || '')
+  const { subject, html } = await reportEmailHtml(report, reportOf(program).greeting || '')
   const sent = await send(to, '[SAMPLE] ' + subject, html)
   if (sent.ok) { report.emailedAt = new Date().toISOString(); report.emailedTo = sent.to; await saveReport(report).catch(() => null) }
   return sent.ok ? { ok: true, code: report.code, to: sent.to } : { ok: false, code: report.code, to: [], error: sent.error }
@@ -615,7 +675,7 @@ async function walkRows(p: Program, since: string, finishedOnly: boolean): Promi
  * them now, and the letter they would make. For checking a walk before it is filed, and for seeing
  * what an unfinished one already holds.
  */
-export async function lookAtWalk(taskId: string): Promise<{ ok: boolean; error?: string; task?: { id: string; name: string; status: string; scheduled: string; finished: boolean }; program?: string | null; counts?: { lines: number; answered: number; issues: number; noted: number; photos: number }; to?: string[]; bcc?: string[]; reviewers?: string[]; subject?: string; flags?: string[]; html?: string; lines?: { section: string; action: string; state: string; note: string; photos: number }[] }> {
+export async function lookAtWalk(taskId: string, opts: { write?: boolean } = {}): Promise<{ ok: boolean; error?: string; task?: { id: string; name: string; status: string; scheduled: string; finished: boolean }; program?: string | null; counts?: { lines: number; answered: number; flagged: number; attention: number; photos: number }; to?: string[]; bcc?: string[]; reviewers?: string[]; subject?: string; flags?: string[]; html?: string; lines?: { section: string; action: string; state: string; note: string; photos: number }[] }> {
   const id = str(taskId).trim()
   if (!/^\d+$/.test(id)) return { ok: false, error: 'taskId must be a Breezeway task id' }
   if (!breezewayConfigured()) return { ok: false, error: 'Breezeway not configured' }
@@ -628,20 +688,110 @@ export async function lookAtWalk(taskId: string): Promise<{ ok: boolean; error?:
   const hit = programForWalk(t, programs)
   const items = await requirements(id).catch(() => [] as WalkItem[])
   const rep = hit ? reportOf(hit.program) : null
-  const walk = {
+  const good = goodOrder(items)
+  const flagged = flaggedLines(items)
+  // `write` asks the writer for the plain words (one model call, nothing saved); without it the lines speak for themselves.
+  const w = opts.write && hit ? await writePlain({ programName: hit.program.name, place: hit.place ? hit.place.label : '', date: str(t?.scheduled_date).slice(0, 10), facts: rep ? rep.facts || '' : '', flagged, open: [] }) : { plain: flagged.map(fallbackPlain), by: 'own words' as const, why: undefined as string | undefined }
+  const letter: Letter = {
     programName: hit ? hit.program.name : str(t?.name), place: hit && hit.place ? hit.place.label : str(t?.home?.name || ''),
-    scheduledDate: str(t?.scheduled_date).slice(0, 10), finishedBy: str(t?.finished_by?.name || ''), items, carried: [], unfinished: !finished,
-    walkedOn: finished && t?.finished_at ? ymdET(new Date(t.finished_at)) : '',
+    scheduledDate: str(t?.scheduled_date).slice(0, 10), walkedOn: finished && t?.finished_at ? ymdET(new Date(t.finished_at)) : '',
+    fresh: w.plain.filter(p => p.kind === 'attention').map(p => ({ title: p.title, detail: p.detail, photos: (flagged.find(f => f.n === p.n)?.photos || []).slice(0, 3), unsure: p.unsure })),
+    open: [], fixed: w.plain.filter(p => p.kind === 'fixed').map(p => ({ title: p.title, detail: p.detail })),
+    clean: good.clean, sections: good.sections, unfinished: !finished, answered: good.answered, unanswered: good.unanswered, writer: w.by, writerWhy: w.why,
   }
-  const parts = letterParts(walk)
   const to = hit && rep ? await ownerSide(rep, hit.place) : []
   return {
-    ok: true, task: { id, name: str(t?.name), status, scheduled: walk.scheduledDate, finished }, program: hit ? hit.program.id : null,
-    counts: { lines: items.length, answered: parts.answered, issues: parts.attention.length, noted: parts.noted.length, photos: parts.photos },
-    to, bcc: blind(to), reviewers: rep ? rep.to : [], subject: letterSubject(walk), flags: reviewFlags(walk),
-    html: letterHtml(walk, { greeting: rep ? rep.greeting || '' : '', sign: SIGN }),
+    ok: true, task: { id, name: str(t?.name), status, scheduled: letter.scheduledDate, finished }, program: hit ? hit.program.id : null,
+    counts: { lines: items.length, answered: good.answered, flagged: flagged.length, attention: letter.fresh.length, photos: items.reduce((n, x) => n + x.photos.length, 0) },
+    to, bcc: blind(to), reviewers: rep ? rep.to : [], subject: letterSubject(letter), flags: reviewFlags(letter),
+    html: letterHtml(letter, { greeting: rep ? rep.greeting || '' : '', sign: SIGN }),
     lines: items.map(x => ({ section: x.section, action: x.action, state: x.state, note: x.note, photos: x.photos.length })),
   }
+}
+
+// ── the letter again, and the list by hand ───────────────────────────────────────────────────────
+
+/**
+ * WRITE THE LETTER AGAIN from the list as it is now, into the SAME draft (the draft keeps its id, so
+ * there is never a second one beside it). Used after an item is reworded, added, tied to a task or
+ * marked done. A report with no draft waiting gets one; a draft that is gone was sent or discarded,
+ * and is left alone.
+ */
+export async function redraftReport(code: string): Promise<{ ok: boolean; how?: 'updated' | 'created'; to?: string[]; subject?: string; error?: string }> {
+  const r = await getReport(code)
+  if (!r) return { ok: false, error: 'no such report' }
+  if (r.emailedAt || r.draftSentAt) return { ok: false, error: 'this letter was already sent' }
+  const programs = await loadPrograms()
+  const program = programs.find(p => p.id === r.programId)
+  if (!program) return { ok: false, error: 'the program is gone' }
+  const rep = reportOf(program)
+  const place = program.places.find(pl => pl.id === r.placeId) || null
+  const owners = await ownerSide(rep, place)
+  const cfg = await mailSettings()
+  if (r.draftId) {
+    const to = owners.length ? owners : (r.draftTo && r.draftTo.length ? r.draftTo : [cfg.fromEmail])
+    const { subject, html } = await reportEmailHtml(r, rep.greeting || '')
+    const u = await updateGmailDraft({ fromEmail: cfg.fromEmail, draftId: r.draftId, to, bcc: blind(to), subject, html })
+    if (!u.ok) return { ok: false, error: u.gone ? 'the draft is no longer in Drafts: it was sent or discarded' : u.error }
+    r.draftTo = to; r.draftedAt = new Date().toISOString(); r.emailError = null
+    await saveReport(r)
+    return { ok: true, how: 'updated', to, subject }
+  }
+  const d = await draftForReview(r, owners, rep.to, rep.greeting || '', false)
+  if (!d.ok) return { ok: false, error: d.error }
+  r.draftId = d.draftId || null; r.draftTo = d.to; r.draftedAt = new Date().toISOString(); r.emailError = null
+  await saveReport(r)
+  return { ok: true, how: 'created', to: d.to }
+}
+
+/** PUT THE WALK INTO PLAIN WORDS AGAIN (a corrected fact about the place, a better writer), then write the letter again into its draft. */
+export async function rewriteReport(code: string, opts: { noFix?: boolean } = {}): Promise<{ ok: boolean; by?: string; why?: string; fresh?: number; fixed?: number; draft?: string; error?: string }> {
+  const r = await getReport(code)
+  if (!r) return { ok: false, error: 'no such report' }
+  const program = (await loadPrograms()).find(p => p.id === r.programId)
+  if (!program) return { ok: false, error: 'the program is gone' }
+  try { await fileIssues(r, program, { noFix: opts.noFix }) } catch (e: any) { return { ok: false, error: str(e?.message || e).slice(0, 200) } }
+  await saveReport(r)
+  const d = await redraftReport(code)
+  return { ok: true, by: r.plain?.by, why: r.plain?.why, fresh: r.plain?.fresh.length, fixed: r.plain?.fixed.length, draft: d.ok ? d.how : d.error }
+}
+
+/** A person rewords what the walker said was fixed on one walk (the "Fixed" lines of its letter that are not items on the list). */
+export async function saveReportFixed(code: string, fixed: any): Promise<{ ok: boolean; error?: string }> {
+  const r = await getReport(code)
+  if (!r || !r.plain) return { ok: false, error: 'no such report, or it has no plain words yet' }
+  r.plain.fixed = (Array.isArray(fixed) ? fixed : []).map((f: any) => ({ title: str(f?.title).replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '').slice(0, 110), detail: str(f?.detail).replace(/\s+/g, ' ').trim().slice(0, 400) })).filter(f => f.title).slice(0, 12)
+  await saveReport(r)
+  return { ok: true }
+}
+
+/** A person adds an item to a program's list, or changes one. */
+export async function saveProgramIssue(programId: string, input: any, by: string): Promise<{ ok: boolean; issue?: Issue; error?: string }> {
+  const program = (await loadPrograms()).find(p => p.id === programId)
+  if (!program) return { ok: false, error: 'no such program' }
+  const list = await loadIssues(programId)
+  const res = saveIssue(list, input, todayET())
+  if (res.error || !res.issue) return { ok: false, error: res.error || 'not saved' }
+  const saved = await saveIssues(res.list, by)
+  return saved.ok ? { ok: true, issue: res.issue } : { ok: false, error: saved.error }
+}
+
+/** Raise the maintenance task for an item that has none, at the home the program's walks are filed on. */
+export async function raiseTaskForIssue(programId: string, issueId: string, by: string): Promise<{ ok: boolean; taskId?: string; error?: string }> {
+  const program = (await loadPrograms()).find(p => p.id === programId)
+  if (!program) return { ok: false, error: 'no such program' }
+  const list = await loadIssues(programId)
+  const it = list.items.find(i => i.id === issueId)
+  if (!it) return { ok: false, error: 'no such item' }
+  if (it.taskId) return { ok: true, taskId: it.taskId }
+  const rows = await listReports({ programId, limit: 5 })
+  const last = rows[0] ? await getReport(rows[0].code) : null
+  if (!last || !last.homeId) return { ok: false, error: 'no walk has been filed for this program yet, so there is no Breezeway property to put the task on' }
+  const t = await raiseIssueTask(last.homeId, program, it, 'From the ' + program.name + ' list of open items.')
+  if (!t) return { ok: false, error: 'Breezeway did not create the task' }
+  it.taskId = t.taskId
+  const saved = await saveIssues(list, by)
+  return saved.ok ? { ok: true, taskId: t.taskId } : { ok: false, error: saved.error }
 }
 
 /**

@@ -13,17 +13,7 @@
 // It is drafted, never sent: lib/walk-reports puts it in the mailbox as a draft for approval.
 
 export type LetterItem = { section: string; action: string; response?: string; note: string; photos: string[]; state: 'pass' | 'issue' | 'open' }
-export type LetterWalk = {
-  programName: string; place: string; scheduledDate: string; finishedBy: string
-  /** The day the walk was finished (YYYY-MM-DD). Empty when nobody finished it: the letter then names no day. */
-  walkedOn?: string
-  items: LetterItem[]
-  carried?: { action: string; note: string; photos: string[]; date: string }[]
-  /** Filed from a walk nobody marked finished: the letter is the same, the reviewers are told. */
-  unfinished?: boolean
-}
 export type LetterSign = { first: string; lines: string[] }
-export type LetterOpts = { greeting?: string; link?: string; sign?: LetterSign; sample?: boolean }
 
 const str = (v: unknown) => (v == null ? '' : String(v)).replace(/\s+/g, ' ').trim()
 const esc = (s: unknown) => str(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -78,95 +68,87 @@ export function inRouteOrder<T extends { section: string }>(items: T[]): T[] {
   return items.map((x, i) => ({ x, i })).sort((a, b) => n(a.x) - n(b.x) || a.i - b.i).map(o => o.x)
 }
 
-export type LetterLine = { title: string; text: string; photos: string[]; hasNote: boolean; section: string }
-export type LetterParts = {
-  attention: LetterLine[]; noted: LetterLine[]; followUp: string[]
-  carried: { title: string; note: string; photos: string[]; date: string }[]
-  /** Lines answered YES with nothing to add, and the sections they sit in. */
+// ── the letter ───────────────────────────────────────────────────────────────────────────────────
+// (Jon, 2026-12-04: "I don't understand the issues at all. Can we make it clean and easy to
+// understand.") The first letter printed the checklist's own lines, and a checklist line is written
+// for the walker. Now every flagged line is first put into plain words as an ITEM (a short title and
+// a sentence: lib/walk-issues-rules), and the letter is written from the items: what is new this
+// week, what is still open and where it stands, what was fixed, and one line for everything that
+// passed. The same items are the live page the letter links to.
+export type LetterIssue = { title: string; detail: string; photos: string[]; since?: string; status?: string; note?: string; unsure?: boolean }
+export type Letter = {
+  programName: string; place: string; scheduledDate: string
+  /** The day the walk was finished (YYYY-MM-DD). Empty when nobody finished it: the letter then names no day. */
+  walkedOn?: string
+  /** Found on this walk. */
+  fresh: LetterIssue[]
+  /** Reported before and not done yet. */
+  open: LetterIssue[]
+  /** Done since the last letter, and what the walker said was put right. */
+  fixed: { title: string; detail?: string; on?: string }[]
   clean: number; sections: string[]
-  answered: number; unanswered: number; photos: number
+  unfinished?: boolean; answered?: number; unanswered?: number
+  /** Who put the lines into plain words: 'ai', or 'own words' (and why) when the lines spoke for themselves. */
+  writer?: string; writerWhy?: string
 }
+export type LetterOpts = { greeting?: string; listLink?: string; sign?: LetterSign; sample?: boolean }
 
-/** The walk, sorted into what the letter says. */
-export function letterParts(w: LetterWalk): LetterParts {
-  const items = inRouteOrder(Array.isArray(w.items) ? w.items : [])
-  const body = items.filter(x => !isCloseOut(x.section))
-  const line = (x: LetterItem, issue: boolean): LetterLine => {
-    const note = str(x.note)
-    const whole = str(x.action).replace(/\?+$/, '')
-    // An issue nobody described still has to be said, and said as what it is: a line marked NO. With
-    // a colon the line splits into what it is about and the test; without one the whole line is both.
-    const bare = issue && !note
-    const split = whole.indexOf(':') > 0
-    return {
-      title: bare && !split ? whole.replace(/[.\s]+$/, '').slice(0, 160) : itemTitle(x.action), section: str(x.section), photos: (x.photos || []).slice(0, 3), hasNote: !!note,
-      text: note || (bare ? 'Marked as an issue on the walk.' + (split ? ' The check was: ' + itemCheck(x.action).replace(/[.\s]+$/, '') + '.' : '') : ''),
-    }
-  }
-  const attention = body.filter(x => x.state === 'issue').map(x => line(x, true))
-  const noted = body.filter(x => x.state === 'pass' && str(x.note)).map(x => line(x, false))
-  const cleanItems = body.filter(x => x.state === 'pass' && !str(x.note))
+/** What passed with nothing to add, and how much of the walk was answered. */
+export function goodOrder(items: LetterItem[]): { clean: number; sections: string[]; answered: number; unanswered: number } {
+  const all = inRouteOrder(Array.isArray(items) ? items : [])
+  const cleanItems = all.filter(x => !isCloseOut(x.section) && x.state === 'pass' && !str(x.note))
   const sections: string[] = []
-  for (const x of cleanItems) { const s = str(x.section).replace(/^\d+\.\s*/, ''); if (s && sections.indexOf(s) < 0) sections.push(s) }
-  return {
-    attention, noted,
-    followUp: items.filter(x => isCloseOut(x.section) && str(x.note)).map(x => str(x.note)),
-    carried: (w.carried || []).map(c => ({ title: itemTitle(c.action), note: str(c.note), photos: (c.photos || []).slice(0, 3), date: c.date })),
-    clean: cleanItems.length, sections,
-    answered: items.filter(x => x.state !== 'open').length, unanswered: items.filter(x => x.state === 'open').length,
-    photos: items.reduce((n, x) => n + (x.photos || []).length, 0),
-  }
+  for (const x of cleanItems) { const sec = str(x.section).replace(/^\d+\.\s*/, ''); if (sec && sections.indexOf(sec) < 0) sections.push(sec) }
+  return { clean: cleanItems.length, sections, answered: all.filter(x => x.state !== 'open').length, unanswered: all.filter(x => x.state === 'open').length }
 }
 
-/** "Harbor House, exterior walk, week of November 30 (with photos)": the letter is the week's, whatever day the walk was done. */
-export function letterSubject(w: LetterWalk): string {
-  const p = letterParts(w)
-  const what = str(w.place).toLowerCase() === str(w.programName).toLowerCase() ? '' : str(w.place).toLowerCase()
-  const week = longDay(weekStart(str(w.walkedOn) || str(w.scheduledDate)))
-  return [str(w.programName), what, week ? 'week of ' + week : ''].filter(Boolean).join(', ') + (p.photos ? ' (with photos)' : '')
+/** "Harbor House, exterior walk, week of November 30": the letter is the week's, whatever day the walk was done. */
+export function letterSubject(l: Pick<Letter, 'programName' | 'place' | 'scheduledDate' | 'walkedOn'>): string {
+  const what = str(l.place).toLowerCase() === str(l.programName).toLowerCase() ? '' : str(l.place).toLowerCase()
+  const week = longDay(weekStart(str(l.walkedOn) || str(l.scheduledDate)))
+  return [str(l.programName), what, week ? 'week of ' + week : ''].filter(Boolean).join(', ')
 }
 
 /** What the people approving the draft should look at before it goes: said to them, never to the owners. */
-export function reviewFlags(w: LetterWalk): string[] {
-  const p = letterParts(w)
+export function reviewFlags(l: Letter): string[] {
   const out: string[] = []
-  const bare = p.attention.filter(x => !x.hasNote).length
-  const noPhoto = p.attention.filter(x => !x.photos.length).length
-  if (w.unfinished) out.push('The walk was not marked finished in Breezeway: ' + p.answered + ' line' + (p.answered === 1 ? '' : 's') + ' answered' + (p.unanswered ? ', ' + p.unanswered + ' left blank' : '') + '.')
-  if (bare) out.push(bare + ' issue' + (bare === 1 ? ' has' : 's have') + ' no note: say what was found before it goes.')
-  if (noPhoto) out.push(noPhoto + ' issue' + (noPhoto === 1 ? ' has' : 's have') + ' no photo.')
-  if (!p.attention.length && !p.noted.length) out.push('Nothing was marked as an issue and no notes were left.')
+  const guess = l.fresh.filter(x => x.unsure).length
+  if (l.unfinished) out.push('The walk was not marked finished in Breezeway: ' + (l.answered || 0) + ' line' + (l.answered === 1 ? '' : 's') + ' answered' + (l.unanswered ? ', ' + l.unanswered + ' left blank' : '') + '.')
+  if (l.writer && l.writer !== 'ai') out.push('The items are in the checklist\'s own words' + (l.writerWhy ? ' (' + l.writerWhy + ')' : '') + ': reword them before it goes.')
+  else if (guess) out.push(guess + ' new item' + (guess === 1 ? ' is' : 's are') + ' a best guess from the photos, because the walker left no note: check the wording.')
+  if (!l.fresh.length && !l.open.length) out.push('Nothing is new and nothing is open.')
   return out
 }
 
 const FONT = 'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1c1c1a'
-const H2 = 'font-size:15px;margin:20px 0 6px'
+const H2 = 'font-size:15px;margin:22px 0 8px'
+const MUTED = 'color:#6b6a66'
 const thumbs = (urls: string[]) => urls.length ? `<div style="margin:6px 0 2px">${urls.map(u => `<a href="${esc(u)}"><img src="${esc(thumbUrl(u))}" alt="" width="160" height="120" style="width:160px;height:120px;object-fit:cover;border-radius:8px;margin:0 6px 6px 0;border:1px solid #e6e4df"></a>`).join('')}</div>` : ''
-const listItem = (l: { title: string; text: string; photos: string[] }, extra = '') =>
-  `<li style="margin:0 0 10px"><b>${esc(l.title)}.</b>${l.text ? ' ' + esc(l.text) : ''}${extra}${thumbs(l.photos)}</li>`
+const stop = (t: string) => (/[.!?]$/.test(t) ? t : t + '.')
 
 /** The letter as HTML, ready to sit in a mailbox as a draft. */
-export function letterHtml(w: LetterWalk, opts: LetterOpts = {}): string {
-  const p = letterParts(w)
-  const day = longDay(str(w.walkedOn), true)
-  const what = str(w.place) && str(w.place).toLowerCase() !== str(w.programName).toLowerCase() ? str(w.place).toLowerCase() + ' for ' + str(w.programName) : str(w.programName) + ' walk'
+export function letterHtml(l: Letter, opts: LetterOpts = {}): string {
+  const day = longDay(str(l.walkedOn), true)
+  const what = str(l.place) && str(l.place).toLowerCase() !== str(l.programName).toLowerCase() ? str(l.place).toLowerCase() + ' for ' + str(l.programName) : str(l.programName) + ' walk'
   const who = str(opts.greeting)
   const sign = opts.sign
-  const quiet = !p.attention.length && !p.noted.length
   const parts: string[] = []
   if (opts.sample) parts.push(`<p style="margin:0 0 12px;padding:8px 12px;border-radius:8px;background:#f9eeda;color:#633806;font-size:13px"><b>SAMPLE.</b> This is what ownership receives after a walk. The answers below are illustrative; the real ones come from the walk in the field app.</p>`)
   parts.push(`<p style="margin:0 0 10px">${who ? 'Hi ' + esc(who) : 'Hello'},</p>`)
-  parts.push(`<p style="margin:0 0 6px">Here is this week&rsquo;s ${esc(what)}${day ? ', walked on ' + esc(day) : ''}${str(w.finishedBy) ? ' by ' + esc(w.finishedBy) : ''}${p.photos ? ', with photos' : ''}.</p>`)
-  if (p.attention.length) parts.push(`<h2 style="${H2}">Needs attention</h2><ol style="margin:0;padding-left:22px">${p.attention.map(l => listItem(l)).join('')}</ol>`)
-  else parts.push(`<p style="margin:10px 0 0">Nothing on this walk was marked as needing attention.</p>`)
-  if (p.noted.length) parts.push(`<h2 style="${H2}">Also noted on the walk</h2><ul style="margin:0;padding-left:22px">${p.noted.map(l => listItem(l)).join('')}</ul>`)
-  if (p.carried.length) parts.push(`<h2 style="${H2}">Still open from earlier walks</h2><ul style="margin:0;padding-left:22px">${p.carried.map(c => listItem({ title: c.title, text: c.note, photos: c.photos }, ` <span style="color:#6b6a66">Open since ${esc(longDay(c.date))}.</span>`)).join('')}</ul>`)
-  if (p.followUp.length) parts.push(`<h2 style="${H2}">Repairs and follow-up</h2><ul style="margin:0;padding-left:22px">${p.followUp.map(t => `<li style="margin:0 0 6px">${esc(t)}</li>`).join('')}</ul>`)
-  if (p.clean) parts.push(`<p style="margin:16px 0 0">${quiet ? 'All' : 'The other'} ${p.clean} check${p.clean === 1 ? '' : 's'} ${quiet ? '' : 'on the walk '}${p.clean === 1 ? 'was' : 'were'} in good order${p.sections.length ? ': ' + esc(p.sections.join(', ').toLowerCase()) : ''}.</p>`)
-  if (opts.link) parts.push(`<p style="margin:12px 0 0"><a href="${esc(opts.link)}" style="color:#185fa5">The full walk, line by line with every photo</a></p>`)
-  if (p.attention.length || p.carried.length) parts.push(`<p style="margin:16px 0 0">Please let us know which of these you would like us to handle, and we will schedule accordingly.</p>`)
+  parts.push(`<p style="margin:0">Here is this week&rsquo;s ${esc(what)}${day ? ', walked on ' + esc(day) : ''}.</p>`)
+  if (l.fresh.length) parts.push(`<h2 style="${H2}">New this week</h2><ol style="margin:0;padding-left:22px">${l.fresh.map(x => `<li style="margin:0 0 12px"><b>${esc(stop(x.title))}</b>${x.detail ? ' ' + esc(stop(x.detail)) : ''}${thumbs(x.photos.slice(0, 2))}</li>`).join('')}</ol>`)
+  else parts.push(`<p style="margin:12px 0 0">Nothing new came up on this week&rsquo;s walk.</p>`)
+  if (l.open.length) parts.push(`<h2 style="${H2}">Still open</h2><ul style="margin:0;padding-left:22px">${l.open.map(x => {
+    const where = [x.status && x.status !== 'Open' ? x.status : '', x.note].filter(Boolean).join('. ')
+    return `<li style="margin:0 0 6px"><b>${esc(stop(x.title))}</b>${where ? ' ' + esc(stop(where)) : ''}${x.since ? ` <span style="${MUTED}">Reported ${esc(longDay(x.since))}.</span>` : ''}</li>`
+  }).join('')}</ul>`)
+  if (l.fixed.length) parts.push(`<h2 style="${H2}">Fixed</h2><ul style="margin:0;padding-left:22px">${l.fixed.map(x => `<li style="margin:0 0 6px"><b>${esc(stop(x.title))}</b>${x.detail ? ' ' + esc(stop(x.detail)) : ''}${x.on ? ' Done ' + esc(longDay(x.on)) + '.' : ''}</li>`).join('')}</ul>`)
+  // One line for what passed. The checklist's section names are the walker's words, so they stay out.
+  if (l.clean) parts.push(`<p style="margin:18px 0 0">${l.fresh.length ? 'Everything else' : 'Everything'} we checked on the walk was in good order.</p>`)
+  if (opts.listLink) parts.push(`<p style="margin:14px 0 0">Every open item and where it stands, kept up to date between these emails: <a href="${esc(opts.listLink)}" style="color:#185fa5">${esc(l.programName)} open items</a></p>`)
+  if (l.fresh.length || l.open.length) parts.push(`<p style="margin:14px 0 0">Please let us know which of these you would like us to handle, and we will schedule accordingly.</p>`)
   parts.push(`<p style="margin:16px 0 0">Thank you,<br>${esc(sign ? sign.first : 'Stay Hospitality')}</p>`)
-  if (sign && sign.lines.length) parts.push(`<p style="margin:14px 0 0;font-size:13px;color:#4a4946;line-height:1.45">${sign.lines.map((l, i) => (i === 0 ? '<b>' + esc(l) + '</b>' : esc(l))).join('<br>')}</p>`)
+  if (sign && sign.lines.length) parts.push(`<p style="margin:14px 0 0;font-size:13px;color:#4a4946;line-height:1.45">${sign.lines.map((x, i) => (i === 0 ? '<b>' + esc(x) + '</b>' : esc(x))).join('<br>')}</p>`)
   return `<div style="${FONT};max-width:640px;font-size:14px;line-height:1.55">${parts.join('\n')}</div>`
 }
 
