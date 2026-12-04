@@ -24,7 +24,7 @@ export const AREA_AGENT: Record<string, SpecialistKey> = {
 
 export type QuizCand = { id: string; text: string; createdBy: string; area?: string; category?: string; subject?: string }
 /** What she counted or read in the records goes to the agent whose work it is. */
-export const SUBJECT_AGENT: Record<string, SpecialistKey> = { bookings: 'pricing', tasks: 'maintenance', inspections: 'quality', calls: 'guest_care' }
+export const SUBJECT_AGENT: Record<string, SpecialistKey> = { bookings: 'pricing', tasks: 'maintenance', inspections: 'quality', calls: 'guest_care', guest: 'guest_care', glitch: 'maintenance', reviews: 'quality', claims: 'owners' }
 
 export function agentOf(c: QuizCand): SpecialistKey | 'house' {
   if (c.createdBy === 'outside-study' && c.area && AREA_AGENT[c.area]) return AREA_AGENT[c.area]
