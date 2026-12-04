@@ -42,6 +42,11 @@ export async function POST(req: NextRequest) {
       recordRun({ name: 'eve-corroborate', ok: c.ok, itemCount: c.checked, detail: { ...c, by }, error: c.error || null, ms: c.ms } as any)
       return NextResponse.json({ ok: c.ok, corroborate: c })
     }
+    if (String(body?.phase) === 'app') {
+      const a = await (await import('@/lib/eve/app-study')).runAppStudy()
+      recordRun({ name: 'eve-app-study', ok: a.ok, itemCount: a.broken.length, detail: { broken: a.broken.map(b => b.name), by }, error: a.error || null, ms: Date.now() - t0 } as any)
+      return NextResponse.json({ ok: a.ok, app: a })
+    }
     if (String(body?.phase) === 'outside') {
       const o = await (await import('@/lib/eve/outside-study')).runOutsideStudy({ limit: Math.max(1, Math.min(6, Number(body?.limit) || 3)), deadline: t0 + 240_000, only: body?.only ? String(body.only) : undefined, force: true })
       recordRun({ name: 'eve-outside-study', ok: o.ok, itemCount: o.kept, detail: { ...o, by }, error: o.error || null, ms: o.ms } as any)

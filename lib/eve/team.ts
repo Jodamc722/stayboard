@@ -15,15 +15,17 @@ import { practiceReport, normPractice, PRACTICE_KEY, type PracticeReport, type P
 import { corroborateReport, type CorroborateReport } from './corroborate'
 import { deepStudyReport, type StudyReport } from './deep-study'
 import { outsideReport, type OutsideReport } from './outside-study'
+import { appStudyReport } from './app-study'
+import type { AppStudy } from './app-study-rules'
 import { practiceScore, TOPIC_LABEL, MIN_TOPIC_N } from './practice-rules'
-import { SPECIALISTS, SPECIALIST_KEYS, STAGES, STAGE_LABEL, STAGE_MEANS, READY, normSpecialistCfg, readiness, specialistOfLine, isSpecialistKey, type SpecialistKey, type Stage, type SpecialistCfg } from './specialists'
+import { SPECIALISTS, HEADS, SPECIALIST_KEYS, STAGES, STAGE_LABEL, STAGE_MEANS, READY, normSpecialistCfg, readiness, specialistOfLine, isSpecialistKey, type SpecialistKey, type Stage, type SpecialistCfg } from './specialists'
 import { TEAM_LABEL } from './learning-rules'
 
 export const SPECIALISTS_KEY = 'eve_specialists'
 const str = (v: any) => (v == null ? '' : String(v))
 
 export type TeamMember = {
-  key: SpecialistKey; label: string; owns: string; number: string; never: string[]
+  key: SpecialistKey; head: string; label: string; owns: string; number: string; never: string[]
   team: string; owner: { email: string; name: string } | null
   stage: Stage; stageLabel: string; stageMeans: string
   ready: { next: string | null; ready: boolean; line: string }
@@ -41,11 +43,13 @@ export type TeamSnapshot = {
   ok: boolean; error?: string
   at: string
   members: TeamMember[]
+  heads: { key: string; label: string; owns: string }[]
   house: { rules: number; observed: number; waiting: number; waitingAll: number }
   guest: PracticeReport | null
   records: CorroborateReport
   study: StudyReport | null
   outside: OutsideReport | null
+  app: AppStudy | null
   cfg: PracticeCfg
   runs: { practice: { at: string; ok: boolean; graded: number; note: string } | null; corroborate: { at: string; ok: boolean; checked: number; note: string } | null }
   cost7: number | null
@@ -67,9 +71,9 @@ export async function teamSnapshot(): Promise<TeamSnapshot> {
   const today = at.slice(0, 10)
   const safe = async <T,>(p: PromiseLike<T> | Promise<T>, fb: T): Promise<T> => { try { return await p } catch { return fb } }
   try {
-    const [cfg, rules, guest, records, study, pcfgRaw, pRun, cRun, outside] = await Promise.all([
+    const [cfg, rules, guest, records, study, pcfgRaw, pRun, cRun, outside, app] = await Promise.all([
       cfgNow(), allHouseRules(true), practiceReport('guest_care', { examples: 14 }), corroborateReport(30), safe(deepStudyReport(), null as StudyReport | null),
-      safe(getSettingFresh<any>(PRACTICE_KEY, null), null), lastRun('eve-practice'), lastRun('eve-corroborate'), safe(outsideReport(), null as OutsideReport | null),
+      safe(getSettingFresh<any>(PRACTICE_KEY, null), null), lastRun('eve-practice'), lastRun('eve-corroborate'), safe(outsideReport(), null as OutsideReport | null), safe(appStudyReport(), null as AppStudy | null),
     ])
     const byRules = countBySpecialist(rules)
 
@@ -148,7 +152,7 @@ export async function teamSnapshot(): Promise<TeamSnapshot> {
         : readiness(stage, pStats, !!s.practice)
       const ownerEmail = cfg.owners[s.key] || ''
       return {
-        key: s.key, label: s.label, owns: s.owns, number: s.number, never: s.never, team: TEAM_LABEL[s.team],
+        key: s.key, head: s.head, label: s.label, owns: s.owns, number: s.number, never: s.never, team: TEAM_LABEL[s.team],
         owner: ownerEmail ? { email: ownerEmail, name: names[ownerEmail] || ownerEmail } : null,
         stage, stageLabel: STAGE_LABEL[stage], stageMeans: STAGE_MEANS[stage], ready: rd, practiceHow: s.practice, practice,
         rules: byRules[s.key] || { person: 0, observed: 0, records: 0, total: 0 }, waiting: w,
@@ -165,12 +169,12 @@ export async function teamSnapshot(): Promise<TeamSnapshot> {
 
     const runOf = (r: any, n: 'graded' | 'checked') => r ? { at: str(r.ran_at), ok: r.ok !== false, [n]: Number(r.item_count) || 0, note: str(r.detail?.skipped || r.detail?.error || r.error || '') } as any : null
     return {
-      ok: true, at, members, house: { rules: (byRules.house || { total: 0 }).total, observed: (byRules.house || { observed: 0 }).observed, waiting: waiting.house || 0, waitingAll },
-      guest: guest && !guest.error ? guest : null, records, study, outside, cfg: normPractice(pcfgRaw),
+      ok: true, at, members, heads: HEADS, house: { rules: (byRules.house || { total: 0 }).total, observed: (byRules.house || { observed: 0 }).observed, waiting: waiting.house || 0, waitingAll },
+      guest: guest && !guest.error ? guest : null, records, study, outside, app, cfg: normPractice(pcfgRaw),
       runs: { practice: runOf(pRun, 'graded'), corroborate: runOf(cRun, 'checked') }, cost7, ready: READY,
     }
   } catch (e: any) {
-    return { ok: false, error: str(e?.message || e).slice(0, 200), at, members: [], house: { rules: 0, observed: 0, waiting: 0, waitingAll: 0 }, guest: null, records: { checked: 0, confirmed: 0, contradicted: 0, lastAt: null, disputes: [], newlyObserved: [] }, study: null, outside: null, cfg: normPractice(null), runs: { practice: null, corroborate: null }, cost7: null, ready: READY }
+    return { ok: false, error: str(e?.message || e).slice(0, 200), at, members: [], heads: HEADS, house: { rules: 0, observed: 0, waiting: 0, waitingAll: 0 }, guest: null, records: { checked: 0, confirmed: 0, contradicted: 0, lastAt: null, disputes: [], newlyObserved: [] }, study: null, outside: null, app: null, cfg: normPractice(null), runs: { practice: null, corroborate: null }, cost7: null, ready: READY }
   }
 }
 

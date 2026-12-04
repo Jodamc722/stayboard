@@ -59,7 +59,7 @@ type TabKey = string
 const BLURB: Record<Section, string> = {
   ask: 'Talk to her — and teach her. Switch on Teach Eve to give her a rule; what she keeps shows under her answer with Undo and Edit.',
   inbox: 'Everything she needs from a person, in one queue, most urgent first. The button on a row is the decision; "more" shows exactly what happens, why, and the links.',
-  team: 'Her team — the six specialists behind her. Each practises privately on real cases every night and is scored against what the team did; the stage it is at is yours to move.',
+  team: 'Her team — the heads and the agents under each. Each practises privately on real cases every night and is scored against what the team did; the stage it is at is yours to move.',
   knows: 'What she knows — the knowledge base she answers from, and what the team has taught her.',
   did: 'What she did — every action with its undo, her day, the guest issues she is following, what she is watching in Slack, and the long reports.',
   health: 'How she is doing — her scores, what she gets wrong, and whether each desk and night shift is on and actually ran.',

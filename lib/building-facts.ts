@@ -50,6 +50,8 @@ export type BuildingFacts = {
   amenities: string[]
   /** On-site venues (restaurant, bar, spa) where the guidebook records them. */
   venues: string[]
+  /** What the building's own website says (lib/eve/outside-study.ts, the building study). Read from the web, each with its page. */
+  site: string[]
 }
 
 const clean = (v: any): string => String(v || '').replace(/\s+/g, ' ').trim()
@@ -93,6 +95,7 @@ export async function buildingFactsFor(opts: {
     tip: clean(g.recs?.tip) || null,
     amenities: [],
     venues: [],
+    site: [],
   }
 
   // The guest guidebook, where one has been written, carries the building's own amenities —
@@ -107,6 +110,17 @@ export async function buildingFactsFor(opts: {
       const venues = Array.isArray(guide.venues) ? guide.venues : []
       out.venues = venues.map((v: any) => clean(typeof v === 'string' ? v : v?.name)).filter(Boolean).slice(0, 8)
     }
+  } catch { /* the hand-written pack still stands on its own */ }
+
+  // What she read on the building's own website (Jon, 2026-12-03: "they have websites; use that data
+  // to enhance listings"). Building-level only, never about one apartment.
+  try {
+    const { supabaseAdmin } = await import('./supabase-admin')
+    const { canonBuilding } = await import('./eve/memory')
+    const name = canonBuilding(out.building) || canonBuilding(clean(opts.building)) || out.building
+    const { data } = await supabaseAdmin().from('eve_memory').select('text,evidence').is('superseded_by', null).eq('created_by', 'building-study').eq('scope', 'building:' + name).order('created_at', { ascending: false }).limit(12)
+    out.site = ((data as any[]) || []).filter(r => ['amenities', 'onsite', 'transit', 'area', 'about'].indexOf(String(r.evidence?.category)) >= 0)
+      .map(r => clean(r.text).replace(/^Building site \([^)]*\), [^:]+:\s*/, '')).filter(Boolean).slice(0, 8)
   } catch { /* the hand-written pack still stands on its own */ }
 
   return out
@@ -139,5 +153,10 @@ export function factsPrompt(f: BuildingFacts | null): string {
   if (f.tip) L.push(`- What locals know: ${f.tip}`)
   if (f.amenities.length) L.push(`- Building amenities: ${f.amenities.join(', ')}`)
   if (f.venues.length) L.push(`- On site: ${f.venues.join(', ')}`)
+  if (f.site && f.site.length) {
+    L.push('FROM THE BUILDING\'S OWN WEBSITE (read from the web, not checked by staff). You may use these for the')
+    L.push('building and its amenities. Leave out hours and prices, and do not claim an amenity for the unit itself:')
+    for (const x of f.site) L.push(`- ${x}`)
+  }
   return L.join('\n')
 }

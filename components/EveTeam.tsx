@@ -14,7 +14,7 @@ import { LeanList, LeanRow, LeanSection, LeanEmpty, Tag, type Tone } from '@/com
 
 type Score = { graded: number; match: number; close: number; different: number; rate: number | null; exact: number | null; fairGraded?: number; fair?: number | null; grounded?: number }
 type Member = {
-  key: string; label: string; owns: string; number: string; never: string[]; team: string; owner: { email: string; name: string } | null
+  key: string; head?: string; label: string; owns: string; number: string; never: string[]; team: string; owner: { email: string; name: string } | null
   stage: string; stageLabel: string; stageMeans: string; ready: { next: string | null; ready: boolean; line: string }; practiceHow: string | null
   practice: { window: Score; last7: Score; prev7: Score; weeks: { week: string; rate: number | null; graded: number }[] } | null
   rules: { person: number; observed: number; records: number; total: number }; waiting: number
@@ -22,18 +22,19 @@ type Member = {
 }
 type Case = { id: string; at: string; unit: string | null; channel: string | null; topic: string; question: string; answer: string; expected: string; expectedBy: string | null; outcome: string; why: string | null; missing: string | null; rulesUsed: number; lesson: boolean }
 type Snap = {
-  ok: boolean; error?: string; admin?: boolean; members: Member[]
+  ok: boolean; error?: string; admin?: boolean; members: Member[]; heads?: { key: string; label: string; owns: string }[]
   house: { rules: number; observed: number; waiting: number; waitingAll: number }
   guest: { all: Score; last7: Score; prev7: Score; weeks: { week: string; score: Score }[]; topics: { topic: string; label: string; score: Score; lacked: Record<string, number> }[]; lacked: Record<string, number>; withRules: Score; withoutRules: Score; recent: Case[] } | null
   records: { checked: number; confirmed: number; contradicted: number; lastAt: string | null; disputes: { id: string; text: string; note: string; supports: number; contradicts: number; examples: { by: string | null; quote: string }[] }[]; newlyObserved: { id: string; text: string; note: string }[] }
   study: { on: boolean; dayUsd: number; unitsDone: number; lastAt: string | null; lines: { rules: number; waiting: number; twoWays: number; insights: number }; bySubject: Record<string, number>; recent: { text: string; subject: string; unit: string; n: number | null; status: string }[]; spentToday: number | null } | null
   outside: Outside | null
+  app?: { at: string; windowDays: number; people: number; broken: { name: string; fails: number; lastError: string; since: string; lastOk: string | null; always: boolean }[]; top: { page: string; visits: number; people: number; days: number }[]; quiet: { page: string; people: number; visits: number }[]; briefs: { page: string; people: number; days: number; visits: number; perDay: number }[] } | null
   cfg: { on: boolean; perNight: number; lessonsPerNight: number }
   runs: { practice: { at: string; ok: boolean; graded: number; note: string } | null; corroborate: { at: string; ok: boolean; checked: number; note: string } | null }
   cost7: number | null
 }
 
-type Outside = { on: boolean; dayUsd: number; subjects: number; read: number; lastAt: string | null; counts: { same: number; different: number; unknown: number }; recent: { text: string; area: string; url: string; source: string; compare: string; ours: string; idea: string }[]; spentToday: number | null }
+type Outside = { on: boolean; dayUsd: number; subjects: number; read: number; lastAt: string | null; counts: { same: number; different: number; unknown: number }; recent: { text: string; area: string; url: string; source: string; compare: string; ours: string; idea: string }[]; buildings?: { read: number; facts: number; recent: { building: string; text: string; category: string; url: string; source: string }[] }; spentToday: number | null }
 const COMPARE_TONE: Record<string, Tone> = { different: 'amber', unknown: 'slate', same: 'emerald' }
 const COMPARE_NAME: Record<string, string> = { different: 'We do it differently', unknown: 'Nothing on record for us', same: 'We already do this' }
 const STAGE_TONE: Record<string, Tone> = { study: 'slate', shadow: 'sky', propose: 'violet', trusted: 'emerald' }
@@ -79,6 +80,7 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
       const r = await fetch('/api/eve/team', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(x => x.json())
       if (!r?.ok) setNote(r?.error || r?.practice?.error || r?.corroborate?.error || 'That did not go through.')
       else if (r.practice) setNote(r.practice.skipped ? 'Practice: ' + r.practice.skipped + '.' : `Practised ${r.practice.graded} cases: ${r.practice.byOutcome.match || 0} matched, ${r.practice.byOutcome.close || 0} close, ${r.practice.byOutcome.different || 0} different. ${r.practice.lessons.saved} new lessons, ${r.practice.lessons.promoted} now standing.`)
+      else if (r.app) setNote(r.app.ok ? `Checked Lighthouse: ${r.app.broken.length} scheduled jobs failing, ${r.app.quiet.length} pages that lost their readers.` : 'Could not read the logs: ' + (r.app.error || ''))
       else if (r.outside) setNote(r.outside.skipped ? 'Outside reading: ' + r.outside.skipped + '.' : `Read ${r.outside.read.length} subjects outside and kept ${r.outside.kept} findings; ${r.outside.read.reduce((a: number, x: any) => a + x.different, 0)} where we do it differently. ${r.outside.left} subjects still to read.`)
       else if (r.study) setNote(r.study.skipped ? 'Study: ' + r.study.skipped + '.' : `Studied ${r.study.units} slices of the records in ${r.study.calls} readings: ${r.study.learned.rules} rules now standing, ${r.study.learned.waiting} waiting, ${r.study.learned.twoWays} the team does two ways, ${r.study.learned.insights} insights. ${r.study.unitsLeft} slices still to read.`)
       else if (r.corroborate) setNote(r.corroborate.skipped ? 'Records check: ' + r.corroborate.skipped + '.' : `Checked ${r.corroborate.checked} waiting lines against ${r.corroborate.replies} team replies: ${r.corroborate.confirmed} now stand as observed, ${r.corroborate.contradicted} the team does differently.`)
@@ -112,6 +114,8 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
           <button className={btn} disabled={!!busy} onClick={() => post({ op: 'run', phase: 'corroborate', limit: 20 }, 'corroborate')} title="Twenty waiting lines are put next to the team's real replies on the same subject.">{busy === 'corroborate' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Check the records now</button>
           <button className={btn} disabled={!!busy} onClick={() => post({ op: 'run', phase: 'study', limit: 30 }, 'study')} title="She reads the next slices of the last six months: a building's replies on one subject, its guest issues, the claims, a Slack room, its reviews.">{busy === 'study' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Study the history now</button>
           <button className={btn} disabled={!!busy} onClick={() => post({ op: 'run', phase: 'outside', limit: 3 }, 'outside')} title="She searches the web on the next three subjects of her reading list and sets what she finds beside what we do.">{busy === 'outside' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Read outside now</button>
+          <button className={btn} disabled={!!busy} onClick={() => post({ op: 'run', phase: 'outside', limit: 1, only: 'building' }, 'building')} title="She reads the next three buildings we are in from their own websites.">{busy === 'building' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Read our buildings now</button>
+          <button className={btn} disabled={!!busy} onClick={() => post({ op: 'run', phase: 'app' }, 'app')} title="She counts failing jobs, page use and brief readership from the app's own logs. No AI call.">{busy === 'app' ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Check Lighthouse now</button>
           <button className={btn} disabled={!!busy} onClick={() => post({ op: 'practice', value: { on: !snap.cfg.on } }, 'toggle')}>{snap.cfg.on ? 'Nightly practice is on' : 'Nightly practice is off'}</button>
           <span className="text-[12px] text-muted">
             {snap.runs.practice ? `Last practice ${when(snap.runs.practice.at)}${snap.runs.practice.note ? ' (' + snap.runs.practice.note + ')' : ''}` : 'No practice run yet'}
@@ -121,9 +125,10 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
       ) : null}
       {note ? <div className="rounded-xl border border-line bg-slate-50 px-3 py-2 text-[12.5px] text-ink mb-3">{note}</div> : null}
 
-      <LeanSection title="The six specialists">
+      {(snap.heads && snap.heads.length ? snap.heads : [{ key: '', label: 'Her specialists', owns: '' }]).map(h => (
+      <LeanSection key={h.key || 'all'} title={h.label} right={h.owns ? <span className="text-muted">{h.owns}</span> : undefined}>
         <LeanList>
-          {snap.members.map(m => {
+          {snap.members.filter(m => !h.key || m.head === h.key).map(m => {
             const p = m.practice
             const i = STAGE_ORDER.indexOf(m.stage)
             return (
@@ -158,6 +163,7 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
           })}
         </LeanList>
       </LeanSection>
+      ))}
 
       {g && g.all.graded ? (
         <LeanSection title="Guest Care practice: her answer against the team's">
@@ -193,6 +199,44 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
                   </>} />
               )
             })}
+          </LeanList>
+        </LeanSection>
+      ) : null}
+
+      {snap.app ? (
+        <LeanSection title="Lighthouse itself: what is broken, what is used, who reads the briefs" right={<span className="text-muted">last {snap.app.windowDays} days · {snap.app.people} people · checked {when(snap.app.at)}</span>}>
+          <LeanList>
+            {snap.app.broken.map(b => (
+              <LeanRow key={'b' + b.name} name={b.name} meta={b.lastError}
+                tags={<><Tag tone={b.always ? 'rose' : 'amber'}>{b.always ? 'has not worked this week' : 'failing sometimes'}</Tag><Tag>{b.fails} failures in 7 days</Tag></>}>
+                <div className="text-[12.5px]">{b.lastError}</div>
+                <div className="text-[12px] text-muted">Failing since {when(b.since)}{b.lastOk ? ' · last worked ' + when(b.lastOk) : ' · no success in the last 7 days'}</div>
+              </LeanRow>
+            ))}
+            {!snap.app.broken.length ? <LeanRow name="No scheduled job is failing" tags={<Tag tone="emerald">working</Tag>} /> : null}
+            <LeanRow name="The briefs and daily pages" meta={snap.app.briefs.length ? snap.app.briefs.map(b => `${b.page} ${b.people}`).join(' · ') : 'nobody opened one'} tags={<Tag>{snap.app.briefs.length} pages</Tag>}>
+              {snap.app.briefs.map(b => <div key={b.page} className="text-[12.5px]"><b>{b.page}</b>: {b.people} {b.people === 1 ? 'person' : 'people'} on {b.days} of {snap.app!.windowDays} days, {b.perDay} opens a day</div>)}
+              <div className="text-[12px] text-muted">A daily brief opened on few of the days is not being read by the people it is written for.</div>
+            </LeanRow>
+            <LeanRow name="Pages that lost their readers" meta={snap.app.quiet.map(q => q.page).join(' · ') || 'none'} tags={<Tag tone={snap.app.quiet.length ? 'amber' : 'emerald'}>{snap.app.quiet.length}</Tag>}>
+              {snap.app.quiet.map(q => <div key={q.page} className="text-[12.5px]"><b>{q.page}</b>: {q.people ? 'one person' : 'nobody'} in {snap.app!.windowDays} days ({q.visits} opens); it had regular readers in the three months before</div>)}
+            </LeanRow>
+            <LeanRow name="Most used pages" meta={snap.app.top.slice(0, 5).map(t => t.page).join(' · ')} tags={<Tag>{snap.app.top.length}</Tag>}>
+              {snap.app.top.map(t => <div key={t.page} className="text-[12.5px]"><b>{t.page}</b>: {t.visits} opens by {t.people} people</div>)}
+            </LeanRow>
+          </LeanList>
+        </LeanSection>
+      ) : null}
+
+      {snap.outside && snap.outside.buildings && snap.outside.buildings.recent.length ? (
+        <LeanSection title="The buildings we are in, from their own websites" right={<span className="text-muted">{snap.outside.buildings.read} buildings read · {snap.outside.buildings.facts} facts</span>}>
+          <LeanList>
+            {snap.outside.buildings.recent.map((r, k) => (
+              <LeanRow key={k} name={r.text.slice(0, 120)} tags={<><Tag tone="brand">{r.building}</Tag><Tag>{r.category}</Tag></>}>
+                <div className="text-[12.5px]">{r.text}</div>
+                <div className="text-[12px] text-muted">{r.url ? <a className="underline" href={r.url} target="_blank" rel="noreferrer">{r.source || r.url}</a> : r.source} · read from the web; check before telling a guest</div>
+              </LeanRow>
+            ))}
           </LeanList>
         </LeanSection>
       ) : null}

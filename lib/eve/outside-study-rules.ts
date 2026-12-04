@@ -56,6 +56,7 @@ export const CURRICULUM: Subject[] = [
   { key: 'ops:org', area: 'ops', q: 'short-term rental property management company org structure at 100 to 500 units, roles and ratios' },
   { key: 'ops:kpis', area: 'ops', q: 'vacation rental operations KPIs: units per staff, cost per turn, issue rate per stay, on-time clean rate' },
   { key: 'ops:sops', area: 'ops', q: 'standard operating procedures for vacation rental management companies, how the best document and audit them' },
+  { key: 'ops:briefs', area: 'ops', q: 'how to write a daily operations brief or shift handoff that frontline staff actually read: length, layout, what goes first' },
   { key: 'platform:guesty', area: 'platform', q: 'Guesty features and automation best practice: automated messages, tasks, owner portal, new releases' },
   { key: 'platform:breezeway', area: 'platform', q: 'Breezeway operations best practice for short-term rentals: task automation, inspections, new features' },
   { key: 'platform:ai', area: 'platform', q: 'how short-term rental operators use AI for guest messaging and operations, results reported' },
@@ -142,4 +143,56 @@ export function normOutside(raw: any): OutsideCfg {
   const done: OutsideCfg['done'] = {}
   if (r.done && typeof r.done === 'object') for (const k of Object.keys(r.done)) { const d = r.done[k]; if (d && typeof d.at === 'string') done[k] = { at: d.at, kept: Number(d.kept) || 0 } }
   return { on: r.on !== false, dayUsd: n(r.dayUsd, 0.5, 0, 5), perRun: Math.round(n(r.perRun, 3, 1, 8)), done }
+}
+
+// ── THE BUILDINGS WE ARE IN ─────────────────────────────────────────────────────────────────────
+// Jon, 2026-12-03: "If we are in a building like Crosby, Elser, Salato, Arya, District 225, Nomad, it
+// should know everything about them. They have websites; use that data to enhance listings."
+// One building at a time she finds the building's own website and writes what it says: amenities and
+// their hours, the front desk, parking, pets, the rules for short stays, what is on site and next door.
+// A fact must come from a page the search returned. Kept as building insights marked "Building site";
+// a person confirms a line before it can reach a guest.
+export const BUILDING_RESTUDY_DAYS = 90
+
+export const BUILDING_SYSTEM = `You research one residential or hotel building where a short-term rental company manages units, for the people who answer its guests and write its listings.
+
+Search the web for the building by name and address. Prefer the building's own website, then its developer or management company, then the city or county. Ignore listings sites and brokers unless nothing else exists.
+
+Write at most 10 facts about the BUILDING (not about any one apartment): amenities and where they are, hours (pool, gym, front desk, valet), parking and its cost, pet rules, short-term rental or guest registration rules, security and access, what is on the ground floor, transit at the door, the neighbourhood name the building itself uses, year built, number of floors and homes. Each fact is one specific sentence. Give a time, a price or a number only if the page states it. Never guess and never describe a unit.
+
+Reply with JSON only:
+{"website":"the building's own site or empty","facts":[{"fact":"one specific sentence","category":"amenities|hours|parking|pets|rules|access|onsite|transit|area|about","source_url":"the exact URL of the page it came from","source_name":"who published it"}]}`
+
+export function buildingUser(b: { name: string; address: string; units: number }, ours: string[]): string {
+  return `BUILDING: ${b.name}\nADDRESS: ${b.address || '(not on record)'}\nUNITS WE MANAGE THERE: ${b.units}\n\nWHAT WE ALREADY HOLD ABOUT IT (do not repeat these; add what is missing):\n${ours.length ? ours.map(o => '- ' + o.slice(0, 220)).join('\n') : '(nothing yet)'}`
+}
+
+export type BuildingFact = { fact: string; category: string; url: string; source: string }
+const CATS = new Set(['amenities', 'hours', 'parking', 'pets', 'rules', 'access', 'onsite', 'transit', 'area', 'about'])
+
+export function cleanBuildingFacts(res: any, returned: string[]): BuildingFact[] {
+  const list: any[] = Array.isArray(res?.facts) ? res.facts : []
+  const urls = new Set(returned), hosts = new Set(returned.map(host).filter(Boolean))
+  const out: BuildingFact[] = []
+  for (const f of list) {
+    const fact = String(f?.fact || '').replace(/\s+/g, ' ').trim()
+    const url = String(f?.source_url || '').trim()
+    if (fact.length < 20 || fact.length > 320) continue
+    if (!/^https?:\/\//i.test(url) || !(urls.has(url) || hosts.has(host(url)))) continue
+    const c = String(f?.category || '').toLowerCase()
+    out.push({ fact, category: CATS.has(c) ? c : 'about', url, source: String(f?.source_name || host(url)).replace(/\s+/g, ' ').trim().slice(0, 60) || host(url) })
+    if (out.length >= 10) break
+  }
+  return out
+}
+
+export function buildingLine(b: string, f: BuildingFact): string {
+  return `Building site (${f.source}), ${b}: ${f.fact}`
+}
+
+/** The buildings to read next: never read first, then the ones read longest ago, biggest first among equals. */
+export function nextBuildings<T extends { name: string; units: number }>(all: T[], done: Record<string, { at: string }>, n: number, now = Date.now(), only?: string): T[] {
+  const age = (b: T) => { const d = done['building:' + b.name]; return d ? now - Date.parse(d.at) : Infinity }
+  const pool = only ? all.filter(b => b.name.toLowerCase() === only.toLowerCase()) : all.filter(b => age(b) > BUILDING_RESTUDY_DAYS * 86400_000)
+  return pool.sort((a, b) => (age(b) === age(a) ? b.units - a.units : age(b) > age(a) ? 1 : -1)).slice(0, Math.max(1, n))
 }
