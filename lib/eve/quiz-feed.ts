@@ -28,6 +28,8 @@ export async function runQuizFeed(opts: { limit?: number; force?: boolean } = {}
     const rows = ((data as any[]) || []).filter(r => {
       const ev = r.evidence || {}
       if (r.created_by === 'outside-study' || r.created_by === 'building-study') return true
+      // What she counted herself (bookings) or read with three records behind each line.
+      if (r.created_by === 'deep-study' && ['bookings', 'tasks', 'inspections', 'calls'].indexOf(str(ev.subject)) >= 0) return true
       return str(ev.status) === 'confirmed' || str(ev.verified_by) === 'observed'
     })
     // One question per line, ever.
@@ -38,7 +40,7 @@ export async function runQuizFeed(opts: { limit?: number; force?: boolean } = {}
       for (const p of ((ps as any[]) || [])) { if (p.source_memory_id) quizzed.add(str(p.source_memory_id)); if (p.active) { const k = specialistOfLine(str(p.question)) || 'house'; have[k] = (have[k] || 0) + 1 } }
       if (((ps as any[]) || []).length < 1000) break
     }
-    const cands: QuizCand[] = rows.filter(r => !quizzed.has(str(r.id))).map(r => ({ id: str(r.id), text: str(r.text), createdBy: str(r.created_by), area: str(r.evidence?.area), category: str(r.evidence?.category) }))
+    const cands: QuizCand[] = rows.filter(r => !quizzed.has(str(r.id))).map(r => ({ id: str(r.id), text: str(r.text), createdBy: str(r.created_by), area: str(r.evidence?.area), category: str(r.evidence?.category), subject: str(r.evidence?.subject) }))
     out.waiting = cands.length
     for (const pick of pickForQuiz(cands, have, n)) {
       const r = await probeForMemory(pick.id, 'rule').catch(() => ({ ok: false } as any))

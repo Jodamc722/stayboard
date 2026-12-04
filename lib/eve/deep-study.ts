@@ -26,7 +26,7 @@ import { agentAllowed } from './agent-mode'
 import { scrubStoredText } from './redact'
 import { hourRoom } from './practice'
 import { casesIn, TOPIC_LABEL, type PMsg, type PracticeCase } from './practice-rules'
-import { spread, studySystem, studyUser, parseLines, keepInsight, backing, CHECK_LINES_SYSTEM, checkLinesUser, marksForLines, guestVerdict, CITE_MIN, type StudyItem, type StudySubject } from './deep-study-rules'
+import { spread, studySystem, studyUser, parseLines, keepInsight, backing, CHECK_LINES_SYSTEM, checkLinesUser, marksForLines, guestVerdict, CITE_MIN, type StudyItem, type StudySubject, bookingLines, BOOKINGS_MIN, type Booking } from './deep-study-rules'
 
 export const DEEP_STUDY_KEY = 'eve_deep_study'
 const WINDOW_DAYS = 180
@@ -89,14 +89,19 @@ async function pageAll(build: (from: number, to: number) => any, maxPages = 12):
 }
 
 /** The whole work list, biggest slices first within each kind. Guest units are per building here; their topics are found when the building is read. */
-async function workList(ls: Record<string, Listing>, since: string): Promise<{ units: Unit[]; convsByBuilding: Record<string, string[]>; glitches: any[]; slack: any[]; reviews: any[]; claims: any[] }> {
+async function workList(ls: Record<string, Listing>, since: string): Promise<{ units: Unit[]; convsByBuilding: Record<string, string[]>; glitches: any[]; slack: any[]; reviews: any[]; claims: any[]; tasks: any[]; calls: any[]; resv: any[]; insp: any[] }> {
   const db = supabaseAdmin()
-  const [convs, glitches, slack, reviews, claims] = await Promise.all([
+  const [convs, glitches, slack, reviews, claims, tasks, callsRaw, resv, insp] = await Promise.all([
     pageAll((a, b) => db.from('guesty_conversations').select('id,listing_id,last_message_at').gte('last_message_at', since).order('last_message_at', { ascending: false }).range(a, b)),
     pageAll((a, b) => db.from('glitches').select('id,unit,listing_id,category,priority,overview,resolution,root_cause,created_at,closed_at,created_by,reported_via').gte('created_at', since).order('created_at', { ascending: false }).range(a, b), 3),
     pageAll((a, b) => db.from('eve_slack_items').select('id,channel_name,kind,summary,owner_name,building,status,closed_reason,first_seen').gte('first_seen', since).order('first_seen', { ascending: false }).range(a, b), 4),
     pageAll((a, b) => db.from('guesty_reviews').select('id,listing_id,rating,content,channel,created_at').gte('created_at', since).is('removed_at', null).order('created_at', { ascending: false }).range(a, b), 4),
     pageAll((a, b) => db.from('claims').select('id,property,unit_no,channel,stage,outcome,check_out,discovered_on,submitted_on,decided_on,paid_on,amount_sought,amount_paid,summary,guest_called,created_by').is('deleted_at', null).order('created_at', { ascending: false }).range(a, b), 1),
+    // The rest of the records (2026-12-03): finished maintenance work, phone calls with a summary, every booking made, inspections.
+    pageAll((a, b) => db.from('breezeway_tasks_sync').select('id,reference_property_id,name,status,assignee_name,finished_by_name,finished_at,total_minutes').ilike('type_department', 'maint%').gte('finished_at', since).order('finished_at', { ascending: false }).range(a, b), 4),
+    pageAll((a, b) => db.from('talkroute_calls').select('id,direction,call_at,duration,summary,reservation_id').not('summary', 'is', null).not('reservation_id', 'is', null).gte('call_at', since).order('call_at', { ascending: false }).range(a, b), 5),
+    pageAll((a, b) => db.from('guesty_reservations').select('id,listing_id,status,source,nights,created_at,check_in').gte('created_at', since).order('created_at', { ascending: false }).range(a, b), 12),
+    pageAll((a, b) => db.from('inspection_results').select('task_id,listing_id,unit,kind,finished_at,inspector,subject_name,pass_rate,score,misses').gte('finished_at', since).order('finished_at', { ascending: false }).range(a, b), 2),
   ])
   const convsByBuilding: Record<string, string[]> = {}
   for (const c of convs) { const b = ls[str(c.listing_id)]?.building; if (!b || b === 'Unassigned') continue; (convsByBuilding[b] = convsByBuilding[b] || []).push(str(c.id)) }
@@ -111,7 +116,16 @@ async function workList(ls: Record<string, Listing>, since: string): Promise<{ u
   for (const [b, ids] of Object.entries(convsByBuilding).filter(([, ids]) => ids.length >= 15).sort((a, b) => b[1].length - a[1].length)) units.push({ key: 'guest:' + b, subject: 'guest', building: b, size: ids.length })
   for (const [r, n] of by(sR, 8)) units.push({ key: 'slack:' + r, subject: 'slack', room: r, size: n })
   for (const [b, n] of by(rB, 10)) units.push({ key: 'reviews:' + b, subject: 'reviews', building: b, size: n })
-  return { units, convsByBuilding, glitches, slack, reviews, claims }
+  // A call belongs to the building of its booking.
+  const listingOfRes: Record<string, string> = {}
+  for (const r of resv) listingOfRes[str(r.id)] = str(r.listing_id)
+  const calls = callsRaw.map(c => ({ ...c, building: ls[listingOfRes[str(c.reservation_id)]]?.building || '' })).filter(c => c.building && c.building !== 'Unassigned' && str(c.summary).trim().length > 30)
+  const bOf = (id: any) => { const b = ls[str(id)]?.building; return b && b !== 'Unassigned' ? b : '' }
+  for (const [b, n] of by(count(tasks, t => bOf(t.reference_property_id)), 20)) units.push({ key: 'tasks:' + b, subject: 'tasks', building: b, size: n })
+  for (const [b, n] of by(count(calls, c => c.building), 12)) units.push({ key: 'calls:' + b, subject: 'calls', building: b, size: n })
+  for (const [b, n] of by(count(insp, r => bOf(r.listing_id)), 6)) units.push({ key: 'inspections:' + b, subject: 'inspections', building: b, size: n })
+  for (const [b, n] of by(count(resv.filter(r => /^(confirmed|closed|checked)/i.test(str(r.status))), r => bOf(r.listing_id)), BOOKINGS_MIN)) units.push({ key: 'bookings:' + b, subject: 'bookings', building: b, size: n })
+  return { units, convsByBuilding, glitches, slack, reviews, claims, tasks, calls, resv, insp }
 }
 
 const hours = (a: any, b: any) => { const t = Date.parse(str(b)) - Date.parse(str(a)); return Number.isFinite(t) && t > 0 ? Math.round(t / 3600_000) : null }
@@ -221,7 +235,8 @@ export async function runDeepStudy(opts: { limit?: number; deadline?: number; on
 
     const todo = wl.units.filter(u => (!opts.only || u.key.startsWith(opts.only)))
     for (const u of todo) {
-      if (callsLeft < 2 || Date.now() > deadline) break
+      if (Date.now() > deadline) break
+      if (callsLeft < 2 && u.subject !== 'bookings') continue
       if (u.subject === 'claims') {
         if (fresh(u.key)) continue
         const items: StudyItem[] = wl.claims.map(c => ({ id: str(c.id), by: '', at: str(c.submitted_on || c.discovered_on), text: `${str(c.property)} ${str(c.unit_no)} · ${str(c.channel)} · stage ${str(c.stage)}${c.outcome ? ', outcome ' + str(c.outcome) : ''} · filed ${c.submitted_on && c.check_out ? daysBetween(c.check_out, c.submitted_on) + ' days after checkout' : 'not yet'} · sought ${c.amount_sought != null ? '$' + c.amount_sought : 'n/a'}, paid ${c.amount_paid != null ? '$' + c.amount_paid : 'nothing yet'} · guest called first: ${c.guest_called ? 'yes' : 'no'} · ${str(c.summary).slice(0, 260)}` }))
@@ -241,6 +256,32 @@ export async function runDeepStudy(opts: { limit?: number; deadline?: number; on
         const rows = wl.reviews.filter(r => str(r.content).trim().length > 30 && ls[str(r.listing_id)]?.building === u.building)
         const items: StudyItem[] = rows.map(r => ({ id: str(r.id), by: '', at: str(r.created_at), text: `${day(r.created_at)} · ${ls[str(r.listing_id)]?.name || ''} · ${str(r.channel)} · rated ${r.rating ?? '?'} · ${str(r.content).replace(/\s+/g, ' ').slice(0, 420)}` }))
         await insightUnit(u.key, 'reviews', `Building: ${u.building}. ${rows.length} guest reviews, ${period}.`, items, scopeOf(u.building), 'insight', false)
+      } else if (u.subject === 'tasks') {
+        if (fresh(u.key)) continue
+        const rows = wl.tasks.filter(t => ls[str(t.reference_property_id)]?.building === u.building)
+        const items: StudyItem[] = rows.map(t => ({ id: str(t.id), by: str(t.finished_by_name || t.assignee_name), at: str(t.finished_at), text: `${day(t.finished_at)} · ${ls[str(t.reference_property_id)]?.name || ''} · ${str(t.name).slice(0, 140)} · done by ${str(t.finished_by_name || t.assignee_name) || 'unknown'}${Number(t.total_minutes) > 0 ? ' · ' + Math.round(Number(t.total_minutes)) + ' min' : ''}` }))
+        await insightUnit(u.key, 'tasks', `Building: ${u.building}. ${rows.length} maintenance tasks finished, ${period}.`, items, scopeOf(u.building), 'insight', false)
+      } else if (u.subject === 'calls') {
+        if (fresh(u.key)) continue
+        const rows = wl.calls.filter(c => c.building === u.building)
+        const items: StudyItem[] = rows.map(c => ({ id: str(c.id), by: '', at: str(c.call_at), text: `${day(c.call_at)} · ${str(c.direction) === 'inbound' ? 'the guest called' : 'we called'} · ${Math.round((Number(c.duration) || 0) / 60)} min · ${str(c.summary).replace(/\s+/g, ' ').slice(0, 420)}` }))
+        await insightUnit(u.key, 'calls', `Building: ${u.building}. ${rows.length} phone calls with guests, ${period}.`, items, scopeOf(u.building), 'insight', false)
+      } else if (u.subject === 'inspections') {
+        if (fresh(u.key)) continue
+        const rows = wl.insp.filter(r => ls[str(r.listing_id)]?.building === u.building)
+        const items: StudyItem[] = rows.map(r => ({ id: str(r.task_id), by: str(r.inspector), at: str(r.finished_at), text: `${day(r.finished_at)} · ${str(r.unit)} · ${str(r.kind)} · ${r.pass_rate != null ? Math.round(Number(r.pass_rate) * 100) + '% passed' : 'no checks answered'}${r.score ? ' · score ' + r.score : ''}${r.subject_name ? ' · about ' + str(r.subject_name) + "'s work" : ''} · missed: ${(Array.isArray(r.misses) ? r.misses : []).map((m: any) => str(m?.item_en)).filter(Boolean).slice(0, 8).join('; ') || 'nothing'}` }))
+        await insightUnit(u.key, 'inspections', `Building: ${u.building}. ${rows.length} inspections finished, ${period}.`, items, scopeOf(u.building), 'insight', false)
+      } else if (u.subject === 'bookings' && u.building) {
+        // Counted, not read: no model call (deep-study-rules bookingLines).
+        if (fresh(u.key)) continue
+        const rows: Booking[] = wl.resv.filter(r => ls[str(r.listing_id)]?.building === u.building).map(r => ({ status: str(r.status), source: str(r.source), nights: Number(r.nights) || 0, createdAt: str(r.created_at), checkIn: str(r.check_in) }))
+        const lines = bookingLines(canonBuilding(u.building) || u.building, rows, period)
+        let kept = 0
+        for (const text of lines) {
+          const m: any = await saveMemory({ kind: 'insight', text, why: `Counted from every booking made at ${u.building}, ${period}.`, scope: scopeOf(u.building), weight: 5, source: 'system', confidence: 0.9, created_by: 'deep-study', expires_on: new Date(Date.now() + 45 * 86400_000).toISOString().slice(0, 10), evidence: { from: 'study', subject: 'bookings', unit: u.key, period, n: rows.length } }).catch(() => ({ ok: false }))
+          if (m?.ok) { kept++; out.learned.insights++ }
+        }
+        mark(u.key, lines.length, kept, rows.length)
       } else if (u.subject === 'guest' && u.building) {
         // The building is "studied" when every topic with enough cases has been.
         if (fresh(u.key)) continue

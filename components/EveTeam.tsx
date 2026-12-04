@@ -43,7 +43,7 @@ const STAGE_NAME: Record<string, string> = { study: 'Studying', shadow: 'Practis
 const OUT_TONE: Record<string, Tone> = { match: 'emerald', close: 'amber', different: 'rose', grounded: 'violet', skip: 'slate' }
 const OUT_NAME: Record<string, string> = { match: 'Matched', close: 'Close', different: 'Different', grounded: 'She had a fact the team did not use', skip: 'Not graded' }
 const LACK: Record<string, string> = { rule: 'a house rule', fact: 'a fact about the unit', moment: 'something only the team knew then' }
-const STUDY_SUBJECT: Record<string, string> = { guest: 'What the team tells guests', glitch: 'Guest issues', claims: 'Claims', slack: 'Slack', reviews: 'Reviews' }
+const STUDY_SUBJECT: Record<string, string> = { guest: 'What the team tells guests', glitch: 'Guest issues', claims: 'Claims', slack: 'Slack', reviews: 'Reviews', tasks: 'Maintenance work', calls: 'Phone calls', inspections: 'Inspections', bookings: 'Bookings' }
 const rateTone = (r: number | null): Tone => (r == null ? 'slate' : r >= 80 ? 'emerald' : r >= 60 ? 'amber' : 'rose')
 const when = (iso: string | null | undefined) => { if (!iso) return ''; try { return new Date(iso).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) } catch { return '' } }
 const weekLabel = (ymd: string) => { try { return new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) } catch { return ymd } }
