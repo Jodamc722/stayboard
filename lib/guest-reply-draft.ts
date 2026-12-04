@@ -92,7 +92,7 @@ export type DraftOpts = {
   /** The usage-ledger task this draft is billed to. Default 'guest-reply' (a person pressed Draft with Eve). */
   task?: string
 }
-export type DraftResult = { ok: boolean; draft?: string; error?: string; warnings?: ReplyWarning[]; rulesUsed?: string[]; unit?: string; channel?: string; guestMsg?: string; /** The facts and house answers she was given (for the practice judge). */ given?: string }
+export type DraftResult = { ok: boolean; draft?: string; error?: string; warnings?: ReplyWarning[]; rulesUsed?: string[]; unit?: string; channel?: string; guestMsg?: string; /** The facts and house answers she was given (for the practice judge). */ given?: string; /** How many past team answers she was shown. */ examples?: number }
 
 export async function draftGuestReply(conversationId: string, opts: DraftOpts = {}): Promise<DraftResult> {
   const id = str(conversationId).trim()
@@ -144,6 +144,9 @@ export async function draftGuestReply(conversationId: string, opts: DraftOpts = 
   const stay = res && !/cancel|declin/i.test(str(res.status)) ? await (await import('./guest-stay-facts')).stayFacts(res, today, { replay: !!opts.before }) : []
   const factsPlus = facts + (stay.length ? '\n' + stay.map(x => '- ' + x).join('\n') : '')
 
+  // How the team answered the same question at this building (lib/eve/similar-rules.ts).
+  const similar = res?.listing_id && guestMsg ? await (await import('./eve/similar-replies')).similarRepliesFor({ listingId: str(res.listing_id), guestMsg, conversationId: id, before: opts.before }) : { block: '', n: 0 }
+  const givenAll = `FACTS: ${factsPlus}${house.block ? '\n\n' + house.block : ''}${similar.block ? '\n\n' + similar.block : ''}`
   const { modelPairFor } = await import('./ai-models')
   const { anthropicMessages, textOf } = await import('./anthropic-call')
   const { model, fallback } = await modelPairFor(task)
@@ -152,7 +155,7 @@ export async function draftGuestReply(conversationId: string, opts: DraftOpts = 
   // "Surfside 3" says Boynton only on its building, and was being drafted in the company voice.
   const { hostVoiceFor, hostVoiceForConversation, hostVoicePrompt, applyHostVoice } = await import('./host-voice')
   const hv = hostVoiceFor(str(res?.listing_name)) || await hostVoiceForConversation(id)
-  const r = await anthropicMessages(key, { model, max_tokens: 400, system: GUEST_REPLY_SYSTEM + REPLY_BOX_RULES + (hv ? hostVoicePrompt(hv) : ''), messages: [{ role: 'user', content: `FACTS: ${factsPlus}${house.block ? '\n\n' + house.block : ''}\n\nTHREAD (oldest first):\n${thread}\n\n${ask}` }] }, fallback, task)
+  const r = await anthropicMessages(key, { model, max_tokens: 400, system: GUEST_REPLY_SYSTEM + REPLY_BOX_RULES + (hv ? hostVoicePrompt(hv) : ''), messages: [{ role: 'user', content: `${givenAll}\n\nTHREAD (oldest first):\n${thread}\n\n${ask}` }] }, fallback, task)
   if (!r.ok) {
     console.error('[guest-reply-draft] model call failed', r.status, JSON.stringify(r.data).slice(0, 300))
     // A budget stop (429) carries its own sentence ("AI is paused until midnight") — say that.
@@ -164,5 +167,5 @@ export async function draftGuestReply(conversationId: string, opts: DraftOpts = 
   if (!draft) return { ok: false, error: 'Eve came back with nothing to say.' }
   // The rails, checked on what actually came back. The reply box shows these beside the draft.
   const warnings = checkReply(draft, { channel, checkIn, today, signOff: hv ? hv.signOff : null })
-  return { ok: true, draft, warnings, rulesUsed: house.ids, unit: str(res?.listing_name), channel, guestMsg, given: `FACTS: ${factsPlus}${house.block ? '\n\n' + house.block : ''}` }
+  return { ok: true, draft, warnings, rulesUsed: house.ids, unit: str(res?.listing_name), channel, guestMsg, given: givenAll, examples: similar.n }
 }
