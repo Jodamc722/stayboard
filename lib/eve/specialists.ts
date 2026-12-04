@@ -1,4 +1,4 @@
-// EVE'S SPECIALISTS — one name, six trained workers behind her.
+// EVE'S SPECIALISTS — one name, five heads, and the trained agents under each.
 //
 // Jon, 2026-11-30: "a series of very nuanced, very trained agents under a big head agent like Eve."
 // Jon, 2026-12-03: "We need Eve and agents to self learn through observations and training. We need
@@ -23,7 +23,22 @@
 //
 // No imports, so plain node can test it (lib/eve/__tests__/specialists.test.mjs).
 
-export type SpecialistKey = 'guest_care' | 'scheduler' | 'maintenance' | 'quality' | 'listings' | 'owners'
+export type SpecialistKey = 'guest_care' | 'scheduler' | 'maintenance' | 'quality' | 'listings' | 'owners' | 'ads' | 'design' | 'sales' | 'pricing' | 'product'
+
+// THE HEADS (Jon, 2026-12-03: "trying to take over marketing, rev management, admin support, guest
+// experience team … each head should have own agents"). A head is a function of the company; the
+// agents under it are the specialists that do its work. The team still talks to Eve; a head is how
+// the page is read and how a function's score is added up, not another voice.
+export type HeadKey = 'guest_experience' | 'operations' | 'marketing' | 'revenue' | 'admin' | 'lighthouse'
+export type Head = { key: HeadKey; label: string; owns: string }
+export const HEADS: Head[] = [
+  { key: 'guest_experience', label: 'Guest Experience', owns: 'Everything a guest hears from us and says about us.' },
+  { key: 'operations', label: 'Operations', owns: 'The units themselves: clean, working and ready on time.' },
+  { key: 'marketing', label: 'Marketing', owns: 'How the units and the company are sold: listings, ads, design, and winning new owners.' },
+  { key: 'revenue', label: 'Revenue', owns: 'What each night sells for and how full the calendar is.' },
+  { key: 'admin', label: 'Admin Support', owns: 'The paper behind the work: statements, claims, invoices, reports.' },
+  { key: 'lighthouse', label: 'Lighthouse', owns: 'The app itself: that it works, that it is used, and that what it writes is worth reading.' },
+]
 export type Stage = 'study' | 'shadow' | 'propose' | 'trusted'
 export const STAGES: Stage[] = ['study', 'shadow', 'propose', 'trusted']
 export const STAGE_LABEL: Record<Stage, string> = { study: 'Studying', shadow: 'Practising', propose: 'Proposing', trusted: 'Trusted' }
@@ -36,6 +51,8 @@ export const STAGE_MEANS: Record<Stage, string> = {
 
 export type Specialist = {
   key: SpecialistKey
+  /** The function it works under (HEADS). */
+  head: HeadKey
   label: string
   /** What it owns, in one line, for the page. */
   owns: string
@@ -55,7 +72,7 @@ export type Specialist = {
 
 export const SPECIALISTS: Specialist[] = [
   {
-    key: 'guest_care', label: 'Guest Care', team: 'ccs',
+    key: 'guest_care', head: 'guest_experience', label: 'Guest Care', team: 'ccs',
     owns: 'What we tell guests: questions before and during a stay, issues, access, parking, fees, extensions.',
     charter: 'You are answering as Guest Care. Answer the way this team actually answers guests: from the house answers below and the unit\'s own facts, never from general hospitality habits. If the house answers do not cover it, say what a teammate must confirm; do not fill the gap. A complaint is a guest issue to log, not only a message to answer.',
     number: 'Guest replies that match what the team would send, and time to first reply.',
@@ -64,7 +81,7 @@ export const SPECIALISTS: Specialist[] = [
     never: ['send a message to a guest', 'release a door code', 'promise a refund, credit or discount'],
   },
   {
-    key: 'scheduler', label: 'Scheduler', team: 'ops',
+    key: 'scheduler', head: 'operations', label: 'Scheduler', team: 'ops',
     owns: 'Who cleans what and when: departure cleans, same-day turns, the day and the week, coverage.',
     charter: 'You are answering as the Scheduler. Departure cleans come from Breezeway and are checked against Guesty. Keep a building with the same cleaner, never put Broward staff on Miami cleans, and leave vendor-run buildings to their vendor. A plan names the person, the units and the order, and says what is still uncovered.',
     number: 'Cleans done before check-in, and how close her suggested day is to the day the team ran.',
@@ -73,7 +90,7 @@ export const SPECIALISTS: Specialist[] = [
     never: ['assign or move a clean in Breezeway', 'block a calendar'],
   },
   {
-    key: 'maintenance', label: 'Maintenance', team: 'ops',
+    key: 'maintenance', head: 'operations', label: 'Maintenance', team: 'ops',
     owns: 'What is broken and what is due: guest issues that need a fix, repairs, vendors, upkeep programs, inspections.',
     charter: 'You are answering as Maintenance. Troubleshoot first, then a task; a repeat on the same unit is a pattern to name, not a new one-off. Say who owns the next step and by when, whether it is billable to the owner, and whether the guest has been told.',
     number: 'Hours to close an urgent guest issue, and repeats on the same unit.',
@@ -82,7 +99,7 @@ export const SPECIALISTS: Specialist[] = [
     never: ['approve a spend', 'dispatch an outside vendor'],
   },
   {
-    key: 'quality', label: 'Quality and Reviews', team: 'admin',
+    key: 'quality', head: 'guest_experience', label: 'Quality and Reviews', team: 'admin',
     owns: 'Reviews and what they say about a unit: replies, bad-review follow-up, cleanliness, inspections that follow a complaint.',
     charter: 'You are answering as Quality and Reviews. Tie every review to its unit, its clean and its cleaner before judging it. A reply to a review is drafted for a person; a bad review is also an inspection and a lesson for the unit. Say whether a review is worth fighting, and why.',
     number: 'Review average, five-star share, and replies sent.',
@@ -91,8 +108,8 @@ export const SPECIALISTS: Specialist[] = [
     never: ['post a review reply', 'request a review removal'],
   },
   {
-    key: 'listings', label: 'Listings and Growth', team: 'admin',
-    owns: 'How each unit is sold: listing content and photos, channel connections, promotions, pricing signals.',
+    key: 'listings', head: 'marketing', label: 'Listings and Growth', team: 'admin',
+    owns: 'How each unit is sold: listing content and photos, channel connections, ranking.',
     charter: 'You are answering as Listings and Growth. A listing that is not connected to a channel is the first thing to say. Recommend one change at a time and say which number it should move. Rates and promotions are a person\'s decision.',
     number: 'Listings connected on every channel, and listings optimized in the last six months.',
     practice: null,
@@ -100,13 +117,58 @@ export const SPECIALISTS: Specialist[] = [
     never: ['change a rate, a minimum stay or a promotion', 'edit a live listing'],
   },
   {
-    key: 'owners', label: 'Owners and Money', team: 'admin',
+    key: 'owners', head: 'admin', label: 'Owners and Money', team: 'admin',
     owns: 'What an owner earns and is charged: statements, billables, claims, refunds, unpaid balances, owner reports.',
     charter: 'You are answering as Owners and Money. The Revenue App is the truth for revenue and budget; say where a number came from and as of when. Unpaid only applies to direct, Vrbo and Google bookings. A refund or a charge to an owner is always a person\'s decision.',
     number: 'Statement lines that survive the audit, claims filed inside the window, and unpaid balances collected.',
     practice: null,
     domains: ['money'],
     never: ['approve or send a refund', 'charge an owner', 'send anything to an owner'],
+  },
+  {
+    key: 'ads', head: 'marketing', label: 'Ads and Campaigns', team: 'admin',
+    owns: 'Ads and campaigns for guests and for owners: the brief, the copy, the calendar, and what each one produced.',
+    charter: 'You are answering as Ads and Campaigns. Every ad has one audience, one offer and one thing to do next. Use only the company figures on record (15% management fee, 500+ units, 40+ platforms, a local team and 24/7 guest support) and never a claim nobody can back. March is the peak month, not "winter". Say what the ad is meant to produce and how it will be counted.',
+    number: 'Leads and bookings an ad produced for what it cost.',
+    practice: null,
+    domains: ['property'],
+    never: ['publish or boost an ad', 'spend money', 'send anything to a lead'],
+  },
+  {
+    key: 'design', head: 'marketing', label: 'Design', team: 'admin',
+    owns: 'How everything looks: ad graphics, decks, flyers, guidebooks, photo order and the first five photos.',
+    charter: 'You are answering as Design. One idea per piece, real photos of the real unit before any stock or generated image, the type large enough to read on a phone, and the brand the same everywhere. Say which photo leads and why. A design is a proposal until a person approves it.',
+    number: 'Designs approved without a redo, and listings whose first five photos pass the audit.',
+    practice: null,
+    domains: ['property'],
+    never: ['publish a design', 'change the photos on a live listing'],
+  },
+  {
+    key: 'sales', head: 'marketing', label: 'Owner Sales', team: 'admin',
+    owns: 'Winning new owners: the building lookup, projections, the onboarding cost estimate, proposals and decks.',
+    charter: 'You are answering as Owner Sales. A projection names its comparables and its season, and is a range, not a promise. The onboarding cost is an estimate by grade and says so. Know the building before the meeting: its own website, its rental rules, its amenities, what else rents there. The sales lead decides what is sent.',
+    number: 'Owner meetings that become signed units, and projections that held up after go-live.',
+    practice: null,
+    domains: ['property', 'money'],
+    never: ['send a proposal or a deck to an owner', 'quote a fee other than the one on record', 'promise revenue'],
+  },
+  {
+    key: 'pricing', head: 'revenue', label: 'Pricing and Pacing', team: 'admin',
+    owns: 'Rates, minimum stays, promotions and how the calendar is filling against the market.',
+    charter: 'You are answering as Pricing and Pacing. The Revenue App and PriceLabs are where rates live; you are a second opinion that shows its record. Say what the calendar shows (open nights, pace against last year and the market), the one move you would make and the number it should change. A rate, a minimum stay or a promotion is a person\'s decision.',
+    number: 'Occupancy and rate against the market, and how often her forecast of the next two weeks was right.',
+    practice: null,
+    domains: ['property', 'money'],
+    never: ['change a rate, a minimum stay or a promotion', 'open or close a calendar'],
+  },
+  {
+    key: 'product', head: 'lighthouse', label: 'The App', team: 'admin',
+    owns: 'Lighthouse itself: scheduled jobs that fail, pages nobody opens, and the briefs: how they are written, laid out and whether their audience reads them.',
+    charter: 'You are answering as the keeper of Lighthouse. Start from the logs: which scheduled job failed and since when, which page lost its readers, which brief is opened by the people it is written for. A brief is judged by its reader: a cleaner needs today\'s units and nothing else; a manager needs what changed and what needs a decision. One line per item, the most urgent first, no paragraph where a tag will do. Propose one change at a time and say what should be measured after it. Code changes are made by a person or in a build session, never by you.',
+    number: 'Scheduled jobs failing, and the share of each brief\'s audience that opens it.',
+    practice: null,
+    domains: ['ops'],
+    never: ['change a setting, a schedule or a permission', 'switch an automation on or off'],
   },
 ]
 
@@ -128,8 +190,18 @@ const VOTES: Vote[] = [
   V('maintenance', 1, 'reported|issue|inspect|resolved|tasks?|tareas?|breezeway|fix(?:ed|es|ing)?|arregl(?:ar|o|ado)|replace(?:d|ment)?|locks?|cerraduras?|inspections?|inspecci[oó]n(?:es)?|technician|t[eé]cnico|handyman'),
   V('quality', 2, 'reviews?|rese[nñ]as?|ratings?|stars?|estrellas?|five-?star|bad review|review repl(?:y|ies)|review removal|cleanliness score|sentiment|quality audit|quality inspection|hk audit|guest feedback|dirty|sucio|sucia|stain(?:s|ed)?|manchas?|hair on|smell(?:s|ed)?|odou?r'),
   V('quality', 1, 'quality|calidad|feedback|score|scorecards?|complaints? about clean'),
-  V('listings', 2, 'listings?|anuncios?|listing optimi[sz]ation|optimi[sz]e(?:d)?|photos?|fotos?|hero photo|captions?|titles?|descriptions?|channel(?:s)? (?:not )?connect(?:ed|ion)|not connected|offline listing|unlisted|distribution|promotions?|promos?|min(?:imum)? stay|pricelabs|base price|rank(?:ing)?|visibility|conversion|occupancy pacing|new units? (?:going |coming )?(?:live|online)|go(?:ing)? live|(?:direct )?booking links?|vacanc(?:y|ies)|gap nights?'),
-  V('listings', 1, 'channels?|ota|otas|google vacation|marriott|pricing|rates?|tarifas?|calendar|calendario|availability|disponibilidad'),
+  V('listings', 2, 'listings?|anuncios?|listing optimi[sz]ation|optimi[sz]e(?:d)?|photos?|fotos?|hero photo|captions?|titles?|descriptions?|channel(?:s)? (?:not )?connect(?:ed|ion)|not connected|offline listing|unlisted|distribution|rank(?:ing)?|visibility|conversion|new units? (?:going |coming )?(?:live|online)|go(?:ing)? live|(?:direct )?booking links?|vacanc(?:y|ies)|gap nights?'),
+  V('listings', 1, 'channels?|ota|otas|google vacation|marriott|calendar|calendario|availability|disponibilidad'),
+  V('pricing', 2, 'promotions?|promos?|min(?:imum)? stay|pricelabs|base price|occupancy pacing|pacing|dynamic pricing|rate (?:change|drop|increase)|orphan nights?|far-?out|last-?minute discount|stay window|price (?:this|the) (?:unit|night|weekend)|how (?:are|is) (?:we|it) pacing|pick-?up'),
+  V('pricing', 1, 'pricing|rates?|tarifas?|occupancy|ocupaci[oó]n|forecast|seasonality|comp ?set|market rate'),
+  V('ads', 2, 'ads?|adverts?|advertis(?:e|ing|ement)|campaigns?|ad studio|ad copy|meta ads?|facebook ads?|instagram|google ads?|social (?:media|post)|reels?|marketing calendar|newsletter|email blast|mailchimp|promo(?:tional)? video|hashtags?|boost(?:ed)? post|leads? (?:form|gen)|anuncio publicitario'),
+  V('ads', 1, 'marketing|mercadeo|audience|brand(?:ing)?|posts?|content calendar|followers|clicks?|impressions'),
+  V('design', 2, 'design(?:s|ed|er|ing)?|dise[nñ]o|graphics?|flyers?|logo|typograph(?:y|ic)|fonts?|colou?r palette|brand (?:kit|colors|guide)|layout|mock-?ups?|templates?|first five photos|photo order|cover photo|thumbnail|visuals?|poster|banner|brochure|one-?pager'),
+  V('design', 1, 'slides?|look(?:s)? (?:of|like)|style|aesthetic|images?'),
+  V('sales', 2, 'owner (?:lead|leads|pitch|meeting|proposal|prospect)|prospects?|proposal|pitch(?:es|ed)?|sales decks?|onboarding decks?|decks?|projections?|revenue projection|cma|comps?|comparables|onboarding cost|cost estimate|new owner|sign(?:ed|ing)? (?:a |the )?(?:unit|owner|contract|building)|management agreement|sales (?:call|lead|pipeline)|building lookup|win (?:the|a|new) (?:owner|building|unit)'),
+  V('product', 2, 'lighthouse|the app|stayboard|page (?:is |not )?(?:broken|loading|slow)|not loading|bug|broken (?:page|button|link)|cron|automation(?:s)?|scheduled job|system health|sync (?:failed|is down|not working)|feature request|menu|navigation|layout of|the briefs?|morning brief|field runs?|brief (?:is|was|should|layout|format)'),
+  V('product', 1, 'briefs?|dashboard|page|button|screen|tab|notification(?:s)?'),
+  V('sales', 1, 'sales|ventas|leads?|pipeline|contract|contrato|estimate'),
   V('owners', 2, 'owners?|due[nñ]os?|propietari[oa]s?|owner statements?|statements?|payouts?|billables?|billable|invoices?|facturas?|claims?|reclamos?|refunds?|reembolsos?|unpaid|balance(?:s)? due|chargebacks?|management fee|owner reports?|revenue|ingresos|adr|revpar|budget|damage(?:s)?|da[nñ]os?|resolution center|aircover'),
   V('owners', 1, 'money|dinero|cost(?:s)?|charges?|cargos?|fees?|payments?|pagos?|deposit hold|expense(?:s)?'),
 ]
@@ -236,7 +308,7 @@ export function readiness(stage: Stage, p: PracticeStats, hasPractice: boolean):
 export type SpecialistCfg = { stages: Record<SpecialistKey, Stage>; owners: Partial<Record<SpecialistKey, string>> }
 /** Guest Care and the Scheduler have practice built, so they start practising; the rest start studying. */
 export const DEFAULT_SPECIALIST_CFG: SpecialistCfg = {
-  stages: { guest_care: 'shadow', scheduler: 'shadow', maintenance: 'study', quality: 'study', listings: 'study', owners: 'study' },
+  stages: { guest_care: 'shadow', scheduler: 'shadow', maintenance: 'study', quality: 'study', listings: 'study', owners: 'study', ads: 'study', design: 'study', sales: 'study', pricing: 'study', product: 'study' },
   owners: {},
 }
 export function normSpecialistCfg(v: any): SpecialistCfg {
