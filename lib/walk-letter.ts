@@ -184,9 +184,10 @@ export function cleanDoc(raw: any): LetterDoc {
 }
 
 const FONT = 'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1c1c1a'
-const H2 = 'font-size:16px;margin:24px 0 10px;padding-top:16px;border-top:1px solid #e6e4df'
+// Weight, family and list marks are said outright: a mail program has its defaults, the editor page's preview has others.
+const H2 = 'font-size:16px;font-weight:700;font-family:inherit;margin:24px 0 10px;padding-top:16px;border-top:1px solid #e6e4df'
 const MUTED = 'color:#6b6a66'
-const photoRow = (urls: string[]) => urls.length ? `<div style="margin:8px 0 2px">${urls.map(u => `<a href="${esc(u)}"><img src="${esc(thumbUrl(u, '520x390'))}" alt="" width="260" height="195" style="width:260px;max-width:48%;height:auto;border-radius:8px;margin:0 6px 6px 0;border:1px solid #e6e4df"></a>`).join('')}</div>` : ''
+const photoRow = (urls: string[]) => urls.length ? `<div style="margin:8px 0 2px">${urls.map(u => `<a href="${esc(u)}"><img src="${esc(thumbUrl(u, '520x390'))}" alt="" width="260" height="195" style="display:inline-block;vertical-align:top;width:260px;max-width:46%;height:auto;border-radius:8px;margin:0 6px 6px 0;border:1px solid #e6e4df"></a>`).join('')}</div>` : ''
 const stop = (t: string) => (/[.!?]$/.test(t) ? t : t + '.')
 
 /** The document as the email: ready to sit in a mailbox as a draft. */
@@ -195,12 +196,12 @@ export function letterHtml(d: LetterDoc, opts: LetterOpts = {}): string {
   const parts: string[] = []
   if (opts.sample) parts.push(`<p style="margin:0 0 12px;padding:8px 12px;border-radius:8px;background:#f9eeda;color:#633806;font-size:13px"><b>SAMPLE.</b> This is what ownership receives after a walk. The answers below are illustrative; the real ones come from the walk in the field app.</p>`)
   if (d.kicker) parts.push(`<p style="margin:0;font-size:13px;${MUTED}">${esc(d.kicker)}</p>`)
-  if (d.heading) parts.push(`<h1 style="font-size:22px;line-height:1.25;margin:2px 0 18px">${esc(d.heading)}</h1>`)
+  if (d.heading) parts.push(`<h1 style="font-size:22px;font-weight:700;font-family:inherit;line-height:1.25;margin:2px 0 18px">${esc(d.heading)}</h1>`)
   parts.push(`<p style="margin:0 0 10px">${d.greeting ? 'Hi ' + esc(d.greeting) : 'Hello'},</p>`)
   if (d.intro) parts.push(`<p style="margin:0">${esc(d.intro)}</p>`)
-  if (d.fresh.length) parts.push(`<h2 style="${H2}">New this week</h2><ol style="margin:0;padding-left:22px">${d.fresh.map(x => `<li style="margin:0 0 14px"><b>${esc(x.title)}</b>${x.detail ? '<br>' + esc(stop(x.detail)) : ''}${photoRow(x.photos)}</li>`).join('')}</ol>`)
-  if (d.open.length) parts.push(`<h2 style="${H2}">Still open</h2><ul style="margin:0;padding-left:22px">${d.open.map(x => `<li style="margin:0 0 8px"><b>${esc(x.title)}</b>${x.stands ? '<br>' + esc(stop(x.stands)) : ''}${x.since ? ` <span style="${MUTED};font-size:13px">${x.stands ? '' : '<br>'}Reported ${esc(longDay(x.since))}.</span>` : ''}</li>`).join('')}</ul>`)
-  if (d.fixed.length) parts.push(`<h2 style="${H2}">Fixed</h2><ul style="margin:0;padding-left:22px">${d.fixed.map(x => `<li style="margin:0 0 8px"><b>${esc(x.title)}</b>${x.detail ? '<br>' + esc(stop(x.detail)) : ''}</li>`).join('')}</ul>`)
+  if (d.fresh.length) parts.push(`<h2 style="${H2}">New this week</h2><ol style="margin:0;padding-left:22px;list-style:decimal outside">${d.fresh.map(x => `<li style="margin:0 0 14px"><b>${esc(x.title)}</b>${x.detail ? '<br>' + esc(stop(x.detail)) : ''}${photoRow(x.photos)}</li>`).join('')}</ol>`)
+  if (d.open.length) parts.push(`<h2 style="${H2}">Still open</h2><ul style="margin:0;padding-left:22px;list-style:disc outside">${d.open.map(x => `<li style="margin:0 0 8px"><b>${esc(x.title)}</b>${x.stands ? '<br>' + esc(stop(x.stands)) : ''}${x.since ? ` <span style="${MUTED};font-size:13px">${x.stands ? '' : '<br>'}Reported ${esc(longDay(x.since))}.</span>` : ''}</li>`).join('')}</ul>`)
+  if (d.fixed.length) parts.push(`<h2 style="${H2}">Fixed</h2><ul style="margin:0;padding-left:22px;list-style:disc outside">${d.fixed.map(x => `<li style="margin:0 0 8px"><b>${esc(x.title)}</b>${x.detail ? '<br>' + esc(stop(x.detail)) : ''}</li>`).join('')}</ul>`)
   if (d.good) parts.push(`<p style="margin:22px 0 0">${esc(d.good)}</p>`)
   if (opts.listLink) parts.push(`<p style="margin:16px 0 0"><a href="${esc(opts.listLink)}" style="display:inline-block;background:#1c1c1a;color:#ffffff;font-weight:600;font-size:14px;text-decoration:none;padding:10px 16px;border-radius:8px">See every open item and where it stands</a></p>`)
   if (d.closing) parts.push(`<p style="margin:16px 0 0">${esc(d.closing)}</p>`)

@@ -122,7 +122,7 @@ export function WalkLetterEditor({ code }: { code: string }) {
                     <button type="button" className={icon} title="Move down" disabled={i === doc.fresh.length - 1} onClick={() => edit({ fresh: move(doc.fresh, i, 1) })}><ArrowDown size={13} /></button>
                     <button type="button" className={icon} title="Take it out of this email (it stays on the list)" onClick={() => edit({ fresh: doc.fresh.filter((_, k) => k !== i) })}><X size={13} /></button>
                   </div>
-                  <textarea className={inp} rows={2} value={x.detail} onChange={e => editFresh(i, { detail: e.target.value })} placeholder="What was seen and what it needs" aria-label={'Item ' + (i + 1) + ' detail'} />
+                  <textarea className={inp} rows={3} value={x.detail} onChange={e => editFresh(i, { detail: e.target.value })} placeholder="What was seen and what it needs" aria-label={'Item ' + (i + 1) + ' detail'} />
                   {x.unsure ? <p className="text-[11.5px] text-amber-800">Worded from the photos, because the walker left no note. Check it says the right thing.</p> : null}
                   {x.photos.length ? <div className="flex gap-1.5 flex-wrap items-end">
                     {x.photos.map(u => <button type="button" key={u} onClick={() => editFresh(i, { photos: x.photos.filter(p => p !== u) })} title="In the email. Tap to take it out." className="relative rounded-lg overflow-hidden border-2 border-ink"><img src={thumbUrl(u, '200x150')} alt="" className="h-[66px] w-[88px] object-cover block" /><span className="absolute top-0.5 right-0.5 h-4 w-4 rounded-full bg-ink text-white inline-flex items-center justify-center"><X size={10} /></span></button>)}
