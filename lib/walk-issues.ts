@@ -15,7 +15,7 @@ import { textOf } from './anthropic-text'
 import { modelPairFor } from './ai-models'
 import {
   ISSUES_KEY, ISSUE_CODES_KEY, cleanList, listView, cleanPlain, fallbackPlain, plainBrief, writerPhoto, PLAIN_SYSTEM,
-  WRITER_PHOTOS_PER_LINE, WRITER_PHOTOS_MAX, type IssueList, type ListView, type TaskLite, type Flagged, type Plain,
+  writerPhotoCount, WRITER_PHOTOS_MAX, type IssueList, type ListView, type TaskLite, type Flagged, type Plain,
 } from './walk-issues-rules'
 
 const TASK = 'walk-plain'
@@ -78,7 +78,7 @@ export async function writePlain(a: { programName: string; place: string; date: 
   const content: any[] = [{ type: 'text', text: plainBrief(a) }]
   let photos = 0
   for (const f of a.flagged) {
-    const mine = f.photos.slice(0, WRITER_PHOTOS_PER_LINE).filter(() => photos < WRITER_PHOTOS_MAX)
+    const mine = f.photos.slice(0, writerPhotoCount(f)).filter(() => photos < WRITER_PHOTOS_MAX)
     if (!mine.length) continue
     content.push({ type: 'text', text: `Photos for line ${f.n}:` })
     for (const u of mine) { if (photos >= WRITER_PHOTOS_MAX) break; content.push({ type: 'image', source: { type: 'url', url: writerPhoto(u) } }); photos++ }

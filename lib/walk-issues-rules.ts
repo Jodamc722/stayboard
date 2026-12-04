@@ -225,8 +225,8 @@ export function saveIssue(list: IssueList, input: any, today: string, id?: strin
   const cur = list.items.find(i => i.id === str(input?.id))
   const merged = cur ? { ...cur, ...input, id: cur.id, source: cur.source, reportCode: cur.reportCode } : { ...input, id: newIssueId(id), source: 'manual', reportCode: '', raisedOn: day(input?.raisedOn) || today }
   if (merged.state === 'done' && !day(merged.doneOn)) merged.doneOn = today
-  // A person has put it in their own words: it is no longer a guess.
-  if (cur && (input?.title !== undefined || input?.detail !== undefined)) merged.unsure = false
+  // A person has put it in their own words: it is no longer a guess, unless they say it still is.
+  if (cur && (input?.title !== undefined || input?.detail !== undefined) && input?.unsure === undefined) merged.unsure = false
   const issue = cleanIssue({ ...merged, updatedAt: new Date().toISOString() })
   if (!issue) return { list, error: 'An item needs a title.' }
   return { list: { ...list, items: cur ? list.items.map(i => (i.id === issue.id ? issue : i)) : list.items.concat([issue]) }, issue }
@@ -248,7 +248,7 @@ kind:
 title: what and where in at most eight plain words, like "Rust on the rooftop A/C units" or "Weeds in the planting beds". Never the checklist wording. No trailing full stop.
 detail: one or two short sentences on what was seen and what it needs. Plain words, no jargon, no checklist phrases, no staff handles (write "Gehron", never "@gehron"). Say where on the property using the section name when it helps ("rear building (3024)").
 
-Use only what the note and the photos show. Do not invent a cause, a cost or a date. If a line was answered NO with no note and the photos do not make the problem clear, write what the line covers in plain words, say it was marked for a closer look, and set "unsure": true. Also set "unsure": true whenever you are guessing from photos alone.
+Use only what the note and the photos show. Do not invent a cause, a cost, a date or a company name. Write as the management company speaking to the owner: never "I", never "the photos show", "the note says", "this line" or "the checklist". If a line was answered NO with no note, look hard at its photos and describe the wear or damage you can see (staining, rot, rust, weeds, cracks, something broken or missing). If nothing is clearly wrong in them, name the part of the property in the title and make the detail exactly "Marked for a closer look on this week's walk. We are confirming what it needs." Set "unsure": true whenever the words come from photos alone.
 If the note covers two different things, write about the one that needs attention.
 
 sameAs: if a flagged line is the same problem as one of the OPEN ITEMS listed (same thing, same place), put that item's id, else "".
@@ -270,6 +270,9 @@ export function writerPhoto(url: string): string {
   const m = /^https:\/\/s3\.amazonaws\.com\/brzw-photos\/([A-Za-z0-9._-]+)$/.exec(str(url))
   return m ? 'https://images.breezeway.io/640x640xfill/brzw-photos/' + m[1] : str(url)
 }
-/** Photos per line and in all that one writing may look at. */
-export const WRITER_PHOTOS_PER_LINE = 2
-export const WRITER_PHOTOS_MAX = 20
+/**
+ * Photos one writing may look at: two a line, four when a line was marked NO with no note (the
+ * photos are then all there is to go on), twenty-four in all.
+ */
+export const writerPhotoCount = (f: Pick<Flagged, 'answer' | 'note'>) => (f.answer === 'NO' && !str(f.note) ? 4 : 2)
+export const WRITER_PHOTOS_MAX = 24

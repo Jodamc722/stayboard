@@ -91,7 +91,7 @@ export type Letter = {
   /** Who put the lines into plain words: 'ai', or 'own words' (and why) when the lines spoke for themselves. */
   writer?: string; writerWhy?: string
 }
-export type LetterOpts = { greeting?: string; listLink?: string; walkLink?: string; sign?: LetterSign; sample?: boolean }
+export type LetterOpts = { greeting?: string; listLink?: string; sign?: LetterSign; sample?: boolean }
 
 /** What passed with nothing to add, and how much of the walk was answered. */
 export function goodOrder(items: LetterItem[]): { clean: number; sections: string[]; answered: number; unanswered: number } {
@@ -142,13 +142,13 @@ export function letterHtml(l: Letter, opts: LetterOpts = {}): string {
     const where = [x.status && x.status !== 'Open' ? x.status : '', x.note].filter(Boolean).join('. ')
     return `<li style="margin:0 0 6px"><b>${esc(stop(x.title))}</b>${where ? ' ' + esc(stop(where)) : ''}${x.since ? ` <span style="${MUTED}">Reported ${esc(longDay(x.since))}.</span>` : ''}</li>`
   }).join('')}</ul>`)
-  if (l.fixed.length) parts.push(`<h2 style="${H2}">Fixed</h2><ul style="margin:0;padding-left:22px">${l.fixed.map(x => `<li style="margin:0 0 6px"><b>${esc(stop(x.title))}</b>${x.detail ? ' ' + esc(stop(x.detail)) : ''}${x.on ? ` <span style="${MUTED}">${esc(longDay(x.on))}.</span>` : ''}</li>`).join('')}</ul>`)
-  if (l.clean) parts.push(`<p style="margin:18px 0 0">${l.fresh.length ? 'Everything else' : 'Everything'} we checked was in good order${l.sections.length ? ': ' + esc(l.sections.join(', ').toLowerCase()) : ''}.</p>`)
+  if (l.fixed.length) parts.push(`<h2 style="${H2}">Fixed</h2><ul style="margin:0;padding-left:22px">${l.fixed.map(x => `<li style="margin:0 0 6px"><b>${esc(stop(x.title))}</b>${x.detail ? ' ' + esc(stop(x.detail)) : ''}${x.on ? ' Done ' + esc(longDay(x.on)) + '.' : ''}</li>`).join('')}</ul>`)
+  // One line for what passed. The checklist's section names are the walker's words, so they stay out.
+  if (l.clean) parts.push(`<p style="margin:18px 0 0">${l.fresh.length ? 'Everything else' : 'Everything'} we checked on the walk was in good order.</p>`)
   if (opts.listLink) parts.push(`<p style="margin:14px 0 0">Every open item and where it stands, kept up to date between these emails: <a href="${esc(opts.listLink)}" style="color:#185fa5">${esc(l.programName)} open items</a></p>`)
   if (l.fresh.length || l.open.length) parts.push(`<p style="margin:14px 0 0">Please let us know which of these you would like us to handle, and we will schedule accordingly.</p>`)
   parts.push(`<p style="margin:16px 0 0">Thank you,<br>${esc(sign ? sign.first : 'Stay Hospitality')}</p>`)
   if (sign && sign.lines.length) parts.push(`<p style="margin:14px 0 0;font-size:13px;color:#4a4946;line-height:1.45">${sign.lines.map((x, i) => (i === 0 ? '<b>' + esc(x) + '</b>' : esc(x))).join('<br>')}</p>`)
-  if (opts.walkLink) parts.push(`<p style="margin:14px 0 0;font-size:12px"><a href="${esc(opts.walkLink)}" style="${MUTED}">The full walk, line by line with every photo</a></p>`)
   return `<div style="${FONT};max-width:640px;font-size:14px;line-height:1.55">${parts.join('\n')}</div>`
 }
 

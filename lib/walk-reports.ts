@@ -411,7 +411,7 @@ async function letterFor(r: WalkReport): Promise<{ letter: Letter; listLink: str
 export async function reportEmailHtml(r: WalkReport, greeting = ''): Promise<{ subject: string; html: string; letter: Letter; listLink: string }> {
   const sample = r.programId.indexOf('sample:') === 0
   const { letter, listLink } = await letterFor(r)
-  return { subject: letterSubject(letter), html: letterHtml(letter, { greeting, listLink, walkLink: APP() + '/walks/' + r.code, sign: SIGN, sample }), letter, listLink }
+  return { subject: letterSubject(letter), html: letterHtml(letter, { greeting, listLink, sign: SIGN, sample }), letter, listLink }
 }
 
 async function emailReport(r: WalkReport, to: string[], greeting = '') {
@@ -754,6 +754,15 @@ export async function rewriteReport(code: string, opts: { noFix?: boolean } = {}
   await saveReport(r)
   const d = await redraftReport(code)
   return { ok: true, by: r.plain?.by, why: r.plain?.why, fresh: r.plain?.fresh.length, fixed: r.plain?.fixed.length, draft: d.ok ? d.how : d.error }
+}
+
+/** A person rewords what the walker said was fixed on one walk (the "Fixed" lines of its letter that are not items on the list). */
+export async function saveReportFixed(code: string, fixed: any): Promise<{ ok: boolean; error?: string }> {
+  const r = await getReport(code)
+  if (!r || !r.plain) return { ok: false, error: 'no such report, or it has no plain words yet' }
+  r.plain.fixed = (Array.isArray(fixed) ? fixed : []).map((f: any) => ({ title: str(f?.title).replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '').slice(0, 110), detail: str(f?.detail).replace(/\s+/g, ' ').trim().slice(0, 400) })).filter(f => f.title).slice(0, 12)
+  await saveReport(r)
+  return { ok: true }
 }
 
 /** A person adds an item to a program's list, or changes one. */

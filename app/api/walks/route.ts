@@ -5,6 +5,7 @@
 //   issue-save  { programId, issue }  add an item to the list, or change one (words, status line,
 //                             Breezeway task, done, hidden)
 //   issue-raise { programId, id }     raise the maintenance task for an item that has none
+//   fixed   { code, fixed? }  what the walker said was fixed on that walk: read it, or reword it
 //   redraft { code }          write the letter again from the list, into the same waiting draft
 //   rewrite { code, noFix? }  put the walk into plain words again, then redraft
 //   file    { taskId }        build (or rebuild with force) the report for a finished Breezeway task;
@@ -15,7 +16,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { retrieveBreezewayTask, breezewayConfigured } from '@/lib/breezeway'
-import { listReports, walkReportForTask, resendReport, sendWeeklyDigests, sampleReportForTask, lookAtWalk, redraftReport, rewriteReport, saveProgramIssue, raiseTaskForIssue } from '@/lib/walk-reports'
+import { listReports, getReport, walkReportForTask, resendReport, sendWeeklyDigests, sampleReportForTask, lookAtWalk, redraftReport, rewriteReport, saveProgramIssue, raiseTaskForIssue, saveReportFixed } from '@/lib/walk-reports'
 import { issuesView } from '@/lib/walk-issues'
 
 export const dynamic = 'force-dynamic'
@@ -51,6 +52,12 @@ export async function POST(req: NextRequest) {
   }
   if (op === 'issue-raise') {
     const r = await raiseTaskForIssue(str(body?.programId), str(body?.id), str(gate.access.email) || 'upkeep')
+    return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+  }
+  // What the walker said was fixed on one walk: read it (no `fixed`), or reword it.
+  if (op === 'fixed') {
+    if (body?.fixed === undefined) { const r = await getReport(str(body?.code)); return NextResponse.json({ ok: !!r, fixed: r?.plain?.fixed || [] }, { status: r ? 200 : 404 }) }
+    const r = await saveReportFixed(str(body?.code), body.fixed)
     return NextResponse.json(r, { status: r.ok ? 200 : 400 })
   }
   if (op === 'redraft') {
