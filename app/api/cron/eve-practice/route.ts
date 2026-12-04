@@ -29,7 +29,7 @@ async function run(req: NextRequest) {
   if (!allowed.ok) return allowed.res
   const human = !!allowed.access
   if (!allowed.viaSecret && !human) {
-    const skip = await tooSoon(new URL(req.url).searchParams.get('phase') === 'study' ? 'eve-deep-study' : new URL(req.url).searchParams.get('phase') === 'outside' ? 'eve-outside-study' : 'eve-practice', 50)
+    const skip = await tooSoon(new URL(req.url).searchParams.get('phase') === 'study' ? 'eve-deep-study' : new URL(req.url).searchParams.get('phase') === 'outside' ? 'eve-outside-study' : new URL(req.url).searchParams.get('phase') === 'weekly' ? 'eve-weekly-recs' : 'eve-practice', 50)
     if (skip) return NextResponse.json({ ok: true, ...skip })
   }
   const sp = new URL(req.url).searchParams
@@ -43,6 +43,12 @@ async function run(req: NextRequest) {
     const st = await (await import('@/lib/eve/deep-study')).runDeepStudy({ limit, deadline: t0 + 270_000, only: String(sp.get('only') || '') || undefined })
     recordRun({ name: 'eve-deep-study', ok: st.ok, itemCount: st.learned.rules + st.learned.insights, detail: st, error: st.error || null, ms: st.ms } as any)
     return NextResponse.json({ ok: st.ok, study: st, ms: Date.now() - t0 })
+  }
+  // MONDAY'S RECOMMENDATIONS (?phase=weekly): one plain email to Jon (lib/eve/weekly-recs.ts). No model call.
+  if (phase === 'weekly') {
+    const w = await (await import('@/lib/eve/weekly-recs')).runWeeklyRecs(new URL(req.url).origin, { preview: sp.get('preview') === '1', test: human && sp.get('test') === '1' })
+    recordRun({ name: 'eve-weekly-recs', ok: w.ok, itemCount: w.recs.length, detail: { skipped: w.skipped || null, to: w.to, recs: w.recs.map(r => r.what) }, error: w.error || null, ms: Date.now() - t0 } as any)
+    return NextResponse.json({ ok: w.ok, weekly: { ...w, html: sp.get('preview') === '1' ? w.html : undefined }, ms: Date.now() - t0 })
   }
   // HER OUTSIDE READING (?phase=outside): the next subjects on the reading list, searched on the web.
   if (phase === 'outside') {

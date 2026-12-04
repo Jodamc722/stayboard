@@ -137,6 +137,10 @@
       "schedule": "5 9 * * *"
     },
     {
+      "path": "/api/cron/eve-practice?phase=weekly",
+      "schedule": "5 12 * * 1"
+    },
+    {
       "path": "/api/cron/claims",
       "schedule": "8 12,13 * * *"
     },
