@@ -196,6 +196,10 @@ export const AI_TASKS: AiTask[] = [
   { key: 'clean-invoice-read', title: 'Cleaning invoices — reading the lines', group: 'Operations', def: 'sonnet',
     what: 'Reads an uploaded cleaning invoice (PDF, photo or spreadsheet) into lines: date, unit, service, amount, plus the vendor, number and period.',
     matters: 'Every line is then checked against the cleans on record. A misread unit or date becomes a false flag the office has to clear by hand. One call per upload.' },
+  // The owner letter for a walk (Jon, 2026-12-04: "I don't understand the issues at all. Can we make it clean and easy to understand").
+  { key: 'walk-plain', title: 'Walk letter — the flagged lines in plain words', group: 'Operations', def: 'sonnet', background: true,
+    what: 'Reads the lines a walker flagged on a property walk (the checklist line, the answer, the note, two photos a line) and writes each as a short title and a sentence an owner can read, says which were fixed and which are the same as an item already open.',
+    matters: 'The words go into the weekly letter to the owners and onto their live list of open items. Both are drafts a person approves, and a guess is marked for a person to reword. One call per walk, about twenty small photos.' },
   // Vendor work (Jon, 2026-12-02): the receipt attached to an owner charge is read for who did the work.
   { key: 'vendor-receipt-read', title: 'Vendors — reading a receipt for who did the work', group: 'Operations', def: 'haiku', background: true,
     what: 'Reads page one of the receipt or invoice attached to an owner statement charge: the business that issued it, its phone and email, the invoice number, the date, the total and what was done. Says whether it is an outside vendor, a shop receipt or our own staff.',

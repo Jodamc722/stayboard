@@ -82,7 +82,11 @@ export type Place = {
  * property manager): the owner email is addressed to them too. `greeting` is who the letter greets
  * ("Tom and Danielle"); empty greets nobody by name.
  */
-export type ProgramReport = { mode: 'off' | 'issues' | 'always'; weekly: boolean; owners: boolean; to: string[]; review: boolean; also?: string[]; greeting?: string }
+export type ProgramReport = {
+  mode: 'off' | 'issues' | 'always'; weekly: boolean; owners: boolean; to: string[]; review: boolean; also?: string[]; greeting?: string
+  /** Things the letter's writer must know about this place and cannot see: "There is no jacuzzi. The square sunken area by the pool is a sunken lounge." */
+  facts?: string
+}
 export type Program = {
   id: string
   name: string
@@ -182,7 +186,7 @@ export function reportOf(p: Pick<Program, 'report'> | null | undefined): Program
   const to = (Array.isArray(r.to) ? r.to : []).map((x: any) => str(x).trim().toLowerCase()).filter((x: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)).slice(0, 20)
   // review defaults ON: a report never reaches an owner unless someone switched approval off on purpose.
   const also = (Array.isArray(r.also) ? r.also : []).map((x: any) => str(x).trim().toLowerCase()).filter((x: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)).slice(0, 20)
-  return { mode, weekly: !!r.weekly, owners: r.owners !== false, to: Array.from(new Set(to)) as string[], review: r.review !== false, also: Array.from(new Set(also)) as string[], greeting: str(r.greeting).replace(/\s+/g, ' ').trim().slice(0, 80) }
+  return { mode, weekly: !!r.weekly, owners: r.owners !== false, to: Array.from(new Set(to)) as string[], review: r.review !== false, also: Array.from(new Set(also)) as string[], greeting: str(r.greeting).replace(/\s+/g, ' ').trim().slice(0, 80), facts: str(r.facts).replace(/[ \t]+/g, ' ').trim().slice(0, 1200) }
 }
 
 /**

@@ -201,6 +201,28 @@ export async function draftGmail(opts: {
 }
 
 /**
+ * REPLACE what a waiting draft says, in place. The draft keeps its id, so whatever is watching for
+ * it to be sent (lib/walk-reports settleDrafts) keeps watching the same one, and no second draft is
+ * left beside it. 'gone' = the draft is no longer there (sent or discarded): nothing was written.
+ */
+export async function updateGmailDraft(opts: { fromEmail: string; draftId: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; html: string }): Promise<{ ok: boolean; gone?: boolean; error?: string }> {
+  const to = opts.to.map(t => String(t || '').trim()).filter(Boolean)
+  if (!to.length) return { ok: false, error: 'no recipients' }
+  const { token, error } = await accessTokenFor(opts.fromEmail)
+  if (!token) return { ok: false, error }
+  const raw = buildRaw({ to, cc: opts.cc, bcc: opts.bcc, subject: opts.subject, html: opts.html })
+  try {
+    const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/drafts/' + encodeURIComponent(opts.draftId), {
+      method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: { raw: rawToB64url(raw) } }), cache: 'no-store',
+    })
+    if (r.ok) return { ok: true }
+    if (r.status === 404) return { ok: false, gone: true, error: 'the draft is no longer in Drafts' }
+    return { ok: false, error: `Gmail draft update failed (${r.status}): ${(await r.text().catch(() => '')).slice(0, 300)}` }
+  } catch (e: any) { return { ok: false, error: String(e?.message || e) } }
+}
+
+/**
  * Is a draft still sitting in Drafts? In Gmail, SENDING a draft deletes the draft object (the
  * message moves to Sent) — so "the draft is gone" is the observable fact that someone acted on it.
  * Returns 'exists' | 'gone' | 'error'.

@@ -13,6 +13,7 @@ import { Loader2, Plus, Play, Pause, Pencil, Trash2, X, Search, Building2, Home,
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
 import { Tag, LeanEmpty } from '@/components/lean'
 import type { Program, Place, PlacePlan, Person, ProgramReport } from '@/lib/site-programs'
+import { WalkIssues } from '@/components/WalkIssues'
 
 const URL_MAIN = '/api/upkeep/programs?options=1'
 const DAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
@@ -55,6 +56,13 @@ function reportText(r: ProgramReport | undefined) {
 // THE LAST REPORTS OF A PROGRAM (lib/walk-reports) — one line each, the owners' link beside it.
 function Reports({ program }: { program: Program }) {
   const [open, setOpen] = useState(false)
+  const [again, setAgain] = useState<Record<string, string>>({})
+  // Write the letter again from the list of open items, into the same waiting draft.
+  const redraft = async (code: string) => {
+    setAgain(a => ({ ...a, [code]: 'Writing…' }))
+    const r = await fetch('/api/walks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'redraft', code }) }).then(async x => ({ ok: x.ok, j: await x.json().catch(() => ({})) })).catch(() => ({ ok: false, j: {} as any }))
+    setAgain(a => ({ ...a, [code]: r.ok ? 'Draft updated' : String(r.j?.error || 'Not written') }))
+  }
   const { data, loading } = useCachedFetch<{ reports: ReportRow[] }>(open ? '/api/walks?program=' + encodeURIComponent(program.id) + '&limit=10' : null, { ttl: 60_000 })
   const rows = data?.reports || []
   return (
@@ -71,6 +79,7 @@ function Reports({ program }: { program: Program }) {
                 <Tag tone={r.issues ? 'rose' : 'slate'}>{r.issues} issue{r.issues === 1 ? '' : 's'}</Tag>
                 {r.open ? <Tag tone="amber">{r.open} not done</Tag> : null}
                 {r.mail === 'draft' ? <Tag tone="violet" title="The owner email is in the Lighthouse mailbox's Gmail Drafts, waiting for approval">Awaiting approval</Tag> : r.mail === 'sent' ? <Tag tone="emerald">Sent to owners</Tag> : null}
+                {r.mail === 'draft' ? <button type="button" onClick={() => redraft(r.code)} disabled={again[r.code] === 'Writing…'} className="text-[12px] font-semibold text-ink hover:underline disabled:opacity-50" title="Write the letter again from the open items as they are now, into the same draft">{again[r.code] || 'Write the letter again'}</button> : null}
                 <a href={'/walks/' + r.code} target="_blank" rel="noreferrer" className="text-muted hover:text-ink" title="Open the report (the owners' link)"><ExternalLink size={13} /></a>
               </li>
             ))}
@@ -206,6 +215,7 @@ export function UpkeepPrograms({ focusId, onChanged }: { focusId?: string; onCha
               {!p.places.length ? <li className="px-3 py-3 text-[12.5px] text-muted">No places yet — Edit to add a building or unit.</li> : null}
             </ul>
             {p.report && (p.report.mode !== 'off' || p.report.weekly) ? <Reports program={p} /> : null}
+            {p.report && (p.report.mode !== 'off' || p.report.weekly) ? <WalkIssues programId={p.id} canEdit /> : null}
           </section>
         )
       })}
@@ -378,7 +388,7 @@ function Editor({ initial, options, busy, err, onCancel, onSave, onDelete }: {
           </div>
           {report.mode !== 'off' || report.weekly ? (
             <>
-              <p className="text-[11.5px] text-muted">Every finished walk becomes a letter to the owners, written from that one checklist: what needs attention with its photo and note, what the walker noted, and what is still open from earlier walks. It also gets a report with its own link, and a failed line raises a maintenance task for the program&rsquo;s people.</p>
+              <p className="text-[11.5px] text-muted">Every finished walk becomes a letter to the owners, written from that one checklist. Each line the walker flagged is put into plain words as an item on the place&rsquo;s list of open items: the letter says what is new, what is still open and what was fixed, and links the live list. A new item raises a maintenance task for the program&rsquo;s people.</p>
               <div className="flex gap-1.5 flex-wrap items-center">
                 <button onClick={() => setReport({ review: !report.review })} className={chip(report.review)} title="On: the owner email is written as a draft in the Lighthouse mailbox and you get a note; you read it and press Send. Off: it goes to the owners on its own.">{report.review ? '✓ ' : ''}I approve each one before it goes out</button>
                 <span className="mx-1 h-5 w-px bg-line" />
@@ -395,6 +405,7 @@ function Editor({ initial, options, busy, err, onCancel, onSave, onDelete }: {
                 <label className="flex items-center gap-1.5 h-7 rounded-full border border-line px-2.5"><span className="text-[11.5px] text-muted">Hi</span>
                   <input value={report.greeting || ''} onChange={e => setReport({ greeting: e.target.value })} placeholder="names the letter greets" aria-label="Who the letter greets" className="w-[170px] bg-transparent text-[12px] outline-none" /></label>
               </div>
+              <textarea value={report.facts || ''} onChange={e => setReport({ facts: e.target.value })} rows={2} placeholder="Facts the letter's writer must know about this place and cannot see, in plain sentences. For example: there is no jacuzzi; the square sunken area by the pool is a sunken lounge." aria-label="Facts about the place for the letter's writer" className="w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-[12px] outline-none focus:ring-2 focus:ring-ink/10" />
               <p className="text-[11px] text-muted">Owners come from the Guesty owner records on the place&rsquo;s units. Emails go out from the Lighthouse mailbox (jon@stay-hospitality.com).{report.review ? ' With approval on, each letter is drafted there addressed to the owners, and the dark addresses above (else the mailbox) get it to read first, with a note that it is waiting. Sending the draft is the approval.' : ''} A weekly walk nobody finished is looked at two days after its day: enough answered and the letter is drafted from it as it stands, otherwise a note says there is no walk yet.</p>
             </>
           ) : null}
