@@ -42,6 +42,10 @@ export async function POST(req: NextRequest) {
       recordRun({ name: 'eve-corroborate', ok: c.ok, itemCount: c.checked, detail: { ...c, by }, error: c.error || null, ms: c.ms } as any)
       return NextResponse.json({ ok: c.ok, corroborate: c })
     }
+    if (String(body?.phase) === 'weekly') {
+      const w = await (await import('@/lib/eve/weekly-recs')).runWeeklyRecs(new URL(req.url).origin, { test: body?.send === true, preview: body?.send !== true })
+      return NextResponse.json({ ok: w.ok, weekly: w })
+    }
     if (String(body?.phase) === 'app') {
       const a = await (await import('@/lib/eve/app-study')).runAppStudy()
       recordRun({ name: 'eve-app-study', ok: a.ok, itemCount: a.broken.length, detail: { broken: a.broken.map(b => b.name), by }, error: a.error || null, ms: Date.now() - t0 } as any)
