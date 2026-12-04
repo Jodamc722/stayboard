@@ -28,7 +28,7 @@ type Snap = {
   records: { checked: number; confirmed: number; contradicted: number; lastAt: string | null; disputes: { id: string; text: string; note: string; supports: number; contradicts: number; examples: { by: string | null; quote: string }[] }[]; newlyObserved: { id: string; text: string; note: string }[] }
   study: { on: boolean; dayUsd: number; unitsDone: number; lastAt: string | null; lines: { rules: number; waiting: number; twoWays: number; insights: number }; bySubject: Record<string, number>; recent: { text: string; subject: string; unit: string; n: number | null; status: string }[]; spentToday: number | null } | null
   outside: Outside | null
-  app?: { at: string; windowDays: number; people: number; broken: { name: string; fails: number; lastError: string; since: string; lastOk: string | null; always: boolean }[]; top: { page: string; visits: number; people: number; days: number }[]; quiet: { page: string; people: number; visits: number }[]; briefs: { page: string; people: number; days: number; visits: number; perDay: number }[] } | null
+  app?: { at: string; windowDays: number; people: number; broken: { name: string; fails: number; lastError: string; since: string; lastOk: string | null; always: boolean; recovered?: boolean }[]; top: { page: string; visits: number; people: number; days: number }[]; quiet: { page: string; people: number; visits: number }[]; briefs: { page: string; people: number; days: number; visits: number; perDay: number }[] } | null
   cfg: { on: boolean; perNight: number; lessonsPerNight: number }
   runs: { practice: { at: string; ok: boolean; graded: number; note: string } | null; corroborate: { at: string; ok: boolean; checked: number; note: string } | null }
   cost7: number | null
@@ -212,7 +212,7 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
           <LeanList>
             {snap.app.broken.map(b => (
               <LeanRow key={'b' + b.name} name={b.name} meta={b.lastError}
-                tags={<><Tag tone={b.always ? 'rose' : 'amber'}>{b.always ? 'has not worked this week' : 'failing sometimes'}</Tag><Tag>{b.fails} failures in 7 days</Tag></>}>
+                tags={<><Tag tone={b.recovered ? 'emerald' : b.always ? 'rose' : 'amber'}>{b.recovered ? 'fixed: its last three runs worked' : b.always ? 'has not worked this week' : 'failing sometimes'}</Tag><Tag>{b.fails} failures in 7 days</Tag></>}>
                 <div className="text-[12.5px]">{b.lastError}</div>
                 <div className="text-[12px] text-muted">Failing since {when(b.since)}{b.lastOk ? ' · last worked ' + when(b.lastOk) : ' · no success in the last 7 days'}</div>
               </LeanRow>

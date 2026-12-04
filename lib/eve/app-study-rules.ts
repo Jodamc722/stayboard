@@ -10,13 +10,13 @@
 // people they are written for. All of it is counted from the app's own logs; no model is asked.
 
 export type RunRow = { name: string; ok: boolean; error?: string | null; ran_at: string }
-export type Broken = { name: string; fails: number; lastError: string; since: string; lastOk: string | null; always: boolean }
+export type Broken = { name: string; fails: number; lastError: string; since: string; lastOk: string | null; always: boolean; /** Its latest runs all worked: it broke and was fixed. Shown, never recommended. */ recovered?: boolean }
 
 /** A held Slack post or a quiet-hours wait is the job working as designed, not a failure. */
 const BY_DESIGN = /held until|quiet hours|too soon|skipp?ed|nothing to do/i
 
 /** Jobs that are failing, worst first. `lastOk` is the last success per job in the window (null = none). */
-export function brokenJobs(fails: RunRow[], lastOk: Record<string, string | null>): Broken[] {
+export function brokenJobs(fails: RunRow[], lastOk: Record<string, string | null>, lastThreeOk: Record<string, boolean> = {}): Broken[] {
   const by = new Map<string, RunRow[]>()
   for (const r of fails) { if (r.ok || BY_DESIGN.test(String(r.error || ''))) continue; const a = by.get(r.name) || []; a.push(r); by.set(r.name, a) }
   const out: Broken[] = []
@@ -25,9 +25,12 @@ export function brokenJobs(fails: RunRow[], lastOk: Record<string, string | null
     const ok = lastOk[name] || null
     // One stray failure with a success after it is noise.
     if (sorted.length < 2 && ok && Date.parse(ok) > Date.parse(sorted[0].ran_at)) return
-    out.push({ name, fails: sorted.length, lastError: String(sorted[0].error || 'no error text was recorded').replace(/\s+/g, ' ').slice(0, 180), since: sorted[sorted.length - 1].ran_at, lastOk: ok, always: !ok })
+    out.push({ name, fails: sorted.length, lastError: String(sorted[0].error || 'no error text was recorded').replace(/\s+/g, ' ').slice(0, 180), since: sorted[sorted.length - 1].ran_at, lastOk: ok, always: !ok, recovered: !!lastThreeOk[name] && !!ok && Date.parse(ok) > Date.parse(sorted[0].ran_at) })
   })
-  return out.sort((a, b) => Number(b.always) - Number(a.always) || b.fails - a.fails)
+  // THE DAY AFTER A FIX IT STILL SAID BROKEN (2026-12-04): inspection-results had 160 failures in the
+  // week and three clean runs since its table was created. A job whose last three runs worked is
+  // listed last, as fixed.
+  return out.sort((a, b) => Number(!!a.recovered) - Number(!!b.recovered) || Number(b.always) - Number(a.always) || b.fails - a.fails)
 }
 
 export type Visit = { email: string; path: string; at: string }
