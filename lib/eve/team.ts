@@ -14,6 +14,7 @@ import { allHouseRules, countBySpecialist } from './house-rules'
 import { practiceReport, normPractice, PRACTICE_KEY, type PracticeReport, type PracticeCfg } from './practice'
 import { corroborateReport, type CorroborateReport } from './corroborate'
 import { deepStudyReport, type StudyReport } from './deep-study'
+import { outsideReport, type OutsideReport } from './outside-study'
 import { practiceScore, TOPIC_LABEL, MIN_TOPIC_N } from './practice-rules'
 import { SPECIALISTS, SPECIALIST_KEYS, STAGES, STAGE_LABEL, STAGE_MEANS, READY, normSpecialistCfg, readiness, specialistOfLine, isSpecialistKey, type SpecialistKey, type Stage, type SpecialistCfg } from './specialists'
 import { TEAM_LABEL } from './learning-rules'
@@ -44,6 +45,7 @@ export type TeamSnapshot = {
   guest: PracticeReport | null
   records: CorroborateReport
   study: StudyReport | null
+  outside: OutsideReport | null
   cfg: PracticeCfg
   runs: { practice: { at: string; ok: boolean; graded: number; note: string } | null; corroborate: { at: string; ok: boolean; checked: number; note: string } | null }
   cost7: number | null
@@ -65,9 +67,9 @@ export async function teamSnapshot(): Promise<TeamSnapshot> {
   const today = at.slice(0, 10)
   const safe = async <T,>(p: PromiseLike<T> | Promise<T>, fb: T): Promise<T> => { try { return await p } catch { return fb } }
   try {
-    const [cfg, rules, guest, records, study, pcfgRaw, pRun, cRun] = await Promise.all([
+    const [cfg, rules, guest, records, study, pcfgRaw, pRun, cRun, outside] = await Promise.all([
       cfgNow(), allHouseRules(true), practiceReport('guest_care', { examples: 14 }), corroborateReport(30), safe(deepStudyReport(), null as StudyReport | null),
-      safe(getSettingFresh<any>(PRACTICE_KEY, null), null), lastRun('eve-practice'), lastRun('eve-corroborate'),
+      safe(getSettingFresh<any>(PRACTICE_KEY, null), null), lastRun('eve-practice'), lastRun('eve-corroborate'), safe(outsideReport(), null as OutsideReport | null),
     ])
     const byRules = countBySpecialist(rules)
 
@@ -164,11 +166,11 @@ export async function teamSnapshot(): Promise<TeamSnapshot> {
     const runOf = (r: any, n: 'graded' | 'checked') => r ? { at: str(r.ran_at), ok: r.ok !== false, [n]: Number(r.item_count) || 0, note: str(r.detail?.skipped || r.detail?.error || r.error || '') } as any : null
     return {
       ok: true, at, members, house: { rules: (byRules.house || { total: 0 }).total, observed: (byRules.house || { observed: 0 }).observed, waiting: waiting.house || 0, waitingAll },
-      guest: guest && !guest.error ? guest : null, records, study, cfg: normPractice(pcfgRaw),
+      guest: guest && !guest.error ? guest : null, records, study, outside, cfg: normPractice(pcfgRaw),
       runs: { practice: runOf(pRun, 'graded'), corroborate: runOf(cRun, 'checked') }, cost7, ready: READY,
     }
   } catch (e: any) {
-    return { ok: false, error: str(e?.message || e).slice(0, 200), at, members: [], house: { rules: 0, observed: 0, waiting: 0, waitingAll: 0 }, guest: null, records: { checked: 0, confirmed: 0, contradicted: 0, lastAt: null, disputes: [], newlyObserved: [] }, study: null, cfg: normPractice(null), runs: { practice: null, corroborate: null }, cost7: null, ready: READY }
+    return { ok: false, error: str(e?.message || e).slice(0, 200), at, members: [], house: { rules: 0, observed: 0, waiting: 0, waitingAll: 0 }, guest: null, records: { checked: 0, confirmed: 0, contradicted: 0, lastAt: null, disputes: [], newlyObserved: [] }, study: null, outside: null, cfg: normPractice(null), runs: { practice: null, corroborate: null }, cost7: null, ready: READY }
   }
 }
 
