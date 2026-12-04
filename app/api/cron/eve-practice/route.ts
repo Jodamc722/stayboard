@@ -56,6 +56,9 @@ async function run(req: NextRequest) {
     // She also reads Lighthouse's own logs once a day (lib/eve/app-study.ts): no model call.
     const app = await (await import('@/lib/eve/app-study')).runAppStudy().catch(() => null)
     if (app) recordRun({ name: 'eve-app-study', ok: app.ok, itemCount: app.broken.length, detail: { broken: app.broken.map(b => b.name), quiet: app.quiet.length }, error: app.error || null, ms: 0 } as any)
+    // Tonight's quiz questions, written from the newest things she learned (lib/eve/quiz-feed.ts).
+    const quiz = await (await import('@/lib/eve/quiz-feed')).runQuizFeed().catch(() => null)
+    if (quiz) recordRun({ name: 'eve-quiz-feed', ok: quiz.ok, itemCount: quiz.written, detail: quiz, error: quiz.error || null, ms: 0 } as any)
     recordRun({ name: 'eve-outside-study', ok: o.ok, itemCount: o.kept, detail: o, error: o.error || null, ms: o.ms } as any)
     return NextResponse.json({ ok: o.ok, outside: o, ms: Date.now() - t0 })
   }
