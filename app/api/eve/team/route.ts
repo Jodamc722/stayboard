@@ -46,6 +46,13 @@ export async function POST(req: NextRequest) {
       const w = await (await import('@/lib/eve/weekly-recs')).runWeeklyRecs(new URL(req.url).origin, { test: body?.send === true, preview: body?.send !== true })
       return NextResponse.json({ ok: w.ok, weekly: w })
     }
+    if (String(body?.phase) === 'quiz') {
+      const feed = await (await import('@/lib/eve/quiz-feed')).runQuizFeed({ limit: Math.max(1, Math.min(20, Number(body?.limit) || 10)), force: true })
+      recordRun({ name: 'eve-quiz-feed', ok: feed.ok, itemCount: feed.written, detail: { ...feed, by }, error: feed.error || null, ms: Date.now() - t0 } as any)
+      // Ask what is due now too (questions written tonight are due tomorrow).
+      const audit: any = await (await import('@/lib/eve/learning-audit')).runLearningAudit({ kind: 'manual', limit: 10, by }).catch(() => null)
+      return NextResponse.json({ ok: feed.ok, quiz: { ...feed, asked: audit?.run?.probes ?? 0, passed: audit?.run?.passed ?? 0 } })
+    }
     if (String(body?.phase) === 'app') {
       const a = await (await import('@/lib/eve/app-study')).runAppStudy()
       recordRun({ name: 'eve-app-study', ok: a.ok, itemCount: a.broken.length, detail: { broken: a.broken.map(b => b.name), by }, error: a.error || null, ms: Date.now() - t0 } as any)
