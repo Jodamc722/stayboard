@@ -30,7 +30,7 @@ import { supabaseAdmin } from './supabase-admin'
 import { getSetting, setSetting } from './app-settings'
 import { bzApi, breezewayConfigured, createBreezewayTask, listBreezewayComments, retrieveBreezewayTask } from './breezeway'
 import { loadPrograms, programForTask, reportOf, buildingKey, onDays, ymdET, bareName, type Program, type Place } from './site-programs'
-import { letterHtml, letterSubject, goodOrder, reviewFlags, namedForTemplate, weekStart, weekVerdict, type LetterSign, type Letter } from './walk-letter'
+import { letterHtml, goodOrder, reviewFlags, docFromLetter, cleanDoc, namedForTemplate, weekStart, weekVerdict, type LetterSign, type Letter, type LetterDoc } from './walk-letter'
 import { flaggedLines, fallbackPlain, mergeWalk, listView, saveIssue, type Issue } from './walk-issues-rules'
 import { loadIssues, saveIssues, issuesView, taskStates, writePlain, todayET } from './walk-issues'
 import { LIGHTHOUSE_BCC } from './owner-mail'
@@ -72,6 +72,8 @@ export type WalkReport = {
    * said was put right. The letter is written from these and the list.
    */
   plain?: { by: string; why?: string; fresh: string[]; seenAgain: string[]; fixed: { title: string; detail: string }[] }
+  /** The letter as a person last saved it on the editor page (lib/walk-letter LetterDoc). Absent = written from the list each time. */
+  letter?: LetterDoc
   createdAt: string
 }
 export type IndexRow = { code: string; programId: string; taskId: string; date: string; finishedAt: string | null; finishedBy: string; passed: number; issues: number; open: number; place: string; mail: 'sent' | 'draft' | 'none' }
@@ -398,20 +400,28 @@ async function letterFor(r: WalkReport): Promise<{ letter: Letter; listLink: str
   const { view, link } = await issuesView(r.programId)
   const order = r.plain.fresh
   const fresh = view.open.filter(i => order.indexOf(i.id) >= 0).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+  // Every photo the walker took on an item's line, for the editor to pick from (an item is tagged "<walk code>:<line>").
+  const flagged = flaggedLines(r.items)
+  const lineShots = (tag: string) => { const n = Number(tag.split(':')[1]); return (flagged.find(f => f.n === n)?.photos || []) }
   const prev = (await listReports({ programId: r.programId, limit: 12 }).catch(() => [] as IndexRow[])).filter(x => x.code !== r.code && x.date < r.scheduledDate)[0]
   const floor = prev ? prev.date : shift(r.scheduledDate, -14)
   return { listLink: link, letter: { ...base,
-    fresh: fresh.map(i => ({ title: i.title, detail: i.detail, photos: i.photos, unsure: !!i.unsure })),
-    open: view.open.filter(i => order.indexOf(i.id) < 0).map(i => ({ title: i.title, detail: i.detail, photos: i.photos, since: i.raisedOn, status: i.standing.label, note: i.note })),
+    fresh: fresh.map(i => ({ id: i.id, title: i.title, detail: i.detail, photos: i.photos, more: Array.from(new Set(i.photos.concat(lineShots(i.reportCode)))), unsure: !!i.unsure })),
+    open: view.open.filter(i => order.indexOf(i.id) < 0).map(i => ({ id: i.id, title: i.title, detail: i.detail, photos: i.photos, since: i.raisedOn, status: i.standing.label, note: i.note })),
     fixed: r.plain.fixed.map(f => ({ title: f.title, detail: f.detail })).concat(view.done.filter(i => i.standing.doneOn && i.standing.doneOn >= floor).map(i => ({ title: i.title, detail: i.note, on: i.standing.doneOn }))),
     writer: r.plain.by, writerWhy: r.plain.why } }
 }
 
-/** THE OWNER EMAIL: the letter (lib/walk-letter). `greeting` is who it greets, from the program's report settings. */
-export async function reportEmailHtml(r: WalkReport, greeting = ''): Promise<{ subject: string; html: string; letter: Letter; listLink: string }> {
+/**
+ * THE OWNER EMAIL: the letter (lib/walk-letter). Once a person has saved it on the editor page it is
+ * kept exactly as typed; until then it is drafted afresh from the walk and the list each time.
+ * `greeting` is who a fresh draft greets, from the program's report settings.
+ */
+export async function reportEmailHtml(r: WalkReport, greeting = ''): Promise<{ subject: string; html: string; letter: Letter; doc: LetterDoc; listLink: string }> {
   const sample = r.programId.indexOf('sample:') === 0
   const { letter, listLink } = await letterFor(r)
-  return { subject: letterSubject(letter), html: letterHtml(letter, { greeting, listLink, sign: SIGN, sample }), letter, listLink }
+  const doc = r.letter && r.letter.edited ? cleanDoc(r.letter) : docFromLetter(letter, { greeting })
+  return { subject: doc.subject || r.programName, html: letterHtml(doc, { listLink, sign: SIGN, sample }), letter, doc, listLink }
 }
 
 async function emailReport(r: WalkReport, to: string[], greeting = '') {
@@ -434,8 +444,9 @@ async function draftForReview(r: WalkReport, owners: string[], extra: string[], 
   const cfg = await mailSettings()
   const reviewers = Array.from(new Set(extra.map(x => str(x).trim().toLowerCase()).filter(x => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x))))
   if (!reviewers.length) reviewers.push(cfg.fromEmail.toLowerCase())
-  const to = owners.length ? owners : reviewers
-  const { subject, html, letter, listLink } = await reportEmailHtml(r, greeting)
+  const { subject, html, letter, doc, listLink } = await reportEmailHtml(r, greeting)
+  // Whoever the editor page addressed it to; else the owners on file; else the reviewers, so nothing is lost.
+  const to = doc.to.length ? doc.to : owners.length ? owners : reviewers
   const d = await draftGmail({ fromEmail: cfg.fromEmail, to, bcc: blind(to), subject, html })
   if (!d.ok) return { ok: false, to: [], error: d.error }
   if (!withNote) return { ok: true, draftId: d.draftId, to }
@@ -446,7 +457,7 @@ async function draftForReview(r: WalkReport, owners: string[], extra: string[], 
     <p style="margin:0 0 10px">It is written from the one walk and the list of open items. It is drafted in the ${esc(cfg.fromEmail)} mailbox${owners.length ? ', addressed to ' + esc(owners.join(', ')) : ' — <b>no owner email is on file for this place</b>, so it is addressed to the reviewers'}, and nothing goes to the owners until that draft is sent.</p>
     <p style="margin:0 0 10px"><b>Reply to this email with any changes.</b> Whoever holds the mailbox opens the draft, makes them, and presses Send.</p>
     ${flags.length ? `<ul style="margin:0 0 10px;padding-left:20px;color:#854f0b">${flags.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}
-    <p style="margin:0 0 14px">${r.fixTasks.length ? r.fixTasks.length + ' fix task' + (r.fixTasks.length === 1 ? '' : 's') + ' raised for maintenance. ' : ''}<a href="${esc(link)}" style="color:#185fa5">Every line of the walk</a>${listLink ? ` &nbsp;·&nbsp; <a href="${esc(listLink)}" style="color:#185fa5">The open items the owners see</a>` : ''} &nbsp;·&nbsp; <a href="https://mail.google.com/mail/u/0/#drafts" style="color:#185fa5">The drafts</a></p>
+    <p style="margin:0 0 14px">${r.fixTasks.length ? r.fixTasks.length + ' fix task' + (r.fixTasks.length === 1 ? '' : 's') + ' raised for maintenance. ' : ''}<a href="${esc(APP() + '/upkeep/letter/' + r.code)}" style="color:#185fa5"><b>Edit the letter</b></a> &nbsp;·&nbsp; <a href="${esc(link)}" style="color:#185fa5">Every line of the walk</a>${listLink ? ` &nbsp;·&nbsp; <a href="${esc(listLink)}" style="color:#185fa5">The open items the owners see</a>` : ''} &nbsp;·&nbsp; <a href="https://mail.google.com/mail/u/0/#drafts" style="color:#185fa5">The drafts</a></p>
     <div style="border:1px solid #e6e4df;border-radius:10px;padding:16px 18px;background:#fff">
       <p style="margin:0 0 10px;font-size:12px;color:#6b6a66">Subject: ${esc(subject)}</p>
       ${html}
@@ -703,8 +714,8 @@ export async function lookAtWalk(taskId: string, opts: { write?: boolean } = {})
   return {
     ok: true, task: { id, name: str(t?.name), status, scheduled: letter.scheduledDate, finished }, program: hit ? hit.program.id : null,
     counts: { lines: items.length, answered: good.answered, flagged: flagged.length, attention: letter.fresh.length, photos: items.reduce((n, x) => n + x.photos.length, 0) },
-    to, bcc: blind(to), reviewers: rep ? rep.to : [], subject: letterSubject(letter), flags: reviewFlags(letter),
-    html: letterHtml(letter, { greeting: rep ? rep.greeting || '' : '', sign: SIGN }),
+    to, bcc: blind(to), reviewers: rep ? rep.to : [], subject: docFromLetter(letter).subject, flags: reviewFlags(letter),
+    html: letterHtml(docFromLetter(letter, { greeting: rep ? rep.greeting || '' : '' }), { sign: SIGN }),
     lines: items.map(x => ({ section: x.section, action: x.action, state: x.state, note: x.note, photos: x.photos.length })),
   }
 }
@@ -729,19 +740,85 @@ export async function redraftReport(code: string): Promise<{ ok: boolean; how?: 
   const owners = await ownerSide(rep, place)
   const cfg = await mailSettings()
   if (r.draftId) {
-    const to = owners.length ? owners : (r.draftTo && r.draftTo.length ? r.draftTo : [cfg.fromEmail])
-    const { subject, html } = await reportEmailHtml(r, rep.greeting || '')
+    const { subject, html, doc } = await reportEmailHtml(r, rep.greeting || '')
+    const to = doc.to.length ? doc.to : owners.length ? owners : (r.draftTo && r.draftTo.length ? r.draftTo : [cfg.fromEmail])
     const u = await updateGmailDraft({ fromEmail: cfg.fromEmail, draftId: r.draftId, to, bcc: blind(to), subject, html })
-    if (!u.ok) return { ok: false, error: u.gone ? 'the draft is no longer in Drafts: it was sent or discarded' : u.error }
-    r.draftTo = to; r.draftedAt = new Date().toISOString(); r.emailError = null
-    await saveReport(r)
-    return { ok: true, how: 'updated', to, subject }
+    if (u.ok) {
+      r.draftTo = to; r.draftedAt = new Date().toISOString(); r.emailError = null
+      await saveReport(r)
+      return { ok: true, how: 'updated', to, subject }
+    }
+    if (!u.gone) return { ok: false, error: u.error }
+    // The draft was thrown away in the mailbox. A person asked for the letter, so it gets a new draft.
+    r.draftId = null
   }
   const d = await draftForReview(r, owners, rep.to, rep.greeting || '', false)
   if (!d.ok) return { ok: false, error: d.error }
   r.draftId = d.draftId || null; r.draftTo = d.to; r.draftedAt = new Date().toISOString(); r.emailError = null
   await saveReport(r)
   return { ok: true, how: 'created', to: d.to }
+}
+
+// ── the letter on the editor page ────────────────────────────────────────────────────────────────
+
+/** What the editor page opens with: the document, who it goes to, where the draft stands, what to look at. */
+export async function letterView(code: string): Promise<{ ok: boolean; error?: string; code?: string; programId?: string; programName?: string; doc?: LetterDoc; owners?: string[]; bcc?: string[]; listLink?: string; walkLink?: string; flags?: string[]; state?: 'sent' | 'draft' | 'none'; edited?: boolean; sign?: LetterSign }> {
+  const r = await getReport(code)
+  if (!r) return { ok: false, error: 'no such report' }
+  const program = (await loadPrograms()).find(p => p.id === r.programId)
+  const rep = reportOf(program)
+  const place = program ? program.places.find(pl => pl.id === r.placeId) || null : null
+  const owners = await ownerSide(rep, place)
+  const { doc, letter, listLink } = await reportEmailHtml(r, rep.greeting || '')
+  const to = doc.to.length ? doc.to : owners
+  return {
+    ok: true, code: r.code, programId: r.programId, programName: r.programName, doc: { ...doc, to }, owners, bcc: blind(to), listLink, walkLink: APP() + '/walks/' + r.code,
+    flags: reviewFlags(letter), state: mailState(r), edited: !!(r.letter && r.letter.edited), sign: SIGN,
+  }
+}
+
+/**
+ * SAVE the letter as typed. The words of an item that is on the place's list go back to the list,
+ * so the owners' live page says the same thing as the email. `draft` also writes it into the Gmail
+ * draft (the same one when it is still there, a new one when it is not).
+ */
+export async function saveLetter(code: string, raw: any, by: string, opts: { draft?: boolean } = {}): Promise<{ ok: boolean; error?: string; draft?: string; to?: string[] }> {
+  const r = await getReport(code)
+  if (!r) return { ok: false, error: 'no such report' }
+  if (r.emailedAt || r.draftSentAt) return { ok: false, error: 'this letter was already sent' }
+  const doc = cleanDoc({ ...raw, edited: new Date().toISOString(), by })
+  if (!doc.subject) return { ok: false, error: 'The email needs a subject.' }
+  r.letter = doc
+  await saveReport(r)
+  // Back to the list: only the words and the photos, and only for items the list knows.
+  try {
+    let list = await loadIssues(r.programId)
+    let changed = false
+    for (const x of doc.fresh) {
+      const cur = list.items.find(i => i.id === x.id)
+      if (!cur || (cur.title === x.title && cur.detail === x.detail && cur.photos.join(' ') === x.photos.join(' '))) continue
+      const res = saveIssue(list, { id: x.id, title: x.title, detail: x.detail, photos: x.photos }, todayET()); if (res.issue) { list = res.list; changed = true }
+    }
+    for (const x of doc.open) {
+      const cur = list.items.find(i => i.id === x.id)
+      if (!cur || cur.title === x.title) continue
+      const res = saveIssue(list, { id: x.id, title: x.title }, todayET()); if (res.issue) { list = res.list; changed = true }
+    }
+    if (changed) await saveIssues(list, by)
+  } catch (e: any) { console.error('[walk-reports] letter words not copied to the list', e?.message || e) }
+  if (!opts.draft) return { ok: true }
+  const d = await redraftReport(code)
+  return d.ok ? { ok: true, draft: d.how, to: d.to } : { ok: false, error: d.error }
+}
+
+/** START OVER: forget what was typed and draft the letter again from the walk and the list. */
+export async function resetLetter(code: string): Promise<{ ok: boolean; error?: string }> {
+  const r = await getReport(code)
+  if (!r) return { ok: false, error: 'no such report' }
+  if (r.emailedAt || r.draftSentAt) return { ok: false, error: 'this letter was already sent' }
+  r.letter = undefined
+  await saveReport(r)
+  return { ok: true }
 }
 
 /** PUT THE WALK INTO PLAIN WORDS AGAIN (a corrected fact about the place, a better writer), then write the letter again into its draft. */

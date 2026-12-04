@@ -57,9 +57,9 @@ export function itemCheck(action: unknown): string {
  * letter with fifteen photos does not make a mail program fetch fifteen full-size ones. The link
  * around it still opens the photo itself. Any other address is used as it is.
  */
-export function thumbUrl(url: unknown): string {
+export function thumbUrl(url: unknown, size = '320x240'): string {
   const m = /^https:\/\/s3\.amazonaws\.com\/brzw-photos\/([A-Za-z0-9._-]+)$/.exec(str(url))
-  return m ? 'https://images.breezeway.io/320x240xfill/brzw-photos/' + m[1] : str(url)
+  return m ? 'https://images.breezeway.io/' + (/^\d{2,4}x\d{2,4}$/.test(size) ? size : '320x240') + 'xfill/brzw-photos/' + m[1] : str(url)
 }
 
 /** Route order: the sections are numbered ("1. Street front", "2. Front building"), and Breezeway hands the lines back in no order. */
@@ -75,7 +75,7 @@ export function inRouteOrder<T extends { section: string }>(items: T[]): T[] {
 // a sentence: lib/walk-issues-rules), and the letter is written from the items: what is new this
 // week, what is still open and where it stands, what was fixed, and one line for everything that
 // passed. The same items are the live page the letter links to.
-export type LetterIssue = { title: string; detail: string; photos: string[]; since?: string; status?: string; note?: string; unsure?: boolean }
+export type LetterIssue = { id?: string; title: string; detail: string; photos: string[]; /** every photo the walker took for it */ more?: string[]; since?: string; status?: string; note?: string; unsure?: boolean }
 export type Letter = {
   programName: string; place: string; scheduledDate: string
   /** The day the walk was finished (YYYY-MM-DD). Empty when nobody finished it: the letter then names no day. */
@@ -91,7 +91,6 @@ export type Letter = {
   /** Who put the lines into plain words: 'ai', or 'own words' (and why) when the lines spoke for themselves. */
   writer?: string; writerWhy?: string
 }
-export type LetterOpts = { greeting?: string; listLink?: string; sign?: LetterSign; sample?: boolean }
 
 /** What passed with nothing to add, and how much of the walk was answered. */
 export function goodOrder(items: LetterItem[]): { clean: number; sections: string[]; answered: number; unanswered: number } {
@@ -120,36 +119,94 @@ export function reviewFlags(l: Letter): string[] {
   return out
 }
 
+// ── the letter as a document a person can edit ───────────────────────────────────────────────────
+// (Jon, 2026-12-04: "can we please do the exterior email and revamp it and make it easy to edit".)
+// The letter is first DRAFTED from the walk and the list (docFromLetter), and from then on it is a
+// plain document: a heading, a greeting, an opening line, the new items (title, sentence, photos),
+// the open items (title, where it stands), what was fixed, one line for what passed, a closing. Every
+// one of those is a field on the editor page (/upkeep/letter/<code>), where a person retypes it,
+// drops or reorders an item, swaps a photo, and saves. The email is rendered from the document, so
+// what is typed is exactly what is sent. Simple blocks only (paragraphs, lists, pictures), so the
+// draft also stays editable in a mail program.
+export type DocItem = { id: string; title: string; detail: string; photos: string[]; /** every photo the walker took for it, to pick from */ more: string[]; unsure?: boolean }
+export type DocOpen = { id: string; title: string; stands: string; since: string }
+export type LetterDoc = {
+  /** The small line over the heading: "Eden, exterior walk". */
+  kicker: string
+  /** The heading: "Week of November 30". */
+  heading: string
+  subject: string; greeting: string; intro: string
+  fresh: DocItem[]; open: DocOpen[]; fixed: { title: string; detail: string }[]
+  good: string; closing: string
+  /** Who the email is addressed to. Empty = the owners on file. */
+  to: string[]
+  /** Set once a person has saved it: from then on the document is kept as typed, not written again from the list. */
+  edited?: string; by?: string
+}
+export type LetterOpts = { listLink?: string; sign?: LetterSign; sample?: boolean }
+
+const text = (v: unknown, max: number) => (v == null ? '' : String(v)).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, ' ').trim().slice(0, max)
+const pics = (v: unknown, max: number) => (Array.isArray(v) ? v : []).map(x => str(x)).filter(u => /^https:\/\//.test(u)).filter((u, i, a) => a.indexOf(u) === i).slice(0, max)
+const mail = (v: unknown) => (Array.isArray(v) ? v : []).map(x => str(x).toLowerCase()).filter(x => /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x)).filter((u, i, a) => a.indexOf(u) === i).slice(0, 12)
+const plural = (n: number, one: string, many: string) => n + ' ' + (n === 1 ? one : many)
+
+/** The first draft of the document, from the walk and the list as they stand. */
+export function docFromLetter(l: Letter, a: { greeting?: string; to?: string[] } = {}): LetterDoc {
+  const what = str(l.place) && str(l.place).toLowerCase() !== str(l.programName).toLowerCase() ? str(l.place).toLowerCase() : 'walk'
+  const week = longDay(weekStart(str(l.walkedOn) || str(l.scheduledDate)))
+  const day = longDay(str(l.walkedOn), true)
+  const counts = [l.fresh.length ? plural(l.fresh.length, 'new item', 'new items') : '', l.open.length ? l.open.length + ' still open' : '', l.fixed.length ? l.fixed.length + ' fixed' : ''].filter(Boolean)
+  const tally = counts.length > 1 ? counts.slice(0, -1).join(', ') + ' and ' + counts[counts.length - 1] : counts[0] || ''
+  return {
+    kicker: str(l.programName) + ', ' + what, heading: week ? 'Week of ' + week : str(l.programName),
+    subject: letterSubject(l), greeting: str(a.greeting),
+    intro: 'Here is this week’s ' + what + (day ? ', done on ' + day : '') + '.' + (tally ? ' ' + tally[0].toUpperCase() + tally.slice(1) + '.' : ' Nothing new came up.'),
+    fresh: l.fresh.map(x => ({ id: str(x.id), title: str(x.title), detail: str(x.detail), photos: x.photos.slice(0, 2), more: (x.more && x.more.length ? x.more : x.photos).slice(0, 12), ...(x.unsure ? { unsure: true } : {}) })),
+    open: l.open.map(x => ({ id: str(x.id), title: str(x.title), stands: [x.status && x.status !== 'Open' ? x.status : '', str(x.note)].filter(Boolean).join('. '), since: str(x.since) })),
+    fixed: l.fixed.map(x => ({ title: str(x.title), detail: [str(x.detail), x.on ? 'Done ' + longDay(x.on) : ''].filter(Boolean).join(' ') })),
+    good: l.clean ? (l.fresh.length ? 'Everything else' : 'Everything') + ' we checked on the walk was in good order.' : '',
+    closing: l.fresh.length || l.open.length ? 'Please let us know which of these you would like us to handle, and we will schedule accordingly.' : '',
+    to: mail(a.to),
+  }
+}
+
+/** A document from the editor, made safe to keep and to send: plain text only, https pictures only, real addresses only. */
+export function cleanDoc(raw: any): LetterDoc {
+  const arr = (v: any) => (Array.isArray(v) ? v : [])
+  return {
+    kicker: text(raw?.kicker, 80), heading: text(raw?.heading, 80), subject: text(raw?.subject, 150), greeting: text(raw?.greeting, 80), intro: text(raw?.intro, 600),
+    fresh: arr(raw?.fresh).map((x: any) => ({ id: str(x?.id).replace(/[^a-z0-9]/gi, '').slice(0, 24), title: text(x?.title, 110).replace(/[.\s]+$/, ''), detail: text(x?.detail, 600), photos: pics(x?.photos, 4), more: pics(x?.more, 12), ...(x?.unsure === true ? { unsure: true } : {}) })).filter((x: DocItem) => x.title).slice(0, 25),
+    open: arr(raw?.open).map((x: any) => ({ id: str(x?.id).replace(/[^a-z0-9]/gi, '').slice(0, 24), title: text(x?.title, 110).replace(/[.\s]+$/, ''), stands: text(x?.stands, 300), since: /^\d{4}-\d{2}-\d{2}$/.test(str(x?.since)) ? str(x.since) : '' })).filter((x: DocOpen) => x.title).slice(0, 40),
+    fixed: arr(raw?.fixed).map((x: any) => ({ title: text(x?.title, 110).replace(/[.\s]+$/, ''), detail: text(x?.detail, 400) })).filter((x: { title: string }) => x.title).slice(0, 25),
+    good: text(raw?.good, 300), closing: text(raw?.closing, 600), to: mail(raw?.to),
+    ...(str(raw?.edited) ? { edited: str(raw.edited) } : {}), ...(str(raw?.by) ? { by: str(raw.by).slice(0, 80) } : {}),
+  }
+}
+
 const FONT = 'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1c1c1a'
-const H2 = 'font-size:15px;margin:22px 0 8px'
+const H2 = 'font-size:16px;margin:24px 0 10px;padding-top:16px;border-top:1px solid #e6e4df'
 const MUTED = 'color:#6b6a66'
-const thumbs = (urls: string[]) => urls.length ? `<div style="margin:6px 0 2px">${urls.map(u => `<a href="${esc(u)}"><img src="${esc(thumbUrl(u))}" alt="" width="160" height="120" style="width:160px;height:120px;object-fit:cover;border-radius:8px;margin:0 6px 6px 0;border:1px solid #e6e4df"></a>`).join('')}</div>` : ''
+const photoRow = (urls: string[]) => urls.length ? `<div style="margin:8px 0 2px">${urls.map(u => `<a href="${esc(u)}"><img src="${esc(thumbUrl(u, '520x390'))}" alt="" width="260" height="195" style="width:260px;max-width:48%;height:auto;border-radius:8px;margin:0 6px 6px 0;border:1px solid #e6e4df"></a>`).join('')}</div>` : ''
 const stop = (t: string) => (/[.!?]$/.test(t) ? t : t + '.')
 
-/** The letter as HTML, ready to sit in a mailbox as a draft. */
-export function letterHtml(l: Letter, opts: LetterOpts = {}): string {
-  const day = longDay(str(l.walkedOn), true)
-  const what = str(l.place) && str(l.place).toLowerCase() !== str(l.programName).toLowerCase() ? str(l.place).toLowerCase() + ' for ' + str(l.programName) : str(l.programName) + ' walk'
-  const who = str(opts.greeting)
+/** The document as the email: ready to sit in a mailbox as a draft. */
+export function letterHtml(d: LetterDoc, opts: LetterOpts = {}): string {
   const sign = opts.sign
   const parts: string[] = []
   if (opts.sample) parts.push(`<p style="margin:0 0 12px;padding:8px 12px;border-radius:8px;background:#f9eeda;color:#633806;font-size:13px"><b>SAMPLE.</b> This is what ownership receives after a walk. The answers below are illustrative; the real ones come from the walk in the field app.</p>`)
-  parts.push(`<p style="margin:0 0 10px">${who ? 'Hi ' + esc(who) : 'Hello'},</p>`)
-  parts.push(`<p style="margin:0">Here is this week&rsquo;s ${esc(what)}${day ? ', walked on ' + esc(day) : ''}.</p>`)
-  if (l.fresh.length) parts.push(`<h2 style="${H2}">New this week</h2><ol style="margin:0;padding-left:22px">${l.fresh.map(x => `<li style="margin:0 0 12px"><b>${esc(stop(x.title))}</b>${x.detail ? ' ' + esc(stop(x.detail)) : ''}${thumbs(x.photos.slice(0, 2))}</li>`).join('')}</ol>`)
-  else parts.push(`<p style="margin:12px 0 0">Nothing new came up on this week&rsquo;s walk.</p>`)
-  if (l.open.length) parts.push(`<h2 style="${H2}">Still open</h2><ul style="margin:0;padding-left:22px">${l.open.map(x => {
-    const where = [x.status && x.status !== 'Open' ? x.status : '', x.note].filter(Boolean).join('. ')
-    return `<li style="margin:0 0 6px"><b>${esc(stop(x.title))}</b>${where ? ' ' + esc(stop(where)) : ''}${x.since ? ` <span style="${MUTED}">Reported ${esc(longDay(x.since))}.</span>` : ''}</li>`
-  }).join('')}</ul>`)
-  if (l.fixed.length) parts.push(`<h2 style="${H2}">Fixed</h2><ul style="margin:0;padding-left:22px">${l.fixed.map(x => `<li style="margin:0 0 6px"><b>${esc(stop(x.title))}</b>${x.detail ? ' ' + esc(stop(x.detail)) : ''}${x.on ? ' Done ' + esc(longDay(x.on)) + '.' : ''}</li>`).join('')}</ul>`)
-  // One line for what passed. The checklist's section names are the walker's words, so they stay out.
-  if (l.clean) parts.push(`<p style="margin:18px 0 0">${l.fresh.length ? 'Everything else' : 'Everything'} we checked on the walk was in good order.</p>`)
-  if (opts.listLink) parts.push(`<p style="margin:14px 0 0">Every open item and where it stands, kept up to date between these emails: <a href="${esc(opts.listLink)}" style="color:#185fa5">${esc(l.programName)} open items</a></p>`)
-  if (l.fresh.length || l.open.length) parts.push(`<p style="margin:14px 0 0">Please let us know which of these you would like us to handle, and we will schedule accordingly.</p>`)
+  if (d.kicker) parts.push(`<p style="margin:0;font-size:13px;${MUTED}">${esc(d.kicker)}</p>`)
+  if (d.heading) parts.push(`<h1 style="font-size:22px;line-height:1.25;margin:2px 0 18px">${esc(d.heading)}</h1>`)
+  parts.push(`<p style="margin:0 0 10px">${d.greeting ? 'Hi ' + esc(d.greeting) : 'Hello'},</p>`)
+  if (d.intro) parts.push(`<p style="margin:0">${esc(d.intro)}</p>`)
+  if (d.fresh.length) parts.push(`<h2 style="${H2}">New this week</h2><ol style="margin:0;padding-left:22px">${d.fresh.map(x => `<li style="margin:0 0 14px"><b>${esc(x.title)}</b>${x.detail ? '<br>' + esc(stop(x.detail)) : ''}${photoRow(x.photos)}</li>`).join('')}</ol>`)
+  if (d.open.length) parts.push(`<h2 style="${H2}">Still open</h2><ul style="margin:0;padding-left:22px">${d.open.map(x => `<li style="margin:0 0 8px"><b>${esc(x.title)}</b>${x.stands ? '<br>' + esc(stop(x.stands)) : ''}${x.since ? ` <span style="${MUTED};font-size:13px">${x.stands ? '' : '<br>'}Reported ${esc(longDay(x.since))}.</span>` : ''}</li>`).join('')}</ul>`)
+  if (d.fixed.length) parts.push(`<h2 style="${H2}">Fixed</h2><ul style="margin:0;padding-left:22px">${d.fixed.map(x => `<li style="margin:0 0 8px"><b>${esc(x.title)}</b>${x.detail ? '<br>' + esc(stop(x.detail)) : ''}</li>`).join('')}</ul>`)
+  if (d.good) parts.push(`<p style="margin:22px 0 0">${esc(d.good)}</p>`)
+  if (opts.listLink) parts.push(`<p style="margin:16px 0 0"><a href="${esc(opts.listLink)}" style="display:inline-block;background:#1c1c1a;color:#ffffff;font-weight:600;font-size:14px;text-decoration:none;padding:10px 16px;border-radius:8px">See every open item and where it stands</a></p>`)
+  if (d.closing) parts.push(`<p style="margin:16px 0 0">${esc(d.closing)}</p>`)
   parts.push(`<p style="margin:16px 0 0">Thank you,<br>${esc(sign ? sign.first : 'Stay Hospitality')}</p>`)
   if (sign && sign.lines.length) parts.push(`<p style="margin:14px 0 0;font-size:13px;color:#4a4946;line-height:1.45">${sign.lines.map((x, i) => (i === 0 ? '<b>' + esc(x) + '</b>' : esc(x))).join('<br>')}</p>`)
-  return `<div style="${FONT};max-width:640px;font-size:14px;line-height:1.55">${parts.join('\n')}</div>`
+  return `<div style="${FONT};max-width:620px;font-size:15px;line-height:1.55">${parts.join('\n')}</div>`
 }
 
 // ── the week a walk belongs to ───────────────────────────────────────────────────────────────────

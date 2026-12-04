@@ -6,7 +6,9 @@
 //                             Breezeway task, done, hidden)
 //   issue-raise { programId, id }     raise the maintenance task for an item that has none
 //   fixed   { code, fixed? }  what the walker said was fixed on that walk: read it, or reword it
-//   redraft { code }          write the letter again from the list, into the same waiting draft
+//   letter-save  { code, doc, draft? } save the letter as typed on the editor page; draft also writes it into Gmail Drafts
+//   letter-reset { code }     forget what was typed and draft the letter again from the walk
+//   redraft { code }          write the letter again, into the same waiting draft
 //   rewrite { code, noFix? }  put the walk into plain words again, then redraft
 //   file    { taskId }        build (or rebuild with force) the report for a finished Breezeway task;
 //                             asIs files a walk nobody finished, noFix raises no maintenance tasks
@@ -16,7 +18,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { retrieveBreezewayTask, breezewayConfigured } from '@/lib/breezeway'
-import { listReports, getReport, walkReportForTask, resendReport, sendWeeklyDigests, sampleReportForTask, lookAtWalk, redraftReport, rewriteReport, saveProgramIssue, raiseTaskForIssue, saveReportFixed } from '@/lib/walk-reports'
+import { listReports, getReport, walkReportForTask, resendReport, sendWeeklyDigests, sampleReportForTask, lookAtWalk, redraftReport, rewriteReport, saveProgramIssue, raiseTaskForIssue, saveReportFixed, letterView, saveLetter, resetLetter } from '@/lib/walk-reports'
 import { issuesView } from '@/lib/walk-issues'
 
 export const dynamic = 'force-dynamic'
@@ -28,6 +30,9 @@ export async function GET(req: NextRequest) {
   const gate = await requireLevel('upkeep', 'view')
   if (!gate.ok) return gate.res
   const sp = req.nextUrl.searchParams
+  // The letter of one report, as the editor page opens it (/upkeep/letter/<code>).
+  const letterOf = str(sp.get('letter')).trim()
+  if (letterOf) { const v = await letterView(letterOf); return NextResponse.json(v, { status: v.ok ? 200 : 404 }) }
   const issuesOf = str(sp.get('issues')).trim()
   if (issuesOf) {
     const v = await issuesView(issuesOf)
@@ -58,6 +63,14 @@ export async function POST(req: NextRequest) {
   if (op === 'fixed') {
     if (body?.fixed === undefined) { const r = await getReport(str(body?.code)); return NextResponse.json({ ok: !!r, fixed: r?.plain?.fixed || [] }, { status: r ? 200 : 404 }) }
     const r = await saveReportFixed(str(body?.code), body.fixed)
+    return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+  }
+  if (op === 'letter-save') {
+    const r = await saveLetter(str(body?.code), body?.doc, str(gate.access.email) || 'upkeep', { draft: body?.draft === true })
+    return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+  }
+  if (op === 'letter-reset') {
+    const r = await resetLetter(str(body?.code))
     return NextResponse.json(r, { status: r.ok ? 200 : 400 })
   }
   if (op === 'redraft') {

@@ -79,7 +79,8 @@ function Reports({ program }: { program: Program }) {
                 <Tag tone={r.issues ? 'rose' : 'slate'}>{r.issues} issue{r.issues === 1 ? '' : 's'}</Tag>
                 {r.open ? <Tag tone="amber">{r.open} not done</Tag> : null}
                 {r.mail === 'draft' ? <Tag tone="violet" title="The owner email is in the Lighthouse mailbox's Gmail Drafts, waiting for approval">Awaiting approval</Tag> : r.mail === 'sent' ? <Tag tone="emerald">Sent to owners</Tag> : null}
-                {r.mail === 'draft' ? <button type="button" onClick={() => redraft(r.code)} disabled={again[r.code] === 'Writing…'} className="text-[12px] font-semibold text-ink hover:underline disabled:opacity-50" title="Write the letter again from the open items as they are now, into the same draft">{again[r.code] || 'Write the letter again'}</button> : null}
+                {r.mail !== 'sent' ? <a href={'/upkeep/letter/' + r.code} className="text-[12px] font-semibold text-ink hover:underline" title="Open the letter to the owners: type over anything, pick the photos, save it to the Gmail draft">Edit the letter</a> : null}
+                {r.mail === 'draft' ? <button type="button" onClick={() => redraft(r.code)} disabled={again[r.code] === 'Writing…'} className="text-[12px] font-semibold text-muted hover:text-ink hover:underline disabled:opacity-50" title="Write the letter again from the open items as they are now, into the same draft">{again[r.code] || 'Write it again'}</button> : null}
                 <a href={'/walks/' + r.code} target="_blank" rel="noreferrer" className="text-muted hover:text-ink" title="Open the report (the owners' link)"><ExternalLink size={13} /></a>
               </li>
             ))}
