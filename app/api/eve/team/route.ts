@@ -42,6 +42,11 @@ export async function POST(req: NextRequest) {
       recordRun({ name: 'eve-corroborate', ok: c.ok, itemCount: c.checked, detail: { ...c, by }, error: c.error || null, ms: c.ms } as any)
       return NextResponse.json({ ok: c.ok, corroborate: c })
     }
+    if (String(body?.phase) === 'outside') {
+      const o = await (await import('@/lib/eve/outside-study')).runOutsideStudy({ limit: Math.max(1, Math.min(6, Number(body?.limit) || 3)), deadline: t0 + 240_000, only: body?.only ? String(body.only) : undefined, force: true })
+      recordRun({ name: 'eve-outside-study', ok: o.ok, itemCount: o.kept, detail: { ...o, by }, error: o.error || null, ms: o.ms } as any)
+      return NextResponse.json({ ok: o.ok, outside: o })
+    }
     if (String(body?.phase) === 'study') {
       const st = await (await import('@/lib/eve/deep-study')).runDeepStudy({ limit: Math.max(2, Math.min(40, Number(body?.limit) || 30)), deadline: t0 + 240_000, only: body?.only ? String(body.only) : undefined, force: true })
       recordRun({ name: 'eve-deep-study', ok: st.ok, itemCount: st.learned.rules + st.learned.insights, detail: { ...st, by }, error: st.error || null, ms: st.ms } as any)

@@ -274,6 +274,11 @@ export const AI_TASKS: AiTask[] = [
   { key: 'deep-study', title: 'Eve — studying the history', group: 'Background', def: 'haiku', background: true,
     what: 'Reads six months of one slice of the records at a time and writes what it shows as short lines, each naming the records it came from. A line with fewer than three records behind it is dropped.',
     matters: 'This is how she learns what the team has always done without anyone typing it. A weak model proposes weaker lines; the count behind each line and the second reading are what keep a guess out of her memory.' },
+  // SHE READS OUTSIDE (2026-12-03, lib/eve/outside-study.ts). One web-searching call per subject of a
+  // fixed reading list; its own daily allowance (setting eve_outside_study.dayUsd).
+  { key: 'outside-study', title: 'Eve — reading what the best operators do', group: 'Background', def: 'haiku', background: true,
+    what: 'Searches the web on one subject of her reading list (housekeeping standards, Airbnb ranking, linen par, owner reporting and so on), writes up to five specific findings with the page each came from, and sets each beside what her records say Stay does.',
+    matters: 'Reading for a person to act on, never a house rule and never in a guest draft. A finding whose page the search did not return is dropped. A stronger model reads sources more carefully and costs more per subject.' },
   { key: 'review-removal', title: 'Admin morning — which low reviews are worth disputing', group: 'Background', def: 'sonnet', background: true,
     what: 'Once a morning, reads the last 30 days of low reviews against each channel\'s removal rules and says which could be removed and what proof it would take.',
     matters: 'Only a suggestion in the Admin morning brief. A person decides and files the request. Without it the brief falls back to keyword matching.' },
