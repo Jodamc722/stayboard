@@ -10,7 +10,7 @@
 
 export type RecInput = {
   practice: { rate: number | null; graded: number; prevRate: number | null; prevGraded: number }
-  broken: { name: string; fails: number; lastError: string; since: string; always: boolean }[]
+  broken: { name: string; fails: number; lastError: string; since: string; always: boolean; recovered?: boolean }[]
   twoWays: { text: string; note: string }[]
   outside: { text: string; idea: string; ours: string; source: string; url: string; area: string }[]
   briefs: { page: string; people: number; days: number }[]
@@ -27,6 +27,7 @@ const strip = (t: string) => String(t || '').replace(/^Outside practice \([^)]*\
 /** At most five, in this order: what is broken, what needs your decision, what to try, what to look at. */
 export function pickRecs(i: RecInput, max = 5): Rec[] {
   const out: Rec[] = []
+  i = { ...i, broken: i.broken.filter(b => !b.recovered) }
   for (const b of i.broken.filter(b => b.always).slice(0, 2)) out.push({ kind: 'fix', what: `Fix the "${b.name}" job.`, why: `It has not worked once this week (${b.fails} failures since ${day(b.since)}): ${b.lastError.slice(0, 110)}` })
   for (const t of i.twoWays.slice(0, 2)) out.push({ kind: 'decide', what: `Decide which answer is right: ${t.text.slice(0, 150)}`, why: t.note.slice(0, 170) || 'The team has answered this both ways.' })
   for (const o of i.outside.filter(o => o.idea).slice(0, 2)) out.push({ kind: 'try', what: o.idea.slice(0, 190), why: `${strip(o.text).slice(0, 150)} (${o.source})${o.ours ? '. We: ' + o.ours.slice(0, 110) : ''}`, link: o.url })

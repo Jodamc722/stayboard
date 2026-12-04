@@ -98,7 +98,7 @@ You are also given OURS: what this company's own records say it does on the subj
 - "unknown": OURS says nothing on it.
 Never guess what the company does beyond what OURS says.
 
-Reply with JSON only:
+Do not narrate your searching. After the searches, reply with the JSON and nothing else:
 {"findings":[{"practice":"one or two sentences, specific","source_url":"the exact URL of the page it came from","source_name":"who published it","compare":"same|different|unknown","ours":"what OURS says, or empty","idea":"one concrete step the company could try, or empty when compare is same"}]}`
 
 export function outsideUser(s: Subject, ours: string[]): string {
@@ -156,17 +156,19 @@ export const BUILDING_RESTUDY_DAYS = 90
 
 export const BUILDING_SYSTEM = `You research one residential or hotel building where a short-term rental company manages units, for the people who answer its guests and write its listings.
 
-Search the web for the building by name and address. Prefer the building's own website, then its developer or management company, then the city or county. Ignore listings sites and brokers unless nothing else exists.
+Search the web for the building by name and address. Prefer the building's own website, then its developer, condo association or hotel operator, then the city or county. Do NOT use the rental company's own website (stay-hospitality.com) or its listings on Airbnb, Vrbo or Booking.com: that is the company describing itself, and the point is what the BUILDING says. Ignore brokers unless nothing else exists. If the building has no site of its own, return fewer facts.
 
-Write at most 10 facts about the BUILDING (not about any one apartment): amenities and where they are, hours (pool, gym, front desk, valet), parking and its cost, pet rules, short-term rental or guest registration rules, security and access, what is on the ground floor, transit at the door, the neighbourhood name the building itself uses, year built, number of floors and homes. Each fact is one specific sentence. Give a time, a price or a number only if the page states it. Never guess and never describe a unit.
+Write at most 10 facts about the BUILDING (not about any one apartment): amenities and where they are, hours (pool, gym, front desk, valet), parking and its cost, pet rules, short-term rental or guest registration rules, security and access, what is on the ground floor, transit at the door, the neighbourhood name the building itself uses, year built, number of floors and homes. Each fact is one specific sentence that stands on its own ("The building has three outdoor pools", never "the page says" or "the same page mentions"). Leave out anything the page does not actually state (no "does not state a price"). Give a time, a price or a number only if the page states it. Never guess and never describe a unit.
 
-Reply with JSON only:
+Do not narrate your searching. After the searches, reply with the JSON and nothing else:
 {"website":"the building's own site or empty","facts":[{"fact":"one specific sentence","category":"amenities|hours|parking|pets|rules|access|onsite|transit|area|about","source_url":"the exact URL of the page it came from","source_name":"who published it"}]}`
 
 export function buildingUser(b: { name: string; address: string; units: number }, ours: string[]): string {
   return `BUILDING: ${b.name}\nADDRESS: ${b.address || '(not on record)'}\nUNITS WE MANAGE THERE: ${b.units}\n\nWHAT WE ALREADY HOLD ABOUT IT (do not repeat these; add what is missing):\n${ours.length ? ours.map(o => '- ' + o.slice(0, 220)).join('\n') : '(nothing yet)'}`
 }
 
+/** Our own site and the channels' listing pages: never a source for what a building says about itself. */
+export const OWN_SITES = /(^|\.)(stay-hospitality\.com|airbnb\.[a-z.]+|vrbo\.com|booking\.com|expedia\.[a-z.]+)$/i
 export type BuildingFact = { fact: string; category: string; url: string; source: string }
 const CATS = new Set(['amenities', 'hours', 'parking', 'pets', 'rules', 'access', 'onsite', 'transit', 'area', 'about'])
 
@@ -179,6 +181,8 @@ export function cleanBuildingFacts(res: any, returned: string[]): BuildingFact[]
     const url = String(f?.source_url || '').trim()
     if (fact.length < 20 || fact.length > 320) continue
     if (!/^https?:\/\//i.test(url) || !(urls.has(url) || hosts.has(host(url)))) continue
+    // The company's own pages are the company describing itself, and a line about the page is not a fact about the building.
+    if (OWN_SITES.test(host(url)) || /\b(the|this|same) page\b|does not (state|say|mention|list)|not stated/i.test(fact)) continue
     const c = String(f?.category || '').toLowerCase()
     out.push({ fact, category: CATS.has(c) ? c : 'about', url, source: String(f?.source_name || host(url)).replace(/\s+/g, ' ').trim().slice(0, 60) || host(url) })
     if (out.length >= 10) break
@@ -195,4 +199,28 @@ export function nextBuildings<T extends { name: string; units: number }>(all: T[
   const age = (b: T) => { const d = done['building:' + b.name]; return d ? now - Date.parse(d.at) : Infinity }
   const pool = only ? all.filter(b => b.name.toLowerCase() === only.toLowerCase()) : all.filter(b => age(b) > BUILDING_RESTUDY_DAYS * 86400_000)
   return pool.sort((a, b) => (age(b) === age(a) ? b.units - a.units : age(b) > age(a) ? 1 : -1)).slice(0, Math.max(1, n))
+}
+
+// ── WHAT A CUT-OFF ANSWER STILL SAYS (2026-12-04) ───────────────────────────────────────────────
+// The first live run read three subjects and kept nothing: every answer ran out of room mid-JSON
+// (stop_reason max_tokens: she narrates between searches), and one unparseable object lost all five
+// findings. Whole objects are now taken one at a time, so a cut-off answer keeps what it finished.
+export function looseObjects(text: string, listKey: 'findings' | 'facts'): any {
+  const t = String(text || '')
+  try { const m = t.match(/\{[\s\S]*\}/); if (m) { const j = JSON.parse(m[0]); if (j && Array.isArray(j[listKey])) return j } } catch { /* fall through */ }
+  const start = t.indexOf('"' + listKey + '"')
+  const out: any[] = []
+  if (start >= 0) {
+    let depth = 0, from = -1, inStr = false, esc = false
+    for (let i = t.indexOf('[', start) + 1; i > 0 && i < t.length; i++) {
+      const c = t[i]
+      if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue }
+      if (c === '"') inStr = true
+      else if (c === '{') { if (depth === 0) from = i; depth++ }
+      else if (c === '}') { depth--; if (depth === 0 && from >= 0) { try { out.push(JSON.parse(t.slice(from, i + 1))) } catch { /* a broken one is skipped */ } from = -1 } }
+      else if (c === ']' && depth === 0) break
+    }
+  }
+  const site = t.match(/"website"\s*:\s*"([^"]*)"/)
+  return { [listKey]: out, website: site ? site[1] : '' }
 }

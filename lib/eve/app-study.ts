@@ -29,7 +29,13 @@ export async function runAppStudy(): Promise<AppStudy & { ok: boolean; error?: s
       const { data } = await db.from('automation_runs').select('ran_at').eq('name', n).eq('ok', true).gte('ran_at', since7).order('ran_at', { ascending: false }).limit(1)
       lastOk[n] = ((data as any[]) || [])[0]?.ran_at || null
     }))
-    base.broken = brokenJobs(fails, lastOk).slice(0, 15)
+    const lastThreeOk: Record<string, boolean> = {}
+    await Promise.all(names.map(async n => {
+      const { data } = await db.from('automation_runs').select('ok').eq('name', n).order('ran_at', { ascending: false }).limit(3)
+      const rows = (data as any[]) || []
+      lastThreeOk[n] = rows.length === 3 && rows.every(r => r.ok === true)
+    }))
+    base.broken = brokenJobs(fails, lastOk, lastThreeOk).slice(0, 15)
 
     const since = new Date(Date.now() - WINDOW * 86400_000).toISOString()
     const visits: Visit[] = []

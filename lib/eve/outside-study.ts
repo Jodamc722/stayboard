@@ -13,7 +13,7 @@ import { saveMemory } from './memory'
 import { agentAllowed } from './agent-mode'
 import { hourRoom } from './practice'
 import { houseRulesFor } from './house-rules'
-import { CURRICULUM, AREAS, nextSubjects, OUTSIDE_SYSTEM, outsideUser, cleanFindings, outsideLine, normOutside, type Subject, BUILDING_SYSTEM, buildingUser, cleanBuildingFacts, buildingLine, nextBuildings } from './outside-study-rules'
+import { CURRICULUM, AREAS, nextSubjects, OUTSIDE_SYSTEM, outsideUser, cleanFindings, outsideLine, normOutside, type Subject, BUILDING_SYSTEM, buildingUser, cleanBuildingFacts, buildingLine, nextBuildings, looseObjects } from './outside-study-rules'
 import { rollupBuilding } from '@/lib/optimize-score'
 import { canonBuilding } from './memory'
 
@@ -69,13 +69,11 @@ export async function runOutsideStudy(opts: { limit?: number; deadline?: number;
     for (const s of subjects) {
       if (Date.now() > deadline - 70_000) break
       const ours = await oursOn(s)
-      const r = await anthropicMessages(key, { model, max_tokens: 2200, system: OUTSIDE_SYSTEM, tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3, user_location: { type: 'approximate', city: 'Miami', region: 'Florida', country: 'US', timezone: 'America/New_York' } }], messages: [{ role: 'user', content: outsideUser(s, ours) }] }, fallback, TASK)
+      const r = await anthropicMessages(key, { model, max_tokens: 4500, system: OUTSIDE_SYSTEM, tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3, user_location: { type: 'approximate', city: 'Miami', region: 'Florida', country: 'US', timezone: 'America/New_York' } }], messages: [{ role: 'user', content: outsideUser(s, ours) }] }, fallback, TASK)
       if (!r.ok) { out.read.push({ subject: s.key, found: 0, kept: 0, different: 0 }); if (r.status === 429) { out.skipped = 'AI is paused by the budget'; break } continue }
       const returned: string[] = []
       for (const b of (r.data?.content || []) as any[]) if (b?.type === 'web_search_tool_result' && Array.isArray(b.content)) for (const h of b.content) if (h?.url) returned.push(str(h.url))
-      let parsed: any = null
-      try { const m = str(textOf(r.data)).match(/\{[\s\S]*\}/); parsed = m ? JSON.parse(m[0]) : null } catch { parsed = null }
-      const findings = cleanFindings(parsed, returned)
+      const findings = cleanFindings(looseObjects(str(textOf(r.data)), 'findings'), returned)
       let kept = 0
       for (const f of findings) {
         const m: any = await saveMemory({
@@ -85,7 +83,8 @@ export async function runOutsideStudy(opts: { limit?: number; deadline?: number;
         }).catch(() => ({ ok: false }))
         if (m?.ok) kept++
       }
-      state.done[s.key] = { at: new Date().toISOString(), kept }
+      // A subject that kept nothing has not been read: it stays at the front of the list for tomorrow.
+      if (kept > 0) state.done[s.key] = { at: new Date().toISOString(), kept }
       out.kept += kept
       out.read.push({ subject: s.key, found: findings.length, kept, different: findings.filter(f => f.compare === 'different').length })
     }
@@ -99,12 +98,11 @@ export async function runOutsideStudy(opts: { limit?: number; deadline?: number;
         const scope = 'building:' + b.name
         let ours: string[] = []
         try { const { data } = await supabaseAdmin().from('eve_memory').select('text').is('superseded_by', null).eq('scope', scope).order('weight', { ascending: false }).limit(25); ours = ((data as any[]) || []).map(r => str(r.text)) } catch { /* none */ }
-        const r = await anthropicMessages(key, { model, max_tokens: 2600, system: BUILDING_SYSTEM, tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 4, user_location: { type: 'approximate', city: 'Miami', region: 'Florida', country: 'US', timezone: 'America/New_York' } }], messages: [{ role: 'user', content: buildingUser(b, ours) }] }, fallback, TASK)
+        const r = await anthropicMessages(key, { model, max_tokens: 4500, system: BUILDING_SYSTEM, tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 4, blocked_domains: ['stay-hospitality.com'], user_location: { type: 'approximate', city: 'Miami', region: 'Florida', country: 'US', timezone: 'America/New_York' } }], messages: [{ role: 'user', content: buildingUser(b, ours) }] }, fallback, TASK)
         if (!r.ok) { if (r.status === 429) out.skipped = 'AI is paused by the budget'; break }
         const returned: string[] = []
         for (const blk of (r.data?.content || []) as any[]) if (blk?.type === 'web_search_tool_result' && Array.isArray(blk.content)) for (const h of blk.content) if (h?.url) returned.push(str(h.url))
-        let parsed: any = null
-        try { const m = str(textOf(r.data)).match(/\{[\s\S]*\}/); parsed = m ? JSON.parse(m[0]) : null } catch { parsed = null }
+        const parsed: any = looseObjects(str(textOf(r.data)), 'facts')
         const facts = cleanBuildingFacts(parsed, returned)
         let kept = 0
         for (const f of facts) {
@@ -115,7 +113,8 @@ export async function runOutsideStudy(opts: { limit?: number; deadline?: number;
           }).catch(() => ({ ok: false }))
           if (m?.ok) kept++
         }
-        state.done['building:' + b.name] = { at: new Date().toISOString(), kept }
+        // Nothing from a site of its own is tried again in two weeks, not ninety days.
+        state.done['building:' + b.name] = { at: kept > 0 ? new Date().toISOString() : new Date(Date.now() - 76 * 86400_000).toISOString(), kept }
         out.kept += kept
         out.buildings.push({ building: b.name, website: str(parsed?.website).slice(0, 160), kept })
       }
