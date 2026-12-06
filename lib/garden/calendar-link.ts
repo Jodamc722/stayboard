@@ -51,6 +51,11 @@ export const HORIZON_DAYS = 365
 /** The most nights of one Guesty calendar a single run may close. Past it, nothing is written and a person is told. */
 export const CLOSE_CAP = 120
 const KEY = 'garden_calendar_link'
+// DOUBLE BOOKINGS ARE TOLD IN SLACK (Jon, 2026-12-03: "any double booking should be indicated in the Slack for Botanica
+// and tag Bernadette, Karla, CCS, Laronda and Margaux"). #vr-botanica-garden; both can be changed on the settings row
+// (slackChannel, slackTags). An empty slackChannel switches it off.
+const SLACK_CHANNEL = 'C0B1H079CF3'
+const SLACK_TAGS = ['U0A0MS29MNG', 'U0AFT9LM0RH', 'U07PXLLK0LR', 'U0BD03LS88P', 'U071SGTHRK3']
 const DAY = 86400000
 const D = /^\d{4}-\d{2}-\d{2}$/
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10)
@@ -63,7 +68,7 @@ const sleep = (n: number) => new Promise(r => setTimeout(r, n))
 export type Pending = { since: string; tries: number; error: string }
 export type AuditItem = { room: string; from: string; to: string; kind: 'double' | 'guesty_open' | 'cloudbeds_open' | 'drift'; detail: string }
 export type Audit = { at: string; rooms: number; nights: number; ok: boolean; counts: Record<string, number>; items: AuditItem[]; errors: string[]; ms: number }
-export type LinkSettings = { rooms: string[]; ignore: string[]; log: { at: string; room: string; what: string; by: string }[]; alertTo: string[]; alerted: string[]; pending: Record<string, Pending>; audit: Audit | null }
+export type LinkSettings = { rooms: string[]; ignore: string[]; log: { at: string; room: string; what: string; by: string }[]; alertTo: string[]; alerted: string[]; pending: Record<string, Pending>; audit: Audit | null; slackChannel: string; slackTags: string[]; slackTold: string[]; slackSeeded: boolean }
 export type LinkedRoom = { room: string; listingId: string; listingName: string; virtualId: string | null; physicalId: string | null; virtualTypeId: string | null }
 export type Night = { date: string; guesty: 'free' | 'booked' | 'blocked' | 'ours'; cloudbeds: 'free' | 'booked' | 'blocked' | 'ours' | 'ignored'; detail?: string }
 
@@ -73,6 +78,8 @@ export async function linkSettings(): Promise<LinkSettings> {
     rooms: Array.isArray(v?.rooms) ? v!.rooms!.map(String) : [], ignore: Array.isArray(v?.ignore) ? v!.ignore!.map(String) : ['AIRBNB'], log: Array.isArray(v?.log) ? v!.log! : [],
     alertTo: Array.isArray(v?.alertTo) ? v!.alertTo!.map(String) : [], alerted: Array.isArray(v?.alerted) ? v!.alerted!.map(String) : [],
     pending: v?.pending && typeof v.pending === 'object' ? v.pending as Record<string, Pending> : {}, audit: (v?.audit as Audit) || null,
+    slackChannel: typeof v?.slackChannel === 'string' ? v.slackChannel : SLACK_CHANNEL, slackTags: Array.isArray(v?.slackTags) ? v!.slackTags!.map(String) : SLACK_TAGS,
+    slackTold: Array.isArray(v?.slackTold) ? v!.slackTold!.map(String) : [], slackSeeded: !!v?.slackSeeded,
   }
 }
 /** Read, change, write — the settings row is small and written by few things; every writer goes through here. */
@@ -290,9 +297,10 @@ export async function readRoom(room: string, from: string, to: string, pre?: Pre
     const gb = gyBooked(g)
     const guesty: Night['guesty'] = gb ? 'booked' : gOurs ? 'ours' : isOpsBlock(g) ? 'blocked' : 'free'
     const stay = stays.find(x => x.from <= date && x.to > date)
+    const who = stay ? cb.res.find(x => x.id === stay.id)?.raw : null, whoSays = who ? [s(who.sourceName), s(who.guestName)].filter(Boolean).join(', ') : ''
     const on = blocks.filter(b => b.start <= date && b.end >= date)
     const cloudbeds: Night['cloudbeds'] = stay ? 'booked' : on.some(b => !isOurs(b.reason) && !ignored(b)) ? 'blocked' : on.some(b => isOurs(b.reason)) ? 'ours' : on.length ? 'ignored' : 'free'
-    nights.push({ date, guesty, cloudbeds, detail: [stay ? `Cloudbeds booking ${stay.id}${stay.unassigned ? ' (no room given yet)' : ''}` : '', on.map(b => `Cloudbeds block "${b.reason || b.type}"`).join(', '), gb ? 'Guesty booking' : guesty === 'blocked' ? `Guesty block${g.refs[0]?.reason ? ' "' + g.refs[0].reason + '"' : ''}` : ''].filter(Boolean).join(' · ') || undefined })
+    nights.push({ date, guesty, cloudbeds, detail: [stay ? `Cloudbeds booking ${stay.id}${whoSays ? ' (' + whoSays + ')' : ''}${stay.unassigned ? ' (no room given yet)' : ''}` : '', on.map(b => `Cloudbeds block "${b.reason || b.type}"`).join(', '), gb ? 'Guesty booking' : guesty === 'blocked' ? `Guesty block${g.refs[0]?.reason ? ' "' + g.refs[0].reason + '"' : ''}` : ''].filter(Boolean).join(' · ') || undefined })
   }
   return { room: r, nights, blocks, ours: blocks.filter(b => isOurs(b.reason)) }
 }
@@ -342,6 +350,36 @@ async function alert(subject: string, title: string, body: string): Promise<void
   await notify(st.alertTo.length ? st.alertTo : ['jon@stay-hospitality.com'], { kind: 'calendar_link', title, body, link: '/garden/users?tab=settings&panel=feeds', entity: { type: 'calendar_link', id: subject } }).catch(() => null)
 }
 
+const nice = (ymd: string) => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+/**
+ * A double booking: the in-app notice (once per room and first night), and one Slack post per stretch of newly
+ * double-booked nights. Until a whole pass has seen every room it only remembers what is already double-booked (those
+ * were posted by hand the day the link was switched on); from then on nights it has not posted before are posted once.
+ */
+async function tellDouble(room: string, conflicts: Night[]): Promise<void> {
+  if (!conflicts.length) return
+  const stretches = runs(conflicts.map(n => n.date))
+  await alert(`double|${room}|${conflicts[0].date}`, `Double booking: room ${room}, ${stretches.map(([a, b]) => a === b ? a : `${a} → ${b}`).join(', ')}`, `Guesty and Cloudbeds each have a guest in room ${room} on ${conflicts.length === 1 ? 'this night' : 'these nights'}. ${conflicts[0].detail || ''} Nothing was changed; one of the two has to be moved.`)
+  try {
+    const st = await linkSettings()
+    if (!st.slackChannel) return
+    // Told night by night, so a stretch that only got shorter (one of its nights was fixed) is not posted again as new.
+    const untold = conflicts.map(n => n.date).filter(d => !st.slackTold.includes(`${room}|${d}`))
+    if (!untold.length) return
+    const fresh = runs(untold)
+    await patch(c => ({ slackTold: [...untold.map(d => `${room}|${d}`), ...c.slackTold].slice(0, 1500) }))
+    if (!st.slackSeeded) return
+    const { postToChannel, mention } = await import('../slack')
+    for (const [a, b] of fresh) {
+      const detail = conflicts.find(n => n.date === a)?.detail || ''
+      const r = await postToChannel(st.slackChannel, `:warning: *Double booking: Botanica ${room}, ${a === b ? nice(a) : `${nice(a)} to ${nice(b)}`}*\nGuesty and Cloudbeds each have a guest in this room on ${a === b ? 'this night' : 'these nights'}. ${detail}\nOne of the two has to be moved. Nothing was changed.\n${st.slackTags.map(mention).filter(Boolean).join(' ')}`)
+      if (!r.ok) await note(room, `Slack post for the double booking ${a} → ${b} failed: ${r.error || 'unknown'}`, 'calendar-link')
+    }
+  } catch { /* Slack never stops the link */ }
+}
+/** After a whole pass or an audit has seen every room: from here on a new double booking is posted. */
+async function slackSeeded(): Promise<void> { const st = await linkSettings(); if (!st.slackSeeded) await patch(() => ({ slackSeeded: true })).catch(() => null) }
+
 /**
  * Make each side show what the other holds, for one room. `dry` only says what it would do.
  * Locked per room, every write retried, the result read back; a failure marks the room pending and tells someone.
@@ -362,7 +400,7 @@ export async function reconcileRoom(room: string, from: string, to: string, by: 
       if (!describe(room, p).length) {
         // Nothing to write. A double booking is told to a person (once per night it starts on) and the room is left alone:
         // it used to take the lock and read both systems again on every pass, for every double-booked room.
-        if (p.conflicts.length) await alert(`double|${room}|${p.conflicts[0].date}`, `Double booking: room ${room}, ${runs(p.conflicts.map(n => n.date)).map(([a, b]) => a === b ? a : `${a} → ${b}`).join(', ')}`, `Guesty and Cloudbeds each have a guest in room ${room} on ${p.conflicts.length === 1 ? 'this night' : 'these nights'}. ${p.conflicts[0].detail || ''} Nothing was changed; one of the two has to be moved.`)
+        if (p.conflicts.length) await tellDouble(room, p.conflicts)
         return { room, did: [], conflicts: says(p), nights: R.nights, ms: Date.now() - t0, verified: true }
       }
     }
@@ -374,7 +412,7 @@ export async function reconcileRoom(room: string, from: string, to: string, by: 
     const R = await readRoom(room, from, to, base)
     const p = plan(R, from, to, opts.protect)
     const did = describe(room, p), conflicts = says(p)
-    if (p.conflicts.length) await alert(`double|${room}|${p.conflicts[0].date}`, `Double booking: room ${room}, ${runs(p.conflicts.map(n => n.date)).map(([a, b]) => a === b ? a : `${a} → ${b}`).join(', ')}`, `Guesty and Cloudbeds each have a guest in room ${room} on ${p.conflicts.length === 1 ? 'this night' : 'these nights'}. ${p.conflicts[0].detail || ''} Nothing was changed; one of the two has to be moved.`)
+    if (p.conflicts.length) await tellDouble(room, p.conflicts)
     // THE CEILING, on anything that runs by itself: a run about to hold more than CLOSE_CAP nights on either side stops and asks a person.
     const closing = count(p.close), blocking = count(p.addCb) - p.removeCb.reduce((a, b) => a + (ms(b.end) - ms(b.start)) / DAY + 1, 0), releasing = p.removeCb.reduce((a, b) => a + (ms(b.end) - ms(b.start)) / DAY + 1, 0) - count(p.addCb) + count(p.open)
     if (!opts.person && (closing > CLOSE_CAP || blocking > CLOSE_CAP || releasing > CLOSE_CAP)) {
@@ -486,6 +524,7 @@ export async function reconcileLinked(by: string, days = HORIZON_DAYS, window?: 
       }
       if (window || !(await wantedAgain())) break
     }
+    if (!window && !errors.length) await slackSeeded()
   } catch (e: any) { errors.push(`Could not read both systems, so nothing was changed: ${String(e?.message || e).slice(0, 160)}`) }
   finally { await dropPass() }
   return { rooms: st.rooms.length, did, conflicts, errors }
