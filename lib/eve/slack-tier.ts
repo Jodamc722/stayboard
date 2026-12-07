@@ -33,7 +33,7 @@
 // her most guarded moments her loudest and handed six senior people a queue nobody asked for. Gone.
 import 'server-only'
 import type { Access } from '@/lib/access'
-import { isSuperadmin } from '@/lib/access'
+import { isSuperadmin, doorCodePolicy } from '@/lib/access'
 import { getSlackRules, EVE_CHANNELS, type RoutingGroup } from '@/lib/slack-rules'
 import { doorCodeAccessFor, doorCodeRoomName, DOOR_CODE_ROOM_NAMES } from './door-code-rooms'
 
@@ -159,11 +159,14 @@ export async function isEveRoom(channelId: string): Promise<boolean> {
 /**
  * The door-code tool, by ROOM (Jon, 2026-09-29 — see the header and lib/eve/door-code-rooms.ts).
  * Taken away everywhere first, then given back only where a code may be asked for: either of the two
- * Customer Service rooms, for anyone in it, or an admin's one-to-one DM. A vendor-run room never gets
+ * Customer Service rooms, for anyone in it, or the one-to-one DM of an admin or of anyone Jon has
+ * switched on for door codes. A vendor-run room never gets
  * it, whatever it is configured as — a misconfigured routing group must not open a door.
  */
-function enforceDoorCodes(g: TierGrant, channelId: string): TierGrant {
-  const doorCodes: TierGrant['doorCodes'] = doorCodeAccessFor({ channelId, tier: g.tier, vendorRoom: g.vendorRoom })
+function enforceDoorCodes(g: TierGrant, channelId: string, access: Access | null): TierGrant {
+  // The person's own setting opens their one-to-one DM (2026-12-07); an unmatched Slack person has none.
+  const personal = access && access.email ? doorCodePolicy(access) : 'off'
+  const doorCodes: TierGrant['doorCodes'] = doorCodeAccessFor({ channelId, tier: g.tier, vendorRoom: g.vendorRoom, personal })
   const deny = g.denyTools.filter(t => ENTRY_TOOLS.indexOf(t) < 0)
   if (doorCodes === 'never') deny.push(...ENTRY_TOOLS)
   else deny.push('door_code')   // the retired tool name stays shut
@@ -171,7 +174,7 @@ function enforceDoorCodes(g: TierGrant, channelId: string): TierGrant {
 }
 
 export async function tierFor(access: Access | null, channelId: string): Promise<TierGrant> {
-  return enforceDoorCodes(enforceDirect(await baseTierFor(access, channelId)), channelId)
+  return enforceDoorCodes(enforceDirect(await baseTierFor(access, channelId)), channelId, access)
 }
 
 async function baseTierFor(access: Access | null, channelId: string): Promise<TierGrant> {
@@ -276,6 +279,7 @@ Not in this room: dollar amounts, guest contact details, and anything portfolio-
  * The tool list already makes it true; this is so she says the right thing when someone asks.
  */
 function doorCodeNote(g: TierGrant): string {
+  if (g.doorCodes === 'dm' && g.tier === 'staff') return `DOOR CODES: this is a private one-to-one message and Jon has switched this person on for door codes. If they ask for one, run door_code_check with the unit (and why, if they said) and report exactly what it returns: the checks and their own setting decide, not you.`
   if (g.doorCodes === 'dm') return ''
   if (g.doorCodes === 'room') {
     return `DOOR CODES: this is ${g.doorCodeRoom || 'the Customer Service room'} — the one room where a door code may be asked for (Jon's rule). If someone here asks for one, run door_code_check with the unit (and why, if they said). The code is NEVER posted in this room, not even for Jon: if the checks clear it goes to an approver and then to the person who asked by direct message, and someone set to Direct gets it by DM straight away. Say what the tool's "release" says in one line; never repeat, hint at or guess a code.`
