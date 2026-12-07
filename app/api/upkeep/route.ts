@@ -308,7 +308,7 @@ async function buildCore(market: string, today: string, sig: string): Promise<Co
         // read as a building). The rollup the rest of the app uses, else what the listing says.
         const building = buildingOf(it.unit) || buildingOf(it.building || '') || it.building || b.building
         // NOT OURS, NOT HERE: the operating model says who does what in each building (Botanica's own
-        // staff do its maintenance; North's vendor does its housekeeping). Those rows are nobody's to chase.
+        // staff do its maintenance; Amrit's vendor does its housekeeping). Those rows are nobody's to chase.
         if (om && !weDo(om, building, DUTY_OF[c.dept] || 'maintenance')) continue
         // NO-INSPECTION BUILDINGS (lib/no-service; Jon, 2026-11-06): the automations already skip
         // them, so an inspection program must not show them as late here either.

@@ -49,11 +49,11 @@ function cellTitle(d: PlanDay, s: PlanSettings): string {
 }
 
 export function ScheduleNextWeek({ market }: { market: string }) {
-  const inHouse = market === 'Miami' || market === 'Broward' ? market : market === 'all' ? '' : null
+  const inHouse = market === 'Miami' || market === 'Broward' || market === 'North' ? market : market === 'all' ? '' : null
   const [open, setOpen] = useState(false)
   useEffect(() => { try { setOpen(window.localStorage.getItem(OPEN_KEY) === '1') } catch { /* no storage: closed */ } }, [])
   const toggle = () => setOpen(o => { const n = !o; try { window.localStorage.setItem(OPEN_KEY, n ? '1' : '0') } catch { /* fine */ } return n })
-  // North and the vendor view are not our roster — nothing to plan, and nothing to fetch.
+  // The vendor view is not our roster — nothing to plan, and nothing to fetch.
   const { data, error, loading, refresh } = useCachedFetch<Plan>(
     inHouse === null ? null : '/api/schedule/plan?days=7' + (inHouse ? '&market=' + encodeURIComponent(inHouse) : ''), { ttl: 10 * 60_000 })
   const plan = data && data.ok ? data : null

@@ -44,7 +44,9 @@ function ymdET(d: Date): string {
 //   full            → the Ops morning (the operations manager, every market)
 //   GM              → the GM morning (the owner: decisions, the numbers, labor)
 // 'North' (Jon, 2026-11-25: "Need market plans… 1 for Broward, 1 for Miami and 1 for North"): the
-// Palm Beach cluster is vendor-run, so for North the vendor buildings are the market, not left out.
+// Palm Beach cluster. It was vendor-run, so its vendor buildings WERE the market; since 2026-12-07
+// (Jon: "lucerne, capri and Boynton. We do them inhouse now") it is our crew's market like the other
+// two, and a vendor building there (Amrit) is left out of it the way Park Towers is left out of Miami.
 export type BriefVariant = 'Miami' | 'Broward' | 'North' | 'full' | 'GM'
 
 // ---------------------------------------------------------------- data
@@ -163,7 +165,7 @@ export async function gather(variant: BriefVariant, day?: string) {
     const m = meta[lid]
     if (!m) return variant === 'full' || variant === 'GM'
     if (variant === 'full' || variant === 'GM') return true
-    if (variant !== 'North' && (VENDOR.test(m.name) || VENDOR.test(m.building))) return false
+    if (VENDOR.test(m.name) || VENDOR.test(m.building)) return false
     return m.market === variant
   }
 
@@ -193,7 +195,7 @@ export async function gather(variant: BriefVariant, day?: string) {
     const lid = String(t.reference_property_id)
     if (!inVariant(lid)) continue
     const unit = unitNameOf(t)
-    if (variant !== 'full' && variant !== 'North' && VENDOR.test(unit)) continue
+    if (variant !== 'full' && VENDOR.test(unit)) continue
     const ppl = (Array.isArray(t.assignees) ? t.assignees : []).map((a: any) => str(a?.name || a)).filter(Boolean)
     const assignee = ppl.join(', ') || '—  UNASSIGNED'
     const state: Clean['state'] = (/complete|finish|close|approv/.test(status) || t.finished_at) ? 'done'
@@ -236,7 +238,7 @@ export async function gather(variant: BriefVariant, day?: string) {
       const lid = String(t.reference_property_id)
       if (!inVariant(lid)) continue
       const unit = unitNameOf(t)
-      if (variant !== 'full' && variant !== 'North' && VENDOR.test(unit)) continue
+      if (variant !== 'full' && VENDOR.test(unit)) continue
       const ppl = (Array.isArray(t.assignees) ? t.assignees : []).map((a: any) => str(a?.name || a)).filter(Boolean)
       // The crew this job belongs to, in the task's own words where it has them, else from the work.
       const raw = str(t.type_department).toLowerCase()
@@ -805,6 +807,11 @@ export async function weekCompliance(): Promise<{
 // today's arrivals (the deadlines), and tomorrow's arrivals (the heads-up) — and NOTHING internal:
 // no money, no reviews, no glitches, no other buildings. Groups follow the vendor presets:
 //   botanica → Botanica · pt → Park Towers · north → Capri + Lucerne + Amrit
+// A GROUP IS ITS BUILDINGS, WHOEVER CLEANS THEM NOW. Capri and Lucerne came in house on 2026-12-07
+// (Jon: "We do them inhouse now") and are switched off as vendor buildings in Ops presets. This
+// email still covers them: three of our own coordinators read it every morning, and dropping two
+// buildings out of it because a preset changed would leave them without their checkouts. Who
+// receives it is the setting (Settings → Ops brief → vendors); that is where a vendor comes off.
 export type VendorGroup = 'botanica' | 'pt' | 'north'
 // `board` is the slug of that group's LIVE reservations board (app/vendor/[v], scoped by the SCOPES
 // map in app/api/public/board/route.ts). Keep the two in step: a slug that does not exist there
@@ -821,7 +828,8 @@ export async function buildVendorBrief(group: VendorGroup): Promise<{ subject: s
   const presets = await getOpsPresets()
   const def = VENDOR_GROUPS.find(g => g.key === group)!
   const subset = presets.vendorBuildings.filter(v => def.presetIds.includes(v.id))
-  const RE = vendorRegex(subset.length ? subset : presets.vendorBuildings)
+  const RE = vendorRegex(subset.length ? subset.map(v => ({ ...v, enabled: true })) : presets.vendorBuildings)
+  const label = def.label
   const mine = (unit: string) => RE.test(unit)
 
   const sheet: any = await buildDaySheet(today, 'all')
@@ -912,7 +920,7 @@ export async function buildVendorBrief(group: VendorGroup): Promise<{ subject: s
   const sameDayCount = orderedCheckouts.filter((c: any) => sameDayIds.has(String(c.listingId))).length
 
   // PLAIN SUBJECTS (Jon, 2026-11-05): who, what, the day, one number. Same-day turns lead the body.
-  const subject = `${def.label} · Housekeeping · ${niceDay(today)} · ${checkouts.length} checkout${checkouts.length === 1 ? '' : 's'}`
+  const subject = `${label} · Housekeeping · ${niceDay(today)} · ${checkouts.length} checkout${checkouts.length === 1 ? '' : 's'}`
 
   const coRows = orderedCheckouts.map((c: any, i: number) => {
     const hot = sameDayIds.has(String(c.listingId))
@@ -942,7 +950,7 @@ export async function buildVendorBrief(group: VendorGroup): Promise<{ subject: s
   const html = `<!doctype html><html><body style="${S.body}"><div style="${S.wrap}">
   <div style="${S.bandOuter}">
     <p style="${S.bandBrand}">LIGHTHOUSE · STAY HOSPITALITY</p>
-    <p style="${S.bandTitle}">${def.label} — Housekeeping</p>
+    <p style="${S.bandTitle}">${label} — Housekeeping</p>
     <p style="${S.bandSub}">${dateNice}</p>
   </div>
   <div style="${S.tilesOuter}">${tileRow([
@@ -955,7 +963,7 @@ export async function buildVendorBrief(group: VendorGroup): Promise<{ subject: s
       note: scored.length ? `${scored.length} review${scored.length === 1 ? '' : 's'}` : 'no reviews yet' },
   ])}</div>
   ${btn(boardUrl, 'Open your live reservations board →',
-    'Today, tomorrow and everything upcoming for ' + esc(def.label) + ' — with door codes, guest notes and any changes made after this email was sent. No password needed; bookmark it.')}
+    'Today, tomorrow and everything upcoming for ' + esc(label) + ' — with door codes, guest notes and any changes made after this email was sent. No password needed; bookmark it.')}
   ${accessNotice()}
   ${card(sameDayCount ? `Clean in this order — ${sameDayCount} same-day turn${sameDayCount === 1 ? '' : 's'} first` : "Today's checkouts — please clean",
     checkouts.length,

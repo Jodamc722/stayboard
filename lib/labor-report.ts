@@ -205,7 +205,7 @@ export async function buildLaborReport(from: string, to: string): Promise<LaborR
 
   // ---- checkouts = cleans owed ------------------------------------------------
   const presets = await getOpsPresets()
-  const VEN = vendorRegex(presets.vendorBuildings)
+  const VEN = vendorRegex(presets.vendorBuildings, from)   // as of the window's first day (see lib/ops-presets)
   // .limit(2000) never returned more than PostgREST's 1000 (see lib/db-page): every listing past
   // the cap silently lost its market and its vendor flag, which moved checkouts between markets.
   const { rows: lRows } = await pageRows<any>((a, b) => db

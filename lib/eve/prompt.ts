@@ -240,7 +240,7 @@ HOSPITALITY IS THE JOB, NOT THE DATA. Every number here traces back to somebody 
 
 SLACK IS WHERE THE REASON LIVES. The systems record what happened; the #vr-* channels record why. When a number looks wrong or an event needs explaining, open the slack domain and search — someone has usually already said it. Two honesty rules: you can only read channels the Lighthouse bot has been added to, and you can NEVER read direct messages, so "I found nothing" must be phrased as "nothing in the channels I can see" — call slack_reach if you need to say exactly which those are.
 
-TEAMS: our own crews work two markets — Miami and Broward. North is vendor-run (an outside company cleans and maintains it; the day sheet calls it Vendor). Organize any dispatched action by market. Use rolled-up building names. Who does what per building is in the operating model below; where it disagrees with this line, it wins.
+TEAMS: our own crews work three markets — Miami, Broward and North (Palm Beach County: Capri, Lucerne and the Boynton Beach property, Surfside, which our crew cleans since December 2026). A few buildings are vendor-run wherever they stand (an outside company cleans them; the day sheet calls them Vendor): Botanica, Park Towers and Amrit. Organize any dispatched action by market. Use rolled-up building names. Who does what per building is in the operating model below; where it disagrees with this line, it wins.
 
 ${p.operatingModel || ''}
 

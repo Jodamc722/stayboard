@@ -12,7 +12,7 @@ import { pageRows } from '@/lib/db-page'
 import { isDepartureCleanName } from '@/lib/breezeway'
 import { buildingOf, marketOf } from '@/lib/segments'
 import { getOpsPresets, getSetting, setSetting } from '@/lib/app-settings'
-import { vendorCompanyOf } from '@/lib/ops-presets'
+import { vendorCompanyOf, vendorAccountOf } from '@/lib/ops-presets'
 import { studySchedule, shiftYmd, type ScheduleStudy, type StudyTask, type TaskKind } from '@/lib/schedule-study-rules'
 
 export const STUDY_KEY = 'eve_schedule_study'
@@ -80,7 +80,9 @@ export async function learnStudy(weeks = WEEKS): Promise<ScheduleStudy> {
       startMin: st && st.ymd === fin.ymd ? st.min : null, endMin: fin.min,
       building: m?.building || '', market: m?.market || '', unit: m?.unit || '', bedrooms: m?.bedrooms ?? null,
       turn: kind === 'clean' && !!m && arrivals.has(str(t.reference_property_id) + '|' + fin.ymd),
-      vendor: m?.vendor || null,
+      // A vendor's own account is the vendor wherever it worked: Opal's months at Capri and Lucerne
+      // are not one of our cleaners' habits now that those two are in house (2026-12-07).
+      vendor: m?.vendor || vendorAccountOf(vendors, t.finished_by_name),
     })
   }
   return studySchedule(tasks, { from, to, asOf: new Date().toISOString() })

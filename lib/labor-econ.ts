@@ -39,7 +39,7 @@ import { getTimecardsAudited, type Timecard, type TimecardAudit } from './homeba
 import { marketOf } from './segments'
 import { getOpsPresets, getSetting } from './app-settings'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from './clean-rates'
-import { vendorRegex, type VendorBuilding } from './ops-presets'
+import { vendorRegex, vendorAccountOf, type VendorBuilding } from './ops-presets'
 import { nameMatches, nameMatchesRoster } from './homebase'
 import { getSalaried, weeklyCost, annualCost, windowCost, rateLabel, type SalaryRow } from './salary'
 import { getCrew, type Dept, type DeptSource, DEPTS, DEPT_LABEL } from './crew'
@@ -425,7 +425,10 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
     getTimecardsAudited(from, to).catch((): TimecardAudit => ({ cards: [] as Timecard[], weeks: 0, failedWeeks: ['all'], complete: false })),
   ])
   const timecards = tcAudit.cards
-  const VENDOR_RE = vendorRegex(presets.vendorBuildings)
+  // AS OF THE WINDOW'S FIRST DAY: a building that came in house after it (Capri and Lucerne,
+  // 2026-12-07) is still the vendor's for this report, so the weeks a vendor cleaned it are not
+  // re-read as our turns with no labor behind them.
+  const VENDOR_RE = vendorRegex(presets.vendorBuildings, from)
   const lmap: Record<string, { market: string; name: string; vendor: boolean; is17: boolean; bot: boolean; bedrooms: number | null; travelKey: string; listingFee: number; expCost: number; expHours: number }> = {}
   for (const l of listingRows) {
     const name = l.nickname || l.title || 'Unit'
@@ -928,6 +931,10 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
       const onPayroll = !!w && rosterNames.indexOf(w) >= 0
       if (liV && liV.vendor && onPayroll) { /* our crew in a vendor building — counts */ }
       else if (liV && liV.vendor) { clAudVendorCleaner++; continue }
+      // A VENDOR'S ACCOUNT IN A BUILDING THAT IS NOW OURS (Capri and Lucerne, in house 2026-12-07):
+      // a clean still sitting on the Opal Works account was not done by our crew, so it is not our
+      // turn either: the same rule as above, read from who did it, not where.
+      else if (!onPayroll && vendorAccountOf(presets.vendorBuildings, w)) { clAudVendorCleaner++; continue }
       else if (occupiedOn(String(t.reference_property_id), day)) {
         // MID-STAY: a guest was in house. Revenue-generating cleaning work — it joins the charged
         // cleans (its entered charge is the revenue; $0 means nobody priced it, which is flagged

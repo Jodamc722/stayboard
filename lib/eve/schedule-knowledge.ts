@@ -163,7 +163,8 @@ export async function learnSchedule(days = 90): Promise<ScheduleKnowledge> {
   // WHO CLEANS WHAT (Jon, 2026-10-01): "Opal does all cleans [at Capri, Lucerne, Amrit] … PT is always
   // done by Anthony's team, Probol … All other cleans are done in-house." The vendor registry in ops
   // presets is that rule; a vendor building's people are the vendor's crew and stay out of our team's
-  // numbers, and the building itself is remembered as the vendor's.
+  // numbers, and the building itself is remembered as the vendor's. Capri and Lucerne came in house
+  // on 2026-12-07 (Jon: "We do them inhouse now") and are switched off in that registry.
   const vendorList = (await getOpsPresets().catch(() => null))?.vendorBuildings || []
   const meta: Record<string, { unit: string; building: string; market: string; seg: string; bedrooms: number | null; vendor: string | null }> = {}
   for (const l of (listings || []) as any[]) {

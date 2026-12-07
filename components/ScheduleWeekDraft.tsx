@@ -27,7 +27,7 @@ type Person = {
 }
 type Draft = { ok: boolean; error?: string; from: string; to: string; basis: string; sources: { breezeway: string; homebase: string; slack: string }; days: Day[]; people: Person[]; notes: string[] }
 
-const MARKETS = ['Miami', 'Broward'] as const
+const MARKETS = ['Miami', 'Broward', 'North'] as const
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const shift = (ymd: string, n: number) => new Date(Date.parse(ymd + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10)
 const dowOf = (ymd: string) => new Date(ymd + 'T12:00:00Z').getUTCDay()

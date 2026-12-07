@@ -89,7 +89,7 @@ export async function runScheduleCheck(opts: { force?: boolean; preview?: boolea
       .eq('type_department', 'housekeeping').gte('scheduled_date', date).lte('scheduled_date', addDays(date, 3)).order('scheduled_date').order('id').range(a, b), 20),
     db.from('guesty_reservations').select('listing_id,check_in,status').gte('check_in', date).lte('check_in', addDays(date, 3)).limit(2000),
   ])
-  // Vendor buildings (Capri, Lucerne, Amrit → Opal Works; Park Towers → Probol) are the vendor's
+  // Vendor buildings (Amrit → Opal Works; Park Towers → Probol; Capri and Lucerne until 2026-12-07) are the vendor's
   // schedule to staff, not ours — their cleans are left out of every count here (Jon, 2026-10-01).
   const vendorList = (await getOpsPresets().catch(() => null))?.vendorBuildings || []
   const meta: Record<string, { unit: string; building: string; market: string; bedrooms: number | null; checkIn: string | null }> = {}

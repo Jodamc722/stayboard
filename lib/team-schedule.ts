@@ -129,11 +129,13 @@ export type TeamSchedule = {
   generatedAt: string
 }
 
-// MARKETS WE DO NOT STAFF OURSELVES (Jon, 2026-08-21: "north is vendor"). A vendor company cleans
-// these, so their work is not our team's day — it only reaches this planner when one of OUR rostered
-// people is on the job, and it lands on that person's row in their own market rather than opening a
-// block for a market we have no crew in. Change this list if a market comes in-house.
-const VENDOR_MARKETS = /vendor|north/i
+// MARKETS WE DO NOT STAFF OURSELVES. A vendor company cleans these, so their work is not our team's
+// day — it only reaches this planner when one of OUR rostered people is on the job, and it lands on
+// that person's row in their own market rather than opening a block for a market we have no crew in.
+// North was on this list (Jon, 2026-08-21: "north is vendor") and came off it on 2026-12-07 ("lucerne,
+// capri and Boynton. We do them inhouse now"): North is our crew's market now, and the one building
+// there a vendor still cleans (Amrit) is dropped by the vendor-building list like Park Towers is.
+const VENDOR_MARKETS = /vendor/i
 function isVendorMarket(mk: string): boolean { return VENDOR_MARKETS.test(mk) }
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -517,7 +519,7 @@ export async function buildTeamSchedule(opts: {
     }
   }
 
-  const ORDER = ['miami', 'broward']
+  const ORDER = ['miami', 'broward', 'north']
   const markets = Object.keys(blocks).map(m => blocks[m]).filter(b => !isVendorMarket(b.market) && (!wantMarkets || wantMarkets.has(b.market.toLowerCase())) && (b.jobs > 0 || b.people.length > 0)).sort((a, b) => {
     const ia = ORDER.indexOf(a.market.toLowerCase()); const ib = ORDER.indexOf(b.market.toLowerCase())
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.market.localeCompare(b.market)

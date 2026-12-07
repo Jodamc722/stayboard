@@ -179,7 +179,7 @@ export async function GET(req: Request) {
     // Same rule as the ops board: vendor-cleaned buildings (operator-editable in /users -> Ops presets)
     // live in the vendor bucket, not inside their geographic market's numbers.
     const presets = await getOpsPresets()
-    const VENDOR_RE = vendorRegex(presets.vendorBuildings)
+    const VENDOR_RE = vendorRegex(presets.vendorBuildings, start)   // as of the window's first day
 
     // ONE audited pull. This route used to fetch timecards twice — unaudited here, audited
     // inside the engine — and the two could disagree: a Homebase week failing for one call and

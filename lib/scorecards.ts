@@ -226,7 +226,7 @@ async function assemble(day: string): Promise<Scorecards> {
 
   // ---- listings: names, whose operation it is, and the expected time of a clean there ----------
   const presets: any = D.setup.presets || {}
-  const VENDOR_RE = vendorRegex(presets.vendorBuildings || [])
+  const VENDOR_RE = vendorRegex(presets.vendorBuildings || [], wWin.from)   // as of the week's first day
   const NO_BZ_RE = noBreezewayRegex(presets.vendorBuildings || [])
   const L: Record<string, ListingMeta> = {}
   for (const l of (D.listings.ok ? D.listings.v : []) as any[]) {

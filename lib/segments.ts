@@ -60,9 +60,13 @@ const BUILDINGS: BuildingDef[] = [
   { label: '906', market: 'Broward', re: /\b906\b/ },
   { label: '3316', market: 'Broward', re: /\b3316\b/ },
   { label: '1587', market: 'Broward', re: /\b1587\b/ },
-  // ── North (the Palm Beach County cluster, vendor-managed) ──────────────────
-  { label: 'Capri', market: 'North', vendor: true, re: /\bcapri\b/ },
-  { label: 'Lucerne', market: 'North', vendor: true, re: /\bluc[ee]rne\b|\blucenre\b/ },
+  // ── North (the Palm Beach County cluster) ─────────────────────────────────
+  // Capri, Lucerne and Boynton are cleaned by our own crew (Jon, 2026-12-07: "We do them inhouse
+  // now"). North is a market of ours like Miami and Broward; only Amrit is still a vendor's.
+  { label: 'Capri', market: 'North', re: /\bcapri\b/ },
+  { label: 'Lucerne', market: 'North', re: /\bluc[ee]rne\b|\blucenre\b/ },
+  // The Boynton Beach property. Its listings are named "Surfside 1 - Studio"; people call it Boynton.
+  { label: 'Surfside', market: 'North', re: /\bsurfside\b|\bboynton\b/ },
   { label: 'Amrit', market: 'North', vendor: true, lux: true, re: /\bamrit\b/ },
 ]
 

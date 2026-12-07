@@ -96,7 +96,7 @@ export const FIELDS: Field[] = [
   { key: 'rules',       label: 'House rules',     group: 'content', type: 'area', need: 'blocker' },
 
   // Operations
-  { key: 'market',      label: 'Market',          group: 'ops', type: 'select', need: 'blocker', options: ['Miami', 'Broward'] },
+  { key: 'market',      label: 'Market',          group: 'ops', type: 'select', need: 'blocker', options: ['Miami', 'Broward', 'North'] },
   { key: 'owner',       label: 'Owner',           group: 'ops', type: 'text',   need: 'warn' },
   { key: 'ownerClean',  label: 'Owner clean cost', group: 'ops', type: 'money', need: 'warn', help: 'What the owner is billed per turn. Not the guest-facing cleaning fee.' },
   { key: 'linenTier',   label: 'Linen tier',      group: 'ops', type: 'text',   need: 'warn' },

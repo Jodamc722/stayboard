@@ -95,7 +95,8 @@ export type ScheduleStudy = {
 }
 
 export const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-export const IN_HOUSE = ['Miami', 'Broward']
+// North joined on 2026-12-07 (Jon: "lucerne, capri and Boynton. We do them inhouse now").
+export const IN_HOUSE = ['Miami', 'Broward', 'North']
 const USUAL = 0.5
 const ACTIVE_DAYS = 21
 

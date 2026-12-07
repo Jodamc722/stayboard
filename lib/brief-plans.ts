@@ -7,8 +7,8 @@
 // THE THREE MARKET PLANS read the same day the Field Runs read (lib/ops-brief `gather`), so a clean, an
 // arrival or a VIP is the same fact here as on the boards. In the order he gave: arrivals, VIPs, cleans
 // today, cleans not assigned; then what else changes the day (inspections not done, open guest issues,
-// recurring work running late, who is coming this week). North is vendor-run: its cleans sit under the
-// vendor that holds them.
+// recurring work running late, who is coming this week). North is our own crew's market since 2026-12-07
+// (Jon: "lucerne, capri and Boynton. We do them inhouse now"), so its plan reads like the other two.
 //
 // THE CUSTOMER CARE PLAN: open glitches (urgent and guest-in-house first), claims with a clock on them,
 // then the other things the desk has to touch today: unpaid stays, VIPs landing, new low reviews.
@@ -31,7 +31,7 @@ import { blockedUnits } from './blocked-units'
 import { doorBriefItems } from './connecting-doors'
 import { buildDirection } from './briefs/direction'
 import {
-  PLAN_KEYS, PLAN_NAMES, PLAN_FOR, applyEdits, cleanEdits, cleanSettings, planEmailHtml, planSubject, hoursText, personMeta, crewFor, cleanDay, daysBetween, dayWord, editsKey, pruneEdits,
+  PLAN_KEYS, PLAN_NAMES, PLAN_FOR, guessMarket, applyEdits, cleanEdits, cleanSettings, planEmailHtml, planSubject, hoursText, personMeta, crewFor, cleanDay, daysBetween, dayWord, editsKey, pruneEdits,
   type Plan, type PlanKey, type PlanRow, type PlanSection, type PlanTag, type PlanGroup, type PlanEdits, type PlanSettings, type Tone,
 } from './brief-plan-rules'
 
@@ -174,8 +174,8 @@ async function buildMarketPlan(key: 'broward' | 'miami' | 'north', day?: string)
   // then the other work on their name. Someone with no clean but with housekeeping or inspection work
   // today gets a line too; a tech with only maintenance does not (Jon: maintenance is not what the brief
   // is for, unless it is running late, and that has its own section).
-  const who = (x: any) => personName(key === 'north' ? str(x.lead || x.assignee.split(',')[0]) : first(x.lead || x.assignee.split(',')[0].trim())) || 'Unknown'
-  const withOf = (x: any) => { if (key === 'north') return ''; const rest = str(x.assignee).split(',').map(n => n.trim()).filter(n => n && n !== str(x.lead)).map(first); return rest.length ? 'with ' + (rest.length <= 2 ? rest.join(', ') : 'crew') : '' }
+  const who = (x: any) => personName(first(x.lead || x.assignee.split(',')[0].trim())) || 'Unknown'
+  const withOf = (x: any) => { const rest = str(x.assignee).split(',').map(n => n.trim()).filter(n => n && n !== str(x.lead)).map(first); return rest.length ? 'with ' + (rest.length <= 2 ? rest.join(', ') : 'crew') : '' }
   const by: Record<string, any[]> = {}, tasksBy: Record<string, any[]> = {}
   for (const c of cleans) { if (/UNASSIGNED/.test(c.assignee)) continue; const n = who(c); (by[n] = by[n] || []).push(c) }
   const office = new Set<string>(((d.officeNames || []) as any[]).map(n => str(n).trim().toLowerCase()))
@@ -213,7 +213,7 @@ async function buildMarketPlan(key: 'broward' | 'miami' | 'north', day?: string)
         return { id: 'cl:' + c.lid, title: unitShort(c.unit), tags, tone: (c.sameDayArrival && c.state !== 'done' ? 'red' : 'none') as Tone, meta: [sizing(c), withOf(c)].filter(Boolean).join(' · ') || undefined, note: noteOf(str(c.lid)) || undefined } }) }
   }).concat(taskOnly.map(n => { const t = alsoOf(n); return { name: n, meta: personMeta({ cleans: 0, hours: 0, tasks: t.count }), rows: [], also: t.also, more: t.more } }))
   const anyTasks = groups.some(g => (g.also || []).length)
-  sections.push({ key: 'cleans', title: (anyTasks ? 'Cleans and tasks ' : 'Cleans ') + W + (key === 'north' ? ', by vendor' : ', by person'), groups, empty: `No checkout cleans ${W}.` })
+  sections.push({ key: 'cleans', title: (anyTasks ? 'Cleans and tasks ' : 'Cleans ') + W + ', by person', groups, empty: `No checkout cleans ${W}.` })
   // 5. Inspections not done yet: arrival, VIP, owner and bad-review walks.
   const insp: PlanRow[] = []
   for (const i of (autoRes as any[]).filter(i => str(i.market) === market && !isDone(i.status))) {
@@ -275,7 +275,7 @@ async function buildMarketPlan(key: 'broward' | 'miami' | 'north', day?: string)
 // days ahead, recurring work running late, a guest still in a unit, a maintenance job with no tech.
 const capped = <X,>(p: Promise<X>, ms = 25_000): Promise<X | null> => Promise.race([p.catch(() => null), new Promise<null>(r => setTimeout(() => r(null), ms))])
 const slug = (v: string) => str(v).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
-const MARKET_ORDER = ['Broward', 'Miami', 'North', 'Other']
+const MARKET_ORDER = ['Broward', 'Miami', 'North', 'Vendor', 'Other']
 async function buildOpsPlan(day?: string): Promise<Plan> {
   const d: any = await gather('full', day)
   const sheet: any = d.sheet || {}, today: string = d.today
@@ -297,7 +297,7 @@ async function buildOpsPlan(day?: string): Promise<Plan> {
   // lid → market, from whatever the day sheet already placed.
   const mkMap: Record<string, string> = {}
   for (const rows of [sheet.work, sheet.arrivals, sheet.departures, sheet.vacants, sheet.ownerStays]) for (const r of (Array.isArray(rows) ? rows : [])) { const lid = str(r?.listingId), m = str(r?.market); if (lid && m && !mkMap[lid]) mkMap[lid] = m }
-  const mkOf = (x: any): string => { const m = mkMap[str(x.lid)] || (/botanica|capri|lucerne|amrit|\bPT\b|park tower|salato/i.test(str(x.unit)) ? 'North' : ''); return /vendor|north/i.test(m) ? 'North' : m === 'Miami' || m === 'Broward' ? m : 'Other' }
+  const mkOf = (x: any): string => { const m = mkMap[str(x.lid)] || guessMarket(x.unit); return /vendor/i.test(m) ? 'Vendor' : m === 'Miami' || m === 'Broward' || m === 'North' ? m : 'Other' }
   const priceOf = (c: any) => pricer.priceOf(c, mkOf(c))
   const sizing = (c: any) => { const p = priceOf(c); return [p.size, p.hours > 0 ? 'about ' + hoursText(p.hours, 0.25) : ''].filter(Boolean).join(' · ') }
   const unassigned = cleans.filter(c => /UNASSIGNED/.test(c.assignee))
@@ -336,7 +336,7 @@ async function buildOpsPlan(day?: string): Promise<Plan> {
     const tags: PlanTag[] = []
     if (!p.cleans.length && p.tasks.every(o => o.dept === 'maintenance')) tags.push({ text: 'Maintenance', tone: 'grey' })
     if (lateN) tags.push({ text: lateN + ' late', tone: 'red' })
-    if (shiftsRes && !sh && market !== 'North' && !isOff(p.name)) tags.push({ text: 'No shift in Homebase', tone: 'grey' })
+    if (shiftsRes && !sh && market !== 'Vendor' && !isOff(p.name)) tags.push({ text: 'No shift in Homebase', tone: 'grey' })
     return { id: 'sc:' + slug(p.name), title: personName(p.name), tags, meta: [sh ? str(sh.label) : '', personMeta({ cleans: p.cleans.length, hours, tasks: p.tasks.length, sameDay: hot, done })].filter(Boolean).join(' · ') }
   }
   const schedule: PlanGroup[] = []
@@ -345,7 +345,7 @@ async function buildOpsPlan(day?: string): Promise<Plan> {
     if (!crew.length) continue
     const nC = crew.reduce((t, p) => t + p.cleans.length, 0), h = crew.reduce((t, p) => t + p.cleans.reduce((u, c) => u + priceOf(c).hours, 0), 0)
     schedule.push({ name: m === 'Other' ? 'Other units' : m, rows: [], also: crew.map(p => personRow(p, m)),
-      meta: [`${crew.length} ${m === 'North' ? (crew.length === 1 ? 'vendor' : 'vendors') : 'working'}`, nC ? `${nC} ${nC === 1 ? 'clean' : 'cleans'}` : '', h > 0 ? `about ${hoursText(h)}, the guide is ${crewFor(h, pricer.rates.shiftHours)}` : ''].filter(Boolean).join(' · ') })
+      meta: [`${crew.length} ${m === 'Vendor' ? (crew.length === 1 ? 'vendor' : 'vendors') : 'working'}`, nC ? `${nC} ${nC === 1 ? 'clean' : 'cleans'}` : '', h > 0 ? `about ${hoursText(h)}, the guide is ${crewFor(h, pricer.rates.shiftHours)}` : ''].filter(Boolean).join(' · ') })
   }
   if (idle.length) schedule.push({ name: 'On shift, nothing assigned', meta: 'give them a clean, a strip or an inspection', rows: [], also: idle.map((sh: any) => ({ id: 'sc:idle:' + slug(str(sh.name)), title: personName(str(sh.name)), tone: 'amber' as Tone, meta: [str(sh.label), str(sh.role || '')].filter(Boolean).join(' · ') })) })
 

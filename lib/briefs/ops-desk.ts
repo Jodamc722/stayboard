@@ -26,6 +26,7 @@ import { buildScorecards, briefTiles, topOfBoard, type Scorecards } from '@/lib/
 import { buildDirection, type DayDirection } from './direction'
 import { doorBriefItems } from '@/lib/connecting-doors'
 import type { Built } from './field-run'
+import { guessMarket } from '@/lib/brief-plan-rules'
 
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const first = (n: string) => str(n).trim().split(/\s+/)[0] || ''
@@ -72,8 +73,11 @@ export async function buildOpsDesk(): Promise<Built> {
   // lid → market, from whatever the day sheet already placed (tasks, arrivals, departures, vacants).
   const mkMap: Record<string, string> = {}
   for (const rows of [sheet.work, sheet.arrivals, sheet.departures, sheet.vacants, sheet.ownerStays]) for (const r of (Array.isArray(rows) ? rows : [])) { const lid = str(r?.listingId); const m = str(r?.market); if (lid && m && !mkMap[lid]) mkMap[lid] = m }
-  const mkName = (m: string) => (/vendor|north/i.test(m) ? 'North' : m)
-  const mkOf = (c: { lid: string; unit: string }) => mkName(mkMap[c.lid] || (/botanica|capri|lucerne|amrit|\bPT\b|park tower|salato/i.test(c.unit) ? 'North' : ''))
+  // Vendor work is "Vendor", wherever it is; North is our own market since 2026-12-07 (Jon: "fix
+  // north tag and lucerne, capri and Boynton. We do them inhouse now"). The name guess is only for
+  // a unit the day sheet did not place.
+  const mkName = (m: string) => (/vendor/i.test(m) ? 'Vendor' : m)
+  const mkOf = (c: { lid: string; unit: string }) => mkName(mkMap[c.lid] || guessMarket(c.unit))
 
   // People on the clock with nothing on the board.
   const onShift = ((shifts || []) as any[]).filter(s => !s.open && s.startAt)
@@ -240,8 +244,8 @@ export async function buildOpsDesk(): Promise<Built> {
   for (const o of other) { const n = ownerOf(o); if (n) add(n, o.dept === 'maintenance' ? 'maintenance' : 'housekeeping').tasks.push(o) }
   // Somebody holding cleans is on the housekeeping card today, whatever their usual crew.
   for (const p of Object.values(people)) if (p.cleans.length) p.dept = 'housekeeping'
-  // A vendor's crew (North: Capri, Lucerne, Botanica…) has no Homebase shift by design.
-  const vendorOnly = (p: Day) => [...p.cleans, ...p.tasks].length > 0 && [...p.cleans, ...p.tasks].every(x => mkOf(x) === 'North')
+  // A vendor's crew (Botanica, Park Towers, Amrit) has no Homebase shift by design.
+  const vendorOnly = (p: Day) => [...p.cleans, ...p.tasks].length > 0 && [...p.cleans, ...p.tasks].every(x => mkOf(x) === 'Vendor')
   const stateTxt = (st: string) => st === 'done' ? `<span style="${T.green}">✓ done</span>` : st === 'running' ? `<span style="${T.amber}">in progress</span>` : `<span style="${T.muted}">not started</span>`
   const withTxt = (riders: string[]) => riders.length ? ` <span style="${T.muted}">· with ${esc(riders.slice(0, 3).join(', '))}${riders.length > 3 ? ` +${riders.length - 3}` : ''}</span>` : ''
   const cleanRow = (c: typeof cleans[number], me = '') => {
@@ -359,7 +363,7 @@ export async function buildOpsDesk(): Promise<Built> {
     { html: yesterdayHtml ? block(`Yesterday · ${cards!.yesterday.label}`, yesterdayHtml, A) : '', optional: true },
     { html: marketSection('Miami', 'Miami') },
     { html: marketSection('Broward', 'Broward') },
-    ...otherMarkets.map(m => ({ html: marketSection(m, m === 'North' ? 'North (vendor)' : m), optional: true })),
+    ...otherMarkets.map(m => ({ html: marketSection(m, m), optional: true })),
     { html: footer(`${boards}<br>Ops morning · 7:01 every morning`) },
   ]
   // The budget went up with the day itself (Jon, 2026-10-08). Gmail clips a message around 102KB

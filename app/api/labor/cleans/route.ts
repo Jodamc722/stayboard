@@ -73,7 +73,7 @@ export async function GET(req: NextRequest) {
   // building has a rate for that size; the bedroom-count minutes remain for units it does not cover.
   const cleanRates = resolveCleanRates(await getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null))
   const longNights = Math.max(2, Number(timing.longStayNights) || 10)
-  const VENDOR_RE = vendorRegex((presets as any).vendorBuildings)
+  const VENDOR_RE = vendorRegex((presets as any).vendorBuildings, from)   // as of the window's first day
 
   let listings: any[], tasks: any[], reservations: any[], partial = false
   try {

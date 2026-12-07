@@ -98,11 +98,11 @@ const STATED: Partial<Record<string, Partial<BuildingOps>>> = {
     notes: 'Vendor-operated hotel. We manage distribution and guest communication only. (Jon, 2026-09-11)',
     source: 'jon', updatedAt: '2026-09-11', updatedBy: 'jon@stay-hospitality.com',
   },
-  // Opal's three (Jon, 2026-09-23): "Lucerne and Capri are managed by Opal staff, and Opal is in
+  // Opal's building (Jon, 2026-09-23): "Lucerne and Capri are managed by Opal staff, and Opal is in
   // Breezeway … they have different cleaners that they use, but that's up to them to assign." and
   // "Same for Amrit, that's Opal's team as well." Access and supplies were not said either way, so
-  // they stay unknown and she asks.
-  ...Object.fromEntries(['Capri', 'Lucerne', 'Amrit'].map(b => [b, {
+  // they stay unknown and she asks. Capri and Lucerne left this list on 2026-12-07 (below).
+  ...Object.fromEntries(['Amrit'].map(b => [b, {
     operator: 'vendor' as const,
     we: ['distribution', 'guest_comms'] as Duty[],
     they: ['cleaning', 'maintenance', 'inspections', 'onsite'] as Duty[],
@@ -110,6 +110,23 @@ const STATED: Partial<Record<string, Partial<BuildingOps>>> = {
     notes: 'Managed by Opal staff. Opal is in Breezeway: every task here is assigned to the Opal Works account and Opal picks its own cleaner. Never assign our crew or chase their cleans as ours. (Jon, 2026-09-23)',
     source: 'jon' as const, updatedAt: '2026-09-23', updatedBy: 'jon@stay-hospitality.com',
   }])),
+  // In house (Jon, 2026-12-07: "fix north tag and lucerne, capri and Boynton. We do them inhouse
+  // now"). At Capri and Lucerne that is said of the cleaning, the thing Opal did; maintenance,
+  // inspections, supplies and access there were not said either way, so they are in NEITHER list:
+  // unknown, a thing to ask, and no automation files an inspection there on a guess.
+  ...Object.fromEntries(['Capri', 'Lucerne'].map(b => [b, {
+    operator: 'stay' as const,
+    we: ['distribution', 'guest_comms', 'cleaning'] as Duty[],
+    they: [] as Duty[],
+    partner: null,
+    notes: 'Cleaned by our own crew since December 2026; before that Opal Works cleaned it. A clean still on the Opal Works account is waiting for one of our cleaners. Maintenance, inspections, supplies and access here are not confirmed either way. (Jon, 2026-12-07)',
+    source: 'jon' as const, updatedAt: '2026-12-07', updatedBy: 'jon@stay-hospitality.com',
+  }])),
+  // Boynton (its listings are named Surfside) was already ours in everything; this only records it.
+  'Surfside': {
+    notes: 'The Boynton Beach property. Cleaned by our own crew. (Jon, 2026-12-07)',
+    source: 'jon', updatedAt: '2026-12-07', updatedBy: 'jon@stay-hospitality.com',
+  },
 }
 
 const cleanDuties = (v: any): Duty[] => Array.isArray(v) ? v.map(String).filter((d): d is Duty => (DUTIES as readonly string[]).includes(d)) : []
@@ -172,7 +189,10 @@ export function weDo(m: OperatingModel, building: string | null | undefined, dut
  * asking is the whole point.
  */
 export function renderOperatingModel(m: OperatingModel): string {
-  const ours = m.buildings.filter(b => b.operator === 'stay')
+  // A building of ours where only part has been said (Capri and Lucerne: the cleaning) is not listed
+  // with the ones where everything is ours; it gets its own line, duty by duty.
+  const ours = m.buildings.filter(b => b.operator === 'stay' && b.we.length >= DUTIES.length)
+  const partly = m.buildings.filter(b => b.operator === 'stay' && b.we.length < DUTIES.length)
   const theirs = m.buildings.filter(b => b.operator !== 'stay')
   const dutyList = (d: Duty[]) => d.length ? d.join(', ') : 'nothing'
   const line = (b: BuildingOps) => {
@@ -186,7 +206,10 @@ BUILDINGS WE OPERATE (our cleaners, our maintenance, our inspections, our suppli
 
 BUILDINGS WE DO NOT OPERATE — we are the distribution and guest-communication layer only:
 ${theirs.map(line).join('\n')}
-
+${partly.length ? `
+BUILDINGS OF OURS WHERE ONLY PART IS CONFIRMED — a duty in neither list is unknown: ask before assuming it:
+${partly.map(line).join('\n')}
+` : ''}
 WHAT THAT CHANGES, CONCRETELY. In a building we do not operate: a late clean is not our crew's, a cost per clean does not exist for us, a Breezeway task there (if there even is one) is not our labour, an inspection score is not our inspector's, and "who is on site" is nobody of ours. You still care about those buildings — a guest there is our guest and their message is ours to answer — but the WORK is somebody else's, and you say so: "Botanica's housekeeping is the hotel's; here is what the guest said" is right, "Botanica's cleans ran late" implies a crew we do not have. If you catch yourself attributing hands-on work to our team in one of these buildings, stop and re-read this list.
 
 WHEN A LINE SAYS "assumed", THAT IS A GUESS. Do not build a confident answer on it. Use ask_jon to confirm who does what there, then answer with the assumption stated out loud.`

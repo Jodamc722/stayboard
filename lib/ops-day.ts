@@ -158,9 +158,10 @@ async function buildOpsDayFresh(dateParam: string | null) {
   // Jon 2026-08-10: "Botanica should be under vendor tab not Broward." Both are right, and the
   // rule that satisfies both is not a per-building exception: a vendor unit is ALSO listed under
   // its geography only when that geography would otherwise be EMPTY. Broward has plenty of units
-  // we clean ourselves, so Botanica leaves Broward and lives only under Vendor. North has none,
-  // so North keeps its units and stays alive. Bring a North building in house and this corrects
-  // itself with no edit here.
+  // we clean ourselves, so Botanica leaves Broward and lives only under Vendor. North had none,
+  // so North kept its vendor units to stay alive. Capri, Lucerne and Boynton came in house on
+  // 2026-12-07 (Jon), so North now has units of its own and Amrit lives only under Vendor: the
+  // rule corrected itself with no edit here.
   const geoOf = (l: any, nm: string) => marketOf(l.building, l.address_city, nm)
   const geoHasOwnUnits = new Set<string>()
   const listingRows = need('listings', lRes as any)

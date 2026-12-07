@@ -19,7 +19,7 @@ export const PLAN_KEYS: PlanKey[] = ['ops', 'broward', 'miami', 'north', 'care']
 export const PLAN_NAMES: Record<PlanKey, string> = { ops: 'Ops', broward: 'Broward', miami: 'Miami', north: 'North', care: 'Customer Care' }
 export const PLAN_FOR: Record<PlanKey, string> = {
   ops: 'The operations team: every market on one page',
-  broward: 'The Broward field team', miami: 'The Miami field team', north: 'North: the vendor-run homes in Palm Beach County', care: 'The customer care team',
+  broward: 'The Broward field team', miami: 'The Miami field team', north: 'The North field team (Palm Beach County)', care: 'The customer care team',
 }
 export const isPlanKey = (v: unknown): v is PlanKey => PLAN_KEYS.indexOf(v as PlanKey) >= 0
 
@@ -219,4 +219,15 @@ export function planEmailHtml(p: Plan): string {
     + tilesHtml(p.tiles) + note + p.sections.map(sectionHtml).join('')
     + `<div style="background:${SOFT};border-top:1px solid ${RULE};padding:14px 22px 16px;font:11px/1.6 ${F};color:${FAINT};text-align:center">${board ? board + '<br>' : ''}<span style="letter-spacing:.2em;text-transform:uppercase;font-size:9.5px">Lighthouse &middot; Stay Hospitality</span></div>`
     + `</div></div></body></html>`
+}
+
+// WHICH MARKET A UNIT IS IN, FROM ITS NAME ALONE: only for a row the day sheet did not place. Vendor
+// work is "Vendor" wherever the building stands; Capri, Lucerne and Boynton (Surfside) are North and
+// ours (Jon, 2026-12-07: "We do them inhouse now"). Anything else is left to the caller.
+export function guessMarket(unit: any): string {
+  const u = String(unit || '')
+  if (/botanica|amrit|\bPT\b|park tower/i.test(u)) return 'Vendor'
+  if (/capri|luc[e]+rne|lucenre|surfside|boynton/i.test(u)) return 'North'
+  if (/salato/i.test(u)) return 'Broward'
+  return ''
 }

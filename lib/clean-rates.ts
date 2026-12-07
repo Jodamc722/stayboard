@@ -81,9 +81,11 @@ export const DEFAULT_CLEAN_RATES: CleanRates = {
     { label: '7071 SW', market: 'Broward', re: '\\b7071\\b', rates: { threePlus: 160 } },
     { label: 'Botanica', market: 'Broward', re: '\\bbotanica\\b', rates: {}, ownerCleans: true },
     // ── Palm Beach ─────────────────────────────────────────────────────────
-    { label: 'Boynton', market: 'North', re: '\\bboynton\\b', rates: { studio: 45, two: 55 } },
-    { label: 'Capri', market: 'North', re: '\\bcapri\\b', rates: { studio: 40, one: 50, two: 61.71 }, outsourced: true },
-    { label: 'Lucerne', market: 'North', re: '\\bluc[ee]rne\\b|\\blucenre\\b|^\\s*101\\b', rates: { studio: 40, one: 40 }, outsourced: true },
+    // Boynton's listings are named "Surfside …", so the row has to match that word too.
+    { label: 'Boynton', market: 'North', re: '\\bboynton\\b|\\bsurfside\\b', rates: { studio: 45, two: 55 } },
+    // In house since 2026-12-07 (Jon): no longer outsourced, so their cleans carry our crew's hours.
+    { label: 'Capri', market: 'North', re: '\\bcapri\\b', rates: { studio: 40, one: 50, two: 61.71 } },
+    { label: 'Lucerne', market: 'North', re: '\\bluc[ee]rne\\b|\\blucenre\\b|^\\s*101\\b', rates: { studio: 40, one: 40 } },
     { label: 'Amrit', market: 'North', re: '\\bamrit\\b', rates: { two: 140 }, outsourced: true },
   ],
 }

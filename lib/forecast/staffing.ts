@@ -6,7 +6,7 @@
 //
 // THE MODEL, ALL OF IT RULES AND RATIOS — no AI in the numbers:
 //   1. BOOKED    confirmed checkouts on the books now, per market per day, one clean per unit per
-//                day, vendor buildings out (their crews, their cost). North is vendor-run: out.
+//                day, vendor buildings out (their crews, their cost). North is ours since 2026-12-07.
 //                Same read as the labor planner (lib/labor-plan forwardCheckoutUnits).
 //   2. EXPECTED  booked × the PICKUP learned for that lead time — how much a day's count grows
 //                between N days out and the day itself, from the labor planner's daily snapshots.
@@ -44,8 +44,9 @@ import { forwardCheckoutUnits, pickupFactors, type CheckoutUnit } from '../labor
 import { weekRoster, type WeekRoster } from '../team-roster'
 import { recordPredictions, ungradedBefore, gradePredictions, type PredictionInput } from './ledger'
 
-/** The in-house markets. North is cleaned by a vendor company — not our roster, not our forecast. */
-export const FORECAST_MARKETS = ['Miami', 'Broward'] as const
+/** The in-house markets. North joined on 2026-12-07 (Jon: "lucerne, capri and Boynton. We do them
+ *  inhouse now"); until then a vendor company cleaned it and it was no part of this forecast. */
+export const FORECAST_MARKETS = ['Miami', 'Broward', 'North'] as const
 /** One person-day, in minutes: 8h less the 30-minute break and 8% contingency (lib/schedule-suggest). */
 export const PERSON_DAY_MIN = DEFAULT_CAPACITY_MIN
 

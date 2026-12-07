@@ -27,6 +27,10 @@ export type VendorBuilding = {
   /** The company that cleans it, when that is not the Breezeway account above (Jon, 2026-10-01:
    *  "PT … is always done by Anthony's team, which is Probol"). vendorCompanyOf() reads it. */
   company?: string
+  /** For a row that is switched off: the first day our own crew cleaned it (YYYY-MM-DD). A report
+   *  about days before it still reads the building as the vendor's (vendorRegex with `asOf`), so
+   *  bringing a building in house does not rewrite the months a vendor cleaned it. */
+  inHouseFrom?: string
 }
 
 export const DEFAULT_VENDOR_BUILDINGS: VendorBuilding[] = [
@@ -46,9 +50,15 @@ export const DEFAULT_VENDOR_BUILDINGS: VendorBuilding[] = [
   // well." So every unassigned Breezeway task in these buildings goes to the Opal Works account and
   // Opal hands it to its own cleaner. Labels stay the building names: the vendor-invoice check in
   // lib/labor-econ reconciles per building and would merge the three if they all read "Opal".
+  //
+  // CAPRI AND LUCERNE CAME IN HOUSE (Jon, 2026-12-07: "fix north tag and lucerne, capri and
+  // Boynton. We do them inhouse now"). Their rows stay, switched off: off means our crew cleans
+  // them, so they count toward our cleaner demand, sit in North like any building of ours, and
+  // their unassigned tasks are no longer handed to the Opal Works account. Amrit was not named,
+  // so it stays Opal's. Boynton (Surfside) was never on this list.
   { id: 'amrit',       label: 'Amrit',       terms: ['amrit'],               enabled: true, assignTo: 'Opal Works' },
-  { id: 'capri',       label: 'Capri',       terms: ['capri'],               enabled: true, assignTo: 'Opal Works' },
-  { id: 'lucerne',     label: 'Lucerne',     terms: ['lucerne', 'lucenre'],  enabled: true, assignTo: 'Opal Works' },  // 'lucenre' = common misspelling
+  { id: 'capri',       label: 'Capri',       terms: ['capri'],               enabled: false, assignTo: 'Opal Works', inHouseFrom: '2026-12-07' },
+  { id: 'lucerne',     label: 'Lucerne',     terms: ['lucerne', 'lucenre'],  enabled: false, assignTo: 'Opal Works', inHouseFrom: '2026-12-07' },  // 'lucenre' = common misspelling
 ]
 
 function esc(s: string): string { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
@@ -61,9 +71,22 @@ function patternsFor(v: VendorBuilding): string[] {
   return out
 }
 
-/** Regex matching any ENABLED vendor building. Never matches when the list is empty. */
-export function vendorRegex(list: VendorBuilding[]): RegExp {
-  const pats = (list || []).filter(v => v && v.enabled).flatMap(patternsFor)
+/** Was this building a vendor's on `asOf` (YYYY-MM-DD)? True while it is switched on; and for a row
+ *  switched off with an `inHouseFrom`, true for any day before that one. No `asOf` = today's answer. */
+export function vendorOn(v: VendorBuilding, asOf?: string | null): boolean {
+  if (!v) return false
+  if (v.enabled) return true
+  return !!asOf && !!v.inHouseFrom && String(asOf).slice(0, 10) < v.inHouseFrom
+}
+
+/**
+ * Regex matching any ENABLED vendor building. Never matches when the list is empty.
+ * `asOf` is for a report about a past period: pass the period's FIRST day, and a building that came
+ * in house after it still reads as the vendor's for that report (our own crew's cleans there then
+ * count as "our crew in a vendor building", which every report already knows how to show).
+ */
+export function vendorRegex(list: VendorBuilding[], asOf?: string | null): RegExp {
+  const pats = (list || []).filter(v => vendorOn(v, asOf)).flatMap(patternsFor)
   return pats.length ? new RegExp(pats.join('|'), 'i') : /(?!)/
 }
 
@@ -90,7 +113,7 @@ export function vendorNameOf(list: VendorBuilding[], s: string): string | null {
   return null
 }
 
-/** The COMPANY that cleans a vendor building — Opal Works for Capri/Lucerne/Amrit, Probol for Park
+/** The COMPANY that cleans a vendor building — Opal Works for Amrit, Probol for Park
  *  Towers — or null when it is ours. vendorNameOf returns the building's label; this returns who. */
 export function vendorCompanyOf(list: VendorBuilding[], s: string): string | null {
   const hay = String(s || '')
@@ -98,6 +121,22 @@ export function vendorCompanyOf(list: VendorBuilding[], s: string): string | nul
     if (!v || !v.enabled) continue
     const pats = patternsFor(v)
     if (pats.length && new RegExp(pats.join('|'), 'i').test(hay)) return v.company || v.assignTo || v.label
+  }
+  return null
+}
+
+/**
+ * Is this person a vendor's Breezeway ACCOUNT (the `assignTo` of any row, switched on or off)? Returns
+ * the account's name, or null. "Opal Works Opal Works" is the Opal Works account. A clean such an
+ * account finished is the vendor's clean wherever it was — including in a building that has since come
+ * in house, where its tasks sit until one of our cleaners is put on them.
+ */
+export function vendorAccountOf(list: VendorBuilding[], person: any): string | null {
+  const who = String(person || '').toLowerCase().replace(/\s+/g, ' ').trim()
+  if (!who) return null
+  for (const v of (list || [])) {
+    const a = String((v && v.assignTo) || '').toLowerCase().replace(/\s+/g, ' ').trim()
+    if (a && (who === a || who.startsWith(a + ' ') || who.endsWith(' ' + a))) return String(v.assignTo)
   }
   return null
 }
@@ -233,6 +272,8 @@ export function mergePresets(stored: any): OpsPresets {
           : DEFAULT_VENDOR_BUILDINGS.find(d => d.id === String(v.id))?.assignTo,
         company: typeof v.company === 'string' ? (v.company.trim() || undefined)
           : DEFAULT_VENDOR_BUILDINGS.find(d => d.id === String(v.id))?.company,
+        inHouseFrom: typeof v.inHouseFrom === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.inHouseFrom) ? v.inHouseFrom
+          : DEFAULT_VENDOR_BUILDINGS.find(d => d.id === String(v.id))?.inHouseFrom,
       })),
     roster: {
       teams: obj(r.teams, DEFAULT_ROSTER.teams),
