@@ -75,7 +75,7 @@ export async function saveDetails(key: string, patch: Record<string, any>, by: s
 /** Fill what is EMPTY on everyone from the staff roster and Homebase. Never overwrites something a person typed. */
 export async function fillDetails(by: string): Promise<{ ok: true; people: number; filled: Record<string, number>; homebase: string }> {
   const db = supabaseAdmin()
-  const { data } = await db.from('training_people').select(DETAIL_COLS)
+  const { data } = await db.from('training_people').select(DETAIL_COLS + ',onboarding')
   const people = (data || []) as any[]
   const [staff, agencies] = await Promise.all([getStaff(true).catch(() => []), getAgencies(true).catch(() => [])])
   let emps: Awaited<ReturnType<typeof getEmployees>> = []
@@ -103,6 +103,9 @@ export async function fillDetails(by: string): Promise<{ ok: true; people: numbe
       set('hired_on', e.hiredOn, 'hire date')
       set('homebase_id', e.id, 'homebase link')
       if (!p.title) set('title', e.role, 'title')
+      // On Homebase already: that app is set up. (Slack and Breezeway were ticked from their accounts when they were added.)
+      const ob = r.onboarding && typeof r.onboarding === 'object' ? r.onboarding : {}
+      if (!ob.apps?.homebase) { p.onboarding = { ...ob, apps: { ...(ob.apps || {}), homebase: new Date().toISOString() } }; bump('Homebase app') }
     }
     if (!Object.keys(p).length) continue
     p.details_at = new Date().toISOString()

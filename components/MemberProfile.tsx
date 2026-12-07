@@ -109,10 +109,10 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
       </div>
 
       {tab === 'home' ? <>
-        <NextUp data={data} lang={lang} onGo={() => setTab('training')} />
+        {/* A manager reads the numbers and what to notice first; the person reads what to do next first. */}
+        {mode === 'manager' ? <><KpiBoard data={data} lang={lang} /><Signals data={data} lang={lang} /></> : <NextUp data={data} lang={lang} onGo={() => setTab('training')} />}
         {!data.onboarding.onboardedAt ? <Onboarding data={data} lang={lang} onGo={() => setTab('training')} /> : null}
-        <KpiBoard data={data} lang={lang} />
-        {mode === 'manager' ? <Signals data={data} lang={lang} /> : null}
+        {mode === 'self' ? <KpiBoard data={data} lang={lang} /> : null}
         <ScheduleList data={data} lang={lang} compact />
         <TaskList title={t.today} rows={data.tasks.today} lang={lang} />
       </> : null}
