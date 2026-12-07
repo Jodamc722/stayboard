@@ -17,6 +17,9 @@
 //   ADMIN   — a Lighthouse admin. Everything, including money (never in a vendor room).
 //   STAFF   — anyone we recognise. Everything a colleague needs, and they may TEACH her — a fact
 //             from a channel just carries less weight than one from Jon. Not money.
+//             The people who run the field (Manager and Ops roles: supervisors, the field
+//             coordinator, the operations manager) may also have a BREEZEWAY TASK made by asking,
+//             in any room, and their ask is the yes — Jon, 2026-12-07, lib/eve/task-askers.ts.
 //   VENDOR  — the channel belongs to a vendor-run area, or the asker maps to nobody. Operational
 //             answers about THEIR OWN buildings; nothing about guests or money; no teaching.
 //
@@ -36,6 +39,7 @@ import type { Access } from '@/lib/access'
 import { isSuperadmin, doorCodePolicy } from '@/lib/access'
 import { getSlackRules, EVE_CHANNELS, type RoutingGroup } from '@/lib/slack-rules'
 import { doorCodeAccessFor, doorCodeRoomName, DOOR_CODE_ROOM_NAMES } from './door-code-rooms'
+import { mayAskForTasks, TASK_ASK_ACTIONS } from './task-askers'
 
 export type SlackTier = 'admin' | 'staff' | 'vendor'
 
@@ -45,6 +49,17 @@ export type TierGrant = {
   buildings: string[]
   canMoney: boolean
   canDirect: boolean
+  /**
+   * This person may ask her for a Breezeway task here, and their ask is the yes (Jon, 2026-12-07 —
+   * lib/eve/task-askers.ts): an admin, or a Manager / Ops role. True in a vendor room too: making a
+   * task reads nothing out, and the asker is who Slack's signature says they are.
+   */
+  taskAsker?: boolean
+  /**
+   * When set, propose_action may take ONLY these actions in this conversation (a task asker in a
+   * room where they may not otherwise direct her). Unset = whatever the rungs allow.
+   */
+  actOnly?: string[] | null
   /** Tool names removed before the model ever sees them. */
   denyTools: string[]
   /** Highest weight a `remember` from this person in this room may carry. */
@@ -137,10 +152,17 @@ const VENDOR_ROOM_TOOLS = GUEST_TOOLS.concat(['my_mind', 'dossier', 'search_revi
 // tools here, once, rather than each return below having to remember to.
 // Staff may still TEACH her (header: "they may TEACH her"), so `remember` goes only for vendors and
 // unknown askers; propose_action goes for everyone who is not an admin.
+//
+// ...AND, SINCE 2026-12-07, NOT FOR THE PEOPLE WHO RUN THE FIELD (Jon: "I should be able to request
+// Breezway tax creation from Slack same for our supervisors and field coordinator Karla, operations
+// manager, Roberto, etc."). A task asker (lib/eve/task-askers.ts) keeps propose_action in every room,
+// limited to task_create where they may not otherwise direct her (`actOnly`); core.ts enforces the
+// limit and treats their ask as the yes. A vendor-tier grant still loses `remember`.
 function enforceDirect(g: TierGrant): TierGrant {
   if (g.canDirect) return g
   const deny = g.denyTools.slice()
-  const take = g.tier === 'vendor' ? ['propose_action', 'remember'] : ['propose_action']
+  const hands = g.taskAsker ? [] : ['propose_action']
+  const take = g.tier === 'vendor' ? hands.concat(['remember']) : hands
   for (const t of take) if (deny.indexOf(t) < 0) deny.push(t)
   return g.tier === 'vendor' ? { ...g, denyTools: deny, memoryWeightCap: 0 } : { ...g, denyTools: deny }
 }
@@ -187,6 +209,8 @@ async function baseTierFor(access: Access | null, channelId: string): Promise<Ti
 
   const isAdmin = !!access && (isSuperadmin(access.email) || access.role === 'admin')
   const vendorRoom = !!group && !!group.vendor
+  // Who may ask her for a Breezeway task (lib/eve/task-askers.ts). Recognised people only.
+  const taskAsker = !!access && !!access.email && mayAskForTasks({ admin: isAdmin, accessRole: access.accessRole })
 
   // Door codes are not decided here: enforceDoorCodes (above) gives the tool back by room, after this.
   if (isAdmin && !vendorRoom) {
@@ -194,10 +218,10 @@ async function baseTierFor(access: Access | null, channelId: string): Promise<Ti
     // 'direct', so "@Eve code for 402" in a staff room posted the code for the whole room to read.
     // Since 2026-09-29 an admin asks in the Customer Service room like everyone else, and
     // a Direct release there goes to them by DM (lib/eve/core.ts door_code_check), never into the room.
-    return { tier: 'admin', buildings: [], canMoney: true, canDirect: true, denyTools: [], memoryWeightCap: 10, group, vendorRoom: false, doorCodes: 'never' }
+    return { tier: 'admin', buildings: [], canMoney: true, canDirect: true, taskAsker, denyTools: [], memoryWeightCap: 10, group, vendorRoom: false, doorCodes: 'never' }
   }
   if (isAdmin && vendorRoom) {
-    return { tier: 'admin', buildings: [], canMoney: false, canDirect: true, denyTools: VENDOR_ROOM_TOOLS.slice(), memoryWeightCap: 10, group, vendorRoom: true, doorCodes: 'never' }
+    return { tier: 'admin', buildings: [], canMoney: false, canDirect: true, taskAsker, denyTools: VENDOR_ROOM_TOOLS.slice(), memoryWeightCap: 10, group, vendorRoom: true, doorCodes: 'never' }
   }
   if (access && !vendorRoom) {
     // Staff are answered and may teach, but directing her is for admins (Jon, header)...
@@ -218,7 +242,8 @@ async function baseTierFor(access: Access | null, channelId: string): Promise<Ti
     // memoryWeightCap 6 (audit 2026-10-05): a recognised colleague's correction in Slack is captured
     // only at cap ≥ 6 (run.ts), and the cap was 5 — so staff corrections were silently dropped and the
     // same lesson had to be taught twice. 6 is what personSource already caps a colleague at.
-    return { tier: 'staff', buildings: [], canMoney: false, canDirect: eveRoom || deskRoom, denyTools: ADMIN_ONLY.concat(LINK_TOOLS, HEAVY_TOOLS), memoryWeightCap: 6, group, eveRoom, vendorRoom: false, doorCodes: 'never' }
+    const canDirect = eveRoom || deskRoom
+    return { tier: 'staff', buildings: [], canMoney: false, canDirect, taskAsker, actOnly: taskAsker && !canDirect ? TASK_ASK_ACTIONS.slice() : null, denyTools: ADMIN_ONLY.concat(LINK_TOOLS, HEAVY_TOOLS), memoryWeightCap: 6, group, eveRoom, vendorRoom: false, doorCodes: 'never' }
   }
   // Unrecognised, or a vendor room. Still answered — about their own buildings, minus what is ours.
   // (Unrecognised in a Customer Service room is usually a CCS agent with no Lighthouse login: they may
@@ -227,6 +252,9 @@ async function baseTierFor(access: Access | null, channelId: string): Promise<Ti
     tier: 'vendor',
     buildings: group ? (group.buildings || []).slice() : [],
     canMoney: false, canDirect: false,
+    // One of ours who runs the field, asking in a vendor's room: everything read out stays as
+    // narrow as for anyone here, but they may still have a task made (for this room's buildings).
+    taskAsker: taskAsker && vendorRoom, actOnly: taskAsker && vendorRoom ? TASK_ASK_ACTIONS.slice() : null,
     denyTools: ADMIN_ONLY.concat(GUEST_TOOLS, VENDOR_ALSO, VENDOR_ROOM_TOOLS, LINK_TOOLS, HEAVY_TOOLS, REMINDER_TOOLS, ['remember', 'recommend', 'ask_jon', 'close_item', 'audit_status']),
     memoryWeightCap: 0,
     group,
@@ -241,6 +269,28 @@ async function baseTierFor(access: Access | null, channelId: string): Promise<Ti
  * follows "do not mention money" — and because the tool list has already made the rule true anyway.
  */
 export function tierNote(g: TierGrant): string {
+  return [roomNote(g), taskNote(g)].filter(Boolean).join('\n\n')
+}
+
+/**
+ * What she is told about making Breezeway tasks for this person, here (lib/eve/task-askers.ts). The
+ * tool list and core.ts already make it true; this is so she acts on the ask instead of explaining
+ * approvals, and so she tells everyone else who can ask.
+ */
+export function taskNote(g: TierGrant): string {
+  if (g.taskAsker) {
+    const limit = g.actOnly && g.actOnly.length
+      ? ' In this room that is the one thing they can have you DO: a channel post, a message to a guest or a change to an existing task is asked for in #vr-eve.'
+      : ''
+    return `BREEZEWAY TASKS — THIS PERSON'S ASK IS THE YES (Jon's rule). They run the field and may have a task made by asking you here. When they ask for one, or say yes to your offer to make one: read what you need first (which unit, which day, whether the same job is already open on it), then call propose_action with action "task_create" and the full payload. It is created right then — there is no approval to wait for, so never tell them it needs a yes or send them to Telegram or Settings. Then say in one or two lines what you created: the task, the unit, the day, who it is assigned to (or that it is unassigned), and the task number. If the tool says it could not be created, say exactly that.${limit}`
+  }
+  if (g.tier === 'staff' && !g.canDirect) {
+    return 'BREEZEWAY TASKS: you cannot make a task for this person from this room. A supervisor, the field coordinator, the operations manager or an admin can ask you for one here. If a task is needed, say so in one line and say what it should be (unit, what is wrong, when), so one of them can ask.'
+  }
+  return ''
+}
+
+function roomNote(g: TierGrant): string {
   const where = g.group ? `This channel belongs to ${g.group.label}.` : ''
   const codes = doorCodeNote(g)
   if (g.tier === 'admin' && g.canMoney) {

@@ -612,6 +612,9 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
       // The room and the asker, for the door-code tool: in the two Customer Service rooms anyone may ask,
       // and whatever is released goes to THIS Slack user by DM, never into the room (lib/eve/door-code-rooms.ts).
       slack: { channel, user, name: await personName(user), how: access ? who.how : null, thread: threadTs },
+      // A BREEZEWAY TASK ON THEIR ASK (Jon, 2026-12-07 — lib/eve/task-askers.ts): an admin, a
+      // supervisor, the field coordinator or the operations manager asking for a task here is the yes.
+      actions: { only: grant.actOnly || null, ownYes: grant.taskAsker ? ['task_create'] : null },
       surfaceNote: [
         `This is ${where}. Whatever that channel is for is the likely subject — if it is a building's channel, assume the question is about that building unless told otherwise.`,
         history,

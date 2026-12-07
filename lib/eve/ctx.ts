@@ -35,6 +35,16 @@ export type EveCtx = {
   idsForName: (name: string) => string[]
   /** The last user message, when the tool runs inside a chat turn — the conversation snippet on a thought. */
   question?: string
+  /** Her own previous message in this conversation, when there was one — so a plain "yes" can be read
+   *  as the answer to what she offered (lib/eve/task-askers.ts). */
+  prevAnswer?: string
+  /**
+   * What propose_action may do for THIS asker in THIS conversation, beyond the Agent-mode rungs
+   * (set by the Slack tier — lib/eve/slack-tier.ts, lib/eve/task-askers.ts):
+   *   only   — the only actions it may take here (unset = no limit)
+   *   ownYes — actions this person's own ask approves, so a "propose" rung runs instead of waiting
+   */
+  actions?: { only?: string[] | null; ownYes?: string[] | null }
   /** A room other people read (Slack, a Telegram group): people's files stay out (lib/eve/brain.ts). */
   sharedRoom?: boolean
   /** The Slack tier asking (lib/eve/slack-tier.ts). 'vendor' strips guest details from every tool result. */

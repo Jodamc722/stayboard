@@ -20,7 +20,7 @@
 // executeProposal and the Send button). A code path that forgets the first fence hits the second.
 //
 // PAYLOAD SHAPES (what a proposal's `exec` must carry — proposeAction stores it verbatim):
-//   task_create        { listingId? | unit?, title, department?, priority?, date?, description?, assignees?: string[] }
+//   task_create        { listingId? | unit?, title, department?, priority?, date?, description?, assignees?: string[], requestedBy? }
 //   task_assign        { taskId, person? | personIds?: number[] }
 //   task_note          { taskId, text, as?: string (a person's name) }
 //   task_cancel        { taskId, reason? }
@@ -150,7 +150,10 @@ const task_create: Executor = async (p, ctx) => {
   }
   const priority = PRIOS.indexOf(str(p?.priority)) >= 0 ? str(p.priority) : 'normal'
   const date = /^\d{4}-\d{2}-\d{2}$/.test(str(p?.date || p?.scheduled_date)) ? str(p.date || p.scheduled_date) : todayET()
-  const description = (str(p?.description).trim().slice(0, 1200) + '\n\nCreated by Eve (Lighthouse agent mode).').trim()
+  // WHO ASKED (2026-12-07): a task a supervisor or manager asked for in Slack says so on the task,
+  // by name — the crew reading it should know it came from a person and which one.
+  const askedBy = str(p?.requestedBy).replace(/\s+/g, ' ').trim().slice(0, 80)
+  const description = (str(p?.description).trim().slice(0, 1200) + '\n\n' + (askedBy ? `Requested by ${askedBy} in Slack. Created by Eve (Lighthouse).` : 'Created by Eve (Lighthouse agent mode).')).trim()
   const body: Record<string, any> = { name: title, type_department: department, type_priority: priority, scheduled_date: date, description }
   if (home.homeId != null) body.home_id = home.homeId; else body.reference_property_id = home.listingId
   // A caller may name one of OUR Breezeway templates (lib/breezeway BZ_TEMPLATES) so the task opens

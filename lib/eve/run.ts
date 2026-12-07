@@ -184,6 +184,9 @@ export type RunEveInput = {
   /** The Slack conversation and asker, when source is 'slack' (lib/eve/ctx.ts EveCtx.slack). `how` is
    *  how the asker was matched to a Lighthouse account (lib/slack-identity-rules.ts), null if not at all. */
   slack?: { channel: string; user: string; name?: string | null; how?: string | null; thread?: string | null }
+  /** What propose_action may do for this asker here (lib/eve/ctx.ts EveCtx.actions): the Slack tier's
+   *  task-asker grant — which actions are the only ones allowed, and which their own ask approves. */
+  actions?: { only?: string[] | null; ownYes?: string[] | null }
   maxTurns?: number
   /**
    * TEACH MODE (Jon, 2026-11-05: "EVE chat needs to be a learning chat, where we can teach Eve").
@@ -334,6 +337,9 @@ export async function runEve(input: RunEveInput): Promise<RunEveResult> {
   const lastUser = String([...messages].reverse().find(m => m.role === 'user')?.content || '')
   // Filed as the snippet on any proposal this turn makes (core.ts propose_action), so kept code-free.
   ctx.question = scrubStoredText(lastUser).slice(0, 400)
+  // Her own last message before that one, and what this asker may have her do (lib/eve/task-askers.ts).
+  { const iu = messages.map(m => m.role).lastIndexOf('user'); const pa = iu > 0 ? [...messages.slice(0, iu)].reverse().find(m => m.role === 'assistant') : null; if (pa) ctx.prevAnswer = String(pa.content || '').slice(0, 1500) }
+  if (input.actions) ctx.actions = { only: input.actions.only || null, ownYes: input.actions.ownYes || null }
   const wholeThread = messages.map(m => String(m.content || '')).join(' \n ')
   const scopes = scopesForText(wholeThread, ctx.listingMeta)
   ctx.sharedRoom = source === 'slack' || !!input.forceNoMoney

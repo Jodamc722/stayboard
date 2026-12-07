@@ -31,6 +31,7 @@ import { dmReleasedCode, openDm } from './door-code-dm'
 import { runAudit, listAudits } from './audit'
 import { askQuestion } from './questions'
 import { agentAllowed, recordAgentAction } from './agent-mode'
+import { ownYesApplies, actionAllowedHere } from './task-askers'
 
 const GBASE = process.env.GUESTY_BASE_URL || 'https://open-api.guesty.com/v1'
 // AN EXAMPLE ONLY FOR A FIELD THAT CANNOT HOLD A SECRET (2026-09-28 audit, F1). guesty_fields used to
@@ -573,6 +574,12 @@ export const CORE_TOOLS: EveTool[] = [
       // Schedule page. She can say which day she would block and why.
       if (action === 'calendar_block') return { ok: false, error: 'You do not block or unblock calendars, not even with approval. Tell them which unit and day you would block and why, and that a person does it on the Schedule page.' }
       if (action === 'memory_rule' || action === 'recommendation') return { ok: false, error: `Use the "${action === 'memory_rule' ? 'remember' : 'recommend'}" tool for that.` }
+      // THIS ROOM, THIS PERSON: ONLY THESE ACTIONS (lib/eve/task-askers.ts, Jon 2026-12-07). A supervisor
+      // or manager asking in an ordinary channel may have a Breezeway task made; anything else that
+      // changes something is asked for in her own room, where the team directs her.
+      if (!actionAllowedHere(action, ctx.actions?.only)) {
+        return { ok: false, error: `From this room you can create a Breezeway task for this person (task_create) and nothing else. Say that in one line: for a ${action === 'slack_post' ? 'post' : action.replace(/_/g, ' ')}, they ask in #vr-eve or an admin asks.` }
+      }
       const payload: any = input?.payload && typeof input.payload === 'object' ? { ...input.payload } : {}
       // The human yes is a property of the CALLER (executeProposal, the Send button), never of the
       // payload — the executor reads ctx.human, not this, but nothing she writes should even look like one.
@@ -585,8 +592,20 @@ export const CORE_TOOLS: EveTool[] = [
       const proposal = { action, summary, exec: payload, why: String(input?.why || '').slice(0, 300), by: 'chat', actor: ctx.email, usd: Number.isFinite(Number(input?.usd)) ? Number(input.usd) : null, snippet: ctx.question || null, subject: String(payload.unit || payload.conversationId || payload.conversation_id || payload.taskId || payload.task_id || payload.listingId || payload.listing_id || payload.reservationId || payload.reservation_id || '') || null, thoughtCooldownHours: 0 }
       // Same decision attemptAction makes — then, if the rung would let it run (now, or after quiet
       // hours) but the latest message did not ask for it, step down to a proposal instead.
-      const verdict = await agentAllowed(action, { usd: proposal.usd || undefined })
-      const unasked = (verdict.mode === 'act' || verdict.mode === 'deferred') && !askedFor(action, ctx.question)
+      const verdict0 = await agentAllowed(action, { usd: proposal.usd || undefined })
+      // THEIR ASK IS THE YES (Jon, 2026-12-07: "I should be able to request Breezway tax creation from
+      // Slack same for our supervisors and field coordinator Karla, operations manager, Roberto, etc.").
+      // The "propose" rung on task_create is for a task SHE thinks of; a person who runs the field asking
+      // for one in so many words — or saying a plain yes to her offer — has already approved it. Only a
+      // propose is lifted, and only for the people and the action the Slack tier named (ctx.actions.ownYes);
+      // draft, observe and Agent mode off are Jon's switch and stay shut. The rule is ownYesApplies.
+      const ownYes = ownYesApplies({ action, ownYes: ctx.actions?.ownYes, mode: verdict0.mode, rung: verdict0.rung, asked: askedFor(action, ctx.question), question: ctx.question, prevAnswer: ctx.prevAnswer })
+      const verdict = ownYes
+        ? { ...verdict0, ok: true, mode: 'act' as const, needsApproval: false, urgent: true, reason: `${verdict0.reason}; asked for by ${ctx.email}, whose ask is the yes for a task` }
+        : verdict0
+      // Who asked, on the task itself, so the field can see it was a person and which one.
+      if (ownYes && ctx.slack?.name && !String(payload.requestedBy || '').trim()) payload.requestedBy = String(ctx.slack.name).slice(0, 80)
+      const unasked = !ownYes && (verdict.mode === 'act' || verdict.mode === 'deferred') && !askedFor(action, ctx.question)
       // A CHANNEL POST FROM A CONVERSATION NEEDS SOMETHING REAL BEHIND IT (2026-09-30 audit). On
       // Sept 23 a test question in the web chat became a 🚨 "AC not working — 17WEST 402" alert in
       // #vr-eve, naming a guest and ordering an HVAC dispatch; nothing in Breezeway, Guesty or Slack
