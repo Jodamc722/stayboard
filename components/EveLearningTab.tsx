@@ -50,16 +50,17 @@ const T = {
   en: {
     title: 'Teach Eve', week: (n: number, of: number) => `${n} of ${of} this week`,
     rule: 'An answer, a lesson, or a check counts once. Teaching her in the Eve chat counts too.',
-    kind: { q: 'She is asking', sop: 'From a written SOP. Is this still how we work?', heard: 'She heard this in Slack. Is it right?' },
+    kind: { q: 'Eve is asking', sop: 'From a written SOP. Is this still how we work?', heard: 'Heard in Slack. Is it right?' },
     passed: (who: string) => `${who} passed this to you`,
-    of: (i: number, n: number) => `${i} of ${n}`,
+    of: (i: number, n: number) => `Question ${i} of ${n}`,
     yes: 'True', no: 'Not true', dunno: 'Don’t know', qYes: 'Yes', qNo: 'No', send: 'Send', answer: 'Your answer',
     other: 'She has been working on:', said: 'What was said:',
     right: 'What is true instead? Leave it empty if you only know this is wrong.', saveNo: 'Save', back: 'Back',
     who: 'Who would know?', nobody: 'Not sure who',
     okTrue: 'Saved. She now treats this as a rule.', okFalse: 'Saved. She will stop saying this.', okFixed: 'Saved with your wording.',
     okAnswer: 'Saved. She has your answer.', okPass: (who: string) => `Sent to ${who}.`, okSkip: 'Left for someone who knows.', undo: 'Undo', undone: 'Taken back.',
-    sat: (n: number) => `That is ${n}. Thank you.`, moreBtn: (n: number) => `Keep going: ${n} more`, done: 'Done for now', full: (n: number) => `That is ${n} for today. That is plenty; the rest will be here tomorrow.`, closedLine: 'Thank you. Come back any time for more.', kindReply: 'How your team answers guests. Is this the rule?', empty: 'Nothing is waiting for your team. Teach her one thing below.',
+    sat: (n: number) => `That is ${n}. Thank you.`, moreBtn: (n: number) => `Keep going: ${n} more`, done: 'Done for now', full: (n: number) => `That is ${n} for today. That is plenty; the rest will be here tomorrow.`, closedLine: 'Thank you. Come back any time for more.', kindReply: 'How your team answers guests. Is this the rule?', empty: 'You are all caught up. Nothing is waiting for your team.',
+    safety: 'Safety calls she is not sure of',
     teachHead: 'Teach her one thing', teachPh: 'One sentence she should know. For example: At Elser, building security cannot enter a private unit.',
     starts: ['At [building], ', 'When a guest asks ', 'Always ', 'Never '], teach: 'Teach', taught: 'Saved with your name. She is tested on it later.', known: 'She already knew that one, so it is not counted.',
     last: 'The last thing you taught her', used: (n: number) => (n ? `She has used it ${n} ${n === 1 ? 'time' : 'times'}.` : 'She has not needed it yet.'), pass: 'She passed her check on it.', fail: 'She got it wrong when checked. Say it again in other words.',
@@ -72,14 +73,15 @@ const T = {
     rule: 'Una respuesta, una lección o una revisión cuenta una vez. Enseñarle en el chat de Eve también cuenta.',
     kind: { q: 'Ella pregunta', sop: 'De un SOP escrito. ¿Todavía trabajamos así?', heard: 'Lo escuchó en Slack. ¿Es correcto?' },
     passed: (who: string) => `${who} te pasó esto`,
-    of: (i: number, n: number) => `${i} de ${n}`,
+    of: (i: number, n: number) => `Pregunta ${i} de ${n}`,
     yes: 'Cierto', no: 'No es cierto', dunno: 'No sé', qYes: 'Sí', qNo: 'No', send: 'Enviar', answer: 'Tu respuesta',
     other: 'Ella ha estado trabajando con:', said: 'Lo que se dijo:',
     right: '¿Qué es lo correcto? Déjalo vacío si solo sabes que esto está mal.', saveNo: 'Guardar', back: 'Atrás',
     who: '¿Quién lo sabría?', nobody: 'No sé quién',
     okTrue: 'Guardado. Ahora lo trata como regla.', okFalse: 'Guardado. Dejará de decirlo.', okFixed: 'Guardado con tus palabras.',
     okAnswer: 'Guardado. Ya tiene tu respuesta.', okPass: (who: string) => `Enviado a ${who}.`, okSkip: 'Queda para alguien que lo sepa.', undo: 'Deshacer', undone: 'Deshecho.',
-    sat: (n: number) => `Van ${n}. Gracias.`, moreBtn: (n: number) => `Seguir: ${n} más`, done: 'Listo por ahora', full: (n: number) => `Van ${n} hoy. Es suficiente; lo demás estará aquí mañana.`, closedLine: 'Gracias. Vuelve cuando quieras por más.', kindReply: 'Cómo responde tu equipo a los huéspedes. ¿Es la regla?', empty: 'No hay nada esperando a tu equipo. Enséñale una cosa abajo.',
+    sat: (n: number) => `Van ${n}. Gracias.`, moreBtn: (n: number) => `Seguir: ${n} más`, done: 'Listo por ahora', full: (n: number) => `Van ${n} hoy. Es suficiente; lo demás estará aquí mañana.`, closedLine: 'Gracias. Vuelve cuando quieras por más.', kindReply: 'Cómo responde tu equipo a los huéspedes. ¿Es la regla?', empty: 'Estás al día. No hay nada esperando a tu equipo.',
+    safety: 'Alertas de seguridad de las que no está segura',
     teachHead: 'Enséñale una cosa', teachPh: 'Una frase que ella debe saber. Por ejemplo: En Elser, la seguridad del edificio no puede entrar a una unidad privada.',
     starts: ['En [edificio], ', 'Cuando un huésped pregunta ', 'Siempre ', 'Nunca '], teach: 'Enseñar', taught: 'Guardado con tu nombre. Después se le pregunta.', known: 'Ya lo sabía, así que no cuenta.',
     last: 'Lo último que le enseñaste', used: (n: number) => (n ? `Lo ha usado ${n} ${n === 1 ? 'vez' : 'veces'}.` : 'Todavía no lo ha necesitado.'), pass: 'Lo respondió bien cuando se le preguntó.', fail: 'Se equivocó cuando se le preguntó. Dilo otra vez con otras palabras.',
@@ -184,128 +186,155 @@ export function EveLearningTab({ onCount }: { onCount?: () => void } = {}) {
   const total = me.total, met = total >= target
   const noLine = text.trim().length >= 12 ? t.okFixed : t.okFalse
 
+  // THE LOOK (Jon, 2026-12-07: "the Eve learning / agent teaching in Today page looks so stupid, can we
+  // improve this"). What he saw: a narrow form pinned to the left with five things stacked on it (a row
+  // of dots, a rule, a small card, a teaching box, a list of safety calls), the count shown three times,
+  // and the first question was "Where is the referenced 'SOP: HERE' document?". Now it is one thing:
+  // a quiz card in the middle of the page, the question in large type, three large answers, a bar that
+  // fills as you go. Everything else is folded underneath.
+  const shown = Math.max(1, Math.min(goal, sat + left))
+  const kindLabel = card ? (card.from ? t.passed(card.from) : card.type === 'heard' && /replies your team sent|a reply the team sent/.test(card.note || '') ? t.kindReply : t.kind[card.type]) : ''
+  const BIG = 'inline-flex items-center justify-center gap-2 rounded-2xl min-h-[56px] px-4 text-[15px] font-semibold disabled:opacity-50 transition-colors'
+  const BIG_YES = BIG + ' bg-emerald-600 text-white hover:bg-emerald-700'
+  const BIG_NO = BIG + ' bg-white text-rose-700 border border-rose-200 hover:bg-rose-50'
+  const BIG_SKIP = BIG + ' bg-white text-muted border border-line hover:text-ink hover:bg-app/60'
+  const FOLD = 'rounded-2xl border border-line bg-white'
+  const SUM = 'cursor-pointer select-none list-none px-4 min-h-[48px] flex items-center gap-2 text-[13.5px] font-semibold text-ink [&::-webkit-details-marker]:hidden'
+
   return (
-    <div className="mb-2 space-y-3 max-w-[760px]" id="eve-learning">
-      {/* THE WEEK */}
-      <div className="flex items-center gap-x-3 gap-y-1 flex-wrap px-1">
-        <h3 className="text-[14px] font-bold text-ink inline-flex items-center gap-1.5"><GraduationCap size={15} className="text-brand-500" /> {t.title}</h3>
-        <span className="inline-flex items-center gap-1" aria-hidden>
-          {Array.from({ length: Math.min(target, 12) }).map((_, i) => <span key={i} className={'h-2.5 w-2.5 rounded-full ' + (i < total ? (met ? 'bg-emerald-600' : 'bg-ink') : 'bg-line')} />)}
-        </span>
-        <span className={'text-[13px] font-bold tabular-nums ' + (met ? 'text-emerald-700' : 'text-ink')}>{met ? <Check size={13} className="inline -mt-0.5 mr-1" /> : null}{t.week(total, target)}</span>
-        <span className="ml-auto inline-flex rounded-lg border border-line overflow-hidden text-[12px] font-semibold">
-          {(['en', 'es'] as Lang[]).map(l => <button key={l} onClick={() => setLang(l)} aria-pressed={lang === l} className={'px-2.5 min-h-[32px] ' + (lang === l ? 'bg-ink text-white' : 'bg-white text-muted hover:text-ink')}>{l.toUpperCase()}</button>)}
-        </span>
-        <p className="basis-full text-[12.5px] text-muted">{t.rule}</p>
-      </div>
-
-      {said ? (
-        <p className="px-1 text-[13px] text-emerald-800 flex items-center gap-2 flex-wrap" role="status">
-          <Check size={14} /> {said.line}
-          {said.undo ? <button className="font-semibold underline underline-offset-2 text-ink disabled:opacity-50" disabled={busy === 'undo'} onClick={undo}>{t.undo}</button> : null}
-        </p>
-      ) : null}
-      {err ? <p className="text-[13px] text-rose-700 px-1" role="alert">{err}</p> : null}
-
-      {/* ONE CARD */}
-      {paused ? (
-        <div className={CARD + ' p-4 flex items-center gap-3 flex-wrap'}>
-          {closed ? <p className="text-[14px] text-ink">{t.closedLine} <span className="text-muted">{t.week(total, target)}.</span></p>
-            : goal >= SITTING_MAX ? <p className="text-[14px] text-ink">{t.full(sat)} <span className="text-muted">{t.week(total, target)}.</span></p>
-            : (
-              <>
-                <p className="text-[14px] text-ink">{t.sat(sat)} <span className="text-muted">{t.week(total, target)}.</span></p>
-                <span className="ml-auto inline-flex gap-2 flex-wrap">
-                  <button className={DARK} onClick={() => { setGoal(SITTING_MAX); setSaid(null) }}>{t.moreBtn(Math.min(SITTING_MAX - sat, left))}</button>
-                  <button className={LIGHT} onClick={() => setClosed(true)}>{t.done}</button>
-                </span>
-              </>
-            )}
+    <div className="mb-4" id="eve-learning">
+      <div className="mx-auto max-w-[720px] space-y-3">
+        {/* THE WEEK, ONCE */}
+        <div className="flex items-center gap-3 px-1">
+          <span className="inline-flex items-center gap-1.5 text-[12px] font-bold uppercase tracking-wide text-muted"><GraduationCap size={14} className="text-brand-500" /> {t.title}</span>
+          <span className={'text-[12.5px] font-semibold tabular-nums ' + (met ? 'text-emerald-700' : 'text-ink')}>{met ? <Check size={13} className="inline -mt-0.5 mr-1" /> : null}{t.week(total, target)}</span>
+          <span className="ml-auto inline-flex rounded-lg border border-line overflow-hidden text-[12px] font-semibold">
+            {(['en', 'es'] as Lang[]).map(l => <button key={l} onClick={() => setLang(l)} aria-pressed={lang === l} className={'px-2.5 min-h-[32px] ' + (lang === l ? 'bg-ink text-white' : 'bg-white text-muted hover:text-ink')}>{l.toUpperCase()}</button>)}
+          </span>
         </div>
-      ) : card ? (
-        <div className={CARD + ' p-4'}>
-          <p className="text-[12px] font-semibold text-muted flex items-center gap-2 flex-wrap">
-            <span className="tabular-nums">{t.of(sat + 1, Math.min(goal, sat + left))}</span>
-            <span aria-hidden>·</span>
-            <span>{card.from ? t.passed(card.from) : card.type === 'heard' && /replies your team sent|a reply the team sent/.test(card.note || '') ? t.kindReply : t.kind[card.type]}</span>
-          </p>
-          <div className="mt-2 h-1 rounded-full bg-line overflow-hidden" aria-hidden><div className="h-full bg-ink rounded-full" style={{ width: Math.round((100 * sat) / Math.max(1, Math.min(goal, sat + left))) + '%' }} /></div>
-          <p className="mt-2 text-[16px] leading-snug text-ink">{card.text}</p>
-          {card.note ? <p className="mt-1.5 text-[12.5px] text-muted">{card.note}</p> : null}
-          {card.quote ? <p className="mt-1.5 text-[12.5px] text-muted">{t.said} “{card.quote}”</p> : null}
-          {card.other ? <p className="mt-2 rounded-xl bg-app/60 px-3 py-2 text-[13px] text-ink"><span className="text-muted">{t.other}</span> {card.other}</p> : null}
 
-          {mode === 'who' ? (
-            <div className="mt-3">
-              <p className="text-[12.5px] font-semibold text-muted mb-1.5">{t.who}</p>
-              <div className="flex flex-wrap gap-1.5">
-                {mates.map(m => <button key={m.email} className={LIGHT} disabled={!!busy} onClick={() => act({ op: 'pass', kind: passKind, id: card.id, to: m.email }, t.okPass(m.name), { counts: false })}>{m.name}</button>)}
-                <button className={LIGHT} disabled={!!busy} onClick={() => act({ op: 'pass', kind: passKind, id: card.id }, t.okSkip, { counts: false })}>{t.nobody}</button>
-                <button className={QUIET} disabled={!!busy} onClick={() => setMode('')}>{t.back}</button>
-              </div>
-            </div>
-          ) : mode === 'no' && isFact ? (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <input autoFocus className={INPUT + ' flex-1 min-w-[220px]'} placeholder={t.right} value={text} onChange={e => setText(e.target.value)} aria-label={t.right}
-                onKeyDown={e => { if (e.key === 'Enter') act({ op: 'reject', id: card.id, right: text }, noLine, { undo: card.id }) }} />
-              <button className={DARK} disabled={!!busy} onClick={() => act({ op: 'reject', id: card.id, right: text }, noLine, { undo: card.id })}>{busy === 'reject' ? <Loader2 size={13} className="animate-spin" /> : null}{t.saveNo}</button>
-              <button className={QUIET} disabled={!!busy} onClick={() => { setMode(''); setText('') }}>{t.back}</button>
-            </div>
-          ) : isFact ? (
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button className={DARK} disabled={!!busy} onClick={() => act({ op: 'confirm', id: card.id }, t.okTrue, { undo: card.id })}>{busy === 'confirm' ? <Loader2 size={13} className="animate-spin" /> : null}{t.yes}</button>
-              <button className={LIGHT} disabled={!!busy} onClick={() => setMode('no')}>{t.no}</button>
-              <button className={LIGHT} disabled={!!busy} onClick={() => setMode('who')}>{t.dunno}</button>
-            </div>
-          ) : (
-            <div className="mt-3 space-y-2">
-              {card.yesNo ? (
-                <div className="flex flex-wrap gap-2">
-                  <button className={DARK} disabled={!!busy} onClick={() => act({ op: 'answer', id: card.id, answer: 'Yes' }, t.okAnswer)}>{t.qYes}</button>
-                  <button className={LIGHT} disabled={!!busy} onClick={() => act({ op: 'answer', id: card.id, answer: 'No' }, t.okAnswer)}>{t.qNo}</button>
-                  <button className={LIGHT} disabled={!!busy} onClick={() => setMode('who')}>{t.dunno}</button>
+        {/* THE CARD */}
+        <div className="rounded-3xl border border-line bg-white shadow-sm overflow-hidden">
+          <div className="flex gap-1.5 px-5 sm:px-8 pt-5" aria-hidden>
+            {Array.from({ length: paused || !card ? Math.max(1, Math.min(goal, sat || 1)) : shown }).map((_, i) => <span key={i} className={'h-1.5 flex-1 rounded-full ' + (i < sat ? 'bg-emerald-600' : i === sat && card && !paused ? 'bg-ink' : 'bg-line')} />)}
+          </div>
+          {paused ? (
+            <div className="px-5 sm:px-8 py-10 text-center">
+              <span className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-700"><Check size={28} /></span>
+              <p className="mt-4 font-serif text-[24px] leading-snug text-ink">{closed ? t.closedLine : goal >= SITTING_MAX ? t.full(sat) : t.sat(sat)}</p>
+              <p className="mt-1 text-[13.5px] text-muted">{t.week(total, target)}</p>
+              {!closed && goal < SITTING_MAX ? (
+                <div className="mt-6 flex flex-wrap justify-center gap-2">
+                  <button className={BIG + ' bg-ink text-white'} onClick={() => { setGoal(SITTING_MAX); setSaid(null) }}>{t.moreBtn(Math.min(SITTING_MAX - sat, left))}</button>
+                  <button className={BIG_SKIP} onClick={() => setClosed(true)}>{t.done}</button>
                 </div>
               ) : null}
-              <div className="flex flex-wrap items-center gap-2">
-                <input className={INPUT + ' flex-1 min-w-[220px]'} placeholder={t.answer} value={text} onChange={e => setText(e.target.value)} aria-label={t.answer}
-                  onKeyDown={e => { if (e.key === 'Enter' && text.trim().length >= 3) act({ op: 'answer', id: card.id, answer: text }, t.okAnswer) }} />
-                <button className={card.yesNo ? LIGHT : DARK} disabled={!!busy || text.trim().length < 3} onClick={() => act({ op: 'answer', id: card.id, answer: text }, t.okAnswer)}>{busy === 'answer' ? <Loader2 size={13} className="animate-spin" /> : null}{t.send}</button>
-                {!card.yesNo ? <button className={LIGHT} disabled={!!busy} onClick={() => setMode('who')}>{t.dunno}</button> : null}
-              </div>
+            </div>
+          ) : card ? (
+            <div className="px-5 sm:px-8 pt-5 pb-6">
+              <p className="text-[12px] font-bold uppercase tracking-wide text-muted">
+                <span className="tabular-nums text-ink">{t.of(sat + 1, shown)}</span> <span aria-hidden className="mx-1">·</span> {kindLabel}
+              </p>
+              <p className="mt-3 font-serif text-[22px] sm:text-[26px] leading-[1.25] text-ink">{card.text}</p>
+              {card.note ? <p className="mt-3 text-[13px] text-muted">{card.note}</p> : null}
+              {card.quote ? <p className="mt-2 border-l-2 border-line pl-3 text-[13px] text-muted">{t.said} “{card.quote}”</p> : null}
+              {card.other ? <p className="mt-3 rounded-xl bg-app/60 px-3 py-2 text-[13px] text-ink"><span className="text-muted">{t.other}</span> {card.other}</p> : null}
+
+              {mode === 'who' ? (
+                <div className="mt-6">
+                  <p className="text-[12.5px] font-semibold text-muted mb-2">{t.who}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {mates.map(m => <button key={m.email} className={LIGHT} disabled={!!busy} onClick={() => act({ op: 'pass', kind: passKind, id: card.id, to: m.email }, t.okPass(m.name), { counts: false })}>{m.name}</button>)}
+                    <button className={LIGHT} disabled={!!busy} onClick={() => act({ op: 'pass', kind: passKind, id: card.id }, t.okSkip, { counts: false })}>{t.nobody}</button>
+                    <button className={QUIET} disabled={!!busy} onClick={() => setMode('')}>{t.back}</button>
+                  </div>
+                </div>
+              ) : mode === 'no' && isFact ? (
+                <div className="mt-6 space-y-2">
+                  <input autoFocus className={INPUT + ' min-h-[52px] text-[15px]'} placeholder={t.right} value={text} onChange={e => setText(e.target.value)} aria-label={t.right}
+                    onKeyDown={e => { if (e.key === 'Enter') act({ op: 'reject', id: card.id, right: text }, noLine, { undo: card.id }) }} />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button className={BIG + ' bg-ink text-white'} disabled={!!busy} onClick={() => act({ op: 'reject', id: card.id, right: text }, noLine, { undo: card.id })}>{busy === 'reject' ? <Loader2 size={15} className="animate-spin" /> : null}{t.saveNo}</button>
+                    <button className={QUIET} disabled={!!busy} onClick={() => { setMode(''); setText('') }}>{t.back}</button>
+                  </div>
+                </div>
+              ) : isFact ? (
+                <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button className={BIG_YES} disabled={!!busy} onClick={() => act({ op: 'confirm', id: card.id }, t.okTrue, { undo: card.id })}>{busy === 'confirm' ? <Loader2 size={15} className="animate-spin" /> : <Check size={17} />}{t.yes}</button>
+                  <button className={BIG_NO} disabled={!!busy} onClick={() => setMode('no')}>{t.no}</button>
+                  <button className={BIG_SKIP} disabled={!!busy} onClick={() => setMode('who')}>{t.dunno}</button>
+                </div>
+              ) : (
+                <div className="mt-6 space-y-2">
+                  {card.yesNo ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <button className={BIG_YES} disabled={!!busy} onClick={() => act({ op: 'answer', id: card.id, answer: 'Yes' }, t.okAnswer)}>{t.qYes}</button>
+                      <button className={BIG_NO} disabled={!!busy} onClick={() => act({ op: 'answer', id: card.id, answer: 'No' }, t.okAnswer)}>{t.qNo}</button>
+                      <button className={BIG_SKIP} disabled={!!busy} onClick={() => setMode('who')}>{t.dunno}</button>
+                    </div>
+                  ) : null}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input className={INPUT + ' flex-1 min-w-[220px] min-h-[52px] text-[15px]'} placeholder={t.answer} value={text} onChange={e => setText(e.target.value)} aria-label={t.answer}
+                      onKeyDown={e => { if (e.key === 'Enter' && text.trim().length >= 3) act({ op: 'answer', id: card.id, answer: text }, t.okAnswer) }} />
+                    <button className={BIG + (card.yesNo ? ' bg-white text-ink border border-line' : ' bg-ink text-white')} disabled={!!busy || text.trim().length < 3} onClick={() => act({ op: 'answer', id: card.id, answer: text }, t.okAnswer)}>{busy === 'answer' ? <Loader2 size={15} className="animate-spin" /> : null}{t.send}</button>
+                    {!card.yesNo ? <button className={BIG_SKIP} disabled={!!busy} onClick={() => setMode('who')}>{t.dunno}</button> : null}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="px-5 sm:px-8 py-10 text-center">
+              <span className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-700"><Check size={28} /></span>
+              <p className="mt-4 font-serif text-[22px] leading-snug text-ink">{t.empty}</p>
             </div>
           )}
         </div>
-      ) : (
-        <div className={CARD + ' p-4 text-[13.5px] text-muted'}>{t.empty}</div>
-      )}
 
-      {/* TEACH */}
-      <div className={CARD + ' p-4'}>
-        <p className="text-[12px] font-semibold text-muted">{t.teachHead}</p>
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {t.starts.map(s => <button key={s} className="rounded-lg border border-line px-2.5 min-h-[32px] text-[12.5px] text-ink hover:bg-app/60" onClick={() => start(s)}>{s.trim()}…</button>)}
+        {/* WHAT JUST HAPPENED */}
+        <div className="min-h-[24px] px-1">
+          {said ? (
+            <p className="text-[13px] text-emerald-800 flex items-center gap-2 flex-wrap" role="status">
+              <Check size={14} /> {said.line}
+              {said.undo ? <button className="font-semibold underline underline-offset-2 text-ink disabled:opacity-50" disabled={busy === 'undo'} onClick={undo}>{t.undo}</button> : null}
+            </p>
+          ) : null}
+          {err ? <p className="text-[13px] text-rose-700" role="alert">{err}</p> : null}
         </div>
-        <textarea ref={box} className={INPUT + ' mt-2 min-h-[72px] resize-y'} placeholder={t.teachPh} value={teach} onChange={e => { setTeach(e.target.value); setTaught('') }} aria-label={t.teachHead} />
-        <div className="mt-2 flex items-center gap-3 flex-wrap">
-          <button className={DARK} disabled={!!busy || teach.trim().length < 12} onClick={doTeach}>{busy === 'teach' ? <Loader2 size={13} className="animate-spin" /> : null}{t.teach}</button>
-          {taught ? <span className="text-[12.5px] text-emerald-800 inline-flex items-center gap-1"><Check size={13} /> {taught}</span> : null}
+
+        {/* FOLDED: teach her one thing */}
+        <details className={FOLD}>
+          <summary className={SUM}><span className="text-brand-500">+</span> {t.teachHead}</summary>
+          <div className="px-4 pb-4">
+            <div className="flex flex-wrap gap-1.5">
+              {t.starts.map(s => <button key={s} className="rounded-lg border border-line px-2.5 min-h-[32px] text-[12.5px] text-ink hover:bg-app/60" onClick={() => start(s)}>{s.trim()}…</button>)}
+            </div>
+            <textarea ref={box} className={INPUT + ' mt-2 min-h-[72px] resize-y'} placeholder={t.teachPh} value={teach} onChange={e => { setTeach(e.target.value); setTaught('') }} aria-label={t.teachHead} />
+            <div className="mt-2 flex items-center gap-3 flex-wrap">
+              <button className={DARK} disabled={!!busy || teach.trim().length < 12} onClick={doTeach}>{busy === 'teach' ? <Loader2 size={13} className="animate-spin" /> : null}{t.teach}</button>
+              {taught ? <span className="text-[12.5px] text-emerald-800 inline-flex items-center gap-1"><Check size={13} /> {taught}</span> : null}
+            </div>
+            {data.last ? <p className="mt-3 text-[12.5px] text-muted"><span className="font-semibold text-ink">{t.last}:</span> “{data.last.text}” {t.used(data.last.used)}{data.last.tested ? ' ' + (data.last.tested === 'pass' ? t.pass : t.fail) : ''}</p> : null}
+          </div>
+        </details>
+
+        {/* THE TEAM, AND FOR ADMINS THE PILE */}
+        <div className="px-1 space-y-1 text-[12.5px] text-muted">
+          <p>{t.rule}</p>
+          {data.team && data.team.people ? <p>{t.team(data.team.label, data.team.met, data.team.people, target)} · <Link href="/scoreboard?team=learning&period=week" className="font-semibold text-ink hover:underline">{t.board}</Link></p> : null}
+          {data.desk ? (
+            <p>
+              {data.desk.playbook ? <>{t.playbook} · <Link href="/users?tab=settings&panel=eve&section=ota" className="font-semibold text-ink hover:underline">{t.open}</Link> · </> : null}
+              {t.backlog(data.desk.overheard, data.desk.sops)} · <Link href="/users?tab=settings&panel=eve&section=memory" className="font-semibold text-ink hover:underline">{t.backlogLink}</Link>
+            </p>
+          ) : null}
         </div>
-      </div>
 
-      {/* WHAT SHE DID WITH IT · THE TEAM */}
-      <div className="px-1 space-y-1 text-[12.5px] text-muted">
-        {data.last ? <p><span className="font-semibold text-ink">{t.last}:</span> “{data.last.text}” {t.used(data.last.used)}{data.last.tested ? ' ' + (data.last.tested === 'pass' ? t.pass : t.fail) : ''}</p> : null}
-        {data.team && data.team.people ? <p>{t.team(data.team.label, data.team.met, data.team.people, target)} · <Link href="/scoreboard?team=learning&period=week" className="font-semibold text-ink hover:underline">{t.board}</Link></p> : null}
-        {data.desk ? (
-          <p>
-            {data.desk.playbook ? <>{t.playbook} · <Link href="/users?tab=settings&panel=eve&section=ota" className="font-semibold text-ink hover:underline">{t.open}</Link> · </> : null}
-            {t.backlog(data.desk.overheard, data.desk.sops)} · <Link href="/users?tab=settings&panel=eve&section=memory" className="font-semibold text-ink hover:underline">{t.backlogLink}</Link>
-          </p>
-        ) : null}
+        {/* The safety calls she is unsure of: admins, managers and the named trainers only (the route decides). Folded. */}
+        <details className={FOLD}>
+          <summary className={SUM}><span className="text-brand-500">+</span> {t.safety}</summary>
+          <div className="px-2 pb-2"><TrainEve checksOnly /></div>
+        </details>
       </div>
-
-      {/* The safety calls she is unsure of: admins, managers and the named trainers only (the route decides). */}
-      <TrainEve checksOnly />
     </div>
   )
 }

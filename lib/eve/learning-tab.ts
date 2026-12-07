@@ -27,6 +27,7 @@ import {
   normLearning, teamOfRole, weekStartET, teamsOfTopic, teamOfRoom, dealFor, factWorth, isYesNo, tally, shortName, TEAM_LABEL, TEAMS,
   type LearnEvent, type LearnTeam, type Learner, type LearningCfg, type TeamRow, type DealCard,
 } from './learning-rules'
+import { isDocHousekeeping, tapsFirst } from './learning-rules'
 import { recordsNote } from './sop-text'
 
 export const LEARNING_KEY = 'eve_learning'
@@ -186,6 +187,11 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
     // The channel playbook's blanks are filled on the playbook page, cell by cell. Not a card.
     if (topic === 'ota') { playbook = true; continue }
     if (topic === 'tracked') continue
+    // A QUESTION ABOUT THE DOCUMENT IS NOT A QUESTION ABOUT THE WORK (2026-12-07). The first card Jon was
+    // dealt read "Where is the referenced 'SOP: HERE' document, which the text says should be moved into
+    // this file?". Nobody on a shift can answer where a file is, and it teaches her nothing about how we
+    // work. Those stay on the admin's memory page.
+    if (isDocHousekeeping(str(q.question))) continue
     const id = str(q.id), passedTo = held(ev.handoff?.to, ev.handoff?.at)
     pile.push({
       id: 'q:' + id, type: 'q', teams: teamsOfTopic(topic), at: str(q.created_at), adminOnly: topic === 'contradiction',
@@ -240,7 +246,8 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
       card: { key: 'f:' + f.id, id: f.id, type: 'heard', text: f.text, note: [fromReply ? 'Learned from ' + REPLY_WHERE + (f.quote?.speaker ? ' (' + f.quote.speaker + ')' : '') + ', which differed from her draft' : 'Heard in ' + (room ? room.label : (str(f.quote?.where) || 'Slack')), dayLabel(said)].filter(Boolean).join(' · '), quote: f.quote?.text ? str(f.quote.text).slice(0, 220) : null, other: f.disputes?.text ? str(f.disputes.text).replace(/^-?\s*\[[a-z]+\]\s*/i, '') : (f.records || null), from },
     })
   }
-  const all = dealFor({ email: me.email, team: me.team, admin: me.admin }, pile, 500)
+  // A SITTING STARTS WITH TAPS. A question that needs a typed answer is one in five, never the opener.
+  const all = tapsFirst(dealFor({ email: me.email, team: me.team, admin: me.admin }, pile, 500), c => c.card.type !== 'q' || !!c.card.yesNo || (!!c.passedTo && lc(c.passedTo) === me.email))
   return {
     ...base,
     team: me.team ? (board.teams.find(x => x.team === me.team) || null) : null,

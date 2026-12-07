@@ -721,17 +721,14 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
           <span className={'ml-auto shrink-0 inline-flex items-center rounded-xl px-3 min-h-[40px] text-[13px] font-semibold ' + (learn?.me?.met ? 'border border-emerald-300 bg-white text-emerald-800' : 'bg-ink text-white')}>{learn?.me?.met ? 'Answer more' : 'Answer 5 now'}</span>
         </button>
       ) : null}
-      <div className="flex items-center gap-1 mb-2">
+      {view === 'learn' ? (
+        <div className="mb-3"><button onClick={() => setView('tiles')} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-line bg-white text-[12px] font-semibold text-muted hover:text-ink">← Back to Today</button></div>
+      ) : null}
+      <div className={'items-center gap-1 mb-2 ' + (view === 'learn' ? 'hidden' : 'flex')}>
         <span className="inline-flex rounded-lg border border-line bg-white overflow-hidden">
           {([['tiles', 'By team'], ['plan', 'Today plan']] as const).map(([k, label]) => (
             <button key={k} onClick={() => setView(k)} aria-pressed={view === k} className={'h-8 px-3 text-[12px] font-semibold ' + (view === k ? 'bg-ink text-white' : 'text-muted hover:text-ink')}>{label}</button>
           ))}
-          {canLearn ? (
-            <button onClick={() => setView('learn')} aria-pressed={view === 'learn'} title="Teach Eve: one card at a time, and one thing you tell her"
-              className={'h-8 px-3 text-[12px] font-semibold inline-flex items-center gap-1.5 border-l border-line ' + (view === 'learn' ? 'bg-ink text-white' : 'text-muted hover:text-ink')}>
-              Teach Eve <span className={'tabular-nums font-bold ' + (view === 'learn' ? 'text-white' : learn?.me?.met ? 'text-emerald-700' : 'text-ink')}>{learn?.me?.total ?? 0}/{learn?.target ?? 5}</span>
-            </button>
-          ) : null}
         </span>
         <span className="ml-2 text-[11.5px] text-muted hidden sm:inline">{view === 'learn' ? 'Five questions, ten at most: true, not true, or pass it to someone who knows' : view === 'plan' ? 'Everything that needs doing today in one list — click a line to open it' : 'One tile per area — click a tile for its list'}</span>
       </div>

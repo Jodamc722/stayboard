@@ -247,3 +247,23 @@ export function shortName(name: string | null | undefined, email: string): strin
   const local = String(email || '').split('@')[0].replace(/[._+-]+/g, ' ').replace(/\d+/g, ' ').replace(/\b(stay\s*hospitality|stayhospitality)\b/gi, ' ').replace(/\s+/g, ' ').trim()
   return local ? local.replace(/\b\w/g, c => c.toUpperCase()) : 'Someone'
 }
+
+// ---- What a sitting is made of (2026-12-07) -------------------------------------------------------------
+
+/** A question about a document itself (where a file is, a broken link, a placeholder) and not about the work. */
+export function isDocHousekeeping(q: string): boolean {
+  const t = String(q || '')
+  return /\b(sop|document|doc|file|link|page|section|appendix|template)s?\b[^?]{0,80}\b(here|referenced|linked|moved|missing|located|attached|placeholder)\b/i.test(t)
+    || /\b(where is|where can i find|which (document|file|link))\b[^?]{0,60}\b(sop|document|file|link|appendix|template)\b/i.test(t)
+    || /['"‘“](sop: here|here|tbd|xx|link)['"’”]/i.test(t) && /\b(document|file|sop|link)\b/i.test(t)
+}
+
+/** Keep the order, but put one typed question after every four taps and never first. */
+export function tapsFirst<T>(cards: T[], isTap: (c: T) => boolean): T[] {
+  const taps = cards.filter(isTap), typed = cards.filter(c => !isTap(c))
+  if (!taps.length || !typed.length) return cards
+  const out: T[] = []
+  let ti = 0
+  for (let i = 0; i < taps.length; i++) { out.push(taps[i]); if ((i + 1) % 4 === 0 && ti < typed.length) out.push(typed[ti++]) }
+  return out.concat(typed.slice(ti))
+}
