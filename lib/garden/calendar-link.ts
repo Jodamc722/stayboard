@@ -498,6 +498,21 @@ export async function safetyNetDue(): Promise<boolean> {
 }
 
 /**
+ * THE SAFETY NET, ON ITS OWN CLOCK: a whole pass and the audit, each at most every 25 minutes, called from the
+ * five-minute reservations job. They used to run only at the very end of the hotel's sync; when that sync ran long it
+ * was cut off before it got to them, and for two days (2026-12-05 to 12-07) no safety-net pass and no audit ran at
+ * all, with nothing to say so.
+ */
+export async function safetyNet(): Promise<{ pass?: { rooms: number; did: number; errors: string[]; skipped?: boolean }; audited?: boolean }> {
+  const st = await linkSettings(); if (!st.rooms.length) return {}
+  const out: { pass?: { rooms: number; did: number; errors: string[]; skipped?: boolean }; audited?: boolean } = {}
+  if (await safetyNetDue()) { const r = await reconcileLinked('safety net'); out.pass = { rooms: r.rooms, did: r.did.length, errors: r.errors.slice(0, 5), skipped: r.skipped } }
+  const a = (await linkSettings()).audit
+  if (!a || Date.now() - Date.parse(a.at) > 25 * 60_000) { await auditAll(); out.audited = true }
+  return out
+}
+
+/**
  * Every linked room over [from, to] — the Refresh button, the half-hourly safety net and the Cloudbeds trigger.
  * Both systems are read ONCE for all the rooms; a room that read shows in step is done there and then. Only a room
  * with something to write takes its lock and reads again for itself.
