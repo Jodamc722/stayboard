@@ -39,8 +39,8 @@ export type Profile = {
   activity: { kind: string; detail: any; by: string | null; at: string }[]
   portal: {
     details: { title: string | null; agency: string | null; employmentType: string | null; hiredOn: string | null; birthday: string | null; slackId: string | null; notes: string | null }
-    cleans: { id: string; date: string; unit: string; finishedAt: string | null; late: boolean; inspection: { taskId: string; at: string | null; inspector: string | null; score: number | null; passRate: number | null; misses: { en: string; es: string | null }[]; kind: string | null } | null }[]
-    kpis: { cleans30: number; tasks30: number; onTime: number | null; lateCleans: number; inspected: number; inspScore: number | null; inspPass: number | null; missCount: number; topMisses: { en: string; es: string | null; n: number }[]; hoursThisWeek: number | null; hoursLastWeek: number | null; hours14: number | null; daysWorked14: number | null; noClockDays: string[]; trainingDone: number; trainingTotal: number; trainingLate: number }
+    cleans: { id: string; date: string; unit: string; finishedAt: string | null; arrival: boolean; late: boolean; inspection: { taskId: string; at: string | null; inspector: string | null; score: number | null; passRate: number | null; misses: { en: string; es: string | null }[]; kind: string | null } | null }[]
+    kpis: { cleans30: number; tasks30: number; turns: number; onTime: number | null; lateCleans: number; inspected: number; inspScore: number | null; inspPass: number | null; missCount: number; topMisses: { en: string; es: string | null; n: number }[]; hoursThisWeek: number | null; hoursLastWeek: number | null; hours14: number | null; daysWorked14: number | null; noClockDays: string[]; trainingDone: number; trainingTotal: number; trainingLate: number }
     signals: { tone: 'bad' | 'warn' | 'good' | 'info'; text: string }[]
     docs: { id: string; kind: string; title: string; mime: string | null; size: number | null; shared: boolean; bySelf: boolean; expiresOn: string | null; uploadedBy: string | null; createdAt: string; url: string | null }[]
   }

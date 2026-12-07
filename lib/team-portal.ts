@@ -8,7 +8,8 @@
 //   DETAILS    who they are at work: title, agency, how they are employed, hire date, birthday, notes.
 //              `fillDetails` reads the staff roster and Homebase and fills only what is EMPTY.
 //   CLEANS     every departure clean they finished in the last 30 days, each with the inspection that
-//              was done in that unit afterwards (within three days, before anyone cleaned it again).
+//              was done in that unit afterwards (within three days, before anyone cleaned it again), and
+//              whether a guest was arriving that day (only then is finishing after 4 pm late).
 //   KPIS       counted from those rows; nothing is estimated. Time in Breezeway is not used.
 //   SIGNALS    plain sentences a manager can act on (late cleans, worked with no clock-in, misses that
 //              repeat, training overdue, missing contact details). Managers only.
@@ -113,7 +114,7 @@ export async function fillDetails(by: string): Promise<{ ok: true; people: numbe
 
 // ---------------------------------------------------------------- cleans + the inspection after each
 export type CleanInspection = { taskId: string; at: string | null; inspector: string | null; score: number | null; passRate: number | null; misses: { en: string; es: string | null }[]; kind: string | null }
-export type CleanRow = { id: string; date: string; unit: string; finishedAt: string | null; late: boolean; inspection: CleanInspection | null }
+export type CleanRow = { id: string; date: string; unit: string; finishedAt: string | null; arrival: boolean; late: boolean; inspection: CleanInspection | null }
 const ARRIVAL_HOUR = 16
 const etHM = (iso: string) => { const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hour12: false }).formatToParts(new Date(iso)); const g = (t: string) => Number(p.find(x => x.type === t)?.value || 0); return (g('hour') % 24) * 60 + g('minute') }
 const etDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(iso))
@@ -131,6 +132,17 @@ export async function cleansFor(tasks: TaskRow[], today: string, allow: string[]
         insp = insp.concat((data || []) as any[])
       }
     } catch { /* inspections not synced: the cleans still list */ }
+  }
+  // Was a guest arriving in that unit the same day? Only then does 4 pm matter.
+  const arriving: Record<string, boolean> = {}
+  if (ids.length) {
+    try {
+      const first = mine[mine.length - 1].date
+      for (let i = 0; i < ids.length; i += 150) {
+        const { data } = await supabaseAdmin().from('guesty_reservations').select('listing_id,check_in').in('listing_id', ids.slice(i, i + 150)).eq('status', 'confirmed').gte('check_in', first).lte('check_in', today + 'T23:59:59')
+        for (const r of (data || []) as any[]) arriving[str(r.listing_id) + '|' + str(r.check_in).slice(0, 10)] = true
+      }
+    } catch { /* no reservations read: nothing is called late */ }
   }
   // Each inspection belongs to the most recent clean in that unit before it, by anyone; here only OUR cleans are
   // known, so an inspection is given to our clean when it follows it within three days and no later clean of ours
@@ -153,17 +165,20 @@ export async function cleansFor(tasks: TaskRow[], today: string, allow: string[]
       misses: (Array.isArray(hit.misses) ? hit.misses : []).map((m: any) => ({ en: clean(m?.item_en, 160), es: clean(m?.item_es, 160) || null })).filter((m: any) => m.en),
     }
   }
-  return mine.map(t => ({
-    id: t.id, date: t.date, unit: t.unit, finishedAt: t.finishedAt,
-    // Late = finished after 4 pm, arrival time, on the day it was scheduled (or on a later day).
-    late: !!t.finishedAt && (etDay(t.finishedAt) > t.date || etHM(t.finishedAt) > ARRIVAL_HOUR * 60),
-    inspection: found[t.id] || null,
-  }))
+  return mine.map(t => {
+    const arrival = !!t.listingId && !!arriving[t.listingId + '|' + t.date]
+    return {
+      id: t.id, date: t.date, unit: t.unit, finishedAt: t.finishedAt, arrival,
+      // Late = a guest was arriving that day and the clean was finished after 4 pm (arrival time) or on a later day.
+      late: arrival && !!t.finishedAt && (etDay(t.finishedAt) > t.date || etHM(t.finishedAt) > ARRIVAL_HOUR * 60),
+      inspection: found[t.id] || null,
+    }
+  })
 }
 
 // ---------------------------------------------------------------- KPIs + signals
 export type Kpis = {
-  cleans30: number; tasks30: number; onTime: number | null; lateCleans: number
+  cleans30: number; tasks30: number; turns: number; onTime: number | null; lateCleans: number
   inspected: number; inspScore: number | null; inspPass: number | null; missCount: number; topMisses: { en: string; es: string | null; n: number }[]
   hoursThisWeek: number | null; hoursLastWeek: number | null; hours14: number | null; daysWorked14: number | null; noClockDays: string[]
   trainingDone: number; trainingTotal: number; trainingLate: number
@@ -176,7 +191,7 @@ export function kpisFor(inp: {
 }): Kpis {
   const { tasks, cleans, today, hours } = inp
   const done = tasks.filter(t => t.status === 'done' && t.date <= today)
-  const timed = cleans.filter(c => c.finishedAt)
+  const timed = cleans.filter(c => c.finishedAt && c.arrival)
   const late = timed.filter(c => c.late).length
   const ins = cleans.map(c => c.inspection).filter(Boolean) as CleanInspection[]
   const scored = ins.filter(i => i.score != null), passed = ins.filter(i => i.passRate != null)
@@ -188,7 +203,7 @@ export function kpisFor(inp: {
   for (const d of hours.days) if (d.date >= from14 && d.date <= today) worked[d.date] = (worked[d.date] || 0) + d.hours
   const taskDays = Array.from(new Set(done.filter(t => t.date >= from14 && t.date < today).map(t => t.date)))
   return {
-    cleans30: cleans.length, tasks30: done.length,
+    cleans30: cleans.length, tasks30: done.length, turns: timed.length,
     onTime: timed.length ? (timed.length - late) / timed.length : null, lateCleans: late,
     inspected: ins.length,
     inspScore: scored.length ? Math.round(scored.reduce((s, i) => s + (i.score || 0), 0) / scored.length * 10) / 10 : null,
@@ -205,7 +220,7 @@ export function kpisFor(inp: {
 export function signalsFor(k: Kpis, who: { email: string | null; phone: string | null; invitedAt: string | null; track: string | null; hiredOn: string | null; title: string | null }, openIssues: number): Signal[] {
   const out: Signal[] = []
   if (openIssues) out.push({ tone: 'bad', text: `${openIssues} retraining open. They have not finished redoing it.` })
-  if (k.lateCleans) out.push({ tone: k.lateCleans >= 3 ? 'bad' : 'warn', text: `${k.lateCleans} of ${k.cleans30} departure cleans finished after 4 pm in the last 30 days.` })
+  if (k.lateCleans) out.push({ tone: k.lateCleans >= 3 ? 'bad' : 'warn', text: `${k.lateCleans} of ${k.turns} same-day turns (a guest arriving that day) finished after 4 pm in the last 30 days.` })
   if (k.noClockDays.length) out.push({ tone: 'warn', text: `Finished tasks on ${k.noClockDays.length} day${k.noClockDays.length === 1 ? '' : 's'} with no Homebase clock-in (${k.noClockDays.map(d => d.slice(5)).join(', ')}).` })
   const rep = k.topMisses.filter(m => m.n >= 2)
   if (rep.length) out.push({ tone: 'warn', text: `Missed more than once on inspection: ${rep.map(m => `${m.en} (${m.n})`).join('; ')}.` })
@@ -213,7 +228,7 @@ export function signalsFor(k: Kpis, who: { email: string | null; phone: string |
   if (k.cleans30 >= 8 && !k.inspected) out.push({ tone: 'info', text: `${k.cleans30} cleans in 30 days and none was inspected afterwards.` })
   if (k.trainingLate) out.push({ tone: 'warn', text: `${k.trainingLate} training lesson${k.trainingLate === 1 ? ' is' : 's are'} past due.` })
   else if (k.trainingTotal && k.trainingDone === k.trainingTotal) out.push({ tone: 'good', text: 'All training and quizzes done.' })
-  if (k.onTime === 1 && k.cleans30 >= 8) out.push({ tone: 'good', text: `Every one of ${k.cleans30} departure cleans finished before 4 pm.` })
+  if (k.onTime === 1 && k.turns >= 5) out.push({ tone: 'good', text: `All ${k.turns} same-day turns were ready before 4 pm.` })
   if (k.inspPass != null && k.inspPass >= 0.95 && k.inspected >= 3) out.push({ tone: 'good', text: `Inspections after their cleans pass ${Math.round(k.inspPass * 100)}% of items.` })
   const gaps = [!who.email ? 'email' : null, !who.phone ? 'phone' : null, !who.title ? 'job title' : null, !who.hiredOn ? 'hire date' : null].filter(Boolean)
   if (gaps.length) out.push({ tone: 'info', text: `Missing on file: ${gaps.join(', ')}.` })

@@ -23,7 +23,7 @@ const pct = (n: number | null) => n == null ? '—' : `${Math.round(n * 100)}%`
 
 const L = {
   en: {
-    cleans: 'Departure cleans', d30: 'last 30 days', onTime: 'Done by 4 pm', lateN: (n: number) => `${n} after 4 pm`, tasks: 'Tasks finished', insp: 'Inspection pass', inspN: (n: number) => `${n} inspected after your clean`, noInsp: 'none inspected yet',
+    cleans: 'Departure cleans', d30: 'last 30 days', onTime: 'Ready by 4 pm', lateN: (n: number) => `${n} after 4 pm`, turnsN: (n: number) => `${n} same-day arrivals`, noTurns: 'no same-day arrivals', arr: 'arrival that day', tasks: 'Tasks finished', insp: 'Inspection pass', inspN: (n: number) => `${n} inspected after your clean`, noInsp: 'none inspected yet',
     hours: 'Hours this week', lastWk: (n: number | null) => `last week ${n ?? '—'} h`, days: 'Days worked', d14: 'last 14 days', training: 'Training', late: (n: number) => `${n} past due`, allDone: 'all done',
     notice: 'Worth noticing', cleansTitle: 'Departure cleans · 30 days', noCleans: 'No departure cleans finished in the last 30 days.', inspected: 'Inspected', notInspected: 'Not inspected', lateTag: 'after 4 pm', missed: 'Missed', by: 'by',
     docs: 'Documents', noDocs: 'No documents yet.', upload: 'Upload a file', docName: 'What is it? (e.g. Photo ID)', shareOn: 'They can see it', shareOff: 'Only managers', add: 'Save', takeOff: 'Take off', sure: 'Take it off?', yes: 'Yes', expires: 'Expires', yours: 'You uploaded this', fileRule: 'PDF, photo or Word, up to 25 MB.',
@@ -33,7 +33,7 @@ const L = {
     types: { w2: 'Employee (W-2)', agency: 'Agency', vendor: 'Vendor', contractor: 'Contractor' } as Record<string, string>,
   },
   es: {
-    cleans: 'Limpiezas de salida', d30: 'últimos 30 días', onTime: 'Listas antes de las 4 pm', lateN: (n: number) => `${n} después de las 4 pm`, tasks: 'Tareas terminadas', insp: 'Inspección aprobada', inspN: (n: number) => `${n} inspeccionadas después de tu limpieza`, noInsp: 'ninguna inspeccionada aún',
+    cleans: 'Limpiezas de salida', d30: 'últimos 30 días', onTime: 'Listas antes de las 4 pm', lateN: (n: number) => `${n} después de las 4 pm`, turnsN: (n: number) => `${n} llegadas el mismo día`, noTurns: 'sin llegadas el mismo día', arr: 'llegada ese día', tasks: 'Tareas terminadas', insp: 'Inspección aprobada', inspN: (n: number) => `${n} inspeccionadas después de tu limpieza`, noInsp: 'ninguna inspeccionada aún',
     hours: 'Horas esta semana', lastWk: (n: number | null) => `semana pasada ${n ?? '—'} h`, days: 'Días trabajados', d14: 'últimos 14 días', training: 'Capacitación', late: (n: number) => `${n} vencidas`, allDone: 'todo listo',
     notice: 'Para notar', cleansTitle: 'Limpiezas de salida · 30 días', noCleans: 'No hay limpiezas de salida terminadas en los últimos 30 días.', inspected: 'Inspeccionada', notInspected: 'Sin inspección', lateTag: 'después de las 4 pm', missed: 'Faltó', by: 'por',
     docs: 'Documentos', noDocs: 'Aún no hay documentos.', upload: 'Subir un archivo', docName: '¿Qué es? (ej. Identificación)', shareOn: 'Lo puede ver', shareOff: 'Solo gerentes', add: 'Guardar', takeOff: 'Quitar', sure: '¿Quitarlo?', yes: 'Sí', expires: 'Vence', yours: 'Tú lo subiste', fileRule: 'PDF, foto o Word, hasta 25 MB.',
@@ -86,7 +86,7 @@ export function KpiBoard({ data, lang }: { data: Profile; lang: Lang }) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-4">
       <Kpi label={t.cleans} value={String(k.cleans30)} sub={t.d30} />
-      <Kpi label={t.onTime} value={pct(k.onTime)} sub={k.lateCleans ? t.lateN(k.lateCleans) : k.onTime != null ? t.d30 : undefined} tone={k.onTime == null ? undefined : k.onTime < 0.9 ? 'bad' : k.onTime === 1 ? 'good' : undefined} />
+      <Kpi label={t.onTime} value={pct(k.onTime)} sub={k.turns ? `${t.turnsN(k.turns)}${k.lateCleans ? ' · ' + t.lateN(k.lateCleans) : ''}` : t.noTurns} tone={k.onTime == null ? undefined : k.onTime < 0.9 ? 'bad' : k.onTime === 1 ? 'good' : undefined} />
       <Kpi label={t.insp} value={pct(k.inspPass)} sub={k.inspected ? t.inspN(k.inspected) : t.noInsp} tone={k.inspPass == null ? undefined : k.inspPass < 0.85 ? 'bad' : k.inspPass >= 0.95 ? 'good' : undefined} />
       <Kpi label={t.hours} value={k.hoursThisWeek == null ? '—' : `${k.hoursThisWeek} h`} sub={t.lastWk(k.hoursLastWeek)} />
       <Kpi label={t.tasks} value={String(k.tasks30)} sub={t.d30} />
@@ -119,7 +119,7 @@ export function CleansTab({ data, lang }: { data: Profile; lang: Lang }) {
     <>
       <div className="grid grid-cols-3 gap-2 mt-4">
         <Kpi label={t.cleans} value={String(k.cleans30)} sub={t.d30} />
-        <Kpi label={t.onTime} value={pct(k.onTime)} sub={k.lateCleans ? t.lateN(k.lateCleans) : undefined} tone={k.onTime != null && k.onTime < 0.9 ? 'bad' : undefined} />
+        <Kpi label={t.onTime} value={pct(k.onTime)} sub={k.turns ? `${t.turnsN(k.turns)}${k.lateCleans ? ' · ' + t.lateN(k.lateCleans) : ''}` : t.noTurns} tone={k.onTime != null && k.onTime < 0.9 ? 'bad' : undefined} />
         <Kpi label={t.insp} value={pct(k.inspPass)} sub={k.inspected ? `${k.inspected} · ${k.inspScore ?? '—'}/5` : t.noInsp} tone={k.inspPass != null && k.inspPass < 0.85 ? 'bad' : undefined} />
       </div>
       {k.topMisses.length ? <>
@@ -135,7 +135,7 @@ export function CleansTab({ data, lang }: { data: Profile; lang: Lang }) {
               <div key={c.id}>
                 <button type="button" onClick={() => i && setOpen(isOpen ? null : c.id)} className={`w-full text-left flex items-center gap-2.5 px-4 py-2.5 text-[13.5px] ${i ? '' : 'cursor-default'}`}>
                   <span className="w-[4.5rem] shrink-0 text-neutral-500">{day(c.date, lang, true)}</span>
-                  <span className="flex-1 min-w-0"><span className="block truncate font-medium text-neutral-900">{c.unit || '—'}</span><span className="block text-[11.5px] text-neutral-500">{c.finishedAt ? time(c.finishedAt) : ''}{c.late ? ` · ${t.lateTag}` : ''}</span></span>
+                  <span className="flex-1 min-w-0"><span className="block truncate font-medium text-neutral-900">{c.unit || '—'}</span><span className="block text-[11.5px] text-neutral-500">{c.finishedAt ? time(c.finishedAt) : ''}{c.arrival ? ` · ${t.arr}` : ''}</span></span>
                   {c.late ? <span className="shrink-0 rounded-full bg-rose-100 text-rose-700 text-[11px] font-semibold px-2 py-0.5">{t.lateTag}</span> : null}
                   {i ? <span className={`shrink-0 inline-flex items-center gap-1 rounded-full text-[11px] font-semibold px-2 py-0.5 ${i.misses.length ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'}`}><ClipboardCheck size={11} />{i.passRate != null ? pct(i.passRate) : i.score != null ? `${i.score}/5` : t.inspected}</span>
                     : <span className="shrink-0 rounded-full bg-neutral-100 text-neutral-500 text-[11px] font-semibold px-2 py-0.5">{t.notInspected}</span>}
