@@ -74,6 +74,8 @@ async function run(req: NextRequest) {
     // whose Guesty ⇄ Cloudbeds write failed is tried again here every five minutes. Nothing pending → one settings read.
     let calendarLink: any = null
     try { const { retryPending } = await import('@/lib/garden/calendar-link'); calendarLink = await retryPending() } catch (e: any) { calendarLink = { error: String(e?.message || e).slice(0, 120) } }
+    // …and its safety net: a whole pass and the audit, each at most every 25 minutes (see safetyNet).
+    try { const { safetyNet } = await import('@/lib/garden/calendar-link'); calendarLink = { ...(calendarLink || {}), net: await safetyNet() } } catch (e: any) { calendarLink = { ...(calendarLink || {}), netError: String(e?.message || e).slice(0, 120) } }
     return NextResponse.json({ ranAt: new Date().toISOString(), mode, reservations: n, salato, salatoEmail, folios, banned, midstay, calendarLink, elapsed_ms: Date.now() - started })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
