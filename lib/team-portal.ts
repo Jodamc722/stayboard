@@ -20,6 +20,7 @@ import { supabaseAdmin } from './supabase-admin'
 import { nameMatches } from './person-name'
 import { getStaff, getAgencies } from './staffing'
 import { getEmployees } from './homebase'
+import { isDepartureCleanName } from './breezeway'
 import type { TaskRow } from './team-member'
 
 const str = (v: any) => (v == null ? '' : String(v))
@@ -299,4 +300,76 @@ export async function setDocShared(key: string, id: string, shared: boolean): Pr
 export async function removeDoc(key: string, id: string, by: string): Promise<{ ok: boolean; error?: string }> {
   const { error } = await supabaseAdmin().from('team_documents').update({ removed_at: new Date().toISOString(), removed_by: by }).eq('id', id).eq('person_key', key)
   return error ? { ok: false, error: error.message } : { ok: true }
+}
+
+// ---------------------------------------------------------------- every inspection report
+// Jon, 2026-12-07: "also show every inspections report". Every finished Breezeway inspection in the last 90 days,
+// two ways for one person: the inspections done in a unit AFTER THEIR CLEAN (the last departure clean in that
+// unit, within three days before the inspection, was theirs) and the inspections THEY DID. Each row opens the
+// Breezeway report. Scores come from inspection_results where that inspection was read.
+export type ReportRow = { id: string; at: string; unit: string; name: string; inspector: string | null; cleaner: string | null; cleanAt: string | null; score: number | null; passRate: number | null; misses: number | null; url: string | null }
+type Loaded = { at: number; insp: any[]; cleans: Record<string, { at: string; who: string[] }[]>; scores: Record<string, any>; units: Record<string, string> }
+let _rep: Loaded | null = null
+const who = (t: any): string[] => {
+  const a = (Array.isArray(t.assignees) ? t.assignees : []).map((x: any) => str(x && typeof x === 'object' ? x.name : x).trim()).filter(Boolean)
+  const f = str(t.finished_by_name).trim()
+  return f && a.indexOf(f) < 0 ? [f].concat(a) : a
+}
+async function page(build: (a: number, b: number) => any, max = 8): Promise<any[]> {
+  let out: any[] = []
+  for (let i = 0; i < max; i++) {
+    const { data, error } = await build(i * 1000, i * 1000 + 999)
+    if (error || !data || !data.length) break
+    out = out.concat(data)
+    if (data.length < 1000) break
+  }
+  return out
+}
+async function loadReports(): Promise<Loaded> {
+  if (_rep && Date.now() - _rep.at < 10 * 60 * 1000) return _rep
+  const db = supabaseAdmin()
+  const since = new Date(Date.now() - 90 * 864e5).toISOString(), sinceClean = new Date(Date.now() - 93 * 864e5).toISOString()
+  const [insp, hk] = await Promise.all([
+    page((a, b) => db.from('breezeway_tasks_sync').select('id,name,reference_property_id,finished_at,assignees,finished_by_name,report_url').eq('type_department', 'inspection').gte('finished_at', since).order('finished_at', { ascending: false }).order('id').range(a, b)),
+    page((a, b) => db.from('breezeway_tasks_sync').select('id,name,reference_property_id,finished_at,assignees,finished_by_name').eq('type_department', 'housekeeping').gte('finished_at', sinceClean).order('finished_at').order('id').range(a, b)),
+  ])
+  const cleans: Loaded['cleans'] = {}
+  for (const t of hk) {
+    if (!isDepartureCleanName(t.name) || !t.reference_property_id) continue
+    const k = str(t.reference_property_id); (cleans[k] = cleans[k] || []).push({ at: str(t.finished_at), who: who(t) })
+  }
+  const scores: Record<string, any> = {}
+  try { const { data } = await db.from('inspection_results').select('task_id,score,pass_rate,misses').gte('finished_at', since).limit(2000); for (const r of (data || []) as any[]) scores[str(r.task_id)] = r } catch {}
+  const units: Record<string, string> = {}
+  const ids = Array.from(new Set(insp.map(t => str(t.reference_property_id)).filter(Boolean)))
+  for (let i = 0; i < ids.length; i += 300) {
+    const { data } = await db.from('guesty_listings').select('id,nickname,title').in('id', ids.slice(i, i + 300))
+    for (const l of (data || []) as any[]) units[str(l.id)] = str(l.nickname || l.title)
+  }
+  _rep = { at: Date.now(), insp, cleans, scores, units }
+  return _rep
+}
+export async function inspectionReportsFor(name: string, allow: string[] | null): Promise<{ ofTheirCleans: ReportRow[]; theyDid: ReportRow[] }> {
+  const L = await loadReports()
+  const ofTheirCleans: ReportRow[] = [], theyDid: ReportRow[] = []
+  for (const t of L.insp) {
+    const at = str(t.finished_at), k = str(t.reference_property_id)
+    const floor = new Date(new Date(at).getTime() - 3 * 864e5).toISOString()
+    const list = L.cleans[k] || []
+    let prior: { at: string; who: string[] } | null = null
+    for (let i = list.length - 1; i >= 0; i--) { if (list[i].at < at) { prior = list[i].at >= floor ? list[i] : null; break } }
+    const insps = who(t)
+    const sc = L.scores[str(t.id)]
+    const row: ReportRow = {
+      id: str(t.id), at, unit: L.units[k] || '', name: clean(t.name, 90), inspector: insps[0] || null,
+      cleaner: prior ? prior.who[0] || null : null, cleanAt: prior ? prior.at : null,
+      score: sc && sc.score != null ? Number(sc.score) : null, passRate: sc && sc.pass_rate != null ? Number(sc.pass_rate) : null, misses: sc && Array.isArray(sc.misses) ? sc.misses.length : null,
+      url: t.report_url ? str(t.report_url) : null,
+    }
+    const did = insps.some(n => nameMatches(n, name))
+    if (did) theyDid.push(row)
+    // An inspection of their own clean that they did themselves is listed once, under what they did.
+    else if (prior && prior.who.some(n => nameMatches(n, name)) && (!allow || allow.indexOf(row.id) >= 0)) ofTheirCleans.push(row)
+  }
+  return { ofTheirCleans: ofTheirCleans.slice(0, 200), theyDid: theyDid.slice(0, 200) }
 }

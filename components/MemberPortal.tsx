@@ -12,7 +12,7 @@
 // English / Spanish; buttons, never a drop-down.
 import { useRef, useState, type ReactNode } from 'react'
 import { Check, Loader2, FileText, Upload, ExternalLink, Eye, EyeOff, X, AlertTriangle, Info, ThumbsUp, ClipboardCheck, Pencil } from 'lucide-react'
-import type { Profile, Lang, Act } from '@/components/MemberProfile'
+import type { Profile, Lang, Act, ReportRow } from '@/components/MemberProfile'
 
 const serif: React.CSSProperties = { fontFamily: "'Playfair Display','Iowan Old Style','Palatino Linotype',Georgia,ui-serif,serif", letterSpacing: '-0.01em' }
 const Card = ({ children, className = '' }: { children: ReactNode; className?: string }) => <div className={`rounded-2xl bg-white border border-neutral-200 ${className}`}>{children}</div>
@@ -267,6 +267,48 @@ export function DetailsCard({ data, lang, mode, act, onChanged }: { data: Profil
           <div className="flex gap-2 justify-end"><button type="button" onClick={() => setEdit(false)} className="rounded-xl border border-neutral-200 px-3 py-2 text-[13px] font-semibold text-neutral-600">{t.cancel}</button><button type="button" disabled={busy} onClick={save} className="inline-flex items-center gap-2 rounded-xl bg-neutral-900 text-white px-4 py-2 text-[13.5px] font-semibold disabled:opacity-50">{busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} {t.save}</button></div>
         </Card>
       )}
+    </>
+  )
+}
+
+// ---------------------------------------------------------------- every inspection report
+const RL = {
+  en: { ofCleans: 'Inspections after their cleans', did: 'Inspections they did', d90: 'last 90 days', none: 'None in the last 90 days.', open: 'Report', cleaned: 'cleaned', by: 'by', more: 'Show all', selfNote: 'You see an inspection of your clean once your supervisor sends it to you.', misses: (n: number) => `${n} missed` },
+  es: { ofCleans: 'Inspecciones después de sus limpiezas', did: 'Inspecciones que hizo', d90: 'últimos 90 días', none: 'Ninguna en los últimos 90 días.', open: 'Reporte', cleaned: 'limpió', by: 'por', more: 'Ver todas', selfNote: 'Ves la inspección de tu limpieza cuando tu supervisor te la envía.', misses: (n: number) => `${n} faltas` },
+}
+function ReportList({ title, rows, lang, showCleaner }: { title: string; rows: ReportRow[]; lang: Lang; showCleaner: boolean }) {
+  const t = RL[lang]
+  const [all, setAll] = useState(false)
+  const shown = all ? rows : rows.slice(0, 25)
+  return (
+    <>
+      <H n={rows.length}>{title} · {t.d90}</H>
+      {!rows.length ? <p className="text-[13px] text-neutral-500 px-1">{t.none}</p> : (
+        <Card className="divide-y divide-neutral-100">
+          {shown.map(r => (
+            <div key={r.id} className="flex items-center gap-2.5 px-4 py-2 text-[13.5px]">
+              <span className="w-14 shrink-0 text-neutral-500">{day(r.at, lang)}</span>
+              <span className="flex-1 min-w-0">
+                <span className="block truncate font-medium text-neutral-900">{r.unit || '—'}</span>
+                <span className="block truncate text-[11.5px] text-neutral-500">{r.name}{showCleaner ? (r.cleaner ? ` · ${t.cleaned} ${r.cleaner}` : '') : (r.inspector ? ` · ${t.by} ${r.inspector}` : '')}</span>
+              </span>
+              {r.passRate != null ? <span className={`shrink-0 rounded-full text-[11px] font-semibold px-2 py-0.5 ${r.misses ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'}`}>{pct(r.passRate)}{r.misses ? ` · ${t.misses(r.misses)}` : ''}</span> : null}
+              {r.url ? <a href={r.url} target="_blank" rel="noopener noreferrer" className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-white text-neutral-800 text-[12px] font-semibold px-2.5 py-1 hover:bg-neutral-50"><ExternalLink size={12} /> {t.open}</a> : null}
+            </div>
+          ))}
+          {!all && rows.length > shown.length ? <button type="button" onClick={() => setAll(true)} className="w-full py-2 text-[12.5px] font-semibold text-neutral-600 hover:bg-neutral-50">{t.more} ({rows.length})</button> : null}
+        </Card>
+      )}
+    </>
+  )
+}
+export function ReportsTab({ data, lang, mode }: { data: Profile; lang: Lang; mode: 'self' | 'manager' }) {
+  const t = RL[lang], r = data.portal.reports
+  return (
+    <>
+      <ReportList title={t.ofCleans} rows={r.ofTheirCleans} lang={lang} showCleaner={false} />
+      {mode === 'self' && !r.ofTheirCleans.length ? <p className="text-[12px] text-neutral-500 px-1 mt-1">{t.selfNote}</p> : null}
+      {r.theyDid.length || mode === 'manager' ? <ReportList title={t.did} rows={r.theyDid} lang={lang} showCleaner /> : null}
     </>
   )
 }

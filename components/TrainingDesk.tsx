@@ -25,7 +25,7 @@ type Item = {
 type Person = { key: string; name: string; email: string | null; lang: Lang; code: string; dept: string | null; market: string | null }
 type Assignment = { id: string; itemId: string; personKey: string; assignedBy: string | null; assignedAt: string; dueOn: string | null; completedAt: string | null; completedLang: string | null; completedVia: string | null }
 type Candidate = { key: string; name: string; email: string | null; dept: string | null; market: string | null; source: 'user' | 'staff' }
-type OnbSum = { track: string | null; startDate: string | null; invitedAt: string | null; onboardedAt: string | null; apps: number; ack: boolean; openIssues: number }
+type OnbSum = { track: string | null; startDate: string | null; invitedAt: string | null; onboardedAt: string | null; apps: number; ack: boolean; openIssues: number; title?: string | null; agency?: string | null }
 type Bundle = { items: Item[]; urls: Record<string, { en: string | null; es: string | null }>; people: Person[]; assignments: Assignment[]; candidates: Candidate[]; onboarding?: Record<string, OnbSum>; can: { edit: boolean; full: boolean }; me: string }
 type TabKey = 'course' | 'library' | 'people' | 'mine' | 'inspections'
 
@@ -174,7 +174,7 @@ export function TrainingDesk() {
 
   return (
     <div>
-      <LeanHead title="Training" sub={lang === 'es' ? 'Videos y preguntas frecuentes del equipo — cómo lo hacemos en Stay.' : 'How-to videos and FAQs for the team — how we do it at Stay.'}>
+      <LeanHead title={lang === 'es' ? 'Portales del equipo' : 'Team portals'} sub={lang === 'es' ? 'Cada persona: su portal, sus números, su capacitación y sus documentos.' : 'Every person: their portal, their numbers, their training and their documents.'}>
         <Pill title="Videos">{counts.video} {lang === 'es' ? 'videos' : 'videos'}</Pill>
         {counts.faq ? <Pill title="FAQs">{counts.faq} FAQ</Pill> : null}
         {counts.doc ? <Pill title="Docs">{counts.doc} docs</Pill> : null}
@@ -364,6 +364,7 @@ function PeopleView({ people, byPerson, itemById, today, lang, onb, onProfile, o
 }) {
   const [filter, setFilter] = useState<'all' | 'onboarding' | 'retraining' | 'pending' | 'late' | 'done'>('all')
   // Ready for an invite: on a track, an email on file, never invited. Sending is always two taps.
+  const [find, setFind] = useState('')
   const toInvite = people.filter(p => onb[p.key]?.track && p.email && !onb[p.key]?.invitedAt)
   const [arming, setArming] = useState(false)
   const rows = people.map(p => {
@@ -372,16 +373,22 @@ function PeopleView({ people, byPerson, itemById, today, lang, onb, onProfile, o
     const late = as.filter(a => !a.completedAt && a.dueOn && a.dueOn < today).length
     return { p, as, done, late, pending: as.length - done }
   }).filter(r => filter === 'all' || (filter === 'onboarding' && onb[r.p.key]?.track && !onb[r.p.key]?.onboardedAt) || (filter === 'retraining' && onb[r.p.key]?.openIssues) || (filter === 'pending' && r.pending) || (filter === 'late' && r.late) || (filter === 'done' && r.as.length && r.pending === 0))
-    .sort((a, b) => (b.late - a.late) || (b.pending - a.pending) || a.p.name.localeCompare(b.p.name))
+    .filter(r => !find.trim() || r.p.name.toLowerCase().indexOf(find.trim().toLowerCase()) >= 0)
+    .sort((a, b) => a.p.name.localeCompare(b.p.name))
+  // One list per market, in a fixed order, so a name is always in the same place.
+  const marketOf = (p: Person) => /brow/i.test(p.market || '') ? 'Broward' : /miami/i.test(p.market || '') ? 'Miami' : /north|vendor/i.test(p.market || '') ? 'North' : 'No market'
+  const groups = ['Miami', 'Broward', 'North', 'No market'].map(m => ({ m, list: rows.filter(r => marketOf(r.p) === m) })).filter(g => g.list.length)
   return (
     <>
+      <div className="mb-2 flex items-center gap-2 flex-wrap">
+        <input value={find} onChange={e => setFind(e.target.value)} placeholder={lang === 'es' ? 'Buscar por nombre…' : 'Find a person…'} className="rounded-xl border border-line bg-white px-3 py-1.5 text-[13px] w-52 focus:outline-none focus:ring-2 focus:ring-brand-200" />
+        <button onClick={() => onOnboard(null)} className={`ml-auto ${btn()}`}><Plus size={14} /> {lang === 'es' ? 'Incorporar' : 'Onboard new hire'}</button>
+        <button onClick={onBulk} className={btn('ghost')}><Users size={14} /> {lang === 'es' ? 'Agregar equipo' : 'Add team from roster'}</button>
+        <button onClick={onFill} title="Fills only what is empty: job title, agency, phone, email and hire date, from the staff roster and Homebase. Nobody is emailed." className={btn('ghost')}><RefreshCw size={14} /> {lang === 'es' ? 'Completar datos' : 'Fill details'}</button>
+        <button onClick={onNewPerson} className={btn('ghost')}><Users size={14} /> {lang === 'es' ? 'Asignar' : 'Assign training'}</button>
+      </div>
       <div className="mb-3 flex items-center gap-2 flex-wrap">
         <LeanPick value={filter} size="sm" onPick={setFilter} options={[{ v: 'all', label: lang === 'es' ? 'Todos' : 'Everyone' }, { v: 'onboarding', label: lang === 'es' ? 'Incorporándose' : 'Onboarding' }, { v: 'retraining', label: lang === 'es' ? 'Reentrenando' : 'Retraining' }, { v: 'pending', label: lang === 'es' ? 'Con pendientes' : 'Has pending' }, { v: 'late', label: lang === 'es' ? 'Vencidos' : 'Overdue' }, { v: 'done', label: lang === 'es' ? 'Al día' : 'All done' }]} />
-        <button onClick={onPush} className={`ml-auto ${btn('ghost')}`}><ClipboardCheck size={14} /> {lang === 'es' ? 'Publicar horario' : 'Post schedule'}</button>
-        <button onClick={onNewPerson} className={btn('ghost')}><Users size={14} /> {lang === 'es' ? 'Asignar' : 'Assign'}</button>
-        <button onClick={onFill} title="Fills only what is empty: job title, agency, phone, email and hire date, from the staff roster and Homebase. Nobody is emailed." className={btn('ghost')}><RefreshCw size={14} /> {lang === 'es' ? 'Completar datos' : 'Fill details'}</button>
-        <button onClick={onBulk} className={btn('ghost')}><Users size={14} /> {lang === 'es' ? 'Agregar equipo' : 'Add team from roster'}</button>
-        <button onClick={() => onOnboard(null)} className={btn()}><Plus size={14} /> {lang === 'es' ? 'Incorporar' : 'Onboard new hire'}</button>
       </div>
       {toInvite.length ? (
         <div className="mb-3 flex items-center gap-2 flex-wrap rounded-xl border border-line bg-white px-3 py-2 text-[12.5px]">
@@ -394,21 +401,23 @@ function PeopleView({ people, byPerson, itemById, today, lang, onb, onProfile, o
         </div>
       ) : null}
       {!rows.length ? <LeanEmpty>{people.length ? (lang === 'es' ? 'Nadie con ese filtro.' : 'Nobody matches that filter.') : (lang === 'es' ? 'Nadie tiene capacitación asignada todavía.' : 'Nobody has training assigned yet. Assign a video to get started.')}</LeanEmpty> : (
+        <>{groups.map(g => (
+        <div key={g.m} className="mb-4">
+        <h3 className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1.5 px-1">{g.m} · {g.list.length}</h3>
         <LeanList>
-          {rows.map(({ p, as, done, late, pending }) => (
+          {g.list.map(({ p, as, done, late, pending }) => (
             <LeanRow key={p.key}
               lead={<span className="shrink-0 inline-flex items-center gap-1"><button onClick={() => onProfile(p.key)} className="inline-flex items-center gap-1 rounded-lg bg-ink text-white px-2.5 py-1.5 text-[12px] font-semibold">{lang === 'es' ? 'Perfil' : 'Profile'}</button><a href={'/learn/' + p.code + '?preview=1'} target="_blank" rel="noopener noreferrer" title={lang === 'es' ? 'Ver su portal como lo ve' : 'See their portal exactly as they see it. Nothing is saved or logged.'} className="inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[12px] font-semibold hover:bg-app">Portal</a></span>}
               name={p.name}
-              meta={[p.dept ? cap(p.dept) : null, p.market ? cap(p.market) : null, p.email].filter(Boolean).join(' · ')}
+              meta={[onb[p.key]?.title || (p.dept ? cap(p.dept) : null), onb[p.key]?.agency].filter(Boolean).join(' · ')}
               tags={<>
-                {onb[p.key]?.track ? (onb[p.key].onboardedAt ? <Tag tone="emerald" title="Apps, training, quizzes and handbook all done">{lang === 'es' ? 'Incorporado' : 'Onboarded'}</Tag> : <Tag tone="amber" title={`Apps ${onb[p.key].apps}/4 · handbook ${onb[p.key].ack ? 'signed' : 'not signed'}`}>{lang === 'es' ? 'Incorporándose' : 'Onboarding'} · {onb[p.key].apps}/4 apps</Tag>) : null}
-                {onb[p.key]?.track ? <Tag>{TRACK_OPTS.find(x => x.v === onb[p.key].track)?.label || onb[p.key].track}</Tag> : null}
-                {onb[p.key]?.track ? (onb[p.key].invitedAt ? <Tag tone="sky">{lang === 'es' ? 'Invitado' : 'Invited'} {dayShort(onb[p.key].invitedAt!.slice(0, 10))}</Tag> : <Tag tone="slate" title="Their portal exists but they have not been emailed">{lang === 'es' ? 'Sin invitar' : 'Not invited'}</Tag>) : null}
-                {onb[p.key]?.openIssues ? <Tag tone="rose">{lang === 'es' ? 'Reentrenando' : 'Retraining'}</Tag> : null}
-                <Tag tone={as.length && pending === 0 ? 'emerald' : late ? 'rose' : pending ? 'amber' : 'slate'} title="Done of assigned">{done}/{as.length}</Tag>
+                {onb[p.key]?.onboardedAt ? <Tag tone="emerald" title="Apps, training, quizzes and sign-off all done">{lang === 'es' ? 'Incorporado' : 'Onboarded'}</Tag> : null}
+                <Tag tone={as.length && pending === 0 ? 'emerald' : late ? 'rose' : 'slate'} title="Training lessons done of assigned">{lang === 'es' ? 'Capacitación' : 'Training'} {done}/{as.length}</Tag>
                 {late ? <Tag tone="rose">{late} {lang === 'es' ? 'vencidos' : 'late'}</Tag> : null}
-                <Tag title="The language their link opens in">{p.lang.toUpperCase()}</Tag>
-                {!p.email ? <Tag tone="amber" title="No email on file. Add one in their profile, or share their link.">{lang === 'es' ? 'sin correo' : 'no email'}</Tag> : null}
+                {onb[p.key]?.track && onb[p.key].apps < 4 ? <Tag tone="slate" title="Homebase, Breezeway, Slack, Lighthouse">Apps {onb[p.key].apps}/4</Tag> : null}
+                {onb[p.key]?.openIssues ? <Tag tone="rose">{lang === 'es' ? 'Reentrenando' : 'Retraining'}</Tag> : null}
+                {onb[p.key]?.track && !onb[p.key].invitedAt ? <Tag tone="slate" title="Their portal exists but they have not been emailed">{lang === 'es' ? 'Sin invitar' : 'Not invited'}</Tag> : null}
+                {!p.email ? <Tag tone="amber" title="No email on file. Add one in Profile > Profile > Edit.">{lang === 'es' ? 'sin correo' : 'no email'}</Tag> : null}
               </>}
               actions={<>
                 <IconBtn title={lang === 'es' ? 'Asignar' : 'Assign training'} onClick={() => onAssign(p.key)}><Plus size={14} /></IconBtn>
@@ -444,6 +453,8 @@ function PeopleView({ people, byPerson, itemById, today, lang, onb, onProfile, o
             </LeanRow>
           ))}
         </LeanList>
+        </div>
+        ))}</>
       )}
     </>
   )

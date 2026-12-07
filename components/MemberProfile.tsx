@@ -8,7 +8,7 @@
 // 'manager' — read the same page, plus the issues and the activity log). Tabs are buttons, never
 // a drop-down. English / Spanish throughout.
 import { useState, type ReactNode } from 'react'
-import { PersonHeader, KpiBoard, Signals, CleansTab, DocsTab, DetailsCard } from '@/components/MemberPortal'
+import { PersonHeader, KpiBoard, Signals, CleansTab, DocsTab, DetailsCard, ReportsTab } from '@/components/MemberPortal'
 import { Check, Play, BookOpen, FileText, ChevronDown, Loader2, Circle, CalendarDays, ClipboardCheck, GraduationCap, ExternalLink, AlertTriangle, RotateCcw } from 'lucide-react'
 
 export type Lang = 'en' | 'es'
@@ -42,9 +42,11 @@ export type Profile = {
     cleans: { id: string; date: string; unit: string; finishedAt: string | null; arrival: boolean; late: boolean; inspection: { taskId: string; at: string | null; inspector: string | null; score: number | null; passRate: number | null; misses: { en: string; es: string | null }[]; kind: string | null } | null }[]
     kpis: { cleans30: number; tasks30: number; turns: number; onTime: number | null; lateCleans: number; inspected: number; inspScore: number | null; inspPass: number | null; missCount: number; topMisses: { en: string; es: string | null; n: number }[]; hoursThisWeek: number | null; hoursLastWeek: number | null; hours14: number | null; daysWorked14: number | null; noClockDays: string[]; trainingDone: number; trainingTotal: number; trainingLate: number }
     signals: { tone: 'bad' | 'warn' | 'good' | 'info'; text: string }[]
+    reports: { ofTheirCleans: ReportRow[]; theyDid: ReportRow[] }
     docs: { id: string; kind: string; title: string; mime: string | null; size: number | null; shared: boolean; bySelf: boolean; expiresOn: string | null; uploadedBy: string | null; createdAt: string; url: string | null }[]
   }
 }
+export type ReportRow = { id: string; at: string; unit: string; name: string; inspector: string | null; cleaner: string | null; cleanAt: string | null; score: number | null; passRate: number | null; misses: number | null; url: string | null }
 export type Act = (body: Record<string, any>) => Promise<any>
 type TabKey = 'home' | 'training' | 'cleans' | 'schedule' | 'work' | 'inspections' | 'docs' | 'profile' | 'record'
 
@@ -61,10 +63,10 @@ const T = {
     watch: 'Watch', markDone: 'Mark as done', takeQuiz: 'Take the quiz', quiz: 'Quiz', submit: 'Check my answers', passed: 'Passed', tryAgain: 'Not quite — the ones in red are wrong. Try again.', allRight: 'All correct. Done!',
     handbook: 'Standards sign-off', signIntro: 'I have read the Stay Hospitality brand standards in this training and I agree to follow them.', typeName: 'Type your full name', sign: 'Sign', signed: 'Signed',
     due: 'Due', late: 'Late', redo: 'Redo', min: 'min', noVideo: 'The video is not ready in this language yet.', open: 'Open',
-    schedule: 'Your schedule', noSchedule: 'No schedule posted yet. It shows here as soon as your manager posts the week.', off: 'Off',
+    schedule: 'Schedule · from Homebase', noSchedule: 'No shifts in Homebase for this week or next yet.', off: 'Off',
     hours: 'Hours', thisWeek: 'This week', lastWeek: 'Last week', hoursErr: 'Hours are not available right now.', noHours: 'No hours yet.',
     tasks: 'Tasks', today: 'Today', upcoming: 'Coming up', recent: 'Recent', noTasks: 'Nothing assigned.',
-    inspections: 'Your inspections', noInsp: 'No inspection reports shared with you yet.', report: 'Open the report', score: 'Score', pass: 'Pass',
+    inspections: 'Scorecards sent', noInsp: 'No scorecard sent yet.', report: 'Open the report', score: 'Score', pass: 'Pass',
     stats: { cleans: 'Cleans · 30 days', hours: 'Hours · this week', score: 'Inspection score', training: 'Training done' },
     profile: { name: 'Name', email: 'Email', phone: 'Phone', track: 'Role', market: 'Market', start: 'Start date', lang: 'Language' },
     stepsLabel: 'steps', module: 'Module', more: 'More training', next: 'Up next', cont: 'Continue', allDone: 'Course complete', lessons: 'lessons',
@@ -75,10 +77,10 @@ const T = {
     watch: 'Ver', markDone: 'Marcar como hecho', takeQuiz: 'Hacer la prueba', quiz: 'Prueba', submit: 'Revisar mis respuestas', passed: 'Aprobada', tryAgain: 'Casi — las rojas están mal. Inténtalo otra vez.', allRight: '¡Todo correcto!',
     handbook: 'Firma de estándares', signIntro: 'He leído los estándares de marca de Stay Hospitality en esta capacitación y acepto seguirlos.', typeName: 'Escribe tu nombre completo', sign: 'Firmar', signed: 'Firmado',
     due: 'Para', late: 'Vencido', redo: 'Repetir', min: 'min', noVideo: 'El video aún no está listo en este idioma.', open: 'Abrir',
-    schedule: 'Tu horario', noSchedule: 'Aún no hay horario publicado. Aparece aquí cuando tu gerente publique la semana.', off: 'Libre',
+    schedule: 'Horario · de Homebase', noSchedule: 'Aún no hay turnos en Homebase para esta semana ni la próxima.', off: 'Libre',
     hours: 'Horas', thisWeek: 'Esta semana', lastWeek: 'Semana pasada', hoursErr: 'Las horas no están disponibles ahora.', noHours: 'Aún no hay horas.',
     tasks: 'Tareas', today: 'Hoy', upcoming: 'Próximas', recent: 'Recientes', noTasks: 'Nada asignado.',
-    inspections: 'Tus inspecciones', noInsp: 'Aún no te han compartido reportes de inspección.', report: 'Abrir el reporte', score: 'Puntaje', pass: 'Aprobado',
+    inspections: 'Reportes enviados', noInsp: 'Aún no se ha enviado un reporte.', report: 'Abrir el reporte', score: 'Puntaje', pass: 'Aprobado',
     stats: { cleans: 'Limpiezas · 30 días', hours: 'Horas · esta semana', score: 'Puntaje de inspección', training: 'Capacitación hecha' },
     profile: { name: 'Nombre', email: 'Correo', phone: 'Teléfono', track: 'Puesto', market: 'Mercado', start: 'Inicio', lang: 'Idioma' },
     stepsLabel: 'pasos', module: 'Módulo', more: 'Más capacitación', next: 'Lo siguiente', cont: 'Continuar', allDone: 'Curso completo', lessons: 'lecciones',
@@ -133,7 +135,7 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
         <TaskList title={t.upcoming} rows={data.tasks.upcoming} lang={lang} />
         <TaskList title={t.recent} rows={data.tasks.recent} lang={lang} />
       </> : null}
-      {tab === 'inspections' ? <Inspections data={data} lang={lang} mode={mode} /> : null}
+      {tab === 'inspections' ? <><ReportsTab data={data} lang={lang} mode={mode} /><Inspections data={data} lang={lang} mode={mode} /></> : null}
       {tab === 'profile' ? <DetailsCard data={data} lang={lang} mode={mode} act={act} onChanged={onChanged} /> : null}
       {tab === 'record' && mode === 'manager' ? <>{managerSlot}<Record data={data} /></> : null}
     </div>

@@ -36,6 +36,7 @@ import { nameMatches } from './person-name'
 import { isDepartureCleanName } from './breezeway'
 import { getTimecards } from './homebase-labor'
 import { weekRoster } from './team-roster'
+import { getShifts } from './homebase'
 import { MARKETS } from './segments'
 import { sendResendEmail } from './resend-send'
 import { sendGmail } from './gmail-send'
@@ -46,7 +47,7 @@ import {
   type Person, type TrainingItem, type Assignment, type Lang,
   crewKey,
 } from './training'
-import { cleansFor, kpisFor, signalsFor, detailsFor, docsFor, type CleanRow, type Kpis, type Signal, type Details, type DocRow } from './team-portal'
+import { cleansFor, kpisFor, signalsFor, detailsFor, docsFor, inspectionReportsFor, type CleanRow, type Kpis, type Signal, type Details, type DocRow, type ReportRow } from './team-portal'
 
 export const MIGRATION = '182_team_onboarding.sql'
 export const HANDBOOK_VERSION = '2026-11'
@@ -202,7 +203,28 @@ async function hoursFor(name: string, from: string, to: string): Promise<{ ok: b
 
 export type ScheduleDay = { date: string; status: string; shift: string | null }
 export type ScheduleWeek = { weekStart: string; market: string; pushedAt: string; days: ScheduleDay[] }
+/** THE WEEK COMES FROM HOMEBASE (Jon, 2026-12-07: "the weekly schedule is in Homebase"). This week and next,
+ *  read straight from their Homebase shifts: no push needed. A week with no shifts for anyone is not posted yet. */
+async function homebaseSchedule(name: string, market: string | null): Promise<ScheduleWeek[] | null> {
+  const today = ymdET()
+  const out: ScheduleWeek[] = []
+  try {
+    for (const ws of [sunOf(today), addDays(sunOf(today), 7)]) {
+      const dates = Array.from({ length: 7 }, (_, i) => addDays(ws, i))
+      const got = await Promise.all(dates.map(d => getShifts(d)))
+      if (!got.some(list => list.some(x => !x.open && x.name))) continue
+      out.push({
+        weekStart: ws, market: market || '', pushedAt: '',
+        days: dates.map((d, i) => { const mine = got[i].filter(x => !x.open && x.name && nameMatches(x.name, name)); return mine.length ? { date: d, status: 'Working', shift: mine.map(x => x.label).join(' · ') } : { date: d, status: 'OFF', shift: null } }),
+      })
+    }
+    return out
+  } catch { return null }
+}
 async function scheduleFor(name: string, market: string | null): Promise<ScheduleWeek[]> {
+  const hb = await homebaseSchedule(name, market)
+  if (hb) return hb
+  // Homebase did not answer: fall back to a week someone posted from the Turnover Schedule.
   const today = ymdET()
   const weeks = [sunOf(today), addDays(sunOf(today), 7)]
   let pushes: any[] = []
@@ -271,7 +293,7 @@ export type Profile = {
   stats: { cleans30: number; tasks30: number; hours14: number; hoursPerClean: number | null; avgScore: number | null; avgPassRate: number | null; inspections: number; trainingDone: number; trainingTotal: number; quizzesPassed: number; openIssues: number }
   issues: Issue[]
   activity: Activity[]
-  portal: { details: Details; cleans: CleanRow[]; kpis: Kpis; signals: Signal[]; docs: DocRow[] }
+  portal: { details: Details; cleans: CleanRow[]; kpis: Kpis; signals: Signal[]; docs: DocRow[]; reports: { ofTheirCleans: ReportRow[]; theyDid: ReportRow[] } }
 }
 
 type TrainingPart = { migrated: boolean; ob: Onboarding; training: TrainingRow[]; modules: ModuleRow[]; steps: Profile['onboarding']['steps']; trainingDone: number; trainingTotal: number }
@@ -370,9 +392,10 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
   // The portal half (lib/team-portal): the cleans with the inspection after each, KPIs counted from them,
   // what a manager should notice, their details and their files. A person sees an inspection only once it
   // has been sent to them.
-  const [cleans, details, docs] = await Promise.all([
+  const [cleans, details, docs, reports] = await Promise.all([
     cleansFor(tasks, today, opts.manager ? null : insp.rows.map(r => r.taskId)).catch(() => [] as CleanRow[]),
     detailsFor(p.key, opts.manager), docsFor(p.key, opts.manager),
+    inspectionReportsFor(p.name, opts.manager ? null : insp.rows.map(r => r.taskId)).catch(() => ({ ofTheirCleans: [] as ReportRow[], theyDid: [] as ReportRow[] })),
   ])
   const trainingLate = training.filter(t => t.onTrack && !(t.assignment?.completedAt && (!t.quiz || t.quiz.passedAt)) && !!t.assignment?.dueOn && t.assignment.dueOn < today).length
   const kpis = kpisFor({ tasks, cleans, today, hours: { ok: hours.ok, days: hours.days, thisWeek, lastWeek, last14: hours14 }, training: { done: trainingDone, total: trainingTotal, late: trainingLate } })
@@ -402,7 +425,7 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
     },
     issues,
     activity,
-    portal: { details, cleans, kpis, signals, docs },
+    portal: { details, cleans, kpis, signals, docs, reports },
   }
 }
 
@@ -612,12 +635,12 @@ export async function pushesFor(weekStart: string): Promise<{ market: string; pu
 }
 
 /** One line per person for the People list: track, onboarding %, open issues. */
-export async function onboardingSummary(): Promise<Record<string, { track: Track | null; startDate: string | null; invitedAt: string | null; onboardedAt: string | null; apps: number; ack: boolean; openIssues: number }>> {
+export async function onboardingSummary(): Promise<Record<string, { track: Track | null; startDate: string | null; invitedAt: string | null; onboardedAt: string | null; apps: number; ack: boolean; openIssues: number; title: string | null; agency: string | null }>> {
   const out: Record<string, any> = {}
   try {
     const db = supabaseAdmin()
     const [{ data, error }, { data: iss }] = await Promise.all([
-      db.from('training_people').select('key,role_track,start_date,invited_at,onboarded_at,onboarding,ack_at'),
+      db.from('training_people').select('*'),
       db.from('team_issues').select('person_key').eq('status', 'retraining'),
     ])
     if (error) return {}
@@ -625,7 +648,7 @@ export async function onboardingSummary(): Promise<Record<string, { track: Track
     for (const i of (iss || []) as any[]) open[str(i.person_key)] = (open[str(i.person_key)] || 0) + 1
     for (const r of (data || []) as any[]) {
       const ob = onboardingOf(r)
-      out[str(r.key)] = { track: ob.track, startDate: ob.startDate, invitedAt: ob.invitedAt, onboardedAt: ob.onboardedAt, apps: APPS.filter(a => ob.apps[a.key]).length, ack: !!r.ack_at, openIssues: open[str(r.key)] || 0 }
+      out[str(r.key)] = { track: ob.track, startDate: ob.startDate, invitedAt: ob.invitedAt, onboardedAt: ob.onboardedAt, apps: APPS.filter(a => ob.apps[a.key]).length, ack: !!r.ack_at, openIssues: open[str(r.key)] || 0, title: r.title ?? null, agency: r.agency ?? null }
     }
   } catch {}
   return out
