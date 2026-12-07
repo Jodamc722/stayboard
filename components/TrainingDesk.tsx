@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Loader2, RefreshCw, Plus, Play, Check, Copy, Link2, Pencil, Archive, RotateCcw, Users, Search, X, Upload, BookOpen, FileText, Video, Languages, ArrowUp, ArrowDown, ArrowRight, ExternalLink, ChevronDown, ClipboardCheck } from 'lucide-react'
 import { LeanHead, Pill, Tag, IconBtn, LeanList, LeanRow, LeanEmpty, LeanTabs, LeanPick, Tip } from '@/components/lean'
 import { Sheet } from '@/components/Sheet'
+import { TeamManagerView } from '@/components/TeamManagerView'
 import { ProfileSheet, OnboardSheet, BulkSheet, PushSheet, QuizEditor, TRACKS as TRACK_OPTS } from '@/components/TeamOnboarding'
 import { HireRequests } from '@/components/HireRequests'
 import { CourseView } from '@/components/TrainingModules'
@@ -27,7 +28,7 @@ type Assignment = { id: string; itemId: string; personKey: string; assignedBy: s
 type Candidate = { key: string; name: string; email: string | null; dept: string | null; market: string | null; source: 'user' | 'staff' }
 type OnbSum = { track: string | null; startDate: string | null; invitedAt: string | null; onboardedAt: string | null; apps: number; ack: boolean; openIssues: number; title?: string | null; agency?: string | null }
 type Bundle = { items: Item[]; urls: Record<string, { en: string | null; es: string | null }>; people: Person[]; assignments: Assignment[]; candidates: Candidate[]; onboarding?: Record<string, OnbSum>; can: { edit: boolean; full: boolean }; me: string }
-type TabKey = 'course' | 'library' | 'people' | 'mine' | 'inspections'
+type TabKey = 'manager' | 'course' | 'library' | 'people' | 'mine' | 'inspections'
 
 const TAGS = ['breezeway', 'housekeeping', 'maintenance', 'inspection', 'ccs', 'office', 'safety', 'lighthouse']
 const AUDIENCES = ['housekeeping', 'maintenance', 'inspection', 'supervision', 'ccs', 'office']
@@ -117,7 +118,7 @@ export function TrainingDesk() {
       if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`)
       setData(j)
       // A manager comes here for the people; open on them the first time the page loads.
-      if (!opened.current) { opened.current = true; if (j?.can?.edit && (j.people || []).length) setTab('people') }
+      if (!opened.current) { opened.current = true; if (j?.can?.edit && (j.people || []).length) setTab('manager') }
     } catch (e: any) { setErr(e?.message || String(e)) } finally { setLoading(false) }
   }, [showArchived])
   useEffect(() => { load() }, [load])
@@ -188,9 +189,9 @@ export function TrainingDesk() {
       <LeanTabs<TabKey>
         value={tab} onChange={setTab}
         tabs={[
+          ...(can.edit ? [{ key: 'manager' as TabKey, label: lang === 'es' ? 'Vista del gerente' : 'Manager view' }, { key: 'people' as TabKey, label: lang === 'es' ? 'Personas' : 'People', n: people.length }] : []),
           ...(can.edit ? [{ key: 'course' as TabKey, label: lang === 'es' ? 'Curso' : 'Course' }] : []),
           { key: 'library', label: lang === 'es' ? 'Biblioteca' : 'Library', n: items.length },
-          ...(can.edit ? [{ key: 'people' as TabKey, label: lang === 'es' ? 'Personas' : 'People', n: people.length }] : []),
           { key: 'mine', label: lang === 'es' ? 'Lo mío' : 'Mine', n: mine.filter(a => !a.completedAt).length },
           ...(can.edit ? [{ key: 'inspections' as TabKey, label: lang === 'es' ? 'Inspecciones' : 'Inspections' }] : []),
         ]}
@@ -208,6 +209,7 @@ export function TrainingDesk() {
       {err ? <div className="rounded-xl border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2 text-[12.5px] mb-3">{err}</div> : null}
       {loading && !data ? <div className="flex items-center gap-2 text-muted text-[13px] py-10 justify-center"><Loader2 size={15} className="animate-spin" /> Loading…</div> : null}
 
+      {tab === 'manager' && data && can.edit ? <TeamManagerView onProfile={setProfileKey} /> : null}
       {tab === 'course' && data && can.edit ? <CourseView items={items} lang={lang} can={can} say={say} onEditItem={(id) => { const it = itemById[id]; if (it) setEditing(it) }} onChanged={() => load(true)} /> : null}
 
       {tab === 'library' && data ? (

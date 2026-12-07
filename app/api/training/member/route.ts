@@ -20,7 +20,7 @@ import { requireLevel } from '@/lib/access'
 import { personByKey } from '@/lib/training'
 import { profileFor, onboard, onboardMany, inviteMany, sendInvite, setApp, retrain, saveQuiz, quizzesFor, pushSchedule, pushesFor } from '@/lib/team-member'
 
-import { saveDetails, fillDetails, signDocUpload, addDoc, setDocShared, removeDoc } from '@/lib/team-portal'
+import { saveDetails, fillDetails, signDocUpload, addDoc, setDocShared, removeDoc, teamOverview } from '@/lib/team-portal'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -36,6 +36,8 @@ export async function GET(req: NextRequest) {
   if (!gate.ok) return gate.res
   try {
     if (quiz) return NextResponse.json({ ok: true, questions: (await quizzesFor([quiz]))[quiz] || [] })
+    // THE MANAGER VIEW: the whole team's numbers and the last 30 days of inspection reports, in one read.
+    if (sp.get('overview')) { const g2 = await requireLevel('training', 'edit'); if (!g2.ok) return g2.res; return NextResponse.json(await teamOverview()) }
     const pushes = sp.get('pushes')
     if (pushes) return NextResponse.json({ ok: true, pushes: await pushesFor(pushes) })
     const p = await personByKey(String(sp.get('key') || '').toLowerCase())

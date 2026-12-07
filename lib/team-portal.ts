@@ -20,6 +20,8 @@ import { supabaseAdmin } from './supabase-admin'
 import { nameMatches } from './person-name'
 import { getStaff, getAgencies } from './staffing'
 import { getEmployees } from './homebase'
+import { getTimecards } from './homebase-labor'
+import { listPeople, listAssignments } from './training'
 import { isDepartureCleanName } from './breezeway'
 import type { TaskRow } from './team-member'
 
@@ -372,4 +374,123 @@ export async function inspectionReportsFor(name: string, allow: string[] | null)
     else if (prior && prior.who.some(n => nameMatches(n, name)) && (!allow || allow.indexOf(row.id) >= 0)) ofTheirCleans.push(row)
   }
   return { ofTheirCleans: ofTheirCleans.slice(0, 200), theyDid: theyDid.slice(0, 200) }
+}
+
+// ---------------------------------------------------------------- the manager view: the whole team at once
+// Jon, 2026-12-07: "there should be a manager view on the team page where the portals live, where you can
+// filter by team member, etc." One read for everyone: the same counts as a person's page (departure cleans,
+// ready by 4 pm on same-day turns, inspections after their cleans, hours from Homebase, training), plus the
+// last 30 days of inspection reports with who cleaned and who inspected, so the page can filter by person.
+export type OverviewPerson = {
+  key: string; name: string; code: string; market: string | null; track: string | null; title: string | null; agency: string | null
+  hasEmail: boolean; invited: boolean; onboarded: boolean
+  cleans30: number; turns: number; late: number; onTime: number | null
+  inspected30: number; inspPass: number | null; misses30: number; did30: number
+  hoursThisWeek: number | null; hoursLastWeek: number | null
+  trainingDone: number; trainingTotal: number; trainingLate: number
+  lastClean: string | null
+}
+export type OverviewReport = ReportRow & { cleanerKey: string | null; inspectorKey: string | null }
+const ymd = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
+const plusDays = (d: string, n: number) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) }
+const sundayOf = (d: string) => plusDays(d, -new Date(d + 'T12:00:00Z').getUTCDay())
+export async function teamOverview(): Promise<{ ok: true; today: string; hoursOk: boolean; people: OverviewPerson[]; reports: OverviewReport[] }> {
+  const db = supabaseAdmin()
+  const today = ymd(new Date()), from30 = plusDays(today, -30), sun = sundayOf(today)
+  const [L, people, assignments, tpRes] = await Promise.all([
+    loadReports(), listPeople(), listAssignments().catch(() => []),
+    db.from('training_people').select('*'),
+  ])
+  const tp: Record<string, any> = {}
+  for (const r of (tpRes.data || []) as any[]) tp[str(r.key)] = r
+  const team = people.filter(p => tp[p.key]?.role_track && tp[p.key]?.active !== false)
+  // One spelling per person: every name Breezeway or Homebase uses is matched to a team member once.
+  const memo: Record<string, string | null> = {}
+  const keyOf = (raw: string): string | null => {
+    const k = raw.toLowerCase().replace(/\s+/g, ' ').trim()
+    if (!k) return null
+    if (memo[k] !== undefined) return memo[k]
+    const exact = team.find(p => p.name.toLowerCase() === k) || team.find(p => nameMatches(p.name, raw))
+    return (memo[k] = exact ? exact.key : null)
+  }
+  // Same-day arrivals in the last 30 days: only those cleans have a 4 pm deadline.
+  const arriving: Record<string, boolean> = {}
+  for (const r of await page((a, b) => db.from('guesty_reservations').select('listing_id,check_in').eq('status', 'confirmed').gte('check_in', from30).lte('check_in', today + 'T23:59:59').order('check_in').order('id').range(a, b), 10)) arriving[str(r.listing_id) + '|' + str(r.check_in).slice(0, 10)] = true
+
+  const acc: Record<string, OverviewPerson & { passSum: number; passN: number }> = {}
+  for (const p of team) {
+    const r = tp[p.key] || {}
+    acc[p.key] = {
+      key: p.key, name: p.name, code: p.code, market: p.market, track: r.role_track ?? null, title: r.title ?? null, agency: r.agency ?? null,
+      hasEmail: !!p.email, invited: !!r.invited_at, onboarded: !!r.onboarded_at,
+      cleans30: 0, turns: 0, late: 0, onTime: null, inspected30: 0, inspPass: null, misses30: 0, did30: 0,
+      hoursThisWeek: null, hoursLastWeek: null, trainingDone: 0, trainingTotal: 0, trainingLate: 0, lastClean: null, passSum: 0, passN: 0,
+    }
+  }
+  const since30 = new Date(Date.now() - 30 * 864e5).toISOString()
+  for (const listing of Object.keys(L.cleans)) {
+    for (const c of L.cleans[listing]) {
+      if (c.at < since30) continue
+      const d = etDay(c.at)
+      const arrival = !!arriving[listing + '|' + d]
+      const keys = Array.from(new Set(c.who.map(keyOf).filter(Boolean))) as string[]
+      for (const k of keys) {
+        const a = acc[k]; if (!a) continue
+        a.cleans30++
+        if (!a.lastClean || d > a.lastClean) a.lastClean = d
+        if (arrival) { a.turns++; if (etHM(c.at) > ARRIVAL_HOUR * 60) a.late++ }
+      }
+    }
+  }
+  const reports: OverviewReport[] = []
+  for (const t of L.insp) {
+    const at = str(t.finished_at)
+    if (at < since30) continue
+    const k = str(t.reference_property_id)
+    const floor = new Date(new Date(at).getTime() - 3 * 864e5).toISOString()
+    const list = L.cleans[k] || []
+    let prior: { at: string; who: string[] } | null = null
+    for (let i = list.length - 1; i >= 0; i--) { if (list[i].at < at) { prior = list[i].at >= floor ? list[i] : null; break } }
+    const insps = who(t)
+    const sc = L.scores[str(t.id)]
+    const inspectorKey = insps.map(keyOf).find(Boolean) || null
+    const cleanerKey = prior ? (prior.who.map(keyOf).find(Boolean) || null) : null
+    const passRate = sc && sc.pass_rate != null ? Number(sc.pass_rate) : null
+    const misses = sc && Array.isArray(sc.misses) ? sc.misses.length : null
+    reports.push({
+      id: str(t.id), at, unit: L.units[k] || '', name: clean(t.name, 90), inspector: insps[0] || null, cleaner: prior ? prior.who[0] || null : null, cleanAt: prior ? prior.at : null,
+      score: sc && sc.score != null ? Number(sc.score) : null, passRate, misses, url: t.report_url ? str(t.report_url) : null, cleanerKey, inspectorKey,
+    })
+    if (inspectorKey && acc[inspectorKey]) acc[inspectorKey].did30++
+    if (cleanerKey && cleanerKey !== inspectorKey && acc[cleanerKey]) {
+      const a = acc[cleanerKey]; a.inspected30++
+      if (passRate != null) { a.passSum += passRate; a.passN++ }
+      if (misses) a.misses30 += misses
+    }
+  }
+  let hoursOk = true
+  try {
+    const cards = await getTimecards(plusDays(sun, -7), today)
+    for (const k of Object.keys(acc)) { acc[k].hoursThisWeek = 0; acc[k].hoursLastWeek = 0 }
+    for (const c of cards) {
+      const k = keyOf(str(c.name)); if (!k || !acc[k]) continue
+      if (str(c.date) >= sun) acc[k].hoursThisWeek = (acc[k].hoursThisWeek || 0) + (c.hours || 0)
+      else acc[k].hoursLastWeek = (acc[k].hoursLastWeek || 0) + (c.hours || 0)
+    }
+  } catch { hoursOk = false }
+  for (const a of assignments as any[]) {
+    const x = acc[str(a.personKey)]; if (!x) continue
+    x.trainingTotal++
+    if (a.completedAt) x.trainingDone++
+    else if (a.dueOn && str(a.dueOn) < today) x.trainingLate++
+  }
+  const out = Object.keys(acc).map(k => {
+    const { passSum, passN, ...a } = acc[k]
+    a.onTime = a.turns ? (a.turns - a.late) / a.turns : null
+    a.inspPass = passN ? passSum / passN : null
+    if (a.hoursThisWeek != null) a.hoursThisWeek = Math.round(a.hoursThisWeek * 10) / 10
+    if (a.hoursLastWeek != null) a.hoursLastWeek = Math.round(a.hoursLastWeek * 10) / 10
+    return a as OverviewPerson
+  }).sort((a, b) => a.name.localeCompare(b.name))
+  return { ok: true, today, hoursOk, people: out, reports }
 }
