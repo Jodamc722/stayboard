@@ -216,34 +216,38 @@ export function nextState(s: XStudy, st: XState, today: string, nowIso: string, 
 const esc = (v: string) => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const shortDay = (ymd: string) => YMD.test(ymd) ? new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : ''
 const wk = (n: number) => (Math.round(n * 10) / 10).toString()
-const MAX_LINES = 8
+const MAX_LINES = 3
+/** Expedia cheaper than Airbnb on the same units is the channel working as priced. Under this share of the Airbnb night, it looks off. */
+export const PRICE_OFF = 0.6
+export const priceOff = (b: XBuilding) => b.expNight != null && b.airNight != null && b.airNight > 0 && b.expNight < b.airNight * PRICE_OFF
 
 /** One building, as one line. Shared by Slack (bold, escaped) and anything that wants plain text. */
 export function buildingLine(b: XBuilding, slack = true): string {
   const name = slack ? '*' + esc(b.building) + '*' : b.building
   const bits = [b.week + ' booked, a typical week is ' + wk(b.typical)]
   if (b.onPromo) bits.push(b.onPromo + ' on ' + (b.promos.length === 1 ? (slack ? esc(b.promos[0].name) : b.promos[0].name) : 'a promotion'))
-  if (b.expNight != null && b.airNight != null) bits.push('$' + b.expNight + ' a night against $' + b.airNight + ' on Airbnb, same ' + b.units + ' units')
+  // THE PRICE IS SAID ONLY WHEN IT LOOKS OFF (Jon, 2026-12-07: "just because something is cheaper than
+  // the other units doesn't mean it's wrong … it's OK to mention it if it looks suspiciously off").
+  // The desk still shows both nights for every building; Slack and this line say it under PRICE_OFF.
+  if (priceOff(b)) bits.push('looks off: $' + b.expNight + ' a night against $' + b.airNight + ' on Airbnb, same ' + b.units + ' units')
   return name + ' · ' + bits.join(' · ')
 }
 
+// SHORT (2026-12-07). The post was a title, a count, a line per promotion, a line that none was named,
+// up to eight buildings each with a price comparison, and two sentences of background, every time.
+// Now: the title, one line of the week, the promotion, the three buildings that moved most, the link.
 export function watchMessage(s: XStudy, d: { newPromos: string[]; newJumps: string[] }, appUrl: string, cc = ''): { body: string; summary: string } {
-  const now = live(s)
   const title = d.newPromos.length ? 'Expedia: ' + d.newPromos.map(esc).join(', ') + (d.newPromos.length === 1 ? ' is' : ' are') + ' on our bookings'
     : d.newJumps.length ? 'Expedia bookings jumped at ' + d.newJumps.map(esc).join(', ')
     : 'Expedia this week'
   const out: string[] = [':label: *' + title + '*']
-  out.push(s.week + ' Expedia bookings made ' + shortDay(s.from) + ' to ' + shortDay(s.to) + ' · a typical week is ' + wk(s.typical))
-  for (const p of s.promos.filter(x => x.week > 0)) {
-    out.push('Promotion: *' + esc(p.name) + '* on ' + p.week + ' of ' + (s.looked || s.week) + ' · first seen ' + shortDay(p.first))
-  }
-  if (!now.promos.length) out.push(s.looked ? 'No promotion is named on this week\'s bookings.' : 'The notes on this week\'s bookings could not be read, so a promotion is not ruled out.')
-  const lines = s.buildings.filter(b => b.jump || b.onPromo > 0)
+  const promos = s.promos.filter(x => x.week > 0)
+  out.push(s.week + ' bookings ' + shortDay(s.from) + ' to ' + shortDay(s.to) + ', a typical week is ' + wk(s.typical)
+    + (promos.length ? ' · ' + promos.slice(0, 2).map(p => '*' + esc(p.name) + '* on ' + p.week).join(', ') : s.looked ? ' · no promotion named' : ' · notes not read, a promotion is not ruled out'))
+  const lines = s.buildings.filter(b => b.jump || b.onPromo > 0).sort((a, b) => Number(priceOff(b)) - Number(priceOff(a)) || (b.week - b.typical) - (a.week - a.typical))
   for (const b of lines.slice(0, MAX_LINES)) out.push('• ' + buildingLine(b))
-  if (lines.length > MAX_LINES) out.push('…and ' + (lines.length - MAX_LINES) + ' more buildings')
-  out.push('These are set in Expedia Partner Central, not in Guesty. Expedia has enrolled us in a sale on its own before, with an opt-out date.')
-  out.push('<' + appUrl + '/admin|Open the Listing desk>')
-  if (cc && (d.newPromos.length || d.newJumps.length)) out.push(cc)
+  if (lines.length > MAX_LINES) out.push('…and ' + (lines.length - MAX_LINES) + ' more buildings on the desk.')
+  out.push('<' + appUrl + '/admin|Open the Listing desk>' + (d.newPromos.length ? ' · set in Expedia Partner Central, not Guesty.' : '') + (cc && (d.newPromos.length || d.newJumps.length) ? ' ' + cc : ''))
   const summary = d.newPromos.length ? 'Expedia promotion on our bookings: ' + d.newPromos.join(', ')
     : d.newJumps.length ? 'Expedia bookings jumped at ' + d.newJumps.join(', ')
     : 'Expedia: ' + s.week + ' bookings this week, typical ' + wk(s.typical)
