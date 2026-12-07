@@ -45,6 +45,9 @@ export type EveCtx = {
    *   ownYes — actions this person's own ask approves, so a "propose" rung runs instead of waiting
    */
   actions?: { only?: string[] | null; ownYes?: string[] | null }
+  /** Breezeway tasks created (or found already open) by propose_action this turn — so the room that
+   *  posts the reply can link them (lib/eve/task-askers.ts withTaskLinks). */
+  made?: Array<{ ref: string; link: string }>
   /** A room other people read (Slack, a Telegram group): people's files stay out (lib/eve/brain.ts). */
   sharedRoom?: boolean
   /** The Slack tier asking (lib/eve/slack-tier.ts). 'vendor' strips guest details from every tool result. */

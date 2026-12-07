@@ -645,6 +645,12 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
         reply = `${reply}\n_Got it — saved as a ${l.kind} ${where}${kept.length > 1 ? ` (+${kept.length - 1} more)` : ''}._`
       }
     } catch { /* the answer goes out either way */ }
+    // THE TASK IS LINKED (Jon, 2026-12-07: "it should link the taks once created"): a task she made this
+    // turn is in the reply with its Breezeway link — added here when she did not write it herself.
+    try {
+      const made = out.meta.made || []
+      if (made.length) { const { withTaskLinks } = await import('@/lib/eve/task-askers'); reply = withTaskLinks(reply, made) }
+    } catch { /* the answer goes out either way */ }
     const posted = await say(channel, threadTs, reply)
     if (posted.ok) { await finish(eventId); await markAnswer(channel, posted.ts) }
     await recordRun({ name: 'slack-eve', ok: posted.ok, itemCount: posted.ok ? 1 : 0, ms: Date.now() - t0, error: posted.ok ? null : 'Slack post failed: ' + posted.error, detail: { channel, ts: String(ev.ts || ''), retry: isRetry } })

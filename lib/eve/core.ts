@@ -31,7 +31,7 @@ import { dmReleasedCode, openDm } from './door-code-dm'
 import { runAudit, listAudits } from './audit'
 import { askQuestion } from './questions'
 import { agentAllowed, recordAgentAction } from './agent-mode'
-import { ownYesApplies, actionAllowedHere } from './task-askers'
+import { ownYesApplies, actionAllowedHere, taskLink } from './task-askers'
 
 const GBASE = process.env.GUESTY_BASE_URL || 'https://open-api.guesty.com/v1'
 // AN EXAMPLE ONLY FOR A FIELD THAT CANNOT HOLD A SECRET (2026-09-28 audit, F1). guesty_fields used to
@@ -622,15 +622,20 @@ export const CORE_TOOLS: EveTool[] = [
           : verdict
       const r = { ...(await stepDown(used, proposal)), verdict: used }
       const [verb, done] = VERB_PAST[action as string] || ['do', 'done']
+      // THE TASK IS LINKED (Jon, 2026-12-07: "it should link the taks once created"). A task that now
+      // exists — made, or found already open — goes back with its Breezeway link, and is noted on the
+      // turn so the room that posts her reply can add the link if she leaves it out.
+      const madeLink = action === 'task_create' && r.mode === 'act' && r.ok && r.ref ? taskLink(r.ref) : ''
+      if (madeLink) { (ctx.made = ctx.made || []).push({ ref: String(r.ref), link: madeLink }) }
       const outcome =
         unsourced && !unasked ? (r.ok ? `PROPOSED, NOT POSTED — a channel post that starts in a conversation must name what it is about (a Breezeway task id, a glitch id, a reservation id, or the Slack message link). Nothing in the records backs this one, so it is waiting for a person. Say so plainly; never say it was posted, and never invent a source.` : `Could not file the proposal: ${r.error}. Nothing was posted.`)
         : unasked ? (r.ok ? `PROPOSED, NOT ${done.toUpperCase()} — the person did not ask you to ${verb} anything, so it was filed for approval instead. Say it in these words: "Proposed, not ${done} — you didn't ask me to ${verb}; say '${verb} it' to ${action === 'slack_post' ? 'send' : 'go ahead'}." Do not claim it happened.` : `Could not file the proposal: ${r.error}. Nothing was ${done}.`)
-        : r.mode === 'act' ? (r.ok ? `DONE: ${r.done || summary}.${r.undo ? ' It can be undone for 24h (say "undo" or use the Agent panel).' : ''}` : `TRIED AND FAILED: ${r.error || 'unknown error'}. Say so plainly and suggest the person does it by hand.`)
+        : r.mode === 'act' ? (r.ok ? `DONE: ${r.done || summary}.${madeLink ? ` The task: ${madeLink} — give this link in your reply, exactly as written.` : ''}${r.undo ? ' It can be undone for 24h (say "undo" or use the Agent panel).' : ''}` : `TRIED AND FAILED: ${r.error || 'unknown error'}. Say so plainly and suggest the person does it by hand.`)
         : r.mode === 'propose' ? (r.ok ? `PROPOSED, NOT DONE. It is waiting for a yes (Telegram / Settings → Eve → Agent mode). Say it is waiting on Jon.` : `Could not file the proposal: ${r.error}`)
         : r.mode === 'deferred' ? `HELD for quiet hours — it goes out on its own at ${r.verdict.settings.quietHours.end} ET. Say so.`
         : r.mode === 'draft' ? `DRAFTED ONLY (${r.verdict.reason}). A person picks it up in the Agent panel queue. Nothing happened in Breezeway, Guesty, Slack or a mailbox.`
         : `OBSERVED ONLY (${r.verdict.reason}). Nothing happened. It is written up on Settings → Eve → Thinking with a "Do it" button. Say what you would have done and who should do it.`
-      return { ok: r.ok, mode: r.mode, rung: r.verdict.rung, reason: r.verdict.reason, ref: r.ref || null, log_id: r.logId || null, outcome }
+      return { ok: r.ok, mode: r.mode, rung: r.verdict.rung, reason: r.verdict.reason, ref: r.ref || null, link: madeLink || undefined, log_id: r.logId || null, outcome }
     },
   },
 

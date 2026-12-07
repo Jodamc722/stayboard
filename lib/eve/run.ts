@@ -230,6 +230,8 @@ export type RunEveOk = {
     /** Was the asker a teacher, and how heavy their word (lib/eve/teachers.ts). */
     teacher: { tier: string | null; maxWeight: number } | null
     conversationId: string | null
+    /** Breezeway tasks made (or found already open) this turn, with their links (lib/eve/task-askers.ts). */
+    made: Array<{ ref: string; link: string }>
     usage: { input: number; output: number; cacheRead: number; cacheWrite: number }
     /** Which injected memories the answer actually drew on (lib/eve/memory.ts memoryHitsFor). */
     memoryHits: { injected: number; used: string[]; lanes?: Record<string, number>; used_by_lane?: Record<string, number>; reranked?: boolean; rerank?: string }
@@ -952,7 +954,7 @@ export async function runEve(input: RunEveInput): Promise<RunEveResult> {
       conversationId,
       // Where each lookup's numbers came from travels as meta.evidence, which the chat passes to
       // "What I used" as its own prop (components/EveChat, EveFloat). meta.tools is the plain names.
-      meta: { turns, ms: Date.now() - startedAt, tools: toolsUsed, evidence, domains: open, memories: memories.length, moneyRedacted: !canMoney, webSearch: webOk ? 'available' : 'unavailable-on-this-model', usage, memoryHits, learned, used, teacher: teacher.teacher ? { tier: teacher.tier, maxWeight: teacher.maxWeight } : null, conversationId },
+      meta: { turns, ms: Date.now() - startedAt, tools: toolsUsed, evidence, domains: open, memories: memories.length, moneyRedacted: !canMoney, webSearch: webOk ? 'available' : 'unavailable-on-this-model', usage, memoryHits, learned, used, teacher: teacher.teacher ? { tier: teacher.tier, maxWeight: teacher.maxWeight } : null, conversationId, made: Array.isArray(ctx.made) ? ctx.made.slice(0, 5) : [] },
     }
   } catch (e: any) {
     return { ok: false, status: 500, error: e?.message || String(e) }

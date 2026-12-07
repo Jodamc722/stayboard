@@ -85,3 +85,39 @@ export function actionAllowedHere(action: string, only?: readonly string[] | nul
   if (!Array.isArray(only) || !only.length) return true
   return only.indexOf(action) >= 0
 }
+
+// ---- The link to the task (Jon, 2026-12-07: "it should link the taks once created") ---------------
+// A task she makes in a conversation is named with its link, every time. She is told to include it
+// (core.ts puts it in the tool result), but a rule that depends on the model remembering is a rule
+// that is sometimes broken — so the room that posts her reply (Slack) adds the line itself when the
+// reply does not already carry the link.
+
+export type MadeTask = { ref: string; link: string }
+
+/** Where a Breezeway task opens. '' for anything that is not a plain task id. */
+export function taskLink(id: any): string {
+  const t = String(id == null ? '' : id).trim()
+  return /^[A-Za-z0-9_-]{1,40}$/.test(t) ? 'https://app.breezeway.io/task/' + t : ''
+}
+
+/**
+ * The reply, with one "Open task #N in Breezeway" line for each task made this turn whose link the
+ * reply does not already carry. Slack link syntax (<url|label>); at most three lines.
+ */
+export function withTaskLinks(reply: any, made?: readonly MadeTask[] | null): string {
+  const text = String(reply == null ? '' : reply)
+  if (!Array.isArray(made) || !made.length) return text
+  const seen = new Set<string>()
+  const lines: string[] = []
+  for (const m of made) {
+    const ref = String((m && m.ref) || '').trim()
+    const link = taskLink(ref)
+    if (!link || seen.has(ref)) continue
+    seen.add(ref)
+    // Already linked: the URL followed by something that is not more of the id.
+    if (new RegExp(link.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z0-9_-])').test(text)) continue
+    lines.push(`<${link}|Open task #${ref} in Breezeway>`)
+    if (lines.length >= 3) break
+  }
+  return lines.length ? (text.replace(/\s+$/, '') + '\n' + lines.join('\n')) : text
+}
