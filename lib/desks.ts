@@ -113,7 +113,9 @@ export const DESKS: Desk[] = [
       { to: '/maintenance', label: 'Maintenance', hint: 'Work orders, open Breezeway maintenance and glitches in one aged list', match: ['/requests'] },
       // Vendors (Jon, 2026-12-02): the vendor list, open to everyone, beside the work it is called for.
       { to: '/vendors', label: 'Vendors', hint: 'Who to call, by trade and area: plumbers, A/C, roofing, pest, linen, staffing — with the phone number' },
-      { to: '/blocked', label: 'Blocked units', hint: 'Units off the calendar right now, longest first, with the block note' },
+      // OFF THE SIDEBAR 2026-12-07 (Jon: "I also want to get rid of useless tabs"): nobody opened it in the
+      // 14 days to Dec 7. Still a page: in Jump, at its link, on Today's lane and in the Open & Close roadmap.
+      { to: '/blocked', label: 'Blocked units', hint: 'Units off the calendar right now, longest first, with the block note', jump: true },
       // Upkeep (Jon, 2026-10-03): the recurring programs — PM, deep cleans, A/C filters and coils, batteries, inspections, FF&E — late / due soon / on track, per unit.
       { to: '/upkeep', label: 'Upkeep', hint: 'PM audits, deep cleans, A/C filters & coils, batteries, inspections, FF&E — what is late, due soon and on track, per unit' },
       // Renamed and rebuilt 2026-11-25 (Jon: "revamp that… let's rename it too"): it was "Leadership" at /leadership.
@@ -130,7 +132,8 @@ export const DESKS: Desk[] = [
       { to: '/reservations', label: 'Reservations', hint: 'Arriving, departing, in-house and upcoming bookings' },
       { to: '/glitches', label: 'Glitches', hint: 'Guest-reported problems: fix, refund advice, vendor, history and patterns', match: ['/refunds'] },
       { to: '/claims', label: 'Claims', hint: 'Damage claims with the filing countdown per channel' },
-      { to: '/lost-found', label: 'Lost & Found', hint: 'Items found in units, read from the lost-and-found Slack channel: attach the stay, contact the guest, ship or close' },
+      // OFF THE SIDEBAR 2026-12-07 (same read: no opens by anyone in 14 days). Still in Jump and at its link.
+      { to: '/lost-found', label: 'Lost & Found', hint: 'Items found in units, read from the lost-and-found Slack channel: attach the stay, contact the guest, ship or close', jump: true },
       { to: '/reviews', label: 'Reviews', hint: 'Reply, see failing units and buildings, and the jobs feedback created' },
       // Parking (Jon, 2026-10-26): the lots we sell and enforce ourselves — Eden first.
       { to: '/lots', label: 'Parking', hint: 'Our lots: the calendar of spots, who is parked where, the staff link, and the cars that should not be there' },
@@ -200,7 +203,9 @@ export const DESKS: Desk[] = [
       { to: '/billing', label: 'Billing', hint: 'Owner billables: ops review, then final review, then export' },
       // The Revenue row is the page the team opens: the booked-revenue report at /revenue/sales. The older
       // Revenue Center (/revenue) had no opens in the 30-day read and is in Jump.
-      { to: '/revenue/sales', label: 'Revenue', hint: 'Booked today, this week and this month vs last year; channel mix; units behind pace; cancellations' },
+      // OFF THE SIDEBAR 2026-12-07: no opens in 14 days, and GM home (/gm) now leads with these numbers and
+      // links straight here. Still in Jump and at its link.
+      { to: '/revenue/sales', label: 'Revenue', hint: 'Booked today, this week and this month vs last year; channel mix; units behind pace; cancellations', jump: true },
       { to: '/labor', label: 'Team', hint: 'Payroll against cleans: cost per clean, people, days and the dashboard' },
       // SCORECARDS (Jon, 2026-11-20: "Everything should have a scorecard for things completed and
       // Leaderboard based on KPI"). A row, not a Jump page: it is the page the morning briefs link to.
