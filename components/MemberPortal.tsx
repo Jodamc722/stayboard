@@ -11,7 +11,7 @@
 //
 // English / Spanish; buttons, never a drop-down.
 import { useRef, useState, type ReactNode } from 'react'
-import { Check, Loader2, FileText, Upload, ExternalLink, Eye, EyeOff, X, AlertTriangle, Info, ThumbsUp, ClipboardCheck, Pencil } from 'lucide-react'
+import { CalendarDays, Clock, ListChecks, Check, Loader2, FileText, Upload, ExternalLink, Eye, EyeOff, X, AlertTriangle, Info, ThumbsUp, ClipboardCheck, Pencil } from 'lucide-react'
 import type { Profile, Lang, Act, ReportRow } from '@/components/MemberProfile'
 
 const serif: React.CSSProperties = { fontFamily: "'Playfair Display','Iowan Old Style','Palatino Linotype',Georgia,ui-serif,serif", letterSpacing: '-0.01em' }
@@ -23,7 +23,7 @@ const pct = (n: number | null) => n == null ? '—' : `${Math.round(n * 100)}%`
 
 const L = {
   en: {
-    cleans: 'Departure cleans', d30: 'last 30 days', onTime: 'Ready by 4 pm', lateN: (n: number) => `${n} after 4 pm`, turnsN: (n: number) => `${n} same-day arrivals`, noTurns: 'no same-day arrivals', arr: 'arrival that day', tasks: 'Tasks finished', insp: 'Inspection pass', inspN: (n: number) => `${n} inspected after your clean`, noInsp: 'none inspected yet',
+    cleans: 'Departure cleans', d30: 'last 30 days', onTime: 'Ready by 4 pm', lateN: (n: number) => `${n} after 4 pm`, turnsN: (n: number) => `${n} same-day arrivals`, noTurns: 'no same-day arrivals', arr: 'arrival that day', tasks: 'Tasks finished', insp: 'Inspection pass', inspN: (n: number) => `${n} inspected by a supervisor`, noInsp: 'none inspected yet',
     hours: 'Hours this week', lastWk: (n: number | null) => `last week ${n ?? '—'} h`, days: 'Days worked', d14: 'last 14 days', training: 'Training', late: (n: number) => `${n} past due`, allDone: 'all done',
     notice: 'Worth noticing', cleansTitle: 'Departure cleans · 30 days', noCleans: 'No departure cleans finished in the last 30 days.', inspected: 'Inspected', notInspected: 'Not inspected', lateTag: 'after 4 pm', missed: 'Missed', by: 'by',
     docs: 'Documents', noDocs: 'No documents yet.', upload: 'Upload a file', docName: 'What is it? (e.g. Photo ID)', shareOn: 'They can see it', shareOff: 'Only managers', add: 'Save', takeOff: 'Take off', sure: 'Take it off?', yes: 'Yes', expires: 'Expires', yours: 'You uploaded this', fileRule: 'PDF, photo or Word, up to 25 MB.',
@@ -33,7 +33,7 @@ const L = {
     types: { w2: 'Employee (W-2)', agency: 'Agency', vendor: 'Vendor', contractor: 'Contractor' } as Record<string, string>,
   },
   es: {
-    cleans: 'Limpiezas de salida', d30: 'últimos 30 días', onTime: 'Listas antes de las 4 pm', lateN: (n: number) => `${n} después de las 4 pm`, turnsN: (n: number) => `${n} llegadas el mismo día`, noTurns: 'sin llegadas el mismo día', arr: 'llegada ese día', tasks: 'Tareas terminadas', insp: 'Inspección aprobada', inspN: (n: number) => `${n} inspeccionadas después de tu limpieza`, noInsp: 'ninguna inspeccionada aún',
+    cleans: 'Limpiezas de salida', d30: 'últimos 30 días', onTime: 'Listas antes de las 4 pm', lateN: (n: number) => `${n} después de las 4 pm`, turnsN: (n: number) => `${n} llegadas el mismo día`, noTurns: 'sin llegadas el mismo día', arr: 'llegada ese día', tasks: 'Tareas terminadas', insp: 'Inspección aprobada', inspN: (n: number) => `${n} inspeccionadas por un supervisor`, noInsp: 'ninguna inspeccionada aún',
     hours: 'Horas esta semana', lastWk: (n: number | null) => `semana pasada ${n ?? '—'} h`, days: 'Días trabajados', d14: 'últimos 14 días', training: 'Capacitación', late: (n: number) => `${n} vencidas`, allDone: 'todo listo',
     notice: 'Para notar', cleansTitle: 'Limpiezas de salida · 30 días', noCleans: 'No hay limpiezas de salida terminadas en los últimos 30 días.', inspected: 'Inspeccionada', notInspected: 'Sin inspección', lateTag: 'después de las 4 pm', missed: 'Faltó', by: 'por',
     docs: 'Documentos', noDocs: 'Aún no hay documentos.', upload: 'Subir un archivo', docName: '¿Qué es? (ej. Identificación)', shareOn: 'Lo puede ver', shareOff: 'Solo gerentes', add: 'Guardar', takeOff: 'Quitar', sure: '¿Quitarlo?', yes: 'Sí', expires: 'Vence', yours: 'Tú lo subiste', fileRule: 'PDF, foto o Word, hasta 25 MB.',
@@ -273,8 +273,8 @@ export function DetailsCard({ data, lang, mode, act, onChanged }: { data: Profil
 
 // ---------------------------------------------------------------- every inspection report
 const RL = {
-  en: { ofCleans: 'Inspections after their cleans', did: 'Inspections they did', d90: 'last 90 days', none: 'None in the last 90 days.', open: 'Report', cleaned: 'cleaned', by: 'by', more: 'Show all', selfNote: 'You see an inspection of your clean once your supervisor sends it to you.', misses: (n: number) => `${n} missed` },
-  es: { ofCleans: 'Inspecciones después de sus limpiezas', did: 'Inspecciones que hizo', d90: 'últimos 90 días', none: 'Ninguna en los últimos 90 días.', open: 'Reporte', cleaned: 'limpió', by: 'por', more: 'Ver todas', selfNote: 'Ves la inspección de tu limpieza cuando tu supervisor te la envía.', misses: (n: number) => `${n} faltas` },
+  en: { rule: 'Inspections by supervisors and managers only. A housekeeper’s own unit checks are not counted.', ofCleans: 'Inspections after their cleans', did: 'Inspections they did', d90: 'last 90 days', none: 'None in the last 90 days.', open: 'Report', cleaned: 'cleaned', by: 'by', more: 'Show all', selfNote: 'You see an inspection of your clean once your supervisor sends it to you.', misses: (n: number) => `${n} missed` },
+  es: { rule: 'Solo inspecciones de supervisores y gerentes. Las revisiones de las propias limpiadoras no se cuentan.', ofCleans: 'Inspecciones después de sus limpiezas', did: 'Inspecciones que hizo', d90: 'últimos 90 días', none: 'Ninguna en los últimos 90 días.', open: 'Reporte', cleaned: 'limpió', by: 'por', more: 'Ver todas', selfNote: 'Ves la inspección de tu limpieza cuando tu supervisor te la envía.', misses: (n: number) => `${n} faltas` },
 }
 function ReportList({ title, rows, lang, showCleaner }: { title: string; rows: ReportRow[]; lang: Lang; showCleaner: boolean }) {
   const t = RL[lang]
@@ -308,7 +308,34 @@ export function ReportsTab({ data, lang, mode }: { data: Profile; lang: Lang; mo
     <>
       <ReportList title={t.ofCleans} rows={r.ofTheirCleans} lang={lang} showCleaner={false} />
       {mode === 'self' && !r.ofTheirCleans.length ? <p className="text-[12px] text-neutral-500 px-1 mt-1">{t.selfNote}</p> : null}
-      {r.theyDid.length || mode === 'manager' ? <ReportList title={t.did} rows={r.theyDid} lang={lang} showCleaner /> : null}
+      {r.theyDid.length ? <ReportList title={t.did} rows={r.theyDid} lang={lang} showCleaner /> : null}
+      <p className="text-[11.5px] text-neutral-500 px-1 mt-2">{t.rule}</p>
     </>
+  )
+}
+
+// ---------------------------------------------------------------- today, for the person
+// The first thing they see on their own portal: am I working today and when, what is on my list, my hours
+// this week, and my next shift if today is off.
+export function TodayCard({ data, lang }: { data: Profile; lang: Lang }) {
+  const es = lang === 'es'
+  const days = data.schedule.reduce((a, w) => a.concat(w.days), [] as Profile['schedule'][number]['days']).sort((a, b) => a.date.localeCompare(b.date))
+  const today = days.find(d => d.date === data.today)
+  const working = !!today && today.status === 'Working'
+  const next = days.find(d => d.date > data.today && d.status === 'Working')
+  const tasks = data.tasks.today.length
+  const first = data.person.name.split(/\s+/)[0]
+  return (
+    <div className="rounded-2xl bg-neutral-900 text-white px-5 py-4">
+      <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-white/50">{new Date(data.today + 'T12:00:00').toLocaleDateString(es ? 'es-US' : 'en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</div>
+      <div className="text-[24px] font-semibold leading-tight mt-1" style={serif}>
+        {!days.length ? (es ? `Hola, ${first}` : `Hi, ${first}`) : working ? (es ? 'Trabajas hoy' : 'You work today') : (es ? 'Hoy descansas' : 'You are off today')}
+      </div>
+      <div className="mt-3 grid grid-cols-3 gap-2 text-[12.5px]">
+        <div className="rounded-xl bg-white/10 px-3 py-2"><CalendarDays size={14} className="text-white/60" /><div className="font-semibold mt-1 leading-snug">{working ? today!.shift : next ? `${day(next.date, lang, true)}` : '—'}</div><div className="text-white/55 text-[11px]">{working ? (es ? 'tu turno' : 'your shift') : (es ? 'próximo turno' : 'next shift')}{!working && next?.shift ? ` · ${next.shift}` : ''}</div></div>
+        <div className="rounded-xl bg-white/10 px-3 py-2"><ListChecks size={14} className="text-white/60" /><div className="font-semibold mt-1">{tasks}</div><div className="text-white/55 text-[11px]">{es ? 'tareas hoy' : tasks === 1 ? 'task today' : 'tasks today'}</div></div>
+        <div className="rounded-xl bg-white/10 px-3 py-2"><Clock size={14} className="text-white/60" /><div className="font-semibold mt-1">{data.hours.ok ? `${data.hours.thisWeek} h` : '—'}</div><div className="text-white/55 text-[11px]">{es ? 'esta semana' : 'this week'}</div></div>
+      </div>
+    </div>
   )
 }

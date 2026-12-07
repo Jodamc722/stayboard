@@ -55,6 +55,43 @@ export function isPerson(raw: string, name: string): boolean {
   return !!other && other.some(a => a.toLowerCase() === str(raw).replace(/\s+/g, ' ').trim().toLowerCase() || nameMatches(raw, a))
 }
 
+// ---------------------------------------------------------------- who counts as an inspector
+// Jon, 2026-12-07: "Inspections should be by manager / supervisor etc. No HK audits should show." A housekeeper
+// checking a unit (their own or anyone's) is not an inspection here. The list is the supervisors and managers
+// he has named, anyone the roster files under supervision, and anyone whose job title says supervisor or
+// manager. To change it without code: app_settings key `team_inspectors` = ["Full Name", …].
+const INSPECTORS_DEFAULT = ['Guillermo Hernandez', 'Maribel Alvarez', 'Yoslenis Rodriguez', 'Oscar Arciniegas', 'Ernesto Torres', 'Roberto Chiriboga', 'Gehron Regis', 'Jon McGill']
+let _insp: { at: number; names: string[] } | null = null
+export async function primeInspectors(): Promise<string[]> {
+  if (_insp && Date.now() - _insp.at < 10 * 60 * 1000) return _insp.names
+  await primeAliases()
+  let names = INSPECTORS_DEFAULT.slice()
+  try {
+    const db = supabaseAdmin()
+    const [{ data: set }, { data: st }, { data: tp }] = await Promise.all([
+      db.from('app_settings').select('value').eq('key', 'team_inspectors').maybeSingle(),
+      db.from('staff').select('name,dept,title,role').eq('active', true),
+      db.from('training_people').select('name,title'),
+    ])
+    let custom: any = (set as any)?.value
+    if (typeof custom === 'string') { try { custom = JSON.parse(custom) } catch { custom = null } }
+    if (Array.isArray(custom) && custom.length) names = custom.map(str).filter(Boolean)
+    else {
+      const lead = /supervisor|manager|team head/i
+      for (const r of (st || []) as any[]) if (str(r.dept) === 'supervision' || lead.test(str(r.title)) || lead.test(str(r.role))) names.push(str(r.name))
+      for (const r of (tp || []) as any[]) if (lead.test(str(r.title))) names.push(str(r.name))
+    }
+  } catch { /* the named list stands */ }
+  const seen: Record<string, boolean> = {}
+  names = names.map(n => n.replace(/\s+/g, ' ').trim()).filter(n => n && !seen[n.toLowerCase()] && (seen[n.toLowerCase()] = true))
+  _insp = { at: Date.now(), names }
+  return names
+}
+export function isInspector(raw: string | null | undefined): boolean {
+  const r = str(raw).trim()
+  return !!r && !!_insp && _insp.names.some(n => isPerson(r, n))
+}
+
 // ---------------------------------------------------------------- details
 export type Details = { title: string | null; agency: string | null; employmentType: string | null; hiredOn: string | null; birthday: string | null; slackId: string | null; notes: string | null }
 const DETAIL_COLS = 'key,name,email,phone,market,lang,start_date,title,agency,employment_type,hired_on,birthday,slack_id,homebase_id,notes'
@@ -161,6 +198,8 @@ export async function cleansFor(tasks: TaskRow[], today: string, allow: string[]
         const { data } = await supabaseAdmin().from('inspection_results').select('task_id,listing_id,finished_at,inspector,score,pass_rate,misses,kind').in('listing_id', ids.slice(i, i + 150)).gte('finished_at', first + 'T00:00:00Z').order('finished_at')
         insp = insp.concat((data || []) as any[])
       }
+      await primeInspectors()
+      insp = insp.filter(r => isInspector(r.inspector))
     } catch { /* inspections not synced: the cleans still list */ }
   }
   // Was a guest arriving in that unit the same day? Only then does 4 pm matter.
@@ -355,10 +394,12 @@ async function loadReports(): Promise<Loaded> {
   if (_rep && Date.now() - _rep.at < 10 * 60 * 1000) return _rep
   const db = supabaseAdmin()
   const since = new Date(Date.now() - 90 * 864e5).toISOString(), sinceClean = new Date(Date.now() - 93 * 864e5).toISOString()
-  const [insp, hk] = await Promise.all([
+  const [insp0, hk] = await Promise.all([
     page((a, b) => db.from('breezeway_tasks_sync').select('id,name,reference_property_id,finished_at,assignees,finished_by_name,report_url').eq('type_department', 'inspection').gte('finished_at', since).order('finished_at', { ascending: false }).order('id').range(a, b)),
     page((a, b) => db.from('breezeway_tasks_sync').select('id,name,reference_property_id,finished_at,assignees,finished_by_name').eq('type_department', 'housekeeping').gte('finished_at', sinceClean).order('finished_at').order('id').range(a, b)),
   ])
+  await primeInspectors()
+  const inspBy = insp0.filter(t => who(t).some(isInspector))
   const cleans: Loaded['cleans'] = {}
   for (const t of hk) {
     if (!isDepartureCleanName(t.name) || !t.reference_property_id) continue
@@ -367,6 +408,7 @@ async function loadReports(): Promise<Loaded> {
   const scores: Record<string, any> = {}
   try { const { data } = await db.from('inspection_results').select('task_id,score,pass_rate,misses').gte('finished_at', since).limit(2000); for (const r of (data || []) as any[]) scores[str(r.task_id)] = r } catch {}
   const units: Record<string, string> = {}
+  const insp = inspBy
   const ids = Array.from(new Set(insp.map(t => str(t.reference_property_id)).filter(Boolean)))
   for (let i = 0; i < ids.length; i += 300) {
     const { data } = await db.from('guesty_listings').select('id,nickname,title').in('id', ids.slice(i, i + 300))
@@ -388,12 +430,12 @@ export async function inspectionReportsFor(name: string, allow: string[] | null)
     const insps = who(t)
     const sc = L.scores[str(t.id)]
     const row: ReportRow = {
-      id: str(t.id), at, unit: L.units[k] || '', name: clean(t.name, 90), inspector: insps[0] || null,
+      id: str(t.id), at, unit: L.units[k] || '', name: clean(t.name, 90), inspector: insps.find(isInspector) || insps[0] || null,
       cleaner: prior ? prior.who[0] || null : null, cleanAt: prior ? prior.at : null,
       score: sc && sc.score != null ? Number(sc.score) : null, passRate: sc && sc.pass_rate != null ? Number(sc.pass_rate) : null, misses: sc && Array.isArray(sc.misses) ? sc.misses.length : null,
       url: t.report_url ? str(t.report_url) : null,
     }
-    const did = insps.some(n => isPerson(n, name))
+    const did = insps.some(n => isInspector(n) && isPerson(n, name))
     if (did) theyDid.push(row)
     // An inspection of their own clean that they did themselves is listed once, under what they did.
     else if (prior && prior.who.some(n => isPerson(n, name)) && (!allow || allow.indexOf(row.id) >= 0)) ofTheirCleans.push(row)
@@ -408,7 +450,7 @@ export async function inspectionReportsFor(name: string, allow: string[] | null)
 // last 30 days of inspection reports with who cleaned and who inspected, so the page can filter by person.
 export type OverviewPerson = {
   key: string; name: string; code: string; market: string | null; track: string | null; title: string | null; agency: string | null
-  hasEmail: boolean; invited: boolean; onboarded: boolean
+  hasEmail: boolean; invited: boolean; onboarded: boolean; inspector: boolean
   cleans30: number; turns: number; late: number; onTime: number | null
   inspected30: number; inspPass: number | null; misses30: number; did30: number
   hoursThisWeek: number | null; hoursLastWeek: number | null
@@ -448,7 +490,7 @@ export async function teamOverview(): Promise<{ ok: true; today: string; hoursOk
     const r = tp[p.key] || {}
     acc[p.key] = {
       key: p.key, name: p.name, code: p.code, market: p.market, track: r.role_track ?? null, title: r.title ?? null, agency: r.agency ?? null,
-      hasEmail: !!p.email, invited: !!r.invited_at, onboarded: !!r.onboarded_at,
+      hasEmail: !!p.email, invited: !!r.invited_at, onboarded: !!r.onboarded_at, inspector: isInspector(p.name),
       cleans30: 0, turns: 0, late: 0, onTime: null, inspected30: 0, inspPass: null, misses30: 0, did30: 0,
       hoursThisWeek: null, hoursLastWeek: null, trainingDone: 0, trainingTotal: 0, trainingLate: 0, lastClean: null, passSum: 0, passN: 0,
     }
@@ -479,12 +521,12 @@ export async function teamOverview(): Promise<{ ok: true; today: string; hoursOk
     for (let i = list.length - 1; i >= 0; i--) { if (list[i].at < at) { prior = list[i].at >= floor ? list[i] : null; break } }
     const insps = who(t)
     const sc = L.scores[str(t.id)]
-    const inspectorKey = insps.map(keyOf).find(Boolean) || null
+    const inspectorKey = insps.filter(isInspector).map(keyOf).find(Boolean) || null
     const cleanerKey = prior ? (prior.who.map(keyOf).find(Boolean) || null) : null
     const passRate = sc && sc.pass_rate != null ? Number(sc.pass_rate) : null
     const misses = sc && Array.isArray(sc.misses) ? sc.misses.length : null
     reports.push({
-      id: str(t.id), at, unit: L.units[k] || '', name: clean(t.name, 90), inspector: insps[0] || null, cleaner: prior ? prior.who[0] || null : null, cleanAt: prior ? prior.at : null,
+      id: str(t.id), at, unit: L.units[k] || '', name: clean(t.name, 90), inspector: insps.find(isInspector) || insps[0] || null, cleaner: prior ? prior.who[0] || null : null, cleanAt: prior ? prior.at : null,
       score: sc && sc.score != null ? Number(sc.score) : null, passRate, misses, url: t.report_url ? str(t.report_url) : null, cleanerKey, inspectorKey,
     })
     if (inspectorKey && acc[inspectorKey]) acc[inspectorKey].did30++

@@ -77,13 +77,11 @@ export function HireRequests({ say, onChanged, onOpen }: { say: (m: string) => v
   const n = data.pending.length
   return (
     <section className="rounded-2xl border border-line bg-white mb-4">
-      <div className="px-3 sm:px-4 py-3 flex items-center gap-2 flex-wrap">
+      <div className="px-3 sm:px-4 py-2 flex items-center gap-2 flex-wrap">
         <UserPlus size={16} className="text-muted shrink-0" />
         <div className="min-w-0 flex-1 basis-56">
-          <div className="text-[13.5px] font-bold text-ink">New hire form {n > 0 && <span className="ml-1 align-middle"><Tag tone="amber">{n} to approve</Tag></span>}</div>
-          <div className="text-[12px] text-muted">Send this link after hiring. They fill it in, you approve, and the invite to their page is emailed.</div>
+          <div className="text-[13px] font-semibold text-ink" title="Send this link after hiring. They fill it in, you approve, and the invite to their page is emailed.">New hire form <span className="font-normal text-muted">· send the link after hiring, approve what comes back</span> {n > 0 && <span className="ml-1 align-middle"><Tag tone="amber">{n} to approve</Tag></span>}</div>
         </div>
-        <span className="hidden sm:inline-flex items-center gap-1.5 text-[12px] text-muted min-w-0 max-w-[22rem]"><Link2 size={13} className="shrink-0" /><span className="truncate select-all">{data.link.url}</span></span>
         <button onClick={copy} className={BTN}>{copied ? <><Check size={13} className="text-emerald-600" /> Copied</> : <><Copy size={13} /> Copy link</>}</button>
         {sure === 'rotate'
           ? <><button onClick={rotate} disabled={busy === 'rotate'} className={BTN + ' !bg-ink !text-white !border-ink'}>{busy === 'rotate' ? <Loader2 size={13} className="animate-spin" /> : null} Yes, new link</button><button onClick={() => setSure('')} className={BTN}>Keep it</button></>
@@ -130,7 +128,7 @@ export function HireRequests({ say, onChanged, onOpen }: { say: (m: string) => v
         </div>
       )}
 
-      {data.decided.length > 0 && (
+      {data.decided.length > 0 && n > 0 && (
         <div className="border-t border-line px-3 sm:px-4 py-2.5">
           <div className={LABEL + ' mb-1.5'}>Decided lately</div>
           <div className="space-y-1">

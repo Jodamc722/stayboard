@@ -28,6 +28,7 @@ import { isTaskDone, isTaskGone } from './task-categories'
 import { nameMatches, nameTokens, norm } from './person-name'
 import { marketOf } from './segments'
 import { getSetting, setSetting } from './app-settings'
+import { primeInspectors, isInspector } from './team-portal'
 import { candidates, crewKey, listItems, listAssignments, type TrainingItem, type Assignment, type Candidate } from './training'
 
 export type InspectionKind = 'hk_post_clean' | 'pm' | 'arrival'
@@ -447,7 +448,10 @@ export async function peopleScores(opts: { days?: number } = {}): Promise<People
     .select('task_id,kind,unit,listing_id,market,finished_at,inspector,subject_name,subject_key,subject_source,yes_count,no_count,pass_rate,score,clean_finished,misses,readings,fixed,coaching,notes,items')
     .gte('finished_at', since).order('finished_at', { ascending: false }).limit(5000)
   if (error) return { ok: false, needsMigration: isMissingTable(error), error: isMissingTable(error) ? MIGRATION_NOTE : error.message, days, hk: [], pm: [], unattributed: 0 }
-  const all = (data || []) as any[]
+  // A HOUSEKEEPER'S CLEAN IS SCORED BY A SUPERVISOR OR MANAGER ONLY (Jon, 2026-12-07: "Inspections should be by
+  // manager / supervisor etc. No HK audits should show"). PM checklists are the technician's own and stay.
+  await primeInspectors()
+  const all = ((data || []) as any[]).filter(r => r.kind === 'pm' || isInspector(r.inspector))
   const now = Date.now()
   const age = (r: any) => (now - new Date(str(r.finished_at)).getTime()) / 86400000
   const inWin = all.filter(r => age(r) <= days)

@@ -176,24 +176,28 @@ export function TrainingDesk() {
   return (
     <div>
       <LeanHead title={lang === 'es' ? 'Portales del equipo' : 'Team portals'} sub={lang === 'es' ? 'Cada persona: su portal, sus números, su capacitación y sus documentos.' : 'Every person: their portal, their numbers, their training and their documents.'}>
-        <Pill title="Videos">{counts.video} {lang === 'es' ? 'videos' : 'videos'}</Pill>
-        {counts.faq ? <Pill title="FAQs">{counts.faq} FAQ</Pill> : null}
-        {counts.doc ? <Pill title="Docs">{counts.doc} docs</Pill> : null}
-        {can.edit ? <Pill tone={pending.length ? 'amber' : 'slate'} title="Assigned and not finished" onClick={() => setTab('people')}>{pending.length} {lang === 'es' ? 'pendientes' : 'pending'}</Pill> : null}
-        {can.edit && overdue.length ? <Pill tone="rose" title="Past the due date" onClick={() => setTab('people')}>{overdue.length} {lang === 'es' ? 'vencidos' : 'overdue'}</Pill> : null}
+        {/* The library's counts belong to the library; the team tabs keep a quiet header. */}
+        {tab === 'library' || tab === 'course' ? <>
+          <Pill title="Videos">{counts.video} {lang === 'es' ? 'videos' : 'videos'}</Pill>
+          {counts.faq ? <Pill title="FAQs">{counts.faq} FAQ</Pill> : null}
+          {counts.doc ? <Pill title="Docs">{counts.doc} docs</Pill> : null}
+        </> : null}
+        {can.edit && tab === 'people' ? <Pill tone={pending.length ? 'amber' : 'slate'} title="Lessons assigned and not finished, across everyone">{pending.length} {lang === 'es' ? 'lecciones pendientes' : 'lessons pending'}</Pill> : null}
+        {can.edit && tab === 'people' && overdue.length ? <Pill tone="rose" title="Past the due date">{overdue.length} {lang === 'es' ? 'vencidos' : 'overdue'}</Pill> : null}
         <LeanPick<Lang> value={lang} size="sm" title="Language of titles and players" options={[{ v: 'en', label: 'EN' }, { v: 'es', label: 'ES' }]} onPick={pickLang} />
         <IconBtn title="Reload" onClick={() => load(true)}><RefreshCw size={14} /></IconBtn>
-        {can.edit ? <button onClick={() => setEditing('new')} className={btn()}><Plus size={14} /> {lang === 'es' ? 'Agregar' : 'Add'}</button> : null}
+        {can.edit && (tab === 'library' || tab === 'course') ? <button onClick={() => setEditing('new')} className={btn()}><Plus size={14} /> {lang === 'es' ? 'Agregar lección' : 'Add lesson'}</button> : null}
       </LeanHead>
 
       <LeanTabs<TabKey>
         value={tab} onChange={setTab}
         tabs={[
-          ...(can.edit ? [{ key: 'manager' as TabKey, label: lang === 'es' ? 'Vista del gerente' : 'Manager view' }, { key: 'people' as TabKey, label: lang === 'es' ? 'Personas' : 'People', n: people.length }] : []),
+          ...(can.edit ? [{ key: 'manager' as TabKey, label: lang === 'es' ? 'Equipo' : 'Team' }, { key: 'people' as TabKey, label: lang === 'es' ? 'Incorporación' : 'Onboarding' }] : []),
           ...(can.edit ? [{ key: 'course' as TabKey, label: lang === 'es' ? 'Curso' : 'Course' }] : []),
-          { key: 'library', label: lang === 'es' ? 'Biblioteca' : 'Library', n: items.length },
-          { key: 'mine', label: lang === 'es' ? 'Lo mío' : 'Mine', n: mine.filter(a => !a.completedAt).length },
-          ...(can.edit ? [{ key: 'inspections' as TabKey, label: lang === 'es' ? 'Inspecciones' : 'Inspections' }] : []),
+          { key: 'library', label: lang === 'es' ? 'Biblioteca' : 'Library' },
+          // "Mine" is for someone with lessons of their own; a manager with none does not need the tab.
+          ...(!can.edit || mine.length ? [{ key: 'mine' as TabKey, label: lang === 'es' ? 'Lo mío' : 'Mine', n: mine.filter(a => !a.completedAt).length }] : []),
+          ...(can.edit ? [{ key: 'inspections' as TabKey, label: lang === 'es' ? 'Reportes' : 'Scorecards' }] : []),
         ]}
         right={tab === 'library' ? (
           <div className="flex items-center gap-2 flex-wrap">

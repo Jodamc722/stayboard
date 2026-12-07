@@ -8,7 +8,7 @@
 // 'manager' — read the same page, plus the issues and the activity log). Tabs are buttons, never
 // a drop-down. English / Spanish throughout.
 import { useState, type ReactNode } from 'react'
-import { PersonHeader, KpiBoard, Signals, CleansTab, DocsTab, DetailsCard, ReportsTab } from '@/components/MemberPortal'
+import { KpiBoard, Signals, CleansTab, DocsTab, DetailsCard, ReportsTab, TodayCard } from '@/components/MemberPortal'
 import { Check, Play, BookOpen, FileText, ChevronDown, Loader2, Circle, CalendarDays, ClipboardCheck, GraduationCap, ExternalLink, AlertTriangle, RotateCcw } from 'lucide-react'
 
 export type Lang = 'en' | 'es'
@@ -58,7 +58,7 @@ const APPS: { key: string; label: string; how: { en: string; es: string } }[] = 
 ]
 const T = {
   en: {
-    hi: 'Hi', tabs: { home: 'Home', training: 'Training', cleans: 'Cleans', schedule: 'Schedule', work: 'Hours + tasks', inspections: 'Inspections', docs: 'Documents', profile: 'Profile', record: 'Record' },
+    hi: 'Hi', tabs: { home: 'Overview', training: 'Training', cleans: 'Cleans + tasks', schedule: 'Schedule + hours', work: 'Hours + tasks', inspections: 'Inspections', docs: 'Documents', profile: 'Details', record: 'Record' },
     onboarding: 'Your onboarding', onboarded: 'Onboarded', apps: 'Set up your apps', imIn: "I'm set up", setUp: 'Done', training: 'Training', todo: 'To do', done: 'Done',
     watch: 'Watch', markDone: 'Mark as done', takeQuiz: 'Take the quiz', quiz: 'Quiz', submit: 'Check my answers', passed: 'Passed', tryAgain: 'Not quite — the ones in red are wrong. Try again.', allRight: 'All correct. Done!',
     handbook: 'Standards sign-off', signIntro: 'I have read the Stay Hospitality brand standards in this training and I agree to follow them.', typeName: 'Type your full name', sign: 'Sign', signed: 'Signed',
@@ -72,7 +72,7 @@ const T = {
     stepsLabel: 'steps', module: 'Module', more: 'More training', next: 'Up next', cont: 'Continue', allDone: 'Course complete', lessons: 'lessons',
   },
   es: {
-    hi: 'Hola', tabs: { home: 'Inicio', training: 'Capacitación', cleans: 'Limpiezas', schedule: 'Horario', work: 'Horas + tareas', inspections: 'Inspecciones', docs: 'Documentos', profile: 'Perfil', record: 'Historial' },
+    hi: 'Hola', tabs: { home: 'Inicio', training: 'Capacitación', cleans: 'Limpiezas + tareas', schedule: 'Horario + horas', work: 'Horas + tareas', inspections: 'Mis reportes', docs: 'Documentos', profile: 'Mis datos', record: 'Historial' },
     onboarding: 'Tu incorporación', onboarded: 'Incorporado', apps: 'Configura tus apps', imIn: 'Ya estoy', setUp: 'Hecho', training: 'Capacitación', todo: 'Por hacer', done: 'Hecho',
     watch: 'Ver', markDone: 'Marcar como hecho', takeQuiz: 'Hacer la prueba', quiz: 'Prueba', submit: 'Revisar mis respuestas', passed: 'Aprobada', tryAgain: 'Casi — las rojas están mal. Inténtalo otra vez.', allRight: '¡Todo correcto!',
     handbook: 'Firma de estándares', signIntro: 'He leído los estándares de marca de Stay Hospitality en esta capacitación y acepto seguirlos.', typeName: 'Escribe tu nombre completo', sign: 'Firmar', signed: 'Firmado',
@@ -97,12 +97,14 @@ const Card = ({ children, className = '' }: { children: ReactNode; className?: s
 export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }: { data: Profile; lang: Lang; mode: 'self' | 'manager'; act: Act; onChanged: () => void; managerSlot?: ReactNode }) {
   const t = T[lang]
   const [tab, setTab] = useState<TabKey>(mode === 'self' && !data.onboarding.onboardedAt ? 'training' : 'home')
-  const tabs: TabKey[] = mode === 'manager' ? ['home', 'training', 'cleans', 'schedule', 'work', 'inspections', 'docs', 'profile', 'record'] : ['home', 'training', 'cleans', 'schedule', 'work', 'inspections', 'docs', 'profile']
+  // In the order each reader asks. A manager: how are they doing, what did they do, was it checked, when do
+  // they work, are they trained, paperwork, who they are, what happened. The person: today, my schedule, my
+  // reports, my training (Jon, 2026-12-07: "a portal they can use to see schedule, their reports").
+  const tabs: TabKey[] = mode === 'manager' ? ['home', 'cleans', 'inspections', 'schedule', 'training', 'docs', 'profile', 'record'] : ['home', 'schedule', 'inspections', 'cleans', 'training', 'docs', 'profile']
   const s = data.stats
   return (
     <div>
-      {mode === 'manager' ? <PersonHeader data={data} lang={lang} /> : null}
-      <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+      <div className="flex gap-1.5 flex-wrap pb-1">
         {tabs.map(k => (
           <button key={k} type="button" onClick={() => setTab(k)} className={`shrink-0 rounded-full px-3 py-1.5 text-[12.5px] font-semibold ${tab === k ? 'bg-neutral-900 text-white' : 'bg-white border border-neutral-200 text-neutral-600'}`}>
             {t.tabs[k]}{k === 'record' && s.openIssues ? ` · ${s.openIssues}` : ''}{k === 'docs' && data.portal.docs.length ? ` · ${data.portal.docs.length}` : ''}
@@ -112,18 +114,26 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
 
       {tab === 'home' ? <>
         {/* A manager reads the numbers and what to notice first; the person reads what to do next first. */}
-        {mode === 'manager' ? <><KpiBoard data={data} lang={lang} /><Signals data={data} lang={lang} /></> : <NextUp data={data} lang={lang} onGo={() => setTab('training')} />}
-        {!data.onboarding.onboardedAt ? <Onboarding data={data} lang={lang} onGo={() => setTab('training')} /> : null}
-        {mode === 'self' ? <KpiBoard data={data} lang={lang} /> : null}
-        <ScheduleList data={data} lang={lang} compact />
-        <TaskList title={t.today} rows={data.tasks.today} lang={lang} />
+        {mode === 'manager' ? <>
+          <KpiBoard data={data} lang={lang} /><Signals data={data} lang={lang} />
+          {!data.onboarding.onboardedAt ? <Onboarding data={data} lang={lang} onGo={() => setTab('training')} /> : null}
+          <ScheduleList data={data} lang={lang} compact />
+        </> : <>
+          {/* Their own page: today first, then the one thing to do next, then the week, then the numbers. */}
+          <TodayCard data={data} lang={lang} />
+          {!data.onboarding.onboardedAt ? <div className="mt-3"><NextUp data={data} lang={lang} onGo={() => setTab('training')} /></div> : null}
+          <TaskList title={t.today} rows={data.tasks.today} lang={lang} />
+          <ScheduleList data={data} lang={lang} compact />
+          <KpiBoard data={data} lang={lang} />
+          {!data.onboarding.onboardedAt ? <Onboarding data={data} lang={lang} onGo={() => setTab('training')} /> : null}
+        </>}
       </> : null}
 
       {tab === 'training' ? <TrainingTab data={data} lang={lang} mode={mode} act={act} onChanged={onChanged} /> : null}
       {tab === 'cleans' ? <CleansTab data={data} lang={lang} /> : null}
       {tab === 'docs' ? <DocsTab data={data} lang={lang} mode={mode} act={act} onChanged={onChanged} /> : null}
       {tab === 'schedule' ? <ScheduleList data={data} lang={lang} /> : null}
-      {tab === 'work' ? <>
+      {tab === 'schedule' ? <>
         <H>{t.hours}</H>
         {!data.hours.ok ? <p className="text-[13px] text-neutral-500 px-1">{t.hoursErr}</p> : <>
           <div className="grid grid-cols-2 gap-2"><Stat label={t.thisWeek} value={`${data.hours.thisWeek} h`} /><Stat label={t.lastWeek} value={`${data.hours.lastWeek} h`} /></div>
@@ -131,11 +141,13 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
             <div key={d.date + (d.clockIn || '')} className="flex items-center gap-3 px-4 py-2 text-[13.5px]"><span className="w-28 text-neutral-700">{day(d.date, lang, true)}</span><span className="flex-1 text-neutral-500">{time(d.clockIn)}{d.clockOut ? ` – ${time(d.clockOut)}` : d.open ? ' – …' : ''}</span><span className="font-semibold tabular-nums">{d.hours} h</span></div>
           ))}</Card> : <p className="text-[13px] text-neutral-500 px-1 mt-2">{t.noHours}</p>}
         </>}
+      </> : null}
+      {tab === 'cleans' ? <>
         <TaskList title={t.today} rows={data.tasks.today} lang={lang} />
         <TaskList title={t.upcoming} rows={data.tasks.upcoming} lang={lang} />
         <TaskList title={t.recent} rows={data.tasks.recent} lang={lang} />
       </> : null}
-      {tab === 'inspections' ? <><ReportsTab data={data} lang={lang} mode={mode} /><Inspections data={data} lang={lang} mode={mode} /></> : null}
+      {tab === 'inspections' ? <><ReportsTab data={data} lang={lang} mode={mode} />{data.inspections.reports.length || data.inspections.rows.length ? <Inspections data={data} lang={lang} mode={mode} /> : null}</> : null}
       {tab === 'profile' ? <DetailsCard data={data} lang={lang} mode={mode} act={act} onChanged={onChanged} /> : null}
       {tab === 'record' && mode === 'manager' ? <>{managerSlot}<Record data={data} /></> : null}
     </div>

@@ -68,7 +68,8 @@ export function ProfileSheet({ personKey, items, onClose, say }: { personKey: st
   return (
     <Sheet open onClose={onClose} wide title={data?.person.name || 'Profile'}
       subtitle={data ? <span className="flex items-center gap-1.5 flex-wrap">
-        {data.onboarding.trackLabel ? <Tag>{data.onboarding.trackLabel}</Tag> : <Tag tone="amber">No role track</Tag>}
+        <span className="text-[12.5px] text-muted mr-1">{[data.portal?.details?.title || data.onboarding.trackLabel, data.person.market, data.portal?.details?.agency].filter(Boolean).join(' · ')}</span>
+        {!data.onboarding.trackLabel ? <Tag tone="amber">No role track</Tag> : null}
         {data.onboarding.onboardedAt ? <Tag tone="emerald">Onboarded {dayShort(data.onboarding.onboardedAt.slice(0, 10))}</Tag> : <Tag tone="amber">Onboarding {data.onboarding.percent}%</Tag>}
         {data.onboarding.inviteError ? <Tag tone="rose" title={data.onboarding.inviteError}>Invite failed</Tag> : data.onboarding.invitedAt ? <Tag tone="sky">Invited {dayShort(data.onboarding.invitedAt.slice(0, 10))}</Tag> : null}
         {data.stats.openIssues ? <Tag tone="rose">{data.stats.openIssues} retraining open</Tag> : null}
@@ -78,9 +79,9 @@ export function ProfileSheet({ personKey, items, onClose, say }: { personKey: st
       {data ? <>
         {!data.migrated ? <div className="rounded-xl border border-amber-200 bg-amber-50 text-amber-900 px-3 py-2 text-[12.5px] mb-3">Onboarding, quizzes and retraining switch on once migration 182 is run in Supabase.</div> : null}
         <div className="flex items-center gap-2 flex-wrap mb-3">
-          <button onClick={invite} disabled={!!busy || !data.person.email} title={data.person.email ? `Email ${data.person.email} their page` : 'Add an email first (Onboard)'} className={btn('ghost')}>{busy === 'invite' ? <Loader2 size={13} className="animate-spin" /> : <Mail size={13} />} {data.onboarding.invitedAt ? 'Resend invite' : 'Email invite'}</button>
-          <button onClick={async () => { try { await navigator.clipboard.writeText(link); say('Link copied.') } catch { say(link) } }} className={btn('ghost')}><Copy size={13} /> Copy their link</button>
           <a href={link + '?preview=1'} target="_blank" rel="noopener noreferrer" className={btn()}><Link2 size={13} /> See their portal</a>
+          <button onClick={async () => { try { await navigator.clipboard.writeText(link); say('Link copied.') } catch { say(link) } }} className={btn('ghost')}><Copy size={13} /> Copy their link</button>
+          <button onClick={invite} disabled={!!busy || !data.person.email} title={data.person.email ? `Email ${data.person.email} their page` : 'Add an email first (Onboard)'} className={btn('ghost')}>{busy === 'invite' ? <Loader2 size={13} className="animate-spin" /> : <Mail size={13} />} {data.onboarding.invitedAt ? 'Resend invite' : 'Email invite'}</button>
           <span className="ml-auto"><LeanPick<Lang> value={lang} size="sm" onPick={setLang} options={[{ v: 'en', label: 'EN' }, { v: 'es', label: 'ES' }]} /></span>
         </div>
         <MemberProfile data={data} lang={lang} mode="manager" act={act} onChanged={load}
