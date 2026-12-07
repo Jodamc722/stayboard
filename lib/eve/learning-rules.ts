@@ -125,6 +125,8 @@ export type DealCard = {
   worth?: number
   /** Admin only, whatever the team (a contradiction in what she was taught). */
   adminOnly?: boolean
+  /** Read in the team's own replies to guests: dealt with the SOP lines, not after them. */
+  fromReplies?: boolean
 }
 
 /**
@@ -138,7 +140,9 @@ export function dealFor<T extends DealCard>(me: { email: string; team: LearnTeam
   const admin = !!me.admin || me.team === 'admin'
   const handed = (c: T) => !!c.passedTo && lc(c.passedTo) === mine
   const teamRank = (c: T) => (me.team && c.teams.includes(me.team) ? 0 : !c.teams.length ? 1 : 2)
-  const typeRank = (c: T) => (c.type === 'q' ? 0 : c.type === 'sop' ? 1 : 2)
+  // What she read in the team's own replies (fromReplies) sits with the written SOPs, not behind
+  // all of them: with 300 SOP lines waiting it would never have been dealt (2026-12-07).
+  const typeRank = (c: T) => (c.type === 'q' ? 0 : c.type === 'sop' || c.fromReplies ? 1 : 2)
   return cards
     .filter(c => !(c.skips || []).map(lc).includes(mine))
     .filter(c => handed(c) || ((admin || (!c.adminOnly && teamRank(c) < 2)) && !(c.type === 'heard' && (c.worth ?? 0) < 2)))
