@@ -71,6 +71,17 @@ export type Desk = {
 //     new-unit setup (/onboarding) sit with Properties, Labor is the Team row beside the money pages.
 export const DESKS: Desk[] = [
   {
+    // GM HOME (Jon, 2026-12-07: "build a full app homepage for GM… the GM page should be high level
+    // KPI. Revenue, Admin, Review scores… team, onboarding owners… Verify if listing live, how long
+    // from created"). A row of its own above Today, drawn only for someone who may open it (admins),
+    // so for everyone else the sidebar still starts at Today.
+    key: 'gm', label: 'GM home',
+    blurb: 'The business on one page: revenue, reviews, listings, owner onboarding, the team and what is waiting on a decision.',
+    views: [
+      { to: '/gm', label: 'GM home', hint: 'High-level KPIs and what is waiting on a decision: revenue, reviews, listings live or not, owner onboarding, the team' },
+    ],
+  },
+  {
     key: 'today', label: 'Today',
     blurb: 'The day on one page: what to decide, fix and clear across every desk, and what is yours.',
     views: [

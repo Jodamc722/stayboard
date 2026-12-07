@@ -17,9 +17,15 @@ export type Feature = { key: string; label: string; path: string; group: string 
 // 2026-11-20 (Jon: "get rid of tabs that we do not use… think a professional webapp"): eleven groups became
 // eight, the same headings the sidebar shows. Only the `group` of each feature below moved with its
 // desk; no key, path or level changed, so every role keeps exactly the access it had.
-export const GROUP_ORDER = ['Today', 'Eve', 'Operations', 'Guests', 'Properties', 'Owners & sales', 'Money & team', 'Settings', 'Garden Hotel']
+export const GROUP_ORDER = ['GM home', 'Today', 'Eve', 'Operations', 'Guests', 'Properties', 'Owners & sales', 'Money & team', 'Settings', 'Garden Hotel']
 
 export const FEATURES: Feature[] = [
+  // GM HOME (Jon, 2026-12-07: "build a full app homepage for GM… high level KPI"). The business on one
+  // page: revenue, reviews, listings (live or not, days since created), owner onboarding, the team and
+  // what waits on a decision. A new key on purpose: no role holds a level for it, so out of the box it
+  // is the Admin role's ('*') and the owner's, and its data route (/api/gm) is admins only whatever a
+  // role is later given.
+  { key: 'gm',            label: 'GM home (admins)',  path: '/gm', group: 'GM home' },
   { key: 'command',       label: 'Today (everyone)',  path: '/command', group: 'Today' },
   // Messages (Jon, 2026-10-16): INTERNAL — what teammates say to you: tags, replies, assignments,
   // alerts. "Inbox" is the guest one (/inbox). The KEYS are the other way round ('inbox' gates
