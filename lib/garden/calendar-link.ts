@@ -41,7 +41,7 @@
 import 'server-only'
 import { supabaseAdmin } from '../supabase-admin'
 import { getSettingFresh, setSetting } from '../app-settings'
-import { cbGet, cbPostV, cbDeleteV } from './cloudbeds'
+import { cbGet, cbPostV, cbDeleteV, cbPutV } from './cloudbeds'
 import { botanicaListings } from './guesty-bridge'
 import { getMultiCalendar, guestyWrite, isOpsBlock, type MultiCalDay } from '../guesty'
 
@@ -68,9 +68,9 @@ const sleep = (n: number) => new Promise(r => setTimeout(r, n))
 export type Pending = { since: string; tries: number; error: string }
 export type AuditItem = { room: string; from: string; to: string; kind: 'double' | 'guesty_open' | 'cloudbeds_open' | 'drift'; detail: string }
 export type Audit = { at: string; rooms: number; nights: number; ok: boolean; counts: Record<string, number>; items: AuditItem[]; errors: string[]; ms: number }
-export type LinkSettings = { rooms: string[]; ignore: string[]; log: { at: string; room: string; what: string; by: string }[]; alertTo: string[]; alerted: string[]; pending: Record<string, Pending>; audit: Audit | null; slackChannel: string; slackTags: string[]; slackTold: string[]; slackSeeded: boolean }
+export type LinkSettings = { rooms: string[]; ignore: string[]; log: { at: string; room: string; what: string; by: string }[]; alertTo: string[]; alerted: string[]; pending: Record<string, Pending>; audit: Audit | null; slackChannel: string; slackTags: string[]; slackTold: string[]; slackSeeded: boolean; labelOff: string[] }
 export type LinkedRoom = { room: string; listingId: string; listingName: string; virtualId: string | null; physicalId: string | null; virtualTypeId: string | null }
-export type Night = { date: string; guesty: 'free' | 'booked' | 'blocked' | 'ours'; cloudbeds: 'free' | 'booked' | 'blocked' | 'ours' | 'ignored'; detail?: string }
+export type Night = { date: string; guesty: 'free' | 'booked' | 'blocked' | 'ours'; cloudbeds: 'free' | 'booked' | 'blocked' | 'ours' | 'ignored'; detail?: string; gWho?: string; cWho?: string; gNote?: string }
 
 export async function linkSettings(): Promise<LinkSettings> {
   const v = await getSettingFresh<Partial<LinkSettings> | null>(KEY, null).catch(() => null)
@@ -80,6 +80,7 @@ export async function linkSettings(): Promise<LinkSettings> {
     pending: v?.pending && typeof v.pending === 'object' ? v.pending as Record<string, Pending> : {}, audit: (v?.audit as Audit) || null,
     slackChannel: typeof v?.slackChannel === 'string' ? v.slackChannel : SLACK_CHANNEL, slackTags: Array.isArray(v?.slackTags) ? v!.slackTags!.map(String) : SLACK_TAGS,
     slackTold: Array.isArray(v?.slackTold) ? v!.slackTold!.map(String) : [], slackSeeded: !!v?.slackSeeded,
+    labelOff: Array.isArray(v?.labelOff) ? v!.labelOff!.map(String) : [],
   }
 }
 /** Read, change, write — the settings row is small and written by few things; every writer goes through here. */
@@ -179,6 +180,14 @@ export async function cbBlockRoom(roomId: string, from: string, to: string, reas
   const j: any = await cbPostV('v1.3', 'postRoomBlock', { roomBlockType: 'blocked_dates', roomBlockReason: reason.slice(0, 120), startDate: from, endDate: iso(ms(to) + DAY), 'rooms[0][roomID]': roomId })
   return s(j?.roomBlockID || j?.data?.roomBlockID) || null
 }
+/**
+ * Change what a Cloudbeds block says, in place (the nights stay held throughout). Cloudbeds' reference does not say
+ * whether the reason can be sent alone, so it is tried alone first and then with the block's own nights and room.
+ */
+export async function cbRelabel(b: { id: string; start: string; end: string }, roomId: string, reason: string): Promise<void> {
+  try { await cbPutV('v1.3', 'putRoomBlock', { roomBlockID: b.id, roomBlockReason: reason.slice(0, 120) }) }
+  catch { await cbPutV('v1.3', 'putRoomBlock', { roomBlockID: b.id, roomBlockReason: reason.slice(0, 120), startDate: b.start, endDate: iso(ms(b.end) + DAY), 'rooms[0][roomID]': roomId }) }
+}
 export async function cbUnblock(blockId: string): Promise<void> {
   // Cloudbeds' reference shows deleteRoomBlock under DELETE and, in its menu, under POST: try one, then the other.
   try { await cbDeleteV('v1.3', 'deleteRoomBlock', { roomBlockID: blockId }) }
@@ -243,10 +252,68 @@ function runs(dates: string[]): [string, string][] {
 
 type Pre = { cb?: CbSide; gy?: GySide; map?: Record<string, LinkedRoom>; st?: LinkSettings; pad?: number }
 /** How a run behaves. person: someone pressed the button (no ceiling). protect: only ever adds blocks and closes nights, never releases. */
-export type RunOpts = { person?: boolean; protect?: boolean }
+export type RunOpts = { person?: boolean; protect?: boolean; labelBudget?: { left: number } }
 const RES_KEYS = ['r', 'reserved', 'reservation', 'booked']
 /** A Guesty night with a guest in it, whether or not Guesty attached the reservation id to the day. */
 const gyBooked = (g: MultiCalDay) => !!g.reservationId || g.status === 'booked' || g.status === 'reserved' || Object.keys(g.blocks || {}).some(k => RES_KEYS.includes(k.toLowerCase()) && !!(g.blocks as any)[k])
+/*
+ * WHO IS IN THE ROOM, WRITTEN ON THE BLOCK (Jon, 2026-12-07: "add guest details both ways so we can confirm the
+ * booking, also any booking confirmations"). A block in Cloudbeds says which Guesty booking it stands for (channel,
+ * guest, confirmation code, stay, phone when there is room); a closed night in Guesty says which Cloudbeds booking
+ * (source, guest, Cloudbeds reservation, the channel's own reference, stay). The text always STARTS with the link's
+ * mark, which is how the link knows a block is its own.
+ */
+const CHANNEL: Record<string, string> = { airbnb: 'Airbnb', airbnb2: 'Airbnb', 'booking.com': 'Booking.com', bookingcom: 'Booking.com', homeaway: 'Vrbo', vrbo: 'Vrbo', expedia: 'Expedia', manual: 'Direct', website: 'Direct', direct: 'Direct' }
+const channel = (x: string) => { const k = s(x).toLowerCase().trim(); return CHANNEL[k] || CHANNEL[k.split(' ')[0]] || s(x).trim() }
+const md = (ymd: string) => { const d = new Date(ymd + 'T12:00:00Z'); return isNaN(d.getTime()) ? ymd : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) }
+const stayText = (a: string, b: string) => a && b ? `${md(a)} to ${md(b)}` : ''
+const clean = (x: unknown) => s(x).replace(/[|·\n\r]+/g, ' ').replace(/\s+/g, ' ').trim()
+/** Guesty bookings by id, from the mirror (one read, kept five minutes): the words that go on a Cloudbeds block. */
+let whoCache: { at: number; by: Record<string, string> } | null = null
+async function guestyWho(): Promise<Record<string, string>> {
+  if (whoCache && Date.now() - whoCache.at < 5 * 60_000) return whoCache.by
+  const by: Record<string, string> = {}
+  try {
+    const { data } = await supabaseAdmin().from('guesty_reservations').select('id,guest_name,guest_phone,source,confirmation_code,check_in,check_out').ilike('listing_name', '%botanica%').gte('check_out', todayET()).limit(4000)
+    for (const r of (data || []) as any[]) {
+      const phone = clean(r.guest_phone).replace(/[^0-9+]/g, '')
+      by[String(r.id)] = [channel(r.source), clean(r.guest_name), clean(r.confirmation_code), stayText(s(r.check_in).slice(0, 10), s(r.check_out).slice(0, 10)), phone.length >= 10 ? (phone.startsWith('+') ? phone : '+' + phone) : ''].filter(Boolean).join(' · ')
+    }
+  } catch { /* no details: the block still goes on, with the plain words */ }
+  whoCache = { at: Date.now(), by }
+  return by
+}
+/** The words for one Cloudbeds booking, from the booking itself. Placeholder contacts are left out. */
+function cloudbedsWho(x: CbRes | undefined, stay: Stay): string {
+  const r: any = x?.raw || {}
+  return [clean(r.sourceName), clean(r.guestName), `Cloudbeds ${stay.id}`, clean(r.thirdPartyIdentifier) ? `ref ${clean(r.thirdPartyIdentifier)}` : '', stayText(stay.from, stay.to)].filter(Boolean).join(' · ')
+}
+const LABEL_MAX = 118
+/** What a Cloudbeds block over these nights should say. Two back-to-back stays share one block, so both are named. */
+function reasonFor(nights: Night[]): string {
+  const who = Array.from(new Set(nights.map(n => n.gWho).filter(Boolean))) as string[]
+  if (!who.length) return `${MARK} · held in Guesty`
+  let out = `${MARK} · ${who[0]}`
+  for (let i = 1; i < who.length; i++) { const more = ` | ${who[i]}`; if ((out + more).length > LABEL_MAX) { out = `${out} | +${who.length - i} more`; break } out += more }
+  // The phone is the first thing to go when the words do not fit; the mark, guest and code never do.
+  if (out.length > LABEL_MAX) out = `${MARK} · ${who.map(w => w.split(' · ').filter(x => !/^\+\d{10,}$/.test(x)).join(' · ')).join(' | ')}`
+  return out.slice(0, LABEL_MAX)
+}
+const noteFor = (n: Night) => n.cWho ? `${MARK} · held in Cloudbeds · ${n.cWho}`.slice(0, 280) : `${MARK} · held in Cloudbeds`
+/**
+ * Two labels are the same if their letters and digits are (the first 80). What comes back from Cloudbeds or Guesty is
+ * not always character for character what went in (accents, dashes, spacing), and a label that never "matches" would
+ * be written again on every pass.
+ */
+const bare = (x: string | null | undefined) => s(x).normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 80)
+const same = (a: string | null | undefined, b: string | null | undefined) => bare(a) === bare(b)
+/** Runs of consecutive dates that share a key → [first, last, key]. */
+function runsBy(items: { date: string; key: string }[]): [string, string, string][] {
+  const out: [string, string, string][] = []
+  for (const x of items.slice().sort((a, b) => a.date.localeCompare(b.date))) { const last = out[out.length - 1]; if (last && last[2] === x.key && ms(x.date) - ms(last[1]) === DAY) last[1] = x.date; else out.push([x.date, x.date, x.key]) }
+  return out
+}
+
 type Stay = { id: string; from: string; to: string; unassigned: boolean }
 /**
  * The Cloudbeds bookings that hold THIS room, taken from each booking's own room lines (a booking can hold several
@@ -291,6 +358,7 @@ export async function readRoom(room: string, from: string, to: string, pre?: Pre
   const stays = staysFor(r, cb)
   const ignored = (b: CbBlock) => st.ignore.some(x => x && b.reason.toLowerCase().includes(x.toLowerCase()))
   const nights: Night[] = []
+  const gWhoBy = await guestyWho()
   for (let t = ms(from); t <= ms(to); t += DAY) {
     const date = iso(t), g = days[date]
     const gOurs = isOurs(g.note) || g.refs.some(x => isOurs(x.note))
@@ -300,7 +368,11 @@ export async function readRoom(room: string, from: string, to: string, pre?: Pre
     const who = stay ? cb.res.find(x => x.id === stay.id)?.raw : null, whoSays = who ? [s(who.sourceName), s(who.guestName)].filter(Boolean).join(', ') : ''
     const on = blocks.filter(b => b.start <= date && b.end >= date)
     const cloudbeds: Night['cloudbeds'] = stay ? 'booked' : on.some(b => !isOurs(b.reason) && !ignored(b)) ? 'blocked' : on.some(b => isOurs(b.reason)) ? 'ours' : on.length ? 'ignored' : 'free'
-    nights.push({ date, guesty, cloudbeds, detail: [stay ? `Cloudbeds booking ${stay.id}${whoSays ? ' (' + whoSays + ')' : ''}${stay.unassigned ? ' (no room given yet)' : ''}` : '', on.map(b => `Cloudbeds block "${b.reason || b.type}"`).join(', '), gb ? 'Guesty booking' : guesty === 'blocked' ? `Guesty block${g.refs[0]?.reason ? ' "' + g.refs[0].reason + '"' : ''}` : ''].filter(Boolean).join(' · ') || undefined })
+    const gWho = gb ? (gWhoBy[s(g.reservationId)] || '') : guesty === 'blocked' ? clean(`Guesty block${g.refs[0]?.reason ? ' ' + g.refs[0].reason : ''}`) : ''
+    const hotelBlock = on.find(b => !isOurs(b.reason) && !ignored(b))
+    const cWho = stay ? cloudbedsWho(cb.res.find(x => x.id === stay.id), stay) : hotelBlock ? clean(`Cloudbeds block ${hotelBlock.reason || hotelBlock.type}`) : ''
+    const gNote = isOurs(g.note) ? s(g.note) : s(g.refs.find(x => isOurs(x.note))?.note)
+    nights.push({ date, guesty, cloudbeds, gWho: gWho || undefined, cWho: cWho || undefined, gNote: gNote || undefined, detail: [stay ? `Cloudbeds booking ${stay.id}${whoSays ? ' (' + whoSays + ')' : ''}${stay.unassigned ? ' (no room given yet)' : ''}` : '', on.map(b => `Cloudbeds block "${b.reason || b.type}"`).join(', '), gb ? 'Guesty booking' : guesty === 'blocked' ? `Guesty block${g.refs[0]?.reason ? ' "' + g.refs[0].reason + '"' : ''}` : ''].filter(Boolean).join(' · ') || undefined })
   }
   return { room: r, nights, blocks, ours: blocks.filter(b => isOurs(b.reason)) }
 }
@@ -316,7 +388,7 @@ const both = (n: Night) => n.guesty === 'booked' && n.cloudbeds === 'booked'
  * the whole-year pass, which sees everything. A block of ours that reaches outside the nights being looked at is
  * never removed here either: taking it off would open nights nobody looked at.
  */
-function plan(R: { nights: Night[]; ours: CbBlock[] }, from: string, to: string, protect = false) {
+function plan(R: { nights: Night[]; ours: CbBlock[] }, from: string, to: string, protect = false, labels = true) {
   const today = todayET()
   // CLOUDBEDS REFUSES A BLOCK ON A NIGHT THAT IS ALREADY BLOCKED (tested live, 2026-11-25). So a night under one of
   // the hotel's blanket blocks needs nothing from us and gets nothing; and a block of ours is never laid over another.
@@ -329,14 +401,22 @@ function plan(R: { nights: Night[]; ours: CbBlock[] }, from: string, to: string,
   // the nights being looked at, nothing comes off.
   const removeCb = protect ? [] : inWin.filter(b => !edge(b) && nightsOf(b).some(d => !wanted.has(d)))
   const kept = new Set<string>(); for (const b of inWin) if (!removeCb.includes(b)) for (const d of nightsOf(b)) kept.add(d)
+  const byDate = new Map(R.nights.map(n => [n.date, n] as const))
+  const of = (ds: string[]) => ds.map(d => byDate.get(d)).filter(Boolean) as Night[]
+  // LABELS TO PUT RIGHT (whole-year passes only): a block of ours that is staying, whose words are not the guest's
+  // details it should carry; and a night of ours in Guesty likewise. Nothing is opened or released to do it.
+  const relabelCb = protect || !labels ? [] : inWin.filter(b => !removeCb.includes(b) && !edge(b) && !same(b.reason, reasonFor(of(nightsOf(b))))).map(b => ({ block: b, reason: reasonFor(of(nightsOf(b))) }))
+  const relabelGy = protect || !labels ? [] as [string, string, string][] : runsBy(R.nights.filter(n => n.guesty === 'ours' && cHolds(n) && !same(n.gNote, noteFor(n))).map(n => ({ date: n.date, key: noteFor(n) })))
   return {
-    removeCb, addCb: runs(Array.from(wanted).filter(d => !kept.has(d))),
-    close: runs(R.nights.filter(n => cHolds(n) && n.guesty === 'free').map(n => n.date)),
+    // One block a stay, so each carries its own guest: back-to-back stays are two blocks, not one long one.
+    removeCb, addCb: runsBy(Array.from(wanted).filter(d => !kept.has(d)).map(d => ({ date: d, key: reasonFor(of([d])) }))),
+    close: runsBy(R.nights.filter(n => cHolds(n) && n.guesty === 'free').map(n => ({ date: n.date, key: noteFor(n) }))),
+    relabelCb, relabelGy,
     open: protect ? [] as [string, string][] : runs(R.nights.filter(n => !cHolds(n) && n.guesty === 'ours').map(n => n.date)),
     conflicts: R.nights.filter(both),
   }
 }
-const count = (rs: [string, string][]) => rs.reduce((a, [x, y]) => a + (ms(y) - ms(x)) / DAY + 1, 0)
+const count = (rs: [string, string, ...string[]][]) => rs.reduce((a, [x, y]) => a + (ms(y) - ms(x)) / DAY + 1, 0)
 
 async function setPending(room: string, error: string | null) {
   await patch(c => { const p = { ...c.pending }; if (error == null) delete p[room]; else p[room] = { since: p[room]?.since || new Date().toISOString(), tries: (p[room]?.tries || 0) + 1, error: error.slice(0, 240) }; return { pending: p } }).catch(() => null)
@@ -394,9 +474,15 @@ export async function reconcileRoom(room: string, from: string, to: string, by: 
   if (dry) { const R = await readRoom(room, from, to, pre), p = plan(R, from, to, opts.protect); return { room, did: describe(room, p), conflicts: says(p), nights: R.nights, ms: Date.now() - t0 } }
   // The shared read, if it is under a minute old: when it shows nothing to do and no double booking, the room is done without a lock or a write.
   const shared = pre?.cb && pre?.gy && Date.now() - pre.cb.at < 60_000 ? pre : undefined
+  // GUEST DETAILS ON THE BLOCKS are put right a few rooms a pass (labelBudget), so the first passes after they were
+  // introduced do not rewrite every block in the hotel at once; and never for a room where they did not take (labelOff).
+  const stNow = pre?.st || await linkSettings()
+  const labels = !opts.protect && !stNow.labelOff.includes(room) && (!opts.labelBudget || opts.labelBudget.left > 0)
+  const onlyLabels = (p: ReturnType<typeof plan>) => (p.relabelCb.length || p.relabelGy.length) && !p.addCb.length && !p.removeCb.length && !p.close.length && !p.open.length
   if (shared) {
     try {
-      const R = await readRoom(room, from, to, shared), p = plan(R, from, to, opts.protect)
+      const R = await readRoom(room, from, to, shared), p = plan(R, from, to, opts.protect, labels)
+      if (onlyLabels(p) && opts.labelBudget) opts.labelBudget.left--
       if (!describe(room, p).length) {
         // Nothing to write. A double booking is told to a person (once per night it starts on) and the room is left alone:
         // it used to take the lock and read both systems again on every pass, for every double-booked room.
@@ -410,7 +496,7 @@ export async function reconcileRoom(room: string, from: string, to: string, by: 
   try {
     // Inside the lock the read is always fresh: what was read before the lock may be what the other run just changed.
     const R = await readRoom(room, from, to, base)
-    const p = plan(R, from, to, opts.protect)
+    const p = plan(R, from, to, opts.protect, labels)
     const did = describe(room, p), conflicts = says(p)
     if (p.conflicts.length) await tellDouble(room, p.conflicts)
     // THE CEILING, on anything that runs by itself: a run about to hold more than CLOSE_CAP nights on either side stops and asks a person.
@@ -428,9 +514,15 @@ export async function reconcileRoom(room: string, from: string, to: string, by: 
     const failed: string[] = []
     const each = async (label: string, f: () => Promise<unknown>) => { try { await attempt(label, f) } catch (e: any) { failed.push(String(e?.message || e).slice(0, 200)) } }
     for (const b of p.removeCb) await each(`Cloudbeds unblock ${room} ${b.start}→${b.end}`, () => cbUnblock(b.id))
-    for (const [a, b] of p.addCb) await each(`Cloudbeds block ${room} ${a}→${b}`, () => cbBlockRoom(cbRoom, a, b, `${MARK} · held in Guesty`))
-    for (const [a, b] of p.close) await each(`Guesty close ${room} ${a}→${b}`, () => gyBlock(R.room.listingId, a, b, `${MARK} · held in Cloudbeds`))
+    for (const [a, b, reason] of p.addCb) await each(`Cloudbeds block ${room} ${a}→${b}`, () => cbBlockRoom(cbRoom, a, b, reason))
+    for (const [a, b, text] of p.close) await each(`Guesty close ${room} ${a}→${b}`, () => gyBlock(R.room.listingId, a, b, text))
     for (const [a, b] of p.open) await each(`Guesty open ${room} ${a}→${b}`, () => gyOpen(R.room.listingId, a, b))
+    // Guest details on blocks that are staying: the words change, the nights stay held. A label that will not go on
+    // is not a failure of the link, so it never leaves the room pending; it is noted and the room is left as it is.
+    const unlabelled: string[] = []
+    const label = async (what: string, f: () => Promise<unknown>) => { try { await attempt(what, f) } catch (e: any) { unlabelled.push(String(e?.message || e).slice(0, 160)) } }
+    for (const x of p.relabelCb) await label(`Cloudbeds label ${room} ${x.block.start}→${x.block.end}`, () => cbRelabel(x.block, cbRoom, x.reason))
+    for (const [a, b, text] of p.relabelGy) await label(`Guesty label ${room} ${a}→${b}`, () => gyBlock(R.room.listingId, a, b, text))
     let nights = R.nights, verified = true
     if (failed.length) {
       await note(room, [...did, `${failed.length} OF THESE REFUSED: ${failed.join(' | ')}`].join(' · '), by)
@@ -438,9 +530,16 @@ export async function reconcileRoom(room: string, from: string, to: string, by: 
     }
     if (did.length) {
       // READ IT BACK. What was written has to be there; if the rule would still do something, it did not take.
-      const after = await readRoom(room, from, to, base), left = plan(after, from, to, opts.protect)
+      const after = await readRoom(room, from, to, base), left = plan(after, from, to, opts.protect, labels)
       nights = after.nights
       verified = !left.addCb.length && !left.removeCb.length && !left.close.length && !left.open.length
+      // A label that was written and still reads as wrong would be written again on every pass, for ever. It is
+      // tried once; if it did not take, guest details are switched off for this room and a person is told.
+      if ((p.relabelCb.length || p.relabelGy.length) && (unlabelled.length || left.relabelCb.length || left.relabelGy.length)) {
+        await patch(c => ({ labelOff: Array.from(new Set([...c.labelOff, room])) })).catch(() => null)
+        await note(room, `Guest details did not go on for this room and are switched off for it${unlabelled.length ? ': ' + unlabelled.join(' | ') : ' (written, but they read back differently)'}. The blocks themselves are in place.`, by)
+        await alert(`label|${room}`, `Calendar link: guest details did not go on for room ${room}`, `The link tried to write the guest's details on room ${room}'s blocks and they did not take. The blocks are in place and the calendars match; only the words are missing.`)
+      }
       await note(room, [...did, ...conflicts.map(c => 'DOUBLE BOOKING ' + c), verified ? '' : 'NOT CONFIRMED on read-back'].filter(Boolean).join(' · '), by)
       if (!verified) { await alert(`verify|${room}|${new Date().toISOString().slice(0, 13)}`, `Calendar link: room ${room} did not confirm`, `A change was written for room ${room} but reading it back did not show it. It is being retried; check the room in both systems.`); throw new Error('Written, but the read-back did not show it.') }
     }
@@ -457,6 +556,7 @@ function describe(room: string, p: ReturnType<typeof plan>): string[] {
   return [
     ...p.addCb.map(([a, b]) => `Cloudbeds: blocked room ${room} ${a} → ${b} (held in Guesty)`), ...p.removeCb.map(b => `Cloudbeds: removed block ${b.start} → ${b.end}`),
     ...p.close.map(([a, b]) => `Guesty: closed ${a} → ${b} (held in Cloudbeds)`), ...p.open.map(([a, b]) => `Guesty: opened ${a} → ${b}`),
+    ...p.relabelCb.map(x => `Cloudbeds: guest details put on the block ${x.block.start} → ${x.block.end}`), ...p.relabelGy.map(([a, b]) => `Guesty: guest details put on ${a} → ${b}`),
   ]
 }
 
@@ -528,12 +628,13 @@ export async function reconcileLinked(by: string, days = HORIZON_DAYS, window?: 
   try {
     const map = await roomMap()
     // A whole-year pass that was asked to "look again" while it ran goes round again before letting go (twice at most).
+    const budget = { left: 8 }   // rooms a pass that may have guest details put on blocks already in place
     for (let round = 0; round < 3; round++) {
       if (round) { did.length = 0; conflicts.length = 0; errors.length = 0 }
       const [cb, gy] = await Promise.all([readCloudbeds(from, to, opts.protect ? 35 : undefined), readGuesty(st.rooms.map(r => map[r]?.listingId).filter(Boolean) as string[], from, to)])
       for (let i = 0; i < st.rooms.length; i += 2) {
         await Promise.all(st.rooms.slice(i, i + 2).map(async room => {
-          try { const r = await reconcileRoom(room, from, to, by, false, { map, st, cb, gy }, opts); did.push(...r.did.map(x => `${room}: ${x}`)); conflicts.push(...r.conflicts.map(x => `${room}: ${x}`)) }
+          try { const r = await reconcileRoom(room, from, to, by, false, { map, st, cb, gy }, { ...opts, labelBudget: budget }); did.push(...r.did.map(x => `${room}: ${x}`)); conflicts.push(...r.conflicts.map(x => `${room}: ${x}`)) }
           catch (e: any) { errors.push(`${room}: ${String(e?.message || e).slice(0, 160)}`) }
         }))
       }

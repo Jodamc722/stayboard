@@ -110,6 +110,19 @@ export async function cbPostV<T = any>(version: string, endpoint: string, params
   return j as T
 }
 
+/** One PUT on a versioned endpoint (form-encoded): changing a room block's reason in place. */
+export async function cbPutV<T = any>(version: string, endpoint: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<T> {
+  const cfg = cloudbedsConfig()
+  const body = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) if (v != null && v !== '') body.set(k, String(v))
+  const base = API_BASE.replace(/v1\.\d+$/, version)
+  const q = cfg.propertyId ? `?propertyID=${encodeURIComponent(cfg.propertyId)}` : ''
+  const r = await fetch(`${base}/${endpoint}${q}`, { method: 'PUT', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', ...(await authHeaders()) }, body, cache: 'no-store' })
+  const j: any = await r.json().catch(() => ({}))
+  if (!r.ok || j.success === false) throw new Error(`Cloudbeds ${endpoint}: ${j.message || j.error || `HTTP ${r.status}`}`)
+  return j as T
+}
+
 /** One DELETE on a versioned endpoint (room blocks). */
 export async function cbDeleteV<T = any>(version: string, endpoint: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<T> {
   const cfg = cloudbedsConfig()
