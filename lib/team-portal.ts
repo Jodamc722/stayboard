@@ -1,0 +1,284 @@
+// THE TEAM PORTAL — the rest of one person's page (Jon, 2026-12-07): "a robust system / portal. We can
+// upload their documents, see their training, see all their cleans completed, the inspections
+// completed post their clean, all their tasks and KPIs, their schedule, hours worked based on
+// Homebase. Should be smart."
+//
+// lib/team-member builds the onboarding, training, schedule, tasks and hours. This file adds:
+//
+//   DETAILS    who they are at work: title, agency, how they are employed, hire date, birthday, notes.
+//              `fillDetails` reads the staff roster and Homebase and fills only what is EMPTY.
+//   CLEANS     every departure clean they finished in the last 30 days, each with the inspection that
+//              was done in that unit afterwards (within three days, before anyone cleaned it again).
+//   KPIS       counted from those rows; nothing is estimated. Time in Breezeway is not used.
+//   SIGNALS    plain sentences a manager can act on (late cleans, worked with no clock-in, misses that
+//              repeat, training overdue, missing contact details). Managers only.
+//   DOCUMENTS  files kept on a person in a private bucket. The person sees a file only when it is
+//              marked shared, or when they uploaded it themselves.
+import 'server-only'
+import { supabaseAdmin } from './supabase-admin'
+import { nameMatches } from './person-name'
+import { getStaff, getAgencies } from './staffing'
+import { getEmployees } from './homebase'
+import type { TaskRow } from './team-member'
+
+const str = (v: any) => (v == null ? '' : String(v))
+const clean = (v: any, n: number) => str(v).replace(/\s+/g, ' ').trim().slice(0, n)
+const isMissing = (e: any) => !!e && /does not exist|schema cache|could not find/i.test(str(e.message))
+export const DOC_BUCKET = 'team-docs'
+const DOC_MAX = 25 * 1024 * 1024
+
+// ---------------------------------------------------------------- details
+export type Details = { title: string | null; agency: string | null; employmentType: string | null; hiredOn: string | null; birthday: string | null; slackId: string | null; notes: string | null }
+const DETAIL_COLS = 'key,name,email,phone,market,lang,start_date,title,agency,employment_type,hired_on,birthday,slack_id,homebase_id,notes'
+export async function detailsFor(key: string, manager: boolean): Promise<Details> {
+  const blank: Details = { title: null, agency: null, employmentType: null, hiredOn: null, birthday: null, slackId: null, notes: null }
+  try {
+    const { data, error } = await supabaseAdmin().from('training_people').select(DETAIL_COLS).eq('key', key).maybeSingle()
+    if (error || !data) return blank
+    const r = data as any
+    return { title: r.title ?? null, agency: r.agency ?? null, employmentType: r.employment_type ?? null, hiredOn: r.hired_on ?? null, birthday: r.birthday ?? null, slackId: r.slack_id ?? null, notes: manager ? (r.notes ?? null) : null }
+  } catch { return blank }
+}
+const EMPLOYMENT = ['w2', 'agency', 'vendor', 'contractor']
+/** A manager's edit of someone's details. Only the fields sent are touched; an empty string clears one. */
+export async function saveDetails(key: string, patch: Record<string, any>, by: string): Promise<{ ok: boolean; error?: string }> {
+  const p: Record<string, any> = {}
+  const text = (k: string, col: string, n: number) => { if (patch[k] !== undefined) p[col] = clean(patch[k], n) || null }
+  text('title', 'title', 80); text('agency', 'agency', 60); text('phone', 'phone', 40); text('notes', 'notes', 1200); text('market', 'market', 30)
+  if (patch.email !== undefined) {
+    const e = clean(patch.email, 160).toLowerCase()
+    if (e && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return { ok: false, error: 'That email does not look right.' }
+    p.email = e || null
+  }
+  if (patch.employmentType !== undefined) p.employment_type = EMPLOYMENT.indexOf(str(patch.employmentType)) >= 0 ? str(patch.employmentType) : null
+  for (const [k, col] of [['hiredOn', 'hired_on'], ['startDate', 'start_date']] as [string, string][]) {
+    if (patch[k] === undefined) continue
+    const v = str(patch[k])
+    if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) return { ok: false, error: 'Dates are year-month-day.' }
+    p[col] = v || null
+  }
+  if (patch.birthday !== undefined) {
+    const v = str(patch.birthday).trim()
+    if (v && !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v)) return { ok: false, error: 'Birthday is month-day, like 03-14.' }
+    p.birthday = v || null
+  }
+  if (patch.lang !== undefined) p.lang = patch.lang === 'es' ? 'es' : 'en'
+  if (!Object.keys(p).length) return { ok: true }
+  p.details_at = new Date().toISOString()
+  const { error } = await supabaseAdmin().from('training_people').update(p).eq('key', key)
+  if (error) return { ok: false, error: isMissing(error) ? 'Run migration 185 in Supabase first.' : error.message }
+  try { await supabaseAdmin().from('team_activity').insert({ person_key: key, kind: 'details', detail: { fields: Object.keys(p).filter(k => k !== 'details_at') }, by }) } catch {}
+  return { ok: true }
+}
+
+/** Fill what is EMPTY on everyone from the staff roster and Homebase. Never overwrites something a person typed. */
+export async function fillDetails(by: string): Promise<{ ok: true; people: number; filled: Record<string, number>; homebase: string }> {
+  const db = supabaseAdmin()
+  const { data } = await db.from('training_people').select(DETAIL_COLS)
+  const people = (data || []) as any[]
+  const [staff, agencies] = await Promise.all([getStaff(true).catch(() => []), getAgencies(true).catch(() => [])])
+  let emps: Awaited<ReturnType<typeof getEmployees>> = []
+  let homebase = 'read'
+  try { emps = await getEmployees() } catch (e: any) { homebase = 'Homebase did not answer: ' + str(e?.message || e).slice(0, 100) }
+  const agencyLabel = (k: string | null) => (k ? agencies.find(a => a.key === k)?.label || k : null)
+  const filled: Record<string, number> = {}
+  const bump = (k: string) => { filled[k] = (filled[k] || 0) + 1 }
+  for (const r of people) {
+    const name = str(r.name)
+    const st = staff.find(s => s.active && s.name.toLowerCase() === name.toLowerCase()) || staff.find(s => s.active && nameMatches(s.name, name))
+    // Homebase: an exact two-sided match only. A first name alone is not enough to copy contact details.
+    const hb = emps.filter(e => e.active && nameMatches(e.name, name) && e.name.trim().split(/\s+/).length > 1)
+    const e = hb.length === 1 ? hb[0] : null
+    const p: Record<string, any> = {}
+    const set = (col: string, v: any, label: string) => { if ((r[col] == null || r[col] === '') && v != null && v !== '') { p[col] = v; bump(label) } }
+    if (st) {
+      set('title', st.title || st.role, 'title')
+      set('agency', agencyLabel(st.agency), 'agency')
+      set('employment_type', st.employmentType && EMPLOYMENT.indexOf(st.employmentType) >= 0 ? st.employmentType : null, 'employment')
+    }
+    if (e) {
+      set('email', e.email ? e.email.toLowerCase() : null, 'email')
+      set('phone', e.phone, 'phone')
+      set('hired_on', e.hiredOn, 'hire date')
+      set('homebase_id', e.id, 'homebase link')
+      if (!p.title) set('title', e.role, 'title')
+    }
+    if (!Object.keys(p).length) continue
+    p.details_at = new Date().toISOString()
+    const { error } = await db.from('training_people').update(p).eq('key', r.key)
+    if (!error) { try { await db.from('team_activity').insert({ person_key: r.key, kind: 'details', detail: { fields: Object.keys(p).filter(k => k !== 'details_at'), source: 'roster + homebase' }, by }) } catch {} }
+  }
+  return { ok: true, people: people.length, filled, homebase }
+}
+
+// ---------------------------------------------------------------- cleans + the inspection after each
+export type CleanInspection = { taskId: string; at: string | null; inspector: string | null; score: number | null; passRate: number | null; misses: { en: string; es: string | null }[]; kind: string | null }
+export type CleanRow = { id: string; date: string; unit: string; finishedAt: string | null; late: boolean; inspection: CleanInspection | null }
+const ARRIVAL_HOUR = 16
+const etHM = (iso: string) => { const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hour12: false }).formatToParts(new Date(iso)); const g = (t: string) => Number(p.find(x => x.type === t)?.value || 0); return (g('hour') % 24) * 60 + g('minute') }
+const etDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(iso))
+
+export async function cleansFor(tasks: TaskRow[], today: string, allow: string[] | null): Promise<CleanRow[]> {
+  const mine = tasks.filter(t => t.clean && t.status === 'done' && t.date <= today).sort((a, b) => (b.finishedAt || b.date).localeCompare(a.finishedAt || a.date))
+  if (!mine.length) return []
+  const ids = Array.from(new Set(mine.map(t => t.listingId).filter(Boolean))) as string[]
+  let insp: any[] = []
+  if (ids.length) {
+    try {
+      const first = mine[mine.length - 1].date
+      for (let i = 0; i < ids.length; i += 150) {
+        const { data } = await supabaseAdmin().from('inspection_results').select('task_id,listing_id,finished_at,inspector,score,pass_rate,misses,kind').in('listing_id', ids.slice(i, i + 150)).gte('finished_at', first + 'T00:00:00Z').order('finished_at')
+        insp = insp.concat((data || []) as any[])
+      }
+    } catch { /* inspections not synced: the cleans still list */ }
+  }
+  // Each inspection belongs to the most recent clean in that unit before it, by anyone; here only OUR cleans are
+  // known, so an inspection is given to our clean when it follows it within three days and no later clean of ours
+  // in the same unit sits between them.
+  const used: Record<string, boolean> = {}
+  const asc = mine.slice().reverse()
+  const found: Record<string, CleanInspection> = {}
+  for (let i = 0; i < asc.length; i++) {
+    const c = asc[i]
+    const from = c.finishedAt || (c.date + 'T12:00:00Z')
+    const next = asc.slice(i + 1).find(x => x.listingId === c.listingId)
+    const until = new Date(new Date(from).getTime() + 3 * 864e5).toISOString()
+    const hit = insp.find(r => !used[str(r.task_id)] && str(r.listing_id) === c.listingId && str(r.finished_at) > from && str(r.finished_at) <= until && (!next || str(r.finished_at) < (next.finishedAt || next.date + 'T12:00:00Z')))
+    if (!hit) continue
+    used[str(hit.task_id)] = true
+    if (allow && allow.indexOf(str(hit.task_id)) < 0) continue
+    found[c.id] = {
+      taskId: str(hit.task_id), at: hit.finished_at ?? null, inspector: hit.inspector ?? null,
+      score: hit.score == null ? null : Number(hit.score), passRate: hit.pass_rate == null ? null : Number(hit.pass_rate), kind: hit.kind ?? null,
+      misses: (Array.isArray(hit.misses) ? hit.misses : []).map((m: any) => ({ en: clean(m?.item_en, 160), es: clean(m?.item_es, 160) || null })).filter((m: any) => m.en),
+    }
+  }
+  return mine.map(t => ({
+    id: t.id, date: t.date, unit: t.unit, finishedAt: t.finishedAt,
+    // Late = finished after 4 pm, arrival time, on the day it was scheduled (or on a later day).
+    late: !!t.finishedAt && (etDay(t.finishedAt) > t.date || etHM(t.finishedAt) > ARRIVAL_HOUR * 60),
+    inspection: found[t.id] || null,
+  }))
+}
+
+// ---------------------------------------------------------------- KPIs + signals
+export type Kpis = {
+  cleans30: number; tasks30: number; onTime: number | null; lateCleans: number
+  inspected: number; inspScore: number | null; inspPass: number | null; missCount: number; topMisses: { en: string; es: string | null; n: number }[]
+  hoursThisWeek: number | null; hoursLastWeek: number | null; hours14: number | null; daysWorked14: number | null; noClockDays: string[]
+  trainingDone: number; trainingTotal: number; trainingLate: number
+}
+export type Signal = { tone: 'bad' | 'warn' | 'good' | 'info'; text: string }
+export function kpisFor(inp: {
+  tasks: TaskRow[]; cleans: CleanRow[]; today: string
+  hours: { ok: boolean; days: { date: string; hours: number }[]; thisWeek: number; lastWeek: number; last14: number }
+  training: { done: number; total: number; late: number }
+}): Kpis {
+  const { tasks, cleans, today, hours } = inp
+  const done = tasks.filter(t => t.status === 'done' && t.date <= today)
+  const timed = cleans.filter(c => c.finishedAt)
+  const late = timed.filter(c => c.late).length
+  const ins = cleans.map(c => c.inspection).filter(Boolean) as CleanInspection[]
+  const scored = ins.filter(i => i.score != null), passed = ins.filter(i => i.passRate != null)
+  const tally: Record<string, { en: string; es: string | null; n: number }> = {}
+  for (const i of ins) for (const m of i.misses) { const k = m.en.toLowerCase(); tally[k] = tally[k] || { en: m.en, es: m.es, n: 0 }; tally[k].n++ }
+  const d14 = new Date(today + 'T12:00:00Z'); d14.setUTCDate(d14.getUTCDate() - 13)
+  const from14 = d14.toISOString().slice(0, 10)
+  const worked: Record<string, number> = {}
+  for (const d of hours.days) if (d.date >= from14 && d.date <= today) worked[d.date] = (worked[d.date] || 0) + d.hours
+  const taskDays = Array.from(new Set(done.filter(t => t.date >= from14 && t.date < today).map(t => t.date)))
+  return {
+    cleans30: cleans.length, tasks30: done.length,
+    onTime: timed.length ? (timed.length - late) / timed.length : null, lateCleans: late,
+    inspected: ins.length,
+    inspScore: scored.length ? Math.round(scored.reduce((s, i) => s + (i.score || 0), 0) / scored.length * 10) / 10 : null,
+    inspPass: passed.length ? passed.reduce((s, i) => s + (i.passRate || 0), 0) / passed.length : null,
+    missCount: ins.reduce((s, i) => s + i.misses.length, 0),
+    topMisses: Object.keys(tally).map(k => tally[k]).sort((a, b) => b.n - a.n).slice(0, 4),
+    hoursThisWeek: hours.ok ? hours.thisWeek : null, hoursLastWeek: hours.ok ? hours.lastWeek : null, hours14: hours.ok ? hours.last14 : null,
+    daysWorked14: hours.ok ? Object.keys(worked).filter(d => worked[d] > 0).length : null,
+    // Finished work on a day with no Homebase punch at all (the hours window starts last Sunday week).
+    noClockDays: hours.ok ? taskDays.filter(d => !worked[d]).sort() : [],
+    trainingDone: inp.training.done, trainingTotal: inp.training.total, trainingLate: inp.training.late,
+  }
+}
+export function signalsFor(k: Kpis, who: { email: string | null; phone: string | null; invitedAt: string | null; track: string | null; hiredOn: string | null; title: string | null }, openIssues: number): Signal[] {
+  const out: Signal[] = []
+  if (openIssues) out.push({ tone: 'bad', text: `${openIssues} retraining open. They have not finished redoing it.` })
+  if (k.lateCleans) out.push({ tone: k.lateCleans >= 3 ? 'bad' : 'warn', text: `${k.lateCleans} of ${k.cleans30} departure cleans finished after 4 pm in the last 30 days.` })
+  if (k.noClockDays.length) out.push({ tone: 'warn', text: `Finished tasks on ${k.noClockDays.length} day${k.noClockDays.length === 1 ? '' : 's'} with no Homebase clock-in (${k.noClockDays.map(d => d.slice(5)).join(', ')}).` })
+  const rep = k.topMisses.filter(m => m.n >= 2)
+  if (rep.length) out.push({ tone: 'warn', text: `Missed more than once on inspection: ${rep.map(m => `${m.en} (${m.n})`).join('; ')}.` })
+  if (k.inspPass != null && k.inspPass < 0.85 && k.inspected >= 2) out.push({ tone: 'warn', text: `Inspections after their cleans pass ${Math.round(k.inspPass * 100)}% of items.` })
+  if (k.cleans30 >= 8 && !k.inspected) out.push({ tone: 'info', text: `${k.cleans30} cleans in 30 days and none was inspected afterwards.` })
+  if (k.trainingLate) out.push({ tone: 'warn', text: `${k.trainingLate} training lesson${k.trainingLate === 1 ? ' is' : 's are'} past due.` })
+  else if (k.trainingTotal && k.trainingDone === k.trainingTotal) out.push({ tone: 'good', text: 'All training and quizzes done.' })
+  if (k.onTime === 1 && k.cleans30 >= 8) out.push({ tone: 'good', text: `Every one of ${k.cleans30} departure cleans finished before 4 pm.` })
+  if (k.inspPass != null && k.inspPass >= 0.95 && k.inspected >= 3) out.push({ tone: 'good', text: `Inspections after their cleans pass ${Math.round(k.inspPass * 100)}% of items.` })
+  const gaps = [!who.email ? 'email' : null, !who.phone ? 'phone' : null, !who.title ? 'job title' : null, !who.hiredOn ? 'hire date' : null].filter(Boolean)
+  if (gaps.length) out.push({ tone: 'info', text: `Missing on file: ${gaps.join(', ')}.` })
+  if (who.track && !who.invitedAt) out.push({ tone: 'info', text: who.email ? 'Not invited yet. They have not been sent their portal.' : 'Not invited yet, and there is no email to send it to.' })
+  return out
+}
+
+// ---------------------------------------------------------------- documents
+export const DOC_KINDS = ['id', 'agreement', 'tax', 'certification', 'agency', 'writeup', 'other'] as const
+export type DocRow = { id: string; kind: string; title: string; mime: string | null; size: number | null; shared: boolean; bySelf: boolean; expiresOn: string | null; uploadedBy: string | null; createdAt: string; url: string | null }
+async function ensureDocBucket(): Promise<void> {
+  const sb = supabaseAdmin()
+  const { data } = await sb.storage.getBucket(DOC_BUCKET)
+  if (data) return
+  const { error } = await sb.storage.createBucket(DOC_BUCKET, { public: false, fileSizeLimit: DOC_MAX })
+  if (error && !/already exists/i.test(error.message || '')) throw new Error('storage bucket: ' + error.message)
+}
+export async function docsFor(key: string, manager: boolean): Promise<DocRow[]> {
+  try {
+    const db = supabaseAdmin()
+    const q = db.from('team_documents').select('*').eq('person_key', key).is('removed_at', null).order('created_at', { ascending: false }).limit(100)
+    const { data, error } = await q
+    if (error) return []
+    let rows = (data || []) as any[]
+    if (!manager) rows = rows.filter(r => r.shared === true || r.by_self === true)
+    const urls: Record<string, string> = {}
+    if (rows.length) {
+      const { data: signed } = await db.storage.from(DOC_BUCKET).createSignedUrls(rows.map(r => str(r.path)), 15 * 60)
+      for (const s of (signed || []) as any[]) if (s?.path && s?.signedUrl) urls[s.path] = s.signedUrl
+    }
+    return rows.map(r => ({ id: str(r.id), kind: str(r.kind), title: str(r.title), mime: r.mime ?? null, size: r.size_bytes == null ? null : Number(r.size_bytes), shared: r.shared === true, bySelf: r.by_self === true, expiresOn: r.expires_on ?? null, uploadedBy: r.uploaded_by ?? null, createdAt: str(r.created_at), url: urls[str(r.path)] || null }))
+  } catch { return [] }
+}
+const OK_EXT = ['pdf', 'jpg', 'jpeg', 'png', 'heic', 'webp', 'doc', 'docx']
+export async function signDocUpload(key: string, filename: string): Promise<{ ok: true; path: string; signedUrl: string; token: string } | { ok: false; error: string }> {
+  const ext = (str(filename).match(/\.([a-z0-9]{2,5})$/i)?.[1] || '').toLowerCase()
+  if (OK_EXT.indexOf(ext) < 0) return { ok: false, error: 'PDF, photo or Word files only.' }
+  try {
+    await ensureDocBucket()
+    const path = `${key.replace(/[^a-z0-9-]+/gi, '_')}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.${ext}`
+    const { data, error } = await supabaseAdmin().storage.from(DOC_BUCKET).createSignedUploadUrl(path)
+    if (error || !data) return { ok: false, error: error?.message || 'could not start the upload' }
+    return { ok: true, path, signedUrl: (data as any).signedUrl, token: (data as any).token }
+  } catch (e: any) { return { ok: false, error: str(e?.message || e) } }
+}
+export async function addDoc(key: string, inp: { path: string; title: string; kind?: string; shared?: boolean; expiresOn?: string | null; mime?: string | null; size?: number | null }, by: string, bySelf: boolean): Promise<{ ok: boolean; error?: string }> {
+  const path = str(inp.path)
+  if (path.indexOf(key.replace(/[^a-z0-9-]+/gi, '_') + '/') !== 0) return { ok: false, error: 'That file does not belong to this person.' }
+  const title = clean(inp.title, 120)
+  if (!title) return { ok: false, error: 'Give the file a name.' }
+  const size = Number(inp.size) || null
+  if (size && size > DOC_MAX) return { ok: false, error: 'Files up to 25 MB.' }
+  const kind = (DOC_KINDS as readonly string[]).indexOf(str(inp.kind)) >= 0 ? str(inp.kind) : 'other'
+  const expires = /^\d{4}-\d{2}-\d{2}$/.test(str(inp.expiresOn)) ? str(inp.expiresOn) : null
+  const { error } = await supabaseAdmin().from('team_documents').insert({ person_key: key, kind, title, path, mime: clean(inp.mime, 80) || null, size_bytes: size, shared: bySelf ? true : inp.shared === true, expires_on: expires, uploaded_by: by, by_self: bySelf })
+  if (error) return { ok: false, error: isMissing(error) ? 'Run migration 185 in Supabase first.' : error.message }
+  try { await supabaseAdmin().from('team_activity').insert({ person_key: key, kind: 'document', detail: { title, kind, bySelf }, by: bySelf ? null : by }) } catch {}
+  return { ok: true }
+}
+export async function setDocShared(key: string, id: string, shared: boolean): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabaseAdmin().from('team_documents').update({ shared }).eq('id', id).eq('person_key', key)
+  return error ? { ok: false, error: error.message } : { ok: true }
+}
+/** Taken off the list, never erased: the file stays in storage and the row keeps who removed it. */
+export async function removeDoc(key: string, id: string, by: string): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabaseAdmin().from('team_documents').update({ removed_at: new Date().toISOString(), removed_by: by }).eq('id', id).eq('person_key', key)
+  return error ? { ok: false, error: error.message } : { ok: true }
+}

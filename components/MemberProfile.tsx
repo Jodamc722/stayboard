@@ -8,6 +8,7 @@
 // 'manager' — read the same page, plus the issues and the activity log). Tabs are buttons, never
 // a drop-down. English / Spanish throughout.
 import { useState, type ReactNode } from 'react'
+import { PersonHeader, KpiBoard, Signals, CleansTab, DocsTab, DetailsCard } from '@/components/MemberPortal'
 import { Check, Play, BookOpen, FileText, ChevronDown, Loader2, Circle, CalendarDays, ClipboardCheck, GraduationCap, ExternalLink, AlertTriangle, RotateCcw } from 'lucide-react'
 
 export type Lang = 'en' | 'es'
@@ -36,9 +37,16 @@ export type Profile = {
   stats: { cleans30: number; tasks30: number; hours14: number; hoursPerClean: number | null; avgScore: number | null; avgPassRate: number | null; inspections: number; trainingDone: number; trainingTotal: number; quizzesPassed: number; openIssues: number }
   issues: { id: string; kind: string; note: string | null; ref: string | null; itemIds: string[]; status: string; createdBy: string | null; createdAt: string; closedAt: string | null }[]
   activity: { kind: string; detail: any; by: string | null; at: string }[]
+  portal: {
+    details: { title: string | null; agency: string | null; employmentType: string | null; hiredOn: string | null; birthday: string | null; slackId: string | null; notes: string | null }
+    cleans: { id: string; date: string; unit: string; finishedAt: string | null; late: boolean; inspection: { taskId: string; at: string | null; inspector: string | null; score: number | null; passRate: number | null; misses: { en: string; es: string | null }[]; kind: string | null } | null }[]
+    kpis: { cleans30: number; tasks30: number; onTime: number | null; lateCleans: number; inspected: number; inspScore: number | null; inspPass: number | null; missCount: number; topMisses: { en: string; es: string | null; n: number }[]; hoursThisWeek: number | null; hoursLastWeek: number | null; hours14: number | null; daysWorked14: number | null; noClockDays: string[]; trainingDone: number; trainingTotal: number; trainingLate: number }
+    signals: { tone: 'bad' | 'warn' | 'good' | 'info'; text: string }[]
+    docs: { id: string; kind: string; title: string; mime: string | null; size: number | null; shared: boolean; bySelf: boolean; expiresOn: string | null; uploadedBy: string | null; createdAt: string; url: string | null }[]
+  }
 }
 export type Act = (body: Record<string, any>) => Promise<any>
-type TabKey = 'home' | 'training' | 'schedule' | 'work' | 'inspections' | 'profile' | 'record'
+type TabKey = 'home' | 'training' | 'cleans' | 'schedule' | 'work' | 'inspections' | 'docs' | 'profile' | 'record'
 
 const APPS: { key: string; label: string; how: { en: string; es: string } }[] = [
   { key: 'homebase', label: 'Homebase', how: { en: 'Your schedule and hours. Clock in when you start, clock out when you finish.', es: 'Tu horario y horas. Marca entrada al empezar y salida al terminar.' } },
@@ -48,10 +56,10 @@ const APPS: { key: string; label: string; how: { en: string; es: string } }[] = 
 ]
 const T = {
   en: {
-    hi: 'Hi', tabs: { home: 'Home', training: 'Training', schedule: 'Schedule', work: 'Hours + tasks', inspections: 'Inspections', profile: 'Profile', record: 'Record' },
+    hi: 'Hi', tabs: { home: 'Home', training: 'Training', cleans: 'Cleans', schedule: 'Schedule', work: 'Hours + tasks', inspections: 'Inspections', docs: 'Documents', profile: 'Profile', record: 'Record' },
     onboarding: 'Your onboarding', onboarded: 'Onboarded', apps: 'Set up your apps', imIn: "I'm set up", setUp: 'Done', training: 'Training', todo: 'To do', done: 'Done',
     watch: 'Watch', markDone: 'Mark as done', takeQuiz: 'Take the quiz', quiz: 'Quiz', submit: 'Check my answers', passed: 'Passed', tryAgain: 'Not quite — the ones in red are wrong. Try again.', allRight: 'All correct. Done!',
-    handbook: 'Handbook', signIntro: 'I have read the Stay Hospitality employee handbook and I agree to follow it.', typeName: 'Type your full name', sign: 'Sign', signed: 'Signed',
+    handbook: 'Standards sign-off', signIntro: 'I have read the Stay Hospitality brand standards in this training and I agree to follow them.', typeName: 'Type your full name', sign: 'Sign', signed: 'Signed',
     due: 'Due', late: 'Late', redo: 'Redo', min: 'min', noVideo: 'The video is not ready in this language yet.', open: 'Open',
     schedule: 'Your schedule', noSchedule: 'No schedule posted yet. It shows here as soon as your manager posts the week.', off: 'Off',
     hours: 'Hours', thisWeek: 'This week', lastWeek: 'Last week', hoursErr: 'Hours are not available right now.', noHours: 'No hours yet.',
@@ -62,10 +70,10 @@ const T = {
     stepsLabel: 'steps', module: 'Module', more: 'More training', next: 'Up next', cont: 'Continue', allDone: 'Course complete', lessons: 'lessons',
   },
   es: {
-    hi: 'Hola', tabs: { home: 'Inicio', training: 'Capacitación', schedule: 'Horario', work: 'Horas + tareas', inspections: 'Inspecciones', profile: 'Perfil', record: 'Historial' },
+    hi: 'Hola', tabs: { home: 'Inicio', training: 'Capacitación', cleans: 'Limpiezas', schedule: 'Horario', work: 'Horas + tareas', inspections: 'Inspecciones', docs: 'Documentos', profile: 'Perfil', record: 'Historial' },
     onboarding: 'Tu incorporación', onboarded: 'Incorporado', apps: 'Configura tus apps', imIn: 'Ya estoy', setUp: 'Hecho', training: 'Capacitación', todo: 'Por hacer', done: 'Hecho',
     watch: 'Ver', markDone: 'Marcar como hecho', takeQuiz: 'Hacer la prueba', quiz: 'Prueba', submit: 'Revisar mis respuestas', passed: 'Aprobada', tryAgain: 'Casi — las rojas están mal. Inténtalo otra vez.', allRight: '¡Todo correcto!',
-    handbook: 'Manual', signIntro: 'He leído el manual del empleado de Stay Hospitality y acepto seguirlo.', typeName: 'Escribe tu nombre completo', sign: 'Firmar', signed: 'Firmado',
+    handbook: 'Firma de estándares', signIntro: 'He leído los estándares de marca de Stay Hospitality en esta capacitación y acepto seguirlos.', typeName: 'Escribe tu nombre completo', sign: 'Firmar', signed: 'Firmado',
     due: 'Para', late: 'Vencido', redo: 'Repetir', min: 'min', noVideo: 'El video aún no está listo en este idioma.', open: 'Abrir',
     schedule: 'Tu horario', noSchedule: 'Aún no hay horario publicado. Aparece aquí cuando tu gerente publique la semana.', off: 'Libre',
     hours: 'Horas', thisWeek: 'Esta semana', lastWeek: 'Semana pasada', hoursErr: 'Las horas no están disponibles ahora.', noHours: 'Aún no hay horas.',
@@ -87,14 +95,15 @@ const Card = ({ children, className = '' }: { children: ReactNode; className?: s
 export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }: { data: Profile; lang: Lang; mode: 'self' | 'manager'; act: Act; onChanged: () => void; managerSlot?: ReactNode }) {
   const t = T[lang]
   const [tab, setTab] = useState<TabKey>(mode === 'self' && !data.onboarding.onboardedAt ? 'training' : 'home')
-  const tabs: TabKey[] = mode === 'manager' ? ['home', 'training', 'schedule', 'work', 'inspections', 'profile', 'record'] : ['home', 'training', 'schedule', 'work', 'inspections', 'profile']
+  const tabs: TabKey[] = mode === 'manager' ? ['home', 'training', 'cleans', 'schedule', 'work', 'inspections', 'docs', 'profile', 'record'] : ['home', 'training', 'cleans', 'schedule', 'work', 'inspections', 'docs', 'profile']
   const s = data.stats
   return (
     <div>
+      {mode === 'manager' ? <PersonHeader data={data} lang={lang} /> : null}
       <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
         {tabs.map(k => (
           <button key={k} type="button" onClick={() => setTab(k)} className={`shrink-0 rounded-full px-3 py-1.5 text-[12.5px] font-semibold ${tab === k ? 'bg-neutral-900 text-white' : 'bg-white border border-neutral-200 text-neutral-600'}`}>
-            {t.tabs[k]}{k === 'record' && s.openIssues ? ` · ${s.openIssues}` : ''}
+            {t.tabs[k]}{k === 'record' && s.openIssues ? ` · ${s.openIssues}` : ''}{k === 'docs' && data.portal.docs.length ? ` · ${data.portal.docs.length}` : ''}
           </button>
         ))}
       </div>
@@ -102,17 +111,15 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
       {tab === 'home' ? <>
         <NextUp data={data} lang={lang} onGo={() => setTab('training')} />
         {!data.onboarding.onboardedAt ? <Onboarding data={data} lang={lang} onGo={() => setTab('training')} /> : null}
-        <div className="grid grid-cols-2 gap-2 mt-4">
-          <Stat label={t.stats.cleans} value={String(s.cleans30)} />
-          <Stat label={t.stats.hours} value={data.hours.ok ? String(data.hours.thisWeek) : '—'} />
-          <Stat label={t.stats.score} value={s.avgScore != null ? `${s.avgScore} / 5` : '—'} sub={s.avgPassRate != null ? `${pct(s.avgPassRate)} ${t.pass.toLowerCase()}` : undefined} />
-          <Stat label={t.stats.training} value={`${s.trainingDone} / ${s.trainingTotal}`} />
-        </div>
+        <KpiBoard data={data} lang={lang} />
+        {mode === 'manager' ? <Signals data={data} lang={lang} /> : null}
         <ScheduleList data={data} lang={lang} compact />
         <TaskList title={t.today} rows={data.tasks.today} lang={lang} />
       </> : null}
 
       {tab === 'training' ? <TrainingTab data={data} lang={lang} mode={mode} act={act} onChanged={onChanged} /> : null}
+      {tab === 'cleans' ? <CleansTab data={data} lang={lang} /> : null}
+      {tab === 'docs' ? <DocsTab data={data} lang={lang} mode={mode} act={act} onChanged={onChanged} /> : null}
       {tab === 'schedule' ? <ScheduleList data={data} lang={lang} /> : null}
       {tab === 'work' ? <>
         <H>{t.hours}</H>
@@ -127,11 +134,7 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
         <TaskList title={t.recent} rows={data.tasks.recent} lang={lang} />
       </> : null}
       {tab === 'inspections' ? <Inspections data={data} lang={lang} mode={mode} /> : null}
-      {tab === 'profile' ? <Card className="mt-4 divide-y divide-neutral-100">
-        {([[t.profile.name, data.person.name], [t.profile.email, data.person.email], [t.profile.phone, data.person.phone], [t.profile.track, data.onboarding.trackLabel], [t.profile.market, data.person.market], [t.profile.start, day(data.onboarding.startDate, lang)], [t.profile.lang, data.person.lang === 'es' ? 'Español' : 'English']] as [string, string | null][]).map(([k, v]) => (
-          <div key={k} className="flex items-center gap-3 px-4 py-2.5 text-[13.5px]"><span className="w-28 text-neutral-500">{k}</span><span className="flex-1 text-neutral-900 break-all">{v || '—'}</span></div>
-        ))}
-      </Card> : null}
+      {tab === 'profile' ? <DetailsCard data={data} lang={lang} mode={mode} act={act} onChanged={onChanged} /> : null}
       {tab === 'record' && mode === 'manager' ? <>{managerSlot}<Record data={data} /></> : null}
     </div>
   )
@@ -295,7 +298,7 @@ function Item({ item, data, lang, mode, act, onChanged }: { item: TrainingRow; d
       </button>
       {open ? (
         <div className="px-3 pb-3 space-y-3">
-          {item.kind === 'video' ? (
+          {item.kind === 'video' && (url || !tx(item.body, lang)) ? (
             <div className="rounded-xl overflow-hidden bg-black">
               {url ? (external
                 ? <a href={url} target="_blank" rel="noopener noreferrer" onClick={view} className="block p-6 text-center text-white text-[14px] underline">{t.open} ↗</a>
@@ -413,7 +416,7 @@ function Inspections({ data, lang, mode }: { data: Profile; lang: Lang; mode: 's
 }
 
 const KIND: Record<string, string> = { red_button: 'Red-button', inspection: 'Inspection', guest: 'Guest issue', other: 'Other' }
-const ACT: Record<string, string> = { opened: 'Opened their page', watched: 'Watched', completed: 'Finished an item', quiz: 'Took a quiz', signed: 'Signed the handbook', step: 'App set up', invited: 'Invite emailed', onboard: 'Onboarding started', onboarded: 'Onboarded', issue: 'Issue logged', retrained: 'Retraining finished', schedule: 'Schedule emailed' }
+const ACT: Record<string, string> = { opened: 'Opened their page', watched: 'Watched', completed: 'Finished an item', quiz: 'Took a quiz', signed: 'Signed the standards', details: 'Details updated', document: 'Document added', step: 'App set up', invited: 'Invite emailed', onboard: 'Onboarding started', onboarded: 'Onboarded', issue: 'Issue logged', retrained: 'Retraining finished', schedule: 'Schedule emailed' }
 function Record({ data }: { data: Profile }) {
   const titleOf = (id: string) => { const i = data.training.find(x => x.id === id); return i ? i.title.en : 'an item' }
   return (

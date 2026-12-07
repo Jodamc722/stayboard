@@ -8,7 +8,7 @@ import { Loader2 } from 'lucide-react'
 import { MemberProfile, type Profile, type Lang } from '@/components/MemberProfile'
 
 const BAD = { en: 'This link is not valid. Ask your supervisor for a new one.', es: 'Este enlace no es válido. Pide uno nuevo a tu supervisor.' }
-const serif: React.CSSProperties = { fontFamily: "'Iowan Old Style','Palatino Linotype',Palatino,'New York',Georgia,ui-serif,serif", letterSpacing: '-0.01em' }
+const serif: React.CSSProperties = { fontFamily: "'Playfair Display','Iowan Old Style','Palatino Linotype',Georgia,ui-serif,serif", letterSpacing: '-0.01em' }
 
 export function LearnPage({ code, preview = false }: { code: string; preview?: boolean }) {
   const [data, setData] = useState<Profile | null>(null)
@@ -43,13 +43,21 @@ export function LearnPage({ code, preview = false }: { code: string; preview?: b
   if (err || !data) return <div className="min-h-[100dvh] bg-[#f6f4ef] px-6 py-16 text-center text-[15px] text-neutral-700">{BAD.en}<br /><span className="text-neutral-500">{BAD.es}</span></div>
 
   return (
-    <div className="min-h-[100dvh] bg-[#f6f4ef] text-neutral-900">
+    <div className="min-h-[100dvh] bg-[#f5f5f3] text-neutral-900" style={{ fontFamily: "'Montserrat',system-ui,sans-serif" }}>
       {preview ? <div className="sticky top-0 z-20 bg-neutral-900 text-white text-center text-[12.5px] font-semibold px-3 py-2">Preview of {data.person.name}'s portal. This is what they see. Nothing you tap here is saved.</div> : null}
-      <div className="max-w-md mx-auto px-4 py-6 pb-16">
+      {/* The Stay look: black, white, the logo. (Jon, 2026-11-10: "look at our logo, it's black".) */}
+      <div className="bg-black">
+        <div className="max-w-md mx-auto px-4 py-3 flex items-center justify-between">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/stay-logo-white.png" alt="Stay Hospitality" className="h-7 w-auto" />
+          <span className="text-[10.5px] font-bold uppercase tracking-[0.18em] text-white/60">{lang === 'es' ? 'Portal del equipo' : 'Team portal'}</span>
+        </div>
+      </div>
+      <div className="max-w-md mx-auto px-4 py-5 pb-16">
         <div className="flex items-start justify-between gap-3 mb-4">
           <div className="min-w-0">
             <h1 className="text-[26px] font-bold leading-tight" style={serif}>{lang === 'es' ? 'Hola' : 'Hi'}, {data.person.name.split(' ')[0]}</h1>
-            <p className="text-[13px] text-neutral-500 mt-0.5">{[data.onboarding.trackLabel, data.person.market].filter(Boolean).join(' · ') || 'Stay Hospitality'}</p>
+            <p className="text-[13px] text-neutral-500 mt-0.5">{[data.portal?.details?.title || data.onboarding.trackLabel, data.person.market].filter(Boolean).join(' · ') || 'Stay Hospitality'}</p>
           </div>
           <div className="inline-flex rounded-xl border border-neutral-300 overflow-hidden text-[12.5px] font-bold shrink-0">
             {(['en', 'es'] as Lang[]).map(l => <button key={l} type="button" onClick={() => pickLang(l)} className={`px-3 py-1.5 ${lang === l ? 'bg-neutral-900 text-white' : 'bg-white text-neutral-500'}`}>{l === 'en' ? 'EN' : 'ES'}</button>)}

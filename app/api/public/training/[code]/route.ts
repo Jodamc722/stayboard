@@ -4,10 +4,12 @@
 // capability; nothing here can list other people or the library.
 //
 //   GET                               their profile (lib/team-member profileFor, manager: false)
-//   POST { action, ... }              complete · view · lang · quiz · app · sign
+//   POST { action, ... }              complete · view · lang · quiz · app · sign · doc.sign · doc.add
 import { NextRequest, NextResponse } from 'next/server'
 import { personByCode, recordView, updatePerson } from '@/lib/training'
 import { profileFor, markDone, submitQuiz, setApp, signHandbook, logActivity } from '@/lib/team-member'
+
+import { signDocUpload, addDoc } from '@/lib/team-portal'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -57,6 +59,15 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
       }
       case 'sign': {
         const r = await signHandbook(p, String(body.name || ''))
+        return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+      }
+      // Their own files (an ID, a certificate): always visible to them and to their manager.
+      case 'doc.sign': {
+        const r = await signDocUpload(p.key, String(body.filename || ''))
+        return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+      }
+      case 'doc.add': {
+        const r = await addDoc(p.key, body.doc || {}, p.name, true)
         return NextResponse.json(r, { status: r.ok ? 200 : 400 })
       }
       default:

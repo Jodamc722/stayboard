@@ -56,7 +56,7 @@ export function ProfileSheet({ personKey, items, onClose, say }: { personKey: st
   useEffect(() => { load() }, [load])
   // The manager acts for the person only where it makes sense (ticking an app); quizzes and the signature stay theirs.
   const act = async (body: Record<string, any>) => {
-    if (body.action === 'app') return member({ ...body, personKey })
+    if (body.action === 'app' || body.action === 'details.save' || String(body.action).indexOf('doc.') === 0) return member({ ...body, personKey })
     throw new Error('Only they can do that, from their own page.')
   }
   const invite = async () => {

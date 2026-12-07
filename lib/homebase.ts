@@ -104,6 +104,8 @@ export type Employee = {
   role: string | null          // job title / position
   department: string | null
   wageRate: number | null      // $/hr on the employee record (not a punch)
+  phone?: string | null
+  hiredOn?: string | null      // YYYY-MM-DD when Homebase carries a hire date
   active: boolean
   extra: Record<string, string>
 }
@@ -213,6 +215,8 @@ export async function getEmployees(): Promise<Employee[]> {
       role: role != null ? String(role) : null,
       department: pick(e, 'department', 'dept') != null ? String(pick(e, 'department', 'dept')) : null,
       wageRate,
+      phone: pick(e, 'phone', 'phone_number') != null ? String(pick(e, 'phone', 'phone_number')) : null,
+      hiredOn: /^\d{4}-\d{2}-\d{2}/.test(String(pick(e, 'hired_at', 'hire_date') || '')) ? String(pick(e, 'hired_at', 'hire_date')).slice(0, 10) : null,
       active: !(e?.archived === true || e?.deleted === true || e?.active === false || /terminat|inactive|archiv/.test(st)),
       extra,
     })

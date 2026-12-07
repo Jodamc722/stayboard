@@ -11,11 +11,16 @@
 //     app            { personKey, app, on }                                        tick an app for them
 //     retrain        { personKey, kind, note, ref, itemIds, dueOn }                log the issue + send the retraining
 //     quiz.save      { itemId, questions }                                         questions in EN + ES, 100% to pass
+//     details.save   { personKey, details }                                       title, agency, hire date, birthday, phone, email, notes
+//     details.fill                                                               fill what is empty from the roster + Homebase
+//     doc.sign / doc.add / doc.share / doc.remove                                their files (private bucket)
 //     schedule.push  { weekStart, market }                                         the week shows on their pages + emails
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { personByKey } from '@/lib/training'
 import { profileFor, onboard, onboardMany, inviteMany, sendInvite, setApp, retrain, saveQuiz, quizzesFor, pushSchedule, pushesFor } from '@/lib/team-member'
+
+import { saveDetails, fillDetails, signDocUpload, addDoc, setDocShared, removeDoc } from '@/lib/team-portal'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -60,6 +65,13 @@ export async function POST(req: NextRequest) {
         return reply(await setApp(p, String(body.app || ''), body.on !== false, by))
       }
       case 'retrain': return reply(await retrain({ personKey: String(body.personKey || ''), kind: String(body.kind || 'other'), note: body.note, ref: body.ref, itemIds: body.itemIds || [], dueOn: body.dueOn }, by))
+      // THE PORTAL (lib/team-portal): their details and their files.
+      case 'details.save': return reply(await saveDetails(String(body.personKey || ''), body.details || {}, by))
+      case 'details.fill': return reply(await fillDetails(by))
+      case 'doc.sign': return reply(await signDocUpload(String(body.personKey || ''), String(body.filename || '')))
+      case 'doc.add': return reply(await addDoc(String(body.personKey || ''), body.doc || {}, by, false))
+      case 'doc.share': return reply(await setDocShared(String(body.personKey || ''), String(body.id || ''), body.shared === true))
+      case 'doc.remove': return reply(await removeDoc(String(body.personKey || ''), String(body.id || ''), by))
       case 'quiz.save': return reply(await saveQuiz(String(body.itemId || ''), body.questions, by))
       case 'schedule.push': return reply(await pushSchedule(String(body.weekStart || ''), String(body.market || ''), by))
       default: return bad('Unknown action.')

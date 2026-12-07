@@ -46,6 +46,7 @@ import {
   type Person, type TrainingItem, type Assignment, type Lang,
   crewKey,
 } from './training'
+import { cleansFor, kpisFor, signalsFor, detailsFor, docsFor, type CleanRow, type Kpis, type Signal, type Details, type DocRow } from './team-portal'
 
 export const MIGRATION = '182_team_onboarding.sql'
 export const HANDBOOK_VERSION = '2026-11'
@@ -164,7 +165,7 @@ export function trackItems(items: TrainingItem[], track: Track | null, modIds?: 
 export type ModuleRow = { id: string; title: { en: string; es: string | null }; summary: { en: string | null; es: string | null }; itemIds: string[]; done: number; total: number }
 
 // ---------------------------------------------------------------- work, hours, schedule, inspections
-type TaskRow = { id: string; date: string; unit: string; name: string; status: 'done' | 'in progress' | 'scheduled'; clean: boolean; finishedAt: string | null }
+export type TaskRow = { id: string; date: string; unit: string; name: string; status: 'done' | 'in progress' | 'scheduled'; clean: boolean; finishedAt: string | null; listingId: string | null }
 const taskCache: { at: number; from: string; rows: any[] } = { at: 0, from: '', rows: [] }
 async function windowTasks(from: string, to: string): Promise<any[]> {
   if (taskCache.from === from + to && Date.now() - taskCache.at < 5 * 60 * 1000) return taskCache.rows
@@ -186,7 +187,7 @@ async function tasksFor(name: string, from: string, to: string): Promise<TaskRow
     const { data } = await supabaseAdmin().from('guesty_listings').select('id,nickname,title').in('id', ids.slice(i, i + 300))
     for (const l of (data || []) as any[]) names[str(l.id)] = str(l.nickname || l.title)
   }
-  return rows.map(t => ({ id: str(t.id), date: str(t.scheduled_date).slice(0, 10), unit: names[str(t.reference_property_id)] || '', name: str(t.name), status: statusOf(t), clean: isDepartureCleanName(t.name), finishedAt: t.finished_at ?? null }))
+  return rows.map(t => ({ id: str(t.id), date: str(t.scheduled_date).slice(0, 10), unit: names[str(t.reference_property_id)] || '', name: str(t.name), status: statusOf(t), clean: isDepartureCleanName(t.name), finishedAt: t.finished_at ?? null, listingId: str(t.reference_property_id) || null }))
 }
 
 type DayHours = { date: string; hours: number; clockIn: string | null; clockOut: string | null; open: boolean }
@@ -270,6 +271,7 @@ export type Profile = {
   stats: { cleans30: number; tasks30: number; hours14: number; hoursPerClean: number | null; avgScore: number | null; avgPassRate: number | null; inspections: number; trainingDone: number; trainingTotal: number; quizzesPassed: number; openIssues: number }
   issues: Issue[]
   activity: Activity[]
+  portal: { details: Details; cleans: CleanRow[]; kpis: Kpis; signals: Signal[]; docs: DocRow[] }
 }
 
 type TrainingPart = { migrated: boolean; ob: Onboarding; training: TrainingRow[]; modules: ModuleRow[]; steps: Profile['onboarding']['steps']; trainingDone: number; trainingTotal: number }
@@ -322,7 +324,7 @@ async function trainingPart(p: Person): Promise<TrainingPart> {
     { key: 'invited' as const, done: !!ob.invitedAt, label: { en: 'Invited', es: 'Invitado' } },
     { key: 'apps' as const, done: appsDone, label: { en: 'Apps set up', es: 'Apps listas' } },
     { key: 'training' as const, done: trainingTotal > 0 && trainingDone === trainingTotal, label: { en: 'Training + quizzes', es: 'Capacitación + pruebas' } },
-    { key: 'handbook' as const, done: !!ob.ack, label: { en: 'Handbook signed', es: 'Manual firmado' } },
+    { key: 'handbook' as const, done: !!ob.ack, label: { en: 'Standards signed', es: 'Estándares firmados' } },
   ]
   const isDone = (t: TrainingRow) => !!t.assignment?.completedAt && (!t.quiz || !!t.quiz.passedAt)
   const rowById: Record<string, TrainingRow> = {}
@@ -342,7 +344,7 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
   // The person's work, hours, schedule and inspections, read side by side; any one failing leaves a hole, not an error.
   const [tasks, hours, schedule, insp] = await Promise.all([
     tasksFor(p.name, addDays(today, -30), addDays(today, 7)).catch(() => [] as TaskRow[]),
-    hoursFor(p.name, addDays(sunOf(today), -7), today),
+    hoursFor(p.name, addDays(sunOf(today), -7) < addDays(today, -13) ? addDays(sunOf(today), -7) : addDays(today, -13), today),
     scheduleFor(p.name, p.market).catch(() => [] as ScheduleWeek[]),
     inspectionsFor(p.key, !opts.manager),
   ])
@@ -364,6 +366,17 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
       try { const { data } = await db.from('team_activity').select('kind,detail,by,at').eq('person_key', p.key).order('at', { ascending: false }).limit(80); activity = (data || []) as any[] } catch {}
     }
   }
+
+  // The portal half (lib/team-portal): the cleans with the inspection after each, KPIs counted from them,
+  // what a manager should notice, their details and their files. A person sees an inspection only once it
+  // has been sent to them.
+  const [cleans, details, docs] = await Promise.all([
+    cleansFor(tasks, today, opts.manager ? null : insp.rows.map(r => r.taskId)).catch(() => [] as CleanRow[]),
+    detailsFor(p.key, opts.manager), docsFor(p.key, opts.manager),
+  ])
+  const trainingLate = training.filter(t => t.onTrack && !(t.assignment?.completedAt && (!t.quiz || t.quiz.passedAt)) && !!t.assignment?.dueOn && t.assignment.dueOn < today).length
+  const kpis = kpisFor({ tasks, cleans, today, hours: { ok: hours.ok, days: hours.days, thisWeek, lastWeek, last14: hours14 }, training: { done: trainingDone, total: trainingTotal, late: trainingLate } })
+  const signals = opts.manager ? signalsFor(kpis, { email: p.email, phone: ob.phone, invitedAt: ob.invitedAt, track: ob.track, hiredOn: details.hiredOn, title: details.title }, issues.filter(i => i.status === 'retraining').length) : []
 
   return {
     ok: true, migrated, today,
@@ -389,6 +402,7 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
     },
     issues,
     activity,
+    portal: { details, cleans, kpis, signals, docs },
   }
 }
 
@@ -623,7 +637,7 @@ const EM = {
     inviteSub: 'Welcome to Stay Hospitality — your onboarding',
     inviteHead: (n: string) => `Welcome to the team, ${n}`,
     inviteP: ['This is your own page at Stay Hospitality. It has your training, your schedule, your hours, your tasks and your inspections, all in one place.', 'Start with your onboarding. It takes about 30 minutes:'],
-    inviteList: ['Set up your apps: Homebase, Breezeway, Slack and Lighthouse', 'Watch your training videos and pass each short quiz', 'Read the handbook and sign it'],
+    inviteList: ['Set up your apps: Homebase, Breezeway, Slack and Lighthouse', 'Watch your training videos and pass each short quiz', 'Read the Stay standards and sign them'],
     open: 'Open my page', keep: 'Save this email. The link is yours; do not share it.',
     retrainSub: 'Training to redo', retrainHead: (n: string) => `${n}, please redo this training`,
     retrainP: (due: string) => [`After a recent issue, we want to make sure the steps are clear. Please watch these again and pass the quiz by ${due}.`],
@@ -635,7 +649,7 @@ const EM = {
     inviteSub: 'Bienvenido a Stay Hospitality — tu incorporación',
     inviteHead: (n: string) => `Bienvenido al equipo, ${n}`,
     inviteP: ['Esta es tu página en Stay Hospitality. Tiene tu capacitación, tu horario, tus horas, tus tareas y tus inspecciones, todo en un lugar.', 'Empieza con tu incorporación. Toma unos 30 minutos:'],
-    inviteList: ['Configura tus apps: Homebase, Breezeway, Slack y Lighthouse', 'Mira tus videos de capacitación y aprueba cada prueba corta', 'Lee el manual y fírmalo'],
+    inviteList: ['Configura tus apps: Homebase, Breezeway, Slack y Lighthouse', 'Mira tus videos de capacitación y aprueba cada prueba corta', 'Lee los estándares de Stay y fírmalos'],
     open: 'Abrir mi página', keep: 'Guarda este correo. El enlace es tuyo; no lo compartas.',
     retrainSub: 'Capacitación para repetir', retrainHead: (n: string) => `${n}, por favor repite esta capacitación`,
     retrainP: (due: string) => [`Después de un problema reciente, queremos asegurarnos de que los pasos estén claros. Por favor mira esto otra vez y aprueba la prueba antes del ${due}.`],

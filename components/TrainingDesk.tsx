@@ -83,6 +83,16 @@ export function TrainingDesk() {
   const [profileKey, setProfileKey] = useState<string | null>(null)
   const [onboarding, setOnboarding] = useState<{ key?: string; name?: string; email?: string | null; market?: string | null } | null>(null)
   const [bulk, setBulk] = useState(false)
+  const fillDetails = async () => {
+    say('Reading the roster and Homebase…')
+    try {
+      const r = await fetch('/api/training/member', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'details.fill' }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok || j?.ok === false) throw new Error(j?.error || `HTTP ${r.status}`)
+      const bits = Object.keys(j.filled || {}).map(k => `${j.filled[k]} ${k}`)
+      say(bits.length ? `Filled: ${bits.join(', ')}.` : 'Nothing new to fill.'); load(true)
+    } catch (e: any) { say(e?.message || String(e)) }
+  }
   const inviteAll = async (keys: string[]) => {
     try {
       const r = await fetch('/api/training/member', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'invite.bulk', keys }) })
@@ -219,7 +229,7 @@ export function TrainingDesk() {
       {tab === 'people' && data && can.edit ? <HireRequests say={say} onChanged={() => load(true)} onOpen={setProfileKey} /> : null}
       {tab === 'people' && data && can.edit ? (
         <PeopleView people={people} byPerson={byPerson} itemById={itemById} today={today} lang={lang} onb={data.onboarding || {}}
-          onProfile={setProfileKey} onOnboard={(p) => setOnboarding(p ? { key: p.key, name: p.name, email: p.email, market: p.market } : {})} onPush={() => setPushing(true)} onBulk={() => setBulk(true)} onInviteAll={inviteAll}
+          onProfile={setProfileKey} onOnboard={(p) => setOnboarding(p ? { key: p.key, name: p.name, email: p.email, market: p.market } : {})} onPush={() => setPushing(true)} onBulk={() => setBulk(true)} onInviteAll={inviteAll} onFill={fillDetails}
           onAssign={(pk) => setAssigning({ itemIds: [], personKey: pk })} onCopy={copyLink} onLang={setPersonLang}
           onDone={(itemId, pk) => markDone(itemById[itemId], pk)} onUnassign={unassign} onReopen={reopen} onNewPerson={() => setAssigning({ itemIds: [] })} />
       ) : null}
@@ -343,9 +353,9 @@ function ItemRow({ item, lang, url, can, assigned, people, me, today, onDone, on
 }
 
 // ---------------------------------------------------------------- people
-function PeopleView({ people, byPerson, itemById, today, lang, onb, onProfile, onOnboard, onPush, onBulk, onInviteAll, onAssign, onCopy, onLang, onDone, onUnassign, onReopen, onNewPerson }: {
+function PeopleView({ people, byPerson, itemById, today, lang, onb, onProfile, onOnboard, onPush, onBulk, onInviteAll, onFill, onAssign, onCopy, onLang, onDone, onUnassign, onReopen, onNewPerson }: {
   people: Person[]; byPerson: Record<string, Assignment[]>; itemById: Record<string, Item>; today: string; lang: Lang
-  onb: Record<string, OnbSum>; onProfile: (pk: string) => void; onOnboard: (p: Person | null) => void; onPush: () => void; onBulk: () => void; onInviteAll: (keys: string[]) => void
+  onb: Record<string, OnbSum>; onProfile: (pk: string) => void; onOnboard: (p: Person | null) => void; onPush: () => void; onBulk: () => void; onInviteAll: (keys: string[]) => void; onFill: () => void
   onAssign: (pk: string) => void; onCopy: (p: Person) => void; onLang: (p: Person, l: Lang) => void
   onDone: (itemId: string, pk: string) => void; onUnassign: (itemId: string, pk: string) => void; onReopen: (itemId: string, pk: string) => void; onNewPerson: () => void
 }) {
@@ -366,6 +376,7 @@ function PeopleView({ people, byPerson, itemById, today, lang, onb, onProfile, o
         <LeanPick value={filter} size="sm" onPick={setFilter} options={[{ v: 'all', label: lang === 'es' ? 'Todos' : 'Everyone' }, { v: 'onboarding', label: lang === 'es' ? 'Incorporándose' : 'Onboarding' }, { v: 'retraining', label: lang === 'es' ? 'Reentrenando' : 'Retraining' }, { v: 'pending', label: lang === 'es' ? 'Con pendientes' : 'Has pending' }, { v: 'late', label: lang === 'es' ? 'Vencidos' : 'Overdue' }, { v: 'done', label: lang === 'es' ? 'Al día' : 'All done' }]} />
         <button onClick={onPush} className={`ml-auto ${btn('ghost')}`}><ClipboardCheck size={14} /> {lang === 'es' ? 'Publicar horario' : 'Post schedule'}</button>
         <button onClick={onNewPerson} className={btn('ghost')}><Users size={14} /> {lang === 'es' ? 'Asignar' : 'Assign'}</button>
+        <button onClick={onFill} title="Fills only what is empty: job title, agency, phone, email and hire date, from the staff roster and Homebase. Nobody is emailed." className={btn('ghost')}><RefreshCw size={14} /> {lang === 'es' ? 'Completar datos' : 'Fill details'}</button>
         <button onClick={onBulk} className={btn('ghost')}><Users size={14} /> {lang === 'es' ? 'Agregar equipo' : 'Add team from roster'}</button>
         <button onClick={() => onOnboard(null)} className={btn()}><Plus size={14} /> {lang === 'es' ? 'Incorporar' : 'Onboard new hire'}</button>
       </div>
