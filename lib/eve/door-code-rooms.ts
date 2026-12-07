@@ -77,14 +77,21 @@ export function isSlackUserId(id: unknown): boolean {
 
 /**
  * Who in Slack may be handed the door-code tool (lib/eve/slack-tier.ts enforceDoorCodes): anyone in
- * the Customer Service room, an admin in a one-to-one DM, nobody anywhere else — and never
- * in a vendor-run room, whatever it is configured as.
+ * the Customer Service room; in a one-to-one DM an admin, AND anyone Jon has switched on for door
+ * codes; nobody anywhere else — and never in a vendor-run room, whatever it is configured as.
+ *
+ * THE DM USED TO BE ADMINS ONLY (until 2026-12-07). Jon: "Eve needs to give me codes, can give CCS
+ * codes, can give Guillermo codes, and Roberto codes and Karla codes, and Bernadette codes, please
+ * allow this moving forward." Guillermo, Roberto and Karla are not admins, so their own setting
+ * (Users & admin → People → Door codes) never got as far as being read in a DM: Eve did not have the
+ * tool. Now the person's own setting opens their DM. An unrecognised Slack person is still never.
  */
-export function doorCodeAccessFor(input: { channelId: unknown; tier: 'admin' | 'staff' | 'vendor'; vendorRoom?: boolean }): 'room' | 'dm' | 'never' {
+export function doorCodeAccessFor(input: { channelId: unknown; tier: 'admin' | 'staff' | 'vendor'; vendorRoom?: boolean; personal?: DoorCodeSetting }): 'room' | 'dm' | 'never' {
   if (input.vendorRoom) return 'never'
   const surface = doorCodeSurface(input.channelId)
   if (surface === 'room') return 'room'
   if (surface === 'dm' && input.tier === 'admin') return 'dm'
+  if (surface === 'dm' && input.tier === 'staff' && (input.personal === 'direct' || input.personal === 'ask')) return 'dm'
   return 'never'
 }
 
