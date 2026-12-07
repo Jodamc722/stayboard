@@ -13,11 +13,17 @@ export type AnthropicCall = { ok: boolean; status: number; data: any; model: str
 /** `task` is the AI_TASKS key the call is billed to in the usage ledger (lib/ai-usage). */
 export async function anthropicMessages(key: string, body: Record<string, any>, fallbackModel = 'claude-sonnet-5', task = 'unknown'): Promise<AnthropicCall> {
   const post = async (model: string, b: Record<string, any>) => {
-    const r = await aiFetch(task, {
+    const send = () => aiFetch(task, {
       method: 'POST',
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({ ...b, model }),
     })
+    // A DROPPED CONNECTION IS NOT AN ANSWER (2026-12-07). The Monday expectations run died on "fetch
+    // failed" two weeks running: the request never reached the API, so nothing was spent and nothing
+    // was wrong with the ask. A thrown network error is tried once more after a short wait; an answer
+    // from the API, good or bad, is never retried here.
+    let r: Response
+    try { r = await send() } catch { await new Promise(res => setTimeout(res, 2000)); r = await send() }
     const data: any = await r.json().catch(() => ({}))
     return { ok: r.ok, status: r.status, data, model }
   }
