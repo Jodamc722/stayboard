@@ -504,12 +504,19 @@ export async function runReview(opts: { trigger: ReviewTrigger; focus?: string; 
     // STRUCTURED OUTPUT VIA A FORCED TOOL CALL (2026-09-18). The first live run came back as prose
     // around the JSON and failed to parse. A tool_choice-forced call returns the object as
     // tool input, validated against the schema, with no fences and no preamble to strip.
-    const r = await anthropicMessages(key, {
-      model, max_tokens: 8000, system: SYSTEM,
+    // A CUT-OFF ANSWER IS NO ANSWER (2026-12-07). Two Mondays died on "not JSON: max_tokens": a model that
+    // cannot be forced to the tool writes some prose first, and 8,000 tokens ran out before the object
+    // closed. The ceiling is doubled, and a run that still hits it is asked once more for the short version.
+    const ask = (extra: string) => anthropicMessages(key, {
+      model, max_tokens: 16000, system: SYSTEM,
       tools: [{ name: 'operator_review', description: 'Deliver the operator review as structured data.', input_schema: REVIEW_SCHEMA }],
       tool_choice: { type: 'tool', name: 'operator_review' },
-      messages: [{ role: 'user', content: user }],
+      messages: [{ role: 'user', content: user + extra }],
     }, fallback, 'eve-review')
+    let r = await ask('')
+    if (r.ok && String(r.data?.stop_reason || '') === 'max_tokens') {
+      r = await ask('\n\nKEEP IT SHORT THIS TIME: no preamble, call the tool at once; at most three plans, each field under 60 words.')
+    }
     answeredBy = r.model
     usage = usageOf(r.data)
     stopReason = r.data?.stop_reason ? String(r.data.stop_reason) : null

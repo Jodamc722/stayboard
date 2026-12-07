@@ -158,6 +158,15 @@ const SCHEMA = {
 
 export type QualityAudit = { ok: true; headline: string; findings: any[]; noSignal: string[]; filed: number; posted: string; model: string; pack: QualityPack['stats'] } | { ok: false; error: string; pack?: QualityPack['stats'] }
 
+/** A JSON object (or array) of findings written as text, with or without a code fence around it. */
+function findingsInText(text: string): any {
+  const t = String(text || '')
+  const a = t.indexOf('{'), b = t.lastIndexOf('}')
+  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)) } catch { /* try the array */ } }
+  const c = t.indexOf('['), d = t.lastIndexOf(']')
+  if (c >= 0 && d > c) { try { return JSON.parse(t.slice(c, d + 1)) } catch { /* nothing usable */ } }
+  return null
+}
 export async function runQualityAudit(opts: { by?: string; post?: boolean } = {}): Promise<QualityAudit> {
   const key = process.env.ANTHROPIC_API_KEY
   if (!key) return { ok: false, error: 'ANTHROPIC_API_KEY is not set' }
@@ -167,16 +176,33 @@ export async function runQualityAudit(opts: { by?: string; post?: boolean } = {}
   const { model, fallback } = await modelPairFor('quality-audit')
   let parsed: any = null, answeredBy = model
   try {
-    const r = await anthropicMessages(key, {
-      model, max_tokens: 3000, system: SYSTEM,
+    // THE ANSWER, WHEREVER IT IS (2026-12-07). Two Mondays died on "not structured": a model that cannot
+    // be forced to the tool sometimes writes the findings as text, or runs out of room before the call.
+    // So: more room, the tool call first, then a JSON object in the text, then one more ask.
+    const ask = (extra: string) => anthropicMessages(key, {
+      model, max_tokens: 6000, system: SYSTEM,
       tools: [{ name: 'quality_findings', description: 'Deliver the three weaknesses as structured data.', input_schema: SCHEMA }],
       tool_choice: { type: 'tool', name: 'quality_findings' },
-      messages: [{ role: 'user', content: `DATE: ${pack.today}. WINDOW: ${pack.from} → ${pack.today}.\n\nEVIDENCE PACK:\n\n${pack.text}` }],
+      messages: [{ role: 'user', content: `DATE: ${pack.today}. WINDOW: ${pack.from} → ${pack.today}.${extra}\n\nEVIDENCE PACK:\n\n${pack.text}` }],
     }, fallback, 'quality-audit')
-    answeredBy = r.model
+    const read = (data: any): any => {
+      const toolUse = (data?.content || []).find((c: any) => c.type === 'tool_use' && c.input && typeof c.input === 'object')
+      let got: any = toolUse ? toolUse.input : findingsInText((data?.content || []).filter((c: any) => c.type === 'text').map((c: any) => String(c.text || '')).join('\n'))
+      if (Array.isArray(got)) got = { findings: got }
+      if (got && typeof got.findings === 'string') { try { got.findings = JSON.parse(got.findings) } catch { /* fall through */ } }
+      return got && Array.isArray(got.findings) ? got : null
+    }
+    let r = await ask('')
     if (!r.ok) return { ok: false, error: clip(r.data?.error?.message, 200) || `model call failed (${r.status})`, pack: pack.stats }
-    const toolUse = (r.data?.content || []).find((c: any) => c.type === 'tool_use' && c.input && typeof c.input === 'object')
-    parsed = toolUse ? toolUse.input : null
+    parsed = read(r.data)
+    if (!parsed) {
+      void usageOf(r.data)
+      r = await ask(' Call the quality_findings tool at once and put the whole answer in it. No text before or after.')
+      if (!r.ok) return { ok: false, error: clip(r.data?.error?.message, 200) || `model call failed (${r.status})`, pack: pack.stats }
+      parsed = read(r.data)
+    }
+    answeredBy = r.model
+    if (!parsed) return { ok: false, error: `model answer was not structured (stop: ${String(r.data?.stop_reason || '?')})`, pack: pack.stats }
     void usageOf(r.data)
   } catch (e: any) { return { ok: false, error: clip(e?.message || e, 200), pack: pack.stats } }
   if (!parsed || !Array.isArray(parsed.findings)) return { ok: false, error: 'model answer was not structured', pack: pack.stats }
