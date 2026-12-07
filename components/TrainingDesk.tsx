@@ -73,6 +73,7 @@ export function TrainingDesk() {
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [tab, setTab] = useState<TabKey>('library')
+  const opened = useRef(false)
   const [lang, setLang] = useState<Lang>('en')
   const [tag, setTag] = useState<string>('all')
   const [q, setQ] = useState('')
@@ -115,6 +116,8 @@ export function TrainingDesk() {
       const j = await r.json()
       if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`)
       setData(j)
+      // A manager comes here for the people; open on them the first time the page loads.
+      if (!opened.current) { opened.current = true; if (j?.can?.edit && (j.people || []).length) setTab('people') }
     } catch (e: any) { setErr(e?.message || String(e)) } finally { setLoading(false) }
   }, [showArchived])
   useEffect(() => { load() }, [load])
