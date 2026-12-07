@@ -96,7 +96,9 @@ const Card = ({ children, className = '' }: { children: ReactNode; className?: s
 
 export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }: { data: Profile; lang: Lang; mode: 'self' | 'manager'; act: Act; onChanged: () => void; managerSlot?: ReactNode }) {
   const t = T[lang]
-  const [tab, setTab] = useState<TabKey>(mode === 'self' && !data.onboarding.onboardedAt ? 'training' : 'home')
+  // Everyone opens on the first tab: for the person that is today (their shift, their tasks) with what to do
+  // next right under it. It used to open on Training until onboarding was finished.
+  const [tab, setTab] = useState<TabKey>('home')
   // In the order each reader asks. A manager: how are they doing, what did they do, was it checked, when do
   // they work, are they trained, paperwork, who they are, what happened. The person: today, my schedule, my
   // reports, my training (Jon, 2026-12-07: "a portal they can use to see schedule, their reports").
