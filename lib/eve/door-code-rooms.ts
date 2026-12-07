@@ -97,3 +97,29 @@ export function doorCodeAccessFor(input: { channelId: unknown; tier: 'admin' | '
 
 /** The one line said wherever a code cannot be asked for. */
 export const NOT_HERE_LINE = `Door codes are never asked for in this channel — Customer Service requests them in ${DOOR_CODE_ROOM_NAMES}, and the code goes to whoever asked, privately.`
+
+// ---- A guest in the unit is a WARNING for the people Jon approved, not a wall (2026-12-07) ----------------
+//
+// Jon: "you should release code to the people listed as approved but let them know if guest is in unit."
+// Until now an occupied unit (or one that could not be proven empty) was refused to everyone, the owner
+// included. The people set to Direct are the managers and Customer Care: they are the ones who have to get
+// in when a guest is locked out or something is leaking. So for Direct, and only Direct, those three
+// verdicts release the code WITH the warning on top. For everyone else nothing changes: an approver is
+// never asked to release into an occupied unit without the guest's yes.
+
+export const OCCUPANCY_VERDICTS: ReadonlyArray<string> = ['blocked_occupied', 'blocked_inconclusive', 'blocked_contradicted']
+
+/** The line a Direct person is shown with the code, or null when this verdict is not about occupancy. */
+export function guestInUnitWarning(input: { verdict: unknown; policy: unknown; unit?: string | null; guest?: string | null; checkOut?: string | null }): string | null {
+  if (input.policy !== 'direct') return null
+  const v = String(input.verdict || '')
+  if (OCCUPANCY_VERDICTS.indexOf(v) < 0) return null
+  const unit = String(input.unit || 'this unit').trim() || 'this unit'
+  if (v === 'blocked_occupied') {
+    const g = String(input.guest || '').trim()
+    const until = String(input.checkOut || '').slice(0, 10)
+    return `⚠️ GUEST IN THE UNIT: ${g || 'a guest'} is staying in ${unit}${until ? ` until ${until}` : ''}. Message the guest first, then knock and announce yourself before you use this code.`
+  }
+  if (v === 'blocked_contradicted') return `⚠️ SOMEONE MAY BE INSIDE ${unit}: the calendar says empty but a guest message says otherwise. Knock and announce yourself before you use this code.`
+  return `⚠️ I COULD NOT CONFIRM ${unit} IS EMPTY. Treat it as occupied: knock and announce yourself before you use this code.`
+}

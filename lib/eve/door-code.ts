@@ -25,7 +25,7 @@ import { rollupBuilding } from '@/lib/optimize-score'
 import { getListingCalendar } from '@/lib/guesty'
 import { todayET, lc, shiftDay, DEAD_LISTING } from './ctx'
 import { codeConfidence, fingerprint, recordVerification, refreshOne, transitionFor, bothCodes, inspectCode, type Confidence } from './code-integrity'
-import { DOOR_CODE_ROOM_NAMES, isSlackUserId } from './door-code-rooms'
+import { DOOR_CODE_ROOM_NAMES, isSlackUserId, guestInUnitWarning } from './door-code-rooms'
 import { scrubStoredText, scrubReleasedCodes, codeFieldNameKind } from './redact'
 import { resolveLighthouseEmail } from '@/lib/slack-identity'
 import { nameMatches, nameTokens } from '@/lib/person-name'
@@ -84,6 +84,8 @@ export type DoorCheck = {
   arrivalWarning?: string | null
   taskToday?: { name: string; assignees: string[]; dept: string } | null
   requestId?: string | null
+  /** Set when a Direct person is given the code although a guest is (or may be) inside — forPolicy. */
+  guestWarning?: string | null
   canRelease: boolean
   note: string
 }
@@ -677,6 +679,24 @@ export type DoorRequestOutcome =
   | { kind: 'parked'; requestId?: string; token?: string; confirmToken?: string }
   | { kind: 'released'; code: string; previousCode?: string | null; expect?: 'new' | 'old' | 'only_one'; transitionNote?: string | null; confirmToken?: string | null }
   | { kind: 'error'; message: string }
+
+/**
+ * The check as it applies to THIS person (Jon, 2026-12-07 — lib/eve/door-code-rooms.ts guestInUnitWarning).
+ * For someone set to Direct, a guest in the unit is a warning they are given with the code, not a refusal.
+ * Returns the same check for everyone else and for every verdict that is not about occupancy. Every entry
+ * point calls this right after runCheck and before it looks at canRelease.
+ */
+export function forPolicy(check: DoorCheck, policy: 'off' | 'ask' | 'direct'): DoorCheck {
+  if (check.canRelease || !check.listingId || !check.hasCode) return check
+  const warn = guestInUnitWarning({ verdict: check.verdict, policy, unit: check.unit, guest: check.inHouse?.guest, checkOut: check.inHouse?.check_out })
+  if (!warn) return check
+  return {
+    ...check, canRelease: true, guestWarning: warn,
+    headline: `${check.unit || 'The unit'}: released with a warning — a guest is or may be inside.`,
+    arrivalWarning: [warn, check.arrivalWarning].filter(Boolean).join('\n'),
+    note: warn,
+  }
+}
 
 export async function requestDoorCode(
   check: DoorCheck,
