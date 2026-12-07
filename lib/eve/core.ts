@@ -23,10 +23,10 @@ import { computeTrend, anomalyScan } from './trends'
 import { createRecommendation, scorecard } from './recommendations'
 import { runReview } from './review'
 import { upcomingEvents, stormRisk } from './signals'
-import { runCheck as doorCodeCheck, requestDoorCode, attachSlackPost } from './door-code'
+import { runCheck as doorCodeCheck, requestDoorCode, attachSlackPost, forPolicy } from './door-code'
 import { doorCodePolicy, isSuperadmin } from '@/lib/access'
 import { postDoorCodeApproval } from './approvals'
-import { doorCodeSurface, doorCodeRoomName, slackDoorCodeSetting, NOT_HERE_LINE } from './door-code-rooms'
+import { doorCodeSurface, doorCodeRoomName, slackDoorCodeSetting, NOT_HERE_LINE, OCCUPANCY_VERDICTS } from './door-code-rooms'
 import { dmReleasedCode, openDm } from './door-code-dm'
 import { runAudit, listAudits } from './audit'
 import { askQuestion } from './questions'
@@ -783,7 +783,7 @@ export const CORE_TOOLS: EveTool[] = [
         return { verdict: 'not_here', canRelease: false, code_visible_to_you: false, release: NOT_HERE_LINE }
       }
       const room = surface === 'room' ? doorCodeRoomName(sl!.channel) : null
-      const c: any = await doorCodeCheck({ unit: input?.unit, listingId: input?.listingId, requestedBy: ctx.email || sl?.name || undefined, reason: input?.reason })
+      let c: any = await doorCodeCheck({ unit: input?.unit, listingId: input?.listingId, requestedBy: ctx.email || sl?.name || undefined, reason: input?.reason })
       // Belt and braces: strip anything code-shaped before it can reach the model.
       const { codeHint, ...rest } = c
       const out: any = { ...rest, code_visible_to_you: false, code_on_file: c.hasCode ? codeHint : 'none' }
@@ -791,7 +791,9 @@ export const CORE_TOOLS: EveTool[] = [
       // person asking deserves the warning before they drive there rather than after.
       if (c.confidence?.suspect) out.warn_code_may_be_wrong = c.confidence.label
       if (c.confidence?.conflicts?.length) out.warn_code_conflict = `Guesty states a different code in ${c.confidence.conflicts.join(' and ')}.`
-      if (!c.canRelease) {
+      // A guest in the unit is a wall for most people and a WARNING for the ones Jon set to Direct
+      // (2026-12-07), so an occupancy block is not final until this person's setting is known, below.
+      if (!c.canRelease && !(c.listingId && c.hasCode && OCCUPANCY_VERDICTS.indexOf(String(c.verdict)) >= 0)) {
         out.release = 'Blocked. There is nothing to approve and no route around this.'
         return out
       }
@@ -831,6 +833,16 @@ export const CORE_TOOLS: EveTool[] = [
           out.dm_note = `I could not open a direct message to them (${opened.error || 'unknown'}), so it is parked for an approver instead.`
         }
       }
+      if (!c.canRelease) {
+        c = forPolicy(c, policy)
+        if (!c.canRelease) {
+          out.release = 'Blocked: a guest is or may be in the unit, and this person is not set to get a code without an approver. There is nothing to approve and no route around this.'
+          return out
+        }
+        out.headline = c.headline
+        out.canRelease = true
+        out.guest_in_unit_warning = c.guestWarning
+      }
       // WHO IT GOES TO. From Slack, the person who asked — by the Slack id Slack signed — with or without a
       // Lighthouse login (a CCS agent in a Customer Service room has none): an approver's release is sent
       // to that id by DM (app/doorcode/[token]), and so is a Direct release here.
@@ -858,7 +870,7 @@ export const CORE_TOOLS: EveTool[] = [
         out.code_visible_to_you = false
         out.sent_by_dm = dm.ok
         out.release = dm.ok
-          ? 'Released and sent to them by direct message — they are set to Direct, so there was no approval to wait for. Say only that it is in their DMs. The code is never posted in this room, and you do not have it.'
+          ? (c.guestWarning ? `Tell them in the room: ${c.guestWarning} ` : '') + 'Released and sent to them by direct message — they are set to Direct, so there was no approval to wait for. Say that it is in their DMs. The code is never posted in this room, and you do not have it.'
           : `Released, but the direct message did not go through (${dm.error}). Tell them to run /doorcode ${unit} in this room — only they see that reply. You do not have the code.`
         return out
       }
@@ -867,7 +879,7 @@ export const CORE_TOOLS: EveTool[] = [
         if (outcome.previousCode) out.previous_code = outcome.previousCode
         if (outcome.transitionNote) out.which_code_to_try = outcome.transitionNote
         out.code_visible_to_you = true
-        out.release = 'This person is set to Direct, so there is no approval to wait for. Give them the code. '
+        out.release = (c.guestWarning ? `SAY THIS FIRST, BEFORE THE CODE, IN THESE WORDS: ${c.guestWarning} THEN: ` : '') + 'This person is set to Direct, so there is no approval to wait for. Give them the code. '
           + (outcome.previousCode ? 'Give them BOTH codes in the order above and say which to try first — housekeeping changes the keypad at the END of the clean. ' : '')
           + 'It is on the audit trail either way.'
         return out

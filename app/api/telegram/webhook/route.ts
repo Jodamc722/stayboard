@@ -36,7 +36,7 @@ import { acceptsFrom, recordReply } from '@/lib/eve/ralph'
 import { canSeeMoney, doorCodePolicy } from '@/lib/access'
 import { runEve } from '@/lib/eve/run'
 import { scrubStoredText } from '@/lib/eve/redact'
-import { runCheck, requestDoorCode, attachSlackPost } from '@/lib/eve/door-code'
+import { runCheck, forPolicy, requestDoorCode, attachSlackPost } from '@/lib/eve/door-code'
 import { postDoorCodeApproval, getApprovalsChannel } from '@/lib/eve/approvals'
 import { postToChannel } from '@/lib/slack'
 
@@ -245,7 +245,8 @@ export async function POST(req: NextRequest) {
   if (command === 'doorcode') {
     if (!arg) { await sendMessage(chat.id, 'Which unit? Try `/doorcode 3707` or `/doorcode Rustic 12`.'); return ok() }
     await sendTyping(chat.id)
-    const check = await runCheck({ unit: arg, requestedBy: contact.email || displayName(from), reason: `Telegram by ${displayName(from)}` })
+    // A Direct person in a PRIVATE chat gets the code with a warning when a guest is in the unit (2026-12-07).
+    const check = forPolicy(await runCheck({ unit: arg, requestedBy: contact.email || displayName(from), reason: `Telegram by ${displayName(from)}` }), isGroup ? 'ask' : doorCodePolicy(access))
     if (!check.canRelease) {
       const extra = check.verdict === 'blocked_occupied'
         ? `\n\n*Do not go to the door.* ${check.occupancy}\nMessage the guest and get a yes first.`
@@ -273,7 +274,7 @@ export async function POST(req: NextRequest) {
     if (outcome.kind === 'released') {
       const both = outcome.previousCode ? `\n*If that fails:* \`${outcome.previousCode}\`` : ''
       const tn = outcome.transitionNote ? `\n_${outcome.transitionNote}_` : ''
-      await sendMessage(chat.id, `✅ *${check.unit}*\n*Try this first:* \`${outcome.code}\`${both}${tn}\n\n_Sent straight to you because your access is set to Direct. It is on the audit trail._`, { replyTo: msg.message_id })
+      await sendMessage(chat.id, `${check.guestWarning ? check.guestWarning + '\n\n' : ''}✅ *${check.unit}*\n*Try this first:* \`${outcome.code}\`${both}${tn}\n\n_Sent straight to you because your access is set to Direct. It is on the audit trail._`, { replyTo: msg.message_id })
       return ok()
     }
     const parked = outcome

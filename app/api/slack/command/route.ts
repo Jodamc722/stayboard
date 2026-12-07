@@ -21,7 +21,7 @@
 // before a single check runs. See lib/eve/door-code-rooms.ts.
 import { NextRequest, NextResponse } from 'next/server'
 import { createHmac, timingSafeEqual } from 'crypto'
-import { runCheck, requestDoorCode, attachSlackPost } from '@/lib/eve/door-code'
+import { runCheck, forPolicy, requestDoorCode, attachSlackPost } from '@/lib/eve/door-code'
 import { resolveLighthouseEmail, identityHint } from '@/lib/slack-identity'
 import { accessForEmail, doorCodePolicy } from '@/lib/access'
 import { postDoorCodeApproval } from '@/lib/eve/approvals'
@@ -82,7 +82,8 @@ export async function POST(req: NextRequest) {
       : `🔒 I could not match your Slack account to a Lighthouse user (${identityHint(who, userId)}), so I cannot give you a code here. Customer Service can request one in ${DOOR_CODE_ROOM_NAMES}.`)
   }
 
-  const check = await runCheck({ unit, requestedBy: userName, requesterSlackId: userId })
+  // For someone set to Direct a guest in the unit is a warning shown with the code, not a refusal (2026-12-07).
+  const check = forPolicy(await runCheck({ unit, requestedBy: userName, requesterSlackId: userId }), policy)
 
   if (!check.canRelease) {
     const extra = check.verdict === 'blocked_occupied'
@@ -104,7 +105,7 @@ export async function POST(req: NextRequest) {
     const then = outcome.expect === 'old' && outcome.previousCode ? outcome.code : outcome.previousCode
     const both = then ? `\n*If that fails:* \`${then}\`` : ''
     const tn = outcome.transitionNote ? `\n_${outcome.transitionNote}_` : ''
-    return say(`✅ *${check.unit}*\n*Try this first:* \`${first}\`${both}${tn}\n\n_Sent straight to you because your access is set to Direct. Only you can see this. It is on the audit trail._`)
+    return say(`${check.guestWarning ? check.guestWarning + '\n\n' : ''}✅ *${check.unit}*\n*Try this first:* \`${first}\`${both}${tn}\n\n_Sent straight to you because your access is set to Direct. Only you can see this. It is on the audit trail._`)
   }
   const parked = outcome
 
