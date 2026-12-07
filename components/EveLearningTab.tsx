@@ -6,12 +6,14 @@
 // ONE THING AT A TIME. The first build put four lists on one screen (ten near-identical questions, 489
 // overheard lines, a box, a board) with four buttons a row, and the count was added up twice. Now:
 //   the week       five dots and "2 of 5 this week", and one line saying what counts
+//   a sitting      five questions, then a choice to go on to ten (Jon, 2026-12-07: "they have to answer
+//                  between five and 10 questions"); the card says which question of how many
 //   one card       handed to you · she asks · a line from a written SOP · something heard in your team's room
 //                  True / Not true / Don't know (Don't know hands it to a colleague by name)
 //   what happened  one line after every tap, with Undo on a check
 //   teach          one sentence she should know, with a few ways to start it
 //   what she did   the last thing you taught her, and whether she has used it
-// Three cards a sitting; "3 more" deals the next three. The count is the server's and only the server's.
+// Five cards a sitting, ten at most. The count is the server's and only the server's.
 // English or Spanish for the words around the cards (the field writes Spanish first).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
@@ -34,7 +36,7 @@ type Resp = {
 export const LEARN_URL = '/api/eve/learning-tab'
 export const LEARN_LIGHT_URL = '/api/eve/learning-tab?light=1'
 const LANG_KEY = 'eve.learn.lang'
-const SITTING = 3
+const SITTING = 5, SITTING_MAX = 10
 
 const BTN = 'inline-flex items-center justify-center gap-1.5 rounded-xl px-4 min-h-[44px] text-[13.5px] font-semibold whitespace-nowrap disabled:opacity-50'
 const DARK = BTN + ' bg-ink text-white'
@@ -57,7 +59,7 @@ const T = {
     who: 'Who would know?', nobody: 'Not sure who',
     okTrue: 'Saved. She now treats this as a rule.', okFalse: 'Saved. She will stop saying this.', okFixed: 'Saved with your wording.',
     okAnswer: 'Saved. She has your answer.', okPass: (who: string) => `Sent to ${who}.`, okSkip: 'Left for someone who knows.', undo: 'Undo', undone: 'Taken back.',
-    sat: (n: number) => `That is ${n}.`, moreBtn: (n: number) => `${n} more`, empty: 'Nothing is waiting for your team. Teach her one thing below.',
+    sat: (n: number) => `That is ${n}. Thank you.`, moreBtn: (n: number) => `Keep going: ${n} more`, done: 'Done for now', full: (n: number) => `That is ${n} for today. That is plenty; the rest will be here tomorrow.`, closedLine: 'Thank you. Come back any time for more.', kindReply: 'How your team answers guests. Is this the rule?', empty: 'Nothing is waiting for your team. Teach her one thing below.',
     teachHead: 'Teach her one thing', teachPh: 'One sentence she should know. For example: At Elser, building security cannot enter a private unit.',
     starts: ['At [building], ', 'When a guest asks ', 'Always ', 'Never '], teach: 'Teach', taught: 'Saved with your name. She is tested on it later.', known: 'She already knew that one, so it is not counted.',
     last: 'The last thing you taught her', used: (n: number) => (n ? `She has used it ${n} ${n === 1 ? 'time' : 'times'}.` : 'She has not needed it yet.'), pass: 'She passed her check on it.', fail: 'She got it wrong when checked. Say it again in other words.',
@@ -77,7 +79,7 @@ const T = {
     who: '¿Quién lo sabría?', nobody: 'No sé quién',
     okTrue: 'Guardado. Ahora lo trata como regla.', okFalse: 'Guardado. Dejará de decirlo.', okFixed: 'Guardado con tus palabras.',
     okAnswer: 'Guardado. Ya tiene tu respuesta.', okPass: (who: string) => `Enviado a ${who}.`, okSkip: 'Queda para alguien que lo sepa.', undo: 'Deshacer', undone: 'Deshecho.',
-    sat: (n: number) => `Van ${n}.`, moreBtn: (n: number) => `${n} más`, empty: 'No hay nada esperando a tu equipo. Enséñale una cosa abajo.',
+    sat: (n: number) => `Van ${n}. Gracias.`, moreBtn: (n: number) => `Seguir: ${n} más`, done: 'Listo por ahora', full: (n: number) => `Van ${n} hoy. Es suficiente; lo demás estará aquí mañana.`, closedLine: 'Gracias. Vuelve cuando quieras por más.', kindReply: 'Cómo responde tu equipo a los huéspedes. ¿Es la regla?', empty: 'No hay nada esperando a tu equipo. Enséñale una cosa abajo.',
     teachHead: 'Enséñale una cosa', teachPh: 'Una frase que ella debe saber. Por ejemplo: En Elser, la seguridad del edificio no puede entrar a una unidad privada.',
     starts: ['En [edificio], ', 'Cuando un huésped pregunta ', 'Siempre ', 'Nunca '], teach: 'Enseñar', taught: 'Guardado con tu nombre. Después se le pregunta.', known: 'Ya lo sabía, así que no cuenta.',
     last: 'Lo último que le enseñaste', used: (n: number) => (n ? `Lo ha usado ${n} ${n === 1 ? 'vez' : 'veces'}.` : 'Todavía no lo ha necesitado.'), pass: 'Lo respondió bien cuando se le preguntó.', fail: 'Se equivocó cuando se le preguntó. Dilo otra vez con otras palabras.',
@@ -102,6 +104,8 @@ export function EveLearningTab({ onCount }: { onCount?: () => void } = {}) {
   const [lang, setLangState] = useState<Lang>('en')
   const [at, setAt] = useState(0)            // the card on screen
   const [sat, setSat] = useState(0)          // cards dealt this sitting; at SITTING the deal pauses
+  const [goal, setGoal] = useState(SITTING)  // five, then ten for someone who keeps going
+  const [closed, setClosed] = useState(false)
   const [mode, setMode] = useState<'' | 'no' | 'who'>('')
   const [text, setText] = useState('')
   const [busy, setBusy] = useState('')
@@ -139,7 +143,7 @@ export function EveLearningTab({ onCount }: { onCount?: () => void } = {}) {
   const target = data.target || 5
   const cards = data.cards || []
   const card = at < cards.length ? cards[at] : null
-  const paused = sat >= SITTING && !!card
+  const paused = sat >= goal && !!card
   const left = cards.length - at + (data.more || 0)
   const mates = data.mates || []
   const act = async (body: any, line: string, opts: { counts?: boolean; undo?: string } = {}) => {
@@ -206,16 +210,26 @@ export function EveLearningTab({ onCount }: { onCount?: () => void } = {}) {
       {/* ONE CARD */}
       {paused ? (
         <div className={CARD + ' p-4 flex items-center gap-3 flex-wrap'}>
-          <p className="text-[14px] text-ink">{t.sat(sat)} <span className="text-muted">{t.week(total, target)}.</span></p>
-          <button className={LIGHT + ' ml-auto'} onClick={() => { setSat(0); setSaid(null) }}>{t.moreBtn(Math.min(SITTING, left))}</button>
+          {closed ? <p className="text-[14px] text-ink">{t.closedLine} <span className="text-muted">{t.week(total, target)}.</span></p>
+            : goal >= SITTING_MAX ? <p className="text-[14px] text-ink">{t.full(sat)} <span className="text-muted">{t.week(total, target)}.</span></p>
+            : (
+              <>
+                <p className="text-[14px] text-ink">{t.sat(sat)} <span className="text-muted">{t.week(total, target)}.</span></p>
+                <span className="ml-auto inline-flex gap-2 flex-wrap">
+                  <button className={DARK} onClick={() => { setGoal(SITTING_MAX); setSaid(null) }}>{t.moreBtn(Math.min(SITTING_MAX - sat, left))}</button>
+                  <button className={LIGHT} onClick={() => setClosed(true)}>{t.done}</button>
+                </span>
+              </>
+            )}
         </div>
       ) : card ? (
         <div className={CARD + ' p-4'}>
           <p className="text-[12px] font-semibold text-muted flex items-center gap-2 flex-wrap">
-            <span className="tabular-nums">{t.of(sat + 1, Math.min(SITTING, sat + left))}</span>
+            <span className="tabular-nums">{t.of(sat + 1, Math.min(goal, sat + left))}</span>
             <span aria-hidden>·</span>
-            <span>{card.from ? t.passed(card.from) : t.kind[card.type]}</span>
+            <span>{card.from ? t.passed(card.from) : card.type === 'heard' && /replies your team sent|a reply the team sent/.test(card.note || '') ? t.kindReply : t.kind[card.type]}</span>
           </p>
+          <div className="mt-2 h-1 rounded-full bg-line overflow-hidden" aria-hidden><div className="h-full bg-ink rounded-full" style={{ width: Math.round((100 * sat) / Math.max(1, Math.min(goal, sat + left))) + '%' }} /></div>
           <p className="mt-2 text-[16px] leading-snug text-ink">{card.text}</p>
           {card.note ? <p className="mt-1.5 text-[12.5px] text-muted">{card.note}</p> : null}
           {card.quote ? <p className="mt-1.5 text-[12.5px] text-muted">{t.said} “{card.quote}”</p> : null}

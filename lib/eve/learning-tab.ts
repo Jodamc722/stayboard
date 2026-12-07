@@ -197,7 +197,12 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
   let overheard = 0, sops = 0
   for (const g of (pend.groups || [])) for (const f of (g.items as PendingFact[] || [])) {
     // What she concluded on her own overnight is not something a person can check against what was said.
-    if (f.origin !== 'slack' && f.origin !== 'doc') continue
+    // What she read in the team's own replies (the history study, her practice lessons) IS something a
+    // person can check: it is how the team answers, and only the team can say whether it is the rule.
+    // Until 2026-12-07 these were skipped with her overnight conclusions, so several hundred lines a week
+    // were learned and nobody was ever asked about one.
+    const fromTeamReply = f.origin === 'eve' && f.quote?.where === REPLY_WHERE
+    if (f.origin !== 'slack' && f.origin !== 'doc' && !fromTeamReply) continue
     const passedTo = held(f.pass?.to, f.pass?.at)
     const from = passedTo && lc(passedTo) === me.email ? nameOf(f.pass?.from) : null
     if (f.origin === 'doc') {
@@ -207,6 +212,16 @@ export async function learningTab(access: Who, opts: { light?: boolean } = {}): 
         id: 'f:' + f.id, type: 'sop', teams, at: f.created_at, passedTo, skips: f.pass?.skips || [],
         // When the line leans on a tool the records show is no longer where the work runs, say so beside it.
         card: { key: 'f:' + f.id, id: f.id, type: 'sop', text: f.text, note: [f.doc?.title || 'A written SOP', f.doc?.section].filter(Boolean).join(' · '), quote: null, other: f.disputes?.text ? str(f.disputes.text).replace(/^-?\s*\[[a-z]+\]\s*/i, '') : (f.records || recordsNote(f.text)), from },
+      })
+      continue
+    }
+    if (fromTeamReply) {
+      const study = /study of the records/i.test(str(f.why))
+      pile.push({
+        id: 'f:' + f.id, type: 'heard', teams: ['ccs'], at: f.created_at, passedTo, skips: f.pass?.skips || [],
+        // A line the records show the team answers two ways is the one most worth a person's minute.
+        worth: f.records && /both ways|opposite|contradict/i.test(f.records) ? 4 : 3, fromReplies: true,
+        card: { key: 'f:' + f.id, id: f.id, type: 'heard', text: f.text, note: [study ? 'She read this in the replies your team sent to guests' : 'She learned this when a reply the team sent differed from her practice answer', f.records || ''].filter(Boolean).join(' · '), quote: null, other: null, from },
       })
       continue
     }
