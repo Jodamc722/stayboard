@@ -115,15 +115,15 @@ export function TeamManagerView({ onProfile }: { onProfile: (key: string) => voi
       </div>
 
       <div className="rounded-2xl border border-line bg-white overflow-x-auto">
-        <table className="w-full text-[13px] min-w-[900px]">
+        <table className="w-full text-[13px] min-w-[820px]">
           <thead className="text-[10.5px] uppercase tracking-[0.1em] text-muted border-b border-line">
             <tr>
               <Th k="name">Team member</Th>
               <Th k="cleans30" right>Cleans</Th>
-              <Th k="onTime" right>Ready by 4 pm</Th>
+              <Th k="onTime" right>By 4 pm</Th>
               <Th k="inspected30" right>Checked</Th>
               <Th k="inspPass" right>Pass</Th>
-              <Th k="did30" right>Inspections done</Th>
+              <Th k="did30" right><span title="Inspections this supervisor did">Did</span></Th>
               <Th k="hoursThisWeek" right>Hours wk</Th>
               <Th k="training" right>Training</Th>
               <th className="px-2.5 py-2" />
@@ -144,17 +144,17 @@ export function TeamManagerView({ onProfile }: { onProfile: (key: string) => voi
                     </div>
                   </td>
                   <td className="px-2.5 py-2.5 text-right tabular-nums font-semibold">{p.cleans30 || <span className="text-muted font-normal">—</span>}</td>
-                  <td className="px-2.5 py-2.5 text-right tabular-nums whitespace-nowrap">{p.onTime == null ? <span className="text-muted">—</span> : <><span className={`inline-block rounded-full px-2 py-0.5 text-[12px] font-semibold ${tone(p.onTime, 0.95, 0.9)}`}>{pct(p.onTime)}</span><span className="text-muted text-[11.5px]"> {p.late ? `${p.late} of ${p.turns} late` : `${p.turns} turns`}</span></>}</td>
+                  <td className="px-2.5 py-2.5 text-right tabular-nums whitespace-nowrap">{p.onTime == null ? <span className="text-muted">—</span> : <><span className={`inline-block rounded-full px-2 py-0.5 text-[12px] font-semibold ${tone(p.onTime, 0.95, 0.9)}`}>{pct(p.onTime)}</span><span className="text-muted text-[11.5px]"> {p.late ? `${p.late}/${p.turns} late` : `${p.turns} turns`}</span></>}</td>
                   <td className="px-2.5 py-2.5 text-right tabular-nums">{p.inspected30 || <span className="text-muted">—</span>}</td>
                   <td className="px-2.5 py-2.5 text-right tabular-nums whitespace-nowrap">{p.inspPass == null ? <span className="text-muted">—</span> : <><span className={`inline-block rounded-full px-2 py-0.5 text-[12px] font-semibold ${tone(p.inspPass, 0.95, 0.85)}`}>{pct(p.inspPass)}</span>{p.misses30 ? <span className="text-muted text-[11.5px]"> {p.misses30} missed</span> : null}</>}</td>
                   <td className="px-2.5 py-2.5 text-right tabular-nums">{p.did30 || <span className="text-muted">—</span>}</td>
                   <td className="px-2.5 py-2.5 text-right tabular-nums whitespace-nowrap">{p.hoursThisWeek == null ? '—' : <b className="font-semibold">{p.hoursThisWeek}</b>}<span className="text-muted text-[11.5px]"> / {p.hoursLastWeek == null ? '—' : p.hoursLastWeek} last</span></td>
                   <td className="px-2.5 py-2.5 text-right whitespace-nowrap">
-                    <span className="inline-flex items-center gap-1.5"><span className="w-14 h-1.5 rounded-full bg-app overflow-hidden inline-block"><span className={`block h-full ${p.trainingLate ? 'bg-rose-500' : 'bg-emerald-500'}`} style={{ width: `${p.trainingTotal ? Math.round(p.trainingDone / p.trainingTotal * 100) : 0}%` }} /></span><span className={`tabular-nums text-[12px] ${p.trainingLate ? 'text-rose-700 font-semibold' : 'text-muted'}`}>{p.trainingDone}/{p.trainingTotal}</span></span>
+                    <span className="inline-flex items-center gap-1.5"><span className="w-10 h-1.5 rounded-full bg-app overflow-hidden inline-block"><span className={`block h-full ${p.trainingLate ? 'bg-rose-500' : 'bg-emerald-500'}`} style={{ width: `${p.trainingTotal ? Math.round(p.trainingDone / p.trainingTotal * 100) : 0}%` }} /></span><span className={`tabular-nums text-[12px] ${p.trainingLate ? 'text-rose-700 font-semibold' : 'text-muted'}`}>{p.trainingDone}/{p.trainingTotal}</span></span>
                   </td>
                   <td className="px-2.5 py-2 text-right whitespace-nowrap" onClick={e => e.stopPropagation()}>
-                    <button type="button" onClick={() => onProfile(p.key)} className="rounded-lg bg-ink text-white px-2.5 py-1 text-[12px] font-semibold">Profile</button>
-                    <a href={'/learn/' + p.code + '?preview=1'} target="_blank" rel="noopener noreferrer" className="ml-1 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:bg-app inline-block">Portal</a>
+                    <button type="button" onClick={() => onProfile(p.key)} className="rounded-lg bg-ink text-white px-2 py-1 text-[12px] font-semibold">Profile</button>
+                    <a href={'/learn/' + p.code + '?preview=1'} target="_blank" rel="noopener noreferrer" className="ml-1 rounded-lg border border-line bg-white px-2 py-1 text-[12px] font-semibold text-ink hover:bg-app inline-block">Portal</a>
                   </td>
                 </tr>
               )
