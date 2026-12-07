@@ -31,6 +31,30 @@ const isMissing = (e: any) => !!e && /does not exist|schema cache|could not find
 export const DOC_BUCKET = 'team-docs'
 const DOC_MAX = 25 * 1024 * 1024
 
+// ---------------------------------------------------------------- one person, more than one spelling
+// Breezeway says "shaany espinoza" where the roster says "Shaany Christian". The staff roster already keeps
+// those: a retired row whose note reads "merged … into <name>". `isPerson` matches a raw name against a
+// person's name AND their other spellings, so their cleans, hours and shifts are not counted as nobody's.
+let _alias: { at: number; of: Record<string, string[]> } | null = null
+export async function primeAliases(): Promise<void> {
+  if (_alias && Date.now() - _alias.at < 10 * 60 * 1000) return
+  const of: Record<string, string[]> = {}
+  try {
+    const { data } = await supabaseAdmin().from('staff').select('name,notes').eq('active', false).ilike('notes', '%merged%into%')
+    for (const r of (data || []) as any[]) {
+      const m = str(r.notes).match(/into\s+([A-Za-zÀ-ÿ' .-]+?)(?=\s+\d{4}|\s*\(|\s+-\s|$)/)
+      const target = m ? m[1].replace(/\s+/g, ' ').trim().toLowerCase() : ''
+      if (target && str(r.name).trim()) (of[target] = of[target] || []).push(str(r.name).replace(/\s+/g, ' ').trim())
+    }
+  } catch { /* no roster read: names match on their own */ }
+  _alias = { at: Date.now(), of }
+}
+export function isPerson(raw: string, name: string): boolean {
+  if (nameMatches(raw, name)) return true
+  const other = _alias?.of[str(name).replace(/\s+/g, ' ').trim().toLowerCase()]
+  return !!other && other.some(a => a.toLowerCase() === str(raw).replace(/\s+/g, ' ').trim().toLowerCase() || nameMatches(raw, a))
+}
+
 // ---------------------------------------------------------------- details
 export type Details = { title: string | null; agency: string | null; employmentType: string | null; hiredOn: string | null; birthday: string | null; slackId: string | null; notes: string | null }
 const DETAIL_COLS = 'key,name,email,phone,market,lang,start_date,title,agency,employment_type,hired_on,birthday,slack_id,homebase_id,notes'
@@ -352,6 +376,7 @@ async function loadReports(): Promise<Loaded> {
   return _rep
 }
 export async function inspectionReportsFor(name: string, allow: string[] | null): Promise<{ ofTheirCleans: ReportRow[]; theyDid: ReportRow[] }> {
+  await primeAliases()
   const L = await loadReports()
   const ofTheirCleans: ReportRow[] = [], theyDid: ReportRow[] = []
   for (const t of L.insp) {
@@ -368,10 +393,10 @@ export async function inspectionReportsFor(name: string, allow: string[] | null)
       score: sc && sc.score != null ? Number(sc.score) : null, passRate: sc && sc.pass_rate != null ? Number(sc.pass_rate) : null, misses: sc && Array.isArray(sc.misses) ? sc.misses.length : null,
       url: t.report_url ? str(t.report_url) : null,
     }
-    const did = insps.some(n => nameMatches(n, name))
+    const did = insps.some(n => isPerson(n, name))
     if (did) theyDid.push(row)
     // An inspection of their own clean that they did themselves is listed once, under what they did.
-    else if (prior && prior.who.some(n => nameMatches(n, name)) && (!allow || allow.indexOf(row.id) >= 0)) ofTheirCleans.push(row)
+    else if (prior && prior.who.some(n => isPerson(n, name)) && (!allow || allow.indexOf(row.id) >= 0)) ofTheirCleans.push(row)
   }
   return { ofTheirCleans: ofTheirCleans.slice(0, 200), theyDid: theyDid.slice(0, 200) }
 }
@@ -397,6 +422,7 @@ const sundayOf = (d: string) => plusDays(d, -new Date(d + 'T12:00:00Z').getUTCDa
 export async function teamOverview(): Promise<{ ok: true; today: string; hoursOk: boolean; people: OverviewPerson[]; reports: OverviewReport[] }> {
   const db = supabaseAdmin()
   const today = ymd(new Date()), from30 = plusDays(today, -30), sun = sundayOf(today)
+  await primeAliases()
   const [L, people, assignments, tpRes] = await Promise.all([
     loadReports(), listPeople(), listAssignments().catch(() => []),
     db.from('training_people').select('*'),
@@ -410,7 +436,7 @@ export async function teamOverview(): Promise<{ ok: true; today: string; hoursOk
     const k = raw.toLowerCase().replace(/\s+/g, ' ').trim()
     if (!k) return null
     if (memo[k] !== undefined) return memo[k]
-    const exact = team.find(p => p.name.toLowerCase() === k) || team.find(p => nameMatches(p.name, raw))
+    const exact = team.find(p => p.name.toLowerCase() === k) || team.find(p => isPerson(raw, p.name))
     return (memo[k] = exact ? exact.key : null)
   }
   // Same-day arrivals in the last 30 days: only those cleans have a 4 pm deadline.

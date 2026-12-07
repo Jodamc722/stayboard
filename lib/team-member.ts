@@ -47,7 +47,7 @@ import {
   type Person, type TrainingItem, type Assignment, type Lang,
   crewKey,
 } from './training'
-import { cleansFor, kpisFor, signalsFor, detailsFor, docsFor, inspectionReportsFor, type CleanRow, type Kpis, type Signal, type Details, type DocRow, type ReportRow } from './team-portal'
+import { primeAliases, isPerson, cleansFor, kpisFor, signalsFor, detailsFor, docsFor, inspectionReportsFor, type CleanRow, type Kpis, type Signal, type Details, type DocRow, type ReportRow } from './team-portal'
 
 export const MIGRATION = '182_team_onboarding.sql'
 export const HANDBOOK_VERSION = '2026-11'
@@ -181,7 +181,7 @@ const assigneesOf = (t: any): string[] => (Array.isArray(t.assignees) ? t.assign
 const statusOf = (t: any): TaskRow['status'] => (/complet|finish|close|approv/i.test(str(t.status)) || t.finished_at ? 'done' : /progress|start/i.test(str(t.status)) ? 'in progress' : 'scheduled')
 
 async function tasksFor(name: string, from: string, to: string): Promise<TaskRow[]> {
-  const rows = (await windowTasks(from, to)).filter(t => assigneesOf(t).some(a => nameMatches(a, name)))
+  const rows = (await windowTasks(from, to)).filter(t => assigneesOf(t).some(a => isPerson(a, name)))
   const ids = Array.from(new Set(rows.map(t => str(t.reference_property_id)).filter(Boolean)))
   const names: Record<string, string> = {}
   for (let i = 0; i < ids.length; i += 300) {
@@ -194,7 +194,7 @@ async function tasksFor(name: string, from: string, to: string): Promise<TaskRow
 type DayHours = { date: string; hours: number; clockIn: string | null; clockOut: string | null; open: boolean }
 async function hoursFor(name: string, from: string, to: string): Promise<{ ok: boolean; days: DayHours[]; error?: string }> {
   try {
-    const cards = (await getTimecards(from, to)).filter(c => nameMatches(c.name, name))
+    const cards = (await getTimecards(from, to)).filter(c => isPerson(c.name, name))
     const days = cards.map(c => ({ date: str(c.date), hours: Math.round((c.hours || 0) * 100) / 100, clockIn: c.clockIn, clockOut: c.clockOut, open: c.open }))
       .sort((a, b) => b.date.localeCompare(a.date))
     return { ok: true, days }
@@ -215,7 +215,7 @@ async function homebaseSchedule(name: string, market: string | null): Promise<Sc
       if (!got.some(list => list.some(x => !x.open && x.name))) continue
       out.push({
         weekStart: ws, market: market || '', pushedAt: '',
-        days: dates.map((d, i) => { const mine = got[i].filter(x => !x.open && x.name && nameMatches(x.name, name)); return mine.length ? { date: d, status: 'Working', shift: mine.map(x => x.label).join(' · ') } : { date: d, status: 'OFF', shift: null } }),
+        days: dates.map((d, i) => { const mine = got[i].filter(x => !x.open && x.name && isPerson(x.name, name)); return mine.length ? { date: d, status: 'Working', shift: mine.map(x => x.label).join(' · ') } : { date: d, status: 'OFF', shift: null } }),
       })
     }
     return out
@@ -359,6 +359,7 @@ async function trainingPart(p: Person): Promise<TrainingPart> {
 }
 
 export async function profileFor(p: Person, opts: { manager: boolean }): Promise<Profile> {
+  await primeAliases()
   const db = supabaseAdmin()
   const today = ymdET()
   const { migrated, ob, training, modules, steps, trainingDone, trainingTotal } = await trainingPart(p)
