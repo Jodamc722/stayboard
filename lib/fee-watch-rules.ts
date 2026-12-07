@@ -83,8 +83,27 @@
 // A line that has gone quiet (three clean bookings since) says so instead of asking for a change,
 // and says how many of its guests have not arrived yet, because those bookings can still be corrected.
 //
-// WHEN IT SPEAKS. Slack: once for each new flag, and on Mondays while any are in the window, tagging
-// the leadership team on new ones. Email: one brief each morning to the people in the setting.
+// WHEN IT SPEAKS (rewritten 2026-12-07). Jon: "The watcher that sends the long Slack messages to
+// Leadership regarding promotions feels broken and clunky and repetitive. It needs to be clear, clean
+// and shorter. Just because something is cheaper than the other units doesn't mean it's wrong. It
+// should be catching trends. It's OK to mention it if it looks suspiciously off, but you have to
+// consider the difference with direct bookings."
+//   What had happened: 18 posts to Leadership in five days, 14 of them set off by one to three new
+//   bookings, and every one re-sent the same six-item list with a step under each. The top lines were
+//   discounted bookings, which are a choice, not an error.
+//   Slack now says a LINE, not a booking, and says it once: when a line is NEW, when it is GROWING
+//   (three more bookings and half again as many since it was last said), or when it CAME BACK after
+//   a fix. One post a day at most, four bullets at most, each one line: where, what, how much. The
+//   steps and every booking stay on the Listing desk and in the morning email.
+//   WHAT IS WORTH A LINE IN SLACK (slackWorthy). A wrong cleaning fee, missing tax or missing Revenue
+//   Fee: twice, or $150. A low rate, a discount or a promotion: only a pattern (three bookings, two
+//   of them this week) or one that looks off (a rate under RATE_OFF of what that listing books at on
+//   the same kind of channel; a booking that netted under OFF_NET of what was set and $500 short).
+//   DIRECT BOOKINGS ARE THEIR OWN YARDSTICK. A direct booking carries no channel markup and pays no
+//   channel fee, so its rate sits under the same unit on Airbnb by design. Its rate is compared with
+//   that listing's other direct bookings only, and its net is questioned only under DIRECT_NET.
+//   Mondays: a recap of the three largest open lines and the promotions running. Email: one brief
+//   each morning to the people in the setting.
 export const FEE_WATCH_KEY = 'fee_watch'
 export const FEE_EMAIL_KEY = 'fee_watch_email'
 export const FEE_LEARN_KEY = 'fee_watch_learned'
@@ -97,6 +116,16 @@ export const RATE_DAYS = 90
 export const RATE_PCT = 0.5
 export const RATE_MIN = 5
 export const PROMO_PCT = 0.2
+/** A rate this far under what the listing books at is said even once: it looks off. */
+export const RATE_OFF = 0.3
+/** A booking that netted this little of what was set, and OFF_SHORT short, looks off even alone. */
+export const OFF_NET = 0.6
+export const OFF_SHORT = 500
+/** A direct booking pays no channel fee and carries no markup: only a discount this deep is questioned. */
+export const DIRECT_NET = 0.75
+/** A line is growing when it has this many more bookings, and this share more, than when it was last said. */
+export const GROW_MIN = 3
+export const GROW_PCT = 0.5
 export const TAX_PCT = 0.08
 export const NET_PCT = 0.9
 export const NET_GAP = 0.05
@@ -160,7 +189,9 @@ export type FGroup = { key: string; kind: Kind; building: string; channel: strin
 export type FChan = { channel: string; n: number; net: number | null; netGap: number; feeFollows: number | null; feeDiff: number | null; bundled: number; taxPct: number | null; noTax: number; revFee: number | null; promo: number; says: string[] }
 export type FPromo = { channel: string; name: string; n: number; amount: number }
 export type FStudy = { from: string; to: string; looked: number; flags: FFlag[]; groups: FGroup[]; short: number; counts: Record<Kind, number>; bookings: number; promos: FPromo[]; notes: string[]; bundled: { n: number; of: number }; muted: FGroup[]; mutedFlags: number; channels: FChan[] }
-export type FState = { seen: Record<string, string>; lastDay: string; emailDay: string; lastRun: string | null; lastError: string | null; last: FStudy | null }
+/** What Slack was last told about one line: how many bookings it had, the day, and whether its return after a fix was said. */
+export type FTold = { n: number; day: string; back?: boolean }
+export type FState = { seen: Record<string, string>; lastDay: string; emailDay: string; lastRun: string | null; lastError: string | null; last: FStudy | null; /** null until the short message's first run, which says nothing and remembers every line. */ told: Record<string, FTold> | null }
 export type FEmail = { auto: boolean; to: string[] }
 
 export const addDays = (ymd: string, n: number) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
@@ -265,19 +296,23 @@ export function taxFlag(b: FBooking, norms: Map<string, TaxNorm> = new Map()): F
 }
 export const nightly = (b: FBooking): number | null => { const f = fin(b.fare); return f == null || !(b.nights > 0) ? null : f / b.nights }
 /** What each listing usually books at: the median nightly rate of its bookings, where it has enough of them. */
+/** Direct bookings and channel bookings are priced differently on purpose, so each is its own yardstick. */
+export const rateClass = (source: unknown) => (channelOf(source) === 'Direct' ? 'direct' : 'ota')
+const rateKey = (b: FBooking) => b.listingId + '|' + rateClass(b.source)
 export function usualRates(bookings: FBooking[]): Map<string, number> {
   const by = new Map<string, number[]>()
   for (const b of bookings) {
     const n = nightly(b)
     if (n == null || n <= 0 || !b.listingId || b.nights >= 28 || noFeeExpected(b.source)) continue
-    const a = by.get(b.listingId) || []; a.push(n); by.set(b.listingId, a)
+    const k = rateKey(b)
+    const a = by.get(k) || []; a.push(n); by.set(k, a)
   }
   const out = new Map<string, number>()
   by.forEach((a, id) => { if (a.length < RATE_MIN) return; a.sort((x, y) => x - y); const m = a.length >> 1; out.set(id, a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2) })
   return out
 }
 export function rateFlag(b: FBooking, usual: Map<string, number>): FFlag | null {
-  const n = nightly(b), u = b.listingId ? usual.get(b.listingId) : undefined
+  const n = nightly(b), u = b.listingId ? usual.get(rateKey(b)) : undefined
   if (n == null || !u || b.nights >= 28 || noFeeExpected(b.source) || n >= u * RATE_PCT) return null
   return { ...base0(b, 'rate'), charged: r2(n), expected: r2(u), short: 0, detail: usd(Math.round(n)) + ' a night · usually ' + usd(Math.round(u)) + ' (' + Math.round((n / u) * 100) + '%)' }
 }
@@ -309,6 +344,8 @@ export function usualNet(bookings: FBooking[]): Map<string, number> {
 export function netFlag(b: FBooking, usual: Map<string, number>): FFlag | null {
   const r = netRatio(b)
   if (r == null || noFeeExpected(b.source) || r >= NET_PCT) return null
+  // No markup and no channel fee on a direct booking: under what was set is our own discount, a choice.
+  if (channelOf(b.source) === 'Direct' && r >= DIRECT_NET) return null
   const u = usual.get(channelOf(b.source))
   if (u != null && r >= u - NET_GAP) return null
   const short = r2((b.pushed as number) - (b.net as number))
@@ -473,7 +510,13 @@ export function study(bookings: FBooking[], today: string, learned: FLearnedMap 
 
 export function cleanState(v: unknown): FState {
   const x = (v && typeof v === 'object' ? v : {}) as any
-  return { seen: x.seen && typeof x.seen === 'object' ? { ...x.seen } : {}, lastDay: String(x.lastDay || ''), emailDay: String(x.emailDay || ''), lastRun: x.lastRun || null, lastError: x.lastError || null, last: x.last && Array.isArray(x.last.flags) && x.last.counts && Array.isArray(x.last.channels) ? x.last : null }
+  return { seen: x.seen && typeof x.seen === 'object' ? { ...x.seen } : {}, lastDay: String(x.lastDay || ''), emailDay: String(x.emailDay || ''), lastRun: x.lastRun || null, lastError: x.lastError || null, last: x.last && Array.isArray(x.last.flags) && x.last.counts && Array.isArray(x.last.channels) ? x.last : null, told: cleanTold(x.told) }
+}
+function cleanTold(v: unknown): Record<string, FTold> | null {
+  if (!v || typeof v !== 'object') return null
+  const out: Record<string, FTold> = {}
+  for (const [k, t] of Object.entries(v as Record<string, any>)) if (t && Number.isFinite(Number(t.n))) out[k] = { n: Number(t.n), day: String(t.day || ''), ...(t.back ? { back: true } : {}) }
+  return out
 }
 export function cleanEmail(v: unknown): FEmail {
   const x = (v && typeof v === 'object' ? v : {}) as any
@@ -481,12 +524,46 @@ export function cleanEmail(v: unknown): FEmail {
   return { auto: x.auto !== false, to: Array.from(new Set<string>(to)) }
 }
 const isMonday = (ymd: string) => new Date(ymd + 'T12:00:00Z').getUTCDay() === 1
-export function decide(s: FStudy, st: FState, today: string): { post: boolean; fresh: string[]; why: string } {
-  if (!s.flags.length) return { post: false, fresh: [], why: 'no issues' }
-  const fresh = s.flags.filter(f => !st.seen[f.id]).map(f => f.id)
-  if (fresh.length) return { post: true, fresh, why: fresh.length + ' new' }
-  if (isMonday(today) && st.lastDay !== today) return { post: true, fresh: [], why: 'Monday recap' }
-  return { post: false, fresh: [], why: 'nothing new' }
+const flagsOf = (s: FStudy, g: FGroup) => s.flags.filter(f => f.kind === g.kind && f.building === g.building && f.channel === g.channel)
+/** Is this line worth a place in Slack at all? A mistake in the setup, a pattern, or one booking that looks off. */
+export function slackWorthy(s: FStudy, g: FGroup): boolean {
+  if (settled(g)) return false
+  if (g.fix && g.fix.state === 'reopened') return true
+  if (g.kind === 'fee' || g.kind === 'tax') return g.n >= 2 || (g.impact || 0) >= 150
+  if (g.kind === 'revfee') return g.n >= 2
+  const fl = flagsOf(s, g)
+  const week = addDays(s.to, -7)
+  const pattern = g.n >= 3 && fl.filter(f => f.day >= week).length >= 2
+  if (g.kind === 'rate') return pattern || fl.some(f => f.expected > 0 && f.charged < f.expected * RATE_OFF)
+  // net and promo: a discount is a choice. A pattern, or one that took most of the booking.
+  return pattern || fl.some(f => f.expected > 0 && f.charged < f.expected * OFF_NET && f.short >= OFF_SHORT)
+}
+export type SlackLine = { key: string; why: 'new' | 'growing' | 'back'; was: number; g: FGroup }
+/** The lines Slack has not been told, or has more to say about, biggest first. */
+export function slackLines(s: FStudy, st: FState): SlackLine[] {
+  const told = st.told || {}
+  const out: SlackLine[] = []
+  for (const g of s.groups) {
+    if (!slackWorthy(s, g)) continue
+    const t = told[g.key]
+    if (!t) out.push({ key: g.key, why: 'new', was: 0, g })
+    else if (g.fix && g.fix.state === 'reopened' && !t.back) out.push({ key: g.key, why: 'back', was: t.n, g })
+    else if (g.n - t.n >= GROW_MIN && g.n >= t.n * (1 + GROW_PCT)) out.push({ key: g.key, why: 'growing', was: t.n, g })
+  }
+  const rank = { back: 0, new: 1, growing: 2 } as const
+  return out.sort((a, b) => rank[a.why] - rank[b.why] || (b.g.impact || 0) - (a.g.impact || 0) || b.g.n - a.g.n || a.key.localeCompare(b.key))
+}
+export function decide(s: FStudy, st: FState, today: string): { post: boolean; fresh: string[]; lines: SlackLine[]; monday: boolean; why: string } {
+  const none = { fresh: [] as string[], lines: [] as SlackLine[], monday: false }
+  if (!s.flags.length) return { post: false, ...none, why: 'no issues' }
+  // The first run of the short message says nothing: every line already there has been posted many times.
+  if (st.told == null) return { post: false, ...none, why: 'first run of the short message: lines remembered, nothing said' }
+  if (st.lastDay === today) return { post: false, ...none, why: 'already said today' }
+  const lines = slackLines(s, st)
+  const monday = isMonday(today)
+  if (lines.length) return { post: true, fresh: lines.map(l => l.key), lines, monday, why: lines.length + (lines.length === 1 ? ' line' : ' lines') + ' to say' }
+  if (monday && s.groups.some(g => slackWorthy(s, g))) return { post: true, ...none, monday: true, why: 'Monday recap' }
+  return { post: false, ...none, why: 'nothing new' }
 }
 /** The morning email: once a day, on the first run between 8 am and noon Eastern, while it is switched on and has someone to go to. */
 export function emailDue(st: FState, e: FEmail, today: string, hourET: number): boolean {
@@ -496,10 +573,18 @@ export function emailDue(st: FState, e: FEmail, today: string, hourET: number): 
   return e.auto && e.to.length > 0 && st.emailDay !== today && hourET >= 8 && hourET < 12
 }
 /** A flag is marked as said only when its message went out; one that left the window is forgotten. */
-export function nextState(s: FStudy, st: FState, today: string, nowIso: string, posted: boolean, emailed = false): FState {
+export function nextState(s: FStudy, st: FState, today: string, nowIso: string, posted: boolean, emailed = false, said: SlackLine[] = []): FState {
   const seen: Record<string, string> = {}
   for (const f of s.flags) { if (st.seen[f.id]) seen[f.id] = st.seen[f.id]; else if (posted) seen[f.id] = nowIso }
-  return { seen, lastDay: posted ? today : st.lastDay, emailDay: emailed ? today : st.emailDay, lastRun: nowIso, lastError: null, last: s }
+  // What Slack has been told, line by line. A line that left the window is forgotten.
+  const told: Record<string, FTold> = {}
+  const mark = (g: FGroup) => ({ n: g.n, day: today, ...(g.fix && g.fix.state === 'reopened' ? { back: true } : {}) })
+  if (st.told == null) { for (const g of s.groups) if (slackWorthy(s, g)) told[g.key] = mark(g) }
+  else {
+    const saidNow = new Set(posted ? said.map(l => l.key) : [])
+    for (const g of s.groups) { if (saidNow.has(g.key)) told[g.key] = mark(g); else if (st.told[g.key]) told[g.key] = st.told[g.key] }
+  }
+  return { seen, lastDay: posted ? today : st.lastDay, emailDay: emailed ? today : st.emailDay, lastRun: nowIso, lastError: null, last: s, told }
 }
 
 // ── The words ───────────────────────────────────────────────────────────────────────────────────
@@ -538,7 +623,7 @@ export function lineTitle(g: FGroup): string {
   const where = g.building + ' on ' + g.channel + ': '
   const n = plural(g.n, 'booking', 'bookings')
   if (g.kind === 'fee') return where + 'cleaning fee charged ' + span(g.minCharged, g.maxCharged) + ' instead of ' + span(g.minExpected, g.maxExpected)
-  if (g.kind === 'net') return where + n + ' netted well under what we pushed'
+  if (g.kind === 'net') return where + n + ' discounted well under the rate we set'
   if (g.kind === 'tax') return where + n + (g.maxCharged <= 0 ? ' with no tax' : ' with little or no tax')
   if (g.kind === 'rate') return where + n + ' at under half the usual rate (' + span(Math.round(g.minCharged), Math.round(g.maxCharged)) + ' a night, usually ' + span(Math.round(g.minExpected), Math.round(g.maxExpected)) + ')'
   if (g.kind === 'promo') return where + n + ' with a promotion of ' + Math.round(PROMO_PCT * 100) + '% or more'
@@ -579,37 +664,43 @@ export const standing = (s: FStudy) => s.channels.filter(c => c.net != null && c
 export const standingText = (c: FChan) => c.channel + ' nets ' + (Math.round((c.net as number) * 1000) / 10) + '% of what we push, ' + usd(Math.round(c.netGap)) + ' under in ' + FEE_DAYS + ' days. Raise the ' + c.channel + ' markup in Guesty so it covers the channel’s fee.'
 export const atStake = (s: FStudy) => Math.round(s.groups.reduce((a, g) => a + (g.impact || 0), 0))
 export const headline2 = (s: FStudy) => plural(s.groups.length, 'thing', 'things') + ' to act on, about ' + usd(atStake(s)) + ' at stake'
-const TOP = 6, MAX_NEW = 8
-/** Under the outbox's 3,500-character cut (lib/slack-queue). */
+const TOP = 3, MAX_SAY = 4
+/** Under the outbox's 3,500-character cut (lib/slack-queue). The short message sits far under it. */
 export const SLACK_ROOM = 3300
+const WHY_TAG: Record<SlackLine['why'], string> = { new: 'New', growing: 'Growing', back: 'Back after a fix' }
+/** One line as one bullet: the tag, where and what, and the dollars. No step: the desk has the step. */
+export function slackBullet(l: SlackLine): string {
+  const g = l.g
+  const more = l.why === 'growing' ? ' (was ' + l.was + ')' : ''
+  const money = g.kind === 'revfee' || !(g.impact > 0) ? '' : ' · ' + (g.kind === 'tax' || g.kind === 'rate' ? 'about ' : '') + usd(Math.round(g.impact))
+  return '• *' + WHY_TAG[l.why] + '* · ' + esc(lineTitle(g)) + more + money
+}
+const cut = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t)
 
-export function watchMessage(s: FStudy, fresh: string[], appUrl: string, cc = ''): { body: string; summary: string } {
-  const n = s.flags.length, isNew = new Set(fresh)
-  const summary = 'Booking audit: ' + headline2(s)
-  const out: string[] = [':red_circle: *Booking audit, ' + shortDay(s.to) + ': ' + headline2(s) + '*', '_Bookings made in the last ' + FEE_DAYS + ' days. Biggest first._', '']
-  const list = actions(s)
-  list.slice(0, TOP).forEach((g, i) => {
-    out.push('*' + (i + 1) + '. ' + esc(lineTitle(g)) + '*')
-    out.push('     ' + esc(impactText(g)) + ' · booked ' + shortDay(g.first) + (g.last !== g.first ? ' to ' + shortDay(g.last) : ''))
-    out.push('     :arrow_right: ' + esc(actionText(g)))
-  })
-  if (list.length > TOP) { const rest = list.slice(TOP); out.push('…and ' + plural(rest.length, 'smaller one', 'smaller ones') + ' (' + usd(Math.round(rest.reduce((a, g) => a + (g.impact || 0), 0))) + ') on the list.') }
-  const st = standing(s)
-  if (st.length) { out.push('', '*Every booking, not just these*'); for (const c of st) out.push('• ' + esc(standingText(c))) }
-  // On a first message everything is new, and the lines above already say it.
-  if (fresh.length && fresh.length < n) {
-    const fr = s.flags.filter(f => isNew.has(f.id))
-    out.push('', '*New since the last message (' + fr.length + ')*')
-    for (const f of fr.slice(0, MAX_NEW)) out.push('• ' + esc(f.name) + ' · ' + esc(f.channel) + (f.code ? ' ' + esc(f.code) : '') + ' · ' + esc(f.detail) + ' · arrives ' + shortDay(f.checkIn))
-    if (fr.length > MAX_NEW) out.push('…and ' + (fr.length - MAX_NEW) + ' more')
+export function watchMessage(s: FStudy, lines: SlackLine[], appUrl: string, cc = '', monday = false): { body: string; summary: string } {
+  const out: string[] = []
+  const count = (w: SlackLine['why']) => lines.filter(l => l.why === w).length
+  const parts = [count('new') ? count('new') + ' new' : '', count('growing') ? count('growing') + ' growing' : '', count('back') ? count('back') + ' back after a fix' : ''].filter(Boolean)
+  const summary = 'Booking audit: ' + (parts.length ? parts.join(', ') : 'weekly recap')
+  out.push(':mag: *Booking audit, ' + shortDay(s.to) + '* · ' + (parts.length ? parts.join(', ') : 'this week'))
+  for (const l of lines.slice(0, MAX_SAY)) out.push(cut(slackBullet(l), 260))
+  if (lines.length > MAX_SAY) out.push('…and ' + plural(lines.length - MAX_SAY, 'more line', 'more lines') + ' on the list.')
+  if (monday) {
+    // The Monday recap: the largest open lines that are worth saying, not already said above, then what is running.
+    const said = new Set(lines.map(l => l.key))
+    const open = actions(s).filter(g => slackWorthy(s, g) && !said.has(g.key))
+    if (open.length) {
+      out.push('*Still open, largest first*')
+      for (const g of open.slice(0, TOP)) out.push(cut('• ' + esc(lineTitle(g)) + (g.impact > 0 ? ' · ' + usd(Math.round(g.impact)) : ''), 240))
+      if (open.length > TOP) out.push('…and ' + plural(open.length - TOP, 'more', 'more') + ' on the list.')
+    }
+    const pr = s.promos.filter(p => p.n >= 3).slice(0, 2)
+    if (pr.length) out.push('Promotions running: ' + cut(pr.map(p => esc(promoText(p))).join(' · '), 220))
+    const stg = standing(s)[0]
+    if (stg) out.push(esc(stg.channel) + ' nets ' + (Math.round((stg.net as number) * 1000) / 10) + '% of the rate we set on every booking: the markup does not cover its fee.')
   }
-  const tail = ['', '<' + appUrl + '/admin|Open the list> to see every booking and mark each line Real, Expected or Fixed.' + (cc && fresh.length ? '\n' + cc : '')]
-  // IT ALWAYS FITS (2026-12-03). The outbox cuts a post at 3,500 characters, and the first morning's
-  // post ran past it: the link and the leadership team's names were cut off, so nobody was tagged.
-  // Lines come off the bottom of the body until the whole post, tail included, is under the limit.
-  const room = SLACK_ROOM - tail.join('\n').length - 1
-  while (out.length > 4 && out.join('\n').length > room) out.pop()
-  return { body: out.concat(tail).join('\n'), summary }
+  out.push('<' + appUrl + '/admin|Open the list> for every booking and the step for each line.' + (cc && lines.some(l => l.why !== 'growing') ? ' ' + cc : ''))
+  return { body: out.join('\n'), summary }
 }
 
 export const briefSubject = (s: FStudy) => 'Booking audit, ' + shortDay(s.to) + ': ' + (s.flags.length ? headline2(s) : 'no issues')

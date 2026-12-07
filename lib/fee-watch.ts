@@ -82,19 +82,19 @@ export async function runFeeWatch(opts: { dry?: boolean; by?: string } = {}): Pr
     const d = decide(s, state, today)
     const channelId = rules.leadershipChannel || rules.opsChannel || rules.defaultChannel || rules.firehose
     const audience = rules.leadership.length ? rules.leadership : rules.core
-    const { body, summary } = watchMessage(s, d.fresh, APP_URL, ccLine(audience))
+    const { body, summary } = watchMessage(s, d.lines, APP_URL, ccLine(audience), d.monday)
     // "New" in the email is whatever was booked since the last brief; the first one lists the last two days.
     const since = state.emailDay ? state.emailDay : addDays(today, -1)
     const brief = { subject: briefSubject(s), to: mail.to, html: briefHtml(s, APP_URL, since) }
-    if (opts.dry) return { ok: true, posted: false, why: d.post ? 'would post: ' + d.why : d.why, email: emailDue(state, mail, today, etHour(now)) ? 'would send to ' + mail.to.length : 'not due', study: s, preview: s.flags.length ? body : '', brief }
+    if (opts.dry) return { ok: true, posted: false, why: d.post ? 'would post: ' + d.why : d.why, email: emailDue(state, mail, today, etHour(now)) ? 'would send to ' + mail.to.length : 'not due', study: s, preview: d.post ? body : (s.flags.length ? watchMessage(s, [], APP_URL, '', true).body : ''), brief }
     let posted = false, why = d.why
     if (d.post) {
       if (!channelId) why = 'no leadership channel set'
       else {
         const res = await draft({
           eventKey: 'booking_audit',
-          // New flags get their own message; the Monday recap is one per day.
-          groupKey: 'audit:' + today + ':' + (d.fresh.length ? 'new:' + d.fresh.slice().sort().join(',').slice(0, 120) : 'weekly'),
+          // One message a day at most (2026-12-07): the lines that are new, growing or back.
+          groupKey: 'audit:' + today,
           channelId, body, summary, audience, itemCount: s.flags.length,
         }, rules)
         posted = !!(res as any).ok
@@ -107,7 +107,7 @@ export async function runFeeWatch(opts: { dry?: boolean; by?: string } = {}): Pr
       emailed = r.ok
       email = r.ok ? 'sent to ' + mail.to.length : 'failed: ' + str(r.error).slice(0, 120)
     } else if (!mail.auto) email = 'off'
-    const next = nextState(s, state, today, nowIso, posted, emailed)
+    const next = nextState(s, state, today, nowIso, posted, emailed, d.lines)
     if (email.startsWith('failed')) next.lastError = email
     await setSetting(FEE_WATCH_KEY, next, by)
     // AWAITED (2026-12-03). Fire-and-forget lost the receipt on three of the first five runs: the
