@@ -1,9 +1,11 @@
 // OWNER ONBOARDING, THE TEAM'S SIDE (lib/owner-onboard).
 //   GET                → every onboarding link, newest activity first
-//   POST { custom, attach, home?, teamNotes? } → a new link (its code)
+//   POST { custom, attach, home?, teamNotes?, force? } → a new link (its code). If the owner may already be in onboarding
+//     (same email, name or street address) nothing is made and the possible duplicates come back, unless force is true.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { listRecords, createRecord } from '@/lib/owner-onboard-server'
+import { likelyDupes } from '@/lib/onboard-mail-rules'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,6 +16,12 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const g = await requireLevel('owner-onboarding', 'edit'); if (!g.ok) return g.res
   const b = await req.json().catch(() => ({}))
+  if (!b?.force) {
+    const owners = [{ name: String(b?.custom?.ownerName || ''), email: String(b?.custom?.ownerEmail || '').trim().toLowerCase(), phone: '' }, ...(Array.isArray(b?.owners) ? b.owners : []).map((o: any) => ({ name: String(o?.name || ''), email: String(o?.email || '').trim().toLowerCase(), phone: '' }))]
+    const rows = (await listRecords().catch(() => [])).map(r => ({ code: r.code, ownerName: r.ownerName, property: r.property, address: r.address, email: r.email, emails: r.emails, archived: r.archived }))
+    const dupes = likelyDupes(rows, { owners, address: String(b?.home?.address || ''), property: String(b?.attach?.property || '') })
+    if (dupes.length) return NextResponse.json({ ok: false, dupes, error: 'This owner may already be in onboarding.' })
+  }
   try { const r = await createRecord(b, String(g.access.email || '')); return NextResponse.json({ ok: true, code: r.code }) }
   catch (e: any) { return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 }) }
 }

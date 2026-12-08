@@ -23,7 +23,7 @@ import type { MailHeaders, MailPart } from './clean-invoice-mail-rules'
 import { mailText, threadText, type ThreadMsg } from './mail-review-rules'
 import {
   ONBOARD_ADDRESS, ONBOARD_MAILBOX, MAX_PER_DAY, INTAKE_PROMPT, EMPTY_ONBOARD_STATE, cleanOnboardState, skipReason, parseIntake, missingOf,
-  answerRecipients, answerSubject, answerHtml, firstName, addressOf, introCc, introHtml, readyForIntro, type Intake, type Handled, type OnboardState,
+  answerRecipients, answerSubject, answerHtml, firstName, addressOf, introCc, introHtml, readyForIntro, likelyDupes, decideRecord, type DupRow, type Intake, type Handled, type OnboardState,
 } from './onboard-mail-rules'
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
@@ -69,14 +69,9 @@ async function readIntake(h: MailHeaders, text: string, pdfs: { name: string; by
   return parseIntake(textOf(r.data))
 }
 
-/** The record this email belongs to: the one already linked to its conversation, else one with the same owner email. */
-async function findRecordCode(state: OnboardState, threadId: string, x: Intake): Promise<string> {
-  if (threadId && state.threads[threadId]) return state.threads[threadId]
-  const mails = x.owners.map(o => o.email).filter(Boolean)
-  if (!mails.length) return ''
-  const rows = await listRecords().catch(() => [])
-  const hit = rows.find(r => !r.archived && [r.email || '', ...(r.emails || [])].map(e => String(e).toLowerCase()).some(e => e && mails.includes(e)))
-  return hit?.code || ''
+/** The rows to check for the same owner (email, name or street address). */
+async function dupRows(): Promise<DupRow[]> {
+  return (await listRecords().catch(() => [])).map(r => ({ code: r.code, ownerName: r.ownerName, property: r.property, address: r.address, email: r.email, emails: r.emails, archived: r.archived }))
 }
 
 export type OnboardRun = { ok: boolean; ran: boolean; handled: Handled[]; waiting: number; error?: string; note?: string }
@@ -150,17 +145,28 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
 
       let action: 'created' | 'updated' | 'none' = 'none', code = '', filled: string[] = [], agreementAdded = false, note = ''
       let ownerName = '', property = '', missing: string[] = []
+      let askDupes: { ownerName: string; property: string; link: string; why: string }[] | undefined
       let intro: { sent: boolean; to?: string; cc?: string[]; already?: boolean; error?: string } | undefined
       try {
         if (!x) note = 'I could not read this email' + (problem ? ` (${problem})` : '') + '. Send it again, or add the owner on the Owner onboarding page.'
-        else if (!x.isOnboarding && !state.threads[threadId]) note = 'This did not look like a new owner or property, so nothing was added.'
+        else if (!x.isOnboarding && !state.threads[threadId] && !state.pending[threadId]) note = 'This did not look like a new owner or property, so nothing was added.'
         else {
-          code = await findRecordCode(state, threadId, x)
+          // NO DUPLICATE OWNERS: an onboarding that may already exist is asked about, never added again.
+          const pend = (threadId && state.pending[threadId]) || []
+          const dupes = threadId && state.threads[threadId] ? [] : likelyDupes(await dupRows(), x)
+          const pick = decideRecord({ threadCode: (threadId && state.threads[threadId]) || '', pending: pend, answer: x.dupAnswer, dupes })
+          if (pick.kind === 'use') code = pick.code
+          if (pick.kind !== 'ask' && threadId) delete state.pending[threadId]
+          if (pick.kind === 'ask') {
+            if (threadId) state.pending[threadId] = pick.dupes.map(d => d.code)
+            askDupes = pick.dupes.map(d => ({ ownerName: d.ownerName, property: d.property, link: origin ? `${origin}/owner-onboarding/${d.code}` : '', why: d.why }))
+            note = 'possible duplicate of ' + pick.dupes.map(d => d.ownerName || d.code).join(', ') + ', asked'
+          }
           const first = x.owners[0] || { name: '', email: '', phone: '' }
           const unitLabel = x.unitLabels.length ? x.unitLabels.join(', ') : x.units && x.units > 1 ? `${x.units} units` : ''
           const extra = [x.entity ? 'Owner of record: ' + x.entity + '.' : '', x.address ? 'Address: ' + x.address + '.' : '', x.units ? 'Units: ' + x.units + '.' : '', x.needs, x.notes].filter(Boolean).join(' ')
           const stamp = `From ${x.salesName || addressOf(h.from)}'s email, ${etDay()} ("${h.subject.slice(0, 80)}"): `
-          if (!code && (first.name || first.email)) {
+          if (!askDupes && !code && (first.name || first.email)) {
             const r0 = await createRecord({
               custom: { ownerName: first.name, ownerEmail: first.email, ownerPhone: first.phone, askHome: true, askSupplies: true, askLinen: true, askPayout: true },
               attach: { property: x.property || x.address, listingId: '', unitLabel },
@@ -214,9 +220,9 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
             ownerName = r1.custom.ownerName; property = r1.attach.property
             const units = /^(\d+) units$/.exec(r1.attach.unitLabel || '')
             missing = missingOf({ ownerName: r1.custom.ownerName, ownerEmail: r1.custom.ownerEmail, ownerPhone: r1.custom.ownerPhone, address: x.address || r1.home?.address || (/\d/.test(r1.attach.property) ? r1.attach.property : ''), units: units ? Number(units[1]) : r1.attach.unitLabel ? 1 : x.units, fee: r1.deal?.fee ?? null, liveDate: r1.deal?.liveDate || '', agreement: !!r1.agreement })
-          } else note = 'I could not find the owner in this email, so nothing was added yet.'
+          } else if (!askDupes) note = 'I could not find the owner in this email, so nothing was added yet.'
         }
-        if (!code && x?.isOnboarding) missing = missingOf({ ownerName: '', ownerEmail: '', ownerPhone: '', address: x.address, units: x.units, fee: x.fee, liveDate: x.liveDate, agreement: !!x.agreementSigned })
+        if (!code && !askDupes && x?.isOnboarding) missing = missingOf({ ownerName: '', ownerEmail: '', ownerPhone: '', address: x.address, units: x.units, fee: x.fee, liveDate: x.liveDate, agreement: !!x.agreementSigned })
       } catch (e: any) { problem = String(e?.message || e).slice(0, 200); note = 'Something went wrong adding this owner (' + problem + '). Add them on the Owner onboarding page, or send the email again.' ; action = 'none' }
 
       rec.code = code || undefined
@@ -228,7 +234,7 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
       const link = code && origin ? `${origin}/owner-onboarding/${code}` : ''
       const s = await sendGmail({
         fromEmail: ONBOARD_MAILBOX, to: who.to, cc: who.cc, subject: answerSubject(h.subject), source: 'onboard-mail',
-        html: answerHtml({ action, ownerName, property, link, missing: action === 'none' && !x?.isOnboarding ? [] : missing, filled, agreementAdded, intro, salesFirst: (x?.salesName || firstName(h.from)).split(/\s+/)[0], note }),
+        html: answerHtml({ action, ownerName, property, link, missing: action === 'none' && !x?.isOnboarding ? [] : missing, filled, agreementAdded, intro, dupes: askDupes, salesFirst: (x?.salesName || firstName(h.from)).split(/\s+/)[0], note }),
         threadId, inReplyTo: h.messageId, references: (h.references + ' ' + h.messageId).trim(),
       })
       rec.replied = s.ok; if (!s.ok) rec.error = s.error
