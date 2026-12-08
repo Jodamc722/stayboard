@@ -24,7 +24,7 @@ import { pageRows } from './db-page'
 import { marketOf, buildingOf } from './segments'
 import { vendorRegex } from './ops-presets'
 import { getOpsPresets } from './app-settings'
-import { CADENCE_KEY, resolveCadences, cadenceRe, daysBetween, matchOrder as cadenceMatchOrder, type CadenceDef } from './cadences'
+import { CADENCE_KEY, resolveCadences, cadenceRe, skipsBuilding, daysBetween, matchOrder as cadenceMatchOrder, type CadenceDef } from './cadences'
 import { getSetting, setSetting } from './app-settings'
 import { isTaskDone, isTaskGone } from './task-categories'
 import { linkedSets } from './linked-units'
@@ -393,6 +393,8 @@ export async function buildDueCalendar(today: string, opts: { horizonDays?: numb
           || scopeU.some(u => u === lid || norm(u) === norm(m.name))
         if (!inScope) continue
       }
+      // Done by somebody else at this building (a vendor changes 17 West's filters): never due for us.
+      if (skipsBuilding(c.skipBuildings, [m.bucket, m.building, m.name])) continue
       // We do not staff vendor buildings, so their housekeeping cadences are not ours to plan.
       if (m.vendor && c.dept === 'housekeeping') continue
       // The equipment rule: a unit whose A/C type is unknown is left out of a specific rule.

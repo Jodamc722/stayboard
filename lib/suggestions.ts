@@ -46,7 +46,7 @@ import { pendingForUnits, stampDescription, type PendingTask } from './pending-w
 import { isLiveStay } from './stay-status'
 import {
   CADENCE_KEY, resolveCadences, cadenceRe, daysBetween, matchOrder,
-  type CadenceCfg, type CadenceDef,
+  type CadenceCfg, type CadenceDef, skipsBuilding,
 } from './cadences'
 import { acTypeMap, equipmentMatches } from './unit-equipment'
 
@@ -665,6 +665,8 @@ export async function buildSuggestions(date: string): Promise<SuggestionRun> {
           || scopeU.some(u => u === lid || norm(u) === norm(meta.name))
         if (!inScope) { drop(`outside the ${c.label.toLowerCase()} list`); continue }
       }
+      // Done by somebody else at this building (a vendor changes 17 West's filters): not ours to suggest.
+      if (skipsBuilding(c.skipBuildings, [meta.bucket, meta.building, meta.name])) { drop(`${c.label.toLowerCase()} is not ours at this building`); continue }
 
       // ── EQUIPMENT RULE (Jon, 2026-09-28: central vs mini-split) ────────────────────────────
       if (c.equipment && c.equipment !== 'any' && !equipmentMatches(c.equipment, acOf[lid])) { drop(`${acOf[lid] || 'unknown'} A/C — rule is ${c.equipment}`); continue }

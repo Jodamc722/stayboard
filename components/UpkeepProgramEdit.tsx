@@ -100,6 +100,7 @@ export function UpkeepProgramEdit({ cadenceKey, onClose, onSaved }: { cadenceKey
   const set = (patch: Partial<CadenceDef>) => setC(x => (x ? { ...x, ...patch } : x))
   const isNew = !cadenceKey
   const scopeB = c.scopeBuildings || [], scopeU = c.scopeUnits || []
+  const skipB = c.skipBuildings || []
   const everywhere = !scopeB.length && !scopeU.length
   const rules: TeamRule[] = c.teamBy || []
   const setRule = (i: number, patch: Partial<TeamRule>) => set({ teamBy: rules.map((r, k) => (k === i ? { ...r, ...patch } : r)) })
@@ -186,6 +187,19 @@ export function UpkeepProgramEdit({ cadenceKey, onClose, onSaved }: { cadenceKey
               {scopeU.map(u => <span key={'u' + u} className="h-7 pl-2 pr-1 rounded-full border border-line text-[11.5px] font-semibold inline-flex items-center gap-1"><Home size={11} />{unitName(u)}<button onClick={() => set({ scopeUnits: scopeU.filter(x => x !== u) })} className="h-5 w-5 inline-flex items-center justify-center rounded-full hover:bg-slate-100"><X size={11} /></button></span>)}
             </div>
           ) : null}
+          {/* NOT OURS HERE (Jon, 2026-12-08: "17west ac filters are done by a vendor, not something we do").
+              A building named here never has this job come due, suggested or booked for our team. */}
+          <div className="pt-1 space-y-1.5">
+            <div className="text-[12px] text-ink font-semibold inline-flex items-center gap-1" title="For a building where a vendor or the building itself does this job"><Building2 size={13} /> Not ours at</div>
+            <PlaceSearch options={options ? { ...options, units: [] } : options} placeholder="A building where a vendor or the building does this: type 17WEST…"
+              taken={new Set(skipB.map(b => 'building:' + b.toLowerCase()))}
+              onPick={h => { if (h.kind === 'building') set({ skipBuildings: skipB.concat([h.ref]) }) }} />
+            {skipB.length ? (
+              <div className="flex gap-1.5 flex-wrap">
+                {skipB.map(b => <span key={'s' + b} className="h-7 pl-2 pr-1 rounded-full border border-line text-[11.5px] font-semibold inline-flex items-center gap-1" title={`This job is never booked for our team at ${b}`}><Building2 size={11} />{b}<button onClick={() => set({ skipBuildings: skipB.filter(x => x !== b) })} title={`Bring ${b} back into this program`} className="w-5 h-5 rounded-full hover:bg-app inline-flex items-center justify-center"><X size={11} /></button></span>)}
+              </div>
+            ) : <p className="text-[11.5px] text-muted">No building is left out.</p>}
+          </div>
         </div>
 
         <div className="space-y-2">

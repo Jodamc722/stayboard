@@ -73,6 +73,14 @@ export type CadenceDef = {
   /** Individual units, for the ones that do not follow their building. */
   scopeUnits?: string[]
   /**
+   * NOT OURS AT THESE BUILDINGS (Jon, 2026-12-08: "17west ac filters are done by a vendor, not
+   * something we do"). The job exists there, but somebody else does it — the building or its
+   * vendor — so for these buildings it is never due, never suggested and never booked for our
+   * team. The opposite of scopeBuildings: that list says "only here", this one says "not here",
+   * and it wins when a building is on both.
+   */
+  skipBuildings?: string[]
+  /**
    * "THIS CADENCE DOES NOTHING UNTIL SOMEBODY SAYS WHERE IT APPLIES."
    *
    * Set on cadences whose equipment cannot be read from any data we hold. The engine skips them and
@@ -243,6 +251,8 @@ export const DEFAULT_CADENCES: CadenceDef[] = [
     // front of "filter" decides, so "A/C filter + check for water leak" still counts.
     match: '^(?!.*\\b(water|shower|shower ?head|fridge|refrigerator|ice ?maker|faucet|sink|pool|vacuum|dryer|lint|hood|coffee|brita|pitcher|dishwasher)\\s+filter).*filter',
     equipment: 'central', scopeBuildings: [], scopeUnits: [],
+    // 17 West's filters are changed by a vendor, not by us (Jon, 2026-12-08).
+    skipBuildings: ['17WEST'],
     // A filter is fifteen minutes and a step stool. It does not need an empty unit, but it is far
     // less awkward in one, so it is ranked below the jobs that genuinely need the window.
     // AUTOMATED, ON THE DEPARTURE (Jon, 2026-10-07): booked for the unit's next checkout, no approval.
@@ -355,6 +365,25 @@ const num = (v: any, fb: number, lo: number, hi: number) => {
 }
 // An EMPTY array is a real answer — "scoped to nothing yet" — so it must survive rather than fall
 // back to the default the way an absent value does.
+/**
+ * Is this unit in a building the program is NOT ours at? `names` is everything the unit is known by:
+ * its building, its roll-up, its own name. Letters and digits only are compared, so "17 West",
+ * "17WEST" and "17west" are one building; a unit name counts by the part before its first dash
+ * ("17WEST - 517 - 2BR" is 17WEST). Whole names only: "Eden" never matches "Edenroc".
+ */
+export function skipsBuilding(skip: string[] | null | undefined, names: (string | null | undefined)[]): boolean {
+  if (!Array.isArray(skip) || !skip.length) return false
+  const norm = (x: any) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+  const want = skip.map(norm).filter(Boolean)
+  if (!want.length) return false
+  for (const n of names) {
+    if (!n) continue
+    const whole = norm(n), head = norm(String(n).split(/\s+[-–—]\s+/)[0])
+    if (want.some(w => w === whole || w === head)) return true
+  }
+  return false
+}
+
 const strList = (v: any, fb: string[] | undefined): string[] | undefined => {
   if (!Array.isArray(v)) return fb
   return v.map((x: any) => String(x || '').trim()).filter(Boolean).slice(0, 400)
@@ -455,6 +484,8 @@ export function resolveCadences(raw: any): CadenceCfg {
         : base.requiresAmenity,
       scopeBuildings: strList(o?.scopeBuildings, base.scopeBuildings),
       scopeUnits: strList(o?.scopeUnits, base.scopeUnits),
+      // Not yet saved = the shipped list; saved, even empty, is the answer.
+      skipBuildings: (strList(o?.skipBuildings, base.skipBuildings) || []).slice(0, 60),
       needsScope: o?.needsScope == null || superseded(base.key, 'needsScope', o.needsScope) ? !!base.needsScope : o.needsScope === true,
       successor: o?.successor == null ? (base.successor !== false) : o.successor === true,
       leadDays: num(o?.leadDays, base.leadDays ?? 14, 0, 120),
@@ -481,7 +512,7 @@ export function resolveCadences(raw: any): CadenceCfg {
     const blank: CadenceDef = {
       key: inv.key, label: inv.key, everyDays: 180, dept: 'maintenance', match: inv.key,
       needsVacant: true, needsDays: 1, minutes: 60, mode: 'suggest', seedIfNever: false,
-      requiresAmenity: '', scopeBuildings: [], scopeUnits: [], needsScope: false, successor: true, leadDays: 14, perBuilding: false, equipment: 'any',
+      requiresAmenity: '', scopeBuildings: [], scopeUnits: [], skipBuildings: [], needsScope: false, successor: true, leadDays: 14, perBuilding: false, equipment: 'any',
     }
     // An invented cadence with an uncompilable pattern is dropped, not silently made to match all.
     const c = one(blank, inv)
