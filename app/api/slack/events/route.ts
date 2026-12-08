@@ -658,6 +658,8 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
       const made = out.meta.made || []
       if (made.length) { const { withTaskLinks } = await import('@/lib/eve/task-askers'); reply = withTaskLinks(reply, made) }
     } catch { /* the answer goes out either way */ }
+    // HOW TO GRADE IT (Jon, 2026-12-08): one small line under every answer — ✅ right, ❌ wrong, 🤦 unhelpful.
+    try { const { withGradeFooter } = await import('@/lib/eve/feedback-rules'); reply = withGradeFooter(reply) } catch { /* the answer goes out either way */ }
     const posted = await say(channel, threadTs, reply)
     if (posted.ok) { await finish(eventId); await markAnswer(channel, posted.ts) }
     // WHICH POST THIS ANSWER IS, so a reaction on it can find the answer, the agent and the beliefs behind it.
@@ -708,7 +710,7 @@ async function rememberPost(chatId: string, channel: string, ts: string): Promis
  * (on an added grade only), and a first bad job gets one line back asking what she should have said.
  */
 async function handleReaction(ev: any): Promise<void> {
-  const { reactionValue, applyReaction, netRating, gradeStrength, askWhatWasWrong } = await import('@/lib/eve/feedback-rules')
+  const { reactionValue, applyReaction, netRating, gradeStrength, askWhatWasWrong, badKind } = await import('@/lib/eve/feedback-rules')
   const item = ev?.item || {}
   if (item.type !== 'message' || !item.ts || !item.channel || !ev.user) return
   const v = reactionValue(ev.reaction)
@@ -751,7 +753,7 @@ async function handleReaction(ev: any): Promise<void> {
   if (v < 0 && !asked) {
     const name = (await personName(String(ev.user))) || ''
     const threadTs = String(chat.usage?.slack?.ts || item.ts)
-    await say(String(item.channel), threadTs, askWhatWasWrong(name.split(' ')[0], me ? `<@${me}>` : ''), { raw: true })
+    await say(String(item.channel), threadTs, askWhatWasWrong(name.split(' ')[0], me ? `<@${me}>` : '', badKind(ev.reaction) || 'wrong'), { raw: true })
   }
 }
 

@@ -18,6 +18,30 @@
 /** Slack's names for the emoji, without colons. Skin tones (::skin-tone-3) are stripped first. */
 export const WELL_DONE = ['+1', 'thumbsup', 'white_check_mark', 'heavy_check_mark', 'ballot_box_with_check', 'tada', 'raised_hands', 'clap', '100', 'star', 'star2', 'fire', 'muscle', 'trophy', 'medal', 'sports_medal', 'heart', 'brain', 'rocket', 'dart', 'ok_hand', 'pray']
 export const BAD_JOB = ['-1', 'thumbsdown', 'x', 'heavy_multiplication_x', 'no_entry', 'no_entry_sign', 'grimacing', 'face_palm', 'facepalm', 'man-facepalming', 'woman-facepalming', 'rage', 'angry', 'warning', 'thinking_face', 'confused', 'disappointed', 'rotating_light']
+/** The bad-job emoji that mean "that did not help" rather than "that was wrong" (Jon, 2026-12-08: ✅ right, ❌ wrong, 🤦 unhelpful). */
+export const UNHELPFUL = ['face_palm', 'facepalm', 'man-facepalming', 'woman-facepalming', 'thinking_face', 'confused', 'grimacing']
+
+/** 'wrong' or 'unhelpful' for a bad-job emoji, null otherwise. */
+export function badKind(name: unknown): 'wrong' | 'unhelpful' | null {
+  const n = String(name || '').toLowerCase().replace(/::skin-tone-\d$/, '').replace(/^:|:$/g, '').trim()
+  if (reactionValue(n) >= 0) return null
+  return UNHELPFUL.indexOf(n) >= 0 ? 'unhelpful' : 'wrong'
+}
+
+/**
+ * The line under each of her Slack answers that tells people how to grade it (Jon, 2026-12-08: "add on
+ * to Eve messages to drop an emoji: checkmark if this was correct/helpful and X if this was wrong or 🤦
+ * if unhelpful"). Small and last, so it never gets in the way of the answer.
+ */
+export const GRADE_FOOTER = '_React ✅ if this was right and helpful · ❌ if it was wrong · 🤦 if it didn\'t help_'
+
+/** The answer with the footer, once. */
+export function withGradeFooter(reply: unknown): string {
+  const r = String(reply || '').replace(/\s+$/, '')
+  if (!r) return r
+  if (r.indexOf('React ✅') >= 0) return r
+  return r + '\n' + GRADE_FOOTER
+}
 
 /** +1 well done, -1 bad job, 0 not a grade (an eyes emoji, a laugh, a flag someone uses for themselves). */
 export function reactionValue(name: unknown): 1 | -1 | 0 {
@@ -28,7 +52,7 @@ export function reactionValue(name: unknown): 1 | -1 | 0 {
   return 0
 }
 
-export type Grade = { by: string; emoji: string; v: 1 | -1; at: string }
+export type Grade = { by: string; emoji: string; v: 1 | -1; at: string; kind?: 'wrong' | 'unhelpful' }
 
 /** The grades on one answer after a reaction is added or taken away. One grade per person per emoji. */
 export function applyReaction(grades: Grade[] | null | undefined, ev: { by: string; emoji: string; added: boolean; at: string }): Grade[] {
@@ -36,7 +60,8 @@ export function applyReaction(grades: Grade[] | null | undefined, ev: { by: stri
   const list = (Array.isArray(grades) ? grades : []).filter(g => g && g.by && g.emoji)
   const rest = list.filter(g => !(g.by === ev.by && g.emoji === ev.emoji))
   if (!ev.added || !v) return rest
-  return rest.concat([{ by: ev.by, emoji: ev.emoji, v, at: ev.at }])
+  const kind = badKind(ev.emoji)
+  return rest.concat([{ by: ev.by, emoji: ev.emoji, v, at: ev.at, ...(kind ? { kind } : {}) }])
 }
 
 /** The answer's rating from its grades: 1, -1, or null when they cancel out or there are none. */
@@ -58,9 +83,11 @@ export function gradeStrength(input: { admin: boolean }): number {
 }
 
 /** The one line she posts back under a bad-job reaction, once per answer. */
-export function askWhatWasWrong(firstName: string, eveMention: string): string {
+export function askWhatWasWrong(firstName: string, eveMention: string, kind: 'wrong' | 'unhelpful' = 'wrong'): string {
   const who = String(firstName || '').trim()
-  return `${who ? `Thanks, ${who}. ` : ''}What should I have said? Reply here${eveMention ? ` tagging ${eveMention}` : ''} with the right answer and I'll learn it.`
+  const q = kind === 'unhelpful' ? 'What would have helped?' : 'What should I have said?'
+  const how = kind === 'unhelpful' ? 'with what you needed' : 'with the right answer'
+  return `${who ? `Thanks, ${who}. ` : ''}${q} Reply here${eveMention ? ` tagging ${eveMention}` : ''} ${how} and I'll learn it.`
 }
 
 export type AgentGrades = { up: number; down: number; answers: number; score: number | null }
