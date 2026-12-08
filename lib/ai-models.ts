@@ -212,6 +212,10 @@ export const AI_TASKS: AiTask[] = [
   { key: 'email-review', title: 'Email review — what it is, the documents, the steps', group: 'Operations', def: 'sonnet', background: true,
     what: 'Reads an email forwarded or copied to jon+review@stay-hospitality.com, with its PDFs, photos, Word and Excel files and the earlier messages of the conversation, and writes what it is, the answer to what Jon asked, what each document is and the steps needed. The answer goes to Jon only.',
     matters: 'Jon acts on the steps. A weak model misreads a date or an amount on a document, or invents a step. One call per email, at most 25 a day.' },
+  // Onboarding by email (Jon, 2026-12-08): the email that brings in a new owner, read with its signed agreement.
+  { key: 'onboard-mail', title: 'Onboarding by email — the new owner from the email and agreement', group: 'Operations', def: 'sonnet', background: true,
+    what: 'Reads an email sent or copied to jon+onboarding@stay-hospitality.com, with the earlier messages and the attached agreement, and picks out the owner, their email and phone, the property, the number of units, the management fee, the live date and whether the agreement is signed.',
+    matters: 'Lighthouse adds the owner to Owner onboarding from this and asks the salesperson for what is missing. A misread email or fee lands on the onboarding record, where the team sees it before anything goes to the owner. One call per email, at most 25 a day.' },
   // And what Adam takes from a document: the rules he files as memories.
   { key: 'adam-study', title: 'Adam — learning from an uploaded file', group: 'Garden Hotel', def: 'sonnet', background: true,
     what: 'Reads one uploaded hotel document and lists the rules and facts it states, which become Adam\'s memories.',

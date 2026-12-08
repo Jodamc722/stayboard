@@ -1,0 +1,158 @@
+// ONBOARDING BY EMAIL — the rules, importing only other rules, so plain node can test them
+// (lib/__tests__/onboard-mail.test.mjs). The Gmail reading, the onboarding record and the answer are lib/onboard-mail.ts.
+//
+// Jon, 2026-12-08: "create Onboarding Jon email that when included it auto adds them to the onboarding / if needs
+// info responds to our sales guy, Ryan or Nick, asking for the details needed."
+//   - THE ADDRESS: jon+onboarding@stay-hospitality.com, a plus-address on jon@ like jon+review@ and jon+invoices@.
+//   - WHAT IT DOES: reads the email, the earlier messages and the signed agreement, then adds the owner to Owner
+//     onboarding (or fills in the one already there). Nothing goes to the owner: no invite, no intro email.
+//   - WHO IS ANSWERED: the salesperson on the deal (Ryan or Nick), with Jon and this address copied, so a reply-all
+//     with the missing details comes back here and fills them in. Never the owner, never anyone outside Stay.
+import { addressOf, nameOf, isTeam, skipReason as baseSkip, type MailHeaders } from './clean-invoice-mail-rules'
+
+export const ONBOARD_ADDRESS = 'jon+onboarding@stay-hospitality.com'
+export const ONBOARD_MAILBOX = 'jon@stay-hospitality.com'
+/** Our own answers start with this subject tag and carry MARK in the body. */
+export const REPLY_TAG = 'Onboarding'
+export const MARK = 'Lighthouse onboarding desk'
+export const MAX_PER_DAY = 25
+/** The salespeople. The first intro email to a new owner always copies both (Jon, 2026-12-08). */
+export const SALES_TEAM = ['ryan@stay-hospitality.com', 'nicholas@stay-hospitality.com']
+
+/** Why a message is left alone, or '' when it should be read. */
+export function skipReason(h: MailHeaders, bodyText = ''): string {
+  const s = baseSkip(h, ONBOARD_ADDRESS)
+  if (s) return s.replace('the invoice address', 'the onboarding address')
+  const from = addressOf(h.from)
+  const ours = from.replace(/\+[^@]*@/, '@') === ONBOARD_MAILBOX && new RegExp('^((re|fwd?):\\s*)*' + REPLY_TAG + ':', 'i').test(h.subject.trim())
+  if (ours || bodyText.includes(MARK)) return 'one of our own answers'
+  if (!isTeam(from)) return 'sent from outside Stay (only the team can add an owner)'
+  return ''
+}
+
+export type IntakeOwner = { name: string; email: string; phone: string }
+export type Intake = {
+  isOnboarding: boolean
+  owners: IntakeOwner[]
+  entity: string
+  property: string
+  address: string
+  units: number | null
+  unitLabels: string[]
+  fee: number | null
+  liveDate: string
+  agreementFile: string
+  agreementSigned: boolean
+  salesName: string
+  salesEmail: string
+  needs: string
+  notes: string
+}
+export const EMPTY_INTAKE: Intake = { isOnboarding: false, owners: [], entity: '', property: '', address: '', units: null, unitLabels: [], fee: null, liveDate: '', agreementFile: '', agreementSigned: false, salesName: '', salesEmail: '', needs: '', notes: '' }
+
+export const INTAKE_PROMPT = `You read an email that a salesperson at Stay Hospitality (a short-term rental manager in South Florida) sent, copied or forwarded so that a new property owner is added to onboarding. Read the email, the earlier messages of the conversation, and any attached documents (usually the signed owner/management agreement).
+
+Return ONLY a JSON object, no prose, with these keys:
+{
+  "is_onboarding": true if this is about bringing on a new owner or property, else false,
+  "owners": [{ "name": "", "email": "", "phone": "" }]  the property OWNERS (never Stay staff, never the salesperson),
+  "entity": "the owning company if the agreement names one, e.g. Bunkhouse Holdings, LLC, else empty",
+  "property": "a short name for the property: the building name if there is one, else the street address",
+  "address": "full street address with city, state and zip, as written",
+  "units": number of units under management, or null if not stated,
+  "unit_labels": ["unit numbers or names if stated"],
+  "fee": management fee as a percentage number (15 for 15%), from the agreement or email, or null,
+  "live_date": "YYYY-MM-DD the day Stay can start running the unit(s), only if stated, else empty",
+  "agreement_file": "the exact file name of the attached management agreement, or empty",
+  "agreement_signed": true only if that agreement is signed (signatures or e-sign certificate present),
+  "sales_name": "the Stay salesperson who brought the deal (the person who wrote the email, or who wrote the forwarded email)",
+  "sales_email": "their email address",
+  "needs": "one sentence: what the salesperson says the owner needs from us (linen quote, photos, listings, inventory...)",
+  "notes": "two or three short facts the onboarding team should know that are not above (start date, special terms, registrations). Plain words."
+}
+Rules: use only what is written. Never guess an email, phone, fee or date. Empty string or null when absent. Owners' names as written.`
+
+const s = (v: any, n = 200) => (typeof v === 'string' ? v.trim().slice(0, n) : '')
+const em = (v: any) => { const x = s(v, 160).toLowerCase(); return /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/.test(x) ? x : '' }
+export function parseIntake(text: string): Intake {
+  let o: any = null
+  const t = String(text || '')
+  const a = t.indexOf('{'), b = t.lastIndexOf('}')
+  if (a >= 0 && b > a) { try { o = JSON.parse(t.slice(a, b + 1)) } catch { o = null } }
+  if (!o || typeof o !== 'object') return { ...EMPTY_INTAKE }
+  const owners: IntakeOwner[] = (Array.isArray(o.owners) ? o.owners : []).slice(0, 5)
+    .map((x: any) => ({ name: s(x?.name, 120), email: em(x?.email), phone: s(x?.phone, 40) }))
+    .filter((x: IntakeOwner) => (x.name || x.email) && !isTeam(x.email))
+  const fee = o.fee == null || o.fee === '' ? null : Number(String(o.fee).replace('%', ''))
+  const units = o.units == null || o.units === '' ? null : Math.round(Number(o.units))
+  const live = s(o.live_date, 10)
+  return {
+    isOnboarding: o.is_onboarding === true || o.is_onboarding === 'true',
+    owners, entity: s(o.entity, 160), property: s(o.property, 120), address: s(o.address, 200),
+    units: units != null && Number.isFinite(units) && units > 0 && units <= 30 ? units : null,
+    unitLabels: (Array.isArray(o.unit_labels) ? o.unit_labels : []).map((x: any) => s(String(x ?? ''), 40)).filter(Boolean).slice(0, 30),
+    fee: fee != null && Number.isFinite(fee) && fee > 0 && fee <= 100 ? Math.round(fee * 100) / 100 : null,
+    liveDate: /^\d{4}-\d{2}-\d{2}$/.test(live) ? live : '',
+    agreementFile: s(o.agreement_file, 200), agreementSigned: o.agreement_signed === true || o.agreement_signed === 'true',
+    salesName: s(o.sales_name, 80), salesEmail: em(o.sales_email), needs: s(o.needs, 400), notes: s(o.notes, 800),
+  }
+}
+
+/** What onboarding still needs, in the words the salesperson is asked. */
+export type Have = { ownerName: string; ownerEmail: string; ownerPhone: string; address: string; units: number | null; fee: number | null; liveDate: string; agreement: boolean }
+export function missingOf(h: Have): string[] {
+  const m: string[] = []
+  if (!h.ownerName) m.push("The owner's full name")
+  if (!h.ownerEmail) m.push("The owner's email (their onboarding link goes there)")
+  if (!h.ownerPhone) m.push("The owner's phone number")
+  if (!h.address) m.push('The property address')
+  if (h.units == null) m.push('How many units, and their unit numbers')
+  if (h.fee == null) m.push('The management fee (%)')
+  if (!h.agreement) m.push('The signed management agreement (attach the PDF)')
+  if (!h.liveDate) m.push('The live date: the day we can start running it')
+  return m
+}
+
+/**
+ * Who gets the answer: the salesperson on the deal (named in the email, or whoever on the team sent it), with Jon and
+ * this address copied so a reply-all with the details comes straight back. Only ever Stay people.
+ */
+export function answerRecipients(fromHeader: string, salesEmail: string): { to: string[]; cc: string[] } {
+  const me = ONBOARD_MAILBOX, from = addressOf(fromHeader).replace(/\+[^@]*@/, '@')
+  const sales = isTeam(salesEmail) && salesEmail !== me ? salesEmail : ''
+  const to = sales ? [sales] : isTeam(from) && from !== me ? [from] : [me]
+  const cc = [me, ONBOARD_ADDRESS].filter(x => !to.includes(x))
+  return { to, cc }
+}
+
+export function answerSubject(original: string): string {
+  const t = String(original || '').replace(/^\s*((re|fwd?):\s*)+/i, '').replace(new RegExp('^' + REPLY_TAG + ':\\s*', 'i'), '').trim()
+  return `${REPLY_TAG}: ${t || 'new owner'}`
+}
+
+const esc = (v: string) => String(v || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c])
+export type AnswerMeta = { action: 'created' | 'updated' | 'none'; ownerName: string; property: string; link: string; missing: string[]; filled: string[]; agreementAdded: boolean; salesFirst: string; note?: string }
+export function answerHtml(a: AnswerMeta): string {
+  const P = 'margin:0 0 12px', L = 'margin:0 0 4px'
+  const hi = `<p style="${P}">Hi ${esc(a.salesFirst || 'there')},</p>`
+  let top = ''
+  if (a.action === 'created') top = `<p style="${P}"><b>${esc(a.ownerName || 'The owner')}</b>${a.property ? ' (' + esc(a.property) + ')' : ''} is now in Owner onboarding.${a.agreementAdded ? ' The signed agreement is attached to it.' : ''}</p>`
+  else if (a.action === 'updated') top = `<p style="${P}">Updated <b>${esc(a.ownerName || 'the owner')}</b>${a.property ? ' (' + esc(a.property) + ')' : ''} in Owner onboarding${a.filled.length ? ': ' + esc(a.filled.join(', ')) : ''}.${a.agreementAdded ? ' The signed agreement is attached to it.' : ''}</p>`
+  else top = `<p style="${P}">${esc(a.note || 'I could not find enough here to add an owner.')}</p>`
+  const ask = a.missing.length
+    ? `<p style="${L}"><b>To finish setting them up, reply all with:</b></p><ul style="margin:0 0 12px;padding-left:20px">${a.missing.map(x => `<li style="${L}">${esc(x)}</li>`).join('')}</ul><p style="${P}">Keep this address on the reply and I'll add the details myself.</p>`
+    : `<p style="${P}">Everything we need is in. Nothing has been sent to the owner yet; the welcome email goes out from the owner's page when you're ready (Ryan and Nick are copied on it).</p>`
+  const link = a.link ? `<p style="${P}"><a href="${esc(a.link)}">Open the owner's onboarding page</a></p>` : ''
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#1f2937">${hi}${top}${ask}${link}<p style="margin:16px 0 0;color:#6b7280;font-size:12px">${MARK} · jon+onboarding@stay-hospitality.com</p></div>`
+}
+
+export type Handled = { id: string; at: string; from: string; subject: string; line: string; code?: string; replied: boolean; error?: string }
+export type OnboardState = { on: boolean; handled: Handled[]; threads: Record<string, string>; lastRun: string | null; lastError: string | null; day: string; count: number }
+/** ON from the start: Jon asked for it to work as soon as it ships (2026-12-08). */
+export const EMPTY_ONBOARD_STATE: OnboardState = { on: true, handled: [], threads: {}, lastRun: null, lastError: null, day: '', count: 0 }
+export function cleanOnboardState(v: any): OnboardState {
+  const o = v && typeof v === 'object' ? v : {}
+  return { on: o.on !== false, handled: Array.isArray(o.handled) ? o.handled.slice(0, 300) : [], threads: o.threads && typeof o.threads === 'object' ? o.threads : {}, lastRun: o.lastRun || null, lastError: o.lastError || null, day: String(o.day || ''), count: Number(o.count) || 0 }
+}
+export const firstName = (fromHeader: string, fallback = '') => (nameOf(fromHeader) || fallback).trim().split(/\s+/)[0] || ''
+export { addressOf, nameOf, isTeam }

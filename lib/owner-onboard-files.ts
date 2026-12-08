@@ -28,3 +28,12 @@ export async function fileBytes(path: string): Promise<Buffer | null> {
   const { data } = await supabaseAdmin().storage.from(BUCKET).download(path)
   return data ? Buffer.from(await data.arrayBuffer()) : null
 }
+/** Store an agreement the server already holds (from an email, lib/onboard-mail) and return its path. */
+export async function uploadAgreementBytes(code: string, name: string, bytes: Buffer, contentType = 'application/pdf'): Promise<string> {
+  await ensureBucket()
+  const safe = String(name || 'agreement.pdf').replace(/[^\w.\- ]+/g, '').replace(/\s+/g, '-').slice(-80) || 'agreement.pdf'
+  const path = `${code}/agreement-${Date.now().toString(36)}-${safe}`
+  const { error } = await supabaseAdmin().storage.from(BUCKET).upload(path, bytes, { contentType, upsert: false })
+  if (error) throw new Error('agreement upload: ' + error.message)
+  return path
+}

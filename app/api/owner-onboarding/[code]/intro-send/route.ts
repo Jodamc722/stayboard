@@ -14,6 +14,7 @@ import { sendGmail } from '@/lib/gmail-send'
 import { myGoogle } from '@/lib/google-mine'
 import { readBooking, INTRO_CALL } from '@/lib/booking'
 import { siteOrigin } from '@/lib/site-origin'
+import { SALES_TEAM } from '@/lib/onboard-mail-rules'
 
 const introCallOn = async () => (await readBooking().catch(() => null))?.types.some(t => t.slug === INTRO_CALL && t.on) || false
 
@@ -51,7 +52,9 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
   const origin = (siteOrigin(req.nextUrl.origin)).replace(/\/$/, '')
   const e = introEmail({ ...r, custom: { ...r.custom, from } }, origin + '/join/' + r.code, (await introCallOn()) ? origin + '/book/' + INTRO_CALL + '?o=' + r.code : '')
   const s = await readOOSettings().catch(() => null)
-  const cc = Array.from(new Set([from === 'sales' ? r.custom.gm.email : '', ...((s?.teamCc || []) as string[])].map(x => String(x || '').trim().toLowerCase()).filter(x => OKMAIL.test(x) && x !== box && x !== to.toLowerCase())))
+  // RYAN AND NICK ON EVERY FIRST INTRODUCTION (Jon, 2026-12-08: "include Ryan in initial email" / "and Nick in first
+  // introductory email moving forward"). The one sending it is never copied to themselves (filtered below).
+  const cc = Array.from(new Set([from === 'sales' ? r.custom.gm.email : '', ...SALES_TEAM, ...((s?.teamCc || []) as string[])].map(x => String(x || '').trim().toLowerCase()).filter(x => OKMAIL.test(x) && x !== box && x !== to.toLowerCase())))
   // plain paragraphs, links made clickable: it should read like an email a person wrote, not a template
   const html = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#1f2937">' + esc(e.body).split(/\n{2,}/).map(p => '<p style="margin:0 0 14px">' + p.replace(/\n/g, '<br>').replace(/(https?:\/\/[^\s<]+[^\s<.,)])/g, '<a href="$1">$1</a>') + '</p>').join('') + '</div>'
   const sent = await sendGmail({ fromEmail: box, to: [to], cc, subject: e.subject, html, source: 'owner-onboarding' }).catch(err => ({ ok: false, error: String(err?.message || err) }))
