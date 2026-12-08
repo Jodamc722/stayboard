@@ -213,6 +213,8 @@ export const DEFAULT_CADENCES: CadenceDef[] = [
     needsVacant: true, needsDays: 1, minutes: 120, mode: 'suggest', seedIfNever: true,
     // Jon, 2026-10-07: approval, because the touch-up clean afterwards has to be coordinated.
     approvers: DEEP_CLEAN_APPROVERS, followOn: { label: 'Touch-up clean after A/C deep clean', dept: 'housekeeping', offsetDays: 0, minutes: 60 },
+    // Jon, 2026-12-08: 17 West manages the coil clean itself, like the filters.
+    skipBuildings: ['17WEST'],
   },
   {
     key: 'ac_split_clean', label: 'Mini-split / wall unit deep clean', everyDays: 182, dept: 'maintenance', equipment: 'non-central',
