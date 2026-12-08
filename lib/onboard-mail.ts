@@ -5,7 +5,9 @@
 // (Ryan or Nick) in the same conversation with what is still missing. A reply-all with the details is read the same
 // way and fills them in. The rules are in lib/onboard-mail-rules.ts.
 //
-// Nothing goes to the owner from here: no invite, no intro email. Same mailbox mechanism as lib/mail-review.
+// THE ONLY EMAIL TO THE OWNER is the welcome (intro) email, from Jon, once the owner's name, email and the signed
+// agreement are in, copying our staff only: Ryan, Nick, Eric and the area's supervisor (Jon, 2026-12-08). Every other
+// answer from here goes to our staff alone, never to the owner, even when the owner is on the email.
 import 'server-only'
 import { accessTokenFor, forgetToken, sendGmail } from './gmail-send'
 import { getSetting, setSetting } from './app-settings'
@@ -15,11 +17,13 @@ import { modelPairFor } from './ai-models'
 import { readRecord, saveRecord, createRecord, listRecords, cleanOwners } from './owner-onboard-server'
 import { uploadAgreementBytes } from './owner-onboard-files'
 import { siteOrigin } from './site-origin'
+import { introEmail } from './owner-onboard'
+import { readBooking, INTRO_CALL } from './booking'
 import type { MailHeaders, MailPart } from './clean-invoice-mail-rules'
 import { mailText, threadText, type ThreadMsg } from './mail-review-rules'
 import {
   ONBOARD_ADDRESS, ONBOARD_MAILBOX, MAX_PER_DAY, INTAKE_PROMPT, EMPTY_ONBOARD_STATE, cleanOnboardState, skipReason, parseIntake, missingOf,
-  answerRecipients, answerSubject, answerHtml, firstName, addressOf, type Intake, type Handled, type OnboardState,
+  answerRecipients, answerSubject, answerHtml, firstName, addressOf, introCc, introHtml, readyForIntro, type Intake, type Handled, type OnboardState,
 } from './onboard-mail-rules'
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
@@ -146,6 +150,7 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
 
       let action: 'created' | 'updated' | 'none' = 'none', code = '', filled: string[] = [], agreementAdded = false, note = ''
       let ownerName = '', property = '', missing: string[] = []
+      let intro: { sent: boolean; to?: string; cc?: string[]; already?: boolean; error?: string } | undefined
       try {
         if (!x) note = 'I could not read this email' + (problem ? ` (${problem})` : '') + '. Send it again, or add the owner on the Owner onboarding page.'
         else if (!x.isOnboarding && !state.threads[threadId]) note = 'This did not look like a new owner or property, so nothing was added.'
@@ -191,6 +196,18 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
                 agreementAdded = true
               }
             }
+            // THE WELCOME EMAIL TO THE OWNER, FROM JON, ONCE (Jon, 2026-12-08). Staff only on the copy line.
+            if (readyForIntro({ ownerName: r1.custom.ownerName, ownerEmail: r1.custom.ownerEmail, agreement: !!r1.agreement, introSent: !!r1.intro })) {
+              const box = ONBOARD_MAILBOX
+              const to = r1.custom.ownerEmail.trim().toLowerCase()
+              const where = [x.address, r1.home?.address || '', r1.attach.property].filter(Boolean).join(' ')
+              const cc = introCc(where, box, to).filter(c => !x!.owners.some(o => o.email === c))
+              const callOn = (await readBooking().catch(() => null))?.types.some(t => t.slug === INTRO_CALL && t.on) || false
+              const e = introEmail({ ...r1, custom: { ...r1.custom, from: 'gm' } }, origin + '/join/' + r1.code, callOn ? origin + '/book/' + INTRO_CALL + '?o=' + r1.code : '')
+              const sent = await sendGmail({ fromEmail: box, to: [to], cc, subject: e.subject, html: introHtml(e.body), source: 'owner-onboarding' }).catch(err => ({ ok: false, error: String(err?.message || err) }))
+              if (sent.ok) { r1.intro = { at: new Date().toISOString(), by: 'onboard-mail', from: 'gm' }; intro = { sent: true, to, cc } }
+              else intro = { sent: false, error: String(sent.error || 'not sent').slice(0, 160) }
+            } else if (r1.intro) intro = { sent: false, already: true }
             const w = await saveRecord(r1, 'onboard-mail')
             if (!w.ok) throw new Error(w.error || 'could not save the onboarding')
             if (threadId) state.threads[threadId] = code
@@ -203,7 +220,7 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
       } catch (e: any) { problem = String(e?.message || e).slice(0, 200); note = 'Something went wrong adding this owner (' + problem + '). Add them on the Owner onboarding page, or send the email again.' ; action = 'none' }
 
       rec.code = code || undefined
-      rec.line = action === 'created' ? `added ${ownerName || 'owner'}${missing.length ? `, ${missing.length} detail${missing.length === 1 ? '' : 's'} asked for` : ''}` : action === 'updated' ? `updated ${ownerName || 'owner'}${filled.length ? ': ' + filled.join(', ') : ''}` : note.slice(0, 120)
+      rec.line = (intro?.sent ? 'welcome sent · ' : '') + (action === 'created' ? `added ${ownerName || 'owner'}${missing.length ? `, ${missing.length} detail${missing.length === 1 ? '' : 's'} asked for` : ''}` : action === 'updated' ? `updated ${ownerName || 'owner'}${filled.length ? ': ' + filled.join(', ') : ''}` : note.slice(0, 120))
       if (problem) rec.error = problem
       state.handled.unshift(rec); await save(state, by)
 
@@ -211,7 +228,7 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
       const link = code && origin ? `${origin}/owner-onboarding/${code}` : ''
       const s = await sendGmail({
         fromEmail: ONBOARD_MAILBOX, to: who.to, cc: who.cc, subject: answerSubject(h.subject), source: 'onboard-mail',
-        html: answerHtml({ action, ownerName, property, link, missing: action === 'none' && !x?.isOnboarding ? [] : missing, filled, agreementAdded, salesFirst: (x?.salesName || firstName(h.from)).split(/\s+/)[0], note }),
+        html: answerHtml({ action, ownerName, property, link, missing: action === 'none' && !x?.isOnboarding ? [] : missing, filled, agreementAdded, intro, salesFirst: (x?.salesName || firstName(h.from)).split(/\s+/)[0], note }),
         threadId, inReplyTo: h.messageId, references: (h.references + ' ' + h.messageId).trim(),
       })
       rec.replied = s.ok; if (!s.ok) rec.error = s.error

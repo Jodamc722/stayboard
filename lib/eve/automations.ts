@@ -278,7 +278,7 @@ export const AUTOMATIONS: AutomationDef[] = [
     configKey: 'mail_review', enabledPath: 'on', defaultOn: false, receipt: 'automation_runs',
     notes: 'lib/mail-review.ts. Off until switched on from My account. At most 25 emails a day.' },
   { key: 'onboard-mail', label: 'Onboarding by email', area: 'ops', path: '/api/cron/onboard-mail',
-    what: 'Every 10 minutes: reads mail sent, copied or bcc\'d to jon+onboarding@stay-hospitality.com by someone at Stay, adds the new owner to Owner onboarding (or fills in the record already there) with the signed agreement attached, and answers the salesperson in the same conversation with what is still missing, Jon and the address copied so a reply-all fills it in. Nothing goes to the owner.',
+    what: 'Every 10 minutes: reads mail sent, copied or bcc\'d to jon+onboarding@stay-hospitality.com by someone at Stay, adds the new owner to Owner onboarding (or fills in the record already there) with the signed agreement attached, and answers the salesperson in the same conversation with what is still missing, Jon and the address copied so a reply-all fills it in. Once the owner\'s name, email and the signed agreement are in, sends the owner\'s welcome (intro) email from Jon, once, copying only staff: Ryan, Nick, Eric and the area supervisor. Nothing else ever goes to the owner from here.',
     configKey: 'onboard_mail', enabledPath: 'on', defaultOn: true, receipt: 'automation_runs',
     notes: 'lib/onboard-mail.ts, rules in lib/onboard-mail-rules.ts. On from the start (Jon asked for it). At most 25 emails a day. Switch: POST /api/onboard-mail { op: "off" }.' },
   { key: 'invoice-mail', label: 'Cleaning invoices by email', area: 'ops', path: '/api/cron/invoice-mail',
