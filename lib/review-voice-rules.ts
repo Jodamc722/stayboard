@@ -98,7 +98,7 @@ export function pickShape(input: { band: Band; review: unknown; hasName: boolean
 export function closingLine(input: { band: Band; review: unknown }, rnd: () => number = Math.random): string {
   const text = String(input.review || '')
   if (saysWontReturn(text)) return 'Do NOT invite them back. End on what we are doing.'
-  if (input.band === 'mixed' || input.band === 'low') return 'Do not invite them back. End on the one thing we are doing, or on the invitation to tell us more through the channel\'s messages.'
+  if (input.band === 'mixed' || input.band === 'low') return 'Do not invite them back. End on the one thing we are doing, or on a broad, warm invitation to reach out to us directly.'
   if (saysWillReturn(text)) return 'They said they would return or recommend us: you may answer that once, in your own words. Not "we\'d love to host you again".'
   return rnd() < 0.33
     ? 'You may end with a short, specific invitation back, worded freshly (not "we\'d love to host you again" or "have you back").'

@@ -356,7 +356,7 @@ const STOCK: [RegExp, string][] = [
   [/\bwhat you shared about\b/i, '“what you shared about”'],
   [/\b(?:so |being )?(?:candid|candour|candor)\b|\bfor (?:being |such an? )?(?:honest|plain|direct)\b|\bplain, honest words\b/i, 'thanks the guest for being candid or honest'],
   [/\bsafe travels\b|\benjoy the rest of your\b/i, 'comments on the guest’s trip'],
-  [/\bthe booking platform\b/i, '“the booking platform” (name the channel)'],
+  [/\bthe booking platform\b/i, '“the booking platform” (keep the invitation broad: “reach out to us directly”)'],
   [/\b(?:read every word|read it with care|act on notes like|notes like (?:this|these)|warmly received|a good note (?:for us )?to receive|is appreciated\b)/i, 'stock phrase'],
   [/\bit means a lot\b|\bmeans a great deal\b|\bvalue your feedback\b|\bwe strive\b|\brest assured\b|\bmoving forward\b|\bwe pride ourselves\b|\bextra mile\b|\babove and beyond\b|\bexceeded expectations\b|\bmake a real difference\b|\bexperience we aim for\b/i, 'filler phrase'],
 ]
