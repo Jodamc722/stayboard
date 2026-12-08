@@ -76,7 +76,8 @@ export type MonthCheck = {
   cleansFound: number; cleansCredited: number; cleansNobody: number
   inspectionsFound: number; inspectionsWithClean: number; scoredInspections: number
   reviewsWithCleanliness: number; reviewsCredited: number
-  unmatched: { name: string; source: 'breezeway' | 'homebase'; cleans: number; tasks: number; hours: number }[]
+  /** lead: a supervisor/manager by name (lib/team-portal isInspector) — known, just not in the portal yet. */
+  unmatched: { name: string; source: 'breezeway' | 'homebase'; cleans: number; tasks: number; hours: number; lead?: boolean }[]
   homebase: { ok: boolean; error: string | null; cards: number; hours: number; hoursCredited: number }
   people: number
 }
@@ -360,7 +361,7 @@ export async function computeMonth(month: string): Promise<{ cards: MonthCard[];
     cleansFound, cleansCredited, cleansNobody: cleansFound - cleansCredited,
     inspectionsFound: insp.length, inspectionsWithClean: withClean, scoredInspections: scoredN,
     reviewsWithCleanliness, reviewsCredited,
-    unmatched: Object.keys(unmatched).map(k => unmatched[k]).map(u => ({ ...u, hours: Math.round(u.hours * 10) / 10 }))
+    unmatched: Object.keys(unmatched).map(k => unmatched[k]).map(u => ({ ...u, hours: Math.round(u.hours * 10) / 10, ...(isInspector(u.name) ? { lead: true } : {}) }))
       .sort((a, b) => (b.cleans - a.cleans) || (b.hours - a.hours) || (b.tasks - a.tasks)),
     homebase: { ...hb, hours: Math.round(hb.hours * 10) / 10, hoursCredited: Math.round(hb.hoursCredited * 10) / 10 },
     people: out.length,
@@ -419,17 +420,18 @@ export type Flag = { tone: 'bad' | 'warn' | 'info'; key: string | null; text: st
 export function attentionFor(cur: StoredMonth, prev: StoredMonth | null): Flag[] {
   const out: Flag[] = []
   const ck = cur.check
-  const bz = ck.unmatched.filter(u => u.source === 'breezeway' && u.cleans > 0)
+  const bz = ck.unmatched.filter(u => u.source === 'breezeway' && u.cleans > 0 && !u.lead)
   if (bz.length) out.push({ tone: 'bad', key: null, text: `${bz.reduce((s, u) => s + u.cleans, 0)} departure clean${bz.reduce((s, u) => s + u.cleans, 0) === 1 ? ' is' : 's are'} under ${bz.length === 1 ? 'a name' : bz.length + ' names'} that match nobody on the team (${bz.slice(0, 3).map(u => u.name).join(', ')}${bz.length > 3 ? '…' : ''}). Link or dismiss them below.` })
   if (ck.cleansNobody) out.push({ tone: 'warn', key: null, text: `${ck.cleansNobody} of ${ck.cleansFound} departure cleans have no team member on them in Breezeway.` })
-  const hbx = ck.unmatched.filter(u => u.source === 'homebase' && u.hours > 0)
+  const hbx = ck.unmatched.filter(u => u.source === 'homebase' && u.hours > 0 && !u.lead)
   if (hbx.length) out.push({ tone: 'info', key: null, text: `${Math.round(hbx.reduce((s, u) => s + u.hours, 0))} Homebase hours under names not on the team portal (${hbx.slice(0, 3).map(u => u.name).join(', ')}${hbx.length > 3 ? '…' : ''}).` })
   if (!ck.homebase.ok) out.push({ tone: 'warn', key: null, text: 'Hours are incomplete: ' + (ck.homebase.error || 'Homebase did not answer') + '. Recompute the month to retry.' })
   const before: Record<string, MonthCard> = {}
   for (const c of prev?.cards || []) before[c.key] = c
   for (const c of cur.cards) {
     const p = before[c.key]
-    if (c.score != null && p?.score != null && p.score - c.score >= 10) out.push({ tone: 'bad', key: c.key, text: `${c.name}: score down ${p.score - c.score} points (${p.score} → ${c.score}).` })
+    // A month still running is not compared with a finished one: eight days in, one late turn moves a score 20 points.
+    if (!cur.check.partial && c.score != null && p?.score != null && p.score - c.score >= 10) out.push({ tone: 'bad', key: c.key, text: `${c.name}: score down ${p.score - c.score} points (${p.score} → ${c.score}).` })
     if (c.late >= 3) out.push({ tone: 'warn', key: c.key, text: `${c.name}: ${c.late} of ${c.turns} same-day turns finished after 4 pm.` })
     if (c.guestN >= 5 && c.guestAvg != null && c.guestAvg < 4.5) out.push({ tone: 'warn', key: c.key, text: `${c.name}: guests rate the cleanliness of their cleans ${c.guestAvg.toFixed(2)} of 5 (${c.guestN} stays, ${c.guestLow} at 4 or under).` })
     if (c.scored >= 2 && c.passAvg != null && c.passAvg < 0.85) out.push({ tone: 'warn', key: c.key, text: `${c.name}: supervisor inspections after their cleans pass ${Math.round(c.passAvg * 100)}% of items.` })

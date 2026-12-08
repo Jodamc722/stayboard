@@ -28,7 +28,7 @@ type Check = {
   cleansFound: number; cleansCredited: number; cleansNobody: number
   inspectionsFound: number; inspectionsWithClean: number; scoredInspections: number
   reviewsWithCleanliness: number; reviewsCredited: number
-  unmatched: { name: string; source: 'breezeway' | 'homebase'; cleans: number; tasks: number; hours: number }[]
+  unmatched: { name: string; source: 'breezeway' | 'homebase'; cleans: number; tasks: number; hours: number; lead?: boolean }[]
   homebase: { ok: boolean; error: string | null; cards: number; hours: number; hoursCredited: number }
 }
 type Flag = { tone: 'bad' | 'warn' | 'info'; key: string | null; text: string }
@@ -59,6 +59,7 @@ export function TeamScorecards() {
   const [linking, setLinking] = useState<string | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const [showAll, setShowAll] = useState(false)
+  const [allNames, setAllNames] = useState(false)
 
   const load = useCallback(async (m: string, quiet = false) => {
     if (!quiet) setLoading(true)
@@ -111,8 +112,11 @@ export function TeamScorecards() {
   const okLine = (ok: boolean, text: React.ReactNode) => (
     <li className="flex items-start gap-2 text-[12.5px] text-ink"><span className={`mt-0.5 shrink-0 ${ok ? 'text-emerald-600' : 'text-amber-600'}`}>{ok ? <Check size={14} /> : <AlertTriangle size={14} />}</span><span>{text}</span></li>
   )
-  const bz = ck.unmatched.filter(u => u.source === 'breezeway')
-  const hb = ck.unmatched.filter(u => u.source === 'homebase')
+  const leads = ck.unmatched.filter(u => u.lead)
+  const leadNames = Array.from(new Set(leads.map(u => u.name)))
+  const loose = ck.unmatched.filter(u => !u.lead)
+  const bz = loose.filter(u => u.source === 'breezeway')
+  const hb = loose.filter(u => u.source === 'homebase')
 
   return (
     <div>
@@ -160,11 +164,14 @@ export function TeamScorecards() {
             {okLine(true, <><b>{num(ck.reviewsCredited)}</b> of {num(ck.reviewsWithCleanliness)} guest cleanliness ratings credited to the clean before that guest checked in.</>)}
             {okLine(ck.homebase.ok && !hb.some(u => u.hours > 0), ck.homebase.ok ? <><b>{num(ck.homebase.hoursCredited)}</b> of {num(ck.homebase.hours)} Homebase hours are on someone’s card.</> : <>Homebase: {ck.homebase.error}. Recompute to retry.</>)}
           </ul>
-          {ck.unmatched.length ? (
+          {leadNames.length ? (
+            <p className="mt-2.5 text-[12px] text-muted">Supervisors and managers not in the portal yet, so their own work is not scored here: {leadNames.join(', ')}.</p>
+          ) : null}
+          {loose.length ? (
             <div className="mt-3 border-t border-line pt-2.5">
               <div className="text-[11.5px] text-muted mb-1.5">Names that matched nobody. Link each to the person it is, or mark it as not on the team; the portals use the same links.</div>
               <ul className="divide-y divide-line">
-                {ck.unmatched.slice(0, 20).map(u => (
+                {loose.slice(0, allNames ? 60 : 6).map(u => (
                   <li key={u.source + u.name} className="py-1.5">
                     <div className="flex items-center gap-2 flex-wrap text-[12.5px]">
                       <span className="font-semibold text-ink">{u.name}</span>
@@ -186,7 +193,7 @@ export function TeamScorecards() {
                   </li>
                 ))}
               </ul>
-              {ck.unmatched.length > 20 ? <p className="text-[11.5px] text-muted mt-1">+ {ck.unmatched.length - 20} more with less work under them.</p> : null}
+              {loose.length > 6 ? <button onClick={() => setAllNames(a => !a)} className="text-[12px] font-semibold text-muted hover:text-ink mt-1">{allNames ? 'Show fewer' : `Show all ${loose.length}`}</button> : null}
             </div>
           ) : null}
         </section>
