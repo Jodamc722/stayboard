@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
     if (op === 'port_note') return NextResponse.json(await portNote(String(b?.guestyId || '')))
     if (op === 'port_settle') return NextResponse.json(await portSettle(String(b?.guestyId || ''), by))
     if (op === 'port_methods') return NextResponse.json({ ok: true, ...(await paymentMethods()) })
-    if (op === 'port') return NextResponse.json(await portOne(String(b?.guestyId || ''), by, { dry: !!b?.dry, paymentType: b?.paymentType ? String(b.paymentType) : undefined }))
+    if (op === 'port') return NextResponse.json(await portOne(String(b?.guestyId || ''), by, { dry: !!b?.dry, paymentType: b?.paymentType ? String(b.paymentType) : undefined, baseFallback: !!b?.baseFallback }))
     if (op === 'status') { const r = await L.readRoom(room, from, to); return NextResponse.json({ ok: true, room: r.room, nights: r.nights, blocks: r.blocks, ms: Date.now() - t0 }) }
     if (op === 'reconcile') return NextResponse.json({ ok: true, ...(await L.reconcileRoom(room, from, to, by, !!b?.dry, undefined, { person: true })) })
     if (op === 'refresh') return NextResponse.json({ ok: true, ...(await L.reconcileLinked(by, L.HORIZON_DAYS, undefined, { person: true })), ms: Date.now() - t0 })

@@ -270,7 +270,7 @@ export async function portSettle(guestyId: string, by: string) {
 }
 
 /** Port one Guesty booking. dry → every write it would make, nothing done. */
-export async function portOne(guestyId: string, by: string, opts: { dry?: boolean; paymentType?: string; rebookOf?: string } = {}) {
+export async function portOne(guestyId: string, by: string, opts: { dry?: boolean; paymentType?: string; rebookOf?: string; baseFallback?: boolean } = {}) {
   const p = (await portPlans(0, guestyId)).find(x => x.guestyId === guestyId)
   if (!p) return { ok: false, error: 'no such Botanica booking in Guesty (confirmed or stayed)' }
   // Re-booking: the reservation being replaced (already canceled) doesn't count as "already in Cloudbeds".
@@ -359,7 +359,16 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
   }
   let cbId = ''
   try {
-    const res: any = await cbPostV('v1.3', 'postReservation', params)
+    let res: any
+    try { res = await cbPostV('v1.3', 'postReservation', params) }
+    catch (e: any) {
+      // Jon 2026-12-08: upcoming bookings go in however they can. The AIRBNB plan only takes the Airbnb source, so
+      // other channels fall back to the room's base rate (their real source and the OTA note still say where they came from).
+      if (!opts.baseFallback || !/Rate \d+ is not available/i.test(msg(e))) throw e
+      const { ['rooms[0][roomRateID]']: _drop, ...base } = params
+      res = await cbPostV('v1.3', 'postReservation', base)
+      notes.push('AIRBNB rate plan refused this channel; booked on Base Rate')
+    }
     cbId = s(res?.reservationID || res?.data?.reservationID)
     if (!cbId) throw new Error('Cloudbeds answered without a reservation number')
   } catch (e: any) {
