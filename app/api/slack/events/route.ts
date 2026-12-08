@@ -272,6 +272,13 @@ export async function POST(req: NextRequest) {
   }
 
   const ev = body?.event
+  // A REACTION ON ONE OF HER ANSWERS IS A GRADE (Jon, 2026-12-08 — lib/eve/feedback-rules.ts). Needs the
+  // Slack app subscribed to reaction_added / reaction_removed with the reactions:read scope; without it
+  // nothing arrives here and everything else is unchanged.
+  if (ev && (ev.type === 'reaction_added' || ev.type === 'reaction_removed')) {
+    waitUntil(handleReaction(ev).catch(e => console.error('[slack-events] reaction', String(e?.message || e).slice(0, 300))))
+    return ok()
+  }
   if (!ev || (ev.type !== 'app_mention' && ev.type !== 'message')) return ok()
   if (ev.bot_id || ev.subtype === 'bot_message') return ok()
 
@@ -653,6 +660,8 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
     } catch { /* the answer goes out either way */ }
     const posted = await say(channel, threadTs, reply)
     if (posted.ok) { await finish(eventId); await markAnswer(channel, posted.ts) }
+    // WHICH POST THIS ANSWER IS, so a reaction on it can find the answer, the agent and the beliefs behind it.
+    if (posted.ok && posted.ts && out.chatId) await rememberPost(out.chatId, channel, posted.ts)
     await recordRun({ name: 'slack-eve', ok: posted.ok, itemCount: posted.ok ? 1 : 0, ms: Date.now() - t0, error: posted.ok ? null : 'Slack post failed: ' + posted.error, detail: { channel, ts: String(ev.ts || ''), retry: isRetry } })
     // There used to be a step here that watched her reply for a refusal and posted the question
     // into #leadership for someone to approve. It lasted one afternoon. Jon: "Going to leadership
@@ -679,4 +688,79 @@ export async function GET() {
       ? 'Signing secret is set. A failed Slack URL check now means something else.'
       : 'SLACK_SIGNING_SECRET is NOT set — every request from Slack is refused, including the URL check.',
   })
+}
+
+
+// ── GRADES BY REACTION (Jon, 2026-12-08) ─────────────────────────────────────────────────────────────
+/** File the Slack post an answer went out as on the answer's own row (eve_chats.usage.slack). */
+async function rememberPost(chatId: string, channel: string, ts: string): Promise<void> {
+  try {
+    const db = supabaseAdmin()
+    const { data } = await db.from('eve_chats').select('usage').eq('id', chatId).maybeSingle()
+    const usage = (data as any)?.usage && typeof (data as any).usage === 'object' ? (data as any).usage : {}
+    await db.from('eve_chats').update({ usage: { ...usage, slack: { channel, ts } } }).eq('id', chatId)
+  } catch { /* the answer stands; only its grade is lost */ }
+}
+
+/**
+ * A reaction added to or taken off one of her answers. Graded when the person is matched to a Lighthouse
+ * login and the emoji is a well done or a bad job; the answer's rating follows, the beliefs it used move
+ * (on an added grade only), and a first bad job gets one line back asking what she should have said.
+ */
+async function handleReaction(ev: any): Promise<void> {
+  const { reactionValue, applyReaction, netRating, gradeStrength, askWhatWasWrong } = await import('@/lib/eve/feedback-rules')
+  const item = ev?.item || {}
+  if (item.type !== 'message' || !item.ts || !item.channel || !ev.user) return
+  const v = reactionValue(ev.reaction)
+  if (!v) return
+  const me = await selfId()
+  if (me && ev.item_user && String(ev.item_user) !== me) return   // only her own posts
+  const who = await resolveLighthouseEmail(String(ev.user))
+  if (!who.email) return
+  const access = await accessForEmail(who.email).catch(() => null)
+  if (!access) return
+  const db = supabaseAdmin()
+  const { data: rows } = await db.from('eve_chats').select('id,usage,memory_hits,rating')
+    .eq('source', 'slack').filter('usage->slack->>ts', 'eq', String(item.ts)).limit(1)
+  const chat: any = ((rows as any[]) || [])[0]
+  const added = ev.type === 'reaction_added'
+  const at = new Date().toISOString()
+  const email = String(who.email).toLowerCase()
+  if (!chat) {
+    // A reaction on one of her other posts (a brief, a watch, an alert): counted, so the posts people
+    // like and the ones they don't are visible, even though there is no answer row to grade.
+    if (added) await bumpMetric(v > 0 ? 'post_well_done' : 'post_bad_job').catch(() => {})
+    return
+  }
+  const usage = chat.usage && typeof chat.usage === 'object' ? chat.usage : {}
+  const grades = applyReaction(usage.grades, { by: email, emoji: String(ev.reaction), added, at })
+  const rating = netRating(grades)
+  const asked = !!usage.askedWhy
+  await db.from('eve_chats').update({ rating, usage: { ...usage, grades, askedWhy: asked || (added && v < 0) } }).eq('id', chat.id)
+  if (!added) return
+  const isAdmin = access.role === 'admin' || (await import('@/lib/access')).isSuperadmin(email)
+  try {
+    const used: string[] = Array.isArray(chat.memory_hits?.used) ? chat.memory_hits.used.map(String) : []
+    if (used.length) {
+      const { moveBeliefs } = await import('@/lib/eve/beliefs')
+      const name = (await personName(String(ev.user))) || email.split('@')[0]
+      await moveBeliefs(used, v, `${name} reacted :${ev.reaction}: in Slack to an answer that used it`, gradeStrength({ admin: isAdmin }))
+    }
+  } catch { /* the grade is saved either way */ }
+  await bumpMetric(v > 0 ? 'answer_well_done' : 'answer_bad_job', String(usage.specialist || 'eve')).catch(() => {})
+  if (v < 0 && !asked) {
+    const name = (await personName(String(ev.user))) || ''
+    const threadTs = String(chat.usage?.slack?.ts || item.ts)
+    await say(String(item.channel), threadTs, askWhatWasWrong(name.split(' ')[0], me ? `<@${me}>` : ''), { raw: true })
+  }
+}
+
+/** One more in today's count (eve_metrics: day, scope, metric). */
+async function bumpMetric(metric: string, scope = 'slack'): Promise<void> {
+  const db = supabaseAdmin()
+  const day = new Date().toISOString().slice(0, 10)
+  const sc = 'agent:' + scope
+  const { data } = await db.from('eve_metrics').select('value,n').eq('day', day).eq('scope', sc).eq('metric', metric).maybeSingle()
+  const n = Number((data as any)?.n || 0) + 1
+  await db.from('eve_metrics').upsert({ day, scope: sc, metric, value: n, n }, { onConflict: 'day,scope,metric' })
 }

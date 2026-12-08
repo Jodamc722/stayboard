@@ -18,7 +18,7 @@ type Member = {
   stage: string; stageLabel: string; stageMeans: string; ready: { next: string | null; ready: boolean; line: string }; practiceHow: string | null
   practice: { window: Score; last7: Score; prev7: Score; weeks: { week: string; rate: number | null; graded: number }[] } | null
   rules: { person: number; observed: number; records: number; total: number }; waiting: number
-  tests: { asked: number; passed: number; rate: number | null }; asked7: number; working: string[]
+  tests: { asked: number; passed: number; rate: number | null }; asked7: number; grades7?: { up: number; down: number }; working: string[]
 }
 type Case = { id: string; at: string; unit: string | null; channel: string | null; topic: string; question: string; answer: string; expected: string; expectedBy: string | null; outcome: string; why: string | null; missing: string | null; rulesUsed: number; lesson: boolean }
 type Snap = {
@@ -151,6 +151,7 @@ export function EveTeam({ isAdmin }: { canEdit?: boolean; isAdmin?: boolean }) {
                   <div><span className="text-muted">Always a person&apos;s decision: </span>{m.never.join('; ')}.</div>
                   <div><span className="text-muted">Next stage: </span>{m.ready.line}</div>
                   <div><span className="text-muted">Her quiz: </span>{m.tests.asked ? `${m.tests.passed} of ${m.tests.asked} passed` : 'none filed under this work yet'}{m.asked7 ? ` · answered ${m.asked7} questions this week` : ''}</div>
+                  <div><span className="text-muted">Your grades this week: </span>{m.grades7 && (m.grades7.up || m.grades7.down) ? `👍 ${m.grades7.up} well done · 👎 ${m.grades7.down} bad job` : 'none yet. React 👍 or 👎 to her answers in Slack, or use the thumbs in the app.'}</div>
                 </div>
                 {m.working.length ? (
                   <div className="text-[12.5px]"><div className="text-muted mb-0.5">What she is working on</div><ul className="list-disc pl-5 space-y-0.5">{m.working.map((w, k) => <li key={k}>{w}</li>)}</ul></div>

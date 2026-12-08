@@ -36,6 +36,8 @@ export type TeamMember = {
   waiting: number
   tests: { asked: number; passed: number; rate: number | null }
   asked7: number
+  /** Answers graded well done / bad job, the last seven days (a thumb in the app or an emoji in Slack). */
+  grades7: { up: number; down: number }
   /** One line each: what she is working on, weakest first. */
   working: string[]
 }
@@ -105,8 +107,11 @@ export async function teamSnapshot(): Promise<TeamSnapshot> {
 
     // Which specialist answered, the last seven days.
     const asked: Record<string, number> = {}
-    const chats = await safe(db.from('eve_chats').select('usage').gte('created_at', new Date(Date.now() - 7 * 86400_000).toISOString()).limit(3000).then(r => (r.data as any[]) || []), [] as any[])
+    const chats = await safe(db.from('eve_chats').select('usage,rating').gte('created_at', new Date(Date.now() - 7 * 86400_000).toISOString()).limit(3000).then(r => (r.data as any[]) || []), [] as any[])
     for (const c of chats) { const k = str(c?.usage?.specialist); if (k) asked[k] = (asked[k] || 0) + 1 }
+    // WELL DONE / BAD JOB, the last seven days (2026-12-08 — a thumb in the app or an emoji in Slack).
+    const { gradesByAgent } = await import('./feedback-rules')
+    const grades = gradesByAgent(chats.map(c => ({ specialist: str(c?.usage?.specialist) || null, rating: c?.rating == null ? null : Number(c.rating) })))
 
     // The scheduler's own practice: her plan for the day against the day the team ran.
     const shadow = await safe(import('./scheduler-shadow').then(m => m.shadowReadiness()), null as any)
@@ -158,6 +163,7 @@ export async function teamSnapshot(): Promise<TeamSnapshot> {
         rules: byRules[s.key] || { person: 0, observed: 0, records: 0, total: 0 }, waiting: w,
         tests: { asked: t.asked, passed: t.passed, rate: t.asked ? Math.round((100 * t.passed) / t.asked) : null },
         asked7: asked[s.key] || 0, working,
+        grades7: grades[s.key] ? { up: grades[s.key].up, down: grades[s.key].down } : { up: 0, down: 0 },
       }
     })
 
