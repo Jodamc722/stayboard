@@ -83,8 +83,10 @@ export type Intake = {
   salesEmail: string
   needs: string
   notes: string
+  /** the salesperson's answer to our "is this the owner already in onboarding?" question */
+  dupAnswer: 'same' | 'new' | ''
 }
-export const EMPTY_INTAKE: Intake = { isOnboarding: false, owners: [], entity: '', property: '', address: '', units: null, unitLabels: [], fee: null, liveDate: '', agreementFile: '', agreementSigned: false, salesName: '', salesEmail: '', needs: '', notes: '' }
+export const EMPTY_INTAKE: Intake = { isOnboarding: false, owners: [], entity: '', property: '', address: '', units: null, unitLabels: [], fee: null, liveDate: '', agreementFile: '', agreementSigned: false, salesName: '', salesEmail: '', needs: '', notes: '', dupAnswer: '' }
 
 export const INTAKE_PROMPT = `You read an email that a salesperson at Stay Hospitality (a short-term rental manager in South Florida) sent, copied or forwarded so that a new property owner is added to onboarding. Read the email, the earlier messages of the conversation, and any attached documents (usually the signed owner/management agreement).
 
@@ -104,7 +106,8 @@ Return ONLY a JSON object, no prose, with these keys:
   "sales_name": "the Stay salesperson who brought the deal (the person who wrote the email, or who wrote the forwarded email)",
   "sales_email": "their email address",
   "needs": "one sentence: what the salesperson says the owner needs from us (linen quote, photos, listings, inventory...)",
-  "notes": "two or three short facts the onboarding team should know that are not above (start date, special terms, registrations). Plain words."
+  "notes": "two or three short facts the onboarding team should know that are not above (start date, special terms, registrations). Plain words.",
+  "dup_answer": "only when an earlier message from Lighthouse in this conversation asked whether this owner is already in onboarding: read the salesperson's newest reply and put same (it is the owner already there, use that one) or new (a different owner or property, add it); else empty"
 }
 Rules: use only what is written. Never guess an email, phone, fee or date. Empty string or null when absent. Owners' names as written.`
 
@@ -131,6 +134,7 @@ export function parseIntake(text: string): Intake {
     liveDate: /^\d{4}-\d{2}-\d{2}$/.test(live) ? live : '',
     agreementFile: s(o.agreement_file, 200), agreementSigned: o.agreement_signed === true || o.agreement_signed === 'true',
     salesName: s(o.sales_name, 80), salesEmail: em(o.sales_email), needs: s(o.needs, 400), notes: s(o.notes, 800),
+    dupAnswer: o.dup_answer === 'same' || o.dup_answer === 'new' ? o.dup_answer : '',
   }
 }
 
@@ -169,31 +173,77 @@ export function answerSubject(original: string): string {
 const esc = (v: string) => String(v || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c])
 export type AnswerMeta = { action: 'created' | 'updated' | 'none'; ownerName: string; property: string; link: string; missing: string[]; filled: string[]; agreementAdded: boolean; salesFirst: string; note?: string
   /** the welcome email: sent now (to whom, who was copied), already sent earlier, or failed (why) */
-  intro?: { sent: boolean; to?: string; cc?: string[]; already?: boolean; error?: string } }
+  intro?: { sent: boolean; to?: string; cc?: string[]; already?: boolean; error?: string }
+  /** possible duplicates we stopped on: nothing was added, the salesperson is asked */
+  dupes?: { ownerName: string; property: string; link: string; why: string }[] }
 export function answerHtml(a: AnswerMeta): string {
   const P = 'margin:0 0 12px', L = 'margin:0 0 4px'
   const hi = `<p style="${P}">Hi ${esc(a.salesFirst || 'there')},</p>`
   let top = ''
   if (a.action === 'created') top = `<p style="${P}"><b>${esc(a.ownerName || 'The owner')}</b>${a.property ? ' (' + esc(a.property) + ')' : ''} is now in Owner onboarding.${a.agreementAdded ? ' The signed agreement is attached to it.' : ''}</p>`
   else if (a.action === 'updated') top = `<p style="${P}">Updated <b>${esc(a.ownerName || 'the owner')}</b>${a.property ? ' (' + esc(a.property) + ')' : ''} in Owner onboarding${a.filled.length ? ': ' + esc(a.filled.join(', ')) : ''}.${a.agreementAdded ? ' The signed agreement is attached to it.' : ''}</p>`
+  else if (a.dupes?.length) top = `<p style="${P}"><b>This owner may already be in Owner onboarding</b>, so I did not add them again:</p><ul style="margin:0 0 12px;padding-left:20px">${a.dupes.map(d => `<li style="${L}">${d.link ? `<a href="${esc(d.link)}">${esc(d.ownerName || 'Owner')}</a>` : esc(d.ownerName || 'Owner')}${d.property ? ' (' + esc(d.property) + ')' : ''}: ${esc(d.why)}</li>`).join('')}</ul><p style="${P}"><b>Reply all with "same"</b> if it is that owner (I'll update it), or <b>"new"</b> if it is a different owner or property (I'll add it). Nothing goes to the owner until you answer.</p>`
   else top = `<p style="${P}">${esc(a.note || 'I could not find enough here to add an owner.')}</p>`
-  const ask = a.missing.length
+  const ask = a.dupes?.length ? '' : a.missing.length
     ? `<p style="${L}"><b>To finish setting them up, reply all with:</b></p><ul style="margin:0 0 12px;padding-left:20px">${a.missing.map(x => `<li style="${L}">${esc(x)}</li>`).join('')}</ul><p style="${P}">Keep this address on the reply and I'll add the details myself.</p>`
     : `<p style="${P}">Everything we need is in.</p>`
   const intro = a.intro?.sent ? `<p style="${P}"><b>Welcome email sent</b> to ${esc(a.intro.to || 'the owner')} from Jon, with their onboarding link${a.intro.cc?.length ? '. Copied: ' + esc(a.intro.cc.join(', ')) : ''}.</p>`
     : a.intro?.error ? `<p style="${P}">The welcome email to the owner could not be sent (${esc(a.intro.error)}). Send it from the owner's page.</p>`
-    : a.intro?.already ? '' : a.action !== 'none' ? `<p style="${P}">The welcome email to the owner goes out from Jon as soon as we have the owner's name, email and the signed agreement.</p>` : ''
+    : a.intro?.already || a.dupes?.length ? '' : a.action !== 'none' ? `<p style="${P}">The welcome email to the owner goes out from Jon as soon as we have the owner's name, email and the signed agreement.</p>` : ''
   const link = a.link ? `<p style="${P}"><a href="${esc(a.link)}">Open the owner's onboarding page</a></p>` : ''
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#1f2937">${hi}${top}${ask}${intro}${link}<p style="margin:16px 0 0;color:#6b7280;font-size:12px">${MARK} · jon+onboarding@stay-hospitality.com</p></div>`
 }
 
 export type Handled = { id: string; at: string; from: string; subject: string; line: string; code?: string; replied: boolean; error?: string }
-export type OnboardState = { on: boolean; handled: Handled[]; threads: Record<string, string>; lastRun: string | null; lastError: string | null; day: string; count: number }
+export type OnboardState = { on: boolean; handled: Handled[]; threads: Record<string, string>; /** conversations waiting on "same owner or new?": the onboardings it may duplicate */ pending: Record<string, string[]>; lastRun: string | null; lastError: string | null; day: string; count: number }
 /** ON from the start: Jon asked for it to work as soon as it ships (2026-12-08). */
-export const EMPTY_ONBOARD_STATE: OnboardState = { on: true, handled: [], threads: {}, lastRun: null, lastError: null, day: '', count: 0 }
+export const EMPTY_ONBOARD_STATE: OnboardState = { on: true, handled: [], threads: {}, pending: {}, lastRun: null, lastError: null, day: '', count: 0 }
 export function cleanOnboardState(v: any): OnboardState {
   const o = v && typeof v === 'object' ? v : {}
-  return { on: o.on !== false, handled: Array.isArray(o.handled) ? o.handled.slice(0, 300) : [], threads: o.threads && typeof o.threads === 'object' ? o.threads : {}, lastRun: o.lastRun || null, lastError: o.lastError || null, day: String(o.day || ''), count: Number(o.count) || 0 }
+  return { on: o.on !== false, handled: Array.isArray(o.handled) ? o.handled.slice(0, 300) : [], threads: o.threads && typeof o.threads === 'object' ? o.threads : {}, pending: o.pending && typeof o.pending === 'object' ? o.pending : {}, lastRun: o.lastRun || null, lastError: o.lastError || null, day: String(o.day || ''), count: Number(o.count) || 0 }
 }
 export const firstName = (fromHeader: string, fallback = '') => (nameOf(fromHeader) || fallback).trim().split(/\s+/)[0] || ''
 export { addressOf, nameOf, isTeam }
+
+// NO DUPLICATE OWNERS (Jon, 2026-12-08: "owners should not be duplicated / should ask, should flag").
+// Before an email adds an owner, every onboarding is checked for the same owner email, the same owner name or the
+// same street address (an address alone only when the email names no owner: condo buildings have many owners). A sure match (same email, no clash of address) is simply updated. Anything else that looks
+// like a match stops: nothing is added and the salesperson is asked "same" or "new" in the thread.
+export type DupRow = { code: string; ownerName: string; property: string; address?: string; email?: string; emails?: string[]; archived?: boolean }
+export type Dupe = { code: string; ownerName: string; property: string; why: string; sure: boolean }
+const words = (v: string) => String(v || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim()
+/** "101 SE 23rd Street, Fort Lauderdale" -> "101 se 23rd": the house number and the next two words */
+export function streetKey(v: string): string {
+  const dirs: Record<string, string> = { northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw', north: 'n', south: 's', east: 'e', west: 'w' }
+  const m = /(\d{2,6})\s+([a-z0-9]+)(?:\s+([a-z0-9]+))?/.exec(words(v).replace(/\b(northeast|northwest|southeast|southwest|north|south|east|west)\b/g, d => dirs[d]).replace(/\b(street|st|avenue|ave|road|rd|drive|dr|boulevard|blvd|court|ct|terrace|ter|place|pl|lane|ln|way)\b/g, ''))
+  return m ? [m[1], m[2], m[3] || ''].join(' ').trim() : ''
+}
+const nameKey = (v: string) => { const w = words(v).split(' ').filter(x => x.length > 1); return w.length >= 2 ? w[0] + ' ' + w[w.length - 1] : '' }
+export function likelyDupes(rows: DupRow[], x: { owners: IntakeOwner[]; address: string; property: string }): Dupe[] {
+  const mails = new Set(x.owners.map(o => o.email).filter(Boolean))
+  const names = new Set(x.owners.map(o => nameKey(o.name)).filter(Boolean))
+  const streets = new Set([streetKey(x.address), streetKey(x.property)].filter(Boolean))
+  const out: Dupe[] = []
+  for (const r of rows) {
+    if (!r || r.archived) continue
+    const rMails = [r.email || '', ...(r.emails || [])].map(e => String(e).toLowerCase()).filter(Boolean)
+    const rStreets = [streetKey(r.address || ''), streetKey(r.property || '')].filter(Boolean)
+    const sameMail = rMails.some(e => mails.has(e)), sameName = !!nameKey(r.ownerName) && names.has(nameKey(r.ownerName))
+    const sameStreet = rStreets.some(k => streets.has(k)), clash = !!streets.size && !!rStreets.length && !sameStreet
+    // The same building often has several owners (condos), so an address alone only stops an email that names no owner.
+    if (!sameMail && !sameName && !(sameStreet && !mails.size && !names.size)) continue
+    const why = [sameMail && 'same owner email', sameName && 'same owner name', sameStreet && 'same address', clash && 'but a different address'].filter(Boolean).join(', ')
+    out.push({ code: r.code, ownerName: r.ownerName, property: r.property, why, sure: sameMail && !clash })
+  }
+  return out.sort((a, b) => Number(b.sure) - Number(a.sure)).slice(0, 5)
+}
+/** Which onboarding this email goes to: one already tied to the conversation, a sure match, a new one, or ask first. */
+export function decideRecord(a: { threadCode: string; pending: string[]; answer: '' | 'same' | 'new'; dupes: Dupe[] }): { kind: 'use'; code: string } | { kind: 'create' } | { kind: 'ask'; dupes: Dupe[] } {
+  if (a.threadCode) return { kind: 'use', code: a.threadCode }
+  if (a.pending.length && a.answer === 'same') return { kind: 'use', code: a.pending[0] }
+  if (a.pending.length && a.answer === 'new') return { kind: 'create' }
+  const sure = a.dupes.filter(d => d.sure)
+  if (sure.length === 1 && a.dupes.length === 1) return { kind: 'use', code: sure[0].code }
+  if (a.dupes.length) return { kind: 'ask', dupes: a.dupes }
+  return { kind: 'create' }
+}

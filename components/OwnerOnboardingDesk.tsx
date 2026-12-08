@@ -693,7 +693,14 @@ export function OwnerOnboardingDesk() {
     setBusy(true)
     try {
       const body = { deal: { liveDate: f.liveDate, fee: Number(f.fee) }, custom: { ownerName: f.ownerName, ownerEmail: f.ownerEmail, ownerPhone: f.ownerPhone, greeting: f.greeting, from: f.from, gm: f.gm, sales: f.sales, contact: f.gm, askHome: true, askSupplies: f.askSupplies, askLinen: f.askLinen, askPayout: f.askPayout }, attach: { property: f.property, listingId: f.listingId, unitLabel: f.unitLabel }, home: f.prefill ? f.home : null, teamNotes: f.teamNotes, owners: (f.owners || []).filter((o: Any) => o.name.trim() || o.email.trim()) }
-      const d = await fetch('/api/owner-onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json())
+      const post = (b: Any) => fetch('/api/owner-onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())
+      let d = await post(body)
+      // NO DUPLICATE OWNERS (Jon, 2026-12-08): a possible match is shown and only added again on a clear yes.
+      if (!d?.ok && Array.isArray(d?.dupes) && d.dupes.length) {
+        const list = d.dupes.map((x: Any) => '• ' + (x.ownerName || 'Owner') + (x.property ? ' (' + x.property + ')' : '') + ': ' + x.why).join('\n')
+        if (!window.confirm('This owner may already be in Owner onboarding:\n\n' + list + '\n\nAdd them as a new onboarding anyway?')) { setMsg('Not added. Open the existing onboarding instead: ' + d.dupes.map((x: Any) => x.ownerName || x.code).join(', ') + '.'); return }
+        d = await post({ ...body, force: true })
+      }
       if (!d?.ok) throw new Error(d?.error || 'Could not create the link.')
       if (agreeFile) await uploadAgreement(d.code, agreeFile).catch(err => setMsg('The link is made, but the agreement did not upload: ' + err.message))
       const full = await fetch('/api/owner-onboarding/' + d.code).then(r => r.json())
