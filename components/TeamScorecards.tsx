@@ -113,7 +113,8 @@ export function TeamScorecards() {
     <li className="flex items-start gap-2 text-[12.5px] text-ink"><span className={`mt-0.5 shrink-0 ${ok ? 'text-emerald-600' : 'text-amber-600'}`}>{ok ? <Check size={14} /> : <AlertTriangle size={14} />}</span><span>{text}</span></li>
   )
   const leads = ck.unmatched.filter(u => u.lead)
-  const leadNames = Array.from(new Set(leads.map(u => u.name)))
+  const leadSeen: Record<string, boolean> = {}
+  const leadNames = leads.map(u => u.name.replace(/\s+/g, ' ').trim()).filter(n => !leadSeen[n.toLowerCase()] && (leadSeen[n.toLowerCase()] = true))
   const loose = ck.unmatched.filter(u => !u.lead)
   const bz = loose.filter(u => u.source === 'breezeway')
   const hb = loose.filter(u => u.source === 'homebase')
@@ -140,7 +141,7 @@ export function TeamScorecards() {
       {/* team totals */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-3">
         {[
-          ['Departure cleans', num(tot.cleans), ck.partial ? 'so far this month' : monthLabel(month)],
+          ['Departure cleans', num(ck.cleansFound), (ck.partial ? 'so far · ' : '') + num(ck.cleansCredited) + ' on someone’s card'],
           ['Ready by 4 pm', tot.turns ? pct((tot.turns - tot.late) / tot.turns) : '—', `${tot.late} of ${tot.turns} same-day turns late`],
           ['Guest cleanliness', tot.gN ? (tot.gS / tot.gN).toFixed(2) : '—', `${tot.gN} Airbnb ratings, out of 5`],
           ['Supervisor checks', num(ck.inspectionsWithClean), `${ck.scoredInspections} with item scores`],
