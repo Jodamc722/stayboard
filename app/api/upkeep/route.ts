@@ -18,7 +18,7 @@ import { pageRows } from '@/lib/db-page'
 import { getNoService, skipsInspectionsIn } from '@/lib/no-service'
 import { CADENCE_KEY, resolveCadences, teamFor, canBlock, type CadenceDef } from '@/lib/cadences'
 import { getSetting, getSettingFresh, setSetting } from '@/lib/app-settings'
-import { requireLevel, isSuperadmin } from '@/lib/access'
+import { requireLevel, requireAnyLevel, isSuperadmin } from '@/lib/access'
 import { atLeast } from '@/lib/features'
 import { buildingOf, marketOf } from '@/lib/segments'
 import { getOperatingModel, weDo } from '@/lib/eve/operating-model'
@@ -211,11 +211,14 @@ async function getCore(market: string, today: string): Promise<Core> {
 }
 
 export async function GET(req: NextRequest) {
-  const gate = await requireLevel('upkeep', 'view')
+  const wantRows = String(req.nextUrl.searchParams.get('rows') || '').trim()
+  // The SUMMARY (numbers, no unit rows) is also read by the Market board (Jon, 2026-12-08: "each supervisor
+  // should manage… look at upkeep"), so a supervisor who has the board but not this page still sees their
+  // market's upkeep there. The unit rows stay with Upkeep's own level.
+  const gate = wantRows ? await requireLevel('upkeep', 'view') : await requireAnyLevel(['upkeep', 'markets'], 'view')
   if (!gate.ok) return gate.res
   const canEdit = atLeast(gate.access.levels['upkeep'], 'edit')
   const market = String(req.nextUrl.searchParams.get('market') || 'all')
-  const wantRows = String(req.nextUrl.searchParams.get('rows') || '').trim()
   const today = ymd(new Date())
   try {
     const core = await getCore(market, today)

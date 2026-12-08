@@ -103,6 +103,8 @@ export const DESKS: Desk[] = [
     blurb: 'The field: the ops board, the cleaning schedule and week plan, Open & Close, maintenance, blocked units, upkeep and Tasks & Projects.',
     views: [
       { to: '/plan', label: 'Ops board', hint: 'Every unit’s work today against the 4pm deadline; assign and add tasks' },
+      // The Market board (Jon, 2026-12-08): each market against its KPIs, run by its supervisors.
+      { to: '/markets', label: 'Market board', hint: 'Each market against its KPIs: schedule done and when, ready by 4 pm, supervisor checks, overdue inspections, upkeep, guests against each unit’s normal, new units, and every supervisor’s work' },
       { to: '/schedule', label: 'Schedule', hint: 'Turnovers by day: stage, assign and push to Breezeway' },
       // Scheduling sits together (Jon, 2026-09-30: "Scheduler — all the scheduling features").
       // OFF THE SIDEBAR 2026-12-07 (Jon: "get rid of open and close and week plan"). Still a page: in Jump and
