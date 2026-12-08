@@ -358,7 +358,7 @@ const STOCK: [RegExp, string][] = [
   [/\bsafe travels\b|\benjoy the rest of your\b/i, 'comments on the guest’s trip'],
   [/\bthe booking platform\b/i, '“the booking platform” (name the channel)'],
   [/\b(?:read every word|read it with care|act on notes like|notes like (?:this|these)|warmly received|a good note (?:for us )?to receive|is appreciated\b)/i, 'stock phrase'],
-  [/\bit means a lot\b|\bvalue your feedback\b|\bwe strive\b|\brest assured\b|\bmoving forward\b|\bwe pride ourselves\b|\bextra mile\b|\babove and beyond\b|\bexceeded expectations\b|\bmake a real difference\b|\bexperience we aim for\b/i, 'filler phrase'],
+  [/\bit means a lot\b|\bmeans a great deal\b|\bvalue your feedback\b|\bwe strive\b|\brest assured\b|\bmoving forward\b|\bwe pride ourselves\b|\bextra mile\b|\babove and beyond\b|\bexceeded expectations\b|\bmake a real difference\b|\bexperience we aim for\b/i, 'filler phrase'],
 ]
 /** True when a reply's first sentence starts with a person: the guest's name, a thank-you, or "we". */
 export function plainOpener(text: string): boolean {
