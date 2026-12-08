@@ -50,8 +50,8 @@ const GUEST_LOOKBACK_DAYS = 14
 export const MIN_CLEANS_FOR_SCORE = 5
 /** Each part's weight and the range it is scaled over (floor → 0 points, top → 100). */
 export const SCORE_PARTS = {
-  guest: { label: 'Guest cleanliness', weight: 35, floor: 4.0, top: 5.0, min: 3 },
-  pass: { label: 'Supervisor pass rate', weight: 25, floor: 0.8, top: 1.0, min: 2 },
+  guest: { label: 'Guest cleanliness', weight: 35, floor: 4.0, top: 5.0, min: 5 },
+  pass: { label: 'Supervisor pass rate', weight: 25, floor: 0.8, top: 1.0, min: 3 },
   ready: { label: 'Ready by 4 pm', weight: 25, floor: 0.75, top: 1.0, min: 3 },
   clock: { label: 'Clocked in on days worked', weight: 15, floor: 0.8, top: 1.0, min: 3 },
 } as const
@@ -215,12 +215,19 @@ export async function computeMonth(month: string): Promise<{ cards: MonthCard[];
     if (dep) (cleansByUnit[str(t.reference_property_id)] = cleansByUnit[str(t.reference_property_id)] || []).push({ id: str(t.id), at, keys })
     if (!inMonth(at)) continue
     const d = etDay(at)
+    // A VENDOR CREW (2026-12-08): some vendor cleans are assigned to a whole crew list (Pro Bowl Cleaning
+    // Services puts 14–16 names on every task). With nobody from the team on it, that is one vendor line in
+    // the data check, not sixteen names to dismiss one by one.
+    const crew = !keys.length && names.length > 3
+    const crewName = crew ? (str(t.finished_by_name) || names[0]) + ' + ' + (names.length - 1) + ' others (crew)' : ''
     if (dep) {
       cleansFound++
       if (keys.length) cleansCredited++
-      for (const n of names) if (!keyOf(n)) miss(n, 'breezeway').cleans++
+      if (crew) miss(crewName, 'breezeway').cleans++
+      else for (const n of names) if (!keyOf(n)) miss(n, 'breezeway').cleans++
     } else if (str(t.type_department) !== 'inspection') {
-      for (const n of names) if (!keyOf(n)) miss(n, 'breezeway').tasks++
+      if (crew) miss(crewName, 'breezeway').tasks++
+      else for (const n of names) if (!keyOf(n)) miss(n, 'breezeway').tasks++
     }
     for (const k of keys) {
       const c = card(k)
@@ -416,7 +423,7 @@ export function attentionFor(cur: StoredMonth, prev: StoredMonth | null): Flag[]
   if (bz.length) out.push({ tone: 'bad', key: null, text: `${bz.reduce((s, u) => s + u.cleans, 0)} departure clean${bz.reduce((s, u) => s + u.cleans, 0) === 1 ? ' is' : 's are'} under ${bz.length === 1 ? 'a name' : bz.length + ' names'} that match nobody on the team (${bz.slice(0, 3).map(u => u.name).join(', ')}${bz.length > 3 ? '…' : ''}). Link or dismiss them below.` })
   if (ck.cleansNobody) out.push({ tone: 'warn', key: null, text: `${ck.cleansNobody} of ${ck.cleansFound} departure cleans have no team member on them in Breezeway.` })
   const hbx = ck.unmatched.filter(u => u.source === 'homebase' && u.hours > 0)
-  if (hbx.length) out.push({ tone: 'warn', key: null, text: `${Math.round(hbx.reduce((s, u) => s + u.hours, 0))} Homebase hours under names that match nobody (${hbx.slice(0, 3).map(u => u.name).join(', ')}${hbx.length > 3 ? '…' : ''}).` })
+  if (hbx.length) out.push({ tone: 'info', key: null, text: `${Math.round(hbx.reduce((s, u) => s + u.hours, 0))} Homebase hours under names not on the team portal (${hbx.slice(0, 3).map(u => u.name).join(', ')}${hbx.length > 3 ? '…' : ''}).` })
   if (!ck.homebase.ok) out.push({ tone: 'warn', key: null, text: 'Hours are incomplete: ' + (ck.homebase.error || 'Homebase did not answer') + '. Recompute the month to retry.' })
   const before: Record<string, MonthCard> = {}
   for (const c of prev?.cards || []) before[c.key] = c
@@ -424,7 +431,7 @@ export function attentionFor(cur: StoredMonth, prev: StoredMonth | null): Flag[]
     const p = before[c.key]
     if (c.score != null && p?.score != null && p.score - c.score >= 10) out.push({ tone: 'bad', key: c.key, text: `${c.name}: score down ${p.score - c.score} points (${p.score} → ${c.score}).` })
     if (c.late >= 3) out.push({ tone: 'warn', key: c.key, text: `${c.name}: ${c.late} of ${c.turns} same-day turns finished after 4 pm.` })
-    if (c.guestN >= 3 && c.guestAvg != null && c.guestAvg < 4.5) out.push({ tone: 'warn', key: c.key, text: `${c.name}: guests rate the cleanliness of their cleans ${c.guestAvg.toFixed(2)} of 5 (${c.guestN} stays, ${c.guestLow} at 4 or under).` })
+    if (c.guestN >= 5 && c.guestAvg != null && c.guestAvg < 4.5) out.push({ tone: 'warn', key: c.key, text: `${c.name}: guests rate the cleanliness of their cleans ${c.guestAvg.toFixed(2)} of 5 (${c.guestN} stays, ${c.guestLow} at 4 or under).` })
     if (c.scored >= 2 && c.passAvg != null && c.passAvg < 0.85) out.push({ tone: 'warn', key: c.key, text: `${c.name}: supervisor inspections after their cleans pass ${Math.round(c.passAvg * 100)}% of items.` })
     if (c.noClockDays.length >= 2) out.push({ tone: 'warn', key: c.key, text: `${c.name}: finished work on ${c.noClockDays.length} days with no Homebase punch.` })
     if (c.cleans >= 15 && !c.inspected) out.push({ tone: 'info', key: c.key, text: `${c.name}: ${c.cleans} cleans and no supervisor inspection after any of them.` })

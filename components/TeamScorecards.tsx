@@ -204,7 +204,7 @@ export function TeamScorecards() {
               ))}
             </ul>
           ) : <p className="text-[12.5px] text-muted flex items-center gap-2"><Check size={14} className="text-emerald-600" /> Nothing to chase this month.</p>}
-          <p className="text-[11px] text-muted mt-3 flex items-start gap-1.5"><Info size={12} className="mt-0.5 shrink-0" /> Score = guest cleanliness 35 · supervisor pass rate 25 · ready by 4 pm 25 · clocked in on days worked 15, from the parts with enough behind them. No score under 5 cleans.</p>
+          <p className="text-[11px] text-muted mt-3 flex items-start gap-1.5"><Info size={12} className="mt-0.5 shrink-0" /> Score = guest cleanliness 35 · supervisor pass rate 25 · ready by 4 pm 25 · clocked in on days worked 15, from the parts with enough behind them. No score under 5 cleans; guest cleanliness counts from 5 ratings, pass rate from 3 scored inspections.</p>
         </section>
       </div>
 
