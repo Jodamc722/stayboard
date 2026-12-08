@@ -158,6 +158,31 @@ export type ReplyFacts = { beach?: string | null; parking?: string | null; ameni
  * own website lines are left out on purpose: they were read from the web, not checked, and a public reply
  * under our name is the wrong place to repeat something nobody has confirmed.
  */
+// A host fact is only worth adding when it answers something the guest wrote about (2026-12-08, the first
+// live run: "The beach will still be right across the street" under a review that never mentioned it).
+const ABOUT: Record<string, RegExp> = {
+  beach: /\b(?:beach|sand|ocean|sea|shore|waves?)\b/i,
+  parking: /\b(?:park(?:ing|ed)?|car|garage|valet|vehicle|drive)\b/i,
+  amenities: /\b(?:pool|spa|gym|rooftop|amenit\w*|shuttle|bikes?|hot tub|jacuzzi|sauna|fitness)\b/i,
+  venues: /\b(?:restaurant|bar|cafe|coffee|spa|lobby|front desk)\b/i,
+  food: /\b(?:food|eat|ate|dinner|lunch|breakfast|restaurants?|dining)\b/i,
+  tip: /\b(?:area|neighbou?rhood|walk(?:ing|able)?|nearby|around|explore|location)\b/i,
+}
+/** Only the facts that touch something the review is about. With no review text, none. */
+export function relevantFacts(f: ReplyFacts | null | undefined, review: unknown): ReplyFacts | null {
+  if (!f) return null
+  const t = String(review || '')
+  if (!t.trim()) return null
+  const out: ReplyFacts = {}
+  if (f.beach && ABOUT.beach.test(t)) out.beach = f.beach
+  if (f.parking && ABOUT.parking.test(t)) out.parking = f.parking
+  if (f.amenities && f.amenities.length && ABOUT.amenities.test(t)) out.amenities = f.amenities
+  if (f.venues && f.venues.length && ABOUT.venues.test(t)) out.venues = f.venues
+  if (f.food && f.food.length && ABOUT.food.test(t)) out.food = f.food
+  if (f.tip && ABOUT.tip.test(t)) out.tip = f.tip
+  return Object.keys(out).length ? out : null
+}
+
 export function replyFactsBlock(f: ReplyFacts | null | undefined): string {
   if (!f) return ''
   const L: string[] = []

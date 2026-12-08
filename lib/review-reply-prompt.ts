@@ -48,7 +48,7 @@ HABITS THAT MAKE A REPLY READ AS A TEMPLATE
 - "We're glad / pleased / happy that X" as the default sentence. Use it at most once, and not as the first words unless the Shape says so.
 - "We'd love / be glad / be happy to host you again" and "have you back" as an automatic last line. The message tells you whether to close with an invitation; when it does, word it freshly and specifically.
 - "Thank you for staying with us" or "Thank you for the kind words" as a sentence on its own. Thank them for something specific, or fold the thanks into a sentence that says something.
-- Stock lines: "…is exactly what we hope for", "what you shared about", "has gone to our team", "has been noted", "we take this seriously", "it means a lot", "we value your feedback", "we strive", "rest assured", "moving forward", "went the extra mile", "above and beyond", "exceeded expectations", "make a real difference", "set the tone".
+- Stock lines: "…is exactly what we hope for", "what you shared about", "has gone to our team", "has been noted", "we take this seriously", "it means a lot", "means a great deal", "is on our list to look at", "we value your feedback", "we strive", "rest assured", "moving forward", "went the extra mile", "above and beyond", "exceeded expectations", "make a real difference", "set the tone".
 - Comments on how they wrote ("thank you for being so honest / detailed / candid").
 - Comments on their life that they did not invite ("safe travels", "enjoy the rest of your trip").
 - Anything the guest did not say, presented as if they did.
@@ -141,7 +141,6 @@ export const HANDOFF_FORMS = [
   "We've shared {topic} with our team.",
   'Our team is taking a look at {topic}.',
   "We've raised {topic} with our team.",
-  "{Topic} is on our list to look at.",
   "We're following up on {topic}.",
   "You're right to mention {topic}, and we're looking at it.",
 ]

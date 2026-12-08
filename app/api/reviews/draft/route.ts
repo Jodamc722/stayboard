@@ -25,7 +25,7 @@ import { aiFetch } from '@/lib/ai-usage'
 import { isDepartureCleanName } from '@/lib/breezeway'
 import { REVIEW_REPLY_SYSTEM, ratingBand, strategyLine, ratingLineFor, handoffLine } from '@/lib/review-reply-prompt'
 import { firstNameOf, lintReply, openerOf, subScoresOf, plainTag, styleFlags } from '@/lib/review-playbook'
-import { pickShape, closingLine, overusedPhrases, overusedIn, replyFactsBlock } from '@/lib/review-voice-rules'
+import { pickShape, closingLine, overusedPhrases, overusedIn, replyFactsBlock, relevantFacts } from '@/lib/review-voice-rules'
 import { buildingFactsFor } from '@/lib/building-facts'
 
 export const dynamic = 'force-dynamic'
@@ -232,7 +232,7 @@ export async function POST(req: NextRequest) {
       if (l) {
         city = String((l as any).address_city || '').trim()
         // ONE THING ONLY A HOST COULD SAY (2026-12-08): the staff-checked facts for this building.
-        try { factsBlock = replyFactsBlock(await buildingFactsFor({ building: (l as any).building, nickname: (l as any).nickname, title: (l as any).title })) } catch { factsBlock = '' }
+        try { factsBlock = replyFactsBlock(relevantFacts(await buildingFactsFor({ building: (l as any).building, nickname: (l as any).nickname, title: (l as any).title }), String(content || ''))) } catch { factsBlock = '' }
         if (!hv) hv = hostVoiceFor((l as any).nickname, (l as any).title, (l as any).building, city)
       }
     } catch { /* house voice */ }
