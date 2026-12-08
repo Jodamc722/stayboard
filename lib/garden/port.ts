@@ -1,0 +1,217 @@
+// PORTING GUESTY BOOKINGS INTO CLOUDBEDS AS REAL RESERVATIONS (Jon, 2026-12-08, moving Botanica off Guesty).
+//
+// What he asked for:
+//   "create real reservations with the net value in Cloudbeds from Guesty" — the value is "what Airbnb pays out, not
+//   what the guest pays" (Guesty money.hostPayout).
+//   "use these fields" — the team's sheet: First/Last Name, Email, Phone, Check-in, Check-out, Booking date, Room
+//   Number, Adults, Children, Reservation Source, Reservation Status, Third-Party ID, Room Total, Amount Paid,
+//   Payment Type, Payment Date. Room Total = Amount Paid = the payout; the payment is the channel's (Channel Collect).
+//   "all Airbnb are virtual rooms, no physical rooms, so the reservation should live in the virtual rooms."
+//   "Cloudbeds you need to check it out, payment recording … manual" — a past stay is paid and checked out.
+//   "6103 test and bring in historicals last 30 days only."
+//
+// One Guesty booking at a time, every write listed by dry: true first:
+//   1. Never twice: skipped if already ported (garden_port) or if Cloudbeds already has a reservation with the same
+//      channel code.
+//   2. What stands on those nights on that room in Cloudbeds comes off: the calendar link's own blocks, and the
+//      hotel's placeholder "AIRBNB" blocks (they stood in for these very Guesty stays). A block that also covers other
+//      rooms or other nights is put back for them, from today on (a block in the past sells nothing). Any other hotel
+//      block stops the port for a person to decide.
+//   3. postReservation on the room's VIRTUAL room type: guest, dates, adults/children, the channel as source, the
+//      channel's code as its reference, the booking date, NO confirmation email.
+//   4. The virtual room is assigned; a rate adjustment brings the room charges to the payout; for a stay that has
+//      started, the payout is recorded as paid (the channel's payment method); then the status: checked in, and
+//      checked out once the stay is over.
+// Cloudbeds' API cannot price a new reservation, which is why step 4 adjusts it.
+import { supabaseAdmin } from '../supabase-admin'
+import { cbGetV, cbPostV, cbPutV } from './cloudbeds'
+import { roomMap, cbBlocks, cbBlockRoom, cbUnblock, isOurs, MARK, type CbBlock } from './calendar-link'
+
+const KEY = 'garden_port'
+const DAY = 86400000
+const s = (v: any) => (v == null ? '' : String(v))
+const iso = (t: number) => new Date(t).toISOString().slice(0, 10)
+const ms = (ymd: string) => Date.parse(ymd + 'T00:00:00Z')
+const num = (v: string) => (s(v).match(/\b(\d{4})\b/) || [])[1] || ''
+const money = (v: any) => { const n = Number(v); return Number.isFinite(n) ? Math.round(n * 100) / 100 : null }
+const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+const msg = (e: any) => String(e?.message || e).replace(/^Cloudbeds \w+: /, '').slice(0, 200)
+
+/** Guesty channel → the Cloudbeds source it is entered under (the OTA collects the money: "Channel Collect"). */
+const SOURCE: [RegExp, string, string][] = [
+  [/airbnb/i, 'ss-285845939249280-0', 'Airbnb (Channel Collect)'],
+  [/booking/i, 'ss-285846157652160-0', 'Booking.com (Channel Collect)'],
+  [/expedia|hotels\.?com|travelocity/i, 'ss-285845759307968-0', 'Expedia (Channel Collect)'],
+  [/agoda|priceline/i, 'ss-285846368755904-0', 'Agoda / Priceline (Channel Collect)'],
+  [/hoteltonight/i, 'ss-285846524186816-0', 'HotelTonight (Channel Collect)'],
+  [/.*/, 's-1', 'Website/Booking Engine'],
+]
+const sourceFor = (ch: string) => { const m = SOURCE.find(([re]) => re.test(ch))!; return { id: m[1], name: m[2] } }
+/** The hotel's own placeholder blocks for Guesty's Airbnb stays: "AIRBNB", "Airbnb". */
+const isPlaceholder = (b: CbBlock) => /^\s*airbnb\s*$/i.test(b.reason)
+
+export type PortPlan = {
+  guestyId: string; code: string; channel: string; room: string; firstName: string; lastName: string; email: string | null; phone: string | null
+  checkIn: string; checkOut: string; booked: string | null; nights: number; adults: number; children: number; payout: number | null
+  status: 'checked_out' | 'checked_in' | 'confirmed'
+  source: { id: string; name: string }; virtualId: string | null; virtualTypeId: string | null; physicalId: string | null
+  state: 'ready' | 'done' | 'in_cloudbeds' | 'skip'; why?: string; cloudbedsId?: string
+}
+type PortRec = { cloudbedsId: string; at: string; by: string; payout: number | null; charged: number | null; adjusted: number | null; paid: number | null; status: string; balance: number | null; notes?: string }
+type PortState = { done: Record<string, PortRec> }
+
+async function state(): Promise<PortState> {
+  const { data } = await supabaseAdmin().from('app_settings').select('value').eq('key', KEY).maybeSingle()
+  const v: any = data?.value
+  const o = typeof v === 'string' ? (() => { try { return JSON.parse(v) } catch { return null } })() : v
+  return { done: o?.done && typeof o.done === 'object' ? o.done : {} }
+}
+async function remember(gid: string, rec: PortRec) {
+  const st = await state()
+  st.done[gid] = rec
+  await supabaseAdmin().from('app_settings').upsert({ key: KEY, value: JSON.stringify(st), updated_by: 'port', updated_at: new Date().toISOString() }, { onConflict: 'key' })
+}
+
+/**
+ * The Botanica bookings in Guesty that porting covers: confirmed or stayed, checking out no earlier than `days` ago
+ * (30 by default, Jon 2026-12-08: "historicals last 30 days only"), plus everything upcoming.
+ */
+export async function portPlans(days = 30): Promise<PortPlan[]> {
+  const today = todayET(), since = iso(ms(today) - Math.max(0, days) * DAY)
+  const q = supabaseAdmin().from('guesty_reservations').select('id,listing_name,guest_name,guest_email,guest_phone,check_in,check_out,status,source,confirmation_code,raw')
+    .ilike('listing_name', '%botanica%').in('status', ['confirmed', 'checked_in', 'checked_out', 'reserved']).gte('check_out', since).order('check_in').limit(5000)
+  const [{ data }, map, st] = await Promise.all([q, roomMap(), state()])
+  const codes = Array.from(new Set(((data || []) as any[]).map(r => s(r.confirmation_code)).filter(Boolean)))
+  const inCb: Record<string, string> = {}
+  for (let i = 0; i < codes.length; i += 200) {
+    const { data: c } = await supabaseAdmin().from('garden_reservations').select('id,status,raw').in('raw->>thirdPartyIdentifier', codes.slice(i, i + 200))
+    for (const r of (c || []) as any[]) if (!/cancel/i.test(s(r.status))) inCb[s(r.raw?.thirdPartyIdentifier)] = s(r.id)
+  }
+  return ((data || []) as any[]).map(r => {
+    const raw = r.raw || {}, g = raw.guest || {}, room = num(r.listing_name), m = map[room]
+    const ci = s(raw.checkInDateLocalized || r.check_in).slice(0, 10), co = s(raw.checkOutDateLocalized || r.check_out).slice(0, 10)
+    const n = raw.numberOfGuests || {}
+    const full = s(g.fullName || r.guest_name).trim(), parts = full.split(/\s+/)
+    const created = s(raw.createdAt) ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(raw.createdAt)) : null
+    const email = s(g.email || r.guest_email).trim()
+    const p: PortPlan = {
+      guestyId: s(r.id), code: s(r.confirmation_code), channel: s(r.source), room,
+      firstName: s(g.firstName).trim() || parts[0] || '', lastName: s(g.lastName).trim() || parts.slice(1).join(' ') || '',
+      email: email && !/noemail|example\.com/i.test(email) ? email : null, phone: s(g.phone || r.guest_phone) || null,
+      checkIn: ci, checkOut: co, booked: created, nights: Math.round((ms(co) - ms(ci)) / DAY),
+      adults: Math.max(1, Number(n.numberOfAdults) || Number(raw.guestsCount) || 1), children: Number(n.numberOfChildren) || 0,
+      payout: money(raw.money?.hostPayout), status: co <= today ? 'checked_out' : ci <= today ? 'checked_in' : 'confirmed',
+      source: sourceFor(s(r.source)), virtualId: m?.virtualId || null, virtualTypeId: m?.virtualTypeId || null, physicalId: m?.physicalId || null, state: 'ready',
+    }
+    if (st.done[p.guestyId]) { p.state = 'done'; p.cloudbedsId = st.done[p.guestyId].cloudbedsId }
+    else if (p.code && inCb[p.code]) { p.state = 'in_cloudbeds'; p.cloudbedsId = inCb[p.code]; p.why = 'Cloudbeds already has a reservation with this channel code' }
+    else if (/owner/i.test(p.channel)) { p.state = 'skip'; p.why = 'owner stay' }
+    else if (!m?.virtualId || !m.virtualTypeId) { p.state = 'skip'; p.why = `no virtual room for ${room || r.listing_name}` }
+    else if (!p.firstName) { p.state = 'skip'; p.why = 'no guest name' }
+    else if (!(p.nights > 0)) { p.state = 'skip'; p.why = 'no nights' }
+    return p
+  })
+}
+
+/** The property's payment methods, and the one a channel-collected payment is recorded under. */
+export async function paymentMethods(): Promise<{ methods: { method: string; code: string; name: string }[]; channel: string | null }> {
+  const { data } = await cbGetV<any>('v1.3', 'getPaymentMethods')
+  const methods = (Array.isArray(data?.methods) ? data.methods : []).map((m: any) => ({ method: s(m.method), code: s(m.code), name: s(m.name) }))
+  const pick = methods.find((m: any) => /airbnb/i.test(m.name)) || methods.find((m: any) => /channel|ota/i.test(m.name)) || null
+  return { methods, channel: pick ? pick.method || pick.code : null }
+}
+
+/** One block on several rooms (the hotel's placeholder blocks span many rooms). `to` = last night held. */
+async function blockRooms(roomIds: string[], from: string, to: string, reason: string): Promise<void> {
+  if (!roomIds.length || to < from) return
+  const p: Record<string, string> = { roomBlockType: 'blocked_dates', roomBlockReason: reason.slice(0, 120), startDate: from, endDate: iso(ms(to) + DAY) }
+  roomIds.forEach((id, i) => { p[`rooms[${i}][roomID]`] = id })
+  await cbPostV('v1.3', 'postRoomBlock', p)
+}
+
+type Write = { what: string; run: () => Promise<unknown> }
+
+/** Port one Guesty booking. dry → every write it would make, nothing done. */
+export async function portOne(guestyId: string, by: string, opts: { dry?: boolean; paymentType?: string } = {}) {
+  const p = (await portPlans(3650)).find(x => x.guestyId === guestyId)
+  if (!p) return { ok: false, error: 'no such Botanica booking in Guesty (confirmed or stayed)' }
+  if (p.state !== 'ready') return { ok: false, plan: p, error: p.why || `already ${p.state}` }
+  const today = todayET(), lastNight = iso(ms(p.checkOut) - DAY), stayed = p.checkIn <= today
+  const pay = stayed && p.payout ? (opts.paymentType || (await paymentMethods()).channel) : null
+  if (stayed && p.payout && !pay) {
+    const { methods } = await paymentMethods()
+    return { ok: false, plan: p, error: `no payment method for the channel's payment in Cloudbeds; send paymentType (one of: ${methods.map(m => m.method || m.code).join(', ')})` }
+  }
+  const mine = [p.virtualId!, p.physicalId].filter(Boolean) as string[]
+
+  // ── What stands on those nights on this room ──
+  const onRoom = (await cbBlocks(p.checkIn, lastNight)).filter(b => b.start <= lastNight && b.end >= p.checkIn && b.roomIds.some(id => mine.includes(id)))
+  const stops = onRoom.filter(b => !isOurs(b.reason) && !isPlaceholder(b))
+  if (stops.length) return { ok: false, plan: p, error: `a hotel block is on these nights (${stops.map(b => `"${b.reason || b.type}" ${b.start} to ${b.end}`).join('; ')}); a person decides about it first` }
+  const lift: Write[] = [], putBack: Write[] = []
+  for (const b of onRoom) {
+    lift.push({ what: `remove block "${b.reason}" ${b.start} to ${b.end} (${b.roomIds.length} room ids)`, run: () => cbUnblock(b.id) })
+    const others = b.roomIds.filter(id => !mine.includes(id)), from = b.start > today ? b.start : today
+    if (others.length && b.end >= from) putBack.push({ what: `put "${b.reason}" back for the other ${others.length} room ids ${from} to ${b.end}`, run: () => blockRooms(others, from, b.end, b.reason) })
+    const before = iso(ms(p.checkIn) - DAY)
+    if (b.start < p.checkIn && before >= from) putBack.push({ what: `put "${b.reason}" back on this room ${from} to ${before}`, run: () => isOurs(b.reason) ? cbBlockRoom(p.virtualId!, from, before, b.reason) : blockRooms(b.roomIds.filter(id => mine.includes(id)), from, before, b.reason) })
+    const after0 = p.checkOut > today ? p.checkOut : today
+    if (b.end > lastNight && b.end >= after0) putBack.push({ what: `put "${b.reason}" back on this room ${after0} to ${b.end}`, run: () => isOurs(b.reason) ? cbBlockRoom(p.virtualId!, after0, b.end, b.reason) : blockRooms(b.roomIds.filter(id => mine.includes(id)), after0, b.end, b.reason) })
+  }
+
+  const params: Record<string, string | number | boolean> = {
+    sourceID: p.source.id, thirdPartyIdentifier: p.code, startDate: p.checkIn, endDate: p.checkOut,
+    guestFirstName: p.firstName, guestLastName: p.lastName || '-', guestCountry: 'US', guestZip: '',
+    guestEmail: p.email || '', guestPhone: p.phone || '',
+    'rooms[0][roomTypeID]': p.virtualTypeId!, 'rooms[0][quantity]': 1,
+    'adults[0][roomTypeID]': p.virtualTypeId!, 'adults[0][quantity]': p.adults,
+    'children[0][roomTypeID]': p.virtualTypeId!, 'children[0][quantity]': p.children,
+    paymentMethod: 'cash', sendEmailConfirmation: false,
+  }
+  if (p.booked) params.dateCreated = `${p.booked} 12:00:00`
+  const after = [
+    `assign virtual room ${p.room} (${p.virtualId})`,
+    `rate adjustment so the room charges equal the payout $${p.payout?.toFixed(2) ?? '?'}`,
+    ...(pay ? [`record payment $${p.payout!.toFixed(2)} as "${pay}" (paid by the channel, stay of ${p.checkIn})`] : ['no payment yet (stay not started)']),
+    ...(p.status === 'confirmed' ? [] : ['status: checked in', ...(p.status === 'checked_out' ? ['status: checked out'] : [])]),
+  ]
+  if (opts.dry) return { ok: true, dry: true, plan: p, would: { lift: lift.map(w => w.what), putBack: putBack.map(w => w.what), postReservation: params, then: after } }
+
+  // ── Do it ──
+  const notes: string[] = []
+  for (const w of lift) await w.run()
+  let cbId = ''
+  try {
+    const res: any = await cbPostV('v1.3', 'postReservation', params)
+    cbId = s(res?.reservationID || res?.data?.reservationID)
+    if (!cbId) throw new Error('Cloudbeds answered without a reservation number')
+  } catch (e: any) {
+    // Refused: everything that was lifted goes back exactly as it was (from today on).
+    for (const b of onRoom) { const from = b.start > today ? b.start : today; if (b.end >= from) await (isOurs(b.reason) ? cbBlockRoom(p.virtualId!, from, b.end, b.reason) : blockRooms(b.roomIds, from, b.end, b.reason)).catch(x => notes.push(`COULD NOT PUT BACK "${b.reason}" ${from} to ${b.end}: ${msg(x)}`)) }
+    return { ok: false, plan: p, error: `Cloudbeds refused the reservation: ${msg(e)}`, notes }
+  }
+  for (const w of putBack) await w.run().catch(x => notes.push(`COULD NOT ${w.what}: ${msg(x)}`))
+  try { await cbPostV('v1.3', 'postRoomAssign', { reservationID: cbId, newRoomID: p.virtualId!, roomTypeID: p.virtualTypeId! }) }
+  catch (e: any) { notes.push(`room not assigned: ${msg(e)}`) }
+  let charged: number | null = null, adjusted: number | null = null, paid: number | null = null, balance: number | null = null, status = 'confirmed'
+  const read = async () => { const { data } = await cbGetV<any>('v1.3', 'getReservation', { reservationID: cbId }); return data || {} }
+  try {
+    const d = await read()
+    charged = money(d?.balanceDetailed?.subTotal ?? d?.total)
+    if (p.payout != null && charged != null) {
+      const diff = Math.round((p.payout - charged) * 100) / 100
+      if (diff !== 0) { await cbPostV('v1.3', 'postAdjustment', { reservationID: cbId, type: 'rate', amount: diff, notes: `Ported from Guesty ${p.code}: room total = ${p.source.name.split(' (')[0]} payout $${p.payout.toFixed(2)}`, serviceDate: p.checkIn }); adjusted = diff }
+    }
+  } catch (e: any) { notes.push(`payout not applied: ${msg(e)}`) }
+  if (pay) {
+    try { await cbPostV('v1.3', 'postPayment', { reservationID: cbId, type: pay, amount: p.payout!, description: `${p.source.name.split(' (')[0]} payout (channel collect) for ${p.code}, stay ${p.checkIn} to ${p.checkOut}; ported from Guesty` }); paid = p.payout }
+    catch (e: any) { notes.push(`payment not recorded: ${msg(e)}`) }
+  }
+  if (p.status !== 'confirmed') {
+    try { await cbPutV('v1.3', 'putReservation', { reservationID: cbId, status: 'checked_in', sendStatusChangeEmail: false }); status = 'checked_in' } catch (e: any) { notes.push(`not checked in: ${msg(e)}`) }
+    if (p.status === 'checked_out' && status === 'checked_in') { try { await cbPutV('v1.3', 'putReservation', { reservationID: cbId, status: 'checked_out', sendStatusChangeEmail: false }); status = 'checked_out' } catch (e: any) { notes.push(`not checked out: ${msg(e)}`) } }
+  }
+  try { const d = await read(); balance = money(d?.balance) } catch { /* shown as unknown */ }
+  await remember(p.guestyId, { cloudbedsId: cbId, at: new Date().toISOString(), by, payout: p.payout, charged, adjusted, paid, status, balance, notes: notes.join(' · ') || undefined })
+  return { ok: true, plan: p, cloudbedsId: cbId, charged, adjusted, paid, status, balance, notes }
+}

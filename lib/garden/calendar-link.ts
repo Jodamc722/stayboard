@@ -131,7 +131,7 @@ async function attempt<T>(label: string, f: () => Promise<T>): Promise<T> {
 }
 
 // ── Cloudbeds ───────────────────────────────────────────────────────────────────────────────────
-type CbBlock = { id: string; reason: string; type: string; start: string; end: string; roomIds: string[] }
+export type CbBlock = { id: string; reason: string; type: string; start: string; end: string; roomIds: string[] }
 /**
  * Cloudbeds blocks touching [from, to], read live (35 days a call is Cloudbeds' limit; four calls at a time).
  *
@@ -146,7 +146,7 @@ type CbBlock = { id: string; reason: string; type: string; start: string; end: s
  *              LAST NIGHT HELD, so one day comes off here and goes back on in cbBlockRoom.
  */
 const CB_PAGE = 100
-async function cbBlocks(from: string, to: string): Promise<CbBlock[]> {
+export async function cbBlocks(from: string, to: string): Promise<CbBlock[]> {
   const seen = new Map<string, CbBlock>()
   const wins: [string, string][] = []
   for (let a = ms(from); a <= ms(to); a += 34 * DAY) wins.push([iso(a), iso(Math.min(ms(to), a + 33 * DAY))])
@@ -242,7 +242,7 @@ export async function readGuesty(listingIds: string[], from: string, to: string)
   return out
 }
 
-const isOurs = (t: string | null | undefined) => s(t).startsWith(MARK)
+export const isOurs = (t: string | null | undefined) => s(t).startsWith(MARK)
 /** Runs of consecutive dates → [first, last] pairs. */
 function runs(dates: string[]): [string, string][] {
   const out: [string, string][] = []

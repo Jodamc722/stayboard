@@ -8,10 +8,12 @@
 //        { op: 'retry' }                        → try the rooms a write failed on again
 //        { op: 'link', rooms: [...] }           → which rooms the link runs for
 //        { op: 'test_cb_block' | 'test_gy_block', room, from, to } → a block made "by hand" on one side, to test with
+//        { op: 'port_plan', days? } · { op: 'port_methods' } · { op: 'port', guestyId, dry?, paymentType? } → Guesty bookings into Cloudbeds as real reservations (lib/garden/port)
 //        { op: 'test_cb_unblock', blockId } · { op: 'test_gy_open', room, from, to }
 import { NextRequest, NextResponse } from 'next/server'
 import { requireGarden } from '@/lib/garden/access'
 import * as L from '@/lib/garden/calendar-link'
+import { portPlans, portOne, paymentMethods } from '@/lib/garden/port'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -31,6 +33,10 @@ export async function POST(req: NextRequest) {
   const op = String(b?.op || ''), room = String(b?.room || ''), from = String(b?.from || ''), to = String(b?.to || '')
   const t0 = Date.now()
   try {
+    // Guesty bookings → real Cloudbeds reservations at the payout (lib/garden/port).
+    if (op === 'port_plan') { const plans = await portPlans(Number.isFinite(Number(b?.days)) ? Number(b.days) : 30); return NextResponse.json({ ok: true, plans }) }
+    if (op === 'port_methods') return NextResponse.json({ ok: true, ...(await paymentMethods()) })
+    if (op === 'port') return NextResponse.json(await portOne(String(b?.guestyId || ''), by, { dry: !!b?.dry, paymentType: b?.paymentType ? String(b.paymentType) : undefined }))
     if (op === 'status') { const r = await L.readRoom(room, from, to); return NextResponse.json({ ok: true, room: r.room, nights: r.nights, blocks: r.blocks, ms: Date.now() - t0 }) }
     if (op === 'reconcile') return NextResponse.json({ ok: true, ...(await L.reconcileRoom(room, from, to, by, !!b?.dry, undefined, { person: true })) })
     if (op === 'refresh') return NextResponse.json({ ok: true, ...(await L.reconcileLinked(by, L.HORIZON_DAYS, undefined, { person: true })), ms: Date.now() - t0 })
