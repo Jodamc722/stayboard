@@ -76,11 +76,17 @@ async function remember(gid: string, rec: PortRec) {
  * The Botanica bookings in Guesty that porting covers: confirmed or stayed, checking out no earlier than `days` ago
  * (30 by default, Jon 2026-12-08: "historicals last 30 days only"), plus everything upcoming.
  */
-export async function portPlans(days = 30): Promise<PortPlan[]> {
+export async function portPlans(days = 30, onlyId?: string): Promise<PortPlan[]> {
   const today = todayET(), since = iso(ms(today) - Math.max(0, days) * DAY)
-  const q = supabaseAdmin().from('guesty_reservations').select('id,listing_name,guest_name,guest_email,guest_phone,check_in,check_out,status,source,confirmation_code,raw')
-    .ilike('listing_name', '%botanica%').in('status', ['confirmed', 'checked_in', 'checked_out', 'reserved']).gte('check_out', since).order('check_in').limit(5000)
-  const [{ data }, map, st] = await Promise.all([q, roomMap(), state()])
+  // Supabase returns at most 1,000 rows a call, so read in pages (or just the one booking asked for).
+  const page = (from: number) => {
+    let q = supabaseAdmin().from('guesty_reservations').select('id,listing_name,guest_name,guest_email,guest_phone,check_in,check_out,status,source,confirmation_code,raw')
+      .ilike('listing_name', '%botanica%').in('status', ['confirmed', 'checked_in', 'checked_out', 'reserved'])
+    q = onlyId ? q.eq('id', onlyId) : q.gte('check_out', since)
+    return q.order('check_in').order('id').range(from, from + 999)
+  }
+  const read = async () => { const all: any[] = []; for (let f = 0; ; f += 1000) { const { data: d, error } = await page(f); if (error) throw new Error(error.message); all.push(...(d || [])); if (!d || d.length < 1000) break } return { data: all } }
+  const [{ data }, map, st] = await Promise.all([read(), roomMap(), state()])
   const codes = Array.from(new Set(((data || []) as any[]).map(r => s(r.confirmation_code)).filter(Boolean)))
   const inCb: Record<string, string> = {}
   for (let i = 0; i < codes.length; i += 200) {
@@ -133,7 +139,7 @@ type Write = { what: string; run: () => Promise<unknown> }
 
 /** Port one Guesty booking. dry → every write it would make, nothing done. */
 export async function portOne(guestyId: string, by: string, opts: { dry?: boolean; paymentType?: string } = {}) {
-  const p = (await portPlans(3650)).find(x => x.guestyId === guestyId)
+  const p = (await portPlans(0, guestyId)).find(x => x.guestyId === guestyId)
   if (!p) return { ok: false, error: 'no such Botanica booking in Guesty (confirmed or stayed)' }
   if (p.state !== 'ready') return { ok: false, plan: p, error: p.why || `already ${p.state}` }
   const today = todayET(), lastNight = iso(ms(p.checkOut) - DAY), stayed = p.checkIn <= today
