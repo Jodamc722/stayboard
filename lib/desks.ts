@@ -159,7 +159,9 @@ export const DESKS: Desk[] = [
       // Back on the menu the same morning (Jon, 2026-11-20: "map can't find… should be in properties").
       // 2026-12-07 (Jon: "Lets keep map and add a robust multicalendar to it"): the multi-calendar sits under
       // the map and the two filter each other, so the row says both and moves up to second.
-      { to: '/buildings/map', label: 'Map & calendar', hint: 'Every property on a real map with the multi-calendar under it: pick a property to see its calendar, pick a day to see checkouts, arrivals or vacant units on the map' },
+      // Later that evening ("The map should be a tab on the page vs showing at top, multi cal should be full
+      // page"): the calendar is the page and the map is its second tab, so the row leads with the calendar.
+      { to: '/buildings/map', label: 'Calendar & map', hint: 'The multi-calendar as a full page (stays, blocks, short gaps, each night\'s occupancy) with the property map as its second tab' },
       { to: '/guidebooks', label: 'Guidebooks', hint: 'Guest guidebooks by building: build, fix and push to Guesty' },
       // The administrator's working page (Jon, 2026-10-26: "a full admin dashboard page that directs our
       // administrator"). It is listing work, so it is a Properties row; Settings is the gear.

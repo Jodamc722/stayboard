@@ -21,7 +21,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useCachedFetch } from '@/lib/swr'
 import type { MultiCalData, McUnit, McStay, McBlock } from '@/app/api/schedule/multical/route'
-import { dayState, DAY_FILTERS, type DayState } from '@/lib/multical-rules'
+import { dayState, DAY_FILTERS, noteBits, gapRuns, occupancyOn, type DayState, type Sentiment } from '@/lib/multical-rules'
 
 const plus = (d: string, n: number) => new Date(Date.parse(d + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10)
 const dow = (d: string) => new Date(d + 'T12:00:00Z').getUTCDay()
@@ -61,7 +61,17 @@ export type MultiCalView = {
   states: Record<string, DayState>
   /** False until the calendars have been read; null when they could not be. */
   ready: boolean | null
+  /** The days on screen, first to last. */
+  days: string[]
 }
+/** Ask the calendar to show a day and/or a card from outside it (the map's own strip). `n` changes on every ask. */
+export type MultiCalPick = { n: number; day?: string; filter?: DayState | 'all' }
+
+const SENTIMENT_DOT: Record<Sentiment, string> = { Happy: 'rgb(var(--s-emerald-500))', Neutral: '#9aa3ad', Frustrated: 'rgb(var(--s-amber-500))', Sensitive: 'rgb(var(--s-rose-500))' }
+const SPANS = [[14, '2 weeks'], [28, '4 weeks'], [42, '6 weeks']] as const
+/** A view choice remembered on this device (how many weeks, compact rows, notes on bars). */
+const recall = (k: string, fallback: string): string => { try { return window.localStorage.getItem('mc:' + k) || fallback } catch { return fallback } }
+const remember = (k: string, v: string) => { try { window.localStorage.setItem('mc:' + k, v) } catch { /* private window: the choice lasts for the visit */ } }
 const MARKETS = ['All', 'Miami', 'Broward', 'North'] as const
 const REASONS = [['Maintenance', 'Maintenance'], ['Owner block', 'Owner stay'], ['Other', 'Other']] as const
 
@@ -70,12 +80,32 @@ type Drawer = { type: 'stay'; s: McStay } | { type: 'block'; b: McBlock } | { ty
 /**
  * `only`     keep just these listings (the map passes the units of the property that is open).
  * `onView`   told the focus day, the filter and every unit's state whenever they change.
- * `embedded` sits under another page's own controls: no market buttons, and it draws nothing at all
- *            for someone who may not read the calendar (instead of an error line under a map).
+ * `embedded` lives inside another page (Calendar & map): it draws nothing at all for someone who may
+ *            not read the calendar, instead of an error line.
+ * `pick`     show this day and/or card (the map's strip sets them from outside).
+ *
+ * VISUAL PASS 2026-12-07 (Jon: "run a visual audit and pass, make it nicer and more functional"):
+ *   · bars read clean: the guest, the nights, a small sentiment dot, and only a note a PERSON wrote —
+ *     the date-stamped system lines stay in the hover and the side panel
+ *   · a line under the dates gives each night's occupancy for the units on screen
+ *   · "Short gaps" marks open nights squeezed between two bookings (1–3 nights) and keeps only the
+ *     units that have one
+ *   · 2 / 4 / 6 weeks, compact rows; both remembered on the device
+ *   · the toolbar is one row, with Block nights on it
  */
-export function ScheduleMultiCal({ only, onView, embedded }: { only?: string[] | null; onView?: (v: MultiCalView) => void; embedded?: boolean } = {}) {
+export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: string[] | null; onView?: (v: MultiCalView) => void; embedded?: boolean; pick?: MultiCalPick | null } = {}) {
   const [start, setStart] = useState('')
-  const span = 28
+  const [span, setSpanRaw] = useState(28)
+  const [compact, setCompactRaw] = useState(false)
+  const [gapsOn, setGapsOn] = useState(false)
+  useEffect(() => {
+    const sp = Number(recall('span', '28')); if (sp === 14 || sp === 28 || sp === 42) setSpanRaw(sp)
+    setCompactRaw(recall('compact', '0') === '1')
+    setShowNotes(recall('notes', '1') === '1')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const setSpan = (n: number) => { setSpanRaw(n); remember('span', String(n)) }
+  const setCompact = (on: boolean) => { setCompactRaw(on); remember('compact', on ? '1' : '0') }
   const key = '/api/schedule/multical?days=' + span + (start ? '&start=' + start : '')
   const { data, loading, error, refresh } = useCachedFetch<MultiCalData & { error?: string }>(key, { ttl: 2 * 60_000 })
   const d = data && (data as any).ok ? data : null
@@ -108,11 +138,11 @@ export function ScheduleMultiCal({ only, onView, embedded }: { only?: string[] |
   const [W, setW] = useState(46)
   useEffect(() => {
     const el = calRef.current; if (!el) return
-    const fit = () => setW(Math.max(46, Math.floor((el.clientWidth - 182) / Math.max(1, days.length))))
+    const fit = () => setW(Math.max(span > 28 ? 34 : 46, Math.floor((el.clientWidth - 182) / Math.max(1, days.length))))
     fit()
     const ro = new ResizeObserver(fit); ro.observe(el)
     return () => ro.disconnect()
-  }, [days.length, drawer])
+  }, [days.length, drawer, span])
   useEffect(() => { const up = () => { drag.current = null }; window.addEventListener('mouseup', up); return () => window.removeEventListener('mouseup', up) }, [])
 
   const staysBy = useMemo(() => { const m: Record<string, McStay[]> = {}; for (const s of (d ? d.stays : [])) (m[s.listingId] = m[s.listingId] || []).push(s); return m }, [d])
@@ -133,10 +163,35 @@ export function ScheduleMultiCal({ only, onView, embedded }: { only?: string[] |
     if (!viewCb.current) return
     const states: Record<string, DayState> = {}
     if (d && focus) for (const u of d.units) states[u.listingId] = dayState(staysBy[u.listingId], blocksBy[u.listingId], focus)
-    viewCb.current({ day: focus, today, filter, states, ready: d ? true : failed ? null : false })
+    viewCb.current({ day: focus, today, filter, states, ready: d ? true : failed ? null : false, days })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d, focus, today, filter, staysBy, blocksBy, failed])
+  // A day or a card asked for from outside (the map's strip).
+  const pickN = pick ? pick.n : 0
+  useEffect(() => {
+    if (!pick) return
+    if (pick.filter !== undefined) setFilter(pick.filter)
+    if (pick.day !== undefined) { if (!pick.day) { setStart(''); setFocus('') } else setFocus(pick.day) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickN])
+
+  // Short gaps, per unit in scope: open nights squeezed between two bookings.
+  const gapsBy = useMemo(() => {
+    const m: Record<string, { from: string; to: string; nights: number }[]> = {}
+    if (d) for (const u of d.units) { const g = gapRuns(staysBy[u.listingId], blocksBy[u.listingId], days, today, 3); if (g.length) m[u.listingId] = g }
+    return m
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d, staysBy, blocksBy])
   const f = filter === 'all' ? null : FILTERS.find(x => x.k === filter) || null
-  const rows = inScope.filter(u => !f || f.match(stateOn(u.listingId, focus)))
+  const gapUnits = inScope.filter(u => gapsBy[u.listingId]).length
+  const gapNights = inScope.reduce((a, u) => a + (gapsBy[u.listingId] || []).reduce((x, g) => x + g.nights, 0), 0)
+  const rows = inScope.filter(u => (!f || f.match(stateOn(u.listingId, focus))) && (!gapsOn || !!gapsBy[u.listingId]))
+  // Each night's occupancy for the units in scope (blocked units are out of the count).
+  const occ = useMemo(() => {
+    const us = inScope.map(u => ({ stays: staysBy[u.listingId], blocks: blocksBy[u.listingId] }))
+    return days.map(day => occupancyOn(us, day))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d, staysBy, blocksBy, market, q, onlySet, days.length])
 
   function startDrag(lid: string, day: string) {
     if (!blockMode || !free(lid, day) || day < today) return
@@ -212,7 +267,7 @@ export function ScheduleMultiCal({ only, onView, embedded }: { only?: string[] |
   // Under a map, someone who may not read the calendar sees the map alone, not an error under it.
   if (embedded && failed) return null
   return (
-    <div className={'mc' + (full ? ' mc-full' : '')}>
+    <div className={'mc' + (full ? ' mc-full' : '') + (compact ? ' mc-compact' : '') + (embedded ? ' mc-embed' : '')}>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
 
       {/* THE DAY'S NUMBERS — also the filters. One slim row (Jon, 2026-11-10: "need more space"). */}
@@ -229,19 +284,27 @@ export function ScheduleMultiCal({ only, onView, embedded }: { only?: string[] |
         })}
       </div>
 
-      {/* TOOLBAR */}
+      {/* TOOLBAR — one row: where in time, which units, how to read it, and Block nights at the end. */}
       <div className="mc-bar">
-        <button className="mc-btn" onClick={() => setStart(plus(start || days[0] || today, -7))}>‹ Week</button>
-        <button className="mc-btn" onClick={() => { setStart(''); setFocus('') }}>Today</button>
-        <button className="mc-btn" onClick={() => setStart(plus(start || days[0] || today, 7))}>Week ›</button>
+        <div className="mc-seg">
+          <button onClick={() => setStart(plus(start || days[0] || today, -7))} title="Back a week">‹</button>
+          <button onClick={() => { setStart(''); setFocus('') }} title="Back to today">Today</button>
+          <button onClick={() => setStart(plus(start || days[0] || today, 7))} title="Forward a week">›</button>
+        </div>
         <span className="mc-range">{days.length ? short(days[0]) + ' – ' + short(days[nd - 1]) : ''}</span>
-        {embedded ? null : (
-          <div className="mc-seg">
-            {MARKETS.map(m => <button key={m} className={market === m ? 'on' : ''} onClick={() => setMarket(m)}>{m === 'All' ? 'All markets' : m}</button>)}
-          </div>
-        )}
+        <div className="mc-seg" title="How many weeks to show">
+          {SPANS.map(([n, label]) => <button key={n} className={span === n ? 'on' : ''} onClick={() => setSpan(n)}>{label}</button>)}
+        </div>
+        <div className="mc-seg">
+          {MARKETS.map(m => <button key={m} className={market === m ? 'on' : ''} onClick={() => setMarket(m)}>{m === 'All' ? 'All markets' : m}</button>)}
+        </div>
         <input className="mc-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Find a unit or building" />
-        <button className={'mc-btn' + (showNotes ? ' mc-on' : '')} onClick={() => setShowNotes(!showNotes)}>✎ Notes on bars</button>
+        <button className={'mc-btn' + (gapsOn ? ' mc-on' : '')} onClick={() => setGapsOn(!gapsOn)}
+          title="Open nights squeezed between two bookings (1 to 3 nights). On: they are marked, and only the units that have one are listed.">
+          Short gaps{d ? ' · ' + gapUnits : ''}
+        </button>
+        <button className={'mc-btn' + (showNotes ? ' mc-on' : '')} onClick={() => { remember('notes', showNotes ? '0' : '1'); setShowNotes(!showNotes) }} title="Show the newest note a person wrote on each bar">✎ Notes</button>
+        <button className={'mc-btn' + (compact ? ' mc-on' : '')} onClick={() => setCompact(!compact)} title="Shorter rows: more units on the screen">Compact</button>
         <button className={'mc-btn' + (full ? ' mc-on' : '')} onClick={() => setFull(!full)} title="Fill the screen (Esc to leave)">{full ? '✕ Exit full screen' : '⤢ Full screen'}</button>
         {loading ? <span className="mc-hint">Reading calendars…</span> : null}
         {d && d.canBlock ? (
@@ -250,6 +313,7 @@ export function ScheduleMultiCal({ only, onView, embedded }: { only?: string[] |
           </button>
         ) : null}
       </div>
+      {gapsOn && d ? <p className="mc-gapline">{gapUnits ? `${gapNights} open ${gapNights === 1 ? 'night' : 'nights'} in short gaps across ${gapUnits} ${gapUnits === 1 ? 'unit' : 'units'} — nights between two bookings that sell only if someone acts on them.` : 'No short gaps in these units for these dates.'}</p> : null}
       {error || (data as any)?.error ? <p className="mc-err">{String(error || (data as any).error)}</p> : null}
       {d && d.unsure.length ? <p className="mc-warn-line">Partly read: {d.unsure.join('; ')}.</p> : null}
       {msg && !drawer ? <p className={msg.bad ? 'mc-err' : 'mc-ok-line'}>{msg.text}</p> : null}
@@ -277,7 +341,23 @@ export function ScheduleMultiCal({ only, onView, embedded }: { only?: string[] |
                     })}
                   </div>
                 </div>
-                {rows.length === 0 ? <div className="mc-empty">No units {f ? 'with ' + f.label.toLowerCase() + ' on ' + nice(focus) : 'match'}.</div> : null}
+                {/* EACH NIGHT'S OCCUPANCY for the units in scope. */}
+                <div className="mc-row occ">
+                  <div className="u"><span>Occupied</span></div>
+                  <div className="days">
+                    {days.map((day, i) => {
+                      const o = occ[i]
+                      const we = dow(day) === 5 || dow(day) === 6
+                      return (
+                        <div key={day} className={'d' + (we ? ' wk' : '') + (day === focus ? ' focus' : '')}
+                          title={o ? `${nice(day)} night: ${o.guests} of ${o.total - o.blocked} sellable units have a guest · ${o.open} open · ${o.blocked} blocked` : ''}>
+                          {o && o.pct != null ? <><i style={{ height: Math.max(2, Math.round(o.pct * 0.18)) + 'px', opacity: 0.25 + o.pct / 160 }} /><span>{o.pct}</span></> : <span>–</span>}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+                {rows.length === 0 ? <div className="mc-empty">No units {gapsOn ? 'with a short gap' : f ? 'with ' + f.label.toLowerCase() + ' on ' + nice(focus) : 'match'}.</div> : null}
                 {groups.map(g => {
                   const inN = g.units.filter(u => ['stay', 'in', 'turn'].indexOf(stateOn(u.listingId, focus)) >= 0).length
                   return (
@@ -307,6 +387,7 @@ export function ScheduleMultiCal({ only, onView, embedded }: { only?: string[] |
                                 const L = xOf(s.ci, 'start'), R = xOf(s.co, 'end')
                                 if (L == null || R == null || R <= L) return null
                                 const wide = R - L > 70
+                                const nb = noteBits(s.note)
                                 return (
                                   <div key={s.id} className={'mc-b ' + (s.owner ? 'owner' : 'guest')}
                                     style={{ left: L + 2, width: R - L - 4, ['--ch' as any]: chColor(s.source) }}
@@ -315,10 +396,11 @@ export function ScheduleMultiCal({ only, onView, embedded }: { only?: string[] |
                                     {wide ? (
                                       <>
                                         {s.isNew ? <span className="new">New booking</span> : null}
+                                        {nb.sentiment ? <span className="sent" style={{ background: SENTIMENT_DOT[nb.sentiment] }} title={'Guest sentiment: ' + nb.sentiment} /> : null}
                                         {s.owner ? <span className="tag">Owner</span> : <>{guestShort(s.guest)} <span className="nts">{s.nights}n</span></>}
-                                        {s.note ? <span className="bn">✎{showNotes ? ' ' + lastLine(s.note) : ''}</span> : null}
+                                        {showNotes && nb.line ? <span className="bn">✎ {nb.line}</span> : null}
                                       </>
-                                    ) : (s.isNew ? <span className="new dot" /> : null)}
+                                    ) : (s.isNew ? <span className="new dot" /> : nb.sentiment === 'Sensitive' || nb.sentiment === 'Frustrated' ? <span className="sent" style={{ background: SENTIMENT_DOT[nb.sentiment] }} title={'Guest sentiment: ' + nb.sentiment} /> : null)}
                                   </div>
                                 )
                               })}
@@ -334,6 +416,11 @@ export function ScheduleMultiCal({ only, onView, embedded }: { only?: string[] |
                                   </div>
                                 )
                               })}
+                              {gapsOn ? (gapsBy[u.listingId] || []).map(g => {
+                                const L = xOf(g.from, 'start'), R = xOf(plus(g.to, 1), 'end')
+                                if (L == null || R == null || R <= L) return null
+                                return <div key={'gap' + g.from} className="mc-gap" style={{ left: L + 3, width: R - L - 6 }} title={`${g.nights}-night gap: ${short(g.from)} → ${short(plus(g.to, 1))}, open between two bookings`}>{R - L > 44 ? g.nights + 'n gap' : g.nights}</div>
+                              }) : null}
                               {f && fi >= 0 && (st === 'out' || st === 'turn') ? <div className="mc-mark out" style={{ left: (fi + 0.5) * W - 7 }} /> : null}
                               {f && fi >= 0 && (st === 'in' || st === 'turn') ? <div className="mc-mark in" style={{ left: (fi + 0.5) * W + 3 }} /> : null}
                             </div>
@@ -351,7 +438,8 @@ export function ScheduleMultiCal({ only, onView, embedded }: { only?: string[] |
             <span><i style={{ background: 'repeating-linear-gradient(135deg,#f3ead8 0 5px,#f8f2e5 5px 9px)', boxShadow: 'inset 0 0 0 1px #e2d2ad' }} />Owner stay</span>
             <span><i style={{ background: 'repeating-linear-gradient(135deg,#ecebe7 0 5px,#f4f3f0 5px 9px)', boxShadow: 'inset 0 0 0 1px #d6d4ce' }} />Blocked in Guesty</span>
             <span><i style={{ background: '#fff', border: '1px solid rgb(var(--c-line))' }} />Open</span>
-            <span>✎ Note</span>
+            <span>✎ Note a person wrote</span>
+            <span><i className="dot" style={{ background: SENTIMENT_DOT.Happy }} /><i className="dot" style={{ background: SENTIMENT_DOT.Neutral }} /><i className="dot" style={{ background: SENTIMENT_DOT.Frustrated }} /><i className="dot" style={{ background: SENTIMENT_DOT.Sensitive }} />Guest sentiment: happy, neutral, frustrated, sensitive</span>
             <span><b className="mc-newchip">New booking</b></span>
             <span style={{ marginLeft: 'auto' }}>{rows.length} of {d ? d.units.length : 0} units</span>
           </div>
@@ -472,20 +560,23 @@ const CSS = `
 .mc-btn { padding:6px 11px; font-size:12.5px; font-weight:600; border:1px solid var(--line); border-radius:9px; background:#fff; color:var(--muted); }
 .mc-btn:hover { color: var(--ink); }
 .mc-btn.mc-on { background: var(--brass-50); border-color: var(--brass-300); color: var(--ink); }
-.mc-range { font-family: var(--font-display); font-size:21px; margin:0 6px; }
+.mc-range { font-size:13px; font-weight:600; color: var(--ink); margin:0 4px; white-space:nowrap; }
 .mc-seg { display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden; background:#fff; }
-.mc-seg button { padding:6px 11px; font-size:12.5px; font-weight:600; color:var(--muted); border-left:1px solid var(--line); }
+.mc-seg button { padding:6px 10px; font-size:12.5px; font-weight:600; color:var(--muted); border-left:1px solid var(--line); background:#fff; }
+.mc-seg button:hover { color: var(--ink); }
 .mc-seg button:first-child { border-left:0; }
 .mc-seg button.on { background: var(--ink); color:#fff; }
-.mc-search { border:1px solid var(--line); border-radius:9px; padding:6px 10px; font-size:12.5px; width:180px; background:#fff; }
-.mc-block { margin-left:auto; padding:8px 14px; border-radius:9px; font-weight:600; font-size:13px; background:#fff; border:1px solid var(--line); }
-.mc-block.on { background: var(--ink); color:#fff; border-color: var(--ink); }
+.mc-search { border:1px solid var(--line); border-radius:9px; padding:6px 10px; font-size:12.5px; width:170px; background:#fff; }
+.mc-block { margin-left:auto; padding:6px 12px; border-radius:9px; font-weight:600; font-size:12.5px; background: var(--ink); color:#fff; border:1px solid var(--ink); white-space:nowrap; }
+.mc-block.on { background: var(--brass); border-color: var(--brass); }
 .mc-hint { font-size:12px; color:var(--muted); }
 .mc-err { color: rgb(var(--s-rose-600)); font-size:12.5px; margin:0 0 8px; }
 .mc-warn-line { color: rgb(var(--s-amber-700)); font-size:12px; margin:0 0 8px; }
 .mc-ok-line { color: rgb(var(--s-emerald-700)); font-size:12.5px; margin:0 0 8px; }
 .mc-main { position:relative; }
 .mc-cal { background:#fff; border:1px solid var(--line); border-radius:14px; overflow:auto; max-height: calc(100vh - 205px); min-height: 360px; position:relative; }
+.mc-embed .mc-cal { max-height: calc(100vh - 262px); }
+.mc.mc-full.mc-embed .mc-cal { max-height:none; }
 .mc-empty { padding:40px; text-align:center; color:var(--muted); font-size:13px; }
 .mc-grid { --unitw:180px; position:relative; width:max-content; min-width:100%; user-select:none; }
 .mc-row { display:flex; height:44px; border-bottom:1px solid var(--line2); }
@@ -535,6 +626,27 @@ const CSS = `
 .mc-mark.in { background: rgb(var(--s-emerald-500)); }
 .mc-legend { display:flex; gap:16px; flex-wrap:wrap; align-items:center; font-size:12px; color:var(--muted); margin:10px 2px 0; }
 .mc-legend i { display:inline-block; width:22px; height:12px; border-radius:4px; vertical-align:-2px; margin-right:6px; }
+.mc-legend i.dot { width:8px; height:8px; border-radius:8px; margin-right:3px; vertical-align:0; }
+.mc-legend i.dot:last-of-type { margin-right:6px; }
+.mc-gapline { font-size:12.5px; color: var(--ink); margin:0 0 8px; }
+.mc-row.occ { position:sticky; top:66px; z-index:4; height:26px; background: rgb(var(--c-rail)); border-bottom:1px solid var(--line); }
+.mc-row.occ .u { background: rgb(var(--c-rail)); justify-content:center; }
+.mc-row.occ .u span { font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; font-weight:600; opacity:1; }
+.mc-row.occ .d { display:flex; align-items:flex-end; justify-content:center; padding-bottom:4px; }
+.mc-row.occ .d span { position:relative; z-index:1; font-size:11px; font-weight:600; font-variant-numeric: tabular-nums; color: var(--ink); }
+.mc-row.occ .d i { position:absolute; left:3px; right:3px; bottom:0; background: var(--brass); border-radius:3px 3px 0 0; }
+.mc-row.occ .d.wk, .mc-row.occ .d.focus { background: transparent; }
+.mc-b .sent { width:7px; height:7px; border-radius:7px; flex:0 0 auto; }
+.mc-gap { position:absolute; top:9px; height:26px; border-radius:6px; border:1.5px dashed rgb(var(--s-amber-500)); background: rgb(var(--s-amber-50)); color: rgb(var(--s-amber-700)); font-size:11px; font-weight:700; display:grid; place-items:center; white-space:nowrap; overflow:hidden; z-index:1; pointer-events:auto; }
+.mc-compact .mc-row { height:32px; }
+.mc-compact .mc-row.head { height:66px; }
+.mc-compact .mc-row.occ { height:26px; }
+.mc-compact .mc-row .u b { font-size:12.5px; }
+.mc-compact .mc-row .u { flex-direction:row; align-items:center; justify-content:flex-start; gap:6px; }
+.mc-compact .mc-row.head .u { flex-direction:column; align-items:flex-start; justify-content:flex-end; }
+.mc-compact .mc-b { top:4px; height:24px; font-size:12px; }
+.mc-compact .mc-gap { top:5px; height:22px; }
+.mc-compact .mc-band { height:26px; }
 .mc-drawer { position:absolute; top:0; right:0; width:340px; max-height:100%; overflow:auto; z-index:20; background:#fff; border:1px solid var(--line); border-radius:14px; padding:20px; box-shadow: 0 12px 40px -12px rgba(16,17,20,.28); }
 .mc-drawer .eyebrow { font-size:10.5px; font-weight:600; letter-spacing:.14em; text-transform:uppercase; color: var(--brass); }
 .mc-drawer h2 { font-family: var(--font-display); font-weight:400; font-size:28px; line-height:1.05; margin:6px 0 2px; }

@@ -3,5 +3,5 @@
 import { Shell } from '@/components/Shell'
 import { PropertiesMap } from '@/components/PropertiesMap'
 export const dynamic = 'force-dynamic'
-export const metadata = { title: 'Map · Lighthouse' }
+export const metadata = { title: 'Calendar & map · Lighthouse' }
 export default function MapPage() { return <Shell><PropertiesMap /></Shell> }
