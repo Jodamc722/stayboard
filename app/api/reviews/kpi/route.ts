@@ -946,7 +946,7 @@ async function build(sp: URLSearchParams, canSeeCleaners: boolean): Promise<any>
     }
   }).sort((a, b) => (a.vsPar ?? 9) - (b.vsPar ?? 9))
 
-  // ---- CLEANLINESS BY CLEANER (gated). review -> reservation -> that day's clean -> assignees.
+  // ---- CLEANLINESS BY CLEANER (gated). review -> reservation -> the clean before check-in -> assignees.
   let cleaners: any[] = []
   let cleanersNote = null as string | null
   const cleanersJob = (async () => {
@@ -970,20 +970,23 @@ async function build(sp: URLSearchParams, canSeeCleaners: boolean): Promise<any>
       // All the chunks at once — each is its own id list, none depends on another.
       const idChunks: string[][] = []
       for (let i = 0; i < ids.length; i += 200) idChunks.push(ids.slice(i, i + 200))
-      const resParts = await Promise.all(idChunks.map(part => db.from('guesty_reservations').select('id,listing_id,check_out').in('id', part)))
+      const resParts = await Promise.all(idChunks.map(part => db.from('guesty_reservations').select('id,listing_id,check_in,check_out').in('id', part)))
       for (const { data, error } of resParts) {
         if (error) throw new Error(error.message)
         for (const x of ((data || []) as any[])) resById[String(x.id)] = x
       }
       const pairs = link.map(l => resById[l.resId]).filter(Boolean)
       const listingIds = Array.from(new Set(pairs.map((p: any) => String(p.listing_id))))
-      // The clean is usually scheduled ON the checkout date, but a moved clean lands a day either
-      // side. Matching only the exact date found almost nothing, so the window is +/- 1 day and the
-      // closest one wins.
+      // THE CLEAN THE GUEST WALKED INTO (fixed 2026-12-08). This used to credit the clean on the guest's
+      // CHECK-OUT day — the clean done after they left, which the next guest sees — so every cleaner was
+      // rated on someone else's stay. The clean that counts is the last departure clean scheduled on or
+      // before the guest's check-in day: on the day itself for a same-day turn, otherwise up to 3 days
+      // before (a unit that sat empty). Same rule as the team scorecard (lib/team-scorecard).
+      const BEFORE = [0, -1, -2, -3]
       const dateSet = new Set<string>()
       for (const p of pairs as any[]) {
-        const d0 = str(p.check_out).slice(0, 10); if (!d0) continue
-        dateSet.add(d0); dateSet.add(addDays(d0, -1)); dateSet.add(addDays(d0, 1))
+        const d0 = str(p.check_in).slice(0, 10); if (!d0) continue
+        for (const b of BEFORE) dateSet.add(addDays(d0, b))
       }
       const dates = Array.from(dateSet).sort()
       const taskByKey: Record<string, any> = {}
@@ -1032,10 +1035,9 @@ async function build(sp: URLSearchParams, canSeeCleaners: boolean): Promise<any>
       const byPerson: Record<string, Person> = {}
       for (const l of link) {
         const res = resById[l.resId]; if (!res) continue
-        const d0 = str(res.check_out).slice(0, 10)
-        const t = taskByKey[String(res.listing_id) + '|' + d0]
-          || taskByKey[String(res.listing_id) + '|' + addDays(d0, 1)]
-          || taskByKey[String(res.listing_id) + '|' + addDays(d0, -1)]
+        const d0 = str(res.check_in).slice(0, 10)
+        let t: any = null
+        for (const b of BEFORE) { t = taskByKey[String(res.listing_id) + '|' + addDays(d0, b)]; if (t) break }
         if (!t) continue
         const who = (Array.isArray(t.assignees) ? t.assignees : []).map((p: any) => str(p.name)).filter(Boolean)
         for (const person of who) {

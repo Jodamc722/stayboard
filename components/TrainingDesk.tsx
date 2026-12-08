@@ -12,6 +12,7 @@ import { Loader2, RefreshCw, Plus, Play, Check, Copy, Link2, Pencil, Archive, Ro
 import { LeanHead, Pill, Tag, IconBtn, LeanList, LeanRow, LeanEmpty, LeanTabs, LeanPick, Tip } from '@/components/lean'
 import { Sheet } from '@/components/Sheet'
 import { TeamManagerView } from '@/components/TeamManagerView'
+import { TeamScorecards } from '@/components/TeamScorecards'
 import { ProfileSheet, OnboardSheet, BulkSheet, PushSheet, QuizEditor, TRACKS as TRACK_OPTS } from '@/components/TeamOnboarding'
 import { HireRequests } from '@/components/HireRequests'
 import { CourseView } from '@/components/TrainingModules'
@@ -28,7 +29,7 @@ type Assignment = { id: string; itemId: string; personKey: string; assignedBy: s
 type Candidate = { key: string; name: string; email: string | null; dept: string | null; market: string | null; source: 'user' | 'staff' }
 type OnbSum = { track: string | null; startDate: string | null; invitedAt: string | null; onboardedAt: string | null; apps: number; ack: boolean; openIssues: number; title?: string | null; agency?: string | null }
 type Bundle = { items: Item[]; urls: Record<string, { en: string | null; es: string | null }>; people: Person[]; assignments: Assignment[]; candidates: Candidate[]; onboarding?: Record<string, OnbSum>; can: { edit: boolean; full: boolean }; me: string }
-type TabKey = 'manager' | 'course' | 'library' | 'people' | 'mine' | 'inspections'
+type TabKey = 'manager' | 'course' | 'library' | 'people' | 'mine' | 'inspections' | 'scores'
 
 const TAGS = ['breezeway', 'housekeeping', 'maintenance', 'inspection', 'ccs', 'office', 'safety', 'lighthouse']
 const AUDIENCES = ['housekeeping', 'maintenance', 'inspection', 'supervision', 'ccs', 'office']
@@ -197,7 +198,9 @@ export function TrainingDesk() {
           { key: 'library', label: lang === 'es' ? 'Biblioteca' : 'Library' },
           // "Mine" is for someone with lessons of their own; a manager with none does not need the tab.
           ...(!can.edit || mine.length ? [{ key: 'mine' as TabKey, label: lang === 'es' ? 'Lo mío' : 'Mine', n: mine.filter(a => !a.completedAt).length }] : []),
-          ...(can.edit ? [{ key: 'inspections' as TabKey, label: lang === 'es' ? 'Reportes' : 'Scorecards' }] : []),
+          // THE TEAM SCORECARD (2026-12-08) — monthly, per person, with history and the data check. The old
+          // tab here was the inspection-scores-to-training view; it keeps its place under a name that says that.
+          ...(can.edit ? [{ key: 'scores' as TabKey, label: lang === 'es' ? 'Puntajes' : 'Scorecards' }, { key: 'inspections' as TabKey, label: lang === 'es' ? 'Inspecciones' : 'Inspection scores' }] : []),
         ]}
         right={tab === 'library' ? (
           <div className="flex items-center gap-2 flex-wrap">
@@ -257,6 +260,7 @@ export function TrainingDesk() {
         )
       ) : null}
 
+      {tab === 'scores' && can.edit ? <TeamScorecards /> : null}
       {tab === 'inspections' && data && can.edit ? <InspectionsView can={can} say={say} onAssigned={() => load(true)} /> : null}
 
       {editing ? <EditSheet item={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={(m) => { setEditing(null); say(m); load(true) }} /> : null}

@@ -83,8 +83,28 @@ export async function primeAliases(): Promise<void> {
       if (target && str(r.name).trim()) (of[target] = of[target] || []).push(str(r.name).replace(/\s+/g, ' ').trim())
     }
   } catch { /* no roster read: names match on their own */ }
+  // THE NAME LINKS SET ON THE SCORECARD'S DATA CHECK (lib/team-scorecard, 2026-12-08): a Breezeway or
+  // Homebase spelling linked to a person counts as theirs here too, so the portal, the Team tab and the
+  // scorecard credit the same work to the same person.
+  try {
+    const db = supabaseAdmin()
+    const [{ data: set }, { data: tp }] = await Promise.all([
+      db.from('app_settings').select('value').eq('key', 'team_name_links').maybeSingle(),
+      db.from('training_people').select('key,name'),
+    ])
+    let links: any = (set as any)?.value
+    if (typeof links === 'string') { try { links = JSON.parse(links) } catch { links = null } }
+    const nameOf: Record<string, string> = {}
+    for (const r of (tp || []) as any[]) nameOf[str(r.key)] = str(r.name).replace(/\s+/g, ' ').trim().toLowerCase()
+    if (links && typeof links === 'object') for (const raw of Object.keys(links)) {
+      const target = nameOf[str(links[raw])]
+      if (target) (of[target] = of[target] || []).push(raw)
+    }
+  } catch { /* no links: names match on their own */ }
   _alias = { at: Date.now(), of }
 }
+/** Forget the cached spellings (after a name is linked) so the next read picks the link up. */
+export function resetAliases(): void { _alias = null }
 export function isPerson(raw: string, name: string): boolean {
   if (nameMatches(raw, name)) return true
   const other = _alias?.of[str(name).replace(/\s+/g, ' ').trim().toLowerCase()]

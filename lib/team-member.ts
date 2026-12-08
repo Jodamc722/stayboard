@@ -47,6 +47,7 @@ import {
   type Person, type TrainingItem, type Assignment, type Lang,
   crewKey,
 } from './training'
+import { readHistory, type MonthCard } from './team-scorecard'
 import { primeAliases, isPerson, cleansFor, kpisFor, signalsFor, detailsFor, docsFor, inspectionReportsFor, cached, teamCards, aboutFor, storyFor, companyYear, type CleanRow, type Kpis, type Signal, type Details, type DocRow, type ReportRow, type About, type Story, type CompanyYear } from './team-portal'
 
 export const MIGRATION = '182_team_onboarding.sql'
@@ -314,7 +315,7 @@ export type Profile = {
   stats: { cleans30: number; tasks30: number; hours14: number; hoursPerClean: number | null; avgScore: number | null; avgPassRate: number | null; inspections: number; trainingDone: number; trainingTotal: number; quizzesPassed: number; openIssues: number }
   issues: Issue[]
   activity: Activity[]
-  portal: { details: Details; cleans: CleanRow[]; kpis: Kpis; signals: Signal[]; docs: DocRow[]; reports: { ofTheirCleans: ReportRow[]; theyDid: ReportRow[] }; about: About; story: Story | null; company: CompanyYear | null }
+  portal: { details: Details; cleans: CleanRow[]; kpis: Kpis; signals: Signal[]; docs: DocRow[]; reports: { ofTheirCleans: ReportRow[]; theyDid: ReportRow[] }; about: About; story: Story | null; company: CompanyYear | null; history: MonthCard[] }
   ms?: number
 }
 
@@ -387,13 +388,15 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
   const t0 = Date.now()
   const hoursFrom = addDays(sunOf(today), -7) < addDays(today, -13) ? addDays(sunOf(today), -7) : addDays(today, -13)
   // Everything that does not depend on anything else, read side by side; any one failing leaves a hole, not an error.
-  const [tp, tasks, hours, schedule, insp, details, docs, about, company] = await Promise.all([
+  const [tp, tasks, hours, schedule, insp, details, docs, about, company, history] = await Promise.all([
     trainingPart(p),
     tasksFor(p.name, addDays(today, -30), addDays(today, 7)).catch(() => [] as TaskRow[]),
     hoursFor(p.name, hoursFrom, today),
     scheduleFor(p.name, p.market).catch(() => [] as ScheduleWeek[]),
     inspectionsFor(p.key, !opts.manager),
     detailsFor(p.key, opts.manager), docsFor(p.key, opts.manager), aboutFor(p.key), companyYear(),
+    // Their stored month-by-month scorecard (lib/team-scorecard). The person's own page leaves out the score.
+    readHistory(p.key).then(h => opts.manager ? h : h.map(c => ({ ...c, score: null, parts: [] }))).catch(() => [] as MonthCard[]),
   ])
   const { migrated, ob, training, modules, steps, trainingDone, trainingTotal } = tp
   const cleans30 = tasks.filter(t => t.clean && t.status === 'done' && t.date <= today).length
@@ -451,7 +454,7 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
     },
     issues,
     activity,
-    portal: { details, cleans, kpis, signals, docs, reports, about, story, company },
+    portal: { details, cleans, kpis, signals, docs, reports, about, story, company, history },
     ms: Date.now() - t0,
   }
 }

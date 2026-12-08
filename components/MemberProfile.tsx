@@ -10,6 +10,7 @@
 import { useState, type ReactNode } from 'react'
 import { KpiBoard, Signals, CleansTab, DocsTab, DetailsCard, ReportsTab, TodayCard } from '@/components/MemberPortal'
 import { CourseView } from '@/components/CourseView'
+import { ScoreHistory } from '@/components/TeamScorecards'
 import { AboutForm, AboutPrompt, AboutTags, StoryCard, BirthdayLine } from '@/components/MemberAbout'
 import { Check, Play, BookOpen, FileText, ChevronDown, Loader2, Circle, CalendarDays, ClipboardCheck, GraduationCap, ExternalLink, AlertTriangle, RotateCcw } from 'lucide-react'
 
@@ -49,12 +50,13 @@ export type Profile = {
     about: { photoUrl: string | null; answers: Record<string, string>; at: string | null }
     story: { year: number; cleansAll: number; cleansYear: number; tasksAll: number; tasksYear: number; since: string | null; sinceIsHire: boolean; firstTask: string | null } | null
     company: { year: number; stays: number | null; nights: number | null; cleans: number | null; tasks: number | null; reviews: number | null } | null
+    history?: import('@/components/TeamScorecards').Card[]
   }
   ms?: number
 }
 export type ReportRow = { id: string; at: string; unit: string; name: string; inspector: string | null; cleaner: string | null; cleanAt: string | null; score: number | null; passRate: number | null; misses: number | null; url: string | null }
 export type Act = (body: Record<string, any>) => Promise<any>
-type TabKey = 'home' | 'training' | 'cleans' | 'schedule' | 'work' | 'inspections' | 'docs' | 'profile' | 'record'
+type TabKey = 'home' | 'training' | 'cleans' | 'schedule' | 'work' | 'inspections' | 'docs' | 'profile' | 'record' | 'score'
 
 const APPS: { key: string; label: string; how: { en: string; es: string } }[] = [
   { key: 'homebase', label: 'Homebase', how: { en: 'Your schedule and hours. Clock in when you start, clock out when you finish.', es: 'Tu horario y horas. Marca entrada al empezar y salida al terminar.' } },
@@ -64,7 +66,7 @@ const APPS: { key: string; label: string; how: { en: string; es: string } }[] = 
 ]
 const T = {
   en: {
-    hi: 'Hi', tabs: { home: 'Overview', training: 'Training', cleans: 'Cleans + tasks', schedule: 'Schedule + hours', work: 'Hours + tasks', inspections: 'Inspections', docs: 'Documents', profile: 'About + details', record: 'Record' },
+    hi: 'Hi', tabs: { home: 'Overview', training: 'Training', cleans: 'Cleans + tasks', schedule: 'Schedule + hours', work: 'Hours + tasks', inspections: 'Inspections', docs: 'Documents', profile: 'About + details', record: 'Record', score: 'Scorecard' },
     onboarding: 'Your onboarding', onboarded: 'Onboarded', apps: 'Set up your apps', imIn: "I'm set up", setUp: 'Done', training: 'Training', todo: 'To do', done: 'Done',
     watch: 'Watch', markDone: 'Mark as done', takeQuiz: 'Take the quiz', quiz: 'Quiz', submit: 'Check my answers', passed: 'Passed', tryAgain: 'Not quite — the ones in red are wrong. Try again.', allRight: 'All correct. Done!',
     handbook: 'Standards sign-off', signIntro: 'I have read the Stay Hospitality brand standards in this training and I agree to follow them.', typeName: 'Type your full name', sign: 'Sign', signed: 'Signed',
@@ -78,7 +80,7 @@ const T = {
     stepsLabel: 'steps', module: 'Module', more: 'More training', next: 'Up next', cont: 'Continue', allDone: 'Course complete', lessons: 'lessons',
   },
   es: {
-    hi: 'Hola', tabs: { home: 'Inicio', training: 'Capacitación', cleans: 'Limpiezas + tareas', schedule: 'Horario + horas', work: 'Horas + tareas', inspections: 'Mis reportes', docs: 'Documentos', profile: 'Sobre mí', record: 'Historial' },
+    hi: 'Hola', tabs: { home: 'Inicio', training: 'Capacitación', cleans: 'Limpiezas + tareas', schedule: 'Horario + horas', work: 'Horas + tareas', inspections: 'Mis reportes', docs: 'Documentos', profile: 'Sobre mí', record: 'Historial', score: 'Mis meses' },
     onboarding: 'Tu incorporación', onboarded: 'Incorporado', apps: 'Configura tus apps', imIn: 'Ya estoy', setUp: 'Hecho', training: 'Capacitación', todo: 'Por hacer', done: 'Hecho',
     watch: 'Ver', markDone: 'Marcar como hecho', takeQuiz: 'Hacer la prueba', quiz: 'Prueba', submit: 'Revisar mis respuestas', passed: 'Aprobada', tryAgain: 'Casi — las rojas están mal. Inténtalo otra vez.', allRight: '¡Todo correcto!',
     handbook: 'Firma de estándares', signIntro: 'He leído los estándares de marca de Stay Hospitality en esta capacitación y acepto seguirlos.', typeName: 'Escribe tu nombre completo', sign: 'Firmar', signed: 'Firmado',
@@ -108,7 +110,7 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
   // In the order each reader asks. A manager: how are they doing, what did they do, was it checked, when do
   // they work, are they trained, paperwork, who they are, what happened. The person: today, my schedule, my
   // reports, my training (Jon, 2026-12-07: "a portal they can use to see schedule, their reports").
-  const tabs: TabKey[] = mode === 'manager' ? ['home', 'cleans', 'inspections', 'schedule', 'training', 'docs', 'profile', 'record'] : ['home', 'schedule', 'inspections', 'cleans', 'training', 'docs', 'profile']
+  const tabs: TabKey[] = mode === 'manager' ? ['home', 'score', 'cleans', 'inspections', 'schedule', 'training', 'docs', 'profile', 'record'] : ['home', 'schedule', 'inspections', 'cleans', 'score', 'training', 'docs', 'profile']
   const s = data.stats
   return (
     <div>
@@ -162,6 +164,7 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
       </> : null}
       {tab === 'inspections' ? <><ReportsTab data={data} lang={lang} mode={mode} />{data.inspections.reports.length || data.inspections.rows.length ? <Inspections data={data} lang={lang} mode={mode} /> : null}</> : null}
       {tab === 'profile' ? <><AboutForm data={data} lang={lang} mode={mode} act={act} onChanged={onChanged} /><DetailsCard data={data} lang={lang} mode={mode} act={act} onChanged={onChanged} /></> : null}
+      {tab === 'score' ? <div className="mt-4"><ScoreHistory history={data.portal.history || []} mode={mode} lang={lang} /></div> : null}
       {tab === 'record' && mode === 'manager' ? <>{managerSlot}<Record data={data} /></> : null}
     </div>
   )
