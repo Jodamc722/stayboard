@@ -66,7 +66,10 @@ async function liveListings(): Promise<McUnit[]> {
     return !/\bfull\b/i.test(str(l.nickname || l.title))
   }).map(l => ({
     listingId: str(l.id),
-    unit: str(l.unit) || str(l.nickname || l.title),
+    // THE INTERNAL NAME (Jon, 2026-12-07, on the calendar: "Please use internal names"). The row is named by
+    // the listing's internal name in Guesty (its nickname), the name the team uses everywhere else — not
+    // the bare unit field, which reads "1", "King" or "2 Bedroom" and means nothing on its own.
+    unit: str(l.nickname) || str(l.title) || str(l.unit),
     building: rollupBuilding(str(l.building), str(l.nickname || l.title)) || 'Other',
     market: marketOf(l.building, l.address_city, l.nickname || l.title),
     beds: l.bedrooms == null ? null : Number(l.bedrooms),

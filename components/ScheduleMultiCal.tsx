@@ -138,7 +138,7 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
   const [W, setW] = useState(46)
   useEffect(() => {
     const el = calRef.current; if (!el) return
-    const fit = () => setW(Math.max(span > 28 ? 34 : 46, Math.floor((el.clientWidth - 182) / Math.max(1, days.length))))
+    const fit = () => setW(Math.max(span > 28 ? 34 : 46, Math.floor((el.clientWidth - 202) / Math.max(1, days.length))))
     fit()
     const ro = new ResizeObserver(fit); ro.observe(el)
     return () => ro.disconnect()
@@ -370,7 +370,7 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
                         const fi = days.indexOf(focus)
                         return (
                           <div key={u.listingId} className="mc-row">
-                            <div className="u"><b>{u.unit}</b><span>{u.beds == null ? '' : u.beds <= 0 ? 'Studio' : u.beds + 'BR'}</span></div>
+                            <div className="u" title={u.unit}><b>{u.unit}</b><span>{u.beds == null ? '' : u.beds <= 0 ? 'Studio' : u.beds + 'BR'}</span></div>
                             <div className="days">
                               {days.map(day => {
                                 const we = dow(day) === 5 || dow(day) === 6
@@ -578,7 +578,7 @@ const CSS = `
 .mc-embed .mc-cal { max-height: calc(100vh - 262px); }
 .mc.mc-full.mc-embed .mc-cal { max-height:none; }
 .mc-empty { padding:40px; text-align:center; color:var(--muted); font-size:13px; }
-.mc-grid { --unitw:180px; position:relative; width:max-content; min-width:100%; user-select:none; }
+.mc-grid { --unitw:200px; position:relative; width:max-content; min-width:100%; user-select:none; }
 .mc-row { display:flex; height:44px; border-bottom:1px solid var(--line2); }
 .mc-row .u { position:sticky; left:0; z-index:3; width:var(--unitw); flex:0 0 auto; background:#fff; border-right:1px solid var(--line); padding:0 12px; display:flex; flex-direction:column; justify-content:center; }
 .mc-row .u b { font-weight:600; font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
