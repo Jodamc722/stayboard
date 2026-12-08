@@ -205,6 +205,38 @@ export async function portRatePlan(guestyId: string, by: string) {
   return { ok: true, cloudbedsId: rec.cloudbedsId, rate, roomsNow: (after?.assigned || after?.unassigned || []).map((a: any) => ({ rateID: a.rateID ?? a.roomRateID, plan: a.ratePlanName ?? a.rateName })), ...r, balance }
 }
 
+/**
+ * Cloudbeds won't move an existing reservation to another rate plan (Jon 2026-12-08: "update the rate plan, go for it"),
+ * so: cancel the ported one (no email) and book it again on the Airbnb plan at the payout. If the new booking is
+ * refused, the old one is reinstated, or failing that the room's upcoming nights are blocked so nothing is sold over it.
+ */
+export async function portRebook(guestyId: string, by: string) {
+  const st = await state(), rec = st.done[guestyId]
+  if (!rec?.cloudbedsId) return { ok: false, error: 'not ported yet' }
+  const p = (await portPlans(0, guestyId))[0]
+  if (!p) return { ok: false, error: 'no such Botanica booking in Guesty' }
+  const rate = await airbnbRate(p.virtualTypeId!, p.checkIn, iso(ms(p.checkOut) - DAY))
+  if (!rate) return { ok: false, error: `no Airbnb rate plan on room type ${p.room} in Cloudbeds` }
+  const old = rec.cloudbedsId, was = s((await readRes(old))?.status) || rec.status
+  if (/airbnb/i.test(s((await readRes(old))?.assigned?.[0]?.rateName ?? ''))) return { ok: true, cloudbedsId: old, already: true }
+  try { await cbPutV('v1.3', 'putReservation', { reservationID: old, status: 'canceled', sendStatusChangeEmail: false }) }
+  catch (e: any) { return { ok: false, cloudbedsId: old, error: `Cloudbeds would not cancel ${old}: ${msg(e)}` } }
+  const r: any = await portOne(guestyId, by, { rebookOf: old })
+  if (r.ok) {
+    const now = (await state()).done[guestyId]
+    if (now) await remember(guestyId, { ...now, notes: [now.notes, `re-booked on ${rate.name}; replaces canceled ${old}`].filter(Boolean).join(' · ') })
+    return { ...r, replaced: old, rate }
+  }
+  const notes: string[] = [...(r.notes || [])]
+  try { await cbPutV('v1.3', 'putReservation', { reservationID: old, status: was === 'canceled' ? 'confirmed' : was, sendStatusChangeEmail: false }); notes.push(`${old} reinstated`) }
+  catch (e: any) {
+    notes.push(`COULD NOT REINSTATE ${old}: ${msg(e)}`)
+    const today = todayET(), from = p.checkIn > today ? p.checkIn : today, last = iso(ms(p.checkOut) - DAY)
+    if (last >= from) await cbBlockRoom(p.virtualId!, from, last, `${MARK} · ${p.source.name.split(' (')[0]} · ${p.firstName} ${p.lastName} · ${p.code}`).then(() => notes.push(`room blocked ${from} to ${last}`)).catch((x: any) => notes.push(`COULD NOT BLOCK ${from} to ${last}: ${msg(x)}`))
+  }
+  return { ok: false, cloudbedsId: old, error: `re-booking refused: ${r.error}`, notes }
+}
+
 /** Re-settle a reservation already ported (e.g. the first 6103 test, whose adjustment went the wrong way). */
 export async function portSettle(guestyId: string, by: string) {
   const st = await state(), rec = st.done[guestyId]
@@ -218,9 +250,11 @@ export async function portSettle(guestyId: string, by: string) {
 }
 
 /** Port one Guesty booking. dry → every write it would make, nothing done. */
-export async function portOne(guestyId: string, by: string, opts: { dry?: boolean; paymentType?: string } = {}) {
+export async function portOne(guestyId: string, by: string, opts: { dry?: boolean; paymentType?: string; rebookOf?: string } = {}) {
   const p = (await portPlans(0, guestyId)).find(x => x.guestyId === guestyId)
   if (!p) return { ok: false, error: 'no such Botanica booking in Guesty (confirmed or stayed)' }
+  // Re-booking: the reservation being replaced (already canceled) doesn't count as "already in Cloudbeds".
+  if (opts.rebookOf && (p.state === 'done' || p.state === 'in_cloudbeds') && p.cloudbedsId === opts.rebookOf) { p.state = 'ready'; p.why = undefined }
   if (p.state !== 'ready') return { ok: false, plan: p, error: p.why || `already ${p.state}` }
   const today = todayET(), lastNight = iso(ms(p.checkOut) - DAY), stayed = p.checkIn <= today
   const pay = stayed && p.payout ? (opts.paymentType || (await paymentMethods()).channel) : null
