@@ -62,6 +62,9 @@ export const CURRICULUM: Subject[] = [
   { key: 'platform:ai', area: 'platform', q: 'how short-term rental operators use AI for guest messaging and operations, results reported' },
   { key: 'reviews:five-star', area: 'reviews', q: 'how top Airbnb hosts keep a high review score: causes of low reviews, review request timing, Guest Favorite criteria' },
   { key: 'reviews:removal', area: 'reviews', q: 'Airbnb review removal policy and dispute process, what qualifies' },
+  // Jon, 2026-12-08: replies "should feel better and not so cookie cutter". Two subjects so she keeps reading on it.
+  { key: 'reviews:replies', area: 'reviews', q: 'how the best hotels and vacation rental hosts write public replies to guest reviews: personal, specific, not templated, examples' },
+  { key: 'reviews:reply-research', area: 'reviews', q: 'research on management responses to online hotel reviews: effect of tailored vs generic responses on readers, ratings and bookings' },
   { key: 'marketing:owner-leads', area: 'marketing', q: 'how vacation rental property managers win new owners: lead sources, revenue projections, sales process, conversion benchmarks' },
   { key: 'marketing:direct', area: 'marketing', q: 'short-term rental direct booking marketing: email to past guests, repeat guest offers, social media that produces bookings' },
   { key: 'marketing:ads', area: 'marketing', q: 'paid ads for vacation rental companies: Meta and Google campaigns for owner acquisition and guest bookings, creative that works' },
