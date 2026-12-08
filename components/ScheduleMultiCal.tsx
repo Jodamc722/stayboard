@@ -272,7 +272,12 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
 
       {/* THE DAY'S NUMBERS — also the filters. One slim row (Jon, 2026-11-10: "need more space"). */}
       <div className="mc-strip">
-        <span className="mc-day">{focus === today ? 'Today' : focus ? nice(focus) : ''}</span>
+        <div className="mc-seg">
+          <button onClick={() => setStart(plus(start || days[0] || today, -7))} title="Back a week">‹</button>
+          <button onClick={() => { setStart(''); setFocus('') }} title="Back to today">Today</button>
+          <button onClick={() => setStart(plus(start || days[0] || today, 7))} title="Forward a week">›</button>
+        </div>
+        <span className="mc-day" title="The six numbers are for this day. Click a date in the calendar to read another day.">{focus === today ? 'Today' : focus ? nice(focus) : ''}</span>
         {FILTERS.map(x => {
           const n = inScope.filter(u => x.match(stateOn(u.listingId, focus))).length
           return (
@@ -284,28 +289,23 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
         })}
       </div>
 
-      {/* TOOLBAR — one row: where in time, which units, how to read it, and Block nights at the end. */}
+      {/* TOOLBAR — one row: how much time, which units, how to read it, and Block nights at the end. */}
       <div className="mc-bar">
-        <div className="mc-seg">
-          <button onClick={() => setStart(plus(start || days[0] || today, -7))} title="Back a week">‹</button>
-          <button onClick={() => { setStart(''); setFocus('') }} title="Back to today">Today</button>
-          <button onClick={() => setStart(plus(start || days[0] || today, 7))} title="Forward a week">›</button>
-        </div>
         <span className="mc-range">{days.length ? short(days[0]) + ' – ' + short(days[nd - 1]) : ''}</span>
         <div className="mc-seg" title="How many weeks to show">
-          {SPANS.map(([n, label]) => <button key={n} className={span === n ? 'on' : ''} onClick={() => setSpan(n)}>{label}</button>)}
+          {SPANS.map(([n, label]) => <button key={n} className={span === n ? 'on' : ''} onClick={() => setSpan(n)} title={'Show ' + label}>{n / 7} wk</button>)}
         </div>
         <div className="mc-seg">
-          {MARKETS.map(m => <button key={m} className={market === m ? 'on' : ''} onClick={() => setMarket(m)}>{m === 'All' ? 'All markets' : m}</button>)}
+          {MARKETS.map(m => <button key={m} className={market === m ? 'on' : ''} onClick={() => setMarket(m)} title={m === 'All' ? 'Every market' : m + ' only'}>{m}</button>)}
         </div>
         <input className="mc-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Find a unit or building" />
         <button className={'mc-btn' + (gapsOn ? ' mc-on' : '')} onClick={() => setGapsOn(!gapsOn)}
           title="Open nights squeezed between two bookings (1 to 3 nights). On: they are marked, and only the units that have one are listed.">
-          Short gaps{d ? ' · ' + gapUnits : ''}
+          Gaps{d ? ' · ' + gapUnits : ''}
         </button>
-        <button className={'mc-btn' + (showNotes ? ' mc-on' : '')} onClick={() => { remember('notes', showNotes ? '0' : '1'); setShowNotes(!showNotes) }} title="Show the newest note a person wrote on each bar">✎ Notes</button>
+        <button className={'mc-btn' + (showNotes ? ' mc-on' : '')} onClick={() => { remember('notes', showNotes ? '0' : '1'); setShowNotes(!showNotes) }} title="Show the newest note a person wrote on each bar">Notes</button>
         <button className={'mc-btn' + (compact ? ' mc-on' : '')} onClick={() => setCompact(!compact)} title="Shorter rows: more units on the screen">Compact</button>
-        <button className={'mc-btn' + (full ? ' mc-on' : '')} onClick={() => setFull(!full)} title="Fill the screen (Esc to leave)">{full ? '✕ Exit full screen' : '⤢ Full screen'}</button>
+        <button className={'mc-btn' + (full ? ' mc-on' : '')} onClick={() => setFull(!full)} title={full ? 'Leave full screen (Esc)' : 'Fill the screen (Esc to leave)'}>{full ? '✕ Exit' : '⤢'}</button>
         {loading ? <span className="mc-hint">Reading calendars…</span> : null}
         {d && d.canBlock ? (
           <button className={'mc-block' + (blockMode ? ' on' : '')} onClick={() => { const on = !blockMode; setBlockMode(on); setSel(null); setConfirm(false); setDrawer(on ? { type: 'pick' } : null) }}>
@@ -351,7 +351,7 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
                       return (
                         <div key={day} className={'d' + (we ? ' wk' : '') + (day === focus ? ' focus' : '')}
                           title={o ? `${nice(day)} night: ${o.guests} of ${o.total - o.blocked} sellable units have a guest · ${o.open} open · ${o.blocked} blocked` : ''}>
-                          {o && o.pct != null ? <><i style={{ height: Math.max(2, Math.round(o.pct * 0.18)) + 'px', opacity: 0.25 + o.pct / 160 }} /><span>{o.pct}</span></> : <span>–</span>}
+                          {o && o.pct != null ? <><span>{o.pct}%</span><i style={{ width: Math.max(4, o.pct) + '%' }} /></> : <span>–</span>}
                         </div>
                       )
                     })}
@@ -545,12 +545,12 @@ const CSS = `
   --brass: rgb(var(--c-brand-600)); --brass-50: rgb(var(--c-brand-50)); --brass-100: rgb(var(--c-brand-100)); --brass-300: rgb(var(--c-brand-300)); color: var(--ink); }
 .mc button { cursor: pointer; }
 .mc-strip { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:10px; }
-.mc-day { font-family: var(--font-display); font-size:20px; margin-right:6px; }
-.mc-stat { display:inline-flex; align-items:center; gap:9px; background:#fff; border:1px solid var(--line); border-radius:10px; padding:5px 12px 5px 10px; }
+.mc-day { font-size:13px; font-weight:600; margin:0 4px 0 2px; white-space:nowrap; }
+.mc-stat { display:inline-flex; align-items:center; gap:8px; background:#fff; border:1px solid var(--line); border-radius:10px; padding:4px 11px 4px 9px; }
 .mc-stat:hover { border-color: var(--brass-300); }
 .mc-stat.on { border-color: var(--brass); box-shadow: inset 0 0 0 1px var(--brass); background: var(--brass-50); }
 .mc-stat .k { font-size:10.5px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); display:inline-flex; align-items:center; gap:6px; }
-.mc-stat .n { font-family: var(--font-display); font-size:24px; line-height:1; font-variant-numeric: tabular-nums; min-width:16px; }
+.mc-stat .n { font-family: var(--font-display); font-size:22px; line-height:1; font-variant-numeric: tabular-nums; min-width:16px; }
 .mc.mc-full { position:fixed; inset:0; z-index:60; background: rgb(var(--c-app)); padding:14px 18px; display:flex; flex-direction:column; }
 .mc.mc-full .mc-main { flex:1; min-height:0; }
 .mc.mc-full .mc-main > div:first-child { display:flex; flex-direction:column; min-height:0; }
@@ -566,7 +566,7 @@ const CSS = `
 .mc-seg button:hover { color: var(--ink); }
 .mc-seg button:first-child { border-left:0; }
 .mc-seg button.on { background: var(--ink); color:#fff; }
-.mc-search { border:1px solid var(--line); border-radius:9px; padding:6px 10px; font-size:12.5px; width:170px; background:#fff; }
+.mc-search { border:1px solid var(--line); border-radius:9px; padding:6px 10px; font-size:12.5px; width:160px; background:#fff; }
 .mc-block { margin-left:auto; padding:6px 12px; border-radius:9px; font-weight:600; font-size:12.5px; background: var(--ink); color:#fff; border:1px solid var(--ink); white-space:nowrap; }
 .mc-block.on { background: var(--brass); border-color: var(--brass); }
 .mc-hint { font-size:12px; color:var(--muted); }
@@ -632,9 +632,9 @@ const CSS = `
 .mc-row.occ { position:sticky; top:66px; z-index:4; height:26px; background: rgb(var(--c-rail)); border-bottom:1px solid var(--line); }
 .mc-row.occ .u { background: rgb(var(--c-rail)); justify-content:center; }
 .mc-row.occ .u span { font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; font-weight:600; opacity:1; }
-.mc-row.occ .d { display:flex; align-items:flex-end; justify-content:center; padding-bottom:4px; }
-.mc-row.occ .d span { position:relative; z-index:1; font-size:11px; font-weight:600; font-variant-numeric: tabular-nums; color: var(--ink); }
-.mc-row.occ .d i { position:absolute; left:3px; right:3px; bottom:0; background: var(--brass); border-radius:3px 3px 0 0; }
+.mc-row.occ .d { display:flex; align-items:center; justify-content:center; padding-bottom:3px; }
+.mc-row.occ .d span { font-size:10.5px; font-weight:600; font-variant-numeric: tabular-nums; color: var(--ink); }
+.mc-row.occ .d i { position:absolute; left:0; bottom:0; height:3px; background: var(--brass); opacity:.7; }
 .mc-row.occ .d.wk, .mc-row.occ .d.focus { background: transparent; }
 .mc-b .sent { width:7px; height:7px; border-radius:7px; flex:0 0 auto; }
 .mc-gap { position:absolute; top:9px; height:26px; border-radius:6px; border:1.5px dashed rgb(var(--s-amber-500)); background: rgb(var(--s-amber-50)); color: rgb(var(--s-amber-700)); font-size:11px; font-weight:700; display:grid; place-items:center; white-space:nowrap; overflow:hidden; z-index:1; pointer-events:auto; }
