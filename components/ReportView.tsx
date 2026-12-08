@@ -9734,7 +9734,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
             slides.push({ key: 'yoy', ai: false, node: (
               <Frame note="yoy" nav="A year apart" sec="Performance" subj={mName + ' ' + lyYr + ' → ' + yr + ' · ' + BASIS_SHORT[b]} tone="light" n={n}>
                 <RTitle k="yoy" />
-                <div style={{ display: 'grid', gridTemplateColumns: view === 'ribbon' ? 'minmax(0,0.95fr) minmax(0,1.05fr)' : 'minmax(0,1fr)', gap: 52, marginTop: 26, alignItems: 'start' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: view === 'ribbon' ? 'minmax(0,0.95fr) minmax(0,1.05fr)' : 'minmax(0,1fr)', gap: 52, marginTop: 20, alignItems: 'start' }}>
                   <div>
                     {race.map(r => (
                       <ChartTip key={r.k} title={r.label} rows={[['Revenue', usd(r.v)], ['Occupancy', String((r.kind === 'now' ? y.now : r.kind === 'pace' ? y.pace : y.lastFinal)?.occPct ?? 0) + '%'], ['ADR', '$' + tri(r.kind === 'now' ? y.now : r.kind === 'pace' ? y.pace : y.lastFinal).adr.toLocaleString('en-US')]]}>
@@ -9765,7 +9765,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
                   {view === 'ribbon' && months.length >= 2 ? (
                     <div>
                       <Lbl ok="yoy_ribbon">{'The year since ' + String(months[0].label || '')}</Lbl>
-                      <div style={{ position: 'relative', display: 'grid', gridTemplateColumns: 'repeat(' + months.length + ', minmax(0,1fr))', gap: 6, alignItems: 'end', height: 236, marginTop: 14 }}>
+                      <div style={{ position: 'relative', display: 'grid', gridTemplateColumns: 'repeat(' + months.length + ', minmax(0,1fr))', gap: 6, alignItems: 'end', height: 196, marginTop: 14 }}>
                         {months.map((m: Any, i: number) => {
                           const r = tri(m).revenue
                           const end = i === months.length - 1, start = i === 0 && String(m.iso) === String(y.lyIso)

@@ -119,12 +119,22 @@ export async function yoySection(listings: ReportListing[], periodStart: string,
   else if (live && pace && r0 >= rP) headline = mName + ' is ahead of where it stood a year ago.'
   else if (live && pace) headline = mName + ' is pacing behind last year, with time to close the gap.'
   else headline = mName + ', a year apart.'
-  const parts: string[] = []
-  if (live) parts.push(money(r0) + ' on the books as of ' + label(asOf, { month: 'long' }) + ' ' + Number(asOf.slice(8, 10)))
-  else parts.push(money(r0) + ' this ' + mName)
-  if (pace) parts.push(money(rP) + ' booked by this date last year')
-  parts.push(money(rF) + ' last ' + mName + ' in total')
-  const subtitle = parts.join(' · ') + (unitsLy < units ? ' · ' + unitsLy + ' of ' + units + ' units were with us last ' + mName : '')
+  // The subtitle says what the three bars below it cannot: by how much, and how long is left.
+  const daysLeft = live ? Math.max(0, Math.round((Date.parse(curEnd + 'T00:00:00Z') - Date.parse(asOf + 'T00:00:00Z')) / 86_400_000) - 1) : 0
+  const vs = (a: number, b: number, what: string) => {
+    if (b <= 0) return ''
+    const x = a / b
+    if (x >= 2) return 'More than double ' + what
+    if (x >= 1.05) return Math.round((x - 1) * 100) + '% ahead of ' + what
+    if (x > 0.95) return 'Level with ' + what
+    return Math.round((1 - x) * 100) + '% behind ' + what
+  }
+  let subtitle = live && pace
+    ? vs(r0, rP, 'what was booked by this date last year') + (daysLeft ? ', with ' + daysLeft + ' day' + (daysLeft === 1 ? '' : 's') + ' still to sell.' : '.')
+    : live
+      ? money(r0) + ' on the books so far against ' + money(rF) + ' for all of last ' + mName + '.'
+      : vs(r0, rF, 'last ' + mName) + ': ' + money(r0) + ' against ' + money(rF) + '.'
+  if (unitsLy < units) subtitle += ' ' + unitsLy + ' of these ' + units + ' units were with us last ' + mName + '.'
 
   return {
     headline, subtitle, autoHeadline: headline, autoSubtitle: subtitle, iso: cur, label: label(cur, { month: 'long', year: 'numeric' }), lyIso: ly, lyLabel: label(ly, { month: 'long', year: 'numeric' }),
