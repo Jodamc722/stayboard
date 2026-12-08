@@ -496,6 +496,8 @@ async function build(sp: URLSearchParams, canSeeCleaners: boolean): Promise<any>
   const byUnitPrev: Record<string, Agg> = {}, byBuildingPrev: Record<string, Agg> = {}
   const byChannel: Record<string, Agg> = {}
   const byMonth: Record<string, Agg> = {}
+  // By Eastern day, for the GM dashboard's review trend: the same reviews the months are made of.
+  const byDay: Record<string, Agg> = {}
   const cat: Record<string, { n: number; sum: number }> = {}
   const tagCount: Record<string, number> = {}
   // DRILL-DOWN DETAIL. A count on its own ("needs maintenance 7") tells nobody where to go. For every
@@ -679,6 +681,8 @@ async function build(sp: URLSearchParams, canSeeCleaners: boolean): Promise<any>
       push(byChannel[chKey] = byChannel[chKey] || emptyAgg(), rating, chKey, p)
       const mon = etDay(r.created_at).slice(0, 7)
       push(byMonth[mon] = byMonth[mon] || emptyAgg(), rating, chKey, p)
+      const dayKey = etDay(r.created_at)
+      push(byDay[dayKey] = byDay[dayKey] || emptyAgg(), rating, chKey, p)
       // per-unit channel mix — a unit can be fine on Airbnb and bleeding on Booking.com
       const cu2 = chByUnit[lid] = chByUnit[lid] || {}
       push(cu2[chKey] = cu2[chKey] || emptyAgg(), rating, chKey, p)
@@ -1365,6 +1369,7 @@ async function build(sp: URLSearchParams, canSeeCleaners: boolean): Promise<any>
       unmappedReviews,
     },
     months,
+    byDay: Object.keys(byDay).sort().map(d => ({ day: d, n: byDay[d].n, sum: round(byDay[d].sum), five: byDay[d].five, low: byDay[d].low })),
     channelScores,
     atRisk: atRisk.slice(0, 60),
     buildings,

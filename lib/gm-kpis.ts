@@ -242,6 +242,40 @@ export function signals(rows: KpiRow[], periodWords: string): { attention: Signa
   return { attention: attention.sort(by), wins: wins.sort(by) }
 }
 
+// ---- The read: the period in plain sentences ----
+
+/** "up 24%", "down 2.7 pts", "up 0.02"; nothing when there is no change to speak of. */
+export function movedWords(r: { change: ChangeKind; fmt: Fmt; delta: number | null }): string {
+  if (r.delta == null || r.delta === 0) return ''
+  return (r.delta > 0 ? 'up ' : 'down ') + fmtDelta(r, Math.abs(r.delta)).replace(/^\+/, '')
+}
+
+/**
+ * THE READ. What a GM would say out loud after looking at the numbers: one lead sentence and up to
+ * three more, built only from figures that came back. Nothing is rounded into a claim — every
+ * sentence is a value and its change, in words. A figure that is hidden or missing is left out.
+ */
+export function readout(rows: KpiRow[], periodWords: string): { lead: string; rest: string[] } {
+  const by: Record<string, KpiRow> = {}
+  for (const r of rows) by[r.key] = r
+  const f = (k: string): KpiRow | null => (by[k] && by[k].value != null && !by[k].hidden ? by[k] : null)
+  const val = (r: KpiRow) => fmtValue(r.fmt, r.value)
+  const on = periodWords.replace(/^vs /, 'on ')
+  const tail = (r: KpiRow, withPeriod: boolean) => { const m = movedWords(r); return m ? `, ${m}${withPeriod ? ' ' + on : ''}` : withPeriod ? `, level ${periodWords.replace(/^vs /, 'with ')}` : '' }
+  const rest: string[] = []
+  const rev = f('revenue'), occ = f('occupancy'), adr = f('adr')
+  let lead = ''
+  if (rev) lead = `Revenue is ${val(rev)}${rev.prev != null ? tail(rev, true) : ''}.`
+  else if (occ) lead = `Occupancy is ${val(occ)}${occ.prev != null ? tail(occ, true) : ''}.`
+  if (occ && rev) rest.push(`Occupancy is ${val(occ)}${tail(occ, false)}` + (adr ? `, at an average rate of ${val(adr)}${tail(adr, false)}.` : '.'))
+  else if (adr) rest.push(`The average rate is ${val(adr)}${tail(adr, false)}.`)
+  const ra = f('review_avg'), five = f('five_star')
+  if (ra) rest.push(`Guests rate us ${val(ra)}${tail(ra, false)}` + (five ? `; ${val(five)} of reviews are five-star.` : '.'))
+  const done = f('completion'), time = f('on_time')
+  if (done) rest.push(`${val(done)} of scheduled work was completed${tail(done, false)}` + (time ? `, ${val(time)} of it on time.` : '.'))
+  return { lead, rest }
+}
+
 // ---- The date range ----
 
 export type RangeKey = '7' | '30' | '90' | 'mtd' | 'lastm' | 'ytd' | 'custom'

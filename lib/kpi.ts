@@ -31,6 +31,7 @@ import { welcomeRate, welcomeCallsDue } from '@/lib/call-desk'
 import { wholeMonth } from '@/lib/money-source'
 import { LIVE_STAY_STATUSES } from '@/lib/basis'
 import { isOwnerOrFriendsFamily } from '@/lib/owner-audit'
+import { bucketsFor, grainFor } from '@/lib/gm-series'
 
 
 const DEAD_LISTING = ['inactive', 'disabled', 'archived', 'deleted']
@@ -808,7 +809,34 @@ export async function buildKpiFor(sp: URLSearchParams, showMoney: boolean): Prom
 
     const money = <T,>(v: T): T | null => (showMoney ? v : null)
 
+    // THE TREND (2026-12-07, the GM dashboard). The window cut into points — by day, week or month
+    // (lib/gm-series) — with THIS board's own stay, work and issue rules run once per point, so a
+    // chart can never disagree with the figure above it. The period before is cut the same way and
+    // sits behind it. Today's work is still being done, so a point that is today alone has no
+    // completion rate yet; a read that came back short leaves its points blank, never low.
+    const trendGrain = grainFor(span)
+    const trendOf = (a: string, b: string, stayOk: boolean, taskOk: boolean, issueOk: boolean) => bucketsFor(a, b, trendGrain).map(k => {
+      const st = stayOk ? stayBlock(k.from, k.to) : null
+      const wk = taskOk ? workBlock(k.from, k.to) : null
+      const gl = issueOk ? glitchBlock(k.from, k.to) : null
+      const open = k.from === today && k.to === today
+      return {
+        ...k,
+        revenue: st ? st.totalRevenue : null, nights: st ? st.nights : null,
+        occupancy: st ? st.occupancy : null, adr: st && st.guestNights ? st.adr : null, revpar: st && st.sellable ? st.revpar : null,
+        tasksDone: wk ? wk.completed : null, cleans: wk ? wk.turns : null,
+        completion: wk && wk.scheduled >= 5 && !open ? round((wk.completed / wk.scheduled) * 100, 1) : null,
+        issues: gl ? gl.opened : null,
+      }
+    })
+    const series = {
+      grain: trendGrain,
+      cur: trendOf(from, to, true, tasksCurOk, glCurOk),
+      prev: trendOf(prevFrom, prevTo, resPrevOk, tasksPrevOk, glPrevOk),
+    }
+
     const payload = {
+      series,
       ok: true,
       window: { from, to, days: span, prevFrom, prevTo, prevDays: daysBetween(prevFrom, prevTo), prior: monthly ? 'month' : 'days', today },
       filters: {
@@ -1024,6 +1052,9 @@ export async function buildKpiFor(sp: URLSearchParams, showMoney: boolean): Prom
     // the money rule keeps (lib/money: "a percentage is exactly what Jon asked to keep"), so they are
     // put back here BY NAME; every amount in the block stays gone.
     const rv: any = (out && out.revenue) || {}
+    // The trend's dollars go with the rest of them; its nights, occupancy and counts stay.
+    const noMoney = (rows: any[]) => (Array.isArray(rows) ? rows.map(r => ({ ...r, revenue: null, adr: null, revpar: null })) : [])
+    if (out && out.series) hidden.series = { grain: out.series.grain, cur: noMoney(out.series.cur), prev: noMoney(out.series.prev) }
     hidden.revenue = {
       occupancy: rv.occupancy ?? null, occupancyPrev: rv.occupancyPrev ?? null, occupancyChange: rv.occupancyChange ?? null,
       nights: rv.nights ?? null, available: rv.available ?? null,
