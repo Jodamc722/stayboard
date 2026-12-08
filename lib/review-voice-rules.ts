@@ -73,7 +73,7 @@ export function pickShape(input: { band: Band; review: unknown; hasName: boolean
 
   if (words <= 6) {
     return pick([
-      { key: 'one-line', line: 'One sentence, conversational, the way you would answer a friend\'s text. Not a thank-you sentence plus a glad sentence.' },
+      { key: 'one-line', line: 'One warm, polished sentence that answers what they said. Not a thank-you sentence plus a glad sentence.' },
       { key: 'one-line-name', line: input.hasName ? 'One or two very short sentences. Start with their first name.' : 'One or two very short sentences. Start with a plain thank-you.' },
     ])
   }
@@ -195,4 +195,35 @@ export function replyFactsBlock(f: ReplyFacts | null | undefined): string {
   if (f.tip) L.push('- A local tip: ' + clip(f.tip))
   if (!L.length) return ''
   return 'Facts you may use (checked by our staff; use AT MOST ONE, only when it connects to what the guest wrote or helps the next guest with the thing they raised; no hours or prices; never name the building):\n' + L.join('\n')
+}
+
+// ── THE SIGNATURE (Jon, 2026-12-08: "the format needs to sign Stay for most properties, minus Boynton") ──
+export const HOUSE_SIGN_OFF = 'Stay Hospitality'
+
+/**
+ * Every reply ends with exactly one signature line: "— Stay Hospitality", or the home's own hosts where it
+ * has them (Boynton: "— Vanessa & Taylor", lib/host-voice.ts). Whatever the model wrote at the end — a
+ * signature, a "Warm regards," or none — is replaced, so the format is the same on every reply.
+ */
+export function signReply(text: unknown, signOff: string = HOUSE_SIGN_OFF): string {
+  let s = String(text || '').replace(/\s+$/, '')
+  const name = String(signOff || HOUSE_SIGN_OFF).trim()
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // A closing pleasantry on its own line ("Warm regards," / "Best,") followed by any signature or none.
+  s = s.replace(/\n+\s*(?:warm(?:est)? regards|kind regards|best regards|regards|best|warmly|cheers|sincerely|with thanks|thanks again)[,!.]?\s*(?:\n.*)?$/i, '')
+  // Any trailing signature: "— Stay Hospitality", "- The Stay Hospitality Team", "— Vanessa & Taylor".
+  s = s.replace(new RegExp('\\s*[—–-]+\\s*(?:the\\s+)?(?:stay\\s+hospitality(?:\\s+team)?|stay|' + esc(name) + ')\\s*\\.?\\s*$', 'i'), '')
+  s = s.replace(/\s+$/, '')
+  return s ? s + ' — ' + name : ''
+}
+
+/** A guest's first name fit for a public reply, or '' (a surname-first Booking.com name, a placeholder). */
+export function replyFirstName(name: unknown): string {
+  const raw = String(name || '').trim().split(/\s+/)[0] || ''
+  if (/^(?:van|von|de|da|del|della|der|di|du|la|le|el|al|bin|ben|mc|st)$/i.test(raw)) return ''
+  const w = raw.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'’-]/g, '')
+  if (w.length < 2 || /^(guest|airbnb|booking|vrbo|expedia|user|traveler|traveller|anonymous|unknown|the|mr|mrs|ms|dr)$/i.test(w)) return ''
+  // Keep a name's own capitals (LaKrystal, McKenzie); fix only an all-lower or all-caps one.
+  const plain = w === w.toLowerCase() || w === w.toUpperCase()
+  return plain ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w.charAt(0).toUpperCase() + w.slice(1)
 }
