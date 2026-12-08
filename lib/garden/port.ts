@@ -135,7 +135,7 @@ async function blockRooms(roomIds: string[], from: string, to: string, reason: s
   await cbPostV('v1.3', 'postRoomBlock', p)
 }
 
-type Write = { what: string; run: () => Promise<unknown> }
+type Write = { what: string; run: () => Promise<unknown>; undo?: () => Promise<unknown> }
 
 async function readRes(cbId: string): Promise<any> { const { data } = await cbGetV<any>('v1.3', 'getReservation', { reservationID: cbId }); return data || {} }
 function assignedRooms(d: any): string[] { return (Array.isArray(d?.assigned) ? d.assigned : []).map((a: any) => s(a.roomID)).filter(Boolean) }
@@ -186,10 +186,21 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
   if (stops.length) return { ok: false, plan: p, error: `a hotel block is on these nights (${stops.map(b => `"${b.reason || b.type}" ${b.start} to ${b.end}`).join('; ')}); a person decides about it first` }
   const lift: Write[] = [], putBack: Write[] = []
   for (const b of onRoom) {
-    lift.push({ what: `remove block "${b.reason}" ${b.start} to ${b.end} (${b.roomIds.length} room ids)`, run: () => cbUnblock(b.id) })
     const others = b.roomIds.filter(id => !mine.includes(id)), from = b.start > today ? b.start : today
-    if (others.length && b.end >= from) putBack.push({ what: `put "${b.reason}" back for the other ${others.length} room ids ${from} to ${b.end}`, run: () => blockRooms(others, from, b.end, b.reason) })
     const before = iso(ms(p.checkIn) - DAY)
+    if (b.start < today) {
+      // Cloudbeds won't delete a block that has started; edit it instead (Cloudbeds' own advice): take this room off,
+      // or, when it holds only this room, end it the night before the stay.
+      const original = { roomBlockID: b.id, roomBlockReason: b.reason.slice(0, 120), startDate: b.start, endDate: iso(ms(b.end) + DAY), ...Object.fromEntries(b.roomIds.map((id, i) => [`rooms[${i}][roomID]`, id])) }
+      if (others.length) lift.push({ what: `take this room off started block "${b.reason}" ${b.start} to ${b.end} (keeps the other ${others.length} room ids)`, run: () => cbPutV('v1.3', 'putRoomBlock', { ...original, ...Object.fromEntries(Object.keys(original).filter(k => k.startsWith('rooms[')).map(k => [k, undefined])), ...Object.fromEntries(others.map((id, i) => [`rooms[${i}][roomID]`, id])) } as any), undo: () => cbPutV('v1.3', 'putRoomBlock', original as any) })
+      else if (b.start < p.checkIn) lift.push({ what: `end started block "${b.reason}" ${b.start} to ${b.end} on ${before} instead`, run: () => cbPutV('v1.3', 'putRoomBlock', { ...original, endDate: p.checkIn } as any), undo: () => cbPutV('v1.3', 'putRoomBlock', original as any) })
+      else return { ok: false, plan: p, error: `block "${b.reason}" ${b.start} to ${b.end} started on the stay's first night and Cloudbeds can't remove a started block; a person removes this room from it first` }
+      const after0 = p.checkOut > today ? p.checkOut : today
+      if (b.end > lastNight && b.end >= after0) putBack.push({ what: `put "${b.reason}" back on this room ${after0} to ${b.end}`, run: () => isOurs(b.reason) ? cbBlockRoom(p.virtualId!, after0, b.end, b.reason) : blockRooms(b.roomIds.filter(id => mine.includes(id)), after0, b.end, b.reason) })
+      continue
+    }
+    lift.push({ what: `remove block "${b.reason}" ${b.start} to ${b.end} (${b.roomIds.length} room ids)`, run: () => cbUnblock(b.id), undo: () => (isOurs(b.reason) ? cbBlockRoom(p.virtualId!, from, b.end, b.reason) : blockRooms(b.roomIds, from, b.end, b.reason)) })
+    if (others.length && b.end >= from) putBack.push({ what: `put "${b.reason}" back for the other ${others.length} room ids ${from} to ${b.end}`, run: () => blockRooms(others, from, b.end, b.reason) })
     if (b.start < p.checkIn && before >= from) putBack.push({ what: `put "${b.reason}" back on this room ${from} to ${before}`, run: () => isOurs(b.reason) ? cbBlockRoom(p.virtualId!, from, before, b.reason) : blockRooms(b.roomIds.filter(id => mine.includes(id)), from, before, b.reason) })
     const after0 = p.checkOut > today ? p.checkOut : today
     if (b.end > lastNight && b.end >= after0) putBack.push({ what: `put "${b.reason}" back on this room ${after0} to ${b.end}`, run: () => isOurs(b.reason) ? cbBlockRoom(p.virtualId!, after0, b.end, b.reason) : blockRooms(b.roomIds.filter(id => mine.includes(id)), after0, b.end, b.reason) })
@@ -216,7 +227,12 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
 
   // ── Do it ──
   const notes: string[] = []
-  for (const w of lift) await w.run()
+  const done: Write[] = []
+  try { for (const w of lift) { await w.run(); done.push(w) } }
+  catch (e: any) {
+    for (const w of done) await w.undo?.().catch(x => notes.push(`COULD NOT UNDO ${w.what}: ${msg(x)}`))
+    return { ok: false, plan: p, error: `could not clear the room: ${msg(e)}`, notes }
+  }
   let cbId = ''
   try {
     const res: any = await cbPostV('v1.3', 'postReservation', params)
@@ -224,7 +240,7 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
     if (!cbId) throw new Error('Cloudbeds answered without a reservation number')
   } catch (e: any) {
     // Refused: everything that was lifted goes back exactly as it was (from today on).
-    for (const b of onRoom) { const from = b.start > today ? b.start : today; if (b.end >= from) await (isOurs(b.reason) ? cbBlockRoom(p.virtualId!, from, b.end, b.reason) : blockRooms(b.roomIds, from, b.end, b.reason)).catch(x => notes.push(`COULD NOT PUT BACK "${b.reason}" ${from} to ${b.end}: ${msg(x)}`)) }
+    for (const w of done) await w.undo?.().catch(x => notes.push(`COULD NOT UNDO ${w.what}: ${msg(x)}`))
     return { ok: false, plan: p, error: `Cloudbeds refused the reservation: ${msg(e)}`, notes }
   }
   for (const w of putBack) await w.run().catch(x => notes.push(`COULD NOT ${w.what}: ${msg(x)}`))
