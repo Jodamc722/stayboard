@@ -25,6 +25,8 @@ import { aiFetch } from '@/lib/ai-usage'
 import { isDepartureCleanName } from '@/lib/breezeway'
 import { REVIEW_REPLY_SYSTEM, ratingBand, strategyLine, ratingLineFor, handoffLine } from '@/lib/review-reply-prompt'
 import { firstNameOf, lintReply, openerOf, subScoresOf, plainTag, styleFlags } from '@/lib/review-playbook'
+import { pickShape, closingLine, overusedPhrases, overusedIn, replyFactsBlock } from '@/lib/review-voice-rules'
+import { buildingFactsFor } from '@/lib/building-facts'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -165,6 +167,30 @@ async function recentOpeners(): Promise<string[]> {
   return val
 }
 
+/**
+ * THE PHRASES WE HAVE BEEN LEANING ON (2026-12-08 — lib/review-voice-rules.ts). Counted from the last 40
+ * replies we posted plus the drafts waiting to be posted, so the list follows the writing: when "love to
+ * host you" stops turning up, it drops off, and whatever replaced it is named instead.
+ */
+let _overusedCache: { at: number; val: string[] } | null = null
+async function overusedNow(): Promise<string[]> {
+  if (_overusedCache && Date.now() - _overusedCache.at < 10 * 60_000) return _overusedCache.val
+  const texts: string[] = []
+  try {
+    const { data } = await supabaseAdmin().from('guesty_reviews')
+      .select('reply,created_at').eq('has_reply', true).not('reply', 'is', null)
+      .order('created_at', { ascending: false }).limit(40)
+    for (const r of ((data || []) as any[])) texts.push(String(r.reply || ''))
+  } catch { /* no history: no list */ }
+  try {
+    const { data } = await supabaseAdmin().from('review_drafts').select('draft').order('created_at', { ascending: false }).limit(20)
+    for (const r of ((data || []) as any[])) texts.push(String(r.draft || ''))
+  } catch { /* the drafts table is optional here */ }
+  const val = overusedPhrases(texts)
+  _overusedCache = { at: Date.now(), val }
+  return val
+}
+
 export async function POST(req: NextRequest) {
   // Roles+levels write gate (2026-08-04): below-edit access on 'reviews' is rejected here,
   // whatever the UI shows. requireLevel also covers the signed-out 401.
@@ -199,11 +225,14 @@ export async function POST(req: NextRequest) {
   const { hostVoiceFor, hostVoicePrompt, applyHostVoice } = await import('@/lib/host-voice')
   let hv = hostVoiceFor(typeof listing_name === 'string' ? listing_name : '')
   let city = ''
+  let factsBlock = ''
   if (typeof listingId === 'string' && listingId) {
     try {
       const { data: l } = await supabaseAdmin().from('guesty_listings').select('nickname,title,building,address_city').eq('id', listingId).maybeSingle()
       if (l) {
         city = String((l as any).address_city || '').trim()
+        // ONE THING ONLY A HOST COULD SAY (2026-12-08): the staff-checked facts for this building.
+        try { factsBlock = replyFactsBlock(await buildingFactsFor({ building: (l as any).building, nickname: (l as any).nickname, title: (l as any).title })) } catch { factsBlock = '' }
         if (!hv) hv = hostVoiceFor((l as any).nickname, (l as any).title, (l as any).building, city)
       }
     } catch { /* house voice */ }
@@ -264,6 +293,13 @@ export async function POST(req: NextRequest) {
   const fromPage: string[] = Array.isArray(body.avoid) ? (body.avoid as any[]).map(x => openerOf(String(x || ''))).filter(Boolean).slice(0, 12) : []
   const openings = Array.from(new Set(fromPage.concat(voicePreview ? [] : await recentOpeners()))).slice(0, 14)
 
+  // HOW THIS REPLY IS BUILT AND HOW IT ENDS — chosen here, at random among what fits, so two replies in a
+  // row are rarely the same shape (2026-12-08). A host's own draft or instruction is left alone.
+  const shaping = !draft && !instr
+  const shape = pickShape({ band, review: reviewText, hasName: !!first, hasFacts: !!factsBlock })
+  const closing = closingLine({ band, review: reviewText })
+  const overused = voicePreview ? [] : await overusedNow()
+
   let evidence = ''
   if (body.withEvidence === true && typeof listingId === 'string' && listingId) evidence = await evidenceFor(listingId)
 
@@ -281,6 +317,9 @@ export async function POST(req: NextRequest) {
     `Guest review:\n"""${reviewText}"""\n\n` +
     (privateFeedback ? `Private feedback (told only to us — NEVER quote, mention or hint at it publicly):\n"""${privateFeedback}"""\n\n` : '') +
     (evidence ? `Verified work (internal; only jobs dated on or after the review date count, and never list them):\n${evidence.replace(/^Verified internal record[^\n]*\n/, '')}\n\n` : '') +
+    (factsBlock ? `${factsBlock}\n\n` : '') +
+    (shaping ? `Shape for this reply: ${shape.line}\nHow it ends: ${closing}\n\n` : '') +
+    (overused.length ? `Phrases we have overused lately (do not use these or close variants):\n${overused.map(o => '- ' + o).join('\n')}\n\n` : '') +
     (openings.length ? `Recent openings (do NOT begin the same way as any of these):\n${openings.map(o => '- ' + o).join('\n')}\n\n` : '') +
     (draft ? `Current draft (the host's own wording — refine and keep its intent, do not discard):\n"""${draft.slice(0, 1500)}"""\n\n` : '') +
     (instr ? `Instruction (authoritative — follow it exactly): ${instr}\n\n` : '') +
@@ -336,7 +375,8 @@ export async function POST(req: NextRequest) {
     // wording (lib/review-playbook styleFlags), the model is shown its own draft and what is wrong with
     // it, once. A host's own draft or instruction is left alone: those words are theirs. If the second
     // try fails or is no better, the first draft stands and the flags show under it.
-    const style = !draft && !instr ? styleFlags(out) : []
+    const worn = shaping ? overusedIn(out, overused) : []
+    const style = !draft && !instr ? styleFlags(out).concat(worn.length >= 2 ? [{ key: 'worn', label: 'uses phrases we have overused lately (' + worn.slice(0, 3).map(w => '“' + w + '”').join(', ') + ')', block: false } as any] : []) : []
     if (style.length) {
       try {
         const fix = await aiFetch('review-reply', {
@@ -345,12 +385,13 @@ export async function POST(req: NextRequest) {
           body: JSON.stringify({ ...JSON.parse(reqBody), messages: [
             { role: 'user', content: userMsg },
             { role: 'assistant', content: out },
-            { role: 'user', content: 'That draft does not sound like a person wrote it: ' + style.map(f => f.label).join('; ') + '. Rewrite it in plain sentences that start with the guest\'s name, "Thank you" or "We". Keep the same facts and the same length or shorter. Output only the reply.' },
+            { role: 'user', content: 'That draft does not sound like a person wrote it: ' + style.map(f => f.label).join('; ') + '. Rewrite it the way a person on our team would say it, in plain sentences, keeping the same shape, the same facts and the same length or shorter. Output only the reply.' },
           ] }),
         })
         const d3: any = fix.ok ? await fix.json().catch(() => null) : null
         const better = Array.isArray(d3?.content) ? d3.content.filter((c: any) => c?.type === 'text').map((c: any) => c?.text || '').join('').trim().replace(/^["“]+|["”]+$/g, '').trim() : ''
-        if (better && styleFlags(better).length < style.length) out = better
+        const score = (t: string) => styleFlags(t).length + (overusedIn(t, overused).length >= 2 ? 1 : 0)
+        if (better && score(better) < style.length) out = better
       } catch { /* the first draft stands */ }
     }
     const finalText = hv ? applyHostVoice(weNotThem(out), hv, 'review') : weNotThem(out)

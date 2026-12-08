@@ -364,7 +364,7 @@ const STOCK: [RegExp, string][] = [
 export function plainOpener(text: string): boolean {
   const t = String(text || '').replace(/^[\s"“”']+/, '')
   if (!t) return true
-  return /^(?:thank you|thanks|we\b|we['’]re\b|we['’]d\b|we['’]ve\b|our team\b|glad\b|so glad\b|sorry\b|it was (?:a pleasure|great|lovely|good)\b)/i.test(t) || /^[A-Z][A-Za-zÀ-ÿ'’.-]{1,24}(?: [A-Z][A-Za-zÀ-ÿ'’.-]{1,24})?,\s/.test(t)
+  return /^(?:that\b|those\b|this\b|you(?:'|’)re right\b|(?:two|three|four|five|six|seven|a|one) (?:weeks?|nights?|months?|little|kids)\b|thank you|thanks|we\b|we['’]re\b|we['’]d\b|we['’]ve\b|our team\b|glad\b|so glad\b|sorry\b|it was (?:a pleasure|great|lovely|good)\b)/i.test(t) || /^[A-Z][A-Za-zÀ-ÿ'’.-]{1,24}(?: [A-Z][A-Za-zÀ-ÿ'’.-]{1,24})?,\s/.test(t)
 }
 /** What makes this draft sound templated, in words a person can act on. Empty when it reads plainly. */
 export function styleFlags(text: string): ReplyFlag[] {
