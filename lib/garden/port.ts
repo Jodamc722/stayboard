@@ -131,11 +131,24 @@ export async function paymentMethods(): Promise<{ methods: { method: string; cod
 async function blockRooms(roomIds: string[], from: string, to: string, reason: string): Promise<void> {
   if (!roomIds.length || to < from) return
   const p: Record<string, string> = { roomBlockType: 'blocked_dates', roomBlockReason: reason.slice(0, 120), startDate: from, endDate: iso(ms(to) + DAY) }
-  roomIds.forEach((id, i) => { p[`rooms[${i}][roomID]`] = id })
+  ;(await sourceRooms(roomIds)).forEach((id, i) => { p[`rooms[${i}][roomID]`] = id })
   await cbPostV('v1.3', 'postRoomBlock', p)
 }
 
 type Write = { what: string; run: () => Promise<unknown>; undo?: () => Promise<unknown> }
+
+/**
+ * Cloudbeds links each virtual room to its physical room and adds the linked one itself; a block request that names
+ * both is refused ("Please only include source rooms"). Drop a virtual room whose same-named physical room is listed.
+ */
+async function sourceRooms(ids: string[]): Promise<string[]> {
+  const { data } = await supabaseAdmin().from('garden_rooms').select('id,name,virtual:raw->>isVirtual').in('id', ids)
+  const info = new Map(((data || []) as any[]).map(r => [s(r.id), { name: s(r.name), virtual: r.virtual === 'true' || r.virtual === true }]))
+  const physNames = new Set(ids.filter(id => info.get(id) && !info.get(id)!.virtual).map(id => info.get(id)!.name))
+  const out = ids.filter(id => { const i = info.get(id); return !(i?.virtual && physNames.has(i.name)) })
+  return out.length ? out : ids
+}
+const roomParams = (ids: string[]) => Object.fromEntries(ids.map((id, i) => [`rooms[${i}][roomID]`, id]))
 
 async function readRes(cbId: string): Promise<any> { const { data } = await cbGetV<any>('v1.3', 'getReservation', { reservationID: cbId }); return data || {} }
 function assignedRooms(d: any): string[] { return (Array.isArray(d?.assigned) ? d.assigned : []).map((a: any) => s(a.roomID)).filter(Boolean) }
@@ -191,9 +204,10 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
     if (b.start < today) {
       // Cloudbeds won't delete a block that has started; edit it instead (Cloudbeds' own advice): take this room off,
       // or, when it holds only this room, end it the night before the stay.
-      const original = { roomBlockID: b.id, roomBlockReason: b.reason.slice(0, 120), startDate: b.start, endDate: iso(ms(b.end) + DAY), ...Object.fromEntries(b.roomIds.map((id, i) => [`rooms[${i}][roomID]`, id])) }
-      if (others.length) lift.push({ what: `take this room off started block "${b.reason}" ${b.start} to ${b.end} (keeps the other ${others.length} room ids)`, run: () => cbPutV('v1.3', 'putRoomBlock', { ...original, ...Object.fromEntries(Object.keys(original).filter(k => k.startsWith('rooms[')).map(k => [k, undefined])), ...Object.fromEntries(others.map((id, i) => [`rooms[${i}][roomID]`, id])) } as any), undo: () => cbPutV('v1.3', 'putRoomBlock', original as any) })
-      else if (b.start < p.checkIn) lift.push({ what: `end started block "${b.reason}" ${b.start} to ${b.end} on ${before} instead`, run: () => cbPutV('v1.3', 'putRoomBlock', { ...original, endDate: p.checkIn } as any), undo: () => cbPutV('v1.3', 'putRoomBlock', original as any) })
+      const base = { roomBlockID: b.id, roomBlockReason: b.reason.slice(0, 120), startDate: b.start, endDate: iso(ms(b.end) + DAY) }
+      const original = async () => ({ ...base, ...roomParams(await sourceRooms(b.roomIds)) })
+      if (others.length) lift.push({ what: `take this room off started block "${b.reason}" ${b.start} to ${b.end} (keeps the other ${others.length} room ids)`, run: async () => cbPutV('v1.3', 'putRoomBlock', { ...base, ...roomParams(await sourceRooms(others)) }), undo: async () => cbPutV('v1.3', 'putRoomBlock', await original()) })
+      else if (b.start < p.checkIn) lift.push({ what: `end started block "${b.reason}" ${b.start} to ${b.end} on ${before} instead`, run: async () => cbPutV('v1.3', 'putRoomBlock', { ...(await original()), endDate: p.checkIn }), undo: async () => cbPutV('v1.3', 'putRoomBlock', await original()) })
       else return { ok: false, plan: p, error: `block "${b.reason}" ${b.start} to ${b.end} started on the stay's first night and Cloudbeds can't remove a started block; a person removes this room from it first` }
       const after0 = p.checkOut > today ? p.checkOut : today
       if (b.end > lastNight && b.end >= after0) putBack.push({ what: `put "${b.reason}" back on this room ${after0} to ${b.end}`, run: () => isOurs(b.reason) ? cbBlockRoom(p.virtualId!, after0, b.end, b.reason) : blockRooms(b.roomIds.filter(id => mine.includes(id)), after0, b.end, b.reason) })
