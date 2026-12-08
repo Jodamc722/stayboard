@@ -5,7 +5,9 @@
 // info responds to our sales guy, Ryan or Nick, asking for the details needed."
 //   - THE ADDRESS: jon+onboarding@stay-hospitality.com, a plus-address on jon@ like jon+review@ and jon+invoices@.
 //   - WHAT IT DOES: reads the email, the earlier messages and the signed agreement, then adds the owner to Owner
-//     onboarding (or fills in the one already there). Nothing goes to the owner: no invite, no intro email.
+//     onboarding (or fills in the one already there). Once the owner's name, email and the signed agreement are in,
+//     the welcome (intro) email goes to the owner FROM JON, copying Ryan, Nick, Eric and the area's supervisor
+//     (Jon, 2026-12-08). Once only; never the portal invite (that stays a person's decision on the owner's page).
 //   - WHO IS ANSWERED: the salesperson on the deal (Ryan or Nick), with Jon and this address copied, so a reply-all
 //     with the missing details comes back here and fills them in. Never the owner, never anyone outside Stay.
 import { addressOf, nameOf, isTeam, skipReason as baseSkip, type MailHeaders } from './clean-invoice-mail-rules'
@@ -18,6 +20,40 @@ export const MARK = 'Lighthouse onboarding desk'
 export const MAX_PER_DAY = 25
 /** The salespeople. The first intro email to a new owner always copies both (Jon, 2026-12-08). */
 export const SALES_TEAM = ['ryan@stay-hospitality.com', 'nicholas@stay-hospitality.com']
+
+/**
+ * WHO IS COPIED ON THE OWNER'S WELCOME (intro) EMAIL (Jon, 2026-12-08: "the owner email should go out from me to owner
+ * from Lighthouse. Copied Ryan and Nick and Eric and whoever the supervisor is for the area").
+ * Supervisors by market, from the staff roster (dept supervision): Yoslenis (Miami), Guillermo (Broward), at the
+ * addresses they sign in to Lighthouse with. Palm Beach has no supervisor on the roster yet, so nobody is added there.
+ */
+export const INTRO_TEAM = [...SALES_TEAM, 'eric@stay-hospitality.com']
+export const AREA_SUPERVISORS: Record<'miami' | 'broward', string[]> = {
+  miami: ['rhyosenis575@gmail.com'],
+  broward: ['guillermo.stayhospitality@gmail.com'],
+}
+const MIAMI = /\b(miami|brickell|wynwood|edgewater|coral gables|doral|hialeah|aventura|sunny isles|bal harbou?r|bay harbor|key biscayne|surfside,?\s*fl|north bay village|homestead|cutler bay|kendall|miami gardens|opa[- ]locka|medley|sweetwater|el portal|biscayne park)\b/i
+const BROWARD = /\b(fort lauderdale|ft\.? lauderdale|lauderdale|hollywood|pompano|dania|deerfield|hallandale|plantation|sunrise|davie|coral springs|wilton manors|oakland park|lighthouse point|weston|pembroke|miramar|tamarac|margate|coconut creek|parkland|lauderhill|cooper city|hillsboro beach|sea ranch lakes)\b/i
+/** The market an address is in, from its city: 'miami', 'broward' or '' (unknown, or Palm Beach). */
+export function areaOf(address: string): 'miami' | 'broward' | '' {
+  const a = String(address || '')
+  if (BROWARD.test(a)) return 'broward'
+  if (MIAMI.test(a)) return 'miami'
+  return ''
+}
+/** Everyone copied on the welcome email: Ryan, Nick, Eric and the area's supervisor; never the sender or the owner. */
+export function introCc(address: string, sender: string, owner: string): string[] {
+  const area = areaOf(address)
+  const skip = new Set([String(sender || '').toLowerCase(), String(owner || '').toLowerCase()])
+  return Array.from(new Set([...INTRO_TEAM, ...(area ? AREA_SUPERVISORS[area] : [])].map(x => x.toLowerCase()))).filter(x => !skip.has(x))
+}
+/** The welcome email's plain text as simple HTML paragraphs with clickable links (it should read like a person wrote it). */
+export function introHtml(body: string): string {
+  const e = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#1f2937">' + e(String(body || '')).split(/\n{2,}/).map(p => '<p style="margin:0 0 14px">' + p.replace(/\n/g, '<br>').replace(/(https?:\/\/[^\s<]+[^\s<.,)])/g, '<a href="$1">$1</a>') + '</p>').join('') + '</div>'
+}
+/** The welcome email goes out on its own only once the owner's name, email and the signed agreement are in. */
+export const readyForIntro = (h: { ownerName: string; ownerEmail: string; agreement: boolean; introSent: boolean }) => !!h.ownerName && /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/.test(h.ownerEmail) && h.agreement && !h.introSent
 
 /** Why a message is left alone, or '' when it should be read. */
 export function skipReason(h: MailHeaders, bodyText = ''): string {
@@ -131,7 +167,9 @@ export function answerSubject(original: string): string {
 }
 
 const esc = (v: string) => String(v || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c])
-export type AnswerMeta = { action: 'created' | 'updated' | 'none'; ownerName: string; property: string; link: string; missing: string[]; filled: string[]; agreementAdded: boolean; salesFirst: string; note?: string }
+export type AnswerMeta = { action: 'created' | 'updated' | 'none'; ownerName: string; property: string; link: string; missing: string[]; filled: string[]; agreementAdded: boolean; salesFirst: string; note?: string
+  /** the welcome email: sent now (to whom, who was copied), already sent earlier, or failed (why) */
+  intro?: { sent: boolean; to?: string; cc?: string[]; already?: boolean; error?: string } }
 export function answerHtml(a: AnswerMeta): string {
   const P = 'margin:0 0 12px', L = 'margin:0 0 4px'
   const hi = `<p style="${P}">Hi ${esc(a.salesFirst || 'there')},</p>`
@@ -141,9 +179,12 @@ export function answerHtml(a: AnswerMeta): string {
   else top = `<p style="${P}">${esc(a.note || 'I could not find enough here to add an owner.')}</p>`
   const ask = a.missing.length
     ? `<p style="${L}"><b>To finish setting them up, reply all with:</b></p><ul style="margin:0 0 12px;padding-left:20px">${a.missing.map(x => `<li style="${L}">${esc(x)}</li>`).join('')}</ul><p style="${P}">Keep this address on the reply and I'll add the details myself.</p>`
-    : `<p style="${P}">Everything we need is in. Nothing has been sent to the owner yet; the welcome email goes out from the owner's page when you're ready (Ryan and Nick are copied on it).</p>`
+    : `<p style="${P}">Everything we need is in.</p>`
+  const intro = a.intro?.sent ? `<p style="${P}"><b>Welcome email sent</b> to ${esc(a.intro.to || 'the owner')} from Jon, with their onboarding link${a.intro.cc?.length ? '. Copied: ' + esc(a.intro.cc.join(', ')) : ''}.</p>`
+    : a.intro?.error ? `<p style="${P}">The welcome email to the owner could not be sent (${esc(a.intro.error)}). Send it from the owner's page.</p>`
+    : a.intro?.already ? '' : a.action !== 'none' ? `<p style="${P}">The welcome email to the owner goes out from Jon as soon as we have the owner's name, email and the signed agreement.</p>` : ''
   const link = a.link ? `<p style="${P}"><a href="${esc(a.link)}">Open the owner's onboarding page</a></p>` : ''
-  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#1f2937">${hi}${top}${ask}${link}<p style="margin:16px 0 0;color:#6b7280;font-size:12px">${MARK} · jon+onboarding@stay-hospitality.com</p></div>`
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#1f2937">${hi}${top}${ask}${intro}${link}<p style="margin:16px 0 0;color:#6b7280;font-size:12px">${MARK} · jon+onboarding@stay-hospitality.com</p></div>`
 }
 
 export type Handled = { id: string; at: string; from: string; subject: string; line: string; code?: string; replied: boolean; error?: string }
