@@ -13,7 +13,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireGarden } from '@/lib/garden/access'
 import * as L from '@/lib/garden/calendar-link'
-import { portPlans, portOne, paymentMethods } from '@/lib/garden/port'
+import { portPlans, portOne, paymentMethods, portSettle } from '@/lib/garden/port'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -35,6 +35,7 @@ export async function POST(req: NextRequest) {
   try {
     // Guesty bookings → real Cloudbeds reservations at the payout (lib/garden/port).
     if (op === 'port_plan') { const plans = await portPlans(Number.isFinite(Number(b?.days)) ? Number(b.days) : 30); return NextResponse.json({ ok: true, plans }) }
+    if (op === 'port_settle') return NextResponse.json(await portSettle(String(b?.guestyId || ''), by))
     if (op === 'port_methods') return NextResponse.json({ ok: true, ...(await paymentMethods()) })
     if (op === 'port') return NextResponse.json(await portOne(String(b?.guestyId || ''), by, { dry: !!b?.dry, paymentType: b?.paymentType ? String(b.paymentType) : undefined }))
     if (op === 'status') { const r = await L.readRoom(room, from, to); return NextResponse.json({ ok: true, room: r.room, nights: r.nights, blocks: r.blocks, ms: Date.now() - t0 }) }

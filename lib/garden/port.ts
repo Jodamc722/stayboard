@@ -137,6 +137,36 @@ async function blockRooms(roomIds: string[], from: string, to: string, reason: s
 
 type Write = { what: string; run: () => Promise<unknown> }
 
+async function readRes(cbId: string): Promise<any> { const { data } = await cbGetV<any>('v1.3', 'getReservation', { reservationID: cbId }); return data || {} }
+function assignedRooms(d: any): string[] { return (Array.isArray(d?.assigned) ? d.assigned : []).map((a: any) => s(a.roomID)).filter(Boolean) }
+
+/**
+ * Bring the reservation's grand total to the channel payout (Jon 2026-12-08: total = what Airbnb pays out; the $60
+ * cleaning fee stays inside it, as on Cloudbeds' own Airbnb imports; a few cents off is fine). Cloudbeds subtracts an
+ * adjustment's amount, so a positive amount lowers the total.
+ */
+async function settleTotal(cbId: string, p: { payout: number | null; code: string; checkIn: string; source: { name: string } }): Promise<{ charged: number | null; adjusted: number | null }> {
+  const d = await readRes(cbId)
+  const charged = money(d?.balanceDetailed?.grandTotal ?? d?.total)
+  if (p.payout == null || charged == null) return { charged, adjusted: null }
+  const cut = Math.round((charged - p.payout) * 100) / 100
+  if (cut === 0) return { charged, adjusted: null }
+  await cbPostV('v1.3', 'postAdjustment', { reservationID: cbId, type: 'rate', amount: cut, notes: `Ported from Guesty ${p.code}: total = ${p.source.name.split(' (')[0]} payout $${p.payout.toFixed(2)}`, serviceDate: p.checkIn })
+  return { charged, adjusted: cut }
+}
+
+/** Re-settle a reservation already ported (e.g. the first 6103 test, whose adjustment went the wrong way). */
+export async function portSettle(guestyId: string, by: string) {
+  const st = await state(), rec = st.done[guestyId]
+  if (!rec?.cloudbedsId) return { ok: false, error: 'not ported yet' }
+  const p = (await portPlans(0, guestyId))[0]
+  if (!p) return { ok: false, error: 'no such Botanica booking in Guesty' }
+  const r = await settleTotal(rec.cloudbedsId, p)
+  const balance = money((await readRes(rec.cloudbedsId))?.balance)
+  await remember(guestyId, { ...rec, by, adjusted: r.adjusted, balance, at: new Date().toISOString() })
+  return { ok: true, cloudbedsId: rec.cloudbedsId, ...r, balance }
+}
+
 /** Port one Guesty booking. dry → every write it would make, nothing done. */
 export async function portOne(guestyId: string, by: string, opts: { dry?: boolean; paymentType?: string } = {}) {
   const p = (await portPlans(0, guestyId)).find(x => x.guestyId === guestyId)
@@ -198,18 +228,15 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
     return { ok: false, plan: p, error: `Cloudbeds refused the reservation: ${msg(e)}`, notes }
   }
   for (const w of putBack) await w.run().catch(x => notes.push(`COULD NOT ${w.what}: ${msg(x)}`))
-  try { await cbPostV('v1.3', 'postRoomAssign', { reservationID: cbId, newRoomID: p.virtualId!, roomTypeID: p.virtualTypeId! }) }
-  catch (e: any) { notes.push(`room not assigned: ${msg(e)}`) }
+  // A type with one room books straight into it; only move it when Cloudbeds put it somewhere else.
+  const where = await readRes(cbId).then(d => assignedRooms(d)).catch(() => [] as string[])
+  if (!where.includes(p.virtualId!)) {
+    try { await cbPostV('v1.3', 'postRoomAssign', { reservationID: cbId, newRoomID: p.virtualId!, roomTypeID: p.virtualTypeId! }) }
+    catch (e: any) { notes.push(`room not assigned: ${msg(e)}`) }
+  }
   let charged: number | null = null, adjusted: number | null = null, paid: number | null = null, balance: number | null = null, status = 'confirmed'
-  const read = async () => { const { data } = await cbGetV<any>('v1.3', 'getReservation', { reservationID: cbId }); return data || {} }
-  try {
-    const d = await read()
-    charged = money(d?.balanceDetailed?.subTotal ?? d?.total)
-    if (p.payout != null && charged != null) {
-      const diff = Math.round((p.payout - charged) * 100) / 100
-      if (diff !== 0) { await cbPostV('v1.3', 'postAdjustment', { reservationID: cbId, type: 'rate', amount: diff, notes: `Ported from Guesty ${p.code}: room total = ${p.source.name.split(' (')[0]} payout $${p.payout.toFixed(2)}`, serviceDate: p.checkIn }); adjusted = diff }
-    }
-  } catch (e: any) { notes.push(`payout not applied: ${msg(e)}`) }
+  const read = () => readRes(cbId)
+  try { const r = await settleTotal(cbId, p); charged = r.charged; adjusted = r.adjusted } catch (e: any) { notes.push(`payout not applied: ${msg(e)}`) }
   if (pay) {
     try { await cbPostV('v1.3', 'postPayment', { reservationID: cbId, type: pay, amount: p.payout!, description: `${p.source.name.split(' (')[0]} payout (channel collect) for ${p.code}, stay ${p.checkIn} to ${p.checkOut}; ported from Guesty` }); paid = p.payout }
     catch (e: any) { notes.push(`payment not recorded: ${msg(e)}`) }
