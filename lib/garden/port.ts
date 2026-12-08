@@ -188,7 +188,8 @@ async function settleTotal(cbId: string, p: { payout: number | null; code: strin
  * No Airbnb plan → error, never a silent fall back to Base Rate.
  */
 export async function airbnbRate(roomTypeID: string, from: string, to: string): Promise<{ rateID: string; name: string } | null> {
-  const { data } = await cbGetV<any>('v1.3', 'getRatePlans', { startDate: from, endDate: to, roomTypeID })
+  // Cloudbeds wants endDate after startDate (a one-night stay's last night is its first).
+  const { data } = await cbGetV<any>('v1.3', 'getRatePlans', { startDate: from, endDate: to > from ? to : iso(ms(from) + DAY), roomTypeID })
   const plans = (Array.isArray(data) ? data : []).filter((rp: any) => s(rp.roomTypeID) === roomTypeID)
   const hit = plans.find((rp: any) => /airbnb/i.test(`${s(rp.ratePlanNamePublic)} ${s(rp.ratePlanNamePrivate)}`))
   return hit ? { rateID: s(hit.rateID), name: s(hit.ratePlanNamePublic || hit.ratePlanNamePrivate) } : null
