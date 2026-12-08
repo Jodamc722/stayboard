@@ -21,6 +21,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useCachedFetch } from '@/lib/swr'
 import type { MultiCalData, McUnit, McStay, McBlock } from '@/app/api/schedule/multical/route'
+import { dayState, DAY_FILTERS, type DayState } from '@/lib/multical-rules'
 
 const plus = (d: string, n: number) => new Date(Date.parse(d + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10)
 const dow = (d: string) => new Date(d + 'T12:00:00Z').getUTCDay()
@@ -41,21 +42,38 @@ const chName = (src: string | null) => {
   return /airbnb/.test(x) ? 'Airbnb' : /booking/.test(x) ? 'Booking.com' : /vrbo|homeaway/.test(x) ? 'VRBO' : /expedia|hotels\.com/.test(x) ? 'Expedia' : /direct|website|manual/.test(x) ? 'Direct' : (src || 'Guesty')
 }
 
-type DayState = 'out' | 'turn' | 'in' | 'vacant' | 'stay' | 'blocked'
-const FILTERS: { k: DayState; label: string; s: string; match: (x: DayState) => boolean; sw: string }[] = [
-  { k: 'out', label: 'Checkouts', s: 'Guest leaves', match: x => x === 'out' || x === 'turn', sw: 'rgb(var(--s-rose-500))' },
-  { k: 'turn', label: 'Out + in', s: 'Same-day turn', match: x => x === 'turn', sw: 'linear-gradient(90deg, rgb(var(--s-rose-500)) 50%, rgb(var(--s-emerald-500)) 50%)' },
-  { k: 'in', label: 'Arrivals', s: 'Guest arrives', match: x => x === 'in' || x === 'turn', sw: 'rgb(var(--s-emerald-500))' },
-  { k: 'vacant', label: 'Vacant', s: 'Empty all day', match: x => x === 'vacant', sw: '#fff' },
-  { k: 'stay', label: 'Occupied', s: 'Guest in all day', match: x => x === 'stay', sw: '#9fb2cc' },
-  { k: 'blocked', label: 'Blocked', s: 'Owner or hold', match: x => x === 'blocked', sw: '#cfcdc6' },
-]
+// The day rule and the six filters are lib/multical-rules.ts (shared with the map above the calendar
+// on /buildings/map); only the swatch colours live here.
+const SWATCH: Record<DayState, string> = {
+  out: 'rgb(var(--s-rose-500))',
+  turn: 'linear-gradient(90deg, rgb(var(--s-rose-500)) 50%, rgb(var(--s-emerald-500)) 50%)',
+  in: 'rgb(var(--s-emerald-500))', vacant: '#fff', stay: '#9fb2cc', blocked: '#cfcdc6',
+}
+const FILTERS = DAY_FILTERS.map(f => ({ ...f, sw: SWATCH[f.k] }))
+
+/** What the calendar is showing right now, for a page that draws something else from it (the map). */
+export type MultiCalView = {
+  /** The day the numbers are read for. */
+  day: string; today: string
+  /** The card that is on, or 'all'. */
+  filter: DayState | 'all'
+  /** Every unit the calendar holds, by listing id, with what it is doing on `day`. */
+  states: Record<string, DayState>
+  /** False until the calendars have been read; null when they could not be. */
+  ready: boolean | null
+}
 const MARKETS = ['All', 'Miami', 'Broward', 'North'] as const
 const REASONS = [['Maintenance', 'Maintenance'], ['Owner block', 'Owner stay'], ['Other', 'Other']] as const
 
 type Drawer = { type: 'stay'; s: McStay } | { type: 'block'; b: McBlock } | { type: 'pick' } | null
 
-export function ScheduleMultiCal() {
+/**
+ * `only`     keep just these listings (the map passes the units of the property that is open).
+ * `onView`   told the focus day, the filter and every unit's state whenever they change.
+ * `embedded` sits under another page's own controls: no market buttons, and it draws nothing at all
+ *            for someone who may not read the calendar (instead of an error line under a map).
+ */
+export function ScheduleMultiCal({ only, onView, embedded }: { only?: string[] | null; onView?: (v: MultiCalView) => void; embedded?: boolean } = {}) {
   const [start, setStart] = useState('')
   const span = 28
   const key = '/api/schedule/multical?days=' + span + (start ? '&start=' + start : '')
@@ -101,20 +119,22 @@ export function ScheduleMultiCal() {
   const blocksBy = useMemo(() => { const m: Record<string, McBlock[]> = {}; for (const b of (d ? d.blocks : [])) (m[b.listingId] = m[b.listingId] || []).push(b); return m }, [d])
   const unitOf = useMemo(() => { const m: Record<string, McUnit> = {}; for (const u of (d ? d.units : [])) m[u.listingId] = u; return m }, [d])
 
-  const stateOn = (lid: string, day: string): DayState => {
-    const ss = staysBy[lid] || []
-    if ((blocksBy[lid] || []).some(b => b.from <= day && b.to >= day)) return 'blocked'
-    const out = ss.some(s => s.co === day), arr = ss.some(s => s.ci === day)
-    if (out && arr) return 'turn'
-    if (out) return 'out'
-    if (arr) return 'in'
-    if (ss.some(s => s.ci < day && s.co > day)) return 'stay'
-    return 'vacant'
-  }
+  const stateOn = (lid: string, day: string): DayState => dayState(staysBy[lid], blocksBy[lid], day)
   /** A night nobody sleeps in and nothing holds — the only nights the drag can pick. */
   const free = (lid: string, day: string) => !(staysBy[lid] || []).some(s => s.ci <= day && s.co > day) && !(blocksBy[lid] || []).some(b => b.from <= day && b.to >= day)
 
-  const inScope = (d ? d.units : []).filter(u => (market === 'All' || u.market === market) && (!q.trim() || (u.unit + ' ' + u.building).toLowerCase().includes(q.trim().toLowerCase())))
+  const onlySet = useMemo(() => (only ? new Set(only) : null), [only])
+  const inScope = (d ? d.units : []).filter(u => (!onlySet || onlySet.has(u.listingId)) && (market === 'All' || u.market === market) && (!q.trim() || (u.unit + ' ' + u.building).toLowerCase().includes(q.trim().toLowerCase())))
+
+  // Tell the page above (the map) what is on screen: the day, the card that is on, every unit's state.
+  const viewCb = useRef(onView); viewCb.current = onView
+  const failed = !d && !loading && !!(error || (data as any)?.error)
+  useEffect(() => {
+    if (!viewCb.current) return
+    const states: Record<string, DayState> = {}
+    if (d && focus) for (const u of d.units) states[u.listingId] = dayState(staysBy[u.listingId], blocksBy[u.listingId], focus)
+    viewCb.current({ day: focus, today, filter, states, ready: d ? true : failed ? null : false })
+  }, [d, focus, today, filter, staysBy, blocksBy, failed])
   const f = filter === 'all' ? null : FILTERS.find(x => x.k === filter) || null
   const rows = inScope.filter(u => !f || f.match(stateOn(u.listingId, focus)))
 
@@ -189,6 +209,8 @@ export function ScheduleMultiCal() {
   const selNights = sel ? nightsBetween(sel.a, sel.b) + 1 : 0
   const selUnit = sel ? unitOf[sel.listingId] : null
 
+  // Under a map, someone who may not read the calendar sees the map alone, not an error under it.
+  if (embedded && failed) return null
   return (
     <div className={'mc' + (full ? ' mc-full' : '')}>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
@@ -213,9 +235,11 @@ export function ScheduleMultiCal() {
         <button className="mc-btn" onClick={() => { setStart(''); setFocus('') }}>Today</button>
         <button className="mc-btn" onClick={() => setStart(plus(start || days[0] || today, 7))}>Week ›</button>
         <span className="mc-range">{days.length ? short(days[0]) + ' – ' + short(days[nd - 1]) : ''}</span>
-        <div className="mc-seg">
-          {MARKETS.map(m => <button key={m} className={market === m ? 'on' : ''} onClick={() => setMarket(m)}>{m === 'All' ? 'All markets' : m}</button>)}
-        </div>
+        {embedded ? null : (
+          <div className="mc-seg">
+            {MARKETS.map(m => <button key={m} className={market === m ? 'on' : ''} onClick={() => setMarket(m)}>{m === 'All' ? 'All markets' : m}</button>)}
+          </div>
+        )}
         <input className="mc-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Find a unit or building" />
         <button className={'mc-btn' + (showNotes ? ' mc-on' : '')} onClick={() => setShowNotes(!showNotes)}>✎ Notes on bars</button>
         <button className={'mc-btn' + (full ? ' mc-on' : '')} onClick={() => setFull(!full)} title="Fill the screen (Esc to leave)">{full ? '✕ Exit full screen' : '⤢ Full screen'}</button>

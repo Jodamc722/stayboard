@@ -105,11 +105,14 @@ export const DESKS: Desk[] = [
       { to: '/plan', label: 'Ops board', hint: 'Every unit’s work today against the 4pm deadline; assign and add tasks' },
       { to: '/schedule', label: 'Schedule', hint: 'Turnovers by day: stage, assign and push to Breezeway' },
       // Scheduling sits together (Jon, 2026-09-30: "Scheduler — all the scheduling features").
-      { to: '/team', label: 'Week plan', hint: 'Who works which day, by trade and market, with the 14-day forecast' },
+      // OFF THE SIDEBAR 2026-12-07 (Jon: "get rid of open and close and week plan"). Still a page: in Jump and
+      // at its link, and the Scheduler's week draft covers the planning.
+      { to: '/team', label: 'Week plan', hint: 'Who works which day, by trade and market, with the 14-day forecast', jump: true },
       // Open & Close (Jon, 2026-10-19): the opening and closing roadmap — gates with their real rows, carry-over, handover, print sheet.
       // Briefs (Jon, 2026-11-25: "Need market plans… This should be in ops" · "We should have a briefs page").
       { to: '/briefs', label: 'Briefs', hint: 'The morning plan for Ops, Broward, Miami, North and Customer Care: top priorities, the schedule, arrivals, VIPs, cleans, cleans not assigned, glitches, claims. Add a note or change it before it goes out' },
-      { to: '/checklist', label: 'Open & Close', hint: 'Opening and closing roadmap: who is in, every clean has a person, extensions, arrivals, glitches — sign off, carry to tomorrow, print' },
+      // OFF THE SIDEBAR 2026-12-07 (Jon: "get rid of open and close and week plan"). Still in Jump and at its link.
+      { to: '/checklist', label: 'Open & Close', hint: 'Opening and closing roadmap: who is in, every clean has a person, extensions, arrivals, glitches — sign off, carry to tomorrow, print', jump: true },
       { to: '/maintenance', label: 'Maintenance', hint: 'Work orders, open Breezeway maintenance and glitches in one aged list', match: ['/requests'] },
       // Vendors (Jon, 2026-12-02): the vendor list, open to everyone, beside the work it is called for.
       { to: '/vendors', label: 'Vendors', hint: 'Who to call, by trade and area: plumbers, A/C, roofing, pest, linen, staffing — with the phone number' },
@@ -153,13 +156,15 @@ export const DESKS: Desk[] = [
     blurb: 'The buildings and units: health and fix-next, copy and photos, guidebooks, the listing administrator’s desk and new-unit setup.',
     views: [
       { to: '/buildings', label: 'Properties', hint: 'Buildings and units: health, fix next, copy and photos; unit pages open from here', match: ['/listings', '/optimize', '/health'] },
+      // Back on the menu the same morning (Jon, 2026-11-20: "map can't find… should be in properties").
+      // 2026-12-07 (Jon: "Lets keep map and add a robust multicalendar to it"): the multi-calendar sits under
+      // the map and the two filter each other, so the row says both and moves up to second.
+      { to: '/buildings/map', label: 'Map & calendar', hint: 'Every property on a real map with the multi-calendar under it: pick a property to see its calendar, pick a day to see checkouts, arrivals or vacant units on the map' },
       { to: '/guidebooks', label: 'Guidebooks', hint: 'Guest guidebooks by building: build, fix and push to Guesty' },
       // The administrator's working page (Jon, 2026-10-26: "a full admin dashboard page that directs our
       // administrator"). It is listing work, so it is a Properties row; Settings is the gear.
       { to: '/admin', label: 'Listing desk', hint: 'What needs an administrator today: listings not for sale or not connected, reply owed, optimization and photo work, blocked units — and the review report' },
       { to: '/onboarding', match: ['/onboarding/quick'], label: 'Unit setup', hint: 'New-unit inventory links: rooms, counts, photos and the buy list' },
-      // Back on the menu the same morning (Jon, 2026-11-20: "map can't find… should be in properties").
-      { to: '/buildings/map', label: 'Map', hint: 'Every property on a real map: buildings, their units, and the homes being onboarded' },
       { to: '/channels', label: 'Channels', hint: 'Which listing is live on which channel, and what broke', jump: true },
       { to: '/photos', label: 'Photos', hint: 'The photo library: every property and unit photo, full size — view, pick, download as a ZIP', jump: true },
       // Kept on the menu (2026-11-20): Jon asked for Linens as a tab for Roberto (2026-11-05) and it is in use.
