@@ -222,19 +222,20 @@ export function signals(rows: KpiRow[], periodWords: string): { attention: Signa
     const val = fmtValue(r.fmt, r.value)
     if (r.status === 'off') {
       attention.push({ kind: 'attention', key: r.key, href: r.href, weight: 100 + Math.min(99, Math.round((r.miss || 0) * 100)),
-        text: `${r.label} is ${val}, ${r.better === 'up' ? 'under' : 'over'} the ${fmtValue(r.fmt, r.target)} target` + (r.delta != null && r.trend === -1 ? ` and ${fmtDelta(r, r.delta)} ${periodWords}` : '') })
+        text: `${r.label}: ${val}, ${r.better === 'up' ? 'under' : 'over'} the ${fmtValue(r.fmt, r.target)} target` + (r.delta != null && r.trend === -1 ? ` and ${fmtDelta(r, r.delta)} ${periodWords}` : '') })
       continue
     }
     const big = r.delta != null && Math.abs(r.delta) >= MOVE[r.change]
     if (big && r.trend === -1) {
       attention.push({ kind: 'attention', key: r.key, href: r.href, weight: Math.min(99, Math.round(Math.abs(r.delta as number) / MOVE[r.change] * 10)),
-        text: `${r.label} is ${val}, ${fmtDelta(r, r.delta)} ${periodWords}` })
+        text: `${r.label}: ${val}, ${fmtDelta(r, r.delta)} ${periodWords}` })
     } else if (r.status === 'on' && r.target != null) {
       wins.push({ kind: 'win', key: r.key, href: r.href, weight: 50 + (big && r.trend === 1 ? 10 : 0),
-        text: `${r.label} is ${val}, ${r.better === 'up' ? 'at or above' : 'at or under'} the ${fmtValue(r.fmt, r.target)} target` })
-    } else if (big && r.trend === 1) {
+        text: `${r.label}: ${val}, ${r.better === 'up' ? 'at or above' : 'at or under'} the ${fmtValue(r.fmt, r.target)} target` })
+    } else if (big && r.trend === 1 && !(r.fmt === 'money' && r.value === 0)) {
+      // Money that fell to exactly nothing is as likely "not logged yet" as a win: it stays in its table, unraised.
       wins.push({ kind: 'win', key: r.key, href: r.href, weight: Math.min(49, Math.round(Math.abs(r.delta as number) / MOVE[r.change] * 10)),
-        text: `${r.label} is ${val}, ${fmtDelta(r, r.delta)} ${periodWords}` })
+        text: `${r.label}: ${val}, ${fmtDelta(r, r.delta)} ${periodWords}` })
     }
   }
   const by = (a: Signal, b: Signal) => b.weight - a.weight || a.key.localeCompare(b.key)

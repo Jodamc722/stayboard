@@ -31,23 +31,29 @@ import { KPIS, TABS, RANGES, kpiRows, signals, rangeDates, fmtValue, type TabKey
 import type { GmHome as GmData } from '@/lib/gm-home'
 import { Tile, KpiTable, SortTable, Fact, Row, LIST, ListingsTable, OnboardTable, chip, fmtDay, type Col } from '@/components/GmParts'
 
-type Block<T> = { d: T | null; err: string | null; loading: boolean }
-const EMPTY = { d: null, err: null, loading: true }
+type Block<T> = { d: T | null; last: T | null; err: string | null; loading: boolean }
+type Held<T> = { d: T | null; url: string; err: string | null; loading: boolean }
+const EMPTY = { d: null, url: '', err: null, loading: true }
 
-/** One read, on its own: a failure stays inside its block. The last answer stays on screen while the next loads. */
+/**
+ * One read, on its own: a failure stays inside its block. A reload keeps the answer on screen while the
+ * next one loads; a change of filter does not, because the old answer is for another range or market
+ * (`d` is null until the new one lands; `last` is the old answer, for things like the list of buildings).
+ */
 function useBlock<T = any>(url: string, tick: number): Block<T> {
-  const [s, setS] = useState<Block<T>>(EMPTY)
+  const [s, setS] = useState<Held<T>>(EMPTY)
   useEffect(() => {
     if (!url) return // held until the saved filters are read, so the range is not fetched twice
     let dead = false
     setS(p => ({ ...p, loading: true, err: null }))
     fetch(url, { cache: 'no-store' })
       .then(async r => { const j = await r.json().catch(() => null); if (!r.ok || !j || j.ok === false) throw new Error((j && (j.message || j.error)) || `HTTP ${r.status}`); return j })
-      .then(j => { if (!dead) setS({ d: j, err: null, loading: false }) })
-      .catch(e => { if (!dead) setS(p => ({ d: p.d, err: String(e?.message || e).slice(0, 160), loading: false })) })
+      .then(j => { if (!dead) setS({ d: j, url, err: null, loading: false }) })
+      .catch(e => { if (!dead) setS(p => ({ d: p.d, url: p.url, err: String(e?.message || e).slice(0, 160), loading: false })) })
     return () => { dead = true }
   }, [url, tick])
-  return s
+  const mine = s.url === url
+  return { d: mine ? s.d : null, last: s.d, err: mine || !s.loading ? s.err : null, loading: s.loading || (!!url && !mine) }
 }
 
 const num = (v: any): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -60,6 +66,11 @@ const VIEWS: { key: View; label: string }[] = [{ key: 'overview', label: 'Overvi
 const MARKET_ALL = 'all'
 const waitRow = (b: Block<any>, what: string) => <span className="text-muted">{b.loading ? 'Loading…' : `Could not read ${what} just now.`}</span>
 const linkCls = 'font-semibold text-brand-700 hover:underline'
+const CHANNEL: Record<string, string> = { airbnb2: 'Airbnb', airbnb: 'Airbnb', 'booking.com': 'Booking.com', bookingcom: 'Booking.com', expedia: 'Expedia', vrbo: 'Vrbo', homeaway2: 'Vrbo', homeaway: 'Vrbo', 'be-api': 'Website (booking engine)', website: 'Website', manual: 'Manual', direct: 'Direct', google: 'Google', homesvillasbymarriott: 'Homes & Villas by Marriott', bluegroundnestpick: 'Blueground / Nestpick' }
+/** The channel as a person says it. One Guesty has no name for here keeps its own, capitalised. */
+const channelWords = (raw: string): string => { const k = raw.trim().toLowerCase(); return CHANNEL[k] || (raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Unknown') }
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const monthWords = (ym: string): string => { const m = /^(\d{4})-(\d{2})/.exec(ym); return m && MONTHS[+m[2] - 1] ? `${MONTHS[+m[2] - 1]} ${m[1]}` : ym }
 
 type QueueRow = { key: string; label: string; n: number | null; detail?: string; href: string; hint: string; loading: boolean }
 type ListView = 'look' | 'all'
@@ -162,8 +173,16 @@ export function GmHome({ dateLabel }: { dateLabel: string }) {
   const loadingOf = (r: KpiRow) => (r.ranged ? (r.tab === 'guests' && /review|five|reply|low/.test(r.key) ? rev.loading : kpi.loading) : r.tab === 'listings' ? gm.loading : gm.loading || day.loading)
 
   // ---- Lists the filters offer ----
-  const markets: string[] = Array.isArray(kpi.d?.filters?.markets) && kpi.d.filters.markets.length ? kpi.d.filters.markets : ['Miami', 'Broward', 'North']
-  const buildings: string[] = Array.isArray(kpi.d?.filters?.buildings) ? kpi.d.filters.buildings : []
+  const FL = (kpi.d || kpi.last)?.filters
+  const markets: string[] = Array.isArray(FL?.markets) && FL.markets.length ? FL.markets : ['Miami', 'Broward', 'North']
+  const allBuildings: string[] = Array.isArray(FL?.buildings) ? FL.buildings : []
+  // With a market picked, only that market's buildings are offered (the listings say which market a building is in).
+  const inMarket = useMemo(() => {
+    if (market === MARKET_ALL || !gm.d?.listings) return null
+    const set = new Set(gm.d.listings.rows.filter(r => r.market === market && r.building).map(r => String(r.building).toLowerCase()))
+    return set.size ? set : null
+  }, [gm.d, market])
+  const buildings = inMarket && allBuildings.some(b => inMarket.has(b.toLowerCase())) ? allBuildings.filter(b => inMarket.has(b.toLowerCase())) : allBuildings
   const bMatches = bq.trim() ? buildings.filter(b => b.toLowerCase().includes(bq.trim().toLowerCase())).slice(0, 8) : []
 
   // ---- Pieces several tabs use ----
@@ -203,7 +222,7 @@ export function GmHome({ dateLabel }: { dateLabel: string }) {
     const card = score.d?.week?.teams?.[key] as { completed: { label: string; value: string }[] } | undefined
     return (
       <Row key={key} name={t.label} href={`/scoreboard?team=${key}&period=week`} hint={`Open the ${t.label} scorecard and leaderboard`}>
-        {card ? card.completed.slice(0, 4).map(c => <Fact key={c.label} v={c.value}>{c.label.toLowerCase()}</Fact>) : waitRow(score, 'the scorecards')}
+        {card ? card.completed.filter(c => !/expected time|time in breezeway/i.test(c.label)).slice(0, 4).map(c => <Fact key={c.label} v={c.value}>{c.label.toLowerCase()}</Fact>) : waitRow(score, 'the scorecards')}
       </Row>
     )
   }
@@ -219,7 +238,7 @@ export function GmHome({ dateLabel }: { dateLabel: string }) {
     { key: 'done', label: 'Tasks done', right: true, sort: r => r.done ?? -1, cell: r => int(r.done) },
   ]
   type Mkt = { market: string; units: number | null; occupancy: number | null; nights: number | null; revenue: number | null }
-  const byMarket: Mkt[] = Array.isArray(kpi.d?.work?.byMarket) ? kpi.d.work.byMarket.map((m: any) => ({ market: String(m.market), units: num(m.units), occupancy: num(m.occupancy), nights: num(m.nights), revenue: num(m.revenue) })) : []
+  const byMarket: Mkt[] = Array.isArray(kpi.d?.work?.byMarket) ? kpi.d.work.byMarket.map((m: any) => ({ market: String(m.market), units: num(m.units), occupancy: num(m.occupancy), nights: num(m.nights), revenue: num(m.revenue) })).filter((m: Mkt) => (m.units || 0) > 0 || (m.nights || 0) > 0) : []
   const mktCols: Col<Mkt>[] = [
     { key: 'market', label: 'Market', sort: r => r.market, cell: r => <button type="button" onClick={() => { setMarket(r.market); setBuilding('') }} title="Filter the dashboard to this market" className="font-semibold text-ink hover:text-brand-700 hover:underline">{r.market}</button> },
     { key: 'units', label: 'Units', right: true, sort: r => r.units ?? -1, cell: r => int(r.units) },
@@ -230,7 +249,7 @@ export function GmHome({ dateLabel }: { dateLabel: string }) {
   type Ch = { channel: string; nights: number | null; revenue: number | null; share: number | null }
   const channels: Ch[] = Array.isArray(kpi.d?.revenue?.channels) ? kpi.d.revenue.channels.map((c: any) => ({ channel: String(c.channel), nights: num(c.nights), revenue: num(c.revenue), share: num(c.share) })) : []
   const chCols: Col<Ch>[] = [
-    { key: 'channel', label: 'Channel', sort: r => r.channel, cell: r => <span className="font-semibold text-ink">{r.channel}</span> },
+    { key: 'channel', label: 'Channel', sort: r => channelWords(r.channel), cell: r => <span className="font-semibold text-ink" title={r.channel}>{channelWords(r.channel)}</span> },
     { key: 'share', label: 'Share of nights', right: true, sort: r => r.share ?? -1, cell: r => (r.share == null ? '—' : one(r.share) + '%') },
     { key: 'nights', label: 'Nights', right: true, sort: r => r.nights ?? -1, cell: r => int(r.nights) },
     { key: 'revenue', label: 'Revenue', right: true, sort: r => r.revenue ?? -1, cell: r => (showMoney ? moneyText(r.revenue) : <span className="text-muted">hidden</span>) },
@@ -248,14 +267,14 @@ export function GmHome({ dateLabel }: { dateLabel: string }) {
   const rch: RCh[] = Array.isArray(rev.d?.channelScores) ? rev.d.channelScores.map((c: any) => ({ channel: String(c.channel), avg: num(c.reviewAvg), scale: num(c.scale) || 5, n: num(c.n), unitAvg: num(c.unitAvg) })) : []
   const rchCols: Col<RCh>[] = [
     { key: 'channel', label: 'Channel', cell: r => <span className="font-semibold text-ink">{r.channel}</span> },
-    { key: 'avg', label: 'Review average', right: true, sort: r => (r.avg ?? -1) / r.scale, cell: r => (r.avg == null ? '—' : r.avg.toFixed(2) + (r.scale !== 5 ? ' / ' + r.scale : '')) },
-    { key: 'unit', label: 'Average unit score', right: true, title: 'The score a guest sees on the listing, averaged over units', cell: r => (r.unitAvg == null ? '—' : r.unitAvg.toFixed(2)) },
-    { key: 'n', label: 'Reviews counted', right: true, sort: r => r.n ?? -1, cell: r => int(r.n) },
+    { key: 'avg', label: 'Average', right: true, sort: r => (r.avg ?? -1) / r.scale, cell: r => (r.avg == null ? '—' : r.avg.toFixed(2) + (r.scale !== 5 ? ' / ' + r.scale : '')) },
+    { key: 'unit', label: 'Unit score', right: true, title: 'The score a guest sees on the listing, averaged over units', cell: r => (r.unitAvg == null ? '—' : r.unitAvg.toFixed(2)) },
+    { key: 'n', label: 'Reviews', right: true, sort: r => r.n ?? -1, cell: r => int(r.n) },
   ]
   type RMo = { month: string; n: number | null; avg: number | null; fiveShare: number | null; low: number | null }
   const rmo: RMo[] = Array.isArray(rev.d?.months) ? rev.d.months.map((m: any) => ({ month: String(m.month), n: num(m.n), avg: num(m.avg), fiveShare: num(m.fiveShare), low: num(m.lowCount) })) : []
   const rmoCols: Col<RMo>[] = [
-    { key: 'month', label: 'Month', cell: r => <span className="font-semibold text-ink">{r.month}</span> },
+    { key: 'month', label: 'Month', cell: r => <span className="font-semibold text-ink">{monthWords(r.month)}</span> },
     { key: 'avg', label: 'Average', right: true, cell: r => (r.avg == null ? '—' : r.avg.toFixed(2)) },
     { key: 'five', label: 'Five-star share', right: true, cell: r => (r.fiveShare == null ? '—' : one(r.fiveShare) + '%') },
     { key: 'n', label: 'Reviews', right: true, cell: r => int(r.n) },
