@@ -296,7 +296,7 @@ export function ScoreHistory({ history, mode, lang = 'en' }: { history: Card[]; 
     <div>
       {/* chart: cleans as bars, the score as a dot above each */}
       <div className="rounded-2xl border border-line bg-white px-4 pt-4 pb-3">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-3">{showScore ? 'Cleans and score by month' : es ? 'Limpiezas por mes' : 'Cleans by month'}</div>
+        <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-3">{showScore ? 'Bars: departure cleans · number: score' : es ? 'Limpiezas por mes' : 'Cleans by month'}</div>
         <div className="flex items-end gap-1.5 h-36">
           {asc.map(c => (
             <button key={c.month} onClick={() => setSel(c.month)} className="flex-1 min-w-0 h-full flex flex-col items-center justify-end gap-1 group" title={`${c.month}: ${c.cleans} cleans${showScore && c.score != null ? ' · score ' + c.score : ''}`}>
