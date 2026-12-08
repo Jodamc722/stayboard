@@ -76,6 +76,12 @@ export const FEATURES: Feature[] = [
   // (OPEN_PREFIXES). Path is /lots because /parking/<code> is the 17 West garage-permit vendor link.
   { key: 'parking',       label: 'Parking',           path: '/lots', group: 'Guests' },
   { key: 'plan',          label: 'Today in Ops',      path: '/plan', group: 'Operations' },
+  // THE MARKET BOARD (Jon, 2026-12-08: "create a market dashboard… KPI… each supervisor should manage… track
+  // when schedule is completed… inspections, units onboarded, guest satisfaction… look at upkeep"). Every market
+  // against its targets, the schedule day by day, open inspections, guests against each unit's normal, new units
+  // and each supervisor's own work. Follows the Ops board's level until a role sets its own (LEVEL_FALLBACK), so
+  // the supervisors who hold the Ops board see it from day one.
+  { key: 'markets',       label: 'Market board',      path: '/markets', group: 'Operations' },
   // Upkeep (Jon, 2026-10-03): the recurring programs as a KPI page — late / due soon / on track per
   // unit. Its own key so a role can read it without being able to file tasks from it. Admin and
   // manager inherit it through '*'; other roles get it when somebody switches it on in Roles.
@@ -423,7 +429,7 @@ export type RoleDef = {
 // leadership → projects (2026-11-06): the Leadership board REPLACED Projects, so whoever could see
 // Projects sees the board until a role says otherwise.
 // scorecards → training (2026-11-20): the Scorecards page follows the inspection scoreboard's gate.
-const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests' }
+const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', markets: 'plan' }
 export function roleLevel(role: RoleDef | null | undefined, featureKey: string): Level {
   if (!role || !role.perms || typeof role.perms !== 'object') return 'off'
   const explicit = role.perms[featureKey] ?? (LEVEL_FALLBACK[featureKey] ? role.perms[LEVEL_FALLBACK[featureKey]] : null)
