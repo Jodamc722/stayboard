@@ -167,6 +167,8 @@ export type ReportContent = {
   }
   /** Bookings made since the last owner report on these units (any stay month). */
   newBookings?: NewBookings | null
+  /** A year apart: the report month against the same month last year (lib/report-yoy). */
+  yoy?: import('./report-yoy').YoySection | null
   /** Every stay across the report month + the next two, for the multi-calendar and big-dates slides. */
   calendar?: ReportCalendar | null
   /** Big-dates slide copy + the events the team added or removed on this report. */

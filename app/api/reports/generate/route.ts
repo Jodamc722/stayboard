@@ -26,6 +26,7 @@ import { checkWindow, truthForWindow } from '@/lib/pacing-truth'
 import { measurePacingPdf } from '@/lib/pacing-pixels'
 import { coverageFor } from '@/lib/owner-statements'
 import { buildStatementSection } from '@/lib/statement-section'
+import { yoySection } from '@/lib/report-yoy'
 import { projectionSectionFor } from '@/lib/projections'
 import { getOnboardingTemplate, buildOnboardingContent, listingCardFrom, type ListingCard, type KV } from '@/lib/onboarding-report'
 import { buildSalesContent } from '@/lib/sales-deck'
@@ -761,7 +762,12 @@ export async function POST(req: NextRequest) {
   const calendarSafe = async (): Promise<ReportContent['calendar']> => {
     try { return await calendarFor(listings, periodStart, asOf) } catch { return null }
   }
-  const [ytd, mAhead, reviews, tasks, pacingSection, statementSection, newBookings, calendar] = await Promise.all([
+  // A YEAR APART (Jon, 2026-12-08) — the report month against the same month last year. Null, and
+  // no slide, when these units had no stays then.
+  const yoySafe = async (): Promise<ReportContent['yoy']> => {
+    try { return await yoySection(listings, periodStart, asOf, calc, 'netota') } catch { return null }
+  }
+  const [ytd, mAhead, reviews, tasks, pacingSection, statementSection, newBookings, calendar, yoy] = await Promise.all([
     ytdStats(ids, asOf, units, calc),
     monthsAhead(ids, asOf, units, 6, calc), // [prev, current, +1..+5]
     pullReviews(ids, reviewFrom, asOf),
@@ -771,6 +777,7 @@ export async function POST(req: NextRequest) {
     statementIds.length ? buildStatementSection(statementIds, scopeLabel) : Promise.resolve(null),
     newBookingsFor(),
     calendarSafe(),
+    yoySafe(),
   ])
 
   // ---- budgets (Performance vs Plan only if rows exist) ----
@@ -1032,6 +1039,7 @@ export async function POST(req: NextRequest) {
     },
     newBookings,
     calendar,
+    yoy,
     bigDates: {
       headline: 'The dates that matter, and how they are selling.',
       subtitle: 'Holidays and Miami event weekends in this report month and the next two — booked occupancy and rate on each.',

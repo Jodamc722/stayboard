@@ -2636,7 +2636,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
   // refresh, a hand-typed figure does not, and that is the sentence it has to say out loud.
   const REFRESHABLE: Record<string, string> = {
     snapshot: 'the snapshot', listings: 'the per-listing table', plan: 'the budget slide',
-    ahead: 'the looking-ahead slide', statement: 'the owner statement', newBookings: 'the new-bookings slide',
+    ahead: 'the looking-ahead slide', statement: 'the owner statement', newBookings: 'the new-bookings slide', yoy: 'the year-over-year slide',
     bigDates: 'the big dates and calendar',
   }
   const [rfKey, setRfKey] = useState('')
@@ -9688,6 +9688,115 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
                   </p>
                 ) : null}
                 <SlideNote k="plan" dark />
+              </Frame>
+            ) })
+          }
+
+          // ── 6a · A YEAR APART (Jon, 2026-12-08) ──────────────────────────────────
+          // "If we have historical data, use it to look at year over year … in a creative way on its
+          // own slide." Left: the race — this month on the books against what last year had booked
+          // by the same date, and against how last year's month finished. Right: the ribbon — every
+          // month from last year's to this one, both ends lit, this month's bar drawn against a
+          // dashed line at last year's final. Revenue follows the snapshot's basis. Behind is drawn
+          // in grey, never red: the slide states where we are, it does not raise an alarm.
+          if ((c as Any).yoy && !hid('yoy')) {
+            const y: Any = (c as Any).yoy
+            const n = next()
+            const b: Basis = snapPrimary
+            const tri = (f: Any) => f ? basisTriple({ accomNum: f.accomNum || 0, accomGrossNum: f.accomGrossNum || 0, cleaningNum: f.cleaningNum || 0, feeNum: f.feeNum == null ? undefined : (f.feeNum || 0), occNights: f.occNights || 0, availNights: f.availNights || 0 }, b) : { revenue: 0, adr: 0, revpar: 0 }
+            const mName = String(y.label || '').replace(/\s+\d{4}$/, '')
+            const yr = String(y.iso || '').slice(0, 4), lyYr = String(y.lyIso || '').slice(0, 4)
+            const nowT = tri(y.now), finT = tri(y.lastFinal), paceT = y.pace ? tri(y.pace) : null
+            // What "this month" is measured against: last year at the same date while the month is
+            // selling, last year's final once it is over.
+            const cmp = y.live && y.pace ? y.pace : y.lastFinal
+            const cmpT = tri(cmp)
+            const cmpLabel = y.live && y.pace ? 'vs. booked by this date last year' : 'vs. ' + mName + ' ' + lyYr
+            const dayTxt = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+            const race: { k: string; label: string; v: number; kind: 'now' | 'pace' | 'final' }[] = [
+              { k: 'now', label: mName + ' ' + yr + (y.live ? ' · on the books ' + dayTxt(String(y.asOf)) : ' · final'), v: nowT.revenue, kind: 'now' },
+              ...(paceT ? [{ k: 'pace', label: mName + ' ' + lyYr + ' · booked by ' + dayTxt(String(y.lyAsOf)), v: paceT.revenue, kind: 'pace' as const }] : []),
+              { k: 'final', label: mName + ' ' + lyYr + ' · final', v: finT.revenue, kind: 'final' },
+            ]
+            const top = Math.max(1, ...race.map(r => r.v))
+            const ch = (a: number, bb: number) => (bb > 0 ? (a - bb) / bb : null)
+            const pctTxt = (x: number | null) => x == null ? '—' : (x >= 0 ? '+' : '−') + Math.abs(Math.round(x * 100)) + '%'
+            const occNow = Number(y.now?.occPct) || 0, occCmp = Number(cmp?.occPct) || 0
+            const deltas: [string, string, string, number | null][] = [
+              ['yoy_d_rev', 'Revenue', pctTxt(ch(nowT.revenue, cmpT.revenue)), ch(nowT.revenue, cmpT.revenue)],
+              ['yoy_d_occ', 'Occupancy', (occNow - occCmp >= 0 ? '+' : '−') + Math.abs(occNow - occCmp) + ' pts', occNow - occCmp],
+              ['yoy_d_adr', 'ADR', pctTxt(ch(nowT.adr, cmpT.adr)), ch(nowT.adr, cmpT.adr)],
+              ['yoy_d_revpar', 'RevPAR', pctTxt(ch(nowT.revpar, cmpT.revpar)), ch(nowT.revpar, cmpT.revpar)],
+            ]
+            const months: Any[] = Array.isArray(y.months) ? y.months : []
+            const mTop = Math.max(1, finT.revenue, ...months.map((m: Any) => tri(m).revenue))
+            const view = viewOf('yoy', ['ribbon', 'numbers'], 'ribbon')
+            slides.push({ key: 'yoy', ai: false, node: (
+              <Frame note="yoy" nav="A year apart" sec="Performance" subj={mName + ' ' + lyYr + ' → ' + yr + ' · ' + BASIS_SHORT[b]} tone="light" n={n}>
+                <RTitle k="yoy" />
+                <div style={{ display: 'grid', gridTemplateColumns: view === 'ribbon' ? 'minmax(0,0.95fr) minmax(0,1.05fr)' : 'minmax(0,1fr)', gap: 52, marginTop: 26, alignItems: 'start' }}>
+                  <div>
+                    {race.map(r => (
+                      <ChartTip key={r.k} title={r.label} rows={[['Revenue', usd(r.v)], ['Occupancy', String((r.kind === 'now' ? y.now : r.kind === 'pace' ? y.pace : y.lastFinal)?.occPct ?? 0) + '%'], ['ADR', '$' + tri(r.kind === 'now' ? y.now : r.kind === 'pace' ? y.pace : y.lastFinal).adr.toLocaleString('en-US')]]}>
+                        <div style={{ padding: '9px 0' }}>
+                          <div className="flex items-baseline justify-between" style={{ gap: 12 }}>
+                            <Lbl ok={'yoy_r_' + r.k}>{r.label}</Lbl>
+                            <Fig size={r.kind === 'now' ? 40 : 24} color={r.kind === 'now' ? t.ink : tint(0.55)} ok={'yoy_rv_' + r.k}>{usd(r.v)}</Fig>
+                          </div>
+                          <div style={{ position: 'relative', height: r.kind === 'now' ? 16 : 10, marginTop: 8, borderRadius: 8, background: tint(0.05) }}>
+                            <span style={{
+                              position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 8, width: Math.max(1.5, (r.v / top) * 100) + '%',
+                              ...(r.kind === 'now' ? { background: t.accent } : r.kind === 'pace' ? { background: tint(0.28) } : { background: 'transparent', border: '1.5px dashed ' + tint(0.38) }),
+                            }} />
+                          </div>
+                        </div>
+                      </ChartTip>
+                    ))}
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0,1fr))', gap: 16, marginTop: 20, borderTop: '1px solid ' + tint(0.12), paddingTop: 14 }}>
+                      {deltas.map(([kk, l, v, raw]) => (
+                        <div key={kk}>
+                          <Fig size={24} color={raw == null ? tint(0.45) : raw >= 0 ? t.good : t.downGray} ok={kk}>{v}</Fig>
+                          <div style={{ marginTop: 6 }}><Lbl ok={kk + '_l'}>{l}</Lbl></div>
+                        </div>
+                      ))}
+                    </div>
+                    <p style={{ fontSize: 11.5, color: tint(0.45), margin: '10px 0 0' }}>{O('yoy_cmp', cmpLabel + (Number(y.unitsLy) < Number(y.units) ? ' · ' + y.unitsLy + ' of ' + y.units + ' units were with us then' : ''))}</p>
+                  </div>
+                  {view === 'ribbon' && months.length >= 2 ? (
+                    <div>
+                      <Lbl ok="yoy_ribbon">{'The year since ' + String(months[0].label || '')}</Lbl>
+                      <div style={{ position: 'relative', display: 'grid', gridTemplateColumns: 'repeat(' + months.length + ', minmax(0,1fr))', gap: 6, alignItems: 'end', height: 236, marginTop: 14 }}>
+                        {months.map((m: Any, i: number) => {
+                          const r = tri(m).revenue
+                          const end = i === months.length - 1, start = i === 0 && String(m.iso) === String(y.lyIso)
+                          const lit = end || start
+                          const h = Math.max(2, (r / mTop) * 100)
+                          const lyR = m.ly ? tri(m.ly).revenue : 0
+                          const rows: [string, string][] = [[m.onBooks ? 'On the books' : 'Revenue', usd(r)], ['Occupancy', String(m.occPct || 0) + '%'], ['ADR', '$' + tri(m).adr.toLocaleString('en-US')]]
+                          if (m.ly) rows.push(['Same month last year', usd(lyR)], ['Change', pctTxt(ch(r, lyR))])
+                          return (
+                            <ChartTip key={String(m.iso)} title={String(m.label)} rows={rows} style={{ height: '100%', display: 'flex', alignItems: 'flex-end' }}>
+                              <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex', alignItems: 'flex-end' }}>
+                                {end ? <span style={{ position: 'absolute', left: -3, right: -3, bottom: (finT.revenue / mTop) * 100 + '%', borderTop: '1.5px dashed ' + tint(0.45) }} /> : null}
+                                <span style={{ width: '100%', height: h + '%', borderRadius: '5px 5px 2px 2px', background: lit ? t.accent : tint(0.16), opacity: m.onBooks && !end ? 0.6 : 1 }} />
+                              </div>
+                            </ChartTip>
+                          )
+                        })}
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(' + months.length + ', minmax(0,1fr))', gap: 6, marginTop: 8 }}>
+                        {months.map((m: Any, i: number) => (
+                          <span key={String(m.iso)} style={{ fontSize: 9.5, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', textAlign: 'center', color: i === 0 || i === months.length - 1 ? t.ink : tint(0.45) }}>
+                            {String(m.short || '').slice(0, 3)}{i === 0 || i === months.length - 1 || String(m.iso).slice(5, 7) === '01' ? <span style={{ display: 'block', fontWeight: 500, letterSpacing: 0, color: tint(0.45), marginTop: 2 }}>{"'" + String(m.iso).slice(2, 4)}</span> : null}
+                          </span>
+                        ))}
+                      </div>
+                      <p style={{ fontSize: 11.5, color: tint(0.45), margin: '12px 0 0', lineHeight: 1.5 }}>{O('yoy_ribbon_s', 'Revenue by stay month. The dashed line is ' + mName + ' ' + lyYr + '’s final' + (y.live ? '; ' + mName + ' ' + yr + ' is still selling.' : '.'))}</p>
+                    </div>
+                  ) : null}
+                </div>
+                <ViewPick k="yoy" cur={view} choices={[['ribbon', 'With the year'], ['numbers', 'Just the month']]} />
+                <SlideNote k="yoy" />
               </Frame>
             ) })
           }

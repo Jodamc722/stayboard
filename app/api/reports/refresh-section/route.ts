@@ -27,6 +27,7 @@ import {
   resolveScope, pullReservations, metricsFor, fmtK, monthsAhead, planSectionFor, etToday, bookingsSince, lastReportDate, engineOf, calendarFor, type CalcOpts,
 } from '@/lib/owner-report'
 import { buildStatementSection } from '@/lib/statement-section'
+import { yoySection } from '@/lib/report-yoy'
 import { basisTriple, isBasis, BASIS_NOTE, type Basis } from '@/lib/basis'
 import { paceStatus } from '@/lib/pacing'
 import { hasEditCookie } from '@/lib/edit-access'
@@ -59,6 +60,7 @@ const LABEL: Record<string, string> = {
   newBookings: 'New bookings',
   calendar: 'Calendar',
   bigDates: 'Big dates',
+  yoy: 'A year apart',
 }
 /** Named refusals, so the UI can say why instead of showing a button that does nothing. */
 const NO_SOURCE: Record<string, string> = {
@@ -298,6 +300,21 @@ export async function POST(req: NextRequest) {
       }
     }
     summary = content.calendar.stays.length + ' stays across ' + content.calendar.units.length + ' units, ' + content.calendar.from + ' to ' + content.calendar.toIncl + ', as of today.'
+  }
+
+  // ── A YEAR APART (Jon, 2026-12-08) ──
+  // Recounted as of TODAY, like the calendar: "on the books" means every stay on the books right now,
+  // so the like-for-like line has to be what was booked by this same date last year. Wording someone
+  // typed over the computed headline or subtitle stays; untouched wording follows the new numbers.
+  if (section === 'yoy') {
+    const old: any = content.yoy || {}
+    const pb: Basis = isBasis(content?.basis?.snapshotPrimary) ? content.basis.snapshotPrimary : isBasis(content?.basis?.default) ? content.basis.default : 'netota'
+    const next = await yoySection(listings, from, etToday() < to ? etToday() : to, calc, pb)
+    if (!next) return NextResponse.json({ error: 'There are no stays on these units in the same month last year, so there is nothing to compare yet.' }, { status: 400 })
+    const typed = (k: 'headline' | 'subtitle', auto: 'autoHeadline' | 'autoSubtitle') => str(old[k]) && str(old[k]) !== str(old[auto]) ? str(old[k]) : ''
+    content.yoy = { ...next, headline: typed('headline', 'autoHeadline') || next.headline, subtitle: typed('subtitle', 'autoSubtitle') || next.subtitle }
+    if (Array.isArray(content.omit)) content.omit = content.omit.filter((k: any) => k !== 'yoy')
+    summary = next.label + ' against ' + next.lyLabel + ', as of ' + next.asOf + '.'
   }
 
   // ── OWNER STATEMENT ────────────────────────────────────────────────────────
