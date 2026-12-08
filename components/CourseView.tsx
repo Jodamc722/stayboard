@@ -12,6 +12,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Check, Play, FileText, ChevronRight, ChevronLeft, X, Loader2, Clock, Award, RotateCcw, PenLine, Smartphone, Circle, Lock } from 'lucide-react'
 import type { Profile, TrainingRow, Lang, Act } from '@/components/MemberProfile'
+import { AppLogo, StoreLinks, InstallGuide, InstallSheet, appOfHeading } from '@/components/InstallGuide'
 
 const serif: React.CSSProperties = { fontFamily: "'Playfair Display','Iowan Old Style','Palatino Linotype',Georgia,ui-serif,serif", letterSpacing: '-0.01em' }
 const tx = (o: { en: string | null; es: string | null }, lang: Lang) => (lang === 'es' && o.es ? o.es : o.en) || ''
@@ -54,7 +55,7 @@ const S = {
 }
 
 /** A lesson's words as a printed guide: "1. A HEADING IN CAPITALS" opens a numbered section, "•" lines are points. */
-function Prose({ text }: { text: string }) {
+function Prose({ text, lang }: { text: string; lang: Lang }) {
   type Sec = { n: string | null; head: string | null; lines: string[] }
   const secs: Sec[] = [{ n: null, head: null, lines: [] }]
   for (const raw of text.split('\n')) {
@@ -69,21 +70,29 @@ function Prose({ text }: { text: string }) {
   }
   return (
     <div className="space-y-7">
-      {secs.filter(s => s.head || s.lines.some(Boolean)).map((s, si) => (
+      {secs.filter(s => s.head || s.lines.some(Boolean)).map((s, si) => {
+        // A section about one of the four apps opens with that app's logo, and ends with how to get it.
+        const app = s.head ? appOfHeading(s.head) : null
+        const rest = app && s.head ? s.head.replace(/^\S+\s*[—–:-]*\s*/, '') : ''
+        return (
         <section key={si}>
           {s.head ? (
             <div className="flex items-center gap-3 mb-3">
-              {s.n ? <span className="shrink-0 w-8 h-8 rounded-full bg-neutral-900 text-white inline-flex items-center justify-center text-[14px] font-semibold" style={serif}>{s.n}</span> : null}
-              <h3 className="text-[19px] font-semibold text-neutral-900 leading-tight" style={serif}>{s.head}</h3>
+              {app ? <AppLogo app={app} size={40} /> : s.n ? <span className="shrink-0 w-8 h-8 rounded-full bg-neutral-900 text-white inline-flex items-center justify-center text-[14px] font-semibold" style={serif}>{s.n}</span> : null}
+              {app ? <h3 className="leading-tight"><span className="block text-[19px] font-semibold text-neutral-900" style={serif}>{app[0].toUpperCase() + app.slice(1)}</span>{rest ? <span className="block text-[13px] text-neutral-500 mt-0.5">{rest[0].toUpperCase() + rest.slice(1)}</span> : null}</h3>
+                : <h3 className="text-[19px] font-semibold text-neutral-900 leading-tight" style={serif}>{s.head}</h3>}
             </div>
           ) : null}
-          <div className={`space-y-2.5 text-[16px] leading-[1.6] text-neutral-800 ${s.n ? 'pl-11' : ''}`}>
+          <div className={`space-y-2.5 text-[16px] leading-[1.6] text-neutral-800 ${app ? 'pl-[52px]' : s.n ? 'pl-11' : ''}`}>
             {s.lines.map((l, li) => !l ? null : /^[•\-]\s/.test(l)
               ? <p key={li} className="flex gap-3"><span className="mt-[0.62em] w-1.5 h-1.5 rounded-full bg-neutral-900 shrink-0" /><span>{l.replace(/^[•\-]\s*/, '')}</span></p>
               : <p key={li} className={!s.head && si === 0 ? 'text-[17px] text-neutral-700' : ''}>{l}</p>)}
+            {app && app !== 'lighthouse' ? <StoreLinks app={app} lang={lang} /> : null}
           </div>
+          {app === 'lighthouse' ? <div className="mt-4"><InstallGuide lang={lang} /></div> : null}
         </section>
-      ))}
+        )
+      })}
     </div>
   )
 }
@@ -165,7 +174,7 @@ function Player({ item, index, total, moduleTitle, data, lang, canAct, act, onCh
                   : <div className="p-6 text-center text-white/80 text-[14px]">{t.noVideo}</div>}
               </div>
             ) : null}
-            {body ? <Prose text={body} /> : null}
+            {body ? <Prose text={body} lang={lang} /> : null}
           </> : null}
 
           {stage === 'quiz' && q ? <>
@@ -240,6 +249,7 @@ export function CourseView({ data, lang, mode, act, onChanged }: { data: Profile
   const t = S[lang]
   const canAct = mode === 'self'
   const [openId, setOpenId] = useState<string | null>(null)
+  const [guide, setGuide] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [err, setErr] = useState('')
@@ -311,12 +321,17 @@ export function CourseView({ data, lang, mode, act, onChanged }: { data: Profile
             const on = !!data.onboarding.apps[a.key]
             return (
               <button key={a.key} type="button" disabled={!!busy || !data.migrated} onClick={() => run('app:' + a.key, { action: 'app', app: a.key, on: !on })} title={a.how[lang]} className={`text-left rounded-2xl border px-3 py-2.5 transition ${on ? 'border-emerald-200 bg-emerald-50' : 'border-neutral-200 bg-white hover:border-neutral-400'}`}>
-                <span className="flex items-center gap-2"><span className={`w-5 h-5 rounded-full inline-flex items-center justify-center ${on ? 'bg-emerald-600 text-white' : 'border border-neutral-300 text-transparent'}`}>{busy === 'app:' + a.key ? <Loader2 size={11} className="animate-spin text-neutral-500" /> : <Check size={12} />}</span><span className="text-[14px] font-semibold text-neutral-900">{a.label}</span></span>
+                <span className="flex items-center gap-2"><AppLogo app={a.key} size={28} /><span className="text-[14px] font-semibold text-neutral-900 flex-1">{a.label}</span><span className={`w-5 h-5 rounded-full inline-flex items-center justify-center ${on ? 'bg-emerald-600 text-white' : 'border border-neutral-300 text-transparent'}`}>{busy === 'app:' + a.key ? <Loader2 size={11} className="animate-spin text-neutral-500" /> : <Check size={12} />}</span></span>
                 <span className="block text-[11.5px] text-neutral-500 mt-1 leading-snug line-clamp-2">{a.how[lang]}</span>
               </button>
             )
           })}
         </div>
+        <button type="button" onClick={() => setGuide(true)} className="w-full border-t border-neutral-100 px-4 py-3 flex items-center gap-3 text-left hover:bg-neutral-50">
+          <AppLogo app="lighthouse" size={28} />
+          <span className="flex-1 min-w-0"><span className="block text-[14px] font-semibold text-neutral-900">{lang === 'es' ? 'Guarda Lighthouse en tu teléfono' : 'Save Lighthouse to your phone'}</span><span className="block text-[12px] text-neutral-500">{lang === 'es' ? 'Paso a paso, iPhone y Android' : 'Step by step, iPhone and Android'}</span></span>
+          <ChevronRight size={18} className="text-neutral-300 shrink-0" />
+        </button>
       </section>
 
       {/* modules */}
@@ -362,6 +377,7 @@ export function CourseView({ data, lang, mode, act, onChanged }: { data: Profile
       </section>
       {err ? <p className="text-[13px] text-rose-600 mt-3 px-1">{err}</p> : null}
 
+      {guide ? <InstallSheet lang={lang} onClose={() => setGuide(false)} /> : null}
       {open ? <Player key={open.row.id} item={open.row} index={at} total={total} moduleTitle={open.module} data={data} lang={lang} canAct={canAct} act={act} onChanged={onChanged}
         onClose={() => setOpenId(null)} onNext={after ? () => setOpenId(after.row.id) : null} /> : null}
     </div>

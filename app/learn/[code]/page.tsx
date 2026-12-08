@@ -3,7 +3,10 @@
 import { LearnPage } from '@/components/LearnPage'
 
 export const dynamic = 'force-dynamic'
-export const metadata = { title: 'Training — Stay Hospitality' }
+// Saved to a home screen, the icon opens THIS person's page (its own manifest), under the name "Stay".
+export function generateMetadata({ params }: { params: { code: string } }) {
+  return { title: 'Stay Team Portal', manifest: `/learn/${encodeURIComponent(params.code)}/manifest.webmanifest`, appleWebApp: { capable: true, title: 'Stay', statusBarStyle: 'black' as const } }
+}
 
 export default function Learn({ params, searchParams }: { params: { code: string }; searchParams?: { preview?: string } }) {
   return <LearnPage code={params.code} preview={searchParams?.preview === '1'} />
