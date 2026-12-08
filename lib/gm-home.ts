@@ -42,7 +42,10 @@ export type GmHome = {
   at: string
   today: string
   degraded: string[]
-  listings: { summary: ListingSummary; fresh: ListingRow[]; stuck: ListingRow[]; windowDays: number } | null
+  /** Every listing with its live state and age. The dashboard counts and lists them itself (lib/gm-home-core
+   *  listingBoard) so the market and building filter apply; `summary` is the whole portfolio, for anything
+   *  that only wants the counts. */
+  listings: { rows: ListingRow[]; summary: ListingSummary; windowDays: number } | null
   onboarding: OnboardBoard | null
   queue: GmQueue
 }
@@ -83,8 +86,7 @@ async function readListings(now: string): Promise<GmHome['listings']> {
     id: r.id, name: r.name, building: r.building, market: r.market, active: r.active, listed: r.listed,
     cells: r.channels as any, createdAt: created[r.id] || null, firstBookingAt: first[r.id] || null,
   }, now, CHANNEL_LABEL))
-  const b = listingBoard(rows, NEW_LISTING_DAYS)
-  return { summary: b.summary, fresh: b.fresh.slice(0, 80), stuck: b.stuck.slice(0, 80), windowDays: NEW_LISTING_DAYS }
+  return { rows, summary: listingBoard(rows, NEW_LISTING_DAYS).summary, windowDays: NEW_LISTING_DAYS }
 }
 
 async function readOnboarding(today: string): Promise<OnboardBoard> {
@@ -149,4 +151,4 @@ async function assemble(): Promise<GmHome> {
   return { ok: true, at, today, degraded, listings, onboarding, queue }
 }
 
-export const buildGmHome = unstable_cache(assemble, ['gm-home-v1'], { tags: [GM_HOME_TAG], revalidate: 300 })
+export const buildGmHome = unstable_cache(assemble, ['gm-home-v2'], { tags: [GM_HOME_TAG], revalidate: 300 })
