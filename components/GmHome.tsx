@@ -210,6 +210,8 @@ export function GmHome({ dateLabel }: { dateLabel: string }) {
   const R = useMemo(() => { const m: Record<string, KpiRow> = {}; for (const r of rows) m[r.key] = r; return m }, [rows])
   const W = kpi.d?.window
   const words = W && W.prevDays ? `vs the prior ${W.prevDays} days` : 'vs the prior period'
+  // On a card the same thing, shorter, so it is never cut off.
+  const cardWords = W && W.prevDays ? `vs prior ${W.prevDays} days` : 'vs prior period'
   const sig = useMemo(() => signals(rows, words), [rows, words])
   const read = useMemo(() => readout(rows, words), [rows, words])
   const tabRows = (t: TabKey) => rows.filter(r => r.tab === t)
@@ -462,7 +464,7 @@ export function GmHome({ dateLabel }: { dateLabel: string }) {
                   className={CARD + ' flex flex-col items-stretch justify-start text-left px-3.5 pt-3 pb-2 min-w-0 transition-colors ' + (on ? 'border-ink ring-1 ring-ink' : 'hover:border-ink/40')}>
                   <div className={EYEBROW + ' truncate'}>{r.label}</div>
                   <div className={'leading-none font-bold tabular-nums text-ink mt-2 whitespace-nowrap ' + (wait === 'hidden' ? 'text-[15px] text-muted font-semibold' : 'text-[27px]')}>{wait ?? fmtValue(r.fmt, r.value)}</div>
-                  <div className="text-[11.5px] mt-1.5 min-h-[17px] truncate">{wait ? null : r.delta != null ? <Change row={r} words={words} /> : <span className="text-muted">no earlier period to compare</span>}</div>
+                  <div className="text-[11.5px] mt-1.5 min-h-[17px] truncate">{wait ? null : r.delta != null ? <span title={words}><Change row={r} words={cardWords} /></span> : <span className="text-muted">nothing earlier to compare</span>}</div>
                   {anyCardTarget ? <div className="text-[11.5px] min-h-[17px] truncate">{r.target != null && !wait ? <TargetMark row={r} /> : null}</div> : null}
                   <div className="mt-auto pt-1.5 -mx-1"><Spark cur={ln.cur} prev={ln.prev} zero={m.zero} tone={r.trend === 1 ? 'good' : r.trend === -1 ? 'bad' : 'ink'} title={`${r.label} ${GRAIN_WORD[grain]}, ${fmtDay(from)} to ${fmtDay(to)}${ln.prev.some(v => v != null) ? '; the dashed line is the period before' : ''}`} /></div>
                 </button>
