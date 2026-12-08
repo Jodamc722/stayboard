@@ -206,8 +206,23 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
       // or, when it holds only this room, end it the night before the stay.
       const base = { roomBlockID: b.id, roomBlockReason: b.reason.slice(0, 120), startDate: b.start, endDate: iso(ms(b.end) + DAY) }
       const original = async () => ({ ...base, ...roomParams(await sourceRooms(b.roomIds)) })
-      if (others.length) lift.push({ what: `take this room off started block "${b.reason}" ${b.start} to ${b.end} (keeps the other ${others.length} room ids)`, run: async () => cbPutV('v1.3', 'putRoomBlock', { ...base, ...roomParams(await sourceRooms(others)) }), undo: async () => cbPutV('v1.3', 'putRoomBlock', await original()) })
-      else if (b.start < p.checkIn) lift.push({ what: `end started block "${b.reason}" ${b.start} to ${b.end} on ${before} instead`, run: async () => cbPutV('v1.3', 'putRoomBlock', { ...(await original()), endDate: p.checkIn }), undo: async () => cbPutV('v1.3', 'putRoomBlock', await original()) })
+      // Cloudbeds answers OK to a room change on a started block without always making it, so check, and fall back
+      // to ending the block the night before the stay (its other rooms only lose nights already past, put back from today on).
+      const clear = async () => !(await cbBlocks(p.checkIn, lastNight)).some(x => x.id === b.id && x.start <= lastNight && x.end >= p.checkIn && x.roomIds.some(id => mine.includes(id)))
+      if (others.length || b.start < p.checkIn) lift.push({
+        what: others.length ? `take this room off started block "${b.reason}" ${b.start} to ${b.end}${b.start < p.checkIn ? `, or else end it on ${before}` : ''}` : `end started block "${b.reason}" ${b.start} to ${b.end} on ${before} instead`,
+        run: async () => {
+          if (others.length) { await cbPutV('v1.3', 'putRoomBlock', { ...base, ...roomParams(await sourceRooms(others)) }); if (await clear()) return }
+          if (b.start < p.checkIn) {
+            await cbPutV('v1.3', 'putRoomBlock', { ...(await original()), endDate: p.checkIn })
+            if (others.length) { const f = p.checkIn > today ? p.checkIn : today; if (b.end >= f) await blockRooms(others, f, b.end, b.reason) }
+            if (await clear()) return
+          }
+          await cbPutV('v1.3', 'putRoomBlock', await original()).catch(() => {})
+          throw new Error(`Cloudbeds kept this room on started block "${b.reason}" ${b.start} to ${b.end}; a person takes it off in Cloudbeds`)
+        },
+        undo: async () => cbPutV('v1.3', 'putRoomBlock', await original()),
+      })
       else return { ok: false, plan: p, error: `block "${b.reason}" ${b.start} to ${b.end} started on the stay's first night and Cloudbeds can't remove a started block; a person removes this room from it first` }
       const after0 = p.checkOut > today ? p.checkOut : today
       if (b.end > lastNight && b.end >= after0) putBack.push({ what: `put "${b.reason}" back on this room ${after0} to ${b.end}`, run: () => isOurs(b.reason) ? cbBlockRoom(p.virtualId!, after0, b.end, b.reason) : blockRooms(b.roomIds.filter(id => mine.includes(id)), after0, b.end, b.reason) })
