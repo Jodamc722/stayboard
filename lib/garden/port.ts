@@ -181,8 +181,12 @@ export async function airbnbRate(roomTypeID: string, from: string, to: string): 
 
 /** Every rate plan on a room type, to see what Cloudbeds offers. */
 export async function ratePlans(roomTypeID: string, from: string, to: string) {
-  const { data } = await cbGetV<any>('v1.3', 'getRatePlans', { startDate: from, endDate: to, roomTypeID })
-  return (Array.isArray(data) ? data : []).filter((rp: any) => !roomTypeID || s(rp.roomTypeID) === roomTypeID).map((rp: any) => ({ rateID: s(rp.rateID), ratePlanID: s(rp.ratePlanID), public: s(rp.ratePlanNamePublic), private: s(rp.ratePlanNamePrivate), roomTypeID: s(rp.roomTypeID), derived: !!rp.isDerived }))
+  const { data } = await cbGetV<any>('v1.3', 'getRatePlans', { startDate: from, endDate: to, roomTypeID, detailedRates: true })
+  return (Array.isArray(data) ? data : []).filter((rp: any) => !roomTypeID || s(rp.roomTypeID) === roomTypeID).map((rp: any) => ({
+    rateID: s(rp.rateID), ratePlanID: s(rp.ratePlanID), public: s(rp.ratePlanNamePublic), private: s(rp.ratePlanNamePrivate), roomTypeID: s(rp.roomTypeID), derived: !!rp.isDerived,
+    available: rp.roomsAvailable ?? null, total: rp.totalRate ?? null, raw: Object.fromEntries(Object.entries(rp).filter(([k]) => k !== 'roomRateDetailed')),
+    days: (Array.isArray(rp.roomRateDetailed) ? rp.roomRateDetailed : []).map((d: any) => ({ date: d.date, rate: d.rate, available: d.roomsAvailable, minLos: d.minLos, maxLos: d.maxLos, cta: d.closedToArrival, ctd: d.closedToDeparture, closed: d.closed ?? d.isClosed ?? null })),
+  }))
 }
 
 /** Move a reservation already ported onto the Airbnb rate plan, then bring its total back to the payout. */
