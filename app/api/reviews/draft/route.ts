@@ -25,7 +25,7 @@ import { aiFetch } from '@/lib/ai-usage'
 import { isDepartureCleanName } from '@/lib/breezeway'
 import { REVIEW_REPLY_SYSTEM, ratingBand, strategyLine, ratingLineFor, handoffLine } from '@/lib/review-reply-prompt'
 import { firstNameOf, lintReply, openerOf, subScoresOf, plainTag, styleFlags } from '@/lib/review-playbook'
-import { pickShape, closingLine, overusedPhrases, overusedIn, replyFactsBlock, relevantFacts } from '@/lib/review-voice-rules'
+import { pickShape, closingLine, overusedPhrases, overusedIn, replyFactsBlock, relevantFacts, signReply, replyFirstName, HOUSE_SIGN_OFF } from '@/lib/review-voice-rules'
 import { buildingFactsFor } from '@/lib/building-facts'
 
 export const dynamic = 'force-dynamic'
@@ -242,13 +242,14 @@ export async function POST(req: NextRequest) {
 
   // What our own row holds for this review: the category scores and the private feedback. Read here
   // rather than trusted from the browser. Absent on Vrbo and on older rows — then nothing is added.
+  let guestName = typeof guest === 'string' ? guest : ''
   let catsLine = ''
   let privateFeedback = ''
   let reviewDay = ''
   if (reviewId) {
     try {
       const { data: rv, error } = await supabaseAdmin().from('guesty_reviews')
-        .select('id,created_at,cats:raw->rawReview->category_ratings,priv:raw->rawReview->>private_feedback,scoring:raw->rawReview->scoring')
+        .select('id,created_at,guest_name,res:raw->>reservationId,cats:raw->rawReview->category_ratings,priv:raw->rawReview->>private_feedback,scoring:raw->rawReview->scoring')
         .eq('id', reviewId).maybeSingle()
       if (!error && rv) {
         const subs = subScoresOf((rv as any).cats, (rv as any).scoring)
@@ -260,6 +261,14 @@ export async function POST(req: NextRequest) {
         }
         privateFeedback = String((rv as any).priv || '').trim().slice(0, 800)
         reviewDay = String((rv as any).created_at || '').slice(0, 10)
+        // THE GUEST'S NAME (2026-12-08, Jon: "professional but personal"). Airbnb and Vrbo reviews arrive
+        // with no name, so 9 replies in 10 went out without one. The booking has it.
+        if (!String(guestName || '').trim() && (rv as any).res) {
+          try {
+            const { data: res } = await supabaseAdmin().from('guesty_reservations').select('guest_name').eq('id', String((rv as any).res)).maybeSingle()
+            guestName = String((res as any)?.guest_name || '').trim()
+          } catch { /* no name: the reply simply uses none */ }
+        }
       }
     } catch { /* drafted from the public review alone */ }
   }
@@ -286,7 +295,7 @@ export async function POST(req: NextRequest) {
   const ratingNum: number | null = rating == null || rating === '' || !Number.isFinite(Number(rating)) ? null : Number(rating)
   const reviewText = String(content || '').slice(0, 1500)
   const band = ratingBand(ratingNum, channel)
-  const first = firstNameOf(typeof guest === 'string' ? guest : '')
+  const first = replyFirstName(guestName) || (guestName ? '' : firstNameOf(typeof guest === 'string' ? guest : ''))
 
   // Openings to stay away from: what we posted lately, plus the drafts already sitting in this
   // person's queue (sent by the page), so a "Draft all" run does not write the same line ten times.
@@ -305,7 +314,7 @@ export async function POST(req: NextRequest) {
 
   const userMsg =
     `Channel: ${channel || 'unknown'}\n` +
-    `Guest: ${guest || 'the guest'}\n` +
+    `Guest: ${first || 'the guest'}\n` +
     (first ? `First name: ${first}\n` : '') +
     `Rating: ${ratingLineFor(ratingNum, channel)}\n` +
     `Strategy: ${strategyLine(band, !!reviewText.trim())}\n` +
@@ -394,7 +403,8 @@ export async function POST(req: NextRequest) {
         if (better && score(better) < style.length) out = better
       } catch { /* the first draft stands */ }
     }
-    const finalText = hv ? applyHostVoice(weNotThem(out), hv, 'review') : weNotThem(out)
+    // ONE SIGNATURE, ALWAYS (Jon, 2026-12-08): "— Stay Hospitality", or the home's own hosts (Boynton).
+    const finalText = signReply(hv ? applyHostVoice(weNotThem(out), hv, 'review') : weNotThem(out), hv ? hv.signOff : HOUSE_SIGN_OFF)
     return NextResponse.json({
       draft: finalText,
       band,
