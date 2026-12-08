@@ -150,6 +150,21 @@ async function sourceRooms(ids: string[]): Promise<string[]> {
 }
 const roomParams = (ids: string[]) => Object.fromEntries(ids.map((id, i) => [`rooms[${i}][roomID]`, id]))
 
+const OTA: Record<string, string> = { airbnb: 'Airbnb', airbnb2: 'Airbnb', 'booking.com': 'Booking.com', expedia: 'Expedia', 'hotels.com': 'Hotels.com', vrbo: 'Vrbo', homeaway: 'Vrbo', 'homeaway ca': 'Vrbo', website: 'Direct (website)', direct: 'Direct', whimstay: 'Whimstay', agoda: 'Agoda', hoteltonight: 'HotelTonight' }
+function otaNote(p: { channel: string; code: string; payout: number | null }): string {
+  const ota = OTA[p.channel.toLowerCase()] || p.channel || 'unknown channel'
+  return `OTA: ${ota} · confirmation ${p.code} · booked on the AIRBNB rate plan for every channel · total = ${ota} payout${p.payout != null ? ` $${p.payout.toFixed(2)}` : ''} · ported from Guesty`
+}
+/** Add the OTA note to a reservation already ported. */
+export async function portNote(guestyId: string) {
+  const rec = (await state()).done[guestyId]
+  if (!rec?.cloudbedsId) return { ok: false, error: 'not ported yet' }
+  const p = (await portPlans(0, guestyId))[0]
+  if (!p) return { ok: false, error: 'no such Botanica booking in Guesty' }
+  await cbPostV('v1.3', 'postReservationNote', { reservationID: rec.cloudbedsId, reservationNote: otaNote(p) })
+  return { ok: true, cloudbedsId: rec.cloudbedsId, note: otaNote(p) }
+}
+
 async function readRes(cbId: string): Promise<any> { const { data } = await cbGetV<any>('v1.3', 'getReservation', { reservationID: cbId }); return data || {} }
 function assignedRooms(d: any): string[] { return (Array.isArray(d?.assigned) ? d.assigned : []).map((a: any) => s(a.roomID)).filter(Boolean) }
 
@@ -181,8 +196,12 @@ export async function airbnbRate(roomTypeID: string, from: string, to: string): 
 
 /** Every rate plan on a room type, to see what Cloudbeds offers. */
 export async function ratePlans(roomTypeID: string, from: string, to: string) {
-  const { data } = await cbGetV<any>('v1.3', 'getRatePlans', { startDate: from, endDate: to, roomTypeID })
-  return (Array.isArray(data) ? data : []).filter((rp: any) => !roomTypeID || s(rp.roomTypeID) === roomTypeID).map((rp: any) => ({ rateID: s(rp.rateID), ratePlanID: s(rp.ratePlanID), public: s(rp.ratePlanNamePublic), private: s(rp.ratePlanNamePrivate), roomTypeID: s(rp.roomTypeID), derived: !!rp.isDerived }))
+  const { data } = await cbGetV<any>('v1.3', 'getRatePlans', { startDate: from, endDate: to, roomTypeID, detailedRates: true })
+  return (Array.isArray(data) ? data : []).filter((rp: any) => !roomTypeID || s(rp.roomTypeID) === roomTypeID).map((rp: any) => ({
+    rateID: s(rp.rateID), ratePlanID: s(rp.ratePlanID), public: s(rp.ratePlanNamePublic), private: s(rp.ratePlanNamePrivate), roomTypeID: s(rp.roomTypeID), derived: !!rp.isDerived,
+    available: rp.roomsAvailable ?? null, total: rp.totalRate ?? null, raw: Object.fromEntries(Object.entries(rp).filter(([k]) => k !== 'roomRateDetailed')),
+    days: (Array.isArray(rp.roomRateDetailed) ? rp.roomRateDetailed : []).map((d: any) => ({ date: d.date, rate: d.rate, available: d.roomsAvailable, minLos: d.minLos, maxLos: d.maxLos, cta: d.closedToArrival, ctd: d.closedToDeparture, closed: d.closed ?? d.isClosed ?? null })),
+  }))
 }
 
 /** Move a reservation already ported onto the Airbnb rate plan, then bring its total back to the payout. */
@@ -321,6 +340,7 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
   if (p.booked) params.dateCreated = `${p.booked} 12:00:00`
   const after = [
     `rate plan: ${rate.name} (${rate.rateID})`,
+    `note: ${otaNote(p)}`,
     `assign virtual room ${p.room} (${p.virtualId})`,
     `rate adjustment so the room charges equal the payout $${p.payout?.toFixed(2) ?? '?'}`,
     ...(pay ? [`record payment $${p.payout!.toFixed(2)} as "${pay}" (paid by the channel, stay of ${p.checkIn})`] : ['no payment yet (stay not started)']),
@@ -347,6 +367,8 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
     return { ok: false, plan: p, error: `Cloudbeds refused the reservation: ${msg(e)}`, notes }
   }
   for (const w of putBack) await w.run().catch(x => notes.push(`COULD NOT ${w.what}: ${msg(x)}`))
+  // Every channel goes on the AIRBNB rate plan (Jon 2026-12-08), so a note says which OTA it really came from.
+  await cbPostV('v1.3', 'postReservationNote', { reservationID: cbId, reservationNote: otaNote(p) }).catch((e: any) => notes.push(`OTA note not added: ${msg(e)}`))
   // A type with one room books straight into it; only move it when Cloudbeds put it somewhere else.
   const where = await readRes(cbId).then(d => assignedRooms(d)).catch(() => [] as string[])
   if (!where.includes(p.virtualId!)) {

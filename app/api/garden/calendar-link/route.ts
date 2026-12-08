@@ -13,7 +13,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireGarden } from '@/lib/garden/access'
 import * as L from '@/lib/garden/calendar-link'
-import { portPlans, portOne, paymentMethods, portSettle, portRatePlan, ratePlans, portRebook } from '@/lib/garden/port'
+import { portPlans, portOne, paymentMethods, portSettle, portRatePlan, ratePlans, portRebook, portNote } from '@/lib/garden/port'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -38,6 +38,7 @@ export async function POST(req: NextRequest) {
     if (op === 'port_rates') return NextResponse.json({ ok: true, plans: await ratePlans(String(b?.roomTypeID || ''), String(b?.from || ''), String(b?.to || '')) })
     if (op === 'port_rateplan') return NextResponse.json(await portRatePlan(String(b?.guestyId || ''), by))
     if (op === 'port_rebook') return NextResponse.json(await portRebook(String(b?.guestyId || ''), by))
+    if (op === 'port_note') return NextResponse.json(await portNote(String(b?.guestyId || '')))
     if (op === 'port_settle') return NextResponse.json(await portSettle(String(b?.guestyId || ''), by))
     if (op === 'port_methods') return NextResponse.json({ ok: true, ...(await paymentMethods()) })
     if (op === 'port') return NextResponse.json(await portOne(String(b?.guestyId || ''), by, { dry: !!b?.dry, paymentType: b?.paymentType ? String(b.paymentType) : undefined }))
