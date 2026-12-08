@@ -168,6 +168,43 @@ async function settleTotal(cbId: string, p: { payout: number | null; code: strin
   return { charged, adjusted: cut }
 }
 
+/**
+ * The Airbnb rate plan on a room type (Jason 2026-12-08: imports go on the Airbnb rate plan, never Base Rate).
+ * No Airbnb plan → error, never a silent fall back to Base Rate.
+ */
+export async function airbnbRate(roomTypeID: string, from: string, to: string): Promise<{ rateID: string; name: string } | null> {
+  const { data } = await cbGetV<any>('v1.3', 'getRatePlans', { startDate: from, endDate: to, roomTypeID })
+  const plans = (Array.isArray(data) ? data : []).filter((rp: any) => s(rp.roomTypeID) === roomTypeID)
+  const hit = plans.find((rp: any) => /airbnb/i.test(`${s(rp.ratePlanNamePublic)} ${s(rp.ratePlanNamePrivate)}`))
+  return hit ? { rateID: s(hit.rateID), name: s(hit.ratePlanNamePublic || hit.ratePlanNamePrivate) } : null
+}
+
+/** Every rate plan on a room type, to see what Cloudbeds offers. */
+export async function ratePlans(roomTypeID: string, from: string, to: string) {
+  const { data } = await cbGetV<any>('v1.3', 'getRatePlans', { startDate: from, endDate: to, roomTypeID })
+  return (Array.isArray(data) ? data : []).filter((rp: any) => !roomTypeID || s(rp.roomTypeID) === roomTypeID).map((rp: any) => ({ rateID: s(rp.rateID), ratePlanID: s(rp.ratePlanID), public: s(rp.ratePlanNamePublic), private: s(rp.ratePlanNamePrivate), roomTypeID: s(rp.roomTypeID), derived: !!rp.isDerived }))
+}
+
+/** Move a reservation already ported onto the Airbnb rate plan, then bring its total back to the payout. */
+export async function portRatePlan(guestyId: string, by: string) {
+  const st = await state(), rec = st.done[guestyId]
+  if (!rec?.cloudbedsId) return { ok: false, error: 'not ported yet' }
+  const p = (await portPlans(0, guestyId))[0]
+  if (!p) return { ok: false, error: 'no such Botanica booking in Guesty' }
+  const rate = await airbnbRate(p.virtualTypeId!, p.checkIn, iso(ms(p.checkOut) - DAY))
+  if (!rate) return { ok: false, error: `no Airbnb rate plan on room type ${p.room} in Cloudbeds` }
+  const d = await readRes(rec.cloudbedsId)
+  const sub = s((Array.isArray(d?.assigned) && d.assigned[0]?.subReservationID) || (Array.isArray(d?.unassigned) && d.unassigned[0]?.subReservationID))
+  try {
+    await cbPutV('v1.3', 'putReservation', { reservationID: rec.cloudbedsId, sendStatusChangeEmail: false, 'rooms[0][subReservationID]': sub || undefined, 'rooms[0][roomTypeID]': p.virtualTypeId!, 'rooms[0][checkinDate]': p.checkIn, 'rooms[0][checkoutDate]': p.checkOut, 'rooms[0][adults]': p.adults, 'rooms[0][children]': p.children, 'rooms[0][rateID]': rate.rateID })
+  } catch (e: any) { return { ok: false, cloudbedsId: rec.cloudbedsId, rate, error: `Cloudbeds would not change the rate plan: ${msg(e)}` } }
+  const after = await readRes(rec.cloudbedsId)
+  const r = await settleTotal(rec.cloudbedsId, p).catch((e: any) => ({ charged: null, adjusted: null, error: msg(e) }))
+  const balance = money((await readRes(rec.cloudbedsId))?.balance)
+  await remember(guestyId, { ...rec, by, balance, at: new Date().toISOString(), notes: [rec.notes, `rate plan → ${rate.name}`].filter(Boolean).join(' · ') })
+  return { ok: true, cloudbedsId: rec.cloudbedsId, rate, roomsNow: (after?.assigned || after?.unassigned || []).map((a: any) => ({ rateID: a.rateID ?? a.roomRateID, plan: a.ratePlanName ?? a.rateName })), ...r, balance }
+}
+
 /** Re-settle a reservation already ported (e.g. the first 6103 test, whose adjustment went the wrong way). */
 export async function portSettle(guestyId: string, by: string) {
   const st = await state(), rec = st.done[guestyId]
@@ -235,18 +272,21 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
     if (b.end > lastNight && b.end >= after0) putBack.push({ what: `put "${b.reason}" back on this room ${after0} to ${b.end}`, run: () => isOurs(b.reason) ? cbBlockRoom(p.virtualId!, after0, b.end, b.reason) : blockRooms(b.roomIds.filter(id => mine.includes(id)), after0, b.end, b.reason) })
   }
 
+  const rate = await airbnbRate(p.virtualTypeId!, p.checkIn, lastNight)
+  if (!rate) return { ok: false, plan: p, error: `no Airbnb rate plan on room type ${p.room} in Cloudbeds; not importing on Base Rate` }
   const params: Record<string, string | number | boolean> = {
     sourceID: p.source.id, thirdPartyIdentifier: p.code, startDate: p.checkIn, endDate: p.checkOut,
     guestFirstName: p.firstName, guestLastName: p.lastName || '-', guestCountry: 'US', guestZip: '',
     // Cloudbeds requires an email; Airbnb often shares none. A Stay-domain stand-in keeps any Cloudbeds mail off strangers' inboxes.
     guestEmail: p.email || `noemail+${(p.code || p.guestyId).replace(/[^A-Za-z0-9-]/g, '')}@stay-hospitality.com`, guestPhone: p.phone || '',
-    'rooms[0][roomTypeID]': p.virtualTypeId!, 'rooms[0][quantity]': 1,
+    'rooms[0][roomTypeID]': p.virtualTypeId!, 'rooms[0][quantity]': 1, 'rooms[0][roomRateID]': rate.rateID,
     'adults[0][roomTypeID]': p.virtualTypeId!, 'adults[0][quantity]': p.adults,
     'children[0][roomTypeID]': p.virtualTypeId!, 'children[0][quantity]': p.children,
     paymentMethod: 'cash', sendEmailConfirmation: false,
   }
   if (p.booked) params.dateCreated = `${p.booked} 12:00:00`
   const after = [
+    `rate plan: ${rate.name} (${rate.rateID})`,
     `assign virtual room ${p.room} (${p.virtualId})`,
     `rate adjustment so the room charges equal the payout $${p.payout?.toFixed(2) ?? '?'}`,
     ...(pay ? [`record payment $${p.payout!.toFixed(2)} as "${pay}" (paid by the channel, stay of ${p.checkIn})`] : ['no payment yet (stay not started)']),
