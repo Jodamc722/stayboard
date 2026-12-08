@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { MemberProfile, type Profile, type Lang } from '@/components/MemberProfile'
+import { Avatar } from '@/components/MemberAbout'
 
 const BAD = { en: 'This link is not valid. Ask your supervisor for a new one.', es: 'Este enlace no es válido. Pide uno nuevo a tu supervisor.' }
 const serif: React.CSSProperties = { fontFamily: "'Playfair Display','Iowan Old Style','Palatino Linotype',Georgia,ui-serif,serif", letterSpacing: '-0.01em' }
@@ -26,21 +27,28 @@ export function LearnPage({ code, preview = false }: { code: string; preview?: b
     return j
   }, [url, preview])
 
+  // FAST OPEN (Jon, 2026-12-07: "need faster loading"): the page they saw last time shows at once from this
+  // phone, and the fresh one replaces it a moment later. A manager's preview never reads or leaves a copy.
+  const store = 'portal:' + code
   const load = useCallback(async (first = false) => {
+    if (first && !preview) {
+      try { const hit = JSON.parse(window.localStorage.getItem(store) || 'null'); if (hit?.ok && hit.person) { setData(hit); setLang(hit.person.lang === 'es' ? 'es' : 'en'); setLoading(false) } } catch { /* no saved copy */ }
+    }
     try {
       const r = await fetch(url + (preview ? '?preview=1' : ''), { cache: 'no-store' })
       const j = await r.json()
       if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`)
-      setData(j)
+      setData(j); setErr('')
       if (first) setLang(j.person?.lang === 'es' ? 'es' : 'en')
+      if (!preview) { try { window.localStorage.setItem(store, JSON.stringify(j)) } catch { /* storage full or off */ } }
     } catch (e: any) { setErr(e?.message || String(e)) } finally { setLoading(false) }
-  }, [url, preview])
+  }, [url, preview, store])
   useEffect(() => { load(true) }, [load])
 
   const pickLang = (l: Lang) => { setLang(l); act({ action: 'lang', lang: l }).catch(() => {}) }
 
   if (loading) return <div className="min-h-[100dvh] bg-[#f6f4ef] flex items-center justify-center text-neutral-500"><Loader2 className="animate-spin" /></div>
-  if (err || !data) return <div className="min-h-[100dvh] bg-[#f6f4ef] px-6 py-16 text-center text-[15px] text-neutral-700">{BAD.en}<br /><span className="text-neutral-500">{BAD.es}</span></div>
+  if (!data) return <div className="min-h-[100dvh] bg-[#f6f4ef] px-6 py-16 text-center text-[15px] text-neutral-700">{BAD.en}<br /><span className="text-neutral-500">{BAD.es}</span></div>
 
   return (
     <div className="min-h-[100dvh] bg-[#f5f5f3] text-neutral-900" style={{ fontFamily: "'Montserrat',system-ui,sans-serif" }}>
@@ -55,9 +63,12 @@ export function LearnPage({ code, preview = false }: { code: string; preview?: b
       </div>
       <div className="max-w-md mx-auto px-4 py-5 pb-16">
         <div className="flex items-start justify-between gap-3 mb-4">
-          <div className="min-w-0">
-            <h1 className="text-[26px] font-bold leading-tight" style={serif}>{lang === 'es' ? 'Hola' : 'Hi'}, {data.person.name.split(' ')[0]}</h1>
+          <div className="min-w-0 flex items-center gap-3">
+            <Avatar url={data.portal?.about?.photoUrl} name={data.person.name} size={52} dark />
+            <div className="min-w-0">
+            <h1 className="text-[26px] font-bold leading-tight" style={serif}>{lang === 'es' ? 'Hola' : 'Hi'}, {data.portal?.about?.answers?.nickname || data.person.name.split(' ')[0]}</h1>
             <p className="text-[13px] text-neutral-500 mt-0.5">{[data.portal?.details?.title || data.onboarding.trackLabel, data.person.market].filter(Boolean).join(' · ') || 'Stay Hospitality'}</p>
+            </div>
           </div>
           <div className="inline-flex rounded-xl border border-neutral-300 overflow-hidden text-[12.5px] font-bold shrink-0">
             {(['en', 'es'] as Lang[]).map(l => <button key={l} type="button" onClick={() => pickLang(l)} className={`px-3 py-1.5 ${lang === l ? 'bg-neutral-900 text-white' : 'bg-white text-neutral-500'}`}>{l === 'en' ? 'EN' : 'ES'}</button>)}

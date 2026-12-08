@@ -4,12 +4,13 @@
 // capability; nothing here can list other people or the library.
 //
 //   GET                               their profile (lib/team-member profileFor, manager: false)
-//   POST { action, ... }              complete · view · lang · quiz · app · sign · doc.sign · doc.add
+//   POST { action, ... }              complete · view · lang · quiz · app · sign · doc.sign · doc.add ·
+//                                     about.save · photo.sign · photo.done
 import { NextRequest, NextResponse } from 'next/server'
 import { personByCode, recordView, updatePerson } from '@/lib/training'
 import { profileFor, markDone, submitQuiz, setApp, signHandbook, logActivity } from '@/lib/team-member'
 
-import { signDocUpload, addDoc } from '@/lib/team-portal'
+import { signDocUpload, addDoc, saveAbout, signPhotoUpload, setPhoto } from '@/lib/team-portal'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -68,6 +69,19 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
       }
       case 'doc.add': {
         const r = await addDoc(p.key, body.doc || {}, p.name, true)
+        return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+      }
+      // About me (favorite snack, birthday, start date…) and their photo.
+      case 'about.save': {
+        const r = await saveAbout(p.key, { answers: body.answers, birthday: body.birthday, hiredOn: body.hiredOn }, p.name, true)
+        return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+      }
+      case 'photo.sign': {
+        const r = await signPhotoUpload(p.key)
+        return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+      }
+      case 'photo.done': {
+        const r = await setPhoto(p.key, String(body.path || ''), p.name, true)
         return NextResponse.json(r, { status: r.ok ? 200 : 400 })
       }
       default:

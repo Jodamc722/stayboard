@@ -14,13 +14,14 @@
 //     details.save   { personKey, details }                                       title, agency, hire date, birthday, phone, email, notes
 //     details.fill                                                               fill what is empty from the roster + Homebase
 //     doc.sign / doc.add / doc.share / doc.remove                                their files (private bucket)
+//     about.save / photo.sign / photo.done                                        the questionnaire and their photo, filled in for them
 //     schedule.push  { weekStart, market }                                         the week shows on their pages + emails
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { personByKey } from '@/lib/training'
 import { profileFor, onboard, onboardMany, inviteMany, sendInvite, setApp, retrain, saveQuiz, quizzesFor, pushSchedule, pushesFor } from '@/lib/team-member'
 
-import { saveDetails, fillDetails, signDocUpload, addDoc, setDocShared, removeDoc, teamOverview } from '@/lib/team-portal'
+import { saveDetails, fillDetails, signDocUpload, addDoc, setDocShared, removeDoc, teamOverview, saveAbout, signPhotoUpload, setPhoto } from '@/lib/team-portal'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -74,6 +75,9 @@ export async function POST(req: NextRequest) {
       case 'doc.add': return reply(await addDoc(String(body.personKey || ''), body.doc || {}, by, false))
       case 'doc.share': return reply(await setDocShared(String(body.personKey || ''), String(body.id || ''), body.shared === true))
       case 'doc.remove': return reply(await removeDoc(String(body.personKey || ''), String(body.id || ''), by))
+      case 'about.save': return reply(await saveAbout(String(body.personKey || ''), { answers: body.answers, birthday: body.birthday, hiredOn: body.hiredOn }, by, false))
+      case 'photo.sign': return reply(await signPhotoUpload(String(body.personKey || '')))
+      case 'photo.done': return reply(await setPhoto(String(body.personKey || ''), String(body.path || ''), by, false))
       case 'quiz.save': return reply(await saveQuiz(String(body.itemId || ''), body.questions, by))
       case 'schedule.push': return reply(await pushSchedule(String(body.weekStart || ''), String(body.market || ''), by))
       default: return bad('Unknown action.')

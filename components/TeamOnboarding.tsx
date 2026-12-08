@@ -51,12 +51,14 @@ export function ProfileSheet({ personKey, items, onClose, say }: { personKey: st
       const j = await r.json()
       if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`)
       setData(j); setErr('')
+      try { window.sessionStorage.setItem('member:' + personKey, JSON.stringify(j)) } catch { /* storage off */ }
     } catch (e: any) { setErr(e?.message || String(e)) }
   }, [personKey])
-  useEffect(() => { load() }, [load])
+  // Opened this person already in this sitting: show that at once, then the fresh read replaces it.
+  useEffect(() => { try { const hit = JSON.parse(window.sessionStorage.getItem('member:' + personKey) || 'null'); if (hit?.ok) setData(hit) } catch { /* nothing kept */ } load() }, [load, personKey])
   // The manager acts for the person only where it makes sense (ticking an app); quizzes and the signature stay theirs.
   const act = async (body: Record<string, any>) => {
-    if (body.action === 'app' || body.action === 'details.save' || String(body.action).indexOf('doc.') === 0) return member({ ...body, personKey })
+    if (body.action === 'app' || body.action === 'details.save' || /^(doc|about|photo)\./.test(String(body.action))) return member({ ...body, personKey })
     throw new Error('Only they can do that, from their own page.')
   }
   const invite = async () => {

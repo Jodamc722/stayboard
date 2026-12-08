@@ -24,12 +24,48 @@ import { getTimecards } from './homebase-labor'
 import { listPeople, listAssignments } from './training'
 import { isDepartureCleanName } from './breezeway'
 import type { TaskRow } from './team-member'
+import { getSetting } from './app-settings'
+import { HISTORY_RULES } from './history'
 
 const str = (v: any) => (v == null ? '' : String(v))
 const clean = (v: any, n: number) => str(v).replace(/\s+/g, ' ').trim().slice(0, n)
 const isMissing = (e: any) => !!e && /does not exist|schema cache|could not find/i.test(str(e.message))
 export const DOC_BUCKET = 'team-docs'
 const DOC_MAX = 25 * 1024 * 1024
+
+// ---------------------------------------------------------------- a short server cache
+// Jon, 2026-12-07: "Need faster loading." A person's page waited on Homebase (fourteen days of shifts, three
+// weeks of punches) and on ninety days of Breezeway inspections every time a cold server answered. Those reads
+// are the same for everyone, so they are kept: in this server's memory, and in the app_cache table so the next
+// cold server starts from it. Anything older than its time limit is rebuilt. A failed build is never kept.
+const _mem: Record<string, { at: number; v: any }> = {}
+export async function cached<T>(key: string, ttlMs: number, build: () => Promise<T>): Promise<T> {
+  const m = _mem[key]
+  if (m && Date.now() - m.at < ttlMs) return m.v as T
+  try {
+    const { data } = await supabaseAdmin().from('app_cache').select('value,at').eq('key', key).maybeSingle()
+    const at = data ? new Date(str((data as any).at)).getTime() : 0
+    if (data && Date.now() - at < ttlMs) { _mem[key] = { at, v: (data as any).value }; return (data as any).value as T }
+  } catch { /* no cache table yet: build */ }
+  const v = await build()
+  _mem[key] = { at: Date.now(), v }
+  try {
+    await supabaseAdmin().from('app_cache').upsert({ key, value: v as any, at: new Date().toISOString() }, { onConflict: 'key' })
+    // Keys carry dates, so old ones pile up: now and then, drop anything two days old.
+    if (Math.random() < 0.05) await supabaseAdmin().from('app_cache').delete().lt('at', new Date(Date.now() - 2 * 864e5).toISOString())
+  } catch { /* memory only */ }
+  return v
+}
+
+/** Homebase punches for the whole team, last Sunday week (or 13 days back, whichever is earlier) to today. One
+ *  read shared by every person's page and the Team tab. */
+export type Card = { name: string; date: string; hours: number; clockIn: string | null; clockOut: string | null; open: boolean }
+export async function teamCards(today: string): Promise<Card[]> {
+  const a = plusDays(sundayOf(today), -7), b = plusDays(today, -13)
+  const from = a < b ? a : b
+  return cached<Card[]>(`cards_${from}_${today}`, 10 * 60 * 1000, async () =>
+    (await getTimecards(from, today)).map(c => ({ name: str(c.name), date: str(c.date), hours: Number(c.hours) || 0, clockIn: c.clockIn ?? null, clockOut: c.clockOut ?? null, open: !!c.open })))
+}
 
 // ---------------------------------------------------------------- one person, more than one spelling
 // Breezeway says "shaany espinoza" where the roster says "Shaany Christian". The staff roster already keeps
@@ -374,7 +410,6 @@ export async function removeDoc(key: string, id: string, by: string): Promise<{ 
 // Breezeway report. Scores come from inspection_results where that inspection was read.
 export type ReportRow = { id: string; at: string; unit: string; name: string; inspector: string | null; cleaner: string | null; cleanAt: string | null; score: number | null; passRate: number | null; misses: number | null; url: string | null }
 type Loaded = { at: number; insp: any[]; cleans: Record<string, { at: string; who: string[] }[]>; scores: Record<string, any>; units: Record<string, string> }
-let _rep: Loaded | null = null
 const who = (t: any): string[] => {
   const a = (Array.isArray(t.assignees) ? t.assignees : []).map((x: any) => str(x && typeof x === 'object' ? x.name : x).trim()).filter(Boolean)
   const f = str(t.finished_by_name).trim()
@@ -391,31 +426,32 @@ async function page(build: (a: number, b: number) => any, max = 8): Promise<any[
   return out
 }
 async function loadReports(): Promise<Loaded> {
-  if (_rep && Date.now() - _rep.at < 10 * 60 * 1000) return _rep
+  await primeInspectors()
+  return cached<Loaded>('reports90', 15 * 60 * 1000, buildReports)
+}
+async function buildReports(): Promise<Loaded> {
   const db = supabaseAdmin()
   const since = new Date(Date.now() - 90 * 864e5).toISOString(), sinceClean = new Date(Date.now() - 93 * 864e5).toISOString()
   const [insp0, hk] = await Promise.all([
     page((a, b) => db.from('breezeway_tasks_sync').select('id,name,reference_property_id,finished_at,assignees,finished_by_name,report_url').eq('type_department', 'inspection').gte('finished_at', since).order('finished_at', { ascending: false }).order('id').range(a, b)),
     page((a, b) => db.from('breezeway_tasks_sync').select('id,name,reference_property_id,finished_at,assignees,finished_by_name').eq('type_department', 'housekeeping').gte('finished_at', sinceClean).order('finished_at').order('id').range(a, b)),
   ])
-  await primeInspectors()
-  const inspBy = insp0.filter(t => who(t).some(isInspector))
+  // Kept small: only what the pages read (who, when, where, the report link).
+  const insp = insp0.filter(t => who(t).some(isInspector)).map(t => ({ id: str(t.id), name: clean(t.name, 90), reference_property_id: t.reference_property_id, finished_at: t.finished_at, assignees: who(t), report_url: t.report_url || null }))
   const cleans: Loaded['cleans'] = {}
   for (const t of hk) {
     if (!isDepartureCleanName(t.name) || !t.reference_property_id) continue
     const k = str(t.reference_property_id); (cleans[k] = cleans[k] || []).push({ at: str(t.finished_at), who: who(t) })
   }
   const scores: Record<string, any> = {}
-  try { const { data } = await db.from('inspection_results').select('task_id,score,pass_rate,misses').gte('finished_at', since).limit(2000); for (const r of (data || []) as any[]) scores[str(r.task_id)] = r } catch {}
+  try { const { data } = await db.from('inspection_results').select('task_id,score,pass_rate,misses').gte('finished_at', since).limit(2000); for (const r of (data || []) as any[]) scores[str(r.task_id)] = { score: r.score, pass_rate: r.pass_rate, misses: Array.isArray(r.misses) ? r.misses.length : null } } catch {}
   const units: Record<string, string> = {}
-  const insp = inspBy
   const ids = Array.from(new Set(insp.map(t => str(t.reference_property_id)).filter(Boolean)))
   for (let i = 0; i < ids.length; i += 300) {
     const { data } = await db.from('guesty_listings').select('id,nickname,title').in('id', ids.slice(i, i + 300))
     for (const l of (data || []) as any[]) units[str(l.id)] = str(l.nickname || l.title)
   }
-  _rep = { at: Date.now(), insp, cleans, scores, units }
-  return _rep
+  return { at: Date.now(), insp, cleans, scores, units }
 }
 export async function inspectionReportsFor(name: string, allow: string[] | null): Promise<{ ofTheirCleans: ReportRow[]; theyDid: ReportRow[] }> {
   await primeAliases()
@@ -432,7 +468,7 @@ export async function inspectionReportsFor(name: string, allow: string[] | null)
     const row: ReportRow = {
       id: str(t.id), at, unit: L.units[k] || '', name: clean(t.name, 90), inspector: insps.find(isInspector) || insps[0] || null,
       cleaner: prior ? prior.who[0] || null : null, cleanAt: prior ? prior.at : null,
-      score: sc && sc.score != null ? Number(sc.score) : null, passRate: sc && sc.pass_rate != null ? Number(sc.pass_rate) : null, misses: sc && Array.isArray(sc.misses) ? sc.misses.length : null,
+      score: sc && sc.score != null ? Number(sc.score) : null, passRate: sc && sc.pass_rate != null ? Number(sc.pass_rate) : null, misses: sc && sc.misses != null ? Number(sc.misses) : null,
       url: t.report_url ? str(t.report_url) : null,
     }
     const did = insps.some(n => isInspector(n) && isPerson(n, name))
@@ -456,6 +492,7 @@ export type OverviewPerson = {
   hoursThisWeek: number | null; hoursLastWeek: number | null
   trainingDone: number; trainingTotal: number; trainingLate: number
   lastClean: string | null
+  photoUrl: string | null; birthday: string | null; hiredOn: string | null; about: Record<string, string>
 }
 export type OverviewReport = ReportRow & { cleanerKey: string | null; inspectorKey: string | null }
 const ymd = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
@@ -493,8 +530,11 @@ export async function teamOverview(): Promise<{ ok: true; today: string; hoursOk
       hasEmail: !!p.email, invited: !!r.invited_at, onboarded: !!r.onboarded_at, inspector: isInspector(p.name),
       cleans30: 0, turns: 0, late: 0, onTime: null, inspected30: 0, inspPass: null, misses30: 0, did30: 0,
       hoursThisWeek: null, hoursLastWeek: null, trainingDone: 0, trainingTotal: 0, trainingLate: 0, lastClean: null, passSum: 0, passN: 0,
+      photoUrl: null, birthday: r.birthday ?? null, hiredOn: r.hired_on ?? null, about: answersOf(r.about),
     }
   }
+  const photos = await signPhotos(team.map(p => str(tp[p.key]?.photo_path)).filter(Boolean))
+  for (const p of team) { const pp = str(tp[p.key]?.photo_path); if (pp && photos[pp]) acc[p.key].photoUrl = photos[pp] }
   const since30 = new Date(Date.now() - 30 * 864e5).toISOString()
   for (const listing of Object.keys(L.cleans)) {
     for (const c of L.cleans[listing]) {
@@ -524,7 +564,7 @@ export async function teamOverview(): Promise<{ ok: true; today: string; hoursOk
     const inspectorKey = insps.filter(isInspector).map(keyOf).find(Boolean) || null
     const cleanerKey = prior ? (prior.who.map(keyOf).find(Boolean) || null) : null
     const passRate = sc && sc.pass_rate != null ? Number(sc.pass_rate) : null
-    const misses = sc && Array.isArray(sc.misses) ? sc.misses.length : null
+    const misses = sc && sc.misses != null ? Number(sc.misses) : null
     reports.push({
       id: str(t.id), at, unit: L.units[k] || '', name: clean(t.name, 90), inspector: insps.find(isInspector) || insps[0] || null, cleaner: prior ? prior.who[0] || null : null, cleanAt: prior ? prior.at : null,
       score: sc && sc.score != null ? Number(sc.score) : null, passRate, misses, url: t.report_url ? str(t.report_url) : null, cleanerKey, inspectorKey,
@@ -538,7 +578,7 @@ export async function teamOverview(): Promise<{ ok: true; today: string; hoursOk
   }
   let hoursOk = true
   try {
-    const cards = await getTimecards(plusDays(sun, -7), today)
+    const cards = (await teamCards(today)).filter(c => c.date >= plusDays(sun, -7))
     for (const k of Object.keys(acc)) { acc[k].hoursThisWeek = 0; acc[k].hoursLastWeek = 0 }
     for (const c of cards) {
       const k = keyOf(str(c.name)); if (!k || !acc[k]) continue
@@ -561,4 +601,126 @@ export async function teamOverview(): Promise<{ ok: true; today: string; hoursOk
     return a as OverviewPerson
   }).sort((a, b) => a.name.localeCompare(b.name))
   return { ok: true, today, hoursOk, people: out, reports }
+}
+
+// ---------------------------------------------------------------- about me + photo
+// Jon, 2026-12-07: "add a questionnaire, like favorite snacks, birthday, hire date, allow to add a photo, we can
+// use this info." The person answers on their own portal; a manager can fill it in for them. Short answers
+// only. The birthday (month-day) and start date live in their own columns so the Team tab can use them.
+export const ABOUT_KEYS = ['nickname', 'snack', 'drink', 'candy', 'food', 'shirt', 'hobbies', 'recognize', 'funFact'] as const
+export type About = { photoUrl: string | null; answers: Record<string, string>; at: string | null }
+const SHIRTS = ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL']
+function answersOf(raw: any): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (raw && typeof raw === 'object') for (const k of ABOUT_KEYS) { const v = clean((raw as any)[k], 160); if (v) out[k] = v }
+  return out
+}
+async function signPhotos(paths: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {}
+  if (!paths.length) return out
+  try {
+    const { data } = await supabaseAdmin().storage.from(DOC_BUCKET).createSignedUrls(paths, 6 * 60 * 60)
+    for (const s of (data || []) as any[]) if (s?.path && s?.signedUrl) out[s.path] = s.signedUrl
+  } catch { /* no photos: initials show */ }
+  return out
+}
+export async function aboutFor(key: string): Promise<About> {
+  try {
+    const { data, error } = await supabaseAdmin().from('training_people').select('photo_path,about,about_at').eq('key', key).maybeSingle()
+    if (error || !data) return { photoUrl: null, answers: {}, at: null }
+    const r = data as any
+    const path = str(r.photo_path)
+    return { photoUrl: path ? (await signPhotos([path]))[path] || null : null, answers: answersOf(r.about), at: r.about_at ?? null }
+  } catch { return { photoUrl: null, answers: {}, at: null } }
+}
+/** Save the questionnaire. Only the answers sent are touched; an empty answer clears one. From the person's own
+ *  page the start date is taken only when none is on file (a manager's date is not overwritten). */
+export async function saveAbout(key: string, inp: { answers?: Record<string, any>; birthday?: string; hiredOn?: string }, by: string, bySelf: boolean): Promise<{ ok: boolean; error?: string }> {
+  const db = supabaseAdmin()
+  const { data, error } = await db.from('training_people').select('about,hired_on').eq('key', key).maybeSingle()
+  if (error) return { ok: false, error: isMissing(error) ? 'Run migration 186 in Supabase first.' : error.message }
+  if (!data) return { ok: false, error: 'That person is not on file.' }
+  const about: Record<string, string> = answersOf((data as any).about)
+  const a = inp.answers && typeof inp.answers === 'object' ? inp.answers : {}
+  for (const k of ABOUT_KEYS) {
+    if (a[k] === undefined) continue
+    let v = clean(a[k], 160)
+    if (k === 'shirt') v = SHIRTS.indexOf(v.toUpperCase()) >= 0 ? v.toUpperCase() : ''
+    if (v) about[k] = v; else delete about[k]
+  }
+  const p: Record<string, any> = { about, about_at: new Date().toISOString() }
+  if (inp.birthday !== undefined) {
+    const v = str(inp.birthday).trim()
+    if (v && !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v)) return { ok: false, error: 'Birthday is a month and a day.' }
+    p.birthday = v || null
+  }
+  if (inp.hiredOn !== undefined) {
+    const v = str(inp.hiredOn).trim()
+    if (v && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v > new Date(Date.now() + 864e5).toISOString().slice(0, 10) || v < '1990-01-01')) return { ok: false, error: 'That start date does not look right.' }
+    if (!bySelf || !(data as any).hired_on) p.hired_on = v || ((data as any).hired_on ?? null)
+  }
+  const { error: e2 } = await db.from('training_people').update(p).eq('key', key)
+  if (e2) return { ok: false, error: isMissing(e2) ? 'Run migration 186 in Supabase first.' : e2.message }
+  try { await db.from('team_activity').insert({ person_key: key, kind: 'about', detail: { bySelf }, by: bySelf ? null : by }) } catch {}
+  return { ok: true }
+}
+const keyDir = (key: string) => key.replace(/[^a-z0-9-]+/gi, '_')
+export async function signPhotoUpload(key: string): Promise<{ ok: true; path: string; signedUrl: string; token: string } | { ok: false; error: string }> {
+  try {
+    await ensureDocBucket()
+    const path = `${keyDir(key)}/photo-${Date.now().toString(36)}.jpg`
+    const { data, error } = await supabaseAdmin().storage.from(DOC_BUCKET).createSignedUploadUrl(path)
+    if (error || !data) return { ok: false, error: error?.message || 'could not start the upload' }
+    return { ok: true, path, signedUrl: (data as any).signedUrl, token: (data as any).token }
+  } catch (e: any) { return { ok: false, error: str(e?.message || e) } }
+}
+export async function setPhoto(key: string, path: string, by: string, bySelf: boolean): Promise<{ ok: boolean; error?: string }> {
+  const v = str(path)
+  if (v && v.indexOf(keyDir(key) + '/photo-') !== 0) return { ok: false, error: 'That photo does not belong to this person.' }
+  const { error } = await supabaseAdmin().from('training_people').update({ photo_path: v || null }).eq('key', key)
+  if (error) return { ok: false, error: isMissing(error) ? 'Run migration 186 in Supabase first.' : error.message }
+  try { await supabaseAdmin().from('team_activity').insert({ person_key: key, kind: 'photo', detail: { bySelf, removed: !v }, by: bySelf ? null : by }) } catch {}
+  return { ok: true }
+}
+
+// ---------------------------------------------------------------- their story + the team's year
+// Jon, 2026-12-07: "have overall stats on homepage, like history. Make it super cool." Counted in the database
+// from every finished Breezeway task with their name on it (any spelling on file): departure cleans and tasks,
+// all time and this year, and the first day they show up. "With us since" is the hire date when there is one.
+export type Story = { year: number; cleansAll: number; cleansYear: number; tasksAll: number; tasksYear: number; since: string | null; sinceIsHire: boolean; firstTask: string | null }
+export async function storyFor(name: string, hiredOn: string | null): Promise<Story | null> {
+  const year = Number(ymd(new Date()).slice(0, 4))
+  try {
+    const rows = await cached<any[]>(`counts_${year}`, 3 * 60 * 60 * 1000, async () => {
+      let out: any[] = []
+      for (let i = 0; i < 5; i++) {
+        const { data, error } = await supabaseAdmin().rpc('team_person_counts', { p_year: year }).range(i * 1000, i * 1000 + 999)
+        if (error) throw new Error(error.message)
+        out = out.concat(data || [])
+        if (!data || data.length < 1000) break
+      }
+      return out
+    })
+    const st: Story = { year, cleansAll: 0, cleansYear: 0, tasksAll: 0, tasksYear: 0, since: hiredOn, sinceIsHire: !!hiredOn, firstTask: null }
+    for (const r of rows) {
+      if (!isPerson(str(r.who), name)) continue
+      st.cleansAll += Number(r.cleans_all) || 0; st.cleansYear += Number(r.cleans_year) || 0
+      st.tasksAll += Number(r.tasks_all) || 0; st.tasksYear += Number(r.tasks_year) || 0
+      const f = r.first_day ? str(r.first_day).slice(0, 10) : null
+      if (f && (!st.firstTask || f < st.firstTask)) st.firstTask = f
+    }
+    if (!st.since) st.since = st.firstTask
+    return st
+  } catch { return null }
+}
+/** The whole team's year, from the History page's saved numbers. Read only: this never recounts the year. */
+export type CompanyYear = { year: number; stays: number | null; nights: number | null; cleans: number | null; tasks: number | null; reviews: number | null }
+export async function companyYear(): Promise<CompanyYear | null> {
+  const year = Number(ymd(new Date()).slice(0, 4))
+  try {
+    const h: any = await getSetting<any>(`history_year_${year}_r${HISTORY_RULES}`, null)
+    if (!h || !h.ok) return null
+    const n = (v: any) => (typeof v === 'number' && isFinite(v) ? v : null)
+    return { year, stays: n(h.guests?.stays), nights: n(h.guests?.nights), cleans: n(h.work?.departureCleans), tasks: n(h.work?.total), reviews: n(h.reviews?.total) }
+  } catch { return null }
 }

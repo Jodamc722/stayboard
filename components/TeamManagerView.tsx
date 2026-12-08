@@ -8,7 +8,8 @@
 //
 // Numbers are the same ones on a person's own page (lib/team-portal teamOverview). Buttons, no drop-downs.
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Loader2, ExternalLink, X, ArrowUp, ArrowDown, RefreshCw } from 'lucide-react'
+import { Loader2, ExternalLink, X, ArrowUp, ArrowDown, RefreshCw, Cake, Award } from 'lucide-react'
+import { Avatar, birthdayText } from '@/components/MemberAbout'
 
 type P = {
   key: string; name: string; code: string; market: string | null; track: string | null; title: string | null; agency: string | null
@@ -17,6 +18,7 @@ type P = {
   inspected30: number; inspPass: number | null; misses30: number; did30: number
   hoursThisWeek: number | null; hoursLastWeek: number | null
   trainingDone: number; trainingTotal: number; trainingLate: number; lastClean: string | null
+  photoUrl?: string | null; birthday?: string | null; hiredOn?: string | null; about?: Record<string, string>
 }
 type R = { id: string; at: string; unit: string; name: string; inspector: string | null; cleaner: string | null; score: number | null; passRate: number | null; misses: number | null; url: string | null; cleanerKey: string | null; inspectorKey: string | null }
 type Data = { ok: boolean; today: string; hoursOk: boolean; people: P[]; reports: R[]; error?: string }
@@ -53,9 +55,11 @@ export function TeamManagerView({ onProfile }: { onProfile: (key: string) => voi
       const j = await r.json().catch(() => ({}))
       if (!r.ok || j?.ok === false) throw new Error(j?.error || `HTTP ${r.status}`)
       setData(j)
+      try { window.sessionStorage.setItem('team:overview', JSON.stringify(j)) } catch { /* storage off */ }
     } catch (e: any) { setErr(e?.message || String(e)) } finally { setBusy(false) }
   }, [])
-  useEffect(() => { load() }, [load])
+  // Back on this tab in the same sitting: the last read shows at once, then the fresh one replaces it.
+  useEffect(() => { try { const hit = JSON.parse(window.sessionStorage.getItem('team:overview') || 'null'); if (hit?.ok) setData(hit) } catch { /* nothing kept */ } load() }, [load])
 
   const people = useMemo(() => {
     const list = (data?.people || []).filter(p => (show === 'all' || (show === 'working') === isWorking(p)) && (market === 'All' || marketOf(p.market) === market) && (track === 'all' || p.track === track) && (!q.trim() || p.name.toLowerCase().indexOf(q.trim().toLowerCase()) >= 0))
@@ -92,6 +96,18 @@ export function TeamManagerView({ onProfile }: { onProfile: (key: string) => voi
     </div>
   )
   const shown = all ? reports : reports.slice(0, 30)
+  // Birthdays and work anniversaries in the next 30 days, from what each person (or their manager) put on file.
+  const coming = (() => {
+    if (!data) return [] as { key: string; name: string; photoUrl?: string | null; kind: 'birthday' | 'anniversary'; when: string; days: number; years: number; tip: string }[]
+    const t0 = new Date(data.today + 'T12:00:00').getTime(), yr = Number(data.today.slice(0, 4))
+    const out: { key: string; name: string; photoUrl?: string | null; kind: 'birthday' | 'anniversary'; when: string; days: number; years: number; tip: string }[] = []
+    const next = (mmdd: string) => { for (const y of [yr, yr + 1]) { const d = Math.round((new Date(`${y}-${mmdd}T12:00:00`).getTime() - t0) / 864e5); if (d >= 0) return { d, y } } return null }
+    for (const p of data.people) {
+      if (p.birthday && /^\d{2}-\d{2}$/.test(p.birthday)) { const n = next(p.birthday); if (n && n.d <= 30) out.push({ key: p.key, name: p.name, photoUrl: p.photoUrl, kind: 'birthday', when: birthdayText(p.birthday, 'en'), days: n.d, years: 0, tip: [p.about?.snack ? `Snack: ${p.about.snack}` : '', p.about?.drink ? `Drink: ${p.about.drink}` : '', p.about?.candy ? `Sweet: ${p.about.candy}` : ''].filter(Boolean).join(' · ') || 'Birthday' }) }
+      if (p.hiredOn && /^\d{4}-\d{2}-\d{2}$/.test(p.hiredOn)) { const n = next(p.hiredOn.slice(5)); const years = n ? n.y - Number(p.hiredOn.slice(0, 4)) : 0; if (n && n.d <= 30 && years >= 1) out.push({ key: p.key, name: p.name, photoUrl: p.photoUrl, kind: 'anniversary', when: birthdayText(p.hiredOn.slice(5), 'en'), days: n.d, years, tip: `${years} year${years === 1 ? '' : 's'} with Stay` }) }
+    }
+    return out.sort((a, b) => a.days - b.days)
+  })()
 
   return (
     <div>
@@ -102,6 +118,22 @@ export function TeamManagerView({ onProfile }: { onProfile: (key: string) => voi
         <Stat label="Inspected by a supervisor" value={String(sum(p => p.inspected30))} sub={passed.length ? `cleans checked after · pass ${pct(passed.reduce((s, p) => s + (p.inspPass || 0), 0) / passed.length)} where scored` : 'cleans checked after · 30 days'} />
         <Stat label="Hours this week" value={data.hoursOk ? `${Math.round(sum(p => p.hoursThisWeek || 0))} h` : '—'} sub={data.hoursOk ? `last week ${Math.round(sum(p => p.hoursLastWeek || 0))} h · Homebase` : 'Homebase did not answer'} />
       </div>
+
+      {coming.length ? (
+        <div className="rounded-2xl border border-line bg-white px-4 py-3 mb-3">
+          <div className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-muted mb-2">Coming up · next 30 days</div>
+          <div className="flex gap-2 flex-wrap">
+            {coming.map(c => (
+              <button key={c.key + c.kind} type="button" onClick={() => onProfile(c.key)} className="inline-flex items-center gap-2 rounded-full border border-line bg-app/60 hover:bg-app pl-1 pr-3 py-1 text-[12.5px] text-ink" title={c.tip}>
+                <Avatar url={c.photoUrl} name={c.name} size={26} />
+                <span className="font-semibold">{c.name.split(' ')[0]}</span>
+                {c.kind === 'birthday' ? <Cake size={13} className="text-amber-600" /> : <Award size={13} className="text-emerald-600" />}
+                <span className="text-muted">{c.when}{c.days === 0 ? ' · today' : ''}{c.kind === 'anniversary' ? ` · ${c.years} yr` : ''}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       <div className="flex items-center gap-1.5 flex-wrap mb-3">
         <button type="button" onClick={() => setShow('working')} className={chip(show === 'working')}>Working</button>
@@ -136,7 +168,7 @@ export function TeamManagerView({ onProfile }: { onProfile: (key: string) => voi
                 <tr key={p.key} onClick={() => setWho(on ? null : p.key)} className={`cursor-pointer ${on ? 'bg-brand-50' : 'hover:bg-app/60'}`} title="Tap to filter the reports below to this person">
                   <td className="px-2.5 py-2.5">
                     <div className="flex items-center gap-2.5">
-                      <span className={`shrink-0 w-8 h-8 rounded-full inline-flex items-center justify-center text-[11px] font-bold ${p.inspector ? 'bg-ink text-white' : 'bg-app text-ink border border-line'}`}>{initials(p.name)}</span>
+                      <Avatar url={p.photoUrl} name={p.name} size={32} dark={p.inspector} />
                       <span className="min-w-0">
                         <span className="block font-semibold text-ink whitespace-nowrap">{p.name}{p.inspector ? <span className="ml-1.5 align-middle rounded-full bg-ink/10 text-ink text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5">Supervisor</span> : null}</span>
                         <span className="block text-[11.5px] text-muted whitespace-nowrap">{[p.title || TRACK[p.track || ''] || null, marketOf(p.market), p.agency].filter(Boolean).join(' · ')}{!p.hasEmail ? ' · no email' : ''}</span>

@@ -47,7 +47,7 @@ import {
   type Person, type TrainingItem, type Assignment, type Lang,
   crewKey,
 } from './training'
-import { primeAliases, isPerson, cleansFor, kpisFor, signalsFor, detailsFor, docsFor, inspectionReportsFor, type CleanRow, type Kpis, type Signal, type Details, type DocRow, type ReportRow } from './team-portal'
+import { primeAliases, isPerson, cleansFor, kpisFor, signalsFor, detailsFor, docsFor, inspectionReportsFor, cached, teamCards, aboutFor, storyFor, companyYear, type CleanRow, type Kpis, type Signal, type Details, type DocRow, type ReportRow, type About, type Story, type CompanyYear } from './team-portal'
 
 export const MIGRATION = '182_team_onboarding.sql'
 export const HANDBOOK_VERSION = '2026-11'
@@ -180,8 +180,27 @@ async function windowTasks(from: string, to: string): Promise<any[]> {
 const assigneesOf = (t: any): string[] => (Array.isArray(t.assignees) ? t.assignees : []).map((x: any) => str(x && typeof x === 'object' ? (x.name || [x.first_name, x.last_name].filter(Boolean).join(' ')) : x).trim()).filter(Boolean)
 const statusOf = (t: any): TaskRow['status'] => (/complet|finish|close|approv/i.test(str(t.status)) || t.finished_at ? 'done' : /progress|start/i.test(str(t.status)) ? 'in progress' : 'scheduled')
 
+/** One person's tasks in the window. Two short reads (who is assigned to anything in the window, then the tasks
+ *  under this person's spellings) instead of paging every task of the last five weeks; the old way stays as the
+ *  fallback until migration 186 is in. */
+async function personTasks(name: string, from: string, to: string): Promise<any[]> {
+  try {
+    const names = await cached<string[]>(`assignees_${from}_${to}`, 10 * 60 * 1000, async () => {
+      const { data, error } = await supabaseAdmin().rpc('team_assignee_names', { p_from: from, p_to: to }).limit(5000)
+      if (error) throw new Error(error.message)
+      return ((data || []) as any[]).map(r => str(r.name)).filter(Boolean)
+    })
+    const mine = names.filter(n => isPerson(n, name))
+    if (!mine.length) return []
+    const { data, error } = await supabaseAdmin().rpc('team_tasks_by_names', { p_names: mine, p_from: from, p_to: to }).limit(2000)
+    if (error) throw new Error(error.message)
+    return (data || []) as any[]
+  } catch {
+    return (await windowTasks(from, to)).filter(t => assigneesOf(t).some(a => isPerson(a, name)))
+  }
+}
 async function tasksFor(name: string, from: string, to: string): Promise<TaskRow[]> {
-  const rows = (await windowTasks(from, to)).filter(t => assigneesOf(t).some(a => isPerson(a, name)))
+  const rows = await personTasks(name, from, to)
   const ids = Array.from(new Set(rows.map(t => str(t.reference_property_id)).filter(Boolean)))
   const names: Record<string, string> = {}
   for (let i = 0; i < ids.length; i += 300) {
@@ -194,7 +213,7 @@ async function tasksFor(name: string, from: string, to: string): Promise<TaskRow
 type DayHours = { date: string; hours: number; clockIn: string | null; clockOut: string | null; open: boolean }
 async function hoursFor(name: string, from: string, to: string): Promise<{ ok: boolean; days: DayHours[]; error?: string }> {
   try {
-    const cards = (await getTimecards(from, to)).filter(c => isPerson(c.name, name))
+    const cards = (await teamCards(to)).filter(c => c.date >= from && c.date <= to && isPerson(c.name, name))
     const days = cards.map(c => ({ date: str(c.date), hours: Math.round((c.hours || 0) * 100) / 100, clockIn: c.clockIn, clockOut: c.clockOut, open: c.open }))
       .sort((a, b) => b.date.localeCompare(a.date))
     return { ok: true, days }
@@ -211,11 +230,13 @@ async function homebaseSchedule(name: string, market: string | null): Promise<Sc
   try {
     for (const ws of [sunOf(today), addDays(sunOf(today), 7)]) {
       const dates = Array.from({ length: 7 }, (_, i) => addDays(ws, i))
-      const got = await Promise.all(dates.map(d => getShifts(d)))
-      if (!got.some(list => list.some(x => !x.open && x.name))) continue
+      // The whole team's week, kept ten minutes: every person's page reads the same seven days.
+      const got = await cached<{ name: string; label: string }[][]>(`shifts_${ws}`, 10 * 60 * 1000, async () =>
+        (await Promise.all(dates.map(d => getShifts(d)))).map(list => list.filter(x => !x.open && x.name).map(x => ({ name: str(x.name), label: str(x.label) }))))
+      if (!got.some(list => list.length)) continue
       out.push({
         weekStart: ws, market: market || '', pushedAt: '',
-        days: dates.map((d, i) => { const mine = got[i].filter(x => !x.open && x.name && isPerson(x.name, name)); return mine.length ? { date: d, status: 'Working', shift: mine.map(x => x.label).join(' · ') } : { date: d, status: 'OFF', shift: null } }),
+        days: dates.map((d, i) => { const mine = got[i].filter(x => isPerson(x.name, name)); return mine.length ? { date: d, status: 'Working', shift: mine.map(x => x.label).join(' · ') } : { date: d, status: 'OFF', shift: null } }),
       })
     }
     return out
@@ -293,7 +314,8 @@ export type Profile = {
   stats: { cleans30: number; tasks30: number; hours14: number; hoursPerClean: number | null; avgScore: number | null; avgPassRate: number | null; inspections: number; trainingDone: number; trainingTotal: number; quizzesPassed: number; openIssues: number }
   issues: Issue[]
   activity: Activity[]
-  portal: { details: Details; cleans: CleanRow[]; kpis: Kpis; signals: Signal[]; docs: DocRow[]; reports: { ofTheirCleans: ReportRow[]; theyDid: ReportRow[] } }
+  portal: { details: Details; cleans: CleanRow[]; kpis: Kpis; signals: Signal[]; docs: DocRow[]; reports: { ofTheirCleans: ReportRow[]; theyDid: ReportRow[] }; about: About; story: Story | null; company: CompanyYear | null }
+  ms?: number
 }
 
 type TrainingPart = { migrated: boolean; ob: Onboarding; training: TrainingRow[]; modules: ModuleRow[]; steps: Profile['onboarding']['steps']; trainingDone: number; trainingTotal: number }
@@ -362,15 +384,18 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
   await primeAliases()
   const db = supabaseAdmin()
   const today = ymdET()
-  const { migrated, ob, training, modules, steps, trainingDone, trainingTotal } = await trainingPart(p)
-
-  // The person's work, hours, schedule and inspections, read side by side; any one failing leaves a hole, not an error.
-  const [tasks, hours, schedule, insp] = await Promise.all([
+  const t0 = Date.now()
+  const hoursFrom = addDays(sunOf(today), -7) < addDays(today, -13) ? addDays(sunOf(today), -7) : addDays(today, -13)
+  // Everything that does not depend on anything else, read side by side; any one failing leaves a hole, not an error.
+  const [tp, tasks, hours, schedule, insp, details, docs, about, company] = await Promise.all([
+    trainingPart(p),
     tasksFor(p.name, addDays(today, -30), addDays(today, 7)).catch(() => [] as TaskRow[]),
-    hoursFor(p.name, addDays(sunOf(today), -7) < addDays(today, -13) ? addDays(sunOf(today), -7) : addDays(today, -13), today),
+    hoursFor(p.name, hoursFrom, today),
     scheduleFor(p.name, p.market).catch(() => [] as ScheduleWeek[]),
     inspectionsFor(p.key, !opts.manager),
+    detailsFor(p.key, opts.manager), docsFor(p.key, opts.manager), aboutFor(p.key), companyYear(),
   ])
+  const { migrated, ob, training, modules, steps, trainingDone, trainingTotal } = tp
   const cleans30 = tasks.filter(t => t.clean && t.status === 'done' && t.date <= today).length
   const tasks30 = tasks.filter(t => t.status === 'done' && t.date <= today).length
   const sumH = (from: string, to: string) => Math.round(hours.days.filter(d => d.date >= from && d.date <= to).reduce((s, d) => s + d.hours, 0) * 10) / 10
@@ -393,10 +418,10 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
   // The portal half (lib/team-portal): the cleans with the inspection after each, KPIs counted from them,
   // what a manager should notice, their details and their files. A person sees an inspection only once it
   // has been sent to them.
-  const [cleans, details, docs, reports] = await Promise.all([
+  const [cleans, reports, story] = await Promise.all([
     cleansFor(tasks, today, opts.manager ? null : insp.rows.map(r => r.taskId)).catch(() => [] as CleanRow[]),
-    detailsFor(p.key, opts.manager), docsFor(p.key, opts.manager),
     inspectionReportsFor(p.name, opts.manager ? null : insp.rows.map(r => r.taskId)).catch(() => ({ ofTheirCleans: [] as ReportRow[], theyDid: [] as ReportRow[] })),
+    storyFor(p.name, details.hiredOn),
   ])
   const trainingLate = training.filter(t => t.onTrack && !(t.assignment?.completedAt && (!t.quiz || t.quiz.passedAt)) && !!t.assignment?.dueOn && t.assignment.dueOn < today).length
   const kpis = kpisFor({ tasks, cleans, today, hours: { ok: hours.ok, days: hours.days, thisWeek, lastWeek, last14: hours14 }, training: { done: trainingDone, total: trainingTotal, late: trainingLate } })
@@ -426,7 +451,8 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
     },
     issues,
     activity,
-    portal: { details, cleans, kpis, signals, docs, reports },
+    portal: { details, cleans, kpis, signals, docs, reports, about, story, company },
+    ms: Date.now() - t0,
   }
 }
 
