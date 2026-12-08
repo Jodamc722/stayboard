@@ -3,12 +3,15 @@
 //                                (computed on the spot the first time a month is opened)
 //   GET  ?person=<key>           one person's history, newest month first
 //   POST { action: 'recompute', month }            rebuild a month from source now
+//   POST { action: 'review', reviewId, call, month }  a manager's call on one guest rating ('count' | 'exclude' |
+//                                                  '' = back to the reader's verdict), then rebuild that month
 //   POST { action: 'link', name, personKey }       credit a spelling to a person ('ignore' = not on the team,
 //                                                  '' = undo), then rebuild the month it was found in
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { saveMonth, readMonth, readHistory, storedMonths, attentionFor, allMonths, prevMonth, setNameLink, nameLinks, monthOf, todayET, SCORE_PARTS, MIN_CLEANS_FOR_SCORE } from '@/lib/team-scorecard'
 import { listPeople } from '@/lib/training'
+import { setManagerCall } from '@/lib/review-fault'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -48,6 +51,14 @@ export async function POST(req: NextRequest) {
       if (!isMonth(body.month)) return bad('Which month?')
       const r = await saveMonth(String(body.month))
       return NextResponse.json({ ok: true, ...r })
+    }
+    if (body.action === 'review') {
+      const call = body.call === 'count' || body.call === 'exclude' ? body.call : ''
+      const by = String((gate as any).access?.profile?.name || (gate as any).access?.email || 'manager')
+      const r = await setManagerCall(String(body.reviewId || ''), call, by)
+      if (!r.ok) return bad(r.error || 'Could not save that.')
+      if (isMonth(body.month)) await saveMonth(String(body.month))
+      return NextResponse.json({ ok: true })
     }
     if (body.action === 'link') {
       const r = await setNameLink(String(body.name || ''), String(body.personKey || ''))

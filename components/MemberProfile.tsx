@@ -117,7 +117,7 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
       <div className="flex gap-1.5 flex-wrap pb-1">
         {tabs.map(k => (
           <button key={k} type="button" onClick={() => setTab(k)} className={`shrink-0 rounded-full px-3 py-1.5 text-[12.5px] font-semibold ${tab === k ? 'bg-neutral-900 text-white' : 'bg-white border border-neutral-200 text-neutral-600'}`}>
-            {t.tabs[k]}{k === 'record' && s.openIssues ? ` · ${s.openIssues}` : ''}{k === 'docs' && data.portal.docs.length ? ` · ${data.portal.docs.length}` : ''}
+            {k === 'score' && mode === 'self' ? (lang === 'es' ? 'Mis meses' : 'My months') : t.tabs[k]}{k === 'record' && s.openIssues ? ` · ${s.openIssues}` : ''}{k === 'docs' && data.portal.docs.length ? ` · ${data.portal.docs.length}` : ''}
           </button>
         ))}
       </div>

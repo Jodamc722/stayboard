@@ -204,6 +204,10 @@ export const AI_TASKS: AiTask[] = [
   { key: 'vendor-receipt-read', title: 'Vendors — reading a receipt for who did the work', group: 'Operations', def: 'haiku', background: true,
     what: 'Reads page one of the receipt or invoice attached to an owner statement charge: the business that issued it, its phone and email, the invoice number, the date, the total and what was done. Says whether it is an outside vendor, a shop receipt or our own staff.',
     matters: 'The name is matched to the vendor list to build each vendor\'s work history. A misread name lands under "On receipts, not on the list" for a person to sort, so a weak read costs a tap, not a wrong record. Thirty an hour while the back-fill runs, then only new statement lines.' },
+  // Team scorecard (Jon, 2026-12-08): "remove reviews that were clearly out of her control".
+  { key: 'review-clean-fault', title: 'Team scorecard — was a low cleanliness rating about the clean?', group: 'Operations', def: 'haiku', background: true,
+    what: 'Reads each low (4 or under) Airbnb cleanliness rating with its tags, comment, public review and private feedback, in any language, and says whether it was about the departure clean or about something the housekeeper could not control (repairs, broken appliances, pests, the building, noise, mid-stay cleaning, a dispute).',
+    matters: 'A "not her clean" verdict takes the rating off that housekeeper\'s scorecard. A manager sees every removed rating with its reason and can put it back, so a wrong call costs a tap. A few dozen ratings a month, read once each.' },
   // Email review (Jon, 2026-11-23): an email forwarded to jon+review@ is read with its attachments.
   { key: 'email-review', title: 'Email review — what it is, the documents, the steps', group: 'Operations', def: 'sonnet', background: true,
     what: 'Reads an email forwarded or copied to jon+review@stay-hospitality.com, with its PDFs, photos, Word and Excel files and the earlier messages of the conversation, and writes what it is, the answer to what Jon asked, what each document is and the steps needed. The answer goes to Jon only.',

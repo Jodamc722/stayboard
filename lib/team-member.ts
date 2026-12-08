@@ -396,7 +396,10 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
     inspectionsFor(p.key, !opts.manager),
     detailsFor(p.key, opts.manager), docsFor(p.key, opts.manager), aboutFor(p.key), companyYear(),
     // Their stored month-by-month scorecard (lib/team-scorecard). The person's own page leaves out the score.
-    readHistory(p.key).then(h => opts.manager ? h : h.map(c => ({ ...c, score: null, parts: [] }))).catch(() => [] as MonthCard[]),
+    // Jon, 2026-12-08: the score and anything from guest reviews are for managers only — not on her portal.
+    readHistory(p.key).then(h => opts.manager ? h : h.map(c => ({
+      ...c, score: null, parts: [], guestN: 0, guestAvg: null, guestLow: 0, guestVsUnit: null, guestAdj: null, lowStays: [], guestExcluded: [], byBuilding: [],
+    }))).catch(() => [] as MonthCard[]),
   ])
   const { migrated, ob, training, modules, steps, trainingDone, trainingTotal } = tp
   const cleans30 = tasks.filter(t => t.clean && t.status === 'done' && t.date <= today).length

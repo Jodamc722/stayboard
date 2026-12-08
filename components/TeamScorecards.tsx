@@ -19,7 +19,10 @@ export type Card = {
   month: string; key: string; name: string; market: string | null; track: string | null
   cleans: number; turns: number; late: number; onTime: number | null; otherTasks: number; maintenance: number
   inspected: number; scored: number; passAvg: number | null; misses: number
-  guestN: number; guestAvg: number | null; guestLow: number; lowStays: { unit: string; checkIn: string; rating: number; comment: string }[]
+  guestN: number; guestAvg: number | null; guestLow: number; guestVsUnit?: number | null; guestAdj?: number | null
+  lowStays: { reviewId?: string; unit: string; checkIn: string; rating: number; comment: string; reason?: string; by?: string | null; norm?: number }[]
+  guestExcluded?: { reviewId: string; unit: string; checkIn: string; rating: number; comment: string; reason: string; by: string }[]
+  byBuilding?: { building: string; n: number; avg: number; norm: number }[]
   inspectionsDone: number; hours: number | null; daysWorked: number | null; workDays: number; noClockDays: string[]; cleansPerDay: number | null
   lastClean: string | null; score: number | null; parts: Part[]
 }
@@ -27,7 +30,7 @@ type Check = {
   month: string; from: string; to: string; partial: boolean
   cleansFound: number; cleansCredited: number; cleansNobody: number
   inspectionsFound: number; inspectionsWithClean: number; scoredInspections: number
-  reviewsWithCleanliness: number; reviewsCredited: number
+  reviewsWithCleanliness: number; reviewsCredited: number; reviewsExcluded?: number
   unmatched: { name: string; source: 'breezeway' | 'homebase'; cleans: number; tasks: number; hours: number; lead?: boolean }[]
   homebase: { ok: boolean; error: string | null; cards: number; hours: number; hoursCredited: number }
 }
@@ -37,7 +40,7 @@ type Data = {
   prev: { key: string; score: number | null; cleans: number; onTime: number | null; guestAvg: number | null }[]
   attention: Flag[]; people: { key: string; name: string }[]
 }
-type SortKey = 'name' | 'score' | 'cleans' | 'onTime' | 'guestAvg' | 'passAvg' | 'inspected' | 'hours' | 'cleansPerDay' | 'noClock'
+type SortKey = 'name' | 'score' | 'cleans' | 'onTime' | 'guestVsUnit' | 'passAvg' | 'inspected' | 'hours' | 'cleansPerDay' | 'noClock'
 
 export const monthLabel = (m: string, short = false) => new Date(m + '-15T12:00:00Z').toLocaleDateString('en-US', { month: short ? 'short' : 'long', year: 'numeric', timeZone: 'UTC' })
 const pct = (n: number | null | undefined) => n == null ? '—' : `${Math.round(n * 100)}%`
@@ -162,7 +165,7 @@ export function TeamScorecards() {
           <ul className="space-y-1.5">
             {okLine(!ck.cleansNobody && !bz.some(u => u.cleans), <><b>{num(ck.cleansCredited)}</b> of {num(ck.cleansFound)} departure cleans in Breezeway are on someone’s card{ck.cleansNobody ? <> · <b>{ck.cleansNobody}</b> have nobody on them</> : null}.</>)}
             {okLine(true, <><b>{num(ck.inspectionsWithClean)}</b> of {num(ck.inspectionsFound)} supervisor inspections matched to the clean they checked (within 3 days) · {ck.scoredInspections} on a scored template.</>)}
-            {okLine(true, <><b>{num(ck.reviewsCredited)}</b> of {num(ck.reviewsWithCleanliness)} guest cleanliness ratings credited to the clean before that guest checked in.</>)}
+            {okLine(true, <><b>{num(ck.reviewsCredited)}</b> of {num(ck.reviewsWithCleanliness)} guest cleanliness ratings credited to the clean before that guest checked in{ck.reviewsExcluded ? <> · <b>{ck.reviewsExcluded}</b> low ones taken off because they were not about the clean (open a person to see why)</> : null}.</>)}
             {okLine(ck.homebase.ok && !hb.some(u => u.hours > 0), ck.homebase.ok ? <><b>{num(ck.homebase.hoursCredited)}</b> of {num(ck.homebase.hours)} Homebase hours are on someone’s card.</> : <>Homebase: {ck.homebase.error}. Recompute to retry.</>)}
           </ul>
           {leadNames.length ? (
@@ -212,7 +215,7 @@ export function TeamScorecards() {
               ))}
             </ul>
           ) : <p className="text-[12.5px] text-muted flex items-center gap-2"><Check size={14} className="text-emerald-600" /> Nothing to chase this month.</p>}
-          <p className="text-[11px] text-muted mt-3 flex items-start gap-1.5"><Info size={12} className="mt-0.5 shrink-0" /> Score = guest cleanliness 35 · supervisor pass rate 25 · ready by 4 pm 25 · clocked in on days worked 15, from the parts with enough behind them. No score under 5 cleans; guest cleanliness counts from 5 ratings, pass rate from 3 scored inspections.</p>
+          <p className="text-[11px] text-muted mt-3 flex items-start gap-1.5"><Info size={12} className="mt-0.5 shrink-0" /> Score = guest cleanliness vs each unit’s normal 35 · supervisor pass rate 25 · ready by 4 pm 25 · clocked in on days worked 15, from the parts with enough behind them. No score under 5 cleans; guest cleanliness counts from 5 ratings, pass rate from 3 scored inspections.</p>
         </section>
       </div>
 
@@ -222,7 +225,7 @@ export function TeamScorecards() {
           <thead className="border-b border-line bg-app/60">
             <tr>
               <H k="name">Team member</H><H k="score">Score</H><H k="cleans" right>Cleans</H><H k="onTime" right>By 4 pm</H>
-              <H k="guestAvg" right>Guest clean</H><H k="passAvg" right>Pass</H><H k="inspected" right>Checked</H>
+              <H k="guestVsUnit" right>Guest vs unit</H><H k="passAvg" right>Pass</H><H k="inspected" right>Checked</H>
               <H k="hours" right>Hours</H><H k="cleansPerDay" right>Per day</H><H k="noClock" right>No punch</H>
             </tr>
           </thead>
@@ -239,7 +242,7 @@ export function TeamScorecards() {
                   </td>
                   <td className="px-2.5 py-2 text-right tabular-nums">{c.cleans}</td>
                   <td className="px-2.5 py-2 text-right tabular-nums">{c.turns ? <>{pct(c.onTime)}<span className="text-muted text-[11px]"> /{c.turns}</span></> : '—'}</td>
-                  <td className="px-2.5 py-2 text-right tabular-nums">{c.guestN ? <>{c.guestAvg?.toFixed(2)}<span className="text-muted text-[11px]"> /{c.guestN}</span></> : '—'}</td>
+                  <td className="px-2.5 py-2 text-right tabular-nums" title={c.guestN ? `Her average ${c.guestAvg?.toFixed(2)} of 5 over ${c.guestN} stays; each unit's normal taken into account${c.guestExcluded?.length ? `; ${c.guestExcluded.length} low rating(s) not counted` : ''}` : ''}>{c.guestN && c.guestVsUnit != null ? <><span className={c.guestVsUnit >= 0.05 ? 'text-emerald-700' : c.guestVsUnit <= -0.25 ? 'text-rose-700' : ''}>{c.guestVsUnit >= 0 ? '+' : '−'}{Math.abs(c.guestVsUnit).toFixed(2)}</span><span className="text-muted text-[11px]"> /{c.guestN}</span></> : '—'}</td>
                   <td className="px-2.5 py-2 text-right tabular-nums">{c.scored ? <>{pct(c.passAvg)}<span className="text-muted text-[11px]"> /{c.scored}</span></> : '—'}</td>
                   <td className="px-2.5 py-2 text-right tabular-nums">{c.inspected || '—'}</td>
                   <td className="px-2.5 py-2 text-right tabular-nums">{c.hours == null ? '—' : num(c.hours, 0)}</td>
@@ -252,7 +255,7 @@ export function TeamScorecards() {
         </table>
       </div>
       {quiet ? <button onClick={() => setShowAll(s => !s)} className="mt-2 text-[12px] font-semibold text-muted hover:text-ink">{showAll ? 'Hide' : 'Show'} {quiet} with no work or hours this month</button> : null}
-      <p className="text-[11px] text-muted mt-2">“/n” is how many the number is built from. Guest clean: the guest’s Airbnb cleanliness rating, credited to the last departure clean before they checked in. Pass: share of items passed on supervisor inspections with item scores. Per day: departure cleans per day clocked in.</p>
+      <p className="text-[11px] text-muted mt-2">“/n” is how many the number is built from. Guest vs unit: how the guests’ Airbnb cleanliness ratings for her cleans compare with what each unit usually gets (+ is better), credited to the last departure clean before they checked in; low ratings that were not about the clean are not counted. Pass: share of items passed on supervisor inspections with item scores. Per day: departure cleans per day clocked in.</p>
 
       {open ? <HistorySheet personKey={open} name={d.cards.find(c => c.key === open)?.name || ''} onClose={() => setOpen(null)} /> : null}
     </div>
@@ -275,7 +278,13 @@ function HistorySheet({ personKey, name, onClose }: { personKey: string; name: s
         </div>
         {err ? <div className="rounded-xl border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2 text-[12.5px]">{err}</div> : null}
         {!h && !err ? <div className="flex items-center gap-2 text-muted text-[13px] py-10 justify-center"><Loader2 size={15} className="animate-spin" /> Loading…</div> : null}
-        {h ? <ScoreHistory history={h} mode="manager" /> : null}
+        {h ? <ScoreHistory history={h} mode="manager" onCall={async (reviewId, call, month) => {
+          const r = await fetch('/api/training/scorecards', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'review', reviewId, call, month }) })
+          const j = await r.json().catch(() => ({}))
+          if (!r.ok || j.ok === false) throw new Error(j.error || `HTTP ${r.status}`)
+          const k = await fetch('/api/training/scorecards?person=' + encodeURIComponent(personKey), { cache: 'no-store' }).then(x => x.json())
+          if (k.ok) setH(k.history)
+        }} /> : null}
       </div>
     </div>
   )
@@ -283,7 +292,10 @@ function HistorySheet({ personKey, name, onClose }: { personKey: string; name: s
 
 /** One person's months: a score/cleans chart, the month table, and the newest month's breakdown. Used on the
  *  Scorecards tab and on a person's own page (where `mode="self"` leaves out the score and the grade). */
-export function ScoreHistory({ history, mode, lang = 'en' }: { history: Card[]; mode: 'manager' | 'self'; lang?: 'en' | 'es' }) {
+export function ScoreHistory({ history, mode, lang = 'en', onCall }: { history: Card[]; mode: 'manager' | 'self'; lang?: 'en' | 'es'; onCall?: (reviewId: string, call: 'count' | 'exclude' | '', month: string) => Promise<void> }) {
+  const [calling, setCalling] = useState<string | null>(null)
+  const [callErr, setCallErr] = useState<string | null>(null)
+  const call = async (id: string, c: 'count' | 'exclude' | '', month: string) => { if (!onCall) return; setCalling(id); setCallErr(null); try { await onCall(id, c, month) } catch (e: any) { setCallErr(e?.message || String(e)) } finally { setCalling(null) } }
   const es = lang === 'es'
   const [sel, setSel] = useState<string | null>(history[0]?.month || null)
   if (!history.length) return <p className="text-[13px] text-muted py-6">{es ? 'Todavía no hay meses guardados.' : 'No months on file yet.'}</p>
@@ -318,7 +330,7 @@ export function ScoreHistory({ history, mode, lang = 'en' }: { history: Card[]; 
           {[
             [es ? 'Limpiezas de salida' : 'Departure cleans', String(cur.cleans), cur.cleansPerDay != null ? `${cur.cleansPerDay.toFixed(1)} ${es ? 'por día trabajado' : 'per day worked'}` : ''],
             [es ? 'Listas antes de las 4' : 'Ready by 4 pm', cur.turns ? pct(cur.onTime) : '—', cur.turns ? `${cur.late} ${es ? 'de' : 'of'} ${cur.turns} ${es ? 'tarde' : 'late'}` : (es ? 'sin llegadas el mismo día' : 'no same-day arrivals')],
-            [es ? 'Limpieza según huéspedes' : 'Guest cleanliness', cur.guestN ? cur.guestAvg!.toFixed(2) : '—', cur.guestN ? `${cur.guestN} ${es ? 'calificaciones' : 'ratings'} · ${cur.guestLow} ${es ? 'de 4 o menos' : 'at 4 or under'}` : (es ? 'sin calificaciones' : 'no ratings yet')],
+            ...(showScore ? [['Guest cleanliness', cur.guestN ? cur.guestAvg!.toFixed(2) : '—', cur.guestN ? `${cur.guestVsUnit != null ? (cur.guestVsUnit >= 0 ? '+' : '−') + Math.abs(cur.guestVsUnit).toFixed(2) + ' vs those units’ normal · ' : ''}${cur.guestN} ratings${cur.guestExcluded?.length ? ` · ${cur.guestExcluded.length} not counted` : ''}` : 'no ratings yet']] : []),
             [es ? 'Inspecciones del supervisor' : 'Supervisor checks', String(cur.inspected), cur.scored ? `${pct(cur.passAvg)} ${es ? 'aprobado' : 'passed'} · ${cur.misses} ${es ? 'fallas' : 'misses'}` : (es ? 'sin puntaje' : 'none with item scores')],
             [es ? 'Horas (Homebase)' : 'Hours (Homebase)', cur.hours == null ? '—' : num(cur.hours, 1), cur.daysWorked != null ? `${cur.daysWorked} ${es ? 'días' : 'days'}` : ''],
             [es ? 'Días sin marcar' : 'Days with no punch', String(cur.noClockDays.length), cur.noClockDays.length ? cur.noClockDays.map(x => x.slice(5)).join(', ') : (es ? 'ninguno' : 'none')],
@@ -346,11 +358,59 @@ export function ScoreHistory({ history, mode, lang = 'en' }: { history: Card[]; 
             </ul>
           </div>
         ) : null}
-        {cur.lowStays.length ? (
+        {/* GUEST REVIEWS — managers only (Jon, 2026-12-08). By property, the low ratings that count, and the ones
+            taken off because they were not about her clean, each with the reason and a button to overrule it. */}
+        {showScore && cur.byBuilding?.length ? (
           <div className="mt-3">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1.5">{es ? 'Huéspedes que calificaron 4 o menos' : 'Guests who rated cleanliness 4 or under'}</div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1.5">Guest cleanliness by property · against each one’s normal</div>
             <ul className="divide-y divide-line">
-              {cur.lowStays.map((s, i) => <li key={i} className="py-1.5 text-[12px]"><b className="text-ink">{s.unit}</b> <span className="text-muted">· {es ? 'llegada' : 'check-in'} {s.checkIn.slice(5)} · {s.rating}/5</span>{s.comment ? <div className="text-muted">“{s.comment}”</div> : null}</li>)}
+              {cur.byBuilding.map(b => {
+                const gap = b.avg - b.norm
+                return (
+                  <li key={b.building} className="py-1.5 flex items-center gap-2 text-[12px]">
+                    <span className="flex-1 min-w-0 truncate text-ink font-semibold">{b.building}</span>
+                    <span className="text-muted tabular-nums">{b.n} rating{b.n === 1 ? '' : 's'}</span>
+                    <span className="w-24 text-right tabular-nums text-ink">{b.avg.toFixed(2)} <span className="text-muted">/ {b.norm.toFixed(2)}</span></span>
+                    <span className={`w-14 text-right tabular-nums font-semibold ${gap >= 0.05 ? 'text-emerald-700' : gap <= -0.25 ? 'text-rose-700' : 'text-muted'}`}>{gap >= 0 ? '+' : '−'}{Math.abs(gap).toFixed(2)}</span>
+                  </li>
+                )
+              })}
+            </ul>
+            <p className="text-[11px] text-muted mt-1">Her average / what that property usually gets (its last 12 months).</p>
+          </div>
+        ) : null}
+        {callErr ? <p className="mt-2 text-[12px] text-rose-700">{callErr}</p> : null}
+        {showScore && cur.lowStays.length ? (
+          <div className="mt-3">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1.5">Low ratings counted against her clean</div>
+            <ul className="divide-y divide-line">
+              {cur.lowStays.map((x, i) => (
+                <li key={x.reviewId || i} className="py-1.5 text-[12px] flex items-start gap-2">
+                  <div className="flex-1 min-w-0">
+                    <b className="text-ink">{x.unit}</b> <span className="text-muted">· check-in {x.checkIn.slice(5)} · {x.rating}/5{x.norm ? ` · unit usually ${x.norm.toFixed(2)}` : ''}</span>
+                    {x.comment ? <div className="text-muted">“{x.comment}”</div> : null}
+                    {x.reason ? <div className="text-[11px] text-muted">{x.by === 'manager' ? 'You counted it' : 'Read as'}: {x.reason}</div> : null}
+                  </div>
+                  {onCall && x.reviewId ? <button disabled={!!calling} onClick={() => call(x.reviewId!, 'exclude', cur.month)} className="shrink-0 rounded-full border border-line bg-white px-2.5 py-1 text-[11.5px] font-semibold hover:bg-app">{calling === x.reviewId ? <Loader2 size={12} className="animate-spin" /> : 'Don’t count'}</button> : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {showScore && cur.guestExcluded?.length ? (
+          <div className="mt-3">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1.5">Not counted · not about her clean</div>
+            <ul className="divide-y divide-line">
+              {cur.guestExcluded.map(x => (
+                <li key={x.reviewId} className="py-1.5 text-[12px] flex items-start gap-2">
+                  <div className="flex-1 min-w-0">
+                    <b className="text-ink">{x.unit}</b> <span className="text-muted">· check-in {x.checkIn.slice(5)} · {x.rating}/5</span>
+                    <div className="text-ink">{x.reason || 'Not about the clean'} <span className="text-[11px] text-muted">· {x.by === 'manager' ? 'your call' : x.by === 'ai' ? 'read by AI' : 'from the tags'}</span></div>
+                    {x.comment ? <div className="text-muted">“{x.comment}”</div> : null}
+                  </div>
+                  {onCall ? <button disabled={!!calling} onClick={() => call(x.reviewId, 'count', cur.month)} className="shrink-0 rounded-full border border-line bg-white px-2.5 py-1 text-[11.5px] font-semibold hover:bg-app">{calling === x.reviewId ? <Loader2 size={12} className="animate-spin" /> : 'Count it'}</button> : null}
+                </li>
+              ))}
             </ul>
           </div>
         ) : null}
@@ -364,7 +424,7 @@ export function ScoreHistory({ history, mode, lang = 'en' }: { history: Card[]; 
               <th className="px-2.5 py-2 text-left">{es ? 'Mes' : 'Month'}</th>
               {showScore ? <th className="px-2.5 py-2 text-left">Score</th> : null}
               <th className="px-2.5 py-2 text-right">{es ? 'Limpiezas' : 'Cleans'}</th><th className="px-2.5 py-2 text-right">{es ? 'Antes 4' : 'By 4 pm'}</th>
-              <th className="px-2.5 py-2 text-right">{es ? 'Huésped' : 'Guest'}</th><th className="px-2.5 py-2 text-right">{es ? 'Aprob.' : 'Pass'}</th><th className="px-2.5 py-2 text-right">{es ? 'Horas' : 'Hours'}</th>
+              {showScore ? <th className="px-2.5 py-2 text-right">Guest vs unit</th> : null}<th className="px-2.5 py-2 text-right">{es ? 'Aprob.' : 'Pass'}</th><th className="px-2.5 py-2 text-right">{es ? 'Horas' : 'Hours'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
@@ -374,7 +434,7 @@ export function ScoreHistory({ history, mode, lang = 'en' }: { history: Card[]; 
                 {showScore ? <td className="px-2.5 py-1.5">{c.score != null ? <span className={`rounded-full border px-1.5 text-[11px] font-semibold ${gradeTone(c.score)}`}>{c.score}</span> : <span className="text-muted">—</span>}</td> : null}
                 <td className="px-2.5 py-1.5 text-right tabular-nums">{c.cleans}</td>
                 <td className="px-2.5 py-1.5 text-right tabular-nums">{c.turns ? pct(c.onTime) : '—'}</td>
-                <td className="px-2.5 py-1.5 text-right tabular-nums">{c.guestN ? c.guestAvg!.toFixed(2) : '—'}</td>
+                {showScore ? <td className="px-2.5 py-1.5 text-right tabular-nums">{c.guestN && c.guestVsUnit != null ? `${c.guestVsUnit >= 0 ? '+' : '−'}${Math.abs(c.guestVsUnit).toFixed(2)}` : '—'}</td> : null}
                 <td className="px-2.5 py-1.5 text-right tabular-nums">{c.scored ? pct(c.passAvg) : '—'}</td>
                 <td className="px-2.5 py-1.5 text-right tabular-nums">{c.hours == null ? '—' : num(c.hours, 0)}</td>
               </tr>
