@@ -168,7 +168,8 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
   const params: Record<string, string | number | boolean> = {
     sourceID: p.source.id, thirdPartyIdentifier: p.code, startDate: p.checkIn, endDate: p.checkOut,
     guestFirstName: p.firstName, guestLastName: p.lastName || '-', guestCountry: 'US', guestZip: '',
-    guestEmail: p.email || '', guestPhone: p.phone || '',
+    // Cloudbeds requires an email; Airbnb often shares none. A Stay-domain stand-in keeps any Cloudbeds mail off strangers' inboxes.
+    guestEmail: p.email || `noemail+${(p.code || p.guestyId).replace(/[^A-Za-z0-9-]/g, '')}@stay-hospitality.com`, guestPhone: p.phone || '',
     'rooms[0][roomTypeID]': p.virtualTypeId!, 'rooms[0][quantity]': 1,
     'adults[0][roomTypeID]': p.virtualTypeId!, 'adults[0][quantity]': p.adults,
     'children[0][roomTypeID]': p.virtualTypeId!, 'children[0][quantity]': p.children,
