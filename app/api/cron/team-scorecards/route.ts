@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireCron } from '@/lib/cron-auth'
 import { withRouteReceipt } from '@/lib/automation-runs'
 import { saveMonth, monthOf, prevMonth, todayET, FIRST_MONTH } from '@/lib/team-scorecard'
+import { supabaseAdmin } from '@/lib/supabase-admin'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -18,6 +19,13 @@ async function run(req: NextRequest) {
   const start = gate.access && /^\d{4}-\d{2}$/.test(asked) ? (asked < FIRST_MONTH ? FIRST_MONTH : asked) : prevMonth(prevMonth(cur))
   const months: string[] = []
   for (let m = cur; m >= start; m = prevMonth(m)) months.push(m)
+  // CATCHING UP OLDER MONTHS (2026-12-08): a month stored before the review reader and the unit normals
+  // (no reviewsExcluded in its check) is rebuilt too, three a night, until every month is on today's rules.
+  if (!(gate.access && asked)) {
+    const { data } = await supabaseAdmin().from('team_scorecard_months').select('month,check_data').lt('month', start).order('month', { ascending: false })
+    const stale = ((data || []) as any[]).filter(r => r.check_data?.reviewsExcluded == null).map(r => String(r.month)).slice(0, 3)
+    for (const m of stale) months.push(m)
+  }
   const done: { month: string; people: number; cleans: number; unmatched: number }[] = []
   const failed: { month: string; error: string }[] = []
   const deadline = Date.now() + 270_000
