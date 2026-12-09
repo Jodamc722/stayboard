@@ -6,8 +6,9 @@
 // twelve characters are ever displayed. Revoking is immediate.
 import { useCallback, useEffect, useState } from 'react'
 import { KeyRound, Copy, Check, Plus, Loader2, Trash2, AlertTriangle } from 'lucide-react'
+import { KEY_FEATURES } from '@/lib/api-key-scope'
 
-type Row = { id: string; email: string; label: string; prefix: string; created_at: string; last_used_at: string | null; use_count: number; revoked_at: string | null; approved_at: string | null; approved_by: string | null; rejected_at: string | null }
+type Row = { id: string; email: string; label: string; prefix: string; created_at: string; last_used_at: string | null; use_count: number; revoked_at: string | null; approved_at: string | null; approved_by: string | null; rejected_at: string | null; features?: string[] | null; kind?: 'person' | 'app'; app_name?: string | null }
 type Endpoint = { path: string; feature: string; what: string; params?: string }
 
 const when = (iso: string | null) => iso ? new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) : 'never'
@@ -21,6 +22,20 @@ export function ApiKeysPanel({ email, base, endpoints }: { email: string; base: 
   const [fresh, setFresh] = useState<{ key: string; label: string } | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   const [err, setErr] = useState('')
+  // APP KEYS (Security, 2026-12-09): Jon makes one per outside app, limited to what it reads
+  const [appName, setAppName] = useState('')
+  const [appFeats, setAppFeats] = useState<string[]>([])
+  const makeApp = async () => {
+    setBusy(true); setErr('')
+    try {
+      const r = await fetch('/api/api-keys', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'app', appName, features: appFeats }) })
+      const j = await r.json()
+      if (!r.ok || !j.ok) setErr(j.error || 'Could not create the app key.')
+      else { setFresh({ key: j.key, label: appName }); setAppName(''); setAppFeats([]); load() }
+    } catch (e: any) { setErr(String(e?.message || e)) }
+    setBusy(false)
+  }
+  const scopeText = (k: Row) => (k.kind === 'app' ? 'App: ' + (k.app_name || k.label || 'unnamed') + ' · ' : '') + (k.features && k.features.length ? 'reads ' + k.features.map(f => KEY_FEATURES.find(x => x.key === f)?.label || f).join(', ') : 'reads everything')
   const load = useCallback(() => { fetch('/api/api-keys', { cache: 'no-store' }).then(r => r.json()).then(j => { setKeys(j?.keys || []); setAll(j?.all || []); setSuperuser(!!j?.superuser) }).catch(() => {}) }, [])
   useEffect(() => { load() }, [load])
   const copy = async (what: string, text: string) => { try { await navigator.clipboard.writeText(text); setCopied(what); setTimeout(() => setCopied(c => c === what ? null : c), 1500) } catch { /* ignore */ } }
@@ -78,7 +93,7 @@ export function ApiKeysPanel({ email, base, endpoints }: { email: string; base: 
               <li key={k.id} className={'px-4 py-2.5 flex items-center gap-3 flex-wrap ' + (k.revoked_at ? 'opacity-50' : '')}>
                 <code className="text-[12.5px] font-mono text-ink">{k.prefix}…</code>
                 <span className="text-[13px] font-semibold text-ink">{k.label || 'Untitled key'}</span>
-                <span className="text-[12px] text-muted">made {when(k.created_at)} · last used {when(k.last_used_at)}{k.use_count ? ` · ${k.use_count} calls` : ''}</span>
+                <span className="text-[12px] text-muted">{scopeText(k)} · made {when(k.created_at)} · last used {when(k.last_used_at)}{k.use_count ? ` · ${k.use_count} calls` : ''}</span>
                 <span className="ml-auto inline-flex items-center gap-3">
                   <span className={'text-[11.5px] font-semibold ' + status(k).c}>{status(k).t}</span>
                   {!k.revoked_at && <button onClick={() => revoke(k.id)} disabled={busy} className="inline-flex items-center gap-1 text-[12px] font-semibold text-rose-700 hover:text-rose-800"><Trash2 size={12} /> Revoke</button>}
@@ -88,6 +103,17 @@ export function ApiKeysPanel({ email, base, endpoints }: { email: string; base: 
           </ul>
         )}
       </section>
+
+      {superuser && (
+        <section className="rounded-2xl border border-line bg-white">
+          <div className="px-4 py-2.5 border-b border-line"><h2 className="text-[13.5px] font-bold text-ink">Key for an outside app</h2><p className="text-[12px] text-muted mt-0.5">For another company’s app, not a person. It reads only what you tick, 60 calls a minute at most, and works the moment you make it. Revoke it here any time.</p></div>
+          <div className="px-4 py-3 space-y-2.5">
+            <input value={appName} onChange={e => setAppName(e.target.value)} placeholder="App name, e.g. Eric’s app" className="w-full max-w-sm rounded-lg border border-line bg-white px-3 py-1.5 text-[13px] focus:outline-none focus:border-ink" />
+            <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[13px]">{KEY_FEATURES.map(f => <label key={f.key} className="inline-flex items-center gap-1.5"><input type="checkbox" checked={appFeats.includes(f.key)} onChange={e => setAppFeats(xs => e.target.checked ? [...xs, f.key] : xs.filter(x => x !== f.key))} /> {f.label}</label>)}</div>
+            <button onClick={makeApp} disabled={busy || !appName.trim() || !appFeats.length} className="inline-flex items-center gap-1.5 rounded-lg bg-ink text-white px-3 py-1.5 text-[12.5px] font-semibold disabled:opacity-50">{busy ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />} Make app key</button>
+          </div>
+        </section>
+      )}
 
       {superuser && (() => {
         const pending = all.filter(k => !k.approved_at && !k.rejected_at && !k.revoked_at)
@@ -115,7 +141,7 @@ export function ApiKeysPanel({ email, base, endpoints }: { email: string; base: 
                 <li key={k.id} className={'px-4 py-2 flex items-center gap-3 flex-wrap ' + (k.revoked_at || k.rejected_at ? 'opacity-50' : '')}>
                   <span className="text-[12.5px] font-semibold text-ink">{k.email}</span>
                   <code className="text-[12px] font-mono text-ink">{k.prefix}…</code>
-                  <span className="text-[12px] text-muted">{k.label || 'Untitled key'} · last used {when(k.last_used_at)}{k.use_count ? ` · ${k.use_count} calls` : ''}</span>
+                  <span className="text-[12px] text-muted">{k.label || 'Untitled key'} · {scopeText(k)} · last used {when(k.last_used_at)}{k.use_count ? ` · ${k.use_count} calls` : ''}</span>
                   <span className="ml-auto inline-flex items-center gap-3">
                     <span className={'text-[11.5px] font-semibold ' + status(k).c}>{status(k).t}</span>
                     {k.approved_at && !k.revoked_at && <button onClick={() => decide(k.id, false)} disabled={busy} className="text-[12px] font-semibold text-rose-700">Pull approval</button>}
@@ -143,7 +169,7 @@ export function ApiKeysPanel({ email, base, endpoints }: { email: string; base: 
               ))}
             </tbody>
           </table></div>
-          <p className="text-[12px] text-muted">An approved key reads every endpoint above. Five live keys per person. Revoke one the moment it leaves your hands; Jon can pull an approval at any time.</p>
+          <p className="text-[12px] text-muted">An approved key reads every endpoint above, unless it was made for an outside app with a shorter list. 60 calls a minute per key. Five live keys per person. Revoke one the moment it leaves your hands; Jon can pull an approval at any time.</p>
         </div>
       </section>
     </div>
