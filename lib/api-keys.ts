@@ -71,6 +71,11 @@ export async function revokeApiKey(id: string, email: string): Promise<boolean> 
   return !error
 }
 
+/** The id of a key by its plaintext, whatever its state (revoked and declined too), for the request log. Null when unknown. */
+export async function keyIdFor(key: string): Promise<string | null> {
+  try { const { data } = await supabaseAdmin().from('api_keys').select('id').eq('key_hash', hash(key)).maybeSingle(); return data?.id ? String(data.id) : null } catch { return null }
+}
+
 /** The key on a request, if any: Bearer or X-API-Key. */
 export function keyFromRequest(req: Request): string | null {
   const auth = String(req.headers.get('authorization') || '')

@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { KeyRound, Copy, Check, Plus, Loader2, Trash2, AlertTriangle } from 'lucide-react'
 import { KEY_FEATURES } from '@/lib/api-key-scope'
+import KeyActivity from '@/components/KeyActivity'
 
 type Row = { id: string; email: string; label: string; prefix: string; created_at: string; last_used_at: string | null; use_count: number; revoked_at: string | null; approved_at: string | null; approved_by: string | null; rejected_at: string | null; features?: string[] | null; kind?: 'person' | 'app'; app_name?: string | null }
 type Endpoint = { path: string; feature: string; what: string; params?: string }
@@ -17,6 +18,7 @@ export function ApiKeysPanel({ email, base, endpoints }: { email: string; base: 
   const [keys, setKeys] = useState<Row[]>([])
   const [all, setAll] = useState<Row[]>([])
   const [superuser, setSuperuser] = useState(false)
+  const [actFor, setActFor] = useState<string | null>(null)
   const [label, setLabel] = useState('')
   const [busy, setBusy] = useState(false)
   const [fresh, setFresh] = useState<{ key: string; label: string } | null>(null)
@@ -96,8 +98,10 @@ export function ApiKeysPanel({ email, base, endpoints }: { email: string; base: 
                 <span className="text-[12px] text-muted">{scopeText(k)} · made {when(k.created_at)} · last used {when(k.last_used_at)}{k.use_count ? ` · ${k.use_count} calls` : ''}</span>
                 <span className="ml-auto inline-flex items-center gap-3">
                   <span className={'text-[11.5px] font-semibold ' + status(k).c}>{status(k).t}</span>
+                  {superuser && <button onClick={() => setActFor(a => (a === k.id ? null : k.id))} className="text-[12px] font-semibold text-ink hover:underline">{actFor === k.id ? 'Hide activity' : 'Activity'}</button>}
                   {!k.revoked_at && <button onClick={() => revoke(k.id)} disabled={busy} className="inline-flex items-center gap-1 text-[12px] font-semibold text-rose-700 hover:text-rose-800"><Trash2 size={12} /> Revoke</button>}
                 </span>
+                {superuser && actFor === k.id && <div className="w-full -mx-4"><KeyActivity id={k.id} /></div>}
               </li>
             ))}
           </ul>
@@ -144,8 +148,10 @@ export function ApiKeysPanel({ email, base, endpoints }: { email: string; base: 
                   <span className="text-[12px] text-muted">{k.label || 'Untitled key'} · {scopeText(k)} · last used {when(k.last_used_at)}{k.use_count ? ` · ${k.use_count} calls` : ''}</span>
                   <span className="ml-auto inline-flex items-center gap-3">
                     <span className={'text-[11.5px] font-semibold ' + status(k).c}>{status(k).t}</span>
+                    <button onClick={() => setActFor(a => (a === k.id ? null : k.id))} className="text-[12px] font-semibold text-ink hover:underline">{actFor === k.id ? 'Hide activity' : 'Activity'}</button>
                     {k.approved_at && !k.revoked_at && <button onClick={() => decide(k.id, false)} disabled={busy} className="text-[12px] font-semibold text-rose-700">Pull approval</button>}
                   </span>
+                  {actFor === k.id && <div className="w-full -mx-4"><KeyActivity id={k.id} /></div>}
                 </li>
               ))}
             </ul>

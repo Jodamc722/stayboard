@@ -6,7 +6,7 @@
 //   &kind=clean|maintenance|inspection   only that kind
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { v1Gate, json, todayET } from '@/lib/api-v1'
+import { v1Gate, todayET } from '@/lib/api-v1'
 import { dayRange, taskKind } from '@/lib/api-v1-range'
 import { cleanText } from '@/lib/api-v1-text'
 export const dynamic = 'force-dynamic'
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
   const g = await v1Gate(req, 'schedule'); if (!g.ok) return g.res
   const q = req.nextUrl.searchParams
   const r = dayRange({ date: q.get('date'), from: q.get('from'), to: q.get('to') }, todayET())
-  if ('error' in r) return NextResponse.json({ error: 'bad_range', message: r.error }, { status: 400 })
+  if ('error' in r) return g.refuse(NextResponse.json({ error: "bad_range", message: r.error }, { status: 400 }))
   const kind = String(q.get('kind') || '').toLowerCase()
   const db = supabaseAdmin()
   const { data } = await db.from('breezeway_tasks_sync')
@@ -37,5 +37,5 @@ export async function GET(req: NextRequest) {
     listingId: t.reference_property_id, unit: t.reference_property_id ? nick.get(String(t.reference_property_id)) || null : null,
     reservationId: t.linked_reservation_id, confirmation: t.linked_reservation_id ? conf.get(String(t.linked_reservation_id)) || null : null,
   }))
-  return json(out, { from: r.from, to: r.to, ...(r.from === r.to ? { date: r.from } : {}), count: out.length })
+  return g.send(out, { from: r.from, to: r.to, ...(r.from === r.to ? { date: r.from } : {}), count: out.length })
 }

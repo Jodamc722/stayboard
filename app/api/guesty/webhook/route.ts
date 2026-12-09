@@ -1,6 +1,6 @@
 // GUESTY → LIGHTHOUSE, THE MOMENT A GUEST WRITES (lib/guesty-webhooks). Guesty POSTs reservation.messageReceived /
-// reservation.messageSent here. The URL token is required; the Svix signature is checked whenever the secret is on
-// file. The payload only says WHICH conversation moved — its words are re-read from Guesty's API, the same read the
+// reservation.messageSent here. The URL token is required; the Svix signature is REQUIRED whenever the secret is
+// on file. The payload only says WHICH conversation moved — its words are re-read from Guesty's API, the same read the
 // poll does — then whoever should know is told (the person who took the thread, and anyone who turned on
 // "Alert me" in the inbox).
 //
@@ -52,9 +52,8 @@ export async function POST(req: NextRequest) {
   const t = req.nextUrl.searchParams.get('t') || ''
   if (!s.token || !safeEqual(t, String(s.token))) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   const raw = await req.text()
-  if (s.secret && (req.headers.get('svix-signature') || req.headers.get('webhook-signature'))) {
-    if (!verifySvix(String(s.secret), req.headers, raw)) return NextResponse.json({ error: 'bad signature' }, { status: 401 })
-  }
+  // Once the signing secret is on file, every call must carry a valid signature: a missing header is refused too.
+  if (s.secret && !verifySvix(String(s.secret), req.headers, raw)) return NextResponse.json({ error: 'bad signature' }, { status: 401 })
   const sid = req.headers.get('svix-id') || req.headers.get('webhook-id') || ''
   if (sid) {
     if (seen.has(sid)) return NextResponse.json({ ok: true, duplicate: true })
