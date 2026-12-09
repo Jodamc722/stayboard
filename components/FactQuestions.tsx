@@ -5,6 +5,7 @@
 //   AskingPanel      (owner) Jon's switch: asking on/off, Breezeway tasks on/off, send hour, per-person cap,
 //                    weekly task cap; today's batch exactly as it would go out, and the Breezeway candidates.
 import { useCallback, useEffect, useState } from 'react'
+import { shrinkPhoto, TOO_BIG } from '@/lib/shrink-photo'
 import { Loader2, MessageSquareText, Camera, Send, RefreshCw } from 'lucide-react'
 
 const ghost = 'inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[12px] font-semibold text-ink hover:bg-app disabled:opacity-50'
@@ -19,7 +20,9 @@ function Ask({ q, onDone }: { q: any; onDone: () => void }) {
   const upload = async (f: File | null) => {
     if (!f) return
     setBusy(true); setErr('')
-    const fd = new FormData(); fd.append('file', f); fd.append('askId', q.id)
+    const blob = await shrinkPhoto(f)
+    if (blob.size > TOO_BIG) { setErr('That photo is too large. Try a screenshot of it instead.'); setBusy(false); return }
+    const fd = new FormData(); fd.append('file', blob, 'photo.jpg'); fd.append('askId', q.id)
     try { const j = await fetch('/api/faq/facts/photo', { method: 'POST', body: fd }).then(r => r.json()); if (j.ok) setPhotos(p => p.concat(j.path)); else setErr(j.error || 'Upload failed') } catch (e: any) { setErr(e?.message || 'Upload failed') } finally { setBusy(false) }
   }
   const send = async (dontKnow = false) => {

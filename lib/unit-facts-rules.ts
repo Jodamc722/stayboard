@@ -89,7 +89,7 @@ export function extractUnit(row: { id: any; building?: any; unit?: any; nickname
 // shutoff, quirks" · "Should not ask 100s of questions, should be manageable"). Ten CORE questions are asked;
 // the rest (OPTIONAL) only fill when somebody offers them. Building facts are asked once per building.
 export type Level = 'building' | 'unit'
-export type Question = { key: string; question: string; photo?: boolean; level?: Level; group?: string; core?: boolean; topics?: string[] }
+export type Question = { key: string; question: string; photo?: boolean; level?: Level; group?: string; core?: boolean; topics?: string[]; slack?: string }
 const Q = (key: string, level: Level, group: string, question: string, extra: Partial<Question> = {}): Question => ({ key, level, group, question, ...extra })
 export const CORE: Question[] = [
   Q('b_entry', 'building', 'Access', 'How do guests get into the building and the unit (smart lock, Salto, keypad, lockbox, front desk)? What is the backup way in if the lock fails?', { core: true, topics: ['access'] }),
@@ -100,7 +100,9 @@ export const CORE: Question[] = [
   Q('u_water_shutoff', 'unit', 'Water', 'Where is the unit water shutoff? Add a photo.', { core: true, photo: true, topics: ['plumbing'] }),
   Q('u_water_heater', 'unit', 'Water', 'Where is the water heater, and any hot-water quirks (how long it takes, a valve or switch to turn)?', { core: true, photo: true, topics: ['plumbing', 'hot_water'] }),
   Q('u_ac_filter', 'unit', 'A/C', 'A/C filter size (L x W x D) and where the filter goes.', { core: true, photo: true, topics: ['hvac'] }),
-  Q('u_wifi', 'unit', 'Wi-Fi', 'Wi-Fi network name and password, and where the router is (photo of its label).', { core: true, photo: true, topics: ['wifi'] }),
+  Q('u_wifi', 'unit', 'Wi-Fi', 'Wi-Fi network name and password, and where the router is (photo of its label).', { core: true, photo: true, topics: ['wifi'],
+    // In Slack only the name and the router: a password never goes in a Slack message (Security, 2026-12-09).
+    slack: 'Wi-Fi network name and where the router is. Put the password in Lighthouse (link below), never here.' }),
   Q('u_trips', 'unit', 'Quirks', 'Anything a guest or cleaner trips on here (a sticky door, a tricky appliance, a noisy fridge)?', { core: true, photo: true, topics: [] }),
 ]
 export const OPTIONAL: Question[] = [
@@ -201,7 +203,7 @@ export function planBatch(items: OpenItem[], responders: Responder[], busy: Set<
 
 /** The batch message: numbered, answer by replying in the thread or in Lighthouse. */
 export function askText(name: string, items: OpenItem[], link: string): string {
-  const lines = items.map((it, i) => `${i + 1}. ${it.building}${it.unit ? ' ' + it.unit : ' (whole building)'}: ${QUESTION[it.key]?.question || it.key}`)
+  const lines = items.map((it, i) => `${i + 1}. ${it.building}${it.unit ? ' ' + it.unit : ' (whole building)'}: ${QUESTION[it.key]?.slack || QUESTION[it.key]?.question || it.key}`)
   return [
     `Hi ${name}, ${items.length === 1 ? 'one quick question' : items.length + ' quick questions'} for the Property FAQ, so we can fix guest issues faster.`,
     ...lines,

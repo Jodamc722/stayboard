@@ -3,6 +3,7 @@
 // with a link to fill out"). One unit, only its open questions, a photo per question. Sending it fills the
 // Property FAQ and completes the task. Works on a phone; nothing here shows a code or password.
 import { useEffect, useState } from 'react'
+import { shrinkPhoto, TOO_BIG } from '@/lib/shrink-photo'
 import { Loader2, Camera, Check } from 'lucide-react'
 
 type Form = { building: string; unit: string; questions: { key: string; question: string; photo: boolean }[]; submitted: boolean }
@@ -20,7 +21,9 @@ export function FactsForm({ code }: { code: string }) {
   const upload = async (key: string, file: File | null) => {
     if (!file) return
     setBusy(key); setErr('')
-    const fd = new FormData(); fd.append('file', file)
+    const blob = await shrinkPhoto(file)
+    if (blob.size > TOO_BIG) { setErr('That photo is too large. Try a screenshot of it instead.'); setBusy(''); return }
+    const fd = new FormData(); fd.append('file', blob, 'photo.jpg')
     try { const j = await fetch(api + '&photo=1', { method: 'POST', body: fd }).then(r => r.json()); if (j.ok) setPhotos(p => ({ ...p, [key]: (p[key] || []).concat(j.path) })); else setErr(j.error || 'Upload failed') } catch { setErr('Upload failed') } finally { setBusy('') }
   }
   const submit = async () => {

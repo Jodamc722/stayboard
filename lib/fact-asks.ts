@@ -437,6 +437,10 @@ export async function submitForm(code: string, body: { name: string; answers: Re
   if (c.form_expires_at && Date.parse(c.form_expires_at) < Date.now()) return { ok: false, status: 410, error: 'This link has expired.' }
   const name = str(body.name).slice(0, 80)
   if (!name) return { ok: false, status: 400, error: 'Add your name.' }
+  // Claim it first, atomically: two taps on Send (or two phones) cannot both write.
+  const claimedAt = new Date().toISOString()
+  const { data: claimed } = await supabaseAdmin().from('unit_facts_checks').update({ submitted_at: claimedAt, submitted_by: name }).eq('id', c.id).is('submitted_at', null).select('id')
+  if (!(claimed || []).length) return { ok: false, status: 409, error: 'This form was already sent. Thank you!' }
   const keys = new Set<string>((Array.isArray(c.questions) ? c.questions : []).map((q: any) => str(q.key)))
   let saved = 0
   const plain: Record<string, string> = {}
@@ -449,7 +453,7 @@ export async function submitForm(code: string, body: { name: string; answers: Re
     if (r.ok) { saved++; plain[k] = k === 'u_wifi' ? '(saved)' : scrubStoredText(ans).slice(0, 300) }
   }
   const now = new Date().toISOString()
-  await supabaseAdmin().from('unit_facts_checks').update({ status: 'answered', synced_at: now, submitted_at: now, submitted_by: name, answers: plain }).eq('id', c.id)
+  await supabaseAdmin().from('unit_facts_checks').update({ status: 'answered', synced_at: now, answers: plain }).eq('id', c.id)
   if (c.task_id) await completeBreezewayTask(c.task_id).catch(() => null)
   return { ok: true, status: 200, saved }
 }
@@ -465,9 +469,13 @@ export async function savePhoto(scope: { checkId?: string; askId?: string }, byt
   const up = await db.storage.from(PHOTO_BUCKET).upload(path, bytes, { contentType, upsert: false })
   return up.error ? { ok: false, error: up.error.message } : { ok: true, path }
 }
+export const FORM_PHOTO_CAP = 40
 export async function formPhoto(code: string, bytes: Buffer, contentType: string) {
   const c = await checkByCode(code)
   if (!c || c.submitted_at) return { ok: false, error: 'This link is not valid.' }
+  if (c.form_expires_at && Date.parse(c.form_expires_at) < Date.now()) return { ok: false, error: 'This link has expired.' }
+  const { data: have } = await supabaseAdmin().storage.from(PHOTO_BUCKET).list('forms/' + c.id, { limit: FORM_PHOTO_CAP + 1 })
+  if ((have || []).length >= FORM_PHOTO_CAP) return { ok: false, error: `That is the most photos one form takes (${FORM_PHOTO_CAP}).` }
   return savePhoto({ checkId: c.id }, bytes, contentType)
 }
 export async function signPhotos(paths: string[]): Promise<Record<string, string>> {
