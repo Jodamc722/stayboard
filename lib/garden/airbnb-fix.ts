@@ -6,7 +6,7 @@
 //                        (found by thirdPartyIdentifier = Guesty confirmation_code); works without garden_port
 // Rule: Airbnb / Guesty stays always go on virtual rooms, never physical (Adam, 2026-12-09).
 import { supabaseAdmin } from '../supabase-admin'
-import { cbGetV, cbPostV, getRooms, getReservations } from './cloudbeds'
+import { cbGetV, cbPostV, cbPutV, getRooms, getReservations } from './cloudbeds'
 import { cbBlocks } from './calendar-link'
 
 const s = (v: any) => (v == null ? '' : String(v))
@@ -19,14 +19,40 @@ export const VIRTUAL_TYPE_RE = /^\d{3,4}[A-Za-z]?(\s*\([^)]*\))?$/
 
 async function readRes(id: string): Promise<any> { const { data } = await cbGetV<any>('v1.3', 'getReservation', { reservationID: id }); return data || {} }
 const isLive = (st: string) => !/cancel|no.?show/i.test(st)
+const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 
-export async function assignVirtual(reservationID: string, dry: boolean) {
+/** The one Guesty booking for a Cloudbeds reservation, by its thirdPartyIdentifier (= Guesty confirmation_code). */
+async function guestyFor(code: string): Promise<{ row: any } | { error: string }> {
+  if (!code) return { error: 'the reservation has no thirdPartyIdentifier to find it in Guesty' }
+  const { data } = await supabaseAdmin().from('guesty_reservations').select('id,confirmation_code,source,check_in,check_out,status,raw').eq('confirmation_code', code).limit(2)
+  const rows = (data || []) as any[]
+  return rows.length === 1 ? { row: rows[0] } : { error: rows.length ? `${rows.length} Guesty bookings have code ${code}` : `no Guesty booking with code ${code}` }
+}
+
+/**
+ * A NO-SHOW THAT IS IN THE HOUSE (Adam, 2026-12-09): Cloudbeds' night audit marked in-progress Airbnb imports no_show
+ * while the guests are staying. With reinstate, such a reservation is checked back in first, but only when Guesty
+ * has the same booking confirmed, checked in or checked out, with the same dates, begun by today. A stay whose
+ * checkout is today or past is restored too (Jon: "if it's a reservation it's a reservation"): checked in, placed on
+ * its virtual room, then checked out.
+ */
+export async function assignVirtual(reservationID: string, dry: boolean, opts: { reinstate?: boolean } = {}) {
   const id = s(reservationID).trim()
   if (!id) return { ok: false, error: 'reservationID is required' }
   const d = await readRes(id)
   if (!d?.reservationID) return { ok: false, error: 'no such reservation in Cloudbeds' }
   const status = s(d.status).toLowerCase()
-  if (!isLive(status)) return { ok: false, error: `the reservation is ${status}` }
+  let reinstate: null | { guestyId: string; checkIn: string; checkOut: string; out: boolean } = null
+  if (/no.?show/.test(status) && opts.reinstate) {
+    const g = await guestyFor(s(d.thirdPartyIdentifier).trim())
+    if ('error' in g) return { ok: false, error: `not reinstated: ${g.error}` }
+    const gi = day(g.row.check_in || g.row.raw?.checkInDateLocalized), go = day(g.row.check_out || g.row.raw?.checkOutDateLocalized), t = todayET()
+    const gs = s(g.row.status || g.row.raw?.status).toLowerCase()
+    if (!/confirmed|checked.?in|checked.?out/.test(gs)) return { ok: false, error: `not reinstated: Guesty has it ${gs || 'with no status'}` }
+    if (gi !== day(d.startDate) || go !== day(d.endDate)) return { ok: false, error: `not reinstated: Guesty's dates ${gi} to ${go} are not Cloudbeds' ${day(d.startDate)} to ${day(d.endDate)}` }
+    if (gi > t) return { ok: false, error: `not reinstated: the stay starts ${gi}, after today (${t})` }
+    reinstate = { guestyId: s(g.row.id), checkIn: gi, checkOut: go, out: go <= t }
+  } else if (!isLive(status)) return { ok: false, error: `the reservation is ${status}${/no.?show/.test(status) ? ' (send reinstate: true if the guest is in house)' : ''}` }
   const assigned = Array.isArray(d.assigned) ? d.assigned : []
   const open = Array.isArray(d.unassigned) ? d.unassigned : []
   if (assigned.length) return { ok: false, error: 'it already has a room: ' + assigned.map((a: any) => s(a.roomName || a.roomID)).join(', ') }
@@ -44,13 +70,28 @@ export async function assignVirtual(reservationID: string, dry: boolean) {
   // blocks are reported, not refused: the calendar link blocks virtual rooms for Guesty stays, which can be this very one
   const blocks = (await cbBlocks(ci, shift(co, -1)).catch(() => [])).filter(b => b.roomIds.includes(room.id)).map(b => ({ id: b.id, reason: b.reason, start: b.start, end: b.end }))
   const subId = s(sub.subReservationID)
-  const plan = { reservationID: id, code: s(d.thirdPartyIdentifier), checkIn: ci, checkOut: co, roomTypeID: typeId, roomType: typeName, roomID: room.id, room: room.name, subReservationID: subId || undefined, blocks }
+  const plan = { reservationID: id, status, ...(reinstate ? { reinstate: `${status} → checked_in${reinstate.out ? ' → room → checked_out' : ''} (Guesty ${reinstate.guestyId}, ${reinstate.checkIn} to ${reinstate.checkOut})` } : {}), code: s(d.thirdPartyIdentifier), checkIn: ci, checkOut: co, roomTypeID: typeId, roomType: typeName, roomID: room.id, room: room.name, subReservationID: subId || undefined, blocks }
   if (dry) return { ok: true, dry: true, plan }
-  await cbPostV('v1.3', 'postRoomAssign', { reservationID: id, ...(subId ? { subReservationID: subId } : {}), newRoomID: room.id, roomTypeID: typeId })
-  const after = await readRes(id).catch(() => null)
+  if (reinstate) {
+    // straight to checked_in; if Cloudbeds wants it confirmed first, go through confirmed
+    try { await cbPutV('v1.3', 'putReservation', { reservationID: id, status: 'checked_in', sendStatusChangeEmail: false }) }
+    catch {
+      await cbPutV('v1.3', 'putReservation', { reservationID: id, status: 'confirmed', sendStatusChangeEmail: false })
+      await cbPutV('v1.3', 'putReservation', { reservationID: id, status: 'checked_in', sendStatusChangeEmail: false })
+    }
+  }
+  const notes: string[] = []
+  try { await cbPostV('v1.3', 'postRoomAssign', { reservationID: id, ...(subId ? { subReservationID: subId } : {}), newRoomID: room.id, roomTypeID: typeId }) }
+  catch (e: any) { notes.push(`room not assigned: ${String(e?.message || e).slice(0, 200)}${reinstate ? '; the reservation is now checked in with no room: assign it or set it back by hand' : ''}`) }
+  let after = await readRes(id).catch(() => null)
   const now: string[] = (Array.isArray(after?.assigned) ? after.assigned : []).map((a: any) => s(a.roomID))
   const placed = now.includes(room.id)
-  return { ok: placed, plan, assigned: now, ...(placed ? {} : { error: 'Cloudbeds took the call but the room does not show on the reservation yet' }) }
+  // a reinstated stay that is already over goes out again, once it has its room
+  if (placed && reinstate?.out) {
+    try { await cbPutV('v1.3', 'putReservation', { reservationID: id, status: 'checked_out', sendStatusChangeEmail: false }); after = await readRes(id).catch(() => after) }
+    catch (e: any) { notes.push(`not checked out: ${String(e?.message || e).slice(0, 200)}`) }
+  }
+  return { ok: placed, plan, status: s(after?.status) || undefined, assigned: now, ...(notes.length ? { notes } : {}), ...(placed ? {} : { error: 'Cloudbeds took the call but the room does not show on the reservation yet' }) }
 }
 
 export async function settleToPayout(reservationID: string, dry: boolean, by: string) {
