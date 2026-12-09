@@ -96,6 +96,8 @@ export const DESKS: Desk[] = [
     blurb: 'What Eve needs from a person, the loops she is keeping tabs on, her questions and expectation notes.',
     views: [
       { to: '/eve', label: 'Eve', hint: 'What Eve needs from a person, her open loops, questions and expectation notes', match: ['/loops'] },
+      // Jon's agent desk (Jon, 2026-12-09): his tasks across his Claude agent team. Owner only (Shell hides the row).
+      { to: '/agents', label: 'Agent desk', hint: 'Your tasks across Eve and the agent team: needs you, in progress, coming up, done' },
     ],
   },
   {

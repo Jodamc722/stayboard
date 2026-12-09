@@ -44,6 +44,8 @@ export const FEATURES: Feature[] = [
   // owner + admin out of the box AND can be switched on for one more role from the Roles grid
   // without a deploy. Migration 045 seeds admin=full and every other role=off.
   { key: 'eve',           label: 'Eve',               path: '/eve', group: 'Eve' },
+  // Agent desk (Jon, 2026-12-09): owner only, the page and API check the owner email themselves.
+  { key: 'agents',        label: 'Agent desk',        path: '/agents', group: 'Eve' },
   { key: 'reservations',  label: 'Reservations',      path: '/reservations', group: 'Guests' },
   { key: 'reservation-emails', label: 'Front-Desk Notices', path: '/reservation-emails', group: 'Guests' },
   { key: 'messages',      label: 'Inbox — guest threads', path: '/inbox', group: 'Guests' },
