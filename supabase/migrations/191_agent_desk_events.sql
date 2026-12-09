@@ -11,11 +11,16 @@ create table if not exists public.agent_desk_events (
   area     text,
   title    text not null,
   detail   text,
-  link     text,
+  link     text check (link is null or link ~ '^https://'),
   task_id  uuid references public.agent_desk_tasks(id) on delete set null
 );
 create index if not exists agent_desk_events_at_idx on public.agent_desk_events (at desc);
 create index if not exists agent_desk_events_task_idx on public.agent_desk_events (task_id) where task_id is not null;
+
+-- Links are https only, on both desk tables (Security review of PR 171): a javascript: or data: link
+-- written by mistake can never become a clickable button. The live table's non-https links were cleaned first.
+alter table public.agent_desk_tasks drop constraint if exists agent_desk_tasks_link_https;
+alter table public.agent_desk_tasks add constraint agent_desk_tasks_link_https check (link is null or link ~ '^https://');
 
 -- Service key only, like agent_desk_tasks: RLS on with no policy, and the public roles get nothing.
 alter table public.agent_desk_events enable row level security;

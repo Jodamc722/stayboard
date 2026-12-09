@@ -20,6 +20,8 @@ type Task = {
   due: string | null; link: string | null; source: string; sort: number; created_at: string; updated_at: string; done_at: string | null
 }
 
+/** Only an https:// link becomes a link (Security review, PR 171). */
+const safeLink = (u: string | null | undefined) => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : null)
 const nameOf = (k: string | null) => (!k ? '' : k === 'jon' ? 'You' : DESK_AGENTS.find(a => a.key === k)?.name || k)
 const chatOf = (k: string) => DESK_AGENTS.find(a => a.key === k)?.chat || null
 const areaOf = (k: string) => DESK_AREAS.find(a => a.key === k)?.label || 'Other'
@@ -186,7 +188,7 @@ export function AgentDeskView() {
                   {chat ? <a href={chat} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-700 hover:underline">{nameOf(t.agent)}</a> : <span className="font-semibold">{nameOf(t.agent)}</span>}
                   {t.due && t.state !== 'done' ? <span className={late(t) ? 'font-semibold text-rose-700' : ''}>{late(t) ? 'overdue ' : 'due '}{shortDay(t.due)}</span> : null}
                   {t.state === 'done' && t.done_at ? <span>done {shortDay(t.done_at)}</span> : null}
-                  {t.link ? <a href={t.link} target="_blank" rel="noopener noreferrer" className="hover:underline">open</a> : null}
+                  {safeLink(t.link) ? <a href={safeLink(t.link)!} target="_blank" rel="noopener noreferrer" className="hover:underline">open</a> : null}
                   {t.reviewer && t.review_state ? <span className={'rounded px-1.5 py-0.5 font-semibold ' + (REVIEW_TONE[t.review_state] || '')}>{nameOf(t.reviewer)}: {REVIEW_LABEL[t.review_state]}</span> : null}
                 </p>
                 {t.review_note ? <p className="mt-1 text-[12px] text-ink/80 border-l-2 border-line pl-2">{nameOf(t.reviewer)}: {t.review_note}</p> : null}

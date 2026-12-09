@@ -15,6 +15,8 @@ import { DESK_AGENTS, DESK_AREAS, FEED_KINDS, groupFeed, inWindow, type FeedEven
 
 export type FeedTask = { id: string; title: string; detail: string | null; agent: string; state: string; area: string; due: string | null; link: string | null; created_at: string; updated_at: string }
 
+/** Only an https:// link becomes a link (Security review, PR 171). */
+const safeLink = (u: string | null | undefined) => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : null)
 const KIND_ICON: Record<FeedKind, ReactNode> = {
   alert: <AlertTriangle size={14} />, decision: <Scale size={14} />, result: <CheckCircle2 size={14} />, pr: <GitPullRequest size={14} />,
   review: <Eye size={14} />, email: <Mail size={14} />, update: <MessageSquare size={14} />,
@@ -50,7 +52,7 @@ function Row({ e }: { e: FeedEvent }) {
           <span>· {when(e.at)}</span>
         </p>
       </div>
-      {e.link ? <a href={e.link} target="_blank" rel="noopener noreferrer" className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-[12px] font-semibold text-ink hover:border-ink">{linkLabel(k.key)} <ArrowUpRight size={12} /></a> : null}
+      {safeLink(e.link) ? <a href={safeLink(e.link)!} target="_blank" rel="noopener noreferrer" className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-[12px] font-semibold text-ink hover:border-ink">{linkLabel(k.key)} <ArrowUpRight size={12} /></a> : null}
     </li>
   )
 }
@@ -116,7 +118,7 @@ export function AgentFeed({ tasks }: { tasks: FeedTask[] }) {
                   {t.detail ? <p className="mt-0.5 text-[12.5px] text-ink/80 whitespace-pre-line line-clamp-3">{t.detail}</p> : null}
                   <p className="mt-1 text-[11.5px] text-muted">{nameOf(t.agent)}{areaOf(t.area) ? ' · ' + areaOf(t.area) : ''}{t.due ? ' · due ' + t.due : ''}</p>
                 </div>
-                {t.link ? <a href={t.link} target="_blank" rel="noopener noreferrer" className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-[12px] font-semibold text-ink hover:border-ink">Open <ArrowUpRight size={12} /></a> : null}
+                {safeLink(t.link) ? <a href={safeLink(t.link)!} target="_blank" rel="noopener noreferrer" className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-[12px] font-semibold text-ink hover:border-ink">Open <ArrowUpRight size={12} /></a> : null}
               </li>
             ))}
           </Block>
