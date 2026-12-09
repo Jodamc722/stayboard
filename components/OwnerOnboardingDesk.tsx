@@ -1038,13 +1038,24 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
           </Fold>
 
           {/* paperwork */}
-          <Fold code={code} id="paperwork" title="Paperwork" done={!!rec.payout && !!rec.agreement && !!rec.handoff && !rec.handoff.error} summary={[rec.payout ? 'W-9 and ACH in' : rec.custom.askPayout === false ? 'W-9 not asked' : 'W-9 and ACH not sent', rec.agreement ? 'agreement in' : 'no agreement', rec.handoff && !rec.handoff.error ? 'handed to accounting' : 'not handed off'].join(' · ')}>
+          <Fold code={code} id="paperwork" title="Paperwork" done={(rec.entities?.length >= 2 ? rec.entities.every((x: Any) => x.payout) : !!rec.payout) && !!rec.agreement && !!rec.handoff && !rec.handoff.error} summary={[rec.entities?.length >= 2 ? rec.entities.filter((x: Any) => x.payout).length + ' of ' + rec.entities.length + ' LLCs: W-9 and ACH in' : rec.payout ? 'W-9 and ACH in' : rec.custom.askPayout === false ? 'W-9 not asked' : 'W-9 and ACH not sent', rec.agreement ? 'agreement in' : 'no agreement', rec.handoff && !rec.handoff.error ? 'handed to accounting' : 'not handed off'].join(' · ')}>
           <section className={card}>
             <h2 className="font-serif text-[22px] leading-none text-ink mb-3">Paperwork</h2>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="rounded-xl border border-line p-3">
                 <p className={lab}>W-9 and ACH <Lock size={11} className="inline" /></p>
-                {rec.payout ? (<>
+                {/* SEVERAL LLCs (Jon, 2026-12-08): each LLC is its own Guesty owner with its own email, units, W-9 and ACH */}
+                {rec.entities?.length >= 2 ? (<div className="space-y-3 mt-1">{rec.entities.map((x: Any, i: number) => {
+                  const units = [rec.home, ...(rec.more || [])].filter(Boolean).map((h: Any, j: number) => ({ h, j })).filter(({ h }: Any) => (h.entity || rec.entities[0].id) === x.id).map(({ h, j }: Any) => h.unit || String(j + 1))
+                  return (<div key={x.id} className="border-t border-line pt-2 first:border-0 first:pt-0">
+                    <p className="text-[13px] font-semibold text-ink">LLC {i + 1}: {x.name}</p>
+                    <p className="text-[12px] text-muted">Guesty owner email: <span className="text-ink">{x.guestyEmail}</span> · units: {units.length ? units.join(', ') : 'none yet'}</p>
+                    {x.payout ? (<>
+                      <p className="text-[12.5px] text-ink">{x.payout.w9.business || x.payout.w9.name} · {x.payout.w9.tinType === 'ein' ? 'EIN' : 'SSN'} {x.payout.w9.tinHint} · {x.payout.ach.bank} {x.payout.ach.ownership || ''} {x.payout.ach.accountType} {x.payout.ach.accountHint}</p>
+                      <div className="oo-noprint flex flex-wrap gap-2 mt-1"><a href={`/api/owner-onboarding/${code}/forms?doc=w9&entity=${x.id}`} className="inline-flex items-center gap-1.5 rounded-lg bg-ink text-white px-3 py-1.5 text-[12.5px] font-semibold"><Download size={12} /> W-9</a><a href={`/api/owner-onboarding/${code}/forms?doc=ach&entity=${x.id}`} className="inline-flex items-center gap-1.5 rounded-lg bg-ink text-white px-3 py-1.5 text-[12.5px] font-semibold"><Download size={12} /> ACH form</a></div>
+                    </>) : <p className="text-[12.5px] text-muted">W-9 and ACH not sent yet.</p>}
+                  </div>)
+                })}</div>) : rec.payout ? (<>
                   <p className="text-[13px] text-ink mt-1">{rec.payout.w9.business || rec.payout.w9.name} · {rec.payout.w9.tinType === 'ein' ? 'EIN' : 'SSN'} {rec.payout.w9.tinHint}</p>
                   <p className="text-[13px] text-ink">{rec.payout.ach.bank} {rec.payout.ach.ownership || ''} {rec.payout.ach.accountType} {rec.payout.ach.accountHint}</p>
                   <p className="text-[11.5px] text-muted">Signed by {rec.payout.sign.name}, {new Date(rec.payout.sign.at).toLocaleDateString()}</p>

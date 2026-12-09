@@ -18,7 +18,7 @@ export type OOAppliance = typeof OO_APPLIANCES[number]
 export const OO_APPLIANCE_LABEL: Record<OOAppliance, string> = { stove: 'Stove / cooktop', oven: 'Oven', microwave: 'Microwave', fridge: 'Refrigerator', dishwasher: 'Dishwasher' }
 
 /** One home. An owner with several units has one of these per unit (Jon, 2026-11-13); `uid` keys a later unit's ticks. */
-export type OOHome = { uid?: string; address: string; unit: string; sqft: number; bedrooms: number; bathrooms: number; guests: number; beds: Record<string, number>; sleeper: boolean; kitchen: boolean; appliances: Record<OOAppliance, boolean>; washer: boolean; parking: string; access: string; wifiName: string; wifiPass: string; /** the address's pin, from the address lookup (lib/geo) */ lat?: number; lng?: number }
+export type OOHome = { uid?: string; /** which of the owner's LLCs owns it (OOEntity.id); blank = the first */ entity?: string; address: string; unit: string; sqft: number; bedrooms: number; bathrooms: number; guests: number; beds: Record<string, number>; sleeper: boolean; kitchen: boolean; appliances: Record<OOAppliance, boolean>; washer: boolean; parking: string; access: string; wifiName: string; wifiPass: string; /** the address's pin, from the address lookup (lib/geo) */ lat?: number; lng?: number }
 /** 'skip' is the owner's "Don't want" on a recommended or optional item (Jon, 2026-11-18): it stays off the
  *  walkthrough sheet and the order list. A must-have can never be skipped. */
 export type OOMark = 'have' | 'need' | 'skip' | ''
@@ -169,6 +169,11 @@ export function orderTierLabel(l: { key: string; tier?: string }): '' | 'Recomme
   return t === 'recommended' ? 'Recommended' : t === 'optional' ? 'Optional' : ''
 }
 export const orderTotal = (o: OOOrder, skip: string[] = []) => o.lines.filter(l => skip.indexOf(l.key) < 0).reduce((a, l) => a + (l.price || 0) * l.qty.reduce((x, y) => x + y, 0), 0)
+/** SEVERAL LLCs, ONE PORTAL (Jon, 2026-12-08: "if they have multiple LLCs, they can add them both and attach the listings
+ *  to those; they will need a different email for Guesty, so it asks them for a different email, but it is the same
+ *  portal"). Each LLC is its own owner in Guesty (its own email) with its own W-9 and payout account. The first LLC's
+ *  W-9 and ACH stay in `payout`; every other LLC carries its own. Homes say which LLC owns them (OOHome.entity). */
+export type OOEntity = { id: string; name: string; /** the email Guesty uses for this LLC's owner account; each LLC needs a different one */ guestyEmail: string; payout?: OOPayout | null }
 export type OOFile = { path: string; name: string; size: number; at: string; by: string }
 // The deal sales signed: live date and management fee (lib/owner-onboard-deal).
 export { cleanDeal, daysToLive, liveLabel, liveIn, feeLabel, byLiveDate, DEFAULT_FEE, type OODeal } from './owner-onboard-deal'
@@ -186,6 +191,8 @@ export type OORecord = {
   call: OOCall
   submittedAt: string
   payout?: OOPayout | null
+  /** The owner's LLCs, when there is more than one (see OOEntity). */
+  entities?: OOEntity[]
   agreement?: OOFile | null
   /** Live date and management fee, set by sales when the link is made. Team only. */
   deal?: OODeal | null
@@ -255,7 +262,7 @@ export function trackOf(r: OORecord): OOTrack {
     signedIn: si.length, seenAt: latest(si.map(a => a.auth?.lastSeenAt || a.auth?.activatedAt)),
     home: !!(r.home && String(r.home.address || '').trim()),
     inventory: ask.askSupplies === false ? 'na' : r.submittedAt || r.stock ? 'done' : touched ? 'started' : 'no',
-    w9: ask.askPayout === false ? 'na' : !!r.payout?.w9, ach: ask.askPayout === false ? 'na' : !!r.payout?.ach,
+    w9: ask.askPayout === false ? 'na' : entityPayouts(r).every(e => !!e.payout?.w9), ach: ask.askPayout === false ? 'na' : entityPayouts(r).every(e => !!e.payout?.ach),
     agreement: !!r.agreement,
   }
 }
@@ -290,10 +297,20 @@ export function cleanHome(v: any): OOHome {
   for (const b of OO_BEDS) beds[b] = Math.round(n(r.beds?.[b], 0, 12, D.beds[b] || 0))
   const appliances = {} as Record<OOAppliance, boolean>
   for (const a of OO_APPLIANCES) appliances[a] = r.appliances ? !!r.appliances[a] : D.appliances[a]
-  return { ...(typeof r.uid === 'string' && /^[a-z0-9]{4,12}$/.test(r.uid) ? { uid: r.uid } : {}), address: t(r.address, 200), unit: t(r.unit, 40), sqft: Math.round(n(r.sqft, 0, 20000, 0)), bedrooms: Math.round(n(r.bedrooms, 0, 12, D.bedrooms)), bathrooms: n(r.bathrooms, 0, 12, D.bathrooms), guests: Math.round(n(r.guests, 1, 30, D.guests)),
+  return { ...(typeof r.uid === 'string' && /^[a-z0-9]{4,12}$/.test(r.uid) ? { uid: r.uid } : {}), ...(typeof r.entity === 'string' && /^e[a-z0-9]{3,12}$/.test(r.entity) ? { entity: r.entity } : {}), address: t(r.address, 200), unit: t(r.unit, 40), sqft: Math.round(n(r.sqft, 0, 20000, 0)), bedrooms: Math.round(n(r.bedrooms, 0, 12, D.bedrooms)), bathrooms: n(r.bathrooms, 0, 12, D.bathrooms), guests: Math.round(n(r.guests, 1, 30, D.guests)),
     beds, sleeper: !!r.sleeper, kitchen: r.kitchen !== false, appliances, washer: !!r.washer, parking: t(r.parking, 200), access: t(r.access, 300), wifiName: t(r.wifiName, 80), wifiPass: t(r.wifiPass, 80),
     ...(Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lng)) && r.lat !== '' && r.lat != null && Math.abs(Number(r.lat)) <= 90 && Math.abs(Number(r.lng)) <= 180 && !(Number(r.lat) === 0 && Number(r.lng) === 0) ? { lat: Number(r.lat), lng: Number(r.lng) } : {}) }
 }
+
+/** Every LLC with its W-9 and ACH (the first LLC's are `payout`). One plain entry when there is no LLC list. */
+export function entityPayouts(r: Pick<OORecord, 'payout' | 'entities'>): { id: string; name: string; guestyEmail: string; payout: OOPayout | null }[] {
+  const es = r.entities || []
+  if (es.length < 2) return [{ id: es[0]?.id || '', name: es[0]?.name || '', guestyEmail: es[0]?.guestyEmail || '', payout: r.payout || null }]
+  return es.map((e, i) => ({ id: e.id, name: e.name, guestyEmail: e.guestyEmail, payout: (i === 0 ? r.payout : e.payout) || null }))
+}
+/** Which LLC owns a home: its own, else the first. */
+export const entityOfHome = (r: Pick<OORecord, 'entities'>, h: OOHome) => (r.entities || []).find(e => e.id === h.entity) || (r.entities || [])[0] || null
+const entityHints = (r: OORecord) => (r.entities || []).length < 2 ? [] : entityPayouts(r).map(e => ({ id: e.id, name: e.name, guestyEmail: e.guestyEmail, payout: payoutHints(e.payout) }))
 
 /** The payout details without anything encrypted: hints only. */
 export function payoutHints(p?: OOPayout | null) {
@@ -304,14 +321,14 @@ export function payoutHints(p?: OOPayout | null) {
 }
 /** The owner's view: no team notes, no internal fields, nothing encrypted. */
 export function ownerView(r: OORecord) {
-  const { teamNotes, createdBy, payout, agreement, handoff, auth, linen, order, faq, payoutLog, owners, walk, decisions, remind, shop, deal, callInvite, ...rest } = r
-  void deal; void callInvite; void owners; void walk; void decisions; void remind
+  const { teamNotes, createdBy, payout, entities, agreement, handoff, auth, linen, order, faq, payoutLog, owners, walk, decisions, remind, shop, deal, callInvite, ...rest } = r
+  void deal; void callInvite; void owners; void entities; void walk; void decisions; void remind
   void payoutLog; void faq; void teamNotes; void createdBy; void agreement; void handoff; void linen
   // the owner sees the order list only once the team has sent it
-  return { ...rest, order: order && order.status !== 'draft' ? { ...order, basis: undefined, got: order.review?.self ? Object.keys(shop?.got || {}) : undefined } : null, hasPassword: !!auth?.pass, payout: payoutHints(payout), custom: { ...r.custom, ownerEmail: '', ownerPhone: '' } }
+  return { ...rest, order: order && order.status !== 'draft' ? { ...order, basis: undefined, got: order.review?.self ? Object.keys(shop?.got || {}) : undefined } : null, hasPassword: !!auth?.pass, payout: payoutHints(payout), entities: entityHints(r), custom: { ...r.custom, ownerEmail: '', ownerPhone: '' } }
 }
 /** The team's view: everything but the ciphertext. */
-export function teamView(r: OORecord) { const { auth, owners, ...rest } = r; /* the walkthrough key stays: the team copies its link */ const acc = (a?: OOAuth | null) => ({ hasPassword: !!a?.pass, invitedAt: a?.invitedAt || '', activatedAt: a?.activatedAt || '', lastSeenAt: a?.lastSeenAt || '' }); return { ...rest, owners: (owners || []).map(o => ({ id: o.id, name: o.name, email: o.email, phone: o.phone, access: acc(o.auth) })), payout: payoutHints(r.payout), ownerAccess: { hasPassword: !!auth?.pass, invitedAt: auth?.invitedAt || '', activatedAt: auth?.activatedAt || '', lastSeenAt: auth?.lastSeenAt || '' }, track: trackOf(r) } }
+export function teamView(r: OORecord) { const { auth, owners, ...rest } = r; /* the walkthrough key stays: the team copies its link */ const acc = (a?: OOAuth | null) => ({ hasPassword: !!a?.pass, invitedAt: a?.invitedAt || '', activatedAt: a?.activatedAt || '', lastSeenAt: a?.lastSeenAt || '' }); return { ...rest, owners: (owners || []).map(o => ({ id: o.id, name: o.name, email: o.email, phone: o.phone, access: acc(o.auth) })), payout: payoutHints(r.payout), entities: entityHints(r), ownerAccess: { hasPassword: !!auth?.pass, invitedAt: auth?.invitedAt || '', activatedAt: auth?.activatedAt || '', lastSeenAt: auth?.lastSeenAt || '' }, track: trackOf(r) } }
 
 /** A US bank routing number: nine digits with a valid checksum. */
 export function routingOk(v: string): boolean {
