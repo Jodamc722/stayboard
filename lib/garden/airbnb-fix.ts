@@ -151,47 +151,58 @@ export async function settleToPayout(reservationID: string, dry: boolean, by: st
 /**
  * TAKE ONE ROOM OUT OF A BLOCK THAT HAS ALREADY STARTED (Adam, 2026-12-09). In-house Airbnb imports cannot be placed on
  * their virtual room while an old block covers it (the Nov 10 "AIRBNB" block over 32 rooms, the per-room "Lighthouse
- * link" holds), and deleteRoomBlock refuses a started block. Cloudbeds' reference for putRoomBlock sends the block's
- * whole room list ("All rooms for room block"), so this re-sends the block with the same dates and reason minus one
- * room. Whether Cloudbeds accepts an edit to a started or ended block is not documented (its help centre says a
- * block past its end date can no longer be edited), so the call is tried and Cloudbeds' own answer is returned.
- * With ending:true and a block that is that room alone, the block is cut to end today instead (the nights already
- * gone stay held; it frees today onward). Dry run first: it changes nothing and says what would be sent.
+ * link" holds), and deleteRoomBlock refuses a started block.
+ *
+ * SOURCE ROOMS ONLY (Cloudbeds, first live run: "Room … would be automatically added when blocking room …. Please only
+ * include source rooms in your request; linked rooms will be added automatically"). The Garden's virtual rooms are
+ * linked to the physical room of the same number (garden_rooms raw.isVirtual), the physical one being the source. So the
+ * block is re-sent with its same reason and dates and the SOURCE of every room it holds except the target's number:
+ * both the physical room and its virtual twin come off (dropping only the virtual one would be re-added by the link).
+ * Afterwards the block must hold exactly the other rooms; any other room that dropped off is named (Security, PR 192).
+ *
+ * A block that is that room alone cannot lose a room. endBy (Cloudbeds' endDate: the morning after the last night it
+ * keeps, later than the block's start) cuts it short instead, e.g. to the guest's arrival day. Dry run first.
  */
-export async function releaseBlockRoom(input: { blockId: string; roomId: string; near?: string; ending?: boolean }, dry: boolean, by: string) {
+export async function releaseBlockRoom(input: { blockId: string; roomId: string; near?: string; ending?: boolean; endBy?: string }, dry: boolean, by: string) {
   const blockId = s(input.blockId).trim(), roomId = s(input.roomId).trim()
   if (!/^\d+$/.test(blockId) || !roomId) return { ok: false, error: 'blockId (digits) and roomId are required' }
   const t = todayET()
   const near = /^\d{4}-\d{2}-\d{2}$/.test(s(input.near)) ? s(input.near) : t
   const found = (await cbBlocks(shift(near, -45), shift(near, 30))).find(b => b.id === blockId)
   if (!found) return { ok: false, error: `no block ${blockId} touches ${shift(near, -45)} to ${shift(near, 30)}; send near: a date inside the block` }
+  const { data: gr } = await supabaseAdmin().from('garden_rooms').select('id,name,virtual:raw->>isVirtual')
+  const rooms = ((gr || []) as any[]).map(r => ({ id: s(r.id), name: s(r.name), virtual: r.virtual === true || r.virtual === 'true' }))
+  const nameOf = (id: string) => rooms.find(r => r.id === id)?.name || ''
+  // the source of a room: the physical room with the same number, or the room itself when it has no physical twin
+  const sourceOf = (id: string) => { const n = nameOf(id); return (n && rooms.find(r => r.name === n && !r.virtual)?.id) || id }
+  const targetName = nameOf(roomId)
+  const targetSet = new Set([roomId, sourceOf(roomId), ...(targetName ? rooms.filter(r => r.name === targetName).map(r => r.id) : [])])
   const cbEnd = shift(found.end, 1)   // Cloudbeds' endDate: the morning after the last night held
-  const plan: any = { blockId, reason: found.reason, type: found.type, start: found.start, lastNight: found.end, ended: found.end < t, rooms: found.roomIds.length }
-  if (!found.roomIds.includes(roomId)) {
-    const rooms = await getRooms().catch(() => [])
-    const r = rooms.find(x => x.id === roomId)
-    return { ok: false, plan, error: `room ${r ? r.name : roomId} is not listed on this block (it may be held through its linked physical room: ${found.roomIds.slice(0, 40).join(', ')})` }
-  }
-  const rest = found.roomIds.filter(id => id !== roomId)
+  const plan: any = { blockId, reason: found.reason, type: found.type, start: found.start, lastNight: found.end, ended: found.end < t, rooms: found.roomIds.length, room: targetName || roomId }
+  if (!found.roomIds.some(id => targetSet.has(id))) return { ok: false, plan, error: `room ${targetName || roomId} (and its linked twin) is not on this block` }
+  const keep = found.roomIds.filter(id => !targetSet.has(id))
+  const sources = Array.from(new Set(keep.map(sourceOf)))
   let body: Record<string, string>
-  if (rest.length) {
+  if (sources.length) {
     body = { roomBlockID: blockId, roomBlockReason: found.reason.slice(0, 120), startDate: found.start, endDate: cbEnd }
-    rest.forEach((id, i) => { body[`rooms[${i}][roomID]`] = id })
-    plan.change = `re-send the block with ${rest.length} rooms (room ${roomId} taken out), same dates and reason`
-  } else if (input.ending) {
-    if (found.end < t) return { ok: false, plan, error: 'this one-room block is already over; there is nothing left to cut' }
-    body = { roomBlockID: blockId, roomBlockReason: found.reason.slice(0, 120), startDate: found.start, endDate: t > found.start ? t : shift(found.start, 1), 'rooms[0][roomID]': roomId }
-    plan.change = `end the block on ${body.endDate} (frees ${body.endDate} onward; earlier nights stay held)`
-  } else return { ok: false, plan, error: 'this room is the only one on the block; send ending: true to cut it to end today instead' }
-  if (dry) return { ok: true, dry: true, plan }
+    sources.forEach((id, i) => { body[`rooms[${i}][roomID]`] = id })
+    plan.change = `re-send the block with ${sources.length} source rooms (${keep.length} rooms with their linked twins), without room ${targetName || roomId} and its twin; same dates and reason`
+  } else {
+    const endBy = s(input.endBy) || (input.ending ? t : '')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(endBy)) return { ok: false, plan, error: `this block is room ${targetName || roomId} alone; send endBy (the morning after the last night to keep, after ${found.start}) to cut it short` }
+    if (endBy <= found.start) return { ok: false, plan, error: `the block starts ${found.start}; it cannot end on or before that (Cloudbeds refuses a block with no night). This one needs the front desk or Cloudbeds support` }
+    if (endBy >= cbEnd) return { ok: false, plan, error: `endBy ${endBy} does not shorten the block (it already ends ${cbEnd})` }
+    body = { roomBlockID: blockId, roomBlockReason: found.reason.slice(0, 120), startDate: found.start, endDate: endBy, 'rooms[0][roomID]': sourceOf(roomId) }
+    plan.change = `cut the block to end ${endBy} (last night kept ${shift(endBy, -1)}; ${endBy} to ${found.end} freed)`
+  }
+  if (dry) return { ok: true, dry: true, plan, send: body }
   try { await cbPutV('v1.3', 'putRoomBlock', body) }
   catch (e: any) { return { ok: false, plan, error: `Cloudbeds refused: ${String(e?.message || e).slice(0, 300)}` } }
   const after = (await cbBlocks(shift(near, -45), shift(near, 30)).catch(() => [])).find(b => b.id === blockId)
-  const freed = !after || !after.roomIds.includes(roomId) || (input.ending && after.end < found.end)
-  // The whole list was re-sent, so the block must now hold exactly the other rooms: one that dropped off is named so it
-  // can be put back (Security, PR 192), never left unblocked in silence.
-  const lost = after && rest.length ? rest.filter(id => !after.roomIds.includes(id)) : []
+  const freed = sources.length ? (!after || !after.roomIds.some(id => targetSet.has(id))) : (!after || after.end < found.end)
+  // the whole list was re-sent, so the block must now hold exactly the other rooms: one that dropped off is named
+  const lost = after && sources.length ? keep.filter(id => !after.roomIds.includes(id)) : []
   console.log('[garden] releaseBlockRoom', JSON.stringify({ by, blockId, roomId, change: plan.change, freed, lost }))
-  if (lost.length) return { ok: false, plan, by, freed: !!freed, lost, error: `the block lost ${lost.length} other room(s) as well: ${lost.join(', ')}; put them back on block ${blockId}` }
+  if (lost.length) return { ok: false, plan, by, freed, lost, error: `the block lost ${lost.length} other room(s) as well: ${lost.map(id => nameOf(id) || id).join(', ')}; put them back on block ${blockId}` }
   return { ok: !!freed, plan, by, after: after ? { rooms: after.roomIds.length, lastNight: after.end } : 'block gone', ...(freed ? {} : { error: 'Cloudbeds took the call but the room is still on the block' }) }
 }
