@@ -15,6 +15,8 @@ export const KEY_FEATURES: { key: string; label: string }[] = [
   { key: 'reviews', label: 'Reviews' },
   { key: 'projects', label: 'Projects' },
   { key: 'money', label: 'Dollar amounts' },
+  // Not a feed: lets an APP key write Customer Service briefs, suggestions and chat notes (/api/cs-review)
+  { key: 'cs-review', label: 'Customer Service reviews (writes briefs and suggestions)' },
 ]
 const KNOWN = new Set(KEY_FEATURES.map(f => f.key))
 

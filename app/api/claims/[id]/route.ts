@@ -18,6 +18,8 @@ import { bustDay } from '@/lib/bust'
 import { bustAudit } from '@/lib/owner-audit-cache'
 import { claimReviewers } from '@/lib/claim-reviewers'
 import { canCloseClaims, CLOSE_DENIED } from '@/lib/claim-closers'
+import { csClaimGates } from '@/lib/cs-review'
+import { csHoldFor } from '@/lib/cs-review-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -143,6 +145,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (moved && (moved === 'closed' || str(before.stage) === 'closed') && !(await canCloseClaims(__gate.access))) {
       return NextResponse.json({ ok: false, error: CLOSE_DENIED }, { status: 403 })
     }
+    let csOverride: { by: string; note: string } | null = null
     if (moved) {
       // The gates are a real gate, not a nag. A claim cannot be filed with a missing photo or a
       // placeholder cost — that is exactly the claim the channel denies. `force` exists because Jon
@@ -153,6 +156,17 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         if (failing.length) {
           return NextResponse.json({ ok: false, error: 'Not ready to file.', gates: failing }, { status: 409 })
         }
+      }
+      // CUSTOMER SERVICE'S SUGGESTION (lib/cs-review, 2026-12-09). A Flag or Deny, or (with the setting
+      // cs_claims_require_receipts on) an item with no receipt, asks for an override before Submitted. A soft gate:
+      // any teammate who can edit claims overrides it in the CS review panel with a one-line reason. `force` does
+      // not skip it, because the override is the record of who decided against the suggestion and why.
+      if (moved === 'submitted' && ['draft', 'review', 'ready'].includes(str(before.stage))) {
+        const { review } = await csHoldFor('claim', params.id)
+        const requireReceipts = (await getSetting<any>('cs_claims_require_receipts', { on: false }))?.on === true
+        const cs = csClaimGates(review, items, requireReceipts)
+        if (cs.length) return NextResponse.json({ ok: false, error: 'Customer Service suggests a second look before filing.', gates: cs, cs: true }, { status: 409 })
+        if (review?.decision === 'overridden') csOverride = { by: String(review.decided_by || ''), note: String(review.decision_note || '') }
       }
       patch.stage = moved
       if (moved === 'submitted' && !patch.submitted_on && !before.submitted_on) patch.submitted_on = todayET()
@@ -178,7 +192,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     }
     const hist = Array.isArray((before as any).history) ? (before as any).history.slice(-99) : []
     const revBits = reviewer ? { reviewer: reviewer.email, reviewer_name: reviewer.name } : {}
-    if (moved) hist.push({ at: new Date().toISOString(), by: me, action: 'stage', from: before.stage, to: moved, forced: b.force === true, ...revBits })
+    if (moved) hist.push({ at: new Date().toISOString(), by: me, action: 'stage', from: before.stage, to: moved, forced: b.force === true, ...revBits, ...(csOverride ? { cs_override: csOverride } : {}) })
     else if (reviewer) hist.push({ at: new Date().toISOString(), by: me, action: 'reviewer', ...revBits })
     else hist.push({ at: new Date().toISOString(), by: me, action: 'edit' })
     patch.history = hist
