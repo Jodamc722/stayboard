@@ -3,7 +3,9 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { keyFromRequest, accessForApiKey } from './api-keys'
-import { rateHit } from './api-key-scope'
+import { rateHit, scopeMoney } from './api-key-scope'
+import { canSeeMoney } from './access'
+import { cleanText } from './api-v1-text'
 import { csHolds, cleanChecklist, cleanReasons, isCsVerdict, overrideLine, type CsEntity, type CsReview } from './cs-review'
 
 export const CS_COLS = 'entity_type,entity_id,brief,verdict,reasons,checklist,reviewed_by,reviewed_at,decision,decision_note,decided_by,decided_at,created_at,updated_at'
@@ -23,7 +25,7 @@ export async function csKeyGate(req: Request): Promise<{ ok: true; keyId: string
   if (r.kind !== 'app' || !r.features?.includes('cs-review')) return { ok: false, status: 403, error: 'This key is not the Customer Service key.' }
   const wait = rateHit(r.keyId)
   if (wait) return { ok: false, status: 429, error: `More than 60 calls a minute on this key. Try again in ${wait}s.` }
-  return { ok: true, keyId: r.keyId, features: r.features, canMoney: r.features.includes('money') }
+  return { ok: true, keyId: r.keyId, features: r.features, canMoney: scopeMoney(r.features, canSeeMoney(r.access)) }
 }
 
 export async function getReview(type: CsEntity, id: string): Promise<CsReview | null> {
@@ -49,9 +51,10 @@ export async function saveReview(type: CsEntity, id: string, b: any): Promise<{ 
   if (!(await exists(type, id))) return { ok: false, error: `no ${type} ${id}` }
   const now = new Date().toISOString()
   const row: Record<string, any> = { entity_type: type, entity_id: id, reviewed_by: CS_AUTHOR, reviewed_at: now, updated_at: now }
-  if ('brief' in b) row.brief = str(b.brief).trim().slice(0, 4000) || null
+  // shown to anyone with view on Claims or Glitches: door codes and the like are scrubbed (Security, PR 195)
+  if ('brief' in b) row.brief = cleanText(str(b.brief).trim().slice(0, 4000)) || null
   if ('verdict' in b) { if (!isCsVerdict(b.verdict)) return { ok: false, error: 'verdict must be open, ok, flagged or denied' }; row.verdict = b.verdict }
-  if ('reasons' in b) row.reasons = cleanReasons(b.reasons)
+  if ('reasons' in b) row.reasons = cleanReasons(b.reasons).map(r => cleanText(r) || '').filter(Boolean)
   if ('checklist' in b && type === 'claim') row.checklist = cleanChecklist(b.checklist)
   const before = await getReview(type, id)
   // a NEW Flag or Deny after an override is a new suggestion: it asks again
@@ -65,7 +68,7 @@ export async function saveReview(type: CsEntity, id: string, b: any): Promise<{ 
 
 /** A chat line on the claim or glitch (app_comments, the thread already on both pages). */
 export async function postNote(type: CsEntity, id: string, author: string, body: string): Promise<{ ok: boolean; error?: string }> {
-  const text = str(body).trim().slice(0, 2000)
+  const text = (author === CS_AUTHOR ? cleanText(str(body).trim().slice(0, 2000)) || '' : str(body).trim().slice(0, 2000))
   if (!text) return { ok: false, error: 'empty note' }
   if (!(await exists(type, id))) return { ok: false, error: `no ${type} ${id}` }
   const { error } = await supabaseAdmin().from('app_comments').insert({ entity_type: type, entity_id: id, author_email: author, body: text, mentions: [] })
