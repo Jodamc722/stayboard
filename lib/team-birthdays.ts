@@ -28,9 +28,11 @@ export async function runBirthdays(opts: { dryRun?: boolean } = {}): Promise<{ o
   const y = Number(today.slice(0, 4)), md = today.slice(5)
   const want = [md]
   if (md === '02-28' && !isLeap(y)) want.push('02-29')
-  const { data, error } = await supabaseAdmin().from('training_people').select('key,name,birthday,slack_id,active,role_track').in('birthday', want)
+  const { data, error } = await supabaseAdmin().from('training_people').select('key,name,email,birthday,slack_id,active,role_track').in('birthday', want)
   if (error) return { ok: false, today, people: [], posted: [], skipped: [], channel: null, error: error.message }
-  const people = ((data || []) as any[]).filter(p => p.active !== false && p.role_track)
+  // Test accounts (a name starting "Test", an email with "test" after the +) are never announced to the company.
+  const isTest = (p: any) => /^test\b/i.test(str(p.name)) || /\+[^@]*test[^@]*@/i.test(str(p.email))
+  const people = ((data || []) as any[]).filter(p => p.active !== false && p.role_track && !isTest(p))
   if (!people.length) return { ok: true, today, people: [], posted: [], skipped: [], channel: null }
   const channel = await birthdayChannel()
   if (!channel) return { ok: true, today, people: people.map(p => str(p.name)), posted: [], skipped: people.map(p => str(p.name)), channel: null, error: 'No channel (or birthdays are off).' }
