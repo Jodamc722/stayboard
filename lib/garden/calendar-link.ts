@@ -729,7 +729,14 @@ export async function auditAll(days = 120): Promise<Audit> {
         const R = await readRoom(r.room, from, to, { cb, gy, map, st }); rooms++
         const linked = st.rooms.includes(r.room)
         const add = (kind: AuditItem['kind'], dates: string[], detail: string) => { for (const [a, b] of runs(dates)) { counts[kind] += (ms(b) - ms(a)) / DAY + 1; items.push({ room: r.room, from: a, to: b, kind, detail }) } }
-        add('double', R.nights.filter(n => both(n) && !sameGuest(n)).map(n => n.date), 'a guest on both sides')
+        // A double names both bookings (channel, guest, code) so the email and the page say who is in the way.
+        const dbl = R.nights.filter(n => both(n) && !sameGuest(n))
+        for (const [a, b] of runs(dbl.map(n => n.date))) {
+          const inRun = dbl.filter(n => n.date >= a && n.date <= b)
+          const g = Array.from(new Set(inRun.map(n => n.gWho).filter(Boolean))).join(' | '), c = Array.from(new Set(inRun.map(n => n.cWho).filter(Boolean))).join(' | ')
+          counts.double += (ms(b) - ms(a)) / DAY + 1
+          items.push({ room: r.room, from: a, to: b, kind: 'double', detail: g || c ? `a guest on both sides. Guesty: ${g || 'a booking'}. Cloudbeds: ${c || 'a booking'}` : 'a guest on both sides' })
+        }
         // Shown, never alerted on: the same booking held in both systems (ported, or booked through Cloudbeds' channel manager).
         add('same_guest', R.nights.filter(n => both(n) && sameGuest(n)).map(n => n.date), 'the same booking in both systems (codes match)')
         // Sold or held on one side, still on sale on the other. For a linked room that is drift; for an unlinked one it is the exposure the link exists to close.
@@ -743,6 +750,8 @@ export async function auditAll(days = 120): Promise<Audit> {
   const order = { double: 0, drift: 1, guesty_open: 2, cloudbeds_open: 3, same_guest: 4 } as Record<string, number>
   const audit: Audit = { at: new Date().toISOString(), rooms, nights: days, ok: !errors.length && !counts.double && !counts.drift, counts, items: items.sort((a, b) => order[a.kind] - order[b.kind] || a.from.localeCompare(b.from)).slice(0, 80), errors: errors.slice(0, 10), ms: Date.now() - t0 }
   await patch(() => ({ audit })).catch(() => null)
+  // NEW REAL DOUBLES WITHIN 60 DAYS ARE EMAILED (Adam / Jon, 2026-12-09), once each, only while garden_double_mail.on.
+  if (!errors.length) { try { const { mailNewDoubles } = await import('./double-mail'); await mailNewDoubles(items.filter(x => x.kind === 'double')) } catch { /* the audit never fails on the email */ } }
   return audit
 }
 
