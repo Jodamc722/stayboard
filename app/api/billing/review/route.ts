@@ -126,8 +126,13 @@ export async function POST(req: NextRequest) {
   patch.reviewed_at = to === 'open' ? null : now
 
   const db = supabaseAdmin()
-  const rows = ids.map(task_id => ({ task_id, ...patch }))
-  const { error } = await db.from('billing_adjustments').upsert(rows, { onConflict: 'task_id' })
+  // THE APPROVED AMOUNT (migration 193; Security, 2026-12-09). Final approval records the amount the GM saw,
+  // so lib/billing keeps the row's flags quiet only while its amount still matches. Leaving final clears it.
+  const amounts = body?.amounts && typeof body.amounts === 'object' ? body.amounts : {}
+  const amountOf = (id: string) => { const n = Number(amounts[id]); return amounts[id] != null && Number.isFinite(n) ? Math.round(n * 100) / 100 : null }
+  const withAmt = ids.map(task_id => ({ task_id, ...patch, gm_amount: to === 'gm_approved' ? amountOf(task_id) : null }))
+  let { error } = await db.from('billing_adjustments').upsert(withAmt, { onConflict: 'task_id' })
+  if (error && /gm_amount/.test(error.message)) ({ error } = await db.from('billing_adjustments').upsert(ids.map(task_id => ({ task_id, ...patch })), { onConflict: 'task_id' }))   // before migration 193
   if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
   // Only the keys this transition touched come back, so the client merge leaves the rest alone
   // (a GM approval must not blank the ops signature that put the task in the GM's queue).

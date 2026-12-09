@@ -62,6 +62,8 @@ export type BillingTask = {
   reviewState: ReviewState
   opsBy: string | null; opsAt: string | null
   gmBy: string | null; gmAt: string | null
+  /** The amount when it was final-approved (migration 193); null for rows approved before it. */
+  gmAmount: number | null
   // Routine access tasks (Jon, 2026-09-10: "unit check without task should not cost anything, use
   // AI to determine if it should have a cost… so auto close unit check… also unit strip is not a
   // billable task"). See ROUTINE TASKS below. null = a normal task.
@@ -144,6 +146,7 @@ export type BillingFlag =
   | 'no_owner'        // could not be attributed to an owner — will not reach a statement
   | 'ai_bill'         // unit check the model says involved real work — reason + suggested amount attached
   | 'ai_pending'      // unit check with a real description that the model has not judged yet
+  | 'changed_after_approval' // final-approved, then its amount changed (gm_amount, migration 193)
   | 'exterior_clean'  // a routine "Property Exterior Clean" — usually not billed, unless it was a deep clean or pressure washing
   | 'not_done'        // hours or a rate on a task Breezeway does not call finished — held at $0
   | 'should_bill'     // the billable model says bill / likely, it is finished, and it is still $0
@@ -161,7 +164,7 @@ export const FLAG_LABEL: Record<BillingFlag, string> = {
   over_150: 'over $150', no_price: 'maybe billable', override_far: 'override far from computed',
   no_detail: 'detail not pulled', duplicate: 'possible duplicate', long_hours: 'long hours', no_owner: 'no owner',
   ai_bill: 'AI: real work — price it', ai_pending: 'AI check pending',
-  not_done: 'not finished in Breezeway', exterior_clean: 'exterior clean — usually not billed',
+  not_done: 'not finished in Breezeway', changed_after_approval: 'amount changed after final approval', exterior_clean: 'exterior clean — usually not billed',
   should_bill: 'should bill — still $0', billed_routine: 'billed, but looks routine',
   price_outlier: 'price far above usual', repeat_unit: 'same job again within 14 days', no_time: 'hourly, no time logged',
   underpriced: 'under the house rate', no_report: 'no report — nothing added', thin_report: 'thin report',
@@ -611,6 +614,7 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
       reviewState,
       opsBy: a && a.ops_by ? String(a.ops_by) : null, opsAt: a && a.ops_at ? String(a.ops_at) : null,
       gmBy, gmAt: a && a.gm_at ? String(a.gm_at) : null,
+      gmAmount: a && a.gm_amount != null && Number.isFinite(Number(a.gm_amount)) ? Number(a.gm_amount) : null,
       routine,
       aiVerdict, aiReason: a && a.ai_reason ? String(a.ai_reason) : null,
       aiAmount: a && a.ai_amount != null && Number.isFinite(Number(a.ai_amount)) ? Number(a.ai_amount) : null,
@@ -780,9 +784,14 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
     // Once a person has given the final yes, the flags were seen and decided; a later sync or rule change
     // must not light the row up again. Auto sign-offs ($0 routine) keep theirs, so a rule that now says
     // "bill this" still surfaces.
+    // A MONEY CONTROL (Security, 2026-12-09): quiet only while the amount still matches what was approved
+    // (gm_amount, migration 193), and a possible duplicate or money on a routine job always shows.
     const humanFinal = t.reviewState === 'gm_approved' && !!t.gmBy && t.gmBy !== 'auto'
-    t.flags = humanFinal ? [] : f
-    t.flagWhy = humanFinal ? {} : why
+    const stillAsApproved = humanFinal && t.gmAmount != null && Math.abs(t.billedAmount - t.gmAmount) < 0.01
+    const ALWAYS: BillingFlag[] = ['duplicate', 'billed_routine']
+    if (humanFinal && t.gmAmount != null && !stillAsApproved) { f.push('changed_after_approval'); why.changed_after_approval = 'approved at ' + $(t.gmAmount) + ', now ' + $(t.billedAmount) }
+    t.flags = stillAsApproved ? f.filter(x => ALWAYS.includes(x)) : f
+    t.flagWhy = stillAsApproved ? Object.fromEntries(Object.entries(why).filter(([k]) => ALWAYS.includes(k as BillingFlag))) : why
   }
 
   const groups: Record<string, OwnerGroup> = {}
