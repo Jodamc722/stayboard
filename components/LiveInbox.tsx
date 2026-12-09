@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Suspense } from 'react'
 import { LeanHead, Pill } from '@/components/lean'
 import { SyncNowButton } from '@/components/SyncNowButton'
+import { Settings2 } from 'lucide-react'
 import { UnifiedInbox } from '@/components/UnifiedInbox'
 import { itemKey } from '@/components/MessagesInbox'
 import type { InboxData } from '@/lib/inbox-data'
@@ -55,9 +56,11 @@ export function LiveInbox({ initial, me, v }: { initial: InboxData; me?: { email
   const asked = useRef(0)
   // The fingerprint of the list on screen: sent back so an unchanged list is not downloaded again.
   const ver = useRef(v || '')
+  // The inbox version stamp of that list (lib/inbox-stamp): the 10-second check sends it, and an unmoved stamp answers in one line.
+  const stampRef = useRef('')
 
   /** `pull: false` re-reads our own copy only — after a reply or a mark, where Guesty has nothing new to say. */
-  const refresh = useCallback(async (pull: boolean = true) => {
+  const refresh = useCallback(async (pull: boolean = true, check: boolean = false) => {
     // A hidden tab keeps reading our own copy only when this person asked to be alerted (desktop alerts need it).
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible' && !(alertsRef.current && !pull)) return
     const mine = ++asked.current
@@ -65,11 +68,14 @@ export function LiveInbox({ initial, me, v }: { initial: InboxData; me?: { email
     // does not blink all day.
     if (pull) setBusy(true)
     try {
-      const qs = [pull ? '' : 'pull=0', ver.current ? 'v=' + encodeURIComponent(ver.current) : ''].filter(Boolean).join('&')
+      const qs = [pull ? '' : 'pull=0', ver.current ? 'v=' + encodeURIComponent(ver.current) : '', !pull && check && stampRef.current ? 'stamp=' + encodeURIComponent(stampRef.current) : ''].filter(Boolean).join('&')
       const r = await fetch('/api/messages/live' + (qs ? '?' + qs : ''), { cache: 'no-store' })
       const j = await r.json()
       if (!r.ok || !j.ok) throw new Error(j?.error || 'Could not reach the inbox.')
       if (mine !== asked.current) return
+      // Nothing has changed the inbox since the last full read: leave everything as it is.
+      if (j.same) return
+      if (j.stamp != null) stampRef.current = String(j.stamp)
       if (j.unchanged) {
         // Same list: move the clock and the header pills, leave every row (and the open thread) alone.
         setData(d => ({ ...d, now: j.now, header: j.header }))
@@ -135,12 +141,21 @@ export function LiveInbox({ initial, me, v }: { initial: InboxData; me?: { email
     refresh(inst === null || instant ? false : true)
     const t = setInterval(() => { refresh() }, instant ? PULL_INSTANT_MS : POLL_MS)
     // With instant on (or alerts on), our own copy is re-read often — it is where Guesty's pushes land.
-    const l = instant || inst?.alerts ? setInterval(() => { refresh(false) }, instant ? LOCAL_MS : POLL_MS) : null
+    const l = instant || inst?.alerts ? setInterval(() => { refresh(false, true) }, instant ? LOCAL_MS : POLL_MS) : null
     const onVis = () => { if (document.visibilityState === 'visible') refresh(!instant) }
     document.addEventListener('visibilitychange', onVis)
     return () => { clearInterval(t); if (l) clearInterval(l); document.removeEventListener('visibilitychange', onVis) }
   }, [refresh, inst?.connected, inst?.alerts])
 
+  const [menu, setMenu] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!menu) return
+    const off = (e: MouseEvent) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(false) }
+    document.addEventListener('mousedown', off); document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', off); document.removeEventListener('keydown', esc) }
+  }, [menu])
   const h = data.header
   return (
     <>
@@ -155,18 +170,33 @@ export function LiveInbox({ initial, me, v }: { initial: InboxData; me?: { email
           </span>
           {err ? 'Live paused' : inst?.connected ? '⚡ Live' : 'Live'} · {busy ? 'pulling…' : <Ago iso={h.syncedAt} />}
         </button>
-        {inst?.connected ? null : inst?.canConnect ? (
-          <button onClick={connectInstant} disabled={instBusy} title="Messages arrive in seconds instead of every 30 seconds while the page is open — adds a message webhook to Guesty"
-            className="inline-flex items-center gap-1 text-[11.5px] font-semibold rounded-full px-2 py-0.5 border border-line bg-white text-ink hover:bg-app disabled:opacity-50">⚡ Turn on instant</button>
-        ) : null}
-        {inst ? (
-          <button onClick={toggleAlerts} disabled={instBusy} aria-pressed={inst.alerts}
-            title={inst.alerts ? 'You are alerted to every new guest message (bell + desktop). Click to stop — you will still hear about threads you took.' : 'Alert me to every new guest message — in the bell and on this computer. Threads you took always alert you.'}
-            className={'inline-flex items-center gap-1 text-[11.5px] font-semibold rounded-full px-2 py-0.5 border disabled:opacity-50 ' + (inst.alerts ? 'border-brand-200 bg-brand-50 text-brand-700' : 'border-line bg-white text-muted hover:text-ink')}>
-            {inst.alerts ? '🔔' : '🔕'}
+        {/* THE CONTROLS, TUCKED AWAY (inbox plan, Phase 0, 2026-12-09): the header keeps the waiting pill and the live dot;
+            instant, alerts and the full Guesty sync sit behind one small settings button. */}
+        <div className="relative" ref={menuRef}>
+          <button onClick={() => setMenu(m => !m)} aria-expanded={menu} aria-label="Inbox settings" title="Inbox settings: live updates, alerts, full sync"
+            className={'inline-flex items-center gap-1 text-[11.5px] font-semibold rounded-full px-2 py-0.5 border ' + (menu ? 'border-ink/30 bg-app text-ink' : 'border-line bg-white text-muted hover:text-ink')}>
+            <Settings2 size={12} />{inst?.alerts ? <span aria-hidden>🔔</span> : null}
           </button>
-        ) : null}
-        <SyncNowButton />
+          {menu ? (
+            <div className="absolute right-0 top-full mt-1 z-30 w-72 rounded-xl border border-line bg-white shadow-lg p-2 space-y-1.5 text-[12px]">
+              <div className="flex items-center gap-2 px-1">
+                <span className="min-w-0 flex-1"><b className="text-ink">Live updates</b><span className="block text-muted text-[11px]">{inst?.connected ? 'Guesty sends each new guest message to Lighthouse the moment it arrives.' : 'Lighthouse checks Guesty for new messages every 30 seconds while this page is open.'}</span></span>
+                {inst && !inst.connected && inst.canConnect ? <button onClick={connectInstant} disabled={instBusy} className="shrink-0 text-[11.5px] font-semibold rounded-full px-2 py-0.5 border border-line bg-white text-ink hover:bg-app disabled:opacity-50">Turn on</button> : null}
+              </div>
+              {inst ? (
+                <div className="flex items-center gap-2 px-1">
+                  <span className="min-w-0 flex-1"><b className="text-ink">Alert me</b><span className="block text-muted text-[11px]">{inst.alerts ? 'Every new guest message, in the bell and as a desktop notification.' : "Off: alerts only for conversations you've taken."}</span></span>
+                  <button onClick={toggleAlerts} disabled={instBusy} aria-pressed={inst.alerts}
+                    className={'shrink-0 text-[11.5px] font-semibold rounded-full px-2 py-0.5 border disabled:opacity-50 ' + (inst.alerts ? 'border-brand-200 bg-brand-50 text-brand-700' : 'border-line bg-white text-muted hover:text-ink')}>{inst.alerts ? '🔔 On' : '🔕 Off'}</button>
+                </div>
+              ) : null}
+              <div className="flex items-center gap-2 px-1 pt-1.5 border-t border-line/60">
+                <span className="min-w-0 flex-1"><b className="text-ink">Full sync</b><span className="block text-muted text-[11px]">Re-imports reservations, properties and all conversations from Guesty. Use it if something looks missing.</span></span>
+                <SyncNowButton />
+              </div>
+            </div>
+          ) : null}
+        </div>
       </LeanHead>
       {/* useSearchParams in UnifiedInbox needs a Suspense boundary. */}
       <Suspense fallback={null}>
