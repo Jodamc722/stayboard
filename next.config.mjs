@@ -7,6 +7,9 @@ checkTabs()
 const nextConfig = {
   reactStrictMode: true,
   images: {
+    // No page uses next/image, so the optimizer only adds attack surface (GHSA-9g9p-9gw9-jx7f,
+    // GHSA-3x4c-7xq6-9pq8 are not fixed on 14.x). Off until something needs it.
+    unoptimized: true,
     remotePatterns: [
       { protocol: 'https', hostname: '**.supabase.co' },
       { protocol: 'https', hostname: 'assets.guesty.com' }
