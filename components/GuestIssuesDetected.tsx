@@ -171,7 +171,7 @@ export function GuestIssuesDetected({ onFiled, initialOnly }: { onFiled?: () => 
           )
         })}
       </div>
-      <p className="mt-2 text-[11.5px] text-muted">A safety or security matter also goes to #leadership. Everything else goes to #vr-customercareteam as a pop-up the team has to acknowledge, tagging Roberto, Karla and Silvia.</p>
+      <p className="mt-2 text-[11.5px] text-muted">A safety or security matter also goes to #leadership. Everything else goes to #vr-customercareteam as a pop-up the team has to acknowledge, tagging Roberto and Karla.</p>
     </div>
   )
 }

@@ -271,10 +271,20 @@ export function newPromoBookings(bookings: XBooking[], promos: XPromos, alerted:
     .sort((a, b) => a.day.localeCompare(b.day) || a.id.localeCompare(b.id))
 }
 const money0 = (n: number) => '$' + Math.round(n).toLocaleString('en-US')
-export function bookingAlert(list: XAlert[], appUrl: string): { body: string; summary: string } {
+export function bookingAlert(list: XAlert[], appUrl: string, cc = ''): { body: string; summary: string } {
   const head = ':label: *New Expedia booking' + (list.length === 1 ? '' : 's') + ' on a promotion*'
   const lines = list.slice(0, 8).map(a => '• *' + esc(a.unit || a.building) + '* · ' + a.nights + ' night' + (a.nights === 1 ? '' : 's') + (a.fare ? ' · ' + money0(a.fare) : '') + ' · _' + esc(a.promo) + '_ · booked ' + shortDay(a.day))
   if (list.length > 8) lines.push('…and ' + (list.length - 8) + ' more.')
   lines.push('<' + appUrl + '/admin|Listing desk> · promotions are set in Expedia Partner Central, not Guesty.')
+  if (cc) lines.push(cc)
   return { body: [head, ...lines].join('\n'), summary: list.length + ' new Expedia booking' + (list.length === 1 ? '' : 's') + ' on a promotion: ' + Array.from(new Set(list.map(a => a.promo))).join(', ') }
+}
+
+/** The same alert as an email (Jon, 2026-12-09: "Send email too"). Plain HTML, escaped. */
+export function bookingAlertEmail(list: XAlert[], appUrl: string): { subject: string; html: string } {
+  const h = (t: string) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  const rows = list.map(a => '<li><b>' + h(a.unit || a.building) + '</b> · ' + a.nights + ' night' + (a.nights === 1 ? '' : 's') + (a.fare ? ' · ' + h(money0(a.fare)) : '') + ' · <i>' + h(a.promo) + '</i> · booked ' + h(shortDay(a.day)) + '</li>').join('')
+  const subject = 'New Expedia booking' + (list.length === 1 ? '' : 's') + ' on a promotion' + (list.length === 1 ? ': ' + (list[0].unit || list[0].building) : ' (' + list.length + ')')
+  const html = '<p>' + (list.length === 1 ? 'A new Expedia booking came in' : list.length + ' new Expedia bookings came in') + ' on a promotion:</p><ul>' + rows + '</ul><p><a href="' + h(appUrl) + '/admin">Listing desk</a> · promotions are set in Expedia Partner Central, not Guesty.</p>'
+  return { subject, html }
 }
