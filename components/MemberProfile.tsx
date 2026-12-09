@@ -295,7 +295,7 @@ function TaskList({ title, rows, lang, noDate }: { title: string; rows: Task[]; 
           <div key={r.id} className="flex items-center gap-3 px-4 py-2 text-[13.5px]">
             {noDate ? <span className={`w-2 h-2 rounded-full shrink-0 ${r.status === 'done' ? 'bg-emerald-500' : r.status === 'in progress' ? 'bg-sky-500' : 'bg-neutral-300'}`} /> : <span className="w-16 text-neutral-500 shrink-0">{day(r.date, lang)}</span>}
             <span className="flex-1 min-w-0"><span className="block font-semibold truncate">{r.unit || '—'}</span><span className="block text-[12px] text-neutral-500 truncate">{r.name}</span></span>
-            <span className={`shrink-0 text-[11px] font-semibold rounded-full px-2 py-0.5 ${r.status === 'done' ? 'bg-emerald-100 text-emerald-700' : r.status === 'in progress' ? 'bg-sky-100 text-sky-700' : 'bg-neutral-100 text-neutral-600'}`}>{r.status}</span>
+            <span className={`shrink-0 text-[11px] font-semibold rounded-full px-2 py-0.5 ${r.status === 'done' ? 'bg-emerald-100 text-emerald-700' : r.status === 'in progress' ? 'bg-sky-100 text-sky-700' : 'bg-neutral-100 text-neutral-600'}`}>{lang === 'es' ? (r.status === 'done' ? 'listo' : r.status === 'in progress' ? 'en curso' : 'programado') : r.status}</span>
           </div>
         ))}</Card>
       )}

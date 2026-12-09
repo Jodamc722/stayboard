@@ -138,7 +138,7 @@ export function CleansTab({ data, lang }: { data: Profile; lang: Lang }) {
         // One heading per day, the cleans under it (2026-12-08: the date beside every row wrapped on a phone).
         <div className="space-y-3">{groupByDay(rows).map(g => (
         <div key={g.day}>
-        <div className="flex items-baseline justify-between px-1 mb-1"><span className="text-[12.5px] font-bold text-neutral-800 capitalize">{day(g.day, lang, true)}</span><span className="text-[11.5px] text-neutral-500">{g.rows.length}</span></div>
+        <div className="flex items-baseline justify-between px-1 mb-1"><span className="text-[12.5px] font-bold text-neutral-800">{(d => d.charAt(0).toUpperCase() + d.slice(1))(day(g.day, lang, true))}</span><span className="text-[11.5px] text-neutral-500">{g.rows.length}</span></div>
         <Card className="divide-y divide-neutral-100">
           {g.rows.map(c => {
             const i = c.inspection, isOpen = open === c.id
