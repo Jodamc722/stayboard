@@ -15,6 +15,7 @@ import { Loader2, Check, Mail, RotateCcw, Plus, Trash2, Send, Link2, Copy } from
 import { Sheet } from '@/components/Sheet'
 import { LeanPick, Tag } from '@/components/lean'
 import { MemberProfile, type Profile, type Lang } from '@/components/MemberProfile'
+import { PersonAdmin } from '@/components/TeamAdmin'
 
 const field = 'w-full rounded-xl border border-line px-3 py-2 text-[13px] bg-white focus:outline-none focus:ring-2 focus:ring-brand-200'
 const btn = (tone: 'ink' | 'ghost' | 'ok' | 'bad' = 'ink') => `inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[12.5px] font-semibold disabled:opacity-50 ${tone === 'ink' ? 'bg-ink text-white hover:opacity-90' : tone === 'ok' ? 'bg-emerald-600 text-white hover:opacity-90' : tone === 'bad' ? 'bg-rose-600 text-white hover:opacity-90' : 'border border-line bg-white text-ink hover:bg-app'}`
@@ -87,7 +88,7 @@ export function ProfileSheet({ personKey, items, onClose, say }: { personKey: st
           <span className="ml-auto"><LeanPick<Lang> value={lang} size="sm" onPick={setLang} options={[{ v: 'en', label: 'EN' }, { v: 'es', label: 'ES' }]} /></span>
         </div>
         <MemberProfile data={data} lang={lang} mode="manager" act={act} onChanged={load}
-          managerSlot={<RetrainForm personKey={personKey} name={data.person.name} items={items} training={data.training} onSent={(m) => { say(m); load() }} />} />
+          managerSlot={<><PersonAdmin data={data} onChanged={load} say={say} /><RetrainForm personKey={personKey} name={data.person.name} items={items} training={data.training} onSent={(m) => { say(m); load() }} /></>} />
       </> : null}
     </Sheet>
   )

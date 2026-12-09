@@ -171,7 +171,8 @@ const KIND_ORDER = ['id', 'agreement', 'tax', 'certification', 'agency', 'writeu
 export function DocsTab({ data, lang, mode, act, onChanged }: { data: Profile; lang: Lang; mode: 'self' | 'manager'; act: Act; onChanged: () => void }) {
   const t = L[lang], docs = data.portal.docs
   const input = useRef<HTMLInputElement>(null)
-  const [file, setFile] = useState<File | null>(null)
+  const [fileState, setFile] = useState<File | null>(null)
+  const file = fileState
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState('other')
   const [shared, setShared] = useState(false)
@@ -180,7 +181,8 @@ export function DocsTab({ data, lang, mode, act, onChanged }: { data: Profile; l
   const [err, setErr] = useState('')
   const [arm, setArm] = useState<string | null>(null)
   const kinds = mode === 'manager' ? KIND_ORDER : KIND_ORDER.filter(k => k !== 'writeup' && k !== 'agency')
-  const upload = async () => {
+  const upload = async (picked?: File) => {
+    const file = picked || fileState
     if (!file) return
     setBusy('up'); setErr('')
     try {
@@ -188,7 +190,7 @@ export function DocsTab({ data, lang, mode, act, onChanged }: { data: Profile; l
       const s = await act({ action: 'doc.sign', filename: file.name })
       const r = await fetch(s.signedUrl, { method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream', 'x-upsert': 'true' }, body: file })
       if (!r.ok) throw new Error(`Upload failed (${r.status}).`)
-      await act({ action: 'doc.add', doc: { path: s.path, title: title.trim() || file.name, kind, shared, expiresOn: expires || null, mime: file.type, size: file.size } })
+      await act({ action: 'doc.add', doc: { path: s.path, title: title.trim() || (mode === 'self' && kind !== 'other' ? t.kinds[kind] : file.name.replace(/\.[a-z0-9]+$/i, '')), kind, shared, expiresOn: expires || null, mime: file.type, size: file.size } })
       setFile(null); setTitle(''); setKind('other'); setShared(false); setExpires(''); onChanged()
     } catch (e: any) { setErr(e?.message || String(e)) } finally { setBusy(null) }
   }
@@ -214,8 +216,14 @@ export function DocsTab({ data, lang, mode, act, onChanged }: { data: Profile; l
         ))}</Card>
       )}
       <Card className="mt-3 px-4 py-3 space-y-2.5">
-        <input ref={input} type="file" accept=".pdf,.jpg,.jpeg,.png,.heic,.webp,.doc,.docx,image/*,application/pdf" className="hidden" onChange={e => { const f = e.target.files?.[0] || null; setFile(f); if (f && !title) setTitle(f.name.replace(/\.[a-z0-9]+$/i, '')); e.target.value = '' }} />
-        {!file ? <>
+        <input ref={input} type="file" accept=".pdf,.jpg,.jpeg,.png,.heic,.webp,.doc,.docx,image/*,application/pdf" className="hidden" onChange={e => { const f = e.target.files?.[0] || null; e.target.value = ''; if (!f) return; if (mode === 'self') { upload(f); return } setFile(f); if (!title) setTitle(f.name.replace(/\.[a-z0-9]+$/i, '')) }} />
+        {mode === 'self' ? <>
+          {/* Their own page: say what it is, then pick the file — picking it saves it. */}
+          <p className="text-[12.5px] font-semibold text-neutral-700">{lang === 'es' ? '¿Qué vas a subir?' : 'What are you adding?'}</p>
+          <div className="flex flex-wrap gap-1.5">{kinds.map(k => <button key={k} type="button" onClick={() => setKind(k)} className={`rounded-full border px-2.5 py-1 text-[12px] font-semibold ${kind === k ? 'bg-neutral-900 border-neutral-900 text-white' : 'bg-white border-neutral-200 text-neutral-600'}`}>{t.kinds[k]}</button>)}</div>
+          <button type="button" disabled={busy === 'up'} onClick={() => input.current?.click()} className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-neutral-900 text-white py-3 text-[13.5px] font-semibold disabled:opacity-50">{busy === 'up' ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />} {busy === 'up' ? (lang === 'es' ? 'Subiendo…' : 'Uploading…') : t.upload}</button>
+          <p className="text-[11.5px] text-neutral-500 text-center">{t.fileRule}</p>
+        </> : !file ? <>
           <button type="button" onClick={() => input.current?.click()} className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-dashed border-neutral-300 py-3 text-[13.5px] font-semibold text-neutral-700 hover:bg-neutral-50"><Upload size={15} /> {t.upload}</button>
           <p className="text-[11.5px] text-neutral-500 text-center">{t.fileRule}</p>
         </> : <>
@@ -226,7 +234,7 @@ export function DocsTab({ data, lang, mode, act, onChanged }: { data: Profile; l
             <div className="inline-flex rounded-xl border border-neutral-300 overflow-hidden text-[12.5px] font-semibold">{[false, true].map(v => <button key={String(v)} type="button" onClick={() => setShared(v)} className={`px-3 py-1.5 ${shared === v ? 'bg-neutral-900 text-white' : 'bg-white text-neutral-500'}`}>{v ? t.shareOn : t.shareOff}</button>)}</div>
             <label className="text-[12px] text-neutral-500 inline-flex items-center gap-1.5">{t.expires} <input type="date" value={expires} onChange={e => setExpires(e.target.value)} className="rounded-lg border border-neutral-300 px-2 py-1 text-[12.5px]" /></label>
           </div> : null}
-          <div className="flex gap-2"><button type="button" onClick={() => setFile(null)} className="rounded-xl border border-neutral-200 px-3 py-2 text-[13px] font-semibold text-neutral-600">{t.cancel}</button><button type="button" disabled={!!busy} onClick={upload} className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-neutral-900 text-white py-2 text-[13.5px] font-semibold disabled:opacity-50">{busy === 'up' ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} {t.add}</button></div>
+          <div className="flex gap-2"><button type="button" onClick={() => setFile(null)} className="rounded-xl border border-neutral-200 px-3 py-2 text-[13px] font-semibold text-neutral-600">{t.cancel}</button><button type="button" disabled={!!busy} onClick={() => upload()} className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-neutral-900 text-white py-2 text-[13.5px] font-semibold disabled:opacity-50">{busy === 'up' ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} {t.add}</button></div>
         </>}
         {err ? <p className="text-[12.5px] text-rose-600">{err}</p> : null}
       </Card>

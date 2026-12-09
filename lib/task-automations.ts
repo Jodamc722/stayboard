@@ -223,6 +223,16 @@ export const TASK_CREATORS: TaskCreatorDef[] = [
     guard: 'One per deep clean; an already-open deep clean inspection on the unit covers it.',
     noService: 'Skips no-inspection buildings.',
   },
+  {
+    key: 'insp-training', group: 'Inspections', label: 'Training inspection (new hire)', kind: 'auto',
+    makes: '“HK post-clean inspection — unit” for the market supervisor on each of a new hire\'s first cleans, noted TRAINING INSPECTION.',
+    schedule: 'Four times a day', runName: 'insp-training',
+    cap: () => 'One per clean; first N cleans per role (Training → Course → Role paths)',
+    who: c => 'the market supervisor (' + Object.entries(c.ta.supervisors).map(([m, n]) => m + ': ' + n).join(', ') + ')',
+    settingsHref: '/training', settingsLabel: 'Role paths',
+    guard: 'One per clean; only cleans from yesterday to three days out, so an old hand onboarded later gets none.',
+    noService: 'Skips no-inspection buildings.',
+  },
   // ── Housekeeping moves ────────────────────────────────────────────────────────────────────────
   {
     key: 'trip-sweep', group: 'Housekeeping moves', label: 'Pending maintenance joins today’s visit', kind: 'auto',
@@ -412,7 +422,7 @@ export type MadeToday = { total: number; moved: number; removed: number } | null
 export type TaskAutomationsPayload = { ok: boolean; creators: TaskCreatorState[]; rules: SharedRules; madeToday: MadeToday; isOwner: boolean; asOf: string; error?: string }
 
 /** Registry keys whose creator passes `source` to createBreezewayTask — the only rows a per-day count is honest for. */
-const LOGGED_SOURCES = new Set(['site-programs', 'dbpr', 'cadence-suggest', 'suggestion-add', 'pm-recurrence', 'upkeep-approve', 'insp-prearrival', 'insp-arrival-feedback', 'insp-low-review', 'insp-deep-clean', 'guest-orders', 'eve-task-create'])
+const LOGGED_SOURCES = new Set(['site-programs', 'dbpr', 'cadence-suggest', 'suggestion-add', 'pm-recurrence', 'upkeep-approve', 'insp-prearrival', 'insp-arrival-feedback', 'insp-low-review', 'insp-deep-clean', 'insp-training', 'guest-orders', 'eve-task-create'])
 
 /**
  * READ-ONLY: what the creation log (task_creations, written by lib/breezeway) says about today (ET).

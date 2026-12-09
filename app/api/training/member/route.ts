@@ -16,11 +16,17 @@
 //     doc.sign / doc.add / doc.share / doc.remove                                their files (private bucket)
 //     about.save / photo.sign / photo.done                                        the questionnaire and their photo, filled in for them
 //     schedule.push  { weekStart, market }                                         the week shows on their pages + emails
+//     reset          { personKey, itemIds }                                        re-open lessons + quizzes, no issue, no email
+//     access.add     { personKey, kind, place, label, givenOn, note }              a key / fob / garage / app they hold (never a code)
+//     access.return  { id, undo? }                                                 handed back (or undo)
+//     path.save      { track, apps, inspectFirst }                                 a role's apps + how many first cleans are inspected
+//   GET ?log=1&days=&person=&kinds=   the team log · ?shirts=1 everyone's shirt size · ?paths=1 role paths · ?access=all every key/fob out
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { personByKey } from '@/lib/training'
 import { profileFor, onboard, onboardMany, inviteMany, sendInvite, setApp, retrain, saveQuiz, quizzesFor, pushSchedule, pushesFor } from '@/lib/team-member'
 
+import { resetLessons, addAccess, returnAccess, savePath, getPaths, teamLog, shirtList, accessFor } from '@/lib/team-admin'
 import { saveDetails, fillDetails, signDocUpload, addDoc, setDocShared, removeDoc, teamOverview, saveAbout, signPhotoUpload, setPhoto } from '@/lib/team-portal'
 
 export const dynamic = 'force-dynamic'
@@ -39,6 +45,10 @@ export async function GET(req: NextRequest) {
     if (quiz) return NextResponse.json({ ok: true, questions: (await quizzesFor([quiz]))[quiz] || [] })
     // THE MANAGER VIEW: the whole team's numbers and the last 30 days of inspection reports, in one read.
     if (sp.get('overview')) { const g2 = await requireLevel('training', 'edit'); if (!g2.ok) return g2.res; return NextResponse.json(await teamOverview()) }
+    if (sp.get('log')) return NextResponse.json(await teamLog({ days: Number(sp.get('days')) || 30, person: sp.get('person') || null, kinds: (sp.get('kinds') || '').split(',').filter(Boolean) }))
+    if (sp.get('shirts')) return NextResponse.json(await shirtList())
+    if (sp.get('paths')) return NextResponse.json({ ok: true, paths: await getPaths(true) })
+    if (sp.get('access') === 'all') return NextResponse.json(await accessFor(null))
     const pushes = sp.get('pushes')
     if (pushes) return NextResponse.json({ ok: true, pushes: await pushesFor(pushes) })
     const p = await personByKey(String(sp.get('key') || '').toLowerCase())
@@ -78,6 +88,10 @@ export async function POST(req: NextRequest) {
       case 'about.save': return reply(await saveAbout(String(body.personKey || ''), { answers: body.answers, birthday: body.birthday, hiredOn: body.hiredOn }, by, false))
       case 'photo.sign': return reply(await signPhotoUpload(String(body.personKey || '')))
       case 'photo.done': return reply(await setPhoto(String(body.personKey || ''), String(body.path || ''), by, false))
+      case 'reset': return reply(await resetLessons(String(body.personKey || ''), Array.isArray(body.itemIds) ? body.itemIds : [], by))
+      case 'access.add': return reply(await addAccess({ personKey: String(body.personKey || ''), kind: String(body.kind || ''), place: String(body.place || ''), label: body.label, givenOn: body.givenOn, note: body.note }, by))
+      case 'access.return': return reply(await returnAccess(String(body.id || ''), by, body.undo === true))
+      case 'path.save': return reply(await savePath(String(body.track || ''), { apps: body.apps, inspectFirst: body.inspectFirst }, by))
       case 'quiz.save': return reply(await saveQuiz(String(body.itemId || ''), body.questions, by))
       case 'schedule.push': return reply(await pushSchedule(String(body.weekStart || ''), String(body.market || ''), by))
       default: return bad('Unknown action.')

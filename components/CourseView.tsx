@@ -34,7 +34,7 @@ const APPS: { key: string; label: string; how: { en: string; es: string } }[] = 
 const S = {
   en: {
     course: 'Your training', lessons: (d: number, n: number) => `${d} of ${n} lessons done`, cont: 'Continue', start: 'Start', review: 'Review', allDone: 'Training complete', allDoneSub: 'Every lesson and quiz is done. Well done.',
-    apps: 'Your four apps', appsSub: 'Tap each one once you are set up.', imIn: "I'm in", set: 'Set up',
+    apps: (n: number) => n === 4 ? 'Your four apps' : n === 3 ? 'Your three apps' : n === 2 ? 'Your two apps' : 'Your apps', appsSub: 'Tap each one once you are set up.', imIn: "I'm in", set: 'Set up',
     module: 'Module', min: 'min', quiz: 'quiz', read: 'Read', watch: 'Watch', due: 'Due', late: 'Late', redo: 'Redo', done: 'Done',
     lessonOf: (a: number, n: number) => `Lesson ${a} of ${n}`, toQuiz: 'Take the quiz', markDone: 'Mark as done', noVideo: 'The video is not ready in this language yet. Read the lesson below.', open: 'Open the video',
     q: (a: number, n: number) => `Question ${a} of ${n}`, next: 'Next', back: 'Back', check: 'Check my answers', passTitle: 'Lesson complete', passSub: 'You got every answer right.', nextLesson: 'Next lesson', backToCourse: 'Back to the course',
@@ -44,7 +44,7 @@ const S = {
   },
   es: {
     course: 'Tu capacitación', lessons: (d: number, n: number) => `${d} de ${n} lecciones listas`, cont: 'Continuar', start: 'Empezar', review: 'Repasar', allDone: 'Capacitación completa', allDoneSub: 'Cada lección y prueba está lista. Bien hecho.',
-    apps: 'Tus cuatro apps', appsSub: 'Toca cada una cuando ya estés dentro.', imIn: 'Ya estoy', set: 'Listo',
+    apps: (n: number) => n === 4 ? 'Tus cuatro apps' : n === 3 ? 'Tus tres apps' : n === 2 ? 'Tus dos apps' : 'Tus apps', appsSub: 'Toca cada una cuando ya estés dentro.', imIn: 'Ya estoy', set: 'Listo',
     module: 'Módulo', min: 'min', quiz: 'prueba', read: 'Leer', watch: 'Ver', due: 'Para', late: 'Vencida', redo: 'Repetir', done: 'Lista',
     lessonOf: (a: number, n: number) => `Lección ${a} de ${n}`, toQuiz: 'Hacer la prueba', markDone: 'Marcar como lista', noVideo: 'El video aún no está listo en este idioma. Lee la lección abajo.', open: 'Abrir el video',
     q: (a: number, n: number) => `Pregunta ${a} de ${n}`, next: 'Siguiente', back: 'Atrás', check: 'Revisar mis respuestas', passTitle: 'Lección completa', passSub: 'Todas tus respuestas son correctas.', nextLesson: 'Siguiente lección', backToCourse: 'Volver al curso',
@@ -268,7 +268,10 @@ export function CourseView({ data, lang, mode, act, onChanged }: { data: Profile
   const open = at >= 0 ? order[at] : null
   const after = at >= 0 ? order.slice(at + 1).find(o => !finishedRow(o.row)) || null : null
   const run = async (k: string, body: Record<string, any>) => { setBusy(k); setErr(''); try { await act(body); onChanged() } catch (e: any) { setErr(e?.message || String(e)) } finally { setBusy(null) } }
-  const appsOn = APPS.filter(a => data.onboarding.apps[a.key]).length
+  // Their role decides which apps they need (Training → Course → Role paths).
+  const need = (data.onboarding as any).appsNeeded as string[] | undefined
+  const myApps = need && need.length ? APPS.filter(a => need.indexOf(a.key) >= 0) : APPS
+  const appsOn = myApps.filter(a => data.onboarding.apps[a.key]).length
 
   const Row = ({ r, n }: { r: TrainingRow; n: number }) => {
     const fin = finishedRow(r)
@@ -314,10 +317,10 @@ export function CourseView({ data, lang, mode, act, onChanged }: { data: Profile
       <section className="mt-5 rounded-3xl border border-neutral-200 bg-white overflow-hidden">
         <div className="px-4 pt-4 pb-2 flex items-center gap-3">
           <span className="w-9 h-9 rounded-full bg-neutral-100 inline-flex items-center justify-center text-neutral-700"><Smartphone size={17} /></span>
-          <div className="flex-1"><div className="text-[16px] font-semibold text-neutral-900" style={serif}>{t.apps}</div><div className="text-[12px] text-neutral-500">{appsOn}/4 · {t.appsSub}</div></div>
+          <div className="flex-1"><div className="text-[16px] font-semibold text-neutral-900" style={serif}>{t.apps(myApps.length)}</div><div className="text-[12px] text-neutral-500">{appsOn}/{myApps.length} · {t.appsSub}</div></div>
         </div>
         <div className="grid grid-cols-2 gap-2 p-3 pt-1">
-          {APPS.map(a => {
+          {myApps.map(a => {
             const on = !!data.onboarding.apps[a.key]
             return (
               <button key={a.key} type="button" disabled={!!busy || !data.migrated} onClick={() => run('app:' + a.key, { action: 'app', app: a.key, on: !on })} title={a.how[lang]} className={`text-left rounded-2xl border px-3 py-2.5 transition ${on ? 'border-emerald-200 bg-emerald-50' : 'border-neutral-200 bg-white hover:border-neutral-400'}`}>

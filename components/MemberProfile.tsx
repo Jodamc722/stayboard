@@ -30,6 +30,7 @@ export type Profile = {
     track: string | null; trackLabel: string | null; startDate: string | null; apps: Record<string, string | null>
     ack: { name: string; at: string; version: string } | null; invitedAt: string | null; inviteError: string | null; onboardedAt: string | null
     steps: { key: string; done: boolean; label: { en: string; es: string } }[]; percent: number; handbookVersion: string
+    appsNeeded?: string[]; inspectFirst?: number
   }
   training: TrainingRow[]
   modules?: { id: string; title: { en: string; es: string | null }; summary: { en: string | null; es: string | null }; itemIds: string[]; done: number; total: number }[]
@@ -40,6 +41,8 @@ export type Profile = {
   stats: { cleans30: number; tasks30: number; hours14: number; hoursPerClean: number | null; avgScore: number | null; avgPassRate: number | null; inspections: number; trainingDone: number; trainingTotal: number; quizzesPassed: number; openIssues: number }
   issues: { id: string; kind: string; note: string | null; ref: string | null; itemIds: string[]; status: string; createdBy: string | null; createdAt: string; closedAt: string | null }[]
   activity: { kind: string; detail: any; by: string | null; at: string }[]
+  access?: { id: string; personKey: string; kind: string; place: string; label: string | null; givenOn: string; givenBy: string | null; returnedOn: string | null; returnedBy: string | null; note: string | null }[]
+  trainingCleans?: { inspectFirst: number; rows: { n: number; taskId: string; date: string; unit: string; status: string; inspectionTaskId: string | null; inspectedBy: string[]; state: 'filed' | 'due' | 'missed' | 'later' }[] }
   portal: {
     details: { title: string | null; agency: string | null; employmentType: string | null; hiredOn: string | null; birthday: string | null; slackId: string | null; notes: string | null }
     cleans: { id: string; date: string; unit: string; finishedAt: string | null; arrival: boolean; late: boolean; inspection: { taskId: string; at: string | null; inspector: string | null; score: number | null; passRate: number | null; misses: { en: string; es: string | null }[]; kind: string | null } | null }[]
@@ -184,12 +187,15 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
           <TodayCard data={data} lang={lang} />
           <BirthdayLine data={data} lang={lang} />
           {!data.onboarding.onboardedAt ? <div className="mt-3"><NextUp data={data} lang={lang} onGo={() => go('training')} /></div> : null}
-          <AboutPrompt data={data} lang={lang} onGo={() => go('profile')} />
+          {isNew(data) ? null : <AboutPrompt data={data} lang={lang} onGo={() => go('profile')} />}
           <TaskList title={t.today} rows={data.tasks.today} lang={lang} noDate />
           <ScheduleList data={data} lang={lang} compact />
-          <StoryCard data={data} lang={lang} mode={mode} />
-          <KpiBoard data={data} lang={lang} />
-          {!data.onboarding.onboardedAt ? <Onboarding data={data} lang={lang} onGo={() => go('training')} /> : null}
+          {/* Day one has no numbers yet: a first-week checklist instead of a wall of zeros (audit 2026-12-09). */}
+          {isNew(data) ? <FirstWeek data={data} lang={lang} go={go} /> : <>
+            <StoryCard data={data} lang={lang} mode={mode} />
+            <KpiBoard data={data} lang={lang} />
+          </>}
+          {!data.onboarding.onboardedAt && !isNew(data) ? <Onboarding data={data} lang={lang} onGo={() => go('training')} /> : null}
         </>}
       </> : null}
 
@@ -225,6 +231,45 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
   return <Card className="px-4 py-3"><div className="text-[11px] font-semibold text-neutral-500 uppercase tracking-wide">{label}</div><div className="text-[22px] font-bold tabular-nums mt-0.5" style={serif}>{value}</div>{sub ? <div className="text-[11.5px] text-neutral-500">{sub}</div> : null}</Card>
 }
 
+/** Nothing done yet on the job: no clean, no task and no hours on record. */
+const isNew = (d: Profile) => !d.stats.cleans30 && !d.stats.tasks30 && !d.hours.thisWeek && !d.hours.lastWeek && !((d.portal.story as any)?.cleansAll)
+
+/** Their first week, as a checklist: what is done, what is next, and what to expect on their first cleans. */
+function FirstWeek({ data, lang, go }: { data: Profile; lang: Lang; go: (k: TabKey) => void }) {
+  const es = lang === 'es'
+  const need = (data.onboarding.appsNeeded as string[] | undefined) || APPS.map(a => a.key)
+  const appsOn = need.filter(k => (data.onboarding.apps as any)[k]).length
+  const { trainingDone, trainingTotal } = data.stats
+  const about = data.portal.about
+  const aboutDone = !!about?.photoUrl && Object.keys(about?.answers || {}).length >= 3
+  const shift = data.schedule.flatMap(w => w.days).filter(d => d.date >= data.today && d.status === 'Working').sort((a, b) => a.date.localeCompare(b.date))[0]
+  const n = Number(data.onboarding.inspectFirst) || 0
+  const rows: { done: boolean; title: string; sub: string; to: TabKey | null }[] = [
+    { done: appsOn >= need.length, title: es ? 'Tus apps' : 'Your apps', sub: `${appsOn}/${need.length}`, to: 'training' },
+    { done: trainingTotal > 0 && trainingDone >= trainingTotal, title: es ? 'Capacitación y pruebas' : 'Training and quizzes', sub: `${trainingDone}/${trainingTotal}`, to: 'training' },
+    { done: !!data.onboarding.ack, title: es ? 'Firma los estándares' : 'Sign the standards', sub: es ? 'Al final del curso' : 'At the end of the course', to: 'training' },
+    { done: aboutDone, title: es ? 'Sobre mí y tu foto' : 'About me and your photo', sub: es ? 'Para conocerte' : 'So the team gets to know you', to: 'profile' },
+    { done: !!shift, title: es ? 'Tu primer turno' : 'Your first shift', sub: shift ? `${day(shift.date, lang, true)}${shift.shift ? ' · ' + shift.shift : ''}` : (es ? 'Tu supervisor te pondrá en Homebase' : 'Your supervisor adds you in Homebase'), to: shift ? 'schedule' : null },
+  ]
+  return (
+    <>
+      <H>{es ? 'Tu primera semana' : 'Your first week'}</H>
+      <Card className="divide-y divide-neutral-100">
+        {rows.map(r => (
+          <button key={r.title} type="button" disabled={!r.to} onClick={() => r.to && go(r.to)} className="w-full text-left flex items-center gap-3 px-4 py-3">
+            <span className={`shrink-0 w-7 h-7 rounded-full inline-flex items-center justify-center ${r.done ? 'bg-emerald-600 text-white' : 'border border-neutral-300 text-transparent'}`}><Check size={14} /></span>
+            <span className="flex-1 min-w-0"><span className={`block text-[14.5px] font-semibold ${r.done ? 'text-neutral-500' : 'text-neutral-900'}`}>{r.title}</span><span className="block text-[12px] text-neutral-500">{r.sub}</span></span>
+            {r.to ? <ChevronRight size={17} className="text-neutral-300 shrink-0" /> : null}
+          </button>
+        ))}
+      </Card>
+      {n ? <p className="text-[12.5px] text-neutral-500 px-1 mt-2 leading-snug">{es
+        ? `Tus primeras ${n} limpiezas las revisa un supervisor. Así entrenamos a todos: te mostrará lo que falte.`
+        : `A supervisor checks your first ${n} cleans. That is how we train everyone: they will show you anything missed.`}</p> : null}
+    </>
+  )
+}
+
 /** The one next thing to do, in course order: an app not set up, then the first unfinished lesson, then the handbook. */
 function NextUp({ data, lang, onGo }: { data: Profile; lang: Lang; onGo: () => void }) {
   const t = T[lang]
@@ -232,7 +277,8 @@ function NextUp({ data, lang, onGo }: { data: Profile; lang: Lang; onGo: () => v
   const order = (data.modules || []).flatMap(m => m.itemIds)
   const rows = data.training.slice().sort((a, b) => { const x = order.indexOf(a.id), y = order.indexOf(b.id); return (x < 0 ? 999 : x) - (y < 0 ? 999 : y) })
   const lesson = rows.find(i => !finished(i))
-  const app = APPS.find(a => !data.onboarding.apps[a.key])
+  const need = data.onboarding.appsNeeded as string[] | undefined
+  const app = APPS.filter(a => !need || !need.length || need.indexOf(a.key) >= 0).find(a => !data.onboarding.apps[a.key])
   const modOf = lesson ? (data.modules || []).findIndex(m => m.itemIds.indexOf(lesson.id) >= 0) : -1
   let title = '', sub = ''
   if (app && data.migrated) { title = `${t.apps}: ${app.label}`; sub = app.how[lang] }
@@ -269,7 +315,11 @@ function Onboarding({ data, lang, onGo }: { data: Profile; lang: Lang; onGo: () 
 
 function ScheduleList({ data, lang, compact }: { data: Profile; lang: Lang; compact?: boolean }) {
   const t = T[lang]
-  const weeks = compact ? data.schedule.filter(w => w.days.some(d => d.date >= data.today)).slice(0, 1) : data.schedule
+  // On Home: today and the next two days only (the full two weeks are on the Schedule tab).
+  const weeks = compact ? (() => {
+    const days = data.schedule.flatMap(w => w.days.map(d => ({ ...d, w }))).filter(d => d.date >= data.today).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 3)
+    return days.length ? [{ ...days[0].w, days: days.map(({ w, ...d }) => d) }] : []
+  })() : data.schedule
   return (
     <>
       <H>{t.schedule}</H>
@@ -326,9 +376,12 @@ function Inspections({ data, lang, mode }: { data: Profile; lang: Lang; mode: 's
 }
 
 const KIND: Record<string, string> = { red_button: 'Red-button', inspection: 'Inspection', guest: 'Guest issue', other: 'Other' }
-const ACT: Record<string, string> = { opened: 'Opened their page', watched: 'Watched', completed: 'Finished an item', quiz: 'Took a quiz', signed: 'Signed the standards', details: 'Details updated', document: 'Document added', step: 'App set up', invited: 'Invite emailed', onboard: 'Onboarding started', onboarded: 'Onboarded', issue: 'Issue logged', retrained: 'Retraining finished', schedule: 'Schedule emailed' }
+const ACT: Record<string, string> = { reset: 'Lesson reset (retake)', access: 'Keys + access', training_inspection: 'Training inspection filed', about: 'About me saved', photo: 'Photo added', assigned: 'Lessons assigned', opened: 'Opened their page', watched: 'Watched', completed: 'Finished an item', quiz: 'Took a quiz', signed: 'Signed the standards', details: 'Details updated', document: 'Document added', step: 'App set up', invited: 'Invite emailed', onboard: 'Onboarding started', onboarded: 'Onboarded', issue: 'Issue logged', retrained: 'Retraining finished', schedule: 'Schedule emailed' }
 function Record({ data }: { data: Profile }) {
   const titleOf = (id: string) => { const i = data.training.find(x => x.id === id); return i ? i.title.en : 'an item' }
+  // Page opens are kept once a day — 30 opens in a sitting is not 30 things they did.
+  const seenOpen = new Set<string>()
+  const acts = data.activity.filter(a => { if (a.kind !== 'opened') return true; const d = a.at.slice(0, 10); if (seenOpen.has(d)) return false; seenOpen.add(d); return true })
   return (
     <>
       <H n={data.issues.length}>Issues + retraining</H>
@@ -342,12 +395,12 @@ function Record({ data }: { data: Profile }) {
           </div>
         ))}</Card>
       )}
-      <H n={data.activity.length}>Everything they did</H>
-      {!data.activity.length ? <p className="text-[13px] text-neutral-500 px-1">Nothing yet.</p> : (
-        <Card className="divide-y divide-neutral-100">{data.activity.map((a, i) => (
+      <H n={acts.length}>Everything they did</H>
+      {!acts.length ? <p className="text-[13px] text-neutral-500 px-1">Nothing yet.</p> : (
+        <Card className="divide-y divide-neutral-100">{acts.map((a, i) => (
           <div key={i} className="flex items-center gap-3 px-4 py-1.5 text-[12.5px]">
             <span className="w-24 text-neutral-500 shrink-0">{day(a.at, 'en')} {time(a.at)}</span>
-            <span className="flex-1 min-w-0 truncate">{ACT[a.kind] || a.kind}{a.kind === 'quiz' ? ` · ${a.detail?.score}/${a.detail?.total}${a.detail?.passed ? ' passed' : ''}` : ''}{a.kind === 'step' ? ` · ${a.detail?.app}` : ''}{a.detail?.itemId ? ` · ${titleOf(a.detail.itemId)}` : ''}</span>
+            <span className="flex-1 min-w-0 truncate">{ACT[a.kind] || a.kind}{a.kind === 'quiz' ? ` · ${a.detail?.score}/${a.detail?.total}${a.detail?.passed ? ' passed' : ''}` : ''}{a.kind === 'step' ? ` · ${a.detail?.app}` : ''}{a.kind === 'access' ? ` · ${a.detail?.returned ? 'returned' : 'given'} · ${a.detail?.kind} · ${a.detail?.place}${a.detail?.label ? ' · ' + a.detail.label : ''}` : ''}{a.kind === 'training_inspection' ? ` · clean ${a.detail?.n}/${a.detail?.of} · ${a.detail?.unit}` : ''}{a.kind === 'reset' ? ` · ${(a.detail?.items || []).map(titleOf).join(', ')}` : ''}{a.detail?.itemId ? ` · ${titleOf(a.detail.itemId)}` : ''}</span>
             <span className="text-neutral-400 shrink-0">{a.by || 'them'}</span>
           </div>
         ))}</Card>

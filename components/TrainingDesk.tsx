@@ -16,6 +16,7 @@ import { TeamScorecards } from '@/components/TeamScorecards'
 import { ProfileSheet, OnboardSheet, BulkSheet, PushSheet, QuizEditor, TRACKS as TRACK_OPTS } from '@/components/TeamOnboarding'
 import { HireRequests } from '@/components/HireRequests'
 import { CourseView } from '@/components/TrainingModules'
+import { RolePaths, TeamLog, ShirtsKeys } from '@/components/TeamAdmin'
 
 type Lang = 'en' | 'es'
 type Item = {
@@ -29,7 +30,7 @@ type Assignment = { id: string; itemId: string; personKey: string; assignedBy: s
 type Candidate = { key: string; name: string; email: string | null; dept: string | null; market: string | null; source: 'user' | 'staff' }
 type OnbSum = { track: string | null; startDate: string | null; invitedAt: string | null; onboardedAt: string | null; apps: number; ack: boolean; openIssues: number; title?: string | null; agency?: string | null }
 type Bundle = { items: Item[]; urls: Record<string, { en: string | null; es: string | null }>; people: Person[]; assignments: Assignment[]; candidates: Candidate[]; onboarding?: Record<string, OnbSum>; can: { edit: boolean; full: boolean }; me: string }
-type TabKey = 'manager' | 'course' | 'library' | 'people' | 'mine' | 'inspections' | 'scores'
+type TabKey = 'manager' | 'course' | 'library' | 'people' | 'mine' | 'inspections' | 'scores' | 'log' | 'shirts'
 
 const TAGS = ['breezeway', 'housekeeping', 'maintenance', 'inspection', 'ccs', 'office', 'safety', 'lighthouse']
 const AUDIENCES = ['housekeeping', 'maintenance', 'inspection', 'supervision', 'ccs', 'office']
@@ -200,7 +201,7 @@ export function TrainingDesk() {
           ...(!can.edit || mine.length ? [{ key: 'mine' as TabKey, label: lang === 'es' ? 'Lo mío' : 'Mine', n: mine.filter(a => !a.completedAt).length }] : []),
           // THE TEAM SCORECARD (2026-12-08) — monthly, per person, with history and the data check. The old
           // tab here was the inspection-scores-to-training view; it keeps its place under a name that says that.
-          ...(can.edit ? [{ key: 'scores' as TabKey, label: lang === 'es' ? 'Puntajes' : 'Scorecards' }, { key: 'inspections' as TabKey, label: lang === 'es' ? 'Inspecciones' : 'Inspection scores' }] : []),
+          ...(can.edit ? [{ key: 'scores' as TabKey, label: lang === 'es' ? 'Puntajes' : 'Scorecards' }, { key: 'inspections' as TabKey, label: lang === 'es' ? 'Inspecciones' : 'Inspection scores' }, { key: 'shirts' as TabKey, label: lang === 'es' ? 'Camisas + llaves' : 'Shirts + keys' }, { key: 'log' as TabKey, label: lang === 'es' ? 'Registro' : 'Log' }] : []),
         ]}
         right={tab === 'library' ? (
           <div className="flex items-center gap-2 flex-wrap">
@@ -217,6 +218,9 @@ export function TrainingDesk() {
       {loading && !data ? <div className="flex items-center gap-2 text-muted text-[13px] py-10 justify-center"><Loader2 size={15} className="animate-spin" /> Loading…</div> : null}
 
       {tab === 'manager' && data && can.edit ? <TeamManagerView onProfile={setProfileKey} /> : null}
+      {tab === 'course' && data && can.edit ? <RolePaths say={say} /> : null}
+      {tab === 'log' && can.edit ? <TeamLog /> : null}
+      {tab === 'shirts' && can.edit ? <ShirtsKeys /> : null}
       {tab === 'course' && data && can.edit ? <CourseView items={items} lang={lang} can={can} say={say} onEditItem={(id) => { const it = itemById[id]; if (it) setEditing(it) }} onChanged={() => load(true)} /> : null}
 
       {tab === 'library' && data ? (

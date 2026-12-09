@@ -48,6 +48,7 @@ import {
   crewKey,
 } from './training'
 import { readHistory, type MonthCard } from './team-scorecard'
+import { getPaths, accessFor, type AccessRow } from './team-admin'
 import { primeAliases, isPerson, cleansFor, kpisFor, signalsFor, detailsFor, docsFor, inspectionReportsFor, cached, teamCards, aboutFor, storyFor, companyYear, type CleanRow, type Kpis, type Signal, type Details, type DocRow, type ReportRow, type About, type Story, type CompanyYear } from './team-portal'
 
 export const MIGRATION = '182_team_onboarding.sql'
@@ -99,6 +100,17 @@ function normQuestions(raw: any): QuizQuestion[] {
     out.push({ q: { en: qEn, es: qEs }, options: { en: optsEn, es: optsEs }, answer })
   }
   return out
+}
+
+// ANSWER ORDER PER PERSON (audit 2026-12-09: 17 of 27 right answers sat in B). Each person sees each question's
+// options in their own fixed order — the same every time they open it, different from the next person — and
+// their answers are mapped back before grading. order[k] = the stored option shown at position k.
+export function optionOrder(personKey: string, itemId: string, qi: number, n: number): number[] {
+  let h = 2166136261
+  for (const ch of personKey + '|' + itemId + '|' + qi) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0 }
+  const order = Array.from({ length: n }, (_, i) => i)
+  for (let i = n - 1; i > 0; i--) { h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0; const j = h % (i + 1); const t = order[i]; order[i] = order[j]; order[j] = t }
+  return order
 }
 
 export async function quizzesFor(itemIds: string[]): Promise<Record<string, QuizQuestion[]>> {
@@ -200,6 +212,8 @@ async function personTasks(name: string, from: string, to: string): Promise<any[
     return (await windowTasks(from, to)).filter(t => assigneesOf(t).some(a => isPerson(a, name)))
   }
 }
+/** Every task one person was on in the window (lib/training-inspections reads their first cleans). */
+export const personTasksExport = personTasks
 async function tasksFor(name: string, from: string, to: string): Promise<TaskRow[]> {
   const rows = await personTasks(name, from, to)
   const ids = Array.from(new Set(rows.map(t => str(t.reference_property_id)).filter(Boolean)))
@@ -307,7 +321,7 @@ export type Activity = { kind: string; detail: any; by: string | null; at: strin
 export type Profile = {
   ok: true; migrated: boolean; today: string
   person: { key: string; name: string; email: string | null; phone: string | null; lang: Lang; dept: string | null; market: string | null; code: string }
-  onboarding: Onboarding & { trackLabel: string | null; steps: { key: 'invited' | 'apps' | 'training' | 'handbook'; done: boolean; label: { en: string; es: string } }[]; percent: number; handbookVersion: string }
+  onboarding: Onboarding & { appsNeeded: AppStep[]; inspectFirst: number; trackLabel: string | null; steps: { key: 'invited' | 'apps' | 'training' | 'handbook'; done: boolean; label: { en: string; es: string } }[]; percent: number; handbookVersion: string }
   training: TrainingRow[]
   modules: ModuleRow[]
   schedule: ScheduleWeek[]
@@ -317,16 +331,22 @@ export type Profile = {
   stats: { cleans30: number; tasks30: number; hours14: number; hoursPerClean: number | null; avgScore: number | null; avgPassRate: number | null; inspections: number; trainingDone: number; trainingTotal: number; quizzesPassed: number; openIssues: number }
   issues: Issue[]
   activity: Activity[]
+  /** Manager only: what they hold (keys, fobs…) and their first cleans with the training inspection on each. */
+  access?: AccessRow[]
+  trainingCleans?: { inspectFirst: number; rows: { n: number; taskId: string; date: string; unit: string; status: string; inspectionTaskId: string | null; inspectedBy: string[]; state: 'filed' | 'due' | 'missed' | 'later' }[] }
   portal: { details: Details; cleans: CleanRow[]; kpis: Kpis; signals: Signal[]; docs: DocRow[]; reports: { ofTheirCleans: ReportRow[]; theyDid: ReportRow[] }; about: About; story: Story | null; company: CompanyYear | null; history: MonthCard[] }
   ms?: number
 }
 
-type TrainingPart = { migrated: boolean; ob: Onboarding; training: TrainingRow[]; modules: ModuleRow[]; steps: Profile['onboarding']['steps']; trainingDone: number; trainingTotal: number }
+type TrainingPart = { appsNeeded: AppStep[]; inspectFirst: number; migrated: boolean; ob: Onboarding; training: TrainingRow[]; modules: ModuleRow[]; steps: Profile['onboarding']['steps']; trainingDone: number; trainingTotal: number }
 /** The onboarding + training half of a profile — cheap (no Homebase, no task scan), so progress checks can use it. */
 async function trainingPart(p: Person): Promise<TrainingPart> {
   const db = supabaseAdmin()
-  const [{ row, migrated }, items, assigned, mods] = await Promise.all([onboardingRow(p.key), listItems(false), assignmentsFor(p.key), listModules().catch(() => [])])
+  const [{ row, migrated }, items, assigned, mods, paths] = await Promise.all([onboardingRow(p.key), listItems(false), assignmentsFor(p.key), listModules().catch(() => []), getPaths().catch(() => null)])
   const ob = onboardingOf(row)
+  // The role decides which apps count (Training → Course → Role paths); no role yet → all four.
+  const path = ob.track && paths ? paths[ob.track] : null
+  const appsNeeded: AppStep[] = path ? APPS.map(a => a.key).filter(k => path.apps.indexOf(k) >= 0) : APPS.map(a => a.key)
   const byItem: Record<string, Assignment & { reason?: string | null; round?: number }> = {}
   if (migrated) {
     try {
@@ -354,7 +374,7 @@ async function trainingPart(p: Person): Promise<TrainingPart> {
       const since = a?.completedAt ? null : a?.assignedAt || null
       const mineA = attempts.filter(x => str(x.item_id) === i.id)
       const pass = mineA.find(x => x.passed && (!since || str(x.at) >= str(since)))
-      quiz = { questions: qs.map(q => ({ q: q.q, options: q.options })), passedAt: pass ? str(pass.at) : null, lastScore: mineA[0] ? `${mineA[0].score}/${mineA[0].total}` : null, attempts: mineA.length }
+      quiz = { questions: qs.map((q, qi) => { const o = optionOrder(p.key, i.id, qi, q.options.en.length); return { q: q.q, options: { en: o.map(k => q.options.en[k]), es: q.options.es ? o.map(k => q.options.es![k]) : null } } }), passedAt: pass ? str(pass.at) : null, lastScore: mineA[0] ? `${mineA[0].score}/${mineA[0].total}` : null, attempts: mineA.length }
     }
     return {
       id: i.id, kind: i.kind, title: i.title, summary: i.summary, body: i.body, durationSec: i.durationSec, url: urls[i.id] || { en: null, es: null },
@@ -366,7 +386,7 @@ async function trainingPart(p: Person): Promise<TrainingPart> {
 
   const trainingDone = training.filter(t => t.onTrack && t.assignment?.completedAt && (!t.quiz || t.quiz.passedAt)).length
   const trainingTotal = training.filter(t => t.onTrack).length
-  const appsDone = APPS.every(a => !!ob.apps[a.key])
+  const appsDone = appsNeeded.every(k => !!ob.apps[k])
   const steps = [
     { key: 'invited' as const, done: !!ob.invitedAt, label: { en: 'Invited', es: 'Invitado' } },
     { key: 'apps' as const, done: appsDone, label: { en: 'Apps set up', es: 'Apps listas' } },
@@ -380,7 +400,7 @@ async function trainingPart(p: Person): Promise<TrainingPart> {
     .filter(m => m.status === 'active' && (!!ob.track && m.tracks.indexOf(ob.track) >= 0 || m.itemIds.some(id => rowById[id]?.assignment)))
     .map(m => { const ids = m.itemIds.filter(id => rowById[id]); return { id: m.id, title: m.title, summary: m.summary, itemIds: ids, done: ids.filter(id => isDone(rowById[id])).length, total: ids.length } })
     .filter(m => m.total > 0)
-  return { migrated, ob, training, modules, steps, trainingDone, trainingTotal }
+  return { appsNeeded, inspectFirst: path?.inspectFirst || 0, migrated, ob, training, modules, steps, trainingDone, trainingTotal }
 }
 
 export async function profileFor(p: Person, opts: { manager: boolean }): Promise<Profile> {
@@ -403,7 +423,7 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
       ...c, score: null, parts: [], guestN: 0, guestAvg: null, guestLow: 0, guestVsUnit: null, guestAdj: null, lowStays: [], guestExcluded: [], byBuilding: [],
     }))).catch(() => [] as MonthCard[]),
   ])
-  const { migrated, ob, training, modules, steps, trainingDone, trainingTotal } = tp
+  const { appsNeeded, inspectFirst, migrated, ob, training, modules, steps, trainingDone, trainingTotal } = tp
   const cleans30 = tasks.filter(t => t.clean && t.status === 'done' && t.date <= today).length
   const tasks30 = tasks.filter(t => t.status === 'done' && t.date <= today).length
   const sumH = (from: string, to: string) => Math.round(hours.days.filter(d => d.date >= from && d.date <= to).reduce((s, d) => s + d.hours, 0) * 10) / 10
@@ -426,6 +446,10 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
   // The portal half (lib/team-portal): the cleans with the inspection after each, KPIs counted from them,
   // what a manager should notice, their details and their files. A person sees an inspection only once it
   // has been sent to them.
+  const managerExtras = opts.manager ? Promise.all([
+    accessFor(p.key).then(r => r.rows).catch(() => [] as AccessRow[]),
+    import('./training-inspections').then(m => m.trainingCleansFor(p.key)).catch(() => ({ inspectFirst: 0, rows: [] })),
+  ]) : Promise.resolve(null)
   const [cleans, reports, story] = await Promise.all([
     cleansFor(tasks, today, opts.manager ? null : insp.rows.map(r => r.taskId)).catch(() => [] as CleanRow[]),
     inspectionReportsFor(p.name, opts.manager ? null : insp.rows.map(r => r.taskId)).catch(() => ({ ofTheirCleans: [] as ReportRow[], theyDid: [] as ReportRow[] })),
@@ -438,7 +462,7 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
   return {
     ok: true, migrated, today,
     person: { key: p.key, name: p.name, email: p.email, phone: ob.phone, lang: p.lang, dept: p.dept, market: p.market, code: p.code },
-    onboarding: { ...ob, trackLabel: TRACKS.find(t => t.key === ob.track)?.label.en || null, steps, percent: Math.round(steps.filter(s => s.done).length / steps.length * 100), handbookVersion: HANDBOOK_VERSION },
+    onboarding: { ...ob, appsNeeded, inspectFirst, trackLabel: TRACKS.find(t => t.key === ob.track)?.label.en || null, steps, percent: Math.round(steps.filter(s => s.done).length / steps.length * 100), handbookVersion: HANDBOOK_VERSION },
     training,
     modules,
     schedule,
@@ -459,6 +483,7 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
     },
     issues,
     activity,
+    ...(await managerExtras.then(x => x ? { access: x[0], trainingCleans: x[1] } : {})),
     portal: { details, cleans, kpis, signals, docs, reports, about, story, company, history },
     ms: Date.now() - t0,
   }
@@ -470,9 +495,11 @@ export async function submitQuiz(p: Person, itemId: string, answers: number[], l
   const qs = (await quizzesFor([itemId]))[itemId]
   if (!qs) return { ok: false, error: 'This item has no quiz.' }
   const wrong: number[] = []
-  qs.forEach((q, i) => { if (Number(answers?.[i]) !== q.answer) wrong.push(i) })
+  // The answer is the position they tapped in THEIR order; map it back to the stored option.
+  const stored = qs.map((q, i) => { const pos = Number(answers?.[i]); const o = optionOrder(p.key, itemId, i, q.options.en.length); return Number.isInteger(pos) && pos >= 0 && pos < o.length ? o[pos] : -1 })
+  qs.forEach((q, i) => { if (stored[i] !== q.answer) wrong.push(i) })
   const score = qs.length - wrong.length, passed = wrong.length === 0
-  const { error } = await supabaseAdmin().from('training_quiz_attempts').insert({ item_id: itemId, person_key: p.key, score, total: qs.length, passed, answers: (answers || []).slice(0, qs.length), lang })
+  const { error } = await supabaseAdmin().from('training_quiz_attempts').insert({ item_id: itemId, person_key: p.key, score, total: qs.length, passed, answers: stored, lang })
   if (error) return { ok: false, error: isMissing(error) ? 'Quizzes are not switched on yet.' : error.message }
   await logActivity(p.key, 'quiz', { itemId, score, total: qs.length, passed })
   if (passed) { await completeItem(itemId, p.key, lang, 'link'); await afterProgress(p.key) }

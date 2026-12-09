@@ -9,6 +9,7 @@
 // bad review / a new low review) and who gets assigned.
 import { NextRequest, NextResponse } from 'next/server'
 import { runAutoInspections, runArrivalFeedbackInspections, runLowReviewInspections, retireArrivalInspections, retireNoServiceInspections, runDeepCleanInspections, backfillInspectionTemplates } from '@/lib/auto-inspections'
+import { runTrainingInspections } from '@/lib/training-inspections'
 import { runPmRecurrence, pmRecurrenceRanWithin } from '@/lib/pm-recurrence'
 import { requireCron } from '@/lib/cron-auth'
 import { withRouteReceipt, recordRun } from '@/lib/automation-runs'
@@ -20,7 +21,7 @@ export const maxDuration = 120
 const receipted = withRouteReceipt<NextRequest>('auto-inspections', run, {
   skipWhen: (req) => new URL(req.url).searchParams.get('preview') === '1',
   // Every inspection this run filed, whichever rule filed it (low-review and deep-clean were left out before).
-  count: (b) => (typeof b.created === 'number' ? b.created + (Number(b.arrivalFeedback?.created) || 0) + (Number(b.lowReviews?.created) || 0) + (Number(b.deepCleanInspections?.created) || 0) : undefined),
+  count: (b) => (typeof b.created === 'number' ? b.created + (Number(b.arrivalFeedback?.created) || 0) + (Number(b.lowReviews?.created) || 0) + (Number(b.deepCleanInspections?.created) || 0) + (Number(b.trainingInspections?.created) || 0) : undefined),
 })
 export async function GET(req: NextRequest) { return receipted(req) }
 
@@ -61,6 +62,10 @@ async function run(req: NextRequest) {
     // Inspection 1.0 checklist. Own try — reads the task mirror, not the reservations.
     let deepCleans: any = null
     try { deepCleans = await runDeepCleanInspections({ dryRun: preview }) } catch (e: any) { deepCleans = { ok: false, error: String(e?.message || e).slice(0, 200) } }
+    // TRAINING INSPECTIONS (Jon, 2026-12-09): a new hire's first cleans (per their role path) each get a
+    // supervisor inspection with the note TRAINING INSPECTION. Own try.
+    let training: any = null
+    try { training = await runTrainingInspections({ dryRun: preview }) } catch (e: any) { training = { ok: false, error: String(e?.message || e).slice(0, 200) } }
     // THE 1.0 TEMPLATES ON THE TASKS ALREADY OPEN (Jon, 2026-10-16: "start using big arrival
     // inspection immediately"): open inspections and deep cleans created before the templates
     // existed get theirs attached in place. Exactly once per task; verified on the first attach.
@@ -91,6 +96,7 @@ async function run(req: NextRequest) {
         part('insp-arrival-feedback', arrivalFeedback, { covered: Number(arrivalFeedback?.covered) || 0, movedForward: Number(arrivalFeedback?.movedForward) || 0 }),
         part('insp-low-review', lowReviews, { movedForward: Number(lowReviews?.movedForward) || 0, alreadyCovered: Number(lowReviews?.alreadyCovered) || 0, waitingForCheckout: Number(lowReviews?.waitingForCheckout) || 0 }),
         part('insp-deep-clean', deepCleans, { alreadyFiled: Number(deepCleans?.alreadyFiled) || 0 }),
+        part('insp-training', training, { people: Number(training?.people) || 0 }),
         // Only when the pass actually ran (it is held to once every six hours).
         pm && !pm.skipped ? part('pm-recurrence', pm, { proposed: Number(pm.proposed) || 0, moved: Number(pm.moved) || 0, waiting: Number(pm.waiting) || 0, capped: Number(pm.capped) || 0 }) : Promise.resolve(),
       ])
@@ -105,10 +111,11 @@ async function run(req: NextRequest) {
         retiredNoService: noService ? { ok: noService.ok, found: noService.found, retired: (noService.retired || []).length, failed: (noService.failed || []).length, error: noService.error } : null,
         deepCleanInspections: deepCleans ? { ok: deepCleans.ok, enabled: deepCleans.enabled, scanned: deepCleans.scanned, created: deepCleans.created, failed: deepCleans.failed, alreadyFiled: deepCleans.alreadyFiled, notOurs: deepCleans.notOurs, error: deepCleans.error } : null,
         templateBackfill: templates ? { ok: templates.ok, scanned: templates.scanned, attached: (templates.attached || []).length, alreadyTemplated: templates.alreadyTemplated, failed: (templates.failed || []).length, verified: templates.verified, stopped: templates.stopped, error: templates.error } : null,
+        trainingInspections: training ? { ok: training.ok, people: training.people, created: training.created, failed: training.failed, error: training.error } : null,
         pmRecurrence: pm ? { ok: pm.ok, skipped: pm.skipped, created: pm.created, proposed: pm.proposed, moved: pm.moved, error: pm.error } : null,
       })
     }
-    return NextResponse.json({ ...out, arrivalFeedback, lowReviews, retiredArrivalInspections: retired, retiredNoService: noService, deepCleanInspections: deepCleans, templateBackfill: templates, pmRecurrence: pm })
+    return NextResponse.json({ ...out, arrivalFeedback, lowReviews, retiredArrivalInspections: retired, retiredNoService: noService, deepCleanInspections: deepCleans, trainingInspections: training, templateBackfill: templates, pmRecurrence: pm })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 })
   }
