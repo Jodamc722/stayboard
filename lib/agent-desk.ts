@@ -25,6 +25,9 @@ export const DESK_AGENTS: DeskAgent[] = [
   { key: 'sage', name: 'Sage', role: 'Sales & Onboarding', runs: 'Wed 1:44 pm', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWq9paS3AHHAT1iyQgW6sBsy8' },
   { key: 'paige', name: 'Paige', role: 'Properties', runs: 'Wed 3:28 pm', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqKE4z9AHYSntnqwJk6TCxYs' },
   { key: 'theo', name: 'Theo', role: 'Team & Labor', runs: 'Thu 1:52 pm', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqHK3gw2JZqnUKeE96nPWas7' },
+  { key: 'security', name: 'Security', role: 'Code & vulnerability scans', runs: 'On request', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqQ1ctvXja6vVijyBbD7x3bz' },
+  { key: 'data', name: 'Data analyst', role: 'Checks data is coming in right', runs: 'On request', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqBNeZdtKNu9BRgmnxJQV6Zk' },
+  { key: 'hospitality', name: 'Hospitality', role: 'Tone & language review', runs: 'On request', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqRa5grS8Vw7YmpL4sPU6LPE' },
 ]
 
 export const DESK_AGENT_KEYS = new Set(DESK_AGENTS.map(a => a.key).concat('jon'))
