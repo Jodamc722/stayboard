@@ -641,13 +641,15 @@ export function cleanBreezewayComment(s: any): string {
   return String(s == null ? '' : s).replace(/\{\{\s*\d+\s*,\s*([^}]+)\}\}/g, (_m, nm) => '@' + String(nm).trim().replace(/\s+/g, ' ')).trim()
 }
 
-export async function listBreezewayComments(taskId: string | number): Promise<{ ok: boolean; comments: { id: string; body: string; at: string }[] }> {
+export async function listBreezewayComments(taskId: string | number): Promise<{ ok: boolean; comments: { id: string; body: string; at: string; by?: string }[] }> {
   const r = await bzApi('/task/' + encodeURIComponent(String(taskId)) + '/comments')
   if (!r.ok || !Array.isArray(r.data)) return { ok: false, comments: [] }
   const comments = (r.data as any[]).map(x => ({
     id: String(x.id ?? ''),
     body: cleanBreezewayComment(x.comment ?? x.body ?? x.text),
     at: String(x.created_at ?? x.createdAt ?? ''),
+    // who wrote it, when Breezeway says (the field name varies by account)
+    by: String(x.created_by?.name ?? x.company_people?.name ?? x.person?.name ?? x.author?.name ?? (typeof x.created_by === 'string' ? x.created_by : '') ?? '').trim() || undefined,
   })).filter(x => x.body)
   return { ok: true, comments }
 }
