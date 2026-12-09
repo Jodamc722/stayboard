@@ -10,7 +10,7 @@ export async function sendResendEmail(opts: {
   subject: string
   html: string
   attachments?: MailAttachment[]
-  replyTo?: string
+  replyTo?: string | string[]
   cc?: string[]
 }): Promise<{ ok: boolean; error?: string; id?: string }> {
   const key = process.env.RESEND_API_KEY || ''
