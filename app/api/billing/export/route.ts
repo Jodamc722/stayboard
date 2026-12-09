@@ -570,10 +570,9 @@ export async function GET(req: NextRequest) {
 
 // ── SEND TO ACCOUNTING (Jon, 2026-12-09: "There should be a send button for me on Lighthouse that when
 // ready it will send to Bethany"). POST { month, check?: true }: one Excel file per owner, final-approved
-// work only, $0 owners skipped, emailed to Bethany with Jon copied. check:true only reports what would go.
+// work only, $0 owners skipped, emailed to Bethany from Jon's mailbox (so it sits in his Sent). check:true only reports what would go.
 // GM only. Lines still waiting for approval are not sent and are counted in the email.
 const ACCOUNTING_TO = ['bethany@stay-hospitality.com']
-const ACCOUNTING_CC = ['jon@stay-hospitality.com']
 const BILLING_SENT_KEY = 'billing_sent'
 
 export async function POST(req: NextRequest) {
@@ -616,8 +615,9 @@ export async function POST(req: NextRequest) {
       + (waiting.length ? '<p>' + waiting.length + ' more job' + (waiting.length === 1 ? ' is' : 's are') + ' still waiting for approval (' + fmt(waitingAmt) + ') and ' + (waiting.length === 1 ? 'is' : 'are') + ' not included.</p>' : '')
       + (already ? '<p>This replaces the ' + label + ' files sent on ' + xesc(String(already.at || '').slice(0, 10)) + '.</p>' : '')
       + '<p>Thanks,<br>Jon</p>'
-    const { sendResendEmail } = await import('@/lib/resend-send')
-    const r = await sendResendEmail({ to: ACCOUNTING_TO, cc: ACCOUNTING_CC, replyTo: 'jon@stay-hospitality.com', subject: label + ' billables: ' + rows.length + ' owner' + (rows.length === 1 ? '' : 's') + ', ' + fmt(total), html, attachments: files })
+    // From Jon's own mailbox, like the other Lighthouse emails (Resend is not set up on this app).
+    const { sendGmail } = await import('@/lib/gmail-send')
+    const r = await sendGmail({ fromEmail: 'jon@stay-hospitality.com', to: ACCOUNTING_TO, cc: [], subject: label + ' billables: ' + rows.length + ' owner' + (rows.length === 1 ? '' : 's') + ', ' + fmt(total), html, attachments: files, source: 'billing-accounting', largeUpload: true })
     if (!r.ok) return NextResponse.json({ ok: false, error: 'Email not sent: ' + (r.error || 'unknown') }, { status: 502 })
     const stamp = { at: new Date().toISOString(), by: gate.access.email || '', owners: rows.length, total, waiting: waiting.length }
     await setSetting(BILLING_SENT_KEY, { ...(sent || {}), [month]: stamp }, gate.access.email || null)
