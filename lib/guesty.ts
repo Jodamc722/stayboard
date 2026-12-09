@@ -294,6 +294,9 @@ function mapReservation(r: any) {
     custom_fields:     Array.isArray(r.customFields) ? r.customFields : null,
     conversation_id:   r.conversation?._id || r.conversationId || null,
     created_at:        r.createdAt || null,
+    // Stamped on every upsert (2026-12-09): the column default only fired on first insert, so row
+    // freshness read as June for bookings synced this morning.
+    synced_at:         new Date().toISOString(),
     raw:               r
   }
 }
@@ -320,6 +323,7 @@ function mapListing(l: any) {
     status:        l.active === false ? 'inactive' : 'active',
     pictures:      Array.isArray(l.pictures) ? l.pictures.map((p: any) => p.original || p.regular || p.thumbnail || p).filter(Boolean) : [],
     amenities:     Array.isArray(l.amenities) ? l.amenities : [],
+    synced_at:     new Date().toISOString(),
     raw:           l
   }
 }
