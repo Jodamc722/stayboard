@@ -451,7 +451,7 @@ function SendToAccounting({ month }: { month: string }) {
   return (
     <span className="inline-flex items-center gap-2">
       {msg ? <span className="text-[12px] text-muted">{msg}</span> : info.already ? <span className="text-[12px] text-muted">Sent {new Date(info.already.at).toLocaleDateString()}</span> : null}
-      <button disabled={busy} onClick={send} title="Email one Excel file per owner (final-approved work only) to Bethany, with you copied"
+      <button disabled={busy} onClick={send} title="Email one Excel file per owner (final-approved work only) to Bethany, from your mailbox"
         className="h-8 px-3 rounded-lg bg-ink text-white text-[12px] font-semibold disabled:opacity-40">{busy ? 'Sending…' : info.already ? 'Send again' : 'Send to Bethany'}</button>
     </span>
   )
