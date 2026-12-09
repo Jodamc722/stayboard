@@ -20,7 +20,7 @@ import { AdamFloat } from '@/components/AdamFloat'
 import { forgetAllCached } from '@/lib/swr'
 import {
   Building2, MessageSquare, ListChecks, LogOut, RefreshCw, Gauge, Star, TrendingUp, FileText, Bell,
-  Search, Menu, X, Plus, ChevronDown, Check, Sparkles, CalendarDays, Settings as SettingsIcon, AlertTriangle, LayoutDashboard } from 'lucide-react'
+  Search, Menu, X, Plus, ChevronDown, Check, Sparkles, CalendarDays, Settings as SettingsIcon, AlertTriangle, LayoutDashboard, Bot } from 'lucide-react'
 
 // ------------------------------------------------------------------------------------------------
 // NAV, 2026-09-29 (Jon): "get rid of useless or noisy tabs… break it down into simple tabs", then
@@ -402,6 +402,21 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
       </Link>
     )
   }
+  // THE AGENTS' ROWS (2026-12-09, Jon: "Clean up the eve tab, also this is a mess"). The Eve desk used to draw
+  // as one row linking to its first page, so the Agent desk had no row at all. Now each of its pages is its
+  // own top row: Agent desk (owner only) then Eve.
+  const VIEW_ICONS: Record<string, any> = { '/agents': Bot, '/eve': Sparkles }
+  const viewRow = (v: DeskView, onNavigate?: () => void) => {
+    const Icon = VIEW_ICONS[v.to] || Sparkles
+    const on = !!viewHere && viewHere.to === v.to
+    return (
+      <Link key={v.to} href={v.to} prefetch={false} onClick={onNavigate} title={v.hint} aria-current={on ? 'page' : undefined}
+        className={`flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-semibold transition-all ${on ? 'bg-brand-50 text-brand-700' : 'text-ink/80 hover:bg-app hover:text-ink'}`}>
+        <Icon size={17} strokeWidth={on ? 2.25 : 2} className={on ? 'text-brand-600' : ''} />
+        <span className="truncate">{v.label}</span>
+      </Link>
+    )
+  }
   // No folding (Jon, 2026-09-30: "hate the drop downs"): every heading shows its pages, always.
   const deskSection = (x: { desk: typeof DESKS[number]; views: DeskView[] }, onNavigate?: () => void) => {
     if (x.views.length < 2) return deskRow(x, onNavigate)
@@ -433,7 +448,7 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
     return (
       <>
         {jumpBox(onNavigate)}
-        <div className="space-y-0.5 mb-2">{top.map(x => <div key={x.desk.key}>{deskRow(x, onNavigate)}</div>)}</div>
+        <div className="space-y-0.5 mb-2">{top.map(x => <div key={x.desk.key} className="space-y-0.5">{x.desk.key === 'eve' ? x.views.map(v => viewRow(v, onNavigate)) : deskRow(x, onNavigate)}</div>)}</div>
         <div className="space-y-0.5 pt-2 border-t border-line">{main.map(x => <div key={x.desk.key}>{deskSection(x, onNavigate)}</div>)}</div>
         {admin ? <div className="mt-3 pt-3 border-t border-line">{deskSection(admin, onNavigate)}</div> : null}
       </>
