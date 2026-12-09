@@ -13,7 +13,8 @@ import type { OORecord, OOItem, OOHome } from './owner-onboard'
 import { feeLabel, liveLabel, entityPayouts, entityOfHome, unitsOf } from './owner-onboard'
 import { stayEmail, escHtml } from './email-layout'
 import { homeWhere } from './owner-onboard-where'
-import { saveRecord } from './owner-onboard-server'
+import { saveRecord, listRecords, readRecord } from './owner-onboard-server'
+import { cleanText } from './api-v1-text'
 
 export const OO_SETTINGS = 'oo_settings'
 /** teamCc (Jon, 2026-11-13: "add cc Bernadette, Bethany, Roberto and Karla to all onboarding emails"; "I mean cc on
@@ -75,7 +76,7 @@ export function keyRows(r: OORecord): [string, string][] {
     ['Management fee', feeLabel(d.fee) || MISSING],
     ['Live date', d.liveDate ? liveLabel(d.liveDate, new Date(0)) : d.liveTbd ? 'Not known yet' : MISSING],
     ['Management agreement', r.agreement ? 'Attached: ' + r.agreement.name : MISSING + ' (not uploaded yet)'],
-    ['Special terms', d.terms || 'None entered'],
+    ['Special terms', d.terms ? cleanText(d.terms) || 'None entered' : 'None entered'],
   ]
 }
 /** The signed agreement as an email attachment, when there is one and it can be read. */
@@ -91,6 +92,21 @@ export async function noteOnce(r: OORecord, send: () => Promise<{ ok: boolean; e
   const n = await send().catch((e: any) => ({ ok: false, error: String(e?.message || e) }))
   if (n.ok) { r.newOwnerNoteAt = new Date().toISOString(); await saveRecord(r, null).catch(() => null) }
   return n
+}
+
+/** NOTES THAT NEVER WENT (Security, PR 185): a note held for the agreement upload is lost if the browser closes first.
+ *  The weekday reminder run sends any still unsent, for owners added since this shipped and at least 15 minutes ago. */
+const NOTE_SINCE = '2026-12-10T00:00:00Z'
+export async function sweepNewOwnerNotes(origin: string): Promise<number> {
+  let sent = 0
+  for (const row of await listRecords().catch(() => [])) {
+    if ((row as any).archived) continue
+    const r = await readRecord(row.code).catch(() => null)
+    if (!r || r.newOwnerNoteAt || r.createdAt < NOTE_SINCE || Date.now() - Date.parse(r.createdAt) < 15 * 60000) continue
+    const n = await noteOnce(r, () => sendNewOwnerNote(r, origin, r.createdBy || 'the team'))
+    if (n.ok) sent++
+  }
+  return sent
 }
 
 /** A NEW OWNER IN ONBOARDING (Jon, 2026-12-09: "send Bethany a notification anytime a new owner is added to lighthouse
