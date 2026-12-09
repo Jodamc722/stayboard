@@ -7,6 +7,7 @@
 import { BookingLinksAdmin, OwnerBookingLinks } from '@/components/BookingLinksAdmin'
 import { remindState, REMIND_LABEL } from '@/lib/owner-onboard-remind'
 import { AddressInput } from './AddressInput'
+import { unitListing, matchUnits, type UnitMatch } from '@/lib/owner-onboard-listings'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Plus, Loader2, Copy, Check, Mail, Phone, MessageSquare, ExternalLink, FileUp, Download, Send, Lock, Printer, Search, Archive, Clock, ChevronDown } from 'lucide-react'
 import { OO_STEPS, OO_BEDS, OO_APPLIANCES, OO_APPLIANCE_LABEL, DEFAULT_GM, DEFAULT_SALES, DEFAULT_HOME, OO_DECISIONS, stockOf, orderTierLabel, linenLines, introEmail, stepLabel, daysToLive, liveLabel, liveIn, feeLabel, byLiveDate, DEFAULT_FEE, type OOIndexRow, type OOItem, type OOStepStatus, type OOHome, type OOTrack } from '@/lib/owner-onboard'
@@ -649,6 +650,52 @@ function UnitPicker({ property, listingId, unitLabel, onPick, onAttach }: { prop
 }
 
 // ── the home, started by the team (optional) ──
+/** One unit's Guesty listing: attached (open or detach), or a search to attach it. */
+function UnitListing({ id, hint, onSet }: { id: string; hint: string; onSet: (id: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const [hits, setHits] = useState<Any[]>([])
+  useEffect(() => { if (!open) return; const id = setTimeout(() => { if (!q.trim()) { setHits([]); return } fetch('/api/owner-onboarding/units?q=' + encodeURIComponent(q)).then(r => r.json()).then(d => setHits(d?.units || [])).catch(() => {}) }, 250); return () => clearTimeout(id) }, [q, open])
+  if (id) return <p className="oo-noprint mb-2 text-[12.5px] text-muted"><span className="text-emerald-700 font-semibold">Attached to Guesty</span> · <a href={'/listings/' + id} className="font-semibold text-ink underline decoration-line underline-offset-2">Open the listing</a> · <button type="button" onClick={() => onSet('')} className="font-semibold text-muted hover:text-ink">Detach</button></p>
+  if (!open) return <p className="oo-noprint mb-2 text-[12.5px] text-muted">Not attached to a Guesty listing yet · <button type="button" onClick={() => { setOpen(true); setQ(hint) }} className="font-semibold text-ink">Attach</button></p>
+  return (
+    <div className="oo-noprint mb-2 relative max-w-md">
+      <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Search Guesty: building, unit or nickname" className={field} />
+      <button type="button" onClick={() => { setOpen(false); setHits([]) }} className="mt-1 text-[12px] font-semibold text-muted hover:text-ink">Cancel</button>
+      {hits.length ? (
+        <ul className="absolute z-20 left-0 right-0 top-[42px] max-h-60 overflow-auto rounded-xl border border-line bg-white shadow-lg">
+          {hits.map(h => <li key={h.id}><button type="button" onClick={() => { onSet(String(h.id)); setOpen(false); setHits([]) }} className="w-full text-left px-3 py-2 text-[13px] hover:bg-app"><b className="text-ink">{h.building} {h.unit}</b> <span className="text-muted">{h.nickname}</span>{h.active === false ? <span className="text-muted"> · inactive</span> : null}</button></li>)}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
+/** Attach every unit that has no listing yet to the property's Guesty listing with the same unit number, after a look. */
+function MatchUnits({ units, attachListingId, property, uLabel, onApply }: { units: OOHome[]; attachListingId: string; property: string; uLabel: (i: number) => string; onApply: (ms: UnitMatch[]) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [found, setFound] = useState<UnitMatch[] | null>(null)
+  const left = units.filter((u, i) => !unitListing(attachListingId, u, i)).length
+  if (!left || !property.trim()) return null
+  async function look() {
+    setBusy(true)
+    try {
+      const d = await fetch('/api/owner-onboarding/units?for=' + encodeURIComponent(property.trim())).then(r => r.json())
+      setFound(matchUnits(units, attachListingId, property, d?.units || []))
+    } catch { setFound([]) } finally { setBusy(false) }
+  }
+  if (!found) return <p className="oo-noprint mb-2 text-[12.5px] text-muted">{left === 1 ? '1 unit is' : left + ' units are'} not attached to Guesty yet · <button type="button" disabled={busy} onClick={look} className="font-semibold text-ink disabled:opacity-60">{busy ? 'Looking…' : 'Match units to Guesty by nickname'}</button></p>
+  return (
+    <div className="oo-noprint mb-3 rounded-xl bg-app p-3 text-[12.5px]">
+      {found.length ? <>
+        <p className="text-ink mb-1.5">Found a Guesty listing for {found.length} of {left} {left === 1 ? 'unit' : 'units'}. Check them, then attach.</p>
+        <ul className="mb-2 grid gap-0.5">{found.map(m => <li key={m.index}><b className="text-ink">{uLabel(m.index)}</b> <span className="text-muted">→ {m.nickname}</span></li>)}</ul>
+        <div className="flex gap-3"><button type="button" onClick={() => { onApply(found); setFound(null) }} className="rounded-lg bg-ink text-white px-3 py-1.5 font-semibold">Attach {found.length === 1 ? 'it' : 'all ' + found.length}</button><button type="button" onClick={() => setFound(null)} className="font-semibold text-muted hover:text-ink">Cancel</button></div>
+      </> : <p className="text-muted">Couldn’t find a clear match in Guesty for {property}. Attach each unit by hand, or sync listings first. <button type="button" onClick={() => setFound(null)} className="font-semibold text-ink">OK</button></p>}
+    </div>
+  )
+}
+
 function HomeEditor({ home, set }: { home: OOHome; set: (h: OOHome) => void }) {
   const num = (k: keyof OOHome, l: string, step = 1) => <label className="block"><span className={lab}>{l}</span><input inputMode="decimal" value={String(home[k] ?? '')} onChange={e => set({ ...home, [k]: Number(e.target.value.replace(/[^\d.]/g, '')) || 0 } as OOHome)} className={field} step={step} /></label>
   return (
@@ -894,6 +941,21 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
   const roll = (list: OOItem[]) => { const m = new Map<string, { name: string; size?: string; total: number; per: Record<number, number> }>(); for (const i of list) { const k = i.name + '|' + (i.size || ''); const e = m.get(k) || { name: i.name, size: i.size, total: 0, per: {} }; e.total += i.qty; e.per[i.unit] = (e.per[i.unit] || 0) + i.qty; m.set(k, e) } return Array.from(m.values()) }
   const needRoll = roll(need), linRoll = roll(lin)
   const saveUnits = (list: OOHome[]) => patch({ home: list[0], more: list.slice(1) })
+  // EACH UNIT ITS OWN GUESTY LISTING (Jon via Remy, 2026-12-09): the first unit's is also the link's main listing
+  const setUnitListing = (i: number, id: string) => {
+    const list = units.map((x, j) => { if (j !== i) return x; const { listingId: _old, ...rest } = x; void _old; return id ? { ...rest, listingId: id } : rest })
+    const attach = i === 0 ? { ...rec.attach, listingId: id } : null
+    setRec({ ...rec, home: list[0], more: list.slice(1), ...(attach ? { attach } : {}) })
+    patch({ home: list[0], more: list.slice(1), ...(attach ? { attach } : {}) }, id ? uLabel(i) + ' attached to its Guesty listing.' : uLabel(i) + ' detached.')
+  }
+  const applyMatches = (ms: UnitMatch[]) => {
+    if (!ms.length) return
+    const byI = new Map(ms.map(m => [m.index, m.listingId]))
+    const list = units.map((x, j) => (byI.has(j) ? { ...x, listingId: byI.get(j)! } : x))
+    const attach = byI.has(0) ? { ...rec.attach, listingId: byI.get(0)! } : null
+    setRec({ ...rec, home: list[0], more: list.slice(1), ...(attach ? { attach } : {}) })
+    patch({ home: list[0], more: list.slice(1), ...(attach ? { attach } : {}) }, ms.length + (ms.length === 1 ? ' unit' : ' units') + ' attached to Guesty.')
+  }
   const photosDone = rec.steps.find((s: Any) => s.key === 'photos')?.status === 'done'
   const setStep = (k: string, status: OOStepStatus) => patch({ steps: rec.steps.map((s: Any) => (s.key === k ? { ...s, status, date: status === 'done' ? (s.date || new Date().toISOString().slice(0, 10)) : s.date } : s)) })
 
@@ -945,11 +1007,13 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
           <section className={card}>
             <div className="flex items-center gap-2 mb-3"><h2 className="font-serif text-[22px] leading-none text-ink mr-auto">{units.length > 1 ? units.length + ' units' : 'The home'}</h2>
               <button type="button" onClick={() => { const list = [...units, { ...DEFAULT_HOME, address: units[0]?.address || '' }]; setRec({ ...rec, home: list[0], more: list.slice(1) }); setEditHome(true); setEu(list.length - 1) }} className="oo-noprint text-[12.5px] font-semibold text-ink">+ Add a unit</button></div>
+            {units.length ? <MatchUnits units={units} attachListingId={rec.attach.listingId} property={rec.attach.property} uLabel={uLabel} onApply={applyMatches} /> : null}
             {!units.length ? <div><p className="text-[13px] text-muted mb-2">The owner has not filled in the home yet. If you already know the details, fill them in for the owner: they will see them on their portal and can correct anything.</p><button type="button" onClick={() => { const list = [{ ...DEFAULT_HOME, unit: rec.attach?.unitLabel || '' }]; setRec({ ...rec, home: list[0], more: [] }); setEditHome(true); setEu(0) }} className="oo-noprint rounded-xl bg-ink text-white px-3 py-2 text-[13px] font-semibold">Fill in the home for the owner</button></div> : units.map((u, i) => (
               <div key={i} className={'py-3 ' + (i ? 'border-t border-line' : '')}>
                 <div className="flex items-center gap-2 mb-2"><p className="text-[14px] font-semibold text-ink mr-auto">{uLabel(i)}</p>
                   <button type="button" onClick={() => { setEu(i); setEditHome(e => (eu === i ? !e : true)) }} className="oo-noprint text-[12.5px] font-semibold text-ink">{editHome && eu === i ? 'Close' : 'Edit'}</button>
                   {i > 0 ? <button type="button" onClick={() => saveUnits(units.filter((_, j) => j !== i))} className="oo-noprint text-[12.5px] text-muted hover:text-red-700">Remove</button> : null}</div>
+                <UnitListing id={unitListing(rec.attach.listingId, u, i)} hint={[rec.attach.property, u.unit].filter(Boolean).join(' ')} onSet={id => setUnitListing(i, id)} />
                 {editHome && eu === i ? <><HomeEditor home={u} set={nh => { const list = units.map((x, j) => (j === i ? nh : x)); setRec({ ...rec, home: list[0], more: list.slice(1) }) }} /><button type="button" onClick={() => { saveUnits(units); setEditHome(false) }} className="mt-3 rounded-xl bg-ink text-white px-4 py-2 text-[13px] font-semibold">Save</button></> : (
                   <dl className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3 text-[13.5px]">
                     {([['Address', u.address], ['Size', u.sqft ? u.sqft.toLocaleString() + ' SF' : '—'], ['Bedrooms', u.bedrooms === 0 ? 'Studio' : String(u.bedrooms)], ['Bathrooms', String(u.bathrooms)], ['Sleeps', String(u.guests)], ['Beds', Object.entries(u.beds).filter(([, n]) => n).map(([k, n]) => n + ' ' + k).join(', ') + (u.sleeper ? ', sofa bed' : '') || '—'], ['Kitchen', u.kitchen ? OO_APPLIANCES.filter(a => u.appliances[a]).map(a => OO_APPLIANCE_LABEL[a]).join(', ') || 'Yes, no appliances ticked' : 'None'], ['Wi-Fi network', u.wifiName || '—'], ['Wi-Fi password', u.wifiPass || '—'], ['Washer and dryer', u.washer ? 'Yes' : 'No'], ['Parking', u.parking || '—'], ['Access', u.access || '—']] as [string, string][]).map(([k, v]) => <div key={k} className={k === 'Address' || k === 'Kitchen' || k === 'Access' || k === 'Beds' ? 'col-span-2' : ''}><dt className={lab}>{k}</dt><dd className="text-ink mt-0.5">{v || '—'}</dd></div>)}
