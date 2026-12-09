@@ -41,8 +41,10 @@ async function withRole(who: Asker): Promise<Asker> {
 
 export type ShareCheck = { allowed: boolean; enforced: boolean; reason: string }
 /** May this person be given a code for a unit in `building`? Superadmin-agnostic on purpose: Jon is on the list. */
-export async function mayShareCode(who: Asker, building: string | null): Promise<ShareCheck> {
-  const [list, on] = await Promise.all([allowlist(), enforced()])
+/** strict: the list always applies, whatever the enforce switch says (the /faq reveal: Security, 2026-12-09). */
+export async function mayShareCode(who: Asker, building: string | null, opts: { strict?: boolean } = {}): Promise<ShareCheck> {
+  const [list, sw] = await Promise.all([allowlist(), enforced()])
+  const on = sw || !!opts.strict
   if (!list.ready) return { allowed: !on, enforced: on, reason: 'The allowlist table is not set up yet (migration 192).' }
   const ok = codeShareAllowed(list.rows as AllowRow[], await withRole(who), building)
   if (ok) return { allowed: true, enforced: on, reason: 'On the code-sharing list.' }

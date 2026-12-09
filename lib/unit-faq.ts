@@ -19,7 +19,7 @@ import { pageRows } from './db-page'
 import { scrubStoredText } from './eve/redact'
 import { createBreezewayTask, retrieveBreezewayTask, listBreezewayComments, normalizeTaskStatus } from './breezeway'
 import { vaultAccessFor, unlockValid, checkVaultEntry, logAccess, codeEntered } from './vault'
-import { logCodeShare } from './code-share'
+import { logCodeShare, mayShareCode } from './code-share'
 import {
   extractUnit, missingQuestions, checkDescription, parseAnswers, splitWifi, isNone, accessType, toDay, CHECK_NAME,
   type UnitFacts, type SecretKind, type Question,
@@ -168,6 +168,14 @@ export async function revealSecret(opts: { listingId: string; kind?: string; his
   if (opts.policy !== 'direct') {
     await logCodeShare({ agent: 'lighthouse', asker: me, listingId: opts.listingId, kind: what, channel: 'lighthouse /faq', allowed: false, reason: 'door-code setting is not Direct' })
     return { ok: false, status: 403, error: 'Codes on this page are for people set to Direct. Customer Service can request one the usual way.' }
+  }
+  // Jon's code-sharing list applies here as it does to Eve (Security, 2026-12-09): Direct alone is not enough.
+  const db0 = supabaseAdmin()
+  const { data: bu } = await db0.from('unit_faq').select('building').eq('listing_id', opts.listingId).maybeSingle()
+  const share = await mayShareCode({ email: me }, str((bu as any)?.building) || null, { strict: true })
+  if (!share.allowed) {
+    await logCodeShare({ agent: 'lighthouse', asker: me, listingId: opts.listingId, kind: what, channel: 'lighthouse /faq', allowed: false, reason: share.reason })
+    return { ok: false, status: 403, error: 'You are not on the list of people a door code can be given to. Ask your manager.' }
   }
   const va = await vaultAccessFor(me, opts.isSuperadmin)
   const open = !!va && va.enabled && unlockValid(opts.unlockCookie, me, va.version)
