@@ -66,11 +66,11 @@ const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_
 const sleep = (n: number) => new Promise(r => setTimeout(r, n))
 
 export type Pending = { since: string; tries: number; error: string }
-export type AuditItem = { room: string; from: string; to: string; kind: 'double' | 'guesty_open' | 'cloudbeds_open' | 'drift'; detail: string }
+export type AuditItem = { room: string; from: string; to: string; kind: 'double' | 'guesty_open' | 'cloudbeds_open' | 'drift' | 'same_guest'; detail: string }
 export type Audit = { at: string; rooms: number; nights: number; ok: boolean; counts: Record<string, number>; items: AuditItem[]; errors: string[]; ms: number }
 export type LinkSettings = { rooms: string[]; ignore: string[]; log: { at: string; room: string; what: string; by: string }[]; alertTo: string[]; alerted: string[]; pending: Record<string, Pending>; audit: Audit | null; slackChannel: string; slackTags: string[]; slackTold: string[]; slackSeeded: boolean; labelOff: string[] }
 export type LinkedRoom = { room: string; listingId: string; listingName: string; virtualId: string | null; physicalId: string | null; virtualTypeId: string | null }
-export type Night = { date: string; guesty: 'free' | 'booked' | 'blocked' | 'ours'; cloudbeds: 'free' | 'booked' | 'blocked' | 'ours' | 'ignored'; detail?: string; gWho?: string; cWho?: string; gNote?: string }
+export type Night = { date: string; guesty: 'free' | 'booked' | 'blocked' | 'ours'; cloudbeds: 'free' | 'booked' | 'blocked' | 'ours' | 'ignored'; detail?: string; gWho?: string; cWho?: string; gNote?: string; gCode?: string; cRef?: string }
 
 export async function linkSettings(): Promise<LinkSettings> {
   const v = await getSettingFresh<Partial<LinkSettings> | null>(KEY, null).catch(() => null)
@@ -269,19 +269,23 @@ const md = (ymd: string) => { const d = new Date(ymd + 'T12:00:00Z'); return isN
 const stayText = (a: string, b: string) => a && b ? `${md(a)} to ${md(b)}` : ''
 const clean = (x: unknown) => s(x).replace(/[|·\n\r]+/g, ' ').replace(/\s+/g, ' ').trim()
 /** Guesty bookings by id, from the mirror (one read, kept five minutes): the words that go on a Cloudbeds block. */
-let whoCache: { at: number; by: Record<string, string> } | null = null
-async function guestyWho(): Promise<Record<string, string>> {
-  if (whoCache && Date.now() - whoCache.at < 5 * 60_000) return whoCache.by
-  const by: Record<string, string> = {}
+let whoCache: { at: number; by: Record<string, string>; code: Record<string, string> } | null = null
+async function guestyWho(): Promise<Record<string, string>> { return (await guestyMirror()).by }
+/** Guesty reservation id → its confirmation code (the channel's own code: HM…, BC-…), from the same read. */
+async function guestyCodes(): Promise<Record<string, string>> { return (await guestyMirror()).code }
+async function guestyMirror(): Promise<{ by: Record<string, string>; code: Record<string, string> }> {
+  if (whoCache && Date.now() - whoCache.at < 5 * 60_000) return whoCache
+  const by: Record<string, string> = {}, code: Record<string, string> = {}
   try {
     const { data } = await supabaseAdmin().from('guesty_reservations').select('id,guest_name,guest_phone,source,confirmation_code,check_in,check_out').ilike('listing_name', '%botanica%').gte('check_out', todayET()).limit(4000)
     for (const r of (data || []) as any[]) {
       const phone = clean(r.guest_phone).replace(/[^0-9+]/g, '')
+      if (clean(r.confirmation_code)) code[String(r.id)] = clean(r.confirmation_code)
       by[String(r.id)] = [channel(r.source), clean(r.guest_name), clean(r.confirmation_code), stayText(s(r.check_in).slice(0, 10), s(r.check_out).slice(0, 10)), phone.length >= 10 ? (phone.startsWith('+') ? phone : '+' + phone) : ''].filter(Boolean).join(' · ')
     }
   } catch { /* no details: the block still goes on, with the plain words */ }
-  whoCache = { at: Date.now(), by }
-  return by
+  whoCache = { at: Date.now(), by, code }
+  return whoCache
 }
 /** The words for one Cloudbeds booking, from the booking itself. Placeholder contacts are left out. */
 function cloudbedsWho(x: CbRes | undefined, stay: Stay): string {
@@ -358,7 +362,7 @@ export async function readRoom(room: string, from: string, to: string, pre?: Pre
   const stays = staysFor(r, cb)
   const ignored = (b: CbBlock) => st.ignore.some(x => x && b.reason.toLowerCase().includes(x.toLowerCase()))
   const nights: Night[] = []
-  const gWhoBy = await guestyWho()
+  const [gWhoBy, gCodeBy] = await Promise.all([guestyWho(), guestyCodes()])
   for (let t = ms(from); t <= ms(to); t += DAY) {
     const date = iso(t), g = days[date]
     const gOurs = isOurs(g.note) || g.refs.some(x => isOurs(x.note))
@@ -372,7 +376,8 @@ export async function readRoom(room: string, from: string, to: string, pre?: Pre
     const hotelBlock = on.find(b => !isOurs(b.reason) && !ignored(b))
     const cWho = stay ? cloudbedsWho(cb.res.find(x => x.id === stay.id), stay) : hotelBlock ? clean(`Cloudbeds block ${hotelBlock.reason || hotelBlock.type}`) : ''
     const gNote = isOurs(g.note) ? s(g.note) : s(g.refs.find(x => isOurs(x.note))?.note)
-    nights.push({ date, guesty, cloudbeds, gWho: gWho || undefined, cWho: cWho || undefined, gNote: gNote || undefined, detail: [stay ? `Cloudbeds booking ${stay.id}${whoSays ? ' (' + whoSays + ')' : ''}${stay.unassigned ? ' (no room given yet)' : ''}` : '', on.map(b => `Cloudbeds block "${b.reason || b.type}"`).join(', '), gb ? 'Guesty booking' : guesty === 'blocked' ? `Guesty block${g.refs[0]?.reason ? ' "' + g.refs[0].reason + '"' : ''}` : ''].filter(Boolean).join(' · ') || undefined })
+    const gCode = gb ? s(gCodeBy[s(g.reservationId)]) : '', cRef = who ? clean(who.thirdPartyIdentifier) : ''
+    nights.push({ date, guesty, cloudbeds, gWho: gWho || undefined, cWho: cWho || undefined, gNote: gNote || undefined, gCode: gCode || undefined, cRef: cRef || undefined, detail: [stay ? `Cloudbeds booking ${stay.id}${whoSays ? ' (' + whoSays + ')' : ''}${stay.unassigned ? ' (no room given yet)' : ''}` : '', on.map(b => `Cloudbeds block "${b.reason || b.type}"`).join(', '), gb ? 'Guesty booking' : guesty === 'blocked' ? `Guesty block${g.refs[0]?.reason ? ' "' + g.refs[0].reason + '"' : ''}` : ''].filter(Boolean).join(' · ') || undefined })
   }
   return { room: r, nights, blocks, ours: blocks.filter(b => isOurs(b.reason)) }
 }
@@ -382,6 +387,14 @@ const cHolds = (n: Night) => n.cloudbeds === 'booked' || n.cloudbeds === 'blocke
 // A DOUBLE BOOKING is a guest on each side for the same night. A booking on one side and a block made by hand on
 // the other is the opposite: somebody already closed it, which is what the link would have done.
 const both = (n: Night) => n.guesty === 'booked' && n.cloudbeds === 'booked'
+/**
+ * THE SAME GUEST ON BOTH SIDES IS NOT A DOUBLE (Adam, 2026-12-09). A Guesty booking ported into Cloudbeds carries
+ * the channel's own code (HM…, BC-…) as Cloudbeds' thirdPartyIdentifier. When that matches the Guesty booking's
+ * confirmation code it is one guest held twice, not two guests in one room. The 238 "double" nights the audit
+ * showed on Dec 9 were almost all this; six were real.
+ */
+export const codeKey = (x: string | null | undefined) => s(x).toUpperCase().replace(/[^A-Z0-9]/g, '')
+export const sameGuest = (n: Pick<Night, 'gCode' | 'cRef'>) => { const a = codeKey(n.gCode), b = codeKey(n.cRef); return a.length >= 5 && a === b }
 /**
  * What the rule says should be done for these nights (nothing is done here).
  * `protect` (the instant pass over a few nights): only ever ADD — block Cloudbeds, close Guesty. Releasing waits for
@@ -413,7 +426,7 @@ function plan(R: { nights: Night[]; ours: CbBlock[] }, from: string, to: string,
     close: runsBy(R.nights.filter(n => cHolds(n) && n.guesty === 'free').map(n => ({ date: n.date, key: noteFor(n) }))),
     relabelCb, relabelGy,
     open: protect ? [] as [string, string][] : runs(R.nights.filter(n => !cHolds(n) && n.guesty === 'ours').map(n => n.date)),
-    conflicts: R.nights.filter(both),
+    conflicts: R.nights.filter(n => both(n) && !sameGuest(n)),
   }
 }
 const count = (rs: [string, string, ...string[]][]) => rs.reduce((a, [x, y]) => a + (ms(y) - ms(x)) / DAY + 1, 0)
@@ -705,7 +718,7 @@ export async function onCloudbedsEvent(hint?: { from?: string; to?: string } | n
  */
 export async function auditAll(days = 120): Promise<Audit> {
   const t0 = Date.now(), from = todayET(), to = iso(ms(from) + days * DAY)
-  const items: AuditItem[] = [], errors: string[] = [], counts: Record<string, number> = { double: 0, guesty_open: 0, cloudbeds_open: 0, drift: 0 }
+  const items: AuditItem[] = [], errors: string[] = [], counts: Record<string, number> = { double: 0, guesty_open: 0, cloudbeds_open: 0, drift: 0, same_guest: 0 }
   let rooms = 0
   try {
     const [map, st] = await Promise.all([roomMap(), linkSettings()])
@@ -716,7 +729,9 @@ export async function auditAll(days = 120): Promise<Audit> {
         const R = await readRoom(r.room, from, to, { cb, gy, map, st }); rooms++
         const linked = st.rooms.includes(r.room)
         const add = (kind: AuditItem['kind'], dates: string[], detail: string) => { for (const [a, b] of runs(dates)) { counts[kind] += (ms(b) - ms(a)) / DAY + 1; items.push({ room: r.room, from: a, to: b, kind, detail }) } }
-        add('double', R.nights.filter(both).map(n => n.date), 'a guest on both sides')
+        add('double', R.nights.filter(n => both(n) && !sameGuest(n)).map(n => n.date), 'a guest on both sides')
+        // Shown, never alerted on: the same booking held in both systems (ported, or booked through Cloudbeds' channel manager).
+        add('same_guest', R.nights.filter(n => both(n) && sameGuest(n)).map(n => n.date), 'the same booking in both systems (codes match)')
         // Sold or held on one side, still on sale on the other. For a linked room that is drift; for an unlinked one it is the exposure the link exists to close.
         add(linked ? 'drift' : 'guesty_open', R.nights.filter(n => cHolds(n) && n.guesty === 'free').map(n => n.date), 'held in Cloudbeds, still open in Guesty')
         add(linked ? 'drift' : 'cloudbeds_open', R.nights.filter(n => gHolds(n) && n.cloudbeds === 'free').map(n => n.date), 'held in Guesty, nothing blocking it in Cloudbeds')
@@ -725,7 +740,7 @@ export async function auditAll(days = 120): Promise<Audit> {
     const linkedBad = items.filter(x => st.rooms.includes(x.room) && (x.kind === 'double' || x.kind === 'drift'))
     if (linkedBad.length) await alert(`audit|${linkedBad[0].room}|${linkedBad[0].from}|${linkedBad[0].kind}`, `Calendar link audit: ${linkedBad.length} problem${linkedBad.length === 1 ? '' : 's'} on linked rooms`, linkedBad.slice(0, 6).map(x => `Room ${x.room} ${x.from}${x.to !== x.from ? ' → ' + x.to : ''}: ${x.detail}`).join('. ') + '.')
   } catch (e: any) { errors.push(String(e?.message || e).slice(0, 200)) }
-  const order = { double: 0, drift: 1, guesty_open: 2, cloudbeds_open: 3 } as Record<string, number>
+  const order = { double: 0, drift: 1, guesty_open: 2, cloudbeds_open: 3, same_guest: 4 } as Record<string, number>
   const audit: Audit = { at: new Date().toISOString(), rooms, nights: days, ok: !errors.length && !counts.double && !counts.drift, counts, items: items.sort((a, b) => order[a.kind] - order[b.kind] || a.from.localeCompare(b.from)).slice(0, 80), errors: errors.slice(0, 10), ms: Date.now() - t0 }
   await patch(() => ({ audit })).catch(() => null)
   return audit
