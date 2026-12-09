@@ -29,7 +29,13 @@ export async function v1Gate(req: Request, feature: string): Promise<V1Gate> {
   if (key) {
     log = keyLogCtx(req, feature)
     const r = await accessForApiKey(key)
-    if (!r) { log.keyId = await keyIdFor(key); return no(NextResponse.json({ error: 'invalid or revoked API key' }, { status: 401 })) }
+    if (!r) {
+      // Log only keys we issued (revoked or rejected). A made-up Bearer from anyone on the internet writes no row,
+      // so the log can't be flooded.
+      const bad = NextResponse.json({ error: 'invalid or revoked API key' }, { status: 401 })
+      log.keyId = await keyIdFor(key)
+      return log.keyId ? no(bad) : { ok: false, res: bad }
+    }
     log.keyId = r.keyId
     // 60 CALLS A MINUTE PER KEY (Security, 2026-12-09), counted per server instance
     const wait = rateHit(r.keyId)
