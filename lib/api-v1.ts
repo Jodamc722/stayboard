@@ -9,18 +9,24 @@ import { getAccess, canSeeMoney, type Access } from './access'
 import { isVrLogin, hotelOnlyRes } from './vr-gate'
 import { atLeast } from './features'
 import { keyFromRequest, accessForApiKey } from './api-keys'
+import { scopeAllows, scopeMoney, rateHit } from './api-key-scope'
 
 // `canMoney`: may this caller read dollar amounts (lib/access canSeeMoney — the owner, or someone Jon
 // switched on at /users → Dollar amounts). Every handler drops money fields when it is false.
-export type V1Gate = { ok: true; access: Access; viaKey: boolean; canMoney: boolean } | { ok: false; res: NextResponse }
+export type V1Gate = { ok: true; access: Access; viaKey: boolean; canMoney: boolean; features: string[] | null; app: string } | { ok: false; res: NextResponse }
 
 export async function v1Gate(req: Request, feature: string): Promise<V1Gate> {
-  let access: Access | null = null, viaKey = false
+  let access: Access | null = null, viaKey = false, features: string[] | null = null, app = ''
   const key = keyFromRequest(req)
   if (key) {
     const r = await accessForApiKey(key)
     if (!r) return { ok: false, res: NextResponse.json({ error: 'invalid or revoked API key' }, { status: 401 }) }
-    access = r.access; viaKey = true
+    // 60 CALLS A MINUTE PER KEY (Security, 2026-12-09), counted per server instance
+    const wait = rateHit(r.keyId)
+    if (wait) return { ok: false, res: NextResponse.json({ error: 'rate_limited', message: `More than 60 calls a minute on this key. Try again in ${wait}s.` }, { status: 429, headers: { 'Retry-After': String(wait) } }) }
+    access = r.access; viaKey = true; features = r.features; app = r.kind === 'app' ? r.appName || 'app' : ''
+    // A KEY WITH A FEATURE LIST READS ONLY THOSE FEEDS (Security, 2026-12-09)
+    if (!scopeAllows(features, feature)) return { ok: false, res: NextResponse.json({ error: 'forbidden', message: `This key is not allowed to read ${feature}.` }, { status: 403 }) }
   } else {
     const a = await getAccess()
     if (!a.user) return { ok: false, res: NextResponse.json({ error: 'unauthorized', hint: 'send Authorization: Bearer lh_… or sign in' }, { status: 401 }) }
@@ -37,7 +43,7 @@ export async function v1Gate(req: Request, feature: string): Promise<V1Gate> {
   }
   // DOLLARS FOLLOW THE PERSON (2026-09-28 audit, B-12). "An approved key reads everything" is about
   // features; it never reads more money than its owner could see in the app.
-  return { ok: true, access, viaKey, canMoney: canSeeMoney(access) }
+  return { ok: true, access, viaKey, canMoney: viaKey ? scopeMoney(features, canSeeMoney(access)) : canSeeMoney(access), features, app }
 }
 
 export const V1_ENDPOINTS: { path: string; feature: string; what: string; params?: string }[] = [
