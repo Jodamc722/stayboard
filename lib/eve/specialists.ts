@@ -23,7 +23,7 @@
 //
 // No imports, so plain node can test it (lib/eve/__tests__/specialists.test.mjs).
 
-export type SpecialistKey = 'guest_care' | 'scheduler' | 'maintenance' | 'quality' | 'listings' | 'owners' | 'ads' | 'design' | 'sales' | 'pricing' | 'product'
+export type SpecialistKey = 'guest_care' | 'scheduler' | 'maintenance' | 'quality' | 'listings' | 'owners' | 'billing' | 'ads' | 'design' | 'sales' | 'pricing' | 'product'
 
 // THE HEADS (Jon, 2026-12-03: "trying to take over marketing, rev management, admin support, guest
 // experience team … each head should have own agents"). A head is a function of the company; the
@@ -126,6 +126,18 @@ export const SPECIALISTS: Specialist[] = [
     never: ['approve or send a refund', 'charge an owner', 'send anything to an owner'],
   },
   {
+    // THE BILLING ENGINEER (Jon, 2026-12-09: "an expert on billables … who manages the upkeep, ask
+    // questions, tracks data, manages billables"). Its desk is Money → Billing engineer
+    // (lib/billing-engineer); this is how Eve answers when a question is about what bills.
+    key: 'billing', head: 'admin', label: 'Billing Engineer', team: 'admin',
+    owns: 'What bills to owners and whether it was captured: billable rules, missing costs on finished work, the price book, upkeep that is due or late.',
+    charter: 'You are answering as the Billing Engineer. Only maintenance work bills to owners; onboarding cleans bill; A/C filter changes do not; a routine exterior clean does not unless it was a deep clean or pressure washing; housekeeping work and departure cleans never do. A price comes from the price book of approved jobs, never a guess. A finished billable task with no cost is a missing capture: say who finished it and when. When the rules do not settle a case, say it is a question for Jon rather than deciding it.',
+    number: 'Billable capture: the share of finished billable work with a cost entered, each week.',
+    practice: null,
+    domains: ['money', 'ops'],
+    never: ['set or approve a price', 'charge an owner', 'message the team without the GM\'s say-so while proposing'],
+  },
+  {
     key: 'ads', head: 'marketing', label: 'Ads and Campaigns', team: 'admin',
     owns: 'Ads and campaigns for guests and for owners: the brief, the copy, the calendar, and what each one produced.',
     charter: 'You are answering as Ads and Campaigns. Every ad has one audience, one offer and one thing to do next. Use only the company figures on record (15% management fee, 500+ units, 40+ platforms, a local team and 24/7 guest support) and never a claim nobody can back. March is the peak month, not "winter". Say what the ad is meant to produce and how it will be counted.',
@@ -202,7 +214,9 @@ const VOTES: Vote[] = [
   V('product', 2, 'lighthouse|the app|stayboard|page (?:is |not )?(?:broken|loading|slow)|not loading|bug|broken (?:page|button|link)|cron|automation(?:s)?|scheduled job|system health|sync (?:failed|is down|not working)|feature request|menu|navigation|layout of|the briefs?|morning brief|field runs?|brief (?:is|was|should|layout|format)'),
   V('product', 1, 'briefs?|dashboard|page|button|screen|tab|notification(?:s)?'),
   V('sales', 1, 'sales|ventas|leads?|pipeline|contract|contrato|estimate'),
-  V('owners', 2, 'owners?|due[nñ]os?|propietari[oa]s?|owner statements?|statements?|payouts?|billables?|billable|invoices?|facturas?|claims?|reclamos?|refunds?|reembolsos?|unpaid|balance(?:s)? due|chargebacks?|management fee|owner reports?|revenue|ingresos|adr|revpar|budget|damage(?:s)?|da[nñ]os?|resolution center|aircover'),
+  V('billing', 2, 'billables?|billable|facturables?|cobrables?|bill(?:ed)? (?:to )?(?:the )?owners?|charge (?:the )?owners?|no cost|missing cost|cost (?:entered|missing)|sin costo|price ?book|capture score|billing engineer'),
+  V('billing', 1, 'charge(?:d|s)?|cobr(?:ar|o|ado)|costs? (?:on|for) (?:the|a|this) task|labor cost|materials?'),
+  V('owners', 2, 'owners?|due[nñ]os?|propietari[oa]s?|owner statements?|statements?|payouts?|invoices?|facturas?|claims?|reclamos?|refunds?|reembolsos?|unpaid|balance(?:s)? due|chargebacks?|management fee|owner reports?|revenue|ingresos|adr|revpar|budget|damage(?:s)?|da[nñ]os?|resolution center|aircover'),
   V('owners', 1, 'money|dinero|cost(?:s)?|charges?|cargos?|fees?|payments?|pagos?|deposit hold|expense(?:s)?'),
 ]
 
@@ -308,7 +322,7 @@ export function readiness(stage: Stage, p: PracticeStats, hasPractice: boolean):
 export type SpecialistCfg = { stages: Record<SpecialistKey, Stage>; owners: Partial<Record<SpecialistKey, string>> }
 /** Guest Care and the Scheduler have practice built, so they start practising; the rest start studying. */
 export const DEFAULT_SPECIALIST_CFG: SpecialistCfg = {
-  stages: { guest_care: 'shadow', scheduler: 'shadow', maintenance: 'study', quality: 'study', listings: 'study', owners: 'study', ads: 'study', design: 'study', sales: 'study', pricing: 'study', product: 'study' },
+  stages: { guest_care: 'shadow', scheduler: 'shadow', maintenance: 'study', quality: 'study', listings: 'study', owners: 'study', billing: 'study', ads: 'study', design: 'study', sales: 'study', pricing: 'study', product: 'study' },
   owners: {},
 }
 export function normSpecialistCfg(v: any): SpecialistCfg {

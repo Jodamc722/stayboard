@@ -6,6 +6,8 @@
 //
 // Three layers, cheapest first, each one explaining itself in a sentence:
 //
+//   0. JON'S 2026-12-09 RULES (lib/billing-engineer-rules houseRule) — only maintenance bills,
+//      onboarding cleans bill, A/C filter changes and routine exterior cleans do not. Answer first.
 //   1. JON'S RULE, as categories. Repairs, preventative maintenance, pest control, extra cleans
 //      (deep / carpet / owner stay / onboarding) and owner deliveries & assembly are BILLABLE.
 //      Departure / turnover cleans, routine unit checks and strips, pre-arrival inspections,
@@ -23,6 +25,7 @@
 // (no, but carrying money). A flag never prices or approves anything — a person still does.
 import 'server-only'
 import { getSetting, setSetting } from './app-settings'
+import { houseRule } from './billing-engineer-rules'
 
 export type BillableVerdict = 'bill' | 'likely' | 'maybe' | 'no'
 export type BillableCategory = 'repair' | 'pm' | 'pest' | 'extra_clean' | 'owner_item' | 'guest_fix' | 'departure_clean' | 'routine' | 'inspection' | 'building' | 'our_fault' | 'other'
@@ -72,6 +75,14 @@ export function classify(t: Input, model?: Model | null): Billable {
   let category: BillableCategory = 'other'
   let verdict: BillableVerdict = 'maybe'
   let conf = 0.5
+
+  // JON'S 2026-12-09 RULES FIRST (lib/billing-engineer-rules houseRule): only maintenance bills,
+  // onboarding cleans bill, A/C filter changes do not, a routine exterior clean does not unless it was
+  // a deep clean or pressure washing. A rule is the answer; history and the model never overrule it.
+  const rule = t.isDeparture && !/onboarding/i.test(name) ? null : houseRule(t.department, name, t.description)
+  if (rule && rule.verdict !== 'maybe') {
+    return { verdict: rule.verdict, category: rule.category, confidence: 0.95, reasons: [rule.reason], history: null, ai: null }
+  }
 
   // Hard NOs first — Jon's exclusions.
   if (t.isDeparture && !RX.ownerClean.test(name)) { category = 'departure_clean'; verdict = 'no'; conf = 0.95; reasons.push('Departure clean — part of the turnover, never billed separately') }
@@ -159,7 +170,7 @@ export async function judgeMaybes(items: { id: string; name: string; description
   const { anthropicMessages } = await import('./anthropic-call')
   const { modelPairFor } = await import('./ai-models')
   const { model, fallback } = await modelPairFor('billing-judge')
-  const system = `You review work orders for a short-term rental property manager. The owner is billed for anything we FIX or CLEAN outside of the departure clean: repairs, replacements, preventative maintenance, pest control, extra/deep cleans, delivering or assembling the owner's items. NOT billed: departure/turnover cleans, routine checks and inspections, building/common-area work, guest-service drop-offs (towels, linen), and re-cleans we owe a guest. For each task decide "bill" (real work the owner should pay for) or "no". Be conservative with "bill" only when the text is vague. STRICT JSON ONLY: {"verdicts":[{"id":"<id>","verdict":"bill"|"no","reason":"<one short sentence>"}]}`
+  const system = `You review work orders for a short-term rental property manager. Only MAINTENANCE work is billed to the owner: repairs, replacements, preventative maintenance, pest control, and installing or assembling the owner's items; onboarding cleans are also billed. NOT billed: A/C filter changes, any housekeeping work (departure/turnover cleans, deep cleans, deliveries, inventory, purchases, towels and linen), routine checks and inspections, routine exterior or common-area cleans (unless pressure washing or a deep clean), and re-cleans we owe a guest. For each task decide "bill" (real work the owner should pay for) or "no". Be conservative with "bill" only when the text is vague. STRICT JSON ONLY: {"verdicts":[{"id":"<id>","verdict":"bill"|"no","reason":"<one short sentence>"}]}`
   const r = await anthropicMessages(key, { model, max_tokens: 3000, system, messages: [{ role: 'user', content: 'Tasks: ' + JSON.stringify(items.slice(0, 40).map(i => ({ ...i, description: String(i.description || '').slice(0, 500) }))) }] }, fallback, 'billing-judge')
   if (!r.ok) return { judged: 0, error: String(r.data?.error?.message || r.status) }
   let verdicts: any[] = []

@@ -1,0 +1,239 @@
+// THE BILLING ENGINEER — the rules and the words, with no imports so plain node can test them
+// (lib/__tests__/billing-engineer.test.mjs). The runner that reads the data and talks to Slack is
+// lib/billing-engineer.ts.
+//
+// Jon, 2026-12-09: "Need an expert on billables, studies them, see how we charge, needs a training
+// manager, this can be our engineer, who manages the upkeep, ask questions, tracks data, manages
+// billables, if a task is completed and billable not done it sends in slack to the person who
+// completed and know if they speak spanish. This should be intuitive and smart."
+//
+// WHAT BILLS (Jon, 2026-12-09, replacing the 2026-09-30 rule that extra cleans were billable):
+//   - Only maintenance work is billed to owners.
+//   - Onboarding cleans are billable (to the new owner).
+//   - A/C filter changes are not billed.
+//   - Routine exterior cleans are flagged and usually not billed, unless it is a deep clean or
+//     pressure washing.
+//   - Housekeeping work (deliveries, inventory, purchases, towels and linens, sofa deep cleans) is not
+//     billed; departure cleans are never billed separately.
+// houseRule() says that, and lib/billable-model applies it before anything else.
+//
+// THE NUDGE. A maintenance task the model calls billable, finished in the last few days, with no cost
+// on it, by one of our own people: the person who finished it gets one short DM, in Spanish or English,
+// at most once a day, listing every such task of theirs. It never prices, approves or changes a task.
+//
+// THE MODE. Jon has not decided yet between proposing (each nudge drafted for his approval during the
+// first week) and sending straight away. Propose is the default; nothing reaches Slack in propose mode
+// unless a person presses Send on a draft.
+
+export type Lang = 'en' | 'es'
+export type EngineerMode = 'propose' | 'send'
+
+// ── What bills ──────────────────────────────────────────────────────────────────────────────────
+export type RuleVerdict = { verdict: 'bill' | 'no' | 'maybe'; category: 'extra_clean' | 'pm' | 'building' | 'other'; reason: string }
+
+export const isOnboardingCleanName = (name: string): boolean => {
+  const n = String(name || '')
+  return /onboarding[\s\-_]*clean/i.test(n) && !/post[\s\-_]*onboarding|ready check/i.test(n)
+}
+/** "A/C filter change", "AC filter", "Cambio de filtro", "replace air filter". Not "water filter". */
+export const isAcFilterName = (name: string): boolean => {
+  const n = String(name || '')
+  if (/water|fridge|refrigerat|nevera|faucet|shower|dryer|lint/i.test(n)) return false
+  return /\ba\/?c\b[^a-z]*(air )?filters?|air[\s-]*filters?|filter[\s-]*change|change[\s-]*(the )?filters?|cambi(o|ar)[\s-]*(de[\s-]*)?(los[\s-]*)?filtros?|filtros?[\s-]*(del[\s-]*)?a\/?c/i.test(n)
+}
+export const isExteriorCleanName = (name: string): boolean => /exterior[\s-]*(clean|check|walk)|limpieza[\s-]*exterior/i.test(String(name || ''))
+export const isDeepOrPressureWash = (text: string): boolean => /deep[\s-]*clean|pressure[\s-]*wash|power[\s-]*wash|lavado a presi[oó]n|limpieza profunda/i.test(String(text || ''))
+
+/**
+ * Jon's standing rules, before any history or model. null = the rules say nothing; the billable model
+ * decides as it always has.
+ */
+export function houseRule(department: string, name: string, description?: string | null): RuleVerdict | null {
+  const dept = String(department || '').toLowerCase()
+  const n = String(name || '')
+  if (isOnboardingCleanName(n)) return { verdict: 'bill', category: 'extra_clean', reason: 'Onboarding clean — billable to the new owner' }
+  if (isAcFilterName(n)) return { verdict: 'no', category: 'pm', reason: 'A/C filter change — not billed' }
+  if (isExteriorCleanName(n)) {
+    return isDeepOrPressureWash(n + ' ' + String(description || ''))
+      ? { verdict: 'bill', category: 'building', reason: 'Exterior deep clean or pressure washing — billable' }
+      : { verdict: 'no', category: 'building', reason: 'Routine exterior clean — usually not billed (flag it if it was more than routine)' }
+  }
+  if (dept === 'housekeeping') return { verdict: 'no', category: 'other', reason: 'Housekeeping — only maintenance is billed to owners' }
+  return null
+}
+
+// ── Settings ────────────────────────────────────────────────────────────────────────────────────
+export type EngineerCfg = {
+  mode: EngineerMode
+  /** How far back a finished task still earns a nudge. */
+  lookbackDays: number
+  /** Language set by hand for a person, by normalised name. Wins over the team profile. */
+  lang: Record<string, Lang>
+  /** People never nudged (normalised names): vendors on a person's name, managers. */
+  skip: string[]
+}
+export const DEFAULT_CFG: EngineerCfg = { mode: 'propose', lookbackDays: 3, lang: {}, skip: [] }
+export const normName = (s: any): string => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim()
+export function normCfg(v: any): EngineerCfg {
+  const mode: EngineerMode = v?.mode === 'send' ? 'send' : 'propose'
+  const lb = Math.round(Number(v?.lookbackDays))
+  const lookbackDays = Number.isFinite(lb) && lb >= 1 && lb <= 14 ? lb : DEFAULT_CFG.lookbackDays
+  const lang: Record<string, Lang> = {}
+  if (v?.lang && typeof v.lang === 'object') for (const k of Object.keys(v.lang)) { const nk = normName(k); if (nk && (v.lang[k] === 'en' || v.lang[k] === 'es')) lang[nk] = v.lang[k] }
+  const skip = Array.isArray(v?.skip) ? Array.from(new Set(v.skip.map(normName).filter(Boolean))).slice(0, 100) as string[] : []
+  return { mode, lookbackDays, lang, skip }
+}
+
+// ── Which tasks are missing their cost ──────────────────────────────────────────────────────────
+export type EngTask = {
+  id: string; name: string; unit: string; department: string
+  finishedDay: string | null      // ET yyyy-mm-dd, null = not finished
+  doer: string | null             // who finished it, else the first assignee
+  vendor: boolean                 // done by an outside vendor
+  verdict: 'bill' | 'likely' | 'maybe' | 'no'
+  /** A cost is on it: a Breezeway cost or supply line for the owner, our override, or an added line. */
+  costEntered: boolean
+  /** A person already decided it: left off the statement, or approved at $0. */
+  decided: boolean
+}
+export const daysBetween = (a: string, b: string): number => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 86400000)
+export const addDays = (ymd: string, n: number): string => new Date(Date.parse(ymd + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10)
+
+/** The work the rules bill: maintenance, plus onboarding cleans whatever their department. */
+export const inScope = (t: Pick<EngTask, 'department' | 'name'>): boolean =>
+  String(t.department || '').toLowerCase() === 'maintenance' || isOnboardingCleanName(t.name)
+export const isBillable = (t: Pick<EngTask, 'verdict' | 'department' | 'name'>): boolean => inScope(t) && (t.verdict === 'bill' || t.verdict === 'likely')
+export const isCaptured = (t: Pick<EngTask, 'costEntered' | 'decided'>): boolean => t.costEntered || t.decided
+
+/** Finished in the window, billable, nothing on it, and somebody of ours to ask. */
+export function missingCost(t: EngTask, today: string, lookbackDays: number): boolean {
+  if (!t.finishedDay || !isBillable(t) || isCaptured(t) || t.vendor || !t.doer) return false
+  const age = daysBetween(t.finishedDay, today)
+  return age >= 0 && age <= lookbackDays
+}
+
+/** One person → their tasks missing a cost, oldest first. Skipped people are left out. */
+export function byPerson(tasks: EngTask[], today: string, cfg: EngineerCfg): Record<string, EngTask[]> {
+  const out: Record<string, EngTask[]> = {}
+  const skip = new Set(cfg.skip)
+  for (const t of tasks) {
+    if (!missingCost(t, today, cfg.lookbackDays)) continue
+    const who = String(t.doer).replace(/\s+/g, ' ').trim()
+    if (skip.has(normName(who))) continue
+    ;(out[who] = out[who] || []).push(t)
+  }
+  for (const k of Object.keys(out)) out[k].sort((a, b) => String(a.finishedDay).localeCompare(String(b.finishedDay)) || a.unit.localeCompare(b.unit))
+  return out
+}
+
+// ── Language ────────────────────────────────────────────────────────────────────────────────────
+/**
+ * Spanish or English. The hand-set override first, then the team profile's language (lib/training
+ * training_people.lang, the Lang field the team pages use). Nobody on record → both, Spanish first:
+ * the field crews are Spanish-first, and a wrong guess in one language is worse than a message in two.
+ */
+export function langFor(name: string, profileLang: Lang | null | undefined, cfg: EngineerCfg): Lang | 'both' {
+  const o = cfg.lang[normName(name)]
+  if (o) return o
+  if (profileLang === 'en' || profileLang === 'es') return profileLang
+  return 'both'
+}
+
+/** Once a day per person. `log` is person → the last ET day they were sent one. */
+export const canSendToday = (log: Record<string, string>, name: string, today: string): boolean => log[normName(name)] !== today
+
+// ── The words ───────────────────────────────────────────────────────────────────────────────────
+const first = (name: string) => String(name || '').trim().split(/\s+/)[0] || ''
+const dayLabel = (ymd: string, lang: Lang) => {
+  const d = new Date(ymd + 'T12:00:00Z')
+  return d.toLocaleDateString(lang === 'es' ? 'es-US' : 'en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
+}
+function lines(tasks: EngTask[], lang: Lang): string {
+  return tasks.slice(0, 12).map(t => '• *' + t.unit + '* — ' + t.name.replace(/\s+/g, ' ').slice(0, 90) + (t.finishedDay ? ' _(' + dayLabel(t.finishedDay, lang) + ')_' : '')).join('\n')
+    + (tasks.length > 12 ? '\n' + (lang === 'es' ? `…y ${tasks.length - 12} más` : `…and ${tasks.length - 12} more`) : '')
+}
+/**
+ * The DM. House tone: say what is open, how to close it, stay on their side. Never a scoreboard,
+ * never "why isn't this done". Unit names and task titles stay exactly as typed in Breezeway.
+ */
+export function nudgeText(name: string, tasks: EngTask[], lang: Lang | 'both'): string {
+  const n = tasks.length
+  const es = [
+    `Hola ${first(name)} :wave: — ${n === 1 ? 'esta tarea que completaste no tiene' : `estas ${n} tareas que completaste no tienen`} el costo anotado en Breezeway:`,
+    lines(tasks, 'es'),
+    `Por favor abre la tarea en Breezeway y agrega el costo (mano de obra y materiales, con el recibo si compraste algo). Si no lleva costo, responde aquí y lo cerramos. ¡Gracias! :pray:`,
+  ].join('\n')
+  const en = [
+    `Hi ${first(name)} :wave: — ${n === 1 ? 'this task you completed has' : `these ${n} tasks you completed have`} no cost entered in Breezeway:`,
+    lines(tasks, 'en'),
+    `Please open the task in Breezeway and add the cost (labor and materials, with the receipt if you bought anything). If it has no cost, reply here and we'll close it. Thanks! :pray:`,
+  ].join('\n')
+  if (lang === 'es') return es
+  if (lang === 'en') return en
+  return es + '\n\n———\n\n' + en
+}
+
+// ── The weekly score ────────────────────────────────────────────────────────────────────────────
+/** Monday of the ET week a day falls in. */
+export function weekOf(ymd: string): string {
+  const d = new Date(ymd + 'T12:00:00Z')
+  const dow = (d.getUTCDay() + 6) % 7
+  return addDays(ymd, -dow)
+}
+export type Score = { billable: number; captured: number; missing: number; score: number | null }
+export type WeekScore = Score & { week: string }
+export type PersonScore = Score & { name: string; vendor: boolean }
+const mk = (b: number, c: number): Score => ({ billable: b, captured: c, missing: b - c, score: b ? Math.round((100 * c) / b) : null })
+
+/**
+ * Billable capture: of the finished work the rules bill, the share with a cost on it (or a person's
+ * decision that it bills nothing). One number per week, Monday to Sunday ET, newest first.
+ */
+export function weeklyScores(tasks: EngTask[], today: string, weeks = 4): WeekScore[] {
+  const out: WeekScore[] = []
+  const thisWeek = weekOf(today)
+  for (let i = 0; i < weeks; i++) {
+    const w = addDays(thisWeek, -7 * i)
+    const end = addDays(w, 6)
+    let b = 0, c = 0
+    for (const t of tasks) {
+      if (!t.finishedDay || t.finishedDay < w || t.finishedDay > end || !isBillable(t)) continue
+      b++; if (isCaptured(t)) c++
+    }
+    out.push({ week: w, ...mk(b, c) })
+  }
+  return out
+}
+/** The same score per person over the tasks given, most missing first. */
+export function personScores(tasks: EngTask[]): PersonScore[] {
+  const acc: Record<string, { name: string; vendor: boolean; b: number; c: number }> = {}
+  for (const t of tasks) {
+    if (!t.finishedDay || !isBillable(t)) continue
+    const who = String(t.doer || 'Nobody named').replace(/\s+/g, ' ').trim()
+    const k = normName(who) || 'nobody'
+    const a = acc[k] = acc[k] || { name: who, vendor: t.vendor, b: 0, c: 0 }
+    a.b++; if (isCaptured(t)) a.c++
+  }
+  return Object.values(acc).map(a => ({ name: a.name, vendor: a.vendor, ...mk(a.b, a.c) }))
+    .sort((x, y) => y.missing - x.missing || x.name.localeCompare(y.name))
+}
+
+/** The training manager: three or more missed in a week is a refresher to suggest, not a scolding. */
+export const REFRESHER_AT = 3
+export const needsRefresher = (p: PersonScore): boolean => !p.vendor && p.missing >= REFRESHER_AT
+
+// ── Questions for Jon ───────────────────────────────────────────────────────────────────────────
+/** Asked instead of guessed. The fixed ones come from studying the billing records on 2026-12-09. */
+export const STANDING_QUESTIONS: string[] = [
+  'Deep cleans: the upkeep rule says a deep clean is charged at double the cleaning fee, but the new rule says only maintenance bills. Should a deep clean ever show up as a billable here, or is it charged some other way?',
+  'Guest-reported fixes: only about 45% of finished guest-reported maintenance tasks have a cost. Is a quick fix (a reset, a battery, a remote) billed, or only real repairs and parts?',
+  'Vendor jobs: who should hear about a vendor task with no cost, since the vendor is not on our Slack? The office, or the person who booked the vendor?',
+  'Pest control: in-house pest control is priced almost every time. Is that always billed, or only when a guest reported pests?',
+  'Who else should be able to approve nudges in week one, besides you?',
+]
+export function dataQuestions(unknownLang: string[], refreshers: string[]): string[] {
+  const q: string[] = []
+  if (unknownLang.length) q.push(`Language: ${unknownLang.slice(0, 8).join(', ')}${unknownLang.length > 8 ? ' and others' : ''} ${unknownLang.length === 1 ? 'has' : 'have'} no language on the team profile, so they would get Spanish and English. Which language does each prefer?`)
+  if (refreshers.length) q.push(`${refreshers.slice(0, 6).join(', ')} missed ${REFRESHER_AT} or more costs this week. Should I suggest a Breezeway cost-entry refresher for them on the training page?`)
+  return q
+}
