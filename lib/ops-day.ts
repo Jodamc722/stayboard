@@ -122,6 +122,8 @@ async function buildOpsDayFresh(dateParam: string | null) {
   const UNTRACKED_RE = untrackedRegex(presets.vendorBuildings)
   const DEADLINE_MIN = presets.timing.deadlineMin
   const AT_RISK_MIN = presets.timing.atRiskMin
+  /** When the cleaning crews usually clock in (Jon, 2026-12-09: "around 10am"); no clean is behind before it. */
+  const CREW_IN_MIN = 10 * 60
   const now = new Date()
   // Optional ?date=YYYY-MM-DD lets the coordinator plan ahead; defaults to today (ET).
   const qd = String(dateParam || '')
@@ -453,7 +455,12 @@ async function buildOpsDayFresh(dateParam: string | null) {
     // A projection that lands past the deadline IS at risk, whatever the hour says; one that lands
     // comfortably before it is not, even at 3:30pm. Only 'started' and 'ordered' are trusted to
     // clear a flag — a 'loose' guess may raise a concern but must not silence one.
-    if (L.overMin > 0) (t as any).atRisk = !t.late
+    //
+    // NOT BEFORE THE CREW IS IN (Jon, 2026-12-09: "Cleaners don't check in till 10am or so so running
+    // late is stupid"). Before CREW_IN_MIN no clean has started anywhere, so a projection past 4pm is a
+    // forecast, not a clean falling behind: it must not raise "at risk" on the 7am briefs or the board.
+    // A same-day turn is still first on every list as a turn; it just is not called late before 10.
+    if (L.overMin > 0) (t as any).atRisk = !t.late && (!isToday || nowMin >= CREW_IN_MIN)
     else if (L.confidence !== 'loose') (t as any).atRisk = false
   }
 

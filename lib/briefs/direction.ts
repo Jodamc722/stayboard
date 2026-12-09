@@ -81,7 +81,7 @@ export function nextStep(n: NextItem): string {
       return `chase the task to done${who ? ` with ${who}` : ''}, then close it with the guest told`
     case 'guest': return /unhappy/i.test(n.title) ? 'call or reply now — the guest is unhappy' : 'reply to the guest'
     case 'turn': return /in progress/i.test(why) ? 'watch it lands before the guest' : 'start the clean now — a guest lands today'
-    case 'late': return /nobody assigned/i.test(why) ? 'assign a cleaner now' : 'call the cleaner — it is running late'
+    case 'late': return /nobody assigned/i.test(why) ? 'assign a cleaner now' : /late against/i.test(n.title) ? 'call the cleaner — it is past 4pm' : 'check with the cleaner — on pace to finish after 4pm'
     case 'unassigned': return 'put someone on it'
     case 'inspection': return 'book the pre-arrival inspection'
     case 'feedback': return 'send someone to check the complaint before the guest lands'
