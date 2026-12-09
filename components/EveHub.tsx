@@ -13,6 +13,15 @@ import { EveLearningAdmin } from '@/components/EveLearningAdmin'
 //   What Eve did     receipts with undo, her day, guest issues, what she is watching, reports
 //   How Eve is doing her health (components/EveHealth — another file) and her desks / night shift
 //
+// CLEANED UP 2026-12-09 (Jon: "Clean up the eve tab, also this is a mess"). Six sections, two of them with
+// their own row of sub-views, became four, and what a person acts on comes first:
+//   Ask Eve            the chat, unchanged
+//   For you            the inbox queue, her questions, expectation notes
+//   Watching           what she is keeping tabs on in Slack and the guest issues she follows
+//   Behind the scenes  receipts with undo, her day, reports, what she knows, her team, how she is doing
+// Nothing was removed: every view is still one tap away, and every old ?tab= link lands in its new home.
+// Jon's own tasks and the agent team's feed live on the Agent desk (/agents), the row above Eve.
+//
 // EVERY OLD DEEP LINK STILL LANDS (/eve?tab=…): chat → Ask Eve; overview → Inbox; questions and
 // expectations → Inbox's sub-views; loops, issues, day, reports → What Eve did's sub-views; desks →
 // How Eve is doing. ?q= still opens the chat with the question filled in; ?id= still opens a report.
@@ -49,42 +58,46 @@ class SectionBoundary extends Component<{ name: string; children: ReactNode }, {
   }
 }
 
-type Section = 'ask' | 'inbox' | 'team' | 'knows' | 'did' | 'health'
+type Section = 'ask' | 'inbox' | 'watching' | 'more'
 type InboxView = 'queue' | 'questions' | 'expectations'
-type DidView = 'receipts' | 'day' | 'issues' | 'loops' | 'reports'
+type WatchView = 'loops' | 'issues'
+type MoreView = 'receipts' | 'day' | 'reports' | 'knows' | 'team' | 'health'
 type TabKey = string
 
 // WHAT EACH SECTION IS, IN ONE LINE (Jon, 2026-09-30: "We need to better understand what each of
 // those things means in the tabs").
 const BLURB: Record<Section, string> = {
   ask: 'Talk to her — and teach her. Switch on Teach Eve to give her a rule; what she keeps shows under her answer with Undo and Edit.',
-  inbox: 'Everything she needs from a person, in one queue, most urgent first. The button on a row is the decision; "more" shows exactly what happens, why, and the links.',
-  team: 'Her team — the heads and the agents under each. Each practises privately on real cases every night and is scored against what the team did; the stage it is at is yours to move.',
-  knows: 'What she knows — the knowledge base she answers from, and what the team has taught her.',
-  did: 'What she did — every action with its undo, her day, the guest issues she is following, what she is watching in Slack, and the long reports.',
-  health: 'How she is doing — her scores, what she gets wrong, and whether each desk and night shift is on and actually ran.',
+  inbox: 'Everything she needs from a person, most urgent first, plus the questions only a person can answer and her expectation notes.',
+  watching: 'What she is keeping tabs on: things said in Slack and the guest issues she follows until they are fixed and the guest has heard back.',
+  more: 'How she works: what she did (with undo), her day, the long reports, what she knows, her team and how she is doing.',
 }
 const INBOX_VIEWS: { key: InboxView; label: string }[] = [
-  { key: 'queue', label: 'Queue' }, { key: 'questions', label: 'Questions' }, { key: 'expectations', label: 'Expectations' },
+  { key: 'queue', label: 'Inbox' }, { key: 'questions', label: 'Questions' }, { key: 'expectations', label: 'Expectations' },
 ]
-const DID_VIEWS: { key: DidView; label: string; blurb: string }[] = [
+const WATCH_VIEWS: { key: WatchView; label: string; blurb: string }[] = [
+  { key: 'loops', label: 'Slack', blurb: 'Things said in Slack she is keeping tabs on. She closes them herself when the matching task finishes or the guest is answered.' },
+  { key: 'issues', label: 'Guest issues', blurb: 'Every problem a guest raised, followed until it is fixed and the guest has heard back. Red is the missing step.' },
+]
+const MORE_VIEWS: { key: MoreView; label: string; blurb: string }[] = [
   { key: 'receipts', label: 'Receipts', blurb: 'What she carried out in the last 24 hours — each with Undo while it can still be undone.' },
   { key: 'day', label: 'Her day', blurb: 'Everything she did, asked for, drafted or only noticed today — repeats folded together.' },
-  { key: 'issues', label: 'Guest issues', blurb: 'Every problem a guest raised, followed until it is fixed and the guest has heard back. Red is the missing step.' },
-  { key: 'loops', label: 'Watching', blurb: 'Things said in Slack she is keeping tabs on. She closes them herself when the matching task finishes or the guest is answered.' },
   { key: 'reports', label: 'Reports', blurb: 'The long reads — Ops Command, the shared-boards digest, the Monday quality audit, the Sunday scorecard, the plans.' },
+  { key: 'knows', label: 'What she knows', blurb: 'The knowledge base she answers from, and what the team has taught her.' },
+  { key: 'team', label: 'Her team', blurb: 'The heads and the agents under each. Each practises privately on real cases every night and is scored against what the team did; the stage it is at is yours to move.' },
+  { key: 'health', label: 'How she is doing', blurb: 'Her scores, what she gets wrong, and whether each desk and night shift is on and actually ran.' },
 ]
 
 /** Old ?tab= keys (and the new ones) → where they land now. */
-const TAB_MAP: Record<string, { s: Section; inbox?: InboxView; did?: DidView }> = {
+const TAB_MAP: Record<string, { s: Section; inbox?: InboxView; watch?: WatchView; more?: MoreView }> = {
   chat: { s: 'ask' }, ask: { s: 'ask' },
   overview: { s: 'inbox', inbox: 'queue' }, inbox: { s: 'inbox', inbox: 'queue' }, needs: { s: 'inbox', inbox: 'queue' },
   questions: { s: 'inbox', inbox: 'questions' }, expectations: { s: 'inbox', inbox: 'expectations' },
-  team: { s: 'team' }, specialists: { s: 'team' }, practice: { s: 'team' },
-  knows: { s: 'knows' }, knowledge: { s: 'knows' },
-  did: { s: 'did', did: 'receipts' }, receipts: { s: 'did', did: 'receipts' }, day: { s: 'did', did: 'day' }, issues: { s: 'did', did: 'issues' },
-  loops: { s: 'did', did: 'loops' }, watching: { s: 'did', did: 'loops' }, reports: { s: 'did', did: 'reports' },
-  health: { s: 'health' }, desks: { s: 'health' },
+  watching: { s: 'watching', watch: 'loops' }, loops: { s: 'watching', watch: 'loops' }, issues: { s: 'watching', watch: 'issues' },
+  more: { s: 'more', more: 'receipts' }, did: { s: 'more', more: 'receipts' }, receipts: { s: 'more', more: 'receipts' }, day: { s: 'more', more: 'day' },
+  reports: { s: 'more', more: 'reports' }, knows: { s: 'more', more: 'knows' }, knowledge: { s: 'more', more: 'knows' },
+  team: { s: 'more', more: 'team' }, specialists: { s: 'more', more: 'team' }, practice: { s: 'more', more: 'team' },
+  health: { s: 'more', more: 'health' }, desks: { s: 'more', more: 'health' },
 }
 
 type Overview = {
@@ -113,7 +126,8 @@ export function EveHub({ canEdit, loopsLevel, initialTab, isAdmin }: { canEdit: 
   const start = TAB_MAP[initialTab || ''] || TAB_MAP.chat
   const [section, setSection] = useState<Section>(start.s)
   const [inboxView, setInboxView] = useState<InboxView>(start.inbox || 'queue')
-  const [didView, setDidView] = useState<DidView>(start.did || 'receipts')
+  const [watchView, setWatchView] = useState<WatchView>(start.watch || 'loops')
+  const [moreView, setMoreView] = useState<MoreView>(start.more || 'receipts')
   const [reportId, setReportId] = useState<string | null>(null)
   const [ov, setOv] = useState<Overview | null>(null)
   const [err, setErr] = useState('')
@@ -140,7 +154,7 @@ export function EveHub({ canEdit, loopsLevel, initialTab, isAdmin }: { canEdit: 
     try {
       const sp = new URLSearchParams(window.location.search)
       const t = TAB_MAP[String(sp.get('tab') || sp.get('section') || '')]
-      if (t) { setSection(t.s); if (t.inbox) setInboxView(t.inbox); if (t.did) setDidView(t.did) }
+      if (t) { setSection(t.s); if (t.inbox) setInboxView(t.inbox); if (t.watch) setWatchView(t.watch); if (t.more) setMoreView(t.more) }
       setReportId(sp.get('id'))
       if (sp.get('q')) setSection('ask')
     } catch { /* server */ }
@@ -150,16 +164,15 @@ export function EveHub({ canEdit, loopsLevel, initialTab, isAdmin }: { canEdit: 
   }
   const pick = (s: Section) => { setSection(s); writeTab(s) }
   const pickInbox = (v: InboxView) => { setInboxView(v); writeTab(v === 'queue' ? 'inbox' : v) }
-  const pickDid = (v: DidView) => { setDidView(v); writeTab(v) }
+  const pickWatch = (v: WatchView) => { setWatchView(v); writeTab(v) }
+  const pickMore = (v: MoreView) => { setMoreView(v); writeTab(v) }
 
   const tabs = useMemo(() => ([
     { key: 'ask' as Section, label: 'Ask Eve', n: null as number | null },
-    { key: 'inbox' as Section, label: 'Inbox', n: inboxN || null },
-    { key: 'team' as Section, label: 'Her team', n: null as number | null },
-    { key: 'knows' as Section, label: 'What she knows', n: null as number | null },
-    { key: 'did' as Section, label: 'What she did', n: null as number | null },
-    { key: 'health' as Section, label: 'How she is doing', n: null as number | null },
-  ]), [inboxN])
+    { key: 'inbox' as Section, label: 'For you', n: inboxN || null },
+    { key: 'watching' as Section, label: 'Watching', n: ((ov?.loops.open || 0) + (iCount || 0)) || null },
+    { key: 'more' as Section, label: 'Behind the scenes', n: null as number | null },
+  ]), [inboxN, ov, iCount])
   const subBtn = (on: boolean) => `rounded-lg px-2.5 min-h-[30px] text-[12px] font-semibold border ${on ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-muted border-line hover:text-ink'}`
 
   return (
@@ -193,46 +206,52 @@ export function EveHub({ canEdit, loopsLevel, initialTab, isAdmin }: { canEdit: 
         </div>
       )}
 
-      {section === 'team' && <SectionBoundary name="Her team"><EveTeam canEdit={canEdit} isAdmin={!!isAdmin} /></SectionBoundary>}
-
-      {section === 'knows' && <SectionBoundary name="What she knows"><EveKnowledge canEdit={canEdit} isAdmin={!!isAdmin} /></SectionBoundary>}
-
-      {section === 'did' && (
+      {section === 'watching' && (
         <div>
           <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
-            {DID_VIEWS.map(v => (
-              <button key={v.key} onClick={() => pickDid(v.key)} className={subBtn(didView === v.key)}>
+            {WATCH_VIEWS.map(v => (
+              <button key={v.key} onClick={() => pickWatch(v.key)} className={subBtn(watchView === v.key)}>
                 {v.label}{v.key === 'issues' && iCount ? <span className="ml-1 opacity-80 tabular-nums">{iCount}</span> : v.key === 'loops' && ov?.loops.open ? <span className="ml-1 opacity-80 tabular-nums">{ov.loops.open}</span> : null}
               </button>
             ))}
           </div>
-          <p className="text-[12px] text-muted mb-2 px-1">{DID_VIEWS.find(v => v.key === didView)?.blurb}</p>
-          {didView === 'receipts' && <Receipts isAdmin={!!isAdmin} />}
-          {didView === 'day' && <DayTab ov={ov} />}
-          {didView === 'issues' && <IssuesTab onCount={setICount} />}
-          {didView === 'reports' && <EveReports initialId={reportId} />}
-          {didView === 'loops' && (loopsLevel === 'off'
+          <p className="text-[12px] text-muted mb-2 px-1">{WATCH_VIEWS.find(v => v.key === watchView)?.blurb}</p>
+          {watchView === 'issues' && <IssuesTab onCount={setICount} />}
+          {watchView === 'loops' && (loopsLevel === 'off'
             ? <LeanEmpty>Open loops are switched off for your role. Ask Jon to turn them on in Users → Roles.</LeanEmpty>
             : <OpenLoops canEdit={loopsLevel === 'edit' || loopsLevel === 'full'} embedded />)}
         </div>
       )}
 
-      {section === 'health' && (
+      {section === 'more' && (
         <div>
-          <SectionBoundary name="How she is doing"><EveHealth canEdit={canEdit} isAdmin={!!isAdmin} /></SectionBoundary>
-          {isAdmin && (
-            <details className="mt-4 rounded-xl border border-line bg-white">
-              <summary className="cursor-pointer px-3 py-2 text-[12px] font-bold uppercase tracking-wider text-muted">Learning sources, teachers and Google read access</summary>
-              <div className="p-3"><EveLearningAdmin canEdit={canEdit} /></div>
-            </details>
-          )}
-          <div className="mt-4">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1.5 px-1">Her desks and night shift</p>
-            <DesksTab ov={ov} />
+          <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
+            {MORE_VIEWS.map(v => <button key={v.key} onClick={() => pickMore(v.key)} className={subBtn(moreView === v.key)}>{v.label}</button>)}
           </div>
-          <p className="text-[12px] text-muted px-1 mt-2 inline-flex items-center gap-1.5">
-            <Brain size={13} /> Her memory, voice and agent mode are set in <a href="/users?tab=settings&panel=eve" className="text-brand-700 hover:underline">Settings → Eve</a>.
-          </p>
+          <p className="text-[12px] text-muted mb-2 px-1">{MORE_VIEWS.find(v => v.key === moreView)?.blurb}</p>
+          {moreView === 'receipts' && <Receipts isAdmin={!!isAdmin} />}
+          {moreView === 'day' && <DayTab ov={ov} />}
+          {moreView === 'reports' && <EveReports initialId={reportId} />}
+          {moreView === 'knows' && <SectionBoundary name="What she knows"><EveKnowledge canEdit={canEdit} isAdmin={!!isAdmin} /></SectionBoundary>}
+          {moreView === 'team' && <SectionBoundary name="Her team"><EveTeam canEdit={canEdit} isAdmin={!!isAdmin} /></SectionBoundary>}
+          {moreView === 'health' && (
+            <div>
+              <SectionBoundary name="How she is doing"><EveHealth canEdit={canEdit} isAdmin={!!isAdmin} /></SectionBoundary>
+              {isAdmin && (
+                <details className="mt-4 rounded-xl border border-line bg-white">
+                  <summary className="cursor-pointer px-3 py-2 text-[12px] font-bold uppercase tracking-wider text-muted">Learning sources, teachers and Google read access</summary>
+                  <div className="p-3"><EveLearningAdmin canEdit={canEdit} /></div>
+                </details>
+              )}
+              <div className="mt-4">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1.5 px-1">Her desks and night shift</p>
+                <DesksTab ov={ov} />
+              </div>
+              <p className="text-[12px] text-muted px-1 mt-2 inline-flex items-center gap-1.5">
+                <Brain size={13} /> Her memory, voice and agent mode are set in <a href="/users?tab=settings&panel=eve" className="text-brand-700 hover:underline">Settings → Eve</a>.
+              </p>
+            </div>
+          )}
         </div>
       )}
     </div>

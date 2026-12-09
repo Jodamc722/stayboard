@@ -92,12 +92,16 @@ export const DESKS: Desk[] = [
   },
   {
     // Eve is her own tab (Jon, 2026-09-30: "I think Eve should be its own individual tab").
+    // 2026-12-09 (Jon: "Clean up the eve tab, also this is a mess"): ONE HOME FOR THE AGENTS. The Agent desk
+    // (Jon's tasks and the activity feed across his Claude agent team, owner only) is the first row; Eve's
+    // own page (what she needs from a person, what she is watching, her questions) is the second. In the
+    // sidebar each is its own top row with its own icon (Shell), so the Agent desk is never hidden behind Eve.
     key: 'eve', label: 'Eve',
-    blurb: 'What Eve needs from a person, the loops she is keeping tabs on, her questions and expectation notes.',
+    blurb: 'Your agent team and Eve: the Agent desk (tasks and the activity feed) and Eve’s own page — what she needs from a person, what she is watching, her questions.',
     views: [
-      { to: '/eve', label: 'Eve', hint: 'What Eve needs from a person, her open loops, questions and expectation notes', match: ['/loops'] },
-      // Jon's agent desk (Jon, 2026-12-09): his tasks across his Claude agent team. Owner only (Shell hides the row).
-      { to: '/agents', label: 'Agent desk', hint: 'Your tasks across Eve and the agent team: needs you, in progress, coming up, done' },
+      // Jon's agent desk (Jon, 2026-12-09): his tasks and the feed across his Claude agent team. Owner only (Shell hides the row).
+      { to: '/agents', label: 'Agent desk', hint: 'Your tasks and the activity feed across the agent team: what needs you, what is in progress, what happened' },
+      { to: '/eve', label: 'Eve', hint: 'What Eve needs from a person, what she is watching in Slack, her questions — and chat with her', match: ['/loops'] },
     ],
   },
   {
