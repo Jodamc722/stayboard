@@ -18,6 +18,11 @@
 // Cloudbeds limits to ~5 requests/second; the sync paginates and never fans out in parallel.
 import 'server-only'
 
+// Every Cloudbeds call gives up after 25s (2026-12-09): a rate-limited or slow Cloudbeds used to hang
+// the 30-minute Breezeway job past Vercel's 300s limit, so it never wrote a receipt and its later
+// steps never ran.
+const CB_TIMEOUT_MS = 25_000
+
 const API_BASE = process.env.CLOUDBEDS_API_BASE || 'https://api.cloudbeds.com/api/v1.2'
 const TOKEN_URL = 'https://hotels.cloudbeds.com/api/v1.2/access_token'
 
@@ -59,7 +64,7 @@ async function accessToken(): Promise<string> {
     client_secret: String(process.env.CLOUDBEDS_CLIENT_SECRET),
     refresh_token: String(process.env.CLOUDBEDS_REFRESH_TOKEN),
   })
-  const r = await fetch(TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, cache: 'no-store' })
+  const r = await fetch(TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, cache: 'no-store', signal: AbortSignal.timeout(CB_TIMEOUT_MS) })
   const j: any = await r.json().catch(() => ({}))
   if (!r.ok || !j.access_token) throw new Error(`Cloudbeds token refresh failed: ${j.error_description || j.error || r.status}`)
   _token = { value: String(j.access_token), exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 }
@@ -80,7 +85,7 @@ export async function cbGet<T = any>(endpoint: string, params: Record<string, st
   if (cfg.propertyId && params.propertyID == null) qs.set('propertyID', cfg.propertyId)
   for (const [k, v] of Object.entries(params)) if (v != null && v !== '') qs.set(k, String(v))
   const url = `${API_BASE}/${endpoint.replace(/^\//, '')}${qs.toString() ? '?' + qs.toString() : ''}`
-  const r = await fetch(url, { headers: { accept: 'application/json', ...(await authHeaders()) }, cache: 'no-store' })
+  const r = await fetch(url, { headers: { accept: 'application/json', ...(await authHeaders()) }, cache: 'no-store', signal: AbortSignal.timeout(CB_TIMEOUT_MS) })
   const j: any = await r.json().catch(() => ({}))
   if (!r.ok || j.success === false) throw new Error(`Cloudbeds ${endpoint}: ${j.message || j.error || `HTTP ${r.status}`}`)
   return { data: j.data as T, count: j.count, total: j.total }
@@ -93,7 +98,7 @@ export async function cbGetV<T = any>(version: string, endpoint: string, params:
   if (cfg.propertyId && params.propertyID == null) qs.set('propertyID', cfg.propertyId)
   for (const [k, v] of Object.entries(params)) if (v != null && v !== '') qs.set(k, String(v))
   const base = API_BASE.replace(/v1\.\d+$/, version)
-  const r = await fetch(`${base}/${endpoint}${qs.toString() ? '?' + qs.toString() : ''}`, { headers: { accept: 'application/json', ...(await authHeaders()) }, cache: 'no-store' })
+  const r = await fetch(`${base}/${endpoint}${qs.toString() ? '?' + qs.toString() : ''}`, { headers: { accept: 'application/json', ...(await authHeaders()) }, cache: 'no-store', signal: AbortSignal.timeout(CB_TIMEOUT_MS) })
   const j: any = await r.json().catch(() => ({}))
   if (!r.ok || j.success === false) throw new Error(`Cloudbeds ${endpoint}: ${j.message || j.error || `HTTP ${r.status}`}`)
   return { data: j.data as T, count: j.count, total: j.total, raw: j }
@@ -104,7 +109,7 @@ export async function cbPostV<T = any>(version: string, endpoint: string, params
   for (const [k, v] of Object.entries(params)) if (v != null && v !== '') body.set(k, String(v))
   const base = API_BASE.replace(/v1\.\d+$/, version)
   const q = cfg.propertyId ? `?propertyID=${encodeURIComponent(cfg.propertyId)}` : ''
-  const r = await fetch(`${base}/${endpoint}${q}`, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', ...(await authHeaders()) }, body, cache: 'no-store' })
+  const r = await fetch(`${base}/${endpoint}${q}`, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', ...(await authHeaders()) }, body, cache: 'no-store', signal: AbortSignal.timeout(CB_TIMEOUT_MS) })
   const j: any = await r.json().catch(() => ({}))
   if (!r.ok || j.success === false) throw new Error(`Cloudbeds ${endpoint}: ${j.message || j.error || `HTTP ${r.status}`}`)
   return j as T
@@ -117,7 +122,7 @@ export async function cbPutV<T = any>(version: string, endpoint: string, params:
   for (const [k, v] of Object.entries(params)) if (v != null && v !== '') body.set(k, String(v))
   const base = API_BASE.replace(/v1\.\d+$/, version)
   const q = cfg.propertyId ? `?propertyID=${encodeURIComponent(cfg.propertyId)}` : ''
-  const r = await fetch(`${base}/${endpoint}${q}`, { method: 'PUT', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', ...(await authHeaders()) }, body, cache: 'no-store' })
+  const r = await fetch(`${base}/${endpoint}${q}`, { method: 'PUT', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', ...(await authHeaders()) }, body, cache: 'no-store', signal: AbortSignal.timeout(CB_TIMEOUT_MS) })
   const j: any = await r.json().catch(() => ({}))
   if (!r.ok || j.success === false) throw new Error(`Cloudbeds ${endpoint}: ${j.message || j.error || `HTTP ${r.status}`}`)
   return j as T
@@ -130,7 +135,7 @@ export async function cbDeleteV<T = any>(version: string, endpoint: string, para
   if (cfg.propertyId) qs.set('propertyID', cfg.propertyId)
   for (const [k, v] of Object.entries(params)) if (v != null && v !== '') qs.set(k, String(v))
   const base = API_BASE.replace(/v1\.\d+$/, version)
-  const r = await fetch(`${base}/${endpoint}?${qs.toString()}`, { method: 'DELETE', headers: { accept: 'application/json', ...(await authHeaders()) }, cache: 'no-store' })
+  const r = await fetch(`${base}/${endpoint}?${qs.toString()}`, { method: 'DELETE', headers: { accept: 'application/json', ...(await authHeaders()) }, cache: 'no-store', signal: AbortSignal.timeout(CB_TIMEOUT_MS) })
   const j: any = await r.json().catch(() => ({}))
   if (!r.ok || j.success === false) throw new Error(`Cloudbeds ${endpoint}: ${j.message || j.error || `HTTP ${r.status}`}`)
   return j as T
@@ -142,7 +147,7 @@ export async function cbPost<T = any>(endpoint: string, params: Record<string, s
   const body = new URLSearchParams()
   if (cfg.propertyId && params.propertyID == null) body.set('propertyID', cfg.propertyId)
   for (const [k, v] of Object.entries(params)) if (v != null && v !== '') body.set(k, String(v))
-  const r = await fetch(`${API_BASE}/${endpoint.replace(/^\//, '')}`, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', ...(await authHeaders()) }, body, cache: 'no-store' })
+  const r = await fetch(`${API_BASE}/${endpoint.replace(/^\//, '')}`, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', ...(await authHeaders()) }, body, cache: 'no-store', signal: AbortSignal.timeout(CB_TIMEOUT_MS) })
   const j: any = await r.json().catch(() => ({}))
   if (!r.ok || j.success === false) throw new Error(`Cloudbeds ${endpoint}: ${j.message || j.error || `HTTP ${r.status}`}`)
   return j as T
