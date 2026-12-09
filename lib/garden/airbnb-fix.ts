@@ -194,6 +194,8 @@ export async function releaseBlockRoom(input: { blockId: string; roomId: string;
     const moveTo = s(input.moveTo)
     if (!/^\d{4}-\d{2}-\d{2}$/.test(moveTo)) return { ok: false, plan, error: 'moveTo must be YYYY-MM-DD (the one night to hold, before the guest arrives)' }
     if (moveTo >= found.start) return { ok: false, plan, error: `moveTo ${moveTo} must be before the hold's first night (${found.start})` }
+    // a moved hold must never land on a night we could still sell or that is booked (Security, PR 198)
+    if (moveTo >= t) return { ok: false, plan, error: `moveTo ${moveTo} must be a past night (before ${t}), so the hold never blocks a night that can still be sold` }
     body = { roomBlockID: blockId, roomBlockReason: found.reason.slice(0, 120), startDate: moveTo, endDate: shift(moveTo, 1), 'rooms[0][roomID]': sourceOf(roomId) }
     plan.change = `move the hold to the night of ${moveTo} only (frees ${found.start} to ${found.end})`
   } else {
