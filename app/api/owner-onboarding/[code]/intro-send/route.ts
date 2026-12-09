@@ -38,6 +38,7 @@ export async function GET(_: NextRequest, { params }: { params: { code: string }
 export async function POST(req: NextRequest, { params }: { params: { code: string } }) {
   const g = await requireLevel('owner-onboarding', 'edit'); if (!g.ok) return g.res
   const r = await readRecord(params.code)
+  if (r?.custom.paperworkOnly) return NextResponse.json({ ok: false, error: 'This owner is set to paperwork only, so no welcome email goes. Switch to full onboarding first if they need one.' }, { status: 400 })
   if (!r) return NextResponse.json({ ok: false, error: 'No such onboarding link.' }, { status: 404 })
   const b = await req.json().catch(() => ({} as any))
   const from: 'sales' | 'gm' = b?.from === 'gm' ? 'gm' : 'sales'

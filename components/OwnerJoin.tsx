@@ -167,7 +167,8 @@ export function OwnerJoin({ code }: { code: string }) {
     flushSoon()
   }
   const flags = rec?.custom || {}
-  const tabs: Tab[] = (['welcome', 'home', ...(flags.askSupplies || flags.askLinen ? ['supplies'] : []), ...(rec?.order ? ['order'] : []), ...(flags.askPayout !== false ? ['payout'] : []), 'timeline'] as Tab[])
+  // PAPERWORK ONLY (Jon, 2026-12-09): an owner already with us is asked for the W-9 and ACH and nothing else
+  const tabs: Tab[] = flags.paperworkOnly ? ['welcome', 'payout', 'timeline'] : (['welcome', 'home', ...(flags.askSupplies || flags.askLinen ? ['supplies'] : []), ...(rec?.order ? ['order'] : []), ...(flags.askPayout !== false ? ['payout'] : []), 'timeline'] as Tab[])
   const go = (t: Tab) => { setTab(t); setMsg(''); if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' }) }
   const next = () => go(tabs[Math.min(tabs.length - 1, tabs.indexOf(tab) + 1)])
   const back = () => go(tabs[Math.max(0, tabs.indexOf(tab) - 1)])
@@ -269,9 +270,9 @@ export function OwnerJoin({ code }: { code: string }) {
             <div>
               <p className="oj-kick">Welcome to Stay Hospitality</p>
               <h1>{first ? <>Hi {first}, <em>let’s get started.</em></> : <>Let’s get your home <em>started.</em></>}</h1>
-              <p className="oj-p">{flags.greeting || 'This page walks you through everything we need before your home goes live. It takes about ten minutes, saves as you go, and you can come back to it any time from this link.'}</p>
-              {rec.home ? <p className="oj-p">We have already filled in what we know about your home. Please check each step and correct anything that is not right.</p> : null}
-              <button type="button" className="oj-cta" onClick={next}>{rec.home ? 'Review and continue' : 'Start'} <ChevronRight size={16} /></button>
+              {flags.paperworkOnly ? <p className="oj-p">To set up your payouts we need two things from you: your W-9 details and the bank account you want your payouts sent to. It takes about three minutes, and your tax ID and bank details are encrypted the moment you send them.</p> : <p className="oj-p">{flags.greeting || 'This page walks you through everything we need before your home goes live. It takes about ten minutes, saves as you go, and you can come back to it any time from this link.'}</p>}
+              {rec.home && !flags.paperworkOnly ? <p className="oj-p">We have already filled in what we know about your home. Please check each step and correct anything that is not right.</p> : null}
+              <button type="button" className="oj-cta" onClick={next}>{flags.paperworkOnly ? 'Send my W-9 and payout details' : rec.home ? 'Review and continue' : 'Start'} <ChevronRight size={16} /></button>
             </div>
             <aside className="oj-card"><p className="oj-lab">What happens next</p>{timeline}</aside>
           </section>

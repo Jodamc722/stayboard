@@ -41,7 +41,8 @@ export function remindState(r: OORecord, now = Date.now()): RemindState {
   const off = (why: string): RemindState => ({ on: false, why, plans: [], escalate: [] })
   if (r.archived) return off('This link is archived.')
   if (r.remind?.paused) return off('Reminders are paused for this owner.')
-  if (r.steps?.find(s => s.key === 'live')?.status === 'done') return off('The home is live.')
+  // a paperwork-only owner is usually live already: the W-9 and ACH are still owed, so the reminders go on
+  if (!r.custom?.paperworkOnly && r.steps?.find(s => s.key === 'live')?.status === 'done') return off('The home is live.')
   const log: RemindLog[] = r.remind?.log || []
   const plans: RemindPlan[] = [], escalate: RemindState['escalate'] = []
   const task = ownerTask(r)
