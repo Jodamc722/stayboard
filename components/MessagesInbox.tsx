@@ -28,7 +28,7 @@ import { MessageSquare, PhoneCall, PhoneMissed, SlidersHorizontal, Voicemail } f
 import type { PhoneThreadSummary } from '@/lib/phone-threads'
 import { LeanTabs, LeanEmpty, Pill, Tag } from '@/components/lean'
 import { SentimentBoard, moodUi, type SentimentRow, type SentimentSummary } from '@/components/SentimentBoard'
-import { compareQueue, effectiveState, etDay, markTime, phaseTier, stayPhase, type InboxStateMap, type QueueKey } from '@/lib/inbox-queue'
+import { compareQueue, effectiveState, etDay, markTime, phaseTier, stayPhase, TIER_PAST, OLD_CALL_MS, type InboxStateMap, type QueueKey } from '@/lib/inbox-queue'
 
 /** Who wrote the newest message in a thread: the guest, a named teammate, a Guesty template, or an internal note. */
 export type LastInfo = { who: 'guest' | 'team' | 'auto' | 'note'; name: string | null; module: string | null; text?: string | null }
@@ -52,7 +52,7 @@ const CHANNEL_LABELS: Record<string, string> = {
 }
 const SLA_RULE = 'a reply is due within 1h of a message sent 8am–10pm ET or on the guest’s arrival day; overnight messages are due by 8am'
 
-type TabKey = 'reply' | 'unread' | 'inbox' | 'parked' | 'archived' | 'sentiment'
+type TabKey = 'reply' | 'unread' | 'inbox' | 'calls' | 'parked' | 'archived' | 'sentiment'
 
 // REFINE (Jon, 2026-11-12: "world class filters — unread, not responded to, archive"). Chips that narrow whichever
 // list is open. Inside a group a chip widens (Airbnb OR VRBO); across groups they narrow (Airbnb AND here now).
@@ -68,12 +68,15 @@ export const itemKey = (it: InboxItem) => it.kind === 'phone' ? 'p:' + it.t.numb
 export const itemMarkTime = (it: InboxItem, waiting: Record<string, WaitInfo>) => it.kind === 'phone' ? markTime(it.at) : markTime(it.at, waiting[it.c.id]?.lastGuest)
 
 /** A guest the sentiment scan (or a person in Guesty) flagged as unhappy — what lifts a thread in the queue. */
+/** An unmatched missed call or voicemail older than a day: off Needs reply, kept in the Old calls tab. */
+const isOldCall = (t: PhoneThreadSummary, now: number) => !t.reservationId && (t.lastKind === 'call' || t.lastKind === 'voicemail') && now - Date.parse(t.lastAt) > OLD_CALL_MS
+const telHref = (n: string) => { const d = String(n || '').replace(/\D/g, ''); return 'tel:+' + (d.length === 10 ? '1' + d : d) }
 const isUnhappy = (r?: SentimentRow) => !!r && (r.mood ? (r.mood === 'sensitive' || r.mood === 'frustrated') : (r.dissatisfied || r.band === 'negative'))
 
 /** Lower case, accents off — for search. */
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
-const TIER_LABEL = ['Here now — in-house, arriving or leaving today', 'Arriving within two days', 'Later stays and inquiries', 'Checked out or no booking']
+const TIER_LABEL = ['Here now — in-house, arriving or leaving today', 'Arriving within two days', 'Inquiries — bookings to win', 'Later stays', 'Checked out or no booking']
 
 export function MessagesInbox({ items, unitById, waiting, lastResponderById, now: serverNow, onOpen, selected, embedded, moved, state, me, onOrder }: {
   items: InboxItem[]; unitById: Record<string, string>; waiting: Record<string, WaitInfo>; lastResponderById: Record<string, string>; now: number
@@ -93,7 +96,7 @@ export function MessagesInbox({ items, unitById, waiting, lastResponderById, now
   // Open on the work: Needs reply when anyone is waiting, the whole inbox when nobody is. Decided
   // from the server's own data, so the first client render matches the server's HTML.
   const [tab, setTab] = useState<TabKey>(() => items.some(it => {
-    if (!(it.kind === 'phone' ? it.t.awaiting : !!waiting[it.c.id])) return false
+    if (!(it.kind === 'phone' ? it.t.awaiting && !isOldCall(it.t, serverNow) : !!waiting[it.c.id])) return false
     const e = effectiveState((state || {})[itemKey(it)], itemMarkTime(it, waiting), serverNow)
     return !e.done && !e.snoozed
   }) ? 'reply' : 'inbox')
@@ -127,16 +130,16 @@ export function MessagesInbox({ items, unitById, waiting, lastResponderById, now
   }, [sent.rows])
 
   // THE QUEUE. Every waiting thread, split into the ones to work (ordered) and the ones parked.
-  const { replyItems, parkedItems, archivedItems, liveItems, tierOf, lateN } = useMemo(() => {
+  const { replyItems, parkedItems, archivedItems, liveItems, oldCallItems, tierOf, lateN } = useMemo(() => {
     const today = etDay(now)
     const st = state || {}
-    const needsReply = (it: InboxItem) => it.kind === 'phone' ? it.t.awaiting : !!waiting[it.c.id]
+    const needsReply = (it: InboxItem) => it.kind === 'phone' ? it.t.awaiting && !isOldCall(it.t, now) : !!waiting[it.c.id]
     const keyOf = (it: InboxItem): QueueKey => {
       const at = Date.parse(it.at)
       if (it.kind === 'phone') {
         // A phone thread carries no stay dates: a caller we matched to a booking sits with the
         // near-term guests, an unmatched number with the rest.
-        return { tier: it.t.reservationId ? 1 : 3, unhappy: false, since: at, at: Number.isFinite(at) ? at : 0 }
+        return { tier: it.t.reservationId ? 1 : TIER_PAST, unhappy: false, since: at, at: Number.isFinite(at) ? at : 0 }
       }
       const w = waiting[it.c.id]
       const since = Date.parse(String((w && w.since) || it.at))
@@ -146,10 +149,12 @@ export function MessagesInbox({ items, unitById, waiting, lastResponderById, now
     const parked: InboxItem[] = []
     const archived: InboxItem[] = []
     const live: InboxItem[] = []
+    const oldCalls: InboxItem[] = []
     for (const it of items) {
       const e = effectiveState(st[itemKey(it)], itemMarkTime(it, waiting), now)
       if (e.archived) { archived.push(it); continue }
       live.push(it)
+      if (it.kind === 'phone' && it.t.awaiting && isOldCall(it.t, now) && !e.done && !e.snoozed) oldCalls.push(it)
       if (!needsReply(it)) continue
       if (e.done || e.snoozed) parked.push(it); else work.push({ it, k: keyOf(it) })
     }
@@ -160,12 +165,15 @@ export function MessagesInbox({ items, unitById, waiting, lastResponderById, now
       tiers[itemKey(x.it)] = x.k.tier
       if (x.it.kind === 'guesty') { const d = waiting[x.it.c.id]?.due; if (d && Date.parse(d) <= now) late++ }
     }
-    return { replyItems: work.map(x => x.it), parkedItems: parked, archivedItems: archived, liveItems: live, tierOf: tiers, lateN: late }
+    return { replyItems: work.map(x => x.it), parkedItems: parked, archivedItems: archived, liveItems: live, oldCallItems: oldCalls, tierOf: tiers, lateN: late }
   }, [items, waiting, state, sentById, now])
   const isUnread = (it: InboxItem) => it.kind === 'guesty' ? (it.c.unread_count || 0) > 0 : !!it.t.unread
   const unreadItems = liveItems.filter(isUnread)
 
   const flagged = sent.rows.filter(r => isUnhappy(r)).length
+  // UPSET TODAY (Inbox audit, 2026-12-09: "132 upset" never went down, so nobody read it). Only the guests marked
+  // Sensitive or Frustrated who wrote today (ET) and are still in Needs reply.
+  const upsetToday = replyItems.filter(it => it.kind === 'guesty' && isUnhappy(sentById[it.c.id]) && etDay(Date.parse(String(waiting[it.c.id]?.since || it.at))) === etDay(now)).length
   const s = sent.summary
   const inSrc = (it: InboxItem) => src === 'all' ? true : src === 'messages' ? it.kind === 'guesty' : src === 'texts' ? (it.kind === 'phone' && it.t.lastKind !== 'call') : (it.kind === 'phone' && it.t.lastKind === 'call')
   // Accents do not have to be typed: "maria" finds María, "pena" finds Peña.
@@ -197,7 +205,7 @@ export function MessagesInbox({ items, unitById, waiting, lastResponderById, now
     return (on.indexOf('unhappy') >= 0 && it.kind === 'guesty' && isUnhappy(sentById[it.c.id])) || (on.indexOf('late') >= 0 && isLate(it)) || (on.indexOf('unread') >= 0 && isUnread(it))
   }
   const passes = (it: InboxItem, skip?: Facet) => (['stage', 'channel', 'who', 'flag'] as Facet[]).every(f => f === skip || has(f, it))
-  const base = (tab === 'reply' ? (mineOnly ? replyItems.filter(isMine) : replyItems) : tab === 'unread' ? unreadItems : tab === 'parked' ? parkedItems : tab === 'archived' ? archivedItems : liveItems.filter(inSrc)).filter(matches)
+  const base = (tab === 'reply' ? (mineOnly ? replyItems.filter(isMine) : replyItems) : tab === 'unread' ? unreadItems : tab === 'calls' ? oldCallItems : tab === 'parked' ? parkedItems : tab === 'archived' ? archivedItems : liveItems.filter(inSrc)).filter(matches)
   const shown = base.filter(it => passes(it))
   const refineN = refine.stage.length + refine.channel.length + refine.who.length + refine.flag.length
   // Each chip's count is what you would see if you tapped it: every OTHER group applied, this one alone.
@@ -218,14 +226,15 @@ export function MessagesInbox({ items, unitById, waiting, lastResponderById, now
           { key: 'reply', label: 'Needs reply', n: replyItems.length },
           { key: 'unread', label: 'Unread', n: unreadItems.length },
           { key: 'inbox', label: 'All', n: liveItems.length },
+          ...(oldCallItems.length ? [{ key: 'calls' as TabKey, label: 'Old calls', n: oldCallItems.length }] : []),
           { key: 'parked', label: 'Snoozed', n: parkedItems.length },
           { key: 'archived', label: 'Archived', n: archivedItems.length },
         ]}
         value={tab} onChange={setTab}
-        right={s && ((s.sensitive || 0) + (s.frustrated || 0) > 0 || s.awaitingNegative > 0) ? (
+        right={(upsetToday > 0 || tab === 'sentiment') ? (
           <Pill tone="rose" onClick={() => setTab(t => (t === 'sentiment' ? 'reply' : 'sentiment'))}
-            title={[s.sensitive ? `${s.sensitive} sensitive` : '', s.frustrated ? `${s.frustrated} frustrated` : '', s.awaitingNegative ? `${s.awaitingNegative} negative and waiting on us` : ''].filter(Boolean).join(' · ') + ' — guests who complained (Sensitive in Guesty) or are hitting friction (Frustrated). Click for the sentiment board' + (tab === 'sentiment' ? ' (click again to go back)' : '')}>
-            {tab === 'sentiment' ? '← Back' : `😟 ${(s.sensitive || 0) + (s.frustrated || 0)} upset`}
+            title={`${upsetToday} guest${upsetToday === 1 ? '' : 's'} marked Sensitive or Frustrated who wrote today and are still waiting on us` + (s ? ` (all time: ${(s.sensitive || 0) + (s.frustrated || 0)})` : '') + '. Click for the sentiment board' + (tab === 'sentiment' ? ' (click again to go back)' : '')}>
+            {tab === 'sentiment' ? '← Back' : `😟 ${upsetToday} upset today`}
           </Pill>
         ) : null}
       />
@@ -270,7 +279,7 @@ export function MessagesInbox({ items, unitById, waiting, lastResponderById, now
 
       {tab !== 'sentiment' && (
         shown.length === 0 ? (
-          <LeanEmpty>{items.length === 0 ? <>No conversations cached yet — hit <strong>Sync now</strong>.</> : needle ? 'Nothing matches that search.' : tab === 'reply' ? (mineOnly ? 'Nothing of yours is waiting.' : 'Nobody is waiting on a reply.') : tab === 'parked' ? 'Nothing is snoozed or marked handled.' : tab === 'archived' ? 'Nothing archived. Archive a thread from its action row (a) — it comes back if the guest writes again.' : tab === 'unread' ? 'All read.' : 'Nothing here.'}{refineN > 0 && shown.length === 0 && base.length > 0 ? <> · <button onClick={clearRefine} className="font-semibold text-brand-700 hover:underline">clear the filters</button></> : null}</LeanEmpty>
+          <LeanEmpty>{items.length === 0 ? <>No conversations cached yet — hit <strong>Sync now</strong>.</> : needle ? 'Nothing matches that search.' : tab === 'reply' ? (mineOnly ? 'Nothing of yours is waiting.' : 'Nobody is waiting on a reply.') : tab === 'parked' ? 'Nothing is snoozed or marked handled.' : tab === 'archived' ? 'Nothing archived. Archive a thread from its action row (a) — it comes back if the guest writes again.' : tab === 'unread' ? 'All read.' : tab === 'calls' ? 'No old calls.' : 'Nothing here.'}{refineN > 0 && shown.length === 0 && base.length > 0 ? <> · <button onClick={clearRefine} className="font-semibold text-brand-700 hover:underline">clear the filters</button></> : null}</LeanEmpty>
         ) : (
           <ul className="rounded-2xl border border-line bg-white divide-y divide-line/70 overflow-hidden">
             {shown.map((it, i) => {
@@ -311,12 +320,14 @@ function MarkTags({ mark }: { mark: Mark }) {
  * ("Guest", a teammate's name, "Auto" for a Guesty template, "Note"), so the list reads as a
  * conversation instead of a column of unattributed text.
  */
-function Line({ href, name, unit, tags, who, whoTone, preview, bold, at, urgent, onOpen, openKey, active, flash, head }: {
+function Line({ href, name, unit, tags, who, whoTone, preview, bold, at, urgent, onOpen, openKey, active, flash, head, aside }: {
   href: string; name: string; unit: string; tags: ReactNode; who: string; whoTone: 'guest' | 'team' | 'auto' | 'note'; preview: string; bold: boolean; at: string | null
   /** Waiting on us: a red bar down the left edge of the row (Jon, 2026-10-01). */
   urgent?: boolean; onOpen?: (key: string) => void; openKey: string; active?: boolean; flash?: boolean
   /** A queue heading drawn above this row. */
   head?: string
+  /** A control beside the row (outside its link), e.g. Call back. */
+  aside?: ReactNode
 }) {
   const whoCls = whoTone === 'guest' ? 'text-sky-700' : whoTone === 'team' ? 'text-emerald-700' : 'text-slate-500'
   return (
@@ -339,6 +350,7 @@ function Line({ href, name, unit, tags, who, whoTone, preview, bold, at, urgent,
             <span className={'min-w-0 truncate text-[12.5px] ' + (bold ? 'text-ink' : 'text-ink/70')}>{preview || <span className="italic opacity-60">(no text)</span>}</span>
           </div>
         </Link>
+        {aside ? <div className="absolute right-3 sm:right-4 bottom-2">{aside}</div> : null}
       </div>
     </li>
   )
@@ -406,9 +418,11 @@ const PhoneLine = memo(function PhoneLine({ t, unit, onOpen, openKey, active, fl
       who={t.lastKind === 'call' ? 'Call' : t.lastKind === 'voicemail' ? 'Voicemail' : (t.awaiting ? (t.guestName ? t.guestName.split(' ')[0] : 'Guest') : 'Text')} whoTone={t.awaiting ? 'guest' : 'note'}
       preview={t.preview || ''} bold={t.unread || (t.awaiting && !parked)}
       at={t.lastAt || null}
+      aside={t.awaiting && t.lastKind !== 'sms' ? <a href={telHref(t.number)} title={'Call ' + t.display + ' back from your phone'} className="inline-flex items-center gap-1 h-7 px-2 rounded-lg border border-line bg-white text-[11.5px] font-semibold text-ink hover:bg-app"><PhoneCall size={11} /> Call back</a> : null}
       tags={<>
         <Tag title={`Talkroute · ${t.display}${counts ? ' · ' + counts : ''}`}><Icon size={10} className="inline -mt-px mr-0.5" />{label}</Tag>
         {!t.reservationId && <Tag title="No booking has this phone number">Unmatched</Tag>}
+        {t.calledBack && <Tag tone="emerald" title="We wrote to this guest in Guesty after the call">Answered in Guesty</Tag>}
         {t.awaiting && !parked && <Tag tone="rose" title="Latest is from the guest — a text, a voicemail or a missed call">Needs reply</Tag>}
         <MarkTags mark={mark} />
         {t.unread && <Tag tone="brand">Unread</Tag>}

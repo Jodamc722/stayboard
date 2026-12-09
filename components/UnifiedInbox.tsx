@@ -48,7 +48,6 @@ const money = (n?: number | null, cur?: string | null) => n == null ? null : new
 const ACT = 'inline-flex shrink-0 whitespace-nowrap items-center justify-center gap-1.5 min-h-[36px] px-2.5 rounded-lg border text-[12px] font-semibold disabled:opacity-50 '
 const ACT_PLAIN = ACT + 'border-line bg-white text-ink hover:bg-app'
 // Secondary actions are icons that say what they do on hover (the lean rule) — one row, not two.
-const ACT_ICON = ACT + 'border-line bg-white text-ink hover:bg-app w-9 px-0'
 const ICON_LINK = 'h-7 w-7 rounded-lg inline-flex items-center justify-center text-muted hover:text-ink hover:bg-app'
 const SNOOZES: [SnoozeChoice, string][] = [['1h', '1 hour'], ['3h', '3 hours'], ['evening', 'This evening'], ['tomorrow', 'Tomorrow 8am']]
 
@@ -314,22 +313,22 @@ export function UnifiedInbox(props: {
                 <div className="flex items-center gap-1 overflow-x-auto -mx-1 px-1 pb-0.5">
                   <button onClick={() => select('')} className={ACT_PLAIN + ' lg:hidden'} aria-label="Back to all conversations"><ArrowLeft size={15} /> Inbox</button>
                   {cur.archived
-                    ? <button onClick={() => act('unarchive')} disabled={!!acting} className={ACT_ICON} title="Unarchive — bring this thread back into the lists (a)" aria-label="Unarchive"><ArchiveRestore size={15} /></button>
+                    ? <button onClick={() => act('unarchive')} disabled={!!acting} className={ACT_PLAIN} title="Unarchive — bring this thread back into the lists (a)"><ArchiveRestore size={13} /> Unarchive</button>
                     : cur.done
                     ? <button onClick={() => act('reopen')} disabled={!!acting} className={ACT_PLAIN} title="Put this thread back in Needs reply (e)"><RotateCcw size={13} /> Back to the queue</button>
                     : <button onClick={() => act('done')} disabled={!!acting} className={ACT + 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'} title={(waitingNow ? 'The guest’s last message needs no answer' : 'Mark this thread handled') + ' — it leaves Needs reply for everyone and comes back if the guest writes again (e)'}><CheckCheck size={13} /> Done</button>}
                   {cur.snoozed
                     ? <button onClick={() => act('unsnooze')} disabled={!!acting} className={ACT + 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'} title="Snoozed — wake this thread now (s)"><AlarmClock size={13} /> Wake</button>
-                    : <button onClick={() => setMenu(m => (m === 'snooze' ? '' : 'snooze'))} disabled={!!acting || cur.done} aria-expanded={menu === 'snooze'} className={ACT_ICON} title="Snooze — hide it from Needs reply for a while; it comes back sooner if the guest writes again (s = 3 hours)" aria-label="Snooze"><AlarmClock size={15} /></button>}
+                    : <button onClick={() => setMenu(m => (m === 'snooze' ? '' : 'snooze'))} disabled={!!acting || cur.done} aria-expanded={menu === 'snooze'} className={ACT_PLAIN} title="Snooze — hide it from Needs reply for a while; it comes back sooner if the guest writes again (s = 3 hours)"><AlarmClock size={13} /> Snooze</button>}
                   {mine
                     ? <button onClick={() => act('unassign')} disabled={!!acting} className={ACT + 'border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100'} title="You have this thread — tap to let it go (m)"><UserCheck size={13} /> Mine</button>
                     : <button onClick={() => act('assign')} disabled={!!acting} className={ACT_PLAIN} title={(cur.assignee ? 'With ' + cur.assigneeName + ' — take it yourself' : 'Take this thread, so the desk can see it is yours') + ' (m)'}><UserCheck size={13} /> {cur.assignee ? 'With ' + cur.assigneeName.split(' ')[0] : 'Take it'}</button>}
-                  {!cur.archived && <button onClick={() => act('archive')} disabled={!!acting} className={ACT_ICON} title="Archive — out of every list (Archived tab keeps it) until the guest writes again (a)" aria-label="Archive"><Archive size={15} /></button>}
-                  <button onClick={openHand} disabled={!!acting} aria-expanded={menu === 'hand'} className={ACT_ICON} title="Hand to a teammate — they get a line in their Messages with a link to it" aria-label="Hand to a teammate"><UserPlus size={15} /></button>
-                  <button onClick={newTask} className={ACT_ICON} title="New task — a field task on this unit; you choose the type and who before it is created (t)" aria-label="New task"><ClipboardList size={15} /></button>
-                  <Link href={glitchHref} className={ACT_ICON} title="File a glitch for this stay — opens a new card with the booking and unit filled in" aria-label="File a glitch"><AlertTriangle size={15} /></Link>
-                  <button onClick={() => popOut(open)} className={ACT_ICON + ' hidden lg:inline-flex'} title="Pop out — the thread floats over every page, so you can look things up and keep replying" aria-label="Pop out"><PictureInPicture2 size={15} /></button>
-                  <button onClick={() => setMenu(m => (m === 'keys' ? '' : 'keys'))} aria-expanded={menu === 'keys'} className={ACT_ICON + ' hidden lg:inline-flex ml-auto'} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"><Keyboard size={15} /></button>
+                  {!cur.archived && <button onClick={() => act('archive')} disabled={!!acting} className={ACT_PLAIN} title="Archive — out of every list (Archived tab keeps it) until the guest writes again (a)"><Archive size={13} /> Archive</button>}
+                  <button onClick={openHand} disabled={!!acting} aria-expanded={menu === 'hand'} className={ACT_PLAIN} title="Hand to a teammate — they get a line in their Messages with a link to it"><UserPlus size={13} /> Hand to</button>
+                  <button onClick={newTask} className={ACT_PLAIN} title="New task — a field task on this unit; you choose the type and who before it is created (t)"><ClipboardList size={13} /> Task</button>
+                  <Link href={glitchHref} className={ACT_PLAIN} title="File a glitch for this stay — opens a new card with the booking and unit filled in"><AlertTriangle size={13} /> Glitch</Link>
+                  <button onClick={() => popOut(open)} className={ACT_PLAIN + ' hidden lg:inline-flex'} title="Pop out — the thread floats over every page, so you can look things up and keep replying"><PictureInPicture2 size={13} /> Pop out</button>
+                  <button onClick={() => setMenu(m => (m === 'keys' ? '' : 'keys'))} aria-expanded={menu === 'keys'} className={ACT_PLAIN + ' hidden lg:inline-flex ml-auto'} title="Keyboard shortcuts (?)"><Keyboard size={13} /> Shortcuts</button>
                 </div>
                 {menu === 'snooze' && (
                   <div className="mt-1.5 flex items-center gap-1.5 flex-wrap rounded-xl border border-line bg-white p-2">

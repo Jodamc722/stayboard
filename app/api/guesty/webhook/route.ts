@@ -83,6 +83,10 @@ export async function POST(req: NextRequest) {
     const convId = await conversationFor(body)
     if (!convId) return NextResponse.json({ ok: true, skipped: 'no conversation' })
     await Promise.all([syncMessages(convId), syncConversationById(convId).catch(() => false)])
+    // QUEUE TRUTH (Inbox audit, 2026-12-09): "waiting" and the reply clock are the thread's stats, and only this
+    // refresh moves them. Without it a guest who wrote (or a reply we sent) changed Needs reply only at the
+    // :10/:40 cron. Both events: a guest message starts the clock, our reply stops it.
+    try { const { refreshConversationStats } = await import('@/lib/response-times'); await refreshConversationStats(convId) } catch { /* the cron catches up */ }
     await bumpInbox('guesty-webhook')
     // A guest wrote: tell whoever should know. Our own replies and Guesty's templates tell no one.
     const fromGuest = /messageReceived/i.test(event) && /guest/i.test(String(body?.message?.type || 'fromGuest')) && !/owner/i.test(String(body?.conversation?.conversationWith || ''))
