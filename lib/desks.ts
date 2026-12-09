@@ -110,6 +110,7 @@ export const DESKS: Desk[] = [
     views: [
       { to: '/plan', label: 'Ops board', hint: 'Every unit’s work today against the 4pm deadline; assign and add tasks' },
       { to: '/schedule', label: 'Schedule', hint: 'Turnovers by day: stage, assign and push to Breezeway' },
+      { to: '/task-questions', label: 'Staff questions', hint: 'Crew questions tagged @Stay Help on Breezeway tasks: draft, approve and post the answer' },
       // Scheduling sits together (Jon, 2026-09-30: "Scheduler — all the scheduling features").
       // OFF THE SIDEBAR 2026-12-07 (Jon: "get rid of open and close and week plan"). Still a page: in Jump and
       // at its link, and the Scheduler's week draft covers the planning.
