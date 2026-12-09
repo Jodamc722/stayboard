@@ -15,7 +15,7 @@ export default function ToolsIndex() {
       <div style={{ maxWidth: 980, margin: '0 auto' }}>
         <img src="/stay-logo.png" alt="Stay Hospitality" style={{ height: 34 }} />
         <h1 style={{ font: '400 48px/1.05 "Instrument Serif", Georgia, serif', margin: '40px 0 10px', letterSpacing: '-0.01em' }}>Free tools for <em>rental owners</em></h1>
-        <p style={{ fontSize: 16, color: '#3A3B40', maxWidth: '52ch', lineHeight: 1.55, margin: 0 }}>Three calculators from the team that runs 500+ homes across Miami-Dade and Broward. No account needed.</p>
+        <p style={{ fontSize: 16, color: '#3A3B40', maxWidth: '52ch', lineHeight: 1.55, margin: 0 }}>Three calculators from the team that runs 450+ units across Miami-Dade and Broward. No account needed.</p>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16, marginTop: 32 }}>
           {TOOL_KEYS.map(k => (
             <Link key={k} href={'/tools/' + k} style={{ background: '#fff', border: '1px solid #E4E2DD', borderRadius: 16, padding: 22, textDecoration: 'none', color: '#101114' }}>

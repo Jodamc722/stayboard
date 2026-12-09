@@ -81,7 +81,7 @@ const aOwner = (g: G, event: string, date: string, hook: string): Angle => ({ ke
   { kind: 'checks', head: 'Ready **before the rush**', sub: 'What we have done by now', items: [event + ' priced months ahead', 'Minimum stays tuned for the week', 'Live on every channel', 'Cleaned and inspected before arrival'], q: 'living room', dur: 4, tr: 'crosszoom' },
   hub('Seen by **everyone coming.**'),
   nick()],
-  flyer: poster(hook, 'We price the big dates months ahead — and review them every day', 'Priced daily · 40+ channels · in-house team', NICK, 'band', 'building exterior', g.F) })
+  flyer: poster(hook, 'We price the big dates months ahead — and review them every day', 'Priced daily · 40+ platforms · in-house team', NICK, 'band', 'building exterior', g.F) })
 
 /** Angles for every other event on the calendar. */
 function eventAngles(m: Moment, when: string): Angle[] | null {
@@ -283,16 +283,16 @@ function angles(m: Moment, when: string): Angle[] | null {
         { kind: 'checks', head: 'Priced **before the rush**', sub: 'Reviewed every day after that', items: ['Art Basel Miami Beach', 'New Year’s Eve', 'The boat shows', 'Formula 1 Miami'], q: 'living room view', dur: 3.8, tr: 'crosszoom' },
         { kind: 'triad', head: 'How your rate **is set**', sub: '', items: ['Every day|A revenue manager on your calendar', 'The comp set|Your rate against the buildings around you', 'The big dates|Captured months ahead'], q: 'bedroom', n: 4, dur: 4.2, tr: 'push' },
         nick()],
-        flyer: poster('The big dates are **priced months ahead.**', 'Art Basel · New Year’s Eve · the boat shows · Formula 1', 'Priced daily · 40+ channels · in-house team', NICK, 'band', 'rooftop pool city view', F) },
+        flyer: poster('The big dates are **priced months ahead.**', 'Art Basel · New Year’s Eve · the boat shows · Formula 1', 'Priced daily · 40+ platforms · in-house team', NICK, 'band', 'rooftop pool city view', F) },
       { key: 'ready', name: 'Is your calendar ready?', pitch: 'A direct question to owners who manage it themselves', post: [
         { kind: 'kinetic', head: 'Is your calendar **ready?**', sub: '', items: [], q: 'city view', dur: 3 },
         { kind: 'checks', head: 'Before **Basel week**', sub: 'What we have done by now', items: ['Rates set for the big dates', 'Minimum stays tuned', 'Live on every channel', 'Cleaned and inspected before arrival'], q: 'living room', dur: 4, tr: 'crosszoom' },
         hub('Seen by **every traveller coming.**'),
         nick()],
-        flyer: poster('Basel is coming. **Is your calendar ready?**', 'We price the big dates months ahead — and review them every day', 'Priced daily · 40+ channels · in-house team', NICK, 'dark', 'city view', F) },
+        flyer: poster('Basel is coming. **Is your calendar ready?**', 'We price the big dates months ahead — and review them every day', 'Priced daily · 40+ platforms · in-house team', NICK, 'dark', 'city view', F) },
       { key: 'channels', name: 'Sold everywhere at once', pitch: 'The channels, by name — where the bookings come from', post: [
         { kind: 'beats', head: 'One listing.\n**Every channel.**\nEvery day.', sub: '', items: [], q: 'building exterior', dur: 3.8 },
-        hub('40+ channels. **One calendar.**'),
+        hub('40+ platforms. **One calendar.**'),
         { kind: 'roles', head: 'Run by **our own team**', sub: 'Revenue, guest care, housekeeping and maintenance', items: ['Revenue', 'Guest care', 'Housekeeping', 'Maintenance'], q: 'kitchen', dur: 3.6, tr: 'push' },
         nick()],
         flyer: poster('Airbnb. Vrbo. Booking.com. **And 40 more.**', 'Your listing on every channel, from one calendar', 'Priced daily · in-house team', NICK, 'band', 'building exterior', F) },
@@ -301,7 +301,7 @@ function angles(m: Moment, when: string): Angle[] | null {
         { kind: 'curve', head: 'Priced to **convert**', sub: 'Basel week', items: ['Priced ahead', 'Ranked higher', 'Booked sooner'], q: 'living room', dur: 4.2, tr: 'crosszoom' },
         { kind: 'tilegrid', head: 'Basel-**ready**', sub: 'What we handle', items: ['Pricing', 'Photos', 'Channels', 'Cleaning', 'Guest care', 'Check-in'], q: 'bedroom', dur: 4, tr: 'push' },
         nick()],
-        flyer: poster('Art Basel is **the week owners wait for.**', 'We make sure your unit is priced for it, months ahead', 'Priced daily · 40+ channels · in-house team', NICK, 'gallery', 'aerial', F) },
+        flyer: poster('Art Basel is **the week owners wait for.**', 'We make sure your unit is priced for it, months ahead', 'Priced daily · 40+ platforms · in-house team', NICK, 'gallery', 'aerial', F) },
     ]
     // ─────────────────────────────── OWNERS: YEAR-END THANK-YOU ───────────────────────────────
     // A THANK-YOU IS A YEAR IN REVIEW, NOT A BRAG (Jon, 2026-11-13: "Hey, we built a big business for you. It's stupid …
@@ -335,18 +335,18 @@ function angles(m: Moment, when: string): Angle[] | null {
         { kind: 'checks', head: 'Every listing, **rebuilt**', sub: 'Every three months, not once', items: ['New photos, best first', 'Copy that sells the stay', 'Amenities audited on every channel', 'Pricing reviewed every day'], q: 'bedroom', dur: 3.8, tr: 'crosszoom' },
         hub('Then live on **every channel.**'),
         nick('pool')],
-        flyer: poster('New year, **new photos.**', 'Every listing refreshed every three months', 'Priced daily · 40+ channels · in-house team', NICK, 'band', 'living room', F) },
+        flyer: poster('New year, **new photos.**', 'Every listing refreshed every three months', 'Priced daily · 40+ platforms · in-house team', NICK, 'band', 'living room', F) },
       { key: 'rebuilt', name: 'Your listing, rebuilt', pitch: 'Before → after, the way a listing actually changes', post: [
         { kind: 'kinetic', head: 'Tired **listing?**', sub: '', items: [], q: 'bedroom', dur: 2.8 },
         { kind: 'beforeafter', head: 'Your listing, **rebuilt.**', sub: 'Same unit, the old photos', items: ['New photos', 'New title', 'Every channel'], q: 'living room', n: 7, dur: 5, tr: 'crosszoom' },
         nick()],
-        flyer: poster('Same unit. **A whole new listing.**', 'Photos, copy and amenities rebuilt every three months', 'Priced daily · 40+ channels · in-house team', NICK, 'gallery', 'living room', F) },
+        flyer: poster('Same unit. **A whole new listing.**', 'Photos, copy and amenities rebuilt every three months', 'Priced daily · 40+ platforms · in-house team', NICK, 'gallery', 'living room', F) },
       { key: 'switch', name: 'New year, new manager?', pitch: 'A straight question for unhappy owners', post: [
         { kind: 'beats', head: 'New year.\n**New manager?**', sub: '', items: [], q: 'building exterior', dur: 3.4 },
-        { kind: 'tiles', head: 'Why owners **switch**', sub: 'Miami · Fort Lauderdale · Pompano · Palm Beach', items: ['500+|listings', '10|years', '4.6|guest rating', '1,000,000+|guests hosted'], q: 'pool', dur: 4, tr: 'push' },
+        { kind: 'tiles', head: 'Why owners **switch**', sub: 'Miami · Fort Lauderdale · Pompano · Palm Beach', items: ['15%|management fee', '450+|units', '40+|platforms'], q: 'pool', dur: 4, tr: 'push' },
         hub('And sold on **every channel.**'),
         nick()],
-        flyer: poster('New year. **New manager?**', 'More bookings, a lower fee, one complete team', 'Priced daily · 40+ channels · in-house team', NICK, 'dark', 'building exterior', F) },
+        flyer: poster('New year. **New manager?**', 'One 15% fee, 40+ platforms, a local team', 'Priced daily · 40+ platforms · in-house team', NICK, 'dark', 'building exterior', F) },
     ]
   }
   return null
@@ -395,7 +395,7 @@ function momentAnglesRaw(m: Moment, when: string): Angle[] {
       { kind: 'triad', head: 'What **' + base + '** means for your unit', sub: '', items: ['Priced ahead|The date captured months early', 'Every channel|In front of everyone coming', 'Ready on the day|Cleaned and inspected by our team'], q: 'living room', n: 4, dur: 4.2, tr: 'crosszoom' },
       hub('Seen on **every channel.**'),
       nick()],
-      flyer: poster(m.headline, m.sub, 'Priced daily · 40+ channels · in-house team', NICK, 'band', m.photo || 'building exterior', F) }]
+      flyer: poster(m.headline, m.sub, 'Priced daily · 40+ platforms · in-house team', NICK, 'band', m.photo || 'building exterior', F) }]
   }
   const g = GUEST[m.key] || { rows: ['Room to spread out', 'A full kitchen', 'Cleaned and inspected by our team'], cta: 'Book **direct.**' }
   const nm = m.name.replace(/ (weekend|week|season)$/i, '').replace(/ \(.*\)$/, '')
