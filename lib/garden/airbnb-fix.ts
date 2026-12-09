@@ -61,6 +61,12 @@ export async function assignVirtual(reservationID: string, dry: boolean, opts: {
   // a reinstate that got its room but not its check-in finishes from there
   if (reinstate && assigned.length) {
     const has = assigned.map((a: any) => s(a.roomName || a.roomID)).join(', ')
+    // virtual rooms only (Jon's rule): a stay Cloudbeds put on a physical room is reported, never checked in there,
+    // because a check-in on a physical door can tie a lock code to it (Security, PR 190)
+    const all = await getRooms()
+    const typeOf = (a: any) => s(all.find(r => r.id === s(a.roomID))?.roomType || a.roomTypeName)
+    const physical = assigned.filter((a: any) => !VIRTUAL_TYPE_RE.test(typeOf(a).trim()))
+    if (physical.length) return { ok: false, error: `not reinstated: it sits on ${physical.map((a: any) => `${s(a.roomName || a.roomID)} (${typeOf(a) || 'unknown type'})`).join(', ')}, not a virtual room; move it to its virtual room by hand first` }
     const steps = `${/no.?show/.test(status) ? 'confirmed → ' : ''}checked_in${reinstate.out ? ' → checked_out' : ''}`
     if (dry) return { ok: true, dry: true, plan: { reservationID: id, status, room: has, reinstate: `${status} → ${steps} (room already on it)` } }
     const notes: string[] = []
