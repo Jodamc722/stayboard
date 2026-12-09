@@ -122,6 +122,43 @@ export function inboxVersion(data: InboxData): string {
   return createHash('sha1').update(JSON.stringify([data.items, data.unitById, data.waiting, data.lastResponderById, data.state])).digest('hex').slice(0, 16)
 }
 
+/**
+ * THE BADGE COUNT, WITHOUT THE INBOX (inbox plan, Phase 0, 2026-12-09). The floating inbox asks every two minutes
+ * in every open tab, and it used to run the whole loadInbox (newest messages, bookings, listings, previews) to
+ * return two numbers. The same two numbers come from four small reads: the waiting set (the same awaitingSet
+ * and channel-notice filter the page uses), the marks, the newest 100 threads' unread counts, and phone threads.
+ * Same rules as the full count: archived never counts, and a done or snoozed thread does not count as waiting.
+ */
+export async function inboxCount(): Promise<{ reply: number; unread: number }> {
+  const sb = supabaseAdmin(), now = Date.now()
+  const [{ data: convos }, waitingAll, phone, state] = await Promise.all([
+    sb.from('guesty_conversations').select('id,last_message_at,unread_count').order('last_message_at', { ascending: false }).limit(100),
+    awaitingSet({ db: sb, now, includeParked: true }),
+    phoneThreads(sb),
+    readInboxState(),
+  ])
+  const real = await dropChannelNotices(sb, waitingAll.rows).catch(() => ({ rows: waitingAll.rows, dropped: 0 }))
+  const atOf: Record<string, string> = {}
+  for (const c of ((convos || []) as any[])) atOf[String(c.id)] = String(c.last_message_at || '')
+  let reply = 0, unread = 0
+  for (const r of real.rows) {
+    const id = String(r.conversation_id), e = effectiveState(state['g:' + id], markTime(atOf[id] || String(r.last_guest_at || ''), r.last_guest_at), now)
+    if (!e.archived && !e.done && !e.snoozed) reply++
+  }
+  for (const c of ((convos || []) as any[])) {
+    if (!((Number(c.unread_count) || 0) > 0)) continue
+    const id = String(c.id), w = real.rows.find(r => String(r.conversation_id) === id)
+    if (!effectiveState(state['g:' + id], markTime(String(c.last_message_at || ''), w?.last_guest_at), now).archived) unread++
+  }
+  for (const t of phone.list) {
+    const e = effectiveState(state['p:' + t.number], markTime(t.lastAt), now)
+    if (e.archived) continue
+    if (t.awaiting && !e.done && !e.snoozed) reply++
+    if (t.unread) unread++
+  }
+  return { reply, unread }
+}
+
 export async function loadInbox(): Promise<InboxData> {
   const supabase = createClient()
   const sb = supabaseAdmin()

@@ -56,6 +56,7 @@ export async function pullInboxLive(opts?: { budgetMs?: number; force?: boolean 
       try { await syncMessages(id); changed.push(id) } catch (e: any) { if (/rate|429/i.test(String(e?.message || e))) break }
     }
     if (changed.length) {
+      { const { bumpInbox } = await import('./inbox-stamp'); await bumpInbox('inbox-live') }
       try {
         const { refreshConversationStats } = await import('./response-times')
         for (const id of changed.slice(0, 15)) await refreshConversationStats(id)

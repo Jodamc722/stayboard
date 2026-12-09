@@ -691,7 +691,7 @@ function MatchUnits({ units, attachListingId, property, uLabel, onApply }: { uni
         <p className="text-ink mb-1.5">Found a Guesty listing for {found.length} of {left} {left === 1 ? 'unit' : 'units'}. Check them, then attach.</p>
         <ul className="mb-2 grid gap-0.5">{found.map(m => <li key={m.index}><b className="text-ink">{uLabel(m.index)}</b> <span className="text-muted">→ {m.nickname}</span></li>)}</ul>
         <div className="flex gap-3"><button type="button" onClick={() => { onApply(found); setFound(null) }} className="rounded-lg bg-ink text-white px-3 py-1.5 font-semibold">Attach {found.length === 1 ? 'it' : 'all ' + found.length}</button><button type="button" onClick={() => setFound(null)} className="font-semibold text-muted hover:text-ink">Cancel</button></div>
-      </> : <p className="text-muted">No sure match in Guesty for {property}. Attach each unit by hand, or sync listings first. <button type="button" onClick={() => setFound(null)} className="font-semibold text-ink">OK</button></p>}
+      </> : <p className="text-muted">Couldn’t find a clear match in Guesty for {property}. Attach each unit by hand, or sync listings first. <button type="button" onClick={() => setFound(null)} className="font-semibold text-ink">OK</button></p>}
     </div>
   )
 }

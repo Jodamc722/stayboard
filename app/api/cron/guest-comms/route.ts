@@ -16,6 +16,7 @@ import { eveGate } from '../../agent/route'
 import { refreshResponseStats } from '@/lib/response-times'
 import { recordRun } from '@/lib/automation-runs'
 import { requireCron, tooSoon } from '@/lib/cron-auth'
+import { bumpInbox } from '@/lib/inbox-stamp'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -69,6 +70,19 @@ async function run(req: NextRequest) {
   } catch (e: any) {
     out.responseTimesError = String(e?.message || e).slice(0, 200)
   }
+
+  // STALE EVE DRAFTS EXPIRE AFTER A DAY (inbox plan, Phase 0, 2026-12-09). A guest_draft still "proposed" 24 hours on
+  // answers a moment that has passed: 234 of them, back to Oct 10, sat in Decide. They are marked expired (kept,
+  // never deleted), the same way a newer draft on the same thread retires an older one.
+  try {
+    const { data: gone } = await supabaseAdmin().from('eve_actions')
+      .update({ status: 'expired', decided_by: 'eve', decided_at: new Date().toISOString(), result: { note: 'expired: a draft still waiting after 24 hours' } })
+      .eq('kind', 'guest_draft').eq('status', 'proposed').lt('created_at', new Date(Date.now() - 24 * 3600e3).toISOString()).select('id')
+    out.draftsExpired = (gone || []).length
+  } catch (e: any) { out.draftsExpiredError = String(e?.message || e).slice(0, 200) }
+
+  // The inbox's version stamp moves: the open pages re-read on their next 10-second check.
+  await bumpInbox('guest-comms')
 
   // Report the resulting freshness so this route is self-diagnosing — the whole failure mode last
   // time was that nobody could see the feed rotting.

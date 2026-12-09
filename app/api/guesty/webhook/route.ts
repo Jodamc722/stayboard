@@ -16,6 +16,7 @@ import { syncMessages, syncConversationById, guestyGet } from '@/lib/guesty'
 import { readInboxState } from '@/lib/inbox-state'
 import { notify } from '@/lib/notify'
 import { plainText } from '@/lib/message-text'
+import { bumpInbox } from '@/lib/inbox-stamp'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -82,6 +83,7 @@ export async function POST(req: NextRequest) {
     const convId = await conversationFor(body)
     if (!convId) return NextResponse.json({ ok: true, skipped: 'no conversation' })
     await Promise.all([syncMessages(convId), syncConversationById(convId).catch(() => false)])
+    await bumpInbox('guesty-webhook')
     // A guest wrote: tell whoever should know. Our own replies and Guesty's templates tell no one.
     const fromGuest = /messageReceived/i.test(event) && /guest/i.test(String(body?.message?.type || 'fromGuest')) && !/owner/i.test(String(body?.conversation?.conversationWith || ''))
     if (fromGuest) {

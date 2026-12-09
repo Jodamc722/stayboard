@@ -54,5 +54,6 @@ export async function updateThreadState(key: string, by: string, change: (cur: T
   else delete map[k]
   const w = await setSetting(KEY, { threads: prune(map, now) }, by)
   if (!w.ok) return { ok: false, error: w.error || 'Could not save that.' }
+  const { bumpInbox } = await import('./inbox-stamp'); await bumpInbox(by)
   return { ok: true, state: map[k] || null }
 }
