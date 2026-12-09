@@ -339,7 +339,8 @@ export function lintReply(text: string, r: { listing_name?: string | null; ratin
   const unit = String(r.listing_name || '').trim()
   if (unit.length >= 4 && t.toLowerCase().includes(unit.toLowerCase())) out.push({ key: 'unit', label: 'names the unit', block: false })
   const words = t.trim().split(/\s+/).length
-  if (words > 90) out.push({ key: 'long', label: words + ' words — long for a public reply', block: false })
+  // Low and mixed replies with a comment may run to ~110 words (Jon, review_voice: "longer, more thoughtful").
+  if (words > 130) out.push({ key: 'long', label: words + ' words — long for a public reply', block: false })
   if (!isLowReview(r.rating, r.channel) && Number(r.rating) >= 4.5 && /\b(sorry|apolog\w*)\b/i.test(t)) out.push({ key: 'sorry', label: 'apologises under a top score', block: false })
   out.push(...styleFlags(t))
   return out

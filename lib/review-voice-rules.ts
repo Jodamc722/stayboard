@@ -62,7 +62,7 @@ export function pickShape(input: { band: Band; review: unknown; hasName: boolean
   const complaint = input.band === 'mixed' || input.band === 'low'
   if (complaint) {
     const opts: Shape[] = [
-      { key: 'empathy-first', line: 'Open with one sincere sentence that we are sorry the stay was not what they hoped for, then the one thing we are doing.' },
+      { key: 'empathy-first', line: 'Open with empathy for what went wrong, in fresh words of your own that fit this guest (not a stock apology line), then the one specific thing we are doing.' },
       { key: 'topic-first', line: 'Open by naming the topic in their own nouns and the one thing we are doing about it, then one sentence of empathy. No thanks in the first sentence.' },
     ]
     if (/\b(?:great|good|nice|love|loved|clean|spacious|beautiful|amazing|perfect|location|view)\b/i.test(text)) {
