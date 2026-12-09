@@ -1,0 +1,79 @@
+// CLOUDBEDS' OWN AIRBNB IMPORTS, PUT RIGHT (Jon via Adam, 2026-12-09). Cloudbeds imports some Airbnb bookings itself
+// (confirmation codes 6XJ…): some land with no room, some with a $0 total. Two fixes, each with a dry run:
+//   assignVirtual(id)  → into the single room of its virtual room type ("1206", "6104 (Airbnb)"), never a physical room,
+//                        and never over another live reservation on that room
+//   settleToPayout(id) → a rate adjustment so the grand total = Guesty money.hostPayout for the same booking
+//                        (found by thirdPartyIdentifier = Guesty confirmation_code); works without garden_port
+// Rule: Airbnb / Guesty stays always go on virtual rooms, never physical (Adam, 2026-12-09).
+import { supabaseAdmin } from '../supabase-admin'
+import { cbGetV, cbPostV, getRooms, getReservations } from './cloudbeds'
+import { cbBlocks } from './calendar-link'
+
+const s = (v: any) => (v == null ? '' : String(v))
+const money = (v: any) => { const n = Number(v); return Number.isFinite(n) ? Math.round(n * 100) / 100 : null }
+const day = (v: any) => s(v).slice(0, 10)
+const DAY = 86400000
+const shift = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10)
+/** A per-room virtual type: its name is a room number, optionally with the channel ("1206", "6104 (Airbnb)"). */
+export const VIRTUAL_TYPE_RE = /^\d{3,4}[A-Za-z]?(\s*\([^)]*\))?$/
+
+async function readRes(id: string): Promise<any> { const { data } = await cbGetV<any>('v1.3', 'getReservation', { reservationID: id }); return data || {} }
+const isLive = (st: string) => !/cancel|no.?show/i.test(st)
+
+export async function assignVirtual(reservationID: string, dry: boolean) {
+  const id = s(reservationID).trim()
+  if (!id) return { ok: false, error: 'reservationID is required' }
+  const d = await readRes(id)
+  if (!d?.reservationID) return { ok: false, error: 'no such reservation in Cloudbeds' }
+  const status = s(d.status).toLowerCase()
+  if (!isLive(status)) return { ok: false, error: `the reservation is ${status}` }
+  const assigned = Array.isArray(d.assigned) ? d.assigned : []
+  const open = Array.isArray(d.unassigned) ? d.unassigned : []
+  if (assigned.length) return { ok: false, error: 'it already has a room: ' + assigned.map((a: any) => s(a.roomName || a.roomID)).join(', ') }
+  if (open.length !== 1) return { ok: false, error: open.length ? `it has ${open.length} rooms to place; only one is handled here` : 'Cloudbeds shows no room to place' }
+  const sub = open[0], typeId = s(sub.roomTypeID)
+  const ci = day(d.startDate || sub.startDate), co = day(d.endDate || sub.endDate)
+  const rooms = (await getRooms()).filter(r => r.roomTypeId === typeId)
+  const typeName = s(rooms[0]?.roomType || sub.roomTypeName)
+  if (rooms.length !== 1 || !VIRTUAL_TYPE_RE.test(typeName.trim())) return { ok: false, error: `room type "${typeName || typeId}" is not a one-room virtual type (${rooms.length} rooms); Airbnb stays only go on virtual rooms` }
+  const room = rooms[0]
+  // anyone else on that room for any of these nights (a stay that began up to 90 days before is caught too)
+  const near = await getReservations({ from: shift(ci, -90), to: shift(co, 90) })
+  const clash = near.filter(r => r.id !== id && isLive(r.status) && r.roomIds.includes(room.id) && s(r.checkIn) < co && s(r.checkOut) > ci)
+  if (clash.length) return { ok: false, error: 'another reservation is on that room for overlapping nights', clash: clash.map(r => ({ id: r.id, status: r.status, checkIn: r.checkIn, checkOut: r.checkOut })) }
+  // blocks are reported, not refused: the calendar link blocks virtual rooms for Guesty stays, which can be this very one
+  const blocks = (await cbBlocks(ci, shift(co, -1)).catch(() => [])).filter(b => b.roomIds.includes(room.id)).map(b => ({ id: b.id, reason: b.reason, start: b.start, end: b.end }))
+  const subId = s(sub.subReservationID)
+  const plan = { reservationID: id, code: s(d.thirdPartyIdentifier), checkIn: ci, checkOut: co, roomTypeID: typeId, roomType: typeName, roomID: room.id, room: room.name, subReservationID: subId || undefined, blocks }
+  if (dry) return { ok: true, dry: true, plan }
+  await cbPostV('v1.3', 'postRoomAssign', { reservationID: id, ...(subId ? { subReservationID: subId } : {}), newRoomID: room.id, roomTypeID: typeId })
+  const after = await readRes(id).catch(() => null)
+  const now: string[] = (Array.isArray(after?.assigned) ? after.assigned : []).map((a: any) => s(a.roomID))
+  const placed = now.includes(room.id)
+  return { ok: placed, plan, assigned: now, ...(placed ? {} : { error: 'Cloudbeds took the call but the room does not show on the reservation yet' }) }
+}
+
+export async function settleToPayout(reservationID: string, dry: boolean, by: string) {
+  const id = s(reservationID).trim()
+  if (!id) return { ok: false, error: 'reservationID is required' }
+  const d = await readRes(id)
+  if (!d?.reservationID) return { ok: false, error: 'no such reservation in Cloudbeds' }
+  const code = s(d.thirdPartyIdentifier).trim()
+  if (!code) return { ok: false, error: 'the reservation has no thirdPartyIdentifier to find it in Guesty' }
+  const { data } = await supabaseAdmin().from('guesty_reservations').select('id,confirmation_code,source,check_in,status,raw').eq('confirmation_code', code).limit(2)
+  const rows = (data || []) as any[]
+  if (rows.length !== 1) return { ok: false, error: rows.length ? `${rows.length} Guesty bookings have code ${code}` : `no Guesty booking with code ${code}` }
+  const g = rows[0], payout = money(g.raw?.money?.hostPayout)
+  if (payout == null) return { ok: false, error: `Guesty has no host payout on ${code}` }
+  const charged = money(d?.balanceDetailed?.grandTotal ?? d?.total)
+  if (charged == null) return { ok: false, error: 'Cloudbeds shows no total to adjust' }
+  const cut = Math.round((charged - payout) * 100) / 100
+  const channel = s(g.source || 'Airbnb').split(' (')[0]
+  const plan = { reservationID: id, code, guestyId: s(g.id), payout, charged, adjustment: cut, serviceDate: day(d.startDate || g.check_in) }
+  if (cut === 0) return { ok: true, dry, plan, note: 'already equal to the payout' }
+  if (dry) return { ok: true, dry: true, plan }
+  // Cloudbeds subtracts an adjustment's amount: a positive cut lowers the total, a negative one (a $0 total) raises it
+  await cbPostV('v1.3', 'postAdjustment', { reservationID: id, type: 'rate', amount: cut, notes: `Total = ${channel} payout $${payout.toFixed(2)} (Guesty ${code}), set by ${by}`, serviceDate: plan.serviceDate })
+  const after = await readRes(id).catch(() => null)
+  return { ok: true, plan, total: money(after?.balanceDetailed?.grandTotal ?? after?.total), balance: money(after?.balance) }
+}

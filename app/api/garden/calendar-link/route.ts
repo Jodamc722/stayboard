@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireGarden } from '@/lib/garden/access'
 import * as L from '@/lib/garden/calendar-link'
 import { portPlans, portOne, paymentMethods, portSettle, portRatePlan, ratePlans, portRebook, portNote } from '@/lib/garden/port'
+import { assignVirtual, settleToPayout } from '@/lib/garden/airbnb-fix'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -40,8 +41,11 @@ export async function POST(req: NextRequest) {
     if (op === 'port_rebook') return NextResponse.json(await portRebook(String(b?.guestyId || ''), by))
     if (op === 'port_note') return NextResponse.json(await portNote(String(b?.guestyId || '')))
     if (op === 'port_settle') return NextResponse.json(await portSettle(String(b?.guestyId || ''), by))
+    // Cloudbeds' own Airbnb imports: onto their virtual room, and the total to the Guesty payout (lib/garden/airbnb-fix)
+    if (op === 'assign_virtual') return NextResponse.json(await assignVirtual(String(b?.reservationID || ''), !!b?.dry))
+    if (op === 'settle_to_payout') return NextResponse.json(await settleToPayout(String(b?.reservationID || ''), !!b?.dry, by))
     if (op === 'port_methods') return NextResponse.json({ ok: true, ...(await paymentMethods()) })
-    if (op === 'port') return NextResponse.json(await portOne(String(b?.guestyId || ''), by, { dry: !!b?.dry, paymentType: b?.paymentType ? String(b.paymentType) : undefined, baseFallback: !!b?.baseFallback }))
+    if (op === 'port') return NextResponse.json(await portOne(String(b?.guestyId || ''), by, { dry: !!b?.dry, paymentType: b?.paymentType ? String(b.paymentType) : undefined, baseFallback: !!b?.baseFallback, fromToday: !!b?.fromToday }))
     if (op === 'status') { const r = await L.readRoom(room, from, to); return NextResponse.json({ ok: true, room: r.room, nights: r.nights, blocks: r.blocks, ms: Date.now() - t0 }) }
     if (op === 'reconcile') return NextResponse.json({ ok: true, ...(await L.reconcileRoom(room, from, to, by, !!b?.dry, undefined, { person: true })) })
     if (op === 'refresh') return NextResponse.json({ ok: true, ...(await L.reconcileLinked(by, L.HORIZON_DAYS, undefined, { person: true })), ms: Date.now() - t0 })
