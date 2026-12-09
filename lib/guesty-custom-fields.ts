@@ -53,7 +53,7 @@ export async function writeCustomFields(
   let existing: any[] = []
   try {
     // guestyFetch, not fetch: a 429 here is Guesty asking us to slow down, and it used to end the
-    // whole operation. Silvia lost a day of welcome calls to exactly this — read refused, so the
+    // whole operation. CCS lost a day of welcome calls to exactly this — read refused, so the
     // write never happened, so the call showed as never made.
     const r = await guestyFetch(
       BASE + '/reservations/' + encodeURIComponent(reservationId) + '?fields=customFields',

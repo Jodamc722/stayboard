@@ -1912,8 +1912,7 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
       pctOfManagementFee: pct(sup.payroll, managementFee),
       note: 'fixed cost — carried regardless of revenue',
     },
-    // CCS TEAM (Jon, 2026-08-24: "Field Coordinator part of CCS team, Karla, Silvia CCS team
-    // Manager"). Central coordination — same treatment as supervisors: fixed overhead carried
+    // CCS TEAM (Jon, 2026-08-24: field coordinators and the CCS team managers). Central coordination — same treatment as supervisors: fixed overhead carried
     // by management fees, never inside cost per clean, but inside the all-in line below.
     ccsTeam: {
       payroll: ccs.payroll,

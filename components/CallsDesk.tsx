@@ -157,7 +157,7 @@ const who = (e: string) => e ? (e.split('@')[0] || e) : ''
  *
  * A route that runs past its limit is answered by the platform with an HTML gateway page, not JSON.
  * `await r.json()` then throws a SyntaxError, and what reached the screen was "Unexpected token '<'"
- * — from a button the caller had just watched spin. Silvia, 2026-09-17: "it just sits there thinking
+ * — from a button the caller had just watched spin. CCS, 2026-09-17: "it just sits there thinking
  * for a moment and doesn't update."
  *
  * So: read the body once as text, parse it only if it is JSON, and otherwise say what happened and

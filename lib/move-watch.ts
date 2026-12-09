@@ -15,8 +15,8 @@
 //                      relocated / switched units, for a stay that is in-house or arriving within
 //                      3 days — a heads-up so the whole team knows, not only the person who did it
 // Each finding becomes a HANDOFF ALERT (lib/handoff-store raiseEveAlert): a banner on every
-// Lighthouse page until confirmed, and a post in #vr-customercareteam tagging Roberto, Karla and
-// Silvia. One alert per finding — the same conflict found on the next run does not post again.
+// Lighthouse page until confirmed, and a post in #vr-customercareteam tagging Roberto and
+// Karla. One alert per finding — the same conflict found on the next run does not post again.
 // Window: stays that are in-house or arrive in the next 14 days.
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'

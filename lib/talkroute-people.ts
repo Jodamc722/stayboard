@@ -2,7 +2,7 @@
 //
 // Talkroute does not hand us a user id on a call record. What it gives is a list of call EVENTS,
 // and for a call that involved one of our people the event carries a description of the device or
-// extension that took it — which on this account is a person's name or phone ("Silvia", "Jon's
+// extension that took it — which on this account is a person's name or phone ("Karla", "Jon's
 // cell"). So the caller is recovered from the events, then resolved to a real teammate two ways:
 //
 //   1. a MAP anyone can edit on the Talkroute panel: device text → teammate. Explicit beats clever.
@@ -159,7 +159,7 @@ export function callerNameOf(device: string, map: PeopleMap, people: TrPerson[])
   const d = norm(device)
   if (!d) return ''
   if (map[d]) return map[d]
-  // A mapped key that is a phrase inside the device text ("silvia" inside "silvia cell 305…").
+  // A mapped key that is a phrase inside the device text ("karla" inside "karla cell 305…").
   for (const [k, v] of Object.entries(map)) if (k.length >= 3 && d.indexOf(k) >= 0) return v
   for (const p of people) {
     const pl = norm(p.label)
