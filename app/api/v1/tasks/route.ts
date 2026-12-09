@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { v1Gate, json, todayET } from '@/lib/api-v1'
 import { dayRange, taskKind } from '@/lib/api-v1-range'
+import { cleanText } from '@/lib/api-v1-text'
 export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest) {
   const kind = String(q.get('kind') || '').toLowerCase()
   const db = supabaseAdmin()
   const { data } = await db.from('breezeway_tasks_sync')
-    .select('id,name,type_department,status,scheduled_date,started_at,finished_at,finished_by_id,finished_by_name,assignees,total_time,total_minutes,reference_property_id,linked_reservation_id,report_url')
+    .select('id,name,type_department,status,scheduled_date,started_at,finished_at,finished_by_id,finished_by_name,assignees,total_time,total_minutes,reference_property_id,linked_reservation_id')
     .gte('scheduled_date', r.from).lte('scheduled_date', r.to).order('scheduled_date').limit(5000) // deliberate cap: 31 days × ~150 tasks a day
   let rows = (data as any[]) || []
   if (kind) rows = rows.filter(t => taskKind(t.type_department, t.name) === kind)
@@ -29,13 +30,12 @@ export async function GET(req: NextRequest) {
   for (let i = 0; i < lids.length; i += 300) { const { data: l } = await db.from('guesty_listings').select('id,nickname').in('id', lids.slice(i, i + 300)); for (const x of (l as any[]) || []) nick.set(String(x.id), String(x.nickname || '')) }
   for (let i = 0; i < rids.length; i += 300) { const { data: c } = await db.from('guesty_reservations').select('id,confirmation_code').in('id', rids.slice(i, i + 300)); for (const x of (c as any[]) || []) conf.set(String(x.id), String(x.confirmation_code || '')) }
   const out = rows.map(t => ({
-    id: t.id, name: t.name, kind: taskKind(t.type_department, t.name), department: t.type_department, status: t.status, date: t.scheduled_date,
+    id: t.id, name: cleanText(t.name), kind: taskKind(t.type_department, t.name), department: t.type_department, status: t.status, date: t.scheduled_date,
     startedAt: t.started_at, finishedAt: t.finished_at, minutes: t.total_minutes, finishedBy: t.finished_by_name, finishedById: t.finished_by_id,
     assignees: Array.isArray(t.assignees) ? t.assignees.map((a: any) => a?.name).filter(Boolean) : [],
     assigneeIds: Array.isArray(t.assignees) ? t.assignees.map((a: any) => a?.id).filter((x: any) => x != null) : [],
     listingId: t.reference_property_id, unit: t.reference_property_id ? nick.get(String(t.reference_property_id)) || null : null,
     reservationId: t.linked_reservation_id, confirmation: t.linked_reservation_id ? conf.get(String(t.linked_reservation_id)) || null : null,
-    reportUrl: t.report_url || null,
   }))
   return json(out, { from: r.from, to: r.to, ...(r.from === r.to ? { date: r.from } : {}), count: out.length })
 }
