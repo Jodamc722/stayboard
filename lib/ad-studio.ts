@@ -275,11 +275,11 @@ export function scriptPrompt(input: { prompt: string; seconds: number; format: s
   const rules = guests ? `HOUSE STYLE FOR GUEST ADS:
 - Warm, visual, inviting — sell the stay and the place, not the company. Short lines.
 - Never promise a price, discount, "best rate", free night or availability. No phone number, never "call us" or "text us".
-- End on a "cta" scene whose first row is "Book at stay-hospitality.com" (a second row may carry "Rated 4.6 out of 5 by our guests").
+- End on a "cta" scene whose first row is "Book at stay-hospitality.com".
 - Do NOT use the "contact" kind (that is the owner sales card) and do not mention fees, owners, revenue, Lighthouse or channels.` : `HOUSE STYLE (Jon's standing rules):
 - Tight, professional, warm. One short spoken line per scene. Plain words, no hype, no em dashes.
-- Say "listings", not "homes", for the portfolio count. Say "40+ channels".
-- Results: "owners who switch to Stay earn more" — no number. The fee is "lower" — no number.
+- Say "450+ units" for the portfolio count, never "homes". Say "40+ platforms" and name them: Airbnb, Vrbo, Booking.com, Expedia, Marriott, Blueground, stay-hospitality.com.
+- The fee is "a 15% management fee" ("no setup or monthly fees" may follow). Never compare us with other managers ("lower fee", "earn more"); no revenue numbers. No guest rating, guests hosted or years in business.
 - Lighthouse spots issues and automates work; it does not produce the owner report.
 - An ad for owners who are NOT yet with us ends on a contact scene (kind "contact") whose line asks them to book a call with Nick and reads his number 651-200-8283. A message to CURRENT owners never does (see THE STORY).`
   return `You write short video ads for Stay Hospitality and lay them out as scenes for an ad editor. They run on Instagram, Facebook and the web.
@@ -521,7 +521,7 @@ export function scenePrompt(p: AdProject, index: number, ask: string, props?: st
 FACTS YOU MAY USE (never invent numbers, prices, fees or promises):
 ${withProps(guests ? GUEST_FACTS : HOUSE_FACTS, props)}
 
-RULES: one short spoken line ("vo", about 2.5 words a second), a short on-screen headline ("head", **accent** on one or two words, \\n for a new line). Never put "Salato" or "Pompano Beach" in "vo". ${guests ? 'Guest ad: no prices, no "call us"; a closing scene is kind "cta" with row 1 "Book at stay-hospitality.com".' : 'Owner ad: "listings" not "homes", "40+ channels", no fee or revenue numbers; Lighthouse does not do the owner report.'}
+RULES: one short spoken line ("vo", about 2.5 words a second), a short on-screen headline ("head", **accent** on one or two words, \\n for a new line). Never put "Salato" or "Pompano Beach" in "vo". ${guests ? 'Guest ad: no prices, no "call us"; a closing scene is kind "cta" with row 1 "Book at stay-hospitality.com".' : 'Owner ad: "450+ units" (never "homes"), "40+ platforms", the 15% fee is allowed, no revenue numbers and no comparison with other managers; Lighthouse does not do the owner report.'}
 
 SCENE KINDS:
 ${kinds}
@@ -600,7 +600,7 @@ FACTS (never invent numbers, prices, fees or promises):
 ${withProps(guests ? GUEST_FACTS : HOUSE_FACTS, props)}
 A property name from that list is a real place, never "invented". Amenities shown in a property's photos are real for that property; the "many / not every stay" caution applies only to portfolio-wide claims.
 
-HOUSE RULES: ${guests ? 'no prices, no "call us"; ends on Book at stay-hospitality.com.' : '"listings" not "homes", "40+ channels", no fee or revenue numbers, ends on a call with Nick.'} Never "Salato" or "Pompano Beach" in a spoken line. Headlines in sentence case, 2 to 8 words, the key word marked **like this**. The hook (scene 1) must work in 1.5 seconds with the sound off.
+HOUSE RULES: ${guests ? 'no prices, no "call us"; ends on Book at stay-hospitality.com.' : '"450+ units" (never "homes"), "40+ platforms", the 15% fee is allowed, no revenue numbers and no comparison with other managers, ends on a call with Nick.'} Never "Salato" or "Pompano Beach" in a spoken line. Headlines in sentence case, 2 to 8 words, the key word marked **like this**. The hook (scene 1) must work in 1.5 seconds with the sound off.
 
 THE AD (${p.format}, about ${seconds.toFixed(0)} s, look "${p.look || 'stay'}"):
 ${p.scenes.map((s, i) => `${i + 1}. [${s.kind}] head: ${JSON.stringify(s.head)} | sub: ${JSON.stringify(s.sub)} | vo: ${JSON.stringify(s.vo)}${s.items.length ? ' | rows: ' + JSON.stringify(s.items) : ''}${s.badge ? ' | badge: ' + s.badge : ''}`).join('\n')}

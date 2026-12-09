@@ -127,7 +127,7 @@ export type AdScene = {
   /** On-screen headline. Wrap a word in **double stars** to give it the accent colour. A newline forces a break. */
   head: string
   sub: string
-  /** Per-kind rows: stats "500+|listings", cards "Priced daily|Dedicated revenue managers", feed/checks "Title|detail". */
+  /** Per-kind rows: stats "450+|units", cards "Priced daily|Dedicated revenue managers", feed/checks "Title|detail". */
   items: string[]
   /** Photo URLs (Guesty / Cloudinary), drawn through the same-origin image proxy. */
   photos: string[]
@@ -350,7 +350,7 @@ export const KINDS: { kind: AdKind; label: string; hint: string }[] = [
   { kind: 'photo', label: 'Photo', hint: 'One photo full-bleed, headline in the lower third.' },
   { kind: 'wall', label: 'Montage', hint: 'Full-screen photos one after another in quick cuts (2 to 5 photos), headline holds over them. Never a grid.' },
   { kind: 'cards', label: 'Three beats', hint: 'Three full-screen moments one after another, each with its own big title. Rows: Title|line' },
-  { kind: 'stats', label: 'Numbers', hint: 'Figures that count up. Rows: 500+|listings' },
+  { kind: 'stats', label: 'Numbers', hint: 'Figures that count up. Rows: 450+|units' },
   { kind: 'feed', label: 'Live feed', hint: 'Cards that slide in, like Lighthouse at work. Rows: Title|detail' },
   { kind: 'checks', label: 'Checklist', hint: 'Items that tick off, beside a photo. Rows: item' },
   { kind: 'rise', label: 'Results', hint: 'Headline with a rising line. Rows become chips.' },
@@ -362,7 +362,7 @@ export const KINDS: { kind: AdKind; label: string; hint: string }[] = [
   { kind: 'cta', label: 'Book now', hint: 'Guest end card / social post: photo, headline, a button. Row 1 is the button text.' },
   // Pro designs — the twelve from the two sales videos (2026-11-04), editable here.
   { kind: 'beats', label: 'Beat lines', hint: 'Pro · the hook: 2 to 4 short lines (one per line of the headline) landing one per beat over the photo. **Gold** the key word.' },
-  { kind: 'tiles', label: 'Count-up tiles', hint: 'Pro · figures that count up under a gold rule. Rows: 500+|listings (up to 9). Sub: chips split by · (e.g. Miami · Fort Lauderdale).' },
+  { kind: 'tiles', label: 'Count-up tiles', hint: 'Pro · figures that count up under a gold rule. Rows: 450+|units (up to 9). Sub: chips split by · (e.g. Miami · Fort Lauderdale).' },
   { kind: 'grid', label: 'Photo wall', hint: 'Pro · up to 9 photos as a labelled wall that pops in (rows label the photos). With a headline it becomes a full-bleed dimmed wall with the line over it.' },
   { kind: 'calendar', label: 'Pricing calendar', hint: 'Pro · nightly rates for 5 weeks, a few cells repricing live. Eyebrow: the label. Sub: the green tag. Row 1: footnote. Row 2: Mon–Sun base rates (189,179,…).' },
   { kind: 'dates', label: 'Event rates', hint: 'Pro · event cards that flip from a standard rate to a premium one. Rows: Dec|Art Basel Miami Beach|$309|$899. Sub: footnote.' },
@@ -626,7 +626,7 @@ export function blankProject(id: string, by: string, contact: AdContact): AdProj
   return {
     id, name: 'Untitled ad', prompt: '', format: '16:9', voiceId: VOICES[0].id, music: 'werq', musicVol: 0.28, captions: true, audience: 'owners', voiceSettings: { ...VOICE_DEFAULTS },
     scenes: [
-      { id: 's1', kind: 'title', vo: 'More revenue. A lower fee. One complete team. This is Stay Hospitality.', head: 'More **revenue.**\nLower **fee.**\nOne complete **team.**', sub: '', items: [], photos: [] },
+      { id: 's1', kind: 'title', vo: 'A fifteen percent fee. Forty-plus platforms. A local team. This is Stay Hospitality.', head: '**15%** fee.\n40+ **platforms.**\nA local **team.**', sub: '', items: [], photos: [] },
       { id: 's2', kind: 'contact', vo: 'Book a call, and let’s see what your property can earn.', head: 'Book a **call.**', sub: '', items: [], photos: [] },
     ],
     contact, voice: null, createdAt: now, updatedAt: now, updatedBy: by,
@@ -711,8 +711,8 @@ export const LOOKS: { key: string; label: string; blurb: string; c: Palette }[] 
   { key: 'golden', label: 'Golden hour', blurb: 'Warm amber, elegant serif, light leak', c: { def: { font: 'elegant', grade: 'warm', finish: 'glow', logo: 'gold' }, gold: '#F2B544', ink: '#FFF6E8', mut: '#E3CDB0', navy: '#24170C', navy2: '#3D2814', deep: '#140C05', tint: '36,22,10', glass: 'rgba(40,24,10,0.6)', line: 'rgba(255,220,170,0.22)', green: '#B9D98A' } },
   // True-colour looks (Jon, 2026-11-04: "better colour schemes, some with no filter") — photos untouched, type reads on a soft shadow.
   { key: 'pure', label: 'True colour', blurb: 'Photos exactly as shot, no wash, white type with a soft shadow, Stay gold', c: { def: { font: 'sans', grade: 'natural', finish: 'clean', logo: 'white', wash: 'none' }, gold: '#D2B077', ink: '#FFFFFF', mut: '#E6E6E6', navy: '#101418', navy2: '#1C232B', deep: '#07090C', tint: '0,0,0', glass: 'rgba(0,0,0,0.45)', line: 'rgba(255,255,255,0.3)', green: '#4CC488' } },
-  { key: 'blackgold', label: 'Black & gold', blurb: 'Pure black, gold accent, photos untouched — luxury without a tint', c: { def: { font: 'serif', grade: 'natural', finish: 'clean', logo: 'gold', wash: 'neutral' }, gold: '#C9A96E', ink: '#FFFFFF', mut: '#C8C2B8', navy: '#000000', navy2: '#161616', deep: '#000000', tint: '0,0,0', glass: 'rgba(0,0,0,0.55)', line: 'rgba(201,169,110,0.3)', green: '#C9A96E' } },
-  { key: 'emerald', label: 'Emerald & brass', blurb: 'Deep emerald, brass accent, natural photos', c: { def: { font: 'serif', grade: 'natural', finish: 'clean', logo: 'gold', wash: 'neutral' }, gold: '#C9A96E', ink: '#F6F3EC', mut: '#B9C8BE', navy: '#0E3B2E', navy2: '#165040', deep: '#07241B', tint: '0,0,0', glass: 'rgba(14,59,46,0.72)', line: 'rgba(201,169,110,0.28)', green: '#7FD9A4' } },
+  { key: 'blackgold', label: 'Black & gold', blurb: 'Pure black, gold accent, photos untouched — luxury without a tint', c: { def: { font: 'serif', grade: 'natural', finish: 'clean', logo: 'gold', wash: 'neutral' }, gold: '#D2B077', ink: '#FFFFFF', mut: '#C8C2B8', navy: '#000000', navy2: '#161616', deep: '#000000', tint: '0,0,0', glass: 'rgba(0,0,0,0.55)', line: 'rgba(210,176,119,0.3)', green: '#D2B077' } },
+  { key: 'emerald', label: 'Emerald & brass', blurb: 'Deep emerald, brass accent, natural photos', c: { def: { font: 'serif', grade: 'natural', finish: 'clean', logo: 'gold', wash: 'neutral' }, gold: '#D2B077', ink: '#F6F3EC', mut: '#B9C8BE', navy: '#0E3B2E', navy2: '#165040', deep: '#07241B', tint: '0,0,0', glass: 'rgba(14,59,46,0.72)', line: 'rgba(210,176,119,0.28)', green: '#7FD9A4' } },
   { key: 'slate', label: 'Slate & coral', blurb: 'Slate blue-grey, coral accent, natural photos — modern', c: { def: { font: 'sans', grade: 'natural', finish: 'clean', logo: 'white', wash: 'neutral' }, gold: '#FF7A59', ink: '#F4F6F8', mut: '#B9C2CC', navy: '#2F3E4E', navy2: '#3D4F62', deep: '#1F2A36', tint: '0,0,0', glass: 'rgba(47,62,78,0.7)', line: 'rgba(255,255,255,0.22)', green: '#5FE0A0' } },
   { key: 'lagoon', label: 'Lagoon', blurb: 'Deep teal, sand accent, natural photos — beach without the blue tint', c: { def: { font: 'sans', grade: 'natural', finish: 'clean', logo: 'white', wash: 'neutral' }, gold: '#E8D5B5', ink: '#F3FAFA', mut: '#A9CBCB', navy: '#0E5C63', navy2: '#147780', deep: '#083B40', tint: '0,0,0', glass: 'rgba(14,92,99,0.7)', line: 'rgba(232,213,181,0.3)', green: '#7FE3C8' } },
   { key: 'ivory', label: 'Ivory & charcoal', blurb: 'Warm ivory, charcoal type, brass accent, photos untouched', c: { light: true, def: { font: 'serif', grade: 'natural', finish: 'clean', logo: 'black', wash: 'none' }, gold: '#B08D57', ink: '#232323', mut: '#6B665E', navy: '#F6F2EA', navy2: '#FFFDF9', deep: '#EBE4D6', tint: '255,255,255', glass: 'rgba(255,253,249,0.86)', line: 'rgba(0,0,0,0.12)', green: '#4E8A5B' } },
@@ -968,11 +968,11 @@ export const IDEAS: { key: string; goal: string; title: string; why: string; pro
   { key: 'work', goal: 'bookings', title: 'Work from paradise', why: 'Longer stays: a desk, fast wifi, a view, the pool at 5 pm.', prompt: 'A guest ad for remote workers at <property>: a quiet place to work with a view, fast wifi, then the pool at five. Monthly stays welcome. End on Book at stay-hospitality.com.' },
   { key: 'event', goal: 'event', title: 'Be there for the event', why: 'Date-led ads convert: the event, the dates, how close you stay.', prompt: 'An event ad for <event> on <dates>: the city energy, how close <property> is to it, the room to come back to. Use the Event / date scene with the real dates. End on Book at stay-hospitality.com.' },
   { key: 'winter', goal: 'event', title: 'Winter sun', why: 'December to March is the demand season for the north; sell warmth.', prompt: 'A winter-sun ad for <property> aimed at travellers escaping the cold, December to March: the pool, the beach, the balcony in the sun. End on Book at stay-hospitality.com.' },
-  { key: 'switch', goal: 'owners', title: 'Why owners switch', why: 'The core owner story: revenue managed daily, 40+ channels, one team, Lighthouse, lower fee.', prompt: 'An owner ad: why owners switch to Stay Hospitality — revenue managed daily, listed on 40+ channels, Lighthouse spots issues and automates work, one complete team, a lower fee and full transparency. End on the contact card with Nick.' },
+  { key: 'switch', goal: 'owners', title: 'Why owners switch', why: 'The core owner story: revenue managed daily, 40+ platforms, one team, Lighthouse, a 15% fee.', prompt: 'An owner ad: why owners switch to Stay Hospitality — revenue managed daily, listed on 40+ platforms, Lighthouse spots issues and automates work, one complete team, a 15% management fee and full transparency. End on the contact card with Nick.' },
   { key: 'highdates', goal: 'owners', title: 'Priced for the big dates', why: 'Owners worry about leaving money on the table on Art Basel, New Year, F1.', prompt: 'An owner ad about pricing the high-demand dates months ahead — Art Basel, New Year’s Eve, the boat shows, Formula 1 Miami — with dedicated revenue managers pricing every day. End on the contact card with Nick.' },
   { key: 'lighthouse', goal: 'owners', title: 'Meet Lighthouse', why: 'Our own AI is a differentiator no competitor has: show it working.', prompt: 'An owner ad introducing Lighthouse, our in-house AI: spots recurring issues before guests do, turns problems into tasks, builds guest guidebooks, optimises listings, monitors reviews. Use the Live feed scene. End on the contact card with Nick.' },
-  { key: 'team', goal: 'owners', title: 'One complete team', why: 'Owners leave managers over service; show housekeeping, maintenance, inspections, guest care.', prompt: 'An owner ad about the complete in-house team: housekeeping, maintenance, inspections, the Customer Care Team — and what that means for reviews and revenue. End on the contact card with Nick.' },
-  { key: 'partner', goal: 'partners', title: 'Your client just asked', why: 'Realtors get asked “who should manage it?” — give them the answer to forward.', prompt: 'A partner ad for realtors and advisors: when a client asks who should manage their property, here is the answer — Stay Hospitality, 500+ listings, 10 years, daily pricing, one team. Send an address, get a projection. End on the contact card with Nick.' },
+  { key: 'team', goal: 'owners', title: 'One complete team', why: 'Owners leave managers over service; show housekeeping, maintenance, inspections, guest care.', prompt: 'An owner ad about the complete in-house team: housekeeping, maintenance, inspections, 24/7 guest support — and what that means for reviews and revenue. End on the contact card with Nick.' },
+  { key: 'partner', goal: 'partners', title: 'Your client just asked', why: 'Realtors get asked “who should manage it?” — give them the answer to forward.', prompt: 'A partner ad for realtors and advisors: when a client asks who should manage their property, here is the answer — Stay Hospitality, 450+ units, daily pricing, one team. Send an address, get a projection. End on the contact card with Nick.' },
   { key: 'brand', goal: 'brand', title: 'South Florida, stayed well', why: 'Brand film: the portfolio across Miami, Fort Lauderdale, Pompano and Palm Beach.', prompt: 'A brand film for Stay Hospitality guests: South Florida stays from downtown Miami high-rises to the beach — montage of our best places, one line per city. End on Book at stay-hospitality.com.' },
 ]
 
@@ -1594,7 +1594,7 @@ function drawScene(ctx: CanvasRenderingContext2D, p: AdProject, i: number, local
     const lx = pad + lw + 80 * u, lwid = W - lx - pad
     const rowH = 118 * u, gap = 18 * u
     const y0 = Math.max(pad, (H - bottomSafe * 0.6 - it.length * (rowH + gap)) / 2)
-    const dots = [C.gold, '#E07B5F', C.green, '#6E9BE0', '#E0B44C', C.gold]
+    const dots = [C.gold, '#E07B5F', C.green, '#6E9BE0', '#D2B077', C.gold]
     for (let k = 0; k < it.length; k++) {
       const [t1, t2] = split(it[k])
       const a = appear(local, 0.4 + k * 0.65, 0.55)
@@ -1905,7 +1905,7 @@ function drawScene(ctx: CanvasRenderingContext2D, p: AdProject, i: number, local
         if (a <= 0) continue
         ctx.save(); ctx.globalAlpha *= a; ctx.translate((1 - a) * 60 * u, 0)
         glass(ctx, lx, y, lw, rowH, 18 * u)
-        const dots = [C.gold, '#E07B5F', C.green, '#6E9BE0', '#E0B44C', C.gold]
+        const dots = [C.gold, '#E07B5F', C.green, '#6E9BE0', '#D2B077', C.gold]
         ctx.fillStyle = dots[k % dots.length]; ctx.beginPath(); ctx.arc(lx + 40 * u, y + rowH / 2, 9 * u, 0, Math.PI * 2); ctx.fill()
         plain(ctx, t1, lx + 72 * u, y + 18 * u, lw - 110 * u, 34 * u, A.body, C.ink, 700)
         plain(ctx, t2, lx + 72 * u, y + 62 * u, lw - 110 * u, 26 * u, A.body, C.mut, 500)
@@ -2369,7 +2369,7 @@ function drawPro(ctx: CanvasRenderingContext2D, p: AdProject, i: number, local: 
   if (sc.kind === 'livefeed') {
     proBg(ctx, W, H, ph(0), local, lvl)
     const it = sc.items.slice(0, 6).map(r => r.split('|').map(s => s.trim()))
-    const dots = ['#E07B5F', C.gold, '#4CC488', '#E0B44C', '#6E9BE0', '#B48CF0']
+    const dots = ['#E07B5F', C.gold, '#4CC488', '#D2B077', '#6E9BE0', '#B48CF0']
     const leftW = portrait ? box.w : box.w * 0.38
     let rowH = (portrait ? 116 : 96) * u
     const gap = (portrait ? 18 : 14) * u
@@ -2429,7 +2429,7 @@ function drawPro(ctx: CanvasRenderingContext2D, p: AdProject, i: number, local: 
     proBg(ctx, W, H, ph(0), local, lvl)
     const leftW = portrait ? box.w : box.w * 0.47
     const hsz = (portrait ? 104 : 86) * u
-    const text = head || 'Owners who switch\n**earn more.**'
+    const text = head || 'Owners who switch\n**get it run properly.**'
     const hs = fitSize(ctx, text, leftW, fitHard(ctx, text, leftW, hsz), portrait ? box.h * 0.28 : box.h * 0.5)
     const hh = linesH(ctx, text, leftW, hs)
     const chipsH = sc.items.length ? 110 * u : 0
@@ -2468,7 +2468,7 @@ function drawPro(ctx: CanvasRenderingContext2D, p: AdProject, i: number, local: 
   // Photo 1 = background; photos 2–4 = the cards. Rows: Title|line.
   if (sc.kind === 'triad') {
     proBg(ctx, W, H, ph(0), local, lvl)
-    const it = (sc.items.length ? sc.items : ['Priced daily|Dedicated revenue managers', '40+ channels|Everywhere guests book', 'One complete team|Housekeeping to guest care']).slice(0, 3).map(r => r.split('|').map(s => s.trim()))
+    const it = (sc.items.length ? sc.items : ['Priced daily|Dedicated revenue managers', '40+ platforms|Everywhere guests book', 'One complete team|Housekeeping to guest care']).slice(0, 3).map(r => r.split('|').map(s => s.trim()))
     const n = it.length, at = [0.04, 0.36, 0.66]
     if (portrait) {
       const g = 34 * u, cw = box.w, rowH = (box.h - g * (n - 1)) / n
@@ -2586,7 +2586,7 @@ export const FX: FxMeta[] = [
   { key: 'stripes', label: 'Stripes', hint: 'Diagonal accent stripes that slide in', pos: ['tr', 'tl', 'br', 'bl'], colors: ['accent', 'white', 'multi'], has: ['size', 'amt'] },
   { key: 'orb', label: 'Accent orb', hint: 'A big soft circle in the accent colour', pos: ['behind', 'center', 'left', 'right', 'tl', 'tr', 'bl', 'br'], colors: ['accent', 'white', 'warm', 'cool', 'red'], has: ['size'] },
   { key: 'corners', label: 'Corners', hint: 'Corner brackets, like a viewfinder', colors: ['accent', 'white', 'ink'], variants: [{ key: 'thin', label: 'Thin' }, { key: 'bold', label: 'Bold' }, { key: 'dots', label: 'Dots' }], has: ['size'] },
-  { key: 'stars', label: '4.6 stars', hint: 'The guest rating as stars filling up', pos: ['bl', 'br', 'tl', 'tr', 'center'], has: ['size'] },
+  // 'stars' (the 4.6 guest rating) is held out of the picker until Jon approves the rating (brand guide 2026-12-09).
   { key: 'pin', label: 'Map pin', hint: 'A pin drops with the place line', pos: ['tr', 'tl', 'center', 'br', 'bl'], colors: ['accent', 'white', 'red'], has: ['size'] },
   { key: 'swipe', label: 'Book arrow', hint: 'A bouncing arrow toward the button (end cards)', pos: ['bottom', 'center', 'right'], colors: ['accent', 'white'], has: ['size', 'speed'] },
   { key: 'scan', label: 'Scanlines', hint: 'Fine horizontal lines — retro, techy', has: ['amt', 'speed'] },
@@ -2768,7 +2768,7 @@ function drawFx(ctx0: CanvasRenderingContext2D, p: AdProject, i: number, local: 
         if (o.variant === 'dots') { ctx.beginPath(); ctx.arc(x + sx * 10 * u, y + sy * 10 * u, 9 * u * a, 0, Math.PI * 2); ctx.fill() }
         else { ctx.beginPath(); ctx.moveTo(x, y + sy * L); ctx.lineTo(x, y); ctx.lineTo(x + sx * L, y); ctx.stroke() }
       }
-    } else if (k === 'stars') {
+    } else if (k === 'stars' && RATING_APPROVED) {
       const a = ease(Math.min(1, (t - 0.3) / 1.2)), n = 4.6 * a, size = 44 * u
       const rowW = 5 * (size + 10 * u) + 10 * u + 300 * u
       const an = fxAnchor(o.pos, W, H, 56 * u0)
@@ -3317,25 +3317,27 @@ export function drawFrame(ctx: CanvasRenderingContext2D, p: AdProject, tl: Timel
   ctx.restore()
 }
 
+/** The 4.6 guest rating stays out of ad output until Jon approves it (brand guide 2026-12-09). */
+const RATING_APPROVED = false
+
 /** Ask the AI to write: what we send it about the house, so every script starts from the same facts. */
-export const HOUSE_FACTS = `Stay Hospitality: short-term rental management across South Florida — 4 markets (Miami, Fort Lauderdale, Pompano, Palm Beach). Listings are rebuilt and refreshed every 3 months.
-500+ listings across 140+ properties (hotels are part of the listings — say "listings", never "homes" for the count). 10 years in business. 1,000,000+ guests hosted. 4.6/5 guest rating.
+export const HOUSE_FACTS = `Stay Hospitality: short-term rental management across South Florida across Miami, Fort Lauderdale, Pompano and Palm Beach. Listings are rebuilt and refreshed every 3 months.
+450+ units (say "450+ units"; never "homes" for the count). Do not state a guest rating, guests hosted, years in business or a number of markets: Jon has not approved them.
 Revenue: dedicated revenue managers price every listing every day against the competitive set; high-demand dates (Art Basel, New Year's Eve, the boat shows, Formula 1 Miami) are priced months ahead. We price to convert: higher conversion ranks listings higher, which books more and earns more.
-Distribution: 40+ channels (Airbnb, Vrbo, Booking.com, Expedia, Marriott, Blueground, our direct site stay-hospitality.com).
+Distribution: 40+ platforms (Airbnb, Vrbo, Booking.com, Expedia, Marriott, Blueground, our direct site stay-hospitality.com).
 Listings: built to convert (best photos first, copy that sells), refreshed every three months; underperformers are caught and fixed.
 Technology: Guesty (reservations and channels), PriceLabs (pricing data), Breezeway (every task, photo-checked) and Lighthouse — our own AI platform built in-house. Lighthouse optimizes listings, builds guest guidebooks, spots recurring issues before guests do, turns problems into tasks automatically, monitors reviews and messages, checks guest ID and deposits, translates Spanish and English for the team, and schedules turnovers. Lighthouse does NOT produce the owner report.
-Operations: one complete in-house team — housekeeping, maintenance, inspections and guest care (the Customer Care Team).
+Operations: one complete in-house team — housekeeping, maintenance, inspections and guest care (a local team and 24/7 guest support).
 Season: demand is strongest December through March, and March is the peak month (say "peak season", never promise a result).
 This year's work for owners (use for year-in-review and what's-next stories): Lighthouse built in-house and now running across the portfolio; every listing rebuilt and refreshed on a three-month cycle (photos first, copy, amenities audited on every channel); guest ID and deposit checks before arrival; every clean photo-checked; big dates priced months ahead.
-Results: owners who switch to Stay earn more, on a lower management fee, with full transparency every month. Never state a revenue percentage or a fee percentage.
+Fee: a 15% management fee, no setup or monthly fees, full transparency every month. Never compare us with other managers ("lower fee", "earn more") and never state a revenue percentage.
 Contact: Nick Carline, Business Development, 651-200-8283, nicholas@stay-hospitality.com.`
 
 
 /** Guest-facing ads (Jon, 2026-11-02: "we should have a guest-facing ads builder too"). */
 export const GUEST_FACTS = `Stay Hospitality: vacation rentals across South Florida — Miami, Fort Lauderdale, Pompano and Palm Beach. Book direct at stay-hospitality.com.
 Places include high-rise apartments with bay and city views in downtown Miami, beach and ocean-view stays, resort pools, rooftop pools and lounges, and full apartments with kitchens and living space (say "many" or show it — do not promise an amenity for every stay).
-Every stay is cleaned and inspected by our own team, with a digital guidebook to the neighbourhood and a Customer Care Team for every guest.
-Guests rate their stays 4.6 out of 5. Over a million guests hosted.
+Every stay is cleaned and inspected by our own team, with a digital guidebook to the neighbourhood and 24/7 guest support for every guest.
 Seasons and events worth a trip: Art Basel (December), New Year's Eve, the Fort Lauderdale and Miami boat shows, Formula 1 Miami (May), winter sun from December to March.
 Rules: never promise a price, a discount, a "best rate" or availability. The call to action is to book at stay-hospitality.com — never "call us" or "text us".`
 
@@ -3347,9 +3349,9 @@ export type AdStory = AdTemplate & { length: string; who: string }
  *  welcome video, what the first 90 days looks like, team intro, our story"). Every fact is from HOUSE_FACTS / the house
  *  onboarding copy; photos come from the library; every word is editable after it is built. */
 export const STORIES: AdStory[] = [
-  { key: 'our-story', label: 'Our story · Stay Hospitality', length: '≈ 60 s', who: 'Owners, partners, the website', blurb: 'Who we are in a minute: ten years, 500+ listings, how we run revenue, tools and team — ends on Nick.', audience: 'owners', format: '16:9', name: 'Our story', scenes: [
-    { kind: 'cinema', vo: 'Ten years. Four hundred and fifty listings. One standard.', head: 'Ten **years.**\n500+ **listings.**\nOne **standard.**', sub: 'Stay Hospitality · South Florida', items: [], q: 'exterior', n: 1 },
-    { kind: 'stats', vo: 'Stay Hospitality manages short-term rentals across Miami, Fort Lauderdale, Pompano and Palm Beach.', head: 'South Florida, **by the numbers**', sub: '', items: ['10|years in business', '500+|listings', '140+|properties', '1M+|guests hosted', '4.6|guest rating', '40+|booking channels'], q: 'pool', n: 1 },
+  { key: 'our-story', label: 'Our story · Stay Hospitality', length: '≈ 60 s', who: 'Owners, partners, the website', blurb: 'Who we are in a minute: 450+ units, how we run revenue, tools and team — ends on Nick.', audience: 'owners', format: '16:9', name: 'Our story', scenes: [
+    { kind: 'cinema', vo: 'Four hundred and fifty units. One standard.', head: '450+ **units.**\nOne **standard.**', sub: 'Stay Hospitality · South Florida', items: [], q: 'exterior', n: 1 },
+    { kind: 'stats', vo: 'Stay Hospitality manages short-term rentals across South Florida, from Miami to Palm Beach.', head: 'South Florida, **by the numbers**', sub: '', items: ['15%|management fee', '450+|units', '40+|platforms'], q: 'pool', n: 1 },
     { kind: 'wall', vo: 'From downtown high-rises to beachfront buildings, we run whole buildings and the units inside them.', head: 'Buildings, **not just units.**', sub: '', items: [], q: 'exterior', n: 4 },
     { kind: 'cards', vo: 'Three things decide what a property earns: how the rate is managed, the tools it runs on, and the team that shows up.', head: '', sub: '', items: ['Revenue|Priced every day against the competitive set', 'Tools|Guesty, PriceLabs, Breezeway and Lighthouse', 'Team|Housekeeping, maintenance, inspections and guest care — in-house'], q: 'living room', n: 3 },
     { kind: 'feed', vo: 'Lighthouse is our own AI platform. It optimizes listings, builds guidebooks, catches recurring issues and turns problems into tasks before a guest notices.', head: '**Lighthouse**, built in-house', sub: 'Our own AI platform', items: ['Listings optimized|Best photos first, copy that sells, refreshed every three months', 'Issues caught early|Recurring problems become tasks automatically', 'Guests looked after|Guidebooks, ID checks, reviews and messages monitored'], q: 'kitchen', n: 1 },
@@ -3358,15 +3360,15 @@ export const STORIES: AdStory[] = [
   ] },
   { key: 'welcome', label: 'Welcome aboard', length: '≈ 45 s', who: 'A new owner, the day they sign', blurb: 'Thank you, what happens now, who you will hear from, what you see every month.', audience: 'owners', format: '16:9', name: 'Welcome to Stay', scenes: [
     { kind: 'title', vo: 'Welcome to Stay Hospitality. Thank you for trusting us with your property.', head: 'Welcome to **Stay.**', sub: 'Thank you for trusting us with your property', items: [], q: 'exterior', n: 1 },
-    { kind: 'checks', vo: 'Here is what happens now. We walk the property, photograph it, build the listing, publish it across forty-plus channels, and set the pricing.', head: 'What happens **now**', sub: 'Most of it is on us', items: ['The walk-through', 'Professional photography', 'Listing built from scratch', 'Live on 40+ channels', 'Pricing set and reviewed daily'], q: 'living room', n: 1 },
-    { kind: 'team', vo: 'These are the people behind your property: management, maintenance, housekeeping and the Customer Care Team.', head: 'Who you will **hear from**', sub: '', items: ['Nick Carline|Business Development', 'Jon McGill|General Manager', 'Roberto Chirboga|Manager', 'Ronnie Regis|Maintenance Supervisor', 'Karla Valle|Customer Care'] },
+    { kind: 'checks', vo: 'Here is what happens now. We walk the property, photograph it, build the listing, publish it across forty-plus platforms, and set the pricing.', head: 'What happens **now**', sub: 'Most of it is on us', items: ['The walk-through', 'Professional photography', 'Listing built from scratch', 'Live on 40+ platforms', 'Pricing set and reviewed daily'], q: 'living room', n: 1 },
+    { kind: 'team', vo: 'These are the people behind your property: management, maintenance, housekeeping and 24/7 guest support.', head: 'Who you will **hear from**', sub: '', items: ['Nick Carline|Business Development', 'Jon McGill|General Manager', 'Roberto Chirboga|Manager', 'Ronnie Regis|Maintenance Supervisor', 'Karla Valle|Customer Care'] },
     { kind: 'feed', vo: 'Every month you get a statement, your owner portal, and a report that shows the work behind the numbers.', head: 'What you **see** every month', sub: '', items: ['Your statement|Every booking, every fee, every payout', 'Your owner portal|Calendar, bookings and documents, any time', 'The owner report|The month, explained'], q: 'kitchen', n: 1 },
     { kind: 'quote', vo: 'Your part is the agreement, access and approving what gets bought. Everything else is work we do and show you.', head: 'Your part is the agreement, access and approvals. **Everything else is work we do and show you.**', sub: 'Stay Hospitality', items: [], q: 'balcony view', n: 1 },
     { kind: 'contact', vo: 'Questions any time. Nick is at 651-200-8283.', head: 'Questions? **Any time.**', sub: '', items: [], q: 'ocean view', n: 1 },
   ] },
   { key: 'first-90', label: 'Your first 90 days', length: '≈ 60 s', who: 'A new owner', blurb: 'Signature to first booking in about four weeks, then what the next two months look like.', audience: 'owners', format: '16:9', name: 'Your first 90 days', scenes: [
     { kind: 'kinetic', vo: 'From signature to first booking, usually inside four weeks. Here is your first ninety days.', head: 'Your first **90 days**', sub: '', items: [], q: 'exterior', n: 1 },
-    { kind: 'timeline', vo: 'Week one: the agreement, your owner profile, and the walk-through. Weeks one and two: anything the property needs is specified and ordered. Week two: photography and the listing. Week three: live everywhere, pricing set, operations live. Week four: the kickoff call.', head: 'The first **four weeks**', sub: '', items: ['Week 1|Agreement, owner profile, the walk-through', 'Weeks 1–2|Furnishing and supplies ordered', 'Week 2|Photography and the listing', 'Week 3|Live on 40+ channels, pricing set, operations live', 'Week 4|The kickoff call'], q: 'living room', n: 1 },
+    { kind: 'timeline', vo: 'Week one: the agreement, your owner profile, and the walk-through. Weeks one and two: anything the property needs is specified and ordered. Week two: photography and the listing. Week three: live everywhere, pricing set, operations live. Week four: the kickoff call.', head: 'The first **four weeks**', sub: '', items: ['Week 1|Agreement, owner profile, the walk-through', 'Weeks 1–2|Furnishing and supplies ordered', 'Week 2|Photography and the listing', 'Week 3|Live on 40+ platforms, pricing set, operations live', 'Week 4|The kickoff call'], q: 'living room', n: 1 },
     { kind: 'cards', vo: 'Then the calendar fills. Days thirty to ninety are about conversion: the rate reviewed every day, reviews earned, and the listing refined from what the data says.', head: '', sub: '', items: ['Days 30–60|Priced every day; the first reviews come in', 'Days 60–90|Ranking climbs with conversion; the listing is refined', 'Every month|Your statement, your portal, your report'], q: 'pool', n: 3 },
     { kind: 'quote', vo: 'A new listing converts worse at the same price until it has reviews and rank. We price to the demand that is there, take every night that clears it, and earn the reviews from nights that would otherwise have gone empty.', head: 'We price to the demand that is there and **earn the reviews from nights that would otherwise have gone empty.**', sub: 'How a new listing ramps', items: [], q: 'balcony view', n: 1 },
     { kind: 'checks', vo: 'What we need from you: the agreement, the keys, and about two hours of decisions.', head: 'What we need **from you**', sub: 'Everything else is on us', items: ['The management agreement', 'Keys and access', 'About two hours of decisions', 'Approvals on what gets bought'], q: 'kitchen', n: 1 },
@@ -3375,19 +3377,18 @@ export const STORIES: AdStory[] = [
   { key: 'team', label: 'Meet the team', length: '≈ 40 s', who: 'Owners and partners', blurb: 'The people, then the four crews that make up one in-house team.', audience: 'owners', format: '16:9', name: 'Meet the team', scenes: [
     { kind: 'title', vo: 'One complete team. Here is who runs your property.', head: 'One complete **team.**', sub: 'Stay Hospitality', items: [], q: 'lobby', n: 1 },
     { kind: 'team', vo: 'Nick in business development. Jon, our general manager. Roberto managing operations. Ronnie on maintenance. Karla leading customer care.', head: 'The **people**', sub: '', items: ['Nick Carline|Business Development', 'Jon McGill|General Manager', 'Roberto Chirboga|Manager', 'Ronnie Regis|Maintenance Supervisor', 'Karla Valle|Customer Care'] },
-    { kind: 'checks', vo: 'Behind them, four crews, all in-house: housekeeping, maintenance, inspections, and the Customer Care Team for every guest.', head: 'Four crews, **in-house**', sub: '', items: ['Housekeeping', 'Maintenance', 'Inspections', 'Customer Care Team'], q: 'living room', n: 1 },
-    { kind: 'stats', vo: 'Across Miami, Fort Lauderdale, Pompano and Palm Beach.', head: '', sub: '', items: ['500+|listings', '140+|properties', '4.6|guest rating', '1M+|guests hosted'], q: 'pool', n: 1 },
+    { kind: 'checks', vo: 'Behind them, four crews, all in-house: housekeeping, maintenance, inspections, and 24/7 guest support for every guest.', head: 'Four crews, **in-house**', sub: '', items: ['Housekeeping', 'Maintenance', 'Inspections', '24/7 guest support'], q: 'living room', n: 1 },
+    { kind: 'stats', vo: 'Across South Florida, from Miami to Palm Beach.', head: '', sub: '', items: ['450+|units', '40+|platforms'], q: 'pool', n: 1 },
     { kind: 'contact', vo: 'Meet us in person. Nick is at 651-200-8283.', head: 'Meet us **in person.**', sub: '', items: [], q: 'ocean view', n: 1 },
   ] },
   { key: 'stay-run', label: 'How a stay is run', length: '≈ 40 s', who: 'Owners', blurb: 'The guest journey from booking to review, and the record behind it.', audience: 'owners', format: '16:9', name: 'How a stay is run', scenes: [
     { kind: 'cinema', vo: 'Every stay follows the same path, and every step is on the record.', head: 'Every stay, **on the record.**', sub: 'How a stay is run', items: [], q: 'bedroom', n: 1 },
-    { kind: 'feed', vo: 'A booking lands on one of forty-plus channels. The guest is checked, welcomed, and given a guidebook. The turnover is cleaned and inspected with photos. The Customer Care Team is there throughout.', head: 'Booking to **review**', sub: '', items: ['The booking|One calendar across 40+ channels', 'The guest|ID checked, welcomed, a digital guidebook', 'The turnover|Cleaned and inspected, photo-checked in Breezeway', 'The stay|Customer Care Team on every guest', 'The review|Monitored and answered'], q: 'living room', n: 1 },
-    { kind: 'stats', vo: 'Guests rate their stays four point six out of five.', head: '', sub: '', items: ['4.6|guest rating', '1M+|guests hosted'], q: 'pool', n: 1 },
+    { kind: 'feed', vo: 'A booking lands on one of forty-plus platforms. The guest is checked, welcomed, and given a guidebook. The turnover is cleaned and inspected with photos. 24/7 guest support is there throughout.', head: 'Booking to **review**', sub: '', items: ['The booking|One calendar across 40+ platforms', 'The guest|ID checked, welcomed, a digital guidebook', 'The turnover|Cleaned and inspected, photo-checked in Breezeway', 'The stay|24/7 guest support on every stay', 'The review|Monitored and answered'], q: 'living room', n: 1 },
     { kind: 'contact', vo: 'See how it would run for your property. Nick, 651-200-8283.', head: 'See it for **your property.**', sub: '', items: [], q: 'ocean view', n: 1 },
   ] },
   { key: 'partner', label: 'Partner intro', length: '≈ 30 s', who: 'Realtors, lenders, CPAs', blurb: 'Who we are, what we run, and what their client gets — for referral partners.', audience: 'partners', format: '16:9', name: 'For our partners', scenes: [
     { kind: 'kinetic', vo: 'When your client buys a rental, here is who runs it.', head: 'Who runs **your client\'s** rental', sub: '', items: [], q: 'exterior', n: 1 },
-    { kind: 'stats', vo: 'Ten years, four hundred and fifty listings, over a million guests.', head: '', sub: '', items: ['10|years', '500+|listings', '1M+|guests', '4.6|rating'], q: 'pool', n: 1 },
+    { kind: 'stats', vo: 'Four hundred and fifty units, on more than forty platforms.', head: '', sub: '', items: ['450+|units', '40+|platforms'], q: 'pool', n: 1 },
     { kind: 'cards', vo: 'Revenue managed every day, one in-house team, and a statement every month your client can read.', head: '', sub: '', items: ['Revenue|Priced every day, big dates months ahead', 'Operations|One in-house team, every task photo-checked', 'Transparency|A statement every month, an owner portal any time'], q: 'living room', n: 3 },
     { kind: 'contact', vo: 'Introduce us. Nick, 651-200-8283.', head: 'Introduce **us.**', sub: '', items: [], q: 'ocean view', n: 1 },
   ] },
@@ -3416,23 +3417,23 @@ export const TEMPLATES: AdTemplate[] = [
     { kind: 'cta', vo: 'Scan the code to try both. Free, no account needed.', head: 'Try them\n**free.**', sub: 'For any owner, whether or not you work with us', items: ['Scan to try both tools'], q: 'pool', n: 1, qr: TOOL_LINK(''), qrLabel: 'Scan for the free tools' },
   ] },
   { key: 'owner-earn', label: 'Owners · Why Stay', blurb: '30s owner ad: hook, buildings, how, Lighthouse, results, Nick', audience: 'owners', format: '16:9', name: 'Why owners choose Stay', scenes: [
-    { kind: 'title', vo: 'More revenue. A lower fee. One complete team. This is Stay Hospitality.', head: 'More **revenue.**\nLower **fee.**\nOne complete **team.**', sub: '', items: [], q: 'exterior', n: 1 },
+    { kind: 'title', vo: 'A fifteen percent fee. Forty-plus platforms. A local team. This is Stay Hospitality.', head: '**15%** fee.\n40+ **platforms.**\nA local **team.**', sub: '', items: [], q: 'exterior', n: 1 },
     { kind: 'wall', vo: '', head: '', sub: '', items: [], q: 'pool', n: 9 },
-    { kind: 'cards', vo: 'We price your home every day, put it on more than forty channels, and run it with one complete team.', head: '', sub: '', items: ['Priced daily|Dedicated revenue managers', '40+ channels|Everywhere guests book', 'One complete team|Housekeeping to guest care'], q: 'view', n: 3 },
+    { kind: 'cards', vo: 'We price your home every day, put it on more than forty platforms, and run it with one complete team.', head: '', sub: '', items: ['Priced daily|Dedicated revenue managers', '40+ platforms|Everywhere guests book', 'One complete team|Housekeeping to guest care'], q: 'view', n: 3 },
     { kind: 'feed', vo: 'Lighthouse, our own AI, spots issues early and automates the work.', head: 'Our own **AI.**', sub: 'Lighthouse spots issues and automates the work', items: ['Same AC issue, 3rd time in 60 days|Recurring issue flagged · technician scheduled', 'New listing live|Guest guidebook built', 'Listing slipping vs comp set|Photos reordered · copy refreshed'], q: 'living', n: 1 },
-    { kind: 'rise', vo: 'Owners who switch to Stay earn more, on a lower management fee.', head: 'Owners who switch\n**earn more.**', sub: '', items: ['Higher nightly rates', 'More booked nights', '40+ channels'], q: 'rooftop', n: 1 },
+    { kind: 'rise', vo: 'One fifteen percent fee, priced every day, run by a local team.', head: 'Your rental,\n**run properly.**', sub: '', items: ['Priced every day', '40+ platforms', 'A local team'], q: 'rooftop', n: 1 },
     { kind: 'contact', vo: 'Book a call with Nick today. 651-200-8283.', head: 'Book a **call.**', sub: '', items: [], q: 'ocean view', n: 1 },
   ] },
   { key: 'owner-reel', label: 'Owners · 15s reel', blurb: 'Vertical, fast: buildings, three reasons, Nick', audience: 'owners', format: '9:16', name: 'Owner reel', scenes: [
-    { kind: 'wall', vo: 'Own a rental in South Florida? Here is how to earn more from it.', head: 'Own a rental in\n**South Florida?**', sub: '', items: [], q: 'pool', n: 8 },
-    { kind: 'cards', vo: 'Priced every day, on more than forty channels, run by one complete team.', head: '', sub: '', items: ['Priced daily|Dedicated revenue managers', '40+ channels|Everywhere guests book', 'One complete team|Housekeeping to guest care'], q: 'view', n: 3 },
+    { kind: 'wall', vo: 'Own a rental in South Florida? Here is how we would run it.', head: 'Own a rental in\n**South Florida?**', sub: '', items: [], q: 'pool', n: 8 },
+    { kind: 'cards', vo: 'Priced every day, on more than forty platforms, run by one complete team.', head: '', sub: '', items: ['Priced daily|Dedicated revenue managers', '40+ platforms|Everywhere guests book', 'One complete team|Housekeeping to guest care'], q: 'view', n: 3 },
     { kind: 'contact', vo: 'Book a call with Nick. 651-200-8283.', head: 'Book a **call.**', sub: '', items: [], q: 'ocean view', n: 1 },
   ] },
   { key: 'guest-book', label: 'Guests · Book direct', blurb: '4:5 feed ad: the stay, the places, book now', audience: 'guests', format: '4:5', name: 'Book your South Florida stay', scenes: [
     { kind: 'photo', vo: 'Sun, sea and a place that feels like yours.', head: 'Your South Florida\n**stay.**', sub: 'Miami · Fort Lauderdale · Palm Beach', items: [], q: 'ocean view', n: 1 },
     { kind: 'wall', vo: '', head: '', sub: '', items: [], q: 'pool', n: 8 },
     { kind: 'cards', vo: 'Rooftop pools, ocean views, and room to spread out.', head: '', sub: '', items: ['Rooftop pools|Downtown and on the beach', 'Ocean views|Wake up to the water', 'Room to live|Kitchens and real living space'], q: 'rooftop pool', n: 3 },
-    { kind: 'cta', vo: 'Book your stay at stay-hospitality.com.', head: 'Book your **stay.**', sub: '', items: ['Book at stay-hospitality.com', 'Rated 4.6 out of 5 by our guests'], q: 'balcony', n: 1 },
+    { kind: 'cta', vo: 'Book your stay at stay-hospitality.com.', head: 'Book your **stay.**', sub: '', items: ['Book at stay-hospitality.com'], q: 'balcony', n: 1 },
   ] },
   { key: 'guest-event', label: 'Guests · Event weekend', blurb: '9:16 story: Art Basel / New Year’s / boat show stays', audience: 'guests', format: '9:16', name: 'Art Basel stays', scenes: [
     { kind: 'title', vo: 'Art Basel is coming to Miami.', head: 'Art Basel\n**Miami Beach**', sub: 'December', items: [], q: 'skyline', n: 1 },
