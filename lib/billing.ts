@@ -776,8 +776,13 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
       if (t.evidence.verdict === 'none') { f.push('no_report'); why.no_report = t.evidence.why }
       else if (t.evidence.verdict === 'thin') { f.push('thin_report'); why.thin_report = t.evidence.why }
     }
-    t.flags = f
-    t.flagWhy = why
+    // AN APPROVED ROW STAYS QUIET (Jon, 2026-12-09: "Flags and approved should not be repopulated").
+    // Once a person has given the final yes, the flags were seen and decided; a later sync or rule change
+    // must not light the row up again. Auto sign-offs ($0 routine) keep theirs, so a rule that now says
+    // "bill this" still surfaces.
+    const humanFinal = t.reviewState === 'gm_approved' && !!t.gmBy && t.gmBy !== 'auto'
+    t.flags = humanFinal ? [] : f
+    t.flagWhy = humanFinal ? {} : why
   }
 
   const groups: Record<string, OwnerGroup> = {}

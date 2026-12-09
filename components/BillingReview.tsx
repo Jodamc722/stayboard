@@ -1090,6 +1090,7 @@ export function BillingReview() {
         <Pill tone="emerald" title={'Final approved — statement-ready · ' + kpi.done.n + ' task' + (kpi.done.n === 1 ? '' : 's')}>{money(kpi.done.$)} approved</Pill>
         {kpi.should.n ? <Pill tone="brand" onClick={() => { setBFilter('should'); setStage('all'); resnapshot() }} title="The billable model says these should bill the owner and they are still $0 — click to see them">{kpi.should.n} should bill</Pill> : null}
         {kpi.flagged.n ? <Pill tone="amber" title={'Flagged and not final-approved: ' + money(kpi.flagged.$) + '. Amber edge on a row = over $150. A flag never blocks approval.'}>{kpi.flagged.n} flagged</Pill> : null}
+        <OwnersNow onDone={reload} />
         {data.missingDetail ? <Pill tone="amber" title="Tasks in this month that never had billing detail pulled — their cost lines may be missing. The nightly pull catches up on its own.">{data.missingDetail} no detail</Pill> : null}
       </LeanHead>
 
@@ -1461,4 +1462,14 @@ export function BillingReview() {
 
     </div>
   )
+}
+
+/** Pull owners from Guesty now (owners otherwise refresh twice a day), then reload the month. */
+function OwnersNow({ onDone }: { onDone: () => void }) {
+  const [st, setSt] = useState<'idle' | 'busy' | 'done' | 'err'>('idle')
+  const go = async () => {
+    setSt('busy')
+    try { const j = await fetch('/api/billing/owners', { method: 'POST' }).then(r => r.json()); setSt(j.ok ? 'done' : 'err'); if (j.ok) onDone() } catch { setSt('err') }
+  }
+  return <Pill tone={st === 'err' ? 'rose' : 'slate'} onClick={st === 'busy' ? undefined : go} title="Owners come from Guesty twice a day. After an owner is fixed in Guesty, pull them now so No owner clears.">{st === 'busy' ? 'Pulling owners…' : st === 'done' ? 'Owners pulled' : st === 'err' ? 'Owner pull failed' : 'Pull owners now'}</Pill>
 }

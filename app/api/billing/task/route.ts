@@ -107,6 +107,17 @@ export async function POST(req: NextRequest) {
       updated_by: gate.access.email || null,
       updated_at: new Date().toISOString(),
     }
+    // THE BOARD'S "REVIEWED" IS AN OPS APPROVAL (Jon, 2026-12-09: "Flags and approved should not be
+    // repopulated"). The old Board's tick set only reviewed_by, which the review desk never read, so 847
+    // rows Gehron had reviewed stayed in To review. Now the tick moves an open row to ops-approved (the GM
+    // still gives the final yes), and un-ticking sends an ops-approved row back. A final-approved row is
+    // never touched from here.
+    if (typeof body?.reviewed === 'boolean') {
+      const state = String(cur.review_state || 'open')
+      const now = new Date().toISOString()
+      if (body.reviewed && state === 'open') { row.review_state = 'ops_approved'; row.ops_by = gate.access.email || 'unknown'; row.ops_at = now }
+      else if (!body.reviewed && state === 'ops_approved') { row.review_state = 'open'; row.ops_by = null; row.ops_at = null }
+    }
     const { error } = await db.from('billing_adjustments').upsert(row, { onConflict: 'task_id' })
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
     // PUSH TO BREEZEWAY, the only way their API allows (Jon, 2026-08-21: "be able to add labor
