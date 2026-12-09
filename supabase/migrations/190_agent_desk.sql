@@ -9,6 +9,13 @@ create table if not exists public.agent_desk_tasks (
   detail     text,
   agent      text not null default 'eve',
   state      text not null default 'needs' check (state in ('needs', 'doing', 'next', 'done')),
+  -- A super to-do list (Jon, 2026-12-09: "keep tabs on owner statements, billables, emails, slack,
+  -- onboarding"): every task has an area and a priority, and can be sent to another agent for review.
+  area       text not null default 'other',
+  priority   text not null default 'week' check (priority in ('now', 'week', 'later')),
+  reviewer   text,
+  review_state text check (review_state in ('pending', 'approved', 'changes')),
+  review_note text,
   due        date,
   link       text,
   source     text not null default 'jon',

@@ -1,23 +1,33 @@
 'use client'
-// JON'S AGENT DESK (app/agents). Four lists — Needs you · In progress · Coming up · Done — over
-// agent_desk_tasks (migration 190), filtered by agent, with every agent's chat one tap away. Jon adds
-// and moves tasks here; the agents fill and move them from their own chats. Phone first.
+// JON'S AGENT DESK (app/agents). A super to-do list (Jon, 2026-12-09: "operate like a super to do list,
+// with ability for agents to review; keep tabs on owner statements, billables, emails, slack,
+// onboarding") over agent_desk_tasks (migration 190). Four lists — Needs you · In progress · Coming
+// up · Done — filtered by agent, area and search, sorted by priority then due date, overdue in red.
+// Any task can be sent to another agent for review; the reviewer approves or asks for changes from
+// its own chat. Every agent's chat is one tap away. Phone first.
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowUpRight, Check, Play, RotateCcw, Trash2 } from 'lucide-react'
-import { DESK_AGENTS, DESK_STATES, type DeskState } from '@/lib/agent-desk'
+import { ArrowUpRight, Check, Play, RotateCcw, Search, Trash2 } from 'lucide-react'
+import { DESK_AGENTS, DESK_AREAS, DESK_PRIORITIES, DESK_STATES, type DeskPriority, type DeskState } from '@/lib/agent-desk'
 
 type Task = {
-  id: string; title: string; detail: string | null; agent: string; state: DeskState; due: string | null
-  link: string | null; source: string; sort: number; created_at: string; updated_at: string; done_at: string | null
+  id: string; title: string; detail: string | null; agent: string; state: DeskState; area: string; priority: DeskPriority
+  reviewer: string | null; review_state: 'pending' | 'approved' | 'changes' | null; review_note: string | null
+  due: string | null; link: string | null; source: string; sort: number; created_at: string; updated_at: string; done_at: string | null
 }
 
-const nameOf = (k: string) => (k === 'jon' ? 'You' : DESK_AGENTS.find(a => a.key === k)?.name || k)
+const nameOf = (k: string | null) => (!k ? '' : k === 'jon' ? 'You' : DESK_AGENTS.find(a => a.key === k)?.name || k)
 const chatOf = (k: string) => DESK_AGENTS.find(a => a.key === k)?.chat || null
+const areaOf = (k: string) => DESK_AREAS.find(a => a.key === k)?.label || 'Other'
+const PRI_RANK: Record<string, number> = { now: 0, week: 1, later: 2 }
+const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 const shortDay = (d: string | null) => {
   if (!d) return ''
   const [y, m, dd] = d.slice(0, 10).split('-').map(Number)
   return new Date(y, m - 1, dd).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
+const REVIEW_LABEL: Record<string, string> = { pending: 'waiting for review', approved: 'approved', changes: 'changes asked' }
+const REVIEW_TONE: Record<string, string> = { pending: 'bg-amber-50 text-amber-800', approved: 'bg-emerald-50 text-emerald-800', changes: 'bg-rose-50 text-rose-800' }
+const sel = 'rounded-lg border border-line bg-white px-2 py-2 text-[13px]'
 
 export function AgentDeskView() {
   const [tasks, setTasks] = useState<Task[]>([])
@@ -25,10 +35,11 @@ export function AgentDeskView() {
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [tab, setTab] = useState<DeskState>('needs')
-  const [who, setWho] = useState<string>('all')
-  const [title, setTitle] = useState('')
-  const [assign, setAssign] = useState('jon')
+  const [who, setWho] = useState('all')
+  const [area, setArea] = useState('all')
+  const [q, setQ] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
+  const [f, setF] = useState({ title: '', agent: 'jon', area: 'other', priority: 'week' as DeskPriority, due: '', reviewer: '' })
 
   const load = useCallback(async () => {
     try {
@@ -44,42 +55,59 @@ export function AgentDeskView() {
     try {
       const j = await fetch('/api/agent-desk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json())
       if (!j.ok) throw new Error(j.error || 'That did not save.')
-      await load()
-    } catch (e: any) { setErr(e?.message || 'That did not save.') } finally { setBusy(null) }
+      await load(); return true
+    } catch (e: any) { setErr(e?.message || 'That did not save.'); return false } finally { setBusy(null) }
   }
 
-  const mine = useMemo(() => tasks.filter(t => who === 'all' || t.agent === who), [tasks, who])
+  const today = todayKey()
+  const late = useCallback((t: Task) => t.state !== 'done' && !!t.due && t.due < today, [today])
+  const filtered = useMemo(() => {
+    const s = q.trim().toLowerCase()
+    return tasks.filter(t => (who === 'all' || t.agent === who || t.reviewer === who) && (area === 'all' || t.area === area)
+      && (!s || (t.title + ' ' + (t.detail || '')).toLowerCase().includes(s)))
+  }, [tasks, who, area, q])
   const counts = useMemo(() => {
     const c: Record<string, number> = { needs: 0, doing: 0, next: 0, done: 0 }
-    for (const t of mine) c[t.state] = (c[t.state] || 0) + 1
+    for (const t of filtered) c[t.state] = (c[t.state] || 0) + 1
     return c
-  }, [mine])
+  }, [filtered])
   const list = useMemo(() => {
-    const xs = mine.filter(t => t.state === tab)
+    const xs = filtered.filter(t => t.state === tab)
     if (tab === 'done') return xs.sort((a, b) => String(b.done_at || b.updated_at).localeCompare(String(a.done_at || a.updated_at)))
-    if (tab === 'next') return xs.sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')) || a.sort - b.sort)
-    return xs.sort((a, b) => a.sort - b.sort || String(b.created_at).localeCompare(String(a.created_at)))
-  }, [mine, tab])
+    return xs.sort((a, b) => (PRI_RANK[a.priority] ?? 1) - (PRI_RANK[b.priority] ?? 1)
+      || String(a.due || '9999').localeCompare(String(b.due || '9999')) || a.sort - b.sort)
+  }, [filtered, tab])
+  const open = tasks.filter(t => t.state !== 'done')
+  const stats = { late: open.filter(late).length, today: open.filter(t => t.priority === 'now').length, review: open.filter(t => t.review_state === 'pending').length }
   const openByAgent = useMemo(() => {
-    const c: Record<string, number> = {}
-    for (const t of tasks) if (t.state !== 'done') c[t.agent] = (c[t.agent] || 0) + 1
+    const c: Record<string, { open: number; late: number }> = {}
+    for (const t of tasks) if (t.state !== 'done') { const x = (c[t.agent] = c[t.agent] || { open: 0, late: 0 }); x.open++; if (late(t)) x.late++ }
     return c
-  }, [tasks])
+  }, [tasks, late])
 
   const add = async () => {
-    const t = title.trim(); if (!t) return
-    await post({ action: 'add', title: t, agent: assign }, 'add')
-    setTitle('')
+    const t = f.title.trim(); if (!t) return
+    const ok = await post({ action: 'add', title: t, agent: f.agent, area: f.area, priority: f.priority, due: f.due || null, reviewer: f.reviewer || null }, 'add')
+    if (ok) setF(x => ({ ...x, title: '', due: '' }))
   }
 
   return (
     <div className="max-w-4xl">
-      <div className="flex items-end justify-between gap-3 flex-wrap mb-4">
+      <div className="flex items-end justify-between gap-3 flex-wrap mb-3">
         <div>
           <h1 className="text-[22px] font-bold text-ink">Agent desk</h1>
-          <p className="text-[13px] text-muted">Everything you and your agents are working on. Tell the Chief of Staff a task and it hands the work out.</p>
+          <p className="text-[13px] text-muted">Your to-do list across the agent team. Tell the Chief of Staff a task and it hands the work out.</p>
         </div>
         <a href={chatOf('eve') || '#'} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-ink text-white px-3 py-2 text-[13px] font-semibold">Ask Chief of Staff <ArrowUpRight size={14} /></a>
+      </div>
+
+      <div className="mb-4 grid grid-cols-3 gap-2">
+        {([['Overdue', stats.late, 'text-rose-700'], ['Today', stats.today, 'text-ink'], ['In review', stats.review, 'text-amber-700']] as const).map(([l, n, c]) => (
+          <div key={l} className="rounded-xl border border-line bg-white px-3 py-2">
+            <div className={'text-[20px] font-bold tabular-nums ' + c}>{n}</div>
+            <div className="text-[11.5px] text-muted">{l}</div>
+          </div>
+        ))}
       </div>
 
       {err ? <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-800">{err}</div> : null}
@@ -88,16 +116,24 @@ export function AgentDeskView() {
       <div className="flex gap-1.5 flex-wrap mb-2" role="tablist">
         {DESK_STATES.map(s => (
           <button key={s.key} role="tab" aria-selected={tab === s.key} title={s.hint} onClick={() => setTab(s.key)}
-            className={'rounded-full px-3 py-1.5 text-[13px] font-semibold border ' + (tab === s.key ? 'bg-ink text-white border-ink' : 'bg-white text-ink border-line hover:border-ink') + (s.key === 'needs' && counts.needs ? ' ring-1 ring-rose-300' : '')}>
+            className={'rounded-full px-3 py-1.5 text-[13px] font-semibold border ' + (tab === s.key ? 'bg-ink text-white border-ink' : 'bg-white text-ink border-line hover:border-ink')}>
             {s.label} <span className="tabular-nums opacity-70">{counts[s.key] || 0}</span>
           </button>
         ))}
       </div>
-      <div className="flex gap-1 flex-wrap mb-3">
-        {[{ key: 'all', name: 'Everyone' }, { key: 'jon', name: 'You' }, ...DESK_AGENTS].map(a => (
-          <button key={a.key} onClick={() => setWho(a.key)}
-            className={'rounded-md px-2 py-1 text-[12px] font-semibold ' + (who === a.key ? 'bg-brand-50 text-brand-700' : 'text-muted hover:text-ink')}>{a.name}</button>
-        ))}
+      <div className="flex gap-2 flex-wrap mb-3 items-center">
+        <select value={who} onChange={e => setWho(e.target.value)} className={sel} aria-label="Agent">
+          <option value="all">Everyone</option><option value="jon">You</option>
+          {DESK_AGENTS.map(a => <option key={a.key} value={a.key}>{a.name}</option>)}
+        </select>
+        <select value={area} onChange={e => setArea(e.target.value)} className={sel} aria-label="Area">
+          <option value="all">All areas</option>
+          {DESK_AREAS.map(a => <option key={a.key} value={a.key}>{a.label}</option>)}
+        </select>
+        <label className="flex-1 min-w-[10rem] flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-2">
+          <Search size={14} className="text-muted" />
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search" className="w-full bg-transparent text-[14px] outline-none" />
+        </label>
       </div>
 
       <ul className="rounded-2xl border border-line bg-white divide-y divide-line/70">
@@ -106,18 +142,30 @@ export function AgentDeskView() {
         {list.map(t => {
           const chat = chatOf(t.agent)
           return (
-            <li key={t.id} className="flex items-start gap-3 px-3 sm:px-4 py-3">
+            <li key={t.id} className={'flex items-start gap-3 px-3 sm:px-4 py-3 ' + (late(t) ? 'bg-rose-50/40' : '')}>
+              <span className={'mt-1.5 h-2 w-2 shrink-0 rounded-full ' + (t.priority === 'now' ? 'bg-rose-600' : t.priority === 'week' ? 'bg-amber-500' : 'bg-line')} title={DESK_PRIORITIES.find(p => p.key === t.priority)?.label} />
               <div className="flex-1 min-w-0">
                 <div className="text-[14px] font-semibold text-ink">{t.title}</div>
                 {t.detail ? <p className="mt-0.5 text-[12.5px] text-ink/80 whitespace-pre-line">{t.detail}</p> : null}
-                <p className="mt-1 text-[11.5px] text-muted">
+                <p className="mt-1 text-[11.5px] text-muted flex flex-wrap gap-x-1.5 gap-y-0.5 items-center">
+                  <span className="rounded bg-brand-50 text-brand-700 px-1.5 py-0.5 font-semibold">{areaOf(t.area)}</span>
                   {chat ? <a href={chat} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-700 hover:underline">{nameOf(t.agent)}</a> : <span className="font-semibold">{nameOf(t.agent)}</span>}
-                  {t.due ? <span> · {t.state === 'done' ? '' : 'due '}{shortDay(t.due)}</span> : null}
-                  {t.state === 'done' && t.done_at ? <span> · done {shortDay(t.done_at)}</span> : null}
-                  {t.link ? <> · <a href={t.link} target="_blank" rel="noopener noreferrer" className="hover:underline">open</a></> : null}
+                  {t.due && t.state !== 'done' ? <span className={late(t) ? 'font-semibold text-rose-700' : ''}>{late(t) ? 'overdue ' : 'due '}{shortDay(t.due)}</span> : null}
+                  {t.state === 'done' && t.done_at ? <span>done {shortDay(t.done_at)}</span> : null}
+                  {t.link ? <a href={t.link} target="_blank" rel="noopener noreferrer" className="hover:underline">open</a> : null}
+                  {t.reviewer && t.review_state ? <span className={'rounded px-1.5 py-0.5 font-semibold ' + (REVIEW_TONE[t.review_state] || '')}>{nameOf(t.reviewer)}: {REVIEW_LABEL[t.review_state]}</span> : null}
                 </p>
+                {t.review_note ? <p className="mt-1 text-[12px] text-ink/80 border-l-2 border-line pl-2">{nameOf(t.reviewer)}: {t.review_note}</p> : null}
               </div>
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                {t.state !== 'done' ? (
+                  <select value="" disabled={!!busy} onChange={e => { const v = e.target.value; if (v) post({ action: 'update', id: t.id, reviewer: v === 'none' ? null : v }, t.id) }}
+                    className="rounded-md border border-line bg-white px-1.5 py-1 text-[12px] text-muted max-w-[7.5rem]" aria-label="Send for review" title="Send to an agent for review">
+                    <option value="">Review…</option>
+                    {t.reviewer ? <option value="none">No review</option> : null}
+                    {DESK_AGENTS.filter(a => a.key !== t.agent).map(a => <option key={a.key} value={a.key}>{a.name}</option>)}
+                  </select>
+                ) : null}
                 {t.state === 'next' ? <button disabled={!!busy} onClick={() => post({ action: 'update', id: t.id, state: 'doing' }, t.id)} title="Start" className="rounded-md border border-line p-1.5 text-muted hover:text-ink"><Play size={14} /></button> : null}
                 {t.state !== 'done'
                   ? <button disabled={!!busy} onClick={() => post({ action: 'update', id: t.id, state: 'done' }, t.id)} title="Mark done" className="rounded-md border border-line p-1.5 text-emerald-700 hover:border-emerald-600"><Check size={14} /></button>
@@ -129,27 +177,44 @@ export function AgentDeskView() {
         })}
       </ul>
 
-      <form onSubmit={e => { e.preventDefault(); add() }} className="mt-3 flex gap-2 flex-wrap">
-        <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Add a task" className="flex-1 min-w-[14rem] rounded-lg border border-line bg-white px-3 py-2 text-[14px]" />
-        <select value={assign} onChange={e => setAssign(e.target.value)} className="rounded-lg border border-line bg-white px-2 py-2 text-[13px]" aria-label="Who">
-          <option value="jon">For me</option>
-          {DESK_AGENTS.map(a => <option key={a.key} value={a.key}>{a.name}</option>)}
-        </select>
-        <button type="submit" disabled={!title.trim() || busy === 'add' || !ready} className="rounded-lg bg-ink text-white px-4 py-2 text-[13px] font-semibold disabled:opacity-40">Add</button>
+      <form onSubmit={e => { e.preventDefault(); add() }} className="mt-3 rounded-2xl border border-line bg-white p-3 space-y-2">
+        <input value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Add a task" className="w-full rounded-lg border border-line bg-white px-3 py-2 text-[16px] sm:text-[14px]" />
+        <div className="flex gap-2 flex-wrap items-center">
+          <select value={f.agent} onChange={e => setF({ ...f, agent: e.target.value })} className={sel} aria-label="Who does it">
+            <option value="jon">For me</option>
+            {DESK_AGENTS.map(a => <option key={a.key} value={a.key}>{a.name}</option>)}
+          </select>
+          <select value={f.area} onChange={e => setF({ ...f, area: e.target.value })} className={sel} aria-label="Area">
+            {DESK_AREAS.map(a => <option key={a.key} value={a.key}>{a.label}</option>)}
+          </select>
+          <select value={f.priority} onChange={e => setF({ ...f, priority: e.target.value as DeskPriority })} className={sel} aria-label="Priority">
+            {DESK_PRIORITIES.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}
+          </select>
+          <input type="date" value={f.due} onChange={e => setF({ ...f, due: e.target.value })} className={sel} aria-label="Due date" />
+          <select value={f.reviewer} onChange={e => setF({ ...f, reviewer: e.target.value })} className={sel} aria-label="Reviewer">
+            <option value="">No review</option>
+            {DESK_AGENTS.map(a => <option key={a.key} value={a.key}>Review: {a.name}</option>)}
+          </select>
+          <button type="submit" disabled={!f.title.trim() || busy === 'add' || !ready} className="ml-auto rounded-lg bg-ink text-white px-4 py-2 text-[13px] font-semibold disabled:opacity-40">Add</button>
+        </div>
+        <p className="text-[11.5px] text-muted">A task you give an agent waits in Coming up until it picks it up. To start it now, tell the Chief of Staff.</p>
       </form>
-      <p className="mt-1 text-[11.5px] text-muted">A task you give an agent here waits in Coming up. To start it now, tell the Chief of Staff.</p>
 
       <h2 className="mt-8 mb-2 text-[16px] font-bold text-ink">Your agents</h2>
       <ul className="rounded-2xl border border-line bg-white divide-y divide-line/70">
-        {DESK_AGENTS.map(a => (
-          <li key={a.key} className="flex items-center gap-3 px-3 sm:px-4 py-2.5">
-            <div className="flex-1 min-w-0">
-              <div className="text-[14px] font-semibold text-ink">{a.name} <span className="text-[12px] font-normal text-muted">{a.role}</span></div>
-              <div className="text-[11.5px] text-muted">Runs {a.runs}{openByAgent[a.key] ? ` · ${openByAgent[a.key]} open` : ''}</div>
-            </div>
-            <a href={a.chat} target="_blank" rel="noopener noreferrer" className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-[12.5px] font-semibold text-ink hover:border-ink">Open chat <ArrowUpRight size={13} /></a>
-          </li>
-        ))}
+        {DESK_AGENTS.map(a => {
+          const c = openByAgent[a.key]
+          return (
+            <li key={a.key} className="flex items-center gap-3 px-3 sm:px-4 py-2.5">
+              <div className="flex-1 min-w-0">
+                <div className="text-[14px] font-semibold text-ink">{a.name} <span className="text-[12px] font-normal text-muted">{a.role}</span></div>
+                <div className="text-[11.5px] text-muted">Runs {a.runs}{c ? ` · ${c.open} open` : ''}{c && c.late ? <span className="text-rose-700 font-semibold"> · {c.late} overdue</span> : null}</div>
+              </div>
+              <button onClick={() => { setWho(a.key); setTab('needs'); window.scrollTo({ top: 0, behavior: 'smooth' }) }} className="shrink-0 text-[12.5px] font-semibold text-muted hover:text-ink">Tasks</button>
+              <a href={a.chat} target="_blank" rel="noopener noreferrer" className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-[12.5px] font-semibold text-ink hover:border-ink">Open chat <ArrowUpRight size={13} /></a>
+            </li>
+          )
+        })}
       </ul>
     </div>
   )

@@ -4,11 +4,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { DESK_AGENT_KEYS, isDeskState } from '@/lib/agent-desk'
+import { DESK_AGENT_KEYS, DESK_AREA_KEYS, isDeskState, isDeskPriority, isDeskReview } from '@/lib/agent-desk'
 
 export const dynamic = 'force-dynamic'
 
-const COLS = 'id,title,detail,agent,state,due,link,source,sort,created_at,updated_at,done_at'
+const COLS = 'id,title,detail,agent,state,area,priority,reviewer,review_state,review_note,due,link,source,sort,created_at,updated_at,done_at'
 const notReady = (e: any) => /agent_desk_tasks|does not exist|schema cache/i.test(String(e?.message || e || ''))
 const clip = (v: unknown, n: number) => String(v ?? '').trim().slice(0, n)
 const day = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null)
@@ -33,7 +33,10 @@ export async function POST(req: NextRequest) {
     const title = clip(b.title, 300); if (!title) return bad('A task needs a title.')
     const agent = DESK_AGENT_KEYS.has(b.agent) ? b.agent : 'jon'
     const state = isDeskState(b.state) ? b.state : (agent === 'jon' ? 'needs' : 'next')
-    const { data, error } = await db.insert({ title, detail: clip(b.detail, 2000) || null, agent, state, due: day(b.due), link: url(b.link), source: 'jon', done_at: state === 'done' ? now : null }).select(COLS).single()
+    const area = DESK_AREA_KEYS.has(b.area) ? b.area : 'other'
+    const priority = isDeskPriority(b.priority) ? b.priority : 'week'
+    const reviewer = DESK_AGENT_KEYS.has(b.reviewer) ? b.reviewer : null
+    const { data, error } = await db.insert({ title, detail: clip(b.detail, 2000) || null, agent, state, area, priority, reviewer, review_state: reviewer ? 'pending' : null, due: day(b.due), link: url(b.link), source: 'jon', done_at: state === 'done' ? now : null }).select(COLS).single()
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
     return NextResponse.json({ ok: true, task: data })
   }
@@ -51,6 +54,11 @@ export async function POST(req: NextRequest) {
     if (b.detail !== undefined) patch.detail = clip(b.detail, 2000) || null
     if (b.agent !== undefined && DESK_AGENT_KEYS.has(b.agent)) patch.agent = b.agent
     if (b.due !== undefined) patch.due = day(b.due)
+    if (b.area !== undefined && DESK_AREA_KEYS.has(b.area)) patch.area = b.area
+    if (b.priority !== undefined && isDeskPriority(b.priority)) patch.priority = b.priority
+    if (b.reviewer !== undefined) { patch.reviewer = DESK_AGENT_KEYS.has(b.reviewer) ? b.reviewer : null; patch.review_state = patch.reviewer ? 'pending' : null; patch.review_note = null }
+    if (b.review_state !== undefined && isDeskReview(b.review_state)) patch.review_state = b.review_state
+    if (b.review_note !== undefined) patch.review_note = clip(b.review_note, 2000) || null
     const { data, error } = await db.update(patch).eq('id', id).select(COLS).single()
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
     return NextResponse.json({ ok: true, task: data })

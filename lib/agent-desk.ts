@@ -11,6 +11,31 @@ export const DESK_STATES: { key: DeskState; label: string; hint: string }[] = [
   { key: 'done', label: 'Done', hint: 'Finished, newest first' },
 ]
 
+// What Jon keeps tabs on (Jon, 2026-12-09: "owner statements, billables, emails, slack, onboarding, etc").
+export const DESK_AREAS: { key: string; label: string }[] = [
+  { key: 'statements', label: 'Owner statements' },
+  { key: 'billables', label: 'Billables' },
+  { key: 'email', label: 'Email' },
+  { key: 'slack', label: 'Slack' },
+  { key: 'onboarding', label: 'Onboarding' },
+  { key: 'guests', label: 'Guests & reviews' },
+  { key: 'ops', label: 'Ops & properties' },
+  { key: 'revenue', label: 'Revenue' },
+  { key: 'marketing', label: 'Marketing & sales' },
+  { key: 'team', label: 'Team' },
+  { key: 'app', label: 'Lighthouse & security' },
+  { key: 'other', label: 'Other' },
+]
+export const DESK_AREA_KEYS = new Set(DESK_AREAS.map(a => a.key))
+
+export type DeskPriority = 'now' | 'week' | 'later'
+export const DESK_PRIORITIES: { key: DeskPriority; label: string }[] = [
+  { key: 'now', label: 'Today' }, { key: 'week', label: 'This week' }, { key: 'later', label: 'Later' },
+]
+export const isDeskPriority = (v: unknown): v is DeskPriority => v === 'now' || v === 'week' || v === 'later'
+export type DeskReview = 'pending' | 'approved' | 'changes'
+export const isDeskReview = (v: unknown): v is DeskReview => v === 'pending' || v === 'approved' || v === 'changes'
+
 const PROJECT = 'https://claude.ai/code/project/chan_01TLkxVSaMyT8E9pjAAXLsWq?thread='
 
 export type DeskAgent = { key: string; name: string; role: string; runs: string; chat: string }
