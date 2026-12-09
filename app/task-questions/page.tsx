@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic'
 export default async function TaskQuestionsPage() {
   const access = await getAccess()
   if (!access.user) redirect('/login')
-  if (!atLeast(access.levels['schedule'], 'view')) redirect('/no-access')
+  if (!atLeast(access.levels['task-questions'], 'view')) redirect('/no-access')
   return (
     <Shell>
       <TaskQuestionsView />

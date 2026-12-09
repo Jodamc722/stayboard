@@ -27,7 +27,7 @@ async function personFor(email: string): Promise<{ id: number | null; own: boole
 }
 
 export async function GET() {
-  const g = await requireLevel('schedule', 'view'); if (!g.ok) return g.res
+  const g = await requireLevel('task-questions', 'view'); if (!g.ok) return g.res
   const db = supabaseAdmin()
   const [open, done, comp] = await Promise.all([
     db.from('task_questions').select('*').in('status', ['open', 'drafted']).order('asked_at', { ascending: false }).limit(200),
@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
   const b = await req.json().catch(() => ({} as any))
   const op = String(b?.op || '')
   // every change needs the Scheduler at edit; approve and confirm also write to Breezeway
-  const g = await requireLevel('schedule', 'edit'); if (!g.ok) return g.res
+  const g = await requireLevel('task-questions', 'edit'); if (!g.ok) return g.res
   const by = String(g.access.email || '').toLowerCase()
   const db = supabaseAdmin()
   const id = Number(b?.id)

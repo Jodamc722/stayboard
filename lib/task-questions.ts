@@ -70,7 +70,8 @@ export async function approveAnswer(id: number, answer: string, by: string, pers
   const { data: claimed } = await db.from('task_questions').update({ posted_at: now }).eq('id', id).neq('status', 'answered').is('posted_at', null).select('id')
   if (!claimed || !claimed.length) return { ok: false, error: 'Someone is already posting this answer.' }
   const body = ownPerson ? text : `${text}\n(via Lighthouse, ${firstName(by)})`
-  const r = await createBreezewayComment((q as any).task_id, body, personId)
+  // a throw releases the claim too, so the row never sticks on "already posting"
+  const r = await createBreezewayComment((q as any).task_id, body, personId).catch((e: any) => ({ ok: false, status: 0, text: String(e?.message || e) }) as any)
   if (!r.ok) {
     await db.from('task_questions').update({ draft_answer: text, posted_at: null, post_error: `Breezeway ${r.status}: ${String(r.text || '').slice(0, 200)}` }).eq('id', id)
     return { ok: false, error: `Breezeway did not take the comment (${r.status}).` }
@@ -88,7 +89,7 @@ export async function confirmCompletion(id: number, by: string): Promise<{ ok: b
   const now = new Date().toISOString()
   const { data: claimed } = await db.from('task_completion_drafts').update({ decided_at: now }).eq('id', id).eq('state', 'pending').is('decided_at', null).select('id')
   if (!claimed || !claimed.length) return { ok: false, error: 'Someone is already confirming this.' }
-  const r = await completeBreezewayTask((d as any).task_id)
+  const r = await completeBreezewayTask((d as any).task_id).catch((e: any) => ({ ok: false, status: 0, text: String(e?.message || e) }) as any)
   await db.from('task_completion_drafts').update(r.ok ? { state: 'confirmed', decided_by: by, decided_at: now, result: 'completed in Breezeway' } : { decided_at: null, result: `Breezeway ${r.status}: ${String(r.text || '').slice(0, 200)}` }).eq('id', id)
   return r.ok ? { ok: true } : { ok: false, error: `Breezeway did not complete the task (${r.status}).` }
 }

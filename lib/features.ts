@@ -94,6 +94,9 @@ export const FEATURES: Feature[] = [
   // vendor follows Work Orders until a role sets it (LEVEL_FALLBACK).
   { key: 'vendors',       label: 'Vendors (everyone)', path: '/vendors', group: 'Operations' },
   { key: 'schedule',      label: 'Scheduler',         path: '/schedule', group: 'Operations' },
+  // STAFF QUESTIONS ON TASKS (Jon via Customer Service, 2026-12-09): "@Stay Help" questions from Breezeway task
+  // comments, answered and approved here. Follows the Scheduler until a role sets it (LEVEL_FALLBACK).
+  { key: 'task-questions', label: 'Staff questions',  path: '/task-questions', group: 'Operations' },
   { key: 'glitches',      label: 'Glitches',          path: '/glitches', group: 'Guests' },
   // Lost & Found (Jon, 2026-11-04): what housekeeping found in a unit, pulled from the Slack channel
   // or logged by hand; attach the stay, contact the guest, return / ship / donate.
@@ -428,7 +431,7 @@ export type RoleDef = {
 // leadership → projects (2026-11-06): the Leadership board REPLACED Projects, so whoever could see
 // Projects sees the board until a role says otherwise.
 // scorecards → training (2026-11-20): the Scorecards page follows the inspection scoreboard's gate.
-const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests' }
+const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule' }
 export function roleLevel(role: RoleDef | null | undefined, featureKey: string): Level {
   if (!role || !role.perms || typeof role.perms !== 'object') return 'off'
   const explicit = role.perms[featureKey] ?? (LEVEL_FALLBACK[featureKey] ? role.perms[LEVEL_FALLBACK[featureKey]] : null)
