@@ -7,13 +7,14 @@
 // number counts up once. A number whose data started part-way through the year says "since <month>"
 // beside it — nothing on this page is estimated.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Loader2, RefreshCw, Sparkles } from 'lucide-react'
-import { StoryTimeline, type Ev, type TakenOff } from '@/components/StoryTimeline'
+import { Loader2, RefreshCw, Sparkles, Cake, Award } from 'lucide-react'
+import { StoryTimeline, type Ev, type TakenOff, type SlackState } from '@/components/StoryTimeline'
 
 type Leader = { name: string; n: number }
+type Celebration = { md: string; label: string; name: string; what: 'birthday' | 'anniversary'; years?: number }
 type Covered = { total: number; since: string | null; monthly: number[] }
 type Data = {
-  ok: true; year: number; asOf: string; computedAt: string; months: string[]; partial: string[]; canEdit: boolean; timeline: Ev[]; takenOff?: TakenOff[]
+  ok: true; year: number; asOf: string; computedAt: string; months: string[]; partial: string[]; canEdit: boolean; timeline: Ev[]; takenOff?: TakenOff[]; slack?: SlackState; celebrations?: Celebration[]
   work: { total: number; cleans: number; departureCleans: number; maintenance: number; inspections: number; hours: number; people: number; units: number; monthly: { housekeeping: number[]; maintenance: number[]; inspection: number[] }; busiestDay: { date: string; n: number } | null; bestMonth: { month: string; n: number } | null; leaders: { housekeeping: Leader[]; maintenance: Leader[]; inspection: Leader[] } }
   guests: { stays: number; nights: number; uniqueGuests: number; partyStays: number; guestsCounted: number; avgParty: number | null; guestsEstimate: number | null; ownerStays: number; listings: number; avgNights: number; monthly: number[]; channels: Leader[]; busiestArrival: { date: string; n: number } | null }
   reviews: { total: number; avg: number | null; fiveStar: number; fiveStarShare: number | null; replied: number; monthly: number[] }
@@ -122,6 +123,22 @@ function Bars({ title, rows, color, rank = true }: { title: string; rows: Leader
   )
 }
 
+/** Birthdays and work anniversaries this month and next. First names only; never a year or an age on a birthday. */
+function Celebrations({ rows }: { rows: Celebration[] }) {
+  if (!rows.length) return null
+  return (
+    <div className="rounded-2xl border border-line bg-white px-4 py-3.5 mt-3">
+      <div className="text-[13px] font-semibold text-ink mb-2.5">This month and next</div>
+      <ul className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2">{rows.map(r => (
+        <li key={r.what + r.name + r.md} className="flex items-center gap-2.5 text-[13px]">
+          <span className="w-7 h-7 rounded-full bg-ink inline-flex items-center justify-center shrink-0" style={{ color: '#D2B077' }}>{r.what === 'birthday' ? <Cake size={14} /> : <Award size={14} />}</span>
+          <span className="text-muted w-24 shrink-0 tabular-nums">{r.label}</span>
+          <span className="text-ink truncate">{r.what === 'birthday' ? `${r.name}'s birthday` : `${r.name}: ${r.years} year${r.years === 1 ? '' : 's'} with Stay`}</span>
+        </li>
+      ))}</ul>
+    </div>
+  )
+}
 
 /** The card to share: the year in six numbers, 4:5, ready for a post. */
 export function ShareCard({ d, heading = 'Thank you, team.', line }: { d: Data; heading?: string; line?: string }) {
@@ -131,13 +148,13 @@ export function ShareCard({ d, heading = 'Thank you, team.', line }: { d: Data; 
   ]
   return (
     <div id="story-share-card" className="relative overflow-hidden rounded-[28px] text-white w-full max-w-[540px] aspect-[4/5] flex flex-col px-9 py-9" style={{ background: 'radial-gradient(120% 80% at 100% 0%, #3a2f1c 0%, #15161a 55%, #0e0f12 100%)' }}>
-      <div className="text-[12px] font-semibold uppercase tracking-[0.22em] text-[#cdb27f]">Stay Hospitality · {d.year}</div>
+      <div className="text-[12px] font-semibold uppercase tracking-[0.22em] text-[#D2B077]">Stay Hospitality · {d.year}</div>
       <div className="text-[54px] leading-[1.02] mt-4" style={serif}>{heading}</div>
       <div className="text-[15px] text-white/70 mt-3 leading-snug max-w-[400px]">{line || `Here is what you did this year, through ${new Date(d.asOf + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}.`}</div>
       <div className="grid grid-cols-2 gap-x-6 gap-y-7 mt-auto">
-        {rows.map(([n, l]) => <div key={l}><div className="text-[58px] leading-none text-[#e9d9b4]" style={serif}>{n}</div><div className="text-[14px] text-white/70 mt-1.5">{l}</div></div>)}
+        {rows.map(([n, l]) => <div key={l}><div className="text-[58px] leading-none text-[#D2B077]" style={serif}>{n}</div><div className="text-[14px] text-white/70 mt-1.5">{l}</div></div>)}
       </div>
-      <div className="mt-7 pt-4 border-t border-white/15 text-[12.5px] text-white/60 flex items-center gap-2"><Sparkles size={13} className="text-[#cdb27f]" /> {fmt(d.work.people)} people finished {fmt(d.work.total)} jobs across {fmt(d.work.units)} homes.</div>
+      <div className="mt-7 pt-4 border-t border-white/15 text-[12.5px] text-white/60 flex items-center gap-2"><Sparkles size={13} className="text-[#D2B077]" /> {fmt(d.work.people)} people finished {fmt(d.work.total)} jobs across {fmt(d.work.units)} units.</div>
     </div>
   )
 }
@@ -174,12 +191,12 @@ export function StoryPage() {
       {/* ---------- hero ---------- */}
       <div className="relative overflow-hidden rounded-[28px] text-white px-6 sm:px-10 py-10 sm:py-14" style={{ background: 'radial-gradient(90% 120% at 100% 0%, #3a2f1c 0%, #15161a 50%, #0e0f12 100%)' }}>
         <div className="flex items-center gap-3">
-          <span className="text-[12px] font-semibold uppercase tracking-[0.22em] text-[#cdb27f]">Our story · {d.year} so far</span>
+          <span className="text-[12px] font-semibold uppercase tracking-[0.22em] text-[#D2B077]">Our story · {d.year} so far</span>
           <button onClick={() => load(true)} disabled={busy} title="Recount the year" className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-white/20 px-3 py-1 text-[12px] text-white/70 hover:text-white">{busy ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} Through {asOf}</button>
         </div>
         <div role="heading" aria-level={1} className="text-[44px] sm:text-[76px] leading-[0.98] mt-6 max-w-4xl" style={serif}>
-          <span className="text-[#e9d9b4]"><Count to={d.guests.stays} /></span> guest stays.<br />
-          <span className="text-[#e9d9b4]"><Count to={d.work.total} /></span> jobs done.
+          <span className="text-[#D2B077]"><Count to={d.guests.stays} /></span> guest stays.<br />
+          <span className="text-[#D2B077]"><Count to={d.work.total} /></span> jobs done.
         </div>
         <p className="text-[16px] text-white/70 mt-5 max-w-2xl leading-relaxed">{fmt(d.work.people)} people cared for {fmt(d.work.units)} homes this year. Every number on this page is something this team finished.</p>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-6 mt-10 pt-8 border-t border-white/15">
@@ -218,7 +235,7 @@ export function StoryPage() {
         </div>
         <div className="grid lg:grid-cols-2 gap-3 mt-3">
           <Bars title="Where guests booked" rows={d.guests.channels} color="#1f6fb5" />
-          <Bars title="Stays by month" rows={d.months.map((m, i) => ({ name: m, n: d.guests.monthly[i] }))} color="#a8864e" rank={false} />
+          <Bars title="Stays by month" rows={d.months.map((m, i) => ({ name: m, n: d.guests.monthly[i] }))} color="#D2B077" rank={false} />
         </div>
       </Chapter>
 
@@ -256,6 +273,7 @@ export function StoryPage() {
           <Bars title="Maintenance" rows={d.work.leaders.maintenance} color={SERIES[1].color} />
           <Bars title="Inspections" rows={d.work.leaders.inspection} color={SERIES[2].color} />
         </div>
+        <Celebrations rows={d.celebrations || []} />
       </Chapter>
 
       {/* ---------- 06 share ---------- */}
@@ -268,7 +286,7 @@ export function StoryPage() {
 
       {/* ---------- 07 the timeline ---------- */}
       <Chapter n="07" title="How we got here" line="A living timeline. It adds to itself as buildings and systems come online.">
-        <StoryTimeline events={d.timeline} takenOff={d.takenOff || []} canEdit={d.canEdit} post={post} />
+        <StoryTimeline events={d.timeline} takenOff={d.takenOff || []} canEdit={d.canEdit} post={post} slack={d.slack || null} />
       </Chapter>
     </div>
   )
