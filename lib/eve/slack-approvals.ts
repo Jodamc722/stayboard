@@ -340,7 +340,7 @@ export async function handleApprovalReply(ev: { channel?: string; thread_ts?: st
   if (!proposal) {
     try { const m = (await getSetting<Record<string, SpendPost>>(SPEND_POSTS_KEY, {})) || {}; spend = m[root] || null } catch { spend = null }
   }
-  if (!proposal && !spend) return false
+  if (!proposal && !spend) return await decideInConversation(channel, root, String(ev.user), text)
 
   const reply = (t: string) => postThreadReply(channel, root, t).catch(() => null)
   if (!yes && !no) { await reply(`Reply *yes* to approve or *no* to drop it.`); return true }
@@ -375,6 +375,52 @@ export async function handleApprovalReply(ev: { channel?: string; thread_ts?: st
     const amt = Number((cur as any).amount_usd) > 0 ? ' ' + money(Number((cur as any).amount_usd)) : ''
     await reply(approved ? `✅ Approved${amt} — ${String((cur as any).title || '').slice(0, 120)}. (${by.split('@')[0]})` : `❌ Rejected — ${String((cur as any).title || '').slice(0, 120)}. (${by.split('@')[0]})`)
   } catch (e: any) { await reply(`I couldn't record that: ${String(e?.message || e).slice(0, 120)}`) }
+  return true
+}
+
+/**
+ * A YES IN THE THREAD WHERE SHE ASKED (Jon, Dec 7: "yes" under Eve's Elser 4708 deep-clean proposal did not
+ * count — the approval only read replies under the #vr-eve post). A proposal made from a Slack conversation
+ * carries that conversation (payload.origin_channel / origin_thread, lib/eve/agent-mode proposalMeta), so a
+ * short yes or no in the SAME thread decides it, by the same rules as a reply under the approvals post:
+ * the person must be allowed to decide (canDecide), and the same executor runs. Only a short answer counts
+ * ("yes", "1 yes", "all no"); anything longer or with a question mark is a message for Eve and goes to her.
+ * Two or more open proposals and a bare "yes": she lists them and asks which, rather than guess.
+ */
+async function decideInConversation(channel: string, root: string, user: string, text: string): Promise<boolean> {
+  const t = String(text || '').trim()
+  if (!t || t.length > 60 || t.indexOf('?') >= 0) return false
+  let rows: any[] = []
+  try {
+    const since = new Date(Date.now() - 48 * 3600 * 1000).toISOString()
+    const { data } = await supabaseAdmin().from('eve_actions').select('id,kind,status,payload,why,created_at').eq('status', 'proposed')
+      .eq('payload->>origin_channel', channel).eq('payload->>origin_thread', root).neq('kind', 'guest_draft').gte('created_at', since).order('created_at', { ascending: true }).limit(DIGEST_MAX)
+    rows = (data || []) as any[]
+  } catch { rows = [] }
+  if (!rows.length) return false
+  const reply = (m: string) => postThreadReply(channel, root, m).catch(() => null)
+  const picks = parseDigestReply(t, rows.length)
+  if (!picks.length) {
+    if (!YES.test(t) && !NO.test(t)) return false
+    const list = rows.map((r, i) => `${i + 1}. ${String(r.payload?.summary || r.why || r.kind).slice(0, 140)}`).join('\n')
+    await reply(`Which one? There are ${rows.length} waiting from this thread:\n${list}\nReply like \`1 yes\`, \`2 no\` or \`all yes\`.`)
+    return true
+  }
+  const email = await emailForSlackUser(user).catch(() => null)
+  const chosen = picks.map(pk => rows[pk.idx - 1]).filter(Boolean)
+  const may = await canDecide(email, chosen)
+  if (!may.ok) { await reply(may.why + '.'); return true }
+  const by = String(email)
+  const lines: string[] = []
+  for (const pk of picks.sort((a, b) => a.idx - b.idx)) {
+    const row = rows[pk.idx - 1]
+    if (!row) continue
+    const label = rows.length > 1 ? `${pk.idx}. ` : ''
+    if (!pk.yes) { await rejectProposal(String(row.id), by, t); lines.push(`${label}Dropped. I won't do that.`); continue }
+    const res = await executeProposal(String(row.id), by)
+    lines.push(res.ok ? `${label}Done: ${String(res.done || '').slice(0, 160)}` : `${label}I couldn't: ${String(res.error || '').slice(0, 160)}`)
+  }
+  await reply(`${lines.join('\n')}\n(${by.split('@')[0]})`)
   return true
 }
 

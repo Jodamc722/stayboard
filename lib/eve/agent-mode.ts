@@ -571,6 +571,8 @@ export type Proposal = {
   metric?: string | null
   /** When the action carries out a plan from the ledger: a yes accepts it, a no rejects it. */
   recommendationId?: string | null
+  /** The Slack conversation the ask came out of: a yes in that same thread decides it (lib/eve/slack-approvals decideInConversation). */
+  slackOrigin?: { channel: string; thread: string } | null
   /** Short evidence lines for the Thinking feed (lib/eve/thoughts.ts). */
   evidence?: string[]
   /** What Eve was asked, when this came out of chat — shown on the thought. */
@@ -598,7 +600,8 @@ export type ExecResult = { ok: boolean; done?: string; error?: string; ref?: str
 
 /** What the proposal carries into the eve_actions payload so the receipts survive the round trip. */
 function proposalMeta(p: Proposal) {
-  return { actor: p.actor || null, watchKey: p.watchKey || null, subject: p.subject || null, metric: p.metric || null, recommendation_id: p.recommendationId || null }
+  const o = p.slackOrigin && p.slackOrigin.channel && p.slackOrigin.thread ? { origin_channel: String(p.slackOrigin.channel), origin_thread: String(p.slackOrigin.thread) } : {}
+  return { actor: p.actor || null, watchKey: p.watchKey || null, subject: p.subject || null, metric: p.metric || null, recommendation_id: p.recommendationId || null, ...o }
 }
 
 // The metric an action most plausibly moves, when the caller did not say. Only ever a guess — the
