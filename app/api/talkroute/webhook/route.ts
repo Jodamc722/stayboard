@@ -13,6 +13,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getTalkrouteSettings } from '@/lib/talkroute'
 import { syncTalkrouteCalls, syncTalkrouteTexts, syncTalkrouteVoicemails } from '@/lib/talkroute-sync'
 import { safeEqual } from '@/lib/signing'
+import { bumpInbox } from '@/lib/inbox-stamp'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -32,6 +33,7 @@ export async function POST(req: NextRequest) {
     if (type.indexOf('text') >= 0 || (body?.body != null && body?.from_number)) r = await syncTalkrouteTexts(sb, { since })
     else if (type.indexOf('voicemail') >= 0) r = await syncTalkrouteVoicemails(sb)
     else r = await syncTalkrouteCalls(sb, { since })
+    await bumpInbox('talkroute-webhook')
     return NextResponse.json({ ok: true, type: type || 'call', ...r })
   } catch (e: any) {
     // 200 anyway: Talkroute retries on non-2xx and a stuck retry loop helps nobody; the cron backfills.
