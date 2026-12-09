@@ -15,7 +15,6 @@
 //   · No reminders when the link is archived, paused, already live, or the owner was never invited by email.
 // Isomorphic and pure, so it is tested (lib/__tests__/owner-onboard-remind.test.mjs).
 import type { OORecord, OOAuth } from './owner-onboard'
-import { entityPayouts } from './owner-onboard'
 
 export type RemindKind = 'start' | 'home' | 'supplies' | 'paperwork' | 'order'
 export type RemindLog = { at: string; kind: RemindKind | 'escalate'; about?: RemindKind; owner: string; to?: string }
@@ -35,7 +34,7 @@ const accts = (r: OORecord): Acct[] => [{ id: 'p', name: r.custom.ownerName, ema
  *  and ACH and getting access to their portal"): the home, the supplies check and the order list are chased by the
  *  team, not by automatic email. */
 export function ownerTask(r: OORecord): Exclude<RemindKind, 'start'> | null {
-  return r.custom.askPayout !== false && entityPayouts(r).some(e => !e.payout) ? 'paperwork' : null   // every LLC's, when there are several
+  return r.custom.askPayout !== false && payoutsMissing(r) ? 'paperwork' : null   // every LLC's, when there are several
 }
 
 export function remindState(r: OORecord, now = Date.now()): RemindState {
@@ -64,4 +63,12 @@ export function remindState(r: OORecord, now = Date.now()): RemindState {
     plans.push({ owner: a.id, name: a.name, email: a.email, kind, n: sent.length + 1, dueAt, due: now >= dueAt })
   }
   return { on: true, why: plans.length || escalate.length ? '' : 'Nothing is waiting on the owner right now.', plans, escalate }
+}
+
+/** Any LLC without payout details? The first LLC's live in r.payout (same rule as entityPayouts in
+ *  owner-onboard.ts — kept here so this file stays loadable by the plain-node tests). */
+function payoutsMissing(r: Pick<OORecord, 'payout' | 'entities'>): boolean {
+  const es = r.entities || []
+  if (es.length < 2) return !r.payout
+  return es.some((e, i) => !(i === 0 ? r.payout : e.payout))
 }

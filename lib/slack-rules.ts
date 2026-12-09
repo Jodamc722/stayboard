@@ -137,7 +137,7 @@ export type SlackRules = {
   opsChannel: string | null
   /** The nightly handover draft goes here for leadership to edit before it goes out. */
   leadershipChannel: string | null
-  /** Tagged on the handover: Karla, Roberto, Silvia, Sulaman, Bernadette, Jon. */
+  /** Tagged on the handover: Karla, Roberto, Sulaman, Bernadette, Jon (Silvia left, 2026-12-09). */
   leadership: string[]
   /** Field-facing messages lead with Spanish, then English. */
   bilingualFieldChannels: boolean
@@ -292,7 +292,7 @@ export const DEFAULT_RULES: SlackRules = {
   // our internal picture in front of an outside company. Somebody set the real one in the admin long
   // ago; this only brings the code default in line, so a reset config lands in the right room.
   leadershipChannel: CH.leadership,
-  leadership: [KARLA_SLACK_ID, ROBERTO_SLACK_ID, SILVIA_SLACK_ID, SULAMAN_SLACK_ID, BERNADETTE_SLACK_ID, JON_SLACK_ID],
+  leadership: [KARLA_SLACK_ID, ROBERTO_SLACK_ID, SULAMAN_SLACK_ID, BERNADETTE_SLACK_ID, JON_SLACK_ID],
   bilingualFieldChannels: true,
   groups: DEFAULT_GROUPS,
   core: [JON_SLACK_ID, ROBERTO_SLACK_ID, KARLA_SLACK_ID],
