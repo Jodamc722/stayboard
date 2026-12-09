@@ -742,7 +742,7 @@ export function OwnerOnboardingDesk() {
     if (!String(f.address || '').trim() && !(f.prefill && String(f.home?.address || '').trim())) { setMsg('Enter the property address.'); return }
     setBusy(true)
     try {
-      const body = { agreementComing: !!agreeFile, deal: { liveDate: f.liveDate, fee: Number(f.fee), llc: f.llc, address: f.address, terms: f.terms }, custom: { ownerName: f.ownerName, ownerEmail: f.ownerEmail, ownerPhone: f.ownerPhone, greeting: f.greeting, from: f.from, gm: f.gm, sales: f.sales, contact: f.gm, askHome: !f.paperworkOnly, askSupplies: f.askSupplies, askLinen: f.askLinen, askPayout: f.askPayout, paperworkOnly: !!f.paperworkOnly }, attach: { property: f.property, listingId: f.listingId, unitLabel: f.unitLabel }, home: f.prefill ? f.home : null, teamNotes: f.teamNotes, owners: (f.owners || []).filter((o: Any) => o.name.trim() || o.email.trim()) }
+      const body = { agreementComing: !!agreeFile, deal: { liveDate: f.liveDate, liveTbd: !f.liveDate && !!f.noLive, fee: Number(f.fee), llc: f.llc, address: f.address, terms: f.terms }, custom: { ownerName: f.ownerName, ownerEmail: f.ownerEmail, ownerPhone: f.ownerPhone, greeting: f.greeting, from: f.from, gm: f.gm, sales: f.sales, contact: f.gm, askHome: !f.paperworkOnly, askSupplies: f.askSupplies, askLinen: f.askLinen, askPayout: f.askPayout, paperworkOnly: !!f.paperworkOnly }, attach: { property: f.property, listingId: f.listingId, unitLabel: f.unitLabel }, home: f.prefill ? f.home : null, teamNotes: f.teamNotes, owners: (f.owners || []).filter((o: Any) => o.name.trim() || o.email.trim()) }
       const post = (b: Any) => fetch('/api/owner-onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())
       let d = await post(body)
       // NO DUPLICATE OWNERS (Jon, 2026-12-08): a possible match is shown and only added again on a clear yes.
@@ -803,7 +803,7 @@ export function OwnerOnboardingDesk() {
             <label className="block"><span className={lab}>Owner name</span><input value={f.ownerName} onChange={e => setF({ ...f, ownerName: e.target.value })} className={field} required /></label>
             <label className="block"><span className={lab}>Owner email</span><input type="email" value={f.ownerEmail} onChange={e => setF({ ...f, ownerEmail: e.target.value })} className={field} required /></label>
             <label className="block"><span className={lab}>Owner phone</span><input type="tel" value={f.ownerPhone} onChange={e => setF({ ...f, ownerPhone: e.target.value })} className={field} required /></label>
-            <label className="block sm:col-span-3"><span className={lab}>Owner LLC (if an LLC owns it)</span><input value={f.llc} onChange={e => setF({ ...f, llc: e.target.value })} placeholder="e.g. TVLTL, LLC. Leave empty if the owner is a person." className={field} /></label>
+            <label className="block sm:col-span-3"><span className={lab}>Owning LLC (if any)</span><input value={f.llc} onChange={e => setF({ ...f, llc: e.target.value })} placeholder="e.g. TVLTL, LLC. Leave empty if the owner is a person." className={field} /></label>
             {/* MORE THAN ONE OWNER FOR THE PROPERTY: each gets their own invite, password and portal sign-in */}
             {(f.owners || []).map((o: Any, i: number) => { const set = (p: Any) => setF({ ...f, owners: f.owners.map((x: Any, j: number) => (j === i ? { ...x, ...p } : x)) }); return [
               <label key={'n' + i} className="block"><span className={lab}>Owner {i + 2} name</span><input value={o.name} onChange={e => set({ name: e.target.value })} className={field} /></label>,
@@ -1223,7 +1223,7 @@ function DealCard({ rec, onSave, onAgreement }: { rec: Any; onSave: (d: Any) => 
       <div className="grid gap-4 sm:grid-cols-3">
         <label className="block"><span className={lab}>Live date</span>
           <input type="date" value={day} onChange={e => { setDay(e.target.value); if (e.target.value !== (rec.deal?.liveDate || '')) onSave({ liveDate: e.target.value }) }} className={field + ' oo-noprint'} />
-          <span className={'block text-[12px] mt-1 ' + (d == null ? 'text-red-700 font-semibold' : live ? 'text-muted' : d < 0 ? 'text-red-700 font-semibold' : d <= 14 ? 'text-[#8C6D3A] font-semibold' : 'text-muted')}>{d == null ? 'Not set. The owners list is worked by this date.' : liveLabel(day) + ' · ' + (live ? 'live' : d < 0 ? 'passed ' + liveIn(d) : liveIn(d))}</span></label>
+          <span className={'block text-[12px] mt-1 ' + (d == null ? 'text-red-700 font-semibold' : live ? 'text-muted' : d < 0 ? 'text-red-700 font-semibold' : d <= 14 ? 'text-[#8C6D3A] font-semibold' : 'text-muted')}>{d == null ? (rec.deal?.liveTbd ? 'Not known yet. The owners list is worked by this date.' : 'Not set. The owners list is worked by this date.') : liveLabel(day) + ' · ' + (live ? 'live' : d < 0 ? 'passed ' + liveIn(d) : liveIn(d))}</span></label>
         <label className="block"><span className={lab}>Management fee (%)</span>
           <input type="number" inputMode="decimal" min={0} max={100} step={0.5} value={fee} placeholder={String(DEFAULT_FEE)} onChange={e => setFee(e.target.value)} onBlur={() => { if (!feeOk) return; const cur = rec.deal?.fee != null ? String(rec.deal.fee) : ''; if (fee !== cur) onSave({ fee: fee === '' ? null : Number(fee) }) }} className={field + ' oo-noprint'} />
           <span className={'block text-[12px] mt-1 ' + (!feeOk || fee === '' ? 'text-red-700 font-semibold' : 'text-muted')}>{!feeOk ? 'Between 0 and 100.' : fee === '' ? 'Not entered.' : feeLabel(Number(fee)) + ' of revenue, as on the agreement.'}</span></label>
@@ -1233,7 +1233,7 @@ function DealCard({ rec, onSave, onAgreement }: { rec: Any; onSave: (d: Any) => 
       </div>
       {/* the rest of what every new-owner email carries (Jon, 2026-12-09); each saves when it is left */}
       <div className="grid gap-4 sm:grid-cols-2 mt-4">
-        <DealText label="Owner LLC" k="llc" rec={rec} onSave={onSave} hint="Empty when the owner is a person." />
+        <DealText label="Owning LLC (if any)" k="llc" rec={rec} onSave={onSave} hint="Empty when the owner is a person." />
         <DealText label="Property address" k="address" rec={rec} onSave={onSave} hint={rec.home?.address ? 'The home details have ' + rec.home.address + '.' : 'Missing in the emails until it is filled.'} />
         <div className="sm:col-span-2"><DealText label="Special terms on the agreement" k="terms" rec={rec} onSave={onSave} area hint="Team and accounting only." /></div>
       </div>

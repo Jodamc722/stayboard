@@ -13,6 +13,7 @@ export type OODeal = {
   /** the LLC that owns the home, as on the agreement; '' when the owner is a person */ llc?: string
   /** the property's street address, when the home details are not filled yet */ address?: string
   /** anything special on the agreement: refund caps, repair notice, owner nights, a fee change */ terms?: string
+  /** sales ticked "Not known yet" for the live date: not decided, as against forgotten (Hospitality, 2026-12-09) */ liveTbd?: boolean
 }
 export const DEFAULT_FEE = 15
 export function cleanDeal(v: any, prev?: OODeal | null): OODeal {
@@ -21,7 +22,8 @@ export function cleanDeal(v: any, prev?: OODeal | null): OODeal {
   const x = Number(f)
   const fee = f === '' || f === null ? null : f === undefined ? prev?.fee ?? null : Number.isFinite(x) && x >= 0 && x <= 100 ? Math.round(x * 100) / 100 : prev?.fee ?? null
   const txt = (k: 'llc' | 'address' | 'terms', max: number) => { const x = v?.[k]; const s = typeof x === 'string' ? x.replace(/\r/g, '').trim().slice(0, max) : prev?.[k] || ''; return s ? { [k]: s } : {} }
-  return { liveDate, fee, ...txt('llc', 160), ...txt('address', 240), ...txt('terms', 1500) }
+  const tbd = !liveDate && (v?.liveTbd !== undefined ? !!v.liveTbd : !!prev?.liveTbd)
+  return { liveDate, fee, ...txt('llc', 160), ...txt('address', 240), ...txt('terms', 1500), ...(tbd ? { liveTbd: true } : {}) }
 }
 /** Whole days from today (Eastern) to the live date: 0 today, negative when it has passed, null when there is none. */
 export function daysToLive(liveDate: string | undefined, now: Date = new Date()): number | null {

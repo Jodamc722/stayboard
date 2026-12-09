@@ -67,13 +67,13 @@ export function keyRows(r: OORecord): [string, string][] {
     ['Owner LLC', d.llc || (ents.length ? ents.join(', ') : 'None entered (owner is a person)')],
     ['Owner email', r.custom.ownerEmail || MISSING],
     ['Owner phone', r.custom.ownerPhone || MISSING],
-    ...(r.owners || []).map((o, i) => ['Owner ' + (i + 2), [o.name, o.email || 'email missing', o.phone || 'phone missing'].filter(Boolean).join(' · ')] as [string, string]),
+    ...(r.owners || []).map((o, i) => ['Owner ' + (i + 2), [o.name || 'name Missing', o.email || 'email Missing', o.phone || 'phone Missing'].filter(Boolean).join(' · ')] as [string, string]),
     ['Property', r.attach.property || MISSING],
     ['Address', r.home?.address || d.address || MISSING],
     ['Number of units', w.n ? String(w.n) : MISSING],
     [w.many ? 'Unit numbers' : 'Unit number', units || MISSING],
     ['Management fee', feeLabel(d.fee) || MISSING],
-    ['Live date', d.liveDate ? liveLabel(d.liveDate, new Date(0)) : MISSING],
+    ['Live date', d.liveDate ? liveLabel(d.liveDate, new Date(0)) : d.liveTbd ? 'Not known yet' : MISSING],
     ['Management agreement', r.agreement ? 'Attached: ' + r.agreement.name : MISSING + ' (not uploaded yet)'],
     ['Special terms', d.terms || 'None entered'],
   ]
@@ -104,7 +104,9 @@ export async function sendNewOwnerNote(r: OORecord, origin: string, by: string):
   const link = origin.replace(/\/$/, '') + '/owner-onboarding/' + r.code
   const owner = r.custom.ownerName || 'A new owner'
   const toName = (to[0] || '').split('@')[0].replace(/^./, c => c.toUpperCase())
+  // only true blanks count: a co-owner's missing phone is in the row, "Not known yet" is a decision (Hospitality)
   const missing = keyRows(r).filter(([, v]) => v.startsWith(MISSING)).length
+  const seller = r.custom.sales?.name || by || 'the salesperson'
   const rows: [string, string][] = [
     ...keyRows(r),
     ['Onboarding', r.custom.paperworkOnly ? 'Paperwork only: W-9 and ACH, no onboarding emails' : 'Full onboarding'],
@@ -113,7 +115,7 @@ export async function sendNewOwnerNote(r: OORecord, origin: string, by: string):
   const html = stayEmail({
     origin, preheader: `${owner} was just added to owner onboarding${w.where ? ' for ' + w.where : ''}.`,
     eyebrow: 'Owner onboarding · new owner', heading: 'New owner added',
-    paragraphs: [`Hi ${escHtml(toName)},`, `<b>${escHtml(owner)}</b> was just added to owner onboarding${w.where ? ' for <b>' + escHtml(w.where) + '</b>' : ''}. You will get the setup handoff, with the W-9 and ACH, once the owner sends them.`, ...(missing ? [`<b>${missing === 1 ? 'One detail is' : missing + ' details are'} marked Missing below.</b> Please follow up with the salesperson so we have ${missing === 1 ? 'it' : 'them'} before setup.`] : [])],
+    paragraphs: [`Hi ${escHtml(toName)},`, `<b>${escHtml(owner)}</b> was just added to owner onboarding${w.where ? ' for <b>' + escHtml(w.where) + '</b>' : ''}. You will get the setup handoff, with the W-9 and ACH, once the owner sends them.`, ...(missing ? [`<b>${missing === 1 ? '1 detail is' : missing + ' details are'} marked Missing below.</b> Please get ${missing === 1 ? 'it' : 'them'} from ${escHtml(seller)} before setup.`] : [])],
     details: { title: 'The owner and the deal', rows: rows.filter(([, v]) => String(v || '').trim()) },
     cta: { label: 'Open the owner in Lighthouse', url: link },
     footer: 'Sent by Lighthouse for Stay Hospitality · Owner onboarding',
