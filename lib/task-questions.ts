@@ -8,6 +8,14 @@ import { supabaseAdmin } from './supabase-admin'
 import { breezewayConfigured, listBreezewayComments, createBreezewayComment, completeBreezewayTask } from './breezeway'
 
 import { isHelpQuestion, questionText } from './task-questions-tag'
+import { codeNearDigits, looksLikeDoorCode } from './eve/redact'
+
+// Breezeway task reports are public links, and anyone with schedule:view reads task_questions, so a door code never
+// goes into an answer (Security review of PR 189). Codes go out the usual way, to the share list only.
+export const CODE_REFUSAL = 'Door codes are not posted to tasks. Send it the usual way.'
+export function answerHasCode(text: string): boolean { return codeNearDigits(text) || looksLikeDoorCode(text) }
+
+const firstName = (email: string) => { const w = String(email || '').split('@')[0].split(/[._-]/)[0]; return w ? w[0].toUpperCase() + w.slice(1) : 'staff' }
 
 const etDay = (offset = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(Date.now() + offset * 86400000))
 
@@ -47,18 +55,24 @@ export async function scanTaskQuestions(opts: { deadline?: number } = {}): Promi
   return out
 }
 
-/** Approve a drafted answer: post it to the Breezeway task as the approver's Breezeway person, then mark it answered. */
-export async function approveAnswer(id: number, answer: string, by: string, personId: number | null): Promise<{ ok: boolean; error?: string }> {
+/** Approve a drafted answer: post it to the Breezeway task as the approver's Breezeway person, then mark it answered.
+ *  ownPerson=false means the approver has no Breezeway person of their own and the pinned one posts, so the comment
+ *  names who approved it. The row is claimed (posted_at) before Breezeway is called, so a double click posts once. */
+export async function approveAnswer(id: number, answer: string, by: string, personId: number | null, ownPerson = true): Promise<{ ok: boolean; error?: string }> {
   const db = supabaseAdmin()
   const { data: q } = await db.from('task_questions').select('*').eq('id', id).maybeSingle()
   if (!q) return { ok: false, error: 'No such question.' }
   if ((q as any).status === 'answered') return { ok: false, error: 'Already answered.' }
   const text = String(answer || (q as any).draft_answer || '').trim()
   if (!text) return { ok: false, error: 'There is no answer to post.' }
-  const r = await createBreezewayComment((q as any).task_id, text, personId)
+  if (answerHasCode(text)) return { ok: false, error: CODE_REFUSAL }
   const now = new Date().toISOString()
+  const { data: claimed } = await db.from('task_questions').update({ posted_at: now }).eq('id', id).neq('status', 'answered').is('posted_at', null).select('id')
+  if (!claimed || !claimed.length) return { ok: false, error: 'Someone is already posting this answer.' }
+  const body = ownPerson ? text : `${text}\n(via Lighthouse, ${firstName(by)})`
+  const r = await createBreezewayComment((q as any).task_id, body, personId)
   if (!r.ok) {
-    await db.from('task_questions').update({ draft_answer: text, post_error: `Breezeway ${r.status}: ${String(r.text || '').slice(0, 200)}` }).eq('id', id)
+    await db.from('task_questions').update({ draft_answer: text, posted_at: null, post_error: `Breezeway ${r.status}: ${String(r.text || '').slice(0, 200)}` }).eq('id', id)
     return { ok: false, error: `Breezeway did not take the comment (${r.status}).` }
   }
   await db.from('task_questions').update({ status: 'answered', draft_answer: text, approved_by: by, approved_at: now, posted_at: now, post_error: null }).eq('id', id)
@@ -71,8 +85,10 @@ export async function confirmCompletion(id: number, by: string): Promise<{ ok: b
   const { data: d } = await db.from('task_completion_drafts').select('*').eq('id', id).maybeSingle()
   if (!d) return { ok: false, error: 'No such draft.' }
   if ((d as any).state !== 'pending') return { ok: false, error: `Already ${(d as any).state}.` }
-  const r = await completeBreezewayTask((d as any).task_id)
   const now = new Date().toISOString()
-  await db.from('task_completion_drafts').update(r.ok ? { state: 'confirmed', decided_by: by, decided_at: now, result: 'completed in Breezeway' } : { result: `Breezeway ${r.status}: ${String(r.text || '').slice(0, 200)}` }).eq('id', id)
+  const { data: claimed } = await db.from('task_completion_drafts').update({ decided_at: now }).eq('id', id).eq('state', 'pending').is('decided_at', null).select('id')
+  if (!claimed || !claimed.length) return { ok: false, error: 'Someone is already confirming this.' }
+  const r = await completeBreezewayTask((d as any).task_id)
+  await db.from('task_completion_drafts').update(r.ok ? { state: 'confirmed', decided_by: by, decided_at: now, result: 'completed in Breezeway' } : { decided_at: null, result: `Breezeway ${r.status}: ${String(r.text || '').slice(0, 200)}` }).eq('id', id)
   return r.ok ? { ok: true } : { ok: false, error: `Breezeway did not complete the task (${r.status}).` }
 }

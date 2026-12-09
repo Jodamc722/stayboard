@@ -11,19 +11,19 @@ import { requireLevel } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getSetting } from '@/lib/app-settings'
 import { matchBreezewayPerson } from '@/lib/breezeway'
-import { approveAnswer, confirmCompletion } from '@/lib/task-questions'
+import { approveAnswer, confirmCompletion, answerHasCode, CODE_REFUSAL } from '@/lib/task-questions'
 
 export const dynamic = 'force-dynamic'
 
 /** The approver's Breezeway person (Breezeway needs one on a comment): the saved map, their name, or the pinned person. */
-async function personFor(email: string): Promise<number | null> {
+async function personFor(email: string): Promise<{ id: number | null; own: boolean }> {
   const saved = await getSetting<Record<string, any>>('breezeway_person_by_email', {}).catch(() => ({} as Record<string, any>))
   const fromMap = Number((saved || {})[email])
-  if (Number.isFinite(fromMap) && fromMap > 0) return fromMap
+  if (Number.isFinite(fromMap) && fromMap > 0) return { id: fromMap, own: true }
   const hit = await matchBreezewayPerson(email).catch(() => null)
-  if (hit) return hit
+  if (hit) return { id: hit, own: true }
   const pinned = Number(String(await getSetting<any>('breezeway_comment_person_id', '').catch(() => '')).replace(/"/g, ''))
-  return Number.isFinite(pinned) && pinned > 0 ? pinned : null
+  return { id: Number.isFinite(pinned) && pinned > 0 ? pinned : null, own: false }
 }
 
 export async function GET() {
@@ -51,10 +51,11 @@ export async function POST(req: NextRequest) {
     if (op === 'draft') {
       const answer = String(b?.answer || '').trim().slice(0, 2000)
       if (!answer) return NextResponse.json({ ok: false, error: 'Write the answer first.' })
+      if (answerHasCode(answer)) return NextResponse.json({ ok: false, error: CODE_REFUSAL })
       const { error } = await db.from('task_questions').update({ draft_answer: answer, status: 'drafted', drafted_by: by, drafted_at: now }).eq('id', id).neq('status', 'answered')
       return NextResponse.json(error ? { ok: false, error: error.message } : { ok: true })
     }
-    if (op === 'approve') return NextResponse.json(await approveAnswer(id, String(b?.answer || ''), by, await personFor(by)))
+    if (op === 'approve') { const p = await personFor(by); return NextResponse.json(await approveAnswer(id, String(b?.answer || ''), by, p.id, p.own)) }
     if (op === 'dismiss') { const { error } = await db.from('task_questions').update({ status: 'dismissed', approved_by: by, approved_at: now }).eq('id', id).neq('status', 'answered'); return NextResponse.json(error ? { ok: false, error: error.message } : { ok: true }) }
     if (op === 'prepare') {
       const taskId = String(b?.taskId || '').trim()
