@@ -6,7 +6,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { listRecords, createRecord } from '@/lib/owner-onboard-server'
 import { likelyDupes } from '@/lib/onboard-mail-rules'
-import { sendNewOwnerNote } from '@/lib/owner-onboard-mail'
+import { sendNewOwnerNote, noteOnce } from '@/lib/owner-onboard-mail'
 import { siteOrigin } from '@/lib/site-origin'
 
 export const dynamic = 'force-dynamic'
@@ -27,7 +27,10 @@ export async function POST(req: NextRequest) {
   try {
     const r = await createRecord(b, String(g.access.email || ''))
     // NEW OWNER → BETHANY (Jon, 2026-12-09: "send Bethany a notification anytime a new owner is added"). The link is made either way.
-    const note = await sendNewOwnerNote(r, siteOrigin(req.nextUrl.origin), String(g.access.email || 'the team')).catch((e: any) => ({ ok: false, error: String(e?.message || e) }))
+    // When the signed agreement is uploading right after, the note waits for it, so it goes with the agreement attached
+    // (the desk then calls the agreement route with { newOwnerNote: true }, upload or not).
+    if (b?.agreementComing) return NextResponse.json({ ok: true, code: r.code, newOwnerNote: 'after-agreement' })
+    const note = await noteOnce(r, () => sendNewOwnerNote(r, siteOrigin(req.nextUrl.origin), String(g.access.email || 'the team')))
     return NextResponse.json({ ok: true, code: r.code, newOwnerNote: note.ok ? 'sent' : 'failed' })
   }
   catch (e: any) { return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 }) }

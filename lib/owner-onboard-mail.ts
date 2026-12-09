@@ -13,6 +13,8 @@ import type { OORecord, OOItem, OOHome } from './owner-onboard'
 import { feeLabel, liveLabel, entityPayouts, entityOfHome, unitsOf } from './owner-onboard'
 import { stayEmail, escHtml } from './email-layout'
 import { homeWhere } from './owner-onboard-where'
+import { saveRecord, listRecords, readRecord } from './owner-onboard-server'
+import { cleanText } from './api-v1-text'
 
 export const OO_SETTINGS = 'oo_settings'
 /** teamCc (Jon, 2026-11-13: "add cc Bernadette, Bethany, Roberto and Karla to all onboarding emails"; "I mean cc on
@@ -32,15 +34,15 @@ const esc = (s: string) => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp
 /** ONE WAY OUT FOR EVERY ONBOARDING EMAIL: from the connected Google mailbox first (the handoff always went this way),
  *  then the app's own sender. The owner's invite used only the app's sender, which is not set up on production
  *  ("RESEND_API_KEY not set", found sending Jon a test on 2026-11-13), so no invite could ever go out. */
-export async function sendOnboardingMail(m: { to: string[]; cc?: string[]; subject: string; html: string }): Promise<{ ok: boolean; error?: string }> {
+export async function sendOnboardingMail(m: { to: string[]; cc?: string[]; subject: string; html: string; attachments?: MailAttachment[] }): Promise<{ ok: boolean; error?: string }> {
   const s = await readOOSettings()
   let gErr = ''
   if (s.replyTo) {
-    const g: { ok: boolean; error?: string } = await sendGmail({ fromEmail: s.replyTo, to: m.to, cc: m.cc, subject: m.subject, html: m.html, source: 'owner-onboarding' }).catch((e: any) => ({ ok: false, error: String(e?.message || e) }))
+    const g: { ok: boolean; error?: string } = await sendGmail({ fromEmail: s.replyTo, to: m.to, cc: m.cc, subject: m.subject, html: m.html, ...(m.attachments?.length ? { attachments: m.attachments.map(x => ({ filename: x.filename, content: x.content, contentType: x.contentType || 'application/octet-stream' })) as any } : {}), source: 'owner-onboarding' }).catch((e: any) => ({ ok: false, error: String(e?.message || e) }))
     if (g.ok) return { ok: true }
     gErr = g.error || ''
   }
-  const res = await sendResendEmail({ to: m.to, cc: m.cc, replyTo: s.replyTo, subject: m.subject, html: m.html })
+  const res = await sendResendEmail({ to: m.to, cc: m.cc, replyTo: s.replyTo, subject: m.subject, html: m.html, ...(m.attachments?.length ? { attachments: m.attachments } : {}) })
   return res.ok ? { ok: true } : { ok: false, error: gErr ? `Could not send from ${s.replyTo} (${gErr.slice(0, 140)}), and the backup sender is not set up.` : res.error }
 }
 
@@ -53,9 +55,63 @@ function unitRows(r: OORecord): [string, string][] {
   return unitsOf(r).slice(0, 30).map((u, i) => [w.labels[i] || 'Unit ' + (i + 1), [homeLine(u), u.address && u.address !== r.home?.address ? u.address : ''].filter(Boolean).join(' · ')] as [string, string])
 }
 
+export const MISSING = 'Missing'
+/** THE FACTS EVERY NEW-OWNER EMAIL CARRIES (Jon, 2026-12-09: "make sure we get address, units numbers, number of units,
+ *  phone number, email of owner, owner llc if its llc, contract attached, management agreement, live date, etc"). A blank
+ *  one says "Missing", so the team chases it instead of the row quietly dropping out. */
+export function keyRows(r: OORecord): [string, string][] {
+  const w = homeWhere(r), d = r.deal || ({} as any)
+  const ents = (r.entities || []).map(e => e.name).filter(Boolean)
+  const units = w.many ? (w.labels.length ? w.labels.join(', ') : w.range) : (r.attach.unitLabel || r.home?.unit || '')
+  return [
+    ['Owner', r.custom.ownerName || MISSING],
+    ['Owner LLC', d.llc || (ents.length ? ents.join(', ') : 'None entered (owner is a person)')],
+    ['Owner email', r.custom.ownerEmail || MISSING],
+    ['Owner phone', r.custom.ownerPhone || MISSING],
+    ...(r.owners || []).map((o, i) => ['Owner ' + (i + 2), [o.name || 'name Missing', o.email || 'email Missing', o.phone || 'phone Missing'].filter(Boolean).join(' · ')] as [string, string]),
+    ['Property', r.attach.property || MISSING],
+    ['Address', r.home?.address || d.address || MISSING],
+    ['Number of units', w.n ? String(w.n) : MISSING],
+    [w.many ? 'Unit numbers' : 'Unit number', units || MISSING],
+    ['Management fee', feeLabel(d.fee) || MISSING],
+    ['Live date', d.liveDate ? liveLabel(d.liveDate, new Date(0)) : d.liveTbd ? 'Not known yet' : MISSING],
+    ['Management agreement', r.agreement ? 'Attached: ' + r.agreement.name : MISSING + ' (not uploaded yet)'],
+    ['Special terms', d.terms ? cleanText(d.terms) || 'None entered' : 'None entered'],
+  ]
+}
+/** The signed agreement as an email attachment, when there is one and it can be read. */
+async function agreementFile(r: OORecord): Promise<MailAttachment[]> {
+  if (!r.agreement) return []
+  const b = await fileBytes(r.agreement.path).catch(() => null)
+  return b ? [{ filename: r.agreement.name, content: b, contentType: /\.pdf$/i.test(r.agreement.name) ? 'application/pdf' : undefined }] : []
+}
+
+/** The new-owner note goes once per owner: stamped on the record when it goes. */
+export async function noteOnce(r: OORecord, send: () => Promise<{ ok: boolean; error?: string }>): Promise<{ ok: boolean; error?: string }> {
+  if (r.newOwnerNoteAt) return { ok: false, error: 'already' }
+  const n = await send().catch((e: any) => ({ ok: false, error: String(e?.message || e) }))
+  if (n.ok) { r.newOwnerNoteAt = new Date().toISOString(); await saveRecord(r, null).catch(() => null) }
+  return n
+}
+
+/** NOTES THAT NEVER WENT (Security, PR 185): a note held for the agreement upload is lost if the browser closes first.
+ *  The weekday reminder run sends any still unsent, for owners added since this shipped and at least 15 minutes ago. */
+const NOTE_SINCE = '2026-12-10T00:00:00Z'
+export async function sweepNewOwnerNotes(origin: string): Promise<number> {
+  let sent = 0
+  for (const row of await listRecords().catch(() => [])) {
+    if ((row as any).archived) continue
+    const r = await readRecord(row.code).catch(() => null)
+    if (!r || r.newOwnerNoteAt || r.createdAt < NOTE_SINCE || Date.now() - Date.parse(r.createdAt) < 15 * 60000) continue
+    const n = await noteOnce(r, () => sendNewOwnerNote(r, origin, r.createdBy || 'the team'))
+    if (n.ok) sent++
+  }
+  return sent
+}
+
 /** A NEW OWNER IN ONBOARDING (Jon, 2026-12-09: "send Bethany a notification anytime a new owner is added to lighthouse
  *  onboarding"). Goes to the handoff list (Settings: To, Bethany by default) alone, the moment a link is made, by hand
- *  or from a salesperson's email. Names and numbers only: no owner email, phone or bank details. */
+ *  or from a salesperson's email. Every key fact (keyRows), the agreement attached; never bank details. */
 export async function sendNewOwnerNote(r: OORecord, origin: string, by: string): Promise<{ ok: boolean; error?: string; to: string[] }> {
   const s = await readOOSettings()
   const to = s.to
@@ -64,24 +120,23 @@ export async function sendNewOwnerNote(r: OORecord, origin: string, by: string):
   const link = origin.replace(/\/$/, '') + '/owner-onboarding/' + r.code
   const owner = r.custom.ownerName || 'A new owner'
   const toName = (to[0] || '').split('@')[0].replace(/^./, c => c.toUpperCase())
+  // only true blanks count: a co-owner's missing phone is in the row, "Not known yet" is a decision (Hospitality)
+  const missing = keyRows(r).filter(([, v]) => v.startsWith(MISSING)).length
+  const seller = r.custom.sales?.name || by || 'the salesperson'
   const rows: [string, string][] = [
-    ['Owner', r.custom.ownerName + ((r.owners || []).length ? ' and ' + (r.owners || []).map(o => o.name).filter(Boolean).join(', ') : '')],
-    ['Property', r.attach.property],
-    [w.many ? 'Units' : 'Unit', w.many ? (w.n || '') + (w.range ? (w.n ? ': ' : '') + w.range : '') : (r.attach.unitLabel || r.home?.unit || '')],
-    ['Management fee', feeLabel(r.deal?.fee) || 'Not entered yet'],
-    ['Live date', r.deal?.liveDate ? liveLabel(r.deal.liveDate) : 'Not set yet'],
+    ...keyRows(r),
     ['Onboarding', r.custom.paperworkOnly ? 'Paperwork only: W-9 and ACH, no onboarding emails' : 'Full onboarding'],
     ['Added by', by],
   ]
   const html = stayEmail({
     origin, preheader: `${owner} was just added to owner onboarding${w.where ? ' for ' + w.where : ''}.`,
     eyebrow: 'Owner onboarding · new owner', heading: 'New owner added',
-    paragraphs: [`Hi ${escHtml(toName)},`, `<b>${escHtml(owner)}</b> was just added to owner onboarding${w.where ? ' for <b>' + escHtml(w.where) + '</b>' : ''}. Nothing is needed from you yet. You will get the setup handoff, with the W-9 and ACH, once the owner sends them.`],
-    details: { title: 'The owner', rows: rows.filter(([, v]) => String(v || '').trim()) },
+    paragraphs: [`Hi ${escHtml(toName)},`, `<b>${escHtml(owner)}</b> was just added to owner onboarding${w.where ? ' for <b>' + escHtml(w.where) + '</b>' : ''}. You will get the setup handoff, with the W-9 and ACH, once the owner sends them.`, ...(missing ? [`<b>${missing === 1 ? '1 detail is' : missing + ' details are'} marked Missing below.</b> Please get ${missing === 1 ? 'it' : 'them'} from ${escHtml(seller)} before setup.`] : [])],
+    details: { title: 'The owner and the deal', rows: rows.filter(([, v]) => String(v || '').trim()) },
     cta: { label: 'Open the owner in Lighthouse', url: link },
     footer: 'Sent by Lighthouse for Stay Hospitality · Owner onboarding',
   })
-  const res = await sendOnboardingMail({ to, subject: `New owner added: ${owner}${w.subject ? ' · ' + w.subject : ''}`, html })
+  const res = await sendOnboardingMail({ to, subject: `New owner added: ${owner}${w.subject ? ' · ' + w.subject : ''}`, html, attachments: await agreementFile(r) })
   return { ok: res.ok, error: res.error, to }
 }
 
@@ -97,9 +152,7 @@ export async function sendHandoff(r: OORecord, origin: string): Promise<{ ok: bo
   const h = r.home
   const link = origin.replace(/\/$/, '') + '/owner-onboarding/' + r.code
   const rows: [string, string][] = [
-    ['Owner', r.custom.ownerName], ['Owner email', r.custom.ownerEmail], ['Owner phone', r.custom.ownerPhone],
-    ...(r.owners || []).map((o, i) => ['Owner ' + (i + 2), [o.name, o.email, o.phone].filter(Boolean).join(' · ')] as [string, string]),
-    ['Property', r.attach.property], [w.many ? 'Units' : 'Unit', w.many ? w.n + (w.range ? ': ' + w.range : '') : unit], ['Address', h?.address || ''],
+    ...keyRows(r),
     ...(w.many ? unitRows(r) : [['Home', h ? homeLine(h) : ''] as [string, string]]),
     // SEVERAL LLCs: each is its own owner in Guesty, with its own email, homes, W-9 and ACH
     ...((r.entities || []).length >= 2 ? entityPayouts(r).map((e, i) => ['LLC ' + (i + 1) + ': ' + e.name, [
@@ -111,8 +164,6 @@ export async function sendHandoff(r: OORecord, origin: string): Promise<{ ok: bo
     ['W-9', r.payout ? 'Received (' + (r.payout.w9.business || r.payout.w9.name) + ', ' + (r.payout.w9.tinType === 'ein' ? 'EIN' : 'SSN') + ' ending ' + r.payout.w9.tinHint.slice(-4) + ')' : 'Not yet'],
     ['ACH', r.payout ? 'Received (' + r.payout.ach.bank + ' ' + (r.payout.ach.ownership ? r.payout.ach.ownership + ' ' : '') + r.payout.ach.accountType + ' ending ' + r.payout.ach.accountHint.slice(-4) + ')' : 'Not yet'],
     ] as [string, string][]),
-    ['Agreement', r.agreement ? 'Attached: ' + r.agreement.name : 'Not uploaded yet'],
-    ['Management fee', feeLabel(r.deal?.fee) || 'Not entered'], ['Live date', r.deal?.liveDate ? liveLabel(r.deal.liveDate) : 'Not set'],
   ]
   const toName = (s.to[0] || '').split('@')[0].replace(/^./, c => c.toUpperCase())
   const html = stayEmail({
@@ -128,8 +179,7 @@ export async function sendHandoff(r: OORecord, origin: string): Promise<{ ok: bo
     sign: { name: 'Jon McGill', role: 'General Manager', email: s.replyTo || undefined },
     footer: 'Sent by Lighthouse for Stay Hospitality · Owner onboarding',
   })
-  const attachments: MailAttachment[] = []
-  if (r.agreement) { const b = await fileBytes(r.agreement.path).catch(() => null); if (b) attachments.push({ filename: r.agreement.name, content: b, contentType: /\.pdf$/i.test(r.agreement.name) ? 'application/pdf' : undefined }) }
+  const attachments = await agreementFile(r)
   // FROM JON'S OWN MAILBOX when it is connected (Google, gmail.send); otherwise the app's sender with reply-to.
   const subject = paper ? `W-9 and ACH received: ${r.custom.ownerName || 'owner'} · ${w.subject || where}` : `New owner ready for setup: ${r.custom.ownerName || 'owner'} · ${w.subject || where}`
   if (s.replyTo) {

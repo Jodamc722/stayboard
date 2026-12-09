@@ -203,6 +203,8 @@ export type OORecord = {
   /** Live date and management fee, set by sales when the link is made. Team only. */
   deal?: OODeal | null
   handoff?: { at: string; to: string[]; cc: string[]; error?: string } | null
+  /** When the new-owner note went to the handoff list (once per owner). */
+  newOwnerNoteAt?: string
   /** The linen order (Jon, 2026-11-13): approved by the team, then sent to the vendor. */
   order?: OOOrder | null
   // THE INVENTORY, CHECKED (Jon, 2026-11-13: "an option on the owner inventory section: have not ordered any inventory /

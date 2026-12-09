@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireCron } from '@/lib/cron-auth'
 import { runReminders } from '@/lib/owner-onboard-remind-run'
 import { siteOrigin } from '@/lib/site-origin'
+import { sweepNewOwnerNotes } from '@/lib/owner-onboard-mail'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -20,7 +21,8 @@ export async function GET(req: NextRequest) {
   const rightTime = et.getDay() >= 1 && et.getDay() <= 5 && et.getHours() === 10
   if (!preview && !force && !rightTime) return NextResponse.json({ ok: true, skipped: 'Reminders go out at 10am Eastern on weekdays.' })
   try {
-    return NextResponse.json({ ok: true, ...(await runReminders({ origin: siteOrigin(req.nextUrl.origin), preview })) })
+    const notes = preview ? 0 : await sweepNewOwnerNotes(siteOrigin(req.nextUrl.origin)).catch(() => 0)
+    return NextResponse.json({ ok: true, newOwnerNotes: notes, ...(await runReminders({ origin: siteOrigin(req.nextUrl.origin), preview })) })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 })
   }
