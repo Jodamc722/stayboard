@@ -188,6 +188,10 @@ export async function releaseBlockRoom(input: { blockId: string; roomId: string;
   catch (e: any) { return { ok: false, plan, error: `Cloudbeds refused: ${String(e?.message || e).slice(0, 300)}` } }
   const after = (await cbBlocks(shift(near, -45), shift(near, 30)).catch(() => [])).find(b => b.id === blockId)
   const freed = !after || !after.roomIds.includes(roomId) || (input.ending && after.end < found.end)
-  console.log('[garden] releaseBlockRoom', JSON.stringify({ by, blockId, roomId, change: plan.change, freed }))
+  // The whole list was re-sent, so the block must now hold exactly the other rooms: one that dropped off is named so it
+  // can be put back (Security, PR 192), never left unblocked in silence.
+  const lost = after && rest.length ? rest.filter(id => !after.roomIds.includes(id)) : []
+  console.log('[garden] releaseBlockRoom', JSON.stringify({ by, blockId, roomId, change: plan.change, freed, lost }))
+  if (lost.length) return { ok: false, plan, by, freed: !!freed, lost, error: `the block lost ${lost.length} other room(s) as well: ${lost.join(', ')}; put them back on block ${blockId}` }
   return { ok: !!freed, plan, by, after: after ? { rooms: after.roomIds.length, lastNight: after.end } : 'block gone', ...(freed ? {} : { error: 'Cloudbeds took the call but the room is still on the block' }) }
 }
