@@ -25,11 +25,14 @@ import {
   type UnitFacts, type SecretKind, type Question,
 } from './unit-facts-rules'
 import { applyFact, createCheckFor } from './fact-asks'
+import { faqShape, shapeAnswered, shapeQuestions } from './faq-shape'
 
 const str = (v: any) => (v == null ? '' : String(v)).trim()
 const notReady = (e: any) => /unit_faq|property_faq|unit_secrets|unit_code_history|unit_facts_checks|does not exist|schema cache/i.test(String(e?.message || e || ''))
 export const FAQ_MIGRATION = 'Run migration 192_property_faq.sql'
 const HISTORY_KINDS: SecretKind[] = ['door_code', 'program_code', 'building_code', 'backup_code']
+/** Source prefix of a unit's first recorded code: on file before Lighthouse looked, not a change. */
+export const BASELINE = 'baseline · '
 const scrub = (s: string) => scrubStoredText(s)
 const majority = (xs: string[]) => { const c: Record<string, number> = {}; for (const x of xs) if (x) c[x] = (c[x] || 0) + 1; const top = Object.entries(c).sort((a, b) => b[1] - a[1]); return top[0]?.[0] || '' }
 
@@ -55,10 +58,13 @@ async function inspections(): Promise<Record<string, { day: string; source: stri
 export async function buildFaq(opts: { dryRun?: boolean; by?: string | null } = {}): Promise<{ ok: boolean; ready: boolean; units: number; buildings: number; secrets: number; codeChanges: number; withQuestions: number; error?: string }> {
   const db = supabaseAdmin()
   const now = new Date().toISOString()
-  const [units, insp, du] = await Promise.all([
+  const [units, insp, du, shape] = await Promise.all([
     listings(), inspections(),
     db.from('dim_unit').select('listing_id,market,vendor_cleaned').then(r => (r.data || []) as any[], () => []),
+    faqShape(),
   ])
+  // REAL BUILDINGS (lib/faq-shape): dim_building's label, else the Guesty building text
+  for (const u of units) if (shape.buildingOf[u.listingId]) u.building = shape.buildingOf[u.listingId]
   const dimOf: Record<string, any> = {}
   for (const d of du) dimOf[str(d.listing_id)] = d
   // What people already wrote stays: quirks on units, quirks/contacts/owners on buildings.
@@ -68,7 +74,7 @@ export async function buildFaq(opts: { dryRun?: boolean; by?: string | null } = 
   ]) as any[]
   if (haveU.error && notReady(haveU.error)) return { ok: false, ready: false, units: units.length, buildings: 0, secrets: 0, codeChanges: 0, withQuestions: 0, error: FAQ_MIGRATION }
   const ans = await db.from('facts_answers').select('target,key').then(r => (r.data || []) as any[], () => [])
-  const answered = new Set(ans.map(a => str(a.target) + '|' + str(a.key)))
+  const answered = shapeAnswered(new Set(ans.map(a => str(a.target) + '|' + str(a.key))), shape)
   const quirksOf: Record<string, any[]> = {}
   for (const r of (haveU.data || []) as any[]) quirksOf[str(r.listing_id)] = Array.isArray(r.quirks) ? r.quirks : []
 
@@ -77,7 +83,7 @@ export async function buildFaq(opts: { dryRun?: boolean; by?: string | null } = 
   for (const u of units) {
     const quirks = quirksOf[u.listingId] || []
     // Only the unit's own core questions; building questions are asked once per building (lib/fact-asks).
-    const qs = openCore({ listingId: u.listingId, building: u.building, wifiName: u.wifiName, hasWifiPassword: !!u.secrets.wifi_password }, answered)
+    const qs = shapeQuestions(u.listingId, u.building, openCore({ listingId: u.listingId, building: u.building, wifiName: u.wifiName, hasWifiPassword: !!u.secrets.wifi_password }, answered), shape)
       .filter(q => q.level === 'unit' && !(q.key === 'u_trips' && quirks.length))
     if (qs.length) withQuestions++
     const ins = u.lastInspection && (!insp[u.listingId] || u.lastInspection > insp[u.listingId].day) ? { day: u.lastInspection, source: 'guesty:custom' } : insp[u.listingId] || null
@@ -127,14 +133,19 @@ export async function buildFaq(opts: { dryRun?: boolean; by?: string | null } = 
       const h = cur[u.listingId + '|' + kind]
       if (h && str(h.value) === v) continue
       if (h) histReplaced.push(str(h.id))
-      histNew.push({ listing_id: u.listingId, kind, value: v, source: u.sources[kind] || 'guesty', first_seen_at: now })
-      codeChanges++
+      // The first code we ever see for a unit is the BASELINE (it was set before Lighthouse looked), not a change.
+      histNew.push({ listing_id: u.listingId, kind, value: v, source: (h ? '' : BASELINE) + (u.sources[kind] || 'guesty'), first_seen_at: now })
+      if (h) codeChanges++
     }
   }
   if (opts.dryRun) return { ok: true, ready: true, units: unitRows.length, buildings: propRows.length, secrets: secretRows.length, codeChanges, withQuestions }
 
   for (let i = 0; i < unitRows.length; i += 200) { const { error } = await db.from('unit_faq').upsert(unitRows.slice(i, i + 200)); if (error) return { ok: false, ready: true, units: 0, buildings: 0, secrets: 0, codeChanges: 0, withQuestions, error: 'unit_faq: ' + error.message } }
   if (propRows.length) { const { error } = await db.from('property_faq').upsert(propRows); if (error) return { ok: false, ready: true, units: unitRows.length, buildings: 0, secrets: 0, codeChanges: 0, withQuestions, error: 'property_faq: ' + error.message } }
+  // A building name no unit carries any more (the old Guesty texts) goes, unless people wrote something on it.
+  const live = new Set(propRows.map(r => r.building))
+  const stale = ((haveP.data || []) as any[]).filter(r => !live.has(str(r.building)) && r.quirks == null && r.contacts == null && r.owners == null).map(r => str(r.building))
+  for (let i = 0; i < stale.length; i += 100) await db.from('property_faq').delete().in('building', stale.slice(i, i + 100))
   for (let i = 0; i < secretRows.length; i += 300) { const { error } = await db.from('unit_secrets').upsert(secretRows.slice(i, i + 300)); if (error) return { ok: false, ready: true, units: unitRows.length, buildings: propRows.length, secrets: 0, codeChanges: 0, withQuestions, error: 'unit_secrets: ' + error.message } }
   if (histReplaced.length) await db.from('unit_code_history').update({ replaced_at: now }).in('id', histReplaced)
   for (let i = 0; i < histNew.length; i += 300) await db.from('unit_code_history').insert(histNew.slice(i, i + 300))
@@ -151,18 +162,24 @@ export async function faqIndex(): Promise<{ ready: boolean; buildings: any[]; un
   if ((p.error && notReady(p.error)) || (u.error && notReady(u.error))) return { ready: false, buildings: [], units: [], error: FAQ_MIGRATION }
   return { ready: true, buildings: (p.data || []) as any[], units: (u.data || []) as any[] }
 }
-export async function faqUnit(listingId: string): Promise<{ ready: boolean; unit: any | null; secrets: { kind: string; updated_at: string }[]; history: { kind: string; first_seen_at: string; replaced_at: string | null }[]; checks: any[] }> {
+export async function faqUnit(listingId: string): Promise<{ ready: boolean; unit: any | null; secrets: { kind: string; updated_at: string }[]; history: { kind: string; first_seen_at: string; replaced_at: string | null; baseline?: boolean }[]; checks: any[] }> {
   const db = supabaseAdmin()
   const [u, s, h, c] = await Promise.all([
     db.from('unit_faq').select('*').eq('listing_id', listingId).maybeSingle(),
     db.from('unit_secrets').select('kind,updated_at').eq('listing_id', listingId),
-    db.from('unit_code_history').select('id,kind,first_seen_at,replaced_at').eq('listing_id', listingId).order('first_seen_at', { ascending: false }).limit(40),
+    db.from('unit_code_history').select('id,kind,source,first_seen_at,replaced_at').eq('listing_id', listingId).order('first_seen_at', { ascending: false }).limit(40),
     db.from('unit_facts_checks').select('id,task_id,status,created_at,synced_at,questions').eq('listing_id', listingId).order('created_at', { ascending: false }).limit(10),
   ])
   if (u.error && notReady(u.error)) return { ready: false, unit: null, secrets: [], history: [], checks: [] }
   // The last five of each kind, values never included (a reveal is its own call).
+  // BASELINE: the first code on record for a kind (rows from the first fill, Dec 9, carry no prefix) was set before
+  // Lighthouse looked, so the page says "on file by <date>", not "from <date>". Guesty's "Old code" seed is real history.
+  const rows = (h.data || []) as any[]
+  const firstOf: Record<string, string> = {}
+  for (const r of rows) if (!/old code/i.test(str(r.source)) && (!firstOf[r.kind] || r.first_seen_at < firstOf[r.kind])) firstOf[r.kind] = r.first_seen_at
   const seen: Record<string, number> = {}
-  const history = ((h.data || []) as any[]).filter(r => (seen[r.kind] = (seen[r.kind] || 0) + 1) <= 5)
+  const history = rows.filter(r => (seen[r.kind] = (seen[r.kind] || 0) + 1) <= 5)
+    .map(r => ({ id: r.id, kind: r.kind, first_seen_at: r.first_seen_at, replaced_at: r.replaced_at, baseline: str(r.source).startsWith(BASELINE) || r.first_seen_at === firstOf[r.kind] }))
   return { ready: true, unit: u.data || null, secrets: (s.data || []) as any[], history, checks: (c.data || []) as any[] }
 }
 

@@ -16,7 +16,7 @@ import { Loader2, Search, Eye, EyeOff, RefreshCw, Building2, ChevronLeft, Shield
 type Unit = { listing_id: string; building: string | null; unit: string | null; nickname: string | null; bedrooms: number | null; bathrooms: number | null; max_guests: number | null; wifi_name: string | null; has_wifi_password: boolean; has_door_code: boolean; has_program_code: boolean; last_inspection_at: string | null; open_questions: { key: string; question: string }[]; parking: string | null; check_in_steps: string | null; quirks: { text: string; source?: string; at?: string }[]; updated_at: string }
 type Bld = { building: string; address: string | null; market: string | null; cleaner: string | null; parking: string | null; access_type: string | null; quirks: string | null; contacts: string | null; units: number | null; updated_at: string }
 type Fact = { key: string; group: string; question: string; answer: string | null; sameAs: string | null; photos: string[]; source: string | null; at: string }
-type Detail = { unit: any; secrets: { kind: string; updated_at: string }[]; history: { id?: string; kind: string; first_seen_at: string; replaced_at: string | null }[]; checks: any[]; facts?: { unit: Fact[]; building: Fact[] } }
+type Detail = { unit: any; secrets: { kind: string; updated_at: string }[]; history: { id?: string; kind: string; first_seen_at: string; replaced_at: string | null; baseline?: boolean }[]; checks: any[]; facts?: { unit: Fact[]; building: Fact[] } }
 
 const LABEL: Record<string, string> = { wifi_password: 'Wi-Fi password', door_code: 'Door code', program_code: 'Programming code', building_code: 'Building code', backup_code: 'Backup code' }
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
@@ -102,7 +102,7 @@ function UnitCard({ id, canReveal, onBack }: { id: string; canReveal: boolean; o
               {hist(k).filter(h => h.replaced_at).length ? (
                 <div className="mt-1.5 text-[12px] text-muted">
                   <div className="font-semibold">Before that</div>
-                  <ul className="space-y-1 mt-0.5">{hist(k).filter(h => h.replaced_at).slice(0, 4).map(h => <li key={h.id} className="flex items-center gap-2 flex-wrap"><span className="w-40">{shortDay(h.first_seen_at)} → {shortDay(h.replaced_at)}</span>{h.id ? <Secret listingId={u.listing_id} historyId={h.id} label="code" canReveal={canReveal} /> : null}</li>)}</ul>
+                  <ul className="space-y-1 mt-0.5">{hist(k).filter(h => h.replaced_at).slice(0, 4).map(h => <li key={h.id} className="flex items-center gap-2 flex-wrap"><span className="w-40">{h.baseline ? 'On file by ' : ''}{shortDay(h.first_seen_at)} → {shortDay(h.replaced_at)}</span>{h.id ? <Secret listingId={u.listing_id} historyId={h.id} label="code" canReveal={canReveal} /> : null}</li>)}</ul>
                 </div>
               ) : null}
             </Field>
