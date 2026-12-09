@@ -19,7 +19,7 @@ export type OOAppliance = typeof OO_APPLIANCES[number]
 export const OO_APPLIANCE_LABEL: Record<OOAppliance, string> = { stove: 'Stove / cooktop', oven: 'Oven', microwave: 'Microwave', fridge: 'Refrigerator', dishwasher: 'Dishwasher' }
 
 /** One home. An owner with several units has one of these per unit (Jon, 2026-11-13); `uid` keys a later unit's ticks. */
-export type OOHome = { uid?: string; /** which of the owner's LLCs owns it (OOEntity.id); blank = the first */ entity?: string; address: string; unit: string; sqft: number; bedrooms: number; bathrooms: number; guests: number; beds: Record<string, number>; sleeper: boolean; kitchen: boolean; appliances: Record<OOAppliance, boolean>; washer: boolean; parking: string; access: string; wifiName: string; wifiPass: string; /** the address's pin, from the address lookup (lib/geo) */ lat?: number; lng?: number }
+export type OOHome = { uid?: string; /** which of the owner's LLCs owns it (OOEntity.id); blank = the first */ entity?: string; address: string; unit: string; sqft: number; bedrooms: number; bathrooms: number; guests: number; beds: Record<string, number>; sleeper: boolean; kitchen: boolean; appliances: Record<OOAppliance, boolean>; washer: boolean; parking: string; access: string; wifiName: string; wifiPass: string; /** the address's pin, from the address lookup (lib/geo) */ lat?: number; lng?: number; /** this unit's Guesty listing (team only; lib/owner-onboard-listings). The first unit falls back to attach.listingId. */ listingId?: string }
 /** 'skip' is the owner's "Don't want" on a recommended or optional item (Jon, 2026-11-18): it stays off the
  *  walkthrough sheet and the order list. A must-have can never be skipped. */
 export type OOMark = 'have' | 'need' | 'skip' | ''
@@ -305,6 +305,7 @@ export function cleanHome(v: any): OOHome {
   for (const a of OO_APPLIANCES) appliances[a] = r.appliances ? !!r.appliances[a] : D.appliances[a]
   return { ...(typeof r.uid === 'string' && /^[a-z0-9]{4,12}$/.test(r.uid) ? { uid: r.uid } : {}), ...(typeof r.entity === 'string' && /^e[a-z0-9]{3,12}$/.test(r.entity) ? { entity: r.entity } : {}), address: t(r.address, 200), unit: t(r.unit, 40), sqft: Math.round(n(r.sqft, 0, 20000, 0)), bedrooms: Math.round(n(r.bedrooms, 0, 12, D.bedrooms)), bathrooms: n(r.bathrooms, 0, 12, D.bathrooms), guests: Math.round(n(r.guests, 1, 30, D.guests)),
     beds, sleeper: !!r.sleeper, kitchen: r.kitchen !== false, appliances, washer: !!r.washer, parking: t(r.parking, 200), access: t(r.access, 300), wifiName: t(r.wifiName, 80), wifiPass: t(r.wifiPass, 80),
+    ...(typeof r.listingId === 'string' && /^[A-Za-z0-9]{6,40}$/.test(r.listingId.trim()) ? { listingId: r.listingId.trim() } : {}),
     ...(Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lng)) && r.lat !== '' && r.lat != null && Math.abs(Number(r.lat)) <= 90 && Math.abs(Number(r.lng)) <= 180 && !(Number(r.lat) === 0 && Number(r.lng) === 0) ? { lat: Number(r.lat), lng: Number(r.lng) } : {}) }
 }
 
