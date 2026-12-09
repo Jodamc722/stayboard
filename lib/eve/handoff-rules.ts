@@ -32,8 +32,14 @@ export function lanesForPrompt(): string {
   return LANES.map(l => `${l.key} (${l.name}): ${l.takes}`).join('\n')
 }
 
+/**
+ * Eve's own handoffs are marked 'eve_slack', not 'eve': the Chief of Staff agent writes its desk rows as 'eve' (55 on
+ * 2026-12-09), and counting those would have hit the daily cap and filled my_handoffs with someone else's work.
+ */
+export const HANDOFF_SOURCE = 'eve_slack' as const
+
 export type HandoffInput = { agent_key?: unknown; title?: unknown; detail?: unknown; priority?: unknown; link?: unknown }
-export type HandoffRow = { agent: string; title: string; detail: string | null; priority: 'now' | 'week' | 'later'; link: string | null; area: string; state: 'next'; source: 'eve' }
+export type HandoffRow = { agent: string; title: string; detail: string | null; priority: 'now' | 'week' | 'later'; link: string | null; area: string; state: 'next'; source: typeof HANDOFF_SOURCE }
 
 const clip = (v: unknown, n: number) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n)
 
@@ -50,7 +56,7 @@ export function shapeHandoff(input: HandoffInput, opts: { askedBy?: string | nul
   const asked = [opts.askedBy ? `Asked by ${clip(opts.askedBy, 80)}` : '', opts.where ? `in ${clip(opts.where, 80)}` : ''].filter(Boolean).join(' ')
   const body = clip(input.detail, 1500)
   const detail = [body, asked ? `(${asked}, handed over by Eve.)` : '(Handed over by Eve.)'].filter(Boolean).join('\n\n')
-  return { ok: true, row: { agent: lane.key, title, detail: detail || null, priority, link, area: lane.area, state: 'next', source: 'eve' } }
+  return { ok: true, row: { agent: lane.key, title, detail: detail || null, priority, link, area: lane.area, state: 'next', source: HANDOFF_SOURCE } }
 }
 
 /** The one line to the person after a handoff: who has it and where to see it. */

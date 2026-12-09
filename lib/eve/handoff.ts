@@ -1,7 +1,7 @@
 // EVE AS CHIEF OF STAFF: hand the work to the right agent, track it, come back when it is done (Jon,
 // 2026-12-09). The Slack audit of 65 chats found her stopping at "I can't" ("an admin will have to", "I can't
 // close the tracker item", "I can't file that from here") with nobody holding the work. desk_handoff writes
-// the work onto the Agent desk (agent_desk_tasks, state 'next', source 'eve') with a feed row
+// the work onto the Agent desk (agent_desk_tasks, state 'next', source 'eve_slack') with a feed row
 // (agent_desk_events), and remembers the Slack thread it came from (app_settings eve_handoff_threads). The
 // hourly slack-watch run calls announceDoneHandoffs, which posts "Done: …" back in that thread once the desk
 // shows it done, so the person hears back without asking.
@@ -10,7 +10,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getSetting, setSetting } from '@/lib/app-settings'
 import { postThreadReply } from '@/lib/slack'
 import { scrubStoredText } from './redact'
-import { shapeHandoff, handoffLine, doneLine, laneOf, type HandoffInput } from './handoff-rules'
+import { HANDOFF_SOURCE, shapeHandoff, handoffLine, doneLine, laneOf, type HandoffInput } from './handoff-rules'
 
 export const HANDOFF_THREADS_KEY = 'eve_handoff_threads'
 type Origin = { channel: string; thread: string; title: string; agent: string; at: string }
@@ -29,9 +29,9 @@ export async function deskHandoff(input: HandoffInput, who: { email?: string | n
   const db = supabaseAdmin()
   const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
   // The same handoff twice (a retried turn, a second ask in the thread) is one desk row.
-  const { data: same } = await db.from('agent_desk_tasks').select('id,state').eq('source', 'eve').eq('agent', row.agent).eq('title', row.title).gte('created_at', since).limit(1)
+  const { data: same } = await db.from('agent_desk_tasks').select('id,state').eq('source', HANDOFF_SOURCE).eq('agent', row.agent).eq('title', row.title).gte('created_at', since).limit(1)
   if (same && same.length) return { ok: true, already: true, task_id: (same[0] as any).id, say: handoffLine(row.agent, row.title) }
-  const { count } = await db.from('agent_desk_tasks').select('id', { count: 'exact', head: true }).eq('source', 'eve').gte('created_at', since)
+  const { count } = await db.from('agent_desk_tasks').select('id', { count: 'exact', head: true }).eq('source', HANDOFF_SOURCE).gte('created_at', since)
   if ((count || 0) >= DAY_CAP) return { ok: false, error: `I have already handed over ${DAY_CAP} things today; this one waits for a person. Post it in #vr-eve for Jon.` }
   const { data, error } = await db.from('agent_desk_tasks').insert(row).select('id').single()
   if (error || !data) return { ok: false, error: `The desk did not take it: ${String(error?.message || 'no row').slice(0, 160)}` }
@@ -48,7 +48,7 @@ export async function deskHandoff(input: HandoffInput, who: { email?: string | n
 /** Her handoffs and where each stands, newest first. For "what did you hand over", and before a nudge. */
 export async function myHandoffs(opts: { days?: number; open?: boolean } = {}) {
   const since = new Date(Date.now() - Math.min(Math.max(Number(opts.days) || 14, 1), 60) * 86400000).toISOString()
-  let q: any = supabaseAdmin().from('agent_desk_tasks').select('id,title,agent,state,priority,review_state,review_note,due,link,created_at,done_at').eq('source', 'eve').gte('created_at', since).order('created_at', { ascending: false }).limit(40)
+  let q: any = supabaseAdmin().from('agent_desk_tasks').select('id,title,agent,state,priority,review_state,review_note,due,link,created_at,done_at').eq('source', HANDOFF_SOURCE).gte('created_at', since).order('created_at', { ascending: false }).limit(40)
   if (opts.open) q = q.neq('state', 'done')
   const { data, error } = await q
   if (error) return { ok: false, error: String(error.message).slice(0, 160) }
