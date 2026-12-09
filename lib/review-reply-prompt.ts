@@ -115,7 +115,7 @@ Review (4 stars): "Everything went great. The elevators aren't very effective so
 Reply: "Luis, thank you. We're happy we could help along the way. The elevators are on our list to raise with the building. — Stay Hospitality"
 
 Review (2 out of 10): "The room was spacious and reasonably clean. It rained during the night, the whole front was flooded. Bed mattress was lumpy."
-Reply: "Francesca, a tired mattress and a hard-to-find entrance are not the welcome we want for anyone, and we're sorry. Our team is looking into both. Please reach out to us directly; we'd welcome the chance to make it right. — Stay Hospitality"
+Reply: "Francesca, a restless night and a flooded front after the rain are not how we want anyone's stay to go, and we're sorry. Our team is looking into both. Please reach out to us directly; we'd welcome the chance to make it right. — Stay Hospitality"
 
 HOUSE VOICE
 - A "House voice" section may follow, set by the Stay Hospitality admin. Follow it. Where it asks for varied openings or for a detail from the review, do that in the plain, specific way described above.
