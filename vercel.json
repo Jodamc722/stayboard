@@ -58,7 +58,7 @@
     },
     {
       "path": "/api/cron/expedia-watch",
-      "schedule": "17 14 * * *"
+      "schedule": "17 * * * *"
     },
     {
       "path": "/api/cron/unpaid-watch",
