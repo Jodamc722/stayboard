@@ -57,6 +57,46 @@ export const DESK_AGENTS: DeskAgent[] = [
 
 export const DESK_AGENT_KEYS = new Set(DESK_AGENTS.map(a => a.key).concat('jon'))
 
+// THE ACTIVITY FEED (migration 191, agent_desk_events). What happened, newest first; the Chief of Staff
+// writes the rows from every agent's report.
+export type FeedKind = 'update' | 'result' | 'pr' | 'email' | 'decision' | 'review' | 'alert'
+export const FEED_KINDS: { key: FeedKind; label: string; tone: string }[] = [
+  { key: 'alert', label: 'Alert', tone: 'bg-rose-50 text-rose-800' },
+  { key: 'decision', label: 'Decision', tone: 'bg-amber-50 text-amber-800' },
+  { key: 'result', label: 'Result', tone: 'bg-emerald-50 text-emerald-800' },
+  { key: 'pr', label: 'PR', tone: 'bg-violet-50 text-violet-800' },
+  { key: 'review', label: 'Review', tone: 'bg-sky-50 text-sky-800' },
+  { key: 'email', label: 'Email', tone: 'bg-brand-50 text-brand-800' },
+  { key: 'update', label: 'Update', tone: 'bg-app text-ink/80' },
+]
+export const isFeedKind = (v: unknown): v is FeedKind => FEED_KINDS.some(k => k.key === v)
+export type FeedEvent = { id: string; at: string; agent: string | null; kind: FeedKind; area: string | null; title: string; detail: string | null; link: string | null; task_id: string | null }
+export type FeedBucket = 'today' | 'yesterday' | 'week' | 'earlier'
+export const FEED_BUCKETS: { key: FeedBucket; label: string }[] = [
+  { key: 'today', label: 'Today' }, { key: 'yesterday', label: 'Yesterday' }, { key: 'week', label: 'This week' }, { key: 'earlier', label: 'Earlier' },
+]
+const ymd = (d: Date, tz: string) => d.toLocaleDateString('en-CA', { timeZone: tz })
+/** Which group an event falls in, by its day in Miami: today, yesterday, the 7 days before that, or earlier. */
+export function feedBucket(at: string, now: Date = new Date(), tz = 'America/New_York'): FeedBucket {
+  const d = ymd(new Date(at), tz), t = ymd(now, tz)
+  if (d >= t) return 'today'
+  const back = (n: number) => ymd(new Date(now.getTime() - n * 86400000), tz)
+  if (d === back(1)) return 'yesterday'
+  if (d >= back(7)) return 'week'
+  return 'earlier'
+}
+/** Groups events (newest first) into the buckets above, in order, skipping empty ones. */
+export function groupFeed<T extends { at: string }>(events: T[], now: Date = new Date()): { key: FeedBucket; label: string; items: T[] }[] {
+  const sorted = events.slice().sort((a, b) => b.at.localeCompare(a.at))
+  return FEED_BUCKETS.map(b => ({ ...b, items: sorted.filter(e => feedBucket(e.at, now) === b.key) })).filter(g => g.items.length)
+}
+/** Within a window: 'today' = Miami today, 'week' = the last 7 days. */
+export function inWindow(at: string, win: 'today' | 'week' | 'all', now: Date = new Date()): boolean {
+  if (win === 'all') return true
+  const b = feedBucket(at, now)
+  return win === 'today' ? b === 'today' : b !== 'earlier'
+}
+
 export function isDeskState(v: unknown): v is DeskState {
   return v === 'needs' || v === 'doing' || v === 'next' || v === 'done'
 }

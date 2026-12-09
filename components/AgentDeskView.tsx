@@ -5,9 +5,14 @@
 // up · Done — filtered by agent, area and search, sorted by priority then due date, overdue in red.
 // Any task can be sent to another agent for review; the reviewer approves or asks for changes from
 // its own chat. Every agent's chat is one tap away. Phone first.
+// TWO VIEWS (Jon, 2026-12-09: "a feed … gives me a full break down and different view of what's going on"):
+// Tasks (the lists below) and Feed (components/AgentFeed: what happened, by time, agent or area, and what
+// needs him). One summary strip sits above both: done this week, open, overdue, in review, and each
+// agent's open count. /agents?view=feed opens the Feed.
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowUpRight, Check, Play, RotateCcw, Search, Trash2 } from 'lucide-react'
+import { Activity, ArrowUpRight, Check, ListTodo, Play, RotateCcw, Search, Trash2 } from 'lucide-react'
 import { DESK_AGENTS, DESK_AREAS, DESK_PRIORITIES, DESK_STATES, type DeskPriority, type DeskState } from '@/lib/agent-desk'
+import { AgentFeed } from '@/components/AgentFeed'
 
 type Task = {
   id: string; title: string; detail: string | null; agent: string; state: DeskState; area: string; priority: DeskPriority
@@ -34,6 +39,12 @@ export function AgentDeskView() {
   const [ready, setReady] = useState(true)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
+  const [view, setView] = useState<'tasks' | 'feed'>('tasks')
+  useEffect(() => { try { if (new URLSearchParams(window.location.search).get('view') === 'feed') setView('feed') } catch { /* server */ } }, [])
+  const pickView = (v: 'tasks' | 'feed') => {
+    setView(v)
+    try { const u = new URL(window.location.href); if (v === 'feed') u.searchParams.set('view', 'feed'); else u.searchParams.delete('view'); window.history.replaceState(null, '', u.toString()) } catch { /* fine */ }
+  }
   const [tab, setTab] = useState<DeskState>('needs')
   const [who, setWho] = useState('all')
   const [area, setArea] = useState('all')
@@ -78,7 +89,11 @@ export function AgentDeskView() {
       || String(a.due || '9999').localeCompare(String(b.due || '9999')) || a.sort - b.sort)
   }, [filtered, tab])
   const open = tasks.filter(t => t.state !== 'done')
-  const stats = { late: open.filter(late).length, today: open.filter(t => t.priority === 'now').length, review: open.filter(t => t.review_state === 'pending').length }
+  const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString()
+  const stats = {
+    doneWeek: tasks.filter(t => t.state === 'done' && String(t.done_at || '') >= weekAgo).length,
+    open: open.length, late: open.filter(late).length, review: open.filter(t => t.review_state === 'pending').length,
+  }
   const openByAgent = useMemo(() => {
     const c: Record<string, { open: number; late: number }> = {}
     for (const t of tasks) if (t.state !== 'done') { const x = (c[t.agent] = c[t.agent] || { open: 0, late: 0 }); x.open++; if (late(t)) x.late++ }
@@ -101,15 +116,34 @@ export function AgentDeskView() {
         <a href={chatOf('eve') || '#'} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-ink text-white px-3 py-2 text-[13px] font-semibold">Ask Chief of Staff <ArrowUpRight size={14} /></a>
       </div>
 
-      <div className="mb-4 grid grid-cols-3 gap-2">
-        {([['Overdue', stats.late, 'text-rose-700'], ['Today', stats.today, 'text-ink'], ['In review', stats.review, 'text-amber-700']] as const).map(([l, n, c]) => (
+      <div className="mb-2 grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {([['Done this week', stats.doneWeek, 'text-emerald-700'], ['Open', stats.open, 'text-ink'], ['Overdue', stats.late, 'text-rose-700'], ['In review', stats.review, 'text-amber-700']] as const).map(([l, n, c]) => (
           <div key={l} className="rounded-xl border border-line bg-white px-3 py-2">
             <div className={'text-[20px] font-bold tabular-nums ' + c}>{n}</div>
             <div className="text-[11.5px] text-muted">{l}</div>
           </div>
         ))}
       </div>
+      <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1" aria-label="Open tasks by agent">
+        {[{ key: 'jon', name: 'You' }, ...DESK_AGENTS].filter(a => openByAgent[a.key]).map(a => {
+          const c = openByAgent[a.key]
+          return (
+            <button key={a.key} onClick={() => { setWho(a.key); pickView('tasks') }} title={`${a.name}: ${c.open} open${c.late ? `, ${c.late} overdue` : ''}`}
+              className={'shrink-0 rounded-full border px-2.5 py-1 text-[12px] font-semibold ' + (who === a.key ? 'bg-ink text-white border-ink' : 'bg-white text-ink border-line hover:border-ink')}>
+              {a.name} <span className="tabular-nums opacity-70">{c.open}</span>{c.late ? <span className="ml-1 text-rose-600 tabular-nums">· {c.late} late</span> : null}
+            </button>
+          )
+        })}
+      </div>
 
+      <div className="mb-4 inline-flex rounded-xl bg-app p-1" role="tablist" aria-label="View">
+        {([['tasks', 'Tasks', <ListTodo key="i" size={14} />], ['feed', 'Feed', <Activity key="i" size={14} />]] as const).map(([k, l, icon]) => (
+          <button key={k} role="tab" aria-selected={view === k} onClick={() => pickView(k)}
+            className={'inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-semibold ' + (view === k ? 'bg-white text-ink shadow-sm' : 'text-muted hover:text-ink')}>{icon} {l}</button>
+        ))}
+      </div>
+
+      {view === 'feed' ? <AgentFeed tasks={tasks} /> : (<>
       {err ? <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-800">{err}</div> : null}
       {!ready ? <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-800">The task table is not set up yet (migration 190). The agent list below works already.</div> : null}
 
@@ -200,6 +234,8 @@ export function AgentDeskView() {
         <p className="text-[11.5px] text-muted">A task you give an agent waits in Coming up until it picks it up. To start it now, tell the Chief of Staff.</p>
       </form>
 
+      </>)}
+
       <h2 className="mt-8 mb-2 text-[16px] font-bold text-ink">Your agents</h2>
       <ul className="rounded-2xl border border-line bg-white divide-y divide-line/70">
         {DESK_AGENTS.map(a => {
@@ -210,7 +246,7 @@ export function AgentDeskView() {
                 <div className="text-[14px] font-semibold text-ink">{a.name} <span className="text-[12px] font-normal text-muted">{a.role}</span></div>
                 <div className="text-[11.5px] text-muted">Runs {a.runs}{c ? ` · ${c.open} open` : ''}{c && c.late ? <span className="text-rose-700 font-semibold"> · {c.late} overdue</span> : null}</div>
               </div>
-              <button onClick={() => { setWho(a.key); setTab('needs'); window.scrollTo({ top: 0, behavior: 'smooth' }) }} className="shrink-0 text-[12.5px] font-semibold text-muted hover:text-ink">Tasks</button>
+              <button onClick={() => { setWho(a.key); setTab('needs'); pickView('tasks'); window.scrollTo({ top: 0, behavior: 'smooth' }) }} className="shrink-0 text-[12.5px] font-semibold text-muted hover:text-ink">Tasks</button>
               <a href={a.chat} target="_blank" rel="noopener noreferrer" className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-[12.5px] font-semibold text-ink hover:border-ink">Open chat <ArrowUpRight size={13} /></a>
             </li>
           )
