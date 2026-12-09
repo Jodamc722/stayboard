@@ -270,12 +270,19 @@ export async function portSettle(guestyId: string, by: string) {
 }
 
 /** Port one Guesty booking. dry → every write it would make, nothing done. */
-export async function portOne(guestyId: string, by: string, opts: { dry?: boolean; paymentType?: string; rebookOf?: string; baseFallback?: boolean } = {}) {
+export async function portOne(guestyId: string, by: string, opts: { dry?: boolean; paymentType?: string; rebookOf?: string; baseFallback?: boolean; fromToday?: boolean } = {}) {
   const p = (await portPlans(0, guestyId)).find(x => x.guestyId === guestyId)
   if (!p) return { ok: false, error: 'no such Botanica booking in Guesty (confirmed or stayed)' }
   // Re-booking: the reservation being replaced (already canceled) doesn't count as "already in Cloudbeds".
   if (opts.rebookOf && (p.state === 'done' || p.state === 'in_cloudbeds') && p.cloudbedsId === opts.rebookOf) { p.state = 'ready'; p.why = undefined }
   if (p.state !== 'ready') return { ok: false, plan: p, error: p.why || `already ${p.state}` }
+  // IN-HOUSE GUESTS FROM TODAY (Jon via Adam, 2026-12-09: in-house guests need real reservations so door codes can go out).
+  // Cloudbeds refuses postReservation for a stay that started in the past ("could not accommodate"), so the reservation
+  // starts today ET and keeps its end; the total is still the full payout (settleTotal), it is checked in, and a note
+  // keeps the real check-in. Only a stay in progress: one not started yet, or already over, goes in as usual.
+  const realIn = p.checkIn
+  const fromToday = !!opts.fromToday && p.checkIn < todayET() && p.checkOut > todayET()
+  if (fromToday) p.checkIn = todayET()
   const today = todayET(), lastNight = iso(ms(p.checkOut) - DAY), stayed = p.checkIn <= today
   const pay = stayed && p.payout ? (opts.paymentType || (await paymentMethods()).channel) : null
   if (stayed && p.payout && !pay) {
@@ -346,6 +353,7 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
     `rate adjustment so the room charges equal the payout $${p.payout?.toFixed(2) ?? '?'}`,
     ...(pay ? [`record payment $${p.payout!.toFixed(2)} as "${pay}" (paid by the channel, stay of ${p.checkIn})`] : ['no payment yet (stay not started)']),
     ...(p.status === 'confirmed' ? [] : ['status: checked in', ...(p.status === 'checked_out' ? ['status: checked out'] : [])]),
+    ...(fromToday ? [`entered from today ${p.checkIn} (stay began ${realIn}); note: "stay began ${realIn}; entered from today"`] : []),
   ]
   if (opts.dry) return { ok: true, dry: true, plan: p, would: { lift: lift.map(w => w.what), putBack: putBack.map(w => w.what), postReservation: params, then: after } }
 
@@ -379,6 +387,7 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
   for (const w of putBack) await w.run().catch(x => notes.push(`COULD NOT ${w.what}: ${msg(x)}`))
   // Every channel goes on the AIRBNB rate plan (Jon 2026-12-08), so a note says which OTA it really came from.
   await cbPostV('v1.3', 'postReservationNote', { reservationID: cbId, reservationNote: otaNote(p) }).catch((e: any) => notes.push(`OTA note not added: ${msg(e)}`))
+  if (fromToday) await cbPostV('v1.3', 'postReservationNote', { reservationID: cbId, reservationNote: `stay began ${realIn}; entered from today` }).catch((e: any) => notes.push(`from-today note not added: ${msg(e)}`))
   // A type with one room books straight into it; only move it when Cloudbeds put it somewhere else.
   const where = await readRes(cbId).then(d => assignedRooms(d)).catch(() => [] as string[])
   if (!where.includes(p.virtualId!)) {
@@ -389,7 +398,7 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
   const read = () => readRes(cbId)
   try { const r = await settleTotal(cbId, p); charged = r.charged; adjusted = r.adjusted } catch (e: any) { notes.push(`payout not applied: ${msg(e)}`) }
   if (pay) {
-    try { await cbPostV('v1.3', 'postPayment', { reservationID: cbId, type: pay, amount: p.payout!, description: `${p.source.name.split(' (')[0]} payout (channel collect) for ${p.code}, stay ${p.checkIn} to ${p.checkOut}; ported from Guesty` }); paid = p.payout }
+    try { await cbPostV('v1.3', 'postPayment', { reservationID: cbId, type: pay, amount: p.payout!, description: `${p.source.name.split(' (')[0]} payout (channel collect) for ${p.code}, stay ${realIn} to ${p.checkOut}; ported from Guesty` }); paid = p.payout }
     catch (e: any) { notes.push(`payment not recorded: ${msg(e)}`) }
   }
   if (p.status !== 'confirmed') {
@@ -397,6 +406,7 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
     if (p.status === 'checked_out' && status === 'checked_in') { try { await cbPutV('v1.3', 'putReservation', { reservationID: cbId, status: 'checked_out', sendStatusChangeEmail: false }); status = 'checked_out' } catch (e: any) { notes.push(`not checked out: ${msg(e)}`) } }
   }
   try { const d = await read(); balance = money(d?.balance) } catch { /* shown as unknown */ }
+  if (fromToday) notes.unshift(`entered from today; stay began ${realIn}`)
   await remember(p.guestyId, { cloudbedsId: cbId, at: new Date().toISOString(), by, payout: p.payout, charged, adjusted, paid, status, balance, notes: notes.join(' · ') || undefined })
   return { ok: true, plan: p, cloudbedsId: cbId, charged, adjusted, paid, status, balance, notes }
 }
