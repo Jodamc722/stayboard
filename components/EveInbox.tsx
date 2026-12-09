@@ -7,6 +7,7 @@
 // do, why, links). A queue, so the keyboard works: j / k move, a = the primary action, d = dismiss,
 // o or Enter opens the row. Out-of-date rows can be cleared in one go. Her thoughts ("would have
 // done") are only under their own filter.
+import { EveContextCard } from '@/components/EveContextCard'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, X, Loader2, ExternalLink, RefreshCw, ChevronDown, Keyboard } from 'lucide-react'
 import { Tag, LeanEmpty } from '@/components/lean'
@@ -248,7 +249,7 @@ function InboxRow({ i, ix, selected, open, busy, onSelect, onToggle, text, setTe
       {msg ? <p className={`px-3 -mt-1 pb-1.5 pl-6 text-[11.5px] font-semibold ${msg.bad ? 'text-rose-700' : 'text-emerald-700'}`}>{msg.text}</p> : null}
       {open && (
         <div className="px-3 pb-3 pl-6 space-y-2" onClick={e => e.stopPropagation()}>
-          {i.why ? <p className="text-[12.5px] text-ink/85"><b>Why:</b> {i.why}</p> : null}
+          {i.context ? <EveContextCard c={i.context} /> : i.why ? <p className="text-[12.5px] text-ink/85"><b>Why:</b> {i.why}</p> : null}
           {i.detail.filter(d => !(editsDraft && d.text === i.draft)).map((d, k) => (
             <div key={k}>
               <div className="text-[10.5px] font-bold uppercase tracking-wider text-muted mb-0.5">{d.label}</div>

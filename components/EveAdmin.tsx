@@ -1142,7 +1142,7 @@ function EveQuestions({ canEdit, onAnswered }: { canEdit: boolean; onAnswered: (
                     <Check size={13} /> Save
                   </button>
                   <button onClick={() => act(q.id, 'dismiss')} disabled={busy === q.id}
-                    className="text-xs font-semibold text-muted hover:text-ink px-2 py-2">Not worth answering</button>
+                    className="text-xs font-semibold text-muted hover:text-ink px-2 py-2">Skip</button>
                 </div>
               )}
             </div>
