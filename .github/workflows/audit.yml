@@ -37,8 +37,13 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Type-check
+        # The project outgrew Node's default heap (FATAL heap limit, exit 134, 2026-12-09).
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npx tsc --noEmit
       - name: Build
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         # next.config.mjs runs scripts/check-tabs.mjs here, so a page added without a
         # features.ts entry fails the build rather than shipping ungated.
         run: npx next build

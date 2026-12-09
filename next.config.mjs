@@ -7,6 +7,9 @@ checkTabs()
 const nextConfig = {
   reactStrictMode: true,
   images: {
+    // Security scan 1 (2026-12-09): no page imports next/image, so the optimizer only served as an open
+    // proxy for any *.supabase.co file, and it carries the image-optimizer RCE advisories. Off.
+    unoptimized: true,
     remotePatterns: [
       { protocol: 'https', hostname: '**.supabase.co' },
       { protocol: 'https', hostname: 'assets.guesty.com' }
