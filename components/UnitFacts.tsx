@@ -10,18 +10,20 @@
 // Owner only, below: the "Unit facts check" inspections (review, create, read answers back) and Code
 // sharing — who any agent, Eve included, may give a code to.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { QuestionsForYou, AskingPanel } from '@/components/FactQuestions'
 import { Loader2, Search, Eye, EyeOff, RefreshCw, Building2, ChevronLeft, ShieldCheck, ClipboardList } from 'lucide-react'
 
 type Unit = { listing_id: string; building: string | null; unit: string | null; nickname: string | null; bedrooms: number | null; bathrooms: number | null; max_guests: number | null; wifi_name: string | null; has_wifi_password: boolean; has_door_code: boolean; has_program_code: boolean; last_inspection_at: string | null; open_questions: { key: string; question: string }[]; parking: string | null; check_in_steps: string | null; quirks: { text: string; source?: string; at?: string }[]; updated_at: string }
 type Bld = { building: string; address: string | null; market: string | null; cleaner: string | null; parking: string | null; access_type: string | null; quirks: string | null; contacts: string | null; units: number | null; updated_at: string }
-type Detail = { unit: any; secrets: { kind: string; updated_at: string }[]; history: { id?: string; kind: string; first_seen_at: string; replaced_at: string | null }[]; checks: any[] }
+type Fact = { key: string; group: string; question: string; answer: string | null; sameAs: string | null; photos: string[]; source: string | null; at: string }
+type Detail = { unit: any; secrets: { kind: string; updated_at: string }[]; history: { id?: string; kind: string; first_seen_at: string; replaced_at: string | null }[]; checks: any[]; facts?: { unit: Fact[]; building: Fact[] } }
 
 const LABEL: Record<string, string> = { wifi_password: 'Wi-Fi password', door_code: 'Door code', program_code: 'Programming code', building_code: 'Building code', backup_code: 'Backup code' }
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
 const stale = (d: string | null) => !d || (Date.parse(today()) - Date.parse(d)) / 86400000 > 90
 const shortDay = (d: string | null | undefined) => (d ? new Date(String(d).slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '')
 const ago = (iso: string | null | undefined) => { if (!iso) return ''; const d = Math.round((Date.now() - Date.parse(iso)) / 86400000); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago` }
-const srcLabel = (s: string | undefined) => (!s ? '' : s.startsWith('breezeway:') ? 'from a Breezeway check' : s === 'guesty:custom' ? 'from a Guesty custom field' : s === 'guesty' ? 'from Guesty' : s)
+const srcLabel = (s: string | undefined) => (!s ? '' : s.startsWith('breezeway:') ? 'from a Breezeway check' : s.startsWith('form:') ? 'from the Breezeway form' : s.startsWith('person:') ? 'from ' + s.slice(7) : s.startsWith('slack:') ? 'from Slack' : s === 'guesty:custom' ? 'from a Guesty custom field' : s === 'guesty' ? 'from Guesty' : s)
 const ghost = 'inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[12px] font-semibold text-ink hover:bg-app disabled:opacity-50'
 const input = 'rounded-lg border border-line bg-white px-2.5 py-1.5 text-[13px]'
 
@@ -108,6 +110,19 @@ function UnitCard({ id, canReveal, onBack }: { id: string; canReveal: boolean; o
           <Field label="Getting in" src={src.check_in_steps}>{u.check_in_steps || <span className="text-muted">Not on file</span>}</Field>
           <Field label="Parking" src={src.parking}>{u.parking || <span className="text-muted">Not on file</span>}</Field>
           <Field label="Quirks">{Array.isArray(u.quirks) && u.quirks.length ? <ul className="space-y-1">{u.quirks.map((q: any, i: number) => <li key={i}>{q.text}<span className="text-[11px] text-muted"> · {srcLabel(q.source)} {ago(q.at)}</span></li>)}</ul> : <span className="text-muted">None recorded yet</span>}</Field>
+          {(d.facts?.building || []).length || (d.facts?.unit || []).length ? (
+            <div className="pt-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">For guest issues</div>
+              {(d.facts?.building || []).concat(d.facts?.unit || []).map(f => (
+                <Field key={f.key} label={f.group + (d.facts?.building.includes(f) ? ' · building' : '')}>
+                  <div className="text-[12px] text-muted">{f.question}</div>
+                  <div>{f.answer || (f.sameAs ? 'Same as unit ' + f.sameAs : '')}{f.sameAs && f.answer ? <span className="text-[11px] text-muted"> (same as {f.sameAs})</span> : null}</div>
+                  {f.photos.length ? <div className="flex gap-1.5 mt-1 flex-wrap">{f.photos.map((p, i) => <a key={i} href={p} target="_blank" rel="noreferrer"><img src={p} alt="" className="h-16 w-16 rounded-lg object-cover border border-line" /></a>)}</div> : null}
+                  <div className="text-[11px] text-muted">{f.source ? 'from ' + f.source.replace(/^(person|slack|form):/, '') : ''} · {ago(f.at)}</div>
+                </Field>
+              ))}
+            </div>
+          ) : null}
           {u.house_manual ? <Field label="House manual" src={src.house_manual}><details><summary className="cursor-pointer text-[12.5px] text-muted">Show</summary>{u.house_manual}</details></Field> : null}
         </div>
         {d.checks.length ? <div className="mt-2 text-[12px] text-muted">Unit facts checks: {d.checks.map((c: any) => `${shortDay(c.created_at)} (${c.status})`).join(', ')}</div> : null}
@@ -245,6 +260,7 @@ export function UnitFacts() {
   const shownB = building ? [building] : Array.from(byB.keys()).sort()
   return (
     <div className="space-y-4">
+      <QuestionsForYou owner={data.owner} />
       <div className="flex gap-2 flex-wrap items-center">
         {building ? <button onClick={() => setBuilding(null)} className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-muted hover:text-ink"><ChevronLeft size={14} /> All buildings</button> : null}
         <label className="flex-1 min-w-[12rem] flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-2"><Search size={14} className="text-muted" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search units, buildings, Wi-Fi names" className="w-full bg-transparent text-[14px] outline-none" /></label>
@@ -273,14 +289,14 @@ export function UnitFacts() {
                     <span>{u.wifi_name ? 'Wi-Fi ✓' : 'Wi-Fi —'}</span><span>{u.has_door_code ? 'Code ✓' : 'Code —'}</span><span>{u.parking ? 'Parking ✓' : 'Parking —'}</span>
                     <span className={stale(u.last_inspection_at) ? 'text-rose-700 font-semibold' : ''}>{u.last_inspection_at ? 'Inspected ' + shortDay(u.last_inspection_at) : 'No inspection'}</span>
                   </div>
-                  {(u.open_questions || []).length ? <div className="text-[11.5px] text-amber-700 mt-0.5">{u.open_questions.filter(x => x.key !== 'other').length} missing</div> : null}
+                  {(u.open_questions || []).length ? <div className="text-[11.5px] text-amber-700 mt-0.5">{u.open_questions.length} missing</div> : null}
                 </button>
               ))}
             </div>
           </section>
         )
       })}
-      {data.owner ? <div className="grid lg:grid-cols-2 gap-3 pt-4 border-t border-line"><ChecksPanel /><SharingPanel /></div> : null}
+      {data.owner ? <div className="grid lg:grid-cols-2 gap-3 pt-4 border-t border-line"><AskingPanel /><ChecksPanel /><SharingPanel /></div> : null}
     </div>
   )
 }

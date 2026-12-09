@@ -53,6 +53,10 @@
       "schedule": "2 12 * * *"
     },
     {
+      "path": "/api/cron/faq-ask",
+      "schedule": "12 * * * *"
+    },
+    {
       "path": "/api/cron/listing-watch",
       "schedule": "7 14 * * *"
     },

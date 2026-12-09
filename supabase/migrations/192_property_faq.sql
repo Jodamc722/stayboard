@@ -127,10 +127,61 @@ create table if not exists public.unit_facts_checks (
 );
 create index if not exists unit_facts_checks_open_idx on public.unit_facts_checks (status, created_at);
 
+-- 7b. The Breezeway fallback carries a link to a one-unit Lighthouse form (/facts/<code>). Only the code's
+--     SHA-256 is stored; the code itself is in the task description and nowhere else.
+alter table public.unit_facts_checks add column if not exists form_code_hash text;
+alter table public.unit_facts_checks add column if not exists form_expires_at timestamptz;
+alter table public.unit_facts_checks add column if not exists submitted_at timestamptz;
+alter table public.unit_facts_checks add column if not exists submitted_by text;
+create unique index if not exists unit_facts_checks_form_idx on public.unit_facts_checks (form_code_hash) where form_code_hash is not null;
+
+-- 8. MISSING-FACT FLOW v2 (Jon, 2026-12-09: "It should first ask CCS or Bernadette or supervisor etc, if they do
+--    not know it should send breezeway task with link to fill out" · "Should not ask 100s of questions, should be
+--    manageable. Supervisor, CCS, Bernadette and Karla should be able to answer questions").
+--    facts_answers: one answer per target and question. target = listing id, or 'b:<building>' for a building
+--    fact (asked once, applies to every unit). Never holds a code or password: those go to unit_secrets.
+create table if not exists public.facts_answers (
+  target       text not null,
+  key          text not null,
+  building     text,
+  listing_id   text,
+  answer       text,
+  same_as      text,                         -- "Same as unit 1204": the answer follows that unit
+  photos       jsonb not null default '[]',  -- storage paths in the private property-faq bucket
+  source       text,                         -- person:<email> | slack:<user id> | form:<check id> | breezeway:<task>
+  source_name  text,
+  answered_at  timestamptz not null default now(),
+  primary key (target, key)
+);
+create index if not exists facts_answers_building_idx on public.facts_answers (building);
+
+--    facts_asks: one row per question put to one responder in one batch (at most 5 a day each).
+create table if not exists public.facts_asks (
+  id             uuid primary key default gen_random_uuid(),
+  batch_id       uuid not null,
+  num            int not null,               -- its number in the batch message
+  target         text not null,
+  key            text not null,
+  building       text,
+  listing_id     text,
+  responder      text not null,              -- responder id (slack id, or 'ccs' for the CCS pool)
+  responder_name text,
+  emails         text[] not null default '{}',
+  slack_channel  text,
+  slack_ts       text,
+  status         text not null default 'asked' check (status in ('asked', 'answered', 'dont_know', 'expired', 'escalated')),
+  why            text,
+  asked_at       timestamptz not null default now(),
+  answered_at    timestamptz,
+  answered_by    text
+);
+create index if not exists facts_asks_open_idx on public.facts_asks (status, asked_at);
+create index if not exists facts_asks_item_idx on public.facts_asks (target, key);
+
 do $$
 declare t text;
 begin
-  foreach t in array array['property_faq', 'unit_faq', 'unit_secrets', 'unit_code_history', 'code_share_allowlist', 'code_share_log', 'unit_facts_checks'] loop
+  foreach t in array array['property_faq', 'unit_faq', 'unit_secrets', 'unit_code_history', 'code_share_allowlist', 'code_share_log', 'unit_facts_checks', 'facts_answers', 'facts_asks'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
   end loop;

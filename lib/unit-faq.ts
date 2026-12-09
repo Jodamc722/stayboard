@@ -17,13 +17,14 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { pageRows } from './db-page'
 import { scrubStoredText } from './eve/redact'
-import { createBreezewayTask, retrieveBreezewayTask, listBreezewayComments, normalizeTaskStatus } from './breezeway'
+import { retrieveBreezewayTask, listBreezewayComments, normalizeTaskStatus } from './breezeway'
 import { vaultAccessFor, unlockValid, checkVaultEntry, logAccess, codeEntered } from './vault'
 import { logCodeShare, mayShareCode } from './code-share'
 import {
-  extractUnit, missingQuestions, checkDescription, parseAnswers, splitWifi, isNone, accessType, toDay, CHECK_NAME,
+  extractUnit, openCore, parseAnswers, accessType, toDay, QUESTION,
   type UnitFacts, type SecretKind, type Question,
 } from './unit-facts-rules'
+import { applyFact, createCheckFor } from './fact-asks'
 
 const str = (v: any) => (v == null ? '' : String(v)).trim()
 const notReady = (e: any) => /unit_faq|property_faq|unit_secrets|unit_code_history|unit_facts_checks|does not exist|schema cache/i.test(String(e?.message || e || ''))
@@ -66,6 +67,8 @@ export async function buildFaq(opts: { dryRun?: boolean; by?: string | null } = 
     db.from('property_faq').select('building,quirks,contacts,owners').then(r => r, e => ({ data: null, error: e })),
   ]) as any[]
   if (haveU.error && notReady(haveU.error)) return { ok: false, ready: false, units: units.length, buildings: 0, secrets: 0, codeChanges: 0, withQuestions: 0, error: FAQ_MIGRATION }
+  const ans = await db.from('facts_answers').select('target,key').then(r => (r.data || []) as any[], () => [])
+  const answered = new Set(ans.map(a => str(a.target) + '|' + str(a.key)))
   const quirksOf: Record<string, any[]> = {}
   for (const r of (haveU.data || []) as any[]) quirksOf[str(r.listing_id)] = Array.isArray(r.quirks) ? r.quirks : []
 
@@ -73,7 +76,9 @@ export async function buildFaq(opts: { dryRun?: boolean; by?: string | null } = 
   let withQuestions = 0
   for (const u of units) {
     const quirks = quirksOf[u.listingId] || []
-    const qs = missingQuestions(u, quirks.length)
+    // Only the unit's own core questions; building questions are asked once per building (lib/fact-asks).
+    const qs = openCore({ listingId: u.listingId, building: u.building, wifiName: u.wifiName, hasWifiPassword: !!u.secrets.wifi_password }, answered)
+      .filter(q => q.level === 'unit' && !(q.key === 'u_trips' && quirks.length))
     if (qs.length) withQuestions++
     const ins = u.lastInspection && (!insp[u.listingId] || u.lastInspection > insp[u.listingId].day) ? { day: u.lastInspection, source: 'guesty:custom' } : insp[u.listingId] || null
     unitRows.push({
@@ -211,23 +216,20 @@ export async function draftFactsChecks(): Promise<{ ready: boolean; drafts: { li
   }
 }
 
-/** Creates one Breezeway inspection per listing picked (skipping units with one already open). Owner only, confirmed in the UI. */
+/** Creates one Breezeway inspection per listing picked (skipping units with one already open). Owner only, confirmed in the UI.
+ *  Each task links to its /facts/<code> form (lib/fact-asks createCheckFor). */
 export async function createFactsChecks(listingIds: string[], by: string): Promise<{ ok: boolean; created: number; skipped: string[]; errors: string[] }> {
-  const db = supabaseAdmin()
   const { drafts } = await draftFactsChecks()
   const want = new Set(listingIds.map(str))
   const skipped: string[] = [], errors: string[] = []
   let created = 0
-  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
   for (const d of drafts) {
     if (!want.has(d.listingId)) continue
     if (d.open) { skipped.push(d.listingId); continue }
-    const r = await createBreezewayTask({
-      name: CHECK_NAME, type_department: 'inspection', type_priority: 'normal', scheduled_date: today,
-      description: checkDescription(d.questions), reference_property_id: d.listingId, source: 'unit-facts-check', by,
-    })
-    if (!r.ok || !r.data?.id) { errors.push(`${d.nickname || d.listingId}: Breezeway ${r.status}`); continue }
-    await db.from('unit_facts_checks').insert({ listing_id: d.listingId, task_id: str(r.data.id), questions: d.questions, created_by: by })
+    const qs = d.questions.map(q => QUESTION[q.key]).filter(Boolean)
+    if (!qs.length) { skipped.push(d.listingId); continue }
+    const r = await createCheckFor(d.listingId, qs, by)
+    if (!r.ok) { errors.push(`${d.nickname || d.listingId}: ${r.error}`); continue }
     created++
   }
   return { ok: !errors.length, created, skipped, errors }
@@ -251,31 +253,12 @@ export async function syncFactsChecks(by: string): Promise<{ ok: boolean; read: 
     const text = [str(t.data?.report_summary || t.data?.notes || ''), ...cm.comments.map(x => x.body)].join('\n')
     const ans = parseAnswers(text, qs)
     const src = 'breezeway:' + c.task_id
-    const { data: u } = await db.from('unit_faq').select('*').eq('listing_id', c.listing_id).maybeSingle()
-    if (!u) { errors.push(`${c.listing_id}: not in unit_faq`); continue }
-    const patch: any = { updated_at: now, sources: { ...((u as any).sources || {}) } }
-    const secrets: { kind: SecretKind; value: string }[] = []
-    if (ans.wifi) { const w = splitWifi(ans.wifi); if (w.name) { patch.wifi_name = w.name; patch.sources.wifi_name = src } if (w.password) { secrets.push({ kind: 'wifi_password', value: w.password }); patch.has_wifi_password = true } }
-    if (ans.entry) { patch.check_in_steps = scrub(ans.entry); patch.sources.check_in_steps = src }
-    if (ans.program && !isNone(ans.program)) { secrets.push({ kind: 'program_code', value: ans.program.split(/\s+/)[0] }); patch.has_program_code = true }
-    if (ans.parking) { patch.parking = isNone(ans.parking) ? 'No parking' : scrub(ans.parking); patch.sources.parking = src }
-    const quirks = Array.isArray((u as any).quirks) ? (u as any).quirks.slice() : []
-    for (const k of ['quirks', 'other']) if (ans[k] && !isNone(ans[k])) quirks.push({ text: scrub(ans[k]), source: src, at: now })
-    patch.quirks = quirks
-    const left = qs.filter(q => !ans[q.key] && q.key !== 'other')
-    patch.open_questions = left.map(q => ({ key: q.key, question: q.question }))
-    const up = await db.from('unit_faq').update(patch).eq('listing_id', c.listing_id)
-    if (up.error) { errors.push(`${c.listing_id}: ${up.error.message}`); continue }
-    for (const s of secrets) {
-      await db.from('unit_secrets').upsert({ listing_id: c.listing_id, kind: s.kind, value: s.value, source: src, updated_at: now })
-      if (s.kind === 'program_code') {
-        await db.from('unit_code_history').update({ replaced_at: now }).eq('listing_id', c.listing_id).eq('kind', s.kind).is('replaced_at', null)
-        await db.from('unit_code_history').insert({ listing_id: c.listing_id, kind: s.kind, value: s.value, source: src })
-      }
-    }
-    // The stored answers keep only the plain parts: a password or code never lands in this column.
     const plain: Record<string, string> = {}
-    for (const [k, v] of Object.entries(ans)) plain[k] = k === 'wifi' ? `network: ${splitWifi(v).name || '(not given)'}` : k === 'program' ? (isNone(v) ? 'none' : '(code saved)') : scrub(v)
+    for (const [k, v] of Object.entries(ans)) {
+      const r = await applyFact({ target: str(c.listing_id), key: k, answer: v, source: src, sourceName: 'Breezeway task ' + c.task_id })
+      if (!r.ok) { errors.push(`${c.listing_id} ${k}: ${r.error}`); continue }
+      plain[k] = k === 'u_wifi' ? '(saved)' : scrub(v).slice(0, 300)
+    }
     await db.from('unit_facts_checks').update({ status: 'answered', synced_at: now, answers: plain }).eq('id', c.id)
     answered++
   }
