@@ -5,6 +5,10 @@
   "installCommand": "npm install",
   "crons": [
     {
+      "path": "/api/cron/task-questions",
+      "schedule": "4-59/15 * * * *"
+    },
+    {
       "path": "/api/cron/reservations",
       "schedule": "2-57/5 * * * *"
     },
