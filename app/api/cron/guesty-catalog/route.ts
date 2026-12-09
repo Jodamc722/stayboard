@@ -11,6 +11,7 @@ import { requireCron, tooSoon } from '@/lib/cron-auth'
 import { recordRun } from '@/lib/automation-runs'
 import { runChannelCheck } from '@/lib/channel-check'
 import { runListingWatch } from '@/lib/listing-watch'
+import { runOwnerPortalAuto } from '@/lib/owner-portal-auto'
 import { buildChannelHealth, type ChannelHealth } from '@/lib/channel-health'
 
 export const dynamic = 'force-dynamic'
@@ -44,5 +45,11 @@ export async function GET(req: NextRequest) {
   if (result.listings > 0 || result.errors.length === 0) {
     watch = await runListingWatch({ by: 'guesty-catalog', health }).catch((e: any) => ({ ok: false, error: String(e?.message || e).slice(0, 200) }))
   }
-  return NextResponse.json({ ok: true, scope: 'catalog', elapsed_ms: Date.now() - started, ...result, channels, watch })
+  // THE GUESTY OWNER, MADE WHEN THE LISTING IS (Jon, 2026-12-09): a new listing that fits an owner onboarding
+  // is put on that owner in Guesty (created if Guesty has none). No invite is sent. Never fails the sync.
+  let owners: any = 'skipped'
+  if (result.listings > 0 || result.errors.length === 0) {
+    owners = await runOwnerPortalAuto({ by: 'guesty-catalog' }).catch((e: any) => ({ ok: false, error: String(e?.message || e).slice(0, 200) }))
+  }
+  return NextResponse.json({ ok: true, scope: 'catalog', elapsed_ms: Date.now() - started, ...result, channels, watch, owners })
 }
