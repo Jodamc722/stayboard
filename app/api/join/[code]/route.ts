@@ -7,8 +7,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { pinHomes } from '@/lib/geo'
 import { readRecord, saveRecord, itemsFor as allItems, ownerItems, cleanMore, mergeCounts } from '@/lib/owner-onboard-server'
 const itemsFor = async (r: any) => ownerItems(await allItems(r))
-import { cleanHome, ownerView, routingOk, entityPayouts, OO_TAX_CLASS, type OOPayout } from '@/lib/owner-onboard'
+import { cleanHome, ownerView, routingOk, entityPayouts, OO_TAX_CLASS, type OOPayout, type OOHome } from '@/lib/owner-onboard'
 import { cleanEntities, entityProblem, withOwnerEmail, assignHomes } from '@/lib/owner-onboard-entities'
+import { keepListings } from '@/lib/owner-onboard-listings'
 import { encryptSecret, maskHint, vaultKeyReady } from '@/lib/vault'
 import { sendHandoff } from '@/lib/owner-onboard-mail'
 import { notify } from '@/lib/notify'
@@ -65,8 +66,12 @@ export async function PATCH(req: NextRequest, { params }: { params: { code: stri
     r.entities = es.length >= 2 ? es.map((e, i) => (i === 0 ? { ...e, payout: null } : e)) : []
   }
   if (b.home) {
+    const before = [r.home, ...(r.more || [])].filter(Boolean) as OOHome[]
     r.home = cleanHome(b.home)
     if (Array.isArray(b.more)) r.more = cleanMore(b.more)
+    // the owner never picks a Guesty listing: keep the team's per unit
+    const kept = keepListings(before, [r.home, ...(r.more || [])])
+    r.home = kept[0]; r.more = kept.slice(1)
     const all = assignHomes([r.home, ...(r.more || [])], r.entities || [])
     r.home = all[0]; r.more = all.slice(1)
     await pinHomes([r.home, ...(r.more || [])])
