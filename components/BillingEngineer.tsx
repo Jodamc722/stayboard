@@ -43,13 +43,14 @@ export function BillingEngineer() {
   const [state, setState] = useState<State | null>(null)
   const [cfg, setCfg] = useState<Cfg | null>(null)
   const [isGm, setIsGm] = useState(false)
+  const [maySend, setMaySend] = useState(false)
   const [busy, setBusy] = useState('')
   const [msg, setMsg] = useState('')
   const [open, setOpen] = useState<Record<string, boolean>>({})
 
   const load = async () => {
     const r = await fetch('/api/billing/engineer', { cache: 'no-store' }).then(x => x.json()).catch(() => null)
-    if (r?.ok) { setState(r.state); setCfg(r.cfg); setIsGm(!!r.me?.isGm) } else setMsg(r?.error || 'Could not load.')
+    if (r?.ok) { setState(r.state); setCfg(r.cfg); setIsGm(!!r.me?.isGm); setMaySend(!!r.me?.canSend) } else setMsg(r?.error || 'Could not load.')
   }
   useEffect(() => { load() }, [])
   const post = async (body: any, label: string) => {
@@ -113,7 +114,7 @@ export function BillingEngineer() {
                         {d.error && d.status !== 'draft' ? <span className="text-[11px] text-muted">{d.error}</span> : null}
                         <span className="flex-1" />
                         {isGm && d.langFrom === 'unknown' ? <span className="inline-flex gap-1">{(['es', 'en'] as Lang[]).map(l => <button key={l} disabled={!!busy} onClick={() => setLang(d.person, l)} className="h-6 px-2 rounded border border-line text-[10.5px] font-semibold text-muted hover:text-ink">{l.toUpperCase()}</button>)}</span> : null}
-                        {isGm && d.status === 'draft' ? <>
+                        {maySend && d.status === 'draft' ? <>
                           <button disabled={!!busy} onClick={() => decide(d.id, 'send')} className="h-7 px-2.5 rounded-md bg-brand-600 text-white text-[11.5px] font-semibold inline-flex items-center gap-1 disabled:opacity-40"><Send size={12} /> {busy === 'send' + d.id ? 'Sending…' : 'Send'}</button>
                           <button disabled={!!busy} onClick={() => decide(d.id, 'skip')} className="h-7 px-2 rounded-md border border-line text-[11.5px] font-semibold text-muted inline-flex items-center gap-1 disabled:opacity-40"><X size={12} /> Skip</button>
                         </> : null}

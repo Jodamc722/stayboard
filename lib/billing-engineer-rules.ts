@@ -29,7 +29,7 @@ export type Lang = 'en' | 'es'
 export type EngineerMode = 'propose' | 'send'
 
 // ── What bills ──────────────────────────────────────────────────────────────────────────────────
-export type RuleVerdict = { verdict: 'bill' | 'no' | 'maybe'; category: 'extra_clean' | 'pm' | 'building' | 'other'; reason: string }
+export type RuleVerdict = { verdict: 'bill' | 'no' | 'maybe'; category: 'extra_clean' | 'pm' | 'building' | 'pest' | 'other'; reason: string }
 
 export const isOnboardingCleanName = (name: string): boolean => {
   const n = String(name || '')
@@ -42,6 +42,12 @@ export const isAcFilterName = (name: string): boolean => {
   return /\ba\/?c\b[^a-z]*(air )?filters?|air[\s-]*filters?|filter[\s-]*change|change[\s-]*(the )?filters?|cambi(o|ar)[\s-]*(de[\s-]*)?(los[\s-]*)?filtros?|filtros?[\s-]*(del[\s-]*)?a\/?c/i.test(n)
 }
 export const isExteriorCleanName = (name: string): boolean => /exterior[\s-]*(clean|check|walk)|limpieza[\s-]*exterior/i.test(String(name || ''))
+/** A unit deep clean (not the building's exterior). Jon, 2026-12-09: "Deep clean is just a cleaning fee
+ *  add to a departure clean, so if departure clean is 150, we then charge 150 for the deep clean post
+ *  departure" — billed at the unit's cleaning fee. */
+export const isUnitDeepCleanName = (name: string): boolean => /deep[\s-]*clean|limpieza[\s-]*profunda/i.test(String(name || '')) && !/sofa|couch|carpet|rug|mattress|upholster|exterior|a\/?c|coil/i.test(String(name || ''))
+/** Jon, 2026-12-09: "Batteries replacement is free unless billing for battery cost, need to ask." */
+export const isBatteryName = (name: string): boolean => /batter(y|ies)|bater[ií]as?|pilas?\b/i.test(String(name || ''))
 export const isDeepOrPressureWash = (text: string): boolean => /deep[\s-]*clean|pressure[\s-]*wash|power[\s-]*wash|lavado a presi[oó]n|limpieza profunda/i.test(String(text || ''))
 
 /**
@@ -53,6 +59,11 @@ export function houseRule(department: string, name: string, description?: string
   const n = String(name || '')
   if (isOnboardingCleanName(n)) return { verdict: 'bill', category: 'extra_clean', reason: 'Onboarding clean — billable to the new owner' }
   if (isAcFilterName(n)) return { verdict: 'no', category: 'pm', reason: 'A/C filter change — not billed' }
+  // Jon, 2026-12-09: "In House is always billed but can vary, learn" — in-house pest control always
+  // bills; the price comes from what past jobs were approved at (the price book).
+  if (/pest|fumig|roach|cucaracha|insect|exterminat|ant[s]?\b|hormiga|rodent|rat[s]?\b|mice|bed[\s-]*bug/i.test(n)) return { verdict: 'bill', category: 'pest', reason: 'In-house pest control — always billed; the price varies and is learned from past jobs' }
+  if (isBatteryName(n)) return { verdict: 'maybe', category: 'pm', reason: 'Battery replacement — the labor is free; bill only the battery cost, and only if we are charging for it (ask)' }
+  if (isUnitDeepCleanName(n)) return { verdict: 'bill', category: 'extra_clean', reason: "Deep clean — billed at the unit's cleaning fee (the same as its departure clean)" }
   if (isExteriorCleanName(n)) {
     return isDeepOrPressureWash(n + ' ' + String(description || ''))
       ? { verdict: 'bill', category: 'building', reason: 'Exterior deep clean or pressure washing — billable' }
@@ -71,8 +82,14 @@ export type EngineerCfg = {
   lang: Record<string, Lang>
   /** People never nudged (normalised names): vendors on a person's name, managers. */
   skip: string[]
+  /** Who may press Send besides an admin (emails). Jon, 2026-12-09: "Karla, Bernadette and I can press
+   *  send" / "so can supervisors". */
+  senders: string[]
 }
-export const DEFAULT_CFG: EngineerCfg = { mode: 'propose', lookbackDays: 3, lang: {}, skip: [] }
+export const DEFAULT_SENDERS = ['karla@stay-hospitality.com', 'bernadette@stay-hospitality.com', 'guillermo.stayhospitality@gmail.com', 'rhyosenis575@gmail.com']
+export const DEFAULT_CFG: EngineerCfg = { mode: 'propose', lookbackDays: 3, lang: {}, skip: [], senders: DEFAULT_SENDERS }
+/** May this person press Send on a nudge? An admin, or someone on the senders list. */
+export const canSend = (cfg: Pick<EngineerCfg, 'senders'>, email: string | null | undefined, isAdmin: boolean): boolean => isAdmin || (!!email && cfg.senders.includes(String(email).trim().toLowerCase()))
 export const normName = (s: any): string => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim()
 export function normCfg(v: any): EngineerCfg {
   const mode: EngineerMode = v?.mode === 'send' ? 'send' : 'propose'
@@ -81,7 +98,8 @@ export function normCfg(v: any): EngineerCfg {
   const lang: Record<string, Lang> = {}
   if (v?.lang && typeof v.lang === 'object') for (const k of Object.keys(v.lang)) { const nk = normName(k); if (nk && (v.lang[k] === 'en' || v.lang[k] === 'es')) lang[nk] = v.lang[k] }
   const skip = Array.isArray(v?.skip) ? Array.from(new Set(v.skip.map(normName).filter(Boolean))).slice(0, 100) as string[] : []
-  return { mode, lookbackDays, lang, skip }
+  const senders = Array.isArray(v?.senders) ? Array.from(new Set(v.senders.map((e: any) => String(e || '').trim().toLowerCase()).filter((e: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)))).slice(0, 30) as string[] : DEFAULT_SENDERS.slice()
+  return { mode, lookbackDays, lang, skip, senders }
 }
 
 // ── Which tasks are missing their cost ──────────────────────────────────────────────────────────
@@ -225,10 +243,8 @@ export const needsRefresher = (p: PersonScore): boolean => !p.vendor && p.missin
 // ── Questions for Jon ───────────────────────────────────────────────────────────────────────────
 /** Asked instead of guessed. The fixed ones come from studying the billing records on 2026-12-09. */
 export const STANDING_QUESTIONS: string[] = [
-  'Deep cleans: the upkeep rule says a deep clean is charged at double the cleaning fee, but the new rule says only maintenance bills. Should a deep clean ever show up as a billable here, or is it charged some other way?',
   'Guest-reported fixes: only about 45% of finished guest-reported maintenance tasks have a cost. Is a quick fix (a reset, a battery, a remote) billed, or only real repairs and parts?',
   'Vendor jobs: who should hear about a vendor task with no cost, since the vendor is not on our Slack? The office, or the person who booked the vendor?',
-  'Pest control: in-house pest control is priced almost every time. Is that always billed, or only when a guest reported pests?',
   'Who else should be able to approve nudges in week one, besides you?',
 ]
 export function dataQuestions(unknownLang: string[], refreshers: string[]): string[] {
