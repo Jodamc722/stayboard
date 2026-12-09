@@ -6,6 +6,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { listRecords, createRecord } from '@/lib/owner-onboard-server'
 import { likelyDupes } from '@/lib/onboard-mail-rules'
+import { sendNewOwnerNote } from '@/lib/owner-onboard-mail'
+import { siteOrigin } from '@/lib/site-origin'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,6 +24,11 @@ export async function POST(req: NextRequest) {
     const dupes = likelyDupes(rows, { owners, address: String(b?.home?.address || ''), property: String(b?.attach?.property || '') })
     if (dupes.length) return NextResponse.json({ ok: false, dupes, error: 'This owner may already be in onboarding.' })
   }
-  try { const r = await createRecord(b, String(g.access.email || '')); return NextResponse.json({ ok: true, code: r.code }) }
+  try {
+    const r = await createRecord(b, String(g.access.email || ''))
+    // NEW OWNER → BETHANY (Jon, 2026-12-09: "send Bethany a notification anytime a new owner is added"). The link is made either way.
+    const note = await sendNewOwnerNote(r, siteOrigin(req.nextUrl.origin), String(g.access.email || 'the team')).catch((e: any) => ({ ok: false, error: String(e?.message || e) }))
+    return NextResponse.json({ ok: true, code: r.code, newOwnerNote: note.ok ? 'sent' : 'failed' })
+  }
   catch (e: any) { return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 }) }
 }

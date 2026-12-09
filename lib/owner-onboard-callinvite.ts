@@ -14,6 +14,7 @@ import { gmOf, ownersOf, callInviteDue } from './owner-onboard'
 import { stayEmail, escHtml } from './email-layout'
 import { readOOSettings, sendOnboardingMail, withTeam } from './owner-onboard-mail'
 import { readBooking, ONBOARDING_CALL } from './booking'
+import { homeWhere } from './owner-onboard-where'
 
 const OKMAIL = /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/
 export const callBookingUrl = (origin: string, code: string) => origin.replace(/\/$/, '') + '/book/' + ONBOARDING_CALL + '?o=' + code
@@ -30,20 +31,21 @@ export async function sendCallInvite(r: OORecord, origin: string, by: string): P
   const fromGm = !!s.replyTo && String(gm.email || '').toLowerCase() === s.replyTo.toLowerCase()
   const host = t.hostName || gm.name || 'your General Manager'
   const first = (r.custom.ownerName || '').trim().split(/\s+/)[0] || 'there'
-  const where = [r.attach.property, r.attach.unitLabel ? 'unit ' + r.attach.unitLabel : ''].filter(Boolean).join(', ')
+  // several units: every listing, not the first one's (Jon, 2026-12-09, TVLTL's 9 units)
+  const w = homeWhere(r), where = w.where
   const mins = t.minutes >= 60 ? (t.minutes % 60 ? (t.minutes / 60).toFixed(1) + ' hours' : t.minutes === 60 ? 'an hour' : t.minutes / 60 + ' hours') : t.minutes + ' minutes'
   const html = stayEmail({
-    origin, preheader: `Your photos and listing are ready. Pick a time for your onboarding call with ${host}.`,
-    eyebrow: 'Owner onboarding', heading: 'Your listing is ready. Book your onboarding call',
-    paragraphs: [`Hi ${escHtml(first)},`, `The photos are done and the listing for ${escHtml(where || 'your home')} is written. The last step before your home goes live is your onboarding call with ${escHtml(host)}.`,
-      `It takes about ${escHtml(mins)}${t.where === 'meet' ? ', on Google Meet' : t.where === 'phone' ? ', by phone' : ''}. We walk through the listing together, go over the pricing strategy, and answer your questions.`],
+    origin, preheader: `Your photos and ${w.many ? 'listings are' : 'listing is'} ready. Pick a time for your onboarding call with ${host}.`,
+    eyebrow: 'Owner onboarding', heading: w.many ? 'Your listings are ready. Book your onboarding call' : 'Your listing is ready. Book your onboarding call',
+    paragraphs: [`Hi ${escHtml(first)},`, w.many ? `The photos are done and the listings for your ${escHtml(w.ownerWhere)}${w.shortRange ? ' (' + escHtml(w.shortRange) + ')' : ''} are written. The last step before they go live is your onboarding call with ${escHtml(host)}.` : `The photos are done and the listing for ${escHtml(where || 'your home')} is written. The last step before your home goes live is your onboarding call with ${escHtml(host)}.`,
+      `It takes about ${escHtml(mins)}${t.where === 'meet' ? ', on Google Meet' : t.where === 'phone' ? ', by phone' : ''}. We walk through the ${w.many ? 'listings' : 'listing'} together, go over the pricing strategy, and answer your questions.`],
     cta: { label: 'Pick a time', url: callBookingUrl(origin, r.code) },
     ctaNote: `You will see ${escHtml(host.split(' ')[0])}’s open times. Choose one and a calendar invitation arrives by email.`,
     lead: ['If none of the times work, reply to this email and we will find one.'],
     sign: fromGm ? { name: gm.name, role: gm.role || 'General Manager', phone: gm.phone || undefined, email: gm.email || undefined } : { name: 'The Stay Hospitality team', role: 'Owner onboarding', email: s.replyTo || undefined },
     footer: 'Sent by Lighthouse for Stay Hospitality · Owner onboarding',
   })
-  const res = await sendOnboardingMail({ to, cc: withTeam([], s.teamCc || [], to), subject: 'Your listing is ready: book your onboarding call', html })
+  const res = await sendOnboardingMail({ to, cc: withTeam([], s.teamCc || [], to), subject: w.many ? 'Your listings are ready: book your onboarding call' : 'Your listing is ready: book your onboarding call', html })
   r.callInvite = res.ok ? { at: new Date().toISOString(), to, by } : { at: '', to, by, error: String(res.error || 'not sent').slice(0, 200) }
   return { ok: res.ok, error: res.error, to }
 }

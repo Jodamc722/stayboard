@@ -15,6 +15,7 @@ import { anthropicMessages } from './anthropic-call'
 import { textOf } from './anthropic-text'
 import { modelPairFor } from './ai-models'
 import { readRecord, saveRecord, createRecord, listRecords, cleanOwners } from './owner-onboard-server'
+import { sendNewOwnerNote } from './owner-onboard-mail'
 import { uploadAgreementBytes } from './owner-onboard-files'
 import { siteOrigin } from './site-origin'
 import { introEmail } from './owner-onboard'
@@ -173,6 +174,8 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
               owners: x.owners, deal: { liveDate: x.liveDate, fee: x.fee }, teamNotes: stamp + extra,
             }, x.salesEmail || addressOf(h.from))
             code = r0.code; action = 'created'
+            // Bethany hears about every new owner (Jon, 2026-12-09); a failed note never stops the intake
+            await sendNewOwnerNote(r0, origin, x.salesName || x.salesEmail || addressOf(h.from)).catch(() => null)
           }
           if (code) {
             const r1 = await readRecord(code)
@@ -203,7 +206,7 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
               }
             }
             // THE WELCOME EMAIL TO THE OWNER, FROM JON, ONCE (Jon, 2026-12-08). Staff only on the copy line.
-            if (readyForIntro({ ownerName: r1.custom.ownerName, ownerEmail: r1.custom.ownerEmail, agreement: !!r1.agreement, introSent: !!r1.intro })) {
+            if (!r1.custom.paperworkOnly && readyForIntro({ ownerName: r1.custom.ownerName, ownerEmail: r1.custom.ownerEmail, agreement: !!r1.agreement, introSent: !!r1.intro })) {
               const box = ONBOARD_MAILBOX
               const to = r1.custom.ownerEmail.trim().toLowerCase()
               const where = [x.address, r1.home?.address || '', r1.attach.property].filter(Boolean).join(' ')

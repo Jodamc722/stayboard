@@ -129,6 +129,7 @@ export function cleanCustom(v: any, prev?: OOCustom): OOCustom {
     askSupplies: v?.askSupplies != null ? !!v.askSupplies : p ? p.askSupplies : true,
     askLinen: v?.askLinen != null ? !!v.askLinen : p ? p.askLinen : true,
     askPayout: v?.askPayout != null ? !!v.askPayout : p ? p.askPayout !== false : true,
+    ...((v?.paperworkOnly != null ? !!v.paperworkOnly : !!p?.paperworkOnly) ? { paperworkOnly: true } : {}),
   }
 }
 

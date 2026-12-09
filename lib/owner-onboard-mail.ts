@@ -9,9 +9,10 @@ import { getSettingFresh, setSetting } from './app-settings'
 import { sendResendEmail, type MailAttachment } from './resend-send'
 import { sendGmail } from './gmail-send'
 import { fileBytes } from './owner-onboard-files'
-import type { OORecord, OOItem } from './owner-onboard'
+import type { OORecord, OOItem, OOHome } from './owner-onboard'
 import { feeLabel, liveLabel, entityPayouts, entityOfHome, unitsOf } from './owner-onboard'
 import { stayEmail, escHtml } from './email-layout'
+import { homeWhere } from './owner-onboard-where'
 
 export const OO_SETTINGS = 'oo_settings'
 /** teamCc (Jon, 2026-11-13: "add cc Bernadette, Bethany, Roberto and Karla to all onboarding emails"; "I mean cc on
@@ -45,18 +46,61 @@ export async function sendOnboardingMail(m: { to: string[]; cc?: string[]; subje
 
 /** `cc` plus the team copied on everything, without repeats and without anyone already in `to`. */
 export const withTeam = (cc: string[], team: string[], to: string[]) => Array.from(new Set([...cc, ...team])).filter(e => !to.includes(e)).slice(0, 14)
+const homeLine = (h: OOHome) => [h.bedrooms === 0 ? 'Studio' : h.bedrooms + ' bed', h.bathrooms + ' bath', h.sqft ? h.sqft + ' SF' : '', 'sleeps ' + h.guests].filter(Boolean).join(' · ')
+/** One row per unit: its size, and its Guesty listing when one is attached. */
+function unitRows(r: OORecord): [string, string][] {
+  const w = homeWhere(r)
+  return unitsOf(r).slice(0, 30).map((u, i) => [w.labels[i] || 'Unit ' + (i + 1), [homeLine(u), u.address && u.address !== r.home?.address ? u.address : ''].filter(Boolean).join(' · ')] as [string, string])
+}
+
+/** A NEW OWNER IN ONBOARDING (Jon, 2026-12-09: "send Bethany a notification anytime a new owner is added to lighthouse
+ *  onboarding"). Goes to the handoff list (Settings: To, Bethany by default) alone, the moment a link is made, by hand
+ *  or from a salesperson's email. Names and numbers only: no owner email, phone or bank details. */
+export async function sendNewOwnerNote(r: OORecord, origin: string, by: string): Promise<{ ok: boolean; error?: string; to: string[] }> {
+  const s = await readOOSettings()
+  const to = s.to
+  if (!to.length) return { ok: false, error: 'No handoff address in the onboarding settings.', to }
+  const w = homeWhere(r)
+  const link = origin.replace(/\/$/, '') + '/owner-onboarding/' + r.code
+  const owner = r.custom.ownerName || 'A new owner'
+  const toName = (to[0] || '').split('@')[0].replace(/^./, c => c.toUpperCase())
+  const rows: [string, string][] = [
+    ['Owner', r.custom.ownerName + ((r.owners || []).length ? ' and ' + (r.owners || []).map(o => o.name).filter(Boolean).join(', ') : '')],
+    ['Property', r.attach.property],
+    [w.many ? 'Units' : 'Unit', w.many ? (w.n || '') + (w.range ? (w.n ? ': ' : '') + w.range : '') : (r.attach.unitLabel || r.home?.unit || '')],
+    ['Management fee', feeLabel(r.deal?.fee) || 'Not entered yet'],
+    ['Live date', r.deal?.liveDate ? liveLabel(r.deal.liveDate) : 'Not set yet'],
+    ['Onboarding', r.custom.paperworkOnly ? 'Paperwork only: W-9 and ACH, no onboarding emails' : 'Full onboarding'],
+    ['Added by', by],
+  ]
+  const html = stayEmail({
+    origin, preheader: `${owner} was just added to owner onboarding${w.where ? ' for ' + w.where : ''}.`,
+    eyebrow: 'Owner onboarding · new owner', heading: 'New owner added',
+    paragraphs: [`Hi ${escHtml(toName)},`, `<b>${escHtml(owner)}</b> was just added to owner onboarding${w.where ? ' for <b>' + escHtml(w.where) + '</b>' : ''}. Nothing is needed from you yet. You will get the setup handoff, with the W-9 and ACH, once the owner sends them.`],
+    details: { title: 'The owner', rows: rows.filter(([, v]) => String(v || '').trim()) },
+    cta: { label: 'Open the owner in Lighthouse', url: link },
+    footer: 'Sent by Lighthouse for Stay Hospitality · Owner onboarding',
+  })
+  const res = await sendOnboardingMail({ to, subject: `New owner added: ${owner}${w.subject ? ' · ' + w.subject : ''}`, html })
+  return { ok: res.ok, error: res.error, to }
+}
+
 export async function sendHandoff(r: OORecord, origin: string): Promise<{ ok: boolean; error?: string; to: string[]; cc: string[] }> {
   const s0 = await readOOSettings()
   const s = { ...s0, cc: withTeam(s0.cc, s0.teamCc, s0.to) }
-  const unit = r.attach.unitLabel || r.home?.unit || ''
-  const where = [r.attach.property, unit ? 'unit ' + unit : ''].filter(Boolean).join(', ') || r.home?.address || 'a new home'
+  // every unit, not only the first (Jon, 2026-12-09: TVLTL's 9 Surfside units came through as one)
+  const w = homeWhere(r)
+  // paperwork only: the owner is already in Guesty, so the ask is the payouts and the W-9 alone
+  const paper = !!r.custom.paperworkOnly
+  const unit = w.many ? w.range : (r.attach.unitLabel || r.home?.unit || '')
+  const where = w.where || r.home?.address || 'a new home'
   const h = r.home
   const link = origin.replace(/\/$/, '') + '/owner-onboarding/' + r.code
   const rows: [string, string][] = [
     ['Owner', r.custom.ownerName], ['Owner email', r.custom.ownerEmail], ['Owner phone', r.custom.ownerPhone],
     ...(r.owners || []).map((o, i) => ['Owner ' + (i + 2), [o.name, o.email, o.phone].filter(Boolean).join(' · ')] as [string, string]),
-    ['Property', r.attach.property], ['Unit', unit], ['Address', h?.address || ''],
-    ['Home', h ? [h.bedrooms === 0 ? 'Studio' : h.bedrooms + ' bed', h.bathrooms + ' bath', h.sqft ? h.sqft + ' SF' : '', 'sleeps ' + h.guests].filter(Boolean).join(' · ') : ''],
+    ['Property', r.attach.property], [w.many ? 'Units' : 'Unit', w.many ? w.n + (w.range ? ': ' + w.range : '') : unit], ['Address', h?.address || ''],
+    ...(w.many ? unitRows(r) : [['Home', h ? homeLine(h) : ''] as [string, string]]),
     // SEVERAL LLCs: each is its own owner in Guesty, with its own email, homes, W-9 and ACH
     ...((r.entities || []).length >= 2 ? entityPayouts(r).map((e, i) => ['LLC ' + (i + 1) + ': ' + e.name, [
       'Guesty owner email ' + e.guestyEmail,
@@ -72,10 +116,10 @@ export async function sendHandoff(r: OORecord, origin: string): Promise<{ ok: bo
   ]
   const toName = (s.to[0] || '').split('@')[0].replace(/^./, c => c.toUpperCase())
   const html = stayEmail({
-    origin, preheader: `${r.custom.ownerName || 'A new owner'} has completed onboarding for ${where} and is ready for setup.`,
-    eyebrow: 'New owner · action needed', heading: 'New owner ready for setup',
-    paragraphs: [`Hi ${escHtml(toName)},`, `<b>${escHtml(r.custom.ownerName || 'A new owner')}</b> has completed onboarding for <b>${escHtml(where)}</b> and is ready to be set up. Please:`],
-    list: (r.entities || []).length >= 2 ? ['Create one owner in Guesty for each LLC, with the LLC’s own email, and attach its units', 'Set up each LLC’s payouts from its own ACH authorization', 'File each LLC’s W-9'] : ['Create the owner and the unit in Guesty', 'Set up the owner’s payouts from the ACH authorization', 'File the W-9'], ordered: true,
+    origin, preheader: paper ? `${r.custom.ownerName || 'The owner'} sent the W-9 and ACH for ${where}.` : `${r.custom.ownerName || 'A new owner'} has completed onboarding for ${where} and is ready for setup.`,
+    eyebrow: paper ? 'Owner paperwork · action needed' : 'New owner · action needed', heading: paper ? 'W-9 and ACH received' : 'New owner ready for setup',
+    paragraphs: [`Hi ${escHtml(toName)},`, paper ? `<b>${escHtml(r.custom.ownerName || 'The owner')}</b> has sent the W-9 and ACH for <b>${escHtml(where)}</b>. Please:` : `<b>${escHtml(r.custom.ownerName || 'A new owner')}</b> has completed onboarding for <b>${escHtml(where)}</b> and is ready to be set up. Please:`],
+    list: paper ? ['Set up the owner’s payouts from the ACH authorization', 'File the W-9'] : (r.entities || []).length >= 2 ? ['Create one owner in Guesty for each LLC, with the LLC’s own email, and attach its units', 'Set up each LLC’s payouts from its own ACH authorization', 'File each LLC’s W-9'] : [w.many ? `Create the owner and all ${w.n || ''} units in Guesty`.replace('all  ', 'all ') : 'Create the owner and the unit in Guesty', 'Set up the owner’s payouts from the ACH authorization', 'File the W-9'], ordered: true,
     lead: ['Everything you need is below. Please let me know once it is done, or if anything is missing.'],
     details: { title: 'Owner and home', rows },
     cta: { label: 'Open the onboarding in Lighthouse', url: link },
@@ -87,7 +131,7 @@ export async function sendHandoff(r: OORecord, origin: string): Promise<{ ok: bo
   const attachments: MailAttachment[] = []
   if (r.agreement) { const b = await fileBytes(r.agreement.path).catch(() => null); if (b) attachments.push({ filename: r.agreement.name, content: b, contentType: /\.pdf$/i.test(r.agreement.name) ? 'application/pdf' : undefined }) }
   // FROM JON'S OWN MAILBOX when it is connected (Google, gmail.send); otherwise the app's sender with reply-to.
-  const subject = `New owner ready for setup: ${r.custom.ownerName || 'owner'} · ${where}`
+  const subject = paper ? `W-9 and ACH received: ${r.custom.ownerName || 'owner'} · ${w.subject || where}` : `New owner ready for setup: ${r.custom.ownerName || 'owner'} · ${w.subject || where}`
   if (s.replyTo) {
     const g = await sendGmail({ fromEmail: s.replyTo, to: s.to, cc: s.cc, subject, html, attachments: attachments.map(a => ({ filename: a.filename, content: a.content, contentType: a.contentType || 'application/octet-stream' })) as any, source: 'owner-onboarding' }).catch(() => ({ ok: false }))
     if (g.ok) return { ok: true, to: s.to, cc: s.cc }

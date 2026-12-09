@@ -1,4 +1,5 @@
 import { NEED_ITEMS } from './need-list'
+import { homeWhere } from './owner-onboard-where'
 // OWNER ONBOARDING, FROM SCRATCH (Jon, 2026-11-12: "a simple onboarding process for owners… it's been very
 // clunky in the past… start fresh"). One link per owner:
 //   1. The team makes a link for an owner (customized: greeting, contact, what to ask) and can attach it to a
@@ -50,6 +51,10 @@ export type OOCustom = {
   sales: OOPerson
   gm: OOPerson
   askHome: boolean; askSupplies: boolean; askLinen: boolean; askPayout: boolean
+  /** PAPERWORK ONLY (Jon, 2026-12-09: "Have a way to bypass all the emails, all we need is ACH and w9"): an owner who is
+   *  already set up. The portal asks only for the W-9 and ACH; no welcome, introduction or onboarding-call email goes,
+   *  and the portal email asks only for the paperwork. */
+  paperworkOnly?: boolean
 }
 // The GM's direct line is the one already on the owner decks (lib/onboarding-report team). The photo is shown in the
 // welcome email and on the owner's page once there is one at this path.
@@ -67,14 +72,15 @@ export const DEFAULT_SALES: OOPerson = { name: 'Nick Carline', role: 'Business D
  * and what happens after, including that the link to book the hour-long onboarding call arrives on its own once the
  * photos and the listing are done. The owner's private sign-in still goes in its own email, to them alone.
  */
-export function introEmail(r: Pick<OORecord, 'custom' | 'attach'>, link: string, callLink = ''): { subject: string; body: string } {
+export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOHome | null; more?: OOHome[] }, link: string, callLink = ''): { subject: string; body: string } {
   const c = r.custom, gm = gmOf(c.gm), sa = c.sales
   const first = (c.ownerName || '').trim().split(/\s+/)[0] || 'there'
-  const home = [r.attach.property, r.attach.unitLabel ? 'unit ' + r.attach.unitLabel : ''].filter(Boolean).join(', ')
+  const w = homeWhere({ attach: r.attach, home: r.home ?? null, more: r.more })
+  const home = w.where
   const gmFirst = gm.name.split(' ')[0] || 'our General Manager'
   const gmRole = gm.role || 'General Manager'
   const sig = (p: OOPerson) => [p.name, [p.role, 'Stay Hospitality'].filter(Boolean).join(', '), p.phone, p.email].filter(Boolean).join('\n')
-  const welcome = `Welcome to Stay Hospitality, and thank you for trusting us with ${home ? 'your home at ' + home : 'your home'}.`
+  const welcome = `Welcome to Stay Hospitality, and thank you for trusting us with ${w.many ? 'your ' + w.ownerWhere : home ? 'your home at ' + home : 'your home'}.`
   const steps = `1. Tell us about the home\n2. Confirm what's already there, so we only order what's missing\n3. Send your W-9 and payout details securely`
   const signIn = `You'll also get a separate email, sent only to you, with a secure sign-in link. Use it the first time to create your password.`
   const note = 'Your tax ID and bank details are encrypted the moment you send them. We will never ask for them by email.'
@@ -270,7 +276,7 @@ export function trackOf(r: OORecord): OOTrack {
  *  listing is created"). */
 export const readyForCall = (r: Pick<OORecord, 'steps'>) => ['photos', 'listing'].every(k => r.steps.find(s => s.key === k)?.status === 'done')
 /** The booking-link email is owed: ready, no call on the books yet, not sent before, and the onboarding is active. */
-export const callInviteDue = (r: Pick<OORecord, 'steps' | 'call' | 'callInvite' | 'archived'>) => readyForCall(r) && !r.call?.at && !r.callInvite?.at && !r.archived && r.steps.find(s => s.key === 'call')?.status !== 'done'
+export const callInviteDue = (r: Pick<OORecord, 'steps' | 'call' | 'callInvite' | 'archived'> & { custom?: Pick<OOCustom, 'paperworkOnly'> }) => !r.custom?.paperworkOnly && readyForCall(r) && !r.call?.at && !r.callInvite?.at && !r.archived && r.steps.find(s => s.key === 'call')?.status !== 'done'
 /** What the list of links shows. */
 export type OOIndexRow = { code: string; ownerName: string; property: string; unitLabel: string; listingId: string; createdAt: string; updatedAt: string; createdBy: string; stage: string; submitted: boolean; have: number; need: number; archived?: boolean
   /** Where it stands, for the team's list: each step's status in order (t/g/d), and the paperwork. */
