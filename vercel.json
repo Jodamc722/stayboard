@@ -9,6 +9,10 @@
       "schedule": "7 12 * * *"
     },
     {
+      "path": "/api/cron/api-key-log-trim",
+      "schedule": "23 9 * * *"
+    },
+    {
       "path": "/api/cron/task-questions",
       "schedule": "4-59/15 * * * *"
     },

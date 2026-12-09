@@ -2,7 +2,8 @@
 // 197) with the service key. Every read fails open before the migration: no row, nothing held.
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
-import { keyFromRequest, accessForApiKey } from './api-keys'
+import { keyFromRequest, accessForApiKey, keyIdFor } from './api-keys'
+import { keyLogCtx, logKeyRequest, rowsOf, type KeyLogCtx } from './api-key-log'
 import { rateHit, scopeMoney } from './api-key-scope'
 import { canSeeMoney } from './access'
 import { cleanText } from './api-v1-text'
@@ -17,16 +18,31 @@ const str = (v: unknown) => String(v ?? '')
  * THE CUSTOMER SERVICE KEY. Only an APP key whose feature list names 'cs-review' writes here; a person's key, or an
  * app key for anything else, is refused even when it can read every feed. Same 60-a-minute limit as /api/v1.
  */
-export async function csKeyGate(req: Request): Promise<{ ok: true; keyId: string; features: string[] | null; canMoney: boolean } | { ok: false; status: number; error: string } | null> {
+export async function csKeyGate(req: Request): Promise<{ ok: true; keyId: string; features: string[] | null; canMoney: boolean; log: KeyLogCtx } | { ok: false; status: number; error: string } | null> {
   const key = keyFromRequest(req)
   if (!key) return null
+  // Every keyed call goes in the API key request log (lib/api-key-log), refusals included. A made-up key writes no row.
+  const log = keyLogCtx(req, 'cs-review')
+  const refuse = (status: number, error: string) => { logKeyRequest(log, status, null); return { ok: false as const, status, error } }
   const r = await accessForApiKey(key)
-  if (!r) return { ok: false, status: 401, error: 'invalid or revoked API key' }
-  if (r.kind !== 'app' || !r.features?.includes('cs-review')) return { ok: false, status: 403, error: 'This key is not the Customer Service key.' }
+  if (!r) {
+    log.keyId = await keyIdFor(key)
+    if (log.keyId) logKeyRequest(log, 401, null)
+    return { ok: false, status: 401, error: 'invalid or revoked API key' }
+  }
+  log.keyId = r.keyId
+  if (r.kind !== 'app' || !r.features?.includes('cs-review')) return refuse(403, 'This key is not the Customer Service key.')
   const wait = rateHit(r.keyId)
-  if (wait) return { ok: false, status: 429, error: `More than 60 calls a minute on this key. Try again in ${wait}s.` }
-  return { ok: true, keyId: r.keyId, features: r.features, canMoney: scopeMoney(r.features, canSeeMoney(r.access)) }
+  if (wait) return refuse(429, `More than 60 calls a minute on this key. Try again in ${wait}s.`)
+  return { ok: true, keyId: r.keyId, features: r.features, canMoney: scopeMoney(r.features, canSeeMoney(r.access)), log }
 }
+
+/** Send a keyed answer and log it (status + rows) in the API key request log. */
+export function csSend(log: KeyLogCtx, res: Response, rows: number | null = null): Response {
+  logKeyRequest(log, res.status, rows)
+  return res
+}
+export { rowsOf }
 
 export async function getReview(type: CsEntity, id: string): Promise<CsReview | null> {
   const { data, error } = await supabaseAdmin().from('cs_reviews').select(CS_COLS).eq('entity_type', type).eq('entity_id', id).maybeSingle()

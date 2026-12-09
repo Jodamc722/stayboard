@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { v1Gate, json, todayET, ymd, shift } from '@/lib/api-v1'
+import { v1Gate, todayET, ymd, shift } from '@/lib/api-v1'
 import { pageRows } from '@/lib/db-page'
 import { cleanText } from '@/lib/api-v1-text'
 export const dynamic = 'force-dynamic'
@@ -20,5 +20,5 @@ export async function GET(req: NextRequest) {
   if (paged.truncated) console.error('api/v1/reviews: read stopped early')
   const data = paged.rows
   const rows = ((data as any[]) || []).map(r => ({ id: r.id, listingId: r.listing_id, rating: r.rating, channel: r.channel, guest: r.guest_name, text: cleanText(r.content), at: r.created_at }))
-  return json(rows, { since, count: rows.length })
+  return g.send(rows, { since, count: rows.length })
 }

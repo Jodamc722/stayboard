@@ -2,7 +2,7 @@
 // Breezeway task assignees and finishers are matched to it by name.
 import { NextRequest } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { v1Gate, json } from '@/lib/api-v1'
+import { v1Gate } from '@/lib/api-v1'
 export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
@@ -12,5 +12,5 @@ export async function GET(req: NextRequest) {
   if (!all) q = q.eq('active', true)
   const { data } = await q
   const out = ((data as any[]) || []).map(s => ({ name: s.name, role: s.role, area: s.area, agency: s.agency, active: s.active }))
-  return json(out, { count: out.length })
+  return g.send(out, { count: out.length })
 }

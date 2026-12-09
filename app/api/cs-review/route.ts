@@ -12,7 +12,7 @@ import { requireLevel } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getSetting } from '@/lib/app-settings'
 import { isCsEntity, type CsEntity } from '@/lib/cs-review'
-import { csKeyGate, csQueue, getReview, saveReview, postNote, overrideReview, CS_AUTHOR } from '@/lib/cs-review-server'
+import { csKeyGate, csSend, rowsOf, csQueue, getReview, saveReview, postNote, overrideReview, CS_AUTHOR } from '@/lib/cs-review-server'
 
 export const dynamic = 'force-dynamic'
 const area = (t: CsEntity) => (t === 'claim' ? 'claims' : 'glitches')
@@ -49,9 +49,10 @@ export async function GET(req: NextRequest) {
       if (!a.ok && !b.ok) return a.res
     }
     const q = await csQueue()
-    return NextResponse.json({ ok: true, ...q })
+    const res = NextResponse.json({ ok: true, ...q })
+    return k ? csSend(k.log, res, rowsOf(q)) : res
   }
-  if (!isCsEntity(type) || !id) return bad('type (claim or glitch) and id are required')
+  if (!isCsEntity(type) || !id) return k ? csSend(k.log, bad('type (claim or glitch) and id are required')) : bad('type (claim or glitch) and id are required')
   if (!k) {
     const g = await requireLevel(area(type), 'view'); if (!g.ok) return g.res
     const edit = (await requireLevel(area(type), 'edit')).ok
@@ -59,20 +60,20 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, review: await getReview(type, id), canOverride: edit, requireReceipts })
   }
   const e = await entity(type, id, k.canMoney)
-  if (!e) return bad(`no ${type} ${id}`, 404)
-  return NextResponse.json({ ok: true, review: await getReview(type, id), ...e })
+  if (!e) return csSend(k.log, bad(`no ${type} ${id}`, 404))
+  return csSend(k.log, NextResponse.json({ ok: true, review: await getReview(type, id), ...e }), 1)
 }
 
 export async function POST(req: NextRequest) {
   const b = await req.json().catch(() => ({} as any))
   const type = b?.type, id = String(b?.id || '').trim(), action = String(b?.action || '')
-  if (!isCsEntity(type) || !id) return bad('type (claim or glitch) and id are required')
   const k = await csKeyGate(req)
   if (k && !k.ok) return bad(k.error, k.status)
+  if (!isCsEntity(type) || !id) return k ? csSend(k.log, bad('type (claim or glitch) and id are required')) : bad('type (claim or glitch) and id are required')
   if (k) {
-    if (action === 'review') { const r = await saveReview(type, id, b); return NextResponse.json(r, { status: r.ok ? 200 : 400 }) }
-    if (action === 'note') { const r = await postNote(type, id, CS_AUTHOR, String(b.body || '')); return NextResponse.json(r, { status: r.ok ? 200 : 400 }) }
-    return bad('The Customer Service key may only send review or note.')
+    if (action === 'review') { const r = await saveReview(type, id, b); return csSend(k.log, NextResponse.json(r, { status: r.ok ? 200 : 400 })) }
+    if (action === 'note') { const r = await postNote(type, id, CS_AUTHOR, String(b.body || '')); return csSend(k.log, NextResponse.json(r, { status: r.ok ? 200 : 400 })) }
+    return csSend(k.log, bad('The Customer Service key may only send review or note.'))
   }
   if (action !== 'override') return bad('Signed in, the only action here is override.')
   const g = await requireLevel(area(type), 'edit'); if (!g.ok) return g.res

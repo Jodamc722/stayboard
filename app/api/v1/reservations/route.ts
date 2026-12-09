@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { v1Gate, json, todayET, ymd, shift, RES_SEL, reservationShaper } from '@/lib/api-v1'
+import { v1Gate, todayET, ymd, shift, RES_SEL, reservationShaper } from '@/lib/api-v1'
 import { pageRows } from '@/lib/db-page'
 export const dynamic = 'force-dynamic'
 export async function GET(req: NextRequest) {
@@ -12,5 +12,5 @@ export async function GET(req: NextRequest) {
   if (paged.truncated) console.error('api/v1/reservations: read stopped early')
   let rows = (paged.rows as any[]).map(reservationShaper(g.canMoney))
   const b = String(sp.get('building') || '').toLowerCase(); if (b) rows = rows.filter(r => String(r.building || '').toLowerCase() === b)
-  return json(rows, { from, to, count: rows.length })
+  return g.send(rows, { from, to, count: rows.length })
 }
