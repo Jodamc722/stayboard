@@ -5,14 +5,23 @@
  * works from and the owner's page never shows: the day the home can start taking guests, and the management fee on the
  * agreement. The list sorts by the live date, soonest first.
  */
-export type OODeal = { /** YYYY-MM-DD, '' when not set */ liveDate: string; /** percent of revenue, null when not set */ fee: number | null }
+export type OODeal = {
+  /** YYYY-MM-DD, '' when not set */ liveDate: string; /** percent of revenue, null when not set */ fee: number | null
+  // WHAT EVERY NEW-OWNER EMAIL CARRIES (Jon, 2026-12-09: "make sure we get address, units numbers, number of units, phone
+  // number, email of owner, owner llc if its llc, contract attached, management agreement, live date, etc"). Kept only
+  // when filled, so an older deal reads the same.
+  /** the LLC that owns the home, as on the agreement; '' when the owner is a person */ llc?: string
+  /** the property's street address, when the home details are not filled yet */ address?: string
+  /** anything special on the agreement: refund caps, repair notice, owner nights, a fee change */ terms?: string
+}
 export const DEFAULT_FEE = 15
 export function cleanDeal(v: any, prev?: OODeal | null): OODeal {
   const d = v?.liveDate, f = v?.fee
   const liveDate = typeof d === 'string' ? (/^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '') : prev?.liveDate || ''
   const x = Number(f)
   const fee = f === '' || f === null ? null : f === undefined ? prev?.fee ?? null : Number.isFinite(x) && x >= 0 && x <= 100 ? Math.round(x * 100) / 100 : prev?.fee ?? null
-  return { liveDate, fee }
+  const txt = (k: 'llc' | 'address' | 'terms', max: number) => { const x = v?.[k]; const s = typeof x === 'string' ? x.replace(/\r/g, '').trim().slice(0, max) : prev?.[k] || ''; return s ? { [k]: s } : {} }
+  return { liveDate, fee, ...txt('llc', 160), ...txt('address', 240), ...txt('terms', 1500) }
 }
 /** Whole days from today (Eastern) to the live date: 0 today, negative when it has passed, null when there is none. */
 export function daysToLive(liveDate: string | undefined, now: Date = new Date()): number | null {

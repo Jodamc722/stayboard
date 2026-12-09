@@ -725,7 +725,7 @@ export function OwnerOnboardingDesk() {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [made, setMade] = useState<Any>(null)
-  const [f, setF] = useState<Any>({ owners: [], ownerName: '', ownerEmail: '', ownerPhone: '', property: '', listingId: '', unitLabel: '', from: 'sales', greeting: '', gm: { ...DEFAULT_GM }, sales: { ...DEFAULT_SALES }, askSupplies: true, askLinen: true, askPayout: true, prefill: false, home: { ...DEFAULT_HOME }, teamNotes: '', liveDate: '', fee: '', noAgree: false })
+  const [f, setF] = useState<Any>({ owners: [], ownerName: '', ownerEmail: '', ownerPhone: '', property: '', listingId: '', unitLabel: '', from: 'sales', greeting: '', gm: { ...DEFAULT_GM }, sales: { ...DEFAULT_SALES }, askSupplies: true, askLinen: true, askPayout: true, prefill: false, home: { ...DEFAULT_HOME }, teamNotes: '', liveDate: '', noLive: false, fee: '', noAgree: false, llc: '', address: '', terms: '' })
   const [sort, setSort] = useState<'live' | 'updated'>('live')
   const agree = useRef<HTMLInputElement>(null)
   const [agreeFile, setAgreeFile] = useState<File | null>(null)
@@ -737,9 +737,12 @@ export function OwnerOnboardingDesk() {
     // THE CONTRACT IS ASKED FOR (Jon, 2026-11-20): a new owner needs the signed agreement, or a plain "not signed yet"
     if (!agreeFile && !f.noAgree) { setMsg('Upload the signed management agreement, or tick “Not signed yet”.'); return }
     if (f.fee === '' || !(Number(f.fee) >= 0 && Number(f.fee) <= 100)) { setMsg('Enter the management fee as a percentage, for example ' + DEFAULT_FEE + '.'); return }
+    // EVERY NEW-OWNER EMAIL CARRIES THESE (Jon, 2026-12-09): asked for here, so they are not "Missing" in Bethany's note
+    if (!f.liveDate && !f.noLive) { setMsg('Enter the live date, or tick “Not known yet”.'); return }
+    if (!String(f.address || '').trim() && !(f.prefill && String(f.home?.address || '').trim())) { setMsg('Enter the property address.'); return }
     setBusy(true)
     try {
-      const body = { deal: { liveDate: f.liveDate, fee: Number(f.fee) }, custom: { ownerName: f.ownerName, ownerEmail: f.ownerEmail, ownerPhone: f.ownerPhone, greeting: f.greeting, from: f.from, gm: f.gm, sales: f.sales, contact: f.gm, askHome: !f.paperworkOnly, askSupplies: f.askSupplies, askLinen: f.askLinen, askPayout: f.askPayout, paperworkOnly: !!f.paperworkOnly }, attach: { property: f.property, listingId: f.listingId, unitLabel: f.unitLabel }, home: f.prefill ? f.home : null, teamNotes: f.teamNotes, owners: (f.owners || []).filter((o: Any) => o.name.trim() || o.email.trim()) }
+      const body = { agreementComing: !!agreeFile, deal: { liveDate: f.liveDate, fee: Number(f.fee), llc: f.llc, address: f.address, terms: f.terms }, custom: { ownerName: f.ownerName, ownerEmail: f.ownerEmail, ownerPhone: f.ownerPhone, greeting: f.greeting, from: f.from, gm: f.gm, sales: f.sales, contact: f.gm, askHome: !f.paperworkOnly, askSupplies: f.askSupplies, askLinen: f.askLinen, askPayout: f.askPayout, paperworkOnly: !!f.paperworkOnly }, attach: { property: f.property, listingId: f.listingId, unitLabel: f.unitLabel }, home: f.prefill ? f.home : null, teamNotes: f.teamNotes, owners: (f.owners || []).filter((o: Any) => o.name.trim() || o.email.trim()) }
       const post = (b: Any) => fetch('/api/owner-onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())
       let d = await post(body)
       // NO DUPLICATE OWNERS (Jon, 2026-12-08): a possible match is shown and only added again on a clear yes.
@@ -749,9 +752,13 @@ export function OwnerOnboardingDesk() {
         d = await post({ ...body, force: true })
       }
       if (!d?.ok) throw new Error(d?.error || 'Could not create the link.')
-      if (agreeFile) await uploadAgreement(d.code, agreeFile).catch(err => setMsg('The link is made, but the agreement did not upload: ' + err.message))
+      if (agreeFile) {
+        await uploadAgreement(d.code, agreeFile).catch(err => setMsg('The link is made, but the agreement did not upload: ' + err.message))
+        // the new-owner note waited for the agreement; it goes now, with it attached when the upload worked
+        await fetch(`/api/owner-onboarding/${d.code}/agreement`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ newOwnerNote: true }) }).catch(() => null)
+      }
       const full = await fetch('/api/owner-onboarding/' + d.code).then(r => r.json())
-      setMade(full.record); setCreating(false); setAgreeFile(null); setF((x: Any) => ({ ...x, liveDate: '', fee: '', noAgree: false })); load()
+      setMade(full.record); setCreating(false); setAgreeFile(null); setF((x: Any) => ({ ...x, liveDate: '', noLive: false, fee: '', noAgree: false, llc: '', address: '', terms: '' })); load()
     } catch (err: Any) { setMsg(err.message) } finally { setBusy(false) }
   }
 
@@ -794,8 +801,9 @@ export function OwnerOnboardingDesk() {
           <h2 className="font-serif text-[26px] leading-none text-ink">New owner link</h2>
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="block"><span className={lab}>Owner name</span><input value={f.ownerName} onChange={e => setF({ ...f, ownerName: e.target.value })} className={field} required /></label>
-            <label className="block"><span className={lab}>Owner email</span><input type="email" value={f.ownerEmail} onChange={e => setF({ ...f, ownerEmail: e.target.value })} className={field} /></label>
-            <label className="block"><span className={lab}>Owner phone</span><input value={f.ownerPhone} onChange={e => setF({ ...f, ownerPhone: e.target.value })} className={field} /></label>
+            <label className="block"><span className={lab}>Owner email</span><input type="email" value={f.ownerEmail} onChange={e => setF({ ...f, ownerEmail: e.target.value })} className={field} required /></label>
+            <label className="block"><span className={lab}>Owner phone</span><input type="tel" value={f.ownerPhone} onChange={e => setF({ ...f, ownerPhone: e.target.value })} className={field} required /></label>
+            <label className="block sm:col-span-3"><span className={lab}>Owner LLC (if an LLC owns it)</span><input value={f.llc} onChange={e => setF({ ...f, llc: e.target.value })} placeholder="e.g. TVLTL, LLC. Leave empty if the owner is a person." className={field} /></label>
             {/* MORE THAN ONE OWNER FOR THE PROPERTY: each gets their own invite, password and portal sign-in */}
             {(f.owners || []).map((o: Any, i: number) => { const set = (p: Any) => setF({ ...f, owners: f.owners.map((x: Any, j: number) => (j === i ? { ...x, ...p } : x)) }); return [
               <label key={'n' + i} className="block"><span className={lab}>Owner {i + 2} name</span><input value={o.name} onChange={e => set({ name: e.target.value })} className={field} /></label>,
@@ -805,9 +813,10 @@ export function OwnerOnboardingDesk() {
             <div className="sm:col-span-3 flex flex-wrap items-center gap-x-3 gap-y-1">{(f.owners || []).length < 5 ? <button type="button" onClick={() => setF({ ...f, owners: [...(f.owners || []), { name: '', email: '', phone: '' }] })} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-ink"><Plus size={13} /> Add another owner</button> : null}{(f.owners || []).length ? <span className="text-[12px] text-muted">Each owner gets their own invite, password and sign-in to the same portal.</span> : <span className="text-[12px] text-muted">For a property with more than one owner.</span>}</div>
           </div>
           <UnitPicker property={f.property} listingId={f.listingId} unitLabel={f.unitLabel} onPick={p => setF({ ...f, ...p })} />
+          <label className="block"><span className={lab}>Property address</span><input value={f.address} onChange={e => setF({ ...f, address: e.target.value })} placeholder="Street, city, ZIP" className={field} required={!(f.prefill && String(f.home?.address || '').trim())} /></label>
           {/* THE DEAL: when we can start running the home, the fee on the agreement, and the agreement itself */}
           <div className="grid gap-3 sm:grid-cols-3">
-            <label className="block"><span className={lab}>Live date</span><input type="date" value={f.liveDate} onChange={e => setF({ ...f, liveDate: e.target.value })} className={field} /><span className="block text-[11.5px] text-muted mt-1">The day we can start running the unit. The list is worked in this order. Leave empty if it is not known yet.</span></label>
+            <label className="block"><span className={lab}>Live date</span><input type="date" value={f.liveDate} onChange={e => setF({ ...f, liveDate: e.target.value, noLive: e.target.value ? false : f.noLive })} className={field} /><span className="block text-[11.5px] text-muted mt-1">The day we can start running the unit. The list is worked in this order.</span>{!f.liveDate ? <label className="mt-1.5 flex items-center gap-2 text-[12px] text-ink"><input type="checkbox" checked={f.noLive} onChange={e => setF({ ...f, noLive: e.target.checked })} /> Not known yet</label> : null}</label>
             <label className="block"><span className={lab}>Management fee (%)</span><input type="number" inputMode="decimal" min={0} max={100} step={0.5} value={f.fee} onChange={e => setF({ ...f, fee: e.target.value })} placeholder={String(DEFAULT_FEE)} className={field} required /><span className="block text-[11.5px] text-muted mt-1">As written on the signed agreement.</span></label>
             <div>
               <span className={lab}>Signed agreement</span>
@@ -816,6 +825,7 @@ export function OwnerOnboardingDesk() {
               {agreeFile ? <span className="block text-[11.5px] text-muted mt-1">It goes to accounting with the owner’s details when the paperwork is in.</span> : <label className="mt-1.5 flex items-center gap-2 text-[12px] text-ink"><input type="checkbox" checked={f.noAgree} onChange={e => setF({ ...f, noAgree: e.target.checked })} /> Not signed yet, I will upload it later</label>}
             </div>
           </div>
+          <label className="block"><span className={lab}>Special terms on the agreement (optional)</span><textarea rows={2} value={f.terms} onChange={e => setF({ ...f, terms: e.target.value })} placeholder="e.g. Refunds up to $150 per stay without asking; repairs over $250 need notice; 30 owner nights a year." className={field} /><span className="block text-[11.5px] text-muted mt-1">Goes to the team and accounting with the owner’s details. The owner never sees it.</span></label>
           <div>
             <p className={lab}>The introductory email comes from</p>
             <div className="inline-flex rounded-full bg-app p-0.5 text-[12.5px] font-semibold mt-1">{(['sales', 'gm'] as const).map(k => <button key={k} type="button" onClick={() => setF({ ...f, from: k })} className={'rounded-full px-4 py-1.5 ' + (f.from === k ? 'bg-white text-ink shadow-sm' : 'text-muted')}>{k === 'sales' ? 'Sales, introducing the GM' : 'The GM'}</button>)}</div>
@@ -1221,7 +1231,23 @@ function DealCard({ rec, onSave, onAgreement }: { rec: Any; onSave: (d: Any) => 
           <p className={'text-[13.5px] mt-2 ' + (rec.agreement ? 'text-ink' : 'text-red-700 font-semibold')}>{rec.agreement ? 'Uploaded ' + shortDay(rec.agreement.at) : 'Not uploaded yet'}</p>
           <button type="button" onClick={onAgreement} className="oo-noprint text-[12px] font-semibold text-ink underline mt-1">{rec.agreement ? 'Open it in Paperwork' : 'Upload it in Paperwork'}</button></div>
       </div>
+      {/* the rest of what every new-owner email carries (Jon, 2026-12-09); each saves when it is left */}
+      <div className="grid gap-4 sm:grid-cols-2 mt-4">
+        <DealText label="Owner LLC" k="llc" rec={rec} onSave={onSave} hint="Empty when the owner is a person." />
+        <DealText label="Property address" k="address" rec={rec} onSave={onSave} hint={rec.home?.address ? 'The home details have ' + rec.home.address + '.' : 'Missing in the emails until it is filled.'} />
+        <div className="sm:col-span-2"><DealText label="Special terms on the agreement" k="terms" rec={rec} onSave={onSave} area hint="Team and accounting only." /></div>
+      </div>
     </section>
+  )
+}
+function DealText({ label, k, rec, onSave, hint, area }: { label: string; k: 'llc' | 'address' | 'terms'; rec: Any; onSave: (d: Any) => void; hint?: string; area?: boolean }) {
+  const [v, setV] = useState<string>(rec.deal?.[k] || '')
+  useEffect(() => { setV(rec.deal?.[k] || '') }, [rec.deal?.[k]])
+  const save = () => { if (v.trim() !== (rec.deal?.[k] || '')) onSave({ [k]: v.trim() }) }
+  return (
+    <label className="block"><span className={lab}>{label}</span>
+      {area ? <textarea rows={2} value={v} onChange={e => setV(e.target.value)} onBlur={save} className={field + ' oo-noprint'} /> : <input value={v} onChange={e => setV(e.target.value)} onBlur={save} className={field + ' oo-noprint'} />}
+      {hint ? <span className="block text-[12px] mt-1 text-muted">{hint}</span> : null}</label>
   )
 }
 function CallForm({ code, call, ownerEmail, onSave, onRec }: { code: string; call: Any; ownerEmail: string; onSave: (c: Any) => void; onRec: (r: Any) => void }) {

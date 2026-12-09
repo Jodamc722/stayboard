@@ -15,7 +15,7 @@ import { anthropicMessages } from './anthropic-call'
 import { textOf } from './anthropic-text'
 import { modelPairFor } from './ai-models'
 import { readRecord, saveRecord, createRecord, listRecords, cleanOwners } from './owner-onboard-server'
-import { sendNewOwnerNote } from './owner-onboard-mail'
+import { sendNewOwnerNote, noteOnce } from './owner-onboard-mail'
 import { uploadAgreementBytes } from './owner-onboard-files'
 import { siteOrigin } from './site-origin'
 import { introEmail } from './owner-onboard'
@@ -171,11 +171,11 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
             const r0 = await createRecord({
               custom: { ownerName: first.name, ownerEmail: first.email, ownerPhone: first.phone, askHome: true, askSupplies: true, askLinen: true, askPayout: true },
               attach: { property: x.property || x.address, listingId: '', unitLabel },
-              owners: x.owners, deal: { liveDate: x.liveDate, fee: x.fee }, teamNotes: stamp + extra,
+              owners: x.owners, deal: { liveDate: x.liveDate, fee: x.fee, llc: x.entity || '', address: x.address || '' }, teamNotes: stamp + extra,
             }, x.salesEmail || addressOf(h.from))
             code = r0.code; action = 'created'
             // Bethany hears about every new owner (Jon, 2026-12-09); a failed note never stops the intake
-            await sendNewOwnerNote(r0, origin, x.salesName || x.salesEmail || addressOf(h.from)).catch(() => null)
+            await noteOnce(r0, () => sendNewOwnerNote(r0, origin, x.salesName || x.salesEmail || addressOf(h.from))).catch(() => null)
           }
           if (code) {
             const r1 = await readRecord(code)
