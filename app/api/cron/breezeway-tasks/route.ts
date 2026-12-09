@@ -65,10 +65,15 @@ async function run(req: NextRequest) {
     const box = Math.min(120_000, left() - MIN_STEP_MS)
     try {
       if (!(await tooSoon('garden-sync', 20))) {
-        garden = await Promise.race([
-          receipted('garden-sync', () => syncGarden(), r => ({ itemCount: r.reservations ?? 0, detail: { rooms: r.rooms, cleans: r.cleans, errors: r.errors } })),
-          new Promise(res => setTimeout(() => res({ skipped: `Garden sync still running after ${Math.round(box / 1000)}s — left to finish in the background` }), box)),
-        ])
+        // Past the box the sync is abandoned, not finished: Vercel can freeze or end the function once
+        // the response is sent. The next run (20 minutes on) picks it up.
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          garden = await Promise.race([
+            receipted('garden-sync', () => syncGarden(), r => ({ itemCount: r.reservations ?? 0, detail: { rooms: r.rooms, cleans: r.cleans, errors: r.errors } })),
+            new Promise(res => { timer = setTimeout(() => res({ skipped: `Garden sync cut off after ${Math.round(box / 1000)}s — the next run picks it up` }), box) }),
+          ])
+        } finally { if (timer) clearTimeout(timer) }
       }
     } catch (e) { garden = { error: String((e as any)?.message || e).slice(0, 120) } }
   }
