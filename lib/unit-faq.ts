@@ -143,9 +143,14 @@ export async function buildFaq(opts: { dryRun?: boolean; by?: string | null } = 
   for (let i = 0; i < unitRows.length; i += 200) { const { error } = await db.from('unit_faq').upsert(unitRows.slice(i, i + 200)); if (error) return { ok: false, ready: true, units: 0, buildings: 0, secrets: 0, codeChanges: 0, withQuestions, error: 'unit_faq: ' + error.message } }
   if (propRows.length) { const { error } = await db.from('property_faq').upsert(propRows); if (error) return { ok: false, ready: true, units: unitRows.length, buildings: 0, secrets: 0, codeChanges: 0, withQuestions, error: 'property_faq: ' + error.message } }
   // A building name no unit carries any more (the old Guesty texts) goes, unless people wrote something on it.
+  // Guard (Security, PR 197): only after a full read. A listings() read that came back empty or short (under 80% of the
+  // units already on file) deletes nothing, so a bad read can never blank /faq. Not "under half stale": the first run
+  // after the switch to real buildings replaces nearly every row on purpose.
   const live = new Set(propRows.map(r => r.building))
   const stale = ((haveP.data || []) as any[]).filter(r => !live.has(str(r.building)) && r.quirks == null && r.contacts == null && r.owners == null).map(r => str(r.building))
-  for (let i = 0; i < stale.length; i += 100) await db.from('property_faq').delete().in('building', stale.slice(i, i + 100))
+  const before = ((haveU.data || []) as any[]).length
+  if (!propRows.length || unitRows.length < before * 0.8) console.warn('[faq] stale building delete skipped', JSON.stringify({ units: unitRows.length, before, stale: stale.length }))
+  else for (let i = 0; i < stale.length; i += 100) await db.from('property_faq').delete().in('building', stale.slice(i, i + 100))
   for (let i = 0; i < secretRows.length; i += 300) { const { error } = await db.from('unit_secrets').upsert(secretRows.slice(i, i + 300)); if (error) return { ok: false, ready: true, units: unitRows.length, buildings: propRows.length, secrets: 0, codeChanges: 0, withQuestions, error: 'unit_secrets: ' + error.message } }
   if (histReplaced.length) await db.from('unit_code_history').update({ replaced_at: now }).in('id', histReplaced)
   for (let i = 0; i < histNew.length; i += 300) await db.from('unit_code_history').insert(histNew.slice(i, i + 300))
