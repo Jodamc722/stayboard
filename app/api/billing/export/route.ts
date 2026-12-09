@@ -10,7 +10,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { billingMonth, billingRange, type BillingTask } from '@/lib/billing'
-import { getSetting } from '@/lib/app-settings'
+import { getSetting, setSetting } from '@/lib/app-settings'
 import { stayLogoPng, STAY_LOGO_W, STAY_LOGO_H } from '@/lib/brand-logo'
 
 export const dynamic = 'force-dynamic'
@@ -567,6 +567,65 @@ export async function GET(req: NextRequest) {
   }
 }
 
+
+// ── SEND TO ACCOUNTING (Jon, 2026-12-09: "There should be a send button for me on Lighthouse that when
+// ready it will send to Bethany"). POST { month, check?: true }: one Excel file per owner, final-approved
+// work only, $0 owners skipped, emailed to Bethany with Jon copied. check:true only reports what would go.
+// GM only. Lines still waiting for approval are not sent and are counted in the email.
+const ACCOUNTING_TO = ['bethany@stay-hospitality.com']
+const ACCOUNTING_CC = ['jon@stay-hospitality.com']
+const BILLING_SENT_KEY = 'billing_sent'
+
+export async function POST(req: NextRequest) {
+  const gate = await requireLevel('billing', 'edit')
+  if (!gate.ok) return gate.res
+  if (gate.access.role !== 'admin') return NextResponse.json({ ok: false, error: 'Only the GM sends billables to accounting.' }, { status: 403 })
+  const body = await req.json().catch(() => ({} as any))
+  const month = String(body?.month || '').slice(0, 7)
+  if (!/^\d{4}-\d{2}$/.test(month)) return NextResponse.json({ ok: false, error: 'Pick a month.' }, { status: 400 })
+  try {
+    const { tasks } = await billingMonth(month)
+    const approved = tasks.filter(t => t.reviewState === 'gm_approved' && !t.excluded)
+    const waiting = tasks.filter(t => t.reviewState !== 'gm_approved' && !t.excluded && t.billedAmount > 0)
+    const def = await getSetting<{ rate: number }>('billing_default_rate', { rate: 40 })
+    const chargeRate = Number(def?.rate) > 0 ? Number(def.rate) : 40
+    const byOwner: Record<string, BillingTask[]> = {}
+    for (const t of approved) (byOwner[t.ownerName] = byOwner[t.ownerName] || []).push(t)
+    const label = monthLabel(month)
+    const files: { filename: string; content: Buffer; contentType: string }[] = []
+    const rows: { owner: string; jobs: number; total: number }[] = []
+    for (const o of Object.keys(byOwner).sort((a, b) => a.localeCompare(b))) {
+      const ts = byOwner[o]
+      const billed = Math.round(ts.reduce((s2, t) => s2 + t.billedAmount, 0) * 100) / 100
+      if (billed <= 0) continue
+      const jobs = ts.filter(t => t.billedAmount > 0).length
+      rows.push({ owner: o, jobs, total: billed })
+      files.push({ filename: cleanName(o) + ' - Billable Labor - ' + label + '.xlsx', content: makeXlsx([ownerSheetData(month, o, ts, chargeRate, {})]), contentType: XLSX_MIME })
+    }
+    const total = Math.round(rows.reduce((s2, r) => s2 + r.total, 0) * 100) / 100
+    const waitingAmt = Math.round(waiting.reduce((s2, t) => s2 + t.billedAmount, 0) * 100) / 100
+    const sent = await getSetting<Record<string, any>>(BILLING_SENT_KEY, {}).catch(() => ({} as Record<string, any>))
+    const already = sent?.[month] || null
+    if (body?.check) return NextResponse.json({ ok: true, month, owners: rows.length, total, waiting: waiting.length, waitingAmt, already })
+    if (!rows.length) return NextResponse.json({ ok: false, error: 'Nothing final-approved to bill in ' + label + '.' }, { status: 400 })
+    const fmt = (n: number) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    const unassigned = rows.find(r => /unassigned/i.test(r.owner))
+    const html = '<p>Hi Bethany,</p><p>Attached are the ' + label + ' billables, one file per owner: ' + rows.length + ' owner' + (rows.length === 1 ? '' : 's') + ', ' + fmt(total) + ' in total. Only final-approved work is included.</p>'
+      + '<table style="border-collapse:collapse;font-size:13px">' + rows.map(r => '<tr><td style="padding:2px 12px 2px 0">' + xesc(r.owner) + '</td><td style="padding:2px 12px 2px 0;text-align:right">' + r.jobs + ' job' + (r.jobs === 1 ? '' : 's') + '</td><td style="text-align:right">' + fmt(r.total) + '</td></tr>').join('') + '</table>'
+      + (unassigned ? '<p>"Unassigned owner" (' + fmt(unassigned.total) + ') is work on units with no owner attached in Guesty yet, so it cannot go on a statement until the owner is attached.</p>' : '')
+      + (waiting.length ? '<p>' + waiting.length + ' more job' + (waiting.length === 1 ? ' is' : 's are') + ' still waiting for approval (' + fmt(waitingAmt) + ') and ' + (waiting.length === 1 ? 'is' : 'are') + ' not included.</p>' : '')
+      + (already ? '<p>This replaces the ' + label + ' files sent on ' + xesc(String(already.at || '').slice(0, 10)) + '.</p>' : '')
+      + '<p>Thanks,<br>Jon</p>'
+    const { sendResendEmail } = await import('@/lib/resend-send')
+    const r = await sendResendEmail({ to: ACCOUNTING_TO, cc: ACCOUNTING_CC, replyTo: 'jon@stay-hospitality.com', subject: label + ' billables: ' + rows.length + ' owner' + (rows.length === 1 ? '' : 's') + ', ' + fmt(total), html, attachments: files })
+    if (!r.ok) return NextResponse.json({ ok: false, error: 'Email not sent: ' + (r.error || 'unknown') }, { status: 502 })
+    const stamp = { at: new Date().toISOString(), by: gate.access.email || '', owners: rows.length, total, waiting: waiting.length }
+    await setSetting(BILLING_SENT_KEY, { ...(sent || {}), [month]: stamp }, gate.access.email || null)
+    return NextResponse.json({ ok: true, month, ...stamp })
+  } catch (e: any) {
+    return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 })
+  }
+}
 
 // ── TEST HATCH ─────────────────────────────────────────────────────────────
 // __TEST_EXPORTS__ — the workbook builders, so a script can render a sample and prove Excel will

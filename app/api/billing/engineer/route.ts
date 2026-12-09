@@ -3,25 +3,37 @@
 //   GET                                   the stored picture (score, drafts, upkeep, how we charge,
 //                                         questions) and the settings. billing:view.
 //   POST { action:'run' }                 rebuild the picture now. Never sends, whatever the mode.
-//   POST { action:'send'|'skip', id }     send or drop one of today's drafts. Admin only: sending is
-//                                         the GM's say-so while the engineer is in propose mode.
+//   POST { action:'send'|'skip', id }     send or drop one of today's drafts. An admin, or someone on
+//                                         the senders list (Jon, 2026-12-09: Karla, Bernadette, Jon and
+//                                         the supervisors). Senders reach the page without billing access.
 //   POST { action:'cfg', mode?, lookbackDays?, lang?: { name: 'en'|'es' }, skip? }   admin only.
 import { NextRequest, NextResponse } from 'next/server'
-import { requireLevel } from '@/lib/access'
+import { requireLevel, requireUser } from '@/lib/access'
+import { canSend } from '@/lib/billing-engineer-rules'
 import { readState, readCfg, saveCfg, runEngineer, decideDraft } from '@/lib/billing-engineer'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
+/** Billing access, or a person on the senders list (a supervisor may have no billing tab). */
+async function gateFor(need: 'view' | 'edit') {
+  const g = await requireLevel('billing', need)
+  if (g.ok) return { gate: g, viaSenders: false }
+  const u = await requireUser()
+  if (u.ok && canSend(await readCfg(), u.access.email, u.access.role === 'admin')) return { gate: u, viaSenders: true }
+  return { gate: g, viaSenders: false }
+}
+
 export async function GET() {
-  const gate = await requireLevel('billing', 'view')
+  const { gate } = await gateFor('view')
   if (!gate.ok) return gate.res
   const [state, cfg] = await Promise.all([readState(), readCfg()])
-  return NextResponse.json({ ok: true, state, cfg, me: { isGm: gate.access.role === 'admin' } })
+  const isGm = gate.access.role === 'admin'
+  return NextResponse.json({ ok: true, state, cfg, me: { isGm, canSend: canSend(cfg, gate.access.email, isGm) } })
 }
 
 export async function POST(req: NextRequest) {
-  const gate = await requireLevel('billing', 'edit')
+  const { gate, viaSenders } = await gateFor('edit')
   if (!gate.ok) return gate.res
   const body = await req.json().catch(() => ({} as any))
   const action = String(body?.action || '')
@@ -29,11 +41,12 @@ export async function POST(req: NextRequest) {
   const isGm = gate.access.role === 'admin'
   try {
     if (action === 'run') {
+      if (viaSenders && !isGm) return NextResponse.json({ ok: false, error: 'Run it from the billing desk.' }, { status: 403 })
       const state = await runEngineer({ by: who, send: false })
       return NextResponse.json({ ok: true, state })
     }
     if (action === 'send' || action === 'skip') {
-      if (!isGm) return NextResponse.json({ ok: false, error: 'Sending a nudge is the GM\'s call for now.' }, { status: 403 })
+      if (!canSend(await readCfg(), gate.access.email, isGm)) return NextResponse.json({ ok: false, error: 'Only Jon, Karla, Bernadette and the supervisors can send a nudge.' }, { status: 403 })
       const r = await decideDraft(String(body?.id || ''), action, who)
       return NextResponse.json(r, { status: r.ok ? 200 : 400 })
     }

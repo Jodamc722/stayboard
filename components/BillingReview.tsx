@@ -429,7 +429,35 @@ function InlineAmount({ t, canEdit, onEdit, className = '' }: { t: Task; canEdit
   return <button onClick={() => { setV(String(t.billedAmount)); setEditing(true) }} title="Change the approved amount — it stays final-approved" className={className + ' rounded px-1 -mx-1 hover:bg-brand-50 hover:ring-1 hover:ring-brand-200'}>{money(t.billedAmount)}</button>
 }
 
-function ApprovedByOwner({ owners, open, setOpen, winQS, isGm, onEdit, picks, checkMany, filtered }: {
+/** Send the month's final-approved billables to Bethany (Jon, 2026-12-09). GM only. */
+function SendToAccounting({ month }: { month: string }) {
+  const [info, setInfo] = useState<{ owners: number; total: number; waiting: number; waitingAmt: number; already: { at: string } | null } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const post = (b: any) => fetch('/api/billing/export', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json()).catch(() => ({ ok: false, error: 'Network error' }))
+  useEffect(() => { setMsg(''); post({ month, check: true }).then(r => setInfo(r?.ok ? r : null)) }, [month])
+  const send = async () => {
+    if (!info) return
+    const lines = [`Send ${info.owners} owner file${info.owners === 1 ? '' : 's'} (${money(info.total)}) to Bethany?`]
+    if (info.waiting) lines.push(`${info.waiting} job${info.waiting === 1 ? '' : 's'} (${money(info.waitingAmt)}) still waiting for approval will not be included.`)
+    if (info.already) lines.push('This month was already sent on ' + new Date(info.already.at).toLocaleDateString() + '; this sends it again.')
+    if (!window.confirm(lines.join('\n\n'))) return
+    setBusy(true); setMsg('')
+    const r = await post({ month })
+    setBusy(false)
+    if (r?.ok) { setMsg('Sent to Bethany'); setInfo(i => i ? { ...i, already: { at: r.at } } : i) } else setMsg(r?.error || 'Not sent')
+  }
+  if (!info || !info.owners) return null
+  return (
+    <span className="inline-flex items-center gap-2">
+      {msg ? <span className="text-[12px] text-muted">{msg}</span> : info.already ? <span className="text-[12px] text-muted">Sent {new Date(info.already.at).toLocaleDateString()}</span> : null}
+      <button disabled={busy} onClick={send} title="Email one Excel file per owner (final-approved work only) to Bethany, with you copied"
+        className="h-8 px-3 rounded-lg bg-ink text-white text-[12px] font-semibold disabled:opacity-40">{busy ? 'Sending…' : info.already ? 'Send again' : 'Send to Bethany'}</button>
+    </span>
+  )
+}
+
+function ApprovedByOwner({ owners, open, setOpen, winQS, isGm, onEdit, picks, checkMany, filtered, month }: {
   owners: ApOwner[]
   open: Record<string, boolean>
   setOpen: (f: (o: Record<string, boolean>) => Record<string, boolean>) => void
@@ -439,6 +467,7 @@ function ApprovedByOwner({ owners, open, setOpen, winQS, isGm, onEdit, picks, ch
   picks: Set<string>
   checkMany: (ids: string[], on: boolean) => void
   filtered: boolean
+  month?: string
 }) {
   const [showQuiet, setShowQuiet] = useState(false)
   const total = owners.reduce((a, o) => a + o.total, 0)
@@ -492,6 +521,7 @@ function ApprovedByOwner({ owners, open, setOpen, winQS, isGm, onEdit, picks, ch
           {allOpen ? 'Collapse all' : 'Open all'}
         </button>
         <IconBtn title="Download every final-approved statement (ZIP)" href={'/api/billing/export?' + winQS + '&format=zip&reviewed=1'}><Download size={14} /></IconBtn>
+        {isGm && month && !filtered ? <SendToAccounting month={month} /> : null}
       </div>
 
       {billing.map(o => {
@@ -1241,7 +1271,7 @@ export function BillingReview() {
 
       {/* ── by owner, in an order that never changes ───────────────────────────────────────── */}
       {st === 'done' && apMode === 'summary' ? (
-        <ApprovedByOwner owners={approved} open={apOpen} setOpen={setApOpen} winQS={winQS} isGm={isGm} onEdit={onEdit} picks={picks} checkMany={checkMany} filtered={filtersOn} />
+        <ApprovedByOwner owners={approved} open={apOpen} setOpen={setApOpen} winQS={winQS} isGm={isGm} onEdit={onEdit} picks={picks} checkMany={checkMany} filtered={filtersOn} month={range ? undefined : month} />
       ) : !visible.length ? (
         <LeanEmpty>
           {scope === 'bill' && scoped.length

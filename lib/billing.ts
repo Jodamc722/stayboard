@@ -655,6 +655,18 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
   try { const { readEvidence } = await import('./billing-evidence'); evidence = await readEvidence() } catch { /* unchecked */ }
   let book: Record<string, any> = {}, bookCats: Record<string, any> = {}
   try { const { readPricebook } = await import('./billing-pricebook'); const pb = await readPricebook(); book = pb?.kinds || {}; bookCats = pb?.categories || {} } catch { /* no history yet */ }
+  // DEEP CLEAN = THE UNIT'S CLEANING FEE (Jon, 2026-12-09: "if departure clean is 150, we then charge 150
+  // for the deep clean post departure ... that's the cost").
+  const { isUnitDeepCleanName, isBatteryName } = await import('./billing-engineer-rules')
+  const feeOf: Record<string, number> = {}
+  try {
+    const ids = Array.from(new Set(tasks.filter(t => t.listingId && isUnitDeepCleanName(t.name)).map(t => String(t.listingId))))
+    if (ids.length) {
+      const { cleaningFeeOf } = await import('./admin-desk-shared')
+      const { data } = await supabaseAdmin().from('guesty_listings').select('id, rawPrices:raw->prices, rawFinFee:raw->financials->cleaningFee').in('id', ids)
+      for (const l of (data || []) as any[]) { const f = cleaningFeeOf(l.rawPrices, l.rawFinFee); if (f) feeOf[String(l.id)] = f }
+    }
+  } catch { /* no fee: falls back to the usual pricing */ }
   const ownerItems = (t: BillingTask) => t.items.reduce((s2, x) => s2 + (String(x.bill_to || 'owner') === 'guest' ? 0 : x.amount), 0)
   for (const t of tasks) {
     t.kind = jobKind(t.name, t.unit, t.billable?.category)
@@ -669,6 +681,16 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
     const hrs = t.billedHours != null ? t.billedHours : t.actualMinutes != null && t.actualMinutes > 0 ? t.actualMinutes / 60 : 0
     const items = ownerItems(t)
     const like = t.usual ? (t.usual.scope === 'job' ? t.usual.n + ' similar approved jobs' : t.usual.n + ' approved ' + String(t.billable?.category || 'other').replace('_', ' ') + ' jobs') + ' ($' + Math.round(t.usual.low) + '–$' + Math.round(t.usual.high) + ')' : ''
+    const fee = t.listingId && isUnitDeepCleanName(t.name) ? feeOf[String(t.listingId)] : undefined
+    if (fee) {
+      t.suggested = { amount: Math.round((fee + items) * 100) / 100, basis: 'usual', why: "the unit's cleaning fee $" + Math.round(fee) + (items ? ' + supplies $' + Math.round(items) : '') }
+      continue
+    }
+    if (isBatteryName(t.name)) {
+      // Labor is free; only the battery itself, when it is being charged.
+      if (items > 0) t.suggested = { amount: Math.round(items * 100) / 100, basis: 'usual', why: 'battery cost only — the labor is free' }
+      continue
+    }
     if (hrs > 0 && t.crew !== 'vendor') {
       // THE RECOMMENDED RATE: the hours at the house rate, never below what similar jobs were approved
       // at (a 10-minute fix is not billed $7 when that job always bills $40). Far above the norm, the
