@@ -18,7 +18,7 @@ import { EveLearningAdmin } from '@/components/EveLearningAdmin'
 //   Ask Eve            the chat, unchanged
 //   For you            the inbox queue, her questions, expectation notes
 //   Watching           what she is keeping tabs on in Slack and the guest issues she follows
-//   Behind the scenes  receipts with undo, her day, reports, what she knows, her team, how she is doing
+//   Behind the scenes  her day (receipts with undo folded in, 2026-12-09), reports, what she knows, her specialists, how she is doing
 // Nothing was removed: every view is still one tap away, and every old ?tab= link lands in its new home.
 // Jon's own tasks and the agent team's feed live on the Agent desk (/agents), the row above Eve.
 //
@@ -34,6 +34,8 @@ import { IssuesTab, DayTab, DesksTab } from '@/components/EveBrain'
 import { EveReports } from '@/components/EveReports'
 import { EveChat } from '@/components/EveChat'
 import { EveInbox } from '@/components/EveInbox'
+import { EveContextCard } from '@/components/EveContextCard'
+import { questionContext } from '@/lib/eve/item-context'
 
 type SectionProps = { canEdit?: boolean; isAdmin?: boolean }
 // Built by other hands at the same time: loaded on their own, so a problem in one fails that
@@ -61,30 +63,31 @@ class SectionBoundary extends Component<{ name: string; children: ReactNode }, {
 type Section = 'ask' | 'inbox' | 'watching' | 'more'
 type InboxView = 'queue' | 'questions' | 'expectations'
 type WatchView = 'loops' | 'issues'
-type MoreView = 'receipts' | 'day' | 'reports' | 'knows' | 'team' | 'health'
+type MoreView = 'day' | 'reports' | 'knows' | 'team' | 'health'
 type TabKey = string
 
 // WHAT EACH SECTION IS, IN ONE LINE (Jon, 2026-09-30: "We need to better understand what each of
 // those things means in the tabs").
 const BLURB: Record<Section, string> = {
   ask: 'Talk to her — and teach her. Switch on Teach Eve to give her a rule; what she keeps shows under her answer with Undo and Edit.',
-  inbox: 'Everything she needs from a person, most urgent first, plus the questions only a person can answer and her expectation notes.',
-  watching: 'What she is keeping tabs on: things said in Slack and the guest issues she follows until they are fixed and the guest has heard back.',
-  more: 'How she works: what she did (with undo), her day, the long reports, what she knows, her team and how she is doing.',
+  inbox: 'Everything she needs from a person, most urgent first, plus the questions only a person can answer and the listing copy gaps guests keep hitting.',
+  watching: 'What she is keeping tabs on: follow-ups from Slack and the guest issues she follows until they are fixed and the guest has heard back.',
+  more: 'How she works: her day (with undo), her reports, what she knows, her specialists and how she is doing.',
 }
-const INBOX_VIEWS: { key: InboxView; label: string }[] = [
-  { key: 'queue', label: 'Inbox' }, { key: 'questions', label: 'Questions' }, { key: 'expectations', label: 'Expectations' },
+const INBOX_VIEWS: { key: InboxView; label: string; blurb: string }[] = [
+  { key: 'queue', label: 'Inbox', blurb: 'Everything waiting on a person, most urgent first. Open a row to see what it is about, where it came from, what each button does and what happens if nobody answers.' },
+  { key: 'questions', label: 'Questions', blurb: 'Only her questions, the ones a person has to settle. Each shows where it came from and what she assumes until someone answers.' },
+  { key: 'expectations', label: 'Listing copy gaps', blurb: 'Where guests keep hitting something our listings never told them, by building, with the copy she proposes. Publish it to the listings from here.' },
 ]
 const WATCH_VIEWS: { key: WatchView; label: string; blurb: string }[] = [
-  { key: 'loops', label: 'Slack', blurb: 'Things said in Slack she is keeping tabs on. She closes them herself when the matching task finishes or the guest is answered.' },
+  { key: 'loops', label: 'Slack follow-ups', blurb: 'Things said in Slack she is keeping tabs on. She closes them herself when the matching task finishes or the guest is answered.' },
   { key: 'issues', label: 'Guest issues', blurb: 'Every problem a guest raised, followed until it is fixed and the guest has heard back. Red is the missing step.' },
 ]
 const MORE_VIEWS: { key: MoreView; label: string; blurb: string }[] = [
-  { key: 'receipts', label: 'Receipts', blurb: 'What she carried out in the last 24 hours — each with Undo while it can still be undone.' },
-  { key: 'day', label: 'Her day', blurb: 'Everything she did, asked for, drafted or only noticed today — repeats folded together.' },
+  { key: 'day', label: 'Her day', blurb: 'Everything she did, asked for, drafted or only noticed today, duplicates grouped. What she carried out in the last 24 hours is at the top, with Undo while it can still be undone.' },
   { key: 'reports', label: 'Reports', blurb: 'The long reads — Ops Command, the shared-boards digest, the Monday quality audit, the Sunday scorecard, the plans.' },
   { key: 'knows', label: 'What she knows', blurb: 'The knowledge base she answers from, and what the team has taught her.' },
-  { key: 'team', label: 'Her team', blurb: 'The heads and the agents under each. Each practises privately on real cases every night and is scored against what the team did; the stage it is at is yours to move.' },
+  { key: 'team', label: 'Her specialists', blurb: 'The specialists inside Lighthouse that Eve hands work to (not the agent team on the Agent desk). Each practises privately on real cases every night and is scored against what the team did; you decide when each one is trusted with more.' },
   { key: 'health', label: 'How she is doing', blurb: 'Her scores, what she gets wrong, and whether each desk and night shift is on and actually ran.' },
 ]
 
@@ -94,7 +97,7 @@ const TAB_MAP: Record<string, { s: Section; inbox?: InboxView; watch?: WatchView
   overview: { s: 'inbox', inbox: 'queue' }, inbox: { s: 'inbox', inbox: 'queue' }, needs: { s: 'inbox', inbox: 'queue' },
   questions: { s: 'inbox', inbox: 'questions' }, expectations: { s: 'inbox', inbox: 'expectations' },
   watching: { s: 'watching', watch: 'loops' }, loops: { s: 'watching', watch: 'loops' }, issues: { s: 'watching', watch: 'issues' },
-  more: { s: 'more', more: 'receipts' }, did: { s: 'more', more: 'receipts' }, receipts: { s: 'more', more: 'receipts' }, day: { s: 'more', more: 'day' },
+  more: { s: 'more', more: 'day' }, did: { s: 'more', more: 'day' }, receipts: { s: 'more', more: 'day' }, day: { s: 'more', more: 'day' },
   reports: { s: 'more', more: 'reports' }, knows: { s: 'more', more: 'knows' }, knowledge: { s: 'more', more: 'knows' },
   team: { s: 'more', more: 'team' }, specialists: { s: 'more', more: 'team' }, practice: { s: 'more', more: 'team' },
   health: { s: 'more', more: 'health' }, desks: { s: 'more', more: 'health' },
@@ -127,7 +130,7 @@ export function EveHub({ canEdit, loopsLevel, initialTab, isAdmin }: { canEdit: 
   const [section, setSection] = useState<Section>(start.s)
   const [inboxView, setInboxView] = useState<InboxView>(start.inbox || 'queue')
   const [watchView, setWatchView] = useState<WatchView>(start.watch || 'loops')
-  const [moreView, setMoreView] = useState<MoreView>(start.more || 'receipts')
+  const [moreView, setMoreView] = useState<MoreView>(start.more || 'day')
   const [reportId, setReportId] = useState<string | null>(null)
   const [ov, setOv] = useState<Overview | null>(null)
   const [err, setErr] = useState('')
@@ -200,6 +203,7 @@ export function EveHub({ canEdit, loopsLevel, initialTab, isAdmin }: { canEdit: 
               </button>
             ))}
           </div>
+          <p className="text-[12px] text-muted mb-2 px-1">{INBOX_VIEWS.find(v => v.key === inboxView)?.blurb}</p>
           {inboxView === 'queue' && <EveInbox onCount={setInboxN} />}
           {inboxView === 'questions' && <QuestionsTab canEdit={canEdit} onCount={setQCount} />}
           {inboxView === 'expectations' && <ExpectationsTab canEdit={canEdit} onCount={setXCount} />}
@@ -229,11 +233,15 @@ export function EveHub({ canEdit, loopsLevel, initialTab, isAdmin }: { canEdit: 
             {MORE_VIEWS.map(v => <button key={v.key} onClick={() => pickMore(v.key)} className={subBtn(moreView === v.key)}>{v.label}</button>)}
           </div>
           <p className="text-[12px] text-muted mb-2 px-1">{MORE_VIEWS.find(v => v.key === moreView)?.blurb}</p>
-          {moreView === 'receipts' && <Receipts isAdmin={!!isAdmin} />}
-          {moreView === 'day' && <DayTab ov={ov} />}
+          {moreView === 'day' && (
+            <div className="space-y-4">
+              <div><p className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1.5 px-1">Carried out in the last 24 hours (Undo while it can)</p><Receipts isAdmin={!!isAdmin} /></div>
+              <div><p className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1.5 px-1">Her whole day</p><DayTab ov={ov} /></div>
+            </div>
+          )}
           {moreView === 'reports' && <EveReports initialId={reportId} />}
           {moreView === 'knows' && <SectionBoundary name="What she knows"><EveKnowledge canEdit={canEdit} isAdmin={!!isAdmin} /></SectionBoundary>}
-          {moreView === 'team' && <SectionBoundary name="Her team"><EveTeam canEdit={canEdit} isAdmin={!!isAdmin} /></SectionBoundary>}
+          {moreView === 'team' && <SectionBoundary name="Her specialists"><EveTeam canEdit={canEdit} isAdmin={!!isAdmin} /></SectionBoundary>}
           {moreView === 'health' && (
             <div>
               <SectionBoundary name="How she is doing"><EveHealth canEdit={canEdit} isAdmin={!!isAdmin} /></SectionBoundary>
@@ -312,6 +320,7 @@ function Receipts({ isAdmin }: { isAdmin: boolean }) {
 type Question = {
   id: string; question: string; why: string | null; scope: string; kind: string
   asked_count: number; source: string; created_at: string; status?: string; answer?: string | null; answered_by?: string | null; answered_at?: string | null
+  evidence?: any
 }
 
 function QuestionsTab({ canEdit, onCount }: { canEdit: boolean; onCount: (n: number) => void }) {
@@ -369,12 +378,12 @@ function QuestionsTab({ canEdit, onCount }: { canEdit: boolean; onCount: (n: num
         : (
           <LeanList>
             {qs.map(q => (
-              <LeanRow key={q.id} name={q.question} meta={`${q.scope}${q.asked_count > 1 ? ` · asked ${q.asked_count}×` : ''}${q.source === 'eve' ? ' · came up in conversation' : ''}`}
+              <LeanRow key={q.id} name={q.question} meta={[questionContext(q as any).about, questionContext(q as any).from, q.asked_count > 1 ? `asked ${q.asked_count}×` : ''].filter(Boolean).join(' · ')}
                 tags={<>{q.kind ? <Tag tone="violet">{q.kind}</Tag> : null}{status === 'answered' && q.answered_by ? <Tag tone="emerald">by {q.answered_by}</Tag> : null}</>}
                 defaultOpen={status === 'open'}>
                 {/* The row clips a long question; the question in full is the first line inside. */}
                 {q.question.length > 40 ? <p className="text-[13px] font-semibold text-ink">{q.question}</p> : null}
-                {q.why ? <p className="text-[12.5px] text-muted">Why she is asking: {q.why}</p> : null}
+                {status === 'open' ? <EveContextCard c={questionContext(q as any)} /> : q.why ? <p className="text-[12.5px] text-muted">Why she asked: {q.why}</p> : null}
                 {status === 'answered' && q.answer ? <p className="text-[12.5px] text-ink/85">Answer: {q.answer}</p> : null}
                 {status === 'open' && canEdit ? (
                   <div className="flex flex-wrap items-center gap-2">
@@ -383,7 +392,7 @@ function QuestionsTab({ canEdit, onCount }: { canEdit: boolean; onCount: (n: num
                       onKeyDown={e => { if (e.key === 'Enter' && (draft[q.id] || '').trim()) act(q.id, 'answer') }} />
                     <button onClick={() => act(q.id, 'answer')} disabled={busy === q.id || !(draft[q.id] || '').trim()}
                       className="inline-flex items-center gap-1.5 text-xs font-semibold bg-brand-600 text-white rounded-lg px-3 py-2 hover:bg-brand-700 disabled:opacity-50"><Check size={13} /> Save</button>
-                    <button onClick={() => act(q.id, 'dismiss')} disabled={busy === q.id} className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-ink px-2 py-2"><X size={13} /> Not worth answering</button>
+                    <button onClick={() => act(q.id, 'dismiss')} disabled={busy === q.id} className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-ink px-2 py-2"><X size={13} /> Skip</button>
                   </div>
                 ) : null}
               </LeanRow>

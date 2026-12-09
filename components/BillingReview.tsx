@@ -35,7 +35,7 @@ import { isTaskDone } from '@/lib/task-done'
 import { LeanHead, Pill, Tag, LeanTabs, LeanEmpty, IconBtn, Tip, type Tone } from '@/components/lean'
 import { AddTaskDialog, TaskExtrasPanel, type Extra } from '@/components/BillingTaskTools'
 
-type Flag = 'over_150' | 'no_price' | 'override_far' | 'no_detail' | 'duplicate' | 'long_hours' | 'no_owner' | 'ai_bill' | 'ai_pending' | 'not_done' | 'should_bill' | 'billed_routine' | 'exterior_clean'
+type Flag = 'over_150' | 'no_price' | 'override_far' | 'no_detail' | 'duplicate' | 'long_hours' | 'no_owner' | 'ai_bill' | 'ai_pending' | 'not_done' | 'should_bill' | 'billed_routine' | 'exterior_clean' | 'changed_after_approval'
   | 'price_outlier' | 'repeat_unit' | 'no_time' | 'underpriced' | 'no_report' | 'thin_report'
 type Evidence = { at: string; photos: number; answered: number; items: number; words: number; comments: number; verdict: 'solid' | 'thin' | 'none'; why: string; said: string[] }
 type BVerdict = 'bill' | 'likely' | 'maybe' | 'no'
@@ -68,7 +68,7 @@ type Stage = 'ops' | 'gm' | 'done' | 'all'
 const FLAG_LABEL: Record<Flag, string> = {
   over_150: 'over $150', no_price: 'Maybe billable — finished at $0, needs a look', override_far: 'override far from computed',
   no_detail: 'detail not pulled', duplicate: 'possible duplicate', long_hours: 'long hours', no_owner: 'no owner',
-  not_done: 'not finished in Breezeway', exterior_clean: 'Routine exterior clean — usually not billed, unless it was a deep clean or pressure washing',
+  not_done: 'not finished in Breezeway', changed_after_approval: 'The amount changed after it was final-approved', exterior_clean: 'Routine exterior clean — usually not billed, unless it was a deep clean or pressure washing',
   should_bill: 'The billable model says this should bill the owner — finished and still $0',
   billed_routine: 'Carries money, but the billable model says it is routine (departure clean, check, common area)',
   ai_bill: 'AI: real work — price it', ai_pending: 'AI check pending',
@@ -79,7 +79,7 @@ const FLAG_LABEL: Record<Flag, string> = {
 // LEAN PASS (2026-09-22): the row shows the short word, the hover says the full reason.
 const FLAG_SHORT: Record<Flag, string> = {
   over_150: 'Over $150', no_price: 'Maybe bill', override_far: 'Override off', no_detail: 'No detail',
-  duplicate: 'Duplicate?', long_hours: 'Long hours', no_owner: 'No owner', not_done: 'Not finished', exterior_clean: 'Exterior clean',
+  duplicate: 'Duplicate?', long_hours: 'Long hours', no_owner: 'No owner', not_done: 'Not finished', exterior_clean: 'Exterior clean', changed_after_approval: 'Changed after approval',
   should_bill: 'Should bill', billed_routine: 'Billed routine?',
   ai_bill: 'AI: bill it', ai_pending: 'AI pending',
   price_outlier: 'Price high', repeat_unit: 'Repeat job', no_time: 'No time', underpriced: 'Underpriced',
@@ -89,7 +89,7 @@ const FLAG_SHORT: Record<Flag, string> = {
 // note = information. Rows sort by this, worst first.
 const FLAG_LEVEL: Record<Flag, 3 | 2 | 1> = {
   should_bill: 3, no_report: 3, duplicate: 3, repeat_unit: 3, not_done: 3, price_outlier: 3, no_time: 3,
-  billed_routine: 3, over_150: 2, thin_report: 2, override_far: 2, long_hours: 2, underpriced: 2, ai_bill: 2, no_owner: 2, exterior_clean: 2,
+  billed_routine: 3, over_150: 2, thin_report: 2, override_far: 2, long_hours: 2, underpriced: 2, ai_bill: 2, no_owner: 2, exterior_clean: 2, changed_after_approval: 3,
   no_detail: 1, ai_pending: 1, no_price: 1,
 }
 const severity = (t: Task) => t.flags.reduce((m, f) => Math.max(m, FLAG_LEVEL[f] || 0), 0)
@@ -895,7 +895,9 @@ export function BillingReview() {
     if (!ids.length) return
     markBusy(ids, true); setErr('')
     try {
-      const r = await fetch('/api/billing/review', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskIds: ids, to }) })
+      // The amount each row showed when it was final-approved, so a later change to it relights its flags (Security, 2026-12-09).
+      const amounts = to === 'gm_approved' ? Object.fromEntries(ids.map(id => [id, dataRef.current?.tasks.find(t => t.id === id)?.billedAmount ?? null])) : undefined
+      const r = await fetch('/api/billing/review', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskIds: ids, to, amounts }) })
       const j = await r.json().catch(() => ({}))
       if (!r.ok || !j.ok) throw new Error(j?.error || 'Could not save.')
       applyState(j.changed || [])
@@ -1090,6 +1092,7 @@ export function BillingReview() {
         <Pill tone="emerald" title={'Final approved — statement-ready · ' + kpi.done.n + ' task' + (kpi.done.n === 1 ? '' : 's')}>{money(kpi.done.$)} approved</Pill>
         {kpi.should.n ? <Pill tone="brand" onClick={() => { setBFilter('should'); setStage('all'); resnapshot() }} title="The billable model says these should bill the owner and they are still $0 — click to see them">{kpi.should.n} should bill</Pill> : null}
         {kpi.flagged.n ? <Pill tone="amber" title={'Flagged and not final-approved: ' + money(kpi.flagged.$) + '. Amber edge on a row = over $150. A flag never blocks approval.'}>{kpi.flagged.n} flagged</Pill> : null}
+        <OwnersNow onDone={reload} />
         {data.missingDetail ? <Pill tone="amber" title="Tasks in this month that never had billing detail pulled — their cost lines may be missing. The nightly pull catches up on its own.">{data.missingDetail} no detail</Pill> : null}
       </LeanHead>
 
@@ -1461,4 +1464,14 @@ export function BillingReview() {
 
     </div>
   )
+}
+
+/** Pull owners from Guesty now (owners otherwise refresh twice a day), then reload the month. */
+function OwnersNow({ onDone }: { onDone: () => void }) {
+  const [st, setSt] = useState<'idle' | 'busy' | 'done' | 'err'>('idle')
+  const go = async () => {
+    setSt('busy')
+    try { const j = await fetch('/api/billing/owners', { method: 'POST' }).then(r => r.json()); setSt(j.ok ? 'done' : 'err'); if (j.ok) onDone() } catch { setSt('err') }
+  }
+  return <Pill tone={st === 'err' ? 'rose' : 'slate'} onClick={st === 'busy' ? undefined : go} title="Owners come from Guesty twice a day. After an owner is fixed in Guesty, pull them now so No owner clears.">{st === 'busy' ? 'Pulling owners…' : st === 'done' ? 'Owners pulled' : st === 'err' ? 'Owner pull failed' : 'Pull owners now'}</Pill>
 }

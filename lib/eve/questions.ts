@@ -24,6 +24,7 @@
 //   "why does she believe that" is always answerable — which is the difference between a system you
 //   can correct and one you have to argue with.
 import 'server-only'
+import { hasContext } from './item-context'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { lc } from './ctx'
 import { saveMemory, personSource, STAFF_MAX_WEIGHT } from './memory'
@@ -199,6 +200,8 @@ export async function tidyQuestions(): Promise<{ folded: number; offTopic: numbe
   return out
 }
 
+export { hasContext, questionOrigin } from './item-context'
+
 export async function askQuestion(input: {
   question: string; why?: string; scope?: string; kind?: string; evidence?: any; source?: string
   /**
@@ -216,6 +219,11 @@ export async function askQuestion(input: {
   // A question with no consequence is curiosity, and curiosity does not get to interrupt anyone.
   const why = String(input.why || '').trim().slice(0, 500)
   if (!why) return { ok: false, error: 'Say what you would do differently if you knew. A question that changes nothing does not get asked.' }
+
+  // NO QUESTION WITHOUT CONTEXT (Jon, 2026-12-09: "sometimes you ask a question but no context"). It must say
+  // what it is about (a unit, building or guest, by scope or evidence) or where it came from (a source, a
+  // link, a channel). "Which units is Ernesto proposing?" with neither is unanswerable by anyone not in the room.
+  if (!hasContext(input)) return { ok: false, error: 'Not asked: say what it is about (unit, building or guest) or where it came from (the message, channel or link).' }
 
   // ONLY THE THREE TOPICS, AND THE PLAYBOOK AS ONE QUESTION (owner, 2026-11-10 — see the note above).
   const topic = questionTopic({ question, why, kind: input.kind, evidence: input.evidence })
@@ -288,7 +296,8 @@ export async function askQuestion(input: {
       // (evidence.what_i_will_assume) so an unanswered one still lets her act.
       kind: ['gap', 'verify', 'conflict', 'plan'].includes(String(input.kind)) ? String(input.kind) : 'gap',
       evidence,
-      source: ['eve', 'review'].includes(String(input.source)) ? String(input.source) : 'system',
+      // A Slack room is kept as the source ('slack:#channel'), so the card can say where it was heard.
+      source: ['eve', 'review'].includes(String(input.source)) || /^slack:#?[\w-]{1,80}$/.test(String(input.source || '')) ? String(input.source) : 'system',
     }).select('id').maybeSingle()
     if (error) return { ok: false, error: error.message.slice(0, 200) }
     return { ok: true, id: (data as any)?.id }
@@ -296,7 +305,7 @@ export async function askQuestion(input: {
 }
 
 /** What a list row needs and nothing else: no answer fields, and of the evidence only the one line the row prints. */
-const SLIM_COLS = 'id,question,why,scope,kind,status,asked_count,source,created_at,what_i_will_assume:evidence->>what_i_will_assume,link:evidence->>link'
+const SLIM_COLS = 'id,question,why,scope,kind,status,asked_count,source,created_at,what_i_will_assume:evidence->>what_i_will_assume,link:evidence->>link,unit:evidence->>unit,guest:evidence->>guest,speaker:evidence->>speaker,quote:evidence->>quote,channel_name:evidence->>channel_name'
 
 export async function listQuestions(status = 'open', limit = 60, opts: { slim?: boolean } = {}): Promise<EveQuestion[]> {
   const db = supabaseAdmin()
@@ -304,10 +313,10 @@ export async function listQuestions(status = 'open', limit = 60, opts: { slim?: 
     let s = db.from('eve_questions').select(SLIM_COLS)
     if (status !== 'all') s = s.eq('status', status)
     const { data } = await s.order('asked_count', { ascending: false }).order('updated_at', { ascending: false }).limit(Math.min(limit, 200))
-    return ((data || []) as any[]).map(({ what_i_will_assume, link, ...r }) => ({
-      ...r, memory_id: null, answer: null, answered_by: null, answered_at: null,
-      evidence: what_i_will_assume || link ? { ...(what_i_will_assume ? { what_i_will_assume } : {}), ...(link ? { link } : {}) } : null,
-    })) as any
+    return ((data || []) as any[]).map(({ what_i_will_assume, link, unit, guest, speaker, quote, channel_name, ...r }) => {
+      const ev = Object.fromEntries(Object.entries({ what_i_will_assume, link, unit, guest, speaker, quote, channel_name }).filter(([, v]) => v))
+      return { ...r, memory_id: null, answer: null, answered_by: null, answered_at: null, evidence: Object.keys(ev).length ? ev : null }
+    }) as any
   }
   let q = db.from('eve_questions').select('*')
   if (status !== 'all') q = q.eq('status', status)

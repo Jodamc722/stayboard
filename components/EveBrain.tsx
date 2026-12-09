@@ -229,7 +229,7 @@ function NeedRow({ n, isAdmin, canEdit, busy, act }: { n: Need; isAdmin: boolean
         </> : null}
         {n.source === 'loop' && canEdit ? <>
           <IconBtn title="It got done — close it" tone="ok" onClick={() => act(n, 'close')} disabled={busy}><Check size={14} /></IconBtn>
-          <IconBtn title="Not a real loop" tone="bad" onClick={() => act(n, 'dismiss')} disabled={busy}><X size={14} /></IconBtn>
+          <IconBtn title="Don't follow this" tone="bad" onClick={() => act(n, 'dismiss')} disabled={busy}><X size={14} /></IconBtn>
         </> : null}
       </>}>
       <Context n={n} />

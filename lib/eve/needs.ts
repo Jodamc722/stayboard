@@ -46,6 +46,14 @@ export type Need = {
   /** loops only */
   loopKind?: string
   owner?: string | null
+  /** loops only: where it was heard and who said it, for the context card (2026-12-09). */
+  raisedBy?: string | null
+  channelName?: string | null
+  building?: string | null
+  guest?: string | null
+  quote?: string | null
+  vendorRoom?: boolean
+  small?: boolean
   /** Older copies of the same proposal — declined along with this one when it is decided. */
   dupes?: string[]
   /** loops only: Eve's investigation (lib/eve/investigate) — how she tied it to a task, how sure. */
@@ -284,6 +292,8 @@ export async function loadNeeds(): Promise<{ needs: Need[]; partial: boolean }> 
       evidence: [], links, reservationId, listingId, unit: l.unit || null,
       urgency, urgencyWhy: l.urgent ? 'marked urgent' : late ? 'past its limit' : '', filedAt: str(l.first_seen), group: null, by: 'slack', status: 'open',
       loopKind: str(l.kind), owner: l.owner_name || null,
+      raisedBy: ev.who ? str(ev.who) : null, channelName: l.channel_name ? str(l.channel_name) : null, building: l.building ? str(l.building) : null,
+      guest: ev.guest ? str(ev.guest) : null, quote: ev.text ? clip(str(ev.text), 300) : null, vendorRoom: !!(ev.vendor_room || l.vendor_room), small: ev.weight === 'small',
       investigation: inv ? { method: str(inv.method), confidence: Number(inv.confidence) || 0, reasoning: str(inv.reasoning), taskId: inv.taskId || null, glitchId: inv.glitchId || null, stillOpen: inv.stillOpen || null, nextStep: inv.nextStep || null, unit: inv.unit || null, pinned: !!ev.taskId } : null,
     })
   }
