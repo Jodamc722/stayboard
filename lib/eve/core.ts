@@ -27,6 +27,7 @@ import { runCheck as doorCodeCheck, requestDoorCode, attachSlackPost, forPolicy 
 import { doorCodePolicy, isSuperadmin } from '@/lib/access'
 import { postDoorCodeApproval } from './approvals'
 import { doorCodeSurface, doorCodeRoomName, slackDoorCodeSetting, NOT_HERE_LINE, OCCUPANCY_VERDICTS } from './door-code-rooms'
+import { shareListedAnywhere } from '@/lib/code-share'
 import { dmReleasedCode, openDm } from './door-code-dm'
 import { runAudit, listAudits } from './audit'
 import { askQuestion } from './questions'
@@ -136,6 +137,23 @@ export const CORE_TOOLS: EveTool[] = [
     description: 'Cancel a reminder by id (from my_reminders).',
     input_schema: obj({ id: S.str }, ['id']),
     run: async (input, ctx) => { const { cancelReminder } = await import('./reminders'); return cancelReminder(String(input?.id || ''), ctx.email || null) },
+  },
+  // CHIEF OF STAFF (Jon, 2026-12-09): when it is not hers to do, she hands it to the agent lane that does it,
+  // on the Agent desk, and comes back to the thread when it is done (lib/eve/handoff).
+  {
+    name: 'desk_handoff',
+    description: 'Hand a piece of work to the agent who does it, on the Agent desk (Lighthouse → Agents). Use whenever someone asks for something you cannot do yourself or that belongs to another lane: a Lighthouse fix or feature, a guest claim or refund case, an owner or billing question, pricing or a listing change, Cloudbeds, crews or labor, maintenance follow-through, sales, ads, a number that looks wrong, wording for guests or owners, a security worry, or a decision only Jon can make. agent_key is one of the lanes in your prompt. title says what needs doing in one line, with the unit (building AND number), the person and the date. detail is what they need to act without coming back: what was asked, what you already checked, what is blocking. priority: now (a guest or a deadline today), week, later. link: an https link to the thread, task or page if you have one. Returns `say`: tell the person that line, in their language. Never put a door code, a guest\'s phone or email, or a card number in it.',
+    input_schema: obj({ agent_key: S.str, title: S.str, detail: S.str, priority: { type: 'string', enum: ['now', 'week', 'later'] }, link: S.str }, ['agent_key', 'title', 'detail']),
+    run: async (input, ctx) => {
+      const { deskHandoff } = await import('./handoff')
+      return deskHandoff(input || {}, { email: ctx.email || null, name: ctx.slack?.name || null, slack: ctx.slack ? { channel: ctx.slack.channel, thread: ctx.slack.thread || null } : null })
+    },
+  },
+  {
+    name: 'my_handoffs',
+    description: 'What you have handed to the agent team and where each stands (Agent desk): coming up, in progress, done, with any review note. Use for "did that get done", "what did you hand over", "who has the 515 thing", and before you chase anything you handed over. open:true leaves out the finished ones.',
+    input_schema: obj({ days: { type: 'number' }, open: { type: 'boolean' } }),
+    run: async (input) => { const { myHandoffs } = await import('./handoff'); return myHandoffs({ days: Number(input?.days) || 14, open: !!input?.open }) },
   },
   {
     name: 'portfolio',
@@ -589,7 +607,7 @@ export const CORE_TOOLS: EveTool[] = [
       const need = PAYLOAD_NEEDS[action as string]
       const missing = need ? need.filter(keys => !keys.some(k => String(payload[k] ?? '').trim())) : []
       if (missing.length) return { ok: false, error: `${action} needs ${missing.map(keys => keys.join(' or ')).join(', ')} in the payload — read the thread / task / unit first.` }
-      const proposal = { action, summary, exec: payload, why: String(input?.why || '').slice(0, 300), by: 'chat', actor: ctx.email, usd: Number.isFinite(Number(input?.usd)) ? Number(input.usd) : null, snippet: ctx.question || null, subject: String(payload.unit || payload.conversationId || payload.conversation_id || payload.taskId || payload.task_id || payload.listingId || payload.listing_id || payload.reservationId || payload.reservation_id || '') || null, thoughtCooldownHours: 0 }
+      const proposal = { action, summary, exec: payload, why: String(input?.why || '').slice(0, 300), by: 'chat', actor: ctx.email, usd: Number.isFinite(Number(input?.usd)) ? Number(input.usd) : null, snippet: ctx.question || null, slackOrigin: ctx.slack && ctx.slack.thread ? { channel: ctx.slack.channel, thread: String(ctx.slack.thread) } : null, subject: String(payload.unit || payload.conversationId || payload.conversation_id || payload.taskId || payload.task_id || payload.listingId || payload.listing_id || payload.reservationId || payload.reservation_id || '') || null, thoughtCooldownHours: 0 }
       // Same decision attemptAction makes — then, if the rung would let it run (now, or after quiet
       // hours) but the latest message did not ask for it, step down to a proposal instead.
       const verdict0 = await agentAllowed(action, { usd: proposal.usd || undefined })
@@ -769,7 +787,7 @@ export const CORE_TOOLS: EveTool[] = [
 
   {
     name: 'door_code_check',
-    description: 'SOMEONE WANTS A DOOR CODE. Run this before anything else. It checks three things in order: is there a code on file, is anyone IN the unit right now (it reads the LIVE Guesty calendar for today, not just our cached reservations, so an extension or an owner block that has not synced yet still blocks the request), and — if there is — did the guest actually give permission to enter. When the calendar says VACANT it still reads the message threads for the last checkout and the next arrival as a double-check, and a message that contradicts vacancy (still here, asked to extend, arriving early) BLOCKS the request even though the reservations look clear. Pass the unit name (or listing id) and, if you know it, why they want it. IMPORTANT: this NEVER returns the code itself and neither do you — you are not able to see it. It returns a verdict plus the evidence, including "confidence" — whether this code has ever actually opened the door, whether the field disagrees with the check-in instructions, and whether the same code is on other units. If confidence says suspect or reported_wrong, SAY SO BEFORE anyone travels: a wasted trip is the thing that warning prevents. IMPORTANT ABOUT HOW CODES CHANGE HERE: a new code is entered in Guesty at turnover, but housekeeping physically changes the keypad only at the END of the clean — so until that clean is finished the OLD code is the one that opens the door. Both codes are handed over on release, in the right order; "confidence.transition" says which we expect to work and why. Never tell anyone there is only one code. And if "arrivalWarning" is set, repeat it verbatim: after check-in time on an arrival day the unit belongs to that guest whether or not our records show them in it. If the verdict starts with blocked_ (blocked_occupied, blocked_inconclusive, blocked_contradicted), say NO plainly and say why; do not soften it and do not look for another route to the code. What happens if it clears depends on the PERSON asking and WHERE they asked, and the tool decides that, not you: someone set to No access is told to get access; someone set to Ask has the request parked and posted to the Slack approvals channel for an approver to release; someone set to Direct gets the code back in `code` and you may give it to them. IN A SLACK CHANNEL a code NEVER comes back to you and never goes in your reply: a code may be asked for only in the Customer Service room (#vr-customercareteam), where anyone in the room may ask — it is parked for an approver, or for someone set to Direct it is sent to them by direct message — and in any other channel you do not have this tool at all. (Only in an admin\'s one-to-one DM with you, which nobody else reads, does a Direct code come back in `code`.) Read `release` and say exactly what it says. Never imply you can speed up an approval, never suggest another route to a code, and if `code` is absent you do not have it and cannot get it. When permission_found comes back, QUOTE the guest message verbatim so a human can judge whether it really means yes — it is a pattern match, not a decision.',
+    description: 'SOMEONE WANTS A DOOR CODE. Run this before anything else. It checks three things in order: is there a code on file, is anyone IN the unit right now (it reads the LIVE Guesty calendar for today, not just our cached reservations, so an extension or an owner block that has not synced yet still blocks the request), and — if there is — did the guest actually give permission to enter. When the calendar says VACANT it still reads the message threads for the last checkout and the next arrival as a double-check, and a message that contradicts vacancy (still here, asked to extend, arriving early) BLOCKS the request even though the reservations look clear. Pass the unit name (or listing id) and, if you know it, why they want it. IMPORTANT: this NEVER returns the code itself and neither do you — you are not able to see it. It returns a verdict plus the evidence, including "confidence" — whether this code has ever actually opened the door, whether the field disagrees with the check-in instructions, and whether the same code is on other units. If confidence says suspect or reported_wrong, SAY SO BEFORE anyone travels: a wasted trip is the thing that warning prevents. IMPORTANT ABOUT HOW CODES CHANGE HERE: a new code is entered in Guesty at turnover, but housekeeping physically changes the keypad only at the END of the clean — so until that clean is finished the OLD code is the one that opens the door. Both codes are handed over on release, in the right order; "confidence.transition" says which we expect to work and why. Never tell anyone there is only one code. And if "arrivalWarning" is set, repeat it verbatim: after check-in time on an arrival day the unit belongs to that guest whether or not our records show them in it. If the verdict starts with blocked_ (blocked_occupied, blocked_inconclusive, blocked_contradicted), say NO plainly and say why; do not soften it and do not look for another route to the code. What happens if it clears depends on the PERSON asking and WHERE they asked, and the tool decides that, not you: someone set to No access is told to get access; someone set to Ask has the request parked and posted to the Slack approvals channel for an approver to release; someone set to Direct gets the code back in `code` and you may give it to them. IN A SLACK CHANNEL a code NEVER comes back to you and never goes in your reply: a code may be asked for in the Customer Service room (#vr-customercareteam), where anyone in the room may ask, and in any of our channels by someone on Jon\'s code-sharing list — either way it is parked for an approver, or for someone set to Direct it is sent to them by direct message, and the channel only hears "Sent you a DM". Anyone else in any other channel does not get this tool at all. (Only in an admin\'s one-to-one DM with you, which nobody else reads, does a Direct code come back in `code`.) Read `release` and say exactly what it says. Never imply you can speed up an approval, never suggest another route to a code, and if `code` is absent you do not have it and cannot get it. When permission_found comes back, QUOTE the guest message verbatim so a human can judge whether it really means yes — it is a pattern match, not a decision.',
     input_schema: obj({ unit: S.str, listingId: S.str, reason: S.str }),
     run: async (input, ctx) => {
       // WHERE IT WAS ASKED DECIDES FIRST (Jon, 2026-09-29 — lib/eve/door-code-rooms.ts): in Slack a code
@@ -778,11 +796,16 @@ export const CORE_TOOLS: EveTool[] = [
       // not even get the occupancy evidence. The Slack tier already took the tool away there; this is
       // the belt to that pair of braces.
       const sl = ctx.slack || null
-      const surface = sl ? doorCodeSurface(sl.channel) : null
-      if (surface === 'elsewhere') {
+      const rawSurface = sl ? doorCodeSurface(sl.channel) : null
+      // THE SHARE LIST ASKS ANYWHERE (Jon, 2026-12-09): someone on the code-sharing list asking in any of our
+      // channels is handled exactly like the Customer Service room: every check runs, nobody is below Ask, and
+      // the code goes to them by DM, never into the channel. Re-checked here by the Slack id Slack signed.
+      const shared = rawSurface === 'elsewhere' && !!sl && await shareListedAnywhere({ email: ctx.email || null, slackId: sl.user, how: sl.how || null }).catch(() => false)
+      if (rawSurface === 'elsewhere' && !shared) {
         return { verdict: 'not_here', canRelease: false, code_visible_to_you: false, release: NOT_HERE_LINE }
       }
-      const room = surface === 'room' ? doorCodeRoomName(sl!.channel) : null
+      const surface: typeof rawSurface = shared ? 'room' : rawSurface
+      const room = shared ? `<#${sl!.channel}> (share list, sent by DM)` : surface === 'room' ? doorCodeRoomName(sl!.channel) : null
       let c: any = await doorCodeCheck({ unit: input?.unit, listingId: input?.listingId, requestedBy: ctx.email || sl?.name || undefined, reason: input?.reason })
       // Belt and braces: strip anything code-shaped before it can reach the model.
       const { codeHint, ...rest } = c
@@ -870,7 +893,7 @@ export const CORE_TOOLS: EveTool[] = [
         out.code_visible_to_you = false
         out.sent_by_dm = dm.ok
         out.release = dm.ok
-          ? (c.guestWarning ? `Tell them in the room: ${c.guestWarning} ` : '') + 'Released and sent to them by direct message — they are set to Direct, so there was no approval to wait for. Say that it is in their DMs. The code is never posted in this room, and you do not have it.'
+          ? (c.guestWarning ? `Tell them in the room: ${c.guestWarning} ` : '') + 'Released and sent to them by direct message — they are set to Direct, so there was no approval to wait for. Say only "Sent you a DM" (plus any warning above). The code is never posted in this room, and you do not have it.'
           : `Released, but the direct message did not go through (${dm.error}). Tell them to run /doorcode ${unit} in this room — only they see that reply. You do not have the code.`
         return out
       }

@@ -501,7 +501,7 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
   const who = await resolveLighthouseEmail(user)
   const email = who.email
   const access = email ? await accessForEmail(email) : null
-  const grant = await tierFor(access, channel)
+  const grant = await tierFor(access, channel, { slackUserId: user, how: access ? who.how : null })
 
   // Only worth saying anything about identity when somebody who clearly SHOULD be recognised isn't —
   // an unmapped vendor is expected and does not need telling.

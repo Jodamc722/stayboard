@@ -87,6 +87,14 @@ export async function POST(req: NextRequest) {
   const o0 = Date.now()
   const outcomes = await checkOutcomes().catch((e: any) => ({ checked: 0, updated: 0, byOutcome: {}, error: String(e?.message || e).slice(0, 160) }))
   if (outcomes.checked || outcomes.error) recordRun({ name: 'eve-outcomes', ok: !outcomes.error, itemCount: outcomes.updated, detail: outcomes, error: outcomes.error || null, ms: Date.now() - o0 })
+  // HER HANDOFFS COME BACK (Jon, 2026-12-09; lib/eve/handoff). Work she put on the Agent desk from a Slack
+  // thread gets a "Done: …" in that thread once the desk shows it done. Never fails the run.
+  {
+    const h0 = Date.now()
+    const { announceDoneHandoffs } = await import('@/lib/eve/handoff')
+    const h = await announceDoneHandoffs().catch((e: any) => ({ announced: 0, open: 0, dropped: 0, error: String(e?.message || e).slice(0, 160) } as any))
+    if (h.announced || h.error) recordRun({ name: 'eve-handoffs', ok: !h.error, itemCount: h.announced, detail: h, error: h.error || null, ms: Date.now() - h0 })
+  }
   // SHE LEARNS FROM THE REPLY THE TEAM SENT (Jon, 2026-12-02; lib/eve/draft-grade). Each reply she
   // drafted is graded against what a person then sent in that thread, and a reply that differed is
   // turned into at most four unconfirmed lessons a run. ?learn=0 skips it. Never fails the run.

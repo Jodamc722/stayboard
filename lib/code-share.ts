@@ -51,6 +51,18 @@ export async function mayShareCode(who: Asker, building: string | null, opts: { 
   return { allowed: !on, enforced: on, reason: on ? 'Not on the code-sharing list. Ask your manager.' : 'Not on the code-sharing list (not enforced yet).' }
 }
 
+/**
+ * Is this Slack asker on the list, for asking in any channel (lib/eve/door-code-rooms 'shared')? Always strict:
+ * the list applies whatever the enforce switch says. A Slack id row matches by the id Slack signed; an email
+ * row counts only when the login was not matched on a display name (anyone can rename themselves "Jon").
+ */
+export async function shareListedAnywhere(who: { email?: string | null; slackId?: string | null; how?: string | null }): Promise<boolean> {
+  const email = who.how === 'name' ? null : (who.email || null)
+  if (!email && !who.slackId) return false
+  const r = await mayShareCode({ email, slackId: who.slackId || null }, null, { strict: true }).catch(() => null)
+  return !!(r && r.allowed && r.enforced)
+}
+
 export async function logCodeShare(row: { agent: string; asker?: string | null; askerName?: string | null; listingId?: string | null; unit?: string | null; kind?: string | null; channel?: string | null; allowed: boolean; reason?: string | null }): Promise<void> {
   try {
     await supabaseAdmin().from('code_share_log').insert({

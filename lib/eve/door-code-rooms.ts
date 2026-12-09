@@ -86,17 +86,26 @@ export function isSlackUserId(id: unknown): boolean {
  * (Users & admin → People → Door codes) never got as far as being read in a DM: Eve did not have the
  * tool. Now the person's own setting opens their DM. An unrecognised Slack person is still never.
  */
-export function doorCodeAccessFor(input: { channelId: unknown; tier: 'admin' | 'staff' | 'vendor'; vendorRoom?: boolean; personal?: DoorCodeSetting }): 'room' | 'dm' | 'never' {
+/**
+ * THE SHARE LIST ASKS ANYWHERE, AND IT GOES BY DM (Jon, 2026-12-09: "If i ask for door code it should send to me
+ * in dms. Or if the team i approved should send"). Eve refused Jon four times in team channels. Now someone on
+ * the code-sharing list (lib/code-share, matched by Slack id, or by a login not matched on name alone) may ask
+ * in any of our channels: 'shared'. Every check still runs (occupancy, guest permission, their own Direct / Ask
+ * setting, approvals), and the code never goes in the channel: it goes to them by direct message. A
+ * vendor-run room stays 'never', whoever asks.
+ */
+export function doorCodeAccessFor(input: { channelId: unknown; tier: 'admin' | 'staff' | 'vendor'; vendorRoom?: boolean; personal?: DoorCodeSetting; shareListed?: boolean }): 'room' | 'dm' | 'shared' | 'never' {
   if (input.vendorRoom) return 'never'
   const surface = doorCodeSurface(input.channelId)
   if (surface === 'room') return 'room'
+  if (surface === 'elsewhere' && input.shareListed && input.tier !== 'vendor') return 'shared'
   if (surface === 'dm' && input.tier === 'admin') return 'dm'
   if (surface === 'dm' && input.tier === 'staff' && (input.personal === 'direct' || input.personal === 'ask')) return 'dm'
   return 'never'
 }
 
 /** The one line said wherever a code cannot be asked for. */
-export const NOT_HERE_LINE = `Door codes are never asked for in this channel — Customer Service requests them in ${DOOR_CODE_ROOM_NAMES}, and the code goes to whoever asked, privately.`
+export const NOT_HERE_LINE = `I can't share door codes here. Ask in ${DOOR_CODE_ROOM_NAMES} and the team will send it to you privately.`
 
 // ---- A guest in the unit is a WARNING for the people Jon approved, not a wall (2026-12-07) ----------------
 //

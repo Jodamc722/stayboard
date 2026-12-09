@@ -38,7 +38,8 @@ import 'server-only'
 import type { Access } from '@/lib/access'
 import { isSuperadmin, doorCodePolicy } from '@/lib/access'
 import { getSlackRules, EVE_CHANNELS, type RoutingGroup } from '@/lib/slack-rules'
-import { doorCodeAccessFor, doorCodeRoomName, DOOR_CODE_ROOM_NAMES } from './door-code-rooms'
+import { doorCodeAccessFor, doorCodeRoomName, doorCodeSurface, DOOR_CODE_ROOM_NAMES } from './door-code-rooms'
+import { shareListedAnywhere } from '@/lib/code-share'
 import { mayAskForTasks, TASK_ASK_ACTIONS } from './task-askers'
 
 export type SlackTier = 'admin' | 'staff' | 'vendor'
@@ -75,7 +76,7 @@ export type TierGrant = {
    * two Customer Service rooms, where anyone may ask (the code still goes to them privately); 'dm' —
    * an admin's one-to-one DM; 'never' — every other channel, whoever asks.
    */
-  doorCodes: 'room' | 'dm' | 'never'
+  doorCodes: 'room' | 'dm' | 'shared' | 'never'
   /** '#vr-customercareteam' when doorCodes is 'room'. */
   doorCodeRoom?: string | null
 }
@@ -185,18 +186,23 @@ export async function isEveRoom(channelId: string): Promise<boolean> {
  * switched on for door codes. A vendor-run room never gets
  * it, whatever it is configured as — a misconfigured routing group must not open a door.
  */
-function enforceDoorCodes(g: TierGrant, channelId: string, access: Access | null): TierGrant {
+function enforceDoorCodes(g: TierGrant, channelId: string, access: Access | null, shareListed = false): TierGrant {
   // The person's own setting opens their one-to-one DM (2026-12-07); an unmatched Slack person has none.
   const personal = access && access.email ? doorCodePolicy(access) : 'off'
-  const doorCodes: TierGrant['doorCodes'] = doorCodeAccessFor({ channelId, tier: g.tier, vendorRoom: g.vendorRoom, personal })
+  const doorCodes: TierGrant['doorCodes'] = doorCodeAccessFor({ channelId, tier: g.tier, vendorRoom: g.vendorRoom, personal, shareListed })
   const deny = g.denyTools.filter(t => ENTRY_TOOLS.indexOf(t) < 0)
   if (doorCodes === 'never') deny.push(...ENTRY_TOOLS)
   else deny.push('door_code')   // the retired tool name stays shut
   return { ...g, denyTools: deny, doorCodes, doorCodeRoom: doorCodes === 'room' ? doorCodeRoomName(channelId) : null }
 }
 
-export async function tierFor(access: Access | null, channelId: string): Promise<TierGrant> {
-  return enforceDoorCodes(enforceDirect(await baseTierFor(access, channelId)), channelId, access)
+export async function tierFor(access: Access | null, channelId: string, asker?: { slackUserId?: string | null; how?: string | null }): Promise<TierGrant> {
+  const g = enforceDirect(await baseTierFor(access, channelId))
+  // The share list may ask in any of our channels (Jon, 2026-12-09); looked up only where it can matter.
+  const listed = !g.vendorRoom && doorCodeSurface(channelId) === 'elsewhere'
+    ? await shareListedAnywhere({ email: access?.email || null, slackId: asker?.slackUserId || null, how: asker?.how || null }).catch(() => false)
+    : false
+  return enforceDoorCodes(g, channelId, access, listed)
 }
 
 async function baseTierFor(access: Access | null, channelId: string): Promise<TierGrant> {
@@ -255,7 +261,7 @@ async function baseTierFor(access: Access | null, channelId: string): Promise<Ti
     // One of ours who runs the field, asking in a vendor's room: everything read out stays as
     // narrow as for anyone here, but they may still have a task made (for this room's buildings).
     taskAsker: taskAsker && vendorRoom, actOnly: taskAsker && vendorRoom ? TASK_ASK_ACTIONS.slice() : null,
-    denyTools: ADMIN_ONLY.concat(GUEST_TOOLS, VENDOR_ALSO, VENDOR_ROOM_TOOLS, LINK_TOOLS, HEAVY_TOOLS, REMINDER_TOOLS, ['remember', 'recommend', 'ask_jon', 'close_item', 'audit_status']),
+    denyTools: ADMIN_ONLY.concat(GUEST_TOOLS, VENDOR_ALSO, VENDOR_ROOM_TOOLS, LINK_TOOLS, HEAVY_TOOLS, REMINDER_TOOLS, ['remember', 'recommend', 'ask_jon', 'close_item', 'audit_status', 'desk_handoff', 'my_handoffs']),
     memoryWeightCap: 0,
     group,
     vendorRoom,
@@ -331,6 +337,9 @@ Not in this room: dollar amounts, guest contact details, and anything portfolio-
 function doorCodeNote(g: TierGrant): string {
   if (g.doorCodes === 'dm' && g.tier === 'staff') return `DOOR CODES: this is a private one-to-one message and Jon has switched this person on for door codes. If they ask for one, run door_code_check with the unit (and why, if they said) and report exactly what it returns: the checks and their own setting decide, not you.`
   if (g.doorCodes === 'dm') return ''
+  if (g.doorCodes === 'shared') {
+    return `DOOR CODES: the person asking is on Jon's code-sharing list, so they may ask for a code in any channel. If they do, run door_code_check with the unit (and why, if they said). It goes to them by direct message, never into this channel: say in one line what the tool's "release" says (usually "Sent you a DM"), plus any guest-in-unit warning it gives. Never repeat, hint at or guess a code here.`
+  }
   if (g.doorCodes === 'room') {
     return `DOOR CODES: this is ${g.doorCodeRoom || 'the Customer Service room'} — the one room where a door code may be asked for (Jon's rule). If someone here asks for one, run door_code_check with the unit (and why, if they said). The code is NEVER posted in this room, not even for Jon: if the checks clear it goes to an approver and then to the person who asked by direct message, and someone set to Direct gets it by DM straight away. Say what the tool's "release" says in one line; never repeat, hint at or guess a code.`
   }
