@@ -59,7 +59,23 @@ async function run(req: NextRequest) {
   let garden: any = outOfTime
   if (left() > MIN_STEP_MS) {
     garden = null
-    try { if (!(await tooSoon('garden-sync', 20))) garden = await receipted('garden-sync', () => syncGarden(), r => ({ itemCount: r.reservations ?? 0, detail: { rooms: r.rooms, cleans: r.cleans, errors: r.errors } })) } catch (e) { garden = { error: String((e as any)?.message || e).slice(0, 120) } }
+    // TIME-BOXED (2026-12-09): the Garden sync also runs the calendar-link safety net and audit against
+    // Cloudbeds, and on a rate-limited day it ran past the function limit, killing the whole run with no
+    // receipt. It now gets what is left minus a reserve for the comment sweep, and never more than 120s.
+    const box = Math.min(120_000, left() - MIN_STEP_MS)
+    try {
+      if (!(await tooSoon('garden-sync', 20))) {
+        // Past the box the sync is abandoned, not finished: Vercel can freeze or end the function once
+        // the response is sent. The next run (20 minutes on) picks it up.
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          garden = await Promise.race([
+            receipted('garden-sync', () => syncGarden(), r => ({ itemCount: r.reservations ?? 0, detail: { rooms: r.rooms, cleans: r.cleans, errors: r.errors } })),
+            new Promise(res => { timer = setTimeout(() => res({ skipped: `Garden sync cut off after ${Math.round(box / 1000)}s — the next run picks it up` }), box) }),
+          ])
+        } finally { if (timer) clearTimeout(timer) }
+      }
+    } catch (e) { garden = { error: String((e as any)?.message || e).slice(0, 120) } }
   }
   // Field replies written inside Breezeway come back into the app threads and notify whoever
   // is following that task. Best effort - a comment failure must never fail the task mirror.

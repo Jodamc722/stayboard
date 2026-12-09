@@ -76,7 +76,7 @@ export const IDENTITIES: Record<string, Identity> = {
     key: 'nye', name: 'New Year’s Eve',
     expect: 'Midnight black and champagne gold, sparkle, fireworks, the countdown, a toast.',
     ours: 'Fireworks over the bay, the skyline at night, rooftops and balconies, then a slow first morning of the year in the sun.',
-    palette: { night: '#0B0B0D', coal: '#17171C', champagne: '#EBD6A6', gold: '#C9A45C', white: '#FFFFFF', blush: '#F0C7B4' },
+    palette: { night: '#0B0B0D', coal: '#17171C', champagne: '#EBD6A6', gold: '#D2B077', white: '#FFFFFF', blush: '#F0C7B4' },
     type: 'display: Bricolage Grotesque 800, tight · displayAccent: Fraunces 500 italic in champagne · label: Instrument Sans 600, tracked capitals',
     motifs: '"rays" (a deco fan opening behind a photograph or the mark), "firework" bursts that open once over a dark ground, "sparkle", a "star". The mark wears "sparkle". Gold is welcome here: it is the season for it.',
     motion: 'Countdown. Crisp pushes, a fan that opens, one or two fireworks that burst once and are gone. Fast in, then hold.',
@@ -120,15 +120,15 @@ Object.assign(IDENTITIES, {
   ownerstory: {
     key: 'ownerstory', name: 'For owners',
     expect: 'A serious, premium management company: calm, exact, black and white with one warm accent.',
-    ours: 'Stay manages 500+ units for a 15% fee, lists them on 40+ platforms (Airbnb, Vrbo, Booking.com, Expedia, Marriott, Blueground, stay-hospitality.com), with a local team and 24/7 guest support. March is the peak month. Owners talk to Nick Carline, 651.200.8283.',
+    ours: 'Stay manages 450+ units for a 15% fee, lists them on 40+ platforms (Airbnb, Vrbo, Booking.com, Expedia, Marriott, Blueground, stay-hospitality.com), with a local team and 24/7 guest support. March is the peak month. Owners talk to Nick Carline, 651.200.8283.',
     palette: { black: '#000000', coal: '#161616', white: '#FFFFFF', paper: '#F4F1EA', gold: '#D2B077', slate: '#5B6470' },
     type: 'display: Bricolage Grotesque 800, tight · displayAccent: Fraunces 500 italic in gold · label: Instrument Sans 600, tracked capitals',
-    motifs: 'No props. Large numerals as design ("15%", "500+"), hairlines that draw, a thin frame round a photograph, the channel names set as a clean list.',
+    motifs: 'No props. Large numerals as design ("15%", "450+"), hairlines that draw, a thin frame round a photograph, the channel names set as a clean list.',
     motion: 'Measured. Lines draw, numbers arrive once and hold, pushes between grounds. Nothing bounces.',
     never: 'Any number that is not in the facts above, guarantees of income, "passive income", "in seconds", "CCS", clip-art charts, a tint over a photograph.',
     looks: ['stay-black', 'gallery-white'], logoDress: 'none', music: 'backbay',
     subjects: ['exterior', 'living room', 'ocean view', 'kitchen', 'pool', 'bedroom', 'city view'],
-    territories: ['The numbers, plainly: 15%, 500+ units, 40+ platforms', 'Your place, looked after: a local team and 24/7 guest support', 'Priced for the dates that matter: March, the holidays, the big events'],
+    territories: ['The numbers, plainly: 15%, 450+ units, 40+ platforms', 'Your place, looked after: a local team and 24/7 guest support', 'Priced for the dates that matter: March, the holidays, the big events'],
   },
   team: {
     key: 'team', name: 'Team (internal)',
@@ -198,7 +198,7 @@ export const LENGTHS = [6, 10, 15, 20, 30]
 
 /** The facts a piece may state (Jon's standing sales facts and wording). */
 export const SALES_FACTS = `- 15% management fee (owner pieces only, and only when the brief asks for the fee).
-- 500+ units managed. Listed on 40+ platforms; when "40+" is used, name them: Airbnb, Vrbo, Booking.com, Expedia, Marriott, Blueground, stay-hospitality.com.
+- 450+ units managed. Listed on 40+ platforms; when "40+" is used, name them: Airbnb, Vrbo, Booking.com, Expedia, Marriott, Blueground, stay-hospitality.com.
 - "A local team and 24/7 guest support" (say it this way; never "CCS", never "Customer Care Team", never that anyone picks up at 2 a.m.; issues are resolved quickly, never "in seconds").
 - March is the peak month. Winter is strong, but the peak is March.
 - Guests book at stay-hospitality.com. Owners talk to Nick Carline, 651.200.8283.

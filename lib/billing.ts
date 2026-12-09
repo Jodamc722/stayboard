@@ -18,6 +18,7 @@ import { isDepartureCleanName } from './breezeway'
 import { getEmployeeNames, nameMatchesRoster } from './homebase'
 import { getSetting, setSetting, getOpsPresets } from './app-settings'
 import { classify, loadModel, type Billable } from './billable-model'
+import { isExteriorCleanName, isDeepOrPressureWash } from './billing-engineer-rules'
 
 // key identifies a line item across pulls ('cost:<breezewayId>' / 'supply:<id>' / 'extra:<idx>').
 // originalAmount is set when OUR override replaced the Breezeway amount (the override wins in
@@ -143,6 +144,7 @@ export type BillingFlag =
   | 'no_owner'        // could not be attributed to an owner — will not reach a statement
   | 'ai_bill'         // unit check the model says involved real work — reason + suggested amount attached
   | 'ai_pending'      // unit check with a real description that the model has not judged yet
+  | 'exterior_clean'  // a routine "Property Exterior Clean" — usually not billed, unless it was a deep clean or pressure washing
   | 'not_done'        // hours or a rate on a task Breezeway does not call finished — held at $0
   | 'should_bill'     // the billable model says bill / likely, it is finished, and it is still $0
   | 'billed_routine'  // carries money, but the billable model says it is routine (departure clean, check, common area)
@@ -159,7 +161,7 @@ export const FLAG_LABEL: Record<BillingFlag, string> = {
   over_150: 'over $150', no_price: 'maybe billable', override_far: 'override far from computed',
   no_detail: 'detail not pulled', duplicate: 'possible duplicate', long_hours: 'long hours', no_owner: 'no owner',
   ai_bill: 'AI: real work — price it', ai_pending: 'AI check pending',
-  not_done: 'not finished in Breezeway',
+  not_done: 'not finished in Breezeway', exterior_clean: 'exterior clean — usually not billed',
   should_bill: 'should bill — still $0', billed_routine: 'billed, but looks routine',
   price_outlier: 'price far above usual', repeat_unit: 'same job again within 14 days', no_time: 'hourly, no time logged',
   underpriced: 'under the house rate', no_report: 'no report — nothing added', thin_report: 'thin report',
@@ -733,6 +735,9 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
     if (unpriced && (t.billable.verdict === 'bill' || t.billable.verdict === 'likely')) f.push('should_bill')
     else if (unpriced && t.billable.verdict === 'maybe' && !isDepartureCleanName(t.name) && !t.routine) f.push('no_price')
     if (t.billedAmount > 0 && t.billable.verdict === 'no' && (t.overrideAmount == null || t.billable.category === 'inspection')) { f.push('billed_routine'); if (t.billable.category === 'inspection') why.billed_routine = 'an inspection — inspections are never billed' }
+    // Jon, 2026-12-09: a routine "Property Exterior Clean" is flagged, usually not billable, unless it was a
+    // deep clean or pressure washing.
+    if (isExteriorCleanName(t.name) && !t.excluded) { f.push('exterior_clean'); why.exterior_clean = isDeepOrPressureWash(t.name + ' ' + (t.description || '')) ? 'deep clean or pressure washing — billable' : 'routine exterior clean — usually not billed; bill only if it was a deep clean or pressure washing' }
     if (t.routine && t.reviewState === 'open' && t.overrideAmount == null && !t.excluded) {
       if (t.aiVerdict === 'bill') f.push('ai_bill')
       else if (!t.aiVerdict && t.billedAmount === 0 && !isBareRoutine(t.name, t.description)) f.push('ai_pending')
