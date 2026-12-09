@@ -39,6 +39,8 @@ export type SlackChannel = {
   name: string
   isPrivate: boolean
   isMember: boolean     // the bot is in it — required for private channels
+  /** Slack's workspace-wide channel (every member is in it; often #general under another name). */
+  isGeneral?: boolean
   // WHAT THE CHANNEL IS FOR (2026-08-26). conversations.list returns purpose and topic and we
   // threw both away, so nothing in this app — or in Eve — could answer "what is #vr-oasis for".
   // The routing rules say where an alert GOES; only the people who made the channel ever wrote
@@ -293,6 +295,7 @@ export async function fetchChannels(): Promise<SlackChannel[]> {
         name: String(c.name || ''),
         isPrivate: !!c.is_private,
         isMember: !!c.is_member,
+        isGeneral: !!c.is_general,
         purpose: String(c.purpose?.value || '').slice(0, 300) || undefined,
         topic: String(c.topic?.value || '').slice(0, 300) || undefined,
       })

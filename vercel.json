@@ -267,6 +267,10 @@
     {
       "path": "/api/cron/team-scorecards",
       "schedule": "17 9 * * *"
+    },
+    {
+      "path": "/api/cron/team-birthdays",
+      "schedule": "7 14 * * *"
     }
   ]
 }

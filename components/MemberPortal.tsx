@@ -13,6 +13,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { CalendarDays, Clock, ListChecks, Check, Loader2, FileText, Upload, ExternalLink, Eye, EyeOff, X, AlertTriangle, Info, ThumbsUp, ClipboardCheck, Pencil } from 'lucide-react'
 import type { Profile, Lang, Act, ReportRow } from '@/components/MemberProfile'
+import { BirthdayPicker, birthdayLong } from '@/components/MemberAbout'
 
 const serif: React.CSSProperties = { fontFamily: "'Playfair Display','Iowan Old Style','Palatino Linotype',Georgia,ui-serif,serif", letterSpacing: '-0.01em' }
 const Card = ({ children, className = '' }: { children: ReactNode; className?: string }) => <div className={`rounded-2xl bg-white border border-neutral-200 ${className}`}>{children}</div>
@@ -29,7 +30,7 @@ const L = {
     docs: 'Documents', noDocs: 'No documents yet.', upload: 'Upload a file', docName: 'What is it? (e.g. Photo ID)', shareOn: 'They can see it', shareOff: 'Only managers', add: 'Save', takeOff: 'Take off', sure: 'Take it off?', yes: 'Yes', expires: 'Expires', yours: 'You uploaded this', fileRule: 'PDF, photo or Word, up to 25 MB.',
     kinds: { id: 'ID', agreement: 'Agreement', tax: 'Tax form', certification: 'Certificate', agency: 'Agency', writeup: 'Write-up', other: 'Other' } as Record<string, string>,
     details: 'Details', edit: 'Edit', save: 'Save', cancel: 'Cancel', since: 'With us since', topMiss: 'Missed most on inspection',
-    f: { name: 'Name', title: 'Job title', agency: 'Agency', type: 'Employed as', email: 'Email', phone: 'Phone', market: 'Market', hired: 'Hire date', start: 'Onboarding start', bday: 'Birthday (MM-DD)', lang: 'Language', notes: 'Manager notes', track: 'Role track' },
+    f: { name: 'Name', title: 'Job title', agency: 'Agency', type: 'Employed as', email: 'Email', phone: 'Phone', market: 'Market', hired: 'Hire date', start: 'Onboarding start', bday: 'Birthday', lang: 'Language', notes: 'Manager notes', track: 'Role track' },
     types: { w2: 'Employee (W-2)', agency: 'Agency', vendor: 'Vendor', contractor: 'Contractor' } as Record<string, string>,
   },
   es: {
@@ -39,7 +40,7 @@ const L = {
     docs: 'Documentos', noDocs: 'Aún no hay documentos.', upload: 'Subir un archivo', docName: '¿Qué es? (ej. Identificación)', shareOn: 'Lo puede ver', shareOff: 'Solo gerentes', add: 'Guardar', takeOff: 'Quitar', sure: '¿Quitarlo?', yes: 'Sí', expires: 'Vence', yours: 'Tú lo subiste', fileRule: 'PDF, foto o Word, hasta 25 MB.',
     kinds: { id: 'Identificación', agreement: 'Acuerdo', tax: 'Formulario de impuestos', certification: 'Certificado', agency: 'Agencia', writeup: 'Amonestación', other: 'Otro' } as Record<string, string>,
     details: 'Datos', edit: 'Editar', save: 'Guardar', cancel: 'Cancelar', since: 'Con nosotros desde', topMiss: 'Lo que más faltó en inspección',
-    f: { name: 'Nombre', title: 'Puesto', agency: 'Agencia', type: 'Contratación', email: 'Correo', phone: 'Teléfono', market: 'Mercado', hired: 'Fecha de ingreso', start: 'Inicio de incorporación', bday: 'Cumpleaños (MM-DD)', lang: 'Idioma', notes: 'Notas del gerente', track: 'Área' },
+    f: { name: 'Nombre', title: 'Puesto', agency: 'Agencia', type: 'Contratación', email: 'Correo', phone: 'Teléfono', market: 'Mercado', hired: 'Fecha de ingreso', start: 'Inicio de incorporación', bday: 'Cumpleaños', lang: 'Idioma', notes: 'Notas del gerente', track: 'Área' },
     types: { w2: 'Empleado (W-2)', agency: 'Agencia', vendor: 'Proveedor', contractor: 'Contratista' } as Record<string, string>,
   },
 }
@@ -112,12 +113,18 @@ export function Signals({ data, lang }: { data: Profile; lang: Lang }) {
   )
 }
 
+function groupByDay<T extends { date: string }>(rows: T[]): { day: string; rows: T[] }[] {
+  const out: { day: string; rows: T[] }[] = []
+  for (const r of rows) { const d = String(r.date || '').slice(0, 10); const last = out[out.length - 1]; if (last && last.day === d) last.rows.push(r); else out.push({ day: d, rows: [r] }) }
+  return out
+}
+
 export function CleansTab({ data, lang }: { data: Profile; lang: Lang }) {
   const t = L[lang], rows = data.portal.cleans, k = data.portal.kpis
   const [open, setOpen] = useState<string | null>(null)
   return (
     <>
-      <div className="grid grid-cols-3 gap-2 mt-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-4">
         <Kpi label={t.cleans} value={String(k.cleans30)} sub={t.d30} />
         <Kpi label={t.onTime} value={pct(k.onTime)} sub={k.turns ? `${t.turnsN(k.turns)}${k.lateCleans ? ' · ' + t.lateN(k.lateCleans) : ''}` : t.noTurns} tone={k.onTime != null && k.onTime < 0.9 ? 'bad' : undefined} />
         <Kpi label={t.insp} value={pct(k.inspPass)} sub={k.inspected ? `${k.inspected} · ${k.inspScore ?? '—'}/5` : t.noInsp} tone={k.inspPass != null && k.inspPass < 0.85 ? 'bad' : undefined} />
@@ -128,13 +135,16 @@ export function CleansTab({ data, lang }: { data: Profile; lang: Lang }) {
       </> : null}
       <H n={rows.length}>{t.cleansTitle}</H>
       {!rows.length ? <p className="text-[13px] text-neutral-500 px-1">{t.noCleans}</p> : (
+        // One heading per day, the cleans under it (2026-12-08: the date beside every row wrapped on a phone).
+        <div className="space-y-3">{groupByDay(rows).map(g => (
+        <div key={g.day}>
+        <div className="flex items-baseline justify-between px-1 mb-1"><span className="text-[12.5px] font-bold text-neutral-800 capitalize">{day(g.day, lang, true)}</span><span className="text-[11.5px] text-neutral-500">{g.rows.length}</span></div>
         <Card className="divide-y divide-neutral-100">
-          {rows.map(c => {
+          {g.rows.map(c => {
             const i = c.inspection, isOpen = open === c.id
             return (
               <div key={c.id}>
                 <button type="button" onClick={() => i && setOpen(isOpen ? null : c.id)} className={`w-full text-left flex items-center gap-2.5 px-4 py-2.5 text-[13.5px] ${i ? '' : 'cursor-default'}`}>
-                  <span className="w-[4.5rem] shrink-0 text-neutral-500">{day(c.date, lang, true)}</span>
                   <span className="flex-1 min-w-0"><span className="block truncate font-medium text-neutral-900">{c.unit || '—'}</span><span className="block text-[11.5px] text-neutral-500">{c.finishedAt ? time(c.finishedAt) : ''}{c.arrival ? ` · ${t.arr}` : ''}</span></span>
                   {c.late ? <span className="shrink-0 rounded-full bg-rose-100 text-rose-700 text-[11px] font-semibold px-2 py-0.5">{t.lateTag}</span> : null}
                   {i ? <span className={`shrink-0 inline-flex items-center gap-1 rounded-full text-[11px] font-semibold px-2 py-0.5 ${i.misses.length ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'}`}><ClipboardCheck size={11} />{i.passRate != null ? pct(i.passRate) : i.score != null ? `${i.score}/5` : t.inspected}</span>
@@ -150,6 +160,8 @@ export function CleansTab({ data, lang }: { data: Profile; lang: Lang }) {
             )
           })}
         </Card>
+        </div>
+        ))}</div>
       )}
     </>
   )
@@ -234,7 +246,7 @@ export function DetailsCard({ data, lang, mode, act, onChanged }: { data: Profil
   const save = async () => { setBusy(true); setErr(''); try { await act({ action: 'details.save', details: f }); setEdit(false); onChanged() } catch (e: any) { setErr(e?.message || String(e)) } finally { setBusy(false) } }
   const rows: [string, string | null][] = [
     [t.f.name, p.name], [t.f.title, d.title], [t.f.track, data.onboarding.trackLabel], [t.f.market, p.market], [t.f.agency, d.agency], [t.f.type, d.employmentType ? t.types[d.employmentType] || d.employmentType : null],
-    [t.f.email, p.email], [t.f.phone, p.phone], [t.f.hired, d.hiredOn ? day(d.hiredOn, lang) + ' ' + d.hiredOn.slice(0, 4) : null], [t.f.start, day(data.onboarding.startDate, lang)], [t.f.bday, d.birthday], [t.f.lang, p.lang === 'es' ? 'Español' : 'English'],
+    [t.f.email, p.email], [t.f.phone, p.phone], [t.f.hired, d.hiredOn ? day(d.hiredOn, lang) + ' ' + d.hiredOn.slice(0, 4) : null], [t.f.start, day(data.onboarding.startDate, lang)], [t.f.bday, d.birthday ? birthdayLong(d.birthday, lang) : null], [t.f.lang, p.lang === 'es' ? 'Español' : 'English'],
   ]
   if (mode === 'manager') rows.push([t.f.notes, d.notes])
   const inp = 'w-full rounded-xl border border-neutral-300 px-3 py-2 text-[13.5px] bg-white'
@@ -255,7 +267,7 @@ export function DetailsCard({ data, lang, mode, act, onChanged }: { data: Profil
             <label><Lb>{t.f.email}</Lb><input type="email" value={f.email} onChange={e => set('email', e.target.value)} className={inp} /></label>
             <label><Lb>{t.f.phone}</Lb><input value={f.phone} onChange={e => set('phone', e.target.value)} className={inp} /></label>
             <label><Lb>{t.f.hired}</Lb><input type="date" value={f.hiredOn} onChange={e => set('hiredOn', e.target.value)} className={inp} /></label>
-            <label><Lb>{t.f.bday}</Lb><input value={f.birthday} onChange={e => set('birthday', e.target.value)} placeholder="03-14" className={inp} /></label>
+            <div className="sm:col-span-2"><Lb>{t.f.bday}</Lb><BirthdayPicker value={f.birthday} onChange={v => set('birthday', v)} lang={lang} /></div>
           </div>
           <div><Lb>{t.f.type}</Lb><Pick k="employmentType" opts={Object.keys(t.types).map(v => ({ v, label: t.types[v] }))} /></div>
           <div className="flex gap-6 flex-wrap">

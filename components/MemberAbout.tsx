@@ -21,6 +21,40 @@ const SHIRTS = ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL']
 const num = (n: number) => n.toLocaleString('en-US')
 export const birthdayText = (mmdd: string | null, lang: Lang) => { const m = (mmdd || '').match(/^(\d{2})-(\d{2})$/); return m ? `${MONTHS[lang][Number(m[1]) - 1]} ${Number(m[2])}` : '' }
 
+const DAYS_IN = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+const MONTHS_LONG = { en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'], es: ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'] }
+/** "December 8" / "8 de diciembre" from MM-DD. */
+export const birthdayLong = (mmdd: string | null, lang: Lang) => { const m = (mmdd || '').match(/^(\d{2})-(\d{2})$/); return m ? (lang === 'es' ? `${Number(m[2])} de ${MONTHS_LONG.es[Number(m[1]) - 1]}` : `${MONTHS_LONG.en[Number(m[1]) - 1]} ${Number(m[2])}`) : '' }
+
+/** BIRTHDAY PICKER (Jon, 2026-12-08: "the birthday should have a date selector, don't need actual age or
+ *  year"). Tap the month, then the day — a calendar of that month's days, no year anywhere. Value: MM-DD or ''. */
+export function BirthdayPicker({ value, onChange, lang }: { value: string; onChange: (v: string) => void; lang: Lang }) {
+  const m0 = (value || '').match(/^(\d{2})-(\d{2})$/)
+  const [month, setMonth] = useState<number | null>(m0 ? Number(m0[1]) : null)
+  const dayOn = m0 && month === Number(m0[1]) ? Number(m0[2]) : null
+  const es = lang === 'es'
+  return (
+    <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-2.5">
+      <div className="flex items-center justify-between px-1 mb-2">
+        <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-neutral-900"><Cake size={15} className="text-amber-600" />{value ? birthdayLong(value, lang) : (es ? 'Elige el mes y el día' : 'Pick the month, then the day')}</span>
+        {value ? <button type="button" onClick={() => { onChange(''); setMonth(null) }} className="text-[12px] font-semibold text-neutral-500 underline underline-offset-2">{es ? 'Borrar' : 'Clear'}</button> : null}
+      </div>
+      <div className="grid grid-cols-4 gap-1.5">
+        {MONTHS[lang].map((mm, i) => (
+          <button key={mm} type="button" onClick={() => setMonth(i + 1)} className={`rounded-xl py-2 text-[13px] font-semibold border ${month === i + 1 ? 'bg-neutral-900 border-neutral-900 text-white' : 'bg-white border-neutral-200 text-neutral-700'}`}>{mm}</button>
+        ))}
+      </div>
+      {month ? (
+        <div className="grid grid-cols-7 gap-1.5 mt-2.5">
+          {Array.from({ length: DAYS_IN[month - 1] }, (_, i) => i + 1).map(d => (
+            <button key={d} type="button" onClick={() => onChange(`${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`)} className={`aspect-square rounded-full text-[14px] font-semibold tabular-nums ${dayOn === d ? 'bg-amber-500 text-white' : 'bg-white border border-neutral-200 text-neutral-800'}`}>{d}</button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export function Avatar({ url, name, size = 44, dark = false }: { url: string | null | undefined; name: string; size?: number; dark?: boolean }) {
   const [broken, setBroken] = useState(false)
   if (url && !broken) {
@@ -89,8 +123,7 @@ export function AboutForm({ data, lang, mode, act, onChanged }: { data: Profile;
   const a = data.portal.about?.answers || {}
   const bd = (data.portal.details.birthday || '').match(/^(\d{2})-(\d{2})$/)
   const [ans, setAns] = useState<Record<string, string>>({ ...a })
-  const [month, setMonth] = useState<number | null>(bd ? Number(bd[1]) : null)
-  const [dayN, setDayN] = useState(bd ? String(Number(bd[2])) : '')
+  const [bday, setBday] = useState(bd ? bd[0] : '')
   const hiredLocked = mode === 'self' && !!data.portal.details.hiredOn
   const [hired, setHired] = useState(data.portal.details.hiredOn || '')
   const [busy, setBusy] = useState(false)
@@ -99,12 +132,10 @@ export function AboutForm({ data, lang, mode, act, onChanged }: { data: Profile;
   const save = async () => {
     setBusy(true); setMsg(null)
     try {
-      const d = Number(dayN)
-      if ((month && !(d >= 1 && d <= 31)) || (!month && dayN)) throw new Error(es ? 'Elige el mes y el día de tu cumpleaños.' : 'Pick the month and the day of the birthday.')
       const answers: Record<string, string> = {}
       for (const q of Q) answers[q.k] = ans[q.k] || ''
       answers.shirt = ans.shirt || ''
-      const body: Record<string, any> = { action: 'about.save', answers, birthday: month ? `${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}` : '' }
+      const body: Record<string, any> = { action: 'about.save', answers, birthday: bday }
       if (!hiredLocked) body.hiredOn = hired
       await act(body)
       setMsg({ ok: true, text: es ? 'Guardado. ¡Gracias!' : 'Saved. Thank you!' }); onChanged()
@@ -127,10 +158,7 @@ export function AboutForm({ data, lang, mode, act, onChanged }: { data: Profile;
         <div className="mt-5 space-y-4">
           <div>
             <span className={label}>{es ? 'Cumpleaños' : 'Birthday'}</span>
-            <div className="grid grid-cols-6 gap-1.5">
-              {MONTHS[lang].map((m, i) => <button key={m} type="button" onClick={() => { setMonth(month === i + 1 ? null : i + 1); setMsg(null) }} className={`rounded-lg py-2 text-[12.5px] font-semibold border ${month === i + 1 ? 'bg-neutral-900 border-neutral-900 text-white' : 'bg-white border-neutral-200 text-neutral-600'}`}>{m}</button>)}
-            </div>
-            <input value={dayN} onChange={e => { setDayN(e.target.value.replace(/\D/g, '').slice(0, 2)); setMsg(null) }} inputMode="numeric" placeholder={es ? 'Día (1 a 31)' : 'Day (1 to 31)'} className={`${field} mt-2`} />
+            <BirthdayPicker value={bday} onChange={v => { setBday(v); setMsg(null) }} lang={lang} />
           </div>
           <div>
             <span className={label}>{es ? '¿Cuándo empezaste con Stay?' : mode === 'manager' ? 'Hire date' : 'When did you start with Stay?'}</span>

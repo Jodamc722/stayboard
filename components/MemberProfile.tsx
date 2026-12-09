@@ -12,7 +12,7 @@ import { KpiBoard, Signals, CleansTab, DocsTab, DetailsCard, ReportsTab, TodayCa
 import { CourseView } from '@/components/CourseView'
 import { ScoreHistory } from '@/components/TeamScorecards'
 import { AboutForm, AboutPrompt, AboutTags, StoryCard, BirthdayLine } from '@/components/MemberAbout'
-import { Check, Play, BookOpen, FileText, ChevronDown, Loader2, Circle, CalendarDays, ClipboardCheck, GraduationCap, ExternalLink, AlertTriangle, RotateCcw } from 'lucide-react'
+import { Check, Play, BookOpen, FileText, ChevronDown, Loader2, Circle, CalendarDays, ClipboardCheck, GraduationCap, ExternalLink, AlertTriangle, RotateCcw, Home, ListChecks, MoreHorizontal, ChevronRight, ChevronLeft, BarChart3, UserRound } from 'lucide-react'
 
 export type Lang = 'en' | 'es'
 export type Q = { q: { en: string; es: string | null }; options: { en: string[]; es: string[] | null } }
@@ -56,7 +56,7 @@ export type Profile = {
 }
 export type ReportRow = { id: string; at: string; unit: string; name: string; inspector: string | null; cleaner: string | null; cleanAt: string | null; score: number | null; passRate: number | null; misses: number | null; url: string | null }
 export type Act = (body: Record<string, any>) => Promise<any>
-type TabKey = 'home' | 'training' | 'cleans' | 'schedule' | 'work' | 'inspections' | 'docs' | 'profile' | 'record' | 'score'
+type TabKey = 'home' | 'training' | 'cleans' | 'schedule' | 'work' | 'inspections' | 'docs' | 'profile' | 'record' | 'score' | 'more'
 
 const APPS: { key: string; label: string; how: { en: string; es: string } }[] = [
   { key: 'homebase', label: 'Homebase', how: { en: 'Your schedule and hours. Clock in when you start, clock out when you finish.', es: 'Tu horario y horas. Marca entrada al empezar y salida al terminar.' } },
@@ -66,7 +66,7 @@ const APPS: { key: string; label: string; how: { en: string; es: string } }[] = 
 ]
 const T = {
   en: {
-    hi: 'Hi', tabs: { home: 'Overview', training: 'Training', cleans: 'Cleans + tasks', schedule: 'Schedule + hours', work: 'Hours + tasks', inspections: 'Inspections', docs: 'Documents', profile: 'About + details', record: 'Record', score: 'Scorecard' },
+    hi: 'Hi', tabs: { home: 'Overview', training: 'Training', cleans: 'Cleans + tasks', schedule: 'Schedule + hours', work: 'Hours + tasks', inspections: 'Inspections', docs: 'Documents', profile: 'About + details', record: 'Record', score: 'Scorecard', more: 'More' },
     onboarding: 'Your onboarding', onboarded: 'Onboarded', apps: 'Set up your apps', imIn: "I'm set up", setUp: 'Done', training: 'Training', todo: 'To do', done: 'Done',
     watch: 'Watch', markDone: 'Mark as done', takeQuiz: 'Take the quiz', quiz: 'Quiz', submit: 'Check my answers', passed: 'Passed', tryAgain: 'Not quite — the ones in red are wrong. Try again.', allRight: 'All correct. Done!',
     handbook: 'Standards sign-off', signIntro: 'I have read the Stay Hospitality brand standards in this training and I agree to follow them.', typeName: 'Type your full name', sign: 'Sign', signed: 'Signed',
@@ -80,7 +80,7 @@ const T = {
     stepsLabel: 'steps', module: 'Module', more: 'More training', next: 'Up next', cont: 'Continue', allDone: 'Course complete', lessons: 'lessons',
   },
   es: {
-    hi: 'Hola', tabs: { home: 'Inicio', training: 'Capacitación', cleans: 'Limpiezas + tareas', schedule: 'Horario + horas', work: 'Horas + tareas', inspections: 'Mis reportes', docs: 'Documentos', profile: 'Sobre mí', record: 'Historial', score: 'Mis meses' },
+    hi: 'Hola', tabs: { home: 'Inicio', training: 'Capacitación', cleans: 'Limpiezas + tareas', schedule: 'Horario + horas', work: 'Horas + tareas', inspections: 'Mis reportes', docs: 'Documentos', profile: 'Sobre mí', record: 'Historial', score: 'Mis meses', more: 'Más' },
     onboarding: 'Tu incorporación', onboarded: 'Incorporado', apps: 'Configura tus apps', imIn: 'Ya estoy', setUp: 'Hecho', training: 'Capacitación', todo: 'Por hacer', done: 'Hecho',
     watch: 'Ver', markDone: 'Marcar como hecho', takeQuiz: 'Hacer la prueba', quiz: 'Prueba', submit: 'Revisar mis respuestas', passed: 'Aprobada', tryAgain: 'Casi — las rojas están mal. Inténtalo otra vez.', allRight: '¡Todo correcto!',
     handbook: 'Firma de estándares', signIntro: 'He leído los estándares de marca de Stay Hospitality en esta capacitación y acepto seguirlos.', typeName: 'Escribe tu nombre completo', sign: 'Firmar', signed: 'Firmado',
@@ -112,9 +112,58 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
   // reports, my training (Jon, 2026-12-07: "a portal they can use to see schedule, their reports").
   const tabs: TabKey[] = mode === 'manager' ? ['home', 'score', 'cleans', 'inspections', 'schedule', 'training', 'docs', 'profile', 'record'] : ['home', 'schedule', 'inspections', 'cleans', 'score', 'training', 'docs', 'profile']
   const s = data.stats
+  // THEIR OWN PORTAL NAVIGATES LIKE A PHONE APP (Jon, 2026-12-08: "improve the portal visually, how it works").
+  // Eight wrapping tab buttons became a bar fixed to the bottom of the screen: Home, Work, Schedule, Learn,
+  // More. More holds the four pages they open less (reports, my months, documents, about me). A manager's view
+  // of a person keeps one scrolling row of tabs inside the sheet.
+  const self = mode === 'self'
+  const MORE: TabKey[] = ['inspections', 'score', 'docs', 'profile']
+  const BAR: { k: TabKey; icon: ReactNode; en: string; es: string }[] = [
+    { k: 'home', icon: <Home size={21} />, en: 'Home', es: 'Inicio' },
+    { k: 'cleans', icon: <ListChecks size={21} />, en: 'Work', es: 'Trabajo' },
+    { k: 'schedule', icon: <CalendarDays size={21} />, en: 'Schedule', es: 'Horario' },
+    { k: 'training', icon: <GraduationCap size={21} />, en: 'Learn', es: 'Aprender' },
+    { k: 'more', icon: <MoreHorizontal size={21} />, en: 'More', es: 'Más' },
+  ]
+  const go = (k: TabKey) => { setTab(k); try { window.scrollTo({ top: 0 }) } catch { /* no window */ } }
+  const barOn = (k: TabKey) => tab === k || (k === 'more' && MORE.indexOf(tab) >= 0)
   return (
-    <div>
-      <div className="flex gap-1.5 flex-wrap pb-1">
+    <div className={self ? 'pb-24' : ''}>
+      {self ? (
+        <nav className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-neutral-200" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+          <div className="max-w-xl mx-auto grid grid-cols-5">
+            {BAR.map(b => (
+              <button key={b.k} type="button" onClick={() => go(b.k)} className={`flex flex-col items-center gap-0.5 pt-2 pb-1.5 text-[10.5px] font-semibold ${barOn(b.k) ? 'text-neutral-900' : 'text-neutral-400'}`}>
+                <span className={`inline-flex items-center justify-center w-11 h-7 rounded-full ${barOn(b.k) ? 'bg-neutral-900 text-white' : ''}`}>{b.icon}</span>
+                {lang === 'es' ? b.es : b.en}
+              </button>
+            ))}
+          </div>
+        </nav>
+      ) : null}
+      {self && MORE.indexOf(tab) >= 0 ? (
+        <button type="button" onClick={() => go('more')} className="inline-flex items-center gap-1 text-[13px] font-semibold text-neutral-500 mb-1"><ChevronLeft size={16} />{lang === 'es' ? 'Más' : 'More'}</button>
+      ) : null}
+      {self && tab === 'more' ? (
+        <div className="mt-1">
+          <H>{lang === 'es' ? 'Más' : 'More'}</H>
+          <Card className="divide-y divide-neutral-100 overflow-hidden">
+            {([
+              ['inspections', <ClipboardCheck key="i" size={19} />, lang === 'es' ? 'Mis reportes' : 'My reports', lang === 'es' ? 'Las inspecciones de tus limpiezas' : 'Inspections of your cleans'],
+              ['score', <BarChart3 key="s" size={19} />, lang === 'es' ? 'Mis meses' : 'My months', lang === 'es' ? 'Tus limpiezas y horas, mes a mes' : 'Your cleans and hours, month by month'],
+              ['docs', <FileText key="d" size={19} />, lang === 'es' ? 'Documentos' : 'Documents', data.portal.docs.length ? `${data.portal.docs.length} ${lang === 'es' ? 'archivos' : 'files'}` : (lang === 'es' ? 'Sube tus documentos' : 'Upload your documents')],
+              ['profile', <UserRound key="p" size={19} />, lang === 'es' ? 'Sobre mí' : 'About me', lang === 'es' ? 'Tu foto, cumpleaños y datos' : 'Your photo, birthday and details'],
+            ] as [TabKey, ReactNode, string, string][]).map(([k, icon, title, sub]) => (
+              <button key={k} type="button" onClick={() => go(k)} className="w-full flex items-center gap-3.5 px-4 py-3.5 text-left hover:bg-neutral-50">
+                <span className="w-10 h-10 rounded-full bg-neutral-100 text-neutral-700 inline-flex items-center justify-center shrink-0">{icon}</span>
+                <span className="flex-1 min-w-0"><span className="block text-[15px] font-semibold text-neutral-900">{title}</span><span className="block text-[12.5px] text-neutral-500 truncate">{sub}</span></span>
+                <ChevronRight size={18} className="text-neutral-300 shrink-0" />
+              </button>
+            ))}
+          </Card>
+        </div>
+      ) : null}
+      <div className={self ? 'hidden' : 'flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1'}>
         {tabs.map(k => (
           <button key={k} type="button" onClick={() => setTab(k)} className={`shrink-0 rounded-full px-3 py-1.5 text-[12.5px] font-semibold ${tab === k ? 'bg-neutral-900 text-white' : 'bg-white border border-neutral-200 text-neutral-600'}`}>
             {k === 'score' && mode === 'self' ? (lang === 'es' ? 'Mis meses' : 'My months') : t.tabs[k]}{k === 'record' && s.openIssues ? ` · ${s.openIssues}` : ''}{k === 'docs' && data.portal.docs.length ? ` · ${data.portal.docs.length}` : ''}
@@ -125,22 +174,22 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
       {tab === 'home' ? <>
         {/* A manager reads the numbers and what to notice first; the person reads what to do next first. */}
         {mode === 'manager' ? <>
-          <AboutTags data={data} lang={lang} onGo={() => setTab('profile')} />
+          <AboutTags data={data} lang={lang} onGo={() => go('profile')} />
           <KpiBoard data={data} lang={lang} /><Signals data={data} lang={lang} />
           <StoryCard data={data} lang={lang} mode={mode} />
-          {!data.onboarding.onboardedAt ? <Onboarding data={data} lang={lang} onGo={() => setTab('training')} /> : null}
+          {!data.onboarding.onboardedAt ? <Onboarding data={data} lang={lang} onGo={() => go('training')} /> : null}
           <ScheduleList data={data} lang={lang} compact />
         </> : <>
           {/* Their own page: today first, then the one thing to do next, then the week, their story, the numbers. */}
           <TodayCard data={data} lang={lang} />
           <BirthdayLine data={data} lang={lang} />
-          {!data.onboarding.onboardedAt ? <div className="mt-3"><NextUp data={data} lang={lang} onGo={() => setTab('training')} /></div> : null}
-          <AboutPrompt data={data} lang={lang} onGo={() => setTab('profile')} />
-          <TaskList title={t.today} rows={data.tasks.today} lang={lang} />
+          {!data.onboarding.onboardedAt ? <div className="mt-3"><NextUp data={data} lang={lang} onGo={() => go('training')} /></div> : null}
+          <AboutPrompt data={data} lang={lang} onGo={() => go('profile')} />
+          <TaskList title={t.today} rows={data.tasks.today} lang={lang} noDate />
           <ScheduleList data={data} lang={lang} compact />
           <StoryCard data={data} lang={lang} mode={mode} />
           <KpiBoard data={data} lang={lang} />
-          {!data.onboarding.onboardedAt ? <Onboarding data={data} lang={lang} onGo={() => setTab('training')} /> : null}
+          {!data.onboarding.onboardedAt ? <Onboarding data={data} lang={lang} onGo={() => go('training')} /> : null}
         </>}
       </> : null}
 
@@ -148,7 +197,7 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
       {/* Today first (Jon, 2026-12-08: "Today should show first, not 30 days"): what is on their plate now,
           then what is coming, then the last 30 days of cleans, then the rest of their recent work. */}
       {tab === 'cleans' ? <>
-        <TaskList title={t.today} rows={data.tasks.today} lang={lang} />
+        <TaskList title={t.today} rows={data.tasks.today} lang={lang} noDate />
         <TaskList title={t.upcoming} rows={data.tasks.upcoming} lang={lang} />
         <CleansTab data={data} lang={lang} />
         <TaskList title={t.recent} rows={data.tasks.recent} lang={lang} />
@@ -194,11 +243,13 @@ function NextUp({ data, lang, onGo }: { data: Profile; lang: Lang; onGo: () => v
     return <div className="mt-4 rounded-2xl bg-emerald-600 text-white px-4 py-4 flex items-center gap-3"><Check size={22} /><span className="text-[17px] font-bold" style={serif}>{t.allDone}</span></div>
   }
   return (
-    <button type="button" onClick={onGo} className="mt-4 w-full text-left rounded-2xl bg-neutral-900 text-white px-4 py-4 shadow-sm">
-      <span className="block text-[11px] font-bold uppercase tracking-wider text-white/60">{t.next}</span>
-      <span className="block text-[19px] font-bold leading-snug mt-0.5" style={serif}>{title}</span>
-      {sub ? <span className="block text-[12.5px] text-white/70 mt-1 leading-snug">{sub}</span> : null}
-      <span className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-white text-neutral-900 px-3.5 py-2 text-[13.5px] font-bold">{t.cont} →</span>
+    <button type="button" onClick={onGo} className="mt-4 w-full text-left rounded-2xl bg-white border border-neutral-200 border-l-4 border-l-amber-500 px-4 py-3.5 flex items-center gap-3">
+      <span className="flex-1 min-w-0">
+        <span className="block text-[10.5px] font-bold uppercase tracking-wider text-amber-700">{t.next}</span>
+        <span className="block text-[17px] font-bold leading-snug mt-0.5 text-neutral-900" style={serif}>{title}</span>
+        {sub ? <span className="block text-[12.5px] text-neutral-500 mt-0.5 leading-snug line-clamp-2">{sub}</span> : null}
+      </span>
+      <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-neutral-900 text-white px-3.5 py-2 text-[13px] font-bold">{t.cont}<ChevronRight size={15} /></span>
     </button>
   )
 }
@@ -234,7 +285,7 @@ function ScheduleList({ data, lang, compact }: { data: Profile; lang: Lang; comp
   )
 }
 
-function TaskList({ title, rows, lang }: { title: string; rows: Task[]; lang: Lang }) {
+function TaskList({ title, rows, lang, noDate }: { title: string; rows: Task[]; lang: Lang; noDate?: boolean }) {
   const t = T[lang]
   return (
     <>
@@ -242,7 +293,7 @@ function TaskList({ title, rows, lang }: { title: string; rows: Task[]; lang: La
       {!rows.length ? <p className="text-[13px] text-neutral-500 px-1">{t.noTasks}</p> : (
         <Card className="divide-y divide-neutral-100">{rows.map(r => (
           <div key={r.id} className="flex items-center gap-3 px-4 py-2 text-[13.5px]">
-            <span className="w-16 text-neutral-500 shrink-0">{day(r.date, lang)}</span>
+            {noDate ? <span className={`w-2 h-2 rounded-full shrink-0 ${r.status === 'done' ? 'bg-emerald-500' : r.status === 'in progress' ? 'bg-sky-500' : 'bg-neutral-300'}`} /> : <span className="w-16 text-neutral-500 shrink-0">{day(r.date, lang)}</span>}
             <span className="flex-1 min-w-0"><span className="block font-semibold truncate">{r.unit || '—'}</span><span className="block text-[12px] text-neutral-500 truncate">{r.name}</span></span>
             <span className={`shrink-0 text-[11px] font-semibold rounded-full px-2 py-0.5 ${r.status === 'done' ? 'bg-emerald-100 text-emerald-700' : r.status === 'in progress' ? 'bg-sky-100 text-sky-700' : 'bg-neutral-100 text-neutral-600'}`}>{r.status}</span>
           </div>
