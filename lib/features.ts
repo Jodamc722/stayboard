@@ -303,6 +303,9 @@ export const OPEN_PREFIXES = [
   // walk the owners get — every line, photos, what is still open. The 16-hex code is the capability.
   // (No apostrophes in this comment: scripts/check-tabs reads this array as text, quote by quote.)
   '/walks/',
+  // PROPERTY FAQ FORM (Jon, 2026-12-09). /facts/<code> is the one-unit form a Breezeway "Unit facts check"
+  // links to. The 24-hex code is the capability, checked by /api/public/unit-facts on every call.
+  '/facts/',
   // APPROVED CATALOG LINK (Jon, 2026-10-27). /catalog/<code> is the read-only approved furniture list for
   // one property; the code is the capability and /api/public/catalog checks it on every call.
   '/catalog/',

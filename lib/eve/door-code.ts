@@ -29,6 +29,7 @@ import { DOOR_CODE_ROOM_NAMES, isSlackUserId, guestInUnitWarning } from './door-
 import { scrubStoredText, scrubReleasedCodes, codeFieldNameKind } from './redact'
 import { resolveLighthouseEmail } from '@/lib/slack-identity'
 import { nameMatches, nameTokens } from '@/lib/person-name'
+import { mayShareCode, logCodeShare } from '@/lib/code-share'
 
 /** The Guesty custom field that holds the door code (same id daysheet + listingIntel use). */
 const DOOR_CODE_FIELD = '695af1454ebbdc00137c3f41'
@@ -709,10 +710,25 @@ export async function requestDoorCode(
     return { kind: 'denied', message: check.note || 'That check did not clear, so there is nothing to release.' }
   }
 
+  // THE CODE-SHARING LIST (Jon, 2026-12-09: "Door codes can be seen by agents but are only permitted to be
+  // shared with particular users only"). In front of everything below: someone not on lib/code-share's
+  // allowlist is refused once it is enforced (app_settings code_share_enforce), and every check is logged.
+  const { data: lb } = await supabaseAdmin().from('guesty_listings').select('building').eq('id', check.listingId).maybeSingle()
+  const share = await mayShareCode({ email: who.email || null, slackId: who.slackUserId || null }, String((lb as any)?.building || '') || null)
+  const logShare = (allowed: boolean, reason: string) => logCodeShare({
+    agent: 'eve', asker: who.email || who.slackUserId || null, askerName: who.name || null, listingId: check.listingId, unit: check.unit || null,
+    kind: 'door_code', channel: who.slackUserId ? 'slack' : 'lighthouse', allowed, reason,
+  })
+  if (!share.allowed) {
+    await logShare(false, share.reason)
+    return { kind: 'denied', message: 'You are not on the list of people a door code can be given to. Ask your manager.' }
+  }
+
   const parked = await createRequest(check, { email: who.email, slackUserId: who.slackUserId, name: who.name, reason: who.reason })
   if (!parked.ok || !parked.token) return { kind: 'error', message: parked.error || 'Could not park the request.' }
 
   if (who.policy === 'ask') {
+    await logShare(true, share.reason + ' Parked for an approver.')
     return { kind: 'parked', requestId: parked.requestId, token: parked.token, confirmToken: parked.confirmToken }
   }
 
@@ -721,6 +737,7 @@ export async function requestDoorCode(
   // selfReleaseOk because there is no approval being skipped here; the entitlement IS the setting.
   const out = await releaseByToken(parked.token, who.email || who.slackUserId || 'direct', { selfReleaseOk: true })
   if (!out.ok || !out.code) return { kind: 'error', message: out.error || 'Could not read the code.' }
+  await logShare(true, share.reason + ' Released (Direct).')
   return {
     kind: 'released', code: out.code, previousCode: out.previousCode ?? null,
     expect: out.expect, transitionNote: out.transitionNote ?? null, confirmToken: out.confirmToken ?? null,
