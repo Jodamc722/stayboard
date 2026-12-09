@@ -223,7 +223,7 @@ const MILESTONES = [25, 50, 100, 250, 500, 750, 1000, 1500, 2000, 3000, 5000, 75
 function tenure(from: string, today: string, lang: Lang): string {
   const a = new Date(from + 'T12:00:00'), b = new Date(today + 'T12:00:00')
   let m = (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth()); if (b.getDate() < a.getDate()) m--
-  if (m < 1) return lang === 'es' ? 'este mes' : 'this month'
+  if (m < 1) return lang === 'es' ? 'recién llegado' : 'just joined'
   const y = Math.floor(m / 12), r = m % 12
   return lang === 'es' ? [y ? `${y} ${y === 1 ? 'año' : 'años'}` : '', r ? `${r} ${r === 1 ? 'mes' : 'meses'}` : ''].filter(Boolean).join(' y ') : [y ? `${y} yr` : '', r ? `${r} mo` : ''].filter(Boolean).join(' ')
 }

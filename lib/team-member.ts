@@ -240,7 +240,9 @@ async function homebaseSchedule(name: string, market: string | null): Promise<Sc
         days: dates.map((d, i) => { const mine = got[i].filter(x => isPerson(x.name, name)); return mine.length ? { date: d, status: 'Working', shift: mine.map(x => x.label).join(' · ') } : { date: d, status: 'OFF', shift: null } }),
       })
     }
-    return out
+    // Not on the Homebase schedule at all (a new hire not added yet): show nothing rather than two weeks of
+    // "Off", so the page says "no shifts in Homebase yet" instead of "you are off today".
+    return out.some(w => w.days.some(d => d.status === 'Working')) ? out : []
   } catch { return null }
 }
 async function scheduleFor(name: string, market: string | null): Promise<ScheduleWeek[]> {

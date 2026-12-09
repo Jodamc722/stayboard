@@ -321,7 +321,7 @@ export function CourseView({ data, lang, mode, act, onChanged }: { data: Profile
             const on = !!data.onboarding.apps[a.key]
             return (
               <button key={a.key} type="button" disabled={!!busy || !data.migrated} onClick={() => run('app:' + a.key, { action: 'app', app: a.key, on: !on })} title={a.how[lang]} className={`text-left rounded-2xl border px-3 py-2.5 transition ${on ? 'border-emerald-200 bg-emerald-50' : 'border-neutral-200 bg-white hover:border-neutral-400'}`}>
-                <span className="flex items-center gap-2"><AppLogo app={a.key} size={28} /><span className="text-[14px] font-semibold text-neutral-900 flex-1">{a.label}</span><span className={`w-5 h-5 rounded-full inline-flex items-center justify-center ${on ? 'bg-emerald-600 text-white' : 'border border-neutral-300 text-transparent'}`}>{busy === 'app:' + a.key ? <Loader2 size={11} className="animate-spin text-neutral-500" /> : <Check size={12} />}</span></span>
+                <span className="flex items-center gap-2"><AppLogo app={a.key} size={28} /><span className="text-[14px] font-semibold text-neutral-900 flex-1 min-w-0 truncate">{a.label}</span><span className={`shrink-0 w-5 h-5 rounded-full inline-flex items-center justify-center ${on ? 'bg-emerald-600 text-white' : 'border border-neutral-300 text-transparent'}`}>{busy === 'app:' + a.key ? <Loader2 size={11} className="animate-spin text-neutral-500" /> : <Check size={12} />}</span></span>
                 <span className="block text-[11.5px] text-neutral-500 mt-1 leading-snug line-clamp-2">{a.how[lang]}</span>
               </button>
             )
