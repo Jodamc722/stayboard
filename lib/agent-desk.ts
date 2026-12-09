@@ -53,6 +53,7 @@ export const DESK_AGENTS: DeskAgent[] = [
   { key: 'security', name: 'Security', role: 'Code and vulnerability scans', runs: 'Mon 7:00 am', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqQ1ctvXja6vVijyBbD7x3bz' },
   { key: 'data', name: 'Data', role: 'Checks data is coming in right; ops monitoring', runs: 'Daily 7:30 am', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqBNeZdtKNu9BRgmnxJQV6Zk' },
   { key: 'hospitality', name: 'Hospitality', role: 'Tone check on anything guests or owners see', runs: 'On request', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqRa5grS8Vw7YmpL4sPU6LPE' },
+  { key: 'service', name: 'Customer Service', role: 'Guides staff and guests; answers staff questions on tasks', runs: 'On request', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqVY8NsAdqaxb6P9ov5gjtfM' },
   { key: 'adam', name: 'Adam', role: 'Cloudbeds & Garden Hotel', runs: 'On request', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqFq44fp4FVuLU9KxPaN2kh3' },
 ]
 
