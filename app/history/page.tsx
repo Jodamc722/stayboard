@@ -1,5 +1,5 @@
 // OUR STORY (Jon, 2026-11-26): "like a history page of our stats" — the team's year in numbers.
-// Starts with the year to date; the timeline, anniversaries and birthdays come next.
+// The year to date, the people (with birthdays and anniversaries), and the living timeline.
 import { Shell } from '@/components/Shell'
 import { StoryPage } from '@/components/StoryPage'
 
