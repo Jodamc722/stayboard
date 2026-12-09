@@ -35,7 +35,7 @@ import { isTaskDone } from '@/lib/task-done'
 import { LeanHead, Pill, Tag, LeanTabs, LeanEmpty, IconBtn, Tip, type Tone } from '@/components/lean'
 import { AddTaskDialog, TaskExtrasPanel, type Extra } from '@/components/BillingTaskTools'
 
-type Flag = 'over_150' | 'no_price' | 'override_far' | 'no_detail' | 'duplicate' | 'long_hours' | 'no_owner' | 'ai_bill' | 'ai_pending' | 'not_done' | 'should_bill' | 'billed_routine'
+type Flag = 'over_150' | 'no_price' | 'override_far' | 'no_detail' | 'duplicate' | 'long_hours' | 'no_owner' | 'ai_bill' | 'ai_pending' | 'not_done' | 'should_bill' | 'billed_routine' | 'exterior_clean'
   | 'price_outlier' | 'repeat_unit' | 'no_time' | 'underpriced' | 'no_report' | 'thin_report'
 type Evidence = { at: string; photos: number; answered: number; items: number; words: number; comments: number; verdict: 'solid' | 'thin' | 'none'; why: string; said: string[] }
 type BVerdict = 'bill' | 'likely' | 'maybe' | 'no'
@@ -68,7 +68,7 @@ type Stage = 'ops' | 'gm' | 'done' | 'all'
 const FLAG_LABEL: Record<Flag, string> = {
   over_150: 'over $150', no_price: 'Maybe billable — finished at $0, needs a look', override_far: 'override far from computed',
   no_detail: 'detail not pulled', duplicate: 'possible duplicate', long_hours: 'long hours', no_owner: 'no owner',
-  not_done: 'not finished in Breezeway',
+  not_done: 'not finished in Breezeway', exterior_clean: 'Routine exterior clean — usually not billed, unless it was a deep clean or pressure washing',
   should_bill: 'The billable model says this should bill the owner — finished and still $0',
   billed_routine: 'Carries money, but the billable model says it is routine (departure clean, check, common area)',
   ai_bill: 'AI: real work — price it', ai_pending: 'AI check pending',
@@ -79,7 +79,7 @@ const FLAG_LABEL: Record<Flag, string> = {
 // LEAN PASS (2026-09-22): the row shows the short word, the hover says the full reason.
 const FLAG_SHORT: Record<Flag, string> = {
   over_150: 'Over $150', no_price: 'Maybe bill', override_far: 'Override off', no_detail: 'No detail',
-  duplicate: 'Duplicate?', long_hours: 'Long hours', no_owner: 'No owner', not_done: 'Not finished',
+  duplicate: 'Duplicate?', long_hours: 'Long hours', no_owner: 'No owner', not_done: 'Not finished', exterior_clean: 'Exterior clean',
   should_bill: 'Should bill', billed_routine: 'Billed routine?',
   ai_bill: 'AI: bill it', ai_pending: 'AI pending',
   price_outlier: 'Price high', repeat_unit: 'Repeat job', no_time: 'No time', underpriced: 'Underpriced',
@@ -89,7 +89,7 @@ const FLAG_SHORT: Record<Flag, string> = {
 // note = information. Rows sort by this, worst first.
 const FLAG_LEVEL: Record<Flag, 3 | 2 | 1> = {
   should_bill: 3, no_report: 3, duplicate: 3, repeat_unit: 3, not_done: 3, price_outlier: 3, no_time: 3,
-  billed_routine: 3, over_150: 2, thin_report: 2, override_far: 2, long_hours: 2, underpriced: 2, ai_bill: 2, no_owner: 2,
+  billed_routine: 3, over_150: 2, thin_report: 2, override_far: 2, long_hours: 2, underpriced: 2, ai_bill: 2, no_owner: 2, exterior_clean: 2,
   no_detail: 1, ai_pending: 1, no_price: 1,
 }
 const severity = (t: Task) => t.flags.reduce((m, f) => Math.max(m, FLAG_LEVEL[f] || 0), 0)
@@ -103,7 +103,7 @@ const isFinished = (t: Task) => isTaskDone(t.status, t.finishedAt)
 // routine $0 jobs (approved in one click) and the jobs the crew has not finished yet (they come up
 // when they are finished). "Everything" brings them all back.
 /** Finished, bills nothing, nobody touched it, the model says routine, no must-look flag. */
-const quietRoutine = (t: Task) => isFinished(t) && t.billedAmount === 0 && t.overrideAmount == null && !t.excluded && t.billable?.verdict === 'no' && severity(t) < 3 && !t.flags.includes('should_bill')
+const quietRoutine = (t: Task) => isFinished(t) && t.billedAmount === 0 && t.overrideAmount == null && !t.excluded && t.billable?.verdict === 'no' && severity(t) < 3 && !t.flags.includes('should_bill') && !t.flags.includes('exterior_clean')
 /** Not finished yet and nothing on it to decide — no money, no price, no must-look flag. */
 const notReady = (t: Task) => !isFinished(t) && t.billedAmount === 0 && t.overrideAmount == null && severity(t) < 3
 const toDecide = (t: Task) => !quietRoutine(t) && !notReady(t)

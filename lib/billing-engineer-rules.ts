@@ -48,6 +48,23 @@ export const isExteriorCleanName = (name: string): boolean => /exterior[\s-]*(cl
 export const isUnitDeepCleanName = (name: string): boolean => /deep[\s-]*clean|limpieza[\s-]*profunda/i.test(String(name || '')) && !/sofa|couch|carpet|rug|mattress|upholster|exterior|a\/?c|coil/i.test(String(name || ''))
 /** Jon, 2026-12-09: "Batteries replacement is free unless billing for battery cost, need to ask." */
 export const isBatteryName = (name: string): boolean => /batter(y|ies)|bater[ií]as?|pilas?\b/i.test(String(name || ''))
+/** Jon, 2026-12-09 (billable rule, all buildings): only maintenance is billed. These are never billed,
+ *  whatever department they sit in: deliveries / items arriving, inventory, purchases and shopping,
+ *  towels and linens, mid-stay cleans, sofa deep cleans, and re-cleans after a guest complaint.
+ *  Installing, assembling or mounting an owner's item is maintenance and is NOT caught here. */
+export const notBillableKind = (name: string, description?: string | null): string | null => {
+  const n = String(name || '')
+  const text = n + ' ' + String(description || '')
+  if (/install|assembl|mount|instalar|ensamblar|armar|montar/i.test(n)) return null
+  if (/re[\s-]*clean|reclean|guest complaint|queja/i.test(n) && !/onboarding/i.test(n)) return 'A re-clean after a guest complaint — not billed'
+  if (/mid[\s-]*stay/i.test(n)) return 'Mid-stay clean — not billed'
+  if (/(sofa|couch|sof[aá])[\s-]*(deep[\s-]*)?(clean|limpieza)|(deep[\s-]*clean|limpieza)[\s\w-]*(sofa|couch)/i.test(n)) return 'Sofa deep clean — not billed'
+  if (/towel|linen|toalla|s[aá]bana|ropa de cama/i.test(n) && !/repair|fix|replac|broke|bar\b|rack|hook|closet|holder/i.test(n)) return 'Towels / linens — not billed'
+  if (/inventor/i.test(n)) return 'Inventory — not billed'
+  if (/purchas|shopping|\bshop\b|\bbuy\b|bought|compra/i.test(n)) return 'Purchase / shopping — not billed'
+  if (/deliver|delivery|arriv(al|ed|es|ing)|entrega|package|paquete/i.test(n) && !/repair|fix|replace/i.test(text)) return 'Delivery / item arriving — not billed'
+  return null
+}
 export const isDeepOrPressureWash = (text: string): boolean => /deep[\s-]*clean|pressure[\s-]*wash|power[\s-]*wash|lavado a presi[oó]n|limpieza profunda/i.test(String(text || ''))
 
 /**
@@ -62,6 +79,8 @@ export function houseRule(department: string, name: string, description?: string
   // Jon, 2026-12-09: "In House is always billed but can vary, learn" — in-house pest control always
   // bills; the price comes from what past jobs were approved at (the price book).
   if (/pest|fumig|roach|cucaracha|insect|exterminat|ant[s]?\b|hormiga|rodent|rat[s]?\b|mice|bed[\s-]*bug/i.test(n)) return { verdict: 'bill', category: 'pest', reason: 'In-house pest control — always billed; the price varies and is learned from past jobs' }
+  const nb = notBillableKind(n, description)
+  if (nb) return { verdict: 'no', category: 'other', reason: nb }
   if (isBatteryName(n)) return { verdict: 'maybe', category: 'pm', reason: 'Battery replacement — the labor is free; bill only the battery cost, and only if we are charging for it (ask)' }
   if (isUnitDeepCleanName(n)) return { verdict: 'bill', category: 'extra_clean', reason: "Deep clean — billed at the unit's cleaning fee (the same as its departure clean)" }
   if (isExteriorCleanName(n)) {
