@@ -26,6 +26,8 @@ export type Where = {
   ownerWhere: string
   /** to owners, in a subject: "Surfside, 9 homes" */
   ownerSubject: string
+  /** the property alone, as owners know it: "Surfside" ('' when unknown) */
+  place: string
   /** the range without the property said again: "1 to 9" */
   shortRange: string
 }
@@ -56,10 +58,10 @@ export function unitRange(labels: string[]): string {
 }
 
 /** The owner-facing forms, from the team's. */
-function forOwners(w: Omit<Where, 'ownerWhere' | 'ownerSubject' | 'shortRange'>, property: string, count: number): Where {
+function forOwners(w: Omit<Where, 'ownerWhere' | 'ownerSubject' | 'shortRange' | 'place'>, property: string, count: number): Where {
   const p = clean(property)
   const shortRange = p && w.range.toLowerCase().startsWith(p.toLowerCase() + ' ') ? w.range.slice(p.length + 1) : w.range
-  return { ...w, ownerWhere: w.many ? `${count} homes at ${p || 'your property'}` : w.where, ownerSubject: w.many ? (p ? `${p}, ${count} homes` : `${count} homes`) : w.subject, shortRange }
+  return { ...w, ownerWhere: w.many ? `${count} homes at ${p || 'your property'}` : w.where, ownerSubject: w.many ? (p ? `${p}, ${count} homes` : `${count} homes`) : w.subject, shortRange, place: p }
 }
 
 export function homeWhere(r: Rec): Where {
