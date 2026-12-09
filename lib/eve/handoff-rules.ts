@@ -19,7 +19,7 @@ export const LANES: ReadonlyArray<Lane> = [
   { key: 'sales', name: 'Sales', takes: 'new owners, sales copy, onboarding a new unit', area: 'onboarding' },
   { key: 'marketing', name: 'Marketing', takes: 'ads, Ad Studio, visuals, campaigns', area: 'marketing' },
   { key: 'data', name: 'Data', takes: 'a number that looks wrong, a feed that stopped, a report', area: 'app' },
-  { key: 'hospitality', name: 'Hospitality', takes: 'wording anything guests or owners will read', area: 'guests' },
+  { key: 'hospitality', name: 'Hospitality', takes: 'reviewing wording that guests or owners will read', area: 'guests' },
   { key: 'security', name: 'Security', takes: 'access, keys, a possible leak, anything that looks like a security problem', area: 'app' },
   { key: 'jon', name: 'Jon', takes: 'a decision only Jon can make: money above the line, a new rule, a person', area: 'other' },
 ]
@@ -58,7 +58,7 @@ export function handoffLine(agentKey: string, title: string): string {
   const lane = laneOf(agentKey)
   const who = lane ? lane.name : agentKey
   if (agentKey === 'jon') return `That one's Jon's call, so it's on his desk now ("${title}"). I'll say here when he decides.`
-  return `${who} has it now ("${title}"). You can follow it on Lighthouse → Agents, and I'll post here when it's done.`
+  return `${who} has "${title}" now. You can follow it on Lighthouse → Agents, and I'll post here when it's done.`
 }
 
 /** The line she posts back in the thread when the desk shows it done. */

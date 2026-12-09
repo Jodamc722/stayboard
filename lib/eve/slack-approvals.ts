@@ -403,7 +403,7 @@ async function decideInConversation(channel: string, root: string, user: string,
   if (!picks.length) {
     if (!YES.test(t) && !NO.test(t)) return false
     const list = rows.map((r, i) => `${i + 1}. ${String(r.payload?.summary || r.why || r.kind).slice(0, 140)}`).join('\n')
-    await reply(`Which one? There are ${rows.length} waiting from this thread:\n${list}\nReply like \`1 yes\`, \`2 no\` or \`all yes\`.`)
+    await reply(`Which one? ${rows.length} are waiting in this thread:\n${list}\nReply like \`1 yes\`, \`2 no\` or \`all yes\`.`)
     return true
   }
   const email = await emailForSlackUser(user).catch(() => null)

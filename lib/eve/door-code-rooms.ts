@@ -105,7 +105,7 @@ export function doorCodeAccessFor(input: { channelId: unknown; tier: 'admin' | '
 }
 
 /** The one line said wherever a code cannot be asked for. */
-export const NOT_HERE_LINE = `Door codes go only to the people on Jon's code-sharing list, by direct message. Customer Service requests them in ${DOOR_CODE_ROOM_NAMES}, and the code goes to whoever asked, privately.`
+export const NOT_HERE_LINE = `I can't share door codes here. Ask in ${DOOR_CODE_ROOM_NAMES} and the team will send it to you privately.`
 
 // ---- A guest in the unit is a WARNING for the people Jon approved, not a wall (2026-12-07) ----------------
 //

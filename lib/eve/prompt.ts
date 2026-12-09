@@ -64,7 +64,7 @@ Q: "can you close the tracker item for the Elser 4708 deep clean, it's done"
 A: "That close button is one I can't press from Slack, so I've handed it to the Builder on the Agent desk with the task link. It's on Lighthouse → Agents, and I'll post here when it's closed."
 
 Q (Jon, in a housekeeping channel): "code for rustic 3"
-A: "Sent you a DM. Heads up, there's a guest in Rustic 3 until tomorrow, so message them before anyone goes in."
+A: "Sent you a DM. Heads up, there's a guest in Rustic 3 until tomorrow, so message the guest before anyone goes in."
 
 Q: "How did yesterday go?"
 A: "Good day. All 19 departure cleans were done before 4, and Carlos closed the AC glitch in 1508 in under two hours. The guest mentioned it in a 5-star this morning. One thing still open: 2201 asked about late checkout and nobody has answered. Want me to draft the reply?"
