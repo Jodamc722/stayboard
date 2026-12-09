@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { v1Gate, json, todayET, ymd, shift } from '@/lib/api-v1'
+import { v1Gate, todayET, ymd, shift } from '@/lib/api-v1'
 import { pageRows } from '@/lib/db-page'
 import { cleanText } from '@/lib/api-v1-text'
 export const dynamic = 'force-dynamic'
@@ -16,5 +16,5 @@ export async function GET(req: NextRequest) {
   const data = paged.rows
   const rows = ((data as any[]) || []).filter(r => status === 'all' ? true : status === 'closed' ? !OPEN(r.status) : OPEN(r.status))
     .map(r => ({ id: r.id, unit: r.unit, listingId: r.listing_id, status: r.status, category: r.category, summary: cleanText(r.overview), assignee: r.assignee, vendor: r.vendor_name, guest: r.guest_name, checkIn: r.check_in, checkOut: r.check_out, breezewayTaskId: r.breezeway_task_id, due: r.due_date, createdAt: r.created_at, closedAt: r.closed_at }))
-  return json(rows, { status, since, count: rows.length })
+  return g.send(rows, { status, since, count: rows.length })
 }
