@@ -145,7 +145,14 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
       </> : null}
 
       {tab === 'training' ? <CourseView data={data} lang={lang} mode={mode} act={act} onChanged={onChanged} /> : null}
-      {tab === 'cleans' ? <CleansTab data={data} lang={lang} /> : null}
+      {/* Today first (Jon, 2026-12-08: "Today should show first, not 30 days"): what is on their plate now,
+          then what is coming, then the last 30 days of cleans, then the rest of their recent work. */}
+      {tab === 'cleans' ? <>
+        <TaskList title={t.today} rows={data.tasks.today} lang={lang} />
+        <TaskList title={t.upcoming} rows={data.tasks.upcoming} lang={lang} />
+        <CleansTab data={data} lang={lang} />
+        <TaskList title={t.recent} rows={data.tasks.recent} lang={lang} />
+      </> : null}
       {tab === 'docs' ? <DocsTab data={data} lang={lang} mode={mode} act={act} onChanged={onChanged} /> : null}
       {tab === 'schedule' ? <ScheduleList data={data} lang={lang} /> : null}
       {tab === 'schedule' ? <>
@@ -156,11 +163,6 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
             <div key={d.date + (d.clockIn || '')} className="flex items-center gap-3 px-4 py-2 text-[13.5px]"><span className="w-28 text-neutral-700">{day(d.date, lang, true)}</span><span className="flex-1 text-neutral-500">{time(d.clockIn)}{d.clockOut ? ` – ${time(d.clockOut)}` : d.open ? ' – …' : ''}</span><span className="font-semibold tabular-nums">{d.hours} h</span></div>
           ))}</Card> : <p className="text-[13px] text-neutral-500 px-1 mt-2">{t.noHours}</p>}
         </>}
-      </> : null}
-      {tab === 'cleans' ? <>
-        <TaskList title={t.today} rows={data.tasks.today} lang={lang} />
-        <TaskList title={t.upcoming} rows={data.tasks.upcoming} lang={lang} />
-        <TaskList title={t.recent} rows={data.tasks.recent} lang={lang} />
       </> : null}
       {tab === 'inspections' ? <><ReportsTab data={data} lang={lang} mode={mode} />{data.inspections.reports.length || data.inspections.rows.length ? <Inspections data={data} lang={lang} mode={mode} /> : null}</> : null}
       {tab === 'profile' ? <><AboutForm data={data} lang={lang} mode={mode} act={act} onChanged={onChanged} /><DetailsCard data={data} lang={lang} mode={mode} act={act} onChanged={onChanged} /></> : null}
