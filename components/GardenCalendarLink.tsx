@@ -60,7 +60,7 @@ export function GardenCalendarLink({ owner }: { owner: boolean }) {
           <span className="w-36 shrink-0 text-muted">Audit</span>
           {A ? <>
             <Tag tone={A.errors?.length ? 'amber' : C.double ? 'rose' : C.drift ? 'amber' : 'emerald'}>{A.errors?.length ? 'could not read everything' : C.double ? `${C.double} double-booked night${C.double === 1 ? '' : 's'}` : C.drift ? `${C.drift} night${C.drift === 1 ? '' : 's'} out of step` : 'no double bookings'}</Tag>
-            <span className="text-muted">{A.rooms} rooms · {A.nights} nights · {when(A.at)}{C.guesty_open ? ` · ${C.guesty_open} nights held in Cloudbeds still open in Guesty` : ''}</span>
+            <span className="text-muted">{A.rooms} rooms · {A.nights} nights · {when(A.at)}{C.guesty_open ? ` · ${C.guesty_open} nights held in Cloudbeds still open in Guesty` : ''}{C.same_guest ? ` · ${C.same_guest} nights are the same booking in both (not doubles)` : ''}</span>
           </> : <span className="text-muted">not run yet</span>}
           <span className="ml-auto inline-flex items-center gap-1.5">
             {A?.items?.length ? <button className={btn} onClick={() => setShowAudit(v => !v)}>{showAudit ? 'Hide' : 'Show'} {A.items.length}</button> : null}

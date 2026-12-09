@@ -38,24 +38,64 @@ export function roomRevenueOf(r: any): { room: number | null; taxes: number | nu
   return { room, taxes: n(bd.taxesFees) }
 }
 
-/** Totals (and balances) for every reservation checking out in the window. */
+const TOTALS_CURSOR = 'garden_totals_cursor', TOTALS_BACKOFF = 'garden_totals_backoff'
+const PAGE = 50            // smaller pages: each refused page costs less, and a pass resumes closer to where it stopped
+const BUDGET_MS = 70_000   // the sync has 120 seconds for every feed; what is left is picked up next run
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+/**
+ * Totals (and balances) for every reservation checking out in the window, in pages of 50.
+ * ON A RATE LIMIT (Adam, 2026-12-09) it no longer drops everything. Each refused page is retried after 2s and 6s.
+ * If Cloudbeds still refuses, what was read so far is written, the page is kept (garden_totals_cursor), and
+ * the feed rests for 5, 10, 20, 40 and then 60 minutes (garden_totals_backoff) before it resumes from that page.
+ * It still throws, so the sync status shows the limit, and the message says when it will resume.
+ */
 export async function pullTotals(daysBack = 120, daysAhead = 365, force = false): Promise<number | null> {
   // Hourly (Jon, 2026-11-23: "make sure it syncs to Cloudbeds every hour or so") — it was every six, so a
   // new booking could sit without its amount for hours. `force` is the Refresh button.
-  const last = await getSettingFresh<string | null>(TOTALS_AT, null).catch(() => null)
-  if (!force && last && Date.now() - Date.parse(last) < 55 * 60e3) return null
+  const { isRateLimit, backoffMinutes, resumePage } = await import('./backoff')
+  const [last, cursor, rest] = await Promise.all([
+    getSettingFresh<string | null>(TOTALS_AT, null).catch(() => null),
+    getSettingFresh<any>(TOTALS_CURSOR, null).catch(() => null),
+    getSettingFresh<{ until: string; tries: number } | null>(TOTALS_BACKOFF, null).catch(() => null),
+  ])
+  if (!force && rest?.until && Date.now() < Date.parse(rest.until)) return null
+  const from = ymd(new Date(Date.now() - daysBack * 864e5)), to = ymd(new Date(Date.now() + daysAhead * 864e5))
+  const first = resumePage(cursor, from, to)
+  if (!force && first === 1 && last && Date.now() - Date.parse(last) < 55 * 60e3) return null
+  const t0 = Date.now()
+  const got: { id: string; total: number | null; balance: number | null; room: number | null; taxes: number | null }[] = []
+  let stopAt: number | null = null, limited: unknown = null
+  for (let page = first; page <= 120; page++) {
+    if (Date.now() - t0 > BUDGET_MS) { stopAt = page; break }
+    let rows: any[] | null = null
+    for (const wait of [0, 2000, 6000]) {
+      if (wait) await sleep(wait)
+      try { const { data } = await cbGet<any[]>('getReservationsWithRateDetails', { reservationCheckOutFrom: from, reservationCheckOutTo: to, pageNumber: page, pageSize: PAGE }); rows = Array.isArray(data) ? data : []; limited = null; break }
+      catch (e) { if (!isRateLimit(e)) throw e; limited = e }
+    }
+    if (rows == null) { stopAt = page; break }
+    for (const r of rows) if (r?.reservationID) got.push({ id: String(r.reservationID), total: n(r.total), balance: n(r.balance), ...roomRevenueOf(r) })
+    if (rows.length < PAGE) break
+  }
+  const wrote = await writeTotals(got)
+  if (stopAt != null) {
+    await setSetting(TOTALS_CURSOR, { from, to, page: stopAt, at: new Date().toISOString() }, 'garden-sync')
+    if (limited) {
+      const tries = (rest?.tries || 0) + 1, until = new Date(Date.now() + backoffMinutes(tries) * 60e3)
+      await setSetting(TOTALS_BACKOFF, { until: until.toISOString(), tries }, 'garden-sync')
+      throw new Error(`Cloudbeds API rate limit on page ${stopAt}; ${wrote} totals saved before it; resumes from page ${stopAt} after ${until.toISOString().slice(11, 16)} UTC`)
+    }
+    return wrote   // out of time this run: the next sync carries on from stopAt
+  }
+  await Promise.all([setSetting(TOTALS_CURSOR, null, 'garden-sync'), rest ? setSetting(TOTALS_BACKOFF, null, 'garden-sync') : null, setSetting(TOTALS_AT, new Date().toISOString(), 'garden-sync')])
+  return wrote
+}
+/** Only rows we hold, only when the total is known: one update per reservation that changed. */
+async function writeTotals(got: { id: string; total: number | null; balance: number | null; room: number | null; taxes: number | null }[]): Promise<number> {
+  if (!got.length) return 0
   const db = supabaseAdmin()
   const { hasRoomRevenue } = await import('./segments')
   const net = await hasRoomRevenue()
-  const from = ymd(new Date(Date.now() - daysBack * 864e5)), to = ymd(new Date(Date.now() + daysAhead * 864e5))
-  const got: { id: string; total: number | null; balance: number | null; room: number | null; taxes: number | null }[] = []
-  for (let page = 1; page <= 60; page++) {
-    const { data } = await cbGet<any[]>('getReservationsWithRateDetails', { reservationCheckOutFrom: from, reservationCheckOutTo: to, pageNumber: page, pageSize: 100 })
-    const rows = Array.isArray(data) ? data : []
-    for (const r of rows) if (r?.reservationID) got.push({ id: String(r.reservationID), total: n(r.total), balance: n(r.balance), ...roomRevenueOf(r) })
-    if (rows.length < 100) break
-  }
-  // Only rows we hold, only when the total is known — one update per reservation that changed.
   // Read in chunks: one read answers at most 1,000 rows, so a longer list was silently cut short.
   const cur: Record<string, any> = {}
   const ids = got.map(g => g.id)
@@ -66,7 +106,6 @@ export async function pullTotals(daysBack = 120, daysAhead = 365, force = false)
   const same = (a: any, b: number | null) => b == null || (a != null && Number(a) === b)
   const todo = got.filter(g => { const c = cur[g.id]; return c && g.total != null && !(Number(c.total) === g.total && same(c.balance, g.balance) && (!net || same(c.room_revenue, g.room))) })
   await pool(todo, 10, async g => { await db.from('garden_reservations').update({ total: g.total, ...(g.balance != null ? { balance: g.balance } : {}), ...(net && g.room != null ? { room_revenue: g.room, taxes_fees: g.taxes } : {}) }).eq('id', g.id) })
-  await setSetting(TOTALS_AT, new Date().toISOString(), 'garden-sync')
   return todo.length
 }
 
