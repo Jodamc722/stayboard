@@ -66,11 +66,13 @@ const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_
 const sleep = (n: number) => new Promise(r => setTimeout(r, n))
 
 export type Pending = { since: string; tries: number; error: string }
-export type AuditItem = { room: string; from: string; to: string; kind: 'double' | 'guesty_open' | 'cloudbeds_open' | 'drift' | 'same_guest'; detail: string }
+/** One side's booking, safe to show or send: channel, first name, the code, the stay. Never a surname or phone. */
+export type Party = { channel: string; first: string; code: string; checkIn: string; checkOut: string }
+export type AuditItem = { room: string; from: string; to: string; kind: 'double' | 'guesty_open' | 'cloudbeds_open' | 'drift' | 'same_guest'; detail: string; guesty?: Party[]; cloudbeds?: Party[] }
 export type Audit = { at: string; rooms: number; nights: number; ok: boolean; counts: Record<string, number>; items: AuditItem[]; errors: string[]; ms: number }
 export type LinkSettings = { rooms: string[]; ignore: string[]; log: { at: string; room: string; what: string; by: string }[]; alertTo: string[]; alerted: string[]; pending: Record<string, Pending>; audit: Audit | null; slackChannel: string; slackTags: string[]; slackTold: string[]; slackSeeded: boolean; labelOff: string[] }
 export type LinkedRoom = { room: string; listingId: string; listingName: string; virtualId: string | null; physicalId: string | null; virtualTypeId: string | null }
-export type Night = { date: string; guesty: 'free' | 'booked' | 'blocked' | 'ours'; cloudbeds: 'free' | 'booked' | 'blocked' | 'ours' | 'ignored'; detail?: string; gWho?: string; cWho?: string; gNote?: string; gCode?: string; cRef?: string }
+export type Night = { date: string; guesty: 'free' | 'booked' | 'blocked' | 'ours'; cloudbeds: 'free' | 'booked' | 'blocked' | 'ours' | 'ignored'; detail?: string; gWho?: string; cWho?: string; gNote?: string; gCode?: string; cRef?: string; gParty?: Party; cParty?: Party }
 
 export async function linkSettings(): Promise<LinkSettings> {
   const v = await getSettingFresh<Partial<LinkSettings> | null>(KEY, null).catch(() => null)
@@ -269,22 +271,27 @@ const md = (ymd: string) => { const d = new Date(ymd + 'T12:00:00Z'); return isN
 const stayText = (a: string, b: string) => a && b ? `${md(a)} to ${md(b)}` : ''
 const clean = (x: unknown) => s(x).replace(/[|·\n\r]+/g, ' ').replace(/\s+/g, ' ').trim()
 /** Guesty bookings by id, from the mirror (one read, kept five minutes): the words that go on a Cloudbeds block. */
-let whoCache: { at: number; by: Record<string, string>; code: Record<string, string> } | null = null
+let whoCache: { at: number; by: Record<string, string>; code: Record<string, string>; party: Record<string, Party> } | null = null
 async function guestyWho(): Promise<Record<string, string>> { return (await guestyMirror()).by }
 /** Guesty reservation id → its confirmation code (the channel's own code: HM…, BC-…), from the same read. */
 async function guestyCodes(): Promise<Record<string, string>> { return (await guestyMirror()).code }
-async function guestyMirror(): Promise<{ by: Record<string, string>; code: Record<string, string> }> {
+async function guestyParties(): Promise<Record<string, Party>> { return (await guestyMirror()).party }
+/** "Airbnb · Ana · HMYTDAAAZK · Dec 10 to Dec 13" */
+export const partyText = (p: Party) => [p.channel, p.first, p.code, stayText(p.checkIn, p.checkOut)].filter(Boolean).join(' · ')
+const firstOf = (x: unknown) => clean(x).split(' ')[0]?.slice(0, 30) || ''
+async function guestyMirror(): Promise<{ by: Record<string, string>; code: Record<string, string>; party: Record<string, Party> }> {
   if (whoCache && Date.now() - whoCache.at < 5 * 60_000) return whoCache
-  const by: Record<string, string> = {}, code: Record<string, string> = {}
+  const by: Record<string, string> = {}, code: Record<string, string> = {}, party: Record<string, Party> = {}
   try {
     const { data } = await supabaseAdmin().from('guesty_reservations').select('id,guest_name,guest_phone,source,confirmation_code,check_in,check_out').ilike('listing_name', '%botanica%').gte('check_out', todayET()).limit(4000)
     for (const r of (data || []) as any[]) {
       const phone = clean(r.guest_phone).replace(/[^0-9+]/g, '')
       if (clean(r.confirmation_code)) code[String(r.id)] = clean(r.confirmation_code)
+      party[String(r.id)] = { channel: channel(r.source), first: firstOf(r.guest_name), code: clean(r.confirmation_code), checkIn: s(r.check_in).slice(0, 10), checkOut: s(r.check_out).slice(0, 10) }
       by[String(r.id)] = [channel(r.source), clean(r.guest_name), clean(r.confirmation_code), stayText(s(r.check_in).slice(0, 10), s(r.check_out).slice(0, 10)), phone.length >= 10 ? (phone.startsWith('+') ? phone : '+' + phone) : ''].filter(Boolean).join(' · ')
     }
   } catch { /* no details: the block still goes on, with the plain words */ }
-  whoCache = { at: Date.now(), by, code }
+  whoCache = { at: Date.now(), by, code, party }
   return whoCache
 }
 /** The words for one Cloudbeds booking, from the booking itself. Placeholder contacts are left out. */
@@ -362,7 +369,7 @@ export async function readRoom(room: string, from: string, to: string, pre?: Pre
   const stays = staysFor(r, cb)
   const ignored = (b: CbBlock) => st.ignore.some(x => x && b.reason.toLowerCase().includes(x.toLowerCase()))
   const nights: Night[] = []
-  const [gWhoBy, gCodeBy] = await Promise.all([guestyWho(), guestyCodes()])
+  const [gWhoBy, gCodeBy, gPartyBy] = await Promise.all([guestyWho(), guestyCodes(), guestyParties()])
   for (let t = ms(from); t <= ms(to); t += DAY) {
     const date = iso(t), g = days[date]
     const gOurs = isOurs(g.note) || g.refs.some(x => isOurs(x.note))
@@ -377,7 +384,9 @@ export async function readRoom(room: string, from: string, to: string, pre?: Pre
     const cWho = stay ? cloudbedsWho(cb.res.find(x => x.id === stay.id), stay) : hotelBlock ? clean(`Cloudbeds block ${hotelBlock.reason || hotelBlock.type}`) : ''
     const gNote = isOurs(g.note) ? s(g.note) : s(g.refs.find(x => isOurs(x.note))?.note)
     const gCode = gb ? s(gCodeBy[s(g.reservationId)]) : '', cRef = who ? clean(who.thirdPartyIdentifier) : ''
-    nights.push({ date, guesty, cloudbeds, gWho: gWho || undefined, cWho: cWho || undefined, gNote: gNote || undefined, gCode: gCode || undefined, cRef: cRef || undefined, detail: [stay ? `Cloudbeds booking ${stay.id}${whoSays ? ' (' + whoSays + ')' : ''}${stay.unassigned ? ' (no room given yet)' : ''}` : '', on.map(b => `Cloudbeds block "${b.reason || b.type}"`).join(', '), gb ? 'Guesty booking' : guesty === 'blocked' ? `Guesty block${g.refs[0]?.reason ? ' "' + g.refs[0].reason + '"' : ''}` : ''].filter(Boolean).join(' · ') || undefined })
+    const gParty = gb ? gPartyBy[s(g.reservationId)] : undefined
+    const cParty: Party | undefined = stay && who ? { channel: clean(who.sourceName) || 'Cloudbeds', first: firstOf(who.guestName), code: cRef || stay.id, checkIn: stay.from, checkOut: stay.to } : undefined
+    nights.push({ date, guesty, cloudbeds, gWho: gWho || undefined, cWho: cWho || undefined, gNote: gNote || undefined, gCode: gCode || undefined, cRef: cRef || undefined, gParty, cParty, detail: [stay ? `Cloudbeds booking ${stay.id}${whoSays ? ' (' + whoSays + ')' : ''}${stay.unassigned ? ' (no room given yet)' : ''}` : '', on.map(b => `Cloudbeds block "${b.reason || b.type}"`).join(', '), gb ? 'Guesty booking' : guesty === 'blocked' ? `Guesty block${g.refs[0]?.reason ? ' "' + g.refs[0].reason + '"' : ''}` : ''].filter(Boolean).join(' · ') || undefined })
   }
   return { room: r, nights, blocks, ours: blocks.filter(b => isOurs(b.reason)) }
 }
@@ -729,7 +738,14 @@ export async function auditAll(days = 120): Promise<Audit> {
         const R = await readRoom(r.room, from, to, { cb, gy, map, st }); rooms++
         const linked = st.rooms.includes(r.room)
         const add = (kind: AuditItem['kind'], dates: string[], detail: string) => { for (const [a, b] of runs(dates)) { counts[kind] += (ms(b) - ms(a)) / DAY + 1; items.push({ room: r.room, from: a, to: b, kind, detail }) } }
-        add('double', R.nights.filter(n => both(n) && !sameGuest(n)).map(n => n.date), 'a guest on both sides')
+        // A double names both bookings (channel, first name, code, stay; never a surname or phone) so the email and the page say who is in the way.
+        const dbl = R.nights.filter(n => both(n) && !sameGuest(n))
+        const uniq = (ps: (Party | undefined)[]) => { const m = new Map<string, Party>(); for (const p of ps) if (p) m.set(p.code + '|' + p.checkIn, p); return Array.from(m.values()) }
+        for (const [a, b] of runs(dbl.map(n => n.date))) {
+          const inRun = dbl.filter(n => n.date >= a && n.date <= b), gp = uniq(inRun.map(n => n.gParty)), cp = uniq(inRun.map(n => n.cParty))
+          counts.double += (ms(b) - ms(a)) / DAY + 1
+          items.push({ room: r.room, from: a, to: b, kind: 'double', detail: `a guest on both sides. Guesty: ${gp.map(partyText).join(' | ') || 'a booking'}. Cloudbeds: ${cp.map(partyText).join(' | ') || 'a booking'}`, guesty: gp, cloudbeds: cp })
+        }
         // Shown, never alerted on: the same booking held in both systems (ported, or booked through Cloudbeds' channel manager).
         add('same_guest', R.nights.filter(n => both(n) && sameGuest(n)).map(n => n.date), 'the same booking in both systems (codes match)')
         // Sold or held on one side, still on sale on the other. For a linked room that is drift; for an unlinked one it is the exposure the link exists to close.
@@ -743,6 +759,8 @@ export async function auditAll(days = 120): Promise<Audit> {
   const order = { double: 0, drift: 1, guesty_open: 2, cloudbeds_open: 3, same_guest: 4 } as Record<string, number>
   const audit: Audit = { at: new Date().toISOString(), rooms, nights: days, ok: !errors.length && !counts.double && !counts.drift, counts, items: items.sort((a, b) => order[a.kind] - order[b.kind] || a.from.localeCompare(b.from)).slice(0, 80), errors: errors.slice(0, 10), ms: Date.now() - t0 }
   await patch(() => ({ audit })).catch(() => null)
+  // NEW REAL DOUBLES WITHIN 60 DAYS ARE EMAILED (Adam / Jon, 2026-12-09), once each, only while garden_double_mail.on.
+  if (!errors.length) { try { const { mailNewDoubles } = await import('./double-mail'); await mailNewDoubles(items.filter(x => x.kind === 'double')) } catch { /* the audit never fails on the email */ } }
   return audit
 }
 
