@@ -1,6 +1,6 @@
 // ONE PLACE THAT KNOWS WHAT "429" MEANS.
 //
-// Silvia, 2026-09-17, after the first round of fixes made the failure legible:
+// CCS, 2026-09-17, after the first round of fixes made the failure legible:
 //   "Guesty: could not read the booking first (Guesty 429), so nothing was written"
 //
 // 429 is Guesty saying slow down, not Guesty saying no. It is the one status where the right answer

@@ -39,7 +39,7 @@ export const DEPTS: Dept[] = ['housekeeping', 'supervision', 'ccs', 'maintenance
 export const DEPT_LABEL: Record<Dept, string> = {
   housekeeping: 'Housekeeping',
   supervision: 'Supervisors',
-  // Jon, 2026-08-24: "Field Coordinator part of CCS team, Karla, Silvia CCS team Manager".
+  // Jon, 2026-08-24: field coordinators and the CCS team managers are one department.
   // Central coordination — field coordinators and CCS managers. Overhead like supervision:
   // their wages never touch the cost per clean.
   ccs: 'CCS team',
@@ -75,12 +75,9 @@ export const DECLARED: Record<string, Dept> = {
   // drags the owner or an agency label into a crew's payroll and margin.
   'Jon McGill': 'other',
   'Opal Works Opal Works': 'other',
-  // Jon, 2026-08-24: "Field Coordinator part of CCS team, Karla, Silvia CCS team Manager."
-  // Karla was parked in Other until the CCS team existed as a department. Silvia has no
-  // Homebase timecard yet (no surname known) — listed Ronnie-style so she lands in CCS the
-  // moment she appears in Homebase or Breezeway; tighten to her full name once known.
+  // Jon, 2026-08-24: Karla is part of the CCS team. She was parked in Other until the CCS team
+  // existed as a department.
   'Karla Valle': 'ccs',
-  'Silvia': 'ccs',
 }
 
 /** Department implied by a free-text role ("Supervisor Maintenance Broward" → maintenance). */

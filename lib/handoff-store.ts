@@ -200,7 +200,7 @@ export async function raiseEveAlert(input: { title: string; body: string; unit?:
   const { EVE_CHANNELS } = await import('./slack-rules')
   // QUIET (Jon, 2026-10-07: "too sensitive … still alert us but not so intrusive"). Everyone can see
   // it in the bell and it is posted once to the customer care room — no pop-up over the page, no
-  // "Got it" demanded, no hourly nag, no @-tagging Roberto, Karla and Silvia on every one.
+  // "Got it" demanded, no hourly nag, no @-tagging Roberto and Karla on every one.
   // `mentions` is the exception a caller makes on purpose (a safety matter tags Jon and Roberto).
   const { mentions, ...rest } = input
   const a = makeAlert({ ...rest, source: 'eve', quiet: true, audience: { kind: 'everyone' }, slackMentions: Array.isArray(mentions) ? mentions.filter(Boolean) : [], channel: input.channel === undefined ? EVE_CHANNELS.ccsJon : input.channel }, { name: 'Eve', email: 'eve@lighthouse' }, randomUUID(), new Date().toISOString())

@@ -17,7 +17,7 @@ import { writeCustomFields } from '@/lib/guesty-custom-fields'
 import { notesDefId } from '@/lib/guesty-res-notes'
 
 export const dynamic = 'force-dynamic'
-// WHY THIS IS HERE NOW (Silvia, 2026-09-17: "it just sits there thinking for a moment and doesn't
+// WHY THIS IS HERE NOW (CCS, 2026-09-17: "it just sits there thinking for a moment and doesn't
 // update... it also wouldn't let me save the notes").
 //
 // Marking one call is up to nine sequential round-trips — the auth gate, the reservation read, a

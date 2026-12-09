@@ -19,7 +19,7 @@ const isNotes = (cf: any) => /reservation[_ ]?notes/i.test(String(cf?.fieldName 
 
 // THE DEFINITION ID DOES NOT CHANGE BETWEEN CLICKS (2026-09-17).
 //
-// Silvia: "when I click 'reached', it just sits there thinking for a moment and doesn't update. It
+// CCS: "when I click 'reached', it just sits there thinking for a moment and doesn't update. It
 // also wouldn't let me save the notes." Both paths run this, and a reservation that has never had a
 // note has no notes field on it — so every single press asked Guesty for the account's whole
 // custom-field list (200 definitions) before it could write anything, on top of a token call, a

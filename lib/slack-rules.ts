@@ -137,7 +137,7 @@ export type SlackRules = {
   opsChannel: string | null
   /** The nightly handover draft goes here for leadership to edit before it goes out. */
   leadershipChannel: string | null
-  /** Tagged on the handover: Karla, Roberto, Sulaman, Bernadette, Jon (Silvia left, 2026-12-09). */
+  /** Tagged on the handover: Karla, Roberto, Sulaman, Bernadette, Jon. */
   leadership: string[]
   /** Field-facing messages lead with Spanish, then English. */
   bilingualFieldChannels: boolean
@@ -167,9 +167,8 @@ export type SlackRules = {
 export const JON_SLACK_ID = 'U04G9B24ECT'
 export const ROBERTO_SLACK_ID = 'U07FSK2BBG8'
 export const KARLA_SLACK_ID = 'U0AFT9LM0RH'
-// The handover audience Jon named on 2026-08-19: "Send to her, Roberto, Silvia, Suluman,
-// Bernadette and I in Leadership channel and we can then edit it as needed."
-export const SILVIA_SLACK_ID = 'U0BQJQ0EYKT'
+// The handover audience Jon named: Karla, Roberto, Sulaman, Bernadette and Jon, in the Leadership
+// channel, where they can edit it as needed.
 export const SULAMAN_SLACK_ID = 'U07PXLLK0LR'
 export const BERNADETTE_SLACK_ID = 'U0A0MS29MNG'
 /** The @ccs user group in Slack (the customer care team). A group is tagged as <!subteam^ID>, not <@ID>. */
