@@ -692,7 +692,7 @@ export function OwnerOnboardingDesk() {
     if (f.fee === '' || !(Number(f.fee) >= 0 && Number(f.fee) <= 100)) { setMsg('Enter the management fee as a percentage, for example ' + DEFAULT_FEE + '.'); return }
     setBusy(true)
     try {
-      const body = { deal: { liveDate: f.liveDate, fee: Number(f.fee) }, custom: { ownerName: f.ownerName, ownerEmail: f.ownerEmail, ownerPhone: f.ownerPhone, greeting: f.greeting, from: f.from, gm: f.gm, sales: f.sales, contact: f.gm, askHome: true, askSupplies: f.askSupplies, askLinen: f.askLinen, askPayout: f.askPayout }, attach: { property: f.property, listingId: f.listingId, unitLabel: f.unitLabel }, home: f.prefill ? f.home : null, teamNotes: f.teamNotes, owners: (f.owners || []).filter((o: Any) => o.name.trim() || o.email.trim()) }
+      const body = { deal: { liveDate: f.liveDate, fee: Number(f.fee) }, custom: { ownerName: f.ownerName, ownerEmail: f.ownerEmail, ownerPhone: f.ownerPhone, greeting: f.greeting, from: f.from, gm: f.gm, sales: f.sales, contact: f.gm, askHome: !f.paperworkOnly, askSupplies: f.askSupplies, askLinen: f.askLinen, askPayout: f.askPayout, paperworkOnly: !!f.paperworkOnly }, attach: { property: f.property, listingId: f.listingId, unitLabel: f.unitLabel }, home: f.prefill ? f.home : null, teamNotes: f.teamNotes, owners: (f.owners || []).filter((o: Any) => o.name.trim() || o.email.trim()) }
       const post = (b: Any) => fetch('/api/owner-onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())
       let d = await post(body)
       // NO DUPLICATE OWNERS (Jon, 2026-12-08): a possible match is shown and only added again on a clear yes.
@@ -782,6 +782,7 @@ export function OwnerOnboardingDesk() {
             <label className="inline-flex items-center gap-2"><input type="checkbox" checked={f.askSupplies} onChange={e => setF({ ...f, askSupplies: e.target.checked })} /> Supplies check</label>
             <label className="inline-flex items-center gap-2"><input type="checkbox" checked={f.askLinen} onChange={e => setF({ ...f, askLinen: e.target.checked })} /> Linen check</label>
             <label className="inline-flex items-center gap-2"><input type="checkbox" checked={f.askPayout} onChange={e => setF({ ...f, askPayout: e.target.checked })} /> W-9 and bank details</label>
+            <label className="inline-flex items-center gap-2"><input type="checkbox" checked={!!f.paperworkOnly} onChange={e => setF({ ...f, paperworkOnly: e.target.checked, ...(e.target.checked ? { askSupplies: false, askLinen: false, askPayout: true } : { askSupplies: true, askLinen: true }) })} /> Already set up: W-9 and ACH only, no onboarding emails</label>
           </div>
           <div>
             <label className="inline-flex items-center gap-2 text-[13px] font-semibold text-ink"><input type="checkbox" checked={f.prefill} onChange={e => setF({ ...f, prefill: e.target.checked })} /> Start the home for them (what we already know)</label>
@@ -916,6 +917,12 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
       </header>
       {msg ? <p className="oo-noprint text-[12.5px] text-muted -mt-3 mb-3">{msg}</p> : null}
       <OwnerInfo rec={rec} onRec={setRec} />
+      {/* PAPERWORK ONLY (Jon, 2026-12-09: "Have a way to bypass all the emails, all we need is ACH and w9") */}
+      <div className="oo-noprint mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-white px-3 py-2 text-[12.5px]">
+        <span className="font-semibold text-ink">{rec.custom.paperworkOnly ? 'Paperwork only' : 'Full onboarding'}</span>
+        <span className="text-muted mr-auto">{rec.custom.paperworkOnly ? 'No welcome, introduction or onboarding-call emails. The portal asks only for the W-9 and ACH.' : 'For an owner already set up, ask only for the W-9 and ACH and skip the onboarding emails.'}</span>
+        <button type="button" onClick={() => { const on = !rec.custom.paperworkOnly; const custom = on ? { ...rec.custom, paperworkOnly: true, askHome: false, askSupplies: false, askLinen: false, askPayout: true } : { ...rec.custom, paperworkOnly: false, askHome: true, askSupplies: true, askLinen: true }; setRec({ ...rec, custom }); patch({ custom }, on ? 'Paperwork only: no onboarding emails will go.' : 'Back to full onboarding.') }} className="rounded-lg border border-line px-2.5 py-1 font-semibold text-ink hover:border-ink/40">{rec.custom.paperworkOnly ? 'Switch to full onboarding' : 'Paperwork only: skip the emails'}</button>
+      </div>
       <nav className="oo-noprint mb-5 flex flex-wrap items-center gap-1.5 text-[12.5px]" aria-label="Sections">
         {[['intro', 'Intro email'], ['portal', 'Portal'], ['home', 'Home'], ['supplies', 'Supplies'], ['order', 'Order list'], ['linen', 'Linen'], ['paperwork', 'Paperwork']].map(([id, l]) => <a key={id} href={'#oo-' + id} className="rounded-full border border-line bg-white px-2.5 py-1 font-semibold text-ink hover:border-ink">{l}</a>)}
         <span className="ml-auto flex gap-3 text-muted"><button type="button" className="underline" onClick={() => window.dispatchEvent(new CustomEvent(FOLD_ALL, { detail: false }))}>Fold all</button><button type="button" className="underline" onClick={() => window.dispatchEvent(new CustomEvent(FOLD_ALL, { detail: true }))}>Open all</button></span>
@@ -938,7 +945,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div className="space-y-6 min-w-0">
           {/* FIRST THINGS FIRST: the welcome email and the portal invite are how an onboarding starts, so they lead; once sent they fold to a line */}
-          <div className="oo-noprint"><Fold code={code} id="intro" title="Introductory email" done={!!rec.intro} summary={rec.intro ? 'Sent ' + shortDay(rec.intro.at) : 'Not sent yet'}><IntroEmail rec={rec} onRec={setRec} /></Fold></div>
+          {rec.custom.paperworkOnly ? null : <div className="oo-noprint"><Fold code={code} id="intro" title="Introductory email" done={!!rec.intro} summary={rec.intro ? 'Sent ' + shortDay(rec.intro.at) : 'Not sent yet'}><IntroEmail rec={rec} onRec={setRec} /></Fold></div>}
           <div className="oo-noprint"><Fold code={code} id="portal" title="Owner’s portal account" done={!!rec.ownerAccess?.invitedAt} summary={rec.ownerAccess?.lastSeenAt || rec.ownerAccess?.activatedAt ? 'Signed in' : rec.ownerAccess?.invitedAt ? 'Invited ' + shortDay(rec.ownerAccess.invitedAt) + ', not signed in yet' : 'Not invited yet'}><InviteOwner rec={rec} onRec={setRec} /></Fold></div>
           {/* the units */}
           <Fold code={code} id="home" title={units.length > 1 ? units.length + ' units' : 'The home'} done={units.length > 0 && !!units[0].address} summary={units.length ? units.map((u, i) => [uLabel(i), u.bedrooms === 0 ? 'studio' : u.bedrooms + ' bed', u.bathrooms + ' bath', 'sleeps ' + u.guests].join(' · ')).slice(0, 2).join('  |  ') + (units.length > 2 ? '  | +' + (units.length - 2) + ' more' : '') : 'Not filled in yet'}>

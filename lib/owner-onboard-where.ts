@@ -1,0 +1,70 @@
+// HOW THE ONBOARDING EMAILS NAME THE HOME (Jon, 2026-12-09: "audit the email the way it came in for 9 units").
+// TVLTL's 9 Surfside units came out as "the listing for Surfside, unit Surfside 1 is written": one unit named, the
+// property said twice, the rest of the units missing. Every owner email and the team's handoff now name the home
+// from here: one unit ("Surfside 1", "Elser, unit 4"), or all of them ("your 9 units at Surfside").
+// Pure, no imports, so the plain-node tests load it.
+
+type Home = { unit: string; bedrooms?: number; bathrooms?: number; guests?: number }
+type Rec = { attach: { property: string; unitLabel: string }; home: Home | null; more?: Home[] }
+
+export type Where = {
+  /** units on the link (0 while the home is not filled in) */
+  n: number
+  /** more than one unit */
+  many: boolean
+  /** "Surfside 1" · "Elser, unit 4" · "9 units at Surfside" · "2023 Miami Road, 6 units (2023/1 to 2023/6)" */
+  where: string
+  /** for a subject line: "Surfside 1" · "Surfside, 9 units" */
+  subject: string
+  /** "home" or "homes" */
+  noun: string
+  /** each unit's name, in order: "Surfside 1", "Surfside 2", … */
+  labels: string[]
+  /** the units in one line: "Surfside 1 to 9" when they run in order, else "A, B and C" */
+  range: string
+}
+
+const clean = (s: string) => String(s || '').replace(/\s+/g, ' ').trim()
+
+/** One unit, its property not said twice: ("Surfside", "Surfside 1") → "Surfside 1"; ("Elser", "4") → "Elser, unit 4". */
+export function oneUnit(property: string, unit: string): string {
+  const p = clean(property), u = clean(unit)
+  if (!u) return p
+  if (!p) return /\bunits?\b/i.test(u) ? u : 'unit ' + u
+  if (u.toLowerCase().includes(p.toLowerCase())) return u
+  return p + ', ' + (/\bunits?\b/i.test(u) ? u : 'unit ' + u)
+}
+
+/** "A", "A and B", "A, B and C"; a run with one prefix and numbers in order → "Surfside 1 to 9". */
+export function unitRange(labels: string[]): string {
+  const xs = labels.map(clean).filter(Boolean)
+  if (xs.length >= 3) {
+    const m = xs.map(x => x.match(/^(.*?)(\d+)$/))
+    if (m.every(Boolean)) {
+      const pre = m[0]![1], nums = m.map(x => Number(x![2]))
+      if (m.every(x => x![1] === pre) && nums.every((v, i) => i === 0 || v === nums[i - 1] + 1)) return `${xs[0]} to ${nums[nums.length - 1]}`
+    }
+  }
+  if (xs.length <= 1) return xs[0] || ''
+  return xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]
+}
+
+export function homeWhere(r: Rec): Where {
+  const property = clean(r.attach?.property)
+  const units = r.home ? [r.home, ...(r.more || [])] : []
+  const n = units.length
+  // the first unit's own label, else the link's ("Surfside 1"); later units their own, else their place
+  const labels = units.map((u, i) => {
+    const own = clean(u.unit) || (i === 0 && n > 1 && !/\bunits\b/i.test(clean(r.attach?.unitLabel)) ? clean(r.attach?.unitLabel) : '')
+    const name = own || String(i + 1)
+    return /^\d+[a-z]?$/i.test(name) ? 'Unit ' + name : name
+  })
+  if (n > 1) {
+    return { n, many: true, where: `${n} units at ${property || 'your property'}`, subject: property ? `${property}, ${n} units` : `${n} units`, noun: 'homes', labels, range: unitRange(labels) }
+  }
+  // not filled in yet, but the link says how many ("6 units (2023/1 to 2023/6)")
+  const said = Number((clean(r.attach?.unitLabel).match(/^(\d+)\s+units\b/i) || [])[1] || 0)
+  if (said > 1) return { n, many: true, where: `${said} units at ${property || 'your property'}`, subject: property ? `${property}, ${said} units` : `${said} units`, noun: 'homes', labels: [], range: (clean(r.attach.unitLabel).match(/\((.*)\)/) || [])[1] || '' }
+  const one = oneUnit(property, clean(r.attach?.unitLabel) || clean(units[0]?.unit))
+  return { n, many: false, where: one, subject: one, noun: 'home', labels: n ? [one] : [], range: one }
+}
