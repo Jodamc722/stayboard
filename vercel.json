@@ -271,6 +271,10 @@
     {
       "path": "/api/cron/team-birthdays",
       "schedule": "7 14 * * *"
+    },
+    {
+      "path": "/api/cron/billing-engineer",
+      "schedule": "13 23 * * *"
     }
   ]
 }
