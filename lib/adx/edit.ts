@@ -368,7 +368,7 @@ export const THEMES: Theme[] = [
   { key: 'stay', label: 'Stay black', light: '#FFFFFF', dark: '#000000', accents: ['#1E1E1E', '#6E6E6E', '#D2B077', '#EDEDED'] },
   { key: 'fall', label: 'Fall', light: '#F5EBDC', dark: '#2A1A12', accents: ['#7C1F2A', '#C4541C', '#8A9A7B', '#D9A441'] },
   { key: 'christmas', label: 'Christmas', light: '#F7EEDD', dark: '#07251A', accents: ['#17543B', '#B3122A', '#E3BC62', '#FFFFFF'] },
-  { key: 'midnight', label: 'Midnight gold', light: '#FFFFFF', dark: '#0B0B0D', accents: ['#17171C', '#C9A45C', '#F0C7B4', '#EBD6A6'] },
+  { key: 'midnight', label: 'Midnight gold', light: '#FFFFFF', dark: '#0B0B0D', accents: ['#17171C', '#D2B077', '#F0C7B4', '#EBD6A6'] },
   { key: 'gallery', label: 'Gallery colour', light: '#FAF8F3', dark: '#0B0B0B', accents: ['#1F3FD6', '#F0442B', '#F7B7C9', '#F5C400'] },
   { key: 'ocean', label: 'Ocean', light: '#F4F1EA', dark: '#0A2540', accents: ['#12507A', '#E8674A', '#5BB8C4', '#E9D8B4'] },
   { key: 'sunset', label: 'Sunset', light: '#FFF4E6', dark: '#2B1330', accents: ['#7A2E5C', '#E4572E', '#F29E4C', '#F7CFA0'] },

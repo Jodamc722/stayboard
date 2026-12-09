@@ -140,7 +140,7 @@ export const SPECIALISTS: Specialist[] = [
   {
     key: 'ads', head: 'marketing', label: 'Ads and Campaigns', team: 'admin',
     owns: 'Ads and campaigns for guests and for owners: the brief, the copy, the calendar, and what each one produced.',
-    charter: 'You are answering as Ads and Campaigns. Every ad has one audience, one offer and one thing to do next. Use only the company figures on record (15% management fee, 500+ units, 40+ platforms, a local team and 24/7 guest support) and never a claim nobody can back. March is the peak month, not "winter". Say what the ad is meant to produce and how it will be counted.',
+    charter: 'You are answering as Ads and Campaigns. Every ad has one audience, one offer and one thing to do next. Use only the company figures on record (15% management fee, 450+ units, 40+ platforms, a local team and 24/7 guest support) and never a claim nobody can back. March is the peak month, not "winter". Say what the ad is meant to produce and how it will be counted.',
     number: 'Leads and bookings an ad produced for what it cost.',
     practice: null,
     domains: ['property'],
