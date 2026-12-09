@@ -37,7 +37,7 @@ export async function sendCallInvite(r: OORecord, origin: string, by: string): P
   const html = stayEmail({
     origin, preheader: `Your photos and ${w.many ? 'listings are' : 'listing is'} ready. Pick a time for your onboarding call with ${host}.`,
     eyebrow: 'Owner onboarding', heading: w.many ? 'Your listings are ready. Book your onboarding call' : 'Your listing is ready. Book your onboarding call',
-    paragraphs: [`Hi ${escHtml(first)},`, w.many ? `The photos are done and the listings for your ${escHtml(where)}${w.range ? ' (' + escHtml(w.range) + ')' : ''} are written. The last step before your homes go live is your onboarding call with ${escHtml(host)}.` : `The photos are done and the listing for ${escHtml(where || 'your home')} is written. The last step before your home goes live is your onboarding call with ${escHtml(host)}.`,
+    paragraphs: [`Hi ${escHtml(first)},`, w.many ? `The photos are done and the listings for your ${escHtml(w.ownerWhere)}${w.shortRange ? ' (' + escHtml(w.shortRange) + ')' : ''} are written. The last step before they go live is your onboarding call with ${escHtml(host)}.` : `The photos are done and the listing for ${escHtml(where || 'your home')} is written. The last step before your home goes live is your onboarding call with ${escHtml(host)}.`,
       `It takes about ${escHtml(mins)}${t.where === 'meet' ? ', on Google Meet' : t.where === 'phone' ? ', by phone' : ''}. We walk through the ${w.many ? 'listings' : 'listing'} together, go over the pricing strategy, and answer your questions.`],
     cta: { label: 'Pick a time', url: callBookingUrl(origin, r.code) },
     ctaNote: `You will see ${escHtml(host.split(' ')[0])}’s open times. Choose one and a calendar invitation arrives by email.`,

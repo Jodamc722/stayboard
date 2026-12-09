@@ -109,9 +109,9 @@ export const emailHint = (e: string) => { const [u, d] = String(e || '').split('
 // (each owner's own first name), the three steps, the button and the signature are fixed. ──
 export const ORDER_EMAIL_STEPS = ['Review the list', 'Mark anything you already own, and we will take it off', 'Approve it for us to order, or choose to order the items yourself']
 export function orderEmailDefaults(r: OORecord): { subject: string; message: string } {
-  const w = homeWhere(r), home = w.subject
+  const w = homeWhere(r), home = w.ownerSubject
   return { subject: `Your order list is ready for review${home ? ' · ' + home : ''}`,
-    message: `We have put together the list of items needed to get ${w.many ? 'your ' + w.where : 'your home' + (home ? ' at ' + home : '')} guest-ready, based on what you told us is already there and our walk of the home. Each item shows how many are needed.\n\nWe can place the order for you as soon as you approve it, or you can order the items yourself and tick them off as they arrive. Linen is quoted separately and is not on this list.` }
+    message: `We have put together the list of items needed to get ${w.many ? 'your ' + w.ownerWhere : 'your home' + (home ? ' at ' + home : '')} guest-ready, based on what you told us is already there and our walk of the home. Each item shows how many are needed.\n\nWe can place the order for you as soon as you approve it, or you can order the items yourself and tick them off as they arrive. Linen is quoted separately and is not on this list.` }
 }
 /** The team's plain-text message as email paragraphs: a blank line starts a new one. */
 const orderMessageHtml = (t: string) => String(t || '').slice(0, 4000).split(/\n\s*\n/).map(p => p.trim()).filter(Boolean).slice(0, 12).map(p => escHtml(p).replace(/\n/g, '<br>'))
@@ -141,13 +141,15 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
   const link = origin.replace(/\/$/, '') + '/join/' + r.code + (token ? '?k=' + token : '')
   const first = (who.name || '').split(' ')[0] || 'there'
   // one unit, or all of them (Jon, 2026-12-09: TVLTL's 9 units came out as "Surfside, Unit Surfside 1")
-  const w = homeWhere(r), gm = gmOf(r.custom.gm), home = w.subject
+  const w = homeWhere(r), gm = gmOf(r.custom.gm), home = w.ownerSubject
   const paperOnly = !!r.custom.paperworkOnly
   const site = origin.replace(/\/$/, '')
   const portal = site.replace(/^https?:\/\//, '') + '/portal'
   const gmFirst = (gm.name || '').split(' ')[0] || 'our team'
   // "your home at Surfside 1" · "your homes at Surfside (9 units)"
-  const at = w.many ? ' at <b>' + escHtml(r.attach.property || '') + '</b> (' + w.n + ' units)' : w.where ? ' at <b>' + escHtml(w.where) + '</b>' : ''
+  // to owners, homes (Hospitality): "for your 9 homes at Surfside" · "at Surfside 1"
+  const at = w.many ? ' for your <b>' + escHtml(w.ownerWhere) + '</b>' : w.where ? ' at <b>' + escHtml(w.where) + '</b>' : ''
+  const yours = w.many ? 'your <b>' + escHtml(w.ownerWhere) + '</b>' : 'your home' + at
   const noun = w.noun
   const copy: { eyebrow: string; heading: string; pre: string; paragraphs: string[]; list?: string[]; lead?: string[]; cta: string; after: string[]; note: string } = kind === 'order' ? {
     eyebrow: 'For your review', heading: 'Your order list is ready for review',
@@ -157,11 +159,11 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
     list: ORDER_EMAIL_STEPS,
     cta: 'Review my order list', after: ['If you have any questions about an item, reply to this email.'],
     note: 'Nothing is ordered until you approve the list.',
-  } : kind === 'remind' && remind ? remindCopy(remind, { first, at, noun, paperOnly, gmPhone: gm.phone }) : kind === 'invite' && paperOnly ? {
+  } : kind === 'remind' && remind ? remindCopy(remind, { first, at, yours, noun, paperOnly, gmPhone: gm.phone }) : kind === 'invite' && paperOnly ? {
     // PAPERWORK ONLY (Jon, 2026-12-09): the owner is already with us; the portal asks for the W-9 and ACH and nothing else
     eyebrow: 'Owner portal', heading: 'Your W-9 and payout details',
     pre: 'Two short forms so we can pay you. About three minutes.',
-    paragraphs: [`Hi ${escHtml(first)},`, `To set up your payouts for your ${noun}${at}, we need two things from you. They take about three minutes in your owner portal:`],
+    paragraphs: [`Hi ${escHtml(first)},`, `To set up payouts for ${yours}, we need two things from you. It takes about three minutes in your owner portal:`],
     list: ['Your W-9 details', 'The bank account you want your payouts sent to'],
     cta: 'Send my W-9 and payout details', after: [`If you have a question, reply to this email${gm.phone ? ' or call ' + escHtml(gmFirst) + ' at ' + escHtml(gm.phone) : ''}.`],
     note: 'Your tax ID and bank details are encrypted the moment you send them, and we will never ask for them by email.',
@@ -171,8 +173,8 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
     // desk); this one only says the portal is ready, what it asks for, and how to get in.
     eyebrow: 'Owner portal', heading: 'Your owner portal is ready',
     pre: 'Set up your owner portal: about ten minutes, and it saves as you go.',
-    paragraphs: [`Hi ${escHtml(first)},`, `Your owner portal for your ${noun}${at} is ready. It is where we collect what we need to get the ${noun} guest-ready, and where you can follow every step.`, 'It takes about ten minutes and saves as you go:'],
-    list: [w.many ? `Tell us about each of the ${w.n} units` : 'Tell us about the home', `Confirm what is already in ${w.many ? 'each' : 'it'}, so we only order what is missing`, 'Send your W-9 and payout details securely'],
+    paragraphs: [`Hi ${escHtml(first)},`, `${w.many ? 'Your owner portal' + at : 'Your owner portal for ' + yours} is ready. It is where we collect what we need to get the ${noun} guest-ready, and where you can follow every step.`, 'It takes about ten minutes and saves as you go:'],
+    list: [w.many ? `Tell us about each of your ${w.ownerWhere.split(' ')[0]} homes` : 'Tell us about the home', w.many ? 'Confirm what’s already in each home, so we only order what’s missing' : 'Confirm what is already in it, so we only order what is missing', 'Send your W-9 and payout details securely'],
     lead: [`After that, the portal shows each step, from photography and your ${w.many ? 'listings' : 'listing'} to your onboarding call and going live.`],
     cta: 'Set up my owner portal', after: [`If you have a question, reply to this email${gm.phone ? ' or call ' + escHtml(gmFirst) + ' at ' + escHtml(gm.phone) : ''}.`],
     note: 'Your tax ID and bank details are encrypted the moment you send them, and we will never ask for them by email.',
@@ -211,22 +213,22 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
 // ── REMINDERS (lib/owner-onboard-remind): short, specific, and kinder each time. There is no last one (Jon,
 //    2026-12-02), so none says it is; from the third on, each offers a call or a reply instead. ──
 const REMIND_SUBJECT: Record<RemindKind, string> = { start: 'Reminder: set up your Stay Hospitality owner portal', home: 'Reminder: tell us about your home', supplies: 'Reminder: your supplies check', paperwork: 'Reminder: your W-9 and payout details', order: 'Reminder: your order list is waiting for approval' }
-function remindCopy(m: { kind: RemindKind; n: number }, c: { first: string; at: string; noun?: string; paperOnly?: boolean; gmPhone?: string }) {
-  const noun = c.noun || 'home'
+function remindCopy(m: { kind: RemindKind; n: number }, c: { first: string; at: string; yours?: string; noun?: string; paperOnly?: boolean; gmPhone?: string }) {
+  const noun = c.noun || 'home', yours = c.yours || 'your home' + c.at
   const hi = `Hi ${escHtml(c.first)},`
   const last = m.n >= 3 ? [`If now is not a good time, or something is holding you up, just reply${c.gmPhone ? ' or call me at ' + escHtml(c.gmPhone) : ''} and we will work around it.`] : ['If you have a question, reply to this email and it comes straight to me.']
   const by: Record<RemindKind, { heading: string; pre: string; paragraphs: string[]; list?: string[]; cta: string; note: string }> = {
     start: { heading: m.n === 1 ? 'Your owner portal is ready when you are' : 'Your owner portal is still waiting', pre: 'It takes about ten minutes and it is the first step to getting your home live.',
-      paragraphs: [hi, c.paperOnly ? `A quick reminder that your owner portal${c.at} is ready. We only need your W-9 and payout details, and they take about three minutes.` : `A quick reminder that your owner portal${c.at} is ready. Setting it up takes about ten minutes, and it is the first step to getting your ${noun} live and earning.`], list: c.paperOnly ? ['Create your password', 'Send your W-9 and payout details securely'] : ['Create your password', `Tell us about the ${noun}`, 'Send your W-9 and payout details securely'], cta: c.paperOnly ? 'Send my W-9 and payout details' : 'Set up my owner portal',
+      paragraphs: [hi, c.paperOnly ? `A quick reminder that your owner portal${c.at} is ready. All we need now is your W-9 and payout details. It takes about three minutes.` : `A quick reminder that your owner portal${c.at} is ready. Setting it up takes about ten minutes, and it is the first step to getting your ${noun} live and earning.`], list: c.paperOnly ? ['Create your password', 'Send your W-9 and payout details securely'] : ['Create your password', `Tell us about the ${noun}`, 'Send your W-9 and payout details securely'], cta: c.paperOnly ? 'Send my W-9 and payout details' : 'Set up my owner portal',
       note: 'Your tax ID and bank details are encrypted the moment you send them, and we will never ask for them by email.' },
     home: { heading: 'Pick up where you left off', pre: 'A few details about the home and we can get moving.',
-      paragraphs: [hi, `Thank you for setting up your portal. The next step is to tell us about your ${noun}${c.at}: its size, beds, kitchen and Wi-Fi. It takes a few minutes, and everything after it depends on it.`], cta: 'Tell us about my home',
+      paragraphs: [hi, `Thank you for setting up your portal. The next step is to tell us about ${yours}: its size, beds, kitchen and Wi-Fi. It takes a few minutes, and everything after it depends on it.`], cta: 'Tell us about my home',
       note: 'It saves as you go, so you can stop and come back any time.' },
     supplies: { heading: 'One quick step: what is already in the home', pre: 'Tap one answer and you are done; our team confirms the rest.',
-      paragraphs: [hi, `We are ready to work out what your ${noun}${c.at} ${noun === 'homes' ? 'need' : 'needs'} before guests arrive. Please tell us what is already there. You do not need a perfect count: one tap for "fully stocked" or "nothing bought yet" is enough, and our team walks the home to confirm before anything is ordered.`], cta: 'Do my supplies check',
+      paragraphs: [hi, `We are ready to work out what ${yours} ${noun === 'homes' ? 'need' : 'needs'} before guests arrive. Please tell us what is already there. You do not need a perfect count: one tap for "fully stocked" or "nothing bought yet" is enough, and our team walks the home to confirm before anything is ordered.`], cta: 'Do my supplies check',
       note: 'Nothing is ordered without your approval.' },
     paperwork: { heading: 'We still need your W-9 and payout details', pre: 'So we can pay you. It takes about three minutes.',
-      paragraphs: [hi, `We are nearly there. To set up your payouts for your ${noun}${c.at} we still need two things from you, and they take about three minutes:`], list: ['Your W-9 details', 'The bank account you want your payouts sent to'], cta: 'Finish my paperwork',
+      paragraphs: [hi, `We are nearly there. To set up payouts for ${yours} we still need two things from you. It takes about three minutes:`], list: ['Your W-9 details', 'The bank account you want your payouts sent to'], cta: c.paperOnly ? 'Send my W-9 and payout details' : 'Finish my paperwork',
       note: 'Your tax ID and bank details are encrypted the moment you send them, and only the last four digits are ever shown again. We will never ask for them by email.' },
     order: { heading: 'Your order list is waiting for your approval', pre: 'We place the order as soon as you approve it.',
       paragraphs: [hi, `Your order list${c.at} is ready, and we are holding the order until you have looked at it. Please review it, mark anything you already own, and approve it or tell us what to change.`], cta: 'Review and approve',

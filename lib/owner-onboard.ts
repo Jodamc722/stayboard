@@ -80,7 +80,7 @@ export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOH
   const gmFirst = gm.name.split(' ')[0] || 'our General Manager'
   const gmRole = gm.role || 'General Manager'
   const sig = (p: OOPerson) => [p.name, [p.role, 'Stay Hospitality'].filter(Boolean).join(', '), p.phone, p.email].filter(Boolean).join('\n')
-  const welcome = `Welcome to Stay Hospitality, and thank you for trusting us with ${w.many ? 'your ' + home : home ? 'your home at ' + home : 'your home'}.`
+  const welcome = `Welcome to Stay Hospitality, and thank you for trusting us with ${w.many ? 'your ' + w.ownerWhere : home ? 'your home at ' + home : 'your home'}.`
   const steps = `1. Tell us about the home\n2. Confirm what's already there, so we only order what's missing\n3. Send your W-9 and payout details securely`
   const signIn = `You'll also get a separate email, sent only to you, with a secure sign-in link. Use it the first time to create your password.`
   const note = 'Your tax ID and bank details are encrypted the moment you send them. We will never ask for them by email.'

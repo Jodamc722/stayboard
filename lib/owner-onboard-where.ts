@@ -22,6 +22,12 @@ export type Where = {
   labels: string[]
   /** the units in one line: "Surfside 1 to 9" when they run in order, else "A, B and C" */
   range: string
+  /** TO OWNERS, HOMES (Hospitality, 2026-12-09): "9 homes at Surfside"; one unit as `where` */
+  ownerWhere: string
+  /** to owners, in a subject: "Surfside, 9 homes" */
+  ownerSubject: string
+  /** the range without the property said again: "1 to 9" */
+  shortRange: string
 }
 
 const clean = (s: string) => String(s || '').replace(/\s+/g, ' ').trim()
@@ -49,6 +55,13 @@ export function unitRange(labels: string[]): string {
   return xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]
 }
 
+/** The owner-facing forms, from the team's. */
+function forOwners(w: Omit<Where, 'ownerWhere' | 'ownerSubject' | 'shortRange'>, property: string, count: number): Where {
+  const p = clean(property)
+  const shortRange = p && w.range.toLowerCase().startsWith(p.toLowerCase() + ' ') ? w.range.slice(p.length + 1) : w.range
+  return { ...w, ownerWhere: w.many ? `${count} homes at ${p || 'your property'}` : w.where, ownerSubject: w.many ? (p ? `${p}, ${count} homes` : `${count} homes`) : w.subject, shortRange }
+}
+
 export function homeWhere(r: Rec): Where {
   const property = clean(r.attach?.property)
   const units = r.home ? [r.home, ...(r.more || [])] : []
@@ -60,11 +73,11 @@ export function homeWhere(r: Rec): Where {
     return /^\d+[a-z]?$/i.test(name) ? 'Unit ' + name : name
   })
   if (n > 1) {
-    return { n, many: true, where: `${n} units at ${property || 'your property'}`, subject: property ? `${property}, ${n} units` : `${n} units`, noun: 'homes', labels, range: unitRange(labels) }
+    return forOwners({ n, many: true, where: `${n} units at ${property || 'your property'}`, subject: property ? `${property}, ${n} units` : `${n} units`, noun: 'homes', labels, range: unitRange(labels) }, property, n)
   }
   // not filled in yet, but the link says how many ("6 units (2023/1 to 2023/6)")
   const said = Number((clean(r.attach?.unitLabel).match(/^(\d+)\s+units\b/i) || [])[1] || 0)
-  if (said > 1) return { n, many: true, where: `${said} units at ${property || 'your property'}`, subject: property ? `${property}, ${said} units` : `${said} units`, noun: 'homes', labels: [], range: (clean(r.attach.unitLabel).match(/\((.*)\)/) || [])[1] || '' }
+  if (said > 1) return forOwners({ n, many: true, where: `${said} units at ${property || 'your property'}`, subject: property ? `${property}, ${said} units` : `${said} units`, noun: 'homes', labels: [], range: (clean(r.attach.unitLabel).match(/\((.*)\)/) || [])[1] || '' }, property, said)
   const one = oneUnit(property, clean(r.attach?.unitLabel) || clean(units[0]?.unit))
-  return { n, many: false, where: one, subject: one, noun: 'home', labels: n ? [one] : [], range: one }
+  return forOwners({ n, many: false, where: one, subject: one, noun: 'home', labels: n ? [one] : [], range: one }, property, n)
 }
