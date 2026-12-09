@@ -7,8 +7,6 @@
 //           on record, the first listings created in Guesty, the first day the team used Lighthouse,
 //           Eve's first answer, the first tracked call, and every building the day its first listing
 //           was created in Guesty (with how many units it has now).
-//           Work anniversaries too (Homebase hire date): "Roberto: 2 years with Stay", first names only,
-//           the most recent one per person.
 //   MANUAL  milestones a person adds (app_settings `history_timeline`): a launch, a hire, a new
 //           process. A manual entry can also carry the real date of something the data only
 //           approximates — take the auto one off and add your own.
@@ -24,9 +22,6 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { pageRows } from './db-page'
 import { getSettingFresh, setSetting } from './app-settings'
-import { getEmployees } from './homebase'
-import { getCard, markCard } from './history-slack'
-import { yearsSince, anniversaryOn } from './story-rules'
 
 export type StoryPhoto = { path: string; url: string }
 export type StoryEvent = { id: string; date: string; title: string; note: string | null; kind: 'system' | 'property' | 'team' | 'milestone' | 'feature' | 'ai'; auto: boolean; by?: string | null; photos?: StoryPhoto[] }
@@ -95,70 +90,6 @@ async function firstOf(table: string, col: string, f?: (q: any) => any): Promise
   } catch { return null }
 }
 const addDays = (ymd: string, n: number) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
-
-// The roster is read twice a page load (timeline + celebrations); one Homebase read per ten minutes.
-let _emps: { at: number; p: Promise<any[]> } | null = null
-const employees = () => {
-  if (!_emps || Date.now() - _emps.at > 10 * 60_000) _emps = { at: Date.now(), p: getEmployees().catch(() => { _emps = null; return [] as any[] }) }
-  return _emps.p
-}
-const todayET = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
-const firstName = (n: any) => str(n).trim().split(/\s+/)[0] || ''
-const isTestName = (n: any) => /^test\b/i.test(str(n).trim())
-
-// WORK ANNIVERSARIES (Marketing for Jon, 2026-12-09). One entry per person: their latest full year with us.
-async function anniversaryEvents(today: string): Promise<StoryEvent[]> {
-  const emps = await employees()
-  const out: StoryEvent[] = []
-  const seen = new Set<string>()
-  for (const e of emps) {
-    const hired = str(e.hiredOn).slice(0, 10)
-    const first = firstName(e.name)
-    if (!e.active || !/^\d{4}-\d{2}-\d{2}$/.test(hired) || !first || isTestName(e.name)) continue
-    const n = yearsSince(hired, today)
-    if (n < 1) continue
-    const id = 'auto:anniv:' + str(e.id || e.name).replace(/[^a-z0-9_-]/gi, '_') + ':' + n
-    if (seen.has(id)) continue
-    seen.add(id)
-    out.push({ id, date: anniversaryOn(hired, n), title: `${first}: ${n} year${n === 1 ? '' : 's'} with Stay`, note: null, kind: 'team', auto: true })
-  }
-  return out
-}
-
-export type Celebration = { md: string; label: string; name: string; what: 'birthday' | 'anniversary'; years?: number }
-/** Birthdays and work anniversaries this month and next. First names only; a birthday never shows a year or an age. */
-export async function celebrations(): Promise<Celebration[]> {
-  const today = todayET()
-  const m0 = Number(today.slice(5, 7)), m1 = m0 === 12 ? 1 : m0 + 1
-  const months = [m0, m1].map(m => String(m).padStart(2, '0'))
-  const label = (md: string) => new Date('2000-' + md + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' })
-  const out: Celebration[] = []
-  const seen = new Set<string>()
-  const add = (c: Celebration) => { const k = c.what + c.name.toLowerCase() + c.md; if (!seen.has(k)) { seen.add(k); out.push(c) } }
-  // Birthdays: the board's list (lib/bulletin Board.birthdays, name → MM-DD), then About-me birthdays.
-  const board = await getSettingFresh<any>('bulletin_board', {}).catch(() => ({}))
-  for (const [name, md] of Object.entries((board?.birthdays || {}) as Record<string, string>)) {
-    if (/^\d{2}-\d{2}$/.test(str(md)) && months.includes(str(md).slice(0, 2)) && firstName(name) && !isTestName(name)) add({ md: str(md), label: label(str(md)), name: firstName(name), what: 'birthday' })
-  }
-  const { data: tp } = await supabaseAdmin().from('training_people').select('name,email,birthday,active,role_track').then(r => r, () => ({ data: [] as any[] }))
-  for (const p of (tp || []) as any[]) {
-    const md = str(p.birthday)
-    if (p.active === false || !p.role_track || isTestName(p.name) || /\+[^@]*test[^@]*@/i.test(str(p.email))) continue
-    if (/^\d{2}-\d{2}$/.test(md) && months.includes(md.slice(0, 2)) && firstName(p.name)) add({ md, label: label(md), name: firstName(p.name), what: 'birthday' })
-  }
-  for (const e of await employees()) {
-    const hired = str(e.hiredOn).slice(0, 10)
-    if (!e.active || !/^\d{4}-\d{2}-\d{2}$/.test(hired) || !firstName(e.name) || isTestName(e.name)) continue
-    const md = hired.slice(5)
-    if (!months.includes(md.slice(0, 2))) continue
-    // The anniversary in the window: this year's, or next year's when the window runs into January.
-    const y = Number(today.slice(0, 4)) + (m0 === 12 && md.slice(0, 2) === '01' ? 1 : 0)
-    const n = y - Number(hired.slice(0, 4))
-    if (n >= 1) add({ md, label: label(md), name: firstName(e.name), what: 'anniversary', years: n })
-  }
-  const order = (md: string) => (md.slice(0, 2) === months[0] ? '0' : '1') + md
-  return out.sort((a, b) => order(a.md).localeCompare(order(b.md)) || a.name.localeCompare(b.name))
-}
 
 async function autoEvents(): Promise<StoryEvent[]> {
   const db = supabaseAdmin()
@@ -239,7 +170,6 @@ async function autoEvents(): Promise<StoryEvent[]> {
     const opening = buildings.filter(b => byB[str(b.id)] && byB[str(b.id)].first <= addDays(created[0], 14)).map(b => str(b.label)).filter(Boolean)
     if (opening.length) { const g = out.find(e => e.id === 'auto:guesty'); if (g) g.note = `The first listings were created in Guesty: ${opening.slice(0, 12).join(', ')}${opening.length > 12 ? ` and ${opening.length - 12} more` : ''}.` }
   }
-  out.push(...await anniversaryEvents(todayET()).catch(() => []))
   return out
 }
 
@@ -318,35 +248,4 @@ export async function detachPhoto(eventId: string, path: string, by: string): Pr
   const s = await saved()
   s.photos[eventId] = (s.photos[eventId] || []).filter(p => p !== path)
   return write(s, by)
-}
-
-// ---------------------------------------------------------------- Slack suggestions (lib/history-slack)
-/** Put a Slack card's photos on an entry (auto or manual) and mark the card used. */
-export async function attachSlackCard(cardId: string, eventId: string, by: string): Promise<{ ok: boolean; error?: string }> {
-  const c = await getCard(cardId)
-  if (!c) return { ok: false, error: 'That suggestion is gone — check Slack again.' }
-  if (!eventId) return { ok: false, error: 'Pick the entry.' }
-  const s = await saved()
-  const live = eventId.startsWith('auto:') || s.events.some(e => e.id === eventId)
-  if (!live) return { ok: false, error: 'That entry is not on the timeline.' }
-  const cur = s.photos[eventId] || []
-  s.photos[eventId] = Array.from(new Set(cur.concat(c.paths.filter(p => /^timeline\//.test(p))))).slice(0, 12)
-  const w = await write(s, by)
-  if (!w.ok) return w
-  return markCard(cardId, 'used', eventId, by)
-}
-/** Make a new entry from a Slack card: its date, a title a person gives (or the caption), and its photos. */
-export async function slackCardToEvent(cardId: string, title: string, kind: string, by: string): Promise<{ ok: boolean; error?: string }> {
-  const c = await getCard(cardId)
-  if (!c) return { ok: false, error: 'That suggestion is gone — check Slack again.' }
-  const t = str(title).trim() || c.caption.split('\n')[0].slice(0, 120)
-  if (!t) return { ok: false, error: 'Give it a title.' }
-  const s = await saved()
-  const id = 'm' + Date.now().toString(36)
-  const ev: StoryEvent = { id, date: c.date, title: t.slice(0, 140), note: null, kind: KINDS.indexOf(kind) >= 0 ? kind as StoryEvent['kind'] : (c.buildingId ? 'property' : 'team'), auto: false, by }
-  s.events = s.events.concat([ev])
-  s.photos[id] = c.paths.filter(p => /^timeline\//.test(p)).slice(0, 12)
-  const w = await write(s, by)
-  if (!w.ok) return w
-  return markCard(cardId, 'used', id, by)
 }

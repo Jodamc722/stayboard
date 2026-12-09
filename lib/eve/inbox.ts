@@ -33,6 +33,7 @@ import { isVrLogin } from '@/lib/vr-gate'
 import { canUseEve } from '@/lib/eve/run'
 import { bustDay } from '@/lib/bust'
 import { loadNeeds, type Need } from './needs'
+import { questionContext, loopContext, type ItemContext } from './item-context'
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const clip = (s: any, n: number) => { const t = str(s).replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t }
@@ -81,6 +82,8 @@ export type InboxItem = {
   /** The same thing in another pipe — shown, not decided with this row. */
   also?: { id: string; kind: InboxKind; source: string; title: string }[]
   reservationId?: string | null
+  /** About / From / Why / what each button does / if you say nothing (lib/eve/item-context). */
+  context?: ItemContext | null
 }
 
 // ── Who sees what (the read gates of the old GET routes, as booleans) ───────────────────────────
@@ -185,6 +188,7 @@ function fromNeed(n: Need, v: InboxViewer): InboxItem & { _keys?: string[] } {
       urgency: { level: n.urgency, reason: n.urgencyWhy || (guest ? 'a guest asked' : ''), guest, money: n.what.some(w => /\$/.test(w.text)), due: null, ageHours: ageH(n.filedAt) },
       created_at: n.filedAt, source: 'slack' + (n.subtitle.includes('#') ? ' · ' + n.subtitle.split(' · ').filter(s => s.startsWith('#')).join('') : ''),
       actions, canAct, dismissKey: 'dismiss', stale: false, detail: n.what, links: n.links, group: null, reservationId: n.reservationId,
+      context: loopContext({ unit: n.unit, building: n.building, guest: n.guest, channelName: n.channelName, raisedBy: n.raisedBy, owner: n.owner, quote: n.quote, slackLink: slack?.href || null, why: n.why, loopKind: n.loopKind, small: n.small }),
       _keys: keys,
     }
   }
@@ -242,20 +246,21 @@ function fromDraft(d: GuestDraft, v: InboxViewer): InboxItem & { _keys?: string[
 
 function fromQuestion(q: any, v: InboxViewer): InboxItem & { _keys?: string[] } {
   const canAct = v.eve
-  const assume = q?.evidence?.what_i_will_assume ? str(q.evidence.what_i_will_assume) : ''
   // A question answered on a page (the channel playbook) carries that page's link.
   const link = /^\/[a-z]/i.test(str(q?.evidence?.link)) ? str(q.evidence.link) : ''
   const actions: InboxAction[] = !canAct ? [] : link
     ? [{ key: 'open', label: 'Open the page', style: 'primary', href: link }, { key: 'dismiss', label: 'Not now', style: 'secondary' }]
     : [{ key: 'answer', label: 'Answer', style: 'primary', input: 'answer' }, { key: 'dismiss', label: 'Not worth answering', style: 'secondary' }]
   return {
-    id: 'answer:' + str(q.id), kind: 'answer', rowId: str(q.id), title: clip(q.question, 200), why: str(q.why), unit: null,
+    id: 'answer:' + str(q.id), kind: 'answer', rowId: str(q.id), title: clip(q.question, 200), why: str(q.why), unit: q?.evidence?.unit ? str(q.evidence.unit) : null,
     building: /^building:/.test(str(q.scope)) ? str(q.scope).slice(9) : null,
     urgency: { level: q.kind === 'conflict' ? 'today' : 'week', reason: q.kind === 'conflict' ? 'two sources disagree' : q.kind === 'plan' ? 'from the weekly review' : '', guest: false, money: MONEY.test(str(q.question)), due: null, ageHours: ageH(str(q.created_at)) },
     created_at: str(q.created_at), source: 'question' + (q.source === 'eve' ? ' · came up in conversation' : q.kind ? ' · ' + str(q.kind) : ''),
     actions,
     canAct, dismissKey: 'dismiss', stale: false,
-    detail: [q.question && str(q.question).length > 200 ? { label: 'Question', text: str(q.question) } : null, assume ? { label: 'If you say nothing, she assumes', text: assume } : null, { label: 'Scope', text: str(q.scope) || 'portfolio' }].filter(Boolean) as InboxItem['detail'],
+    // The context card carries About, From, the buttons and the default; detail keeps only the full question.
+    detail: [q.question && str(q.question).length > 200 ? { label: 'Question', text: str(q.question) } : null].filter(Boolean) as InboxItem['detail'],
+    context: questionContext(q),
     links: link ? [{ label: 'Open the page', href: link, kind: 'page' }] : [], group: null,
   }
 }

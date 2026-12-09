@@ -51,7 +51,7 @@ export async function resolveChannel(s: LfSlackState): Promise<{ id: string; nam
 // ── 1–2. read and group ─────────────────────────────────────────────────────────────────────────
 type Msg = { ts: string; user: string; text: string; files: any[]; threadTs: string | null }
 const CHATTER = /^(thank(s| you)|noted|ok(ay)?|got it|copy|on it|sorry|will do|gracias|listo|perfecto|done|ready)\b/i
-export const cleanText = (t: string, users: Record<string, string>) => str(t)
+const cleanText = (t: string, users: Record<string, string>) => str(t)
   .replace(/<!subteam\^[A-Z0-9]+(\|[^>]*)?>/g, '')
   .replace(/<@([A-Z0-9]+)(\|([^>]*))?>/g, (_m, id, _p, name) => '@' + (name || users[id] || 'someone'))
   .replace(/<(https?:[^|>]+)\|([^>]+)>/g, '$2').replace(/<(https?:[^>]+)>/g, '$1')
@@ -158,33 +158,29 @@ async function stayFor(db: any, listingId: string, day: string) {
 }
 
 // ── 5. photos ───────────────────────────────────────────────────────────────────────────────────
-export const FILES_READ_HINT = 'Slack would not hand over the photos — reconnect Slack in Integrations so Lighthouse gets the files:read permission'
-/** Copy a Slack post's images into a private bucket under `prefix`. Shared with Our Story (lib/history-slack).
- *  error = FILES_READ_HINT when Slack answers with a sign-in page instead of the image (no files:read). */
-export async function copySlackImages(db: any, bucket: string, prefix: string, files: any[], max = 12): Promise<{ paths: string[]; error: string | null }> {
+async function copyPhotos(db: any, id: string, files: any[]): Promise<{ paths: string[]; error: string | null }> {
   const token = await botToken()
   if (!token || !files.length) return { paths: [], error: null }
   const paths: string[] = []
   let error: string | null = null
-  try { await db.storage.createBucket(bucket, { public: false }) } catch { /* exists */ }
-  for (const f of files.slice(0, max)) {
+  try { await db.storage.createBucket(LF_BUCKET, { public: false }) } catch { /* exists */ }
+  for (const f of files.slice(0, 12)) {
     const url = str(f.url_private_download || f.url_private)
     if (!url) continue
     try {
       const r = await fetch(url, { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' })
       const ct = r.headers.get('content-type') || ''
-      if (!r.ok || !/^image\//.test(ct)) { error = FILES_READ_HINT; break }
+      if (!r.ok || !/^image\//.test(ct)) { error = 'Slack would not hand over the photos — reconnect Slack in Integrations so Lighthouse gets the files:read permission'; break }
       const bytes = Buffer.from(await r.arrayBuffer())
       if (bytes.length > 12 * 1024 * 1024) continue
       const ext = /png/.test(ct) ? 'png' : /webp/.test(ct) ? 'webp' : /heic/.test(ct) ? 'heic' : 'jpg'
-      const path = prefix + '/' + str(f.id || Math.random().toString(36).slice(2, 8)) + '.' + ext
-      const up = await db.storage.from(bucket).upload(path, bytes, { contentType: ct, upsert: true })
+      const path = 'slack/' + id.replace('.', '-') + '/' + str(f.id || Math.random().toString(36).slice(2, 8)) + '.' + ext
+      const up = await db.storage.from(LF_BUCKET).upload(path, bytes, { contentType: ct, upsert: true })
       if (!up.error) paths.push(path)
     } catch (e: any) { error = String(e?.message || e).slice(0, 120) }
   }
   return { paths, error }
 }
-const copyPhotos = (db: any, id: string, files: any[]) => copySlackImages(db, LF_BUCKET, 'slack/' + id.replace('.', '-'), files)
 
 // ── the scan ────────────────────────────────────────────────────────────────────────────────────
 export async function scanLostFound(opts: { days?: number; by?: string | null } = {}): Promise<{ ok: boolean; added: number; error: string | null; channel: string | null }> {

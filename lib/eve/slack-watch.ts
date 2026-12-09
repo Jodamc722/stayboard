@@ -247,7 +247,7 @@ Return JSON only:
     {"kind": "rule|insight|person|issue|decision", "text": "one durable sentence", "scope": "portfolio|building:<Name>", "why": "why a manager would want to know this", "ts": "<ts of the one message it rests on most>"}
   ],
   "questions": [
-    {"question": "something only a person can answer", "why": "what would be done differently if known"}
+    {"question": "something only a person can answer, naming the unit, building, guest or person it is about (never \"this booking\" or \"the task\")", "why": "what would be done differently if known", "ts": "<ts of the message that raised it>", "unit": "unit as written or null", "guest": "the guest's first name if one is given, else null", "scope": "portfolio|building:<Name>"}
   ]
 }
 
@@ -259,7 +259,7 @@ Existing open items for this channel are listed; if a message here closes one, r
 
 FACTS. Durable knowledge a new manager would want written down: how a building is run, who handles what, a vendor's habits, a recurring problem, a standing rule, a term the team uses. NOT one-off events, NOT anything with a guest's name or contact details, NOT dollar amounts, NOT door codes. At most 6. Each must be true beyond today.
 
-QUESTIONS. Things the messages leave genuinely unclear that a person could settle — a policy that seems to differ by building, a term nobody defined. At most 2. Each needs a real "why".`
+QUESTIONS. Things the messages leave genuinely unclear that a person could settle — a policy that seems to differ by building, a term nobody defined. At most 2. Each needs a real "why" and the ts of the message it comes from. Write it so a person who has not read the channel understands it: name the unit, the building or the person, never "this booking", "the task" or "they".`
 
 /**
  * WHERE AN OVERHEARD FACT IS FILED (2026-11-09). The model used to choose the scope, and in a hub room
@@ -744,7 +744,19 @@ export async function runSlackWatch(opts?: { digest?: boolean; nudge?: boolean }
     for (const q of (Array.isArray(res.questions) ? res.questions : []).slice(0, 2)) {
       const question = clean(q?.question).slice(0, 400), why = clean(q?.why).slice(0, 300)
       if (!question || !why) continue
-      const r = await askQuestion({ question, why, kind: 'slack', source: `slack:#${ch.label}` })
+      // WHERE IT CAME FROM, KEPT (Jon, 2026-12-09: "sometimes you ask a question but no context"). The same
+      // evidence a fact gets: the room, the message, who said it, a link and the words, plus the unit.
+      const qts = String(q?.ts || '').trim()
+      const qsrc = qts ? (withThreads.find(m => m.ts === qts) || msgs.find(m => m.ts === qts) || null) : null
+      const unit = clean(q?.unit).slice(0, 40) || null
+      const r = await askQuestion({ question, why, kind: 'slack', source: `slack:#${ch.label}`, scope: factScope(q?.scope, ch.buildings),
+        evidence: {
+          channel: ch.id, channel_name: ch.label, vendor_room: !!ch.vendor, unit, guest: clean(q?.guest).split(/\s+/)[0]?.slice(0, 40) || null,
+          ts: qsrc ? qsrc.ts : null, thread_ts: qsrc ? (qsrc.threadTs || qsrc.ts) : null,
+          speaker: qsrc ? (qsrc.who || null) : null, said_at: qsrc ? qsrc.at : new Date().toISOString(),
+          link: qsrc ? `https://slack.com/archives/${ch.id}/p${qsrc.ts.replace('.', '')}${qsrc.threadTs && qsrc.threadTs !== qsrc.ts ? `?thread_ts=${qsrc.threadTs}&cid=${ch.id}` : ''}` : null,
+          quote: qsrc && qsrc.text ? scrubStoredText(qsrc.text.slice(0, 300), [], undefined, { keep: UNIT_KEEP_RE }) : null,
+        } })
       if (r.ok && !r.repeated) out.asked++
     }
   }
