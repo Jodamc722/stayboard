@@ -17,7 +17,7 @@ import { getSettingFresh, setSetting } from './app-settings'
 import { getSlackRules } from './slack-rules'
 import { draft, ccLine } from './slack-queue'
 import { recordRun } from './automation-runs'
-import { EXPEDIA_KEY, cleanState, isExpedia, isAirbnb, promoOf, study, decide, nextState, watchMessage, windowStart, addDays, PRICE_DAYS, type XBooking, type XPromos, type XStudy } from './expedia-watch-rules'
+import { EXPEDIA_KEY, cleanState, newPromoBookings, bookingAlert, type XAlert, isExpedia, isAirbnb, promoOf, study, decide, nextState, watchMessage, windowStart, addDays, PRICE_DAYS, type XBooking, type XPromos, type XStudy } from './expedia-watch-rules'
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
 const etDay = (d: Date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
@@ -137,7 +137,20 @@ export async function runExpediaWatch(opts: { reminder?: boolean; dry?: boolean;
         if (!posted) why = String((res as any).reason || 'not sent')
       }
     }
+    // EACH NEW BOOKING ON A PROMOTION (Jon, 2026-12-09), one short line each, said once.
+    const fresh = newPromoBookings(all, cache, state.alerted || {}, today)
+    const alertedNow: Record<string, string> = {}
+    if (fresh.length && channelId) {
+      const ids = Array.from(new Set(fresh.map(b => b.listingId))).filter(Boolean)
+      const { data: ls } = ids.length ? await supabaseAdmin().from('guesty_listings').select('id, nickname, title').in('id', ids) : { data: [] as any[] }
+      const unit = new Map<string, string>((ls || []).map((l: any) => [str(l.id), str(l.nickname) || str(l.title)]))
+      const list: XAlert[] = fresh.map(b => ({ id: b.id, unit: unit.get(b.listingId) || '', building: b.building, day: b.day, nights: b.nights, fare: b.fare, promo: cache[b.id] }))
+      const msg = bookingAlert(list, APP_URL)
+      const res = await draft({ eventKey: 'expedia_promo', groupKey: 'expedia-booking:' + fresh.map(b => b.id).sort().join(',').slice(0, 160), channelId, body: msg.body, summary: msg.summary, audience, itemCount: list.length }, rules)
+      if ((res as any).ok) for (const b of fresh) alertedNow[b.id] = today
+    }
     const next = nextState(s, state, today, nowIso, posted, cache)
+    next.alerted = { ...next.alerted, ...alertedNow }
     next.lastError = r.error
     await setSetting(EXPEDIA_KEY, next, by)
     recordRun({ name: 'expedia-watch', ok: true, itemCount: s.week, detail: { week: s.week, typical: s.typical, promos: s.promos.filter(p => p.week > 0).map(p => p.name + ' ' + p.week), jumps: s.buildings.filter(b => b.jump).map(b => b.building), posted, why, read }, error: r.error, ms: Date.now() - started })

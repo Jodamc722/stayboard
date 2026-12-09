@@ -52,6 +52,8 @@ export type XState = {
   promos: Record<string, string>; jumps: Record<string, string>
   lastDay: string; lastRun: string | null; lastError: string | null
   cache: XPromos; last: XStudy | null
+  /** Bookings already announced one by one (booking id → the day it was posted). */
+  alerted: Record<string, string>
 }
 
 const str = (v: any) => (v == null ? '' : String(v)).trim()
@@ -185,7 +187,7 @@ export function cleanState(v: unknown): XState {
     if (o && typeof o === 'object') for (const k of Object.keys(o)) out[k] = str(o[k])
     return out
   }
-  return { promos: rec(x.promos), jumps: rec(x.jumps), lastDay: str(x.lastDay), lastRun: x.lastRun || null, lastError: x.lastError || null, cache: rec(x.cache), last: x.last && typeof x.last === 'object' && Array.isArray(x.last.buildings) ? x.last as XStudy : null }
+  return { promos: rec(x.promos), jumps: rec(x.jumps), lastDay: str(x.lastDay), lastRun: x.lastRun || null, lastError: x.lastError || null, cache: rec(x.cache), last: x.last && typeof x.last === 'object' && Array.isArray(x.last.buildings) ? x.last as XStudy : null, alerted: rec(x.alerted) }
 }
 
 const isMonday = (ymd: string) => YMD.test(ymd) && new Date(ymd + 'T12:00:00Z').getUTCDay() === 1
@@ -209,7 +211,10 @@ export function nextState(s: XStudy, st: XState, today: string, nowIso: string, 
   const jumps: Record<string, string> = {}
   if (posted) for (const n of now.promos) if (!Object.keys(promos).some(k => k.toLowerCase() === n.toLowerCase())) promos[n] = today
   for (const b of now.jumps) { if (st.jumps[b]) jumps[b] = st.jumps[b]; else if (posted) jumps[b] = today }
-  return { promos, jumps, lastDay: posted ? today : st.lastDay, lastRun: nowIso, lastError: null, cache, last: s }
+  // a booking announced on its own stays remembered while it is inside the window
+  const alerted: Record<string, string> = {}
+  for (const id of Object.keys(st.alerted || {})) if (id in cache) alerted[id] = st.alerted[id]
+  return { promos, jumps, lastDay: posted ? today : st.lastDay, lastRun: nowIso, lastError: null, cache, last: s, alerted }
 }
 
 // ── The words ───────────────────────────────────────────────────────────────────────────────────
@@ -252,4 +257,24 @@ export function watchMessage(s: XStudy, d: { newPromos: string[]; newJumps: stri
     : d.newJumps.length ? 'Expedia bookings jumped at ' + d.newJumps.join(', ')
     : 'Expedia: ' + s.week + ' bookings this week, typical ' + wk(s.typical)
   return { body: out.join('\n'), summary }
+}
+
+// ── Each new booking on a promotion (Jon, 2026-12-09: "send alert if any new bookings get Expedia promotions, in
+// Slack"). The watch now runs every hour; every Expedia booking made in the last two days whose notes name a
+// promotion is posted once, as one short line each. Older bookings are never announced, so the first run does
+// not flood the room with the backlog.
+export const ALERT_DAYS = 2
+export type XAlert = { id: string; unit: string; building: string; day: string; nights: number; fare: number; promo: string }
+export function newPromoBookings(bookings: XBooking[], promos: XPromos, alerted: Record<string, string>, today: string): XBooking[] {
+  const from = addDays(today, -ALERT_DAYS)
+  return bookings.filter(b => b.channel === 'expedia' && b.day >= from && !!(promos[b.id] || '').trim() && !alerted[b.id])
+    .sort((a, b) => a.day.localeCompare(b.day) || a.id.localeCompare(b.id))
+}
+const money0 = (n: number) => '$' + Math.round(n).toLocaleString('en-US')
+export function bookingAlert(list: XAlert[], appUrl: string): { body: string; summary: string } {
+  const head = ':label: *New Expedia booking' + (list.length === 1 ? '' : 's') + ' on a promotion*'
+  const lines = list.slice(0, 8).map(a => '• *' + esc(a.unit || a.building) + '* · ' + a.nights + ' night' + (a.nights === 1 ? '' : 's') + (a.fare ? ' · ' + money0(a.fare) : '') + ' · _' + esc(a.promo) + '_ · booked ' + shortDay(a.day))
+  if (list.length > 8) lines.push('…and ' + (list.length - 8) + ' more.')
+  lines.push('<' + appUrl + '/admin|Listing desk> · promotions are set in Expedia Partner Central, not Guesty.')
+  return { body: [head, ...lines].join('\n'), summary: list.length + ' new Expedia booking' + (list.length === 1 ? '' : 's') + ' on a promotion: ' + Array.from(new Set(list.map(a => a.promo))).join(', ') }
 }

@@ -25,7 +25,10 @@ async function run(req: NextRequest) {
     for (const id of ids) out.push(await probeReservation(id))
     return NextResponse.json({ ok: true, probes: out })
   }
-  const r = await runExpediaWatch({ reminder: true, dry: q.get('dry') === '1', by: 'expedia-watch' })
+  // Hourly since 2026-12-09 (each new promo booking is posted within the hour); the Monday reminder only
+  // on the morning run, 9 to 10am Eastern.
+  const etHour = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hour12: false }).format(new Date())) % 24
+  const r = await runExpediaWatch({ reminder: etHour === 9, dry: q.get('dry') === '1', by: 'expedia-watch' })
   return NextResponse.json(r)
 }
 export async function GET(req: NextRequest) { return run(req) }
