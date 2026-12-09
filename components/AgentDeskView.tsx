@@ -77,9 +77,9 @@ export function AgentDeskView() {
       <div className="flex items-end justify-between gap-3 flex-wrap mb-4">
         <div>
           <h1 className="text-[22px] font-bold text-ink">Agent desk</h1>
-          <p className="text-[13px] text-muted">Everything you and your agents are working on. Tell Eve a task in her chat and she hands it out.</p>
+          <p className="text-[13px] text-muted">Everything you and your agents are working on. Tell the Chief of Staff a task and it hands the work out.</p>
         </div>
-        <a href={chatOf('eve') || '#'} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-ink text-white px-3 py-2 text-[13px] font-semibold">Ask Eve <ArrowUpRight size={14} /></a>
+        <a href={chatOf('eve') || '#'} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-ink text-white px-3 py-2 text-[13px] font-semibold">Ask Chief of Staff <ArrowUpRight size={14} /></a>
       </div>
 
       {err ? <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-800">{err}</div> : null}
@@ -137,7 +137,7 @@ export function AgentDeskView() {
         </select>
         <button type="submit" disabled={!title.trim() || busy === 'add' || !ready} className="rounded-lg bg-ink text-white px-4 py-2 text-[13px] font-semibold disabled:opacity-40">Add</button>
       </form>
-      <p className="mt-1 text-[11.5px] text-muted">A task you give an agent here waits in Coming up. To start it now, tell Eve.</p>
+      <p className="mt-1 text-[11.5px] text-muted">A task you give an agent here waits in Coming up. To start it now, tell the Chief of Staff.</p>
 
       <h2 className="mt-8 mb-2 text-[16px] font-bold text-ink">Your agents</h2>
       <ul className="rounded-2xl border border-line bg-white divide-y divide-line/70">
