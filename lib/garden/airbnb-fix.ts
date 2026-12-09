@@ -163,7 +163,7 @@ export async function settleToPayout(reservationID: string, dry: boolean, by: st
  * A block that is that room alone cannot lose a room. endBy (Cloudbeds' endDate: the morning after the last night it
  * keeps, later than the block's start) cuts it short instead, e.g. to the guest's arrival day. Dry run first.
  */
-export async function releaseBlockRoom(input: { blockId: string; roomId: string; near?: string; ending?: boolean; endBy?: string }, dry: boolean, by: string) {
+export async function releaseBlockRoom(input: { blockId: string; roomId: string; near?: string; ending?: boolean; endBy?: string; moveTo?: string }, dry: boolean, by: string) {
   const blockId = s(input.blockId).trim(), roomId = s(input.roomId).trim()
   if (!/^\d+$/.test(blockId) || !roomId) return { ok: false, error: 'blockId (digits) and roomId are required' }
   const t = todayET()
@@ -187,10 +187,19 @@ export async function releaseBlockRoom(input: { blockId: string; roomId: string;
     body = { roomBlockID: blockId, roomBlockReason: found.reason.slice(0, 120), startDate: found.start, endDate: cbEnd }
     sources.forEach((id, i) => { body[`rooms[${i}][roomID]`] = id })
     plan.change = `re-send the block with ${sources.length} source rooms (${keep.length} rooms with their linked twins), without room ${targetName || roomId} and its twin; same dates and reason`
+  } else if (s(input.moveTo)) {
+    // MOVE A ONE-ROOM HOLD OFF THE GUEST'S NIGHTS (Adam, 2026-12-09): a hold that starts on or after the arrival day
+    // cannot be cut short, so it is re-sent as one night, `moveTo`, before the guest's stay. Same room, same reason.
+    // Whether Cloudbeds takes a start date in the past is not documented; its answer is returned as is.
+    const moveTo = s(input.moveTo)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(moveTo)) return { ok: false, plan, error: 'moveTo must be YYYY-MM-DD (the one night to hold, before the guest arrives)' }
+    if (moveTo >= found.start) return { ok: false, plan, error: `moveTo ${moveTo} must be before the hold's first night (${found.start})` }
+    body = { roomBlockID: blockId, roomBlockReason: found.reason.slice(0, 120), startDate: moveTo, endDate: shift(moveTo, 1), 'rooms[0][roomID]': sourceOf(roomId) }
+    plan.change = `move the hold to the night of ${moveTo} only (frees ${found.start} to ${found.end})`
   } else {
     const endBy = s(input.endBy) || (input.ending ? t : '')
     if (!/^\d{4}-\d{2}-\d{2}$/.test(endBy)) return { ok: false, plan, error: `this block is room ${targetName || roomId} alone; send endBy (the morning after the last night to keep, after ${found.start}) to cut it short` }
-    if (endBy <= found.start) return { ok: false, plan, error: `the block starts ${found.start}; it cannot end on or before that (Cloudbeds refuses a block with no night). This one needs the front desk or Cloudbeds support` }
+    if (endBy <= found.start) return { ok: false, plan, error: `the block starts ${found.start}; it cannot end on or before that (Cloudbeds refuses a block with no night). Send moveTo (one night before the guest arrives) instead, or it needs the front desk` }
     if (endBy >= cbEnd) return { ok: false, plan, error: `endBy ${endBy} does not shorten the block (it already ends ${cbEnd})` }
     body = { roomBlockID: blockId, roomBlockReason: found.reason.slice(0, 120), startDate: found.start, endDate: endBy, 'rooms[0][roomID]': sourceOf(roomId) }
     plan.change = `cut the block to end ${endBy} (last night kept ${shift(endBy, -1)}; ${endBy} to ${found.end} freed)`
@@ -199,7 +208,8 @@ export async function releaseBlockRoom(input: { blockId: string; roomId: string;
   try { await cbPutV('v1.3', 'putRoomBlock', body) }
   catch (e: any) { return { ok: false, plan, error: `Cloudbeds refused: ${String(e?.message || e).slice(0, 300)}` } }
   const after = (await cbBlocks(shift(near, -45), shift(near, 30)).catch(() => [])).find(b => b.id === blockId)
-  const freed = sources.length ? (!after || !after.roomIds.some(id => targetSet.has(id))) : (!after || after.end < found.end)
+  const freed = sources.length ? (!after || !after.roomIds.some(id => targetSet.has(id)))
+    : s(input.moveTo) ? (!after || after.start === s(input.moveTo)) : (!after || after.end < found.end)
   // the whole list was re-sent, so the block must now hold exactly the other rooms: one that dropped off is named
   const lost = after && sources.length ? keep.filter(id => !after.roomIds.includes(id)) : []
   console.log('[garden] releaseBlockRoom', JSON.stringify({ by, blockId, roomId, change: plan.change, freed, lost }))

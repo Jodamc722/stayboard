@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
     if (op === 'port_settle') return NextResponse.json(await portSettle(String(b?.guestyId || ''), by))
     // Cloudbeds' own Airbnb imports: onto their virtual room, and the total to the Guesty payout (lib/garden/airbnb-fix)
     if (op === 'assign_virtual') return NextResponse.json(await assignVirtual(String(b?.reservationID || ''), !!b?.dry, { reinstate: !!b?.reinstate }))
-    if (op === 'release_block_room') return NextResponse.json(await releaseBlockRoom({ blockId: String(b?.blockId || ''), roomId: String(b?.roomId || ''), near: b?.near ? String(b.near) : undefined, ending: !!b?.ending, endBy: b?.endBy ? String(b.endBy) : undefined }, !!b?.dry, by))
+    if (op === 'release_block_room') return NextResponse.json(await releaseBlockRoom({ blockId: String(b?.blockId || ''), roomId: String(b?.roomId || ''), near: b?.near ? String(b.near) : undefined, ending: !!b?.ending, endBy: b?.endBy ? String(b.endBy) : undefined, moveTo: b?.moveTo ? String(b.moveTo) : undefined }, !!b?.dry, by))
     if (op === 'settle_to_payout') return NextResponse.json(await settleToPayout(String(b?.reservationID || ''), !!b?.dry, by))
     if (op === 'port_methods') return NextResponse.json({ ok: true, ...(await paymentMethods()) })
     if (op === 'port') return NextResponse.json(await portOne(String(b?.guestyId || ''), by, { dry: !!b?.dry, paymentType: b?.paymentType ? String(b.paymentType) : undefined, baseFallback: !!b?.baseFallback, fromToday: !!b?.fromToday }))
