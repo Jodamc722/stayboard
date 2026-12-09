@@ -139,7 +139,7 @@ export function OpenLoops({ canEdit, embedded }: { canEdit: boolean; embedded?: 
                   <IconBtn title="Open in Slack" href={it.link}><ExternalLink size={14} /></IconBtn>
                   {canEdit && it.status === 'open' && it.kind !== 'decision' && <IconBtn title="Ask in the thread now" onClick={() => act(it, 'nudge')} disabled={busy === it.id}><BellRing size={14} /></IconBtn>}
                   {canEdit && it.status === 'open' && <IconBtn title="Done — close it" tone="ok" onClick={() => act(it, 'close')} disabled={busy === it.id}><Check size={14} /></IconBtn>}
-                  {canEdit && it.status === 'open' && <IconBtn title="Not a real loop — drop it" tone="bad" onClick={() => act(it, 'dismiss')} disabled={busy === it.id}><X size={14} /></IconBtn>}
+                  {canEdit && it.status === 'open' && <IconBtn title="Don't follow this" tone="bad" onClick={() => act(it, 'dismiss')} disabled={busy === it.id}><X size={14} /></IconBtn>}
                   {canEdit && it.status === 'closed' && <IconBtn title="Reopen" onClick={() => act(it, 'reopen')} disabled={busy === it.id}><RotateCcw size={14} /></IconBtn>}
                 </>}
               >
