@@ -80,6 +80,15 @@ export function OwnerJoin({ code }: { code: string }) {
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  // SEVERAL LLCs, ONE PORTAL (Jon, 2026-12-08): the owner's LLCs (name + its own email for Guesty), and which LLC's
+  // W-9 and bank details the payout form is filling in.
+  const [ents, setEnts] = useState<Any[]>([])
+  const [pe, setPe] = useState('')
+  const newEnt = () => ({ id: 'e' + Math.random().toString(36).slice(2, 8), name: '', guestyEmail: '' })
+  const BLANK_PAY = { w9: { name: '', business: '', taxClass: 'individual', llcCode: '', other: '', address: '', cityStateZip: '', tinType: 'ssn', tin: '' }, ach: { holder: '', bank: '', ownership: '', accountType: 'checking', routing: '', account: '', routing2: '', account2: '' }, sign: { name: '', agree: false } }
+  /** The W-9 and ACH on file for one LLC ('' = the first, or the only owner). */
+  const payOf = (r: Any, id: string) => (r?.entities?.length >= 2 ? (r.entities.find((e: Any) => e.id === id) || r.entities[0])?.payout : r?.payout) || null
+  const fillPay = (p: Any, entName = '') => setPay(p ? { ...BLANK_PAY, w9: { ...BLANK_PAY.w9, ...p.w9, tin: '' }, ach: { ...BLANK_PAY.ach, ...p.ach, routing: '', account: '' }, sign: { name: p.sign.name, agree: true } } : { ...BLANK_PAY, w9: { ...BLANK_PAY.w9, business: entName, taxClass: entName ? 'llc' : 'individual' }, ach: { ...BLANK_PAY.ach, holder: entName, ownership: entName ? 'business' : '' } })
   const [pay, setPay] = useState<Any>({ w9: { name: '', business: '', taxClass: 'individual', llcCode: '', other: '', address: '', cityStateZip: '', tinType: 'ssn', tin: '' }, ach: { holder: '', bank: '', ownership: '', accountType: 'checking', routing: '', account: '', routing2: '', account2: '' }, sign: { name: '', agree: false } })
   const [skip, setSkip] = useState<string[]>([]); const [oNote, setONote] = useState('')
   // THE OWNER CAN ORDER IT THEMSELVES (Jon, 2026-11-18: "they should also be able to order themselves"): approve with
@@ -92,7 +101,7 @@ export function OwnerJoin({ code }: { code: string }) {
   const pending = useRef<Record<string, OOMark>>({})
   const timer = useRef<any>(null)
 
-  const apply = (d: Any) => { setRec(d.record); setItems(d.items || []); setMarks(d.record.marks || {}); setCnts(d.record.counts || {}); if (d.record.home) setHomes([d.record.home, ...(d.record.more || [])]); setNotes(d.record.ownerNotes || '') }
+  const apply = (d: Any) => { setRec(d.record); setItems(d.items || []); setMarks(d.record.marks || {}); setCnts(d.record.counts || {}); if (d.record.home) setHomes([d.record.home, ...(d.record.more || [])]); setNotes(d.record.ownerNotes || ''); setEnts((d.record.entities || []).map((e: Any) => ({ id: e.id, name: e.name, guestyEmail: e.guestyEmail }))) }
   // SIGN-IN (lib/owner-onboard-auth): an emailed magic link signs in once; then a password.
   const [viewer, setViewer] = useState<'owner' | 'team'>('owner')
   const [em, setEm] = useState('')
@@ -121,7 +130,8 @@ export function OwnerJoin({ code }: { code: string }) {
       // through"). It used to jump to Supplies whenever the home was already filled in, which is every link the team
       // pre-fills. Only two things skip the welcome: an order list waiting for review, and a finished form.
       setTab(r.order && r.order.status === 'sent' ? 'order' : r.submittedAt ? 'timeline' : 'welcome')
-      if (r.payout) setPay((p: Any) => ({ ...p, w9: { ...p.w9, ...r.payout.w9, tin: '' }, ach: { ...p.ach, ...r.payout.ach, routing: '', account: '' }, sign: { name: r.payout.sign.name, agree: true } }))
+      if (r.entities?.length >= 2) { const first = r.entities.find((e: Any) => !e.payout) || r.entities[0]; setPe(first.id); fillPay(first.payout, first.name) }
+      else if (r.payout) setPay((p: Any) => ({ ...p, w9: { ...p.w9, ...r.payout.w9, tin: '' }, ach: { ...p.ach, ...r.payout.ach, routing: '', account: '' }, sign: { name: r.payout.sign.name, agree: true } }))
     }
     go()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -162,12 +172,12 @@ export function OwnerJoin({ code }: { code: string }) {
   const next = () => go(tabs[Math.min(tabs.length - 1, tabs.indexOf(tab) + 1)])
   const back = () => go(tabs[Math.max(0, tabs.indexOf(tab) - 1)])
 
-  async function saveHome() { setBusy(true); setMsg(''); try { apply(await patch({ home: homes[0], more: homes.slice(1) })); setSu(0); next() } catch (e: Any) { setMsg(e.message) } finally { setBusy(false) } }
+  async function saveHome() { setBusy(true); setMsg(''); try { apply(await patch({ home: homes[0], more: homes.slice(1), entities: ents.length >= 2 ? ents : [] })); setSu(0); next() } catch (e: Any) { setMsg(e.message) } finally { setBusy(false) } }
   async function finishSupplies() { setBusy(true); setMsg(''); try { clearTimeout(timer.current); const m = pending.current, c = pendingC.current; pending.current = {}; pendingC.current = {}; apply(await patch({ marks: m, counts: c, ownerNotes: notes, submit: flags.askPayout === false })); next() } catch (e: Any) { setMsg(e.message) } finally { setBusy(false) } }
   async function savePayout(e: React.FormEvent) {
     e.preventDefault(); setMsg('')
     const tin = pay.w9.tin.replace(/\D/g, ''), rt = pay.ach.routing.replace(/\D/g, ''), ac = pay.ach.account.replace(/\D/g, '')
-    const have = !!rec?.payout
+    const have = !!payOf(rec, pe)
     if (pay.ach.ownership !== 'personal' && pay.ach.ownership !== 'business') { setMsg('Tell us whether the bank account is personal or business.'); return }
     if (!(have && !tin) && tin.length !== 9) { setMsg('The SSN or EIN must be 9 digits.'); return }
     if (!(have && !rt && !ac)) {
@@ -177,7 +187,13 @@ export function OwnerJoin({ code }: { code: string }) {
       if (ac !== String(pay.ach.account2 || '').replace(/\D/g, '')) { setMsg('The two account numbers do not match. Please re-enter them.'); return }
     }
     setBusy(true)
-    try { const d = await patch({ payout: pay, submit: true }); apply(d); setPay((p: Any) => ({ ...p, w9: { ...p.w9, tin: '' }, ach: { ...p.ach, routing: '', account: '', routing2: '', account2: '' } })); go('timeline') } catch (e2: Any) { setMsg(e2.message) } finally { setBusy(false) }
+    try {
+      const d = await patch({ payout: pay, entity: pe, submit: true }); apply(d)
+      // another LLC still to fill in: move straight to it
+      const left = (d.record.entities || []).find((x: Any) => !x.payout)
+      if (left) { setPe(left.id); fillPay(null, left.name); setMsg('Saved. Now the W-9 and bank account for ' + left.name + '.'); if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' }) }
+      else { setPay((p: Any) => ({ ...p, w9: { ...p.w9, tin: '' }, ach: { ...p.ach, routing: '', account: '', routing2: '', account2: '' } })); go('timeline') }
+    } catch (e2: Any) { setMsg(e2.message) } finally { setBusy(false) }
   }
 
   const unitCount = Math.max(1, ...items.map(i => (i.unit || 0) + 1))
@@ -275,6 +291,7 @@ export function OwnerJoin({ code }: { code: string }) {
               <p className="oj-sec-h"><em>1</em> The basics</p>
               <div className="oj-form">
                 <div className="oj-f oj-wide"><span>Address</span><AddressInput value={home.address} lat={home.lat} lng={home.lng} onChange={p => setHome({ ...home, address: p.address, lat: p.lat, lng: p.lng })} /></div>
+                {ents.length >= 2 ? <label className="oj-f oj-wide"><span>Owned by</span><select value={home.entity || ents[0].id} onChange={e => setHome({ ...home, entity: e.target.value })}>{ents.map((x, i) => <option key={x.id} value={x.id}>{x.name || 'LLC ' + (i + 1)}</option>)}</select></label> : null}
                 <label className="oj-f"><span>Unit</span><input value={home.unit} onChange={e => setHome({ ...home, unit: e.target.value })} placeholder="e.g. 2401" /></label>
                 <label className="oj-f"><span>Square feet</span><input inputMode="numeric" value={home.sqft || ''} onChange={e => setHome({ ...home, sqft: Number(e.target.value.replace(/\D/g, '')) || 0 })} placeholder="e.g. 850" /></label>
                 <Step label="Bedrooms" value={home.bedrooms} set={v => setHome({ ...home, bedrooms: v })} min={0} max={10} show={v => (v === 0 ? 'Studio' : String(v))} />
@@ -311,6 +328,23 @@ export function OwnerJoin({ code }: { code: string }) {
                 <label className="oj-f oj-wide"><span>Parking (optional)</span><input value={home.parking} onChange={e => setHome({ ...home, parking: e.target.value })} placeholder="e.g. one assigned space, P2 #114" /></label>
                 <label className="oj-f oj-wide"><span>Access (optional)</span><input value={home.access} onChange={e => setHome({ ...home, access: e.target.value })} placeholder="e.g. front desk holds the key; building app" /></label>
               </div>
+            </div>
+            <div className="oj-sec">
+              <p className="oj-sec-h"><em>5</em> Ownership <small>{ents.length >= 2 ? 'each LLC and its own email' : 'optional'}</small></p>
+              {ents.length < 2 ? (<>
+                <p className="oj-p">Are your homes owned by more than one company (LLC)? Add each one. They all stay on this page and this sign-in.</p>
+                <button type="button" className="oj-ghost" onClick={() => setEnts([newEnt(), newEnt()])}><Plus size={13} /> My homes are owned by more than one LLC</button>
+              </>) : (<>
+                <p className="oj-p">Each LLC becomes its own owner in our booking system, so <b>each one needs a different email</b>. You still sign in here, once, for all of them. Then pick the LLC that owns each unit above, under <b>Owned by</b>.</p>
+                {ents.map((x, i) => (
+                  <div key={x.id} className="oj-form">
+                    <label className="oj-f"><span>LLC {i + 1} name</span><input value={x.name} onChange={e => setEnts(es => es.map(y => (y.id === x.id ? { ...y, name: e.target.value } : y)))} placeholder="e.g. Bunkhouse Holdings, LLC" /></label>
+                    <label className="oj-f"><span>Email for this LLC</span><input type="email" value={x.guestyEmail} onChange={e => setEnts(es => es.map(y => (y.id === x.id ? { ...y, guestyEmail: e.target.value } : y)))} placeholder={i === 0 ? 'Blank = the email you signed in with' : 'A different email from the other LLCs'} autoCapitalize="off" autoCorrect="off" spellCheck={false} /></label>
+                    <button type="button" className="rm" onClick={() => { const rest = ents.filter(y => y.id !== x.id); setEnts(rest.length >= 2 ? rest : []); setHomes(hs => hs.map(h => (h.entity === x.id ? { ...h, entity: undefined } : h))) }}>Remove</button>
+                  </div>
+                ))}
+                <button type="button" className="oj-ghost" onClick={() => setEnts(es => [...es, newEnt()])}><Plus size={13} /> Add another LLC</button>
+              </>)}
             </div>
             {msg ? <p className="oj-err">{msg}</p> : null}
             <div className="oj-nav"><button type="button" className="oj-ghost" onClick={back}><ChevronLeft size={16} /> Back</button><button type="button" className="oj-cta" disabled={busy} onClick={saveHome}>{busy ? 'Saving…' : 'Save and continue'} <ChevronRight size={16} /></button></div>
@@ -420,7 +454,11 @@ export function OwnerJoin({ code }: { code: string }) {
             <p className="oj-kick">Step {tabs.indexOf('payout') + 1}</p>
             <h1>Payouts <em>and tax.</em></h1>
             <p className="oj-p oj-lock"><Lock size={15} /> Your tax ID and bank numbers are encrypted the moment you send them, and only the last four digits are ever shown again. We use them for your W-9 and to pay you.</p>
-            {rec.payout ? <p className="oj-ok"><Check size={15} /> Received {new Date(rec.payout.sign.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. Leave the numbers blank to keep the ones on file.</p> : null}
+            {rec.entities?.length >= 2 ? (<>
+              <p className="oj-p">Each LLC has its own W-9 and payout account. Fill in one, then the next.</p>
+              <div className="oj-units">{rec.entities.map((x: Any) => <button key={x.id} type="button" className={x.id === pe ? 'on' : ''} onClick={() => { setPe(x.id); fillPay(x.payout, x.name); setMsg('') }}>{x.payout ? <Check size={12} /> : null} {x.name}</button>)}</div>
+            </>) : null}
+            {payOf(rec, pe) ? <p className="oj-ok"><Check size={15} /> {rec.entities?.length >= 2 ? (rec.entities.find((x: Any) => x.id === pe)?.name || '') + ': received' : 'Received'} {new Date(payOf(rec, pe).sign.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. Leave the numbers blank to keep the ones on file.</p> : null}
             <div className="oj-payside">
             <div className="oj-pay">
               <fieldset><legend>W-9 · tax details</legend>
@@ -465,8 +503,19 @@ export function OwnerJoin({ code }: { code: string }) {
               <p className="oj-p">{rec.submittedAt ? 'We have what we need to start. Next come the photos and your listing. Once the photos are done, we will set up a call to walk you through the listing and the pricing strategy. This page shows each step as it happens.' : 'Each step, and where it stands.'}</p>
               {flags.askPayout !== false ? (
                 <div className="oj-card oj-docs">
-                  <p className="oj-lab">Your W-9 and payout account</p>
-                  {rec.payout ? (<>
+                  <p className="oj-lab">Your W-9 and payout account{rec.entities?.length >= 2 ? 's' : ''}</p>
+                  {rec.entities?.length >= 2 ? (<>
+                    {rec.entities.map((x: Any) => (
+                      <div key={x.id} style={{ marginBottom: 10 }}>
+                        <p className="oj-small"><b>{x.name}</b> · {x.guestyEmail}</p>
+                        {x.payout ? (<>
+                          <p className="oj-ok"><Check size={15} /> {x.payout.w9.tinType === 'ein' ? 'EIN' : 'SSN'} {x.payout.w9.tinHint} · {x.payout.ach.bank} {x.payout.ach.accountHint}</p>
+                          {rec.entityMine?.[x.id] === false ? <p className="oj-small">Sent by another owner. Only they can download these copies.</p> : <div className="oj-docbtns"><a className="oj-ghost" href={'/api/join/' + code + '/forms?doc=w9&entity=' + x.id}>W-9</a><a className="oj-ghost" href={'/api/join/' + code + '/forms?doc=ach&entity=' + x.id}>ACH form</a></div>}
+                        </>) : <p className="oj-p">Not sent yet.</p>}
+                      </div>
+                    ))}
+                    <div className="oj-docbtns"><button type="button" className={rec.entities.every((x: Any) => x.payout) ? 'oj-ghost' : 'oj-cta'} onClick={() => { const x = rec.entities.find((y: Any) => !y.payout) || rec.entities[0]; setPe(x.id); fillPay(x.payout, x.name); go('payout') }}>{rec.entities.every((x: Any) => x.payout) ? 'Update' : 'Fill in the next LLC'} <Lock size={15} /></button></div>
+                  </>) : rec.payout ? (<>
                     <p className="oj-ok"><Check size={15} /> On file since {new Date(rec.payout.sign.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
                     <p className="oj-small">{rec.payout.w9.tinType === 'ein' ? 'EIN' : 'SSN'} {rec.payout.w9.tinHint} · {rec.payout.ach.bank} {rec.payout.ach.ownership || ''} {rec.payout.ach.accountType} {rec.payout.ach.accountHint}</p>
                     {rec.payoutMine === false ? <p className="oj-small">Sent by another owner on this home. For security, only they can download their copies.</p> : null}

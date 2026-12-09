@@ -7,7 +7,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { pinHomes } from '@/lib/geo'
 import { readRecord, saveRecord, itemsFor as allItems, ownerItems, cleanMore, mergeCounts } from '@/lib/owner-onboard-server'
 const itemsFor = async (r: any) => ownerItems(await allItems(r))
-import { cleanHome, ownerView, routingOk, OO_TAX_CLASS, type OOPayout } from '@/lib/owner-onboard'
+import { cleanHome, ownerView, routingOk, entityPayouts, OO_TAX_CLASS, type OOPayout } from '@/lib/owner-onboard'
+import { cleanEntities, entityProblem, withOwnerEmail, assignHomes } from '@/lib/owner-onboard-entities'
 import { encryptSecret, maskHint, vaultKeyReady } from '@/lib/vault'
 import { sendHandoff } from '@/lib/owner-onboard-mail'
 import { notify } from '@/lib/notify'
@@ -42,7 +43,7 @@ export async function GET(req: NextRequest, { params }: { params: { code: string
   // WHICH OWNER: each owner on the link has their own account; the page is told whose it is and whether THEY have a
   // password yet. Only the owner who sent the tax and bank forms can download their own copies.
   const id = whoSignedIn(req, r) || 'p', me = acctOf(r, id)
-  const rec = { ...ownerView(r), hasPassword: !!me?.auth?.pass, me: { id, name: me?.name || '' }, coOwners: accounts(r).filter(a => a.id !== id).map(a => a.name).filter(Boolean), payoutMine: !r.payout || (r.payout.by || 'p') === id }
+  const rec = { ...ownerView(r), hasPassword: !!me?.auth?.pass, me: { id, name: me?.name || '' }, coOwners: accounts(r).filter(a => a.id !== id).map(a => a.name).filter(Boolean), payoutMine: !r.payout || (r.payout.by || 'p') === id, entityMine: Object.fromEntries((r.entities || []).map((e, i) => { const p = i === 0 ? r.payout : e.payout; return [e.id, !p || (p.by || 'p') === id] })) }
   return NextResponse.json({ ok: true, record: rec, items, viewer }, { headers: NO_STORE })
 }
 
@@ -55,9 +56,19 @@ export async function PATCH(req: NextRequest, { params }: { params: { code: stri
   const step = (k: string) => r.steps.find(s => s.key === k)!
   const meId = whoSignedIn(req, r) || 'p'
   const today = new Date().toISOString().slice(0, 10)
+  // SEVERAL LLCs (Jon, 2026-12-08): the LLC list comes with the homes; each LLC needs its own email for Guesty.
+  if (Array.isArray(b.entities)) {
+    const es = withOwnerEmail(cleanEntities(b.entities, r.entities || []), r.custom.ownerEmail)
+    const bad = entityProblem(es, r.custom.ownerEmail)
+    if (bad) return NextResponse.json({ ok: false, error: bad }, { status: 400, headers: NO_STORE })
+    // the first LLC's W-9 and ACH live in r.payout; one LLC left means back to a single owner
+    r.entities = es.length >= 2 ? es.map((e, i) => (i === 0 ? { ...e, payout: null } : e)) : []
+  }
   if (b.home) {
     r.home = cleanHome(b.home)
     if (Array.isArray(b.more)) r.more = cleanMore(b.more)
+    const all = assignHomes([r.home, ...(r.more || [])], r.entities || [])
+    r.home = all[0]; r.more = all.slice(1)
     await pinHomes([r.home, ...(r.more || [])])
     if (step('details').status !== 'done') { step('details').status = 'done'; step('details').date = today }
     if (step('supplies').status === 'todo') step('supplies').status = 'doing'
@@ -103,7 +114,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { code: stri
       : !keepBank && !routingOk(routing) ? 'That routing number does not match any US bank. Please check it against a check or your bank’s app.' : !keepBank && (routing !== String(a.routing2 || '').replace(/\D/g, '') || account !== String(a.account2 || '').replace(/\D/g, '')) ? 'The routing or account number does not match its confirmation. Please re-enter them.' : !keepBank && (account.length < 4 || account.length > 17) ? 'The account number should be 4 to 17 digits.'
       : !s(a.holder, 120) || !s(a.bank, 120) ? 'Enter the account holder and the bank.' : a.ownership !== 'personal' && a.ownership !== 'business' ? 'Say whether the bank account is personal or business.' : !s(sg.name, 120) || !sg.agree ? 'Type your full name and confirm, to sign.' : ''
     if (bad) return NextResponse.json({ ok: false, error: bad }, { status: 400, headers: NO_STORE })
-    const prev = r.payout
+    // WHICH LLC these forms are for: the first LLC's live in r.payout, every other LLC's on the LLC itself
+    const ents = r.entities || []
+    const ei = ents.length >= 2 ? Math.max(0, ents.findIndex(e => e.id === b.entity)) : 0
+    const prev = ei === 0 ? r.payout : ents[ei].payout
     const p: OOPayout = {
       w9: { name: s(w.name, 120), business: s(w.business, 120), taxClass: OO_TAX_CLASS.some(c => c.key === w.taxClass) ? w.taxClass : 'individual', llcCode: s(w.llcCode, 1).toUpperCase(), other: s(w.other, 80), address: s(w.address, 200), cityStateZip: s(w.cityStateZip, 120),
         tinType: w.tinType === 'ein' ? 'ein' : 'ssn', tinEnc: keepTin ? prev!.w9.tinEnc : encryptSecret(tin), tinHint: keepTin ? prev!.w9.tinHint : maskHint(tin) },
@@ -113,9 +127,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { code: stri
       sign: { name: s(sg.name, 120), at: new Date().toISOString(), ip: (req.headers.get('x-forwarded-for') || '').split(',')[0].trim().slice(0, 60) },
       by: meId,
     }
-    firstPayout = !r.payout
-    r.payout = p
-    if (step('paperwork')) { step('paperwork').status = 'done'; step('paperwork').date = today }
+    if (ei === 0) r.payout = p; else ents[ei] = { ...ents[ei], payout: p }
+    // paperwork is done once every LLC has sent theirs; the handoff to accounting goes then, once
+    const allIn = entityPayouts(r).every(e => !!e.payout)
+    firstPayout = allIn && !r.handoff
+    if (allIn && step('paperwork')) { step('paperwork').status = 'done'; step('paperwork').date = today }
   }
   const firstSubmit = !!b.submit && !r.submittedAt
   if (b.submit) {

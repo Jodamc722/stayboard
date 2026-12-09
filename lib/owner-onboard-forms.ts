@@ -18,8 +18,9 @@ const F = 'topmostSubform[0].Page1[0].'
 const CLASS_BOX: Record<OOTaxClass, number> = { individual: 0, 'c-corp': 1, 's-corp': 2, partnership: 3, trust: 4, llc: 5, other: 6 }
 const fmtDate = (iso: string) => { const d = new Date(iso); return isNaN(+d) ? '' : (d.getMonth() + 1) + '/' + d.getDate() + '/' + d.getFullYear() }
 
-export async function w9Pdf(r: OORecord): Promise<Uint8Array> {
-  const p = r.payout; if (!p) throw new Error('No W-9 details yet.')
+/** `pay`: one LLC's W-9 and ACH (several LLCs, Jon 2026-12-08); the first LLC's are r.payout. */
+export async function w9Pdf(r: OORecord, pay?: OORecord['payout']): Promise<Uint8Array> {
+  const p = pay === undefined ? r.payout : pay; if (!p) throw new Error('No W-9 details yet.')
   const doc = await PDFDocument.load(await w9Blank(), { ignoreEncryption: true })
   const form = doc.getForm()
   const set = (name: string, v: string) => { try { form.getTextField(F + name).setText(v) } catch { /* the form changed */ } }
@@ -42,8 +43,8 @@ export async function w9Pdf(r: OORecord): Promise<Uint8Array> {
   return doc.save()
 }
 
-export async function achPdf(r: OORecord): Promise<Uint8Array> {
-  const p = r.payout; if (!p) throw new Error('No bank details yet.')
+export async function achPdf(r: OORecord, pay?: OORecord['payout'], llc = ''): Promise<Uint8Array> {
+  const p = pay === undefined ? r.payout : pay; if (!p) throw new Error('No bank details yet.')
   const doc = await PDFDocument.create()
   const page = doc.addPage([612, 792])
   const reg = await doc.embedFont(StandardFonts.Helvetica), bold = await doc.embedFont(StandardFonts.HelveticaBold), ital = await doc.embedFont(StandardFonts.HelveticaOblique)
@@ -55,7 +56,7 @@ export async function achPdf(r: OORecord): Promise<Uint8Array> {
   text('Owner payouts', 54, 10, reg, mut); y -= 34
   const row = (label: string, value: string) => { text(label.toUpperCase(), 54, 7.5, bold, mut); text(value || '—', 220, 11); y -= 12; page.drawLine({ start: { x: 54, y }, end: { x: 558, y }, thickness: 0.5, color: rgb(0.85, 0.84, 0.82) }); y -= 18 }
   const routing = decryptSecret(p.ach.routingEnc), account = decryptSecret(p.ach.accountEnc)
-  row('Owner', r.custom.ownerName || p.w9.name)
+  row('Owner', llc || r.custom.ownerName || p.w9.name)
   row('Property', [r.attach.property, r.attach.unitLabel ? 'Unit ' + r.attach.unitLabel : r.home?.unit ? 'Unit ' + r.home.unit : ''].filter(Boolean).join(', '))
   row('Account holder', p.ach.holder)
   row('Bank', p.ach.bank)

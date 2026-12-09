@@ -10,7 +10,7 @@ import { sendResendEmail, type MailAttachment } from './resend-send'
 import { sendGmail } from './gmail-send'
 import { fileBytes } from './owner-onboard-files'
 import type { OORecord, OOItem } from './owner-onboard'
-import { feeLabel, liveLabel } from './owner-onboard'
+import { feeLabel, liveLabel, entityPayouts, entityOfHome, unitsOf } from './owner-onboard'
 import { stayEmail, escHtml } from './email-layout'
 
 export const OO_SETTINGS = 'oo_settings'
@@ -57,8 +57,16 @@ export async function sendHandoff(r: OORecord, origin: string): Promise<{ ok: bo
     ...(r.owners || []).map((o, i) => ['Owner ' + (i + 2), [o.name, o.email, o.phone].filter(Boolean).join(' · ')] as [string, string]),
     ['Property', r.attach.property], ['Unit', unit], ['Address', h?.address || ''],
     ['Home', h ? [h.bedrooms === 0 ? 'Studio' : h.bedrooms + ' bed', h.bathrooms + ' bath', h.sqft ? h.sqft + ' SF' : '', 'sleeps ' + h.guests].filter(Boolean).join(' · ') : ''],
+    // SEVERAL LLCs: each is its own owner in Guesty, with its own email, homes, W-9 and ACH
+    ...((r.entities || []).length >= 2 ? entityPayouts(r).map((e, i) => ['LLC ' + (i + 1) + ': ' + e.name, [
+      'Guesty owner email ' + e.guestyEmail,
+      'units ' + (unitsOf(r).map((u, j) => ({ u, j })).filter(x => (entityOfHome(r, x.u)?.id || '') === e.id).map(x => x.u.unit || String(x.j + 1)).join(', ') || 'none yet'),
+      e.payout ? 'W-9 ' + (e.payout.w9.tinType === 'ein' ? 'EIN' : 'SSN') + ' ending ' + e.payout.w9.tinHint.slice(-4) + ', ACH ' + e.payout.ach.bank + ' ending ' + e.payout.ach.accountHint.slice(-4) : 'W-9 and ACH not sent yet',
+    ].join(' · ')] as [string, string]) : []),
+    ...((r.entities || []).length >= 2 ? [] : [
     ['W-9', r.payout ? 'Received (' + (r.payout.w9.business || r.payout.w9.name) + ', ' + (r.payout.w9.tinType === 'ein' ? 'EIN' : 'SSN') + ' ending ' + r.payout.w9.tinHint.slice(-4) + ')' : 'Not yet'],
     ['ACH', r.payout ? 'Received (' + r.payout.ach.bank + ' ' + (r.payout.ach.ownership ? r.payout.ach.ownership + ' ' : '') + r.payout.ach.accountType + ' ending ' + r.payout.ach.accountHint.slice(-4) + ')' : 'Not yet'],
+    ] as [string, string][]),
     ['Agreement', r.agreement ? 'Attached: ' + r.agreement.name : 'Not uploaded yet'],
     ['Management fee', feeLabel(r.deal?.fee) || 'Not entered'], ['Live date', r.deal?.liveDate ? liveLabel(r.deal.liveDate) : 'Not set'],
   ]
@@ -67,7 +75,7 @@ export async function sendHandoff(r: OORecord, origin: string): Promise<{ ok: bo
     origin, preheader: `${r.custom.ownerName || 'A new owner'} has completed onboarding for ${where} and is ready for setup.`,
     eyebrow: 'New owner · action needed', heading: 'New owner ready for setup',
     paragraphs: [`Hi ${escHtml(toName)},`, `<b>${escHtml(r.custom.ownerName || 'A new owner')}</b> has completed onboarding for <b>${escHtml(where)}</b> and is ready to be set up. Please:`],
-    list: ['Create the owner and the unit in Guesty', 'Set up the owner’s payouts from the ACH authorization', 'File the W-9'], ordered: true,
+    list: (r.entities || []).length >= 2 ? ['Create one owner in Guesty for each LLC, with the LLC’s own email, and attach its units', 'Set up each LLC’s payouts from its own ACH authorization', 'File each LLC’s W-9'] : ['Create the owner and the unit in Guesty', 'Set up the owner’s payouts from the ACH authorization', 'File the W-9'], ordered: true,
     lead: ['Everything you need is below. Please let me know once it is done, or if anything is missing.'],
     details: { title: 'Owner and home', rows },
     cta: { label: 'Open the onboarding in Lighthouse', url: link },

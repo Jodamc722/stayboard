@@ -15,6 +15,7 @@
 //   · No reminders when the link is archived, paused, already live, or the owner was never invited by email.
 // Isomorphic and pure, so it is tested (lib/__tests__/owner-onboard-remind.test.mjs).
 import type { OORecord, OOAuth } from './owner-onboard'
+import { entityPayouts } from './owner-onboard'
 
 export type RemindKind = 'start' | 'home' | 'supplies' | 'paperwork' | 'order'
 export type RemindLog = { at: string; kind: RemindKind | 'escalate'; about?: RemindKind; owner: string; to?: string }
@@ -34,7 +35,7 @@ const accts = (r: OORecord): Acct[] => [{ id: 'p', name: r.custom.ownerName, ema
  *  and ACH and getting access to their portal"): the home, the supplies check and the order list are chased by the
  *  team, not by automatic email. */
 export function ownerTask(r: OORecord): Exclude<RemindKind, 'start'> | null {
-  return r.custom.askPayout !== false && !r.payout ? 'paperwork' : null
+  return r.custom.askPayout !== false && entityPayouts(r).some(e => !e.payout) ? 'paperwork' : null   // every LLC's, when there are several
 }
 
 export function remindState(r: OORecord, now = Date.now()): RemindState {
