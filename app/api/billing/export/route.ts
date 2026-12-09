@@ -616,8 +616,19 @@ export async function POST(req: NextRequest) {
       + (waiting.length ? '<p>' + waiting.length + ' more job' + (waiting.length === 1 ? ' is' : 's are') + ' still waiting for approval (' + fmt(waitingAmt) + ') and ' + (waiting.length === 1 ? 'is' : 'are') + ' not included.</p>' : '')
       + (already ? '<p>This replaces the ' + label + ' files sent on ' + xesc(String(already.at || '').slice(0, 10)) + '.</p>' : '')
       + '<p>Thanks,<br>Jon</p>'
-    const { sendResendEmail } = await import('@/lib/resend-send')
-    const r = await sendResendEmail({ to: ACCOUNTING_TO, cc: ACCOUNTING_CC, replyTo: 'jon@stay-hospitality.com', subject: label + ' billables: ' + rows.length + ' owner' + (rows.length === 1 ? '' : 's') + ', ' + fmt(total), html, attachments: files })
+    const subject = label + ' billables: ' + rows.length + ' owner' + (rows.length === 1 ? '' : 's') + ', ' + fmt(total)
+    // SEND FROM THE SENDER'S OWN GMAIL WHEN RESEND IS NOT SET UP (Jon, 2026-12-09: "Email not sent:
+    // RESEND_API_KEY not set … just fix"). The app already sends owner and onboarding mail through the
+    // Google connection (lib/gmail-send); Resend stays first when its key exists.
+    let r: { ok: boolean; error?: string }
+    if (process.env.RESEND_API_KEY && process.env.NOTIFY_FROM_EMAIL) {
+      const { sendResendEmail } = await import('@/lib/resend-send')
+      r = await sendResendEmail({ to: ACCOUNTING_TO, cc: ACCOUNTING_CC, replyTo: 'jon@stay-hospitality.com', subject, html, attachments: files })
+    } else {
+      const { sendGmail } = await import('@/lib/gmail-send')
+      const box = String(gate.access.email || 'jon@stay-hospitality.com').toLowerCase()
+      r = await sendGmail({ fromEmail: box, to: ACCOUNTING_TO, cc: ACCOUNTING_CC.filter(c => c.toLowerCase() !== box), subject, html, attachments: files, source: 'billing-export' })
+    }
     if (!r.ok) return NextResponse.json({ ok: false, error: 'Email not sent: ' + (r.error || 'unknown') }, { status: 502 })
     const stamp = { at: new Date().toISOString(), by: gate.access.email || '', owners: rows.length, total, waiting: waiting.length }
     await setSetting(BILLING_SENT_KEY, { ...(sent || {}), [month]: stamp }, gate.access.email || null)
