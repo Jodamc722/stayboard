@@ -246,7 +246,7 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
   // THE DESKS (lib/desks.ts). A view is drawn only if the person can open it; a desk shows only if
   // one of its views does, and links to the first of them. Users & admin (/users) is the admin
   // console, which gates itself, so it shows for admins only.
-  const viewVisible = (v: DeskView) => v.to === '/users' ? isAdmin : canSee(v.to)
+  const viewVisible = (v: DeskView) => v.to === '/users' ? isAdmin : v.to === '/agents' ? isOwner : canSee(v.to)
   const desks = DESKS.map(d => ({ desk: d, views: d.views.filter(viewVisible) })).filter(x => x.views.length > 0)
   // WHAT THE SIDEBAR DRAWS (2026-11-20): the same desks without their `jump` views. `desks` above stays
   // the full list of what this person can open, and is what the Jump box searches.
