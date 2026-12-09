@@ -173,25 +173,25 @@ export function LiveInbox({ initial, me, v }: { initial: InboxData; me?: { email
         {/* THE CONTROLS, TUCKED AWAY (inbox plan, Phase 0, 2026-12-09): the header keeps the waiting pill and the live dot;
             instant, alerts and the full Guesty sync sit behind one small settings button. */}
         <div className="relative" ref={menuRef}>
-          <button onClick={() => setMenu(m => !m)} aria-expanded={menu} aria-label="Inbox settings" title="Inbox settings: instant messages, alerts, full sync"
+          <button onClick={() => setMenu(m => !m)} aria-expanded={menu} aria-label="Inbox settings" title="Inbox settings: live updates, alerts, full sync"
             className={'inline-flex items-center gap-1 text-[11.5px] font-semibold rounded-full px-2 py-0.5 border ' + (menu ? 'border-ink/30 bg-app text-ink' : 'border-line bg-white text-muted hover:text-ink')}>
             <Settings2 size={12} />{inst?.alerts ? <span aria-hidden>🔔</span> : null}
           </button>
           {menu ? (
             <div className="absolute right-0 top-full mt-1 z-30 w-72 rounded-xl border border-line bg-white shadow-lg p-2 space-y-1.5 text-[12px]">
               <div className="flex items-center gap-2 px-1">
-                <span className="min-w-0 flex-1"><b className="text-ink">Instant messages</b><span className="block text-muted text-[11px]">{inst?.connected ? 'On: Guesty tells Lighthouse the moment a guest writes.' : 'Off: pulled from Guesty every 30 seconds while this page is open.'}</span></span>
-                {inst && !inst.connected && inst.canConnect ? <button onClick={connectInstant} disabled={instBusy} className="shrink-0 text-[11.5px] font-semibold rounded-full px-2 py-0.5 border border-line bg-white text-ink hover:bg-app disabled:opacity-50">⚡ Turn on</button> : null}
+                <span className="min-w-0 flex-1"><b className="text-ink">Live updates</b><span className="block text-muted text-[11px]">{inst?.connected ? 'Guesty sends each new guest message to Lighthouse the moment it arrives.' : 'Lighthouse checks Guesty for new messages every 30 seconds while this page is open.'}</span></span>
+                {inst && !inst.connected && inst.canConnect ? <button onClick={connectInstant} disabled={instBusy} className="shrink-0 text-[11.5px] font-semibold rounded-full px-2 py-0.5 border border-line bg-white text-ink hover:bg-app disabled:opacity-50">Turn on</button> : null}
               </div>
               {inst ? (
                 <div className="flex items-center gap-2 px-1">
-                  <span className="min-w-0 flex-1"><b className="text-ink">Alert me</b><span className="block text-muted text-[11px]">{inst.alerts ? 'Every new guest message, in the bell and on this computer.' : 'Only threads you took.'}</span></span>
+                  <span className="min-w-0 flex-1"><b className="text-ink">Alert me</b><span className="block text-muted text-[11px]">{inst.alerts ? 'Every new guest message, in the bell and as a desktop notification.' : "Off: alerts only for conversations you've taken."}</span></span>
                   <button onClick={toggleAlerts} disabled={instBusy} aria-pressed={inst.alerts}
                     className={'shrink-0 text-[11.5px] font-semibold rounded-full px-2 py-0.5 border disabled:opacity-50 ' + (inst.alerts ? 'border-brand-200 bg-brand-50 text-brand-700' : 'border-line bg-white text-muted hover:text-ink')}>{inst.alerts ? '🔔 On' : '🔕 Off'}</button>
                 </div>
               ) : null}
               <div className="flex items-center gap-2 px-1 pt-1.5 border-t border-line/60">
-                <span className="min-w-0 flex-1"><b className="text-ink">Full sync</b><span className="block text-muted text-[11px]">Reservations, properties and every thread from Guesty.</span></span>
+                <span className="min-w-0 flex-1"><b className="text-ink">Full sync</b><span className="block text-muted text-[11px]">Re-imports reservations, properties and all conversations from Guesty. Use it if something looks missing.</span></span>
                 <SyncNowButton />
               </div>
             </div>
