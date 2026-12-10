@@ -50,3 +50,45 @@ export async function licenseRenewalPass(origin: string): Promise<{ reminded: nu
   }
   return { reminded }
 }
+
+// ── FILL THE LICENSE NUMBER ON GUESTY (Jon via Properties, 2026-12-10: "Yes, fill MOT1620743" for Eden) ─────────
+// Owner only, never automatic. Writes ONE field, propertyLicenseNumber (Guesty mirrors it into license.licenseNumber,
+// as on the 74 listings that already carry it), only on ACTIVE listings of the license's own building, only the
+// ones picked. Each listing is re-read afterwards and the local copy updated, so the count is what Guesty says.
+const LICENSE_RE = /^[A-Za-z0-9-]{3,30}$/
+export async function guestyLicenseTargets(licenseId: string) {
+  const db = supabaseAdmin()
+  const { data: lic } = await db.from('building_licenses').select('id,building,license_number,units_covered,active').eq('id', licenseId).maybeSingle()
+  if (!lic || !(lic as any).active) return { ok: false as const, error: 'No such license.' }
+  const { data } = await db.from('guesty_listings').select('id,nickname,status,pln:raw->>propertyLicenseNumber').eq('building', (lic as any).building).eq('status', 'active').order('nickname')
+  return { ok: true as const, license: lic as any, listings: ((data || []) as any[]).map(l => ({ id: String(l.id), nickname: String(l.nickname || ''), current: l.pln || null })) }
+}
+export async function fillGuestyLicense(licenseId: string, listingIds: string[], by: string): Promise<{ ok: boolean; written: number; showing: number; skipped: number; failed: { id: string; error: string }[]; error?: string }> {
+  const t = await guestyLicenseTargets(licenseId)
+  if (!t.ok) return { ok: false, written: 0, showing: 0, skipped: 0, failed: [], error: t.error }
+  const number = String(t.license.license_number || '').trim()
+  if (!LICENSE_RE.test(number)) return { ok: false, written: 0, showing: 0, skipped: 0, failed: [], error: 'The saved license number does not look like a license number.' }
+  const allowed = new Map(t.listings.map(l => [l.id, l]))
+  const pick = Array.from(new Set(listingIds.map(String))).filter(id => allowed.has(id)).slice(0, 60)
+  const { guestyWrite, guestyGet } = await import('./guesty')
+  const db = supabaseAdmin()
+  let written = 0, showing = 0, skipped = 0
+  const failed: { id: string; error: string }[] = []
+  for (const id of pick) {
+    if (allowed.get(id)!.current === number) { skipped++; showing++; continue }
+    try {
+      await guestyWrite(`/listings/${encodeURIComponent(id)}`, { propertyLicenseNumber: number }, 'PUT')
+      written++
+      const fresh: any = await guestyGet(`/listings/${encodeURIComponent(id)}?fields=propertyLicenseNumber%20license`)
+      const now = String(fresh?.propertyLicenseNumber || fresh?.license?.licenseNumber || '')
+      if (now === number) {
+        showing++
+        const { data: row } = await db.from('guesty_listings').select('raw').eq('id', id).maybeSingle()
+        const raw = { ...((row as any)?.raw || {}), propertyLicenseNumber: fresh?.propertyLicenseNumber ?? number, license: fresh?.license ?? { licenseNumber: number } }
+        await db.from('guesty_listings').update({ raw }).eq('id', id)
+      } else failed.push({ id, error: 'written, but Guesty reads back "' + now.slice(0, 30) + '"' })
+    } catch (e: any) { failed.push({ id, error: String(e?.message || e).slice(0, 160) }) }
+  }
+  console.log('[licenses] guesty fill', JSON.stringify({ by, licenseId, picked: pick.length, written, showing, skipped, failed: failed.length }))
+  return { ok: failed.length === 0, written, showing, skipped, failed }
+}
