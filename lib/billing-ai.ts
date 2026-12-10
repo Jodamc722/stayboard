@@ -15,10 +15,11 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { anthropicMessages } from '@/lib/anthropic-call'
 import { modelPairFor } from '@/lib/ai-models'
 import { billingMonth, isBareRoutine, type BillingTask } from '@/lib/billing'
+import { houseRulesFor, teamRulesBlock, noteRulesLoaded } from '@/lib/eve/house-rules'
 
 const MAX_PER_RUN = 40
 
-export type JudgeResult = { ok: boolean; judged: number; billed: number; pending: number; model?: string; error?: string }
+export type JudgeResult = { ok: boolean; judged: number; billed: number; pending: number; model?: string; error?: string; rulesUsed?: string[] }
 
 /** The routine tasks in a month that still need a verdict. */
 export function pendingRoutine(tasks: BillingTask[]): BillingTask[] {
@@ -47,12 +48,17 @@ export async function judgeRoutineTasks(month: string): Promise<JudgeResult> {
     cost_lines: t.items.map(i => ({ what: i.description, amount: i.amount, bill_to: i.bill_to || 'owner' })),
     status: t.status,
   }))
+  // TEAM RULES (Learning PR 2, 2026-12-10): rules Jon approved for billing (specialist billing is Jon-only to approve).
+  const teamRules = await houseRulesFor({ text: batch.map(t => t.name + ' ' + String(t.description || '').slice(0, 200)).join(' '), specialist: 'billing', agents: ['billing', 'billing-ai', 'money'], cap: 6 }).catch(() => [])
+  const rulesUsed = teamRules.map(r => r.id)
+  if (rulesUsed.length) noteRulesLoaded(rulesUsed).catch(() => {})
+  const system = teamRules.length ? SYSTEM + '\n\n' + teamRulesBlock(teamRules) : SYSTEM
   const { model, fallback } = await modelPairFor('billing-judge')
   let answered = model
   let verdicts: { id: string; verdict: string; amount?: any; reason?: any }[] = []
   try {
     const r = await anthropicMessages(key, {
-      model, max_tokens: 4000, system: SYSTEM,
+      model, max_tokens: 4000, system,
       messages: [{ role: 'user', content: 'Tasks: ' + JSON.stringify(payload) }],
     }, fallback, 'billing-judge')
     answered = r.model
@@ -87,5 +93,5 @@ export async function judgeRoutineTasks(month: string): Promise<JudgeResult> {
     const { error } = await db.from('billing_adjustments').upsert(rows, { onConflict: 'task_id' })
     if (error) return { ok: false, judged: 0, billed: 0, pending: pending.length, model: answered, error: error.message }
   }
-  return { ok: true, judged: rows.length, billed, pending: pending.length - rows.length, model: answered }
+  return { ok: true, judged: rows.length, billed, pending: pending.length - rows.length, model: answered, rulesUsed }
 }

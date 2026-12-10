@@ -29,6 +29,7 @@ import { rollupBuilding } from '@/lib/optimize-score'
 import { pageRows } from '@/lib/db-page'
 import { norm, sectionOf, allowedAt, type BulkSectionKey, type BulkScope } from '@/lib/listing-copy-bulk'
 import { aiFetch } from '@/lib/ai-usage'
+import { houseRulesFor, teamRulesBlock, noteRulesLoaded } from '@/lib/eve/house-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -186,6 +187,11 @@ one, and a person is about to read this before it goes live.
 
 Return ONLY JSON: {${want.map(k => `"${k}":"..."`).join(',')},"rationale":"one or two sentences on what you kept and why"}`
 
+  // TEAM RULES (Learning PR 2, 2026-12-10): approved rules for listing copy (specialist listings, and anything learned
+  // from edits to listing drafts). Returned as rulesUsed.
+  const teamRules = await houseRulesFor({ text: [building, steer, want.join(' ')].filter(Boolean).join(' '), specialist: 'listings', agents: ['listing-copy'], scopes: building ? ['building:' + building] : [], cap: 6 }).catch(() => [])
+  const rulesUsed = teamRules.map(r => r.id)
+  if (rulesUsed.length) noteRulesLoaded(rulesUsed).catch(() => {})
   const USER = [
     building ? `PROPERTY: ${building} (${existing.length ? existing.length + ' units sampled' : 'no existing text found'})` : 'SCOPE: the whole portfolio',
     place ? '\n' + place : '',
@@ -193,6 +199,7 @@ Return ONLY JSON: {${want.map(k => `"${k}":"..."`).join(',')},"rationale":"one o
     existing.length ? '\nWHAT THE UNITS SAY TODAY:\n' + existing.map(u =>
       `· ${u.name}\n` + want.filter(k => u.text[k]).map(k => `  [${sectionOf(k)!.label}] ${u.text[k]}`).join('\n')).join('\n\n') : '',
     '\nSECTIONS TO WRITE:\n' + specs,
+    teamRules.length ? '\n' + teamRulesBlock(teamRules) : '',
     steer ? `\nTHE PERSON ASKED FOR: ${steer}` : '',
   ].filter(Boolean).join('\n')
 
@@ -239,6 +246,7 @@ Return ONLY JSON: {${want.map(k => `"${k}":"..."`).join(',')},"rationale":"one o
       grounded: !!facts,
       located: !!place,
       warnings,
+      rulesUsed,
     })
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || String(e) }, { status: 500 })

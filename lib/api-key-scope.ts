@@ -14,6 +14,8 @@ export const KEY_FEATURES: { key: string; label: string }[] = [
   { key: 'welcome-calls', label: 'Calls desk' },
   { key: 'reviews', label: 'Reviews' },
   { key: 'projects', label: 'Projects' },
+  // Learning PR 2 (2026-12-10): read live team rules, and (only with this scope named on the key) propose one.
+  { key: 'rules', label: 'Team rules (read, and propose for approval)' },
   { key: 'money', label: 'Dollar amounts' },
 ]
 const KNOWN = new Set(KEY_FEATURES.map(f => f.key))

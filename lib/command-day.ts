@@ -51,6 +51,7 @@
 // (tag 'day', 30 seconds) and shared. Only the rows cleared today differ between two reads a second
 // apart, so they are applied after the cache, read straight from the table — see withDismissals,
 // which holds the cap, the counts, Handled/Completed and the verdict (all of which read them).
+import { GLITCH_DONE_IN } from '@/lib/glitch-count'
 import { plainText } from './message-text'
 import { unstable_cache } from 'next/cache'
 import { supabaseAdmin } from './supabase-admin'
@@ -435,7 +436,7 @@ async function buildCommandCore(today: string): Promise<CommandCore> {
       .gte('check_in', today).lte('check_in', in2).order('check_in').limit(400),
     db.from('glitches')
       .select('id,listing_id,unit,status,glitch_type,category,overview,due_date,assignee,breezeway_task_id,created_at,guest_name')
-      .not('status', 'in', '("done","resolved","closed")').order('created_at', { ascending: false }).limit(200),
+      .not('status', 'in', GLITCH_DONE_IN).order('created_at', { ascending: false }).limit(200),
     db.from('claims')
       .select('id,stage,waiting_on,property,unit_no,guest_name,deadline_on,amount_sought,listing_id,deleted_at')
       .neq('stage', 'closed').is('deleted_at', null).limit(200),

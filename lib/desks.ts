@@ -86,6 +86,7 @@ export const DESKS: Desk[] = [
     blurb: 'The day on one page: what to decide, fix and clear across every desk, and what is yours.',
     views: [
       { to: '/command', label: 'Today', hint: 'The day on one page: decide, fix, clear, and what is yours' },
+      { to: '/bulletin/tv', label: 'Bulletin TV', hint: 'The bulletin board full screen for the office TV: today by building, wins, guest love, people', jump: true },
       // Messages was never a row of its own up here: it is the Messages line with its badge at the foot of the sidebar.
       { to: '/messages', label: 'Messages', hint: 'Internal — what teammates said to you: tags, replies, assignments, alerts — open until you deal with it', jump: true },
     ],
@@ -102,6 +103,8 @@ export const DESKS: Desk[] = [
       // Jon's agent desk (Jon, 2026-12-09): his tasks and the feed across his Claude agent team. Owner only (Shell hides the row).
       { to: '/agents', label: 'Agent desk', hint: 'Your tasks and the activity feed across the agent team: what needs you, what is in progress, what happened' },
       { to: '/eve', label: 'Eve', hint: 'What Eve needs from a person, what she is watching in Slack, her questions — and chat with her', match: ['/loops'] },
+      // Learning PR 2 (2026-12-10): rules the agents learned from the team's edits, waiting for approval, live, and the scoreboard.
+      { to: '/learning', label: 'Learning', hint: 'Rules the agents learned from your team’s edits: approve or reject proposals, retire live rules, see the scoreboard', jump: true },
     ],
   },
   {
