@@ -30,6 +30,8 @@ export const FEATURES: Feature[] = [
   // The office TV (Bulletin revamp, 2026-12-10): the bulletin board full screen. Same access as Today
   // (LEVEL_FALLBACK), so nobody needs a new setting to put it on the wall.
   { key: 'bulletin-tv',   label: 'Bulletin TV',       path: '/bulletin/tv', group: 'Today' },
+  // Live mode (2026-12-10): the ops version for a second screen. Its API is leaders only whatever the level.
+  { key: 'bulletin-live', label: 'Bulletin Live (leaders)', path: '/bulletin/live', group: 'Today' },
   // Messages (Jon, 2026-10-16): INTERNAL — what teammates say to you: tags, replies, assignments,
   // alerts. "Inbox" is the guest one (/inbox). The KEYS are the other way round ('inbox' gates
   // /messages, 'messages' gates /inbox) because keys are what per-role permissions are stored
@@ -437,7 +439,7 @@ export type RoleDef = {
 // leadership → projects (2026-11-06): the Leadership board REPLACED Projects, so whoever could see
 // Projects sees the board until a role says otherwise.
 // scorecards → training (2026-11-20): the Scorecards page follows the inspection scoreboard's gate.
-const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command' }
+const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command' }
 export function roleLevel(role: RoleDef | null | undefined, featureKey: string): Level {
   if (!role || !role.perms || typeof role.perms !== 'object') return 'off'
   const explicit = role.perms[featureKey] ?? (LEVEL_FALLBACK[featureKey] ? role.perms[LEVEL_FALLBACK[featureKey]] : null)
