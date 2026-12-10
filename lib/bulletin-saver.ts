@@ -95,3 +95,50 @@ export function clockParts(ms: number): { time: string; ampm: string; date: stri
     }
   } catch { return { time: '', ampm: '', date: '' } }
 }
+
+// ── PR 5: a screensaver you exit, move through and interact with (Jon, 2026-12-10 9:45 AM ET) ─────────
+// Nothing ends it but the Exit button or Esc. Arrows, dots, keys and swipes move between scenes; a manual move
+// holds the scene for 30 s, then auto-advance resumes. Tapping an item opens a detail panel (auto-advance waits
+// while it is open). The controls fade after 4 s without a pointer move.
+export const HOLD_AFTER_MOVE_MS = 30_000
+export const CONTROLS_FADE_MS = 4_000
+export const SWIPE_PX = 60
+export type NavAction = 'exit' | 'next' | 'prev' | 'pause' | null
+
+/** What a key does. Esc exits; arrows and Page keys move; space or P pauses. Anything else does nothing. */
+export function keyAction(key: string): NavAction {
+  if (key === 'Escape' || key === 'Esc') return 'exit'
+  if (key === 'ArrowRight' || key === 'PageDown') return 'next'
+  if (key === 'ArrowLeft' || key === 'PageUp') return 'prev'
+  if (key === ' ' || key === 'Spacebar' || key === 'p' || key === 'P') return 'pause'
+  return null
+}
+
+/** A horizontal swipe: left = next, right = back. Short or mostly vertical drags do nothing. */
+export function swipeAction(dx: number, dy: number): 'next' | 'prev' | null {
+  if (Math.abs(dx) < SWIPE_PX || Math.abs(dx) < 1.5 * Math.abs(dy)) return null
+  return dx < 0 ? 'next' : 'prev'
+}
+
+/** The scene index after a step, wrapping both ways. */
+export function stepIndex(i: number, n: number, dir: 1 | -1): number {
+  if (!(n > 0)) return 0
+  return (((i + dir) % n) + n) % n
+}
+
+/** Should the timer move to the next scene now? Not while paused, while a panel is open, or inside a hold. */
+export function shouldAdvance(s: { msSinceAdvance: number; paused: boolean; detailOpen: boolean; holdUntil: number; now: number }, sceneSeconds = SCENE_SECONDS): boolean {
+  if (s.paused || s.detailOpen || s.now < s.holdUntil) return false
+  return s.msSinceAdvance >= sceneSeconds * 1000
+}
+
+/** "4821": the last four digits of a phone number, never the whole number on a wall. */
+export const last4 = (n: string): string => String(n || '').replace(/\D/g, '').slice(-4)
+
+/** A Breezeway report link, or null: https and a breezeway.io host only. */
+export function safeReportUrl(u: unknown): string | null {
+  try {
+    const x = new URL(String(u || ''))
+    return x.protocol === 'https:' && /(^|\.)breezeway\.io$/i.test(x.hostname) ? x.toString() : null
+  } catch { return null }
+}

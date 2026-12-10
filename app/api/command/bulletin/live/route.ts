@@ -12,6 +12,7 @@ import { etDay } from '@/lib/bulletin'
 import { etStartMs, guestFirst } from '@/lib/bulletin-today'
 import { awaitingSet } from '@/lib/response-times'
 import { cleanText } from '@/lib/api-v1-text'
+import { safeReportUrl } from '@/lib/bulletin-saver'
 import { callStats, notCalledBack, answeredBy, messageStats, peopleNow, liveTone, replyGapsToday, type CallRow, type DayTask } from '@/lib/bulletin-live'
 
 export const dynamic = 'force-dynamic'
@@ -52,7 +53,7 @@ export async function GET() {
     count(sb.from('guesty_messages').select('id', { count: 'exact', head: true }).eq('sender', 'guest').gte('sent_at', iso(t0))),
     count(sb.from('guesty_messages').select('id', { count: 'exact', head: true }).eq('sender', 'host').eq('is_automated', false).gte('sent_at', iso(t0))),
     // ALL of today's tasks, not only the open one, and never a deleted one (Bulletin audit, 2026-12-10).
-    safe(sb.from('breezeway_tasks_sync').select('reference_property_id,name,status,started_at,finished_at,assignees,type_department,sched:raw->>scheduled_time').eq('scheduled_date', today).neq('status', 'deleted').limit(1500), { data: [] }),
+    safe(sb.from('breezeway_tasks_sync').select('reference_property_id,name,status,started_at,finished_at,assignees,type_department,report_url,sched:raw->>scheduled_time').eq('scheduled_date', today).neq('status', 'deleted').limit(1500), { data: [] }),
     safe(sb.from('automation_runs').select('name,ran_at').in('name', ['talkroute-sync', 'guest-comms', 'breezeway-tasks']).eq('ok', true).gte('ran_at', iso(now - 2 * 86400000)).order('ran_at', { ascending: false }).limit(60), { data: [] }),
     homebaseNow(today).catch(() => null),
     safe(sb.from('staff').select('name,agency,active,title,role,dept'), { data: [] }),
@@ -76,12 +77,12 @@ export async function GET() {
   const unit: Record<string, string> = {}
   for (const l of ((lsR as any).data || []) as any[]) unit[String(l.id)] = String(l.nickname || l.title || '').slice(0, 40)
 
-  const waits = wrows.map(r => ({ unit: unit[String(r.listing_id)] || 'A unit', guest: (r.reservation_id && first[r.reservation_id]) || 'Guest', waitMin: Math.max(0, Math.round((now - Date.parse(String(r.awaiting_since || r.last_guest_at))) / 60000)), overdue: !!r.overdue }))
+  const waits = wrows.map(r => ({ conversationId: String(r.conversation_id || ''), unit: unit[String(r.listing_id)] || 'A unit', guest: (r.reservation_id && first[r.reservation_id]) || 'Guest', waitMin: Math.max(0, Math.round((now - Date.parse(String(r.awaiting_since || r.last_guest_at))) / 60000)), overdue: !!r.overdue }))
     .sort((a, b) => b.waitMin - a.waitMin)
 
   // One person per Breezeway assignee id; Homebase joins by name until training_people.breezeway_id exists.
   const tasks: DayTask[] = []
-  for (const t of openTasks) for (const p of (Array.isArray(t.assignees) ? t.assignees : [])) if (p?.name) tasks.push({ assigneeId: p.id != null ? String(p.id) : null, assignee: String(p.name), name: String(cleanText(String(t.name || 'Task').slice(0, 60)) || 'Task'), unit: unit[String(t.reference_property_id)] || 'a unit', status: t.status, started_at: t.started_at || null, finished_at: t.finished_at || null, at: t.sched || null, dept: t.type_department || null })
+  for (const t of openTasks) for (const p of (Array.isArray(t.assignees) ? t.assignees : [])) if (p?.name) tasks.push({ assigneeId: p.id != null ? String(p.id) : null, assignee: String(p.name), name: String(cleanText(String(t.name || 'Task').slice(0, 60)) || 'Task'), unit: unit[String(t.reference_property_id)] || 'a unit', status: t.status, started_at: t.started_at || null, finished_at: t.finished_at || null, at: t.sched || null, dept: t.type_department || null, url: safeReportUrl(t.report_url) })
   let same: ((a: string, b: string) => boolean) | undefined
   try { same = (await import('@/lib/homebase')).nameMatches } catch { /* the simple matcher */ }
   // Agency crews share Breezeway accounts: one "<Agency> team" card each.

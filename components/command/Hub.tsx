@@ -23,7 +23,7 @@
 // drawn (useAccess); the server checks again. Reads: the day (/api/command/day, shared with the rest
 // of the page), the reply queue (/api/reviews), the checklist (/api/daily-checklist), your tasks
 // (/api/projects/mine — the Leadership board since 2026-11-06), the listing fixes (/api/listing-health?slim=1) and the week (/api/command/scoreboard).
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { cloneElement, createContext, isValidElement, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { Loader2, Check, ExternalLink, UserPlus, Star, Phone, X, Sparkles, ClipboardCheck, ListChecks, MessageSquare, FileText, ChevronDown, ChevronUp, StickyNote, Circle, CheckCircle2, Wrench, Users, Wallet, Plus } from 'lucide-react'
 import { Tag, type Tone } from '@/components/lean'
@@ -54,6 +54,8 @@ const AREA: Record<Area, { label: string; short: string; Icon: any; href: string
 }
 const SUB_ORDER = ['Cleans', 'Inspections', 'Tasks', 'Team', 'Calls', 'Inbox', 'Glitches', 'Reviews', 'Queue', 'Needs you', 'Yours', 'Optimize', 'Fixes']
 const UNPAID_URL = '/api/unpaid'   // today → +30: in house, today, next 7, then the rest of the month (direct / VRBO / Google only)
+const NOW_MIN = 65     // a row needs this score to make the Now list
+const NOW_MAX = 6
 const LANE_ROWS = 5
 export const LIST = 'rounded-2xl border border-line bg-white divide-y divide-line/70 shadow-soft'
 // 36px on a phone (BTN is 34px, shared with other pages): one tap height down every row at 390px.
@@ -999,10 +1001,14 @@ export function CommandHub({ d, live, roster, fixRows, claims, links, approvals,
   if (channel.length) items.push({ key: 'channel-group', area: 'admin', sub: 'Fixes', score: channel.length > 1 ? 58 : 66, node: <ChannelGroupRow items={channel} onCleared={onCleared} /> })
   for (const a of fixes) items.push({ key: 'fix:' + a.listingId + a.key, area: 'admin', sub: 'Fixes', score: a.severity === 'critical' ? 40 : a.severity === 'high' ? 30 : 20, node: <FixRow a={a} /> })
 
-  // NOW LEFT THE PAGE (Lighthouse revamp PR 2, 2026-12-10): "Needs you now" under the tiles
-  // (components/command/NeedsNow, rules in lib/today-needs) is the one ranked list. Every row stays in
-  // its own section below; nothing is lifted out any more.
-  const shownInNow = new Set<string>()
+  // NOW: the top of everything, across areas — but only rows that clear the bar.
+  // Decisions stay in Needs you; Now is the work (2026-11-10).
+  const nowAll = items.filter(i => i.score >= NOW_MIN && i.sub !== 'Needs you').sort((a, b) => b.score - a.score)
+  // Everything that clears the bar is drawn (2026-11-10: "open, not collapsible").
+  const now = nowAll
+  // What Now is actually drawing right now. In focus mode Now is not rendered at all, so nothing
+  // is held back from the lane.
+  const shownInNow = new Set(now.map(i => i.key))
 
   // ── the KPIs ──
   // Only people with a real day count: an assumed 8h (no shift) or a credited row is not free time.
@@ -1054,6 +1060,15 @@ export function CommandHub({ d, live, roster, fixRows, claims, links, approvals,
         </div>
       </section>
 
+      <section>
+        <h2 className="px-1 mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-ink flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5">Now {nowAll.length ? <span className="tabular-nums text-muted">{nowAll.length}</span> : null}</span>
+          <span className="normal-case tracking-normal font-medium text-muted">— {now.length ? 'the next two hours, most money on the line first' : 'nothing urgent — the sections below have the rest'}</span>
+        </h2>
+        {now.length > 0 && <div className={LIST}>
+          {now.map(i => <div key={'now:' + i.key}>{withLane(i)}</div>)}
+        </div>}
+      </section>
 
       <div className="grid gap-5 lg:grid-cols-2 items-start">
         <div className="space-y-5 min-w-0">
@@ -1134,6 +1149,10 @@ function Section({ id, label, Icon, items, hide, href, hrefLabel, empty, right, 
   )
 }
 
+/** The same row, stamped with its lane, for the Now list. */
+function withLane(i: HubItem): ReactNode {
+  return isValidElement(i.node) ? cloneElement(i.node as any, { lane: AREA[i.area].short }) : i.node
+}
 export function tomorrowOf(ymd: string): string {
   const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10)
 }
