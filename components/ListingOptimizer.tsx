@@ -115,7 +115,10 @@ export function ListingOptimizer({ listingId, name }: { listingId: string; name:
       if (!gap) return
       u.searchParams.delete('draft')
       window.history.replaceState(null, '', u.pathname + (u.search || '') + u.hash)
-      generate(false, 'Fix this first, as Fix next found it: ' + gap + '. Change only what that needs; keep everything else as close to the current copy as you can.')
+      // Shown in the prompt box too (Security, 12-10), so whoever pushes sees what the draft was asked to do.
+      const steer = 'Fix this first, as Fix next found it: ' + gap + '. Change only what that needs; keep everything else as close to the current copy as you can.'
+      setGenPrompt(steer)
+      generate(false, steer)
     } catch { /* no window */ }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
