@@ -6,14 +6,18 @@
 //
 // Always scoped to the signed-in email. There is no admin view of somebody else's inbox — a
 // one-on-one's notifications are as private as the one-on-one.
+//
+// GATE (Lighthouse revamp PR 0, 2026-12-10): signed in and allowed, nothing more. It used to ask for the
+// 'projects' feature level, a key that left lib/features.ts on 2026-11-06, so every call was refused
+// (1,271 in 30 days, Jon's included) and nobody ever saw a notification. The email scope is the gate.
 import { NextRequest, NextResponse } from 'next/server'
-import { requireLevel } from '@/lib/access'
+import { requireUser } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
-  const g = await requireLevel('projects', 'view')
+  const g = await requireUser()
   if (!g.ok) return g.res
   const email = String(g.access.email || '').toLowerCase()
   if (!email) return NextResponse.json({ ok: true, unread: 0, items: [] })
@@ -34,7 +38,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const g = await requireLevel('projects', 'view')
+  const g = await requireUser()
   if (!g.ok) return g.res
   const email = String(g.access.email || '').toLowerCase()
   const b = await req.json().catch(() => ({}))

@@ -14,6 +14,7 @@ import { unitLabel, unitNumber } from '@/lib/unit-label'
 import Link from 'next/link'
 import { unstable_cache } from 'next/cache'
 import { pageRows } from '@/lib/db-page'
+import { isTestListing } from '@/lib/segments'
 import { createClient } from '@/lib/supabase-server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getAccess, canSeeMoney } from '@/lib/access'
@@ -57,7 +58,7 @@ const getPortfolioData = unstable_cache(async (periodDays: number | null) => {
   const sinceIso = periodDays == null ? null : new Date(Date.now() - periodDays * 86400_000).toISOString()
   // SLIM raw: full `raw` for 285 listings is tens of MB — cold hits (every deploy resets the
   // cache) took 10s+ and the page looked dead. Pull only the sub-fields computeScore reads.
-  const [{ data: listings }, workPage, revsPage] = await Promise.all([
+  const [{ data: listingsAll }, workPage, revsPage] = await Promise.all([
     sb.from('guesty_listings')
       .select("id, title, nickname, building, unit, status, bedrooms, max_occupancy, address_city, amenities, pictures, last_optimized, createdAt:raw->>createdAt, pub:raw->publicDescription, pub2:raw->publicDescriptions, terms:raw->terms, integrations:raw->integrations, photoScore:raw->_photoScore, pidx:raw->_photoDigest, lastOptRaw:raw->>_lastOptimized, minN:raw->defaultListingMinNights, ib:raw->instantBookable, ib2:raw->instantBook, ci:raw->>defaultCheckInTime, ci2:raw->>checkInTime, co:raw->>defaultCheckOutTime, co2:raw->>checkOutTime, cancel:raw->>cancellationPolicy, prices:raw->prices, airbnbCancel:raw->airbnb->>cancellationPolicy, bookingCancel:raw->bookingcom->>cancellationPolicy")
       .limit(1000), // deliberate cap: one row per listing, ~290
@@ -70,6 +71,9 @@ const getPortfolioData = unstable_cache(async (periodDays: number | null) => {
     // repeats and skips rows across pages.
     pageRows((a, b) => sb.from('guesty_reviews').select('id, listing_id, rating, created_at, excluded_from_score').order('id').range(a, b), 20),
   ])
+  // TEST LISTINGS STAY OFF (Lighthouse revamp PR 0, 2026-12-10): a Guesty nickname that starts with "!" ("! Jon's Unit",
+  // 0 bookings) is a test or placeholder. It led Needs work as building "Jons". Left in Guesty, kept out of the scores here.
+  const listings = (listingsAll || []).filter((l: any) => !isTestListing(l.nickname))
   const revs = revsPage.rows
   const work = workPage.rows
   if (workPage.truncated) console.error('[buildings] open work-order read stopped early — building counts may be low')

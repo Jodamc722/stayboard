@@ -52,7 +52,7 @@ function normaliseRecurs(v: any): any {
 const viewerOf = (access: any): Viewer => ({ email: access.email, superadmin: isSuperadmin(access.email) })
 
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
-  const g = await requireLevel('projects', 'view')
+  const g = await requireLevel('leadership', 'view')
   if (!g.ok) return g.res
   let p
   try { p = await getProject(params.id) } catch (e: any) {
@@ -63,7 +63,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
 }
 
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
-  const g = await requireLevel('projects', 'edit')
+  const g = await requireLevel('leadership', 'edit')
   if (!g.ok) return g.res
   const id = params.id
   const sb = supabaseAdmin()

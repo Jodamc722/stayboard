@@ -42,6 +42,7 @@ import {
 } from 'lucide-react'
 import { LeanHead, Pill, Tag, IconBtn, Tip, type Tone as LeanTone } from '@/components/lean'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
+import { useAccess } from '@/lib/useAccess'
 import type { CommandDay, NextItem, NextAction, GuestDeskRow } from '@/lib/command-day'
 import {
   TilePanel, InlineAssign, CompletedCard,
@@ -135,7 +136,9 @@ export function CommandDayList() {
   const { data, loading, error, refresh } = useCachedFetch<CommandDay & { error?: string }>(DAY_URL, { ttl: 60_000, persist: true })
   // The day first, everything else behind it (2026-10-01, load time): these two used to race the day read.
   const { data: rosterRes } = useCachedFetch<{ people: Roster[] }>(data ? '/api/breezeway/people' : null, { ttl: 10 * 60_000 })
-  const { data: vendorRes } = useCachedFetch<{ visits: VendorVisit[] }>(data ? '/api/projects/vendor-visits' : null, { ttl: 120_000 })
+  // Vendor visits live on the task board (leadership): read only by people who open it (Lighthouse revamp PR 0).
+  const accDl = useAccess()
+  const { data: vendorRes } = useCachedFetch<{ visits: VendorVisit[] }>(data && !accDl.loading && accDl.atLeast('leadership', 'view') ? '/api/projects/vendor-visits' : null, { ttl: 120_000 })
   const roster = useMemo(() => Array.isArray(rosterRes?.people) ? rosterRes!.people : [], [rosterRes])
   const vendorsOnSite = useMemo(() => (Array.isArray(vendorRes?.visits) ? vendorRes!.visits : []).filter(v => v.tone === 'today').length, [vendorRes])
   // No timer of its own (2026-11-09 audit): useCachedFetch already re-reads the day every ttl while
@@ -618,7 +621,8 @@ function BacklogBatch({ rows }: { rows: NextItem[] }) {
 
 // ── 4. YOURS — every Projects board, your name on it ───────────────────────────────────────────
 function YoursBand() {
-  const { data, loading, error, refresh } = useCachedFetch<Mine>(MINE_URL, { ttl: 120_000 })
+  const acc = useAccess()
+  const { data, loading, error, refresh } = useCachedFetch<Mine>(!acc.loading && acc.atLeast('leadership', 'view') ? MINE_URL : null, { ttl: 120_000 })
   const [busy, setBusy] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [err, setErr] = useState('')
