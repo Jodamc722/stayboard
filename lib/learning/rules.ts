@@ -114,3 +114,103 @@ export function clusterRows<T extends { scope: string; text: string }>(rows: T[]
 
 /** Midnight UTC today, as the "today" for the daily caps. */
 export const dayStartUTC = (now: number) => new Date(now).toISOString().slice(0, 10) + 'T00:00:00.000Z'
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// LEARNING PR 2 (Jon approved the plan 2026-12-10): nightly rule proposals and who may approve them.
+// A proposal is a pending eve_memory row with evidence.from 'trainer' (nightly) or 'agent-thread' (POST
+// /api/v1/rules/propose). Nothing here goes live; a person's approval does that.
+
+export const PROPOSAL_FROM = ['trainer', 'agent-thread'] as const
+export const isProposalFrom = (v: any): boolean => (PROPOSAL_FROM as readonly string[]).includes(String(v || ''))
+export const TRAINER_WINDOW_DAYS = 14
+export const TRAINER_ACTIONS = ['edited', 'rejected', 'overridden'] as const
+export const TRAINER_CAP_DEFAULT = 5
+
+/** learning_caps.trainer: proposals per agent per night. 0 stops all proposals. */
+export function trainerCap(caps: any): number {
+  const v = caps && typeof caps === 'object' ? Number(caps.trainer) : NaN
+  return Number.isFinite(v) && v >= 0 ? Math.min(50, Math.floor(v)) : TRAINER_CAP_DEFAULT
+}
+
+/** Which specialist an agent's lessons belong to, when the rule text does not say. */
+export const AGENT_SPECIALIST: Record<string, string> = {
+  'review-drafts': 'quality', hospitality: 'quality', guests: 'guest_care', service: 'guest_care', 'guest-reply': 'guest_care',
+  'listing-copy': 'listings', revenue: 'pricing', money: 'billing', billing: 'billing', 'billing-ai': 'billing', sales: 'sales',
+  marketing: 'ads', properties: 'maintenance', team: 'scheduler', builder: 'product', owners: 'owners',
+}
+export const agentSpecialist = (agent: string | null | undefined): string | null => AGENT_SPECIALIST[String(agent || '').toLowerCase()] || null
+
+/** Specialists whose rules only Jon approves, whatever the words say. */
+export const JON_ONLY_SPECIALISTS = ['owners', 'billing']
+const RISK_WORDS: { re: RegExp; why: string }[] = [
+  { re: /\$\s?\d|\b\d+\s?(?:usd|dollars?)\b|\bmoney\b|\bpay(?:s|ing|ment|ments|out|outs)?\b|\bpaid\b|\bcharg(?:e|es|ed|ing)\b|\bdeposits?\b|\bdiscounts?\b|\bprices?\b|\brates?\b|\binvoices?\b|\bbill(?:s|ed|ing|able|ables)?\b/i, why: 'money' },
+  { re: /\brefund(?:s|ed|ing)?\b|\bcredits?\b|\bcomp(?:s|ed|ing)?\b|\bcompensat(?:e|ed|ion)\b|\bgoodwill\b|\breimburs/i, why: 'refunds or credits' },
+  { re: /\bwaiv(?:e|es|ed|er|ing)\b|\bfees?\b/i, why: 'fees' },
+  { re: /\bowners?\b|\bstatements?\b/i, why: 'owners' },
+  { re: /\b(?:door|access|gate|lock|keypad|entry|lockbox|wifi)\s?codes?\b|\bcodes?\b|\bpins?\b|\bkeys?\b|\baccess\b|\blockbox\b|\bpasswords?\b/i, why: 'door codes or access' },
+  { re: /\blegal\b|\blaw(?:yer|yers|suit|suits)?\b|\battorneys?\b|\bliab(?:le|ility)\b|\bsue\b|\bcontracts?\b|\bagreements?\b|\bpolice\b/i, why: 'legal' },
+  { re: /\bclaims?\b|\bdamages?\b|\bchargebacks?\b|\binsurance\b|\baircover\b|\bdisputes?\b/i, why: 'claims' },
+]
+/** Why a rule is Jon's to approve: the topics it touches. Empty = a team rule. */
+export function riskReasons(text: string, specialist?: string | null): string[] {
+  const out: string[] = []
+  if (specialist && JON_ONLY_SPECIALISTS.includes(specialist)) out.push(specialist === 'owners' ? 'owners' : 'money')
+  for (const r of RISK_WORDS) if (r.re.test(String(text || '')) && !out.includes(r.why)) out.push(r.why)
+  return out
+}
+export type ApproverVerdict = { risk: 'jon' | 'team'; who: 'jon' | 'ccs' | 'ops' | 'admin'; reasons: string[] }
+/**
+ * Who may approve a proposed rule. Money, refunds, credits, waived fees, payouts, owners, door codes or access,
+ * legal and claims are Jon's alone, and so is anything for the owners or billing specialist. Anything else:
+ * Jon, or a named teacher on the specialist's team (ccs, ops, admin). `specialistTeam` comes from
+ * lib/eve/specialists SPECIALIST_BY_KEY[k].team; no team means Jon.
+ */
+export function approverFor(p: { text: string; specialist?: string | null; specialistTeam?: string | null }): ApproverVerdict {
+  const reasons = riskReasons(p.text, p.specialist)
+  if (reasons.length) return { risk: 'jon', who: 'jon', reasons }
+  const t = String(p.specialistTeam || '')
+  return t === 'ccs' || t === 'ops' || t === 'admin' ? { risk: 'team', who: t, reasons: [] } : { risk: 'team', who: 'jon', reasons: [] }
+}
+/** May this person decide (approve, edit, reject) the proposal? Jon always; a named teacher only on the right team. */
+export function canDecide(v: ApproverVerdict, person: { tier?: string | null; team?: string | null }): boolean {
+  if (person.tier === 'jon') return true
+  if (v.risk === 'jon' || v.who === 'jon') return false
+  return person.tier === 'named' && !!person.team && person.team === v.who
+}
+
+/** What changed between the proposal and what a person kept: removed words, then added words. A rejection is its proposal. */
+export function editGist(proposed: unknown, final: unknown): string {
+  const a = memWords(String(proposed || '')), b = memWords(String(final || ''))
+  if (final == null || !b.length) return a.slice(0, 60).join(' ')
+  const A = new Set(a), B = new Set(b)
+  const gone = Array.from(new Set(a.filter(w => !B.has(w)))), added = Array.from(new Set(b.filter(w => !A.has(w))))
+  return (gone.length || added.length ? gone.concat(added) : b).slice(0, 60).join(' ')
+}
+/** A cluster earns a proposal at 3 or more events from 2 or more people, or 3 or more from Jon alone. */
+export function clusterQualifies(by: (string | null | undefined)[], isJon: (who: string) => boolean): boolean {
+  const who = by.map(b => String(b || '').toLowerCase().trim()).filter(b => b && b !== 'system')
+  if (who.length < 3) return false
+  if (new Set(who).size >= 2) return true
+  return who.filter(isJon).length >= 3
+}
+/** The trainer model's answer: a rule and why, or nothing. Anything off-shape is nothing. */
+export function parseTrainerReply(raw: string): { rule: string; why: string } | null {
+  const s = String(raw || '')
+  const m = s.match(/\{[\s\S]*\}/)
+  if (!m) return null
+  try {
+    const o = JSON.parse(m[0])
+    if (!o || o.none === true) return null
+    const rule = String(o.rule || '').replace(/\s+/g, ' ').trim(), why = String(o.why || '').replace(/\s+/g, ' ').trim()
+    if (rule.length < 12 || rule.length > 400 || /^none\b/i.test(rule)) return null
+    return { rule, why: why.slice(0, 400) }
+  } catch { return null }
+}
+/** Mean of the numbers given (diff_ratio), rounded to 3 places; null for none. */
+export function meanOf(xs: (number | null | undefined)[]): number | null {
+  const v = xs.filter(x => x != null && x !== ('' as any)).map(Number).filter(n => Number.isFinite(n))
+  return v.length ? Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 1000) / 1000 : null
+}
+/** A snoozed proposal stays out of the list until this date passes. */
+export const isSnoozed = (ev: any, now: number): boolean => !!ev && !!ev.snoozed_until && Date.parse(String(ev.snoozed_until)) > now
+export const SNOOZE_DAYS = 7

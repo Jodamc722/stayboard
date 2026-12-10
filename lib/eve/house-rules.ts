@@ -22,7 +22,9 @@ import { scrubStoredText } from './redact'
 import { specialistOfLine, fitForGuestDraft, type SpecialistKey } from './specialists'
 import { topicOf } from './practice-rules'
 
-export type HouseRule = { id: string; text: string; kind: string; scope: string; weight: number; by: 'person' | 'observed' | 'records'; specialist: SpecialistKey | null; updatedAt: string }
+export type HouseRule = { id: string; text: string; kind: string; scope: string; weight: number; by: 'person' | 'observed' | 'records'; specialist: SpecialistKey | null; updatedAt: string
+  /** The agent a proposed-then-approved rule was learned for (evidence.agent, Learning PR 2). null for everything else. */
+  agent?: string | null }
 
 const str = (v: any) => (v == null ? '' : String(v))
 const RULE_KINDS = new Set(['rule', 'correction', 'preference', 'decision'])
@@ -62,7 +64,10 @@ export async function allHouseRules(fresh = false): Promise<HouseRule[]> {
         const text = str(r.text).replace(/\s+/g, ' ').trim()
         const scope = str(r.scope) || 'portfolio'
         if (text.length < 12 || scope.startsWith('person:') || SECRET.test(text) || scrubStoredText(text) !== text) continue
-        out.push({ id: str(r.id), text, kind: str(r.kind), scope, weight: Number(r.weight) || 0, by, specialist: specialistOfLine(text), updatedAt: str(r.updated_at) })
+        const ev = r.evidence && typeof r.evidence === 'object' && !Array.isArray(r.evidence) ? r.evidence : {}
+        const learnedFor = ev.agent ? str(ev.agent) : null
+        const sp = ev.specialist && /^[a-z_]+$/.test(str(ev.specialist)) ? str(ev.specialist) as SpecialistKey : null
+        out.push({ id: str(r.id), text, kind: str(r.kind), scope, weight: Number(r.weight) || 0, by, specialist: sp || specialistOfLine(text), updatedAt: str(r.updated_at), agent: learnedFor })
       }
       if (rows.length < 1000) break
     }
@@ -82,6 +87,9 @@ export type RuleAsk = {
   guestFacing?: boolean
   /** Ids already in front of her (her recalled memory), so nothing is said twice. */
   skip?: string[]
+  /** Agents whose approved rules always apply here, whatever the words (Learning PR 2): a rule learned from edits to
+   *  review drafts ("open with the guest's first name") shares no word with the next review, and still applies. */
+  agents?: string[]
 }
 
 /** In scope: house-wide, or a building / unit / channel that is in play. */
@@ -97,7 +105,7 @@ function inScope(scope: string, scopes: Set<string>): boolean {
  */
 export function pickRules(rules: HouseRule[], ask: RuleAsk): HouseRule[] {
   const q = new Set(words(ask.text))
-  if (!q.size) return []
+  if (!q.size && !(ask.agents || []).length) return []
   const scopes = new Set((ask.scopes || []).map(s => s.toLowerCase()))
   const skip = new Set(ask.skip || [])
   const pool = rules.filter(r => !skip.has(r.id) && inScope(r.scope, scopes) && (!ask.guestFacing || fitForGuestDraft(r.text, r.by)))
@@ -111,7 +119,9 @@ export function pickRules(rules: HouseRule[], ask: RuleAsk): HouseRule[] {
   // (lib/eve/practice-rules topicOf) is in the running even when no word matches.
   const askTopic = ask.guestFacing ? topicOf(ask.text) : 'other'
   const scored: { r: HouseRule; s: number }[] = []
+  const mine = new Set((ask.agents || []).map(a => a.toLowerCase()))
   for (const r of pool) {
+    if (r.agent && mine.has(r.agent.toLowerCase())) { scored.push({ r, s: 100 + Math.min(10, r.weight) }); continue }
     const shared = (wordsOf.get(r.id) || []).filter(w => q.has(w))
     const sameTopic = askTopic !== 'other' && topicOf(r.text) === askTopic
     if (!shared.length && !sameTopic) continue
@@ -142,6 +152,13 @@ export function houseAnswersBlock(rules: HouseRule[]): string {
   const line = (r: HouseRule, tag: string) => '- ' + tag + r.text.slice(0, 320)
   return 'HOUSE ANSWERS (how this team answers; confirmed by a person or shown by the team repeatedly). These count as FACTS. Where one answers the guest, use it instead of saying we will check. A line marked [THIS BUILDING] is about the guest\'s own building or channel and wins over a general line:\n'
     + here.map(r => line(r, '[THIS BUILDING] ')).concat(general.map(r => line(r, ''))).join('\n')
+}
+
+/** The block an AI feature (review replies, listing copy, billing) is given (Learning PR 2). Empty when nothing applies. */
+export function teamRulesBlock(rules: HouseRule[]): string {
+  if (!rules.length) return ''
+  return 'TEAM RULES (approved by a person on the team; follow each one where it applies, they override your defaults and any style habit):\n'
+    + rules.map(r => '- ' + (r.scope !== 'portfolio' ? '[' + r.scope.replace(/^building:/, '') + '] ' : '') + r.text.slice(0, 320)).join('\n')
 }
 
 /** Touch use_count for what was put in front of her, so the learning audit can see it was loaded. Best effort. */

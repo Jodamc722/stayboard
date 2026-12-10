@@ -77,6 +77,8 @@ export const V1_ENDPOINTS: { path: string; feature: string; what: string; params
   { path: '/api/v1/calls', feature: 'welcome-calls', what: 'The calls desk for one day: welcome and follow-up calls with status.', params: 'date=YYYY-MM-DD (default today)' },
   { path: '/api/v1/reviews', feature: 'reviews', what: 'Guest reviews.', params: 'since=YYYY-MM-DD (default 30d), min=, max= (stars)' },
   { path: '/api/v1/projects', feature: 'projects', what: 'Project boards the key owner can see, with open task counts.' },
+  { path: '/api/v1/rules', feature: 'rules', what: 'Live team rules (approved by a person): text, scope, specialist, the agent it was learned for.', params: 'agent=, specialist=' },
+  { path: '/api/v1/rules/propose', feature: 'rules', what: 'POST { agent, text, why?, specialist?, scope? }: propose a rule. It waits for a person on /learning and is never live on arrival. Needs a key with the rules scope named.' },
 ]
 
 export const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())

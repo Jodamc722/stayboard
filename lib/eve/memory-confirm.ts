@@ -25,7 +25,8 @@ import { pageRows } from './ctx'
 import { isPendingMemory } from './memory'
 import { teacherSource, type Teacher } from './teachers'
 import { recordsLine } from './corroborate-rules'
-import { clusterRows } from '@/lib/learning/rules'
+import { clusterRows, approverFor, canDecide, isProposalFrom } from '@/lib/learning/rules'
+import { SPECIALIST_BY_KEY } from './specialists'
 
 export type PendingFact = {
   id: string
@@ -58,6 +59,23 @@ const evOf = (r: any): Record<string, any> => (r?.evidence && typeof r.evidence 
 /** Who may approve: the owner and the named teachers (lib/eve/teachers.ts), nobody else. */
 export function mayApprove(t: Teacher | null | undefined): boolean {
   return !!t && t.teacher && (t.tier === 'jon' || t.tier === 'named')
+}
+
+/**
+ * A PROPOSED RULE HAS ITS OWN APPROVER (Learning PR 2, 2026-12-10). A row the trainer or an agent thread proposed
+ * (evidence.from 'trainer' | 'agent-thread') is decided only by whom lib/learning/rules approverFor names: Jon for
+ * money, refunds, owners, codes, legal and claims (and anything for the owners or billing specialist); otherwise Jon
+ * or a named teacher on the specialist's team. Checked on the wording as it will be saved, and a row filed as
+ * Jon's stays Jon's whatever the edit says. Other pending rows keep the rules above.
+ */
+export function proposalBlocked(r: any, tier: string | null | undefined, team: string | null | undefined, text?: string): boolean {
+  const ev = evOf(r)
+  if (!isProposalFrom(ev.from)) return false
+  if (str(ev.approver) === 'jon' && tier !== 'jon') return true
+  const sp = str(ev.specialist) || null
+  const spec = sp ? (SPECIALIST_BY_KEY as any)[sp] : null
+  const v = approverFor({ text: text || str(r.text), specialist: sp, specialistTeam: spec ? spec.team : null })
+  return !canDecide(v, { tier, team })
 }
 
 function originOf(r: any): PendingFact['origin'] {
@@ -174,7 +192,7 @@ export async function listPending(limit = 300, opts: { cluster?: boolean } = {})
  * Approve: the row becomes the approver's, at their tier's weight, with where it came from kept.
  * `text` (single id only) corrects the wording first. Rows that are not waiting are skipped.
  */
-export async function approvePending(ids: string[], approver: { email: string; teacher: Teacher }, opts: { text?: string; anyTeacher?: boolean } = {}): Promise<{ ok: boolean; approved: number; skipped: number; error?: string }> {
+export async function approvePending(ids: string[], approver: { email: string; teacher: Teacher }, opts: { text?: string; anyTeacher?: boolean; team?: string | null } = {}): Promise<{ ok: boolean; approved: number; skipped: number; error?: string }> {
   // `anyTeacher` (the Learning tab on Today, Jon 2026-11-30: "CCS, Ops, Admin can teach Eve"): one fact at
   // a time, anyone on a teaching team may stand behind it at their own tier's weight. The bulk list in
   // Settings stays with Jon and the named teachers.
@@ -192,7 +210,8 @@ export async function approvePending(ids: string[], approver: { email: string; t
     const { data, error } = await db.from('eve_memory')
       .select('id,text,weight,source,confidence,evidence,created_by,created_at,expires_on,superseded_by').in('id', want)
     if (error) return { ok: false, approved: 0, skipped: 0, error: error.message.slice(0, 200) }
-    const rows = ((data || []) as any[]).filter(r => !r.superseded_by && !(r.expires_on && str(r.expires_on) < today) && isPendingMemory(r))
+    const rows = ((data || []) as any[]).filter(r => !r.superseded_by && !(r.expires_on && str(r.expires_on) < today) && isPendingMemory(r)
+      && !proposalBlocked(r, approver.teacher?.tier, opts.team, newText || undefined))
     let approved = 0
     for (let i = 0; i < rows.length; i += 10) {
       const res = await Promise.all(rows.slice(i, i + 10).map(async r => {
@@ -224,7 +243,7 @@ export async function approvePending(ids: string[], approver: { email: string; t
 }
 
 /** Reject: out of every prompt from today, marked with who and when. Never deleted. */
-export async function rejectPending(ids: string[], approver: { email: string; teacher: Teacher }, opts: { anyTeacher?: boolean } = {}): Promise<{ ok: boolean; rejected: number; error?: string }> {
+export async function rejectPending(ids: string[], approver: { email: string; teacher: Teacher }, opts: { anyTeacher?: boolean; team?: string | null; reason?: string | null } = {}): Promise<{ ok: boolean; rejected: number; error?: string }> {
   const teamCheck = !!opts.anyTeacher && !!approver.teacher?.teacher && (ids || []).length === 1
   if (!mayApprove(approver.teacher) && !teamCheck) return { ok: false, rejected: 0, error: 'Only Jon or a named teacher can reject what she learned.' }
   const want = Array.from(new Set((ids || []).map(String).filter(Boolean))).slice(0, 300)
@@ -234,16 +253,16 @@ export async function rejectPending(ids: string[], approver: { email: string; te
   // Yesterday, not today: a row is read as live through the day it expires on, and a rejected one leaves at once.
   const gone = new Date(Date.now() - 864e5).toISOString().slice(0, 10)
   try {
-    const { data, error } = await db.from('eve_memory').select('id,source,evidence,expires_on,superseded_by').in('id', want)
+    const { data, error } = await db.from('eve_memory').select('id,text,source,evidence,expires_on,superseded_by').in('id', want)
     if (error) return { ok: false, rejected: 0, error: error.message.slice(0, 200) }
     // Only what is actually waiting: a person's memory is never retired from this list.
-    const rows = ((data || []) as any[]).filter(r => !r.superseded_by && isPendingMemory(r))
+    const rows = ((data || []) as any[]).filter(r => !r.superseded_by && isPendingMemory(r) && !proposalBlocked(r, approver.teacher?.tier, opts.team))
     let rejected = 0
     for (let i = 0; i < rows.length; i += 10) {
       const res = await Promise.all(rows.slice(i, i + 10).map(async r => {
         const up = await db.from('eve_memory').update({
           expires_on: gone, updated_at: now,
-          evidence: { ...evOf(r), status: 'rejected', rejected_by: approver.email, rejected_at: now, original_expires_on: r.expires_on || null, original_status: str(evOf(r).status) || null },
+          evidence: { ...evOf(r), status: 'rejected', rejected_by: approver.email, rejected_at: now, original_expires_on: r.expires_on || null, original_status: str(evOf(r).status) || null, ...(opts.reason ? { rejected_reason: str(opts.reason).slice(0, 400) } : {}) },
         }).eq('id', r.id).in('source', ['slack', 'eve', 'doc'])
         return !up.error
       }))
@@ -280,7 +299,7 @@ export async function undoCheck(id: string, email: string): Promise<{ ok: boolea
     if (ev.status === 'rejected' && mine(ev.rejected_by, ev.rejected_at)) {
       const { error } = await db.from('eve_memory').update({
         expires_on: ev.original_expires_on || null, updated_at: now,
-        evidence: back(['rejected_by', 'rejected_at', 'original_expires_on', 'original_status']),
+        evidence: back(['rejected_by', 'rejected_at', 'rejected_reason', 'original_expires_on', 'original_status']),
       }).eq('id', id)
       return error ? { ok: false, error: error.message.slice(0, 200) } : { ok: true }
     }

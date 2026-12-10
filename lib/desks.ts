@@ -102,6 +102,8 @@ export const DESKS: Desk[] = [
       // Jon's agent desk (Jon, 2026-12-09): his tasks and the feed across his Claude agent team. Owner only (Shell hides the row).
       { to: '/agents', label: 'Agent desk', hint: 'Your tasks and the activity feed across the agent team: what needs you, what is in progress, what happened' },
       { to: '/eve', label: 'Eve', hint: 'What Eve needs from a person, what she is watching in Slack, her questions — and chat with her', match: ['/loops'] },
+      // Learning PR 2 (2026-12-10): rules the agents learned from the team's edits, waiting for approval, live, and the scoreboard.
+      { to: '/learning', label: 'Learning', hint: 'Rules the agents learned from your team’s edits: approve or reject proposals, retire live rules, see the scoreboard', jump: true },
     ],
   },
   {
