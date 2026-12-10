@@ -123,7 +123,7 @@ export default async function PortfolioPage({ searchParams }: { searchParams?: {
   const TABS: { key: View; label: string; n?: number | null; title?: string }[] = [
     { key: 'buildings', label: 'Buildings', n: activeBuildings, title: `${activeBuildings} buildings with an active unit${buildings.length > activeBuildings ? ` · ${buildings.length - activeBuildings} more with none, at the foot of the list` : ''}` },
     // THE COUNT'S RULE, ON HOVER (Lighthouse revamp PR 5): active Guesty listings, test listings left out.
-    { key: 'units', label: 'Units', n: activeUnits, title: `${activeUnits} active units: Guesty listings not inactive, disabled, archived or deleted${testLeftOut > 0 ? `, and ${testLeftOut} test listing${testLeftOut === 1 ? '' : 's'} (nickname starting “!”) left out` : ''}${inactiveUnits > 0 ? ` · ${inactiveUnits} inactive in Guesty, under Filters` : ''}. “New” = created in Guesty in the last ${newDays} days with no review yet.` },
+    { key: 'units', label: 'Units', n: activeUnits, title: `${activeUnits} active units in Guesty.${testLeftOut > 0 ? ` Test listings (names starting with “!”) aren't counted.` : ''}${inactiveUnits > 0 ? ` ${inactiveUnits} inactive in Guesty, under Filters.` : ''} “New” means added in the last ${newDays} days with no review yet.` },
     // CLEAN-UP (Jon, 2026-11-20): this tab carried "265", the same number as Units, because nearly
     // every unit has some gap — a count that says nothing. It is a different list (one row per kind
     // of fix, the units inside), so it keeps its tab and loses the number.

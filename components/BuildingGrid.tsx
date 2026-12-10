@@ -131,7 +131,7 @@ export function BuildingGrid({ buildings, workByBuilding, periodLabel }: {
         meta={[b.city, b.active > 0 ? plural(b.active, 'unit') : `${b.unitCount} inactive`].filter(Boolean).join(' · ')}
         tags={<>
           {/* "N to fix" (Lighthouse revamp PR 5; was "N weak"): the same count, said as work. */}
-          {b.weak > 0 && <Tag tone="rose" title="Active units with an Optimize Score under 60 (new units not counted). Fix next has each one's weakest factor.">{b.weak} to fix</Tag>}
+          {b.weak > 0 && <Tag tone="rose" title="Active units with an Optimize Score under 60 (new units aren't scored yet). Fix next has each one's weakest factor.">{b.weak} to fix</Tag>}
           {fresh > 0 && <Tag title="Listed in the last 60 days with no review yet: not counted as weak">{allNew ? 'New' : `${fresh} new`}</Tag>}
           {work > 0 && <Tag title="Open field requests (open or in progress)">{work} open</Tag>}
           {b.rating != null && <Tag title={`Guest rating, all time · ${b.reviewCount} reviews`}>{b.rating.toFixed(2)}★</Tag>}

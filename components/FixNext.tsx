@@ -150,7 +150,7 @@ export function FixNext({ items, buildings }: { items: FixItem[]; buildings: str
                   name={<Link href={href} className="hover:text-brand-700">{u.unitName}</Link>}
                   meta={u.building}
                   tags={<span className="text-[12px] text-ink/80 min-w-0">{plainWrong(u)}</span>}
-                  actions={<Link href={href} title={draft ? 'Opens the unit with the AI copy already drafting. Nothing goes to Guesty until you push it.' : `Open the ${PILLAR_LABEL[u.pillar]} panel`} className={'inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[12px] font-semibold whitespace-nowrap min-h-[32px] ' + (draft ? 'bg-ink text-white' : 'border border-line bg-white text-ink hover:border-ink/40')}>{draft ? 'Open the draft' : fixAction(u.pillar, u.label)} <ArrowRight size={13} /></Link>}
+                  actions={<Link href={href} title={draft ? 'Opens the unit with new listing copy being drafted. Nothing changes in Guesty until you push it.' : `Open the ${PILLAR_LABEL[u.pillar]} panel`} className={'inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[12px] font-semibold whitespace-nowrap min-h-[32px] ' + (draft ? 'bg-ink text-white' : 'border border-line bg-white text-ink hover:border-ink/40')}>{draft ? 'Open the draft' : fixAction(u.pillar, u.label)} <ArrowRight size={13} /></Link>}
                 />
               )
             })}
