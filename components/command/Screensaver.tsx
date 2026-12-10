@@ -5,10 +5,13 @@
 // idle time) and ends on any key, click, tap or real mouse move. /bulletin/live is this view for
 // leaders in its own window; /bulletin/tv is this view with team scenes only, for the office TV.
 // Which scenes, the idle setting, dismiss and drift rules: lib/bulletin-saver.ts (tested).
-// The scene LOOK is a first pass; the approved mockup restyles it (Bulletin thread, 2026-12-10).
+// THE LOOK is Jon's approved mockup (2026-12-10, https://claude.ai/artifact/JtJZcQE56vqSdqxkxF7Zx4): a fixed
+// 1920x1080 stage scaled to the screen, navy radial ground, Fraunces numbers, Inter labels, conic rings.
+// Colours: emerald = good or working, blue = available or phones, amber = waiting or not in.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { TODAY_URL, type TodayRes } from './BulletinSections'
-import { scenesFor, shouldDismiss, driftAt, clockParts, SCENE_SECONDS, type SaverMode, type SceneKey } from '@/lib/bulletin-saver'
+import { scenesFor, shouldDismiss, driftAt, clockParts, ringPct, SCENE_SECONDS, SCENE_LABEL, type SaverMode, type SceneKey } from '@/lib/bulletin-saver'
+import { taskTime } from '@/lib/bulletin-live'
 import { changeText, greeting } from '@/lib/bulletin-today'
 import { cleanText } from '@/lib/api-v1-text'
 
@@ -20,13 +23,13 @@ type Board = { posts?: { id: string; kind: string; title?: string; body?: string
 type Live = {
   ok: boolean; asOf: string; live: { tone: 'green' | 'amber'; old: string[] }
   phones: { inbound: number; answered: number; missed: number; medianAnswerSec: number | null; longestAnswerSec: number | null; notCalledBack: { id: string; who: string; ageMin: number }[] }
-  messages: { waiting: number; oldestWaitMin: number | null; medianFirstMin: number | null; withinSla: number | null; slaCount: number }
-  people: { rows: { name: string; status: 'working' | 'available' | 'break' | 'not_in' | 'done'; detail: string; minutes?: number; team?: boolean }[] }
+  messages: { waiting: number; oldestWaitMin: number | null; medianFirstMin: number | null; withinSla: number | null; slaCount: number; list?: { unit: string; guest: string; waitMin: number }[] }
+  people: { rows: { name: string; status: 'working' | 'available' | 'break' | 'not_in' | 'done'; detail: string; minutes?: number; team?: boolean; done?: number; total?: number; role?: string | null; task?: string; startedAt?: string | null; next?: { label: string; at: string | null }[]; shiftStart?: string | null }[] }
   sources?: { source: string; at: string | null }[]
 }
 
 const mins = (m: number | null | undefined) => m == null ? '–' : m < 60 ? m + 'm' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm'
-const secs = (s: number | null | undefined) => s == null ? '–' : s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + (s % 60) + 's'
+const secs = (s: number | null | undefined) => s == null ? '–' : Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0')
 const hm = (iso?: string | null) => { if (!iso) return '–'; try { return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }).format(new Date(iso)) } catch { return '–' } }
 const hourET = () => { try { return Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/New_York' }).format(new Date())) } catch { return 9 } }
 
@@ -133,6 +136,14 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
   const key: SceneKey | null = scenes.length ? scenes[i % scenes.length] : null
   const loveOne = t?.love.length ? t.love[Math.floor(i / Math.max(1, scenes.length)) % t.love.length] : null
 
+  // The stage is the mockup's 1920x1080, scaled to fit whatever screen it's on.
+  const [scale, setScale] = useState(1)
+  useEffect(() => {
+    const fit = () => setScale(Math.min(window.innerWidth / W, window.innerHeight / H))
+    fit(); window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [])
+
   const minute = Math.floor(now / 60_000)
   const drift = driftAt(minute)
   const c = clockParts(now)
@@ -140,121 +151,243 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
   const tone = live ? live.live.tone : t && !t.fresh.stale ? 'green' : 'amber'
 
   const scene = (k: SceneKey): ReactNode => {
-    if (!t && k !== 'posts' && k !== 'people' && k !== 'phones' && k !== 'messages' && k !== 'staff') return null
     switch (k) {
-      case 'morning': {
+      case 'today': {
+        if (!t) return null
         const g = greeting(hourET())
-        const arr = t!.buildings.reduce((a, x) => a + x.checkIns, 0)
-        return <Scene title={g.en} sub={g.es}>
-          <Nums items={[[t!.band.cleans.done + ' / ' + t!.band.cleans.due, 'cleans done'], [arr, 'arrivals today'], [t!.band.issuesOpen, 'guest issues open'], [t!.band.answered, 'guest chats answered']]} />
-        </Scene>
-      }
-      case 'buildings':
-        return <Scene title="Today by building">
-          <table className="w-full text-[clamp(18px,2.2vw,30px)] tabular-nums">
-            <thead><tr className="text-white/50 text-left"><th className="font-normal pb-2">Building</th><th className="font-normal text-right">In</th><th className="font-normal text-right">Out</th><th className="font-normal text-right">Cleans</th></tr></thead>
-            <tbody>{t!.buildings.slice(0, 7).map(x => <tr key={x.building} className="border-t border-white/10"><td className="py-2">{x.label}</td><td className="text-right">{x.checkIns}</td><td className="text-right">{x.checkOuts}</td><td className="text-right">{x.cleansDone} / {x.cleansDue}</td></tr>)}</tbody>
-          </table>
-        </Scene>
-      case 'wins':
-        return <Scene title="This week" sub="Esta semana">
-          <Nums items={t!.wins.slice(0, 4).map(w => [w.now, w.label.en + ' · ' + changeText(w.now, w.prev)] as [ReactNode, string])} />
-        </Scene>
-      case 'named':
-        return <Scene title="Named by guests" sub="Mencionados por huéspedes">
-          <div className="space-y-4 text-[clamp(22px,3vw,40px)]">
-            {t!.named.slice(0, 3).map(n => <div key={n.who + n.unit}><span className="font-semibold">{n.who}</span> <span className="text-white/50">· {n.unit}</span></div>)}
-            {!t!.named.length && t!.top.length > 0 && t!.top.map(x => <div key={x.who}><span className="font-semibold">{x.who}</span> <span className="text-white/50">· {x.n} cleans this week</span></div>)}
+        const arr = t.buildings.reduce((a, x) => a + x.checkIns, 0)
+        const out = t.buildings.reduce((a, x) => a + x.checkOuts, 0)
+        const left = Math.max(0, t.band.cleans.due - t.band.cleans.done)
+        const blds = t.buildings.filter(x => x.cleansDue > 0).slice(0, 6)
+        return <div style={{ display: 'flex', gap: 96, alignItems: 'center', height: '100%' }}>
+          <Ring pct={ringPct(t.band.cleans.done, t.band.cleans.due)} color={EMERALD} size={460} inner={380}>
+            <div style={{ ...SERIF, fontSize: 115, lineHeight: 1, fontWeight: 600 }}>{t.band.cleans.done}<span style={{ fontSize: 56, color: MUTED }}> / {t.band.cleans.due}</span></div>
+            <div style={{ fontSize: 22, color: MUTED }}>cleans done today</div>
+          </Ring>
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 44, minWidth: 0 }}>
+            <div style={{ ...SERIF, fontSize: 64, lineHeight: 1.1 }}>{g.en}<br /><span style={{ color: MUTED, fontSize: 44 }}>{g.es}</span></div>
+            <div style={{ display: 'flex', gap: 80 }}>
+              <Stat v={arr} l="guests arriving" />
+              <Stat v={out} l="checking out" />
+              <Stat v={left} l="units left to clean" color={left ? AMBER : EMERALD} />
+            </div>
+            {blds.length > 0 && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: '28px 64px' }}>
+              {blds.map(x => <Bar key={x.building} label={x.label} done={x.cleansDone} total={x.cleansDue} />)}
+            </div>}
           </div>
-        </Scene>
-      case 'love':
-        return loveOne ? <Scene title="Guest love">
-          <blockquote className="lh-display text-[clamp(28px,4vw,60px)] leading-[1.2]">“{wall(loveOne.quote, 260)}”</blockquote>
-          <div className="mt-4 text-[clamp(16px,1.6vw,24px)] text-white/60">{loveOne.guest}, {loveOne.unit}</div>
-        </Scene> : null
-      case 'people':
-        return <Scene title="Our people" sub="Nuestro equipo">
-          <div className="space-y-4 text-[clamp(20px,2.4vw,34px)]">
-            {t?.birthdays.filter(x => x.inDays <= 1).map(x => <div key={x.name}>Happy birthday, {x.name}{x.inDays ? ' (tomorrow)' : ''}</div>)}
-            {t?.hires.length ? <div>Welcome to the team: {t.hires.map(h => h.name).join(', ')}</div> : null}
-            {quote ? <div className="lh-display text-white/90">“{wall(quote.q, 220)}”{quote.a ? <span className="text-white/50"> · {wall(quote.a, 60)}</span> : null}</div> : null}
-            {t?.tip ? <div className="text-white/70 text-[0.8em]">{t.tip.en}<br /><span className="text-white/45">{t.tip.es}</span></div> : null}
-          </div>
-        </Scene>
-      case 'posts':
-        return <Scene title="From the leaders">
-          <div className="space-y-6 text-[clamp(20px,2.4vw,34px)]">
-            {posts.map(p => <div key={p.id}>{p.review ? <>“{wall(p.review.text, 200)}” <span className="text-white/50">· {p.review.guest}, {p.review.unit}</span></> : <><div className="font-semibold">{wall(p.title, 120)}</div>{p.body ? <div className="text-white/70">{wall(p.body, 220)}</div> : null}</>}</div>)}
-          </div>
-        </Scene>
-      case 'phones': {
-        const p = live!.phones
-        return <Scene title="Phones today">
-          <Nums items={[[p.inbound, 'calls in'], [p.answered, 'answered'], [p.missed, 'missed'], [secs(p.medianAnswerSec), 'median answer']]} />
-          {p.notCalledBack.length > 0 && <div className="mt-6 text-[clamp(16px,1.8vw,26px)] text-amber-300">Not called back yet: {p.notCalledBack.slice(0, 4).map(x => x.who).join(', ')}</div>}
-        </Scene>
+        </div>
       }
-      case 'messages': {
-        const m = live!.messages
-        return <Scene title="Guest messages">
-          <Nums items={[[m.waiting, 'waiting now'], [mins(m.oldestWaitMin), 'longest wait'], [m.medianFirstMin == null ? '–' : m.medianFirstMin + 'm', 'median first reply'], [m.withinSla == null ? '–' : m.withinSla + '%', 'answered within 1h']]} />
-        </Scene>
+      case 'guests': {
+        if (!live) return null
+        const p = live.phones, m = live.messages
+        return <div style={{ display: 'flex', gap: 40, height: '100%' }}>
+          <Panel title="Phones · today">
+            <div style={{ display: 'flex', gap: 44, alignItems: 'center' }}>
+              <Ring pct={ringPct(p.answered, p.inbound)} color={BLUE} size={260} inner={210}>
+                <div style={{ ...SERIF, fontSize: 65, lineHeight: 1, fontWeight: 600 }}>{p.answered}</div>
+                <div style={{ fontSize: 22, color: MUTED }}>of {p.inbound} answered</div>
+              </Ring>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
+                <Stat v={secs(p.medianAnswerSec)} l="median time to answer" />
+                <Stat v={secs(p.longestAnswerSec)} l="longest wait today" color={SOFT} />
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: 26 }}>
+              {p.notCalledBack.length
+                ? <><div style={{ color: AMBER, fontWeight: 600 }}>{p.notCalledBack.length} missed {p.notCalledBack.length === 1 ? 'call' : 'calls'} not returned yet</div>
+                  {p.notCalledBack.slice(0, 2).map(x => <div key={x.id} style={{ color: SOFT }}>{wall(x.who, 60)} · {mins(x.ageMin)} ago</div>)}</>
+                : <div style={{ color: EMERALD, fontWeight: 600 }}>Every missed call returned</div>}
+            </div>
+          </Panel>
+          <Panel title="Guest messages · today">
+            <div style={{ display: 'flex', gap: 44, alignItems: 'center' }}>
+              <Ring pct={m.withinSla ?? 0} color={EMERALD} size={260} inner={210}>
+                <div style={{ ...SERIF, fontSize: 65, lineHeight: 1, fontWeight: 600 }}>{m.withinSla == null ? '–' : m.withinSla + '%'}</div>
+                <div style={{ fontSize: 22, color: MUTED }}>within 1 hour</div>
+              </Ring>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
+                <Stat v={m.medianFirstMin == null ? '–' : m.medianFirstMin + ' min'} l="median first reply" />
+                <Stat v={m.waiting} l="guests waiting now" color={m.waiting ? AMBER : EMERALD} />
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: 26 }}>
+              {m.list?.length
+                ? <><div style={{ color: MUTED }}>Longest waiting</div>
+                  {m.list.slice(0, 2).map((x, n) => <div key={n} style={{ color: SOFT }}>{wall(x.guest, 30)} · {wall(x.unit, 40)} · {mins(x.waitMin)}</div>)}</>
+                : <div style={{ color: EMERALD, fontWeight: 600 }}>No guest is waiting</div>}
+            </div>
+          </Panel>
+        </div>
       }
-      case 'arrivals':
-        return <Scene title="Arriving, clean not finished">
-          <div className="space-y-3 text-[clamp(20px,2.4vw,34px)]">{arrivals.slice(0, 6).map(n => <div key={n.key}>{wall(n.text.en, 120)}</div>)}</div>
-        </Scene>
       case 'staff': {
-        const rows = live!.people.rows
-        const n = (s: string) => rows.filter(r => r.status === s).length
-        const bz = live!.sources?.find(x => /breezeway/i.test(x.source))
+        if (!live) return null
+        const rows = live.people.rows
+        const n = (st: string) => rows.filter(r => r.status === st).length
+        const total = rows.reduce((a, r) => a + (r.total || 0), 0), done = rows.reduce((a, r) => a + (r.done || 0), 0)
+        const bz = live.sources?.find(x => /breezeway/i.test(x.source))
+        const shown = rows.filter(r => r.status !== 'done').slice(0, 8)
         // Who is working on what (Jon, 2026-12-10: "should show who working what their tasks").
-        return <Scene title="People on today">
-          <Nums items={[[n('working'), 'working'], [n('available'), 'available'], [n('break') + n('not_in'), 'on break or not in'], [n('done'), 'done for the day']]} />
-          <ul className="mt-8 grid lg:grid-cols-2 gap-x-10 gap-y-2 text-[clamp(16px,1.7vw,24px)]">
-            {rows.filter(r => r.status !== 'done').slice(0, 10).map(r => <li key={r.name} className="truncate"><span className="font-semibold">{r.team ? r.name : r.name.split(/\s+/)[0]}</span> <span className="text-white/55">· {wall(r.detail, 140)}{r.status === 'working' && r.minutes != null ? ' · ' + mins(r.minutes) : ''}</span></li>)}
-          </ul>
-          <div className="mt-4 text-[clamp(12px,1.1vw,16px)] text-white/40">Tasks: Breezeway, up to 30 min behind{bz?.at ? ' (synced ' + hm(bz.at) + ')' : ''}. Shifts and punches: Homebase.</div>
-        </Scene>
+        return <div style={{ display: 'flex', flexDirection: 'column', gap: 28, height: '100%' }}>
+          <div style={{ display: 'flex', gap: 56, alignItems: 'center', fontSize: 24 }}>
+            <span><b style={{ ...SERIF, fontSize: 56, color: EMERALD }}>{n('working')}</b> working now</span>
+            <span><b style={{ ...SERIF, fontSize: 56, color: BLUE }}>{n('available')}</b> available</span>
+            <span><b style={{ ...SERIF, fontSize: 56, color: AMBER }}>{n('not_in') + n('break')}</b> not in or on break</span>
+            {total > 0 && <span><b style={{ ...SERIF, fontSize: 56, color: INK }}>{done}</b><span style={{ color: MUTED }}> of {total} tasks done</span></span>}
+            <span style={{ flex: 1 }} />
+            <span style={{ fontSize: 18, color: FAINT, textAlign: 'right' }}>Tasks: Breezeway, up to 30 min behind{bz?.at ? ' (synced ' + hm(bz.at) + ')' : ''}<br />Clock-ins and shifts: Homebase</span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 20 }}>
+            {shown.map(r => <Person key={r.name} r={r} />)}
+          </div>
+        </div>
       }
+      case 'wins': {
+        if (!t) return null
+        const shout = t.named[0]
+        return <div style={{ display: 'flex', gap: 96, alignItems: 'center', height: '100%' }}>
+          <div style={{ flex: 1.3, display: 'flex', flexDirection: 'column', gap: 28, minWidth: 0 }}>
+            {loveOne ? <>
+              <Kicker>From our guests</Kicker>
+              <div style={{ ...SERIF, fontSize: 68, lineHeight: 1.2 }}>“{wall(loveOne.quote, 220)}”</div>
+              <div style={{ fontSize: 28, color: MUTED }}>{wall(loveOne.guest, 30)} · {wall(loveOne.unit, 40)} · from recent reviews</div>
+            </> : <>
+              <Kicker>This week · Esta semana</Kicker>
+              <div style={{ ...SERIF, fontSize: 68, lineHeight: 1.2 }}>Thank you, team.<br /><span style={{ color: MUTED, fontSize: 48 }}>Gracias, equipo.</span></div>
+            </>}
+          </div>
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 44, borderLeft: '1px solid ' + LINE, paddingLeft: 72, minWidth: 0 }}>
+            <Kicker>This week · Esta semana</Kicker>
+            {t.wins.slice(0, 2).map(w => <Stat key={w.label.en} v={w.now} l={w.label.en.toLowerCase() + ' · ' + changeText(w.now, w.prev)} />)}
+            {shout
+              ? <div style={{ fontSize: 28, lineHeight: 1.4, color: TEXT }}>Shout-out to <b>{wall(shout.who, 30)}</b>, named by guests at {wall(shout.unit, 40)}.</div>
+              : t.top[0] ? <div style={{ fontSize: 28, lineHeight: 1.4, color: TEXT }}>Shout-out to <b>{wall(t.top[0].who, 30)}</b>, {t.top[0].n} cleans this week.</div> : null}
+          </div>
+        </div>
+      }
+      case 'people':
+        return <div style={{ display: 'flex', flexDirection: 'column', gap: 40, justifyContent: 'center', height: '100%', maxWidth: 1500 }}>
+          {t?.birthdays.filter(x => x.inDays <= 1).map(x => <div key={x.name} style={{ ...SERIF, fontSize: 64 }}>Happy birthday, {wall(x.name, 40)}{x.inDays ? <span style={{ color: MUTED }}> (tomorrow)</span> : null}</div>)}
+          {t?.hires.length ? <div style={{ ...SERIF, fontSize: 56 }}>Welcome to the team: {t.hires.map(h => wall(h.name, 40)).join(', ')}</div> : null}
+          {quote ? <div style={{ ...SERIF, fontSize: 52, lineHeight: 1.25, color: TEXT }}>“{wall(quote.q, 220)}”{quote.a ? <span style={{ color: MUTED, fontSize: 32 }}> · {wall(quote.a, 60)}</span> : null}</div> : null}
+          {t?.tip ? <div style={{ fontSize: 32, lineHeight: 1.4, color: SOFT }}>{t.tip.en}<br /><span style={{ color: MUTED }}>{t.tip.es}</span></div> : null}
+        </div>
+      case 'posts':
+        return <div style={{ display: 'flex', flexDirection: 'column', gap: 40, justifyContent: 'center', height: '100%', maxWidth: 1500 }}>
+          {posts.map(p => <div key={p.id}>{p.review
+            ? <><div style={{ ...SERIF, fontSize: 52, lineHeight: 1.25 }}>“{wall(p.review.text, 200)}”</div><div style={{ fontSize: 26, color: MUTED, marginTop: 10 }}>{wall(p.review.guest, 30)} · {wall(p.review.unit, 40)}</div></>
+            : <><div style={{ ...SERIF, fontSize: 52, lineHeight: 1.2 }}>{wall(p.title, 120)}</div>{p.body ? <div style={{ fontSize: 30, color: SOFT, marginTop: 10, lineHeight: 1.4 }}>{wall(p.body, 220)}</div> : null}</>}</div>)}
+        </div>
+      case 'arrivals':
+        return <div style={{ display: 'flex', flexDirection: 'column', gap: 28, justifyContent: 'center', height: '100%' }}>
+          <div style={{ ...SERIF, fontSize: 64 }}><span style={{ color: AMBER }}>{arrivals.length}</span> arriving before the clean is finished</div>
+          {arrivals.slice(0, 6).map(n => <div key={n.key} style={{ fontSize: 30, color: SOFT }}>{wall(n.text.en, 120)}</div>)}
+        </div>
     }
     return null
   }
 
   return (
-    <div className="fixed inset-0 z-[80] bg-[#0f1114] text-white overflow-hidden select-none cursor-none" role="dialog" aria-label="Bulletin screensaver">
-      <div className="absolute inset-0 transition-transform duration-[3000ms]" style={{ transform: `translate(${drift.x}px, ${drift.y}px)` }}>
-        <div className="absolute top-8 left-10">
-          <div className="lh-display text-[clamp(40px,5vw,72px)] leading-none tabular-nums">{c.time}</div>
-          <div className="text-[clamp(14px,1.4vw,20px)] text-white/55 mt-2">{c.date}</div>
+    <div className="fixed inset-0 z-[80] overflow-hidden select-none cursor-none" style={{ background: BG }} role="dialog" aria-label="Bulletin screensaver">
+      <div style={{ position: 'absolute', left: '50%', top: '50%', width: W, height: H, transform: `translate(-50%, -50%) scale(${scale}) translate(${drift.x}px, ${drift.y}px)`, transformOrigin: 'center', transition: 'transform 3s' }}>
+        <div style={{ width: W, height: H, boxSizing: 'border-box', padding: '72px 96px', background: BG, color: INK, fontFamily: "var(--font-inter), Inter, system-ui, sans-serif", display: 'flex', flexDirection: 'column', gap: 48, position: 'relative' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 24 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ ...SERIF, fontSize: 96, lineHeight: 1, fontWeight: 400 }} className="tabular-nums">{c.time}<span style={{ fontSize: 40, color: MUTED }}> {c.ampm}</span></div>
+              <div style={{ fontSize: 26, color: MUTED }}>{c.date}</div>
+            </div>
+            <div style={{ flex: 1 }} />
+            {key && <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
+              <div style={{ fontSize: 22, letterSpacing: '.2em', textTransform: 'uppercase', color: MUTED }}>{SCENE_LABEL[key]}</div>
+              {scenes.length > 1 && <div style={{ display: 'flex', gap: 8 }} aria-hidden>{scenes.map((sk, n) => <span key={sk} style={{ width: n === i % scenes.length ? 36 : 12, height: 6, borderRadius: 9, background: n === i % scenes.length ? INK : '#334155', transition: 'width .6s' }} />)}</div>}
+            </div>}
+          </div>
+          <div style={{ flex: 1, minHeight: 0, marginBottom: 56 }}>
+            {key ? <div key={key + ':' + i} className="lh-saver-fade" style={{ height: '100%' }}>{scene(key)}</div>
+              : <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32, color: MUTED }}>{err ? 'Reconnecting…' : 'Loading the board…'}</div>}
+          </div>
+          <div style={{ position: 'absolute', left: 96, right: 96, bottom: 40, display: 'flex', alignItems: 'center', gap: 14, fontSize: 18, color: FAINT }}>
+            <span style={{ width: 10, height: 10, borderRadius: '50%', background: tone === 'green' ? EMERALD : AMBER }} />
+            <span>{tone === 'green' ? 'Live' : 'Catching up'} · updated {hm(updated)}</span>
+            <span style={{ flex: 1 }} />
+            {!standalone && <span>Press any key or click to return to Today</span>}
+            {standalone && <span>Click for full screen</span>}
+          </div>
         </div>
-        <div className="absolute inset-x-10 top-[24%] bottom-[14%] flex items-center">
-          {key ? <div key={key + ':' + i} className="w-full lh-saver-fade">{scene(key)}</div>
-            : <div className="w-full text-center text-[clamp(18px,2vw,28px)] text-white/50">{err ? 'Reconnecting…' : 'Loading the board…'}</div>}
-        </div>
-        <div className="absolute bottom-6 right-10 flex items-center gap-2 text-[clamp(12px,1.1vw,16px)] text-white/55">
-          <span className={'w-2.5 h-2.5 rounded-full ' + (tone === 'green' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400')} />
-          updated {hm(updated)}
-        </div>
-        {!standalone && <div className="absolute bottom-6 left-10 text-[12px] text-white/25">tap to exit</div>}
-        {scenes.length > 1 && <div className="absolute bottom-7 left-1/2 -translate-x-1/2 flex gap-1.5" aria-hidden>{scenes.map((s, n) => <span key={s} className={'w-1.5 h-1.5 rounded-full ' + (n === i % scenes.length ? 'bg-white/70' : 'bg-white/15')} />)}</div>}
       </div>
     </div>
   )
 }
 
-function Scene({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
+// ── the mockup's pieces ──────────────────────────────────────────────────────────────────────────
+const W = 1920, H = 1080
+const BG = 'radial-gradient(1200px 700px at 85% 10%, #13223b 0%, #0a1120 60%)'
+const INK = '#f1f5f9', TEXT = '#e2e8f0', SOFT = '#cbd5e1', MUTED = '#94a3b8', FAINT = '#64748b', LINE = '#1e293b', TRACK = '#1e293b', HOLE = '#0d1628'
+const EMERALD = '#34d399', BLUE = '#60a5fa', AMBER = '#fbbf24'
+const SERIF = { fontFamily: "var(--font-serif), Fraunces, Georgia, serif" } as const
+
+function Ring({ pct, color, size, inner, children }: { pct: number; color: string; size: number; inner: number; children: ReactNode }) {
   return (
-    <div className="max-w-[1400px] mx-auto">
-      <div className="mb-8"><h2 className="lh-display text-[clamp(30px,3.6vw,54px)] leading-tight">{title}</h2>{sub && <div className="text-[clamp(14px,1.4vw,20px)] text-white/45 mt-1">{sub}</div>}</div>
-      {children}
+    <div style={{ width: size, height: size, borderRadius: '50%', background: `conic-gradient(${color} 0 ${pct}%, ${TRACK} ${pct}% 100%)`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+      <div style={{ width: inner, height: inner, borderRadius: '50%', background: HOLE, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4 }}>{children}</div>
     </div>
   )
 }
-function Nums({ items }: { items: [ReactNode, string][] }) {
+function Stat({ v, l, color = INK }: { v: ReactNode; l: string; color?: string }) {
+  return <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}><div style={{ ...SERIF, fontSize: 72, lineHeight: 1, fontWeight: 600, color }} className="tabular-nums">{v}</div><div style={{ fontSize: 24, color: MUTED }}>{l}</div></div>
+}
+function Kicker({ children }: { children: ReactNode }) {
+  return <div style={{ fontSize: 24, letterSpacing: '.18em', textTransform: 'uppercase', color: MUTED }}>{children}</div>
+}
+function Bar({ label, done, total }: { label: string; done: number; total: number }) {
+  const pct = ringPct(done, total)
   return (
-    <div className="grid grid-cols-2 lg:grid-cols-4 gap-8">
-      {items.map(([v, l], n) => <div key={n}><div className="lh-display text-[clamp(44px,6vw,96px)] leading-none tabular-nums">{v}</div><div className="text-[clamp(14px,1.4vw,22px)] text-white/55 mt-2">{l}</div></div>)}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', fontSize: 26 }}><span style={{ fontWeight: 600 }}>{wall(label, 30)}</span><span style={{ flex: 1 }} /><span style={{ color: SOFT }} className="tabular-nums">{done} / {total}</span></div>
+      <div style={{ height: 12, borderRadius: 9, background: TRACK, overflow: 'hidden' }}><div style={{ width: pct + '%', height: '100%', background: pct >= 100 ? EMERALD : BLUE }} /></div>
+    </div>
+  )
+}
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return <div style={{ flex: 1, background: 'rgba(15,23,42,.6)', border: '1px solid ' + LINE, borderRadius: 32, padding: '44px 48px', display: 'flex', flexDirection: 'column', gap: 36, minWidth: 0 }}><Kicker>{title}</Kicker>{children}</div>
+}
+
+type PersonCard = Live['people']['rows'][number]
+const STATUS: Record<PersonCard['status'], { label: string; color: string }> = {
+  working: { label: 'Working now', color: EMERALD }, available: { label: 'Available', color: BLUE },
+  not_in: { label: 'Not in yet', color: AMBER }, break: { label: 'On break', color: AMBER }, done: { label: 'Done for the day', color: FAINT },
+}
+function Person({ r }: { r: PersonCard }) {
+  const st = STATUS[r.status]
+  const name = r.team ? r.name : r.name.split(/\s+/)[0]
+  const pct = ringPct(r.done || 0, r.total || 0)
+  const line = r.status === 'working' && r.task ? wall(r.task, 60)
+    : r.status === 'not_in' ? (r.shiftStart ? 'Shift started ' + hm(r.shiftStart) : 'Tasks waiting, not started')
+      : r.status === 'available' ? 'On the clock, no task open'
+        : r.status === 'break' ? 'Punched out, shift still on' : wall(r.detail, 60)
+  const sub = r.status === 'working' && r.startedAt ? 'Started ' + hm(r.startedAt) + (r.minutes != null ? ' · ' + mins(r.minutes) : '')
+    : r.status === 'not_in' && r.shiftStart ? 'No clock-in yet' : r.team ? wall(r.detail, 60) : ''
+  return (
+    <div style={{ background: 'rgba(15,23,42,.65)', border: '1px solid ' + LINE, borderRadius: 24, padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+        <div style={{ width: 48, height: 48, borderRadius: '50%', background: TRACK, border: '3px solid ' + st.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, fontWeight: 700, flexShrink: 0 }}>{name.charAt(0).toUpperCase()}</div>
+        <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <span style={{ fontSize: 26, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{wall(name, 30)}</span>
+          {r.role ? <span style={{ fontSize: 17, color: MUTED }}>{wall(r.role, 40)}</span> : null}
+        </div>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ fontSize: 15, letterSpacing: '.14em', textTransform: 'uppercase', color: st.color }}>{st.label}</div>
+        <div style={{ fontSize: 24, fontWeight: 600, lineHeight: 1.25, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{line}</div>
+        {sub ? <div style={{ fontSize: 18, color: MUTED }}>{sub}</div> : null}
+      </div>
+      {r.total ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ display: 'flex', fontSize: 16, color: MUTED }}><span>Today’s tasks</span><span style={{ flex: 1 }} /><span>{r.done || 0} of {r.total} done</span></div>
+        <div style={{ height: 8, borderRadius: 9, background: TRACK, overflow: 'hidden' }}><div style={{ width: pct + '%', height: '100%', background: st.color }} /></div>
+      </div> : null}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {r.next?.length ? r.next.slice(0, 2).map((x, n) => <div key={n} style={{ display: 'flex', gap: 10, fontSize: 18, color: SOFT, minWidth: 0 }}><span style={{ color: FAINT, width: 62, flexShrink: 0 }}>{taskTime(x.at) || 'Next'}</span><span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{wall(x.label, 60)}</span></div>)
+          : !r.team ? <div style={{ fontSize: 18, color: FAINT }}>Nothing else assigned today</div> : null}
+      </div>
     </div>
   )
 }

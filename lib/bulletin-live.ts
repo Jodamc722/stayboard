@@ -145,9 +145,20 @@ export function replyGapsToday(msgs: Msg[], dayStartMs: number): number[] {
 
 // ── PEOPLE (leaders only, never on the TV) ──────────────────────────────────────────────────────
 export type PersonStatus = 'working' | 'available' | 'break' | 'not_in' | 'done'
-export type PersonRow = { name: string; status: PersonStatus; detail: string; minutes?: number; done?: number; total?: number; team?: boolean }
+export type PersonRow = {
+  name: string; status: PersonStatus; detail: string; minutes?: number; done?: number; total?: number; team?: boolean
+  // For the screensaver's person cards (mockup scene 3, Jon 2026-12-10). All optional; detail stays the one-line form.
+  role?: string | null
+  /** The task in progress, "Departure clean · Eden 1206". */
+  task?: string
+  startedAt?: string | null
+  /** The next tasks not started yet, in time order (scheduled time first, untimed last), at most 2. */
+  next?: { label: string; at: string | null }[]
+  /** Homebase shift start, for "Shift started 9:00". */
+  shiftStart?: string | null
+}
 /** One of today's Breezeway tasks for one assignee (deleted tasks are dropped by the caller and here). */
-export type DayTask = { assigneeId?: string | null; assignee: string; name: string; unit: string; status?: string | null; started_at: string | null; finished_at?: string | null }
+export type DayTask = { assigneeId?: string | null; assignee: string; name: string; unit: string; status?: string | null; started_at: string | null; finished_at?: string | null; at?: string | null; dept?: string | null }
 /** Kept for callers that only know the open task. */
 export type OpenTask = { assignee: string; name: string; unit: string; started_at: string }
 export type Punch = { name: string; open: boolean; clockIn?: string | null; clockOut?: string | null }
@@ -170,7 +181,7 @@ const defaultSame = (a: string, b: string) => {
  *   Done = punched out after the shift, or every task finished.
  * - Agency crews (staff.agency) share accounts, so they show as one "<Agency> team" card with counts.
  */
-export function peopleNow(input: { tasks: (DayTask | OpenTask)[]; punches: Punch[]; shifts: ShiftRow[]; agencyOf?: (name: string) => string | null }, nowMs = Date.now(), same: (a: string, b: string) => boolean = defaultSame): PersonRow[] {
+export function peopleNow(input: { tasks: (DayTask | OpenTask)[]; punches: Punch[]; shifts: ShiftRow[]; agencyOf?: (name: string) => string | null; roleOf?: (name: string) => string | null }, nowMs = Date.now(), same: (a: string, b: string) => boolean = defaultSame): PersonRow[] {
   type P = { key: string; name: string; tasks: DayTask[] }
   const people: P[] = []
   const tasks: DayTask[] = (input.tasks as any[]).filter(t => !/^deleted$/i.test(String(t.status || '').trim()))
@@ -188,13 +199,21 @@ export function peopleNow(input: { tasks: (DayTask | OpenTask)[]; punches: Punch
   for (const p of people) {
     const total = p.tasks.length, done = p.tasks.filter(t => !!t.finished_at).length
     const running = p.tasks.filter(t => t.started_at && !t.finished_at).sort((a, b) => Date.parse(String(b.started_at)) - Date.parse(String(a.started_at)))[0]
-    const next = p.tasks.find(t => !t.started_at && !t.finished_at)
+    const waiting = p.tasks.filter(t => !t.started_at && !t.finished_at).slice().sort((a, b) => (a.at ? 0 : 1) - (b.at ? 0 : 1) || String(a.at || '').localeCompare(String(b.at || '')))
+    const next = waiting[0]
     const punches = input.punches.filter(x => same(x.name, p.name))
     const shift = input.shifts.find(x => same(x.name, p.name))
     const shiftOn = !!shift && !!shift.startAt && Date.parse(shift.startAt) <= nowMs && !(shift.endAt && Date.parse(shift.endAt) <= nowMs)
     const shiftOver = !!shift && !!shift.endAt && Date.parse(shift.endAt) <= nowMs
     const tally = total ? done + ' of ' + total + ' done' : ''
-    const base = { name: p.name, done: total ? done : undefined, total: total || undefined }
+    const dept = p.tasks.map(t => t.dept).find(Boolean)
+    const base = {
+      name: p.name, done: total ? done : undefined, total: total || undefined,
+      role: (input.roleOf ? input.roleOf(p.name) : null) || (dept ? deptLabel(dept) : null),
+      task: running ? running.name + ' · ' + running.unit : undefined, startedAt: running ? running.started_at : undefined,
+      next: waiting.slice(0, 2).map(t => ({ label: t.name + ' · ' + t.unit, at: t.at || null })),
+      shiftStart: shift?.startAt || null,
+    }
     if (running) {
       rows.push({ ...base, status: 'working', detail: [running.name + ' · ' + running.unit, tally].filter(Boolean).join(' · '), minutes: Math.max(0, Math.round((nowMs - Date.parse(String(running.started_at))) / 60000)) })
     } else if (punches.some(x => x.open)) {
@@ -225,6 +244,23 @@ export function peopleNow(input: { tasks: (DayTask | OpenTask)[]; punches: Punch
   }
   const order: Record<PersonStatus, number> = { working: 0, available: 1, break: 2, not_in: 3, done: 4 }
   return out.sort((a, b) => order[a.status] - order[b.status] || a.name.localeCompare(b.name))
+}
+
+/** Breezeway's department words, as a card's role line. */
+export function deptLabel(d: string): string {
+  const k = String(d || '').toLowerCase()
+  if (k.includes('housekeep') || k.includes('clean')) return 'Housekeeping'
+  if (k.includes('maint')) return 'Maintenance'
+  if (k.includes('inspect')) return 'Inspector'
+  return k ? k.charAt(0).toUpperCase() + k.slice(1) : ''
+}
+
+/** "16:00:00" (Breezeway scheduled_time) → "4:00". Empty when there's no time. */
+export function taskTime(at: string | null | undefined): string {
+  const m = String(at || '').match(/^(\d{1,2}):(\d{2})/)
+  if (!m) return ''
+  const h = Number(m[1]) % 12 || 12
+  return h + ':' + m[2]
 }
 
 /** The live dot: green while every source is under 15 minutes old, amber otherwise. */

@@ -24,7 +24,7 @@ import { useCachedFetch, invalidateCache } from '@/lib/swr'
 import type { CommandDay } from '@/lib/command-day'
 import { TODAY_URL, type TodayRes } from './BulletinSections'
 import { Screensaver } from './Screensaver'
-import { IDLE_KEY, IDLE_CHOICES, idleMinutes } from '@/lib/bulletin-saver'
+import { IDLE_KEY, IDLE_AFTER_MIN, idleMinutes } from '@/lib/bulletin-saver'
 import { changeText, type Lang } from '@/lib/bulletin-today'
 import { KINDS, REACTIONS, MAX_PHOTOS, DEFAULT_FRAME, dueState, type Frame, type Post, type PostKind, type ReviewRef } from '@/lib/bulletin'
 
@@ -138,15 +138,17 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
   const viewingPost = viewing ? data?.posts.find(x => x.id === viewing) : null
 
   // ── THE SCREENSAVER (Jon, 2026-12-09: "Pop up is bad, make it more of like a screensaver mode") ──
-  // A tap on the band or the Screensaver button asks for fullscreen (allowed on a click); idle start
+  // The "Screensaver mode" button asks for fullscreen (allowed on a click; the band itself no longer starts it,
+  // Jon 2026-12-10: "should be a mode you select"); the opt-in idle start
   // can't, so it fills the window instead. Rules: lib/bulletin-saver.ts.
   const startSaver = useCallback((full: boolean) => {
     if (full) { try { document.documentElement.requestFullscreen?.().catch(() => { /* fills the window instead */ }) } catch { /* not supported */ } }
     setSaver(true)
   }, [])
   const [idleMin, setIdleMin] = useState(0)
-  useEffect(() => { if (!data) return; let v: string | null = null; try { v = localStorage.getItem(IDLE_KEY) } catch { /* private window */ } setIdleMin(idleMinutes(v, canPost)) }, [data, canPost])
-  const pickIdle = (n: number) => { setIdleMin(n); try { localStorage.setItem(IDLE_KEY, String(n)) } catch { /* fine */ } }
+  // Jon, 2026-12-10: "Screensaver should be a mode you select". Idle start is an opt-in tick, off for everyone.
+  useEffect(() => { let v: string | null = null; try { v = localStorage.getItem(IDLE_KEY); localStorage.removeItem('lh.bulletin.idle') } catch { /* private window */ } setIdleMin(idleMinutes(v)) }, [])
+  const pickIdle = (on: boolean) => { setIdleMin(on ? IDLE_AFTER_MIN : 0); try { localStorage.setItem(IDLE_KEY, on ? '1' : '0') } catch { /* fine */ } }
   useEffect(() => {
     if (!idleMin || saver) return
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -163,12 +165,12 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
   return (
     <>
       <div className="relative">
-      <button type="button" onClick={() => startSaver(true)} title={es ? 'Abrir el protector de pantalla' : 'Open the screensaver'}
+      <div
         onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}
-        className="w-full text-left rounded-2xl border border-line bg-white px-3.5 py-2.5 sm:h-[72px] flex flex-wrap sm:flex-nowrap items-center gap-x-5 gap-y-2 hover:border-ink/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ink">
+        className="w-full text-left rounded-2xl border border-line bg-white px-3.5 py-2.5 sm:h-[72px] flex flex-wrap sm:flex-nowrap items-center gap-x-5 gap-y-2">
         <div className="shrink-0">
           <div className="lh-display text-[17px] leading-none text-ink">Bulletin</div>
-          <div className="text-[10.5px] text-muted mt-1">{es ? 'Toca para el protector' : 'Tap for screensaver'}</div>
+          <div className="text-[10.5px] text-muted mt-1">{es ? 'Hoy, en vivo' : 'Today, live'}</div>
         </div>
         <div className="flex items-center gap-5">
           {num(t ? <>{t.band.cleans.done}<span className="text-muted text-[14px]"> / {t.band.cleans.due}</span></> : '–', es ? 'limpiezas hoy' : 'cleans done today')}
@@ -178,13 +180,14 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
         <div className="basis-full sm:basis-auto flex-1 min-w-0 text-[13px] text-ink/85 truncate" aria-live="polite">
           {line ? <span key={line.key} className="lh-fade">{line.text}</span> : null}
         </div>
-        <span className={'hidden sm:block shrink-0 ' + (canPost ? 'w-[260px]' : 'w-[150px]')} aria-hidden />
-      </button>
+        <span className={'hidden sm:block shrink-0 ' + (canPost ? 'w-[400px]' : 'w-[260px]')} aria-hidden />
+      </div>
       <div className="absolute right-3 top-3 sm:top-1/2 sm:-translate-y-1/2 flex items-center gap-1.5">
-        <select value={idleMin} onChange={e => pickIdle(Number(e.target.value))} aria-label={es ? 'Protector al estar inactivo' : 'Start the screensaver when idle'} title={es ? 'Protector al estar inactivo' : 'Start the screensaver when Today is idle'}
-          className="h-7 rounded-lg border border-line bg-white px-1 text-[11.5px] text-muted">
-          {IDLE_CHOICES.map(n => <option key={n} value={n}>{n ? (es ? 'inactivo ' : 'idle ') + n + 'm' : (es ? 'sin auto' : 'auto off')}</option>)}
-        </select>
+        <label className="inline-flex items-center gap-1 text-[11.5px] text-muted cursor-pointer" title={es ? 'Abrir el protector solo tras ' + IDLE_AFTER_MIN + ' min sin actividad en Hoy' : 'Start the screensaver by itself after ' + IDLE_AFTER_MIN + ' minutes with no activity on Today'}>
+          <input type="checkbox" checked={idleMin > 0} onChange={e => pickIdle(e.target.checked)} className="accent-ink" />
+          {es ? 'Auto' : 'Auto-start'}
+        </label>
+        <button type="button" onClick={() => startSaver(true)} className={ctl} title={es ? 'Abrir el protector de pantalla a pantalla completa' : 'Open the screensaver, full screen'}>{es ? 'Modo protector' : 'Screensaver mode'}</button>
         {canPost && <button type="button" onClick={() => setPosting(p => !p)} aria-expanded={posting} className={ctl}>{es ? 'Publicar' : 'Post'}</button>}
         {canPost && <button type="button" onClick={openLive} title="Open Live in its own window, for a second screen" className={ctl}><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />Live</button>}
       </div>
