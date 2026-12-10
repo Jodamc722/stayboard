@@ -17,7 +17,9 @@ import { GuestIssuesDetected } from './GuestIssuesDetected'
 type Top = { unit: string | null; guest_name: string | null; category: string | null; headline: string | null }
 const short = (s: string, n: number) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t }
 
-export function EveSuggestions({ onFiled }: { onFiled?: () => void }) {
+/** hideLine: the board's summary card says the count instead (revamp 2026-12-10); openKey opens the sheet
+ *  from outside each time it changes; onCount reports the count to whoever shows it. */
+export function EveSuggestions({ onFiled, hideLine, openKey, onCount }: { onFiled?: () => void; hideLine?: boolean; openKey?: number; onCount?: (n: number) => void }) {
   const [sum, setSum] = useState<{ open: number; security: number; hours: number; top: Top[] }>({ open: 0, security: 0, hours: 72, top: [] })
   const [open, setOpen] = useState(false)
   const load = useCallback(async () => {
@@ -27,6 +29,8 @@ export function EveSuggestions({ onFiled }: { onFiled?: () => void }) {
     } catch { /* the line just stays away */ }
   }, [])
   useEffect(() => { load() }, [load])
+  useEffect(() => { if (openKey) setOpen(true) }, [openKey])
+  useEffect(() => { onCount?.(sum.open) }, [sum.open, onCount])
   const n = sum.open
   const sec = sum.security
   const days = Math.max(1, Math.round(sum.hours / 24))
@@ -37,7 +41,7 @@ export function EveSuggestions({ onFiled }: { onFiled?: () => void }) {
           possible issues … +242 more" — a 14-day backlog nobody could work. Now a plain line that
           counts only what is still worth a minute (named issues from the last three days, stays not
           ended); only the safety count is coloured, because only that one cannot wait. */}
-      {n ? (
+      {n && !hideLine ? (
         <button onClick={() => setOpen(true)} title={'Guest issues Eve heard in calls and messages in the last ' + days + ' days that are not a glitch yet, from stays that have not ended — open to file or dismiss. Older ones are under All in the list.'}
           className="w-full mb-3 flex items-center gap-2 rounded-xl border border-line bg-white px-3 h-9 text-left text-[12.5px] text-muted hover:border-ink/30">
           {sec ? <ShieldAlert size={14} className="text-rose-600 shrink-0" /> : <Sparkles size={14} className="text-muted shrink-0" />}

@@ -162,6 +162,10 @@ export const AI_TASKS: AiTask[] = [
   // next to the thirty-odd memories that share words with it and picks the ones a colleague would
   // want in mind. Word overlap alone loaded the same sixty heavy lines every turn; 0.4% were used.
   // Learning PR 2 (2026-12-10): one call per qualifying cluster of edits, nightly, at most 5 per agent.
+  // Lighthouse revamp PR 1 (2026-12-10): the 2-3 sentence summary on top of the Glitches board, cached 10 min.
+  { key: 'glitch-summary', title: 'Glitches — the summary on top of the board', group: 'Background', def: 'haiku', background: true,
+    what: 'Rewrites the board\'s counts (open, past due, guests in house, likely to close, refunds waiting, issues Eve heard) as two or three plain sentences. Cached 10 minutes, rebuilt after any glitch change.',
+    matters: 'One short call per 10 minutes at most. If the model fails or adds a number the board did not give it, the plain count line shows instead.' },
   { key: 'learning-trainer', title: 'Trainer — proposing a house rule from repeated edits', group: 'Background', def: 'haiku', background: true,
     what: 'Nightly, after the memory fade: reads a cluster of 3+ edits people made to one agent\'s drafts and proposes ONE rule (or none). The rule waits for a person\'s approval on /learning; nothing goes live by itself.',
     matters: 'A few hundred tokens per cluster, at most 5 clusters per agent per night. A weak model here proposes vague rules, which people reject; it cannot change what agents do on its own.' },
