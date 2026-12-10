@@ -77,8 +77,13 @@ export function nextStep(run: Run, duty: Pick<Duty, 'cadence' | 'backup_email'>,
 /** Late: past its due time, still open, on or before today. */
 export const isLate = (run: Pick<Run, 'done_at' | 'due_at'>, nowMs: number): boolean => !run.done_at && !!run.due_at && Date.parse(run.due_at) < nowMs
 
-/** The Slack text for a step. First names only, no codes, a link to the board. */
-export function stepText(step: Exclude<Step, null>, duty: Pick<Duty, 'task' | 'done_when' | 'owner_name' | 'due_time'>, link: string): string {
+/** Slack mrkdwn escape (Security, PR 226): duty text can't carry <!channel>, <!here> or a fake <url|label> link. */
+export const slackEscape = (s: string): string => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/** The Slack text for a step. First names only, a link to the board. Duty text is escaped here; the caller
+ *  (lib/ops-board.ts remindersPass) scrubs codes first with cleanText, since node tests can't load it. */
+export function stepText(step: Exclude<Step, null>, raw: Pick<Duty, 'task' | 'done_when' | 'owner_name' | 'due_time'>, link: string): string {
+  const duty = { ...raw, task: slackEscape(raw.task), done_when: raw.done_when ? slackEscape(raw.done_when) : null, owner_name: raw.owner_name ? slackEscape(raw.owner_name) : null }
   const first = (n: string | null) => String(n || '').trim().split(/\s+/)[0] || 'the owner'
   const when = duty.done_when ? ` Done when: ${duty.done_when}.` : ''
   const t = duty.due_time ? String(duty.due_time).slice(0, 5) : ''
@@ -89,10 +94,14 @@ export function stepText(step: Exclude<Step, null>, duty: Pick<Duty, 'task' | 'd
 }
 
 const clip = (v: unknown, n: number) => { const s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n); return s || null }
+/** Admin free text is shown to staff and goes to Slack, so door codes are scrubbed on save (Security, PR 226).
+ *  The scrubber is passed in (cleanText from lib/api-v1-text) so these rules stay loadable in plain node. */
+type Scrub = (s: string) => string | null
 const email = (v: unknown) => { const s = String(v || '').trim().toLowerCase(); return /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(s) ? s : null }
 /** A matrix row from the page, checked. Returns an error string or the clean fields. */
-export function cleanDuty(b: any): { ok: true; row: Omit<Duty, 'id'> } | { ok: false; error: string } {
-  const task = clip(b?.task, 200)
+export function cleanDuty(b: any, scrub: Scrub = s => s): { ok: true; row: Omit<Duty, 'id'> } | { ok: false; error: string } {
+  const clean = (v: unknown, n: number) => { const s = clip(v, n); return s ? (scrub(s) || null) : null }
+  const task = clean(b?.task, 200)
   if (!task) return { ok: false, error: 'A duty needs a task.' }
   const cadence: Cadence = b?.cadence === 'weekly' || b?.cadence === 'as_needed' ? b.cadence : 'daily'
   const wd = Number(b?.weekday)
@@ -102,6 +111,6 @@ export function cleanDuty(b: any): { ok: true; row: Omit<Duty, 'id'> } | { ok: f
   return { ok: true, row: {
     task, cadence, weekday: cadence === 'weekly' ? wd : null, due_time: tm ? tm[1].padStart(2, '0') + ':' + tm[2] : null,
     owner_email: email(b?.owner_email), owner_name: clip(b?.owner_name, 80), backup_email: email(b?.backup_email), backup_name: clip(b?.backup_name, 80),
-    tool: clip(b?.tool, 120), done_when: clip(b?.done_when, 300), notes: clip(b?.notes, 500), active: b?.active !== false, sort: Number(b?.sort) || 0,
+    tool: clean(b?.tool, 120), done_when: clean(b?.done_when, 300), notes: clean(b?.notes, 500), active: b?.active !== false, sort: Number(b?.sort) || 0,
   } }
 }
