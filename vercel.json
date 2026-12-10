@@ -229,6 +229,10 @@
       "schedule": "2,12,22,32,42,52 * * * *"
     },
     {
+      "path": "/api/cron/cos-mail",
+      "schedule": "4,14,24,34,44,54 * * * *"
+    },
+    {
       "path": "/api/cron/lost-found",
       "schedule": "7,22,37,52 * * * *"
     },

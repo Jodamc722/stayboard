@@ -244,6 +244,10 @@ export const AI_TASKS: AiTask[] = [
   { key: 'onboard-mail', title: 'Onboarding by email — the new owner from the email and agreement', group: 'Operations', def: 'sonnet', background: true,
     what: 'Reads an email sent or copied to jon+onboarding@stay-hospitality.com, with the earlier messages and the attached agreement, and picks out the owner, their email and phone, the property, the number of units, the management fee, the live date and whether the agreement is signed.',
     matters: 'Lighthouse adds the owner to Owner onboarding from this and asks the salesperson for what is missing. A misread email or fee lands on the onboarding record, where the team sees it before anything goes to the owner. One call per email, at most 25 a day.' },
+  // The Chief of Staff email (Jon, 2026-12-10): which agent takes a team email sent to eve@.
+  { key: 'cos-mail', title: 'Chief of Staff email — which agent takes it', group: 'Operations', def: 'haiku', background: true,
+    what: 'Reads one team email sent to eve@stay-hospitality.com, with its PDFs and photos, and picks the agent lane it belongs to, a short title and summary, and whether it is an owner handoff for onboarding.',
+    matters: 'The email lands on that agent\'s lane of the Agent desk, where Jon sees it. A wrong lane is moved by hand. One call per email, at most 40 a day.' },
   // And what Adam takes from a document: the rules he files as memories.
   { key: 'adam-study', title: 'Adam — learning from an uploaded file', group: 'Garden Hotel', def: 'sonnet', background: true,
     what: 'Reads one uploaded hotel document and lists the rules and facts it states, which become Adam\'s memories.',
