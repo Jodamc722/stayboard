@@ -19,6 +19,7 @@ import Link from 'next/link'
 import { band, bandUi, buildingSlug } from '@/lib/optimize-score'
 import { ArrowRight, ChevronRight } from 'lucide-react'
 import { LeanList, LeanRow, Tag, IconBtn } from '@/components/lean'
+import { trendOf } from '@/lib/properties-next'
 
 const KEY = 'stayboard:buildings:open'
 const SORT_KEY = 'stayboard:buildings:sort'
@@ -32,6 +33,8 @@ export type BuildingRow = {
   fresh?: number
   rating: number | null; reviewCount: number
   ratingP: number | null; reviewCountP: number
+  /** the rating in the window before the selected one, same length (the trend arrow) */
+  ratingPrev?: number | null; reviewCountPrev?: number
 }
 
 type SortKey = 'work' | 'score' | 'units' | 'name'
@@ -127,10 +130,14 @@ export function BuildingGrid({ buildings, workByBuilding, periodLabel }: {
         name={<Link href={href} prefetch={false} onClick={e => e.stopPropagation()} className="hover:text-brand-700">{b.name}</Link>}
         meta={[b.city, b.active > 0 ? plural(b.active, 'unit') : `${b.unitCount} inactive`].filter(Boolean).join(' · ')}
         tags={<>
-          {b.weak > 0 && <Tag tone="rose" title="Active units with an Optimize Score under 60 (new units not counted)">{b.weak} weak</Tag>}
+          {/* "N to fix" (Lighthouse revamp PR 5; was "N weak"): the same count, said as work. */}
+          {b.weak > 0 && <Tag tone="rose" title="Active units with an Optimize Score under 60 (new units aren't scored yet). Fix next has each one's weakest factor.">{b.weak} to fix</Tag>}
           {fresh > 0 && <Tag title="Listed in the last 60 days with no review yet: not counted as weak">{allNew ? 'New' : `${fresh} new`}</Tag>}
           {work > 0 && <Tag title="Open field requests (open or in progress)">{work} open</Tag>}
           {b.rating != null && <Tag title={`Guest rating, all time · ${b.reviewCount} reviews`}>{b.rating.toFixed(2)}★</Tag>}
+          {/* THE TREND (Lighthouse revamp PR 5): this period's rating against the period before it, same length. The
+              Optimize Score has no history to compare, so the arrow rides on the rating. */}
+          {!allTime && b.ratingP != null && (() => { const t = trendOf(b.ratingP, b.ratingPrev); return <Tag tone={t === 'down' ? 'rose' : undefined} title={`Guest rating over ${periodLabel.toLowerCase()} · ${b.reviewCountP} reviews` + (b.ratingPrev != null ? ` · the ${periodLabel.toLowerCase()} before: ${b.ratingPrev.toFixed(2)}★ (${b.reviewCountPrev || 0})` : ' · no reviews in the period before')}>{b.ratingP.toFixed(2)}★{t === 'up' ? ' ↑' : t === 'down' ? ' ↓' : ''}</Tag> })()}
         </>}
         actions={<IconBtn title="Open this building's units" href={href}><ArrowRight size={14} /></IconBtn>}
       >

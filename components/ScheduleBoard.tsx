@@ -21,6 +21,11 @@ import { ForecastBoard } from './ForecastBoard'
 import { ScheduleNextWeek } from './ScheduleNextWeek'
 import CleanerPicker, { sameRosterPerson, rosterMatch, tidyName } from './CleanerPicker'
 import GeLog from './GeLog'
+import dynamic from 'next/dynamic'
+import { ScheduleCrewPill } from './ScheduleCrewPill'
+import { nextForUnassigned } from '@/lib/schedule-next'
+// The capacity plan opens only on a click of the crew pill: loaded then, not with the board.
+const CapacityPanel = dynamic(() => import('./OpsV2').then(m => m.CapacityPanel), { ssr: false })
 import { nameMatches } from '@/lib/person-name'
 
 // Order cleans by LOCATION: group by city, then nearest-neighbour within each city (lat/lng).
@@ -116,13 +121,6 @@ function fmtMins(m: number): string { const h = Math.floor(m / 60); const mm = m
 function cleanTimeCls(bedrooms: number | null | undefined, mins: number, timing: Timing = DEFAULT_TIMING, unit?: string, rates?: CleanRates | null): string { const p = rates && unit ? priceClean(rates, { name: unit, bedrooms }) : null; const max = p && p.source === 'building' && p.hours > 0 ? p.hours * 60 : benchmarkMinutes(timing, bedrooms); return mins > max ? 'text-amber-700 bg-amber-50 border-amber-200' : 'text-emerald-700 bg-emerald-50 border-emerald-200' }
 const keyOf = (c: { listingId: string; date: string }) => `${c.listingId}__${c.date}`
 function fmtDate(iso: string) { const d = new Date(iso + 'T12:00:00'); return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) }
-function agoLabel(iso?: string) {
-  if (!iso) return ''
-  const ms = Date.now() - new Date(iso).getTime(); if (ms < 0) return 'just now'
-  const m = Math.floor(ms / 60000); if (m < 1) return 'just now'; if (m < 60) return `${m}m ago`
-  const h = Math.floor(m / 60); if (h < 24) return `${h}h ago`
-  return `${Math.floor(h / 24)}d ago`
-}
 // THE OPERATIONAL HEADER ONLY — the facts about getting into this unit today that nothing else
 // knows. /api/schedule/assign attaches lib/listingIntel's cleaner block underneath this, which
 // already carries the deadline, the length of the stay that just ended, pets, the unit's standing
@@ -157,6 +155,34 @@ export type ScheduleEmbed = { date: string; only: 'needs-person' | 'nobody' | 'a
 // Multi-calendar from the page, then Day board / GE Log / Weekly planner from this component. The page now owns one
 // strip of four and hands it in as `tabs` with the chosen `tab`; this component draws that strip where its own
 // three-tab bar used to sit. Without the props (the Open & Close embed) nothing changes.
+// SPEED (Lighthouse revamp PR 3, 2026-12-10): the board waited ~3.9 s for /api/schedule before the first row.
+// The last good day board is kept on this device (the same 'swr:' store and same-ET-day rule as lib/swr,
+// cleared when the person signs out) and painted at once, read-only, while the fresh copy loads behind it.
+// Door codes and Breezeway report links (public URLs) are never written to the device copy.
+const DEVICE_PREFIX = 'swr:schedule-board:'
+const etDayOf = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(ms))
+function readBoardCopy(v: string, d: string): { data: any; at: number } | null {
+  try {
+    const raw = window.localStorage.getItem(DEVICE_PREFIX + v + ':' + d); if (!raw) return null
+    const o = JSON.parse(raw); const at = Number(o?.at) || 0
+    if (!o?.data || etDayOf(at) !== etDayOf(Date.now())) { window.localStorage.removeItem(DEVICE_PREFIX + v + ':' + d); return null }
+    return { data: o.data, at }
+  } catch { return null }
+}
+function writeBoardCopy(v: string, d: string, data: any) {
+  try {
+    const days = Array.isArray(data?.days) ? data.days.map((day: any) => {
+      const markets: Record<string, any[]> = {}
+      for (const mk of Object.keys(day?.markets || {})) markets[mk] = (day.markets[mk] || []).map((c: any) => ({ ...c, doorCode: null, breezewayReportUrl: null }))
+      return { ...day, markets }
+    }) : data?.days
+    const raw = JSON.stringify({ at: Date.now(), data: { ...data, days } })
+    if (raw.length > 400_000) return
+    for (let i = window.localStorage.length - 1; i >= 0; i--) { const k = window.localStorage.key(i); if (k && k.startsWith(DEVICE_PREFIX)) window.localStorage.removeItem(k) }
+    window.localStorage.setItem(DEVICE_PREFIX + v + ':' + d, raw)
+  } catch { /* quota or private mode */ }
+}
+
 export function ScheduleBoard({ embedded, tab: tabProp, tabs: tabsSlot }: { embedded?: ScheduleEmbed; tab?: 'board' | 'gelog' | 'planner'; tabs?: ReactNode } = {}) {
   const presets = useOpsPresets()
   const NON_CLEANERS = presets.roster.nonCleaners
@@ -168,12 +194,17 @@ export function ScheduleBoard({ embedded, tab: tabProp, tabs: tabsSlot }: { embe
   // Estimated cleaning time for one clean: expected labor cost ÷ pay per hour. Vendor cleans and
   // owner-cleaned units have none.
   const estHours = (c: Clean): number | null => { if (!cleanRates || c.vendor) return null; const p = priceClean(cleanRates, { name: c.unit, bedrooms: c.bedrooms, market: c.market }); return p.hours > 0 ? p.hours : null }
-  useEffect(() => { fetch('/api/settings/clean-rates', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => { if (j && j.config) { setCleanRates(j.config); setRateDollars(!!j.dollars) } }).catch(() => {}) }, [])
   const [view, setView] = useState<'week' | 'day'>('day') // day (by building) first — the team's morning view
   const [date, setDate] = useState<string>('')
   const [opsFor, setOpsFor] = useState<{ listingId: string; unit: string; date?: string } | null>(null)
   const [data, setData] = useState<Data | null>(null)
   const [loading, setLoading] = useState(true)
+  /** Set while the board shows the device copy: read-only until the fresh read lands. */
+  const [copyAt, setCopyAt] = useState<number | null>(null)
+  // SECOND IN LINE (PR 3): clean rates, seen bookings, the forecast and the team rosters wait until the board has
+  // something on screen, so they do not compete with /api/schedule for the first paint. `ready` only turns on.
+  const ready = data != null
+  useEffect(() => { if (!ready) return; fetch('/api/settings/clean-rates', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => { if (j && j.config) { setCleanRates(j.config); setRateDollars(!!j.dollars) } }).catch(() => {}) }, [ready])
   const [syncing, setSyncing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [market, setMarket] = useState<'all' | 'vendor' | typeof MARKETS[number]>('all')
@@ -203,6 +234,9 @@ export function ScheduleBoard({ embedded, tab: tabProp, tabs: tabsSlot }: { embe
         setSeen(out)
       }
     } catch { /* private mode / blocked storage: everything simply reads as unseen */ }
+  }, [])
+  useEffect(() => {
+    if (!ready) return
     // The per-login copy (app_settings via /api/schedule/seen) is the one that follows a person
     // across devices; localStorage above is only the instant cache. Merged, newest stamp wins.
     let dead = false
@@ -216,7 +250,7 @@ export function ScheduleBoard({ embedded, tab: tabProp, tabs: tabsSlot }: { embe
       })
     }).catch(() => { /* offline or refused: this device's own list still works */ })
     return () => { dead = true }
-  }, [])
+  }, [ready])
   function markSeen(ids: string[]) {
     const list = ids.filter(Boolean)
     if (!list.length) return
@@ -234,11 +268,13 @@ export function ScheduleBoard({ embedded, tab: tabProp, tabs: tabsSlot }: { embe
   // market rosters again (7 roster calls per page load). Same week = same data, so it stays put.
   const weekKey = useMemo(() => sunOf(date && date.length >= 10 ? date.slice(0, 10) : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())), [date])
   useEffect(() => {
+    if (!ready) return
     let dead = false
     fetch('/api/schedule/forecast?weekStart=' + weekKey).then(r => r.json()).then(j => { if (!dead && j && j.ok) setFc(j) }).catch(() => {})
     return () => { dead = true }
-  }, [weekKey, refreshTick])
+  }, [weekKey, refreshTick, ready])
   useEffect(() => {
+    if (!ready) return
     const ws = weekKey
     let dead = false
     ;(async () => {
@@ -269,7 +305,7 @@ export function ScheduleBoard({ embedded, tab: tabProp, tabs: tabsSlot }: { embe
       if (!dead) { teamDirty.current = {}; setTeamDocs(next); setRosters(rost) }
     })()
     return () => { dead = true }
-  }, [weekKey])
+  }, [weekKey, ready])
 
   function mutateTeam(mk: string, fn: (doc: TeamDoc) => TeamDoc) {
     teamDirty.current[mk] = true
@@ -378,7 +414,8 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
       const raw = await r.text(); let j: any = null; try { j = raw ? JSON.parse(raw) : null } catch { j = null }
       if (my !== loadSeq.current) return
       if (!r.ok || !j) throw new Error((j && j.error) || 'Could not load the schedule.')
-      setData(j); setDate(prev => (d || j.weekStart) === prev ? prev : (d || j.weekStart))
+      setData(j); setDate(prev => (d || j.weekStart) === prev ? prev : (d || j.weekStart)); setCopyAt(null)
+      if (v === 'day' && !embedded && d) writeBoardCopy(v, d, j)
       // Keep row selections across day nav (they're keyed by listingId__date so only matching rows light up); overrides/cleared re-derive from the server staged overlay.
       if (!silent) { setOverrides({}); setCleared({}); setPushMsg(null); setPushErrors({}) }
     } catch (e: any) { if (my === loadSeq.current && !silent) setError(e.message || String(e)) } finally {
@@ -398,7 +435,10 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
   }, [view, date])
   useEffect(() => {
     if (embedded) { setView('day'); setDate(embedded.date); load('day', embedded.date); return }
-    const _sp = new URLSearchParams(window.location.search); const _d = _sp.get('date') || new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date()); const _t = _sp.get('tab'); if (_t === 'weekly' || _t === 'planner') setTab('planner'); else if (_t === 'gelog' || _t === 'ge') setTab('gelog'); setView('day'); setDate(_d); load('day', _d)
+    const _sp = new URLSearchParams(window.location.search); const _d = _sp.get('date') || new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date()); const _t = _sp.get('tab'); if (_t === 'weekly' || _t === 'planner') setTab('planner'); else if (_t === 'gelog' || _t === 'ge') setTab('gelog'); setView('day'); setDate(_d)
+    const copy = readBoardCopy('day', _d)
+    if (copy) { setData(copy.data); setCopyAt(copy.at) }
+    load('day', _d)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [embedded?.date])
   useEffect(() => { if (embedded && embedded.market) setMarket(embedded.market) }, [embedded?.market])
@@ -609,9 +649,11 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
   const headShort = view === 'day' && !boardIsPast && boardCrew.length > 0 && boardStaff.need > 0 ? Math.max(0, boardStaff.need - boardStaff.working) : 0
   useEffect(() => {
     if (embedded || !boardDate || !todayForHead || typeof window === 'undefined') return
-    window.dispatchEvent(new CustomEvent('lh:schedule-day', { detail: { date: view === 'day' ? boardDate : todayForHead, today: todayForHead, short: headShort } }))
+    window.dispatchEvent(new CustomEvent('lh:schedule-day', { detail: { date: view === 'day' ? boardDate : todayForHead, today: todayForHead, short: headShort, syncedAt: data?.syncedAt || '' } }))
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardDate, todayForHead, view, headShort])
+  }, [boardDate, todayForHead, view, headShort, data?.syncedAt])
+  // The capacity plan (was under the page header) opens from the crew pill in the Team panel.
+  const [capOpen, setCapOpen] = useState(false)
   // WHERE CLEANS COULD GO when the day is short: the first later day of this week whose schedule
   // has room for the whole shortfall, else the one with the most room. Same staffingFor() numbers
   // as the strip; null when the day is not short or no later day has spare hours.
@@ -1125,10 +1167,10 @@ async function pushBlocks() {
         {/* Sync / Add clean / More keep their own wrapping row: the More menu is an absolutely
             positioned dropdown and a horizontal scroller would clip it. */}
         <div className="ml-auto inline-flex items-center gap-1.5 flex-wrap gap-y-1.5">
-          {data?.syncedAt && <span className="text-[11px] text-muted" title="When this copy of the schedule was built from the reservations and the Breezeway task mirror. Sync pulls both again.">Data as of {agoLabel(data.syncedAt)}</span>}
+          {/* "as of" moved to the page header (Lighthouse revamp PR 3). Embedded boards have no header and no row here. */}
           {data && view === 'day' && data.breezeway && (adding ? (<span className="inline-flex items-center gap-1.5"><input list="sched-units" value={addUnit} onChange={e => setAddUnit(e.target.value)} placeholder={unitList ? 'Unit name...' : 'Loading units…'} className="text-[12px] border border-line rounded-lg px-2.5 py-1.5 outline-none w-44" /><datalist id="sched-units">{(unitList || []).map(u => <option key={u.id} value={u.name} />)}</datalist><button onClick={addClean} className="text-[12px] font-semibold px-2.5 py-1.5 rounded-lg bg-brand-600 text-white hover:bg-brand-700">Add</button><button onClick={() => { setAdding(false); setAddUnit('') }} className="text-[12px] text-muted hover:text-ink">Cancel</button></span>) : (<button onClick={() => setAdding(true)} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1.5 rounded-lg border border-line bg-white text-ink hover:bg-app" title="Add a clean/task for any unit on this day">+ Add clean</button>))}
 
-{data && view === 'day' && (<div className="relative"><button onClick={() => setMoreOpen(o => !o)} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1.5 rounded-lg border border-line bg-white text-ink hover:bg-app" title="More actions">More ▾</button>{moreOpen && (<><div className="fixed inset-0 z-20" onClick={() => setMoreOpen(false)} /><div className="absolute right-0 mt-1 z-30 min-w-[180px] rounded-xl border border-line bg-white shadow-lg p-1 flex flex-col">{data.breezeway && <button onClick={() => { setMoreOpen(false); loadSuggestions() }} className="text-left text-[12px] font-medium px-2.5 py-2 rounded-lg hover:bg-violet-50 text-violet-700">Audit ideas</button>}<button onClick={() => { setMoreOpen(false); exportCsv() }} className="text-left text-[12px] font-medium px-2.5 py-2 rounded-lg hover:bg-app text-ink inline-flex items-center gap-1.5"><Download size={13} />Export CSV{sheetMkt === 'all' ? '' : ' · ' + sheetMkt}</button>
+{data && view === 'day' && (<div className="relative"><button onClick={() => setMoreOpen(o => !o)} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1.5 rounded-lg border border-line bg-white text-ink hover:bg-app" title="Sync, audit ideas, export and the day sheet">{syncing && <RefreshCw size={12} className="animate-spin" />}More ▾</button>{moreOpen && (<><div className="fixed inset-0 z-20" onClick={() => setMoreOpen(false)} /><div className="absolute right-0 mt-1 z-30 min-w-[180px] rounded-xl border border-line bg-white shadow-lg p-1 flex flex-col"><button onClick={() => { setMoreOpen(false); sync() }} disabled={syncing || loading} title="Re-pull from reservations + Breezeway" className="text-left text-[12px] font-medium px-2.5 py-2 rounded-lg hover:bg-app text-ink inline-flex items-center gap-1.5 disabled:opacity-50"><RefreshCw size={13} className={syncing ? 'animate-spin' : ''} />{syncing ? 'Syncing…' : 'Sync now'}</button>{data.breezeway && <button onClick={() => { setMoreOpen(false); loadSuggestions() }} className="text-left text-[12px] font-medium px-2.5 py-2 rounded-lg hover:bg-violet-50 text-violet-700">Audit ideas</button>}<button onClick={() => { setMoreOpen(false); exportCsv() }} className="text-left text-[12px] font-medium px-2.5 py-2 rounded-lg hover:bg-app text-ink inline-flex items-center gap-1.5"><Download size={13} />Export CSV{sheetMkt === 'all' ? '' : ' · ' + sheetMkt}</button>
 {/* THE DAY SHEET lives here now (2026-11-09): one picture of the day per cleaner, to download or
     post to the housekeeping channel. The area picker also scopes Export CSV above. */}
 <div className="border-t border-line mt-1 pt-1.5 px-2.5 pb-1.5 space-y-1.5 min-w-[220px]">
@@ -1139,7 +1181,8 @@ async function pushBlocks() {
 </div>
 </div>
 </div></>)}</div>)}
-          <button onClick={sync} disabled={syncing || loading} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1.5 rounded-lg border border-line bg-white text-ink hover:bg-app disabled:opacity-50" title="Re-pull from reservations + Breezeway"><RefreshCw size={13} className={syncing || loading ? 'animate-spin' : ''} /> Sync</button>
+          {/* Sync lives in More now (one calm row). The week view has no More menu, so it keeps the button. */}
+          {view !== 'day' && <button onClick={sync} disabled={syncing || loading} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1.5 rounded-lg border border-line bg-white text-ink hover:bg-app disabled:opacity-50" title="Re-pull from reservations + Breezeway"><RefreshCw size={13} className={syncing || loading ? 'animate-spin' : ''} /> Sync</button>}
         </div>
       </div>}
 
@@ -1196,7 +1239,17 @@ async function pushBlocks() {
         {(['all', ...MARKETS, 'vendor'] as const).map(m => (
           <button key={m} onClick={() => setMarket(m)} className={`lh-tab text-[12px] font-semibold px-3 py-1.5 rounded-lg border ${market === m ? 'lh-tab-on bg-ink text-white border-ink' : 'bg-white text-muted border-line hover:text-ink'}`}>{m === 'all' ? 'All markets' : m === 'vendor' ? 'Vendor' : m}{data && m !== 'all' && m !== 'vendor' ? (() => { const _e = data.totals.byMarket.find(x => x.market === m); return ' · ' + (_e?.count ?? 0) + (_e?.fee ? ' · $' + Math.round(_e.fee).toLocaleString() : '') })() : ''}</button>
         ))}
-        {data && <span className="text-[12px] text-ink font-semibold ml-1">{data.totals.cleans} cleans{(() => { /* the day tile counts ours; this total includes the vendor's (2026-11-16 audit: 32 on the tile, 46 here, no explanation) */ const ours = data.totals.byMarket.reduce((n, x) => n + (x.count || 0), 0), v = data.totals.cleans - ours; return v > 0 ? ' (' + ours + ' ours \u00b7 ' + v + ' vendor)' : '' })()}{data.totals.feeTotal ? ' \u00b7 $' + Math.round(data.totals.feeTotal).toLocaleString() : ''} this {view}</span>}
+        {data && <span className="text-[12px] text-ink font-semibold ml-1">{data.totals.cleans} cleans{(() => {
+          /* the day tile counts ours; this total includes the vendor's (2026-11-16 audit: 32 on the tile, 46 here, no explanation).
+             SAME SPLIT AS TODAY (Lighthouse revamp PR 3): Today's Cleans tile also leaves out a clean whose guest extended past
+             this day (lib/ops-day moveState 'extended'). Here that is a row tagged "extended to <later date>". */
+          const ours = data.totals.byMarket.reduce((n, x) => n + (x.count || 0), 0), v = data.totals.cleans - ours
+          const ext = view === 'day' ? (data.days || []).reduce((n, d) => n + MARKETS.reduce((m, mk) => m + (d.markets[mk] || []).filter(c => !c.movedTo && !c.vendor && c.extended && !!c.extendedFrom && c.extendedFrom > c.date).length, 0), 0) : 0
+          const parts = [(ours - ext) + ' ours']
+          if (v > 0) parts.push(v + ' vendor')
+          if (ext > 0) parts.push(ext + ' stay-over' + (ext === 1 ? '' : 's') + ' (no clean today)')
+          return parts.length > 1 ? ': ' + parts.join(', ') : ''
+        })()}{data.totals.feeTotal ? ' \u00b7 $' + Math.round(data.totals.feeTotal).toLocaleString() : ''} this {view}</span>}
         {view === 'day' && (
           <label className="ml-auto inline-flex items-center gap-1.5 text-[12px] text-muted">
             <ArrowDownUp size={13} /> Sort
@@ -1215,16 +1268,21 @@ async function pushBlocks() {
       {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-700 flex items-center gap-2"><AlertTriangle size={14} className="shrink-0" /> <span className="min-w-0">{error}</span></div>}
       {data && !data.breezeway && <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12px] text-amber-800">Breezeway not connected — assignment is off; checkouts still show.</div>}
 
+      {/* The device copy is on screen (see readBoardCopy): look, don't touch, until the fresh one lands. */}
+      {copyAt != null && <div role="status" className="rounded-xl border border-line bg-app px-3.5 py-2 text-[12px] text-muted inline-flex items-center gap-2"><RefreshCw size={12} className={'shrink-0' + (loading ? ' animate-spin' : '')} /> Showing the schedule saved on this device at {new Date(copyAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })}.{loading ? <> Updating now; you can assign cleaners in a moment.</> : <> You can&rsquo;t make changes until it updates. Tap Sync in More to try again.</>}</div>}
+
+      {!embedded && capOpen && <CapacityPanel pager />}
+
       {loading && !data ? (
         <div className="rounded-2xl border border-line bg-white px-4 py-16 text-center text-sm text-muted">Loading the schedule&hellip;</div>
       ) : data && view === 'day' ? (
-        <div className={embedded ? 'pb-2' : 'grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)] gap-3 items-start pb-16'}>
+        <div aria-busy={copyAt != null} className={(embedded ? 'pb-2' : 'grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)] gap-3 items-start pb-16') + (copyAt != null ? ' pointer-events-none select-none opacity-80' : '')}>
           {/* THE TEAM RAIL. On a phone it is one collapsed line above the cleans ("Team · 12 working ·
               16 needed · short 24h") that opens on a tap; from lg up it is the left column. The day
               sheet that sat under it is in the More menu. */}
           {!embedded && (
           <div className="space-y-3">
-            <WorkingRail rosters={rosters} date={boardDate} dayLabel={((data.days[0] && data.days[0].dow) || '') + ' ' + fmtDate(boardDate)} docs={teamDocs} markets={stripMarkets} saveState={teamSave} staff={boardStaff} crew={boardCrew} skipped={boardSkipped} shiftHours={SHIFT_H} growth={Number(GROWTH) || 0} load={cleanerLoad} dollars={rateDollars} payPerHour={PAY} isPast={boardIsPast} moveTo={moveTo} offToday={boardIsPast ? undefined : isOffToday} onPunched={(d, names) => setPunched({ date: d, list: names.map(name => ({ name })) })} onSet={setTeamCell} onAdd={addTeamMember} onRemove={removeTeamMember} />
+            <WorkingRail head={view === 'day' ? <ScheduleCrewPill date={boardDate} today={todayForHead} short={headShort} open={capOpen} onToggle={() => setCapOpen(o => !o)} /> : null} rosters={rosters} date={boardDate} dayLabel={((data.days[0] && data.days[0].dow) || '') + ' ' + fmtDate(boardDate)} docs={teamDocs} markets={stripMarkets} saveState={teamSave} staff={boardStaff} crew={boardCrew} skipped={boardSkipped} shiftHours={SHIFT_H} growth={Number(GROWTH) || 0} load={cleanerLoad} dollars={rateDollars} payPerHour={PAY} isPast={boardIsPast} moveTo={moveTo} offToday={boardIsPast ? undefined : isOffToday} onPunched={(d, names) => setPunched({ date: d, list: names.map(name => ({ name })) })} onSet={setTeamCell} onAdd={addTeamMember} onRemove={removeTeamMember} />
           </div>
           )}
           <div className="space-y-2 min-w-0">
@@ -1324,7 +1382,9 @@ async function pushBlocks() {
                         <td className="order-3 basis-full min-w-0 whitespace-normal sm:table-cell sm:max-w-[220px] px-2.5 py-1.5 align-middle text-ink/90">{(() => {
                           // UNASSIGNED — the board's one flag now: nobody on this clean yet.
                           if (!isUnassigned(c)) return null
-                          return <span title="No cleaner assigned yet — pick someone in the cleaner column." className="flex w-fit items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5 mb-0.5"><span className="inline-block w-1.5 h-1.5 rounded-full bg-rose-500" /> Unassigned</span>
+                          // NEXT (PR 3): the same one line Glitches cards carry, from fields the row already has (lib/schedule-next).
+                          const nx = nextForUnassigned({ ...c, checkInTime: (c as any).checkInTime ?? null }, { isPast: boardIsPast })
+                          return <><span title="No cleaner assigned yet — pick someone in the cleaner column." className="flex w-fit items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5 mb-0.5"><span className="inline-block w-1.5 h-1.5 rounded-full bg-rose-500" /> Unassigned</span>{nx && <span className="block text-[11px] text-muted mb-0.5"><span className="font-semibold text-ink/80">Next:</span> {nx}</span>}</>
                                                 })()}{c.walkInRisk && <span className="inline-flex items-center gap-1 text-[10px] font-bold text-white bg-rose-600 rounded px-1.5 py-0.5 mr-1" title="A confirmed guest is still in-house this day - do NOT clean / walk-in risk">⚠ Guest in-house</span>}{c.missing && <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-700 bg-rose-50 border border-rose-300 rounded px-1.5 py-0.5 mr-1" title="No Breezeway clean scheduled for this checkout within 14 days">⚠ No clean scheduled</span>}{c.manual ? <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded px-1.5 py-0.5">Added manually</span> : c.bzOnly ? (c.breezewayReportUrl ? <a href={c.breezewayReportUrl} target="_blank" rel="noreferrer" title="MOVED-IN CLEAN - scheduled in Breezeway on this day with no checkout here. Click to open the task in Breezeway and check it." className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5 hover:bg-emerald-100 underline decoration-dotted">Moved-in clean &rarr;</a> : <span title="MOVED-IN CLEAN - scheduled in Breezeway on this day with no checkout here" className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5">Moved-in clean</span>) : (c.guestOut ? <span className="inline-block max-w-[150px] truncate align-bottom" title={c.guestOut}>{c.guestOut}</span> : <span className="text-muted italic">—</span>)}</td>
                         
                         <td className="hidden sm:table-cell px-2.5 py-1.5 align-middle text-right whitespace-nowrap">{c.cleaningFee != null && c.cleaningFee > 0
@@ -1430,7 +1490,7 @@ async function pushBlocks() {
 //              because "needed" is the Total's KPI hours ÷ a shift, rounded up.
 //   The team:  each person with the hours of cleans on them against their shift (red when over),
 //              then anyone holding cleans who is not scheduled today, then what nobody holds yet.
-function WorkingRail({ date, dayLabel, docs, rosters, staff, crew, skipped = [], shiftHours = 8, growth = 0, load, dollars = false, payPerHour = 20, isPast = false, moveTo = null, offToday, onPunched, markets, saveState, onSet, onAdd, onRemove }: { offToday?: (name: string) => boolean; onPunched?: (date: string, names: string[]) => void; date: string; dayLabel: string; docs: Record<string, TeamDoc>; rosters: Record<string, Roster>; staff: Staffing; crew: CrewPerson[]; skipped?: CrewSkip[]; shiftHours?: number; growth?: number; load?: CleanerLoad; dollars?: boolean; payPerHour?: number; isPast?: boolean; moveTo?: { label: string; spare: number } | null; markets: string[]; saveState: string; onSet: (mk: string, mem: string, d: string, val: string) => void; onAdd: (mk: string, name: string) => void; onRemove: (mk: string, name: string) => void }) {
+function WorkingRail({ head, date, dayLabel, docs, rosters, staff, crew, skipped = [], shiftHours = 8, growth = 0, load, dollars = false, payPerHour = 20, isPast = false, moveTo = null, offToday, onPunched, markets, saveState, onSet, onAdd, onRemove }: { head?: ReactNode; offToday?: (name: string) => boolean; onPunched?: (date: string, names: string[]) => void; date: string; dayLabel: string; docs: Record<string, TeamDoc>; rosters: Record<string, Roster>; staff: Staffing; crew: CrewPerson[]; skipped?: CrewSkip[]; shiftHours?: number; growth?: number; load?: CleanerLoad; dollars?: boolean; payPerHour?: number; isPast?: boolean; moveTo?: { label: string; spare: number } | null; markets: string[]; saveState: string; onSet: (mk: string, mem: string, d: string, val: string) => void; onAdd: (mk: string, name: string) => void; onRemove: (mk: string, name: string) => void }) {
   const NON_CLEANERS = useOpsPresets().roster.nonCleaners
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [showAll, setShowAll] = useState(false)
@@ -1514,6 +1574,7 @@ function WorkingRail({ date, dayLabel, docs, rosters, staff, crew, skipped = [],
         <div className="text-[13px] font-bold text-ink whitespace-nowrap mr-auto">Team · {dayLabel}</div>
         <span className={'text-[11px] px-1.5 py-0.5 rounded-full font-semibold shrink-0 ' + (isPast ? 'bg-neutral-100 text-neutral-600' : short ? 'bg-rose-100 text-rose-700' : 'bg-green-100 text-green-700')}>{isPast ? staff.working + ' scheduled' : staff.working + ' working · ' + staff.need + ' needed'}</span>
         {punches && punches.date === date && !punches.error && punches.list.length > 0 && <span className="text-[11px] px-1.5 py-0.5 rounded-full font-semibold shrink-0 bg-emerald-50 text-emerald-800" title="Clocked in on Homebase today: on the clock now / punched at all">{punches.list.filter(p => p.open).length} on the clock · {punches.list.length} punched</span>}
+        {head ? <div className="w-full">{head}</div> : null}
       </div>
       <div className="mb-2.5 rounded-lg bg-app border border-line px-2.5 py-2">
         <div className="flex items-baseline justify-between text-[10px] uppercase tracking-wide text-muted font-semibold mb-1"><span>Labor KPI · hours</span><button onClick={() => setRatesOpen(true)} className="normal-case tracking-normal underline decoration-dotted hover:text-ink">Rates</button></div>

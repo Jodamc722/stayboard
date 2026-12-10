@@ -10,6 +10,7 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
 import { LeanList, LeanRow, LeanEmpty, Tag, Pill } from '@/components/lean'
+import { plainWrong, canDraft, fixHref, weakestByUnit } from '@/lib/properties-next'
 
 export type FixItem = {
   unitId: string; unitName: string; building: string
@@ -40,7 +41,10 @@ const UNITS_SHOWN = 12   // per group, before "show all"
 const GROUPS_SHOWN = 10
 
 export function FixNext({ items, buildings }: { items: FixItem[]; buildings: string[] }) {
-  const [mode, setMode] = useState<'fix' | 'unit'>('fix')
+  // BY UNIT FIRST (Lighthouse revamp PR 5): Bernadette's list is the units that need her, each with its weakest
+  // factor in plain words and one button. By fix stays one tap away.
+  const [mode, setMode] = useState<'fix' | 'unit'>('unit')
+  const [allUnits, setAllUnits] = useState(false)
   const [building, setBuilding] = useState('')
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [expandAll, setExpandAll] = useState<Set<string>>(new Set())
@@ -61,14 +65,7 @@ export function FixNext({ items, buildings }: { items: FixItem[]; buildings: str
   }, [scoped])
 
   // Ranked by unit: the single biggest win available on each unit, worst unit first.
-  const byUnit = useMemo(() => {
-    const m = new Map<string, FixItem>()
-    for (const it of scoped) {
-      const cur = m.get(it.unitId)
-      if (!cur || it.points > cur.points) m.set(it.unitId, it)
-    }
-    return Array.from(m.values()).sort((a, b) => b.points - a.points)
-  }, [scoped])
+  const byUnit = useMemo(() => weakestByUnit(scoped), [scoped])
 
   const totalPoints = Math.round(scoped.reduce((s, i) => s + i.points, 0))
   const unitsAffected = new Set(scoped.map(i => i.unitId)).size
@@ -77,7 +74,7 @@ export function FixNext({ items, buildings }: { items: FixItem[]; buildings: str
     <div>
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <div className="inline-flex rounded-xl border border-line bg-white p-0.5">
-          {(['fix', 'unit'] as const).map(m => (
+          {(['unit', 'fix'] as const).map(m => (
             <button key={m} onClick={() => setMode(m)}
               title={m === 'fix' ? 'One row per fix, with every unit that needs it' : 'One row per unit: its single biggest win'}
               className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${mode === m ? 'bg-brand-600 text-white' : 'text-muted hover:text-ink'}`}>
@@ -144,21 +141,22 @@ export function FixNext({ items, buildings }: { items: FixItem[]; buildings: str
       ) : (
         <>
           <LeanList>
-            {byUnit.slice(0, 50).map(u => {
-              const href = `/listings/${u.unitId}#${PANEL_FOR[u.pillar]}`
+            {byUnit.slice(0, allUnits ? byUnit.length : 50).map(u => {
+              const href = fixHref(u)
+              const draft = canDraft(u.pillar)
               return (
                 <LeanRow key={u.unitId}
-                  lead={<Tag tone={u.severity === 'bad' ? 'rose' : 'amber'} title="Optimize points this fix is worth">+{u.points.toFixed(1)}</Tag>}
+                  lead={<Tag tone={u.severity === 'bad' ? 'rose' : 'amber'} title="Optimize Score points this fix is worth">+{u.points.toFixed(1)}</Tag>}
                   name={<Link href={href} className="hover:text-brand-700">{u.unitName}</Link>}
                   meta={u.building}
-                  tags={<Tag title={u.note}>{u.label}</Tag>}
-                  actions={<Link href={href} title={`Open the ${PILLAR_LABEL[u.pillar]} panel`} className="inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[12px] font-semibold text-ink hover:border-ink/40 whitespace-nowrap min-h-[32px]">{fixAction(u.pillar, u.label)} <ArrowRight size={13} /></Link>}
+                  tags={<span className="text-[12px] text-ink/80 min-w-0">{plainWrong(u)}</span>}
+                  actions={<Link href={href} title={draft ? 'Opens the unit with new listing copy being drafted. Nothing changes in Guesty until you push it.' : `Open the ${PILLAR_LABEL[u.pillar]} panel`} className={'inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[12px] font-semibold whitespace-nowrap min-h-[32px] ' + (draft ? 'bg-ink text-white' : 'border border-line bg-white text-ink hover:border-ink/40')}>{draft ? 'Open the draft' : fixAction(u.pillar, u.label)} <ArrowRight size={13} /></Link>}
                 />
               )
             })}
           </LeanList>
           {byUnit.length > 50 && (
-            <p className="mt-2 text-[12px] text-muted">Top 50 of {byUnit.length} units — filter by building or switch to By fix.</p>
+            <p className="mt-2 text-[12px] text-muted">{allUnits ? byUnit.length + ' units.' : <>Top 50 of {byUnit.length} units. <button onClick={() => setAllUnits(true)} className="font-semibold text-brand-700 hover:underline">Show all</button></>}</p>
           )}
         </>
       )}

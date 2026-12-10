@@ -459,7 +459,10 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .lh-fade { animation: lh-fade .3s ease both; }
 @keyframes lh-progress { from { width: 0; } to { width: 100%; } }
 .lh-progress { width: 0; animation: lh-progress linear forwards; }
-@media (prefers-reduced-motion: reduce) { .lh-fade { animation: none; } .lh-progress { display: none; } }
+/* Bulletin screensaver: slow cross-fade between scenes (components/command/Screensaver). */
+@keyframes lh-saver-fade { 0% { opacity: 0; } 100% { opacity: 1; } }
+.lh-saver-fade { animation: lh-saver-fade 1.6s ease both; }
+@media (prefers-reduced-motion: reduce) { .lh-fade { animation: none; } .lh-progress { display: none; } .lh-saver-fade { animation: none; } }
 
 /* The alerts bell (components/HandoffAlerts) gives a small shake when something needs confirming. */
 @keyframes wiggle { 0%, 100% { transform: rotate(0); } 15% { transform: rotate(-14deg); } 30% { transform: rotate(12deg); } 45% { transform: rotate(-8deg); } 60% { transform: rotate(5deg); } 75% { transform: rotate(0); } }
