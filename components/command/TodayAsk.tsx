@@ -27,7 +27,7 @@ export function TodayAsk() {
       <form onSubmit={e => { e.preventDefault(); ask() }} className="flex items-center gap-2 rounded-xl border border-line bg-white px-3 py-2 focus-within:border-ink/40">
         <Sparkles size={16} className="text-brand-600 shrink-0" aria-hidden="true" />
         <input value={q} onChange={e => setQ(e.target.value)} maxLength={300} aria-label="Ask anything about today"
-          placeholder="Ask anything about today: who is late, what is at risk, draft a note to the team…"
+          placeholder="Ask anything about today: what’s running behind, what’s at risk, draft a note to the team…"
           className="flex-1 min-w-0 bg-transparent text-[13.5px] outline-none placeholder:text-muted" />
         <button type="submit" disabled={busy || q.trim().length < 3} className="inline-flex items-center gap-1 rounded-lg bg-ink text-white px-3 min-h-[32px] text-[12.5px] font-semibold disabled:opacity-40">
           {busy ? <Loader2 size={13} className="animate-spin" /> : null} Ask
@@ -44,7 +44,7 @@ export function TodayAsk() {
             <button onClick={() => { try { navigator.clipboard.writeText(ans.text); setCopied(true) } catch { /* no clipboard */ } }} aria-label="Copy the answer" title="Copy" className="shrink-0 p-1.5 rounded-md text-muted hover:text-ink">{copied ? <Check size={14} /> : <Copy size={14} />}</button>
             <button onClick={() => setAns(null)} aria-label="Close the answer" className="shrink-0 p-1.5 rounded-md text-muted hover:text-ink"><X size={14} /></button>
           </div>
-          <p className="mt-2 text-[11px] text-muted">From today’s numbers you can see. Nothing is sent; copy a draft to send it yourself.</p>
+          <p className="mt-2 text-[11px] text-muted">Based on the numbers you can see today. Nothing is sent; copy a draft to send it yourself.</p>
         </div>
       )}
     </section>

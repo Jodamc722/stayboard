@@ -122,10 +122,10 @@ export function buildNeeds(x: NeedsInput): Need[] {
     const trouble = c.status === 'late' || c.status === 'atRisk'
     if (!nobody && !trouble) continue
     const left = due - now
-    const at = c.arrivingAt ? 'an arrival at ' + hm12(due) : 'the 4 PM deadline'
+    const at = c.arrivingAt ? 'arrives ' + hm12(due) : 'ready by 4 PM'
     out.push({
       key: 'clean:' + c.taskId, desk: 'schedule',
-      what: nobody ? c.unit + ' has ' + at + ' and no cleaner assigned' : c.unit + ' clean is ' + (c.status === 'late' ? 'running late for ' : 'at risk for ') + at,
+      what: nobody ? c.unit + ': ' + at + ', no cleaner assigned yet' : c.unit + ': ' + at + ', clean ' + (c.status === 'late' ? 'running behind' : 'at risk'),
       next: nobody ? 'assign a cleaner' : 'check in with the cleaner or send help', who: 'Schedule lead',
       href: '/schedule', label: nobody ? 'Assign' : 'Open', assignTaskId: nobody ? c.taskId : undefined,
       guest: c.sameDay || c.arrivingAt ? 'arriving' : null,
@@ -136,7 +136,7 @@ export function buildNeeds(x: NeedsInput): Need[] {
   // Inspections: a big arrival today with nothing walking the unit.
   if (x.inspections.missingToday.length) {
     const u = x.inspections.missingToday
-    out.push({ key: 'insp:today', desk: 'plan', what: u.length === 1 ? u[0] + ' has a big arrival today and no inspection' : u.length + ' big arrivals today have no inspection (' + u.slice(0, 3).join(', ') + (u.length > 3 ? '…' : '') + ')',
+    out.push({ key: 'insp:today', desk: 'plan', what: u.length === 1 ? u[0] + ': big arrival today, no inspection yet' : u.length + ' big arrivals today have no inspection (' + u.slice(0, 3).join(', ') + (u.length > 3 ? '…' : '') + ')',
       next: 'create the inspection and assign it', who: 'Ops lead', href: '/plan', label: 'Open plan', guest: 'arriving', leftMin: Math.max(0, CLEAN_DEADLINE - now) })
   }
   if (x.inspections.nobody > 0) out.push({ key: 'insp:nobody', desk: 'plan', what: plural(x.inspections.nobody, 'inspection has', 'inspections have') + ' nobody on ' + (x.inspections.nobody === 1 ? 'it' : 'them'), next: 'assign an inspector', who: 'Ops lead', href: '/plan', label: 'Open plan', leftMin: Math.max(0, CLEAN_DEADLINE - now) })
@@ -145,32 +145,32 @@ export function buildNeeds(x: NeedsInput): Need[] {
   // Glitches: overdue ones, each with its rule-made next step (lib/glitch-next).
   for (const g of x.glitches) {
     if (!g.overdue || !g.next) continue
-    out.push({ key: 'gl:' + g.id, desk: 'glitches', what: g.unit + ': ' + g.issue + ' is past due', next: g.next.text, who: g.next.who,
+    out.push({ key: 'gl:' + g.id, desk: 'glitches', what: g.unit + ': ' + g.issue + ', past due', next: g.next.text, who: g.next.who,
       href: '/glitches?id=' + encodeURIComponent(g.id), label: 'Open', pastMin: Math.max(1, (g.dueDays || 0) * 1440) })
   }
-  if (x.refunds.n > 0) out.push({ key: 'refunds', desk: 'glitches', what: plural(x.refunds.n, 'refund is', 'refunds are') + ' waiting on approval' + (x.refunds.total > 0 ? ', ' + money(x.refunds.total) + ' total' : ''),
+  if (x.refunds.n > 0) out.push({ key: 'refunds', desk: 'glitches', what: plural(x.refunds.n, 'refund', 'refunds') + ' waiting on approval' + (x.refunds.total > 0 ? ', ' + money(x.refunds.total) + ' total' : ''),
     next: 'approve or send back', who: 'Manager', href: '/glitches', label: 'Review', leftMin: Math.max(0, 18 * 60 - now) })
 
   // Claims: past or within 3 days of the filing deadline.
   for (const c of x.claims) {
     if (c.daysLeft == null || c.daysLeft > 3) continue
     const past = c.daysLeft < 0
-    out.push({ key: 'claim:' + c.id, desk: 'claims', what: c.unit + ' claim ' + (past ? 'deadline passed ' + plural(-c.daysLeft, 'day', 'days') + ' ago' : c.daysLeft === 0 ? 'is due today' : 'is due in ' + plural(c.daysLeft, 'day', 'days')),
-      next: 'file it with the channel (' + c.stageLabel + ')', who: 'Guest team', href: '/claims/' + encodeURIComponent(c.id), label: 'Open claim',
+    out.push({ key: 'claim:' + c.id, desk: 'claims', what: c.unit + ': claim window ' + (past ? 'closed ' + plural(-c.daysLeft, 'day', 'days') + ' ago' : c.daysLeft === 0 ? 'closes today' : 'closes in ' + plural(c.daysLeft, 'day', 'days')),
+      next: past ? 'ask ' + c.stageLabel + ' whether they will still accept it' : 'file it with ' + c.stageLabel, who: 'Guest team', href: '/claims/' + encodeURIComponent(c.id), label: 'Open claim',
       pastMin: past ? -c.daysLeft * 1440 : null, leftMin: c.daysLeft === 0 ? Math.max(0, 24 * 60 - now) : null, later: c.daysLeft > 0 })
   }
 
   // Calls owed today (welcome + recovery are one desk).
   const owed = x.calls.welcomeOwed + x.calls.recoveryOwed
-  if (x.calls.loaded && owed > 0) out.push({ key: 'calls', desk: 'welcome-calls', what: plural(owed, 'guest call is', 'guest calls are') + ' owed today' + (x.calls.recoveryOwed ? ' (' + x.calls.recoveryOwed + ' recovery)' : ''),
+  if (x.calls.loaded && owed > 0) out.push({ key: 'calls', desk: 'welcome-calls', what: plural(owed, 'guest call', 'guest calls') + ' due today' + (x.calls.recoveryOwed ? ', ' + x.calls.recoveryOwed + ' of them ' + (x.calls.recoveryOwed === 1 ? 'a follow-up' : 'follow-ups') + ' after a problem' : ''),
     next: 'start the call list', who: 'Calls desk', href: '/welcome-calls', label: 'Start calls', guest: 'arriving', leftMin: Math.max(0, 18 * 60 - now) })
 
   // Unpaid: past the 48h grace, still open; in house or arriving today first.
   const unpaidHot = x.unpaid.filter(u => u.open && !u.inGrace && (u.bucket === 'in_house' || u.bucket === 'today'))
-  for (const u of unpaidHot) out.push({ key: 'unpaid:' + u.id, desk: 'reservations', what: u.unit + ' still owes ' + money(u.balance) + (u.bucket === 'in_house' ? ' and the guest is in the unit' : ' and arrives today'),
-    next: 'contact the guest for payment', who: 'Guest team', href: '/reservations/unpaid', label: 'Open', guest: u.bucket === 'in_house' ? 'in_house' : 'arriving', pastMin: 1 })
+  for (const u of unpaidHot) out.push({ key: 'unpaid:' + u.id, desk: 'reservations', what: u.unit + ': ' + money(u.balance) + ' still due, ' + (u.bucket === 'in_house' ? 'guest is in the unit' : 'guest arrives today'),
+    next: 'send the guest a friendly payment reminder', who: 'Guest team', href: '/reservations/unpaid', label: 'Open', guest: u.bucket === 'in_house' ? 'in_house' : 'arriving', pastMin: 1 })
   const unpaidWeek = x.unpaid.filter(u => u.open && !u.inGrace && u.bucket === 'week').length
-  if (unpaidWeek) out.push({ key: 'unpaid:week', desk: 'reservations', what: plural(unpaidWeek, 'stay this week has', 'stays this week have') + ' a balance past the 48h grace', next: 'chase payment', who: 'Guest team', href: '/reservations/unpaid', label: 'Open', later: true })
+  if (unpaidWeek) out.push({ key: 'unpaid:week', desk: 'reservations', what: plural(unpaidWeek, 'stay this week has', 'stays this week have') + ' a balance past the 48h grace', next: 'send a friendly payment reminder', who: 'Guest team', href: '/reservations/unpaid', label: 'Open', later: true })
 
   // The rest of the former tiles: a row only when something is due or overdue.
   if (x.notices.late > 0) out.push({ key: 'notices:late', desk: 'reservation-emails', what: plural(x.notices.late, 'front-desk notice is', 'front-desk notices are') + ' late', next: 'send them to the building', who: 'Guest team', href: '/reservation-emails', label: 'Open', guest: 'arriving', pastMin: 1 })

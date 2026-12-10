@@ -77,7 +77,7 @@ export async function POST(req: NextRequest) {
     const text = r.ok ? (r.data?.content || []).filter((c: any) => c?.type === 'text').map((c: any) => String(c.text || '')).join('').trim() : ''
     if (!text) return NextResponse.json({ ok: false, error: 'Could not answer that one right now.' }, { status: 502 })
     const answer = String(cleanText(text) || '').slice(0, 1500)
-    logLearning({ agent: 'eve', feature: 'today-ask', action: 'outcome', outcome: 'answered', proposed: answer.slice(0, 600), meta: { title: q.slice(0, 200), desks: ['schedule', 'maintenance', 'plan', 'glitches', 'claims', 'welcome-calls'].filter(can) } })
+    logLearning({ agent: 'eve', feature: 'today-ask', action: 'outcome', outcome: 'answered', proposed: answer.slice(0, 600), meta: { title: String(cleanText(q) || '').slice(0, 200), desks: ['schedule', 'maintenance', 'plan', 'glitches', 'claims', 'welcome-calls'].filter(can) } })
     return NextResponse.json({ ok: true, answer, asOf: day.generatedAt })
   } catch {
     return NextResponse.json({ ok: false, error: 'Could not answer that one right now.' }, { status: 502 })
