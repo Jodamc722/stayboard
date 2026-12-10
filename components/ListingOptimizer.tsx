@@ -53,7 +53,7 @@ export function ListingOptimizer({ listingId, name }: { listingId: string; name:
   const [pushKey, setPushKey] = useState<string | null>(null)
   const [sectionMsg, setSectionMsg] = useState<Record<string, string>>({})
 
-  async function generate(freshFeel = false) {
+  async function generate(freshFeel = false, steer?: string) {
     if (busy) return
     setWasRecreate(freshFeel)
     setOpen(true); setBusy(true); setError(null); setResult(null); setEdited(null); setPushedMsg(null); setSectionMsg({})
@@ -62,7 +62,7 @@ export function ListingOptimizer({ listingId, name }: { listingId: string; name:
     // The photo tool may never have been opened: ask the workspace to mount it, then hand off.
     if (freshFeel) { try { window.dispatchEvent(new CustomEvent('stay:mount-tab', { detail: { id: 'photos' } })); setTimeout(() => { try { window.dispatchEvent(new CustomEvent('stay:recreate-listing')) } catch { /* no-op */ } }, 600) } catch { /* no-op */ } }
     try {
-      const base = genPrompt.trim()
+      const base = (steer ?? genPrompt).trim()
       const instruction = freshFeel
         ? `RECREATE THIS LISTING WITH A COMPLETELY FRESH FEEL: write a brand-new title and all six sections from scratch using a different angle and structure than the current copy, so it reads like a fresh, new listing. KEEP THE HOUSE VOICE exactly as specified - a fresh take means new angles and new sentences, never a different voice — while staying 100% honest and accurate to this unit's real features (never invent anything).${base ? ' Also make sure to: ' + base : ''}`
         : (base || undefined)
@@ -104,6 +104,21 @@ export function ListingOptimizer({ listingId, name }: { listingId: string; name:
       setInclude(inc)
     } catch (e: any) { setError(e?.message || String(e)) } finally { setBusy(false) }
   }
+
+  // A DRAFT ONE CLICK AWAY (Lighthouse revamp PR 5). Properties → Fix next links here with ?draft=<the gap>, and the
+  // draft starts on open, steered at that gap. It is only a draft: nothing reaches Guesty until someone pushes it,
+  // exactly as with the button. The parameter is removed at once so a refresh does not run (and pay for) it again.
+  useEffect(() => {
+    try {
+      const u = new URL(window.location.href)
+      const gap = (u.searchParams.get('draft') || '').trim().slice(0, 120)
+      if (!gap) return
+      u.searchParams.delete('draft')
+      window.history.replaceState(null, '', u.pathname + (u.search || '') + u.hash)
+      generate(false, 'Fix this first, as Fix next found it: ' + gap + '. Change only what that needs; keep everything else as close to the current copy as you can.')
+    } catch { /* no window */ }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // 2026-09-08: the photo organizer proposes titles from what the photos prove; "Copy" there also
   // drops the title straight into this editor when a draft is open.
