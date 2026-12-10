@@ -31,7 +31,7 @@ function trackChips(t: OOTrack): TrackChip[] {
   const all = (n: number) => n >= t.owners
   const part = (n: number) => (t.owners > 1 ? `${n}/${t.owners}` : '')
   return [
-    { key: 'intro', name: 'Intro email', tone: t.intro ? 'ok' : 'no', detail: shortDay(t.intro), tip: t.intro ? 'Introductory email sent ' + shortDay(t.intro) : 'Introductory email not marked as sent' },
+    { key: 'intro', name: 'Intro email', tone: t.intro ? 'ok' : 'no', detail: shortDay(t.intro || t.introDraft || ''), tip: t.intro ? 'Introductory email sent ' + shortDay(t.intro) : t.introDraft ? 'Welcome email drafted for Jon to approve ' + shortDay(t.introDraft) : 'Introductory email not marked as sent' },
     { key: 'portal', name: 'Portal email', tone: all(t.invited) ? 'ok' : t.invited ? 'wait' : 'no', detail: all(t.invited) ? shortDay(t.invitedAt) : t.invited ? part(t.invited) : '', tip: all(t.invited) ? 'Owner-portal email sent ' + shortDay(t.invitedAt) : t.invited ? `Owner-portal email sent to ${t.invited} of ${t.owners} owners` : 'Owner-portal email not sent (Send invite)' },
     { key: 'signin', name: 'Signed in', tone: all(t.signedIn) ? 'ok' : t.signedIn || t.invited ? 'wait' : 'no', detail: all(t.signedIn) ? shortDay(t.seenAt) : t.signedIn ? part(t.signedIn) : '', tip: all(t.signedIn) ? 'Signed in to the portal, last ' + shortDay(t.seenAt) : t.signedIn ? `${t.signedIn} of ${t.owners} owners have signed in` : t.invited ? 'Portal email sent, not signed in yet' : 'Not signed in' },
     { key: 'home', name: 'Home', tone: t.home ? 'ok' : 'no', detail: '', tip: t.home ? 'Home details are in' : 'Home details not filled in yet' },
@@ -544,7 +544,7 @@ function IntroEmail({ rec, onRec }: { rec: Any; onRec?: (r: Any) => void }) {
     <section className={card}>
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <h2 className="font-serif text-[22px] leading-none text-ink">Introductory email</h2>
-        <span className={'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[12px] font-semibold mr-auto ' + (intro ? TRACK_TONE.ok : TRACK_TONE.no)}>{intro ? <Check size={12} className="text-emerald-600" /> : null}{intro ? 'Sent ' + shortDay(intro.at) + (intro.by ? ' by ' + intro.by.split('@')[0] : '') : 'Not sent yet'}</span>
+        <span className={'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[12px] font-semibold mr-auto ' + (intro ? TRACK_TONE.ok : TRACK_TONE.no)}>{intro ? <Check size={12} className="text-emerald-600" /> : null}{intro ? 'Sent ' + shortDay(intro.at) + (intro.by ? ' by ' + intro.by.split('@')[0] : '') : rec.introDraft ? 'Drafted for Jon ' + shortDay(rec.introDraft.at) + ', waiting for his OK' : 'Not sent yet'}</span>
         <div className="inline-flex rounded-full bg-app p-0.5 text-[12px] font-semibold">
           {(['sales', 'gm'] as const).map(k => <button key={k} type="button" onClick={() => setFrom(k)} className={'rounded-full px-3 py-1 ' + (from === k ? 'bg-white text-ink shadow-sm' : 'text-muted')}>From {k === 'sales' ? (rec.custom.sales.name.split(' ')[0] || 'sales') : (rec.custom.gm.name.split(' ')[0] || 'the GM')}</button>)}
         </div>
@@ -1017,7 +1017,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div className="space-y-6 min-w-0">
           {/* FIRST THINGS FIRST: the welcome email and the portal invite are how an onboarding starts, so they lead; once sent they fold to a line */}
-          {rec.custom.paperworkOnly ? null : <div className="oo-noprint"><Fold code={code} id="intro" title="Introductory email" done={!!rec.intro} summary={rec.intro ? 'Sent ' + shortDay(rec.intro.at) : 'Not sent yet'}><IntroEmail rec={rec} onRec={setRec} /></Fold></div>}
+          {rec.custom.paperworkOnly ? null : <div className="oo-noprint"><Fold code={code} id="intro" title="Introductory email" done={!!rec.intro} summary={rec.intro ? 'Sent ' + shortDay(rec.intro.at) : rec.introDraft ? 'Drafted for Jon ' + shortDay(rec.introDraft.at) : 'Not sent yet'}><IntroEmail rec={rec} onRec={setRec} /></Fold></div>}
           <div className="oo-noprint"><Fold code={code} id="portal" title="Owner’s portal account" done={!!rec.ownerAccess?.invitedAt} summary={rec.ownerAccess?.lastSeenAt || rec.ownerAccess?.activatedAt ? 'Signed in' : rec.ownerAccess?.invitedAt ? 'Invited ' + shortDay(rec.ownerAccess.invitedAt) + ', not signed in yet' : 'Not invited yet'}><InviteOwner rec={rec} onRec={setRec} /></Fold></div>
           {/* the units */}
           <Fold code={code} id="home" title={units.length > 1 ? units.length + ' units' : 'The home'} done={units.length > 0 && !!units[0].address} summary={units.length ? units.map((u, i) => [uLabel(i), u.bedrooms === 0 ? 'studio' : u.bedrooms + ' bed', u.bathrooms + ' bath', 'sleeps ' + u.guests].join(' · ')).slice(0, 2).join('  |  ') + (units.length > 2 ? '  | +' + (units.length - 2) + ' more' : '') : 'Not filled in yet'}>

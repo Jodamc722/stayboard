@@ -240,6 +240,9 @@ export type OORecord = {
   owners?: OOCoOwner[]
   /** The introductory email (from sales or the GM) is sent from a person's own mailbox, so the team marks it sent. */
   intro?: { at: string; by: string; from: 'sales' | 'gm' } | null
+  /** The welcome email the email intake wrote and left in Jon's Gmail drafts for him to approve (Jon, 2026-12-10).
+   *  Set once, so the intake never drafts it twice; `intro` is set when it is marked sent. */
+  introDraft?: { id: string; at: string; to: string; box: string; by: string } | null
   /** The email that asks the owner to book the onboarding call: sent on its own once the photos and the listing are
    *  done (lib/owner-onboard-callinvite), or by hand from the desk. */
   callInvite?: { at: string; to: string[]; by: string; error?: string } | null
@@ -251,6 +254,7 @@ export type OORecord = {
 // it), carried on the list's index row and on the team's view of a record.
 export type OOTrack = {
   /** when the introductory email was marked sent, '' if not */ intro: string
+  /** when the intake left the welcome email in Jon's drafts, '' if not */ introDraft?: string
   /** owners on the link, how many have been sent the owner-portal email, and the latest send */ owners: number; invited: number; invitedAt: string
   /** how many owners have signed in to the portal, and the latest visit */ signedIn: number; seenAt: string
   home: boolean
@@ -266,7 +270,7 @@ export function trackOf(r: OORecord): OOTrack {
   const touched = Object.values(r.marks || {}).some(Boolean) || Object.keys(r.counts || {}).length > 0
   const ask = r.custom
   return {
-    intro: r.intro?.at || '', owners: accs.length, invited: inv.length, invitedAt: latest(inv.map(a => a.auth?.invitedAt)),
+    intro: r.intro?.at || '', introDraft: r.introDraft?.at || '', owners: accs.length, invited: inv.length, invitedAt: latest(inv.map(a => a.auth?.invitedAt)),
     signedIn: si.length, seenAt: latest(si.map(a => a.auth?.lastSeenAt || a.auth?.activatedAt)),
     home: !!(r.home && String(r.home.address || '').trim()),
     inventory: ask.askSupplies === false ? 'na' : r.submittedAt || r.stock ? 'done' : touched ? 'started' : 'no',
