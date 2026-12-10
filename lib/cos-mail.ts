@@ -112,9 +112,10 @@ export async function scanCosMail(opts: { force?: boolean; by?: string; budgetMs
       const { text, parts } = read(m.payload)
       const threadId = String(m.threadId || '')
       const from = addressOf(h.from)
-      const rec: Routed = { id, at: new Date().toISOString(), from, subject: h.subject.slice(0, 160), line: '', replied: false }
+      const subject = scrub(h.subject).slice(0, 200)
+      const rec: Routed = { id, at: new Date().toISOString(), from, subject: subject.slice(0, 160), line: '', replied: false }
       const log = async (outcome: string, lane: string | null, taskId: string | null) => {
-        await db.from('mail_routed').insert({ id, sender: from, subject: h.subject.slice(0, 200), lane, task_id: taskId, outcome: outcome.slice(0, 200) }).then(() => null, () => null)
+        await db.from('mail_routed').insert({ id, sender: from, subject, lane, task_id: taskId, outcome: outcome.slice(0, 200) }).then(() => null, () => null)
       }
       const skip = skipReason(h, hdrs(m, 'Authentication-Results'), text)
       if (skip) { rec.line = 'left alone: ' + skip; await log(rec.line, null, null); state.handled.unshift(rec); done.push(rec); waiting--; await save(state, by); continue }
@@ -136,7 +137,8 @@ export async function scanCosMail(opts: { force?: boolean; by?: string; budgetMs
           // The onboarding intake (and its review) takes owners. It reads mail Jon forwards to jon+onboarding@.
           const atts: GmailAttachment[] = files.filter(f => /pdf/i.test(f.part.mimeType) || /\.pdf$/i.test(f.part.filename)).map(f => ({ filename: f.part.filename, content: f.bytes, contentType: 'application/pdf' }))
           const esc = (v: string) => String(v || '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' } as any)[c])
-          const fw = await sendGmail({ fromEmail: COS_MAILBOX, to: [ONBOARD_FORWARD], subject: 'Fwd: ' + h.subject.slice(0, 180), source: 'cos-mail',
+          // The original team sender is copied, so the intake and its answer reach the salesperson too (Security, PR 222).
+          const fw = await sendGmail({ fromEmail: COS_MAILBOX, to: [ONBOARD_FORWARD], cc: from && from !== COS_MAILBOX ? [from] : [], subject: 'Fwd: ' + h.subject.slice(0, 180), source: 'cos-mail',
             html: `<p>---------- Forwarded message ---------<br>From: ${esc(h.from)}<br>Subject: ${esc(h.subject)}</p><pre style="white-space:pre-wrap;font-family:inherit">${esc(text.slice(0, 20000))}</pre>`, attachments: atts })
           if (!fw.ok) throw new Error('the handoff could not be passed to onboarding: ' + String(fw.error || '').slice(0, 120))
           forwarded = true
