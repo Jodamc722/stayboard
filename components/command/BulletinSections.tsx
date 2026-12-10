@@ -57,8 +57,8 @@ export function FreshChip({ t, tv }: { t: TodayRes; tv?: boolean }) {
   )
 }
 
-export function BulletinSections({ t, lang, setLang, tv, canPost, onPost, posts, people }: {
-  t: TodayRes; lang: Lang; setLang?: (l: Lang) => void; tv?: boolean; canPost?: boolean; onPost?: () => void
+export function BulletinSections({ t, lang, setLang, tv, canPost, onPost, onLive, posts, people }: {
+  t: TodayRes; lang: Lang; setLang?: (l: Lang) => void; tv?: boolean; canPost?: boolean; onPost?: () => void; onLive?: () => void
   /** leader posts (EOTM, shout-outs, announcements, reviews) and open reminders, already rendered */
   posts?: ReactNode
   /** quote of the day, rendered by the caller (a leader's quote post or the house list) */
@@ -73,7 +73,7 @@ export function BulletinSections({ t, lang, setLang, tv, canPost, onPost, posts,
   return (
     <div className={tv ? 'space-y-8' : 'space-y-6'}>
       {/* 1. header */}
-      <header className="flex flex-wrap items-end gap-x-4 gap-y-2">
+      <header className={"flex flex-wrap items-end gap-x-4 gap-y-2" + (tv ? "" : " pr-10")}>
         <div className="min-w-0">
           <div className={'lh-display ' + (tv ? 'text-[52px]' : 'text-[30px]') + ' leading-[1.05] text-ink'}>{L(g, lang)}</div>
           {!tv && <div className="text-[13px] text-muted">{L(g, lang === 'es' ? 'en' : 'es')}</div>}
@@ -86,6 +86,7 @@ export function BulletinSections({ t, lang, setLang, tv, canPost, onPost, posts,
             {(['en', 'es'] as Lang[]).map(l => <button key={l} onClick={() => setLang(l)} aria-pressed={lang === l} className={'px-2.5 h-7 ' + (lang === l ? 'bg-ink text-white' : 'text-muted hover:text-ink')}>{l.toUpperCase()}</button>)}
           </div>
         )}
+        {!tv && onLive && <button onClick={onLive} className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 h-7 text-[12px] font-semibold text-ink hover:border-ink/40"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />Live</button>}
         {!tv && canPost && onPost && <button onClick={onPost} className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 h-7 text-[12px] font-semibold text-ink hover:border-ink/40">+ Post</button>}
       </header>
 
