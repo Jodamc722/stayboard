@@ -11,7 +11,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { etDay } from '@/lib/bulletin'
 import { etStartMs, guestFirst } from '@/lib/bulletin-today'
 import { awaitingSet } from '@/lib/response-times'
-import { callStats, notCalledBack, answeredBy, messageStats, peopleNow, liveTone, type CallRow, type OpenTask } from '@/lib/bulletin-live'
+import { callStats, notCalledBack, answeredBy, messageStats, peopleNow, liveTone, replyGapsToday, type CallRow, type DayTask } from '@/lib/bulletin-live'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -44,15 +44,19 @@ export async function GET() {
   const safe = <T,>(p: PromiseLike<T>, fb: T) => Promise.resolve(p).then(r => r, () => fb)
   const count = (q: any) => safe(q, { count: null } as any).then((r: any) => (typeof r?.count === 'number' ? r.count : null))
 
-  const [callsR, waiting, convR, inN, outN, tasksR, runsR, hb] = await Promise.all([
+  const [callsR, waiting, convR, inN, outN, tasksR, runsR, hb, staffR, msgsR] = await Promise.all([
     safe(sb.from('talkroute_calls').select('id,direction,result,call_at,external_number,caller_name,reservation_id,events').gte('call_at', iso(t0)).order('call_at', { ascending: false }).limit(2000), { data: [] }),
     safe(awaitingSet({ db: sb, now }), null as any),
     safe(sb.from('conversation_response').select('last_guest_at,last_host_at,human_first_ms,sla_due_at,awaiting').gte('last_guest_at', iso(t0)).limit(3000), { data: [] }),
     count(sb.from('guesty_messages').select('id', { count: 'exact', head: true }).eq('sender', 'guest').gte('sent_at', iso(t0))),
     count(sb.from('guesty_messages').select('id', { count: 'exact', head: true }).eq('sender', 'host').eq('is_automated', false).gte('sent_at', iso(t0))),
-    safe(sb.from('breezeway_tasks_sync').select('reference_property_id,name,status,started_at,finished_at,assignees').eq('scheduled_date', today).not('started_at', 'is', null).is('finished_at', null).limit(500), { data: [] }),
+    // ALL of today's tasks, not only the open one, and never a deleted one (Bulletin audit, 2026-12-10).
+    safe(sb.from('breezeway_tasks_sync').select('reference_property_id,name,status,started_at,finished_at,assignees').eq('scheduled_date', today).neq('status', 'deleted').limit(1500), { data: [] }),
     safe(sb.from('automation_runs').select('name,ran_at').in('name', ['talkroute-sync', 'guest-comms', 'breezeway-tasks']).eq('ok', true).gte('ran_at', iso(now - 2 * 86400000)).order('ran_at', { ascending: false }).limit(60), { data: [] }),
     homebaseNow(today).catch(() => null),
+    safe(sb.from('staff').select('name,agency,active'), { data: [] }),
+    // Today's guest and host messages, for today's reply times (human_first_ms is a thread's first-ever reply).
+    safe(sb.from('guesty_messages').select('conversation_id,sender,is_automated,sent_at').gte('sent_at', iso(t0 - 12 * 3600_000)).in('sender', ['guest', 'host']).order('sent_at').limit(8000), { data: [] }),
   ])
 
   const calls = ((callsR.data || []) as any[]).map(c => ({ ...c, events: Array.isArray(c.events) ? c.events : [] })) as CallRow[]
@@ -60,7 +64,7 @@ export async function GET() {
 
   // guest first names (missed calls, waiting threads) and unit names
   const resIds = Array.from(new Set([...calls.map(c => c.reservation_id), ...wrows.map(r => r.reservation_id)].filter(Boolean) as string[])).slice(0, 300)
-  const openTasks = ((tasksR.data || []) as any[]).filter(t => !/^deleted$/i.test(String(t.status || '')))
+  const openTasks = ((tasksR.data || []) as any[]).filter(t => !/^deleted$/i.test(String(t.status || '').trim()))
   const lids = Array.from(new Set([...wrows.map(r => r.listing_id), ...openTasks.map(t => t.reference_property_id)].filter(Boolean).map(String))).slice(0, 300)
   const [resR, lsR] = await Promise.all([
     resIds.length ? safe(sb.from('guesty_reservations').select('id,guest_name').in('id', resIds), { data: [] }) : { data: [] },
@@ -74,10 +78,15 @@ export async function GET() {
   const waits = wrows.map(r => ({ unit: unit[String(r.listing_id)] || 'A unit', guest: (r.reservation_id && first[r.reservation_id]) || 'Guest', waitMin: Math.max(0, Math.round((now - Date.parse(String(r.awaiting_since || r.last_guest_at))) / 60000)), overdue: !!r.overdue }))
     .sort((a, b) => b.waitMin - a.waitMin)
 
-  const tasks: OpenTask[] = []
-  for (const t of openTasks) for (const p of (Array.isArray(t.assignees) ? t.assignees : [])) if (p?.name) tasks.push({ assignee: String(p.name), name: String(t.name || 'Task').slice(0, 60), unit: unit[String(t.reference_property_id)] || 'a unit', started_at: String(t.started_at) })
+  // One person per Breezeway assignee id; Homebase joins by name until training_people.breezeway_id exists.
+  const tasks: DayTask[] = []
+  for (const t of openTasks) for (const p of (Array.isArray(t.assignees) ? t.assignees : [])) if (p?.name) tasks.push({ assigneeId: p.id != null ? String(p.id) : null, assignee: String(p.name), name: String(t.name || 'Task').slice(0, 60), unit: unit[String(t.reference_property_id)] || 'a unit', status: t.status, started_at: t.started_at || null, finished_at: t.finished_at || null })
   let same: ((a: string, b: string) => boolean) | undefined
   try { same = (await import('@/lib/homebase')).nameMatches } catch { /* the simple matcher */ }
+  // Agency crews share Breezeway accounts: one "<Agency> team" card each.
+  const agencies = ((staffR as any).data || []).filter((r: any) => r?.agency && r.active !== false).map((r: any) => ({ name: String(r.name || ''), agency: String(r.agency) }))
+  const { agencyLabel } = await import('@/lib/bulletin-today')
+  const agencyOf = (n: string) => { const hit = agencies.find((a: any) => a.name && (same || ((x: string, y: string) => x.toLowerCase() === y.toLowerCase()))(a.name, n)); return hit ? agencyLabel(hit.agency) : null }
 
   const runs = (runsR.data || []) as any[]
   const lastRun = (n: string) => runs.find(r => r.name === n)?.ran_at || null
@@ -89,8 +98,8 @@ export async function GET() {
     phones: { ...callStats(calls, now), notCalledBack: notCalledBack(calls, first, now).slice(0, 8), answeredBy: answeredBy(calls).slice(0, 8) },
     messages: {
       waiting: waits.length, oldestWaitMin: waits[0]?.waitMin ?? null, list: waits.slice(0, 8), truncated: !!waiting?.truncated,
-      ...messageStats((convR.data || []) as any[], t0, now), inToday: inN, outToday: outN,
+      ...messageStats((convR.data || []) as any[], t0, now, replyGapsToday(((msgsR as any).data || []) as any[], t0)), inToday: inN, outToday: outN,
     },
-    people: { rows: peopleNow({ tasks, punches: hb?.punches || [], shifts: hb?.shifts || [] }, now, same), homebaseOk: hb?.ok !== false },
+    people: { rows: peopleNow({ tasks, punches: hb?.punches || [], shifts: hb?.shifts || [], agencyOf }, now, same), homebaseOk: hb?.ok !== false },
   })
 }
