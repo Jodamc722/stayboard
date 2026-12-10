@@ -156,8 +156,11 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
   const reminders = data?.haveTo || []
   const viewingPost = viewing ? data?.posts.find(x => x.id === viewing) : null
 
+  // LIVE MODE (Jon, 2026-12-09): its own window so it can be dragged to a second monitor. Leaders only.
+  const openLive = () => { try { window.open('/bulletin/live', 'lh-live', 'popup,width=1600,height=900') } catch { /* blocked */ } }
   return (
     <>
+      <div className="relative">
       <button ref={bandRef} type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open}
         onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}
         className="w-full text-left rounded-2xl border border-line bg-white px-3.5 py-2.5 sm:h-[72px] flex flex-wrap sm:flex-nowrap items-center gap-x-5 gap-y-2 hover:border-ink/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ink">
@@ -173,7 +176,10 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
         <div className="basis-full sm:basis-auto flex-1 min-w-0 text-[13px] text-ink/85 truncate" aria-live="polite">
           {line ? <span key={line.key} className="lh-fade">{line.text}</span> : <span className="text-muted">{es ? 'Ver el tablero completo' : 'See the full board'}</span>}
         </div>
+        {canPost && <span className="hidden sm:block w-14 shrink-0" aria-hidden />}
       </button>
+      {canPost && <button type="button" onClick={openLive} title="Open Live mode in its own window" className="absolute right-3 top-3 sm:top-1/2 sm:-translate-y-1/2 inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2 h-7 text-[12px] font-semibold text-ink hover:border-ink/40"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />Live</button>}
+      </div>
 
       {open && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-start sm:items-center justify-center p-0 sm:p-6" onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
@@ -187,7 +193,7 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
             ) : composing && data ? (
               <Composer data={{ ...data, reviews: cq.data?.reviews ?? data.reviews, people: cq.data?.people ?? data.people }} loadingLists={!cq.data && !cq.error} initial={composing} onClose={() => setComposing(null)} onPost={async p => { await act({ action: 'create', post: p }); setComposing(null) }} onAct={act} />
             ) : t ? (
-              <BulletinSections t={t} lang={lang} setLang={setLang} canPost={canPost} onPost={() => setComposing('eotm')}
+              <BulletinSections t={t} lang={lang} setLang={setLang} canPost={canPost} onPost={() => setComposing('eotm')} onLive={canPost ? openLive : undefined}
                 people={quote ? <div className="sm:col-span-2"><PostSlide p={quote} me={me} canPost={canPost} act={act} onFrame={setFraming} onOpen={x => setViewing(x.id)} /></div>
                   : data?.quote?.q ? <div className="sm:col-span-2"><AutoQuote q={data.quote} /></div> : null}
                 posts={(shown.length || reminders.length) ? (
