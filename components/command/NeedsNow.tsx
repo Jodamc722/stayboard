@@ -3,6 +3,8 @@
 // lib/today-needs.ts decide the rows and their order; this draws them. Eight rows, then "Show N more".
 // Each row: a badge (NOW / TODAY / SOON), what is wrong, "Next step: … · who", one button. An
 // unassigned clean is assigned right here; everything else opens its desk.
+// FOLDED (Jon, 2026-12-10, Today restore): on Today it sits under the 15 tiles as one line, "N items need
+// someone", and opens on a tap.
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { ChevronDown, ChevronUp, UserPlus } from 'lucide-react'
@@ -21,15 +23,25 @@ const DESK_HOME: Record<Desk, string> = {
 }
 const BTN = 'inline-flex items-center gap-1 rounded-lg px-3 min-h-[34px] text-[12.5px] font-semibold whitespace-nowrap'
 
-export function NeedsNow({ needs, roster, canAssign, onChanged, loading }: { needs: Need[]; roster: Roster[]; canAssign: boolean; onChanged: () => void; loading?: boolean }) {
+export function NeedsNow({ needs, roster, canAssign, onChanged, loading, folded }: { needs: Need[]; roster: Roster[]; canAssign: boolean; onChanged: () => void; loading?: boolean; folded?: boolean }) {
   const acc = useAccess()
   const [all, setAll] = useState(false)
+  const [shut, setShut] = useState(!!folded)
   const [assign, setAssign] = useState<string | null>(null)
   const { rows, more } = useMemo(() => rankNeeds(needs, d => acc.atLeast(d, 'view'), 8), [needs, acc])
   const shown = all ? rows.concat(more) : rows
+  const total = rows.length + more.length
+  if (shut) return (
+    <button id="needs-now" onClick={() => setShut(false)} aria-expanded={false}
+      className="mt-3 w-full text-left rounded-2xl border border-line bg-white shadow-soft px-4 py-2.5 text-[13px] font-semibold text-ink hover:border-ink/40 inline-flex items-center gap-2">
+      <ChevronDown size={14} className="text-muted" />
+      {total ? `${total} item${total === 1 ? '' : 's'} need${total === 1 ? 's' : ''} someone` : (loading ? 'Reading the day…' : 'Nothing needs someone right now')}
+    </button>
+  )
   return (
     <section id="needs-now" className="mt-3 scroll-mt-4 rounded-2xl border border-line bg-white shadow-soft">
       <div className="px-4 py-3 border-b border-line flex items-center gap-2 flex-wrap">
+        {folded && <button onClick={() => setShut(true)} aria-label="Fold" className="text-muted hover:text-ink"><ChevronUp size={14} /></button>}
         <h2 className="text-[14px] font-bold text-ink">Needs you now</h2>
         {rows.length + more.length > 0 && <span className="text-[12px] font-bold tabular-nums text-muted">{rows.length + more.length}</span>}
         <span className="ml-auto text-[11.5px] text-muted">Guest in the unit or arriving first, then past due, then time left</span>
