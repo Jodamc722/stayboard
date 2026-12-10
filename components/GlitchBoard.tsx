@@ -19,6 +19,7 @@ import { RefundTraining, TeachFromGlitch } from './RefundTraining'
 import { useAccess } from '@/lib/useAccess'
 import { nextStep, nextLine } from '@/lib/glitch-next'
 import { isOpenGlitch } from '@/lib/glitch-count'
+import { isQuestion } from '@/lib/glitch-ask'
 import { SYSTEMS, RESOLUTIONS, systemOf } from '@/lib/task-categories'
 
 type Glitch = {
@@ -259,6 +260,9 @@ export function GlitchBoard({ onReports }: { onReports?: (tab: 'report' | 'histo
   const [heard, setHeard] = useState(0)
   const [eveKey, setEveKey] = useState(0)
   const [loadedAt, setLoadedAt] = useState('')
+  // THE ASK BOX (revamp PR 1b): a question in the search is answered and the board filters to its cards.
+  const [ask, setAsk] = useState<{ q: string; answer: string; ids: string[] } | null>(null)
+  const [asking, setAsking] = useState(false)
   // The Closed lane is folded to a rail until someone opens it (remembered on this browser).
   const [closedOpen, setClosedOpen] = useState(false)
   useEffect(() => { try { if (window.localStorage.getItem('lh:glitches:closedOpen') === '1') setClosedOpen(true) } catch { /* no storage: folded */ } }, [])
@@ -352,15 +356,29 @@ export function GlitchBoard({ onReports }: { onReports?: (tab: 'report' | 'histo
   // for a specific property on a specific date"). Property is the building from the listing (the
   // unit's first word when the listing is unknown); the date is the day it was reported (Eastern),
   // or the incident date when that is what you are looking for. From/to, so one day or a range.
-  const needle = q.trim().toLowerCase()
+  const runAsk = async () => {
+    const question = q.trim()
+    setAsking(true); setErr('')
+    try {
+      const r = await fetch('/api/glitches/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q: question }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok || !j.ok) setErr(j.error || 'Could not answer that.')
+      else setAsk({ q: question, answer: String(j.answer || ''), ids: Array.isArray(j.ids) ? j.ids.map(String) : [] })
+    } catch (e: any) { setErr(String(e?.message || e)) } finally { setAsking(false) }
+  }
+  const questioning = isQuestion(q)
+  const askOn = !!ask && ask.q === q.trim()
+  // A question is not a search term: while one is typed the cards stay put until Enter asks it.
+  const needle = questioning ? '' : q.trim().toLowerCase()
   const propOf = (g: Glitch) => (g.listing_id && bldgOf[g.listing_id]) || String(g.unit || '').trim().split(/[\s\-–#/]+/)[0] || ''
   const props = useMemo(() => Array.from(new Set(glitches.map(propOf).filter(Boolean))).sort((a, b) => a.localeCompare(b)), [glitches, bldgOf])
   const dayOf = (g: Glitch) => dateBy === 'incident' ? String(g.incident_date || '').slice(0, 10) : etDay(g.created_at)
   const baseRows = (market === 'all' ? glitches : glitches.filter(g => g.market === market))
     .filter(g => !needle || [g.unit, g.overview, g.guest_name, g.guest_email, g.guest_phone, g.reservation_id, g.reported_by, g.category, g.assignee].some(v => String(v || '').toLowerCase().indexOf(needle) >= 0))
     .filter(g => !prop || propOf(g) === prop)
+    .filter(g => !askOn || ask!.ids.indexOf(g.id) >= 0)
     .filter(g => { if (!dFrom && !dTo) return true; const d = dayOf(g); if (!d) return false; return (!dFrom || d >= dFrom) && (!dTo || d <= dTo) })
-  const filtering = !!(needle || prop || dFrom || dTo)
+  const filtering = !!(needle || prop || dFrom || dTo || askOn)
   const markets = ['all', 'Miami', 'Broward', 'North', 'Vendor']
   // WHO HOLDS WHAT, AND WHAT IS LATE — counted over the cards in play that the filters above leave,
   // so a chip's number is the number of cards it shows. Names are matched ignoring case and doubled
@@ -526,7 +544,8 @@ export function GlitchBoard({ onReports }: { onReports?: (tab: 'report' | 'histo
         })()}
         <span className="relative flex-1 min-w-[140px] sm:flex-none">
           <Search size={11} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted" />
-          <input ref={searchRef} value={q} onChange={e => setQ(e.target.value)} title="Search — press / to jump here" placeholder="Guest, unit, reservation…"
+          <input ref={searchRef} value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && questioning) { e.preventDefault(); runAsk() } }}
+            title="Search, or ask a question and press Enter — press / to jump here" placeholder="Guest, unit, or ask a question…"
             className="text-[12px] py-1 pl-6 pr-2 rounded-lg border border-line bg-white w-full sm:w-[220px]" />
         </span>
         <span className="relative">
@@ -578,6 +597,16 @@ export function GlitchBoard({ onReports }: { onReports?: (tab: 'report' | 'histo
         ) : null}
       </div>
       {err && <div className="text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 mb-3">{err}</div>}
+      {questioning && !askOn ? (
+        <div className="mb-3 text-[12px] text-muted px-1">{asking ? 'Looking through the glitches…' : 'Press Enter to ask.'}</div>
+      ) : null}
+      {askOn ? (
+        <div className="mb-3 rounded-2xl border border-brand-200 bg-brand-50/50 px-3.5 py-2.5 flex items-start gap-2.5">
+          <Search size={14} className="text-brand-700 mt-0.5 shrink-0" />
+          <p className="text-[13px] leading-snug text-ink flex-1">{ask!.answer} <span className="text-muted">· {ask!.ids.length} card{ask!.ids.length === 1 ? '' : 's'} below</span></p>
+          <button onClick={() => { setAsk(null); setQ('') }} className="text-[12px] font-semibold text-brand-800 hover:underline shrink-0">Show all</button>
+        </div>
+      ) : null}
       {/* THE SUMMARY ON TOP (revamp PR 1): replaces the "possible issues" strip and the refunds strip.
           Rendered after the board, never waited on. */}
       <GlitchSummary heard={heard} onAdd={() => setEveKey(k => k + 1)} refunds={canApprove ? toApprove.refunds : []} onRefund={id => { setRefundFor(id); setOpen(id) }} stamp={glitches.length + ':' + loadedAt} />
