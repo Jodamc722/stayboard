@@ -212,7 +212,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
         return <Scene title="People on today">
           <Nums items={[[n('working'), 'working'], [n('available'), 'available'], [n('break') + n('not_in'), 'on break or not in'], [n('done'), 'done for the day']]} />
           <ul className="mt-8 grid lg:grid-cols-2 gap-x-10 gap-y-2 text-[clamp(16px,1.7vw,24px)]">
-            {rows.filter(r => r.status !== 'done').slice(0, 10).map(r => <li key={r.name} className="truncate"><span className="font-semibold">{r.team ? r.name : r.name.split(/\s+/)[0]}</span> <span className="text-white/55">· {r.detail}{r.status === 'working' && r.minutes != null ? ' · ' + mins(r.minutes) : ''}</span></li>)}
+            {rows.filter(r => r.status !== 'done').slice(0, 10).map(r => <li key={r.name} className="truncate"><span className="font-semibold">{r.team ? r.name : r.name.split(/\s+/)[0]}</span> <span className="text-white/55">· {wall(r.detail, 140)}{r.status === 'working' && r.minutes != null ? ' · ' + mins(r.minutes) : ''}</span></li>)}
           </ul>
           <div className="mt-4 text-[clamp(12px,1.1vw,16px)] text-white/40">Tasks: Breezeway, up to 30 min behind{bz?.at ? ' (synced ' + hm(bz.at) + ')' : ''}. Shifts and punches: Homebase.</div>
         </Scene>

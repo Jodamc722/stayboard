@@ -11,6 +11,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { etDay } from '@/lib/bulletin'
 import { etStartMs, guestFirst } from '@/lib/bulletin-today'
 import { awaitingSet } from '@/lib/response-times'
+import { cleanText } from '@/lib/api-v1-text'
 import { callStats, notCalledBack, answeredBy, messageStats, peopleNow, liveTone, replyGapsToday, type CallRow, type DayTask } from '@/lib/bulletin-live'
 
 export const dynamic = 'force-dynamic'
@@ -80,7 +81,7 @@ export async function GET() {
 
   // One person per Breezeway assignee id; Homebase joins by name until training_people.breezeway_id exists.
   const tasks: DayTask[] = []
-  for (const t of openTasks) for (const p of (Array.isArray(t.assignees) ? t.assignees : [])) if (p?.name) tasks.push({ assigneeId: p.id != null ? String(p.id) : null, assignee: String(p.name), name: String(t.name || 'Task').slice(0, 60), unit: unit[String(t.reference_property_id)] || 'a unit', status: t.status, started_at: t.started_at || null, finished_at: t.finished_at || null })
+  for (const t of openTasks) for (const p of (Array.isArray(t.assignees) ? t.assignees : [])) if (p?.name) tasks.push({ assigneeId: p.id != null ? String(p.id) : null, assignee: String(p.name), name: String(cleanText(String(t.name || 'Task').slice(0, 60)) || 'Task'), unit: unit[String(t.reference_property_id)] || 'a unit', status: t.status, started_at: t.started_at || null, finished_at: t.finished_at || null })
   let same: ((a: string, b: string) => boolean) | undefined
   try { same = (await import('@/lib/homebase')).nameMatches } catch { /* the simple matcher */ }
   // Agency crews share Breezeway accounts: one "<Agency> team" card each.
