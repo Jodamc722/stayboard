@@ -119,9 +119,15 @@ export function pickRules(rules: HouseRule[], ask: RuleAsk): HouseRule[] {
   // (lib/eve/practice-rules topicOf) is in the running even when no word matches.
   const askTopic = ask.guestFacing ? topicOf(ask.text) : 'other'
   const scored: { r: HouseRule; s: number }[] = []
+  // Rules learned for this agent apply whatever the words, but take at most half the cap (Trainer review,
+  // 2026-12-10), heaviest then newest first, so they never push every relevant house rule out.
   const mine = new Set((ask.agents || []).map(a => a.toLowerCase()))
+  const cap = Math.max(1, ask.cap || 8)
+  const pinned = pool.filter(r => r.agent && mine.has(r.agent.toLowerCase()))
+    .sort((a, b) => b.weight - a.weight || b.updatedAt.localeCompare(a.updatedAt)).slice(0, Math.max(1, Math.floor(cap / 2)))
+  const pinnedIds = new Set(pinned.map(r => r.id))
   for (const r of pool) {
-    if (r.agent && mine.has(r.agent.toLowerCase())) { scored.push({ r, s: 100 + Math.min(10, r.weight) }); continue }
+    if (pinnedIds.has(r.id)) continue
     const shared = (wordsOf.get(r.id) || []).filter(w => q.has(w))
     const sameTopic = askTopic !== 'other' && topicOf(r.text) === askTopic
     if (!shared.length && !sameTopic) continue
@@ -135,7 +141,7 @@ export function pickRules(rules: HouseRule[], ask: RuleAsk): HouseRule[] {
     s *= 0.6 + Math.min(10, r.weight) / 20
     scored.push({ r, s })
   }
-  return scored.sort((a, b) => b.s - a.s || b.r.weight - a.r.weight).slice(0, Math.max(1, ask.cap || 8)).map(x => x.r)
+  return pinned.concat(scored.sort((a, b) => b.s - a.s || b.r.weight - a.r.weight).slice(0, cap - pinned.length).map(x => x.r))
 }
 
 export async function houseRulesFor(ask: RuleAsk): Promise<HouseRule[]> {
