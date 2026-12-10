@@ -533,6 +533,12 @@ function IntroEmail({ rec, onRec }: { rec: Any; onRec?: (r: Any) => void }) {
           {(['sales', 'gm'] as const).map(k => <button key={k} type="button" onClick={() => setFrom(k)} className={'rounded-full px-3 py-1 ' + (from === k ? 'bg-white text-ink shadow-sm' : 'text-muted')}>From {k === 'sales' ? (rec.custom.sales.name.split(' ')[0] || 'sales') : (rec.custom.gm.name.split(' ')[0] || 'the GM')}</button>)}
         </div>
       </div>
+      {rec.intakeReview?.lines?.length ? (
+        <div className={'mb-3 rounded-xl border px-3 py-2 text-[12.5px] leading-relaxed ' + (rec.intakeReview.held ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-line bg-app text-ink')}>
+          <p className="font-semibold">{rec.intakeReview.held ? 'Held by the intake review: check these before sending' : 'The intake review noticed'}</p>
+          <ul className="mt-1 list-disc pl-5">{rec.intakeReview.lines.map((l: string, i: number) => <li key={i}>{l}</li>)}</ul>
+        </div>
+      ) : null}
       <p className={lab}>To</p><p className="text-[13.5px] text-ink">{to || <span className="text-muted">Add the owner’s email above</span>}</p>
       {cc ? <><p className={lab + ' mt-3'}>Cc</p><div className="flex flex-wrap items-center gap-2"><p className="text-[13px] text-ink mr-auto break-all">{cc}</p><CopyBtn text={cc} label="Copy cc" small /></div></> : null}
       <p className={lab + ' mt-3'}>Subject</p>
@@ -1029,7 +1035,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div className="space-y-6 min-w-0">
           {/* FIRST THINGS FIRST: the welcome email and the portal invite are how an onboarding starts, so they lead; once sent they fold to a line */}
-          {rec.custom.paperworkOnly ? null : <div className="oo-noprint"><Fold code={code} id="intro" title="Introductory email" done={!!rec.intro} summary={rec.intro ? 'Sent ' + shortDay(rec.intro.at) : rec.introDraft ? 'Drafted for Jon ' + shortDay(rec.introDraft.at) : 'Not sent yet'}><IntroEmail rec={rec} onRec={setRec} /></Fold></div>}
+          {rec.custom.paperworkOnly ? null : <div className="oo-noprint"><Fold code={code} id="intro" title="Introductory email" done={!!rec.intro} summary={rec.intro ? 'Sent ' + shortDay(rec.intro.at) : rec.introDraft ? 'Drafted for Jon ' + shortDay(rec.introDraft.at) : rec.intakeReview?.held ? 'Held: ' + rec.intakeReview.lines.length + ' to check' : 'Not sent yet'}><IntroEmail rec={rec} onRec={setRec} /></Fold></div>}
           <div className="oo-noprint"><Fold code={code} id="portal" title="Owner’s portal account" done={!!rec.ownerAccess?.invitedAt} summary={rec.ownerAccess?.lastSeenAt || rec.ownerAccess?.activatedAt ? 'Signed in' : rec.ownerAccess?.invitedAt ? 'Invited ' + shortDay(rec.ownerAccess.invitedAt) + ', not signed in yet' : 'Not invited yet'}><InviteOwner rec={rec} onRec={setRec} /></Fold></div>
           {/* the units */}
           <Fold code={code} id="home" title={units.length > 1 ? units.length + ' units' : 'The home'} done={units.length > 0 && !!units[0].address} summary={units.length ? units.map((u, i) => [uLabel(i), u.bedrooms === 0 ? 'studio' : u.bedrooms + ' bed', u.bathrooms + ' bath', 'sleeps ' + u.guests].join(' · ')).slice(0, 2).join('  |  ') + (units.length > 2 ? '  | +' + (units.length - 2) + ' more' : '') : 'Not filled in yet'}>

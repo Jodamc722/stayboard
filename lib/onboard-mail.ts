@@ -16,7 +16,9 @@ import { textOf } from './anthropic-text'
 import { modelPairFor } from './ai-models'
 import { readRecord, saveRecord, createRecord, listRecords, cleanOwners } from './owner-onboard-server'
 import { sendNewOwnerNote, noteOnce } from './owner-onboard-mail'
-import { draftWelcomeForJon } from './owner-onboard-introdraft'
+import { draftWelcomeForJon, tellJonHeld } from './owner-onboard-introdraft'
+import { reviewIntake, findingLines } from './onboard-intake-review'
+import { reviewData } from './onboard-intake-data'
 import { uploadAgreementBytes } from './owner-onboard-files'
 import { siteOrigin } from './site-origin'
 import { introEmail } from './owner-onboard'
@@ -25,7 +27,7 @@ import type { MailHeaders, MailPart } from './clean-invoice-mail-rules'
 import { mailText, threadText, type ThreadMsg } from './mail-review-rules'
 import {
   ONBOARD_ADDRESS, ONBOARD_MAILBOX, MAX_PER_DAY, INTAKE_PROMPT, EMPTY_ONBOARD_STATE, cleanOnboardState, skipReason, parseIntake, missingOf,
-  answerRecipients, answerSubject, answerHtml, firstName, addressOf, introCc, introHtml, readyForIntro, likelyDupes, decideRecord, type DupRow, type Intake, type Handled, type OnboardState,
+  answerRecipients, answerSubject, answerHtml, firstName, addressOf, introCc, introHtml, readyForIntro, AREA_SUPERVISORS, areaOf, likelyDupes, decideRecord, type DupRow, type Intake, type Handled, type OnboardState,
 } from './onboard-mail-rules'
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
@@ -148,7 +150,7 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
       let action: 'created' | 'updated' | 'none' = 'none', code = '', filled: string[] = [], agreementAdded = false, note = ''
       let ownerName = '', property = '', missing: string[] = []
       let askDupes: { ownerName: string; property: string; link: string; why: string }[] | undefined
-      let intro: { sent: boolean; drafted?: boolean; to?: string; cc?: string[]; already?: boolean; error?: string } | undefined
+      let intro: { sent: boolean; drafted?: boolean; to?: string; cc?: string[]; already?: boolean; error?: string; held?: string[] } | undefined
       try {
         if (!x) note = 'I could not read this email' + (problem ? ` (${problem})` : '') + '. Send it again, or add the owner on the Owner onboarding page.'
         else if (!x.isOnboarding && !state.threads[threadId] && !state.pending[threadId]) note = 'This did not look like a new owner or property, so nothing was added.'
@@ -216,8 +218,25 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
               const cc = introCc(where, box, to).filter(c => !x!.owners.some(o => o.email === c))
               const callOn = (await readBooking().catch(() => null))?.types.some(t => t.slug === INTRO_CALL && t.on) || false
               const e = introEmail({ ...r1, custom: { ...r1.custom, from: 'gm' } }, origin + '/join/' + r1.code, callOn ? origin + '/book/' + INTRO_CALL + '?o=' + r1.code : '')
-              const dr = await draftWelcomeForJon(r1, { box, to, cc, subject: e.subject, html: introHtml(e.body) }, origin, x.salesName || x.salesEmail || addressOf(h.from))
-              intro = dr.ok ? { sent: false, drafted: true, to, cc } : { sent: false, error: 'the welcome email could not be drafted for Jon: ' + String(dr.error || '').slice(0, 140) }
+              // THE REVIEW BEFORE ANY DRAFT (Jon, 2026-12-10): check the name, building, address, unit,
+              // fee, agreement and copies against Guesty. A mismatch holds the welcome; nothing is corrected silently.
+              const data = await reviewData().catch(() => null)
+              const rv = reviewIntake({
+                ownerName: r1.custom.ownerName, ownerEmail: to, building: r1.attach.property || x.building || x.property, address: x.address || r1.deal?.address || r1.home?.address || '',
+                units: String(r1.attach.unitLabel || '').split(/,\s*/).filter(Boolean), fee: r1.deal?.fee ?? x.fee, feeTerms: x.feeTerms, text, agreement: x.agreement || null,
+                cc, supervisors: AREA_SUPERVISORS, area: areaOf(where), listings: data?.listings || [], guestyOwners: data?.guestyOwners || [],
+              })
+              const lines = findingLines(rv)
+              if (!data) lines.unshift('Check: Guesty could not be read, so the building, unit and owner were not checked.')
+              const held = rv.hold || !data
+              r1.intakeReview = { at: new Date().toISOString(), held, lines }
+              if (held) {
+                await tellJonHeld(r1, lines, origin, box)
+                intro = { sent: false, held: lines }
+              } else {
+                const dr = await draftWelcomeForJon(r1, { box, to, cc, subject: e.subject, html: introHtml(e.body) }, origin, x.salesName || x.salesEmail || addressOf(h.from), lines)
+                intro = dr.ok ? { sent: false, drafted: true, to, cc } : { sent: false, error: 'the welcome email could not be drafted for Jon: ' + String(dr.error || '').slice(0, 140) }
+              }
             } else if (r1.intro || r1.introDraft) intro = { sent: false, already: true }
             const w = await saveRecord(r1, 'onboard-mail')
             if (!w.ok) throw new Error(w.error || 'could not save the onboarding')
@@ -231,18 +250,24 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
       } catch (e: any) { problem = String(e?.message || e).slice(0, 200); note = 'Something went wrong adding this owner (' + problem + '). Add them on the Owner onboarding page, or send the email again.' ; action = 'none' }
 
       rec.code = code || undefined
-      rec.line = (intro?.sent ? 'welcome sent · ' : intro?.drafted ? 'welcome drafted for Jon · ' : '') + (action === 'created' ? `added ${ownerName || 'owner'}${missing.length ? `, ${missing.length} detail${missing.length === 1 ? '' : 's'} asked for` : ''}` : action === 'updated' ? `updated ${ownerName || 'owner'}${filled.length ? ': ' + filled.join(', ') : ''}` : note.slice(0, 120))
+      rec.line = (intro?.sent ? 'welcome sent · ' : intro?.drafted ? 'welcome drafted for Jon · ' : intro?.held ? `welcome held, ${intro.held.length} to check · ` : '') + (action === 'created' ? `added ${ownerName || 'owner'}${missing.length ? `, ${missing.length} detail${missing.length === 1 ? '' : 's'} asked for` : ''}` : action === 'updated' ? `updated ${ownerName || 'owner'}${filled.length ? ': ' + filled.join(', ') : ''}` : note.slice(0, 120))
       if (problem) rec.error = problem
       state.handled.unshift(rec); await save(state, by)
 
-      const who = answerRecipients(h.from, x?.salesEmail || '')
-      const link = code && origin ? `${origin}/owner-onboarding/${code}` : ''
-      const s = await sendGmail({
-        fromEmail: ONBOARD_MAILBOX, to: who.to, cc: who.cc, subject: answerSubject(h.subject), source: 'onboard-mail',
-        html: answerHtml({ action, ownerName, property, link, missing: action === 'none' && !x?.isOnboarding ? [] : missing, filled, agreementAdded, intro, dupes: askDupes, salesFirst: (x?.salesName || firstName(h.from)).split(/\s+/)[0], note }),
-        threadId, inReplyTo: h.messageId, references: (h.references + ' ' + h.messageId).trim(),
-      })
-      rec.replied = s.ok; if (!s.ok) rec.error = s.error
+      // NOTHING NEW, NO ANSWER (Jon, 2026-12-10): Jon's "Is this a Salato unit or a Gail unit?" was answered "Updated ...
+      // Everything we need is in". A reply in the thread that changes nothing gets no answer; the question is for people.
+      const quiet = action === 'updated' && !filled.length && !agreementAdded && !intro?.drafted && !intro?.held?.length && !intro?.error && !problem
+      if (quiet) rec.line = 'nothing new in this reply, no answer sent'
+      if (!quiet) {
+        const who = answerRecipients(h.from, x?.salesEmail || '')
+        const link = code && origin ? `${origin}/owner-onboarding/${code}` : ''
+        const s = await sendGmail({
+          fromEmail: ONBOARD_MAILBOX, to: who.to, cc: who.cc, subject: answerSubject(h.subject), source: 'onboard-mail',
+          html: answerHtml({ action, ownerName, property, link, missing: action === 'none' && !x?.isOnboarding ? [] : missing, filled, agreementAdded, intro, dupes: askDupes, salesFirst: (x?.salesName || firstName(h.from)).split(/\s+/)[0], note }),
+          threadId, inReplyTo: h.messageId, references: (h.references + ' ' + h.messageId).trim(),
+        })
+        rec.replied = s.ok; if (!s.ok) rec.error = s.error
+      }
       await save(state, by)
       done.push(rec); waiting--
     }
