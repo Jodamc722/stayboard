@@ -47,6 +47,8 @@ export type EventKey =
   | 'unpaid_reservations'
   // The booking audit (Jon, 2026-12-02): a booking with a low cleaning fee, no tax, a low rate, a large promotion or no Revenue Fee.
   | 'booking_audit'
+  // The Ops board (Jon, 2026-12-10): a duty due now, then its backup at +2 h, then the approvals room at +4 h.
+  | 'ops_duty'
 
 export const EVENT_LABELS: Record<EventKey, string> = {
   late_cleans: 'Cleans running behind',
@@ -74,6 +76,7 @@ export const EVENT_LABELS: Record<EventKey, string> = {
   expedia_promo: 'Expedia promotion or a jump in Expedia bookings',
   unpaid_reservations: 'Unpaid reservations — collect within 48 hours',
   booking_audit: 'Booking audit — low cleaning fee, no tax, low rate, large promotion, no Revenue Fee',
+  ops_duty: 'Ops board — a duty due, then its backup and the approvals room when still open',
 }
 
 /** The two rooms every area has. Safety issues ride with maintenance — there is no third channel. */
@@ -375,6 +378,8 @@ export const DEFAULT_RULES: SlackRules = {
     // team"). On from the start because he asked for it by name. Each flag is said once; the group
     // key carries the day and the flags, so no cooldown.
     booking_audit: { enabled: true, approval: false, quietStart: 7 * 60, quietEnd: 20 * 60, cooldownMin: 0 },
+    // Ships OFF and needs approval: no staff Slack from the Ops board until Jon says so (2026-12-10).
+    ops_duty: { enabled: false, approval: true, quietStart: 7 * 60, quietEnd: 20 * 60, cooldownMin: 0 },
   },
   approvers: [JON_SLACK_ID],
   approvalExpiryMin: 240,
