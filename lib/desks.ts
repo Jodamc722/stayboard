@@ -125,6 +125,7 @@ export const DESKS: Desk[] = [
       { to: '/briefs', label: 'Briefs', hint: 'The morning plan for Ops, Broward, Miami, North and Customer Care: top priorities, the schedule, arrivals, VIPs, cleans, cleans not assigned, glitches, claims. Add a note or change it before it goes out' },
       // OFF THE SIDEBAR 2026-12-07 (Jon: "get rid of open and close and week plan"). Still in Jump and at its link.
       { to: '/checklist', label: 'Open & Close', hint: 'Opening and closing roadmap: who is in, every clean has a person, extensions, arrivals, glitches — sign off, carry to tomorrow, print', jump: true },
+      { to: '/ops-board', label: 'Ops board', hint: 'Who owns each recurring ops duty, today\'s duties to tick, and reminders to the owner and backup', jump: true },
       { to: '/maintenance', label: 'Maintenance', hint: 'Work orders, open Breezeway maintenance and glitches in one aged list', match: ['/requests'] },
       // Vendors (Jon, 2026-12-02): the vendor list, open to everyone, beside the work it is called for.
       { to: '/vendors', label: 'Vendors', hint: 'Who to call, by trade and area: plumbers, A/C, roofing, pest, linen, staffing — with the phone number' },
