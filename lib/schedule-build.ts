@@ -42,9 +42,13 @@ if (/^\d/.test(first)) return s
 return first
 }
 
-export async function buildSchedule(viewParam: string | null, dateParam: string | null): Promise<any> {
-
+// `timing` (optional) collects how long each step took, in ms, for the route's Server-Timing header
+// (Lighthouse revamp PR 3: the first row has to appear in under 2 s, so the slow step must be visible).
+export async function buildSchedule(viewParam: string | null, dateParam: string | null, timing?: Record<string, number>): Promise<any> {
+const _t0 = Date.now()
+const mark = (k: string, since: number) => { if (timing) timing[k] = Date.now() - since }
 const presets = await getOpsPresets()
+mark('presets', _t0)
 const VENDOR_OF = (s: string) => vendorNameOf(presets.vendorBuildings, s)
 // Buildings that are not in Breezeway AT ALL (Botanica): their cleans live only in Guesty, so the
 // board must not chase them for a missing Breezeway task or offer to create one.
@@ -518,13 +522,20 @@ if (partial) { const e: any = new Error('schedule snapshot not cached: partial r
 return snapshot
 }, ['schedule-v3'], { tags: ['schedule'], revalidate: 300 })
 
+// The two uncached reads (saved picks, never-assign list) do not depend on the build: they start
+// now and run alongside it instead of one after the other once it is done.
+const stagedRead = Promise.resolve(supabaseAdmin().from('schedule_staged').select('listing_id,date,cleaner_id,cleaner_name').gte('date', start).lte('date', end)).catch((e: any) => ({ data: null, error: e }))
+const guardRead = import('@/lib/never-assign').then(m => m.neverAssignGuard()).catch((e: any) => { console.error('schedule: never-assign filter failed', e); return null })
 let payload: any
+const _tc = Date.now()
 try { payload = await compute(view, start, end, today, vendorKey, LONG_STAY) }
 catch (e: any) { if (e && e.uncachedSchedule) payload = e.uncachedSchedule; else throw e }
+mark('build', _tc)
+const _to = Date.now()
 // LIVE staged-assignment overlay (uncached): server-saved cleaner picks survive refresh/tab-switch
   try {
-    const sdb = supabaseAdmin()
-    const { data: staged } = await sdb.from('schedule_staged').select('listing_id,date,cleaner_id,cleaner_name').gte('date', start).lte('date', end)
+    const { data: staged, error: stagedErr } = await stagedRead as any
+    if (stagedErr) throw stagedErr
     if (staged && staged.length && payload && Array.isArray((payload as any).days)) {
       const smap = new Map<string, any>()
       for (const r of staged) { if (r && r.cleaner_id != null) smap.set(String(r.listing_id) + '|' + String(r.date).slice(0, 10), r) }
@@ -547,11 +558,9 @@ catch (e: any) { if (e && e.uncachedSchedule) payload = e.uncachedSchedule; else
   // taken out here, after the cache, so a change to the list applies on the next load. The cleans
   // themselves keep whoever Breezeway says is on them (assignedNames): history is not rewritten.
   try {
-    if (payload && Array.isArray((payload as any).housekeepers)) {
-      const { neverAssignGuard } = await import('@/lib/never-assign')
-      const g = await neverAssignGuard()
-      if (g.active) (payload as any).housekeepers = g.keepPeople((payload as any).housekeepers)
-    }
+    const g = await guardRead
+    if (g && g.active && payload && Array.isArray((payload as any).housekeepers)) (payload as any).housekeepers = g.keepPeople((payload as any).housekeepers)
   } catch (e) { console.error('schedule: never-assign filter failed', e) }
+  mark('overlay', _to)
   return payload
 }
