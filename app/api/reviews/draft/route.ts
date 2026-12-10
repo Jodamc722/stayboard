@@ -27,6 +27,7 @@ import { REVIEW_REPLY_SYSTEM, ratingBand, strategyLine, ratingLineFor, handoffLi
 import { firstNameOf, lintReply, openerOf, subScoresOf, plainTag, styleFlags } from '@/lib/review-playbook'
 import { pickShape, closingLine, overusedPhrases, overusedIn, replyFactsBlock, relevantFacts, signReply, replyFirstName, HOUSE_SIGN_OFF } from '@/lib/review-voice-rules'
 import { buildingFactsFor } from '@/lib/building-facts'
+import { houseRulesFor, teamRulesBlock, noteRulesLoaded } from '@/lib/eve/house-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -309,6 +310,13 @@ export async function POST(req: NextRequest) {
   const closing = closingLine({ band, review: reviewText })
   const overused = voicePreview ? [] : await overusedNow()
 
+  // TEAM RULES (Learning PR 2, 2026-12-10): approved rules for review replies (specialist quality, and anything
+  // learned from edits to review drafts) ride in as rules. The ids come back as rulesUsed so the scoreboard can tell.
+  const teamRules = await houseRulesFor({ text: reviewText, specialist: 'quality', agents: ['review-drafts', 'hospitality'], cap: 6 }).catch(() => [])
+  const rulesBlock = teamRulesBlock(teamRules)
+  const rulesUsed = teamRules.map(r => r.id)
+  if (rulesUsed.length) noteRulesLoaded(rulesUsed).catch(() => {})
+
   let evidence = ''
   if (body.withEvidence === true && typeof listingId === 'string' && listingId) evidence = await evidenceFor(listingId)
 
@@ -327,6 +335,7 @@ export async function POST(req: NextRequest) {
     (privateFeedback ? `Private feedback (told only to us — NEVER quote, mention or hint at it publicly):\n"""${privateFeedback}"""\n\n` : '') +
     (evidence ? `Verified work (internal; only jobs dated on or after the review date count, and never list them):\n${evidence.replace(/^Verified internal record[^\n]*\n/, '')}\n\n` : '') +
     (factsBlock ? `${factsBlock}\n\n` : '') +
+    (rulesBlock ? `${rulesBlock}\n\n` : '') +
     (shaping ? `Shape for this reply: ${shape.line}\nHow it ends: ${closing}\n\n` : '') +
     (overused.length ? `Phrases we have overused lately (do not use these or close variants):\n${overused.map(o => '- ' + o).join('\n')}\n\n` : '') +
     (openings.length ? `Recent openings (do NOT begin the same way as any of these):\n${openings.map(o => '- ' + o).join('\n')}\n\n` : '') +
@@ -410,6 +419,7 @@ export async function POST(req: NextRequest) {
       band,
       flags: lintReply(finalText, { listing_name: typeof listing_name === 'string' ? listing_name : '', rating: ratingNum, channel }),
       signedAs: hv ? hv.signOff : 'Stay Hospitality',
+      rulesUsed,
     })
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || String(e) }, { status: 500 })

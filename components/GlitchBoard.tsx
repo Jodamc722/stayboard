@@ -5,7 +5,7 @@ import PolishButton from './PolishButton'
 // Create a glitch by searching the guest name (reservation details auto-attach), push a
 // Breezeway task for the field, and move the card along the escalation path.
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { Plus, RefreshCw, Search, X, User2, Trash2, Loader2, Pencil, GraduationCap, Check, SlidersHorizontal } from 'lucide-react'
+import { Plus, RefreshCw, Search, X, User2, Trash2, Loader2, Pencil, GraduationCap, Check, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { Pill, Tag, IconBtn, LeanPick } from './lean'
 import { StayPanel } from './StayPanel'
 import { VendorField, VendorName } from './VendorCard'
@@ -17,6 +17,9 @@ import { StepDots, StepBar, Field, Chips, type Step } from './Steps'
 import { ImageDrop } from './ImageDrop'
 import { RefundTraining, TeachFromGlitch } from './RefundTraining'
 import { useAccess } from '@/lib/useAccess'
+import { nextStep, nextLine } from '@/lib/glitch-next'
+import { isOpenGlitch } from '@/lib/glitch-count'
+import { isQuestion } from '@/lib/glitch-ask'
 import { SYSTEMS, RESOLUTIONS, systemOf } from '@/lib/task-categories'
 
 type Glitch = {
@@ -196,7 +199,7 @@ function SentimentChip({ s }: { s: { band?: string; dissatisfied?: boolean; topI
   return <span className={'text-[9px] font-semibold px-1.5 py-0.5 rounded border ' + (bad ? 'bg-rose-100 text-rose-800 border-rose-300' : mid ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200')}>Sentiment: {s.band}{s.topIssue ? ' · ' + s.topIssue : ''}</span>
 }
 
-export function GlitchBoard() {
+export function GlitchBoard({ onReports }: { onReports?: (tab: 'report' | 'history' | 'patterns' | 'trends') => void } = {}) {
   const [glitches, setGlitches] = useState<Glitch[]>([])
   const [loading, setLoading] = useState(true)
   const [loaded, setLoaded] = useState(false)   // at least one successful read of the board
@@ -252,6 +255,14 @@ export function GlitchBoard() {
   const [showFilters, setShowFilters] = useState(false)
   const [who, setWho] = useState('')
   const [lateOnly, setLateOnly] = useState(false)
+  const [houseOnly, setHouseOnly] = useState(false)
+  const [showReports, setShowReports] = useState(false)
+  const [heard, setHeard] = useState(0)
+  const [eveKey, setEveKey] = useState(0)
+  const [loadedAt, setLoadedAt] = useState('')
+  // THE ASK BOX (revamp PR 1b): a question in the search is answered and the board filters to its cards.
+  const [ask, setAsk] = useState<{ q: string; answer: string; ids: string[] } | null>(null)
+  const [asking, setAsking] = useState(false)
   // The Closed lane is folded to a rail until someone opens it (remembered on this browser).
   const [closedOpen, setClosedOpen] = useState(false)
   useEffect(() => { try { if (window.localStorage.getItem('lh:glitches:closedOpen') === '1') setClosedOpen(true) } catch { /* no storage: folded */ } }, [])
@@ -309,7 +320,7 @@ export function GlitchBoard() {
       setGotAll(!!j.all)
       setClosedOlder(Number(j.closedOlder) || 0)
       setOlderLite(Array.isArray(j.olderLite) ? j.olderLite : [])
-      setLoaded(true)
+      setLoaded(true); setLoadedAt(new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }).format(new Date()))
       try { window.dispatchEvent(new CustomEvent('glitches:loaded', { detail: j })) } catch { /* header pills only */ }
     } catch (e: any) { setErr(String(e?.message || e)) } finally { setLoading(false) }
   }, [])
@@ -345,20 +356,34 @@ export function GlitchBoard() {
   // for a specific property on a specific date"). Property is the building from the listing (the
   // unit's first word when the listing is unknown); the date is the day it was reported (Eastern),
   // or the incident date when that is what you are looking for. From/to, so one day or a range.
-  const needle = q.trim().toLowerCase()
+  const runAsk = async () => {
+    const question = q.trim()
+    setAsking(true); setErr('')
+    try {
+      const r = await fetch('/api/glitches/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q: question }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok || !j.ok) setErr(j.error || 'Could not answer that.')
+      else setAsk({ q: question, answer: String(j.answer || ''), ids: Array.isArray(j.ids) ? j.ids.map(String) : [] })
+    } catch (e: any) { setErr(String(e?.message || e)) } finally { setAsking(false) }
+  }
+  const questioning = isQuestion(q)
+  const askOn = !!ask && ask.q === q.trim()
+  // A question is not a search term: while one is typed the cards stay put until Enter asks it.
+  const needle = questioning ? '' : q.trim().toLowerCase()
   const propOf = (g: Glitch) => (g.listing_id && bldgOf[g.listing_id]) || String(g.unit || '').trim().split(/[\s\-–#/]+/)[0] || ''
   const props = useMemo(() => Array.from(new Set(glitches.map(propOf).filter(Boolean))).sort((a, b) => a.localeCompare(b)), [glitches, bldgOf])
   const dayOf = (g: Glitch) => dateBy === 'incident' ? String(g.incident_date || '').slice(0, 10) : etDay(g.created_at)
   const baseRows = (market === 'all' ? glitches : glitches.filter(g => g.market === market))
     .filter(g => !needle || [g.unit, g.overview, g.guest_name, g.guest_email, g.guest_phone, g.reservation_id, g.reported_by, g.category, g.assignee].some(v => String(v || '').toLowerCase().indexOf(needle) >= 0))
     .filter(g => !prop || propOf(g) === prop)
+    .filter(g => !askOn || ask!.ids.indexOf(g.id) >= 0)
     .filter(g => { if (!dFrom && !dTo) return true; const d = dayOf(g); if (!d) return false; return (!dFrom || d >= dFrom) && (!dTo || d <= dTo) })
-  const filtering = !!(needle || prop || dFrom || dTo)
+  const filtering = !!(needle || prop || dFrom || dTo || askOn)
   const markets = ['all', 'Miami', 'Broward', 'North', 'Vendor']
   // WHO HOLDS WHAT, AND WHAT IS LATE — counted over the cards in play that the filters above leave,
   // so a chip's number is the number of cards it shows. Names are matched ignoring case and doubled
   // spaces (40 cards carry "Gehron  Regis" with two).
-  const inPlay = (g: Glitch) => laneOf(g.status).key !== 'closed'
+  const inPlay = (g: Glitch) => isOpenGlitch(g.status)  // the one count (lib/glitch-count), same as Today's tile
   const ownerOf = (g: Glitch) => String(g.assignee || '').replace(/\s+/g, ' ').trim()
   const isLate = (g: Glitch) => inPlay(g) && cardClock(g, false).late > 0
   const ownerBy: Record<string, { name: string; n: number }> = {}
@@ -367,7 +392,14 @@ export function GlitchBoard() {
   const rows = baseRows
     .filter(g => !who || (ownerOf(g) || 'Unassigned').toLowerCase() === who)
     .filter(g => !lateOnly || isLate(g))
+    .filter(g => !houseOnly || (inPlay(g) && stayState(g.check_in, g.check_out).now))
   const nLate = baseRows.filter(g => (!who || (ownerOf(g) || 'Unassigned').toLowerCase() === who) && isLate(g)).length
+  const nLateAll = glitches.filter(isLate).length
+  const nOpen = glitches.filter(inPlay).length
+  const nHouse = baseRows.filter(g => inPlay(g) && stayState(g.check_in, g.check_out).now && (!who || (ownerOf(g) || 'Unassigned').toLowerCase() === who)).length
+  // MINE: the owner whose name is the signed-in person's ("amna.ijaz@…" holds "Amna Ijaz").
+  const meName = String(acc.email || '').split('@')[0].replace(/[._-]+/g, ' ').trim().toLowerCase()
+  const mine = meName ? owners.find(o => o.key === meName || (meName.split(' ').length > 1 && o.key.split(' ')[0] === meName.split(' ')[0] && o.key.split(' ').slice(-1)[0] === meName.split(' ').slice(-1)[0])) || null : null
   // A chip that no longer matches anyone (the last card was reassigned) lets go by itself.
   const whoGone = !!who && loaded && !loading && !owners.some(o => o.key === who)
   useEffect(() => { if (whoGone) setWho('') }, [whoGone])
@@ -465,81 +497,120 @@ export function GlitchBoard() {
 
   return (
     <div>
-      {/* ONE LINE: the verb, the market filter, the board's numbers, then the quiet tools. */}
-      <div className="flex items-center gap-1.5 flex-wrap mb-3">
-        <button onClick={() => setShowNew(true)} className="text-[12.5px] font-semibold px-2.5 py-1 rounded-lg bg-ink text-white inline-flex items-center gap-1"><Plus size={13} /> New glitch</button>
-        {/* One row of buttons, not a drop-down (2026-11-23 audit): the market picker every other board uses. */}
-        <LeanPick title="Market" value={market} onPick={setMarket} options={markets.map(m => ({ v: m, label: m === 'all' ? 'All' : m }))} />
-        {/* PHONE (2026-11-09): the search takes the rest of its line and the date range may wrap
-            inside its own box — the two date inputs used to run off the right edge at 375px. */}
-        <span className="relative flex-1 min-w-[130px] sm:flex-none">
-          <Search size={11} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted" />
-          <input ref={searchRef} value={q} onChange={e => setQ(e.target.value)} title="Search — press / to jump here" placeholder="Guest, unit, reservation…"
-            className="text-[12px] py-1 pl-6 pr-2 rounded-lg border border-line bg-white w-full sm:w-[160px]" />
+      {/* THE HEADER IN TWO ROWS (Lighthouse revamp PR 1, Jon approved 2026-12-10; it was five).
+          Row 1: the title, the one count, Reports, New glitch. Row 2: Everyone / Mine / Overdue / Guest in
+          house, the search, and one Filters menu that holds market, person, property, dates and the tools.
+          The stat chips moved into Reports; the Eve and refund strips became the summary card below. */}
+      <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap mb-2">
+        {onReports ? <h1 className="lh-display text-[26px] leading-none text-ink">Glitches</h1> : null}
+        <span className="text-[12.5px] text-muted tabular-nums" title="Cards in play on the board: the same count as Today's Glitches tile">
+          <b className="text-ink">{nOpen}</b> open{nLateAll ? <> · <b className="text-rose-700">{nLateAll}</b> overdue</> : null}{loadedAt ? ' · as of ' + loadedAt : ''}
         </span>
-        {/* Property and date range fold under one button; it stays lit while either is set. */}
-        <button onClick={() => setShowFilters(v => !v)} aria-pressed={showFilters || !!(prop || dFrom || dTo)} title="Filter by property or by date"
-          className={'inline-flex items-center gap-1 text-[12px] font-semibold px-2 py-1 rounded-lg border ' + (prop || dFrom || dTo ? 'border-brand-300 bg-brand-50 text-brand-800' : showFilters ? 'border-ink/40 bg-white text-ink' : 'border-line bg-white text-muted hover:text-ink')}>
-          <SlidersHorizontal size={12} /> Filters
-        </button>
-        {showFilters || prop || dFrom || dTo ? (<>
-          <select value={prop} onChange={e => setProp(e.target.value)} title="Property" className={'text-[12px] py-1 pl-2 pr-6 rounded-lg border bg-white max-w-full ' + (prop ? 'border-brand-300 text-brand-800 font-semibold' : 'border-line')}>
-            <option value="">All properties</option>
-            {props.map(p => <option key={p} value={p}>{p}</option>)}
-          </select>
-          <span className={'inline-flex items-center gap-1 flex-wrap max-w-full min-w-0 text-[12px] rounded-lg border bg-white px-1.5 py-0.5 ' + (dFrom || dTo ? 'border-brand-300' : 'border-line')}>
-            <select value={dateBy} onChange={e => setDateBy(e.target.value as any)} title="Which date to filter on" className="text-[12px] bg-transparent pr-1">
-              <option value="reported">Reported</option>
-              <option value="incident">Incident</option>
-            </select>
-            <input type="date" value={dFrom} onChange={e => { setDFrom(e.target.value); if (!dTo || e.target.value > dTo) setDTo(e.target.value) }} title="From" className="text-[12px] bg-transparent min-w-0 w-[7.25rem] sm:w-auto" />
-            <span className="text-muted">–</span>
-            <input type="date" value={dTo} min={dFrom || undefined} onChange={e => setDTo(e.target.value)} title="To" className="text-[12px] bg-transparent min-w-0 w-[7.25rem] sm:w-auto" />
+        <span className="flex-1" />
+        {onReports ? (
+          <span className="relative">
+            <button onClick={() => setShowReports(v => !v)} aria-expanded={showReports} aria-haspopup="menu" className="text-[12.5px] font-semibold px-2.5 py-1 rounded-lg border border-line bg-white text-ink hover:border-ink/40">Reports</button>
+            {showReports ? (
+              <div role="menu" className="absolute right-0 top-full mt-1 z-30 w-[320px] rounded-xl border border-line bg-white shadow-lg p-2" onMouseLeave={() => setShowReports(false)}>
+                {([['report', 'Report', 'refunds and issues by month'], ['history', 'History', 'every Breezeway guest-reported task'], ['patterns', 'Patterns', 'buildings and units that repeat'], ['trends', 'Trends', 'themes over time']] as const).map(([k, label, hint]) => (
+                  <button key={k} role="menuitem" onClick={() => { setShowReports(false); onReports(k) }} className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-slate-50">
+                    <span className="text-[13px] font-semibold text-ink">{label}</span> <span className="text-[11.5px] text-muted">· {hint}</span>
+                  </button>
+                ))}
+                <div className="border-t border-line mt-1 pt-2 px-1">
+                  <GlitchKpis approver={canApprove} rows={gotAll || filtering || who || lateOnly ? rows : rows.concat(olderLite.filter(o => market === 'all' || o[0] === market).map(o => ({
+                    status: 'closed', market: o[0], created_at: o[1], closed_at: o[2], closed_at_estimated: !!o[3], refund_approved: o[4], refund_needs_approval: !!o[5],
+                  } as unknown as Glitch)))} />
+                </div>
+              </div>
+            ) : null}
           </span>
-        </>) : null}
-        {filtering ? (
-          <button onClick={() => { setQ(''); setProp(''); setDFrom(''); setDTo('') }}
+        ) : null}
+        <button onClick={() => setShowNew(true)} className="text-[12.5px] font-semibold px-2.5 py-1 rounded-lg bg-ink text-white inline-flex items-center gap-1"><Plus size={13} /> New glitch</button>
+      </div>
+      <div className="flex items-center gap-1 flex-wrap mb-3 text-[12px]">
+        {(() => {
+          const chip = (on: boolean) => 'px-2 py-1 rounded-lg border font-semibold whitespace-nowrap ' + (on ? 'bg-ink text-white border-ink' : 'bg-white text-muted border-line hover:text-ink hover:border-ink/40')
+          const total = owners.reduce((a, o) => a + o.n, 0)
+          return (<>
+            <button onClick={() => { setWho(''); setLateOnly(false); setHouseOnly(false) }} aria-pressed={!who && !lateOnly && !houseOnly} className={chip(!who && !lateOnly && !houseOnly)}>Everyone <span className="tabular-nums opacity-70">{total}</span></button>
+            {mine ? <button onClick={() => setWho(who === mine.key ? '' : mine.key)} aria-pressed={who === mine.key} className={chip(who === mine.key)}>Mine <span className="tabular-nums opacity-70">{mine.n}</span></button> : null}
+            <button onClick={() => setLateOnly(v => !v)} aria-pressed={lateOnly} title="Only the cards past their due date"
+              className={'px-2 py-1 rounded-lg border font-semibold whitespace-nowrap ' + (lateOnly ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-rose-700 border-rose-200 hover:border-rose-400')}>
+              Overdue <span className="tabular-nums opacity-80">{nLate}</span>
+            </button>
+            <button onClick={() => setHouseOnly(v => !v)} aria-pressed={houseOnly} title="Only the cards whose guest is in the unit now" className={chip(houseOnly)}>Guest in house <span className="tabular-nums opacity-70">{nHouse}</span></button>
+          </>)
+        })()}
+        <span className="relative flex-1 min-w-[140px] sm:flex-none">
+          <Search size={11} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted" />
+          <input ref={searchRef} value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && questioning) { e.preventDefault(); runAsk() } }}
+            title="Search, or ask a question and press Enter — press / to jump here" placeholder="Guest, unit, or ask a question…"
+            className="text-[12px] py-1 pl-6 pr-2 rounded-lg border border-line bg-white w-full sm:w-[220px]" />
+        </span>
+        <span className="relative">
+          <button onClick={() => setShowFilters(v => !v)} aria-expanded={showFilters} aria-pressed={showFilters || !!(prop || dFrom || dTo || market !== 'all' || (who && who !== mine?.key))} title="Market, person, property, dates and tools"
+            className={'inline-flex items-center gap-1 text-[12px] font-semibold px-2 py-1 rounded-lg border ' + (prop || dFrom || dTo || market !== 'all' || (who && who !== mine?.key) ? 'border-brand-300 bg-brand-50 text-brand-800' : showFilters ? 'border-ink/40 bg-white text-ink' : 'border-line bg-white text-muted hover:text-ink')}>
+            <SlidersHorizontal size={12} /> Filters
+          </button>
+          {showFilters ? (
+            <div className="absolute left-0 sm:left-auto sm:right-0 top-full mt-1 z-30 w-[min(92vw,360px)] rounded-xl border border-line bg-white shadow-lg p-3 space-y-2.5">
+              <div><div className="text-[11px] font-semibold text-muted mb-1">Market</div><LeanPick title="Market" value={market} onPick={setMarket} options={markets.map(m => ({ v: m, label: m === 'all' ? 'All' : m }))} /></div>
+              <div><div className="text-[11px] font-semibold text-muted mb-1">Person</div>
+                <select value={who} onChange={e => setWho(e.target.value)} className="text-[12px] py-1 pl-2 pr-6 rounded-lg border border-line bg-white w-full">
+                  <option value="">Everyone</option>
+                  {owners.map(o => <option key={o.key} value={o.key}>{o.name} ({o.n})</option>)}
+                </select>
+              </div>
+              <div><div className="text-[11px] font-semibold text-muted mb-1">Property</div>
+                <select value={prop} onChange={e => setProp(e.target.value)} className="text-[12px] py-1 pl-2 pr-6 rounded-lg border border-line bg-white w-full">
+                  <option value="">All properties</option>
+                  {props.map(p => <option key={p} value={p}>{p}</option>)}
+                </select>
+              </div>
+              <div><div className="text-[11px] font-semibold text-muted mb-1">Dates</div>
+                <span className="inline-flex items-center gap-1 flex-wrap text-[12px] rounded-lg border border-line bg-white px-1.5 py-0.5">
+                  <select value={dateBy} onChange={e => setDateBy(e.target.value as any)} title="Which date to filter on" className="text-[12px] bg-transparent pr-1">
+                    <option value="reported">Reported</option>
+                    <option value="incident">Incident</option>
+                  </select>
+                  <input type="date" value={dFrom} onChange={e => { setDFrom(e.target.value); if (!dTo || e.target.value > dTo) setDTo(e.target.value) }} title="From" className="text-[12px] bg-transparent" />
+                  <span className="text-muted">–</span>
+                  <input type="date" value={dTo} min={dFrom || undefined} onChange={e => setDTo(e.target.value)} title="To" className="text-[12px] bg-transparent" />
+                </span>
+              </div>
+              <div className="flex items-center gap-1 border-t border-line pt-2">
+                {canTrain ? <IconBtn title="Train the refund advisor" tone="brand" onClick={() => setShowTrain(true)}><GraduationCap size={14} /></IconBtn> : null}
+                <IconBtn title="Recently deleted glitches (restore)" onClick={() => setShowTrash(!showTrash)}><Trash2 size={13} /></IconBtn>
+                <IconBtn title="Reload the board" onClick={() => { setLoading(true); load() }}><RefreshCw size={13} /></IconBtn>
+                <span className="flex-1" />
+                <button onClick={() => setShowFilters(false)} className="text-[12px] font-semibold text-muted hover:text-ink">Done</button>
+              </div>
+            </div>
+          ) : null}
+        </span>
+        {filtering || market !== 'all' ? (
+          <button onClick={() => { setQ(''); setProp(''); setDFrom(''); setDTo(''); setMarket('all') }}
             className="inline-flex items-center gap-1 text-[12px] font-semibold px-2 py-1 rounded-lg bg-brand-50 text-brand-700 hover:bg-brand-100">
             {rows.length} match{rows.length === 1 ? '' : 'es'} <X size={11} />
           </button>
         ) : null}
-        {/* The older closed cards only stand in for the whole board's numbers — not for one person's or the late ones'. */}
-        <GlitchKpis approver={canApprove} rows={gotAll || filtering || who || lateOnly ? rows : rows.concat(olderLite.filter(o => market === 'all' || o[0] === market).map(o => ({
-          status: 'closed', market: o[0], created_at: o[1], closed_at: o[2], closed_at_estimated: !!o[3], refund_approved: o[4], refund_needs_approval: !!o[5],
-        } as unknown as Glitch)))} />
-        <span className="ml-auto flex items-center gap-1">
-          {canTrain ? <IconBtn title="Train the refund advisor" tone="brand" onClick={() => setShowTrain(true)}><GraduationCap size={14} /></IconBtn> : null}
-          <IconBtn title="Recently deleted glitches (restore)" onClick={() => setShowTrash(!showTrash)}><Trash2 size={13} /></IconBtn>
-          <IconBtn title="Reload the board" onClick={() => { setLoading(true); load() }}><RefreshCw size={13} /></IconBtn>
-        </span>
       </div>
       {err && <div className="text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 mb-3">{err}</div>}
-      {/* WHICH ARE MINE, WHICH ARE LATE (Jon, 2026-11-20): one click each, and every number is the
-          number of cards the chip leaves on the board. */}
-      {owners.length > 0 ? (
-        <div className="flex items-center gap-1 flex-wrap mb-3 text-[12px]">
-          {(() => {
-            const chip = (on: boolean) => 'px-2 py-1 rounded-lg border font-semibold whitespace-nowrap ' + (on ? 'bg-ink text-white border-ink' : 'bg-white text-muted border-line hover:text-ink hover:border-ink/40')
-            const total = owners.reduce((a, o) => a + o.n, 0)
-            return (<>
-              <button onClick={() => setWho('')} aria-pressed={!who} className={chip(!who)}>Everyone <span className="tabular-nums opacity-70">{total}</span></button>
-              {owners.map(o => (
-                <button key={o.key} onClick={() => setWho(who === o.key ? '' : o.key)} aria-pressed={who === o.key} title={'Only the cards ' + (o.key === 'unassigned' ? 'nobody holds' : o.name + ' holds')} className={chip(who === o.key)}>
-                  {o.name === 'Unassigned' || o.name === 'Support' ? o.name : o.name.split(' ')[0]} <span className="tabular-nums opacity-70">{o.n}</span>
-                </button>
-              ))}
-              {nLate > 0 || lateOnly ? (
-                <button onClick={() => setLateOnly(v => !v)} aria-pressed={lateOnly} title="Only the cards past their due date"
-                  className={'ml-1 px-2 py-1 rounded-lg border font-semibold whitespace-nowrap ' + (lateOnly ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-rose-700 border-rose-200 hover:border-rose-400')}>
-                  Overdue <span className="tabular-nums opacity-80">{nLate}</span>
-                </button>
-              ) : null}
-            </>)
-          })()}
+      {questioning && !askOn ? (
+        <div className="mb-3 text-[12px] text-muted px-1">{asking ? 'Looking through the glitches…' : 'Press Enter to ask.'}</div>
+      ) : null}
+      {askOn ? (
+        <div className="mb-3 rounded-2xl border border-brand-200 bg-brand-50/50 px-3.5 py-2.5 flex items-start gap-2.5">
+          <Search size={14} className="text-brand-700 mt-0.5 shrink-0" />
+          <p className="text-[13px] leading-snug text-ink flex-1">{ask!.answer} <span className="text-muted">· {ask!.ids.length} card{ask!.ids.length === 1 ? '' : 's'} below</span></p>
+          <button onClick={() => { setAsk(null); setQ('') }} className="text-[12px] font-semibold text-brand-800 hover:underline shrink-0">Show all</button>
         </div>
       ) : null}
-      {/* WHAT EVE CAUGHT — one line, only when there is something to review; the list opens in a side sheet (Jon, 2026-10-08). */}
-      <EveSuggestions onFiled={load} />
+      {/* THE SUMMARY ON TOP (revamp PR 1): replaces the "possible issues" strip and the refunds strip.
+          Rendered after the board, never waited on. */}
+      <GlitchSummary heard={heard} onAdd={() => setEveKey(k => k + 1)} refunds={canApprove ? toApprove.refunds : []} onRefund={id => { setRefundFor(id); setOpen(id) }} stamp={glitches.length + ':' + loadedAt} />
+      <EveSuggestions onFiled={load} hideLine openKey={eveKey} onCount={setHeard} />
       {showTrash && <TrashDrawer kind="glitch" onRestored={load} onClose={() => setShowTrash(false)} />}
       <Sheet open={showTrain} onClose={() => setShowTrain(false)} title="Train the refund advisor" subtitle="House guidance and saved cases — read on every recommendation">
         {showTrain ? <RefundTraining compact /> : null}
@@ -560,20 +631,6 @@ export function GlitchBoard() {
                 {merging === grp[0].id ? 'Merging…' : 'Merge'}
               </button>
             </span>
-          ))}
-        </div>
-      ) : null}
-
-      {/* FOR MANAGERS (Jon, 2026-10-02): a refund over the cap is a guest waiting on money; each chip
-          opens the card where the decision is. The closes waiting on a manager are the Manager review
-          lane itself, so they are not listed a second time here (2026-11-20). */}
-      {canApprove && toApprove.refunds.length > 0 ? (
-        <div className="mb-3 rounded-2xl border border-amber-200 bg-amber-50/60 px-3 py-2 flex items-center gap-2 flex-wrap">
-          <span className="text-[12px] font-bold text-amber-900">{toApprove.refunds.length} refund{toApprove.refunds.length === 1 ? '' : 's'} to approve</span>
-          {toApprove.refunds.slice(0, 8).map(g => (
-            <button key={'r' + g.id} onClick={() => { setRefundFor(g.id); setOpen(g.id) }} title="Open the card on its refund" className="text-[12px] font-semibold px-2.5 min-h-[36px] sm:min-h-[28px] rounded-lg bg-white border border-amber-300 text-amber-900 hover:border-amber-500">
-              {g.unit || 'No unit'}{g.guest_name ? ' · ' + g.guest_name.split(' ')[0] : ''}
-            </button>
           ))}
         </div>
       ) : null}
@@ -640,7 +697,7 @@ export function GlitchBoard() {
               </div>
               <div className="p-1.5 space-y-1.5 min-h-[56px]" {...drop}>
                 {shown.map(g => (
-                  <GlitchCard key={g.id} g={g} onOpen={() => setOpen(g.id)} dup={dupN[g.id] || 0} />
+                  <GlitchCard key={g.id} g={g} onOpen={() => setOpen(g.id)} dup={dupN[g.id] || 0} canApprove={canApprove} onRefund={() => { setRefundFor(g.id); setOpen(g.id) }} onChanged={load} />
                 ))}
                 {capped || older ? (
                   <button onClick={() => setAllClosed(true)} className="w-full text-[11.5px] font-semibold text-muted hover:text-ink rounded-lg border border-dashed border-line bg-white/60 py-1.5">
@@ -1697,7 +1754,7 @@ function MoneyTab({ g, openRefund, onChanged, canTrain, canApprove }: { g: Glitc
 // bar encoded the lane the card was sitting in, so it told you the one thing the column heading
 // had already said. Ten equally-loud chips is the same as none: nothing stands out, so everything
 // has to be read.
-function GlitchCard({ g, onOpen, dup = 0 }: { g: Glitch; onOpen: () => void; dup?: number }) {
+function GlitchCard({ g, onOpen, dup = 0, canApprove = false, onRefund, onChanged }: { g: Glitch; onOpen: () => void; dup?: number; canApprove?: boolean; onRefund?: () => void; onChanged?: () => void }) {
   const refund = Number(g.refund_approved) || 0
   const incident = g.glitch_type && g.glitch_type !== 'Glitch (Quality Issue)'
   const lane = laneOf(g.status).key
@@ -1736,6 +1793,18 @@ function GlitchCard({ g, onOpen, dup = 0 }: { g: Glitch; onOpen: () => void; dup
   if (refund > 0) facts.push(money(refund) + ' refunded')
   if (clock.due && !closed && !pastDue && clock.due > todayET()) facts.push('due ' + fmtShort(clock.due))
   const owner = g.assignee ? String(g.assignee).replace(/\s+/g, ' ').trim() : ''
+  const next = closed ? null : nextStep(g, todayET())
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  // Over-the-cap refund signed off from the card: the same action as the sign-off in the sheet.
+  const signOff = async () => {
+    setBusy(true); setErr('')
+    try {
+      const r = await fetch('/api/glitches/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: g.id, action: 'approveRefund', approve: true }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok || j.ok === false) setErr(j.error || 'Could not approve'); else onChanged?.()
+    } catch (e: any) { setErr(String(e?.message || e)) } finally { setBusy(false) }
+  }
 
   const tags: React.ReactNode[] = []
   if (urgent) tags.push(<Tag key="u" tone="roseSolid">Urgent</Tag>)
@@ -1792,6 +1861,23 @@ function GlitchCard({ g, onOpen, dup = 0 }: { g: Glitch; onOpen: () => void; dup
         ) : null}
         {tags.length ? <div className="flex items-center gap-1 flex-wrap mt-1">{tags}</div> : null}
       </button>
+      {/* NEXT STEP (Lighthouse revamp PR 1, 2026-12-10): one line on every open card, from lib/glitch-next. */}
+      {next ? (
+        <div className="mx-1.5 mb-1.5 -mt-0.5 rounded-lg bg-sky-50/70 px-2 py-1 text-[11.5px] leading-snug text-sky-950">
+          <span>{nextLine(next)}</span>
+          {next.kind === 'refund' && canApprove ? (
+            <span className="inline-flex gap-1 ml-1.5 align-middle">
+              {next.canSignOff ? (
+                <button disabled={busy} onClick={signOff} className="rounded-md bg-ink text-white px-1.5 h-5 text-[11px] font-semibold disabled:opacity-50">{busy ? '…' : 'Approve'}</button>
+              ) : (
+                <button onClick={onRefund} className="rounded-md bg-ink text-white px-1.5 h-5 text-[11px] font-semibold">Approve</button>
+              )}
+              <button onClick={onRefund} className="rounded-md border border-sky-300 bg-white px-1.5 h-5 text-[11px] font-semibold">Change</button>
+            </span>
+          ) : null}
+          {err ? <span className="block text-rose-700">{err}</span> : null}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -2568,4 +2654,41 @@ function etDay(iso: string | null | undefined): string {
   if (!iso) return ''
   const d = new Date(iso)
   return isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
+}
+
+// ── THE SUMMARY ON TOP (Lighthouse revamp PR 1, 2026-12-10) ─────────────────────────────────────────
+// 2-3 sentences from /api/glitches/summary (cached 10 min, rebuilt after any glitch change). Asked for
+// after the board is up so the cards never wait on it; a failure shows nothing rather than an error.
+function GlitchSummary({ heard, onAdd, refunds, onRefund, stamp }: { heard: number; onAdd: () => void; refunds: Glitch[]; onRefund: (id: string) => void; stamp: string }) {
+  const [s, setS] = useState<{ text: string; ai: boolean } | null>(null)
+  useEffect(() => {
+    let stop = false
+    const t = setTimeout(async () => {
+      try {
+        const j = await fetch('/api/glitches/summary?heard=' + heard, { cache: 'no-store' }).then(r => r.json())
+        if (!stop && j?.ok && j.text) setS({ text: String(j.text), ai: !!j.ai })
+      } catch { /* the board stands on its own */ }
+    }, 400)
+    return () => { stop = true; clearTimeout(t) }
+  }, [heard, stamp])
+  if (!s && !refunds.length) return null
+  return (
+    <div className="mb-3 rounded-2xl border border-line bg-white px-3.5 py-2.5 flex items-start gap-2.5">
+      <Sparkles size={14} className="text-muted mt-0.5 shrink-0" />
+      <div className="min-w-0 flex-1">
+        {s ? <p className="text-[13px] leading-snug text-ink">{s.text}</p> : null}
+        <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+          {heard > 0 ? (
+            <button onClick={() => { onAdd(); fetch('/api/glitches/summary', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event: 'add_tapped', heard }) }).catch(() => {}) }}
+              className="text-[12px] font-semibold px-2.5 h-7 rounded-lg bg-ink text-white">Add the {heard}</button>
+          ) : null}
+          {refunds.slice(0, 6).map(g => (
+            <button key={'r' + g.id} onClick={() => onRefund(g.id)} title="Open the card on its refund" className="text-[12px] font-semibold px-2.5 h-7 rounded-lg bg-white border border-amber-300 text-amber-900 hover:border-amber-500">
+              Refund · {g.unit || 'No unit'}{g.guest_name ? ' · ' + g.guest_name.split(' ')[0] : ''}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
 }

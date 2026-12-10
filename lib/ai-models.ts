@@ -161,6 +161,22 @@ export const AI_TASKS: AiTask[] = [
   // RECALL (2026-09-28, lib/eve/memory.ts rerankByQuestion). Before an answer, reads the question
   // next to the thirty-odd memories that share words with it and picks the ones a colleague would
   // want in mind. Word overlap alone loaded the same sixty heavy lines every turn; 0.4% were used.
+  // Learning PR 2 (2026-12-10): one call per qualifying cluster of edits, nightly, at most 5 per agent.
+  // Lighthouse revamp PR 1 (2026-12-10): the 2-3 sentence summary on top of the Glitches board, cached 10 min.
+  { key: 'glitch-summary', title: 'Glitches — the summary on top of the board', group: 'Background', def: 'haiku', background: true,
+    what: 'Rewrites the board\'s counts (open, past due, guests in house, likely to close, refunds waiting, issues Eve heard) as two or three plain sentences. Cached 10 minutes, rebuilt after any glitch change.',
+    matters: 'One short call per 10 minutes at most. If the model fails or adds a number the board did not give it, the plain count line shows instead.' },
+  // Lighthouse revamp PR 1b (2026-12-10): a question typed in the Glitches search box.
+  { key: 'glitch-ask', title: 'Glitches — answering a question in the search box', group: 'Background', def: 'haiku', background: true,
+    what: 'When someone types a question ("AC issues at Eden this month?") in the Glitches search, reads up to 250 matching glitches (unit, category, status, date, a short line of the overview) and answers in one or two sentences with the cards it used. Read-only.',
+    matters: 'One call per question asked. The cards it names are checked against the ones it was given.' },
+  // Lighthouse revamp PR 2 (2026-12-10): the Ask box on Today.
+  { key: 'today-ask', title: 'Today — answering a question in the Ask box', group: 'Background', def: 'haiku', background: true,
+    what: 'When someone asks about today on the Today page ("who is late?", "what is at risk at Eden?"), reads the day picture they are allowed to see (cleans, glitches, claims, calls, team) and answers in a few sentences. It can draft a note for the person to send themselves; it never sends anything.',
+    matters: 'One call per question, at most 15 a minute per person. Rows the person cannot open are never sent to the model.' },
+  { key: 'learning-trainer', title: 'Trainer — proposing a house rule from repeated edits', group: 'Background', def: 'haiku', background: true,
+    what: 'Nightly, after the memory fade: reads a cluster of 3+ edits people made to one agent\'s drafts and proposes ONE rule (or none). The rule waits for a person\'s approval on /learning; nothing goes live by itself.',
+    matters: 'A few hundred tokens per cluster, at most 5 clusters per agent per night. A weak model here proposes vague rules, which people reject; it cannot change what agents do on its own.' },
   { key: 'memory-recall', title: 'Eve — choosing what to remember for a question', group: 'Background', def: 'haiku', background: true,
     what: 'Given the question and up to 36 candidate memories, returns the numbers of the ones that would change or sharpen the answer. Runs once per turn, capped at six seconds; if it fails the word-overlap order stands.',
     matters: 'A few hundred tokens per turn. This is what turns 300 stored memories into the three that matter right now; a weak model here makes her forgetful, not wrong.' },
