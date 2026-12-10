@@ -107,8 +107,10 @@ export function HkDamageQueue({ onOpenClaim, onClaimsChanged, focusId }: { onOpe
   return (
     <section>
       <div className="flex items-baseline gap-2 flex-wrap px-1 mb-1.5">
-        <h2 className="text-[13px] font-bold text-ink">HK damage reports</h2>
-        <span className="text-[12px] text-muted">{live.length ? live.length + ' to review · ' : ''}from #vr-hkdamagereports — autofill a claim or close it as not claimable</span>
+        {/* TO REVIEW (Lighthouse revamp PR 6): its own section with its own count, not part of the open-claims count. */}
+        <h2 className="text-[13px] font-bold text-ink">To review</h2>
+        <span className={'text-[12px] font-semibold tabular-nums ' + (open.length ? 'text-ink' : 'text-muted')} title={open.length ? live.length + ' on the list, ' + folded.length + ' folded below (probably not claimable, or past the cutoff)' : undefined}>{open.length}</span>
+        <span className="text-[12px] text-muted">Housekeeping damage reports from #vr-hkdamagereports: autofill a claim or close it as not claimable</span>
         <span className="ml-auto inline-flex items-center gap-2 text-[11.5px] text-muted">
           {data.lastScanAt ? 'Read ' + ago(data.lastScanAt) : 'Not read yet'}
           <button onClick={scan} disabled={scanning} title="Read the channel now" className="inline-flex items-center gap-1 font-semibold text-ink hover:text-brand-700 disabled:opacity-50">
