@@ -6,6 +6,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import { logLearning } from '@/lib/learning/log'
+import { deskLearning } from '@/lib/learning/rules'
 import { DESK_AGENT_KEYS, DESK_AREA_KEYS, isDeskState, isDeskPriority, isDeskReview } from '@/lib/agent-desk'
 
 export const dynamic = 'force-dynamic'
@@ -69,8 +71,17 @@ export async function POST(req: NextRequest) {
     if (b.reviewer !== undefined) { patch.reviewer = DESK_AGENT_KEYS.has(b.reviewer) ? b.reviewer : null; patch.review_state = patch.reviewer ? 'pending' : null; patch.review_note = null }
     if (b.review_state !== undefined && isDeskReview(b.review_state)) patch.review_state = b.review_state
     if (b.review_note !== undefined) patch.review_note = clip(b.review_note, 2000) || null
+    // THE LEARNING LEDGER (Learning PR 1): what the task was before, so a review or a finish is logged once.
+    const { data: before } = await supabaseAdmin().from('agent_desk_tasks').select('state,review_state,agent,detail,title').eq('id', id).maybeSingle()
     const { data, error } = await db.update(patch).eq('id', id).select(COLS).single()
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
+    try {
+      for (const ev of deskLearning(before as any, data as any)) {
+        logLearning({ agent: String((data as any).agent || (before as any)?.agent || 'unknown'), feature: 'agent_desk', ref: id, action: ev.action,
+          final: ev.final ?? null, outcome: ev.outcome ?? null, by: g.access.email || null,
+          meta: { title: String((data as any).title || '').slice(0, 300), area: (data as any).area || null, reviewer: (data as any).reviewer || null } })
+      }
+    } catch { /* the ledger never fails the desk */ }
     return NextResponse.json({ ok: true, task: data })
   }
   return bad('Unknown action.')

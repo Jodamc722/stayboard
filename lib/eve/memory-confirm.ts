@@ -25,6 +25,7 @@ import { pageRows } from './ctx'
 import { isPendingMemory } from './memory'
 import { teacherSource, type Teacher } from './teachers'
 import { recordsLine } from './corroborate-rules'
+import { clusterRows } from '@/lib/learning/rules'
 
 export type PendingFact = {
   id: string
@@ -47,6 +48,8 @@ export type PendingFact = {
   records?: string | null
   /** Who it was handed to (Learning tab, "Don't know"), and who stepped aside from it. */
   pass?: { to: string | null; from: string | null; at: string | null; skips: string[] }
+  /** Near-duplicates of this one (same scope, same words, numbers and polarity), settled with it in one approve or reject. Only when listed with cluster. */
+  dupes?: { id: string; text: string }[]
 }
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -84,7 +87,7 @@ export async function countPending(): Promise<number> {
 /** Where a lesson came from when she learned it by comparing her draft with the reply the team sent (lib/eve/draft-grade). */
 export const REPLY_WHERE = 'a reply the team sent'
 
-export async function listPending(limit = 300): Promise<{ total: number; shown: number; groups: { group: string; items: PendingFact[] }[]; byOrigin?: Record<string, number> }> {
+export async function listPending(limit = 300, opts: { cluster?: boolean } = {}): Promise<{ total: number; shown: number; groups: { group: string; items: PendingFact[] }[]; byOrigin?: Record<string, number>; clustered?: number }> {
   const db = supabaseAdmin()
   const all = await pendingRows()
   const rows = all.slice(0, Math.max(1, Math.min(limit, 600)))
@@ -141,6 +144,22 @@ export async function listPending(limit = 300): Promise<{ total: number; shown: 
     const g = groupOf(r)
     ;(by[g] = by[g] || []).push(fact)
   }
+  // GROUPED APPROVAL (Learning system PR 1): near-duplicates in one scope collapse under the first, which
+  // carries the others as `dupes`; the list sends all their ids with one Approve or Reject.
+  let clustered = 0
+  if (opts.cluster) {
+    for (const g of Object.keys(by)) {
+      const items = by[g]
+      const lead: PendingFact[] = []
+      for (const idx of clusterRows(items)) {
+        const head = items[idx[0]]
+        const rest = idx.slice(1).map(i => items[i])
+        if (rest.length) { head.dupes = rest.map(f => ({ id: f.id, text: f.text.slice(0, 300) })); clustered += rest.length }
+        lead.push(head)
+      }
+      by[g] = lead
+    }
+  }
   const last = ['Whole portfolio', 'Channel rules', 'People', 'Other units', 'Other']
   const groups = Object.keys(by)
     .sort((a, b) => (last.indexOf(a) - last.indexOf(b)) || (by[b].length - by[a].length) || a.localeCompare(b))
@@ -148,7 +167,7 @@ export async function listPending(limit = 300): Promise<{ total: number; shown: 
   // How many wait from each place, over ALL of them (the list above is cut to `limit`).
   const byOrigin: Record<string, number> = {}
   for (const r of all) { const o = originOf(r); byOrigin[o] = (byOrigin[o] || 0) + 1 }
-  return { total: all.length, shown: rows.length, groups, byOrigin }
+  return { total: all.length, shown: rows.length, groups, byOrigin, ...(opts.cluster ? { clustered } : {}) }
 }
 
 /**
