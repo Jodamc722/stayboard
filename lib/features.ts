@@ -126,6 +126,9 @@ export const FEATURES: Feature[] = [
   // things that have to happen every single day". Edit rights tick an item; full rights change what
   // is on the list, so the standing list is agreed once and then worked by everybody.
   { key: 'checklist',     label: 'Open & Close',      path: '/checklist', group: 'Operations' },
+  // THE OPS BOARD (Jon, 2026-12-10): who owns each recurring ops duty, today's checklist from it, reminders that
+  // climb to the backup and the approvals room. View reads, edit ticks; the matrix is Jon and admins only.
+  { key: 'ops-board',     label: 'Ops board',         path: '/ops-board', group: 'Operations' },
   // BRIEFS (Jon, 2026-11-25): the morning plans page. Its own key so sending can be limited; its level
   // follows Open & Close until a role sets it (LEVEL_FALLBACK): view reads, edit changes and sends.
   { key: 'briefs',        label: 'Briefs',            path: '/briefs', group: 'Operations' },
@@ -439,7 +442,7 @@ export type RoleDef = {
 // leadership → projects (2026-11-06): the Leadership board REPLACED Projects, so whoever could see
 // Projects sees the board until a role says otherwise.
 // scorecards → training (2026-11-20): the Scorecards page follows the inspection scoreboard's gate.
-const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command' }
+const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command', 'ops-board': 'checklist' }
 export function roleLevel(role: RoleDef | null | undefined, featureKey: string): Level {
   if (!role || !role.perms || typeof role.perms !== 'object') return 'off'
   const explicit = role.perms[featureKey] ?? (LEVEL_FALLBACK[featureKey] ? role.perms[LEVEL_FALLBACK[featureKey]] : null)
