@@ -100,3 +100,15 @@ export function bookedHtml(b: BookedMail): string {
     + `<tr><td style="padding:14px 24px 24px"><div style="border-top:1px solid ${LINE};padding-top:14px;font:12.5px/1.5 ${F};color:${MUTED}">${links ? links + '<br>' : ''}It is on your calendar and ${esc(b.guest)} has the invitation from Google. Sent by Lighthouse when someone books through one of your links.</div></td></tr>`
     + `</table></div>`
 }
+
+// ── 4. A short call that holds a longer time (Jon, 2026-12-10: "change onboarding calls to be 30 mins but block my
+// calendar 1 hour"). The guest's invitation is `minutes` long; the host's calendar is held for `blockMin` (when it is
+// longer) by a private hold right after the call, and the next slot offered starts after the whole block.
+/** How long the host's calendar is held for a booking. */
+export const holdMinutes = (t: { minutes: number; blockMin?: number }) => Math.max(t.minutes, Number(t.blockMin) || 0)
+/** The onboarding call as it was stored before 12-10 (60 minutes, no block length) becomes 30 minutes held for 60.
+ *  A type saved since carries blockMin, so this changes nothing the host has set since. */
+export function upgradeCall<T extends { slug: string; minutes: number; blockMin?: number }>(t: T): T {
+  if (t.slug === 'onboarding-call' && t.blockMin == null && t.minutes === 60) return { ...t, minutes: 30, blockMin: 60 }
+  return t
+}
