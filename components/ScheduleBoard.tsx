@@ -158,7 +158,7 @@ export type ScheduleEmbed = { date: string; only: 'needs-person' | 'nobody' | 'a
 // SPEED (Lighthouse revamp PR 3, 2026-12-10): the board waited ~3.9 s for /api/schedule before the first row.
 // The last good day board is kept on this device (the same 'swr:' store and same-ET-day rule as lib/swr,
 // cleared when the person signs out) and painted at once, read-only, while the fresh copy loads behind it.
-// Door codes are never written to the device copy.
+// Door codes and Breezeway report links (public URLs) are never written to the device copy.
 const DEVICE_PREFIX = 'swr:schedule-board:'
 const etDayOf = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(ms))
 function readBoardCopy(v: string, d: string): { data: any; at: number } | null {
@@ -173,7 +173,7 @@ function writeBoardCopy(v: string, d: string, data: any) {
   try {
     const days = Array.isArray(data?.days) ? data.days.map((day: any) => {
       const markets: Record<string, any[]> = {}
-      for (const mk of Object.keys(day?.markets || {})) markets[mk] = (day.markets[mk] || []).map((c: any) => ({ ...c, doorCode: null }))
+      for (const mk of Object.keys(day?.markets || {})) markets[mk] = (day.markets[mk] || []).map((c: any) => ({ ...c, doorCode: null, breezewayReportUrl: null }))
       return { ...day, markets }
     }) : data?.days
     const raw = JSON.stringify({ at: Date.now(), data: { ...data, days } })
@@ -1247,8 +1247,8 @@ async function pushBlocks() {
           const ext = view === 'day' ? (data.days || []).reduce((n, d) => n + MARKETS.reduce((m, mk) => m + (d.markets[mk] || []).filter(c => !c.movedTo && !c.vendor && c.extended && !!c.extendedFrom && c.extendedFrom > c.date).length, 0), 0) : 0
           const parts = [(ours - ext) + ' ours']
           if (v > 0) parts.push(v + ' vendor')
-          if (ext > 0) parts.push(ext + ' extended')
-          return parts.length > 1 ? ' (' + parts.join(' \u00b7 ') + ')' : ''
+          if (ext > 0) parts.push(ext + ' stay-over' + (ext === 1 ? '' : 's') + ' (no clean today)')
+          return parts.length > 1 ? ': ' + parts.join(', ') : ''
         })()}{data.totals.feeTotal ? ' \u00b7 $' + Math.round(data.totals.feeTotal).toLocaleString() : ''} this {view}</span>}
         {view === 'day' && (
           <label className="ml-auto inline-flex items-center gap-1.5 text-[12px] text-muted">
@@ -1269,7 +1269,7 @@ async function pushBlocks() {
       {data && !data.breezeway && <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12px] text-amber-800">Breezeway not connected — assignment is off; checkouts still show.</div>}
 
       {/* The device copy is on screen (see readBoardCopy): look, don't touch, until the fresh one lands. */}
-      {copyAt != null && <div role="status" className="rounded-xl border border-line bg-app px-3.5 py-2 text-[12px] text-muted inline-flex items-center gap-2"><RefreshCw size={12} className={'shrink-0' + (loading ? ' animate-spin' : '')} /> Showing this device&rsquo;s copy from {new Date(copyAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })}{loading ? <>, refreshing&hellip; Picks unlock in a moment.</> : <>. It is read-only until the schedule loads; try Sync.</>}</div>}
+      {copyAt != null && <div role="status" className="rounded-xl border border-line bg-app px-3.5 py-2 text-[12px] text-muted inline-flex items-center gap-2"><RefreshCw size={12} className={'shrink-0' + (loading ? ' animate-spin' : '')} /> Showing the schedule saved on this device at {new Date(copyAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })}.{loading ? <> Updating now; you can assign cleaners in a moment.</> : <> You can&rsquo;t make changes until it updates. Tap Sync in More to try again.</>}</div>}
 
       {!embedded && capOpen && <CapacityPanel pager />}
 

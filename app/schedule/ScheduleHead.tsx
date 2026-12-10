@@ -44,12 +44,12 @@ export function ScheduleHead() {
             <div className="fixed inset-0 z-20" onClick={() => setMenu(false)} />
             <div role="menu" className="absolute right-0 mt-1 z-30 min-w-[220px] rounded-xl border border-line bg-white shadow-lg p-1 flex flex-col">
               <button role="menuitem" onClick={() => { setMenu(false); setDay({ open: true }) }} className="text-left px-2.5 py-2 rounded-lg hover:bg-app">
-                <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink"><Wand2 size={13} /> A day</span>
-                <span className="block text-[11px] text-muted">Who takes each clean, with a reason on every row</span>
+                <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink"><Wand2 size={13} /> Plan the day</span>
+                <span className="block text-[11px] text-muted">Who takes each clean, and why</span>
               </button>
               <button role="menuitem" onClick={() => { setMenu(false); setWeek({ open: true }) }} className="text-left px-2.5 py-2 rounded-lg hover:bg-app">
-                <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink"><CalendarDays size={13} /> The week</span>
-                <span className="block text-[11px] text-muted">Who works each day, changed and saved</span>
+                <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink"><CalendarDays size={13} /> Plan the week</span>
+                <span className="block text-[11px] text-muted">Who works each day; nothing saves until you do</span>
               </button>
             </div>
           </>)}

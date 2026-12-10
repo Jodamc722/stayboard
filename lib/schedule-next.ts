@@ -37,13 +37,13 @@ const plusDay = (ymd: string) => { const d = new Date(ymd + 'T12:00:00Z'); d.set
 export function nextForUnassigned(c: NextClean, opts: { isPast?: boolean } = {}): string | null {
   if (opts.isPast) return null
   // Safety first: a guest still in the unit is the one thing that changes what "next" means.
-  if (c.walkInRisk) return 'confirm the guest has left before anyone goes in'
-  const noTask = !c.breezewayTaskId && !c.guestyOnly
-  const tail = noTask ? '; Push creates the Breezeway task' : ', then Push'
+  if (c.walkInRisk) return 'Confirm the guest has left before anyone goes in.'
+  // Wording from Hospitality (12-10): reason first, Push named once (it is the button beside the row).
   if (c.sameDayTurn || (c.nextArrival && c.nextArrival === c.date)) {
     const at = clockLabel(c.checkInTime)
-    return 'pick a cleaner first: the next guest arrives today' + (at ? ' at ' + at : '') + tail
+    return 'Pick a cleaner first. Next guest arrives today' + (at ? ' at ' + at : '') + '.'
   }
-  if (c.nextArrival && c.nextArrival === plusDay(c.date)) return 'pick a cleaner: the next guest arrives tomorrow' + tail
-  return 'pick a cleaner' + tail
+  if (c.nextArrival && c.nextArrival === plusDay(c.date)) return 'Pick a cleaner. Next guest arrives tomorrow.'
+  const noTask = !c.breezewayTaskId && !c.guestyOnly
+  return noTask ? 'Pick a cleaner. Push creates the Breezeway task.' : 'Pick a cleaner, then Push.'
 }
