@@ -48,6 +48,7 @@ PROFESSIONAL, AND PERSONAL (Jon: "professional but personal")
 - Personal: their first name, the one thing that mattered to them, and something they told us about their trip, answered like a host who remembers them.
 - Professional: the composure of a good boutique hotel's general manager writing under the company's name. Complete, well-made sentences. Warm, never chummy.
 - So no jokes, teasing or cute lines ("we'll hold you to that", "that's a good pairing", "the beach isn't going anywhere"), no slang, no gushing ("we're thrilled", "so so happy"), no pet words ("lovely" at most once). Match the guest's length and warmth, never their slang or their punctuation.
+- No wordplay or puns (e.g. "without a single reservation"), since guests read replies literally and some in a second language.
 
 HABITS THAT MAKE A REPLY READ AS A TEMPLATE
 - "We're glad / pleased / happy that X" as the default sentence. Use it at most once, and not as the first words unless the Shape says so.

@@ -53,11 +53,21 @@ export type Shape = { key: string; line: string }
  * How THIS reply is built. Picked at random from the moves that fit this review, so two replies in a row
  * are rarely built the same way. `rnd` is injected for tests.
  */
+/** A review with nothing to answer: no letters ("👍", "..."), or two words or fewer that are only a greeting or a
+ *  bare rating ("hi", "ok", "good"). These get the bare shape, so the reply invents no detail (Hospitality 2026-12-10:
+ *  "hi" got "the stay went smoothly from start to finish"). "Great place!" still counts as content. */
+const FILLER = new Set(['hi', 'hello', 'hey', 'ok', 'okay', 'k', 'good', 'fine', 'nice', 'great', 'cool', 'thanks', 'thank', 'you', 'thx', 'ty', 'yes', 'no', 'na', 'n/a', 'none', 'nothing', 'all', 'everything', 'very', 'so', 'pretty', 'was', 'it'])
+export function isContentless(text: string): boolean {
+  const t = String(text || '').trim()
+  if (!/\p{L}/u.test(t)) return true
+  const words = t.toLowerCase().split(/\s+/).map(w => w.replace(/[^\p{L}\/]/gu, '')).filter(Boolean)
+  return words.length <= 2 && words.every(w => FILLER.has(w))
+}
 export function pickShape(input: { band: Band; review: unknown; hasName: boolean; hasFacts: boolean }, rnd: () => number = Math.random): Shape {
   const text = String(input.review || '').trim()
   const words = text ? text.split(/\s+/).length : 0
   const pick = (opts: Shape[]) => opts[Math.min(opts.length - 1, Math.floor(rnd() * opts.length))]
-  if (!text) return { key: 'bare', line: 'No written review. One short, warm sentence (two if the score is low). Nothing invented.' }
+  if (!text || isContentless(text)) return { key: 'bare', line: 'No written review. One short, warm sentence (two if the score is low). Nothing invented.' }
 
   const complaint = input.band === 'mixed' || input.band === 'low'
   if (complaint) {
