@@ -5,10 +5,10 @@
 // A draft is posted ONLY when every one of these holds:
 //   · the switch is on and not paused, and today's cap is not reached
 //   · the stored rating (every channel stored out of 5; Booking's /10 is halved at sync) is at least minStars
-//   · the reply has no blocking lint flag and no style flag (lib/review-playbook lintReply / styleFlags)
+//   · the reply has no lint flag but "long", and no style flag (lib/review-playbook lintReply / styleFlags)
 //   · the REVIEW names no sensitive topic (below)
 //   · the reply is under 130 words
-//   · the draft has sat for holdMinutes, so Jon can stop it
+//   · the draft has sat for holdMinutes, so Jon can stop it (it posts at the next review sync after that)
 // Anything else stays a draft, and Jon is told once.
 
 export type AutopostSettings = { on: boolean; minStars: number; holdMinutes: number; dailyCap: number; paused?: boolean; pausedBy?: string | null; pausedAt?: string | null }
@@ -34,9 +34,9 @@ export function cleanSettings(v: any): AutopostSettings {
 
 // Topics a reply must never answer on its own, read from the GUEST'S review (public text and anything private).
 export const SENSITIVE: [string, RegExp][] = [
-  ['pests', /\b(bed ?bugs?|bedbugs?|roach\w*|cockroach\w*|rats?|mice|mouse|rodents?|pests?|infest\w*|termites?|fleas?|lice|ants)\b/i],
+  ['pests', /\b(bed ?bugs?|bedbugs?|bugs?|insects?|roach\w*|cockroach\w*|rats?|mice|mouse|rodents?|pests?|infest\w*|termites?|fleas?|lice|ants)\b/i],
   ['mold', /\b(mou?ld\w*|mildew\w*)\b/i],
-  ['injury or safety', /\b(injur\w*|hurt|bleed\w*|hospital(?!it)\w*|ambulance|emergency room|ER visit|slipped|tripped and|burn(?:ed|t) (?:my|his|her|our)|electrocut\w*|unsafe|dangerous|hazard\w*|carbon monoxide|gas leak|caught fire|on fire|smoke alarm|broken glass)\b/i],
+  ['injury or safety', /\b(injur\w*|hurt|bleed\w*|hospital(?!it)\w*|ambulance|emergency room|ER visit|slipped|tripped and|burn(?:ed|t) (?:my|his|her|our)|electrocut\w*|unsafe|dangerous|hazard\w*|carbon monoxide|gas leak|caught fire|on fire|smoke alarm|fire alarm|broken glass|door (?:would ?n[o'’]t|did ?n[o'’]t|won[’']?t) lock|lock(?:ed)? out|flood\w*|sewage|gas smell)\b/i],
   ['discrimination', /\b(discriminat\w*|racis\w*|racial\w*|sexis\w*|homophob\w*|transphob\w*|bigot\w*|prejudic\w*|harass\w*|because (?:i am|i'm|we are|we're) (?:black|gay|muslim|jewish|asian|latin\w*|trans|disabled))\b/i],
   ['police', /\b(police|cops?|sheriff|911|arrest\w*|law enforcement)\b/i],
   ['theft', /\b(stol(?:e|en)|theft|thie(?:f|ves)|robb\w*|burglar\w*|broke in|break-in|missing (?:money|cash|jewel\w*|items?|belongings))\b/i],
@@ -64,6 +64,21 @@ export type AutopostInput = {
   draftAt: string                  // when the draft was written
   lint: ReplyFlagLite[]            // lintReply(draft) — it already includes styleFlags
   style: ReplyFlagLite[]           // styleFlags(draft)
+  codeHit?: boolean                // lib/eve/redact codeNearDigits(draft) || looksLikeDoorCode(draft)
+  guestName?: string | null        // the reviewer's name as the channel gives it
+}
+
+/** A standalone run of 4 to 8 digits (a door code, a PIN, a phone fragment). Years like 2026 count too: safer held. */
+export const hasDigitRun = (t: string) => /(?<![\d])\d{4,8}(?![\d])/.test(String(t || ''))
+
+/** The guest's last name, when the channel gave one and the reply uses it. Only a word of 3+ letters counts. */
+export function usesSurname(draft: string, guestName?: string | null): string | null {
+  const parts = String(guestName || '').trim().split(/\s+/).filter(Boolean)
+  if (parts.length < 2) return null
+  const last = parts[parts.length - 1].replace(/[^A-Za-zÀ-ÿ'’-]/g, '')
+  if (last.length < 3) return null
+  const re = new RegExp('(^|[^A-Za-zÀ-ÿ])' + last.replace(/[-'’]/g, '.') + '($|[^A-Za-zÀ-ÿ])', 'i')
+  return re.test(String(draft || '')) ? last : null
 }
 export type AutopostVerdict =
   | { act: 'post' }
@@ -78,9 +93,14 @@ export function autopostVerdict(x: AutopostInput, s: AutopostSettings, now: numb
   if (stars < s.minStars) return { act: 'hold', reason: `${stars} stars, below ${s.minStars}: for Jon to review` }
   const topics = sensitiveTopics(x.content, x.privateText)
   if (topics.length) return { act: 'hold', reason: 'review mentions ' + topics.join(', ') }
-  const blocks = (x.lint || []).filter(f => f.block)
-  if (blocks.length) return { act: 'hold', reason: 'reply ' + blocks.map(f => f.label).join('; ') }
+  // Any lint flag holds except "long" (the word limit below covers length). Hospitality, 2026-12-10: naming the unit,
+  // arguing and apologising under a top score are exactly what should not post unseen.
+  const flags = (x.lint || []).filter(f => f.key !== 'long')
+  if (flags.length) return { act: 'hold', reason: 'reply ' + Array.from(new Set(flags.map(f => f.label))).join('; ') }
   if ((x.style || []).length) return { act: 'hold', reason: 'reply wording: ' + x.style.map(f => f.label).join('; ') }
+  // Never quote a code back in public (Security, 2026-12-10), and first names only (Hospitality rule).
+  if (x.codeHit || hasDigitRun(x.draft)) return { act: 'hold', reason: 'reply contains a code or a run of digits' }
+  if (usesSurname(x.draft, x.guestName)) return { act: 'hold', reason: 'reply uses the guest\u2019s last name' }
   const w = wordCount(x.draft)
   if (!w) return { act: 'hold', reason: 'empty draft' }
   if (w >= MAX_WORDS) return { act: 'hold', reason: `reply is ${w} words (limit ${MAX_WORDS - 1})` }
@@ -91,6 +111,12 @@ export function autopostVerdict(x: AutopostInput, s: AutopostSettings, now: numb
   if (!Number.isFinite(at) || now - at < s.holdMinutes * 60_000) return { act: 'wait', reason: `holding ${s.holdMinutes} minutes` }
   if (postedToday >= s.dailyCap) return { act: 'wait', reason: `daily cap of ${s.dailyCap} reached` }
   return { act: 'post' }
+}
+
+/** A low rating (below minStars, or none): Jon hears about these even while auto-post is off, since nothing posts. */
+export function isForJon(rating: any, s: AutopostSettings): boolean {
+  const n = Number(rating)
+  return rating == null || !Number.isFinite(n) || n < s.minStars
 }
 
 /** Midnight America/New_York today, as an ISO instant. */

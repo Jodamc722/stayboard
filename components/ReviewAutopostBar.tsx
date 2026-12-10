@@ -32,7 +32,7 @@ export function ReviewAutopostBar() {
   return (
     <div className="mb-2 text-xs">
       <div className="flex items-center gap-2 flex-wrap">
-        <span title={`Replies to reviews rated ${st.minStars}+ that pass every check post on their own after ${st.holdMinutes} minutes, up to ${st.dailyCap} a day. Lower ratings and anything that fails a check stay drafts for Jon.`}>
+        <span title={`Replies to reviews rated ${st.minStars}+ that pass every check post on their own at the next review sync, at least ${st.holdMinutes} minutes after drafting, up to ${st.dailyCap} a day. Lower ratings and anything that fails a check stay drafts for Jon.`}>
           Auto-post: <b className={tone}>{state}</b>{st.on ? ` · ${s.today}/${st.dailyCap} today` : ''}{st.paused && st.pausedBy ? ` (paused by ${st.pausedBy.split('@')[0]})` : ''}
         </span>
         {st.on && !st.paused && <button className={btn} disabled={busy} onClick={() => act('pause')}>Pause</button>}

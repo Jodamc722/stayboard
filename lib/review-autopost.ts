@@ -5,13 +5,14 @@
 //
 // SHIPS OFF. app_settings review_autopost = { on:false, minStars:3, holdMinutes:60, dailyCap:15 }. Only Jon
 // turns it on (/api/reviews/autopost is owner-only for on/off). Anyone with edit on Reviews can pause it.
-// While it is off or paused nothing is posted and nobody is pinged; the drafts wait on /reviews as before.
+// While it is off or paused nothing is posted; Jon is still told about drafts for reviews rated below minStars.
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { getSettingFresh, setSetting } from './app-settings'
 import { lintReply, styleFlags } from './review-playbook'
 import { postReviewReply } from './review-reply'
-import { AUTOPOST_KEY, AUTOPOST_LOG_KEY, autopostVerdict, cleanSettings, pushLog, startOfDayET, type AutopostLogEntry, type AutopostSettings } from './review-autopost-rules'
+import { codeNearDigits, looksLikeDoorCode } from './eve/redact'
+import { AUTOPOST_KEY, AUTOPOST_LOG_KEY, autopostVerdict, isForJon, cleanSettings, pushLog, startOfDayET, type AutopostLogEntry, type AutopostSettings } from './review-autopost-rules'
 
 const str = (v: any) => (v == null ? '' : String(v))
 const MAX_POSTS_PER_RUN = 5
@@ -31,8 +32,9 @@ export async function postedTodayCount(now = Date.now()): Promise<number> {
 
 export async function autopostReviews(opts: { origin: string; budgetMs?: number }): Promise<{ ok: boolean; posted: number; held: number; waiting: number; off?: boolean; stoppedBy?: string }> {
   const s = await readAutopost()
-  // Off or paused: nothing posts and nobody is pinged (the drafts still show on /reviews).
-  if (!s.on || s.paused) return { ok: true, posted: 0, held: 0, waiting: 0, off: true }
+  // Off or paused: nothing posts. Low ratings still get the Slack note (Hospitality, 2026-12-10: Jon asked for those
+  // drafts to review, and notifying is safe because nothing goes out); the other drafts just wait on /reviews.
+  const notifyOnly = !s.on || !!s.paused
   const db = supabaseAdmin()
   const started = Date.now(), budget = opts.budgetMs ?? 60_000
   const since = new Date(Date.now() - 30 * 86400000).toISOString()
@@ -44,7 +46,7 @@ export async function autopostReviews(opts: { origin: string; budgetMs?: number 
 
   const reviews = new Map<string, any>()
   for (let i = 0; i < rows.length; i += 100) {
-    const { data } = await db.from('guesty_reviews').select('id,listing_id,rating,content,channel,has_reply,dismissed,removed_at,priv:raw->rawReview->>private_feedback')
+    const { data } = await db.from('guesty_reviews').select('id,listing_id,rating,content,channel,guest_name,has_reply,dismissed,removed_at,priv:raw->rawReview->>private_feedback')
       .in('id', rows.slice(i, i + 100).map(r => str(r.review_id)))
     for (const r of (data || []) as any[]) reviews.set(str(r.id), r)
   }
@@ -67,7 +69,8 @@ export async function autopostReviews(opts: { origin: string; budgetMs?: number 
     if (!r || r.has_reply || r.dismissed || r.removed_at) continue        // answered or closed elsewhere
     const draft = str(d.draft).trim()
     const meta = { rating: r.rating, channel: r.channel, listing_name: names.get(str(r.listing_id)) || '' }
-    const v = autopostVerdict({ rating: r.rating, channel: r.channel, content: r.content, privateText: r.priv, draft, draftAt: str(d.created_at), lint: lintReply(draft, meta), style: styleFlags(draft) }, s, Date.now(), postedToday)
+    if (notifyOnly && !isForJon(r.rating, s)) continue
+    const v = autopostVerdict({ rating: r.rating, channel: r.channel, content: r.content, privateText: r.priv, draft, draftAt: str(d.created_at), lint: lintReply(draft, meta), style: styleFlags(draft), codeHit: codeNearDigits(draft) || looksLikeDoorCode(draft), guestName: str(r.guest_name) }, s, Date.now(), postedToday)
     const stars = r.rating == null ? null : Number(r.rating)
     if (v.act === 'wait') { waiting++; continue }
     if (v.act === 'hold') {
@@ -103,7 +106,7 @@ export async function autopostReviews(opts: { origin: string; budgetMs?: number 
 
   if (log.length) await setSetting(AUTOPOST_LOG_KEY, pushLog(await readAutopostLog(), log), 'review-autopost').catch(() => null)
   if (newlyHeld.length) await noteJon(opts.origin, newlyHeld).catch(e => console.warn('[review-autopost] slack', String(e?.message || e)))
-  return { ok: true, posted, held, waiting, ...(stoppedBy ? { stoppedBy } : {}) }
+  return { ok: true, posted, held, waiting, ...(notifyOnly ? { off: true } : {}), ...(stoppedBy ? { stoppedBy } : {}) }
 }
 
 /** One Slack note in the approvals channel (#ccs-and-jon) per run: how many drafts wait for Jon, and why. No guest names. */
