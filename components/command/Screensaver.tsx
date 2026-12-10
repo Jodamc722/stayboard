@@ -1,8 +1,10 @@
 'use client'
 // THE BULLETIN SCREENSAVER (Jon, 2026-12-09: "Pop up is bad, make it more of like a screensaver mode").
 // One full-screen ambient view: dark, big type, one scene at a time with slow cross-fades, a clock top
-// left and "updated" bottom right. It starts from the band on Today (tap, the Screensaver button, or
-// idle time) and ends on any key, click, tap or real mouse move. /bulletin/live is this view for
+// left and "updated" bottom right. It starts from the band on Today (the Screensaver button, or idle
+// time). PR 5 (Jon, 2026-12-10: "something you exit, can interact with, move along"): only the Exit button or
+// Esc ends it; arrows, dots, keys and swipes move between scenes (a manual move holds 30 s); tapping a person,
+// missed call, waiting guest, building or quote opens a detail panel; the controls fade after 4 s idle. /bulletin/live is this view for
 // leaders in its own window; /bulletin/tv is this view with team scenes only, for the office TV.
 // Which scenes, the idle setting, dismiss and drift rules: lib/bulletin-saver.ts (tested).
 // THE LOOK is Jon's approved mockup (2026-12-10, https://claude.ai/artifact/JtJZcQE56vqSdqxkxF7Zx4): a fixed
@@ -10,7 +12,7 @@
 // Colours: emerald = good or working, blue = available or phones, amber = waiting or not in.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { TODAY_URL, type TodayRes } from './BulletinSections'
-import { scenesFor, shouldDismiss, driftAt, clockParts, ringPct, SCENE_SECONDS, SCENE_LABEL, type SaverMode, type SceneKey } from '@/lib/bulletin-saver'
+import { scenesFor, driftAt, clockParts, ringPct, SCENE_LABEL, keyAction, swipeAction, stepIndex, shouldAdvance, last4, HOLD_AFTER_MOVE_MS, CONTROLS_FADE_MS, type SaverMode, type SceneKey } from '@/lib/bulletin-saver'
 import { taskTime } from '@/lib/bulletin-live'
 import { changeText, greeting } from '@/lib/bulletin-today'
 import { cleanText } from '@/lib/api-v1-text'
@@ -22,9 +24,9 @@ const wall = (s: any, max: number) => String(cleanText(String(s || '').slice(0, 
 type Board = { posts?: { id: string; kind: string; title?: string; body?: string; review?: { text: string; guest: string; unit: string } }[]; quote?: { q: string; a: string } }
 type Live = {
   ok: boolean; asOf: string; live: { tone: 'green' | 'amber'; old: string[] }
-  phones: { inbound: number; answered: number; missed: number; medianAnswerSec: number | null; longestAnswerSec: number | null; notCalledBack: { id: string; who: string; ageMin: number }[] }
-  messages: { waiting: number; oldestWaitMin: number | null; medianFirstMin: number | null; withinSla: number | null; slaCount: number; list?: { unit: string; guest: string; waitMin: number }[] }
-  people: { rows: { name: string; status: 'working' | 'available' | 'break' | 'not_in' | 'done'; detail: string; minutes?: number; team?: boolean; done?: number; total?: number; role?: string | null; task?: string; startedAt?: string | null; next?: { label: string; at: string | null }[]; shiftStart?: string | null }[] }
+  phones: { inbound: number; answered: number; missed: number; medianAnswerSec: number | null; longestAnswerSec: number | null; notCalledBack: { id: string; who: string; number?: string; ageMin: number; result?: string }[] }
+  messages: { waiting: number; oldestWaitMin: number | null; medianFirstMin: number | null; withinSla: number | null; slaCount: number; list?: { conversationId?: string; unit: string; guest: string; waitMin: number }[] }
+  people: { rows: { name: string; status: 'working' | 'available' | 'break' | 'not_in' | 'done'; detail: string; minutes?: number; team?: boolean; done?: number; total?: number; role?: string | null; task?: string; startedAt?: string | null; next?: { label: string; at: string | null }[]; shiftStart?: string | null; tasks?: { at: string | null; name: string; unit: string; state: 'done' | 'running' | 'open'; url: string | null }[] }[] }
   sources?: { source: string; at: string | null }[]
 }
 
@@ -86,41 +88,25 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(id) }, [])
 
-  // ── dismiss ──
-  const started = useRef(Date.now())
-  const origin = useRef<{ x: number; y: number } | null>(null)
+  // ── exit, move, interact (PR 5) ──
+  const [paused, setPaused] = useState(false)
+  const [detail, setDetail] = useState<Detail | null>(null)
+  const [showCtl, setShowCtl] = useState(true)
+  const lastAdvance = useRef(Date.now())
+  const holdUntil = useRef(0)
+  const fadeT = useRef<any>(null)
   const end = useCallback(() => {
     try { if (document.fullscreenElement) document.exitFullscreen() } catch { /* fine */ }
-    onExit?.()
+    if (onExit) { onExit(); return }
+    // The standalone pages have nothing to close back to: go back, or to Today.
+    if (window.history.length > 1) window.history.back(); else window.location.assign('/')
   }, [onExit])
-  useEffect(() => {
-    const since = () => Date.now() - started.current
-    const onKey = (e: KeyboardEvent) => { if (standalone && !tv) return; if (shouldDismiss({ kind: 'key', msSinceStart: since() }, { tv })) { e.preventDefault(); end() } }
-    const onClick = () => {
-      if (standalone) { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen() } catch { /* not supported */ } return }
-      end()
-    }
-    const onMove = (e: MouseEvent) => {
-      if (standalone) return
-      if (!origin.current) { origin.current = { x: e.clientX, y: e.clientY }; return }
-      if (since() < 2000) { origin.current = { x: e.clientX, y: e.clientY }; return }
-      if (shouldDismiss({ kind: 'move', msSinceStart: since(), dx: e.clientX - origin.current.x, dy: e.clientY - origin.current.y }, { tv })) end()
-    }
-    const onTouch = () => { if (!standalone) end() }
-    window.addEventListener('keydown', onKey)
-    window.addEventListener('mousedown', onClick)
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('touchstart', onTouch, { passive: true })
-    // Esc that the browser spends on leaving fullscreen still ends the screensaver.
-    const onFs = () => { if (!document.fullscreenElement && !standalone && since() > 500) end() }
-    document.addEventListener('fullscreenchange', onFs)
-    const prev = document.body.style.overflow; document.body.style.overflow = 'hidden'
-    return () => {
-      window.removeEventListener('keydown', onKey); window.removeEventListener('mousedown', onClick); window.removeEventListener('mousemove', onMove); window.removeEventListener('touchstart', onTouch)
-      document.removeEventListener('fullscreenchange', onFs); document.body.style.overflow = prev
-    }
-  }, [end, tv, standalone])
-
+  const poke = useCallback(() => {
+    setShowCtl(true)
+    clearTimeout(fadeT.current)
+    fadeT.current = setTimeout(() => setShowCtl(false), CONTROLS_FADE_MS)
+  }, [])
+  const fullscreen = () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen() } catch { /* not supported */ } }
   // ── the scenes ──
   const posts = useMemo(() => (b?.posts || []).filter(p => p.kind !== 'reminder' && p.kind !== 'quote').slice(0, 3), [b])
   const quotePost = (b?.posts || []).find(p => p.kind === 'quote')
@@ -132,9 +118,49 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
     hasLive: !!live, arrivalsBeforeClean: arrivals.length, staff: live?.people.rows.length || 0,
   })
   const [i, setI] = useState(0)
-  useEffect(() => { const id = setInterval(() => setI(n => n + 1), SCENE_SECONDS * 1000); return () => clearInterval(id) }, [])
-  const key: SceneKey | null = scenes.length ? scenes[i % scenes.length] : null
-  const loveOne = t?.love.length ? t.love[Math.floor(i / Math.max(1, scenes.length)) % t.love.length] : null
+  const n = scenes.length
+  const cur = n ? i % n : 0
+  const go = useCallback((dir: 1 | -1) => {
+    setI(x => stepIndex(n ? x % n : 0, n, dir)); lastAdvance.current = Date.now(); holdUntil.current = Date.now() + HOLD_AFTER_MOVE_MS
+  }, [n])
+  const goTo = (k: number) => { setI(k); lastAdvance.current = Date.now(); holdUntil.current = Date.now() + HOLD_AFTER_MOVE_MS }
+  const stateRef = useRef({ paused, detail: !!detail })
+  stateRef.current = { paused, detail: !!detail }
+  useEffect(() => {
+    const id = setInterval(() => {
+      const now = Date.now()
+      if (shouldAdvance({ msSinceAdvance: now - lastAdvance.current, paused: stateRef.current.paused, detailOpen: stateRef.current.detail, holdUntil: holdUntil.current, now })) { setI(x => x + 1); lastAdvance.current = now }
+    }, 1000)
+    return () => clearInterval(id)
+  }, [])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const a = keyAction(e.key)
+      if (!a) return
+      e.preventDefault(); poke()
+      if (a === 'exit') { if (detail) setDetail(null); else end() }
+      else if (a === 'pause') setPaused(p => !p)
+      else go(a === 'next' ? 1 : -1)
+    }
+    let t0: { x: number; y: number } | null = null
+    const onTs = (e: TouchEvent) => { poke(); const t = e.touches[0]; t0 = t ? { x: t.clientX, y: t.clientY } : null }
+    const onTe = (e: TouchEvent) => { const t = e.changedTouches[0]; if (!t0 || !t || detail) return; const a = swipeAction(t.clientX - t0.x, t.clientY - t0.y); t0 = null; if (a) go(a === 'next' ? 1 : -1) }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('mousemove', poke)
+    window.addEventListener('touchstart', onTs, { passive: true })
+    window.addEventListener('touchend', onTe, { passive: true })
+    // Esc that the browser spends on leaving fullscreen still ends the screensaver opened from Today.
+    const onFs = () => { if (!document.fullscreenElement && !standalone && !detail) end() }
+    document.addEventListener('fullscreenchange', onFs)
+    const prev = document.body.style.overflow; document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey); window.removeEventListener('mousemove', poke); window.removeEventListener('touchstart', onTs); window.removeEventListener('touchend', onTe)
+      document.removeEventListener('fullscreenchange', onFs); document.body.style.overflow = prev
+    }
+  }, [end, go, poke, detail, standalone])
+  useEffect(() => { poke(); return () => clearTimeout(fadeT.current) }, [poke])
+  const key: SceneKey | null = n ? scenes[cur] : null
+  const loveOne = t?.love.length ? t.love[Math.floor(i / Math.max(1, n)) % t.love.length] : null
 
   // The stage is the mockup's 1920x1080, scaled to fit whatever screen it's on.
   const [scale, setScale] = useState(1)
@@ -172,7 +198,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
               <Stat v={left} l="units left to clean" color={left ? AMBER : EMERALD} />
             </div>
             {blds.length > 0 && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: '28px 64px' }}>
-              {blds.map(x => <Bar key={x.building} label={x.label} done={x.cleansDone} total={x.cleansDue} />)}
+              {blds.map(x => <Tap key={x.building} onTap={() => setDetail({ kind: 'building', b: x })}><Bar label={x.label} done={x.cleansDone} total={x.cleansDue} /></Tap>)}
             </div>}
           </div>
         </div>
@@ -195,7 +221,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: 26 }}>
               {p.notCalledBack.length
                 ? <><div style={{ color: AMBER, fontWeight: 600 }}>{p.notCalledBack.length} missed {p.notCalledBack.length === 1 ? 'call' : 'calls'} not returned yet</div>
-                  {p.notCalledBack.slice(0, 2).map(x => <div key={x.id} style={{ color: SOFT }}>{wall(x.who, 60)} · {mins(x.ageMin)} ago</div>)}</>
+                  {p.notCalledBack.slice(0, 2).map(x => <Tap key={x.id} onTap={() => setDetail({ kind: 'call', c: x })}><div style={{ color: SOFT }}>{wall(x.who, 60)} · {mins(x.ageMin)} ago</div></Tap>)}</>
                 : <div style={{ color: EMERALD, fontWeight: 600 }}>Every missed call returned</div>}
             </div>
           </Panel>
@@ -213,7 +239,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: 26 }}>
               {m.list?.length
                 ? <><div style={{ color: MUTED }}>Longest waiting</div>
-                  {m.list.slice(0, 2).map((x, n) => <div key={n} style={{ color: SOFT }}>{wall(x.guest, 30)} · {wall(x.unit, 40)} · {mins(x.waitMin)}</div>)}</>
+                  {m.list.slice(0, 2).map((x, k) => <Tap key={k} onTap={() => setDetail({ kind: 'guest', g: x })}><div style={{ color: SOFT }}>{wall(x.guest, 30)} · {wall(x.unit, 40)} · {mins(x.waitMin)}</div></Tap>)}</>
                 : <div style={{ color: EMERALD, fontWeight: 600 }}>No guest is waiting</div>}
             </div>
           </Panel>
@@ -237,7 +263,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
             <span style={{ fontSize: 18, color: FAINT, textAlign: 'right' }}>Tasks: Breezeway, up to 30 min behind{bz?.at ? ' (synced ' + hm(bz.at) + ')' : ''}<br />Clock-ins and shifts: Homebase</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 20 }}>
-            {shown.map(r => <Person key={r.name} r={r} />)}
+            {shown.map(r => <Tap key={r.name} onTap={() => setDetail({ kind: 'person', r })}><Person r={r} /></Tap>)}
           </div>
         </div>
       }
@@ -248,7 +274,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
           <div style={{ flex: 1.3, display: 'flex', flexDirection: 'column', gap: 28, minWidth: 0 }}>
             {loveOne ? <>
               <Kicker>From our guests</Kicker>
-              <div style={{ ...SERIF, fontSize: 68, lineHeight: 1.2 }}>“{wall(loveOne.quote, 220)}”</div>
+              <Tap onTap={() => setDetail({ kind: 'quote', q: loveOne.quote, by: [loveOne.guest, loveOne.unit].filter(Boolean).join(' · ') })}><div style={{ ...SERIF, fontSize: 68, lineHeight: 1.2 }}>“{wall(loveOne.quote, 220)}”</div></Tap>
               <div style={{ fontSize: 28, color: MUTED }}>{wall(loveOne.guest, 30)} · {wall(loveOne.unit, 40)} · from recent reviews</div>
             </> : <>
               <Kicker>This week · Esta semana</Kicker>
@@ -268,13 +294,13 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
         return <div style={{ display: 'flex', flexDirection: 'column', gap: 40, justifyContent: 'center', height: '100%', maxWidth: 1500 }}>
           {t?.birthdays.filter(x => x.inDays <= 1).map(x => <div key={x.name} style={{ ...SERIF, fontSize: 64 }}>Happy birthday, {wall(x.name, 40)}{x.inDays ? <span style={{ color: MUTED }}> (tomorrow)</span> : null}</div>)}
           {t?.hires.length ? <div style={{ ...SERIF, fontSize: 56 }}>Welcome to the team: {t.hires.map(h => wall(h.name, 40)).join(', ')}</div> : null}
-          {quote ? <div style={{ ...SERIF, fontSize: 52, lineHeight: 1.25, color: TEXT }}>“{wall(quote.q, 220)}”{quote.a ? <span style={{ color: MUTED, fontSize: 32 }}> · {wall(quote.a, 60)}</span> : null}</div> : null}
+          {quote ? <Tap onTap={() => setDetail({ kind: 'quote', q: quote.q, by: quote.a })}><div style={{ ...SERIF, fontSize: 52, lineHeight: 1.25, color: TEXT }}>“{wall(quote.q, 220)}”{quote.a ? <span style={{ color: MUTED, fontSize: 32 }}> · {wall(quote.a, 60)}</span> : null}</div></Tap> : null}
           {t?.tip ? <div style={{ fontSize: 32, lineHeight: 1.4, color: SOFT }}>{t.tip.en}<br /><span style={{ color: MUTED }}>{t.tip.es}</span></div> : null}
         </div>
       case 'posts':
         return <div style={{ display: 'flex', flexDirection: 'column', gap: 40, justifyContent: 'center', height: '100%', maxWidth: 1500 }}>
           {posts.map(p => <div key={p.id}>{p.review
-            ? <><div style={{ ...SERIF, fontSize: 52, lineHeight: 1.25 }}>“{wall(p.review.text, 200)}”</div><div style={{ fontSize: 26, color: MUTED, marginTop: 10 }}>{wall(p.review.guest, 30)} · {wall(p.review.unit, 40)}</div></>
+            ? <><Tap onTap={() => setDetail({ kind: 'quote', q: p.review!.text, by: [p.review!.guest, p.review!.unit].filter(Boolean).join(' · ') })}><div style={{ ...SERIF, fontSize: 52, lineHeight: 1.25 }}>“{wall(p.review.text, 200)}”</div></Tap><div style={{ fontSize: 26, color: MUTED, marginTop: 10 }}>{wall(p.review.guest, 30)} · {wall(p.review.unit, 40)}</div></>
             : <><div style={{ ...SERIF, fontSize: 52, lineHeight: 1.2 }}>{wall(p.title, 120)}</div>{p.body ? <div style={{ fontSize: 30, color: SOFT, marginTop: 10, lineHeight: 1.4 }}>{wall(p.body, 220)}</div> : null}</>}</div>)}
         </div>
       case 'arrivals':
@@ -287,7 +313,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
   }
 
   return (
-    <div className="fixed inset-0 z-[80] overflow-hidden select-none cursor-none" style={{ background: BG }} role="dialog" aria-label="Bulletin screensaver">
+    <div className="fixed inset-0 z-[80] overflow-hidden select-none" style={{ background: BG, cursor: showCtl ? 'default' : 'none' }} role="dialog" aria-label="Bulletin screensaver">
       <div style={{ position: 'absolute', left: '50%', top: '50%', width: W, height: H, transform: `translate(-50%, -50%) scale(${scale}) translate(${drift.x}px, ${drift.y}px)`, transformOrigin: 'center', transition: 'transform 3s' }}>
         <div style={{ width: W, height: H, boxSizing: 'border-box', padding: '72px 96px', background: BG, color: INK, fontFamily: "var(--font-inter), Inter, system-ui, sans-serif", display: 'flex', flexDirection: 'column', gap: 48, position: 'relative' }}>
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 24 }}>
@@ -298,7 +324,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
             <div style={{ flex: 1 }} />
             {key && <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
               <div style={{ fontSize: 22, letterSpacing: '.2em', textTransform: 'uppercase', color: MUTED }}>{SCENE_LABEL[key]}</div>
-              {scenes.length > 1 && <div style={{ display: 'flex', gap: 8 }} aria-hidden>{scenes.map((sk, n) => <span key={sk} style={{ width: n === i % scenes.length ? 36 : 12, height: 6, borderRadius: 9, background: n === i % scenes.length ? INK : '#334155', transition: 'width .6s' }} />)}</div>}
+              {n > 1 && <div style={{ display: 'flex', gap: 4 }} role="tablist" aria-label="Scenes">{scenes.map((sk, k) => <button key={sk} role="tab" aria-selected={k === cur} aria-label={SCENE_LABEL[sk]} onClick={() => goTo(k)} style={{ padding: '14px 4px', background: 'none', border: 0, cursor: 'pointer' }}><span style={{ display: 'block', width: k === cur ? 36 : 12, height: 6, borderRadius: 9, background: k === cur ? INK : '#334155', transition: 'width .6s' }} /></button>)}</div>}
             </div>}
           </div>
           <div style={{ flex: 1, minHeight: 0, marginBottom: 56 }}>
@@ -309,10 +335,100 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
             <span style={{ width: 10, height: 10, borderRadius: '50%', background: tone === 'green' ? EMERALD : AMBER }} />
             <span>{tone === 'green' ? 'Live' : 'Catching up'} · updated {hm(updated)}</span>
             <span style={{ flex: 1 }} />
-            {!standalone && <span>Press any key or click to return to Today</span>}
-            {standalone && <span>Click for full screen</span>}
+            <span>{paused ? 'Paused · ' : ''}Esc or Exit to leave · ← → to move · tap anything for more</span>
           </div>
         </div>
+      </div>
+      {/* THE CONTROLS sit outside the scaled stage so they stay finger-sized on any screen. They fade after 4 s idle. */}
+      <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', opacity: showCtl || detail ? 1 : 0, transition: 'opacity .5s' }}>
+        <div style={{ position: 'absolute', top: 16, right: 16, display: 'flex', gap: 10, pointerEvents: showCtl ? 'auto' : 'none' }}>
+          {standalone && <CtlBtn onClick={fullscreen} label="Full screen">⛶</CtlBtn>}
+          <CtlBtn onClick={() => setPaused(p => !p)} label={paused ? 'Play' : 'Pause'}>{paused ? '▶' : '❚❚'}</CtlBtn>
+          <CtlBtn onClick={end} label="Exit" wide>Exit</CtlBtn>
+        </div>
+        {n > 1 && <>
+          <div style={{ position: 'absolute', left: 16, top: '50%', transform: 'translateY(-50%)', pointerEvents: showCtl ? 'auto' : 'none' }}><CtlBtn onClick={() => go(-1)} label="Back">‹</CtlBtn></div>
+          <div style={{ position: 'absolute', right: 16, top: '50%', transform: 'translateY(-50%)', pointerEvents: showCtl ? 'auto' : 'none' }}><CtlBtn onClick={() => go(1)} label="Next">›</CtlBtn></div>
+        </>}
+      </div>
+      {detail && <DetailPanel d={detail} onClose={() => setDetail(null)} />}
+    </div>
+  )
+}
+
+// ── PR 5: the tap targets, the controls and the detail panel ─────────────────────────────────────────
+type Detail =
+  | { kind: 'person'; r: PersonCard }
+  | { kind: 'call'; c: Live['phones']['notCalledBack'][number] }
+  | { kind: 'guest'; g: NonNullable<Live['messages']['list']>[number] }
+  | { kind: 'building'; b: TodayRes['buildings'][number] }
+  | { kind: 'quote'; q: string; by?: string }
+
+/** Anything you can tap on the wall: a plain button around the drawing. */
+function Tap({ onTap, children }: { onTap: () => void; children: ReactNode }) {
+  return <button type="button" onClick={onTap} style={{ all: 'unset', display: 'block', cursor: 'pointer', minWidth: 0 }}>{children}</button>
+}
+function CtlBtn({ onClick, label, wide, children }: { onClick: () => void; label: string; wide?: boolean; children: ReactNode }) {
+  return <button type="button" onClick={onClick} aria-label={label} title={label}
+    style={{ minWidth: wide ? 88 : 52, height: 52, padding: '0 16px', borderRadius: 14, border: '1px solid #334155', background: 'rgba(15,23,42,.85)', color: INK, fontSize: wide ? 18 : 24, fontWeight: 600, cursor: 'pointer', fontFamily: 'var(--font-inter), Inter, system-ui, sans-serif' }}>{children}</button>
+}
+const STATE_LABEL = { done: 'done', running: 'in progress', open: 'not started' } as const
+const stateColor = (k: 'done' | 'running' | 'open') => k === 'done' ? EMERALD : k === 'running' ? BLUE : MUTED
+function DetailPanel({ d, onClose }: { d: Detail; onClose: () => void }) {
+  const A: React.CSSProperties = { color: BLUE, textDecoration: 'underline' }
+  const row: React.CSSProperties = { display: 'flex', gap: 12, fontSize: 18, color: SOFT, padding: '8px 0', borderBottom: '1px solid ' + LINE }
+  let title = '', body: ReactNode = null
+  if (d.kind === 'person') {
+    const r = d.r
+    title = r.team ? r.name : r.name.split(/\s+/)[0]
+    body = <>
+      <div style={{ fontSize: 18, color: MUTED }}>{STATUS[r.status].label}{r.total ? ' · ' + (r.done || 0) + ' of ' + r.total + ' tasks done' : ''}</div>
+      {r.tasks?.length ? r.tasks.map((x, k) => <div key={k} style={row}>
+        <span style={{ width: 70, flexShrink: 0, color: FAINT }}>{taskTime(x.at) || '–'}</span>
+        <span style={{ flex: 1, minWidth: 0 }}>{wall(x.name, 60)} · {wall(x.unit, 40)}</span>
+        <span style={{ color: stateColor(x.state), flexShrink: 0 }}>{STATE_LABEL[x.state]}</span>
+        {x.url ? <a href={x.url} target="_blank" rel="noopener noreferrer" style={A}>Report</a> : null}
+      </div>) : <div style={{ fontSize: 18, color: FAINT }}>No Breezeway tasks today.</div>}
+    </>
+  } else if (d.kind === 'call') {
+    title = wall(d.c.who, 60) || 'Missed call'
+    body = <>
+      <div style={{ fontSize: 20, color: SOFT }}>{d.c.result === 'hangup' ? 'Hung up' : 'Missed'} {mins(d.c.ageMin)} ago{d.c.number ? ' · number ending ' + last4(d.c.number) : ''}</div>
+      <div style={{ fontSize: 18, color: MUTED }}>Not called back yet. Call back in Talkroute.</div>
+    </>
+  } else if (d.kind === 'guest') {
+    title = wall(d.g.guest, 30) + ' · ' + wall(d.g.unit, 40)
+    body = <>
+      <div style={{ fontSize: 20, color: SOFT }}>Waiting {mins(d.g.waitMin)} for a reply</div>
+      <a href={d.g.conversationId ? '/inbox/' + encodeURIComponent(d.g.conversationId) : '/inbox'} target="_blank" rel="noopener" style={{ ...A, fontSize: 20 }}>Open in Inbox</a>
+    </>
+  } else if (d.kind === 'building') {
+    const b = d.b
+    title = wall(b.label, 40)
+    body = <>
+      <div style={row}><span style={{ flex: 1 }}>Cleans done</span><span>{b.cleansDone} of {b.cleansDue}</span></div>
+      <div style={row}><span style={{ flex: 1 }}>Cleans left</span><span>{Math.max(0, b.cleansDue - b.cleansDone)}</span></div>
+      <div style={row}><span style={{ flex: 1 }}>Same-day turns</span><span>{b.sameDayTurns}</span></div>
+      <div style={row}><span style={{ flex: 1 }}>Inspections left</span><span>{b.inspectionsLeft}</span></div>
+      <div style={row}><span style={{ flex: 1 }}>Arriving · checking out</span><span>{b.checkIns} · {b.checkOuts}</span></div>
+      <a href="/schedule" target="_blank" rel="noopener" style={{ ...A, fontSize: 20 }}>Open the schedule</a>
+    </>
+  } else {
+    title = 'Quote'
+    body = <>
+      <div style={{ ...SERIF, fontSize: 30, lineHeight: 1.35, color: TEXT }}>“{wall(d.q, 2000)}”</div>
+      {d.by ? <div style={{ fontSize: 18, color: MUTED }}>{wall(d.by, 80)}</div> : null}
+    </>
+  }
+  return (
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(2,6,23,.55)', display: 'flex', justifyContent: 'flex-end', zIndex: 2 }}>
+      <div role="dialog" aria-label={title} onClick={e => e.stopPropagation()}
+        style={{ width: 'min(560px, 100vw)', height: '100%', overflowY: 'auto', background: '#0b1324', borderLeft: '1px solid ' + LINE, padding: '28px 28px 40px', color: INK, display: 'flex', flexDirection: 'column', gap: 14, fontFamily: 'var(--font-inter), Inter, system-ui, sans-serif', cursor: 'default' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ ...SERIF, fontSize: 34, flex: 1, minWidth: 0 }}>{title}</div>
+          <CtlBtn onClick={onClose} label="Close">✕</CtlBtn>
+        </div>
+        {body}
       </div>
     </div>
   )

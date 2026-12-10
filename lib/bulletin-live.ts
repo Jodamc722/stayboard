@@ -156,9 +156,11 @@ export type PersonRow = {
   next?: { label: string; at: string | null }[]
   /** Homebase shift start, for "Shift started 9:00". */
   shiftStart?: string | null
+  /** All of today's tasks for the person panel (screensaver PR 5). url = Breezeway report, https breezeway.io only. */
+  tasks?: { at: string | null; name: string; unit: string; state: 'done' | 'running' | 'open'; url: string | null }[]
 }
 /** One of today's Breezeway tasks for one assignee (deleted tasks are dropped by the caller and here). */
-export type DayTask = { assigneeId?: string | null; assignee: string; name: string; unit: string; status?: string | null; started_at: string | null; finished_at?: string | null; at?: string | null; dept?: string | null }
+export type DayTask = { assigneeId?: string | null; assignee: string; name: string; unit: string; status?: string | null; started_at: string | null; finished_at?: string | null; at?: string | null; dept?: string | null; url?: string | null }
 /** Kept for callers that only know the open task. */
 export type OpenTask = { assignee: string; name: string; unit: string; started_at: string }
 export type Punch = { name: string; open: boolean; clockIn?: string | null; clockOut?: string | null }
@@ -213,6 +215,9 @@ export function peopleNow(input: { tasks: (DayTask | OpenTask)[]; punches: Punch
       task: running ? running.name + ' · ' + running.unit : undefined, startedAt: running ? running.started_at : undefined,
       next: waiting.slice(0, 2).map(t => ({ label: t.name + ' · ' + t.unit, at: t.at || null })),
       shiftStart: shift?.startAt || null,
+      // Every task of theirs today, for the screensaver's person panel (PR 5): time, unit, state, Breezeway report.
+      tasks: p.tasks.slice().sort((a, b) => String(a.at || a.started_at || '').localeCompare(String(b.at || b.started_at || ''))).slice(0, 30)
+        .map(t => ({ at: t.at || t.started_at || null, name: t.name, unit: t.unit, state: (t.finished_at ? 'done' : t.started_at ? 'running' : 'open') as 'done' | 'running' | 'open', url: t.url || null })),
     }
     if (running) {
       rows.push({ ...base, status: 'working', detail: [running.name + ' · ' + running.unit, tally].filter(Boolean).join(' · '), minutes: Math.max(0, Math.round((nowMs - Date.parse(String(running.started_at))) / 60000)) })
