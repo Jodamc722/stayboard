@@ -167,6 +167,10 @@ export const AI_TASKS: AiTask[] = [
   { key: 'properties-summary', title: 'Properties — the summary on top of the page', group: 'Background', def: 'haiku', background: true,
     what: 'Rewrites the Fix next facts (units with a fix worth a point, the biggest clusters by building, new units being set up) as two or three plain sentences. Cached 10 minutes.',
     matters: 'One short call per 10 minutes at most. If the model fails or adds a number the page did not give it, the plain line shows instead. It changes no listing.' },
+  // Lighthouse revamp PR 4 (2026-12-10): the 2-3 sentence summary on top of the owner onboarding list, cached 10 min.
+  { key: 'owner-onboard-summary', title: 'Owner onboarding — the summary on top of the list', group: 'Background', def: 'haiku', background: true,
+    what: 'Rewrites the list\'s facts (owners past their live date and why, paperwork owed and when the next reminder goes, who needs a call) as two or three plain sentences. First names only. Cached 10 minutes, rebuilt after any owner-onboarding change.',
+    matters: 'One short call per 10 minutes at most. If the model fails or adds a number the list did not give it, the plain line shows instead. Nothing is sent to owners.' },
   { key: 'glitch-summary', title: 'Glitches — the summary on top of the board', group: 'Background', def: 'haiku', background: true,
     what: 'Rewrites the board\'s counts (open, past due, guests in house, likely to close, refunds waiting, issues Eve heard) as two or three plain sentences. Cached 10 minutes, rebuilt after any glitch change.',
     matters: 'One short call per 10 minutes at most. If the model fails or adds a number the board did not give it, the plain count line shows instead.' },

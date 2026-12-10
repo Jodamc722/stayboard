@@ -87,6 +87,8 @@ export const DESKS: Desk[] = [
     views: [
       { to: '/command', label: 'Today', hint: 'The day on one page: decide, fix, clear, and what is yours' },
       { to: '/bulletin/tv', label: 'Bulletin TV', hint: 'The bulletin board full screen for the office TV: today by building, wins, guest love, people', jump: true },
+      // Bulletin Live (PR 207, leaders only): the same screen, live. Was in no desk, which failed desks.test since 207.
+      { to: '/bulletin/live', label: 'Bulletin Live', hint: 'The bulletin board live for leaders: who is working, on break, and today by building', jump: true },
       // Messages was never a row of its own up here: it is the Messages line with its badge at the foot of the sidebar.
       { to: '/messages', label: 'Messages', hint: 'Internal — what teammates said to you: tags, replies, assignments, alerts — open until you deal with it', jump: true },
     ],
@@ -260,6 +262,29 @@ export const DESKS: Desk[] = [
     also: ['/integrations', '/settings/labor', '/stay-window'],
   },
 ]
+
+// THE ARCHIVE (Lighthouse revamp PR 7, 2026-12-10; Jon approved the PR order). Pages nobody opened in the 30 days to
+// 2026-12-10 (Supabase user_activity, kind 'page'). They were already off the sidebar, owned by a desk through `also` or
+// a view's `match`, and the Jump box could not find them. Archived means: still a page, same desk, same feature key and
+// permission, reachable by URL and by Jump under an "Archive" heading, and the page says it is archived.
+// /task-questions (Staff questions) was on the zero-views list but only shipped on 2026-12-09 (PR 189), so it stays a row.
+export type ArchivedPage = { to: string; label: string; hint: string }
+export const ARCHIVE: ArchivedPage[] = [
+  { to: '/kpi', label: 'KPI board', hint: 'The old KPI board. Today and the desks carry these numbers now' },
+  { to: '/loops', label: 'Open loops', hint: 'The old open-loops list. Eve carries what needs a person now' },
+  { to: '/refunds', label: 'Making it right', hint: 'Refund advice. Glitches carries it per glitch now' },
+  { to: '/requests', label: 'Work orders', hint: 'The old work-order list. Maintenance carries work orders now' },
+  { to: '/ffe', label: 'FF&E audit', hint: 'Furniture, fixtures and equipment audit by unit' },
+  { to: '/health', label: 'Health score', hint: 'The old unit health score. Properties carries it now' },
+  { to: '/integrations', label: 'Integrations', hint: 'Connected systems and their status' },
+  { to: '/salato', label: 'Salato settings', hint: 'Settings for the Salato units' },
+  { to: '/front-desk', label: 'Front desk', hint: 'The front-desk page' },
+]
+
+export function isArchived(path: string | null | undefined): ArchivedPage | null {
+  const p = String(path || '')
+  return ARCHIVE.find(a => p === a.to || p.startsWith(a.to + '/')) || null
+}
 
 /** The rows the sidebar draws for a desk: its views that are not Jump-only. */
 export function menuViews(desk: Desk): DeskView[] {

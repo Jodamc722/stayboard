@@ -7,6 +7,7 @@
 // 5★ counts and a 30-day average instead; deleted Breezeway tasks never count; maintenance closed in under
 // 2 minutes is not a win. Freshness comes from the sync logs (automation_runs, guesty_sync_status), never
 // from row synced_at.
+import { GLITCH_DONE_IN } from '@/lib/glitch-count'
 import { NextResponse } from 'next/server'
 import { unstable_cache } from 'next/cache'
 import { requireVrUser } from '@/lib/vr-gate'
@@ -45,7 +46,7 @@ async function build(today: string) {
     safe(sb.from('fact_unit_day').select('listing_id,building_id,is_arrival,is_departure').eq('day', today).limit(2000), { data: [] }),
     safe(sb.from('breezeway_tasks_sync').select('id,reference_property_id,name,type_department,status,started_at,finished_at,total_minutes,assignees').eq('scheduled_date', today).limit(1000), { data: [] }),
     safe(pageRows<any>((a, b) => sb.from('breezeway_tasks_sync').select('id,name,type_department,status,started_at,finished_at,total_minutes,assignees').gte('finished_at', d14).order('id').range(a, b), 8), { rows: [] } as any),
-    safe(sb.from('glitches').select('id,unit,created_at').neq('status', 'closed').limit(500), { data: [] }),
+    safe(sb.from('glitches').select('id,unit,created_at').not('status', 'in', GLITCH_DONE_IN).limit(500), { data: [] }),   // same open count as Today and the board (lib/glitch-count)
     safe(sb.from('glitches').select('closed_at,closed_at_estimated').gte('closed_at', d14).limit(2000), { data: [] }),
     safe(sb.from('guesty_reviews').select('id,listing_id,rating,content,channel,guest_name,created_at').eq('excluded_from_score', false).is('removed_at', null).gte('created_at', d30).order('created_at', { ascending: false }).limit(3000), { data: [] }),
     safe(sb.from('staff').select('name,agency,active'), { data: [] }),
