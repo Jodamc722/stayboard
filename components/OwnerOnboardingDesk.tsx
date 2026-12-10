@@ -7,7 +7,7 @@
 import { BookingLinksAdmin, OwnerBookingLinks } from '@/components/BookingLinksAdmin'
 import { remindState, REMIND_LABEL } from '@/lib/owner-onboard-remind'
 import { AddressInput } from './AddressInput'
-import { readRow, chipOf, chipCounts, type Chip, type Read } from '@/lib/owner-onboard-next'
+import { readRow, chipOf, chipCounts, pendingOf, type Chip, type Read, type Pending } from '@/lib/owner-onboard-next'
 import { unitListing, matchUnits, type UnitMatch } from '@/lib/owner-onboard-listings'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Plus, Loader2, Copy, Check, Mail, Phone, MessageSquare, ExternalLink, FileUp, Download, Send, Lock, Printer, Search, Archive, Clock, ChevronDown } from 'lucide-react'
@@ -59,6 +59,38 @@ function copyText(t: string, done: () => void) {
   const fb = () => { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand('copy') } catch { /* */ } a.remove(); done() }
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(t).then(done).catch(fb); else fb()
 }
+/* WHAT'S PENDING ON HOVER (Jon, 2026-12-10: "I should be able to hover over name and see whats pending"). Hover or
+   keyboard focus shows it; a tap pins it (phones). Fixed-position so the table's scroll box doesn't clip it. Read-only. */
+function OwnerPendingName({ name, p, open, onToggle }: { name: string; p: Pending; open: boolean; onToggle: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null)
+  const [hover, setHover] = useState(false)
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
+  const show = hover || open
+  useEffect(() => {
+    if (!show || !ref.current) return
+    const r = ref.current.getBoundingClientRect()
+    setPos({ top: Math.min(r.bottom + 6, window.innerHeight - 40), left: Math.max(8, Math.min(r.left, window.innerWidth - 300)) })
+  }, [show])
+  return (
+    <span className="inline-block">
+      <button ref={ref} type="button" aria-expanded={show} onClick={e => { e.stopPropagation(); onToggle() }}
+        onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} onFocus={() => setHover(true)} onBlur={() => setHover(false)}
+        className="text-left font-semibold text-ink underline decoration-dotted decoration-line underline-offset-4 hover:decoration-ink">{name}</button>
+      {show && pos ? (
+        <span role="tooltip" onClick={e => e.stopPropagation()} style={{ position: 'fixed', top: pos.top, left: pos.left }}
+          className="z-50 block w-[288px] rounded-xl border border-line bg-white p-3 shadow-soft text-left font-normal cursor-default">
+          <span className="block text-[11px] uppercase tracking-[0.12em] text-muted font-semibold mb-1.5">{p.open.length ? 'Pending' : 'Nothing pending'}</span>
+          {p.open.map(i => (
+            <span key={i.label} className="flex items-baseline justify-between gap-3 py-0.5 text-[12.5px]"><span className="text-ink">{i.label}</span><span className="text-muted text-right">{i.state}</span></span>
+          ))}
+          {p.reminder ? <span className="block mt-1.5 pt-1.5 border-t border-line text-[12px] text-muted">{p.reminder}</span> : null}
+          {p.done ? <span className="block mt-1 text-[11.5px] text-emerald-700">{p.done} done</span> : null}
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
 function CopyBtn({ text, label, small }: { text: string; label: string; small?: boolean }) {
   const [ok, setOk] = useState(false)
   return <button type="button" onClick={() => copyText(text, () => { setOk(true); setTimeout(() => setOk(false), 1600) })} className={'inline-flex items-center gap-1.5 rounded-xl border border-line bg-white font-semibold text-ink hover:bg-app ' + (small ? 'px-2.5 py-1 text-[12px]' : 'px-3 py-2 text-[13px]')}>{ok ? <Check size={13} /> : <Copy size={13} />} {ok ? 'Copied' : label}</button>
@@ -713,14 +745,9 @@ export function OwnerOnboardingDesk() {
   // FILTER CHIPS (revamp PR 4): Needs us (default) · Waiting on owner · Live · All.
   const [chip, setChip] = useState<Chip>('us')
   const [bookOpen, setBookOpen] = useState(false)
-  const [talk, setTalk] = useState<{ code: string; lines: string[] | null; err?: string } | null>(null)
+  const [peek, setPeek] = useState<string | null>(null)   // tapped owner name (mobile): its pending card stays open
   const [sum, setSum] = useState<{ text: string; at: string } | null>(null)
   useEffect(() => { fetch('/api/owner-onboarding/summary').then(r => r.json()).then(j => { if (j?.ok && j.text) setSum({ text: j.text, at: j.at }) }).catch(() => { /* the list never waits on it */ }) }, [])
-  const openTalk = (code: string) => {
-    if (talk?.code === code) { setTalk(null); return }
-    setTalk({ code, lines: null })
-    fetch('/api/owner-onboarding/' + code + '/talk').then(r => r.json()).then(j => setTalk(t => (t && t.code === code ? (j?.ok ? { code, lines: j.lines || [] } : { code, lines: [], err: j?.error || 'Could not load the talking points.' }) : t))).catch(() => setTalk(t => (t && t.code === code ? { code, lines: [], err: 'Could not load the talking points.' } : t)))
-  }
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
@@ -878,23 +905,12 @@ export function OwnerOnboardingDesk() {
             <thead><tr className="text-left text-[10.5px] uppercase tracking-[0.14em] text-muted border-b border-line"><th className="py-2.5 pl-4 pr-3 font-semibold">Owner</th><th className="pr-3 font-semibold">Home</th><th className="pr-3 font-semibold">Status</th><th className="pr-3 font-semibold">Progress</th><th className="pr-4 font-semibold">Next step</th></tr></thead>
             <tbody>{shown.map(x => { const l = x.row as unknown as OOIndexRow; return (<Fragment key={l.code}>
               <tr onClick={() => { window.location.href = '/owner-onboarding/' + l.code }} className="border-b border-line last:border-0 cursor-pointer hover:bg-app align-top">
-                <td className="py-2.5 pl-4 pr-3 font-semibold text-ink">{l.ownerName || '—'}{l.archived ? <span className="ml-1 text-[11px] text-muted">(archived)</span> : null}{feeLabel(l.fee) ? <span className="block text-[11.5px] font-normal text-muted mt-0.5">{feeLabel(l.fee)} fee</span> : null}</td>
+                <td className="py-2.5 pl-4 pr-3 font-semibold text-ink"><OwnerPendingName name={l.ownerName || '—'} p={pendingOf(x.row, nowMs)} open={peek === l.code} onToggle={() => setPeek(v => (v === l.code ? null : l.code))} />{l.archived ? <span className="ml-1 text-[11px] text-muted">(archived)</span> : null}{feeLabel(l.fee) ? <span className="block text-[11.5px] font-normal text-muted mt-0.5">{feeLabel(l.fee)} fee</span> : null}</td>
                 <td className="py-2.5 pr-3 text-ink">{[l.property, l.unitLabel].filter(Boolean).join(' · ') || <span className="text-muted">—</span>}{(l.units || 0) > 1 ? <span className="block text-[11.5px] text-muted mt-0.5">{l.units} units</span> : null}</td>
                 <td className="py-2.5 pr-3 whitespace-nowrap"><span className={'text-[12.5px] ' + toneOf(x.status.key)} title={l.liveDate ? 'Planned live date ' + liveLabel(l.liveDate) : 'No live date set'}>{x.status.label}</span></td>
                 <td className="py-2.5 pr-3 whitespace-nowrap"><span title={x.progress.tip} className="inline-flex items-center gap-2"><span className="inline-block w-14 h-1.5 rounded-full bg-line overflow-hidden"><i className="block h-full bg-emerald-600" style={{ width: Math.round(100 * x.progress.done / x.progress.total) + '%' }} /></span><span className="text-[12.5px] text-ink tabular-nums">{x.progress.label}</span></span></td>
-                <td className="py-2.5 pr-4"><div className="flex items-start gap-2"><span className={'text-[12.5px] min-w-0 ' + (x.next.who === 'us' ? 'text-ink font-semibold' : 'text-muted')}>{x.next.text}</span>{x.next.talk ? <button type="button" onClick={e => { e.stopPropagation(); openTalk(l.code) }} aria-expanded={talk?.code === l.code} className="ml-auto shrink-0 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:border-ink/40">Talking points</button> : <a href={'/owner-onboarding/' + l.code} onClick={e => e.stopPropagation()} className="ml-auto shrink-0 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:border-ink/40">Open</a>}</div></td>
+                <td className="py-2.5 pr-4"><div className="flex items-start gap-2"><span className={'text-[12.5px] min-w-0 ' + (x.next.who === 'us' ? 'text-ink font-semibold' : 'text-muted')}>{x.next.text}</span>{<a href={'/owner-onboarding/' + l.code} onClick={e => e.stopPropagation()} className="ml-auto shrink-0 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:border-ink/40">Open</a>}</div></td>
               </tr>
-              {talk?.code === l.code ? (
-                <tr className="border-b border-line bg-app/60"><td colSpan={5} className="px-4 py-3">
-                  {/* READ-ONLY: a brief for whoever makes the call. Nothing here is sent to the owner. */}
-                  {!talk.lines ? <Loader2 size={14} className="animate-spin text-muted" /> : talk.err ? <p className="text-[12.5px] text-red-700">{talk.err}</p> : (
-                    <div className="flex flex-wrap items-start gap-3">
-                      <ul className="min-w-0 flex-1 list-disc pl-5 space-y-0.5 text-[13px] text-ink">{talk.lines.map((t, i) => <li key={i}>{t}</li>)}</ul>
-                      <div className="shrink-0 flex flex-col items-end gap-1"><CopyBtn text={talk.lines.join('\n')} label="Copy" /><span className="text-[11px] text-muted">For the call. Nothing is sent.</span></div>
-                    </div>
-                  )}
-                </td></tr>
-              ) : null}
             </Fragment>) })}</tbody>
           </table></div>
         )}
