@@ -163,6 +163,10 @@ export const AI_TASKS: AiTask[] = [
   // want in mind. Word overlap alone loaded the same sixty heavy lines every turn; 0.4% were used.
   // Learning PR 2 (2026-12-10): one call per qualifying cluster of edits, nightly, at most 5 per agent.
   // Lighthouse revamp PR 1 (2026-12-10): the 2-3 sentence summary on top of the Glitches board, cached 10 min.
+  // Lighthouse revamp PR 6 (2026-12-10): the 2-3 sentence summary on top of Claims; the phrasing is cached by its facts.
+  { key: 'claims-summary', title: 'Claims — the summary on top of the board', group: 'Background', def: 'haiku', background: true,
+    what: 'Rewrites the claims board\'s counts (likely ready to close, waiting on the channel and the oldest wait, still to file, HK reports to review) as two or three plain sentences. Rephrased only when the counts change, at most every 10 minutes.',
+    matters: 'One short call when the counts change. If the model fails or adds a number the board did not give it, the plain count line shows instead. It changes no claim.' },
   { key: 'glitch-summary', title: 'Glitches — the summary on top of the board', group: 'Background', def: 'haiku', background: true,
     what: 'Rewrites the board\'s counts (open, past due, guests in house, likely to close, refunds waiting, issues Eve heard) as two or three plain sentences. Cached 10 minutes, rebuilt after any glitch change.',
     matters: 'One short call per 10 minutes at most. If the model fails or adds a number the board did not give it, the plain count line shows instead.' },
