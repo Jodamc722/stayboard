@@ -57,10 +57,12 @@ export type Shape = { key: string; line: string }
  *  bare rating ("hi", "ok", "good"). These get the bare shape, so the reply invents no detail (Hospitality 2026-12-10:
  *  "hi" got "the stay went smoothly from start to finish"). "Great place!" still counts as content. */
 const FILLER = new Set(['hi', 'hello', 'hey', 'ok', 'okay', 'k', 'good', 'fine', 'nice', 'great', 'cool', 'thanks', 'thank', 'you', 'thx', 'ty', 'yes', 'no', 'na', 'n/a', 'none', 'nothing', 'all', 'everything', 'very', 'so', 'pretty', 'was', 'it'])
+const LETTER = /[a-z\u00c0-\u024f\u0370-\u1fff]/i   // no /u flag: tsconfig targets es5
+const NOT_WORD = /[^a-z\u00c0-\u024f\u0370-\u1fff\/]/gi
 export function isContentless(text: string): boolean {
   const t = String(text || '').trim()
-  if (!/\p{L}/u.test(t)) return true
-  const words = t.toLowerCase().split(/\s+/).map(w => w.replace(/[^\p{L}\/]/gu, '')).filter(Boolean)
+  if (!LETTER.test(t)) return true
+  const words = t.toLowerCase().split(/\s+/).map(w => w.replace(NOT_WORD, '')).filter(Boolean)
   return words.length <= 2 && words.every(w => FILLER.has(w))
 }
 export function pickShape(input: { band: Band; review: unknown; hasName: boolean; hasFacts: boolean }, rnd: () => number = Math.random): Shape {
