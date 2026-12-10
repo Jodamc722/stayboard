@@ -25,6 +25,7 @@ import { EveAgentAdmin } from '@/components/EveAgentAdmin'
 import { EveTeachersAdmin } from '@/components/EveTeachersAdmin'
 import { EveLearningSettings } from '@/components/EveLearningSettings'
 import { EveMemoryConfirm } from '@/components/EveMemoryConfirm'
+import { LearningSummaryCard } from '@/components/LearningSummaryCard'
 import { OtaPlaybookAdmin } from '@/components/OtaPlaybookAdmin'
 
 type Memory = {
@@ -445,6 +446,8 @@ function EveMemoryAdmin({ canEdit }: { canEdit: boolean }) {
     <div>
       {/* MEMORY CLEAN-UP FIRST (2026-11-10): it sat below the questions, folded shut, and rendered
           nothing at all until its audit had loaded — the owner could not find it. */}
+      {/* LEARNING SUMMARY (Learning system PR 1): is the team's teaching sticking? */}
+      <LearningSummaryCard canEdit={canEdit} />
       <EveMemoryCleanup canEdit={canEdit} onChanged={load} />
       {/* CONFIRM WHAT SHE LEARNED (2026-11-10): what she overheard or concluded and nobody has checked. */}
       <div id="eve-memory-confirm" className="scroll-mt-20"><EveMemoryConfirm canEdit={canEdit} onChanged={load} /></div>

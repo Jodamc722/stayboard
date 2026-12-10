@@ -21,6 +21,8 @@ import { aiFetch } from '@/lib/ai-usage'
 import { modelFor } from '@/lib/ai-models'
 import { looksLikeDoorCode, codeNearDigits } from './redact'
 import { buildingOf, KNOWN_BUILDINGS } from '@/lib/segments'
+import { capVerdict, dayStartUTC, CAP_ORIGINS } from '@/lib/learning/rules'
+import { getSettingFresh, setSetting } from '@/lib/app-settings'
 
 export const MEMORY_KINDS = ['rule', 'preference', 'insight', 'decision', 'person', 'issue', 'correction'] as const
 export type MemoryKind = typeof MEMORY_KINDS[number]
@@ -816,7 +818,20 @@ function sameOrigin(old: any, input: SaveMemoryInput): boolean {
   return !!by && by.includes('@') && by === lc(old?.created_by || '')
 }
 
-export async function saveMemory(input: SaveMemoryInput): Promise<{ ok: boolean; id?: string; error?: string; deduped?: boolean; conflict?: 'asked' | 'superseded' }> {
+/** Today's capped drops per origin, kept 14 days, for the Learning summary. A read-modify-write on app_settings, so
+ * two saves at the same moment can lose a count: it is a display number, not a ledger. */
+async function countCapDrop(origin: string): Promise<void> {
+  try {
+    const day = new Date().toISOString().slice(0, 10)
+    const cur = await getSettingFresh<Record<string, Record<string, number>>>('learning_cap_drops', {})
+    const next: Record<string, Record<string, number>> = {}
+    for (const d of Object.keys(cur || {}).sort().slice(-13)) if (d !== day) next[d] = cur[d]
+    next[day] = { ...((cur || {})[day] || {}), [origin]: Number((cur || {})[day]?.[origin] || 0) + 1 }
+    await setSetting('learning_cap_drops', next, 'memory-cap')
+  } catch { /* a count, never a blocker */ }
+}
+
+export async function saveMemory(input: SaveMemoryInput): Promise<{ ok: boolean; id?: string; error?: string; deduped?: boolean; conflict?: 'asked' | 'superseded'; capped?: boolean }> {
   const db = supabaseAdmin()
   const text = String(input.text || '').trim().slice(0, 1000)
   if (!text) return { ok: false, error: 'empty memory' }
@@ -939,6 +954,24 @@ export async function saveMemory(input: SaveMemoryInput): Promise<{ ok: boolean;
       return { ok: true, id: twin.id, deduped: true }
     }
   } catch { /* dedupe is an optimisation — a failed check must never block learning */ }
+  // A DAILY CAP ON WHAT SHE LEARNS BY HERSELF (Learning system PR 1, Jon approved 2026-12-10). 1,177 rows arrived
+  // in one week and about 1% were ever used. Per origin (evidence.from: study, outside, building-site, sleep,
+  // practice), app_settings learning_caps (defaults: study 25, practice 25, sleep 10, outside 10, building-site 10).
+  // A HARD cap: past it, every new row from that origin is dropped and counted (app_settings learning_cap_drops).
+  // A repeat never reaches here (it reinforced its twin above). A person's lesson is never capped.
+  if (!input.supersedes) try {
+    const origin = String(evObj(input.evidence).from || '')
+    const src0 = normSource(input.source)
+    if (['system', 'eve', 'slack'].includes(src0) && (CAP_ORIGINS as readonly string[]).includes(origin)) {
+      const caps = await getSettingFresh<any>('learning_caps', {})
+      const { count } = await db.from('eve_memory').select('id', { count: 'exact', head: true })
+        .eq('evidence->>from', origin).gte('created_at', dayStartUTC(Date.now()))
+      if (capVerdict(origin, count || 0, caps) === 'drop') {
+        await countCapDrop(origin)
+        return { ok: false, capped: true, error: `Daily cap for ${origin} reached; dropped.` }
+      }
+    }
+  } catch { /* the cap is upkeep: a failed count never blocks learning */ }
   // NEVER BOTH, SILENTLY (2026-11-10). When the row this contradicts is a PERSON'S (Jon, a colleague,
   // a document) the new one does not overrule it: it is written beside it, marked as disputing it
   // (and unconfirmed when she learned it herself), and one `conflict` question carries both texts —

@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
   if (sp.get('pending')) {
     try {
       const me = await teacherFor(identityOfAccess(gate.access as any)).catch(() => null)
-      const list = await listPending(300)
+      const list = await listPending(300, { cluster: true })
       return NextResponse.json({ ok: true, canApprove: mayApprove(me), ...list })
     } catch (e: any) {
       return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200), total: 0, shown: 0, groups: [] })
