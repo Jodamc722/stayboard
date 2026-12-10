@@ -7,8 +7,9 @@
 import { BookingLinksAdmin, OwnerBookingLinks } from '@/components/BookingLinksAdmin'
 import { remindState, REMIND_LABEL } from '@/lib/owner-onboard-remind'
 import { AddressInput } from './AddressInput'
+import { readRow, chipOf, chipCounts, type Chip, type Read } from '@/lib/owner-onboard-next'
 import { unitListing, matchUnits, type UnitMatch } from '@/lib/owner-onboard-listings'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Plus, Loader2, Copy, Check, Mail, Phone, MessageSquare, ExternalLink, FileUp, Download, Send, Lock, Printer, Search, Archive, Clock, ChevronDown } from 'lucide-react'
 import { OO_STEPS, OO_BEDS, OO_APPLIANCES, OO_APPLIANCE_LABEL, DEFAULT_GM, DEFAULT_SALES, DEFAULT_HOME, OO_DECISIONS, stockOf, orderTierLabel, linenLines, introEmail, stepLabel, daysToLive, liveLabel, liveIn, feeLabel, byLiveDate, DEFAULT_FEE, type OOIndexRow, type OOItem, type OOStepStatus, type OOHome, type OOTrack } from '@/lib/owner-onboard'
 
@@ -40,13 +41,6 @@ function trackChips(t: OOTrack): TrackChip[] {
     { key: 'ach', name: 'ACH', tone: t.ach === 'na' ? 'na' : t.ach ? 'ok' : 'no', detail: '', tip: t.ach === 'na' ? 'Not asked on this link' : t.ach ? 'ACH authorization received' : 'ACH authorization not received' },
   ]
 }
-const TRACK_COLS = ['Intro email', 'Portal email', 'Signed in', 'Home', 'Inventory', 'W-9', 'ACH']
-/** One cell of the list: a tick, a count or clock, or a dash. */
-function TrackMark({ c }: { c: TrackChip }) {
-  if (c.tone === 'ok') return <Check size={15} className="inline text-emerald-600" aria-label={c.tip} />
-  if (c.tone === 'wait') return /^\d/.test(c.detail) ? <span className="text-[12px] font-semibold text-[#8C6D3A] tabular-nums">{c.detail}</span> : <Clock size={13} className="inline text-[#8C6D3A]" aria-label={c.tip} />
-  return <span className="text-muted/50">{c.tone === 'na' ? '' : '–'}</span>
-}
 /** The owner's page: one line of plain words. */
 function TrackRow({ t }: { t: OOTrack }) {
   return (
@@ -61,16 +55,6 @@ function TrackRow({ t }: { t: OOTrack }) {
   )
 }
 const TRACK_TONE = { ok: 'bg-app text-ink border-line', no: 'bg-app text-muted border-line' }
-/** What the list can be narrowed to: the things still outstanding. */
-const TRACK_FILTERS: { key: string; label: string; hit: (t: OOTrack) => boolean; /** reads the whole row, not just the owner's status */ row?: (l: OOIndexRow) => boolean }[] = [
-  { key: 'live', label: 'No live date', hit: () => false, row: l => !l.liveDate && l.stage !== 'Live' },
-  { key: 'agree', label: 'No agreement', hit: () => false, row: l => !l.agreement },
-  { key: 'portal', label: 'Portal email not sent', hit: t => t.invited < t.owners },
-  { key: 'signin', label: 'Not signed in', hit: t => t.signedIn < t.owners },
-  { key: 'inventory', label: 'Inventory not finished', hit: t => t.inventory !== 'na' && t.inventory !== 'done' },
-  { key: 'paper', label: 'W-9 or ACH missing', hit: t => t.w9 === false || t.ach === false },
-]
-
 function copyText(t: string, done: () => void) {
   const fb = () => { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand('copy') } catch { /* */ } a.remove(); done() }
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(t).then(done).catch(fb); else fb()
@@ -720,7 +704,17 @@ export function OwnerOnboardingDesk() {
   const [links, setLinks] = useState<OOIndexRow[] | null>(null)
   const [q, setQ] = useState('')
   const [showArch, setShowArch] = useState(false)
-  const [flt, setFlt] = useState('')
+  // FILTER CHIPS (revamp PR 4): Needs us (default) · Waiting on owner · Live · All.
+  const [chip, setChip] = useState<Chip>('us')
+  const [bookOpen, setBookOpen] = useState(false)
+  const [talk, setTalk] = useState<{ code: string; lines: string[] | null; err?: string } | null>(null)
+  const [sum, setSum] = useState<{ text: string; at: string } | null>(null)
+  useEffect(() => { fetch('/api/owner-onboarding/summary').then(r => r.json()).then(j => { if (j?.ok && j.text) setSum({ text: j.text, at: j.at }) }).catch(() => { /* the list never waits on it */ }) }, [])
+  const openTalk = (code: string) => {
+    if (talk?.code === code) { setTalk(null); return }
+    setTalk({ code, lines: null })
+    fetch('/api/owner-onboarding/' + code + '/talk').then(r => r.json()).then(j => setTalk(t => (t && t.code === code ? (j?.ok ? { code, lines: j.lines || [] } : { code, lines: [], err: j?.error || 'Could not load the talking points.' }) : t))).catch(() => setTalk(t => (t && t.code === code ? { code, lines: [], err: 'Could not load the talking points.' } : t)))
+  }
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
@@ -763,9 +757,15 @@ export function OwnerOnboardingDesk() {
   }
 
   const inScope = (links || []).filter(l => (showArch || !l.archived) && (!q.trim() || (l.ownerName + ' ' + l.property + ' ' + l.unitLabel).toLowerCase().includes(q.trim().toLowerCase())))
-  const fHit = TRACK_FILTERS.find(x => x.key === flt)
-  const shown0 = fHit ? inScope.filter(l => fHit.row ? fHit.row(l) : !!l.track && fHit.hit(l.track)) : inScope
-  const shown = sort === 'live' ? [...shown0].sort(byLiveDate) : shown0
+  // FIVE COLUMNS (revamp PR 4): Owner · Home · Status · Progress · Next step, from lib/owner-onboard-next (rules, tested).
+  const todayYmd = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+  const nowMs = Date.now()
+  const reads: Read[] = inScope.map(l => readRow(l as Any, todayYmd, nowMs))
+  const counts = chipCounts(reads)
+  const shown0 = reads.filter(x => chip === 'all' || chipOf(x) === chip)
+  const shown = sort === 'live' ? [...shown0].sort((a, b) => byLiveDate(a.row as Any, b.row as Any)) : shown0
+  const CHIPS: { key: Chip; label: string }[] = [{ key: 'us', label: 'Needs us' }, { key: 'owner', label: 'Waiting on owner' }, { key: 'live', label: 'Live' }, { key: 'all', label: 'All' }]
+  const toneOf = (k: string) => (k === 'late' ? 'text-red-700 font-semibold' : k === 'live' ? 'text-emerald-700' : k === 'waiting' ? 'text-[#8C6D3A]' : 'text-muted')
   const P = (k: 'gm' | 'sales', key: string, label: string) => <label className="block"><span className={lab}>{label}</span><input value={f[k][key]} onChange={e => setF({ ...f, [k]: { ...f[k], [key]: e.target.value } })} className={field} /></label>
 
   return (
@@ -776,10 +776,12 @@ export function OwnerOnboardingDesk() {
           <h1 className="font-serif text-[40px] leading-none text-ink mt-1">Owner onboarding</h1>
           <p className="text-[13.5px] text-muted mt-2 max-w-[70ch]">One link per owner. They tell us about the home, tick the supplies it already has, and send their W-9 and bank details securely; the team gets a report and a timeline to work from, before anyone visits.</p>
         </div>
+        {/* The booking-links card folds into this button (revamp PR 4); it opens in place. */}
+        <button type="button" onClick={() => setBookOpen(o => !o)} aria-expanded={bookOpen} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-4 py-2.5 text-[13.5px] font-semibold text-ink">Booking links <ChevronDown size={14} className={bookOpen ? 'rotate-180 transition-transform' : 'transition-transform'} /></button>
         <button type="button" onClick={() => { setCreating(c => !c); setMade(null) }} className="inline-flex items-center gap-1.5 rounded-xl bg-ink text-white px-4 py-2.5 text-[13.5px] font-semibold"><Plus size={15} /> New owner link</button>
       </header>
 
-      <BookingLinksAdmin />
+      {bookOpen ? <BookingLinksAdmin /> : null}
       {made ? (
         <div className="space-y-4 mb-8">
           <section className={card + ' border-emerald-300 bg-emerald-50/40'}>
@@ -851,33 +853,43 @@ export function OwnerOnboardingDesk() {
         </form>
       ) : null}
 
+      {/* THE SUMMARY ON TOP (revamp PR 4): 2-3 sentences from the same rules as the list, number-guarded, 10 min cache. */}
+      {sum ? <p className="mb-4 rounded-2xl border border-line bg-app px-4 py-3 text-[13.5px] text-ink leading-relaxed">{sum.text}</p> : null}
       <section className="rounded-2xl border border-line bg-white">
         <div className="flex flex-wrap items-center gap-2 p-4 border-b border-line">
           <h2 className="font-serif text-[24px] leading-none text-ink mr-auto">Owners <span className="text-muted text-[15px]">{shown.length}</span></h2>
           <span className="inline-flex rounded-full bg-app p-0.5 text-[12px] font-semibold" title="The order of the list">{([['live', 'By live date'], ['updated', 'Recently updated']] as const).map(([k, l]) => <button key={k} type="button" onClick={() => setSort(k)} className={'rounded-full px-3 py-1 ' + (sort === k ? 'bg-white text-ink shadow-sm' : 'text-muted')}>{l}</button>)}</span>
-          <label className="inline-flex items-center gap-1.5 text-[12.5px] text-muted"><input type="checkbox" checked={showArch} onChange={e => setShowArch(e.target.checked)} /> Archived</label>
+          <label className="inline-flex items-center gap-1.5 text-[12.5px] text-muted" title="Archived links show under All"><input type="checkbox" checked={showArch} onChange={e => { setShowArch(e.target.checked); if (e.target.checked) setChip('all') }} /> Archived</label>
           <label className="flex items-center gap-2 rounded-xl border border-line px-3 py-2 w-full sm:w-64"><Search size={14} className="text-muted" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Find an owner or property" className="w-full min-w-0 text-[13px] bg-transparent outline-none" /></label>
         </div>
         {links && inScope.length ? (
-          <div className="flex flex-wrap items-center gap-1.5 px-4 py-2.5 border-b border-line">
-            <span className={lab + ' mr-1'}>Waiting on</span>
-            {TRACK_FILTERS.map(x => { const n = inScope.filter(l => x.row ? x.row(l) : !!l.track && x.hit(l.track)).length; return <button key={x.key} type="button" onClick={() => setFlt(flt === x.key ? '' : x.key)} className={'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12px] ' + (flt === x.key ? 'bg-ink text-white border-ink font-semibold' : n ? 'bg-white text-ink border-line' : 'bg-white text-muted/60 border-line')}>{x.label}<span className="tabular-nums font-semibold">{n}</span></button> })}
-            {flt ? <button type="button" onClick={() => setFlt('')} className="text-[12.5px] font-semibold text-muted underline ml-1">Show all</button> : null}
+          <div className="flex flex-wrap items-center gap-1.5 px-4 py-2.5 border-b border-line" role="tablist" aria-label="Which owners">
+            {CHIPS.map(c => <button key={c.key} type="button" role="tab" aria-selected={chip === c.key} onClick={() => setChip(c.key)} className={'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12.5px] ' + (chip === c.key ? 'bg-ink text-white border-ink font-semibold' : 'bg-white text-ink border-line')}>{c.label}<span className="tabular-nums font-semibold">{c.key === 'all' ? counts.all + (showArch ? reads.filter(x => x.status.key === 'archived').length : 0) : counts[c.key]}</span></button>)}
           </div>
         ) : null}
-        {!links ? <p className="py-10 text-center text-muted"><Loader2 size={15} className="inline animate-spin" /></p> : !shown.length ? <p className="p-5 text-[13px] text-muted">{flt ? 'Nobody is waiting on that.' : 'No owner links yet. Make the first with “New owner link”.'}</p> : (
-          <div className="overflow-x-auto"><table className="w-full min-w-[1080px] text-[13px]">
-            <thead><tr className="text-left text-[10.5px] uppercase tracking-[0.14em] text-muted border-b border-line"><th className="py-2.5 pl-4 pr-3 font-semibold">Owner</th><th className="pr-3 font-semibold">Property · unit</th><th className="pr-3 font-semibold whitespace-nowrap">Live date</th><th className="pr-3 font-semibold">Where it stands</th>{TRACK_COLS.map(c => <th key={c} className="px-1.5 font-semibold text-center whitespace-nowrap">{c}</th>)}<th className="pr-4 pl-3 font-semibold text-right">Updated</th></tr></thead>
-            <tbody>{shown.map(l => (
-              <tr key={l.code} onClick={() => { window.location.href = '/owner-onboarding/' + l.code }} className="border-b border-line last:border-0 cursor-pointer hover:bg-app">
-                <td className="py-2.5 pl-4 pr-3 font-semibold text-ink">{l.ownerName || '—'}{l.archived ? <span className="ml-1 text-[11px] text-muted">(archived)</span> : null}</td>
-                <td className="pr-3 text-ink">{[l.property, l.unitLabel].filter(Boolean).join(' · ') || <span className="text-muted">—</span>}{(l.units || 0) > 1 ? <span className="ml-1 text-[11px] text-muted">{l.units} units</span> : null}{l.listingId ? <span className="ml-1 text-[10.5px] text-emerald-700 font-semibold">GUESTY</span> : null}{(() => { const ex = [feeLabel(l.fee) ? feeLabel(l.fee) + ' fee' : '', l.agreement ? 'Agreement in' : 'No agreement', l.linen === 'sent' ? 'Linen sent' : l.linen === 'approved' ? 'Linen approved' : '', l.walk === 'done' ? 'Walkthrough done' : l.walk === 'sent' ? 'Walkthrough sent' : l.walk === 'needed' ? 'Walkthrough needed' : '', l.need ? l.need + ' to order' : ''].filter(Boolean).join(' · '); return ex ? <span className="block text-[11.5px] text-muted mt-0.5">{ex}</span> : null })()}</td>
-                <td className="pr-3 whitespace-nowrap">{(() => { const d = daysToLive(l.liveDate); if (l.liveSince && l.stage !== 'Live') return <><span className="font-semibold text-ink tabular-nums">{liveLabel(l.liveSince)}</span><span className="block text-[11.5px] mt-0.5 text-emerald-700" title="Its Guesty listing already has stays; the onboarding steps are still open">live since {liveLabel(l.liveSince)}</span></> ; if (d == null) return <span className="text-muted">Not set</span>; const live = l.stage === 'Live'; return <><span className="font-semibold text-ink tabular-nums">{liveLabel(l.liveDate || '')}</span><span className={'block text-[11.5px] mt-0.5 ' + (live ? 'text-muted' : d < 0 ? 'text-red-700 font-semibold' : d <= 14 ? 'text-[#8C6D3A] font-semibold' : 'text-muted')}>{live ? 'live' : d < 0 ? 'passed ' + liveIn(d) : liveIn(d)}</span></> })()}</td>
-                <td className="pr-3"><span className="flex items-center gap-1" title={OO_STEPS.map((s, i) => s.label + ': ' + ({ d: 'done', g: 'in progress', t: 'to do' } as Any)[(l.steps || '')[i] || 't']).join('\n')}>{OO_STEPS.map((s, i) => { const c = (l.steps || '')[i] || 't'; return <i key={s.key} className={'inline-block w-4 h-1.5 rounded-full ' + (c === 'd' ? 'bg-emerald-600' : c === 'g' ? 'bg-[#8C6D3A]' : 'bg-line')} /> })}</span><span className="block text-[12px] text-ink mt-1">{l.stage}{l.callAt ? <span className="text-muted"> · call {new Date(l.callAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span> : null}</span></td>
-                {l.track ? trackChips(l.track).map(c => <td key={c.key} title={c.tip} className="px-1.5 text-center">{<TrackMark c={c} />}</td>) : TRACK_COLS.map(c => <td key={c} />)}
-                <td className="pr-4 pl-3 text-right text-[12px] text-muted whitespace-nowrap">{new Date(l.updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</td>
+        {!links ? <p className="py-10 text-center text-muted"><Loader2 size={15} className="inline animate-spin" /></p> : !shown.length ? <p className="p-5 text-[13px] text-muted">{inScope.length ? (chip === 'us' ? 'Nothing needs us right now.' : chip === 'owner' ? 'Nobody is waiting on an owner.' : 'No owners here.') : 'No owner links yet. Make the first with “New owner link”.'}</p> : (
+          <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-[13px]">
+            <thead><tr className="text-left text-[10.5px] uppercase tracking-[0.14em] text-muted border-b border-line"><th className="py-2.5 pl-4 pr-3 font-semibold">Owner</th><th className="pr-3 font-semibold">Home</th><th className="pr-3 font-semibold">Status</th><th className="pr-3 font-semibold">Progress</th><th className="pr-4 font-semibold">Next step</th></tr></thead>
+            <tbody>{shown.map(x => { const l = x.row as unknown as OOIndexRow; return (<Fragment key={l.code}>
+              <tr onClick={() => { window.location.href = '/owner-onboarding/' + l.code }} className="border-b border-line last:border-0 cursor-pointer hover:bg-app align-top">
+                <td className="py-2.5 pl-4 pr-3 font-semibold text-ink">{l.ownerName || '—'}{l.archived ? <span className="ml-1 text-[11px] text-muted">(archived)</span> : null}{feeLabel(l.fee) ? <span className="block text-[11.5px] font-normal text-muted mt-0.5">{feeLabel(l.fee)} fee</span> : null}</td>
+                <td className="py-2.5 pr-3 text-ink">{[l.property, l.unitLabel].filter(Boolean).join(' · ') || <span className="text-muted">—</span>}{(l.units || 0) > 1 ? <span className="block text-[11.5px] text-muted mt-0.5">{l.units} units</span> : null}</td>
+                <td className="py-2.5 pr-3 whitespace-nowrap"><span className={'text-[12.5px] ' + toneOf(x.status.key)} title={l.liveDate ? 'Planned live date ' + liveLabel(l.liveDate) : 'No live date set'}>{x.status.label}</span></td>
+                <td className="py-2.5 pr-3 whitespace-nowrap"><span title={x.progress.tip} className="inline-flex items-center gap-2"><span className="inline-block w-14 h-1.5 rounded-full bg-line overflow-hidden"><i className="block h-full bg-emerald-600" style={{ width: Math.round(100 * x.progress.done / x.progress.total) + '%' }} /></span><span className="text-[12.5px] text-ink tabular-nums">{x.progress.label}</span></span></td>
+                <td className="py-2.5 pr-4"><div className="flex items-start gap-2"><span className={'text-[12.5px] min-w-0 ' + (x.next.who === 'us' ? 'text-ink font-semibold' : 'text-muted')}>{x.next.text}</span>{x.next.talk ? <button type="button" onClick={e => { e.stopPropagation(); openTalk(l.code) }} aria-expanded={talk?.code === l.code} className="ml-auto shrink-0 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:border-ink/40">Talking points</button> : <a href={'/owner-onboarding/' + l.code} onClick={e => e.stopPropagation()} className="ml-auto shrink-0 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:border-ink/40">Open</a>}</div></td>
               </tr>
-            ))}</tbody>
+              {talk?.code === l.code ? (
+                <tr className="border-b border-line bg-app/60"><td colSpan={5} className="px-4 py-3">
+                  {/* READ-ONLY: a brief for whoever makes the call. Nothing here is sent to the owner. */}
+                  {!talk.lines ? <Loader2 size={14} className="animate-spin text-muted" /> : talk.err ? <p className="text-[12.5px] text-red-700">{talk.err}</p> : (
+                    <div className="flex flex-wrap items-start gap-3">
+                      <ul className="min-w-0 flex-1 list-disc pl-5 space-y-0.5 text-[13px] text-ink">{talk.lines.map((t, i) => <li key={i}>{t}</li>)}</ul>
+                      <div className="shrink-0 flex flex-col items-end gap-1"><CopyBtn text={talk.lines.join('\n')} label="Copy" /><span className="text-[11px] text-muted">For the call. Nothing is sent.</span></div>
+                    </div>
+                  )}
+                </td></tr>
+              ) : null}
+            </Fragment>) })}</tbody>
           </table></div>
         )}
       </section>
