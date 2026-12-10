@@ -818,7 +818,8 @@ function sameOrigin(old: any, input: SaveMemoryInput): boolean {
   return !!by && by.includes('@') && by === lc(old?.created_by || '')
 }
 
-/** Today's capped drops per origin, kept 14 days, for the Learning summary. */
+/** Today's capped drops per origin, kept 14 days, for the Learning summary. A read-modify-write on app_settings, so
+ * two saves at the same moment can lose a count: it is a display number, not a ledger. */
 async function countCapDrop(origin: string): Promise<void> {
   try {
     const day = new Date().toISOString().slice(0, 10)
@@ -955,8 +956,8 @@ export async function saveMemory(input: SaveMemoryInput): Promise<{ ok: boolean;
   } catch { /* dedupe is an optimisation — a failed check must never block learning */ }
   // A DAILY CAP ON WHAT SHE LEARNS BY HERSELF (Learning system PR 1, Jon approved 2026-12-10). 1,177 rows arrived
   // in one week and about 1% were ever used. Per origin (evidence.from: study, outside, building-site, sleep,
-  // practice), app_settings learning_caps (default 25 a day each). Past the cap a new row is kept only when it
-  // names a number, a name or a date; the rest are dropped and counted (app_settings learning_cap_drops).
+  // practice), app_settings learning_caps (defaults: study 25, practice 25, sleep 10, outside 10, building-site 10).
+  // A HARD cap: past it, every new row from that origin is dropped and counted (app_settings learning_cap_drops).
   // A repeat never reaches here (it reinforced its twin above). A person's lesson is never capped.
   if (!input.supersedes) try {
     const origin = String(evObj(input.evidence).from || '')
@@ -965,9 +966,9 @@ export async function saveMemory(input: SaveMemoryInput): Promise<{ ok: boolean;
       const caps = await getSettingFresh<any>('learning_caps', {})
       const { count } = await db.from('eve_memory').select('id', { count: 'exact', head: true })
         .eq('evidence->>from', origin).gte('created_at', dayStartUTC(Date.now()))
-      if (capVerdict(origin, count || 0, text, caps) === 'drop') {
+      if (capVerdict(origin, count || 0, caps) === 'drop') {
         await countCapDrop(origin)
-        return { ok: false, capped: true, error: `Daily cap for ${origin} reached; dropped because it names no number, name or date.` }
+        return { ok: false, capped: true, error: `Daily cap for ${origin} reached; dropped.` }
       }
     }
   } catch { /* the cap is upkeep: a failed count never blocks learning */ }

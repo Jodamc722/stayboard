@@ -65,22 +65,24 @@ export function fadeCandidate(r: { source?: any; hit_count?: any; created_at?: a
 /** The origins with a daily cap on new rows, read from evidence.from. */
 export const CAP_ORIGINS = ['study', 'outside', 'building-site', 'sleep', 'practice'] as const
 export const CAP_DEFAULT = 25
+/** Defaults per origin (Trainer review, 2026-12-10): outside, building-site and sleep rows are mostly generic, so 10. */
+export const CAP_DEFAULTS: Record<string, number> = { study: 25, practice: 25, sleep: 10, outside: 10, 'building-site': 10 }
 export function capFor(caps: any, origin: string): number {
   const v = caps && typeof caps === 'object' ? Number(caps[origin]) : NaN
-  return Number.isFinite(v) && v >= 0 ? Math.floor(v) : CAP_DEFAULT
+  return Number.isFinite(v) && v >= 0 ? Math.floor(v) : (CAP_DEFAULTS[origin] ?? CAP_DEFAULT)
 }
-/** A number, a proper name (not the first word) or a date: specific enough to keep above the cap. */
+/** A number, a proper name (not the first word) or a date. NOT used by the cap any more (Trainer review: it passed
+ * 79% of study rows and every outside row, so the cap barely bit); kept for tests and a possible later use. */
 export function isSpecific(text: string): boolean {
   const t = String(text || '')
   if (/\d/.test(t)) return true
   if (/\b(january|february|march|april|june|july|august|september|october|november|december|jan|feb|apr|jun|jul|aug|sept?|oct|nov|dec)\b|\bmay \d|\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekends?|weekdays?)\b/i.test(t)) return true
   return /\b[A-Z][a-z]{2,}\b/.test(t.replace(/^\s*[A-Z]/, '').replace(/([.!?]\s+)[A-Z]/g, '$1x'))
 }
-/** Above today's cap for its origin, a new row is kept only when specific. */
-export function capVerdict(origin: string | null | undefined, todayCount: number, text: string, caps: any): 'keep' | 'drop' {
+/** A HARD cap: once an origin has reached today's cap, every further new row from it is dropped (and counted). */
+export function capVerdict(origin: string | null | undefined, todayCount: number, caps: any): 'keep' | 'drop' {
   if (!origin || !(CAP_ORIGINS as readonly string[]).includes(origin)) return 'keep'
-  if (todayCount < capFor(caps, origin)) return 'keep'
-  return isSpecific(text) ? 'keep' : 'drop'
+  return todayCount < capFor(caps, origin) ? 'keep' : 'drop'
 }
 
 const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'what', 'when', 'where', 'which', 'have', 'has', 'are', 'was', 'were', 'you', 'your', 'her', 'she', 'about', 'should', 'would', 'could', 'from', 'into', 'they', 'them', 'there', 'their', 'been', 'being', 'not', 'can', 'will', 'why', 'how', 'who', 'all', 'any', 'our', 'out', 'get', 'got', 'more', 'less', 'than', 'over', 'under'])
