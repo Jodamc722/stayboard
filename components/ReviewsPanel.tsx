@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { CheckCircle2, Send, Sparkles, MessageSquare, ArrowDownWideNarrow, ArrowUpNarrowWide, Square, CheckSquare, XCircle, RefreshCw, Trash2, ChevronDown, Undo2, Play, Pencil, SkipForward, Check, Circle, Lock, ShieldAlert, ExternalLink } from 'lucide-react'
 import { Tag, Clamp, IconBtn, LeanList, LeanEmpty, type Tone } from '@/components/lean'
+import { ReviewAutopostBar } from '@/components/ReviewAutopostBar'
 import { reviewWindowDays } from '@/lib/review-thresholds'
 import { isBookingChannel, ratingDisplay } from '@/lib/review-scale'
 import { REMOVAL_STATUSES, emptyCase, type ReviewCase, type RemovalStatus } from '@/lib/review-case'
@@ -583,6 +584,7 @@ export function ReviewsPanel({ filter, focusUnit, focusNonce, mode, onCounts, on
 
   return (
     <section ref={rootRef}>
+      <ReviewAutopostBar />
       {/* ── TOOLBAR: status sub-tabs (All reviews), search, queue tools, refresh — one line ─────── */}
       <div className="flex items-center gap-1.5 flex-wrap mb-2">
         {mode !== 'needs' && (
