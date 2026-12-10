@@ -12,7 +12,7 @@ import { picUrls } from '@/lib/pic-url'
 import { listRecords, readRecord } from '@/lib/owner-onboard-server'
 import { unitsOf } from '@/lib/owner-onboard'
 import { cleanText } from '@/lib/api-v1-text'
-import { deliveryUrl, imageUrl, parseImageLinks, isAmenityCaption, majorChannels, pushBlock, picturesFor, launchChecks, MAX_IMPORT, MAX_IMAGE_BYTES } from '@/lib/photo-import-rules'
+import { deliveryUrl, imageUrl, parseImageLinks, isAmenityCaption, cleanCaption, majorChannels, pushBlock, picturesFor, launchChecks, fieldFilled, unitNumberOf, PROGRAM_CODE_FIELD, MAX_IMPORT, MAX_IMAGE_BYTES } from '@/lib/photo-import-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -48,7 +48,7 @@ async function siblingAmenities(listingId: string, building: string | null): Pro
   let best = { from: '', photos: [] as { url: string; caption: string }[] }
   for (const l of ((data || []) as any[])) {
     const photos = (Array.isArray(l.pics) ? l.pics : []).filter((p: any) => isAmenityCaption(p?.caption) && /^https:\/\//.test(String(p?.original || '')))
-      .map((p: any) => ({ url: String(p.original), caption: txt(p.caption, 120) }))
+      .map((p: any) => ({ url: String(p.original), caption: txt(cleanCaption(p.caption), 120) }))
     if (photos.length > best.photos.length) best = { from: txt(l.nickname, 60), photos: photos.slice(0, 20) }
   }
   return best
@@ -67,15 +67,20 @@ export async function GET(req: NextRequest) {
   }
   const u = await unitOf(id)
   if (!u) return NextResponse.json({ ok: false, error: 'Listing not found.' }, { status: 404 })
-  const [liveDate, sib, bz] = await Promise.all([
+  const title = String(u.raw.title || '').trim()
+  const [liveDate, sib, bz, sibs, dup] = await Promise.all([
     liveDateFor(id),
     siblingAmenities(id, u.row.building || null),
     sb.from('breezeway_properties').select('reference_property_id').eq('reference_property_id', id).limit(1).then((r: any) => !!(r.data || []).length, () => false),
+    // Siblings in the building: their ids (copied photos), unit numbers (address) and whether any uses a program code.
+    u.row.building ? sb.from('guesty_listings').select('id,nickname,cf:raw->customFields').eq('building', u.row.building).neq('id', id).limit(300).then((r: any) => (r.data || []) as any[], () => [] as any[]) : Promise.resolve([] as any[]),
+    title ? sb.from('guesty_listings').select('id').eq('title', title).neq('id', id).limit(1).then((r: any) => !!(r.data || []).length, () => false) : Promise.resolve(false),
   ])
   const block = pushBlock({ channels: u.channels, liveDate, today: todayET() })
   return NextResponse.json({
     ok: true, listing: { id, nickname: txt(u.row.nickname, 60), building: txt(u.row.building, 40), photos: Array.isArray(u.raw.pictures) ? u.raw.pictures.length : 0 },
-    liveDate, channels: u.channels, block, checks: launchChecks(u.raw, { breezeway: bz }), amenity: sib,
+    liveDate, channels: u.channels, block, amenity: sib,
+    checks: launchChecks(u.raw, { breezeway: bz, titleTaken: dup, siblingIds: sibs.map(x => String(x.id)), siblingUnits: sibs.map(x => unitNumberOf(x.nickname)).filter(Boolean), siblingHasProgram: sibs.some(x => fieldFilled({ customFields: x.cf }, PROGRAM_CODE_FIELD)) }),
   })
 }
 
@@ -89,9 +94,19 @@ async function grab(url: string, ms: number, accept: RegExp, max: number): Promi
     if (!accept.test(type)) return { ok: false, error: 'not the expected kind of file' }
     const len = Number(r.headers.get('content-length') || 0)
     if (len > max) return { ok: false, error: 'too large' }
-    const bytes = Buffer.from(await r.arrayBuffer())
-    if (bytes.length > max) return { ok: false, error: 'too large' }
-    return { ok: true, bytes, type }
+    // Read the stream and stop as soon as it passes the cap (a chunked answer has no length to check first).
+    const reader = r.body?.getReader()
+    if (!reader) return { ok: false, error: 'empty' }
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > max) { try { await reader.cancel() } catch { /* fine */ } return { ok: false, error: 'too large' } }
+      chunks.push(value)
+    }
+    return { ok: true, bytes: Buffer.concat(chunks.map(c => Buffer.from(c))), type }
   } catch (e: any) { return { ok: false, error: e?.name === 'AbortError' ? 'timed out' : 'could not be read' } } finally { clearTimeout(t) }
 }
 

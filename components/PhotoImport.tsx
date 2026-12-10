@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { Check, X, Loader2, Images, Link2 } from 'lucide-react'
 
 type Unit = { id: string; nickname: string; building: string }
-type Info = { ok: boolean; error?: string; listing: { id: string; nickname: string; building: string; photos: number }; liveDate: string | null; channels: string[]; block: string; checks: { key: string; label: string; ok: boolean }[]; amenity: { from: string; photos: { url: string; caption: string }[] } }
+type Info = { ok: boolean; error?: string; listing: { id: string; nickname: string; building: string; photos: number }; liveDate: string | null; channels: string[]; block: string; checks: { key: string; label: string; ok: boolean; note?: string }[]; amenity: { from: string; photos: { url: string; caption: string }[] } }
 const BTN = 'inline-flex items-center gap-1.5 rounded-lg px-3 min-h-[36px] text-[13px] font-semibold'
 
 export function PhotoImport({ canPush }: { canPush: boolean }) {
@@ -111,7 +111,7 @@ export function PhotoImport({ canPush }: { canPush: boolean }) {
             <ul className="space-y-1">
               {info.checks.map(c => <li key={c.key} className="flex items-start gap-2 text-[12.5px]">
                 {c.ok ? <Check size={14} className="text-emerald-600 shrink-0 mt-0.5" /> : <X size={14} className="text-rose-600 shrink-0 mt-0.5" />}
-                <span className={c.ok ? 'text-ink' : 'text-rose-800'}>{c.label}</span>
+                <span className={c.ok ? 'text-ink' : 'text-rose-800'}>{c.label}{c.note ? <span className="text-muted"> ({c.note})</span> : null}</span>
               </li>)}
             </ul>
             <p className="text-[11px] text-muted">Yes or no only. Codes and Wi-Fi values are never shown here.</p>
