@@ -166,6 +166,14 @@ export const AI_TASKS: AiTask[] = [
   { key: 'glitch-summary', title: 'Glitches — the summary on top of the board', group: 'Background', def: 'haiku', background: true,
     what: 'Rewrites the board\'s counts (open, past due, guests in house, likely to close, refunds waiting, issues Eve heard) as two or three plain sentences. Cached 10 minutes, rebuilt after any glitch change.',
     matters: 'One short call per 10 minutes at most. If the model fails or adds a number the board did not give it, the plain count line shows instead.' },
+  // Lighthouse revamp PR 1b (2026-12-10): a question typed in the Glitches search box.
+  { key: 'glitch-ask', title: 'Glitches — answering a question in the search box', group: 'Background', def: 'haiku', background: true,
+    what: 'When someone types a question ("AC issues at Eden this month?") in the Glitches search, reads up to 250 matching glitches (unit, category, status, date, a short line of the overview) and answers in one or two sentences with the cards it used. Read-only.',
+    matters: 'One call per question asked. The cards it names are checked against the ones it was given.' },
+  // Lighthouse revamp PR 2 (2026-12-10): the Ask box on Today.
+  { key: 'today-ask', title: 'Today — answering a question in the Ask box', group: 'Background', def: 'haiku', background: true,
+    what: 'When someone asks about today on the Today page ("who is late?", "what is at risk at Eden?"), reads the day picture they are allowed to see (cleans, glitches, claims, calls, team) and answers in a few sentences. It can draft a note for the person to send themselves; it never sends anything.',
+    matters: 'One call per question, at most 15 a minute per person. Rows the person cannot open are never sent to the model.' },
   { key: 'learning-trainer', title: 'Trainer — proposing a house rule from repeated edits', group: 'Background', def: 'haiku', background: true,
     what: 'Nightly, after the memory fade: reads a cluster of 3+ edits people made to one agent\'s drafts and proposes ONE rule (or none). The rule waits for a person\'s approval on /learning; nothing goes live by itself.',
     matters: 'A few hundred tokens per cluster, at most 5 clusters per agent per night. A weak model here proposes vague rules, which people reject; it cannot change what agents do on its own.' },
