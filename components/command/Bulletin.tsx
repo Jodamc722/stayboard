@@ -22,7 +22,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Trash2, X, Check, Loader2, ChevronLeft, ChevronRight, Pin, ImagePlus, Crop } from 'lucide-react'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
 import type { CommandDay } from '@/lib/command-day'
-import { BulletinSections, TODAY_URL, type TodayRes } from './BulletinSections'
+import { TODAY_URL, type TodayRes } from './BulletinSections'
+import { Screensaver } from './Screensaver'
+import { IDLE_KEY, IDLE_CHOICES, idleMinutes } from '@/lib/bulletin-saver'
 import { changeText, type Lang } from '@/lib/bulletin-today'
 import { KINDS, REACTIONS, MAX_PHOTOS, DEFAULT_FRAME, dueState, type Frame, type Post, type PostKind, type ReviewRef } from '@/lib/bulletin'
 
@@ -69,7 +71,8 @@ const oneLine = (s: string, max = 140) => { const t = String(s || '').replace(/\
 
 // ── THE REVAMP (Jon approved 2026-12-09; spec /mnt/project-files/bulletin/bulletin-revamp-spec.md) ──────
 // On Today: ONE slim band (~72px), never a carousel. Three numbers and one rotating line; the whole band is
-// a button that opens the full board as a pop-up over Today (components/command/BulletinSections.tsx).
+// a button that starts the screensaver (components/command/Screensaver.tsx; Jon 2026-12-09: "Pop up is bad,
+// make it more of like a screensaver mode"). Leader posting sits under the band behind its Post button.
 // The KPI / highlight / lowlight slides left Today: the tiles and the Hub already carry them. Bell and
 // Slack links to a post (/command?tab=bulletin) open the pop-up. The old fold state (lh.bulletin.open.v2) is gone.
 export function BulletinBoard({ d: _d }: { d: CommandDay }) {
@@ -89,9 +92,10 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
   const [framing, setFraming] = useState<Post | null>(null)
   const [viewing, setViewing] = useState<string | null>(null)
   const [err, setErr] = useState('')
-  const [open, setOpen] = useState(false)
+  const [posting, setPosting] = useState(false)
+  const [saver, setSaver] = useState(false)
   const [lang, setLangState] = useState<Lang>('en')
-  useEffect(() => { try { if (localStorage.getItem('lh.bulletin.lang') === 'es') setLangState('es'); localStorage.removeItem('lh.bulletin.open.v2'); if (new URLSearchParams(window.location.search).get('tab') === 'bulletin') setOpen(true) } catch { /* private window */ } }, [])
+  useEffect(() => { try { if (localStorage.getItem('lh.bulletin.lang') === 'es') setLangState('es'); localStorage.removeItem('lh.bulletin.open.v2'); if (new URLSearchParams(window.location.search).get('tab') === 'bulletin') setSaver(true) } catch { /* private window */ } }, [])
   const setLang = (l: Lang) => { setLangState(l); try { localStorage.setItem('lh.bulletin.lang', l) } catch { /* fine */ } }
   const cq = useCachedFetch<ComposeRes>(composing && data?.canPost ? BULLETIN_URL + '?compose=1' : null, { ttl: 300_000, live: false })
   const act = useCallback(async (body: any) => {
@@ -118,28 +122,6 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
   useEffect(() => { if (paused || lines.length < 2) return; const id = setInterval(() => setTick(n => n + 1), 10_000); return () => clearInterval(id) }, [paused, lines.length])
   const line = lines.length ? lines[tick % lines.length] : null
 
-  // ── the pop-up: Esc / X close, focus kept inside, focus back on the band
-  const bandRef = useRef<HTMLButtonElement>(null)
-  const dlgRef = useRef<HTMLDivElement>(null)
-  const close = useCallback(() => { setOpen(false); setComposing(null); setViewing(null); setFraming(null); setTimeout(() => bandRef.current?.focus(), 0) }, [])
-  useEffect(() => {
-    if (!open) return
-    const el = dlgRef.current
-    el?.querySelector<HTMLElement>('[data-autofocus]')?.focus()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); if (viewing) setViewing(null); else if (framing) setFraming(null); else if (composing) setComposing(null); else close() }
-      if (e.key !== 'Tab' || !el) return
-      const f = Array.from(el.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input,select,textarea,[tabindex]:not([tabindex="-1"])')).filter(x => x.offsetParent !== null)
-      if (!f.length) return
-      const first = f[0], last = f[f.length - 1]
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
-    }
-    document.addEventListener('keydown', onKey)
-    const prev = document.body.style.overflow; document.body.style.overflow = 'hidden'
-    return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prev }
-  }, [open, close, viewing, framing, composing])
-
   const num = (v: ReactNode, label: string) => (
     <div className="min-w-0 shrink-0">
       <div className="lh-display text-[20px] sm:text-[22px] leading-none text-ink tabular-nums">{v}</div>
@@ -152,21 +134,41 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
     : num(t ? t.band.answered : '–', es ? 'chats respondidos hoy' : 'guest chats answered today')
   const me = data?.me || '', canPost = !!data?.canPost
   const shown = (data?.posts || []).filter(p => p.kind !== 'quote')
-  const quote = (data?.posts || []).find(p => p.kind === 'quote')
   const reminders = data?.haveTo || []
   const viewingPost = viewing ? data?.posts.find(x => x.id === viewing) : null
 
-  // LIVE MODE (Jon, 2026-12-09): its own window so it can be dragged to a second monitor. Leaders only.
+  // ── THE SCREENSAVER (Jon, 2026-12-09: "Pop up is bad, make it more of like a screensaver mode") ──
+  // A tap on the band or the Screensaver button asks for fullscreen (allowed on a click); idle start
+  // can't, so it fills the window instead. Rules: lib/bulletin-saver.ts.
+  const startSaver = useCallback((full: boolean) => {
+    if (full) { try { document.documentElement.requestFullscreen?.().catch(() => { /* fills the window instead */ }) } catch { /* not supported */ } }
+    setSaver(true)
+  }, [])
+  const [idleMin, setIdleMin] = useState(0)
+  useEffect(() => { if (!data) return; let v: string | null = null; try { v = localStorage.getItem(IDLE_KEY) } catch { /* private window */ } setIdleMin(idleMinutes(v, canPost)) }, [data, canPost])
+  const pickIdle = (n: number) => { setIdleMin(n); try { localStorage.setItem(IDLE_KEY, String(n)) } catch { /* fine */ } }
+  useEffect(() => {
+    if (!idleMin || saver) return
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const arm = () => { if (timer) clearTimeout(timer); timer = setTimeout(() => { if (document.visibilityState === 'visible') setSaver(true) }, idleMin * 60_000) }
+    const evs = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'wheel'] as const
+    evs.forEach(e => window.addEventListener(e, arm, { passive: true }))
+    arm()
+    return () => { if (timer) clearTimeout(timer); evs.forEach(e => window.removeEventListener(e, arm)) }
+  }, [idleMin, saver])
+
+  // LIVE (Jon, 2026-12-09): the screensaver with the leader scenes, in its own window for a second monitor.
   const openLive = () => { try { window.open('/bulletin/live', 'lh-live', 'popup,width=1600,height=900') } catch { /* blocked */ } }
+  const ctl = 'inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2 h-7 text-[12px] font-semibold text-ink hover:border-ink/40'
   return (
     <>
       <div className="relative">
-      <button ref={bandRef} type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open}
+      <button type="button" onClick={() => startSaver(true)} title={es ? 'Abrir el protector de pantalla' : 'Open the screensaver'}
         onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}
         className="w-full text-left rounded-2xl border border-line bg-white px-3.5 py-2.5 sm:h-[72px] flex flex-wrap sm:flex-nowrap items-center gap-x-5 gap-y-2 hover:border-ink/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ink">
         <div className="shrink-0">
           <div className="lh-display text-[17px] leading-none text-ink">Bulletin</div>
-          <div className="text-[10.5px] text-muted mt-1">{es ? 'Toca para abrir' : 'Tap to open'}</div>
+          <div className="text-[10.5px] text-muted mt-1">{es ? 'Toca para el protector' : 'Tap for screensaver'}</div>
         </div>
         <div className="flex items-center gap-5">
           {num(t ? <>{t.band.cleans.done}<span className="text-muted text-[14px]"> / {t.band.cleans.due}</span></> : '–', es ? 'limpiezas hoy' : 'cleans done today')}
@@ -174,56 +176,59 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
           {third}
         </div>
         <div className="basis-full sm:basis-auto flex-1 min-w-0 text-[13px] text-ink/85 truncate" aria-live="polite">
-          {line ? <span key={line.key} className="lh-fade">{line.text}</span> : <span className="text-muted">{es ? 'Ver el tablero completo' : 'See the full board'}</span>}
+          {line ? <span key={line.key} className="lh-fade">{line.text}</span> : null}
         </div>
-        {canPost && <span className="hidden sm:block w-14 shrink-0" aria-hidden />}
+        <span className={'hidden sm:block shrink-0 ' + (canPost ? 'w-[260px]' : 'w-[150px]')} aria-hidden />
       </button>
-      {canPost && <button type="button" onClick={openLive} title="Open Live mode in its own window" className="absolute right-3 top-3 sm:top-1/2 sm:-translate-y-1/2 inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2 h-7 text-[12px] font-semibold text-ink hover:border-ink/40"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />Live</button>}
+      <div className="absolute right-3 top-3 sm:top-1/2 sm:-translate-y-1/2 flex items-center gap-1.5">
+        <select value={idleMin} onChange={e => pickIdle(Number(e.target.value))} aria-label={es ? 'Protector al estar inactivo' : 'Start the screensaver when idle'} title={es ? 'Protector al estar inactivo' : 'Start the screensaver when Today is idle'}
+          className="h-7 rounded-lg border border-line bg-white px-1 text-[11.5px] text-muted">
+          {IDLE_CHOICES.map(n => <option key={n} value={n}>{n ? (es ? 'inactivo ' : 'idle ') + n + 'm' : (es ? 'sin auto' : 'auto off')}</option>)}
+        </select>
+        {canPost && <button type="button" onClick={() => setPosting(p => !p)} aria-expanded={posting} className={ctl}>{es ? 'Publicar' : 'Post'}</button>}
+        {canPost && <button type="button" onClick={openLive} title="Open Live in its own window, for a second screen" className={ctl}><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />Live</button>}
+      </div>
       </div>
 
-      {open && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-start sm:items-center justify-center p-0 sm:p-6" onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
-          <div ref={dlgRef} role="dialog" aria-modal="true" aria-label="Bulletin board"
-            className="relative bg-white w-full sm:max-w-[1040px] h-full sm:h-auto sm:max-h-[88vh] overflow-y-auto sm:rounded-2xl shadow-xl p-4 sm:p-6">
-            <button data-autofocus onClick={close} aria-label="Close" className="absolute top-3 right-3 w-8 h-8 rounded-lg flex items-center justify-center text-muted hover:text-ink hover:bg-slate-100"><X size={16} /></button>
-            {viewingPost ? (
-              <PostView p={viewingPost} me={me} canPost={canPost} act={act} onClose={() => setViewing(null)} />
-            ) : framing ? (
-              <FrameDialog p={framing} onClose={() => setFraming(null)} onSave={async frames => { await act({ action: 'edit', id: framing.id, post: { frames } }); setFraming(null) }} />
-            ) : composing && data ? (
-              <Composer data={{ ...data, reviews: cq.data?.reviews ?? data.reviews, people: cq.data?.people ?? data.people }} loadingLists={!cq.data && !cq.error} initial={composing} onClose={() => setComposing(null)} onPost={async p => { await act({ action: 'create', post: p }); setComposing(null) }} onAct={act} />
-            ) : t ? (
-              <BulletinSections t={t} lang={lang} setLang={setLang} canPost={canPost} onPost={() => setComposing('eotm')} onLive={canPost ? openLive : undefined}
-                people={quote ? <div className="sm:col-span-2"><PostSlide p={quote} me={me} canPost={canPost} act={act} onFrame={setFraming} onOpen={x => setViewing(x.id)} /></div>
-                  : data?.quote?.q ? <div className="sm:col-span-2"><AutoQuote q={data.quote} /></div> : null}
-                posts={(shown.length || reminders.length) ? (
-                  <div className="space-y-3">
-                    {reminders.length > 0 && canPost && (
-                      <div className="rounded-xl border border-line px-3 py-2">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1">{es ? 'Recordatorios' : 'Reminders'}</div>
-                        {reminders.map(r => <PostSlide key={r.id} p={r} me={me} canPost={canPost} act={act} onOpen={x => setViewing(x.id)} />)}
-                      </div>
-                    )}
-                    <div className="grid md:grid-cols-2 gap-3">
-                      {shown.filter(p => p.kind !== 'reminder').map(p => (
-                        <div key={p.id} className="rounded-xl border border-line px-3 py-2.5">
-                          <div className="text-[10.5px] font-bold uppercase tracking-wider text-muted mb-1">{KIND_LABEL[p.kind]}</div>
-                          <PostSlide p={p} me={me} canPost={canPost} act={act} onFrame={setFraming} onOpen={x => setViewing(x.id)} />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : null} />
-            ) : (
-              <div className="space-y-3 animate-pulse py-6" aria-label="Loading the board">
-                <div className="h-8 w-1/2 rounded bg-slate-100" /><div className="h-4 w-1/3 rounded bg-slate-100" /><div className="h-40 rounded bg-slate-100" />
-                {tq.error && <div className="text-[13px] text-muted">{es ? 'No se pudo cargar. Reintentando…' : 'Could not load the board. Trying again…'}</div>}
+      {/* LEADER POSTING, BACK UNDER THE BAND (no pop-up any more): the composer and the posts, inline. */}
+      {posting && canPost && data && (
+        <div className="mt-2 rounded-2xl border border-line bg-white p-3 sm:p-4">
+          {viewingPost ? (
+            <PostView p={viewingPost} me={me} canPost={canPost} act={act} onClose={() => setViewing(null)} />
+          ) : framing ? (
+            <FrameDialog p={framing} onClose={() => setFraming(null)} onSave={async frames => { await act({ action: 'edit', id: framing.id, post: { frames } }); setFraming(null) }} />
+          ) : composing ? (
+            <Composer data={{ ...data, reviews: cq.data?.reviews ?? data.reviews, people: cq.data?.people ?? data.people }} loadingLists={!cq.data && !cq.error} initial={composing} onClose={() => setComposing(null)} onPost={async p => { await act({ action: 'create', post: p }); setComposing(null) }} onAct={act} />
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <span className="text-[12px] font-bold uppercase tracking-wider text-muted">{es ? 'Publicaciones' : 'Posts'}</span>
+                <button onClick={() => setComposing('eotm')} className="ml-auto inline-flex items-center gap-1 rounded-lg bg-ink text-white px-3 h-8 text-[12.5px] font-semibold">{es ? 'Nueva publicación' : 'New post'}</button>
+                <button onClick={() => setPosting(false)} aria-label="Close" className="w-8 h-8 rounded-lg flex items-center justify-center text-muted hover:text-ink hover:bg-slate-100"><X size={15} /></button>
               </div>
-            )}
-            {err && <div className="mt-3 text-[12px] text-rose-700">{err}</div>}
-          </div>
+              {reminders.length > 0 && (
+                <div className="rounded-xl border border-line px-3 py-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1">{es ? 'Recordatorios' : 'Reminders'}</div>
+                  {reminders.map(r => <PostSlide key={r.id} p={r} me={me} canPost={canPost} act={act} onOpen={x => setViewing(x.id)} />)}
+                </div>
+              )}
+              {shown.filter(p => p.kind !== 'reminder').length ? (
+                <div className="grid md:grid-cols-2 gap-3">
+                  {shown.filter(p => p.kind !== 'reminder').map(p => (
+                    <div key={p.id} className="rounded-xl border border-line px-3 py-2.5">
+                      <div className="text-[10.5px] font-bold uppercase tracking-wider text-muted mb-1">{KIND_LABEL[p.kind]}</div>
+                      <PostSlide p={p} me={me} canPost={canPost} act={act} onFrame={setFraming} onOpen={x => setViewing(x.id)} />
+                    </div>
+                  ))}
+                </div>
+              ) : <p className="text-[12.5px] text-muted">{es ? 'Nada publicado todavía.' : 'Nothing posted yet.'}</p>}
+            </div>
+          )}
+          {err && <div className="mt-3 text-[12px] text-rose-700">{err}</div>}
         </div>
       )}
+
+      {saver && <Screensaver mode={canPost ? 'leader' : 'team'} onExit={() => setSaver(false)} />}
     </>
   )
 }
@@ -474,17 +479,6 @@ function PostBody({ p, me, canPost, act }: { p: Post; me: string; canPost: boole
 }
 
 
-function AutoQuote({ q }: { q: { q: string; a: string; src: string } }) {
-  return (
-    <figure>
-      <blockquote className="lh-display text-[26px] sm:text-[30px] leading-[1.2] text-ink">“{q.q}”</blockquote>
-      <figcaption className="text-[13px] text-muted mt-1">— {q.a}{q.src === 'zenquotes' && <span className="text-[11px] text-muted/70"> · via <a href="https://zenquotes.io/" target="_blank" rel="noreferrer" className="underline">ZenQuotes</a></span>}</figcaption>
-    </figure>
-  )
-}
-
-
-// ── COMPOSER (leaders) ──────────────────────────────────────────────────────────────────────────
 function Composer({ data, loadingLists, initial, onClose, onPost, onAct }: { data: BoardRes; loadingLists?: boolean; initial: PostKind; onClose: () => void; onPost: (p: any) => Promise<void>; onAct: (b: any) => Promise<void> }) {
   const [kind, setKind] = useState<PostKind>(initial)
   const [bday, setBday] = useState(false)
