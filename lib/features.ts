@@ -46,6 +46,9 @@ export const FEATURES: Feature[] = [
   { key: 'eve',           label: 'Eve',               path: '/eve', group: 'Eve' },
   // Agent desk (Jon, 2026-12-09): owner only, the page and API check the owner email themselves.
   { key: 'agents',        label: 'Agent desk',        path: '/agents', group: 'Eve' },
+  // Learning (Learning PR 2, 2026-12-10): proposed rules, live rules and the scoreboard. Follows Eve until a role sets it
+  // (LEVEL_FALLBACK); the page and its API also require Jon or a teacher (lib/eve/learning-tab learnerOf).
+  { key: 'learning',      label: 'Learning',          path: '/learning', group: 'Eve' },
   { key: 'reservations',  label: 'Reservations',      path: '/reservations', group: 'Guests' },
   { key: 'reservation-emails', label: 'Front-Desk Notices', path: '/reservation-emails', group: 'Guests' },
   { key: 'messages',      label: 'Inbox — guest threads', path: '/inbox', group: 'Guests' },
@@ -431,7 +434,7 @@ export type RoleDef = {
 // leadership → projects (2026-11-06): the Leadership board REPLACED Projects, so whoever could see
 // Projects sees the board until a role says otherwise.
 // scorecards → training (2026-11-20): the Scorecards page follows the inspection scoreboard's gate.
-const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule' }
+const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve' }
 export function roleLevel(role: RoleDef | null | undefined, featureKey: string): Level {
   if (!role || !role.perms || typeof role.perms !== 'object') return 'off'
   const explicit = role.perms[featureKey] ?? (LEVEL_FALLBACK[featureKey] ? role.perms[LEVEL_FALLBACK[featureKey]] : null)
