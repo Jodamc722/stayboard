@@ -45,6 +45,9 @@ import type { DayCalls, DayCallRow } from '@/app/api/command/calls/route'
 import { whereNow, shiftStatus } from '@/lib/team-where'
 import type { GuestCheckRow } from '@/app/api/guest-checks/route'
 import { UnpaidRow, type UnpaidRowT } from '@/components/UnpaidBoard'
+import { NeedsNow } from '@/components/command/NeedsNow'
+import { buildNeeds } from '@/lib/today-needs'
+import { nextStep, laneKey } from '@/lib/glitch-next'
 
 export const CALLS_URL = '/api/command/calls'
 type Key = 'team' | 'cleans' | 'insp' | 'welcome' | 'recovery' | 'maint' | 'unpaid' | 'glitches' | 'claims' | 'lostfound' | 'reviews' | 'notices' | 'checks' | 'blocked' | 'channels'
@@ -52,11 +55,13 @@ type Key = 'team' | 'cleans' | 'insp' | 'welcome' | 'recovery' | 'maint' | 'unpa
 // on them, five to a row on a desktop — the field day before 4pm, then today's guests, then the
 // office and the standing background. Was: six "primary" tiles, then three groups run together, so
 // Unpaid sat beside Who's working and Blocked units beside Recovery calls.
-const ORDER: Key[] = [
-  'cleans', 'insp', 'maint', 'team', 'glitches',          // the field day
-  'welcome', 'notices', 'checks', 'recovery', 'unpaid',   // today's guests
-  'reviews', 'claims', 'lostfound', 'blocked', 'channels', // office and standing
-]
+// SIX TILES (Lighthouse revamp PR 2, 2026-12-10): Cleans, Glitches, Arrivals (ID & deposits), Maintenance,
+// Team, Guest calls (welcome + recovery in one). The other nine stop being tiles: each turns into a row in
+// "Needs you now" (lib/today-needs) only when it has something due today or overdue. Their lists still
+// open from the Today plan view, so nothing is lost.
+const ORDER: Key[] = ['cleans', 'glitches', 'checks', 'maint', 'team', 'welcome']
+/** The desk behind each tile: a tile whose desk this person can't open is not drawn. */
+const TILE_DESK: Partial<Record<Key, string>> = { cleans: 'schedule', glitches: 'glitches', checks: 'welcome-calls', maint: 'maintenance', team: 'schedule', welcome: 'welcome-calls' }
 /** The desk each tile reads from, and the level its API asks for (Lighthouse revamp PR 0). Tiles not listed read the day itself. */
 const TILE_FEATURE: Partial<Record<Key, [string, 'view' | 'edit']>> = {
   welcome: ['welcome-calls', 'view'], recovery: ['welcome-calls', 'view'], checks: ['welcome-calls', 'view'], unpaid: ['reservations', 'view'],
@@ -502,13 +507,13 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
       sub: [shCount('out') ? shCount('out') + ' clocked out' : '', shCount('late') ? shCount('late') + ' not clocked in' : '', tmCount('at') ? tmCount('at') + ' in a unit' : '', tmCount('quiet') ? tmCount('quiet') + ' quiet' : ''].filter(Boolean).join(' · ') || (teamRead.length ? 'nobody on shift yet' : 'nobody on today') },
     { key: 'cleans', label: 'Departure cleans', done: cDone, needed: cleans.length, title: 'Departure cleans on today’s board: done, in progress, not started, and the ones the clock says are late or at risk',
       segs: [{ label: 'done', n: cDone, cls: 'bg-emerald-500', tone: 'emerald', filter: 'done' }, { label: 'in progress', n: cRun, cls: 'bg-sky-400', tone: 'sky', filter: 'running' }, { label: 'not started', n: cOpen, cls: 'bg-slate-300', tone: 'slate', filter: 'open' }, { label: 'late / at risk', n: cTrouble, cls: 'bg-rose-500', tone: 'rose', filter: 'late' }],
-      sub: [cRun ? cRun + ' in progress' : '', cOpen ? cOpen + ' not started' : '', cTrouble ? cTrouble + ' late/at risk' : '', cNobody ? cNobody + ' nobody on it' : ''].filter(Boolean).join(' · ') || (cleans.length ? 'all done' : '') },
+      sub: 'excl. vendor & extended · ' + ([cRun ? cRun + ' in progress' : '', cOpen ? cOpen + ' not started' : '', cTrouble ? cTrouble + ' late/at risk' : '', cNobody ? cNobody + ' nobody on it' : ''].filter(Boolean).join(' · ') || (cleans.length ? 'all done' : 'none today')) },
     { key: 'insp', label: 'Inspections', done: iDone, needed: iNeeded, title: 'The inspections that matter: every inspection on today’s board, plus a big arrival today or tomorrow with nothing walking the unit',
       segs: [{ label: 'done', n: iDone, cls: 'bg-emerald-500', tone: 'emerald', filter: 'done' }, { label: 'in progress', n: iRun, cls: 'bg-sky-400', tone: 'sky', filter: 'running' }, { label: 'scheduled', n: Math.max(0, iSched), cls: 'bg-slate-300', tone: 'slate', filter: 'open' }, { label: 'unassigned', n: iNobody, cls: 'bg-amber-400', tone: 'amber', filter: 'unassigned' }, { label: 'missing', n: iMissing, cls: 'bg-rose-500', tone: 'rose', filter: 'missing' }],
       sub: [iNobody ? iNobody + ' unconfirmed' : '', iMissing ? iMissing + ' big arrival' + (iMissing === 1 ? '' : 's') + ' uncovered' : bigSoon.length ? bigSoon.length + ' big arrival' + (bigSoon.length === 1 ? '' : 's') + ' covered' : '', iRun ? iRun + ' in progress' : ''].filter(Boolean).join(' · ') || (iNeeded ? 'all walked' : 'no big arrivals') },
-    { key: 'welcome', label: 'Welcome calls', done: wTodayDone, needed: wToday.length, state: stateOf(callsQ), title: 'Welcome calls for today’s arrivals — done against owed. The rest of the 72-hour window is on the Calls desk',
-      segs: [{ label: 'done', n: wTodayDone, cls: 'bg-emerald-500', tone: 'emerald', filter: 'done' }, { label: 'still owed', n: wOwedToday, cls: 'bg-rose-500', tone: 'rose', filter: 'today' }],
-      sub: callsQ.error || (calls && !calls.ok) ? (denied(callsQ.error) ? 'not on your role' : 'could not read the Calls desk') : w ? [wOwedToday ? wOwedToday + ' arriving today still owed' : (wToday.length ? 'today’s arrivals all called' : 'no arrivals today'), wLater ? wLater + ' more due in the next 3 days' : ''].filter(Boolean).join(' · ') : '' },
+    { key: 'welcome', label: 'Guest calls', done: wTodayDone + rcTodayDone, needed: wToday.length + rcToday.length, state: stateOf(callsQ), title: 'Today’s guest calls, done against owed: welcome calls for today’s arrivals, plus recovery calls into or out of a unit in review recovery. The rest of the 72-hour window is on the Calls desk',
+      segs: [{ label: 'done', n: wTodayDone + rcTodayDone, cls: 'bg-emerald-500', tone: 'emerald', filter: 'done' }, { label: 'welcome owed', n: wOwedToday, cls: 'bg-rose-500', tone: 'rose', filter: 'today' }, { label: 'recovery owed', n: Math.max(0, rcToday.length - rcTodayDone), cls: 'bg-amber-400', tone: 'amber', filter: 'recovery' }],
+      sub: callsQ.error || (calls && !calls.ok) ? (denied(callsQ.error) ? 'not on your role' : 'could not read the Calls desk') : w ? [wOwedToday ? wOwedToday + ' welcome owed' : (wToday.length ? 'arrivals all called' : 'no arrivals today'), rcToday.length - rcTodayDone > 0 ? (rcToday.length - rcTodayDone) + ' recovery owed' : '', wLater ? wLater + ' more in 3 days' : ''].filter(Boolean).join(' · ') : '' },
     { key: 'recovery', label: 'Recovery calls', done: rcTodayDone, needed: rcToday.length, state: stateOf(callsQ), title: 'Today’s calls into or out of a unit in review recovery (a 3★-or-under review with nothing good since): the pre-arrival call for an arrival today, the post-checkout call for a checkout today',
       segs: [{ label: 'done', n: rcTodayDone, cls: 'bg-emerald-500', tone: 'emerald', filter: 'done' }, { label: 'open', n: Math.max(0, rcToday.length - rcTodayDone), cls: 'bg-amber-400', tone: 'amber', filter: 'open' }],
       sub: callsQ.error && !calls ? (denied(callsQ.error) ? 'not on your role' : 'could not read the Calls desk') : calls?.recoveryFailed ? 'recovery scan failed — see the Calls desk' : rc ? [rcToday.filter(r => r.kind !== 'post').length ? rcToday.filter(r => r.kind !== 'post').length + ' arriving' : '', rcToday.filter(r => r.kind === 'post').length ? rcToday.filter(r => r.kind === 'post').length + ' checked out' : '', rcLater ? rcLater + ' more this week' : ''].filter(Boolean).join(' · ') || 'no recovery calls today' : '' },
@@ -543,7 +548,7 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
     { key: 'notices', label: 'Front-desk notices', done: ntC.sentToday, needed: ntToday.length, state: stateOf(ntQ), word: 'sent', title: 'Arrival notices the buildings need today (Elser’s registration form first): sent against to send, late ones first',
       segs: [{ label: 'sent', n: ntC.sentToday, cls: 'bg-emerald-500', tone: 'emerald', filter: 'sent' }, { label: 'late', n: ntC.late, cls: 'bg-rose-500', tone: 'rose', filter: 'late' }, { label: 'due', n: ntC.due, cls: 'bg-amber-400', tone: 'amber', filter: 'due' }, { label: 'to send', n: Math.max(0, ntC.toSend - ntC.late - ntC.due), cls: 'bg-slate-300', tone: 'slate', filter: 'open' }],
       sub: ntQ.error ? (denied(ntQ.error) ? 'not on your role' : 'could not read the notices') : ntToday.length ? [ntC.toSend ? ntC.toSend + ' to send' : 'all sent', ntC.late ? ntC.late + ' late' : '', ntC.blocked ? ntC.blocked + ' with no recipient' : ''].filter(Boolean).join(' · ') : 'none needed today' },
-    { key: 'checks', label: 'ID & deposits', done: gcN('done'), needed: gcRows.length, state: stateOf(gcQ), word: 'ready', title: 'Arrivals in the next 7 days whose channel asks us to verify ID (Vrbo, Direct, Google) or collect a security deposit (Expedia): guests ready against guests arriving, today first. A guest is ready when everything their channel asks for is in — ID, selfie, deposit. An ID is verified when its photo reads as the booking\'s guest, when the desk closes it by hand, or when “verified” is ticked on the booking in Guesty; a photo that does not read as the guest is flagged to check',
+    { key: 'checks', label: 'Arrivals · ID & deposits', done: gcN('done'), needed: gcRows.length, state: stateOf(gcQ), word: 'ready', title: 'Arrivals in the next 7 days whose channel asks us to verify ID (Vrbo, Direct, Google) or collect a security deposit (Expedia): guests ready against guests arriving, today first. A guest is ready when everything their channel asks for is in — ID, selfie, deposit. An ID is verified when its photo reads as the booking\'s guest, when the desk closes it by hand, or when “verified” is ticked on the booking in Guesty; a photo that does not read as the guest is flagged to check',
       segs: [{ label: 'ready', n: gcN('done'), cls: 'bg-emerald-500', tone: 'emerald', filter: 'done' }, { label: 'ID to look at', n: gcN('check'), cls: 'bg-rose-600', tone: 'rose', filter: 'check' }, { label: 'need ID', n: gcN('id'), cls: 'bg-amber-400', tone: 'amber', filter: 'id' }, { label: 'need deposit', n: gcN('deposit'), cls: 'bg-amber-500', tone: 'amber', filter: 'deposit' }, { label: 'deposit to release', n: gcN('release'), cls: 'bg-rose-500', tone: 'rose', filter: 'release' }],
       sub: gcQ.error ? (/migration/.test(gcQ.error) ? 'needs migration 145' : denied(gcQ.error) ? 'not on your role' : 'could not read') : gcRows.length ? [gcTodayOpen ? gcTodayOpen + ' arriving today not ready' : 'today’s arrivals ready', gcN('check') ? gcN('check') + ' ID to look at' : '', gcN('release') ? gcN('release') + ' to release' : ''].filter(Boolean).join(' · ') : 'nothing owed this week' },
     { key: 'blocked', label: 'Blocked units', done: 0, needed: blRuns.length, state: stateOf(blQ), title: 'Units out of service on the calendar: off right now, starting within a week, and later — with the block note',
@@ -619,7 +624,7 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
     if (open === 'blocked') for (const r of blRuns) out.push({ key: 'bl:' + r.listingId + r.from, state: blIsNew(r) ? 'new' : r.live ? 'live' : r.startsInDays <= 7 ? 'soon' : 'later', sort: blIsNew(r) ? -1 : r.live ? 0 : r.startsInDays, node: <Row dot={blIsNew(r) ? 'rose' : null} title={r.unit} tags={<><Tag>{r.building}</Tag><Tag tone={blIsNew(r) ? 'rose' : r.live ? 'slate' : r.startsInDays <= 7 ? 'amber' : 'slate'}>{blIsNew(r) ? 'new · off now' : r.live ? 'off now' : 'in ' + r.startsInDays + 'd'}</Tag><Tag>{r.nights}{r.openEnded ? '+' : ''} night{r.nights === 1 ? '' : 's'}</Tag></>} meta={[r.from.slice(5) + ' → ' + (r.openEnded ? (r.blockEnd ? r.blockEnd.slice(5) + ' (Guesty)' : '?') : r.to.slice(5)), r.guestyLabel ? 'Guesty: ' + r.guestyLabel : r.reason, r.note].filter(Boolean).join(' · ')} actions={<Link href="/blocked" prefetch={false} className={GHOST}>Manage</Link>} /> })
     if (open === 'channels') for (const l of chBad) out.push({ key: 'ch:' + l.id, state: l.verdict === 'missing' ? 'missing' : 'hard', sort: l.verdict === 'missing' ? 2 : 0, node: <Row dot={l.verdict !== 'missing' ? 'rose' : null} title={l.name} tags={<><Tag>{l.building}</Tag><Tag tone={l.verdict === 'missing' ? 'amber' : 'rose'}>{l.verdict === 'delisted' ? 'page removed' : l.verdict === 'missing' ? 'not connected' : l.verdict}</Tag>{l.missingMajor.map(k => <Tag key={k}>not on {k.replace(/airbnb2?/i, 'Airbnb').replace(/bookingcom/i, 'Booking.com')}</Tag>)}</>} meta={Object.entries(l.cells || {}).filter(([, c]) => c.verdict !== 'live').map(([k, c]) => k + ': ' + (c.status || c.verdict)).join(' · ')} actions={<Link href="/channels" prefetch={false} className={GHOST}>Channels</Link>} /> })
     if (open === 'unpaid') for (const r of unpaidRows) out.push({ key: 'unpaid:' + r.id, state: r.inGrace && r.tracking.status === 'open' ? 'grace' : r.tracking.status, sort: (r.bucket === 'in_house' ? 0 : r.bucket === 'today' ? 1 : 2) + (r.tracking.status === 'open' ? 0 : 0.5), node: <UnpaidRow r={r} today={unpaidQ.data?.today || d.today} canEdit={!!unpaidQ.data?.canEdit} onPatch={onUnpaidPatch} simple /> })
-    if (open === 'recovery' && rc) for (const r of rc.rows.filter(x => x.today)) out.push({ key: r.kind + r.id, state: r.done ? 'done' : 'open', sort: r.done ? 9 : r.today ? 0 : 2, node: <DayCallRowView r={r} canLog={can.calls || !!calls?.canEdit} callers={calls?.callers || []} onChanged={changed} /> })
+    if ((open === 'recovery' || open === 'welcome') && rc) for (const r of rc.rows.filter(x => x.today)) out.push({ key: r.kind + r.id, state: r.done ? 'done' : open === 'welcome' ? 'recovery' : 'open', sort: r.done ? 9 : r.today ? 0 : 2, node: <DayCallRowView r={r} canLog={can.calls || !!calls?.canEdit} callers={calls?.callers || []} onChanged={changed} /> })
     return out.sort((a, b) => a.sort - b.sort)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, d, teamRead.length, calls, roster, can.assign, can.plan, can.calls, unpaidQ.data, unpaidPatch, lfQ.data, rvQ.data, ntQ.data, ntBusy, gcQ.data, gcBusy, gcOpen, gcByHand, blQ.data, chQ.data])
@@ -650,6 +655,28 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   // tile does not. Glitches and rooms-ready-by-4pm carry half the weight between them.
   const nowMin = (() => { const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hour12: false }).formatToParts(new Date()); const h = Number(p.find(x => x.type === 'hour')?.value || 0), m = Number(p.find(x => x.type === 'minute')?.value || 0); return (h % 24) * 60 + m })()
   const sameDayRows = cleans.filter(c => c.sameDay)
+
+  // ── NEEDS YOU NOW (revamp PR 2): the same reads as the tiles, through the rules in lib/today-needs ──
+  const dayDiff = (a: string, b: string) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 86400000)
+  const needs = buildNeeds({
+    nowMin,
+    cleans: cleans.map(c => ({ taskId: c.taskId, unit: c.unit, who: c.who, status: c.status, arrivingAt: c.arrivingAt, sameDay: c.sameDay })),
+    glitches: gl.rows.map(g => {
+      const n = nextStep({ status: g.status, breezeway_task_id: g.hasTask ? 'task' : null, task_status: g.taskStatus, due_date: g.due, assignee: g.assignee }, d.today)
+      return { id: g.id, unit: g.unit, issue: g.issue, overdue: g.overdue, status: g.status, dueDays: g.due ? Math.max(1, dayDiff(String(g.due).slice(0, 10), d.today)) : null, next: n ? { text: n.text, who: n.who } : null }
+    }),
+    refunds: { n: gl.rows.filter(g => laneKey(g.status) === 'refund').length, total: 0 },
+    claims: cl.rows.map(c => ({ id: c.id, unit: c.unit, daysLeft: c.daysLeft, stageLabel: c.stageLabel })),
+    calls: { welcomeOwed: wOwedToday, recoveryOwed: Math.max(0, rcToday.length - rcTodayDone), loaded: !!calls },
+    unpaid: unpaidRows.map(r => ({ id: r.id, unit: r.unit, bucket: r.bucket, open: r.tracking.status === 'open', inGrace: !!r.inGrace, balance: r.balance })),
+    inspections: { missingToday: arrivalsInsp.filter(a => a.inspection === 'none' && a.today).map(a => a.unit), missingTomorrow: arrivalsInsp.filter(a => a.inspection === 'none' && !a.today).length, nobody: iNobody },
+    notices: { late: ntC.late, due: ntC.due },
+    reviews: { low: rvLow.length, loaded: !!rvQ.data },
+    lostFound: { noStay: lfN.nostay, contact: lfN.contact },
+    blocked: { newNoNote: blRuns.filter(r => blIsNew(r) && !r.note && !r.guestyLabel).length },
+    channels: { hard: chHard },
+    maintenance: { urgentNobody: maint.filter(x => x.state !== 'done' && !x.who && (x.prio === 'urgent' || x.prio === 'high')).length },
+  })
   const health = opsHealth({
     nowMin,
     cleans: { total: cleans.length, done: cDone, late: cleans.filter(c => c.status === 'late').length, atRisk: cleans.filter(c => c.status === 'atRisk').length, nobody: cNobody, sameDay: sameDayRows.length, sameDayDone: sameDayRows.filter(c => c.status === 'done').length, sameDayTrouble: sameDayRows.filter(c => c.status === 'late' || c.status === 'atRisk').length },
@@ -784,12 +811,13 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
           One grid, 15 tiles, in the order the team acts on them (ORDER, 2026-11-20). In the Today-plan
           view the grid is not drawn at all (it used to be drawn and hidden). */}
       {view !== 'tiles' ? null : (
-        <div id="day-kpis-tiles" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          {ORDER.filter(tileOk).map(k => tiles.find(x => x.key === k)).filter((x): x is typeof tiles[number] => !!x).map(x => (
+        <div id="day-kpis-tiles" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          {ORDER.filter(k => tileOk(k)).filter(k => !TILE_DESK[k] || acc.atLeast(TILE_DESK[k] as string, 'view')).map(k => tiles.find(x => x.key === k)).filter((x): x is typeof tiles[number] => !!x).map(x => (
             <Tile key={x.key} label={x.label} done={x.done} needed={x.needed} segs={x.segs} sub={x.sub} on={open === x.key} onClick={() => toggle(x.key)} title={x.title} state={x.state} big={x.big} word={x.word} />
           ))}
         </div>
       )}
+      {view === 'tiles' && <NeedsNow needs={needs} roster={roster} canAssign={can.assign} onChanged={changed} />}
       {view !== 'learn' && open && tile && (
         <div className="mt-2 rounded-2xl border border-brand-200 bg-brand-50/30 p-2 sm:p-3">
           <div className="flex items-center gap-2 flex-wrap mb-2 px-1">
