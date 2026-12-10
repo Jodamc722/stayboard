@@ -11,8 +11,11 @@
 export const STEP_KEYS = ['details', 'supplies', 'paperwork', 'photos', 'listing', 'guesty', 'call', 'live'] as const
 export const STEP_LABELS = ['Your home', 'Supplies check', 'Payouts and tax', 'Photos', 'Listing', 'Booking system', 'Onboarding call', 'Live']
 /** What the team does next for each step (team-facing, short). The first three are the owner's to do. */
-const STEP_NEXT = ['Owner fills in the home', 'Owner ticks the supplies', 'Owner sends the W-9 and bank details', 'Book and shoot the photos', 'Write the listing', 'Set the unit up in Guesty', 'Hold the onboarding call', 'Turn the listing on']
+const STEP_NEXT = ["Waiting on the owner's home details", "Waiting on the owner's supplies check", "Waiting on the owner's W-9 and bank details", 'Book and shoot the photos', 'Write the listing', 'Set the unit up in Guesty', 'Hold the onboarding call', 'Turn the listing on']
 const OWNER_STEPS = 3
+/** The steps as said in a sentence (talking points; Hospitality 12-10). */
+const STEP_WORDS = ['home details', 'supplies check', 'payouts and tax', 'photos', 'listing', 'booking system', 'onboarding call', 'live']
+export const NO_AGREEMENT = 'No signed agreement yet: call the owner'
 
 export type NextTrack = { owners?: number; invited?: number; signedIn?: number; w9?: boolean | 'na'; ach?: boolean | 'na' }
 export type NextRemind = { kind: string; n: number; dueAt: string; due: boolean }
@@ -73,14 +76,14 @@ export function nextStep(r: NextRow, now: number): Next {
       return { text: 'W-9 and bank details still missing' + (r.remindOff ? '; reminders are off' : ''), who: 'us' }
     }
     const open = STEP_KEYS.length - progressOf(s).done
-    return { text: r.stage === 'Live' || !open ? 'Done' : 'Taking guests; ' + open + (open === 1 ? ' step' : ' steps') + ' not ticked', who: 'none' }
+    return { text: r.stage === 'Live' || !open ? 'Done' : 'Live with guests, ' + open + (open === 1 ? ' setup step' : ' setup steps') + ' still open', who: 'none' }
   }
   if (r.escalate) return { text: 'Three reminders unanswered: call the owner', who: 'us', talk: true }
   // No agreement on file is common on links made before uploads (7 of 12 on 12-10), so it only leads once the
   // planned live date has passed: then it is the reason to call.
   const etToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(now))
   const late = !!r.liveDate && r.liveDate < etToday
-  if (late && r.agreement === false) return { text: 'No signed agreement: call', who: 'us', talk: true }
+  if (late && r.agreement === false) return { text: NO_AGREEMENT, who: 'us', talk: true }
   if (r.walk === 'needed') return { text: 'Book the walkthrough', who: 'us' }
   if (r.remind) return { text: reminder(r.remind), who: 'owner' }
   const t = r.track || {}
@@ -102,7 +105,7 @@ export function statusOf(r: NextRow, today: string, next?: Next): Status {
   if (r.stage === 'Live') return { key: 'live', label: 'Live' }
   if (r.liveDate && r.liveDate < today) {
     const n = Math.round((dayMs(today) - dayMs(r.liveDate)) / DAY)
-    return { key: 'late', label: n + (n === 1 ? ' day late' : ' days late'), daysLate: n }
+    return { key: 'late', label: n + (n === 1 ? ' day' : ' days') + ' past live date', daysLate: n }
   }
   if (next && next.who === 'owner') return { key: 'waiting', label: 'Waiting on owner' }
   return { key: 'on-track', label: 'On track' }
@@ -148,11 +151,12 @@ export function summaryFacts(xs: Read[], now: number): OOSumFacts {
 }
 const firstName = (s?: string) => String(s || '').trim().split(/\s+/)[0] || 'An owner'
 export function plainSummary(f: OOSumFacts): string {
+  // Wording from Hospitality (12-10): facts, not blame; "still needs to send", never "owes"; each owner named once.
   const out: string[] = []
-  if (f.late.length) out.push(f.late.map(l => l.name + ' is ' + l.days + (l.days === 1 ? ' day' : ' days') + ' past the live date (' + l.why.charAt(0).toLowerCase() + l.why.slice(1) + ')').join('; ') + '.')
+  if (f.late.length) for (const l of f.late) out.push(l.name + ' is ' + l.days + (l.days === 1 ? ' day' : ' days') + ' past the live date' + (l.why === NO_AGREEMENT ? ' with no signed agreement yet.' : ' (next: ' + l.why.charAt(0).toLowerCase() + l.why.slice(1) + ').'))
   else out.push('No owner is past their live date.')
-  if (f.paperwork) out.push(f.paperwork + (f.paperwork === 1 ? ' owner owes' : ' owners owe') + ' the W-9 and bank details' + (f.paperworkNext ? '; the next reminder goes ' + f.paperworkNext : '') + '.')
-  if (f.call) out.push(f.call + ' needs a call; talking points are ready.')
+  if (f.call) out.push(f.late.some(l => l.name === f.call) ? 'A call is the next step for ' + (f.late.length > 1 ? f.call : 'them') + ', and talking points are ready.' : 'A call to ' + f.call + ' is the next step, and talking points are ready.')
+  if (f.paperwork) out.push(f.paperwork + (f.paperwork === 1 ? ' owner still needs' : ' owners still need') + ' to send the W-9 and bank details' + (f.paperworkNext ? '; the next reminder goes ' + f.paperworkNext : '') + '.')
   return out.join(' ')
 }
 /** The number guard (as in PR 208): only numbers the facts carry, nothing harsh, short. */
@@ -173,11 +177,12 @@ export type TalkInput = {
 }
 export function talkingPoints(x: TalkInput, today: string): string[] {
   const out: string[] = []
-  const done = x.steps.filter(s => s.status === 'done').map(s => STEP_LABELS[STEP_KEYS.indexOf(s.key as any)] || s.key)
-  const open = x.steps.filter(s => s.status !== 'done').map(s => STEP_LABELS[STEP_KEYS.indexOf(s.key as any)] || s.key)
+  const done = x.steps.filter(s => s.status === 'done').map(s => STEP_WORDS[STEP_KEYS.indexOf(s.key as any)] || s.key)
+  const open = x.steps.filter(s => s.status !== 'done').map(s => STEP_WORDS[STEP_KEYS.indexOf(s.key as any)] || s.key)
+  out.push("Start by asking how they're feeling about getting the home live.")
   out.push(firstName(x.ownerName) + ', ' + (x.property || 'their home') + ((x.units || 0) > 1 ? ' (' + x.units + ' units)' : '') + '.')
   if (x.liveSince) out.push('Already taking guests: first check-in ' + shortDate(x.liveSince) + '.')
-  else if (x.liveDate) out.push(x.liveDate < today ? 'Planned live date was ' + shortDate(x.liveDate) + '; it has passed.' : 'Planned live date: ' + shortDate(x.liveDate) + '.')
+  else if (x.liveDate) out.push(x.liveDate < today ? 'We planned to go live ' + shortDate(x.liveDate) + "; let's set a new date together." : 'Planned live date: ' + shortDate(x.liveDate) + '.')
   if (done.length) out.push('Done: ' + done.join(', ') + '.')
   if (open.length) out.push('Still open: ' + open.join(', ') + '.')
   if (!x.agreement) out.push('No signed agreement on file yet: ask whether they have questions about it.')
