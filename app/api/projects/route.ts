@@ -25,7 +25,7 @@ const oneOf = <T extends readonly string[]>(v: any, list: T): T[number] | null =
   list.includes(String(v)) ? (String(v) as T[number]) : null
 
 export async function GET(req: NextRequest) {
-  const g = await requireLevel('projects', 'view')
+  const g = await requireLevel('leadership', 'view')
   if (!g.ok) return g.res
   const sp = req.nextUrl.searchParams
   const [projects, categories] = await Promise.all([
@@ -86,7 +86,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const g = await requireLevel('projects', 'edit')
+  const g = await requireLevel('leadership', 'edit')
   if (!g.ok) return g.res
   try {
     const b = await req.json().catch(() => ({}))
@@ -160,7 +160,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const g = await requireLevel('projects', 'edit')
+  const g = await requireLevel('leadership', 'edit')
   if (!g.ok) return g.res
   try {
     const b = await req.json().catch(() => ({}))
@@ -257,7 +257,7 @@ export async function PATCH(req: NextRequest) {
  * an app admin may bin anyone's; nobody else may bin anything.
  */
 export async function DELETE(req: NextRequest) {
-  const g = await requireLevel('projects', 'edit')
+  const g = await requireLevel('leadership', 'edit')
   if (!g.ok) return g.res
   try {
     const b = await req.json().catch(() => ({}))

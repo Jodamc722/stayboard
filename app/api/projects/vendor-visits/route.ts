@@ -20,7 +20,7 @@ import { pageRows } from '@/lib/db-page'
 export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
-  const g = await requireLevel('projects', 'view')
+  const g = await requireLevel('leadership', 'view')
   if (!g.ok) return g.res
   const email = String(g.access.email || '').toLowerCase()
   const today = todayISO()

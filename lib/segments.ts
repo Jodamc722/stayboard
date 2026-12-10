@@ -178,3 +178,6 @@ export function marketLabel(market?: string | null): string {
 /** Every building we know about, for filter menus and coverage checks. */
 export const KNOWN_BUILDINGS: { label: string; market: Market; lux: boolean; vendor: boolean }[] =
   BUILDINGS.map(b => ({ label: b.label, market: b.market, lux: !!b.lux, vendor: !!b.vendor }))
+
+/** A Guesty listing kept for testing or as a placeholder: its nickname starts with "!" (Lighthouse revamp PR 0, 2026-12-10). */
+export const isTestListing = (nickname: unknown): boolean => /^\s*!/.test(String(nickname ?? ''))

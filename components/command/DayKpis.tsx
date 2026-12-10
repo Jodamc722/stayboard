@@ -28,6 +28,7 @@ import { ExternalLink, UserPlus, Loader2, Phone, PhoneCall, PhoneOff, Eye, Send 
 import { Tag, type Tone } from '@/components/lean'
 import { EveLearningTab, LEARN_LIGHT_URL } from '@/components/EveLearningTab'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
+import { useAccess } from '@/lib/useAccess'
 import type { CommandDay, NextItem, TaskRow } from '@/lib/command-day'
 import { InlineAssign, type Roster } from '@/components/CommandCockpit'
 import { Row, CleanRow, InspectionTaskRow, ArrivalInspectionRow, GlitchRow, TeamRow, TeamWhereStrip, LIST, GHOST, DARK, bz, money, INSPECT, tomorrowOf, whoShort } from '@/components/command/Hub'
@@ -56,6 +57,11 @@ const ORDER: Key[] = [
   'welcome', 'notices', 'checks', 'recovery', 'unpaid',   // today's guests
   'reviews', 'claims', 'lostfound', 'blocked', 'channels', // office and standing
 ]
+/** The desk each tile reads from, and the level its API asks for (Lighthouse revamp PR 0). Tiles not listed read the day itself. */
+const TILE_FEATURE: Partial<Record<Key, [string, 'view' | 'edit']>> = {
+  welcome: ['welcome-calls', 'view'], recovery: ['welcome-calls', 'view'], checks: ['welcome-calls', 'view'], unpaid: ['reservations', 'view'],
+  lostfound: ['lost-found', 'view'], notices: ['reservation-emails', 'edit'], blocked: ['blocked', 'view'], channels: ['channels', 'view'],
+}
 /** A tile whose read has not landed is 'loading'; one whose read failed with nothing to show is 'error'. Never a zero. */
 type TileState = 'loading' | 'error' | undefined
 const stateOf = (q: { data?: any; error?: string | null }): TileState => q.data ? undefined : q.error ? 'error' : 'loading'
@@ -292,14 +298,21 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   // Departure cleans is selected when the page opens; a tile switches the list, it never closes it.
   const [open, setOpen] = useState<Key | null>('cleans')
   const [filter, setFilter] = useState<string>('all')
-  const callsQ = useCachedFetch<DayCalls & { error?: string }>(CALLS_URL, { ttl: 120_000 })
+  // ONLY WHAT YOU CAN OPEN (Lighthouse revamp PR 0, 2026-12-10). Today asked every desk for its data whether or not the
+  // viewer's role opens that desk: ~1,000 refused calls in 30 days (lost-found, channels, welcome calls, blocked,
+  // reservations…) and tiles that said "not on your role". A tile whose desk the viewer can't open is neither fetched
+  // nor shown. Nothing is fetched for those desks until the person's levels are known.
+  const acc = useAccess()
+  const may = (f: string, need: 'view' | 'edit' = 'view') => !acc.loading && acc.atLeast(f, need)
+  const tileOk = (k: Key): boolean => { const f = TILE_FEATURE[k]; return !f || acc.loading || acc.atLeast(f[0], f[1]) }
+  const callsQ = useCachedFetch<DayCalls & { error?: string }>(may('welcome-calls') ? CALLS_URL : null, { ttl: 120_000 })
   const calls = callsQ.data && callsQ.data.ok ? callsQ.data : null
   const reloadCalls = () => { invalidateCache(CALLS_URL); callsQ.refresh() }
   const changed = () => { onChanged(); reloadCalls() }
   const t = d.tiles
 
   // ── unpaid (Jon, 2026-10-01: "make a tile up top to show unpaid") ──
-  const unpaidQ = useCachedFetch<{ ok?: boolean; today?: string; rows?: UnpaidRowT[]; canEdit?: boolean }>(UNPAID_URL, { ttl: 5 * 60_000 })
+  const unpaidQ = useCachedFetch<{ ok?: boolean; today?: string; rows?: UnpaidRowT[]; canEdit?: boolean }>(may('reservations') ? UNPAID_URL : null, { ttl: 5 * 60_000 })
   const [unpaidPatch, setUnpaidPatch] = useState<Record<string, UnpaidRowT['tracking']>>({})
   const unpaidRows = (unpaidQ.data?.rows || []).map(r => unpaidPatch[r.id] ? { ...r, tracking: unpaidPatch[r.id] } : r).filter(r => r.tracking.status !== 'waived')
   const uOwed = unpaidRows.reduce((a, r) => a + r.balance, 0)
@@ -318,7 +331,7 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   const gl = t.glitches, cl = t.claims
   const glCovered = Math.max(0, gl.open - gl.overdue - gl.noTask)
   const clOk = Math.max(0, cl.open - cl.dueSoon)
-  const lfQ = useCachedFetch<{ ok?: boolean; today?: string; holdDays?: number; items?: LfItemT[] }>(LF_URL, { ttl: 120_000 })
+  const lfQ = useCachedFetch<{ ok?: boolean; today?: string; holdDays?: number; items?: LfItemT[] }>(may('lost-found') ? LF_URL : null, { ttl: 120_000 })
   const lfRows = lfQ.data?.items || []
   const lfHold = lfQ.data?.holdDays || 30
   const lfToday = lfQ.data?.today || new Date().toISOString().slice(0, 10)
@@ -335,7 +348,7 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   const rvDone = rvAll.filter(r => r.hasReply || r.dismissed)
   const rvWait = rvAll.filter(r => !r.hasReply && !r.dismissed)
   const rvLow = rvWait.filter(r => { const f = fiveStar(r.rating, r.channel); return f != null && f <= 3 })
-  const ntQ = useCachedFetch<{ ok?: boolean; today?: NoticeT[]; counts?: { toSend: number; sentToday: number; late: number; due: number; blocked: number }; error?: string }>(NOTICES_URL, { ttl: 120_000 })
+  const ntQ = useCachedFetch<{ ok?: boolean; today?: NoticeT[]; counts?: { toSend: number; sentToday: number; late: number; due: number; blocked: number }; error?: string }>(may('reservation-emails', 'edit') ? NOTICES_URL : null, { ttl: 120_000 })
   // SENT IS CHECKED WHEN THE LIST IS OPENED (Jon, 2026-10-02: "front desk notices need to be marked sent
   // when sent"). The Notices page reconciles Gmail on open; the Today tile did not, so a notice sent an
   // hour ago still read "to send" here until the hourly cron. Once per page load, in the background.
@@ -358,7 +371,7 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   }
 
   // ── guest checks (ID verified, deposit captured), blocked units, channels not connected (Jon, 2026-10-02) ──
-  const gcQ = useCachedFetch<{ ok?: boolean; rows?: GuestCheckRow[]; needed?: number; done?: number; toCheck?: number; toRead?: number; canEdit?: boolean; error?: string }>(CHECKS_URL, { ttl: 120_000 })
+  const gcQ = useCachedFetch<{ ok?: boolean; rows?: GuestCheckRow[]; needed?: number; done?: number; toCheck?: number; toRead?: number; canEdit?: boolean; error?: string }>(may('welcome-calls') ? CHECKS_URL : null, { ttl: 120_000 })
   const gcRows = gcQ.data?.rows || []
   const gcNeeded = gcQ.data?.needed || 0, gcDone = gcQ.data?.done || 0
   // A flagged ID photo ('check') is still open: a person has to look (Jon, 2026-10-21).
@@ -388,7 +401,7 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   const viewCheckPhoto = async (rid: string, which: 'id' | 'selfie') => { try { const j = await fetch(CHECKS_URL + '/photo?rid=' + encodeURIComponent(rid) + '&which=' + which, { cache: 'no-store' }).then(r => r.json()); if (j.ok && j.url) window.open(j.url, '_blank', 'noopener') } catch { /* nothing to show */ } }
   const sendCheckLink = async (rid: string) => { setGcBusy(rid + ':link'); try { const j = await fetch(CHECKS_URL + '/send-link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reservationId: rid }) }).then(r => r.json()); if (!j.ok && j.url) { try { await navigator.clipboard.writeText(j.url) } catch {} ; window.alert('No message thread for this booking yet — the link is copied; send it by text or email.') } else if (!j.ok) window.alert(j.error || 'Could not send.'); invalidateCache(CHECKS_URL); gcQ.refresh() } finally { setGcBusy('') } }
   const setCheck = async (rid: string, patch: Record<string, any>) => { setGcBusy(rid + JSON.stringify(patch)); try { await fetch(CHECKS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reservationId: rid, ...patch }) }); invalidateCache(CHECKS_URL); gcQ.refresh() } finally { setGcBusy('') } }
-  const blQ = useCachedFetch<{ ok?: boolean; liveNow?: number; upcoming?: number; nightsBlocked?: number; runs?: BlockedRunT[]; error?: string }>(BLOCKED_URL, { ttl: 5 * 60_000 })
+  const blQ = useCachedFetch<{ ok?: boolean; liveNow?: number; upcoming?: number; nightsBlocked?: number; runs?: BlockedRunT[]; error?: string }>(may('blocked') ? BLOCKED_URL : null, { ttl: 5 * 60_000 })
   const blRuns = blQ.data?.runs || []
   const blLive = blRuns.filter(r => r.live).length, blSoon = blRuns.filter(r => !r.live && r.startsInDays <= 7).length, blLater = Math.max(0, blRuns.length - blLive - blSoon)
   // RED IS FOR NEWS (2026-11-09 audit: "62 off today" was red every day for blocks months old). A
@@ -404,7 +417,7 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   const blNew = blRuns.filter(blIsNew).length
   // Standing, and nobody wrote why: worth a look, not an alarm.
   const blBlank = blRuns.filter(r => r.live && !blIsNew(r) && !r.note && !r.guestyLabel).length
-  const chQ = useCachedFetch<{ ok?: boolean; at?: string; total?: number; listings?: ChannelListingT[]; error?: string }>(CHANNELS_URL, { ttl: 10 * 60_000 })
+  const chQ = useCachedFetch<{ ok?: boolean; at?: string; total?: number; listings?: ChannelListingT[]; error?: string }>(may('channels') ? CHANNELS_URL : null, { ttl: 10 * 60_000 })
   // The server keeps this picture for ten minutes and hands back an expired copy however old it is
   // while it rebuilds — so the morning's first open got last night's. An answer older than 20
   // minutes is asked for once more a few seconds later, when the rebuild has landed (2026-11-20).
@@ -739,8 +752,8 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
             // NOT LOADED IS NOT DONE (2026-11-20): a line whose read has not landed (or failed) shows a
             // dash — it used to show a green tick and "nothing blocked" until the number arrived.
             const pending = (l: PlanLine) => !!tiles.find(x => x.key === l.key)?.state
-            const live = sec.lines.filter(l => !pending(l) && l.n > 0).length
-            const waiting = sec.lines.some(pending)
+            const live = sec.lines.filter(l => tileOk(l.key) && !pending(l) && l.n > 0).length
+            const waiting = sec.lines.filter(l => tileOk(l.key)).some(pending)
             return (
               <div key={sec.title} className={'rounded-2xl border p-3 ' + (sec.quiet ? 'border-line bg-app/40' : 'border-line bg-white')}>
                 <div className="flex items-baseline gap-2 mb-2">
@@ -749,7 +762,7 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
                   {!sec.quiet && (live || !waiting) ? <span className={'ml-auto text-[11px] font-bold px-1.5 rounded ' + (live ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800')}>{live ? live + ' open' : 'clear'}</span> : null}
                 </div>
                 <ul className="space-y-1">
-                  {sec.lines.map((l, i) => (
+                  {sec.lines.filter(l => tileOk(l.key)).map((l, i) => (
                     <li key={i}>
                       <button onClick={() => openTile(l.key)} className="w-full text-left flex items-start gap-2 rounded-lg px-1.5 py-1 hover:bg-app/60">
                         {pending(l)
@@ -772,7 +785,7 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
           view the grid is not drawn at all (it used to be drawn and hidden). */}
       {view !== 'tiles' ? null : (
         <div id="day-kpis-tiles" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          {ORDER.map(k => tiles.find(x => x.key === k)).filter((x): x is typeof tiles[number] => !!x).map(x => (
+          {ORDER.filter(tileOk).map(k => tiles.find(x => x.key === k)).filter((x): x is typeof tiles[number] => !!x).map(x => (
             <Tile key={x.key} label={x.label} done={x.done} needed={x.needed} segs={x.segs} sub={x.sub} on={open === x.key} onClick={() => toggle(x.key)} title={x.title} state={x.state} big={x.big} word={x.word} />
           ))}
         </div>

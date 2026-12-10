@@ -853,8 +853,10 @@ export function CommandHub({ d, live, roster, fixRows, claims, links, approvals,
 
   // The other reads. Each fails soft: a 403 hides its rows, an error leaves the lane to the rest.
   const reviewsQ = useCachedFetch<{ reviews: Review[] }>(REVIEWS_URL, { ttl: 120_000 })
-  const ckQ = useCachedFetch<Ck>(CK_URL, { ttl: 120_000 })
-  const mineQ = useCachedFetch<Mine>(MINE_URL, { ttl: 120_000 })
+  // Only the desks this person opens (Lighthouse revamp PR 0): no refused reads for the checklist, the task board or the folios.
+  const may = (f: string) => !acc.loading && acc.atLeast(f, 'view')
+  const ckQ = useCachedFetch<Ck>(may('checklist') ? CK_URL : null, { ttl: 120_000 })
+  const mineQ = useCachedFetch<Mine>(may('leadership') ? MINE_URL : null, { ttl: 120_000 })
   // THE BOTTOM OF THE PAGE WAITS (Today revamp, 2026-11-10: fewer reads racing the day). Listing
   // fixes and the optimize queue sit in the last section, so they are asked for 2.5s after the page
   // is up instead of alongside the day read.
@@ -863,7 +865,7 @@ export function CommandHub({ d, live, roster, fixRows, claims, links, approvals,
   const fixQ = useCachedFetch<{ actions?: FixAction[] }>(later ? '/api/listing-health?slim=1' : null, { ttl: 10 * 60_000 })
   const optQ = useCachedFetch<{ rows?: OptimizeDue[]; due?: number }>(later ? OPTIMIZE_URL : null, { ttl: 30 * 60_000 })
   // UNPAID, its own section (Jon, 2026-10-01: a flat list, due date on each). Same read as the strip's tile.
-  const unpaidQ = useCachedFetch<{ ok?: boolean; today?: string; rows?: UnpaidRowT[]; canEdit?: boolean }>(UNPAID_URL, { ttl: 5 * 60_000 })
+  const unpaidQ = useCachedFetch<{ ok?: boolean; today?: string; rows?: UnpaidRowT[]; canEdit?: boolean }>(may('reservations') ? UNPAID_URL : null, { ttl: 5 * 60_000 })
   const [unpaidPatch, setUnpaidPatch] = useState<Record<string, UnpaidRowT['tracking']>>({})
   const unpaidRows = (unpaidQ.data?.rows || []).map(r => unpaidPatch[r.id] ? { ...r, tracking: unpaidPatch[r.id] } : r)
     .filter(r => r.bucket === 'in_house' || r.bucket === 'today' || r.bucket === 'week')

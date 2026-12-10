@@ -9,7 +9,7 @@ import { neverAssignGuard } from '@/lib/never-assign'
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
-  const g = await requireLevel('projects', 'view')
+  const g = await requireLevel('leadership', 'view')
   if (!g.ok) return g.res
   const [people, templates] = await Promise.all([
     listBreezewayPeople().catch(() => []),
