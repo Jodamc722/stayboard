@@ -118,10 +118,14 @@ async function syncBudget(today: string): Promise<FeedReport[]> {
   return reps
 }
 
+const GUEST_KEY = /^(guest|guest_name|guest_email|guest_phone|email|phone|phone_number)$/
+
 async function syncFeed(feed: Feed, month: string, today: string): Promise<FeedReport> {
   const res = await fetchFeed(feed, month ? { month } : {})
   if (!res.ok) return { feed, month: month || undefined, status: res.missing ? 'missing' : 'error', items: 0, ms: res.ms, http: res.status, error: res.error }
   const rows = parseFeed(res)
+  // Reservation exports name the guest. Nothing here reads that, and the DRR and Guesty keep it: don't store it.
+  if (feed === 'reservations' || feed === 'eom' || feed === 'official-prior') for (const r of rows) for (const k of Object.keys(r)) if (GUEST_KEY.test(k)) delete r[k]
   await landRaw(feed, month, rows)
   const rep: FeedReport = { feed, month: month || undefined, status: 'ok', items: rows.length, ms: res.ms, http: res.status }
   const now = new Date().toISOString()
