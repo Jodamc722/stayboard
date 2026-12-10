@@ -1,4 +1,5 @@
 import { NEED_ITEMS } from './need-list'
+import { greetingName } from './onboard-intake-review'
 import { homeWhere } from './owner-onboard-where'
 // OWNER ONBOARDING, FROM SCRATCH (Jon, 2026-11-12: "a simple onboarding process for owners… it's been very
 // clunky in the past… start fresh"). One link per owner:
@@ -74,7 +75,8 @@ export const DEFAULT_SALES: OOPerson = { name: 'Nick Carline', role: 'Business D
  */
 export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOHome | null; more?: OOHome[] }, link: string, callLink = ''): { subject: string; body: string } {
   const c = r.custom, gm = gmOf(c.gm), sa = c.sales
-  const first = (c.ownerName || '').trim().split(/\s+/)[0] || 'there'
+  // "Dr Sam Rivera" is greeted "Dr Rivera", never "Dr" (Jon, 2026-12-10).
+  const first = greetingName(c.ownerName || '')
   const w = homeWhere({ attach: r.attach, home: r.home ?? null, more: r.more })
   const home = w.where
   const gmFirst = gm.name.split(' ')[0] || 'our General Manager'
@@ -243,6 +245,8 @@ export type OORecord = {
   /** The welcome email the email intake wrote and left in Jon's Gmail drafts for him to approve (Jon, 2026-12-10).
    *  Set once, so the intake never drafts it twice; `intro` is set when it is marked sent. */
   introDraft?: { id: string; at: string; to: string; box: string; by: string } | null
+  /** the intake review's findings on this owner (lib/onboard-intake-review.ts); held = the welcome was not drafted */
+  intakeReview?: { at: string; held: boolean; lines: string[] } | null
   /** The email that asks the owner to book the onboarding call: sent on its own once the photos and the listing are
    *  done (lib/owner-onboard-callinvite), or by hand from the desk. */
   callInvite?: { at: string; to: string[]; by: string; error?: string } | null
