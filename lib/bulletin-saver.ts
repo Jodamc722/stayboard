@@ -4,14 +4,25 @@
 // tests load this file as it is. The drawing lives in components/command/Screensaver.tsx.
 
 export type SaverMode = 'team' | 'leader'
+// THE APPROVED LOOK (Jon, 2026-12-10, mockup https://claude.ai/artifact/JtJZcQE56vqSdqxkxF7Zx4): four main
+// scenes. 1 Today (everyone), 2 Guests and phones (leaders), 3 Who's working (leaders), 4 Wins and guest
+// love (everyone). People news, leader posts and arrivals-before-clean follow in the same look when they
+// have something to say.
 export type SceneKey =
-  | 'morning' | 'buildings' | 'wins' | 'named' | 'love' | 'people' | 'posts'   // everyone
-  | 'phones' | 'messages' | 'arrivals' | 'staff'                              // leaders only
+  | 'today' | 'wins' | 'people' | 'posts'   // everyone
+  | 'guests' | 'staff' | 'arrivals'         // leaders only
 
-export const TEAM_SCENES: SceneKey[] = ['morning', 'buildings', 'wins', 'named', 'love', 'people', 'posts']
-export const LEADER_SCENES: SceneKey[] = ['phones', 'messages', 'arrivals', 'staff']
+/** Scene order. Leaders see the mockup's 1-2-3-4 order; the team sees 1 and 4, then the extras. */
+export const SCENE_ORDER: SceneKey[] = ['today', 'guests', 'staff', 'wins', 'people', 'posts', 'arrivals']
+export const LEADER_ONLY: SceneKey[] = ['guests', 'staff', 'arrivals']
 /** Seconds each scene stays up (spec: 12 to 15 s). */
 export const SCENE_SECONDS = 13
+
+/** The label in the top right corner of each scene. */
+export const SCENE_LABEL: Record<SceneKey, string> = {
+  today: 'Today · Hoy', guests: 'Guests · leaders', staff: 'Who’s working · leaders', wins: 'Wins · Logros',
+  people: 'Our people · Nuestro equipo', posts: 'From the leaders', arrivals: 'Arrivals · leaders',
+}
 
 /** What each scene needs to have something to say. A scene with nothing is skipped, never shown empty. */
 export type SceneData = {
@@ -21,33 +32,35 @@ export type SceneData = {
   hasLive: boolean; arrivalsBeforeClean: number; staff: number
 }
 
-/** The scenes to cycle, in order. Leaders get the live scenes after the team ones. "Needs a hand" is never here. */
+/** The scenes to cycle, in order. Leaders get the live scenes too. "Needs a hand" is never here. */
 export function scenesFor(mode: SaverMode, x: SceneData): SceneKey[] {
   const has: Record<SceneKey, boolean> = {
-    morning: x.hasToday,
-    buildings: x.hasToday && x.buildings > 0,
-    wins: x.hasToday && x.wins > 0,
-    named: x.hasToday && (x.named > 0 || x.top > 0),
-    love: x.hasToday && x.love > 0,
+    today: x.hasToday,
+    guests: x.hasLive,
+    staff: x.hasLive && x.staff > 0,
+    wins: x.hasToday && (x.love > 0 || x.wins > 0 || x.named > 0 || x.top > 0),
     people: x.hires > 0 || x.birthdays > 0 || x.hasTip || x.hasQuote,
     posts: x.posts > 0,
-    phones: x.hasLive,
-    messages: x.hasLive,
     arrivals: x.hasToday && x.arrivalsBeforeClean > 0,
-    staff: x.hasLive && x.staff > 0,
   }
-  const list = mode === 'leader' ? TEAM_SCENES.concat(LEADER_SCENES) : TEAM_SCENES
-  return list.filter(k => has[k])
+  return SCENE_ORDER.filter(k => has[k] && (mode === 'leader' || LEADER_ONLY.indexOf(k) < 0))
 }
 
-// ── idle start (a per-browser setting on the band) ───────────────────────────────────────────────
-export const IDLE_KEY = 'lh.bulletin.idle'
-export const IDLE_CHOICES = [0, 5, 10, 15] as const
-/** Minutes before the screensaver takes over Today. 0 = off. Default: 10 for leaders, off for everyone else. */
-export function idleMinutes(stored: string | null | undefined, leader: boolean): number {
-  const n = Number(stored)
-  if (stored != null && stored !== '' && (IDLE_CHOICES as readonly number[]).indexOf(n) >= 0) return n
-  return leader ? 10 : 0
+/** A ring's fill, 0 to 100, safe for a zero total. */
+export function ringPct(done: number, total: number): number {
+  if (!(total > 0) || !(done > 0)) return 0
+  return Math.max(0, Math.min(100, Math.round((done / total) * 100)))
+}
+
+// ── idle start: an opt-in tick on the band ───────────────────────────────────────────────────────
+// Jon, 2026-12-10: "Screensaver should be a mode you select". It starts from the band's "Screensaver
+// mode" button. Idle start is OFF for everyone, leaders included, unless this browser ticked it.
+// The key moved to v2 so the old default (10 minutes for leaders, saved by nobody) can't switch it on.
+export const IDLE_KEY = 'lh.bulletin.idle.v2'
+export const IDLE_AFTER_MIN = 10
+/** Minutes before the screensaver takes over Today. 0 = off, the default for everyone. */
+export function idleMinutes(stored: string | null | undefined): number {
+  return stored === '1' ? IDLE_AFTER_MIN : 0
 }
 
 // ── dismiss ──────────────────────────────────────────────────────────────────────────────────────
@@ -70,13 +83,15 @@ export function driftAt(minute: number, px = 6): { x: number; y: number } {
   return { x: s[0] * px, y: s[1] * px }
 }
 
-/** "8:41" and "Wednesday, December 10" in Eastern, for the corner clock. */
-export function clockParts(ms: number): { time: string; date: string } {
+/** "8:41", "AM" and "Wednesday, December 10" in Eastern, for the corner clock. */
+export function clockParts(ms: number): { time: string; ampm: string; date: string } {
   const d = new Date(ms)
   try {
+    const full = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }).format(d)
+    const m = full.match(/\s?([AP]M)$/)
     return {
-      time: new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }).format(d).replace(/\s?[AP]M$/, ''),
+      time: full.replace(/\s?[AP]M$/, ''), ampm: m ? m[1] : '',
       date: new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'America/New_York' }).format(d),
     }
-  } catch { return { time: '', date: '' } }
+  } catch { return { time: '', ampm: '', date: '' } }
 }
