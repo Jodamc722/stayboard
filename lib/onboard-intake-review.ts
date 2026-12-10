@@ -105,7 +105,14 @@ export function buildingsNamed(text: string): { key: string; phrase: string }[] 
   return out
 }
 const num = (v: string) => (/\d{3,4}/.exec(String(v || '')) || [''])[0]
+const COUNT_WORDS = 'one|two|three|four|five|six|seven|eight|nine|ten|\\d{1,2}'
+const COUNT_RE = new RegExp('^\\(?(' + COUNT_WORDS + ')\\)?\\s*(\\(\\d{1,2}\\)\\s*)?(residential\\s+)?(units?|homes?|apartments?|apts?|condos?|doors?)$', 'i')
+/** A unit field that holds a count, not a unit: "2 units", "two (2) units". Emails then read "Unit 2 units". */
+export function isUnitCount(v: string): boolean {
+  return COUNT_RE.test(String(v || '').trim().replace(/\s+/g, ' '))
+}
 
+const a0 = (i: ReviewInput) => !!num(i.agreement?.unit || '')
 export function reviewIntake(i: ReviewInput): Review {
   const f: Finding[] = []
   const hold = (what: string) => f.push({ level: 'hold', what })
@@ -123,6 +130,9 @@ export function reviewIntake(i: ReviewInput): Review {
     const n = num(u)
     if (n && !b.units.has(n)) hold(`Unit ${n} is not a ${b.name} unit in Guesty (${b.name} has ${Array.from(b.units).sort().slice(0, 8).join(', ')}${b.units.size > 8 ? '…' : ''}).`)
   }
+  // A unit field that is a count, not a unit number.
+  const counts = i.units.filter(isUnitCount)
+  if (counts.length) note(`The unit field says "${counts.join('", "')}", a count, not unit numbers. Get each unit's number before listings are made${a0(i) ? '' : ' (the agreement does not name them either)'}.`)
   // The text naming a different building.
   for (const n of buildingsNamed(i.text)) if (n.key !== bkey) hold(`The handoff mentions "${n.phrase}", but the building field says ${i.building || 'nothing'}.`)
 

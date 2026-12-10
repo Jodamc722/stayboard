@@ -34,6 +34,13 @@ export type Where = {
 
 const clean = (s: string) => String(s || '').replace(/\s+/g, ' ').trim()
 
+/** A link's unit label in a sentence: "4" -> "Unit 4", but a count stays a count: "2 units" -> "2 units", never "Unit 2 units". */
+export function unitPhrase(label: string, word = 'Unit'): string {
+  const l = clean(label)
+  if (!l) return ''
+  return /\bunits\b/i.test(l) ? l : word + ' ' + l
+}
+
 /** One unit, its property not said twice: ("Surfside", "Surfside 1") → "Surfside 1"; ("Elser", "4") → "Elser, unit 4". */
 export function oneUnit(property: string, unit: string): string {
   const p = clean(property), u = clean(unit)
