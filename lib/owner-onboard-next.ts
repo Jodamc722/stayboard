@@ -76,7 +76,11 @@ export function nextStep(r: NextRow, now: number): Next {
     return { text: r.stage === 'Live' || !open ? 'Done' : 'Taking guests; ' + open + (open === 1 ? ' step' : ' steps') + ' not ticked', who: 'none' }
   }
   if (r.escalate) return { text: 'Three reminders unanswered: call the owner', who: 'us', talk: true }
-  if (r.agreement === false) return { text: 'No signed agreement: call', who: 'us', talk: true }
+  // No agreement on file is common on links made before uploads (7 of 12 on 12-10), so it only leads once the
+  // planned live date has passed: then it is the reason to call.
+  const etToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(now))
+  const late = !!r.liveDate && r.liveDate < etToday
+  if (late && r.agreement === false) return { text: 'No signed agreement: call', who: 'us', talk: true }
   if (r.walk === 'needed') return { text: 'Book the walkthrough', who: 'us' }
   if (r.remind) return { text: reminder(r.remind), who: 'owner' }
   const t = r.track || {}
@@ -88,8 +92,8 @@ export function nextStep(r: NextRow, now: number): Next {
     if (s[3] === 'd' && s[4] === 'd' && !r.callAt && !r.paperworkOnly) return { text: 'Send the booking link for the call', who: 'us' }
   }
   const i = STEP_KEYS.findIndex((_k, j) => s[j] !== 'd')
-  if (i < 0) return { text: 'Turn the listing on', who: 'us' }
-  return { text: STEP_NEXT[i], who: i < OWNER_STEPS ? 'owner' : 'us' }
+  if (i < 0) return { text: 'Turn the listing on', who: 'us', ...(late ? { talk: true } : {}) }
+  return { text: STEP_NEXT[i], who: i < OWNER_STEPS ? 'owner' : 'us', ...(late ? { talk: true } : {}) }
 }
 
 export function statusOf(r: NextRow, today: string, next?: Next): Status {
@@ -113,7 +117,8 @@ export function readRow(r: NextRow, today: string, now: number): Read {
 /** Which chip a row sits under (a row is in exactly one of us / owner / live; All is every one shown). */
 export function chipOf(x: Read): Exclude<Chip, 'all'> | null {
   if (x.status.key === 'archived') return null
-  if (x.status.key === 'live' && x.next.who !== 'us') return 'live'
+  // A home taking guests sits under Live even when paperwork is still owed; the Next step still says so.
+  if (x.status.key === 'live') return 'live'
   if (x.next.who === 'us' || x.status.key === 'late') return 'us'
   return 'owner'
 }
