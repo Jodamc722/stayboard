@@ -50,6 +50,12 @@ export function channelName(ch: string | null | undefined): string {
 
 export const CHASE_AFTER_DAYS = 7
 
+/** True when the claim has items and at least one has no receipt on file (Jon's real-invoices rule, after Airbnb's final warning). */
+export function lacksReceipt(items: { receipt_url?: string | null }[] | null | undefined): boolean {
+  const list = Array.isArray(items) ? items : []
+  return list.length > 0 && list.some(i => !String(i.receipt_url || '').trim())
+}
+
 const dayWord = (n: number) => n + (n === 1 ? ' day' : ' days')
 const shortDate = (ymd: string) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ymd)
@@ -67,20 +73,24 @@ export type NextLine = { text: string; tone: 'rose' | 'amber' | 'slate' }
  * deadline_on is the channel's FILING cutoff, so it only speaks on claims not filed yet.
  */
 export function nextFor(c: Claim, today: string, missing?: string | null): NextLine {
+  const noReceipt = lacksReceipt(c.items)
   const sec = sectionOf(c)
   const ch = channelName(c.channel)
   const quiet = daysSince(c.updated_at || c.submitted_on || c.created_at, today)
   const touch = quiet === null ? '' : ', last touch ' + (quiet === 0 ? 'today' : dayWord(quiet) + ' ago')
   const fileBy = String(c.deadline_on || '').slice(0, 10)
   const filePassed = /^\d{4}-\d{2}-\d{2}$/.test(fileBy) && fileBy < today
+  const passed: NextLine = { text: 'Filing deadline (' + shortDate(fileBy) + ') passed: close it, or file only if the channel still accepts it', tone: 'rose' }
   switch (sec) {
     case 'new':
-      if (filePassed) return { text: 'File by ' + shortDate(fileBy) + ' has passed: file anyway or close it', tone: 'rose' }
+      if (filePassed) return passed
+      if (noReceipt && missing === 'damage photos') return { text: 'Add photos and the real invoice, then send it for approval', tone: 'amber' }
+      if (noReceipt) return { text: 'Add the real invoice and proof we paid it, then send it for approval', tone: 'amber' }
       if (missing === 'the guest call') return { text: 'Call the guest, then send it for approval', tone: 'amber' }
       return { text: missing ? 'Add ' + missing + ', then send it for approval' : 'Send it for approval', tone: 'amber' }
     case 'pending':
-      if (filePassed) return { text: 'File by ' + shortDate(fileBy) + ' has passed: file anyway or close it', tone: 'rose' }
-      if (String(c.stage) === 'review') return { text: 'Approve filing or send it back', tone: 'amber' }
+      if (filePassed) return passed
+      if (String(c.stage) === 'review') return { text: 'Check the invoice and payment proof match, then approve filing or send it back', tone: 'amber' }
       return { text: 'File with ' + ch + (fileBy ? ' by ' + shortDate(fileBy) : ''), tone: 'amber' }
     case 'submitted':
       if (c.waiting_on === 'guest') return { text: 'Waiting on the guest' + touch, tone: quiet !== null && quiet > CHASE_AFTER_DAYS ? 'amber' : 'slate' }
@@ -136,7 +146,7 @@ const cl = (n: number) => n + (n === 1 ? ' claim' : ' claims')
 export function plainSummary(f: ClaimFacts): string {
   if (!f.open) return f.hkToReview ? 'No open claims. ' + f.hkToReview + ' housekeeping damage ' + (f.hkToReview === 1 ? 'report is' : 'reports are') + ' waiting for review.' : 'No open claims.'
   const out: string[] = []
-  if (f.closable) out.push(cl(f.closable) + ' ' + (f.closable === 1 ? 'has' : 'have') + ' an answer from the channel and nobody waiting: likely ready to close.')
+  if (f.closable) out.push(cl(f.closable) + ' ' + (f.closable === 1 ? 'has' : 'have') + " the channel's answer and no open step: likely ready to close.")
   if (f.waitingChannel) out.push(f.waitingChannel + ' ' + (f.waitingChannel === 1 ? 'is' : 'are') + ' waiting on the channel, the oldest untouched for ' + dayWord(f.oldestWaitDays) + (f.toChase ? ' (' + f.toChase + ' to chase).' : '.'))
   out.push(f.unfiled ? cl(f.unfiled) + ' still to file.' : 'Nothing is waiting to be filed.')
   if (f.hkToReview) out.push(f.hkToReview + ' housekeeping damage ' + (f.hkToReview === 1 ? 'report' : 'reports') + ' to review.')

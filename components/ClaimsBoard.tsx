@@ -23,7 +23,7 @@ import { ClaimPolicyPanel } from '@/components/ClaimPolicy'
 import { HkDamageQueue } from '@/components/HkDamageQueue'
 import { PayablesReport } from '@/components/ClaimsPayablesReport'
 import { SummaryLine } from '@/components/SummaryLine'
-import { sectionOf, sectionCounts, nextFor } from '@/lib/claims-next'
+import { sectionOf, sectionCounts, nextFor, lacksReceipt } from '@/lib/claims-next'
 
 type Board = { ok: boolean; today: string; claims: Claim[]; totals: { open: number; sought: number; recovered: number }; canClose?: boolean; error?: string }
 type Match = {
@@ -636,6 +636,7 @@ function ClaimRow({ claim, showStage, canClose, today, onDelete, onOpen, onMoved
             {!unfiled && <HardChip claim={claim} />}
             {!(unfiled && turnoverDrives(claim)) && <TurnoverChip claim={claim} />}
             {miss && miss.key !== 'called' && <Tag tone="amber" title={'Before it can be filed: ' + gates.filter(g => !g.ok).map(g => g.label).join(' · ') + ' — open the claim to add it'}>Needs {miss.short}{miss.more ? ' +' + miss.more : ''}</Tag>}
+            {stage !== 'closed' && lacksReceipt(items) && <Tag tone="amber" title="An item on this claim has no receipt on file. Channels want the real invoice and proof we paid it.">No receipt</Tag>}
             {claim.channel && <Tag>{claim.channel}</Tag>}
             {claim.waiting_on && stage === 'submitted' && <Tag tone="sky">{claim.waiting_on === 'escalated' ? 'Escalated' : claim.waiting_on === 'guest' ? 'Awaiting guest' : 'Awaiting channel'}</Tag>}
             {claim.outcome && !(settling && (claim.outcome === 'won' || claim.outcome === 'partial')) && (
