@@ -51,7 +51,7 @@ export function FreshChip({ t, tv }: { t: TodayRes; tv?: boolean }) {
   return (
     <span title={title} className={'inline-flex items-center gap-1.5 rounded-full px-2 h-6 ' + (tv ? 'text-[14px]' : 'text-[11.5px]') + ' font-semibold ' + (stale ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800')}>
       <span className={'w-1.5 h-1.5 rounded-full ' + (stale ? 'bg-amber-500' : 'bg-emerald-500')} />
-      {at ? (stale ? 'Data from ' : 'Updated ') + timeET(at) : 'Freshness unknown'}
+      {at ? (stale ? 'Data from ' : 'Updated ') + timeET(at) : (tv ? 'Last update unknown' : 'Last update unknown · Sin hora de actualización')}
       {t.fresh?.reviewsPausedSince && <span className="font-normal text-muted"> · Reviews paused since {shortMd(t.fresh.reviewsPausedSince)}</span>}
     </span>
   )

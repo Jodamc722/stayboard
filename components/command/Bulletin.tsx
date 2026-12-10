@@ -107,7 +107,7 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
     for (const p of posts.filter(p => p.pinned || p.kind === 'eotm').slice(0, 2)) out.push({ key: 'p:' + p.id, text: postLine(p) })
     for (const b of (t?.birthdays || []).filter(b => b.inDays === 0)) out.push({ key: 'b:' + b.name, text: (lang === 'es' ? '🎂 Feliz cumpleaños, ' : '🎂 Happy birthday, ') + b.name })
     if (t?.hires?.length) out.push({ key: 'h', text: (lang === 'es' ? '👋 Bienvenidos: ' : '👋 Welcome to the team: ') + t.hires.map(h => h.name).join(', ') })
-    for (const n of (t?.named || []).slice(0, 2)) out.push({ key: 'n:' + n.who + n.unit, text: (lang === 'es' ? 'Un huésped nombró a ' : 'A guest named ') + n.who + ' · ' + n.unit })
+    for (const n of (t?.named || []).slice(0, 2)) out.push({ key: 'n:' + n.who + n.unit, text: (lang === 'es' ? 'Un huésped mencionó a ' + n.who : n.who + ' got a shout-out in a 5★ review') + ' · ' + n.unit })
     for (const l of (t?.love || []).slice(0, 4)) out.push({ key: 'l:' + l.id, text: '“' + l.quote + '” — ' + l.guest + ', ' + l.unit })
     for (const p of posts.filter(p => !p.pinned && p.kind !== 'eotm').slice(0, 3)) out.push({ key: 'p:' + p.id, text: postLine(p) })
     if (!out.length && data?.quote?.q) out.push({ key: 'q', text: '“' + data.quote.q + '” — ' + data.quote.a })

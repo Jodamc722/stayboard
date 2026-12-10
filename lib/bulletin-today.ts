@@ -177,25 +177,37 @@ export function needsAHand(input: {
   const out: Hand[] = []
   for (const a of input.arrivalsNotClean.slice(0, 2)) {
     const by = a.checkIn || '4 PM'
-    out.push({ key: 'arr:' + a.unit, text: { en: `${a.unit}: guest arrives today, clean not finished yet. Housekeeping to finish by ${by}.`, es: `${a.unit}: llega un huésped hoy, la limpieza aún no está lista. Limpieza a terminar antes de las ${by}.` } })
+    out.push({ key: 'arr:' + a.unit, text: { en: `${a.unit}: guest arrives today, clean not finished yet. Housekeeping to finish by ${by}.`, es: `${a.unit}: llega un huésped hoy, la limpieza aún no está lista. Limpieza debe terminar antes de las ${by}.` } })
   }
   const old = input.oldIssues.slice().sort((a, b) => b.days - a.days)[0]
-  if (old && old.days >= 2) out.push({ key: 'iss:' + old.unit, text: { en: `${old.unit}: guest issue open ${old.days} days. Ops to update the guest by 5 PM.`, es: `${old.unit}: problema del huésped abierto hace ${old.days} días. Operaciones a actualizar al huésped antes de las 5 PM.` } })
-  if (input.inspectionsLeft > 0) out.push({ key: 'insp', text: { en: `Inspections: ${input.inspectionsLeft} left today. Inspectors to finish by 3 PM.`, es: `Inspecciones: quedan ${input.inspectionsLeft} hoy. Inspectores a terminar antes de las 3 PM.` } })
+  if (old && old.days >= 2) out.push({ key: 'iss:' + old.unit, text: { en: `${old.unit}: guest issue open ${old.days} days. Ops to update the guest by 5 PM.`, es: `${old.unit}: problema del huésped abierto hace ${old.days} días. Operaciones debe avisar al huésped antes de las 5 PM.` } })
+  if (input.inspectionsLeft > 0) out.push({ key: 'insp', text: { en: `Inspections: ${input.inspectionsLeft} left today. Inspectors to finish by 3 PM.`, es: `Inspecciones: quedan ${input.inspectionsLeft} hoy. Los inspectores deben terminar antes de las 3 PM.` } })
   return out.filter(h => blameFree(h.text.en)).slice(0, max)
 }
 
 // ── PEOPLE AND POSTS ────────────────────────────────────────────────────────────────────────────
 export type Person = { name: string; hired_on?: string | null; birthday?: string | null; active?: boolean | null; photo?: string | null }
 const ymdUTC = (ymd: string) => Date.parse(ymd.slice(0, 10) + 'T12:00:00Z')
+/** Staff go by first name (Hospitality, 12-10); the last initial is added only when two active people share it. */
+export function displayNames(people: Person[]): (full: string) => string {
+  const count: Record<string, number> = {}
+  for (const p of people) if (p.active !== false && p.name) { const f = firstName(p.name).toLowerCase(); count[f] = (count[f] || 0) + 1 }
+  return (full: string) => {
+    const parts = String(full || '').trim().split(/\s+/)
+    const f = parts[0] || ''
+    return (count[f.toLowerCase()] || 0) > 1 && parts.length > 1 ? f + ' ' + parts[parts.length - 1][0].toUpperCase() + '.' : f
+  }
+}
 export function newHires(people: Person[], today: string, days = 14): { name: string; since: string }[] {
   const t = ymdUTC(today)
+  const show = displayNames(people)
   return people.filter(p => p.active !== false && p.hired_on && t - ymdUTC(p.hired_on) >= 0 && t - ymdUTC(p.hired_on) <= days * 86400000)
-    .map(p => ({ name: firstName(p.name), since: String(p.hired_on).slice(0, 10) }))
+    .map(p => ({ name: show(p.name), since: String(p.hired_on).slice(0, 10) }))
 }
 /** Opt-in birthdays only (set on the person's record). Month and day; the year is never read. */
 export function birthdaysSoon(people: Person[], today: string, days = 6): { name: string; md: string; inDays: number }[] {
   const out: { name: string; md: string; inDays: number }[] = []
+  const show = displayNames(people)
   const y = Number(today.slice(0, 4))
   for (const p of people) {
     if (p.active === false || !p.birthday) continue
@@ -205,7 +217,7 @@ export function birthdaysSoon(people: Person[], today: string, days = 6): { name
     if (!(mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31)) continue
     for (const yr of [y, y + 1]) {
       const diff = Math.round((Date.UTC(yr, mm - 1, dd, 12) - ymdUTC(today)) / 86400000)
-      if (diff >= 0 && diff <= days) { out.push({ name: firstName(p.name), md: String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0'), inDays: diff }); break }
+      if (diff >= 0 && diff <= days) { out.push({ name: show(p.name), md: String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0'), inDays: diff }); break }
     }
   }
   return out.sort((a, b) => a.inDays - b.inDays)
@@ -218,7 +230,7 @@ export const TIPS: Bi[] = [
   { en: 'Towels folded the same way in every unit tell guests we care about details.', es: 'Toallas dobladas igual en cada unidad le dicen al huésped que cuidamos los detalles.' },
   { en: 'Check the AC remote, the TV remote and the Wi-Fi card in every turn.', es: 'Revisa el control del aire, el control de la TV y la tarjeta del Wi-Fi en cada limpieza.' },
   { en: 'A guest who complains is giving us a chance to fix it. Thank them.', es: 'Un huésped que se queja nos da la oportunidad de arreglarlo. Dale las gracias.' },
-  { en: 'Smell matters: open a window, then close it before you lock up.', es: 'El olor importa: abre una ventana y ciérrala antes de cerrar con llave.' },
+  { en: 'Fresh air matters: open a window while you clean, then close it before you lock up.', es: 'El aire fresco importa: abre una ventana mientras limpias y ciérrala antes de cerrar con llave.' },
   { en: 'Restock before you run out. Tell your lead when supplies get low.', es: 'Repón antes de que se acabe. Avisa a tu líder cuando queden pocos suministros.' },
   { en: 'Hair in the shower is the top thing guests notice. Check the drain and the corners.', es: 'El pelo en la ducha es lo primero que notan los huéspedes. Revisa el desagüe y las esquinas.' },
   { en: 'Lock every door and window when you finish, and test the front door code.', es: 'Cierra todas las puertas y ventanas al terminar, y prueba el código de la puerta.' },

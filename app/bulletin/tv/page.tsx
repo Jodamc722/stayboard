@@ -5,6 +5,10 @@
 // Body copy is English with Spanish under the section labels and the tip.
 import { useEffect, useState } from 'react'
 import { BulletinSections, TODAY_URL, type TodayRes } from '@/components/command/BulletinSections'
+import { cleanText } from '@/lib/api-v1-text'
+
+// Everything on the wall goes through the house scrubber (Security, 12-10): no codes on a TV.
+const wall = (s: any, max: number) => String(cleanText(String(s || '').slice(0, max)) || '')
 
 type Board = { ok?: boolean; posts?: { id: string; kind: string; title?: string; body?: string; review?: { text: string; guest: string; unit: string } }[]; quote?: { q: string; a: string } }
 
@@ -34,12 +38,12 @@ export default function BulletinTv() {
     <div className="fixed inset-0 z-[60] bg-white overflow-hidden p-10">
       {t ? (
         <BulletinSections t={t} lang="en" tv
-          people={q?.q ? <figure className="sm:col-span-2"><blockquote className="lh-display text-[28px] leading-[1.25] text-ink">“{q.q}”</blockquote>{q.a && <figcaption className="text-[17px] text-muted">— {q.a}</figcaption>}</figure> : null}
+          people={q?.q ? <figure className="sm:col-span-2"><blockquote className="lh-display text-[28px] leading-[1.25] text-ink">“{wall(q.q, 300)}”</blockquote>{q.a && <figcaption className="text-[17px] text-muted">— {q.a}</figcaption>}</figure> : null}
           posts={posts.length ? (
             <div className="grid grid-cols-2 gap-4">
               {posts.map(p => (
                 <div key={p.id} className="rounded-2xl border border-line px-5 py-4 text-[19px]">
-                  {p.review ? <>“{p.review.text.slice(0, 220)}” <span className="text-muted">— {p.review.guest}, {p.review.unit}</span></> : <><b>{p.title}</b>{p.body ? <div className="text-ink/80">{String(p.body).slice(0, 240)}</div> : null}</>}
+                  {p.review ? <>“{wall(p.review.text, 220)}” <span className="text-muted">— {p.review.guest}, {p.review.unit}</span></> : <><b>{wall(p.title, 120)}</b>{p.body ? <div className="text-ink/80">{wall(p.body, 240)}</div> : null}</>}
                 </div>
               ))}
             </div>

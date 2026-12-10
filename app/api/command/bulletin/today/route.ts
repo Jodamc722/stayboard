@@ -16,6 +16,7 @@ import { kindOfTask } from '@/lib/labor-econ'
 import { pageRows } from '@/lib/db-page'
 import { ratingToStars } from '@/lib/optimize-score'
 import { DOC_BUCKET } from '@/lib/team-portal'
+import { cleanText } from '@/lib/api-v1-text'
 import {
   type TaskRow, type UnitDay, cleansToday, byBuilding, winsOf, firstNameIndex, namedIn, topCleaners, cleanQuote, guestFirst,
   needsAHand, newHires, birthdaysSoon, tipFor, freshness, isDone, isDeleted, reviewsLive, answeredToday, etStartMs,
@@ -87,11 +88,13 @@ async function build(today: string) {
   const named: { who: string; unit: string; quote: string }[] = []
   const love: { id: string; quote: string; guest: string; unit: string; channel: string; date: string }[] = []
   for (const r of fresh21) {
-    const q = cleanQuote(r.content)
+    // Security (12-10): the house scrubber too, which catches "door 4821"-style codes cleanQuote misses.
+    const wall = (txt: string, max?: number) => String(cleanText(cleanQuote(txt, max)) || '')
+    const q = wall(r.content)
     if (!q) continue
     const unit = unitName[String(r.listing_id)] || 'a Stay home'
     if (love.length < 12) love.push({ id: String(r.id), quote: q, guest: guestFirst(r.guest_name), unit, channel: String(r.channel || '').replace(/\b\w/g, c => c.toUpperCase()), date: String(r.created_at).slice(0, 10) })
-    for (const c of namedIn(String(r.content || ''), idx)) if (named.length < 8 && !named.some(n => n.who === c.who && n.unit === unit)) named.push({ who: c.who, unit, quote: cleanQuote(r.content, 140) })
+    for (const c of namedIn(String(r.content || ''), idx)) if (named.length < 8 && !named.some(n => n.who === c.who && n.unit === unit)) named.push({ who: c.who, unit, quote: wall(r.content, 140) })
   }
 
   // glitches
