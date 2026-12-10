@@ -11,7 +11,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { featureForPath, pageAllowed, workspaceDef } from '@/lib/features'
 import { defaultPinsFor, cleanPins, MAX_PINS, PINS_LS_KEY } from '@/lib/nav'
-import { DESKS, deskForPath, menuViews, type DeskView } from '@/lib/desks'
+import { DESKS, ARCHIVE, isArchived, deskForPath, menuViews, type DeskView } from '@/lib/desks'
 import { EveFloat } from '@/components/EveFloat'
 import { InboxFloater } from '@/components/InboxFloater'
 import { AddTaskHost, openAddTask } from '@/components/AddTaskSheet'
@@ -20,7 +20,7 @@ import { AdamFloat } from '@/components/AdamFloat'
 import { forgetAllCached } from '@/lib/swr'
 import {
   Building2, MessageSquare, ListChecks, LogOut, RefreshCw, Gauge, Star, TrendingUp, FileText, Bell,
-  Search, Menu, X, Plus, ChevronDown, Check, Sparkles, CalendarDays, Settings as SettingsIcon, AlertTriangle, LayoutDashboard, Bot } from 'lucide-react'
+  Search, Menu, X, Plus, ChevronDown, Check, Sparkles, CalendarDays, Settings as SettingsIcon, AlertTriangle, LayoutDashboard, Bot, Archive } from 'lucide-react'
 
 // ------------------------------------------------------------------------------------------------
 // NAV, 2026-09-29 (Jon): "get rid of useless or noisy tabs… break it down into simple tabs", then
@@ -376,7 +376,10 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
   const gardenPinned: NavItem[] = (pins || []).map(p => gardenNav.find(g => g.to === p)).filter(Boolean).map((g: any) => ({ to: g.to, label: g.label, Icon: g.Icon }))
   // The Jump box reads the same map the sidebar does, and all of it: every page the person can open,
   // including the ones that are off the sidebar (`jump`).
+  // ARCHIVE (Lighthouse revamp PR 7): pages with no use in 30 days, found only here and at their URL. Same permissions.
+  const archiveItems = ARCHIVE.filter(a => canSee(a.to)).map(a => ({ to: a.to, label: a.label, hint: a.hint, Icon: Archive }))
   const deskSections: NavSection[] = desks.map(x => ({ title: x.desk.label, items: x.views.map(v => ({ to: v.to, label: v.label, hint: v.hint, Icon: DESK_ICONS[x.desk.key] || Gauge })) }))
+    .concat(archiveItems.length ? [{ title: 'Archive', items: archiveItems }] : [])
 
   const jumpBox = (onNavigate?: () => void) => (
     <button type="button" onClick={() => { setPaletteOpen(true); if (onNavigate) onNavigate() }} title="Jump to any page (Cmd/Ctrl-K)"
@@ -613,6 +616,11 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
               scroll past them the last row's buttons sat under them (2026-11-23 audit). On a phone the
               two live in the bottom bar, so the page only needs its ordinary foot. */}
           <div className={full ? 'h-full min-h-full' : 'px-3 pt-4 pb-10 sm:p-6 lg:px-8 lg:pt-6 lg:pb-20 animate-fade-in'}>
+            {!full && isArchived(path) && (
+              <p className="mb-3 rounded-xl border border-line bg-app px-3 py-2 text-[12.5px] text-muted flex items-center gap-2">
+                <Archive size={13} className="shrink-0" /> This page is archived: nobody opened it in the last 30 days, so it is off the menu. It still works, and Jump (⌘K) finds it under Archive.
+              </p>
+            )}
             {children}
           </div>
         </main>
