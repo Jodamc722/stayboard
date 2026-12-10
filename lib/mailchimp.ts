@@ -20,6 +20,7 @@ import 'server-only'
 import { createHash } from 'crypto'
 import { getSetting, setSetting } from './app-settings'
 import type { Contact } from './guest-contacts'
+import { guestAudienceProblem, markAudiences } from './mailchimp-guard'
 
 export const MAILCHIMP_KEY = 'integration_mailchimp'
 
@@ -119,7 +120,7 @@ async function pool<T, R>(items: T[], limit: number, fn: (item: T, i: number) =>
 }
 
 /** Verify a key and list the audiences it can reach — the connect screen's first call. */
-export async function probe(apiKey: string): Promise<{ accountName: string; dc: string; audiences: { id: string; name: string; members: number }[] }> {
+export async function probe(apiKey: string): Promise<{ accountName: string; dc: string; audiences: { id: string; name: string; members: number; blocked: string }[] }> {
   const dc = dcFromKey(apiKey)
   if (!dc) throw new Error('That does not look like a Mailchimp API key — they end in a datacentre, like "-us14".')
   const me = await mc({ apiKey, dc }, '/')
@@ -127,9 +128,10 @@ export async function probe(apiKey: string): Promise<{ accountName: string; dc: 
   return {
     accountName: String(me?.account_name || me?.username || ''),
     dc,
-    audiences: (lists?.lists || []).map((l: any) => ({
+    // Owners' audiences come back flagged (blocked = why) so the picker can refuse them.
+    audiences: markAudiences((lists?.lists || []).map((l: any) => ({
       id: String(l.id), name: String(l.name), members: Number(l?.stats?.member_count) || 0,
-    })),
+    }))),
   }
 }
 
@@ -366,6 +368,16 @@ export async function syncContacts(conn: MailchimpConnection, contacts: Contact[
     list.push(c)
   }
   out.attempted = list.length
+  // GUESTS NEVER GO INTO AN OWNERS' AUDIENCE (lib/mailchimp-guard.ts). The name is read live, so an
+  // audience renamed in Mailchimp since connect is caught too. If the name cannot be read, nothing goes.
+  const liveName = await mc(conn, '/lists/' + encodeURIComponent(conn.audienceId) + '?fields=name').then(r => String(r?.name || '')).catch(() => '')
+  const blocked = guestAudienceProblem(liveName || conn.audienceName)
+  if (blocked || !liveName) {
+    out.errors.unshift({ email: 'audience', reason: blocked || 'The audience name could not be read, so nothing was sent.' })
+    out.failed += list.length
+    out.attempted = 0
+    return out
+  }
   if (opts?.dryRun) { out.tagsDeferred = out.tagsStale; return out }
   if (!list.length) return out
 
