@@ -17,6 +17,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { requireCron } from '@/lib/cron-auth'
 import { withRouteReceipt } from '@/lib/automation-runs'
 import { pageRows } from '@/lib/db-page'
+import { siteOrigin } from '@/lib/site-origin'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -130,24 +131,35 @@ async function run(req: NextRequest) {
     // reflected the moment the team opens the desk, not five minutes after they do.
     try { revalidateTag('reviews') } catch { /* cache tag is best-effort */ }
 
+    // WHERE THE DRAFT CALLS GO (2026-12-10): the scheduler reaches this route on a per-deployment
+    // stayboard-<hash>.vercel.app host, and those hosts sit behind Vercel's own sign-in. Calling
+    // /api/reviews/draft on that host got Vercel's 401 page, so autodraft stopped at the first
+    // review, every run, and auto-post had nothing to post. siteOrigin() turns a *.vercel.app
+    // deployment host into the production address (lib/site-origin.ts, same fix as owner emails).
+    const selfOrigin = siteOrigin(req.nextUrl.origin)
+
     // A DRAFT FOR EVERY REVIEW STILL WAITING (2026-11-18): written here, right after the sync, so a
     // new review is never opened blank. Bounded by what is left of this run; nothing is posted.
     let drafts: any = null
     try {
       const left = 270_000 - (Date.now() - startedAt)
-      if (left > 40_000) { const { autoDraftReviews } = await import('@/lib/review-autodraft'); drafts = await autoDraftReviews({ origin: req.nextUrl.origin, max: 12, budgetMs: left - 20_000 }) }
+      if (left > 40_000) { const { autoDraftReviews } = await import('@/lib/review-autodraft'); drafts = await autoDraftReviews({ origin: selfOrigin, max: 12, budgetMs: left - 20_000 }) }
     } catch (e: any) { drafts = { ok: false, error: String(e?.message || e).slice(0, 160) } }
 
     // AUTO-POST (Jon via Hospitality, 2026-12-10): the drafts that pass every check, after their hold. Off by default.
     let autopost: any = null
     try {
       const left = 285_000 - (Date.now() - startedAt)
-      if (left > 30_000) { const { autopostReviews } = await import('@/lib/review-autopost'); autopost = await autopostReviews({ origin: req.nextUrl.origin, budgetMs: left - 15_000 }) }
+      if (left > 30_000) { const { autopostReviews } = await import('@/lib/review-autopost'); autopost = await autopostReviews({ origin: selfOrigin, budgetMs: left - 15_000 }) }
     } catch (e: any) { autopost = { ok: false, error: String(e?.message || e).slice(0, 160) } }
 
     return NextResponse.json({
       ok: true,
       ms: Date.now() - startedAt,
+      // The receipt (automation_runs.detail) keeps only scalar keys, so a stalled draft or post
+      // step shows up there instead of only in a response body nobody reads.
+      reason: [drafts?.stoppedBy ? 'drafts: ' + drafts.stoppedBy : '', autopost?.stoppedBy ? 'autopost: ' + autopost.stoppedBy : '', drafts?.error ? 'drafts: ' + drafts.error : '', autopost?.error ? 'autopost: ' + autopost.error : ''].filter(Boolean).join(' | ').slice(0, 300) || undefined,
+      drafted: typeof drafts?.drafted === 'number' ? drafts.drafted : undefined,
       drafts,
       autopost,
       expectedVsActual,
