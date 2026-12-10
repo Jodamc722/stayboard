@@ -172,8 +172,8 @@ export function answerSubject(original: string): string {
 
 const esc = (v: string) => String(v || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c])
 export type AnswerMeta = { action: 'created' | 'updated' | 'none'; ownerName: string; property: string; link: string; missing: string[]; filled: string[]; agreementAdded: boolean; salesFirst: string; note?: string
-  /** the welcome email: sent now (to whom, who was copied), already sent earlier, or failed (why) */
-  intro?: { sent: boolean; to?: string; cc?: string[]; already?: boolean; error?: string }
+  /** the welcome email: drafted for Jon to approve (to whom, who will be copied), sent, already handled earlier, or failed (why) */
+  intro?: { sent: boolean; drafted?: boolean; to?: string; cc?: string[]; already?: boolean; error?: string }
   /** possible duplicates we stopped on: nothing was added, the salesperson is asked */
   dupes?: { ownerName: string; property: string; link: string; why: string }[] }
 export function answerHtml(a: AnswerMeta): string {
@@ -187,9 +187,10 @@ export function answerHtml(a: AnswerMeta): string {
   const ask = a.dupes?.length ? '' : a.missing.length
     ? `<p style="${L}"><b>To finish setting them up, reply all with:</b></p><ul style="margin:0 0 12px;padding-left:20px">${a.missing.map(x => `<li style="${L}">${esc(x)}</li>`).join('')}</ul><p style="${P}">Keep this address on the reply and I'll add the details myself.</p>`
     : `<p style="${P}">Everything we need is in.</p>`
-  const intro = a.intro?.sent ? `<p style="${P}"><b>Welcome email sent</b> to ${esc(a.intro.to || 'the owner')} from Jon, with their onboarding link${a.intro.cc?.length ? '. Copied: ' + esc(a.intro.cc.join(', ')) : ''}.</p>`
-    : a.intro?.error ? `<p style="${P}">The welcome email to the owner could not be sent (${esc(a.intro.error)}). Send it from the owner's page.</p>`
-    : a.intro?.already || a.dupes?.length ? '' : a.action !== 'none' ? `<p style="${P}">The welcome email to the owner goes out from Jon as soon as we have the owner's name, email and the signed agreement.</p>` : ''
+  const intro = a.intro?.drafted ? `<p style="${P}"><b>Welcome email drafted</b> to ${esc(a.intro.to || 'the owner')}, with their onboarding link${a.intro.cc?.length ? ' (copying ' + esc(a.intro.cc.join(', ')) + ')' : ''}. It waits for Jon to approve and send it.</p>`
+    : a.intro?.sent ? `<p style="${P}"><b>Welcome email sent</b> to ${esc(a.intro.to || 'the owner')} from Jon, with their onboarding link${a.intro.cc?.length ? '. Copied: ' + esc(a.intro.cc.join(', ')) : ''}.</p>`
+    : a.intro?.error ? `<p style="${P}">The welcome email to the owner could not be prepared (${esc(a.intro.error)}). It can be sent from the owner's page.</p>`
+    : a.intro?.already || a.dupes?.length ? '' : a.action !== 'none' ? `<p style="${P}">Once we have the owner's name, email and the signed agreement, the welcome email is drafted for Jon to approve and send.</p>` : ''
   const link = a.link ? `<p style="${P}"><a href="${esc(a.link)}">Open the owner's onboarding page</a></p>` : ''
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#1f2937">${hi}${top}${ask}${intro}${link}<p style="margin:16px 0 0;color:#6b7280;font-size:12px">${MARK} · jon+onboarding@stay-hospitality.com</p></div>`
 }

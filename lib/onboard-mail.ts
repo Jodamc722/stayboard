@@ -16,6 +16,7 @@ import { textOf } from './anthropic-text'
 import { modelPairFor } from './ai-models'
 import { readRecord, saveRecord, createRecord, listRecords, cleanOwners } from './owner-onboard-server'
 import { sendNewOwnerNote, noteOnce } from './owner-onboard-mail'
+import { draftWelcomeForJon } from './owner-onboard-introdraft'
 import { uploadAgreementBytes } from './owner-onboard-files'
 import { siteOrigin } from './site-origin'
 import { introEmail } from './owner-onboard'
@@ -147,7 +148,7 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
       let action: 'created' | 'updated' | 'none' = 'none', code = '', filled: string[] = [], agreementAdded = false, note = ''
       let ownerName = '', property = '', missing: string[] = []
       let askDupes: { ownerName: string; property: string; link: string; why: string }[] | undefined
-      let intro: { sent: boolean; to?: string; cc?: string[]; already?: boolean; error?: string } | undefined
+      let intro: { sent: boolean; drafted?: boolean; to?: string; cc?: string[]; already?: boolean; error?: string } | undefined
       try {
         if (!x) note = 'I could not read this email' + (problem ? ` (${problem})` : '') + '. Send it again, or add the owner on the Owner onboarding page.'
         else if (!x.isOnboarding && !state.threads[threadId] && !state.pending[threadId]) note = 'This did not look like a new owner or property, so nothing was added.'
@@ -206,17 +207,18 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
               }
             }
             // THE WELCOME EMAIL TO THE OWNER, FROM JON, ONCE (Jon, 2026-12-08). Staff only on the copy line.
-            if (!r1.custom.paperworkOnly && readyForIntro({ ownerName: r1.custom.ownerName, ownerEmail: r1.custom.ownerEmail, agreement: !!r1.agreement, introSent: !!r1.intro })) {
+            // NEVER SENT FROM HERE (Jon, 2026-12-10: "the welcome email needs to get approved by me. It could sit in my
+            // drafts"): it is drafted in Jon's Gmail and he is told in Lighthouse and by email (lib/owner-onboard-introdraft).
+            if (!r1.custom.paperworkOnly && readyForIntro({ ownerName: r1.custom.ownerName, ownerEmail: r1.custom.ownerEmail, agreement: !!r1.agreement, introSent: !!r1.intro || !!r1.introDraft })) {
               const box = ONBOARD_MAILBOX
               const to = r1.custom.ownerEmail.trim().toLowerCase()
               const where = [x.address, r1.home?.address || '', r1.attach.property].filter(Boolean).join(' ')
               const cc = introCc(where, box, to).filter(c => !x!.owners.some(o => o.email === c))
               const callOn = (await readBooking().catch(() => null))?.types.some(t => t.slug === INTRO_CALL && t.on) || false
               const e = introEmail({ ...r1, custom: { ...r1.custom, from: 'gm' } }, origin + '/join/' + r1.code, callOn ? origin + '/book/' + INTRO_CALL + '?o=' + r1.code : '')
-              const sent = await sendGmail({ fromEmail: box, to: [to], cc, subject: e.subject, html: introHtml(e.body), source: 'owner-onboarding' }).catch(err => ({ ok: false, error: String(err?.message || err) }))
-              if (sent.ok) { r1.intro = { at: new Date().toISOString(), by: 'onboard-mail', from: 'gm' }; intro = { sent: true, to, cc } }
-              else intro = { sent: false, error: String(sent.error || 'not sent').slice(0, 160) }
-            } else if (r1.intro) intro = { sent: false, already: true }
+              const dr = await draftWelcomeForJon(r1, { box, to, cc, subject: e.subject, html: introHtml(e.body) }, origin, x.salesName || x.salesEmail || addressOf(h.from))
+              intro = dr.ok ? { sent: false, drafted: true, to, cc } : { sent: false, error: 'the welcome email could not be drafted for Jon: ' + String(dr.error || '').slice(0, 140) }
+            } else if (r1.intro || r1.introDraft) intro = { sent: false, already: true }
             const w = await saveRecord(r1, 'onboard-mail')
             if (!w.ok) throw new Error(w.error || 'could not save the onboarding')
             if (threadId) state.threads[threadId] = code
@@ -229,7 +231,7 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
       } catch (e: any) { problem = String(e?.message || e).slice(0, 200); note = 'Something went wrong adding this owner (' + problem + '). Add them on the Owner onboarding page, or send the email again.' ; action = 'none' }
 
       rec.code = code || undefined
-      rec.line = (intro?.sent ? 'welcome sent · ' : '') + (action === 'created' ? `added ${ownerName || 'owner'}${missing.length ? `, ${missing.length} detail${missing.length === 1 ? '' : 's'} asked for` : ''}` : action === 'updated' ? `updated ${ownerName || 'owner'}${filled.length ? ': ' + filled.join(', ') : ''}` : note.slice(0, 120))
+      rec.line = (intro?.sent ? 'welcome sent · ' : intro?.drafted ? 'welcome drafted for Jon · ' : '') + (action === 'created' ? `added ${ownerName || 'owner'}${missing.length ? `, ${missing.length} detail${missing.length === 1 ? '' : 's'} asked for` : ''}` : action === 'updated' ? `updated ${ownerName || 'owner'}${filled.length ? ': ' + filled.join(', ') : ''}` : note.slice(0, 120))
       if (problem) rec.error = problem
       state.handled.unshift(rec); await save(state, by)
 
