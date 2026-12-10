@@ -3,6 +3,7 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { getSettingFresh, setSetting } from './app-settings'
 import { siteOrigin } from './site-origin'
+import { cleanText } from './api-v1-text'
 import { runsFor, nextStep, stepText, addDays, type Duty, type Run, type Step } from './ops-board-rules'
 
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
@@ -77,7 +78,8 @@ export async function remindersPass(origin?: string): Promise<{ ok: boolean; ste
     if (!step) continue
     const key = run.id + ':' + step
     const to = step === 'channel' ? (s.channel ? 'the approvals room' : 'no room set') : step === 'backup' ? (duty.backup_name || duty.backup_email || 'no backup') : (duty.owner_name || duty.owner_email || 'Owner TBD')
-    const text = stepText(step, duty, link)
+    // Rows can be seeded outside the page, so scrub codes again before Slack (Security, PR 226).
+    const text = stepText(step, { ...duty, task: cleanText(duty.task) || '', done_when: duty.done_when ? cleanText(duty.done_when) : null }, link)
     const stamp = step === 'prewarn' ? 'prewarned_at' : step === 'remind' ? 'reminded_at' : step === 'backup' ? 'escalated_backup_at' : 'escalated_channel_at'
     if (!s.on || s.dryRun) {
       if (!seen.has(key)) { s.log.unshift({ at: new Date().toISOString(), key, line: `Would send to ${to}: ${text}` }); seen.add(key); steps++ }

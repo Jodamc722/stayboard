@@ -9,6 +9,7 @@ import { requireLevel, requireAdmin } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { board, tick, remindersState, setReminders } from '@/lib/ops-board'
 import { cleanDuty } from '@/lib/ops-board-rules'
+import { cleanText } from '@/lib/api-v1-text'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest) {
       const { error } = await db.update({ active: false, updated_at: new Date().toISOString() }).eq('id', b.id)
       return NextResponse.json({ ok: !error, error: error?.message })
     }
-    const c = cleanDuty(b)
+    const c = cleanDuty(b, cleanText)
     if (!c.ok) return bad(c.error)
     const row = { ...c.row, updated_at: new Date().toISOString() }
     const r = b.id ? await db.update(row).eq('id', String(b.id)).select('id').single() : await db.insert({ ...row, created_by: String(g.access.email || '') }).select('id').single()
