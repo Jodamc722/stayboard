@@ -159,6 +159,37 @@ export async function inboxCount(): Promise<{ reply: number; unread: number }> {
   return { reply, unread }
 }
 
+/**
+ * WHO IS WAITING ON US, ROW BY ROW (Today v2, Jon 2026-12-10: "add unanswered message threads"). The same set and
+ * rules as inboxCount's `reply` number (awaitingSet minus channel notices, then done/snoozed/archived marks; phone
+ * threads whose last word is the guest's), with when the guest last wrote, so Today can say how many are past an hour.
+ */
+export type WaitingThread = { key: string; kind: 'guesty' | 'phone'; href: string; since: string; reservationId: string; listingId: string; name: string; channel: string }
+export async function inboxWaiting(): Promise<WaitingThread[]> {
+  const sb = supabaseAdmin(), now = Date.now()
+  const [{ data: convos }, waitingAll, phone, state] = await Promise.all([
+    sb.from('guesty_conversations').select('id,last_message_at').order('last_message_at', { ascending: false }).limit(100),
+    awaitingSet({ db: sb, now, includeParked: true }),
+    phoneThreads(sb),
+    readInboxState(),
+  ])
+  const real = await dropChannelNotices(sb, waitingAll.rows).catch(() => ({ rows: waitingAll.rows, dropped: 0 }))
+  const atOf: Record<string, string> = {}
+  for (const c of ((convos || []) as any[])) atOf[String(c.id)] = String(c.last_message_at || '')
+  const out: WaitingThread[] = []
+  for (const r of real.rows as any[]) {
+    const id = String(r.conversation_id), e = effectiveState(state['g:' + id], markTime(atOf[id] || String(r.last_guest_at || ''), r.last_guest_at), now)
+    if (e.archived || e.done || e.snoozed) continue
+    out.push({ key: 'g:' + id, kind: 'guesty', href: '/inbox/' + id, since: String(r.last_guest_at || ''), reservationId: String(r.reservation_id || ''), listingId: String(r.listing_id || ''), name: '', channel: String(r.channel || '') })
+  }
+  for (const t of phone.list) {
+    const e = effectiveState(state['p:' + t.number], markTime(t.lastAt), now)
+    if (e.archived || !t.awaiting || e.done || e.snoozed) continue
+    out.push({ key: 'p:' + t.number, kind: 'phone', href: '/inbox/phone/' + t.number, since: t.lastAt, reservationId: t.reservationId, listingId: t.listingId, name: t.guestName || t.display, channel: t.lastKind === 'sms' ? 'Text' : t.lastKind === 'voicemail' ? 'Voicemail' : 'Call' })
+  }
+  return out.sort((a, b) => Date.parse(a.since || '') - Date.parse(b.since || ''))
+}
+
 export async function loadInbox(): Promise<InboxData> {
   const supabase = createClient()
   const sb = supabaseAdmin()
