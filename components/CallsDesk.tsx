@@ -17,6 +17,7 @@
 //
 // The script panel is the one built earlier today: facts as chips, the must-dos in the only box,
 // six steps, the building guide behind a toggle, notes last.
+import { welcomeNext, postNext } from '@/lib/calls-next'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { RefreshCw, PhoneCall, Check, AlertTriangle, Loader2, Copy, StickyNote, MapPin, KeyRound, ChevronDown, CreditCard, CalendarDays, Globe, Car, Star, Wrench, HeartHandshake, PhoneOff, MessageSquareWarning, Crown, Gem, Hand, Voicemail, UserCheck, FileText, X } from 'lucide-react'
@@ -614,6 +615,8 @@ export function CallsDesk({ rows: initial, outRows: initialOut, kpis: k0, today,
   const dayDone = mode === 'day' ? rows.filter(r => r.check_in === date && r.done) : []
   // What the 72-hour sheet holds beyond the day on screen — the line under Today's list.
   const moreDue = mode === 'day' && date === today ? duePending.filter(r => r.check_in > today).length : 0
+  // Follow-ups still owed after checkout (open only; finished ones are under Done), oldest checkout first = soonest due.
+  const postOpen = shownOut.filter(r => !r.done && !r.closed).sort((a, b) => a.check_out.localeCompare(b.check_out))
   const LANES = [
     // Jon, 2026-09-25: every row here is a welcome call (the tag says so); the lane is the priority.
     { key: 'must', title: 'Must call · luxury & big bookings', why: 'every one, today', must: true,
@@ -637,8 +640,8 @@ export function CallsDesk({ rows: initial, outRows: initialOut, kpis: k0, today,
   })) as any[]).sort((a, b) => String(b.when).localeCompare(String(a.when)))
 
   const TABS = [
-    { key: 'welcome' as const, label: 'To call', n: mode === 'day' ? due.length : duePending.length },
-    { key: 'post' as const, label: 'Post-checkout', n: mode === 'day' ? shownOut.filter(r => !r.done && !r.closed).length : kpis.postDue },
+    // ONE LIST (Lighthouse revamp PR 6): the follow-up calls after checkout sit in To call with the welcome calls.
+    { key: 'welcome' as const, label: 'To call', n: (mode === 'day' ? due.length : duePending.length) + postOpen.length },
     // CLEAN-UP (Jon, 2026-11-20): the three lists of calls to make sit together; the record, the
     // scoreboard and the ID & deposits desk follow.
     { key: 'all' as const, label: 'Not called · 14 days', n: allSorted.length },
@@ -737,7 +740,7 @@ export function CallsDesk({ rows: initial, outRows: initialOut, kpis: k0, today,
       )}
 
       {tab === 'welcome' && (
-        due.length === 0 ? (
+        due.length === 0 && postOpen.length === 0 ? (
           <div className="rounded-2xl border border-line bg-white px-4 py-8 text-center text-sm text-muted">
             {mode === 'day'
               ? (dayDone.length ? `All ${dayDone.length} arrival${dayDone.length === 1 ? '' : 's'} ${dateLabel === 'Today' ? 'today' : 'on ' + dateLabel} have had their call.` : `No arrivals ${dateLabel === 'Today' ? 'today' : 'on ' + dateLabel}.`)
@@ -746,11 +749,32 @@ export function CallsDesk({ rows: initial, outRows: initialOut, kpis: k0, today,
           </div>
         ) : (
           <div className="space-y-4">
-            {LANES.map(lane => (
+            {LANES.filter(l => l.must).map(lane => (
               <section key={lane.key}>
                 <h2 className={`text-[11px] font-bold uppercase tracking-wider mb-1.5 px-1 flex items-center gap-2 ${lane.must ? 'text-rose-700' : 'text-muted'}`}>
                   {lane.title} <span className="tabular-nums">{lane.rows.length}</span>
                   {lane.must && <span className="normal-case tracking-normal font-semibold text-rose-600/80">· 100%</span>}
+                </h2>
+                <WelcomeList rows={byArrival(lane.rows)} {...listProps} />
+              </section>
+            ))}
+            {/* FOLLOW-UPS AFTER CHECKOUT, in the same list (PR 6). They close 48 hours after checkout, so they sit after the
+                must-call lanes and before everyone else. */}
+            {postOpen.length > 0 && (
+              <section>
+                <h2 className="text-[11px] font-bold uppercase tracking-wider mb-1.5 px-1 flex items-center gap-2 text-violet-700">
+                  Follow-up after checkout <span className="tabular-nums">{postOpen.length}</span>
+                  <span className="normal-case tracking-normal font-semibold text-violet-600/80">· within 2 days of checkout</span>
+                </h2>
+                <PostCheckoutList rows={postOpen} openId={openId} setOpenId={setOpenId} draft={draft} setDraft={setDraft}
+                  busy={busy} onAct={post} copied={copied} copyPhone={copyPhone} today={today}
+                  saveNote={id => saveNote(id, 'post')} saving={saving} saved={saved} noteFor={noteFor} toggleNote={toggleNote} noteSaved={noteSaved} />
+              </section>
+            )}
+            {LANES.filter(l => !l.must).map(lane => (
+              <section key={lane.key}>
+                <h2 className="text-[11px] font-bold uppercase tracking-wider mb-1.5 px-1 flex items-center gap-2 text-muted">
+                  {lane.title} <span className="tabular-nums">{lane.rows.length}</span>
                 </h2>
                 <WelcomeList rows={byArrival(lane.rows)} {...listProps} />
               </section>
@@ -981,6 +1005,8 @@ function WelcomeList({ rows, today, openId, setOpenId, draft, setDraft, busy, co
                   {r.proof.note && <Tag tone={r.proof.sentiment === 'unhappy' ? 'rose' : 'slate'} title={r.proof.note}>Call notes</Tag>}
                   {r.callNote && <Tag tone="amber" title={r.callNote}>Note</Tag>}
                 </div>
+                {/* NEXT: per call (Lighthouse revamp PR 6): the line to open with, from the reservation. Rules only. */}
+                {live && <div className="mt-0.5 text-[12px] text-muted"><span className="font-semibold text-ink">Next:</span> {welcomeNext({ repeat: (r as any).repeat, notes: r.notes, recovery: !!r.recovery, owes: owes ? r.status.balance : 0, parkingBooked: r.status.parking != null, sensitive: r.sensitive })}</div>}
               </button>
               {live && (
                 <div className="flex items-center gap-1">
@@ -1064,6 +1090,7 @@ function PostCheckoutList({ rows, openId, setOpenId, draft, setDraft, busy, onAc
                   {r.proof.note && <Tag tone={r.proof.sentiment === 'unhappy' ? 'rose' : 'slate'} title={r.proof.note}>Call notes</Tag>}
                   {r.callNote && <Tag tone="amber" title={r.callNote}>Note</Tag>}
                 </div>
+                {live && <div className="mt-0.5 text-[12px] text-muted"><span className="font-semibold text-ink">Next:</span> {postNext({ repeat: (r as any).repeat, glitches: r.glitches.length, recovery: !!r.recovery })}</div>}
               </button>
               {live && (
                 <div className="flex items-center gap-1">

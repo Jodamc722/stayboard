@@ -6,6 +6,7 @@ import { Loader2, Search, X, Check, AlertTriangle, Camera } from 'lucide-react'
 import { Sheet } from '@/components/Sheet'
 import { Tag } from '@/components/lean'
 import { nightsBetween, addDays, rangesOverlap, cents, tidyPlate, carLabel, normalizePlate } from '@/lib/plate'
+import { plateWarning } from '@/lib/parking-next'
 import type { Booking, Spot, Lot, Incident, BookingKind, Paid, BookingStatus, Stay } from '@/lib/parking-lots'
 
 const TZ = 'America/New_York'
@@ -269,6 +270,8 @@ export function BookingSheet({ open, onClose, lot, spots, bookings, draft, canFu
             <Field label="Color"><input value={car.color} onChange={e => setCar({ ...car, color: e.target.value })} placeholder="Black" className={input} /></Field>
           </div>
         )}
+        {/* PLATE SANITY (Lighthouse revamp PR 6): warn on obvious junk, never block the save. */}
+        {kind !== 'block' && plateWarning(car.plate) && <p className="-mt-1 text-[12px] text-amber-800 flex items-center gap-1"><AlertTriangle size={12} /> {plateWarning(car.plate)}</p>}
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 items-end">
           <Field label="First night"><input type="date" value={startsOn} onChange={e => { setStartsOn(e.target.value); if (e.target.value >= endsOn) setEndsOn(addDays(e.target.value, 1)) }} className={input} /></Field>
