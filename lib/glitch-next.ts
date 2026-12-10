@@ -104,6 +104,7 @@ export function summaryFacts(cards: SumCard[], today: string, heard: number): Su
   }
 }
 
+export const heardLine = (n: number) => 'Eve heard ' + s(n, 'issue', 'issues') + ' in calls and messages that ' + (n === 1 ? 'is' : 'are') + ' not on the board.'
 const s = (n: number, one: string, many: string) => n + ' ' + (n === 1 ? one : many)
 export function plainSummary(f: SumFacts): string {
   const parts: string[] = []
@@ -111,7 +112,7 @@ export function plainSummary(f: SumFacts): string {
   if (f.inHouse) parts.push(s(f.inHouse, 'guest is', 'guests are') + ' in house with an open issue (' + f.inHouseUnits.join(', ') + (f.inHouse > f.inHouseUnits.length ? ', …' : '') + ').')
   if (f.likelyClose) parts.push(s(f.likelyClose, 'card looks', 'cards look') + ' ready to close' + (f.likelyCloseUnits.length ? ' (' + f.likelyCloseUnits.join(', ') + ')' : '') + '.')
   if (f.refundsWaiting) parts.push(s(f.refundsWaiting, 'refund is', 'refunds are') + ' waiting on a sign-off.')
-  if (f.heard) parts.push('Eve heard ' + s(f.heard, 'issue', 'issues') + ' in calls and messages that ' + (f.heard === 1 ? 'is' : 'are') + ' not on the board.')
+  if (f.heard) parts.push(heardLine(f.heard))
   return parts.join(' ')
 }
 
