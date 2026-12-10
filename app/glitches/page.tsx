@@ -114,6 +114,10 @@ export default function GlitchesPage() {
           refunded" directly above a toolbar that said "16 open" and "$609 refunded" again. The board's
           own line carries the board's numbers (it follows the market, the person and the search);
           the header keeps only what no tab says for itself — the Breezeway count, on History. */}
+      {/* THE BOARD OWNS ITS TWO-ROW HEADER (Lighthouse revamp PR 1, 2026-12-10): title, count, Reports
+          menu and New glitch, so the cards start ~150px higher. The other tabs keep the tab strip, which
+          is also the way back to the Board. */}
+      {tab !== 'board' && (<>
       <LeanHead title="Glitches">
         {data && tab === 'history' && <Pill title={all.length + ' Breezeway guest-reported tasks on record'}>{openCount} open in Breezeway</Pill>}
       </LeanHead>
@@ -121,7 +125,7 @@ export default function GlitchesPage() {
       <LeanTabs value={tab} onChange={setTab}
         tabs={[
           // On the Board the chips under the toolbar already count the cards in play.
-          { key: 'board', label: 'Board', n: tab === 'board' ? null : inPlay || null },
+          { key: 'board', label: 'Board', n: inPlay || null },
           { key: 'report', label: 'Report' },
           { key: 'history', label: 'History', n: data ? all.length : null },
           { key: 'patterns', label: 'Patterns' },
@@ -140,8 +144,9 @@ export default function GlitchesPage() {
 
       {/* EACH TAB ANSWERS ONE QUESTION, AND SAYS WHICH (2026-11-09). */}
       <p className="text-[12px] text-muted px-1 -mt-1.5 mb-2.5">{TAB_QUESTION[tab]}</p>
+      </>)}
 
-      {tab === 'board' && <GlitchBoard />}
+      {tab === 'board' && <GlitchBoard onReports={setTab} />}
       {tab === 'report' && <GlitchReport initialQ={q} />}
       {tab !== 'board' && tab !== 'report' && tab !== 'patterns' && loading && !data && <LeanEmpty>Loading glitches…</LeanEmpty>}
       {err && <div className="text-[12.5px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 mb-3">{err}</div>}
