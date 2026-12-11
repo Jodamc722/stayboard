@@ -77,7 +77,7 @@ export const DEFAULT_SALES: OOPerson = { name: 'Nick Carline', role: 'Business D
  * and what happens after, including that the link to book the hour-long onboarding call arrives on its own once the
  * photos and the listing are done. The owner's private sign-in still goes in its own email, to them alone.
  */
-/** The welcome: `body` is the plain-text part, `html` the designed email (lib/owner-welcome-email, Jon 2026-12-11). */
+/** The welcome: `body` is the plain-text part, `html` the designed email (lib/owner-welcome-email, look "B -stay", Jon 2026-12-11). */
 export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOHome | null; more?: OOHome[] }, link: string, callLink = '', copied = true): { subject: string; body: string; html: string } {
   // FROM THE GM ONLY (Jon, 2026-12-11): there is no from-sales version any more.
   const c = r.custom, gm = gmOf(c.gm)
@@ -86,20 +86,20 @@ export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOH
   const w = homeWhere({ attach: r.attach, home: r.home ?? null, more: r.more })
   const home = w.where
   const gmRole = gm.role || 'General Manager'
-  const sig = (p: OOPerson) => [p.name, [p.role, 'Stay Hospitality'].filter(Boolean).join(', '), p.phone, p.email].filter(Boolean).join('\n')
+  // THE PLAIN-TEXT PART says what the designed email says ("B -stay", Jon 2026-12-11), with the links written out.
+  const sig = (p: OOPerson) => [p.name, p.role, p.phone, p.email, 'stay-hospitality.com'].filter(Boolean).join('\n')
   const welcome = `Welcome to Stay Hospitality, and thank you for trusting us with ${w.many ? 'your ' + w.ownerWhere : home ? 'your home at ' + home : 'your home'}.`
-  const steps = `1. Tell us about the home\n2. Confirm what's already there, so we only order what's missing\n3. Send your W-9 and payout details securely`
-  // the security line sits with the portal steps it is about, not after the sign-off (Jon, 2026-12-11, via Sales)
+  const what = w.many ? `tell us about each home, confirm what's already in each one, and send your W-9 and payout details securely` : `tell us about the home, confirm what's already there, and send your W-9 and payout details securely`
+  const portal = `It takes about ten minutes and saves as you go: ${what}.\n${link}`
+  const call = callLink ? `Two things to do now:\n\nFirst, a quick hello. Pick a time for a 15-minute intro call with me.\n${callLink}\n\nSecond, your owner portal. ${portal}` : `Your first step is the owner portal. ${portal}`
+  const signIn = `You'll also get a private sign-in link in a separate email, sent only to you.`
+  const after = `Then we get to work on photography and your ${w.many ? 'listings' : 'listing'}. When ${w.many ? 'they are' : 'both are'} ready, you'll get a link to book a 30-minute onboarding call with me to walk through the ${w.many ? 'listings' : 'listing'} and pricing before your ${w.many ? 'homes go' : 'home goes'} live.`
   const note = 'Your tax ID and bank details are encrypted the moment you send them. We will never ask for them by email.'
-  const signIn = `You'll also get a separate email, sent only to you, with a secure sign-in link. Use it the first time to create your password.`
-  const after = `Then we get to work: photography and your listing. When both are ready, you'll get a link to book your onboarding call with me, about 30 minutes, where we walk through the listing and the pricing strategy before your home goes live. The portal shows every step, so you always know where things stand.`
-  const portal = `It takes about ten minutes and saves as you go:\n${steps}\n\nYour owner portal:\n${link}\n\n${note}`
-  const call = callLink ? `Two things to do now.\n\nFirst, a quick hello. Pick a time for a 15-minute introductory call with me:\n${callLink}\n\nSecond, your owner portal. ${portal}` : `Your first step is the owner portal. ${portal}`
-  const team = copied ? ' The people copied on this email are working on your home with me, so a reply-all reaches all of us.' : ''
+  const team = copied ? ' A reply-all reaches everyone copied here.' : ''
   return {
     subject: 'Welcome to Stay Hospitality: your first steps',
     html: welcomeHtml({ first, home: w.many ? w.ownerWhere : home, many: w.many, callLink, joinLink: link, copied, gm: { name: gm.name, role: gmRole, phone: gm.phone || '', email: gm.email || '' } }),
-    body: `Hi ${first},\n\n${welcome}\n\nI'm ${gm.name}, ${gmRole}. My team and I will take your home from signed agreement to its first guest, and I'm your point of contact the whole way.${team}\n\n${call}\n\n${signIn}\n\n${after}\n\nIf you have a question at any point, reply here${gm.phone ? ' or call me at ' + gm.phone : ''}. I look forward to working with you.\n\nBest regards,\n${sig(gm)}`,
+    body: `Hi ${first},\n\n${welcome}\n\nI'm ${gm.name}, ${gmRole}. My team and I will take ${w.many ? 'your homes from signed agreement to their first guests' : 'your home from signed agreement to its first guest'}, and I'm your point of contact the whole way.${team}\n\n${call}\n\n${signIn}\n\n${after}\n\nQuestions? Reply here${gm.phone ? ' or call me at ' + gm.phone : ''}. I look forward to working with you.\n\nBest regards,\n\n${sig({ ...gm, role: gmRole })}\n\n${note}`,
   }
 }
 /** One owner account's sign-in: a password hash, one-time link tokens, and when it was invited, created and last used. */
