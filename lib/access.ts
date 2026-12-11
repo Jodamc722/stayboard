@@ -197,6 +197,18 @@ export function isSuperadmin(email: string | null | undefined): boolean {
 }
 
 /**
+ * READ EVERYTHING (Jon, 2026-12-11: "Give eric access read everything in the app"). True for the owner, and for a person
+ * whose own app_users.features.read_all is true (set on /users by the owner only; no role can grant it). It opens the
+ * READ side of owner-only gates: page views and GET handlers. Every write keeps its isSuperadmin / requireAdmin('owner')
+ * check. Never used for /private, the vault, integration connects or root invites.
+ */
+export function canReadAll(access: Pick<Access, 'email' | 'features' | 'allowed'> | null | undefined): boolean {
+  if (!access) return false
+  if (isSuperadmin(access.email)) return true
+  return !!access.allowed && (access.features as any)?.read_all === true
+}
+
+/**
  * The same resolution as getAccess(), but for a caller that has NO browser session — today that is
  * Telegram (lib/eve/telegram.ts), tomorrow anything else that authenticates a person some other way.
  *
@@ -307,6 +319,14 @@ export async function requireUser(): Promise<Gate> {
 
 // ---- THE ONE ADMIN CHECK. 'admin' = app_users.role === 'admin' (or the owner); 'owner' = the
 // superadmin email only. Settings routes used to spell this four different ways.
+/** The READ side of an owner-only route: the owner, or a person with read_all (canReadAll). GET handlers only. */
+export async function requireOwnerRead(): Promise<Gate> {
+  const g = await requireUser()
+  if (!g.ok) return g
+  if (!canReadAll(g.access)) return { ok: false, res: NextResponse.json({ error: 'forbidden', message: 'Only the owner can see this.' }, { status: 403 }), access: g.access }
+  return g
+}
+
 export async function requireAdmin(need: 'admin' | 'owner' = 'admin'): Promise<Gate> {
   const g = await requireUser()
   if (!g.ok) return g

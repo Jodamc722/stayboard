@@ -293,6 +293,11 @@ export const EXTRA_PERMS: ExtraPerm[] = [
     ] },
   { key: 'door_code_approver', label: 'Approve door codes',
     blurb: 'Can release someone else\u2019s parked request. Nobody can approve their own, whatever this says.' },
+  // READ EVERYTHING (Jon, 2026-12-11: "Give eric access read everything in the app"). Opens the owner-only pages and
+  // their reads (lib/access canReadAll) to this one person, view only. Never a write, never /private, the vault,
+  // integration connects or root invites. Per person, set by the owner only; no role grants it.
+  { key: 'read_all', label: 'Read everything',
+    blurb: 'Can open the owner-only pages and see what is on them, view only. Cannot change anything there. Never the private tab or the vault.' },
 ]
 export function isExtraPerm(key: string): boolean {
   return EXTRA_PERMS.some(p => p.key === key)

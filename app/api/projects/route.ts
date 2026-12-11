@@ -8,7 +8,7 @@
 // Sub-resources (links, steps, photos, notes, owner email) live under /api/projects/[id]/… so this
 // file stays about the project itself.
 import { NextRequest, NextResponse } from 'next/server'
-import { requireLevel, isSuperadmin } from '@/lib/access'
+import { requireLevel, isSuperadmin, canReadAll } from '@/lib/access'
 import { personKey, nameMatches } from '@/lib/person-name'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import {
@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
       market: str(sp.get('market')) || 'all',
       lead: str(sp.get('lead')) || 'all',
       // The board only ever receives what this person may see. See canSee in lib/projects.
-      viewer: { email: g.access.email, superadmin: isSuperadmin(g.access.email) },
+      viewer: { email: g.access.email, superadmin: canReadAll(g.access) },  // read: owner or read_all
     }),
     getCategories(),
   ])

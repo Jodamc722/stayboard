@@ -14,7 +14,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const g = await learningGate()
+  const g = await learningGate({ write: true })
   if (!g.ok) return g.res
   const b = await req.json().catch(() => ({} as any))
   const op = String(b?.op || '')

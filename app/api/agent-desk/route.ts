@@ -4,7 +4,7 @@
 // GET ?view=feed: the latest 300 activity events (migration 191, agent_desk_events), newest first. Fails
 // open the same way before 191 ({ ok: true, ready: false, events: [] }). The Chief of Staff writes them.
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAdmin } from '@/lib/access'
+import { requireAdmin, requireOwnerRead } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logLearning } from '@/lib/learning/log'
 import { deskLearning } from '@/lib/learning/rules'
@@ -22,7 +22,7 @@ const EVENT_COLS = 'id,at,agent,kind,area,title,detail,link,task_id'
 const eventsNotReady = (e: any) => /agent_desk_events|does not exist|schema cache/i.test(String(e?.message || e || ''))
 
 export async function GET(req: NextRequest) {
-  const g = await requireAdmin('owner'); if (!g.ok) return g.res
+  const g = await requireOwnerRead(); if (!g.ok) return g.res
   if (new URL(req.url).searchParams.get('view') === 'feed') {
     const { data, error } = await supabaseAdmin().from('agent_desk_events').select(EVENT_COLS).order('at', { ascending: false }).limit(300)
     if (error) return eventsNotReady(error) ? NextResponse.json({ ok: true, ready: false, events: [] }) : NextResponse.json({ ok: false, error: error.message }, { status: 500 })

@@ -4,7 +4,7 @@
 //   POST { kind:'app', appName, features } → (Jon only) an APP key: owned by Jon, reads only those feeds
 //   DELETE { id }                → revoke
 import { NextRequest, NextResponse } from 'next/server'
-import { isSuperadmin } from '@/lib/access'
+import { isSuperadmin, canReadAll } from '@/lib/access'
 import { requireVrUser } from '@/lib/vr-gate'
 import { createApiKey, listApiKeys, revokeApiKey, listAllApiKeys, decideApiKey } from '@/lib/api-keys'
 import { logAdmin } from '@/lib/activity'
@@ -17,7 +17,7 @@ export async function GET() {
   const email = String(g.access.email || '')
   const superuser = isSuperadmin(email)
   // The superadmin sees every key so he can approve them (2026-09-25); everyone else sees their own.
-  return NextResponse.json({ ok: true, superuser, keys: await listApiKeys(email), all: superuser ? await listAllApiKeys() : [] })
+  return NextResponse.json({ ok: true, superuser, keys: await listApiKeys(email), all: canReadAll(g.access) ? await listAllApiKeys() : [] })
 }
 export async function POST(req: NextRequest) {
   const g = await requireVrUser(); if (!g.ok) return g.res
