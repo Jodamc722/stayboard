@@ -167,7 +167,9 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   for (const c of toConfirm) P(pick('GUEST IN UNIT', 'HUÉSPED DENTRO'), 'amber', `<b>${esc(unitShort(c.unit))}</b> — ${pick('clean on the board, no one assigned', 'limpieza en el tablero, sin asignar')} · ${inHouseNote(str(c.lid))}`, pick('Confirm with the guest before assigning.', 'Confirmar con el huésped antes de asignar.'), 'amber')
   if (sameDay.length) {
     const byCleaner: Record<string, string[]> = {}
-    for (const c of sameDay) (byCleaner[personName(first(c.lead || c.assignee)) || '—'] = byCleaner[personName(first(c.lead || c.assignee)) || '—'] || []).push(unitShort(c.unit))
+    // An unassigned turn reads "No one yet", not "—" (review 2026-12-11).
+    const who = (c: Clean) => /UNASSIGNED/.test(c.assignee) ? pick('No one yet', 'Nadie aún') : (personName(first(c.lead || c.assignee)) || pick('No one yet', 'Nadie aún'))
+    for (const c of sameDay) (byCleaner[who(c)] = byCleaner[who(c)] || []).push(unitShort(c.unit))
     P(pick('SAME-DAY TURNS', 'MISMO DÍA'), 'red', `<b>${sameDay.length}</b> ${pick('guests land in units being cleaned today — these doors first, done by', 'huéspedes llegan a unidades que se limpian hoy — estas puertas primero, listas antes de')} ${isDefaultCheckIn(timeOf(sameDay[0].lid)) ? '4 PM' : esc(timeOf(sameDay[0].lid))}`, Object.keys(byCleaner).map(n => `<b>${esc(n)}</b>: ${byCleaner[n].map(esc).join(', ')}`).join(' · '), 'red')
   }
   // A booking made today is not a priority by itself (Jon, 2026-11-19: "walk-ins, that's not really
@@ -223,7 +225,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     const extra = me ? othersOn(c, me) : []
     return `<tr>
       <td style="padding:5px 4px 5px 0;font-size:12px;border-top:1px solid #F1EFEA;vertical-align:top;width:22px;text-align:center">${n != null ? `<span style="display:inline-block;min-width:18px;padding:1px 4px;border-radius:9px;color:${c.sameDayArrival ? '#B42318' : '#9A9BA0'};font-weight:700;font-size:11px">${n}</span>` : ''}</td>
-      <td style="padding:5px 6px;font-size:13px;border-top:1px solid #F1EFEA;vertical-align:top"><b>${esc(unitShort(c.unit))}</b>${extensionLids.has(str(c.lid)) ? ' ' + pill(pick('EXTENSION?', '¿EXTENSIÓN?'), 'amber') : ''}${stayUntil[str(c.lid)] ? ` <span style="${T.amber};font-size:11.5px">· ${inHouseNote(str(c.lid))}, ${pick('confirm before assigning', 'confirmar antes de asignar')}</span>` : ''}${extra.length ? ` <span style="${T.muted};font-size:11.5px">· ${pick('with', 'con')} ${esc(extra.join(', '))}</span>` : ''}${note ? `<div style="font-size:11.5px;color:#6F5527">📝 ${esc(note)}</div>` : ''}</td>
+      <td style="padding:5px 6px;font-size:13px;border-top:1px solid #F1EFEA;vertical-align:top"><b>${esc(unitShort(c.unit))}</b>${extensionLids.has(str(c.lid)) ? ' ' + pill(pick('EXTENSION?', '¿EXTENSIÓN?'), 'amber') : ''}${stayUntil[str(c.lid)] ? ` <span style="${T.amber};font-size:11.5px">· ${inHouseNote(str(c.lid))}</span>` : ''}${extra.length ? ` <span style="${T.muted};font-size:11.5px">· ${pick('with', 'con')} ${esc(extra.join(', '))}</span>` : ''}${note ? `<div style="font-size:11.5px;color:#6F5527">📝 ${esc(note)}</div>` : ''}</td>
       <td style="padding:5px 6px;font-size:12px;border-top:1px solid #F1EFEA;vertical-align:top;white-space:nowrap">${c.sameDayArrival ? pill(isDefaultCheckIn(timeOf(c.lid)) ? pick('lands today', 'llega hoy') : `${pick('lands', 'llega')} ${timeOf(c.lid)}`, 'red') + (isVip(c.lid) ? ' ' + vipWhy(c.lid) : '') : `<span style="${T.faint}">—</span>`}</td>
       <td style="padding:5px 0 5px 6px;font-size:12px;border-top:1px solid #F1EFEA;vertical-align:top;text-align:right;white-space:nowrap">${stateOf(c)}</td>
     </tr>`
@@ -242,13 +244,17 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     const sched = onShift.size && !shiftOf(n) && !isTech(n) && !/superv|inspect/.test(dept(n)) && !isOffice(n) ? ` · <span style="${T.amber}">${pick('not on the schedule — confirm', 'no está en el horario — confirmar')}</span>` : ''
     return `<tr><td colspan="4" style="padding:10px 0 4px;font-size:13.5px;border-top:2px solid #E7E4DD"><b>${esc(n)}</b> <span style="${T.muted};font-size:12px">· ${list.length} ${list.length === 1 ? t('clean') : t('cleans')}${hot ? ` · <span style="${T.red}">${hot} ${pick('same-day', 'mismo día')}</span>` : ''}${doneN ? ` · ${doneN} ${t('done')}` : ''}${sched}</span></td></tr>`
   }
-  const unassignedRows = unassigned.length
-    ? `<tr><td colspan="4" style="padding:6px 0 4px;font-size:13.5px"><b style="${T.red}">${t('NO ONE ASSIGNED')}</b> <span style="${T.muted};font-size:12px">· ${unassigned.length} — ${pick('nobody’s list; assign before 10 AM', 'sin dueño; asignar antes de las 10 AM')}</span></td></tr>` + unassigned.slice().sort(runOrder).map(c => cleanRow(c, null, '')).join('')
+  const unassignedRows = toAssign.length
+    ? `<tr><td colspan="4" style="padding:6px 0 4px;font-size:13.5px"><b style="${T.red}">${t('NO ONE ASSIGNED')}</b> <span style="${T.muted};font-size:12px">· ${toAssign.length} — ${pick('nobody’s list; assign before 10 AM', 'sin dueño; asignar antes de las 10 AM')}</span></td></tr>` + toAssign.slice().sort(runOrder).map(c => cleanRow(c, null, '')).join('')
+    : ''
+  // A clean on a unit whose guest stays past today is its own group, so the headline and this table agree (review 2026-12-11).
+  const confirmRows = toConfirm.length
+    ? `<tr><td colspan="4" style="padding:6px 0 4px;font-size:13.5px"><b style="${T.amber}">${pick('TO CONFIRM, GUEST IN HOUSE', 'POR CONFIRMAR, HUÉSPED DENTRO')}</b> <span style="${T.muted};font-size:12px">· ${toConfirm.length} — ${pick('confirm with the guest before assigning', 'confirmar con el huésped antes de asignar')}</span></td></tr>` + toConfirm.slice().sort(runOrder).map(c => cleanRow(c, null, '')).join('')
     : ''
   const personRows = personOrder.map(n => personHead(n, cleansByPerson[n]) + cleansByPerson[n].slice().sort(runOrder).map((c, i) => cleanRow(c, i + 1, n)).join('')).join('')
   const th = (x: string, right = false) => `<th style="padding:4px 6px 4px 0;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#9ca3af;text-align:${right ? 'right' : 'left'}">${x}</th>`
   const cleansTable = cleans.length
-    ? `<table width="100%" cellspacing="0" cellpadding="0"><tr>${th('#')}${th(pick('Unit', 'Unidad'))}${th(pick('Guest lands', 'Llega'))}${th(pick('Status', 'Estado'), true)}</tr>${unassignedRows}${personRows}</table>`
+    ? `<table width="100%" cellspacing="0" cellpadding="0"><tr>${th('#')}${th(pick('Unit', 'Unidad'))}${th(pick('Guest lands', 'Llega'))}${th(pick('Status', 'Estado'), true)}</tr>${unassignedRows}${confirmRows}${personRows}</table>`
     : `<p style="margin:6px 0 0;font-size:13px;color:#6b7280">${t('Nothing on the board today.')}</p>`
 
   // ---- ARRIVALS — every one, tagged ---------------------------------------------------------------

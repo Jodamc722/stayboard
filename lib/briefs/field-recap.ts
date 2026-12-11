@@ -13,12 +13,13 @@ export type RecapLine = { tone?: 'red' | 'amber' | 'green' | 'none'; html: strin
 
 /**
  * Second layer under cleanText (the shared redactor, passed in as `redact`): any 4 to 8 digits within a few words
- * after a door word (code, código, clave, pin, door, lock, lockbox, gate, keypad, combo), or right before "#",
+ * after a door word (code, código, clave, pin, door, lock, lockbox, gate, keypad, combo, entry, access, wifi, alarm,
+ * passcode, password), or right before "#",
  * become dots. Overmasks on purpose ("code for 1406 is 4821" hides both); "unit 1406, 3 towels" stays.
  */
 export function noCodes(s: string): string {
   let out = String(s || '').replace(/\b(\d{4,8})\s*#/g, '••••#')
-  out = out.replace(/(\b(?:door|codes?|c[oó]digos?|clave|pin|lock(?:box)?|gate|keypad|combo|#)[^.;\n]{0,30})/gi, m => m.replace(/\b\d{4,8}\b/g, '••••'))
+  out = out.replace(/(\b(?:door|codes?|c[oó]digos?|clave|pin|lock(?:box)?|gate|keypad|combo|entry|access|wi-?fi|alarm|passcode|password|#)[^.;\n]{0,30})/gi, m => m.replace(/\b\d{4,8}\b/g, '••••'))
   return out
 }
 let redactFn: ((s: string) => string | null) | null = null
@@ -48,28 +49,50 @@ export function dropRepeats(s: string): string {
   return out
 }
 
-/** Words after which a number is a code, never a unit, whatever its digits. */
-const CODE_BEFORE = /(?:\b(?:codes?|c[oó]digos?|clave|pin|combo|keypad|lockbox|passcode|password)\b\s*(?:is|es|was|:|#|=|-)?\s*(?:is|es)?\s*#?\s*)$/i
+/** Words that make a nearby number a code (Security review of PR 253: door, gate, lock, entry, access, wifi, alarm added). */
+const CODE_WORD = '(?:codes?|c[oó]digos?|clave|pin|combo|keypad|lockbox|lock|passcode|password|door|gate|entry|access|wi-?fi|alarm)'
+/** A code word right before the number ("code 1103", "door: 1103", "the code is now 1103"). */
+const CODE_RIGHT_BEFORE = new RegExp('\\b' + CODE_WORD + '\\b[^A-Za-z0-9]{0,4}(?:(?:is|es|was|now|:|#|=|-)\\s*){0,3}#?\\s*$', 'i')
+/** A code word anywhere in the 30 characters before the number. */
+const CODE_NEAR_BEFORE = new RegExp('\\b' + CODE_WORD + '\\b', 'i')
 
 /**
  * THE MARKET'S OWN UNIT NUMBERS STAY (Field Run review 2026-12-11, fix 1B). The shared redactor masks any
  * number near "door", "code" or "lock" unless a building name sits in front of it, so "Eden 1101 and 1103
  * shared one door code" went out as "Eden 1101 and [redacted]". A bare number that is one of this market's
- * unit numbers (from the listing nicknames) is set aside before the redactor and put back after, unless it
- * sits right after a code word ("code 1103", "pin: 1103") or right before "#": there it is masked like any
- * other code. Every other code-shaped number is still masked.
+ * unit numbers (from the listing nicknames) is set aside before the redactor and put back after, unless:
+ *  - a code word (code, door, gate, lock, entry, access, wifi, alarm, pin, keypad, lockbox …) is anywhere in
+ *    the 30 characters before it ("door 1103", "the code is now 1103", "code for 1406 is 4821"), or
+ *  - it sits right before "#".
+ * One exception to the first rule: a number in a list of two or more of the market's unit numbers ("door
+ * codes failed in 402, 408, 513") is kept, unless the code word is right before it ("code 402, 408").
+ * Every other code-shaped number is still masked. Security reviewed (PR 253).
  */
 export function keepUnitNumbers(s: string, units: Set<string> | null, scrub: (s: string) => string): string {
   const t = String(s || '')
   if (!units || !units.size) return scrub(t)
+  // Lists of unit numbers: runs of numbers joined by commas, "and", "&" or "y".
+  const listed = new Set<number>()
+  const RUN = /\b\d{3,5}\b(?:\s*(?:,|&|\band\b|\by\b)\s*\b\d{3,5}\b)+/gi
+  let m: RegExpExecArray | null
+  while ((m = RUN.exec(t))) {
+    const nums: { v: string; at: number }[] = []
+    const NUM = /\b\d{3,5}\b/g
+    let k: RegExpExecArray | null
+    while ((k = NUM.exec(m[0]))) nums.push({ v: k[0], at: m.index + k.index })
+    if (CODE_RIGHT_BEFORE.test(t.slice(Math.max(0, m.index - 30), m.index))) continue   // "code 402, 408": a list of codes
+    if (nums.filter(x => units.has(x.v)).length >= 2) for (const x of nums) if (units.has(x.v)) listed.add(x.at)
+  }
   const kept: string[] = []
   const token = (i: number) => { let n = i, w = ''; do { w = String.fromCharCode(65 + (n % 26)) + w; n = Math.floor(n / 26) - 1 } while (n >= 0); return '\u2063UNIT' + w + '\u2063' }
-  const aside = t.replace(/\b\d{3,5}\b/g, (m: string, at: number) => {
-    if (!units.has(m)) return m
-    if (CODE_BEFORE.test(t.slice(Math.max(0, at - 30), at))) return m
-    if (/^\s*#/.test(t.slice(at + m.length, at + m.length + 3))) return m
-    if (/^[\/-]\d/.test(t.slice(at + m.length, at + m.length + 2)) || /\d[\/-]$/.test(t.slice(Math.max(0, at - 2), at))) return m
-    kept.push(m); return token(kept.length - 1)
+  const aside = t.replace(/\b\d{3,5}\b/g, (num: string, at: number) => {
+    if (!units.has(num)) return num
+    const before = t.slice(Math.max(0, at - 30), at)
+    if (CODE_RIGHT_BEFORE.test(before)) return num
+    if (CODE_NEAR_BEFORE.test(before) && !listed.has(at)) return num
+    if (/^\s*#/.test(t.slice(at + num.length, at + num.length + 3))) return num
+    if (/^[\/-]\d/.test(t.slice(at + num.length, at + num.length + 2)) || /\d[\/-]$/.test(t.slice(Math.max(0, at - 2), at))) return num
+    kept.push(num); return token(kept.length - 1)
   })
   const scrubbed = scrub(aside)
   return scrubbed.replace(/\u2063UNIT([A-Z]+)\u2063/g, (_m: string, w: string) => { let n = 0; for (const ch of w) n = n * 26 + (ch.charCodeAt(0) - 65) + 1; return kept[n - 1] ?? '••••' })
