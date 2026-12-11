@@ -6,6 +6,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { modelFor } from '@/lib/ai-models'
 import { aiFetch } from '@/lib/ai-usage'
 import { requireLevel } from '@/lib/access'
+import { maskGuideDeep } from '@/lib/guidebook-codes'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -113,6 +114,8 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Codes never get saved into a book (the /g link is public; lib/guidebook-codes, Vic 12-11).
+  { const m = maskGuideDeep(next); for (const k of Object.keys(next)) delete next[k]; Object.assign(next, m.value) }
   const { error } = await db.from('guidebooks').update({ sections: next, updated_at: new Date().toISOString() }).eq('id', id)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ ok: true, sections: next })
