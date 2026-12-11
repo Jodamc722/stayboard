@@ -55,7 +55,8 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     // Jon's rule (2026-12-09): ported reservations go to VIRTUAL rooms only. portOne assigns the virtual room; this
     // refuses up front when the booking has none.
     const plan = (await portPlans(0, a.guestyId)).find(x => x.guestyId === a.guestyId)
-    if (plan && (!plan.virtualId || !plan.virtualTypeId)) return { status: 'refused', result: { error: 'no virtual room for this booking; ports go to virtual rooms only' } }
+    if (!plan) return { status: 'failed', result: { error: 'no such Botanica booking in the port plan' } }
+    if (!plan.virtualId || !plan.virtualTypeId) return { status: 'refused', result: { error: 'no virtual room for this booking; ports go to virtual rooms only' } }
     const out: any = await portOne(a.guestyId, by, { dry: row.dry, baseFallback: a.baseFallback, fromToday: a.fromToday, paymentType: a.paymentType })
     return { status: out?.ok ? 'done' : 'failed', result: trim(out) }
   }
