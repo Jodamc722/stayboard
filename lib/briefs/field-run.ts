@@ -379,7 +379,6 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const cleanCards: CleanCard[] = []
   // "Mirian + Beatriz" is 2 people (2 shifts); "Palm Beach · Leana, Diana, Opal Works" is 3.
   const peopleIn = (name: string) => { const nm = name.includes(' · ') ? name.split(' · ').slice(1).join(' · ') : name; return Math.max(1, nm.split(/\s*(?:\+|,|&|\by\b|\band\b)\s*/i).filter(x => x.trim()).length) }
-  let kpiPeople = 0
   const cleanCard = (name: string, list: Clean[], note = '', flag = false) => {
     const rows = cleanOrder(list.map(c => ({ unit: unitShort(c.unit), hot: c.sameDayArrival && c.state !== 'done', done: c.state === 'done', lid: c.lid } as Stop & { lid: string }))).filter(s => !s.done)
       .map(s => ({ unit: s.unit, hot: !!s.hot, time: s.hot ? timeOf((s as any).lid) : undefined }))
@@ -387,7 +386,6 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     const hours = Math.round(list.reduce((a, c) => a + kpiHoursOf(c), 0) * 100) / 100
     const people = flag ? 0 : peopleIn(name)
     cleanCards.push({ name, rows: rows.slice(0, CAP), more: Math.max(0, rows.length - CAP), note: noteFor(name, note) || undefined, flag: flag || undefined, hours, cap: people ? people * kpiRates.shiftHours : undefined })
-    kpiPeople += people
   }
   if (unassigned.length) cleanCard(pick('No cleaner yet · Sin asignar', 'Sin asignar · No cleaner yet'), unassigned, '', true)
   for (const n of personOrder) {
@@ -446,9 +444,25 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const model: PlanModel = {
     market, dayEs: `${ES_D[wd]} ${dd} ${ES_M[mm]}`, dayEn: `${EN_D[wd]} ${EN_M[mm]} ${dd}`,
     kpi: (() => {
+      // TEAM KPI (Jon 12-11): planned hours vs the team working today. The team is today's Homebase housekeeping shifts
+      // for this market's people when Homebase has them, else the distinct cleaners on today's Breezeway cleans.
       const hours = Math.round(cleans.reduce((a, c) => a + kpiHoursOf(c), 0) * 10) / 10
       const unassignedHours = Math.round(unassigned.reduce((a, c) => a + kpiHoursOf(c), 0) * 10) / 10
-      return hours > 0 ? { hours, shifts: Math.ceil(hours / kpiRates.shiftHours - 1e-9), people: kpiPeople, unassignedHours: unassignedHours || undefined, shiftHours: kpiRates.shiftHours } : undefined
+      if (!(hours > 0)) return undefined
+      const bwCleaners = new Set<string>()
+      for (const c of cleans) if (!/UNASSIGNED/.test(c.assignee)) for (const n of str(c.assignee).split(/\s*,\s*/)) if (n.trim()) bwCleaners.add(personName(first(n.trim())).toLowerCase())
+      const roster = Object.keys(deptMap).filter(n => /housekeep|clean/i.test(dept(n)))
+      const hbNames = new Set<string>()
+      for (const sh of shiftsRes as any[]) {
+        if (sh.open || !sh.startAt) continue
+        if (!/housekeep|clean|limpie|turnover/i.test(str(sh.department) + ' ' + str(sh.role))) continue
+        if (roster.some(r => nameMatches(str(sh.name), r)) || Array.from(bwCleaners).some(b => nameMatches(str(sh.name), b))) hbNames.add(str(sh.name).toLowerCase())
+      }
+      const fromHb = hbNames.size > 0
+      const people = fromHb ? hbNames.size : bwCleaners.size
+      if (!people) return { hours, people: 0, unassignedHours: unassignedHours || undefined, shiftHours: kpiRates.shiftHours, source: pick('No cleaners scheduled or assigned yet.', 'Sin limpiadores programados ni asignados.') }
+      return { hours, people, unassignedHours: unassignedHours || undefined, shiftHours: kpiRates.shiftHours,
+        source: fromHb ? pick('Team = today\'s Homebase housekeeping shifts. Hours = P&L clean KPI ÷ $' + kpiRates.payPerHour + '/h.', 'Equipo = turnos de hoy en Homebase.') : pick('Team = cleaners on today\'s Breezeway cleans (no Homebase shifts). Hours = P&L clean KPI ÷ $' + kpiRates.payPerHour + '/h.', 'Equipo = limpiadores en Breezeway hoy (sin turnos en Homebase).') }
     })(),
     lang, tiles: { fixToday: fixUnits.size, hot: sameDay.length, cleans: cleans.length, unassigned: unassigned.length },
     doFirst, cleans: cleanCards, others, yesterday, coming, preheader: doFirst[0] ? `${doFirst[0].unit}: ${doFirst[0].action}${doFirst[0].who ? ` (${doFirst[0].who}${doFirst[0].time ? ', ' + doFirst[0].time : ''})` : ''}` : undefined, boardUrl: `${APP_URL}/day?market=${encodeURIComponent(market)}`,

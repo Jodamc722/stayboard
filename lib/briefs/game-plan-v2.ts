@@ -27,8 +27,8 @@ export type PlanModel = {
   yesterday: OneLine[]
   coming: OneLine[]
   boardUrl: string
-  /** Market clean-labor KPI (Jon 12-11): KPI hours of today's cleans, shifts that is, people on cleans, hours with no cleaner. */
-  kpi?: { hours: number; shifts: number; people: number; unassignedHours?: number; shiftHours: number }
+  /** TEAM KPI (Jon 12-11): planned KPI hours of today's cleans vs the team working today (people × shift hours). */
+  kpi?: { hours: number; people: number; unassignedHours?: number; shiftHours: number; source?: string }
   preheader?: string
 }
 
@@ -140,7 +140,20 @@ export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
       ? tile(t.unassigned, 'no cleaner', 'sin asignar', C.redBg, C.red, `of ${t.cleans} cleans · de ${t.cleans}`)
       : tile(t.cleans, 'cleans, all set', 'limpiezas listas', C.greenBg, C.green))
     + `</tr></table></td></tr>`
-    + (m.kpi ? `<tr><td style="padding:0 16px 12px"><table ${T} style="border-top:1px solid #2A2A2A"><tr><td style="padding-top:8px;font-size:11px;line-height:14px;letter-spacing:.12em;font-weight:700;color:${K.gold}">CLEAN HOURS · HORAS DE LIMPIEZA</td></tr><tr><td style="padding-top:3px;font-size:15px;line-height:20px;color:#fff"><b style="font-size:20px">${hrs(m.kpi.hours)} h</b> <span style="color:#B8B8B8">≈ ${m.kpi.shifts} ${m.kpi.shifts === 1 ? 'shift' : 'shifts'} of ${m.kpi.shiftHours} h · ${m.kpi.people} on cleans</span>${m.kpi.unassignedHours ? `<div style="color:#FDA29B;font-weight:700;font-size:14px">${hrs(m.kpi.unassignedHours)} h have no cleaner · sin asignar</div>` : ''}</td></tr></table></td></tr>` : '')
+    + (m.kpi ? (() => {
+      // TEAM KPI (Jon 12-11): planned work vs the team's capacity. People help each other, so nobody is "over" alone,
+      // and these are planned hours, never hours worked.
+      const k = m.kpi, cap = k.people * k.shiftHours, pct = cap ? Math.round(k.hours / cap * 100) : 0
+      const col = pct > 100 ? '#FDA29B' : pct >= 85 ? '#FEC84B' : '#75E0A7'
+      const short = Math.round((k.hours - cap) * 10) / 10, more = Math.ceil(short / k.shiftHours - 1e-9)
+      return `<tr><td style="padding:0 16px 12px"><table ${T} style="border-top:1px solid #2A2A2A"><tr><td style="padding-top:8px;font-size:11px;line-height:14px;letter-spacing:.12em;font-weight:700;color:${K.gold}">PLANNED WORK VS TEAM · KPI</td></tr>`
+        + `<tr><td style="padding-top:3px;font-size:15px;line-height:21px;color:#fff"><b style="font-size:20px">${hrs(k.hours)} h</b> <span style="color:#B8B8B8">planned / ${cap} h team</span> <b style="font-size:20px;color:${col}">${pct}%</b>`
+        + `<div style="font-size:13px;line-height:18px;color:#B8B8B8">${k.people} ${k.people === 1 ? 'cleaner' : 'cleaners'} × ${k.shiftHours} h · trabajo planeado vs equipo</div>`
+        + (short > 0 ? `<div style="color:${col};font-weight:700;font-size:14px;line-height:19px;padding-top:2px">Short ${hrs(short)} h: about ${more} more ${more === 1 ? 'cleaner' : 'cleaners'} · faltan ${hrs(short)} h</div>` : '')
+        + (k.unassignedHours ? `<div style="color:#FDA29B;font-weight:700;font-size:14px;line-height:19px">${hrs(k.unassignedHours)} h not assigned yet · sin asignar</div>` : '')
+        + (k.source ? `<div style="font-size:11px;line-height:15px;color:#8A8A8A;padding-top:3px">${esc(k.source)}</div>` : '')
+        + `</td></tr></table></td></tr>`
+    })() : '')
     + `</table></td></tr>`
 
   // Section band: a solid coloured bar that opens each section.
@@ -169,14 +182,24 @@ export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
   const note = (s: string) => `<tr><td style="padding:2px 14px 0"><div style="background:${C.amberBg};color:${C.amber};border-radius:8px;padding:8px 10px;font-size:14px;line-height:19px;font-weight:600">📝 ${esc(s)}</div></td></tr>`
   const more = (n: number) => `<tr><td style="padding:6px 14px 0;font-size:14px;line-height:19px;color:${C.muted}">+${n} more on the live board</td></tr>`
 
+  // Rebalance hint: only when the team has room (≤ 100%) and this card's hours per head are ≥ 1.4 × the team average and ≥ 6 h.
+  const kk = m.kpi
+  const avg = kk && kk.people ? (kk.hours - (kk.unassignedHours || 0)) / kk.people : 0
+  const room = kk ? kk.hours <= kk.people * kk.shiftHours : false
+  const rebalance = (c: CleanCard) => {
+    if (!kk || !room || c.flag || c.hours == null || !avg) return ''
+    const per = c.hours / Math.max(1, c.cap ? c.cap / (kk.shiftHours || 8) : 1)
+    return per >= avg * 1.4 && per >= 6 ? `Most work on the team (${hrs(per)} h vs ${hrs(avg)} h avg). Team can help · El equipo puede ayudar` : ''
+  }
   const cleans = m.cleans.length
     ? band('CLEANS · LIMPIEZAS', K.black, K.gold, es ? 'En orden. ⚡ = llega huésped hoy, limpiar primero.' : 'In order. ⚡ = guest arrives today, clean it first.')
       + m.cleans.map(c => {
         const hot = c.rows.filter(r => r.hot).length
         const total = c.rows.length + (c.more || 0)
-        // Load vs the shift (Jon 12-11 "KPI hours per person"): over = red, 60%+ = green, under = grey "light".
-        const load = c.hours != null && c.cap ? (c.hours > c.cap ? chip(`${hrs(c.hours)} / ${c.cap} h · over`, C.red, '#fff') : c.hours >= c.cap * 0.6 ? chip(`${hrs(c.hours)} / ${c.cap} h`, C.greenBg, C.green) : chip(`${hrs(c.hours)} / ${c.cap} h · light`, '#F2F4F7', C.sub)) : c.hours != null ? chip(`${hrs(c.hours)} h`, '#fff', C.amber) : ''
-        const right = `<span style="font-size:13px;font-weight:700;color:${c.flag ? '#fff' : K.gold}">${total}${hot ? ` · ${hot} ⚡` : ''}</span>` + (load ? ' ' + load : '')
+        // Planned hours, information only (Jon 12-11: "how can they be over if they didn't work?"); the team line judges load.
+        const load = c.hours != null ? chip(c.flag ? `${hrs(c.hours)} h to assign` : `${hrs(c.hours)} h planned`, c.flag ? '#fff' : K.goldBg, c.flag ? C.amber : K.goldInk) : ''
+        const reb = rebalance(c)
+        const right = `<span style="font-size:13px;font-weight:700;color:${c.flag ? '#fff' : K.gold}">${total}${hot ? ` · ${hot} ⚡` : ''}</span>` + (load ? `<div style="padding-top:3px">${load}</div>` : '')
         return wrap(strip(esc(c.name), right, c.flag ? C.amber : K.black, '#fff')
           // ⚡ rows stay as rows; the rest fold into one numbered line (Mia 12-11: no "+N" cap, nothing hidden).
           + (() => {
@@ -185,7 +208,7 @@ export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
             return (hotRows.length ? `<tr><td style="padding:4px 0 0"><table ${T}>${hotRows.map((x, i) => row(x.n, esc(x.r.unit), chip('⚡ ' + esc(hourOf(x.r.time || '4:00 PM')), C.amber, '#fff'), true, i === 0)).join('')}</table></td></tr>` : '')
               + (rest.length ? `<tr><td style="padding:${hotRows.length ? 4 : 8}px 14px 4px;font-size:15px;line-height:22px;color:${C.ink}"><span style="font-size:12px;font-weight:800;letter-spacing:.06em;color:${C.muted}">${hotRows.length ? 'THEN · DESPUÉS' : 'ORDER · ORDEN'}:</span>&nbsp; ${rest.map(x => `<span style="white-space:nowrap"><span style="font-size:12px;font-weight:800;color:${C.muted}">${x.n}</span>&nbsp;<b>${esc(x.r.unit)}</b></span>`).join(' · ')}</td></tr>` : '')
           })()
-          + (c.more ? more(c.more) : '') + (c.note ? note(c.note) : '')
+          + (c.more ? more(c.more) : '') + (c.note ? note(c.note) : '') + (reb ? note(reb) : '')
           + `<tr><td style="padding:0 0 4px;font-size:1px;line-height:1px">&nbsp;</td></tr>`)
       }).join('')
     : ''
