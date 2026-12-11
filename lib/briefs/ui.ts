@@ -10,50 +10,51 @@
 import 'server-only'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes, cutWords, dropRepeats } from './field-recap'
+import { BRAND as B, BRAND_FONT, HEAD } from '@/lib/email-brand'
 
 export const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app'
 
 export function esc(s: any): string { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }
 
-// THE LOOK (Jon, 2026-11-19: "revamp the look and design"). One white sheet on a warm page, the Stay
-// black masthead with the brief's name in serif, gold small-cap section labels, hairlines instead of
+// THE LOOK (Jon, 2026-11-19: "revamp the look and design"; navy 2026-12-11 "cohesive theme across").
+// One white sheet on a cream page, the Stay navy masthead with the brief's name in tracked caps, navy
+// small-cap section labels, hairlines instead of
 // boxes inside boxes. Status is a thin coloured rule at the left of a line and a plain word, never a
 // filled pill. Every brief shares it, so the accents are one palette now and the brief is told apart
 // by its name.
 export type Accent = { bar: string; soft: string; ink: string }
-const INK = '#101114', GOLD = '#8C6D3A', LINK = '#6F5527', RULE = '#E7E4DD', SOFT = '#FAF8F4', MUTED = '#6B6C72', FAINT = '#9A9BA0'
-const RED = '#B42318', AMBER = '#B26A00', GREEN = '#1F7A4D'
-const ONE: Accent = { bar: GOLD, soft: SOFT, ink: LINK }
+const INK = B.ink, NAVY = B.navy, LINK = B.navy, RULE = B.rule, SOFT = B.sand, MUTED = B.slate, FAINT = B.slate
+const RED = B.red, AMBER = B.amber, GREEN = B.green
+const ONE: Accent = { bar: NAVY, soft: SOFT, ink: LINK }
 export const ACCENTS: Record<string, Accent> = { field: ONE, ops: ONE, maint: ONE, labor: ONE, gm: ONE }
 
-const F = '-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif'
-const SERIF = "Georgia,'Times New Roman',serif"
+const F = BRAND_FONT
 export const T = {
-  body: `margin:0;padding:0;background:#F4F2EE;font-family:${F};color:${INK}`,
+  body: `margin:0;padding:0;background:${B.cream};font-family:${F};color:${INK}`,
   wrap: 'max-width:600px;margin:0 auto;padding:16px 10px 28px',
   red: `color:${RED};font-weight:700`, amber: `color:${AMBER};font-weight:700`, green: `color:${GREEN};font-weight:700`,
   muted: `color:${MUTED}`, faint: `color:${FAINT}`,
 }
 const PAD = '22px'
-const eyebrow = (title: string, count?: number | null) => `<p style="margin:0 0 6px;font-size:10.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:${GOLD}">${esc(title)}${count != null ? ` <span style="font-weight:400;letter-spacing:.04em;color:${FAINT}">· ${count}</span>` : ''}</p>`
-const sheet = (inner: string, bg = '#fff') => `<div style="background:${bg};border-top:1px solid ${RULE};padding:18px ${PAD} 16px">${inner}</div>`
+const eyebrow = (title: string, count?: number | null) => `<p style="margin:0 0 6px;font-size:10.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:${NAVY}">${esc(title)}${count != null ? ` <span style="font-weight:400;letter-spacing:.04em;color:${FAINT}">· ${count}</span>` : ''}</p>`
+const sheet = (inner: string, bg = '#fff') => `<div bgcolor="${bg}" style="background:${bg};border-top:1px solid ${RULE};padding:18px ${PAD} 16px">${inner}</div>`
 
 /** The masthead: the brand, the day, the brief's name and who it is for. */
 export function masthead(_a: Accent, name: string, forWhom: string, day: string): string {
-  return `<div style="background:${INK};padding:20px ${PAD} 20px">
+  return `<div bgcolor="${NAVY}" style="background:${NAVY};padding:20px ${PAD} 20px">
     <table width="100%" cellspacing="0" cellpadding="0"><tr>
-      <td style="font-size:11px;font-weight:700;letter-spacing:.34em;color:#fff">STAY <span style="font-weight:400;letter-spacing:.22em;color:#B9BAC0">HOSPITALITY</span></td>
-      <td align="right" style="font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:#B9BAC0;white-space:nowrap">${esc(day)}</td>
+      <td style="font-size:11px;font-weight:700;letter-spacing:.34em;color:#fff">STAY <span style="font-weight:400;letter-spacing:.22em;color:${B.onNavy}">HOSPITALITY</span></td>
+      <td align="right" style="font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:${B.onNavy};white-space:nowrap">${esc(day)}</td>
     </tr></table>
-    <p style="margin:16px 0 0;font-family:${SERIF};font-size:30px;line-height:1.1;color:#fff">${esc(name)}</p>
-    <p style="margin:6px 0 0;font-size:12px;line-height:1.4;color:#B9BAC0">${esc(forWhom)}</p>
+    <p style="margin:16px 0 0;${HEAD};font-size:24px;line-height:1.2;color:#fff">${esc(name)}</p>
+    <p style="margin:6px 0 0;font-size:12px;line-height:1.4;color:${B.onNavy}">${esc(forWhom)}</p>
   </div>`
 }
 
 /** The one sentence under the masthead: the day in numbers, nothing else. */
 export function headline(_a: Accent, html: string, links?: { label: string; href: string }[]): string {
-  return `<div style="background:${SOFT};padding:16px ${PAD} 15px">
-    <p style="margin:0;font-family:${SERIF};font-size:17px;line-height:1.5;color:${INK}">${html}</p>
+  return `<div bgcolor="${SOFT}" style="background:${SOFT};padding:16px ${PAD} 15px">
+    <p style="margin:0;font-size:16px;line-height:1.5;color:${INK}">${html}</p>
     ${links && links.length ? `<p style="margin:10px 0 0;font-size:12px">${links.map(l => `<a href="${l.href}" style="color:${LINK};font-weight:600;text-decoration:none">${esc(l.label)}</a>`).join(`<span style="color:${FAINT}"> &nbsp;·&nbsp; </span>`)}</p>` : ''}
   </div>`
 }
@@ -78,7 +79,7 @@ export function lineRows(lines: Line[], opts: { cap?: number; more?: string } = 
   const rest = lines.length - shown.length
   const bar = (t?: Line['tone']) => t === 'red' ? RED : t === 'amber' ? AMBER : t === 'green' ? GREEN : 'transparent'
   return `<table width="100%" cellspacing="0" cellpadding="0">
-      ${shown.map((l, i) => `<tr><td style="width:3px;background:${bar(l.tone)};font-size:0;line-height:0">&nbsp;</td><td style="padding:8px 0 8px 11px;font-size:13.5px;line-height:1.5;color:${INK};${i ? `border-top:1px solid #F1EFEA` : ''}">${l.html}${l.sub ? `<div style="margin-top:1px;font-size:12px;line-height:1.5;color:${MUTED}">${l.sub}</div>` : ''}</td></tr>`).join('')}
+      ${shown.map((l, i) => `<tr><td style="width:3px;background:${bar(l.tone)};font-size:0;line-height:0">&nbsp;</td><td style="padding:8px 0 8px 11px;font-size:13.5px;line-height:1.5;color:${INK};${i ? `border-top:1px solid ${RULE}` : ''}">${l.html}${l.sub ? `<div style="margin-top:1px;font-size:12px;line-height:1.5;color:${MUTED}">${l.sub}</div>` : ''}</td></tr>`).join('')}
     </table>${rest > 0 ? `<p style="margin:6px 0 0;padding-left:14px;font-size:11.5px;color:${FAINT}">+${rest} more ${opts.more || 'on the board'}</p>` : ''}`
 }
 
@@ -88,14 +89,15 @@ export function person(name: string, meta: string, numbered: string[], bullets: 
   const extra = bullets.length - Math.min(bullets.length, cap)
   const head = `<p style="margin:14px 0 3px;font-size:14px;line-height:1.4"><b style="${opts.tone === 'red' ? `color:${RED}` : opts.tone === 'amber' ? `color:${AMBER}` : ''}">${esc(name)}</b> <span style="font-size:12px;color:${MUTED}">· ${meta}</span></p>`
   const rows = numbered.map((h, i) => `<tr><td style="width:20px;padding:3px 0;font-size:12px;color:${FAINT};vertical-align:top">${i + 1}</td><td style="padding:3px 0;font-size:13px;line-height:1.45">${h}</td></tr>`).join('')
-    + bullets.slice(0, cap).map(h => `<tr><td style="width:20px;padding:3px 0;font-size:12px;color:#CFCBC2;vertical-align:top">–</td><td style="padding:3px 0;font-size:12.5px;line-height:1.45;color:#3A3B40">${h}</td></tr>`).join('')
+    + bullets.slice(0, cap).map(h => `<tr><td style="width:20px;padding:3px 0;font-size:12px;color:${RULE};vertical-align:top">–</td><td style="padding:3px 0;font-size:12.5px;line-height:1.45;color:${INK}">${h}</td></tr>`).join('')
     + (extra > 0 ? `<tr><td></td><td style="padding:3px 0;font-size:11.5px;color:${FAINT}">+${extra} more on the board</td></tr>` : '')
   return head + (rows ? `<table cellspacing="0" cellpadding="0" width="100%">${rows}</table>` : '')
 }
 
 /** A block of free HTML under the same small-cap title. */
-export function block(title: string, inner: string, _accent?: Accent, count?: number | null): string {
-  return sheet(eyebrow(title, count) + inner)
+export function block(title: string, inner: string, _accent?: Accent, count?: number | null, tint = false): string {
+  // `tint`: a sand panel with ink text ("From yesterday", Mia's navy spec 2026-12-11).
+  return sheet(eyebrow(title, count) + inner, tint ? SOFT : '#fff')
 }
 
 /** How the day runs: a time column and what to do then. Deterministic, built from the data. */
@@ -117,7 +119,7 @@ export function tileTable(items: TileItem[]): string {
   const per = items.length <= 4 ? Math.max(1, items.length) : 3
   const col = (t: TileItem, i: number) => `<td style="padding:10px 10px 10px ${i ? '14px' : '0'};vertical-align:top;width:${Math.floor(100 / per)}%;${i ? `border-left:1px solid ${RULE}` : ''}">
     <div style="font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:${MUTED}">${esc(t.label)}</div>
-    <div style="font-family:${SERIF};font-size:27px;line-height:1.15;margin-top:3px;color:${t.tone === 'red' ? RED : t.tone === 'amber' ? AMBER : INK}">${esc(t.value)}</div>
+    <div style="font-size:26px;line-height:1.15;margin-top:3px;color:${t.tone === 'red' ? RED : t.tone === 'amber' ? AMBER : INK}">${esc(t.value)}</div>
     ${t.note ? `<div style="font-size:11px;line-height:1.4;color:${FAINT};margin-top:2px">${esc(t.note)}</div>` : ''}
   </td>`
   const rows: string[] = []
@@ -126,12 +128,12 @@ export function tileTable(items: TileItem[]): string {
 }
 
 export function footer(text: string): string {
-  return `<div style="background:${SOFT};border-top:1px solid ${RULE};padding:14px ${PAD} 16px;font-size:11px;line-height:1.6;color:${FAINT};text-align:center">${text}<br><span style="letter-spacing:.2em;text-transform:uppercase;font-size:9.5px">Lighthouse · Stay Hospitality</span></div>`
+  return `<div bgcolor="${SOFT}" style="background:${SOFT};border-top:1px solid ${RULE};padding:14px ${PAD} 16px;font-size:11px;line-height:1.6;color:${FAINT};text-align:center">${text}<br><span style="letter-spacing:.2em;text-transform:uppercase;font-size:9.5px">Lighthouse · Stay Hospitality</span></div>`
 }
 
 /** A status word in small caps. Plain coloured text, no filled pill (Jon dislikes noisy pills). */
 export function pill(text: string, tone: 'red' | 'amber' | 'green' | 'blue' | 'grey' = 'grey'): string {
-  const c = tone === 'red' ? RED : tone === 'amber' ? AMBER : tone === 'green' ? GREEN : tone === 'blue' ? GOLD : MUTED
+  const c = tone === 'red' ? RED : tone === 'amber' ? AMBER : tone === 'green' ? GREEN : tone === 'blue' ? B.blue : MUTED
   return `<span style="font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${c}">${esc(text)}</span>`
 }
 
@@ -149,7 +151,7 @@ export function wireSize(html: string): number {
 }
 
 export function fit(parts: { html: string; optional?: boolean }[], budget = 60_000): { html: string; dropped: number } {
-  const wrap = (inner: string) => `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="${T.body}"><div style="${T.wrap}"><div style="background:#fff;border:1px solid #E7E4DD;border-radius:14px;overflow:hidden">${inner}</div></div></body></html>`
+  const wrap = (inner: string) => `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="${T.body}" bgcolor="${B.cream}"><div style="${T.wrap}"><div style="background:#fff;border:1px solid ${RULE};border-radius:14px;overflow:hidden">${inner}</div></div></body></html>`
   const live = parts.slice()
   let dropped = 0
   for (;;) {

@@ -166,24 +166,26 @@ export function crewFor(hours: number, shiftHours: number): string {
 }
 
 // ── The email ───────────────────────────────────────────────────────────────────────────────────
-// One white sheet on a warm page, the black masthead with the plan's name in serif, the day's numbers
-// in a row, then sections under gold small-cap titles. A row is a bold name, small-cap words for its
+// One white sheet on a cream page, the Stay navy masthead with the plan's name in tracked caps, the
+// day's numbers on sand, then sections under navy bands (Jon 2026-12-11 "cohesive theme across"; Mia's
+// navy spec, no gold). A row is a bold name, small-cap words for its
 // tags, one muted line under it, and a thin coloured rule at its left when it needs someone. The same
 // palette as the other morning briefs (lib/briefs/ui), kept here so this file imports nothing.
 const esc = (v: unknown) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-const INK = '#101114', GOLD = '#8C6D3A', RULE = '#E7E4DD', SOFT = '#FAF8F4', MUTED = '#6B6C72', FAINT = '#9A9BA0', RED = '#B42318', AMBER = '#B26A00', GREEN = '#1F7A4D'
-const F = `-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif`, SERIF = `Georgia,'Times New Roman',serif`
-const toneColor = (t?: string) => (t === 'red' ? RED : t === 'amber' ? AMBER : t === 'green' ? GREEN : t === 'gold' ? GOLD : MUTED)
+// Same values as lib/email-brand.ts (inlined: the tests import this file bare, without the @/ alias).
+const INK = '#142143', NAVY = '#0A175F', ON_NAVY = '#C9CFE6', CREAM = '#FBF7F4', RULE = '#E6E1D6', SOFT = '#F3EADB', MUTED = '#6D7480', FAINT = '#6D7480', RED = '#B42318', RED_BG = '#FEE4E2', AMBER = '#B54708', GREEN = '#067647'
+const F = `Helvetica,Arial,sans-serif`, HEAD = `font-weight:400;text-transform:uppercase;letter-spacing:2px`
+const toneColor = (t?: string) => (t === 'red' ? RED : t === 'amber' ? AMBER : t === 'green' ? GREEN : t === 'gold' ? NAVY : MUTED)
 const tagHtml = (t: PlanTag) => `<span style="font:700 10px/1.4 ${F};letter-spacing:.08em;text-transform:uppercase;color:${toneColor(t.tone)};white-space:nowrap">${esc(t.text)}</span>`
 const safeUrl = (u?: string) => (u && /^https:\/\//.test(u) ? u : '')
 function rowHtml(r: PlanRow, n: number | null, first: boolean): string {
   const bar = r.tone && r.tone !== 'none' ? toneColor(r.tone) : 'transparent'
   const tags = (r.tags || []).map(tagHtml).join(' &nbsp;')
   return `<tr><td style="width:3px;background:${bar};font-size:0;line-height:0">&nbsp;</td>`
-    + (n != null ? `<td valign="top" style="width:22px;padding:8px 0 8px 10px;font:700 11.5px/1.6 ${F};color:${FAINT};${first ? '' : `border-top:1px solid #F1EFEA`}">${n}</td>` : '')
-    + `<td valign="top" style="padding:8px 0 8px ${n != null ? '4px' : '11px'};font:13.5px/1.5 ${F};color:${INK};${first ? '' : `border-top:1px solid #F1EFEA`}"><b>${esc(r.title)}</b>${tags ? ' &nbsp;' + tags : ''}`
+    + (n != null ? `<td valign="top" style="width:22px;padding:8px 0 8px 10px;font:700 11.5px/1.6 ${F};color:${FAINT};${first ? '' : `border-top:1px solid ${RULE}`}">${n}</td>` : '')
+    + `<td valign="top" style="padding:8px 0 8px ${n != null ? '4px' : '11px'};font:13.5px/1.5 ${F};color:${INK};${first ? '' : `border-top:1px solid ${RULE}`}"><b>${esc(r.title)}</b>${tags ? ' &nbsp;' + tags : ''}`
     + (r.meta ? `<div style="font:12.5px/1.5 ${F};color:${MUTED}">${esc(r.meta)}</div>` : '')
-    + (r.note ? `<div style="font:12px/1.5 ${F};color:#6F5527">${esc(r.note)}</div>` : '')
+    + (r.note ? `<div style="font:12px/1.5 ${F};color:${INK}">${esc(r.note)}</div>` : '')
     + (r.custom && r.by ? `<div style="font:11.5px/1.5 ${F};color:${FAINT}">Added by ${esc(r.by)}</div>` : '')
     + `</td></tr>`
 }
@@ -191,33 +193,36 @@ const rowsTable = (rows: PlanRow[], numbered: boolean) => `<table role="presenta
 const alsoHtml = (rows?: PlanRow[], more?: string, label = true) => (rows && rows.length ? (label ? `<p style="margin:6px 0 0 14px;font:700 9.5px/1.4 ${F};letter-spacing:.12em;text-transform:uppercase;color:${FAINT}">Other tasks</p>` : '') + rowsTable(rows, false) + (more ? `<p style="margin:2px 0 0 14px;font:11.5px/1.5 ${F};color:${FAINT}">${esc(more)}</p>` : '') : '')
 function sectionHtml(s: PlanSection): string {
   const n = sectionCount(s)
-  const title = `<p style="margin:0 0 6px;font:700 10.5px/1.4 ${F};letter-spacing:.16em;text-transform:uppercase;color:${s.tone === 'red' && n ? RED : GOLD}">${esc(s.title)}${n ? ` <span style="font-weight:400;letter-spacing:.04em;color:${FAINT}">&middot; ${n}</span>` : ''}</p>`
+  // The section band: navy with a white label; a red section's count sits on a red chip.
+  const chip = n ? ` <span style="font-weight:700;letter-spacing:.04em;padding:1px 7px;border-radius:9px;${s.tone === 'red' ? `background:${RED_BG};color:${RED}` : `background:${SOFT};color:${INK}`}">${n}</span>` : ''
+  const title = `<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td bgcolor="${NAVY}" style="background:${NAVY};padding:9px 22px;font:700 10.5px/1.4 ${F};letter-spacing:.16em;text-transform:uppercase;color:#fff">${esc(s.title)}${chip}</td></tr></table>`
   let inner = ''
   if (s.groups && s.groups.length) {
-    inner = s.groups.map((g, i) => `<p style="margin:${i ? 14 : 4}px 0 2px;font:14px/1.4 ${F};color:${INK}"><b>${esc(g.name)}</b>${g.meta ? ` <span style="font-size:12px;color:${MUTED}">&middot; ${esc(g.meta)}</span>` : ''}</p>` + (g.rows.length ? rowsTable(g.rows, true) : '') + alsoHtml(g.also, g.more, g.rows.length > 0)).join('')
+    // A cleaner's strip: navy, white name, the count of their run on a sand chip, the meta under it.
+    inner = s.groups.map((g, i) => `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:${i ? 14 : 2}px 0 2px;border-radius:6px"><tr><td bgcolor="${NAVY}" style="background:${NAVY};padding:7px 10px;border-radius:6px;font:14px/1.4 ${F};color:#fff"><b>${esc(g.name)}</b>${g.rows.length ? ` <span style="font:700 11px/1.4 ${F};padding:1px 7px;border-radius:9px;background:${SOFT};color:${INK}">${g.rows.length}</span>` : ''}${g.meta ? `<div style="font:12px/1.4 ${F};color:${ON_NAVY}">${esc(g.meta)}</div>` : ''}</td></tr></table>` + (g.rows.length ? rowsTable(g.rows, true) : '') + alsoHtml(g.also, g.more, g.rows.length > 0)).join('')
   } else if (s.rows && s.rows.length) inner = rowsTable(s.rows, false)
   else inner = `<p style="margin:2px 0 0;font:13px/1.5 ${F};color:${MUTED}">${esc(s.empty || 'Nothing here today.')}</p>`
   if (s.more) inner += `<p style="margin:6px 0 0;font:11.5px/1.5 ${F};color:${FAINT}">${esc(s.more)}</p>`
-  return `<div style="border-top:1px solid ${RULE};padding:18px 22px 16px">${title}${inner}</div>`
+  return `${title}<div style="padding:12px 22px 16px">${inner}</div>`
 }
 function tilesHtml(tiles: PlanTile[]): string {
   if (!tiles.length) return ''
   const per = 3, rows: string[] = []
   for (let i = 0; i < tiles.length; i += per) {
-    rows.push(`<tr>${tiles.slice(i, i + per).map((t, j) => `<td valign="top" width="33%" style="padding:10px 8px 10px ${j ? '14px' : '0'};${j ? `border-left:1px solid ${RULE}` : ''}"><div style="font:700 10px/1.3 ${F};letter-spacing:.1em;text-transform:uppercase;color:${MUTED}">${esc(t.label)}</div><div style="font:27px/1.15 ${SERIF};margin-top:3px;color:${t.tone && t.tone !== 'none' && t.tone !== 'green' ? toneColor(t.tone) : INK}">${esc(t.value)}</div>${t.note ? `<div style="font:11px/1.4 ${F};color:${FAINT}">${esc(t.note)}</div>` : ''}</td>`).join('')}</tr>`)
+    rows.push(`<tr>${tiles.slice(i, i + per).map((t, j) => `<td valign="top" width="33%" style="padding:10px 8px 10px ${j ? '14px' : '0'};${j ? `border-left:1px solid ${RULE}` : ''}"><div style="font:700 10px/1.3 ${F};letter-spacing:.1em;text-transform:uppercase;color:${MUTED}">${esc(t.label)}</div><div style="font:26px/1.15 ${F};margin-top:3px;color:${t.tone && t.tone !== 'none' && t.tone !== 'green' ? toneColor(t.tone) : INK}">${esc(t.value)}</div>${t.note ? `<div style="font:11px/1.4 ${F};color:${FAINT}">${esc(t.note)}</div>` : ''}</td>`).join('')}</tr>`)
   }
-  return `<div style="background:${SOFT};padding:8px 22px 6px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0">${rows.join('')}</table></div>`
+  return `<div bgcolor="${SOFT}" style="background:${SOFT};padding:8px 22px 6px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0">${rows.join('')}</table></div>`
 }
 export const planSubject = (p: Plan) => `${p.name} plan · ${p.dayLabel}${p.tiles.length ? ' · ' + p.tiles.slice(0, 2).map(t => `${t.value} ${t.label.toLowerCase()}`).join(' · ') : ''}`
 /** The email. Pass a plan that already has its edits applied for sending (applyEdits(plan, edits, true)). */
 export function planEmailHtml(p: Plan): string {
-  const board = p.board && safeUrl(p.board.href) ? `<a href="${esc(p.board.href)}" style="color:#6F5527;font-weight:600;text-decoration:none">${esc(p.board.label)}</a>` : ''
-  const note = p.note ? `<div style="background:#FFF8E8;border-top:1px solid ${RULE};padding:14px 22px"><p style="margin:0 0 4px;font:700 10.5px/1.4 ${F};letter-spacing:.16em;text-transform:uppercase;color:${GOLD}">Note${p.noteBy ? ' from ' + esc(p.noteBy) : ''}</p><p style="margin:0;font:14.5px/1.55 ${F};color:${INK};white-space:pre-line">${esc(p.note)}</p></div>` : ''
-  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:0;background:#F4F2EE;font-family:${F};color:${INK}"><div style="max-width:600px;margin:0 auto;padding:16px 10px 28px"><div style="background:#fff;border:1px solid ${RULE};border-radius:14px;overflow:hidden">`
-    + `<div style="background:${INK};padding:20px 22px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="font:700 11px/1.4 ${F};letter-spacing:.34em;color:#fff">STAY <span style="font-weight:400;letter-spacing:.22em;color:#B9BAC0">HOSPITALITY</span></td><td align="right" style="font:10.5px/1.4 ${F};letter-spacing:.12em;text-transform:uppercase;color:#B9BAC0;white-space:nowrap">${esc(p.dayLabel)}</td></tr></table>`
-    + `<p style="margin:16px 0 0;font:30px/1.1 ${SERIF};color:#fff">${esc(p.name)} plan</p><p style="margin:6px 0 0;font:12px/1.4 ${F};color:#B9BAC0">${esc(p.forWhom)}</p></div>`
+  const board = p.board && safeUrl(p.board.href) ? `<a href="${esc(p.board.href)}" style="display:inline-block;background:#07185F;color:#fff;font-weight:600;text-decoration:none;padding:9px 18px;border-radius:6px;letter-spacing:.04em">${esc(p.board.label)}</a>` : ''
+  const note = p.note ? `<div bgcolor="${SOFT}" style="background:${SOFT};border-top:1px solid ${RULE};padding:14px 22px"><p style="margin:0 0 4px;font:700 10.5px/1.4 ${F};letter-spacing:.16em;text-transform:uppercase;color:${INK}">Note${p.noteBy ? ' from ' + esc(p.noteBy) : ''}</p><p style="margin:0;font:14.5px/1.55 ${F};color:${INK};white-space:pre-line">${esc(p.note)}</p></div>` : ''
+  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body bgcolor="${CREAM}" style="margin:0;padding:0;background:${CREAM};font-family:${F};color:${INK}"><div style="max-width:600px;margin:0 auto;padding:16px 10px 28px"><div style="background:#fff;border:1px solid ${RULE};border-radius:14px;overflow:hidden">`
+    + `<div bgcolor="${NAVY}" style="background:${NAVY};padding:20px 22px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="font:700 11px/1.4 ${F};letter-spacing:.34em;color:#fff">STAY <span style="font-weight:400;letter-spacing:.22em;color:${ON_NAVY}">HOSPITALITY</span></td><td align="right" style="font:10.5px/1.4 ${F};letter-spacing:.12em;text-transform:uppercase;color:${ON_NAVY};white-space:nowrap">${esc(p.dayLabel)}</td></tr></table>`
+    + `<p style="margin:16px 0 0;font:24px/1.2 ${F};${HEAD};color:#fff">${esc(p.name)} plan</p><p style="margin:6px 0 0;font:12px/1.4 ${F};color:${ON_NAVY}">${esc(p.forWhom)}</p></div>`
     + tilesHtml(p.tiles) + note + p.sections.map(sectionHtml).join('')
-    + `<div style="background:${SOFT};border-top:1px solid ${RULE};padding:14px 22px 16px;font:11px/1.6 ${F};color:${FAINT};text-align:center">${board ? board + '<br>' : ''}<span style="letter-spacing:.2em;text-transform:uppercase;font-size:9.5px">Lighthouse &middot; Stay Hospitality</span></div>`
+    + `<div bgcolor="${SOFT}" style="background:${SOFT};border-top:1px solid ${RULE};padding:14px 22px 16px;font:11px/1.6 ${F};color:${FAINT};text-align:center">${board ? `<div style="margin:2px 0 10px">${board}</div>` : ''}<span style="letter-spacing:.2em;text-transform:uppercase;font-size:9.5px">Lighthouse &middot; Stay Hospitality</span></div>`
     + `</div></div></body></html>`
 }
 

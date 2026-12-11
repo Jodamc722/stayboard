@@ -16,7 +16,9 @@ export type WelcomeParts = {
   gm: { name: string; role: string; phone: string; email: string }
 }
 
-const GOLD = '#D2B077'
+// Stay navy (Jon 2026-12-11 "cohesive theme across"; Mia's spec marketing/email-navy-spec.md). Same values as
+// lib/email-brand.ts, inlined because the plain-node tests load this file bare. No gold anywhere.
+const NAVY = '#0A175F', BUTTON = '#07185F', SAND = '#F3EADB', ON_NAVY = '#C9CFE6'
 export const escW = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c])
 /** A link we put in an href: http(s) only, else nothing. */
 const safeUrl = (u: string) => (/^https?:\/\//i.test(String(u || '').trim()) ? escW(String(u).trim()) : '')
@@ -29,13 +31,13 @@ export function telHref(phone: string): string {
 }
 
 // THE LOOK JON PICKED (2026-12-11, "B -stay"): /mnt/project-files/owners/welcome-redesign/looks-signature/B-stay.html.
-// Paper page, white card, black header with the white Stay logo and a short gold rule, plain paragraphs, black buttons
-// with gold labels, the photo signature, a black footer. Inline styles only: no <style> block, no data: images.
-const PAPER = '#F4F1EA', RULE = '#E7E2D8', COAL = '#161616', SLATE = '#5B6470', INK = '#000000'
+// Now in Stay navy: cream page, white card, navy header with the white Stay logo and a short sand rule, plain
+// paragraphs, navy buttons with white labels, the photo signature, a navy footer. Inline styles only: no <style> block, no data: images.
+const PAPER = '#FBF7F4', RULE = '#E6E1D6', COAL = '#142143', SLATE = '#6D7480', INK = '#142143'
 const FONT = 'font-family:Arial,Helvetica,sans-serif;'
 const P = `margin:0 0 16px 0;${FONT}font-size:15px;line-height:1.6;color:${COAL};`
 const para = (html: string, extra = '') => `<p style="${P}${extra}">${html}</p>`
-const btn = (label: string, url: string) => `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 18px 0;"><tr><td bgcolor="${INK}" style="background:${INK};border-radius:6px;"><a href="${url}" style="display:inline-block;padding:12px 22px;${FONT}font-size:15px;font-weight:bold;color:${GOLD};letter-spacing:.5px;text-decoration:none;">${escW(label)}</a></td></tr></table>`
+const btn = (label: string, url: string) => `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 18px 0;"><tr><td bgcolor="${BUTTON}" style="background:${BUTTON};border-radius:6px;"><a href="${url}" style="display:inline-block;padding:12px 22px;${FONT}font-size:15px;font-weight:bold;color:#ffffff;letter-spacing:.5px;text-decoration:none;">${escW(label)}</a></td></tr></table>`
 /** Signature photos we host, by the signer's email. Anyone else signs without a photo. */
 const SIG_PHOTO: Record<string, string> = { 'jon@stay-hospitality.com': '/sig-jon-mcgill.png' }
 /** Where the logo and photo are served: the portal link's own origin (always this app), else the production host. Never the call link, which may be an outside booking page. */
@@ -69,7 +71,7 @@ export function welcomeHtml(p: WelcomeParts): string {
     + line(`<a href="https://www.stay-hospitality.com/" style="color:${INK};text-decoration:none;font-weight:bold;">stay-hospitality.com</a>`, '')
   const sig = `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:14px 0 18px 0;border-top:1px solid ${RULE};"><tr><td style="padding-top:20px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>`
     + (photo ? `<td valign="top" width="68" style="padding:2px 14px 0 0;"><img src="${site}${photo}" width="68" height="68" alt="${escW(g.name)}" style="display:block;width:68px;height:68px;border:0;border-radius:50%;"></td>` : '')
-    + `<td valign="top" style="padding:0 0 0 14px;border-left:2px solid ${INK};">${sigLines}</td></tr></table></td></tr></table>`
+    + `<td valign="top" style="padding:0 0 0 14px;border-left:2px solid ${NAVY};">${sigLines}</td></tr></table></td></tr></table>`
   const body = para(`Hi ${escW(p.first || 'there')},`)
     + para(`Welcome to Stay Hospitality, and thank you for trusting us with ${yours}.`)
     + para(`I'm ${escW(g.name)}${g.role ? ', ' + escW(g.role) : ''}. My team and I will take ${take}, and I'm your point of contact the whole way.${p.copied ? ' A reply-all reaches everyone copied here.' : ''}`)
@@ -83,10 +85,10 @@ export function welcomeHtml(p: WelcomeParts): string {
   return '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
     + `<body bgcolor="${PAPER}" style="margin:0;background:${PAPER};"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${PAPER}" style="background:${PAPER};"><tr><td align="center" bgcolor="${PAPER}" style="padding:24px 12px;background:${PAPER};">`
     + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="max-width:600px;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid ${RULE};">`
-    + `<tr><td bgcolor="${INK}" style="background:${INK};padding:28px 32px 24px 32px;"><img src="${site}/stay-logo-white.png" width="150" height="63" alt="STAY HOSPITALITY" style="display:block;width:150px;height:auto;border:0;color:#ffffff;${FONT}font-size:14px;letter-spacing:3px;font-weight:bold;">`
-    + `<table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:18px;"><tr><td width="48" height="2" bgcolor="${GOLD}" style="background:${GOLD};width:48px;height:2px;font-size:0;line-height:0;">&nbsp;</td></tr></table></td></tr>`
+    + `<tr><td bgcolor="${NAVY}" style="background:${NAVY};padding:28px 32px 24px 32px;"><img src="${site}/stay-logo-white.png" width="150" height="63" alt="STAY HOSPITALITY" style="display:block;width:150px;height:auto;border:0;color:#ffffff;${FONT}font-size:14px;letter-spacing:3px;font-weight:bold;">`
+    + `<table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:18px;"><tr><td width="48" height="2" bgcolor="${SAND}" style="background:${SAND};width:48px;height:2px;font-size:0;line-height:0;">&nbsp;</td></tr></table></td></tr>`
     + `<tr><td bgcolor="#ffffff" style="padding:30px 32px 0 32px;"></td></tr><tr><td bgcolor="#ffffff" style="padding:8px 32px 28px 32px;">${body}</td></tr>`
-    + `<tr><td bgcolor="${INK}" align="center" style="background:${INK};padding:22px 32px;"><div style="${FONT}font-size:11px;letter-spacing:3px;font-weight:bold;color:${GOLD};">STAY HOSPITALITY</div>`
-    + `<div style="${FONT}font-size:12px;line-height:18px;padding-top:6px;"><a href="https://www.stay-hospitality.com/" style="color:#ffffff;text-decoration:none;">stay-hospitality.com</a></div></td></tr>`
+    + `<tr><td bgcolor="${NAVY}" align="center" style="background:${NAVY};padding:22px 32px;"><div style="${FONT}font-size:11px;letter-spacing:3px;font-weight:bold;color:#ffffff;">STAY HOSPITALITY</div>`
+    + `<div style="${FONT}font-size:12px;line-height:18px;padding-top:6px;"><a href="https://www.stay-hospitality.com/" style="color:${ON_NAVY};text-decoration:none;">stay-hospitality.com</a></div></td></tr>`
     + '</table></td></tr></table></body></html>'
 }
