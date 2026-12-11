@@ -134,7 +134,9 @@ export function launchChecks(raw: any, extra: LaunchExtra): LaunchCheck[] {
     ...(extra.siblingHasProgram ? [{ key: 'program', label: 'Program code in Guesty (the building uses one)', ok: fieldFilled(r, PROGRAM_CODE_FIELD) }] : []),
     { key: 'checkin', label: 'Check-in instructions filled', ok: has(r.checkInInstructions) },
     { key: 'manual', label: 'House manual filled', ok: has(r.houseManual) },
-    { key: 'rules', label: 'House rules filled', ok: rules.trim().length > 0 },
+    // 600 CHARACTERS (Jon, 2026-12-09): house rules must be 600 characters or fewer. Expect most live units to fail until
+    // the short rules roll out.
+    { key: 'rules', label: 'House rules filled, 600 characters or fewer', ok: rules.trim().length > 0 && rules.trim().length <= 600, note: rules.trim().length > 600 ? rules.trim().length + ' characters' : undefined },
     { key: 'nickname', label: 'Nickname type matches bedrooms', ok: nickBeds != null && Number(r.bedrooms) === nickBeds },
     { key: 'address', label: 'Address names this unit, not a sibling', ok: !addrOther },
     { key: 'title', label: 'Title not used by another listing', ok: has(r.title) && !extra.titleTaken },
