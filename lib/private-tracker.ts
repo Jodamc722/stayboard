@@ -39,7 +39,8 @@ export function parsePlan(input: any, now: string, by: string): PlanDoc | string
     rows.push({ ym, plan_ni: ni, cleans: cl, hk_labor: hk, basis: x.basis ? String(x.basis).slice(0, 20) : undefined })
   }
   if (!rows.length || rows.length > 60) return 'Expected 1 to 60 months.'
-  const rate = src.shareRate == null ? 0.45 : Number(src.shareRate)
+  // The share rate and its label are set on the tab, not in a file or this code (default 0 until Jon enters them).
+  const rate = src.shareRate == null ? 0 : Number(src.shareRate)
   if (!Number.isFinite(rate) || rate < 0 || rate > 1) return 'The share rate must be between 0 and 1.'
   const accts = Array.isArray(src.laborAccounts) ? src.laborAccounts.map(String).filter((a: string) => /^[\w.-]{1,12}$/.test(a)) : ['5102', '5103', '5107', '5107-1']
   return {
@@ -98,4 +99,11 @@ export function tracker(plan: PlanDoc, lines: Line[], baseYear: number): Tracker
     laborBase, laborNext, risk, riskShare: r0(plan.shareRate * (risk - base)),
     months: { base: b, next: n }, closed,
   }
+}
+
+/** Set the share rate and label on a loaded plan (entered on the tab). */
+export function withShare(plan: PlanDoc, rate: any, label: any): PlanDoc | string {
+  const r = Number(rate)
+  if (!Number.isFinite(r) || r < 0 || r > 1) return 'The share rate must be between 0 and 1.'
+  return { ...plan, shareRate: r, shareLabel: String(label || 'Share').slice(0, 60) }
 }

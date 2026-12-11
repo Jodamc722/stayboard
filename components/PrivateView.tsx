@@ -55,10 +55,31 @@ export function PrivateView() {
           <p className="text-[11px] text-muted p-2">* not closed yet: the plan figure. Actuals are QuickBooks through the revenue app; the plan is {d.plan.source}{d.plan.loadedAt ? ', loaded ' + new Date(d.plan.loadedAt).toLocaleDateString() : ''}.</p>
         </div>
       </>)}
+      {t ? <ShareForm rate={d.plan.shareRate} label={d.plan.shareLabel} onSaved={load} onErr={setErr} /> : null}
       <label className="inline-flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink cursor-pointer">
         {busy ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />} {t ? 'Replace the plan' : 'Load the plan'} (JSON)
         <input type="file" accept=".json,application/json" className="hidden" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) upload(f) }} />
       </label>
+    </div>
+  )
+}
+
+function ShareForm({ rate, label, onSaved, onErr }: { rate: number; label: string; onSaved: () => void; onErr: (m: string) => void }) {
+  const [r, setR] = useState(String(rate ?? 0))
+  const [l, setL] = useState(label || 'Share')
+  const [busy, setBusy] = useState(false)
+  const save = async () => {
+    setBusy(true)
+    try {
+      const x = await fetch('/api/private', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shareRate: Number(r), shareLabel: l }) }).then(z => z.json())
+      if (!x?.ok) onErr(x?.error || 'Could not save.'); else onSaved()
+    } finally { setBusy(false) }
+  }
+  return (
+    <div className="flex flex-wrap items-end gap-2 text-[12.5px]">
+      <label><span className="block text-muted text-[11px]">Share label</span><input value={l} onChange={e => setL(e.target.value)} className="rounded-lg border border-line px-2 py-1 w-56" /></label>
+      <label><span className="block text-muted text-[11px]">Share of growth (0 to 1)</span><input value={r} onChange={e => setR(e.target.value)} inputMode="decimal" className="rounded-lg border border-line px-2 py-1 w-28" /></label>
+      <button type="button" disabled={busy} onClick={save} className="rounded-lg border border-line px-3 py-1 font-semibold">{busy ? 'Saving…' : 'Save'}</button>
     </div>
   )
 }
