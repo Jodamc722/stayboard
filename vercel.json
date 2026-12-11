@@ -162,7 +162,7 @@
     },
     {
       "path": "/api/cron/revenue-sync",
-      "schedule": "38 */4 * * *"
+      "schedule": "38 * * * *"
     },
     {
       "path": "/api/cron/guest-orders",
