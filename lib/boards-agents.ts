@@ -19,7 +19,7 @@ export async function syncAgentDesk(b: { id: string; kind: string; owner_email: 
   const db = supabaseAdmin()
   const { data: tasks, error } = await db.from('agent_desk_tasks').select('id,title,detail,agent,due,link,state').eq('state', 'needs').order('created_at').limit(200)
   if (error) return out
-  const { data: cards } = await db.from('board_cards').select('id,thread_id,done,title,summary,due_on').eq('board_id', b.id).like('thread_id', AGENT_PREFIX + '%').limit(1000)
+  const { data: cards } = await db.from('board_cards').select('id,thread_id,done,title,summary,due_on').eq('board_id', b.id).like('thread_id', AGENT_PREFIX + '%').order('created_at', { ascending: false }).limit(900) // deliberate cap: one owner's agent cards, newest first
   const have = new Map(((cards || []) as any[]).map(c => [String(c.thread_id), c]))
   const open = new Set(((tasks || []) as any[]).map(t => AGENT_PREFIX + t.id))
   for (const t of (tasks || []) as AgentTask[]) {
