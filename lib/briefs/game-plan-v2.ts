@@ -28,7 +28,7 @@ export type PlanModel = {
   coming: OneLine[]
   boardUrl: string
   /** TEAM KPI (Jon 12-11): planned KPI hours of today's cleans vs the team working today (people × shift hours). */
-  kpi?: { hours: number; people: number; unassignedHours?: number; shiftHours: number; source?: string }
+  kpi?: { hours: number; people: number; unassignedHours?: number; otherTracked?: number; shiftHours: number; source?: string }
   preheader?: string
 }
 
@@ -151,6 +151,7 @@ export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
         + `<div style="font-size:13px;line-height:18px;color:#B8B8B8">${k.people} ${k.people === 1 ? 'cleaner' : 'cleaners'} × ${k.shiftHours} h · trabajo planeado vs equipo</div>`
         + (short > 0 ? `<div style="color:${col};font-weight:700;font-size:14px;line-height:19px;padding-top:2px">Short ${hrs(short)} h: about ${more} more ${more === 1 ? 'cleaner' : 'cleaners'} · faltan ${hrs(short)} h</div>` : '')
         + (k.unassignedHours ? `<div style="color:#FDA29B;font-weight:700;font-size:14px;line-height:19px">${hrs(k.unassignedHours)} h not assigned yet · sin asignar</div>` : '')
+        + (k.otherTracked ? `<div style="font-size:12px;line-height:16px;color:#8A8A8A;padding-top:3px">+${k.otherTracked} other ${k.otherTracked === 1 ? 'task' : 'tasks'} tracked, not counted · ${k.otherTracked === 1 ? 'otra tarea' : 'otras tareas'} sin contar</div>` : '')
         + (k.source ? `<div style="font-size:11px;line-height:15px;color:#8A8A8A;padding-top:3px">${esc(k.source)}</div>` : '')
         + `</td></tr></table></td></tr>`
     })() : '')

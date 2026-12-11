@@ -60,7 +60,9 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const kpiRates = resolveCleanRates(kpiSaved)
   const kpiListing: Record<string, any> = {}
   for (const l of kpiListings) kpiListing[str(l.id)] = l
-  const kpiHoursOf = (c: { lid: string; unit: string }): number => {
+  // Only REV cleans count (Jon 12-11 "scheduling is based on rev", lib/rev-clean): owner stays, $0 and unlinked cleans are 0 h.
+  const kpiHoursOf = (c: { lid: string; unit: string; rev?: boolean }): number => {
+    if (c.rev !== true) return 0
     const l = kpiListing[str(c.lid)], beds = l && l.bedrooms != null ? Number(l.bedrooms) : NaN
     const pc = priceClean(kpiRates, { building: l?.building, name: l ? str(l.nickname || l.title || c.unit) : str(c.unit), bedrooms: Number.isFinite(beds) ? beds : null, market })
     return pc.source === 'none' || pc.outsourced || pc.ownerCleans ? 0 : pc.hours
@@ -93,7 +95,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const schedHint = sched?.passcode_hint ? '…' + str(sched.passcode_hint).replace(/•/g, '') : null
 
   // ---- the facts -----------------------------------------------------------------------------
-  type Clean = { unit: string; lid: string; assignee: string; lead: string; state: string; sameDayArrival: boolean }
+  type Clean = { unit: string; lid: string; assignee: string; lead: string; state: string; sameDayArrival: boolean; rev?: boolean }
   type Other = { unit: string; lid: string; assignee: string; lead: string; task: string; dept: string; state: string; late?: number }
   const cleans = d.cleans as Clean[]
   const other = d.hkOther as Other[]
@@ -450,7 +452,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
       const unassignedHours = Math.round(unassigned.reduce((a, c) => a + kpiHoursOf(c), 0) * 10) / 10
       if (!(hours > 0)) return undefined
       const bwCleaners = new Set<string>()
-      for (const c of cleans) if (!/UNASSIGNED/.test(c.assignee)) for (const n of str(c.assignee).split(/\s*,\s*/)) if (n.trim()) bwCleaners.add(personName(first(n.trim())).toLowerCase())
+      for (const c of cleans) if (c.rev === true && !/UNASSIGNED/.test(c.assignee)) for (const n of str(c.assignee).split(/\s*,\s*/)) if (n.trim()) bwCleaners.add(personName(first(n.trim())).toLowerCase())
       const roster = Object.keys(deptMap).filter(n => /housekeep|clean/i.test(dept(n)))
       const hbNames = new Set<string>()
       for (const sh of shiftsRes as any[]) {
@@ -458,11 +460,13 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
         if (!/housekeep|clean|limpie|turnover/i.test(str(sh.department) + ' ' + str(sh.role))) continue
         if (roster.some(r => nameMatches(str(sh.name), r)) || Array.from(bwCleaners).some(b => nameMatches(str(sh.name), b))) hbNames.add(str(sh.name).toLowerCase())
       }
+      // Context only: non-rev cleans plus strips, inspections, laundry and maintenance on today's board.
+      const otherTracked = cleans.filter(c => c.rev !== true).length + other.length
       const fromHb = hbNames.size > 0
       const people = fromHb ? hbNames.size : bwCleaners.size
-      if (!people) return { hours, people: 0, unassignedHours: unassignedHours || undefined, shiftHours: kpiRates.shiftHours, source: pick('No cleaners scheduled or assigned yet.', 'Sin limpiadores programados ni asignados.') }
-      return { hours, people, unassignedHours: unassignedHours || undefined, shiftHours: kpiRates.shiftHours,
-        source: fromHb ? pick('Team = today\'s Homebase housekeeping shifts. Hours = P&L clean KPI ÷ $' + kpiRates.payPerHour + '/h.', 'Equipo = turnos de hoy en Homebase.') : pick('Team = cleaners on today\'s Breezeway cleans (no Homebase shifts). Hours = P&L clean KPI ÷ $' + kpiRates.payPerHour + '/h.', 'Equipo = limpiadores en Breezeway hoy (sin turnos en Homebase).') }
+      if (!people) return { hours, people: 0, unassignedHours: unassignedHours || undefined, otherTracked, shiftHours: kpiRates.shiftHours, source: pick('No cleaners scheduled or assigned yet.', 'Sin limpiadores programados ni asignados.') }
+      return { hours, people, unassignedHours: unassignedHours || undefined, otherTracked, shiftHours: kpiRates.shiftHours,
+        source: fromHb ? pick('Team = today\'s Homebase housekeeping shifts. Hours = P&L clean KPI ÷ $' + kpiRates.payPerHour + '/h, rev cleans only.', 'Equipo = turnos de hoy en Homebase.') : pick('Team = cleaners on today\'s Breezeway cleans (no Homebase shifts). Hours = P&L clean KPI ÷ $' + kpiRates.payPerHour + '/h, rev cleans only.', 'Equipo = limpiadores en Breezeway hoy (sin turnos en Homebase).') }
     })(),
     lang, tiles: { fixToday: fixUnits.size, hot: sameDay.length, cleans: cleans.length, unassigned: unassigned.length },
     doFirst, cleans: cleanCards, others, yesterday, coming, preheader: doFirst[0] ? `${doFirst[0].unit}: ${doFirst[0].action}${doFirst[0].who ? ` (${doFirst[0].who}${doFirst[0].time ? ', ' + doFirst[0].time : ''})` : ''}` : undefined, boardUrl: `${APP_URL}/day?market=${encodeURIComponent(market)}`,
