@@ -3,20 +3,21 @@
 // /mnt/project-files/team-briefs/redesign/options/broward-option-A-command-card.html; content rules:
 // /mnt/project-files/team-briefs/game-plan-v2-spec.md.
 //   black masthead (market, day, 3 tiles) → DO FIRST (3 cards) → CLEANS (a numbered table per cleaner) →
-//   MAINTENANCE & OTHERS (one run line per person) → FROM YESTERDAY → COMING UP → live board button.
+//   MAINTENANCE (one run line per person) → FROM YESTERDAY → COMING UP → live board button.
 // INLINE STYLES ONLY (the Gmail app drops <style> blocks). Pure and import-free so node tests load it
 // (lib/__tests__/game-plan-v2.test.mjs). Text arrives already cleaned (cleanText + the door-code mask); this
 // module only escapes it.
 
 export type Tone = 'red' | 'blue' | 'amber'
-export type DoFirst = { unit: string; action: string; tag: string; who?: string; time?: string; tone: Tone }
+export type DoFirst = { unit: string; action: string; tag: string; who?: string; time?: string; tone: Tone; fix?: boolean }
 export type CleanRow = { unit: string; hot?: boolean; time?: string }
-export type CleanCard = { name: string; rows: CleanRow[]; more?: number; note?: string }
+export type CleanCard = { name: string; rows: CleanRow[]; more?: number; note?: string; flag?: boolean }
 export type RunStop = { label: string; red?: boolean }
-export type OtherCard = { name: string; role: string; stops: RunStop[]; more?: number; note?: string }
+export type OtherCard = { name: string; role: string; stops: RunStop[]; more?: number; note?: string; flag?: boolean }
 export type OneLine = { lead: string; text: string; who?: string }
 export type PlanModel = {
   market: string
+  lang?: 'en' | 'es'
   dayEn: string; dayEs: string
   tiles: { fixToday: number; hot: number; cleans: number; unassigned: number }
   doFirst: DoFirst[]
@@ -39,6 +40,14 @@ const T = 'role="presentation" width="100%" cellspacing="0" cellpadding="0"'
 export function short(s: string, n = 8): string {
   const w = String(s || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean)
   return w.length <= n ? w.join(' ') : w.slice(0, n).join(' ').replace(/[,;:.\-–—]+$/, '') + '…'
+}
+/** Up to about `n` characters, cut at a word, with no ellipsis (Mia 12-11: two lines, not a clipped half line). */
+export function clip(s: string, n = 110): string {
+  const t = String(s || '').replace(/\s+/g, ' ').trim()
+  if (t.length <= n) return t
+  const cut = t.slice(0, n + 1)
+  const sp = cut.lastIndexOf(' ')
+  return (sp > n * 0.6 ? cut.slice(0, sp) : t.slice(0, n)).replace(/[,;:\-–—]+$/, '').trim()
 }
 /** "4:00 PM" → "4 PM"; "3:30 PM" stays. */
 export function hourOf(t: string): string {
@@ -70,7 +79,7 @@ export function runOf(stops: { unit: string; what?: string }[], firstUnits: Set<
   const seen = new Set<string>()
   const all: RunStop[] = []
   for (const s of stops) {
-    const label = [s.unit, s.what].filter(Boolean).join(' ')
+    const label = [s.unit, s.what].filter(Boolean).join(' · ')
     const k = label.toLowerCase()
     if (!k || seen.has(k)) continue
     seen.add(k)
@@ -87,30 +96,38 @@ export function planSubject(m: Pick<PlanModel, 'market' | 'tiles' | 'doFirst'>, 
 
 export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
   const t = m.tiles
-  const tile = (n: number, l1: string, l2: string, bg: string, fg: string) =>
-    `<td width="33%" valign="top" style="background:${bg};border-radius:12px;padding:12px 6px 10px;text-align:center"><div style="font-size:30px;line-height:32px;font-weight:800;color:${fg}">${n}</div><div style="font-size:13px;line-height:16px;font-weight:700;color:${fg};padding-top:4px">${l1}</div><div style="font-size:12px;line-height:15px;color:${fg};opacity:.8">${l2}</div></td>`
+  const es = m.lang === 'es'
+  const tile = (n: number, l1: string, l2: string, bg: string, fg: string, l3 = '') =>
+    `<td width="33%" valign="top" style="background:${bg};border-radius:12px;padding:12px 6px 10px;text-align:center"><div style="font-size:30px;line-height:32px;font-weight:800;color:${fg}">${n}</div><div style="font-size:13px;line-height:16px;font-weight:700;color:${fg};padding-top:4px">${l1}</div><div style="font-size:12px;line-height:15px;color:${fg};opacity:.8">${l2}</div>${l3 ? `<div style="font-size:11px;line-height:14px;color:${fg};opacity:.8;padding-top:3px;white-space:nowrap">${l3}</div>` : ''}</td>`
+  // Colour follows the value (Mia 12-11): grey at 0, red/amber only when there is something to do.
+  const GREY = ['#F2F4F7', '#475467']
   const cleansBad = t.unassigned > 0
   const masthead = `<tr><td style="padding:0"><table ${T} style="background:#000;border-radius:16px"><tr><td style="padding:18px 18px 6px">`
     + `<div style="font-size:11px;line-height:14px;letter-spacing:.14em;font-weight:700;color:${C.gold}">MORNING PLAN · PLAN DE LA MAÑANA</div>`
     + `<div style="font-size:28px;line-height:32px;font-weight:800;color:#fff;padding-top:4px">${esc(m.market)}</div>`
     + `<div style="font-size:14px;line-height:18px;color:#B8B8B8;padding-top:2px">${esc(m.dayEn)} · ${esc(m.dayEs)}</div>`
     + `</td></tr><tr><td style="padding:10px 10px 12px"><table role="presentation" width="100%" cellspacing="6" cellpadding="0"><tr>`
-    + tile(t.fixToday, 'fix today', 'arreglar hoy', C.redBg, C.red)
-    + tile(t.hot, '⚡ out &amp; in', 'sale y entra', C.amberBg, C.amber)
+    + (t.fixToday ? tile(t.fixToday, 'fix today', 'arreglar hoy', C.redBg, C.red) : tile(0, 'fix today', 'arreglar hoy', GREY[0], GREY[1]))
+    + (t.hot ? tile(t.hot, '⚡ out &amp; in', 'sale y entra', C.amberBg, C.amber) : tile(0, '⚡ out &amp; in', 'sale y entra', GREY[0], GREY[1]))
     + (cleansBad
-      ? tile(t.cleans, `${t.unassigned} no cleaner`, `${t.unassigned} sin asignar`, C.redBg, C.red)
-      : tile(t.cleans, 'cleans · all set', 'limpiezas', C.greenBg, C.green))
+      ? tile(t.unassigned, 'no cleaner', 'sin asignar', C.redBg, C.red, `of ${t.cleans} cleans · de ${t.cleans}`)
+      : tile(t.cleans, 'cleans, all set', 'limpiezas listas', C.greenBg, C.green))
     + `</tr></table></td></tr></table></td></tr>`
 
   const label = (txt: string, sub = '') => `<tr><td style="padding:22px 4px 8px"><div style="font-size:12px;line-height:16px;font-weight:800;letter-spacing:.1em;color:${C.ink}">${txt}</div>${sub ? `<div style="font-size:13px;line-height:18px;color:${C.muted}">${sub}</div>` : ''}</td></tr>`
   const card = (inner: string) => `<tr><td style="padding:0 0 8px"><table ${T} style="background:#fff;border-radius:12px"><tr>${inner}</tr></table></td></tr>`
+  // "No cleaner yet" / "No tech yet": amber bar + amber header so unassigned work stands out (Mia 12-11).
+  const flagBar = `<td width="4" style="background:${C.amber};border-radius:12px 0 0 12px">&nbsp;</td>`
+  const head = (name: string, right: string, flag?: boolean) => flag
+    ? `<div style="background:${C.amberBg};color:${C.amber};font-size:17px;line-height:22px;font-weight:800;padding:6px 10px;border-radius:8px;margin-bottom:6px">${name}${right ? ` <span style="font-size:13px;font-weight:600">${right}</span>` : ''}</div>`
+    : ''
   const toneOf = (x: Tone) => x === 'red' ? C.red : x === 'blue' ? C.blue : C.amber
 
   const doFirst = label('DO FIRST · PRIMERO') + (m.doFirst.length
     ? m.doFirst.map(d => card(`<td width="6" style="background:${toneOf(d.tone)};border-radius:12px 0 0 12px">&nbsp;</td><td style="padding:12px 14px">`
       + `<div style="font-size:11px;line-height:14px;font-weight:800;letter-spacing:.08em;color:${toneOf(d.tone)}">${esc(d.tag)}</div>`
       + `<div style="font-size:18px;line-height:23px;font-weight:800;padding-top:3px">${esc(d.unit)}</div>`
-      + `<div style="font-size:15px;line-height:20px;color:${C.body};padding-top:2px">${esc(d.action)}</div>`
+      + `<div style="font-size:15px;line-height:20px;color:${C.body};padding-top:2px">${esc(clip(d.action))}</div>`
       + (d.who || d.time ? `<div style="font-size:14px;line-height:19px;font-weight:700;color:${toneOf(d.tone)};padding-top:6px">→ ${esc([d.who, d.time].filter(Boolean).join(' · '))}</div>` : '')
       + `</td>`)).join('')
     : card(`<td width="6" style="background:${C.green};border-radius:12px 0 0 12px">&nbsp;</td><td style="padding:12px 14px"><div style="font-size:15px;line-height:20px;font-weight:700;color:${C.green}">Nothing urgent. Run the list. · Nada urgente.</div></td>`))
@@ -119,13 +136,14 @@ export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
     + `<td style="padding:9px 0;border-top:1px solid ${C.line};font-size:16px;line-height:20px;font-weight:600;color:${C.ink}">${esc(r.unit)}</td>`
     + `<td align="right" style="padding:9px 0;border-top:1px solid ${C.line}">${r.hot
       ? `<span style="display:inline-block;background:${C.amberBg};color:${C.amber};font-size:13px;font-weight:800;padding:3px 9px;border-radius:999px">⚡ ${esc(hourOf(r.time || '4:00 PM'))}</span>`
-      : `<span style="font-size:13px;color:${C.faint}">later</span>`}</td></tr>`
+      : `<span style="font-size:13px;color:${C.faint}">${es ? 'después' : 'later'}</span>`}</td></tr>`
   const cleans = m.cleans.length
-    ? label('CLEANS · LIMPIEZAS', 'In order. ⚡ = guest arrives today, clean it first.')
+    ? label('CLEANS · LIMPIEZAS', es ? 'En orden. ⚡ = llega huésped hoy, limpiar primero.' : 'In order. ⚡ = guest arrives today, clean it first.')
       + m.cleans.map(c => {
         const hot = c.rows.filter(r => r.hot).length
         const total = c.rows.length + (c.more || 0)
-        return card(`<td style="padding:12px 14px"><table ${T}><tr><td style="font-size:17px;line-height:22px;font-weight:800;padding-bottom:6px">${esc(c.name)}</td><td align="right" style="font-size:13px;color:${C.muted};padding-bottom:6px">${total}${hot ? ` · <b style="color:${C.amber}">${hot} ⚡</b>` : ''}</td></tr></table>`
+        const right = `${total}${hot ? ` · <b style="color:${C.amber}">${hot} ⚡</b>` : ''}`
+        return card((c.flag ? flagBar : '') + `<td style="padding:12px 14px">` + (c.flag ? head(esc(c.name), right, true) : `<table ${T}><tr><td style="font-size:17px;line-height:22px;font-weight:800;padding-bottom:6px">${esc(c.name)}</td><td align="right" style="font-size:13px;color:${C.muted};padding-bottom:6px">${right}</td></tr></table>`)
           + `<table ${T}>${c.rows.map((r, i) => row(i + 1, r)).join('')}</table>`
           + (c.more ? `<div style="font-size:14px;line-height:19px;color:${C.muted};padding-top:8px">+${c.more} more on the live board</div>` : '')
           + (c.note ? `<div style="font-size:14px;line-height:19px;color:${C.amber};padding-top:8px">📝 ${esc(c.note)}</div>` : '')
@@ -134,8 +152,8 @@ export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
     : ''
 
   const others = m.others.length
-    ? label('MAINTENANCE &amp; OTHERS · MANTENIMIENTO Y OTROS')
-      + m.others.map(p => card(`<td style="padding:12px 14px"><div style="font-size:17px;line-height:22px;font-weight:800">${esc(p.name)} <span style="font-size:12px;font-weight:600;color:${C.muted}">${esc(p.role)}</span></div>`
+    ? label('MAINTENANCE · MANTENIMIENTO')
+      + m.others.map(p => card((p.flag ? flagBar : '') + `<td style="padding:12px 14px">` + (p.flag ? head(esc(p.name), esc(p.role), true) : `<div style="font-size:17px;line-height:22px;font-weight:800">${esc(p.name)} <span style="font-size:12px;font-weight:600;color:${C.muted}">${esc(p.role)}</span></div>`)
         + (p.stops.length ? `<div style="font-size:15px;line-height:23px;padding-top:4px">${p.stops.map(s => s.red ? `<span style="color:${C.red};font-weight:800">${esc(s.label)}</span>` : esc(s.label)).join(' → ')}${p.more ? ` <span style="color:${C.muted}">+${p.more}</span>` : ''}</div>` : '')
         + (p.note ? `<div style="font-size:14px;line-height:19px;color:${C.amber};padding-top:6px">📝 ${esc(p.note)}</div>` : '')
         + `</td>`)).join('')

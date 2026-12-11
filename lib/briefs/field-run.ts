@@ -19,7 +19,7 @@ import { translator, type BriefLang } from '@/lib/brief-lang'
 import { cleanText } from '@/lib/api-v1-text'
 import { recapSection, recapTaskIds, dayBefore, noCodes, type RecapRow } from './field-recap'
 import { inputsOf, techOrder, cleanOrder, runNotesFor, type Stop } from './game-plan'
-import { renderPlan, planSubject, pickDoFirst, doFirstUnits, runOf, short, hourOf, type DoFirst, type OneLine, type CleanCard, type OtherCard, type PlanModel } from './game-plan-v2'
+import { renderPlan, planSubject, pickDoFirst, doFirstUnits, runOf, short, clip, hourOf, type DoFirst, type OneLine, type CleanCard, type OtherCard, type PlanModel } from './game-plan-v2'
 import { guestsToKnow, guestTags, isGuestToKnow, type GuestFlag } from './guests'
 import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, dayShape, footer, fit, pill, cleanTitle, crewOf, unitShort, personName, crewNote, isOfficeLike, type Line, cleanOverview } from './ui'
 
@@ -311,23 +311,23 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     const lab = str(x.label)
     const safety = SAFE.test(lab + ' ' + x.text)
     const owner = /owner|vip|propiet|dueñ/i.test(lab + ' ' + x.text)
-    cands.push({ unit: x.unit || short(lab || pick('Today', 'Hoy'), 3), tag: safety ? '⚠️ SAFETY · SEGURIDAD' : owner ? 'OWNER · DUEÑO' : 'TODAY · HOY', action: short(x.text, 10), who: x.person, time: x.when, tone: safety || /risk|riesgo/i.test(lab) ? 'red' : owner ? 'blue' : 'amber' })
+    cands.push({ unit: x.unit || short(lab || pick('Today', 'Hoy'), 3), tag: safety ? '⚠️ SAFETY · SEGURIDAD' : owner ? 'OWNER · DUEÑO' : 'TODAY · HOY', action: clip(rd(x.text)), who: x.person, time: x.when, fix: safety, tone: safety || /risk|riesgo/i.test(lab) ? 'red' : owner ? 'blue' : 'amber' })
   }
   for (const e of exceptions) {
     if (ALREADY.test(str(e.kind) + ' ' + str(e.detail))) continue
     const lab = excLabel(e)
     if (lab === pick('GUEST IN UNIT', 'HUÉSPED DENTRO')) continue
     const noClean = lab === pick('NO CLEAN BOOKED', 'SIN LIMPIEZA')
-    cands.push({ unit: unitShort(str(e.unit)), tag: noClean ? 'NO CLEAN BOOKED · SIN LIMPIEZA' : 'CHECK · REVISAR', action: noClean ? pick('Book a clean before the guest arrives.', 'Programar limpieza antes del huésped.') : short(rd(e.action || e.detail), 8), tone: noClean ? 'red' : 'amber' })
+    cands.push({ unit: unitShort(str(e.unit)), tag: noClean ? 'NO CLEAN BOOKED · SIN LIMPIEZA' : 'CHECK · REVISAR', action: noClean ? pick('Book a clean before the guest arrives.', 'Programar limpieza antes del huésped.') : clip(rd(e.action || e.detail)), tone: noClean ? 'red' : 'amber' })
   }
   if (inHouse.length) cands.push({ unit: units(inHouse), tag: 'GUEST INSIDE · HUÉSPED DENTRO', action: pick('Message the guest before anyone enters.', 'Avisar al huésped antes de entrar.'), tone: 'amber' })
-  for (const o of lateWork.slice(0, 4)) cands.push({ unit: unitShort(o.unit), tag: arrLids.has(o.lid) ? arrTag(o.lid) : 'LATE · ATRASADO', action: `${short(rd(cleanTitle(o.task, lang)), 5)} · ${o.late} ${o.late === 1 ? pick('day late', 'día tarde') : pick('days late', 'días tarde')}`, who: /UNASSIGNED/.test(o.assignee) ? YOU : personName(first(o.lead || o.assignee)), tone: arrLids.has(o.lid) ? 'red' : 'amber' })
+  for (const o of lateWork.slice(0, 4)) cands.push({ unit: unitShort(o.unit), tag: arrLids.has(o.lid) ? arrTag(o.lid) : 'LATE · ATRASADO', action: `${clip(rd(cleanTitle(o.task, lang)), 70)} · ${o.late} ${o.late === 1 ? pick('day late', 'día tarde') : pick('days late', 'días tarde')}`, who: /UNASSIGNED/.test(o.assignee) ? YOU : personName(first(o.lead || o.assignee)), tone: arrLids.has(o.lid) ? 'red' : 'amber' })
   // Guests in house with an open problem fold in here (239's own section is gone): arrivals today first.
   for (const g of glitches.slice().sort((a, b) => (arrLids.has(str(b.listingId)) ? 1 : 0) - (arrLids.has(str(a.listingId)) ? 1 : 0))) {
     const lid = str(g.listingId)
     const safety = SAFE.test(str(g.overview))
     const tech = maintOpen.find(o => o.lid === lid && !/UNASSIGNED/.test(o.assignee))
-    cands.push({ unit: unitShort(str(g.unit)), tag: safety ? '⚠️ SAFETY · SEGURIDAD' : arrLids.has(lid) ? arrTag(lid) : 'GUEST ISSUE · PROBLEMA', action: short(rd(cleanOverview(g.overview)), 8) || pick('Fix the open guest issue.', 'Resolver el problema del huésped.'), who: tech ? personName(first(tech.lead || tech.assignee)) : undefined, time: arrLids.has(lid) ? pick('before', 'antes de') + ' ' + hourOf(timeOf(lid)) : undefined, tone: safety || arrLids.has(lid) || !vacantLids.has(lid) ? 'red' : 'amber' })
+    cands.push({ unit: unitShort(str(g.unit)), tag: safety ? '⚠️ SAFETY · SEGURIDAD' : arrLids.has(lid) ? arrTag(lid) : 'GUEST ISSUE · PROBLEMA', action: clip(rd(cleanOverview(g.overview))) || pick('Fix the open guest issue.', 'Resolver el problema del huésped.'), fix: true, who: tech ? personName(first(tech.lead || tech.assignee)) : undefined, time: arrLids.has(lid) ? pick('before', 'antes de') + ' ' + hourOf(timeOf(lid)) : undefined, tone: safety || arrLids.has(lid) || !vacantLids.has(lid) ? 'red' : 'amber' })
   }
   for (const a of vipArr) {
     const lid = str(a.listingId)
@@ -337,7 +337,9 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   }
   // Safety first, then arrivals at risk, then the rest, keeping 239's order inside each.
   const rankDo = (d: DoFirst) => /SAFETY/.test(d.tag) ? 0 : d.tone === 'red' ? 1 : d.tone === 'blue' ? 2 : 3
+  // Red is for Safety only (Mia 12-11): arrivals at risk keep their rank but show amber, like "No cleaner".
   const doFirst = pickDoFirst(cands.map((c, i) => ({ c, i })).sort((a, b) => rankDo(a.c) - rankDo(b.c) || a.i - b.i).map(x => x.c), 3)
+    .map(d => ({ ...d, tone: (/SAFETY/.test(d.tag) ? 'red' : d.tone === 'red' ? 'amber' : d.tone) as DoFirst['tone'] }))
   const firstUnits = doFirstUnits(doFirst)
 
   // ---- FROM YESTERDAY: the supervisor recap's open follow-ups not already in DO FIRST ----
@@ -358,19 +360,19 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const noteFor = (n: string, fallback = '') => { const ns = runNotesFor(n, notes); ns.forEach(x => used.add(x)); return ns[0] ? short((ns[0].unit ? ns[0].unit + ': ' : '') + ns[0].text, 10) : fallback }
   const CAP = 8
   const cleanCards: CleanCard[] = []
-  const cleanCard = (name: string, list: Clean[], note = '') => {
+  const cleanCard = (name: string, list: Clean[], note = '', flag = false) => {
     const rows = cleanOrder(list.map(c => ({ unit: unitShort(c.unit), hot: c.sameDayArrival && c.state !== 'done', done: c.state === 'done', lid: c.lid } as Stop & { lid: string }))).filter(s => !s.done)
       .map(s => ({ unit: s.unit, hot: !!s.hot, time: s.hot ? timeOf((s as any).lid) : undefined }))
     if (!rows.length) return
-    cleanCards.push({ name, rows: rows.slice(0, CAP), more: Math.max(0, rows.length - CAP), note: noteFor(name, note) || undefined })
+    cleanCards.push({ name, rows: rows.slice(0, CAP), more: Math.max(0, rows.length - CAP), note: noteFor(name, note) || undefined, flag: flag || undefined })
   }
-  if (unassigned.length) cleanCard(pick('No cleaner yet · Sin asignar', 'Sin asignar · No cleaner yet'), unassigned)
+  if (unassigned.length) cleanCard(pick('No cleaner yet · Sin asignar', 'Sin asignar · No cleaner yet'), unassigned, '', true)
   for (const n of personOrder) {
     const off = onShift.size && !shiftOf(n) && !isTech(n) && !/superv|inspect/.test(dept(n)) && !isOffice(n) ? pick('Not on the schedule: confirm.', 'No está en el horario: confirmar.') : ''
     cleanCard(n, cleansByPerson[n], off)
   }
   const others: OtherCard[] = []
-  const addOther = (name: string, role: string, stops: { unit: string; what?: string }[], note = '') => { const r = runOf(stops, firstUnits, 5); others.push({ name, role, stops: r.stops, more: r.more, note: noteFor(name, note) || undefined }) }
+  const addOther = (name: string, role: string, stops: { unit: string; what?: string }[], note = '', flag = false) => { const r = runOf(stops, firstUnits, 5); others.push({ name, role, stops: r.stops, more: r.more, note: noteFor(name, note) || undefined, flag: flag || undefined }) }
   // strips, runners and other housekeeping work (people with no cleans)
   for (const n of Object.keys(byPerson).filter(n => !/superv|inspect/.test(dept(n)) && !cleansByPerson[n]).sort()) {
     const jobs = byPerson[n]
@@ -380,13 +382,13 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const techBy: Record<string, Stop[]> = {}
   const techNone: Stop[] = []
   for (const o of maintOpen) {
-    const stop: Stop = { unit: unitShort(o.unit), what: short(rd(cleanTitle(o.task, lang)), 2).replace(/…$/, ''), guestIn: !vacantLids.has(o.lid), arrivalToday: arrLids.has(o.lid), late: o.late || 0, guestReported: !!(o as any).guestReported, hot: arrLids.has(o.lid) }
+    const stop: Stop = { unit: unitShort(o.unit), what: (w => /^[A-Z][a-z]/.test(w) ? w.charAt(0).toLowerCase() + w.slice(1) : w)(clip(rd(cleanTitle(o.task, lang)), 40)), guestIn: !vacantLids.has(o.lid), arrivalToday: arrLids.has(o.lid), late: o.late || 0, guestReported: !!(o as any).guestReported, hot: arrLids.has(o.lid) }
     if (/UNASSIGNED/.test(o.assignee)) { techNone.push(stop); continue }
     const n = personName(first(o.lead || o.assignee))
     ;(techBy[n] = techBy[n] || []).push(stop)
   }
   for (const n of Object.keys(techBy).sort()) addOther(n, 'Maintenance / Mantenimiento', techOrder(techBy[n]))
-  if (techNone.length) addOther(pick('No tech yet', 'Sin técnico'), 'Maintenance / Mantenimiento', techOrder(techNone))
+  if (techNone.length) addOther(pick('No tech yet', 'Sin técnico'), 'Maintenance / Mantenimiento', techOrder(techNone), '', true)
   // supervisors and inspectors: today's arrival checks and their board jobs
   const inspBy: Record<string, { unit: string; what?: string }[]> = {}
   for (const i of autoInsp.filter(i => str(i.check_in) <= today)) for (const n of (i.assignees?.length ? i.assignees : [])) (inspBy[personName(first(n))] = inspBy[personName(first(n))] || []).push({ unit: unitShort(str(i.unit_name)) })
@@ -408,16 +410,20 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
 
   // ---- tiles, day, subject, render ----
   const fixLids = new Set<string>(Array.from(arrLids).filter(l => maintLids.has(l) || glitchLids.has(l)))
+  // "fix today" agrees with DO FIRST (Mia 12-11): arrival units with a repair or guest issue, plus every fix in DO FIRST, by unit.
+  const fixUnits = new Set<string>(doFirstUnits(doFirst.filter(d => d.fix)))
+  for (const o of maintOpen) if (fixLids.has(o.lid)) fixUnits.add(unitShort(o.unit).toLowerCase())
+  for (const g of glitches) if (fixLids.has(str(g.listingId))) fixUnits.add(unitShort(str(g.unit)).toLowerCase())
   const dt = new Date(today + 'T12:00:00Z')
   const ES_D = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'], ES_M = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
   const EN_D = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], EN_M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
   const wd = dt.getUTCDay(), dd = dt.getUTCDate(), mm = dt.getUTCMonth()
   const model: PlanModel = {
     market, dayEs: `${ES_D[wd]} ${dd} ${ES_M[mm]}`, dayEn: `${EN_D[wd]} ${EN_M[mm]} ${dd}`,
-    tiles: { fixToday: fixLids.size, hot: sameDay.length, cleans: cleans.length, unassigned: unassigned.length },
+    lang, tiles: { fixToday: fixUnits.size, hot: sameDay.length, cleans: cleans.length, unassigned: unassigned.length },
     doFirst, cleans: cleanCards, others, yesterday, coming, preheader: doFirst[0] ? `${doFirst[0].unit}: ${doFirst[0].action}${doFirst[0].who ? ` (${doFirst[0].who}${doFirst[0].time ? ', ' + doFirst[0].time : ''})` : ''}` : undefined, boardUrl: `${APP_URL}/day?market=${encodeURIComponent(market)}`,
   }
   const html = renderPlan(model, esc)
   const subject = planSubject(model, lang === 'es' ? `${ES_D[wd].slice(0, 3)} ${dd}` : `${EN_D[wd]} ${dd}`)
-  return { subject, html, words: words(html), counts: { cleans: cleans.length, sameDay: sameDay.length, unassigned: unassigned.length, arrivals: arrivals.length, departures: departures.length, priorities: doFirst.length, inspections: inspToday, vip: vipArr.length, fixToday: fixLids.size } }
+  return { subject, html, words: words(html), counts: { cleans: cleans.length, sameDay: sameDay.length, unassigned: unassigned.length, arrivals: arrivals.length, departures: departures.length, priorities: doFirst.length, inspections: inspToday, vip: vipArr.length, fixToday: fixUnits.size } }
 }
