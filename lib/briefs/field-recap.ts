@@ -11,11 +11,22 @@ export type RecapItem = { text: string; unit?: string; bw_task_id?: string | num
 export type RecapRow = { followups?: RecapItem[] | null; done?: RecapItem[] | null; coming?: RecapItem[] | null; note?: string | null }
 export type RecapLine = { tone?: 'red' | 'amber' | 'green' | 'none'; html: string; sub?: string }
 
-/** A door code after "code", "código", "pin" or "#" never reaches an email: its digits become dots. */
+/**
+ * Second layer under cleanText (the shared redactor, passed in as `redact`): any 4 to 8 digits within a few words
+ * after a door word (code, código, clave, pin, door, lock, lockbox, gate, keypad, combo), or right before "#",
+ * become dots. Overmasks on purpose ("code for 1406 is 4821" hides both); "unit 1406, 3 towels" stays.
+ */
 export function noCodes(s: string): string {
-  return String(s || '').replace(/((?:door\s*)?(?:codes?|c[oó]digos?|pin|#)\s*(?:is|es|:|=)?\s*)(\d{4,8})\b/gi, (_m, pre) => pre + '••••')
+  let out = String(s || '').replace(/\b(\d{4,8})\s*#/g, '••••#')
+  out = out.replace(/(\b(?:door|codes?|c[oó]digos?|clave|pin|lock(?:box)?|gate|keypad|combo|#)[^.;\n]{0,30})/gi, m => m.replace(/\b\d{4,8}\b/g, '••••'))
+  return out
 }
-const clean = (s: any, max = 280) => noCodes(String(s == null ? '' : s).replace(/\s+/g, ' ').trim()).slice(0, max)
+let redactFn: ((s: string) => string | null) | null = null
+const clean = (s: any, max = 280) => {
+  let t = String(s == null ? '' : s).replace(/\s+/g, ' ').trim()
+  if (redactFn) t = String(redactFn(t) ?? '')
+  return noCodes(t).slice(0, max)
+}
 const isClosed = (status: string) => /finish|complet|closed|cancel|done/i.test(String(status || ''))
 const items = (v: any): RecapItem[] => (Array.isArray(v) ? v : []).filter((x: any) => x && typeof x.text === 'string' && x.text.trim())
 
@@ -30,10 +41,12 @@ export function recapTaskIds(row: RecapRow | null): string[] {
 export type RecapSection = { lines: RecapLine[]; extra: number; closedOvernight: number; doneLine: string; comingLine: string; note: string }
 /**
  * The section's content. `status` maps a Breezeway task id to its status now. Follow-ups whose task is now closed
- * drop off; at most `cap` follow-ups show, the rest is a count. Done and Coming up are one line each.
+ * drop off; at most `cap` follow-ups show, the rest is a count. Done and Coming up are one line each. `redact` is
+ * lib/api-v1-text cleanText in the app (not importable from node tests), run before noCodes.
  */
-export function recapSection(row: RecapRow | null, status: Record<string, string>, esc: (s: string) => string, cap = 6): RecapSection | null {
+export function recapSection(row: RecapRow | null, status: Record<string, string>, esc: (s: string) => string, cap = 6, redact?: (s: string) => string | null): RecapSection | null {
   if (!row) return null
+  redactFn = redact || null
   const open: RecapItem[] = []
   let closedOvernight = 0
   for (const x of items(row.followups)) {
@@ -41,7 +54,7 @@ export function recapSection(row: RecapRow | null, status: Record<string, string
     if (st && isClosed(st)) { closedOvernight++; continue }
     open.push(x)
   }
-  const lines: RecapLine[] = open.slice(0, cap).map(x => ({ tone: 'amber', html: (x.unit ? `<b>${esc(clean(x.unit, 40))}</b> — ` : '') + esc(clean(x.text)) }))
+  const lines: RecapLine[] = open.slice(0, cap).map(x => { const u = x.unit ? clean(x.unit, 40) : ''; return { tone: 'amber' as const, html: (u ? `<b>${esc(u)}</b> — ` : '') + esc(clean(x.text)) } })
   const join = (xs: RecapItem[]) => xs.map(x => (x.unit ? clean(x.unit, 40) + ': ' : '') + clean(x.text, 160)).join(' · ')
   const doneLine = join(items(row.done).slice(0, 6))
   const comingLine = join(items(row.coming).slice(0, 4))

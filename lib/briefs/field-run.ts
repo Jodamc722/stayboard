@@ -16,6 +16,7 @@ import { upcomingAutoInspections } from '@/lib/auto-inspections'
 import { getNoService, skipsInspectionsIn } from '@/lib/no-service'
 import { getShifts, nameMatches } from '@/lib/homebase'
 import { translator, type BriefLang } from '@/lib/brief-lang'
+import { cleanText } from '@/lib/api-v1-text'
 import { recapSection, recapTaskIds, dayBefore, type RecapRow } from './field-recap'
 import { guestsToKnow, guestTags, isGuestToKnow, type GuestFlag } from './guests'
 import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, dayShape, footer, fit, pill, cleanTitle, crewOf, unitShort, personName, crewNote, isOfficeLike, type Line } from './ui'
@@ -51,7 +52,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     const st = await Promise.resolve(supabaseAdmin().from('breezeway_tasks_sync').select('id,status').in('id', recapIds)).then(r => (r.data || []) as any[]).catch(() => [] as any[])
     for (const x of st) recapStatus[str(x.id)] = str(x.status)
   }
-  const recap = recapSection(recapRow, recapStatus, esc)
+  const recap = recapSection(recapRow, recapStatus, esc, 6, cleanText)
   const recapHtml = recap ? block(pick('Yesterday — what needs follow-up', 'Ayer — pendientes'),
     (recap.lines.length ? recap.lines.map(l => `<p style="margin:6px 0 0;font-size:13px;line-height:1.45">${l.html}</p>`).join('') : `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${pick('Nothing left open from yesterday.', 'Nada pendiente de ayer.')}</span></p>`)
     + (recap.extra ? `<p style="margin:6px 0 0;font-size:12px;${T.muted}">+${recap.extra} ${pick('more on the board', 'más en el tablero')}</p>` : '')

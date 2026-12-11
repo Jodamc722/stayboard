@@ -15,3 +15,4 @@ create table if not exists public.field_run_recaps (
 );
 alter table public.field_run_recaps enable row level security;
 -- no policies: only the service role reads or writes it
+revoke all on public.field_run_recaps from anon, authenticated;
