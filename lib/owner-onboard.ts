@@ -1,7 +1,6 @@
 import { NEED_ITEMS } from './need-list'
 import { greetingName } from './onboard-intake-review'
 import { homeWhere } from './owner-onboard-where'
-import { welcomeHtml } from './owner-welcome-email'
 // OWNER ONBOARDING, FROM SCRATCH (Jon, 2026-11-12: "a simple onboarding process for owners… it's been very
 // clunky in the past… start fresh"). One link per owner:
 //   1. The team makes a link for an owner (customized: greeting, contact, what to ask) and can attach it to a
@@ -63,8 +62,6 @@ export type OOCustom = {
 // welcome email and on the owner's page once there is one at this path.
 export const DEFAULT_GM: OOPerson = { name: 'Jon McGill', role: 'General Manager', phone: '(954) 391-2116', email: 'jon@stay-hospitality.com', photo: '' }
 /** A link's GM card, with anything it was saved without (phone, photo) filled from today's default for the same person. */
-/** The onboarding phone setting (oo_settings.phone) over the signer's own number, when it is set. */
-export const withPhone = <T extends { custom: OOCustom }>(r: T, phone: string | null | undefined): T => (phone && phone.trim() ? { ...r, custom: { ...r.custom, gm: { ...r.custom.gm, phone: phone.trim() }, contact: r.custom.contact ? { ...r.custom.contact, phone: phone.trim() } : r.custom.contact } } : r)
 export const gmOf = (gm: OOPerson): OOPerson => (gm?.email && gm.email.toLowerCase() === DEFAULT_GM.email ? { ...gm, phone: gm.phone || DEFAULT_GM.phone, photo: gm.photo || DEFAULT_GM.photo } : gm)
 export const DEFAULT_SALES: OOPerson = { name: 'Nick Carline', role: 'Business Development', phone: '(651) 200-8283', email: 'nicholas@stay-hospitality.com', photo: '/deck-img/nick-carline.jpg' }
 
@@ -77,8 +74,7 @@ export const DEFAULT_SALES: OOPerson = { name: 'Nick Carline', role: 'Business D
  * and what happens after, including that the link to book the hour-long onboarding call arrives on its own once the
  * photos and the listing are done. The owner's private sign-in still goes in its own email, to them alone.
  */
-/** The welcome: `body` is the plain-text part, `html` the designed email (lib/owner-welcome-email, Jon 2026-12-11). */
-export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOHome | null; more?: OOHome[] }, link: string, callLink = '', copied = true): { subject: string; body: string; html: string } {
+export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOHome | null; more?: OOHome[] }, link: string, callLink = '', copied = true): { subject: string; body: string } {
   // FROM THE GM ONLY (Jon, 2026-12-11): there is no from-sales version any more.
   const c = r.custom, gm = gmOf(c.gm)
   // "Dr Sam Rivera" is greeted "Dr Rivera", never "Dr" (Jon, 2026-12-10).
@@ -98,7 +94,6 @@ export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOH
   const team = copied ? ' The people copied on this email are working on your home with me, so a reply-all reaches all of us.' : ''
   return {
     subject: 'Welcome to Stay Hospitality: your first steps',
-    html: welcomeHtml({ first, home: w.many ? w.ownerWhere : home, many: w.many, callLink, joinLink: link, copied, gm: { name: gm.name, role: gmRole, phone: gm.phone || '', email: gm.email || '' } }),
     body: `Hi ${first},\n\n${welcome}\n\nI'm ${gm.name}, ${gmRole}. My team and I will take your home from signed agreement to its first guest, and I'm your point of contact the whole way.${team}\n\n${call}\n\n${signIn}\n\n${after}\n\nIf you have a question at any point, reply here${gm.phone ? ' or call me at ' + gm.phone : ''}. I look forward to working with you.\n\nBest regards,\n${sig(gm)}`,
   }
 }

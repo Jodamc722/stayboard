@@ -25,22 +25,17 @@ export const OO_SETTINGS = 'oo_settings'
 export type OOSettings = { to: string[]; cc: string[]; replyTo: string; vendorTo: string[]; vendorCc: string[]; teamCc: string[]; /** who is asked to walk a new unit and count what is there */ walkTo: string[]
   /** WHO IS COPIED ON THE OWNER'S WELCOME (Jon, 2026-12-11, via Sales: Jon chooses without code). The market's supervisor
    *  is added by the unit's area on top. Unset: the intro team plus teamCc, as the desk's Send has always copied. */
-  welcomeCc: string[]
-  /** ONE PHONE NUMBER ON EVERY ONBOARDING EMAIL (welcome, portal, sign-in, reminders; 2026-12-11). '' = each email keeps
-   *  the signer's own number, as before. */
-  phone: string }
-export const OO_SETTINGS_DEFAULT: OOSettings = { phone: '', welcomeCc: INTRO_TEAM.slice(), to: ['bethany@stay-hospitality.com'], cc: ['bernadette@stay-hospitality.com', 'jon@stay-hospitality.com'], replyTo: 'jon@stay-hospitality.com', walkTo: ['roberto@stay-hospitality.com', 'karla@stay-hospitality.com'], teamCc: ['bernadette@stay-hospitality.com', 'bethany@stay-hospitality.com', 'roberto@stay-hospitality.com', 'karla@stay-hospitality.com'], vendorTo: [], vendorCc: ['jon@stay-hospitality.com', 'roberto@stay-hospitality.com'] }
+  welcomeCc: string[] }
+export const OO_SETTINGS_DEFAULT: OOSettings = { welcomeCc: INTRO_TEAM.slice(), to: ['bethany@stay-hospitality.com'], cc: ['bernadette@stay-hospitality.com', 'jon@stay-hospitality.com'], replyTo: 'jon@stay-hospitality.com', walkTo: ['roberto@stay-hospitality.com', 'karla@stay-hospitality.com'], teamCc: ['bernadette@stay-hospitality.com', 'bethany@stay-hospitality.com', 'roberto@stay-hospitality.com', 'karla@stay-hospitality.com'], vendorTo: [], vendorCc: ['jon@stay-hospitality.com', 'roberto@stay-hospitality.com'] }
 const emails = (v: any) => (Array.isArray(v) ? v : String(v || '').split(/[,;\s]+/)).map((x: any) => String(x || '').trim().toLowerCase()).filter((x: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)).slice(0, 10)
 /** Until Jon sets the list: exactly who the welcome has copied so far (the intro team plus the team on every email). */
 const welcomeDefault = (team: string[]) => Array.from(new Set([...INTRO_TEAM, ...team].map(x => x.toLowerCase())))
 export async function readOOSettings(): Promise<OOSettings> {
   const r: any = await getSettingFresh<any>(OO_SETTINGS, null)
   if (!r) return { ...OO_SETTINGS_DEFAULT, welcomeCc: welcomeDefault(OO_SETTINGS_DEFAULT.teamCc) }
-  return { to: emails(r.to).length ? emails(r.to) : OO_SETTINGS_DEFAULT.to, cc: emails(r.cc), replyTo: emails([r.replyTo])[0] || OO_SETTINGS_DEFAULT.replyTo, teamCc: r.teamCc == null ? OO_SETTINGS_DEFAULT.teamCc : emails(r.teamCc), walkTo: r.walkTo == null ? OO_SETTINGS_DEFAULT.walkTo : emails(r.walkTo), vendorTo: emails(r.vendorTo), vendorCc: r.vendorCc == null ? OO_SETTINGS_DEFAULT.vendorCc : emails(r.vendorCc), welcomeCc: r.welcomeCc == null ? welcomeDefault(r.teamCc == null ? OO_SETTINGS_DEFAULT.teamCc : emails(r.teamCc)) : emails(r.welcomeCc), phone: cleanPhone(r.phone) }
+  return { to: emails(r.to).length ? emails(r.to) : OO_SETTINGS_DEFAULT.to, cc: emails(r.cc), replyTo: emails([r.replyTo])[0] || OO_SETTINGS_DEFAULT.replyTo, teamCc: r.teamCc == null ? OO_SETTINGS_DEFAULT.teamCc : emails(r.teamCc), walkTo: r.walkTo == null ? OO_SETTINGS_DEFAULT.walkTo : emails(r.walkTo), vendorTo: emails(r.vendorTo), vendorCc: r.vendorCc == null ? OO_SETTINGS_DEFAULT.vendorCc : emails(r.vendorCc), welcomeCc: r.welcomeCc == null ? welcomeDefault(r.teamCc == null ? OO_SETTINGS_DEFAULT.teamCc : emails(r.teamCc)) : emails(r.welcomeCc) }
 }
-/** A phone number as typed, trimmed: digits, spaces, ( ) - + . only, at most 30 characters. */
-export const cleanPhone = (v: unknown) => String(v ?? '').replace(/[^\d\s()+.\-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30)
-export async function saveOOSettings(v: any, by: string | null) { const s = { to: emails(v?.to), cc: emails(v?.cc), replyTo: emails([v?.replyTo])[0] || '', vendorTo: emails(v?.vendorTo), vendorCc: emails(v?.vendorCc), teamCc: emails(v?.teamCc), walkTo: emails(v?.walkTo), ...(v?.welcomeCc != null ? { welcomeCc: emails(v.welcomeCc) } : {}), ...(v?.phone != null ? { phone: cleanPhone(v.phone) } : {}) }; await setSetting(OO_SETTINGS, s, by); return readOOSettings() }
+export async function saveOOSettings(v: any, by: string | null) { const s = { to: emails(v?.to), cc: emails(v?.cc), replyTo: emails([v?.replyTo])[0] || '', vendorTo: emails(v?.vendorTo), vendorCc: emails(v?.vendorCc), teamCc: emails(v?.teamCc), walkTo: emails(v?.walkTo), ...(v?.welcomeCc != null ? { welcomeCc: emails(v.welcomeCc) } : {}) }; await setSetting(OO_SETTINGS, s, by); return readOOSettings() }
 
 const esc = (s: string) => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c])
 /** ONE WAY OUT FOR EVERY ONBOARDING EMAIL: from the connected Google mailbox first (the handoff always went this way),

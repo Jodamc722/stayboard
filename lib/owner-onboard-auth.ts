@@ -145,13 +145,12 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
   const link = origin.replace(/\/$/, '') + '/join/' + r.code + (token ? '?k=' + token : '')
   const first = (who.name || '').split(' ')[0] || 'there'
   // one unit, or all of them (Jon, 2026-12-09: TVLTL's 9 units came out as "Surfside, Unit Surfside 1")
-  // ONE PHONE NUMBER (oo_settings.phone, 2026-12-11): when it is set, every onboarding email gives it
-  const ooPhone = (await readOOSettings().catch(() => null))?.phone || ''
-  const w = homeWhere(r), gm = ooPhone ? { ...gmOf(r.custom.gm), phone: ooPhone } : gmOf(r.custom.gm), home = w.ownerSubject
+  const w = homeWhere(r), gm = gmOf(r.custom.gm), home = w.ownerSubject
   const paperOnly = !!r.custom.paperworkOnly
   // where the paperwork-only owner's homes are, said once: "Surfside" for 9 homes, "Surfside 1" for one
   const paperPlace = w.many ? w.place : w.where
   const site = origin.replace(/\/$/, '')
+  const portal = site.replace(/^https?:\/\//, '') + '/portal'
   const gmFirst = (gm.name || '').split(' ')[0] || 'our team'
   // "your home at Surfside 1" · "your homes at Surfside (9 units)"
   // to owners, homes (Hospitality): "for your 9 homes at Surfside" · "at Surfside 1"
@@ -196,7 +195,7 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
   const html = stayEmail({
     origin: site, preheader: copy.pre, eyebrow: copy.eyebrow, heading: copy.heading, paragraphs: copy.paragraphs, list: copy.list, lead: copy.lead,
     cta: { label: copy.cta, url: link },
-    ctaNote: shared ? (needsPrivate ? `${kind === 'invite' && paperOnly ? 'Your private sign-in link is on its way in a separate email, for your security.' : 'For your security, your private sign-in link arrives in a separate email sent only to you.'} Use it the first time to create your password. After that, sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a> with your email and password.` : `Sign in with your email and password. If you have forgotten it, the sign-in page can email you a new link.`) : setup ? `This button opens your portal whenever you need it, until you create your password. After that, sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a> with your email and password.` : kind === 'remind' ? `This button signs you in once and works for 7 days. After that, sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a> with your email and password.` : kind === 'signin' ? `You can also sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a> with your email and password.` : `This button signs you in once and works for 7 days. You will create a password on your first visit, and after that you can sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a>.`,
+    ctaNote: shared ? (needsPrivate ? `${kind === 'invite' && paperOnly ? 'Your private sign-in link is on its way in a separate email, for your security.' : 'For your security, your private sign-in link arrives in a separate email sent only to you.'} Use it the first time to create your password. After that, sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a> with your email and password.` : `Sign in with your email and password. If you have forgotten it, the sign-in page can email you a new link.`) : setup ? `This button opens your portal whenever you need it, until you create your password. After that, sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a> with your email and password.` : kind === 'remind' ? `This button signs you in once and works for 7 days. After that, sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a> with your email and password.` : kind === 'signin' ? `You can also sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a> with your email and password.` : `This button signs you in once and works for 7 days. You will create a password on your first visit, and after that you can sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a>.`,
     note: copy.note, after: copy.after,
     sign: { name: gm.name, role: gm.role, phone: gm.phone, email: gm.email, photo: gm.photo ? (gm.photo.startsWith('/') ? site + gm.photo : gm.photo) : undefined },
   })
@@ -209,7 +208,7 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
       origin: site, preheader: 'Sent only to you. Use it to sign in and create your password.', eyebrow: 'Owner portal · private', heading: 'Your private sign-in link',
       paragraphs: [`Hi ${escHtml(first)},`, `This is your private link to your Stay Hospitality owner portal${at}. It is sent only to you. Use it to sign in${who.auth?.pass ? '' : ' and create your password'}.`],
       cta: { label: who.auth?.pass ? 'Sign in to my portal' : 'Set up my owner portal', url: site + '/join/' + r.code + '?k=' + t },
-      ctaNote: setup ? `This button opens your portal whenever you need it, until you create your password. After that, sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a> with your email and password.` : `This button signs you in once and works for 7 days. You can also sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a> with your email and password.`,
+      ctaNote: setup ? `This button opens your portal whenever you need it, until you create your password. After that, sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a> with your email and password.` : `This button signs you in once and works for 7 days. You can also sign in any time at <a href="${escHtml(site)}/portal" style="color:#7A7B80">${escHtml(portal)}</a> with your email and password.`,
       note: 'Please do not forward this email: the button signs in whoever clicks it.',
       // paperwork only (Hospitality, 2026-12-09): end on the way to ask
       after: kind === 'invite' && paperOnly ? ['Questions? Just reply to this email.'] : undefined,

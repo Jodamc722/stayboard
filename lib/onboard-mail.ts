@@ -21,13 +21,13 @@ import { reviewIntake, findingLines } from './onboard-intake-review'
 import { reviewData } from './onboard-intake-data'
 import { uploadAgreementBytes } from './owner-onboard-files'
 import { siteOrigin } from './site-origin'
-import { introEmail, withPhone } from './owner-onboard'
+import { introEmail } from './owner-onboard'
 import { readBooking, INTRO_CALL } from './booking'
 import type { MailHeaders, MailPart } from './clean-invoice-mail-rules'
 import { mailText, threadText, type ThreadMsg } from './mail-review-rules'
 import {
   ONBOARD_ADDRESS, ONBOARD_MAILBOX, MAX_PER_DAY, INTAKE_PROMPT, EMPTY_ONBOARD_STATE, cleanOnboardState, skipReason, parseIntake, missingOf,
-  answerRecipients, answerSubject, answerHtml, firstName, addressOf, introCc, readyForIntro, AREA_SUPERVISORS, areaOf, likelyDupes, decideRecord, type DupRow, type Intake, type Handled, type OnboardState,
+  answerRecipients, answerSubject, answerHtml, firstName, addressOf, introCc, introHtml, readyForIntro, AREA_SUPERVISORS, areaOf, likelyDupes, decideRecord, type DupRow, type Intake, type Handled, type OnboardState,
 } from './onboard-mail-rules'
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
@@ -217,11 +217,10 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
               const box = ONBOARD_MAILBOX
               const to = r1.custom.ownerEmail.trim().toLowerCase()
               const where = [x.address, r1.home?.address || '', r1.attach.property].filter(Boolean).join(' ')
-              const oo = await readOOSettings().catch(() => null)
-              const team = oo?.welcomeCc
+              const team = (await readOOSettings().catch(() => null))?.welcomeCc
               const cc = introCc(where, box, to, team).filter(c => !x!.owners.some(o => o.email === c))
               const callOn = (await readBooking().catch(() => null))?.types.some(t => t.slug === INTRO_CALL && t.on) || false
-              const e = introEmail(withPhone({ ...r1, custom: { ...r1.custom, from: 'gm' } }, oo?.phone), origin + '/join/' + r1.code, callOn ? origin + '/book/' + INTRO_CALL + '?o=' + r1.code : '', cc.length > 0)
+              const e = introEmail({ ...r1, custom: { ...r1.custom, from: 'gm' } }, origin + '/join/' + r1.code, callOn ? origin + '/book/' + INTRO_CALL + '?o=' + r1.code : '', cc.length > 0)
               // THE REVIEW BEFORE ANY DRAFT (Jon, 2026-12-10): check the name, building, address, unit,
               // fee, agreement and copies against Guesty. A mismatch holds the welcome; nothing is corrected silently.
               const data = await reviewData().catch(() => null)
@@ -243,7 +242,7 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
                 if (!sameHold) await tellJonHeld(r1, lines, origin, box)
                 intro = { sent: false, held: lines, ...(sameHold ? { already: true } : {}) }
               } else {
-                const dr = await draftWelcomeForJon(r1, { box, to, cc, subject: e.subject, html: e.html, text: e.body }, origin, x.salesName || x.salesEmail || addressOf(h.from), lines)
+                const dr = await draftWelcomeForJon(r1, { box, to, cc, subject: e.subject, html: introHtml(e.body) }, origin, x.salesName || x.salesEmail || addressOf(h.from), lines)
                 intro = dr.ok ? { sent: false, drafted: true, to, cc } : { sent: false, error: 'the welcome email could not be drafted for Jon: ' + String(dr.error || '').slice(0, 140) }
               }
             } else if (r1.intro || r1.introDraft) intro = { sent: false, already: true }

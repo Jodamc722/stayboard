@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel, accessForEmail } from '@/lib/access'
 import { readRecord, saveRecord } from '@/lib/owner-onboard-server'
-import { introEmail, teamView, withPhone } from '@/lib/owner-onboard'
+import { introEmail, teamView } from '@/lib/owner-onboard'
 import { readOOSettings } from '@/lib/owner-onboard-mail'
 import { sendGmail } from '@/lib/gmail-send'
 import { myGoogle } from '@/lib/google-mine'
@@ -20,6 +20,7 @@ const introCallOn = async () => (await readBooking().catch(() => null))?.types.s
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const OKMAIL = /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/
 
 const isTeammate = async (email: string) => { if (!OKMAIL.test(email)) return false; const a = await accessForEmail(email).catch(() => null); return !!a?.allowed }
@@ -52,9 +53,10 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
   // WHO IS COPIED: the welcome list in the onboarding settings (Jon chooses it, 2026-12-11) plus the area supervisor,
   // staff only, the same list the email intake drafts with. The sender is never copied to themselves.
   const cc = introCc([r.home?.address || '', r.attach.property].join(' '), box, to, s?.welcomeCc).filter(x => OKMAIL.test(x) && x !== box && x !== to.toLowerCase())
-  const e = introEmail(withPhone({ ...r, custom: { ...r.custom, from } }, s?.phone), origin + '/join/' + r.code, (await introCallOn()) ? origin + '/book/' + INTRO_CALL + '?o=' + r.code : '', cc.length > 0)
-  // THE DESIGNED WELCOME (Jon, 2026-12-11: buttons and linked text, never a bare link), with the plain-text version beside it
-  const sent = await sendGmail({ fromEmail: box, to: [to], cc, subject: e.subject, html: e.html, text: e.body, source: 'owner-onboarding' }).catch(err => ({ ok: false, error: String(err?.message || err) }))
+  const e = introEmail({ ...r, custom: { ...r.custom, from } }, origin + '/join/' + r.code, (await introCallOn()) ? origin + '/book/' + INTRO_CALL + '?o=' + r.code : '', cc.length > 0)
+  // plain paragraphs, links made clickable: it should read like an email a person wrote, not a template
+  const html = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#1f2937">' + esc(e.body).split(/\n{2,}/).map(p => '<p style="margin:0 0 14px">' + p.replace(/\n/g, '<br>').replace(/(https?:\/\/[^\s<]+[^\s<.,)])/g, '<a href="$1">$1</a>') + '</p>').join('') + '</div>'
+  const sent = await sendGmail({ fromEmail: box, to: [to], cc, subject: e.subject, html, source: 'owner-onboarding' }).catch(err => ({ ok: false, error: String(err?.message || err) }))
   if (!sent.ok) {
     const why = String(sent.error || 'not sent')
     const who = box === me ? 'Your' : (persona.name || box) + '’s'
