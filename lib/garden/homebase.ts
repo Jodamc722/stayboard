@@ -191,15 +191,23 @@ async function mark(entity: string, ok: { count?: number } | { error: string }) 
   await supabaseAdmin().from('garden_sync_status').upsert(row, { onConflict: 'entity' })
 }
 
+/** The first day of the one-time punch history pull (Adam: "backfilled to Nov 20"). */
+export const HB_BACKFILL_FROM = '2026-11-20'
+
 /** Rides the Garden sync. Quiet when Homebase is not set up for the hotel. */
 export async function syncGardenHomebase(opts: { full?: boolean } = {}): Promise<any> {
   const s = await gardenHbSettings()
   if (!s.enabled || hbMode().mode === 'none' || !(await gardenLocations()).length) return { skipped: 'Homebase not set up for the hotel' }
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
-  const from = new Date(Date.now() - (opts.full ? 30 : s.lookbackDays) * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+  let from = new Date(Date.now() - (opts.full ? 30 : s.lookbackDays) * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
   const out: any = {}
+  // One-time history (Adam, 12-11): punches back to HB_BACKFILL_FROM, so the minutes-per-room trend has a start.
+  // Runs on the first sync after the key lands; a 'homebase_backfill' status row marks it done (no repeat).
+  const { data: bf } = await supabaseAdmin().from('garden_sync_status').select('count,last_error').eq('entity', 'homebase_backfill').maybeSingle()
+  const backfill = !bf || !!(bf as any).last_error
+  if (backfill && from > HB_BACKFILL_FROM) from = HB_BACKFILL_FROM
   try { out.employees = await pullHbEmployees(); await mark('homebase_staff', { count: out.employees.total }) } catch (e: any) { out.employees = { error: String(e?.message || e) }; await mark('homebase_staff', { error: out.employees.error }) }
-  try { out.timecards = await pullHbTimecards(from, today); await mark('homebase_timecards', out.timecards.failedWeeks.length ? { error: `${out.timecards.failedWeeks.length} week(s) failed: ${out.timecards.failedWeeks[0]}` } : { count: out.timecards.cards }) } catch (e: any) { out.timecards = { error: String(e?.message || e) }; await mark('homebase_timecards', { error: out.timecards.error }) }
+  try { out.timecards = await pullHbTimecards(from, today); await mark('homebase_timecards', out.timecards.failedWeeks.length ? { error: `${out.timecards.failedWeeks.length} week(s) failed: ${out.timecards.failedWeeks[0]}` } : { count: out.timecards.cards }); if (backfill) { out.backfill = from; await mark('homebase_backfill', out.timecards.failedWeeks.length ? { error: `from ${from}: ${out.timecards.failedWeeks.length} week(s) failed` } : { count: out.timecards.cards }) } } catch (e: any) { out.timecards = { error: String(e?.message || e) }; await mark('homebase_timecards', { error: out.timecards.error }) }
   // The schedule: today through a week out (the housekeeping board's "working" list).
   try { const to7 = new Date(Date.now() + 7 * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); out.shifts = await pullHbShifts(today, to7); await mark('homebase_shifts', { count: out.shifts.shifts }) } catch (e: any) { out.shifts = { error: String(e?.message || e) }; await mark('homebase_shifts', { error: out.shifts.error }) }
   return out
