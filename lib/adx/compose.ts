@@ -28,9 +28,9 @@ import { ART_STYLES, type ArtKind } from './prop'
 
 export type Concept = { name: string; idea: string; look: string; ground: string[]; hook: string; lead: string; beats: string[]; why: string }
 export type CopyOption = { voice: string; lines: { vo: string; head: string; photo: string }[]; caption: string; hashtags: string[] }
-type Fail = { ok: false; status: number; error: string; budget?: boolean }
+export type Fail = { ok: false; status: number; error: string; budget?: boolean }
 
-async function ask(task: string, body: { system?: string; content: any; maxTokens: number; temperature: number }): Promise<{ ok: true; json: any; usd: number } | Fail> {
+export async function ask(task: string, body: { system?: string; content: any; maxTokens: number; temperature: number }): Promise<{ ok: true; json: any; usd: number } | Fail> {
   const key = process.env.ANTHROPIC_API_KEY
   if (!key) return { ok: false, status: 503, error: 'No AI key is configured for this site, so new designs cannot be made here. The house design still opens.' }
   const cap = await adxBudgetBlock()
