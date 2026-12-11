@@ -16,10 +16,12 @@
 // (app_settings `billing_engineer_sent`), never a vendor, never a task that is not ours to price.
 import 'server-only'
 import { getSettingFresh, setSetting } from './app-settings'
+import { cleanText } from './api-v1-text'
+import { noCodes } from './briefs/field-recap'
 import { recordRun } from './automation-runs'
 import {
   normCfg, normName, byPerson, langFor, canSendToday, nudgeText, weeklyScores, personScores, needsRefresher,
-  STANDING_QUESTIONS, dataQuestions, addDays, isBillable, inScope,
+  STANDING_QUESTIONS, dataQuestions, addDays, isBillable, inScope, slackEscape,
   type EngineerCfg, type EngTask, type Lang, type WeekScore, type PersonScore,
 } from './billing-engineer-rules'
 
@@ -27,6 +29,8 @@ export const CFG_KEY = 'billing_engineer_cfg'
 export const STATE_KEY = 'billing_engineer'
 export const SENT_KEY = 'billing_engineer_sent'
 
+/** Every name in a crew DM: stored-text scrub, door-code mask, Slack escape (Security 2026-12-11). */
+const crewClean = (x: string) => slackEscape(noCodes(cleanText(x) || ''))
 const etDay = (d: Date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
 
 export type Draft = {
@@ -142,7 +146,7 @@ export async function runEngineer(opts: { by: string; send?: boolean } = { by: '
     state.drafts.push({
       id, person: name, slackId, lang, langFrom,
       tasks: list.map(t => ({ id: t.id, unit: t.unit, name: t.name, finishedDay: t.finishedDay })),
-      text: nudgeText(name, list, lang),
+      text: nudgeText(name, list, lang, crewClean),
       status: slackId ? 'draft' : 'no_slack', sentAt: null, sentBy: null, error: slackId ? null : 'No Slack user matched this name',
     })
   }
@@ -174,6 +178,28 @@ export async function runEngineer(opts: { by: string; send?: boolean } = { by: '
   } catch { /* no book yet */ }
 
   state.questions = STANDING_QUESTIONS.concat(dataQuestions(unknownLang, state.refreshers))
+
+  // THE CLOSE-OUT GATE (Jon 2026-12-11, Gus's audit): a finished repair missing a photo or logged time joins its person's
+  // draft (cost is already the draft's own list). Someone with only close-out gaps gets a draft of their own.
+  try {
+    const { maintenanceLists } = await import('./maintenance-lists')
+    const { closeOutText } = await import('./billing-engineer-rules')
+    const ml = await maintenanceLists({ today })
+    const gaps: Record<string, { unit: string; name: string; missing: string[] }[]> = {}
+    for (const c of ml.closeOut) { const miss = c.missing.filter(m => m !== 'cost'); if (!miss.length) continue; (gaps[c.assignees[0] || 'Nobody named'] = gaps[c.assignees[0] || 'Nobody named'] || []).push({ unit: c.unit, name: c.name, missing: miss }) }
+    for (const [who, items] of Object.entries(gaps)) {
+      if (who === 'Nobody named') continue
+      const d = state.drafts.find(x => nameMatches(x.person, who))
+      if (d) { if (d.status === 'draft' || d.status === 'no_slack') d.text = d.text + '\n\n' + closeOutText(items, d.lang, crewClean); continue }
+      const prof = people.find(p => nameMatches(p.name, who))
+      const lang = langFor(who, prof ? prof.lang : null, cfg)
+      const slackId = resolve(who)
+      const id = normName(who) + '|' + today
+      const was = prevById[id]
+      if (was && was.status !== 'draft' && was.status !== 'no_slack') { state.drafts.push(was); continue }
+      state.drafts.push({ id, person: who, slackId, lang, langFrom: cfg.lang[normName(who)] ? 'set' : prof ? 'profile' : 'unknown', tasks: [], text: closeOutText(items, lang, crewClean), status: slackId ? 'draft' : 'no_slack', sentAt: null, sentBy: null, error: slackId ? null : 'No Slack user matched this name' })
+    }
+  } catch { /* the cost drafts go out regardless */ }
 
   // Send mode: straight out, once a day per person.
   if (cfg.mode === 'send' && opts.send !== false) {

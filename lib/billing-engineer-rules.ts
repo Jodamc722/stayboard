@@ -185,24 +185,30 @@ const dayLabel = (ymd: string, lang: Lang) => {
   const d = new Date(ymd + 'T12:00:00Z')
   return d.toLocaleDateString(lang === 'es' ? 'es-US' : 'en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
-function lines(tasks: EngTask[], lang: Lang): string {
-  return tasks.slice(0, 12).map(t => '• *' + t.unit + '* — ' + t.name.replace(/\s+/g, ' ').slice(0, 90) + (t.finishedDay ? ' _(' + dayLabel(t.finishedDay, lang) + ')_' : '')).join('\n')
+/** Slack-safe text: & < > escaped, so a task name can never ping a channel or become a link (Security 2026-12-11). */
+export const slackEscape = (x: string): string => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+/** What every unit label and task name in a crew DM goes through. The runner passes noCodes(cleanText(…)) + slackEscape;
+ *  the default (tests, and a caller that forgets) still escapes. */
+export type Cleaner = (x: string) => string
+const DEFAULT_CLEAN: Cleaner = x => slackEscape(String(x || ''))
+function lines(tasks: EngTask[], lang: Lang, clean: Cleaner = DEFAULT_CLEAN): string {
+  return tasks.slice(0, 12).map(t => '• *' + clean(t.unit) + '* — ' + clean(t.name.replace(/\s+/g, ' ').slice(0, 90)) + (t.finishedDay ? ' _(' + dayLabel(t.finishedDay, lang) + ')_' : '')).join('\n')
     + (tasks.length > 12 ? '\n' + (lang === 'es' ? `…y ${tasks.length - 12} más` : `…and ${tasks.length - 12} more`) : '')
 }
 /**
  * The DM. House tone: say what is open, how to close it, stay on their side. Never a scoreboard,
  * never "why isn't this done". Unit names and task titles stay exactly as typed in Breezeway.
  */
-export function nudgeText(name: string, tasks: EngTask[], lang: Lang | 'both'): string {
+export function nudgeText(name: string, tasks: EngTask[], lang: Lang | 'both', clean: Cleaner = DEFAULT_CLEAN): string {
   const n = tasks.length
   const es = [
-    `Hola ${first(name)} :wave: — ${n === 1 ? 'esta tarea que completaste no tiene' : `estas ${n} tareas que completaste no tienen`} el costo anotado en Breezeway:`,
-    lines(tasks, 'es'),
+    `Hola ${clean(first(name))} :wave: — ${n === 1 ? 'esta tarea que completaste no tiene' : `estas ${n} tareas que completaste no tienen`} el costo anotado en Breezeway:`,
+    lines(tasks, 'es', clean),
     `Por favor abre la tarea en Breezeway y agrega el costo (mano de obra y materiales, con el recibo si compraste algo). Si no lleva costo, responde aquí y lo cerramos. ¡Gracias! :pray:`,
   ].join('\n')
   const en = [
-    `Hi ${first(name)} :wave: — ${n === 1 ? 'this task you completed has' : `these ${n} tasks you completed have`} no cost entered in Breezeway:`,
-    lines(tasks, 'en'),
+    `Hi ${clean(first(name))} :wave: — ${n === 1 ? 'this task you completed has' : `these ${n} tasks you completed have`} no cost entered in Breezeway:`,
+    lines(tasks, 'en', clean),
     `Please open the task in Breezeway and add the cost (labor and materials, with the receipt if you bought anything). If it has no cost, reply here and we'll close it. Thanks! :pray:`,
   ].join('\n')
   if (lang === 'es') return es
@@ -271,4 +277,16 @@ export function dataQuestions(unknownLang: string[], refreshers: string[]): stri
   if (unknownLang.length) q.push(`Language: ${unknownLang.slice(0, 8).join(', ')}${unknownLang.length > 8 ? ' and others' : ''} ${unknownLang.length === 1 ? 'has' : 'have'} no language on the team profile, so they would get Spanish and English. Which language does each prefer?`)
   if (refreshers.length) q.push(`${refreshers.slice(0, 6).join(', ')} missed ${REFRESHER_AT} or more costs this week. Should I suggest a Breezeway cost-entry refresher for them on the training page?`)
   return q
+}
+
+// ── The close-out gate (Jon 2026-12-11, Gus's audit; lib/maintenance-lists closeOut) ─────────────────────────────────
+export type CloseOutItem = { unit: string; name: string; missing: string[] }
+const MISSING_ES: Record<string, string> = { photo: 'foto', time: 'tiempo', cost: 'costo' }
+/** The close-out lines added to a person's draft: a finished repair still missing a photo or logged time. */
+export function closeOutText(items: CloseOutItem[], lang: Lang | 'both', clean: Cleaner = DEFAULT_CLEAN): string {
+  if (!items.length) return ''
+  const row = (i: CloseOutItem, l: Lang) => `• ${clean(i.unit)} — ${clean(i.name)} (${l === 'es' ? 'falta ' + i.missing.map(m => MISSING_ES[m] || m).join(', ') : 'missing ' + i.missing.join(', ')})`
+  const es = ['Para cerrar estas reparaciones falta:', ...items.slice(0, 8).map(i => row(i, 'es')), 'Agrega la foto y el tiempo en Breezeway, por favor.'].join('\n')
+  const en = ['To close these repairs out, still missing:', ...items.slice(0, 8).map(i => row(i, 'en')), 'Please add the photo and the time in Breezeway.'].join('\n')
+  return lang === 'es' ? es : lang === 'en' ? en : es + '\n\n' + en
 }
