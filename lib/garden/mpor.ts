@@ -76,7 +76,7 @@ function roomsOfDay(cleans: Clean[]) {
 
 /**
  * Who punches. Resolves a desk name to the attendant who punched: exact name, first + last, a manual alias
- * (garden_name_aliases, Hazel 12-11: "Imoselene Ettiene" is Homebase's "Imoslene Etienne"), or a bare first name
+ * (garden_name_aliases, Hazel 12-11: one row per Cloudbeds spelling, keyed on the Homebase id), or a bare first name
  * ("Belkys") that only one puncher has. No spelling guesses: a name with none of these is listed in Data checks.
  * A named cleaner who never punched as an attendant in the window is CONTRACT staff (Hazel 12-11: Homebase
  * "contract", zero punches, likely paid per room): their rooms stay out of the headline.

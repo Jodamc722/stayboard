@@ -12,7 +12,4 @@ create table if not exists public.garden_name_aliases (
 alter table public.garden_name_aliases enable row level security;
 revoke all on public.garden_name_aliases from anon, authenticated;
 
-insert into public.garden_name_aliases (homebase_id, alias, note) values
-  ('29152117', 'Imoselene Ettiene', 'Hazel 12-11: Homebase Imoslene Etienne'),
-  ('6585543', 'Chandeline Norvilus', 'Hazel 12-11: Homebase Chandeline NORVILLUS')
-on conflict (alias) do nothing;
+-- Rows are added at apply time with service-role SQL (never committed: the repo is public; Vic 12-11).
