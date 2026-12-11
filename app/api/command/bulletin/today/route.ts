@@ -48,13 +48,13 @@ async function build(today: string) {
     safe(pageRows<any>((a, b) => sb.from('breezeway_tasks_sync').select('id,name,type_department,status,started_at,finished_at,total_minutes,assignees').gte('finished_at', d14).order('id').range(a, b), 8), { rows: [] } as any),
     safe(sb.from('glitches').select('id,unit,created_at').not('status', 'in', GLITCH_DONE_IN).limit(500), { data: [] }),   // same open count as Today and the board (lib/glitch-count)
     safe(sb.from('glitches').select('closed_at,closed_at_estimated').gte('closed_at', d14).limit(2000), { data: [] }),
-    safe(sb.from('guesty_reviews').select('id,listing_id,rating,content,channel,guest_name,created_at').eq('excluded_from_score', false).is('removed_at', null).gte('created_at', d30).order('created_at', { ascending: false }).limit(3000), { data: [] }),
+    safe(sb.from('guesty_reviews').select('id,listing_id,rating,content,channel,guest_name,created_at,received:raw->>createdAtGuesty').eq('excluded_from_score', false).is('removed_at', null).gte('raw->>createdAtGuesty', d30).order('raw->>createdAtGuesty', { ascending: false }).limit(3000), { data: [] }),
     safe(sb.from('staff').select('name,agency,active'), { data: [] }),
     safe(sb.from('training_people').select('name,hired_on,birthday,active,photo_path'), { data: [] }),
     safe(sb.from('automation_runs').select('name,ran_at').in('name', ['breezeway-tasks', 'sync-reviews']).eq('ok', true).gte('ran_at', iso(now - 2 * DAY)).order('ran_at', { ascending: false }).limit(40), { data: [] }),
     safe(sb.from('guesty_sync_status').select('entity,last_sync_at').in('entity', ['reservations', 'reviews']), { data: [] }),
     safe(sb.from('conversation_response').select('last_guest_at,last_host_at,last_responder,awaiting').gte('last_guest_at', iso(t0)).limit(3000), { data: [] }),
-    safe(sb.from('guesty_reviews').select('created_at').order('created_at', { ascending: false }).limit(1), { data: [] }),
+    safe(sb.from('guesty_reviews').select('received:raw->>createdAtGuesty').not('raw->>createdAtGuesty', 'is', null).order('raw->>createdAtGuesty', { ascending: false }).limit(1), { data: [] }),
   ])
 
   const units: UnitDay[] = ((unitsR.data || []) as any[]).map(u => ({ listing: String(u.listing_id), building: String(u.building_id || 'unassigned'), arrival: !!u.is_arrival, departure: !!u.is_departure }))
@@ -66,12 +66,14 @@ async function build(today: string) {
   // reviews: 5★ counts this week vs last, 30-day average, quotes
   const reviews = ((revR.data || []) as any[]).map(r => ({ ...r, stars: ratingToStars(Number(r.rating)) })).filter(r => r.stars != null)
   const five = reviews.filter(r => r.stars >= 4.8)
-  const at = (r: any) => Date.parse(r.created_at)
+  // RECEIVED, NOT WRITTEN (Data correction, 2026-12-11): counted by the date the guest wrote it, reviews looked
+  // stalled; by the date Guesty received them (raw->>'createdAtGuesty') volume is normal. Everything here uses received.
+  const at = (r: any) => Date.parse(r.received || r.created_at)
   const fiveNow = five.filter(r => at(r) >= now - 7 * DAY).length
   const fivePrev = five.filter(r => at(r) < now - 7 * DAY && at(r) >= now - 14 * DAY).length
-  // REVIEWS ARE GATED (Data, 2026-12-10): Guesty stopped delivering them mid-Nov. No review number shows
-  // unless the newest review is under 3 days old; the chip says "Reviews paused since …" instead.
-  const newestReview: string | null = ((newestR.data || []) as any[])[0]?.created_at || null
+  // REVIEWS ARE GATED (Data, 2026-12-10; corrected 12-11): no review number shows unless the newest review Guesty
+  // RECEIVED is under 3 days old; only then does the chip say "Reviews paused since …".
+  const newestReview: string | null = ((newestR.data || []) as any[])[0]?.received || null
   const live = reviewsLive(newestReview, now)
   const avg30 = live && reviews.length >= 5 ? Math.round(100 * reviews.reduce((a, r) => a + r.stars, 0) / reviews.length) / 100 : null
 
@@ -94,7 +96,7 @@ async function build(today: string) {
     const q = wall(r.content)
     if (!q) continue
     const unit = unitName[String(r.listing_id)] || 'a Stay home'
-    if (love.length < 12) love.push({ id: String(r.id), quote: q, guest: guestFirst(r.guest_name), unit, channel: String(r.channel || '').replace(/\b\w/g, c => c.toUpperCase()), date: String(r.created_at).slice(0, 10) })
+    if (love.length < 12) love.push({ id: String(r.id), quote: q, guest: guestFirst(r.guest_name), unit, channel: String(r.channel || '').replace(/\b\w/g, c => c.toUpperCase()), date: String(r.received || r.created_at).slice(0, 10) })
     for (const c of namedIn(String(r.content || ''), idx)) if (named.length < 8 && !named.some(n => n.who === c.who && n.unit === unit)) named.push({ who: c.who, unit, quote: wall(r.content, 140) })
   }
 
