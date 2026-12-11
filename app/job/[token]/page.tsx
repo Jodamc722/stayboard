@@ -5,6 +5,7 @@
 // no other tasks.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { readExtras, readLocalTasks } from '@/lib/task-extras'
+import { noCodes } from '@/lib/briefs/field-recap'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Work completed — Stay Hospitality', robots: { index: false, follow: false } }
@@ -27,12 +28,12 @@ async function load(token: string) {
   if (id.startsWith('lh-')) {
     const t = (await readLocalTasks()).find(x => x.id === id)
     if (!t) return null
-    unit = t.unit || ''; title = t.name; description = t.description; date = t.date; listingId = t.listingId
+    unit = t.unit || ''; title = noCodes(t.name || ''); description = t.description; date = t.date; listingId = t.listingId
   } else {
     const { data } = await db.from('breezeway_tasks_sync').select('name,status,scheduled_date,finished_at,reference_property_id,descr:raw->>description').eq('id', id).limit(1)
     const r: any = data && data[0]
     if (!r) return null
-    title = String(r.name || ''); description = String(r.descr || ''); date = r.finished_at || r.scheduled_date || null
+    title = noCodes(String(r.name || '')); description = String(r.descr || ''); date = r.finished_at || r.scheduled_date || null
     status = /finish|complete|approved|closed/i.test(String(r.status || '')) || r.finished_at ? 'Completed' : /progress|started/i.test(String(r.status || '')) ? 'In progress' : 'Scheduled'
     listingId = String(r.reference_property_id || '')
   }
@@ -54,7 +55,7 @@ async function load(token: string) {
       if (t && !t.excluded) amount = t.billedAmount
     }
   } catch { /* the page still shows the work */ }
-  return { unit, title, description: (ex.ownerNote || description || '').trim(), date, status, photos: ex.photos || [], amount }
+  return { unit, title, description: noCodes(ex.ownerNote || description || '').trim(), date, status, photos: ex.photos || [], amount }
 }
 
 export default async function OwnerJobPage({ params }: { params: { token: string } }) {

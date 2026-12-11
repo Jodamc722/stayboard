@@ -17,6 +17,7 @@
 import 'server-only'
 import { getSettingFresh, getSetting, setSetting } from './app-settings'
 import { bzApi, retrieveBreezewayTask, listBreezewayComments } from './breezeway'
+import { noCodes } from './briefs/field-recap'
 
 export const EVIDENCE_KEY = 'billing_evidence'
 export type Evidence = {
@@ -82,7 +83,7 @@ export async function gatherEvidence(taskId: string, created: { name?: string | 
   const why = verdict === 'solid' ? photos + ' photo' + (photos === 1 ? '' : 's') + ', ' + words + ' words from the crew'
     : verdict === 'none' ? 'nothing added — no photos, no notes' + (rows.length ? ', no checklist answers' : '')
       : [photos ? photos + ' photo' + (photos === 1 ? '' : 's') : 'no photos', hasWords ? words + ' words' : words ? 'only ' + words + ' word' + (words === 1 ? '' : 's') + ' of notes' : 'no notes about the work'].join(', ')
-  return { at: new Date().toISOString(), photos, answered, items: rows.length, words, comments: (cmts.comments || []).length, verdict, why, said: said.slice(0, 3).map(x => x.slice(0, 160)) }
+  return { at: new Date().toISOString(), photos, answered, items: rows.length, words, comments: (cmts.comments || []).length, verdict, why, said: said.slice(0, 3).map(x => noCodes(x).slice(0, 160)) }
 }
 
 export async function readEvidence(): Promise<Record<string, Evidence>> {

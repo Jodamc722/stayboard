@@ -22,6 +22,15 @@ export function noCodes(s: string): string {
   out = out.replace(/(\b(?:door|codes?|c[oó]digos?|clave|pin|lock(?:box)?|gate|keypad|combo|entry|access|wi-?fi|alarm|passcode|password|#)[^.;\n]{0,30})/gi, m => m.replace(/\b\d{3,8}\b/g, '••••'))
   return out
 }
+/** A checklist answer whose QUESTION names a code ("Door Code:", "Gate PIN", "Lockbox") is itself the code, even as a
+ *  bare number, so the whole answer becomes dots (Vic 12-11). Any other answer goes through noCodes. */
+const CODE_QUESTION = /\b(door|gate|lock|lockbox|keypad|pass ?code|codes?|c[oó]digos?|pin|combo|entry|wi-?fi|alarm|password)\b/i
+export function maskAnswer(question: string, answer: string): string {
+  const a = String(answer || '')
+  if (!a.trim()) return a
+  if (/^\s*(yes|no|si|sí|true|false|n\/?a|ok|done|working|not working|broken|fixed)\s*\.?\s*$/i.test(a)) return a   // a yes/no keeps its meaning (issue detection)
+  return CODE_QUESTION.test(String(question || '')) ? '••••' : noCodes(a)
+}
 let redactFn: ((s: string) => string | null) | null = null
 let keepSet: Set<string> | null = null
 
