@@ -818,12 +818,15 @@ export type VendorGroup = 'botanica' | 'pt' | 'north'
 // map in app/api/public/board/route.ts). Keep the two in step: a slug that does not exist there
 // renders an empty board, which is worse than no link at all.
 export const VENDOR_GROUPS: { key: VendorGroup; label: string; presetIds: string[]; board: string }[] = [
-  { key: 'botanica', label: 'Botanica', presetIds: ['botanica'], board: 'botanica' },
+  // GARDEN (Jon, 2026-12-11): this slot now sends the Garden Hotel morning, built from Cloudbeds
+  // (lib/briefs/garden-morning.ts). The key stays 'botanica' so recipients and sent stamps carry over.
+  { key: 'botanica', label: 'Garden Hotel', presetIds: ['botanica'], board: 'botanica' },
   { key: 'pt', label: 'Park Towers', presetIds: ['park-towers'], board: 'pt' },
   { key: 'north', label: 'Capri · Lucerne · Amrit', presetIds: ['capri', 'lucerne', 'amrit'], board: 'amrit-capri-lucerne' },
 ]
 
 export async function buildVendorBrief(group: VendorGroup): Promise<{ subject: string; html: string; counts: { checkouts: number; arrivals: number } }> {
+  if (group === 'botanica') { const { buildGardenMorning } = await import('./briefs/garden-morning'); return buildGardenMorning() }
   const today = ymdET(new Date())
   const tomorrow = ymdET(new Date(Date.now() + 86400000))
   const presets = await getOpsPresets()
@@ -947,12 +950,8 @@ export async function buildVendorBrief(group: VendorGroup): Promise<{ subject: s
     <tr><td style="${S.td}"><b>${esc(t.unit)}</b></td><td style="${S.td};text-align:right;white-space:nowrap">${t.nights ? `${t.nights} nights` : 'arriving'}</td></tr>`).join('')
 
   const tbl = (rows: string) => `<table width="100%" cellspacing="0" cellpadding="0">${rows}</table>`
-  // BOTANICA MOVED TO CLOUDBEDS (Jon, 2026-12-10: "Guest botanica is done; will only be in cloudbeds"). Guesty no
-  // longer holds Botanica guests, so the lists below can read empty. Until this brief is built from Cloudbeds, it
-  // says so plainly instead of looking like a day with no work.
-  const cloudbedsNote = group === 'botanica'
-    ? `<div style="margin:12px 0;padding:12px 14px;border:1px solid #f59e0b;border-radius:10px;background:#fffbeb;font-size:13.5px;line-height:1.5"><b>Botanica reservations are now in Cloudbeds.</b> This email still reads the old system, so today's checkouts and arrivals may be missing below. Use the Cloudbeds front desk for today's list.</div>`
-    : ''
+  // Botanica is no longer built here: the 'botanica' slot returns the Garden Hotel morning (Cloudbeds) above.
+  const cloudbedsNote = ''
 
   const html = `<!doctype html><html><body style="${S.body}"><div style="${S.wrap}">
   <div style="${S.bandOuter}">
