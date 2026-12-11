@@ -60,6 +60,8 @@ const BUILDINGS: BuildingDef[] = [
   { label: '906', market: 'Broward', re: /\b906\b/ },
   { label: '3316', market: 'Broward', re: /\b3316\b/ },
   { label: '1587', market: 'Broward', re: /\b1587\b/ },
+  // 2023 Miami Rd, Fort Lauderdale (listings "2023/1"…"2023/6"; Jon 2026-12-11).
+  { label: '2023 Miami Rd', market: 'Broward', re: /\b2023\b/ },
   // ── North (the Palm Beach County cluster) ─────────────────────────────────
   // Capri, Lucerne and Boynton are cleaned by our own crew (Jon, 2026-12-07: "We do them inhouse
   // now"). North is a market of ours like Miami and Broward; only Amrit is still a vendor's.
