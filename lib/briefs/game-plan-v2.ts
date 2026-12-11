@@ -11,7 +11,8 @@
 export type Tone = 'red' | 'blue' | 'amber'
 export type DoFirst = { unit: string; action: string; tag: string; who?: string; time?: string; tone: Tone; fix?: boolean }
 export type CleanRow = { unit: string; hot?: boolean; time?: string }
-export type CleanCard = { name: string; rows: CleanRow[]; more?: number; note?: string; flag?: boolean }
+/** hours = KPI hours of this card's cleans (P&L labor cost per clean ÷ pay per hour, lib/clean-rates priceClean); cap = shift hours × people. */
+export type CleanCard = { name: string; rows: CleanRow[]; more?: number; note?: string; flag?: boolean; hours?: number; cap?: number }
 export type RunStop = { label: string; red?: boolean; tone?: Tone; time?: string }
 export type OtherCard = { name: string; role: string; stops: RunStop[]; more?: number; note?: string; flag?: boolean }
 export type OneLine = { lead: string; text: string; who?: string }
@@ -26,6 +27,8 @@ export type PlanModel = {
   yesterday: OneLine[]
   coming: OneLine[]
   boardUrl: string
+  /** Market clean-labor KPI (Jon 12-11): KPI hours of today's cleans, shifts that is, people on cleans, hours with no cleaner. */
+  kpi?: { hours: number; shifts: number; people: number; unassignedHours?: number; shiftHours: number }
   preheader?: string
 }
 
@@ -124,6 +127,7 @@ export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
   const tile = (n: number, l1: string, l2: string, bg: string, fg: string, l3 = '') =>
     `<td width="33%" valign="top" style="background:${bg};border-radius:12px;padding:9px 6px 8px;text-align:center"><div style="font-size:28px;line-height:30px;font-weight:800;color:${fg}">${n}</div><div style="font-size:13px;line-height:16px;font-weight:700;color:${fg};padding-top:4px">${l1}</div><div style="font-size:12px;line-height:15px;color:${fg};opacity:.8">${l2}</div>${l3 ? `<div style="font-size:11px;line-height:14px;color:${fg};opacity:.8;padding-top:3px;white-space:nowrap">${l3}</div>` : ''}</td>`
   const GREY = ['#F2F4F7', '#475467']
+  const hrs = (n: number) => (Math.round(n * 10) / 10).toFixed(1).replace(/\.0$/, '')
   const cleansBad = t.unassigned > 0
   const masthead = `<tr><td style="padding:0"><table ${T} style="background:${K.black};border-radius:16px;border-bottom:4px solid ${K.gold}"><tr><td style="padding:14px 16px 4px">`
     + `<div style="font-size:11px;line-height:14px;letter-spacing:.14em;font-weight:700;color:${K.gold}">MORNING PLAN · PLAN DE LA MAÑANA</div>`
@@ -135,13 +139,16 @@ export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
     + (cleansBad
       ? tile(t.unassigned, 'no cleaner', 'sin asignar', C.redBg, C.red, `of ${t.cleans} cleans · de ${t.cleans}`)
       : tile(t.cleans, 'cleans, all set', 'limpiezas listas', C.greenBg, C.green))
-    + `</tr></table></td></tr></table></td></tr>`
+    + `</tr></table></td></tr>`
+    + (m.kpi ? `<tr><td style="padding:0 16px 12px"><table ${T} style="border-top:1px solid #2A2A2A"><tr><td style="padding-top:8px;font-size:11px;line-height:14px;letter-spacing:.12em;font-weight:700;color:${K.gold}">CLEAN HOURS · HORAS DE LIMPIEZA</td></tr><tr><td style="padding-top:3px;font-size:15px;line-height:20px;color:#fff"><b style="font-size:20px">${hrs(m.kpi.hours)} h</b> <span style="color:#B8B8B8">≈ ${m.kpi.shifts} ${m.kpi.shifts === 1 ? 'shift' : 'shifts'} of ${m.kpi.shiftHours} h · ${m.kpi.people} on cleans</span>${m.kpi.unassignedHours ? `<div style="color:#FDA29B;font-weight:700;font-size:14px">${hrs(m.kpi.unassignedHours)} h have no cleaner · sin asignar</div>` : ''}</td></tr></table></td></tr>` : '')
+    + `</table></td></tr>`
 
   // Section band: a solid coloured bar that opens each section.
   const band = (txt: string, bg: string, fg: string, sub = '') => `<tr><td style="padding:20px 0 8px"><table ${T} style="background:${bg};border-radius:10px"><tr><td style="padding:8px 12px"><div style="font-size:13px;line-height:17px;font-weight:800;letter-spacing:.1em;color:${fg}">${txt}</div>${sub ? `<div style="font-size:13px;line-height:17px;color:${fg};opacity:.85;padding-top:2px">${sub}</div>` : ''}</td></tr></table></td></tr>`
   const wrap = (inner: string, bg = '#fff') => `<tr><td style="padding:0 0 10px"><table ${T} style="background:${bg};border-radius:14px;border:1px solid ${K.cardLine}">${inner}</table></td></tr>`
   // Person card header strip.
-  const strip = (name: string, right: string, bg: string, fg: string) => `<tr><td style="background:${bg};border-radius:13px 13px 0 0;padding:7px 12px"><table ${T}><tr><td style="font-size:16px;line-height:20px;font-weight:800;color:${fg}">${name}</td>${right ? `<td align="right" style="white-space:nowrap">${right}</td>` : ''}</tr></table></td></tr>`
+  // "Palm Beach · Leana, Diana" puts the names on a smaller second line (Mia 12-11); "No cleaner yet · Sin asignar" stays on one.
+  const strip = (name: string, right: string, bg: string, fg: string) => { const [n1, ...n2] = name.split(' · '); const sub = n2.join(' · '); return `<tr><td style="background:${bg};border-radius:13px 13px 0 0;padding:7px 12px"><table ${T}><tr><td style="font-size:16px;line-height:20px;font-weight:800;color:${fg}">${n1}${sub && !/sin asignar|no cleaner/i.test(sub) ? `<div style="font-size:13px;line-height:17px;font-weight:600;opacity:.8">${sub}</div>` : sub ? ` · ${sub}` : ''}</td>${right ? `<td align="right" valign="top" style="white-space:nowrap">${right}</td>` : ''}</tr></table></td></tr>` }
   const chip = (txt: string, bg: string, fg: string) => `<span style="display:inline-block;background:${bg};color:${fg};font-size:13px;line-height:16px;font-weight:800;padding:3px 9px;border-radius:999px">${txt}</span>`
   const toneOf = (x: Tone) => x === 'red' ? C.red : x === 'blue' ? C.blue : C.amber
   const toneBg = (x: Tone) => x === 'red' ? C.redBg : x === 'blue' ? K.blueBg : C.amberBg
@@ -167,7 +174,9 @@ export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
       + m.cleans.map(c => {
         const hot = c.rows.filter(r => r.hot).length
         const total = c.rows.length + (c.more || 0)
-        const right = (c.flag ? chip(`${total}`, '#fff', C.amber) : `<span style="font-size:13px;font-weight:700;color:${K.gold}">${total} ${total === 1 ? 'clean' : 'cleans'}</span>`) + (hot ? ' ' + chip(`${hot} ⚡`, C.amberBg, C.amber) : '')
+        // Load vs the shift (Jon 12-11 "KPI hours per person"): over = red, 60%+ = green, under = grey "light".
+        const load = c.hours != null && c.cap ? (c.hours > c.cap ? chip(`${hrs(c.hours)} / ${c.cap} h · over`, C.red, '#fff') : c.hours >= c.cap * 0.6 ? chip(`${hrs(c.hours)} / ${c.cap} h`, C.greenBg, C.green) : chip(`${hrs(c.hours)} / ${c.cap} h · light`, '#F2F4F7', C.sub)) : c.hours != null ? chip(`${hrs(c.hours)} h`, '#fff', C.amber) : ''
+        const right = `<span style="font-size:13px;font-weight:700;color:${c.flag ? '#fff' : K.gold}">${total}${hot ? ` · ${hot} ⚡` : ''}</span>` + (load ? ' ' + load : '')
         return wrap(strip(esc(c.name), right, c.flag ? C.amber : K.black, '#fff')
           // ⚡ rows stay as rows; the rest fold into one numbered line (Mia 12-11: no "+N" cap, nothing hidden).
           + (() => {

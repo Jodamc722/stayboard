@@ -17,6 +17,8 @@ import { getNoService, skipsInspectionsIn } from '@/lib/no-service'
 import { getShifts, nameMatches } from '@/lib/homebase'
 import { translator, type BriefLang } from '@/lib/brief-lang'
 import { cleanText } from '@/lib/api-v1-text'
+import { getSetting } from '@/lib/app-settings'
+import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from '@/lib/clean-rates'
 import { recapSection, recapTaskIds, dayBefore, noCodes, type RecapRow } from './field-recap'
 import { inputsOf, techOrder, cleanOrder, runNotesFor, type Stop } from './game-plan'
 import { renderPlan, planSubject, pickDoFirst, doFirstUnits, runOf, doFirstIndex, short, clip, dropMasked, hourOf, type DoFirst, type OneLine, type CleanCard, type OtherCard, type PlanModel } from './game-plan-v2'
@@ -49,6 +51,20 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // Items whose Breezeway task closed overnight drop off. No row → no section.
   const recapRow = await Promise.resolve(supabaseAdmin().from('field_run_recaps').select('followups,done,coming,note').eq('market', market).eq('day', dayBefore(today)).maybeSingle()).then(r => (r.data || null) as RecapRow | null).catch(() => null)
   // GAME PLAN INPUTS (migration 205): the agents' sections for today. Optional: none → built from the board alone.
+  // Clean-labor KPI (Jon 12-11 "KPI hours per person"): the P&L labor cost of each clean ÷ pay per hour (lib/clean-rates),
+  // the same KPI the labor report and the scheduler read. Owner-cleaned and outsourced buildings carry no crew hours.
+  const [kpiListings, kpiSaved] = await Promise.all([
+    Promise.resolve(supabaseAdmin().from('guesty_listings').select('id,nickname,title,building,bedrooms').limit(1000)).then(r => (r.data || []) as any[], () => [] as any[]), // one row per listing
+    getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null),
+  ])
+  const kpiRates = resolveCleanRates(kpiSaved)
+  const kpiListing: Record<string, any> = {}
+  for (const l of kpiListings) kpiListing[str(l.id)] = l
+  const kpiHoursOf = (c: { lid: string; unit: string }): number => {
+    const l = kpiListing[str(c.lid)], beds = l && l.bedrooms != null ? Number(l.bedrooms) : NaN
+    const pc = priceClean(kpiRates, { building: l?.building, name: l ? str(l.nickname || l.title || c.unit) : str(c.unit), bedrooms: Number.isFinite(beds) ? beds : null, market })
+    return pc.source === 'none' || pc.outsourced || pc.ownerCleans ? 0 : pc.hours
+  }
   const inputRows = await Promise.resolve(supabaseAdmin().from('field_run_inputs').select('section,agent,items').eq('market', market).eq('day', today).limit(40)).then(r => (r.data || []) as any[]).catch(() => [] as any[])
   const inputs = inputsOf(inputRows, (x: string) => noCodes(String(cleanText(x) ?? '')))
   const recapIds = recapTaskIds(recapRow)
@@ -361,11 +377,17 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const noteFor = (n: string, fallback = '') => { const ns = runNotesFor(n, notes); ns.forEach(x => used.add(x)); return ns[0] ? short((ns[0].unit ? ns[0].unit + ': ' : '') + ns[0].text, 10) : fallback }
   const CAP = 40 // no practical cap: rows past the ⚡ ones fold into one line (Mia 12-11)
   const cleanCards: CleanCard[] = []
+  // "Mirian + Beatriz" is 2 people (2 shifts); "Palm Beach · Leana, Diana, Opal Works" is 3.
+  const peopleIn = (name: string) => { const nm = name.includes(' · ') ? name.split(' · ').slice(1).join(' · ') : name; return Math.max(1, nm.split(/\s*(?:\+|,|&|\by\b|\band\b)\s*/i).filter(x => x.trim()).length) }
+  let kpiPeople = 0
   const cleanCard = (name: string, list: Clean[], note = '', flag = false) => {
     const rows = cleanOrder(list.map(c => ({ unit: unitShort(c.unit), hot: c.sameDayArrival && c.state !== 'done', done: c.state === 'done', lid: c.lid } as Stop & { lid: string }))).filter(s => !s.done)
       .map(s => ({ unit: s.unit, hot: !!s.hot, time: s.hot ? timeOf((s as any).lid) : undefined }))
     if (!rows.length) return
-    cleanCards.push({ name, rows: rows.slice(0, CAP), more: Math.max(0, rows.length - CAP), note: noteFor(name, note) || undefined, flag: flag || undefined })
+    const hours = Math.round(list.reduce((a, c) => a + kpiHoursOf(c), 0) * 100) / 100
+    const people = flag ? 0 : peopleIn(name)
+    cleanCards.push({ name, rows: rows.slice(0, CAP), more: Math.max(0, rows.length - CAP), note: noteFor(name, note) || undefined, flag: flag || undefined, hours, cap: people ? people * kpiRates.shiftHours : undefined })
+    kpiPeople += people
   }
   if (unassigned.length) cleanCard(pick('No cleaner yet · Sin asignar', 'Sin asignar · No cleaner yet'), unassigned, '', true)
   for (const n of personOrder) {
@@ -423,6 +445,11 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const wd = dt.getUTCDay(), dd = dt.getUTCDate(), mm = dt.getUTCMonth()
   const model: PlanModel = {
     market, dayEs: `${ES_D[wd]} ${dd} ${ES_M[mm]}`, dayEn: `${EN_D[wd]} ${EN_M[mm]} ${dd}`,
+    kpi: (() => {
+      const hours = Math.round(cleans.reduce((a, c) => a + kpiHoursOf(c), 0) * 10) / 10
+      const unassignedHours = Math.round(unassigned.reduce((a, c) => a + kpiHoursOf(c), 0) * 10) / 10
+      return hours > 0 ? { hours, shifts: Math.ceil(hours / kpiRates.shiftHours - 1e-9), people: kpiPeople, unassignedHours: unassignedHours || undefined, shiftHours: kpiRates.shiftHours } : undefined
+    })(),
     lang, tiles: { fixToday: fixUnits.size, hot: sameDay.length, cleans: cleans.length, unassigned: unassigned.length },
     doFirst, cleans: cleanCards, others, yesterday, coming, preheader: doFirst[0] ? `${doFirst[0].unit}: ${doFirst[0].action}${doFirst[0].who ? ` (${doFirst[0].who}${doFirst[0].time ? ', ' + doFirst[0].time : ''})` : ''}` : undefined, boardUrl: `${APP_URL}/day?market=${encodeURIComponent(market)}`,
   }
