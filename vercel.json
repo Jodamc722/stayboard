@@ -295,6 +295,10 @@
     {
       "path": "/api/cron/billing-engineer",
       "schedule": "13 23 * * *"
+    },
+    {
+      "path": "/api/cron/hk-kpi",
+      "schedule": "3,33 13-22 * * *"
     }
   ]
 }
