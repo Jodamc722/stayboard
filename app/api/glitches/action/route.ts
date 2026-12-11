@@ -10,6 +10,7 @@ import { createBreezewayTask, retrieveBreezewayTask, updateBreezewayTask, normal
 import { buildIntel } from '@/lib/listingIntel'
 import { canDelete, trashRecord } from '@/lib/trash'
 import { requireLevel } from '@/lib/access'
+import { csHoldFor } from '@/lib/cs-review-server'
 import { atLeast } from '@/lib/features'
 import { bustDay } from '@/lib/bust'
 import { pageRows } from '@/lib/db-page'
@@ -234,12 +235,15 @@ export async function POST(req: NextRequest) {
       // something that reads the reservation, the channel and the unit's review score, which is
       // why it is a setting read at decision time rather than a constant compiled into the page.
       const cap = await refundApprovalCap()
-      const needsApproval = amount > cap
+      // CUSTOMER SERVICE'S SUGGESTION (lib/cs-review, 2026-12-09): a refund logged while Customer Service suggests Flag
+      // or Deny, and nobody has overridden it, goes to the same manager sign-off as one over the cap.
+      const csHeld = amount > 0 && (await csHoldFor('glitch', id)).held
+      const needsApproval = amount > cap || csHeld
       const patch: Record<string, any> = {
         refund_approved: amount,
         refund_note: note || null,
         refund_needs_approval: needsApproval,
-        history: stamp('refund_logged', { amount, note: note || undefined, cap, needsApproval }),
+        history: stamp('refund_logged', { amount, note: note || undefined, cap, needsApproval, ...(csHeld ? { cs_hold: true } : {}) }),
         updated_at: new Date().toISOString(),
       }
       let upd = await db.from('glitches').update(patch).eq('id', id)
@@ -251,7 +255,7 @@ export async function POST(req: NextRequest) {
       }
       if (upd.error) return NextResponse.json({ ok: false, error: upd.error.message }, { status: 500 })
       bustDay()
-      return NextResponse.json({ ok: true, amount, needsApproval, cap })
+      return NextResponse.json({ ok: true, amount, needsApproval, cap, csHeld })
     }
 
     // SIGN-OFF FOR A REFUND OVER THE CAP (2026-09-28 audit, D12). Logging an amount above the

@@ -13,6 +13,10 @@
       "schedule": "20 10,11 * * *"
     },
     {
+      "path": "/api/cron/cs-review",
+      "schedule": "7 12 * * *"
+    },
+    {
       "path": "/api/cron/api-key-log-trim",
       "schedule": "23 9 * * *"
     },

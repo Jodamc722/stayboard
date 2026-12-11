@@ -149,6 +149,7 @@ export const DESKS: Desk[] = [
       { to: '/welcome-calls', label: 'Calls', hint: 'Calls owed today: welcome, recovery and post-checkout' },
       { to: '/reservations', label: 'Reservations', hint: 'Arriving, departing, in-house and upcoming bookings' },
       { to: '/glitches', label: 'Glitches', hint: 'Guest-reported problems: fix, refund advice, vendor, history and patterns', match: ['/refunds'] },
+      { to: '/cs-review', label: 'CS review', hint: 'Claims and glitches waiting on Customer Service, and its Flags and Denies to override or act on' },
       { to: '/claims', label: 'Claims', hint: 'Damage claims with the filing countdown per channel' },
       // OFF THE SIDEBAR 2026-12-07 (same read: no opens by anyone in 14 days). Still in Jump and at its link.
       { to: '/lost-found', label: 'Lost & Found', hint: 'Items found in units, read from the lost-and-found Slack channel: attach the stay, contact the guest, ship or close', jump: true },
