@@ -5,6 +5,7 @@ import { emailMagicLink } from './owner-onboard-auth'
 import { remindState, REMIND_LABEL, type RemindPlan } from './owner-onboard-remind'
 import { notify } from './notify'
 import type { OORecord } from './owner-onboard'
+import { unitPhrase } from './owner-onboard-where'
 
 const push = (r: OORecord, e: NonNullable<OORecord['remind']>['log'][number]) => { r.remind = { ...(r.remind || {}), log: [...(r.remind?.log || []), e].slice(-120) } }
 
@@ -27,7 +28,7 @@ export async function runReminders(o: { origin: string; preview?: boolean; now?:
     const st = remindState(r, now)
     if (!st.on) continue
     let dirty = false
-    const where = [r.attach.property, r.attach.unitLabel ? 'Unit ' + r.attach.unitLabel : ''].filter(Boolean).join(' · ')
+    const where = [r.attach.property, unitPhrase(r.attach.unitLabel)].filter(Boolean).join(' · ')
     for (const p of st.plans) {
       const row = { code: r.code, owner: p.name, to: p.email, kind: p.kind, n: p.n, where }
       if (!p.due) { upcoming.push({ ...row, dueAt: new Date(p.dueAt).toISOString() }); continue }

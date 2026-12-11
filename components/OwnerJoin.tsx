@@ -5,6 +5,7 @@ import { AddressInput } from './AddressInput'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Minus, Plus, Lock, Phone, Mail, ChevronRight, ChevronLeft } from 'lucide-react'
 import { NeedPicture } from '@/components/NeedIcons'
+import { greetingName } from '@/lib/onboard-intake-review'
 import { OO_BEDS, OO_APPLIANCES, OO_APPLIANCE_LABEL, OO_STEPS, OO_TAX_CLASS, DEFAULT_HOME, gmOf, routingOk, type OOHome, type OOItem, type OOMark, orderTierLabel } from '@/lib/owner-onboard'
 
 type Any = any
@@ -101,7 +102,7 @@ export function OwnerJoin({ code }: { code: string }) {
   const pending = useRef<Record<string, OOMark>>({})
   const timer = useRef<any>(null)
 
-  const apply = (d: Any) => { setRec(d.record); setItems(d.items || []); setMarks(d.record.marks || {}); setCnts(d.record.counts || {}); if (d.record.home) setHomes([d.record.home, ...(d.record.more || [])]); setNotes(d.record.ownerNotes || ''); setEnts((d.record.entities || []).map((e: Any) => ({ id: e.id, name: e.name, guestyEmail: e.guestyEmail }))) }
+  const apply = (d: Any) => { setRec(d.record); setItems(d.items || []); setMarks(d.record.marks || {}); setCnts(d.record.counts || {}); if (d.record.home) setHomes([d.record.home, ...(d.record.more || [])]); else { const u = String(d.record.attach?.unitLabel || ''); setHomes([{ ...DEFAULT_HOME, address: d.record.place?.address || '', unit: /\bunits\b/i.test(u) ? '' : u }]) } setNotes(d.record.ownerNotes || ''); setEnts((d.record.entities || []).map((e: Any) => ({ id: e.id, name: e.name, guestyEmail: e.guestyEmail }))) }
   // SIGN-IN (lib/owner-onboard-auth): an emailed magic link signs in once; then a password.
   const [viewer, setViewer] = useState<'owner' | 'team'>('owner')
   const [em, setEm] = useState('')
@@ -202,7 +203,10 @@ export function OwnerJoin({ code }: { code: string }) {
   const groups = useMemo(() => Array.from(new Set(shown.map(i => i.group))), [shown])
   const counts = { have: items.filter(i => marks[i.key] === 'have').length, need: items.filter(i => marks[i.key] === 'need').length, skip: items.filter(i => marks[i.key] === 'skip').length }
   const c = gmOf(flags.contact || {})
-  const first = (flags.ownerName || '').split(' ')[0]
+  // "Dr Ajit Challa" → "Dr Challa", never a bare "Dr" (lib/onboard-intake-review greetingName)
+  const first = (n => (n === 'there' ? '' : n))(greetingName(flags.ownerName || ''))
+  const place = rec?.place || {}
+  const unitShown = rec?.attach?.unitLabel && !/\bunits\b/i.test(rec.attach.unitLabel) ? 'Unit ' + rec.attach.unitLabel : rec?.attach?.unitLabel || ''
 
   const shell = (inner: React.ReactNode) => <main className="oj"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&display=swap" /><style>{CSS}</style><div className="oj-wrap oj-auth"><img src="/stay-logo.png" alt="Stay Hospitality" className="oj-logo" />{inner}</div></main>
   if (gate) return shell(<>
@@ -274,7 +278,21 @@ export function OwnerJoin({ code }: { code: string }) {
               {rec.home && !flags.paperworkOnly ? <p className="oj-p">We have already filled in what we know about your home. Please check each step and correct anything that is not right.</p> : null}
               <button type="button" className="oj-cta" onClick={next}>{flags.paperworkOnly ? 'Send my W-9 and payout details' : rec.home ? 'Review and continue' : 'Start'} <ChevronRight size={16} /></button>
             </div>
-            <aside className="oj-card"><p className="oj-lab">What happens next</p>{timeline}</aside>
+            <aside>
+              {!flags.paperworkOnly && (rec.attach.property || place.address) ? (
+                <div className="oj-card oj-home-sum">
+                  <p className="oj-lab">Your home with us</p>
+                  <dl>
+                    {rec.attach.property ? <><dt>Building</dt><dd>{rec.attach.property}</dd></> : null}
+                    {unitShown ? <><dt>Unit</dt><dd>{unitShown}</dd></> : null}
+                    {place.address ? <><dt>Address</dt><dd>{place.address}</dd></> : null}
+                    {place.liveDate ? <><dt>Going live</dt><dd>{new Date(place.liveDate + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</dd></> : null}
+                  </dl>
+                  <p className="oj-small">Something not right? Correct it in the next step, or reply to our email.</p>
+                </div>
+              ) : null}
+              <div className="oj-card"><p className="oj-lab">What happens next</p>{timeline}</div>
+            </aside>
           </section>
         ) : null}
 
@@ -571,6 +589,10 @@ const CSS = `
 .oj-small{font-size:12.5px;color:var(--mut);margin:0 0 10px}
 .oj-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:36px;align-items:start}
 .oj-card{background:#fff;border:1px solid var(--rule);border-radius:18px;padding:20px 22px}
+.oj-home-sum{margin-bottom:16px}
+.oj-home-sum dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:4px 0 12px}
+.oj-home-sum dt{font-size:12.5px;color:var(--mut)}
+.oj-home-sum dd{margin:0;color:var(--ink);font-weight:500}
 .oj-cta{display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 22px;border-radius:99px;border:0;background:var(--navy);color:#fff;font:600 14.5px Inter,sans-serif;cursor:pointer}
 .oj-cta:disabled{opacity:.6}
 .oj-ghost{display:inline-flex;align-items:center;gap:6px;height:48px;padding:0 18px;border-radius:99px;border:1px solid var(--rule);background:#fff;color:var(--ink);font:600 14px Inter,sans-serif;cursor:pointer}

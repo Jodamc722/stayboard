@@ -776,29 +776,20 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
       {/* BY TEAM (Jon, 2026-10-02: "clear visibility … for all teams and staff"; "clunky, noisy"). Three
           labelled rows instead of one wall of fourteen tiles: what housekeeping and maintenance own,
           what the guest team owns, what the office owns. A tile is still one click to its full list. */}
-      {/* TEACH EVE IS A KPI YOU CAN SEE (Jon, 2026-12-07: "I would also like to see that KPI on the today
-          page to allow the team to click into it and they have to answer between five and 10 questions").
-          It was the third button of a small switch reading "Teach Eve 0/5", and in four days nobody but Jon
-          had opened it. Now it is a line across the top with the person's own count and one button. */}
-      {canLearn && view !== 'learn' ? (
-        <button onClick={() => { setView('learn'); setTimeout(() => document.getElementById('eve-learning')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80) }}
-          className={'w-full mb-2 rounded-2xl border px-4 py-3 flex items-center gap-3 text-left ' + (learn?.me?.met ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50')}>
-          <span className={'shrink-0 inline-flex h-10 min-w-[52px] items-center justify-center rounded-xl px-2 text-[15px] font-bold tabular-nums ' + (learn?.me?.met ? 'bg-emerald-600 text-white' : 'bg-ink text-white')}>{learn?.me?.total ?? 0}/{learn?.target ?? 5}</span>
-          <span className="min-w-0">
-            <span className="block text-[14px] font-bold text-ink">Teach Eve {learn?.me?.met ? '· done for this week' : 'this week'}</span>
-            <span className="block text-[12.5px] text-muted">{learn?.me?.met ? 'She learns how we work from your answers. Answer a few more any time.' : 'Answer 5 to 10 quick questions about how we work. True, not true, or pass it on. About two minutes.'}</span>
-          </span>
-          <span className={'ml-auto shrink-0 inline-flex items-center rounded-xl px-3 min-h-[40px] text-[13px] font-semibold ' + (learn?.me?.met ? 'border border-emerald-300 bg-white text-emerald-800' : 'bg-ink text-white')}>{learn?.me?.met ? 'Answer more' : 'Answer 5 now'}</span>
-        </button>
-      ) : null}
-      {view === 'learn' ? (
-        <div className="mb-3"><button onClick={() => setView('tiles')} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-line bg-white text-[12px] font-semibold text-muted hover:text-ink">← Back to Today</button></div>
-      ) : null}
-      <div className={'items-center gap-1 mb-2 ' + (view === 'learn' ? 'hidden' : 'flex')}>
+      {/* TEACH EVE IS ITS OWN TAB (Jon, 2026-12-10: "just add a tab for eve learning vs it being on top").
+          It was a full-width line across the top of Today (12-07). Now it is the third tab beside By team and
+          Today plan, with the person's own count on it (amber until they have answered this week's 5). */}
+      <div className="flex items-center gap-1 mb-2">
         <span className="inline-flex rounded-lg border border-line bg-white overflow-hidden">
           {([['tiles', 'By team'], ['plan', 'Today plan']] as const).map(([k, label]) => (
             <button key={k} onClick={() => setView(k)} aria-pressed={view === k} className={'h-8 px-3 text-[12px] font-semibold ' + (view === k ? 'bg-ink text-white' : 'text-muted hover:text-ink')}>{label}</button>
           ))}
+          {canLearn ? (
+            <button onClick={() => setView('learn')} aria-pressed={view === 'learn'} className={'h-8 px-3 text-[12px] font-semibold inline-flex items-center gap-1.5 ' + (view === 'learn' ? 'bg-ink text-white' : 'text-muted hover:text-ink')}>
+              Teach Eve
+              <span className={'inline-flex items-center rounded-full px-1.5 text-[10.5px] font-bold tabular-nums ' + (learn?.me?.met ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800')}>{learn?.me?.total ?? 0}/{learn?.target ?? 5}</span>
+            </button>
+          ) : null}
         </span>
         <span className="ml-2 text-[11.5px] text-muted hidden sm:inline">{view === 'learn' ? 'Five questions, ten at most: true, not true, or pass it to someone who knows' : view === 'plan' ? 'Everything that needs doing today in one list — click a line to open it' : 'One tile per area — click a tile for its list'}</span>
       </div>

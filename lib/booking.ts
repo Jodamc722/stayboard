@@ -21,7 +21,7 @@ import 'server-only'
 import { getSettingFresh, setSetting } from './app-settings'
 import { accessTokenFor, forgetToken } from './gmail-send'
 import { eastern } from './owner-onboard-calendar'
-import { usHoliday, offDays, type CalEvent } from './booking-rules'
+import { usHoliday, offDays, holdMinutes, upgradeCall, type CalEvent } from './booking-rules'
 
 export const BOOKING_KEY = 'booking_links'
 const TZ = 'America/New_York'
@@ -31,6 +31,7 @@ export type BookingType = {
   /** Whose Google Calendar it reads and books on. */ host: string; hostName: string
   /** 0 Sunday … 6 Saturday */ days: number[]; from: string; to: string
   noticeHours: number; horizonDays: number; bufferMin: number; on: boolean
+  /** How long the host's calendar is held, when longer than the call (a private hold after it). */ blockMin?: number
 }
 export type BookingLog = { at: string; slug: string; day: string; time: string; name: string; email: string; code?: string; eventUrl?: string }
 export type BookingSettings = { types: BookingType[]; log: BookingLog[]; hits?: Record<string, number[]> }
@@ -44,7 +45,7 @@ export const ONBOARDING_CALL = 'onboarding-call'
 const INTRO_DEFAULT: BookingType = { slug: INTRO_CALL, title: 'Introductory call', blurb: 'A quick hello with your General Manager, and any first questions.', minutes: 15, where: 'meet', host: 'jon@stay-hospitality.com', hostName: 'Jon McGill', days: [1, 2, 3, 4, 5], from: '11:00', to: '14:00', noticeHours: 4, horizonDays: 14, bufferMin: 10, on: true }
 const DEFAULTS: BookingType[] = [
   INTRO_DEFAULT,
-  { slug: 'onboarding-call', title: 'Onboarding call', blurb: 'A walk through your listing and the pricing strategy, on Google Meet.', minutes: 60, where: 'meet', host: 'jon@stay-hospitality.com', hostName: 'Jon McGill', days: [1, 2, 3, 4, 5], from: '09:00', to: '17:00', noticeHours: 24, horizonDays: 21, bufferMin: 15, on: true },
+  { slug: 'onboarding-call', title: 'Onboarding call', blurb: 'A walk through your listing and the pricing strategy, on Google Meet.', minutes: 30, blockMin: 60, where: 'meet', host: 'jon@stay-hospitality.com', hostName: 'Jon McGill', days: [1, 2, 3, 4, 5], from: '09:00', to: '17:00', noticeHours: 24, horizonDays: 21, bufferMin: 15, on: true },
   { slug: 'onboarding-meeting', title: 'Onboarding meeting at the home', blurb: 'We meet you at the home to walk it together.', minutes: 60, where: 'in-person', host: 'jon@stay-hospitality.com', hostName: 'Jon McGill', days: [1, 2, 3, 4, 5], from: '10:00', to: '16:00', noticeHours: 48, horizonDays: 21, bufferMin: 30, on: true },
 ]
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/
@@ -57,11 +58,12 @@ export function cleanType(t: any): BookingType | null {
   return { slug, title, blurb: String(t?.blurb || '').trim().slice(0, 300), minutes: clamp(t?.minutes, 15, 180, 30), where: t?.where === 'phone' || t?.where === 'in-person' ? t.where : 'meet',
     host: String(t?.host || DEFAULTS[0].host).trim().toLowerCase().slice(0, 120), hostName: String(t?.hostName || '').trim().slice(0, 80),
     days: Array.from(new Set((Array.isArray(t?.days) ? t.days : [1, 2, 3, 4, 5]).map((d: any) => Number(d)).filter((d: number) => d >= 0 && d <= 6))).sort() as number[],
-    from, to, noticeHours: clamp(t?.noticeHours, 0, 336, 24), horizonDays: clamp(t?.horizonDays, 1, 60, 21), bufferMin: clamp(t?.bufferMin, 0, 120, 15), on: t?.on !== false }
+    from, to, noticeHours: clamp(t?.noticeHours, 0, 336, 24), horizonDays: clamp(t?.horizonDays, 1, 60, 21), bufferMin: clamp(t?.bufferMin, 0, 120, 15), on: t?.on !== false,
+    ...(t?.blockMin != null && t?.blockMin !== '' ? { blockMin: clamp(t.blockMin, 0, 240, 0) } : {}) }
 }
 export async function readBooking(): Promise<BookingSettings> {
   const v = await getSettingFresh<any>(BOOKING_KEY, null)
-  const types = (Array.isArray(v?.types) ? v.types : DEFAULTS).map(cleanType).filter(Boolean) as BookingType[]
+  const types = ((Array.isArray(v?.types) ? v.types : DEFAULTS).map(cleanType).filter(Boolean) as BookingType[]).map(upgradeCall)
   if (types.length && !types.some(t => t.slug === INTRO_CALL)) types.unshift(INTRO_DEFAULT)
   return { types: types.length ? types : DEFAULTS, log: Array.isArray(v?.log) ? v.log.slice(0, 200) : [], hits: v?.hits && typeof v.hits === 'object' ? v.hits : {} }
 }
@@ -147,9 +149,11 @@ export async function openSlots(t: BookingType, only?: string): Promise<{ ok: bo
     if (usHoliday(day) || off.has(day)) continue
     const times: DaySlots['times'] = []
     // a short call is offered every 15 minutes, anything longer on the half hour
+    // the whole hold must fit and be free, not just the call (a 30-minute call held for an hour)
+    const hold = holdMinutes(t)
     for (let m = fh * 60 + fm; m + t.minutes <= th * 60 + tm; m += t.minutes <= 15 ? 15 : 30) {
       const hm = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0')
-      const s = eastern(day, hm).getTime(), e = s + t.minutes * 60_000
+      const s = eastern(day, hm).getTime(), e = s + hold * 60_000
       if (s < earliest || s > now + (t.horizonDays + 1) * 86400_000) continue
       const pad = t.bufferMin * 60_000
       if (b.busy.some(x => x.s < e + pad && x.e > s - pad)) continue
@@ -193,7 +197,27 @@ export async function createBookingEvent(t: BookingType, o: { day: string; time:
   let res = await go(tok.token)
   if (res.status === 401 || res.status === 403) { forgetToken(t.host); const again = await accessTokenFor(t.host); if (again.token) res = await go(again.token) }
   if (!res.ok) return { ok: false, error: 'The calendar would not take the booking. Please reply to your Stay contact to set a time.' }
+  // The rest of the block: a private hold right after the call, on the host's calendar only. A moved call moves its hold.
+  const callId = String(res.d?.id || '')
+  if (callId) await holdAfter(t, callId, end, new Date(start.getTime() + holdMinutes(t) * 60_000)).catch(() => {})
   return { ok: true, link: String(res.d?.hangoutLink || (res.d?.conferenceData?.entryPoints || []).find((e: any) => e.entryPointType === 'video')?.uri || ''), eventId: String(res.d?.id || ''), eventUrl: String(res.d?.htmlLink || '') }
 }
+/** Replace the hold that follows a call (found by its private tag) with one from `from` to `to`. No guests, busy. */
+async function holdAfter(t: BookingType, callId: string, from: Date, to: Date) {
+  const tok = await accessTokenFor(t.host); if (!tok.token) return
+  const base = 'https://www.googleapis.com/calendar/v3/calendars/primary/events'
+  const h = { Authorization: 'Bearer ' + tok.token, 'Content-Type': 'application/json' }
+  const q = new URLSearchParams({ privateExtendedProperty: 'holdFor=' + callId, fields: 'items(id)', maxResults: '10' })
+  const old = await fetch(base + '?' + q.toString(), { cache: 'no-store', headers: h }).then(r => r.ok ? r.json() : { items: [] }).catch(() => ({ items: [] })) as any
+  for (const x of old?.items || []) await fetch(base + '/' + encodeURIComponent(x.id) + '?sendUpdates=none', { method: 'DELETE', cache: 'no-store', headers: h }).catch(() => null)
+  if (to.getTime() <= from.getTime()) return
+  await fetch(base + '?sendUpdates=none', { method: 'POST', cache: 'no-store', headers: h, body: JSON.stringify({
+    summary: 'Hold · after ' + t.title, description: 'Kept free after the call (Lighthouse booking link). Not bookable.',
+    start: { dateTime: from.toISOString(), timeZone: TZ }, end: { dateTime: to.toISOString(), timeZone: TZ },
+    transparency: 'opaque', visibility: 'private', reminders: { useDefault: false, overrides: [] },
+    extendedProperties: { private: { holdFor: callId } },
+  }) }).catch(() => null)
+}
+
 /** What a guest may know about a type. */
 export const publicType = (t: BookingType) => ({ slug: t.slug, title: t.title, blurb: t.blurb, minutes: t.minutes, where: t.where, hostName: t.hostName })

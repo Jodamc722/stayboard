@@ -86,7 +86,7 @@ export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOH
   const steps = `1. Tell us about the home\n2. Confirm what's already there, so we only order what's missing\n3. Send your W-9 and payout details securely`
   const signIn = `You'll also get a separate email, sent only to you, with a secure sign-in link. Use it the first time to create your password.`
   const note = 'Your tax ID and bank details are encrypted the moment you send them. We will never ask for them by email.'
-  const after = (who: string) => `Then ${who}: photography and your listing. When both are ready, you'll get a link to book your onboarding call with ${c.from === 'gm' ? 'me' : gmFirst}, about an hour, where we walk through the listing and the pricing strategy before your home goes live. The portal shows every step, so you always know where things stand.`
+  const after = (who: string) => `Then ${who}: photography and your listing. When both are ready, you'll get a link to book your onboarding call with ${c.from === 'gm' ? 'me' : gmFirst}, about 30 minutes, where we walk through the listing and the pricing strategy before your home goes live. The portal shows every step, so you always know where things stand.`
   if (c.from === 'gm') {
     const call = callLink ? `Two things to do now.\n\nFirst, a quick hello. Pick a time for a 15-minute introductory call with me:\n${callLink}\n\nSecond, your owner portal. It takes about ten minutes and saves as you go:\n${steps}\n\nYour owner portal:\n${link}` : `Your first step is the owner portal. It takes about ten minutes and saves as you go:\n${steps}\n\nYour owner portal:\n${link}`
     return {
@@ -343,7 +343,9 @@ export function ownerView(r: OORecord) {
   void deal; void callInvite; void owners; void entities; void walk; void decisions; void remind
   void payoutLog; void faq; void teamNotes; void createdBy; void agreement; void handoff; void linen
   // the owner sees the order list only once the team has sent it
-  return { ...rest, order: order && order.status !== 'draft' ? { ...order, basis: undefined, got: order.review?.self ? Object.keys(shop?.got || {}) : undefined } : null, hasPassword: !!auth?.pass, payout: payoutHints(payout), entities: entityHints(r), custom: { ...r.custom, ownerEmail: '', ownerPhone: '' } }
+  // the home's place, so the owner page can fill an empty home form from it (the deal itself stays internal)
+  const place = { address: deal?.address || '', liveDate: deal?.liveDate || '' }
+  return { ...rest, place, order: order && order.status !== 'draft' ? { ...order, basis: undefined, got: order.review?.self ? Object.keys(shop?.got || {}) : undefined } : null, hasPassword: !!auth?.pass, payout: payoutHints(payout), entities: entityHints(r), custom: { ...r.custom, ownerEmail: '', ownerPhone: '' } }
 }
 /** The team's view: everything but the ciphertext. */
 export function teamView(r: OORecord) { const { auth, owners, ...rest } = r; /* the walkthrough key stays: the team copies its link */ const acc = (a?: OOAuth | null) => ({ hasPassword: !!a?.pass, invitedAt: a?.invitedAt || '', activatedAt: a?.activatedAt || '', lastSeenAt: a?.lastSeenAt || '' }); return { ...rest, owners: (owners || []).map(o => ({ id: o.id, name: o.name, email: o.email, phone: o.phone, access: acc(o.auth) })), payout: payoutHints(r.payout), entities: entityHints(r), ownerAccess: { hasPassword: !!auth?.pass, invitedAt: auth?.invitedAt || '', activatedAt: auth?.activatedAt || '', lastSeenAt: auth?.lastSeenAt || '' }, track: trackOf(r) } }

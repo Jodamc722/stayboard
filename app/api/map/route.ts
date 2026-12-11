@@ -6,6 +6,7 @@ import { atLeast } from '@/lib/features'
 import { isVrLogin, hotelOnlyRes } from '@/lib/vr-gate'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { listRecords } from '@/lib/owner-onboard-server'
+import { unitPhrase } from '@/lib/owner-onboard-where'
 
 export const dynamic = 'force-dynamic'
 // The listings change a few times a day; the map is opened far more often. One read serves everyone for a minute.
@@ -32,7 +33,7 @@ export async function GET() {
   let onboarding: any[] = []
   if (atLeast(g.access.levels['owner-onboarding'], 'view')) {
     onboarding = (await listRecords().catch(() => [])).filter(x => !x.archived && Number.isFinite(Number(x.lat)) && Number.isFinite(Number(x.lng)) && x.stage !== 'Live')
-      .map(x => ({ code: x.code, name: [x.property, x.unitLabel ? 'Unit ' + x.unitLabel : ''].filter(Boolean).join(' · ') || x.ownerName || 'New home', address: x.address || '', stage: x.stage, lat: Number(x.lat), lng: Number(x.lng) }))
+      .map(x => ({ code: x.code, name: [x.property, unitPhrase(x.unitLabel)].filter(Boolean).join(' · ') || x.ownerName || 'New home', address: x.address || '', stage: x.stage, lat: Number(x.lat), lng: Number(x.lng) }))
   }
   return NextResponse.json({ ok: true, units, unplaced, onboarding }, { headers: { 'Cache-Control': 'private, max-age=60' } })
 }

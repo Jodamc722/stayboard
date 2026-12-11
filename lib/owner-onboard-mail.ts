@@ -12,7 +12,7 @@ import { fileBytes } from './owner-onboard-files'
 import type { OORecord, OOItem, OOHome } from './owner-onboard'
 import { feeLabel, liveLabel, entityPayouts, entityOfHome, unitsOf } from './owner-onboard'
 import { stayEmail, escHtml } from './email-layout'
-import { homeWhere } from './owner-onboard-where'
+import { homeWhere, unitPhrase } from './owner-onboard-where'
 import { saveRecord, listRecords, readRecord } from './owner-onboard-server'
 import { cleanText } from './api-v1-text'
 
@@ -231,7 +231,7 @@ export async function sendWalkRequest(r: OORecord, origin: string, to: string[],
   if (!r.walk?.key) return { ok: false, error: 'The walkthrough link is not ready.', to: list }
   const site = origin.replace(/\/$/, '')
   const units = [r.home, ...(r.more || [])].filter(Boolean) as NonNullable<OORecord['home']>[]
-  const where = [r.attach.property, units.length === 1 ? (r.attach.unitLabel || units[0].unit ? 'Unit ' + (r.attach.unitLabel || units[0].unit) : '') : units.length + ' units'].filter(Boolean).join(' · ') || 'a new home'
+  const where = [r.attach.property, units.length === 1 ? unitPhrase(r.attach.unitLabel || units[0].unit) : units.length + ' units'].filter(Boolean).join(' · ') || 'a new home'
   const said = r.stock === 'full' ? 'The owner says the home is <b>fully stocked</b>.' : r.stock === 'none' ? 'The owner says <b>nothing has been bought yet</b>.' : 'The owner has ticked what they believe is there.'
   const html = stayEmail({
     origin: site, preheader: `Please walk ${where} and count what is there, so we order only what is missing.`,

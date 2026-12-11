@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { buildSchedule } from '@/lib/schedule-build'
 import { requireVrUser } from '@/lib/vr-gate'
+import { doorCodePolicy } from '@/lib/access'
+import { codesFor } from '@/lib/door-code-strip'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -20,6 +22,8 @@ export async function GET(req: NextRequest) {
     return res
   }
   const sp = new URL(req.url).searchParams
+  // DOOR CODES (Security audit 2026-12-11, Jon "yes fix"): only a 'direct' door-code login gets them; the rest get null.
+  const policy = doorCodePolicy(gate.access)
   // A throw here used to escape as a bare 500 with no body, so the board could only say "Could not
   // load the schedule." The reason now comes back as the JSON error the board already displays.
   try {
@@ -42,9 +46,9 @@ export async function GET(req: NextRequest) {
         }
         return { date: d.date, dow: d.dow, count: d.count, markets }
       })
-      return withTiming(NextResponse.json({ ...payload, days, housekeepers: [], newArrivals: [], slim: true }))
+      return withTiming(NextResponse.json(codesFor({ ...payload, days, housekeepers: [], newArrivals: [], slim: true }, policy)))
     }
-    return withTiming(NextResponse.json(payload))
+    return withTiming(NextResponse.json(codesFor(payload, policy)))
   } catch (e: any) {
     console.error('[api/schedule]', e)
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 })

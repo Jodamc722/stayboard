@@ -28,6 +28,7 @@ import { BookingSheet, NoticeSheet, Pick, lotsApi, todayET, dayShort, whenET, ti
 import { addDays, nightsBetween, cents, carLabel, tidyPlate } from '@/lib/plate'
 import { lotCheckNext, tonightLine } from '@/lib/parking-next'
 import type { Booking, Spot, Lot, Incident, Sweep, IncidentStatus, LotOverview } from '@/lib/parking-lots'
+import { GUEST_NOTICE_PAUSED, GUEST_NOTICE_PAUSED_MSG } from '@/lib/parking-pause'
 
 type StaffLink = { code: string; hasPasscode: boolean; passcode: string | null; derived: boolean }
 type Overview = LotOverview & { staleFlags?: number }
@@ -502,7 +503,7 @@ function Flags({ lot, incidents, staleIds, canEdit, canFull, onSettings, onNotic
     // An old flag leads with the likely truth — the car is gone. Everything else is inside the row.
     if (live && canEdit && stale) lead = <button type="button" onClick={() => onClose(i, 'resolved', 'not seen since — closed as old')} title="The car is no longer there — close the flag" className={go + ' border border-line bg-white text-ink hover:bg-app'}><Check size={14} /> Car gone</button>
     else if (live && canEdit) {
-      if (i.status === 'open') lead = <button type="button" onClick={() => onNotice(i)} title="Read and send the notice to every guest in house" className={go + ' bg-rose-600 text-white'}><Mail size={14} /> Send notice</button>
+      if (i.status === 'open') lead = <button type="button" disabled={GUEST_NOTICE_PAUSED} onClick={() => onNotice(i)} title={GUEST_NOTICE_PAUSED ? GUEST_NOTICE_PAUSED_MSG : 'Read and send the notice to every guest in house'} className={go + ' bg-rose-600 text-white disabled:opacity-50 disabled:cursor-not-allowed'}><Mail size={14} /> {GUEST_NOTICE_PAUSED ? 'Notice paused' : 'Send notice'}</button>
       else if (due && lot.towEmail) lead = <button type="button" onClick={() => onTow(i)} title={`Draft the tow email to ${lot.towCompany || lot.towEmail} — a person still sends it from Gmail`} className={go + ' bg-rose-600 text-white'}><Truck size={14} /> Draft tow email</button>
       else if (due) lead = <button type="button" onClick={() => onClose(i, 'towed')} title="No tow company email is on file — arrange the tow by phone, then close this" className={go + ' bg-ink text-white'}><Truck size={14} /> Mark towed</button>
       else if (i.status === 'tow_drafted') lead = <button type="button" onClick={() => onClose(i, 'towed')} title="Send the email from Gmail Drafts; when the car is gone, close this" className={go + ' bg-ink text-white'}><Truck size={14} /> Mark towed</button>
