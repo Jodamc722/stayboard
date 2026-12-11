@@ -91,6 +91,10 @@ export async function pullHbEmployees(): Promise<{ matched: number; total: numbe
   const { data: staff } = await db.from('garden_staff').select('id,name,email,homebase_id')
   const S = (staff || []) as any[]
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z ]/g, '').replace(/\s+/g, ' ').trim()
+  // Manual aliases (garden_name_aliases, migration 212; Hazel 12-11): a roster row spelled the Cloudbeds way links too. No guesses.
+  const aliasQ = await Promise.resolve(db.from('garden_name_aliases').select('homebase_id,alias')).catch(() => ({ data: null }))
+  const aliasOf: Record<string, Set<string>> = {}
+  for (const a of ((aliasQ as any).data || []) as any[]) (aliasOf[String(a.homebase_id)] = aliasOf[String(a.homebase_id)] || new Set()).add(norm(String(a.alias)))
   let matched = 0; const unmatched: string[] = []
   for (const e of people) {
     const id = String(pick(e, 'uuid', 'id', 'employee_id') || '')
@@ -99,6 +103,7 @@ export async function pullHbEmployees(): Promise<{ matched: number; total: numbe
     let wage = num(pick(e, 'wage_rate', 'default_wage_rate', 'hourly_rate', 'wage'))
     for (const k of ['roles', 'job_roles', 'wages']) for (const r of (Array.isArray(e?.[k]) ? e[k] : [])) { const w = num(pick(r, 'wage_rate', 'wage', 'rate')); if (w != null && (wage == null || w > wage)) wage = w }
     const hit = S.find(s => s.homebase_id === id) || (email ? S.find(s => (s.email || '').toLowerCase() === email) : null) || S.find(s => norm(s.name) === norm(name))
+      || (id && aliasOf[id] ? S.find(s => !s.homebase_id && aliasOf[id].has(norm(s.name || ''))) : null)
     if (hit) { matched++; await db.from('garden_staff').update({ homebase_id: id, wage_rate: wage, employment: 'contract' }).eq('id', hit.id) }
     else if (name) unmatched.push(name)
   }
