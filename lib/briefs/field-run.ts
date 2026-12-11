@@ -16,6 +16,7 @@ import { upcomingAutoInspections } from '@/lib/auto-inspections'
 import { getNoService, skipsInspectionsIn } from '@/lib/no-service'
 import { getShifts, nameMatches } from '@/lib/homebase'
 import { translator, type BriefLang } from '@/lib/brief-lang'
+import { recapSection, recapTaskIds, dayBefore, type RecapRow } from './field-recap'
 import { guestsToKnow, guestTags, isGuestToKnow, type GuestFlag } from './guests'
 import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, dayShape, footer, fit, pill, cleanTitle, crewOf, unitShort, personName, crewNote, isOfficeLike, type Line } from './ui'
 
@@ -41,6 +42,24 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     lowReviewInspections().catch(() => [] as any[]),
     Promise.resolve(supabaseAdmin().from('share_links').select('code,passcode_hint,scope,created_at').eq('kind', 'scheduler').is('revoked_at', null).order('created_at', { ascending: false }).limit(50)).then(r => (r.data || []) as any[]).catch(() => [] as any[]),
   ])
+  // YESTERDAY, WHAT NEEDS FOLLOW-UP (Jon, 2026-12-10): the supervisor recap the Recap agent writes each night.
+  // Items whose Breezeway task closed overnight drop off. No row → no section.
+  const recapRow = await Promise.resolve(supabaseAdmin().from('field_run_recaps').select('followups,done,coming,note').eq('market', market).eq('day', dayBefore(today)).maybeSingle()).then(r => (r.data || null) as RecapRow | null).catch(() => null)
+  const recapIds = recapTaskIds(recapRow)
+  const recapStatus: Record<string, string> = {}
+  if (recapIds.length) {
+    const st = await Promise.resolve(supabaseAdmin().from('breezeway_tasks_sync').select('id,status').in('id', recapIds)).then(r => (r.data || []) as any[]).catch(() => [] as any[])
+    for (const x of st) recapStatus[str(x.id)] = str(x.status)
+  }
+  const recap = recapSection(recapRow, recapStatus, esc)
+  const recapHtml = recap ? block(pick('Yesterday — what needs follow-up', 'Ayer — pendientes'),
+    (recap.lines.length ? recap.lines.map(l => `<p style="margin:6px 0 0;font-size:13px;line-height:1.45">${l.html}</p>`).join('') : `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${pick('Nothing left open from yesterday.', 'Nada pendiente de ayer.')}</span></p>`)
+    + (recap.extra ? `<p style="margin:6px 0 0;font-size:12px;${T.muted}">+${recap.extra} ${pick('more on the board', 'más en el tablero')}</p>` : '')
+    + (recap.closedOvernight ? `<p style="margin:6px 0 0;font-size:12px;${T.muted}">${recap.closedOvernight} ${pick('closed overnight', 'cerrados anoche')}</p>` : '')
+    + (recap.doneLine ? `<p style="margin:8px 0 0;font-size:12.5px"><b>${pick('Done', 'Hecho')}:</b> ${recap.doneLine}</p>` : '')
+    + (recap.comingLine ? `<p style="margin:6px 0 0;font-size:12.5px"><b>${pick('Coming up', 'Próximo')}:</b> ${recap.comingLine}</p>` : '')
+    + (recap.note ? `<p style="margin:6px 0 0;font-size:12px;${T.muted}">${recap.note}</p>` : ''), A, recap.lines.length + recap.extra) : ''
+
   // No-inspection buildings (Jon, 2026-11-06: "We do not need to do any inspections or welcome calls
   // for any Botanica units.") — a VIP landing there is still listed, never with "walk it".
   const noSvc = await getNoService().catch(() => null)
@@ -263,6 +282,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const parts = [
     { html: masthead(A, pick('Field Run', 'Ruta del día') + ' — ' + market, pick('Field coordinator', 'Coordinador de campo'), niceDay(today)) },
     { html: headline(A, head, links) },
+    { html: recapHtml, optional: true },
     { html: prioNumbered.length ? section(pick('Top priorities — in order', 'Prioridades — en orden'), prioNumbered, { cap: 8, accent: A, more: pick('on the board', 'en el tablero') }) : block(pick('Top priorities', 'Prioridades'), `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${t('Nothing on fire.')}</span> <span style="${T.muted}">${pick('Run the list, keep 4pm in sight.', 'Siga la lista, con las 4pm en mente.')}</span></p>`, A) },
     { html: guests.todayLines.length ? section(pick('VIPs, big bookings and owners — today', 'VIP, reservas grandes y propietarios — hoy'), guests.todayLines, { cap: 8, accent: A }) : '', optional: true },
     { html: guests.aheadLines.length ? section(pick(`Coming up — next ${(d as any).lookaheadDays || 7} days`, `Próximos ${(d as any).lookaheadDays || 7} días`), guests.aheadLines, { cap: 6, accent: A, more: pick('on the board', 'en el tablero') }) : '', optional: true },
