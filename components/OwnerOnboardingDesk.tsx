@@ -575,7 +575,7 @@ function IntroEmail({ rec, onRec }: { rec: Any; onRec?: (r: Any) => void }) {
       {cc ? <><p className={lab + ' mt-3'}>Cc</p><div className="flex flex-wrap items-center gap-2"><p className="text-[13px] text-ink mr-auto break-all">{cc}</p><CopyBtn text={cc} label="Copy cc" small /></div></> : null}
       <p className={lab + ' mt-3'}>Subject</p>
       <div className="flex flex-wrap items-center gap-2"><p className="text-[14px] font-semibold text-ink mr-auto">{e.subject}</p>{notMine ? null : <CopyBtn text={e.subject} label="Copy subject" small />}</div>
-      <div className="mt-3 flex items-center gap-3"><p className={lab}>Message</p><button type="button" onClick={() => setAsText(v => !v)} className="text-[12px] font-semibold text-ink underline">{asText ? 'Show the designed email' : 'Show the plain-text version'}</button></div>
+      <div className="mt-3 flex items-center gap-3"><p className={lab}>Message</p><button type="button" onClick={() => setAsText(v => !v)} className="text-[12px] font-semibold text-ink underline">{asText ? 'Show the email' : 'Show the plain-text version'}</button></div>
       {/* THE EMAIL AS THE OWNER SEES IT (Jon, 2026-12-11): the designed welcome, sandboxed; the plain text goes with it */}
       {asText
         ? <pre className="mt-1 whitespace-pre-wrap rounded-xl bg-app p-3 text-[13px] leading-relaxed text-ink font-sans max-h-[360px] overflow-auto">{e.body}</pre>

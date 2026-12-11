@@ -1,7 +1,6 @@
 import { NEED_ITEMS } from './need-list'
 import { greetingName } from './onboard-intake-review'
 import { homeWhere } from './owner-onboard-where'
-import { welcomeHtml } from './owner-welcome-email'
 // OWNER ONBOARDING, FROM SCRATCH (Jon, 2026-11-12: "a simple onboarding process for owners… it's been very
 // clunky in the past… start fresh"). One link per owner:
 //   1. The team makes a link for an owner (customized: greeting, contact, what to ask) and can attach it to a
@@ -96,11 +95,18 @@ export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOH
   const portal = `It takes about ten minutes and saves as you go:\n${steps}\n\nYour owner portal:\n${link}\n\n${note}`
   const call = callLink ? `Two things to do now.\n\nFirst, a quick hello. Pick a time for a 15-minute introductory call with me:\n${callLink}\n\nSecond, your owner portal. ${portal}` : `Your first step is the owner portal. ${portal}`
   const team = copied ? ' The people copied on this email are working on your home with me, so a reply-all reaches all of us.' : ''
-  return {
+  const out = {
     subject: 'Welcome to Stay Hospitality: your first steps',
-    html: welcomeHtml({ first, home: w.many ? w.ownerWhere : home, many: w.many, callLink, joinLink: link, copied, gm: { name: gm.name, role: gmRole, phone: gm.phone || '', email: gm.email || '' } }),
     body: `Hi ${first},\n\n${welcome}\n\nI'm ${gm.name}, ${gmRole}. My team and I will take your home from signed agreement to its first guest, and I'm your point of contact the whole way.${team}\n\n${call}\n\n${signIn}\n\n${after}\n\nIf you have a question at any point, reply here${gm.phone ? ' or call me at ' + gm.phone : ''}. I look forward to working with you.\n\nBest regards,\n${sig(gm)}`,
   }
+  // THE PREVIOUS WELCOME, BACK (Jon, 2026-12-11 on the designed one: "I dont like it"): plain paragraphs made from the
+  // text version, as before #263, until he picks a new design. welcomeHtml (lib/owner-welcome-email) stays for that.
+  return { ...out, html: plainWelcomeHtml(out.body) }
+}
+/** The welcome's plain text as simple HTML paragraphs with clickable links (the pre-#263 welcome, same as onboard-mail-rules introHtml). */
+export function plainWelcomeHtml(body: string): string {
+  const e = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#1f2937">' + e(String(body || '')).split(/\n{2,}/).map(p => '<p style="margin:0 0 14px">' + p.replace(/\n/g, '<br>').replace(/(https?:\/\/[^\s<]+[^\s<.,)])/g, '<a href="$1">$1</a>') + '</p>').join('') + '</div>'
 }
 /** One owner account's sign-in: a password hash, one-time link tokens, and when it was invited, created and last used. */
 export type OOAuth = { pass?: { salt: string; hash: string }; tokens: { h: string; exp: number }[]; sent: number[]; ver: number; invitedAt?: string; activatedAt?: string; lastSeenAt?: string }
