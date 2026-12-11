@@ -85,7 +85,7 @@ export async function syncGarden(opts: { full?: boolean; quick?: boolean } = {})
     // What changed, for the triggers (garden_events): new bookings, cancellations, check-in/out.
     const ids = Array.from(byId.keys())
     const before: Record<string, any> = {}
-    for (let i = 0; i < ids.length; i += 300) { const { data } = await db.from('garden_reservations').select('id,status,check_in,check_out,room_ids').in('id', ids.slice(i, i + 300)); for (const b of ((data || []) as any[])) before[b.id] = b }
+    for (let i = 0; i < ids.length; i += 300) { const { data } = await db.from('garden_reservations').select('id,status,check_in,check_out,room_ids,hz:raw->>_horizon').in('id', ids.slice(i, i + 300)); for (const b of ((data || []) as any[])) if (String(b.hz) !== 'true') before[b.id] = b }   // a row the forward-horizon pass wrote quietly is still "new" here, so its events fire on schedule
     let events = 0
     for (const r of Array.from(byId.values())) {
       const b = before[r.id]
@@ -155,6 +155,8 @@ export async function syncGarden(opts: { full?: boolean; quick?: boolean } = {})
   try { const { snapshotHkDay } = await import('./hk-perf'); await snapshotHkDay() } catch (e: any) { out.errors.push(`hk day: ${e?.message || e}`) }
   ;(out as any).coreMs = Date.now() - t0
   if (opts.quick) return out
+  // 4b) Forward horizon, once a day (lib/garden/sync syncHorizon).
+  try { const h = await syncHorizon(); if (h) (out as any).horizon = h } catch (e: any) { out.errors.push(`horizon: ${e?.message || e}`) }
   // 5) The Cloudbeds hub: multi-calendar, channels, payments, messaging (lib/garden/hub).
   try { const { syncHub } = await import('./hub'); out.hub = await syncHub() } catch (e: any) { out.errors.push(`hub: ${e?.message || e}`) }
   // 6) The desks that ride the sync: the day's events, the call queue, the triggers, the phone.
@@ -287,4 +289,41 @@ export async function backfillReservations(from: string, to: string): Promise<{ 
   const cur = await getSettingFresh<string | null>('garden_history_from', null).catch(() => null)
   if (!cur || from < cur) await setSetting('garden_history_from', from, 'backfill')
   return { reservations: rows.length, totals: Object.keys(totals).length }
+}
+
+
+/**
+ * FORWARD HORIZON (Adam via Max, 2026-12-11). The reservation step mirrors check-ins from 14 days back to 60 days out,
+ * so a booking further out is missing from garden_* until it comes close, and Revenue (Dana, Ray) undercounts forward
+ * pace. Once a day this reads check-ins 45 to 365 days out and writes the ones the mirror does not have, QUIETLY: no
+ * events, no triggers, no cleans. Each such row carries raw._horizon = true, and the regular step treats a row with
+ * that flag as new, so "a booking is made" (welcome call, ID check) still fires when the stay enters its window. The
+ * regular step's upsert replaces raw and so clears the flag.
+ */
+export const HORIZON_DAYS_OUT = 365
+export async function syncHorizon(force = false): Promise<{ read: number; written: number } | null> {
+  if (!cloudbedsConfigured()) return null
+  const { getSettingFresh, setSetting } = await import('../app-settings')
+  const last = await getSettingFresh<string | null>('garden_res_horizon_at', null).catch(() => null)
+  if (!force && last && Date.now() - Date.parse(last) < 23 * 3600e3) return null
+  await setSetting('garden_res_horizon_at', new Date().toISOString(), 'garden-sync').catch(() => {})
+  const db = supabaseAdmin()
+  const from = ymd(new Date(Date.now() + 45 * 86400000)), to = ymd(new Date(Date.now() + HORIZON_DAYS_OUT * 86400000))
+  const list = await getReservations({ from, to })
+  const ids = list.map(r => r.id)
+  const have: Record<string, boolean> = {}   // true = a regular row (leave it alone), false = an earlier horizon row
+  for (let i = 0; i < ids.length; i += 300) {
+    const { data } = await db.from('garden_reservations').select('id,hz:raw->>_horizon').in('id', ids.slice(i, i + 300))
+    for (const b of ((data || []) as any[])) have[b.id] = String(b.hz) !== 'true'
+  }
+  const rows = list.filter(r => have[r.id] !== true).map(r => ({
+    id: r.id, status: r.status, guest_name: r.guestName, guest_email: r.guestEmail, guest_phone: r.guestPhone, check_in: r.checkIn, check_out: r.checkOut,
+    nights: r.checkIn && r.checkOut ? Math.max(0, Math.round((Date.parse(r.checkOut) - Date.parse(r.checkIn)) / 86400000)) : null,
+    adults: r.adults, children: r.children, room_ids: r.roomIds, room_names: r.roomNames, source: r.source,
+    ...(r.total != null ? { total: r.total } : {}), balance: r.balance,
+    booked_at: r.bookedAt || null, modified_at: r.modifiedAt || null,
+    raw: { ...(r.raw && typeof r.raw === 'object' ? r.raw : {}), _horizon: true }, synced_at: new Date().toISOString(),
+  }))
+  for (let i = 0; i < rows.length; i += 200) { const { error } = await db.from('garden_reservations').upsert(rows.slice(i, i + 200), { onConflict: 'id' }); if (error) throw new Error(error.message) }
+  return { read: list.length, written: rows.length }
 }
