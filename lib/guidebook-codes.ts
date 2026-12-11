@@ -5,18 +5,26 @@
 // fields named for Wi-Fi are skipped. Pure: test lib/__tests__/guidebook-codes.test.mjs.
 
 export const MASK = '••••'
-/** Words that make a nearby 4–8 digit number a code. No Wi-Fi/password words (see above). */
-const TRIGGER = /(\b(?:door|doors|codes?|c[oó]digos?|clave|pin|pins|lock|locks|lockbox|lock box|key ?box|gate|keypad|key ?card|keyfob|fob|combo|combination|entry|enter|access|alarm|pass ?code|suite|garage)\b[^.;\n]{0,30})/gi
+/** Words that make a following 4–8 digit number a code, within 60 characters (no digits or full stop between). No
+ *  Wi-Fi/password words (see above), and no "suite": addresses read "… Suite, Fort Lauderdale, Florida 33312". */
+const TRIGGER = /(\b(?:door|doors|codes?|c[oó]digos?|clave|pin|pins|lock|locks|lockbox|lock box|key ?box|gate|keypad|key ?card|keyfob|fob|combo|combination|entry|enter|access|alarm|pass ?code|garage|use|press|dial|punch)\b[^0-9.\n]{0,60})#?\d{4,8}\b[#*]?/gi
+/** A code joined to one already masked: "•••• and 5678", "••••, 5678", "•••• / 5678", "•••• or 5678". */
+const LIST_TAIL = /(••••[#*]?\s*(?:,|\/|&|and|or)\s*)#?\d{4,8}\b[#*]?/gi
 /** Keys whose value is never masked: Wi-Fi details, links and photo lists. */
 const SKIP_KEY = /wifi|wi_fi|network|ssid|password|url|href|photo|image|img|^_print$|^omit$/i
 
-/** One string: "1234#" anywhere, and any 4–8 digit run within 30 characters after a trigger word, become ••••. */
+/** One string: "1234#", "#1234" and "1234*" anywhere, any 4–8 digit run after a trigger word, and any code listed
+ *  after a masked one, become ••••. Repeats until nothing changes. */
 export function maskGuideText(s: string): string {
   const t = String(s ?? '')
   if (!t || /^https?:\/\//i.test(t.trim())) return t
-  let out = t.replace(/\b\d{4,8}\s*#/g, MASK + '#')
-  // Run twice so "codes 1234 and 5678" masks both numbers (the second sits in the first window's tail).
-  for (let i = 0; i < 2; i++) out = out.replace(TRIGGER, m => m.replace(/\b\d{4,8}\b/g, MASK))
+  let out = t, prev = ''
+  for (let i = 0; i < 8 && out !== prev; i++) {
+    prev = out
+    out = out.replace(/(^|[^\w&])#\d{4,8}\b/g, '$1#' + MASK).replace(/\b\d{4,8}\s*#/g, MASK + '#').replace(/\b\d{4,8}\*/g, MASK + '*')
+    out = out.replace(TRIGGER, (m, head: string) => head + MASK)
+    out = out.replace(LIST_TAIL, (m, head: string) => head + MASK)
+  }
   return out
 }
 
