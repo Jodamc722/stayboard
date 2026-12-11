@@ -99,7 +99,7 @@ export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOH
   return {
     subject: 'Welcome to Stay Hospitality: your first steps',
     html: welcomeHtml({ first, home: w.many ? w.ownerWhere : home, many: w.many, callLink, joinLink: link, copied, gm: { name: gm.name, role: gmRole, phone: gm.phone || '', email: gm.email || '' } }),
-    body: `Hi ${first},\n\n${welcome}\n\nI'm ${gm.name}, ${gmRole}. My team and I will take your home from signed agreement to its first guest, and I'm your point of contact the whole way.${team}\n\n${call}\n\n${signIn}\n\n${after}\n\nIf you have a question at any point, reply here${gm.phone ? ' or call me at ' + gm.phone : ''}. I look forward to working with you.\n\nBest regards,\n${sig(gm)}`,
+    body: `Hi ${first},\n\n${welcome}\n\nI'm ${gm.name}, ${gmRole}. My team and I will take ${w.many ? 'your homes from signed agreement to their first guests' : 'your home from signed agreement to its first guest'}, and I'm your point of contact the whole way.${team}\n\n${call}\n\n${signIn}\n\n${after}\n\nIf you have a question at any point, reply here${gm.phone ? ' or call me at ' + gm.phone : ''}. I look forward to working with you.\n\nBest regards,\n${sig(gm)}`,
   }
 }
 /** One owner account's sign-in: a password hash, one-time link tokens, and when it was invited, created and last used. */

@@ -40,7 +40,8 @@ export async function readOOSettings(): Promise<OOSettings> {
 }
 /** A phone number as typed, trimmed: digits, spaces, ( ) - + . only, at most 30 characters. */
 export const cleanPhone = (v: unknown) => String(v ?? '').replace(/[^\d\s()+.\-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30)
-export async function saveOOSettings(v: any, by: string | null) { const s = { to: emails(v?.to), cc: emails(v?.cc), replyTo: emails([v?.replyTo])[0] || '', vendorTo: emails(v?.vendorTo), vendorCc: emails(v?.vendorCc), teamCc: emails(v?.teamCc), walkTo: emails(v?.walkTo), ...(v?.welcomeCc != null ? { welcomeCc: emails(v.welcomeCc) } : {}), ...(v?.phone != null ? { phone: cleanPhone(v.phone) } : {}) }; await setSetting(OO_SETTINGS, s, by); return readOOSettings() }
+/** A save that leaves out phone or welcomeCc keeps what is stored (Cole's PR 263 audit): only the desk form sends every field. */
+export async function saveOOSettings(v: any, by: string | null) { const prev: any = (await getSettingFresh<any>(OO_SETTINGS, null)) || {}; const s = { to: emails(v?.to), cc: emails(v?.cc), replyTo: emails([v?.replyTo])[0] || '', vendorTo: emails(v?.vendorTo), vendorCc: emails(v?.vendorCc), teamCc: emails(v?.teamCc), walkTo: emails(v?.walkTo), ...(v?.welcomeCc != null ? { welcomeCc: emails(v.welcomeCc) } : prev.welcomeCc != null ? { welcomeCc: emails(prev.welcomeCc) } : {}), ...(v?.phone != null ? { phone: cleanPhone(v.phone) } : prev.phone != null ? { phone: cleanPhone(prev.phone) } : {}) }; await setSetting(OO_SETTINGS, s, by); return readOOSettings() }
 
 const esc = (s: string) => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c])
 /** ONE WAY OUT FOR EVERY ONBOARDING EMAIL: from the connected Google mailbox first (the handoff always went this way),

@@ -52,7 +52,7 @@ export function welcomeHtml(p: WelcomeParts): string {
   const team = p.copied ? ' The people copied on this email are working on your home with me, so a reply-all reaches all of us.' : ''
   const call = safeUrl(p.callLink), join = safeUrl(p.joinLink)
   const two = !!call
-  const pre = p.home ? `${two ? 'Two quick steps' : 'Your first step'} to get ${p.home} ready for ${p.many ? 'their' : 'its'} first guest.` : `${two ? 'Two quick steps' : 'Your first step'} to get started with Stay Hospitality.`
+  const pre = p.home ? `${two ? 'Two quick steps' : 'Your first step'} to get ${p.home} ready for ${p.many ? 'their first guests' : 'its first guest'}.` : `${two ? 'Two quick steps' : 'Your first step'} to get started with Stay Hospitality.`
   const list = (p.many ? ['Tell us about each home', 'Confirm what’s already in each home, so we only order what’s missing'] : ['Tell us about the home', 'Confirm what’s already there, so we only order what’s missing']).concat('Send your W-9 and payout details securely')
   const portal = `<p style="margin:6px 0 4px 0;font-size:15px;line-height:1.55;color:#444444;">In the portal you'll:</p>
         <ul style="margin:0 0 16px 18px;padding:0;font-size:15px;line-height:1.7;color:#444444;">
@@ -85,7 +85,7 @@ ${list.map(x => `          <li>${escW(x)}</li>`).join('\n')}
   <tr><td class="pad" style="padding:36px 40px 8px 40px;">
     <div style="font-size:12px;letter-spacing:2px;color:${BLACK};font-weight:bold;text-transform:uppercase;">Owner onboarding</div>
     <h1 class="h1" style="margin:8px 0 0 0;font-size:28px;line-height:1.25;font-weight:bold;color:${BLACK};">${escW(heading)}</h1>
-    <p style="margin:16px 0 0 0;font-size:16px;line-height:1.6;color:#333333;">Thank you for trusting us with ${homeHtml}. My team and I will take it from signed agreement to its first guest, and I'll be your point of contact the whole way.${escW(team)}</p>
+    <p style="margin:16px 0 0 0;font-size:16px;line-height:1.6;color:#333333;">Thank you for trusting us with ${homeHtml}. My team and I will take ${p.many ? 'them from signed agreement to their first guests' : 'it from signed agreement to its first guest'}, and I'll be your point of contact the whole way.${escW(team)}</p>
   </td></tr>
   <tr><td class="pad" style="padding:28px 40px 0 40px;">
     <div style="font-size:15px;font-weight:bold;color:${BLACK};">${two ? 'Two quick steps to get started' : 'Your first step'}</div>

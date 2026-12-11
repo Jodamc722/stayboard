@@ -217,12 +217,13 @@ export async function draftGmail(opts: {
  * it to be sent (lib/walk-reports settleDrafts) keeps watching the same one, and no second draft is
  * left beside it. 'gone' = the draft is no longer there (sent or discarded): nothing was written.
  */
-export async function updateGmailDraft(opts: { fromEmail: string; draftId: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; html: string }): Promise<{ ok: boolean; gone?: boolean; error?: string }> {
-  const to = opts.to.map(t => String(t || '').trim()).filter(Boolean)
+export async function updateGmailDraft(opts: { fromEmail: string; draftId: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; html: string; text?: string }): Promise<{ ok: boolean; gone?: boolean; error?: string }> {
+  // same dedupe and plain-text part as draftGmail, so an edited draft stays multipart (Cole's PR 263 audit)
+  const { to, cc } = dedupeRecipients(opts.to.map(t => String(t || '').trim()).filter(Boolean), opts.cc || [], opts.bcc || [])
   if (!to.length) return { ok: false, error: 'no recipients' }
   const { token, error } = await accessTokenFor(opts.fromEmail)
   if (!token) return { ok: false, error }
-  const raw = buildRaw({ to, cc: opts.cc, bcc: opts.bcc, subject: opts.subject, html: opts.html })
+  const raw = buildRaw({ to, cc, bcc: opts.bcc, subject: opts.subject, html: opts.html, text: opts.text })
   try {
     const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/drafts/' + encodeURIComponent(opts.draftId), {
       method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
