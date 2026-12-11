@@ -22,7 +22,7 @@ export const TYPE_MARK = 'Type: '
 /** Programme and preventive work: no type, its own cadence (was lib/troubleshoot's PLANNED). */
 export const PLANNED = /\b(filter (change|replace)|preventa?tive|\bpm\b|inspections?|walk[- ]?through|exterior (clean|walk)|pressure wash|deep[ -]?clean|coil clean|monthly|quarterly|annual|program|checklist|turnover|departure|owner (visit|stay)|install(ation)? of new|punch ?list)\b/i
 
-const SAFETY = /\b(lock(ed)? ?out|locks?|door (won'?t|will not|does ?n[o']t|not) (lock|close|open)|door lock|keypad|deadbolt|leak(s|ing)?|flood(ed|ing)?|water (on the floor|everywhere|damage|coming)|burst|overflow(ing)?|no (hot )?water|gas|smell of gas|electric(al)?|sparks?|shock|outlet (is )?(burn|smok|spark)|breaker|power out|no power|smoke (detector|alarm)|\bco\b|carbon monoxide|fire|mold|mould)\b/i
+const SAFETY = /\b(lock(ed)? ?out|locks?|door (won'?t|will not|does ?n[o']t|not) (lock|close|open)|door lock|(entry|front|exterior|main|unit) door|keypad|deadbolt|leak(s|ing)?|flood(ed|ing)?|water (on the floor|everywhere|damage|coming)|burst|overflow(ing)?|no (hot )?water|gas|smell of gas|electric(al)?|sparks?|shock|outlet (is )?(burn|smok|spark)|breaker|power out|no power|smoke (detector|alarm)|co detector|co alarm|carbon monoxide|fire(?! ?(pit|place|stick|wood))|mold|mould)\b/i
 const AC = /\b(a\/?c|air ?con(ditioning|ditioner)?|hvac|no (cold )?air|not cooling)\b/i
 const AC_DOWN = /\b(not (working|cooling|turning on)|down|broken|out|no (cold )?air|blowing (warm|hot)|won'?t (turn on|cool)|stopped)\b/i
 const GUEST = /^\s*(\[[^\]]*\]\s*)*guest[- ]reported/i
