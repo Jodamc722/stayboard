@@ -37,12 +37,6 @@ export function PrivateView() {
           {tile('Growth', usd(t.growth), t.nextYear + ' less ' + t.baseYear, t.growth >= 0 ? 'text-emerald-700' : 'text-red-700')}
           {tile(d.plan.shareLabel, usd(t.share), undefined, 'text-ink')}
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {tile('HK labor per clean, ' + t.baseYear, usd2(t.laborBase))}
-          {tile('HK labor per clean, ' + t.nextYear + ' plan', usd2(t.laborNext))}
-          {tile('Risk case', usd(t.risk), 'if labor per clean stays at ' + t.baseYear + ' levels', 'text-amber-700')}
-          {tile('Risk case: ' + d.plan.shareLabel, usd(t.riskShare), undefined, 'text-amber-700')}
-        </div>
         <div className="rounded-xl border border-line bg-white overflow-x-auto">
           <table className="w-full text-[12.5px]"><thead><tr className="text-muted text-left">
             <th className="p-2">Month</th><th className="p-2 text-right">{t.baseYear}</th><th className="p-2 text-right">{t.nextYear} plan</th><th className="p-2 text-right">{t.nextYear} actual</th><th className="p-2 text-right">Variance</th><th className="p-2 text-right">HK/clean plan</th><th className="p-2 text-right">HK/clean actual</th></tr></thead>

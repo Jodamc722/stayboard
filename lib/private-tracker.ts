@@ -55,7 +55,6 @@ export type Tracker = {
   baseYear: number; nextYear: number
   base: number; proj: number; growth: number; share: number
   laborBase: number | null; laborNext: number | null
-  risk: number; riskShare: number
   months: { base: MonthRow[]; next: MonthRow[] }
   closed: string[]
 }
@@ -63,8 +62,8 @@ export type Tracker = {
 /**
  * The tracker. base = the base year's actual for each closed month, else its plan. proj = the next year's actual for
  * each closed month, else its plan. growth = proj − base, share = rate × growth. Labor per clean = labor ÷ cleans for
- * each year (actual labor where the month is closed). Risk case: proj less, for every next-year month not closed,
- * cleans × max(0, base labor per clean − next-year labor per clean); its share = rate × (risk − base).
+ * each year (actual labor where the month is closed). Both divide by all cleans (outsourced and owner cleans
+ * included), so they are not comparable year to year: not shown as tiles, and no case is derived from them (Dana 12-11).
  */
 export function tracker(plan: PlanDoc, lines: Line[], baseYear: number): Tracker {
   const nextYear = baseYear + 1
@@ -91,12 +90,9 @@ export function tracker(plan: PlanDoc, lines: Line[], baseYear: number): Tracker
   const base = sum(b), proj = sum(n), growth = proj - base
   const lb = perClean(baseYear), ln = perClean(nextYear)
   const laborBase = lb == null ? null : r2(lb), laborNext = ln == null ? null : r2(ln)
-  const gap = lb != null && ln != null ? Math.max(0, lb - ln) : 0  // unrounded, so the risk case doesn't drift
-  const openCleans = n.filter(r => r.actual == null).reduce((s, r) => s + r.cleans, 0)
-  const risk = r0(proj - openCleans * gap)
   return {
     baseYear, nextYear, base, proj, growth, share: r0(plan.shareRate * growth),
-    laborBase, laborNext, risk, riskShare: r0(plan.shareRate * (risk - base)),
+    laborBase, laborNext,
     months: { base: b, next: n }, closed,
   }
 }
