@@ -4,6 +4,7 @@
 //   agreement_import  → lib/agreement-import fetchAgreement + uploadAgreementBytes (dry: fetches and checks, stores nothing)
 //   garden_port       → lib/garden/port portOne (its own dry mode)
 //   garden_reconcile  → lib/garden/calendar-link reconcileRoom (its own dry mode)
+//   garden_status     → lib/garden/calendar-link readRoom (read-only: nights, reservations and blocks on one room)
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 // Each row is claimed (queued → running) before it runs, so two runs can never take the same row, and it is never
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
@@ -64,6 +65,11 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const L = await import('@/lib/garden/calendar-link')
     const out = await L.reconcileRoom(a.room, a.from, a.to, by, row.dry, undefined, { person: true })
     return { status: out.conflicts.length ? 'failed' : 'done', result: trim({ did: out.did, conflicts: out.conflicts, verified: out.verified, ms: out.ms }) }
+  }
+  if (a.op === 'garden_status') {
+    const L = await import('@/lib/garden/calendar-link')
+    const r: any = await L.readRoom(a.room, a.from, a.to)
+    return { status: 'done', result: trim({ readOnly: true, room: r.room, nights: r.nights, blocks: r.blocks }) }
   }
   if (a.op === 'slack_join') {
     const { slackGet, slackApi } = await import('@/lib/slack')
