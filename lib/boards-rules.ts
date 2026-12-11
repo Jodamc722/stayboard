@@ -1,0 +1,203 @@
+// BOARDS — the rules (Jon, 2026-12-11: "take this and build into Lighthouse and allow users to set up and use the
+// board… everyone should have their own board, but a shared one too that we can share in a shared section").
+// Pure, importing only other client-safe rules, so the page, the server and plain node
+// (lib/__tests__/boards-rules.test.mjs) all read one copy.
+//
+// Where it comes from: the chief-of-staff kit board (lanes by priority, areas a person names, subtasks, links, the
+// email behind a card, a short Claude line on where it stands, unfinished cards roll to today). What changed for
+// Lighthouse:
+//   - EVERY LOGIN GETS "MY BOARD", private to them. A short setup names it, picks areas, and turns email and roll-over on.
+//   - SHARED BOARDS sit in their own section: the owner names the people who see and edit them. Tasks & Projects is
+//     the first shared board, read from its own table (board_items) so the briefs and the offline-listing sync never
+//     see a private card.
+//   - THE HOURLY RUN (7 AM–7 PM New York) is Lighthouse's, not a chat's: starred email becomes cards, the thread behind
+//     each open email card gets a fresh Claude line when something new arrives, late cards roll to today.
+import { cleanLink, linkLabel } from './board-rules'
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
+
+export const BOARDS_PATH = '/boards'
+export const DEFAULT_NAME = 'To Do'
+
+// ── Lanes ───────────────────────────────────────────────────────────────────────────────────────
+export const BUCKETS = [
+  { id: 'inbox', name: 'Unassigned', hint: 'New, not sorted yet. Email cards land here.' },
+  { id: 'high', name: 'High priority', hint: '' },
+  { id: 'med', name: 'Medium priority', hint: '' },
+  { id: 'low', name: 'Low priority', hint: '' },
+  { id: 'air', name: 'Up in the air', hint: 'No action needed soon.' },
+  { id: 'claude', name: 'From Claude', hint: 'Asks from agents. Give one a priority to move it onto your list.' },
+] as const
+export type Bucket = typeof BUCKETS[number]['id']
+export const BUCKET_IDS = BUCKETS.map(b => b.id) as Bucket[]
+export const bucketOf = (v: unknown): Bucket => ((BUCKET_IDS as string[]).includes(str(v)) ? str(v) as Bucket : 'inbox')
+
+/** Tasks & Projects keeps its four priorities; in the board view they are its lanes. */
+export const TEAM_LANES = [
+  { id: 'urgent', name: 'Urgent' }, { id: 'high', name: 'High' }, { id: 'normal', name: 'Normal' }, { id: 'low', name: 'Low' },
+] as const
+
+// ── Areas ───────────────────────────────────────────────────────────────────────────────────────
+export const AREA_COLORS = ['sky', 'violet', 'emerald', 'amber', 'rose', 'slate'] as const
+export type AreaColor = typeof AREA_COLORS[number]
+export type Area = { id: string; name: string; color: AreaColor }
+const slug = (s: string) => str(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24)
+
+/** Areas as a person typed them: named, one id each, at most 12. Ids already on cards are kept. */
+export function cleanAreas(input: unknown): Area[] {
+  const out: Area[] = []
+  const seen = new Set<string>()
+  for (const x of Array.isArray(input) ? input : []) {
+    const name = str(typeof x === 'string' ? x : (x as any)?.name).trim().slice(0, 40)
+    if (!name) continue
+    let id = slug(str((x as any)?.id)) || slug(name) || 'area'
+    let n = 2
+    while (seen.has(id)) id = (slug(name) || 'area') + '-' + n++
+    seen.add(id)
+    const c = str((x as any)?.color)
+    out.push({ id, name, color: ((AREA_COLORS as readonly string[]).includes(c) ? c : AREA_COLORS[out.length % AREA_COLORS.length]) as AreaColor })
+    if (out.length >= 12) break
+  }
+  return out
+}
+
+// ── Settings ────────────────────────────────────────────────────────────────────────────────────
+export type BoardSettings = {
+  setupDone: boolean
+  rollover: boolean           // unfinished cards move to today
+  gmail: boolean              // starred email becomes cards (personal boards)
+  summaries: boolean          // a Claude line on each email card
+  gmailStatus?: string        // what the last run found: 'ok' or why it could not read the mailbox
+  lastSweepAt?: string
+}
+export const DEFAULT_SETTINGS: BoardSettings = { setupDone: false, rollover: true, gmail: false, summaries: true }
+export function cleanSettings(input: unknown, prev: Partial<BoardSettings> = {}): BoardSettings {
+  const i = (input && typeof input === 'object' ? input : {}) as any
+  const pick = (k: keyof BoardSettings, d: boolean) => (typeof i[k] === 'boolean' ? i[k] : typeof (prev as any)[k] === 'boolean' ? (prev as any)[k] : d)
+  const out: BoardSettings = {
+    setupDone: pick('setupDone', false), rollover: pick('rollover', true), gmail: pick('gmail', false), summaries: pick('summaries', true),
+  }
+  // Written by the hourly run only; carried over, never taken from a request.
+  if (prev.gmailStatus) out.gmailStatus = str(prev.gmailStatus).slice(0, 200)
+  if (prev.lastSweepAt) out.lastSweepAt = str(prev.lastSweepAt)
+  return out
+}
+
+// ── Who sees what ───────────────────────────────────────────────────────────────────────────────
+export type BoardLite = { kind: 'personal' | 'shared'; owner_email: string; members: string[] }
+const low = (s: unknown) => str(s).trim().toLowerCase()
+/** A personal board is its owner's alone. A shared board is its owner's and its members'. */
+export function canSee(b: BoardLite, email: string): boolean {
+  const e = low(email)
+  if (!e) return false
+  if (low(b.owner_email) === e) return true
+  return b.kind === 'shared' && (b.members || []).map(low).includes(e)
+}
+/** Renaming, areas, settings, who it is shared with, deleting: the owner. Cards: anyone who sees it. */
+export const canManage = (b: BoardLite, email: string) => !!low(email) && low(b.owner_email) === low(email)
+
+/** The people a shared board is shared with: Lighthouse-looking emails, not the owner, at most 50. */
+export function cleanMembers(input: unknown, owner: string): string[] {
+  const o = low(owner)
+  const raw = Array.isArray(input) ? input : str(input).split(/[\s,;]+/)
+  return Array.from(new Set(raw.map(low).filter(e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && e !== o))).slice(0, 50)
+}
+
+// ── A card's parts ──────────────────────────────────────────────────────────────────────────────
+export type Sub = { id: string; title: string; done: boolean; due: string | null }
+export type CardLink = { id: string; label: string; url: string }
+const dateOf = (v: unknown): string | null => (/^\d{4}-\d{2}-\d{2}$/.test(str(v)) ? str(v) : null)
+const rid = () => Math.random().toString(36).slice(2, 10)
+
+export function cleanSubs(input: unknown): Sub[] {
+  const out: Sub[] = []
+  for (const x of Array.isArray(input) ? input : []) {
+    const title = str((x as any)?.title).trim().slice(0, 300)
+    if (!title) continue
+    out.push({ id: str((x as any)?.id).slice(0, 20) || rid(), title, done: (x as any)?.done === true, due: dateOf((x as any)?.due) })
+    if (out.length >= 50) break
+  }
+  return out
+}
+
+/** Links a person or an agent attached. Each must be a page in Lighthouse or a plain web address. */
+export function cleanCardLinks(input: unknown, extraHosts: string[] = []): CardLink[] {
+  const out: CardLink[] = []
+  for (const x of Array.isArray(input) ? input : []) {
+    const l = cleanLink((x as any)?.url, extraHosts)
+    if (!l) continue
+    out.push({ id: str((x as any)?.id).slice(0, 20) || rid(), url: l.url, label: str((x as any)?.label).trim().slice(0, 120) || linkLabel(l.url) })
+    if (out.length >= 30) break
+  }
+  return out
+}
+
+// ── Roll-over ───────────────────────────────────────────────────────────────────────────────────
+export type RollCard = { done: boolean; due_on: string | null; due0: string | null; subs: Sub[] }
+/**
+ * What roll-over changes on one card, or null when nothing: a card not done and due before today moves to today,
+ * keeping its first due date in due0; its open subtasks the same way. Done cards and cards with no date stay put.
+ */
+export function rolloverPatch(c: RollCard, today: string): { due_on?: string; due0?: string; subs?: Sub[] } | null {
+  if (c.done) return null
+  const out: { due_on?: string; due0?: string; subs?: Sub[] } = {}
+  if (c.due_on && c.due_on < today) { out.due_on = today; if (!c.due0) out.due0 = c.due_on }
+  let moved = false
+  const subs = (c.subs || []).map(s => (!s.done && s.due && s.due < today ? (moved = true, { ...s, due: today }) : s))
+  if (moved) out.subs = subs
+  return Object.keys(out).length ? out : null
+}
+
+// ── Email ───────────────────────────────────────────────────────────────────────────────────────
+/** Starred mail from the last 30 days, or anything labelled TODO. Older stars stay out: years of stars would bury a new board. */
+export const GMAIL_QUERY = 'label:todo OR (is:starred newer_than:30d)'
+export const threadLink = (threadId: string) => 'https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(threadId)
+export const cleanSubject = (s: unknown) => str(s).replace(/^\s*((re|fwd?|fw)\s*:\s*)+/i, '').replace(/\s+/g, ' ').trim().slice(0, 300) || '(no subject)'
+/** The sender's name, or the address when there is no name. */
+export function senderName(from: unknown): string {
+  const s = str(from).trim()
+  const m = s.match(/^\s*"?([^"<]+?)"?\s*<([^>]+)>/)
+  return (m ? m[1].trim() : s).slice(0, 80)
+}
+export type NewThread = { id: string; subject: string; from: string }
+/** The cards to make from the threads a search found: one per thread not already on the board, finished or not. */
+export function cardsFromThreads(threads: NewThread[], have: Set<string>, area: string | null): {
+  title: string; notes: string; bucket: Bucket; area: string | null; thread_id: string; links: CardLink[]; src: string
+}[] {
+  const out: ReturnType<typeof cardsFromThreads> = []
+  const seen = new Set(have)
+  for (const t of threads) {
+    if (!t.id || seen.has(t.id)) continue
+    seen.add(t.id)
+    const title = cleanSubject(t.subject)
+    out.push({ title, notes: t.from ? 'Email from ' + senderName(t.from) : '', bucket: 'inbox', area, thread_id: t.id, links: [{ id: rid(), label: title.slice(0, 120), url: threadLink(t.id) }], src: 'gmail' })
+  }
+  return out
+}
+
+/** The hourly run works 7 AM to 7 PM New York time. */
+export function inSweepHours(d: Date): boolean {
+  const h = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(d))
+  return h >= 7 && h <= 19
+}
+
+// ── The Claude line ─────────────────────────────────────────────────────────────────────────────
+export const SUMMARY_PROMPT = [
+  'You write the status line on a to-do card. You get the card title and the email thread behind it, newest message last.',
+  'Write 2 to 4 plain sentences: who said what last, what is still open, and whose move it is now. Say the date of the last message.',
+  'If the thread shows the task is plainly finished, start with "Looks finished:" and say why.',
+  'Never include door codes, lock codes, passwords, guest names or card numbers. Write only the sentences, no heading.',
+].join(' ')
+/** The model's answer, tidied: plain text, at most 700 characters. */
+export function cleanSummary(s: unknown): string {
+  return str(s).replace(/^\s*(summary|status)\s*:\s*/i, '').replace(/\s+\n/g, '\n').trim().slice(0, 700)
+}
+
+// ── Order ───────────────────────────────────────────────────────────────────────────────────────
+export type SortCard = { done: boolean; due_on: string | null; sort: number; created_at: string }
+/** Open first; then by due date (none last); then the order a person set; then newest first. */
+export function sortCards<T extends SortCard>(cards: T[]): T[] {
+  return cards.slice().sort((a, b) => (Number(a.done) - Number(b.done))
+    || ((a.due_on || '9999') < (b.due_on || '9999') ? -1 : (a.due_on || '9999') > (b.due_on || '9999') ? 1 : 0)
+    || (a.sort - b.sort) || (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
+}

@@ -20,7 +20,7 @@ import { AdamFloat } from '@/components/AdamFloat'
 import { forgetAllCached } from '@/lib/swr'
 import {
   Building2, MessageSquare, ListChecks, LogOut, RefreshCw, Gauge, Star, TrendingUp, FileText, Bell,
-  Search, Menu, X, Plus, ChevronDown, Check, Sparkles, CalendarDays, Settings as SettingsIcon, AlertTriangle, LayoutDashboard, Bot, Archive, Lock } from 'lucide-react'
+  Search, Menu, X, Plus, ChevronDown, Check, Sparkles, CalendarDays, Settings as SettingsIcon, AlertTriangle, LayoutDashboard, KanbanSquare, Bot, Archive, Lock } from 'lucide-react'
 
 // ------------------------------------------------------------------------------------------------
 // NAV, 2026-09-29 (Jon): "get rid of useless or noisy tabs… break it down into simple tabs", then
@@ -49,7 +49,7 @@ type NavSection = { title: string; items: NavItem[] }
 
 // One icon per desk (lib/desks.ts stays free of JSX). Settings (key `admin`) is the gear.
 const DESK_ICONS: Record<string, any> = {
-  gm: LayoutDashboard, today: Gauge, eve: Sparkles, operations: ListChecks, guests: MessageSquare, properties: Building2,
+  gm: LayoutDashboard, today: Gauge, boards: KanbanSquare, eve: Sparkles, operations: ListChecks, guests: MessageSquare, properties: Building2,
   owners: FileText, money: TrendingUp, admin: SettingsIcon,
 }
 // The phone's bottom bar: the four pages used most, then More (Jon, 2026-09-30: Today, the
@@ -445,8 +445,8 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
   }
   const vrNav = (onNavigate?: () => void) => {
     // GM home (2026-12-07) is a top row too, above Today, for whoever may open it.
-    const top = menu.filter(x => x.desk.key === 'gm' || x.desk.key === 'today' || x.desk.key === 'eve')
-    const main = menu.filter(x => x.desk.key !== 'admin' && x.desk.key !== 'gm' && x.desk.key !== 'today' && x.desk.key !== 'eve')
+    const top = menu.filter(x => x.desk.key === 'gm' || x.desk.key === 'today' || x.desk.key === 'boards' || x.desk.key === 'eve')
+    const main = menu.filter(x => x.desk.key !== 'admin' && x.desk.key !== 'gm' && x.desk.key !== 'today' && x.desk.key !== 'boards' && x.desk.key !== 'eve')
     const admin = menu.find(x => x.desk.key === 'admin')
     return (
       <>

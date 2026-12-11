@@ -8,11 +8,15 @@ import { getAccess } from '@/lib/access'
 
 export const dynamic = 'force-dynamic'
 
-export default async function TasksPage({ searchParams }: { searchParams?: { item?: string } }) {
+export default async function TasksPage({ searchParams }: { searchParams?: { item?: string; classic?: string } }) {
   const access = await getAccess()
   if (!access.user) redirect('/login')
   const level = String(access.levels?.leadership || (access.role === 'admin' ? 'full' : 'off'))
   if (level === 'off') redirect('/command')
+  // REVAMPED INTO BOARDS (Jon, 2026-12-11: "create and revamp the project board to this one"): Tasks & Projects opens
+  // as the first shared board on /boards. This screen stays as "Classic view" for what the board view does not do yet:
+  // meeting notes into tasks, photos, comments, the one-time import.
+  if (searchParams?.classic !== '1') redirect('/boards?b=team' + (searchParams?.item ? '&card=' + encodeURIComponent(searchParams.item) : ''))
   return (
     <Shell>
       <TaskBoard initialItem={searchParams?.item || null} />
