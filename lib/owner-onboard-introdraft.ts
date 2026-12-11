@@ -14,8 +14,8 @@ import type { OORecord } from './owner-onboard'
 /** Who approves the welcome email. It is drafted in this mailbox, and he gets the notes. */
 export const WELCOME_APPROVER = 'jon@stay-hospitality.com'
 
-export async function draftWelcomeForJon(r: OORecord, m: { box: string; to: string; cc: string[]; subject: string; html: string }, origin: string, by: string, lines: string[] = []): Promise<{ ok: boolean; draftId?: string; error?: string }> {
-  const d = await draftGmail({ fromEmail: m.box, to: [m.to], cc: m.cc, subject: m.subject, html: m.html }).catch((e: any) => ({ ok: false, error: String(e?.message || e) } as { ok: boolean; draftId?: string; error?: string }))
+export async function draftWelcomeForJon(r: OORecord, m: { box: string; to: string; cc: string[]; subject: string; html: string; text?: string }, origin: string, by: string, lines: string[] = []): Promise<{ ok: boolean; draftId?: string; error?: string }> {
+  const d = await draftGmail({ fromEmail: m.box, to: [m.to], cc: m.cc, subject: m.subject, html: m.html, text: m.text }).catch((e: any) => ({ ok: false, error: String(e?.message || e) } as { ok: boolean; draftId?: string; error?: string }))
   if (!d.ok) return { ok: false, error: String(d.error || 'the draft was not saved').slice(0, 200) }
   r.introDraft = { id: String(d.draftId || ''), at: new Date().toISOString(), to: m.to, box: m.box, by: String(by || '').slice(0, 160) }
   const owner = r.custom.ownerName || 'the new owner'
