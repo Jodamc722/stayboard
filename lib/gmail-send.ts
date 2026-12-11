@@ -11,6 +11,7 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { recordEmail, sourceFromSubject } from './automation-runs'
+import { dedupeRecipients } from './mail-recipients'
 
 // One refresh per mailbox per ~45 minutes, not one per call: the sent-sweep asks Gmail once per
 // unsent notice, and each ask was refreshing the token first (2026-10-02).
@@ -84,7 +85,9 @@ export type GmailAttachment = {
 
 // Build the RFC822 message. HTML-only stays a single text/html part (unchanged wire shape). With
 // attachments we nest: multipart/mixed [ multipart/related [ html, inline images ], files... ].
-function buildRaw(opts: { to: string[]; cc?: string[]; bcc?: string[]; subject: string; html: string; attachments?: GmailAttachment[]; inReplyTo?: string; references?: string }): string {
+function buildRaw(opts0: { to: string[]; cc?: string[]; bcc?: string[]; subject: string; html: string; attachments?: GmailAttachment[]; inReplyTo?: string; references?: string }): string {
+  // Each person once across To, Cc and Bcc (Jon, 2026-12-11), for every send and every draft.
+  const opts = { ...opts0, ...dedupeRecipients(opts0.to, opts0.cc || [], opts0.bcc || []) }
   // A reply names the message it answers, so every mail program files it in the same conversation.
   const clean = (v?: string) => String(v || '').replace(/[\r\n]+/g, ' ').trim()
   const headReply = (clean(opts.inReplyTo) ? `In-Reply-To: ${clean(opts.inReplyTo)}\r\n` : '') + (clean(opts.references || opts.inReplyTo) ? `References: ${clean(opts.references || opts.inReplyTo)}\r\n` : '')
@@ -175,8 +178,7 @@ export async function draftGmail(opts: {
   html: string
   attachments?: GmailAttachment[]
 }): Promise<{ ok: boolean; draftId?: string; error?: string }> {
-  const to = opts.to.map(t => String(t || '').trim()).filter(Boolean)
-  const cc = (opts.cc || []).map(t => String(t || '').trim()).filter(Boolean)
+  const { to, cc } = dedupeRecipients(opts.to, opts.cc || [], opts.bcc || [])
   if (!to.length && !cc.length) return { ok: false, error: 'no recipients' }
   const { token, error } = await accessTokenFor(opts.fromEmail)
   if (!token) return { ok: false, error }

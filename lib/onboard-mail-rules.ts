@@ -43,10 +43,10 @@ export function areaOf(address: string): 'miami' | 'broward' | '' {
   return ''
 }
 /** Everyone copied on the welcome email: Ryan, Nick, Eric and the area's supervisor; never the sender or the owner. */
-export function introCc(address: string, sender: string, owner: string): string[] {
+export function introCc(address: string, sender: string, owner: string, team: string[] = INTRO_TEAM): string[] {
   const area = areaOf(address)
   const skip = new Set([String(sender || '').toLowerCase(), String(owner || '').toLowerCase()])
-  return Array.from(new Set([...INTRO_TEAM, ...(area ? AREA_SUPERVISORS[area] : [])].map(x => x.toLowerCase()))).filter(x => !skip.has(x))
+  return Array.from(new Set([...team, ...(area ? AREA_SUPERVISORS[area] : [])].map(x => x.toLowerCase()))).filter(x => !skip.has(x))
 }
 /** The welcome email's plain text as simple HTML paragraphs with clickable links (it should read like a person wrote it). */
 export function introHtml(body: string): string {
