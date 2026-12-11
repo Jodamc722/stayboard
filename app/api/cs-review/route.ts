@@ -11,7 +11,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getSetting } from '@/lib/app-settings'
-import { isCsEntity, type CsEntity } from '@/lib/cs-review'
+import { isCsEntity, csQueueKinds, type CsEntity } from '@/lib/cs-review'
 import { csKeyGate, csSend, rowsOf, csQueue, getReview, saveReview, postNote, overrideReview, CS_AUTHOR } from '@/lib/cs-review-server'
 
 export const dynamic = 'force-dynamic'
@@ -44,11 +44,14 @@ export async function GET(req: NextRequest) {
   if (k && !k.ok) return bad(k.error, k.status)
   const type = sp.get('type'), id = String(sp.get('id') || '').trim()
   if (sp.get('queue')) {
+    // Signed in: claim rows only with view on Claims, glitch rows only with view on Glitches (Vic 12-11).
+    let only: CsEntity[] | undefined
     if (!k) {
       const [a, b] = await Promise.all([requireLevel('claims', 'view'), requireLevel('glitches', 'view')])
       if (!a.ok && !b.ok) return a.res
+      only = csQueueKinds(a.ok, b.ok)
     }
-    const q = await csQueue()
+    const q = await csQueue(200, only)
     const res = NextResponse.json({ ok: true, ...q })
     return k ? csSend(k.log, res, rowsOf(q)) : res
   }

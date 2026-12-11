@@ -20,6 +20,10 @@ export const CS_VERDICTS: { key: CsVerdict; label: string; tone: string }[] = [
 ]
 export const CS_VERDICT_LABEL: Record<string, string> = CS_VERDICTS.reduce((m, v) => { m[v.key] = v.label; return m }, {} as Record<string, string>)
 export const isCsVerdict = (v: unknown): v is CsVerdict => v === 'open' || v === 'ok' || v === 'flagged' || v === 'denied'
+/** Which queue rows a signed-in teammate may see: claims with view on Claims, glitches with view on Glitches. */
+export function csQueueKinds(claims: boolean, glitches: boolean): CsEntity[] {
+  return [...(claims ? ['claim' as CsEntity] : []), ...(glitches ? ['glitch' as CsEntity] : [])]
+}
 export const isCsEntity = (v: unknown): v is CsEntity => v === 'claim' || v === 'glitch'
 
 /** The claim checklist Customer Service fills in. Values: true (met), false (not met), null (not checked). */
@@ -82,6 +86,25 @@ export function csClaimGates(r: Pick<CsReview, 'verdict' | 'decision' | 'reasons
 }
 
 /** The line written to history and to the chat when a teammate overrides the suggestion. */
+/**
+ * A STAY MANAGER SIGNS OFF BEFORE FILING (Jon 12-11, claims standard after Airbnb's final warning). Someone outside
+ * Stay (the outsourced CCS team) cannot move a claim to Submitted unless a Stay person approved it: a Stay login
+ * moved it to Ready since it last went back to Draft or Review. A Stay login filing it is its own sign-off. `stay`
+ * says who counts (the stay-hospitality.com domain and the owner logins). `force` does not skip this.
+ */
+export function staySignoff(mover: string, history: any[] | null | undefined, stay: (email: string) => boolean): { ok: boolean; by?: string } {
+  if (stay(String(mover || '').toLowerCase())) return { ok: true, by: String(mover || '').toLowerCase() }
+  const h = Array.isArray(history) ? history : []
+  for (let i = h.length - 1; i >= 0; i--) {
+    const e = h[i] || {}
+    if (e.action !== 'stage') continue
+    if (e.to === 'ready' && stay(String(e.by || '').toLowerCase())) return { ok: true, by: String(e.by).toLowerCase() }
+    if (e.to === 'draft' || e.to === 'review') break
+  }
+  return { ok: false }
+}
+export const isStayLogin = (email: string, owners: string[] = []) => /@stay-hospitality\.com$/i.test(String(email || '').trim()) || owners.includes(String(email || '').trim().toLowerCase())
+
 export function overrideLine(verdict: string, reason: string): string {
   return 'Overrode ' + (CS_VERDICT_LABEL[verdict] || 'the CS suggestion') + '. Reason: ' + String(reason || '').trim()
 }

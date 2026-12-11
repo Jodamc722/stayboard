@@ -114,10 +114,13 @@ export async function overrideReview(type: CsEntity, id: string, by: string, rea
 }
 
 /** The queue: suggestions still open, and Flags or Denies nobody has overridden, newest first, with a title. */
-export async function csQueue(limit = 200): Promise<{ ready: boolean; rows: any[] }> {
+/** `only` limits the queue to the kinds the caller may view (a Glitches-only login never sees claim rows). */
+export async function csQueue(limit = 200, only?: CsEntity[]): Promise<{ ready: boolean; rows: any[] }> {
   const db = supabaseAdmin()
-  const { data, error } = await db.from('cs_reviews').select(CS_COLS).in('verdict', ['open', 'flagged', 'denied']).is('decided_at', null)
-    .order('created_at', { ascending: false }).limit(limit)
+  if (only && !only.length) return { ready: true, rows: [] }
+  let qy = db.from('cs_reviews').select(CS_COLS).in('verdict', ['open', 'flagged', 'denied']).is('decided_at', null)
+  if (only) qy = qy.in('entity_type', only)
+  const { data, error } = await qy.order('created_at', { ascending: false }).limit(limit)
   if (error) return { ready: !notReady(error), rows: [] }
   const rows = (data || []) as any[]
   const ids = (t: string) => rows.filter(r => r.entity_type === t).map(r => r.entity_id)

@@ -12,13 +12,13 @@ import { canDelete, trashRecord } from '@/lib/trash'
 import { claimNoteLine, claimTitle, deadlineFor, dueDateFor, policyFor, gatesFor, itemsTotal, num, todayET, type ChannelPolicy, type Claim, type ClaimItem } from '@/lib/claims'
 import { getSetting } from '@/lib/app-settings'
 import { nextCheckInFor } from '@/lib/claim-turnover'
-import { requireLevel } from '@/lib/access'
+import { requireLevel, isSuperadmin } from '@/lib/access'
 import { requireVrUser } from '@/lib/vr-gate'
 import { bustDay } from '@/lib/bust'
 import { bustAudit } from '@/lib/owner-audit-cache'
 import { claimReviewers } from '@/lib/claim-reviewers'
 import { canCloseClaims, CLOSE_DENIED } from '@/lib/claim-closers'
-import { csClaimGates } from '@/lib/cs-review'
+import { csClaimGates, staySignoff, isStayLogin } from '@/lib/cs-review'
 import { csHoldFor } from '@/lib/cs-review-server'
 
 export const dynamic = 'force-dynamic'
@@ -162,6 +162,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       // any teammate who can edit claims overrides it in the CS review panel with a one-line reason. `force` does
       // not skip it, because the override is the record of who decided against the suggestion and why.
       if (moved === 'submitted' && ['draft', 'review', 'ready'].includes(str(before.stage))) {
+        const signed = staySignoff(me, (before as any).history, e => isStayLogin(e) || isSuperadmin(e))
+        if (!signed.ok) return NextResponse.json({ ok: false, error: 'A Stay manager must approve this claim before it is filed. Move it to Recommended to file and pick a Stay approver.', gates: [{ key: 'stay-signoff', label: 'Stay manager sign-off', ok: false }] }, { status: 409 })
         const { review } = await csHoldFor('claim', params.id)
         const requireReceipts = (await getSetting<any>('cs_claims_require_receipts', { on: false }))?.on === true
         const cs = csClaimGates(review, items, requireReceipts)
