@@ -17,6 +17,7 @@ import { isStandardHowto, dedupeHowtos } from '@/lib/guide-print'
 import { aiFetch } from '@/lib/ai-usage'
 import { buildEmergency, mergeEmergency } from '@/lib/emergency'
 import { isSurfside, guideSignoff, SURFSIDE_HOSTS } from '@/lib/guide-voice'
+import { maskGuideDeep, CODES_NOTE } from '@/lib/guidebook-codes'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -120,13 +121,15 @@ export async function PUT(req: NextRequest) {
   const id = str(body?.id)
   if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 })
   const patch: Record<string, any> = { updated_at: new Date().toISOString() }
-  if (body.sections && typeof body.sections === 'object') patch.sections = body.sections
+  // Codes never get saved into a book (the /g link is public): masked here, and the editor is told (Vic 12-11).
+  let codesRemoved = 0
+  if (body.sections && typeof body.sections === 'object') { const m = maskGuideDeep(body.sections); patch.sections = m.value; codesRemoved = m.changed }
   if (body.title != null) patch.title = str(body.title).slice(0, 160)
   if (body.theme != null) patch.theme = str(body.theme).slice(0, 40)
   if (body.status != null) patch.status = str(body.status).slice(0, 40)
   const { error } = await supabaseAdmin().from('guidebooks').update(patch).eq('id', id)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json({ ok: true })
+  return NextResponse.json({ ok: true, ...(codesRemoved ? { codesRemoved, warning: CODES_NOTE } : {}) })
 }
 
 export async function DELETE(req: NextRequest) {
@@ -311,7 +314,7 @@ export async function POST(req: NextRequest) {
   if (key) {
     const SYSTEM = `You are the most experienced luxury-hospitality guidebook designer and copywriter in the world - 30 years of boutique-hotel welcome books. You write for Stay Hospitality (Miami/Broward, FL).
 PRINCIPLES:
-1. REWRITE, never copy. The operator's answers are raw notes - transform them into polished, ${tone}, editorial prose. Keep every FACT exactly (codes, floors, times, names); elevate every WORD.
+1. REWRITE, never copy. The operator's answers are raw notes - transform them into polished, ${tone}, editorial prose. Keep every FACT exactly (floors, times, names); elevate every WORD. NEVER write a door, gate, lock, lockbox, keycard or alarm code: say "Your entry code is in your check-in message." instead (the guidebook link is public).
 2. LEAN. A great guidebook is short. Omit any section that adds no real value for this specific home by listing its key in "omit". The "houseGuide" section is the HOW-TO GUIDE for appliances AND building access. Build it from the operator's notes, the APPLIANCES PHOTOGRAPHED list (write one item for EACH), and any attached manuals/documents. You KNOW these appliance models - write SPECIFIC step-by-step operation for the exact model named (which button/dial, which mode, in what order), 40-70 words per item, plain language a guest can follow; an attached manual is the source of truth. ALWAYS include a "Your Key Fob" item when the notes mention a fob, keycard, or access device: how to enter the building, use the elevator, and reach amenities - using ONLY facts from the notes. Up to 8 items; titles NAME the equipment or system. Omit only when there is truly nothing to explain.
 3. NEVER INVENT. No made-up hours, codes, addresses, amenities, or place names. Only what's provided.
 4. FIT THE PAGE. cover lines <= 4 words each; about.body 50-80 words; retreat.lines 3 lines, each <= 20 words; special: 2-4 groups of 2-4 short items; guidelines: <= 5 items, one sentence each; arrival entry/parking 30-60 words each; host.body 50-70 words; gettingThere 40-70 words; gettingAround.body 40-60 words (ONLY from operator notes - omit if none); beforeYouGo <= 5 short items; review.body 40-60 words, warm and PERSONAL - written as the host speaking to this guest, never corporate; thankyou.line = a warm personal send-off of 6-12 words. houseGuide item titles must NAME the equipment (e.g. "Induction Cooktop", not "Kitchen"). NEVER write how-tos for STANDARD items a guest already knows how to use - stove, oven, microwave, kettle, toaster, fridge, coffee maker, espresso / Nespresso / Keurig machines, dishwasher, washer & dryer, TV / Smart TV / streaming, A/C and a plain thermostat, lights, toilet, shower, manual blinds, grill, iron, hair dryer. Write how-tos ONLY for what a guest could get wrong: an induction cooktop, remote or motorised blinds, smart-home controls (hub, smart lock, smart thermostat, smart lights), the door / keypad / fob / gate / elevator / garage, parking, the way to the beach, the pool or hot tub, the safe, trash & recycling rules.
@@ -428,8 +431,8 @@ ${JSON.stringify(fallback)}`
     title: `${name} — Guest Guidebook`,
     theme,
     status: 'draft',
-    answers: { ...answers, _tone: tone, _audience: audience, _highlights: highlights, _fromGuesty: fromGuesty },
-    sections,
+    answers: maskGuideDeep({ ...answers, _tone: tone, _audience: audience, _highlights: highlights, _fromGuesty: fromGuesty }).value,
+    sections: maskGuideDeep(sections).value,
     created_by: user.email || null,
   }).select('id').limit(1)
   if (error) return NextResponse.json({ error: error.message + ' (run the guidebooks SQL in Supabase first?)' }, { status: 500 })

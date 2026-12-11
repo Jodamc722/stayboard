@@ -9,6 +9,7 @@ import { printFormat } from '@/lib/guide-print'
 import { signPlacePhotoToken } from '@/lib/place-photo-token'
 import { buildingGuideFor } from '@/lib/welcome-call-guide'
 import { guestUnitNo, guestUnitName, guestUnitFull } from '@/lib/guest-unit'
+import { maskGuideDeep, guestSafeBook, CODES_NOTE } from '@/lib/guidebook-codes'
 
 /** What the page adds to the book at render time: the unit, and the walk to the beach for the print FAQ. */
 async function withListing(gb: any): Promise<any> {
@@ -59,7 +60,8 @@ export default async function PublicGuidebookPage({ params, searchParams }: { pa
   const { data } = await supabaseAdmin().from('guidebooks').select('*').eq('id', id).limit(1)
   const row = (data || [])[0]
   if (!row) notFound()
-  const gb = await withListing(row)
+  // No door/gate/lock codes on the public page, whatever is stored (Vic + Lucy 12-11; lib/guidebook-codes).
+  const gb = guestSafeBook(await withListing(row))
   // THREE VERSIONS (Jon, 2026-11-06: "guest digital view, magazine and 1-pager"):
   //   /g/<id>            the digital guide (GuideMobile) — tappable, phone first; Cmd-P prints the 1-pager
   //   /g/<id>?book=1     the magazine (GuidebookView) — paper: nothing on it is a link

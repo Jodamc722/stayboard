@@ -22,6 +22,7 @@ import { isStandardHowto, dedupeHowtos } from '@/lib/guide-print'
 import { guestUnitFull } from '@/lib/guest-unit'
 import { rollupBuilding } from '@/lib/optimize-score'
 import { pageRows } from '@/lib/db-page'
+import { maskGuideDeep } from '@/lib/guidebook-codes'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -98,7 +99,8 @@ export async function POST(req: NextRequest) {
   const now = new Date().toISOString()
   const save = async (patch: Record<string, any> = {}) => {
     sections._review = rv
-    const { error } = await db.from('guidebooks').update({ sections, updated_at: now, ...patch }).eq('id', id)
+    // Codes never get saved into a book (the /g link is public; lib/guidebook-codes, Vic 12-11).
+    const { error } = await db.from('guidebooks').update({ sections: maskGuideDeep(sections).value, updated_at: now, ...patch }).eq('id', id)
     return error ? error.message : ''
   }
 
