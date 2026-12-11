@@ -131,6 +131,14 @@ async function run(req: NextRequest) {
     // reflected the moment the team opens the desk, not five minutes after they do.
     try { revalidateTag('reviews') } catch { /* cache tag is best-effort */ }
 
+    // GUEST REVIEWS THAT NAME A TEAM MEMBER (Jon 12-11 via Reviews): data for a later scoring/incentive program.
+    // Rows land as 'new' for the Reviews agent to read; nothing is posted or scored here. Skips until migration 213.
+    let staffMentions: any = null
+    try {
+      const left = 200_000 - (Date.now() - startedAt)
+      if (left > 30_000) { const { recordStaffMentions } = await import('@/lib/staff-mentions-data'); staffMentions = await recordStaffMentions({ budgetMs: Math.min(30_000, left - 20_000) }) }
+    } catch (e: any) { staffMentions = { ok: false, error: String(e?.message || e).slice(0, 160) } }
+
     // WHERE THE DRAFT CALLS GO (2026-12-10): the scheduler reaches this route on a per-deployment
     // stayboard-<hash>.vercel.app host, and those hosts sit behind Vercel's own sign-in. Calling
     // /api/reviews/draft on that host got Vercel's 401 page, so autodraft stopped at the first
@@ -162,6 +170,7 @@ async function run(req: NextRequest) {
       drafted: typeof drafts?.drafted === 'number' ? drafts.drafted : undefined,
       drafts,
       autopost,
+      staffMentions,
       expectedVsActual,
       ...st,
       // false here means we ran out of time before the feed ran out of reviews — the one condition
