@@ -172,6 +172,20 @@ export function auditComposition(doc: Composition, measure: Measure, opts: { sam
       const b: Rect = l.type === 'motif' && l.motif === 'string-lights' ? { x0: l.box.x, y0: l.box.y, x1: l.box.x + l.box.w, y1: l.box.y + l.box.h + 30 * u } : rectOf(l.box)
       for (const t of textRects) if (t.idx < k && overlap(b, { x0: t.r.x0 + 4, y0: t.r.y0 + 4, x1: t.r.x1 - 4, y1: t.r.y1 - 4 }) > 0) fail('decor-on-words', 'Decoration rests on the words; it should frame them.', s.id, l.id)
     })
+    // words on words, or on a frame's line (Mia 12-11: a 3-line headline ran into the line under it; a headline sat on the
+    // offset frame's edge). Measured on the lines as laid out, not the boxes; a small inset keeps touching from counting.
+    const inset = (r: Rect, d: number): Rect => ({ x0: r.x0 + d, y0: r.y0 + d, x1: r.x1 - d, y1: r.y1 - d })
+    const words: { id: string; r: Rect }[] = textRects.map(t => ({ id: t.id, r: t.r }))
+    for (const l of s.layers) if (l.type === 'button') words.push({ id: l.id, r: rectOf(l.box) })
+    for (let i = 0; i < words.length; i++) for (let j = i + 1; j < words.length; j++) {
+      if (overlap(inset(words[i].r, 3 * u), inset(words[j].r, 3 * u)) > 0) fail('words-overlap', 'Two lines of words sit on one another. Move one, or give the headline fewer lines.', s.id, words[j].id)
+    }
+    for (const l of s.layers) {
+      if (l.type !== 'shape' || !l.stroke) continue
+      const r = rectOf(l.box), t = l.stroke + 12 * u
+      const edges: Rect[] = [{ x0: r.x0, y0: r.y0 - t, x1: r.x1, y1: r.y0 + t }, { x0: r.x0, y0: r.y1 - t, x1: r.x1, y1: r.y1 + t }, { x0: r.x0 - t, y0: r.y0, x1: r.x0 + t, y1: r.y1 }, { x0: r.x1 - t, y0: r.y0, x1: r.x1 + t, y1: r.y1 }]
+      for (const w of words) if (edges.some(e => overlap(e, inset(w.r, 2 * u)) > 0)) fail('words-on-frame', 'Words sit on the line of a frame. Keep them clear of it.', s.id, w.id)
+    }
     // large dead areas
     const [d0, d1] = deadBand(doc, s, measure)
     if ((d1 - d0) / H > R.deadBandMax + 0.001) fail('dead-area', `“${s.name}” leaves ${Math.round(((d1 - d0) / H) * 100)}% of the frame empty in one band (from ${Math.round(d0)} to ${Math.round(d1)} px down). Carry a photograph, a colour block or decoration into it.`, s.id)
