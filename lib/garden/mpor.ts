@@ -22,7 +22,15 @@
 export type RoleClass = 'attendant' | 'support' | 'other'
 export type Side = 'garden' | 'botanica'
 export type Scope = 'all' | Side
-export type Punch = { date: string; name: string | null; staffName?: string | null; role: string | null; hours: number | null; open: boolean }
+/** aliases: the Cloudbeds spellings of this person, from garden_name_aliases (keyed on their Homebase id). */
+export type Punch = { date: string; name: string | null; staffName?: string | null; role: string | null; hours: number | null; open: boolean; aliases?: string[] }
+/** A day's stayover due list (garden_hk_daily: in house, not skipped, DND or refused). */
+export type Due = Record<string, number>
+/** Punches under 15 minutes are clock mistakes, not work (Hazel 12-11): left out of the minutes, listed in Data checks. */
+export const MIN_PUNCH_HOURS = 0.25
+export const isShort = (p: Punch) => !p.open && p.hours != null && Number(p.hours) < MIN_PUNCH_HOURS
+/** The stayover estimate stops once logged stayovers reach 90% of the due list over the 7 days to that day. */
+export const LOGGED_ENOUGH = 0.9
 export type Clean = { date: string; room: string; kind: string; housekeeper: string | null; side: Side }
 
 const EXCLUDE = /supervisor|inspector|inspectress|manager|director|lead\b/i
@@ -47,6 +55,8 @@ export type MporDay = {
   attMin: number; supportMin: number; partial: boolean
   serviced: number; departures: number; stayovers: number; other: number; arrivals: number; noName: number
   punchedRooms: number; contractRooms: number
+  /** Stayovers due but not logged as cleaned, counted as serviced ("estimated"); whole property only. */
+  estStayovers: number
   mpor: number | null; allMpor: number | null; target: number | null
 }
 const r1 = (n: number) => Math.round(n * 10) / 10
@@ -65,8 +75,9 @@ function roomsOfDay(cleans: Clean[]) {
 }
 
 /**
- * Who punches. Resolves a desk name ("Imoselene Ettiene", "Belkys") to the attendant who punched, by exact name,
- * first + last, a first name only one puncher has, or spelling within 2 edits on first and last name.
+ * Who punches. Resolves a desk name to the attendant who punched: exact name, first + last, a manual alias
+ * (garden_name_aliases, Hazel 12-11: "Imoselene Ettiene" is Homebase's "Imoslene Etienne"), or a bare first name
+ * ("Belkys") that only one puncher has. No spelling guesses: a name with none of these is listed in Data checks.
  * A named cleaner who never punched as an attendant in the window is CONTRACT staff (Hazel 12-11: Homebase
  * "contract", zero punches, likely paid per room): their rooms stay out of the headline.
  */
@@ -77,36 +88,42 @@ export function nameIndex(punches: Punch[]) {
     const names = [normName(p.staffName), normName(p.name)].filter(Boolean)
     if (!names.length) continue
     const key = alias[names[0]] || names[0]
-    for (const n of names) { alias[n] = alias[n] || key; alias[firstLast(n)] = alias[firstLast(n)] || key }
+    for (const n of [...names, ...(p.aliases || []).map(normName).filter(Boolean)]) { alias[n] = alias[n] || key; alias[firstLast(n)] = alias[firstLast(n)] || key }
     display[key] = display[key] || p.staffName || p.name || ''
     if (!p.open) (days[key] = days[key] || new Set()).add(p.date)
   }
   const keys = Object.keys(display)
   const firsts: Record<string, string[]> = {}
   for (const k of keys) (firsts[k.split(' ')[0]] = firsts[k.split(' ')[0]] || []).push(k)
-  for (const [f, ks] of Object.entries(firsts)) if (ks.length === 1 && !alias[f]) alias[f] = ks[0]
+  const firstOnly: Record<string, string> = {}
+  for (const [f, ks] of Object.entries(firsts)) if (ks.length === 1) firstOnly[f] = ks[0]
   const resolve = (raw: string | null | undefined): string | null => {
     const n = normName(raw); if (!n) return null
-    const hit = alias[n] || alias[firstLast(n)]
-    if (hit) return hit
-    const t = n.split(' '); if (t.length < 2) return null
-    const near = keys.filter(k => { const u = k.split(' '); return u.length > 1 && edits(t[0], u[0]) <= 2 && edits(t[t.length - 1], u[u.length - 1]) <= 2 })
-    if (near.length === 1) { alias[n] = near[0]; return near[0] }
-    return null
+    return alias[n] || alias[firstLast(n)] || (n.includes(' ') ? null : firstOnly[n] || null)
   }
   return { resolve, days, display, keys }
 }
 
-export function mporDays(punches: Punch[], cleans: Clean[], from: string, to: string, scope: Scope = 'all'): MporDay[] {
+export function mporDays(punches: Punch[], cleans: Clean[], from: string, to: string, scope: Scope = 'all', due: Due = {}): MporDay[] {
   const P: Record<string, Punch[]> = {}, C: Record<string, Clean[]> = {}
   for (const p of punches) (P[p.date] = P[p.date] || []).push(p)
   for (const c of cleans) if (scope === 'all' || c.side === scope) (C[c.date] = C[c.date] || []).push(c)
   const idx = nameIndex(punches)
+  const whole = scope === 'all'
+  // Logged stayovers per day (whole property), for the 90% rule.
+  const loggedStay: Record<string, number> = {}
+  for (const c of cleans) if (kindOf(c.kind) === 'stayover') loggedStay[c.date] = (loggedStay[c.date] || 0) + 1
+  const estimating = (date: string) => {
+    let d = 0, l = 0
+    for (let i = 0; i < 7; i++) { const x = addDays(date, -i); if (due[x] != null) { d += due[x]; l += Math.min(loggedStay[x] || 0, due[x]) } }
+    return d > 0 && l / d < LOGGED_ENOUGH
+  }
   return datesBetween(from, to).map(date => {
     let attMin = 0, supportMin = 0, partial = false
     for (const p of P[date] || []) {
       const cls = roleClass(p.role); if (cls === 'other') continue
       if (p.open) { partial = true; continue }
+      if (isShort(p)) continue
       const m = Math.max(0, Number(p.hours) || 0) * 60
       if (cls === 'attendant') attMin += m; else supportMin += m
     }
@@ -122,15 +139,16 @@ export function mporDays(punches: Punch[], cleans: Clean[], from: string, to: st
       if (k && idx.days[k]?.has(date)) punchedRooms++
       else if (!k) contractRooms++
     }
-    const whole = scope === 'all'
-    const clocked = serviced - contractRooms
+    const estStayovers = whole && due[date] != null && estimating(date) ? Math.max(0, due[date] - stayovers) : 0
+    const clocked = serviced - contractRooms + estStayovers
+    const rooms1 = punchedRooms + estStayovers, all = serviced + estStayovers
     return {
       date, attMin: Math.round(attMin), supportMin: Math.round(supportMin), partial,
       serviced, departures, stayovers, other, arrivals: rooms.length - serviced, noName: served.filter(r => !r.named).length,
-      punchedRooms, contractRooms,
-      mpor: whole && punchedRooms && attMin ? r1(attMin / punchedRooms) : null,
+      punchedRooms, contractRooms, estStayovers,
+      mpor: whole && rooms1 && attMin ? r1(attMin / rooms1) : null,
       allMpor: whole && clocked > 0 && attMin + supportMin ? r1((attMin + supportMin) / clocked) : null,
-      target: serviced ? r1((TARGET_DEPARTURE * (departures + other) + TARGET_STAYOVER * stayovers) / serviced) : null,
+      target: all ? r1((TARGET_DEPARTURE * (departures + other) + TARGET_STAYOVER * (stayovers + estStayovers)) / all) : null,
     }
   })
 }
@@ -138,10 +156,11 @@ export function mporDays(punches: Punch[], cleans: Clean[], from: string, to: st
 /** Minutes-weighted over a window (Σ attendant minutes ÷ Σ rooms by attendants who punched), days with hours and no open punch only. */
 export function windowMpor(days: MporDay[]) {
   const ok = days.filter(d => d.mpor != null && !d.partial)
-  const rooms = ok.reduce((a, d) => a + d.punchedRooms, 0), clocked = ok.reduce((a, d) => a + d.serviced - d.contractRooms, 0)
+  const rooms = ok.reduce((a, d) => a + d.punchedRooms + (d.estStayovers || 0), 0), clocked = ok.reduce((a, d) => a + d.serviced - d.contractRooms + (d.estStayovers || 0), 0)
   const att = ok.reduce((a, d) => a + d.attMin, 0), sup = ok.reduce((a, d) => a + d.supportMin, 0)
-  const tgt = ok.reduce((a, d) => a + (d.target || 0) * d.serviced, 0), all = ok.reduce((a, d) => a + d.serviced, 0)
-  return { days: ok.length, rooms, mpor: rooms ? r1(att / rooms) : null, allMpor: clocked ? r1((att + sup) / clocked) : null, target: all ? r1(tgt / all) : null }
+  const tgt = ok.reduce((a, d) => a + (d.target || 0) * (d.serviced + (d.estStayovers || 0)), 0), all = ok.reduce((a, d) => a + d.serviced + (d.estStayovers || 0), 0)
+  const estimated = ok.reduce((a, d) => a + (d.estStayovers || 0), 0)
+  return { days: ok.length, rooms, estimated, mpor: rooms ? r1(att / rooms) : null, allMpor: clocked ? r1((att + sup) / clocked) : null, target: all ? r1(tgt / all) : null }
 }
 
 /** Days with rooms cleaned but no attendant hours, and the roles that did punch that day (Adam: are day attendants under another role?). */
@@ -181,7 +200,7 @@ export function byAttendant(punches: Punch[], cleans: Clean[], from: string, to:
   const rows: Record<string, Row> = {}
   const row = (key: string, display: string, contract: boolean) => rows[key] = rows[key] || { key, first: firstName(display), minutes: 0, rooms: 0, departures: 0, stayovers: 0, other: 0, days: new Set(), contract }
   for (const p of punches) {
-    if (p.date < from || p.date > to || roleClass(p.role) !== 'attendant' || p.open) continue
+    if (p.date < from || p.date > to || roleClass(p.role) !== 'attendant' || p.open || isShort(p)) continue
     const key = idx.resolve(p.staffName) || idx.resolve(p.name); if (!key) continue
     const r = row(key, idx.display[key] || p.name || '', false); r.minutes += Math.max(0, Number(p.hours) || 0) * 60; r.days.add(p.date)
   }
@@ -204,4 +223,22 @@ export function byAttendant(punches: Punch[], cleans: Clean[], from: string, to:
     mpor: scope === 'all' && r.rooms && r.minutes ? r1(r.minutes / r.rooms) : null,
     contract: r.contract,
   })).sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Desk names on cleans that match no one who punched (Data checks: "names with no match"), with their rooms. */
+export function unmatchedNames(punches: Punch[], cleans: Clean[], from: string, to: string) {
+  const idx = nameIndex(punches), by: Record<string, number> = {}
+  for (const c of cleans) {
+    if (c.date < from || c.date > to || kindOf(c.kind) === 'arrival') continue
+    const who = c.housekeeper && c.housekeeper.trim()
+    if (who && !idx.resolve(who)) by[who] = (by[who] || 0) + 1
+  }
+  return Object.entries(by).map(([name, rooms]) => ({ name, rooms })).sort((a, b) => b.rooms - a.rooms)
+}
+
+/** Punches under 15 minutes, left out of the minutes (Data checks). First names only. */
+export function shortPunches(punches: Punch[], from: string, to: string) {
+  return punches.filter(p => isShort(p) && p.date >= from && p.date <= to)
+    .map(p => ({ date: p.date, first: firstName(p.staffName || p.name), role: p.role || '', minutes: Math.round(Number(p.hours) * 60) }))
+    .sort((a, b) => (a.date < b.date ? 1 : -1))
 }
