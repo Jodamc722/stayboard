@@ -74,6 +74,8 @@ export const AUTOMATIONS: AutomationDef[] = [
     what: 'Mirrors Breezeway tasks and their comments, and raises the behind-schedule signal the ops board reads.', receipt: 'automation_runs' },
   { key: 'owner-statements', label: 'Owner statements sync', area: 'money', path: '/api/sync/owner-statements',
     what: 'Mirrors Guesty owner statements and their line items — the source of truth for anything owner-facing.', receipt: 'automation_runs' },
+  { key: 'faq-rebuild', label: 'Property FAQ rebuild', area: 'ops', path: '/api/cron/faq-rebuild',
+    what: 'Nightly at about 3 AM ET, rebuilds /faq from Guesty (the same build as the Rebuild from Guesty button). Keeps the quirks, contacts and owners people wrote.', receipt: 'automation_runs' },
   { key: 'revenue-sync', label: 'Revenue app mirror', area: 'money', path: '/api/cron/revenue-sync',
     what: "Every four hours, pulls the boss's revenue app feeds (snapshots, budget, owner map) into the rev_* mirror.", receipt: 'automation_runs' },
   { key: 'schedule-sync', label: 'Scheduler refresh', area: 'ops', path: '/api/schedule/sync', trigger: 'manual — Sync button',

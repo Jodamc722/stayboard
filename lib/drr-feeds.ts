@@ -112,7 +112,7 @@ export function monthsMap(j: any, depth = 0): Record<string, any> | null {
 }
 const n = (v: any): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null)
 
-export type BudgetRow = { month: string; scope: string; version: string; nights_sold: number | null; occupancy: number | null; adr: number | null; net_accom: number | null; mgmt_fee: number | null; net_cleaning: number | null; other_revenue: number | null; total: number | null }
+export type BudgetRow = { month: string; scope: string; version: string; nights_sold: number | null; occupancy: number | null; adr: number | null; net_accom: number | null; mgmt_fee: number | null; net_cleaning: number | null; other_revenue: number | null; total: number | null; raw?: any }
 /** A locked budget: one portfolio row per month (dash + income), and one row per building from drivers. */
 export function budgetRows(doc: any, version: string): BudgetRow[] {
   const months = monthsMap(doc); if (!months) return []
@@ -120,8 +120,14 @@ export function budgetRows(doc: any, version: string): BudgetRow[] {
   for (const m of Object.keys(months).filter(k => YM.test(k)).sort()) {
     const x = months[m] || {}
     const dash = x.dash || {}, sec = x.sec || {}
-    out.push({ month: m, scope: 'portfolio', version, nights_sold: null, occupancy: null, adr: null, net_accom: n(dash.net), mgmt_fee: n(dash.mgmtFee), net_cleaning: n(dash.netClean), other_revenue: n(dash.other), total: n(sec.income) })
     const drivers = x.drivers && typeof x.drivers === 'object' ? x.drivers : {}
+    // KPIs (Dana 12-11): the dash's own nights/occ/adr when it has them, else summed from the building drivers.
+    const k = budgetPortfolioKpis(drivers)
+    const occ = n(dash.occ ?? dash.occupancy)
+    const accts = x.accts && typeof x.accts === 'object' ? Object.keys(x.accts).map(a => ({ account: a, amount: n(x.accts[a]) || 0 })) : []
+    const derived = accts.length ? gpNoi(accts) : null
+    out.push({ month: m, scope: 'portfolio', version, nights_sold: n(dash.nights ?? dash.nightsSold) ?? k.nights_sold, occupancy: occ != null && occ > 1 ? occ / 100 : occ ?? k.occupancy, adr: n(dash.adr) ?? k.adr, net_accom: n(dash.net), mgmt_fee: n(dash.mgmtFee), net_cleaning: n(dash.netClean), other_revenue: n(dash.other), total: n(sec.income),
+      raw: { dash, sec, derived } })
     for (const b of Object.keys(drivers)) {
       const d = drivers[b] || {}
       out.push({ month: m, scope: 'building:' + b, version, nights_sold: n(d.nights), occupancy: n(d.occ), adr: n(d.adr), net_accom: n(d.net), mgmt_fee: null, net_cleaning: n(d.clean), other_revenue: null, total: null })
@@ -184,4 +190,106 @@ export function planDocKeys(listDoc: any, year: number): { budget: string | null
   const budget = new RegExp('"' + budgetKey + '"').test(text) ? budgetKey : null
   const snaps = Array.from(new Set(text.match(/pnl-fcst-snap-\d{4}-\d{2}(?![\d-])/g) || [])).sort()
   return { budget, fcstSnap: snaps.length ? snaps[snaps.length - 1] : null }
+}
+
+// ---- mapping fixes (Dana 12-11, first live sync) ----
+
+/** A field the DRR serves either as JSON or as a JSON string (sync-csv stringifies nested fields). */
+export function jsonField(v: any): any {
+  if (typeof v !== 'string') return v ?? null
+  const t = v.trim(); if (!t || (t[0] !== '{' && t[0] !== '[')) return null
+  try { return JSON.parse(t) } catch { return null }
+}
+
+/** The DRR's short listing name: the part of "17WEST - 410 - 2BR / 17West Bright 2BR | …" before " / ". */
+export function shortListing(name: string): string {
+  return String(name || '').split(' / ')[0].trim()
+}
+
+export type RosterUnit = { name: string; listingId: string | null; status: string | null; building: string | null }
+/** unit-roster → units by short name (lower-case key). units is an object keyed by the short name, often stringified. */
+export function rosterUnits(row: any): Map<string, RosterUnit> {
+  const out = new Map<string, RosterUnit>()
+  const u = jsonField(row && row.units)
+  if (!u || typeof u !== 'object' || Array.isArray(u)) return out
+  for (const name of Object.keys(u)) {
+    const x = u[name] || {}
+    out.set(name.trim().toLowerCase(), { name, listingId: x.listingId ? String(x.listingId) : null, status: x.status ? String(x.status) : null, building: x.building ? String(x.building) : null })
+  }
+  return out
+}
+
+/**
+ * The Guesty listing id for a DRR listing name: the roster's listingId first, then a Guesty nickname match on the
+ * short name, then on the full name. null when nothing matches (the row stays keyed "name:<listing>").
+ */
+export function listingIdFor(name: string, roster: Map<string, RosterUnit>, nicknames: Map<string, string>): string | null {
+  const short = shortListing(name).toLowerCase(), full = String(name || '').trim().toLowerCase()
+  return roster.get(short)?.listingId || nicknames.get(short) || nicknames.get(full) || null
+}
+
+export function daysInMonth(month: string): number {
+  const [y, m] = month.split('-').map(Number)
+  return y && m ? new Date(Date.UTC(y, m, 0)).getUTCDate() : 0
+}
+
+/** Nights available for a roster unit in a month: the whole month when the roster says live, else null (unknown). */
+export function nightsAvailable(unit: RosterUnit | undefined, month: string): number | null {
+  return unit && /^live$/i.test(unit.status || '') ? daysInMonth(month) : null
+}
+
+/**
+ * QuickBooks actuals ('pnl' feed, qb-actuals-year doc): accounts {code: {label, byMonth: {"1": amount}}} plus year.
+ * Returns account names by code and the monthly lines (kind 'actual').
+ */
+export function qbActuals(doc: any): { names: Record<string, string>; lines: Array<PnlLine & { account_name: string | null }> } {
+  const names: Record<string, string> = {}
+  const lines: Array<PnlLine & { account_name: string | null }> = []
+  if (!doc || typeof doc !== 'object') return { names, lines }
+  const year = Number(doc.year)
+  const accts = jsonField(doc.accounts)
+  if (accts && typeof accts === 'object' && !Array.isArray(accts)) for (const code of Object.keys(accts)) {
+    const a = accts[code] || {}
+    if (a.label) names[code] = String(a.label)
+    const by = a.byMonth && typeof a.byMonth === 'object' ? a.byMonth : {}
+    if (year > 2000 && /^[\w:.-]{1,40}$/.test(code)) for (const mo of Object.keys(by)) {
+      const v = n(by[mo]), m = Number(mo)
+      if (v != null && m >= 1 && m <= 12) lines.push({ month: `${year}-${String(m).padStart(2, '0')}`, account: code, kind: 'actual', amount: v, account_name: a.label ? String(a.label) : null })
+    }
+  }
+  // The layout carries "4101 Cleaning Income/Misc" style labels for codes the accounts map may miss.
+  const layout = jsonField(doc.layout)
+  if (Array.isArray(layout)) for (const l of layout) if (l && l.code && !names[l.code] && l.label) names[String(l.code)] = String(l.label).replace(new RegExp('^' + String(l.code) + '\\s+'), '')
+  return { names, lines }
+}
+
+/**
+ * Gross profit and NOI from P&L lines for one month (Dana 12-11, reproduces QuickBooks NOI Jan-May 2026):
+ * income = 4xxx, COGS = 5xxx, opex = 6xxx, other = 7xxx and 8xxx. GP = income − COGS, NOI = GP − opex.
+ */
+export function gpNoi(lines: Array<{ account: string; amount: number }>): { income: number; cogs: number; opex: number; other: number; gp: number; noi: number } {
+  let income = 0, cogs = 0, opex = 0, other = 0
+  for (const l of lines) {
+    const d = String(l.account).charAt(0)
+    if (!/^\d{4}/.test(l.account)) continue
+    if (d === '4') income += l.amount; else if (d === '5') cogs += l.amount; else if (d === '6') opex += l.amount; else if (d === '7' || d === '8') other += l.amount
+  }
+  const gp = r2(income - cogs)
+  return { income: r2(income), cogs: r2(cogs), opex: r2(opex), other: r2(other), gp, noi: r2(gp - opex) }
+}
+
+/** A budget month's portfolio nights, ADR and occupancy from its building drivers (nights, net, occ). */
+export function budgetPortfolioKpis(drivers: any): { nights_sold: number | null; adr: number | null; occupancy: number | null } {
+  if (!drivers || typeof drivers !== 'object') return { nights_sold: null, adr: null, occupancy: null }
+  let nights = 0, net = 0, avail = 0, any = false
+  for (const b of Object.keys(drivers)) {
+    const d = drivers[b] || {}
+    const nn = n(d.nights), nt = n(d.net), oc = n(d.occ)
+    if (nn == null) continue
+    any = true; nights += nn; net += nt || 0
+    const occ = oc != null && oc > 1 ? oc / 100 : oc
+    if (occ && occ > 0) avail += nn / occ
+  }
+  if (!any) return { nights_sold: null, adr: null, occupancy: null }
+  return { nights_sold: r2(nights), adr: nights ? r2(net / nights) : null, occupancy: avail ? Math.round((nights / avail) * 10000) / 10000 : null }
 }
