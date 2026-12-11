@@ -947,6 +947,12 @@ export async function buildVendorBrief(group: VendorGroup): Promise<{ subject: s
     <tr><td style="${S.td}"><b>${esc(t.unit)}</b></td><td style="${S.td};text-align:right;white-space:nowrap">${t.nights ? `${t.nights} nights` : 'arriving'}</td></tr>`).join('')
 
   const tbl = (rows: string) => `<table width="100%" cellspacing="0" cellpadding="0">${rows}</table>`
+  // BOTANICA MOVED TO CLOUDBEDS (Jon, 2026-12-10: "Guest botanica is done; will only be in cloudbeds"). Guesty no
+  // longer holds Botanica guests, so the lists below can read empty. Until this brief is built from Cloudbeds, it
+  // says so plainly instead of looking like a day with no work.
+  const cloudbedsNote = group === 'botanica'
+    ? `<div style="margin:12px 0;padding:12px 14px;border:1px solid #f59e0b;border-radius:10px;background:#fffbeb;font-size:13.5px;line-height:1.5"><b>Botanica reservations are now in Cloudbeds.</b> This email still reads the old system, so today's checkouts and arrivals may be missing below. Use the Cloudbeds front desk for today's list.</div>`
+    : ''
 
   const html = `<!doctype html><html><body style="${S.body}"><div style="${S.wrap}">
   <div style="${S.bandOuter}">
@@ -966,6 +972,7 @@ export async function buildVendorBrief(group: VendorGroup): Promise<{ subject: s
   ${btn(boardUrl, 'Open your live reservations board →',
     'Today, tomorrow and everything upcoming for ' + esc(label) + ' — with door codes, guest notes and any changes made after this email was sent. No password needed; bookmark it.')}
   ${accessNotice()}
+  ${cloudbedsNote}
   ${card(sameDayCount ? `Clean in this order — ${sameDayCount} same-day turn${sameDayCount === 1 ? '' : 's'} first` : "Today's checkouts — please clean",
     checkouts.length,
     checkouts.length ? tbl(coRows) : emptyLine('No checkouts today.'),
