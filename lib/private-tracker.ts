@@ -62,8 +62,8 @@ export type Tracker = {
 /**
  * The tracker. base = the base year's actual for each closed month, else its plan. proj = the next year's actual for
  * each closed month, else its plan. growth = proj − base, share = rate × growth. Labor per clean = labor ÷ cleans for
- * each year (actual labor where the month is closed). The base year divides by all cleans and the plan prices labor on
- * own-crew cleans only, so the two are not comparable and no case is derived from them (Dana 12-11).
+ * each year (actual labor where the month is closed). Both divide by all cleans (outsourced and owner cleans
+ * included), so they are not comparable year to year: not shown as tiles, and no case is derived from them (Dana 12-11).
  */
 export function tracker(plan: PlanDoc, lines: Line[], baseYear: number): Tracker {
   const nextYear = baseYear + 1
