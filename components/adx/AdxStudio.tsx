@@ -38,7 +38,7 @@ function Hook({ text, color, accent, family, accentFamily, size }: { text: strin
   )
 }
 
-export default function AdxStudio({ start, canEdit, display, onClose }: { start: AdxStart; canEdit: boolean; display: string; onClose: (changed: boolean) => void }) {
+export default function AdxStudio({ start, canEdit, canOverride, display, onClose }: { start: AdxStart; canEdit: boolean; canOverride?: boolean; display: string; onClose: (changed: boolean) => void }) {
   const [step, setStep] = useState<'brief' | 'concepts' | 'copy' | 'piece'>(start.openId || start.house ? 'piece' : 'brief')
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
@@ -361,7 +361,7 @@ export default function AdxStudio({ start, canEdit, display, onClose }: { start:
               </div>
             ) : null}
             {info ? <p style={{ fontSize: 12.5, color: UI.gold, margin: '0 0 10px' }}>{info} <button type="button" onClick={() => setInfo('')} style={{ background: 'none', border: 0, color: UI.mut, cursor: 'pointer', fontSize: 12 }}>Hide</button></p> : null}
-            <AdxPlayer doc={doc} onChange={change} canEdit={canEdit} display={display} hold={busy === 'review'} onVariant={busy ? undefined : makeVariant} />
+            <AdxPlayer doc={doc} onChange={change} canEdit={canEdit} canOverride={canOverride} display={display} hold={busy === 'review'} onVariant={busy ? undefined : makeVariant} />
             <p style={{ fontSize: 12, color: UI.mut, margin: '16px 0 0', lineHeight: 1.6 }}>{doc.concept.name ? <><b style={{ color: UI.ink }}>{doc.concept.name}.</b> {doc.concept.idea} </> : null}Photographs: {Array.from(new Set(Object.values(doc.assets.photos).map(p => p.building))).join(', ') || '—'} · {doc.brief.areaLabel}.</p>
           </div>
         )
