@@ -22,12 +22,13 @@ export async function loadGardenModel(): Promise<{ model: GardenModel; syncAt: s
   const plan = await hkPlan()
   const today = plan.today
   const tomorrow = addDays(today, 1)
-  const [planTom, roomsQ, virtQ, resQ, outQ, blocksQ, audit] = await Promise.all([
+  const [planTom, roomsQ, virtQ, resQ, outQ, stayQ, blocksQ, audit] = await Promise.all([
     hkPlan(tomorrow),
     db.from('garden_rooms').select('id,name,status,blocked').or('raw->>isVirtual.is.null,raw->>isVirtual.eq.false').limit(1000),
     db.from('garden_rooms').select('id,name').eq('raw->>isVirtual', 'true').limit(1000),
     db.from('garden_reservations').select('id,guest_name,check_in,check_out,status,room_ids,adults,children').gte('check_in', today).lte('check_in', tomorrow).limit(2000),
     db.from('garden_reservations').select('id,guest_name,check_in,check_out,status,room_ids,adults,children').eq('check_out', today).lt('check_in', today).limit(2000),
+    db.from('garden_reservations').select('id,guest_name,check_in,check_out,status,room_ids,adults,children').lt('check_in', today).gt('check_out', today).eq('status', 'checked_in').limit(2000),
     Promise.resolve(db.from('garden_room_blocks').select('room_ids,kind,reason,start_date,end_date').lte('start_date', today)).then(r => (r.data || []) as any[], () => [] as any[]),
     linkSettings().then(x => x.audit).catch(() => null),
   ])
@@ -37,7 +38,7 @@ export async function loadGardenModel(): Promise<{ model: GardenModel; syncAt: s
   const model = gardenModel({
     today, tomorrow,
     rows: plan.rows.map(toRow), tomorrowRows: planTom.rows.map(toRow),
-    reservations: [...((resQ.data || []) as any[]), ...((outQ.data || []) as any[])], blocks: blocksQ, roomName, physical: new Set(rooms.map(r => s(r.id))),
+    reservations: [...((resQ.data || []) as any[]), ...((outQ.data || []) as any[]), ...((stayQ.data || []) as any[])], blocks: blocksQ, roomName, physical: new Set(rooms.map(r => s(r.id))),
     virtualName: Object.fromEntries(((virtQ.data || []) as any[]).map(v => [s(v.id), s(v.name)])),
     extraOos: rooms.filter(r => r.blocked || (r.status && r.status !== 'active')).map(r => s(r.id)),
     doubles: (audit?.items || []).filter(i => i.kind === 'double').map(i => ({ room: i.room, from: i.from, to: i.to, kind: i.kind })),
@@ -78,7 +79,7 @@ export function renderGarden(model: GardenModel, syncAt: string | null = null): 
   const turnsHtml = (c.turns ? `<p style="margin:4px 0 0;font-size:12.5px;${T.red}">Same-day turns · ${c.turns}</p><table width="100%" cellspacing="0" cellpadding="0">${groupRows('turn')}</table>` : '')
     + (c.checkouts ? `<p style="margin:12px 0 0;font-size:12.5px;font-weight:700">Checkouts, no arrival · ${c.checkouts}</p><table width="100%" cellspacing="0" cellpadding="0">${groupRows('checkout')}</table>` : '')
     + (c.virtualOut ? `<p style="margin:12px 0 0;font-size:12.5px"><b style="${T.amber}">Checkouts on a virtual room · ${c.virtualOut}</b> <span style="${T.muted}">— Cloudbeds doesn't say which room; find it before the crew goes up</span></p><p style="margin:4px 0 0;font-size:12.5px">${model.virtualOut.map(esc).join(', ')}</p>` : '')
-    + `<p style="margin:10px 0 0;font-size:12.5px;${T.muted}"><b>${c.stayovers}</b> ${c.stayovers === 1 ? 'stayover' : 'stayovers'} in house${c.stayoversSkipped ? ` · ${c.stayoversSkipped} skip service today (DND or no HK)` : ''}.</p>`
+    + `<p style="margin:10px 0 0;font-size:12.5px;${T.muted}"><b>${c.stayovers}</b> ${c.stayovers === 1 ? 'stayover' : 'stayovers'} in house${c.stayoversSkipped ? ` · ${c.stayoversSkipped} of them skip service today (DND or no HK)` : ''}.</p>`
 
   const oosLines: Line[] = model.oos.map(o => ({ tone: 'none', html: `<b>${esc(o.room)}</b> · ${esc(o.reason)} · <span style="${T.muted}">${o.until === 'no end date' ? 'no end date' : 'until ' + esc(o.until)}</span>` }))
   const tom = model.tomorrow

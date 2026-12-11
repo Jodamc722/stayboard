@@ -164,7 +164,14 @@ export function gardenModel(input: {
   const virtualOut = live.filter(r => s(r.check_out) === today && s(r.check_in) < today && !onPhysical(r)).map(r => firstName(r.guest_name) || 'Guest').sort()
   const nTurn = turns.filter(t => t.kind === 'turn').length
   const nOut = turns.filter(t => t.kind === 'checkout').length
-  const stayovers = rows.filter(r => r.type === 'stayover').length
+  // Stayovers: hkPlan's physical rows, plus guests in house on a virtual room (Airbnb stays ported from Guesty,
+  // Adam 12-11) whose physical twin has no other work today. Skipped stayovers stay in the count.
+  const stayRooms = new Set(rows.filter(r => r.type === 'stayover').map(r => r.roomId))
+  for (const r of live.filter(x => s(x.check_in) < today && s(x.check_out) > today && /checked_in/i.test(s(x.status)) && isVirtualOnly(x))) {
+    const id = roomOf(r)!
+    if (!byRoomId[id]) stayRooms.add(id)
+  }
+  const stayovers = stayRooms.size
   const arrivalsRoomed = allRows.filter(r => !!r.in).length
 
   // Tomorrow: arrivals by room (forecast), first five rooms, plus bookings with no room.
