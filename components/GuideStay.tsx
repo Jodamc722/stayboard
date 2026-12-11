@@ -5,14 +5,14 @@
 // /g/[id] passes the book through lib/guidebook-codes guestSafeBook first. Nothing here writes.
 // The classic look (components/GuideMobile) stays at /g/<id>?classic=1 while the content is moved over.
 import { useEffect, useMemo, useState } from 'react'
-import { Wifi, MapPin, MessageSquare, Phone, KeyRound, IdCard, LogOut, Copy, Check, Car, Waves, Trash2, Shirt, Snowflake, Flame, Umbrella, ShoppingBasket, Info } from 'lucide-react'
+import { Wifi, MapPin, MessageSquare, Phone, KeyRound, IdCard, LogOut, Copy, Check, Car, CreditCard, Waves, Trash2, Shirt, Snowflake, Flame, Umbrella, ShoppingBasket, Info, AlarmSmoke, Users } from 'lucide-react'
 import { guideData } from '@/components/GuideMobile'
-import { guestName, guestSubtitle, normTime, goodToKnow, rulesShort, gettingIn, beforeArrive, checkoutList, nearby, clean } from '@/lib/guide-stay-rules'
+import { guestName, guestSubtitle, normTime, goodToKnow, rulesShort, gettingIn, beforeArrive, checkoutList, nearby, clean, safeHttps, beforeIcon } from '@/lib/guide-stay-rules'
 
 const NAVY = '#0A175F', BTN = '#07185F', DEEP = '#080F3B', INK = '#142143', SAND = '#FBF7F4', SLATE = '#6D7480', LINE = '#E6E2DA', DISC = '#EEF0F7', GREY = '#C7C9D7'
 const tel = (v: any) => String(v || '').replace(/[^\d+]/g, '')
 const mapsUrl = (q: string) => 'https://maps.google.com/?q=' + encodeURIComponent(q)
-const GOOD_ICON: Record<string, any> = { parking: Car, pool: Waves, trash: Trash2, laundry: Shirt, ac: Snowflake, hotWater: Flame, beach: Umbrella, grocery: ShoppingBasket }
+const GOOD_ICON: Record<string, any> = { parking: Car, pool: Waves, trash: Trash2, laundry: Shirt, ac: Snowflake, hotWater: Flame, beach: Umbrella, grocery: ShoppingBasket, smokeAlarm: AlarmSmoke, team: Users }
 
 const CSS = `
 .gs{background:${SAND};color:${INK};font:400 15px/1.5 Montserrat,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;min-height:100vh}
@@ -22,6 +22,7 @@ const CSS = `
 .gs .hero{position:relative;height:330px;background:${NAVY} center/cover no-repeat}
 .gs .hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,15,59,.35) 0%,rgba(8,15,59,0) 30%,rgba(8,15,59,.25) 55%,rgba(8,15,59,.92) 100%)}
 .gs .hero>*{position:relative;z-index:1}
+.gs .hero.nophoto{height:220px}
 .gs .logo{position:absolute;top:18px;left:20px;color:#fff;font-size:20px;letter-spacing:.32em}
 .gs .ht{position:absolute;left:20px;right:20px;bottom:56px;color:#fff}
 .gs .ht .k{font-size:11px;letter-spacing:.28em;opacity:.85}
@@ -40,7 +41,7 @@ const CSS = `
 .gs .v{font-weight:600;font-size:15px;color:${INK};word-break:break-word}
 .gs .s{font-size:12.5px;color:${SLATE}}
 .gs .pill{background:${BTN};color:#fff;border-radius:22px;padding:0 14px;min-height:36px;font:600 12.5px Montserrat,Helvetica,sans-serif;white-space:nowrap;border:0;display:inline-flex;align-items:center;gap:6px;text-decoration:none;cursor:pointer}
-.gs .pill.o{background:#fff;color:${NAVY};border:1.5px solid ${NAVY}}
+.gs .pill.o{background:#fff;color:${NAVY};border:1.5px solid ${NAVY};min-height:44px}
 .gs .cta{display:grid;grid-template-columns:1.4fr 1fr;gap:10px;margin-top:14px}
 .gs .cta a{display:flex;align-items:center;justify-content:center;gap:8px;height:48px;border-radius:14px;font-weight:600;font-size:14px;text-decoration:none}
 .gs .cta .p{background:${BTN};color:#fff}.gs .cta .q{border:1.5px solid ${NAVY};color:${NAVY}}
@@ -128,14 +129,14 @@ export function GuideStay({ gb }: { gb: any }) {
 
   let n = 0
   const secNo = () => ++n
-  const reviewUrl = clean(s.review?.url) || ''
+  const reviewUrl = safeHttps(clean(s.review?.url))
 
   return (
     <div className="gs">
       <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Julius+Sans+One&family=Montserrat:wght@400;500;600;700&display=swap" />
       <style>{CSS}</style>
       <div className="col">
-        <header className="hero" style={d.cover ? { backgroundImage: `url("${d.cover}")` } : undefined}>
+        <header className={d.cover ? "hero" : "hero nophoto"} style={d.cover ? { backgroundImage: `url("${d.cover}")` } : undefined}>
           <div className="logo h">STAY</div>
           <div className="ht"><div className="k h">Welcome to</div><h1 className="h">{name}</h1>{sub ? <p>{sub}</p> : null}</div>
         </header>
@@ -150,7 +151,7 @@ export function GuideStay({ gb }: { gb: any }) {
             {d.wifiNet ? <div className="row">
               <div className="ic"><Wifi size={18} /></div>
               <div className="m"><div className="s">Wi-Fi</div><div className="v">{d.wifiNet}</div>
-                {d.wifiPw ? <div className="s">Password <button type="button" onClick={() => setShowPw(v => !v)} style={{ background: 'none', border: 0, padding: 0, font: 'inherit', color: INK, fontWeight: 600, cursor: 'pointer' }}>{showPw ? d.wifiPw : '•••••••• (tap to show)'}</button></div> : null}</div>
+                {d.wifiPw ? <div className="s">Password <button type="button" onClick={() => setShowPw(v => !v)} style={{ background: 'none', border: 0, padding: 0, font: 'inherit', color: INK, fontWeight: 600, cursor: 'pointer' }}>{showPw ? d.wifiPw : <>••••••••<span style={{ fontWeight: 400, color: '#5B6478' }}> (tap to show)</span></>}</button></div> : null}</div>
               {d.wifiPw ? <button type="button" className="pill" onClick={copyPw} aria-label="Copy the Wi-Fi password">{copied ? <><Check size={14} /> Copied</> : <><Copy size={14} /> Copy</>}</button> : null}
             </div> : null}
             {d.address ? <div className="row">
@@ -170,7 +171,7 @@ export function GuideStay({ gb }: { gb: any }) {
 
           <div className="sec" id="gs-arrive"><div className="k">{secNo()} · Before you arrive</div><h2 className="h">{before.length === 2 ? 'Two quick steps' : 'Quick steps'}</h2></div>
           <section className="card">
-            {before.map((b, i) => <div key={i} className="step"><div className="ic">{i === 0 ? <IdCard size={18} /> : <KeyRound size={18} />}</div><div className="m"><b>{b.title}</b><p>{b.body}</p></div></div>)}
+            {before.map((b, i) => <div key={i} className="step"><div className="ic">{(() => { const k = beforeIcon(b.title); const I = k === 'id' ? IdCard : k === 'card' ? CreditCard : k === 'car' ? Car : k === 'key' ? KeyRound : Info; return <I size={18} /> })()}</div><div className="m"><b>{b.title}</b><p>{b.body}</p></div></div>)}
           </section>
 
           {gi.steps.length ? <>
@@ -192,7 +193,7 @@ export function GuideStay({ gb }: { gb: any }) {
           {places.length ? <>
             <div className="sec" id="gs-nearby"><div className="k">{secNo()} · Nearby</div><h2 className="h">Local favorites</h2></div>
             <section className="card">
-              {places.map((p, i) => <div key={i} className="place"><div className="m"><b>{p.name}</b>{p.why ? <p>{p.why}</p> : null}</div>{p.dist ? <span className="dist">{p.dist}</span> : p.map ? <a className="dist" href={p.map} target="_blank" rel="noreferrer">Map</a> : null}</div>)}
+              {places.map((p, i) => <div key={i} className="place"><div className="m"><b>{p.name}</b>{p.why ? <p>{p.why}</p> : null}</div>{p.dist ? <span className="dist">{p.dist}</span> : p.map ? <a className="pill o" href={p.map} target="_blank" rel="noreferrer">Map</a> : null}</div>)}
             </section>
           </> : null}
 

@@ -15,6 +15,12 @@ export const str = (v: any): string => (typeof v === 'string' ? v.trim() : (v &&
 export const PLACEHOLDER = /\[(?:ask|hide|ccs|tbd|hank|todo|confirm)[^\]]*\]|\bconfirm (?:with|nearest|the|which)\b|\bask (?:which|the team|ccs)\b|\bTBD\b|\bto be confirmed\b|\bhank (?:adds|to)\b|\blorem ipsum\b|\bplaceholder\b/i
 export const isPlaceholder = (s: any) => PLACEHOLDER.test(String(s || ''))
 /** The text, or '' when it is empty or a placeholder. */
+/** Only https links may reach an href (Vic, PR 293): blocks javascript:, data:, etc. */
+export function safeHttps(u: unknown): string {
+  const v = typeof u === 'string' ? u.trim() : ''
+  return /^https:\/\/[^\s]+$/i.test(v) ? v : ''
+}
+
 export const clean = (v: any): string => { const t = str(v); return t && !isPlaceholder(t) ? t : '' }
 
 /** "4:00 PM" → "4 PM", "16:00" → "4 PM", "10:30 am" → "10:30 AM". Anything else is returned trimmed. */
@@ -40,6 +46,7 @@ export type Row = { key: string; label: string; text: string; map?: string }
 export const GOOD_KEYS: [string, string][] = [
   ['parking', 'Parking'], ['pool', 'Pool'], ['trash', 'Trash'], ['laundry', 'Laundry'],
   ['ac', 'A/C'], ['hotWater', 'Hot water'], ['beach', 'Beach'], ['grocery', 'Grocery'],
+  ['smokeAlarm', 'Smoke alarm'], ['team', 'Our team'],
 ]
 /** sections.goodToKnow {parking:'…', pool:{text,map}, …} → rows in a fixed order; empty and placeholder rows hidden. */
 export function goodToKnow(s: any): Row[] {
@@ -108,6 +115,16 @@ export function beforeArrive(s: any): { title: string; body: string }[] {
   return items.length ? items.slice(0, 5) : DEFAULT_BEFORE
 }
 
+/** Icon kind for a Before-you-arrive line, by its title (Mia: only codes get the key). */
+export function beforeIcon(title: string): 'id' | 'card' | 'car' | 'key' | 'info' {
+  const t = (title || '').toLowerCase()
+  if (/\bid\b|verify|identity/.test(t)) return 'id'
+  if (/hold|deposit|charge|card|payment/.test(t)) return 'card'
+  if (/driv|park|car\b|garage/.test(t)) return 'car'
+  if (/code|key|door|lock/.test(t)) return 'key'
+  return 'info'
+}
+
 /** Checkout tick list: up to 5 short lines, placeholders dropped. */
 export function checkoutList(s: any): string[] {
   return (Array.isArray(s?.beforeYouGo?.items) ? s.beforeYouGo.items : []).map(clean).filter((x: string) => x && x.length <= 160).slice(0, 5)
@@ -118,7 +135,7 @@ export function nearby(s: any): { name: string; why: string; dist: string; map: 
   const items = Array.isArray(s?.localPlaces?.items) ? s.localPlaces.items : []
   return items.map((x: any) => ({
     name: clean(x?.name), why: clean(x?.note || x?.why || x?.description),
-    dist: clean(x?.distance || x?.dist || x?.time), map: typeof x?.mapUrl === 'string' ? x.mapUrl : (clean(x?.address) ? 'https://maps.google.com/?q=' + encodeURIComponent(clean(x.name) + ' ' + clean(x.address)) : ''),
+    dist: clean(x?.distance || x?.dist || x?.time), map: safeHttps(x?.mapUrl) ? safeHttps(x?.mapUrl) : (clean(x?.address) ? 'https://maps.google.com/?q=' + encodeURIComponent(clean(x.name) + ' ' + clean(x.address)) : ''),
     raw: str(x?.note || x?.why || x?.description),
   })).filter((x: any) => x.name && !isPlaceholder(x.raw)).map(({ raw, ...x }: any) => x).slice(0, 6)
 }
