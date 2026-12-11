@@ -38,3 +38,22 @@ export function onboardingUnits(r: OBRecord): OBUnit[] {
   })
   return out
 }
+
+/** Units of an onboarding that now have their Guesty listing: the onboarding FAQ page hands over to the listing's
+ *  (Jon, 2026-12-11: "we can link it to a Guesty listing once we get it up" — and what the team wrote moves with it). */
+export function onboardingLinks(r: OBRecord): { from: string; to: string }[] {
+  if (!r || !r.home) return []
+  const homes = [r.home, ...(r.more || [])]
+  const out: { from: string; to: string }[] = []
+  homes.forEach((h, i) => {
+    const to = str(h?.listingId) || (i === 0 ? str(r.attach?.listingId) : '')
+    if (to) out.push({ from: onboardingId(r.code, i), to })
+  })
+  return out
+}
+/** Quirks from both pages, the listing's first, without repeats. */
+export function mergeQuirks(listing: unknown, onboarding: unknown): any[] {
+  const a = Array.isArray(listing) ? listing : [], b = Array.isArray(onboarding) ? onboarding : []
+  const seen = new Set(a.map(q => JSON.stringify(q)))
+  return [...a, ...b.filter(q => !seen.has(JSON.stringify(q)))]
+}

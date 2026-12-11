@@ -26,7 +26,7 @@ import {
 } from './unit-facts-rules'
 import { applyFact, createCheckFor } from './fact-asks'
 import { faqShape, shapeAnswered, shapeQuestions } from './faq-shape'
-import { onboardingUnits, isOnboardingId, OB_PREFIX, type OBRecord, type OBUnit } from './onboarding-faq-rules'
+import { onboardingUnits, onboardingLinks, mergeQuirks, isOnboardingId, OB_PREFIX, type OBRecord, type OBUnit } from './onboarding-faq-rules'
 
 const str = (v: any) => (v == null ? '' : String(v)).trim()
 const notReady = (e: any) => /unit_faq|property_faq|unit_secrets|unit_code_history|unit_facts_checks|does not exist|schema cache/i.test(String(e?.message || e || ''))
@@ -53,16 +53,20 @@ const asFacts = (u: OBUnit): UnitFacts => ({
   secrets: u.wifiPass ? { wifi_password: u.wifiPass } : {}, oldDoorCode: '', lastInspection: null, lastAcFilter: null,
   sources: { address: 'onboarding', parking: 'onboarding', check_in_steps: 'onboarding', wifi_name: 'onboarding', wifi_password: 'onboarding', unit: 'onboarding' },
 })
-async function onboardingFacts(): Promise<UnitFacts[]> {
+async function onboardingRecords(): Promise<OBRecord[]> {
   const db = supabaseAdmin()
   const r = await pageRows((a, b) => db.from('app_settings').select('key,value').like('key', 'oo:%').order('key').range(a, b), 5)
-  const out: UnitFacts[] = []
+  const out: OBRecord[] = []
   for (const row of r.rows as any[]) {
     let rec: any = row.value
     try { if (typeof rec === 'string') rec = JSON.parse(rec) } catch { continue }
-    if (rec && typeof rec === 'object' && rec.code) out.push(...onboardingUnits(rec as OBRecord).map(asFacts))
+    if (rec && typeof rec === 'object' && rec.code) out.push(rec as OBRecord)
   }
   return out
+}
+async function linksFromOnboarding() { return (await onboardingRecords()).flatMap(onboardingLinks) }
+async function onboardingFacts(): Promise<UnitFacts[]> {
+  return (await onboardingRecords()).flatMap(r => onboardingUnits(r).map(asFacts))
 }
 /** One onboarding's FAQ pages, right after it is saved: written straight away, without waiting for the nightly
  *  rebuild (which adds the open questions). A unit that now has its Guesty listing loses its onboarding page. */
@@ -83,7 +87,30 @@ export async function syncOnboardingFaq(rec: OBRecord): Promise<void> {
     const sec = units.filter(u => u.secrets.wifi_password).map(u => ({ listing_id: u.listingId, kind: 'wifi_password', value: u.secrets.wifi_password, source: 'onboarding', updated_at: now }))
     if (sec.length) await db.from('unit_secrets').upsert(sec)
   }
+  // Linked to its Guesty listing: what the team wrote on the onboarding page moves to the listing's page first.
+  for (const l of onboardingLinks(rec)) if (gone.includes(l.from)) await carryOver(l.from, l.to).catch(e => console.error('[faq] carry-over', l.from, String(e?.message || e)))
   if (gone.length) await removeOnboardingPages(gone)
+}
+/** Moves an onboarding FAQ page's quirks, Q&A, fact answers and asks onto the unit's Guesty listing. Where the listing
+ *  already has an answer to the same question, the listing's stands. */
+async function carryOver(from: string, to: string) {
+  if (!isOnboardingId(from) || !to || isOnboardingId(to)) return
+  const db = supabaseAdmin()
+  const [src, dst] = await Promise.all([
+    db.from('unit_faq').select('quirks').eq('listing_id', from).maybeSingle(),
+    db.from('unit_faq').select('quirks').eq('listing_id', to).maybeSingle(),
+  ])
+  const q = mergeQuirks((dst.data as any)?.quirks, (src.data as any)?.quirks)
+  if (q.length && JSON.stringify(q) !== JSON.stringify((dst.data as any)?.quirks || [])) await db.from('unit_faq').upsert({ listing_id: to, quirks: q, updated_at: new Date().toISOString() })
+  await db.from('listing_faq').update({ listing_id: to }).eq('listing_id', from)
+  await db.from('audit_items').update({ listing_id: to }).eq('listing_id', from)
+  for (const t of ['facts_answers', 'facts_asks']) {
+    const [a, b] = await Promise.all([db.from(t).select('key').eq('target', from), db.from(t).select('key').eq('target', to)])
+    const taken = new Set(((b.data || []) as any[]).map(r => str(r.key)))
+    const clash = ((a.data || []) as any[]).map(r => str(r.key)).filter(k => taken.has(k))
+    if (clash.length) await db.from(t).delete().eq('target', from).in('key', clash)
+    await db.from(t).update({ target: to, listing_id: to }).eq('target', from)
+  }
 }
 async function removeOnboardingPages(ids: string[]) {
   const ok = ids.filter(isOnboardingId)
@@ -196,7 +223,11 @@ export async function buildFaq(opts: { dryRun?: boolean; by?: string | null } = 
   {
     const live = new Set(unitRows.map(r => r.listing_id))
     const { data: obs } = await db.from('unit_faq').select('listing_id').like('listing_id', OB_PREFIX + '%')
-    await removeOnboardingPages(((obs || []) as any[]).map(o => str(o.listing_id)).filter(id => !live.has(id))).catch(() => null)
+    const goneIds = ((obs || []) as any[]).map(o => str(o.listing_id)).filter(id => !live.has(id))
+    if (goneIds.length) {
+      for (const l of await linksFromOnboarding().catch(() => [])) if (goneIds.includes(l.from)) await carryOver(l.from, l.to).catch(() => null)
+      await removeOnboardingPages(goneIds).catch(() => null)
+    }
   }
   if (propRows.length) { const { error } = await db.from('property_faq').upsert(propRows); if (error) return { ok: false, ready: true, units: unitRows.length, buildings: 0, secrets: 0, codeChanges: 0, withQuestions, error: 'property_faq: ' + error.message } }
   // A building name no unit carries any more (the old Guesty texts) goes, unless people wrote something on it.
