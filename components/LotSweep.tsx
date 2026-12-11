@@ -22,6 +22,7 @@ import { NoticeSheet, Scanner, type ScanOutcome, type ScanRead } from '@/compone
 import { Sheet } from '@/components/Sheet'
 import { tidyPlate, normalizePlate, carLabel, cents, nightsBetween, addDays, rangesOverlap } from '@/lib/plate'
 import type { Spot, Booking, Incident, Sweep, SweepCheck, FieldStay, BookingKind, Paid } from '@/lib/parking-lots'
+import { GUEST_NOTICE_PAUSED, GUEST_NOTICE_PAUSED_MSG } from '@/lib/parking-pause'
 
 type LotInfo = { id: string; name: string; building: string; rules: string | null; rateCents: number; currency: string; noticeMinutes: number; hasTow: boolean; towCompany: string | null; towPhone: string | null }
 type SpotToday = Spot & { expected: Booking[]; busy?: { startsOn: string; endsOn: string }[] }
@@ -188,13 +189,13 @@ export function LotSweep({ code }: { code: string }) {
         {i.photoUrl && <img src={i.photoUrl} alt="" className="mt-2 rounded-xl max-h-36 border border-neutral-200" />}
         {needsId(i) && <button onClick={() => setIdQueue(q => q.some(x => x.id === i.id) ? q : [i].concat(q))} className="mt-2 w-full rounded-2xl border border-neutral-400 bg-white px-3 py-2.5 text-[14px] font-bold text-neutral-900">Add the colour, make and model</button>}
         <div className="mt-2 flex">
-          {next === 'notice' && <button onClick={notice} disabled={busy} className={big('bad')}><Mail size={15} /> Send notice</button>}
+          {next === 'notice' && (GUEST_NOTICE_PAUSED ? <div className="text-[13px] text-neutral-700 rounded-2xl border border-neutral-300 bg-white px-3 py-2.5">{GUEST_NOTICE_PAUSED_MSG}</div> : <button onClick={notice} disabled={busy} className={big('bad')}><Mail size={15} /> Send notice</button>)}
           {next === 'moved' && <button onClick={moved} disabled={busy} className={big('ok')}><Check size={15} /> Car moved or registered</button>}
           {next === 'tow' && <button onClick={tow} disabled={busy} className={big('bad')}>{busy ? <Loader2 size={15} className="animate-spin" /> : <Truck size={15} />} Draft tow email</button>}
           {next === 'towed' && <button onClick={towed} disabled={busy} className={big('ink')}><Truck size={15} /> Car was towed</button>}
         </div>
         <div className="mt-2 flex gap-2 flex-wrap">
-          {next !== 'notice' && <button onClick={notice} disabled={busy} className={quiet}>Notice again</button>}
+          {next !== 'notice' && !GUEST_NOTICE_PAUSED && <button onClick={notice} disabled={busy} className={quiet}>Notice again</button>}
           {next !== 'moved' && <button onClick={moved} disabled={busy} className={quiet}>Car moved</button>}
           {next !== 'tow' && lot.hasTow && i.status !== 'open' && <button onClick={tow} disabled={busy} className={quiet}>{i.towDraftedAt ? 'Tow email again' : 'Tow email'}</button>}
           {next !== 'towed' && i.status !== 'open' && <button onClick={towed} disabled={busy} className={quiet}>Towed</button>}

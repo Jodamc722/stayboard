@@ -155,7 +155,7 @@ export function plainSummary(f: OOSumFacts): string {
   const out: string[] = []
   if (f.late.length) for (const l of f.late) out.push(l.name + ' is ' + l.days + (l.days === 1 ? ' day' : ' days') + ' past the live date' + (l.why === NO_AGREEMENT ? ' with no signed agreement yet.' : ' (next: ' + l.why.charAt(0).toLowerCase() + l.why.slice(1) + ').'))
   else out.push('No owner is past their live date.')
-  if (f.call) out.push(f.late.some(l => l.name === f.call) ? 'A call is the next step for ' + (f.late.length > 1 ? f.call : 'them') + ', and talking points are ready.' : 'A call to ' + f.call + ' is the next step, and talking points are ready.')
+  if (f.call) out.push(f.late.some(l => l.name === f.call) ? 'A call is the next step for ' + (f.late.length > 1 ? f.call : 'them') + '.' : 'A call to ' + f.call + ' is the next step.')
   if (f.paperwork) out.push(f.paperwork + (f.paperwork === 1 ? ' owner still needs' : ' owners still need') + ' to send the W-9 and bank details' + (f.paperworkNext ? '; the next reminder goes ' + f.paperworkNext : '') + '.')
   return out.join(' ')
 }
@@ -168,6 +168,32 @@ export function summaryOk(text: string, f: OOSumFacts): boolean {
   for (const s of [f.paperworkNext, ...f.late.map(l => l.why)]) for (const d of String(s).match(/\d+/g) || []) allowed.add(d)
   for (const n of t.match(/\d+/g) || []) if (!allowed.has(n)) return false
   return true
+}
+
+// ── WHAT'S PENDING, ON HOVER (Jon, 2026-12-10: "I don't need talking points for owners, I should be able to hover
+// over the name and see what's pending"). Read-only, from the list row; no model call. The same steps the Progress
+// count reads, plus the portal track, W-9 and ACH, and the next reminder. Done steps fold into "N done".
+export type PendingItem = { label: string; state: string }
+export type Pending = { open: PendingItem[]; done: number; reminder: string | null }
+export function pendingOf(r: NextRow, now: number): Pending {
+  const s = String(r.steps || ''), t = r.track || {}
+  const st = (i: number) => (s[i] === 'd' ? 'done' : s[i] === 'g' ? 'In progress' : 'Not started')
+  const items: { label: string; state: string; done: boolean; skip?: boolean }[] = [
+    { label: 'Agreement', state: r.agreement === false ? 'Not signed or not on file' : 'done', done: r.agreement !== false },
+    { label: 'Intro and portal email', state: (t.owners || 0) > 0 && (t.invited || 0) === 0 ? 'Not sent' : (t.invited || 0) < (t.owners || 0) ? `Sent to ${t.invited} of ${t.owners}` : 'done', done: (t.owners || 0) === 0 || (t.invited || 0) >= (t.owners || 0), skip: !!r.paperworkOnly },
+    { label: 'Signed in to the portal', state: (t.signedIn || 0) === 0 ? 'Not yet' : (t.signedIn || 0) < (t.owners || 0) ? `${t.signedIn} of ${t.owners} owners` : 'done', done: (t.owners || 0) === 0 || (t.signedIn || 0) >= (t.owners || 0) },
+    { label: 'Home details', state: st(0), done: s[0] === 'd', skip: !!r.paperworkOnly },
+    { label: 'Photos', state: st(3), done: s[3] === 'd', skip: !!r.paperworkOnly },
+    { label: 'Inventory (supplies check)', state: st(1), done: s[1] === 'd', skip: !!r.paperworkOnly },
+    { label: 'W-9', state: t.w9 === false ? 'Not received' : 'done', done: t.w9 !== false },
+    { label: 'ACH (bank details)', state: t.ach === false ? 'Not received' : 'done', done: t.ach !== false },
+    { label: 'Listing live', state: isLive(r) ? 'done' : r.liveDate ? 'Planned ' + shortDate(r.liveDate) : st(7), done: isLive(r), skip: !!r.paperworkOnly },
+  ]
+  const shown = items.filter(i => !i.skip)
+  const open = shown.filter(i => !i.done).map(i => ({ label: i.label, state: i.state }))
+  const reminder = r.archived ? null : r.remind ? (REMIND_WHAT[r.remind.kind] || 'Owner reminder') + ' reminder ' + r.remind.n + ' goes ' + whenLabel(r.remind.dueAt, now)
+    : r.remindOff ? 'Reminders are off' : null
+  return { open, done: shown.length - open.length, reminder }
 }
 
 // ── TALKING POINTS (read-only, for the person making the call) ──────────────────────────────────

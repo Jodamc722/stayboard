@@ -23,6 +23,7 @@ import { supabaseAdmin } from './supabase-admin'
 import { buildingOf, KNOWN_BUILDINGS } from './segments'
 import { isLiveStay } from './stay-status'
 import { normalizePlate, tidyPlate, platesClose, carLabel, nightsBetween, rangesOverlap, isYmd, cents, addDays } from './plate'
+import { GUEST_NOTICE_PAUSED, GUEST_NOTICE_PAUSED_MSG } from './parking-pause'
 
 const TZ = 'America/New_York'
 export const ymdET = (d: Date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(d)
@@ -712,6 +713,7 @@ function lastSend(row: any): { at: number; by: string } | null {
 }
 
 export async function sendNotice(incidentId: string, text: string, by: string, alsoIds: string[] = []): Promise<{ ok: boolean; error?: string; warning?: string; sent: number; failed: number; recipients: number; incident?: Incident }> {
+  if (GUEST_NOTICE_PAUSED) return { ok: false, error: GUEST_NOTICE_PAUSED_MSG, sent: 0, failed: 0, recipients: 0 }
   const inc = await incidentById(incidentId)
   if (!inc) return { ok: false, error: 'That flag is gone.', sent: 0, failed: 0, recipients: 0 }
   const lot = await lotById(inc.lotId)
