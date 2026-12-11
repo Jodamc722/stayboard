@@ -83,8 +83,8 @@ export type Win = { key: string; label: Bi; now: number; prev: number }
 export function winsOf(input: { fiveNow: number | null; fivePrev: number | null; cleansNow: TaskRow[]; cleansPrev: TaskRow[]; fixedNow: number; fixedPrev: number; maintNow: TaskRow[]; maintPrev: TaskRow[] }): Win[] {
   const turned = (ts: TaskRow[]) => ts.filter(t => t.kind === 'clean' && isDone(t)).length
   const repairs = (ts: TaskRow[]) => ts.filter(t => t.kind === 'maintenance' && isDone(t) && !isQuickClose(t)).length
-  // 5★ only while reviews are flowing (reviewsLive); Guesty stopped delivering them mid-Nov 2026.
-  const five: Win[] = input.fiveNow == null ? [] : [{ key: 'five', label: { en: '5★ reviews', es: 'Reseñas 5★' }, now: input.fiveNow, prev: input.fivePrev || 0 }]
+  // 5★ only while reviews are flowing (reviewsLive, by the date Guesty received them).
+  const five: Win[] = input.fiveNow == null ? [] : [{ key: 'five', label: { en: '5★ received this week', es: '5★ recibidas esta semana' }, now: input.fiveNow, prev: input.fivePrev || 0 }]
   return [
     ...five,
     { key: 'cleans', label: { en: 'Cleans turned', es: 'Limpiezas hechas' }, now: turned(input.cleansNow), prev: turned(input.cleansPrev) },
@@ -267,8 +267,8 @@ export function changeText(now: number, prev: number, lang: Lang = 'en'): string
 }
 
 // ── REVIEWS ARE GATED ON FRESHNESS (Data, 2026-12-10) ───────────────────────────────────────────
-// Guesty stopped delivering channel reviews mid-November (2 the week of Dec 7, no Vrbo since Nov 22) while
-// checkouts held steady. No review NUMBER shows unless the newest review is under 3 days old.
+// No review NUMBER shows unless the newest review is under 3 days old. Pass the newest RECEIVED date
+// (raw->>'createdAtGuesty'): by the date the guest wrote it, reviews looked stalled when they weren't (Data, 12-11).
 export function reviewsLive(newestIso: string | null | undefined, nowMs = Date.now()): boolean {
   const t = Date.parse(String(newestIso || ''))
   return Number.isFinite(t) && nowMs - t < 3 * 86400000
