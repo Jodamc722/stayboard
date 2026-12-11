@@ -21,7 +21,7 @@ import { getStaff } from '@/lib/staffing'
 import { buildReviewQueue, niceDate } from '@/lib/review-queue'
 import { blockedUnits } from '@/lib/blocked-units'
 import { guestsToKnow } from './guests'
-import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, footer, fit, pill, cleanTitle, unitShort, personName, person, tileTable, type Line } from './ui'
+import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, footer, fit, pill, cleanTitle, unitShort, personName, person, tileTable, type Line, cleanOverview } from './ui'
 import { buildScorecards, briefTiles, topOfBoard, type Scorecards } from '@/lib/scorecards'
 import { buildDirection, type DayDirection } from './direction'
 import { doorBriefItems } from '@/lib/connecting-doors'
@@ -114,7 +114,7 @@ export async function buildOpsDesk(): Promise<Built> {
   // RUNNING LATE (Jon, 2026-11-19): a recurring program (an exterior check, a walkthrough) still open after rolling forward.
   for (const o of (other as any[]).filter(o => (o.late || 0) > 0 && o.state !== 'done').sort((x, y) => y.late - x.late).slice(0, 4)) unblock.push({ tone: 'amber', html: `${pill('RUNNING LATE', 'red')} <b>${esc(unitShort(o.unit))}</b> — ${esc(o.task)} · ${o.late} day${o.late === 1 ? '' : 's'} late`, sub: /UNASSIGNED/.test(o.assignee) ? 'Nobody assigned.' : `With ${esc(first(o.lead || o.assignee))}.` })
   for (const e of exceptions) { if (ALREADY.test(str(e.kind) + ' ' + str(e.detail))) continue; unblock.push({ tone: 'amber', html: `${pill('GUEST IN UNIT', 'amber')} <b>${esc(unitShort(str(e.unit)))}</b> — ${esc(str(e.detail))}`, sub: esc(str(e.action)) }) }
-  for (const g of glitches.slice(0, 2)) unblock.push({ tone: 'amber', html: `${pill('OPEN ISSUE', 'amber')} <b>${esc(unitShort(str(g.unit)))}</b> — open guest issue since ${esc(str(g.created_at).slice(5, 10))}`, sub: esc(str(g.overview).replace(/\s+/g, ' ').slice(0, 120)) })
+  for (const g of glitches.slice(0, 2)) unblock.push({ tone: 'amber', html: `${pill('OPEN ISSUE', 'amber')} <b>${esc(unitShort(str(g.unit)))}</b> — open guest issue since ${esc(str(g.created_at).slice(5, 10))}`, sub: esc(cleanOverview(g.overview)) })
   for (const m of unassignedMaint.slice(0, 2)) unblock.push({ tone: 'amber', html: `${pill('NO TECH', 'amber')} <b>${esc(unitShort(m.unit))}</b> — maintenance job with nobody on it: ${esc(cleanTitle(m.task))}`, sub: 'Put a technician on it or it rolls again tomorrow.' })
   // Review items late AND workable today — the window is open, use it.
   const rv: any = review

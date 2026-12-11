@@ -11,6 +11,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Check, ChevronDown, ChevronRight, ListChecks, Pencil, RefreshCw, X } from 'lucide-react'
 
 type Fact = {
+  /** Near-duplicates settled together with this one (Learning PR 1, grouped approval). */
+  dupes?: { id: string; text: string }[]
   id: string; kind: string; text: string; why: string | null; scope: string; weight: number; source: string; created_at: string
   origin: 'slack' | 'reflection' | 'eve'
   quote: { where: string; speaker: string | null; at: string | null; text: string | null; permalink: string | null }
@@ -97,16 +99,16 @@ export function EveMemoryConfirm({ canEdit, onChanged }: { canEdit: boolean; onC
       <div className="mt-3 space-y-2">
         {groups.map(g => {
           const isOpen = !!open[g.group]
-          const ids = g.items.map(i => i.id)
+          const ids = g.items.flatMap(i => [i.id, ...(i.dupes || []).map(d => d.id)])
           return (
             <div key={g.group} className="rounded-xl border border-line">
               <div className="flex items-center justify-between gap-2 px-3 py-2">
                 <button onClick={() => setOpen(o => ({ ...o, [g.group]: !o[g.group] }))} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-ink text-left">
                   {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />} {g.group}
-                  <span className="text-[11px] font-normal text-muted">{plural(g.items.length, 'thing', 'things')}</span>
+                  <span className="text-[11px] font-normal text-muted">{plural(ids.length, 'thing', 'things')}</span>
                 </button>
                 {may && (
-                  <button disabled={!!busy} onClick={() => { if (window.confirm(`Approve all ${g.items.length} under "${g.group}"? Each becomes a memory in your name.`)) send('all:' + g.group, { op: 'pending_approve', ids }, d => `Approved ${d.approved ?? 0}${d.skipped ? `, ${d.skipped} skipped` : ''} under ${g.group}.`) }}
+                  <button disabled={!!busy} onClick={() => { if (window.confirm(`Approve all ${ids.length} under "${g.group}"? Each becomes a memory in your name.`)) send('all:' + g.group, { op: 'pending_approve', ids }, d => `Approved ${d.approved ?? 0}${d.skipped ? `, ${d.skipped} skipped` : ''} under ${g.group}.`) }}
                     className={`${btn} bg-brand-600 text-white hover:bg-brand-700`}>
                     <Check size={12} /> {busy === 'all:' + g.group ? 'Approving…' : 'Approve all in this group'}
                   </button>
@@ -128,6 +130,12 @@ export function EveMemoryConfirm({ canEdit, onChanged }: { canEdit: boolean; onC
                       ) : (
                         <>
                           <p className="text-[13px] text-ink">{f.text}</p>
+                          {!!f.dupes?.length && (
+                            <details className="mt-1 text-[11px] text-muted">
+                              <summary className="cursor-pointer">+{f.dupes.length} saying the same thing (approve or reject settles all {f.dupes.length + 1})</summary>
+                              <ul className="mt-1 space-y-0.5 pl-3 list-disc">{f.dupes.map(d => <li key={d.id}>{d.text}</li>)}</ul>
+                            </details>
+                          )}
                           <p className="text-[11px] text-muted mt-1">
                             {f.origin === 'slack' ? 'Overheard in ' : 'From '}{f.quote.where}{f.quote.speaker ? ` · ${f.quote.speaker}` : ''}{day(f.quote.at || f.created_at) ? ` · ${day(f.quote.at || f.created_at)}` : ''} · {f.kind}
                             {f.quote.permalink && <> · <a href={f.quote.permalink} target="_blank" rel="noreferrer" className="underline">open in Slack</a></>}
@@ -137,10 +145,10 @@ export function EveMemoryConfirm({ canEdit, onChanged }: { canEdit: boolean; onC
                           {f.disputes && <p className="text-[12px] text-[#9A6200] bg-[#FDF3E0] border border-[#F0DAA8] rounded-lg px-2 py-1 mt-1.5">Disagrees with something a person taught her: “{f.disputes.text}”</p>}
                           {may && (
                             <div className="flex flex-wrap items-center gap-2 mt-2">
-                              <button disabled={!!busy} onClick={() => send('ok:' + f.id, { op: 'pending_approve', ids: [f.id] }, () => 'Approved — it is a memory in your name now.')}
+                              <button disabled={!!busy} onClick={() => send('ok:' + f.id, { op: 'pending_approve', ids: [f.id, ...(f.dupes || []).map(d => d.id)] }, d => (f.dupes?.length ? `Approved ${d.approved ?? 0} (this and ${f.dupes.length} like it).` : 'Approved — it is a memory in your name now.'))}
                                 className={`${btn} bg-brand-600 text-white hover:bg-brand-700`}><Check size={12} /> {busy === 'ok:' + f.id ? 'Approving…' : 'Approve'}</button>
                               <button disabled={!!busy} onClick={() => { setEditing(f.id); setDraft(f.text) }} className={`${btn} text-ink border border-line hover:bg-app`}><Pencil size={12} /> Edit</button>
-                              <button disabled={!!busy} onClick={() => send('no:' + f.id, { op: 'pending_reject', ids: [f.id] }, () => 'Rejected — she will not use it, and it is kept on file as rejected.')}
+                              <button disabled={!!busy} onClick={() => send('no:' + f.id, { op: 'pending_reject', ids: [f.id, ...(f.dupes || []).map(d => d.id)] }, d => (f.dupes?.length ? `Rejected ${d.rejected ?? 0} (this and ${f.dupes.length} like it).` : 'Rejected — she will not use it, and it is kept on file as rejected.'))}
                                 className={`${btn} text-[#B42318] border border-[#F3C7C2] hover:bg-[#FEF3F2]`}><X size={12} /> {busy === 'no:' + f.id ? 'Rejecting…' : 'Reject'}</button>
                             </div>
                           )}

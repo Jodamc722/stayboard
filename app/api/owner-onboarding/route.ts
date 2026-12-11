@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { listRecords, createRecord } from '@/lib/owner-onboard-server'
+import { listWithNext } from '@/lib/owner-onboard-list'
 import { likelyDupes } from '@/lib/onboard-mail-rules'
 import { sendNewOwnerNote, noteOnce } from '@/lib/owner-onboard-mail'
 import { siteOrigin } from '@/lib/site-origin'
@@ -13,8 +14,11 @@ export const dynamic = 'force-dynamic'
 
 export async function GET() {
   const g = await requireLevel('owner-onboarding', 'view'); if (!g.ok) return g.res
-  return NextResponse.json({ ok: true, links: await listRecords() })
+  // Each active row also carries its next reminder and live-since (lib/owner-onboard-list), for the Next step column.
+  return NextResponse.json({ ok: true, links: await listWithNext() })
 }
+
+
 export async function POST(req: NextRequest) {
   const g = await requireLevel('owner-onboarding', 'edit'); if (!g.ok) return g.res
   const b = await req.json().catch(() => ({}))

@@ -3,6 +3,7 @@
 // submit? } → saves as they go. The timeline moves on its own: the home saved → "Your home" done; submitted →
 // "Supplies check" done, and the team is told.
 import { syncFaq } from '@/lib/owner-onboard-faq'
+import { greetingName } from '@/lib/onboard-intake-review'
 import { NextRequest, NextResponse } from 'next/server'
 import { pinHomes } from '@/lib/geo'
 import { readRecord, saveRecord, itemsFor as allItems, ownerItems, cleanMore, mergeCounts } from '@/lib/owner-onboard-server'
@@ -24,7 +25,7 @@ async function signedIn(req: NextRequest, r: any): Promise<boolean> {
 }
 
 /** What a locked link may say: who it greets, whether a password exists, where a sign-in link would go. */
-const locked = (r: any) => NextResponse.json({ ok: false, need: 'signin', multi: accounts(r).length > 1, hasPassword: accounts(r).some(a => !!a.auth?.pass), emailHint: emailHint(r.custom.ownerEmail), firstName: String(r.custom.ownerName || '').split(' ')[0] }, { status: 401, headers: { 'Cache-Control': 'no-store' } })
+const locked = (r: any) => NextResponse.json({ ok: false, need: 'signin', multi: accounts(r).length > 1, hasPassword: accounts(r).some(a => !!a.auth?.pass), emailHint: emailHint(r.custom.ownerEmail), firstName: (n => (n === 'there' ? '' : n))(greetingName(String(r.custom.ownerName || ''))) }, { status: 401, headers: { 'Cache-Control': 'no-store' } })
 
 export const dynamic = 'force-dynamic'
 const NO_STORE = { 'Cache-Control': 'no-store' }
@@ -164,7 +165,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { code: stri
   }
   if (firstSubmit) {
     try {
-      const who = [r.createdBy, r.custom.gm.email, r.custom.from === 'sales' ? r.custom.sales.email : ''].filter(Boolean)
+      const who = [r.createdBy, r.custom.gm.email].filter(Boolean)
       await notify(who, { kind: 'owner_onboarding', title: `${r.custom.ownerName || 'An owner'} finished the onboarding form`, body: [r.attach.property, r.attach.unitLabel].filter(Boolean).join(' · ') || 'Their home details and supplies check are in.', link: '/owner-onboarding/' + r.code })
     } catch { /* saved; the bell is a courtesy */ }
   }

@@ -6,7 +6,9 @@ import { Loader2, Search, X, Check, AlertTriangle, Camera } from 'lucide-react'
 import { Sheet } from '@/components/Sheet'
 import { Tag } from '@/components/lean'
 import { nightsBetween, addDays, rangesOverlap, cents, tidyPlate, carLabel, normalizePlate } from '@/lib/plate'
+import { plateWarning } from '@/lib/parking-next'
 import type { Booking, Spot, Lot, Incident, BookingKind, Paid, BookingStatus, Stay } from '@/lib/parking-lots'
+import { GUEST_NOTICE_PAUSED, GUEST_NOTICE_PAUSED_MSG } from '@/lib/parking-pause'
 
 const TZ = 'America/New_York'
 export const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date())
@@ -269,6 +271,8 @@ export function BookingSheet({ open, onClose, lot, spots, bookings, draft, canFu
             <Field label="Color"><input value={car.color} onChange={e => setCar({ ...car, color: e.target.value })} placeholder="Black" className={input} /></Field>
           </div>
         )}
+        {/* PLATE SANITY (Lighthouse revamp PR 6): warn on obvious junk, never block the save. */}
+        {kind !== 'block' && plateWarning(car.plate) && <p className="-mt-1 text-[12px] text-amber-800 flex items-center gap-1"><AlertTriangle size={12} /> {plateWarning(car.plate)}</p>}
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 items-end">
           <Field label="First night"><input type="date" value={startsOn} onChange={e => { setStartsOn(e.target.value); if (e.target.value >= endsOn) setEndsOn(addDays(e.target.value, 1)) }} className={input} /></Field>
@@ -346,7 +350,7 @@ export function NoticeSheet({ open, onClose, lot, incident, publicCode, publicPa
         <div className="flex items-center gap-2 flex-wrap">
           {err && <span className="text-[12px] text-rose-700 inline-flex items-center gap-1 mr-auto"><AlertTriangle size={13} /> {err}</span>}
           <button type="button" onClick={onClose} className="text-[12.5px] font-semibold text-muted hover:text-ink px-3 py-2 ml-auto">Cancel</button>
-          <button type="button" onClick={send} disabled={busy || !text.trim() || !recipients} className="rounded-lg bg-rose-600 text-white text-[12.5px] font-semibold px-4 py-2 disabled:opacity-50 inline-flex items-center gap-1.5">{busy ? <Loader2 size={13} className="animate-spin" /> : null} Send to {recipients ?? '…'} {recipients === 1 ? 'guest' : 'guests'}</button>
+          {GUEST_NOTICE_PAUSED ? <span className="text-[12px] text-muted max-w-[22rem]">{GUEST_NOTICE_PAUSED_MSG}</span> : <button type="button" onClick={send} disabled={busy || !text.trim() || !recipients} className="rounded-lg bg-rose-600 text-white text-[12.5px] font-semibold px-4 py-2 disabled:opacity-50 inline-flex items-center gap-1.5">{busy ? <Loader2 size={13} className="animate-spin" /> : null} Send to {recipients ?? '…'} {recipients === 1 ? 'guest' : 'guests'}</button>}
         </div>
       }>
       <div className="space-y-3">

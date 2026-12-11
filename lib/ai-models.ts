@@ -161,6 +161,34 @@ export const AI_TASKS: AiTask[] = [
   // RECALL (2026-09-28, lib/eve/memory.ts rerankByQuestion). Before an answer, reads the question
   // next to the thirty-odd memories that share words with it and picks the ones a colleague would
   // want in mind. Word overlap alone loaded the same sixty heavy lines every turn; 0.4% were used.
+  // Learning PR 2 (2026-12-10): one call per qualifying cluster of edits, nightly, at most 5 per agent.
+  // Lighthouse revamp PR 1 (2026-12-10): the 2-3 sentence summary on top of the Glitches board, cached 10 min.
+  // Lighthouse revamp PR 6 (2026-12-10): the 2-3 sentence summary on top of Claims; the phrasing is cached by its facts.
+  { key: 'claims-summary', title: 'Claims — the summary on top of the board', group: 'Background', def: 'haiku', background: true,
+    what: 'Rewrites the claims board\'s counts (likely ready to close, waiting on the channel and the oldest wait, still to file, HK reports to review) as two or three plain sentences. Rephrased only when the counts change, at most every 10 minutes.',
+    matters: 'One short call when the counts change. If the model fails or adds a number the board did not give it, the plain count line shows instead. It changes no claim.' },
+  // Lighthouse revamp PR 5 (2026-12-10): the 2-3 sentence summary on top of Properties, cached 10 min.
+  { key: 'properties-summary', title: 'Properties — the summary on top of the page', group: 'Background', def: 'haiku', background: true,
+    what: 'Rewrites the Fix next facts (units with a fix worth a point, the biggest clusters by building, new units being set up) as two or three plain sentences. Cached 10 minutes.',
+    matters: 'One short call per 10 minutes at most. If the model fails or adds a number the page did not give it, the plain line shows instead. It changes no listing.' },
+  // Lighthouse revamp PR 4 (2026-12-10): the 2-3 sentence summary on top of the owner onboarding list, cached 10 min.
+  { key: 'owner-onboard-summary', title: 'Owner onboarding — the summary on top of the list', group: 'Background', def: 'haiku', background: true,
+    what: 'Rewrites the list\'s facts (owners past their live date and why, paperwork owed and when the next reminder goes, who needs a call) as two or three plain sentences. First names only. Cached 10 minutes, rebuilt after any owner-onboarding change.',
+    matters: 'One short call per 10 minutes at most. If the model fails or adds a number the list did not give it, the plain line shows instead. Nothing is sent to owners.' },
+  { key: 'glitch-summary', title: 'Glitches — the summary on top of the board', group: 'Background', def: 'haiku', background: true,
+    what: 'Rewrites the board\'s counts (open, past due, guests in house, likely to close, refunds waiting, issues Eve heard) as two or three plain sentences. Cached 10 minutes, rebuilt after any glitch change.',
+    matters: 'One short call per 10 minutes at most. If the model fails or adds a number the board did not give it, the plain count line shows instead.' },
+  // Lighthouse revamp PR 1b (2026-12-10): a question typed in the Glitches search box.
+  { key: 'glitch-ask', title: 'Glitches — answering a question in the search box', group: 'Background', def: 'haiku', background: true,
+    what: 'When someone types a question ("AC issues at Eden this month?") in the Glitches search, reads up to 250 matching glitches (unit, category, status, date, a short line of the overview) and answers in one or two sentences with the cards it used. Read-only.',
+    matters: 'One call per question asked. The cards it names are checked against the ones it was given.' },
+  // Lighthouse revamp PR 2 (2026-12-10): the Ask box on Today.
+  { key: 'today-ask', title: 'Today — answering a question in the Ask box', group: 'Background', def: 'haiku', background: true,
+    what: 'When someone asks about today on the Today page ("who is late?", "what is at risk at Eden?"), reads the day picture they are allowed to see (cleans, glitches, claims, calls, team) and answers in a few sentences. It can draft a note for the person to send themselves; it never sends anything.',
+    matters: 'One call per question, at most 15 a minute per person. Rows the person cannot open are never sent to the model.' },
+  { key: 'learning-trainer', title: 'Trainer — proposing a house rule from repeated edits', group: 'Background', def: 'haiku', background: true,
+    what: 'Nightly, after the memory fade: reads a cluster of 3+ edits people made to one agent\'s drafts and proposes ONE rule (or none). The rule waits for a person\'s approval on /learning; nothing goes live by itself.',
+    matters: 'A few hundred tokens per cluster, at most 5 clusters per agent per night. A weak model here proposes vague rules, which people reject; it cannot change what agents do on its own.' },
   { key: 'memory-recall', title: 'Eve — choosing what to remember for a question', group: 'Background', def: 'haiku', background: true,
     what: 'Given the question and up to 36 candidate memories, returns the numbers of the ones that would change or sharpen the answer. Runs once per turn, capped at six seconds; if it fails the word-overlap order stands.',
     matters: 'A few hundred tokens per turn. This is what turns 300 stored memories into the three that matter right now; a weak model here makes her forgetful, not wrong.' },
@@ -216,6 +244,10 @@ export const AI_TASKS: AiTask[] = [
   { key: 'onboard-mail', title: 'Onboarding by email — the new owner from the email and agreement', group: 'Operations', def: 'sonnet', background: true,
     what: 'Reads an email sent or copied to jon+onboarding@stay-hospitality.com, with the earlier messages and the attached agreement, and picks out the owner, their email and phone, the property, the number of units, the management fee, the live date and whether the agreement is signed.',
     matters: 'Lighthouse adds the owner to Owner onboarding from this and asks the salesperson for what is missing. A misread email or fee lands on the onboarding record, where the team sees it before anything goes to the owner. One call per email, at most 25 a day.' },
+  // The Chief of Staff email (Jon, 2026-12-10): which agent takes a team email sent to eve@.
+  { key: 'cos-mail', title: 'Chief of Staff email — which agent takes it', group: 'Operations', def: 'haiku', background: true,
+    what: 'Reads one team email sent to eve@stay-hospitality.com, with its PDFs and photos, and picks the agent lane it belongs to, a short title and summary, and whether it is an owner handoff for onboarding.',
+    matters: 'The email lands on that agent\'s lane of the Agent desk, where Jon sees it. A wrong lane is moved by hand. One call per email, at most 40 a day.' },
   // And what Adam takes from a document: the rules he files as memories.
   { key: 'adam-study', title: 'Adam — learning from an uploaded file', group: 'Garden Hotel', def: 'sonnet', background: true,
     what: 'Reads one uploaded hotel document and lists the rules and facts it states, which become Adam\'s memories.',

@@ -313,7 +313,7 @@ function BlockedChannels({ current, all, summary, onSaved, onClose }: {
 
 function MailchimpPanel({ mc, setMc, seg, onClose }: { mc: Mc | null; setMc: (m: Mc) => void; seg: string; onClose: () => void }) {
   const [apiKey, setApiKey] = useState('')
-  const [auds, setAuds] = useState<{ id: string; name: string; members: number }[] | null>(null)
+  const [auds, setAuds] = useState<{ id: string; name: string; members: number; blocked?: string }[] | null>(null)
   const [pick, setPick] = useState('')
   const [consent, setConsent] = useState(false)
   const [busy, setBusy] = useState('')
@@ -365,7 +365,7 @@ function MailchimpPanel({ mc, setMc, seg, onClose }: { mc: Mc | null; setMc: (m:
               <button disabled={!apiKey.trim() || !!busy}
                 onClick={async () => {
                   const j = await call({ op: 'probe', apiKey: apiKey.trim() }, 'probe')
-                  if (j) { setAuds(j.audiences || []); setPick((j.audiences || [])[0]?.id || ''); setMsg('Key works — pick the audience.') }
+                  if (j) { setAuds(j.audiences || []); setPick((j.audiences || []).find((a: any) => !a.blocked)?.id || ''); setMsg('Key works — pick the audience.') }
                 }}
                 className="h-9 px-4 rounded-xl bg-ink text-white text-[12.5px] font-bold disabled:bg-line disabled:text-faint inline-flex items-center gap-1.5">
                 {busy === 'probe' ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} />} Check key
@@ -379,7 +379,7 @@ function MailchimpPanel({ mc, setMc, seg, onClose }: { mc: Mc | null; setMc: (m:
                 <div className="space-y-2.5">
                   <select value={pick} onChange={e => setPick(e.target.value)}
                     className="w-full h-9 px-2.5 rounded-xl border border-line bg-white text-[13px]">
-                    {auds.map(a => <option key={a.id} value={a.id}>{a.name} — {a.members.toLocaleString()} members</option>)}
+                    {auds.map(a => <option key={a.id} value={a.id} disabled={!!a.blocked} title={a.blocked || ''}>{a.name} — {a.members.toLocaleString()} members{a.blocked ? ' (owners, not for guests)' : ''}</option>)}
                   </select>
                   <label className="flex items-start gap-2 text-[12px] text-muted leading-relaxed">
                     <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} className="mt-0.5" />

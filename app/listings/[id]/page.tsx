@@ -21,6 +21,9 @@ import { ListingOptimizer } from '@/components/ListingOptimizer'
 import { otaLinksFrom } from '@/lib/ota-links'
 import { PhotoOrganizer } from '@/components/PhotoOrganizer'
 import { PhotoOrderPanel } from '@/components/PhotoOrderPanel'
+import { PhotoKitButton } from '@/components/PhotoKitButton'
+import { getAccess } from '@/lib/access'
+import { picUrls } from '@/lib/pic-url'
 import { HeroCollage } from '@/components/HeroCollage'
 import { ListingReviews } from '@/components/ListingReviews'
 import { UnitTasks } from '@/components/UnitTasks'
@@ -101,6 +104,8 @@ export default async function ListingDetailPage({ params }: { params: { id: stri
   const supabase = createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
+  // Photo kit is admin-only (the route checks again).
+  const canKit = await getAccess().then(a => a.role === 'admin', () => false)
 
   const sb = supabaseAdmin()
   // SPEED (Jon, 2026-11-20): the listing, its reviews, the open-work count and the booked rate were
@@ -314,6 +319,7 @@ export default async function ListingDetailPage({ params }: { params: { id: stri
             {/* Guidebook sits with the OTA links rather than five panels down inside Ops — it is a
                 thing you open ABOUT this listing, which is exactly what this row is for. */}
             <GuidebookLauncher listingId={listing.id} name={name} compact />
+            {canKit && <PhotoKitButton listingId={String(listing.id)} count={picUrls(listing.pictures).length} />}
             <a href={`https://app.guesty.com/properties/${listing.id}/property/v2`} target="_blank" rel="noopener noreferrer"
               className="text-[11.5px] font-semibold rounded-lg border border-line bg-white text-brand-700 px-2.5 py-1.5 hover:bg-brand-50 inline-flex items-center gap-1">
               <ExternalLink size={11} /> Guesty

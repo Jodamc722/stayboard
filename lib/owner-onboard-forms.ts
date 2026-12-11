@@ -5,6 +5,7 @@ import 'server-only'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import { decryptSecret } from './vault'
 import type { OORecord, OOTaxClass } from './owner-onboard'
+import { unitPhrase } from './owner-onboard-where'
 
 let _w9: Uint8Array | null = null
 async function w9Blank(): Promise<Uint8Array> {
@@ -57,7 +58,7 @@ export async function achPdf(r: OORecord, pay?: OORecord['payout'], llc = ''): P
   const row = (label: string, value: string) => { text(label.toUpperCase(), 54, 7.5, bold, mut); text(value || '—', 220, 11); y -= 12; page.drawLine({ start: { x: 54, y }, end: { x: 558, y }, thickness: 0.5, color: rgb(0.85, 0.84, 0.82) }); y -= 18 }
   const routing = decryptSecret(p.ach.routingEnc), account = decryptSecret(p.ach.accountEnc)
   row('Owner', llc || r.custom.ownerName || p.w9.name)
-  row('Property', [r.attach.property, r.attach.unitLabel ? 'Unit ' + r.attach.unitLabel : r.home?.unit ? 'Unit ' + r.home.unit : ''].filter(Boolean).join(', '))
+  row('Property', [r.attach.property, r.attach.unitLabel ? unitPhrase(r.attach.unitLabel) : r.home?.unit ? 'Unit ' + r.home.unit : ''].filter(Boolean).join(', '))
   row('Account holder', p.ach.holder)
   row('Bank', p.ach.bank)
   row('Account type', (p.ach.ownership === 'business' ? 'Business ' : p.ach.ownership === 'personal' ? 'Personal ' : '') + (p.ach.accountType === 'savings' ? 'savings' : 'checking'))

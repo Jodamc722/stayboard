@@ -86,6 +86,9 @@ export const DESKS: Desk[] = [
     blurb: 'The day on one page: what to decide, fix and clear across every desk, and what is yours.',
     views: [
       { to: '/command', label: 'Today', hint: 'The day on one page: decide, fix, clear, and what is yours' },
+      { to: '/bulletin/tv', label: 'Bulletin TV', hint: 'The bulletin board full screen for the office TV: today by building, wins, guest love, people', jump: true },
+      // Bulletin Live (PR 207, leaders only): the same screen, live. Was in no desk, which failed desks.test since 207.
+      { to: '/bulletin/live', label: 'Bulletin Live', hint: 'The bulletin board live for leaders: who is working, on break, and today by building', jump: true },
       // Messages was never a row of its own up here: it is the Messages line with its badge at the foot of the sidebar.
       { to: '/messages', label: 'Messages', hint: 'Internal — what teammates said to you: tags, replies, assignments, alerts — open until you deal with it', jump: true },
     ],
@@ -101,7 +104,11 @@ export const DESKS: Desk[] = [
     views: [
       // Jon's agent desk (Jon, 2026-12-09): his tasks and the feed across his Claude agent team. Owner only (Shell hides the row).
       { to: '/agents', label: 'Agent desk', hint: 'Your tasks and the activity feed across the agent team: what needs you, what is in progress, what happened' },
+      // Jon's private tab (Jon, 2026-12-11): owner only (Shell hides the row; the page and API check the owner email).
+      { to: '/private', label: 'Private', hint: 'Only you: your private tracker' },
       { to: '/eve', label: 'Eve', hint: 'What Eve needs from a person, what she is watching in Slack, her questions — and chat with her', match: ['/loops'] },
+      // Learning PR 2 (2026-12-10): rules the agents learned from the team's edits, waiting for approval, live, and the scoreboard.
+      { to: '/learning', label: 'Learning', hint: 'Rules the agents learned from your team’s edits: approve or reject proposals, retire live rules, see the scoreboard', jump: true },
     ],
   },
   {
@@ -120,6 +127,7 @@ export const DESKS: Desk[] = [
       { to: '/briefs', label: 'Briefs', hint: 'The morning plan for Ops, Broward, Miami, North and Customer Care: top priorities, the schedule, arrivals, VIPs, cleans, cleans not assigned, glitches, claims. Add a note or change it before it goes out' },
       // OFF THE SIDEBAR 2026-12-07 (Jon: "get rid of open and close and week plan"). Still in Jump and at its link.
       { to: '/checklist', label: 'Open & Close', hint: 'Opening and closing roadmap: who is in, every clean has a person, extensions, arrivals, glitches — sign off, carry to tomorrow, print', jump: true },
+      { to: '/ops-board', label: 'Ops board', hint: 'Who owns each recurring ops duty, today\'s duties to tick, and reminders to the owner and backup', jump: true },
       { to: '/maintenance', label: 'Maintenance', hint: 'Work orders, open Breezeway maintenance and glitches in one aged list', match: ['/requests'] },
       // Vendors (Jon, 2026-12-02): the vendor list, open to everyone, beside the work it is called for.
       { to: '/vendors', label: 'Vendors', hint: 'Who to call, by trade and area: plumbers, A/C, roofing, pest, linen, staffing — with the phone number' },
@@ -200,6 +208,8 @@ export const DESKS: Desk[] = [
       { to: '/sales/onboarding-cost', label: 'Onboarding cost', hint: 'What a new unit costs to get guest-ready: linen at par, the onboarding clean and inventory, from the unit’s beds, kitchen and appliances' },
       // OWNER ONBOARDING (Jon, 2026-11-12: "the owner onboarding link should be under sales, post signature").
       { to: '/owner-onboarding', label: 'Owner onboarding', hint: 'After the agreement is signed: the owner’s link and intro email, then their home, supplies, W-9 and ACH, the timeline and the handoff to accounting' },
+      // OWNER CONTACTS (Jon, 2026-12-11: "have a owner contact page with all owner details please pull from guesty like vendor").
+      { to: '/owners', label: 'Owner contacts', hint: 'Every owner from Guesty: email, phone, mailing address and units, with the LLC, fee, agreement, W-9 and ACH from onboarding' },
       { to: '/reports', label: 'Owner reports', hint: 'Owner reviews, projections and onboarding decks (sales decks are on the Sales tab)' },
       { to: '/ads', label: 'Ad Studio', hint: 'Video ads: write from a brief, edit scenes on a timeline, add the voice and music, export for any platform' },
       { to: '/sales/projections', label: 'Projections library', hint: 'Every building’s floor plans and rental projections, edited in one place; new decks start from them', jump: true },
@@ -258,6 +268,29 @@ export const DESKS: Desk[] = [
     also: ['/integrations', '/settings/labor', '/stay-window'],
   },
 ]
+
+// THE ARCHIVE (Lighthouse revamp PR 7, 2026-12-10; Jon approved the PR order). Pages nobody opened in the 30 days to
+// 2026-12-10 (Supabase user_activity, kind 'page'). They were already off the sidebar, owned by a desk through `also` or
+// a view's `match`, and the Jump box could not find them. Archived means: still a page, same desk, same feature key and
+// permission, reachable by URL and by Jump under an "Archive" heading, and the page says it is archived.
+// /task-questions (Staff questions) was on the zero-views list but only shipped on 2026-12-09 (PR 189), so it stays a row.
+export type ArchivedPage = { to: string; label: string; hint: string }
+export const ARCHIVE: ArchivedPage[] = [
+  { to: '/kpi', label: 'KPI board', hint: 'The old KPI board. Today and the desks carry these numbers now' },
+  { to: '/loops', label: 'Open loops', hint: 'The old open-loops list. Eve carries what needs a person now' },
+  { to: '/refunds', label: 'Making it right', hint: 'Refund advice. Glitches carries it per glitch now' },
+  { to: '/requests', label: 'Work orders', hint: 'The old work-order list. Maintenance carries work orders now' },
+  { to: '/ffe', label: 'FF&E audit', hint: 'Furniture, fixtures and equipment audit by unit' },
+  { to: '/health', label: 'Health score', hint: 'The old unit health score. Properties carries it now' },
+  { to: '/integrations', label: 'Integrations', hint: 'Connected systems and their status' },
+  { to: '/salato', label: 'Salato settings', hint: 'Settings for the Salato units' },
+  { to: '/front-desk', label: 'Front desk', hint: 'The front-desk page' },
+]
+
+export function isArchived(path: string | null | undefined): ArchivedPage | null {
+  const p = String(path || '')
+  return ARCHIVE.find(a => p === a.to || p.startsWith(a.to + '/')) || null
+}
 
 /** The rows the sidebar draws for a desk: its views that are not Jump-only. */
 export function menuViews(desk: Desk): DeskView[] {

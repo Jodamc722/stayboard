@@ -27,6 +27,11 @@ export const FEATURES: Feature[] = [
   // role is later given.
   { key: 'gm',            label: 'GM home (admins)',  path: '/gm', group: 'GM home' },
   { key: 'command',       label: 'Today (everyone)',  path: '/command', group: 'Today' },
+  // The office TV (Bulletin revamp, 2026-12-10): the bulletin board full screen. Same access as Today
+  // (LEVEL_FALLBACK), so nobody needs a new setting to put it on the wall.
+  { key: 'bulletin-tv',   label: 'Bulletin TV',       path: '/bulletin/tv', group: 'Today' },
+  // Live mode (2026-12-10): the ops version for a second screen. Its API is leaders only whatever the level.
+  { key: 'bulletin-live', label: 'Bulletin Live (leaders)', path: '/bulletin/live', group: 'Today' },
   // Messages (Jon, 2026-10-16): INTERNAL — what teammates say to you: tags, replies, assignments,
   // alerts. "Inbox" is the guest one (/inbox). The KEYS are the other way round ('inbox' gates
   // /messages, 'messages' gates /inbox) because keys are what per-role permissions are stored
@@ -46,6 +51,9 @@ export const FEATURES: Feature[] = [
   { key: 'eve',           label: 'Eve',               path: '/eve', group: 'Eve' },
   // Agent desk (Jon, 2026-12-09): owner only, the page and API check the owner email themselves.
   { key: 'agents',        label: 'Agent desk',        path: '/agents', group: 'Eve' },
+  // Learning (Learning PR 2, 2026-12-10): proposed rules, live rules and the scoreboard. Follows Eve until a role sets it
+  // (LEVEL_FALLBACK); the page and its API also require Jon or a teacher (lib/eve/learning-tab learnerOf).
+  { key: 'learning',      label: 'Learning',          path: '/learning', group: 'Eve' },
   { key: 'reservations',  label: 'Reservations',      path: '/reservations', group: 'Guests' },
   { key: 'reservation-emails', label: 'Front-Desk Notices', path: '/reservation-emails', group: 'Guests' },
   { key: 'messages',      label: 'Inbox — guest threads', path: '/inbox', group: 'Guests' },
@@ -121,6 +129,9 @@ export const FEATURES: Feature[] = [
   // things that have to happen every single day". Edit rights tick an item; full rights change what
   // is on the list, so the standing list is agreed once and then worked by everybody.
   { key: 'checklist',     label: 'Open & Close',      path: '/checklist', group: 'Operations' },
+  // THE OPS BOARD (Jon, 2026-12-10): who owns each recurring ops duty, today's checklist from it, reminders that
+  // climb to the backup and the approvals room. View reads, edit ticks; the matrix is Jon and admins only.
+  { key: 'ops-board',     label: 'Ops board',         path: '/ops-board', group: 'Operations' },
   // BRIEFS (Jon, 2026-11-25): the morning plans page. Its own key so sending can be limited; its level
   // follows Open & Close until a role sets it (LEVEL_FALLBACK): view reads, edit changes and sends.
   { key: 'briefs',        label: 'Briefs',            path: '/briefs', group: 'Operations' },
@@ -147,6 +158,12 @@ export const FEATURES: Feature[] = [
   // OWNER ONBOARDING, FROM SCRATCH (Jon, 2026-11-12): one link per owner — the home, a supplies check, a
   // timeline and the team's report. /join/<code> is the owner's side and stays public (OPEN_PREFIXES).
   { key: 'owner-onboarding', label: 'Owner onboarding', path: '/owner-onboarding', group: 'Owners & sales' },
+  // OWNER CONTACTS (Jon, 2026-12-11: "have a owner contact page with all owner details please pull from guesty like
+  // vendor"). Every Guesty owner's details plus what onboarding knows. Owner data is sensitive, so this key is
+  // PER_PERSON: admins have it, and otherwise only a person's own setting on /users (or a role that names this
+  // key itself) opens it. A role's '*' never does. Jon (12-11): admins plus Bethany, Bernadette, Karla and Ryan.
+  // view reads; edit pulls owners from Guesty now and writes the team note.
+  { key: 'owners_contacts', label: 'Owner contacts', path: '/owners', group: 'Owners & sales' },
   // THE ADMIN DESK (Jon, 2026-10-26): the administrator's own page — listings not for sale or not
   // connected per channel, offline in Guesty, reply owed, optimization and photo work, blocked units,
   // the per-listing board and the review report. View reads it; edit may rebuild its cache.
@@ -404,7 +421,9 @@ export function isOpenPath(path: string): boolean {
 // 'view' on either, so it needs no level of its own — whoever can see calls or notices sees it.
 // /scoreboard left this list on 2026-11-20: it is the Scorecards page now, gated by the `scorecards` key.
 // '/projects' (2026-11-06) and '/leadership' (2026-11-25): redirects to the board at /tasks, which gates itself.
-export const UNGATED_PAGES = ['/', '/users', '/stay-window', '/welcome/password', '/doorcode', '/front-desk', '/projects', '/leadership', '/account']
+// '/private' (2026-12-11): Jon's private tab. Deliberately NOT a feature key, so no role, per-person setting or API key can
+// grant it; the page and its API check the owner email themselves (like /users checks admin).
+export const UNGATED_PAGES = ['/', '/users', '/private', '/stay-window', '/welcome/password', '/doorcode', '/front-desk', '/projects', '/leadership', '/account']
 
 // ---- Permission LEVELS (2026-08-04). Each DB role (app_roles) assigns one level per feature. ----
 // off  = hidden + middleware-blocked (like the old toggle-off)
@@ -434,7 +453,7 @@ export type RoleDef = {
 // leadership → projects (2026-11-06): the Leadership board REPLACED Projects, so whoever could see
 // Projects sees the board until a role says otherwise.
 // scorecards → training (2026-11-20): the Scorecards page follows the inspection scoreboard's gate.
-const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', 'cs-review': 'claims' }
+const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command', 'ops-board': 'checklist', 'cs-review': 'claims' }
 export function roleLevel(role: RoleDef | null | undefined, featureKey: string): Level {
   if (!role || !role.perms || typeof role.perms !== 'object') return 'off'
   const explicit = role.perms[featureKey] ?? (LEVEL_FALLBACK[featureKey] ? role.perms[LEVEL_FALLBACK[featureKey]] : null)
@@ -497,13 +516,25 @@ export function applyHandPicked(levels: Record<string, Level>, features?: Record
   for (const k of HAND_PICKED) levels[k] = userOverride(features, k) ?? 'off'
   return levels
 }
+// PER PERSON, BUT ADMINS TOO (owner contacts, 2026-12-11). Unlike HAND_PICKED an admin has these, but nothing broad
+// grants them to anyone else: not a role's '*' (partner_viewer reads every page with it), not a workspace bundle, not a
+// fallback. Only a per-person setting, or a role that names the key itself. The admin path (lib/access resolveLevels)
+// never calls this, so admins keep full.
+export const PER_PERSON: string[] = ['owners_contacts']
+export function applyPerPerson(levels: Record<string, Level>, role: RoleDef | null | undefined, features?: Record<string, any> | null): Record<string, Level> {
+  for (const k of PER_PERSON) {
+    const named = role && role.perms && typeof role.perms === 'object' && role.perms[k] != null ? normLevel(role.perms[k]) : null
+    levels[k] = userOverride(features, k) ?? named ?? 'off'
+  }
+  return levels
+}
 
 export function levelsForRole(role: RoleDef | null | undefined, features?: Record<string, any> | null): Record<string, Level> {
   const out: Record<string, Level> = {}
   for (const f of FEATURES) {
     out[f.key] = userOverride(features, f.key) ?? everyoneFloor(f.key, roleLevel(role, f.key))
   }
-  return applyHandPicked(out, features)
+  return applyPerPerson(applyHandPicked(out, features), role, features)
 }
 
 // Legacy fallback when app_roles is missing or the user has no access_role yet: the old
@@ -516,7 +547,7 @@ export function legacyLevels(ws: any, features?: Record<string, any> | null): Re
     // assigned a role — otherwise the override would silently do nothing for legacy users.
     out[f.key] = userOverride(features, f.key) ?? (workspaceAllows(ws, f.key) ? 'full' : everyoneFloor(f.key, 'off'))   // workspaceAllows includes EVERYONE_PAGES
   }
-  return applyHandPicked(out, features)
+  return applyPerPerson(applyHandPicked(out, features), null, features)
 }
 
 // Landing for a level map: preferred landing if visible, else first visible page, else /no-access.

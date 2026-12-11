@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { CheckCircle2, Send, Sparkles, MessageSquare, ArrowDownWideNarrow, ArrowUpNarrowWide, Square, CheckSquare, XCircle, RefreshCw, Trash2, ChevronDown, Undo2, Play, Pencil, SkipForward, Check, Circle, Lock, ShieldAlert, ExternalLink } from 'lucide-react'
 import { Tag, Clamp, IconBtn, LeanList, LeanEmpty, type Tone } from '@/components/lean'
+import { ReviewAutopostBar } from '@/components/ReviewAutopostBar'
 import { reviewWindowDays } from '@/lib/review-thresholds'
 import { isBookingChannel, ratingDisplay } from '@/lib/review-scale'
 import { REMOVAL_STATUSES, emptyCase, type ReviewCase, type RemovalStatus } from '@/lib/review-case'
@@ -119,13 +120,15 @@ export function ReviewsPanel({ filter, focusUnit, focusNonce, mode, onCounts, on
   const rootRef = useRef<HTMLElement | null>(null)
   useEffect(() => { const saved = loadDrafts(); if (Object.keys(saved).length) setDrafts(d => ({ ...saved, ...d })) }, [])
   useEffect(() => { draftsRef.current = drafts }, [drafts])
+  // What the AI wrote, per review (Learning PR 2): sent with the post so the ledger can see what a person changed.
+  const aiDraftsRef = useRef<Record<string, { text: string; rulesUsed?: string[] }>>({})
   // DRAFTS WRITTEN AS THE REVIEW ARRIVED (lib/review-autodraft): fill every row that has none yet.
   // A draft somebody is already editing in this browser is never replaced.
   useEffect(() => {
     let off = false
     fetch('/api/reviews/drafts').then(r => (r.ok ? r.json() : null)).then(j => {
       if (off || !j || !j.drafts) return
-      setDrafts(d => { const next = { ...d }; for (const id of Object.keys(j.drafts)) if (!(next[id] || '').trim()) next[id] = String(j.drafts[id]); return next })
+      setDrafts(d => { const next = { ...d }; for (const id of Object.keys(j.drafts)) if (!(next[id] || '').trim()) { next[id] = String(j.drafts[id]); aiDraftsRef.current[id] = { text: String(j.drafts[id]) } } return next })
     }).catch(() => { /* the Draft button still works */ })
     return () => { off = true }
   }, [])
@@ -312,7 +315,7 @@ export function ReviewsPanel({ filter, focusUnit, focusNonce, mode, onCounts, on
             avoid: Object.keys(draftsRef.current).filter(id => id !== r.id).map(id => openerOf(draftsRef.current[id])).filter(Boolean).slice(-10) })
         })
         const d = await res.json()
-        if (res.ok && d.draft) { setDraft(r.id, d.draft); draftsRef.current = { ...draftsRef.current, [r.id]: d.draft }; return true }
+        if (res.ok && d.draft) { aiDraftsRef.current[r.id] = { text: d.draft, rulesUsed: Array.isArray(d.rulesUsed) ? d.rulesUsed : [] }; setDraft(r.id, d.draft); draftsRef.current = { ...draftsRef.current, [r.id]: d.draft }; return true }
         const msg = d.error || `HTTP ${res.status}`
         // The AI budget stop is not a rate limit: waiting does nothing, so the run stops asking.
         if (d.budget) { autoOff.current = true; throw new Error(msg) }
@@ -343,7 +346,7 @@ export function ReviewsPanel({ filter, focusUnit, focusNonce, mode, onCounts, on
     try {
       res = await fetch('/api/reviews/reply', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctl.signal,
-        body: JSON.stringify({ reviewId: r.id, reviewReply: text })
+        body: JSON.stringify({ reviewId: r.id, reviewReply: text, aiDraft: aiDraftsRef.current[r.id]?.text || null, rulesUsed: aiDraftsRef.current[r.id]?.rulesUsed || [] })
       })
     } catch (e: any) {
       throw new Error(e?.name === 'AbortError' ? 'Posting took over 30 seconds, so it was stopped. Nothing was posted — try again.' : String(e?.message || e))
@@ -583,6 +586,7 @@ export function ReviewsPanel({ filter, focusUnit, focusNonce, mode, onCounts, on
 
   return (
     <section ref={rootRef}>
+      <ReviewAutopostBar />
       {/* ── TOOLBAR: status sub-tabs (All reviews), search, queue tools, refresh — one line ─────── */}
       <div className="flex items-center gap-1.5 flex-wrap mb-2">
         {mode !== 'needs' && (

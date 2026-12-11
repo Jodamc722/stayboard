@@ -49,7 +49,7 @@ export async function POST(req: NextRequest) {
       // app/api/public/project. The code keeps a forwarded link out, not our own people.
       if (shareLocked(p, String(form.get('pass') || ''))) {
         const a = await getAccess()
-        const team = !!a.user && !!a.allowed && atLeast(a.levels['projects'], 'view')
+        const team = !!a.user && !!a.allowed && atLeast(a.levels['leadership'], 'view')
         if (!team) return NextResponse.json({ ok: false, needsPass: true }, { status: 401 })
       }
       projectId = p.id
@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
     } else {
       const access = await getAccess()
       if (!access.user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-      if (!atLeast(access.levels['projects'], 'edit')) return NextResponse.json({ error: 'no-access' }, { status: 403 })
+      if (!atLeast(access.levels['leadership'], 'edit')) return NextResponse.json({ error: 'no-access' }, { status: 403 })
       if (!projectId) return NextResponse.json({ error: 'projectId required' }, { status: 400 })
       uploader = access.email || 'someone'
     }

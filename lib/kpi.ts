@@ -15,6 +15,7 @@
 // this file trusts a single request.
 //
 // Lives in lib/ (not in the route file) so the route stays a three-line wrapper.
+import { GLITCH_DONE_IN, GLITCH_DONE as GLITCH_DONE_LIST } from '@/lib/glitch-count'
 import 'server-only'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { isDepartureCleanName } from './breezeway'
@@ -328,7 +329,7 @@ export async function buildKpiFor(sp: URLSearchParams, showMoney: boolean): Prom
       // has finished. Open glitches are ROWS now, not a head count, so a filtered board can count
       // only its own (a few hundred at most — three columns).
       pageRows<any>((a, b) => db.from('glitches').select('id,listing_id,market')
-        .not('status', 'in', '("done","resolved","closed")').order('id').range(a, b), 4),
+        .not('status', 'in', GLITCH_DONE_IN).order('id').range(a, b), 4),
       pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,reference_property_id')
         .gte('scheduled_date', addDays(today, -45)).lte('scheduled_date', today)
         .is('finished_at', null)
@@ -655,7 +656,7 @@ export async function buildKpiFor(sp: URLSearchParams, showMoney: boolean): Prom
     const glitchInScope = (g: any): boolean => g.listing_id
       ? inScope(g.listing_id)
       : buildingFilter === 'all' && (marketFilter === 'all' || str(g.market) === marketFilter)
-    const GLITCH_DONE = ['done', 'resolved', 'closed']
+    const GLITCH_DONE: readonly string[] = GLITCH_DONE_LIST
     const glitchBlock = (a: string, b: string) => {
       const rows = (glitchRows.rows || []).filter((g: any) => inWin(etDayOf(g.created_at), a, b) && glitchInScope(g))
       // Refunds only. Cost recovery was retired 2026-08-27 — Jon: "cost recovery is not

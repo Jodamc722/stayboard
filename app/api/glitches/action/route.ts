@@ -11,6 +11,7 @@ import { buildIntel } from '@/lib/listingIntel'
 import { canDelete, trashRecord } from '@/lib/trash'
 import { requireLevel } from '@/lib/access'
 import { csHoldFor } from '@/lib/cs-review-server'
+import { atLeast } from '@/lib/features'
 import { bustDay } from '@/lib/bust'
 import { pageRows } from '@/lib/db-page'
 import { tagAndNotify } from '@/lib/mentions'
@@ -70,7 +71,9 @@ export async function POST(req: NextRequest) {
   // Everyone who can see the glitch board may close a card; every other action still needs edit.
   const __gate = await requireLevel('glitches', 'view')
   if (!__gate.ok) return __gate.res
-  const __canEdit = (await requireLevel('glitches', 'edit')).ok
+  // Read from the level already resolved, not a second requireLevel: each probe logged a refused call in user_activity
+  // (Lighthouse revamp PR 0: 775 'denied full' rows in 30 days that were only questions).
+  const __canEdit = atLeast(__gate.access.levels['glitches'], 'edit')
   const supabase = createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
@@ -92,7 +95,7 @@ export async function POST(req: NextRequest) {
     // refund) actually closes it: 'approveClose' closes and stamps the approver; 'rejectClose' sends
     // it back to ops with the reason. A manager's own "complete" closes directly — asking yourself
     // for approval is noise. Reopening a closed card never needs approval.
-    const isManager = (await requireLevel('glitches', 'full')).ok
+    const isManager = atLeast(__gate.access.levels['glitches'], 'full')
     if (action === 'move') {
       let status = str(b.status)
       if (STATUSES.indexOf(status) < 0) return NextResponse.json({ ok: false, error: 'Bad status.' }, { status: 400 })

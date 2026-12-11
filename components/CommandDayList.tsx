@@ -42,6 +42,7 @@ import {
 } from 'lucide-react'
 import { LeanHead, Pill, Tag, IconBtn, Tip, type Tone as LeanTone } from '@/components/lean'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
+import { useAccess } from '@/lib/useAccess'
 import type { CommandDay, NextItem, NextAction, GuestDeskRow } from '@/lib/command-day'
 import {
   TilePanel, InlineAssign, CompletedCard,
@@ -55,6 +56,7 @@ import { BULLETIN_URL } from '@/components/command/Bulletin'
 import { dueState, type Post as BoardPost } from '@/lib/bulletin'
 import { EveInboxToday, useEveInboxToday } from '@/components/EveInboxToday'
 import { CommandHub, ApprovalRow } from '@/components/command/Hub'
+import { TodayAsk } from '@/components/command/TodayAsk'
 
 type Sev = NextItem['severity']
 type Ranked = { key: string; sev: Sev; rank: number; node: ReactNode }
@@ -134,7 +136,9 @@ export function CommandDayList() {
   const { data, loading, error, refresh } = useCachedFetch<CommandDay & { error?: string }>(DAY_URL, { ttl: 60_000, persist: true })
   // The day first, everything else behind it (2026-10-01, load time): these two used to race the day read.
   const { data: rosterRes } = useCachedFetch<{ people: Roster[] }>(data ? '/api/breezeway/people' : null, { ttl: 10 * 60_000 })
-  const { data: vendorRes } = useCachedFetch<{ visits: VendorVisit[] }>(data ? '/api/projects/vendor-visits' : null, { ttl: 120_000 })
+  // Vendor visits live on the task board (leadership): read only by people who open it (Lighthouse revamp PR 0).
+  const accDl = useAccess()
+  const { data: vendorRes } = useCachedFetch<{ visits: VendorVisit[] }>(data && !accDl.loading && accDl.atLeast('leadership', 'view') ? '/api/projects/vendor-visits' : null, { ttl: 120_000 })
   const roster = useMemo(() => Array.isArray(rosterRes?.people) ? rosterRes!.people : [], [rosterRes])
   const vendorsOnSite = useMemo(() => (Array.isArray(vendorRes?.visits) ? vendorRes!.visits : []).filter(v => v.tone === 'today').length, [vendorRes])
   // No timer of its own (2026-11-09 audit): useCachedFetch already re-reads the day every ttl while
@@ -193,6 +197,8 @@ export function CommandDayList() {
           Have to, and what leaders post (Employee of the month, quote, shout-outs, 5★ reviews). At the TOP,
           under the day line — below the Hub it sat ~2,250px down and Jon couldn't find it. */}
       <BulletinBoard d={data} />
+      {/* ASK ANYTHING ABOUT TODAY (Lighthouse revamp PR 2, 2026-12-10): answered from the day this person can see. */}
+      <TodayAsk />
       {/* THE OPERATIONAL HUB (Jon, 2026-09-30): KPIs by area, the Now list, four lanes side by side —
           every row actionable in place, no drop-downs. components/command/Hub.tsx. */}
       {/* Eve's inbox head, reminders and Slack posts waiting to send now sit INSIDE the Hub's "Needs you",
@@ -247,7 +253,7 @@ function DayLine({ d, loading, reload, roster, vendorsOnSite }: { d: CommandDay;
         {vendorsOnSite > 0 && <Pill title="Vendor visits booked for today">{plural(vendorsOnSite, 'vendor')} on site</Pill>}
         <Tip label={'Refresh the day · read ' + ago(d.generatedAt, tick)}>
           <button onClick={reload} aria-label="Refresh the day" className="inline-flex items-center gap-1 text-[11.5px] text-muted hover:text-ink min-h-[28px] px-1">
-            <RefreshCw size={11} className={loading ? 'animate-spin' : ''} /> {ago(d.generatedAt, tick)}
+            <RefreshCw size={11} className={loading ? 'animate-spin' : ''} /> as of {asOf(d.generatedAt)}
           </button>
         </Tip>
       </LeanHead>
@@ -256,6 +262,11 @@ function DayLine({ d, loading, reload, roster, vendorsOnSite }: { d: CommandDay;
       )}
     </section>
   )
+}
+
+/** "as of 2:41 PM": the day core's built-at time, in Eastern (Lighthouse revamp PR 2). */
+function asOf(iso: string): string {
+  try { return new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) } catch { return 'unknown' }
 }
 
 // ── BAND + ROW primitives ───────────────────────────────────────────────────────────────────────
@@ -610,7 +621,8 @@ function BacklogBatch({ rows }: { rows: NextItem[] }) {
 
 // ── 4. YOURS — every Projects board, your name on it ───────────────────────────────────────────
 function YoursBand() {
-  const { data, loading, error, refresh } = useCachedFetch<Mine>(MINE_URL, { ttl: 120_000 })
+  const acc = useAccess()
+  const { data, loading, error, refresh } = useCachedFetch<Mine>(!acc.loading && acc.atLeast('leadership', 'view') ? MINE_URL : null, { ttl: 120_000 })
   const [busy, setBusy] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [err, setErr] = useState('')

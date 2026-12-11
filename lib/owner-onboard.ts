@@ -1,4 +1,5 @@
 import { NEED_ITEMS } from './need-list'
+import { greetingName } from './onboard-intake-review'
 import { homeWhere } from './owner-onboard-where'
 // OWNER ONBOARDING, FROM SCRATCH (Jon, 2026-11-12: "a simple onboarding process for owners… it's been very
 // clunky in the past… start fresh"). One link per owner:
@@ -46,8 +47,9 @@ export type OOCustom = {
   ownerName: string; ownerEmail: string; ownerPhone: string
   greeting: string                  // the opening line the owner reads
   contact: OOPerson                 // who the owner's page names (the GM, by default)
-  /** THE INTRODUCTORY EMAIL (Jon, 2026-11-12: "sent from sales, or from the GM… customized to fit that"). */
-  from: 'sales' | 'gm'
+  /** THE WELCOME EMAIL IS FROM THE GM ONLY (Jon, 2026-12-11: "email comes from me only"). Older records may say 'sales';
+   *  it is read as 'gm' (cleanCustom). */
+  from: 'gm'
   sales: OOPerson
   gm: OOPerson
   askHome: boolean; askSupplies: boolean; askLinen: boolean; askPayout: boolean
@@ -64,7 +66,7 @@ export const gmOf = (gm: OOPerson): OOPerson => (gm?.email && gm.email.toLowerCa
 export const DEFAULT_SALES: OOPerson = { name: 'Nick Carline', role: 'Business Development', phone: '(651) 200-8283', email: 'nicholas@stay-hospitality.com', photo: '/deck-img/nick-carline.jpg' }
 
 /**
- * The introductory email, from sales (introducing the GM) or from the GM.
+ * The introductory (welcome) email, from the GM. `copied` is false when nobody is on the Cc line.
  * REWRITTEN 2026-11-20 (Jon: "let's recreate the emails. The intro email should send a Google Calendar invite to
  * schedule a 15-minute call with me… Onboarding call, Calendly link will get auto sent once everything is completed,
  * once the photos and listing is created"). In order: the welcome, who takes it from here, the 15-minute introductory
@@ -72,30 +74,27 @@ export const DEFAULT_SALES: OOPerson = { name: 'Nick Carline', role: 'Business D
  * and what happens after, including that the link to book the hour-long onboarding call arrives on its own once the
  * photos and the listing are done. The owner's private sign-in still goes in its own email, to them alone.
  */
-export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOHome | null; more?: OOHome[] }, link: string, callLink = ''): { subject: string; body: string } {
-  const c = r.custom, gm = gmOf(c.gm), sa = c.sales
-  const first = (c.ownerName || '').trim().split(/\s+/)[0] || 'there'
+export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOHome | null; more?: OOHome[] }, link: string, callLink = '', copied = true): { subject: string; body: string } {
+  // FROM THE GM ONLY (Jon, 2026-12-11): there is no from-sales version any more.
+  const c = r.custom, gm = gmOf(c.gm)
+  // "Dr Sam Rivera" is greeted "Dr Rivera", never "Dr" (Jon, 2026-12-10).
+  const first = greetingName(c.ownerName || '')
   const w = homeWhere({ attach: r.attach, home: r.home ?? null, more: r.more })
   const home = w.where
-  const gmFirst = gm.name.split(' ')[0] || 'our General Manager'
   const gmRole = gm.role || 'General Manager'
   const sig = (p: OOPerson) => [p.name, [p.role, 'Stay Hospitality'].filter(Boolean).join(', '), p.phone, p.email].filter(Boolean).join('\n')
   const welcome = `Welcome to Stay Hospitality, and thank you for trusting us with ${w.many ? 'your ' + w.ownerWhere : home ? 'your home at ' + home : 'your home'}.`
   const steps = `1. Tell us about the home\n2. Confirm what's already there, so we only order what's missing\n3. Send your W-9 and payout details securely`
-  const signIn = `You'll also get a separate email, sent only to you, with a secure sign-in link. Use it the first time to create your password.`
+  // the security line sits with the portal steps it is about, not after the sign-off (Jon, 2026-12-11, via Sales)
   const note = 'Your tax ID and bank details are encrypted the moment you send them. We will never ask for them by email.'
-  const after = (who: string) => `Then ${who}: photography and your listing. When both are ready, you'll get a link to book your onboarding call with ${c.from === 'gm' ? 'me' : gmFirst}, about an hour, where we walk through the listing and the pricing strategy before your home goes live. The portal shows every step, so you always know where things stand.`
-  if (c.from === 'gm') {
-    const call = callLink ? `Two things to do now.\n\nFirst, a quick hello. Pick a time for a 15-minute introductory call with me:\n${callLink}\n\nSecond, your owner portal. It takes about ten minutes and saves as you go:\n${steps}\n\nYour owner portal:\n${link}` : `Your first step is the owner portal. It takes about ten minutes and saves as you go:\n${steps}\n\nYour owner portal:\n${link}`
-    return {
-      subject: 'Welcome to Stay Hospitality: your first steps',
-      body: `Hi ${first},\n\n${welcome}\n\nI'm ${gm.name}, ${gmRole}. My team and I will take your home from signed agreement to its first guest, and I'm your point of contact the whole way. The people copied on this email are working on your home with me, so a reply-all reaches all of us.\n\n${call}\n\n${signIn}\n\n${after('we get to work')}\n\nIf you have a question at any point, reply here${gm.phone ? ' or call me at ' + gm.phone : ''}. I look forward to working with you.\n\n${note}\n\nBest regards,\n${sig(gm)}`,
-    }
-  }
-  const call = callLink ? `Two things to do now.\n\nFirst, a quick hello with ${gmFirst}. Pick a time for a 15-minute introductory call:\n${callLink}\n\nSecond, your owner portal. It takes about ten minutes and saves as you go:\n${steps}\n\nYour owner portal:\n${link}` : `Your first step is the owner portal. It takes about ten minutes and saves as you go:\n${steps}\n\nYour owner portal:\n${link}`
+  const signIn = `You'll also get a separate email, sent only to you, with a secure sign-in link. Use it the first time to create your password.`
+  const after = `Then we get to work: photography and your listing. When both are ready, you'll get a link to book your onboarding call with me, about 30 minutes, where we walk through the listing and the pricing strategy before your home goes live. The portal shows every step, so you always know where things stand.`
+  const portal = `It takes about ten minutes and saves as you go:\n${steps}\n\nYour owner portal:\n${link}\n\n${note}`
+  const call = callLink ? `Two things to do now.\n\nFirst, a quick hello. Pick a time for a 15-minute introductory call with me:\n${callLink}\n\nSecond, your owner portal. ${portal}` : `Your first step is the owner portal. ${portal}`
+  const team = copied ? ' The people copied on this email are working on your home with me, so a reply-all reaches all of us.' : ''
   return {
     subject: 'Welcome to Stay Hospitality: your first steps',
-    body: `Hi ${first},\n\n${welcome} I've enjoyed getting to know you, and I'm glad we're doing this together.\n\nFrom here, I'd like to introduce ${gm.name}, our ${gmRole}, copied on this email. ${gmFirst} and the team will take your home from signed agreement to its first guest. I'm still here whenever you need me.\n\n${call}\n\n${signIn}\n\n${after('the team gets to work')}\n\nIf you have a question at any point, reply here and it reaches all of us${sa.phone ? ', or call me at ' + sa.phone : ''}.\n\n${note}\n\nBest regards,\n${sig(sa)}`,
+    body: `Hi ${first},\n\n${welcome}\n\nI'm ${gm.name}, ${gmRole}. My team and I will take your home from signed agreement to its first guest, and I'm your point of contact the whole way.${team}\n\n${call}\n\n${signIn}\n\n${after}\n\nIf you have a question at any point, reply here${gm.phone ? ' or call me at ' + gm.phone : ''}. I look forward to working with you.\n\nBest regards,\n${sig(gm)}`,
   }
 }
 /** One owner account's sign-in: a password hash, one-time link tokens, and when it was invited, created and last used. */
@@ -240,6 +239,11 @@ export type OORecord = {
   owners?: OOCoOwner[]
   /** The introductory email (from sales or the GM) is sent from a person's own mailbox, so the team marks it sent. */
   intro?: { at: string; by: string; from: 'sales' | 'gm' } | null
+  /** The welcome email the email intake wrote and left in Jon's Gmail drafts for him to approve (Jon, 2026-12-10).
+   *  Set once, so the intake never drafts it twice; `intro` is set when it is marked sent. */
+  introDraft?: { id: string; at: string; to: string; box: string; by: string } | null
+  /** the intake review's findings on this owner (lib/onboard-intake-review.ts); held = the welcome was not drafted */
+  intakeReview?: { at: string; held: boolean; lines: string[] } | null
   /** The email that asks the owner to book the onboarding call: sent on its own once the photos and the listing are
    *  done (lib/owner-onboard-callinvite), or by hand from the desk. */
   callInvite?: { at: string; to: string[]; by: string; error?: string } | null
@@ -251,6 +255,7 @@ export type OORecord = {
 // it), carried on the list's index row and on the team's view of a record.
 export type OOTrack = {
   /** when the introductory email was marked sent, '' if not */ intro: string
+  /** when the intake left the welcome email in Jon's drafts, '' if not */ introDraft?: string
   /** owners on the link, how many have been sent the owner-portal email, and the latest send */ owners: number; invited: number; invitedAt: string
   /** how many owners have signed in to the portal, and the latest visit */ signedIn: number; seenAt: string
   home: boolean
@@ -266,7 +271,7 @@ export function trackOf(r: OORecord): OOTrack {
   const touched = Object.values(r.marks || {}).some(Boolean) || Object.keys(r.counts || {}).length > 0
   const ask = r.custom
   return {
-    intro: r.intro?.at || '', owners: accs.length, invited: inv.length, invitedAt: latest(inv.map(a => a.auth?.invitedAt)),
+    intro: r.intro?.at || '', introDraft: r.introDraft?.at || '', owners: accs.length, invited: inv.length, invitedAt: latest(inv.map(a => a.auth?.invitedAt)),
     signedIn: si.length, seenAt: latest(si.map(a => a.auth?.lastSeenAt || a.auth?.activatedAt)),
     home: !!(r.home && String(r.home.address || '').trim()),
     inventory: ask.askSupplies === false ? 'na' : r.submittedAt || r.stock ? 'done' : touched ? 'started' : 'no',
@@ -282,7 +287,8 @@ export const callInviteDue = (r: Pick<OORecord, 'steps' | 'call' | 'callInvite' 
 /** What the list of links shows. */
 export type OOIndexRow = { code: string; ownerName: string; property: string; unitLabel: string; listingId: string; createdAt: string; updatedAt: string; createdBy: string; stage: string; submitted: boolean; have: number; need: number; archived?: boolean
   /** Where it stands, for the team's list: each step's status in order (t/g/d), and the paperwork. */
-  steps?: string; units?: number; paperwork?: boolean; agreement?: boolean; password?: boolean; /** the owner's email, lower case: how /portal finds their links */ email?: string; /** every owner's email on the link */ emails?: string[]; /** the first home's address and pin, for the properties map */ address?: string; lat?: number; lng?: number; callAt?: string; linen?: 'approved' | 'sent' | ''; /** the unit walkthrough: needed once supplies are in, then sent, then done */ walk?: 'needed' | 'sent' | 'done' | ''; /** where the owner stands (trackOf); missing on rows written before 2026-11-16 until they are rebuilt */ track?: OOTrack; /** when the home can start taking guests (YYYY-MM-DD) and the management fee, from the deal */ liveDate?: string; fee?: number | null }
+  steps?: string; units?: number; paperwork?: boolean; agreement?: boolean; password?: boolean; /** the owner's email, lower case: how /portal finds their links */ email?: string; /** every owner's email on the link */ emails?: string[]; /** the first home's address and pin, for the properties map */ address?: string; lat?: number; lng?: number; callAt?: string; linen?: 'approved' | 'sent' | ''; /** the unit walkthrough: needed once supplies are in, then sent, then done */ walk?: 'needed' | 'sent' | 'done' | ''; /** where the owner stands (trackOf); missing on rows written before 2026-11-16 until they are rebuilt */ track?: OOTrack; /** when the home can start taking guests (YYYY-MM-DD) and the management fee, from the deal */ liveDate?: string; fee?: number | null
+  /** the first check-in on any of the link's Guesty listings, when the live date has passed (added by GET /api/owner-onboarding, not stored) */ liveSince?: string }
 
 export const DEFAULT_HOME: OOHome = { address: '', unit: '', sqft: 0, bedrooms: 0, bathrooms: 1, guests: 2, beds: { King: 0, Queen: 1, Full: 0, Twin: 0, Bunk: 0 }, sleeper: false, kitchen: true, appliances: { stove: true, oven: true, microwave: true, fridge: true, dishwasher: true }, washer: false, parking: '', access: '', wifiName: '', wifiPass: '' }
 
@@ -334,7 +340,9 @@ export function ownerView(r: OORecord) {
   void deal; void callInvite; void owners; void entities; void walk; void decisions; void remind
   void payoutLog; void faq; void teamNotes; void createdBy; void agreement; void handoff; void linen
   // the owner sees the order list only once the team has sent it
-  return { ...rest, order: order && order.status !== 'draft' ? { ...order, basis: undefined, got: order.review?.self ? Object.keys(shop?.got || {}) : undefined } : null, hasPassword: !!auth?.pass, payout: payoutHints(payout), entities: entityHints(r), custom: { ...r.custom, ownerEmail: '', ownerPhone: '' } }
+  // the home's place, so the owner page can fill an empty home form from it (the deal itself stays internal)
+  const place = { address: deal?.address || '', liveDate: deal?.liveDate || '' }
+  return { ...rest, place, order: order && order.status !== 'draft' ? { ...order, basis: undefined, got: order.review?.self ? Object.keys(shop?.got || {}) : undefined } : null, hasPassword: !!auth?.pass, payout: payoutHints(payout), entities: entityHints(r), custom: { ...r.custom, ownerEmail: '', ownerPhone: '' } }
 }
 /** The team's view: everything but the ciphertext. */
 export function teamView(r: OORecord) { const { auth, owners, ...rest } = r; /* the walkthrough key stays: the team copies its link */ const acc = (a?: OOAuth | null) => ({ hasPassword: !!a?.pass, invitedAt: a?.invitedAt || '', activatedAt: a?.activatedAt || '', lastSeenAt: a?.lastSeenAt || '' }); return { ...rest, owners: (owners || []).map(o => ({ id: o.id, name: o.name, email: o.email, phone: o.phone, access: acc(o.auth) })), payout: payoutHints(r.payout), entities: entityHints(r), ownerAccess: { hasPassword: !!auth?.pass, invitedAt: auth?.invitedAt || '', activatedAt: auth?.activatedAt || '', lastSeenAt: auth?.lastSeenAt || '' }, track: trackOf(r) } }

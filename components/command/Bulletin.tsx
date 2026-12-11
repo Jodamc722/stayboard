@@ -1,5 +1,6 @@
 'use client'
-// THE BULLETIN — one cycling slide strip at the top of Today (Jon, 2026-10-06). Replaced the week
+// THE BULLETIN — since 2026-12-10 a slim band on Today that opens the full board as a pop-up (revamp below).
+// History: one cycling slide strip at the top of Today (Jon, 2026-10-06). Replaced the week
 // Scoreboard; then, after the first two looks: "nothing should be static … everything should be
 // cycling … a quote of the day that takes up the page … Eve's recommendations, things to prioritize
 // … still too big, too clunky, not cohesive with our name, should look professional and clean".
@@ -18,17 +19,18 @@
 // Rules: lib/bulletin.ts. Data: /api/command/bulletin (+ /stats), /api/command/scoreboard,
 // /api/eve/review (plans), the day already loaded (d.tiles).
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import Link from 'next/link'
-import { Plus, Trash2, X, Check, Loader2, ChevronLeft, ChevronRight, Pin, ImagePlus, Crop } from 'lucide-react'
+import { Trash2, X, Check, Loader2, ChevronLeft, ChevronRight, Pin, ImagePlus, Crop } from 'lucide-react'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
 import type { CommandDay } from '@/lib/command-day'
+import { TODAY_URL, type TodayRes } from './BulletinSections'
+import { Screensaver } from './Screensaver'
+import { IDLE_KEY, IDLE_AFTER_MIN, idleMinutes } from '@/lib/bulletin-saver'
+import { changeText, type Lang } from '@/lib/bulletin-today'
 import { KINDS, REACTIONS, MAX_PHOTOS, DEFAULT_FRAME, dueState, type Frame, type Post, type PostKind, type ReviewRef } from '@/lib/bulletin'
 
 export const BULLETIN_URL = '/api/command/bulletin'
 
 type BoardRes = { ok: boolean; error?: string; today: string; me: string; canPost: boolean; posts: Post[]; haveTo: Post[]; reviews?: ReviewRef[]; people?: string[]; quote?: { q: string; a: string; src: string }; celebrations?: { name: string; md: string; inDays: number }[]; birthdays?: Record<string, string> }
-/** `line`: the slide in one sentence, for the folded board (2026-11-20). */
-type Slide = { key: string; label: string; secs: number; node: ReactNode; line?: string }
 
 const KIND_LABEL: Record<PostKind, string> = { eotm: 'Employee of the month', quote: 'Quote of the day', reminder: 'Reminder', announcement: 'Announcement', review: 'Five-star review', shoutout: 'Shout-out' }
 
@@ -64,72 +66,37 @@ async function uploadPhoto(file: File): Promise<string | null> {
 /** Words that make a recommendation read as blame or bad news about people. */
 const cap = (s: string) => s ? s[0].toUpperCase() + s.slice(1) : s
 
-type StatFact = { key: string; label: string; value: string; sub: string; href?: string; tone?: string; kpi?: boolean }
-type StatNote = { text: string; href?: string }
-type StatsRes = { ok: boolean; facts: StatFact[]; highlights?: StatNote[]; lowlights?: StatNote[]; asOf?: string; stale?: boolean }
 type ComposeRes = { ok?: boolean; reviews?: ReviewRef[]; people?: string[] }
-const etDayOf = (iso?: string) => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(iso ? new Date(iso) : new Date()) } catch { return '' } }
-/** The folded board's one line of numbers: the four the team asks about, by short name. */
-const LINE_KPIS: [string, string][] = [['welcome7', 'Welcome calls'], ['avgStars', 'Rating 7d'], ['occ7', 'Occupancy 7d'], ['glitchOpen', 'Issues open']]
 const oneLine = (s: string, max = 140) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > max ? t.slice(0, max - 1).replace(/\s+\S*$/, '') + '…' : t }
 
-export function BulletinBoard({ d }: { d: CommandDay }) {
+// ── THE REVAMP (Jon approved 2026-12-09; spec /mnt/project-files/bulletin/bulletin-revamp-spec.md) ──────
+// On Today: ONE slim band (~72px), never a carousel. Three numbers and one rotating line; the whole band is
+// a button that starts the screensaver (components/command/Screensaver.tsx; Jon 2026-12-09: "Pop up is bad,
+// make it more of like a screensaver mode"). Leader posting sits under the band behind its Post button.
+// The KPI / highlight / lowlight slides left Today: the tiles and the Hub already carry them. Bell and
+// Slack links to a post (/command?tab=bulletin) open the pop-up. The old fold state (lh.bulletin.open.v2) is gone.
+export function BulletinBoard({ d: _d }: { d: CommandDay }) {
   const q = useCachedFetch<BoardRes>(BULLETIN_URL, { ttl: 300_000 })
-  // THE REPORT (Jon, 2026-10-26: "get the bulletin report to show KPI, welcome call completion, avg
-  // review scores, etc. Highlights and low lights") — three slides at the front of the card.
-  // SPEED (Jon, 2026-11-20): asked for 2.5s after the page is up, not alongside the day's tiles —
-  // the last report is already on the device (`kept`, below), so nothing on screen waits for this.
-  const [statsOn, setStatsOn] = useState(false)
-  useEffect(() => { const t = setTimeout(() => setStatsOn(true), 2500); return () => clearTimeout(t) }, [])
-  const sq = useCachedFetch<StatsRes>(statsOn ? BULLETIN_URL + '/stats' : null, { ttl: 300_000 })
-  // THE LAST STATS, KEPT IN THIS BROWSER (Jon, 2026-11-05: "why is bulletin board not working"). The
-  // stats take ~5s to build on a cache miss and the board used to start after 4s with only the quote,
-  // so it sat on one slide with no dots — it looked broken. Now the last KPIs show at once from the
-  // browser and are swapped for fresh ones when they land.
-  const [kept, setKept] = useState<StatsRes | null>(null)
-  // TODAY'S ONLY (2026-11-20): a copy kept from another day is not shown — it carried yesterday's
-  // "Today's turnover" and "Occupancy tonight" into this morning until the fresh report landed.
-  useEffect(() => { try { const v = JSON.parse(localStorage.getItem('lh-bulletin-stats') || 'null'); if (v?.ok && v.asOf && etDayOf(v.asOf) === etDayOf()) setKept(v) } catch { /* private window */ } }, [])
-  useEffect(() => { if (sq.data?.ok && !sq.data.stale) try { localStorage.setItem('lh-bulletin-stats', JSON.stringify(sq.data)) } catch { /* full or blocked */ } }, [sq.data])
-  // The server says when its answer is an old copy it is rebuilding behind the response (`stale`):
-  // ask again in a few seconds, a few times, rather than sit on it for the five-minute tick.
-  const staleTries = useRef(0)
+  const tq = useCachedFetch<TodayRes>(TODAY_URL, { ttl: 300_000 })
+  // An old copy the server is rebuilding behind (`stale`), or a cold miss after a deploy: ask again soon.
+  const tries = useRef(0)
   useEffect(() => {
-    if (!sq.data?.stale || staleTries.current >= 3) return
-    const t = setTimeout(() => { staleTries.current++; sq.refresh() }, 6000)
+    if (tries.current >= 4 || (!tq.data?.stale && !(tq.error && !tq.data))) return
+    const t = setTimeout(() => { tries.current++; tq.refresh() }, tq.data?.stale ? 6000 : 10_000)
     return () => clearTimeout(t)
-  }, [sq.data, sq.refresh])
-  // THE REPORT IS SLOW TO WAKE (2026-10-26, Jon: "the bulletin was working and now it's not"). The
-  // stats behind it take ~30s the first time after a deploy; a miss used to leave the card on the
-  // quote alone for the hook's five-minute tick. Ask again in ten seconds, a few times, so the first
-  // person on Today after a deploy sees the report inside a minute rather than after lunch.
-  const retries = useRef(0)
-  useEffect(() => {
-    if (sq.data || !sq.error || retries.current >= 6) return
-    const t = setTimeout(() => { retries.current++; sq.refresh() }, 10_000)
-    return () => clearTimeout(t)
-  }, [sq.error, sq.data, sq.refresh])
+  }, [tq.data, tq.error, tq.refresh])
+  const t = tq.data?.ok ? tq.data : null
   const [local, setLocal] = useState<BoardRes | null>(null)
   const data = local || q.data
   const [composing, setComposing] = useState<PostKind | null>(null)
   const [framing, setFraming] = useState<Post | null>(null)
   const [viewing, setViewing] = useState<string | null>(null)
   const [err, setErr] = useState('')
-  // ONE SLIM LINE BY DEFAULT (Jon, 2026-11-10, Today revamp: the work comes first). The board still
-  // turns; the line shows the slide's name and the day's headline, and Open shows the full slide.
-  // Remembered per browser. Writing a post, framing a photo or reading a post always opens it.
-  // CLEAN-UP (Jon, 2026-11-20: the board "takes the top third" above the tiles). Two changes:
-  //   · the folded line now SAYS the slide — the week's four numbers, the first highlight, the quote —
-  //     where it used to say only its name ("Highlights"), which is why people opened it and left it open;
-  //   · the remembered choice starts over once (new key), so everyone begins on the one line. Open
-  //     still opens it and is remembered from then on.
-  const OPEN_KEY = 'lh.bulletin.open.v2'
-  const [expanded, setExpanded] = useState(false)
-  // A bell or Slack link to a post (/command?tab=bulletin) opens the board; it used to land on the folded line.
-  useEffect(() => { try { setExpanded(localStorage.getItem(OPEN_KEY) === '1' || new URLSearchParams(window.location.search).get('tab') === 'bulletin') } catch { /* closed */ } }, [])
-  const toggleOpen = () => setExpanded(o => { const n = !o; try { localStorage.setItem(OPEN_KEY, n ? '1' : '0') } catch { /* fine */ } return n })
-  // The post form's pick-lists (5★ reviews to pin, the staff names) are read when the form opens —
-  // they used to ride on every Today load for every leader (2026-11-20).
+  const [posting, setPosting] = useState(false)
+  const [saver, setSaver] = useState(false)
+  const [lang, setLangState] = useState<Lang>('en')
+  useEffect(() => { try { if (localStorage.getItem('lh.bulletin.lang') === 'es') setLangState('es'); localStorage.removeItem('lh.bulletin.open.v2'); if (new URLSearchParams(window.location.search).get('tab') === 'bulletin') setSaver(true) } catch { /* private window */ } }, [])
+  const setLang = (l: Lang) => { setLangState(l); try { localStorage.setItem('lh.bulletin.lang', l) } catch { /* fine */ } }
   const cq = useCachedFetch<ComposeRes>(composing && data?.canPost ? BULLETIN_URL + '?compose=1' : null, { ttl: 300_000, live: false })
   const act = useCallback(async (body: any) => {
     setErr('')
@@ -137,146 +104,139 @@ export function BulletinBoard({ d }: { d: CommandDay }) {
     catch (e: any) { setErr(e?.message || String(e)) }
   }, [q.data])
 
-  // ── the slides ────────────────────────────────────────────────────────────────────────────────
-  const slides = useMemo<Slide[]>(() => {
-    const me = data?.me || ''
-    const canPost = !!data?.canPost
-    const out: Slide[] = []
-    // WHAT THIS CARD IS NOW (Jon, 2026-10-16: "the biggest issue is the bulletin. I don't love it").
-    // It used to carry four jobs: the day's health, the must-dos, Eve's recommendations and six
-    // stat slides. Three of those were WORK or NUMBERS, and work behind a nine-second timer is how
-    // a must-do gets missed — while the stats were already sitting as tiles two hundred pixels
-    // below, the same fact in two shapes.
-    //
-    // So those moved out: health and the stats to the tiles that already carried them, the
-    // reminders and Eve's plans into the work list where they can be ticked and decided. What is
-    // left is the only thing a rotating card genuinely suits — what nobody has to act on: the
-    // quote, the birthdays, employee of the month, shout-outs and five-star reviews.
-
-    // THE REPORT FIRST: the numbers, then what went well, then what needs attention.
-    const st = sq.data?.ok ? sq.data : kept
-    if (st?.ok) {
-      const order = ['welcome7', 'avgStars', 'avg30', 'occ7', 'adr7', 'onTime7', 'mood7', 'glitchClose', 'glitchOpen', 'arr7', 'occTonight', 'turnToday']
-      const kpis = order.map(k => st.facts.find(f => f.key === k)).filter(Boolean) as StatFact[]
-      const kpiLine = LINE_KPIS.map(([k, name]) => { const f = st.facts.find(x => x.key === k); return f ? name + ' ' + f.value : '' }).filter(Boolean).join(' · ')
-      const notesLine = (ns: StatNote[]) => oneLine(ns[0].text, 110) + (ns.length > 1 ? ' · +' + (ns.length - 1) + ' more' : '')
-      if (kpis.length) out.push({ key: 'report:kpi', label: 'This week', secs: 14, line: kpiLine, node: <KpiSlide facts={kpis.slice(0, 8)} /> })
-      if (st.highlights?.length) out.push({ key: 'report:hi', label: 'Highlights', secs: 11, line: notesLine(st.highlights), node: <NotesSlide title="Highlights" tone="good" notes={st.highlights} /> })
-      if (st.lowlights?.length) out.push({ key: 'report:lo', label: 'Needs attention', secs: 11, line: notesLine(st.lowlights), node: <NotesSlide title="Needs attention" tone="bad" notes={st.lowlights} /> })
-    }
-
-    const posts = data?.posts || []
-    const quote = posts.find(p => p.kind === 'quote')
-    const others = posts.filter(p => p.kind !== 'quote')
-    // NOTHING NEGATIVE ABOUT THE TEAM (Jon, 2026-10-06). The board is the team's page: a recommendation
-    // worded as blame stays in Decide where a leader acts on it, and a stat only shows when it is good
-    // news — an amber number (a low call rate, a slow close time) belongs in the tiles, not up here.
-    // A quote every day: a leader's wins; otherwise the day's quote from the internet (or our list).
-    const postLine = (p: Post) => oneLine(p.kind === 'review' && p.review ? '“' + p.review.text + '” — ' + p.review.guest + ', ' + p.review.unit : p.kind === 'quote' ? '“' + (p.body || p.title) + '”' + (p.body && p.title ? ' — ' + p.title : '') : [p.title, p.body].filter(Boolean).join(' — '))
-    if (quote) out.push({ key: 'post:' + quote.id, label: KIND_LABEL.quote, secs: 10, line: postLine(quote), node: <PostSlide p={quote} me={me} canPost={canPost} act={act} onFrame={setFraming} onOpen={x => setViewing(x.id)} /> })
-    else if (data?.quote?.q) out.push({ key: 'quote:auto', label: KIND_LABEL.quote, secs: 10, line: oneLine('“' + data.quote.q + '” — ' + data.quote.a), node: <AutoQuote q={data.quote} /> })
-    const cel = data?.celebrations || []
-    if (cel.length) out.push({ key: 'bday:' + cel.map(c => c.name).join('+'), label: cel.some(c => !c.inDays) ? 'Birthday' : 'Birthdays this week', secs: 9, line: cel.map(c => c.name.split(/\s+/)[0] + (c.inDays ? ' in ' + c.inDays + 'd' : ' today')).join(' · '), node: <BirthdaySlide cel={cel} today={data?.today || ''} /> })
-    for (const p of others) out.push({ key: 'post:' + p.id, label: KIND_LABEL[p.kind], secs: p.kind === 'review' ? 10 : 8, line: postLine(p), node: <PostSlide p={p} me={me} canPost={canPost} act={act} onFrame={setFraming} onOpen={x => setViewing(x.id)} /> })
+  // ── the band's one rotating line: a guest quote, an auto shout-out, a birthday, a new hire, a leader post
+  const lines = useMemo(() => {
+    const out: { key: string; text: string }[] = []
+    const posts = (data?.posts || []).filter(p => p.kind !== 'reminder')
+    for (const p of posts.filter(p => p.pinned || p.kind === 'eotm').slice(0, 2)) out.push({ key: 'p:' + p.id, text: postLine(p) })
+    for (const b of (t?.birthdays || []).filter(b => b.inDays === 0)) out.push({ key: 'b:' + b.name, text: (lang === 'es' ? '🎂 Feliz cumpleaños, ' : '🎂 Happy birthday, ') + b.name })
+    if (t?.hires?.length) out.push({ key: 'h', text: (lang === 'es' ? '👋 Bienvenidos: ' : '👋 Welcome to the team: ') + t.hires.map(h => h.name).join(', ') })
+    for (const n of (t?.named || []).slice(0, 2)) out.push({ key: 'n:' + n.who + n.unit, text: (lang === 'es' ? 'Un huésped mencionó a ' + n.who : n.who + ' got a shout-out in a 5★ review') + ' · ' + n.unit })
+    for (const l of (t?.love || []).slice(0, 4)) out.push({ key: 'l:' + l.id, text: '“' + l.quote + '” — ' + l.guest + ', ' + l.unit })
+    for (const p of posts.filter(p => !p.pinned && p.kind !== 'eotm').slice(0, 3)) out.push({ key: 'p:' + p.id, text: postLine(p) })
+    if (!out.length && data?.quote?.q) out.push({ key: 'q', text: '“' + data.quote.q + '” — ' + data.quote.a })
     return out
-  }, [data, act, sq.data, kept])
+  }, [data, t, lang])
+  const [paused, setPaused] = useState(false)
+  const [tick, setTick] = useState(0)
+  useEffect(() => { if (paused || lines.length < 2) return; const id = setInterval(() => setTick(n => n + 1), 10_000); return () => clearInterval(id) }, [paused, lines.length])
+  const line = lines.length ? lines[tick % lines.length] : null
 
-  // ── ONE CLOCK FOR EVERYONE (Jon, 2026-10-07: "it flows weird when you land … keep it where everyone
-  // is seeing the same thing at the same time unless they move it forward — set on a timer vs on
-  // load"). The slide on screen is a function of the wall clock, not of when you opened the page:
-  // every SLOT seconds the board moves one slide, and slot n shows slide n mod N — so everyone looking
-  // at Today sees the same slide and they turn together. People with different access (dollar
-  // amounts, Eve) can have a slide or two more or fewer, so they can drift by a slide; the rest line up.
-  //   · arrows / dots move YOUR view only; 30 seconds after your last tap you rejoin everyone
-  //   · pointing at it or typing in it holds your view; letting go rejoins everyone
-  //   · nothing shows until the sources are in (or 4s pass), so the list doesn't grow under you on landing
-  const SLOT_MS = 9000
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    let t: ReturnType<typeof setTimeout>
-    const tick = () => { const n = Date.now(); setNow(n); t = setTimeout(tick, SLOT_MS - (n % SLOT_MS) + 30) }
-    tick()
-    const vis = () => { if (document.visibilityState === 'visible') { clearTimeout(t); tick() } }
-    document.addEventListener('visibilitychange', vis)
-    return () => { clearTimeout(t); document.removeEventListener('visibilitychange', vis) }
+  const num = (v: ReactNode, label: string) => (
+    <div className="min-w-0 shrink-0">
+      <div className="lh-display text-[20px] sm:text-[22px] leading-none text-ink tabular-nums">{v}</div>
+      <div className="text-[10.5px] text-muted mt-0.5 truncate">{label}</div>
+    </div>
+  )
+  const es = lang === 'es'
+  const third = t?.band?.five
+    ? num(<>{t.band.five.now}<span className="text-[12px] text-muted font-sans"> {changeText(t.band.five.now, t.band.five.prev, lang).split(' ')[0]}</span></>, es ? '5★ esta semana' : '5★ this week')
+    : num(t ? t.band.answered : '–', es ? 'chats respondidos hoy' : 'guest chats answered today')
+  const me = data?.me || '', canPost = !!data?.canPost
+  const shown = (data?.posts || []).filter(p => p.kind !== 'quote')
+  const reminders = data?.haveTo || []
+  const viewingPost = viewing ? data?.posts.find(x => x.id === viewing) : null
+
+  // ── THE SCREENSAVER (Jon, 2026-12-09: "Pop up is bad, make it more of like a screensaver mode") ──
+  // The "Screensaver mode" button asks for fullscreen (allowed on a click; the band itself no longer starts it,
+  // Jon 2026-12-10: "should be a mode you select"); the opt-in idle start
+  // can't, so it fills the window instead. Rules: lib/bulletin-saver.ts.
+  const startSaver = useCallback((full: boolean) => {
+    if (full) { try { document.documentElement.requestFullscreen?.().catch(() => { /* fills the window instead */ }) } catch { /* not supported */ } }
+    setSaver(true)
   }, [])
-  const [waited, setWaited] = useState(false)
-  useEffect(() => { const t = setTimeout(() => setWaited(true), 9000); return () => clearTimeout(t) }, [])
-  // Ready when the posts AND the KPIs are in (fresh or kept from last time), or nine seconds passed —
-  // starting on the posts alone left the board on the quote with nothing to cycle to.
-  const ready = (!!data && (!!sq.data || !!kept)) || waited
-  const [manual, setManual] = useState<{ key: string; until: number } | null>(null)
-  const [held, setHeld] = useState<string | null>(null)
-  const N = slides.length
-  const live = N ? Math.floor(now / SLOT_MS) % N : 0
-  const pick = (key?: string | null) => { if (!key) return -1; return slides.findIndex(s => s.key === key) }
-  const manualIdx = manual && manual.until > now ? pick(manual.key) : -1
-  const heldIdx = pick(held)
-  const overlay = !!composing || !!framing || !!viewing
-  const idx = manualIdx >= 0 ? manualIdx : heldIdx >= 0 ? heldIdx : live
-  const cur = ready ? slides[idx] : undefined
-  const onLive = manualIdx < 0 && heldIdx < 0 && !overlay
-  const go = (n: number) => { if (!N) return; const k = slides[(n + N) % N].key; setManual({ key: k, until: Date.now() + 30_000 }); setHeld(null) }
-  const hold = (on: boolean) => setHeld(on && cur ? cur.key : null)
-  // the manual window ends between clock ticks too
+  const [idleMin, setIdleMin] = useState(0)
+  // Jon, 2026-12-10: "Screensaver should be a mode you select". Idle start is an opt-in tick, off for everyone.
+  useEffect(() => { let v: string | null = null; try { v = localStorage.getItem(IDLE_KEY); localStorage.removeItem('lh.bulletin.idle') } catch { /* private window */ } setIdleMin(idleMinutes(v)) }, [])
+  const pickIdle = (on: boolean) => { setIdleMin(on ? IDLE_AFTER_MIN : 0); try { localStorage.setItem(IDLE_KEY, on ? '1' : '0') } catch { /* fine */ } }
   useEffect(() => {
-    if (!manual) return
-    const t = setTimeout(() => { setManual(null); setNow(Date.now()) }, Math.max(0, manual.until - Date.now()))
-    return () => clearTimeout(t)
-  }, [manual])
-  const slotLeft = SLOT_MS - (Date.now() % SLOT_MS)
+    if (!idleMin || saver) return
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const arm = () => { if (timer) clearTimeout(timer); timer = setTimeout(() => { if (document.visibilityState === 'visible') setSaver(true) }, idleMin * 60_000) }
+    const evs = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'wheel'] as const
+    evs.forEach(e => window.addEventListener(e, arm, { passive: true }))
+    arm()
+    return () => { if (timer) clearTimeout(timer); evs.forEach(e => window.removeEventListener(e, arm)) }
+  }, [idleMin, saver])
 
-  if (ready && !slides.length && !data?.canPost) return null
+  // LIVE (Jon, 2026-12-09): the screensaver with the leader scenes, in its own window for a second monitor.
+  const openLive = () => { try { window.open('/bulletin/live', 'lh-live', 'popup,width=1600,height=900') } catch { /* blocked */ } }
+  const ctl = 'inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2 h-7 text-[12px] font-semibold text-ink hover:border-ink/40'
   return (
-    <section aria-roledescription="carousel" aria-label="Bulletin"
-      className="rounded-2xl border border-line bg-white overflow-hidden"
-      onMouseEnter={() => hold(true)} onMouseLeave={() => hold(false)}
-      onFocusCapture={() => { if (!held) hold(true) }} onBlurCapture={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) hold(false) }}>
-      <div className="flex items-center gap-2 px-3.5 h-9 border-b border-line/70">
-        <span className="lh-display text-[16px] leading-none text-ink">Bulletin</span>
-        {cur && <button onClick={() => { if (!expanded) toggleOpen() }} className="min-w-0 text-[12px] text-muted truncate hover:text-ink text-left" title={expanded ? undefined : (cur.line ? cur.line + ' — ' : '') + 'open the slide'}>{cur.label}{!expanded && cur.line ? <span className="text-ink/80"> · {cur.line}</span> : null}</button>}
-        {ready && manualIdx >= 0 && <button onClick={() => { setManual(null); setNow(Date.now()) }} className="text-[11.5px] text-muted hover:text-ink underline shrink-0">Back to live</button>}
-        <span className="flex-1" />
-        {ready && slides.length > 1 && (
-          <div className={(expanded ? 'hidden sm:flex' : 'hidden') + ' items-center gap-1 mr-1 shrink-0'} role="tablist" aria-label="Slides">
-            {slides.map((s, i) => (
-              <button key={s.key} role="tab" aria-selected={i === idx} aria-label={s.label} onClick={() => go(i)}
-                className={'h-1.5 rounded-full transition-all ' + (i === idx ? 'w-4 bg-ink' : 'w-1.5 bg-ink/20 hover:bg-ink/40')} />
-            ))}
-          </div>
-        )}
-        {ready && slides.length > 1 && <>
-          <button onClick={() => go(idx - 1)} aria-label="Previous" className="w-6 h-6 rounded-md flex items-center justify-center text-muted hover:text-ink hover:bg-slate-100"><ChevronLeft size={14} /></button>
-          <button onClick={() => go(idx + 1)} aria-label="Next" className="w-6 h-6 rounded-md flex items-center justify-center text-muted hover:text-ink hover:bg-slate-100"><ChevronRight size={14} /></button>
-        </>}
-        <button onClick={toggleOpen} aria-expanded={expanded} className="inline-flex items-center gap-1 rounded-lg border border-line px-2 h-7 text-[12px] font-semibold text-muted hover:text-ink hover:border-ink/40" title={expanded ? 'Fold the board to one line' : 'Show the whole slide'}>{expanded ? 'Fold' : 'Open'}</button>
-        {data?.canPost && <button onClick={() => setComposing(c => c ? null : 'eotm')} className="ml-1 inline-flex items-center gap-1 rounded-lg border border-line px-2 h-7 text-[12px] font-semibold text-ink hover:border-ink/40"><Plus size={12} /> Post</button>}
+    <>
+      <div className="relative">
+      <div
+        onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}
+        className="w-full text-left rounded-2xl border border-line bg-white px-3.5 py-2.5 sm:h-[72px] flex flex-wrap sm:flex-nowrap items-center gap-x-5 gap-y-2">
+        <div className="shrink-0">
+          <div className="lh-display text-[17px] leading-none text-ink">Bulletin</div>
+          <div className="text-[10.5px] text-muted mt-1">{es ? 'Hoy, en vivo' : 'Today, live'}</div>
+        </div>
+        <div className="flex items-center gap-5">
+          {num(t ? <>{t.band.cleans.done}<span className="text-muted text-[14px]"> / {t.band.cleans.due}</span></> : '–', es ? 'limpiezas hoy' : 'cleans done today')}
+          {num(t ? t.band.issuesOpen : '–', es ? 'problemas abiertos' : 'guest issues open')}
+          {third}
+        </div>
+        <div className="basis-full sm:basis-auto flex-1 min-w-0 text-[13px] text-ink/85 truncate" aria-live="polite">
+          {line ? <span key={line.key} className="lh-fade">{line.text}</span> : null}
+        </div>
+        <span className={'hidden sm:block shrink-0 ' + (canPost ? 'w-[400px]' : 'w-[260px]')} aria-hidden />
       </div>
-      {/* time to the next slide */}
-      <div className="h-[2px] bg-transparent">
-        {cur && onLive && N > 1 && <div key={'slot:' + Math.floor(now / SLOT_MS)} className="lh-progress h-full bg-ink/25" style={{ animationDuration: SLOT_MS + 'ms', animationDelay: -(SLOT_MS - slotLeft) + 'ms' }} />}
+      <div className="absolute right-3 top-3 sm:top-1/2 sm:-translate-y-1/2 flex items-center gap-1.5">
+        <label className="inline-flex items-center gap-1 text-[11.5px] text-muted cursor-pointer" title={es ? 'Abrir el protector solo tras ' + IDLE_AFTER_MIN + ' min sin actividad en Hoy' : 'Start the screensaver by itself after ' + IDLE_AFTER_MIN + ' minutes with no activity on Today'}>
+          <input type="checkbox" checked={idleMin > 0} onChange={e => pickIdle(e.target.checked)} className="accent-ink" />
+          {es ? 'Auto' : 'Auto-start'}
+        </label>
+        <button type="button" onClick={() => startSaver(true)} className={ctl} title={es ? 'Abrir el protector de pantalla a pantalla completa' : 'Open the screensaver, full screen'}>{es ? 'Modo protector' : 'Screensaver mode'}</button>
+        {canPost && <button type="button" onClick={() => setPosting(p => !p)} aria-expanded={posting} className={ctl}>{es ? 'Publicar' : 'Post'}</button>}
+        {canPost && <button type="button" onClick={openLive} title="Open Live in its own window, for a second screen" className={ctl}><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />Live</button>}
       </div>
-      {viewing && data?.posts.find(x => x.id === viewing) ? (
-        <PostView p={data!.posts.find(x => x.id === viewing)!} me={data?.me || ''} canPost={!!data?.canPost} act={act} onClose={() => setViewing(null)} />
-      ) : framing ? (
-        <FrameDialog p={framing} onClose={() => setFraming(null)} onSave={async frames => { await act({ action: 'edit', id: framing.id, post: { frames } }); setFraming(null) }} />
-      ) : composing && data ? (
-        <Composer data={{ ...data, reviews: cq.data?.reviews ?? data.reviews, people: cq.data?.people ?? data.people }} loadingLists={!cq.data && !cq.error} initial={composing} onClose={() => setComposing(null)} onPost={async p => { await act({ action: 'create', post: p }); setComposing(null) }} onAct={act} />
-      ) : !expanded ? null : (
-        // ONE HEIGHT for every slide, so the page under it never jumps as the board turns.
-        <div className="px-4 py-3 h-[150px] flex items-center overflow-hidden" aria-live="polite">
-          {!ready ? (
-            <div className="w-full space-y-2.5 animate-pulse" aria-label="Loading the board">
-              <div className="h-3 w-24 rounded bg-slate-100" /><div className="h-6 w-2/3 rounded bg-slate-100" /><div className="h-3 w-1/3 rounded bg-slate-100" />
+      </div>
+
+      {/* LEADER POSTING, BACK UNDER THE BAND (no pop-up any more): the composer and the posts, inline. */}
+      {posting && canPost && data && (
+        <div className="mt-2 rounded-2xl border border-line bg-white p-3 sm:p-4">
+          {viewingPost ? (
+            <PostView p={viewingPost} me={me} canPost={canPost} act={act} onClose={() => setViewing(null)} />
+          ) : framing ? (
+            <FrameDialog p={framing} onClose={() => setFraming(null)} onSave={async frames => { await act({ action: 'edit', id: framing.id, post: { frames } }); setFraming(null) }} />
+          ) : composing ? (
+            <Composer data={{ ...data, reviews: cq.data?.reviews ?? data.reviews, people: cq.data?.people ?? data.people }} loadingLists={!cq.data && !cq.error} initial={composing} onClose={() => setComposing(null)} onPost={async p => { await act({ action: 'create', post: p }); setComposing(null) }} onAct={act} />
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <span className="text-[12px] font-bold uppercase tracking-wider text-muted">{es ? 'Publicaciones' : 'Posts'}</span>
+                <button onClick={() => setComposing('eotm')} className="ml-auto inline-flex items-center gap-1 rounded-lg bg-ink text-white px-3 h-8 text-[12.5px] font-semibold">{es ? 'Nueva publicación' : 'New post'}</button>
+                <button onClick={() => setPosting(false)} aria-label="Close" className="w-8 h-8 rounded-lg flex items-center justify-center text-muted hover:text-ink hover:bg-slate-100"><X size={15} /></button>
+              </div>
+              {reminders.length > 0 && (
+                <div className="rounded-xl border border-line px-3 py-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1">{es ? 'Recordatorios' : 'Reminders'}</div>
+                  {reminders.map(r => <PostSlide key={r.id} p={r} me={me} canPost={canPost} act={act} onOpen={x => setViewing(x.id)} />)}
+                </div>
+              )}
+              {shown.filter(p => p.kind !== 'reminder').length ? (
+                <div className="grid md:grid-cols-2 gap-3">
+                  {shown.filter(p => p.kind !== 'reminder').map(p => (
+                    <div key={p.id} className="rounded-xl border border-line px-3 py-2.5">
+                      <div className="text-[10.5px] font-bold uppercase tracking-wider text-muted mb-1">{KIND_LABEL[p.kind]}</div>
+                      <PostSlide p={p} me={me} canPost={canPost} act={act} onFrame={setFraming} onOpen={x => setViewing(x.id)} />
+                    </div>
+                  ))}
+                </div>
+              ) : <p className="text-[12.5px] text-muted">{es ? 'Nada publicado todavía.' : 'Nothing posted yet.'}</p>}
             </div>
-          ) : cur ? <div key={cur.key} className="lh-fade w-full min-w-0">{cur.node}</div>
-            : <div className="text-[13px] text-muted">Post an employee of the month, a quote, a reminder or a five-star review.</div>}
+          )}
+          {err && <div className="mt-3 text-[12px] text-rose-700">{err}</div>}
         </div>
       )}
-      {err && <div className="px-4 pb-2 text-[12px] text-rose-700">{err}</div>}
-    </section>
+
+      {saver && <Screensaver mode={canPost ? 'leader' : 'team'} onExit={() => setSaver(false)} />}
+    </>
   )
 }
+
+const postLine = (p: Post) => oneLine(p.kind === 'review' && p.review ? '“' + p.review.text + '” — ' + p.review.guest + ', ' + p.review.unit : p.kind === 'quote' ? '“' + (p.body || p.title) + '”' + (p.body && p.title ? ' — ' + p.title : '') : (KIND_LABEL[p.kind] + ': ') + [p.title, p.body].filter(Boolean).join(' — '), 160)
 
 // ── SLIDES ──────────────────────────────────────────────────────────────────────────────────────
 // A post with photos: the photos on the left (they cross-fade every few seconds when there are
@@ -521,63 +481,7 @@ function PostBody({ p, me, canPost, act }: { p: Post; me: string; canPost: boole
   )
 }
 
-const TONE_TXT: Record<string, string> = { emerald: 'text-emerald-700', sky: 'text-sky-700', amber: 'text-amber-700', slate: 'text-ink' }
-function KpiSlide({ facts }: { facts: StatFact[] }) {
-  return (
-    <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-5 gap-y-3">
-      {facts.map(f => (
-        <Link key={f.key} href={f.href || '/'} className="min-w-0 group">
-          <div className="text-[10.5px] font-bold uppercase tracking-wider text-muted truncate">{f.label}</div>
-          <div className={'lh-display text-[24px] leading-[1.1] ' + (TONE_TXT[f.tone || 'slate'] || 'text-ink')}>{f.value}</div>
-          <div className="text-[11px] text-muted truncate group-hover:text-ink" title={f.sub}>{f.sub}</div>
-        </Link>
-      ))}
-    </div>
-  )
-}
-function NotesSlide({ title, tone, notes }: { title: string; tone: 'good' | 'bad'; notes: StatNote[] }) {
-  return (
-    <div>
-      <div className={'lh-display text-[22px] leading-[1.15] mb-1.5 ' + (tone === 'good' ? 'text-emerald-700' : 'text-amber-700')}>{title}</div>
-      <ul className="grid sm:grid-cols-2 gap-x-6 gap-y-1">
-        {notes.map((n, i) => (
-          <li key={i} className="text-[13px] text-ink flex items-start gap-1.5">
-            <span className={'mt-[6px] w-1.5 h-1.5 rounded-full shrink-0 ' + (tone === 'good' ? 'bg-emerald-500' : 'bg-amber-500')} />
-            {n.href ? <Link href={n.href} className="hover:underline">{n.text}</Link> : <span>{n.text}</span>}
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
-}
 
-function AutoQuote({ q }: { q: { q: string; a: string; src: string } }) {
-  return (
-    <figure>
-      <blockquote className="lh-display text-[26px] sm:text-[30px] leading-[1.2] text-ink">“{q.q}”</blockquote>
-      <figcaption className="text-[13px] text-muted mt-1">— {q.a}{q.src === 'zenquotes' && <span className="text-[11px] text-muted/70"> · via <a href="https://zenquotes.io/" target="_blank" rel="noreferrer" className="underline">ZenQuotes</a></span>}</figcaption>
-    </figure>
-  )
-}
-
-function BirthdaySlide({ cel, today }: { cel: { name: string; md: string; inDays: number }[]; today: string }) {
-  const now = cel.filter(c => !c.inDays), soon = cel.filter(c => c.inDays)
-  const dayName = (k: number) => { try { const d = new Date(today + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + k); return k === 1 ? 'tomorrow' : new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'UTC' }).format(d) } catch { return '' } }
-  const names = (xs: { name: string }[]) => xs.map(x => x.name.split(/\s+/)[0]).join(', ').replace(/, ([^,]*)$/, ' and $1')
-  return (
-    <div>
-      {now.length > 0 && <div className="lh-display text-[30px] leading-[1.1] text-ink">Happy birthday, {names(now)} 🎂</div>}
-      {soon.length > 0 && (
-        <div className={now.length ? 'text-[13px] text-muted mt-1.5' : ''}>
-          {!now.length && <div className="lh-display text-[24px] leading-[1.15] text-ink">Birthdays coming up</div>}
-          <div className={now.length ? '' : 'text-[13px] text-muted mt-1'}>{(now.length ? 'Coming up: ' : '') + soon.map(c => c.name.split(/\s+/)[0] + ' ' + dayName(c.inDays)).join(' · ')}</div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-// ── COMPOSER (leaders) ──────────────────────────────────────────────────────────────────────────
 function Composer({ data, loadingLists, initial, onClose, onPost, onAct }: { data: BoardRes; loadingLists?: boolean; initial: PostKind; onClose: () => void; onPost: (p: any) => Promise<void>; onAct: (b: any) => Promise<void> }) {
   const [kind, setKind] = useState<PostKind>(initial)
   const [bday, setBday] = useState(false)

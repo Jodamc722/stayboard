@@ -27,7 +27,8 @@ export const SALES_TEAM = ['ryan@stay-hospitality.com', 'nicholas@stay-hospitali
  * Supervisors by market, from the staff roster (dept supervision): Yoslenis (Miami), Guillermo (Broward), at the
  * addresses they sign in to Lighthouse with. Palm Beach has no supervisor on the roster yet, so nobody is added there.
  */
-export const INTRO_TEAM = [...SALES_TEAM, 'eric@stay-hospitality.com']
+// Karla (admin) and Bernadette (field support) are copied too (Jon, 2026-12-10).
+export const INTRO_TEAM = [...SALES_TEAM, 'eric@stay-hospitality.com', 'karla@stay-hospitality.com', 'bernadette@stay-hospitality.com']
 export const AREA_SUPERVISORS: Record<'miami' | 'broward', string[]> = {
   miami: ['rhyosenis575@gmail.com'],
   broward: ['guillermo.stayhospitality@gmail.com'],
@@ -42,10 +43,10 @@ export function areaOf(address: string): 'miami' | 'broward' | '' {
   return ''
 }
 /** Everyone copied on the welcome email: Ryan, Nick, Eric and the area's supervisor; never the sender or the owner. */
-export function introCc(address: string, sender: string, owner: string): string[] {
+export function introCc(address: string, sender: string, owner: string, team: string[] = INTRO_TEAM): string[] {
   const area = areaOf(address)
   const skip = new Set([String(sender || '').toLowerCase(), String(owner || '').toLowerCase()])
-  return Array.from(new Set([...INTRO_TEAM, ...(area ? AREA_SUPERVISORS[area] : [])].map(x => x.toLowerCase()))).filter(x => !skip.has(x))
+  return Array.from(new Set([...team, ...(area ? AREA_SUPERVISORS[area] : [])].map(x => x.toLowerCase()))).filter(x => !skip.has(x))
 }
 /** The welcome email's plain text as simple HTML paragraphs with clickable links (it should read like a person wrote it). */
 export function introHtml(body: string): string {
@@ -85,6 +86,12 @@ export type Intake = {
   notes: string
   /** the salesperson's answer to our "is this the owner already in onboarding?" question */
   dupAnswer: 'same' | 'new' | ''
+  /** the building exactly as the email's building field writes it (checked against Guesty, never trusted) */
+  building?: string
+  /** conditions on the fee, as written (e.g. "12% only while Salato 302, 602 and 902 stay managed") */
+  feeTerms?: string
+  /** what the signed agreement itself says, read from the PDF, to compare with the email */
+  agreement?: { ownerName: string; address: string; unit: string; fee: number | null; feeTerms: string } | null
 }
 export const EMPTY_INTAKE: Intake = { isOnboarding: false, owners: [], entity: '', property: '', address: '', units: null, unitLabels: [], fee: null, liveDate: '', agreementFile: '', agreementSigned: false, salesName: '', salesEmail: '', needs: '', notes: '', dupAnswer: '' }
 
@@ -107,9 +114,12 @@ Return ONLY a JSON object, no prose, with these keys:
   "sales_email": "their email address",
   "needs": "one sentence: what the salesperson says the owner needs from us (linen quote, photos, listings, inventory...)",
   "notes": "two or three short facts the onboarding team should know that are not above (start date, special terms, registrations). Plain words.",
+  "building": "the building name exactly as the email's building field writes it, else empty",
+  "fee_terms": "any condition on the fee, in a few plain words as written (e.g. 12% only while other units stay managed), else empty",
+  "agreement": { "owner_name": "the owner's name exactly as the signed agreement writes it", "address": "the property address the agreement names", "unit": "the unit number the agreement names", "fee": the fee percentage the agreement states or null, "fee_terms": "any condition on that fee in the agreement, including exhibits" } or null when no agreement is attached,
   "dup_answer": "only when an earlier message from Lighthouse in this conversation asked whether this owner is already in onboarding: read the salesperson's newest reply and put same (it is the owner already there, use that one) or new (a different owner or property, add it); else empty"
 }
-Rules: use only what is written. Never guess an email, phone, fee or date. Empty string or null when absent. Owners' names as written.`
+Rules: use only what is written. Report the email and the agreement separately even when they disagree; never fix one with the other. Never guess an email, phone, fee or date. Empty string or null when absent. Owners' names as written.`
 
 const s = (v: any, n = 200) => (typeof v === 'string' ? v.trim().slice(0, n) : '')
 const em = (v: any) => { const x = s(v, 160).toLowerCase(); return /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/.test(x) ? x : '' }
@@ -135,6 +145,11 @@ export function parseIntake(text: string): Intake {
     agreementFile: s(o.agreement_file, 200), agreementSigned: o.agreement_signed === true || o.agreement_signed === 'true',
     salesName: s(o.sales_name, 80), salesEmail: em(o.sales_email), needs: s(o.needs, 400), notes: s(o.notes, 800),
     dupAnswer: o.dup_answer === 'same' || o.dup_answer === 'new' ? o.dup_answer : '',
+    building: s(o.building, 120), feeTerms: s(o.fee_terms, 300),
+    agreement: o.agreement && typeof o.agreement === 'object' ? (() => {
+      const af = o.agreement.fee == null || o.agreement.fee === '' ? null : Number(String(o.agreement.fee).replace('%', ''))
+      return { ownerName: s(o.agreement.owner_name, 120), address: s(o.agreement.address, 200), unit: s(String(o.agreement.unit ?? ''), 40), fee: af != null && Number.isFinite(af) && af > 0 && af <= 100 ? Math.round(af * 100) / 100 : null, feeTerms: s(o.agreement.fee_terms, 300) }
+    })() : null,
   }
 }
 
@@ -172,8 +187,8 @@ export function answerSubject(original: string): string {
 
 const esc = (v: string) => String(v || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c])
 export type AnswerMeta = { action: 'created' | 'updated' | 'none'; ownerName: string; property: string; link: string; missing: string[]; filled: string[]; agreementAdded: boolean; salesFirst: string; note?: string
-  /** the welcome email: sent now (to whom, who was copied), already sent earlier, or failed (why) */
-  intro?: { sent: boolean; to?: string; cc?: string[]; already?: boolean; error?: string }
+  /** the welcome email: drafted for Jon to approve (to whom, who will be copied), sent, already handled earlier, or failed (why) */
+  intro?: { sent: boolean; drafted?: boolean; to?: string; cc?: string[]; already?: boolean; error?: string; held?: string[] }
   /** possible duplicates we stopped on: nothing was added, the salesperson is asked */
   dupes?: { ownerName: string; property: string; link: string; why: string }[] }
 export function answerHtml(a: AnswerMeta): string {
@@ -186,10 +201,12 @@ export function answerHtml(a: AnswerMeta): string {
   else top = `<p style="${P}">${esc(a.note || 'I could not find enough here to add an owner.')}</p>`
   const ask = a.dupes?.length ? '' : a.missing.length
     ? `<p style="${L}"><b>To finish setting them up, reply all with:</b></p><ul style="margin:0 0 12px;padding-left:20px">${a.missing.map(x => `<li style="${L}">${esc(x)}</li>`).join('')}</ul><p style="${P}">Keep this address on the reply and I'll add the details myself.</p>`
-    : `<p style="${P}">Everything we need is in.</p>`
-  const intro = a.intro?.sent ? `<p style="${P}"><b>Welcome email sent</b> to ${esc(a.intro.to || 'the owner')} from Jon, with their onboarding link${a.intro.cc?.length ? '. Copied: ' + esc(a.intro.cc.join(', ')) : ''}.</p>`
-    : a.intro?.error ? `<p style="${P}">The welcome email to the owner could not be sent (${esc(a.intro.error)}). Send it from the owner's page.</p>`
-    : a.intro?.already || a.dupes?.length ? '' : a.action !== 'none' ? `<p style="${P}">The welcome email to the owner goes out from Jon as soon as we have the owner's name, email and the signed agreement.</p>` : ''
+    : a.intro?.held?.length ? '' : `<p style="${P}">Everything we need is in.</p>`
+  const intro = a.intro?.held?.length ? `<p style="${L}"><b>Before the welcome email is prepared, these need checking</b> (nothing was changed, and nothing went to the owner):</p><ul style="margin:0 0 12px;padding-left:20px">${a.intro.held.map(x => `<li style="${L}">${esc(x)}</li>`).join('')}</ul><p style="${P}">Reply all with the right details, or fix them on the owner's page. Jon has the same list.</p>`
+    : a.intro?.drafted ? `<p style="${P}"><b>Welcome email drafted</b> to ${esc(a.intro.to || 'the owner')}, with their onboarding link${a.intro.cc?.length ? ' (copying ' + esc(a.intro.cc.join(', ')) + ')' : ''}. It waits for Jon to approve and send it.</p>`
+    : a.intro?.sent ? `<p style="${P}"><b>Welcome email sent</b> to ${esc(a.intro.to || 'the owner')} from Jon, with their onboarding link${a.intro.cc?.length ? '. Copied: ' + esc(a.intro.cc.join(', ')) : ''}.</p>`
+    : a.intro?.error ? `<p style="${P}">The welcome email to the owner could not be prepared (${esc(a.intro.error)}). It can be sent from the owner's page.</p>`
+    : a.intro?.already || a.dupes?.length ? '' : a.action !== 'none' ? `<p style="${P}">Once we have the owner's name, email and the signed agreement, the welcome email is drafted for Jon to approve and send.</p>` : ''
   const link = a.link ? `<p style="${P}"><a href="${esc(a.link)}">Open the owner's onboarding page</a></p>` : ''
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#1f2937">${hi}${top}${ask}${intro}${link}<p style="margin:16px 0 0;color:#6b7280;font-size:12px">${MARK} · jon+onboarding@stay-hospitality.com</p></div>`
 }

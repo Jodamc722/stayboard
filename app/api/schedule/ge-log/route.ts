@@ -21,6 +21,8 @@
 // scheduler viewer and stays there.
 import { NextRequest, NextResponse } from 'next/server'
 import { buildSchedule } from '@/lib/schedule-build'
+import { doorCodePolicy } from '@/lib/access'
+import { codesFor } from '@/lib/door-code-strip'
 import { buildTeamSchedule } from '@/lib/team-schedule'
 import { getCrew } from '@/lib/crew'
 import { supabaseAdmin } from '@/lib/supabase-admin'
@@ -470,13 +472,14 @@ export async function GET(req: NextRequest) {
       }
     } catch { /* the grid renders without them */ }
 
-    return NextResponse.json({
+    // DOOR CODES (Security audit 2026-12-11): rows come from the schedule build; only a 'direct' login keeps codes.
+    return NextResponse.json(codesFor({
       ok: true, date, money,
       rows: rows.concat(glitchRows, logRows),
       roster,
       partial: !!(team as any)?.partial || !board,
       boardOk: !!board, teamOk: !!team,
-    })
+    }, doorCodePolicy(gate.access)))
   } catch (e: any) {
     console.error('[api/schedule/ge-log]', e)
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 })

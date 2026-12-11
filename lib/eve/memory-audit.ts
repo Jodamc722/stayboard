@@ -30,7 +30,8 @@
 import 'server-only'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { lc, pageRows } from './ctx'
-import { sameThought, type EveMemory } from './memory'
+import { sameThought, isPendingMemory, type EveMemory } from './memory'
+import { fadeCandidate, FADE_DAYS } from '@/lib/learning/rules'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
 
 const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'what', 'when', 'where', 'which', 'have', 'has', 'are', 'was', 'were', 'you', 'your', 'her', 'she', 'about', 'should', 'would', 'could', 'from', 'into', 'they', 'them', 'there', 'their', 'been', 'being', 'not', 'can', 'will', 'why', 'how', 'who', 'all', 'any', 'our', 'out', 'get', 'got', 'more', 'less', 'than', 'over', 'under'])
@@ -327,7 +328,7 @@ export async function applyMemoryDecision(input: {
 // Every merge and every retire is written to app_settings `eve_memory_cleanup_log` (newest first, 300
 // kept): who, when, which row was kept, which were folded in, with their words.
 const CLEANUP_LOG_KEY = 'eve_memory_cleanup_log'
-type CleanupEntry = { at: string; by: string; op: 'merge' | 'retire_slack'; kept?: { id: string; source: string; scope: string; text: string } | null; merged?: { id: string; source: string; scope: string; text: string }[]; count?: number }
+type CleanupEntry = { at: string; by: string; op: 'merge' | 'retire_slack' | 'fade' | 'unfade'; ids?: string[]; undone?: boolean; kept?: { id: string; source: string; scope: string; text: string } | null; merged?: { id: string; source: string; scope: string; text: string }[]; count?: number }
 async function logCleanup(entries: CleanupEntry[]): Promise<void> {
   if (!entries.length) return
   try {
@@ -431,4 +432,70 @@ export async function retireStaleSlack(by: string): Promise<{ ok: boolean; retir
 /** The last things the clean-up did, for the card. */
 export async function cleanupLog(limit = 10): Promise<CleanupEntry[]> {
   try { const v = await getSettingFresh<CleanupEntry[]>(CLEANUP_LOG_KEY, []); return (Array.isArray(v) ? v : []).slice(0, limit) } catch { return [] }
+}
+
+// ---- FADE-OUT (Learning system PR 1, Jon approved 2026-12-10) -----------------------------------------------
+// An unconfirmed row (isPendingMemory) that no answer has ever drawn on (hit_count 0) and is older than 30 days
+// leaves the prompt and the confirm list: expires_on yesterday and evidence.status 'faded', with what it was
+// before kept on the row (original_expires_on, original_status). Never a row a person or a document wrote,
+// never a confirmed one. Each run is one entry in the clean-up log carrying its ids, and undoFade(at) puts every
+// row of that run back exactly as it was. dryRun counts and changes nothing.
+export async function fadeUnusedPending(by: string, opts: { dryRun?: boolean } = {}): Promise<{ ok: boolean; faded: number; dryRun: boolean; bySource?: Record<string, number>; at?: string; error?: string }> {
+  const dryRun = !!opts.dryRun
+  try {
+    const db = supabaseAdmin()
+    const now = Date.now(), today = new Date(now).toISOString().slice(0, 10)
+    const cutoff = new Date(now - FADE_DAYS * 864e5).toISOString()
+    const { rows } = await pageRows<any>((a, b) => db.from('eve_memory')
+      .select('id,source,evidence,hit_count,created_at,superseded_by,expires_on')
+      .is('superseded_by', null).in('source', ['slack', 'eve', 'system']).lt('created_at', cutoff)
+      .order('id').range(a, b), 10)
+    const hits = rows.filter(r => fadeCandidate(r, isPendingMemory(r), now, today))
+    const bySource: Record<string, number> = {}
+    for (const r of hits) bySource[String(r.source)] = (bySource[String(r.source)] || 0) + 1
+    if (dryRun || !hits.length) return { ok: true, faded: hits.length, dryRun, bySource }
+    const at = new Date(now).toISOString()
+    const gone = new Date(now - 864e5).toISOString().slice(0, 10)
+    const done: string[] = []
+    for (let i = 0; i < hits.length; i += 10) {
+      const res = await Promise.all(hits.slice(i, i + 10).map(async r => {
+        const ev = r.evidence && typeof r.evidence === 'object' && !Array.isArray(r.evidence) ? r.evidence : {}
+        const { error } = await db.from('eve_memory').update({
+          expires_on: gone, updated_at: at,
+          evidence: { ...ev, status: 'faded', faded_at: at, faded_by: by, original_expires_on: r.expires_on || null, original_status: ev.status ?? null },
+        }).eq('id', r.id).is('superseded_by', null).eq('hit_count', 0)
+        return error ? null : String(r.id)
+      }))
+      for (const id of res) if (id) done.push(id)
+    }
+    await logCleanup([{ at, by, op: 'fade', count: done.length, ids: done }])
+    return { ok: true, faded: done.length, dryRun, bySource, at }
+  } catch (e: any) { return { ok: false, faded: 0, dryRun, error: String(e?.message || e).slice(0, 200) } }
+}
+
+/** Undo one fade run, named by its log time: every row comes back as it was. Rows touched since are left alone. */
+export async function undoFade(at: string, by: string): Promise<{ ok: boolean; restored: number; error?: string }> {
+  try {
+    const log = await getSettingFresh<CleanupEntry[]>(CLEANUP_LOG_KEY, [])
+    const list = Array.isArray(log) ? log : []
+    const entry = list.find(e => e.op === 'fade' && e.at === at && !e.undone)
+    if (!entry || !entry.ids?.length) return { ok: false, restored: 0, error: 'No fade-out at that time to undo.' }
+    const db = supabaseAdmin()
+    let restored = 0
+    const now = new Date().toISOString()
+    for (let i = 0; i < entry.ids.length; i += 100) {
+      const { data } = await db.from('eve_memory').select('id,evidence').in('id', entry.ids.slice(i, i + 100))
+      for (const r of (data || []) as any[]) {
+        const ev = r.evidence && typeof r.evidence === 'object' ? { ...r.evidence } : {}
+        if (ev.status !== 'faded' || ev.faded_at !== at) continue
+        const back: Record<string, any> = { ...ev }
+        if (ev.original_status == null) delete back.status; else back.status = ev.original_status
+        for (const k of ['faded_at', 'faded_by', 'original_status', 'original_expires_on']) delete back[k]
+        const { error } = await db.from('eve_memory').update({ expires_on: ev.original_expires_on || null, evidence: back, updated_at: now }).eq('id', r.id)
+        if (!error) restored++
+      }
+    }
+    await setSetting(CLEANUP_LOG_KEY, [{ at: now, by, op: 'unfade', count: restored } as CleanupEntry, ...list.map(e => (e === entry ? { ...e, undone: true } : e))].slice(0, 300), 'memory-cleanup')
+    return { ok: true, restored }
+  } catch (e: any) { return { ok: false, restored: 0, error: String(e?.message || e).slice(0, 200) } }
 }

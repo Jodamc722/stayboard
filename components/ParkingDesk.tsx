@@ -26,7 +26,9 @@ import { Loader2, RefreshCw, Plus, ChevronLeft, ChevronRight, Search, Flag, Mail
 import { LeanHead, Pill, Tag, LeanList, LeanRow, LeanSection, LeanEmpty, LeanTabs } from '@/components/lean'
 import { BookingSheet, NoticeSheet, Pick, lotsApi, todayET, dayShort, whenET, timeET, type BookingDraft } from '@/components/ParkingSheets'
 import { addDays, nightsBetween, cents, carLabel, tidyPlate } from '@/lib/plate'
+import { lotCheckNext, tonightLine } from '@/lib/parking-next'
 import type { Booking, Spot, Lot, Incident, Sweep, IncidentStatus, LotOverview } from '@/lib/parking-lots'
+import { GUEST_NOTICE_PAUSED, GUEST_NOTICE_PAUSED_MSG } from '@/lib/parking-pause'
 
 type StaffLink = { code: string; hasPasscode: boolean; passcode: string | null; derived: boolean }
 type Overview = LotOverview & { staleFlags?: number }
@@ -157,7 +159,9 @@ export function ParkingDesk() {
     const sold = live.filter(b => b.kind === 'guest' && spots.find(s => s.id === b.spotId)?.kind === 'sell')
     const unpaid = bookings.filter(b => b.kind === 'guest' && b.paid === 'unpaid' && (b.status === 'reserved' || b.status === 'parked') && b.endsOn >= today)
     const revenue = sold.reduce((a, b) => a + (b.nights ? b.amountCents / b.nights : 0), 0)
-    return { live, sell: sell.length, sold: sold.length, unpaid, revenue }
+    // "1/10 taken tonight" next to a list showing 3 cars read as wrong: the list also shows who leaves this morning.
+    const leaving = bookings.filter(b => (b.status === 'reserved' || b.status === 'parked') && b.endsOn === today && b.kind === 'guest' && spots.find(s => s.id === b.spotId)?.kind === 'sell')
+    return { live, sell: sell.length, sold: sold.length, leaving: leaving.length, unpaid, revenue }
   }, [bookings, spots, today])
   // Current flags only: the count, the red line and the tab badge are about cars to act on today.
   const openFlags = incidents.filter(i => OPEN.indexOf(i.status) >= 0 && staleIds.indexOf(i.id) < 0)
@@ -203,17 +207,26 @@ export function ParkingDesk() {
   const pickLot = (id: string) => { setLotId(id); try { history.replaceState(null, '', `?lot=${id}`) } catch {} }
   const ctl = 'inline-flex items-center justify-center h-9 rounded-lg border border-line bg-white text-muted hover:text-ink'
   const holdN = spots.filter(s => s.kind === 'hold' && s.active).length
+  // NEXT: THE LOT CHECK (Lighthouse revamp PR 6): first row when the last check is older than a day.
+  const checkNext = lot ? lotCheckNext(data?.lastSweep?.sweepDate || (data?.lastSweep?.startedAt ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(data.lastSweep.startedAt)) : null), today, tonight.live.length > 0) : null
 
   return (
     <div>
       <LeanHead title="Parking" sub={lot ? <>{shown(lot.name)} · {lot.rateCents > 0 ? `${cents(lot.rateCents, lot.currency)} a night` : 'included with the stay'} · {tonight.sell} guest spots{holdN ? ` · ${holdN} held, never sold` : ''}</> : undefined}>
         {lot && <>
-          <Pill tone="brand" title={`Guest spots taken tonight${lot.rateCents > 0 ? ` · ${cents(tonight.revenue, lot.currency)} for tonight (each booking spread over its nights)` : ''}`} onClick={() => setTab('tonight')}>{tonight.sold}/{tonight.sell} {tonight.sold >= tonight.sell && tonight.sell > 0 ? 'full tonight' : 'taken tonight'}</Pill>
+          <Pill tone="brand" title={`Guest spots taken tonight${lot.rateCents > 0 ? ` · ${cents(tonight.revenue, lot.currency)} for tonight (each booking spread over its nights)` : ''}`} onClick={() => setTab('tonight')}>{tonightLine(tonight.sold, tonight.leaving, tonight.sell)}</Pill>
           {tonight.unpaid.length > 0 && <Pill tone="amber" title="Guest bookings still unpaid" onClick={() => setTab('tonight')}>{tonight.unpaid.length} unpaid</Pill>}
-          {!checkedToday && tonight.live.length > 0 && <Pill tone="amber" title="Nobody has checked this lot today — the staff link is on the Tonight tab" onClick={() => setTab('tonight')}>not checked today</Pill>}
+          {!checkNext && !checkedToday && tonight.live.length > 0 && <Pill tone="amber" title="Nobody has checked this lot today — the staff link is on the Tonight tab" onClick={() => setTab('tonight')}>not checked today</Pill>}
           {can.edit && <button onClick={() => openNew()} className="h-9 rounded-lg bg-brand-600 text-white text-[12.5px] font-semibold px-3 inline-flex items-center gap-1"><Plus size={14} /> Add parking</button>}
         </>}
       </LeanHead>
+
+      {checkNext && (
+        <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900 flex items-center gap-x-2 gap-y-1 flex-wrap">
+          <span><span className="font-semibold">Next:</span> {checkNext}.</span>
+          {link && <button onClick={() => copy(link, 'Staff link copied.')} title="The link the person in the lot opens on their phone to check plates and flag cars" className="ml-auto h-9 inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-3 text-[12.5px] font-semibold text-ink"><Copy size={13} /> Copy staff link</button>}
+        </div>
+      )}
 
       {/* WHAT NEEDS A PERSON, FIRST. One red line, only when a car is flagged, and it opens the flags. */}
       {lot && openFlags.length > 0 && tab !== 'flags' && (
@@ -490,7 +503,7 @@ function Flags({ lot, incidents, staleIds, canEdit, canFull, onSettings, onNotic
     // An old flag leads with the likely truth — the car is gone. Everything else is inside the row.
     if (live && canEdit && stale) lead = <button type="button" onClick={() => onClose(i, 'resolved', 'not seen since — closed as old')} title="The car is no longer there — close the flag" className={go + ' border border-line bg-white text-ink hover:bg-app'}><Check size={14} /> Car gone</button>
     else if (live && canEdit) {
-      if (i.status === 'open') lead = <button type="button" onClick={() => onNotice(i)} title="Read and send the notice to every guest in house" className={go + ' bg-rose-600 text-white'}><Mail size={14} /> Send notice</button>
+      if (i.status === 'open') lead = <button type="button" disabled={GUEST_NOTICE_PAUSED} onClick={() => onNotice(i)} title={GUEST_NOTICE_PAUSED ? GUEST_NOTICE_PAUSED_MSG : 'Read and send the notice to every guest in house'} className={go + ' bg-rose-600 text-white disabled:opacity-50 disabled:cursor-not-allowed'}><Mail size={14} /> {GUEST_NOTICE_PAUSED ? 'Notice paused' : 'Send notice'}</button>
       else if (due && lot.towEmail) lead = <button type="button" onClick={() => onTow(i)} title={`Draft the tow email to ${lot.towCompany || lot.towEmail} — a person still sends it from Gmail`} className={go + ' bg-rose-600 text-white'}><Truck size={14} /> Draft tow email</button>
       else if (due) lead = <button type="button" onClick={() => onClose(i, 'towed')} title="No tow company email is on file — arrange the tow by phone, then close this" className={go + ' bg-ink text-white'}><Truck size={14} /> Mark towed</button>
       else if (i.status === 'tow_drafted') lead = <button type="button" onClick={() => onClose(i, 'towed')} title="Send the email from Gmail Drafts; when the car is gone, close this" className={go + ' bg-ink text-white'}><Truck size={14} /> Mark towed</button>

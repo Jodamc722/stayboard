@@ -197,7 +197,7 @@ async function heroFor(p: any): Promise<{ url: string | null; choices: string[] 
 async function isTeam(): Promise<boolean> {
   try {
     const access = await getAccess()
-    return !!access.user && !!access.allowed && atLeast(access.levels['projects'], 'view')
+    return !!access.user && !!access.allowed && atLeast(access.levels['leadership'], 'view')
   } catch { return false }
 }
 
@@ -213,7 +213,7 @@ async function staffFor(p: any) {
   try {
     const access = await getAccess()
     if (!access.user || !access.allowed) return null
-    if (!atLeast(access.levels['projects'], 'edit')) return null
+    if (!atLeast(access.levels['leadership'], 'edit')) return null
     const units = (p.links || []).filter((l: any) => l.kind === 'listing')
     const labelOf: Record<string, string> = {}
     for (const l of units) labelOf[String(l.ref_id)] = str(l.label)
@@ -471,7 +471,7 @@ export async function POST(req: NextRequest) {
       // an owner reads, which inspection they can open. The share token is not enough — it is in
       // their hands too. A signed-in editor, or nothing.
       const access = await getAccess()
-      if (!access.user || !access.allowed || !atLeast(access.levels['projects'], 'edit')) {
+      if (!access.user || !access.allowed || !atLeast(access.levels['leadership'], 'edit')) {
         return NextResponse.json({ error: 'Sign in to Lighthouse to do that.' }, { status: 403 })
       }
       const me = str(access.email) || 'someone'

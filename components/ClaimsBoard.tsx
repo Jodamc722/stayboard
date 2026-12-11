@@ -22,6 +22,8 @@ import {
 import { ClaimPolicyPanel } from '@/components/ClaimPolicy'
 import { HkDamageQueue } from '@/components/HkDamageQueue'
 import { PayablesReport } from '@/components/ClaimsPayablesReport'
+import { SummaryLine } from '@/components/SummaryLine'
+import { sectionOf, sectionCounts, nextFor, lacksReceipt } from '@/lib/claims-next'
 
 type Board = { ok: boolean; today: string; claims: Claim[]; totals: { open: number; sought: number; recovered: number }; canClose?: boolean; error?: string }
 type Match = {
@@ -64,7 +66,8 @@ function DeadlineChip({ claim }: { claim: Claim }) {
   const d = daysUntil(target)
   if (u === 'none') {
     if (!target) return null
-    return <Tag>Filed</Tag>
+    // deadline_on is the channel's FILING cutoff: once filed it is history, so the row says Filed and the hover says which date it was.
+    return <Tag title={'Filed' + (claim.submitted_on ? ' on ' + claim.submitted_on : '') + (claim.deadline_on ? '. The filing deadline (' + claim.deadline_on + ') no longer applies.' : '.')}>Filed</Tag>
   }
   // THE LEAD FACT (2026-11-09): how long is left to file, in those words.
   const text = d === null ? 'No date'
@@ -244,25 +247,26 @@ export function ClaimsBoard() {
     String(b.paid_on || b.decided_on || b.created_at || '')
       .localeCompare(String(a.paid_on || a.decided_on || a.created_at || ''))), [])
 
+  // ONE SECTION PER OPEN STAGE, IN WORK ORDER (Lighthouse revamp PR 6, 2026-12-10). The header said "41 open" while New
+  // and Pending read "Nothing" and the 41 sat below the HK reports. lib/claims-next sectionOf decides the section, and the
+  // header count is the sum of the same sections, so they always add up. Decided (they answered, nothing recorded yet)
+  // is its own section now, apart from Paid (money recorded, to close out).
   const sec = useMemo(() => {
-    const pick = (...st: string[]) => urgentFirst(rows.filter(c => st.indexOf(String(c.stage || 'draft')) >= 0))
+    const of = (k: string) => urgentFirst(rows.filter(c => sectionOf(c) === k))
     return {
-      // Nobody has worked it yet.
-      new: pick('draft'),
-      // Ours to move: finished and waiting on Jon, or approved and waiting to be filed. Both are a
-      // claim sitting on OUR desk with a clock running, which is why they read as one section.
-      pending: pick('review', 'ready'),
-      // Out of our hands and into the channel's — filed, waiting on their answer.
-      submitted: pick('submitted'),
-      // They answered. Won or partial: verify the payment landed, adjust the owner, close. Denied,
-      // withdrawn, duplicate: close. 'decided' and 'settle' are both this desk's last step.
-      // DENIED IS ITS OWN SECTION, FLAGGED (Jon, 2026-11-06: "denied means not paid — need to flag
-      // and tag it as denied"). Paid (full/partial, or decided with no outcome yet) stays in Paid.
-      settle: pick('decided', 'settle').filter(c => !isNotPaid(c)),
-      denied: pick('decided', 'settle').filter(isNotPaid),
-      closed: newestFirst(rows.filter(c => String(c.stage || 'draft') === 'closed')),
+      new: of('new'),
+      pending: of('pending'),
+      submitted: of('submitted'),
+      decided: of('decided'),
+      settle: of('settle'),
+      denied: of('denied'),
+      closed: newestFirst(rows.filter(c => sectionOf(c) === 'closed')),
     }
   }, [rows, urgentFirst, newestFirst])
+  const counts = useMemo(() => sectionCounts(rows), [rows])
+  const today = data?.today || ''
+  const [asOf, setAsOf] = useState('')
+  useEffect(() => { if (data) setAsOf(new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })) }, [data])
 
   // Closed is the one section that earns tabs, and the tabs are OUTCOMES: paid, partly paid,
   // denied, dropped. "Closed" on its own tells you nothing; how it ended is the whole point.
@@ -287,7 +291,8 @@ export function ClaimsBoard() {
           sit on the tool row under it. Nothing is removed. */}
       <LeanHead title="Claims" icon={<ShieldAlert size={20} className="text-muted" />}>
         {(atRisk.length > 0 || riskOnly) && <Pill tone="roseSolid" onClick={() => setRiskOnly(v => !v)} title={(riskOnly ? 'Showing only these — tap to show every claim. ' : 'Tap to show only these. ') + 'Not filed, and the filing date — or the day before the next guest arrives, when that is sooner — is within 2 days or already past: ' + atRisk.map(c => claimTitle(c)).join(' · ')}>{atRisk.length} aging out{riskOnly ? ' ✕' : ''}</Pill>}
-        <Pill title={'Claims not yet closed' + basis}>{totals.open} open</Pill>
+        <Pill title={'Claims not yet closed' + basis + ': ' + counts.new + ' new · ' + counts.pending + ' pending · ' + counts.submitted + ' submitted · ' + counts.decided + ' decided · ' + counts.settle + ' paid, to close out · ' + counts.denied + ' denied'}>{counts.open} open</Pill>
+        {asOf && <span className="text-[11.5px] text-muted" title="When this board was loaded. Refresh reads it again.">as of {asOf}</span>}
         <span className="hidden sm:contents">
           <Pill title={'Sought: asked for on every live claim plus the ones that were paid; withdrawn, duplicate and closed-denied claims are left out. Recovered: money actually received, on claims marked paid in full or in part. Win: ' + (totals.paid + totals.denied ? totals.paid + ' paid (in full or in part) of ' + (totals.paid + totals.denied) + ' the channel answered; withdrawn and duplicate claims are not counted' : 'nothing decided yet') + basis}>{money0(totals.sought)} sought · {money0(totals.recovered)} recovered{winRate === null ? '' : ' · ' + winRate + '% win'}</Pill>
         </span>
@@ -331,6 +336,7 @@ export function ClaimsBoard() {
       {showReport && <PayablesReport claims={all} onClose={() => setShowReport(false)} />}
       {showTrash && <TrashDrawer kind="claim" onRestored={load} onClose={() => setShowTrash(false)} />}
 
+      <SummaryLine src="/api/claims/summary" />
       {loading && !data && <LeanEmpty>Loading claims…</LeanEmpty>}
 
       {data && all.length === 0 && <LeanEmpty>No claims yet — start one from the reservation with <b>New claim</b>.</LeanEmpty>}
@@ -346,20 +352,22 @@ export function ClaimsBoard() {
           search shows, so typing in the search box never makes it reload. */}
       <MergeCtx.Provider value={{ on: mergeOn, picked, toggle: togglePick, dups, start: startMerge }}>
         <div className={'space-y-5 ' + (showBoard ? '' : 'mt-5')}>
-          {showBoard && <Section title="New" blurb="Started, nobody has worked it yet" rows={sec.new} stageTag={false}
-            empty="Nothing new." onDelete={removeClaim} onOpen={setOpenId} onMoved={load} canClose={canClose} />}
-          {showBoard && <Section title="Pending" blurb="On our desk — waiting on approval, or approved and waiting to be filed" rows={sec.pending}
-            empty="Nothing waiting on us." onDelete={removeClaim} onOpen={setOpenId} onMoved={load} canClose={canClose} />}
+          {showBoard && <Section title="New" blurb="Started, nobody has worked it yet" rows={sec.new} stageTag={false} today={today}
+            onDelete={removeClaim} onOpen={setOpenId} onMoved={load} canClose={canClose} />}
+          {showBoard && <Section title="Pending" blurb="On our desk: waiting on approval, or approved and waiting to be filed" rows={sec.pending} today={today}
+            onDelete={removeClaim} onOpen={setOpenId} onMoved={load} canClose={canClose} />}
+          {showBoard && <Section title="Submitted" blurb="Waiting on the channel. When they pay, Mark paid with the amount and the date; or Denied" rows={sec.submitted} stageTag={false} today={today}
+            onDelete={removeClaim} onOpen={setOpenId} onMoved={load} canClose={canClose} />}
+          {showBoard && <Section title="Decided" blurb="The channel answered: record what they paid, or close it" rows={sec.decided} stageTag={false} today={today}
+            onDelete={removeClaim} onOpen={setOpenId} onMoved={load} canClose={canClose} />}
+          {showBoard && <Section title="Paid, to close out" blurb={'Each row shows what was paid and when. Click it to change. ' + (canClose ? 'Tick money in and owner adjusted, then close.' : 'Accounting, the GM or Admin closes it out.')} rows={sec.settle} moneyOf="paid" stageTag={false} today={today}
+            onDelete={removeClaim} onOpen={setOpenId} onMoved={load} canClose={canClose} />}
+          {showBoard && <Section title="🚩 Denied, not paid" blurb={'The channel said no, nothing received. ' + (canClose ? 'Close it out.' : 'Accounting, the GM or Admin closes it out.')} rows={sec.denied} today={today}
+            onDelete={removeClaim} onOpen={setOpenId} onMoved={load} canClose={canClose} />}
 
-          {/* HK DAMAGE REPORTS (Jon, 2026-10-07) — new reports from #vr-hkdamagereports, to autofill or close. */}
+          {/* TO REVIEW (PR 6): the HK damage reports from #vr-hkdamagereports, with their own count, under the claims and not
+              part of the open count. Stays mounted in one place, so typing in the search never reloads it. */}
           <HkDamageQueue onOpenClaim={setOpenId} onClaimsChanged={load} focusId={hkFocus} />
-
-          {showBoard && <Section title="Submitted" blurb="Waiting on the channel — when they pay, Mark paid with the amount and the date; or Denied" rows={sec.submitted} stageTag={false}
-            empty="Nothing with a channel right now." onDelete={removeClaim} onOpen={setOpenId} onMoved={load} canClose={canClose} />}
-          {showBoard && <Section title="Paid — to close out" blurb={'Each row shows what was paid and when — click it to change. ' + (canClose ? 'Tick money in and owner adjusted, then close.' : 'Accounting, the GM or Admin closes it out.')} rows={sec.settle} moneyOf="paid"
-            empty="Nothing waiting to be closed out." onDelete={removeClaim} onOpen={setOpenId} onMoved={load} canClose={canClose} />}
-          {showBoard && <Section title="🚩 Denied — not paid" blurb={'The channel said no — nothing received. ' + (canClose ? 'Close it out.' : 'Accounting, the GM or Admin closes it out.')} rows={sec.denied}
-            empty="No denied claims waiting to be closed." onDelete={removeClaim} onOpen={setOpenId} onMoved={load} canClose={canClose} />}
 
           {/* CLOSED — the one section behind tabs, and the tabs are how it ended. */}
           {showBoard && <section>
@@ -449,8 +457,8 @@ export function ClaimsBoard() {
  * the difference between whose move it is. An empty section still prints, because a board that
  * hides its empty lanes makes you wonder whether you filtered them away.
  */
-function Section({ title, blurb, rows, empty, onDelete, onOpen, onMoved, moneyOf = 'sought', canClose, stageTag = true }: {
-  title: string; blurb: string; rows: Claim[]; empty: string; canClose: boolean
+function Section({ title, blurb, rows, today, onDelete, onOpen, onMoved, moneyOf = 'sought', canClose, stageTag = true }: {
+  title: string; blurb: string; rows: Claim[]; today: string; canClose: boolean
   /** Off where the section holds ONE stage (New, Submitted): the tag only repeated the heading. */
   stageTag?: boolean
   onDelete: (id: string) => Promise<string | null>; onOpen: (id: string) => void; onMoved: () => void
@@ -464,15 +472,17 @@ function Section({ title, blurb, rows, empty, onDelete, onOpen, onMoved, moneyOf
     <section>
       <div className="flex items-baseline gap-2 flex-wrap px-1 mb-1.5">
         <h2 className="text-[13px] font-bold text-ink">{title}</h2>
-        <span className="text-[12px] text-muted">{rows.length ? rows.length + ' claim' + (rows.length === 1 ? '' : 's') + ' · ' + blurb : blurb}</span>
+        <span className={'text-[12px] font-semibold tabular-nums ' + (rows.length ? 'text-ink' : 'text-muted')}>{rows.length}</span>
+        <span className="text-[12px] text-muted">{blurb}</span>
         {/* CLEAN-UP (Jon, 2026-11-20): totals in whole dollars and plain — colour is for what needs doing. */}
         {moneyOf === 'sought' && sought > 0 && <Pill title="Total sought in this section">{money0(sought)}</Pill>}
         {moneyOf === 'paid' && paid > 0 && <Pill title="Awarded across this section — amount actually paid, as recorded on each claim">{money0(paid)} received</Pill>}
         {moneyOf === 'paid' && settling > 0 && <Pill tone="amber" title="Paid claims with a step still open: money not yet verified in the account, or the owner statement not yet adjusted">{settling} to finish</Pill>}
       </div>
-      {rows.length === 0 ? <LeanEmpty>{empty}</LeanEmpty> : (
+      {/* An empty section keeps its heading and its 0 (so the sections still add up to the header) but no "Nothing" box. */}
+      {rows.length > 0 && (
         <LeanList>
-          {rows.map(c => <ClaimRow key={c.id} claim={c} showStage={stageTag} canClose={canClose} onDelete={() => onDelete(c.id)} onOpen={() => onOpen(c.id)} onMoved={onMoved} />)}
+          {rows.map(c => <ClaimRow key={c.id} claim={c} showStage={stageTag} canClose={canClose} today={today} onDelete={() => onDelete(c.id)} onOpen={() => onOpen(c.id)} onMoved={onMoved} />)}
         </LeanList>
       )}
     </section>
@@ -519,7 +529,7 @@ function ClaimDrawer({ id, onClose, onChanged }: { id: string; onClose: () => vo
   )
 }
 
-function ClaimRow({ claim, showStage, canClose, onDelete, onOpen, onMoved }: { claim: Claim; showStage: boolean; canClose: boolean; onDelete: () => Promise<string | null>; onOpen: () => void; onMoved: () => void }) {
+function ClaimRow({ claim, showStage, canClose, today, onDelete, onOpen, onMoved }: { claim: Claim; showStage: boolean; canClose: boolean; today?: string; onDelete: () => Promise<string | null>; onOpen: () => void; onMoved: () => void }) {
   const [moving, setMoving] = useState(false)
   const [moveErr, setMoveErr] = useState('')
   const rev = reviewerOf(claim)
@@ -604,6 +614,8 @@ function ClaimRow({ claim, showStage, canClose, onDelete, onOpen, onMoved }: { c
   // WHAT IS STOPPING THIS ONE BEING FILED — the first open evidence gate, named on the row.
   const unfiled = stage === 'draft' || stage === 'review' || stage === 'ready'
   const miss = unfiled ? firstMissing(claim, items) : null
+  // NEXT: on every open claim (Lighthouse revamp PR 6). Rules only, lib/claims-next nextFor.
+  const next = today && stage !== 'closed' ? nextFor(claim, today, miss ? miss.short : null) : null
   return (
     <li className={'group ' + (claim.outcome === 'denied' ? 'bg-rose-50/70 border-l-4 border-l-rose-500' : u === 'expired' ? 'bg-rose-50/60' : u === 'critical' ? 'bg-rose-50/30' : '')}>
       {/* PHONE (2026-11-09): the row wraps — the claim takes the first line, its controls the second.
@@ -624,6 +636,7 @@ function ClaimRow({ claim, showStage, canClose, onDelete, onOpen, onMoved }: { c
             {!unfiled && <HardChip claim={claim} />}
             {!(unfiled && turnoverDrives(claim)) && <TurnoverChip claim={claim} />}
             {miss && miss.key !== 'called' && <Tag tone="amber" title={'Before it can be filed: ' + gates.filter(g => !g.ok).map(g => g.label).join(' · ') + ' — open the claim to add it'}>Needs {miss.short}{miss.more ? ' +' + miss.more : ''}</Tag>}
+            {stage !== 'closed' && lacksReceipt(items) && <Tag tone="amber" title="An item on this claim has no receipt on file. Channels want the real invoice and proof we paid it.">No receipt</Tag>}
             {claim.channel && <Tag>{claim.channel}</Tag>}
             {claim.waiting_on && stage === 'submitted' && <Tag tone="sky">{claim.waiting_on === 'escalated' ? 'Escalated' : claim.waiting_on === 'guest' ? 'Awaiting guest' : 'Awaiting channel'}</Tag>}
             {claim.outcome && !(settling && (claim.outcome === 'won' || claim.outcome === 'partial')) && (
@@ -636,6 +649,7 @@ function ClaimRow({ claim, showStage, canClose, onDelete, onOpen, onMoved }: { c
             {claim.payment_verified === true && claim.owner_adjusted !== true && stage === 'settle' && <Tag tone="amber" title="Paid — owner statement still to adjust">Adjust owner</Tag>}
             {settling && !canClose && <Tag tone="slate" title="Only Accounting, the GM or Admin can close a claim"><Lock size={10} className="inline -mt-0.5" /> Accounting closes</Tag>}
           </div>
+          {next && next.text && <div className={'mt-0.5 text-[12px] ' + (next.tone === 'rose' ? 'text-rose-700' : next.tone === 'amber' ? 'text-amber-800' : 'text-muted')}><span className="font-semibold">Next:</span> {next.text}</div>}
         </button>
         {!mg.on && mg.dups[claim.id] && (
           <button onClick={() => mg.start(mg.dups[claim.id])} title="More than one live claim is open against this reservation. Tap to tick them for a merge — you choose which one to keep, and nothing merges until you confirm."

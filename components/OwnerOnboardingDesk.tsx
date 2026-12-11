@@ -7,8 +7,9 @@
 import { BookingLinksAdmin, OwnerBookingLinks } from '@/components/BookingLinksAdmin'
 import { remindState, REMIND_LABEL } from '@/lib/owner-onboard-remind'
 import { AddressInput } from './AddressInput'
+import { readRow, chipOf, chipCounts, pendingOf, type Chip, type Read, type Pending } from '@/lib/owner-onboard-next'
 import { unitListing, matchUnits, type UnitMatch } from '@/lib/owner-onboard-listings'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Plus, Loader2, Copy, Check, Mail, Phone, MessageSquare, ExternalLink, FileUp, Download, Send, Lock, Printer, Search, Archive, Clock, ChevronDown } from 'lucide-react'
 import { OO_STEPS, OO_BEDS, OO_APPLIANCES, OO_APPLIANCE_LABEL, DEFAULT_GM, DEFAULT_SALES, DEFAULT_HOME, OO_DECISIONS, stockOf, orderTierLabel, linenLines, introEmail, stepLabel, daysToLive, liveLabel, liveIn, feeLabel, byLiveDate, DEFAULT_FEE, type OOIndexRow, type OOItem, type OOStepStatus, type OOHome, type OOTrack } from '@/lib/owner-onboard'
 
@@ -31,7 +32,7 @@ function trackChips(t: OOTrack): TrackChip[] {
   const all = (n: number) => n >= t.owners
   const part = (n: number) => (t.owners > 1 ? `${n}/${t.owners}` : '')
   return [
-    { key: 'intro', name: 'Intro email', tone: t.intro ? 'ok' : 'no', detail: shortDay(t.intro), tip: t.intro ? 'Introductory email sent ' + shortDay(t.intro) : 'Introductory email not marked as sent' },
+    { key: 'intro', name: 'Intro email', tone: t.intro ? 'ok' : 'no', detail: shortDay(t.intro || t.introDraft || ''), tip: t.intro ? 'Introductory email sent ' + shortDay(t.intro) : t.introDraft ? 'Welcome email drafted for Jon to approve ' + shortDay(t.introDraft) : 'Introductory email not marked as sent' },
     { key: 'portal', name: 'Portal email', tone: all(t.invited) ? 'ok' : t.invited ? 'wait' : 'no', detail: all(t.invited) ? shortDay(t.invitedAt) : t.invited ? part(t.invited) : '', tip: all(t.invited) ? 'Owner-portal email sent ' + shortDay(t.invitedAt) : t.invited ? `Owner-portal email sent to ${t.invited} of ${t.owners} owners` : 'Owner-portal email not sent (Send invite)' },
     { key: 'signin', name: 'Signed in', tone: all(t.signedIn) ? 'ok' : t.signedIn || t.invited ? 'wait' : 'no', detail: all(t.signedIn) ? shortDay(t.seenAt) : t.signedIn ? part(t.signedIn) : '', tip: all(t.signedIn) ? 'Signed in to the portal, last ' + shortDay(t.seenAt) : t.signedIn ? `${t.signedIn} of ${t.owners} owners have signed in` : t.invited ? 'Portal email sent, not signed in yet' : 'Not signed in' },
     { key: 'home', name: 'Home', tone: t.home ? 'ok' : 'no', detail: '', tip: t.home ? 'Home details are in' : 'Home details not filled in yet' },
@@ -39,13 +40,6 @@ function trackChips(t: OOTrack): TrackChip[] {
     { key: 'w9', name: 'W-9', tone: t.w9 === 'na' ? 'na' : t.w9 ? 'ok' : 'no', detail: '', tip: t.w9 === 'na' ? 'Not asked on this link' : t.w9 ? 'W-9 received' : 'W-9 not received' },
     { key: 'ach', name: 'ACH', tone: t.ach === 'na' ? 'na' : t.ach ? 'ok' : 'no', detail: '', tip: t.ach === 'na' ? 'Not asked on this link' : t.ach ? 'ACH authorization received' : 'ACH authorization not received' },
   ]
-}
-const TRACK_COLS = ['Intro email', 'Portal email', 'Signed in', 'Home', 'Inventory', 'W-9', 'ACH']
-/** One cell of the list: a tick, a count or clock, or a dash. */
-function TrackMark({ c }: { c: TrackChip }) {
-  if (c.tone === 'ok') return <Check size={15} className="inline text-emerald-600" aria-label={c.tip} />
-  if (c.tone === 'wait') return /^\d/.test(c.detail) ? <span className="text-[12px] font-semibold text-[#8C6D3A] tabular-nums">{c.detail}</span> : <Clock size={13} className="inline text-[#8C6D3A]" aria-label={c.tip} />
-  return <span className="text-muted/50">{c.tone === 'na' ? '' : '–'}</span>
 }
 /** The owner's page: one line of plain words. */
 function TrackRow({ t }: { t: OOTrack }) {
@@ -61,20 +55,42 @@ function TrackRow({ t }: { t: OOTrack }) {
   )
 }
 const TRACK_TONE = { ok: 'bg-app text-ink border-line', no: 'bg-app text-muted border-line' }
-/** What the list can be narrowed to: the things still outstanding. */
-const TRACK_FILTERS: { key: string; label: string; hit: (t: OOTrack) => boolean; /** reads the whole row, not just the owner's status */ row?: (l: OOIndexRow) => boolean }[] = [
-  { key: 'live', label: 'No live date', hit: () => false, row: l => !l.liveDate && l.stage !== 'Live' },
-  { key: 'agree', label: 'No agreement', hit: () => false, row: l => !l.agreement },
-  { key: 'portal', label: 'Portal email not sent', hit: t => t.invited < t.owners },
-  { key: 'signin', label: 'Not signed in', hit: t => t.signedIn < t.owners },
-  { key: 'inventory', label: 'Inventory not finished', hit: t => t.inventory !== 'na' && t.inventory !== 'done' },
-  { key: 'paper', label: 'W-9 or ACH missing', hit: t => t.w9 === false || t.ach === false },
-]
-
 function copyText(t: string, done: () => void) {
   const fb = () => { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand('copy') } catch { /* */ } a.remove(); done() }
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(t).then(done).catch(fb); else fb()
 }
+/* WHAT'S PENDING ON HOVER (Jon, 2026-12-10: "I should be able to hover over name and see whats pending"). Hover or
+   keyboard focus shows it; a tap pins it (phones). Fixed-position so the table's scroll box doesn't clip it. Read-only. */
+function OwnerPendingName({ name, p, open, onToggle }: { name: string; p: Pending; open: boolean; onToggle: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null)
+  const [hover, setHover] = useState(false)
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
+  const show = hover || open
+  useEffect(() => {
+    if (!show || !ref.current) return
+    const r = ref.current.getBoundingClientRect()
+    setPos({ top: Math.min(r.bottom + 6, window.innerHeight - 40), left: Math.max(8, Math.min(r.left, window.innerWidth - 300)) })
+  }, [show])
+  return (
+    <span className="inline-block">
+      <button ref={ref} type="button" aria-expanded={show} onClick={e => { e.stopPropagation(); onToggle() }}
+        onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} onFocus={() => setHover(true)} onBlur={() => setHover(false)}
+        className="text-left font-semibold text-ink underline decoration-dotted decoration-line underline-offset-4 hover:decoration-ink">{name}</button>
+      {show && pos ? (
+        <span role="tooltip" onClick={e => e.stopPropagation()} style={{ position: 'fixed', top: pos.top, left: pos.left }}
+          className="z-50 block w-[288px] rounded-xl border border-line bg-white p-3 shadow-soft text-left font-normal cursor-default">
+          <span className="block text-[11px] uppercase tracking-[0.12em] text-muted font-semibold mb-1.5">{p.open.length ? 'Pending' : 'Nothing pending'}</span>
+          {p.open.map(i => (
+            <span key={i.label} className="flex items-baseline justify-between gap-3 py-0.5 text-[12.5px]"><span className="text-ink">{i.label}</span><span className="text-muted text-right">{i.state}</span></span>
+          ))}
+          {p.reminder ? <span className="block mt-1.5 pt-1.5 border-t border-line text-[12px] text-muted">{p.reminder}</span> : null}
+          {p.done ? <span className="block mt-1 text-[11.5px] text-emerald-700">{p.done} done</span> : null}
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
 function CopyBtn({ text, label, small }: { text: string; label: string; small?: boolean }) {
   const [ok, setOk] = useState(false)
   return <button type="button" onClick={() => copyText(text, () => { setOk(true); setTimeout(() => setOk(false), 1600) })} className={'inline-flex items-center gap-1.5 rounded-xl border border-line bg-white font-semibold text-ink hover:bg-app ' + (small ? 'px-2.5 py-1 text-[12px]' : 'px-3 py-2 text-[13px]')}>{ok ? <Check size={13} /> : <Copy size={13} />} {ok ? 'Copied' : label}</button>
@@ -511,28 +527,29 @@ function OrderList({ rec, units, onRec }: { rec: Any; units: string[]; onRec: (r
 
 // ── the introductory email, ready to copy ──
 function IntroEmail({ rec, onRec }: { rec: Any; onRec?: (r: Any) => void }) {
-  const [from, setFrom] = useState<'sales' | 'gm'>(rec.custom.from || 'sales')
+  // FROM JON ONLY (Jon, 2026-12-11: "remove the part that says send email from nick… email comes from me only")
+  const from = 'gm' as const
   const to = rec.custom.ownerEmail || ''
   const [team, setTeam] = useState<string[]>([])
-  useEffect(() => { fetch('/api/owner-onboarding/settings').then(r => r.json()).then(d => setTeam(d?.settings?.teamCc || [])).catch(() => {}) }, [])
-  const cc = Array.from(new Set([from === 'sales' ? rec.custom.gm.email : '', ...team].filter(Boolean))).join(', ')
+  useEffect(() => { fetch('/api/owner-onboarding/settings').then(r => r.json()).then(d => setTeam(d?.settings?.welcomeCc || [])).catch(() => {}) }, [])
+  const gmMail = String(rec.custom.gm.email || '').toLowerCase()
+  const cc = Array.from(new Set(team.map(x => x.toLowerCase()).filter(x => x && x !== gmMail && x !== to.toLowerCase()))).join(', ')
   // It leaves from a person's own mailbox, so Lighthouse cannot see it go: opening it in email marks it sent, and it can be set by hand.
   const intro = rec.intro as { at: string; by: string } | null | undefined
-  // SEND IT FROM HERE (Jon, 2026-11-20: "If from Nick it should send from Nick's email"): the email leaves from the
-  // connected Gmail of the person it is written from, whoever presses Send.
+  // SEND IT FROM HERE: the email leaves from the GM's connected Gmail, whoever presses Send.
   const [boxes, setBoxes] = useState<Any>(null); const [sending, setSending] = useState(false); const [ask, setAsk] = useState(false); const [note, setNote] = useState('')
-  useEffect(() => { fetch(`/api/owner-onboarding/${rec.code}/intro-send`, { cache: 'no-store' }).then(r => r.json()).then(d => setBoxes(d?.ok ? d : null)).catch(() => {}) }, [rec.code, rec.custom.sales.email, rec.custom.gm.email])
+  useEffect(() => { fetch(`/api/owner-onboarding/${rec.code}/intro-send`, { cache: 'no-store' }).then(r => r.json()).then(d => setBoxes(d?.ok ? d : null)).catch(() => {}) }, [rec.code, rec.custom.gm.email])
   const box = boxes ? boxes[from] : null
-  const e = introEmail({ ...rec, custom: { ...rec.custom, from } }, ownerLink(rec.code), boxes?.introCall ? origin() + '/book/intro-call?o=' + rec.code : '')
+  const e = introEmail({ ...rec, custom: { ...rec.custom, from } }, ownerLink(rec.code), boxes?.introCall ? origin() + '/book/intro-call?o=' + rec.code : '', !!cc)
   // SIGNED BY ONE PERSON, SENT BY THAT PERSON (Jon, 2026-11-20: "It should never allow me to send an email signed off
   // as Nick from my email and vice versa"). When the email is written from someone else there is no Copy and no Open
   // in my email: it can only leave from their mailbox, with Send, or they send it themselves.
   const notMine = !box?.mine
-  const first = String(box?.name || '').split(' ')[0] || (from === 'sales' ? 'sales' : 'the GM')
+  const first = String(box?.name || '').split(' ')[0] || 'the GM'
   const whose = box?.mine ? 'my' : first + '’s'
   async function sendNow() {
     setSending(true); setNote('')
-    const d = await fetch(`/api/owner-onboarding/${rec.code}/intro-send`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from }) }).then(r => r.json()).catch(() => null)
+    const d = await fetch(`/api/owner-onboarding/${rec.code}/intro-send`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(r => r.json()).catch(() => null)
     setSending(false); setAsk(false)
     if (d?.ok) { if (d.record && onRec) onRec(d.record); setNote('Sent from ' + (d.sentFrom || box?.email) + ' to ' + d.to + (d.cc?.length ? ', copying ' + d.cc.join(', ') : '') + '.') } else setNote(d?.error || 'Not sent. Try again.')
   }
@@ -544,11 +561,14 @@ function IntroEmail({ rec, onRec }: { rec: Any; onRec?: (r: Any) => void }) {
     <section className={card}>
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <h2 className="font-serif text-[22px] leading-none text-ink">Introductory email</h2>
-        <span className={'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[12px] font-semibold mr-auto ' + (intro ? TRACK_TONE.ok : TRACK_TONE.no)}>{intro ? <Check size={12} className="text-emerald-600" /> : null}{intro ? 'Sent ' + shortDay(intro.at) + (intro.by ? ' by ' + intro.by.split('@')[0] : '') : 'Not sent yet'}</span>
-        <div className="inline-flex rounded-full bg-app p-0.5 text-[12px] font-semibold">
-          {(['sales', 'gm'] as const).map(k => <button key={k} type="button" onClick={() => setFrom(k)} className={'rounded-full px-3 py-1 ' + (from === k ? 'bg-white text-ink shadow-sm' : 'text-muted')}>From {k === 'sales' ? (rec.custom.sales.name.split(' ')[0] || 'sales') : (rec.custom.gm.name.split(' ')[0] || 'the GM')}</button>)}
-        </div>
+        <span className={'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[12px] font-semibold mr-auto ' + (intro ? TRACK_TONE.ok : TRACK_TONE.no)}>{intro ? <Check size={12} className="text-emerald-600" /> : null}{intro ? 'Sent ' + shortDay(intro.at) + (intro.by ? ' by ' + intro.by.split('@')[0] : '') : rec.introDraft ? 'Drafted for Jon ' + shortDay(rec.introDraft.at) + ', waiting for his OK' : 'Not sent yet'}</span>
       </div>
+      {rec.intakeReview?.lines?.length ? (
+        <div className={'mb-3 rounded-xl border px-3 py-2 text-[12.5px] leading-relaxed ' + (rec.intakeReview.held ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-line bg-app text-ink')}>
+          <p className="font-semibold">{rec.intakeReview.held ? 'Held by the intake review: check these before sending' : 'The intake review noticed'}</p>
+          <ul className="mt-1 list-disc pl-5">{rec.intakeReview.lines.map((l: string, i: number) => <li key={i}>{l}</li>)}</ul>
+        </div>
+      ) : null}
       <p className={lab}>To</p><p className="text-[13.5px] text-ink">{to || <span className="text-muted">Add the owner’s email above</span>}</p>
       {cc ? <><p className={lab + ' mt-3'}>Cc</p><div className="flex flex-wrap items-center gap-2"><p className="text-[13px] text-ink mr-auto break-all">{cc}</p><CopyBtn text={cc} label="Copy cc" small /></div></> : null}
       <p className={lab + ' mt-3'}>Subject</p>
@@ -567,7 +587,7 @@ function IntroEmail({ rec, onRec }: { rec: Any; onRec?: (r: Any) => void }) {
       </div>
       {note ? <p className="text-[12.5px] text-ink mt-2">{note}</p> : null}
       <p className="text-[11.5px] text-muted mt-2">{notMine
-        ? <>This email is signed by {first}, so it can only leave from {first}’s mailbox{box?.email ? ' (' + box.email + ')' : ''}. {box?.ready ? 'Send sends it from there now and marks it sent.' : <>{first} has not connected Google yet. {first} connects it on their Account page, or signs in and sends it. To send it as yourself, switch who it is from above.</>}</>
+        ? <>This email is signed by {first}, so it can only leave from {first}’s mailbox{box?.email ? ' (' + box.email + ')' : ''}. {box?.ready ? 'Send sends it from there now and marks it sent.' : <>{first} has not connected Google yet. {first} connects it on their Account page, or signs in and sends it.</>}</>
         : box?.ready ? <>Send from my Gmail sends it now from {box.email} and marks it sent. Or copy it, or open it in your own email; if you copied it, press Mark as sent.</>
         : <><a href="/account" className="underline font-semibold text-ink">Connect your Google account</a> to send this from Lighthouse in one click. Or copy it, or open it in your own email; if you copied it, press Mark as sent.</>}</p>
     </section>
@@ -720,12 +740,17 @@ export function OwnerOnboardingDesk() {
   const [links, setLinks] = useState<OOIndexRow[] | null>(null)
   const [q, setQ] = useState('')
   const [showArch, setShowArch] = useState(false)
-  const [flt, setFlt] = useState('')
+  // FILTER CHIPS (revamp PR 4): Needs us (default) · Waiting on owner · Live · All.
+  const [chip, setChip] = useState<Chip>('us')
+  const [bookOpen, setBookOpen] = useState(false)
+  const [peek, setPeek] = useState<string | null>(null)   // tapped owner name (mobile): its pending card stays open
+  const [sum, setSum] = useState<{ text: string; at: string } | null>(null)
+  useEffect(() => { fetch('/api/owner-onboarding/summary').then(r => r.json()).then(j => { if (j?.ok && j.text) setSum({ text: j.text, at: j.at }) }).catch(() => { /* the list never waits on it */ }) }, [])
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [made, setMade] = useState<Any>(null)
-  const [f, setF] = useState<Any>({ owners: [], ownerName: '', ownerEmail: '', ownerPhone: '', property: '', listingId: '', unitLabel: '', from: 'sales', greeting: '', gm: { ...DEFAULT_GM }, sales: { ...DEFAULT_SALES }, askSupplies: true, askLinen: true, askPayout: true, prefill: false, home: { ...DEFAULT_HOME }, teamNotes: '', liveDate: '', noLive: false, fee: '', noAgree: false, llc: '', address: '', terms: '' })
+  const [f, setF] = useState<Any>({ owners: [], ownerName: '', ownerEmail: '', ownerPhone: '', property: '', listingId: '', unitLabel: '', from: 'gm', greeting: '', gm: { ...DEFAULT_GM }, sales: { ...DEFAULT_SALES }, askSupplies: true, askLinen: true, askPayout: true, prefill: false, home: { ...DEFAULT_HOME }, teamNotes: '', liveDate: '', noLive: false, fee: '', noAgree: false, llc: '', address: '', terms: '' })
   const [sort, setSort] = useState<'live' | 'updated'>('live')
   const agree = useRef<HTMLInputElement>(null)
   const [agreeFile, setAgreeFile] = useState<File | null>(null)
@@ -763,9 +788,15 @@ export function OwnerOnboardingDesk() {
   }
 
   const inScope = (links || []).filter(l => (showArch || !l.archived) && (!q.trim() || (l.ownerName + ' ' + l.property + ' ' + l.unitLabel).toLowerCase().includes(q.trim().toLowerCase())))
-  const fHit = TRACK_FILTERS.find(x => x.key === flt)
-  const shown0 = fHit ? inScope.filter(l => fHit.row ? fHit.row(l) : !!l.track && fHit.hit(l.track)) : inScope
-  const shown = sort === 'live' ? [...shown0].sort(byLiveDate) : shown0
+  // FIVE COLUMNS (revamp PR 4): Owner · Home · Status · Progress · Next step, from lib/owner-onboard-next (rules, tested).
+  const todayYmd = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+  const nowMs = Date.now()
+  const reads: Read[] = inScope.map(l => readRow(l as Any, todayYmd, nowMs))
+  const counts = chipCounts(reads)
+  const shown0 = reads.filter(x => chip === 'all' || chipOf(x) === chip)
+  const shown = sort === 'live' ? [...shown0].sort((a, b) => byLiveDate(a.row as Any, b.row as Any)) : shown0
+  const CHIPS: { key: Chip; label: string }[] = [{ key: 'us', label: 'Needs us' }, { key: 'owner', label: 'Waiting on owner' }, { key: 'live', label: 'Live' }, { key: 'all', label: 'All' }]
+  const toneOf = (k: string) => (k === 'late' ? 'text-red-700 font-semibold' : k === 'live' ? 'text-emerald-700' : k === 'waiting' ? 'text-[#8C6D3A]' : 'text-muted')
   const P = (k: 'gm' | 'sales', key: string, label: string) => <label className="block"><span className={lab}>{label}</span><input value={f[k][key]} onChange={e => setF({ ...f, [k]: { ...f[k], [key]: e.target.value } })} className={field} /></label>
 
   return (
@@ -776,10 +807,12 @@ export function OwnerOnboardingDesk() {
           <h1 className="font-serif text-[40px] leading-none text-ink mt-1">Owner onboarding</h1>
           <p className="text-[13.5px] text-muted mt-2 max-w-[70ch]">One link per owner. They tell us about the home, tick the supplies it already has, and send their W-9 and bank details securely; the team gets a report and a timeline to work from, before anyone visits.</p>
         </div>
+        {/* The booking-links card folds into this button (revamp PR 4); it opens in place. */}
+        <button type="button" onClick={() => setBookOpen(o => !o)} aria-expanded={bookOpen} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-4 py-2.5 text-[13.5px] font-semibold text-ink">Booking links <ChevronDown size={14} className={bookOpen ? 'rotate-180 transition-transform' : 'transition-transform'} /></button>
         <button type="button" onClick={() => { setCreating(c => !c); setMade(null) }} className="inline-flex items-center gap-1.5 rounded-xl bg-ink text-white px-4 py-2.5 text-[13.5px] font-semibold"><Plus size={15} /> New owner link</button>
       </header>
 
-      <BookingLinksAdmin />
+      {bookOpen ? <BookingLinksAdmin /> : null}
       {made ? (
         <div className="space-y-4 mb-8">
           <section className={card + ' border-emerald-300 bg-emerald-50/40'}>
@@ -827,10 +860,8 @@ export function OwnerOnboardingDesk() {
           </div>
           <label className="block"><span className={lab}>Special terms on the agreement (optional)</span><textarea rows={2} value={f.terms} onChange={e => setF({ ...f, terms: e.target.value })} placeholder="e.g. Refunds up to $150 per stay without asking; repairs over $250 need notice; 30 owner nights a year." className={field} /><span className="block text-[11.5px] text-muted mt-1">Goes to the team and accounting with the owner’s details. The owner never sees it.</span></label>
           <div>
-            <p className={lab}>The introductory email comes from</p>
-            <div className="inline-flex rounded-full bg-app p-0.5 text-[12.5px] font-semibold mt-1">{(['sales', 'gm'] as const).map(k => <button key={k} type="button" onClick={() => setF({ ...f, from: k })} className={'rounded-full px-4 py-1.5 ' + (f.from === k ? 'bg-white text-ink shadow-sm' : 'text-muted')}>{k === 'sales' ? 'Sales, introducing the GM' : 'The GM'}</button>)}</div>
-            <div className="grid gap-3 sm:grid-cols-4 mt-3">{P('gm', 'name', 'GM name')}{P('gm', 'role', 'GM title')}{P('gm', 'phone', 'GM phone')}{P('gm', 'email', 'GM email')}</div>
-            {f.from === 'sales' ? <div className="grid gap-3 sm:grid-cols-4 mt-3">{P('sales', 'name', 'Sales name')}{P('sales', 'role', 'Sales title')}{P('sales', 'phone', 'Sales phone')}{P('sales', 'email', 'Sales email')}</div> : null}
+            <p className={lab}>The welcome email comes from the GM</p>
+            <div className="grid gap-3 sm:grid-cols-4 mt-1">{P('gm', 'name', 'GM name')}{P('gm', 'role', 'GM title')}{P('gm', 'phone', 'GM phone')}{P('gm', 'email', 'GM email')}</div>
           </div>
           <label className="block"><span className={lab}>Welcome line on the owner’s page (optional)</span><textarea rows={2} value={f.greeting} onChange={e => setF({ ...f, greeting: e.target.value })} placeholder="e.g. Welcome to the Elser family. This takes ten minutes and gets your unit ready for photos." className={field} /></label>
           <div className="flex flex-wrap gap-4 text-[13px] text-ink">
@@ -851,33 +882,32 @@ export function OwnerOnboardingDesk() {
         </form>
       ) : null}
 
+      {/* THE SUMMARY ON TOP (revamp PR 4): 2-3 sentences from the same rules as the list, number-guarded, 10 min cache. */}
+      {sum ? <p className="mb-4 rounded-2xl border border-line bg-app px-4 py-3 text-[13.5px] text-ink leading-relaxed">{sum.text}</p> : null}
       <section className="rounded-2xl border border-line bg-white">
         <div className="flex flex-wrap items-center gap-2 p-4 border-b border-line">
           <h2 className="font-serif text-[24px] leading-none text-ink mr-auto">Owners <span className="text-muted text-[15px]">{shown.length}</span></h2>
           <span className="inline-flex rounded-full bg-app p-0.5 text-[12px] font-semibold" title="The order of the list">{([['live', 'By live date'], ['updated', 'Recently updated']] as const).map(([k, l]) => <button key={k} type="button" onClick={() => setSort(k)} className={'rounded-full px-3 py-1 ' + (sort === k ? 'bg-white text-ink shadow-sm' : 'text-muted')}>{l}</button>)}</span>
-          <label className="inline-flex items-center gap-1.5 text-[12.5px] text-muted"><input type="checkbox" checked={showArch} onChange={e => setShowArch(e.target.checked)} /> Archived</label>
+          <label className="inline-flex items-center gap-1.5 text-[12.5px] text-muted" title="Archived links show under All"><input type="checkbox" checked={showArch} onChange={e => { setShowArch(e.target.checked); if (e.target.checked) setChip('all') }} /> Archived</label>
           <label className="flex items-center gap-2 rounded-xl border border-line px-3 py-2 w-full sm:w-64"><Search size={14} className="text-muted" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Find an owner or property" className="w-full min-w-0 text-[13px] bg-transparent outline-none" /></label>
         </div>
         {links && inScope.length ? (
-          <div className="flex flex-wrap items-center gap-1.5 px-4 py-2.5 border-b border-line">
-            <span className={lab + ' mr-1'}>Waiting on</span>
-            {TRACK_FILTERS.map(x => { const n = inScope.filter(l => x.row ? x.row(l) : !!l.track && x.hit(l.track)).length; return <button key={x.key} type="button" onClick={() => setFlt(flt === x.key ? '' : x.key)} className={'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12px] ' + (flt === x.key ? 'bg-ink text-white border-ink font-semibold' : n ? 'bg-white text-ink border-line' : 'bg-white text-muted/60 border-line')}>{x.label}<span className="tabular-nums font-semibold">{n}</span></button> })}
-            {flt ? <button type="button" onClick={() => setFlt('')} className="text-[12.5px] font-semibold text-muted underline ml-1">Show all</button> : null}
+          <div className="flex flex-wrap items-center gap-1.5 px-4 py-2.5 border-b border-line" role="tablist" aria-label="Which owners">
+            {CHIPS.map(c => <button key={c.key} type="button" role="tab" aria-selected={chip === c.key} onClick={() => setChip(c.key)} className={'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12.5px] ' + (chip === c.key ? 'bg-ink text-white border-ink font-semibold' : 'bg-white text-ink border-line')}>{c.label}<span className="tabular-nums font-semibold">{c.key === 'all' ? counts.all + (showArch ? reads.filter(x => x.status.key === 'archived').length : 0) : counts[c.key]}</span></button>)}
           </div>
         ) : null}
-        {!links ? <p className="py-10 text-center text-muted"><Loader2 size={15} className="inline animate-spin" /></p> : !shown.length ? <p className="p-5 text-[13px] text-muted">{flt ? 'Nobody is waiting on that.' : 'No owner links yet. Make the first with “New owner link”.'}</p> : (
-          <div className="overflow-x-auto"><table className="w-full min-w-[1080px] text-[13px]">
-            <thead><tr className="text-left text-[10.5px] uppercase tracking-[0.14em] text-muted border-b border-line"><th className="py-2.5 pl-4 pr-3 font-semibold">Owner</th><th className="pr-3 font-semibold">Property · unit</th><th className="pr-3 font-semibold whitespace-nowrap">Live date</th><th className="pr-3 font-semibold">Where it stands</th>{TRACK_COLS.map(c => <th key={c} className="px-1.5 font-semibold text-center whitespace-nowrap">{c}</th>)}<th className="pr-4 pl-3 font-semibold text-right">Updated</th></tr></thead>
-            <tbody>{shown.map(l => (
-              <tr key={l.code} onClick={() => { window.location.href = '/owner-onboarding/' + l.code }} className="border-b border-line last:border-0 cursor-pointer hover:bg-app">
-                <td className="py-2.5 pl-4 pr-3 font-semibold text-ink">{l.ownerName || '—'}{l.archived ? <span className="ml-1 text-[11px] text-muted">(archived)</span> : null}</td>
-                <td className="pr-3 text-ink">{[l.property, l.unitLabel].filter(Boolean).join(' · ') || <span className="text-muted">—</span>}{(l.units || 0) > 1 ? <span className="ml-1 text-[11px] text-muted">{l.units} units</span> : null}{l.listingId ? <span className="ml-1 text-[10.5px] text-emerald-700 font-semibold">GUESTY</span> : null}{(() => { const ex = [feeLabel(l.fee) ? feeLabel(l.fee) + ' fee' : '', l.agreement ? 'Agreement in' : 'No agreement', l.linen === 'sent' ? 'Linen sent' : l.linen === 'approved' ? 'Linen approved' : '', l.walk === 'done' ? 'Walkthrough done' : l.walk === 'sent' ? 'Walkthrough sent' : l.walk === 'needed' ? 'Walkthrough needed' : '', l.need ? l.need + ' to order' : ''].filter(Boolean).join(' · '); return ex ? <span className="block text-[11.5px] text-muted mt-0.5">{ex}</span> : null })()}</td>
-                <td className="pr-3 whitespace-nowrap">{(() => { const d = daysToLive(l.liveDate); if (d == null) return <span className="text-muted">Not set</span>; const live = l.stage === 'Live'; return <><span className="font-semibold text-ink tabular-nums">{liveLabel(l.liveDate || '')}</span><span className={'block text-[11.5px] mt-0.5 ' + (live ? 'text-muted' : d < 0 ? 'text-red-700 font-semibold' : d <= 14 ? 'text-[#8C6D3A] font-semibold' : 'text-muted')}>{live ? 'live' : d < 0 ? 'passed ' + liveIn(d) : liveIn(d)}</span></> })()}</td>
-                <td className="pr-3"><span className="flex items-center gap-1" title={OO_STEPS.map((s, i) => s.label + ': ' + ({ d: 'done', g: 'in progress', t: 'to do' } as Any)[(l.steps || '')[i] || 't']).join('\n')}>{OO_STEPS.map((s, i) => { const c = (l.steps || '')[i] || 't'; return <i key={s.key} className={'inline-block w-4 h-1.5 rounded-full ' + (c === 'd' ? 'bg-emerald-600' : c === 'g' ? 'bg-[#8C6D3A]' : 'bg-line')} /> })}</span><span className="block text-[12px] text-ink mt-1">{l.stage}{l.callAt ? <span className="text-muted"> · call {new Date(l.callAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span> : null}</span></td>
-                {l.track ? trackChips(l.track).map(c => <td key={c.key} title={c.tip} className="px-1.5 text-center">{<TrackMark c={c} />}</td>) : TRACK_COLS.map(c => <td key={c} />)}
-                <td className="pr-4 pl-3 text-right text-[12px] text-muted whitespace-nowrap">{new Date(l.updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</td>
+        {!links ? <p className="py-10 text-center text-muted"><Loader2 size={15} className="inline animate-spin" /></p> : !shown.length ? <p className="p-5 text-[13px] text-muted">{inScope.length ? (chip === 'us' ? 'Nothing needs us right now.' : chip === 'owner' ? 'Nobody is waiting on an owner.' : 'No owners here.') : 'No owner links yet. Make the first with “New owner link”.'}</p> : (
+          <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-[13px]">
+            <thead><tr className="text-left text-[10.5px] uppercase tracking-[0.14em] text-muted border-b border-line"><th className="py-2.5 pl-4 pr-3 font-semibold">Owner</th><th className="pr-3 font-semibold">Home</th><th className="pr-3 font-semibold">Status</th><th className="pr-3 font-semibold">Progress</th><th className="pr-4 font-semibold">Next step</th></tr></thead>
+            <tbody>{shown.map(x => { const l = x.row as unknown as OOIndexRow; return (<Fragment key={l.code}>
+              <tr onClick={() => { window.location.href = '/owner-onboarding/' + l.code }} className="border-b border-line last:border-0 cursor-pointer hover:bg-app align-top">
+                <td className="py-2.5 pl-4 pr-3 font-semibold text-ink"><OwnerPendingName name={l.ownerName || '—'} p={pendingOf(x.row, nowMs)} open={peek === l.code} onToggle={() => setPeek(v => (v === l.code ? null : l.code))} />{l.archived ? <span className="ml-1 text-[11px] text-muted">(archived)</span> : null}{feeLabel(l.fee) ? <span className="block text-[11.5px] font-normal text-muted mt-0.5">{feeLabel(l.fee)} fee</span> : null}</td>
+                <td className="py-2.5 pr-3 text-ink">{[l.property, l.unitLabel].filter(Boolean).join(' · ') || <span className="text-muted">—</span>}{(l.units || 0) > 1 ? <span className="block text-[11.5px] text-muted mt-0.5">{l.units} units</span> : null}</td>
+                <td className="py-2.5 pr-3 whitespace-nowrap"><span className={'text-[12.5px] ' + toneOf(x.status.key)} title={l.liveDate ? 'Planned live date ' + liveLabel(l.liveDate) : 'No live date set'}>{x.status.label}</span></td>
+                <td className="py-2.5 pr-3 whitespace-nowrap"><span title={x.progress.tip} className="inline-flex items-center gap-2"><span className="inline-block w-14 h-1.5 rounded-full bg-line overflow-hidden"><i className="block h-full bg-emerald-600" style={{ width: Math.round(100 * x.progress.done / x.progress.total) + '%' }} /></span><span className="text-[12.5px] text-ink tabular-nums">{x.progress.label}</span></span></td>
+                <td className="py-2.5 pr-4"><div className="flex items-start gap-2"><span className={'text-[12.5px] min-w-0 ' + (x.next.who === 'us' ? 'text-ink font-semibold' : 'text-muted')}>{x.next.text}</span>{<a href={'/owner-onboarding/' + l.code} onClick={e => e.stopPropagation()} className="ml-auto shrink-0 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:border-ink/40">Open</a>}</div></td>
               </tr>
-            ))}</tbody>
+            </Fragment>) })}</tbody>
           </table></div>
         )}
       </section>
@@ -890,7 +920,7 @@ function HandoffSettings() {
   const [s, setS] = useState<Any>(null)
   const [open, setOpen] = useState(false)
   const [msg, setMsg] = useState('')
-  useEffect(() => { if (open && !s) fetch('/api/owner-onboarding/settings').then(r => r.json()).then(d => d?.ok && setS({ to: d.settings.to.join(', '), cc: d.settings.cc.join(', '), replyTo: d.settings.replyTo, vendorTo: (d.settings.vendorTo || []).join(', '), vendorCc: (d.settings.vendorCc || []).join(', '), teamCc: (d.settings.teamCc || []).join(', '), walkTo: (d.settings.walkTo || []).join(', ') })).catch(() => {}) }, [open, s])
+  useEffect(() => { if (open && !s) fetch('/api/owner-onboarding/settings').then(r => r.json()).then(d => d?.ok && setS({ to: d.settings.to.join(', '), cc: d.settings.cc.join(', '), replyTo: d.settings.replyTo, vendorTo: (d.settings.vendorTo || []).join(', '), vendorCc: (d.settings.vendorCc || []).join(', '), teamCc: (d.settings.teamCc || []).join(', '), walkTo: (d.settings.walkTo || []).join(', '), welcomeCc: (d.settings.welcomeCc || []).join(', ') })).catch(() => {}) }, [open, s])
   return (
     <section className="mt-6 rounded-2xl border border-line bg-white">
       <button type="button" onClick={() => setOpen(o => !o)} className="w-full text-left px-4 py-3 text-[13.5px] font-semibold text-ink">Handoff and vendor emails {open ? '▾' : '▸'} <span className="font-normal text-muted text-[12.5px]">· who gets the paperwork handoff and the linen quote</span></button>
@@ -900,6 +930,7 @@ function HandoffSettings() {
           <label className="block"><span className={lab}>Copy</span><input value={s.cc} onChange={e => setS({ ...s, cc: e.target.value })} className={field} /></label>
           <label className="block"><span className={lab}>Sent from (a connected Google mailbox)</span><input value={s.replyTo} onChange={e => setS({ ...s, replyTo: e.target.value })} className={field} /></label>
           <label className="block sm:col-span-3"><span className={lab}>Copied on every onboarding email</span><input value={s.teamCc} onChange={e => setS({ ...s, teamCc: e.target.value })} className={field} /><span className="block text-[11.5px] text-muted mt-1">Copied on the owner’s invite and order-list emails, the handoff and the linen quote. The owner’s one-time sign-in link goes in a separate email to the owner alone.</span></label>
+          <label className="block sm:col-span-3"><span className={lab}>Copied on the owner’s welcome email</span><input value={s.welcomeCc} onChange={e => setS({ ...s, welcomeCc: e.target.value })} className={field} /><span className="block text-[11.5px] text-muted mt-1">The welcome comes from Jon. The market’s supervisor is added by the unit’s area. Leave it empty to copy no one.</span></label>
           <label className="block sm:col-span-3"><span className={lab}>Who walks a new unit (the walkthrough request goes to)</span><input value={s.walkTo} onChange={e => setS({ ...s, walkTo: e.target.value })} className={field} /></label>
           <label className="block sm:col-span-2"><span className={lab}>Linen vendor (the quote goes to)</span><input value={s.vendorTo} onChange={e => setS({ ...s, vendorTo: e.target.value })} placeholder="orders@vendor.com" className={field} /></label>
           <label className="block"><span className={lab}>Linen quote: copy</span><input value={s.vendorCc} onChange={e => setS({ ...s, vendorCc: e.target.value })} className={field} /></label>
@@ -1017,7 +1048,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div className="space-y-6 min-w-0">
           {/* FIRST THINGS FIRST: the welcome email and the portal invite are how an onboarding starts, so they lead; once sent they fold to a line */}
-          {rec.custom.paperworkOnly ? null : <div className="oo-noprint"><Fold code={code} id="intro" title="Introductory email" done={!!rec.intro} summary={rec.intro ? 'Sent ' + shortDay(rec.intro.at) : 'Not sent yet'}><IntroEmail rec={rec} onRec={setRec} /></Fold></div>}
+          {rec.custom.paperworkOnly ? null : <div className="oo-noprint"><Fold code={code} id="intro" title="Introductory email" done={!!rec.intro} summary={rec.intro ? 'Sent ' + shortDay(rec.intro.at) : rec.introDraft ? 'Drafted for Jon ' + shortDay(rec.introDraft.at) : rec.intakeReview?.held ? 'Held: ' + rec.intakeReview.lines.length + ' to check' : 'Not sent yet'}><IntroEmail rec={rec} onRec={setRec} /></Fold></div>}
           <div className="oo-noprint"><Fold code={code} id="portal" title="Owner’s portal account" done={!!rec.ownerAccess?.invitedAt} summary={rec.ownerAccess?.lastSeenAt || rec.ownerAccess?.activatedAt ? 'Signed in' : rec.ownerAccess?.invitedAt ? 'Invited ' + shortDay(rec.ownerAccess.invitedAt) + ', not signed in yet' : 'Not invited yet'}><InviteOwner rec={rec} onRec={setRec} /></Fold></div>
           {/* the units */}
           <Fold code={code} id="home" title={units.length > 1 ? units.length + ' units' : 'The home'} done={units.length > 0 && !!units[0].address} summary={units.length ? units.map((u, i) => [uLabel(i), u.bedrooms === 0 ? 'studio' : u.bedrooms + ' bed', u.bathrooms + ' bath', 'sleeps ' + u.guests].join(' · ')).slice(0, 2).join('  |  ') + (units.length > 2 ? '  | +' + (units.length - 2) + ' more' : '') : 'Not filled in yet'}>
@@ -1151,6 +1182,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
                   <button type="button" onClick={async () => { const d = await fetch(`/api/owner-onboarding/${code}/agreement`).then(r => r.json()); if (d?.url) window.open(d.url, '_blank', 'noopener') }} className="oo-noprint mt-2 inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink"><ExternalLink size={12} /> Open</button></> : <p className="text-[13px] text-muted mt-1">Not uploaded.</p>}
                 <input ref={agree} type="file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg" className="hidden" onChange={async e => { const fl = e.target.files?.[0]; e.target.value = ''; if (!fl) return; setBusy('agree'); try { await uploadAgreement(code, fl); await load(); setMsg('Agreement uploaded.') } catch (er: Any) { setMsg(er.message) } finally { setBusy('') } }} />
                 <button type="button" onClick={() => agree.current?.click()} className="oo-noprint mt-2 ml-2 inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink">{busy === 'agree' ? <Loader2 size={12} className="animate-spin" /> : <FileUp size={12} />} {rec.agreement ? 'Replace' : 'Upload'}</button>
+                {canDelete ? <AgreementFromGoogle code={code} onDone={async m => { await load(); setMsg(m) }} /> : null}
               </div>
             </div>
             <div className="mt-4 rounded-xl bg-app p-3 flex flex-wrap items-center gap-3">
@@ -1211,6 +1243,49 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
 
 // THE DEAL (Jon, 2026-11-20): the live date sales set, the management fee and whether the agreement is in, at the top
 // of the owner's page. Both fields save when they are left.
+// PULL THE AGREEMENT FROM DRIVE OR GMAIL (Jon 12-11, owner only): the server searches the owner's Drive and Gmail with
+// the Google read grant, and attaches the PDF picked (or a pasted Drive link). No email goes out.
+function AgreementFromGoogle({ code, onDone }: { code: string; onDone: (m: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const [items, setItems] = useState<Any[] | null>(null)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState('')
+  const [link, setLink] = useState('')
+  const search = async (text?: string) => {
+    setBusy('find'); setErr('')
+    try {
+      const d = await fetch(`/api/owner-onboarding/${code}/agreement-import` + (text != null ? '?q=' + encodeURIComponent(text) : '')).then(r => r.json())
+      if (d?.q != null && text == null) setQ(d.q)
+      setItems(d?.items || []); if (d?.error) setErr(d.error)
+    } catch (e: Any) { setErr(String(e?.message || e)) } finally { setBusy('') }
+  }
+  const attach = async (body: Any, key: string) => {
+    setBusy(key); setErr('')
+    try {
+      const d = await fetch(`/api/owner-onboarding/${code}/agreement-import`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json())
+      if (!d?.ok) { setErr(d?.error || d?.message || 'Could not attach it.'); return }
+      setOpen(false); setItems(null); onDone('Agreement attached: ' + d.agreement.name)
+    } catch (e: Any) { setErr(String(e?.message || e)) } finally { setBusy('') }
+  }
+  if (!open) return <button type="button" onClick={() => { setOpen(true); search() }} className="oo-noprint mt-2 ml-2 inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink"><Search size={12} /> From Drive or Gmail</button>
+  return (
+    <div className="oo-noprint mt-3 rounded-lg border border-line bg-app p-2.5 text-[12.5px]">
+      <div className="flex gap-2"><input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') search(q) }} placeholder="Building and unit, e.g. Elser 4313" className="flex-1 rounded-lg border border-line bg-white px-2 py-1" />
+        <button type="button" onClick={() => search(q)} className="rounded-lg border border-line bg-white px-2.5 py-1 font-semibold">{busy === 'find' ? <Loader2 size={12} className="animate-spin" /> : 'Search'}</button>
+        <button type="button" onClick={() => { setOpen(false); setItems(null) }} className="underline text-muted">Close</button></div>
+      {items && !items.length && busy !== 'find' ? <p className="text-muted mt-2">No PDFs found. Try other words, or paste a Drive link below.</p> : null}
+      {items?.length ? <ul className="mt-2 space-y-1">{items.map((it: Any) => { const key = it.source + ':' + it.id + ':' + (it.attachmentId || ''); return (
+        <li key={key} className="flex items-center gap-2"><span className="flex-1 min-w-0"><b className="truncate block">{it.name}</b><span className="text-muted text-[11.5px] truncate block">{it.where}{it.when ? ' · ' + new Date(it.when).toLocaleDateString() : ''}{it.size ? ' · ' + Math.round(it.size / 1024) + ' KB' : ''}</span></span>
+          <button type="button" disabled={!!busy} onClick={() => attach(it.source === 'drive' ? { source: 'drive', fileId: it.id } : { source: 'gmail', messageId: it.id, attachmentId: it.attachmentId }, key)} className="rounded-lg bg-ink text-white px-2.5 py-1 font-semibold disabled:opacity-50">{busy === key ? <Loader2 size={12} className="animate-spin" /> : 'Attach'}</button></li>) })}</ul> : null}
+      <div className="flex gap-2 mt-2"><input value={link} onChange={e => setLink(e.target.value)} placeholder="Or paste a Drive link" className="flex-1 rounded-lg border border-line bg-white px-2 py-1" />
+        <button type="button" disabled={!link.trim() || !!busy} onClick={() => attach({ source: 'drive', fileId: link.trim() }, 'link')} className="rounded-lg border border-line bg-white px-2.5 py-1 font-semibold disabled:opacity-50">{busy === 'link' ? <Loader2 size={12} className="animate-spin" /> : 'Attach'}</button></div>
+      {err ? <p className="text-red-700 mt-2">{err}</p> : null}
+      <p className="text-muted text-[11px] mt-2">PDFs only. Nothing is emailed; the attach is logged.</p>
+    </div>
+  )
+}
+
 function DealCard({ rec, onSave, onAgreement }: { rec: Any; onSave: (d: Any) => void; onAgreement: () => void }) {
   const [day, setDay] = useState<string>(rec.deal?.liveDate || '')
   const [fee, setFee] = useState<string>(rec.deal?.fee != null ? String(rec.deal.fee) : '')

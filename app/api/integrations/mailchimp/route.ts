@@ -51,6 +51,8 @@ export async function POST(req: NextRequest) {
       const info = await probe(apiKey)
       const picked = info.audiences.find(a => a.id === audienceId)
       if (!picked) return NextResponse.json({ ok: false, error: 'That audience does not exist on this account.' }, { status: 400 })
+      // Guest contacts never go into an owners' audience (lib/mailchimp-guard.ts).
+      if (picked.blocked) return NextResponse.json({ ok: false, error: picked.blocked }, { status: 400 })
       await setMailchimp({
         apiKey, dc: dcFromKey(apiKey), audienceId, audienceName: picked.name,
         accountName: info.accountName, connectedBy: actor, connectedAt: new Date().toISOString(),

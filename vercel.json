@@ -5,6 +5,14 @@
   "installCommand": "npm install",
   "crons": [
     {
+      "path": "/api/cron/faq-rebuild",
+      "schedule": "13 8 * * *"
+    },
+    {
+      "path": "/api/cron/brief-gate",
+      "schedule": "20 10,11 * * *"
+    },
+    {
       "path": "/api/cron/cs-review",
       "schedule": "7 12 * * *"
     },
@@ -166,7 +174,7 @@
     },
     {
       "path": "/api/cron/revenue-sync",
-      "schedule": "38 */4 * * *"
+      "schedule": "38 * * * *"
     },
     {
       "path": "/api/cron/guest-orders",
@@ -225,8 +233,16 @@
       "schedule": "8,18,28,38,48,58 * * * *"
     },
     {
+      "path": "/api/cron/ops-board",
+      "schedule": "6,16,26,36,46,56 * * * *"
+    },
+    {
       "path": "/api/cron/onboard-mail",
       "schedule": "2,12,22,32,42,52 * * * *"
+    },
+    {
+      "path": "/api/cron/cos-mail",
+      "schedule": "4,14,24,34,44,54 * * * *"
     },
     {
       "path": "/api/cron/lost-found",

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { Check, X, Trash2, Plus } from 'lucide-react'
 import { LeanHead, Pill, Tag, LeanTabs, LeanList, LeanRow, LeanEmpty, IconBtn, Clamp } from '@/components/lean'
+import { BuildingLicenses } from '@/components/BuildingLicenses'
 
 type Fact = { label: string; value: string }
 type Entry = { id: string; category?: string | null; question?: string | null; answer?: string | null; photo_url?: string | null; source?: string }
@@ -20,7 +21,7 @@ export function FaqDesk({ listingId, showHead }: { listingId?: string; showHead?
   const [busy, setBusy] = useState(false)
   const [search, setSearch] = useState('')
   const [showList, setShowList] = useState(false)
-  const [tab, setTab] = useState<'facts' | 'faq' | 'drafts' | 'howtos' | 'details' | 'highlights'>('facts')
+  const [tab, setTab] = useState<'facts' | 'faq' | 'drafts' | 'howtos' | 'details' | 'highlights' | 'licenses'>('facts')
   const [adding, setAdding] = useState(false)
   const [err, setErr] = useState('')
 
@@ -69,7 +70,7 @@ export function FaqDesk({ listingId, showHead }: { listingId?: string; showHead?
   const otaLinks: any[] = (data && data.otaLinks) || []
   const keyDetails: any[] = (data && data.keyDetails) || []
 
-  type TabKey = 'facts' | 'faq' | 'drafts' | 'howtos' | 'details' | 'highlights'
+  type TabKey = 'facts' | 'faq' | 'drafts' | 'howtos' | 'details' | 'highlights' | 'licenses'
   const tabs: { key: TabKey; label: string; n?: number | null }[] = [
     { key: 'facts', label: 'Facts', n: facts.length },
     { key: 'faq', label: 'FAQ', n: entries.length },
@@ -77,9 +78,11 @@ export function FaqDesk({ listingId, showHead }: { listingId?: string; showHead?
     ...(howtos.length ? [{ key: 'howtos' as TabKey, label: 'How-tos', n: howtos.length }] : []),
     ...(keyDetails.length ? [{ key: 'details' as TabKey, label: 'Key details', n: keyDetails.length }] : []),
     ...(highlights.length ? [{ key: 'highlights' as TabKey, label: 'Highlights', n: highlights.length }] : []),
+    { key: 'licenses', label: 'Licenses' },   // the building's licenses (migration 203)
   ]
   const cur: TabKey = tabs.some(t => t.key === tab) ? tab : 'facts'
   const pickedName = ((listings.find(l => l.id === pick) || {}) as any).name as string | undefined
+  const pickedBuilding = String(((listings.find(l => l.id === pick) || {}) as any).building || (data as any)?.building || '')
 
   return (
     <div className="space-y-3">
@@ -117,6 +120,8 @@ export function FaqDesk({ listingId, showHead }: { listingId?: string; showHead?
         <div>
           <LeanTabs tabs={tabs} value={cur} onChange={setTab}
             right={cur === 'faq' ? <button onClick={() => setAdding(v => !v)} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1 rounded-lg bg-neutral-900 text-white"><Plus size={13} /> {adding ? 'Close' : 'Add entry'}</button> : null} />
+
+          {cur === 'licenses' ? <BuildingLicenses building={pickedBuilding} /> : null}
 
           {cur === 'facts' ? (
             facts.length === 0 ? <LeanEmpty>No facts found for this unit.</LeanEmpty> : (

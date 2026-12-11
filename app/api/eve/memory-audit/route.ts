@@ -1,8 +1,9 @@
 // The memory audit: what Eve believes that is duplicated, contradictory, vague or unused — and the
 // Memory clean-up card's two bulk actions (2026-11-10): merge every duplicate group, and retire what
 // she overheard in Slack and never used. Nothing is deleted; a person's memory is never touched.
+// Learning PR 1 adds the fade-out of unconfirmed rows nothing ever drew on (op fade, with dryRun), and its undo.
 import { NextRequest, NextResponse } from 'next/server'
-import { auditMemory, applyMemoryDecision, mergeAllDuplicates, retireStaleSlack, cleanupLog, STALE_SLACK_DAYS } from '@/lib/eve/memory-audit'
+import { auditMemory, applyMemoryDecision, mergeAllDuplicates, retireStaleSlack, cleanupLog, fadeUnusedPending, undoFade, STALE_SLACK_DAYS } from '@/lib/eve/memory-audit'
 import { eveGate } from '../../agent/route'
 import { isVrLogin, hotelOnlyRes } from '@/lib/vr-gate'
 
@@ -36,8 +37,17 @@ export async function POST(req: NextRequest) {
     const r = await retireStaleSlack(by)
     return NextResponse.json(r, { status: r.ok ? 200 : 500 })
   }
+  // FADE-OUT (Learning PR 1): unconfirmed, never drawn on, over 30 days old. dryRun counts only. undo_fade restores one run.
+  if (op === 'fade') {
+    const r = await fadeUnusedPending(by, { dryRun: body?.dryRun === true })
+    return NextResponse.json(r, { status: r.ok ? 200 : 500 })
+  }
+  if (op === 'undo_fade') {
+    const r = await undoFade(String(body?.at || ''), by)
+    return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+  }
   if (op !== 'expire' && op !== 'merge' && op !== 'keep') {
-    return NextResponse.json({ ok: false, error: 'op must be expire, merge, keep, merge_all or retire_slack' }, { status: 400 })
+    return NextResponse.json({ ok: false, error: 'op must be expire, merge, keep, merge_all, retire_slack, fade or undo_fade' }, { status: 400 })
   }
   const r = await applyMemoryDecision({ op, ids: Array.isArray(body?.ids) ? body.ids : [], by })
   return NextResponse.json(r, { status: r.ok ? 200 : 400 })

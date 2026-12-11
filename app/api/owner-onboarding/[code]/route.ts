@@ -2,6 +2,8 @@
 // the owner and sender details, attach to a property and unit, the timeline, the onboarding call, team notes,
 // the home itself, archive.
 import { syncFaq } from '@/lib/owner-onboard-faq'
+import { buildingAddress, followBuilding } from '@/lib/building-address'
+import { reviewData } from '@/lib/onboard-intake-data'
 import { NextRequest, NextResponse } from 'next/server'
 import { pinHomes } from '@/lib/geo'
 import { requireLevel, requireAdmin, isSuperadmin } from '@/lib/access'
@@ -29,6 +31,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { code: stri
   if (b.custom) r.custom = cleanCustom(b.custom, r.custom)
   if (Array.isArray(b.owners)) r.owners = cleanOwners(b.owners, r.owners)
   const hadListing = r.attach.listingId
+  const before = { property: r.attach.property, unit: r.attach.unitLabel, address: r.deal?.address || r.home?.address || '' }
   if (b.attach) r.attach = { property: String(b.attach.property ?? r.attach.property).slice(0, 120), listingId: String(b.attach.listingId ?? r.attach.listingId).slice(0, 60), unitLabel: String(b.attach.unitLabel ?? r.attach.unitLabel).slice(0, 60) }
   if (b.home) r.home = cleanHome(b.home)
   if (Array.isArray(b.more)) r.more = cleanMore(b.more)
@@ -49,6 +52,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { code: stri
   if (typeof b.archived === 'boolean') r.archived = b.archived
   // the live date and the management fee (lib/owner-onboard OODeal)
   if (b.deal && typeof b.deal === 'object') r.deal = cleanDeal(b.deal, r.deal)
+  // THE ADDRESS FOLLOWS THE BUILDING (Jon, 2026-12-10): a new or changed building or unit fills the address from the
+  // building (lib/building-address), unless the team sent an address with this same change.
+  if (b.attach && (r.attach.property !== before.property || r.attach.unitLabel !== before.unit) && !(b.deal && typeof b.deal.address === 'string' && b.deal.address.trim() !== String(before.address || '').trim())) {
+    const data = await reviewData().catch(() => null)
+    const addr = buildingAddress(r.attach.property, data?.listings || [])
+    if (addr) followBuilding(r as any, before, addr)
+  }
   // the introductory email goes from a person's own mailbox, so sending it is recorded by hand (or by pressing Open in my email)
   if (b.intro && typeof b.intro === 'object') r.intro = b.intro.sent === false ? null : { at: new Date().toISOString(), by: String(g.access.email || '').slice(0, 160), from: b.intro.from === 'gm' ? 'gm' : 'sales' }
   // THE UNIT JUST GOT ITS LISTING: what the owner told us and approved goes into that listing's FAQ.

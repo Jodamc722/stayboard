@@ -42,10 +42,24 @@ async function run(req: NextRequest) {
 
   const res = await runAudit()
 
+  // LEARNING UPKEEP (Learning system PR 1, Jon approved 2026-12-10). Each step fails open on its own.
+  //   · fade-out: unconfirmed memories nothing ever drew on, over 30 days old (undo on Settings → Eve → Memory)
+  //   · the learning ledger keeps a year
+  //   · the trainer proposes rules from repeated edits (Learning PR 2; learning_caps.trainer = 0 stops it)
+  let learning: Record<string, any> = {}
+  try { const { fadeUnusedPending } = await import('@/lib/eve/memory-audit'); const f = await fadeUnusedPending('eve-audit nightly'); learning.faded = f.faded; if (f.error) learning.fadeError = f.error } catch (e: any) { learning.fadeError = String(e?.message || e).slice(0, 160) }
+  try {
+    const { supabaseAdmin } = await import('@/lib/supabase-admin')
+    const { count, error } = await supabaseAdmin().from('learning_events').delete({ count: 'exact' }).lt('at', new Date(Date.now() - 365 * 864e5).toISOString())
+    learning.trimmed = error ? 0 : (count || 0)
+  } catch { learning.trimmed = 0 }
+  // Learning PR 2: rule proposals from the last 14 days of edits, after the fade. Pending until a person approves on /learning.
+  try { const { nightlyProposals } = await import('@/lib/learning/trainer'); learning.trainer = await nightlyProposals() } catch (e: any) { learning.trainer = { ok: false, error: String(e?.message || e).slice(0, 160) } }
+
   // NO SLACK. The findings live on /system-health. `posted` stays in the response shape so the
   // automation-runs record and anything reading this endpoint keep the same contract.
   const posted: string | null = null
 
   recordRun({ name: 'eve-audit', ok: true, itemCount: (res as any)?.open?.length ?? (res as any)?.found ?? undefined, detail: { posted, resolved: (res as any)?.resolved?.length } })
-  return NextResponse.json({ ...res, ranBy: viaCron ? 'cron' : 'admin', posted, reportsTo: '/system-health' })
+  return NextResponse.json({ ...res, learning, ranBy: viaCron ? 'cron' : 'admin', posted, reportsTo: '/system-health' })
 }

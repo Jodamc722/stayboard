@@ -18,8 +18,9 @@
 // upsert writes status_if_new, so someone who already unsubscribed stays unsubscribed.
 import 'server-only'
 import { createHash } from 'crypto'
-import { getSetting, setSetting } from './app-settings'
+import { getSetting, getSettingFresh, setSetting } from './app-settings'
 import type { Contact } from './guest-contacts'
+import { guestAudienceProblem, markAudiences } from './mailchimp-guard'
 
 export const MAILCHIMP_KEY = 'integration_mailchimp'
 
@@ -45,6 +46,23 @@ export type PublicMailchimp = {
   lastSyncAt?: string | null; lastSyncCount?: number | null
   /** Last four of the key, so an admin can tell which key is installed without seeing it. */
   keyHint?: string
+}
+
+// STICKY BLOCK (Security review, PR 220). An audience once seen with an owners' name stays blocked by
+// its ID, so renaming "Homeowners" in Mailchimp to something neutral does not let guests back in.
+export const MAILCHIMP_BLOCKED_KEY = 'mailchimp_blocked_audience_ids'
+export async function blockedAudienceIds(): Promise<string[]> {
+  const v = await getSettingFresh<any>(MAILCHIMP_BLOCKED_KEY, [])
+  return Array.isArray(v) ? v.map(String) : []
+}
+/** Remember these audience IDs as owners' audiences. Never removes one. */
+export async function rememberBlocked(ids: string[], actor = 'mailchimp-guard'): Promise<string[]> {
+  const have = await blockedAudienceIds()
+  const add = ids.map(String).filter(id => id && !have.includes(id))
+  if (!add.length) return have
+  const next = have.concat(add)
+  await setSetting(MAILCHIMP_BLOCKED_KEY, next, actor)
+  return next
 }
 
 export function dcFromKey(apiKey: string): string {
@@ -119,18 +137,20 @@ async function pool<T, R>(items: T[], limit: number, fn: (item: T, i: number) =>
 }
 
 /** Verify a key and list the audiences it can reach — the connect screen's first call. */
-export async function probe(apiKey: string): Promise<{ accountName: string; dc: string; audiences: { id: string; name: string; members: number }[] }> {
+export async function probe(apiKey: string): Promise<{ accountName: string; dc: string; audiences: { id: string; name: string; members: number; blocked: string }[] }> {
   const dc = dcFromKey(apiKey)
   if (!dc) throw new Error('That does not look like a Mailchimp API key — they end in a datacentre, like "-us14".')
   const me = await mc({ apiKey, dc }, '/')
   const lists = await mc({ apiKey, dc }, '/lists?count=100&fields=lists.id,lists.name,lists.stats.member_count')
-  return {
-    accountName: String(me?.account_name || me?.username || ''),
-    dc,
-    audiences: (lists?.lists || []).map((l: any) => ({
-      id: String(l.id), name: String(l.name), members: Number(l?.stats?.member_count) || 0,
-    })),
-  }
+  // Owners' audiences come back flagged (blocked = why) so the picker can refuse them. Any audience whose
+  // name says owners is remembered by ID (sticky), and an ID remembered earlier stays blocked whatever its name now.
+  const marked = markAudiences<{ id: string; name: string; members: number }>((lists?.lists || []).map((l: any): { id: string; name: string; members: number } => ({
+    id: String(l.id), name: String(l.name), members: Number(l?.stats?.member_count) || 0,
+  })))
+  const sticky = await rememberBlocked(marked.filter(a => a.blocked).map(a => a.id))
+  const audiences = marked.map(a => (!a.blocked && sticky.includes(a.id)) ? { ...a, blocked: `"${a.name}" was an owners' audience before it was renamed. Guest contacts never go there.` } : a)
+    .sort((a, b) => Number(!!a.blocked) - Number(!!b.blocked))
+  return { accountName: String(me?.account_name || me?.username || ''), dc, audiences }
 }
 
 /** Mailchimp addresses a member by the MD5 of the lowercased email. */
@@ -366,6 +386,18 @@ export async function syncContacts(conn: MailchimpConnection, contacts: Contact[
     list.push(c)
   }
   out.attempted = list.length
+  // GUESTS NEVER GO INTO AN OWNERS' AUDIENCE (lib/mailchimp-guard.ts). The name is read live, so an
+  // audience renamed in Mailchimp since connect is caught too. If the name cannot be read, nothing goes.
+  const liveName = await mc(conn, '/lists/' + encodeURIComponent(conn.audienceId) + '?fields=name').then(r => String(r?.name || '')).catch(() => '')
+  let blocked = guestAudienceProblem(liveName || conn.audienceName)
+  if (blocked && liveName) await rememberBlocked([conn.audienceId]).catch(() => null)
+  if (!blocked && (await blockedAudienceIds().catch(() => [conn.audienceId])).includes(conn.audienceId)) blocked = `"${liveName}" was an owners' audience before it was renamed. Guest contacts never go there.`
+  if (blocked || !liveName) {
+    out.errors.unshift({ email: 'audience', reason: blocked || 'The audience name could not be read, so nothing was sent.' })
+    out.failed += list.length
+    out.attempted = 0
+    return out
+  }
   if (opts?.dryRun) { out.tagsDeferred = out.tagsStale; return out }
   if (!list.length) return out
 
