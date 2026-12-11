@@ -43,7 +43,7 @@ export async function gardenMpor(opts: { from?: string; to?: string; span?: numb
     ok: true, scope, from, to, today: todayET(0),
     day: last,
     avg7: windowMpor(whole.slice(-7)), avg30: windowMpor(whole.slice(-30)), range: windowMpor(scope === 'all' ? range : mporDays(punches, cleans, from, to, 'all')),
-    rangeRooms: range.reduce((a, d) => ({ serviced: a.serviced + d.serviced, departures: a.departures + d.departures, stayovers: a.stayovers + d.stayovers, other: a.other + d.other, arrivals: a.arrivals + d.arrivals, noName: a.noName + d.noName }), { serviced: 0, departures: 0, stayovers: 0, other: 0, arrivals: 0, noName: 0 }),
+    rangeRooms: range.reduce((a, d) => ({ serviced: a.serviced + d.serviced, departures: a.departures + d.departures, stayovers: a.stayovers + d.stayovers, other: a.other + d.other, arrivals: a.arrivals + d.arrivals, noName: a.noName + d.noName, punchedRooms: a.punchedRooms + d.punchedRooms, contractRooms: a.contractRooms + d.contractRooms }), { serviced: 0, departures: 0, stayovers: 0, other: 0, arrivals: 0, noName: 0, punchedRooms: 0, contractRooms: 0 }),
     trend: trend.map(d => ({ date: d.date, mpor: whole.find(w => w.date === d.date)?.mpor ?? null, allMpor: whole.find(w => w.date === d.date)?.allMpor ?? null, target: d.target, serviced: d.serviced, partial: d.partial })),
     people: byAttendant(punches, cleans, from, to, scope),
     gaps: hourGaps(whole.filter(d => d.date >= (firstHours || to)), punches),

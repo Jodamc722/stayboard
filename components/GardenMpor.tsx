@@ -7,13 +7,13 @@
 import { useCallback, useEffect, useState } from 'react'
 
 type Win = { days: number; rooms: number; mpor: number | null; allMpor: number | null; target: number | null }
-type Day = { date: string; attMin: number; supportMin: number; partial: boolean; serviced: number; departures: number; stayovers: number; other: number; arrivals: number; noName: number; mpor: number | null; allMpor: number | null; target: number | null }
+type Day = { date: string; attMin: number; supportMin: number; partial: boolean; serviced: number; departures: number; stayovers: number; other: number; arrivals: number; noName: number; punchedRooms: number; contractRooms: number; mpor: number | null; allMpor: number | null; target: number | null }
 type Data = {
   ok: boolean; error?: string; scope: Scope; from: string; to: string; today: string
   day: Day | null; avg7: Win; avg30: Win; range: Win
-  rangeRooms: { serviced: number; departures: number; stayovers: number; other: number; arrivals: number; noName: number }
+  rangeRooms: { serviced: number; departures: number; stayovers: number; other: number; arrivals: number; noName: number; punchedRooms: number; contractRooms: number }
   trend: { date: string; mpor: number | null; allMpor: number | null; target: number | null; serviced: number; partial: boolean }[]
-  people: { name: string; hours: number; days: number; rooms: number; departures: number; stayovers: number; other: number; mpor: number | null }[]
+  people: { name: string; hours: number; days: number; rooms: number; departures: number; stayovers: number; other: number; mpor: number | null; contract: boolean }[]
   gaps: { date: string; rooms: number; roles: string[] }[]
   roles: { role: string; cls: string; punches: number; hours: number }[]
   hoursFrom: string | null
@@ -77,16 +77,17 @@ export function GardenMpor() {
       {d?.ok ? (
         <>
           <div className="rounded-xl border border-line bg-white p-4">
-            <div className="text-[12px] uppercase tracking-wide text-muted">Minutes per occupied room · room attendants · {day ? fmt(day.date) : '—'}</div>
+            <div className="text-[12px] uppercase tracking-wide text-muted">Minutes per occupied room · attendants who clock in · {day ? fmt(day.date) : '—'}</div>
             <div className="flex items-end gap-6 flex-wrap mt-1">
               <div className="text-[34px] leading-none text-ink">{whole ? m(day?.mpor) : '—'}{day?.partial ? <span className="text-[12px] text-muted ml-2">partial (a punch is still open)</span> : null}</div>
               <div className="text-[13px] text-ink space-y-0.5">
                 <div>7-day avg <b>{m(d.avg7.mpor)}</b> · 30-day avg <b>{m(d.avg30.mpor)}</b></div>
                 <div>Target <b>{m(day?.target ?? d.avg7.target)}</b> <span className="text-muted">(provisional: 30 per departure, 15 per stayover)</span></div>
-                <div>All HK labor per occupied room <b>{whole ? m(day?.allMpor) : '—'}</b> <span className="text-muted">(attendants + housepersons + laundry)</span></div>
+                <div>All HK labor per occupied room <b>{whole ? m(day?.allMpor) : '—'}</b> <span className="text-muted">(attendants + housepersons + laundry, over rooms not by contract staff)</span></div>
               </div>
             </div>
-            {day ? <div className="text-[12.5px] text-muted mt-2">{day.serviced} rooms serviced ({day.departures} departures, {day.stayovers} stayovers, {day.other} other) · {day.arrivals} arrival touch-ups not counted · {day.serviced ? Math.round((day.noName / day.serviced) * 100) : 0}% of rooms have no attendant name</div> : null}
+            {day ? <div className="text-[12.5px] text-ink mt-2">Counted: {day.punchedRooms} rooms cleaned by attendants who clocked in · Rooms by contract staff: <b>{day.contractRooms}</b> (no clock time){day.serviced ? `, ${Math.round((day.contractRooms / day.serviced) * 100)}% of rooms` : ''}</div> : null}
+            {day ? <div className="text-[12.5px] text-muted mt-1">{day.serviced} rooms serviced ({day.departures} departures, {day.stayovers} stayovers, {day.other} other) · {day.arrivals} arrival touch-ups not counted · {day.serviced ? Math.round((day.noName / day.serviced) * 100) : 0}% of rooms have no attendant name</div> : null}
             {!whole ? <div className="text-[12.5px] text-muted mt-1">Homebase hours aren&apos;t split between Garden and Botanica, so minutes per room is a whole-property number. This side shows its rooms only.</div> : null}
           </div>
 
@@ -102,12 +103,12 @@ export function GardenMpor() {
               <thead><tr className="text-left text-muted text-[12px]"><th className="py-1">Attendant</th><th className="text-right">Paid hours</th><th className="text-right">Days</th><th className="text-right">Rooms</th><th className="text-right">Departures</th><th className="text-right">Stayovers</th><th className="text-right">Other</th>{whole ? <th className="text-right">Min / room</th> : null}</tr></thead>
               <tbody>
                 {d.people.map(p => (
-                  <tr key={p.name} className="border-t border-line"><td className="py-1">{p.name}</td><td className="text-right">{p.hours || '—'}</td><td className="text-right">{p.days || '—'}</td><td className="text-right">{p.rooms || '—'}</td><td className="text-right">{p.departures}</td><td className="text-right">{p.stayovers}</td><td className="text-right">{p.other}</td>{whole ? <td className="text-right">{m(p.mpor)}</td> : null}</tr>
+                  <tr key={p.name} className="border-t border-line"><td className="py-1">{p.name}{p.contract ? <span className="text-muted"> · contract, no clock time</span> : null}</td><td className="text-right">{p.hours || '—'}</td><td className="text-right">{p.days || '—'}</td><td className="text-right">{p.rooms || '—'}</td><td className="text-right">{p.departures}</td><td className="text-right">{p.stayovers}</td><td className="text-right">{p.other}</td>{whole ? <td className="text-right">{m(p.mpor)}</td> : null}</tr>
                 ))}
                 {!d.people.length ? <tr><td colSpan={8} className="py-2 text-muted">No attendant hours or named rooms in this range.</td></tr> : null}
               </tbody>
             </table>
-            <div className="text-[12px] text-muted mt-2">Rooms count when the clean names the attendant. {d.rangeRooms.noName} of {d.rangeRooms.serviced} rooms in this range have no name, so they count in the hotel total only.</div>
+            <div className="text-[12px] text-muted mt-2">Rooms count when the clean names the attendant. {d.rangeRooms.contractRooms} of {d.rangeRooms.serviced} rooms were cleaned by contract staff (no clock time), so they sit outside minutes per room. {d.rangeRooms.noName} of {d.rangeRooms.serviced} rooms in this range have no name, so they count in the hotel total only.</div>
           </div>
 
           {d.gaps.length || d.roles.length ? (
