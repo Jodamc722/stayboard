@@ -41,6 +41,14 @@ export function short(s: string, n = 8): string {
   const w = String(s || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean)
   return w.length <= n ? w.join(' ') : w.slice(0, n).join(' ').replace(/[,;:.\-–—]+$/, '') + '…'
 }
+/** Drop a masked code and the words that name it ("…is broken, code [redacted]." → "…is broken."). Mia 12-11: never
+ * print "[redacted]" or dots in a staff brief; the line reads fine without the code. */
+export function dropMasked(s: string): string {
+  const M = '(?:\\[redacted\\]|•{3,}#?)'
+  let t = String(s || '')
+  t = t.replace(new RegExp('\\s*[,;:(]?\\s*(?:(?:(?:the|new|la|el)\\s+)?(?:(?:door|gate|lockbox|front|access|entry|wifi|wi-fi)\\s+)?(?:codes?|c[oó]digos?|clave|pin|combo|password|contraseña)\\s*(?:is|es|=|:)?\\s*)?' + M + '\\)?', 'gi'), '')
+  return t.replace(/\s{2,}/g, ' ').replace(/\s+([.,;:!?])/g, '$1').replace(/([,;:])(?=[.!?]|$)/g, '').replace(/^[\s,;:]+/, '').trim()
+}
 /** Up to about `n` characters, cut at a word, with no ellipsis (Mia 12-11: two lines, not a clipped half line). */
 export function clip(s: string, n = 110): string {
   const t = String(s || '').replace(/\s+/g, ' ').trim()
@@ -119,7 +127,7 @@ export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
   // "No cleaner yet" / "No tech yet": amber bar + amber header so unassigned work stands out (Mia 12-11).
   const flagBar = `<td width="4" style="background:${C.amber};border-radius:12px 0 0 12px">&nbsp;</td>`
   const head = (name: string, right: string, flag?: boolean) => flag
-    ? `<div style="background:${C.amberBg};color:${C.amber};font-size:17px;line-height:22px;font-weight:800;padding:6px 10px;border-radius:8px;margin-bottom:6px">${name}${right ? ` <span style="font-size:13px;font-weight:600">${right}</span>` : ''}</div>`
+    ? `<table ${T} style="background:${C.amberBg};border-radius:8px;margin-bottom:6px"><tr><td style="color:${C.amber};font-size:17px;line-height:22px;font-weight:800;padding:6px 10px">${name}</td>${right ? `<td align="right" style="color:${C.amber};font-size:13px;font-weight:600;padding:6px 10px;white-space:nowrap">${right}</td>` : ''}</tr></table>`
     : ''
   const toneOf = (x: Tone) => x === 'red' ? C.red : x === 'blue' ? C.blue : C.amber
 

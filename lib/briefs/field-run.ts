@@ -19,7 +19,7 @@ import { translator, type BriefLang } from '@/lib/brief-lang'
 import { cleanText } from '@/lib/api-v1-text'
 import { recapSection, recapTaskIds, dayBefore, noCodes, type RecapRow } from './field-recap'
 import { inputsOf, techOrder, cleanOrder, runNotesFor, type Stop } from './game-plan'
-import { renderPlan, planSubject, pickDoFirst, doFirstUnits, runOf, short, clip, hourOf, type DoFirst, type OneLine, type CleanCard, type OtherCard, type PlanModel } from './game-plan-v2'
+import { renderPlan, planSubject, pickDoFirst, doFirstUnits, runOf, short, clip, dropMasked, hourOf, type DoFirst, type OneLine, type CleanCard, type OtherCard, type PlanModel } from './game-plan-v2'
 import { guestsToKnow, guestTags, isGuestToKnow, type GuestFlag } from './guests'
 import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, dayShape, footer, fit, pill, cleanTitle, crewOf, unitShort, personName, crewNote, isOfficeLike, type Line, cleanOverview } from './ui'
 
@@ -290,7 +290,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // ==== MORNING PLAN, Option A "Command card" (Jon picked it 2026-12-10 9:20 PM ET; the 239 layout was "not useful,
   // hard to see"). Same data, phone-first layout: lib/briefs/game-plan-v2 (rules + render), spec and template in
   // /mnt/project-files/team-briefs/ (game-plan-v2-spec.md FINAL, redesign/options/broward-option-A-command-card.html).
-  const rd = (x: any) => noCodes(String(cleanText(str(x)) ?? ''))
+  const rd = (x: any) => dropMasked(noCodes(String(cleanText(str(x)) ?? '')))
   const arrLids = new Set<string>(arrivals.map(a => str(a.listingId)))
   const vacantLids = new Set<string>(((sheet.vacants || []) as any[]).map(v => str(v.listingId)))
   const glitchLids = new Set<string>(glitches.map(g => str(g.listingId)).filter(Boolean))
@@ -405,8 +405,10 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   }
 
   // ---- COMING UP: 3 lines, "Day · action" ----
-  const coming: OneLine[] = inputs.week.slice(0, 3).map(x => ({ lead: x.when || x.unit || pick('Soon', 'Pronto'), text: short((x.when && x.unit ? x.unit + ': ' : '') + x.text, 9), who: x.person }))
-  for (const x of ((recapRow?.coming || []) as any[])) { if (coming.length >= 3) break; if (x && typeof x.text === 'string') coming.push({ lead: rd(x.unit).slice(0, 40) || pick('Soon', 'Pronto'), text: short(rd(x.text), 9) }) }
+  // Always lead with the day (Mia 12-11); the unit goes in the text.
+  const soon = pick('Soon', 'Pronto')
+  const coming: OneLine[] = inputs.week.slice(0, 3).map(x => ({ lead: x.when || soon, text: short((x.unit ? x.unit + ': ' : '') + x.text, 9), who: x.person }))
+  for (const x of ((recapRow?.coming || []) as any[])) { if (coming.length >= 3) break; if (x && typeof x.text === 'string') { const u = rd(x.unit).slice(0, 40); coming.push({ lead: soon, text: short((u ? u + ': ' : '') + rd(x.text), 9) }) } }
 
   // ---- tiles, day, subject, render ----
   const fixLids = new Set<string>(Array.from(arrLids).filter(l => maintLids.has(l) || glitchLids.has(l)))
