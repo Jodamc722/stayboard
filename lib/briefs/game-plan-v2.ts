@@ -159,7 +159,6 @@ export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
     + `<td width="28" style="padding:6px 0 6px 8px;${first ? '' : `border-top:1px solid ${C.line};`}font-size:13px;color:${C.muted};font-weight:800">${n}</td>`
     + `<td style="padding:6px 0;${first ? '' : `border-top:1px solid ${C.line};`}font-size:16px;line-height:20px;font-weight:700;color:${C.ink}">${unit}</td>`
     + `<td align="right" style="padding:6px 8px 6px 0;${first ? '' : `border-top:1px solid ${C.line};`}white-space:nowrap">${right}</td></tr></table></td></tr>`
-  const later = `<span style="font-size:13px;color:${C.faint}">${es ? 'después' : 'later'}</span>`
   const note = (s: string) => `<tr><td style="padding:2px 14px 0"><div style="background:${C.amberBg};color:${C.amber};border-radius:8px;padding:8px 10px;font-size:14px;line-height:19px;font-weight:600">📝 ${esc(s)}</div></td></tr>`
   const more = (n: number) => `<tr><td style="padding:6px 14px 0;font-size:14px;line-height:19px;color:${C.muted}">+${n} more on the live board</td></tr>`
 
@@ -170,7 +169,13 @@ export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
         const total = c.rows.length + (c.more || 0)
         const right = (c.flag ? chip(`${total}`, '#fff', C.amber) : `<span style="font-size:13px;font-weight:700;color:${K.gold}">${total} ${total === 1 ? 'clean' : 'cleans'}</span>`) + (hot ? ' ' + chip(`${hot} ⚡`, C.amberBg, C.amber) : '')
         return wrap(strip(esc(c.name), right, c.flag ? C.amber : K.black, '#fff')
-          + `<tr><td style="padding:4px 0 0"><table ${T}>${c.rows.map((r, i) => row(i + 1, esc(r.unit), r.hot ? chip('⚡ ' + esc(hourOf(r.time || '4:00 PM')), C.amber, '#fff') : later, !!r.hot, i === 0)).join('')}</table></td></tr>`
+          // ⚡ rows stay as rows; the rest fold into one numbered line (Mia 12-11: no "+N" cap, nothing hidden).
+          + (() => {
+            const hotRows = c.rows.map((r, i) => ({ r, n: i + 1 })).filter(x => x.r.hot)
+            const rest = c.rows.map((r, i) => ({ r, n: i + 1 })).filter(x => !x.r.hot)
+            return (hotRows.length ? `<tr><td style="padding:4px 0 0"><table ${T}>${hotRows.map((x, i) => row(x.n, esc(x.r.unit), chip('⚡ ' + esc(hourOf(x.r.time || '4:00 PM')), C.amber, '#fff'), true, i === 0)).join('')}</table></td></tr>` : '')
+              + (rest.length ? `<tr><td style="padding:${hotRows.length ? 4 : 8}px 14px 4px;font-size:15px;line-height:22px;color:${C.ink}"><span style="font-size:12px;font-weight:800;letter-spacing:.06em;color:${C.muted}">${hotRows.length ? 'THEN · DESPUÉS' : 'ORDER · ORDEN'}:</span>&nbsp; ${rest.map(x => `<span style="white-space:nowrap"><span style="font-size:12px;font-weight:800;color:${C.muted}">${x.n}</span>&nbsp;<b>${esc(x.r.unit)}</b></span>`).join(' · ')}</td></tr>` : '')
+          })()
           + (c.more ? more(c.more) : '') + (c.note ? note(c.note) : '')
           + `<tr><td style="padding:0 0 4px;font-size:1px;line-height:1px">&nbsp;</td></tr>`)
       }).join('')

@@ -359,7 +359,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const notes = inputs.run
   const used = new Set<any>()
   const noteFor = (n: string, fallback = '') => { const ns = runNotesFor(n, notes); ns.forEach(x => used.add(x)); return ns[0] ? short((ns[0].unit ? ns[0].unit + ': ' : '') + ns[0].text, 10) : fallback }
-  const CAP = 8
+  const CAP = 40 // no practical cap: rows past the ⚡ ones fold into one line (Mia 12-11)
   const cleanCards: CleanCard[] = []
   const cleanCard = (name: string, list: Clean[], note = '', flag = false) => {
     const rows = cleanOrder(list.map(c => ({ unit: unitShort(c.unit), hot: c.sameDayArrival && c.state !== 'done', done: c.state === 'done', lid: c.lid } as Stop & { lid: string }))).filter(s => !s.done)
