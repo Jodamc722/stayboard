@@ -86,13 +86,20 @@ export const DESKS: Desk[] = [
     blurb: 'The day on one page: what to decide, fix and clear across every desk, and what is yours.',
     views: [
       { to: '/command', label: 'Today', hint: 'The day on one page: decide, fix, clear, and what is yours' },
-      // Boards (Jon, 2026-12-11): My board for every login, and the shared boards they are on (Tasks & Projects first).
-      { to: '/boards', label: 'Boards', hint: 'My board, private to you, and the boards you share: priority lanes, areas, due dates, subtasks, starred email as cards' },
       { to: '/bulletin/tv', label: 'Bulletin TV', hint: 'The bulletin board full screen for the office TV: today by building, wins, guest love, people', jump: true },
       // Bulletin Live (PR 207, leaders only): the same screen, live. Was in no desk, which failed desks.test since 207.
       { to: '/bulletin/live', label: 'Bulletin Live', hint: 'The bulletin board live for leaders: who is working, on break, and today by building', jump: true },
       // Messages was never a row of its own up here: it is the Messages line with its badge at the foot of the sidebar.
       { to: '/messages', label: 'Messages', hint: 'Internal — what teammates said to you: tags, replies, assignments, alerts — open until you deal with it', jump: true },
+    ],
+  },
+  {
+    // MY BOARDS IS ITS OWN TAB (Jon, 2026-12-11: "My Boards should be stand alone tab"). My board for every
+    // login, and the shared boards they are on (Tasks & Projects first).
+    key: 'boards', label: 'My Boards',
+    blurb: 'My board, private to you, and the boards you share: priority lanes, areas, due dates, subtasks, starred email as cards.',
+    views: [
+      { to: '/boards', label: 'My Boards', hint: 'My board, private to you, and the boards you share: priority lanes, areas, due dates, subtasks, starred email as cards' },
     ],
   },
   {

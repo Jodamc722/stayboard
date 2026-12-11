@@ -17,7 +17,7 @@ export type Feature = { key: string; label: string; path: string; group: string 
 // 2026-11-20 (Jon: "get rid of tabs that we do not use… think a professional webapp"): eleven groups became
 // eight, the same headings the sidebar shows. Only the `group` of each feature below moved with its
 // desk; no key, path or level changed, so every role keeps exactly the access it had.
-export const GROUP_ORDER = ['GM home', 'Today', 'Eve', 'Operations', 'Guests', 'Properties', 'Owners & sales', 'Money & team', 'Settings', 'Garden Hotel']
+export const GROUP_ORDER = ['GM home', 'Today', 'My Boards', 'Eve', 'Operations', 'Guests', 'Properties', 'Owners & sales', 'Money & team', 'Settings', 'Garden Hotel']
 
 export const FEATURES: Feature[] = [
   // GM HOME (Jon, 2026-12-07: "build a full app homepage for GM… high level KPI"). The business on one
@@ -39,7 +39,7 @@ export const FEATURES: Feature[] = [
   { key: 'inbox',         label: 'Messages — internal (everyone)',  path: '/messages', group: 'Today' },
   // BOARDS (Jon, 2026-12-11: "everyone should have their own board, but a shared one too"): My board, private to each
   // login, and the shared boards they are on, Tasks & Projects first for whoever has it. Everyone (EVERYONE_PAGES).
-  { key: 'boards',        label: 'Boards (everyone)', path: '/boards', group: 'Today' },
+  { key: 'boards',        label: 'My Boards (everyone)', path: '/boards', group: 'My Boards' },
   // Open loops (Jon, 2026-09-28): the page behind Eve's 'Keeping tabs' — guest asks, problems,
   // promises, unanswered questions, decisions — with Done / Not a loop. Replaces the long roll-up.
   { key: 'loops',         label: 'Open loops (Eve tab)', path: '/loops', group: 'Eve' },
