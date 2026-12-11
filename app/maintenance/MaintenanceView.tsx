@@ -42,6 +42,8 @@ export type TriageRow = {
   taskId?: string; reportUrl?: string | null; dept?: string; running?: boolean
   /** Breezeway tasks only: the task's own priority when it is urgent or high. */
   priority?: 'urgent' | 'high' | null
+  /** Breezeway maintenance tasks: the task type (lib/task-types). */
+  type?: 'safety' | 'guest' | 'repair' | 'cosmetic' | null
 }
 // The Today tile's copy of the blocked report (at most ten minutes old) — the same URL, so one read serves both.
 const BLOCKED_URL = '/api/blocked-units?days=30&cached=1'

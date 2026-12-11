@@ -105,6 +105,9 @@ export type PendingTask = {
   /** Scheduled after today. */
   future: boolean
   movedBefore: boolean
+  /** The description as synced (for the move count and the task type). */
+  description?: string
+  createdAt?: string | null
 }
 
 /**
@@ -136,7 +139,7 @@ export async function pendingForUnits(
   // PAGED (2026-09-09 audit): .limit(4000) is 1,000 in practice, and 400 units of backlog passes
   // that easily — the tail was dropped without a word.
   const paged = await pageRows<any>((a, b) => db.from('breezeway_tasks_sync')
-    .select('id,reference_property_id,name,status,scheduled_date,assignees,type_department,finished_at,report_url,description:raw->>description')
+    .select('id,reference_property_id,name,status,scheduled_date,assignees,type_department,finished_at,report_url,description:raw->>description,created_at:raw->>created_at')
     .in('reference_property_id', listingIds.slice(0, 400))
     .gte('scheduled_date', from).lte('scheduled_date', to)
     .not('name', 'ilike', '%departure clean%')
@@ -171,6 +174,8 @@ export async function pendingForUnits(
       overdueDays: days,
       future: !!sd && sd > today,
       movedBefore: MOVED_RE.test(raw),
+      description: str(t.description),
+      createdAt: t.created_at ? str(t.created_at) : null,
     })
   }
   // Oldest first: the job that has waited longest is the one somebody should be embarrassed about.
@@ -260,6 +265,8 @@ export async function pushTasks(
  * the housekeeping deep clean somebody deliberately parked for next month. Returns what it moved so
  * the caller can say so out loud rather than changing the board silently.
  */
+import { shouldEscalate } from './task-types'
+
 export async function sweepUnit(opts: {
   listingId: string
   unitName: string
@@ -269,7 +276,7 @@ export async function sweepUnit(opts: {
   by?: string | null
   /** Do not drag a job forward from further out than this — it was parked for a reason. */
   maxFutureDays?: number
-}): Promise<PushResult & { candidates: PendingTask[]; skippedAsDone: PendingTask[] }> {
+}): Promise<PushResult & { candidates: PendingTask[]; skippedAsDone: PendingTask[]; escalated?: PendingTask[] }> {
   const { listingId, unitName, date, dept } = opts
   // THE WINDOWS ARE OPERATOR SETTINGS NOW (Jon, 2026-08-27: "all this should be in settings and
   // automations"). They were hardcoded here, which meant the one number Jon actually wanted to
@@ -293,6 +300,10 @@ export async function sweepUnit(opts: {
   const alreadyDone = (await completedRecently([listingId], date, 14))[listingId] || new Set<string>()
 
   const skippedAsDone: PendingTask[] = []
+  // ESCALATE INSTEAD OF MOVING (Jon 2026-12-11, Gus's audit): a reactive maintenance task already moved twice, or past
+  // its type's deadline (lib/task-types), stops riding along. It goes to the Field Run's top priorities as "owner + date
+  // needed" (lib/maintenance-lists escalations) instead of being pushed again.
+  const escalated: PendingTask[] = []
   const take = pending.filter(t => {
     if (t.scheduledDate === date) return false
     // Future work is only pulled forward from inside the horizon. Something booked two months out
@@ -313,12 +324,13 @@ export async function sweepUnit(opts: {
     if (!eligible) return false
 
     if (alreadyDone.has(auditKey(t.rawName, t.dept))) { skippedAsDone.push(t); return false }
+    if (t.dept === 'maintenance' && shouldEscalate({ name: t.rawName, description: t.description, type_department: 'maintenance', created_at: t.createdAt || undefined }, date).escalate) { escalated.push(t); return false }
     return true
   })
-  if (!take.length) return { ok: true, moved: [], failed: [], candidates: [], skippedAsDone }
+  if (!take.length) return { ok: true, moved: [], failed: [], candidates: [], skippedAsDone, escalated }
   const out = await pushTasks(take, date, {
     assignee: opts.assignee, by: opts.by,
     reason: `${dept === 'maintenance' ? 'Maintenance is' : 'Somebody is'} in ${unitName} that day, so this rides along instead of costing its own trip.`,
   })
-  return { ...out, candidates: take, skippedAsDone }
+  return { ...out, candidates: take, skippedAsDone, escalated }
 }
