@@ -79,7 +79,7 @@ function fromMine(c: any): Card {
   return {
     id: String(c.id), title: String(c.title || ''), notes: String(c.notes || ''), lane: String(c.bucket || 'inbox'), area: c.area || null,
     due: c.due_on || null, due0: c.due0 || null, done: !!c.done, doneAt: c.done_at || null, assignees: c.assignees || [], links: c.links || [], subs: c.subs || [],
-    summary: c.summary || null, src: c.src || null, fromEmail: !!c.thread_id,
+    summary: c.summary || null, src: c.src || null, fromEmail: !!c.thread_id && !String(c.thread_id).startsWith('agent:'),
   }
 }
 
