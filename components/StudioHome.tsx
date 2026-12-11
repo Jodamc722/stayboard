@@ -11,14 +11,14 @@ import { comingUp, whenLabel, type Moment } from '@/lib/marketing-calendar'
 import { LOOKS, type AdKindOf } from '@/lib/ad-engine'
 import { AREA_LABEL, buildingsIn } from '@/lib/ad-places'
 import { ANYTIME } from '@/lib/adx/identities'
-import { ADX_HOUSE } from '@/lib/adx/composition'
+import { houseOpen } from '@/lib/adx/house-open'
 import { adxVersion } from '@/lib/adx/versions'
 
 export type HomeRow = { id: string; name: string; updatedAt: string; scenes: number; format: string; status?: string; kind?: string; look?: string; thumb?: string; moment?: string }
 /** THE NEW ENGINE (2026-11-20, Jon: "Rebuild it completely"): the calendar moments it makes, its pieces, and how to start one. */
 export type HomeAdx = {
   moments: readonly string[]
-  rows: { id: string; title: string; updatedAt: string; moment: string; channel: string; scenes: number; seconds: number; thumb: string; ground: string; origin: string }[]
+  rows: { id: string; title: string; updatedAt: string; createdAt?: string; moment: string; channel: string; scenes: number; seconds: number; thumb: string; ground: string; origin: string }[]
   /** The guided brief, with the event already chosen. */
   onStart: (m: Moment) => void
   /** The studio's own finished design for the event, ready to edit (no AI). */
@@ -41,6 +41,10 @@ export const KIND_META: Record<AdKindOf, { label: string; plural: string; blurb:
 }
 const H2 = ({ children, display }: { children: React.ReactNode; display: string }) => <p style={{ fontFamily: display, fontWeight: 800, fontSize: 20, margin: 0 }}>{children}</p>
 const ghost: React.CSSProperties = { fontSize: 11.5, fontWeight: 700, padding: '4px 9px', borderRadius: 8, border: '1px solid ' + UI.line, background: 'transparent', color: UI.mut, cursor: 'pointer', whiteSpace: 'nowrap' }
+
+/** The NEW badge holds for a week after a piece is made (Mia's audit, 2026-12-11: old pieces were still marked NEW). */
+const FRESH_MS = 7 * 86400000
+const isFresh = (iso?: string) => { const t = Date.parse(String(iso || '')); return Number.isFinite(t) && Date.now() - t < FRESH_MS }
 
 export default function StudioHome({ rows, canEdit, canDelete, busy, display, last, adx, onMake, onMoment, onEventAd, onOpen, onDelete, onDeleteMany, onDuplicate, library = [], onEditVideo, onWatch, onDeleteVideo, onUploadVideo }: {
   rows: HomeRow[]; canEdit: boolean; canDelete: boolean; busy: string; display: string
@@ -109,7 +113,7 @@ export default function StudioHome({ rows, canEdit, canDelete, busy, display, la
               <span style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 10 }}>
                 <button type="button" disabled={!!busy} onClick={() => adx.onStart({ key: k.key } as Moment)} title="A guided brief, three ideas, the script, then a piece designed for it"
                   style={{ fontSize: 12, fontWeight: 800, padding: '6px 11px', borderRadius: 8, border: 0, background: UI.gold, color: '#0B0F16', cursor: 'pointer' }}>✦ Design this piece</button>
-                {ADX_HOUSE.indexOf(k.key) < 0 ? null : <button type="button" disabled={!!busy} onClick={() => adx.onHouse({ key: k.key } as Moment)} title="Opens the studio's own finished design, ready to edit. No AI is used."
+                {!houseOpen(k.key) ? null : <button type="button" disabled={!!busy} onClick={() => adx.onHouse({ key: k.key } as Moment)} title="Opens the studio's own finished design, ready to edit. No AI is used."
                   style={{ fontSize: 11.5, fontWeight: 700, padding: '6px 10px', borderRadius: 8, border: '1px solid ' + UI.line, background: UI.panel2, color: UI.ink, cursor: 'pointer' }}>House design</button>}
               </span>
             </div>
@@ -170,7 +174,7 @@ export default function StudioHome({ rows, canEdit, canDelete, busy, display, la
                 <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                   <button type="button" disabled={!!busy} onClick={() => adx.onStart(m)} title="A guided brief, three ideas, the script, then a piece designed for this event, this audience and our photographs"
                     style={{ fontSize: 12, fontWeight: 800, padding: '6px 11px', borderRadius: 8, border: 0, background: UI.gold, color: '#0B0F16', cursor: 'pointer' }}>✦ Design this piece</button>
-                  {ADX_HOUSE.indexOf(m.key) < 0 ? null : <button type="button" disabled={!!busy} onClick={() => adx.onHouse(m)} title="Opens the studio's own finished design for this event, ready to edit. No AI is used."
+                  {!houseOpen(m.key) ? null : <button type="button" disabled={!!busy} onClick={() => adx.onHouse(m)} title="Opens the studio's own finished design for this event, ready to edit. No AI is used."
                     style={{ fontSize: 11.5, fontWeight: 700, padding: '6px 10px', borderRadius: 8, border: '1px solid ' + UI.line, background: UI.panel2, color: UI.ink, cursor: 'pointer' }}>House design</button>}
                 </div>
               ) : canEdit ? (
@@ -206,7 +210,7 @@ export default function StudioHome({ rows, canEdit, canDelete, busy, display, la
               <button type="button" onClick={() => adx.onOpen(r.id)} title="Open" style={{ display: 'block', width: '100%', padding: 0, border: 0, background: 'transparent', cursor: 'pointer', textAlign: 'left', color: UI.ink }}>
                 <div style={{ height: 118, background: r.ground || '#000', display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end', padding: 10, position: 'relative' }}>
                   {r.thumb ? <span style={{ width: 96, height: 96, borderRadius: 8, background: `url(${proxied(r.thumb)}) center/cover`, boxShadow: '0 4px 14px rgba(0,0,0,.35)' }} /> : null}
-                  <span style={{ position: 'absolute', left: 10, top: 9, fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#0B0F16', background: UI.gold, borderRadius: 5, padding: '2px 7px', textTransform: 'uppercase' }}>✦ New</span>
+                  {isFresh(r.createdAt || r.updatedAt) ? <span style={{ position: 'absolute', left: 10, top: 9, fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#0B0F16', background: UI.gold, borderRadius: 5, padding: '2px 7px', textTransform: 'uppercase' }}>✦ New</span> : null}
                 </div>
                 <div style={{ padding: '9px 10px 10px' }}>
                   <span style={{ display: 'block', fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.title}>{r.title}</span>
@@ -219,7 +223,8 @@ export default function StudioHome({ rows, canEdit, canDelete, busy, display, la
         </div>
       </>) : null}
 
-      {/* ── your work ── */}
+      {/* ── your work ── (Mia's audit, 2026-12-11: with the new studio on, an empty Classic block is hidden) */}
+      {adx && !rows.length ? null : (<>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '30px 0 10px', flexWrap: 'wrap' }}>
         <H2 display={display}>Your work</H2>
         <span style={{ fontSize: 12.5, color: UI.mut }}>{rows.length} piece{rows.length === 1 ? '' : 's'}{adx ? ' from the earlier studio (Classic) — they open and export as before' : ''}</span>
@@ -274,6 +279,7 @@ export default function StudioHome({ rows, canEdit, canDelete, busy, display, la
           })}
         </div>
       ) : <p style={{ fontSize: 13, color: UI.mut }}>Nothing here yet{q ? ' for that search' : ''}. Pick something to make above.</p>}
+      </>)}
 
       {/* ── the videos library: the sales videos and every kept export ── */}
       {library.length || (canEdit && onUploadVideo) ? (<>

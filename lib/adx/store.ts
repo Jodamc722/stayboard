@@ -13,12 +13,12 @@ const DIR = 'adx/pieces'
 const safeId = (id: string) => String(id || '').replace(/[^a-z0-9-]/gi, '').slice(0, 40)
 export const newPieceId = () => 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
 
-export type PieceRow = { id: string; title: string; updatedAt: string; updatedBy: string; moment: string; channel: string; look: string; scenes: number; seconds: number; thumb: string; ground: string; origin: string }
+export type PieceRow = { id: string; title: string; updatedAt: string; createdAt: string; updatedBy: string; moment: string; channel: string; look: string; scenes: number; seconds: number; thumb: string; ground: string; origin: string }
 const rowOf = (d: Composition): PieceRow => {
   const first = d.scenes[0], ph = first ? first.layers.find(l => l.type === 'photo') : null
   const fill = first ? first.layers.find(l => l.type === 'fill') : null
   return {
-    id: d.id, title: d.title, updatedAt: d.meta.updatedAt, updatedBy: d.meta.updatedBy, moment: d.brief.moment, channel: d.brief.channel, look: d.concept.look,
+    id: d.id, title: d.title, updatedAt: d.meta.updatedAt, createdAt: d.meta.createdAt, updatedBy: d.meta.updatedBy, moment: d.brief.moment, channel: d.brief.channel, look: d.concept.look,
     scenes: d.scenes.length, seconds: Math.round(d.canvas.duration), thumb: ph && ph.type === 'photo' ? d.assets.photos[ph.photo]?.src || '' : '',
     ground: fill && fill.type === 'fill' ? d.tokens.color[fill.color] || fill.color : '#000000', origin: d.meta.origin,
   }

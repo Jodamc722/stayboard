@@ -24,7 +24,7 @@ export const ADX_MOMENTS: readonly string[] = ['thanksgiving', 'christmas', 'nye
  *  guests, the owner piece, and internal pieces for the team. Each has an identity in lib/adx/identities. */
 export const ADX_ANYTIME: readonly string[] = ['stays', 'ownerstory', 'team']
 /** The events that have a hand-made house design (lib/adx/seeds). */
-export const ADX_HOUSE: readonly string[] = ['thanksgiving', 'christmas', 'nye', 'basel', 'stays', 'ownerstory', 'team']
+export const ADX_HOUSE: readonly string[] = ['thanksgiving', 'christmas', 'nye', 'basel', 'stays', 'ownerstory', 'team', 'winter-sun', 'owners-thanks']
 /** A photograph is never drawn larger than this multiple of its real pixels. */
 export const MAX_PHOTO_UPSCALE = 1.0
 /** No horizontal band taller than this share of the frame may be plain ground (nothing designed in it). */
@@ -43,13 +43,16 @@ export function musicLevel(t: number, dur: number, gain: number, fadeOut: number
   return Math.max(0, Math.min(1, gain * up * down))
 }
 export const LOGO = { black: '/ads/stay-logo-black.png', white: '/ads/stay-logo-white.png', w: 1332, h: 636 } as const
-export const FONT_FAMILIES = ['Fraunces', 'Instrument Sans', 'Bricolage Grotesque'] as const
+export const FONT_FAMILIES = ['Fraunces', 'Instrument Sans', 'Bricolage Grotesque', 'Julius Sans One', 'Montserrat'] as const
 /** The files behind the families (public/ads/fonts, SIL Open Font License). Loaded and awaited before any draw. */
 export const FONT_FILES: { family: string; style: 'normal' | 'italic'; weight: string; file: string }[] = [
   { family: 'Fraunces', style: 'normal', weight: '400 700', file: '/ads/fonts/fraunces.woff2' },
   { family: 'Fraunces', style: 'italic', weight: '400 700', file: '/ads/fonts/fraunces-italic.woff2' },
   { family: 'Instrument Sans', style: 'normal', weight: '400 700', file: '/ads/fonts/instrument-sans.woff2' },
   { family: 'Bricolage Grotesque', style: 'normal', weight: '400 800', file: '/ads/fonts/bricolage-grotesque.woff2' },
+  // The brand faces (stay-hospitality.com, Mia 12-11): Julius Sans One headlines, uppercase; Montserrat stands in for Gotham.
+  { family: 'Julius Sans One', style: 'normal', weight: '400', file: '/ads/fonts/julius-sans-one.woff2' },
+  { family: 'Montserrat', style: 'normal', weight: '100 900', file: '/ads/fonts/montserrat.woff2' },
 ]
 /** Hosts a photograph may come from: the app's own storage (enhanced listing photos), the listing photo hosts and the
  *  stock hosts the studio's image proxy already serves. */
@@ -91,7 +94,7 @@ export const CHANNELS: Record<ChannelKey, { label: string; hint: string; w: numb
 }
 
 // ── the vocabulary ──────────────────────────────────────────────────────────────────────────────────────────────
-export const LOOK_KEYS = ['stay-black', 'gallery-white', 'true-colour', 'colour-field', 'festive-lights'] as const
+export const LOOK_KEYS = ['stay-navy', 'stay-black', 'gallery-white', 'true-colour', 'colour-field', 'festive-lights'] as const
 export const EASES = ['linear', 'outCubic', 'outExpo', 'inOutCubic', 'outBack'] as const
 export const TRANSITIONS = ['none', 'cut', 'dissolve', 'dip', 'push', 'slide', 'wipe'] as const
 export const DIRS = ['up', 'down', 'left', 'right'] as const
@@ -183,12 +186,16 @@ export const GUEST_CTA = 'Book at stay-hospitality.com'
 export const OWNER_CTA = 'Talk to Nick · 651.200.8283'
 /** The channels behind "40+ platforms": when the number is used, these are named. */
 export const CHANNEL_NAMES = ['Airbnb', 'Vrbo', 'Booking.com', 'Expedia', 'Marriott', 'Blueground', 'stay-hospitality.com']
-export function rulesFor(brief: Pick<Brief, 'audience' | 'area'>): Rules {
+/** Moments for owners who are ALREADY with us (mirrors lib/marketing-calendar CURRENT_OWNER_MOMENTS): a message, not
+ *  a pitch, so it ends on the mark and a thank-you, never on Nick's sales line. */
+export const ADX_CURRENT_OWNER_MOMENTS: readonly string[] = ['owners-thanks']
+export function rulesFor(brief: Pick<Brief, 'audience' | 'area'> & { moment?: string }): Rules {
   // an internal piece for the team sells nothing: no booking button, no owner line — it ends on the mark
   const team = brief.audience === 'team', guests = !team && brief.audience !== 'owners'
+  const current = !guests && !team && ADX_CURRENT_OWNER_MOMENTS.indexOf(String(brief.moment || '')) >= 0
   return {
     guestAd: guests, noPrices: guests, noPhone: guests, bannedSpoken: BANNED_SPOKEN.slice(), bannedAnywhere: BANNED_ANYWHERE.slice(),
-    endsOn: guests ? GUEST_CTA : team ? '' : OWNER_CTA, photoArea: brief.area || '', photoTreatment: 'none', maxPhotoUpscale: MAX_PHOTO_UPSCALE,
+    endsOn: guests ? GUEST_CTA : team || current ? '' : OWNER_CTA, photoArea: brief.area || '', photoTreatment: 'none', maxPhotoUpscale: MAX_PHOTO_UPSCALE,
     textInsideSafe: true, minLabelPx: MIN_LABEL_PX, minHeadlinePx: MIN_HEADLINE_PX, maxTransitionKinds: 2, deadBandMax: DEAD_BAND_MAX,
   }
 }
@@ -350,6 +357,7 @@ function typeStyle(v: unknown, d: TypeStyle): TypeStyle {
   }
   if (out.family !== 'Fraunces') out.style = 'normal'          // only Fraunces ships an italic
   if (out.family !== 'Bricolage Grotesque' && out.weight > 700) out.weight = 700
+  if (out.family === 'Julius Sans One') { out.weight = 400; out.upper = true }   // one weight; the brand sets it in capitals
   if (s.upper === true || (s.upper == null && d.upper)) out.upper = true
   return out
 }
