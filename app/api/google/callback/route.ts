@@ -66,6 +66,7 @@ export async function GET(req: NextRequest) {
   const stateParts = String(sp.get('state') || '').trim().toLowerCase().split(';').filter(Boolean)
   const wanted = stateParts.find(p => /@/.test(p)) || ''
   const wantedRead = stateParts.indexOf('scopes=read') >= 0
+  const wantedMail = stateParts.indexOf('scopes=mail') >= 0
   const { error } = await supabaseAdmin().from('google_tokens').upsert({
     user_email: storeAs,
     refresh_token: d.refresh_token,
@@ -79,6 +80,12 @@ export async function GET(req: NextRequest) {
     try { await setGoogleReadGrant(storeAs, grantedScopes, String(user.email).toLowerCase()) } catch { /* the token is saved; the flag is cosmetic */ }
     const readOk = grantedScopes.some(s => /\.readonly$/.test(s))
     if (!readOk) return page('Connected ' + storeAs + ', but the read permissions were not granted. Connect again and leave the read boxes ticked.')
+  }
+  // My board's email cards: say plainly whether Gmail read was granted (a person can untick it on the consent screen).
+  if (wantedMail) {
+    const grantedScopes = String(d.scope || '').split(/\s+/).filter(Boolean)
+    if (!grantedScopes.some(s => /gmail\.readonly$/.test(s))) return page('Connected ' + storeAs + ', but Gmail read was not granted. Connect again from My board and leave the Gmail box ticked.')
+    return page('Gmail connected for My board ✓ Starred email will show up as cards within the hour.')
   }
   // If they meant to connect support@ but authorized a personal account, say so — the drafts
   // button would keep failing and nothing on screen would explain why.
