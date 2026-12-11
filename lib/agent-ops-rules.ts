@@ -9,7 +9,7 @@ export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
 export const MAX_REPLY_CHARS = 2000
 
-export type OpRow = { id: number; op: string; args: any; dry: boolean; approved_by?: string | null; status?: string }
+export type OpRow = { id: number; op: string; args: any; dry: boolean; approved_by?: string | null; approval_ref?: string | null; status?: string; ran_at?: string | null }
 export type CleanArgs =
   | { op: 'review_reply'; reviewId: string; text: string }
   | { op: 'agreement_import'; code: string; fileId: string; replace: boolean }
@@ -61,16 +61,46 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
   return { ok: false, error: `unknown op "${op}"` }
 }
 
-/** May this row run now? Dry rows always may. Live rows need a named approver and room in this run's live budget. */
-export function mayRun(row: OpRow, liveSoFar: number): { run: true } | { run: false; refuse: boolean; reason: string } {
-  if (row.status && row.status !== 'queued') return { run: false, refuse: false, reason: `status is ${row.status}` }
-  if (!(OPS as readonly string[]).includes(row.op)) return { run: false, refuse: true, reason: `unknown op "${row.op}"` }
+/** A Jon-approval reference: the id of the message or card where he said yes. */
+export const APPROVAL_REF = /^cmsg_[A-Za-z0-9]{10,}$/
+
+/** May this row run now? Dry rows always may. A live row needs an approver who passes `isApprover` (the superadmin
+ *  list, lib/access isSuperadmin), a cmsg_ reference to that yes, and room in this run's live budget.
+ *  Security 2026-12-11: approved_by is free text, so it is checked, never trusted. A failed check BLOCKS the row. */
+export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) => boolean = () => false):
+  { run: true } | { run: false; status: 'refused' | 'blocked' | null; reason: string } {
+  if (row.status && row.status !== 'queued') return { run: false, status: null, reason: `status is ${row.status}` }
+  if (!(OPS as readonly string[]).includes(row.op)) return { run: false, status: 'refused', reason: `unknown op "${row.op}"` }
   if (row.dry) return { run: true }
   const who = s(row.approved_by)
-  if (!who) return { run: false, refuse: true, reason: 'live row with no approved_by' }
-  if (liveSoFar >= MAX_LIVE_PER_RUN) return { run: false, refuse: false, reason: 'live budget for this run is used; next run' }
+  if (!who) return { run: false, status: 'blocked', reason: 'live row with no approved_by' }
+  if (!isApprover(who)) return { run: false, status: 'blocked', reason: `approved_by "${who.slice(0, 80)}" is not an approver` }
+  if (!APPROVAL_REF.test(s(row.approval_ref))) return { run: false, status: 'blocked', reason: 'live row needs approval_ref = the cmsg_ id of the yes' }
+  if (liveSoFar >= MAX_LIVE_PER_RUN) return { run: false, status: null, reason: 'live budget for this run is used; next run' }
   return { run: true }
 }
+
+// SLACK JOIN LIMITS (Security 2026-12-11): never Slack Connect channels, never the GM channel, never channels
+// created by these people.
+export const SLACK_NEVER_CHANNELS = ['C04JB4FG6JD']
+export const SLACK_NEVER_CREATORS = ['U01M7TQ8ACF', 'U01N1ABRFG9']
+export function slackJoinRefusal(ch: any): string | null {
+  if (!ch || typeof ch !== 'object') return 'no channel info'
+  if (ch.is_private) return 'private channel: a person must /invite the bot'
+  if (ch.is_ext_shared || ch.is_shared || ch.is_org_shared || ch.is_pending_ext_shared) return 'shared (Slack Connect) channel'
+  if (SLACK_NEVER_CHANNELS.includes(String(ch.id || ''))) return 'this channel is excluded'
+  if (SLACK_NEVER_CREATORS.includes(String(ch.creator || ''))) return 'channel creator is excluded'
+  return null
+}
+
+/** Reply text must come through the redactors unchanged: a masked code in a public reply is refused, not posted. */
+export function replyTextOk(text: string, cleaned: string): boolean {
+  return String(cleaned || '').trim() === String(text || '').trim()
+}
+
+/** Rows left 'running' longer than this are marked 'unknown' (the function was cut off). */
+export const STUCK_MINUTES = 15
+export const isStuck = (ranAt: string | null | undefined, now: number) => { const t = Date.parse(String(ranAt || '')); return Number.isFinite(t) && now - t > STUCK_MINUTES * 60_000 }
 
 /** The actor written on every audit trail. */
 export const actorOf = (row: OpRow) => `agent-ops#${row.id}` + (row.approved_by ? ` (approved ${s(row.approved_by)})` : ' (dry)')

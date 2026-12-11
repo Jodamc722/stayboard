@@ -2,7 +2,7 @@
 -- server's own credentials (Guesty, Cloudbeds, Google read grant, storage), without anyone pressing a button.
 -- Rows are inserted with the service role only (Eve's database writes). /api/cron/agent-ops runs each row once:
 --   · dry rows always run and change nothing;
---   · live rows run only when approved_by is set (who approved; approval_ref says where, e.g. a message id);
+--   · live rows run only when approved_by is a superadmin and approval_ref is the cmsg_ id of the yes (else 'blocked');
 --   · one attempt per row. An unknown outcome is recorded as 'unknown' and never retried.
 -- Browsers never read or write this table.
 create table if not exists public.agent_ops (
@@ -13,7 +13,7 @@ create table if not exists public.agent_ops (
   requested_by  text not null,
   approved_by   text,
   approval_ref  text,
-  status        text not null default 'queued' check (status in ('queued', 'running', 'done', 'failed', 'unknown', 'refused')),
+  status        text not null default 'queued' check (status in ('queued', 'running', 'done', 'failed', 'unknown', 'refused', 'blocked')),
   result        jsonb,
   created_at    timestamptz not null default now(),
   ran_at        timestamptz

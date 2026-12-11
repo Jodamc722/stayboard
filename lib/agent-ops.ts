@@ -9,7 +9,10 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
+import { isSuperadmin } from '@/lib/access'
+import { cleanText } from '@/lib/api-v1-text'
+import { noCodes } from '@/lib/briefs/field-recap'
 
 type Outcome = { status: 'done' | 'failed' | 'unknown' | 'refused'; result: Record<string, any> }
 
@@ -20,6 +23,8 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const { data: rv } = await db.from('guesty_reviews').select('id,has_reply,rating,channel,listing_id').eq('id', a.reviewId).maybeSingle()
     if (!rv) return { status: 'failed', result: { error: 'no such review' } }
     if ((rv as any).has_reply) return { status: 'done', result: { alreadyReplied: true } }
+    // Public text: it must pass the stored-text scrubber and the door-code mask unchanged (Security 2026-12-11).
+    if (!replyTextOk(a.text, noCodes(cleanText(a.text) || ''))) return { status: 'refused', result: { error: 'reply text contains something the redactors mask (a code, phone or address); fix the text and queue again' } }
     if (row.dry) return { status: 'done', result: { dry: true, wouldPost: true, chars: a.text.length, rating: (rv as any).rating, channel: (rv as any).channel } }
     const out = await postReviewReplyLazy(a.reviewId, a.text)
     const ok = out.ok && out.body?.ok !== false
@@ -46,7 +51,11 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     return { status: 'done', result: { name: f.name, size: f.bytes.length, replaced: previous } }
   }
   if (a.op === 'garden_port') {
-    const { portOne } = await import('@/lib/garden/port')
+    const { portOne, portPlans } = await import('@/lib/garden/port')
+    // Jon's rule (2026-12-09): ported reservations go to VIRTUAL rooms only. portOne assigns the virtual room; this
+    // refuses up front when the booking has none.
+    const plan = (await portPlans(0, a.guestyId)).find(x => x.guestyId === a.guestyId)
+    if (plan && (!plan.virtualId || !plan.virtualTypeId)) return { status: 'refused', result: { error: 'no virtual room for this booking; ports go to virtual rooms only' } }
     const out: any = await portOne(a.guestyId, by, { dry: row.dry, baseFallback: a.baseFallback, fromToday: a.fromToday, paymentType: a.paymentType })
     return { status: out?.ok ? 'done' : 'failed', result: trim(out) }
   }
@@ -60,7 +69,8 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const info = await slackGet('conversations.info', { channel: a.channel })
     if (!info?.ok) return { status: 'failed', result: { error: String(info?.error || 'conversations.info failed') } }
     const ch = info.channel || {}
-    if (ch.is_private) return { status: 'refused', result: { error: 'private channel: a person must /invite the bot', name: ch.name } }
+    const no = slackJoinRefusal(ch)
+    if (no) return { status: 'refused', result: { error: no, name: ch.name } }
     if (ch.is_member) return { status: 'done', result: { alreadyMember: true, name: ch.name } }
     if (row.dry) return { status: 'done', result: { dry: true, wouldJoin: true, name: ch.name } }
     const j = await slackApi('conversations.join', { channel: a.channel })
@@ -82,14 +92,17 @@ function trim(v: any): any {
 export async function runAgentOps(): Promise<{ ok: boolean; taken: number; ran: number; refused: number; errors: string[] }> {
   const db = supabaseAdmin()
   const errors: string[] = []
-  const { data, error } = await db.from('agent_ops').select('id,op,args,dry,approved_by,status').eq('status', 'queued').order('id', { ascending: true }).limit(MAX_PER_RUN)
+  // Rows cut off mid-run (the function timed out) are marked unknown, never re-run.
+  const { data: stuck } = await db.from('agent_ops').select('id,ran_at').eq('status', 'running').limit(50)
+  for (const r of (stuck || []) as any[]) if (isStuck(r.ran_at, Date.now())) await db.from('agent_ops').update({ status: 'unknown', result: { error: 'still running after 15 minutes; not retried, check before queuing again' } }).eq('id', r.id).eq('status', 'running')
+  const { data, error } = await db.from('agent_ops').select('id,op,args,dry,approved_by,approval_ref,status').eq('status', 'queued').order('id', { ascending: true }).limit(MAX_PER_RUN)
   if (error) return { ok: false, taken: 0, ran: 0, refused: 0, errors: [error.message] }
   let live = 0, ran = 0, refused = 0
   for (const row of (data || []) as OpRow[]) {
-    const may = mayRun(row, live)
+    const may = mayRun(row, live, isSuperadmin)
     if (!may.run) {
-      if (may.refuse) {
-        await db.from('agent_ops').update({ status: 'refused', result: { error: may.reason }, ran_at: new Date().toISOString() }).eq('id', row.id).eq('status', 'queued')
+      if (may.status) {
+        await db.from('agent_ops').update({ status: may.status, result: { error: may.reason }, ran_at: new Date().toISOString() }).eq('id', row.id).eq('status', 'queued')
         refused++
       }
       continue
