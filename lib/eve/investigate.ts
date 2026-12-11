@@ -34,6 +34,7 @@ import { modelPairFor } from '@/lib/ai-models'
 import { retrieveBreezewayTask, mapBreezewayTask } from '@/lib/breezeway'
 import { threadReplies } from './slack-read'
 import { matchLessonsText } from './match-lessons'
+import { noCodes } from '../briefs/field-recap'
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const clip = (s: any, n: number) => { const t = str(s).replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t }
@@ -188,7 +189,7 @@ export async function investigateLoop(item: LoopLike, opts: { force?: boolean; a
     str(item.evidence?.text) || item.summary,
     thread.length ? `\nTHREAD (${thread.length} messages):\n` + thread.map(m => `- ${m.at.slice(5, 16).replace('T', ' ')} ${m.who}: ${clip(m.text, 280)}`).join('\n') : '\nTHREAD: no replies',
     `\nUNITS THE REPORT COULD MEAN: ${candListings.map(c => `${c.name} [${c.id}]${guests[c.id] ? ` — guest ${guests[c.id].name} in until ${str(guests[c.id].checkOut)}` : ' — empty'}`).join('; ')}`,
-    `\nBREEZEWAY TASKS ON THOSE UNITS SINCE ${from}:\n` + (tasks.length ? tasks.map(t => `- [${t.id}] ${nameOf(str(t.reference_property_id))} · ${str(t.type_department)} · "${clip(t.name, 90)}"${t.description ? ' — ' + clip(t.description, 160) : ''} · scheduled ${str(t.scheduled_date)}${t.created_at ? ' · created ' + str(t.created_at).slice(0, 16) : ''} · ${t.finished_at ? 'finished ' + str(t.finished_at).slice(0, 16) : str(t.status) || 'open'} · ${(Array.isArray(t.assignees) ? t.assignees.map((a: any) => a?.name || a).join(', ') : '') || 'unassigned'}`).join('\n') : '(none)'),
+    `\nBREEZEWAY TASKS ON THOSE UNITS SINCE ${from}:\n` + (tasks.length ? tasks.map(t => `- [${t.id}] ${nameOf(str(t.reference_property_id))} · ${str(t.type_department)} · "${clip(t.name, 90)}"${t.description ? ' — ' + clip(noCodes(str(t.description)), 160) : ''} · scheduled ${str(t.scheduled_date)}${t.created_at ? ' · created ' + str(t.created_at).slice(0, 16) : ''} · ${t.finished_at ? 'finished ' + str(t.finished_at).slice(0, 16) : str(t.status) || 'open'} · ${(Array.isArray(t.assignees) ? t.assignees.map((a: any) => a?.name || a).join(', ') : '') || 'unassigned'}`).join('\n') : '(none)'),
     `\nGLITCHES ON THOSE UNITS SINCE ${from}:\n` + (glitches.length ? glitches.map(g => `- [${g.id}] ${nameOf(str(g.listing_id)) || str(g.unit)} · ${clip(g.overview, 140)} · ${str(g.category)} · ${str(g.status)} · filed ${str(g.created_at).slice(0, 16)}${g.breezeway_task_id ? ' · task ' + g.breezeway_task_id : ''}`).join('\n') : '(none)'),
   ].join('\n')
   const lessons = await matchLessonsText().catch(() => '')

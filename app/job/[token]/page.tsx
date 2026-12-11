@@ -5,6 +5,7 @@
 // no other tasks.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { readExtras, readLocalTasks } from '@/lib/task-extras'
+import { noCodes } from '@/lib/briefs/field-recap'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Work completed — Stay Hospitality', robots: { index: false, follow: false } }
@@ -54,7 +55,7 @@ async function load(token: string) {
       if (t && !t.excluded) amount = t.billedAmount
     }
   } catch { /* the page still shows the work */ }
-  return { unit, title, description: (ex.ownerNote || description || '').trim(), date, status, photos: ex.photos || [], amount }
+  return { unit, title, description: noCodes(ex.ownerNote || description || '').trim(), date, status, photos: ex.photos || [], amount }
 }
 
 export default async function OwnerJobPage({ params }: { params: { token: string } }) {
