@@ -84,12 +84,14 @@ export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) 
 // created by these people.
 export const SLACK_NEVER_CHANNELS = ['C04JB4FG6JD']
 export const SLACK_NEVER_CREATORS = ['U01M7TQ8ACF', 'U01N1ABRFG9']
+// The one channel exempt from the creator check only (Jon chose #everybody IN on 2026-12-10; Security OK 2026-12-11).
+export const SLACK_CREATOR_EXCEPTIONS = ['C01MURXK2QL']
 export function slackJoinRefusal(ch: any): string | null {
   if (!ch || typeof ch !== 'object') return 'no channel info'
   if (ch.is_private) return 'private channel: a person must /invite the bot'
   if (ch.is_ext_shared || ch.is_shared || ch.is_org_shared || ch.is_pending_ext_shared) return 'shared (Slack Connect) channel'
   if (SLACK_NEVER_CHANNELS.includes(String(ch.id || ''))) return 'this channel is excluded'
-  if (SLACK_NEVER_CREATORS.includes(String(ch.creator || ''))) return 'channel creator is excluded'
+  if (SLACK_NEVER_CREATORS.includes(String(ch.creator || '')) && !SLACK_CREATOR_EXCEPTIONS.includes(String(ch.id || ''))) return 'channel creator is excluded'
   return null
 }
 
