@@ -7,7 +7,7 @@
 -- Browsers never read or write this table.
 create table if not exists public.agent_ops (
   id            bigserial primary key,
-  op            text not null check (op in ('review_reply', 'agreement_import', 'garden_port', 'garden_reconcile')),
+  op            text not null check (op in ('review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join')),
   args          jsonb not null default '{}'::jsonb,
   dry           boolean not null default true,
   requested_by  text not null,

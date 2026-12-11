@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -15,6 +15,7 @@ export type CleanArgs =
   | { op: 'agreement_import'; code: string; fileId: string; replace: boolean }
   | { op: 'garden_port'; guestyId: string; baseFallback: boolean; fromToday: boolean; paymentType?: string }
   | { op: 'garden_reconcile'; room: string; from: string; to: string }
+  | { op: 'slack_join'; channel: string }
 
 const ID = /^[A-Za-z0-9_-]{6,64}$/
 const YMD = /^\d{4}-\d{2}-\d{2}$/
@@ -49,6 +50,12 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (!YMD.test(from) || !YMD.test(to) || from > to) return { ok: false, error: 'from/to must be YYYY-MM-DD with from <= to' }
       if ((Date.parse(to) - Date.parse(from)) / 86400000 > 60) return { ok: false, error: 'window is over 60 days' }
       return { ok: true, args: { op, room, from, to } }
+    }
+    case 'slack_join': {
+      // The bot adds itself to a PUBLIC channel (scope channels:join). Private channels need a person's /invite.
+      const channel = s(o.channel)
+      if (!/^C[A-Z0-9]{8,12}$/.test(channel)) return { ok: false, error: 'channel must be a public channel id (C…)' }
+      return { ok: true, args: { op, channel } }
     }
   }
   return { ok: false, error: `unknown op "${op}"` }

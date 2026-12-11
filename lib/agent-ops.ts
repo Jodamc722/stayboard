@@ -4,6 +4,7 @@
 //   agreement_import  → lib/agreement-import fetchAgreement + uploadAgreementBytes (dry: fetches and checks, stores nothing)
 //   garden_port       → lib/garden/port portOne (its own dry mode)
 //   garden_reconcile  → lib/garden/calendar-link reconcileRoom (its own dry mode)
+//   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 // Each row is claimed (queued → running) before it runs, so two runs can never take the same row, and it is never
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
@@ -53,6 +54,17 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const L = await import('@/lib/garden/calendar-link')
     const out = await L.reconcileRoom(a.room, a.from, a.to, by, row.dry, undefined, { person: true })
     return { status: out.conflicts.length ? 'failed' : 'done', result: trim({ did: out.did, conflicts: out.conflicts, verified: out.verified, ms: out.ms }) }
+  }
+  if (a.op === 'slack_join') {
+    const { slackGet, slackApi } = await import('@/lib/slack')
+    const info = await slackGet('conversations.info', { channel: a.channel })
+    if (!info?.ok) return { status: 'failed', result: { error: String(info?.error || 'conversations.info failed') } }
+    const ch = info.channel || {}
+    if (ch.is_private) return { status: 'refused', result: { error: 'private channel: a person must /invite the bot', name: ch.name } }
+    if (ch.is_member) return { status: 'done', result: { alreadyMember: true, name: ch.name } }
+    if (row.dry) return { status: 'done', result: { dry: true, wouldJoin: true, name: ch.name } }
+    const j = await slackApi('conversations.join', { channel: a.channel })
+    return { status: j?.ok ? 'done' : 'failed', result: { name: ch.name, ...(j?.ok ? { joined: true } : { error: String(j?.error || 'join failed') }) } }
   }
   return { status: 'refused', result: { error: 'unknown op' } }
 }
