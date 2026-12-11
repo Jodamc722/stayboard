@@ -32,6 +32,7 @@ import { getTiers, tierOfListing } from './property-tier'
 import { PRIORITY_WHY_LABEL, type ArrivalFlag } from './signal'
 import { billingMonth } from './billing'
 import { translator, type BriefLang } from './brief-lang'
+import { isRevReservation } from './rev-clean'
 
 function str(v: any): string { return typeof v === 'string' ? v : (v == null ? '' : String(v)) }
 function ymdET(d: Date): string {
@@ -111,7 +112,7 @@ export async function gather(variant: BriefVariant, day?: string) {
     buildDaySheet(today, sheetMarket),
     db.from('guesty_listings').select('id,nickname,title,building,address_city,status').limit(1000), // deliberate cap: one row per listing, ~290 in the portfolio
     db.from('breezeway_tasks_sync')
-      .select('reference_property_id,home_id,name,type_department,status,assignees,started_at,finished_at')
+      .select('id,reference_property_id,home_id,name,type_department,status,assignees,started_at,finished_at,linked_reservation_id')
       .eq('scheduled_date', today).limit(1000), // deliberate cap: one day of tasks (~90–300)
     // custom_fields carries the two-way reservation note the welcome-call and front-desk boards
     // write into. A supervisor briefing their crew needs it: "guest arriving 11pm, leave the bag
@@ -186,8 +187,18 @@ export async function gather(variant: BriefVariant, day?: string) {
   const unitNameOf = (t: any): string => meta[String(t.reference_property_id)]?.name || bzNameOf[String(t.home_id)] || 'Unknown unit'
   const isOfficeName = (n: string) => officeNames.some(o => nameMatches(o, n))
   const leadOf = (ppl: string[]): string => ppl.find(n => !isOfficeName(n)) || ppl[0] || ''
-  type Clean = { unit: string; lid: string; assignee: string; lead: string; state: 'done' | 'running' | 'not_started'; sameDayArrival: boolean }
+  // id + startedAt feed the live housekeeping KPI (lib/hk-kpi); the briefs ignore them.
+  type Clean = { unit: string; lid: string; assignee: string; lead: string; state: 'done' | 'running' | 'not_started'; sameDayArrival: boolean; id?: string; startedAt?: string | null; people?: string[]; rev?: boolean }
   const arrivingToday = new Set<string>((sheet.arrivals || []).map((a: any) => String(a.listingId)))
+  // REV CLEANS (Jon 12-11, lib/rev-clean): only a clean linked to a paid, non-owner reservation counts toward
+  // planned hours, team capacity and the live KPI. The rest stay on the board as context.
+  const linkedIds = Array.from(new Set(((tRes.data || []) as any[]).filter(t => kindOfTask(t) === 'clean' && t.linked_reservation_id).map(t => String(t.linked_reservation_id))))
+  const linkedRes: Record<string, any> = {}
+  if (linkedIds.length) {
+    const { data: rr, error: rrErr } = await db.from('guesty_reservations').select('id,status,source,fare:raw->money->>fareAccommodation').in('id', linkedIds.slice(0, 500))
+    if (rrErr) console.error('[ops-brief] linked reservations read failed: no clean counts as rev')
+    for (const r of ((rr || []) as any[])) linkedRes[String(r.id)] = r
+  }
   const cleans: Clean[] = []
   for (const t of ((tRes.data || []) as any[])) {
     const status = str(t.status).toLowerCase()
@@ -201,7 +212,7 @@ export async function gather(variant: BriefVariant, day?: string) {
     const assignee = ppl.join(', ') || '—  UNASSIGNED'
     const state: Clean['state'] = (/complete|finish|close|approv/.test(status) || t.finished_at) ? 'done'
       : (/progress|started/.test(status) || t.started_at) ? 'running' : 'not_started'
-    cleans.push({ unit, lid, assignee, lead: leadOf(ppl), state, sameDayArrival: arrivingToday.has(lid) })
+    cleans.push({ unit, lid, assignee, lead: leadOf(ppl), state, sameDayArrival: arrivingToday.has(lid), id: t.id != null ? String(t.id) : undefined, startedAt: t.started_at || null, people: ppl, rev: isRevReservation(linkedRes[String(t.linked_reservation_id || '')]) })
   }
   cleans.sort((a, b) => (b.sameDayArrival ? 1 : 0) - (a.sameDayArrival ? 1 : 0) || a.unit.localeCompare(b.unit))
 
