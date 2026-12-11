@@ -8,6 +8,8 @@
 // the HTML is under the budget — the phone screen and Gmail's clip line (~102 KB) are both hard
 // limits and a brief that runs past either is a brief nobody reads to the end.
 import 'server-only'
+import { cleanText } from '@/lib/api-v1-text'
+import { noCodes } from './field-recap'
 
 export const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app'
 
@@ -169,7 +171,15 @@ export function cleanTitle(raw: string, lang: 'en' | 'es' = 'en'): string {
     t = lang === 'es' ? (esLike(a) ? a : b || a) : (esLike(a) ? b || a : a)
   }
   t = t.replace(/^\[moved to [^\]]+\]\s*/i, '').replace(/^(guest reported|field reported)( priority)?\s*[\/|:—-]*\s*/i, '').replace(/^(glitch|priority)\s*[-—:]\s*/i, '')
+  // DOOR CODES (Security, 2026-12-11; staff type codes into task names, PR 183 finding): every brief's task title
+  // goes through the shared redactor and the door-code mask before it can reach a crew list.
+  t = noCodes(String(cleanText(t) ?? ''))
   return t.length > 64 ? t.slice(0, 61).trimEnd() + '…' : t
+}
+
+/** A guest issue's overview for an email line: redacted, door codes masked, one line, capped. Not escaped. */
+export function cleanOverview(raw: any, max = 120): string {
+  return noCodes(String(cleanText(String(raw == null ? '' : raw)) ?? '')).replace(/\s+/g, ' ').slice(0, max)
 }
 
 /** "with Marilay, Work Cell, +10" → the crew, not the roll call. */

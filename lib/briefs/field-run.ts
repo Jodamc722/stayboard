@@ -20,7 +20,7 @@ import { cleanText } from '@/lib/api-v1-text'
 import { recapSection, recapTaskIds, dayBefore, noCodes, type RecapRow } from './field-recap'
 import { inputsOf, decisions, techOrder, cleanOrder, runNotesFor, type Decision, type Stop } from './game-plan'
 import { guestsToKnow, guestTags, isGuestToKnow, type GuestFlag } from './guests'
-import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, dayShape, footer, fit, pill, cleanTitle, crewOf, unitShort, personName, crewNote, isOfficeLike, type Line } from './ui'
+import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, dayShape, footer, fit, pill, cleanTitle, crewOf, unitShort, personName, crewNote, isOfficeLike, type Line, cleanOverview } from './ui'
 
 export type FieldMarket = 'Miami' | 'Broward'
 export type Built = { subject: string; html: string; words: number; counts: Record<string, number> }
@@ -166,7 +166,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     P(excLabel(e), 'amber', `<b>${esc(unitShort(str(e.unit)))}</b> — ${esc(str(e.detail))}`, esc(str(e.action)), 'amber')
   }
   if (inHouse.length) P(pick('GUEST IN UNIT', 'HUÉSPED DENTRO'), 'amber', `<b>${inHouse.length}</b> ${pick('units have work booked while a guest is inside', 'unidades tienen trabajo con el huésped dentro')} — ${inHouse.map(esc).join(', ')}`, t('Call or message the guest before anyone enters.'), 'amber')
-  for (const g of glitches.slice(0, 3)) P(pick('OPEN ISSUE', 'PROBLEMA ABIERTO'), 'amber', `<b>${esc(unitShort(str(g.unit)))}</b> — ${t('open guest issue')}${str(g.created_at) ? ` ${pick('since', 'desde')} ${esc(str(g.created_at).slice(5, 10))}` : ''}`, esc(str(g.overview).replace(/\s+/g, ' ').slice(0, 120)), 'amber')
+  for (const g of glitches.slice(0, 3)) P(pick('OPEN ISSUE', 'PROBLEMA ABIERTO'), 'amber', `<b>${esc(unitShort(str(g.unit)))}</b> — ${t('open guest issue')}${str(g.created_at) ? ` ${pick('since', 'desde')} ${esc(str(g.created_at).slice(5, 10))}` : ''}`, esc(cleanOverview(g.overview)), 'amber')
   // RUNNING LATE (Jon, 2026-11-19: "if one of the exterior checks is running late, should mention
   // it"): a recurring program still open and already rolled forward at least a day.
   const lateWork = other.filter(o => (o.late || 0) > 0 && o.state !== 'done').sort((x, y) => (y.late || 0) - (x.late || 0))
@@ -363,7 +363,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   for (const g of glitches) {
     const u = unitShort(str(g.unit))
     if (named.has(u.toLowerCase())) continue
-    gLines.push({ tone: 'amber', html: `<b>${esc(u)}</b> — ${esc(str(g.overview).replace(/\s+/g, ' ').slice(0, 120))}`, sub: str(g.at || g.created_at) ? `${pick('open since', 'abierto desde')} ${esc(str(g.at || g.created_at).slice(5, 10))}` : undefined })
+    gLines.push({ tone: 'amber', html: `<b>${esc(u)}</b> — ${esc(cleanOverview(g.overview))}`, sub: str(g.at || g.created_at) ? `${pick('open since', 'abierto desde')} ${esc(str(g.at || g.created_at).slice(5, 10))}` : undefined })
   }
   for (const x of inputs.guests) gLines.push({ tone: 'amber', html: (x.unit ? `<b>${esc(x.unit)}</b> — ` : '') + esc(x.text), sub: x.person ? esc(x.person) : undefined })
   const guestsHtml = gLines.length ? section(pick('Guests in house with an open problem', 'Huéspedes con un problema abierto'), gLines, { cap: 8, accent: A, more: pick('on the board', 'en el tablero') }) : ''
