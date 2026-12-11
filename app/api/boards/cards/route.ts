@@ -1,0 +1,43 @@
+// BOARD CARDS (lib/boards). Only cards of a board the caller sees, never across boards.
+//   GET ?board=<id>                                        → { board, cards, canManage }
+//   POST { action: 'add', board, title, notes?, bucket?, area?, due?, assignees?, links?, subs? }
+//   POST { action: 'set', board, id, ...patch, done?, moveTo? }   → any field; done true/false; moveTo another board you see
+//   POST { action: 'delete', board, id }                    → an email card is closed instead, so its star never makes it again
+import { NextRequest, NextResponse } from 'next/server'
+import { requireUser } from '@/lib/access'
+import { canManage } from '@/lib/boards-rules'
+import { boardFor, listCards, addCard, setCard, deleteCard, BoardsNotReady, MIGRATION_HINT } from '@/lib/boards'
+
+export const dynamic = 'force-dynamic'
+const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
+const NO_STORE = { 'Cache-Control': 'private, no-store' }
+const fail = (e: any) => e instanceof BoardsNotReady
+  ? NextResponse.json({ ok: false, needsMigration: true, error: MIGRATION_HINT }, { status: 503, headers: NO_STORE })
+  : NextResponse.json({ ok: false, error: str(e?.message || e).slice(0, 200) }, { status: 500, headers: NO_STORE })
+const notFound = () => NextResponse.json({ ok: false, error: 'No such board.' }, { status: 404, headers: NO_STORE })
+
+export async function GET(req: NextRequest) {
+  const g = await requireUser(); if (!g.ok) return g.res
+  const me = str(g.access.email).toLowerCase()
+  try {
+    const b = await boardFor(str(req.nextUrl.searchParams.get('board')), me)
+    if (!b) return notFound()
+    return NextResponse.json({ ok: true, board: b, cards: await listCards(b.id), canManage: canManage(b, me) }, { headers: NO_STORE })
+  } catch (e) { return fail(e) }
+}
+
+export async function POST(req: NextRequest) {
+  const g = await requireUser(); if (!g.ok) return g.res
+  const me = str(g.access.email).toLowerCase()
+  const body = await req.json().catch(() => ({} as any))
+  const bad = (error: string) => NextResponse.json({ ok: false, error }, { status: 400, headers: NO_STORE })
+  try {
+    const b = await boardFor(str(body.board), me)
+    if (!b) return notFound()
+    const action = str(body.action)
+    if (action === 'add') { const r = await addCard(me, b, { ...body, src: body.src || me }); return 'error' in r ? bad(r.error) : NextResponse.json({ ok: true, id: r.id }, { headers: NO_STORE }) }
+    if (action === 'set') { const r = await setCard(me, b, str(body.id), body); return 'error' in r ? bad(r.error) : NextResponse.json({ ok: true }, { headers: NO_STORE }) }
+    if (action === 'delete') { const r = await deleteCard(b, str(body.id)); return 'error' in r ? bad(r.error) : NextResponse.json({ ok: true }, { headers: NO_STORE }) }
+    return bad('Bad action.')
+  } catch (e) { return fail(e) }
+}

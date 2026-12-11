@@ -94,6 +94,15 @@ export const DESKS: Desk[] = [
     ],
   },
   {
+    // MY BOARDS IS ITS OWN TAB (Jon, 2026-12-11: "My Boards should be stand alone tab"). My board for every
+    // login, and the shared boards they are on (Tasks & Projects first).
+    key: 'boards', label: 'My Boards',
+    blurb: 'My board, private to you, and the boards you share: priority lanes, areas, due dates, subtasks, starred email as cards.',
+    views: [
+      { to: '/boards', label: 'My Boards', hint: 'My board, private to you, and the boards you share: priority lanes, areas, due dates, subtasks, starred email as cards' },
+    ],
+  },
+  {
     // Eve is her own tab (Jon, 2026-09-30: "I think Eve should be its own individual tab").
     // 2026-12-09 (Jon: "Clean up the eve tab, also this is a mess"): ONE HOME FOR THE AGENTS. The Agent desk
     // (Jon's tasks and the activity feed across his Claude agent team, owner only) is the first row; Eve's

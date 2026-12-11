@@ -19,7 +19,7 @@ const str = (v: any) => (v == null ? '' : String(v)).trim()
 const words = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;/g, ' ').trim().split(/\s+/).length
 const niceDay = (ymd: string) => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
-const link = (label: string, path: string) => `<a href="${APP_URL}${path}" style="color:#6F5527">${esc(label)}</a>`
+const link = (label: string, path: string) => `<a href="${APP_URL}${path}" style="color:#0A175F">${esc(label)}</a>`
 const on = (label: string, path: string) => `on the ${link(label, path)}`
 const sevTone = (s: string): Line['tone'] => s === 'high' ? 'red' : s === 'medium' ? 'amber' : 'none'
 const shortDate = (iso: string) => { const d = new Date(str(iso).slice(0, 10) + 'T12:00:00Z'); return isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) }
@@ -144,7 +144,7 @@ export async function buildAdminBrief(): Promise<{ subject: string; html: string
   const itemLine = (w: WorkItem): Line => ({
     tone: sevTone(w.severity),
     html: `${w.name && w.name !== 'Portfolio' ? `<b>${esc(unitShort(w.name))}</b> — ` : ''}${esc(w.title)}`,
-    sub: `${esc(w.why)} · <a href="${APP_URL}${w.href}" style="color:#6F5527">${esc(w.verb)}</a>`,
+    sub: `${esc(w.why)} · <a href="${APP_URL}${w.href}" style="color:#0A175F">${esc(w.verb)}</a>`,
   })
 
   // CHANNELS, GROUPED. Ninety lines of "Vrbo — failed" are one line per kind of fault with the units named.
@@ -158,13 +158,13 @@ export async function buildAdminBrief(): Promise<{ subject: string; html: string
     .sort((a, b) => SEV[a[1][0].severity] - SEV[b[1][0].severity] || b[1].length - a[1].length)
     .map(([k, g]) => {
       const w = g[0]
-      if (k.startsWith('P|')) return { tone: 'none' as const, html: esc(w.title), sub: `${esc(w.why)} · <a href="${APP_URL}${w.href}" style="color:#6F5527">${esc(w.verb)}</a>` }
+      if (k.startsWith('P|')) return { tone: 'none' as const, html: esc(w.title), sub: `${esc(w.why)} · <a href="${APP_URL}${w.href}" style="color:#0A175F">${esc(w.verb)}</a>` }
       const fresh = g.filter(x => sinceOf(x) >= dayBefore).length
       const names = g.map(x => unitShort(x.name))
       return {
         tone: sevTone(w.severity),
         html: `<b style="float:right;margin-left:12px">${g.length}</b><b>${esc(w.title)}</b>${fresh ? ' ' + pill(`${fresh} new`, 'red') : ''}`,
-        sub: `${esc(names.slice(0, 8).join(' · '))}${names.length > 8 ? ` · +${names.length - 8} more` : ''} · <a href="${APP_URL}${w.channel ? '/channels?channel=' + encodeURIComponent(w.channel) + '&problems=1' : '/channels?problems=1'}" style="color:#6F5527">Open</a>`,
+        sub: `${esc(names.slice(0, 8).join(' · '))}${names.length > 8 ? ` · +${names.length - 8} more` : ''} · <a href="${APP_URL}${w.channel ? '/channels?channel=' + encodeURIComponent(w.channel) + '&problems=1' : '/channels?problems=1'}" style="color:#0A175F">Open</a>`,
       }
     })
   // Units that WERE selling on a major channel and stopped (failed, removed, suspended, disconnected).
@@ -213,14 +213,14 @@ export async function buildAdminBrief(): Promise<{ subject: string; html: string
   // line, the same sentence forty times, grey notes under everything. Now it is four numbers, a short
   // numbered "do first" list, and one quiet count table per subject with a single link out. Unit names
   // appear only where a person needs them to act (the reviews to dispute).
-  const SERIF = "Georgia,'Times New Roman',serif"
-  const INK = '#101114', MUTED = '#6B6C72', FAINT = '#9A9BA0', RULE = '#F1EFEA', RED = '#B42318'
+  const SERIF = 'Helvetica,Arial,sans-serif'
+  const INK = '#142143', MUTED = '#6D7480', FAINT = '#6D7480', RULE = '#E6E1D6', RED = '#B42318'
   type Row = { label: string; sub?: string; value?: string | number; red?: boolean }
   const table = (rows: Row[]) => `<table width="100%" cellspacing="0" cellpadding="0">${rows.map((r, i) => `<tr>
       <td style="padding:10px 12px 10px 0;${i ? `border-top:1px solid ${RULE};` : ''}font-size:14px;line-height:1.45;color:${INK}">${r.label}${r.sub ? `<div style="margin-top:2px;font-size:12px;line-height:1.5;color:${MUTED}">${r.sub}</div>` : ''}</td>
       <td align="right" valign="top" style="padding:8px 0 0;${i ? `border-top:1px solid ${RULE};` : ''}font-family:${SERIF};font-size:20px;line-height:1.3;white-space:nowrap;color:${r.red ? RED : INK}">${r.value ?? ''}</td>
     </tr>`).join('')}</table>`
-  const more = (label: string, path: string) => `<p style="margin:10px 0 0;font-size:12.5px"><a href="${APP_URL}${path}" style="color:#6F5527;font-weight:600;text-decoration:none">${esc(label)} →</a></p>`
+  const more = (label: string, path: string) => `<p style="margin:10px 0 0;font-size:12.5px"><a href="${APP_URL}${path}" style="color:#0A175F;font-weight:600;text-decoration:none">${esc(label)} →</a></p>`
   const few = (xs: string[], n = 4) => `${xs.slice(0, n).map(x => esc(unitShort(x))).join(', ')}${xs.length > n ? ` and ${xs.length - n} more` : ''}`
   const bldOf = (name: string) => str(name).split(/\s+-\s+|\s+\d|\//)[0].trim() || str(name)
 
@@ -237,7 +237,7 @@ export async function buildAdminBrief(): Promise<{ subject: string; html: string
   // The same numbers as the Scorecards page (lib/scorecards); a tile whose source could not be read is
   // left out, never drawn as a zero. Then the week by person: the top five and what each completed.
   // Only the top of the board goes in an email; the full table is on the page.
-  const cap = (text: string) => `<p style="margin:10px 0 0;font-size:10.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:#8C6D3A">${esc(text)}</p>`
+  const cap = (text: string) => `<p style="margin:10px 0 0;font-size:10.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:#0A175F">${esc(text)}</p>`
   const yTiles = cards ? briefTiles(cards.yesterday.teams.admin, ['optimized', 'answered', 'channels', 'guidebooks', 'claims'], { optimized: 'Listings optimised', answered: 'Reviews answered', channels: 'Channels connected', guidebooks: 'Guidebooks approved', claims: 'Claims filed' }).map(t => ({ ...t, note: t.note && t.note.length <= 24 ? t.note : undefined })) : []
   const doneHtml = yTiles.length ? cap(`Completed yesterday · ${cards!.yesterday.label}`) + tileTable(yTiles) + cap('Open now') : ''
   const leaders = cards ? topOfBoard(cards.week.teams.admin.leaderboard, 5) : []
@@ -248,7 +248,7 @@ export async function buildAdminBrief(): Promise<{ subject: string; html: string
 
   // Do first: at most five, each one sentence and one link.
   const todo: string[] = []
-  const a = (label: string, path: string) => `<a href="${APP_URL}${path}" style="color:#6F5527;text-decoration:none;font-weight:600">${esc(label)}</a>`
+  const a = (label: string, path: string) => `<a href="${APP_URL}${path}" style="color:#0A175F;text-decoration:none;font-weight:600">${esc(label)}</a>`
   if (noFee.length) todo.push(`<b>Set a cleaning fee on ${few(noFee.map(w => w.name))}.</b> Guests are charged nothing for the clean until it is set. ${a('Admin desk', '/admin')}`)
   if (newChan.length) {
     const byTitle = new Map<string, number>()
@@ -261,7 +261,7 @@ export async function buildAdminBrief(): Promise<{ subject: string; html: string
   if (noFees.length) todo.push(`<b>Set up fees on ${plural(noFees.length, 'reservation')}</b> before ${esc(prep!.label)} statements. ${a('Owner audit', '/owner-audit')}`)
   if (st.never) todo.push(`<b>Optimize ${plural(st.never, 'listing')} that never has been.</b> ${a('Admin desk', '/admin')}`)
   const todoHtml = todo.length
-    ? `<table width="100%" cellspacing="0" cellpadding="0">${todo.slice(0, 5).map((t, i) => `<tr><td valign="top" style="width:26px;padding:8px 0;font-family:${SERIF};font-size:18px;line-height:1.2;color:#8C6D3A">${i + 1}</td><td style="padding:8px 0;font-size:14px;line-height:1.5;color:${INK}">${t}</td></tr>`).join('')}</table>`
+    ? `<table width="100%" cellspacing="0" cellpadding="0">${todo.slice(0, 5).map((t, i) => `<tr><td valign="top" style="width:26px;padding:8px 0;font-family:${SERIF};font-size:18px;line-height:1.2;color:#0A175F">${i + 1}</td><td style="padding:8px 0;font-size:14px;line-height:1.5;color:${INK}">${t}</td></tr>`).join('')}</table>`
     : `<p style="margin:2px 0 0;font-size:14px;${T.green}">Nothing urgent today.</p>`
 
   // Channels: one row per fault, counts on the right.
@@ -314,7 +314,7 @@ export async function buildAdminBrief(): Promise<{ subject: string; html: string
 
   const parts = [
     { html: masthead(A, 'Admin morning', 'Channels, reviews, listings and statements', niceDay(today)) },
-    { html: `<div style="background:#FAF8F4;padding:8px 22px 10px">${doneHtml}${numbers}</div>` },
+    { html: `<div style="background:#F3EADB;padding:8px 22px 10px">${doneHtml}${numbers}</div>` },
     { html: leadersHtml ? block('This week, by person', leadersHtml, A) : '', optional: true },
     { html: block('Do first', todoHtml, A) },
     { html: block('Channels', chanHtml, A) },

@@ -170,5 +170,7 @@ export async function hkPass(nowMs = Date.now()) {
       results.push({ market: m, items: fresh.length, posted: true })
     } catch (e: any) { results.push({ market: m, error: String(e?.message || e).slice(0, 200) }) }
   }
-  return { ok: true, mode: s.mode, results }
+  // One line for the run receipt (automation_runs.detail.reason), so a silent pass says why (Hazel 12-11: the log was empty).
+  const reason = results.map(r => `${r.market}: ${r.error ? 'error' : r.posted ? `posted ${r.items}` : r.reason || r.skipped || (r.items ? `${r.items} held` : 'nothing new')}`).join(' · ')
+  return { ok: true, mode: s.mode, reason, results }
 }

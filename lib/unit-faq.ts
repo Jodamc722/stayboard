@@ -181,7 +181,7 @@ export async function buildFaq(opts: { dryRun?: boolean; by?: string | null } = 
   const keepP: Record<string, any> = {}
   for (const r of (haveP.data || []) as any[]) keepP[str(r.building)] = r
   const propRows = Object.entries(byB).map(([b, us]) => {
-    const access = majority(us.map(u => accessType(u.checkInSteps + ' ' + (u.secrets.door_code ? 'door code' : '')) || ''))
+    const access = majority(us.map(u => accessType(u.checkInSteps + ' ' + (u.checkInMethod || '') + ' ' + (u.secrets.door_code ? 'door code' : '')) || ''))
     const vend = us.map(u => dimOf[u.listingId]?.vendor_cleaned).filter(v => v != null)
     const k = keepP[b] || {}
     return {
