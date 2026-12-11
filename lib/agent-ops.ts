@@ -31,6 +31,22 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const ok = out.ok && out.body?.ok !== false
     return { status: ok ? 'done' : 'failed', result: { httpStatus: out.status, ...pick(out.body, ['ok', 'alreadyReplied', 'closed', 'reason', 'error']) } }
   }
+  if (a.op === 'garden_member') {
+    // Garden Hotel login (Jon 2026-12-11): the same path as the Garden team page (lib/garden/people upsertMember):
+    // app_users row on the hotel side only (no VR role can be set here), and Supabase's own invite email for a new login.
+    // The invite link is Supabase's; nothing secret lands in the result.
+    if (isSuperadmin(a.email)) return { status: 'refused', result: { error: 'the owner email cannot be changed here' } }
+    const { data: ex } = await db.from('app_users').select('email,garden_role,businesses,status').eq('email', a.email).maybeSingle()
+    if (row.dry) return { status: 'done', result: { dry: true, exists: !!ex, currentRole: (ex as any)?.garden_role || null, wouldSet: a.gardenRole, wouldInvite: !ex } }
+    const { upsertMember } = await import('@/lib/garden/people')
+    const { siteOrigin } = await import('@/lib/site-origin')
+    const origin = siteOrigin(null).replace(/\/$/, '') || 'https://lighthouse-stay.vercel.app'
+    const actor: any = { email: String(row.approved_by || ''), role: 'admin' }
+    const m: any = await upsertMember({ email: a.email, garden_role: a.gardenRole, name: a.name || undefined }, actor, origin)
+    await logAdmin({ email: String(row.approved_by || ''), area: 'garden', action: 'member-login', target: a.email, detail: { role: a.gardenRole, via: 'agent-ops#' + row.id, invited: !!m?.login?.invited } }).catch(() => {})
+    if (!m.ok) return { status: 'failed', result: { error: String(m.error || 'could not save the member').slice(0, 200) } }
+    return { status: 'done', result: { saved: true, role: a.gardenRole, invited: !!m.login?.invited, note: m.login?.note ? String(m.login.note).slice(0, 160) : undefined, existed: !!ex } }
+  }
   if (a.op === 'agreement_import') {
     const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')
     const r = await readRecord(a.code)

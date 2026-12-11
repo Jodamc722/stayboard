@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -17,8 +17,11 @@ export type CleanArgs =
   | { op: 'garden_reconcile'; room: string; from: string; to: string }
   | { op: 'slack_join'; channel: string }
   | { op: 'garden_status'; room: string; from: string; to: string }
+  | { op: 'garden_member'; email: string; gardenRole: string; name: string }
 
 const ID = /^[A-Za-z0-9_-]{6,64}$/
+/** garden_roles keys (lib/garden people). */
+export const GARDEN_ROLES = ['front_desk', 'gm', 'housekeeping', 'maintenance', 'manager', 'owner']
 const YMD = /^\d{4}-\d{2}-\d{2}$/
 const s = (x: any) => (typeof x === 'string' ? x.trim() : '')
 
@@ -65,6 +68,15 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       const channel = s(o.channel)
       if (!/^C[A-Z0-9]{8,12}$/.test(channel)) return { ok: false, error: 'channel must be a public channel id (C…)' }
       return { ok: true, args: { op, channel } }
+    }
+    case 'garden_member': {
+      // A Garden Hotel login (Jon 2026-12-11: "send Margaux a login to the garden Hotel lighthouse app"). Hotel side only:
+      // never a VR role, never the owner's email. The one-time sign-in link is emailed to the person and never stored.
+      const email = s(o.email).toLowerCase(), gardenRole = s(o.gardenRole || o.garden_role), name = s(o.name)
+      if (!/^[^@\s]{1,64}@[^@\s]{1,100}\.[a-z]{2,}$/i.test(email)) return { ok: false, error: 'email is missing or malformed' }
+      if (GARDEN_ROLES.indexOf(gardenRole) < 0) return { ok: false, error: `gardenRole must be one of ${GARDEN_ROLES.join(', ')}` }
+      if (name.length > 80 || /[<>]/.test(name)) return { ok: false, error: 'name is over 80 characters or has < >' }
+      return { ok: true, args: { op, email, gardenRole, name } }
     }
   }
   return { ok: false, error: `unknown op "${op}"` }
