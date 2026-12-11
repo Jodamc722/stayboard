@@ -46,7 +46,7 @@ export async function createCall(r: OORecord, o: { host: string; day: string; ti
   if (!t.token) return { ok: false, error: t.error || 'Google is not connected for ' + o.host + '.' }
   const start = eastern(o.day, o.time), end = new Date(start.getTime() + Math.max(15, Math.min(180, o.minutes || 30)) * 60_000)
   const where = [r.attach.property, unitPhrase(r.attach.unitLabel, 'unit')].filter(Boolean).join(', ')
-  const attendees = Array.from(new Set([r.custom.ownerEmail, r.custom.from === 'sales' ? r.custom.sales.email : '', r.custom.gm.email].map(e => String(e || '').trim().toLowerCase()).filter(e => /@/.test(e) && e !== o.host.toLowerCase()))).map(email => ({ email }))
+  const attendees = Array.from(new Set([r.custom.ownerEmail, r.custom.gm.email].map(e => String(e || '').trim().toLowerCase()).filter(e => /@/.test(e) && e !== o.host.toLowerCase()))).map(email => ({ email }))
   const body = {
     summary: `Stay Hospitality onboarding call${r.custom.ownerName ? ' · ' + r.custom.ownerName : ''}${where ? ' · ' + where : ''}`,
     description: (o.agenda || 'A walk through your listing and the pricing strategy.') + '\n\nStay Hospitality',

@@ -12,7 +12,7 @@
 // Recurring work needs nothing special here: a repeating job books a real next visit with a real
 // date when the last one is completed, so pest control turns up in this list like anything else.
 import { NextRequest, NextResponse } from 'next/server'
-import { requireLevel, isSuperadmin } from '@/lib/access'
+import { requireLevel, isSuperadmin, canReadAll } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { todayISO, visitState, needsTelling, estLabel } from '@/lib/projects-shared'
 import { pageRows } from '@/lib/db-page'
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
     // Same privacy rule as everywhere else in Projects: membership, or superadmin. A vendor visit
     // on a board you are not on is not yours to see, even though it is at one of our buildings.
     let visible: Set<string> | null = null
-    if (!isSuperadmin(email)) {
+    if (!canReadAll(g.access)) {
       // Paged: every recurring instance adds a membership row, so one person's list only grows.
       const mem = await pageRows<any>((a, b) => sb.from('project_members').select('project_id').eq('email', email).order('id').range(a, b))
       if (mem.truncated) console.error('projects/vendor-visits: membership read stopped early — some boards may be missing')

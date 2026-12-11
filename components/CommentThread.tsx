@@ -117,7 +117,8 @@ export default function CommentThread({ type, id, label, link, taskId, reservati
 
   const emailOfPick = (v: string) => { const k = v.trim().toLowerCase(); if (team.indexOf(k) >= 0) return k; const p = people.find(x => x.name.toLowerCase() === k || (x.name + ' (' + x.email + ')').toLowerCase() === k); return p ? p.email : '' }
   const addTag = (v: string) => { const e2 = emailOfPick(v); if (e2 && tags.indexOf(e2) < 0) setTags(prev => prev.concat([e2])); if (e2) setTagQ('') }
-  const who = (e2: string) => people.find(x => x.email === e2)?.name || String(e2 || '').split('@')[0]
+  // 'service' = the Customer Service agent's notes (lib/cs-review-server)
+  const who = (e2: string) => (e2 === 'service' ? 'Customer Service' : people.find(x => x.email === e2)?.name || String(e2 || '').split('@')[0])
   const when = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()) ? '' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) }
   const uid = type + '-' + id
   const lines = (s: string) => String(s || '').split('\n').map(x => x.trim()).filter(Boolean)

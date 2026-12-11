@@ -104,6 +104,8 @@ export const DESKS: Desk[] = [
     views: [
       // Jon's agent desk (Jon, 2026-12-09): his tasks and the feed across his Claude agent team. Owner only (Shell hides the row).
       { to: '/agents', label: 'Agent desk', hint: 'Your tasks and the activity feed across the agent team: what needs you, what is in progress, what happened' },
+      // Jon's private tab (Jon, 2026-12-11): owner only (Shell hides the row; the page and API check the owner email).
+      { to: '/private', label: 'Private', hint: 'Only you: your private tracker' },
       { to: '/eve', label: 'Eve', hint: 'What Eve needs from a person, what she is watching in Slack, her questions — and chat with her', match: ['/loops'] },
       // Learning PR 2 (2026-12-10): rules the agents learned from the team's edits, waiting for approval, live, and the scoreboard.
       { to: '/learning', label: 'Learning', hint: 'Rules the agents learned from your team’s edits: approve or reject proposals, retire live rules, see the scoreboard', jump: true },
@@ -147,6 +149,7 @@ export const DESKS: Desk[] = [
       { to: '/welcome-calls', label: 'Calls', hint: 'Calls owed today: welcome, recovery and post-checkout' },
       { to: '/reservations', label: 'Reservations', hint: 'Arriving, departing, in-house and upcoming bookings' },
       { to: '/glitches', label: 'Glitches', hint: 'Guest-reported problems: fix, refund advice, vendor, history and patterns', match: ['/refunds'] },
+      { to: '/cs-review', label: 'CS review', hint: 'Claims and glitches waiting on Customer Service, and its Flags and Denies to override or act on' },
       { to: '/claims', label: 'Claims', hint: 'Damage claims with the filing countdown per channel' },
       // OFF THE SIDEBAR 2026-12-07 (same read: no opens by anyone in 14 days). Still in Jump and at its link.
       { to: '/lost-found', label: 'Lost & Found', hint: 'Items found in units, read from the lost-and-found Slack channel: attach the stay, contact the guest, ship or close', jump: true },

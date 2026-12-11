@@ -16,12 +16,31 @@ const label = (l: Lic) => l.status === 'expired' ? `Expired ${-(l.days || 0)} da
 export function BuildingLicenses({ building }: { building: string }) {
   const [rows, setRows] = useState<Lic[]>([]), [canEdit, setCanEdit] = useState(false), [err, setErr] = useState(''), [loading, setLoading] = useState(true)
   const [edit, setEdit] = useState<Partial<Lic> | null>(null), [busy, setBusy] = useState(false)
+  const [isOwner, setIsOwner] = useState(false)
+  // GUESTY FILL (owner): the building's active listings, ticked, then one write of the license number each.
+  const [fill, setFill] = useState<{ id: string; number: string; listings: { id: string; nickname: string; current: string | null }[]; pick: Set<string>; result?: string } | null>(null)
+  async function openFill(l: Lic) {
+    setErr('')
+    const r = await fetch('/api/faq/licenses?guesty=' + l.id, { cache: 'no-store' }).then(r => r.json()).catch(() => ({}))
+    if (!r?.ok) { setErr(r?.error || 'Could not read the Guesty listings.'); return }
+    const listings = r.listings || []
+    setFill({ id: l.id, number: String(l.license_number || ''), listings, pick: new Set(listings.filter((x: any) => x.current !== l.license_number).map((x: any) => x.id)) })
+  }
+  async function runFill() {
+    if (!fill) return
+    setBusy(true)
+    try {
+      const r = await fetch('/api/faq/licenses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'guesty.fill', id: fill.id, listingIds: Array.from(fill.pick), confirm: true }) }).then(r => r.json()).catch(() => ({}))
+      const failed = (r?.failed || []) as { id: string; error: string }[]
+      setFill({ ...fill, result: r?.error ? r.error : `Written on ${r.written}, already there on ${r.skipped}. Guesty now shows it on ${r.showing} of the ${fill.pick.size} picked.` + (failed.length ? ' Not done: ' + failed.map(f => (fill.listings.find(x => x.id === f.id)?.nickname || f.id) + ' (' + f.error + ')').join('; ') : '') })
+    } finally { setBusy(false) }
+  }
   async function load() {
     setLoading(true); setErr('')
     try {
       const r = await fetch('/api/faq/licenses?building=' + encodeURIComponent(building), { cache: 'no-store' })
       const d = await r.json().catch(() => ({}))
-      setRows(d.rows || []); setCanEdit(!!d.canEdit); if (d.error) setErr(d.error)
+      setRows(d.rows || []); setCanEdit(!!d.canEdit); setIsOwner(!!d.isOwner); if (d.error) setErr(d.error)
     } catch (e: any) { setErr(String(e?.message || e)) } finally { setLoading(false) }
   }
   useEffect(() => { if (building) load() }, [building]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -43,7 +62,8 @@ export function BuildingLicenses({ building }: { building: string }) {
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[14px] font-bold text-ink">{l.license_type}{l.license_number ? ' · ' + l.license_number : ''}</span>
             <span className={'text-[11.5px] font-semibold rounded-full border px-2 py-0.5 ' + TONE[l.status]}>{label(l)}</span>
-            {canEdit ? <button onClick={() => setEdit(l)} className="ml-auto text-[12px] font-semibold px-2.5 py-1 rounded-lg border border-line hover:bg-neutral-50">Edit</button> : null}
+            {isOwner && l.license_number ? <button onClick={() => openFill(l)} className="ml-auto text-[12px] font-semibold px-2.5 py-1 rounded-lg border border-line hover:bg-neutral-50">Fill on Guesty</button> : null}
+            {canEdit ? <button onClick={() => setEdit(l)} className={(isOwner && l.license_number ? '' : 'ml-auto ') + 'text-[12px] font-semibold px-2.5 py-1 rounded-lg border border-line hover:bg-neutral-50'}>Edit</button> : null}
           </div>
           <dl className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-[12.5px]">
             {l.issuer ? <Row k="Issuer" v={l.issuer} /> : null}
@@ -56,6 +76,24 @@ export function BuildingLicenses({ building }: { building: string }) {
             {l.notes ? <Row k="Notes" v={l.notes} /> : null}
             {l.source_link ? <div className="flex gap-2"><dt className="text-muted w-32 shrink-0">Source</dt><dd><a href={l.source_link} target="_blank" rel="noreferrer noopener" className="text-brand-700 font-semibold hover:underline">Open ↗</a></dd></div> : null}
           </dl>
+          {fill && fill.id === l.id ? (
+            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/60 p-3 space-y-2">
+              <p className="text-[12.5px] text-ink">Writes <b>{fill.number}</b> into the license number of each ticked listing in Guesty ({fill.listings.length} active in {building}{l.units_covered != null ? `; the license covers ${l.units_covered} units` : ''}). Nothing else changes.</p>
+              <div className="max-h-64 overflow-auto grid grid-cols-1 sm:grid-cols-2 gap-x-4">
+                {fill.listings.map(x => (
+                  <label key={x.id} className="flex items-center gap-2 text-[12.5px] py-0.5">
+                    <input type="checkbox" checked={fill.pick.has(x.id)} onChange={e => { const p = new Set(fill.pick); if (e.target.checked) p.add(x.id); else p.delete(x.id); setFill({ ...fill, pick: p }) }} />
+                    <span className="text-ink">{x.nickname}</span><span className="text-muted">{x.current ? '· now ' + x.current : '· blank'}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button disabled={busy || !fill.pick.size} onClick={runFill} className="text-[12px] font-semibold px-3 py-1.5 rounded-lg bg-neutral-900 text-white disabled:opacity-50">{busy ? 'Writing…' : `Write to ${fill.pick.size} listings`}</button>
+                <button onClick={() => setFill(null)} className="text-[12px] font-semibold px-3 py-1.5 rounded-lg border border-line">Close</button>
+                {fill.result ? <span className="text-[12.5px] text-ink">{fill.result}</span> : null}
+              </div>
+            </div>
+          ) : null}
         </div>
       ))}
       {canEdit && !edit ? <button onClick={() => setEdit({ building, remind_days: 60 })} className="text-[12px] font-semibold px-2.5 py-1 rounded-lg bg-neutral-900 text-white">Add license</button> : null}

@@ -15,6 +15,7 @@ import {
   CalendarClock, ShieldAlert, FileText, Camera, CheckCircle2, Circle, RotateCcw,
 } from 'lucide-react'
 import CommentThread from '@/components/CommentThread'
+import CsReviewPanel from '@/components/CsReviewPanel'
 import { DeleteButton } from '@/components/DeleteControl'
 import {
   STAGES, OUTCOMES, WAITING, CHANNELS, CONDITIONS, money, num, itemsTotal, daysUntil, gatesFor,
@@ -297,6 +298,8 @@ export function ClaimDesk({ id, embedded, onClose, onChanged }: Props) {
       {err && <div className="text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 mb-3">{err}</div>}
       {flash && <div className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 mb-3 flex items-center gap-2"><Check size={14} />{flash}</div>}
 
+      <CsReviewPanel type="claim" id={id} chatAnchor="claim-discussion" onChanged={() => setBlocked(null)} />
+
       {/* Stage stepper */}
       <div className="lh-actions flex items-center gap-1 flex-wrap mb-5">
         {STAGES.map((s, i) => (
@@ -330,7 +333,7 @@ export function ClaimDesk({ id, embedded, onClose, onChanged }: Props) {
           {(claim.stage === 'submitted' || claim.stage === 'decided' || claim.stage === 'settle' || claim.stage === 'closed') && (
             <StepOutcome claim={claim} patch={patch} busy={busy} canClose={canClose} />
           )}
-          <section className="rounded-2xl border border-line bg-white p-4">
+          <section id="claim-discussion" className="rounded-2xl border border-line bg-white p-4 scroll-mt-4">
             <h2 className="text-sm font-semibold text-ink mb-2">Discussion</h2>
             <CommentThread type="claim" id={id} label={claimTitle(claim)} link={'/claims/' + id} reservationId={claim.reservation_id || undefined} />
           </section>
@@ -701,7 +704,9 @@ function StepFile({ claim, gates, failing, blocked, patch, busy, reviewers }: {
 
       {blocked && blocked.length > 0 && (
         <div className="mt-3 text-[12px] text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-2">
-          Blocked: {blocked.map(g => g.label).join(' · ')}
+          {blocked.some(g => g.key.startsWith('cs'))
+            ? <>Customer Service suggests a second look: {blocked.map(g => g.label).join(' · ')}. Override it in the CS review panel at the top with a one-line reason, then mark it submitted.</>
+            : <>Blocked: {blocked.map(g => g.label).join(' · ')}</>}
         </div>
       )}
 

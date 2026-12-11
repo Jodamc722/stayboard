@@ -45,6 +45,17 @@ async function guard(id: string) {
   return { db }
 }
 
+/** After Ready, an item change is stamped on the claim's history so a Stay sign-off has to be given again
+ *  (lib/cs-review staySignoff; Security follow-up 12-11). Only on a Ready claim: earlier stages need a sign-off anyway. */
+async function stampItemsChanged(db: any, claimId: string, by: string, what: string) {
+  const { data: c } = await db.from('claims').select('stage,history').eq('id', claimId).maybeSingle()
+  const now = new Date().toISOString()
+  if (!c || String((c as any).stage) !== 'ready') { await db.from('claims').update({ updated_at: now }).eq('id', claimId); return }
+  const hist = Array.isArray((c as any).history) ? (c as any).history.slice(-99) : []
+  hist.push({ at: now, by: String(by || '').toLowerCase(), action: 'items_changed', what })
+  await db.from('claims').update({ updated_at: now, history: hist }).eq('id', claimId)
+}
+
 async function listItems(db: any, claimId: string) {
   const { data } = await db.from('claim_items').select('*').eq('claim_id', claimId).order('position', { ascending: true })
   return data || []
@@ -66,7 +77,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const payload = rows.slice(0, 50).map((r: any) => shape(r, params.id, next++))
     const { error } = await db.from('claim_items').insert(payload)
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
-    await db.from('claims').update({ updated_at: new Date().toISOString() }).eq('id', params.id)
+    await stampItemsChanged(db, params.id, String(__gate.access.email || ''), 'added')
     return NextResponse.json({ ok: true, items: await listItems(db, params.id) })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
@@ -91,7 +102,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     delete row.claim_id
     const { error } = await db.from('claim_items').update(row).eq('id', itemId)
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
-    await db.from('claims').update({ updated_at: new Date().toISOString() }).eq('id', params.id)
+    await stampItemsChanged(db, params.id, String(__gate.access.email || ''), 'edited')
     return NextResponse.json({ ok: true, items: await listItems(db, params.id) })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
@@ -110,5 +121,6 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   if (!itemId) return NextResponse.json({ ok: false, error: 'itemId is required.' }, { status: 400 })
   const { error } = await db.from('claim_items').delete().eq('id', itemId).eq('claim_id', params.id)
   if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
+  await stampItemsChanged(db, params.id, String(__gate.access.email || ''), 'removed')
   return NextResponse.json({ ok: true, items: await listItems(db, params.id) })
 }

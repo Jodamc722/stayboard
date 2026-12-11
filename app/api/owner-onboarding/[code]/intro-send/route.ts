@@ -1,14 +1,14 @@
-// SEND THE INTRODUCTORY EMAIL FROM THE APP, FROM THE MAILBOX OF THE PERSON IT IS WRITTEN FROM (Jon, 2026-11-20: "if
-// Nick connects his email he can send emails from the app", then "If from Nick it should send from Nick's email").
-// The email is written as sales or as the GM and signed by that person, so it leaves from THAT person's connected
-// Gmail, whoever on the team presses Send; who pressed it is recorded on the onboarding. It is the same text the page
-// shows (lib/owner-onboard introEmail). If that person has not connected Google it cannot be sent from here.
-//   GET                           → { sales: { name, email, ready }, gm: { … } }: whose mailbox can send
-//   POST { from: 'sales' | 'gm' } → sends from that person's mailbox, and marks the intro sent
+// SEND THE WELCOME EMAIL FROM THE APP, FROM THE GM'S MAILBOX ONLY (Jon, 2026-12-11: "remove the part that says send
+// email from nick, we do not need that in owner portal. Now with this process email comes from me only"). The email is
+// signed by the GM and leaves from the GM's connected Gmail, whoever on the team presses Send; who pressed it is
+// recorded on the onboarding. It is the same text the page shows (lib/owner-onboard introEmail). There is no
+// from-sales path any more: a `from` in the request is ignored.
+//   GET  → { gm: { name, email, ready, mine } }: whether the GM's mailbox can send
+//   POST → sends from the GM's mailbox, and marks the welcome sent
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel, accessForEmail } from '@/lib/access'
 import { readRecord, saveRecord } from '@/lib/owner-onboard-server'
-import { introEmail, teamView } from '@/lib/owner-onboard'
+import { introEmail, teamView, withPhone } from '@/lib/owner-onboard'
 import { readOOSettings } from '@/lib/owner-onboard-mail'
 import { sendGmail } from '@/lib/gmail-send'
 import { myGoogle } from '@/lib/google-mine'
@@ -20,7 +20,6 @@ const introCallOn = async () => (await readBooking().catch(() => null))?.types.s
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const OKMAIL = /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/
 
 const isTeammate = async (email: string) => { if (!OKMAIL.test(email)) return false; const a = await accessForEmail(email).catch(() => null); return !!a?.allowed }
@@ -31,8 +30,7 @@ export async function GET(_: NextRequest, { params }: { params: { code: string }
   if (!r) return NextResponse.json({ ok: false, error: 'No such onboarding link.' }, { status: 404 })
   const me = String(g.access.email || '').trim().toLowerCase()
   const one = async (p: { name: string; email: string }) => { const email = String(p?.email || '').trim().toLowerCase(); const s = OKMAIL.test(email) && (email === me || await isTeammate(email)) ? await myGoogle(email) : null; return { name: String(p?.name || ''), email, ready: !!s?.connected && s.mail, mine: email === me } }
-  const [sales, gm] = await Promise.all([one(r.custom.sales), one(r.custom.gm)])
-  return NextResponse.json({ ok: true, sales, gm, introCall: await introCallOn() })
+  return NextResponse.json({ ok: true, gm: await one(r.custom.gm), introCall: await introCallOn() })
 }
 
 export async function POST(req: NextRequest, { params }: { params: { code: string } }) {
@@ -40,10 +38,9 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
   const r = await readRecord(params.code)
   if (r?.custom.paperworkOnly) return NextResponse.json({ ok: false, error: 'This owner is set to paperwork only, so no welcome email goes. Switch to full onboarding first if they need one.' }, { status: 400 })
   if (!r) return NextResponse.json({ ok: false, error: 'No such onboarding link.' }, { status: 404 })
-  const b = await req.json().catch(() => ({} as any))
-  const from: 'sales' | 'gm' = b?.from === 'gm' ? 'gm' : 'sales'
+  const from = 'gm' as const
   const me = String(g.access.email || '').trim().toLowerCase()
-  const persona = from === 'gm' ? r.custom.gm : r.custom.sales
+  const persona = r.custom.gm
   const box = String(persona.email || '').trim().toLowerCase()
   // only a teammate's own mailbox: never a shared one, and never an address typed onto the onboarding that is not a Lighthouse login
   if (box !== me && !(await isTeammate(box))) return NextResponse.json({ ok: false, error: `${box || 'That address'} is not a Lighthouse login, so nothing can be sent from it here. Copy the email into your own instead.` }, { status: 403 })
@@ -51,14 +48,13 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
   const to = String(r.custom.ownerEmail || '').trim()
   if (!OKMAIL.test(to)) return NextResponse.json({ ok: false, error: 'Add the owner’s email first.' }, { status: 400 })
   const origin = (siteOrigin(req.nextUrl.origin)).replace(/\/$/, '')
-  const e = introEmail({ ...r, custom: { ...r.custom, from } }, origin + '/join/' + r.code, (await introCallOn()) ? origin + '/book/' + INTRO_CALL + '?o=' + r.code : '')
   const s = await readOOSettings().catch(() => null)
-  // RYAN, NICK, ERIC AND THE AREA SUPERVISOR ON EVERY FIRST INTRODUCTION (Jon, 2026-12-08), staff only. The one sending
-  // it is never copied to themselves (filtered below).
-  const cc = Array.from(new Set([from === 'sales' ? r.custom.gm.email : '', ...introCc([r.home?.address || '', r.attach.property].join(' '), box, to), ...((s?.teamCc || []) as string[])].map(x => String(x || '').trim().toLowerCase()).filter(x => OKMAIL.test(x) && x !== box && x !== to.toLowerCase())))
-  // plain paragraphs, links made clickable: it should read like an email a person wrote, not a template
-  const html = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#1f2937">' + esc(e.body).split(/\n{2,}/).map(p => '<p style="margin:0 0 14px">' + p.replace(/\n/g, '<br>').replace(/(https?:\/\/[^\s<]+[^\s<.,)])/g, '<a href="$1">$1</a>') + '</p>').join('') + '</div>'
-  const sent = await sendGmail({ fromEmail: box, to: [to], cc, subject: e.subject, html, source: 'owner-onboarding' }).catch(err => ({ ok: false, error: String(err?.message || err) }))
+  // WHO IS COPIED: the welcome list in the onboarding settings (Jon chooses it, 2026-12-11) plus the area supervisor,
+  // staff only, the same list the email intake drafts with. The sender is never copied to themselves.
+  const cc = introCc([r.home?.address || '', r.attach.property].join(' '), box, to, s?.welcomeCc).filter(x => OKMAIL.test(x) && x !== box && x !== to.toLowerCase())
+  const e = introEmail(withPhone({ ...r, custom: { ...r.custom, from } }, s?.phone), origin + '/join/' + r.code, (await introCallOn()) ? origin + '/book/' + INTRO_CALL + '?o=' + r.code : '', cc.length > 0)
+  // THE DESIGNED WELCOME (Jon, 2026-12-11: buttons and linked text, never a bare link), with the plain-text version beside it
+  const sent = await sendGmail({ fromEmail: box, to: [to], cc, subject: e.subject, html: e.html, text: e.body, source: 'owner-onboarding' }).catch(err => ({ ok: false, error: String(err?.message || err) }))
   if (!sent.ok) {
     const why = String(sent.error || 'not sent')
     const who = box === me ? 'Your' : (persona.name || box) + '’s'

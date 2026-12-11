@@ -4,7 +4,7 @@
 // before switching it on — and the only honest way to answer it is to run the real rule and create
 // nothing. Same contract as the task-automation preview.
 import { NextResponse } from 'next/server'
-import { getAccess, isSuperadmin } from '@/lib/access'
+import { getAccess, isSuperadmin, canReadAll } from '@/lib/access'
 import { closeStaleCleans } from '@/lib/stale-cleans'
 
 export const dynamic = 'force-dynamic'
@@ -14,7 +14,7 @@ export async function GET() {
   const access = await getAccess()
   if (!access.user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   // Names units and dates — owner only, same bar as changing the automation itself.
-  if (!isSuperadmin(access.email)) return NextResponse.json({ error: 'owner only' }, { status: 403 })
+  if (!canReadAll(access)) return NextResponse.json({ error: 'owner only' }, { status: 403 })
   try {
     return NextResponse.json(await closeStaleCleans({ dryRun: true }))
   } catch (e: any) {

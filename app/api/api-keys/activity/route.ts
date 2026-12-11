@@ -1,13 +1,13 @@
 // WHAT A KEY PULLED (Jon via Security, 2026-12-09; lib/api-key-log). Jon only. GET ?id=<key id>: the last 500 calls
 // (time, endpoint, query, status, rows) and a 7-day summary per endpoint (calls, rows, refusals).
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAdmin } from '@/lib/access'
+import { requireOwnerRead } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
-  const g = await requireAdmin('owner'); if (!g.ok) return g.res
+  const g = await requireOwnerRead(); if (!g.ok) return g.res
   const id = String(req.nextUrl.searchParams.get('id') || '').trim()
   if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ ok: false, error: 'id (a key id) is required' }, { status: 400 })
   const db = supabaseAdmin()

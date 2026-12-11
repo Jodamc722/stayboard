@@ -7,7 +7,7 @@
 // one is a handful of lines; splitting them into eight route files would spread one idea across
 // eight places. The switch is exhaustive and unknown actions are rejected.
 import { NextRequest, NextResponse } from 'next/server'
-import { requireLevel, isSuperadmin } from '@/lib/access'
+import { requireLevel, isSuperadmin, canReadAll } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import {
   getProject, logEvent, gateProject, ownerApprovalEmail, toCents, LINK_KINDS, canSee, canEdit, toPerson,
@@ -58,7 +58,8 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   try { p = await getProject(params.id) } catch (e: any) {
     return NextResponse.json({ error: 'Could not load the project: ' + String(e?.message || e).slice(0, 200) }, { status: 500 })
   }
-  if (!p || !canSee(p.members, viewerOf(g.access), p.kind)) return NextResponse.json({ error: 'No such project.' }, { status: 404 })
+  // READ: the owner or read_all sees every board; editing still goes by viewerOf (membership or the owner)
+  if (!p || !canSee(p.members, { ...viewerOf(g.access), superadmin: canReadAll(g.access) }, p.kind)) return NextResponse.json({ error: 'No such project.' }, { status: 404 })
   return NextResponse.json({ ok: true, project: p, canEdit: canEdit(p.members, viewerOf(g.access), p.kind) })
 }
 

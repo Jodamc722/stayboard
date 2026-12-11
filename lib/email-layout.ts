@@ -73,6 +73,6 @@ ${e.note ? `<table role="presentation" width="100%" cellpadding="0" cellspacing=
 ${(e.after || []).map(p).join('\n')}
 ${sign}
 </td></tr>
-<tr><td style="padding:18px 8px 0;font:400 12px/1.6 ${SANS};color:${MUT};text-align:center">${escHtml(e.footer || 'Stay Hospitality · Vacation rental management across Miami-Dade and Broward')}</td></tr>
+<tr><td style="padding:18px 8px 0;font:400 12px/1.6 ${SANS};color:${MUT};text-align:center">${escHtml(e.footer || 'Stay Hospitality · Vacation rental management across South Florida')}</td></tr>
 </table></td></tr></table></body></html>`
 }

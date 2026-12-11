@@ -10,6 +10,7 @@ import { Pill, Tag, IconBtn, LeanPick } from './lean'
 import { StayPanel } from './StayPanel'
 import { VendorField, VendorName } from './VendorCard'
 import CommentThread from './CommentThread'
+import CsReviewPanel from './CsReviewPanel'
 import { DeleteButton, UndoBar, TrashDrawer } from './DeleteControl'
 import { Sheet } from './Sheet'
 import { EveSuggestions } from './EveSuggestions'
@@ -1180,6 +1181,8 @@ function GlitchDetail({ g, people, onClose, onChanged, act, canTrain, canApprove
         </div>
       ) : null}
 
+      <div className="mt-3"><CsReviewPanel type="glitch" id={g.id} chatAnchor={'glitch-comments-' + g.id} onChanged={onChanged} /></div>
+
       {/* THE FIELDS — one column, Asana-style. Every row is either a fact or the control that
           changes it; nothing is repeated below. */}
       <div className="mt-3 divide-y divide-line/60">
@@ -1320,6 +1323,7 @@ function GlitchDetail({ g, people, onClose, onChanged, act, canTrain, canApprove
         </Fold>
 
         {/* COMMENTS AND ACTIVITY — at the bottom, where Asana keeps them. */}
+        <div id={'glitch-comments-' + g.id} className="scroll-mt-4" />
         <Fold title="Comments">
           <CommentThread type="glitch" id={g.id}
             label={(g.unit ? g.unit + ' — ' : '') + String(g.overview || 'glitch').split('\n')[0].slice(0, 60)}

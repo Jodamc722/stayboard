@@ -21,6 +21,7 @@ import { THEMES, looksNegative, sentenceAbout } from './review-themes'
 import { getOpsPresets, getSetting } from './app-settings'
 import { vendorRegex } from './ops-presets'
 import { buildDaySheet } from './daysheet'
+import { cutWords } from './briefs/field-recap'
 import { nameMatches } from './homebase'
 import { getStaff } from './staffing'
 import { getTimecardsAudited } from './homebase-labor'
@@ -265,7 +266,7 @@ export async function gather(variant: BriefVariant, day?: string) {
         assignee: ppl.join(', ') || '—  UNASSIGNED',
         lead: leadOf(ppl),
         guestReported: /^guest reported/i.test(str(t.name).trim()),
-        task: str(t.name).replace(/^(guest reported|field reported)[^a-z0-9]*/i, '').replace(/\s*·\s*\d+\s+days?\s+late\s*$/i, '').slice(0, 60) || 'Task',
+        task: cutWords(str(t.name).replace(/^(guest reported|field reported)[^a-z0-9]*/i, '').replace(/\s*·\s*\d+\s+days?\s+late\s*$/i, ''), 60) || 'Task', // at a word (Field Run review 2026-12-11)
         // A recurring program that was not done rolls to today with "· N days late" on its title.
         late: Number((str(t.name).match(/·\s*(\d+)\s+days?\s+late\s*$/i) || [])[1]) || 0,
         state: (/complete|finish|close|approv/.test(status) || t.finished_at) ? 'done'
@@ -614,12 +615,15 @@ function card(title: string, count: number | null, inner: string, accent = '#636
 // ever grows an exported reader, delete this one and use it.
 type ReviewInspection = {
   unit_name: string; guest_name: string; reason: string; market: string
-  check_in: string; task_id: string | null; assignees: string[]; status: string | null
+  check_in: string; task_id: string | null; assignees: string[]; status: string | null; created_at: string
 }
-export async function lowReviewInspections(): Promise<ReviewInspection[]> {
+export async function lowReviewInspections(sinceDays?: number): Promise<ReviewInspection[]> {
   const db = supabaseAdmin()
-  const { data } = await db.from('auto_inspections').select('*')
-    .like('reservation_id', 'rev:%').order('check_in', { ascending: true }).limit(60)
+  // `sinceDays` (Field Run, 2026-12-11): only reviews that landed in the last N days. Without it the oldest 60
+  // rows came back first, so a two-month-old walk could push out this week's.
+  let q = db.from('auto_inspections').select('*').like('reservation_id', 'rev:%')
+  if (sinceDays) q = q.gte('created_at', new Date(Date.now() - sinceDays * 86_400_000).toISOString())
+  const { data } = await q.order('check_in', { ascending: true }).limit(60)
   // No-inspection buildings (Jon, 2026-11-06) never read as a walk due, even from an older row.
   const { getNoService, skipsInspectionsIn } = await import('./no-service')
   const noSvc = await getNoService().catch(() => null)
@@ -636,6 +640,7 @@ export async function lowReviewInspections(): Promise<ReviewInspection[]> {
     market: str(r.market), check_in: str(r.check_in).slice(0, 10),
     task_id: r.task_id ? str(r.task_id) : null, assignees: Array.isArray(r.assignees) ? r.assignees : [],
     status: r.task_id ? (st[str(r.task_id)] || null) : null,
+    created_at: str(r.created_at),
   }))
 }
 
@@ -829,12 +834,15 @@ export type VendorGroup = 'botanica' | 'pt' | 'north'
 // map in app/api/public/board/route.ts). Keep the two in step: a slug that does not exist there
 // renders an empty board, which is worse than no link at all.
 export const VENDOR_GROUPS: { key: VendorGroup; label: string; presetIds: string[]; board: string }[] = [
-  { key: 'botanica', label: 'Botanica', presetIds: ['botanica'], board: 'botanica' },
+  // GARDEN (Jon, 2026-12-11): this slot now sends the Garden Hotel morning, built from Cloudbeds
+  // (lib/briefs/garden-morning.ts). The key stays 'botanica' so recipients and sent stamps carry over.
+  { key: 'botanica', label: 'Garden Hotel', presetIds: ['botanica'], board: 'botanica' },
   { key: 'pt', label: 'Park Towers', presetIds: ['park-towers'], board: 'pt' },
   { key: 'north', label: 'Capri · Lucerne · Amrit', presetIds: ['capri', 'lucerne', 'amrit'], board: 'amrit-capri-lucerne' },
 ]
 
 export async function buildVendorBrief(group: VendorGroup): Promise<{ subject: string; html: string; counts: { checkouts: number; arrivals: number } }> {
+  if (group === 'botanica') { const { buildGardenMorning } = await import('./briefs/garden-morning'); return buildGardenMorning() }
   const today = ymdET(new Date())
   const tomorrow = ymdET(new Date(Date.now() + 86400000))
   const presets = await getOpsPresets()
@@ -958,12 +966,8 @@ export async function buildVendorBrief(group: VendorGroup): Promise<{ subject: s
     <tr><td style="${S.td}"><b>${esc(t.unit)}</b></td><td style="${S.td};text-align:right;white-space:nowrap">${t.nights ? `${t.nights} nights` : 'arriving'}</td></tr>`).join('')
 
   const tbl = (rows: string) => `<table width="100%" cellspacing="0" cellpadding="0">${rows}</table>`
-  // BOTANICA MOVED TO CLOUDBEDS (Jon, 2026-12-10: "Guest botanica is done; will only be in cloudbeds"). Guesty no
-  // longer holds Botanica guests, so the lists below can read empty. Until this brief is built from Cloudbeds, it
-  // says so plainly instead of looking like a day with no work.
-  const cloudbedsNote = group === 'botanica'
-    ? `<div style="margin:12px 0;padding:12px 14px;border:1px solid #f59e0b;border-radius:10px;background:#fffbeb;font-size:13.5px;line-height:1.5"><b>Botanica reservations are now in Cloudbeds.</b> This email still reads the old system, so today's checkouts and arrivals may be missing below. Use the Cloudbeds front desk for today's list.</div>`
-    : ''
+  // Botanica is no longer built here: the 'botanica' slot returns the Garden Hotel morning (Cloudbeds) above.
+  const cloudbedsNote = ''
 
   const html = `<!doctype html><html><body style="${S.body}"><div style="${S.wrap}">
   <div style="${S.bandOuter}">

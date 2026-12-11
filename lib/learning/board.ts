@@ -8,7 +8,7 @@
 // against rejected rows).
 import 'server-only'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { isSuperadmin, type Access } from '@/lib/access'
+import { isSuperadmin, canReadAll, type Access } from '@/lib/access'
 import { learnerOf, type LearnerMe } from '@/lib/eve/learning-tab'
 import { approvePending, rejectPending, undoCheck } from '@/lib/eve/memory-confirm'
 import { confirmedBy } from '@/lib/eve/house-rules'
@@ -29,7 +29,11 @@ export async function viewerOf(access: Access): Promise<Viewer | null> {
     return { ...(me || { email: str(access.email).toLowerCase(), name: 'Jon', team: 'admin', admin: true, teacher: { teacher: true, tier: 'jon', maxWeight: 10, label: 'Jon' } }), tier: 'jon' } as Viewer
   }
   const me = await learnerOf(access).catch(() => null)
-  if (!me || !(me.teacher.tier === 'jon' || me.teacher.tier === 'named')) return null
+  if (!me || !(me.teacher.tier === 'jon' || me.teacher.tier === 'named')) {
+    // READ EVERYTHING (read_all): sees the board, decides nothing (canDecide is false for 'reader'; learningGate refuses its writes)
+    if (canReadAll(access)) return { ...(me || { email: str(access.email).toLowerCase(), name: str(access.email), team: 'admin', admin: access.role === 'admin', teacher: { teacher: false, tier: null, maxWeight: 0, label: '' } }), tier: 'reader' } as Viewer
+    return null
+  }
   return { ...me, tier: me.teacher.tier }
 }
 

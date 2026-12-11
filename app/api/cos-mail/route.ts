@@ -3,7 +3,7 @@
 //   POST { op: 'on' | 'off' }        → turn it on or off
 //   POST { op: 'check' }             → run one pass now
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAdmin } from '@/lib/access'
+import { requireAdmin, requireOwnerRead } from '@/lib/access'
 import { cosState, setCosOn, scanCosMail } from '@/lib/cos-mail'
 import { COS_ADDRESS } from '@/lib/cos-mail-rules'
 
@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
 export async function GET() {
-  const g = await requireAdmin('owner'); if (!g.ok) return g.res
+  const g = await requireOwnerRead(); if (!g.ok) return g.res
   const s = await cosState()
   return NextResponse.json({ ok: true, address: COS_ADDRESS, on: s.on, lastRun: s.lastRun, lastError: s.lastError, handled: s.handled.slice(0, 30) })
 }

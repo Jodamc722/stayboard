@@ -125,11 +125,9 @@ export function reviewIntake(i: ReviewInput): Review {
   // Building against address, both ways.
   if (b && st && b.streets.size && !b.streets.has(st)) hold(`The handoff says ${i.building || b.name} at ${i.address}, but ${b.name} is at ${b.where || Array.from(b.streets).join(' / ')} in Guesty.`)
   if (st) for (const other of Array.from(cat.values())) if (other.key !== bkey && other.streets.has(st)) { hold(`${i.address} is ${other.name} in Guesty, not ${i.building || 'the building named'}.`); break }
-  // The unit, when the building is one we run.
-  if (b && b.units.size) for (const u of i.units) {
-    const n = num(u)
-    if (n && !b.units.has(n)) hold(`Unit ${n} is not a ${b.name} unit in Guesty (${b.name} has ${Array.from(b.units).sort().slice(0, 8).join(', ')}${b.units.size > 8 ? '…' : ''}).`)
-  }
+  // NO CHECK THAT THE UNIT IS IN GUESTY (Jon, 2026-12-11: "when we sign its likely not a unit in guesty most times…
+  // please review and ensure it does not"). A newly signed unit is expected to be missing from Guesty; its listing is
+  // made later (the 40-day listing plan). Nothing here holds, notes or words anything about it.
   // A unit field that is a count, not a unit number.
   const counts = i.units.filter(isUnitCount)
   if (counts.length) note(`The unit field says "${counts.join('", "')}", a count, not unit numbers. Get each unit's number before listings are made${a0(i) ? '' : ' (the agreement does not name them either)'}.`)
@@ -139,9 +137,10 @@ export function reviewIntake(i: ReviewInput): Review {
   // The signed agreement against the handoff.
   const a = i.agreement || null
   if (a) {
+    // compared by number, written as each side wrote it ("H1101" stays "H1101")
     const au = num(a.unit || '')
-    const hu = i.units.map(num).filter(Boolean)
-    if (au && hu.length && !hu.includes(au)) hold(`The agreement is for unit ${au}; the handoff says unit ${hu.join(', ')}.`)
+    const hs = i.units.filter(u => num(u))
+    if (au && hs.length && !hs.map(num).includes(au)) hold(`The agreement is for unit ${String(a.unit).trim()}; the handoff says unit ${hs.join(', ')}.`)
     const ast = street2(a.address || '')
     if (ast && st && ast !== st) hold(`The agreement's address (${a.address}) is not the handoff's (${i.address}).`)
     if (a.fee != null && i.fee != null && a.fee !== i.fee) hold(`The agreement says a ${a.fee}% fee; the handoff says ${i.fee}%.`)

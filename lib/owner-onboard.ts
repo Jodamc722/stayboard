@@ -1,6 +1,7 @@
 import { NEED_ITEMS } from './need-list'
 import { greetingName } from './onboard-intake-review'
 import { homeWhere } from './owner-onboard-where'
+import { welcomeHtml } from './owner-welcome-email'
 // OWNER ONBOARDING, FROM SCRATCH (Jon, 2026-11-12: "a simple onboarding process for owners… it's been very
 // clunky in the past… start fresh"). One link per owner:
 //   1. The team makes a link for an owner (customized: greeting, contact, what to ask) and can attach it to a
@@ -47,8 +48,9 @@ export type OOCustom = {
   ownerName: string; ownerEmail: string; ownerPhone: string
   greeting: string                  // the opening line the owner reads
   contact: OOPerson                 // who the owner's page names (the GM, by default)
-  /** THE INTRODUCTORY EMAIL (Jon, 2026-11-12: "sent from sales, or from the GM… customized to fit that"). */
-  from: 'sales' | 'gm'
+  /** THE WELCOME EMAIL IS FROM THE GM ONLY (Jon, 2026-12-11: "email comes from me only"). Older records may say 'sales';
+   *  it is read as 'gm' (cleanCustom). */
+  from: 'gm'
   sales: OOPerson
   gm: OOPerson
   askHome: boolean; askSupplies: boolean; askLinen: boolean; askPayout: boolean
@@ -61,11 +63,13 @@ export type OOCustom = {
 // welcome email and on the owner's page once there is one at this path.
 export const DEFAULT_GM: OOPerson = { name: 'Jon McGill', role: 'General Manager', phone: '(954) 391-2116', email: 'jon@stay-hospitality.com', photo: '' }
 /** A link's GM card, with anything it was saved without (phone, photo) filled from today's default for the same person. */
+/** The onboarding phone setting (oo_settings.phone) over the signer's own number, when it is set. */
+export const withPhone = <T extends { custom: OOCustom }>(r: T, phone: string | null | undefined): T => (phone && phone.trim() ? { ...r, custom: { ...r.custom, gm: { ...r.custom.gm, phone: phone.trim() }, contact: r.custom.contact ? { ...r.custom.contact, phone: phone.trim() } : r.custom.contact } } : r)
 export const gmOf = (gm: OOPerson): OOPerson => (gm?.email && gm.email.toLowerCase() === DEFAULT_GM.email ? { ...gm, phone: gm.phone || DEFAULT_GM.phone, photo: gm.photo || DEFAULT_GM.photo } : gm)
 export const DEFAULT_SALES: OOPerson = { name: 'Nick Carline', role: 'Business Development', phone: '(651) 200-8283', email: 'nicholas@stay-hospitality.com', photo: '/deck-img/nick-carline.jpg' }
 
 /**
- * The introductory email, from sales (introducing the GM) or from the GM.
+ * The introductory (welcome) email, from the GM. `copied` is false when nobody is on the Cc line.
  * REWRITTEN 2026-11-20 (Jon: "let's recreate the emails. The intro email should send a Google Calendar invite to
  * schedule a 15-minute call with me… Onboarding call, Calendly link will get auto sent once everything is completed,
  * once the photos and listing is created"). In order: the welcome, who takes it from here, the 15-minute introductory
@@ -73,31 +77,29 @@ export const DEFAULT_SALES: OOPerson = { name: 'Nick Carline', role: 'Business D
  * and what happens after, including that the link to book the hour-long onboarding call arrives on its own once the
  * photos and the listing are done. The owner's private sign-in still goes in its own email, to them alone.
  */
-export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOHome | null; more?: OOHome[] }, link: string, callLink = ''): { subject: string; body: string } {
-  const c = r.custom, gm = gmOf(c.gm), sa = c.sales
+/** The welcome: `body` is the plain-text part, `html` the designed email (lib/owner-welcome-email, look "B -stay", Jon 2026-12-11). */
+export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOHome | null; more?: OOHome[] }, link: string, callLink = '', copied = true): { subject: string; body: string; html: string } {
+  // FROM THE GM ONLY (Jon, 2026-12-11): there is no from-sales version any more.
+  const c = r.custom, gm = gmOf(c.gm)
   // "Dr Sam Rivera" is greeted "Dr Rivera", never "Dr" (Jon, 2026-12-10).
   const first = greetingName(c.ownerName || '')
   const w = homeWhere({ attach: r.attach, home: r.home ?? null, more: r.more })
   const home = w.where
-  const gmFirst = gm.name.split(' ')[0] || 'our General Manager'
   const gmRole = gm.role || 'General Manager'
-  const sig = (p: OOPerson) => [p.name, [p.role, 'Stay Hospitality'].filter(Boolean).join(', '), p.phone, p.email].filter(Boolean).join('\n')
+  // THE PLAIN-TEXT PART says what the designed email says ("B -stay", Jon 2026-12-11), with the links written out.
+  const sig = (p: OOPerson) => [p.name, p.role, p.phone, p.email, 'stay-hospitality.com'].filter(Boolean).join('\n')
   const welcome = `Welcome to Stay Hospitality, and thank you for trusting us with ${w.many ? 'your ' + w.ownerWhere : home ? 'your home at ' + home : 'your home'}.`
-  const steps = `1. Tell us about the home\n2. Confirm what's already there, so we only order what's missing\n3. Send your W-9 and payout details securely`
-  const signIn = `You'll also get a separate email, sent only to you, with a secure sign-in link. Use it the first time to create your password.`
+  const what = w.many ? `tell us about each home, confirm what's already in each one, and send your W-9 and payout details securely` : `tell us about the home, confirm what's already there, and send your W-9 and payout details securely`
+  const portal = `It takes about ten minutes and saves as you go: ${what}.\n${link}`
+  const call = callLink ? `Two things to do now:\n\nFirst, a quick hello. Pick a time for a 15-minute intro call with me.\n${callLink}\n\nSecond, your owner portal. ${portal}` : `Your first step is the owner portal. ${portal}`
+  const signIn = `You'll also get a private sign-in link in a separate email, sent only to you.`
+  const after = `Then we get to work on photography and your ${w.many ? 'listings' : 'listing'}. When ${w.many ? 'they are' : 'both are'} ready, you'll get a link to book a 30-minute onboarding call with me to walk through the ${w.many ? 'listings' : 'listing'} and pricing before your ${w.many ? 'homes go' : 'home goes'} live.`
   const note = 'Your tax ID and bank details are encrypted the moment you send them. We will never ask for them by email.'
-  const after = (who: string) => `Then ${who}: photography and your listing. When both are ready, you'll get a link to book your onboarding call with ${c.from === 'gm' ? 'me' : gmFirst}, about 30 minutes, where we walk through the listing and the pricing strategy before your home goes live. The portal shows every step, so you always know where things stand.`
-  if (c.from === 'gm') {
-    const call = callLink ? `Two things to do now.\n\nFirst, a quick hello. Pick a time for a 15-minute introductory call with me:\n${callLink}\n\nSecond, your owner portal. It takes about ten minutes and saves as you go:\n${steps}\n\nYour owner portal:\n${link}` : `Your first step is the owner portal. It takes about ten minutes and saves as you go:\n${steps}\n\nYour owner portal:\n${link}`
-    return {
-      subject: 'Welcome to Stay Hospitality: your first steps',
-      body: `Hi ${first},\n\n${welcome}\n\nI'm ${gm.name}, ${gmRole}. My team and I will take your home from signed agreement to its first guest, and I'm your point of contact the whole way. The people copied on this email are working on your home with me, so a reply-all reaches all of us.\n\n${call}\n\n${signIn}\n\n${after('we get to work')}\n\nIf you have a question at any point, reply here${gm.phone ? ' or call me at ' + gm.phone : ''}. I look forward to working with you.\n\n${note}\n\nBest regards,\n${sig(gm)}`,
-    }
-  }
-  const call = callLink ? `Two things to do now.\n\nFirst, a quick hello with ${gmFirst}. Pick a time for a 15-minute introductory call:\n${callLink}\n\nSecond, your owner portal. It takes about ten minutes and saves as you go:\n${steps}\n\nYour owner portal:\n${link}` : `Your first step is the owner portal. It takes about ten minutes and saves as you go:\n${steps}\n\nYour owner portal:\n${link}`
+  const team = copied ? ' A reply-all reaches everyone copied here.' : ''
   return {
     subject: 'Welcome to Stay Hospitality: your first steps',
-    body: `Hi ${first},\n\n${welcome} I've enjoyed getting to know you, and I'm glad we're doing this together.\n\nFrom here, I'd like to introduce ${gm.name}, our ${gmRole}, copied on this email. ${gmFirst} and the team will take your home from signed agreement to its first guest. I'm still here whenever you need me.\n\n${call}\n\n${signIn}\n\n${after('the team gets to work')}\n\nIf you have a question at any point, reply here and it reaches all of us${sa.phone ? ', or call me at ' + sa.phone : ''}.\n\n${note}\n\nBest regards,\n${sig(sa)}`,
+    html: welcomeHtml({ first, home: w.many ? w.ownerWhere : home, many: w.many, callLink, joinLink: link, copied, gm: { name: gm.name, role: gmRole, phone: gm.phone || '', email: gm.email || '' } }),
+    body: `Hi ${first},\n\n${welcome}\n\nI'm ${gm.name}, ${gmRole}. My team and I will take ${w.many ? 'your homes from signed agreement to their first guests' : 'your home from signed agreement to its first guest'}, and I'm your point of contact the whole way.${team}\n\n${call}\n\n${signIn}\n\n${after}\n\nQuestions? Reply here${gm.phone ? ' or call me at ' + gm.phone : ''}. I look forward to working with you.\n\nBest regards,\n\n${sig({ ...gm, role: gmRole })}\n\n${note}`,
   }
 }
 /** One owner account's sign-in: a password hash, one-time link tokens, and when it was invited, created and last used. */

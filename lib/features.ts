@@ -106,6 +106,9 @@ export const FEATURES: Feature[] = [
   // comments, answered and approved here. Follows the Scheduler until a role sets it (LEVEL_FALLBACK).
   { key: 'task-questions', label: 'Staff questions',  path: '/task-questions', group: 'Operations' },
   { key: 'glitches',      label: 'Glitches',          path: '/glitches', group: 'Guests' },
+  // CS REVIEW (Jon via Customer Service, 2026-12-09): claims and glitches waiting on Customer Service's brief and
+  // suggestion, and its Flags and Denies nobody has overridden. Follows Claims until a role sets it (LEVEL_FALLBACK).
+  { key: 'cs-review',     label: 'CS review',         path: '/cs-review', group: 'Guests' },
   // Lost & Found (Jon, 2026-11-04): what housekeeping found in a unit, pulled from the Slack channel
   // or logged by hand; attach the stay, contact the guest, return / ship / donate.
   { key: 'lost-found',    label: 'Lost & Found',      path: '/lost-found', group: 'Guests' },
@@ -290,6 +293,11 @@ export const EXTRA_PERMS: ExtraPerm[] = [
     ] },
   { key: 'door_code_approver', label: 'Approve door codes',
     blurb: 'Can release someone else\u2019s parked request. Nobody can approve their own, whatever this says.' },
+  // READ EVERYTHING (Jon, 2026-12-11: "Give eric access read everything in the app"). Opens the owner-only pages and
+  // their reads (lib/access canReadAll) to this one person, view only. Never a write, never /private, the vault,
+  // integration connects or root invites. Per person, set by the owner only; no role grants it.
+  { key: 'read_all', label: 'Read everything',
+    blurb: 'Can open the owner-only pages and see what is on them, view only. Cannot change anything there. Never the private tab or the vault.' },
 ]
 export function isExtraPerm(key: string): boolean {
   return EXTRA_PERMS.some(p => p.key === key)
@@ -418,7 +426,9 @@ export function isOpenPath(path: string): boolean {
 // 'view' on either, so it needs no level of its own — whoever can see calls or notices sees it.
 // /scoreboard left this list on 2026-11-20: it is the Scorecards page now, gated by the `scorecards` key.
 // '/projects' (2026-11-06) and '/leadership' (2026-11-25): redirects to the board at /tasks, which gates itself.
-export const UNGATED_PAGES = ['/', '/users', '/stay-window', '/welcome/password', '/doorcode', '/front-desk', '/projects', '/leadership', '/account']
+// '/private' (2026-12-11): Jon's private tab. Deliberately NOT a feature key, so no role, per-person setting or API key can
+// grant it; the page and its API check the owner email themselves (like /users checks admin).
+export const UNGATED_PAGES = ['/', '/users', '/private', '/stay-window', '/welcome/password', '/doorcode', '/front-desk', '/projects', '/leadership', '/account']
 
 // ---- Permission LEVELS (2026-08-04). Each DB role (app_roles) assigns one level per feature. ----
 // off  = hidden + middleware-blocked (like the old toggle-off)
@@ -448,7 +458,7 @@ export type RoleDef = {
 // leadership → projects (2026-11-06): the Leadership board REPLACED Projects, so whoever could see
 // Projects sees the board until a role says otherwise.
 // scorecards → training (2026-11-20): the Scorecards page follows the inspection scoreboard's gate.
-const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command', 'ops-board': 'checklist' }
+const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command', 'ops-board': 'checklist', 'cs-review': 'claims' }
 export function roleLevel(role: RoleDef | null | undefined, featureKey: string): Level {
   if (!role || !role.perms || typeof role.perms !== 'object') return 'off'
   const explicit = role.perms[featureKey] ?? (LEVEL_FALLBACK[featureKey] ? role.perms[LEVEL_FALLBACK[featureKey]] : null)
