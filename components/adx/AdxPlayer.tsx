@@ -39,6 +39,7 @@ import { UI } from './BriefWizard'
 import { LayerPanel, ScenePanel, StylePanel, PhotoPicker, VideoPicker, AddBar, Swatches, Sec, chip, type Pool } from './AdxPanels'
 import AdxTimeline from './AdxTimeline'
 import { scorePiece, platformFit, type Scorecard } from '@/lib/adx/scorecard'
+import { useMia, MiaReview, MiaChat } from './MiaPanel'
 
 const btn = (primary = false, disabled = false): React.CSSProperties => ({ fontSize: 12.5, fontWeight: 800, padding: '8px 13px', borderRadius: 9, border: primary ? 0 : '1px solid ' + UI.line, background: primary ? UI.gold : UI.panel2, color: primary ? '#0B0F16' : UI.ink, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.5 : 1, whiteSpace: 'nowrap' })
 const mmss = (s: number) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0')
@@ -63,7 +64,7 @@ async function shrinkImage(file: File): Promise<Blob> {
   return out
 }
 
-export default function AdxPlayer({ doc, onChange, canEdit, display, hold, onVariant }: { doc: Composition; onChange: (d: Composition) => void; canEdit: boolean; display: string; /** true while something else is drawing this piece (the creative director's review): the preview leaves the video clips alone */ hold?: boolean; /** make a copy of this piece in another shape (a feed post, a square, a story) and open it */ onVariant?: (channel: ChannelKey) => void }) {
+export default function AdxPlayer({ doc, onChange, canEdit, canOverride, display, hold, onVariant }: { doc: Composition; onChange: (d: Composition) => void; canEdit: boolean; /** the superadmin may export past Mia's musts, with a reason (Mia 12-11) */ canOverride?: boolean; display: string; /** true while something else is drawing this piece (the creative director's review): the preview leaves the video clips alone */ hold?: boolean; /** make a copy of this piece in another shape (a feed post, a square, a story) and open it */ onVariant?: (channel: ChannelKey) => void }) {
   const W = doc.canvas.w, H = doc.canvas.h, dur = doc.canvas.duration
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
@@ -108,6 +109,7 @@ export default function AdxPlayer({ doc, onChange, canEdit, display, hold, onVar
   /** The craft score (lib/adx/scorecard): how good the piece is, measured on the piece itself after every change. */
   const [score, setScore] = useState<Scorecard | null>(null)
   const [scoreOpen, setScoreOpen] = useState(false)
+  const mia = useMia(doc, audit)
   const [sel, setSel] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('edit')
   const [picker, setPicker] = useState<Picker | null>(null)
@@ -486,6 +488,19 @@ export default function AdxPlayer({ doc, onChange, canEdit, display, hold, onVar
   const weakest = score ? score.parts.filter(p => p.score < 10).sort((a, b) => a.score - b.score)[0] || null : null
   const fits = useMemo(() => platformFit(doc), [doc])
   const fails = audit ? audit.issues.filter(x => x.sev === 'fail') : []
+  /** Mia's musts (the measured audit's failures, the brand rules, and her look review while it is current) hold the video export. */
+  const blocked = mia.musts > 0
+  const [overriding, setOverriding] = useState(false)
+  const [overrideWhy, setOverrideWhy] = useState('')
+  const exportAnyway = () => { setOverriding(true); setOverrideWhy('') }
+  /** Mia 12-11: the override is the superadmin's alone, with a reason, logged so the weekly report shows when Mia was overruled. */
+  const confirmOverride = async () => {
+    const reason = overrideWhy.trim(); if (reason.length < 4) return
+    setOverriding(false); setOverrideWhy('')
+    const j = await fetch('/api/adx/mia/override', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ doc, reason, items: mia.items.filter(i => i.severity === 'must') }) }).then(r => r.json()).catch(() => null)
+    if (!j?.ok) { setErr(j?.error || j?.message || 'The override was not recorded, so nothing was exported. Try again.'); return }
+    run(true)
+  }
   const warns = audit ? audit.issues.filter(x => x.sev === 'warn') : []
   const sf = doc.canvas.safe
   const tall = H > W
@@ -558,6 +573,7 @@ export default function AdxPlayer({ doc, onChange, canEdit, display, hold, onVar
           onSong={() => { setTab('style'); setPicker(null) }} compact={narrow} />
         {canEdit && cur ? <AddBar doc={doc} scene={cur} at={lastPt.current && lastPt.current.scene === cur.id ? { x: lastPt.current.x, y: lastPt.current.y } : undefined} commit={commit} onSelect={id => { if (id && t < restTime(cur) - 0.01) seek(restTime(cur)); select(id) }} onAddPhoto={sid => openPicker({ mode: 'add', sceneId: sid })} onImage={addImageFile} onObject={addObject} busy={adding} err={addErr} /> : null}
         {canEdit ? <p style={{ margin: '10px auto 0', maxWidth: 820, fontSize: 11.5, color: UI.mut, textAlign: 'center' }}>{narrow ? 'Tap ▶ to watch. Tap anything in the picture to change it; drag to move it.' : 'Click anything in the picture to change it. Drag to move, drag the corner to resize, Delete removes it.'}</p> : null}
+        {canEdit ? <MiaChat doc={doc} mia={mia} commit={d => commit(d)} /> : null}
         {music ? <audio ref={audioRef} src={music.file} preload="auto" /> : null}
       </div>
 
@@ -595,6 +611,8 @@ export default function AdxPlayer({ doc, onChange, canEdit, display, hold, onVar
           ))}
         </section>
 
+        <MiaReview doc={doc} mia={mia} canEdit={canEdit} commit={d => commit(d)} onGo={(scene, layer) => { const s = doc.scenes.find(y => y.id === scene); if (s) seek(restTime(s)); if (layer && canEdit) select(layer) }} />
+
         <div style={{ display: 'flex', gap: 6 }}>
           {([['edit', 'Edit'], ['style', 'Look & sound'], ['words', 'Words'], ['files', 'Files']] as const).map(([k, name]) => (
             <button key={k} type="button" onClick={() => { setTab(k); if (k !== 'edit') setPicker(null) }} aria-pressed={tab === k} style={{ ...btn(), flex: 1, background: tab === k ? UI.gold : UI.panel2, color: tab === k ? '#0B0F16' : UI.ink, border: tab === k ? 0 : '1px solid ' + UI.line }}>{name}</button>
@@ -616,11 +634,18 @@ export default function AdxPlayer({ doc, onChange, canEdit, display, hold, onVar
           <section style={{ background: UI.panel, border: '1px solid ' + UI.line, borderRadius: 12, padding: '11px 13px' }}>
             <p style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 800 }}>Files</p>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button type="button" disabled={!ready || !!exp || !!fails.length} onClick={() => run(true)} style={btn(true, !ready || !!exp || !!fails.length)}>{music ? 'MP4 with music' : clipSound ? 'MP4 with sound' : 'MP4'}</button>
-              {music || clipSound ? <button type="button" disabled={!ready || !!exp || !!fails.length} onClick={() => run(false)} style={btn(false, !ready || !!exp || !!fails.length)}>MP4 without sound</button> : null}
+              <button type="button" disabled={!ready || !!exp || blocked} onClick={() => run(true)} style={btn(true, !ready || !!exp || blocked)}>{music ? 'MP4 with music' : clipSound ? 'MP4 with sound' : 'MP4'}</button>
+              {music || clipSound ? <button type="button" disabled={!ready || !!exp || blocked} onClick={() => run(false)} style={btn(false, !ready || !!exp || blocked)}>MP4 without sound</button> : null}
               <button type="button" disabled={!ready} onClick={still} title="The frame on screen, full size — for a photo post" style={btn(false, !ready)}>PNG of this frame</button>
             </div>
-            {fails.length && ready && !exp ? <p style={{ margin: '8px 0 0', fontSize: 11.5, color: UI.mut }}>Video export waits for the check to pass. <button type="button" onClick={() => run(true)} style={{ background: 'none', border: 0, padding: 0, color: UI.gold, cursor: 'pointer', fontSize: 11.5, textDecoration: 'underline' }}>Export anyway</button></p> : null}
+            {blocked && ready && !exp ? <p style={{ margin: '8px 0 0', fontSize: 11.5, color: UI.mut }}>Video export waits for Mia’s must items to be fixed.{canOverride ? <> <button type="button" onClick={exportAnyway} style={{ background: 'none', border: 0, padding: 0, color: UI.gold, cursor: 'pointer', fontSize: 11.5, textDecoration: 'underline' }}>Export anyway</button></> : null}</p> : null}
+            {overriding ? (
+              <div style={{ marginTop: 8, display: 'flex', gap: 6 }}>
+                <input autoFocus value={overrideWhy} onChange={e => setOverrideWhy(e.target.value.slice(0, 200))} onKeyDown={e => { if (e.key === 'Enter') confirmOverride() }} placeholder="Why export past Mia’s must items? (one line)" aria-label="Reason for exporting anyway" style={{ flex: 1, minWidth: 0, background: UI.bg, border: '1px solid ' + UI.line, borderRadius: 8, color: UI.ink, padding: '6px 9px', fontSize: 12.5 }} />
+                <button type="button" disabled={overrideWhy.trim().length < 4} onClick={confirmOverride} style={btn(true, overrideWhy.trim().length < 4)}>Export</button>
+                <button type="button" onClick={() => { setOverriding(false); setOverrideWhy('') }} style={btn()}>Cancel</button>
+              </div>
+            ) : null}
             {exp ? (
               <div style={{ marginTop: 9 }}>
                 <div style={{ height: 6, borderRadius: 3, background: UI.panel2, overflow: 'hidden' }}><div style={{ width: exp.pct + '%', height: '100%', background: UI.gold, transition: 'width .2s' }} /></div>
