@@ -1,4 +1,4 @@
-// GET /api/listings/<id>/photo-kit?order=3,1,2[&edit=0] — admins only. A zip of the listing's own photos in that
+// GET /api/listings/<id>/photo-kit?order=3,1,2[&edit=0] — admins only. A 10-minute signed link to a zip of the listing's own photos in that
 // order with a light exposure/warmth edit (edit=0 for the originals). Read-only on Guesty. Never mirrors photos.
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
@@ -17,10 +17,6 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
   const order = (u.searchParams.get('order') || '').slice(0, 400)
   const r = await buildPhotoKit(id, order, u.searchParams.get('edit') !== '0')
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
-  return new NextResponse(Buffer.from(r.zip), { headers: {
-    'Content-Type': 'application/zip',
-    'Content-Disposition': `attachment; filename="${r.name}"`,
-    'Cache-Control': 'no-store',
-    'X-Photo-Count': String(r.count), 'X-Photo-Skipped': String(r.skipped),
-  } })
+  // JSON with a 10-minute signed link: a zip of 30 photos is past Vercel's ~4.5 MB response cap.
+  return NextResponse.json({ ok: true, url: r.url, name: r.name, count: r.count, skipped: r.skipped, bytes: r.bytes }, { headers: { 'Cache-Control': 'no-store' } })
 }

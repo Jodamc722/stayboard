@@ -21,7 +21,12 @@ async function fetchPhoto(url: string): Promise<Buffer | null> {
   } catch { return null } finally { clearTimeout(timer) }
 }
 
-export async function buildPhotoKit(listingId: string, order: string | null, edit = true): Promise<{ ok: true; zip: Uint8Array; name: string; count: number; skipped: number } | { ok: false; status: number; error: string }> {
+// Vercel caps a function response near 4.5 MB, so the zip goes to the PRIVATE agent-files bucket and the
+// route hands back a signed URL that lives 10 minutes (Security 12-11). Older kits for the listing are removed first.
+const BUCKET = 'agent-files'
+const SIGNED_SECONDS = 600
+
+export async function buildPhotoKit(listingId: string, order: string | null, edit = true): Promise<{ ok: true; url: string; name: string; count: number; skipped: number; bytes: number } | { ok: false; status: number; error: string }> {
   const { data: l } = await supabaseAdmin().from('guesty_listings').select('id,nickname,title,pictures').eq('id', listingId).maybeSingle()
   if (!l) return { ok: false, status: 404, error: 'listing not found' }
   const urls = picUrls((l as any).pictures)
@@ -36,14 +41,26 @@ export async function buildPhotoKit(listingId: string, order: string | null, edi
       const raw = await fetchPhoto(urls[k])
       if (!raw) return null
       try {
-        let img = sharp(raw, { failOn: 'none' }).rotate() // EXIF orientation only; never flipped or mirrored
+        // EXIF orientation only (never flipped or mirrored); Airbnb's size: long edge at most 2400 px, never enlarged.
+        let img = sharp(raw, { failOn: 'none' }).rotate().resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true })
         if (edit) img = img.modulate({ brightness: EDIT.brightness, saturation: EDIT.saturation }).linear(EDIT.linear, [0, 0, 0])
-        const out = await img.jpeg({ quality: 90, mozjpeg: true }).toBuffer()
+        const out = await img.jpeg({ quality: 82, mozjpeg: true }).toBuffer()
         return { name: fileNameOf(unit, i + j + 1), data: new Uint8Array(out) }
       } catch { return null }
     }))
     for (const b of batch) { if (b) files.push(b); else skipped++ }
   }
   if (!files.length) return { ok: false, status: 502, error: 'no photo could be fetched' }
-  return { ok: true, zip: zipStore(files), name: fileNameOf(unit, 0).replace(/-00\.jpg$/, '-photo-kit.zip'), count: files.length, skipped }
+  const zip = zipStore(files)
+  const name = fileNameOf(unit, 0).replace(/-00\.jpg$/, '-photo-kit.zip')
+  const store = supabaseAdmin().storage.from(BUCKET)
+  const dir = `photo-kits/${listingId}`
+  const { data: old } = await store.list(dir, { limit: 100 })
+  if (old?.length) await store.remove(old.map(f => `${dir}/${f.name}`)).catch(() => null)
+  const path = `${dir}/${Date.now()}-${name}`
+  const up = await store.upload(path, Buffer.from(zip), { contentType: 'application/zip', upsert: false })
+  if (up.error) return { ok: false, status: 500, error: 'could not store the zip' }
+  const { data: signed } = await store.createSignedUrl(path, SIGNED_SECONDS, { download: name })
+  if (!signed?.signedUrl) return { ok: false, status: 500, error: 'could not sign the download' }
+  return { ok: true, url: signed.signedUrl, name, count: files.length, skipped, bytes: zip.length }
 }

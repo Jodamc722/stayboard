@@ -8,6 +8,18 @@ export function PhotoKitButton({ listingId, count }: { listingId: string; count:
   const [open, setOpen] = useState(false)
   const [order, setOrder] = useState('')
   const [edit, setEdit] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const go = async () => {
+    setBusy(true); setMsg('Building the zip, about a minute…')
+    try {
+      const r = await fetch(href, { cache: 'no-store' })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok || !j.url) { setMsg(j.error || 'Could not build the kit.'); return }
+      setMsg(`${j.count} photos${j.skipped ? `, ${j.skipped} could not be fetched` : ''}. Downloading…`)
+      window.location.href = j.url
+    } catch { setMsg('Could not build the kit.') } finally { setBusy(false) }
+  }
   if (!count) return null
   const href = `/api/listings/${encodeURIComponent(listingId)}/photo-kit?order=${encodeURIComponent(order)}${edit ? '' : '&edit=0'}`
   return (
@@ -23,7 +35,8 @@ export function PhotoKitButton({ listingId, count }: { listingId: string; count:
           <input value={order} onChange={e => setOrder(e.target.value.replace(/[^0-9, ]/g, '').slice(0, 400))}
             className="mt-1 w-full rounded-lg border border-line px-2 py-1" placeholder="Leave empty for the Guesty order" />
           <label className="mt-2 flex items-center gap-2 text-muted"><input type="checkbox" checked={edit} onChange={e => setEdit(e.target.checked)} /> Light edit (exposure + warmth)</label>
-          <a href={href} className="mt-3 inline-flex items-center gap-1 rounded-lg bg-brand-700 text-white px-3 py-1.5 font-semibold"><Download size={12} /> Download zip</a>
+          <button type="button" onClick={go} disabled={busy} className="mt-3 inline-flex items-center gap-1 rounded-lg bg-brand-700 text-white px-3 py-1.5 font-semibold disabled:opacity-60"><Download size={12} /> {busy ? 'Building…' : 'Download zip'}</button>
+          {msg && <div className="mt-2 text-[11.5px] text-ink">{msg}</div>}
           <div className="mt-2 text-[11px] text-muted">Read-only on Guesty. Photos are never mirrored.</div>
         </div>
       )}
