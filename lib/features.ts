@@ -155,6 +155,12 @@ export const FEATURES: Feature[] = [
   // OWNER ONBOARDING, FROM SCRATCH (Jon, 2026-11-12): one link per owner — the home, a supplies check, a
   // timeline and the team's report. /join/<code> is the owner's side and stays public (OPEN_PREFIXES).
   { key: 'owner-onboarding', label: 'Owner onboarding', path: '/owner-onboarding', group: 'Owners & sales' },
+  // OWNER CONTACTS (Jon, 2026-12-11: "have a owner contact page with all owner details please pull from guesty like
+  // vendor"). Every Guesty owner's details plus what onboarding knows. Owner data is sensitive, so this key is
+  // PER_PERSON: admins have it, and otherwise only a person's own setting on /users (or a role that names this
+  // key itself) opens it. A role's '*' never does. Jon (12-11): admins plus Bethany, Bernadette, Karla and Ryan.
+  // view reads; edit pulls owners from Guesty now and writes the team note.
+  { key: 'owners_contacts', label: 'Owner contacts', path: '/owners', group: 'Owners & sales' },
   // THE ADMIN DESK (Jon, 2026-10-26): the administrator's own page — listings not for sale or not
   // connected per channel, offline in Guesty, reply owed, optimization and photo work, blocked units,
   // the per-listing board and the review report. View reads it; edit may rebuild its cache.
@@ -505,13 +511,25 @@ export function applyHandPicked(levels: Record<string, Level>, features?: Record
   for (const k of HAND_PICKED) levels[k] = userOverride(features, k) ?? 'off'
   return levels
 }
+// PER PERSON, BUT ADMINS TOO (owner contacts, 2026-12-11). Unlike HAND_PICKED an admin has these, but nothing broad
+// grants them to anyone else: not a role's '*' (partner_viewer reads every page with it), not a workspace bundle, not a
+// fallback. Only a per-person setting, or a role that names the key itself. The admin path (lib/access resolveLevels)
+// never calls this, so admins keep full.
+export const PER_PERSON: string[] = ['owners_contacts']
+export function applyPerPerson(levels: Record<string, Level>, role: RoleDef | null | undefined, features?: Record<string, any> | null): Record<string, Level> {
+  for (const k of PER_PERSON) {
+    const named = role && role.perms && typeof role.perms === 'object' && role.perms[k] != null ? normLevel(role.perms[k]) : null
+    levels[k] = userOverride(features, k) ?? named ?? 'off'
+  }
+  return levels
+}
 
 export function levelsForRole(role: RoleDef | null | undefined, features?: Record<string, any> | null): Record<string, Level> {
   const out: Record<string, Level> = {}
   for (const f of FEATURES) {
     out[f.key] = userOverride(features, f.key) ?? everyoneFloor(f.key, roleLevel(role, f.key))
   }
-  return applyHandPicked(out, features)
+  return applyPerPerson(applyHandPicked(out, features), role, features)
 }
 
 // Legacy fallback when app_roles is missing or the user has no access_role yet: the old
@@ -524,7 +542,7 @@ export function legacyLevels(ws: any, features?: Record<string, any> | null): Re
     // assigned a role — otherwise the override would silently do nothing for legacy users.
     out[f.key] = userOverride(features, f.key) ?? (workspaceAllows(ws, f.key) ? 'full' : everyoneFloor(f.key, 'off'))   // workspaceAllows includes EVERYONE_PAGES
   }
-  return applyHandPicked(out, features)
+  return applyPerPerson(applyHandPicked(out, features), null, features)
 }
 
 // Landing for a level map: preferred landing if visible, else first visible page, else /no-access.
