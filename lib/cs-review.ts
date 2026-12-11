@@ -89,7 +89,8 @@ export function csClaimGates(r: Pick<CsReview, 'verdict' | 'decision' | 'reasons
 /**
  * A STAY MANAGER SIGNS OFF BEFORE FILING (Jon 12-11, claims standard after Airbnb's final warning). Someone outside
  * Stay (the outsourced CCS team) cannot move a claim to Submitted unless a Stay person approved it: a Stay login
- * moved it to Ready since it last went back to Draft or Review. A Stay login filing it is its own sign-off. `stay`
+ * moved it to Ready since it last went back to Draft or Review, and nobody outside Stay changed the items or the
+ * amount after that (history 'items_changed'). A Stay login filing it is its own sign-off. `stay`
  * says who counts (the stay-hospitality.com domain and the owner logins). `force` does not skip this.
  */
 export function staySignoff(mover: string, history: any[] | null | undefined, stay: (email: string) => boolean): { ok: boolean; by?: string } {
@@ -97,6 +98,8 @@ export function staySignoff(mover: string, history: any[] | null | undefined, st
   const h = Array.isArray(history) ? history : []
   for (let i = h.length - 1; i >= 0; i--) {
     const e = h[i] || {}
+    // Items or the amount changed after Ready by someone outside Stay: the earlier sign-off no longer covers it.
+    if (e.action === 'items_changed' && !stay(String(e.by || '').toLowerCase())) break
     if (e.action !== 'stage') continue
     if (e.to === 'ready' && stay(String(e.by || '').toLowerCase())) return { ok: true, by: String(e.by).toLowerCase() }
     if (e.to === 'draft' || e.to === 'review') break

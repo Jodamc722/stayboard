@@ -196,6 +196,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const revBits = reviewer ? { reviewer: reviewer.email, reviewer_name: reviewer.name } : {}
     if (moved) hist.push({ at: new Date().toISOString(), by: me, action: 'stage', from: before.stage, to: moved, forced: b.force === true, ...revBits, ...(csOverride ? { cs_override: csOverride } : {}) })
     else if (reviewer) hist.push({ at: new Date().toISOString(), by: me, action: 'reviewer', ...revBits })
+    else if (before.stage === 'ready' && 'amount_sought' in patch && num(patch.amount_sought) !== num(before.amount_sought)) hist.push({ at: new Date().toISOString(), by: me, action: 'items_changed', what: 'amount' })
     else hist.push({ at: new Date().toISOString(), by: me, action: 'edit' })
     patch.history = hist
 
