@@ -5,6 +5,8 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { GuidebookView } from '@/components/GuidebookView'
 import { GuideMobile } from '@/components/GuideMobile'
 import { GuideFlyer } from '@/components/GuideFlyer'
+import { GuideStay } from '@/components/GuideStay'
+import { guestName } from '@/lib/guide-stay-rules'
 import { printFormat } from '@/lib/guide-print'
 import { signPlacePhotoToken } from '@/lib/place-photo-token'
 import { buildingGuideFor } from '@/lib/welcome-call-guide'
@@ -35,7 +37,8 @@ export async function generateMetadata({ params }: { params: { id: string } }) {
   if (!gb) return base
   let unit = ''
   try { if (gb.listing_id) { const { data: ls } = await supabaseAdmin().from('guesty_listings').select('nickname, building, unit').eq('id', gb.listing_id).limit(1); if (ls && ls[0]) unit = guestUnitFull(ls[0]) } } catch { /* title without it */ }
-  const name = (unit ? unit + ' — ' : '') + String(gb.title || 'Your Stay').replace(/\s*[—–-]\s*Guest Guidebook\s*$/i, '').split(/\s+\|\s+/)[0]
+  // The guest-facing name when the book has one (never the internal nickname; lib/guide-stay-rules).
+  const name = gb?.sections?.guestName ? guestName(gb) : (unit ? unit + ' — ' : '') + String(gb.title || 'Your Stay').replace(/\s*[—–-]\s*Guest Guidebook\s*$/i, '').split(/\s+\|\s+/)[0]
   let img = ''
   try {
     const photos = (gb as any)?.sections?._photos
@@ -54,7 +57,7 @@ export async function generateMetadata({ params }: { params: { id: string } }) {
   return { ...base, title, description, openGraph: { title, description, type: 'website', images: img ? [{ url: img }] : undefined }, twitter: { card: img ? 'summary_large_image' : 'summary', title, description, images: img ? [img] : undefined } }
 }
 
-export default async function PublicGuidebookPage({ params, searchParams }: { params: { id: string }; searchParams?: { book?: string; print?: string; printview?: string; flyer?: string } }) {
+export default async function PublicGuidebookPage({ params, searchParams }: { params: { id: string }; searchParams?: { book?: string; print?: string; printview?: string; flyer?: string; classic?: string } }) {
   const id = String(params.id || '')
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound()
   const { data } = await supabaseAdmin().from('guidebooks').select('*').eq('id', id).limit(1)
@@ -74,5 +77,8 @@ export default async function PublicGuidebookPage({ params, searchParams }: { pa
   if (String(sp.printview || '') === '1') return fmt === 'flyer' ? <GuideFlyer gb={gb} screen /> : <GuidebookView initial={gb} guest paper photoToken={signPlacePhotoToken(String(gb.id))} />
   if (String(sp.flyer || '') === '1') return <GuideFlyer gb={gb} screen autoPrint={autoPrint} />
   if (String(sp.book || '') === '1') return <GuidebookView initial={gb} guest paper autoPrint={autoPrint} photoToken={signPlacePhotoToken(String(gb.id))} />
-  return <GuideMobile gb={gb} autoPrint={String(searchParams?.print || '') === '1'} photoToken={signPlacePhotoToken(String(gb.id))} />
+  // THE STAY LOOK (Mia + Lucy 12-11): one navy guide for every book. The classic page stays at ?classic=1, and
+  // printing still uses the classic page's print path.
+  if (String(sp.classic || '') === '1' || autoPrint) return <GuideMobile gb={gb} autoPrint={autoPrint} photoToken={signPlacePhotoToken(String(gb.id))} />
+  return <GuideStay gb={gb} />
 }

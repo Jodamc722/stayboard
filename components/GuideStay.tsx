@@ -1,0 +1,233 @@
+'use client'
+// THE "STAY" GUEST GUIDE (Mia's design spec + Lucy's content audit, 12-11; Jon: the guidebooks should look like Stay).
+// One navy look for every book: navy #0A175F, sand, white; Julius Sans One uppercase headings, Montserrat body; no gold.
+// The stored theme is ignored. What shows and what hides is in lib/guide-stay-rules (tested). Codes never render:
+// /g/[id] passes the book through lib/guidebook-codes guestSafeBook first. Nothing here writes.
+// The classic look (components/GuideMobile) stays at /g/<id>?classic=1 while the content is moved over.
+import { useEffect, useMemo, useState } from 'react'
+import { Wifi, MapPin, MessageSquare, Phone, KeyRound, IdCard, LogOut, Copy, Check, Car, Waves, Trash2, Shirt, Snowflake, Flame, Umbrella, ShoppingBasket, Info } from 'lucide-react'
+import { guideData } from '@/components/GuideMobile'
+import { guestName, guestSubtitle, normTime, goodToKnow, rulesShort, gettingIn, beforeArrive, checkoutList, nearby, clean } from '@/lib/guide-stay-rules'
+
+const NAVY = '#0A175F', BTN = '#07185F', DEEP = '#080F3B', INK = '#142143', SAND = '#FBF7F4', SLATE = '#6D7480', LINE = '#E6E2DA', DISC = '#EEF0F7', GREY = '#C7C9D7'
+const tel = (v: any) => String(v || '').replace(/[^\d+]/g, '')
+const mapsUrl = (q: string) => 'https://maps.google.com/?q=' + encodeURIComponent(q)
+const GOOD_ICON: Record<string, any> = { parking: Car, pool: Waves, trash: Trash2, laundry: Shirt, ac: Snowflake, hotWater: Flame, beach: Umbrella, grocery: ShoppingBasket }
+
+const CSS = `
+.gs{background:${SAND};color:${INK};font:400 15px/1.5 Montserrat,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;min-height:100vh}
+.gs *{box-sizing:border-box}
+.gs .h{font-family:'Julius Sans One',Helvetica,sans-serif;text-transform:uppercase;letter-spacing:.08em;font-weight:400}
+.gs .col{max-width:520px;margin:0 auto}
+.gs .hero{position:relative;height:330px;background:${NAVY} center/cover no-repeat}
+.gs .hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,15,59,.35) 0%,rgba(8,15,59,0) 30%,rgba(8,15,59,.25) 55%,rgba(8,15,59,.92) 100%)}
+.gs .hero>*{position:relative;z-index:1}
+.gs .logo{position:absolute;top:18px;left:20px;color:#fff;font-size:20px;letter-spacing:.32em}
+.gs .ht{position:absolute;left:20px;right:20px;bottom:56px;color:#fff}
+.gs .ht .k{font-size:11px;letter-spacing:.28em;opacity:.85}
+.gs .ht h1{font-size:30px;line-height:1.12;margin:6px 0 0;letter-spacing:.06em}
+.gs .ht p{font-size:13px;margin:6px 0 0;opacity:.9;font-weight:500}
+.gs .wrap{padding:0 14px 110px;margin-top:-40px;position:relative;z-index:2}
+.gs .card{background:#fff;border-radius:18px;box-shadow:0 1px 2px rgba(8,15,59,.06),0 8px 24px rgba(8,15,59,.06);padding:18px;margin-bottom:14px}
+.gs .times{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.gs .t{background:${SAND};border-radius:12px;padding:12px 14px}
+.gs .lab{font-size:10.5px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:${SLATE}}
+.gs .t b{display:block;font-size:22px;font-weight:600;color:${NAVY};margin-top:2px}
+.gs .row{display:flex;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid ${LINE}}
+.gs .row:last-child{border-bottom:0}
+.gs .ic{width:38px;height:38px;border-radius:50%;background:${DISC};color:${NAVY};display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.gs .m{flex:1;min-width:0}
+.gs .v{font-weight:600;font-size:15px;color:${INK};word-break:break-word}
+.gs .s{font-size:12.5px;color:${SLATE}}
+.gs .pill{background:${BTN};color:#fff;border-radius:22px;padding:0 14px;min-height:36px;font:600 12.5px Montserrat,Helvetica,sans-serif;white-space:nowrap;border:0;display:inline-flex;align-items:center;gap:6px;text-decoration:none;cursor:pointer}
+.gs .pill.o{background:#fff;color:${NAVY};border:1.5px solid ${NAVY}}
+.gs .cta{display:grid;grid-template-columns:1.4fr 1fr;gap:10px;margin-top:14px}
+.gs .cta a{display:flex;align-items:center;justify-content:center;gap:8px;height:48px;border-radius:14px;font-weight:600;font-size:14px;text-decoration:none}
+.gs .cta .p{background:${BTN};color:#fff}.gs .cta .q{border:1.5px solid ${NAVY};color:${NAVY}}
+.gs .chips{position:sticky;top:0;z-index:5;display:flex;gap:8px;overflow-x:auto;margin:0 -14px 4px;padding:10px 20px;background:${SAND};scrollbar-width:none}
+.gs .chips::-webkit-scrollbar{display:none}
+.gs .chip{font-size:12.5px;font-weight:600;color:${NAVY};background:#fff;border:1px solid ${LINE};border-radius:20px;padding:7px 13px;white-space:nowrap;text-decoration:none;min-height:34px;display:inline-flex;align-items:center}
+.gs .chip.on{background:${NAVY};color:#fff;border-color:${NAVY}}
+.gs .sec{margin:26px 6px 10px;scroll-margin-top:60px}
+.gs .sec .k{font-size:10.5px;font-weight:600;letter-spacing:.22em;color:${SLATE};text-transform:uppercase}
+.gs .sec h2{font-size:21px;color:${NAVY};margin:4px 0 0}
+.gs .step{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid ${LINE}}
+.gs .step:last-child{border-bottom:0}
+.gs .num{width:28px;height:28px;border-radius:50%;background:${NAVY};color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px}
+.gs .step b{font-weight:600;font-size:15px;display:block}
+.gs .step p{font-size:13.5px;color:#3A4560;margin:2px 0 0}
+.gs .thumb{width:76px;height:60px;border-radius:10px;background-size:cover;background-position:center;flex-shrink:0}
+.gs .note{display:flex;gap:10px;background:${DISC};border-radius:12px;padding:12px 14px;font-size:13px;color:${NAVY};margin-top:12px}
+.gs .good{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid ${LINE};align-items:flex-start}
+.gs .good:last-child{border-bottom:0}
+.gs .good b{font-weight:600;font-size:14px;display:block}
+.gs .good span{font-size:13.5px;color:#3A4560}
+.gs ul.list{margin:0;padding:0}
+.gs .list li{list-style:none;display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid ${LINE};font-size:14px;cursor:pointer}
+.gs .list li:last-child{border-bottom:0}
+.gs .box{width:20px;height:20px;border:2px solid ${NAVY};border-radius:6px;flex-shrink:0;margin-top:1px;display:flex;align-items:center;justify-content:center;color:#fff}
+.gs .box.on{background:${NAVY}}
+.gs .rule{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid ${LINE};font-size:14px}
+.gs .rule:last-child{border-bottom:0}.gs .rule b{font-weight:600}.gs .rule span{color:${SLATE};text-align:right}
+.gs .place{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid ${LINE}}
+.gs .place:last-child{border-bottom:0}
+.gs .place b{font-weight:600;font-size:15px}.gs .place p{font-size:12.5px;color:${SLATE};margin:0}
+.gs .dist{font-size:12px;font-weight:600;color:${NAVY};background:${DISC};border-radius:14px;padding:5px 10px;white-space:nowrap;text-decoration:none}
+.gs .help{background:${DEEP};color:#fff}
+.gs .help .lab{color:${GREY}}
+.gs .big{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.12)}
+.gs .big:last-child{border-bottom:0}
+.gs .help b{font-weight:600;font-size:15px}.gs .help p{font-size:12.5px;color:${GREY};margin:0}
+.gs .help .pill{background:#fff;color:${NAVY}}
+.gs .thanks{text-align:center;padding:26px 18px}
+.gs .thanks h3{font-size:19px;color:${NAVY};margin:0}
+.gs .thanks p{font-size:13.5px;color:#3A4560;margin:8px 0 14px}
+.gs .foot{text-align:center;font-size:12px;color:${SLATE};padding:6px 0 0}
+.gs .foot .h{color:${NAVY};font-size:15px;letter-spacing:.3em;display:block;margin-bottom:4px}
+.gs .bar{position:fixed;left:0;right:0;bottom:0;background:${NAVY};z-index:9;padding:9px 6px calc(14px + env(safe-area-inset-bottom,0px))}
+.gs .bar .in{max-width:520px;margin:0 auto;display:grid;grid-template-columns:repeat(4,1fr)}
+.gs .bar a{color:#fff;text-decoration:none;font-size:11px;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:4px;opacity:.92;min-height:44px;justify-content:center}
+.gs a,.gs button{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+@media print{.gs .bar,.gs .chips{display:none}}
+`
+
+export function GuideStay({ gb }: { gb: any }) {
+  const d = useMemo(() => guideData(gb), [gb])
+  const s = d.s
+  const name = guestName(gb), sub = guestSubtitle(gb)
+  const checkIn = normTime(d.checkIn), checkOut = normTime(d.checkOut)
+  const phone = d.phone || '954-526-8998'
+  const before = beforeArrive(s)
+  const gi = gettingIn(s)
+  const good = goodToKnow(s)
+  const rules = rulesShort(s)
+  const outList = checkoutList(s)
+  const places = nearby(s)
+  const hospital = d.hospitals[0]
+  const addrLines = d.address ? [d.address.split(',')[0], d.address.split(',').slice(1).join(',').trim()] : []
+
+  const [copied, setCopied] = useState(false)
+  const [showPw, setShowPw] = useState(false)
+  const copyPw = async () => { try { await navigator.clipboard.writeText(d.wifiPw); setCopied(true); setTimeout(() => setCopied(false), 1600) } catch { setShowPw(true) } }
+  const [ticked, setTicked] = useState<Record<number, boolean>>({})
+  useEffect(() => { try { const r = localStorage.getItem('gb-ticks-' + gb?.id); if (r) setTicked(JSON.parse(r)) } catch { /* private mode */ } }, [gb?.id])
+  const tick = (i: number) => setTicked(t => { const n = { ...t, [i]: !t[i] }; try { localStorage.setItem('gb-ticks-' + gb?.id, JSON.stringify(n)) } catch { /* fine */ } return n })
+
+  const chips = [
+    { id: 'arrive', label: 'Arrive' },
+    gi.steps.length ? { id: 'getin', label: 'Get in' } : null,
+    good.length ? { id: 'good', label: 'Good to know' } : null,
+    places.length ? { id: 'nearby', label: 'Nearby' } : null,
+    { id: 'checkout', label: 'Checkout' },
+  ].filter(Boolean) as { id: string; label: string }[]
+  const [active, setActive] = useState('arrive')
+  useEffect(() => {
+    const pick = () => { let cur = chips[0]?.id || ''; for (const c of chips) { const el = document.getElementById('gs-' + c.id); if (el && el.getBoundingClientRect().top <= 90) cur = c.id } setActive(cur) }
+    pick(); window.addEventListener('scroll', pick, { passive: true }); return () => window.removeEventListener('scroll', pick)
+  }, [chips.map(c => c.id).join()])
+
+  let n = 0
+  const secNo = () => ++n
+  const reviewUrl = clean(s.review?.url) || ''
+
+  return (
+    <div className="gs">
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Julius+Sans+One&family=Montserrat:wght@400;500;600;700&display=swap" />
+      <style>{CSS}</style>
+      <div className="col">
+        <header className="hero" style={d.cover ? { backgroundImage: `url("${d.cover}")` } : undefined}>
+          <div className="logo h">STAY</div>
+          <div className="ht"><div className="k h">Welcome to</div><h1 className="h">{name}</h1>{sub ? <p>{sub}</p> : null}</div>
+        </header>
+
+        <div className="wrap">
+          <section className="card" aria-label="Your stay at a glance">
+            <div className="lab" style={{ marginBottom: 10 }}>Your stay at a glance</div>
+            {checkIn || checkOut ? <div className="times">
+              <div className="t"><div className="lab">Check-in</div><b>{checkIn || '—'}</b></div>
+              <div className="t"><div className="lab">Checkout</div><b>{checkOut || '—'}</b></div>
+            </div> : null}
+            {d.wifiNet ? <div className="row">
+              <div className="ic"><Wifi size={18} /></div>
+              <div className="m"><div className="s">Wi-Fi</div><div className="v">{d.wifiNet}</div>
+                {d.wifiPw ? <div className="s">Password <button type="button" onClick={() => setShowPw(v => !v)} style={{ background: 'none', border: 0, padding: 0, font: 'inherit', color: INK, fontWeight: 600, cursor: 'pointer' }}>{showPw ? d.wifiPw : '•••••••• (tap to show)'}</button></div> : null}</div>
+              {d.wifiPw ? <button type="button" className="pill" onClick={copyPw} aria-label="Copy the Wi-Fi password">{copied ? <><Check size={14} /> Copied</> : <><Copy size={14} /> Copy</>}</button> : null}
+            </div> : null}
+            {d.address ? <div className="row">
+              <div className="ic"><MapPin size={18} /></div>
+              <div className="m"><div className="v" style={{ fontSize: 14 }}>{addrLines[0]}</div>{addrLines[1] ? <div className="s">{addrLines[1]}</div> : null}</div>
+              <a className="pill o" href={mapsUrl(d.address)} target="_blank" rel="noreferrer">Map</a>
+            </div> : null}
+            <div className="cta">
+              <a className="p" href={'sms:' + tel(phone)}><MessageSquare size={18} />Message us</a>
+              <a className="q" href={'tel:' + tel(phone)}><Phone size={17} />Call 24/7</a>
+            </div>
+          </section>
+
+          <nav className="chips" aria-label="Sections">
+            {chips.map(c => <a key={c.id} href={'#gs-' + c.id} className={'chip' + (active === c.id ? ' on' : '')}>{c.label}</a>)}
+          </nav>
+
+          <div className="sec" id="gs-arrive"><div className="k">{secNo()} · Before you arrive</div><h2 className="h">{before.length === 2 ? 'Two quick steps' : 'Quick steps'}</h2></div>
+          <section className="card">
+            {before.map((b, i) => <div key={i} className="step"><div className="ic">{i === 0 ? <IdCard size={18} /> : <KeyRound size={18} />}</div><div className="m"><b>{b.title}</b><p>{b.body}</p></div></div>)}
+          </section>
+
+          {gi.steps.length ? <>
+            <div className="sec" id="gs-getin"><div className="k">{secNo()} · Getting in</div><h2 className="h">Step by step</h2></div>
+            <section className="card">
+              {gi.steps.map((st, i) => <div key={i} className="step"><div className="num">{i + 1}</div><div className="m">{st.title ? <b>{st.title}</b> : null}{st.body ? <p style={st.title ? undefined : { fontSize: 14.5, color: INK, margin: 0 }}>{st.body}</p> : null}</div>{st.photo ? <div className="thumb" style={{ backgroundImage: `url("${st.photo}")` }} /> : null}</div>)}
+              {gi.notes.map((t, i) => <div key={'n' + i} className="note"><Info size={18} style={{ flexShrink: 0, marginTop: 1 }} /><div>{t}</div></div>)}
+              <div className="note"><Phone size={18} style={{ flexShrink: 0, marginTop: 1 }} /><div><b>Code not working?</b> Try it once more, slowly. Still locked? Call us now at <a href={'tel:' + tel(phone)} style={{ color: NAVY, fontWeight: 700 }}>{phone}</a>. We answer 24/7 and we&apos;ll get you in.</div></div>
+            </section>
+          </> : null}
+
+          {good.length ? <>
+            <div className="sec" id="gs-good"><div className="k">{secNo()} · Good to know</div><h2 className="h">How things work</h2></div>
+            <section className="card">
+              {good.map(g => { const Icon = GOOD_ICON[g.key] || Info; return <div key={g.key} className="good"><div className="ic"><Icon size={18} /></div><div className="m"><b>{g.label}</b><span>{g.text}</span></div>{g.map ? <a className="pill o" href={g.map} target="_blank" rel="noreferrer">Map</a> : null}</div> })}
+            </section>
+          </> : null}
+
+          {places.length ? <>
+            <div className="sec" id="gs-nearby"><div className="k">{secNo()} · Nearby</div><h2 className="h">Local favorites</h2></div>
+            <section className="card">
+              {places.map((p, i) => <div key={i} className="place"><div className="m"><b>{p.name}</b>{p.why ? <p>{p.why}</p> : null}</div>{p.dist ? <span className="dist">{p.dist}</span> : p.map ? <a className="dist" href={p.map} target="_blank" rel="noreferrer">Map</a> : null}</div>)}
+            </section>
+          </> : null}
+
+          <div className="sec" id="gs-checkout"><div className="k">{secNo()} · Before you go</div><h2 className="h">{checkOut ? 'Checkout by ' + checkOut : 'Checkout'}</h2></div>
+          {outList.length ? <section className="card"><ul className="list">
+            {outList.map((t, i) => <li key={i} onClick={() => tick(i)}><span className={'box' + (ticked[i] ? ' on' : '')}>{ticked[i] ? <Check size={13} /> : null}</span>{t}</li>)}
+          </ul></section> : null}
+
+          {rules.length ? <>
+            <div className="sec"><div className="k">{secNo()} · House rules</div><h2 className="h">The short version</h2></div>
+            <section className="card">{rules.map((r, i) => <div key={i} className="rule"><b>{r.label}</b><span>{r.value}</span></div>)}</section>
+          </> : null}
+
+          <section className="card help" aria-label="Help">
+            <div className="lab" style={{ marginBottom: 4 }}>Help, any time</div>
+            <div className="big"><div><b>Emergency</b><p>Police, fire or ambulance</p></div><a className="pill" href="tel:911">911</a></div>
+            <div className="big"><div><b>Stay Hospitality</b><p>Urgent issues, 24/7</p></div><a className="pill" href={'tel:' + tel(phone)}>Call</a></div>
+            {hospital ? <div className="big"><div><b>{hospital.name}</b><p>{[hospital.address, typeof hospital.miles === 'number' ? 'about ' + hospital.miles + ' mi' : ''].filter(Boolean).join(' · ')}</p></div><a className="pill" href={mapsUrl(hospital.name + ' ' + (hospital.address || ''))} target="_blank" rel="noreferrer">Map</a></div> : null}
+          </section>
+
+          <section className="card thanks">
+            <h3 className="h">One last thing</h3>
+            <p>Thank you for staying with us. A quick review helps our local team and the next guest.</p>
+            {reviewUrl ? <a className="pill" href={reviewUrl} target="_blank" rel="noreferrer">Leave a review</a> : <span className="s">You&apos;ll find the review link in your booking app.</span>}
+          </section>
+          <div className="foot"><span className="h">STAY</span>stay-hospitality.com{d.email ? ' · ' + d.email : ''}</div>
+        </div>
+      </div>
+
+      <nav className="bar" aria-label="Quick links"><div className="in">
+        <a href="#top" onClick={e => { e.preventDefault(); window.scrollTo({ top: 0, behavior: 'smooth' }) }}><Wifi size={20} />Wi-Fi</a>
+        <a href={gi.steps.length ? '#gs-getin' : '#gs-arrive'}><KeyRound size={20} />Get in</a>
+        <a href={'sms:' + tel(phone)}><MessageSquare size={20} />Message</a>
+        <a href="#gs-checkout"><LogOut size={20} />Checkout</a>
+      </div></nav>
+    </div>
+  )
+}

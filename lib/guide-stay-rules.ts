@@ -1,0 +1,124 @@
+// THE "STAY" GUEST GUIDE: what it shows and what it hides (Mia's design spec + Lucy's content audit, 12-11).
+// Pure, so the rules are tested (lib/__tests__/guide-stay.test.mjs). components/GuideStay renders these.
+//
+//   · One navy "Stay" look for every book. The stored theme is ignored.
+//   · The hero name is sections.guestName. It never falls back to the Guesty nickname, listing_name or title
+//     (those are internal: "17WEST Spacious 3BR with Balcony - 502"); without it, the building name.
+//   · No staff placeholders ("[ASK]", "Confirm nearest beach", "Ask which neighborhood", "[HIDE until CCS]"):
+//     a row, step or section holding one is hidden.
+//   · House rules are the short rows (sections.rulesShort), never the long Airbnb paragraph.
+//   · "Good to know" short rows (sections.goodToKnow) replace the long amenity grids.
+
+export const str = (v: any): string => (typeof v === 'string' ? v.trim() : (v && typeof v === 'object' && typeof v.body === 'string') ? v.body.trim() : '')
+
+/** Text written for staff, not guests. Anything matching is never shown. */
+export const PLACEHOLDER = /\[(?:ask|hide|ccs|tbd|hank|todo|confirm)[^\]]*\]|\bconfirm (?:with|nearest|the|which)\b|\bask (?:which|the team|ccs)\b|\bTBD\b|\bto be confirmed\b|\bhank (?:adds|to)\b|\blorem ipsum\b|\bplaceholder\b/i
+export const isPlaceholder = (s: any) => PLACEHOLDER.test(String(s || ''))
+/** The text, or '' when it is empty or a placeholder. */
+export const clean = (v: any): string => { const t = str(v); return t && !isPlaceholder(t) ? t : '' }
+
+/** "4:00 PM" → "4 PM", "16:00" → "4 PM", "10:30 am" → "10:30 AM". Anything else is returned trimmed. */
+export function normTime(v: any): string {
+  const t = str(v)
+  if (!t) return ''
+  let m = t.match(/^(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\.?$/i)
+  if (m) { const h = Number(m[1]), mm = m[2] && m[2] !== '00' ? ':' + m[2] : ''; return `${h}${mm} ${m[3].toUpperCase()}M` }
+  m = t.match(/^(\d{1,2}):(\d{2})$/)
+  if (m) { let h = Number(m[1]); const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return `${h}${m[2] !== '00' ? ':' + m[2] : ''} ${ap}` }
+  return t
+}
+
+/** The name on the hero. sections.guestName, else the building, else "Your stay". Never the nickname or title. */
+export function guestName(gb: any): string {
+  const s = gb?.sections || {}
+  return clean(s.guestName) || clean(gb?._building) || 'Your stay'
+}
+/** "Studio for 2 · Fort Lauderdale" (sections.guestSubtitle). Empty when not set. */
+export function guestSubtitle(gb: any): string { return clean(gb?.sections?.guestSubtitle) }
+
+export type Row = { key: string; label: string; text: string; map?: string }
+export const GOOD_KEYS: [string, string][] = [
+  ['parking', 'Parking'], ['pool', 'Pool'], ['trash', 'Trash'], ['laundry', 'Laundry'],
+  ['ac', 'A/C'], ['hotWater', 'Hot water'], ['beach', 'Beach'], ['grocery', 'Grocery'],
+]
+/** sections.goodToKnow {parking:'…', pool:{text,map}, …} → rows in a fixed order; empty and placeholder rows hidden. */
+export function goodToKnow(s: any): Row[] {
+  const g = s?.goodToKnow
+  if (!g || typeof g !== 'object') return []
+  const out: Row[] = []
+  for (const [key, label] of GOOD_KEYS) {
+    const v = g[key]
+    const text = clean(typeof v === 'object' && v ? v.text : v)
+    if (!text) continue
+    const map = typeof v === 'object' && v && typeof v.map === 'string' && /^https?:\/\//.test(v.map) ? v.map : undefined
+    out.push({ key, label: clean(typeof v === 'object' && v ? v.label : '') || label, text, ...(map ? { map } : {}) })
+  }
+  return out
+}
+
+/** House rules: only sections.rulesShort ([{label,value}] or {label: value}), at most 6 rows of at most 120 characters.
+ *  The long guidelines text is never rendered here. */
+export function rulesShort(s: any): { label: string; value: string }[] {
+  const r = s?.rulesShort
+  const pairs: [any, any][] = Array.isArray(r) ? r.map((x: any) => [x?.label, x?.value]) : r && typeof r === 'object' ? Object.entries(r) : []
+  return pairs.map(([l, v]) => ({ label: clean(l), value: clean(v) }))
+    .filter(x => x.label && x.value && x.value.length <= 120).slice(0, 6)
+}
+
+export type Step = { title: string; body: string; photo?: string }
+/** Getting in: sections.gettingIn.steps [{title, body, photo}], else the entry text split into short steps. */
+export function gettingIn(s: any): { steps: Step[]; notes: string[] } {
+  const gi = s?.gettingIn || {}
+  let steps: Step[] = (Array.isArray(gi.steps) ? gi.steps : []).map((x: any) => ({ title: clean(x?.title), body: clean(x?.body), photo: typeof x?.photo === 'string' && /^https?:\/\//.test(x.photo) ? x.photo : undefined }))
+    .filter((x: Step) => x.title || x.body)
+  if (!steps.length) {
+    const entry = clean(s?.arrival?.entry)
+    if (entry) {
+      const numbered = splitNumbered(entry)
+      const parts = numbered.length >= 2 ? numbered : entry.split(/\n+|(?<=[.!?])\s+(?=[A-Z])/).map(p => p.trim()).filter(Boolean)
+      steps = parts.filter(p => !isPlaceholder(p)).slice(0, 5).map(p => ({ title: '', body: p }))
+    }
+  }
+  const notes = (Array.isArray(gi.notes) ? gi.notes : []).map(clean).filter(Boolean)
+  return { steps: steps.slice(0, 6), notes }
+}
+
+/** "1. A 2. B 3. C" → [A, B, C]. Markers must count up from 1, so "the elevator to 5." is not a step. */
+export function splitNumbered(t: string): string[] {
+  const out: string[] = []
+  let rest = t, k = 1
+  const at = (n: number, from: number) => { const re = new RegExp('(^|\\s)' + n + '[.)]\\s+', 'g'); re.lastIndex = from; const m = re.exec(rest); return m ? { i: m.index + m[1].length, len: m[0].length - m[1].length } : null }
+  let cur = at(1, 0)
+  if (!cur || rest.slice(0, cur.i).trim()) return []
+  while (cur) {
+    const next = at(k + 1, cur.i + cur.len)
+    out.push(rest.slice(cur.i + cur.len, next ? next.i : rest.length).trim())
+    cur = next; k++
+  }
+  return out.filter(Boolean)
+}
+
+export const DEFAULT_BEFORE: { title: string; body: string }[] = [
+  { title: 'Verify your ID', body: 'Send a photo of a valid ID that matches the name on the booking. Your arrival details follow.' },
+  { title: 'Watch for your codes', body: "Your codes arrive by message once your ID is checked. For your security, they're never on this page." },
+]
+/** Before you arrive: sections.beforeArrive.items [{title, body}], else the two default lines. */
+export function beforeArrive(s: any): { title: string; body: string }[] {
+  const items = (Array.isArray(s?.beforeArrive?.items) ? s.beforeArrive.items : []).map((x: any) => ({ title: clean(x?.title), body: clean(x?.body) })).filter((x: any) => x.title && x.body)
+  return items.length ? items.slice(0, 5) : DEFAULT_BEFORE
+}
+
+/** Checkout tick list: up to 5 short lines, placeholders dropped. */
+export function checkoutList(s: any): string[] {
+  return (Array.isArray(s?.beforeYouGo?.items) ? s.beforeYouGo.items : []).map(clean).filter((x: string) => x && x.length <= 160).slice(0, 5)
+}
+
+/** Nearby places with a name; placeholder names or notes hidden. */
+export function nearby(s: any): { name: string; why: string; dist: string; map: string }[] {
+  const items = Array.isArray(s?.localPlaces?.items) ? s.localPlaces.items : []
+  return items.map((x: any) => ({
+    name: clean(x?.name), why: clean(x?.note || x?.why || x?.description),
+    dist: clean(x?.distance || x?.dist || x?.time), map: typeof x?.mapUrl === 'string' ? x.mapUrl : (clean(x?.address) ? 'https://maps.google.com/?q=' + encodeURIComponent(clean(x.name) + ' ' + clean(x.address)) : ''),
+    raw: str(x?.note || x?.why || x?.description),
+  })).filter((x: any) => x.name && !isPlaceholder(x.raw)).map(({ raw, ...x }: any) => x).slice(0, 6)
+}
