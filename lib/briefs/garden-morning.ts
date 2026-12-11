@@ -43,6 +43,7 @@ export async function loadGardenModel(): Promise<{ model: GardenModel; syncAt: s
     extraOos: rooms.filter(r => r.blocked || (r.status && r.status !== 'active')).map(r => s(r.id)),
     doubles: (audit?.items || []).filter(i => i.kind === 'double').map(i => ({ room: i.room, from: i.from, to: i.to, kind: i.kind })),
     stayoverSkipped: plan.summary.stayover.skip,
+    vacantCheckedIn: plan.vacantCheckedIn,
   })
   return { model, syncAt: plan.syncAt }
 }
@@ -61,23 +62,31 @@ export function renderGarden(model: GardenModel, syncAt: string | null = null): 
   const head = counts + (flags ? `<br><span style="font-size:15px">${flags}</span>` : '')
 
   const fix: Line[] = model.fixFirst.map((f, i) => ({
-    tone: f.kind === 'oos' ? 'amber' : 'red',
-    html: `<span style="display:inline-block;min-width:18px;font-weight:700">${i + 1}</span> ${pill(f.kind === 'noroom' ? 'NO ROOM' : f.kind === 'double' ? 'DOUBLE BOOKED' : 'OUT OF SERVICE', f.kind === 'oos' ? 'amber' : 'red')} ${f.room ? `<b>${esc(f.room)}</b> — ` : ''}${esc(f.fact)}`,
+    tone: f.kind === 'oos' || f.kind === 'vacant' ? 'amber' : 'red',
+    html: `<span style="display:inline-block;min-width:18px;font-weight:700">${i + 1}</span> ${pill(f.kind === 'noroom' ? 'NO ROOM' : f.kind === 'double' ? 'DOUBLE BOOKED' : f.kind === 'vacant' ? 'CHECK ROOM' : 'OUT OF SERVICE', f.kind === 'oos' || f.kind === 'vacant' ? 'amber' : 'red')} ${f.room ? `<b>${esc(f.room)}</b> — ` : ''}${esc(f.fact)}`,
     sub: esc(f.next),
   }))
 
   // Turns by floor: same-day turns first, then checkouts.
-  const stateWord = (st: string) => st === 'waiting' ? `<span style="${T.faint}">not out yet</span>` : st === 'cleaning' ? pill('cleaning', 'amber') : st === 'inspect' ? pill('to inspect', 'blue') : st === 'ready' || st === 'done' ? pill('ready', 'green') : `<span style="${T.faint}">to do</span>`
-  const groupRows = (kind: 'turn' | 'checkout') => {
-    const list = model.turns.filter(t => t.kind === kind)
+  // Mia (12-11): "not out yet" is the silent default; chips only where the crew acts.
+  const stateWord = (st: string) => st === 'todo' ? pill('OUT · clean now', 'green') : st === 'cleaning' ? pill('cleaning', 'amber') : st === 'inspect' ? pill('to inspect', 'amber') : ''
+  const floorName = (a: string) => a === 'Other' ? 'OTHER' : 'FLOOR ' + a.toUpperCase()
+  const turnRows = () => {
+    const list = model.turns.filter(t => t.kind === 'turn')
     const areas = Array.from(new Set(list.map(t => t.area)))
-    return areas.map(a => `<tr><td colspan="3" style="padding:8px 0 2px;font-size:11px;font-weight:700;letter-spacing:.08em;color:#9ca3af">${esc(a === 'Other' ? 'OTHER' : 'FLOOR ' + a.toUpperCase())}</td></tr>` + list.filter(t => t.area === a).map(t => `<tr>
+    return areas.map(a => `<tr><td colspan="3" style="padding:8px 0 2px;font-size:11px;font-weight:700;letter-spacing:.08em;color:#9ca3af">${esc(floorName(a))}</td></tr>` + list.filter(t => t.area === a).map(t => `<tr>
       <td style="padding:4px 6px 4px 0;font-size:13px;border-top:1px solid #F1EFEA;vertical-align:top;white-space:nowrap"><b>${esc(t.room)}</b></td>
-      <td style="padding:4px 6px;font-size:12.5px;border-top:1px solid #F1EFEA;vertical-align:top">${t.kind === 'turn' ? `${esc(t.out || 'Guest')} out → ${esc(t.in || 'Guest')} in` : `${esc(t.out || 'Guest')} out`}${t.party ? ` <span style="${T.muted}">· ${esc(t.party)}</span>` : ''}${t.who ? ` <span style="${T.muted}">· ${esc(t.who)}</span>` : ''}</td>
+      <td style="padding:4px 6px;font-size:12.5px;border-top:1px solid #F1EFEA;vertical-align:top">${esc(t.out || 'Guest')} out → ${esc(t.in || 'Guest')} in${t.party ? ` <span style="${T.muted}">· ${esc(t.party)}</span>` : ''}${t.who ? ` <span style="${T.muted}">· ${esc(t.who)}</span>` : ''}</td>
       <td style="padding:4px 0 4px 6px;font-size:12px;border-top:1px solid #F1EFEA;vertical-align:top;text-align:right;white-space:nowrap">${stateWord(t.state)}</td></tr>`).join('')).join('')
   }
-  const turnsHtml = (c.turns ? `<p style="margin:4px 0 0;font-size:12.5px;${T.red}">Same-day turns · ${c.turns}</p><table width="100%" cellspacing="0" cellpadding="0">${groupRows('turn')}</table>` : '')
-    + (c.checkouts ? `<p style="margin:12px 0 0;font-size:12.5px;font-weight:700">Checkouts, no arrival · ${c.checkouts}</p><table width="100%" cellspacing="0" cellpadding="0">${groupRows('checkout')}</table>` : '')
+  // Checkouts with no arrival: one line per floor, room numbers only (Mia, 12-11).
+  const checkoutLines = () => {
+    const list = model.turns.filter(t => t.kind === 'checkout')
+    const areas = Array.from(new Set(list.map(t => t.area)))
+    return areas.map(a => `<p style="margin:4px 0 0;font-size:12.5px"><span style="${T.muted}">${esc(a === 'Other' ? 'Other' : a)}</span> · ${list.filter(t => t.area === a).map(t => `<b>${esc(t.room)}</b>`).join(' · ')}</p>`).join('')
+  }
+  const turnsHtml = (c.turns ? `<p style="margin:4px 0 0;font-size:12.5px;${T.red}">Same-day turns · ${c.turns}</p><table width="100%" cellspacing="0" cellpadding="0">${turnRows()}</table>` : '')
+    + (c.checkouts ? `<p style="margin:12px 0 0;font-size:12.5px;font-weight:700">Checkouts, no arrival · ${c.checkouts}</p>${checkoutLines()}` : '')
     + (c.virtualOut ? `<p style="margin:12px 0 0;font-size:12.5px"><b style="${T.amber}">Checkouts on a virtual room · ${c.virtualOut}</b> <span style="${T.muted}">— Cloudbeds doesn't say which room; find it before the crew goes up</span></p><p style="margin:4px 0 0;font-size:12.5px">${model.virtualOut.map(esc).join(', ')}</p>` : '')
     + `<p style="margin:10px 0 0;font-size:12.5px;${T.muted}"><b>${c.stayovers}</b> ${c.stayovers === 1 ? 'stayover' : 'stayovers'} in house${c.stayoversSkipped ? ` · ${c.stayoversSkipped} of them skip service today (DND or no HK)` : ''}.</p>`
 

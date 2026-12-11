@@ -14,7 +14,7 @@ export type GRes = { id: string; guest_name?: string | null; check_in: string; c
 export type GBlock = { room_ids?: string[] | null; kind?: string | null; reason?: string | null; start_date?: string | null; end_date?: string | null }
 export type GDouble = { room: string; from: string; to: string; kind: string; detail?: string }
 
-export type FixLine = { kind: 'noroom' | 'double' | 'oos'; room: string; fact: string; next: string }
+export type FixLine = { kind: 'noroom' | 'double' | 'oos' | 'vacant'; room: string; fact: string; next: string }
 export type TurnLine = { room: string; area: string; kind: 'turn' | 'checkout'; out: string; in: string; party: string; state: string; who: string }
 export type OosLine = { room: string; reason: string; until: string }
 export type GardenModel = {
@@ -59,7 +59,7 @@ export function oosCategory(reason: any, kind?: any): string {
   const t = (s(reason) + ' ' + s(kind)).toLowerCase()
   // A mirrored Guesty block names its type: "Guesty block Emergency out of order", "Guesty block Other".
   const gb = /guesty block\s+([a-z /-]{1,40})/i.exec(s(reason))
-  if (gb) { const kindTxt = gb[1].trim().toLowerCase(); if (/out of order|emergency/.test(kindTxt)) return 'out of order'; if (/owner/.test(kindTxt)) return 'owner hold'; if (/maint/.test(kindTxt)) return 'maintenance'; return `blocked (reason: ${gb[1].trim().split(/\s+/).slice(0, 3).map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ')})` }
+  if (gb) { const kindTxt = gb[1].trim().toLowerCase(); if (/out of order|emergency/.test(kindTxt)) return 'out of order'; if (/owner/.test(kindTxt)) return 'owner hold'; if (/maint/.test(kindTxt)) return 'maintenance'; if (/^(other|blocked?|none|n\/?a|-)?$/i.test(gb[1].trim())) return 'blocked'; return `blocked (reason: ${gb[1].trim().split(/\s+/).slice(0, 3).map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ')})` }
   if (/pest|bed ?bugs?|roach|termite|rodent|mice|\brats?\b|exterminat|fumigat/.test(t)) return 'pest check'
   if (/\bowner\b/.test(t)) return 'owner hold'
   if (/repair|leak|water|heater|\bac\b|a\/c|hvac|plumb|electric|paint|maint|broken|replac|fix|mold|ceiling|renovat|construct/.test(t)) return 'maintenance'
@@ -95,6 +95,7 @@ export function gardenModel(input: {
   extraOos?: string[]             // rooms Cloudbeds marks blocked or not active, by id
   doubles?: GDouble[]             // calendar audit items of kind 'double'
   stayoverSkipped?: number
+  vacantCheckedIn?: string[]     // rooms with a checked-in guest that Cloudbeds shows vacant (hkPlan)
 }): GardenModel {
   const { today, tomorrow, rows, tomorrowRows, reservations, blocks, roomName, physical } = input
   const live = (reservations || []).filter(r => LIVE.test(s(r.status)))
@@ -136,6 +137,10 @@ export function gardenModel(input: {
   for (const r of rows.filter(x => x.in && oosIds.has(x.roomId)).sort((a, b) => roomCmp(a.room, b.room))) {
     fixFirst.push({ kind: 'oos', room: r.room, fact: `${firstName(r.in!.name) || 'Guest'} arrives today into a room that is out of service (${oosBy[r.roomId].reason})`, next: 'Move the guest or clear the block.' })
   }
+
+  // A checked-in guest in a room Cloudbeds shows vacant (Adam, 12-11): a missed status or a guest in the wrong room.
+  const vac = Array.from(new Set((input.vacantCheckedIn || []).filter(Boolean))).sort(roomCmp)
+  if (vac.length) fixFirst.push({ kind: 'vacant', room: vac.join(', '), fact: 'guest checked in but the room shows vacant in Cloudbeds', next: 'Confirm the guest is in this room and fix the status.' })
 
   // Turns today: same-day turns first, then checkouts with no arrival. Grouped by floor in the renderer.
   const allRows: GRow[] = rows.map(r => ({ ...r }))

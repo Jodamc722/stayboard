@@ -104,7 +104,7 @@ export async function hkPlan(dateIn?: string) {
   // Today's inspections as they were logged (lib/garden/hk-perf): when, and who pressed it here.
   const inspLog: Record<string, { at: string; by: string | null }> = {}
   if (live) { try { const { data } = await db.from('garden_hk_log').select('room_id,at,by_email').eq('date', date).eq('event', 'inspected'); for (const l of ((data || []) as any[])) inspLog[s(l.room_id)] = { at: s(l.at), by: l.by_email ? s(l.by_email).split('@')[0] : null } } catch { /* table not there yet */ } }
-  const rows: HkRow[] = [], mismatches: { room: string; ours: string; cloudbeds: string }[] = [], notArrived: { room: string; guest: string }[] = []
+  const rows: HkRow[] = [], mismatches: { room: string; ours: string; cloudbeds: string }[] = [], notArrived: { room: string; guest: string }[] = [], vacantCheckedIn: string[] = []
   for (const rm of rooms) {
     const id = s(rm.id), R = resByRoom[id] || [], T = tasksByRoom[id] || []
     const { out, inn, stay } = classify(date, t0, R)
@@ -120,7 +120,7 @@ export async function hkPlan(dateIn?: string) {
     if (live && type === 'stayover') {
       if (stay.status === 'checked_out') type = cond === 'dirty' ? 'dirty' : null     // left early
       else if (stay.status !== 'checked_in' && occ !== true) { notArrived.push({ room: rm.name, guest: s(stay.guest_name) || 'Guest' }); type = null }
-      else if (stay.status === 'checked_in' && occ === false) { flag = 'Cloudbeds shows this room empty'; type = null }
+      else if (stay.status === 'checked_in' && occ === false) { flag = 'Cloudbeds shows this room empty'; vacantCheckedIn.push(s(rm.name)); type = null }
     }
     if (!type && live && cond === 'dirty' && occ !== true && !blocked) type = 'dirty'
     if (!type) {
@@ -224,7 +224,7 @@ export async function hkPlan(dateIn?: string) {
       need: plannedAll ? Math.max(1, Math.ceil(plannedAll / SHIFT_MINUTES)) : 0,
       unassigned: n(r => open(r) && r.state !== 'inspect' && !r.assignedTo), rooms: rooms.length, outOfService: rooms.filter(r => oos.has(s(r.id)) || r.blocked).length,
     },
-    people, inspectors, week, homebase, mismatches: live ? mismatches : [], notArrived, syncAt,
+    people, inspectors, week, homebase, mismatches: live ? mismatches : [], notArrived, vacantCheckedIn, syncAt,
     syncError: ((sync || []) as any[]).map(x => x.last_error).filter(Boolean)[0] || null,
   }
 }
