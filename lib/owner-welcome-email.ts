@@ -81,11 +81,11 @@ export function welcomeHtml(p: WelcomeParts): string {
     + sig
     + `<p style="margin:16px 0 0 0;${FONT}line-height:1.6;font-size:13px;color:${SLATE};">Your tax ID and bank details are encrypted the moment you send them. We will never ask for them by email.</p>`
   return '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
-    + `<body style="margin:0;background:${PAPER};"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${PAPER};"><tr><td align="center" style="padding:24px 12px;">`
-    + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid ${RULE};">`
+    + `<body bgcolor="${PAPER}" style="margin:0;background:${PAPER};"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${PAPER}" style="background:${PAPER};"><tr><td align="center" bgcolor="${PAPER}" style="padding:24px 12px;background:${PAPER};">`
+    + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="max-width:600px;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid ${RULE};">`
     + `<tr><td bgcolor="${INK}" style="background:${INK};padding:28px 32px 24px 32px;"><img src="${site}/stay-logo-white.png" width="150" height="63" alt="STAY HOSPITALITY" style="display:block;width:150px;height:auto;border:0;color:#ffffff;${FONT}font-size:14px;letter-spacing:3px;font-weight:bold;">`
     + `<table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:18px;"><tr><td width="48" height="2" bgcolor="${GOLD}" style="background:${GOLD};width:48px;height:2px;font-size:0;line-height:0;">&nbsp;</td></tr></table></td></tr>`
-    + `<tr><td style="padding:30px 32px 0 32px;"></td></tr><tr><td style="padding:8px 32px 28px 32px;">${body}</td></tr>`
+    + `<tr><td bgcolor="#ffffff" style="padding:30px 32px 0 32px;"></td></tr><tr><td bgcolor="#ffffff" style="padding:8px 32px 28px 32px;">${body}</td></tr>`
     + `<tr><td bgcolor="${INK}" align="center" style="background:${INK};padding:22px 32px;"><div style="${FONT}font-size:11px;letter-spacing:3px;font-weight:bold;color:${GOLD};">STAY HOSPITALITY</div>`
     + `<div style="${FONT}font-size:12px;line-height:18px;padding-top:6px;"><a href="https://www.stay-hospitality.com/" style="color:#ffffff;text-decoration:none;">stay-hospitality.com</a></div></td></tr>`
     + '</table></td></tr></table></body></html>'
