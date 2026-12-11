@@ -18,9 +18,10 @@ import { anthropicMessages, textOf } from './anthropic-call'
 import { modelPairFor } from './ai-models'
 import { budgetBlock } from './ai-budget'
 import { maskCodeNearDigits } from './eve/redact'
+import { syncAgentDesk, agentCardChanged } from './boards-agents'
 import {
   DEFAULT_NAME, DEFAULT_SETTINGS, GMAIL_QUERY, SUMMARY_PROMPT, bucketOf, canManage, canSee, cardsFromThreads, cleanAreas, cleanCardLinks,
-  cleanMembers, cleanSettings, cleanSubs, cleanSummary, inSweepHours, rolloverPatch, sortCards,
+  cleanMembers, cleanSettings, cleanSubs, cleanSummary, inSweepHours, isAgentCard, rolloverPatch, sortCards,
   type Area, type BoardSettings, type Bucket, type CardLink, type Sub,
 } from './boards-rules'
 
@@ -201,6 +202,7 @@ export async function setCard(email: string, b: Board, id: string, p: CardInput 
     if (to.kind !== 'shared') upd.assignees = []
   }
   check(await supabaseAdmin().from('board_cards').update(upd).eq('id', cur.id).eq('board_id', b.id) as any)
+  if (upd.done !== undefined) await agentCardChanged(cur, upd.done === true, email)
   return { ok: true }
 }
 
@@ -210,6 +212,7 @@ export async function deleteCard(b: Board, id: string): Promise<{ ok: true } | {
   // A card from email is closed, not deleted: deleting it would let the next run make it again from the star.
   if (cur.thread_id) {
     check(await supabaseAdmin().from('board_cards').update({ done: true, done_at: nowIso(), updated_at: nowIso() }).eq('id', cur.id) as any)
+    if (!cur.done) await agentCardChanged(cur, true, b.owner_email)
     return { ok: true }
   }
   check(await supabaseAdmin().from('board_cards').delete().eq('id', cur.id).eq('board_id', b.id) as any)
@@ -291,7 +294,7 @@ async function summarize(b: Board, token: string, cards: Card[]): Promise<number
   if (!key) return 0
   const sb = supabaseAdmin()
   let done = 0
-  for (const c of cards.filter(x => !x.done && x.thread_id)) {
+  for (const c of cards.filter(x => !x.done && x.thread_id && !isAgentCard(x.thread_id))) {
     if (done >= 8) break
     const t = await gmailGet(token, '/threads/' + encodeURIComponent(str(c.thread_id)) + '?format=full')
     if (!t.ok) continue
@@ -332,6 +335,8 @@ export async function sweepBoard(b: Board, opts: { force?: boolean } = {}): Prom
       out.rolled++
     }
   }
+  // Your agents: what the Agent desk needs from you, as From Claude cards (owner of the desk only).
+  try { const a = await syncAgentDesk(b); out.made += a.made } catch { /* the desk never stops the sweep */ }
   if (b.kind === 'personal' && b.settings.gmail) {
     const m = await mailFor(b.owner_email)
     let status = 'ok'

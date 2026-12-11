@@ -201,3 +201,28 @@ export function sortCards<T extends SortCard>(cards: T[]): T[] {
     || ((a.due_on || '9999') < (b.due_on || '9999') ? -1 : (a.due_on || '9999') > (b.due_on || '9999') ? 1 : 0)
     || (a.sort - b.sort) || (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
 }
+
+// ── YOUR AGENTS ON YOUR BOARD (Jon, 2026-12-11: "make sure my agents are connected to the board. Have Eve, but allow
+// Eve to be able communicate"). What the agent team needs from Jon (Agent desk tasks in 'needs') shows on his
+// My board in the From Claude lane, one card per task, keyed 'agent:<task id>' so a run never makes it twice.
+// Finishing the card finishes the task on the Agent desk, and the Chief of Staff sees it in the feed.
+export const AGENT_PREFIX = 'agent:'
+export const isAgentCard = (threadId: string | null | undefined) => typeof threadId === 'string' && threadId.startsWith(AGENT_PREFIX)
+export const agentTaskId = (threadId: string | null | undefined) => (isAgentCard(threadId) ? String(threadId).slice(AGENT_PREFIX.length) : '')
+export type AgentTask = { id: string; title: string; detail: string | null; agent: string | null; due: string | null; link: string | null }
+export function cardFromAgentTask(t: AgentTask, agentName: (key: string) => string): {
+  title: string; bucket: 'claude'; due_on: string | null; due0: string | null; links: { id: string; label: string; url: string }[]
+  summary: string | null; src: string; thread_id: string
+} {
+  const links = [{ id: 'desk', label: 'Agent desk', url: '/agents' }]
+  const l = typeof t.link === 'string' ? t.link.trim() : ''
+  if (/^https?:\/\//i.test(l) || l.startsWith('/')) links.push({ id: 'task', label: 'Open', url: l.slice(0, 500) })
+  const due = /^\d{4}-\d{2}-\d{2}$/.test(String(t.due || '').slice(0, 10)) ? String(t.due).slice(0, 10) : null
+  const detail = typeof t.detail === 'string' ? t.detail.replace(/\s+/g, ' ').trim() : ''
+  return {
+    title: String(t.title || 'Agent task').trim().slice(0, 300),
+    bucket: 'claude', due_on: due, due0: null, links,
+    summary: detail ? cleanSummary(detail) : null,
+    src: agentName(String(t.agent || '')) || 'Agent', thread_id: AGENT_PREFIX + t.id,
+  }
+}

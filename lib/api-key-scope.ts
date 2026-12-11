@@ -18,6 +18,8 @@ export const KEY_FEATURES: { key: string; label: string }[] = [
   { key: 'rules', label: 'Team rules (read, and propose for approval)' },
   // Garden Hotel / Botanica (Cloudbeds) feeds, /api/v1/garden/* (Jon 12-11 for Eric's DRR app). Never on a key by default.
   { key: 'garden', label: 'Garden Hotel and Botanica (Cloudbeds)' },
+  // My Boards (Jon 12-11: "allow Eve to be able communicate"): read the owner's boards, add cards, notes, finish.
+  { key: 'boards', label: 'My Boards (read, add cards and notes, finish)' },
   { key: 'money', label: 'Dollar amounts' },
   // Not a feed: lets an APP key write Customer Service briefs, suggestions and chat notes (/api/cs-review)
   { key: 'cs-review', label: 'Customer Service reviews (writes briefs and suggestions)' },

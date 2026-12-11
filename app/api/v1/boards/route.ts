@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
     const out = []
     for (const b of boards) {
       const cards = (await listCards(b.id)).filter(c => all || !c.done)
-      out.push({ ...shape(b), cards: cards.map(c => ({ id: c.id, title: c.title, notes: c.notes, lane: c.bucket, area: c.area, due: c.due_on, done: c.done, doneAt: c.done_at, assignees: c.assignees, links: c.links, subs: c.subs, summary: c.summary, src: c.src, fromEmail: !!c.thread_id, updatedAt: c.updated_at })) })
+      out.push({ ...shape(b), cards: cards.map(c => ({ id: c.id, title: c.title, notes: c.notes, lane: c.bucket, area: c.area, due: c.due_on, done: c.done, doneAt: c.done_at, assignees: c.assignees, links: c.links, subs: c.subs, summary: c.summary, src: c.src, fromEmail: !!c.thread_id && !c.thread_id.startsWith('agent:'), fromAgent: !!c.thread_id && c.thread_id.startsWith('agent:'), updatedAt: c.updated_at })) })
     }
     return g.send(out, { count: out.length })
   } catch (e: any) {
