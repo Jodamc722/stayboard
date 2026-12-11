@@ -205,6 +205,19 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // it"): a recurring program still open and already rolled forward at least a day.
   const lateWork = other.filter(o => (o.late || 0) > 0 && o.state !== 'done').sort((x, y) => (y.late || 0) - (x.late || 0))
   for (const o of lateWork.slice(0, 4)) P(pick('RUNNING LATE', 'ATRASADO'), 'red', `<b>${esc(unitShort(o.unit))}</b> — ${esc(cleanTitle(o.task, lang))} · ${o.late} ${o.late === 1 ? pick('day late', 'día de atraso') : pick('days late', 'días de atraso')}`, /UNASSIGNED/.test(o.assignee) ? t('Not assigned — pick it up.') : `${t('With')} ${esc(personName(first(o.lead || o.assignee)))}.`, 'amber')
+  // DECIDE BEFORE THE HUDDLE (Jon 2026-12-11, Gus's task-process audit): a repair the trip sweep stopped moving (moved
+  // twice, or past its type's deadline — lib/task-types) needs an owner and a date, not another move. Four at most; the
+  // rest are one line with the link. Mondays add last week's deleted planned and guest-reported work.
+  try {
+    const { maintenanceLists } = await import('@/lib/maintenance-lists')
+    const ml = await maintenanceLists({ today })
+    const mine = ml.escalations.filter(e => e.market === market)
+    for (const e of mine.slice(0, 4)) P(pick('DECIDE', 'DECIDIR'), 'red', `<b>${esc(unitShort(e.unit))}</b> — ${esc(cleanTitle(e.name, lang))} · ${esc(e.why)}`, pick('Owner + date needed before the 8:00 huddle.', 'Responsable + fecha antes de la reunión de las 8:00.') + (e.assignees.length ? ` ${t('With')} ${esc(personName(first(e.assignees[0])))}.` : ''), 'red')
+    if (mine.length > 4) P(pick('DECIDE', 'DECIDIR'), 'red', `<b>+${mine.length - 4}</b> ${pick('overdue repairs', 'reparaciones atrasadas')} — <a href="${APP_URL}/maintenance#decide" style="color:inherit">${pick('see them on Maintenance', 'verlas en Mantenimiento')}</a>`, undefined, 'red')
+    const dow = new Date(today + 'T12:00:00Z').getUTCDay()
+    const del = ml.deleted.filter(x => x.market === market)
+    if (dow === 1 && del.length) P(pick('THIS WEEK', 'ESTA SEMANA'), 'grey', `<b>${del.length}</b> ${pick('planned or guest-reported tasks were deleted last week', 'tareas planificadas o reportadas por huéspedes se borraron la semana pasada')} — <a href="${APP_URL}/maintenance#deleted" style="color:inherit">${pick('review', 'revisar')}</a>`, pick('Cancel with a reason instead of deleting.', 'Cancelar con un motivo en vez de borrar.'))
+  } catch { /* the brief never fails over this list */ }
   // VIPs, owners and inspections have their own sections below; the priorities are what is broken.
   const inspSub = (lid: string, unit: string) => {
     const insp = autoInsp.find(i => str(i.listing_id) === lid)

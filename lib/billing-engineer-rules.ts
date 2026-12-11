@@ -272,3 +272,15 @@ export function dataQuestions(unknownLang: string[], refreshers: string[]): stri
   if (refreshers.length) q.push(`${refreshers.slice(0, 6).join(', ')} missed ${REFRESHER_AT} or more costs this week. Should I suggest a Breezeway cost-entry refresher for them on the training page?`)
   return q
 }
+
+// ── The close-out gate (Jon 2026-12-11, Gus's audit; lib/maintenance-lists closeOut) ─────────────────────────────────
+export type CloseOutItem = { unit: string; name: string; missing: string[] }
+const MISSING_ES: Record<string, string> = { photo: 'foto', time: 'tiempo', cost: 'costo' }
+/** The close-out lines added to a person's draft: a finished repair still missing a photo or logged time. */
+export function closeOutText(items: CloseOutItem[], lang: Lang | 'both'): string {
+  if (!items.length) return ''
+  const row = (i: CloseOutItem, l: Lang) => `• ${i.unit} — ${i.name} (${l === 'es' ? 'falta ' + i.missing.map(m => MISSING_ES[m] || m).join(', ') : 'missing ' + i.missing.join(', ')})`
+  const es = ['Para cerrar estas reparaciones falta:', ...items.slice(0, 8).map(i => row(i, 'es')), 'Agrega la foto y el tiempo en Breezeway, por favor.'].join('\n')
+  const en = ['To close these repairs out, still missing:', ...items.slice(0, 8).map(i => row(i, 'en')), 'Please add the photo and the time in Breezeway.'].join('\n')
+  return lang === 'es' ? es : lang === 'en' ? en : es + '\n\n' + en
+}

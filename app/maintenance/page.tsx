@@ -18,6 +18,9 @@ import { pageRows } from '@/lib/db-page'
 import { unstable_cache } from 'next/cache'
 import { MaintenanceView, type TriageRow } from './MaintenanceView'
 import { rollup } from './rollup'
+import { typeOf, stampedType, TYPE_RANK } from '@/lib/task-types'
+import { maintenanceLists } from '@/lib/maintenance-lists'
+import { ProcessLists } from './ProcessLists'
 
 export const dynamic = 'force-dynamic'
 
@@ -131,7 +134,7 @@ export default async function MaintenancePage() {
     // Open maintenance execution: unfinished Breezeway maintenance tasks scheduled in the last
     // 60 days or undated. Older than that is archaeology, not operations.
     whole('open tasks', (a, b) => db.from('breezeway_tasks_sync')
-      .select('id, reference_property_id, home_id, type_department, name, status, assignee_name, finished_at, scheduled_date, report_url, created:raw->>created_at, pri:raw->>type_priority')
+      .select('id, reference_property_id, home_id, type_department, name, status, assignee_name, finished_at, scheduled_date, report_url, created:raw->>created_at, pri:raw->>type_priority, descr:raw->>description')
       .eq('type_department', 'maintenance').is('finished_at', null)
       .gte('scheduled_date', shift(today, -60)).order('id').range(a, b)),
     // Closed maintenance work in the last 30 days that never got billed (kept 2 minutes).
@@ -185,7 +188,7 @@ export default async function MaintenancePage() {
       kind: 'wo', href: `/requests/${r.id}`, title: str(r.title) || 'Work order',
       where: [rollup(r.building), str(r.unit)].filter(Boolean).join(' · '),
       who: str(r.assignee_email).split('@')[0] || null, age, flags,
-      score: (flags.includes('urgent') ? 40 : 0) + (flags.includes('overdue') ? 30 : 0)
+      score: 1000 + (flags.includes('urgent') ? 40 : 0) + (flags.includes('overdue') ? 30 : 0)
         + (flags.includes('unassigned') ? 20 : 0) + (flags.includes('blocked') ? 15 : 0) + Math.min(age, 30),
     })
   }
@@ -203,13 +206,15 @@ export default async function MaintenancePage() {
     // Work filed ahead for a later day (the pre-filed pool tests, next week's visit) is real, but it
     // is not today's decision: it stays on the list, under everything that is due or overdue.
     const ahead = !!t.scheduled_date && str(t.scheduled_date) > shift(today, 1)
+    // BY TYPE, THEN OVERDUE (Jon 2026-12-11, Gus's audit; lib/task-types): safety, guest, repair, cosmetic.
+    const ttype = stampedType(t.descr) || typeOf({ name: t.name, description: t.descr, type_department: t.type_department })
     triage.push({
       // The task itself, not the read-only field report (2026-10-01: the row said "Open in Breezeway" and opened the report).
       kind: 'task', href: 'https://app.breezeway.io/task/' + encodeURIComponent(str(t.id)), title: str(t.name) || 'Breezeway task',
       taskId: str(t.id), reportUrl: str(t.report_url) || null, dept: 'maintenance', running: /progress|started/i.test(str(t.status)),
       where: placeOf(t) || 'No unit on the task',
-      who: str(t.assignee_name) || null, age, flags, priority: pri === 'urgent' ? 'urgent' : pri === 'high' ? 'high' : null,
-      score: (flags.includes('urgent') ? 40 : 0) + (flags.includes('overdue') ? 30 : 0) + (flags.includes('unassigned') ? 20 : 0) + Math.min(age, 30) - (ahead ? 100 : 0),
+      who: str(t.assignee_name) || null, age, flags, priority: pri === 'urgent' ? 'urgent' : pri === 'high' ? 'high' : null, type: ttype,
+      score: (ttype ? (3 - TYPE_RANK[ttype]) * 1000 : 1000) + (flags.includes('urgent') ? 40 : 0) + (flags.includes('overdue') ? 30 : 0) + (flags.includes('unassigned') ? 20 : 0) + Math.min(age, 30) - (ahead ? 100 : 0),
     })
   }
   for (const g of glitches) {
@@ -223,7 +228,7 @@ export default async function MaintenancePage() {
       kind: 'glitch', href: '/glitches', title: str(g.overview || g.glitch_type || g.category) || 'Glitch',
       where: [str(g.market), str(g.unit)].filter(Boolean).join(' · '),
       who: str(g.assignee) || null, age, flags,
-      score: 10 + (flags.includes('overdue') ? 30 : 0) + (flags.includes('unassigned') ? 20 : 0) + Math.min(age, 30),
+      score: 1010 + (flags.includes('overdue') ? 30 : 0) + (flags.includes('unassigned') ? 20 : 0) + Math.min(age, 30),
     })
   }
   triage.sort((a, b) => b.score - a.score)
@@ -249,6 +254,9 @@ export default async function MaintenancePage() {
     ? 'Nothing is stuck. Every open item is assigned, current, and inside its dates.'
     : `${triage.length} item${triage.length === 1 ? ' needs' : 's need'} a decision — ${unassignedCount} unassigned, ${overdueCount} overdue, ${staleCount} sitting a week or more.`
 
+  // Gus's process lists (lib/maintenance-lists): decide, close-out, deleted, stale. A failed read hides the section.
+  const lists = await maintenanceLists({ today }).catch(e => { console.error('[maintenance] process lists', String(e?.message || e).slice(0, 200)); return null })
+
   // Presentation lives in MaintenanceView (client, for the tabs). Only plain rows cross over.
   return (
     <Shell>
@@ -265,6 +273,7 @@ export default async function MaintenancePage() {
           age: ageDays(t.finished_at),
         }))}
       />
+      <ProcessLists lists={lists} />
     </Shell>
   )
 }
