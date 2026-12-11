@@ -55,9 +55,11 @@ export type MporDay = {
   attMin: number; supportMin: number; partial: boolean
   serviced: number; departures: number; stayovers: number; other: number; arrivals: number; noName: number
   punchedRooms: number; contractRooms: number
-  /** Stayovers due but not logged as cleaned, counted as serviced ("estimated"); whole property only. */
+  /** Stayovers due but not logged as cleaned ("estimated"); whole property only. Never in the headline. */
   estStayovers: number
   mpor: number | null; allMpor: number | null; target: number | null
+  /** The same minutes counting estimated stayovers as rooms: a separate line, null when none were estimated. */
+  mporEst: number | null; allMporEst: number | null
 }
 const r1 = (n: number) => Math.round(n * 10) / 10
 export const addDays = (iso: string, n: number) => new Date(Date.parse(iso + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10)
@@ -140,15 +142,18 @@ export function mporDays(punches: Punch[], cleans: Clean[], from: string, to: st
       else if (!k) contractRooms++
     }
     const estStayovers = whole && due[date] != null && estimating(date) ? Math.max(0, due[date] - stayovers) : 0
-    const clocked = serviced - contractRooms + estStayovers
-    const rooms1 = punchedRooms + estStayovers, all = serviced + estStayovers
+    // The estimate never feeds the headline (Hazel/Adam 12-11, until Jon confirms the stayover policy): it has its own line.
+    const clocked = serviced - contractRooms
+    const roomsE = punchedRooms + estStayovers, clockedE = clocked + estStayovers
     return {
       date, attMin: Math.round(attMin), supportMin: Math.round(supportMin), partial,
       serviced, departures, stayovers, other, arrivals: rooms.length - serviced, noName: served.filter(r => !r.named).length,
       punchedRooms, contractRooms, estStayovers,
-      mpor: whole && rooms1 && attMin ? r1(attMin / rooms1) : null,
+      mpor: whole && punchedRooms && attMin ? r1(attMin / punchedRooms) : null,
       allMpor: whole && clocked > 0 && attMin + supportMin ? r1((attMin + supportMin) / clocked) : null,
-      target: all ? r1((TARGET_DEPARTURE * (departures + other) + TARGET_STAYOVER * (stayovers + estStayovers)) / all) : null,
+      target: serviced ? r1((TARGET_DEPARTURE * (departures + other) + TARGET_STAYOVER * stayovers) / serviced) : null,
+      mporEst: whole && estStayovers && roomsE && attMin ? r1(attMin / roomsE) : null,
+      allMporEst: whole && estStayovers && clockedE > 0 && attMin + supportMin ? r1((attMin + supportMin) / clockedE) : null,
     }
   })
 }
@@ -156,11 +161,15 @@ export function mporDays(punches: Punch[], cleans: Clean[], from: string, to: st
 /** Minutes-weighted over a window (Σ attendant minutes ÷ Σ rooms by attendants who punched), days with hours and no open punch only. */
 export function windowMpor(days: MporDay[]) {
   const ok = days.filter(d => d.mpor != null && !d.partial)
-  const rooms = ok.reduce((a, d) => a + d.punchedRooms + (d.estStayovers || 0), 0), clocked = ok.reduce((a, d) => a + d.serviced - d.contractRooms + (d.estStayovers || 0), 0)
+  const rooms = ok.reduce((a, d) => a + d.punchedRooms, 0), clocked = ok.reduce((a, d) => a + d.serviced - d.contractRooms, 0)
   const att = ok.reduce((a, d) => a + d.attMin, 0), sup = ok.reduce((a, d) => a + d.supportMin, 0)
-  const tgt = ok.reduce((a, d) => a + (d.target || 0) * (d.serviced + (d.estStayovers || 0)), 0), all = ok.reduce((a, d) => a + d.serviced + (d.estStayovers || 0), 0)
+  const tgt = ok.reduce((a, d) => a + (d.target || 0) * d.serviced, 0), all = ok.reduce((a, d) => a + d.serviced, 0)
   const estimated = ok.reduce((a, d) => a + (d.estStayovers || 0), 0)
-  return { days: ok.length, rooms, estimated, mpor: rooms ? r1(att / rooms) : null, allMpor: clocked ? r1((att + sup) / clocked) : null, target: all ? r1(tgt / all) : null }
+  return {
+    days: ok.length, rooms, estimated, mpor: rooms ? r1(att / rooms) : null, allMpor: clocked ? r1((att + sup) / clocked) : null, target: all ? r1(tgt / all) : null,
+    // Separate line: the same minutes over rooms plus estimated stayovers. Null when nothing was estimated.
+    mporEst: estimated && rooms + estimated ? r1(att / (rooms + estimated)) : null,
+  }
 }
 
 /** Days with rooms cleaned but no attendant hours, and the roles that did punch that day (Adam: are day attendants under another role?). */
