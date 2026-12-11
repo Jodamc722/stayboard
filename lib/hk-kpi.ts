@@ -1,0 +1,174 @@
+// LIVE HOUSEKEEPING KPI — the loader and the Slack hand-off (rules: lib/hk-kpi-rules.ts; spec:
+// /mnt/project-files/team-briefs/kpi-tracker/live-housekeeping-kpi-spec.md). Every 30 minutes 9–5 ET from
+// /api/cron/hk-kpi, one rollup per market (Palm Beach rides with Broward, like the morning plan).
+//
+// SAFE BY DEFAULT: app_settings hk_kpi_alerts is null → mode 'off' → nothing is sent. 'calibration' sends to Jon
+// only; 'live' sends each market to its supervisor. Slack user ids only (U…), by DM through the Eve bot's outbox.
+// The dry run (signed-in admin, /api/hk-kpi) renders the same rollups and never calls Slack.
+import 'server-only'
+import { supabaseAdmin } from './supabase-admin'
+import { getSetting, setSetting } from './app-settings'
+import { gather } from './ops-brief'
+import { getShifts, nameMatches } from './homebase'
+import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from './clean-rates'
+import { evaluate, newItems, mayPost, rollupText, recipientFor, teamOf, isSlackUserId, etMinutes, overHours, DEFAULT_THRESHOLDS, type HkClean, type HkItem, type HkSettings, type HkMode, type HkTeam, type HoursRow } from './hk-kpi-rules'
+
+export const HK_KPI_KEY = 'hk_kpi_alerts'
+const LOG = 'hk_kpi_alerts_log'
+export const HK_MARKETS = ['Miami', 'Broward'] as const
+type Market = typeof HK_MARKETS[number]
+const str = (x: any) => (x == null ? '' : String(x))
+
+const ymdET = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+
+export async function hkSettings(): Promise<HkSettings> {
+  const s = await getSetting<any>(HK_KPI_KEY, null).catch(() => null)
+  const mode: HkMode = s && (s.mode === 'calibration' || s.mode === 'live') ? s.mode : 'off'
+  return {
+    mode,
+    jon: isSlackUserId(s?.jon) ? s.jon : null,
+    miami: isSlackUserId(s?.miami) ? s.miami : null,
+    broward: isSlackUserId(s?.broward) ? s.broward : null,
+    thresholds: s && typeof s.thresholds === 'object' ? s.thresholds : undefined,
+  }
+}
+
+/** Admin-only (the route checks): change the mode or the recipients. Anything not a Slack user id is refused. */
+export async function setHkSettings(patch: any, by: string): Promise<{ ok: boolean; error?: string; settings?: HkSettings }> {
+  const cur = await hkSettings()
+  const next: HkSettings = { ...cur }
+  if (patch.mode != null) {
+    if (!['off', 'calibration', 'live'].includes(patch.mode)) return { ok: false, error: 'mode must be off, calibration or live' }
+    next.mode = patch.mode
+  }
+  for (const k of ['jon', 'miami', 'broward'] as const) {
+    if (patch[k] === undefined) continue
+    if (patch[k] === null || patch[k] === '') { next[k] = null; continue }
+    if (!isSlackUserId(patch[k])) return { ok: false, error: `${k} must be a Slack user id (U…)` }
+    next[k] = patch[k]
+  }
+  if (patch.thresholds !== undefined) {
+    const t: any = {}
+    for (const k of Object.keys(DEFAULT_THRESHOLDS) as (keyof typeof DEFAULT_THRESHOLDS)[]) {
+      const v = patch.thresholds?.[k]
+      if (v === undefined) continue
+      if (k === 'teamChecks') { if (Array.isArray(v) && v.every((n: any) => Number.isFinite(n))) t[k] = v.map(Number).slice(0, 6); continue }
+      if (Number.isFinite(Number(v))) t[k] = Number(v)
+    }
+    next.thresholds = t
+  }
+  if (next.mode === 'live' && !next.miami && !next.broward) return { ok: false, error: 'live needs a Miami or Broward recipient' }
+  const r = await setSetting(HK_KPI_KEY, next, by)
+  return r.ok ? { ok: true, settings: next } : { ok: false, error: r.error }
+}
+
+/** One market right now: the cleans priced against the KPI, the team, and what the rules flag. */
+export async function marketNow(market: Market, nowMs = Date.now(), s?: HkSettings): Promise<{ market: Market; items: HkItem[]; team: HkTeam; source: string; cleans: number; otherTracked: number }> {
+  const today = ymdET(new Date(nowMs))
+  const settings = s || await hkSettings()
+  const [d, listings, saved, shifts] = await Promise.all([
+    gather(market as any, today) as Promise<any>,
+    Promise.resolve(supabaseAdmin().from('guesty_listings').select('id,nickname,title,building,bedrooms').limit(1000)).then(r => (r.data || []) as any[], () => [] as any[]), // one row per listing
+    getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null),
+    getShifts(today, 'America/New_York').catch(() => [] as any[]),
+  ])
+  const rates = resolveCleanRates(saved)
+  const byId: Record<string, any> = {}
+  for (const l of listings) byId[str(l.id)] = l
+  const arrivalOf: Record<string, string> = {}
+  for (const a of ((d.sheet?.arrivals || []) as any[])) arrivalOf[str(a.listingId)] = str(a.checkInTime)
+  const kpiMin = (c: any): number => {
+    const l = byId[str(c.lid)], beds = l && l.bedrooms != null ? Number(l.bedrooms) : NaN
+    const pc = priceClean(rates, { building: l?.building, name: l ? str(l.nickname || l.title || c.unit) : str(c.unit), bedrooms: Number.isFinite(beds) ? beds : null, market })
+    return pc.source === 'none' || pc.outsourced || pc.ownerCleans ? 0 : Math.round(pc.hours * 60)
+  }
+  // Only REV cleans count (Jon 12-11, lib/rev-clean). Non-rev cleans and the rest of housekeeping's day are context.
+  const revCleans = ((d.cleans || []) as any[]).filter(c => c.rev === true)
+  const otherTracked = ((d.cleans || []) as any[]).length - revCleans.length + ((d.hkOther || []) as any[]).length
+  const cleans: HkClean[] = revCleans.filter(c => c.id).map(c => ({
+    id: str(c.id), unit: str(c.unit), kpiMin: kpiMin(c),
+    startedAt: c.startedAt ? Date.parse(c.startedAt) : null,
+    done: c.state === 'done', unassigned: /UNASSIGNED/.test(str(c.assignee)), sameDay: !!c.sameDayArrival, arrival: arrivalOf[str(c.lid)] || undefined,
+  }))
+  const deptMap: Record<string, string> = d.deptOfPerson || {}
+  const roster = Object.keys(deptMap).filter(n => /housekeep|clean/i.test(str(deptMap[n])))
+  const team = teamOf({ assignees: revCleans.map(c => (Array.isArray(c.people) ? c.people : []) as string[]), shifts: shifts as any[], roster, matches: nameMatches })
+  const ev = evaluate({ cleans, people: team.people, shiftHours: rates.shiftHours, nowMs, t: settings.thresholds })
+  return { market, items: ev.items, team: ev.team, source: team.source === 'homebase' ? "Homebase shifts" : "Breezeway cleaners (no Homebase shifts)", cleans: cleans.length, otherTracked }
+}
+
+/** 🕒 TEAM OVER HOURS (Jon 2026-12-11): Homebase clocked hours vs KPI hours per market (lib/labor-econ buckets, the
+ *  numbers /api/labor/kpi shows), week to date (Monday ET → today) and today. North (Capri · Lucerne · Amrit) rides
+ *  with Broward, like Palm Beach in the morning plan. Team level only: bucket totals, never a person. */
+const BUCKETS_OF: Record<Market, { key: string; label: string; note?: string }[]> = {
+  Miami: [{ key: 'miami', label: 'Miami' }],
+  Broward: [{ key: 'broward', label: 'Broward' }, { key: 'north', label: 'North', note: 'North KPI covers revenue cleans only' }],
+}
+export async function hoursByMarket(nowMs = Date.now()): Promise<{ day: string; weekFrom: string; week: Record<Market, HoursRow[]>; today: Record<Market, HoursRow[]> }> {
+  const day = ymdET(new Date(nowMs))
+  const dow = new Date(day + 'T12:00:00Z').getUTCDay()            // 0 Sun … 6 Sat, of the ET date
+  const weekFrom = ymdET(new Date(Date.parse(day + 'T12:00:00Z') - ((dow + 6) % 7) * 86400000))
+  const { laborEconomics } = await import('./labor-econ')
+  const [w, d] = await Promise.all([laborEconomics({ from: weekFrom, to: day }), laborEconomics({ from: day, to: day })])
+  const rows = (e: any, m: Market): HoursRow[] => BUCKETS_OF[m].map(b => {
+    const x = (e?.buckets || []).find((y: any) => y.key === b.key)
+    return { label: b.label, hours: Number(x?.hours) || 0, kpiHours: Number(x?.expectedHours) || 0, ...(b.note ? { note: b.note } : {}) }
+  })
+  return { day, weekFrom, week: { Miami: rows(w, 'Miami'), Broward: rows(w, 'Broward') }, today: { Miami: rows(d, 'Miami'), Broward: rows(d, 'Broward') } }
+}
+
+/** What would go out now, without touching Slack or the log. */
+export async function hkDryRun(nowMs = Date.now(), opts: { overAt?: boolean } = {}) {
+  const s = await hkSettings()
+  const out: any[] = []
+  // The hours check runs once a day (overCheckAt). ?over=1 on the dry run shows it as if it were that run.
+  const t = { ...DEFAULT_THRESHOLDS, ...(s.thresholds || {}) }
+  const hrs = await hoursByMarket(nowMs).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) }) as any)
+  for (const m of HK_MARKETS) {
+    try {
+      const r0 = await marketNow(m, nowMs, s)
+      const over = hrs.error ? [] : overHours({ day: hrs.day, nowMs, week: hrs.week[m], today: hrs.today[m], t: opts.overAt ? { ...t, overCheckAt: etMinutes(nowMs) } : t })
+      const r = { ...r0, items: [...r0.items, ...over] }
+      out.push({ market: m, mode: s.mode, wouldSendTo: recipientFor(s, m) ? 'set' : 'nobody', hours: hrs.error ? { error: hrs.error } : { weekFrom: hrs.weekFrom, week: hrs.week[m], today: hrs.today[m] }, team: r.team, teamSource: r.source, cleans: r.cleans, otherTracked: r.otherTracked, items: r.items.length, text: r.items.length ? rollupText(m, nowMs, r.items, r.otherTracked) : null })
+    } catch (e: any) { out.push({ market: m, error: String(e?.message || e).slice(0, 200) }) }
+  }
+  return { ok: true, dryRun: true, mode: s.mode, at: new Date(nowMs).toISOString(), markets: out }
+}
+
+/** The cron pass: 9–5 ET, mode on, one rollup per market when something is new and the hour cap allows. */
+export async function hkPass(nowMs = Date.now()) {
+  const s = await hkSettings()
+  const now = etMinutes(nowMs)
+  const t = { ...DEFAULT_THRESHOLDS, ...(s.thresholds || {}) }
+  const overSlot = now >= t.overCheckAt && now < t.overCheckAt + 30
+  if (now < t.start || (now > t.dayEnd && !overSlot)) return { ok: true, skipped: 'outside 9–5 ET' }
+  if (s.mode === 'off') return { ok: true, skipped: 'off' }
+  const db = supabaseAdmin()
+  const day = ymdET(new Date(nowMs))
+  // Keep 30 days of log (Security).
+  await db.from(LOG).delete().lt('day', ymdET(new Date(nowMs - 30 * 86400000))).then(() => null, () => null)
+  const results: any[] = []
+  const hrs = overSlot ? await hoursByMarket(nowMs).catch(() => null) : null
+  for (const m of HK_MARKETS) {
+    const to = recipientFor(s, m)
+    if (!to) { results.push({ market: m, skipped: 'no recipient' }); continue }
+    try {
+      const r0 = now > t.dayEnd ? { items: [] as HkItem[], otherTracked: 0 } : await marketNow(m, nowMs, s)
+      const over = hrs ? overHours({ day: hrs.day, nowMs, week: hrs.week[m], today: hrs.today[m], t }) : []
+      const r = { ...r0, items: [...r0.items, ...over] }
+      const { data: said } = await db.from(LOG).select('task_id,level,sent_at').eq('day', day).eq('market', m).limit(2000)
+      const fresh = newItems(r.items, ((said || []) as any[]).map(x => ({ key: str(x.task_id), level: Number(x.level) || 0 })))
+      const last = ((said || []) as any[]).reduce((a, x) => Math.max(a, Date.parse(x.sent_at) || 0), 0) || null
+      if (!mayPost(fresh, last, nowMs)) { results.push({ market: m, items: fresh.length, posted: false }); continue }
+      const text = rollupText(m, nowMs, fresh, r.otherTracked)
+      const { draft } = await import('./slack-queue')
+      const q = await draft({ eventKey: 'hk_kpi', groupKey: `hk_kpi:${m}:${day}:${Math.floor(now / 30)}`, dmUserIds: [to], body: text, summary: `Housekeeping KPI · ${m} · ${fresh.length} item${fresh.length === 1 ? '' : 's'}`, itemCount: fresh.length })
+      if (!q.ok) { results.push({ market: m, items: fresh.length, posted: false, reason: q.reason }); continue }
+      const sentAt = new Date(nowMs).toISOString()
+      // Units, triggers and numbers only: no names in the log either (Security).
+      await db.from(LOG).insert(fresh.map(i => ({ day, market: m, task_id: i.key, trigger: i.trigger, level: i.level, sent_at: sentAt, mode: s.mode, payload: { line: i.en } })))
+      results.push({ market: m, items: fresh.length, posted: true })
+    } catch (e: any) { results.push({ market: m, error: String(e?.message || e).slice(0, 200) }) }
+  }
+  return { ok: true, mode: s.mode, results }
+}

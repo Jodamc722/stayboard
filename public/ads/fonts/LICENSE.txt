@@ -4,6 +4,8 @@ SIL Open Font License, Version 1.1 (https://openfontlicense.org):
   fraunces.woff2, fraunces-italic.woff2   Fraunces            Copyright The Fraunces Project Authors (github.com/undercasetype/Fraunces)
   instrument-sans.woff2                   Instrument Sans     Copyright The Instrument Sans Project Authors (github.com/Instrument/instrument-sans)
   bricolage-grotesque.woff2               Bricolage Grotesque Copyright The Bricolage Grotesque Project Authors (github.com/ateliertriay/bricolage)
+  julius-sans-one.woff2                   Julius Sans One     Copyright (c) 2012, LatinoType, Reserved Font Name 'Julius'
+  montserrat.woff2                        Montserrat          Copyright 2011 The Montserrat Project Authors (github.com/JulietaUla/Montserrat)
 
 Latin subsets as served by Google Fonts. The fonts may be used, embedded and redistributed freely; they may not be
 sold by themselves. The full licence text is at the address above.

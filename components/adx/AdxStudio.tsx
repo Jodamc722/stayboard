@@ -9,7 +9,8 @@
 // design for the event, which costs nothing and is just as editable.
 import { useEffect, useRef, useState } from 'react'
 import type { Brief, Composition, PhotoAsset, ChannelKey } from '@/lib/adx/composition'
-import { ADX_MONTHLY_CAP_USD, ADX_HOUSE } from '@/lib/adx/composition'
+import { ADX_MONTHLY_CAP_USD } from '@/lib/adx/composition'
+import { houseOpen } from '@/lib/adx/house-open'
 import { IDENTITIES, LOOKS, identityOf } from '@/lib/adx/identities'
 import { loadFonts } from '@/lib/adx/assets'
 import { lookAt } from '@/lib/adx/stills'
@@ -37,7 +38,7 @@ function Hook({ text, color, accent, family, accentFamily, size }: { text: strin
   )
 }
 
-export default function AdxStudio({ start, canEdit, display, onClose }: { start: AdxStart; canEdit: boolean; display: string; onClose: (changed: boolean) => void }) {
+export default function AdxStudio({ start, canEdit, canOverride, display, onClose }: { start: AdxStart; canEdit: boolean; canOverride?: boolean; display: string; onClose: (changed: boolean) => void }) {
   const [step, setStep] = useState<'brief' | 'concepts' | 'copy' | 'piece'>(start.openId || start.house ? 'piece' : 'brief')
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
@@ -218,7 +219,7 @@ export default function AdxStudio({ start, canEdit, display, onClose }: { start:
   const pal = id ? id.palette : {}
   const colours = Object.values(pal)
   const grotesk = !!id && /Bricolage/.test(id.type)
-  const headFamily = grotesk ? "'Bricolage Grotesque', sans-serif" : "'Fraunces', Georgia, serif"
+  const headFamily = id && /Julius/.test(id.type) ? "'Julius Sans One', sans-serif" : grotesk ? "'Bricolage Grotesque', sans-serif" : "'Fraunces', Georgia, serif"
   const lightest = colours.slice().sort((a, b) => lumOf(b) - lumOf(a))[0] || '#FFFFFF', darkest = colours.slice().sort((a, b) => lumOf(a) - lumOf(b))[0] || '#000000'
 
   const Bar = ({ title, sub }: { title: string; sub?: string }) => (
@@ -234,7 +235,7 @@ export default function AdxStudio({ start, canEdit, display, onClose }: { start:
   const Trouble = () => err ? (
     <div role="alert" style={{ background: capped ? '#3a3016' : '#3a1d1b', color: capped ? '#F0DFB4' : '#F3C2BC', borderRadius: 10, padding: '11px 14px', fontSize: 13, lineHeight: 1.5, margin: '0 0 14px', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
       <span style={{ flex: 1, minWidth: 240 }}>{err}</span>
-      {(brief?.moment || doc?.brief.moment) && step !== 'piece' && ADX_HOUSE.indexOf(brief?.moment || doc?.brief.moment || '') >= 0 ? <button type="button" disabled={!!busy} onClick={() => openHouse((brief?.moment || doc!.brief.moment))} style={big(true, !!busy)}>Open the house design</button> : null}
+      {(brief?.moment || doc?.brief.moment) && step !== 'piece' && houseOpen(brief?.moment || doc?.brief.moment || '') ? <button type="button" disabled={!!busy} onClick={() => openHouse((brief?.moment || doc!.brief.moment))} style={big(true, !!busy)}>Open the house design</button> : null}
       <button type="button" onClick={() => setErr('')} style={{ background: 'none', border: 0, color: 'inherit', cursor: 'pointer', fontSize: 12.5 }}>Dismiss</button>
     </div>
   ) : null
@@ -360,7 +361,7 @@ export default function AdxStudio({ start, canEdit, display, onClose }: { start:
               </div>
             ) : null}
             {info ? <p style={{ fontSize: 12.5, color: UI.gold, margin: '0 0 10px' }}>{info} <button type="button" onClick={() => setInfo('')} style={{ background: 'none', border: 0, color: UI.mut, cursor: 'pointer', fontSize: 12 }}>Hide</button></p> : null}
-            <AdxPlayer doc={doc} onChange={change} canEdit={canEdit} display={display} hold={busy === 'review'} onVariant={busy ? undefined : makeVariant} />
+            <AdxPlayer doc={doc} onChange={change} canEdit={canEdit} canOverride={canOverride} display={display} hold={busy === 'review'} onVariant={busy ? undefined : makeVariant} />
             <p style={{ fontSize: 12, color: UI.mut, margin: '16px 0 0', lineHeight: 1.6 }}>{doc.concept.name ? <><b style={{ color: UI.ink }}>{doc.concept.name}.</b> {doc.concept.idea} </> : null}Photographs: {Array.from(new Set(Object.values(doc.assets.photos).map(p => p.building))).join(', ') || '—'} · {doc.brief.areaLabel}.</p>
           </div>
         )

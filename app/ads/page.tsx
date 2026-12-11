@@ -22,7 +22,7 @@ const condensed = face('Anton', 'sans-serif')
 const elegant = face('Cormorant Garamond', 'serif')
 const serif = face('Fraunces', 'serif')
 const body = face('Instrument Sans', 'sans-serif')
-const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700;800&family=Anton&family=Cormorant+Garamond:wght@600;700&family=Fraunces:wght@500;700;800&family=Instrument+Sans:wght@400;500;600;700&display=swap'
+const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700;800&family=Anton&family=Cormorant+Garamond:wght@600;700&family=Fraunces:wght@500;700;800&family=Instrument+Sans:wght@400;500;600;700&family=Julius+Sans+One&family=Montserrat:wght@400;500;600;700&display=swap'
 
 export default async function AdsPage({ searchParams }: { searchParams?: { full?: string } }) {
   const a = await getAccess()
@@ -47,7 +47,7 @@ export default async function AdsPage({ searchParams }: { searchParams?: { full?
     return (
       <div style={{ minHeight: '100vh', background: '#0E1116' }}>
         {fonts}
-        <AdStudioShell full display={display.style.fontFamily} body={body.style.fontFamily} serif={serif.style.fontFamily} condensed={condensed.style.fontFamily} elegant={elegant.style.fontFamily} canEdit={atLeast(lv, 'edit')} canDelete={atLeast(lv, 'edit')} newEngine={newEngine} />
+        <AdStudioShell full display={display.style.fontFamily} body={body.style.fontFamily} serif={serif.style.fontFamily} condensed={condensed.style.fontFamily} elegant={elegant.style.fontFamily} canEdit={atLeast(lv, 'edit')} canDelete={atLeast(lv, 'edit')} newEngine={newEngine} canOverride={isSuperadmin(a.email)} />
       </div>
     )
   }
@@ -56,7 +56,7 @@ export default async function AdsPage({ searchParams }: { searchParams?: { full?
       {/* No top padding: the Brief and bell buttons have their own strip above the page since 2026-11-09, so the 56px that used to clear them was an empty band (2026-11-23 audit). */}
       <div style={{ padding: '0 0 24px' }}>
         {fonts}
-        <AdStudioShell display={display.style.fontFamily} body={body.style.fontFamily} serif={serif.style.fontFamily} condensed={condensed.style.fontFamily} elegant={elegant.style.fontFamily} canEdit={atLeast(lv, 'edit')} canDelete={atLeast(lv, 'edit')} newEngine={newEngine} />
+        <AdStudioShell display={display.style.fontFamily} body={body.style.fontFamily} serif={serif.style.fontFamily} condensed={condensed.style.fontFamily} elegant={elegant.style.fontFamily} canEdit={atLeast(lv, 'edit')} canDelete={atLeast(lv, 'edit')} newEngine={newEngine} canOverride={isSuperadmin(a.email)} />
       </div>
     </Shell>
   )

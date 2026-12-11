@@ -14,9 +14,10 @@ import AdxStudio, { type AdxStart } from './AdxStudio'
 
 // `newEngine` (2026-11-20): pilots ship off. Until Jon turns it on for the team (app setting `adx`, {"on":true}),
 // only he sees the new special-date designer; everyone else gets the earlier studio exactly as it was.
-type Props = { display: string; body: string; serif?: string; condensed?: string; elegant?: string; canEdit: boolean; canDelete: boolean; full?: boolean; newEngine?: boolean }
+type Props = { display: string; body: string; serif?: string; condensed?: string; elegant?: string; canEdit: boolean; canDelete: boolean; full?: boolean; newEngine?: boolean; /** the superadmin may export past Mia's musts, with a reason */ canOverride?: boolean }
 
 export default function AdStudioShell(props: Props) {
+  const { canOverride: _co, ...rest } = props
   const [open, setOpen] = useState<AdxStart | null>(null)
   const [rows, setRows] = useState<HomeAdx['rows']>([])
   const load = useCallback(() => {
@@ -38,8 +39,8 @@ export default function AdStudioShell(props: Props) {
   }
   return (
     <>
-      <div style={{ display: open ? 'none' : 'block' }}><AdStudio {...props} adx={props.newEngine ? adx : undefined} /></div>
-      {open ? <div style={{ padding: props.full ? 0 : '0 12px' }}><AdxStudio start={open} canEdit={props.canEdit} display={props.display} onClose={changed => { setOpen(null); if (changed) load(); try { window.scrollTo(0, 0) } catch { /* fine */ } }} /></div> : null}
+      <div style={{ display: open ? 'none' : 'block' }}><AdStudio {...rest} adx={props.newEngine ? adx : undefined} /></div>
+      {open ? <div style={{ padding: props.full ? 0 : '0 12px' }}><AdxStudio start={open} canEdit={props.canEdit} canOverride={!!props.canOverride} display={props.display} onClose={changed => { setOpen(null); if (changed) load(); try { window.scrollTo(0, 0) } catch { /* fine */ } }} /></div> : null}
     </>
   )
 }

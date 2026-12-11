@@ -28,9 +28,9 @@ import { ART_STYLES, type ArtKind } from './prop'
 
 export type Concept = { name: string; idea: string; look: string; ground: string[]; hook: string; lead: string; beats: string[]; why: string }
 export type CopyOption = { voice: string; lines: { vo: string; head: string; photo: string }[]; caption: string; hashtags: string[] }
-type Fail = { ok: false; status: number; error: string; budget?: boolean }
+export type Fail = { ok: false; status: number; error: string; budget?: boolean }
 
-async function ask(task: string, body: { system?: string; content: any; maxTokens: number; temperature: number }): Promise<{ ok: true; json: any; usd: number } | Fail> {
+export async function ask(task: string, body: { system?: string; content: any; maxTokens: number; temperature: number }): Promise<{ ok: true; json: any; usd: number } | Fail> {
   const key = process.env.ANTHROPIC_API_KEY
   if (!key) return { ok: false, status: 503, error: 'No AI key is configured for this site, so new designs cannot be made here. The house design still opens.' }
   const cap = await adxBudgetBlock()
@@ -106,7 +106,7 @@ export function musicFor(moment: string, audience: Brief['audience'] = 'guests')
 
 export async function runCompose(brief: Brief, concept: Concept, option: CopyOption, photos: Record<string, PhotoAsset>, by: string, priorUsd = 0): Promise<{ ok: true; doc: Composition; notes: string[]; issues: Issue[]; usd: number; repaired: boolean } | Fail> {
   const example = housePiece(exampleFor(brief.moment, brief.audience))
-  const system = composerSystem(brief.audience, example)
+  const system = composerSystem(brief.audience, example, brief.moment)
   // the photographs, small, in the order of the list — the composer designs from what it sees
   const images = Object.values(photos).slice(0, 10).map(p => ({ type: 'image', source: { type: 'url', url: thumbUrl(p.src) } }))
   const user = composerUser(brief, concept, option.lines, option.caption, photos)
@@ -156,7 +156,7 @@ export type Still = { scene: string; data: string }
 export type ArtAsk = { scene: string; kind: ArtKind; style: string; what: string; box: { x?: number; y?: number; w?: number }; idle?: 'float' | 'sway' | 'spin' | 'pulse' }
 export async function runReview(doc: Composition, pool: Record<string, PhotoAsset>, stills: Still[], findings: string, round: number, canArt = false, direction = ''): Promise<{ ok: true; doc: Composition; verdict: 'ship' | 'revised'; notes: string[]; changed: string[]; art: ArtAsk[]; usd: number } | Fail> {
   const example = housePiece(exampleFor(doc.brief.moment, doc.brief.audience))
-  const system = composerSystem(doc.brief.audience, example)
+  const system = composerSystem(doc.brief.audience, example, doc.brief.moment)
   const photos: Record<string, PhotoAsset> = { ...pool, ...doc.assets.photos }
   const content: any[] = []
   for (const st of stills) {

@@ -3,6 +3,14 @@
 // an entry here: what a person can now do that they could not last week, in their words, not ours. Client-safe, no imports.
 export type AdxVersion = { v: string; date: string; title: string; items: string[] }
 export const ADX_VERSIONS: AdxVersion[] = [
+  { v: '1.3', date: '2026-12-11', title: 'Stay navy, and designs for the season', items: [
+    'Two new house designs, free to open: Winter sun for guests (Miami and Fort Lauderdale, December to March) and a year-end thank-you for our owners that ends on the team’s thanks, not a sales line',
+    'Stay navy is the house look: navy, sand and white, headlines in Julius Sans One capitals, labels in Montserrat, as on stay-hospitality.com. Our stays, For owners and both new designs use it',
+    'Every button is navy or white with navy; the seasonal designs keep their colours and end on a navy card with white and sand words',
+    'The owners piece says “more than four hundred and fifty units”, the same as the screen',
+    'A house design is offered only while its moment is still ahead; Thanksgiving and Art Basel now point to 2027',
+    'NEW marks a piece for its first week only, and an empty Classic list is no longer shown',
+  ] },
   { v: '1.2', date: '2026-11-21', title: 'Better designs, real scores, every shape', items: [
     'A craft score on every piece: six marks out of ten (first frame, hierarchy, composition, brand, rhythm, finish) with the reason for each mark taken off',
     'One piece, every shape: make a feed post, a square or a story from any piece in one click, no AI used',

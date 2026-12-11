@@ -10,7 +10,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { ADX_MONTHLY_CAP_USD } from './composition'
 
 /** The new engine's tasks (lib/ai-models AI_TASKS, lib/ai-budget-rules INTERACTIVE). */
-export const ADX_TASKS = ['adx-concept', 'adx-copy', 'adx-compose'] as const
+export const ADX_TASKS = ['adx-concept', 'adx-copy', 'adx-compose', 'adx-mia', 'adx-chat'] as const
 /** Everything that counts toward the studio's cap. */
 const COUNTED = [...ADX_TASKS, 'ad-script', 'ad-image']
 

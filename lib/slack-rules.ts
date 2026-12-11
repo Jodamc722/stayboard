@@ -49,6 +49,8 @@ export type EventKey =
   | 'booking_audit'
   // The Ops board (Jon, 2026-12-10): a duty due now, then its backup at +2 h, then the approvals room at +4 h.
   | 'ops_duty'
+  // The live housekeeping KPI (Jon, 2026-12-11): cleans running long, ⚡ turns at risk, the team running high. DM only.
+  | 'hk_kpi'
 
 export const EVENT_LABELS: Record<EventKey, string> = {
   late_cleans: 'Cleans running behind',
@@ -77,6 +79,7 @@ export const EVENT_LABELS: Record<EventKey, string> = {
   unpaid_reservations: 'Unpaid reservations — collect within 48 hours',
   booking_audit: 'Booking audit — low cleaning fee, no tax, low rate, large promotion, no Revenue Fee',
   ops_duty: 'Ops board — a duty due, then its backup and the approvals room when still open',
+  hk_kpi: 'Housekeeping KPI — cleans running long, same-day turns at risk, team running high (DM)',
 }
 
 /** The two rooms every area has. Safety issues ride with maintenance — there is no third channel. */
@@ -380,6 +383,9 @@ export const DEFAULT_RULES: SlackRules = {
     booking_audit: { enabled: true, approval: false, quietStart: 7 * 60, quietEnd: 20 * 60, cooldownMin: 0 },
     // Ships OFF and needs approval: no staff Slack from the Ops board until Jon says so (2026-12-10).
     ops_duty: { enabled: false, approval: true, quietStart: 7 * 60, quietEnd: 20 * 60, cooldownMin: 0 },
+    // The real switch is app_settings hk_kpi_alerts.mode (ships 'off'; 'calibration' = Jon only). The group key carries
+    // the market, day and half hour, and lib/hk-kpi keeps its own once-a-day log, so no cooldown here.
+    hk_kpi: { enabled: true, approval: false, quietStart: 8 * 60 + 30, quietEnd: 17 * 60 + 30, cooldownMin: 0 },
   },
   approvers: [JON_SLACK_ID],
   approvalExpiryMin: 240,

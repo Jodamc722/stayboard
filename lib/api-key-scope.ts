@@ -16,6 +16,8 @@ export const KEY_FEATURES: { key: string; label: string }[] = [
   { key: 'projects', label: 'Projects' },
   // Learning PR 2 (2026-12-10): read live team rules, and (only with this scope named on the key) propose one.
   { key: 'rules', label: 'Team rules (read, and propose for approval)' },
+  // Garden Hotel / Botanica (Cloudbeds) feeds, /api/v1/garden/* (Jon 12-11 for Eric's DRR app). Never on a key by default.
+  { key: 'garden', label: 'Garden Hotel and Botanica (Cloudbeds)' },
   { key: 'money', label: 'Dollar amounts' },
   // Not a feed: lets an APP key write Customer Service briefs, suggestions and chat notes (/api/cs-review)
   { key: 'cs-review', label: 'Customer Service reviews (writes briefs and suggestions)' },
