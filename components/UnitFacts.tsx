@@ -11,7 +11,8 @@
 // sharing — who any agent, Eve included, may give a code to.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { QuestionsForYou, AskingPanel } from '@/components/FactQuestions'
-import { Loader2, Search, Eye, EyeOff, RefreshCw, Building2, ChevronLeft, ShieldCheck, ClipboardList } from 'lucide-react'
+import { Loader2, Search, Eye, EyeOff, RefreshCw, Building2, ChevronLeft, ShieldCheck, ClipboardList, PlayCircle } from 'lucide-react'
+import { linkify, splitUnitQuirks, splitBuildingQuirks, type FaqVideo } from '@/lib/faq-videos'
 
 type Unit = { listing_id: string; building: string | null; unit: string | null; nickname: string | null; bedrooms: number | null; bathrooms: number | null; max_guests: number | null; wifi_name: string | null; has_wifi_password: boolean; has_door_code: boolean; has_program_code: boolean; last_inspection_at: string | null; open_questions: { key: string; question: string }[]; parking: string | null; check_in_steps: string | null; quirks: { text: string; source?: string; at?: string }[]; updated_at: string }
 type Bld = { building: string; address: string | null; market: string | null; cleaner: string | null; parking: string | null; access_type: string | null; quirks: string | null; contacts: string | null; units: number | null; updated_at: string }
@@ -109,7 +110,10 @@ function UnitCard({ id, canReveal, onBack }: { id: string; canReveal: boolean; o
           ))}
           <Field label="Getting in" src={src.check_in_steps}>{u.check_in_steps || <span className="text-muted">Not on file</span>}</Field>
           <Field label="Parking" src={src.parking}>{u.parking || <span className="text-muted">Not on file</span>}</Field>
-          <Field label="Quirks">{Array.isArray(u.quirks) && u.quirks.length ? <ul className="space-y-1">{u.quirks.map((q: any, i: number) => <li key={i}>{q.text}<span className="text-[11px] text-muted"> · {srcLabel(q.source)} {ago(q.at)}</span></li>)}</ul> : <span className="text-muted">None recorded yet</span>}</Field>
+          {(() => { const sq = splitUnitQuirks(u.quirks as any[]); return (<>
+            {sq.videos.length ? <Field label="Videos"><VideoList videos={sq.videos} /></Field> : null}
+            <Field label="Quirks">{sq.other.length ? <ul className="space-y-1">{sq.other.map((q: any, i: number) => <li key={i}><Linked text={q.text} /><span className="text-[11px] text-muted"> · {srcLabel(q.source)} {ago(q.at)}</span></li>)}</ul> : <span className="text-muted">None recorded yet</span>}</Field>
+          </>) })()}
           {(d.facts?.building || []).length || (d.facts?.unit || []).length ? (
             <div className="pt-2">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">For guest issues</div>
@@ -277,7 +281,10 @@ export function UnitFacts() {
               <div className="rounded-xl border border-line bg-white px-3 py-2 mb-2 text-[12.5px] max-w-3xl">
                 {info.address ? <div><b>Address</b> {info.address}</div> : null}
                 {info.parking ? <div className="mt-1 whitespace-pre-line"><b>Parking</b> {info.parking}</div> : null}
-                {info.quirks ? <div className="mt-1 whitespace-pre-line"><b>Quirks</b> {info.quirks}</div> : null}
+                {(() => { const bq = splitBuildingQuirks(info.quirks); return (<>
+                  {bq.rest ? <div className="mt-1 whitespace-pre-line"><b>Quirks</b> <Linked text={bq.rest} /></div> : null}
+                  {bq.videos.length ? <div className="mt-1"><b>Videos</b><VideoList videos={bq.videos} /></div> : null}
+                </>) })()}
                 {info.contacts ? <div className="mt-1 whitespace-pre-line"><b>Contacts</b> {info.contacts}</div> : null}
               </div>
             ) : null}
@@ -299,4 +306,17 @@ export function UnitFacts() {
       {data.owner ? <div className="grid lg:grid-cols-2 gap-3 pt-4 border-t border-line"><AskingPanel /><ChecksPanel /><SharingPanel /></div> : null}
     </div>
   )
+}
+
+// FAQ videos (Jon 12-11): how-to videos filed as "Video: <title> (date) <link>" quirks, shown as a list that opens in a new tab.
+function VideoList({ videos }: { videos: FaqVideo[] }) {
+  return (
+    <ul className="space-y-1 mt-0.5">{videos.map((v, i) => (
+      <li key={i}><a href={v.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-ink hover:underline"><PlayCircle size={14} className="text-sky-700 shrink-0" /><span>{v.title}</span>{v.date ? <span className="text-[11px] text-muted">{v.date}</span> : null}</a></li>
+    ))}</ul>
+  )
+}
+
+function Linked({ text }: { text: string }) {
+  return <>{linkify(text).map((g, i) => 'url' in g ? <a key={i} href={g.url} target="_blank" rel="noopener noreferrer" className="underline break-all">{g.url}</a> : <span key={i}>{g.text}</span>)}</>
 }
