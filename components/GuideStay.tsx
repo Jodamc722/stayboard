@@ -5,9 +5,10 @@
 // /g/[id] passes the book through lib/guidebook-codes guestSafeBook first. Nothing here writes.
 // The classic look (components/GuideMobile) stays at /g/<id>?classic=1 while the content is moved over.
 import { useEffect, useMemo, useState } from 'react'
+import StayLogo from '@/components/StayLogo'
 import { Wifi, MapPin, MessageSquare, Phone, KeyRound, IdCard, LogOut, Copy, Check, Car, CreditCard, Waves, Trash2, Shirt, Snowflake, Flame, Umbrella, ShoppingBasket, Info, AlarmSmoke, Users } from 'lucide-react'
 import { guideData } from '@/components/GuideMobile'
-import { guestName, guestSubtitle, normTime, goodToKnow, rulesShort, gettingIn, beforeArrive, checkoutList, nearby, clean, safeHttps, beforeIcon } from '@/lib/guide-stay-rules'
+import { guestName, guestSubtitle, normTime, goodToKnow, rulesShort, gettingIn, beforeArrive, checkoutList, nearby, clean, safeHttps, beforeIcon, photoSet } from '@/lib/guide-stay-rules'
 
 const NAVY = '#0A175F', BTN = '#07185F', DEEP = '#080F3B', INK = '#142143', SAND = '#FBF7F4', SLATE = '#6D7480', LINE = '#E6E2DA', DISC = '#EEF0F7', GREY = '#C7C9D7'
 const tel = (v: any) => String(v || '').replace(/[^\d+]/g, '')
@@ -20,12 +21,13 @@ const CSS = `
 .gs .h{font-family:'Julius Sans One',Helvetica,sans-serif;text-transform:uppercase;letter-spacing:.08em;font-weight:400}
 .gs .col{max-width:520px;margin:0 auto}
 .gs .hero{position:relative;height:330px;background:${NAVY} center/cover no-repeat}
-.gs .hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,15,59,.35) 0%,rgba(8,15,59,0) 30%,rgba(8,15,59,.25) 55%,rgba(8,15,59,.92) 100%)}
+.gs .hero:before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,15,59,.55) 0%,rgba(8,15,59,0) 25%)}
+.gs .hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,15,59,0) 40%,rgba(8,15,59,.92) 100%)}
 .gs .hero>*{position:relative;z-index:1}
 .gs .hero.nophoto{height:220px}
-.gs .logo{position:absolute;top:18px;left:20px;color:#fff;font-size:20px;letter-spacing:.32em}
+.gs .logo{position:absolute;top:16px;left:20px}
 .gs .ht{position:absolute;left:20px;right:20px;bottom:56px;color:#fff}
-.gs .ht .k{font-size:11px;letter-spacing:.28em;opacity:.85}
+.gs .ht .k{font-size:11px;letter-spacing:.28em;color:rgba(255,255,255,.85)}
 .gs .ht h1{font-size:30px;line-height:1.12;margin:6px 0 0;letter-spacing:.06em}
 .gs .ht p{font-size:13px;margin:6px 0 0;opacity:.9;font-weight:500}
 .gs .wrap{padding:0 14px 110px;margin-top:-40px;position:relative;z-index:2}
@@ -57,7 +59,7 @@ const CSS = `
 .gs .num{width:28px;height:28px;border-radius:50%;background:${NAVY};color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px}
 .gs .step b{font-weight:600;font-size:15px;display:block}
 .gs .step p{font-size:13.5px;color:#3A4560;margin:2px 0 0}
-.gs .thumb{width:76px;height:60px;border-radius:10px;background-size:cover;background-position:center;flex-shrink:0}
+.gs .thumb{width:64px;height:64px;border-radius:10px;background-size:cover;background-position:center;flex-shrink:0}
 .gs .note{display:flex;gap:10px;background:${DISC};border-radius:12px;padding:12px 14px;font-size:13px;color:${NAVY};margin-top:12px}
 .gs .good{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid ${LINE};align-items:flex-start}
 .gs .good:last-child{border-bottom:0}
@@ -84,7 +86,14 @@ const CSS = `
 .gs .thanks h3{font-size:19px;color:${NAVY};margin:0}
 .gs .thanks p{font-size:13.5px;color:#3A4560;margin:8px 0 14px}
 .gs .foot{text-align:center;font-size:12px;color:${SLATE};padding:6px 0 0}
-.gs .foot .h{color:${NAVY};font-size:15px;letter-spacing:.3em;display:block;margin-bottom:4px}
+.gs .foot .lg{display:flex;justify-content:center;margin:4px 0 8px}
+.gs .strip{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none;margin:0 -14px;padding:0 14px}
+.gs .strip::-webkit-scrollbar{display:none}
+.gs .strip div{flex:0 0 84%;aspect-ratio:4/3;border-radius:12px;background:${DISC} center/cover no-repeat;scroll-snap-align:center}
+.gs .dots{display:flex;justify-content:center;gap:6px;margin:10px 0 14px}
+.gs .dots i{width:6px;height:6px;border-radius:50%;background:${LINE}}
+.gs .dots i.on{background:${NAVY}}
+.gs .gthumb{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
 .gs .bar{position:fixed;left:0;right:0;bottom:0;background:${NAVY};z-index:9;padding:9px 6px calc(14px + env(safe-area-inset-bottom,0px))}
 .gs .bar .in{max-width:520px;margin:0 auto;display:grid;grid-template-columns:repeat(4,1fr)}
 .gs .bar a{color:#fff;text-decoration:none;font-size:11px;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:4px;opacity:.92;min-height:44px;justify-content:center}
@@ -95,7 +104,9 @@ const CSS = `
 export function GuideStay({ gb }: { gb: any }) {
   const d = useMemo(() => guideData(gb), [gb])
   const s = d.s
-  const name = guestName(gb), sub = guestSubtitle(gb)
+  const name = guestName(gb), sub = guestSubtitle(gb, d.subtitle)
+  const ph = useMemo(() => photoSet(s), [s])
+  const cover = ph.cover
   const checkIn = normTime(d.checkIn), checkOut = normTime(d.checkOut)
   const phone = d.phone || '954-526-8998'
   const before = beforeArrive(s)
@@ -107,6 +118,7 @@ export function GuideStay({ gb }: { gb: any }) {
   const hospital = d.hospitals[0]
   const addrLines = d.address ? [d.address.split(',')[0], d.address.split(',').slice(1).join(',').trim()] : []
 
+  const [slide, setSlide] = useState(0)
   const [copied, setCopied] = useState(false)
   const [showPw, setShowPw] = useState(false)
   const copyPw = async () => { try { await navigator.clipboard.writeText(d.wifiPw); setCopied(true); setTimeout(() => setCopied(false), 1600) } catch { setShowPw(true) } }
@@ -136,8 +148,8 @@ export function GuideStay({ gb }: { gb: any }) {
       <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Julius+Sans+One&family=Montserrat:wght@400;500;600;700&display=swap" />
       <style>{CSS}</style>
       <div className="col">
-        <header className={d.cover ? "hero" : "hero nophoto"} style={d.cover ? { backgroundImage: `url("${d.cover}")` } : undefined}>
-          <div className="logo h">STAY</div>
+        <header className={cover ? "hero" : "hero nophoto"} style={cover ? { backgroundImage: `url("${cover}")` } : undefined}>
+          <div className="logo"><StayLogo width={96} color="#FFFFFF" /></div>
           <div className="ht"><div className="k h">Welcome to</div><h1 className="h">{name}</h1>{sub ? <p>{sub}</p> : null}</div>
         </header>
 
@@ -164,6 +176,12 @@ export function GuideStay({ gb }: { gb: any }) {
               <a className="q" href={'tel:' + tel(phone)}><Phone size={17} />Call 24/7</a>
             </div>
           </section>
+          {ph.strip.length ? <>
+            <div className="strip" aria-label="Photos of your stay" onScroll={e => { const el = e.currentTarget; const w = el.firstElementChild ? (el.firstElementChild as HTMLElement).offsetWidth + 10 : 1; setSlide(Math.round(el.scrollLeft / w)) }}>
+              {ph.strip.map((u, i) => <div key={i} role="img" aria-label="Photo of the home" style={{ backgroundImage: `url("${u}")` }} />)}
+            </div>
+            <div className="dots" aria-hidden="true">{ph.strip.map((_, i) => <i key={i} className={i === slide ? 'on' : ''} />)}</div>
+          </> : null}
 
           <nav className="chips" aria-label="Sections">
             {chips.map(c => <a key={c.id} href={'#gs-' + c.id} className={'chip' + (active === c.id ? ' on' : '')}>{c.label}</a>)}
@@ -177,7 +195,7 @@ export function GuideStay({ gb }: { gb: any }) {
           {gi.steps.length ? <>
             <div className="sec" id="gs-getin"><div className="k">{secNo()} · Getting in</div><h2 className="h">Step by step</h2></div>
             <section className="card">
-              {gi.steps.map((st, i) => <div key={i} className="step"><div className="num">{i + 1}</div><div className="m">{st.title ? <b>{st.title}</b> : null}{st.body ? <p style={st.title ? undefined : { fontSize: 14.5, color: INK, margin: 0 }}>{st.body}</p> : null}</div>{st.photo ? <div className="thumb" style={{ backgroundImage: `url("${st.photo}")` }} /> : null}</div>)}
+              {gi.steps.map((st, i) => <div key={i} className="step"><div className="num">{i + 1}</div><div className="m">{st.title ? <b>{st.title}</b> : null}{st.body ? <p style={st.title ? undefined : { fontSize: 14.5, color: INK, margin: 0 }}>{st.body}</p> : null}</div>{(st.photo || (i === 0 ? ph.entry : null)) ? <div className="thumb" style={{ backgroundImage: `url("${st.photo || ph.entry}")` }} /> : null}</div>)}
               {gi.notes.map((t, i) => <div key={'n' + i} className="note"><Info size={18} style={{ flexShrink: 0, marginTop: 1 }} /><div>{t}</div></div>)}
               <div className="note"><Phone size={18} style={{ flexShrink: 0, marginTop: 1 }} /><div><b>Code not working?</b> Try it once more, slowly. Still locked? Call us now at <a href={'tel:' + tel(phone)} style={{ color: NAVY, fontWeight: 700 }}>{phone}</a>. We answer 24/7 and we&apos;ll get you in.</div></div>
             </section>
@@ -186,7 +204,7 @@ export function GuideStay({ gb }: { gb: any }) {
           {good.length ? <>
             <div className="sec" id="gs-good"><div className="k">{secNo()} · Good to know</div><h2 className="h">How things work</h2></div>
             <section className="card">
-              {good.map(g => { const Icon = GOOD_ICON[g.key] || Info; return <div key={g.key} className="good"><div className="ic"><Icon size={18} /></div><div className="m"><b>{g.label}</b><span>{g.text}</span></div>{g.map ? <a className="pill o" href={g.map} target="_blank" rel="noreferrer">Map</a> : null}</div> })}
+              {good.map(g => { const Icon = GOOD_ICON[g.key] || Info; return <div key={g.key} className="good"><div className="ic"><Icon size={18} /></div><div className="m"><b>{g.label}</b><span>{g.text}</span></div>{ph.rows[g.key] || g.map ? <div className="gthumb">{ph.rows[g.key] ? <div className="thumb" role="img" aria-label={g.label + ' photo'} style={{ backgroundImage: `url("${ph.rows[g.key]}")` }} /> : null}{g.map ? <a className="pill o" href={g.map} target="_blank" rel="noreferrer">Map</a> : null}</div> : null}</div> })}
             </section>
           </> : null}
 
@@ -219,7 +237,7 @@ export function GuideStay({ gb }: { gb: any }) {
             <p>Thank you for staying with us. A quick review helps our local team and the next guest.</p>
             {reviewUrl ? <a className="pill" href={reviewUrl} target="_blank" rel="noreferrer">Leave a review</a> : <span className="s">You&apos;ll find the review link in your booking app.</span>}
           </section>
-          <div className="foot"><span className="h">STAY</span>stay-hospitality.com{d.email ? ' · ' + d.email : ''}</div>
+          <div className="foot"><div className="lg"><StayLogo width={120} color={NAVY} /></div>stay-hospitality.com{d.email ? ' · ' + d.email : ''}</div>
         </div>
       </div>
 

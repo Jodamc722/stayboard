@@ -40,7 +40,45 @@ export function guestName(gb: any): string {
   return clean(s.guestName) || clean(gb?._building) || 'Your stay'
 }
 /** "Studio for 2 · Fort Lauderdale" (sections.guestSubtitle). Empty when not set. */
-export function guestSubtitle(gb: any): string { return clean(gb?.sections?.guestSubtitle) }
+/** The hero's second line: sections.guestSubtitle, else the book's cover subtitle in title case (Mia 12-11: never empty when we have one). */
+export function guestSubtitle(gb: any, fallback?: string): string {
+  const own = clean(gb?.sections?.guestSubtitle)
+  if (own) return own
+  const f = clean(fallback)
+  return f ? f.toLowerCase().replace(/(^|[\s·/-])([a-z])/g, (_m, a, b) => a + b.toUpperCase()) : ''
+}
+
+// ── Photos (Jon 12-11: "show the unit's photos"; Lucy + Mia rules) ──
+export type PhotoMeta = { url: string; category?: string; coverWorthy?: boolean; hasText?: boolean; collage?: boolean; quality?: number }
+const okPhoto = (p: any): p is PhotoMeta => !!p && typeof p.url === 'string' && /^https:\/\//i.test(p.url) && !p.hasText && !p.collage
+/** Row key → photo categories that may illustrate it. */
+export const ROW_PHOTO: Record<string, string[]> = { pool: ['pool'], beach: ['beach'], laundry: ['laundry', 'appliance', 'kitchen'], parking: ['exterior'] }
+/**
+ * cover: the assigned cover unless it has text or is a collage, else the best cover-worthy photo.
+ * strip: up to 6 more cover-worthy photos (best first, one per category before repeats); empty if fewer than 3.
+ * rows: one thumbnail per Good-to-know row whose category matches. entry: an exterior photo for Getting in step 1.
+ * Never a photo with hasText or collage.
+ */
+export function photoSet(s: any): { cover: string | null; strip: string[]; rows: Record<string, string>; entry: string | null } {
+  const meta: PhotoMeta[] = (Array.isArray(s?._photoMeta) ? s._photoMeta : []).filter(okPhoto)
+  const bad = new Set((Array.isArray(s?._photoMeta) ? s._photoMeta : []).filter((p: any) => p && typeof p.url === 'string' && (p.hasText || p.collage)).map((p: any) => p.url))
+  const best = (xs: PhotoMeta[]) => xs.slice().sort((a, b) => (b.quality || 0) - (a.quality || 0))
+  const assigned = typeof s?._photoAssign?.cover === 'string' && /^https:\/\//i.test(s._photoAssign.cover) && !bad.has(s._photoAssign.cover) ? s._photoAssign.cover : null
+  const worthy = best(meta.filter(p => p.coverWorthy))
+  const cover = assigned || (worthy[0] ? worthy[0].url : null)
+  const rest = worthy.filter(p => p.url !== cover)
+  const seen = new Set<string>(), first: PhotoMeta[] = [], again: PhotoMeta[] = []
+  for (const p of rest) { const c = p.category || 'other'; if (seen.has(c)) again.push(p); else { seen.add(c); first.push(p) } }
+  let strip = first.concat(again).slice(0, 6).map(p => p.url)
+  if (strip.length < 3) strip = []
+  const rows: Record<string, string> = {}
+  for (const [key, cats] of Object.entries(ROW_PHOTO)) {
+    for (const c of cats) { const hit = best(meta.filter(p => p.category === c))[0]; if (hit) { rows[key] = hit.url; break } }
+  }
+  const ext = best(meta.filter(p => p.category === 'exterior'))
+  const entry = (ext.find(p => p.url !== cover) || ext[0] || null)?.url || null
+  return { cover, strip, rows, entry }
+}
 
 export type Row = { key: string; label: string; text: string; map?: string }
 export const GOOD_KEYS: [string, string][] = [
