@@ -105,6 +105,9 @@ async function landUnitMonths(list: UnitMonth[], kind: 'live' | 'eom', source: s
       guesty_listing_id: id || 'name:' + u.listing.trim(), month: u.month, kind, unit_name: u.listing, building: ru?.building ?? null,
       nights_sold: u.nights_sold, check_ins: u.check_ins, gross_accom: u.gross_accom, net_accom: u.net_accom,
       gross_adr: u.gross_adr, net_adr: u.net_adr, gross_cleaning: u.gross_cleaning,
+      // fee_rev_mgmt ties to QB 4106 Revenue Management Fees (Dana 12-11), not the management fee (4109).
+      // mgmt_fee, net_cleaning and stay_revenue stay null until Eric confirms their rules.
+      other_revenue: u.fees.fee_rev_mgmt ?? null,
       nights_available: avail, occupancy: avail ? Math.round((u.nights_sold / avail) * 10000) / 10000 : null,
       as_of: today, raw: { source, reservations: u.reservations, fees: u.fees }, synced_at: new Date().toISOString(),
     })
