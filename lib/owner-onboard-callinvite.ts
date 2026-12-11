@@ -26,7 +26,7 @@ export async function sendCallInvite(r: OORecord, origin: string, by: string): P
   const t = (await readBooking()).types.find(x => x.slug === ONBOARDING_CALL && x.on)
   if (!t) return { ok: false, error: 'The Onboarding call booking link is switched off. Switch it on under Account, then send.', to }
   const s = await readOOSettings()
-  const gm = gmOf(r.custom.gm)
+  const gm = s.phone ? { ...gmOf(r.custom.gm), phone: s.phone } : gmOf(r.custom.gm)
   // signed by a person only when it leaves from that person's own mailbox; otherwise by the team
   const fromGm = !!s.replyTo && String(gm.email || '').toLowerCase() === s.replyTo.toLowerCase()
   const host = t.hostName || gm.name || 'your General Manager'

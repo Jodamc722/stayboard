@@ -85,7 +85,7 @@ export type GmailAttachment = {
 
 // Build the RFC822 message. HTML-only stays a single text/html part (unchanged wire shape). With
 // attachments we nest: multipart/mixed [ multipart/related [ html, inline images ], files... ].
-function buildRaw(opts0: { to: string[]; cc?: string[]; bcc?: string[]; subject: string; html: string; attachments?: GmailAttachment[]; inReplyTo?: string; references?: string }): string {
+function buildRaw(opts0: { to: string[]; cc?: string[]; bcc?: string[]; subject: string; html: string; text?: string; attachments?: GmailAttachment[]; inReplyTo?: string; references?: string }): string {
   // Each person once across To, Cc and Bcc (Jon, 2026-12-11), for every send and every draft.
   const opts = { ...opts0, ...dedupeRecipients(opts0.to, opts0.cc || [], opts0.bcc || []) }
   // A reply names the message it answers, so every mail program files it in the same conversation.
@@ -106,6 +106,14 @@ function buildRaw(opts0: { to: string[]; cc?: string[]; bcc?: string[]; subject:
     b64Wrapped(Buffer.from(opts.html, 'utf8'))
 
   if (!atts.length) {
+    // WITH A PLAIN-TEXT VERSION (the owner welcome, 2026-12-11): multipart/alternative [ text, html ], so a mail
+    // program that shows text gets a readable letter instead of stripped tags.
+    if (opts.text && opts.text.trim()) {
+      const altB = boundary('alt')
+      const textPart = `Content-Type: text/plain; charset="UTF-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n` + b64Wrapped(Buffer.from(opts.text, 'utf8'))
+      return headTo + headCc + headSubj + `MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary="${altB}"\r\n\r\n` +
+        `--${altB}\r\n` + textPart + `\r\n--${altB}\r\n` + htmlPart + `\r\n--${altB}--\r\n`
+    }
     // Base64-encode the HTML so accented characters survive intact.
     return headTo + headCc + headSubj + `MIME-Version: 1.0\r\n` + htmlPart
   }
@@ -176,13 +184,15 @@ export async function draftGmail(opts: {
   bcc?: string[]
   subject: string
   html: string
+  /** a plain-text version, sent as multipart/alternative (no attachments) */
+  text?: string
   attachments?: GmailAttachment[]
 }): Promise<{ ok: boolean; draftId?: string; error?: string }> {
   const { to, cc } = dedupeRecipients(opts.to, opts.cc || [], opts.bcc || [])
   if (!to.length && !cc.length) return { ok: false, error: 'no recipients' }
   const { token, error } = await accessTokenFor(opts.fromEmail)
   if (!token) return { ok: false, error }
-  const raw = buildRaw({ to, cc, bcc: opts.bcc, subject: opts.subject, html: opts.html, attachments: opts.attachments })
+  const raw = buildRaw({ to, cc, bcc: opts.bcc, subject: opts.subject, html: opts.html, text: opts.text, attachments: opts.attachments })
   try {
     const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/drafts', {
       method: 'POST',
@@ -305,6 +315,8 @@ export async function sendGmail(opts: {
   bcc?: string[]              // blind copies (delivered to; shown to nobody)
   subject: string
   html: string
+  /** a plain-text version, sent as multipart/alternative (no attachments) */
+  text?: string
   attachments?: GmailAttachment[]
   /** Which automation sent it, for email_log.source. Optional: without it the subject is read for a guess, as before. */
   source?: string
@@ -320,7 +332,7 @@ export async function sendGmail(opts: {
   if (!to.length && !cc.length) return { ok: false, error: 'no recipients' }
   const { token, error } = await accessTokenFor(opts.fromEmail)
   if (!token) return { ok: false, error }
-  const raw = buildRaw({ to, cc, bcc: opts.bcc, subject: opts.subject, html: opts.html, attachments: opts.attachments, inReplyTo: opts.inReplyTo, references: opts.references })
+  const raw = buildRaw({ to, cc, bcc: opts.bcc, subject: opts.subject, html: opts.html, text: opts.text, attachments: opts.attachments, inReplyTo: opts.inReplyTo, references: opts.references })
   try {
     let r: Response
     if (opts.largeUpload && raw.length > 1_000_000) {
