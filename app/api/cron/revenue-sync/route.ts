@@ -27,7 +27,7 @@ import {
   fetchFeed, fetchType, parseFeed, parseJson, rowKey, pick, num, bool, coverage, monthsBack,
   FEEDS_LIVE, FEEDS_REQUESTED, revenueAppConfig, type Feed, type Row,
 } from '@/lib/revenue-app'
-import { unitMonthsFromReservations, budgetRows, budgetYears, pnlLines, paceProjections, type UnitMonth } from '@/lib/drr-feeds'
+import { unitMonthsFromReservations, budgetRows, budgetYears, pnlLines, paceProjections, planDocKeys, type UnitMonth } from '@/lib/drr-feeds'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -116,6 +116,40 @@ async function syncBudget(today: string): Promise<FeedReport[]> {
     reps.push({ feed: 'budget', month: String(yr), status: 'ok', items: rows.length, ms: res.ms, http: res.status })
   }
   return reps
+}
+
+/** One DRR document stored whole in rev_feed_row (feed 'doc:<type>', month = its key, row_key 'doc'). Read-only GETs. */
+async function landDoc(type: string, key: string, doc: any) {
+  if (doc == null) return
+  const { error } = await supabaseAdmin().from('rev_feed_row').upsert({ feed: 'doc:' + type, month: key, row_key: 'doc', row_no: 0, row: doc, synced_at: new Date().toISOString() }, { onConflict: 'feed,month,row_key' })
+  if (error) throw new Error('rev_feed_row: ' + error.message)
+}
+
+/**
+ * PLAN DOCUMENTS for Data (Dana 12-11, Jon's 2027 EBITDA work): the live plan (pnl-assumptions), the list of locked
+ * budgets and forecast snaps (pnl-baselines), next year's locked budget when it exists, the newest forecast snap,
+ * and this year's QuickBooks actuals by year. Landed raw, no mapping yet. Reported as one status line, 'plan-docs'.
+ */
+async function syncPlanDocs(today: string): Promise<FeedReport> {
+  const y = Number(today.slice(0, 4))
+  const t0 = Date.now()
+  const got: string[] = [], miss: string[] = []
+  const one = async (type: string, key: string, params: Record<string, string> = {}) => {
+    const r = await fetchType(type, params)
+    if (!r.ok) { miss.push(type + (key ? ':' + key : '') + (r.missing ? '' : ' (' + r.status + ')')); return null }
+    const doc = parseJson(r)
+    if (doc == null) { miss.push(type + (key ? ':' + key : '') + ' (not JSON)'); return null }
+    await landDoc(type, key, doc); got.push(type + (key ? ':' + key : ''))
+    return doc
+  }
+  await one('pnl-assumptions', '')
+  const list = await one('pnl-baselines', '')
+  const keys = planDocKeys(list, y + 1)
+  if (keys.budget) await one('pnl-baseline', keys.budget, { key: keys.budget })
+  else miss.push('pnl-baseline:pnl-budget-' + (y + 1) + ' (not listed)')
+  if (keys.fcstSnap) await one('pnl-baseline', keys.fcstSnap, { key: keys.fcstSnap })
+  await one('qb-actuals-year', String(y), { year: String(y) })
+  return { feed: 'plan-docs' as Feed, status: got.length ? 'ok' : 'error', items: got.length, ms: Date.now() - t0, found: got, missing: miss, error: got.length ? undefined : 'no plan document came back' }
 }
 
 const GUEST_KEY = /^(guest|guest_name|guest_email|guest_phone|email|phone|phone_number)$/
@@ -239,6 +273,8 @@ async function run(req: NextRequest) {
   if (want('budget')) jobs.push(() => syncBudget(today))
   for (const f of ['pnl', 'projections', 'unit-roster', 'owner-map', 'building-config', 'official-prior', 'assumptions'] as Feed[]) if (want(f)) jobs.push(() => syncFeed(f, '', today))
 
+  // Last, so the feeds the boards read never wait on it.
+  if (want('plan-docs' as Feed)) jobs.push(() => syncPlanDocs(today))
   const reps: FeedReport[] = []
   const t0 = Date.now()
   for (const job of jobs) {
