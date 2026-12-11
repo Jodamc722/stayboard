@@ -155,14 +155,16 @@ async function send(req: NextRequest) {
     if (!me) return NextResponse.json({ error: 'sign in to test' }, { status: 401 })
     const out: any[] = []
     // ?test=1&only=GM sends just one variant — the GM morning is the slow one (KPI + labor engine).
-    const only = String(sp.get('only') || '').toLowerCase()
-    const pick = only ? ALL_VARIANTS.filter(v => v.toLowerCase() === only) : ALL_VARIANTS
+    // ?only=Miami,Broward works here too (split on commas like the real send).
+    const onlyT = String(sp.get('only') || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
+    const only = onlyT.length > 0
+    const pick = only ? ALL_VARIANTS.filter(v => onlyT.includes(v.toLowerCase())) : ALL_VARIANTS
     for (const v of pick) {
       const b = await build(v, langFor(cfg, v))
       const r = await sendGmail({ fromEmail, to: [me], subject: '[TEST] ' + b.subject, html: b.html, source: 'ops-brief' })
       out.push({ variant: v, subject: b.subject, counts: b.counts, sent: r.ok, error: r.error })
     }
-    if (!only || only === 'admin') {
+    if (!only || onlyT.includes('admin')) {
       try {
         const b = await buildAdminBrief()
         const r = await sendGmail({ fromEmail, to: [me], subject: '[TEST] ' + b.subject, html: b.html, source: 'ops-brief' })

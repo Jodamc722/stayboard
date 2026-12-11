@@ -17,7 +17,11 @@ import { getNoService, skipsInspectionsIn } from '@/lib/no-service'
 import { getShifts, nameMatches } from '@/lib/homebase'
 import { translator, type BriefLang } from '@/lib/brief-lang'
 import { cleanText } from '@/lib/api-v1-text'
-import { recapSection, recapTaskIds, dayBefore, type RecapRow } from './field-recap'
+import { getSetting } from '@/lib/app-settings'
+import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from '@/lib/clean-rates'
+import { recapSection, recapTaskIds, dayBefore, noCodes, type RecapRow } from './field-recap'
+import { inputsOf, techOrder, cleanOrder, runNotesFor, type Stop } from './game-plan'
+import { renderPlan, planSubject, pickDoFirst, doFirstUnits, runOf, doFirstIndex, short, clip, dropMasked, hourOf, type DoFirst, type OneLine, type CleanCard, type OtherCard, type PlanModel } from './game-plan-v2'
 import { guestsToKnow, guestTags, isGuestToKnow, type GuestFlag } from './guests'
 import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, dayShape, footer, fit, pill, cleanTitle, crewOf, unitShort, personName, crewNote, isOfficeLike, type Line, cleanOverview } from './ui'
 
@@ -46,6 +50,25 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // YESTERDAY, WHAT NEEDS FOLLOW-UP (Jon, 2026-12-10): the supervisor recap the Recap agent writes each night.
   // Items whose Breezeway task closed overnight drop off. No row → no section.
   const recapRow = await Promise.resolve(supabaseAdmin().from('field_run_recaps').select('followups,done,coming,note').eq('market', market).eq('day', dayBefore(today)).maybeSingle()).then(r => (r.data || null) as RecapRow | null).catch(() => null)
+  // GAME PLAN INPUTS (migration 205): the agents' sections for today. Optional: none → built from the board alone.
+  // Clean-labor KPI (Jon 12-11 "KPI hours per person"): the P&L labor cost of each clean ÷ pay per hour (lib/clean-rates),
+  // the same KPI the labor report and the scheduler read. Owner-cleaned and outsourced buildings carry no crew hours.
+  const [kpiListings, kpiSaved] = await Promise.all([
+    Promise.resolve(supabaseAdmin().from('guesty_listings').select('id,nickname,title,building,bedrooms').limit(1000)).then(r => (r.data || []) as any[], () => [] as any[]), // one row per listing
+    getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null),
+  ])
+  const kpiRates = resolveCleanRates(kpiSaved)
+  const kpiListing: Record<string, any> = {}
+  for (const l of kpiListings) kpiListing[str(l.id)] = l
+  // Only REV cleans count (Jon 12-11 "scheduling is based on rev", lib/rev-clean): owner stays, $0 and unlinked cleans are 0 h.
+  const kpiHoursOf = (c: { lid: string; unit: string; rev?: boolean }): number => {
+    if (c.rev !== true) return 0
+    const l = kpiListing[str(c.lid)], beds = l && l.bedrooms != null ? Number(l.bedrooms) : NaN
+    const pc = priceClean(kpiRates, { building: l?.building, name: l ? str(l.nickname || l.title || c.unit) : str(c.unit), bedrooms: Number.isFinite(beds) ? beds : null, market })
+    return pc.source === 'none' || pc.outsourced || pc.ownerCleans ? 0 : pc.hours
+  }
+  const inputRows = await Promise.resolve(supabaseAdmin().from('field_run_inputs').select('section,agent,items').eq('market', market).eq('day', today).limit(40)).then(r => (r.data || []) as any[]).catch(() => [] as any[])
+  const inputs = inputsOf(inputRows, (x: string) => noCodes(String(cleanText(x) ?? '')))
   const recapIds = recapTaskIds(recapRow)
   const recapStatus: Record<string, string> = {}
   if (recapIds.length) {
@@ -72,7 +95,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const schedHint = sched?.passcode_hint ? '…' + str(sched.passcode_hint).replace(/•/g, '') : null
 
   // ---- the facts -----------------------------------------------------------------------------
-  type Clean = { unit: string; lid: string; assignee: string; lead: string; state: string; sameDayArrival: boolean }
+  type Clean = { unit: string; lid: string; assignee: string; lead: string; state: string; sameDayArrival: boolean; rev?: boolean }
   type Other = { unit: string; lid: string; assignee: string; lead: string; task: string; dept: string; state: string; late?: number }
   const cleans = d.cleans as Clean[]
   const other = d.hkOther as Other[]
@@ -281,26 +304,174 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // cleaner. Inspections, the hour-by-hour, arrivals and other work stay on the board.
   // Same day, second pass: guests to know, inspections and supervisor tasks are back, short. The
   // hour-by-hour, the full arrivals list and the maintenance board stay on the live board.
-  // FALLBACK (Team Briefs, 2026-12-11): Jon found the Game Plan layout hard to read, so this restores the
-  // Field Run body as it was before #239 while v2 is redesigned. Kept from #239: the market filter on guest
-  // issues (lib/glitch-market), today's-only inspection count in the headline, the 4 PM line to Karla (in the clock, which this layout leaves to the board), and the
-  // yesterday recap. The agents' field_run_inputs are not shown in this layout.
-  void steps; void arrivalsTable; void walkIns
-  const parts = [
-    { html: masthead(A, pick('Field Run', 'Ruta del día') + ' — ' + market, pick('Field coordinator', 'Coordinador de campo'), niceDay(today)) },
-    { html: headline(A, head, links) },
-    { html: recapHtml, optional: true },
-    { html: prioNumbered.length ? section(pick('Top priorities — in order', 'Prioridades — en orden'), prioNumbered, { cap: 8, accent: A, more: pick('on the board', 'en el tablero') }) : block(pick('Top priorities', 'Prioridades'), `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${t('Nothing on fire.')}</span> <span style="${T.muted}">${pick('Run the list, keep 4pm in sight.', 'Siga la lista, con las 4pm en mente.')}</span></p>`, A) },
-    { html: guests.todayLines.length ? section(pick('VIPs, big bookings and owners — today', 'VIP, reservas grandes y propietarios — hoy'), guests.todayLines, { cap: 8, accent: A }) : '', optional: true },
-    { html: guests.aheadLines.length ? section(pick(`Coming up — next ${(d as any).lookaheadDays || 7} days`, `Próximos ${(d as any).lookaheadDays || 7} días`), guests.aheadLines, { cap: 6, accent: A, more: pick('on the board', 'en el tablero') }) : '', optional: true },
-    { html: block(pick('Departure cleans — by cleaner, same-day turns first', 'Limpiezas de salida — por persona, primero los del mismo día'), cleansTable, A, cleans.length) },
-    { html: inspLines.length ? section(pick('Inspections — pending', 'Inspecciones — pendientes'), inspLines, { cap: 8, accent: A, more: pick('on the board', 'en el tablero') }) : '', optional: true },
-    { html: otherBlocks.length ? block(pick('Supervisor tasks', 'Tareas de supervisión'), otherBlocks.join(''), A) : '', optional: true },
-    // SCORECARDS (Jon, 2026-11-20): a link in the footer only. The Field Runs were just cut down at his request, so nothing else is added.
-    { html: footer(pick('All arrivals and the maintenance board are on the live board. Confirm access before entering any unit.', 'Todas las llegadas y el mantenimiento están en el tablero en vivo. Confirme acceso antes de entrar a una unidad.') + `<br><a href="${APP_URL}/scoreboard?team=housekeeping" style="color:#6b7280">${pick('Scorecards', 'Marcadores')}</a><br>` + pick('Field Run · every morning at 7', 'Ruta del día · cada mañana a las 7')) },
-  ]
-  const { html } = fit(parts, 80_000)
-  // PLAIN SUBJECTS (Jon, 2026-11-05): the brief, the market, the day, two numbers.
-  const subject = `${pick('Field Run', 'Ruta del día')} · ${market} · ${niceDay(today)} · ${cleans.length} ${cleans.length === 1 ? t('clean') : t('cleans')} · ${unassigned.length} ${pick('unassigned', 'sin asignar')}`
-  return { subject, html, words: words(html), counts: { cleans: cleans.length, sameDay: sameDay.length, unassigned: unassigned.length, arrivals: arrivals.length, departures: departures.length, priorities: prio.length, inspections: inspToday, vip: vipArr.length } }
+  void arrivalsTable; void walkIns; void cleansTable; void otherBlocks; void steps; void recapHtml; void prioNumbered; void head; void links
+  // ==== MORNING PLAN, Option A "Command card" (Jon picked it 2026-12-10 9:20 PM ET; the 239 layout was "not useful,
+  // hard to see"). Same data, phone-first layout: lib/briefs/game-plan-v2 (rules + render), spec and template in
+  // /mnt/project-files/team-briefs/ (game-plan-v2-spec.md FINAL, redesign/options/broward-option-A-command-card.html).
+  const rd = (x: any) => dropMasked(noCodes(String(cleanText(str(x)) ?? '')))
+  const arrLids = new Set<string>(arrivals.map(a => str(a.listingId)))
+  const vacantLids = new Set<string>(((sheet.vacants || []) as any[]).map(v => str(v.listingId)))
+  const glitchLids = new Set<string>(glitches.map(g => str(g.listingId)).filter(Boolean))
+  const maintOpen = other.filter(o => o.dept === 'maintenance' && o.state !== 'done')
+  const maintLids = new Set<string>(maintOpen.map(o => o.lid))
+  const units = (xs: string[], n = 2) => xs.slice(0, n).join(' + ') + (xs.length > n ? ` +${xs.length - n}` : '')
+  const YOU = pick('You', 'Tú')
+
+  // ---- DO FIRST: 239's ranking (cleans with no one, then the agents' items, then what is broken), 3 at most ----
+  const arrTag = (lid: string) => { const h = hourOf(timeOf(lid)); return `GUEST ARRIVES ${h} · LLEGA ${h}` }
+  const SAFE = /safety|seguridad|⚠|leak|fuga|lock|cerradura|fire|fuego|gas|smoke|humo|electric/i
+  const cands: DoFirst[] = []
+  if (unassigned.length) {
+    const u = unassigned.slice().sort((a, b) => (b.sameDayArrival ? 1 : 0) - (a.sameDayArrival ? 1 : 0)).map(c => unitShort(c.unit))
+    cands.push({ unit: units(u), tag: 'NO CLEANER · SIN ASIGNAR', action: unassigned.length === 1 ? pick('Give this clean a cleaner.', 'Asignar esta limpieza.') : pick(`Give ${unassigned.length} cleans a cleaner.`, `Asignar ${unassigned.length} limpiezas.`), who: YOU, time: '8:00 AM', tone: unassigned.some(c => c.sameDayArrival) ? 'red' : 'amber' })
+  }
+  for (const x of inputs.decide) {
+    const lab = str(x.label)
+    const safety = SAFE.test(lab + ' ' + x.text)
+    const owner = /owner|vip|propiet|dueñ/i.test(lab + ' ' + x.text)
+    cands.push({ unit: x.unit || short(lab || pick('Today', 'Hoy'), 3), tag: safety ? '⚠️ SAFETY · SEGURIDAD' : owner ? 'OWNER · DUEÑO' : 'TODAY · HOY', action: clip(rd(x.text)), who: x.person, time: x.when, fix: safety, tone: safety || /risk|riesgo/i.test(lab) ? 'red' : owner ? 'blue' : 'amber' })
+  }
+  for (const e of exceptions) {
+    if (ALREADY.test(str(e.kind) + ' ' + str(e.detail))) continue
+    const lab = excLabel(e)
+    if (lab === pick('GUEST IN UNIT', 'HUÉSPED DENTRO')) continue
+    const noClean = lab === pick('NO CLEAN BOOKED', 'SIN LIMPIEZA')
+    cands.push({ unit: unitShort(str(e.unit)), tag: noClean ? 'NO CLEAN BOOKED · SIN LIMPIEZA' : 'CHECK · REVISAR', action: noClean ? pick('Book a clean before the guest arrives.', 'Programar limpieza antes del huésped.') : clip(rd(e.action || e.detail)), tone: noClean ? 'red' : 'amber' })
+  }
+  if (inHouse.length) cands.push({ unit: units(inHouse), tag: 'GUEST INSIDE · HUÉSPED DENTRO', action: pick('Message the guest before anyone enters.', 'Avisar al huésped antes de entrar.'), tone: 'amber' })
+  for (const o of lateWork.slice(0, 4)) cands.push({ unit: unitShort(o.unit), tag: arrLids.has(o.lid) ? arrTag(o.lid) : 'LATE · ATRASADO', action: `${clip(rd(cleanTitle(o.task, lang)), 70)} · ${o.late} ${o.late === 1 ? pick('day late', 'día tarde') : pick('days late', 'días tarde')}`, who: /UNASSIGNED/.test(o.assignee) ? YOU : personName(first(o.lead || o.assignee)), tone: arrLids.has(o.lid) ? 'red' : 'amber' })
+  // Guests in house with an open problem fold in here (239's own section is gone): arrivals today first.
+  for (const g of glitches.slice().sort((a, b) => (arrLids.has(str(b.listingId)) ? 1 : 0) - (arrLids.has(str(a.listingId)) ? 1 : 0))) {
+    const lid = str(g.listingId)
+    const safety = SAFE.test(str(g.overview))
+    const tech = maintOpen.find(o => o.lid === lid && !/UNASSIGNED/.test(o.assignee))
+    cands.push({ unit: unitShort(str(g.unit)), tag: safety ? '⚠️ SAFETY · SEGURIDAD' : arrLids.has(lid) ? arrTag(lid) : 'GUEST ISSUE · PROBLEMA', action: clip(rd(cleanOverview(g.overview))) || pick('Fix the open guest issue.', 'Resolver el problema del huésped.'), fix: true, who: tech ? personName(first(tech.lead || tech.assignee)) : undefined, time: arrLids.has(lid) ? pick('before', 'antes de') + ' ' + hourOf(timeOf(lid)) : undefined, tone: safety || arrLids.has(lid) || !vacantLids.has(lid) ? 'red' : 'amber' })
+  }
+  for (const a of vipArr) {
+    const lid = str(a.listingId)
+    const insp = autoInsp.find(i => str(i.listing_id) === lid)
+    const owner = str(a.ownerFlag) === 'owner booking'
+    cands.push({ unit: unitShort(str(a.unit)), tag: owner ? 'OWNER · DUEÑO' : 'VIP', action: owner ? pick('Check before owner arrives.', 'Revisar antes del propietario.') : pick('Check before VIP guest arrives.', 'Revisar antes del huésped VIP.'), who: insp?.assignees?.length ? personName(first(insp.assignees[0])) : YOU, time: hourOf(timeOf(lid)), tone: 'blue' })
+  }
+  // Safety first, then arrivals at risk, then the rest, keeping 239's order inside each.
+  const rankDo = (d: DoFirst) => /SAFETY/.test(d.tag) ? 0 : d.tone === 'red' ? 1 : d.tone === 'blue' ? 2 : 3
+  // Red is for Safety only (Mia 12-11): arrivals at risk keep their rank but show amber, like "No cleaner".
+  const doFirst = pickDoFirst(cands.map((c, i) => ({ c, i })).sort((a, b) => rankDo(a.c) - rankDo(b.c) || a.i - b.i).map(x => x.c), 3)
+    .map(d => ({ ...d, tone: (/SAFETY/.test(d.tag) ? 'red' : d.tone === 'red' ? 'amber' : d.tone) as DoFirst['tone'] }))
+  const firstUnits = doFirstUnits(doFirst)
+  const firstIdx = doFirstIndex(doFirst)
+
+  // ---- FROM YESTERDAY: the supervisor recap's open follow-ups not already in DO FIRST ----
+  const yesterday: OneLine[] = []
+  for (const x of ((recapRow?.followups || []) as any[])) {
+    if (!x || typeof x.text !== 'string') continue
+    const st = x.bw_task_id != null ? recapStatus[str(x.bw_task_id).trim()] : ''
+    if (st && /complet|finish|close|done|cancel/i.test(st)) continue
+    const u = rd(x.unit).slice(0, 40)
+    if (u && firstUnits.has(u.toLowerCase())) continue
+    yesterday.push({ lead: u || pick('Team', 'Equipo'), text: short(rd(x.text), 9), who: rd(x.who || x.person).slice(0, 30) || undefined })
+    if (yesterday.length >= 5) break
+  }
+
+  // ---- CLEANS: a numbered table per cleaner, ⚡ first; MAINTENANCE & OTHERS: one run line per person ----
+  const notes = inputs.run
+  const used = new Set<any>()
+  const noteFor = (n: string, fallback = '') => { const ns = runNotesFor(n, notes); ns.forEach(x => used.add(x)); return ns[0] ? short((ns[0].unit ? ns[0].unit + ': ' : '') + ns[0].text, 10) : fallback }
+  const CAP = 40 // no practical cap: rows past the ⚡ ones fold into one line (Mia 12-11)
+  const cleanCards: CleanCard[] = []
+  // "Mirian + Beatriz" is 2 people (2 shifts); "Palm Beach · Leana, Diana, Opal Works" is 3.
+  const peopleIn = (name: string) => { const nm = name.includes(' · ') ? name.split(' · ').slice(1).join(' · ') : name; return Math.max(1, nm.split(/\s*(?:\+|,|&|\by\b|\band\b)\s*/i).filter(x => x.trim()).length) }
+  const cleanCard = (name: string, list: Clean[], note = '', flag = false) => {
+    const rows = cleanOrder(list.map(c => ({ unit: unitShort(c.unit), hot: c.sameDayArrival && c.state !== 'done', done: c.state === 'done', lid: c.lid } as Stop & { lid: string }))).filter(s => !s.done)
+      .map(s => ({ unit: s.unit, hot: !!s.hot, time: s.hot ? timeOf((s as any).lid) : undefined }))
+    if (!rows.length) return
+    const hours = Math.round(list.reduce((a, c) => a + kpiHoursOf(c), 0) * 100) / 100
+    const people = flag ? 0 : peopleIn(name)
+    cleanCards.push({ name, rows: rows.slice(0, CAP), more: Math.max(0, rows.length - CAP), note: noteFor(name, note) || undefined, flag: flag || undefined, hours, cap: people ? people * kpiRates.shiftHours : undefined })
+  }
+  if (unassigned.length) cleanCard(pick('No cleaner yet · Sin asignar', 'Sin asignar · No cleaner yet'), unassigned, '', true)
+  for (const n of personOrder) {
+    const off = onShift.size && !shiftOf(n) && !isTech(n) && !/superv|inspect/.test(dept(n)) && !isOffice(n) ? pick('Not on the schedule: confirm.', 'No está en el horario: confirmar.') : ''
+    cleanCard(n, cleansByPerson[n], off)
+  }
+  const others: OtherCard[] = []
+  const addOther = (name: string, role: string, stops: { unit: string; what?: string }[], note = '', flag = false) => { const r = runOf(stops, firstUnits, 5, firstIdx); others.push({ name, role, stops: r.stops, more: r.more, note: noteFor(name, note) || undefined, flag: flag || undefined }) }
+  // strips, runners and other housekeeping work (people with no cleans)
+  for (const n of Object.keys(byPerson).filter(n => !/superv|inspect/.test(dept(n)) && !cleansByPerson[n]).sort()) {
+    const jobs = byPerson[n]
+    addOther(n, jobs.some(o => /strip|linen|s[aá]bana|runner|laundry|lavander/i.test(o.task)) ? 'Strip beds / Quitar sábanas' : 'Tasks / Tareas', jobs.map(o => ({ unit: unitShort(o.unit) })))
+  }
+  // maintenance, in the order the guest feels it
+  const techBy: Record<string, Stop[]> = {}
+  const techNone: Stop[] = []
+  for (const o of maintOpen) {
+    const stop: Stop = { unit: unitShort(o.unit), what: (w => /^[A-Z][a-z]/.test(w) ? w.charAt(0).toLowerCase() + w.slice(1) : w)(clip(rd(cleanTitle(o.task, lang)), 40)), guestIn: !vacantLids.has(o.lid), arrivalToday: arrLids.has(o.lid), late: o.late || 0, guestReported: !!(o as any).guestReported, hot: arrLids.has(o.lid) }
+    if (/UNASSIGNED/.test(o.assignee)) { techNone.push(stop); continue }
+    const n = personName(first(o.lead || o.assignee))
+    ;(techBy[n] = techBy[n] || []).push(stop)
+  }
+  for (const n of Object.keys(techBy).sort()) addOther(n, 'Maintenance / Mantenimiento', techOrder(techBy[n]))
+  if (techNone.length) addOther(pick('No tech yet', 'Sin técnico'), 'Maintenance / Mantenimiento', techOrder(techNone), '', true)
+  // supervisors and inspectors: today's arrival checks and their board jobs
+  const inspBy: Record<string, { unit: string; what?: string }[]> = {}
+  for (const i of autoInsp.filter(i => str(i.check_in) <= today)) for (const n of (i.assignees?.length ? i.assignees : [])) (inspBy[personName(first(n))] = inspBy[personName(first(n))] || []).push({ unit: unitShort(str(i.unit_name)) })
+  for (const n of Object.keys(byPerson).filter(n => /superv|inspect/.test(dept(n)))) for (const o of byPerson[n]) (inspBy[n] = inspBy[n] || []).push({ unit: unitShort(o.unit) })
+  for (const n of Object.keys(inspBy).sort()) addOther(n, /superv/.test(dept(n)) ? 'Supervisor / Supervisión' : 'Check before guest / Revisar', inspBy[n])
+  // agent notes for someone with no stops on the board (the market manager's own errands): "You / Tú" last
+  const loose = notes.filter(x => !used.has(x))
+  const looseBy: Record<string, typeof loose> = {}
+  for (const x of loose) (looseBy[x.person || YOU] = looseBy[x.person || YOU] || []).push(x)
+  for (const who of Object.keys(looseBy)) {
+    const xs = looseBy[who]
+    const r = runOf(xs.map(x => ({ unit: x.unit || short(x.text, 4) })), firstUnits, 5, firstIdx)
+    others.push({ name: who, role: 'You / Tú', stops: r.stops, more: r.more })
+  }
+
+  // ---- COMING UP: 3 lines, "Day · action" ----
+  // Always lead with the day (Mia 12-11); the unit goes in the text.
+  const soon = pick('Soon', 'Pronto')
+  const coming: OneLine[] = inputs.week.slice(0, 3).map(x => ({ lead: x.when || soon, text: short((x.unit ? x.unit + ': ' : '') + x.text, 9), who: x.person }))
+  for (const x of ((recapRow?.coming || []) as any[])) { if (coming.length >= 3) break; if (x && typeof x.text === 'string') { const u = rd(x.unit).slice(0, 40); coming.push({ lead: soon, text: short((u ? u + ': ' : '') + rd(x.text), 9) }) } }
+
+  // ---- tiles, day, subject, render ----
+  const fixLids = new Set<string>(Array.from(arrLids).filter(l => maintLids.has(l) || glitchLids.has(l)))
+  // "fix today" agrees with DO FIRST (Mia 12-11): arrival units with a repair or guest issue, plus every fix in DO FIRST, by unit.
+  const fixUnits = new Set<string>(doFirstUnits(doFirst.filter(d => d.fix)))
+  for (const o of maintOpen) if (fixLids.has(o.lid)) fixUnits.add(unitShort(o.unit).toLowerCase())
+  for (const g of glitches) if (fixLids.has(str(g.listingId))) fixUnits.add(unitShort(str(g.unit)).toLowerCase())
+  const dt = new Date(today + 'T12:00:00Z')
+  const ES_D = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'], ES_M = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+  const EN_D = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], EN_M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  const wd = dt.getUTCDay(), dd = dt.getUTCDate(), mm = dt.getUTCMonth()
+  const model: PlanModel = {
+    market, dayEs: `${ES_D[wd]} ${dd} ${ES_M[mm]}`, dayEn: `${EN_D[wd]} ${EN_M[mm]} ${dd}`,
+    kpi: (() => {
+      // TEAM KPI (Jon 12-11): planned hours vs the team working today. The team is today's Homebase housekeeping shifts
+      // for this market's people when Homebase has them, else the distinct cleaners on today's Breezeway cleans.
+      const hours = Math.round(cleans.reduce((a, c) => a + kpiHoursOf(c), 0) * 10) / 10
+      const unassignedHours = Math.round(unassigned.reduce((a, c) => a + kpiHoursOf(c), 0) * 10) / 10
+      if (!(hours > 0)) return undefined
+      const bwCleaners = new Set<string>()
+      for (const c of cleans) if (c.rev === true && !/UNASSIGNED/.test(c.assignee)) for (const n of str(c.assignee).split(/\s*,\s*/)) if (n.trim()) bwCleaners.add(personName(first(n.trim())).toLowerCase())
+      const roster = Object.keys(deptMap).filter(n => /housekeep|clean/i.test(dept(n)))
+      const hbNames = new Set<string>()
+      for (const sh of shiftsRes as any[]) {
+        if (sh.open || !sh.startAt) continue
+        if (!/housekeep|clean|limpie|turnover/i.test(str(sh.department) + ' ' + str(sh.role))) continue
+        if (roster.some(r => nameMatches(str(sh.name), r)) || Array.from(bwCleaners).some(b => nameMatches(str(sh.name), b))) hbNames.add(str(sh.name).toLowerCase())
+      }
+      // Context only: non-rev cleans plus strips, inspections, laundry and maintenance on today's board.
+      const otherTracked = cleans.filter(c => c.rev !== true).length + other.length
+      const fromHb = hbNames.size > 0
+      const people = fromHb ? hbNames.size : bwCleaners.size
+      if (!people) return { hours, people: 0, unassignedHours: unassignedHours || undefined, otherTracked, shiftHours: kpiRates.shiftHours, source: pick('No cleaners scheduled or assigned yet.', 'Sin limpiadores programados ni asignados.') }
+      return { hours, people, unassignedHours: unassignedHours || undefined, otherTracked, shiftHours: kpiRates.shiftHours,
+        source: fromHb ? pick('Team = today\'s Homebase housekeeping shifts. Hours = P&L clean KPI ÷ $' + kpiRates.payPerHour + '/h, rev cleans only.', 'Equipo = turnos de hoy en Homebase.') : pick('Team = cleaners on today\'s Breezeway cleans (no Homebase shifts). Hours = P&L clean KPI ÷ $' + kpiRates.payPerHour + '/h, rev cleans only.', 'Equipo = limpiadores en Breezeway hoy (sin turnos en Homebase).') }
+    })(),
+    lang, tiles: { fixToday: fixUnits.size, hot: sameDay.length, cleans: cleans.length, unassigned: unassigned.length },
+    doFirst, cleans: cleanCards, others, yesterday, coming, preheader: doFirst[0] ? `${doFirst[0].unit}: ${doFirst[0].action}${doFirst[0].who ? ` (${doFirst[0].who}${doFirst[0].time ? ', ' + doFirst[0].time : ''})` : ''}` : undefined, boardUrl: `${APP_URL}/day?market=${encodeURIComponent(market)}`,
+  }
+  const html = renderPlan(model, esc)
+  const subject = planSubject(model, lang === 'es' ? `${ES_D[wd].slice(0, 3)} ${dd}` : `${EN_D[wd]} ${dd}`)
+  return { subject, html, words: words(html), counts: { cleans: cleans.length, sameDay: sameDay.length, unassigned: unassigned.length, arrivals: arrivals.length, departures: departures.length, priorities: doFirst.length, inspections: inspToday, vip: vipArr.length, fixToday: fixUnits.size } }
 }
