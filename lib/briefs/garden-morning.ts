@@ -22,9 +22,10 @@ export async function loadGardenModel(): Promise<{ model: GardenModel; syncAt: s
   const plan = await hkPlan()
   const today = plan.today
   const tomorrow = addDays(today, 1)
-  const [planTom, roomsQ, resQ, outQ, blocksQ, audit] = await Promise.all([
+  const [planTom, roomsQ, virtQ, resQ, outQ, blocksQ, audit] = await Promise.all([
     hkPlan(tomorrow),
     db.from('garden_rooms').select('id,name,status,blocked').or('raw->>isVirtual.is.null,raw->>isVirtual.eq.false').limit(1000),
+    db.from('garden_rooms').select('id,name').eq('raw->>isVirtual', 'true').limit(1000),
     db.from('garden_reservations').select('id,guest_name,check_in,check_out,status,room_ids,adults,children').gte('check_in', today).lte('check_in', tomorrow).limit(2000),
     db.from('garden_reservations').select('id,guest_name,check_in,check_out,status,room_ids,adults,children').eq('check_out', today).lt('check_in', today).limit(2000),
     Promise.resolve(db.from('garden_room_blocks').select('room_ids,kind,reason,start_date,end_date').lte('start_date', today)).then(r => (r.data || []) as any[], () => [] as any[]),
@@ -37,6 +38,7 @@ export async function loadGardenModel(): Promise<{ model: GardenModel; syncAt: s
     today, tomorrow,
     rows: plan.rows.map(toRow), tomorrowRows: planTom.rows.map(toRow),
     reservations: [...((resQ.data || []) as any[]), ...((outQ.data || []) as any[])], blocks: blocksQ, roomName, physical: new Set(rooms.map(r => s(r.id))),
+    virtualName: Object.fromEntries(((virtQ.data || []) as any[]).map(v => [s(v.id), s(v.name)])),
     extraOos: rooms.filter(r => r.blocked || (r.status && r.status !== 'active')).map(r => s(r.id)),
     doubles: (audit?.items || []).filter(i => i.kind === 'double').map(i => ({ room: i.room, from: i.from, to: i.to, kind: i.kind })),
     stayoverSkipped: plan.summary.stayover.skip,
@@ -48,17 +50,18 @@ export async function loadGardenModel(): Promise<{ model: GardenModel; syncAt: s
 export function renderGarden(model: GardenModel, syncAt: string | null = null): { subject: string; html: string } {
   const c = model.counts
   const n = (x: number, one: string, many: string) => `<b>${x}</b> ${x === 1 ? one : many}`
-  const head = [
-    n(c.arrivals, 'arrival', 'arrivals'), n(c.departures, 'departure', 'departures'),
-    c.turns ? `<b style="${T.red}">${c.turns} same-day ${c.turns === 1 ? 'turn' : 'turns'}</b>` : n(0, 'same-day turn', 'same-day turns'),
-    n(c.stayovers, 'stayover', 'stayovers'),
-    c.oos ? `<b style="${T.amber}">${c.oos} out of service</b>` : n(0, 'out of service', 'out of service'),
+  // TWO LINES (Team Briefs, PR 254): counts, then the flags as coloured words.
+  const counts = [n(c.arrivals, 'arrival', 'arrivals'), n(c.departures, 'departure', 'departures'), n(c.stayovers, 'stayover', 'stayovers')].join(' · ')
+  const flags = [
+    c.turns ? `<b style="${T.red}">${c.turns} same-day ${c.turns === 1 ? 'turn' : 'turns'}</b>` : '',
     c.noRoom ? `<b style="${T.red}">${c.noRoom} ${c.noRoom === 1 ? 'arrival' : 'arrivals'} with no room</b>` : `<span style="${T.green}">every arrival has a room</span>`,
-  ].join(' · ')
+    c.oos ? `<b style="${T.amber}">${c.oos} out of service</b>` : '',
+  ].filter(Boolean).join(' · ')
+  const head = counts + (flags ? `<br><span style="font-size:15px">${flags}</span>` : '')
 
   const fix: Line[] = model.fixFirst.map((f, i) => ({
     tone: f.kind === 'oos' ? 'amber' : 'red',
-    html: `<span style="display:inline-block;min-width:18px;font-weight:700">${i + 1}</span> ${pill(f.kind === 'noroom' ? 'NO ROOM' : f.kind === 'double' ? 'DOUBLE BOOKED' : 'OUT OF SERVICE', f.kind === 'oos' ? 'amber' : 'red')} <b>${esc(f.room)}</b> — ${esc(f.fact)}`,
+    html: `<span style="display:inline-block;min-width:18px;font-weight:700">${i + 1}</span> ${pill(f.kind === 'noroom' ? 'NO ROOM' : f.kind === 'double' ? 'DOUBLE BOOKED' : 'OUT OF SERVICE', f.kind === 'oos' ? 'amber' : 'red')} ${f.room ? `<b>${esc(f.room)}</b> — ` : ''}${esc(f.fact)}`,
     sub: esc(f.next),
   }))
 
@@ -75,7 +78,7 @@ export function renderGarden(model: GardenModel, syncAt: string | null = null): 
   const turnsHtml = (c.turns ? `<p style="margin:4px 0 0;font-size:12.5px;${T.red}">Same-day turns · ${c.turns}</p><table width="100%" cellspacing="0" cellpadding="0">${groupRows('turn')}</table>` : '')
     + (c.checkouts ? `<p style="margin:12px 0 0;font-size:12.5px;font-weight:700">Checkouts, no arrival · ${c.checkouts}</p><table width="100%" cellspacing="0" cellpadding="0">${groupRows('checkout')}</table>` : '')
     + (c.virtualOut ? `<p style="margin:12px 0 0;font-size:12.5px"><b style="${T.amber}">Checkouts on a virtual room · ${c.virtualOut}</b> <span style="${T.muted}">— Cloudbeds doesn't say which room; find it before the crew goes up</span></p><p style="margin:4px 0 0;font-size:12.5px">${model.virtualOut.map(esc).join(', ')}</p>` : '')
-    + `<p style="margin:10px 0 0;font-size:12.5px;${T.muted}"><b>${c.stayovers}</b> ${c.stayovers === 1 ? 'stayover' : 'stayovers'} in house${c.stayoversSkipped ? ` · ${c.stayoversSkipped} not to service (do not disturb or no housekeeping)` : ''}.</p>`
+    + `<p style="margin:10px 0 0;font-size:12.5px;${T.muted}"><b>${c.stayovers}</b> ${c.stayovers === 1 ? 'stayover' : 'stayovers'} in house${c.stayoversSkipped ? ` · ${c.stayoversSkipped} skip service today (DND or no HK)` : ''}.</p>`
 
   const oosLines: Line[] = model.oos.map(o => ({ tone: 'none', html: `<b>${esc(o.room)}</b> · ${esc(o.reason)} · <span style="${T.muted}">${o.until === 'no end date' ? 'no end date' : 'until ' + esc(o.until)}</span>` }))
   const tom = model.tomorrow

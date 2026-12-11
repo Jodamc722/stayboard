@@ -38,13 +38,37 @@ export const firstName = (n: any) => { const w = s(n).trim().split(/\s+/)[0] || 
  * and bare channel names like "AIRBNB" are the calendar link holding a Guesty or channel booking). Those are
  * left out of Out of service and never printed (they carry guest names and booking codes).
  */
-export const isBookingHold = (b: { reason?: any; kind?: any }) => /^\s*lighthouse link\b/i.test(s(b.reason)) || /^\s*(airbnb\d?|vrbo|homeaway|booking(\.com)?|expedia|guesty|hoteltonight|direct)\s*$/i.test(s(b.reason))
+export const isBookingHold = (b: { reason?: any; kind?: any }) => {
+  const r = s(b.reason)
+  // "Lighthouse link · Guesty block …" is a real Guesty block mirrored (Adam, 12-11: 2205 "Emergency out of order").
+  if (/^\s*lighthouse link\b/i.test(r)) return !/guesty block/i.test(r)
+  return /^\s*(airbnb\d?|vrbo|homeaway|booking(\.com)?|expedia|guesty|hoteltonight|direct)\s*$/i.test(r)
+}
 export const partyOf = (adults: any, children: any) => `${Number(adults) || 0}${Number(children) ? '+' + Number(children) : ''}`
 /** "Dec 20" from YYYY-MM-DD. */
 export function mdy(ymd: string): string {
   const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s(ymd))
   return m ? `${M[Number(m[2]) - 1]} ${Number(m[3])}` : s(ymd)
+}
+/**
+ * OUT OF SERVICE, CATEGORY ONLY (Team Briefs, PR 254): the block note is free text ("guest reported bedbugs…") and
+ * this email goes to vendor recipients. The email says the kind; the full note stays on the board.
+ */
+export function oosCategory(reason: any, kind?: any): string {
+  const t = (s(reason) + ' ' + s(kind)).toLowerCase()
+  // A mirrored Guesty block names its type: "Guesty block Emergency out of order", "Guesty block Other".
+  const gb = /guesty block\s+([a-z /-]{1,40})/i.exec(s(reason))
+  if (gb) { const kindTxt = gb[1].trim().toLowerCase(); if (/out of order|emergency/.test(kindTxt)) return 'out of order'; if (/owner/.test(kindTxt)) return 'owner hold'; if (/maint/.test(kindTxt)) return 'maintenance'; return `blocked (reason: ${gb[1].trim().split(/\s+/).slice(0, 3).map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ')})` }
+  if (/pest|bed ?bugs?|roach|termite|rodent|mice|\brats?\b|exterminat|fumigat/.test(t)) return 'pest check'
+  if (/\bowner\b/.test(t)) return 'owner hold'
+  if (/repair|leak|water|heater|\bac\b|a\/c|hvac|plumb|electric|paint|maint|broken|replac|fix|mold|ceiling|renovat|construct/.test(t)) return 'maintenance'
+  return 'blocked'
+}
+/** "1+1" → "2 guests", "1" → "1 guest". */
+export function guestsWord(people: any): string {
+  const n = s(people).split('+').reduce((a, x) => a + (Number(x) || 0), 0)
+  return n ? `${n} ${n === 1 ? 'guest' : 'guests'}` : ''
 }
 /** A block's reason, without anything that looks like a code, at most 60 characters on a word. */
 export function blockReason(r: any): string {
@@ -55,6 +79,8 @@ export function blockReason(r: any): string {
   return t || 'Out of service'
 }
 
+/** 216 → "200s", 2207 → "2000s" (lib/garden/hk-plan areaOf). */
+const areaOfName = (name: string) => { const d = s(name).replace(/\D/g, ''); return d.length >= 4 ? d[0] + '000s' : d.length === 3 ? d[0] + '00s' : 'Other' }
 const ORDER: Record<string, number> = { todo: 0, cleaning: 1, waiting: 2, inspect: 3, planned: 4, ready: 5, skip: 6, done: 7 }
 const roomCmp = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
 
@@ -65,13 +91,20 @@ export function gardenModel(input: {
   blocks: GBlock[]                // garden_room_blocks overlapping today
   roomName: Record<string, string>
   physical: Set<string>           // physical room ids (155)
+  virtualName?: Record<string, string>  // virtual room id → its name, which is the unit number of its physical twin
   extraOos?: string[]             // rooms Cloudbeds marks blocked or not active, by id
   doubles?: GDouble[]             // calendar audit items of kind 'double'
   stayoverSkipped?: number
 }): GardenModel {
   const { today, tomorrow, rows, tomorrowRows, reservations, blocks, roomName, physical } = input
   const live = (reservations || []).filter(r => LIVE.test(s(r.status)))
-  const onPhysical = (r: GRes) => (r.room_ids || []).some(id => physical.has(s(id)))
+  // VIRTUAL ROOMS (Adam, 12-11): Guesty bookings ported into Cloudbeds sit on virtual rooms, whose name is the unit
+  // number of their physical twin. A booking on one is in that physical room.
+  const physByName: Record<string, string> = {}
+  for (const id of Array.from(physical)) if (roomName[id]) physByName[roomName[id]] = id
+  const twinOf = (id: string): string | null => physical.has(id) ? id : (input.virtualName && input.virtualName[id] && physByName[input.virtualName[id]]) || null
+  const roomOf = (r: GRes): string | null => { for (const id of (r.room_ids || [])) { const t = twinOf(s(id)); if (t) return t } return null }
+  const onPhysical = (r: GRes) => !!roomOf(r)
 
   // Out of service today: blocks overlapping today, plus rooms Cloudbeds holds blocked.
   const oosBy: Record<string, OosLine> = {}
@@ -83,11 +116,11 @@ export function gardenModel(input: {
     for (const id of (b.room_ids || [])) {
       if (!physical.has(s(id))) continue
       const until = b.end_date ? mdy(s(b.end_date)) : 'no end date'
-      if (!oosBy[s(id)]) oosBy[s(id)] = { room: roomName[s(id)] || s(id), reason: blockReason(b.reason || b.kind), until }
+      if (!oosBy[s(id)]) oosBy[s(id)] = { room: roomName[s(id)] || s(id), reason: oosCategory(b.reason, b.kind), until }
     }
   }
   // A room Cloudbeds flags blocked only because a booking hold sits on it is not out of service either.
-  for (const id of input.extraOos || []) if (physical.has(s(id)) && !oosBy[s(id)] && !holdIds.has(s(id))) oosBy[s(id)] = { room: roomName[s(id)] || s(id), reason: 'Blocked in Cloudbeds', until: 'no end date' }
+  for (const id of input.extraOos || []) if (physical.has(s(id)) && !oosBy[s(id)] && !holdIds.has(s(id))) oosBy[s(id)] = { room: roomName[s(id)] || s(id), reason: 'blocked', until: 'no end date' }
   const oos = Object.values(oosBy).sort((a, b) => roomCmp(a.room, b.room))
   const oosIds = new Set(Object.keys(oosBy))
 
@@ -95,7 +128,7 @@ export function gardenModel(input: {
   const fixFirst: FixLine[] = []
   const noRoomToday = live.filter(r => s(r.check_in) === today && !onPhysical(r))
   for (const r of noRoomToday.sort((a, b) => s(a.guest_name).localeCompare(s(b.guest_name)))) {
-    fixFirst.push({ kind: 'noroom', room: 'No room', fact: `${firstName(r.guest_name) || 'Guest'} (${partyOf(r.adults, r.children)}) arrives today, ${(() => { const n = Math.round((Date.parse(r.check_out) - Date.parse(r.check_in)) / 86400000); return n + (n === 1 ? ' night' : ' nights') })()}, with no room assigned`, next: 'Assign a room in Cloudbeds before check-in.' })
+    fixFirst.push({ kind: 'noroom', room: '', fact: `${firstName(r.guest_name) || 'Guest'} (${guestsWord(partyOf(r.adults, r.children))}) arrives today, ${(() => { const n = Math.round((Date.parse(r.check_out) - Date.parse(r.check_in)) / 86400000); return n + (n === 1 ? ' night' : ' nights') })()}, with no room assigned`, next: 'Assign a room in Cloudbeds before check-in.' })
   }
   for (const d of (input.doubles || []).filter(x => x.kind === 'double' && s(x.from) <= tomorrow && s(x.to) > today).sort((a, b) => roomCmp(a.room, b.room))) {
     fixFirst.push({ kind: 'double', room: d.room, fact: `double booked ${mdy(d.from)} to ${mdy(d.to)}`, next: 'Move one booking in Cloudbeds.' })
@@ -105,20 +138,41 @@ export function gardenModel(input: {
   }
 
   // Turns today: same-day turns first, then checkouts with no arrival. Grouped by floor in the renderer.
-  const turns: TurnLine[] = rows.filter(r => r.type === 'turn' || r.type === 'checkout')
-    .map(r => ({ room: r.room, area: r.area, kind: r.type as 'turn' | 'checkout', out: firstName(r.out?.name), in: r.type === 'turn' ? firstName(r.in?.name) : '', party: (r.type === 'turn' ? r.in?.people : r.out?.people) || '', state: r.state, who: firstName(r.assignedTo) }))
+  const allRows: GRow[] = rows.map(r => ({ ...r }))
+  const byRoomId: Record<string, GRow> = {}
+  for (const r of allRows) byRoomId[r.roomId] = r
+  const guestOf = (r: GRes) => ({ name: s(r.guest_name), people: partyOf(r.adults, r.children) })
+  const isVirtualOnly = (r: GRes) => !(r.room_ids || []).some(id => physical.has(s(id))) && !!roomOf(r)
+  for (const r of live.filter(x => s(x.check_out) === today && s(x.check_in) < today && isVirtualOnly(x))) {
+    const id = roomOf(r)!, row = byRoomId[id]
+    const st = /checked_in/i.test(s(r.status)) ? 'waiting' : 'todo'
+    if (row && row.type === 'arrival') { row.type = 'turn'; row.out = guestOf(r); row.state = st === 'waiting' ? 'waiting' : row.state }
+    else if (!row) { const nr: GRow = { room: roomName[id] || id, roomId: id, area: areaOfName(roomName[id] || id), type: 'checkout', state: st, out: guestOf(r), in: null }; allRows.push(nr); byRoomId[id] = nr }
+  }
+  for (const r of live.filter(x => s(x.check_in) === today && isVirtualOnly(x))) {
+    const id = roomOf(r)!, row = byRoomId[id]
+    if (row && row.type === 'checkout') { row.type = 'turn'; row.in = guestOf(r) }
+    else if (!row) { const nr: GRow = { room: roomName[id] || id, roomId: id, area: areaOfName(roomName[id] || id), type: 'arrival', state: 'todo', out: null, in: guestOf(r) }; allRows.push(nr); byRoomId[id] = nr }
+  }
+  const turns: TurnLine[] = allRows.filter(r => r.type === 'turn' || r.type === 'checkout')
+    .map(r => ({ room: r.room, area: r.area, kind: r.type as 'turn' | 'checkout', out: firstName(r.out?.name), in: r.type === 'turn' ? firstName(r.in?.name) : '', party: guestsWord((r.type === 'turn' ? r.in?.people : r.out?.people) || ''), state: r.state, who: firstName(r.assignedTo) }))
     .sort((a, b) => (a.kind === 'turn' ? 0 : 1) - (b.kind === 'turn' ? 0 : 1) || roomCmp(a.area, b.area) || (ORDER[a.state] ?? 9) - (ORDER[b.state] ?? 9) || roomCmp(a.room, b.room))
 
   // Departures on a virtual room (Guesty bookings ported to Cloudbeds go to virtual rooms, Jon 2026-12-09): the
   // guest leaves a real room today, but Cloudbeds doesn't say which. Counted in departures and listed by name.
+  // Any departure still on no room at all (not even a virtual twin) is listed by name.
   const virtualOut = live.filter(r => s(r.check_out) === today && s(r.check_in) < today && !onPhysical(r)).map(r => firstName(r.guest_name) || 'Guest').sort()
   const nTurn = turns.filter(t => t.kind === 'turn').length
   const nOut = turns.filter(t => t.kind === 'checkout').length
   const stayovers = rows.filter(r => r.type === 'stayover').length
-  const arrivalsRoomed = rows.filter(r => !!r.in).length
+  const arrivalsRoomed = allRows.filter(r => !!r.in).length
 
   // Tomorrow: arrivals by room (forecast), first five rooms, plus bookings with no room.
-  const tomIn = tomorrowRows.filter(r => !!r.in).map(r => r.room).sort(roomCmp)
+  const tomSet = new Set(tomorrowRows.filter(r => !!r.in).map(r => r.room))
+  // Tomorrow's arrivals on a virtual room are in their physical twin (hkPlan reads physical rooms only).
+  for (const r of live.filter(x => s(x.check_in) === tomorrow && isVirtualOnly(x))) tomSet.add(roomName[roomOf(r)!] || '')
+  tomSet.delete('')
+  const tomIn = Array.from(tomSet).sort(roomCmp)
   const noRoomTom = live.filter(r => s(r.check_in) === tomorrow && !onPhysical(r)).length
   const tomTotal = tomIn.length + noRoomTom
 
