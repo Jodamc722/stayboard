@@ -242,6 +242,32 @@ export function nightsAvailable(unit: RosterUnit | undefined, month: string): nu
  * QuickBooks actuals ('pnl' feed, qb-actuals-year doc): accounts {code: {label, byMonth: {"1": amount}}} plus year.
  * Returns account names by code and the monthly lines (kind 'actual').
  */
+const QB_SECTIONS: Record<string, string> = { 'income': '4000', 'cost of goods sold': '5000', 'expenses': '6000', 'other income': '7000', 'other expenses': '8000' }
+
+/** Layout rows of kind 'account' with no code, each given "<parent code>:<slug>" from the nearest numbered parent (or its section). */
+export function uncodedAccounts(layout: any[]): Array<{ code: string; label: string; byMonth: Record<string, any> }> {
+  const out: Array<{ code: string; label: string; byMonth: Record<string, any> }> = []
+  const open: Array<string | null> = []
+  for (const l of layout) {
+    if (!l || typeof l !== 'object') continue
+    const depth = Number(l.depth) || 0
+    if (l.kind === 'open') {
+      open.length = depth
+      const c = l.code ? String(l.code) : QB_SECTIONS[String(l.label || '').trim().toLowerCase()] || null
+      open[depth] = c
+      continue
+    }
+    if (l.kind !== 'account' || l.code || !l.label) continue
+    let parent: string | null = null
+    for (let i = Math.min(depth - 1, open.length - 1); i >= 0 && !parent; i--) parent = open[i] || null
+    if (!parent || !/^\d{4}/.test(parent)) continue
+    const slug = String(l.label).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'other'
+    const by = l.byMonth && typeof l.byMonth === 'object' ? l.byMonth : {}
+    out.push({ code: `${parent}:${slug}`, label: String(l.label), byMonth: by })
+  }
+  return out
+}
+
 export function qbActuals(doc: any): { names: Record<string, string>; lines: Array<PnlLine & { account_name: string | null }> } {
   const names: Record<string, string> = {}
   const lines: Array<PnlLine & { account_name: string | null }> = []
@@ -260,6 +286,15 @@ export function qbActuals(doc: any): { names: Record<string, string>; lines: Arr
   // The layout carries "4101 Cleaning Income/Misc" style labels for codes the accounts map may miss.
   const layout = jsonField(doc.layout)
   if (Array.isArray(layout)) for (const l of layout) if (l && l.code && !names[l.code] && l.label) names[String(l.code)] = String(l.label).replace(new RegExp('^' + String(l.code) + '\\s+'), '')
+  // Accounts QuickBooks lists with no number (e.g. "Recruiting/screening" under 6800) take their nearest
+  // numbered parent in the layout, so GP/NOI/net income count them (Dana 12-11).
+  if (year > 2000 && Array.isArray(layout)) for (const u of uncodedAccounts(layout)) {
+    for (const mo of Object.keys(u.byMonth)) {
+      const v = n(u.byMonth[mo]), m = Number(mo)
+      if (v != null && m >= 1 && m <= 12) lines.push({ month: `${year}-${String(m).padStart(2, '0')}`, account: u.code, kind: 'actual', amount: v, account_name: u.label })
+    }
+    names[u.code] = u.label
+  }
   return { names, lines }
 }
 

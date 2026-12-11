@@ -1182,6 +1182,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
                   <button type="button" onClick={async () => { const d = await fetch(`/api/owner-onboarding/${code}/agreement`).then(r => r.json()); if (d?.url) window.open(d.url, '_blank', 'noopener') }} className="oo-noprint mt-2 inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink"><ExternalLink size={12} /> Open</button></> : <p className="text-[13px] text-muted mt-1">Not uploaded.</p>}
                 <input ref={agree} type="file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg" className="hidden" onChange={async e => { const fl = e.target.files?.[0]; e.target.value = ''; if (!fl) return; setBusy('agree'); try { await uploadAgreement(code, fl); await load(); setMsg('Agreement uploaded.') } catch (er: Any) { setMsg(er.message) } finally { setBusy('') } }} />
                 <button type="button" onClick={() => agree.current?.click()} className="oo-noprint mt-2 ml-2 inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink">{busy === 'agree' ? <Loader2 size={12} className="animate-spin" /> : <FileUp size={12} />} {rec.agreement ? 'Replace' : 'Upload'}</button>
+                {canDelete ? <AgreementFromGoogle code={code} onDone={async m => { await load(); setMsg(m) }} /> : null}
               </div>
             </div>
             <div className="mt-4 rounded-xl bg-app p-3 flex flex-wrap items-center gap-3">
@@ -1242,6 +1243,49 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
 
 // THE DEAL (Jon, 2026-11-20): the live date sales set, the management fee and whether the agreement is in, at the top
 // of the owner's page. Both fields save when they are left.
+// PULL THE AGREEMENT FROM DRIVE OR GMAIL (Jon 12-11, owner only): the server searches the owner's Drive and Gmail with
+// the Google read grant, and attaches the PDF picked (or a pasted Drive link). No email goes out.
+function AgreementFromGoogle({ code, onDone }: { code: string; onDone: (m: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const [items, setItems] = useState<Any[] | null>(null)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState('')
+  const [link, setLink] = useState('')
+  const search = async (text?: string) => {
+    setBusy('find'); setErr('')
+    try {
+      const d = await fetch(`/api/owner-onboarding/${code}/agreement-import` + (text != null ? '?q=' + encodeURIComponent(text) : '')).then(r => r.json())
+      if (d?.q != null && text == null) setQ(d.q)
+      setItems(d?.items || []); if (d?.error) setErr(d.error)
+    } catch (e: Any) { setErr(String(e?.message || e)) } finally { setBusy('') }
+  }
+  const attach = async (body: Any, key: string) => {
+    setBusy(key); setErr('')
+    try {
+      const d = await fetch(`/api/owner-onboarding/${code}/agreement-import`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json())
+      if (!d?.ok) { setErr(d?.error || d?.message || 'Could not attach it.'); return }
+      setOpen(false); setItems(null); onDone('Agreement attached: ' + d.agreement.name)
+    } catch (e: Any) { setErr(String(e?.message || e)) } finally { setBusy('') }
+  }
+  if (!open) return <button type="button" onClick={() => { setOpen(true); search() }} className="oo-noprint mt-2 ml-2 inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink"><Search size={12} /> From Drive or Gmail</button>
+  return (
+    <div className="oo-noprint mt-3 rounded-lg border border-line bg-app p-2.5 text-[12.5px]">
+      <div className="flex gap-2"><input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') search(q) }} placeholder="Building and unit, e.g. Elser 4313" className="flex-1 rounded-lg border border-line bg-white px-2 py-1" />
+        <button type="button" onClick={() => search(q)} className="rounded-lg border border-line bg-white px-2.5 py-1 font-semibold">{busy === 'find' ? <Loader2 size={12} className="animate-spin" /> : 'Search'}</button>
+        <button type="button" onClick={() => { setOpen(false); setItems(null) }} className="underline text-muted">Close</button></div>
+      {items && !items.length && busy !== 'find' ? <p className="text-muted mt-2">No PDFs found. Try other words, or paste a Drive link below.</p> : null}
+      {items?.length ? <ul className="mt-2 space-y-1">{items.map((it: Any) => { const key = it.source + ':' + it.id + ':' + (it.attachmentId || ''); return (
+        <li key={key} className="flex items-center gap-2"><span className="flex-1 min-w-0"><b className="truncate block">{it.name}</b><span className="text-muted text-[11.5px] truncate block">{it.where}{it.when ? ' · ' + new Date(it.when).toLocaleDateString() : ''}{it.size ? ' · ' + Math.round(it.size / 1024) + ' KB' : ''}</span></span>
+          <button type="button" disabled={!!busy} onClick={() => attach(it.source === 'drive' ? { source: 'drive', fileId: it.id } : { source: 'gmail', messageId: it.id, attachmentId: it.attachmentId }, key)} className="rounded-lg bg-ink text-white px-2.5 py-1 font-semibold disabled:opacity-50">{busy === key ? <Loader2 size={12} className="animate-spin" /> : 'Attach'}</button></li>) })}</ul> : null}
+      <div className="flex gap-2 mt-2"><input value={link} onChange={e => setLink(e.target.value)} placeholder="Or paste a Drive link" className="flex-1 rounded-lg border border-line bg-white px-2 py-1" />
+        <button type="button" disabled={!link.trim() || !!busy} onClick={() => attach({ source: 'drive', fileId: link.trim() }, 'link')} className="rounded-lg border border-line bg-white px-2.5 py-1 font-semibold disabled:opacity-50">{busy === 'link' ? <Loader2 size={12} className="animate-spin" /> : 'Attach'}</button></div>
+      {err ? <p className="text-red-700 mt-2">{err}</p> : null}
+      <p className="text-muted text-[11px] mt-2">PDFs only. Nothing is emailed; the attach is logged.</p>
+    </div>
+  )
+}
+
 function DealCard({ rec, onSave, onAgreement }: { rec: Any; onSave: (d: Any) => void; onAgreement: () => void }) {
   const [day, setDay] = useState<string>(rec.deal?.liveDate || '')
   const [fee, setFee] = useState<string>(rec.deal?.fee != null ? String(rec.deal.fee) : '')
