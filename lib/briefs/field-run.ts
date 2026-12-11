@@ -24,7 +24,9 @@ import { guestsToKnow, guestTags, isGuestToKnow, type GuestFlag } from './guests
 import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, dayShape, footer, fit, pill, cleanTitle, unitShort, personName, crewNote, isOfficeLike, type Line, cleanOverview } from './ui'
 
 export type FieldMarket = 'Miami' | 'Broward'
-export type Built = { subject: string; html: string; words: number; counts: Record<string, number> }
+export type Built = { subject: string; html: string; words: number; counts: Record<string, number>
+  /** For the 6:20 AM check only (lib/briefs/brief-gate-rules): the day and the units the brief calls unassigned. Never emailed. */
+  gate?: { today: string; unassigned: { lid: string; unit: string }[] } }
 
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const first = (n: string) => str(n).trim().split(/\s+/)[0] || ''
@@ -350,5 +352,5 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const { html } = fit(parts, 80_000)
   // PLAIN SUBJECTS (Jon, 2026-11-05): the brief, the market, the day, two numbers.
   const subject = `${pick('Field Run', 'Ruta del día')} · ${market} · ${niceDay(today)} · ${cleans.length} ${cleans.length === 1 ? t('clean') : t('cleans')} · ${toAssign.length} ${pick('unassigned', 'sin asignar')}`
-  return { subject, html, words: words(html), counts: { cleans: cleans.length, sameDay: sameDay.length, unassigned: toAssign.length, toConfirm: toConfirm.length, extension: extensionLids.size, arrivals: arrivals.length, departures: departures.length, priorities: prio.length, inspections: inspToday, vip: vipArr.length } }
+  return { subject, html, words: words(html), gate: { today, unassigned: toAssign.map(c => ({ lid: str(c.lid), unit: unitShort(c.unit) })) }, counts: { cleans: cleans.length, sameDay: sameDay.length, unassigned: toAssign.length, toConfirm: toConfirm.length, extension: extensionLids.size, arrivals: arrivals.length, departures: departures.length, priorities: prio.length, inspections: inspToday, vip: vipArr.length } }
 }
