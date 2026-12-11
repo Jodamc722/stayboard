@@ -146,6 +146,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       return NextResponse.json({ ok: false, error: CLOSE_DENIED }, { status: 403 })
     }
     let csOverride: { by: string; note: string } | null = null
+    const amountChanged = 'amount_sought' in patch && num(patch.amount_sought) !== num(before.amount_sought)
     if (moved) {
       // The gates are a real gate, not a nag. A claim cannot be filed with a missing photo or a
       // placeholder cost — that is exactly the claim the channel denies. `force` exists because Jon
@@ -162,7 +163,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       // any teammate who can edit claims overrides it in the CS review panel with a one-line reason. `force` does
       // not skip it, because the override is the record of who decided against the suggestion and why.
       if (moved === 'submitted' && ['draft', 'review', 'ready'].includes(str(before.stage))) {
-        const signed = staySignoff(me, (before as any).history, e => isStayLogin(e) || isSuperadmin(e))
+        const signed = staySignoff(me, (before as any).history, e => isStayLogin(e) || isSuperadmin(e), amountChanged)
         if (!signed.ok) return NextResponse.json({ ok: false, error: 'A Stay manager must approve this claim before it is filed. Move it to Recommended to file and pick a Stay approver.', gates: [{ key: 'stay-signoff', label: 'Stay manager sign-off', ok: false }] }, { status: 409 })
         const { review } = await csHoldFor('claim', params.id)
         const requireReceipts = (await getSetting<any>('cs_claims_require_receipts', { on: false }))?.on === true
@@ -196,8 +197,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const revBits = reviewer ? { reviewer: reviewer.email, reviewer_name: reviewer.name } : {}
     if (moved) hist.push({ at: new Date().toISOString(), by: me, action: 'stage', from: before.stage, to: moved, forced: b.force === true, ...revBits, ...(csOverride ? { cs_override: csOverride } : {}) })
     else if (reviewer) hist.push({ at: new Date().toISOString(), by: me, action: 'reviewer', ...revBits })
-    else if (before.stage === 'ready' && 'amount_sought' in patch && num(patch.amount_sought) !== num(before.amount_sought)) hist.push({ at: new Date().toISOString(), by: me, action: 'items_changed', what: 'amount' })
-    else hist.push({ at: new Date().toISOString(), by: me, action: 'edit' })
+    else if (!(before.stage === 'ready' && amountChanged)) hist.push({ at: new Date().toISOString(), by: me, action: 'edit' })
+    // An amount change on a Ready claim is always stamped, whatever else the request did (Security 12-11).
+    if (before.stage === 'ready' && amountChanged) hist.push({ at: new Date().toISOString(), by: me, action: 'items_changed', what: 'amount' })
     patch.history = hist
 
     let upd = await db.from('claims').update(patch).eq('id', params.id)

@@ -93,8 +93,10 @@ export function csClaimGates(r: Pick<CsReview, 'verdict' | 'decision' | 'reasons
  * amount after that (history 'items_changed'). A Stay login filing it is its own sign-off. `stay`
  * says who counts (the stay-hospitality.com domain and the owner logins). `force` does not skip this.
  */
-export function staySignoff(mover: string, history: any[] | null | undefined, stay: (email: string) => boolean): { ok: boolean; by?: string } {
+export function staySignoff(mover: string, history: any[] | null | undefined, stay: (email: string) => boolean, changingNow = false): { ok: boolean; by?: string } {
   if (stay(String(mover || '').toLowerCase())) return { ok: true, by: String(mover || '').toLowerCase() }
+  // The same request changes the amount or items while filing: no earlier sign-off covers the new numbers.
+  if (changingNow) return { ok: false }
   const h = Array.isArray(history) ? history : []
   for (let i = h.length - 1; i >= 0; i--) {
     const e = h[i] || {}
