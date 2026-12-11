@@ -169,3 +169,19 @@ export function paceProjections(doc: any): { asOf: string | null; rows: Projecti
   for (const m of Object.keys(fwd).filter(k => YM.test(k)).sort()) rows.push({ month: m, scenario: 'booked', net_accom: n(fwd[m]?.netAccom), nights_sold: n(fwd[m]?.nights), occupancy: null })
   return { asOf, rows }
 }
+
+// ---- plan documents, landed raw for Data (Dana 12-11: 2027 EBITDA forecast, KPIs, expense true-ups) ----
+
+/**
+ * From the pnl-baselines list: the locked budget key for `year` (pnl-budget-YYYY) when the DRR lists it, and the
+ * newest forecast snap (pnl-fcst-snap-YYYY-MM). Keys are found anywhere in the list document, so a change in
+ * its shape doesn't lose them.
+ */
+export function planDocKeys(listDoc: any, year: number): { budget: string | null; fcstSnap: string | null } {
+  let text = ''
+  try { text = JSON.stringify(listDoc ?? null) } catch { text = '' }
+  const budgetKey = 'pnl-budget-' + year
+  const budget = new RegExp('"' + budgetKey + '"').test(text) ? budgetKey : null
+  const snaps = Array.from(new Set(text.match(/pnl-fcst-snap-\d{4}-\d{2}(?![\d-])/g) || [])).sort()
+  return { budget, fcstSnap: snaps.length ? snaps[snaps.length - 1] : null }
+}
