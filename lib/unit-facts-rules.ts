@@ -31,7 +31,7 @@ export const SECRET_LABEL: Record<SecretKind, string> = {
 export type UnitFacts = {
   listingId: string; building: string; unit: string; nickname: string
   bedrooms: number | null; bathrooms: number | null; maxGuests: number | null
-  address: string; parking: string; checkInSteps: string; houseManual: string
+  address: string; parking: string; checkInSteps: string; checkInMethod?: string; houseManual: string
   wifiName: string
   secrets: Partial<Record<SecretKind, string>>
   oldDoorCode: string
@@ -53,6 +53,23 @@ export function toDay(v: any): string | null {
   return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null
 }
 
+/** Guesty's checkInInstructions is an object { primaryCheckIn: 'DOOR_CODE' | 'RECEPTION' | 'OTHER' | null,
+ *  alternativeCheckIn, notes, pictureUrls }, not text. String() on it gave "[object Object]" on most units and blocked the
+ *  fallbacks (Hank 12-11). The words are in `notes`; a plain string is kept for older rows. */
+export function checkInNotes(v: any): string {
+  if (v == null) return ''
+  if (typeof v === 'string') return str(v)
+  if (typeof v !== 'object') return ''
+  const t = (x: any) => (typeof x === 'string' ? str(x) : x && typeof x === 'object' ? str(x.text ?? x.instructions ?? x.notes ?? '') : '')
+  return str(v.notes) || t(v.primaryCheckIn && typeof v.primaryCheckIn === 'object' ? v.primaryCheckIn : null) || t(v.alternativeCheckIn && typeof v.alternativeCheckIn === 'object' ? v.alternativeCheckIn : null)
+}
+/** The check-in method Guesty names (DOOR_CODE → "Check-in by door code"), used only when no words exist anywhere. */
+export function checkInMethod(v: any): string {
+  const m = v && typeof v === 'object' && typeof v.primaryCheckIn === 'string' ? v.primaryCheckIn.trim().toUpperCase() : ''
+  if (!m || m === 'OTHER') return ''
+  return 'Check-in by ' + m.toLowerCase().replace(/_/g, ' ')
+}
+
 /** What the listing tells us. `scrub` strips codes out of free text (lib/eve/redact scrubStoredText on the server). */
 export function extractUnit(row: { id: any; building?: any; unit?: any; nickname?: any; title?: any; address_full?: any; bedrooms?: any; bathrooms?: any; max_occupancy?: any; raw?: any }, scrub: (s: string) => string = s => s): UnitFacts {
   const raw = row.raw && typeof row.raw === 'object' ? row.raw : {}
@@ -63,7 +80,7 @@ export function extractUnit(row: { id: any; building?: any; unit?: any; nickname
   const addr = raw.address
   const address = pick('address', ['guesty', row.address_full], ['guesty', typeof addr === 'string' ? addr : addr?.full])
   const parking = pick('parking', ['guesty', raw.parkingInstructions])
-  const checkIn = pick('check_in_steps', ['guesty', raw.checkInInstructions], ['guesty:custom', cf[CF.entry]], ['guesty', raw.publicDescription?.access])
+  const checkIn = pick('check_in_steps', ['guesty', checkInNotes(raw.checkInInstructions)], ['guesty:custom', cf[CF.entry]], ['guesty', raw.publicDescription?.access], ['guesty:method', checkInMethod(raw.checkInInstructions)])
   const manual = pick('house_manual', ['guesty', raw.houseManual])
   const wifiName = pick('wifi_name', ['guesty', raw.wifiName])
   const secrets: Partial<Record<SecretKind, string>> = {}
@@ -80,7 +97,7 @@ export function extractUnit(row: { id: any; building?: any; unit?: any; nickname
   return {
     listingId: str(row.id), building: str(row.building), unit: str(row.unit) || cf[CF.unitNumber] || '', nickname: str(row.nickname) || str(row.title),
     bedrooms: num(row.bedrooms ?? raw.bedrooms), bathrooms: num(row.bathrooms ?? raw.bathrooms), maxGuests: num(row.max_occupancy ?? raw.accommodates),
-    address, parking: scrub(parking), checkInSteps: scrub(checkIn), houseManual: scrub(manual).slice(0, 4000), wifiName,
+    address, parking: scrub(parking), checkInSteps: scrub(checkIn), checkInMethod: checkInMethod(raw.checkInInstructions), houseManual: scrub(manual).slice(0, 4000), wifiName,
     secrets, oldDoorCode: str(cf[CF.oldCode]), lastInspection, lastAcFilter, sources,
   }
 }
