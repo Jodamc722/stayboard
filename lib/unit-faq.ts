@@ -26,6 +26,7 @@ import {
 } from './unit-facts-rules'
 import { applyFact, createCheckFor } from './fact-asks'
 import { faqShape, shapeAnswered, shapeQuestions } from './faq-shape'
+import { onboardingUnits, isOnboardingId, OB_PREFIX, type OBRecord, type OBUnit } from './onboarding-faq-rules'
 
 const str = (v: any) => (v == null ? '' : String(v)).trim()
 const notReady = (e: any) => /unit_faq|property_faq|unit_secrets|unit_code_history|unit_facts_checks|does not exist|schema cache/i.test(String(e?.message || e || ''))
@@ -39,7 +40,57 @@ const majority = (xs: string[]) => { const c: Record<string, number> = {}; for (
 async function listings(): Promise<UnitFacts[]> {
   const db = supabaseAdmin()
   const r = await pageRows((a, b) => db.from('guesty_listings').select('id,nickname,title,building,unit,address_full,bedrooms,bathrooms,max_occupancy,status,raw').order('id').range(a, b), 3)
-  return (r.rows as any[]).filter(l => !/inactive/i.test(str(l.status)) && String(l.raw?.active) !== 'false').map(l => extractUnit(l, scrub))
+  const guesty = (r.rows as any[]).filter(l => !/inactive/i.test(str(l.status)) && String(l.raw?.active) !== 'false').map(l => extractUnit(l, scrub))
+  return [...guesty, ...(await onboardingFacts().catch(() => []))]
+}
+
+// ── FAQ FROM ONBOARDING (Jon, 2026-12-11: "FAQ should be generated when listing or units is created in onboarding").
+// Units described in an owner onboarding that have no Guesty listing yet (lib/onboarding-faq-rules).
+const asFacts = (u: OBUnit): UnitFacts => ({
+  listingId: u.listingId, building: u.building, unit: u.unit, nickname: u.nickname,
+  bedrooms: u.bedrooms, bathrooms: u.bathrooms, maxGuests: u.maxGuests,
+  address: u.address, parking: scrub(u.parking), checkInSteps: scrub(u.checkInSteps), houseManual: '', wifiName: u.wifiName,
+  secrets: u.wifiPass ? { wifi_password: u.wifiPass } : {}, oldDoorCode: '', lastInspection: null, lastAcFilter: null,
+  sources: { address: 'onboarding', parking: 'onboarding', check_in_steps: 'onboarding', wifi_name: 'onboarding', wifi_password: 'onboarding', unit: 'onboarding' },
+})
+async function onboardingFacts(): Promise<UnitFacts[]> {
+  const db = supabaseAdmin()
+  const r = await pageRows((a, b) => db.from('app_settings').select('key,value').like('key', 'oo:%').order('key').range(a, b), 5)
+  const out: UnitFacts[] = []
+  for (const row of r.rows as any[]) {
+    let rec: any = row.value
+    try { if (typeof rec === 'string') rec = JSON.parse(rec) } catch { continue }
+    if (rec && typeof rec === 'object' && rec.code) out.push(...onboardingUnits(rec as OBRecord).map(asFacts))
+  }
+  return out
+}
+/** One onboarding's FAQ pages, right after it is saved: written straight away, without waiting for the nightly
+ *  rebuild (which adds the open questions). A unit that now has its Guesty listing loses its onboarding page. */
+export async function syncOnboardingFaq(rec: OBRecord): Promise<void> {
+  const db = supabaseAdmin()
+  const now = new Date().toISOString()
+  const units = onboardingUnits(rec).map(asFacts)
+  const keep = new Set(units.map(u => u.listingId))
+  const { data: have } = await db.from('unit_faq').select('listing_id,quirks').like('listing_id', OB_PREFIX + rec.code + '-%')
+  const gone = ((have || []) as any[]).map(h => str(h.listing_id)).filter(id => !keep.has(id))
+  if (units.length) {
+    await db.from('unit_faq').upsert(units.map(u => ({
+      listing_id: u.listingId, building: u.building || null, unit: u.unit || null, nickname: u.nickname || null,
+      bedrooms: u.bedrooms, bathrooms: u.bathrooms, max_guests: u.maxGuests, address: u.address || null, parking: u.parking || null,
+      check_in_steps: u.checkInSteps || null, wifi_name: u.wifiName || null, has_wifi_password: !!u.secrets.wifi_password,
+      has_door_code: false, has_program_code: false, sources: u.sources, updated_at: now,
+    })))
+    const sec = units.filter(u => u.secrets.wifi_password).map(u => ({ listing_id: u.listingId, kind: 'wifi_password', value: u.secrets.wifi_password, source: 'onboarding', updated_at: now }))
+    if (sec.length) await db.from('unit_secrets').upsert(sec)
+  }
+  if (gone.length) await removeOnboardingPages(gone)
+}
+async function removeOnboardingPages(ids: string[]) {
+  const ok = ids.filter(isOnboardingId)
+  if (!ok.length) return
+  const db = supabaseAdmin()
+  await db.from('unit_secrets').delete().in('listing_id', ok)
+  await db.from('unit_faq').delete().in('listing_id', ok)
 }
 /** Last inspection: the newest of Guesty's custom field, inspection_results and unit_health_daily. */
 async function inspections(): Promise<Record<string, { day: string; source: string }>> {
@@ -141,6 +192,12 @@ export async function buildFaq(opts: { dryRun?: boolean; by?: string | null } = 
   if (opts.dryRun) return { ok: true, ready: true, units: unitRows.length, buildings: propRows.length, secrets: secretRows.length, codeChanges, withQuestions }
 
   for (let i = 0; i < unitRows.length; i += 200) { const { error } = await db.from('unit_faq').upsert(unitRows.slice(i, i + 200)); if (error) return { ok: false, ready: true, units: 0, buildings: 0, secrets: 0, codeChanges: 0, withQuestions, error: 'unit_faq: ' + error.message } }
+  // Onboarding pages whose unit now has its Guesty listing (or whose onboarding is gone) are dropped.
+  {
+    const live = new Set(unitRows.map(r => r.listing_id))
+    const { data: obs } = await db.from('unit_faq').select('listing_id').like('listing_id', OB_PREFIX + '%')
+    await removeOnboardingPages(((obs || []) as any[]).map(o => str(o.listing_id)).filter(id => !live.has(id))).catch(() => null)
+  }
   if (propRows.length) { const { error } = await db.from('property_faq').upsert(propRows); if (error) return { ok: false, ready: true, units: unitRows.length, buildings: 0, secrets: 0, codeChanges: 0, withQuestions, error: 'property_faq: ' + error.message } }
   // A building name no unit carries any more (the old Guesty texts) goes, unless people wrote something on it.
   // Guard (Security, PR 197): only after a full read. A listings() read that came back empty or short (under 80% of the
