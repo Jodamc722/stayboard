@@ -32,7 +32,7 @@ const nowIso = () => new Date().toISOString()
 
 export class BoardsNotReady extends Error { needsMigration = true }
 const notReady = (e: any) => /boards|board_cards|does not exist|schema cache/i.test(str(e?.message || e)) && /relation|exist|schema/i.test(str(e?.message || e))
-export const MIGRATION_HINT = 'Boards are not set up in the database yet: run supabase/migrations/210_boards.sql in the Supabase SQL editor, then reload.'
+export const MIGRATION_HINT = 'Boards are not set up in the database yet: run supabase/migrations/212_boards.sql in the Supabase SQL editor, then reload.'
 
 export type Board = {
   id: string; kind: 'personal' | 'shared'; name: string; owner_email: string; members: string[]

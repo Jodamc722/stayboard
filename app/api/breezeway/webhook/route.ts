@@ -8,6 +8,8 @@ import { waitUntil } from '@vercel/functions'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { breezewayConfigured, getBreezewayToken, retrieveBreezewayTask, mapBreezewayTask, updateBreezewayTask } from '@/lib/breezeway'
 import { withTroubleshoot, optedOut, TROUBLESHOOT_MARKER } from '@/lib/troubleshoot'
+import { hasTypeLine } from '@/lib/task-types'
+import { typeStamp } from '@/lib/task-type-stamp'
 import { requireVrAdmin } from '@/lib/vr-gate'
 import { bustBoards } from '@/lib/bust'
 import { isTaskDone } from '@/lib/task-categories'
@@ -66,21 +68,29 @@ export async function POST(req: NextRequest) {
     if (isTaskDone(row.status, row.finished_at)) {
       waitUntil(walkReportForTask(task).then(r => { if (r.code && !r.skipped) console.info('[walk-reports] filed', r.code, 'for task', String(task.id)); else if (r.error) console.error('[walk-reports]', String(task.id), r.error) }).catch(e => console.error('[walk-reports] unhandled', String(e?.message || e).slice(0, 300))))
     }
-    // TROUBLESHOOT FIRST for maintenance tasks made straight in Breezeway (lib/troubleshoot). Once:
-    // only open tasks created in the last 48 h whose description lacks the marker — the PATCH below
-    // fires another webhook, which then sees the marker and stops.
-    else if (/maint/.test(String(row.type_department || '')) && !String(task.description || '').includes(TROUBLESHOOT_MARKER)) {
+    // TROUBLESHOOT FIRST and the TASK TYPE for maintenance tasks made straight in Breezeway (lib/troubleshoot,
+    // lib/task-types). Once: only open tasks created in the last 48 h that lack the marker or the "Type:" line — the
+    // single PATCH below fires another webhook, which then sees both and stops.
+    else if (/maint/.test(String(row.type_department || '')) && (!String(task.description || '').includes(TROUBLESHOOT_MARKER) || !hasTypeLine(task.description))) {
       const made = Date.parse(String(task.created_at ?? task.created ?? ''))
       const notStarted = !task.started_at && !/start|progress/.test(String(row.status || ''))
       if (Number.isFinite(made) && Date.now() - made < 48 * 3600_000 && notStarted) {
         waitUntil((async () => {
-          if (await optedOut(String(task.id))) return
-          const d = await withTroubleshoot({ type_department: row.type_department, name: task.name, description: task.description, template_id: task.template_id ?? task.template?.id, home_id: task.home_id })
-          if (!d) return
-          const u = await updateBreezewayTask(String(task.id), { description: d })
-          if (u.ok) console.info('[troubleshoot] added to task', String(task.id))
-          else console.warn('[troubleshoot] patch failed', String(task.id), u.status, String(u.text || '').slice(0, 160))
-        })().catch(e => console.error('[troubleshoot]', String(e?.message || e).slice(0, 300))))
+          const was = String(task.description || '')
+          let d = was
+          if (!was.includes(TROUBLESHOOT_MARKER) && !(await optedOut(String(task.id)))) {
+            const ts = await withTroubleshoot({ type_department: row.type_department, name: task.name, description: d, template_id: task.template_id ?? task.template?.id, home_id: task.home_id })
+            if (ts) d = ts
+          }
+          const patch: Record<string, any> = {}
+          const st = await typeStamp({ name: task.name, description: d, type_department: row.type_department, template_id: task.template_id ?? task.template?.id, home_id: task.home_id, reference_property_id: task.reference_property_id, type_priority: task.type_priority, created_at: task.created_at ?? task.created })
+          if (st) { d = st.description; if (st.type_priority) patch.type_priority = st.type_priority }
+          if (d !== was) patch.description = d
+          if (!Object.keys(patch).length) return
+          const u = await updateBreezewayTask(String(task.id), patch)
+          if (u.ok) console.info('[task-stamp] updated task', String(task.id), Object.keys(patch).join(','))
+          else console.warn('[task-stamp] patch failed', String(task.id), u.status, String(u.text || '').slice(0, 160))
+        })().catch(e => console.error('[task-stamp]', String(e?.message || e).slice(0, 300))))
       }
     }
   } catch { /* never fail the webhook delivery */ }

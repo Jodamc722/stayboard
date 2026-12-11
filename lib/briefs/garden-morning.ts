@@ -11,7 +11,7 @@ import { linkSettings } from '@/lib/garden/calendar-link'
 import { APP_URL, T, esc, masthead, headline, section, block, footer, fit, pill, type Line } from './ui'
 import { gardenModel, gardenSubject, mdy, type GRow, type GardenModel } from './garden-morning-rules'
 
-const A = { bar: '#1F2A24', soft: '#F4F2EE', ink: '#1F2A24' }
+const A = { bar: '#0A175F', soft: '#F3EADB', ink: '#142143' }
 const s = (v: any) => (v == null ? '' : String(v))
 const addDays = (ymd: string, n: number) => new Date(Date.parse(ymd + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10)
 const niceDay = (ymd: string) => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(ymd + 'T12:00:00Z'))
@@ -74,10 +74,10 @@ export function renderGarden(model: GardenModel, syncAt: string | null = null): 
   const turnRows = () => {
     const list = model.turns.filter(t => t.kind === 'turn')
     const areas = Array.from(new Set(list.map(t => t.area)))
-    return areas.map(a => `<tr><td colspan="3" style="padding:8px 0 2px;font-size:11px;font-weight:700;letter-spacing:.08em;color:#9ca3af">${esc(floorName(a))}</td></tr>` + list.filter(t => t.area === a).map(t => `<tr>
-      <td style="padding:4px 6px 4px 0;font-size:13px;border-top:1px solid #F1EFEA;vertical-align:top;white-space:nowrap"><b>${esc(t.room)}</b></td>
-      <td style="padding:4px 6px;font-size:12.5px;border-top:1px solid #F1EFEA;vertical-align:top">${esc(t.out || 'Guest')} out → ${esc(t.in || 'Guest')} in${t.party ? ` <span style="${T.muted}">· ${esc(t.party)}</span>` : ''}${t.who ? ` <span style="${T.muted}">· ${esc(t.who)}</span>` : ''}</td>
-      <td style="padding:4px 0 4px 6px;font-size:12px;border-top:1px solid #F1EFEA;vertical-align:top;text-align:right;white-space:nowrap">${stateWord(t.state)}</td></tr>`).join('')).join('')
+    return areas.map(a => `<tr><td colspan="3" style="padding:8px 0 2px;font-size:11px;font-weight:700;letter-spacing:.08em;color:#6D7480">${esc(floorName(a))}</td></tr>` + list.filter(t => t.area === a).map(t => `<tr>
+      <td style="padding:4px 6px 4px 0;font-size:13px;border-top:1px solid #E6E1D6;vertical-align:top;white-space:nowrap"><b>${esc(t.room)}</b></td>
+      <td style="padding:4px 6px;font-size:12.5px;border-top:1px solid #E6E1D6;vertical-align:top">${esc(t.out || 'Guest')} out → ${esc(t.in || 'Guest')} in${t.party ? ` <span style="${T.muted}">· ${esc(t.party)}</span>` : ''}${t.who ? ` <span style="${T.muted}">· ${esc(t.who)}</span>` : ''}</td>
+      <td style="padding:4px 0 4px 6px;font-size:12px;border-top:1px solid #E6E1D6;vertical-align:top;text-align:right;white-space:nowrap">${stateWord(t.state)}</td></tr>`).join('')).join('')
   }
   // Checkouts with no arrival: one line per floor, room numbers only (Mia, 12-11).
   const checkoutLines = () => {
@@ -87,7 +87,7 @@ export function renderGarden(model: GardenModel, syncAt: string | null = null): 
   }
   const turnsHtml = (c.turns ? `<p style="margin:4px 0 0;font-size:12.5px;${T.red}">Same-day turns · ${c.turns}</p><table width="100%" cellspacing="0" cellpadding="0">${turnRows()}</table>` : '')
     + (c.checkouts ? `<p style="margin:12px 0 0;font-size:12.5px;font-weight:700">Checkouts, no arrival · ${c.checkouts}</p>${checkoutLines()}` : '')
-    + (c.virtualOut ? `<p style="margin:12px 0 0;font-size:12.5px"><b style="${T.amber}">Checkouts on a virtual room · ${c.virtualOut}</b> <span style="${T.muted}">— Cloudbeds doesn't say which room; find it before the crew goes up</span></p><p style="margin:4px 0 0;font-size:12.5px">${model.virtualOut.map(esc).join(', ')}</p>` : '')
+    + (c.virtualOut ? `<p style="margin:12px 0 0;font-size:12.5px"><b style="${T.amber}">Checkouts on a virtual room · ${c.virtualOut}</b> <span style="${T.muted}">— Cloudbeds doesn't say which room; find it before the crew goes up</span>${model.virtualOut.length ? ` · ${model.virtualOut.map(esc).join(', ')}` : ''}</p>` : '')
     + `<p style="margin:10px 0 0;font-size:12.5px;${T.muted}"><b>${c.stayovers}</b> ${c.stayovers === 1 ? 'stayover' : 'stayovers'} in house${c.stayoversSkipped ? ` · ${c.stayoversSkipped} of them skip service today (DND or no HK)` : ''}.</p>`
 
   const oosLines: Line[] = model.oos.map(o => ({ tone: 'none', html: `<b>${esc(o.room)}</b> · ${esc(o.reason)} · <span style="${T.muted}">${o.until === 'no end date' ? 'no end date' : 'until ' + esc(o.until)}</span>` }))

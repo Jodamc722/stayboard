@@ -300,6 +300,16 @@ export async function createBreezewayTask(body: Record<string, any>): Promise<{ 
       if (d) body = { ...body, description: d }
     } catch { /* the task matters more than the checklist */ }
   }
+  // TASK TYPE AND DEADLINE (lib/task-types; Jon 2026-12-11, Gus's audit): a reactive maintenance task is Safety, Guest,
+  // Repair or Cosmetic; it carries "Type: … · due …" and, over Breezeway's default priority only, the type's priority.
+  // Never blocks the create.
+  if (isMaintenanceDept(body?.type_department)) {
+    try {
+      const { typeStamp } = await import('@/lib/task-type-stamp')
+      const st = await typeStamp(body)
+      if (st) body = { ...body, description: st.description, ...(st.type_priority ? { type_priority: st.type_priority } : {}) }
+    } catch { /* the task matters more than the stamp */ }
+  }
   let r = await bzApi('/task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   // A template Breezeway will not take on create (deleted there, or an API version that rejects the
   // field) must not cost us the task: retry bare, and say so in the log. The glitch route did this

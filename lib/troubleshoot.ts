@@ -26,6 +26,7 @@ import { getSlackRules, groupForBuilding, channelFor } from '@/lib/slack-rules'
 import { buildingOf } from '@/lib/segments'
 import { BZ_TEMPLATES } from '@/lib/breezeway'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
+import { PLANNED } from '@/lib/task-types'
 
 const PLANNED_TEMPLATES = new Set<number>(Object.values(BZ_TEMPLATES).map(Number))
 const OPTOUT_KEY = 'troubleshoot_optout'
@@ -56,7 +57,6 @@ export function isMaintenance(dept: any): boolean {
   return /maint/i.test(String(d || ''))
 }
 
-const PLANNED = /\b(filter (change|replace)|preventa?tive|\bpm\b|inspection|walk[- ]?through|exterior (clean|walk)|pressure wash|deep[ -]?clean|coil clean|monthly|quarterly|annual|program|checklist|turnover|departure|owner (visit|stay)|install(ation)? of new|punch ?list)\b/i
 
 /** Does this task get the block? Reactive maintenance only, once. */
 export function wantsTroubleshoot(t: { type_department?: any; name?: any; description?: any; template_id?: any }): boolean {
