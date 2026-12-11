@@ -93,10 +93,18 @@ export function unitNumbersOf(nicknames: string[]): Set<string> {
   return out
 }
 
+/**
+ * NEVER A MASK IN THE EMAIL (Mia, PR 253): a sentence that still carries a masked value after the redactor is
+ * dropped, not printed as "[redacted]". An item with nothing left is counted as "+N more on the board".
+ */
+export function dropMasked(s: string): string {
+  const parts = String(s || '').match(/[^.;!?]+[.;!?]*/g) || []
+  return parts.filter(p => !/\[redacted\]|•{2,}/i.test(p)).join('').replace(/\s+/g, ' ').trim()
+}
 const clean = (s: any, max = 280) => {
   const t = String(s == null ? '' : s).replace(/\s+/g, ' ').trim()
   const scrub = (x: string) => noCodes(redactFn ? String(redactFn(x) ?? '') : x)
-  return cutWords(dropRepeats(keepUnitNumbers(t, keepSet, scrub)), max)
+  return cutWords(dropRepeats(dropMasked(keepUnitNumbers(t, keepSet, scrub))), max)
 }
 const isClosed = (status: string) => /finish|complet|closed|cancel|done/i.test(String(status || ''))
 const items = (v: any): RecapItem[] => (Array.isArray(v) ? v : []).filter((x: any) => x && typeof x.text === 'string' && x.text.trim())
@@ -127,13 +135,16 @@ export function recapSection(row: RecapRow | null, status: Record<string, string
     if (st && isClosed(st)) { closedOvernight++; continue }
     open.push(x)
   }
-  const lines: RecapLine[] = open.slice(0, cap).map(x => { const u = x.unit ? clean(x.unit, 40) : ''; return { tone: 'amber' as const, html: (u ? `<b>${esc(u)}</b> — ` : '') + esc(clean(x.text)) } })
-  const join = (xs: RecapItem[]) => xs.map(x => (x.unit ? clean(x.unit, 40) + ': ' : '') + clean(x.text, 160)).join(' · ')
+  // An item whose text is all masked drops into the "+N more on the board" count.
+  const shown = open.map(x => ({ u: x.unit ? clean(x.unit, 40) : '', t: clean(x.text) })).filter(x => x.t)
+  const hidden = open.length - shown.length
+  const lines: RecapLine[] = shown.slice(0, cap).map(x => ({ tone: 'amber' as const, html: (x.u ? `<b>${esc(x.u)}</b> — ` : '') + esc(x.t) }))
+  const join = (xs: RecapItem[]) => xs.map(x => ({ u: x.unit ? clean(x.unit, 40) : '', t: clean(x.text, 160) })).filter(x => x.t).map(x => (x.u ? x.u + ': ' : '') + x.t).join(' · ')
   const doneLine = join(items(row.done).slice(0, 6))
   const comingLine = join(items(row.coming).slice(0, 4))
   const note = clean(row.note || '', 200)
-  if (!lines.length && !doneLine && !comingLine && !note) return null
-  return { lines, extra: Math.max(0, open.length - cap), closedOvernight, doneLine: doneLine ? esc(doneLine) : '', comingLine: comingLine ? esc(comingLine) : '', note: note ? esc(note) : '' }
+  if (!lines.length && !hidden && !doneLine && !comingLine && !note) return null
+  return { lines, extra: Math.max(0, shown.length - cap) + hidden, closedOvernight, doneLine: doneLine ? esc(doneLine) : '', comingLine: comingLine ? esc(comingLine) : '', note: note ? esc(note) : '' }
 }
 
 /** The day before an ET date: "2026-12-11" → "2026-12-10". */

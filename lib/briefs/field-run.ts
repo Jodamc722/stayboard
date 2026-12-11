@@ -17,8 +17,8 @@ import { getNoService, skipsInspectionsIn } from '@/lib/no-service'
 import { getShifts, nameMatches } from '@/lib/homebase'
 import { translator, type BriefLang } from '@/lib/brief-lang'
 import { cleanText } from '@/lib/api-v1-text'
-import { recapSection, recapTaskIds, dayBefore, unitNumbersOf, type RecapRow } from './field-recap'
-import { inHouseUntil, extensionAsks, recentReviewWalks, isDefaultCheckIn, shortDay, daysBefore } from './field-run-rules'
+import { recapSection, recapTaskIds, dayBefore, unitNumbersOf, cutWords, type RecapRow } from './field-recap'
+import { inHouseUntil, extensionAsks, recentReviewWalks, isDefaultCheckIn, shortDay, daysBefore, stripAccess } from './field-run-rules'
 import { marketOf } from '@/lib/segments'
 import { guestsToKnow, guestTags, isGuestToKnow, type GuestFlag } from './guests'
 import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, dayShape, footer, fit, pill, cleanTitle, unitShort, personName, crewNote, isOfficeLike, type Line, cleanOverview } from './ui'
@@ -58,7 +58,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const marketUnits = recapRow ? await Promise.resolve(supabaseAdmin().from('guesty_listings').select('nickname,building,address_city').limit(1000)).then(r => unitNumbersOf(((r.data || []) as any[]).filter(l => marketOf(l.building, l.address_city, l.nickname) === market).map(l => str(l.nickname)))).catch(() => null) : null
   const recap = recapSection(recapRow, recapStatus, esc, 6, cleanText, marketUnits)
   const recapHtml = recap ? block(pick('Yesterday — what needs follow-up', 'Ayer — pendientes'),
-    (recap.lines.length ? recap.lines.map(l => `<p style="margin:6px 0 0;font-size:13px;line-height:1.45">${l.html}</p>`).join('') : `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${pick('Nothing left open from yesterday.', 'Nada pendiente de ayer.')}</span></p>`)
+    (recap.lines.length || recap.extra ? recap.lines.map(l => `<p style="margin:6px 0 0;font-size:13px;line-height:1.45">${l.html}</p>`).join('') : `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${pick('Nothing left open from yesterday.', 'Nada pendiente de ayer.')}</span></p>`)
     + (recap.extra ? `<p style="margin:6px 0 0;font-size:12px;${T.muted}">+${recap.extra} ${pick('more on the board', 'más en el tablero')}</p>` : '')
     + (recap.closedOvernight ? `<p style="margin:6px 0 0;font-size:12px;${T.muted}">${recap.closedOvernight} ${pick('closed overnight', 'cerrados anoche')}</p>` : '')
     + (recap.doneLine ? `<p style="margin:8px 0 0;font-size:12.5px"><b>${pick('Done', 'Hecho')}:</b> ${recap.doneLine}</p>` : '')
@@ -124,7 +124,8 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const arrivalByLid: Record<string, any> = {}
   for (const a of arrivals) arrivalByLid[str(a.listingId)] = a
   // A welcome-call log is not a crew instruction: it stays on the reservation, off the Field Run.
-  const noteOf = (lid: string) => { const raw = str((d.arrivalNotes || {})[lid]); return /welcome call by talkroute/i.test(raw) ? '' : crewNote(raw) }
+  // Mia (PR 253): access details stay on the board; the note is one short line, cut at a word.
+  const noteOf = (lid: string) => { const raw = str((d.arrivalNotes || {})[lid]); return /welcome call by talkroute/i.test(raw) ? '' : cutWords(stripAccess(crewNote(raw)), 90) }
   const timeOf = (lid: string) => str(arrivalByLid[lid]?.checkInTime || '4:00 PM')
   // "4 PM check-in" is said once in the headline; a row names a time only when it is not the default.
   const landsAt = (lid: string) => isDefaultCheckIn(timeOf(lid)) ? pick('today', 'hoy') : esc(timeOf(lid))
@@ -225,10 +226,10 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     const extra = me ? othersOn(c, me) : []
     return `<tr>
       <td style="padding:5px 4px 5px 0;font-size:12px;border-top:1px solid #F1EFEA;vertical-align:top;width:22px;text-align:center">${n != null ? `<span style="display:inline-block;min-width:18px;padding:1px 4px;border-radius:9px;color:${c.sameDayArrival ? '#B42318' : '#9A9BA0'};font-weight:700;font-size:11px">${n}</span>` : ''}</td>
-      <td style="padding:5px 6px;font-size:13px;border-top:1px solid #F1EFEA;vertical-align:top"><b>${esc(unitShort(c.unit))}</b>${extensionLids.has(str(c.lid)) ? ' ' + pill(pick('EXTENSION?', '¿EXTENSIÓN?'), 'amber') : ''}${stayUntil[str(c.lid)] ? ` <span style="${T.amber};font-size:11.5px">· ${inHouseNote(str(c.lid))}</span>` : ''}${extra.length ? ` <span style="${T.muted};font-size:11.5px">· ${pick('with', 'con')} ${esc(extra.join(', '))}</span>` : ''}${note ? `<div style="font-size:11.5px;color:#6F5527">📝 ${esc(note)}</div>` : ''}</td>
+      <td style="padding:5px 6px;font-size:13px;border-top:1px solid #F1EFEA;vertical-align:top"><b>${esc(unitShort(c.unit))}</b>${extensionLids.has(str(c.lid)) ? ' ' + pill(pick('EXTENSION?', '¿EXTENSIÓN?'), 'amber') : ''}${stayUntil[str(c.lid)] ? ` <span style="${T.amber};font-size:11.5px">· ${inHouseNote(str(c.lid))}</span>` : ''}${extra.length ? ` <span style="${T.muted};font-size:11.5px">· ${pick('with', 'con')} ${esc(extra.join(', '))}</span>` : ''}</td>
       <td style="padding:5px 6px;font-size:12px;border-top:1px solid #F1EFEA;vertical-align:top;white-space:nowrap">${c.sameDayArrival ? pill(isDefaultCheckIn(timeOf(c.lid)) ? pick('lands today', 'llega hoy') : `${pick('lands', 'llega')} ${timeOf(c.lid)}`, 'red') + (isVip(c.lid) ? ' ' + vipWhy(c.lid) : '') : `<span style="${T.faint}">—</span>`}</td>
       <td style="padding:5px 0 5px 6px;font-size:12px;border-top:1px solid #F1EFEA;vertical-align:top;text-align:right;white-space:nowrap">${stateOf(c)}</td>
-    </tr>`
+    </tr>${note ? `<tr><td></td><td colspan="3" style="padding:0 0 6px 6px;font-size:11.5px;line-height:1.4;color:#6F5527">📝 ${esc(note)}</td></tr>` : ''}`
   }
   const runOrder = (a: Clean, b: Clean) => (b.sameDayArrival ? 1 : 0) - (a.sameDayArrival ? 1 : 0) || (a.state === 'done' ? 1 : 0) - (b.state === 'done' ? 1 : 0) || a.unit.localeCompare(b.unit)
   const cleansByPerson: Record<string, Clean[]> = {}
@@ -305,18 +306,22 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   ]
 
   // ---- assemble ------------------------------------------------------------------------------
-  const head = [
+  // TWO LINES (Mia, PR 253): counts first, then the flags as coloured words.
+  const counts = [
     `<b>${cleans.length}</b> ${cleans.length === 1 ? t('clean') : t('cleans')}`,
+    `<b>${arrivals.length}</b> ${pick('in', 'entran')}`,
+    `<b>${departures.length}</b> ${pick('out', 'salen')}`,
+    `<b>${inspToday}</b> ${inspToday === 1 ? pick('inspection', 'inspección') : pick('inspections', 'inspecciones')}`,
+  ].join(' · ')
+  const flagLine = [
     sameDay.length ? `<b style="${T.red}">${sameDay.length} ${pick('same-day', 'mismo día')}</b>` : '',
     toAssign.length ? `<b style="${T.red}">${toAssign.length} ${pick('unassigned', 'sin asignar')}</b>` : `<span style="${T.green}">${pick('all assigned', 'todas asignadas')}</span>`,
-    toConfirm.length ? `<b style="${T.amber}">${toConfirm.length} ${pick('to confirm, guest in house', 'por confirmar, huésped dentro')}</b>` : '',
-    extensionLids.size ? `<b style="${T.amber}">${extensionLids.size} ${pick('extension?', '¿extensión?')}</b>` : '',
-    `<b>${arrivals.length}</b> ${pick('in', 'entran')} · <b>${departures.length}</b> ${pick('out', 'salen')}`,
-    pick('check-in 4 PM unless a time is shown', 'entrada 4 PM salvo otra hora indicada'),
+    toConfirm.length ? `<b style="${T.amber}">${toConfirm.length} ${pick('to confirm', 'por confirmar')}</b>` : '',
+    extensionLids.size ? `<b style="${T.amber}">${extensionLids.size} ${pick('EXTENSION?', '¿EXTENSIÓN?')}</b>` : '',
     vipArr.length ? `<b style="${T.amber}">${vipArr.length} VIP</b>` : '',
-    inspToday ? `<b>${inspToday}</b> ${pick('inspections pending', 'inspecciones pendientes')}` : '',
-    glitches.length ? `${glitches.length} ${pick('open issue', 'problema abierto')}${glitches.length === 1 ? '' : 's'}` : '',
+    glitches.length ? `<span style="${T.amber}">${glitches.length} ${pick('open issue', 'problema abierto')}${glitches.length === 1 ? '' : 's'}</span>` : '',
   ].filter(Boolean).join(' · ')
+  const head = counts + (flagLine ? `<br><span style="font-size:15px">${flagLine}</span>` : '')
   const links = [{ label: pick('Live board', 'Tablero en vivo'), href: `${APP_URL}/day?market=${encodeURIComponent(market)}` }]
   if (schedUrl) links.push({ label: pick('Team schedule', 'Horario del equipo') + (schedHint ? ` (${pick('passcode ends', 'clave termina')} ${schedHint})` : ''), href: schedUrl })
 

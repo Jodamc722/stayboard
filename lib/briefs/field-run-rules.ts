@@ -70,3 +70,13 @@ export function shortDay(ymd: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd || ''))
   return m ? `${M[Number(m[2]) - 1]} ${Number(m[3])}` : String(ymd || '')
 }
+
+/**
+ * ACCESS DETAILS STAY ON THE BOARD (Mia, PR 253): a crew note sentence about where a key is, a lockbox, a gate
+ * or a code is dropped from the email, the same way codes are.
+ */
+export const ACCESS_RE = /\b(keys?\s+(?:is|are|will be|was|left)?\s*(?:inside|under|in|behind|at|on)\b|lock\s*box|lockbox|gate|codes?|c[oó]digos?|clave|keypad|pin\b|combo)/i
+export function stripAccess(note: string): string {
+  const parts = String(note || '').match(/[^.;!?]+[.;!?]*/g) || []
+  return parts.filter(p => !ACCESS_RE.test(p)).join('').replace(/\s+/g, ' ').trim()
+}
