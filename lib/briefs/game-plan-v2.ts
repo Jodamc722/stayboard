@@ -12,7 +12,7 @@ export type Tone = 'red' | 'blue' | 'amber'
 export type DoFirst = { unit: string; action: string; tag: string; who?: string; time?: string; tone: Tone; fix?: boolean }
 export type CleanRow = { unit: string; hot?: boolean; time?: string }
 export type CleanCard = { name: string; rows: CleanRow[]; more?: number; note?: string; flag?: boolean }
-export type RunStop = { label: string; red?: boolean }
+export type RunStop = { label: string; red?: boolean; tone?: Tone; time?: string }
 export type OtherCard = { name: string; role: string; stops: RunStop[]; more?: number; note?: string; flag?: boolean }
 export type OneLine = { lead: string; text: string; who?: string }
 export type PlanModel = {
@@ -82,8 +82,15 @@ export function doFirstUnits(d: DoFirst[]): Set<string> {
   return s
 }
 
-/** One person's run line: the stops in DO FIRST first (red), then the rest, in order; `cap` shown. */
-export function runOf(stops: { unit: string; what?: string }[], firstUnits: Set<string>, cap = 5): { stops: RunStop[]; more: number } {
+/** Each DO FIRST unit → its card's tone and time, so a run stop shows "8 AM" in the card's colour (Mia 12-11). */
+export function doFirstIndex(d: DoFirst[]): Map<string, { tone: Tone; time?: string }> {
+  const m = new Map<string, { tone: Tone; time?: string }>()
+  for (const x of d) for (const p of x.unit.split(/\s*[+,]\s*/)) { const k = p.trim().toLowerCase(); if (k && !m.has(k)) m.set(k, { tone: x.tone, time: x.time ? hourOf(x.time) : undefined }) }
+  return m
+}
+
+/** One person's run line: the stops in DO FIRST first, then the rest, in order; `cap` shown. */
+export function runOf(stops: { unit: string; what?: string }[], firstUnits: Set<string>, cap = 5, idx?: Map<string, { tone: Tone; time?: string }>): { stops: RunStop[]; more: number } {
   const seen = new Set<string>()
   const all: RunStop[] = []
   for (const s of stops) {
@@ -91,7 +98,9 @@ export function runOf(stops: { unit: string; what?: string }[], firstUnits: Set<
     const k = label.toLowerCase()
     if (!k || seen.has(k)) continue
     seen.add(k)
-    all.push({ label, red: firstUnits.has(s.unit.toLowerCase()) })
+    const k2 = s.unit.toLowerCase()
+    const hit = idx?.get(k2)
+    all.push(hit ? { label, red: true, tone: hit.tone, ...(hit.time ? { time: hit.time } : {}) } : { label, red: firstUnits.has(k2) })
   }
   const sorted = all.map((c, i) => ({ c, i })).sort((a, b) => (a.c.red ? 0 : 1) - (b.c.red ? 0 : 1) || a.i - b.i).map(x => x.c)
   return { stops: sorted.slice(0, cap), more: Math.max(0, sorted.length - cap) }
@@ -102,19 +111,25 @@ export function planSubject(m: Pick<PlanModel, 'market' | 'tiles' | 'doFirst'>, 
   return ['Plan', m.market, weekdayDay, `${m.tiles.hot} ⚡`, m.doFirst[0]?.unit || ''].filter(Boolean).join(' · ')
 }
 
+// CARDS LAYOUT (Jon 12-11 on the 247 test: "looks good but should be cards and better color"). Every section opens
+// with a coloured band, and every person is a card with their own header strip. Brand black + gold for the team,
+// urgency colours (red / amber / blue) only where there is something to act on.
+const K = {
+  page: '#ECEAE4', cardLine: '#E2DFD8', black: '#0B0B0B', gold: '#D2B077', goldBg: '#F7EFDF', goldInk: '#8A6A2F',
+  navy: '#12355B', navyBg: '#E8EEF6', slate: '#475467', hotRow: '#FFFAEB', blueBg: '#D1E9FF',
+}
 export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
   const t = m.tiles
   const es = m.lang === 'es'
   const tile = (n: number, l1: string, l2: string, bg: string, fg: string, l3 = '') =>
-    `<td width="33%" valign="top" style="background:${bg};border-radius:12px;padding:12px 6px 10px;text-align:center"><div style="font-size:30px;line-height:32px;font-weight:800;color:${fg}">${n}</div><div style="font-size:13px;line-height:16px;font-weight:700;color:${fg};padding-top:4px">${l1}</div><div style="font-size:12px;line-height:15px;color:${fg};opacity:.8">${l2}</div>${l3 ? `<div style="font-size:11px;line-height:14px;color:${fg};opacity:.8;padding-top:3px;white-space:nowrap">${l3}</div>` : ''}</td>`
-  // Colour follows the value (Mia 12-11): grey at 0, red/amber only when there is something to do.
+    `<td width="33%" valign="top" style="background:${bg};border-radius:12px;padding:9px 6px 8px;text-align:center"><div style="font-size:28px;line-height:30px;font-weight:800;color:${fg}">${n}</div><div style="font-size:13px;line-height:16px;font-weight:700;color:${fg};padding-top:4px">${l1}</div><div style="font-size:12px;line-height:15px;color:${fg};opacity:.8">${l2}</div>${l3 ? `<div style="font-size:11px;line-height:14px;color:${fg};opacity:.8;padding-top:3px;white-space:nowrap">${l3}</div>` : ''}</td>`
   const GREY = ['#F2F4F7', '#475467']
   const cleansBad = t.unassigned > 0
-  const masthead = `<tr><td style="padding:0"><table ${T} style="background:#000;border-radius:16px"><tr><td style="padding:18px 18px 6px">`
-    + `<div style="font-size:11px;line-height:14px;letter-spacing:.14em;font-weight:700;color:${C.gold}">MORNING PLAN · PLAN DE LA MAÑANA</div>`
+  const masthead = `<tr><td style="padding:0"><table ${T} style="background:${K.black};border-radius:16px;border-bottom:4px solid ${K.gold}"><tr><td style="padding:14px 16px 4px">`
+    + `<div style="font-size:11px;line-height:14px;letter-spacing:.14em;font-weight:700;color:${K.gold}">MORNING PLAN · PLAN DE LA MAÑANA</div>`
     + `<div style="font-size:28px;line-height:32px;font-weight:800;color:#fff;padding-top:4px">${esc(m.market)}</div>`
     + `<div style="font-size:14px;line-height:18px;color:#B8B8B8;padding-top:2px">${esc(m.dayEn)} · ${esc(m.dayEs)}</div>`
-    + `</td></tr><tr><td style="padding:10px 10px 12px"><table role="presentation" width="100%" cellspacing="6" cellpadding="0"><tr>`
+    + `</td></tr><tr><td style="padding:6px 10px 10px"><table role="presentation" width="100%" cellspacing="6" cellpadding="0"><tr>`
     + (t.fixToday ? tile(t.fixToday, 'fix today', 'arreglar hoy', C.redBg, C.red) : tile(0, 'fix today', 'arreglar hoy', GREY[0], GREY[1]))
     + (t.hot ? tile(t.hot, '⚡ out &amp; in', 'sale y entra', C.amberBg, C.amber) : tile(0, '⚡ out &amp; in', 'sale y entra', GREY[0], GREY[1]))
     + (cleansBad
@@ -122,71 +137,71 @@ export function renderPlan(m: PlanModel, esc: (s: string) => string): string {
       : tile(t.cleans, 'cleans, all set', 'limpiezas listas', C.greenBg, C.green))
     + `</tr></table></td></tr></table></td></tr>`
 
-  const label = (txt: string, sub = '') => `<tr><td style="padding:22px 4px 8px"><div style="font-size:12px;line-height:16px;font-weight:800;letter-spacing:.1em;color:${C.ink}">${txt}</div>${sub ? `<div style="font-size:13px;line-height:18px;color:${C.muted}">${sub}</div>` : ''}</td></tr>`
-  const card = (inner: string) => `<tr><td style="padding:0 0 8px"><table ${T} style="background:#fff;border-radius:12px"><tr>${inner}</tr></table></td></tr>`
-  // "No cleaner yet" / "No tech yet": amber bar + amber header so unassigned work stands out (Mia 12-11).
-  const flagBar = `<td width="4" style="background:${C.amber};border-radius:12px 0 0 12px">&nbsp;</td>`
-  const head = (name: string, right: string, flag?: boolean) => flag
-    ? `<table ${T} style="background:${C.amberBg};border-radius:8px;margin-bottom:6px"><tr><td style="color:${C.amber};font-size:17px;line-height:22px;font-weight:800;padding:6px 10px">${name}</td>${right ? `<td align="right" style="color:${C.amber};font-size:13px;font-weight:600;padding:6px 10px;white-space:nowrap">${right}</td>` : ''}</tr></table>`
-    : ''
+  // Section band: a solid coloured bar that opens each section.
+  const band = (txt: string, bg: string, fg: string, sub = '') => `<tr><td style="padding:20px 0 8px"><table ${T} style="background:${bg};border-radius:10px"><tr><td style="padding:8px 12px"><div style="font-size:13px;line-height:17px;font-weight:800;letter-spacing:.1em;color:${fg}">${txt}</div>${sub ? `<div style="font-size:13px;line-height:17px;color:${fg};opacity:.85;padding-top:2px">${sub}</div>` : ''}</td></tr></table></td></tr>`
+  const wrap = (inner: string, bg = '#fff') => `<tr><td style="padding:0 0 10px"><table ${T} style="background:${bg};border-radius:14px;border:1px solid ${K.cardLine}">${inner}</table></td></tr>`
+  // Person card header strip.
+  const strip = (name: string, right: string, bg: string, fg: string) => `<tr><td style="background:${bg};border-radius:13px 13px 0 0;padding:7px 12px"><table ${T}><tr><td style="font-size:16px;line-height:20px;font-weight:800;color:${fg}">${name}</td>${right ? `<td align="right" style="white-space:nowrap">${right}</td>` : ''}</tr></table></td></tr>`
+  const chip = (txt: string, bg: string, fg: string) => `<span style="display:inline-block;background:${bg};color:${fg};font-size:13px;line-height:16px;font-weight:800;padding:3px 9px;border-radius:999px">${txt}</span>`
   const toneOf = (x: Tone) => x === 'red' ? C.red : x === 'blue' ? C.blue : C.amber
+  const toneBg = (x: Tone) => x === 'red' ? C.redBg : x === 'blue' ? K.blueBg : C.amberBg
 
-  const doFirst = label('DO FIRST · PRIMERO') + (m.doFirst.length
-    ? m.doFirst.map(d => card(`<td width="6" style="background:${toneOf(d.tone)};border-radius:12px 0 0 12px">&nbsp;</td><td style="padding:12px 14px">`
+  const doFirst = band('DO FIRST · PRIMERO', C.red, '#fff') + (m.doFirst.length
+    ? m.doFirst.map(d => `<tr><td style="padding:0 0 10px"><table ${T} style="background:${toneBg(d.tone)};border-radius:14px"><tr><td width="8" style="background:${toneOf(d.tone)};border-radius:14px 0 0 14px">&nbsp;</td><td style="padding:10px 12px">`
       + `<div style="font-size:11px;line-height:14px;font-weight:800;letter-spacing:.08em;color:${toneOf(d.tone)}">${esc(d.tag)}</div>`
-      + `<div style="font-size:18px;line-height:23px;font-weight:800;padding-top:3px">${esc(d.unit)}</div>`
+      + `<div style="font-size:17px;line-height:22px;font-weight:800;color:${C.ink};padding-top:2px">${esc(d.unit)}</div>`
       + `<div style="font-size:15px;line-height:20px;color:${C.body};padding-top:2px">${esc(clip(d.action))}</div>`
-      + (d.who || d.time ? `<div style="font-size:14px;line-height:19px;font-weight:700;color:${toneOf(d.tone)};padding-top:6px">→ ${esc([d.who, d.time].filter(Boolean).join(' · '))}</div>` : '')
-      + `</td>`)).join('')
-    : card(`<td width="6" style="background:${C.green};border-radius:12px 0 0 12px">&nbsp;</td><td style="padding:12px 14px"><div style="font-size:15px;line-height:20px;font-weight:700;color:${C.green}">Nothing urgent. Run the list. · Nada urgente.</div></td>`))
+      + (d.who || d.time ? `<div style="padding-top:6px">${chip('→ ' + esc([d.who, d.time].filter(Boolean).join(' · ')), toneOf(d.tone), '#fff')}</div>` : '')
+      + `</td></tr></table></td></tr>`).join('')
+    : `<tr><td style="padding:0 0 10px"><table ${T} style="background:${C.greenBg};border-radius:14px"><tr><td style="padding:13px 14px;font-size:15px;line-height:20px;font-weight:700;color:${C.green}">Nothing urgent. Run the list. · Nada urgente.</td></tr></table></td></tr>`)
 
-  const row = (n: number, r: CleanRow) => `<tr><td width="22" style="padding:9px 0;border-top:1px solid ${C.line};font-size:13px;color:${C.muted};font-weight:700">${n}</td>`
-    + `<td style="padding:9px 0;border-top:1px solid ${C.line};font-size:16px;line-height:20px;font-weight:600;color:${C.ink}">${esc(r.unit)}</td>`
-    + `<td align="right" style="padding:9px 0;border-top:1px solid ${C.line}">${r.hot
-      ? `<span style="display:inline-block;background:${C.amberBg};color:${C.amber};font-size:13px;font-weight:800;padding:3px 9px;border-radius:999px">⚡ ${esc(hourOf(r.time || '4:00 PM'))}</span>`
-      : `<span style="font-size:13px;color:${C.faint}">${es ? 'después' : 'later'}</span>`}</td></tr>`
+  const row = (n: number, unit: string, right: string, hot: boolean, first: boolean) => `<tr><td style="padding:0 6px"><table ${T} style="background:${hot ? K.hotRow : '#fff'};border-radius:8px"><tr>`
+    + `<td width="28" style="padding:6px 0 6px 8px;${first ? '' : `border-top:1px solid ${C.line};`}font-size:13px;color:${C.muted};font-weight:800">${n}</td>`
+    + `<td style="padding:6px 0;${first ? '' : `border-top:1px solid ${C.line};`}font-size:16px;line-height:20px;font-weight:700;color:${C.ink}">${unit}</td>`
+    + `<td align="right" style="padding:6px 8px 6px 0;${first ? '' : `border-top:1px solid ${C.line};`}white-space:nowrap">${right}</td></tr></table></td></tr>`
+  const later = `<span style="font-size:13px;color:${C.faint}">${es ? 'después' : 'later'}</span>`
+  const note = (s: string) => `<tr><td style="padding:2px 14px 0"><div style="background:${C.amberBg};color:${C.amber};border-radius:8px;padding:8px 10px;font-size:14px;line-height:19px;font-weight:600">📝 ${esc(s)}</div></td></tr>`
+  const more = (n: number) => `<tr><td style="padding:6px 14px 0;font-size:14px;line-height:19px;color:${C.muted}">+${n} more on the live board</td></tr>`
+
   const cleans = m.cleans.length
-    ? label('CLEANS · LIMPIEZAS', es ? 'En orden. ⚡ = llega huésped hoy, limpiar primero.' : 'In order. ⚡ = guest arrives today, clean it first.')
+    ? band('CLEANS · LIMPIEZAS', K.black, K.gold, es ? 'En orden. ⚡ = llega huésped hoy, limpiar primero.' : 'In order. ⚡ = guest arrives today, clean it first.')
       + m.cleans.map(c => {
         const hot = c.rows.filter(r => r.hot).length
         const total = c.rows.length + (c.more || 0)
-        const right = `${total}${hot ? ` · <b style="color:${C.amber}">${hot} ⚡</b>` : ''}`
-        return card((c.flag ? flagBar : '') + `<td style="padding:12px 14px">` + (c.flag ? head(esc(c.name), right, true) : `<table ${T}><tr><td style="font-size:17px;line-height:22px;font-weight:800;padding-bottom:6px">${esc(c.name)}</td><td align="right" style="font-size:13px;color:${C.muted};padding-bottom:6px">${right}</td></tr></table>`)
-          + `<table ${T}>${c.rows.map((r, i) => row(i + 1, r)).join('')}</table>`
-          + (c.more ? `<div style="font-size:14px;line-height:19px;color:${C.muted};padding-top:8px">+${c.more} more on the live board</div>` : '')
-          + (c.note ? `<div style="font-size:14px;line-height:19px;color:${C.amber};padding-top:8px">📝 ${esc(c.note)}</div>` : '')
-          + `</td>`)
+        const right = (c.flag ? chip(`${total}`, '#fff', C.amber) : `<span style="font-size:13px;font-weight:700;color:${K.gold}">${total} ${total === 1 ? 'clean' : 'cleans'}</span>`) + (hot ? ' ' + chip(`${hot} ⚡`, C.amberBg, C.amber) : '')
+        return wrap(strip(esc(c.name), right, c.flag ? C.amber : K.black, '#fff')
+          + `<tr><td style="padding:4px 0 0"><table ${T}>${c.rows.map((r, i) => row(i + 1, esc(r.unit), r.hot ? chip('⚡ ' + esc(hourOf(r.time || '4:00 PM')), C.amber, '#fff') : later, !!r.hot, i === 0)).join('')}</table></td></tr>`
+          + (c.more ? more(c.more) : '') + (c.note ? note(c.note) : '')
+          + `<tr><td style="padding:0 0 4px;font-size:1px;line-height:1px">&nbsp;</td></tr>`)
       }).join('')
     : ''
 
   const others = m.others.length
-    ? label('MAINTENANCE · MANTENIMIENTO')
-      + m.others.map(p => card((p.flag ? flagBar : '') + `<td style="padding:12px 14px">` + (p.flag ? head(esc(p.name), esc(p.role), true) : `<div style="font-size:17px;line-height:22px;font-weight:800">${esc(p.name)} <span style="font-size:12px;font-weight:600;color:${C.muted}">${esc(p.role)}</span></div>`)
-        + (p.stops.length ? `<div style="font-size:15px;line-height:23px;padding-top:4px">${p.stops.map(s => s.red ? `<span style="color:${C.red};font-weight:800">${esc(s.label)}</span>` : esc(s.label)).join(' → ')}${p.more ? ` <span style="color:${C.muted}">+${p.more}</span>` : ''}</div>` : '')
-        + (p.note ? `<div style="font-size:14px;line-height:19px;color:${C.amber};padding-top:6px">📝 ${esc(p.note)}</div>` : '')
-        + `</td>`)).join('')
+    ? band('MAINTENANCE · MANTENIMIENTO', K.navy, '#fff')
+      + m.others.map(p => wrap(strip(esc(p.name), `<span style="font-size:12px;font-weight:700;color:${p.flag ? '#fff' : K.gold}">${esc(p.role)}</span>`, p.flag ? C.amber : K.navy, '#fff')
+        + (p.stops.length ? `<tr><td style="padding:6px 0 0"><table ${T}>${p.stops.map((s, i) => row(i + 1, s.red ? `<span style="color:${toneOf(s.tone || 'amber')}">${esc(s.label)}</span>` : esc(s.label), s.red ? chip(esc(s.time || (es ? 'primero' : 'first')), toneOf(s.tone || 'amber'), '#fff') : '', false, i === 0)).join('')}</table></td></tr>` : '')
+        + (p.more ? more(p.more) : '') + (p.note ? note(p.note) : '')
+        + `<tr><td style="padding:0 0 4px;font-size:1px;line-height:1px">&nbsp;</td></tr>`)).join('')
     : ''
 
   const yesterday = m.yesterday.length
-    ? label('FROM YESTERDAY · DE AYER')
-      + `<tr><td style="padding:0"><table ${T} style="background:#fff;border-radius:12px"><tr><td style="padding:2px 14px"><table ${T}>`
-      + m.yesterday.map((x, i) => `<tr><td style="padding:10px 0;${i ? `border-top:1px solid ${C.line};` : ''}font-size:15px;line-height:20px"><b>${esc(x.lead)}</b> · ${esc(x.text)}${x.who ? ` <span style="color:${C.muted};white-space:nowrap">→ ${esc(x.who)}</span>` : ''}</td></tr>`).join('')
-      + `</table></td></tr></table></td></tr>`
+    ? band('FROM YESTERDAY · DE AYER', K.gold, K.black)
+      + m.yesterday.map(x => `<tr><td style="padding:0 0 6px"><table ${T} style="background:#fff;border-radius:12px;border:1px solid ${K.cardLine}"><tr><td width="6" style="background:${K.gold};border-radius:12px 0 0 12px">&nbsp;</td><td style="padding:7px 12px;font-size:15px;line-height:20px;color:${C.body}"><b style="color:${C.ink}">${esc(x.lead)}</b> · ${esc(x.text)}</td>${x.who ? `<td align="right" valign="middle" style="padding:10px 12px 10px 0;white-space:nowrap">${chip(esc(x.who), K.goldBg, K.goldInk)}</td>` : ''}</tr></table></td></tr>`).join('')
     : ''
 
   const coming = m.coming.length
-    ? label('COMING UP · PRÓXIMO')
-      + `<tr><td style="padding:0 4px">${m.coming.map(x => `<div style="font-size:14px;line-height:21px;color:${C.sub};padding:2px 0"><b style="color:${C.ink}">${esc(x.lead)}</b> · ${esc(x.text)}${x.who ? ` → ${esc(x.who)}` : ''}</div>`).join('')}</td></tr>`
+    ? band('COMING UP · PRÓXIMO', K.slate, '#fff')
+      + wrap(`<tr><td style="padding:2px 12px">${m.coming.map((x, i) => `<table ${T}><tr><td width="64" valign="top" style="padding:6px 0;${i ? `border-top:1px solid ${C.line};` : ''}">${chip(esc(x.lead), '#F2F4F7', C.sub)}</td><td style="padding:6px 0;${i ? `border-top:1px solid ${C.line};` : ''}font-size:15px;line-height:20px;color:${C.body}">${esc(x.text)}${x.who ? ` → ${esc(x.who)}` : ''}</td></tr></table>`).join('')}</td></tr>`)
     : ''
 
-  const footer = `<tr><td style="padding:22px 0 10px"><a href="${esc(m.boardUrl)}" style="display:block;background:#000;color:${C.gold};text-align:center;font-size:16px;font-weight:800;text-decoration:none;padding:15px;border-radius:12px">Live board · Tablero en vivo</a></td></tr>`
+  const footer = `<tr><td style="padding:16px 0 10px"><a href="${esc(m.boardUrl)}" style="display:block;background:${K.black};color:${K.gold};text-align:center;font-size:16px;font-weight:800;text-decoration:none;padding:15px;border-radius:12px;border-bottom:3px solid ${K.gold}">Live board · Tablero en vivo</a></td></tr>`
     + `<tr><td style="padding:0"><div style="font-size:12px;line-height:17px;color:${C.faint};text-align:center">No door codes here · Sin códigos de puerta</div></td></tr>`
 
   const pre = m.preheader || (m.doFirst[0] ? `${m.doFirst[0].unit}: ${m.doFirst[0].action}` : `${t.cleans} cleans · ${t.hot} ⚡`)
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>`
-    + `<body style="margin:0;padding:0;background:${C.page};font-family:${FONT};color:${C.ink};-webkit-text-size-adjust:100%">`
+    + `<body style="margin:0;padding:0;background:${K.page};font-family:${FONT};color:${C.ink};-webkit-text-size-adjust:100%">`
     + `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${esc(pre)}</div>`
-    + `<table ${T} style="background:${C.page}"><tr><td align="center" style="padding:12px 10px 28px"><table ${T} style="max-width:480px">`
+    + `<table ${T} style="background:${K.page}"><tr><td align="center" style="padding:12px 10px 28px"><table ${T} style="max-width:480px">`
     + masthead + doFirst + cleans + others + yesterday + coming + footer
     + `</table></td></tr></table></body></html>`
 }

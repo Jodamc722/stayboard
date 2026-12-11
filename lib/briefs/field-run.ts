@@ -19,7 +19,7 @@ import { translator, type BriefLang } from '@/lib/brief-lang'
 import { cleanText } from '@/lib/api-v1-text'
 import { recapSection, recapTaskIds, dayBefore, noCodes, type RecapRow } from './field-recap'
 import { inputsOf, techOrder, cleanOrder, runNotesFor, type Stop } from './game-plan'
-import { renderPlan, planSubject, pickDoFirst, doFirstUnits, runOf, short, clip, dropMasked, hourOf, type DoFirst, type OneLine, type CleanCard, type OtherCard, type PlanModel } from './game-plan-v2'
+import { renderPlan, planSubject, pickDoFirst, doFirstUnits, runOf, doFirstIndex, short, clip, dropMasked, hourOf, type DoFirst, type OneLine, type CleanCard, type OtherCard, type PlanModel } from './game-plan-v2'
 import { guestsToKnow, guestTags, isGuestToKnow, type GuestFlag } from './guests'
 import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, dayShape, footer, fit, pill, cleanTitle, crewOf, unitShort, personName, crewNote, isOfficeLike, type Line, cleanOverview } from './ui'
 
@@ -341,6 +341,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const doFirst = pickDoFirst(cands.map((c, i) => ({ c, i })).sort((a, b) => rankDo(a.c) - rankDo(b.c) || a.i - b.i).map(x => x.c), 3)
     .map(d => ({ ...d, tone: (/SAFETY/.test(d.tag) ? 'red' : d.tone === 'red' ? 'amber' : d.tone) as DoFirst['tone'] }))
   const firstUnits = doFirstUnits(doFirst)
+  const firstIdx = doFirstIndex(doFirst)
 
   // ---- FROM YESTERDAY: the supervisor recap's open follow-ups not already in DO FIRST ----
   const yesterday: OneLine[] = []
@@ -372,7 +373,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     cleanCard(n, cleansByPerson[n], off)
   }
   const others: OtherCard[] = []
-  const addOther = (name: string, role: string, stops: { unit: string; what?: string }[], note = '', flag = false) => { const r = runOf(stops, firstUnits, 5); others.push({ name, role, stops: r.stops, more: r.more, note: noteFor(name, note) || undefined, flag: flag || undefined }) }
+  const addOther = (name: string, role: string, stops: { unit: string; what?: string }[], note = '', flag = false) => { const r = runOf(stops, firstUnits, 5, firstIdx); others.push({ name, role, stops: r.stops, more: r.more, note: noteFor(name, note) || undefined, flag: flag || undefined }) }
   // strips, runners and other housekeeping work (people with no cleans)
   for (const n of Object.keys(byPerson).filter(n => !/superv|inspect/.test(dept(n)) && !cleansByPerson[n]).sort()) {
     const jobs = byPerson[n]
@@ -400,7 +401,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   for (const x of loose) (looseBy[x.person || YOU] = looseBy[x.person || YOU] || []).push(x)
   for (const who of Object.keys(looseBy)) {
     const xs = looseBy[who]
-    const r = runOf(xs.map(x => ({ unit: x.unit || short(x.text, 4) })), firstUnits, 5)
+    const r = runOf(xs.map(x => ({ unit: x.unit || short(x.text, 4) })), firstUnits, 5, firstIdx)
     others.push({ name: who, role: 'You / Tú', stops: r.stops, more: r.more })
   }
 
