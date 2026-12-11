@@ -5,6 +5,7 @@ import { unstable_cache } from 'next/cache'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { pageRows } from '@/lib/db-page'
 import { marketOf } from '@/lib/segments'
+import { glitchInMarket } from '@/lib/glitch-market'
 import { getOpsPresets } from '@/lib/app-settings'
 import { vendorRegex, vendorNameOf } from '@/lib/ops-presets'
 import { isLiveStay, staySpans } from '@/lib/stay-status'
@@ -508,7 +509,8 @@ async function _buildDaySheet(dateIn?: string, marketIn?: string): Promise<any> 
 
     // ---- open glitches (guest-reported issues still live)
     const glitches = ((gRes.data || []) as any[])
-      .map(g => ({ id: str(g.id), unit: str(g.unit), overview: str(g.overview).slice(0, 140), status: str(g.status), at: str(g.created_at).slice(0, 10), taskId: g.breezeway_task_id ? str(g.breezeway_task_id) : null }))
+      .filter(g => glitchInMarket(g, marketQ, lmap))
+      .map(g => ({ id: str(g.id), unit: str(g.unit), listingId: g.listing_id != null ? str(g.listing_id) : null, overview: str(g.overview).slice(0, 140), status: str(g.status), at: str(g.created_at).slice(0, 10), taskId: g.breezeway_task_id ? str(g.breezeway_task_id) : null }))
       .sort((a, b) => a.at.localeCompare(b.at))
 
     // EXCEPTIONS — the cross-checks that decide whether the day is under control.
