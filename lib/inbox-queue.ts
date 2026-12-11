@@ -82,12 +82,19 @@ export function stayPhase(stay: { checkIn: string | null; checkOut: string | nul
 }
 
 /** Lower is sooner. Here now → here within two days → coming later or still deciding → gone / no booking. */
+// INQUIRIES ARE BOOKINGS TO WIN (Inbox audit, 2026-12-09: a VRBO inquiry sat 19 hours late behind old calls). They
+// get their own tier, right after the guests arriving within two days and before later stays.
 export function phaseTier(p: StayPhase): number {
   if (p === 'arriving' || p === 'inhouse' || p === 'departing') return 0
   if (p === 'soon') return 1
-  if (p === 'future' || p === 'inquiry') return 2
-  return 3
+  if (p === 'inquiry') return 2
+  if (p === 'future') return 3
+  return 4
 }
+/** The tier of the "checked out or no booking" rows: an unmatched phone number sits here too. */
+export const TIER_PAST = 4
+/** A missed call or voicemail from a number we could not match, older than this, leaves Needs reply for the Calls tab. */
+export const OLD_CALL_MS = 24 * 3600_000
 
 // SIGNAL (Jon, 2026-11-20: "the most important things that need to be completed vs busy work"; "delineate a low-income property versus a high-income property, priority bookings versus non-priority").
 // Jon's order is untouched: here now, then unhappy, then longest wait. A priority booking (owner
