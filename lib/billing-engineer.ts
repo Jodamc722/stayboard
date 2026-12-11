@@ -75,7 +75,7 @@ export async function readState(): Promise<EngineerState | null> {
 }
 
 /** BillingTask → the engineer's view of it. */
-function toEng(t: import('./billing').BillingTask): EngTask {
+function toEng(t: import('./billing').BillingTask, typeOf: (x: { name: string; description?: string | null }) => string | null): EngTask {
   const ownerItems = t.items.reduce((s, x) => s + (String(x.bill_to || 'owner') === 'guest' ? 0 : x.amount), 0)
   const finished = /finish|complete|done|closed/i.test(t.status) || !!t.finishedAt
   const human = (s: string | null) => !!s && s !== 'auto'
@@ -87,6 +87,7 @@ function toEng(t: import('./billing').BillingTask): EngTask {
     verdict: t.billable?.verdict || 'maybe',
     costEntered: ownerItems > 0 || (t.overrideAmount != null && t.overrideAmount > 0) || t.laborAmount > 0,
     decided: t.excluded || (t.overrideAmount != null && t.overrideAmount === 0) || (t.reviewState !== 'open' && (human(t.gmBy) || human(t.opsBy))),
+    type: typeOf({ name: t.name, description: (t as any).descr ?? null }),
   }
 }
 
@@ -103,8 +104,9 @@ export async function runEngineer(opts: { by: string; send?: boolean } = { by: '
   let tasks: EngTask[] = []
   try {
     const { billingRange } = await import('./billing')
+    const { typeOf } = await import('./task-types')
     const data = await billingRange(addDays(today, -34), today)
-    tasks = data.tasks.map(toEng)
+    tasks = data.tasks.map(t => toEng(t, x => typeOf(x)))
   } catch (e: any) { state.error = 'Could not read the billing tasks: ' + String(e?.message || e).slice(0, 200) }
 
   // The score.
@@ -117,8 +119,13 @@ export async function runEngineer(opts: { by: string; send?: boolean } = { by: '
     .slice(0, 80).map(t => ({ id: t.id, unit: t.unit, name: t.name, doer: t.doer, finishedDay: t.finishedDay, vendor: t.vendor }))
 
   // Who to ask, in which language, on which Slack user.
+  // Vendors are never DMed (Gus 12-11: "Opal Works" errored): the vendor directory, plus anyone billing already marks as a vendor.
+  const { isVendorName } = await import('./billing-engineer-rules')
+  let vendorLabels: string[] = []
+  try { const { listVendors } = await import('./project-vendors'); vendorLabels = ((await listVendors()) || []).map((v: any) => String(v.label || '')) } catch { /* the name rule still applies */ }
+  const vendorDoers = Array.from(new Set(tasks.filter(t => t.vendor && t.doer).map(t => String(t.doer))))
   const groups = byPerson(tasks, today, cfg)
-  const names = Object.keys(groups)
+  const names = Object.keys(groups).filter(n => !isVendorName(n, vendorLabels, vendorDoers))
   let people: { name: string; lang: Lang }[] = []
   try { const { listPeople } = await import('./training'); people = (await listPeople()).map(p => ({ name: p.name, lang: p.lang })) } catch { /* nobody on record: both languages */ }
   let resolve: (n: string) => string | null = () => null
@@ -183,10 +190,10 @@ export async function runEngineer(opts: { by: string; send?: boolean } = { by: '
   // draft (cost is already the draft's own list). Someone with only close-out gaps gets a draft of their own.
   try {
     const { maintenanceLists } = await import('./maintenance-lists')
-    const { closeOutText } = await import('./billing-engineer-rules')
+    const { closeOutText, closeOutApplies } = await import('./billing-engineer-rules')
     const ml = await maintenanceLists({ today })
     const gaps: Record<string, { unit: string; name: string; missing: string[] }[]> = {}
-    for (const c of ml.closeOut) { const miss = c.missing.filter(m => m !== 'cost'); if (!miss.length) continue; (gaps[c.assignees[0] || 'Nobody named'] = gaps[c.assignees[0] || 'Nobody named'] || []).push({ unit: c.unit, name: c.name, missing: miss }) }
+    for (const c of ml.closeOut) { const miss = c.missing.filter(m => m !== 'cost'); if (!miss.length || !closeOutApplies(c.name)) continue; if (isVendorName(c.assignees[0] || '', vendorLabels, vendorDoers)) continue; (gaps[c.assignees[0] || 'Nobody named'] = gaps[c.assignees[0] || 'Nobody named'] || []).push({ unit: c.unit, name: c.name, missing: miss }) }
     for (const [who, items] of Object.entries(gaps)) {
       if (who === 'Nobody named') continue
       const d = state.drafts.find(x => nameMatches(x.person, who))
