@@ -9,17 +9,19 @@
 // Pure string builders; client and server safe.
 import { styleOf, ART_STYLES } from './prop'
 import type { Brief, Composition, PhotoAsset } from './composition'
-import { CHANNELS, EASES, TRANSITIONS, DIRS, TREATMENTS, MASKS, SHAPES, MOTIFS, MOTIF_VARIANTS, DRESSES, PRESETS, FROMS, LOOK_KEYS, FONT_FAMILIES, GUEST_CTA, OWNER_CTA, CHANNEL_NAMES, DEAD_BAND_MAX, MIN_LABEL_PX, MIN_HEADLINE_PX, MAX_PHOTO_UPSCALE } from './composition'
+import { CHANNELS, EASES, TRANSITIONS, DIRS, TREATMENTS, MASKS, SHAPES, MOTIFS, MOTIF_VARIANTS, DRESSES, PRESETS, FROMS, LOOK_KEYS, FONT_FAMILIES, GUEST_CTA, OWNER_CTA, ADX_CURRENT_OWNER_MOMENTS, CHANNEL_NAMES, DEAD_BAND_MAX, MIN_LABEL_PX, MIN_HEADLINE_PX, MAX_PHOTO_UPSCALE } from './composition'
 import { IDENTITIES, LOOKS, SALES_FACTS, type Identity, identityOf } from './identities'
 
 const or = (list: readonly string[]) => list.map(x => `"${x}"`).join(' | ')
 
 /** Jon's rules, stated once and used in every prompt. */
-export function houseRules(audience: 'guests' | 'owners' | 'team'): string {
+export function houseRules(audience: 'guests' | 'owners' | 'team', moment = ''): string {
   const guests = audience === 'guests'
+  // owners who are ALREADY with us (Mia's audit, 2026-12-11): a thank-you, not a pitch
+  const current = audience === 'owners' && ADX_CURRENT_OWNER_MOMENTS.indexOf(moment) >= 0
   return `BRAND
 - The Stay logo is black. Use the black mark on light grounds and the white mark (which may be tinted to a palette colour) on dark grounds. Black is the house default; gold appears only where the event's palette has it.
-- ${guests ? `This is a GUEST piece: no prices, no discounts, no "deals", no phone number, never "call us". The only ask is "${GUEST_CTA}", on a button in the last scene.` : audience === 'team' ? `This is an INTERNAL piece for Stay's own team (Slack, the office screen, a team meeting): it sells nothing. No booking button, no phone number, no prices, no sales claims. It ends on the Stay mark with one clear line (the date and place, the thank-you, or what to do next). Warm, proud and human; name people only when the brief names them, exactly as written.` : `This is an OWNER piece for people not yet with us: it ends on Nick's line, "${OWNER_CTA}". Build it for an owner: how the date is priced, where the listing sells, who looks after the unit. Never generic.`}
+- ${guests ? `This is a GUEST piece: no prices, no discounts, no "deals", no phone number, never "call us". The only ask is "${GUEST_CTA}", on a button in the last scene.` : audience === 'team' ? `This is an INTERNAL piece for Stay's own team (Slack, the office screen, a team meeting): it sells nothing. No booking button, no phone number, no prices, no sales claims. It ends on the Stay mark with one clear line (the date and place, the thank-you, or what to do next). Warm, proud and human; name people only when the brief names them, exactly as written.` : current ? `This is a message to owners who ALREADY work with us: a thank-you, not a sales pitch. No size figures (no unit counts, platform counts, fees, years or ratings), no phone number, no Nick, no button. It ends on the Stay mark and a thank-you from the team.` : `This is an OWNER piece for people not yet with us: it ends on Nick's line, "${OWNER_CTA}". Build it for an owner: how the date is priced, where the listing sells, who looks after the unit. Never generic.`}
 FACTS YOU MAY STATE
 ${SALES_FACTS}
 WORDS
@@ -122,7 +124,7 @@ ${looksText(id.looks)}
 OUR PHOTOGRAPHS FOR THIS AREA (ids are fixed; an idea must be buildable from these)
 ${photoList(photos) || '(none found — say so in "why")'}
 
-${houseRules(b.audience)}
+${houseRules(b.audience, b.moment)}
 
 Reply with ONLY this JSON:
 {"concepts":[{"name":"2 to 5 words","idea":"one sentence: what the piece shows and why it lands with this audience","look":"<look key>","ground":["<palette key>","<palette key>","<palette key>"],"hook":"the opening on-screen headline, 2 to 5 words, the accent word in *stars*","lead":"<photograph id that opens it>","beats":["scene 1: what we see · what it says", "..."],"why":"one short line"}]}
@@ -145,7 +147,7 @@ Beats: ${concept.beats.join(' | ')}
 THE PHOTOGRAPHS (each line must be true of a photograph here; name its id)
 ${photoList(photos)}
 
-${houseRules(b.audience)}
+${houseRules(b.audience, b.moment)}
 
 Write THREE options that differ in voice (for example: plain and warm, playful, spare and elegant). Each has exactly ${n} scenes. For every scene: "vo" (the spoken line, 4 to 9 words), "head" (the on-screen headline: the same thought in 2 to 6 words, the one accent word or phrase in *stars*, a line break as \\n where it reads best) and "photo" (the id whose picture the line describes; "" for the last scene if it needs none; never the same id twice). The last scene is the call to action: ${b.audience === 'owners' ? `it carries "${OWNER_CTA}"` : `its spoken line ends with "${GUEST_CTA.replace('Book at ', 'Book at ')}"`}.
 Also a "caption" for Instagram and Facebook (2 or 3 sentences, ending with the call to action) and three "hashtags".
@@ -156,14 +158,14 @@ Reply with ONLY this JSON:
 
 // ── 3. the composer ─────────────────────────────────────────────────────────────────────────────────────────────
 /** Which finished piece is shown as the worked example: always a DIFFERENT event and look, so structure is copied and design is not. */
-export const EXAMPLE_FOR: Record<string, string> = { thanksgiving: 'basel', christmas: 'thanksgiving', nye: 'christmas', basel: 'nye', stays: 'ownerstory', ownerstory: 'stays', team: 'basel' }
+export const EXAMPLE_FOR: Record<string, string> = { thanksgiving: 'basel', christmas: 'thanksgiving', nye: 'christmas', basel: 'nye', stays: 'ownerstory', ownerstory: 'stays', team: 'basel', 'winter-sun': 'stays', 'owners-thanks': 'team' }
 /** The worked example for a piece. An event with a pairing uses it; any other owner piece is shown the owner design
  *  and any other team piece the team design (2026-11-21: the everyday kinds have finished designs of their own now,
  *  so an owner piece no longer learns its craft from a New Year's Eve countdown). */
 export const exampleFor = (moment: string, audience: 'guests' | 'owners' | 'team'): string => EXAMPLE_FOR[moment] || (audience === 'owners' ? 'ownerstory' : audience === 'team' ? 'team' : 'thanksgiving')
 
 /** Sections that are the same for every piece of an event: sent as the cached system prompt. */
-export function composerSystem(audience: 'guests' | 'owners' | 'team', example: Composition | null): string {
+export function composerSystem(audience: 'guests' | 'owners' | 'team', example: Composition | null, moment = ''): string {
   const ex = example ? JSON.stringify({ concept: example.concept, tokens: example.tokens, scenes: example.scenes.map(s => ({ id: s.id, name: s.name, dur: s.dur, transitionIn: s.transitionIn, layers: s.layers })), script: example.script, social: example.social }) : ''
   return `You are the art director and motion designer for Stay Hospitality, a short-term rental manager in South Florida. You design ONE piece, for one moment, one audience and one goal, from the photographs you are shown. You are not filling in a template. Decide what this piece should look like, then write it as a composition document. A player draws exactly what you write; nothing is added for you, and nothing you write is executed.
 
@@ -174,7 +176,7 @@ c. Decide where the colour comes from. The event's palette must be unmistakable 
 d. Lay out each scene on the canvas for THESE words and THIS photograph. Scenes must differ in composition: never the same arrangement twice in a row.
 e. Give every element one entrance and let it rest. Check each scene at its resting moment: is anything touching, crowded, outside the safe area, or is part of the frame empty?
 
-${houseRules(audience)}
+${houseRules(audience, moment)}
 TYPE AND LAYOUT
 - Words, the logo and the button stay inside the safe area. Photographs, colour and decoration may leave it.
 - DESIGN THE WHOLE FRAME. The bands under the platform's own buttons (the top and especially the bottom of a tall frame) are still seen: carry a photograph, a block of colour or decoration into them. No horizontal band taller than ${Math.round(DEAD_BAND_MAX * 100)}% of the frame may be plain ground with nothing in it. A photograph running off the bottom edge, a coloured band with a motif resting on it, or an end card centred in the frame all work; a headline with empty ground beneath it does not.

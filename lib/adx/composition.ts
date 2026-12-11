@@ -24,7 +24,7 @@ export const ADX_MOMENTS: readonly string[] = ['thanksgiving', 'christmas', 'nye
  *  guests, the owner piece, and internal pieces for the team. Each has an identity in lib/adx/identities. */
 export const ADX_ANYTIME: readonly string[] = ['stays', 'ownerstory', 'team']
 /** The events that have a hand-made house design (lib/adx/seeds). */
-export const ADX_HOUSE: readonly string[] = ['thanksgiving', 'christmas', 'nye', 'basel', 'stays', 'ownerstory', 'team']
+export const ADX_HOUSE: readonly string[] = ['thanksgiving', 'christmas', 'nye', 'basel', 'stays', 'ownerstory', 'team', 'winter-sun', 'owners-thanks']
 /** A photograph is never drawn larger than this multiple of its real pixels. */
 export const MAX_PHOTO_UPSCALE = 1.0
 /** No horizontal band taller than this share of the frame may be plain ground (nothing designed in it). */
@@ -183,12 +183,16 @@ export const GUEST_CTA = 'Book at stay-hospitality.com'
 export const OWNER_CTA = 'Talk to Nick · 651.200.8283'
 /** The channels behind "40+ platforms": when the number is used, these are named. */
 export const CHANNEL_NAMES = ['Airbnb', 'Vrbo', 'Booking.com', 'Expedia', 'Marriott', 'Blueground', 'stay-hospitality.com']
-export function rulesFor(brief: Pick<Brief, 'audience' | 'area'>): Rules {
+/** Moments for owners who are ALREADY with us (mirrors lib/marketing-calendar CURRENT_OWNER_MOMENTS): a message, not
+ *  a pitch, so it ends on the mark and a thank-you, never on Nick's sales line. */
+export const ADX_CURRENT_OWNER_MOMENTS: readonly string[] = ['owners-thanks']
+export function rulesFor(brief: Pick<Brief, 'audience' | 'area'> & { moment?: string }): Rules {
   // an internal piece for the team sells nothing: no booking button, no owner line — it ends on the mark
   const team = brief.audience === 'team', guests = !team && brief.audience !== 'owners'
+  const current = !guests && !team && ADX_CURRENT_OWNER_MOMENTS.indexOf(String(brief.moment || '')) >= 0
   return {
     guestAd: guests, noPrices: guests, noPhone: guests, bannedSpoken: BANNED_SPOKEN.slice(), bannedAnywhere: BANNED_ANYWHERE.slice(),
-    endsOn: guests ? GUEST_CTA : team ? '' : OWNER_CTA, photoArea: brief.area || '', photoTreatment: 'none', maxPhotoUpscale: MAX_PHOTO_UPSCALE,
+    endsOn: guests ? GUEST_CTA : team || current ? '' : OWNER_CTA, photoArea: brief.area || '', photoTreatment: 'none', maxPhotoUpscale: MAX_PHOTO_UPSCALE,
     textInsideSafe: true, minLabelPx: MIN_LABEL_PX, minHeadlinePx: MIN_HEADLINE_PX, maxTransitionKinds: 2, deadBandMax: DEAD_BAND_MAX,
   }
 }

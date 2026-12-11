@@ -3,6 +3,14 @@
 // an entry here: what a person can now do that they could not last week, in their words, not ours. Client-safe, no imports.
 export type AdxVersion = { v: string; date: string; title: string; items: string[] }
 export const ADX_VERSIONS: AdxVersion[] = [
+  { v: '1.3', date: '2026-12-11', title: 'Designs for the season, one gold', items: [
+    'Two new house designs, free to open: Winter sun for guests (Miami and Fort Lauderdale, December to March) and a year-end thank-you for our owners',
+    'The owners’ year-end thank-you is in Stay black and ends on a thank-you from the team, not a sales line',
+    'One gold everywhere: the Christmas design and the New Year’s Eve button now use the Stay gold',
+    'The owners piece says “more than four hundred and fifty units”, the same as the screen',
+    'A house design is offered only while its moment is still ahead; Thanksgiving and Art Basel now point to 2027',
+    'NEW marks a piece for its first week only, and an empty Classic list is no longer shown',
+  ] },
   { v: '1.2', date: '2026-11-21', title: 'Better designs, real scores, every shape', items: [
     'A craft score on every piece: six marks out of ten (first frame, hierarchy, composition, brand, rhythm, finish) with the reason for each mark taken off',
     'One piece, every shape: make a feed post, a square or a story from any piece in one click, no AI used',

@@ -10,7 +10,7 @@ import { requireLevel } from '@/lib/access'
 import { listPieces, getPiece, savePiece, deletePiece, newPieceId } from '@/lib/adx/store'
 import { housePiece } from '@/lib/adx/seeds'
 import { adxSpend } from '@/lib/adx/budget'
-import { ADX_MOMENTS } from '@/lib/adx/composition'
+import { ADX_HOUSE } from '@/lib/adx/composition'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
   try {
     const id = req.nextUrl.searchParams.get('id'), house = req.nextUrl.searchParams.get('house')
     if (house) {
-      const doc = ADX_MOMENTS.indexOf(house) >= 0 ? housePiece(house) : null
+      const doc = ADX_HOUSE.indexOf(house) >= 0 ? housePiece(house) : null
       if (!doc) return NextResponse.json({ ok: false, error: 'There is no house design for that event.' }, { status: 404 })
       const now = new Date().toISOString()
       return NextResponse.json({ ok: true, doc: { ...doc, id: newPieceId(), meta: { ...doc.meta, createdAt: now, updatedAt: now, updatedBy: String(g.access.email || ''), origin: 'house' } } })

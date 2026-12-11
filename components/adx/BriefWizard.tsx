@@ -9,7 +9,8 @@ import { useMemo, useState } from 'react'
 import { MOMENTS, comingUp } from '@/lib/marketing-calendar'
 import { whenShortOf } from '@/lib/ad-event'
 import { MARKETS, MARKET_LABEL, marketAreas, buildingsIn, buildingName, type MarketKey } from '@/lib/ad-places'
-import { ADX_ANYTIME, ADX_HOUSE, CHANNELS, type Brief, type ChannelKey } from '@/lib/adx/composition'
+import { ADX_ANYTIME, CHANNELS, type Brief, type ChannelKey } from '@/lib/adx/composition'
+import { houseOpen } from '@/lib/adx/house-open'
 import { STYLES } from '@/lib/adx/prop'
 import { IDENTITIES, AUDIENCES, GOALS, VIBES, LENGTHS, ANYTIME, TEAM_AUDIENCE, identityOf } from '@/lib/adx/identities'
 
@@ -162,7 +163,7 @@ export default function BriefWizard({ moment, display, busy, onConfirm, onHouse,
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <button type="button" disabled={!done} onClick={() => setReview(true)} style={{ fontSize: 14, fontWeight: 800, padding: '11px 20px', borderRadius: 10, border: 0, background: done ? UI.gold : UI.panel2, color: done ? '#0B0F16' : UI.mut, cursor: done ? 'pointer' : 'default' }}>Review the brief →</button>
         {!done ? <span style={{ fontSize: 12.5, color: UI.mut }}>{any && note.trim().length < 4 ? 'Say what it is about, and answer every question, to continue.' : 'Answer every question to continue.'}</span> : null}
-        {ev && ADX_HOUSE.indexOf(ev) >= 0 ? <button type="button" disabled={busy} onClick={() => onHouse(ev)} title="Opens the studio's own finished design for this event, ready to edit. No AI is used." style={{ marginLeft: 'auto', fontSize: 12.5, fontWeight: 700, padding: '9px 13px', borderRadius: 10, border: '1px solid ' + UI.line, background: 'transparent', color: UI.ink, cursor: 'pointer' }}>Or open the house design for {id?.name} (no AI)</button> : null}
+        {ev && houseOpen(ev) ? <button type="button" disabled={busy} onClick={() => onHouse(ev)} title="Opens the studio's own finished design for this event, ready to edit. No AI is used." style={{ marginLeft: 'auto', fontSize: 12.5, fontWeight: 700, padding: '9px 13px', borderRadius: 10, border: '1px solid ' + UI.line, background: 'transparent', color: UI.ink, cursor: 'pointer' }}>Or open the house design for {id?.name} (no AI)</button> : null}
       </div>
     </div>
   )
