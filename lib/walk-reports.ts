@@ -31,7 +31,7 @@ import { getSetting, setSetting } from './app-settings'
 import { bzApi, breezewayConfigured, createBreezewayTask, listBreezewayComments, retrieveBreezewayTask } from './breezeway'
 import { loadPrograms, programForTask, reportOf, buildingKey, onDays, ymdET, bareName, type Program, type Place } from './site-programs'
 import { letterHtml, goodOrder, reviewFlags, docFromLetter, cleanDoc, namedForTemplate, weekStart, weekVerdict, type LetterSign, type Letter, type LetterDoc } from './walk-letter'
-import { noCodes } from './briefs/field-recap'
+import { noCodes, maskAnswer } from './briefs/field-recap'
 import { flaggedLines, fallbackPlain, mergeWalk, listView, saveIssue, type Issue } from './walk-issues-rules'
 import { loadIssues, saveIssues, issuesView, taskStates, writePlain, todayET } from './walk-issues'
 import { LIGHTHOUSE_BCC } from './owner-mail'
@@ -155,9 +155,9 @@ const NO = /^(no|n|false|fail|failed|issue|bad|problem|0)$/i
 /** One checklist line, judged: a "no" is an issue; a photo line with a photo passed; nothing answered is open. */
 export function judgeItem(q: any): WalkItem {
   const action = (Array.isArray(q?.action) ? q.action.join(' ') : str(q?.action)).replace(/\s+/g, ' ').trim()
+  const response = maskAnswer(action + ' ' + str(q?.section_name || q?.section), str(q?.response ?? q?.value ?? q?.answer).trim())
   const type = str(q?.type_requirement || q?.type).toLowerCase()
   // Door codes never leave in a walk letter (Vic 12-11): crew text goes through the Field Run mask.
-  const response = noCodes(str(q?.response ?? q?.value ?? q?.answer).trim())
   const note = noCodes(str(q?.note || q?.comment).trim())
   const photos = photoUrls(q?.photos)
   let state: WalkItem['state'] = 'open'
