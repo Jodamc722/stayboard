@@ -125,7 +125,8 @@ async function send(req: NextRequest) {
   const preview = sp.get('preview')
   if (preview) {
     if (!me) return NextResponse.json({ error: 'sign in to preview' }, { status: 401 })
-    const vg = VENDOR_GROUPS.find(g => g.key === preview.toLowerCase())
+    // ?preview=garden is the Garden Hotel morning (sent through the 'botanica' vendor slot).
+    const vg = VENDOR_GROUPS.find(g => g.key === (preview.toLowerCase() === 'garden' ? 'botanica' : preview.toLowerCase()))
     if (vg) {
       const vb = await buildVendorBrief(vg.key)
       return new NextResponse(vb.html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
