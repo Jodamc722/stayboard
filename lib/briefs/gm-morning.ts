@@ -120,7 +120,7 @@ export async function buildGmMorning(): Promise<GmBuilt> {
   // from the second it is "day N"; ✓ Decided / Defer hide it until the number behind it moves.
   const { loadDecisions, saveDecisions, noteSeen, isHidden, movedMaterially } = await import('@/lib/gm-decisions')
   const dmap = await loadDecisions().catch(() => ({} as any))
-  const taps = (key: string) => `<a href="${APP_URL}/api/brief/decision?key=${key}&do=decided" style="color:#6F5527;text-decoration:none">✓ Decided</a> · <a href="${APP_URL}/api/brief/decision?key=${key}&do=defer&days=7" style="color:#6b7280;text-decoration:none">Defer a week</a>`
+  const taps = (key: string) => `<a href="${APP_URL}/api/brief/decision?key=${key}&do=decided" style="color:#0A175F;text-decoration:none">✓ Decided</a> · <a href="${APP_URL}/api/brief/decision?key=${key}&do=defer&days=7" style="color:#6b7280;text-decoration:none">Defer a week</a>`
   const decideLines: Line[] = []
   const hidden: string[] = []
   // A LINE THAT HAS LED THE BRIEF FOR A WEEK STOPS LEADING IT (Jon, 2026-11-19: some read "day 41").

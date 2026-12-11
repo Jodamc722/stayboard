@@ -11,7 +11,7 @@ import { linkSettings } from '@/lib/garden/calendar-link'
 import { APP_URL, T, esc, masthead, headline, section, block, footer, fit, pill, type Line } from './ui'
 import { gardenModel, gardenSubject, mdy, type GRow, type GardenModel } from './garden-morning-rules'
 
-const A = { bar: '#1F2A24', soft: '#F4F2EE', ink: '#1F2A24' }
+const A = { bar: '#0A175F', soft: '#F3EADB', ink: '#142143' }
 const s = (v: any) => (v == null ? '' : String(v))
 const addDays = (ymd: string, n: number) => new Date(Date.parse(ymd + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10)
 const niceDay = (ymd: string) => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(ymd + 'T12:00:00Z'))
@@ -74,10 +74,10 @@ export function renderGarden(model: GardenModel, syncAt: string | null = null): 
   const turnRows = () => {
     const list = model.turns.filter(t => t.kind === 'turn')
     const areas = Array.from(new Set(list.map(t => t.area)))
-    return areas.map(a => `<tr><td colspan="3" style="padding:8px 0 2px;font-size:11px;font-weight:700;letter-spacing:.08em;color:#9ca3af">${esc(floorName(a))}</td></tr>` + list.filter(t => t.area === a).map(t => `<tr>
-      <td style="padding:4px 6px 4px 0;font-size:13px;border-top:1px solid #F1EFEA;vertical-align:top;white-space:nowrap"><b>${esc(t.room)}</b></td>
-      <td style="padding:4px 6px;font-size:12.5px;border-top:1px solid #F1EFEA;vertical-align:top">${esc(t.out || 'Guest')} out → ${esc(t.in || 'Guest')} in${t.party ? ` <span style="${T.muted}">· ${esc(t.party)}</span>` : ''}${t.who ? ` <span style="${T.muted}">· ${esc(t.who)}</span>` : ''}</td>
-      <td style="padding:4px 0 4px 6px;font-size:12px;border-top:1px solid #F1EFEA;vertical-align:top;text-align:right;white-space:nowrap">${stateWord(t.state)}</td></tr>`).join('')).join('')
+    return areas.map(a => `<tr><td colspan="3" style="padding:8px 0 2px;font-size:11px;font-weight:700;letter-spacing:.08em;color:#6D7480">${esc(floorName(a))}</td></tr>` + list.filter(t => t.area === a).map(t => `<tr>
+      <td style="padding:4px 6px 4px 0;font-size:13px;border-top:1px solid #E6E1D6;vertical-align:top;white-space:nowrap"><b>${esc(t.room)}</b></td>
+      <td style="padding:4px 6px;font-size:12.5px;border-top:1px solid #E6E1D6;vertical-align:top">${esc(t.out || 'Guest')} out → ${esc(t.in || 'Guest')} in${t.party ? ` <span style="${T.muted}">· ${esc(t.party)}</span>` : ''}${t.who ? ` <span style="${T.muted}">· ${esc(t.who)}</span>` : ''}</td>
+      <td style="padding:4px 0 4px 6px;font-size:12px;border-top:1px solid #E6E1D6;vertical-align:top;text-align:right;white-space:nowrap">${stateWord(t.state)}</td></tr>`).join('')).join('')
   }
   // Checkouts with no arrival: one line per floor, room numbers only (Mia, 12-11).
   const checkoutLines = () => {
