@@ -13,10 +13,11 @@ import { getSettingFresh, setSetting } from './app-settings'
 import { lintReply, styleFlags } from './review-playbook'
 import { postReviewReply } from './review-reply'
 import { codeNearDigits, looksLikeDoorCode } from './eve/redact'
-import { AUTOPOST_KEY, AUTOPOST_LOG_KEY, autopostVerdict, isForJon, cleanSettings, pushLog, startOfDayET, type AutopostLogEntry, type AutopostSettings } from './review-autopost-rules'
+import { AUTOPOST_KEY, AUTOPOST_LOG_KEY, autopostVerdict, isForJon, retryable, unknownOutcome, blockedByEarlierPost, POST_FAILED, POST_UNKNOWN, cleanSettings, pushLog, startOfDayET, type AutopostLogEntry, type AutopostSettings } from './review-autopost-rules'
 
 const str = (v: any) => (v == null ? '' : String(v))
 const MAX_POSTS_PER_RUN = 5
+
 
 export async function readAutopost(): Promise<AutopostSettings> {
   return cleanSettings(await getSettingFresh<any>(AUTOPOST_KEY, {}).catch(() => ({})))
@@ -31,7 +32,28 @@ export async function postedTodayCount(now = Date.now()): Promise<number> {
   return count || 0
 }
 
+// ONE RUN AT A TIME (Vic 12-11): the review sync and the hourly cron both call autopostReviews. A short lease in
+// app_settings, taken with a conditional write, keeps two runs from posting the same draft.
+const LOCK_KEY = 'review_autopost_lock'
+async function takeLock(ms: number): Promise<string | null> {
+  const db = supabaseAdmin()
+  const nowIso = new Date().toISOString(), until = new Date(Date.now() + ms).toISOString()
+  const ins = await db.from('app_settings').upsert({ key: LOCK_KEY, value: until, updated_by: 'review-autopost' }, { onConflict: 'key', ignoreDuplicates: true }).select('key')
+  if (!ins.error && (ins.data as any[] | null)?.length) return until
+  const { data } = await db.from('app_settings').update({ value: until, updated_at: nowIso, updated_by: 'review-autopost' }).eq('key', LOCK_KEY).lt('value', nowIso).select('key')
+  return (data as any[] | null)?.length ? until : null
+}
+async function dropLock(until: string) {
+  await supabaseAdmin().from('app_settings').update({ value: new Date(0).toISOString() }).eq('key', LOCK_KEY).eq('value', until)
+}
+
 export async function autopostReviews(opts: { origin: string; budgetMs?: number }): Promise<{ ok: boolean; posted: number; held: number; waiting: number; off?: boolean; stoppedBy?: string }> {
+  const lock = await takeLock((opts.budgetMs ?? 60_000) + 90_000)
+  if (!lock) return { ok: true, posted: 0, held: 0, waiting: 0, stoppedBy: 'another autopost run is going' }
+  try { return await autopostLocked(opts) } finally { await dropLock(lock).catch(() => null) }
+}
+
+async function autopostLocked(opts: { origin: string; budgetMs?: number }): Promise<{ ok: boolean; posted: number; held: number; waiting: number; off?: boolean; stoppedBy?: string }> {
   const s = await readAutopost()
   // Off or paused: nothing posts. Low ratings are still marked held (with the reason) so Jon sees them on /reviews;
   // the other drafts just wait there. No Slack note either way.
@@ -39,7 +61,7 @@ export async function autopostReviews(opts: { origin: string; budgetMs?: number 
   const db = supabaseAdmin()
   const started = Date.now(), budget = opts.budgetMs ?? 60_000
   const since = new Date(Date.now() - 30 * 86400000).toISOString()
-  const { data: drafts, error } = await db.from('review_drafts').select('review_id,draft,source,created_at,posted_at,held_noted_at')
+  const { data: drafts, error } = await db.from('review_drafts').select('review_id,draft,source,created_at,posted_at,held_reason,held_noted_at')
     .is('posted_at', null).gte('created_at', since).order('created_at', { ascending: true }).limit(200)
   if (error) return { ok: false, posted: 0, held: 0, waiting: 0, stoppedBy: error.message }
   const rows = (drafts || []) as any[]
@@ -67,6 +89,7 @@ export async function autopostReviews(opts: { origin: string; budgetMs?: number 
     const id = str(d.review_id)
     const r = reviews.get(id)
     if (!r || r.has_reply || r.dismissed || r.removed_at) continue        // answered or closed elsewhere
+    if (blockedByEarlierPost(d.held_reason)) { held++; continue }         // an earlier post failed or may be live: a person decides
     const draft = str(d.draft).trim()
     const meta = { rating: r.rating, channel: r.channel, listing_name: names.get(str(r.listing_id)) || '' }
     if (notifyOnly && !isForJon(r.rating, s)) continue
@@ -85,20 +108,39 @@ export async function autopostReviews(opts: { origin: string; budgetMs?: number 
     // Read once more right before posting: a person may have answered it in the last minutes.
     const { data: fresh } = await db.from('guesty_reviews').select('has_reply,dismissed').eq('id', id).maybeSingle()
     if (!fresh || fresh.has_reply || fresh.dismissed) continue
+    // Claim the draft before posting: if this run dies mid-post, it stays marked "unknown" for a person, never re-posted.
+    const claimNote = POST_UNKNOWN + 'posting started ' + now()
+    const claimQ = db.from('review_drafts').update({ held_reason: claimNote, held_noted_at: now() }).eq('review_id', id).is('posted_at', null)
+    const { data: claimed } = await (d.held_reason == null ? claimQ.is('held_reason', null) : claimQ.eq('held_reason', d.held_reason)).select('review_id')
+    if (!claimed || !(claimed as any[]).length) continue
     const out = await postReviewReply(id, draft)
     if (out.ok) {
       posted++; postedToday++
       await db.from('review_drafts').update({ source: 'autopost', posted_at: now(), held_reason: null }).eq('review_id', id)
       log.push({ at: now(), reviewId: id, action: 'posted', stars, channel: str(r.channel) })
     } else if ((out.body as any)?.closed) {
+      await db.from('review_drafts').update({ held_reason: d.held_reason ?? null }).eq('review_id', id)
       log.push({ at: now(), reviewId: id, action: 'failed', reason: 'listing no longer active: review closed, nothing posted', stars, channel: str(r.channel) })
+    } else if (retryable(out)) {
+      // Rate limit or token refresh: Guesty did nothing. Release the claim, stop this run, the next run posts it.
+      await db.from('review_drafts').update({ held_reason: null }).eq('review_id', id)
+      stoppedBy = 'retry next run: ' + str(out.error).slice(0, 120)
+      log.push({ at: now(), reviewId: id, action: 'failed', reason: stoppedBy, stars, channel: str(r.channel) })
+      break
+    } else if (unknownOutcome(out)) {
+      // Timeout or Guesty 5xx after sending: the reply may be live. Never retried on its own; a person checks.
+      const why = POST_UNKNOWN + 'check the channel before posting again (' + str(out.error).slice(0, 140) + ')'
+      await db.from('review_drafts').update({ held_reason: why, held_noted_at: now() }).eq('review_id', id)
+      held++
+      stoppedBy = why
+      log.push({ at: now(), reviewId: id, action: 'failed', reason: why, stars, channel: str(r.channel) })
+      break                                                                 // Guesty is struggling: stop for this run
     } else {
-      // Guesty refused or timed out. Hold it for Jon rather than retry on every sync.
-      const why = 'post failed: ' + str(out.error).slice(0, 160)
+      // Guesty refused it for a reason a retry won't fix. Hold it for Jon.
+      const why = POST_FAILED + str(out.error).slice(0, 160)
       await db.from('review_drafts').update({ held_reason: why, held_noted_at: now() }).eq('review_id', id)
       held++
       log.push({ at: now(), reviewId: id, action: 'failed', reason: why, stars, channel: str(r.channel) })
-      if (out.status >= 500) { stoppedBy = why; break }   // Guesty is down: the next sync tries the rest
     }
   }
 

@@ -17,6 +17,10 @@
       "schedule": "20 10,11 * * *"
     },
     {
+      "path": "/api/cron/review-autopost",
+      "schedule": "46 * * * *"
+    },
+    {
       "path": "/api/cron/cs-review",
       "schedule": "7 12 * * *"
     },
@@ -243,6 +247,10 @@
     {
       "path": "/api/cron/onboard-mail",
       "schedule": "2,12,22,32,42,52 * * * *"
+    },
+    {
+      "path": "/api/cron/boards-sweep",
+      "schedule": "7 0,11-23 * * *"
     },
     {
       "path": "/api/cron/cos-mail",

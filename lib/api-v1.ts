@@ -80,6 +80,7 @@ export const V1_ENDPOINTS: { path: string; feature: string; what: string; params
   { path: '/api/v1/garden/daily', feature: 'garden', what: 'Garden Hotel by day: rooms available, sold, occupancy, ADR, RevPAR, room revenue, rooms out of service.', params: 'from=&to= (at most 366 days), scope=all|garden|botanica' },
   { path: '/api/v1/garden/rooms', feature: 'garden', what: 'Garden Hotel rooms: name, type, virtual or physical, side (garden|botanica).' },
   { path: '/api/v1/projects', feature: 'projects', what: 'Project boards the key owner can see, with open task counts.' },
+  { path: '/api/v1/boards', feature: 'boards', what: 'The key owner\'s boards (My board and shared boards they are on) with open cards. POST { action: add | note | done }: add a card (lands in From Claude), put a dated status line on a card, or finish one. Never another person\'s board.', params: 'board=me|<id>, all=1 (adds cards finished in the last 60 days)' },
   { path: '/api/v1/rules', feature: 'rules', what: 'Live team rules (approved by a person): text, scope, specialist, the agent it was learned for. Needs a key with the rules scope named on it.', params: 'agent=, specialist=' },
   { path: '/api/v1/rules/propose', feature: 'rules', what: 'POST { agent, text, why?, specialist?, scope? }: propose a rule. It waits for a person on /learning and is never live on arrival. Needs a key with the rules scope named.' },
 ]
