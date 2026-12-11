@@ -37,6 +37,9 @@ export const FEATURES: Feature[] = [
   // /messages, 'messages' gates /inbox) because keys are what per-role permissions are stored
   // against; renaming them would silently reset everyone's access.
   { key: 'inbox',         label: 'Messages — internal (everyone)',  path: '/messages', group: 'Today' },
+  // BOARDS (Jon, 2026-12-11: "everyone should have their own board, but a shared one too"): My board, private to each
+  // login, and the shared boards they are on, Tasks & Projects first for whoever has it. Everyone (EVERYONE_PAGES).
+  { key: 'boards',        label: 'Boards (everyone)', path: '/boards', group: 'Today' },
   // Open loops (Jon, 2026-09-28): the page behind Eve's 'Keeping tabs' — guest asks, problems,
   // promises, unanswered questions, decisions — with Done / Not a loop. Replaces the long roll-up.
   { key: 'loops',         label: 'Open loops (Eve tab)', path: '/loops', group: 'Eve' },
@@ -507,7 +510,7 @@ export const HAND_PICKED: string[] = ['garden']
 // can only raise the level, never switch it off. The one way to turn it off is per person: the
 // "Today page" switch in Users → person → Edit (features.command = 'off'). Each section on Today is
 // still gated by its own API (money, Eve, approvals), so opening the page grants nothing else.
-export const EVERYONE_PAGES: string[] = ['command', 'inbox']
+export const EVERYONE_PAGES: string[] = ['command', 'inbox', 'boards']
 /** A role's level for an everyone-page is never below full (Today's own buttons each check their own tab). */
 // OUR STORY IS FOR EVERYONE TOO (Jon, 2026-11-26: "give everyone access"), but to READ: the floor is
 // view, so adding milestones and photos stays with whoever a role gives edit to.

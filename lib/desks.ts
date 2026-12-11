@@ -86,6 +86,8 @@ export const DESKS: Desk[] = [
     blurb: 'The day on one page: what to decide, fix and clear across every desk, and what is yours.',
     views: [
       { to: '/command', label: 'Today', hint: 'The day on one page: decide, fix, clear, and what is yours' },
+      // Boards (Jon, 2026-12-11): My board for every login, and the shared boards they are on (Tasks & Projects first).
+      { to: '/boards', label: 'Boards', hint: 'My board, private to you, and the boards you share: priority lanes, areas, due dates, subtasks, starred email as cards' },
       { to: '/bulletin/tv', label: 'Bulletin TV', hint: 'The bulletin board full screen for the office TV: today by building, wins, guest love, people', jump: true },
       // Bulletin Live (PR 207, leaders only): the same screen, live. Was in no desk, which failed desks.test since 207.
       { to: '/bulletin/live', label: 'Bulletin Live', hint: 'The bulletin board live for leaders: who is working, on break, and today by building', jump: true },

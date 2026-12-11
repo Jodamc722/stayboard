@@ -248,6 +248,10 @@ export const AI_TASKS: AiTask[] = [
   { key: 'cos-mail', title: 'Chief of Staff email — which agent takes it', group: 'Operations', def: 'haiku', background: true,
     what: 'Reads one team email sent to eve@stay-hospitality.com, with its PDFs and photos, and picks the agent lane it belongs to, a short title and summary, and whether it is an owner handoff for onboarding.',
     matters: 'The email lands on that agent\'s lane of the Agent desk, where Jon sees it. A wrong lane is moved by hand. One call per email, at most 40 a day.' },
+  // Boards (Jon, 2026-12-11): the Claude line on an email card of a person's own board.
+  { key: 'boards-summary', title: 'Boards — where an email card stands', group: 'Operations', def: 'haiku', background: true,
+    what: 'Reads the email thread behind one card on a person\'s board and writes 2–4 sentences: who said what last, what is open, whose move it is.',
+    matters: 'Only the board\'s owner reads it, beside the email link. A weak line costs a click into the thread. Runs only when the thread has a new message, at most 8 cards a board an hour, 7 AM–7 PM.' },
   // And what Adam takes from a document: the rules he files as memories.
   { key: 'adam-study', title: 'Adam — learning from an uploaded file', group: 'Garden Hotel', def: 'sonnet', background: true,
     what: 'Reads one uploaded hotel document and lists the rules and facts it states, which become Adam\'s memories.',
