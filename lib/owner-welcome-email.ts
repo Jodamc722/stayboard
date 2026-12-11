@@ -38,7 +38,7 @@ const para = (html: string, extra = '') => `<p style="${P}${extra}">${html}</p>`
 const btn = (label: string, url: string) => `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 18px 0;"><tr><td bgcolor="${INK}" style="background:${INK};border-radius:6px;"><a href="${url}" style="display:inline-block;padding:12px 22px;${FONT}font-size:15px;font-weight:bold;color:${GOLD};letter-spacing:.5px;text-decoration:none;">${escW(label)}</a></td></tr></table>`
 /** Signature photos we host, by the signer's email. Anyone else signs without a photo. */
 const SIG_PHOTO: Record<string, string> = { 'jon@stay-hospitality.com': '/sig-jon-mcgill.png' }
-/** Where the logo and photo are served: the links' own origin (the live site), else the production host. */
+/** Where the logo and photo are served: the portal link's own origin (always this app), else the production host. Never the call link, which may be an outside booking page. */
 function siteOf(...links: string[]): string {
   for (const l of links) { try { const u = new URL(l); if (/^https?:$/.test(u.protocol)) return u.origin } catch { /* next */ } }
   return 'https://lighthouse-stay.vercel.app'
@@ -46,7 +46,7 @@ function siteOf(...links: string[]): string {
 
 export function welcomeHtml(p: WelcomeParts): string {
   const call = safeUrl(p.callLink), join = safeUrl(p.joinLink)
-  const site = escW(siteOf(p.joinLink, p.callLink))
+  const site = escW(siteOf(p.joinLink))
   const g = p.gm, tel = telHref(g.phone)
   const yours = p.home ? (p.many ? `your ${escW(p.home)}` : `your home at ${escW(p.home)}`) : (p.many ? 'your homes' : 'your home')
   const take = p.many ? 'your homes from signed agreement to their first guests' : 'your home from signed agreement to its first guest'
