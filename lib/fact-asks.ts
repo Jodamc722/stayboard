@@ -25,6 +25,7 @@ import { getSlackRules, BERNADETTE_SLACK_ID, KARLA_SLACK_ID, CCS_SLACK_GROUP_ID,
 import { notify } from './notify'
 import { createBreezewayTask, completeBreezewayTask } from './breezeway'
 import { scrubStoredText } from './eve/redact'
+import { faqShape, shapeAnswered, shapeQuestions } from './faq-shape'
 import {
   CORE, QUESTION, CHECK_NAME, openCore, buildingTarget, sameAs, isDontKnow, isNone, splitWifi, issueTopics,
   scoreItem, planBatch, askText, shouldEscalate, pickEscalations, checkDescription, parseAnswers,
@@ -154,7 +155,8 @@ export async function openItems(): Promise<{ ready: boolean; items: OpenItem[]; 
   try { us = await units() } catch (e) { return { ready: false, items: [], error: notReady(e) ? ASK_MIGRATION : String((e as any)?.message || e) } }
   const a = await answers()
   if (!a.ready) return { ready: false, items: [], error: ASK_MIGRATION }
-  const answered = new Set(a.rows.filter(r => str(r.answer) || r.same_as || (r.photos || []).length).map(r => r.target + '|' + r.key))
+  const shape = await faqShape()
+  const answered = shapeAnswered(new Set(a.rows.filter(r => str(r.answer) || r.same_as || (r.photos || []).length).map(r => r.target + '|' + r.key)), shape)
   const { data: props } = await supabaseAdmin().from('property_faq').select('building,parking')
   const parkingOf: Record<string, string> = {}
   for (const p of (props || []) as any[]) parkingOf[str(p.building)] = str(p.parking)
@@ -167,7 +169,7 @@ export async function openItems(): Promise<{ ready: boolean; items: OpenItem[]; 
   const doneB = new Set<string>()
   for (const u of us) {
     const b = str(u.building)
-    const qs = openCore({ listingId: str(u.listing_id), building: b, wifiName: str(u.wifi_name), hasWifiPassword: !!u.has_wifi_password }, answered, parkingOf[b] || '')
+    const qs = shapeQuestions(str(u.listing_id), b, openCore({ listingId: str(u.listing_id), building: b, wifiName: str(u.wifi_name), hasWifiPassword: !!u.has_wifi_password }, answered, parkingOf[b] || ''), shape)
     for (const q of qs) {
       if (q.level === 'building') {
         if (doneB.has(b + '|' + q.key)) continue
@@ -380,7 +382,8 @@ export async function escalate(by: string, opts: { dryRun?: boolean } = {}): Pro
   else try { asks = (await pageRows((a, b) => db.from('facts_asks').select('target,key,status,listing_id,building').not('listing_id', 'is', null).in('status', ['dont_know', 'expired', 'asked']).order('asked_at').range(a, b), 10)).rows as any[] } catch (e) { error = e }
   if (error) return { ok: false, ready: !notReady(error), candidates: [], created: 0, cap: st.weeklyTasks, thisWeek: 0, errors: [notReady(error) ? ASK_MIGRATION : error.message] }
   const a = await answers()
-  const answered = new Set(a.rows.map(r => r.target + '|' + r.key))
+  const shape = await faqShape()
+  const answered = shapeAnswered(new Set(a.rows.map(r => r.target + '|' + r.key)), shape)
   const byItem: Record<string, any[]> = {}
   for (const x of (asks || []) as any[]) (byItem[x.target + '|' + x.key] = byItem[x.target + '|' + x.key] || []).push(x)
   const perUnit: Record<string, Set<string>> = {}
@@ -393,7 +396,7 @@ export async function escalate(by: string, opts: { dryRun?: boolean } = {}): Pro
   const { data: us } = ids.length ? await db.from('unit_faq').select('listing_id,building,unit,nickname,wifi_name,has_wifi_password').in('listing_id', ids) : { data: [] as any[] }
   // A Breezeway task carries ALL of the unit's open unit questions, not just the escalated one.
   const cands = ((us || []) as any[]).map(u => {
-    const qs = openCore({ listingId: str(u.listing_id), building: str(u.building), wifiName: str(u.wifi_name), hasWifiPassword: !!u.has_wifi_password }, answered).filter(q => q.level === 'unit')
+    const qs = shapeQuestions(str(u.listing_id), str(u.building), openCore({ listingId: str(u.listing_id), building: str(u.building), wifiName: str(u.wifi_name), hasWifiPassword: !!u.has_wifi_password }, answered), shape).filter(q => q.level === 'unit')
     return { listingId: str(u.listing_id), building: str(u.building), unit: str(u.unit) || str(u.nickname), questions: qs.map(q => q.key), score: perUnit[str(u.listing_id)]?.size || 0 }
   }).filter(c => c.questions.length)
   const { data: open } = await db.from('unit_facts_checks').select('listing_id').eq('status', 'open')

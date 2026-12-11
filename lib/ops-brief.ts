@@ -215,7 +215,7 @@ export async function gather(variant: BriefVariant, day?: string) {
   // Departure cleans are NOT collected here — they already have their own numbered run above, and
   // listing them twice would double every count. What lands here is everything else: strips,
   // linen, restocks, mid-stays, inspections, and the full maintenance board.
-  type HkTask = { unit: string; lid: string; assignee: string; lead: string; task: string; dept: string; state: 'done' | 'running' | 'not_started'; late: number }
+  type HkTask = { unit: string; lid: string; assignee: string; lead: string; task: string; dept: string; state: 'done' | 'running' | 'not_started'; late: number; guestReported: boolean }
   const hkOther: HkTask[] = []
   // Which crew each person is really on — labels a person's block, and spots the tech holding a
   // departure clean today.
@@ -253,6 +253,7 @@ export async function gather(variant: BriefVariant, day?: string) {
         unit, lid, dept,
         assignee: ppl.join(', ') || '—  UNASSIGNED',
         lead: leadOf(ppl),
+        guestReported: /^guest reported/i.test(str(t.name).trim()),
         task: str(t.name).replace(/^(guest reported|field reported)[^a-z0-9]*/i, '').replace(/\s*·\s*\d+\s+days?\s+late\s*$/i, '').slice(0, 60) || 'Task',
         // A recurring program that was not done rolls to today with "· N days late" on its title.
         late: Number((str(t.name).match(/·\s*(\d+)\s+days?\s+late\s*$/i) || [])[1]) || 0,
@@ -946,6 +947,12 @@ export async function buildVendorBrief(group: VendorGroup): Promise<{ subject: s
     <tr><td style="${S.td}"><b>${esc(t.unit)}</b></td><td style="${S.td};text-align:right;white-space:nowrap">${t.nights ? `${t.nights} nights` : 'arriving'}</td></tr>`).join('')
 
   const tbl = (rows: string) => `<table width="100%" cellspacing="0" cellpadding="0">${rows}</table>`
+  // BOTANICA MOVED TO CLOUDBEDS (Jon, 2026-12-10: "Guest botanica is done; will only be in cloudbeds"). Guesty no
+  // longer holds Botanica guests, so the lists below can read empty. Until this brief is built from Cloudbeds, it
+  // says so plainly instead of looking like a day with no work.
+  const cloudbedsNote = group === 'botanica'
+    ? `<div style="margin:12px 0;padding:12px 14px;border:1px solid #f59e0b;border-radius:10px;background:#fffbeb;font-size:13.5px;line-height:1.5"><b>Botanica reservations are now in Cloudbeds.</b> This email still reads the old system, so today's checkouts and arrivals may be missing below. Use the Cloudbeds front desk for today's list.</div>`
+    : ''
 
   const html = `<!doctype html><html><body style="${S.body}"><div style="${S.wrap}">
   <div style="${S.bandOuter}">
@@ -965,6 +972,7 @@ export async function buildVendorBrief(group: VendorGroup): Promise<{ subject: s
   ${btn(boardUrl, 'Open your live reservations board →',
     'Today, tomorrow and everything upcoming for ' + esc(label) + ' — with door codes, guest notes and any changes made after this email was sent. No password needed; bookmark it.')}
   ${accessNotice()}
+  ${cloudbedsNote}
   ${card(sameDayCount ? `Clean in this order — ${sameDayCount} same-day turn${sameDayCount === 1 ? '' : 's'} first` : "Today's checkouts — please clean",
     checkouts.length,
     checkouts.length ? tbl(coRows) : emptyLine('No checkouts today.'),

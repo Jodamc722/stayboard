@@ -105,7 +105,7 @@ export function RevenueAppReconcile({ initialMonth }: { initialMonth: string }) 
         </div>
         <div className="flex items-center gap-2">
           <button onClick={() => loadStatus(true)} disabled={!!busy} className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-line bg-white hover:bg-slate-50 disabled:opacity-50">Test key</button>
-          <button onClick={syncNow} disabled={!!busy || !s?.configured} title={!s?.configured ? 'Set REVENUE_APP_URL and REVENUE_APP_API_KEY in Vercel first' : ''} className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50">{busy === 'sync' ? 'Syncing…' : 'Sync now'}</button>
+          <button onClick={syncNow} disabled={!!busy || !s?.configured} title={!s?.configured ? 'Set DRR_API_KEY in Vercel first' : ''} className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50">{busy === 'sync' ? 'Syncing…' : 'Sync now'}</button>
         </div>
       </div>
 
@@ -116,7 +116,7 @@ export function RevenueAppReconcile({ initialMonth }: { initialMonth: string }) 
         {!s ? <div className="text-sm text-muted">Loading…</div> : !s.configured ? (
           <div className="text-sm">
             <span className="inline-block text-[10.5px] font-semibold px-2 py-0.5 rounded-full border bg-amber-50 text-amber-700 border-amber-200 mr-2">Not configured</span>
-            Add <code className="text-xs bg-slate-100 px-1 rounded">REVENUE_APP_URL</code> and <code className="text-xs bg-slate-100 px-1 rounded">REVENUE_APP_API_KEY</code> in Vercel → Environment Variables, then redeploy. Nothing syncs until then.
+            Add <code className="text-xs bg-slate-100 px-1 rounded">DRR_API_KEY</code> (the DRR's read-only key) in Vercel → Environment Variables, then redeploy. Nothing syncs until then.
           </div>
         ) : (
           <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">

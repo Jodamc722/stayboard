@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { listRecords, readRecord, saveRecord } from '@/lib/owner-onboard-server'
 import { matchPassword, sessionCookie, seen, canSend, emailMagicLink, accounts } from '@/lib/owner-onboard-auth'
 import { siteOrigin } from '@/lib/site-origin'
+import { unitPhrase } from '@/lib/owner-onboard-where'
 
 export const dynamic = 'force-dynamic'
 const tries = new Map<string, number[]>()
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest) {
     if (!r || !id) continue
     seen(r, id); await saveRecord(r, 'owner:' + email).catch(() => null)
     cookies.push(sessionCookie(r, id))
-    open.push({ code: r.code, label: [r.attach.property, r.attach.unitLabel ? 'Unit ' + r.attach.unitLabel : r.home?.unit ? 'Unit ' + r.home.unit : ''].filter(Boolean).join(' · ') || 'Your home' })
+    open.push({ code: r.code, label: [r.attach.property, r.attach.unitLabel ? unitPhrase(r.attach.unitLabel) : r.home?.unit ? 'Unit ' + r.home.unit : ''].filter(Boolean).join(' · ') || 'Your home' })
   }
   if (!open.length) return NextResponse.json({ ok: false, error: WRONG }, { status: 401 })
   const res = NextResponse.json({ ok: true, open }, { headers: { 'Cache-Control': 'no-store' } })
