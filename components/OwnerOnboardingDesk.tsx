@@ -527,28 +527,29 @@ function OrderList({ rec, units, onRec }: { rec: Any; units: string[]; onRec: (r
 
 // ── the introductory email, ready to copy ──
 function IntroEmail({ rec, onRec }: { rec: Any; onRec?: (r: Any) => void }) {
-  const [from, setFrom] = useState<'sales' | 'gm'>(rec.custom.from || 'sales')
+  // FROM JON ONLY (Jon, 2026-12-11: "remove the part that says send email from nick… email comes from me only")
+  const from = 'gm' as const
   const to = rec.custom.ownerEmail || ''
   const [team, setTeam] = useState<string[]>([])
-  useEffect(() => { fetch('/api/owner-onboarding/settings').then(r => r.json()).then(d => setTeam(d?.settings?.teamCc || [])).catch(() => {}) }, [])
-  const cc = Array.from(new Set([from === 'sales' ? rec.custom.gm.email : '', ...team].filter(Boolean))).join(', ')
+  useEffect(() => { fetch('/api/owner-onboarding/settings').then(r => r.json()).then(d => setTeam(d?.settings?.welcomeCc || [])).catch(() => {}) }, [])
+  const gmMail = String(rec.custom.gm.email || '').toLowerCase()
+  const cc = Array.from(new Set(team.map(x => x.toLowerCase()).filter(x => x && x !== gmMail && x !== to.toLowerCase()))).join(', ')
   // It leaves from a person's own mailbox, so Lighthouse cannot see it go: opening it in email marks it sent, and it can be set by hand.
   const intro = rec.intro as { at: string; by: string } | null | undefined
-  // SEND IT FROM HERE (Jon, 2026-11-20: "If from Nick it should send from Nick's email"): the email leaves from the
-  // connected Gmail of the person it is written from, whoever presses Send.
+  // SEND IT FROM HERE: the email leaves from the GM's connected Gmail, whoever presses Send.
   const [boxes, setBoxes] = useState<Any>(null); const [sending, setSending] = useState(false); const [ask, setAsk] = useState(false); const [note, setNote] = useState('')
-  useEffect(() => { fetch(`/api/owner-onboarding/${rec.code}/intro-send`, { cache: 'no-store' }).then(r => r.json()).then(d => setBoxes(d?.ok ? d : null)).catch(() => {}) }, [rec.code, rec.custom.sales.email, rec.custom.gm.email])
+  useEffect(() => { fetch(`/api/owner-onboarding/${rec.code}/intro-send`, { cache: 'no-store' }).then(r => r.json()).then(d => setBoxes(d?.ok ? d : null)).catch(() => {}) }, [rec.code, rec.custom.gm.email])
   const box = boxes ? boxes[from] : null
-  const e = introEmail({ ...rec, custom: { ...rec.custom, from } }, ownerLink(rec.code), boxes?.introCall ? origin() + '/book/intro-call?o=' + rec.code : '')
+  const e = introEmail({ ...rec, custom: { ...rec.custom, from } }, ownerLink(rec.code), boxes?.introCall ? origin() + '/book/intro-call?o=' + rec.code : '', !!cc)
   // SIGNED BY ONE PERSON, SENT BY THAT PERSON (Jon, 2026-11-20: "It should never allow me to send an email signed off
   // as Nick from my email and vice versa"). When the email is written from someone else there is no Copy and no Open
   // in my email: it can only leave from their mailbox, with Send, or they send it themselves.
   const notMine = !box?.mine
-  const first = String(box?.name || '').split(' ')[0] || (from === 'sales' ? 'sales' : 'the GM')
+  const first = String(box?.name || '').split(' ')[0] || 'the GM'
   const whose = box?.mine ? 'my' : first + '’s'
   async function sendNow() {
     setSending(true); setNote('')
-    const d = await fetch(`/api/owner-onboarding/${rec.code}/intro-send`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from }) }).then(r => r.json()).catch(() => null)
+    const d = await fetch(`/api/owner-onboarding/${rec.code}/intro-send`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(r => r.json()).catch(() => null)
     setSending(false); setAsk(false)
     if (d?.ok) { if (d.record && onRec) onRec(d.record); setNote('Sent from ' + (d.sentFrom || box?.email) + ' to ' + d.to + (d.cc?.length ? ', copying ' + d.cc.join(', ') : '') + '.') } else setNote(d?.error || 'Not sent. Try again.')
   }
@@ -561,9 +562,6 @@ function IntroEmail({ rec, onRec }: { rec: Any; onRec?: (r: Any) => void }) {
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <h2 className="font-serif text-[22px] leading-none text-ink">Introductory email</h2>
         <span className={'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[12px] font-semibold mr-auto ' + (intro ? TRACK_TONE.ok : TRACK_TONE.no)}>{intro ? <Check size={12} className="text-emerald-600" /> : null}{intro ? 'Sent ' + shortDay(intro.at) + (intro.by ? ' by ' + intro.by.split('@')[0] : '') : rec.introDraft ? 'Drafted for Jon ' + shortDay(rec.introDraft.at) + ', waiting for his OK' : 'Not sent yet'}</span>
-        <div className="inline-flex rounded-full bg-app p-0.5 text-[12px] font-semibold">
-          {(['sales', 'gm'] as const).map(k => <button key={k} type="button" onClick={() => setFrom(k)} className={'rounded-full px-3 py-1 ' + (from === k ? 'bg-white text-ink shadow-sm' : 'text-muted')}>From {k === 'sales' ? (rec.custom.sales.name.split(' ')[0] || 'sales') : (rec.custom.gm.name.split(' ')[0] || 'the GM')}</button>)}
-        </div>
       </div>
       {rec.intakeReview?.lines?.length ? (
         <div className={'mb-3 rounded-xl border px-3 py-2 text-[12.5px] leading-relaxed ' + (rec.intakeReview.held ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-line bg-app text-ink')}>
@@ -589,7 +587,7 @@ function IntroEmail({ rec, onRec }: { rec: Any; onRec?: (r: Any) => void }) {
       </div>
       {note ? <p className="text-[12.5px] text-ink mt-2">{note}</p> : null}
       <p className="text-[11.5px] text-muted mt-2">{notMine
-        ? <>This email is signed by {first}, so it can only leave from {first}’s mailbox{box?.email ? ' (' + box.email + ')' : ''}. {box?.ready ? 'Send sends it from there now and marks it sent.' : <>{first} has not connected Google yet. {first} connects it on their Account page, or signs in and sends it. To send it as yourself, switch who it is from above.</>}</>
+        ? <>This email is signed by {first}, so it can only leave from {first}’s mailbox{box?.email ? ' (' + box.email + ')' : ''}. {box?.ready ? 'Send sends it from there now and marks it sent.' : <>{first} has not connected Google yet. {first} connects it on their Account page, or signs in and sends it.</>}</>
         : box?.ready ? <>Send from my Gmail sends it now from {box.email} and marks it sent. Or copy it, or open it in your own email; if you copied it, press Mark as sent.</>
         : <><a href="/account" className="underline font-semibold text-ink">Connect your Google account</a> to send this from Lighthouse in one click. Or copy it, or open it in your own email; if you copied it, press Mark as sent.</>}</p>
     </section>
@@ -752,7 +750,7 @@ export function OwnerOnboardingDesk() {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [made, setMade] = useState<Any>(null)
-  const [f, setF] = useState<Any>({ owners: [], ownerName: '', ownerEmail: '', ownerPhone: '', property: '', listingId: '', unitLabel: '', from: 'sales', greeting: '', gm: { ...DEFAULT_GM }, sales: { ...DEFAULT_SALES }, askSupplies: true, askLinen: true, askPayout: true, prefill: false, home: { ...DEFAULT_HOME }, teamNotes: '', liveDate: '', noLive: false, fee: '', noAgree: false, llc: '', address: '', terms: '' })
+  const [f, setF] = useState<Any>({ owners: [], ownerName: '', ownerEmail: '', ownerPhone: '', property: '', listingId: '', unitLabel: '', from: 'gm', greeting: '', gm: { ...DEFAULT_GM }, sales: { ...DEFAULT_SALES }, askSupplies: true, askLinen: true, askPayout: true, prefill: false, home: { ...DEFAULT_HOME }, teamNotes: '', liveDate: '', noLive: false, fee: '', noAgree: false, llc: '', address: '', terms: '' })
   const [sort, setSort] = useState<'live' | 'updated'>('live')
   const agree = useRef<HTMLInputElement>(null)
   const [agreeFile, setAgreeFile] = useState<File | null>(null)
@@ -862,10 +860,8 @@ export function OwnerOnboardingDesk() {
           </div>
           <label className="block"><span className={lab}>Special terms on the agreement (optional)</span><textarea rows={2} value={f.terms} onChange={e => setF({ ...f, terms: e.target.value })} placeholder="e.g. Refunds up to $150 per stay without asking; repairs over $250 need notice; 30 owner nights a year." className={field} /><span className="block text-[11.5px] text-muted mt-1">Goes to the team and accounting with the owner’s details. The owner never sees it.</span></label>
           <div>
-            <p className={lab}>The introductory email comes from</p>
-            <div className="inline-flex rounded-full bg-app p-0.5 text-[12.5px] font-semibold mt-1">{(['sales', 'gm'] as const).map(k => <button key={k} type="button" onClick={() => setF({ ...f, from: k })} className={'rounded-full px-4 py-1.5 ' + (f.from === k ? 'bg-white text-ink shadow-sm' : 'text-muted')}>{k === 'sales' ? 'Sales, introducing the GM' : 'The GM'}</button>)}</div>
-            <div className="grid gap-3 sm:grid-cols-4 mt-3">{P('gm', 'name', 'GM name')}{P('gm', 'role', 'GM title')}{P('gm', 'phone', 'GM phone')}{P('gm', 'email', 'GM email')}</div>
-            {f.from === 'sales' ? <div className="grid gap-3 sm:grid-cols-4 mt-3">{P('sales', 'name', 'Sales name')}{P('sales', 'role', 'Sales title')}{P('sales', 'phone', 'Sales phone')}{P('sales', 'email', 'Sales email')}</div> : null}
+            <p className={lab}>The welcome email comes from the GM</p>
+            <div className="grid gap-3 sm:grid-cols-4 mt-1">{P('gm', 'name', 'GM name')}{P('gm', 'role', 'GM title')}{P('gm', 'phone', 'GM phone')}{P('gm', 'email', 'GM email')}</div>
           </div>
           <label className="block"><span className={lab}>Welcome line on the owner’s page (optional)</span><textarea rows={2} value={f.greeting} onChange={e => setF({ ...f, greeting: e.target.value })} placeholder="e.g. Welcome to the Elser family. This takes ten minutes and gets your unit ready for photos." className={field} /></label>
           <div className="flex flex-wrap gap-4 text-[13px] text-ink">
@@ -924,7 +920,7 @@ function HandoffSettings() {
   const [s, setS] = useState<Any>(null)
   const [open, setOpen] = useState(false)
   const [msg, setMsg] = useState('')
-  useEffect(() => { if (open && !s) fetch('/api/owner-onboarding/settings').then(r => r.json()).then(d => d?.ok && setS({ to: d.settings.to.join(', '), cc: d.settings.cc.join(', '), replyTo: d.settings.replyTo, vendorTo: (d.settings.vendorTo || []).join(', '), vendorCc: (d.settings.vendorCc || []).join(', '), teamCc: (d.settings.teamCc || []).join(', '), walkTo: (d.settings.walkTo || []).join(', ') })).catch(() => {}) }, [open, s])
+  useEffect(() => { if (open && !s) fetch('/api/owner-onboarding/settings').then(r => r.json()).then(d => d?.ok && setS({ to: d.settings.to.join(', '), cc: d.settings.cc.join(', '), replyTo: d.settings.replyTo, vendorTo: (d.settings.vendorTo || []).join(', '), vendorCc: (d.settings.vendorCc || []).join(', '), teamCc: (d.settings.teamCc || []).join(', '), walkTo: (d.settings.walkTo || []).join(', '), welcomeCc: (d.settings.welcomeCc || []).join(', ') })).catch(() => {}) }, [open, s])
   return (
     <section className="mt-6 rounded-2xl border border-line bg-white">
       <button type="button" onClick={() => setOpen(o => !o)} className="w-full text-left px-4 py-3 text-[13.5px] font-semibold text-ink">Handoff and vendor emails {open ? '▾' : '▸'} <span className="font-normal text-muted text-[12.5px]">· who gets the paperwork handoff and the linen quote</span></button>
@@ -934,6 +930,7 @@ function HandoffSettings() {
           <label className="block"><span className={lab}>Copy</span><input value={s.cc} onChange={e => setS({ ...s, cc: e.target.value })} className={field} /></label>
           <label className="block"><span className={lab}>Sent from (a connected Google mailbox)</span><input value={s.replyTo} onChange={e => setS({ ...s, replyTo: e.target.value })} className={field} /></label>
           <label className="block sm:col-span-3"><span className={lab}>Copied on every onboarding email</span><input value={s.teamCc} onChange={e => setS({ ...s, teamCc: e.target.value })} className={field} /><span className="block text-[11.5px] text-muted mt-1">Copied on the owner’s invite and order-list emails, the handoff and the linen quote. The owner’s one-time sign-in link goes in a separate email to the owner alone.</span></label>
+          <label className="block sm:col-span-3"><span className={lab}>Copied on the owner’s welcome email</span><input value={s.welcomeCc} onChange={e => setS({ ...s, welcomeCc: e.target.value })} className={field} /><span className="block text-[11.5px] text-muted mt-1">The welcome comes from Jon. The market’s supervisor is added by the unit’s area. Leave it empty to copy no one.</span></label>
           <label className="block sm:col-span-3"><span className={lab}>Who walks a new unit (the walkthrough request goes to)</span><input value={s.walkTo} onChange={e => setS({ ...s, walkTo: e.target.value })} className={field} /></label>
           <label className="block sm:col-span-2"><span className={lab}>Linen vendor (the quote goes to)</span><input value={s.vendorTo} onChange={e => setS({ ...s, vendorTo: e.target.value })} placeholder="orders@vendor.com" className={field} /></label>
           <label className="block"><span className={lab}>Linen quote: copy</span><input value={s.vendorCc} onChange={e => setS({ ...s, vendorCc: e.target.value })} className={field} /></label>

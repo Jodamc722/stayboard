@@ -124,7 +124,7 @@ export function cleanCustom(v: any, prev?: OOCustom): OOCustom {
     ownerName: str(v?.ownerName, 120, p?.ownerName || ''), ownerEmail: str(v?.ownerEmail, 160, p?.ownerEmail || ''), ownerPhone: str(v?.ownerPhone, 40, p?.ownerPhone || ''),
     greeting: str(v?.greeting, 800, p?.greeting || ''),
     contact: person(v?.contact ?? p?.contact, p?.contact || gm),
-    from: v?.from === 'gm' || v?.from === 'sales' ? v.from : p?.from || 'sales', gm, sales,
+    from: 'gm', gm, sales,
     askHome: v?.askHome != null ? !!v.askHome : p ? p.askHome : true,
     askSupplies: v?.askSupplies != null ? !!v.askSupplies : p ? p.askSupplies : true,
     askLinen: v?.askLinen != null ? !!v.askLinen : p ? p.askLinen : true,
@@ -133,6 +133,12 @@ export function cleanCustom(v: any, prev?: OOCustom): OOCustom {
   }
 }
 
+/** A co-owner who is the first owner again: the same email, or the same name when neither has an email. */
+export function sameOwner(o: { name?: string; email?: string }, first: any): boolean {
+  const e = String(first?.ownerEmail || '').trim().toLowerCase(), n = String(first?.ownerName || '').trim().toLowerCase()
+  const oe = String(o?.email || '').trim().toLowerCase(), on = String(o?.name || '').trim().toLowerCase()
+  return (!!e && oe === e) || (!oe && !!n && on === n)
+}
 export async function createRecord(v: any, by: string): Promise<OORecord> {
   const now = new Date().toISOString()
   const r: OORecord = {
@@ -142,7 +148,8 @@ export async function createRecord(v: any, by: string): Promise<OORecord> {
     // the team can start the home for the owner (Jon: "Nick can fill out some of the information")
     home: v?.home ? cleanHome(v.home) : null, more: cleanMore(v?.more),
     // more than one owner from the start (Jon, 2026-11-13: "option to create multiple owners for one property")
-    owners: cleanOwners(v?.owners, []),
+    // never the first owner again as "Owner 2" (Jon, 2026-12-11: "The same person should not have the same email twice")
+    owners: cleanOwners(v?.owners, []).filter(o => !sameOwner(o, v?.custom)),
     // what sales signed: when the home can start taking guests, and the management fee
     deal: cleanDeal(v?.deal),
     marks: {}, ownerNotes: '', teamNotes: str(v?.teamNotes, 4000), steps: freshSteps(), call: { at: '', link: '', note: '' }, submittedAt: '',
