@@ -27,7 +27,7 @@ import {
   fetchFeed, fetchType, parseFeed, parseJson, rowKey, pick, num, bool, coverage, monthsBack,
   FEEDS_LIVE, FEEDS_REQUESTED, revenueAppConfig, type Feed, type Row,
 } from '@/lib/revenue-app'
-import { unitMonthsFromReservations, budgetRows, budgetYears, pnlLines, paceProjections, planDocKeys, type UnitMonth } from '@/lib/drr-feeds'
+import { unitMonthsFromReservations, budgetRows, budgetYears, pnlLines, paceProjections, planDocKeys, rosterUnits, listingIdFor, nightsAvailable, shortListing, qbActuals, type UnitMonth, type RosterUnit } from '@/lib/drr-feeds'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -74,26 +74,54 @@ function snapshotRec(r: Row, month: string, scope: string) {
   }
 }
 
-/** DRR listing names → Guesty listing ids (the DRR's reservation export names the listing, it has no id). */
+/**
+ * DRR listing names → Guesty listing ids (the DRR's reservation export names the listing, it has no id).
+ * Dana 12-11: the export's name is "<short name> / <title>". The unit roster maps the short name to a listingId;
+ * failing that, the short name (then the full name) is matched to a Guesty nickname. No match → "name:<listing>".
+ */
 let listingIds: Map<string, string> | null = null
-async function idOfListing(name: string): Promise<string> {
-  if (!listingIds) {
-    listingIds = new Map()
-    const { data } = await supabaseAdmin().from('guesty_listings').select('id, nickname').limit(5000)
-    for (const l of (data || []) as any[]) if (l.nickname) listingIds.set(String(l.nickname).trim().toLowerCase(), String(l.id))
-  }
-  return listingIds.get(name.trim().toLowerCase()) || 'name:' + name.trim()
+let roster: Map<string, RosterUnit> | null = null
+async function loadNames() {
+  if (listingIds && roster) return
+  const db = supabaseAdmin()
+  listingIds = new Map()
+  const { data } = await db.from('guesty_listings').select('id, nickname').limit(5000)
+  for (const l of (data || []) as any[]) if (l.nickname) listingIds.set(String(l.nickname).trim().toLowerCase(), String(l.id))
+  const { data: r } = await db.from('rev_feed_row').select('row').eq('feed', 'unit-roster').eq('month', '').limit(1)
+  roster = rosterUnits(((r || []) as any[])[0]?.row)
 }
 async function landUnitMonths(list: UnitMonth[], kind: 'live' | 'eom', source: string, today: string) {
+  await loadNames()
   const recs: any[] = []
-  for (const u of list) recs.push({
-    guesty_listing_id: await idOfListing(u.listing), month: u.month, kind, unit_name: u.listing,
-    nights_sold: u.nights_sold, check_ins: u.check_ins, gross_accom: u.gross_accom, net_accom: u.net_accom,
-    gross_adr: u.gross_adr, net_adr: u.net_adr, gross_cleaning: u.gross_cleaning,
-    as_of: today, raw: { source, reservations: u.reservations, fees: u.fees }, synced_at: new Date().toISOString(),
-  })
+  const used = new Set<string>()
+  for (const u of list) {
+    // Two DRR names on one listing in the same month would collide on the upsert key: the second keeps its name key.
+    let id = listingIdFor(u.listing, roster!, listingIds!)
+    if (id && used.has(id + '|' + u.month)) id = null
+    if (id) used.add(id + '|' + u.month)
+    const ru = roster!.get(shortListing(u.listing).toLowerCase())
+    const avail = nightsAvailable(ru, u.month)
+    recs.push({
+      guesty_listing_id: id || 'name:' + u.listing.trim(), month: u.month, kind, unit_name: u.listing, building: ru?.building ?? null,
+      nights_sold: u.nights_sold, check_ins: u.check_ins, gross_accom: u.gross_accom, net_accom: u.net_accom,
+      gross_adr: u.gross_adr, net_adr: u.net_adr, gross_cleaning: u.gross_cleaning,
+      nights_available: avail, occupancy: avail ? Math.round((u.nights_sold / avail) * 10000) / 10000 : null,
+      as_of: today, raw: { source, reservations: u.reservations, fees: u.fees }, synced_at: new Date().toISOString(),
+    })
+  }
   await upsert('rev_unit_month', recs, 'guesty_listing_id,month,kind')
+  // A unit that now has its Guesty id drops its old "name:" row for the same month and kind.
+  const db = supabaseAdmin()
+  const byMonth = new Map<string, string[]>()
+  for (const r of recs) if (!String(r.guesty_listing_id).startsWith('name:')) byMonth.set(r.month, [...(byMonth.get(r.month) || []), 'name:' + String(r.unit_name).trim()])
+  for (const [month, keys] of Array.from(byMonth.entries())) for (let i = 0; i < keys.length; i += 200) {
+    const { error } = await db.from('rev_unit_month').delete().eq('kind', kind).eq('month', month).in('guesty_listing_id', keys.slice(i, i + 200))
+    if (error) throw new Error('rev_unit_month cleanup: ' + error.message)
+  }
 }
+
+/** QuickBooks account names by code, from the 'pnl' feed (runs before the budget so its lines get names). */
+let acctNames: Record<string, string> = {}
 
 /** Budget: the locked budget for this year and next, where the DRR has one. */
 async function syncBudget(today: string): Promise<FeedReport[]> {
@@ -110,9 +138,9 @@ async function syncBudget(today: string): Promise<FeedReport[]> {
     const doc = parseJson(res)
     const now = new Date().toISOString()
     const rows = budgetRows(doc, key)
-    await upsert('rev_budget_month', rows.map(r => ({ ...r, raw: null, synced_at: now })), 'month,scope,version')
+    await upsert('rev_budget_month', rows.map(r => ({ ...r, raw: r.raw ?? null, synced_at: now })), 'month,scope,version')
     const lines = pnlLines(doc, 'budget', 'accts')
-    await upsert('rev_pnl_line', lines.map(l => ({ year: Number(l.month.slice(0, 4)), month: l.month, account: l.account, kind: l.kind, amount: l.amount, synced_at: now })), 'month,account,kind')
+    await upsert('rev_pnl_line', lines.map(l => ({ year: Number(l.month.slice(0, 4)), month: l.month, account: l.account, account_name: acctNames[l.account] ?? null, kind: l.kind, amount: l.amount, synced_at: now })), 'month,account,kind')
     reps.push({ feed: 'budget', month: String(yr), status: 'ok', items: rows.length, ms: res.ms, http: res.status })
   }
   return reps
@@ -187,9 +215,12 @@ async function syncFeed(feed: Feed, month: string, today: string): Promise<FeedR
       break
     }
     case 'pnl': {
-      // QuickBooks actuals by month and account (the closed-month P&L). The budget's accounts land as kind 'budget'.
-      const lines = pnlLines(parseJson(res), 'actual')
-      await upsert('rev_pnl_line', lines.map(l => ({ year: Number(l.month.slice(0, 4)), month: l.month, account: l.account, kind: l.kind, amount: l.amount, synced_at: now })), 'month,account,kind')
+      // QuickBooks actuals (the qb-actuals-year document: accounts {code: {label, byMonth}} and year), kind 'actual',
+      // with account names (Dana 12-11). The older months-map shape still works through pnlLines.
+      const qb = qbActuals(rows[0] || parseJson(res))
+      acctNames = { ...acctNames, ...qb.names }
+      const lines = qb.lines.length ? qb.lines : pnlLines(parseJson(res), 'actual').map(l => ({ ...l, account_name: null as string | null }))
+      await upsert('rev_pnl_line', lines.map(l => ({ year: Number(l.month.slice(0, 4)), month: l.month, account: l.account, account_name: l.account_name ?? acctNames[l.account] ?? null, kind: l.kind, amount: l.amount, synced_at: now })), 'month,account,kind')
       rep.lines = lines.length
       break
     }
@@ -256,7 +287,7 @@ async function run(req: NextRequest) {
     await writeStatus([{ feed: 'status', status: 'error', items: 0, ms: 0, error: 'DRR_API_KEY not set in Vercel' }])
     return NextResponse.json({ ok: false, error: 'DRR not configured: set DRR_API_KEY in Vercel' }, { status: 200 })
   }
-  listingIds = null
+  listingIds = null; roster = null; acctNames = {}
 
   const today = todayET()
   const only = (req.nextUrl.searchParams.get('only') || '').split(',').map(s => s.trim()).filter(Boolean) as Feed[]
@@ -270,8 +301,9 @@ async function run(req: NextRequest) {
   if (want('reservations') || unitMonth) jobs.push(() => syncFeed('reservations', '', today))
   if (want('snapshots')) for (const m of months) jobs.push(() => syncFeed('snapshots', m, today))
   if (want('eom') || unitMonth) for (const m of closed) jobs.push(() => syncFeed('eom', m, today))
+  if (want('pnl')) jobs.push(() => syncFeed('pnl', '', today))
   if (want('budget')) jobs.push(() => syncBudget(today))
-  for (const f of ['pnl', 'projections', 'unit-roster', 'owner-map', 'building-config', 'official-prior', 'assumptions'] as Feed[]) if (want(f)) jobs.push(() => syncFeed(f, '', today))
+  for (const f of ['projections', 'unit-roster', 'owner-map', 'building-config', 'official-prior', 'assumptions'] as Feed[]) if (want(f)) jobs.push(() => syncFeed(f, '', today))
 
   // Last, so the feeds the boards read never wait on it.
   if (want('plan-docs' as Feed)) jobs.push(() => syncPlanDocs(today))
@@ -286,6 +318,8 @@ async function run(req: NextRequest) {
   const um = reps.filter(r => (r.feed === 'reservations' || r.feed === 'eom') && r.status === 'ok')
   if (um.length) reps.push({ feed: 'unit-month', status: 'ok', items: um.reduce((s, r) => s + (r.unitMonths || 0), 0), ms: 0 })
   await writeStatus(reps)
+  // A run that got this far has a key: drop the stale "key not set" row (Dana 12-11). Other 'status' errors stay.
+  if (!reps.some(r => r.feed === 'status')) await supabaseAdmin().from('rev_sync_status').delete().eq('feed', 'status').like('last_error', 'DRR_API_KEY not set%')
 
   const okFeeds = Array.from(new Set(reps.filter(r => r.status === 'ok').map(r => r.feed)))
   const missing = Array.from(new Set(reps.filter(r => r.status === 'missing').map(r => r.feed)))
