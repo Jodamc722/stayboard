@@ -219,7 +219,7 @@ export default function AdxStudio({ start, canEdit, display, onClose }: { start:
   const pal = id ? id.palette : {}
   const colours = Object.values(pal)
   const grotesk = !!id && /Bricolage/.test(id.type)
-  const headFamily = grotesk ? "'Bricolage Grotesque', sans-serif" : "'Fraunces', Georgia, serif"
+  const headFamily = id && /Julius/.test(id.type) ? "'Julius Sans One', sans-serif" : grotesk ? "'Bricolage Grotesque', sans-serif" : "'Fraunces', Georgia, serif"
   const lightest = colours.slice().sort((a, b) => lumOf(b) - lumOf(a))[0] || '#FFFFFF', darkest = colours.slice().sort((a, b) => lumOf(a) - lumOf(b))[0] || '#000000'
 
   const Bar = ({ title, sub }: { title: string; sub?: string }) => (

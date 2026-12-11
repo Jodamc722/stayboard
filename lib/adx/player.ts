@@ -59,7 +59,7 @@ export function canvasMeasure(ctx: Ctx): Measure {
 /** A measure with no canvas (server and tests): average glyph widths per face. Close enough to catch a line that
  *  cannot fit; the browser's own measure decides before anything is exported. */
 export const approxMeasure: Measure = (style, size, text) => {
-  const base = style.family === 'Fraunces' ? (style.style === 'italic' ? 0.46 : 0.5) : style.family === 'Bricolage Grotesque' ? 0.53 : 0.54
+  const base = style.family === 'Fraunces' ? (style.style === 'italic' ? 0.46 : 0.5) : style.family === 'Bricolage Grotesque' ? 0.53 : style.family === 'Julius Sans One' ? 0.6 : style.family === 'Montserrat' ? 0.57 : 0.54
   const wk = 1 + (style.weight - 500) / 2500
   let w = 0
   for (const ch of text) w += /[ilI.,:;'!|·]/.test(ch) ? 0.28 : ch === ' ' ? 0.27 : /[mwMW@]/.test(ch) ? 0.86 : /[A-Z0-9–—]/.test(ch) ? 0.64 : 0.5

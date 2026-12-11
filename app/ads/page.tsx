@@ -22,7 +22,7 @@ const condensed = face('Anton', 'sans-serif')
 const elegant = face('Cormorant Garamond', 'serif')
 const serif = face('Fraunces', 'serif')
 const body = face('Instrument Sans', 'sans-serif')
-const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700;800&family=Anton&family=Cormorant+Garamond:wght@600;700&family=Fraunces:wght@500;700;800&family=Instrument+Sans:wght@400;500;600;700&display=swap'
+const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700;800&family=Anton&family=Cormorant+Garamond:wght@600;700&family=Fraunces:wght@500;700;800&family=Instrument+Sans:wght@400;500;600;700&family=Julius+Sans+One&family=Montserrat:wght@400;500;600;700&display=swap'
 
 export default async function AdsPage({ searchParams }: { searchParams?: { full?: string } }) {
   const a = await getAccess()

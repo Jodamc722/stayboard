@@ -43,13 +43,16 @@ export function musicLevel(t: number, dur: number, gain: number, fadeOut: number
   return Math.max(0, Math.min(1, gain * up * down))
 }
 export const LOGO = { black: '/ads/stay-logo-black.png', white: '/ads/stay-logo-white.png', w: 1332, h: 636 } as const
-export const FONT_FAMILIES = ['Fraunces', 'Instrument Sans', 'Bricolage Grotesque'] as const
+export const FONT_FAMILIES = ['Fraunces', 'Instrument Sans', 'Bricolage Grotesque', 'Julius Sans One', 'Montserrat'] as const
 /** The files behind the families (public/ads/fonts, SIL Open Font License). Loaded and awaited before any draw. */
 export const FONT_FILES: { family: string; style: 'normal' | 'italic'; weight: string; file: string }[] = [
   { family: 'Fraunces', style: 'normal', weight: '400 700', file: '/ads/fonts/fraunces.woff2' },
   { family: 'Fraunces', style: 'italic', weight: '400 700', file: '/ads/fonts/fraunces-italic.woff2' },
   { family: 'Instrument Sans', style: 'normal', weight: '400 700', file: '/ads/fonts/instrument-sans.woff2' },
   { family: 'Bricolage Grotesque', style: 'normal', weight: '400 800', file: '/ads/fonts/bricolage-grotesque.woff2' },
+  // The brand faces (stay-hospitality.com, Mia 12-11): Julius Sans One headlines, uppercase; Montserrat stands in for Gotham.
+  { family: 'Julius Sans One', style: 'normal', weight: '400', file: '/ads/fonts/julius-sans-one.woff2' },
+  { family: 'Montserrat', style: 'normal', weight: '100 900', file: '/ads/fonts/montserrat.woff2' },
 ]
 /** Hosts a photograph may come from: the app's own storage (enhanced listing photos), the listing photo hosts and the
  *  stock hosts the studio's image proxy already serves. */
@@ -91,7 +94,7 @@ export const CHANNELS: Record<ChannelKey, { label: string; hint: string; w: numb
 }
 
 // ── the vocabulary ──────────────────────────────────────────────────────────────────────────────────────────────
-export const LOOK_KEYS = ['stay-black', 'gallery-white', 'true-colour', 'colour-field', 'festive-lights'] as const
+export const LOOK_KEYS = ['stay-navy', 'stay-black', 'gallery-white', 'true-colour', 'colour-field', 'festive-lights'] as const
 export const EASES = ['linear', 'outCubic', 'outExpo', 'inOutCubic', 'outBack'] as const
 export const TRANSITIONS = ['none', 'cut', 'dissolve', 'dip', 'push', 'slide', 'wipe'] as const
 export const DIRS = ['up', 'down', 'left', 'right'] as const
@@ -354,6 +357,7 @@ function typeStyle(v: unknown, d: TypeStyle): TypeStyle {
   }
   if (out.family !== 'Fraunces') out.style = 'normal'          // only Fraunces ships an italic
   if (out.family !== 'Bricolage Grotesque' && out.weight > 700) out.weight = 700
+  if (out.family === 'Julius Sans One') { out.weight = 400; out.upper = true }   // one weight; the brand sets it in capitals
   if (s.upper === true || (s.upper == null && d.upper)) out.upper = true
   return out
 }

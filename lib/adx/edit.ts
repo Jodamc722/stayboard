@@ -365,7 +365,8 @@ export function resizeText(doc: Composition, lid: string, by: number): Compositi
 // has the last word on legibility. "Swap light and dark" turns a white page into a black one and back.
 export type Theme = { key: string; label: string; light: string; dark: string; accents: [string, string, string, string] }
 export const THEMES: Theme[] = [
-  { key: 'stay', label: 'Stay black', light: '#FFFFFF', dark: '#000000', accents: ['#1E1E1E', '#6E6E6E', '#D2B077', '#EDEDED'] },
+  { key: 'navy', label: 'Stay navy', light: '#FBF7F4', dark: '#0A175F', accents: ['#080F3B', '#142143', '#F3EADB', '#C7C9D7'] },
+  { key: 'stay', label: 'Stay black', light: '#FFFFFF', dark: '#000000', accents: ['#1E1E1E', '#6E6E6E', '#F3EADB', '#EDEDED'] },
   { key: 'fall', label: 'Fall', light: '#F5EBDC', dark: '#2A1A12', accents: ['#7C1F2A', '#C4541C', '#8A9A7B', '#D9A441'] },
   { key: 'christmas', label: 'Christmas', light: '#F7EEDD', dark: '#07251A', accents: ['#17543B', '#B3122A', '#E3BC62', '#FFFFFF'] },
   { key: 'midnight', label: 'Midnight gold', light: '#FFFFFF', dark: '#0B0B0D', accents: ['#17171C', '#D2B077', '#F0C7B4', '#EBD6A6'] },
@@ -448,6 +449,7 @@ export function setColor(doc: Composition, key: string, hex: string): Compositio
   return touch({ ...doc, tokens: { ...doc.tokens, color: { ...doc.tokens.color, [key]: hex.toUpperCase() } } })
 }
 export const HEADLINE_FACES: { key: string; label: string; family: string; weight: number }[] = [
+  { key: 'brand', label: 'Stay capitals', family: 'Julius Sans One', weight: 400 },
   { key: 'serif', label: 'Serif', family: 'Fraunces', weight: 600 },
   { key: 'bold', label: 'Bold sans', family: 'Bricolage Grotesque', weight: 800 },
   { key: 'clean', label: 'Clean sans', family: 'Instrument Sans', weight: 700 },
