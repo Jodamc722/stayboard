@@ -165,7 +165,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { code: stri
   }
   if (firstSubmit) {
     try {
-      const who = [r.createdBy, r.custom.gm.email, r.custom.from === 'sales' ? r.custom.sales.email : ''].filter(Boolean)
+      const who = [r.createdBy, r.custom.gm.email].filter(Boolean)
       await notify(who, { kind: 'owner_onboarding', title: `${r.custom.ownerName || 'An owner'} finished the onboarding form`, body: [r.attach.property, r.attach.unitLabel].filter(Boolean).join(' · ') || 'Their home details and supplies check are in.', link: '/owner-onboarding/' + r.code })
     } catch { /* saved; the bell is a courtesy */ }
   }

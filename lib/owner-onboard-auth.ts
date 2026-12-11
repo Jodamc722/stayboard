@@ -132,12 +132,16 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
   // several people receive cannot carry a one-time sign-in button: whoever clicked it first would be signed in AS THE
   // OWNER and would use the link up. So the shared email's button opens the portal's sign-in page, and the owner's
   // private one-time link goes in a second email, sent to the owner alone.
-  const shared = kind === 'invite' || kind === 'order'
+  // ONE EMAIL PER STEP FOR THE OWNER (Jon, 2026-12-11: "why are we doubling up on the emails on owner portals"): once
+  // the welcome has gone, it already carried the portal steps and the portal link and said a private sign-in email
+  // follows. The invite then sends only that private sign-in email, not a second "your portal is ready" email.
+  const welcomed = kind === 'invite' && !r.custom.paperworkOnly && !!r.intro
+  const shared = (kind === 'invite' && !welcomed) || kind === 'order'
   const cc = shared ? (await readOOSettings().catch(() => null))?.teamCc.filter(e => e !== to.toLowerCase()) || [] : []
-  const needsPrivate = shared && (kind === 'invite' || !who.auth?.pass)
+  const needsPrivate = welcomed || (shared && (kind === 'invite' || !who.auth?.pass))
   // no password yet → their setup link, which always works; a password → a one-time link
   const setup = !who.auth?.pass
-  const token = shared ? '' : setup ? setupKey(r, id) : newToken(r, kind === 'signin' ? 30 : 60 * 24 * 7, id)
+  const token = shared || welcomed ? '' : setup ? setupKey(r, id) : newToken(r, kind === 'signin' ? 30 : 60 * 24 * 7, id)
   const link = origin.replace(/\/$/, '') + '/join/' + r.code + (token ? '?k=' + token : '')
   const first = (who.name || '').split(' ')[0] || 'there'
   // one unit, or all of them (Jon, 2026-12-09: TVLTL's 9 units came out as "Surfside, Unit Surfside 1")
@@ -195,7 +199,7 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
     note: copy.note, after: copy.after,
     sign: { name: gm.name, role: gm.role, phone: gm.phone, email: gm.email, photo: gm.photo ? (gm.photo.startsWith('/') ? site + gm.photo : gm.photo) : undefined },
   })
-  const res = await sendOnboardingMail({ to: [to], cc, subject: kind === 'remind' && remind ? REMIND_SUBJECT[remind.kind] + (home ? ' · ' + home : '') : kind === 'order' ? (String(custom?.subject || '').trim().slice(0, 200) || orderEmailDefaults(r).subject) : kind === 'invite' ? (paperOnly ? (w.many ? `Set up your payouts for your ${w.n} ${w.place ? w.place + ' ' : ''}homes · Stay Hospitality` : `Set up your payouts for your home${w.where ? ' at ' + w.where : ''} · Stay Hospitality`) : `Your Stay Hospitality owner portal is ready${home ? ' · ' + home : ''}`) : 'Your Stay Hospitality sign-in link', html })
+  const res = welcomed ? { ok: true as boolean, error: undefined as string | undefined } : await sendOnboardingMail({ to: [to], cc, subject: kind === 'remind' && remind ? REMIND_SUBJECT[remind.kind] + (home ? ' · ' + home : '') : kind === 'order' ? (String(custom?.subject || '').trim().slice(0, 200) || orderEmailDefaults(r).subject) : kind === 'invite' ? (paperOnly ? (w.many ? `Set up your payouts for your ${w.n} ${w.place ? w.place + ' ' : ''}homes · Stay Hospitality` : `Set up your payouts for your home${w.where ? ' at ' + w.where : ''} · Stay Hospitality`) : `Your Stay Hospitality owner portal is ready${home ? ' · ' + home : ''}`) : 'Your Stay Hospitality sign-in link', html })
   if (res.ok && kind === 'invite') authOf(r, id).invitedAt = new Date().toISOString()
   // the owner's own way in, to the owner alone
   if (res.ok && needsPrivate) {
@@ -210,7 +214,7 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
       after: kind === 'invite' && paperOnly ? ['Questions? Just reply to this email.'] : undefined,
       sign: { name: gm.name, role: gm.role, phone: gm.phone, email: gm.email, photo: gm.photo ? (gm.photo.startsWith('/') ? site + gm.photo : gm.photo) : undefined },
     }) })
-    if (!mine.ok) return { ok: false, error: 'The owner portal email went, but the owner’s private sign-in link did not: ' + (mine.error || 'try “Send again”.') }
+    if (!mine.ok) return { ok: false, error: welcomed ? 'The owner’s private sign-in link did not send: ' + (mine.error || 'try “Send again”.') : 'The owner portal email went, but the owner’s private sign-in link did not: ' + (mine.error || 'try “Send again”.') }
   }
   return { ok: res.ok, error: res.error }
 }
