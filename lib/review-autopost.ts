@@ -13,10 +13,11 @@ import { getSettingFresh, setSetting } from './app-settings'
 import { lintReply, styleFlags } from './review-playbook'
 import { postReviewReply } from './review-reply'
 import { codeNearDigits, looksLikeDoorCode } from './eve/redact'
-import { AUTOPOST_KEY, AUTOPOST_LOG_KEY, autopostVerdict, isForJon, cleanSettings, pushLog, startOfDayET, type AutopostLogEntry, type AutopostSettings } from './review-autopost-rules'
+import { AUTOPOST_KEY, AUTOPOST_LOG_KEY, autopostVerdict, isForJon, retryable, cleanSettings, pushLog, startOfDayET, type AutopostLogEntry, type AutopostSettings } from './review-autopost-rules'
 
 const str = (v: any) => (v == null ? '' : String(v))
 const MAX_POSTS_PER_RUN = 5
+
 
 export async function readAutopost(): Promise<AutopostSettings> {
   return cleanSettings(await getSettingFresh<any>(AUTOPOST_KEY, {}).catch(() => ({})))
@@ -92,13 +93,18 @@ export async function autopostReviews(opts: { origin: string; budgetMs?: number 
       log.push({ at: now(), reviewId: id, action: 'posted', stars, channel: str(r.channel) })
     } else if ((out.body as any)?.closed) {
       log.push({ at: now(), reviewId: id, action: 'failed', reason: 'listing no longer active: review closed, nothing posted', stars, channel: str(r.channel) })
+    } else if (retryable(out)) {
+      // Busy or down (Guesty 429 / 5xx, a timeout, a token refresh): not a reason to hold it for Jon. Leave the
+      // draft as it is, stop this run so the rest are not hammered, and let the next run post it.
+      stoppedBy = 'retry next run: ' + str(out.error).slice(0, 120)
+      log.push({ at: now(), reviewId: id, action: 'failed', reason: stoppedBy, stars, channel: str(r.channel) })
+      break
     } else {
-      // Guesty refused or timed out. Hold it for Jon rather than retry on every sync.
+      // Guesty refused it for a reason a retry won't fix. Hold it for Jon.
       const why = 'post failed: ' + str(out.error).slice(0, 160)
       await db.from('review_drafts').update({ held_reason: why, held_noted_at: now() }).eq('review_id', id)
       held++
       log.push({ at: now(), reviewId: id, action: 'failed', reason: why, stars, channel: str(r.channel) })
-      if (out.status >= 500) { stoppedBy = why; break }   // Guesty is down: the next sync tries the rest
     }
   }
 

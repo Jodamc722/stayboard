@@ -135,3 +135,11 @@ export type AutopostLogEntry = { at: string; reviewId: string; action: 'posted' 
 export function pushLog(log: AutopostLogEntry[] | null | undefined, add: AutopostLogEntry[]): AutopostLogEntry[] {
   return [...add.slice().reverse(), ...(Array.isArray(log) ? log : [])].slice(0, 50)
 }
+
+/** A failed post the next run should simply try again, not hold for Jon: Guesty rate limit (429) or server error
+ *  (5xx), a timeout (504), a token refresh (503). Anything else Guesty refuses is held. */
+export function retryable(out: { status: number; error?: string | null }): boolean {
+  const g = /^Guesty (\d{3})\b/.exec(String(out.error || ''))
+  if (g) { const c = Number(g[1]); return c === 429 || c >= 500 }
+  return out.status === 503 || out.status === 504
+}

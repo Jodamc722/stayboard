@@ -17,6 +17,10 @@
       "schedule": "20 10,11 * * *"
     },
     {
+      "path": "/api/cron/review-autopost",
+      "schedule": "46 * * * *"
+    },
+    {
       "path": "/api/cron/cs-review",
       "schedule": "7 12 * * *"
     },
