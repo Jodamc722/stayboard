@@ -155,6 +155,11 @@ export const FEATURES: Feature[] = [
   // OWNER ONBOARDING, FROM SCRATCH (Jon, 2026-11-12): one link per owner — the home, a supplies check, a
   // timeline and the team's report. /join/<code> is the owner's side and stays public (OPEN_PREFIXES).
   { key: 'owner-onboarding', label: 'Owner onboarding', path: '/owner-onboarding', group: 'Owners & sales' },
+  // OWNER CONTACTS (Jon, 2026-12-10: "have a owner contact page with all owner details, please pull from
+  // guesty, like vendor"). Every owner on file in Guesty with phone, email, mailing address and units.
+  // Personal details, so NOT an everyone page like Vendors: it follows Billing (LEVEL_FALLBACK) until a
+  // role sets it, and /api/owners checks the same level.
+  { key: 'owners',        label: 'Owner contacts',    path: '/owners', group: 'Owners & sales' },
   // THE ADMIN DESK (Jon, 2026-10-26): the administrator's own page — listings not for sale or not
   // connected per channel, offline in Guesty, reply owed, optimization and photo work, blocked units,
   // the per-listing board and the review report. View reads it; edit may rebuild its cache.
@@ -442,7 +447,7 @@ export type RoleDef = {
 // leadership → projects (2026-11-06): the Leadership board REPLACED Projects, so whoever could see
 // Projects sees the board until a role says otherwise.
 // scorecards → training (2026-11-20): the Scorecards page follows the inspection scoreboard's gate.
-const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command', 'ops-board': 'checklist' }
+const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command', 'ops-board': 'checklist', owners: 'billing' }
 export function roleLevel(role: RoleDef | null | undefined, featureKey: string): Level {
   if (!role || !role.perms || typeof role.perms !== 'object') return 'off'
   const explicit = role.perms[featureKey] ?? (LEVEL_FALLBACK[featureKey] ? role.perms[LEVEL_FALLBACK[featureKey]] : null)

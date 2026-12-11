@@ -205,6 +205,8 @@ export const DESKS: Desk[] = [
       { to: '/sales/onboarding-cost', label: 'Onboarding cost', hint: 'What a new unit costs to get guest-ready: linen at par, the onboarding clean and inventory, from the unit’s beds, kitchen and appliances' },
       // OWNER ONBOARDING (Jon, 2026-11-12: "the owner onboarding link should be under sales, post signature").
       { to: '/owner-onboarding', label: 'Owner onboarding', hint: 'After the agreement is signed: the owner’s link and intro email, then their home, supplies, W-9 and ACH, the timeline and the handoff to accounting' },
+      // OWNER CONTACTS (Jon, 2026-12-10): every owner on file in Guesty, the way Vendors lists who to call.
+      { to: '/owners', label: 'Owner contacts', hint: 'Every owner from Guesty: phone, email, mailing address and their units. Search by name, unit or building' },
       { to: '/reports', label: 'Owner reports', hint: 'Owner reviews, projections and onboarding decks (sales decks are on the Sales tab)' },
       { to: '/ads', label: 'Ad Studio', hint: 'Video ads: write from a brief, edit scenes on a timeline, add the voice and music, export for any platform' },
       { to: '/sales/projections', label: 'Projections library', hint: 'Every building’s floor plans and rental projections, edited in one place; new decks start from them', jump: true },
