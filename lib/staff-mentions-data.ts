@@ -6,9 +6,13 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { pageRows } from './db-page'
+import { cleanText } from './api-v1-text'
+import { noCodes } from './briefs/field-recap'
 import { buildIndex, findMentions, mentionRow, type Person } from './staff-mentions'
 
 const str = (v: any) => (v == null ? '' : String(v))
+/** Stored quotes are scrubbed (Vic 12-11). */
+export const scrubQuote = (q: string) => noCodes(cleanText(q) || '')
 
 export async function recordStaffMentions(opts: { budgetMs?: number } = {}): Promise<{ ok: boolean; scanned: number; found: number; inserted: number; skipped?: string; error?: string }> {
   const db = supabaseAdmin()
@@ -38,7 +42,7 @@ export async function recordStaffMentions(opts: { budgetMs?: number } = {}): Pro
   for (const r of got.rows as any[]) {
     if (Date.now() - started > budget) break
     for (const m of findMentions(r.content, r.priv, idx, r.guest_name)) {
-      rows.push({ ...mentionRow(str(r.id), r.rating, m), listing_id: str(r.listing_id), channel: str(r.channel) || null, review_date: str(r.created_at).slice(0, 10) || null, received_at: r.received || null })
+      rows.push({ ...mentionRow(str(r.id), r.rating, m, scrubQuote), listing_id: str(r.listing_id), channel: str(r.channel) || null, review_date: str(r.created_at).slice(0, 10) || null, received_at: r.received || null })
     }
   }
   if (!rows.length) return { ok: true, scanned: got.rows.length, found: 0, inserted: 0 }

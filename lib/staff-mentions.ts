@@ -81,7 +81,9 @@ export function sentimentFor(stars: number | null | undefined): 'positive' | 'ne
 }
 
 /** The row for one mention (without the review's unit/building/channel, which the loader adds). */
-export function mentionRow(reviewId: string, stars: number | null | undefined, m: Mention) {
+/** `scrub` cleans the stored quote (Vic 12-11: guests write codes and phone numbers into reviews); the loader passes
+ *  noCodes(cleanText(q)). */
+export function mentionRow(reviewId: string, stars: number | null | undefined, m: Mention, scrub: (q: string) => string = q => q) {
   const one = m.people.length === 1 ? m.people[0] : null
   return {
     review_id: reviewId,
@@ -94,6 +96,6 @@ export function mentionRow(reviewId: string, stars: number | null | undefined, m
     in_private: m.inPrivate,
     stars: stars == null ? null : Number(stars),
     sentiment: sentimentFor(stars),
-    quote: m.quote,
+    quote: scrub(m.quote),
   }
 }
