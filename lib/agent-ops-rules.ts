@@ -22,6 +22,8 @@ export type CleanArgs =
 const ID = /^[A-Za-z0-9_-]{6,64}$/
 /** garden_roles keys (lib/garden people). */
 export const GARDEN_ROLES = ['front_desk', 'gm', 'housekeeping', 'maintenance', 'manager', 'owner']
+/** What this op may grant: never the hotel owner role, which is only ever set by hand on the Garden team page (Vic). */
+export const AGENT_GARDEN_ROLES = GARDEN_ROLES.filter(r => r !== 'owner')
 const YMD = /^\d{4}-\d{2}-\d{2}$/
 const s = (x: any) => (typeof x === 'string' ? x.trim() : '')
 
@@ -74,7 +76,7 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       // never a VR role, never the owner's email. The one-time sign-in link is emailed to the person and never stored.
       const email = s(o.email).toLowerCase(), gardenRole = s(o.gardenRole || o.garden_role), name = s(o.name)
       if (!/^[^@\s]{1,64}@[^@\s]{1,100}\.[a-z]{2,}$/i.test(email)) return { ok: false, error: 'email is missing or malformed' }
-      if (GARDEN_ROLES.indexOf(gardenRole) < 0) return { ok: false, error: `gardenRole must be one of ${GARDEN_ROLES.join(', ')}` }
+      if (AGENT_GARDEN_ROLES.indexOf(gardenRole) < 0) return { ok: false, error: `gardenRole must be one of ${AGENT_GARDEN_ROLES.join(', ')}` }
       if (name.length > 80 || /[<>]/.test(name)) return { ok: false, error: 'name is over 80 characters or has < >' }
       return { ok: true, args: { op, email, gardenRole, name } }
     }

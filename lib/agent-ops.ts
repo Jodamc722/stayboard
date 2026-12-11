@@ -37,6 +37,8 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     // The invite link is Supabase's; nothing secret lands in the result.
     if (isSuperadmin(a.email)) return { status: 'refused', result: { error: 'the owner email cannot be changed here' } }
     const { data: ex } = await db.from('app_users').select('email,garden_role,businesses,status').eq('email', a.email).maybeSingle()
+    // a turned-off login is never quietly re-enabled (upsertMember writes status 'active')
+    if (ex && (ex as any).status && (ex as any).status !== 'active') return { status: 'refused', result: { error: 'login is disabled; re-enable by hand' } }
     if (row.dry) return { status: 'done', result: { dry: true, exists: !!ex, currentRole: (ex as any)?.garden_role || null, wouldSet: a.gardenRole, wouldInvite: !ex } }
     const { upsertMember } = await import('@/lib/garden/people')
     const { siteOrigin } = await import('@/lib/site-origin')
