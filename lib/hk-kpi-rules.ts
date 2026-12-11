@@ -8,6 +8,9 @@
 //   2. ⚡ a same-day turn not started by 12 PM, or projected to finish after 3:30 PM
 //   3. the team's remaining KPI hours above its remaining capacity (11 AM and 1 PM only)
 //   4. cleans still unassigned at 10 AM
+//   5. 🕒 the team over its KPI hours (Jon 2026-12-11: "indicators if team is working over hours, flag me for now but
+//      eventually the supervisors"): Homebase clocked hours vs KPI hours per market, week to date (> 10%) and today
+//      once the day closes (> 15%). Team level, never a name; once a day at most (overHours, below).
 // UNITS, TIMES AND NUMBERS ONLY (Theo's rule, Security): never a person's name, a task title or a note.
 
 export type HkClean = {
@@ -29,10 +32,13 @@ export type HkThresholds = {
   teamChecks: number[]      // [660, 780] = 11 AM, 1 PM
   dayEnd: number            // 5:00 PM = 1020
   start: number             // 9:00 AM = 540, first run
+  overWeekPct: number       // 10: week to date more than 10% over KPI hours
+  overDayPct: number        // 15: the closed day more than 15% over
+  overCheckAt: number       // 5:00 PM = 1020: the one run a day that checks hours (the day has closed)
 }
-export const DEFAULT_THRESHOLDS: HkThresholds = { longFactor: 1.5, longMinOver: 30, notStartedBy: 720, finishBy: 930, unassignedAt: 600, teamChecks: [660, 780], dayEnd: 1020, start: 540 }
+export const DEFAULT_THRESHOLDS: HkThresholds = { longFactor: 1.5, longMinOver: 30, notStartedBy: 720, finishBy: 930, unassignedAt: 600, teamChecks: [660, 780], dayEnd: 1020, start: 540, overWeekPct: 10, overDayPct: 15, overCheckAt: 1020 }
 
-export type Trigger = 'long' | 'turn' | 'team' | 'unassigned'
+export type Trigger = 'long' | 'turn' | 'team' | 'unassigned' | 'over'
 /** level: a task already said at a level is said again only at a higher one ("long" → "past 3:30" is worse). */
 export type HkItem = { key: string; trigger: Trigger; level: number; en: string; es: string; urgent: boolean }
 export type HkTeam = { leftH: number; capH: number; pct: number; people: number }
@@ -132,6 +138,31 @@ export function evaluate(o: { cleans: HkClean[]; people: number; shiftHours: num
   return { items, team }
 }
 
+/** One market's hours: clocked (Homebase) against the KPI (P&L labor KPI on rev cleans), for a span. */
+export type HoursRow = { label: string; hours: number; kpiHours: number }
+/** 5. 🕒 TEAM OVER HOURS. Only at the overCheckAt run (one 30-min slot a day), so it is said once a day at most; the
+ *  key carries the day, so tomorrow is a new line. A market with no KPI hours is skipped (nothing to compare with). */
+export function overHours(o: { day: string; nowMs: number; week: HoursRow[]; today: HoursRow[]; t?: Partial<HkThresholds> }): HkItem[] {
+  const t = { ...DEFAULT_THRESHOLDS, ...(o.t || {}) }
+  const now = etMinutes(o.nowMs)
+  if (!(now >= t.overCheckAt && now < t.overCheckAt + 30)) return []
+  const out: HkItem[] = []
+  const check = (rows: HoursRow[], span: 'week' | 'day', limit: number) => {
+    for (const r of rows) {
+      if (!(r.kpiHours > 0) || !(r.hours > 0)) continue
+      const pct = Math.round((r.hours / r.kpiHours - 1) * 100)
+      if (pct <= limit) continue
+      const lab = slackEscape(r.label), h = Math.round(r.hours), k = Math.round(r.kpiHours)
+      out.push({ key: `over:${span}:${r.label}:${o.day}`, trigger: 'over', level: 1, urgent: false,
+        en: `🕒 ${lab} ${span === 'week' ? 'week to date' : 'today'}: ${h} h worked / ${k} h KPI (+${pct}%)`,
+        es: `${span === 'week' ? 'semana' : 'hoy'}: ${h} h trabajadas / ${k} h KPI (+${pct}%)` })
+    }
+  }
+  check(o.week, 'week', t.overWeekPct)
+  check(o.today, 'day', t.overDayPct)
+  return out
+}
+
 /** Drop what was already said today at the same or a higher level. */
 export function newItems(items: HkItem[], said: { key: string; level: number }[]): HkItem[] {
   const best = new Map<string, number>()
@@ -148,7 +179,7 @@ export function mayPost(items: HkItem[], lastSentMs: number | null, nowMs: numbe
 
 /** The rollup: header, one line per item (urgent first), the data note. Every unit already escaped. */
 export function rollupText(market: string, nowMs: number, items: HkItem[], otherTracked = 0): string {
-  const order: Record<Trigger, number> = { turn: 0, long: 1, team: 2, unassigned: 3 }
+  const order: Record<Trigger, number> = { turn: 0, long: 1, team: 2, unassigned: 3, over: 4 }
   const lines = items.slice().sort((a, b) => order[a.trigger] - order[b.trigger]).map(i => `${i.en} · ${i.es}`)
   const n = Math.max(0, Math.floor(Number(otherTracked) || 0))
   const foot = 'Breezeway data up to 30 min behind · Standard = P&L labor KPI on rev cleans' + (n ? ` · +${n} other ${n === 1 ? 'task' : 'tasks'} tracked, not counted` : '')

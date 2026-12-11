@@ -11,7 +11,7 @@ import { getSetting, setSetting } from './app-settings'
 import { gather } from './ops-brief'
 import { getShifts, nameMatches } from './homebase'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from './clean-rates'
-import { evaluate, newItems, mayPost, rollupText, recipientFor, teamOf, isSlackUserId, etMinutes, DEFAULT_THRESHOLDS, type HkClean, type HkItem, type HkSettings, type HkMode, type HkTeam } from './hk-kpi-rules'
+import { evaluate, newItems, mayPost, rollupText, recipientFor, teamOf, isSlackUserId, etMinutes, overHours, DEFAULT_THRESHOLDS, type HkClean, type HkItem, type HkSettings, type HkMode, type HkTeam, type HoursRow } from './hk-kpi-rules'
 
 export const HK_KPI_KEY = 'hk_kpi_alerts'
 const LOG = 'hk_kpi_alerts_log'
@@ -97,14 +97,39 @@ export async function marketNow(market: Market, nowMs = Date.now(), s?: HkSettin
   return { market, items: ev.items, team: ev.team, source: team.source === 'homebase' ? "Homebase shifts" : "Breezeway cleaners (no Homebase shifts)", cleans: cleans.length, otherTracked }
 }
 
+/** 🕒 TEAM OVER HOURS (Jon 2026-12-11): Homebase clocked hours vs KPI hours per market (lib/labor-econ buckets, the
+ *  numbers /api/labor/kpi shows), week to date (Monday ET → today) and today. North (Capri · Lucerne · Amrit) rides
+ *  with Broward, like Palm Beach in the morning plan. Team level only: bucket totals, never a person. */
+const BUCKETS_OF: Record<Market, { key: string; label: string }[]> = {
+  Miami: [{ key: 'miami', label: 'Miami' }],
+  Broward: [{ key: 'broward', label: 'Broward' }, { key: 'north', label: 'North' }],
+}
+export async function hoursByMarket(nowMs = Date.now()): Promise<{ day: string; weekFrom: string; week: Record<Market, HoursRow[]>; today: Record<Market, HoursRow[]> }> {
+  const day = ymdET(new Date(nowMs))
+  const dow = new Date(day + 'T12:00:00Z').getUTCDay()            // 0 Sun … 6 Sat, of the ET date
+  const weekFrom = ymdET(new Date(Date.parse(day + 'T12:00:00Z') - ((dow + 6) % 7) * 86400000))
+  const { laborEconomics } = await import('./labor-econ')
+  const [w, d] = await Promise.all([laborEconomics({ from: weekFrom, to: day }), laborEconomics({ from: day, to: day })])
+  const rows = (e: any, m: Market): HoursRow[] => BUCKETS_OF[m].map(b => {
+    const x = (e?.buckets || []).find((y: any) => y.key === b.key)
+    return { label: b.label, hours: Number(x?.hours) || 0, kpiHours: Number(x?.expectedHours) || 0 }
+  })
+  return { day, weekFrom, week: { Miami: rows(w, 'Miami'), Broward: rows(w, 'Broward') }, today: { Miami: rows(d, 'Miami'), Broward: rows(d, 'Broward') } }
+}
+
 /** What would go out now, without touching Slack or the log. */
-export async function hkDryRun(nowMs = Date.now()) {
+export async function hkDryRun(nowMs = Date.now(), opts: { overAt?: boolean } = {}) {
   const s = await hkSettings()
   const out: any[] = []
+  // The hours check runs once a day (overCheckAt). ?over=1 on the dry run shows it as if it were that run.
+  const t = { ...DEFAULT_THRESHOLDS, ...(s.thresholds || {}) }
+  const hrs = await hoursByMarket(nowMs).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) }) as any)
   for (const m of HK_MARKETS) {
     try {
-      const r = await marketNow(m, nowMs, s)
-      out.push({ market: m, mode: s.mode, wouldSendTo: recipientFor(s, m) ? 'set' : 'nobody', team: r.team, teamSource: r.source, cleans: r.cleans, otherTracked: r.otherTracked, items: r.items.length, text: r.items.length ? rollupText(m, nowMs, r.items, r.otherTracked) : null })
+      const r0 = await marketNow(m, nowMs, s)
+      const over = hrs.error ? [] : overHours({ day: hrs.day, nowMs, week: hrs.week[m], today: hrs.today[m], t: opts.overAt ? { ...t, overCheckAt: etMinutes(nowMs) } : t })
+      const r = { ...r0, items: [...r0.items, ...over] }
+      out.push({ market: m, mode: s.mode, wouldSendTo: recipientFor(s, m) ? 'set' : 'nobody', hours: hrs.error ? { error: hrs.error } : { weekFrom: hrs.weekFrom, week: hrs.week[m], today: hrs.today[m] }, team: r.team, teamSource: r.source, cleans: r.cleans, otherTracked: r.otherTracked, items: r.items.length, text: r.items.length ? rollupText(m, nowMs, r.items, r.otherTracked) : null })
     } catch (e: any) { out.push({ market: m, error: String(e?.message || e).slice(0, 200) }) }
   }
   return { ok: true, dryRun: true, mode: s.mode, at: new Date(nowMs).toISOString(), markets: out }
@@ -115,18 +140,22 @@ export async function hkPass(nowMs = Date.now()) {
   const s = await hkSettings()
   const now = etMinutes(nowMs)
   const t = { ...DEFAULT_THRESHOLDS, ...(s.thresholds || {}) }
-  if (now < t.start || now > t.dayEnd) return { ok: true, skipped: 'outside 9–5 ET' }
+  const overSlot = now >= t.overCheckAt && now < t.overCheckAt + 30
+  if (now < t.start || (now > t.dayEnd && !overSlot)) return { ok: true, skipped: 'outside 9–5 ET' }
   if (s.mode === 'off') return { ok: true, skipped: 'off' }
   const db = supabaseAdmin()
   const day = ymdET(new Date(nowMs))
   // Keep 30 days of log (Security).
   await db.from(LOG).delete().lt('day', ymdET(new Date(nowMs - 30 * 86400000))).then(() => null, () => null)
   const results: any[] = []
+  const hrs = overSlot ? await hoursByMarket(nowMs).catch(() => null) : null
   for (const m of HK_MARKETS) {
     const to = recipientFor(s, m)
     if (!to) { results.push({ market: m, skipped: 'no recipient' }); continue }
     try {
-      const r = await marketNow(m, nowMs, s)
+      const r0 = now > t.dayEnd ? { items: [] as HkItem[], otherTracked: 0 } : await marketNow(m, nowMs, s)
+      const over = hrs ? overHours({ day: hrs.day, nowMs, week: hrs.week[m], today: hrs.today[m], t }) : []
+      const r = { ...r0, items: [...r0.items, ...over] }
       const { data: said } = await db.from(LOG).select('task_id,level,sent_at').eq('day', day).eq('market', m).limit(2000)
       const fresh = newItems(r.items, ((said || []) as any[]).map(x => ({ key: str(x.task_id), level: Number(x.level) || 0 })))
       const last = ((said || []) as any[]).reduce((a, x) => Math.max(a, Date.parse(x.sent_at) || 0), 0) || null
