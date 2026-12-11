@@ -8,6 +8,8 @@ export const MASK = '••••'
 /** Words that make a following 4–8 digit number a code, within 60 characters (no digits or full stop between). No
  *  Wi-Fi/password words (see above), and no "suite": addresses read "… Suite, Fort Lauderdale, Florida 33312". */
 const TRIGGER = /(\b(?:door|doors|codes?|c[oó]digos?|clave|pin|pins|lock|locks|lockbox|lock box|key ?box|gate|keypad|key ?card|keyfob|fob|combo|combination|entry|enter|access|alarm|pass ?code|garage|use|press|dial|punch)\b[^0-9.\n]{0,60})#?\d{4,8}\b[#*]?/gi
+/** The words just before a number that make it a unit, room or floor number, not a code. */
+const UNIT_BEFORE = /\b(?:units?|apt|apartment|room|rooms|floor|suite)\s*#?\s*$/i
 /** A code joined to one already masked: "•••• and 5678", "••••, 5678", "•••• / 5678", "•••• or 5678". */
 const LIST_TAIL = /(••••[#*]?\s*(?:,|\/|&|and|or)\s*)#?\d{4,8}\b[#*]?/gi
 /** Keys whose value is never masked: Wi-Fi details, links and photo lists. */
@@ -22,7 +24,8 @@ export function maskGuideText(s: string): string {
   for (let i = 0; i < 8 && out !== prev; i++) {
     prev = out
     out = out.replace(/(^|[^\w&])#\d{4,8}\b/g, '$1#' + MASK).replace(/\b\d{4,8}\s*#/g, MASK + '#').replace(/\b\d{4,8}\*/g, MASK + '*')
-    out = out.replace(TRIGGER, (m, head: string) => head + MASK)
+    // A unit number is not a code: "Your keycard opens units 1204 and 1205" stays (Hank + Vic 12-11, Arya).
+    out = out.replace(TRIGGER, (m, head: string) => (UNIT_BEFORE.test(head) ? m : head + MASK))
     out = out.replace(LIST_TAIL, (m, head: string) => head + MASK)
   }
   return out
