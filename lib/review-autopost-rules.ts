@@ -136,10 +136,33 @@ export function pushLog(log: AutopostLogEntry[] | null | undefined, add: Autopos
   return [...add.slice().reverse(), ...(Array.isArray(log) ? log : [])].slice(0, 50)
 }
 
-/** A failed post the next run should simply try again, not hold for Jon: Guesty rate limit (429) or server error
- *  (5xx), a timeout (504), a token refresh (503). Anything else Guesty refuses is held. */
+/** A failed post the next run should simply try again: only refusals Guesty gives BEFORE it does anything, a rate
+ *  limit (429) or our token refresh (503 before the call). A timeout or a Guesty 5xx is an UNKNOWN outcome (the reply
+ *  may be live), so it is never retried on its own: it is held for a person to check the channel (Vic 12-11). */
 export function retryable(out: { status: number; error?: string | null }): boolean {
+  const e = String(out.error || '')
+  const g = /^Guesty (\d{3})\b/.exec(e)
+  if (g) return Number(g[1]) === 429
+  return out.status === 503 && /token is refreshing/i.test(e)
+}
+
+/** A failure whose outcome we cannot know: Guesty timed out or answered 5xx after we sent the reply. */
+export function unknownOutcome(out: { status: number; error?: string | null }): boolean {
   const g = /^Guesty (\d{3})\b/.exec(String(out.error || ''))
-  if (g) { const c = Number(g[1]); return c === 429 || c >= 500 }
-  return out.status === 503 || out.status === 504
+  if (g) return Number(g[1]) >= 500
+  return out.status === 504
+}
+
+/** Prefixes autopost writes into review_drafts.held_reason when a post did not go through. */
+export const POST_FAILED = 'post failed: '
+export const POST_UNKNOWN = 'post unknown: '
+
+/** Should autopost skip this draft because an earlier post attempt failed or may have gone through? A person clears
+ *  held_reason (or posts it) to release it. Older rows held for a plain rate limit are released, since a 429 means
+ *  Guesty did nothing. */
+export function blockedByEarlierPost(heldReason: string | null | undefined): boolean {
+  const h = String(heldReason || '')
+  if (h.startsWith(POST_UNKNOWN)) return true
+  if (h.startsWith(POST_FAILED)) return !retryable({ status: 502, error: h.slice(POST_FAILED.length) })
+  return false
 }
