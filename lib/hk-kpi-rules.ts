@@ -139,7 +139,7 @@ export function evaluate(o: { cleans: HkClean[]; people: number; shiftHours: num
 }
 
 /** One market's hours: clocked (Homebase) against the KPI (P&L labor KPI on rev cleans), for a span. */
-export type HoursRow = { label: string; hours: number; kpiHours: number }
+export type HoursRow = { label: string; hours: number; kpiHours: number; note?: string }  // note: shown after the line (North: KPI covers revenue cleans only, Hazel)
 /** 5. 🕒 TEAM OVER HOURS. Only at the overCheckAt run (one 30-min slot a day), so it is said once a day at most; the
  *  key carries the day, so tomorrow is a new line. A market with no KPI hours is skipped (nothing to compare with). */
 export function overHours(o: { day: string; nowMs: number; week: HoursRow[]; today: HoursRow[]; t?: Partial<HkThresholds> }): HkItem[] {
@@ -154,7 +154,7 @@ export function overHours(o: { day: string; nowMs: number; week: HoursRow[]; tod
       if (pct <= limit) continue
       const lab = slackEscape(r.label), h = Math.round(r.hours), k = Math.round(r.kpiHours)
       out.push({ key: `over:${span}:${r.label}:${o.day}`, trigger: 'over', level: 1, urgent: false,
-        en: `🕒 ${lab} ${span === 'week' ? 'week to date' : 'today'}: ${h} h worked / ${k} h KPI (+${pct}%)`,
+        en: `🕒 ${lab} ${span === 'week' ? 'week to date' : 'today'}: ${h} h worked / ${k} h KPI (+${pct}%)${r.note ? ` (${slackEscape(r.note)})` : ''}`,
         es: `${span === 'week' ? 'semana' : 'hoy'}: ${h} h trabajadas / ${k} h KPI (+${pct}%)` })
     }
   }

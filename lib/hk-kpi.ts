@@ -100,9 +100,9 @@ export async function marketNow(market: Market, nowMs = Date.now(), s?: HkSettin
 /** 🕒 TEAM OVER HOURS (Jon 2026-12-11): Homebase clocked hours vs KPI hours per market (lib/labor-econ buckets, the
  *  numbers /api/labor/kpi shows), week to date (Monday ET → today) and today. North (Capri · Lucerne · Amrit) rides
  *  with Broward, like Palm Beach in the morning plan. Team level only: bucket totals, never a person. */
-const BUCKETS_OF: Record<Market, { key: string; label: string }[]> = {
+const BUCKETS_OF: Record<Market, { key: string; label: string; note?: string }[]> = {
   Miami: [{ key: 'miami', label: 'Miami' }],
-  Broward: [{ key: 'broward', label: 'Broward' }, { key: 'north', label: 'North' }],
+  Broward: [{ key: 'broward', label: 'Broward' }, { key: 'north', label: 'North', note: 'North KPI covers revenue cleans only' }],
 }
 export async function hoursByMarket(nowMs = Date.now()): Promise<{ day: string; weekFrom: string; week: Record<Market, HoursRow[]>; today: Record<Market, HoursRow[]> }> {
   const day = ymdET(new Date(nowMs))
@@ -112,7 +112,7 @@ export async function hoursByMarket(nowMs = Date.now()): Promise<{ day: string; 
   const [w, d] = await Promise.all([laborEconomics({ from: weekFrom, to: day }), laborEconomics({ from: day, to: day })])
   const rows = (e: any, m: Market): HoursRow[] => BUCKETS_OF[m].map(b => {
     const x = (e?.buckets || []).find((y: any) => y.key === b.key)
-    return { label: b.label, hours: Number(x?.hours) || 0, kpiHours: Number(x?.expectedHours) || 0 }
+    return { label: b.label, hours: Number(x?.hours) || 0, kpiHours: Number(x?.expectedHours) || 0, ...(b.note ? { note: b.note } : {}) }
   })
   return { day, weekFrom, week: { Miami: rows(w, 'Miami'), Broward: rows(w, 'Broward') }, today: { Miami: rows(d, 'Miami'), Broward: rows(d, 'Broward') } }
 }
