@@ -64,7 +64,7 @@ async function shrinkImage(file: File): Promise<Blob> {
   return out
 }
 
-export default function AdxPlayer({ doc, onChange, canEdit, display, hold, onVariant }: { doc: Composition; onChange: (d: Composition) => void; canEdit: boolean; display: string; /** true while something else is drawing this piece (the creative director's review): the preview leaves the video clips alone */ hold?: boolean; /** make a copy of this piece in another shape (a feed post, a square, a story) and open it */ onVariant?: (channel: ChannelKey) => void }) {
+export default function AdxPlayer({ doc, onChange, canEdit, canOverride, display, hold, onVariant }: { doc: Composition; onChange: (d: Composition) => void; canEdit: boolean; /** the superadmin may export past Mia's musts, with a reason (Mia 12-11) */ canOverride?: boolean; display: string; /** true while something else is drawing this piece (the creative director's review): the preview leaves the video clips alone */ hold?: boolean; /** make a copy of this piece in another shape (a feed post, a square, a story) and open it */ onVariant?: (channel: ChannelKey) => void }) {
   const W = doc.canvas.w, H = doc.canvas.h, dur = doc.canvas.duration
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
@@ -490,6 +490,17 @@ export default function AdxPlayer({ doc, onChange, canEdit, display, hold, onVar
   const fails = audit ? audit.issues.filter(x => x.sev === 'fail') : []
   /** Mia's musts (the measured audit's failures, the brand rules, and her look review while it is current) hold the video export. */
   const blocked = mia.musts > 0
+  const [overriding, setOverriding] = useState(false)
+  const [overrideWhy, setOverrideWhy] = useState('')
+  const exportAnyway = () => { setOverriding(true); setOverrideWhy('') }
+  /** Mia 12-11: the override is the superadmin's alone, with a reason, logged so the weekly report shows when Mia was overruled. */
+  const confirmOverride = async () => {
+    const reason = overrideWhy.trim(); if (reason.length < 4) return
+    setOverriding(false); setOverrideWhy('')
+    const j = await fetch('/api/adx/mia/override', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ doc, reason, items: mia.items.filter(i => i.severity === 'must') }) }).then(r => r.json()).catch(() => null)
+    if (!j?.ok) { setErr(j?.error || j?.message || 'The override was not recorded, so nothing was exported. Try again.'); return }
+    run(true)
+  }
   const warns = audit ? audit.issues.filter(x => x.sev === 'warn') : []
   const sf = doc.canvas.safe
   const tall = H > W
@@ -627,7 +638,14 @@ export default function AdxPlayer({ doc, onChange, canEdit, display, hold, onVar
               {music || clipSound ? <button type="button" disabled={!ready || !!exp || blocked} onClick={() => run(false)} style={btn(false, !ready || !!exp || blocked)}>MP4 without sound</button> : null}
               <button type="button" disabled={!ready} onClick={still} title="The frame on screen, full size — for a photo post" style={btn(false, !ready)}>PNG of this frame</button>
             </div>
-            {blocked && ready && !exp ? <p style={{ margin: '8px 0 0', fontSize: 11.5, color: UI.mut }}>Video export waits for Mia’s must items to be fixed. <button type="button" onClick={() => run(true)} style={{ background: 'none', border: 0, padding: 0, color: UI.gold, cursor: 'pointer', fontSize: 11.5, textDecoration: 'underline' }}>Export anyway</button></p> : null}
+            {blocked && ready && !exp ? <p style={{ margin: '8px 0 0', fontSize: 11.5, color: UI.mut }}>Video export waits for Mia’s must items to be fixed.{canOverride ? <> <button type="button" onClick={exportAnyway} style={{ background: 'none', border: 0, padding: 0, color: UI.gold, cursor: 'pointer', fontSize: 11.5, textDecoration: 'underline' }}>Export anyway</button></> : null}</p> : null}
+            {overriding ? (
+              <div style={{ marginTop: 8, display: 'flex', gap: 6 }}>
+                <input autoFocus value={overrideWhy} onChange={e => setOverrideWhy(e.target.value.slice(0, 200))} onKeyDown={e => { if (e.key === 'Enter') confirmOverride() }} placeholder="Why export past Mia’s must items? (one line)" aria-label="Reason for exporting anyway" style={{ flex: 1, minWidth: 0, background: UI.bg, border: '1px solid ' + UI.line, borderRadius: 8, color: UI.ink, padding: '6px 9px', fontSize: 12.5 }} />
+                <button type="button" disabled={overrideWhy.trim().length < 4} onClick={confirmOverride} style={btn(true, overrideWhy.trim().length < 4)}>Export</button>
+                <button type="button" onClick={() => { setOverriding(false); setOverrideWhy('') }} style={btn()}>Cancel</button>
+              </div>
+            ) : null}
             {exp ? (
               <div style={{ marginTop: 9 }}>
                 <div style={{ height: 6, borderRadius: 3, background: UI.panel2, overflow: 'hidden' }}><div style={{ width: exp.pct + '%', height: '100%', background: UI.gold, transition: 'width .2s' }} /></div>

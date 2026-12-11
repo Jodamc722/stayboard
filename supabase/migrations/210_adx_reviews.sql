@@ -5,14 +5,14 @@
 create table if not exists public.adx_reviews (
   id          bigserial primary key,
   at          timestamptz not null default now(),
-  kind        text not null check (kind in ('look', 'chat')),
+  kind        text not null check (kind in ('look', 'chat', 'override')),
   piece_id    text,
   piece_key   text,                 -- fingerprint of the piece as reviewed (lib/adx/mia-rules pieceKey)
   by_email    text,
-  verdict     text,                 -- look: pass | fix
+  verdict     text,                 -- look: pass | fix; override: override
   must_count  int not null default 0,
   items       jsonb not null default '[]'::jsonb,
-  message     text,                 -- chat: what the person typed (trimmed)
+  message     text,                 -- chat: what the person typed (trimmed); override: the reason
   reply       text,                 -- chat: Mia's answer
   ops         jsonb not null default '[]'::jsonb,
   usd         numeric(10,4) not null default 0
