@@ -9,6 +9,10 @@
       "schedule": "13 8 * * *"
     },
     {
+      "path": "/api/cron/agent-ops",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/cron/brief-gate",
       "schedule": "20 10,11 * * *"
     },

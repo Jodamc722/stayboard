@@ -76,6 +76,8 @@ export const AUTOMATIONS: AutomationDef[] = [
     what: 'Mirrors Guesty owner statements and their line items — the source of truth for anything owner-facing.', receipt: 'automation_runs' },
   { key: 'brief-gate', label: 'Field Run pre-send check', area: 'ops', path: '/api/cron/brief-gate',
     what: 'At 6:20 AM ET, builds the Miami and Broward Field Runs without sending them and checks them: no masked value printed, section counts match, no clean called unassigned while a confirmed guest stays past today. Result in app_settings ops_brief_gate. The 7 AM send is unchanged.', receipt: 'automation_runs' },
+  { key: 'agent-ops', label: 'Approved agent actions', area: 'ops', path: '/api/cron/agent-ops',
+    what: 'Every 5 minutes, runs Jon-approved one-off actions queued in agent_ops (review replies, agreement attach from Drive, Botanica ports and reconciles) once each, through the same functions the buttons use. Dry rows change nothing; live rows need a named approver.', receipt: 'automation_runs' },
   { key: 'faq-rebuild', label: 'Property FAQ rebuild', area: 'ops', path: '/api/cron/faq-rebuild',
     what: 'Nightly at about 3 AM ET, rebuilds /faq from Guesty (the same build as the Rebuild from Guesty button). Keeps the quirks, contacts and owners people wrote.', receipt: 'automation_runs' },
   { key: 'revenue-sync', label: 'Revenue app mirror', area: 'money', path: '/api/cron/revenue-sync',
