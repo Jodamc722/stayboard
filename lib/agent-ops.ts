@@ -118,7 +118,7 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const id = r.ok && r.data?.id != null ? String(r.data.id) : null
     await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: 'agent-op-task', target: String(a.homeId), detail: { taskId: id, name: a.name, via: by, status: r.status } }).catch(() => {})
     if (!id) return { status: r.status >= 500 || !r.status ? 'unknown' : 'failed', result: { httpStatus: r.status, error: String(r.text || '').slice(0, 200) } }
-    return { status: 'done', result: { taskId: id, home: (home as any).name, reused: r.reused ? true : undefined, reportUrl: r.data?.report_url || undefined } }
+    return { status: 'done', result: { taskId: id, home: (home as any).name, reused: r.reused ? true : undefined } }
   }
   return { status: 'refused', result: { error: 'unknown op' } }
 }
