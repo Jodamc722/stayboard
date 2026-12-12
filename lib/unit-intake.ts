@@ -170,6 +170,8 @@ export function createPayload(data: Record<string, any>) {
   const parts = [data.street, data.city, data.state, data.zip, data.country || 'United States'].map((p: any) => String(p || '').trim()).filter(Boolean)
   return {
     nickname: String(data.nickname || '').trim(),
+    // Guesty now requires "title" on POST /listings (400 '"title" is required', 2026-12-12, Bunkhouse).
+    title: String(data.title || data.nickname || '').trim().slice(0, 50),
     address: {
       full: parts.join(', '),
       street: String(data.street || '').trim(),
