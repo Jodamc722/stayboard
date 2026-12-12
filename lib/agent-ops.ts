@@ -8,11 +8,12 @@
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 //   guidebook_retag   → lib/guidebook-photo-tags tagPhotos on one book's photos; live replaces sections._photoMeta only (dry: tags, writes nothing)
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
+//   guesty_listing_create → Guesty POST /listings (active, no channels) + calendar closed to blockUntil (dry: duplicate check + body, creates nothing)
 // Each row is claimed (queued → running) before it runs, so two runs can never take the same row, and it is never
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -142,6 +143,29 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: 'agent-op-task', target: String(a.homeId), detail: { taskId: id, name: a.name, via: by, status: r.status } }).catch(() => {})
     if (!id) return { status: r.status >= 500 || !r.status ? 'unknown' : 'failed', result: { httpStatus: r.status, error: String(r.text || '').slice(0, 200) } }
     return { status: 'done', result: { taskId: id, home: (home as any).name, reused: r.reused ? true : undefined } }
+  }
+  if (a.op === 'guesty_listing_create') {
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+    const no = glBlockRefusal(a.blockUntil, today)
+    if (no) return { status: 'refused', result: { error: no } }
+    // Never a second listing with the same nickname: the synced mirror, then earlier live rows (the mirror lags a sync).
+    const key = glNickKey(a.nickname)
+    const { data: mirror } = await db.from('guesty_listings').select('id,nickname').ilike('nickname', a.nickname.split(/\s+/)[0] + '%').limit(200)
+    const hit = (mirror || []).find((x: any) => glNickKey(x.nickname) === key)
+    if (hit) return { status: 'refused', result: { error: 'a Guesty listing with this nickname already exists', listingId: (hit as any).id } }
+    const { data: prior } = await db.from('agent_ops').select('id,args,status,result').eq('op', 'guesty_listing_create').eq('dry', false).in('status', ['running', 'done', 'unknown']).neq('id', row.id).limit(200)
+    const twin = (prior || []).find((x: any) => glNickKey(x.args?.nickname) === key)
+    if (twin) return { status: 'refused', result: { error: 'an earlier row already created (or may have created) this listing', row: (twin as any).id, listingId: (twin as any).result?.listingId || null } }
+    const body = glBody(a)
+    if (row.dry) return { status: 'done', result: { dry: true, wouldCreate: body, closeNights: [today, a.blockUntil] } }
+    const { guestyWrite, blockListingNights } = await import('@/lib/guesty')
+    const made: any = await guestyWrite('/listings', body)
+    const listingId = String(made?._id || made?.id || '')
+    if (!listingId) return { status: 'unknown', result: { error: 'Guesty answered without a listing id; check Guesty before queuing again' } }
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing', target: listingId, detail: { nickname: a.nickname, via: by } }).catch(() => {})
+    try { await blockListingNights(listingId, today, a.blockUntil, 'Onboarding: closed until launch (Lighthouse)', 'Other') }
+    catch (e: any) { return { status: 'unknown', result: { listingId, error: 'listing created but the calendar was NOT closed: ' + String(e?.message || e).slice(0, 200) } } }
+    return { status: 'done', result: { listingId, nickname: a.nickname, active: made?.active ?? null, closed: [today, a.blockUntil] } }
   }
   return { status: 'refused', result: { error: 'unknown op' } }
 }
