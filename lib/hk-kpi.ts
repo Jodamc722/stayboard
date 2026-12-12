@@ -112,7 +112,7 @@ export async function hoursByMarket(nowMs = Date.now()): Promise<{ day: string; 
   const [w, d] = await Promise.all([laborEconomics({ from: weekFrom, to: day }), laborEconomics({ from: day, to: day })])
   const rows = (e: any, m: Market): HoursRow[] => BUCKETS_OF[m].map(b => {
     const x = (e?.buckets || []).find((y: any) => y.key === b.key)
-    return { label: b.label, hours: Number(x?.hours) || 0, kpiHours: Number(x?.expectedHours) || 0, ...(b.note ? { note: b.note } : {}) }
+    return { label: b.label, hours: Number(x?.hours) || 0, kpiHours: Number(x?.expectedHours) || 0, ...(b.note ? { note: b.note } : {}), ...(x?.kpiExcluded ? { excluded: x.kpiExcluded } : {}) }
   })
   return { day, weekFrom, week: { Miami: rows(w, 'Miami'), Broward: rows(w, 'Broward') }, today: { Miami: rows(d, 'Miami'), Broward: rows(d, 'Broward') } }
 }
