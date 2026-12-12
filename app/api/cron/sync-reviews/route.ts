@@ -154,12 +154,9 @@ async function run(req: NextRequest) {
       if (left > 40_000) { const { autoDraftReviews } = await import('@/lib/review-autodraft'); drafts = await autoDraftReviews({ origin: selfOrigin, max: 12, budgetMs: left - 20_000 }) }
     } catch (e: any) { drafts = { ok: false, error: String(e?.message || e).slice(0, 160) } }
 
-    // AUTO-POST (Jon via Hospitality, 2026-12-10): the drafts that pass every check, after their hold. Off by default.
-    let autopost: any = null
-    try {
-      const left = 285_000 - (Date.now() - startedAt)
-      if (left > 30_000) { const { autopostReviews } = await import('@/lib/review-autopost'); autopost = await autopostReviews({ origin: selfOrigin, budgetMs: left - 15_000 }) }
-    } catch (e: any) { autopost = { ok: false, error: String(e?.message || e).slice(0, 160) } }
+    // AUTO-POST no longer runs here (Jon 2026-12-12: "Reviews only to be managed once a day"): posting is the daily
+    // 10:46 AM ET /api/cron/review-autopost run only. The sync keeps drafting, which posts nothing.
+    const autopost: any = null
 
     return NextResponse.json({
       ok: true,
