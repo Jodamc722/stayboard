@@ -1,12 +1,13 @@
-// REVIEW AUTO-POST, HOURLY (Jon 12-11 via Remi: "4 and 5 stars auto post those please"). The review sync also runs
-// lib/review-autopost after drafting, but only every 6 hours and only with what the sync and drafting leave of its
-// budget, so a passing 5-star could wait up to 12 hours, and one Guesty 429 stopped the rest. This gives the posting
-// step its own run at :46 each hour. Same rules and switch (app_settings review_autopost): off or paused posts nothing.
+// REVIEW AUTO-POST, ONCE A DAY at 10:46 AM ET (Jon 2026-12-12: "Reviews only to be managed once a day"; was hourly).
+// This is now the ONLY place replies auto-post: the 6-hourly review sync still drafts (read-only prep) but no longer
+// posts. Two UTC schedules (14:46 and 15:46) cover EDT and EST; the one that isn't 10 AM in New York skips. A Guesty
+// 429 left over simply waits for the next day's run. Same rules and switch (app_settings review_autopost).
 // BARE PATH ON PURPOSE: a Vercel cron pointed at a path with a query string never fires.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireCron } from '@/lib/cron-auth'
 import { withRouteReceipt } from '@/lib/automation-runs'
 import { siteOrigin } from '@/lib/site-origin'
+import { atEasternHour } from '@/lib/et-clock'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -14,6 +15,7 @@ export const maxDuration = 120
 async function run(req: NextRequest) {
   const gate = await requireCron(req)
   if (!gate.ok) return gate.res
+  if (gate.viaSecret && !atEasternHour(10)) return NextResponse.json({ ok: true, skipped: 'daylight-saving twin — replies auto-post once a day at 10:46 AM Eastern' })
   const { autopostReviews } = await import('@/lib/review-autopost')
   const out = await autopostReviews({ origin: siteOrigin(req.nextUrl.origin), budgetMs: 90_000 })
   // reason is a scalar so the receipt (automation_runs.detail) shows why a run stopped early.
