@@ -26,7 +26,10 @@ const SAFETY = /\b(lock(ed)? ?out|locks?|door (won'?t|will not|does ?n[o']t|not)
 const AC = /\b(a\/?c|air ?con(ditioning|ditioner)?|hvac|no (cold )?air|not cooling)\b/i
 const AC_DOWN = /\b(not (working|cooling|turning on)|down|broken|out|no (cold )?air|blowing (warm|hot)|won'?t (turn on|cool)|stopped)\b/i
 const GUEST = /^\s*(\[[^\]]*\]\s*)*guest[- ]reported/i
-const COSMETIC = /\b(unit review|paint(ing)?|touch[- ]?ups?|upgrade|shel(f|ves)|decor(ation)?|art ?work|picture|frame|scuff|caulk(ing)?|cosmetic|wall ?paper|grout)\b/i
+/** A guest's complaint named anywhere in the task name (Gus 12-12, Pelican 1: "…bed frame needs fixing the guest
+ *  complains…" read as cosmetic). Not "guest room"/"guest bath": only a guest who says, reports or complains. */
+const GUEST_SAYS = /\bguests?\b[^.]{0,20}?\b(complain(s|ed|ing)?|complaint|says?|said|report(s|ed)?|mention(s|ed)?|notic(es|ed)|asked|asks|unhappy|upset)\b|\bguest complaint\b/i
+const COSMETIC = /\b(unit review|paint(ing)?|touch[- ]?ups?|upgrade|shel(f|ves)|decor(ation)?|art ?work|picture|(?:picture|art|photo|mirror) frame|scuff|caulk(ing)?|cosmetic|wall ?paper|grout)\b/i
 
 export type TaskLike = { name?: unknown; description?: unknown; type_department?: unknown; template_id?: unknown }
 export type GuestCtx = { guestInHouse?: boolean; checkInWithin48h?: boolean; /** Eastern YYYY-MM-DD the in-house guest leaves. */ checkOut?: string }
@@ -97,7 +100,7 @@ export function typeOf(t: TaskLike, ctx: GuestCtx = {}): TaskType | null {
   const occupied = !!ctx.guestInHouse
   if (SAFETY.test(x)) return 'safety'
   if (AC.test(x) && AC_DOWN.test(x) && occupied) return 'safety'
-  if (GUEST.test(s(t.name).replace(/^\s*\[Moved to [^\]]+\]\s*/i, '')) || occupied || ctx.checkInWithin48h) return 'guest'
+  if (GUEST.test(s(t.name).replace(/^\s*\[Moved to [^\]]+\]\s*/i, '')) || GUEST_SAYS.test(s(t.name)) || occupied || ctx.checkInWithin48h) return 'guest'
   if (COSMETIC.test(x)) return 'cosmetic'
   return 'repair'
 }
