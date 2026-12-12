@@ -25,7 +25,7 @@
 // (/api/projects/mine — the Leadership board since 2026-11-06), the listing fixes (/api/listing-health?slim=1) and the week (/api/command/scoreboard).
 import { cloneElement, createContext, isValidElement, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import Link from 'next/link'
-import { Loader2, Check, ExternalLink, UserPlus, Star, Phone, X, Sparkles, ClipboardCheck, ListChecks, MessageSquare, FileText, ChevronDown, ChevronUp, StickyNote, Circle, CheckCircle2, Wrench, Users, Wallet, Plus } from 'lucide-react'
+import { Loader2, Check, ExternalLink, UserPlus, Star, Phone, X, Sparkles, ClipboardCheck, ListChecks, MessageSquare, FileText, ChevronDown, ChevronUp, StickyNote, Circle, CheckCircle2, Wrench, Users, Plus } from 'lucide-react'
 import { Tag, type Tone } from '@/components/lean'
 import { signalLabel } from '@/lib/checklist-shared'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
@@ -122,7 +122,7 @@ export function NoteThread({ noteKey }: { noteKey: string }) {
     <div className="mt-1.5 pl-3.5 space-y-1.5">
       {notes.length > 0 && <ul className="space-y-1">{notes.slice(0, 8).map(n => <li key={n.id} className="text-[12px] text-ink"><span className="text-muted">{String(n.by).split(/[\s@]/)[0]} · {when(n.at)} — </span>{n.text}</li>)}</ul>}
       <div className="flex items-start gap-1.5">
-        <input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') save() }} placeholder="Add a note — @name tags a teammate (pop-up + Slack DM); @housekeeping, @everyone work too" className="flex-1 text-[12px] bg-app border border-line rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-brand-200" />
+        <input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') save() }} placeholder="Add a note — @name tags a teammate (pop-up + Slack DM); @housekeeping, @everyone work too" className="flex-1 text-[12px] bg-app border border-line rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-ink/10" />
         <button onClick={save} disabled={busy || !text.trim()} className={DARK} title="Saves with your name and the time">{busy ? <Loader2 size={12} className="animate-spin" /> : 'Save'}</button>
       </div>
       {err && <p className="text-[11.5px] text-rose-700">{err}</p>}
@@ -145,13 +145,27 @@ export function Row({ dot, title, meta, tags, actions, children, err, lane, note
           <span className="text-[13px] font-semibold text-ink truncate max-w-full">{title}</span>
           {tags}
           {meta ? <span className="text-[11.5px] text-muted truncate max-w-full">{meta}</span> : null}
-          {lane ? <span className="hidden sm:inline text-[10px] uppercase tracking-wider font-bold text-muted/60 ml-auto pl-2" title={'From the ' + lane + ' lane'}>{lane}</span> : null}
+          {lane ? <span className="hidden sm:inline text-[11px] font-medium text-muted/70 ml-auto pl-2" title={'From the ' + lane + ' lane'}>{lane}</span> : null}
         </span>
         {actions || noteBtn ? <span className="flex items-center gap-1.5 shrink-0 ml-3.5 sm:ml-0">{noteBtn}{actions}</span> : null}
       </div>
       {err && <p className="text-[11.5px] font-semibold mt-1 pl-3.5 text-rose-600">{err}</p>}
       {notesOpen && noteKey && <NoteThread noteKey={noteKey} />}
       {children}
+    </div>
+  )
+}
+
+/** ONE SECTION HEADING FOR TODAY (design pass, 2026-12-11: "something is off"). Every section on the page used
+ *  its own: tracked capitals here, brass icons there, a brass "→" link, a brass ring. Now one quiet line —
+ *  the name in ink, the count and a short note muted, the page link muted on the right. */
+export function SecHead({ title, count, note, right, href, hrefLabel }: { title: ReactNode; count?: number | null; note?: ReactNode; right?: ReactNode; href?: string; hrefLabel?: string }) {
+  return (
+    <div className="px-1 mb-2.5 flex items-baseline gap-x-2 gap-y-1 flex-wrap min-w-0">
+      <h2 className="text-[14px] font-semibold text-ink tracking-[-0.005em]">{title}</h2>
+      {count ? <span className="text-[12.5px] font-medium tabular-nums text-muted">{count}</span> : null}
+      {note ? <span className="text-[12px] text-muted min-w-0">{note}</span> : null}
+      {right || href ? <span className="ml-auto inline-flex items-center gap-3 shrink-0">{right}{href ? <Link href={href} prefetch={false} className="text-[12px] font-medium text-muted hover:text-ink">{hrefLabel} →</Link> : null}</span> : null}
     </div>
   )
 }
@@ -623,11 +637,7 @@ function ChecklistStrip({ ck, onTicked }: { ck: Ck | undefined; onTicked: () => 
   // Open, the whole day, always (2026-11-10: "tabs open, not collapsible").
   const [open, setOpen] = useState(true)
   const head = (txt: ReactNode, right?: ReactNode, toggle?: boolean) => (
-    <h2 className="px-1 mb-1.5 text-[11px] font-bold uppercase tracking-wider text-ink flex items-center gap-2 flex-wrap">
-      <><ListChecks size={13} className="text-brand-600" /> Checklist</>{void toggle}{void setOpen}
-      <span className="normal-case tracking-normal font-medium text-muted">— {txt}</span>
-      <span className="ml-auto inline-flex items-center gap-2">{right}<Link href="/checklist" prefetch={false} className="text-[11px] font-semibold text-brand-700 hover:underline">Checklist →</Link></span>
-    </h2>
+    <>{void toggle}{void setOpen}<SecHead title="Checklist" note={txt} right={right} href="/checklist" hrefLabel="Checklist" /></>
   )
   if (!ck || !ck.ok || !ck.progress?.total) return <section>{head(!ck ? 'reading…' : ck.ok ? 'nothing scheduled today' : 'could not read the checklist')}</section>
   const nowMin = (() => { const d = new Date(); const et = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hour12: false }).formatToParts(d); const h = Number(et.find(x => x.type === 'hour')?.value || 0) % 24, m = Number(et.find(x => x.type === 'minute')?.value || 0); return h * 60 + m })()
@@ -646,15 +656,15 @@ function ChecklistStrip({ ck, onTicked }: { ck: Ck | undefined; onTicked: () => 
   return (
     <section>
       {head(txt, <>
-        <span className="w-16 h-1.5 rounded-full bg-line overflow-hidden"><span className={'block h-full ' + (p.late ? 'bg-amber-500' : 'bg-emerald-500')} style={{ width: p.pct + '%' }} /></span>
-        <span className={'text-[11px] font-semibold tabular-nums ' + (p.late ? 'text-amber-700' : 'text-emerald-700')}>{p.done}/{p.total}</span>
+        <span className="w-16 h-1.5 rounded-full bg-line overflow-hidden"><span className={'block h-full ' + (p.late ? 'bg-amber-500' : 'bg-ink')} style={{ width: p.pct + '%' }} /></span>
+        <span className="text-[12px] font-medium tabular-nums text-muted">{p.done}/{p.total}</span>
       </>, true)}
       {(now.length > 0 || open) && (
         <div className={LIST}>
           {now.map(r => <div key={'cks:' + r.id}><ChecklistRow r={r} canTick={!!ck.canTick} onTicked={onTicked} /></div>)}
-          {open && later.length > 0 && <div className="px-3 py-1.5 text-[10.5px] font-bold uppercase tracking-wider text-muted bg-app/60">Later today · {later.length}</div>}
+          {open && later.length > 0 && <div className="px-3.5 py-2 text-[11.5px] font-medium text-muted bg-app/50">Later today · {later.length}</div>}
           {open && later.map(r => <div key={'ckl:' + r.id}><ChecklistRow r={r} canTick={!!ck.canTick} onTicked={onTicked} /></div>)}
-          {open && done.length > 0 && <div className="px-3 py-1.5 text-[10.5px] font-bold uppercase tracking-wider text-muted bg-app/60">Done · {done.length}{auto ? ` · ${auto} by itself` : ''}</div>}
+          {open && done.length > 0 && <div className="px-3.5 py-2 text-[11.5px] font-medium text-muted bg-app/50">Done · {done.length}{auto ? ` · ${auto} by itself` : ''}</div>}
           {open && done.map(r => <div key={'ckd:' + r.id}><ChecklistRow r={r} canTick={!!ck.canTick} onTicked={onTicked} /></div>)}
           {!open && (later.length > 0 || done.length > 0) && (
             <button onClick={() => setOpen(true)} className="w-full text-left px-3 py-2 text-[12px] font-semibold text-muted hover:bg-app inline-flex items-center gap-1" title="Show the whole day">
@@ -736,7 +746,7 @@ function KpiTiles({ kpis, focus, onFocus }: { kpis: Kpi[]; focus: Area | null; o
         const on = focus === k.area
         return (
           <button key={k.key} onClick={() => onFocus(on ? null : k.area)} title={k.title + (on ? ' — click to show every lane again' : ' — click to focus on ' + AREA[k.area].label)} aria-pressed={on}
-            className={'text-left rounded-xl border bg-white px-3 py-2 min-h-[64px] transition ' + (on ? 'border-brand-400 ring-2 ring-brand-100' : 'border-line hover:border-ink/30')}>
+            className={'text-left rounded-xl border bg-white px-3 py-2 min-h-[64px] transition ' + (on ? 'border-ink ring-1 ring-ink' : 'border-line hover:border-ink/30')}>
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10.5px] uppercase tracking-wider font-bold text-muted truncate"><span className="sm:hidden">{k.short || k.label}</span><span className="hidden sm:inline">{k.label}</span></span>
               <span className="hidden sm:inline text-[9.5px] uppercase tracking-wider font-bold text-muted/50">{AREA[k.area].short}</span>
@@ -812,10 +822,10 @@ function Lane({ area, items, focused, empty, right, hide }: { area: Area; items:
   return (
     <section id={'lane-' + area} className="scroll-mt-4 min-w-0">
       <div className="px-1 mb-1.5 flex items-center gap-2 flex-wrap">
-        <button onClick={() => setAll(a => !a)} aria-expanded={all} className="text-[11px] font-bold uppercase tracking-wider text-ink inline-flex items-center gap-1.5 hover:text-brand-700" title={A.blurb + (all ? ' — click to show fewer' : ' — click to open the whole list')}><A.Icon size={13} className="text-brand-600" /> {A.label} {list.length > LANE_ROWS ? (all ? <ChevronUp size={12} /> : <ChevronDown size={12} />) : null}</button>
+        <button onClick={() => setAll(a => !a)} aria-expanded={all} className="text-[11px] font-bold uppercase tracking-wider text-ink inline-flex items-center gap-1.5 hover:text-ink" title={A.blurb + (all ? ' — click to show fewer' : ' — click to open the whole list')}><A.Icon size={13} className="text-muted" /> {A.label} {list.length > LANE_ROWS ? (all ? <ChevronUp size={12} /> : <ChevronDown size={12} />) : null}</button>
         {items.length ? <span className="text-[11px] font-bold tabular-nums text-muted">{items.length}</span> : <span className="text-[11px] text-muted">— {empty}</span>}
         {right}
-        <Link href={A.href} prefetch={false} className="ml-auto text-[11px] font-semibold text-brand-700 hover:underline" title={'Open ' + A.hrefLabel}>{A.hrefLabel} →</Link>
+        <Link href={A.href} prefetch={false} className="ml-auto text-[11px] font-medium text-muted hover:text-ink" title={'Open ' + A.hrefLabel}>{A.hrefLabel} →</Link>
       </div>
       {subs.length > 1 && (
         <div className="px-1 mb-1.5 flex items-center gap-1 flex-wrap" role="group" aria-label={A.label + ' filters'}>
@@ -828,7 +838,7 @@ function Lane({ area, items, focused, empty, right, hide }: { area: Area; items:
       {list.length > 0 && (
         <div className={LIST}>
           {shown.map(i => <div key={i.key}>{i.node}</div>)}
-          {hidden > 0 && <button onClick={() => setAll(true)} className="w-full text-left px-3 py-2 text-[12px] font-semibold text-brand-700 hover:bg-app inline-flex items-center gap-1"><ChevronDown size={13} /> {hidden} more</button>}
+          {hidden > 0 && <button onClick={() => setAll(true)} className="w-full text-left px-3 py-2 text-[12px] font-medium text-muted hover:text-ink hover:bg-app inline-flex items-center gap-1"><ChevronDown size={13} /> {hidden} more</button>}
           {upTop > 0 && <p className="px-3 py-2 text-[11.5px] text-muted">{upTop} more {upTop === 1 ? 'is' : 'are'} at the top, under Now.</p>}
           {all && list.length > LANE_ROWS && !focused && <button onClick={() => setAll(false)} className="w-full text-left px-3 py-2 text-[12px] font-semibold text-muted hover:bg-app inline-flex items-center gap-1"><ChevronUp size={13} /> Show fewer</button>}
         </div>
@@ -1030,7 +1040,7 @@ export function CommandHub({ d, live, roster, fixRows, claims, links, approvals,
   const laneStat = (a: Area): ReactNode => {
     const ks = kpis.filter(k => k.area === a)
     if (!ks.length) return null
-    return <span className="text-[11px] text-muted inline-flex items-center gap-1.5 flex-wrap">{ks.map(k => <span key={k.key} title={k.title} className="inline-flex items-center gap-1"><span className={'font-bold tabular-nums ' + (k.tone === 'rose' ? 'text-rose-700' : k.tone === 'amber' ? 'text-amber-800' : 'text-ink')}>{k.value}</span>{k.label.toLowerCase()}{k.sub ? <span className="hidden xl:inline"> · {k.sub}</span> : null}</span>)}</span>
+    return <span className="text-[12px] text-muted inline-flex items-center gap-x-3 gap-y-1 flex-wrap">{ks.map(k => <span key={k.key} title={k.title} className="inline-flex items-center gap-1"><span className="font-semibold tabular-nums text-ink">{k.value}</span>{k.label.toLowerCase()}{k.sub ? <span className="hidden xl:inline"> · {k.sub}</span> : null}</span>)}</span>
   }
 
   // ── THE PAGE, TOP TO BOTTOM (Today revamp, Jon 2026-11-10: mockup approved — "leave as is, makes
@@ -1043,54 +1053,43 @@ export function CommandHub({ d, live, roster, fixRows, claims, links, approvals,
 
   return (
     <NotesCtx.Provider value={notesCtx}>
-    <div className="space-y-5">
+    <div className="space-y-9">
       {/* THE DAY IN SIX NUMBERS — done against needed; the other counts sit under More. */}
       <DayKpis d={d} live={live} roster={roster} can={{ assign: can.assign, plan: can.plan, calls: can.calls, glitchApprove: acc.atLeast('glitches', 'full') }} onChanged={onChanged} />
 
       {/* NEEDS YOU — the calls only you make, at the top, always here. */}
       <section id="needs" className="scroll-mt-4">
-        <h2 className="px-1 mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-ink flex items-center gap-2">
-          Your decisions {needsN ? <span className="tabular-nums text-muted">{needsN}</span> : null}
-          <span className="normal-case tracking-normal font-medium text-muted">— {needsN ? 'approvals, refunds, claims, Eve’s asks and Slack posts waiting to send' : 'nothing waiting on your decision'}</span>
-        </h2>
+        <SecHead title="Your decisions" count={needsN} note={needsN ? 'approvals, refunds, claims, Eve’s asks and Slack posts waiting to send' : 'nothing waiting on your decision'} />
         {/* Always mounted: the Eve & Slack rows report their own count, so they must be drawn to be counted. */}
-        <div className={needsN > 0 ? LIST + ' !border-brand-300 ring-2 ring-brand-50' : 'hidden'}>
+        <div className={needsN > 0 ? LIST : 'hidden'}>
           {needsItems.map(i => <div key={i.key}>{i.node}</div>)}
           {needs}
         </div>
       </section>
 
       <section>
-        <h2 className="px-1 mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-ink flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5">Now {nowAll.length ? <span className="tabular-nums text-muted">{nowAll.length}</span> : null}</span>
-          <span className="normal-case tracking-normal font-medium text-muted">— {now.length ? 'the next two hours, most money on the line first' : 'nothing urgent — the sections below have the rest'}</span>
-        </h2>
+        <SecHead title="Now" count={nowAll.length} note={now.length ? 'the next two hours, most money on the line first' : 'nothing urgent — the sections below have the rest'} />
         {now.length > 0 && <div className={LIST}>
           {now.map(i => <div key={'now:' + i.key}>{withLane(i)}</div>)}
         </div>}
       </section>
 
-      <div className="grid gap-5 lg:grid-cols-2 items-start">
-        <div className="space-y-5 min-w-0">
+      <div className="grid gap-x-6 gap-y-9 lg:grid-cols-2 items-start">
+        <div className="space-y-9 min-w-0">
           <Section id="turn" label="Turnovers & inspections" Icon={ListChecks} tabs={['Cleans', 'Inspections']} items={sec(['Cleans', 'Inspections'])} hide={shownInNow} href="/schedule" hrefLabel="Schedule" empty="every clean and inspection is covered" right={laneStat('ops')} />
           <div id="lane-arrivals" className="scroll-mt-4"><ArrivalsLane /></div>
           <Section id="maint" label="Maintenance & glitches" Icon={Wrench} tabs={['Tasks', 'Glitches']} items={sec(['Tasks', 'Glitches'])} hide={shownInNow} href="/glitches" hrefLabel="Glitches" empty="nothing open" />
         </div>
-        <div className="space-y-5 min-w-0">
+        <div className="space-y-9 min-w-0">
           <Section id="guests" label="Guests" Icon={MessageSquare} tabs={['Inbox', 'Reviews']} items={sec(['Inbox', 'Reviews'])} hide={shownInNow} href="/inbox" hrefLabel="Inbox" empty="nobody is waiting" right={laneStat('guests')} />
           <Section id="team" label="Team" Icon={Users} items={sec(['Team'])} hide={shownInNow} href="/schedule" hrefLabel="Schedule" empty="nobody on the field team today" top={teamRows.length ? <TeamWhereStrip rows={teamRows} /> : null} />
           <section id="lane-unpaid" className="scroll-mt-4 min-w-0">
-            <div className="px-1 mb-1.5 flex items-center gap-2 flex-wrap">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-ink inline-flex items-center gap-1.5"><Wallet size={13} className="text-brand-600" /> Unpaid</span>
-              {unpaidRows.length ? <span className="text-[11px] font-bold tabular-nums text-muted">{unpaidRows.length}</span> : null}
-              <span className="text-[11px] text-muted">— {!unpaidQ.data ? 'reading…' : unpaidRows.length ? 'in house, today and the next 7 days' : 'nothing owed this week'}</span>
-              <Link href="/reservations/unpaid" prefetch={false} className="ml-auto text-[11px] font-semibold text-brand-700 hover:underline">Unpaid board →</Link>
-            </div>
+            <SecHead title="Unpaid" count={unpaidRows.length} note={!unpaidQ.data ? 'reading…' : unpaidRows.length ? 'in house, today and the next 7 days' : 'nothing owed this week'} href="/reservations/unpaid" hrefLabel="Unpaid board" />
             {unpaidRows.length > 0 && <div className={LIST}>{unpaidRows.slice(0, 8).map(r => <div key={'up:' + r.id}><UnpaidBoardRow r={r} today={unpaidQ.data?.today || d.today} canEdit={!!unpaidQ.data?.canEdit} onPatch={unpaidEdit} simple /></div>)}
-              {unpaidRows.length > 8 && <Link href="/reservations/unpaid" prefetch={false} className="block px-3 py-2 text-[12px] font-semibold text-brand-700 hover:bg-app">{unpaidRows.length - 8} more on the Unpaid board</Link>}
+              {unpaidRows.length > 8 && <Link href="/reservations/unpaid" prefetch={false} className="block px-3.5 py-2.5 text-[12px] font-medium text-muted hover:text-ink hover:bg-app">{unpaidRows.length - 8} more on the Unpaid board</Link>}
             </div>}
           </section>
-          <div className="space-y-2">
+          <div className="space-y-9">
             <ChecklistStrip ck={ck} onTicked={reloadCk} />
             <Section id="admin" label="Yours, optimize & fixes" Icon={FileText} tabs={['Yours', 'Optimize', 'Fixes']} top={<AddMine onAdded={reloadMine} />} items={sec(['Yours', 'Optimize', 'Fixes'])} hide={shownInNow} href="/tasks" hrefLabel="Tasks &amp; Projects" empty="nothing on your desk" right={laneStat('admin')} />
           </div>
@@ -1123,14 +1122,10 @@ function Section({ id, label, Icon, items, hide, href, hrefLabel, empty, right, 
   const list = base.filter(i => !hide.has(i.key)).sort((a, b) => b.score - a.score)
   return (
     <section id={'lane-' + id} className="scroll-mt-4 min-w-0">
-      <div className="px-1 mb-1.5 flex items-center gap-2 flex-wrap">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-ink inline-flex items-center gap-1.5"><Icon size={13} className="text-brand-600" /> {label}</span>
-        {items.length ? <span className="text-[11px] font-bold tabular-nums text-muted">{items.length}</span> : <span className="text-[11px] text-muted">— {empty}</span>}
-        <Link href={href} prefetch={false} className="ml-auto text-[11px] font-semibold text-brand-700 hover:underline">{hrefLabel} →</Link>
-      </div>
-      {right ? <div className="px-1 -mt-0.5 mb-1.5">{right}</div> : null}
+      {void Icon}<SecHead title={label} count={items.length} note={items.length ? null : empty} href={href} hrefLabel={hrefLabel} />
+      {right ? <div className="px-1 -mt-1 mb-2.5">{right}</div> : null}
       {subs.length > 1 && (
-        <div className="lh-tabs-strip mb-1.5 inline-flex rounded-xl border border-line overflow-hidden text-[12px] max-w-full overflow-x-auto bg-white" role="tablist" aria-label={label}>
+        <div className="lh-tabs-strip mb-2 inline-flex rounded-xl border border-line overflow-hidden text-[12px] max-w-full overflow-x-auto bg-white" role="tablist" aria-label={label}>
           {subs.map(s => (
             <button key={s.key} role="tab" aria-selected={pick === s.key} onClick={() => setSub(s.key)}
               className={'lh-tab px-3 py-1.5 font-semibold border-l border-line first:border-l-0 whitespace-nowrap tabular-nums ' + (pick === s.key ? 'lh-tab-on bg-ink text-white' : 'text-muted hover:text-ink')}>
@@ -1141,9 +1136,9 @@ function Section({ id, label, Icon, items, hide, href, hrefLabel, empty, right, 
       )}
       <div className={LIST}>
         {top}
-        {upTop > 0 && <p className="px-3 py-2 text-[11.5px] text-muted">{upTop} more {upTop === 1 ? 'is' : 'are'} up in Now ↑</p>}
+        {upTop > 0 && <p className="px-3.5 py-2 text-[11.5px] text-muted bg-app/50">{upTop} more {upTop === 1 ? 'is' : 'are'} up in Now ↑</p>}
         {list.map(i => <div key={i.key}>{i.node}</div>)}
-        {!top && !list.length && !upTop && <p className="px-3 py-3 text-[12px] text-muted">{subs.length > 1 && pick ? 'No ' + String(pick).toLowerCase() + ' right now.' : 'Nothing here right now — ' + empty + '.'}</p>}
+        {!top && !list.length && !upTop && <p className="px-3.5 py-3.5 text-[12.5px] text-muted">{subs.length > 1 && pick ? 'No ' + String(pick).toLowerCase() + ' right now.' : 'Nothing here right now — ' + empty + '.'}</p>}
       </div>
     </section>
   )

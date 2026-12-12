@@ -227,7 +227,7 @@ function DayCallRowView({ r, canLog, callers, onChanged }: { r: DayCallRow; canL
             {typed && <CallNoteText note={typed} className="border-l-2 border-amber-200 pl-2" />}
             {r.promised?.length ? <p><b>We promised:</b> {r.promised.join(' · ')}</p> : null}
             {r.issues?.length ? <p><b className="text-rose-700">Issues:</b> {r.issues.join(' · ')}</p> : null}
-            {r.callId && <Link href={'/welcome-calls/call/' + r.callId} className="text-brand-600 hover:underline font-semibold">Open the transcript →</Link>}
+            {r.callId && <Link href={'/welcome-calls/call/' + r.callId} className="text-ink underline underline-offset-2 font-semibold">Open the transcript →</Link>}
           </div>
         )}
         {noteStrip}
@@ -276,29 +276,33 @@ function Tile({ label, done, needed, segs, sub, on, onClick, title, state, big, 
   // THREE TONES (Today v2): red = act now, brown = due today, grey = fine.
   const level: 'now' | 'due' | 'fine' = big ? (/rose/.test(big.tone) ? 'now' : /amber/.test(big.tone) ? 'due' : 'fine')
     : !needed || done === needed ? 'fine' : segs.some(s => s.n && /late|urgent|unassigned|missing|check|release/.test(s.filter)) ? 'now' : 'due'
-  const tone = level === 'now' ? 'text-rose-700' : level === 'due' ? 'text-amber-800' : 'text-slate-500'
-  const stripe = level === 'now' ? 'border-l-rose-500' : level === 'due' ? 'border-l-amber-700' : 'border-l-slate-200'
+  // CALM TILES (design pass, 2026-12-11): the number is always ink. Urgency is one small dot by the label —
+  // rose = act now, amber = due today, none = fine — instead of a coloured stripe, a coloured number and a
+  // coloured bar all saying the same thing. The open tile is outlined in ink, not brass.
+  const tone = level === 'fine' ? 'text-ink/55' : 'text-ink'
+  const dot = level === 'now' ? 'bg-rose-500' : level === 'due' ? 'bg-amber-400' : ''
   return (
     <button onClick={onClick} aria-pressed={on} aria-busy={state === 'loading'} title={title + (on ? '' : ' — click to open the list')}
-      className={'text-left rounded-xl border border-l-4 bg-white px-2.5 sm:px-3 py-2 min-h-[68px] sm:min-h-[80px] shadow-soft transition flex flex-col gap-1 min-w-0 ' + stripe + ' ' + (on ? 'border-brand-400 ring-2 ring-brand-100' : 'border-line hover:border-ink/30')}>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[10.5px] uppercase tracking-[0.06em] sm:tracking-[0.12em] font-semibold text-muted truncate">{label}</span>
-        {state === 'loading' ? <Loader2 size={11} className="animate-spin text-muted shrink-0" /> : null}
+      className={'text-left rounded-xl border bg-white px-3 sm:px-3.5 py-2.5 sm:py-3 min-h-[76px] sm:min-h-[96px] transition flex flex-col gap-1.5 min-w-0 ' + (on ? 'border-ink ring-1 ring-ink' : 'border-line hover:border-ink/30')}>
+      <div className="flex items-center gap-1.5 min-w-0">
+        {dot && !off ? <span aria-hidden className={'w-1.5 h-1.5 rounded-full shrink-0 ' + dot} /> : null}
+        <span className="text-[12px] font-medium text-ink/80 truncate">{label}</span>
+        {state === 'loading' ? <Loader2 size={11} className="animate-spin text-muted shrink-0 ml-auto" /> : null}
       </div>
       <div className="flex items-baseline gap-1">
         {off ? <>
-          <span className="lh-display text-[22px] sm:text-[25px] leading-none font-bold text-muted/50">—</span>
+          <span className="lh-display text-[24px] sm:text-[28px] leading-none text-muted/50">—</span>
           <span className="text-[11px] text-muted ml-1">{state === 'loading' ? 'reading…' : ''}</span>
         </> : big ? <>
-          <span className={'lh-display text-[22px] sm:text-[25px] leading-none font-bold tabular-nums ' + tone}>{big.value}</span>
+          <span className={'lh-display text-[24px] sm:text-[28px] leading-none tabular-nums ' + tone}>{big.value}</span>
           <span className="text-[11px] text-muted ml-1 truncate">{big.unit}</span>
         </> : <>
-          <span className={'lh-display text-[22px] sm:text-[25px] leading-none font-bold tabular-nums ' + tone}>{done}</span>
+          <span className={'lh-display text-[24px] sm:text-[28px] leading-none tabular-nums ' + tone}>{done}</span>
           <span className="text-[13px] font-medium text-muted tabular-nums">/ {needed}</span>
           <span className="text-[11px] text-muted ml-1">{needed ? word : 'none today'}</span>
         </>}
       </div>
-      <div className="w-full h-1 rounded-full bg-line overflow-hidden flex mt-auto" aria-hidden>
+      <div className="w-full h-[3px] rounded-full bg-line/70 overflow-hidden flex mt-auto opacity-70" aria-hidden>
         {!off && needed > 0 && segs.filter(s => s.n > 0).map(s => <span key={s.filter} className={'block h-full ' + s.cls} style={{ width: (s.n / needed) * 100 + '%' }} title={s.n + ' ' + s.label} />)}
       </div>
       {/* Two lines from tablet up, cut at a word, never mid-word (2026-11-09); one line on a phone, where the tiles are narrow. */}
@@ -779,7 +783,7 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
       {/* TEACH EVE IS ITS OWN TAB (Jon, 2026-12-10: "just add a tab for eve learning vs it being on top").
           It was a full-width line across the top of Today (12-07). Now it is the third tab beside By team and
           Today plan, with the person's own count on it (amber until they have answered this week's 5). */}
-      <div className="flex items-center gap-1 mb-2">
+      <div className="flex items-center gap-1 mb-5">
         <span className="inline-flex rounded-lg border border-line bg-white overflow-hidden">
           {([['tiles', 'By team'], ['plan', 'Today plan']] as const).map(([k, label]) => (
             <button key={k} onClick={() => setView(k)} aria-pressed={view === k} className={'h-8 px-3 text-[12px] font-semibold ' + (view === k ? 'bg-ink text-white' : 'text-muted hover:text-ink')}>{label}</button>
@@ -832,14 +836,14 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
           Four labeled rows, 17 tiles (GROUPS, Today v2 2026-12-10). In the Today-plan
           view the grid is not drawn at all (it used to be drawn and hidden). */}
       {view !== 'tiles' ? null : (
-        <div id="day-kpis-tiles" className="space-y-3">
+        <div id="day-kpis-tiles" className="space-y-6">
           {GROUPS.map(gp => {
             const row = gp.keys.filter(k => tileOk(k)).map(k => tiles.find(x => x.key === k)).filter((x): x is typeof tiles[number] => !!x)
             if (!row.length) return null
             return (
               <div key={gp.label}>
-                <h3 className="px-1 mb-1 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted">{gp.label}</h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                <h3 className="px-1 mb-2 text-[12.5px] font-medium text-muted">{gp.label}</h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                   {row.map(x => (
                     <Tile key={x.key} label={x.label} done={x.done} needed={x.needed} segs={x.segs} sub={x.sub} on={open === x.key} onClick={() => toggle(x.key)} title={x.title} state={x.state} big={x.big} word={x.word} />
                   ))}
@@ -850,10 +854,10 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
         </div>
       )}
       {view !== 'learn' && open && tile && (
-        <div className="mt-2 rounded-2xl border border-brand-200 bg-brand-50/30 p-2 sm:p-3">
+        <div className="mt-6 rounded-2xl border border-line bg-app/60 p-2 sm:p-3">
           <div className="flex items-center gap-2 flex-wrap mb-2 px-1">
-            <h3 className="text-[12px] font-bold text-ink">{tile.label}</h3>
-            <span className="text-[11.5px] text-muted tabular-nums">{headline}</span>
+            <h3 className="text-[14px] font-semibold text-ink">{tile.label}</h3>
+            <span className="text-[12px] text-muted tabular-nums mr-1">{headline}</span>
             <div className="flex items-center gap-1 flex-wrap" role="group" aria-label={tile.label + ' filters'}>
               <button onClick={() => setFilter('all')} aria-pressed={pick === 'all'} className={'text-[11px] font-semibold px-2 py-0.5 rounded-full border ' + (pick === 'all' ? 'bg-ink text-white border-ink' : 'bg-white text-muted border-line hover:text-ink')}>All {items.length}</button>
               {chips.map(c => <button key={c.filter} onClick={() => setFilter(pick === c.filter ? 'all' : c.filter)} aria-pressed={pick === c.filter} className={'text-[11px] font-semibold px-2 py-0.5 rounded-full border tabular-nums ' + (pick === c.filter ? 'bg-ink text-white border-ink' : 'bg-white text-muted border-line hover:text-ink')}>{c.label} {c.n}</button>)}
@@ -862,7 +866,7 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
               {(can.assign || can.plan) && (open === 'cleans' || open === 'insp' || open === 'maint') && nudgeIds.length > 0 && (
                 <NudgeBtn taskIds={nudgeIds} label={'Message the team · ' + nudgePeople} className={DARK} title={'One Slack message per person, listing their open ' + (open === 'cleans' ? 'cleans' : open === 'insp' ? 'inspections' : 'jobs') + ' in view — posted in the building’s channel tagging them, or a DM when the building has no channel'} />
               )}
-              {open === 'team' ? <Link href="/schedule" className="text-[11px] font-semibold text-brand-700 hover:underline">Schedule →</Link> : open === 'checks' ? <Link href="/welcome-calls" className="text-[11px] font-semibold text-brand-700 hover:underline">Calls desk →</Link> : open === 'blocked' ? <Link href="/blocked" className="text-[11px] font-semibold text-brand-700 hover:underline">Blocked units →</Link> : open === 'channels' ? <Link href="/channels" className="text-[11px] font-semibold text-brand-700 hover:underline">Channels →</Link> : open === 'reviews' ? <Link href="/reviews" className="text-[11px] font-semibold text-brand-700 hover:underline">Reviews →</Link> : open === 'notices' ? <Link href="/reservation-emails" className="text-[11px] font-semibold text-brand-700 hover:underline">Front-desk notices →</Link> : open === 'glitches' ? <Link href="/glitches" className="text-[11px] font-semibold text-brand-700 hover:underline">Glitch board →</Link> : open === 'claims' ? <Link href="/claims" className="text-[11px] font-semibold text-brand-700 hover:underline">Claims →</Link> : open === 'lostfound' ? <span className="inline-flex items-center gap-3"><Link href="/lost-found?new=1" prefetch={false} className="text-[11px] font-semibold text-white bg-brand-700 hover:bg-brand-800 rounded-md px-2 py-0.5">+ Log a find</Link><Link href="/lost-found" className="text-[11px] font-semibold text-brand-700 hover:underline">Lost &amp; Found →</Link></span> : open === 'unpaid' ? <Link href="/reservations/unpaid" className="text-[11px] font-semibold text-brand-700 hover:underline">Unpaid board →</Link> : open === 'welcome' || open === 'recovery' ? <Link href="/welcome-calls" className="text-[11px] font-semibold text-brand-700 hover:underline">Calls desk →</Link> : open === 'maint' ? <Link href="/maintenance" className="text-[11px] font-semibold text-brand-700 hover:underline">Maintenance →</Link> : <Link href="/plan" className="text-[11px] font-semibold text-brand-700 hover:underline">Today board →</Link>}
+              {open === 'team' ? <Link href="/schedule" className="text-[12px] font-medium text-muted hover:text-ink">Schedule →</Link> : open === 'checks' ? <Link href="/welcome-calls" className="text-[12px] font-medium text-muted hover:text-ink">Calls desk →</Link> : open === 'blocked' ? <Link href="/blocked" className="text-[12px] font-medium text-muted hover:text-ink">Blocked units →</Link> : open === 'channels' ? <Link href="/channels" className="text-[12px] font-medium text-muted hover:text-ink">Channels →</Link> : open === 'reviews' ? <Link href="/reviews" className="text-[12px] font-medium text-muted hover:text-ink">Reviews →</Link> : open === 'notices' ? <Link href="/reservation-emails" className="text-[12px] font-medium text-muted hover:text-ink">Front-desk notices →</Link> : open === 'glitches' ? <Link href="/glitches" className="text-[12px] font-medium text-muted hover:text-ink">Glitch board →</Link> : open === 'claims' ? <Link href="/claims" className="text-[12px] font-medium text-muted hover:text-ink">Claims →</Link> : open === 'lostfound' ? <span className="inline-flex items-center gap-3"><Link href="/lost-found?new=1" prefetch={false} className="text-[12px] font-semibold text-white bg-ink hover:bg-ink/85 rounded-md px-2 py-0.5">+ Log a find</Link><Link href="/lost-found" className="text-[12px] font-medium text-muted hover:text-ink">Lost &amp; Found →</Link></span> : open === 'unpaid' ? <Link href="/reservations/unpaid" className="text-[12px] font-medium text-muted hover:text-ink">Unpaid board →</Link> : open === 'welcome' || open === 'recovery' ? <Link href="/welcome-calls" className="text-[12px] font-medium text-muted hover:text-ink">Calls desk →</Link> : open === 'maint' ? <Link href="/maintenance" className="text-[12px] font-medium text-muted hover:text-ink">Maintenance →</Link> : <Link href="/plan" className="text-[12px] font-medium text-muted hover:text-ink">Today board →</Link>}
 
             </span>
           </div>

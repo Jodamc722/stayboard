@@ -124,8 +124,8 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
 
   const num = (v: ReactNode, label: string) => (
     <div className="min-w-0 shrink-0">
-      <div className="lh-display text-[20px] sm:text-[22px] leading-none text-ink tabular-nums">{v}</div>
-      <div className="text-[10.5px] text-muted mt-0.5 truncate">{label}</div>
+      <div className="lh-display text-[24px] leading-none text-ink tabular-nums">{v}</div>
+      <div className="text-[11px] text-muted mt-1 truncate">{label}</div>
     </div>
   )
   const es = lang === 'es'
@@ -161,41 +161,44 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
 
   // LIVE (Jon, 2026-12-09): the screensaver with the leader scenes, in its own window for a second monitor.
   const openLive = () => { try { window.open('/bulletin/live', 'lh-live', 'popup,width=1600,height=900') } catch { /* blocked */ } }
-  const ctl = 'inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2 h-7 text-[12px] font-semibold text-ink hover:border-ink/40'
+  // THE BAND (design pass, 2026-12-11: "the bulletin is quite messy"). One calm card, laid out in flow — the
+  // controls used to float over it (absolute), and on a phone they sat on top of the word "Bulletin".
+  // Phone: name + controls, then the numbers, then the line. Tablet: name + controls, then numbers and line.
+  // Wide: everything on one row. The controls are quiet text buttons; Screensaver mode is the one outlined.
+  const ctl = 'inline-flex items-center gap-1.5 rounded-lg px-2.5 h-8 text-[12.5px] font-medium text-muted hover:text-ink hover:bg-app whitespace-nowrap'
   return (
-    <>
-      <div className="relative">
+    <div>
       <div
         onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}
-        className="w-full text-left rounded-2xl border border-line bg-white px-3.5 py-2.5 sm:h-[72px] flex flex-wrap sm:flex-nowrap items-center gap-x-5 gap-y-2">
-        <div className="shrink-0">
-          <div className="lh-display text-[17px] leading-none text-ink">Bulletin</div>
-          <div className="text-[10.5px] text-muted mt-1">{es ? 'Hoy, en vivo' : 'Today, live'}</div>
+        className="w-full rounded-2xl border border-line bg-white px-4 py-3.5 sm:px-5 sm:py-4 flex flex-wrap items-center gap-x-8 gap-y-3">
+        <div className="order-1 shrink-0 flex items-baseline gap-2.5">
+          <span className="lh-display text-[22px] leading-none text-ink">Bulletin</span>
+          <span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden />{es ? 'Hoy, en vivo' : 'Today, live'}</span>
         </div>
-        <div className="flex items-center gap-5">
-          {num(t ? <>{t.band.cleans.done}<span className="text-muted text-[14px]"> / {t.band.cleans.due}</span></> : '–', es ? 'limpiezas hoy' : 'cleans done today')}
-          {num(t ? t.band.issuesOpen : '–', es ? 'problemas abiertos' : 'guest issues open')}
-          {third}
+        <div className="order-3 xl:order-2 basis-full xl:basis-0 grow min-w-0 flex flex-wrap sm:flex-nowrap items-center gap-x-8 gap-y-3">
+          <div className="flex items-center gap-7 sm:gap-8 shrink-0">
+            {num(t ? <>{t.band.cleans.done}<span className="text-muted text-[15px]"> / {t.band.cleans.due}</span></> : '–', es ? 'limpiezas hoy' : 'cleans done today')}
+            {num(t ? t.band.issuesOpen : '–', es ? 'problemas abiertos' : 'guest issues open')}
+            {third}
+          </div>
+          <div className="basis-full sm:basis-auto flex-1 min-w-0 sm:border-l sm:border-line sm:pl-8 text-[13.5px] leading-snug text-ink/80 line-clamp-2 sm:line-clamp-1" aria-live="polite">
+            {line ? <span key={line.key} className="lh-fade">{line.text}</span> : null}
+          </div>
         </div>
-        <div className="basis-full sm:basis-auto flex-1 min-w-0 text-[13px] text-ink/85 truncate" aria-live="polite">
-          {line ? <span key={line.key} className="lh-fade">{line.text}</span> : null}
+        <div className="order-2 xl:order-3 ml-auto flex items-center gap-0.5 -mr-1.5">
+          <label className="inline-flex items-center gap-1.5 px-2 h-8 text-[12px] text-muted cursor-pointer hover:text-ink" title={es ? 'Abrir el protector solo tras ' + IDLE_AFTER_MIN + ' min sin actividad en Hoy' : 'Start the screensaver by itself after ' + IDLE_AFTER_MIN + ' minutes with no activity on Today'}>
+            <input type="checkbox" checked={idleMin > 0} onChange={e => pickIdle(e.target.checked)} className="accent-ink" />
+            {es ? 'Auto' : 'Auto-start'}
+          </label>
+          <button type="button" onClick={() => startSaver(true)} className={ctl + ' !text-ink border border-line hover:border-ink/40 hover:!bg-white'} title={es ? 'Abrir el protector de pantalla a pantalla completa' : 'Open the screensaver, full screen'}>{es ? 'Protector' : 'Screensaver'}<span className="hidden sm:inline">{es ? '' : ' mode'}</span></button>
+          {canPost && <button type="button" onClick={() => setPosting(p => !p)} aria-expanded={posting} className={ctl + (posting ? ' !text-ink bg-app' : '')}>{es ? 'Publicar' : 'Post'}</button>}
+          {canPost && <button type="button" onClick={openLive} title="Open Live in its own window, for a second screen" className={ctl}>Live</button>}
         </div>
-        <span className={'hidden sm:block shrink-0 ' + (canPost ? 'w-[400px]' : 'w-[260px]')} aria-hidden />
-      </div>
-      <div className="absolute right-3 top-3 sm:top-1/2 sm:-translate-y-1/2 flex items-center gap-1.5">
-        <label className="inline-flex items-center gap-1 text-[11.5px] text-muted cursor-pointer" title={es ? 'Abrir el protector solo tras ' + IDLE_AFTER_MIN + ' min sin actividad en Hoy' : 'Start the screensaver by itself after ' + IDLE_AFTER_MIN + ' minutes with no activity on Today'}>
-          <input type="checkbox" checked={idleMin > 0} onChange={e => pickIdle(e.target.checked)} className="accent-ink" />
-          {es ? 'Auto' : 'Auto-start'}
-        </label>
-        <button type="button" onClick={() => startSaver(true)} className={ctl} title={es ? 'Abrir el protector de pantalla a pantalla completa' : 'Open the screensaver, full screen'}>{es ? 'Modo protector' : 'Screensaver mode'}</button>
-        {canPost && <button type="button" onClick={() => setPosting(p => !p)} aria-expanded={posting} className={ctl}>{es ? 'Publicar' : 'Post'}</button>}
-        {canPost && <button type="button" onClick={openLive} title="Open Live in its own window, for a second screen" className={ctl}><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />Live</button>}
-      </div>
       </div>
 
       {/* LEADER POSTING, BACK UNDER THE BAND (no pop-up any more): the composer and the posts, inline. */}
       {posting && canPost && data && (
-        <div className="mt-2 rounded-2xl border border-line bg-white p-3 sm:p-4">
+        <div className="mt-2 rounded-2xl border border-line bg-white p-4 sm:p-5">
           {viewingPost ? (
             <PostView p={viewingPost} me={me} canPost={canPost} act={act} onClose={() => setViewing(null)} />
           ) : framing ? (
@@ -205,21 +208,21 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
           ) : (
             <div className="space-y-3">
               <div className="flex items-center gap-2">
-                <span className="text-[12px] font-bold uppercase tracking-wider text-muted">{es ? 'Publicaciones' : 'Posts'}</span>
+                <span className="text-[13.5px] font-semibold text-ink">{es ? 'Publicaciones' : 'Posts'}</span>
                 <button onClick={() => setComposing('eotm')} className="ml-auto inline-flex items-center gap-1 rounded-lg bg-ink text-white px-3 h-8 text-[12.5px] font-semibold">{es ? 'Nueva publicación' : 'New post'}</button>
                 <button onClick={() => setPosting(false)} aria-label="Close" className="w-8 h-8 rounded-lg flex items-center justify-center text-muted hover:text-ink hover:bg-slate-100"><X size={15} /></button>
               </div>
               {reminders.length > 0 && (
                 <div className="rounded-xl border border-line px-3 py-2">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1">{es ? 'Recordatorios' : 'Reminders'}</div>
+                  <div className="text-[12px] font-medium text-muted mb-1">{es ? 'Recordatorios' : 'Reminders'}</div>
                   {reminders.map(r => <PostSlide key={r.id} p={r} me={me} canPost={canPost} act={act} onOpen={x => setViewing(x.id)} />)}
                 </div>
               )}
               {shown.filter(p => p.kind !== 'reminder').length ? (
                 <div className="grid md:grid-cols-2 gap-3">
                   {shown.filter(p => p.kind !== 'reminder').map(p => (
-                    <div key={p.id} className="rounded-xl border border-line px-3 py-2.5">
-                      <div className="text-[10.5px] font-bold uppercase tracking-wider text-muted mb-1">{KIND_LABEL[p.kind]}</div>
+                    <div key={p.id} className="rounded-xl border border-line px-4 py-3">
+                      <div className="text-[11.5px] font-medium text-muted mb-1.5">{KIND_LABEL[p.kind]}</div>
                       <PostSlide p={p} me={me} canPost={canPost} act={act} onFrame={setFraming} onOpen={x => setViewing(x.id)} />
                     </div>
                   ))}
@@ -232,7 +235,7 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
       )}
 
       {saver && <Screensaver mode={canPost ? 'leader' : 'team'} onExit={() => setSaver(false)} />}
-    </>
+    </div>
   )
 }
 
