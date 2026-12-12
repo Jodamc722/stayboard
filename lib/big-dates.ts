@@ -5,21 +5,22 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { pageRows } from './db-page'
 import { getSetting } from './app-settings'
-import { bigDatesFrom, baseExcludeFrom, upcomingBigDates, nightsOf, countsForBooked, bookedPct, rangeLabel } from './bulletin-saver'
+import { bigDatesFrom, baseExcludeFrom, upcomingBigDates, nightsOf, eligibleListing, homeMap, bookedPct, rangeLabel } from './bulletin-saver'
 
 const safe = <T,>(p: PromiseLike<T>, fb: T) => Promise.resolve(p).then(r => r, () => fb)
 export type BigDateRow = { label: string; start: string; end: string; range: string; nights: string[]; pct: number | null }
 export type ResvRow = { listing_id: string; check_in: string; check_out: string; nights: number | null; fare: string | null }
 
 /** Booked base and unit-nights for the upcoming big dates. Shared with the owner-only forecast read. */
-export async function bigDatesBooked(today: string, extraNights: string[] = []): Promise<{ base: number; dates: BigDateRow[]; resv: ResvRow[] }> {
+export async function bigDatesBooked(today: string, extraNights: string[] = []): Promise<{ base: number; dates: BigDateRow[]; resv: ResvRow[]; covers: Record<string, string[]> }> {
   const sb: any = supabaseAdmin()
   const setting = await getSetting<unknown>('big_dates', null)
   const dates = upcomingBigDates(bigDatesFrom(setting), today)
   const exclude = baseExcludeFrom(setting)
-  if (!dates.length) return { base: 0, dates: [] as BigDateRow[], resv: [] as ResvRow[] }
+  if (!dates.length) return { base: 0, dates: [] as BigDateRow[], resv: [] as ResvRow[], covers: {} }
   const { data: ls } = await safe(sb.from('guesty_listings').select('id,nickname,building,status').eq('status', 'active').limit(2000), { data: [] } as any)
-  const base = new Set(((ls || []) as any[]).filter(l => countsForBooked(l, exclude)).map(l => String(l.id)))
+  const hm = homeMap(((ls || []) as any[]).filter(l => eligibleListing(l, exclude)).map(l => ({ id: String(l.id), nickname: l.nickname })))
+  const base = new Set(Object.keys(hm.covers).filter(id => hm.covers[id].length))
   const first = dates[0].start < today ? today : dates[0].start
   const last = [...dates.map(d => d.end), ...extraNights].reduce((m, d) => d > m ? d : m, first)
   const { rows } = await safe(pageRows<any>((a, b) => sb.from('guesty_reservations').select('id,listing_id,check_in,check_out,nights,fare:raw->money->>fareAccommodation')
@@ -27,12 +28,12 @@ export async function bigDatesBooked(today: string, extraNights: string[] = []):
   const resv = ((rows || []) as any[]).filter(r => base.has(String(r.listing_id)))
   const needed = new Set<string>(extraNights)
   for (const d of dates) for (const n of nightsOf(d.start < today ? today : d.start, d.end)) needed.add(n)
-  const byNight = nightStats(resv, Array.from(needed)).booked
+  const byNight = homesBooked(resv, hm.covers, Array.from(needed))
   const out = dates.map(d => {
     const nights = nightsOf(d.start < today ? today : d.start, d.end)
-    return { label: d.label, start: d.start, end: d.end, range: rangeLabel(d.start, d.end), nights, pct: bookedPct(byNight, nights, base.size) }
+    return { label: d.label, start: d.start, end: d.end, range: rangeLabel(d.start, d.end), nights, pct: bookedPct(byNight, nights, hm.base.length) }
   })
-  return { base: base.size, dates: out, resv }
+  return { base: hm.base.length, dates: out, resv, covers: hm.covers }
 }
 
 
@@ -50,4 +51,15 @@ export function nightStats(resv: ResvRow[], nights: string[]): { booked: Record<
     booked[d] = seen.size; rate[d] = n ? Math.round(t / n) : null; rev[d] = Math.round(t)
   }
   return { booked, rate, rev }
+}
+
+/** Per night: homes booked, where a booking on a whole listing (Full, combo) fills every home it covers. */
+export function homesBooked(resv: ResvRow[], covers: Record<string, string[]>, nights: string[]): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const d of nights) {
+    const homes = new Set<string>()
+    for (const r of resv) if (String(r.check_in) <= d && d < String(r.check_out)) for (const h of covers[String(r.listing_id)] || []) homes.add(h)
+    out[d] = homes.size
+  }
+  return out
 }

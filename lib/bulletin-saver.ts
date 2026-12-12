@@ -242,19 +242,50 @@ export function upcomingBigDates(list: BigDate[], today: string, o: { days?: num
 /** Homes still in launch (no channels live or calendar not open) are not inventory yet (Ray 12-12). A unit leaves
  *  this list when it goes live; app_settings big_dates.exclude replaces it when set. Matched on the nickname start. */
 export const LAUNCH_EXCLUDE = ['Capri 101', 'Capri 102']
-/** Is this Guesty listing one bookable home for the % booked count (Ray's rule, 12-12)? Not Botanica (Cloudbeds now),
- *  not a combined listing ("Full", "109/110"), not a sub-listing ("1418/1", "1002-1", "- B"), not a "!" unit, not a
- *  30-day-minimum unit, not a home still in launch. Dark units with no recent stays DO count: they are real inventory. */
-export function countsForBooked(l: { nickname?: string | null; building?: string | null; status?: string | null }, exclude: string[] = LAUNCH_EXCLUDE): boolean {
+/** Can this Guesty listing take part in the % booked count at all (Ray's rule, 12-12)? Not Botanica (Cloudbeds now),
+ *  not a "!" unit, not a 30-day-minimum unit, not a home still in launch. Dark units with no recent stays DO count:
+ *  they are real inventory. Combined and split listings are sorted out by homeMap, not here. */
+export function eligibleListing(l: { nickname?: string | null; building?: string | null; status?: string | null }, exclude: string[] = LAUNCH_EXCLUDE): boolean {
   if (String(l.status || '') !== 'active') return false
   const n = String(l.nickname || '').trim()
   if (!n || n.startsWith('!')) return false
   if (/^botanica$/i.test(String(l.building || '').trim().split(/\s+/)[0] || '')) return false
-  if (/\bfull\b/i.test(n) || n.includes('/') || /\s-\s*B\b/.test(n) || /\b\d+-\d\b/.test(n)) return false
   if (/\b30[\s-]*days?\b/i.test(n)) return false
   const low = n.toLowerCase()
   if (exclude.some(x => { const e = String(x || '').trim().toLowerCase(); return !!e && (low === e || low.startsWith(e + ' ')) })) return false
   return true
+}
+/** EVERY PHYSICAL HOME COUNTS ONCE (PI 12-12). Listings come in four shapes:
+ *   plain "Alpha 101 - Studio", "906/2 - 1BR"       → one home each
+ *   whole "Alpha 1418 Full - 2BR", "3316 Full"       → covers its halves ("Alpha 1418/1", "3316/2", "101/3 Lucerne")
+ *   a plain parent "Alpha 1705 - 2BR" whose halves ("Alpha 1705/1") are listed too → covers them, not a home itself
+ *   combo "Alpha 109/110"                            → covers the homes "Alpha 109" and "Alpha 110"
+ *  A "/k" or "-k" listing is a half only when its whole (Full or plain parent) is listed; otherwise it is its own
+ *  home ("906/2", "2023/4", "Arya 1012/1"). The base is the bookable homes. A night is booked for a home when ANY
+ *  listing covering it is booked, so a booking on the whole listing fills both halves. */
+export function homeMap(listings: { id: string; nickname?: string | null }[]): { base: string[]; covers: Record<string, string[]> } {
+  const core = (n: string) => n.toLowerCase().replace(/\s+/g, ' ').trim()
+    .replace(/\s*-?\s*(studio|stu|suite|\d+\s*b(r|a)?\b.*|\d+\s*bed.*|30\s*-?\s*days?.*)$/i, '').replace(/\s*-\s*$/, '').trim()
+  type P = { id: string; c: string; full?: string; combo?: string[] }
+  const ps: P[] = []
+  for (const l of listings) {
+    const c = core(String(l.nickname || '')); if (!c) continue
+    let m: RegExpMatchArray | null
+    if ((m = c.match(/^(.+?)\s+full\b/))) ps.push({ id: l.id, c, full: m[1] })
+    else if ((m = c.match(/^(.*?)(\d+)\/(\d{3,})$/))) ps.push({ id: l.id, c, combo: [m[1] + m[2], m[1] + m[3]] })
+    else ps.push({ id: l.id, c })
+  }
+  const wholes = new Set<string>(ps.filter(p => p.full).map(p => p.full!))
+  const plain = new Set<string>(ps.filter(p => !p.full && !p.combo).map(p => p.c))
+  const parentOf = (c: string) => { const x = c.replace(/(\d+)[\/-](\d{1,2})\b/, '$1'); return x !== c ? x : null }
+  // a half: its whole is a Full listing or a plain listing of the parent
+  const halves: Record<string, string[]> = {}
+  for (const c of Array.from(plain)) { const p = parentOf(c); if (p && (wholes.has(p) || plain.has(p))) (halves[p] ||= []).push(c) }
+  const base = new Set<string>(Array.from(plain).filter(c => !halves[c]))
+  const expand = (k: string) => halves[k] ? halves[k] : base.has(k) ? [k] : []
+  const covers: Record<string, string[]> = {}
+  for (const p of ps) covers[p.id] = Array.from(new Set(p.full ? expand(p.full) : p.combo ? p.combo.flatMap(expand) : expand(p.c))).sort()
+  return { base: Array.from(base).sort(), covers }
 }
 /** big_dates.exclude from the setting when it is a list of names, else the launch default. */
 export function baseExcludeFrom(setting: unknown): string[] {

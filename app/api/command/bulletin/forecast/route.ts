@@ -8,7 +8,7 @@ import { requireAdmin } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { etDay } from '@/lib/bulletin'
 import { pctOf, normalNight, rateMultiple, bigDatesFrom } from '@/lib/bulletin-saver'
-import { bigDatesBooked, nightStats } from '@/lib/big-dates'
+import { bigDatesBooked, nightStats, homesBooked } from '@/lib/big-dates'
 import { getSetting } from '@/lib/app-settings'
 
 export const dynamic = 'force-dynamic'
@@ -49,7 +49,7 @@ async function bigDateRates(today: string) {
   const st = nightStats(bd.resv, all)
   const normalRate = st.rate[normal] ?? null
   return {
-    normal: { night: normal, rate: normalRate, pct: pctOf(st.booked[normal] || 0, bd.base) },
+    normal: { night: normal, rate: normalRate, pct: pctOf(homesBooked(bd.resv, bd.covers, [normal])[normal] || 0, bd.base) },
     dates: bd.dates.map(d => {
       const rated = d.nights.filter(n => st.rate[n] != null)
       const rate = rated.length ? Math.round(rated.reduce((a, n) => a + (st.rate[n] as number), 0) / rated.length) : null

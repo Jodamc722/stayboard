@@ -124,7 +124,7 @@ async function everybody() {
 
 async function build(today: string) {
   const [bd, k, ev] = await Promise.all([
-    safe(bigDatesBooked(today), { base: 0, dates: [], resv: [] } as any),
+    safe(bigDatesBooked(today), { base: 0, dates: [], resv: [], covers: {} } as any),
     safe(kpis(today), {} as KpiIn),
     safe(everybody(), [] as any[]),
   ])
