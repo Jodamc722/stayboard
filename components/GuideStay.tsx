@@ -195,7 +195,7 @@ export function GuideStay({ gb }: { gb: any }) {
           {gi.steps.length ? <>
             <div className="sec" id="gs-getin"><div className="k">{secNo()} · Getting in</div><h2 className="h">Step by step</h2></div>
             <section className="card">
-              {gi.steps.map((st, i) => <div key={i} className="step"><div className="num">{i + 1}</div><div className="m">{st.title ? <b>{st.title}</b> : null}{st.body ? <p style={st.title ? undefined : { fontSize: 14.5, color: INK, margin: 0 }}>{st.body}</p> : null}</div>{(st.photo || (i === 0 ? ph.entry : null)) ? <div className="thumb" style={{ backgroundImage: `url("${st.photo || ph.entry}")` }} /> : null}</div>)}
+              {gi.steps.map((st, i) => <div key={i} className="step"><div className="num">{i + 1}</div><div className="m">{st.title ? <b>{st.title}</b> : null}{st.body ? <p style={st.title ? undefined : { fontSize: 14.5, color: INK, margin: 0 }}>{st.body}</p> : null}</div>{(() => { const u = ph.allow(st.photo) || (i === 0 ? ph.entry : null); return u ? <div className="thumb" style={{ backgroundImage: `url("${u}")` }} /> : null })()}</div>)}
               {gi.notes.map((t, i) => <div key={'n' + i} className="note"><Info size={18} style={{ flexShrink: 0, marginTop: 1 }} /><div>{t}</div></div>)}
               <div className="note"><Phone size={18} style={{ flexShrink: 0, marginTop: 1 }} /><div><b>Code not working?</b> Try it once more, slowly. Still locked? Call us now at <a href={'tel:' + tel(phone)} style={{ color: NAVY, fontWeight: 700 }}>{phone}</a>. We answer 24/7 and we&apos;ll get you in.</div></div>
             </section>

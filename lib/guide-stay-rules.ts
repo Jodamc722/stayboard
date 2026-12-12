@@ -18,7 +18,8 @@ export const isPlaceholder = (s: any) => PLACEHOLDER.test(String(s || ''))
 /** Only https links may reach an href (Vic, PR 293): blocks javascript:, data:, etc. */
 export function safeHttps(u: unknown): string {
   const v = typeof u === 'string' ? u.trim() : ''
-  return /^https:\/\/[^\s]+$/i.test(v) ? v : ''
+  // Vic 12-11: these land in href and in CSS url("…"), so no quote, paren, backslash or whitespace either.
+  return /^https:\/\/[^\s"'()\\<>]+$/i.test(v) ? v : ''
 }
 
 export const clean = (v: any): string => { const t = str(v); return t && !isPlaceholder(t) ? t : '' }
@@ -63,7 +64,7 @@ export function blocksPhoto(p: any): boolean {
   if (typeof p.overlayText === 'boolean') return p.overlayText
   return p.hasText === true
 }
-const okPhoto = (p: any): p is PhotoMeta => !!p && typeof p.url === 'string' && /^https:\/\//i.test(p.url) && !blocksPhoto(p)
+const okPhoto = (p: any): p is PhotoMeta => !!p && typeof p.url === 'string' && !!safeHttps(p.url) && !blocksPhoto(p)
 /** Row key → photo categories that may illustrate it. */
 export const ROW_PHOTO: Record<string, string[]> = { pool: ['pool'], beach: ['beach'], laundry: ['laundry', 'appliance', 'kitchen'], parking: ['exterior'] }
 /**
@@ -72,11 +73,11 @@ export const ROW_PHOTO: Record<string, string[]> = { pool: ['pool'], beach: ['be
  * rows: one thumbnail per Good-to-know row whose category matches. entry: an exterior photo for Getting in step 1.
  * Never a photo that blocksPhoto refuses (overlay text, a lock or code, a collage).
  */
-export function photoSet(s: any): { cover: string | null; strip: string[]; rows: Record<string, string>; entry: string | null } {
+export function photoSet(s: any): { cover: string | null; strip: string[]; rows: Record<string, string>; entry: string | null; allow: (u: unknown) => string | null } {
   const meta: PhotoMeta[] = (Array.isArray(s?._photoMeta) ? s._photoMeta : []).filter(okPhoto)
   const bad = new Set((Array.isArray(s?._photoMeta) ? s._photoMeta : []).filter((p: any) => p && typeof p.url === 'string' && blocksPhoto(p)).map((p: any) => p.url))
   const best = (xs: PhotoMeta[]) => xs.slice().sort((a, b) => (b.quality || 0) - (a.quality || 0))
-  const assigned = typeof s?._photoAssign?.cover === 'string' && /^https:\/\//i.test(s._photoAssign.cover) && !bad.has(s._photoAssign.cover) ? s._photoAssign.cover : null
+  const assigned = typeof s?._photoAssign?.cover === 'string' && !!safeHttps(s._photoAssign.cover) && !bad.has(s._photoAssign.cover) ? safeHttps(s._photoAssign.cover) : null
   const worthy = best(meta.filter(p => p.coverWorthy))
   const cover = assigned || (worthy[0] ? worthy[0].url : null)
   const rest = worthy.filter(p => p.url !== cover)
@@ -90,7 +91,9 @@ export function photoSet(s: any): { cover: string | null; strip: string[]; rows:
   }
   const ext = best(meta.filter(p => p.category === 'exterior'))
   const entry = (ext.find(p => p.url !== cover) || ext[0] || null)?.url || null
-  return { cover, strip, rows, entry }
+  // Any other photo a section names (Getting in steps): https, CSS-safe, and not one the tags block (Vic 12-11).
+  const allow = (u: unknown): string | null => { const v = safeHttps(u); return v && !bad.has(v) && !bad.has(String(u)) ? v : null }
+  return { cover, strip, rows, entry, allow }
 }
 
 export type Row = { key: string; label: string; text: string; map?: string }
