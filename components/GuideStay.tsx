@@ -6,12 +6,11 @@
 // The classic look (components/GuideMobile) stays at /g/<id>?classic=1 while the content is moved over.
 import { useEffect, useMemo, useState } from 'react'
 import StayLogo from '@/components/StayLogo'
-import { Wifi, MapPin, MessageSquare, Phone, KeyRound, IdCard, LogOut, Copy, Check, Car, CreditCard, Waves, Trash2, Shirt, Snowflake, Flame, Umbrella, ShoppingBasket, Info, AlarmSmoke, Users } from 'lucide-react'
+import { Wifi, MapPin, MessageSquare, KeyRound, IdCard, LogOut, Copy, Check, Car, CreditCard, Waves, Trash2, Shirt, Snowflake, Flame, Umbrella, ShoppingBasket, Info, AlarmSmoke, Users } from 'lucide-react'
 import { guideData } from '@/components/GuideMobile'
-import { stayHeading, normTime, goodToKnow, rulesShort, gettingIn, beforeArrive, checkoutList, nearby, clean, safeHttps, beforeIcon, photoSet } from '@/lib/guide-stay-rules'
+import { stayHeading, otaChoices, normTime, goodToKnow, rulesShort, gettingIn, beforeArrive, checkoutList, nearby, clean, safeHttps, beforeIcon, photoSet } from '@/lib/guide-stay-rules'
 
 const NAVY = '#0A175F', BTN = '#07185F', DEEP = '#080F3B', INK = '#142143', SAND = '#FBF7F4', SLATE = '#6D7480', LINE = '#E6E2DA', DISC = '#EEF0F7', GREY = '#C7C9D7'
-const tel = (v: any) => String(v || '').replace(/[^\d+]/g, '')
 const mapsUrl = (q: string) => 'https://maps.google.com/?q=' + encodeURIComponent(q)
 const GOOD_ICON: Record<string, any> = { parking: Car, pool: Waves, trash: Trash2, laundry: Shirt, ac: Snowflake, hotWater: Flame, beach: Umbrella, grocery: ShoppingBasket, smokeAlarm: AlarmSmoke, team: Users }
 
@@ -44,8 +43,8 @@ const CSS = `
 .gs .s{font-size:12.5px;color:${SLATE}}
 .gs .pill{background:${BTN};color:#fff;border-radius:22px;padding:0 14px;min-height:36px;font:600 12.5px Montserrat,Helvetica,sans-serif;white-space:nowrap;border:0;display:inline-flex;align-items:center;gap:6px;text-decoration:none;cursor:pointer}
 .gs .pill.o{background:#fff;color:${NAVY};border:1.5px solid ${NAVY};min-height:44px}
-.gs .cta{display:grid;grid-template-columns:1.4fr 1fr;gap:10px;margin-top:14px}
-.gs .cta a{display:flex;align-items:center;justify-content:center;gap:8px;height:48px;border-radius:14px;font-weight:600;font-size:14px;text-decoration:none}
+.gs .cta{display:grid;grid-template-columns:1fr;gap:10px;margin-top:14px}
+.gs .cta a,.gs .cta button{border:0;cursor:pointer;font-family:inherit;width:100%;display:flex;align-items:center;justify-content:center;gap:8px;height:48px;border-radius:14px;font-weight:600;font-size:14px;text-decoration:none}
 .gs .cta .p{background:${BTN};color:#fff}.gs .cta .q{border:1.5px solid ${NAVY};color:${NAVY}}
 .gs .chips{position:sticky;top:0;z-index:5;display:flex;gap:8px;overflow-x:auto;margin:0 -14px 4px;padding:10px 20px;background:${SAND};scrollbar-width:none}
 .gs .chips::-webkit-scrollbar{display:none}
@@ -86,6 +85,12 @@ const CSS = `
 .gs .thanks h3{font-size:19px;color:${NAVY};margin:0}
 .gs .thanks p{font-size:13.5px;color:#3A4560;margin:8px 0 14px}
 .gs .foot{text-align:center;font-size:12px;color:${SLATE};padding:6px 0 0}
+.gs .foot .ph{margin-top:4px;color:${SLATE};-webkit-user-select:text;user-select:text}
+.gs .sheet{position:fixed;inset:0;background:rgba(10,23,95,.45);display:flex;align-items:flex-end;justify-content:center;z-index:60}
+.gs .sheet .in{background:#fff;width:100%;max-width:520px;border-radius:20px 20px 0 0;padding:20px 18px calc(18px + env(safe-area-inset-bottom))}
+.gs .sheet h3{margin:0 0 6px;font-size:18px;color:${NAVY}}.gs .sheet p{margin:0 0 14px;font-size:14px;color:${SLATE};line-height:1.45}
+.gs .sheet .ota{display:flex;align-items:center;justify-content:center;height:48px;border-radius:14px;background:${BTN};color:#fff;font-weight:600;text-decoration:none;margin-top:8px}
+.gs .sheet .x{display:block;width:100%;margin-top:10px;height:44px;border:0;background:none;color:${NAVY};font-weight:600;font-family:inherit;cursor:pointer}
 .gs .foot .lg{display:flex;justify-content:center;margin:4px 0 8px}
 .gs .strip{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none;margin:0 -14px;padding:0 14px}
 .gs .strip::-webkit-scrollbar{display:none}
@@ -96,7 +101,8 @@ const CSS = `
 .gs .gthumb{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
 .gs .bar{position:fixed;left:0;right:0;bottom:0;background:${NAVY};z-index:9;padding:9px 6px calc(14px + env(safe-area-inset-bottom,0px))}
 .gs .bar .in{max-width:520px;margin:0 auto;display:grid;grid-template-columns:repeat(4,1fr)}
-.gs .bar a{color:#fff;text-decoration:none;font-size:11px;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:4px;opacity:.92;min-height:44px;justify-content:center}
+.gs .bar button{background:none;border:0;cursor:pointer;font-family:inherit}
+.gs .bar a,.gs .bar button{color:#fff;text-decoration:none;font-size:11px;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:4px;opacity:.92;min-height:44px;justify-content:center}
 .gs a,.gs button{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 @media print{.gs .bar,.gs .chips{display:none}}
 `
@@ -119,6 +125,11 @@ export function GuideStay({ gb }: { gb: any }) {
   const addrLines = d.address ? [d.address.split(',')[0], d.address.split(',').slice(1).join(',').trim()] : []
 
   const [slide, setSlide] = useState(0)
+  // Jon 12-12: guests message us in their booking app (?via=airbnb|booking|vrbo picks one), never a call button.
+  const [msg, setMsg] = useState(false)
+  const [via, setVia] = useState('')
+  useEffect(() => { try { setVia(new URLSearchParams(window.location.search).get('via') || '') } catch { /* all three */ } }, [])
+  const otas = otaChoices(via)
   const [copied, setCopied] = useState(false)
   const [showPw, setShowPw] = useState(false)
   const copyPw = async () => { try { await navigator.clipboard.writeText(d.wifiPw); setCopied(true); setTimeout(() => setCopied(false), 1600) } catch { setShowPw(true) } }
@@ -172,8 +183,7 @@ export function GuideStay({ gb }: { gb: any }) {
               <a className="pill o" href={mapsUrl(d.address)} target="_blank" rel="noreferrer">Map</a>
             </div> : null}
             <div className="cta">
-              <a className="p" href={'sms:' + tel(phone)}><MessageSquare size={18} />Message us</a>
-              <a className="q" href={'tel:' + tel(phone)}><Phone size={17} />Call 24/7</a>
+              <button type="button" className="p" onClick={() => setMsg(true)}><MessageSquare size={18} />Message us</button>
             </div>
           </section>
           {ph.strip.length ? <>
@@ -197,7 +207,7 @@ export function GuideStay({ gb }: { gb: any }) {
             <section className="card">
               {gi.steps.map((st, i) => <div key={i} className="step"><div className="num">{i + 1}</div><div className="m">{st.title ? <b>{st.title}</b> : null}{st.body ? <p style={st.title ? undefined : { fontSize: 14.5, color: INK, margin: 0 }}>{st.body}</p> : null}</div>{(() => { const u = ph.allow(st.photo) || (i === 0 ? ph.entry : null); return u ? <div className="thumb" style={{ backgroundImage: `url("${u}")` }} /> : null })()}</div>)}
               {gi.notes.map((t, i) => <div key={'n' + i} className="note"><Info size={18} style={{ flexShrink: 0, marginTop: 1 }} /><div>{t}</div></div>)}
-              <div className="note"><Phone size={18} style={{ flexShrink: 0, marginTop: 1 }} /><div><b>Code not working?</b> Try it once more, slowly. Still locked? Call us now at <a href={'tel:' + tel(phone)} style={{ color: NAVY, fontWeight: 700 }}>{phone}</a>. We answer 24/7 and we&apos;ll get you in.</div></div>
+              <div className="note"><MessageSquare size={18} style={{ flexShrink: 0, marginTop: 1 }} /><div><b>Code not working?</b> Try it once more, slowly. Still locked? Message us in your booking app right away. We answer 24/7, and we&apos;ll get you in fast.</div></div>
             </section>
           </> : null}
 
@@ -228,7 +238,6 @@ export function GuideStay({ gb }: { gb: any }) {
           <section className="card help" aria-label="Help">
             <div className="lab" style={{ marginBottom: 4 }}>Help, any time</div>
             <div className="big"><div><b>Emergency</b><p>Police, fire or ambulance</p></div><a className="pill" href="tel:911">911</a></div>
-            <div className="big"><div><b>Stay Hospitality</b><p>Urgent issues, 24/7</p></div><a className="pill" href={'tel:' + tel(phone)}>Call</a></div>
             {hospital ? <div className="big"><div><b>{hospital.name}</b><p>{[hospital.address, typeof hospital.miles === 'number' ? 'about ' + hospital.miles + ' mi' : ''].filter(Boolean).join(' · ')}</p></div><a className="pill" href={mapsUrl(hospital.name + ' ' + (hospital.address || ''))} target="_blank" rel="noreferrer">Map</a></div> : null}
           </section>
 
@@ -237,14 +246,20 @@ export function GuideStay({ gb }: { gb: any }) {
             <p>Thank you for staying with us. A quick review helps our local team and the next guest.</p>
             {reviewUrl ? <a className="pill" href={reviewUrl} target="_blank" rel="noreferrer">Leave a review</a> : <span className="s">You&apos;ll find the review link in your booking app.</span>}
           </section>
-          <div className="foot"><div className="lg"><StayLogo width={120} color={NAVY} /></div>stay-hospitality.com{d.email ? ' · ' + d.email : ''}</div>
+          <div className="foot"><div className="lg"><StayLogo width={120} color={NAVY} /></div>stay-hospitality.com{d.email ? ' · ' + d.email : ''}<div className="ph">{phone}</div></div>
         </div>
       </div>
 
+      {msg ? <div className="sheet" role="dialog" aria-label="Message us" onClick={() => setMsg(false)}><div className="in" onClick={e => e.stopPropagation()}>
+        <h3>Message us in your booking app</h3>
+        <p>Open your trip in the app you booked with and tap Message host. We answer 24/7.</p>
+        {otas.map(o => <a key={o.key} className="ota" href={o.url} target="_blank" rel="noreferrer">Open {o.label}</a>)}
+        <button type="button" className="x" onClick={() => setMsg(false)}>Close</button>
+      </div></div> : null}
       <nav className="bar" aria-label="Quick links"><div className="in">
         <a href="#top" onClick={e => { e.preventDefault(); window.scrollTo({ top: 0, behavior: 'smooth' }) }}><Wifi size={20} />Wi-Fi</a>
         <a href={gi.steps.length ? '#gs-getin' : '#gs-arrive'}><KeyRound size={20} />Get in</a>
-        <a href={'sms:' + tel(phone)}><MessageSquare size={20} />Message</a>
+        <button type="button" onClick={() => setMsg(true)}><MessageSquare size={20} />Message</button>
         <a href="#gs-checkout"><LogOut size={20} />Checkout</a>
       </div></nav>
     </div>

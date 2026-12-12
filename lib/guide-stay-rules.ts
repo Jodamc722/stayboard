@@ -227,3 +227,18 @@ export function nearby(s: any): { name: string; why: string; dist: string; map: 
     raw: str(x?.note || x?.why || x?.description),
   })).filter((x: any) => x.name && !isPlaceholder(x.raw)).map(({ raw, ...x }: any) => x).slice(0, 6)
 }
+
+// ── Contact goes through the booking app (Jon 12-12: "messaging should be in the OTA and remove the call button…
+// We want to limit how people contact us"). No call button anywhere; the number is plain text in the footer only.
+export const OTAS = [
+  { key: 'airbnb', label: 'Airbnb', url: 'https://www.airbnb.com/trips' },
+  { key: 'booking', label: 'Booking.com', url: 'https://secure.booking.com/mytrips.html' },
+  { key: 'vrbo', label: 'Vrbo', url: 'https://www.vrbo.com/trips' },
+] as const
+/** The booking apps to offer: just the one named in ?via= (airbnb, booking, vrbo, homeaway), else all three. */
+export function otaChoices(via: unknown): { key: string; label: string; url: string }[] {
+  const v = String(via || '').toLowerCase().replace(/[^a-z.]/g, '')
+  const k = /airbnb/.test(v) ? 'airbnb' : /booking/.test(v) ? 'booking' : /vrbo|homeaway/.test(v) ? 'vrbo' : ''
+  const one = OTAS.filter(o => o.key === k)
+  return (one.length ? one : OTAS).map(o => ({ ...o }))
+}
