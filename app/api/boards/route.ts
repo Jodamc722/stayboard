@@ -20,9 +20,12 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const NO_STORE = { 'Cache-Control': 'private, no-store' }
-const fail = (e: any) => e instanceof BoardsNotReady
-  ? NextResponse.json({ ok: false, needsMigration: true, error: MIGRATION_HINT }, { status: 503, headers: NO_STORE })
-  : NextResponse.json({ ok: false, error: str(e?.message || e).slice(0, 200) }, { status: 500, headers: NO_STORE })
+// A database error stays in the server log: its text names tables and columns, and says nothing a person can act on.
+const fail = (e: any) => {
+  if (e instanceof BoardsNotReady) return NextResponse.json({ ok: false, needsMigration: true, error: MIGRATION_HINT }, { status: 503, headers: NO_STORE })
+  console.error('%s failed', 'boards', str(e?.message || e).slice(0, 500))
+  return NextResponse.json({ ok: false, error: 'Something went wrong on our side. Try again in a moment.' }, { status: 500, headers: NO_STORE })
+}
 
 export async function GET() {
   const g = await requireUser(); if (!g.ok) return g.res

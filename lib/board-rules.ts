@@ -68,7 +68,8 @@ const APP_HOSTS = ['lighthouse-stay.vercel.app']
 export function cleanLink(raw: unknown, extraHosts: string[] = []): { url: string; inApp: boolean } | null {
   const s = str(raw).trim().slice(0, 600)
   if (!s || /\s/.test(s)) return null
-  if (s.startsWith('//')) return null
+  // A backslash reads as a slash in browsers: '/\\evil.com' would open another site from an "in-app" link.
+  if (s.startsWith('//') || s.includes('\\')) return null
   if (s.startsWith('/')) return { url: s, inApp: true }
   let u: URL
   try { u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(s) ? s : 'https://' + s) } catch { return null }

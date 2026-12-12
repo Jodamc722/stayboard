@@ -189,7 +189,14 @@ export function cleanMembers(input: unknown, owner: string): string[] {
 // ── A card's parts ──────────────────────────────────────────────────────────────────────────────
 export type Sub = { id: string; title: string; done: boolean; due: string | null }
 export type CardLink = { id: string; label: string; url: string }
-const dateOf = (v: unknown): string | null => (/^\d{4}-\d{2}-\d{2}$/.test(str(v)) ? str(v) : null)
+/** A real calendar day (YYYY-MM-DD), or null. The shape alone lets 2026-02-30 through to Postgres, which refuses it. */
+export function validDate(v: unknown): string | null {
+  const s = str(v)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null
+  const d = new Date(s + 'T12:00:00Z')
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === s ? s : null
+}
+const dateOf = validDate
 const rid = () => Math.random().toString(36).slice(2, 10)
 
 export function cleanSubs(input: unknown): Sub[] {
@@ -233,7 +240,8 @@ export function rolloverPatch(c: RollCard, today: string): { due_on?: string; du
 
 // ── Email ───────────────────────────────────────────────────────────────────────────────────────
 /** Starred mail from the last 30 days, or anything labelled TODO. Older stars stay out: years of stars would bury a new board. */
-export const GMAIL_QUERY = 'label:todo OR (is:starred newer_than:30d)'
+// Promotions and social are left out: a starred coupon is not a to-do.
+export const GMAIL_QUERY = '(label:todo OR (is:starred newer_than:30d)) -category:promotions -category:social'
 export const threadLink = (threadId: string) => 'https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(threadId)
 export const cleanSubject = (s: unknown) => str(s).replace(/^\s*((re|fwd?|fw)\s*:\s*)+/i, '').replace(/\s+/g, ' ').trim().slice(0, 300) || '(no subject)'
 /** The sender's name, or the address when there is no name. */
@@ -242,10 +250,13 @@ export function senderName(from: unknown): string {
   const m = s.match(/^\s*"?([^"<]+?)"?\s*<([^>]+)>/)
   return (m ? m[1].trim() : s).slice(0, 80)
 }
-export type NewThread = { id: string; subject: string; from: string }
+export type NewThread = { id: string; subject: string; from: string; labelIds?: string[] }
+/** High when Gmail marked the first message Important or the subject says it is urgent; otherwise not set. */
+export const emailPriority = (subject: unknown, labelIds?: unknown): Priority | null =>
+  (Array.isArray(labelIds) && labelIds.includes('IMPORTANT')) || /\b(urgent|asap|action required)\b/i.test(str(subject)) ? 'high' : null
 /** The cards to make from the threads a search found: one per thread not already on the board, finished or not. */
 export function cardsFromThreads(threads: NewThread[], have: Set<string>, area: string | null): {
-  title: string; notes: string; bucket: Bucket; area: string | null; thread_id: string; links: CardLink[]; src: string
+  title: string; notes: string; bucket: Bucket; priority: Priority | null; area: string | null; thread_id: string; links: CardLink[]; src: string
 }[] {
   const out: ReturnType<typeof cardsFromThreads> = []
   const seen = new Set(have)
@@ -253,7 +264,9 @@ export function cardsFromThreads(threads: NewThread[], have: Set<string>, area: 
     if (!t.id || seen.has(t.id)) continue
     seen.add(t.id)
     const title = cleanSubject(t.subject)
-    out.push({ title, notes: t.from ? 'Email from ' + senderName(t.from) : '', bucket: 'inbox', area, thread_id: t.id, links: [{ id: rid(), label: title.slice(0, 120), url: threadLink(t.id) }], src: 'gmail' })
+    // An urgent one goes straight to High priority (lane and priority in step); the rest wait in Unassigned.
+    const priority = emailPriority(t.subject, t.labelIds)
+    out.push({ title, notes: t.from ? 'Email from ' + senderName(t.from) : '', bucket: priority || 'inbox', priority, area, thread_id: t.id, links: [{ id: rid(), label: title.slice(0, 120), url: threadLink(t.id) }], src: 'gmail' })
   }
   return out
 }
@@ -271,6 +284,18 @@ export const SUMMARY_PROMPT = [
   'If the thread shows the task is plainly finished, start with "Looks finished:" and say why.',
   'Never include door codes, lock codes, passwords, guest names or card numbers. Write only the sentences, no heading.',
 ].join(' ')
+/** An agent's dated status line (noteCard): "Dec 12 (Eve): …". */
+const AGENT_LINE = /^[A-Z][a-z]{2} \d{1,2} \([^)\n]{1,30}\): /
+/**
+ * A new Claude line (or desk detail) under the agents' dated lines: a fresh summary never wipes what an agent said.
+ * The three newest agent lines are kept; the rest of the old summary is replaced.
+ */
+export function withAgentLines(prev: unknown, fresh: unknown): string | null {
+  const lines = str(prev).split('\n').filter(l => AGENT_LINE.test(l)).slice(0, 3)
+  const body = str(fresh).trim()
+  const out = [...lines, ...(body ? [body] : [])].join('\n').slice(0, 1400)
+  return out || null
+}
 /** The model's answer, tidied: plain text, at most 700 characters. */
 export function cleanSummary(s: unknown): string {
   return str(s).replace(/^\s*(summary|status)\s*:\s*/i, '').replace(/\s+\n/g, '\n').trim().slice(0, 700)
@@ -293,15 +318,17 @@ export function sortCards<T extends SortCard>(cards: T[]): T[] {
 export const AGENT_PREFIX = 'agent:'
 export const isAgentCard = (threadId: string | null | undefined) => typeof threadId === 'string' && threadId.startsWith(AGENT_PREFIX)
 export const agentTaskId = (threadId: string | null | undefined) => (isAgentCard(threadId) ? String(threadId).slice(AGENT_PREFIX.length) : '')
-export type AgentTask = { id: string; title: string; detail: string | null; agent: string | null; due: string | null; link: string | null; priority?: string | null }
+export type AgentTask = { id: string; title: string; detail: string | null; agent: string | null; due: string | null; link: string | null; priority?: string | null; updated_at?: string | null }
 export function cardFromAgentTask(t: AgentTask, agentName: (key: string) => string): {
   title: string; bucket: 'claude'; priority: Priority | null; due_on: string | null; due0: string | null; links: { id: string; label: string; url: string }[]
   summary: string | null; src: string; thread_id: string
 } {
   const links = [{ id: 'desk', label: 'Agents', url: AGENTS_PATH }]
   const l = typeof t.link === 'string' ? t.link.trim() : ''
-  if (/^https?:\/\//i.test(l) || l.startsWith('/')) links.push({ id: 'task', label: 'Open', url: l.slice(0, 500) })
-  const due = /^\d{4}-\d{2}-\d{2}$/.test(String(t.due || '').slice(0, 10)) ? String(t.due).slice(0, 10) : null
+  // Through cleanLink: a plain web address or a Lighthouse path, never '//host' or '/\\host'.
+  const ok = l ? cleanLink(l) : null
+  if (ok) links.push({ id: 'task', label: 'Open', url: ok.url.slice(0, 500) })
+  const due = validDate(String(t.due || '').slice(0, 10))
   const detail = typeof t.detail === 'string' ? t.detail.replace(/\s+/g, ' ').trim() : ''
   return {
     title: String(t.title || 'Agent task').trim().slice(0, 300),

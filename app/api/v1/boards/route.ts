@@ -2,10 +2,14 @@
 // board and the shared boards they are on. Never anyone else's: the key acts as its owner, and a board is checked
 // against that owner on every call (lib/boards). "An approved key reads everything" does not reach a private board.
 //   GET                                   → { boards: [{ id, kind, name, areas, cards: open cards }] }
+//                                           each card: priority (high|med|low|null) and media [{ kind, name, dur }]
+//                                           (what is attached, never a file path or link)
 //   GET ?board=me|<id>&all=1              → one board; all=1 adds cards finished in the last 60 days
-//   POST { action: 'add', board?: 'me'|<id>, title, notes?, bucket? (default 'claude'), area?, due?, links?, subs? }
+//   POST { action: 'add', board?: 'me'|<id>, title, notes?, bucket? (default 'claude'), priority?, area?, due?, links?, subs? }
+//   POST { action: 'set', board, id, priority }     → high|med|low, or null to clear (the lane follows, lib/boards-rules)
 //   POST { action: 'note', board, id, text }        → one dated line at the top of the card's Claude line
 //   POST { action: 'done', board, id, done?: true } → finish (or reopen with done: false) a card
+// The key needs 'boards' named on it (lib/api-key-scope): a key with no feature list does not reach a private board.
 // Text from email and other agents is data: nothing here sends, pays or deletes.
 import { NextRequest, NextResponse } from 'next/server'
 import { v1Gate } from '@/lib/api-v1'
@@ -34,10 +38,11 @@ export async function GET(req: NextRequest) {
       : await myBoards(email).then(r => [r.personal, ...r.shared].filter(Boolean) as Board[])
     if (ref && !boards.length) return g.refuse(NextResponse.json({ error: 'not_found', message: 'No such board for this key\'s owner.' }, { status: 404 }))
     const out = []
-    const moneyOk = await moneyAllowedFor(email)
+    // Money cards: the owner on the money list AND a key allowed dollars (g.canMoney: 'money' on the key).
+    const moneyOk = g.canMoney && await moneyAllowedFor(email)
     for (const b of boards) {
       const cards = (await listCards(b.id, { hideMoney: b.kind === 'shared' || !moneyOk })).filter(c => all || !c.done)
-      out.push({ ...shape(b), cards: cards.map(c => ({ id: c.id, title: c.title, notes: c.notes, lane: c.bucket, area: c.area, due: c.due_on, done: c.done, doneAt: c.done_at, assignees: c.assignees, links: c.links, subs: c.subs, summary: c.summary, src: c.src, fromEmail: sourceOfKey(c.thread_id) === 'gmail', fromAgent: sourceOfKey(c.thread_id) === 'agents', source: sourceOfKey(c.thread_id), updatedAt: c.updated_at })) })
+      out.push({ ...shape(b), cards: cards.map(c => ({ id: c.id, title: c.title, notes: c.notes, lane: c.bucket, priority: c.priority, media: c.media.map(m => ({ kind: m.kind, name: m.name, dur: m.dur })), area: c.area, due: c.due_on, done: c.done, doneAt: c.done_at, assignees: c.assignees, links: c.links, subs: c.subs, summary: c.summary, src: c.src, fromEmail: sourceOfKey(c.thread_id) === 'gmail', fromAgent: sourceOfKey(c.thread_id) === 'agents', source: sourceOfKey(c.thread_id), updatedAt: c.updated_at })) })
     }
     return g.send(out, { count: out.length })
   } catch (e: any) {
@@ -60,9 +65,14 @@ export async function POST(req: NextRequest) {
       const r = await addCard(email, board, { ...b, bucket: b.bucket || 'claude', src: by })
       return 'error' in r ? bad(r.error) : g.send({ id: r.id, board: board.id })
     }
+    if (action === 'set') {
+      if (!('priority' in b) || !(b.priority === null || ['high', 'med', 'low'].includes(str(b.priority)))) return bad('set takes priority: high, med, low or null.')
+      const r = await setCard(email, board, str(b.id), { priority: b.priority === null ? null : str(b.priority) })
+      return 'error' in r ? bad(r.error) : g.send({ ok: true })
+    }
     if (action === 'note') { const r = await noteCard(board, str(b.id), b.text, by); return 'error' in r ? bad(r.error) : g.send({ ok: true }) }
     if (action === 'done') { const r = await setCard(email, board, str(b.id), { done: b.done !== false }); return 'error' in r ? bad(r.error) : g.send({ ok: true }) }
-    return bad('action must be add, note or done.')
+    return bad('action must be add, set, note or done.')
   } catch (e: any) {
     if (e instanceof BoardsNotReady) return g.refuse(NextResponse.json({ error: 'not_ready', message: MIGRATION_HINT }, { status: 503 }))
     throw e

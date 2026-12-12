@@ -12,9 +12,12 @@ import { boardFor, listCards, addCard, setCard, deleteCard, BoardsNotReady, MIGR
 export const dynamic = 'force-dynamic'
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const NO_STORE = { 'Cache-Control': 'private, no-store' }
-const fail = (e: any) => e instanceof BoardsNotReady
-  ? NextResponse.json({ ok: false, needsMigration: true, error: MIGRATION_HINT }, { status: 503, headers: NO_STORE })
-  : NextResponse.json({ ok: false, error: str(e?.message || e).slice(0, 200) }, { status: 500, headers: NO_STORE })
+// A database error stays in the server log: its text names tables and columns, and says nothing a person can act on.
+const fail = (e: any) => {
+  if (e instanceof BoardsNotReady) return NextResponse.json({ ok: false, needsMigration: true, error: MIGRATION_HINT }, { status: 503, headers: NO_STORE })
+  console.error('%s failed', 'boards/cards', str(e?.message || e).slice(0, 500))
+  return NextResponse.json({ ok: false, error: 'Something went wrong on our side. Try again in a moment.' }, { status: 500, headers: NO_STORE })
+}
 const notFound = () => NextResponse.json({ ok: false, error: 'No such board.' }, { status: 404, headers: NO_STORE })
 
 export async function GET(req: NextRequest) {
@@ -38,7 +41,7 @@ export async function POST(req: NextRequest) {
     const action = str(body.action)
     if (action === 'add') { const r = await addCard(me, b, { ...body, src: body.src || me }); return 'error' in r ? bad(r.error) : NextResponse.json({ ok: true, id: r.id }, { headers: NO_STORE }) }
     if (action === 'set') { const r = await setCard(me, b, str(body.id), body); return 'error' in r ? bad(r.error) : NextResponse.json({ ok: true }, { headers: NO_STORE }) }
-    if (action === 'delete') { const r = await deleteCard(b, str(body.id)); return 'error' in r ? bad(r.error) : NextResponse.json({ ok: true }, { headers: NO_STORE }) }
+    if (action === 'delete') { const r = await deleteCard(me, b, str(body.id)); return 'error' in r ? bad(r.error) : NextResponse.json({ ok: true }, { headers: NO_STORE }) }
     return bad('Bad action.')
   } catch (e) { return fail(e) }
 }
