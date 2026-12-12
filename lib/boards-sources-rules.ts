@@ -13,7 +13,9 @@
 //
 // One card per source item, ever: each card carries a key in board_cards.thread_id ('slack:…', 'lh:…', 'money:…'), so a
 // run never makes a card twice, and a card whose item is no longer open (task finished, glitch closed, pace back on
-// budget) is closed by the next run. Finishing a source card never writes back to the source.
+// budget) is closed by the next run, and reopened if the item comes back. A card the person finished stays finished.
+// A run that could not read its source changes nothing: an empty answer from a failed read is not "all done".
+// Finishing a source card never writes back to the source.
 //
 // PRIVACY. A card's title and its Claude line never carry a guest name or a door code: glitch cards are built from the
 // category and the unit only (never guest_name, never the overview), Slack text is masked for codes, and the Claude
@@ -61,6 +63,8 @@ export type SourceCard = {
   key: string; title: string; notes: string | null; due_on: string | null; summary: string | null
   links: { id: string; label: string; url: string }[]; src: string; bucket: 'inbox' | 'high' | 'med'
 }
+/** A source card's priority follows its lane (lib/boards-rules priorityLanePatch): High and Medium lanes carry it, Unassigned none. */
+export const sourcePriority = (bucket: unknown): 'high' | 'med' | 'low' | null => (bucket === 'high' || bucket === 'med' || bucket === 'low' ? bucket : null)
 
 // ── Slack ───────────────────────────────────────────────────────────────────────────────────────
 export type SlackDirUser = { id: string; email: string | null; deleted?: boolean; bot?: boolean; guest?: boolean }
@@ -81,7 +85,7 @@ export function slackIdFor(email: string, users: SlackDirUser[]): string | null 
   return bridged.length === 1 ? bridged[0].id : null
 }
 
-export type SlackHistMsg = { channelId: string; channelName: string; ts: string; user?: string; text: string; reactions?: { name: string; users?: string[] }[]; subtype?: string }
+export type SlackHistMsg = { channelId: string; channelName: string; ts: string; threadTs?: string; private?: boolean; user?: string; text: string; reactions?: { name: string; users?: string[] }[]; subtype?: string }
 export const slackKey = (channelId: string, ts: string) => SLACK_PREFIX + channelId + ':' + ts
 export const slackLink = (channelId: string, ts: string) => 'https://slack.com/archives/' + encodeURIComponent(channelId) + '/p' + str(ts).replace('.', '')
 /** Slack markup into words a person reads: <@U1> → @Name, <#C1|ops> → #ops, links → their label. */
@@ -97,15 +101,18 @@ export function slackPlain(text: string, names: Record<string, string>): string 
  * The Slack messages that become cards for one person: a message that mentions them (not their own), or one they
  * reacted to with their emoji (their own included: that is how a person pins their own note). Bot posts and
  * system messages are skipped, and so is a key already on the board.
+ * ONE CARD PER THREAD: the key is the thread's first message, so a thread that pings someone five times is one card.
+ * A PRIVATE CHANNEL only for its members: the bot reads it, but a card must never show someone a room they are not in.
  */
-export function slackCards(msgs: SlackHistMsg[], slackId: string, emoji: string, names: Record<string, string>, have: Set<string>): SourceCard[] {
+export function slackCards(msgs: SlackHistMsg[], slackId: string, emoji: string, names: Record<string, string>, have: Set<string>, privateMembers: Record<string, string[]> = {}): SourceCard[] {
   const out: SourceCard[] = []
   if (!slackId) return out
   const seen = new Set(have)
   const em = cleanEmoji(emoji)
   for (const m of msgs) {
     if (!m || !m.ts || !m.channelId || (m.subtype && m.subtype !== 'thread_broadcast')) continue
-    const key = slackKey(m.channelId, m.ts)
+    if (m.private && !(privateMembers[m.channelId] || []).includes(slackId)) continue
+    const key = slackKey(m.channelId, m.threadTs || m.ts)
     if (seen.has(key)) continue
     const mentioned = m.user !== slackId && new RegExp('<@' + slackId + '(\\|[^>]*)?>').test(str(m.text))
     const reacted = (m.reactions || []).some(r => r && cleanEmoji(r.name) === em && (r.users || []).includes(slackId))
@@ -141,6 +148,44 @@ export function bwCard(t: BwTask, home: string | null): SourceCard {
     links: [/^https:\/\//i.test(str(t.report_url)) ? { id: 'bw', label: 'Breezeway report', url: str(t.report_url).slice(0, 500) } : { id: 'bw', label: 'Cleaning schedule', url: '/schedule' }],
     src: 'Breezeway' + (t.type_department ? ' · ' + t.type_department : ''), bucket: low(t.status) === 'in_progress' ? 'high' : 'inbox',
   }
+}
+
+/** A routine clean: a housekeeping task that is not under way. Many a day per person, so they share one card a day. */
+export const isRoutineClean = (t: BwTask, today: string) =>
+  /clean|housekeep/i.test(str(t.type_department)) && low(t.status) !== 'in_progress' && str(t.scheduled_date).slice(0, 10) >= today
+const dayLabel = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
+/** How many days ahead routine cleans get their day card: today and the next two. Later days show up as they come. */
+export const CLEAN_DAYS_AHEAD = 2
+/**
+ * BREEZEWAY CARDS WITHOUT THE FLOOD (Jon, 2026-12-12: "make it good"). A housekeeper has a dozen cleans a day: one
+ * card per clean buried everything else. Routine cleans roll up into one card per day ('lh:bw-cleans:<day>'); a task
+ * under way, late, or not a clean (an inspection, a repair) keeps a card of its own. `rolled` is the task ids that
+ * live inside a day card, so their old single cards close.
+ */
+export function bwCards(tasks: BwTask[], homes: Record<string, string>, today: string, max = 40): { cards: SourceCard[]; rolled: Set<string> } {
+  const cards: SourceCard[] = []
+  const rolled = new Set<string>()
+  const days = new Map<string, BwTask[]>()
+  const last = (() => { const d = new Date(today + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + CLEAN_DAYS_AHEAD); return d.toISOString().slice(0, 10) })()
+  for (const t of tasks) {
+    if (isRoutineClean(t, today)) {
+      const day = str(t.scheduled_date).slice(0, 10)
+      rolled.add(str(t.id))
+      if (day <= last) days.set(day, [...(days.get(day) || []), t])
+      continue
+    }
+    if (cards.length < max) cards.push(bwCard(t, homes[str(t.home_id)] || null))
+  }
+  for (const [day, ts] of Array.from(days.entries()).sort((a, b) => a[0].localeCompare(b[0]))) {
+    const where = Array.from(new Set(ts.map(t => oneLine(homes[str(t.home_id)] || '', 60)).filter(Boolean)))
+    const n = ts.length
+    cards.push({
+      key: WORK_PREFIX + 'bw-cleans:' + day, title: `${n} clean${n === 1 ? '' : 's'} ${day === today ? 'today' : 'on ' + dayLabel(day)}`,
+      notes: where.length ? where.slice(0, 15).join(', ') + (where.length > 15 ? ` and ${where.length - 15} more` : '') : null,
+      due_on: day, summary: null, links: [{ id: 'bw', label: 'Cleaning schedule', url: '/schedule' }], src: 'Breezeway · cleans', bucket: 'inbox',
+    })
+  }
+  return { cards, rolled }
 }
 
 export type Glitch = { id: string; status: string | null; category: string | null; glitch_type: string | null; unit: string | null; due_date: string | null; priority: string | null; assignee: string | null; assignee_person_id: number | string | null }
@@ -249,26 +294,30 @@ export function profitCard(month: string, monthLabel: string, actual: PnlLine[],
 }
 
 // ── Keeping cards in step ───────────────────────────────────────────────────────────────────────
-export type HaveCard = { id: string; thread_id: string | null; done: boolean; title: string; notes: string | null; due_on: string | null }
+export type HaveCard = { id: string; thread_id: string | null; done: boolean; done_by?: string | null; title: string; notes: string | null; due_on: string | null }
+/** Who closes a source card when its item is gone. A card with this mark comes back when its item does. */
+export const SOURCE_CLOSER = 'source'
 /**
  * What to do with one source's cards: make the new ones, refresh the open ones whose words moved, and close the open
- * ones whose item is gone. Only for keys under `prefix`; a finished card is never made again.
+ * ones whose item is gone. Only for keys under `prefix`. A card the PERSON finished is never made again; one the
+ * source closed reopens when its item is back (Eve's approvals card, a building that slips under pace again).
  */
 export function reconcile(prefix: string, want: SourceCard[], have: HaveCard[]): {
-  add: SourceCard[]; update: { id: string; title: string; notes: string | null; due_on: string | null }[]; close: string[]
+  add: SourceCard[]; update: { id: string; title: string; notes: string | null; due_on: string | null }[]; close: string[]; reopen: { id: string; title: string; notes: string | null; due_on: string | null }[]
 } {
   const mine = have.filter(c => str(c.thread_id).startsWith(prefix))
   const byKey = new Map(mine.map(c => [str(c.thread_id), c]))
   const wanted = new Set(want.map(w => w.key))
   const add: SourceCard[] = [], update: { id: string; title: string; notes: string | null; due_on: string | null }[] = []
+  const reopen: typeof update = []
   for (const w of want) {
     const c = byKey.get(w.key)
     if (!c) { add.push(w); continue }
-    if (c.done) continue
+    if (c.done) { if (c.done_by === SOURCE_CLOSER) reopen.push({ id: c.id, title: w.title, notes: w.notes, due_on: w.due_on }); continue }
     if (c.title !== w.title || (c.notes || null) !== (w.notes || null) || (str(c.due_on).slice(0, 10) || null) !== (w.due_on || null)) update.push({ id: c.id, title: w.title, notes: w.notes, due_on: w.due_on })
   }
   const close = mine.filter(c => !c.done && !wanted.has(str(c.thread_id))).map(c => c.id)
-  return { add, update, close }
+  return { add, update, close, reopen }
 }
 
 // ── Claude suggests the areas ───────────────────────────────────────────────────────────────────

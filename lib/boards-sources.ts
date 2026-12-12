@@ -3,6 +3,7 @@
 // Each source READS ONLY and runs inside the hourly board sweep (lib/boards sweepBoard), personal boards only:
 //   slack  the Lighthouse bot's own history reads (conversations.history) of the channels it is in, ONE scan per sweep
 //          shared by every board. No user token, no new Slack OAuth, no DMs (the bot has no im:history), nothing posted.
+//          A private channel's messages reach only its members' boards (conversations.members, read once per sweep).
 //   work   breezeway_tasks_sync, glitches and the approval queues, matched to the person through person_xref.
 //   money  the Revenue App mirror (rev_unit_month, rev_budget_month, rev_pnl_line), only for the money list (MONEY_PEOPLE_KEY).
 import 'server-only'
@@ -18,7 +19,7 @@ import { maskCodeNearDigits } from './eve/redact'
 import { cleanSummary } from './boards-rules'
 import {
   DEFAULT_MONEY_PEOPLE, MONEY_PEOPLE_KEY, MONEY_PREFIX, SLACK_PREFIX, SOURCE_SUMMARY_PROMPT, SUGGEST_PROMPT, WORK_PREFIX,
-  bwCard, bwIsMine, cleanMoneyPeople, cleanSuggestion, eveApprovalsCard, fallbackAreas, glitchCard, glitchIsMine, mayGetMoney, paceCards,
+  SOURCE_CLOSER, bwCards, bwIsMine, cleanMoneyPeople, sourcePriority, cleanSuggestion, eveApprovalsCard, fallbackAreas, glitchCard, glitchIsMine, mayGetMoney, paceCards,
   profitCard, reconcile, refundCard, slackCards, slackIdFor, withMoneyRule,
   type BuildingPace, type HaveCard, type SlackHistMsg, type SourceCard, type SourceKey,
 } from './boards-sources-rules'
@@ -46,34 +47,50 @@ export async function moneyAllowedFor(email: string, people?: string[]): Promise
 }
 
 // ── Writing cards for a source ──────────────────────────────────────────────────────────────────
-/** Existing cards for these keys (finished ones too) plus the open cards under the prefix. */
-async function haveFor(boardId: string, prefix: string, keys: string[]): Promise<HaveCard[]> {
+/** Existing cards for these keys (finished ones too) plus the open cards under the prefix. Null when the board could not be read. */
+async function haveFor(boardId: string, prefix: string, keys: string[]): Promise<HaveCard[] | null> {
   const db = supabaseAdmin()
-  const cols = 'id,thread_id,done,title,notes,due_on'
+  const cols = 'id,thread_id,done,done_by,title,notes,due_on'
   const out = new Map<string, HaveCard>()
   for (let i = 0; i < keys.length; i += 100) {
-    const { data } = await db.from('board_cards').select(cols).eq('board_id', boardId).in('thread_id', keys.slice(i, i + 100))
+    const { data, error } = await db.from('board_cards').select(cols).eq('board_id', boardId).in('thread_id', keys.slice(i, i + 100))
+    if (error) return null
     for (const r of (data || []) as any[]) out.set(r.id, r)
   }
-  const { data: open } = await db.from('board_cards').select(cols).eq('board_id', boardId).eq('done', false).like('thread_id', prefix + '%').limit(500) // deliberate cap: one person's open source cards
+  const { data: open, error } = await db.from('board_cards').select(cols).eq('board_id', boardId).eq('done', false).like('thread_id', prefix + '%').limit(500) // deliberate cap: one person's open source cards
+  if (error) return null
   for (const r of (open || []) as any[]) out.set(r.id, r)
   return Array.from(out.values())
 }
-async function apply(boardId: string, prefix: string, want: SourceCard[], keepOpen: boolean): Promise<{ made: number; closed: number; madeIds: { id: string; card: SourceCard }[] }> {
+/**
+ * Write one source's plan. `keepOpen`: never close (Slack). `stillOpen`: given the keys about to close, the ones whose
+ * item is in fact still open and only fell outside what this run read (a Breezeway task past the week window).
+ */
+async function apply(boardId: string, prefix: string, want: SourceCard[], keepOpen: boolean, stillOpen?: (keys: string[]) => Promise<Set<string> | null>): Promise<{ made: number; closed: number; madeIds: { id: string; card: SourceCard }[] }> {
   const db = supabaseAdmin()
-  const have = await haveFor(boardId, prefix, want.map(w => w.key))
-  const plan = reconcile(prefix, want, have)
   const res = { made: 0, closed: 0, madeIds: [] as { id: string; card: SourceCard }[] }
+  const have = await haveFor(boardId, prefix, want.map(w => w.key))
+  if (!have) return res
+  const plan = reconcile(prefix, want, have)
   for (const c of plan.add) {
-    const row = { board_id: boardId, title: c.title.slice(0, 300), notes: c.notes, bucket: c.bucket, due_on: c.due_on, links: c.links, summary: c.summary, briefed_at: c.summary ? nowIso() : null, src: c.src.slice(0, 60), thread_id: c.key, created_by: 'source', sort: 0 }
+    const row = { board_id: boardId, title: c.title.slice(0, 300), notes: c.notes, bucket: c.bucket, priority: sourcePriority(c.bucket), due_on: c.due_on, links: c.links, summary: c.summary, briefed_at: c.summary ? nowIso() : null, src: c.src.slice(0, 60), thread_id: c.key, created_by: 'source', sort: 0 }
     // One at a time: the unique (board, thread) index turns a race with a second run into a skipped row.
     const { data, error } = await db.from('board_cards').insert(row).select('id').single()
     if (!error && data) { res.made++; res.madeIds.push({ id: str((data as any).id), card: c }) }
   }
   for (const u of plan.update) await db.from('board_cards').update({ title: u.title.slice(0, 300), notes: u.notes, due_on: u.due_on, updated_at: nowIso() }).eq('id', u.id).eq('done', false)
-  if (!keepOpen) {
-    for (const id of plan.close) {
-      const r = await db.from('board_cards').update({ done: true, done_at: nowIso(), done_by: 'source', updated_at: nowIso() }).eq('id', id).eq('done', false)
+  // The item is back (Eve has proposals again, a building slipped again): the card the source closed comes back.
+  for (const u of plan.reopen) await db.from('board_cards').update({ done: false, done_at: null, done_by: null, title: u.title.slice(0, 300), notes: u.notes, due_on: u.due_on, updated_at: nowIso() }).eq('id', u.id).eq('done', true).eq('done_by', SOURCE_CLOSER)
+  if (!keepOpen && plan.close.length) {
+    let close = plan.close
+    if (stillOpen) {
+      const byId = new Map(have.map(c => [c.id, str(c.thread_id)]))
+      const keep = await stillOpen(close.map(id => byId.get(id) || ''))
+      if (!keep) return res // could not check: close nothing this run
+      close = close.filter(id => !keep.has(byId.get(id) || ''))
+    }
+    for (const id of close) {
+      const r = await db.from('board_cards').update({ done: true, done_at: nowIso(), done_by: SOURCE_CLOSER, updated_at: nowIso() }).eq('id', id).eq('done', false)
       if (!r.error) res.closed++
     }
   }
@@ -81,7 +98,7 @@ async function apply(boardId: string, prefix: string, want: SourceCard[], keepOp
 }
 
 // ── Slack ───────────────────────────────────────────────────────────────────────────────────────
-export type SlackScan = { ok: true; msgs: SlackHistMsg[]; names: Record<string, string>; users: { id: string; email: string | null; deleted?: boolean; bot?: boolean; guest?: boolean }[]; channels: number } | { ok: false; why: string }
+export type SlackScan = { ok: true; msgs: SlackHistMsg[]; names: Record<string, string>; users: { id: string; email: string | null; deleted?: boolean; bot?: boolean; guest?: boolean }[]; channels: number; privateMembers: Record<string, string[]> } | { ok: false; why: string }
 const SCAN_HOURS = 6       // each hourly run looks back six hours, so a missed hour or a late reaction is still caught
 const MAX_CHANNELS = 60
 
@@ -96,17 +113,26 @@ export async function scanSlack(): Promise<SlackScan> {
   if (!chans.length) return { ok: false, why: 'The Lighthouse bot is not in any Slack channel yet.' }
   const oldest = String(Math.floor((Date.now() - SCAN_HOURS * 3600_000) / 1000))
   const msgs: SlackHistMsg[] = []
+  const privateMembers: Record<string, string[]> = {}
   let read = 0
   for (const c of chans) {
     const j = await slackGet('conversations.history', { channel: str(c.id), oldest, limit: '200' })
     if (!j?.ok) { if (j?.error === 'missing_scope') return { ok: false, why: 'The Slack app needs its read scopes again: reconnect Slack from /command.' }; continue }
     read++
+    const priv = !!c.isPrivate
+    let any = false
     for (const m of (j.messages || []) as any[]) {
-      msgs.push({ channelId: str(c.id), channelName: str(c.name), ts: str(m.ts), user: m.user, text: str(m.text), subtype: m.subtype, reactions: Array.isArray(m.reactions) ? m.reactions.map((r: any) => ({ name: str(r.name), users: Array.isArray(r.users) ? r.users.map(str) : [] })) : [] })
+      any = true
+      msgs.push({ channelId: str(c.id), channelName: str(c.name), ts: str(m.ts), threadTs: m.thread_ts ? str(m.thread_ts) : undefined, private: priv, user: m.user, text: str(m.text), subtype: m.subtype, reactions: Array.isArray(m.reactions) ? m.reactions.map((r: any) => ({ name: str(r.name), users: Array.isArray(r.users) ? r.users.map(str) : [] })) : [] })
+    }
+    // Who is in a private channel, read once per sweep and only when it said something. Unread means nobody: no card.
+    if (priv && any) {
+      const mj = await slackGet('conversations.members', { channel: str(c.id), limit: '1000' })
+      privateMembers[str(c.id)] = mj?.ok && Array.isArray(mj.members) ? mj.members.map(str) : []
     }
   }
   if (!read) return { ok: false, why: 'Slack did not answer for any channel.' }
-  return { ok: true, msgs, names, users, channels: read }
+  return { ok: true, msgs, names, users, channels: read, privateMembers }
 }
 
 /** The Claude line on new Slack cards: one sentence on what is asked and whose move it is. At most 5 a run. */
@@ -129,16 +155,17 @@ export async function syncSlack(b: BoardRef, scan: SlackScan, people?: string[])
   if (!scan.ok) return { made: 0, status: scan.why }
   const sid = slackIdFor(b.owner_email, scan.users)
   if (!sid) return { made: 0, status: 'No Slack account with your Lighthouse email was found. Ask Jon to check your Slack profile email.' }
-  const want = slackCards(scan.msgs, sid, str(b.settings.slackEmoji), scan.names, new Set())
+  const want = slackCards(scan.msgs, sid, str(b.settings.slackEmoji), scan.names, new Set(), scan.privateMembers)
   const r = await apply(b.id, SLACK_PREFIX, want, true)
   if (b.settings.summaries !== false) await slackLines(r.madeIds, await moneyAllowedFor(b.owner_email, people)).catch(() => {})
   return { made: r.made, status: 'ok' }
 }
 
 // ── Lighthouse work ─────────────────────────────────────────────────────────────────────────────
-async function personOf(email: string): Promise<{ bwId: string | null; name: string | null }> {
+async function personOf(email: string): Promise<{ bwId: string | null; name: string | null } | null> {
   const db = supabaseAdmin()
-  const { data } = await db.from('person_xref').select('breezeway_id,name').eq('email', low(email)).limit(2)
+  const { data, error } = await db.from('person_xref').select('breezeway_id,name').eq('email', low(email)).limit(2)
+  if (error) return null
   const rows = (data || []) as any[]
   const bw = rows.find(r => r.breezeway_id)
   let name = str(rows[0]?.name) || null
@@ -149,57 +176,97 @@ async function personOf(email: string): Promise<{ bwId: string | null; name: str
   return { bwId: bw ? str(bw.breezeway_id) : null, name }
 }
 
-export async function syncWork(b: BoardRef): Promise<{ made: number; closed: number; status: string }> {
+type Read<T> = { ok: true; data: T } | { ok: false }
+const readOf = <T>(r: { data: any; error: any }, d: T): Read<T> => (r.error ? { ok: false } : { ok: true, data: (r.data ?? d) as T })
+/** A query as a Read: an error, or a throw, is { ok: false }. */
+const read = <T>(q: PromiseLike<{ data: any; error: any }>, d: T): Promise<Read<T>> => Promise.resolve(q).then(r => readOf(r, d), () => ({ ok: false as const }))
+/** What every board's work source reads the same way: one read per sweep, like the Slack scan (lib/boards SweepCtx). */
+export type WorkShared = { glitches?: Promise<Read<any[]>>; refunds?: Promise<Read<any[]>>; eve?: Promise<Read<number>> }
+const COULD_NOT_READ = 'Lighthouse work could not be read this hour; your cards were left as they were.'
+
+export async function syncWork(b: BoardRef, shared: WorkShared = {}): Promise<{ made: number; closed: number; status: string }> {
   const db = supabaseAdmin()
   const email = low(b.owner_email)
   const acc = isSuperadmin(email) ? null : await accessForEmail(email)
   const admin = isSuperadmin(email) || acc?.role === 'admin'
   const eveLevel = isSuperadmin(email) ? 'full' : str((acc?.levels as any)?.eve)
   const me = await personOf(email)
+  // EVERY READ MUST ANSWER (audit, 2026-12-12): an error reads as "nothing open", and the plan would close every card.
+  const failed = { made: 0, closed: 0, status: COULD_NOT_READ }
+  if (!me) return failed
   const want: SourceCard[] = []
   const notes: string[] = []
+  const today = todayET()
+  let rolled = new Set<string>()
 
-  // Breezeway tasks assigned to them, a week back to a week ahead.
+  // Breezeway tasks assigned to them, a week back to a week ahead. Routine cleans share one card a day.
   if (me.bwId) {
-    const today = todayET()
     const base = () => db.from('breezeway_tasks_sync').select('id,name,status,scheduled_date,type_department,home_id,assignee_id,assignees,report_url')
       .gte('scheduled_date', addDays(today, -7)).lte('scheduled_date', addDays(today, 7)).not('status', 'in', '(finished,closed,deleted)')
     const [a, c] = await Promise.all([
-      base().eq('assignee_id', Number(me.bwId)).limit(200),
-      base().filter('assignees', 'cs', JSON.stringify([{ id: Number(me.bwId) }])).limit(200),
+      base().eq('assignee_id', Number(me.bwId)).limit(300),
+      base().filter('assignees', 'cs', JSON.stringify([{ id: Number(me.bwId) }])).limit(300),
     ])
+    if (a.error || c.error) return failed
     const seen = new Set<string>()
     const tasks = ([...((a.data || []) as any[]), ...((c.data || []) as any[])]).filter(t => !seen.has(str(t.id)) && seen.add(str(t.id)) && bwIsMine(t, me.bwId!))
-      .sort((x, y) => str(x.scheduled_date).localeCompare(str(y.scheduled_date))).slice(0, 30)
+      .sort((x, y) => str(x.scheduled_date).localeCompare(str(y.scheduled_date)))
     const homes = Array.from(new Set(tasks.map(t => t.home_id).filter(Boolean)))
     const hn: Record<string, string> = {}
     if (homes.length) { const { data } = await db.from('breezeway_properties').select('home_id,name').in('home_id', homes); for (const h of (data || []) as any[]) hn[str(h.home_id)] = str(h.name) }
-    for (const t of tasks) want.push(bwCard(t, hn[str(t.home_id)] || null))
+    const bw = bwCards(tasks, hn, today)
+    want.push(...bw.cards)
+    rolled = bw.rolled
   } else notes.push('no Breezeway match')
 
   // Glitches assigned to them (by Breezeway id or by name).
-  const { data: gl } = await db.from('glitches').select('id,status,category,glitch_type,unit,due_date,priority,assignee,assignee_person_id').neq('status', 'closed').limit(500) // deliberate cap: open glitches are a few dozen
-  for (const g of (gl || []) as any[]) if (glitchIsMine(g, me.bwId, me.name)) want.push(glitchCard(g))
+  const glP = shared.glitches = shared.glitches || read(db.from('glitches').select('id,status,category,glitch_type,unit,due_date,priority,assignee,assignee_person_id').neq('status', 'closed').limit(500), [] as any[]) // deliberate cap: open glitches are a few dozen
+  const gl = await glP
+  if (!gl.ok) return failed
+  for (const g of gl.data) if (glitchIsMine(g, me.bwId, me.name)) want.push(glitchCard(g))
 
   // Approvals waiting on them: refunds for admins; Eve's proposals for whoever runs Eve.
   if (admin) {
-    const { data: rf } = await db.from('glitches').select('id,unit,category').eq('status', 'refund').eq('refund_needs_approval', true).is('refund_approved_at', null).limit(50)
-    for (const g of (rf || []) as any[]) want.push(refundCard(g))
+    const rfP = shared.refunds = shared.refunds || read(db.from('glitches').select('id,unit,category').eq('status', 'refund').eq('refund_needs_approval', true).is('refund_approved_at', null).limit(50), [] as any[])
+    const rf = await rfP
+    if (!rf.ok) return failed
+    for (const g of rf.data) want.push(refundCard(g))
   }
   if (atLeast(eveLevel, 'edit')) {
-    const { data: ea } = await db.from('eve_actions').select('kind,payload,expires_at').eq('status', 'proposed').in('kind', ['ask', 'draft']).limit(300)
-    const now = Date.now()
-    const n = ((ea || []) as any[]).filter(r => !(r.expires_at && Date.parse(r.expires_at) < now) && r?.payload?.type !== 'deferred' && !(r.kind === 'ask' && r?.payload?.type !== 'action')).length
-    const c = eveApprovalsCard(n)
+    const eaP = shared.eve = shared.eve || read(db.from('eve_actions').select('kind,payload,expires_at').eq('status', 'proposed').in('kind', ['ask', 'draft']).limit(300), [] as any[]).then((r): Read<number> => {
+      if (!r.ok) return r
+      const now = Date.now()
+      return { ok: true, data: r.data.filter(x => !(x.expires_at && Date.parse(x.expires_at) < now) && x?.payload?.type !== 'deferred' && !(x.kind === 'ask' && x?.payload?.type !== 'action')).length }
+    })
+    const ea = await eaP
+    if (!ea.ok) return failed
+    const c = eveApprovalsCard(ea.data)
     if (c) want.push(c)
   }
-  const r = await apply(b.id, WORK_PREFIX, want, false)
+  // A Breezeway card about to close: only when its task is really finished (or no longer theirs, or rolled into a
+  // day card). A task outside the week this run read is looked up by id, not taken for done.
+  const stillOpen = async (keys: string[]): Promise<Set<string> | null> => {
+    const ids = keys.filter(k => k.startsWith(WORK_PREFIX + 'bw:')).map(k => k.slice((WORK_PREFIX + 'bw:').length)).filter(id => !rolled.has(id))
+    const keep = new Set<string>()
+    if (!ids.length || !me.bwId) return keep
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data, error } = await db.from('breezeway_tasks_sync').select('id,status,assignee_id,assignees').in('id', ids.slice(i, i + 100))
+      if (error) return null
+      for (const t of (data || []) as any[]) if (bwIsMine(t, me.bwId)) keep.add(WORK_PREFIX + 'bw:' + str(t.id))
+    }
+    return keep
+  }
+  const r = await apply(b.id, WORK_PREFIX, want, false, stillOpen)
   return { made: r.made, closed: r.closed, status: notes.length && !want.length ? 'ok (' + notes.join(', ') + ')' : 'ok' }
 }
 
 /** Someone off the money list keeps no money card at all, open or finished: the figures leave their board. */
 export async function purgeMoney(boardId: string): Promise<number> {
-  const { data } = await supabaseAdmin().from('board_cards').delete().eq('board_id', boardId).like('thread_id', MONEY_PREFIX + '%').select('id')
+  const db = supabaseAdmin()
+  // A cheap count first: almost every board has none, and this runs for each of them every hour.
+  const { count, error } = await db.from('board_cards').select('id', { count: 'exact', head: true }).eq('board_id', boardId).like('thread_id', MONEY_PREFIX + '%')
+  if (!error && !count) return 0
+  const { data } = await db.from('board_cards').delete().eq('board_id', boardId).like('thread_id', MONEY_PREFIX + '%').select('id')
   return ((data || []) as any[]).length
 }
 
@@ -213,27 +280,31 @@ export async function syncMoney(b: BoardRef, people?: string[]): Promise<{ made:
   const db = supabaseAdmin()
   const month = todayET().slice(0, 7)
   const want: SourceCard[] = []
+  const failed = { made: 0, closed: 0, status: 'The Revenue App mirror could not be read this hour; your cards were left as they were.' }
   const [um, bm] = await Promise.all([
     db.from('rev_unit_month').select('building,net_accom').eq('month', month).eq('kind', 'live').limit(1000), // deliberate cap: one row per unit (~290)
     db.from('rev_budget_month').select('scope,net_accom').eq('month', month).like('scope', 'building:%').limit(200),
   ])
+  if (um.error || bm.error) return failed
   const booked: Record<string, number> = {}
   for (const r of (um.data || []) as any[]) if (r.building) booked[str(r.building)] = (booked[str(r.building)] || 0) + (Number(r.net_accom) || 0)
   const rows: BuildingPace[] = ((bm.data || []) as any[]).map(r => ({ building: str(r.scope).replace(/^building:/, ''), budget: Number(r.net_accom) || 0, booked: booked[str(r.scope).replace(/^building:/, '')] || 0 }))
   want.push(...paceCards(rows, month, monthName(month)))
   // The last closed month's net against its budget.
-  const { data: last } = await db.from('rev_pnl_line').select('month').eq('kind', 'actual').order('month', { ascending: false }).limit(1)
+  const { data: last, error: le } = await db.from('rev_pnl_line').select('month').eq('kind', 'actual').order('month', { ascending: false }).limit(1)
+  if (le) return failed
   const lm = str((last as any)?.[0]?.month)
   if (lm) {
     const [act, bud] = await Promise.all([
       db.from('rev_pnl_line').select('account,unit,amount,kind').eq('month', lm).eq('kind', 'actual').limit(2000),
       db.from('rev_pnl_line').select('account,unit,amount,kind').eq('month', lm).eq('kind', 'budget').limit(2000),
     ])
+    if (act.error || bud.error) return failed
     const c = profitCard(lm, monthName(lm), (act.data || []) as any[], (bud.data || []) as any[])
     if (c) want.push(c)
   }
   const r = await apply(b.id, MONEY_PREFIX, want, false)
-  return { made: r.made, closed: r.closed, status: um.error || bm.error ? 'The Revenue App mirror could not be read.' : 'ok' }
+  return { made: r.made, closed: r.closed, status: 'ok' }
 }
 
 // ── Claude suggests areas and sources from the person's role ────────────────────────────────────

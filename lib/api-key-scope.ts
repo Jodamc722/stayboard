@@ -2,7 +2,7 @@
 // plain-node tests load it.
 //   · SCOPE. A key with a feature list reads only those /api/v1 feeds; 'money' adds the dollar fields
 //     (still only when the key's owner may see dollars). A key with no list (null) keeps the original
-//     rule, every feed (Jon, 2026-09-25). An APP key must have a list: it is refused without one.
+//     rule, every feed (Jon, 2026-09-25), except the NAMED_ONLY ones (My Boards). An APP key must have a list.
 //   · RATE. 60 calls a minute per key, per server instance, then 429 with Retry-After. A runaway loop
 //     cannot pull the whole guest list.
 
@@ -32,10 +32,15 @@ export function cleanFeatures(v: unknown): string[] | null {
   return Array.from(new Set(v.map(x => String(x || '').trim()).filter(x => KNOWN.has(x))))
 }
 
+/**
+ * Feeds a key reaches only when they are NAMED on it: a key with no list ("every feed", 2026-09-25) predates them.
+ * My Boards are private boards (Jon 12-11: a key acts as its owner, and writes cards), so no old key gets in by default.
+ */
+export const NAMED_ONLY = ['boards']
 /** May this key read this feed? `me` is always answerable. */
 export function scopeAllows(features: string[] | null | undefined, feature: string): boolean {
   if (feature === 'me') return true
-  if (features == null) return true
+  if (features == null) return !NAMED_ONLY.includes(feature)
   return features.includes(feature)
 }
 
