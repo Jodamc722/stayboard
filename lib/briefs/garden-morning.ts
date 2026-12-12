@@ -91,6 +91,8 @@ export function renderGarden(model: GardenModel, syncAt: string | null = null): 
     + `<p style="margin:10px 0 0;font-size:12.5px;${T.muted}"><b>${c.stayovers}</b> ${c.stayovers === 1 ? 'stayover' : 'stayovers'} in house${c.stayoversSkipped ? ` · ${c.stayoversSkipped} of them skip service today (DND or no HK)` : ''}.</p>`
 
   const oosLines: Line[] = model.oos.map(o => ({ tone: 'none', html: `<b>${esc(o.room)}</b> · ${esc(o.reason)} · <span style="${T.muted}">${o.until === 'no end date' ? 'no end date' : 'until ' + esc(o.until)}</span>` }))
+  // Held for a guest (Adam 12-12): not broken rooms, one line, no names.
+  if (model.held.length) oosLines.push({ tone: 'none', html: `<span style="${T.muted}">Held for a guest, not out of service · ${model.held.map(h => `${esc(h.room)} (until ${esc(h.until)})`).join(', ')}</span>` })
   const tom = model.tomorrow
   const tomHtml = `<p style="margin:6px 0 0;font-size:13px"><b>${tom.arrivals}</b> ${tom.arrivals === 1 ? 'arrival' : 'arrivals'}${tom.rooms.length ? `: ${tom.rooms.map(esc).join(', ')}` : ''}${tom.more ? ` <span style="${T.muted}">+${tom.more} on the board</span>` : ''}</p>`
 
