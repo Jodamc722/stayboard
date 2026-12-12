@@ -26,6 +26,7 @@ import {
 } from './unit-facts-rules'
 import { applyFact, createCheckFor } from './fact-asks'
 import { faqShape, shapeAnswered, shapeQuestions } from './faq-shape'
+import { buildingOf as segBuildingOf, KNOWN_BUILDINGS } from './segments'
 import { onboardingUnits, onboardingLinks, mergeQuirks, isOnboardingId, OB_PREFIX, type OBRecord, type OBUnit } from './onboarding-faq-rules'
 
 const str = (v: any) => (v == null ? '' : String(v)).trim()
@@ -133,6 +134,8 @@ async function inspections(): Promise<Record<string, { day: string; source: stri
   return out
 }
 
+const KNOWN_LABELS = new Set(KNOWN_BUILDINGS.map(b => b.label))
+
 export async function buildFaq(opts: { dryRun?: boolean; by?: string | null } = {}): Promise<{ ok: boolean; ready: boolean; units: number; buildings: number; secrets: number; codeChanges: number; withQuestions: number; error?: string }> {
   const db = supabaseAdmin()
   const now = new Date().toISOString()
@@ -142,7 +145,13 @@ export async function buildFaq(opts: { dryRun?: boolean; by?: string | null } = 
     faqShape(),
   ])
   // REAL BUILDINGS (lib/faq-shape): dim_building's label, else the Guesty building text
-  for (const u of units) if (shape.buildingOf[u.listingId]) u.building = shape.buildingOf[u.listingId]
+  // No dim_unit row yet (new onboarding units): a KNOWN segments building (Icon, Elser...) when the text names
+  // one, so "Icon Brickell · Unit 2510" joins Icon; anything unknown keeps its own Guesty text (Hank 12-12).
+  for (const u of units) {
+    if (shape.buildingOf[u.listingId]) { u.building = shape.buildingOf[u.listingId]; continue }
+    const seg = segBuildingOf(u.building, u.nickname)
+    if (seg && KNOWN_LABELS.has(seg)) u.building = seg
+  }
   const dimOf: Record<string, any> = {}
   for (const d of du) dimOf[str(d.listing_id)] = d
   // What people already wrote stays: quirks on units, quirks/contacts/owners on buildings.
