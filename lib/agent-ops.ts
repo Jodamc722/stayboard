@@ -8,14 +8,14 @@
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 //   guidebook_retag   → lib/guidebook-photo-tags tagPhotos on one book's photos; live replaces sections._photoMeta only (dry: tags, writes nothing)
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
-//   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only (dry: reads it, writes nothing)
+//   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address / rooms (listingRooms beds), onboarding-tagged only (dry: reads it, writes nothing)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_create → Guesty POST /listings (active, no channels) + calendar closed to blockUntil (dry: duplicate check + body, creates nothing)
 // Each row is claimed (queued → running) before it runs, so two runs can never take the same row, and it is never
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, glRoomsKey, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -154,12 +154,13 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const todo = glPatchMismatch(a.patch, l)
     if (!todo.length) return { status: 'done', result: { unchanged: true, nickname: l.nickname } }
     if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, wouldChange: todo, patch: a.patch } }
-    await guestyWrite('/listings/' + a.listingId, a.patch, 'PUT')
+    const { rooms, ...flat } = a.patch
+    await guestyWrite('/listings/' + a.listingId, rooms ? { ...flat, listingRooms: rooms } : flat, 'PUT')
     const now: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
     if (now?._id) await db.from('guesty_listings').upsert([mapListing(now)], { onConflict: 'id' })
     await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch, via: by } }).catch(() => {})
     const still = now?._id ? glPatchMismatch(a.patch, now) : todo
-    return { status: still.length ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), isListed: now?.isListed ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null } }
+    return { status: still.length ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), isListed: now?.isListed ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null, ...(a.patch.rooms ? { rooms: glRoomsKey(now?.listingRooms) } : {}) } }
   }
   if (a.op === 'onboard_link_listing') {
     const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')
@@ -192,16 +193,22 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     if (twin) return { status: 'refused', result: { error: 'an earlier row already created (or may have created) this listing', row: (twin as any).id, listingId: (twin as any).result?.listingId || null } }
     const body = glBody(a)
     if (row.dry) return { status: 'done', result: { dry: true, wouldCreate: body, closeNights: [today, a.blockUntil] } }
-    const { guestyWrite, blockListingNights } = await import('@/lib/guesty')
+    const { guestyGet, guestyWrite, blockListingNights } = await import('@/lib/guesty')
     const made: any = await guestyWrite('/listings', body)
     const listingId = String(made?._id || made?.id || '')
     if (!listingId) return { status: 'unknown', result: { error: 'Guesty answered without a listing id; check Guesty before queuing again' } }
     // Guesty ignores bedrooms/bathrooms on create (12-12: every new listing came back 1 bed / 0 bath); set them again.
-    if (made?.bedrooms !== a.bedrooms || made?.bathrooms !== a.bathrooms) await guestyWrite('/listings/' + listingId, { bedrooms: a.bedrooms, bathrooms: a.bathrooms }, 'PUT').catch(() => null)
+    let sizeNotTaken = false
+    if (made?.bedrooms !== a.bedrooms || made?.bathrooms !== a.bathrooms) {
+      await guestyWrite('/listings/' + listingId, { bedrooms: a.bedrooms, bathrooms: a.bathrooms }, 'PUT').catch(() => null)
+      const back: any = await guestyGet('/listings/' + listingId).catch(() => null)
+      sizeNotTaken = back?.bedrooms !== a.bedrooms || back?.bathrooms !== a.bathrooms
+    }
     await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing', target: listingId, detail: { nickname: a.nickname, via: by } }).catch(() => {})
     try { await blockListingNights(listingId, today, a.blockUntil, 'Onboarding: closed until launch (Lighthouse)', 'Other') }
     catch (e: any) { return { status: 'unknown', result: { listingId, error: 'listing created but the calendar was NOT closed: ' + String(e?.message || e).slice(0, 200) } } }
-    return { status: 'done', result: { listingId, nickname: a.nickname, active: made?.active ?? null, closed: [today, a.blockUntil] } }
+    // Vic 12-12: a size that didn't stick is not 'done'; it needs a guesty_listing_set row.
+    return { status: sizeNotTaken ? 'unknown' : 'done', result: { listingId, nickname: a.nickname, active: made?.active ?? null, closed: [today, a.blockUntil], ...(sizeNotTaken ? { notTaken: ['bedrooms', 'bathrooms'] } : {}) } }
   }
   return { status: 'refused', result: { error: 'unknown op' } }
 }
