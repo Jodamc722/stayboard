@@ -4,6 +4,7 @@
 // built on the verified response shapes (same pattern used for the Guesty integration).
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import { syncBreezewayProperties } from '@/lib/breezeway-property-sync'
 import { breezewayConfigured, getBreezewayToken, bzApi, mapBreezewayTask } from '@/lib/breezeway'
 import { requireVrAdmin } from '@/lib/vr-gate'
 import { bustBoards } from '@/lib/bust'
@@ -75,28 +76,9 @@ export async function POST(req: NextRequest) {
 
     // 4b) SYNC properties into breezeway_properties (Guesty id -> home_id map for task creation).
     if (params.get('sync') === 'properties') {
-      const all: any[] = []
-      for (let page = 1; page <= 12; page++) {
-        const r = await bzApi(`/property?limit=100&page=${page}`)
-        if (!r.ok) return NextResponse.json({ error: `Breezeway ${r.status}: ${r.text.slice(0, 200)}` }, { status: 502 })
-        const arr = asArray(r.data)
-        all.push(...arr)
-        const total = r.data?.total_results ?? r.data?.total ?? null
-        if (arr.length < 100) break
-        if (total && all.length >= total) break
-      }
-      const rows = all.filter((p: any) => p?.id != null).map((p: any) => ({
-        home_id: Number(p.id),
-        reference_property_id: p?.reference_property_id != null ? String(p.reference_property_id) : null,
-        name: p?.name || null,
-        status: p?.status || null,
-        updated_at: new Date().toISOString(),
-      }))
-      const db = supabaseAdmin()
-      const { error } = await db.from('breezeway_properties').upsert(rows, { onConflict: 'home_id' })
-      if (error) return NextResponse.json({ error: `breezeway_properties upsert: ${error.message}. Run migration 009.` }, { status: 200 })
-      const mapped = rows.filter((r: any) => r.reference_property_id).length
-      return NextResponse.json({ ok: true, synced: rows.length, withGuestyId: mapped })
+      const out = await syncBreezewayProperties()
+      if (!out.ok) return NextResponse.json({ error: out.error }, { status: out.status ? 502 : 200 })
+      return NextResponse.json(out)
     }
 
     // 4c) SYNC TASKS: mirror per-property Breezeway tasks into breezeway_tasks_sync.
