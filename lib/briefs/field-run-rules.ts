@@ -29,18 +29,24 @@ export const EXTEND_RE = /\b(extend|extending|extension|stay longer|stay (?:an?|
 /**
  * EXTENSION? (Rustic 14 and 17W 401, 12-11: both guests asked to stay on and the brief listed a normal clean).
  * The reservation ids, among `departing`, whose guest wrote an extension ask in a non-automated message since
- * `since` (ISO). A question mark, not a fact: the ask may have been declined or not booked yet.
+ * `since` (ISO). A question mark, not a fact: the ask may have been declined or not booked yet. `updatedAt`
+ * (reservation id → Guesty lastUpdatedAt) drops asks the reservation was changed after.
  */
-export function extensionAsks(departing: string[], msgs: MsgRow[], since: string): Set<string> {
+export function extensionAsks(departing: string[], msgs: MsgRow[], since: string, updatedAt: Record<string, string> = {}): Set<string> {
   const want = new Set((departing || []).map(String))
   const out = new Set<string>()
+  const last: Record<string, string> = {}
   for (const m of msgs || []) {
     if (!m || !want.has(String(m.reservation_id))) continue
     if (m.is_automated) continue
     if (!/guest/i.test(String(m.sender || ''))) continue
     if (since && String(m.sent_at || '') < since) continue
-    if (EXTEND_RE.test(String(m.body || ''))) out.add(String(m.reservation_id))
+    if (EXTEND_RE.test(String(m.body || ''))) { const id = String(m.reservation_id), at = String(m.sent_at || ''); out.add(id); if (at > (last[id] || '')) last[id] = at }
   }
+  // HANDLED ASKS DROP OUT (Bree 12-12, 17W 401): when the reservation changed AFTER the guest's latest ask, the ask
+  // was dealt with (extended, so today's clean is the real checkout, or declined). Only an ask newer than the
+  // reservation's last update is still an open question.
+  for (const id of Array.from(out)) { const u = String(updatedAt[id] || ''); if (u && last[id] && u > last[id]) out.delete(id) }
   return out
 }
 

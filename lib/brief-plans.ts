@@ -556,6 +556,6 @@ export async function runPlanSends(by = 'brief-plans'): Promise<{ ok: boolean; s
     sent[k] = r.ok ? `sent to ${r.n}` : 'failed: ' + str(r.error).slice(0, 120)
   }
   const failed = Object.values(sent).some(v => v.startsWith('failed'))
-  recordRun({ name: 'brief-plans', ok: !failed, itemCount: Object.values(sent).filter(v => v.startsWith('sent')).length, detail: sent, error: failed ? 'a plan did not send' : null, ms: Date.now() - started })
+  await recordRun({ name: 'brief-plans', ok: !failed, itemCount: Object.values(sent).filter(v => v.startsWith('sent')).length, detail: sent, error: failed ? 'a plan did not send' : null, ms: Date.now() - started })
   return { ok: !failed, sent }
 }

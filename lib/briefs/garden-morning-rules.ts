@@ -19,12 +19,14 @@ export type TurnLine = { room: string; area: string; kind: 'turn' | 'checkout'; 
 export type OosLine = { room: string; reason: string; until: string }
 export type GardenModel = {
   date: string
-  counts: { arrivals: number; departures: number; turns: number; checkouts: number; virtualOut: number; stayovers: number; stayoversSkipped: number; oos: number; noRoom: number }
+  counts: { arrivals: number; departures: number; turns: number; checkouts: number; virtualOut: number; stayovers: number; stayoversSkipped: number; oos: number; held: number; noRoom: number }
   fixFirst: FixLine[]
   turns: TurnLine[]
   /** Checkouts today booked on a virtual room (ported Guesty bookings): Cloudbeds doesn't say which room to clean. First names. */
   virtualOut: string[]
   oos: OosLine[]
+  /** Blocks that hold a room for a guest (an extension, a direct hold): not broken rooms, listed apart. No names. */
+  held: OosLine[]
   tomorrow: { arrivals: number; rooms: string[]; more: number }
 }
 
@@ -43,6 +45,13 @@ export const isBookingHold = (b: { reason?: any; kind?: any }) => {
   // "Lighthouse link · Guesty block …" is a real Guesty block mirrored (Adam, 12-11: 2205 "Emergency out of order").
   if (/^\s*lighthouse link\b/i.test(r)) return !/guesty block/i.test(r)
   return /^\s*(airbnb\d?|vrbo|homeaway|booking(\.com)?|expedia|guesty|hoteltonight|direct)\s*$/i.test(r)
+}
+/** A block that holds a room for a GUEST (Adam 12-12: 1206 "same guest extended his stay through Airbnb", 2206 held
+ *  for a direct guest): not out of service; its own "held for a guest" line. An owner hold stays out of service. */
+export const isGuestHold = (b: { reason?: any; kind?: any }) => {
+  const t = s(b.reason) + ' ' + s(b.kind)
+  if (/\bowner\b/i.test(t)) return false
+  return /\b(guest|extend(?:ed|ing|s)?|extension|held for|hold for|reserved for)\b/i.test(t)
 }
 export const partyOf = (adults: any, children: any) => `${Number(adults) || 0}${Number(children) ? '+' + Number(children) : ''}`
 /** "Dec 20" from YYYY-MM-DD. */
@@ -105,24 +114,39 @@ export function gardenModel(input: {
   for (const id of Array.from(physical)) if (roomName[id]) physByName[roomName[id]] = id
   const twinOf = (id: string): string | null => physical.has(id) ? id : (input.virtualName && input.virtualName[id] && physByName[input.virtualName[id]]) || null
   const roomOf = (r: GRes): string | null => { for (const id of (r.room_ids || [])) { const t = twinOf(s(id)); if (t) return t } return null }
+  /** Every physical room a booking sits on (Adam 12-12: 2108+220 and 203+218 are one reservation, two rooms). */
+  const roomsOf = (r: GRes): string[] => Array.from(new Set((r.room_ids || []).map(id => twinOf(s(id))).filter((x): x is string => !!x)))
+  // Rooms with a checked-in guest tonight (in before today or today, out after today).
+  const inHouseIds = new Set<string>()
+  for (const r of live.filter(x => /checked_in/i.test(s(x.status)) && s(x.check_in) <= today && s(x.check_out) > today)) for (const id of roomsOf(r)) inHouseIds.add(id)
   const onPhysical = (r: GRes) => !!roomOf(r)
 
-  // Out of service today: blocks overlapping today, plus rooms Cloudbeds holds blocked.
+  // Out of service TONIGHT: a block counts when start <= today < end. The end date works like a checkout (Adam 12-12:
+  // 6201's block ends Dec 12 and it has an arrival tonight), so a block ending today has freed the room.
+  const tonight = (b: GBlock) => (!b.start_date || s(b.start_date) <= today) && (!b.end_date || s(b.end_date) > today)
   const oosBy: Record<string, OosLine> = {}
+  const heldBy: Record<string, OosLine> = {}
   const holdIds = new Set<string>()
   for (const b of blocks || []) {
-    if (isBookingHold(b)) { if ((!b.start_date || s(b.start_date) <= today) && (!b.end_date || s(b.end_date) >= today)) for (const id of (b.room_ids || [])) holdIds.add(s(id)); continue }
-    if (b.start_date && s(b.start_date) > today) continue
-    if (b.end_date && s(b.end_date) < today) continue
+    if (isBookingHold(b)) { if (tonight(b)) for (const id of (b.room_ids || [])) holdIds.add(s(id)); continue }
+    if (!tonight(b)) continue
+    const guestHold = isGuestHold(b)
     for (const id of (b.room_ids || [])) {
       if (!physical.has(s(id))) continue
       const until = b.end_date ? mdy(s(b.end_date)) : 'no end date'
+      if (guestHold) { holdIds.add(s(id)); if (!heldBy[s(id)]) heldBy[s(id)] = { room: roomName[s(id)] || s(id), reason: 'held for a guest', until }; continue }
       if (!oosBy[s(id)]) oosBy[s(id)] = { room: roomName[s(id)] || s(id), reason: oosCategory(b.reason, b.kind), until }
     }
   }
   // A room Cloudbeds flags blocked only because a booking hold sits on it is not out of service either.
   for (const id of input.extraOos || []) if (physical.has(s(id)) && !oosBy[s(id)] && !holdIds.has(s(id))) oosBy[s(id)] = { room: roomName[s(id)] || s(id), reason: 'blocked', until: 'no end date' }
+  // A blocked room with a guest checked in is a CONFLICT, not out of service (Adam/Bree 12-12, 203: guest in 203+218,
+  // 203 blocked "shower not working"). Said once, under Check room, with the block's category; never in Out of service.
+  const vacNames = new Set((input.vacantCheckedIn || []).filter(Boolean).map(s))
+  const conflicts: OosLine[] = []
+  for (const [id, o] of Object.entries(oosBy)) if (inHouseIds.has(id) || vacNames.has(o.room)) { conflicts.push(o); delete oosBy[id] }
   const oos = Object.values(oosBy).sort((a, b) => roomCmp(a.room, b.room))
+  const held = Object.entries(heldBy).filter(([id]) => !oosBy[id] && !inHouseIds.has(id)).map(([, h]) => h).sort((a, b) => roomCmp(a.room, b.room))
   const oosIds = new Set(Object.keys(oosBy))
 
   // Fix first.
@@ -139,7 +163,10 @@ export function gardenModel(input: {
   }
 
   // A checked-in guest in a room Cloudbeds shows vacant (Adam, 12-11): a missed status or a guest in the wrong room.
-  const vac = Array.from(new Set((input.vacantCheckedIn || []).filter(Boolean))).sort(roomCmp)
+  // A blocked room with a guest in it: one Check room line each (Bree 12-12: 203 sat in Out of service AND check room).
+  for (const c of conflicts.sort((a, b) => roomCmp(a.room, b.room))) fixFirst.push({ kind: 'vacant', room: c.room, fact: `guest checked in, but the room is blocked (${c.reason}, until ${c.until})${vacNames.has(c.room) ? ' and shows vacant' : ''}`, next: 'Confirm where the guest is, then clear the block or move the guest in Cloudbeds.' })
+  const conflictNames = new Set(conflicts.map(c => c.room))
+  const vac = Array.from(vacNames).filter(x => !conflictNames.has(x)).sort(roomCmp)
   if (vac.length) fixFirst.push({ kind: 'vacant', room: vac.join(', '), fact: 'guest checked in but the room shows vacant in Cloudbeds', next: 'Confirm the guest is in this room and fix the status.' })
 
   // Turns today: same-day turns first, then checkouts with no arrival. Grouped by floor in the renderer.
@@ -172,9 +199,9 @@ export function gardenModel(input: {
   // Stayovers: hkPlan's physical rows, plus guests in house on a virtual room (Airbnb stays ported from Guesty,
   // Adam 12-11) whose physical twin has no other work today. Skipped stayovers stay in the count.
   const stayRooms = new Set(rows.filter(r => r.type === 'stayover').map(r => r.roomId))
-  for (const r of live.filter(x => s(x.check_in) < today && s(x.check_out) > today && /checked_in/i.test(s(x.status)) && isVirtualOnly(x))) {
-    const id = roomOf(r)!
-    if (!byRoomId[id]) stayRooms.add(id)
+  // Every room of an in-house booking counts (multi-room stays, and a blocked room a guest is in: Adam 12-12).
+  for (const r of live.filter(x => s(x.check_in) < today && s(x.check_out) > today && /checked_in/i.test(s(x.status)))) {
+    for (const id of roomsOf(r)) if (!byRoomId[id]) stayRooms.add(id)
   }
   const stayovers = stayRooms.size
   const arrivalsRoomed = allRows.filter(r => !!r.in).length
@@ -190,8 +217,8 @@ export function gardenModel(input: {
 
   return {
     date: today,
-    counts: { arrivals: arrivalsRoomed + noRoomToday.length, departures: nTurn + nOut + virtualOut.length, turns: nTurn, checkouts: nOut, virtualOut: virtualOut.length, stayovers, stayoversSkipped: input.stayoverSkipped || 0, oos: oos.length, noRoom: noRoomToday.length },
-    fixFirst, turns, virtualOut, oos,
+    counts: { arrivals: arrivalsRoomed + noRoomToday.length, departures: nTurn + nOut + virtualOut.length, turns: nTurn, checkouts: nOut, virtualOut: virtualOut.length, stayovers, stayoversSkipped: input.stayoverSkipped || 0, oos: oos.length, held: held.length, noRoom: noRoomToday.length },
+    fixFirst, turns, virtualOut, oos, held,
     tomorrow: { arrivals: tomTotal, rooms: tomIn.slice(0, 5), more: Math.max(0, tomTotal - Math.min(5, tomIn.length)) },
   }
 }

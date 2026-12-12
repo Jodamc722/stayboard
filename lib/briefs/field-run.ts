@@ -97,10 +97,12 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // that runs past today means the clean is not a turnover to push (Arya 1012/2, guest to Dec 20); a guest
   // checking out today who asked to stay longer gets an "extension?" tag (Rustic 14, 17W 401).
   const cleanLidList = Array.from(new Set(cleans.map(c => str(c.lid)).filter(Boolean)))
-  const stays: any[] = cleanLidList.length ? await Promise.resolve(supabaseAdmin().from('guesty_reservations').select('id,listing_id,check_in,check_out,status').in('listing_id', cleanLidList).lte('check_in', today).gte('check_out', today).limit(500)).then(r => (r.data || []) as any[]).catch(() => [] as any[]) : []
+  const stays: any[] = cleanLidList.length ? await Promise.resolve(supabaseAdmin().from('guesty_reservations').select('id,listing_id,check_in,check_out,status,updated:raw->>lastUpdatedAt').in('listing_id', cleanLidList).lte('check_in', today).gte('check_out', today).limit(500)).then(r => (r.data || []) as any[]).catch(() => [] as any[]) : []
   const stayUntil = inHouseUntil(stays, today)
   const departingRes: Record<string, string> = {}
   for (const r of stays) if (str(r.check_out).slice(0, 10) === today && /^(confirmed|checked_in)$/i.test(str(r.status))) departingRes[str(r.id)] = str(r.listing_id)
+  const resUpdated: Record<string, string> = {}
+  for (const r of stays) if (r.updated) resUpdated[str(r.id)] = str(r.updated)
   const extensionLids = new Set<string>()
   if (Object.keys(departingRes).length) {
     const convs: any[] = await Promise.resolve(supabaseAdmin().from('guesty_conversations').select('id,reservation_id').in('reservation_id', Object.keys(departingRes))).then(r => (r.data || []) as any[]).catch(() => [] as any[])
@@ -108,7 +110,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     for (const c of convs) resOfConv[str(c.id)] = str(c.reservation_id)
     const since = daysBefore(today, 3) + 'T00:00:00Z'
     const msgs: any[] = convs.length ? await Promise.resolve(supabaseAdmin().from('guesty_messages').select('conversation_id,sender,body,sent_at,is_automated').in('conversation_id', Object.keys(resOfConv)).gte('sent_at', since).limit(1000)).then(r => (r.data || []) as any[]).catch(() => [] as any[]) : []
-    const asks = extensionAsks(Object.keys(departingRes), msgs.map(m => ({ ...m, reservation_id: resOfConv[str(m.conversation_id)] || '' })), since)
+    const asks = extensionAsks(Object.keys(departingRes), msgs.map(m => ({ ...m, reservation_id: resOfConv[str(m.conversation_id)] || '' })), since, resUpdated)
     asks.forEach(id => { if (departingRes[id]) extensionLids.add(departingRes[id]) })
   }
   for (const lid of Array.from(extensionLids)) if (!cleanLidList.includes(lid)) extensionLids.delete(lid)
