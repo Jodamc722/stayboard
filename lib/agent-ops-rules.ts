@@ -49,7 +49,8 @@ export function glBody(a: GlArgs) {
 /** Which unit of an onboarding record gets the listing, and what was there before. Pure: the runner saves. */
 export function linkUnit(r: { attach?: { listingId?: string }; home?: { listingId?: string } | null; more?: { uid?: string; listingId?: string }[] }, unit: string, listingId: string, replace: boolean):
   { ok: true; was: string } | { ok: false; error: string } {
-  const target: any = unit === 'main' ? r.home : (r.more || []).find(h => h.uid === unit)
+  // A record whose owner hasn't filled in the home yet has no first unit: the link's own listing (attach) is enough.
+  const target: any = unit === 'main' ? (r.home || (r.attach ? {} : null)) : (r.more || []).find(h => h.uid === unit)
   if (!target) return { ok: false, error: unit === 'main' ? 'record has no first unit' : 'no unit with that uid' }
   const was = String((unit === 'main' ? (target.listingId || r.attach?.listingId) : target.listingId) || '')
   if (was && was !== listingId && !replace) return { ok: false, error: 'unit already has a different listing; queue with replace to change it' }
