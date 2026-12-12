@@ -11,6 +11,7 @@ import { bustBoards } from '@/lib/bust'
 import { isTaskDone, isTaskGone } from '@/lib/task-categories'
 // Pure (no imports) — the matcher and the refusal sentence; the list itself is read lazily below.
 import { neverAssignMessage } from '@/lib/never-assign-match'
+import { isGuestRequest } from '@/lib/task-types'
 
 const AUTH = process.env.BREEZEWAY_AUTH_URL || 'https://api.breezeway.io/public/auth/v1'
 const BASE = process.env.BREEZEWAY_BASE_URL || 'https://api.breezeway.io/public/inventory/v1'
@@ -303,11 +304,12 @@ export async function createBreezewayTask(body: Record<string, any>): Promise<{ 
   // TASK TYPE AND DEADLINE (lib/task-types; Jon 2026-12-11, Gus's audit): a reactive maintenance task is Safety, Guest,
   // Repair or Cosmetic; it carries "Type: … · due …" and, over Breezeway's default priority only, the type's priority.
   // Never blocks the create.
-  if (isMaintenanceDept(body?.type_department)) {
+  // Guest requests in any department (Gus + Hazel 12-12) are typed too, and never scheduled after the guest's checkout.
+  if (isMaintenanceDept(body?.type_department) || isGuestRequest(body || {})) {
     try {
       const { typeStamp } = await import('@/lib/task-type-stamp')
       const st = await typeStamp(body)
-      if (st) body = { ...body, description: st.description, ...(st.type_priority ? { type_priority: st.type_priority } : {}) }
+      if (st) body = { ...body, description: st.description, ...(st.type_priority ? { type_priority: st.type_priority } : {}), ...(st.scheduled_date ? { scheduled_date: st.scheduled_date } : {}) }
     } catch { /* the task matters more than the stamp */ }
   }
   let r = await bzApi('/task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
