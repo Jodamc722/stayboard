@@ -23,6 +23,9 @@ const LIVE_URL = '/api/command/bulletin/live'
 const FORECAST_URL = '/api/command/bulletin/forecast'
 /** v2 A2: big dates (% booked), team KPIs, #everybody. Team-safe: no dollars, no people. */
 const EXTRAS_URL = '/api/command/bulletin/extras'
+/** v2 B2: leaders only (403 for anyone else), never fetched on the TV. */
+const INACTIVITY_URL = '/api/command/bulletin/inactivity'
+type Inactivity = { ok: boolean; homebaseOk: boolean; flags: { kind: 'idle' | 'long' | 'noclock'; line: string; minutes: number; market: string | null }[]; crews: { market: string; active: number; total: number }[] }
 const wall = (s: any, max: number) => String(cleanText(String(s || '').slice(0, max)) || '')
 
 type BigRate = { start: string; rate: number | null; multiple: number | null; revenue: number }
@@ -55,17 +58,19 @@ function useSaverData(mode: SaverMode, tv?: boolean) {
   const [live, setLive] = useState<Live | null>(null)
   const [fc, setFc] = useState<Forecast | null>(null)
   const [ex, setEx] = useState<Extras | null>(null)
+  const [ia, setIa] = useState<Inactivity | null>(null)
   const [err, setErr] = useState(false)
   useEffect(() => {
     let stop = false
     const load = async () => {
       try {
-        const [a, c, l, f, x] = await Promise.all([
+        const [a, c, l, f, x, y] = await Promise.all([
           fetch(TODAY_URL, { cache: 'no-store' }).then(r => r.json()).catch(() => null),
           fetch(BOARD_URL, { cache: 'no-store' }).then(r => r.json()).catch(() => null),
           mode === 'leader' ? fetch(LIVE_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null),
           mode === 'leader' && !tv ? fetch(FORECAST_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null),
           fetch(EXTRAS_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
+          mode === 'leader' && !tv ? fetch(INACTIVITY_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null),
         ])
         if (stop) return
         if (a?.ok) setT(a); setErr(!a?.ok)
@@ -73,13 +78,14 @@ function useSaverData(mode: SaverMode, tv?: boolean) {
         if (l?.ok) setLive(l)
         setFc(f?.ok && f.booked != null ? f : null)
         if (x?.ok) setEx(x)
+        setIa(y?.ok ? y : null)
       } catch { if (!stop) setErr(true) }
     }
     load()
     const id = setInterval(load, 60_000)
     return () => { stop = true; clearInterval(id) }
   }, [mode, tv])
-  return { t, b, live, fc, ex, err }
+  return { t, b, live, fc, ex, ia, err }
 }
 
 function useWakeLock() {
@@ -102,7 +108,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
   /** /bulletin/live and /bulletin/tv: nothing to return to; a click toggles fullscreen instead. */
   standalone?: boolean
 }) {
-  const { t, b, live, fc, ex, err } = useSaverData(mode, tv)
+  const { t, b, live, fc, ex, ia, err } = useSaverData(mode, tv)
   useWakeLock()
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(id) }, [])
@@ -140,6 +146,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
     hasLive: !!live, arrivalsBeforeClean: arrivals.length, staff: live?.people.rows.length || 0,
     hasForecast: !!fc, reviews: t?.reviewScene?.n || 0, monthBirthdays: t?.birthdaysMonth?.length || 0,
     bigDates: ex?.bigDates.dates.length || 0, kpis: ex?.kpis.length || 0, everybody: ex?.everybody.length || 0,
+    inactivity: ia?.flags.length || 0,
   }, { tv })
   const [i, setI] = useState(0)
   const n = scenes.length
@@ -249,6 +256,24 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
             </div>
             <div style={{ fontSize: 25, color: FAINT }}>Only you see this scene. It never shows on the office TV.</div>
           </div>
+        </div>
+      }
+      case 'inactivity': {
+        // Leaders only, never the TV. Neutral wording from lib/saver-inactivity-rules: the fact and the time.
+        if (!ia || !ia.flags.length) return null
+        const fl = ia.flags.slice(0, 6)
+        const big = fl.length <= 3
+        const label: Record<string, string> = { idle: 'No task activity', long: 'Task running long', noclock: 'Not clocked in yet' }
+        return <div style={{ display: 'flex', flexDirection: 'column', gap: big ? 40 : 26, justifyContent: 'center', height: '100%' }}>
+          <div style={{ display: 'flex', gap: 48, alignItems: 'baseline' }}>
+            <Kicker>Worth a check-in</Kicker><span style={{ flex: 1 }} />
+            {ia.crews.map(c => <span key={c.market} style={{ fontSize: 29, color: SOFT }} className="tabular-nums">{wall(c.market, 20)}: <b style={{ fontWeight: 600, color: INK }}>{c.active}</b> of {c.total} active in the last 30 min</span>)}
+          </div>
+          {fl.map((f, k) => <div key={k} style={{ display: 'flex', gap: 36, alignItems: 'baseline', borderTop: '1px solid ' + LINE, paddingTop: big ? 26 : 18 }}>
+            <span style={{ width: 360, flexShrink: 0, fontSize: big ? 31 : 27, color: f.kind === 'noclock' ? MUTED : SAND }}>{label[f.kind]}</span>
+            <span style={{ fontSize: big ? 40 : 32, lineHeight: 1.3, color: TEXT }}>{wall(f.line, 200)}</span>
+          </div>)}
+          <div style={{ fontSize: 25, color: FAINT }}>Only clocked-in people are messaged (you and their supervisor). “Not clocked in yet” stays on this board.</div>
         </div>
       }
       case 'bigdates': {
