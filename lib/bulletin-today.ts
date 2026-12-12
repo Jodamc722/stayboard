@@ -223,6 +223,22 @@ export function birthdaysSoon(people: Person[], today: string, days = 6): { name
   return out.sort((a, b) => a.inDays - b.inDays)
 }
 
+/** Everyone with a birthday this calendar month (day and month only, never a year), in day order (v2, 12-11). */
+export function birthdaysMonth(people: Person[], today: string): { name: string; md: string; day: number; today: boolean }[] {
+  const out: { name: string; md: string; day: number; today: boolean }[] = []
+  const show = displayNames(people)
+  const mNow = Number(today.slice(5, 7)), dNow = Number(today.slice(8, 10))
+  for (const p of people) {
+    if (p.active === false || !p.birthday) continue
+    const m = String(p.birthday).match(/(\d{1,2})[-/](\d{1,2})$/) || String(p.birthday).match(/^\d{4}-(\d{2})-(\d{2})/)
+    if (!m) continue
+    const mm = Number(m[1]), dd = Number(m[2])
+    if (mm !== mNow || !(dd >= 1 && dd <= 31)) continue
+    out.push({ name: show(p.name), md: String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0'), day: dd, today: dd === dNow })
+  }
+  return out.sort((a, b) => a.day - b.day || a.name.localeCompare(b.name))
+}
+
 export const TIPS: Bi[] = [
   { en: 'Greet every guest by name when you can. It is the first thing they remember.', es: 'Saluda a cada huésped por su nombre cuando puedas. Es lo primero que recuerdan.' },
   { en: 'Before you leave a unit, stand at the door and look at it like a guest walking in.', es: 'Antes de salir de una unidad, párate en la puerta y mírala como un huésped que entra.' },

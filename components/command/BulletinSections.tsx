@@ -24,6 +24,9 @@ export type TodayRes = {
   needs: Hand[]
   hires: { name: string; since: string }[]
   birthdays: { name: string; md: string; inDays: number }[]
+  /** v2 screensaver: the whole month's birthdays and the reviews board (absent on an older cached read). */
+  birthdaysMonth?: { name: string; md: string; day: number; today: boolean }[]
+  reviewScene?: { avg: number; n: number; buildings: { name: string; avg: number; n: number }[]; quote: { text: string; guest: string; building: string } | null } | null
   tip: Bi
   photos?: Record<string, string>
 }

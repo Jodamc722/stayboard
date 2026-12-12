@@ -18,9 +18,11 @@ import { pageRows } from '@/lib/db-page'
 import { ratingToStars } from '@/lib/optimize-score'
 import { DOC_BUCKET } from '@/lib/team-portal'
 import { cleanText } from '@/lib/api-v1-text'
+import { noCodes } from '@/lib/briefs/field-recap'
+import { reviewBoard, buildingWord, type ReviewIn } from '@/lib/bulletin-saver'
 import {
   type TaskRow, type UnitDay, cleansToday, byBuilding, winsOf, firstNameIndex, namedIn, topCleaners, cleanQuote, guestFirst,
-  needsAHand, newHires, birthdaysSoon, tipFor, freshness, isDone, isDeleted, reviewsLive, answeredToday, etStartMs,
+  needsAHand, newHires, birthdaysSoon, birthdaysMonth, tipFor, freshness, isDone, isDeleted, reviewsLive, answeredToday, etStartMs,
 } from '@/lib/bulletin-today'
 
 export const dynamic = 'force-dynamic'
@@ -42,7 +44,7 @@ async function build(today: string) {
   const d7 = iso(now - 7 * DAY), d14 = iso(now - 14 * DAY), d21 = iso(now - 21 * DAY), d30 = iso(now - 30 * DAY)
   const safe = <T,>(p: PromiseLike<T>, fb: T) => Promise.resolve(p).then(r => r, () => fb)
   const t0 = etStartMs(today)
-  const [unitsR, todayR, weekR, openR, fixedR, revR, staffR, peopleR, runsR, gssR, convR, newestR] = await Promise.all([
+  const [unitsR, todayR, weekR, openR, fixedR, revR, staffR, peopleR, runsR, gssR, convR, newestR, revGR] = await Promise.all([
     safe(sb.from('fact_unit_day').select('listing_id,building_id,is_arrival,is_departure').eq('day', today).limit(2000), { data: [] }),
     safe(sb.from('breezeway_tasks_sync').select('id,reference_property_id,name,type_department,status,started_at,finished_at,total_minutes,assignees').eq('scheduled_date', today).limit(1000), { data: [] }),
     safe(pageRows<any>((a, b) => sb.from('breezeway_tasks_sync').select('id,name,type_department,status,started_at,finished_at,total_minutes,assignees').gte('finished_at', d14).order('id').range(a, b), 8), { rows: [] } as any),
@@ -55,6 +57,8 @@ async function build(today: string) {
     safe(sb.from('guesty_sync_status').select('entity,last_sync_at').in('entity', ['reservations', 'reviews']), { data: [] }),
     safe(sb.from('conversation_response').select('last_guest_at,last_host_at,last_responder,awaiting').gte('last_guest_at', iso(t0)).limit(3000), { data: [] }),
     safe(sb.from('guesty_reviews').select('created_at').order('created_at', { ascending: false }).limit(1), { data: [] }),
+    // v2 reviews scene: bucketed by the date Guesty says the review was written (raw.createdAtGuesty), not created_at
+    safe(pageRows<any>((a, b) => sb.from('guesty_reviews').select('id,listing_id,rating,content,guest_name,cg:raw->>createdAtGuesty').eq('excluded_from_score', false).is('removed_at', null).gte('raw->>createdAtGuesty', d30).order('id').range(a, b), 4), { rows: [] } as any),
   ])
 
   const units: UnitDay[] = ((unitsR.data || []) as any[]).map(u => ({ listing: String(u.listing_id), building: String(u.building_id || 'unassigned'), arrival: !!u.is_arrival, departure: !!u.is_departure }))
@@ -98,6 +102,31 @@ async function build(today: string) {
     for (const c of namedIn(String(r.content || ''), idx)) if (named.length < 8 && !named.some(n => n.who === c.who && n.unit === unit)) named.push({ who: c.who, unit, quote: wall(r.content, 140) })
   }
 
+  // v2 reviews scene (spec PR A item 4): 30-day average by Guesty's own date, buildings with 8+ reviews, one fresh 5★ quote.
+  // Gated like every review number: nothing shows unless the newest review (by Guesty's date) is under 3 days old.
+  const revG = ((revGR?.rows || []) as any[]).map(r => ({ ...r, stars: ratingToStars(Number(r.rating)), atMs: Date.parse(String(r.cg || '')) })).filter(r => r.stars != null && Number.isFinite(r.atMs))
+  const newestG = revG.reduce((m, r) => Math.max(m, r.atMs), 0)
+  let reviewScene: null | { avg: number; n: number; buildings: { name: string; avg: number; n: number }[]; quote: { text: string; guest: string; building: string } | null } = null
+  if (newestG && reviewsLive(new Date(newestG).toISOString(), now)) {
+    const ids = Array.from(new Set(revG.map(r => String(r.listing_id)))).slice(0, 600)
+    const bld: Record<string, string> = {}
+    for (let k = 0; k < ids.length; k += 200) {
+      const { data } = await safe(sb.from('guesty_listings').select('id,building').in('id', ids.slice(k, k + 200)), { data: [] } as any)
+      for (const l of (data || []) as any[]) bld[String(l.id)] = buildingWord(l.building)
+    }
+    const board = reviewBoard(revG.map((r): ReviewIn => ({ stars: r.stars, at: r.atMs, building: bld[String(r.listing_id)] || '' })), now)
+    if (board) {
+      const fresh = revG.filter(r => r.stars >= 4.8 && r.atMs >= now - 14 * DAY && String(r.content || '').trim().length >= 30).sort((a, b) => b.atMs - a.atMs)
+      let quote: { text: string; guest: string; building: string } | null = null
+      for (const r of fresh) {
+        // Vic 12-11: the TV is the widest audience, so the door-code mask too (same as crewClean).
+        const text = noCodes(String(cleanText(cleanQuote(r.content, 220)) || ''))
+        if (text) { quote = { text, guest: guestFirst(r.guest_name), building: bld[String(r.listing_id)] || '' }; break }
+      }
+      reviewScene = { ...board, quote }
+    }
+  }
+
   // glitches
   const open = (openR.data || []) as any[]
   const fixed = ((fixedR.data || []) as any[]).filter(g => g.closed_at && !g.closed_at_estimated)
@@ -115,6 +144,7 @@ async function build(today: string) {
   const people = ((peopleR.data || []) as any[]).filter(p => p.name)
   const hires = newHires(people, today, 14)
   const bdays = birthdaysSoon(people, today, 6)
+  const bdaysMonth = birthdaysMonth(people, today)
   const photoPaths: Record<string, string> = {}
   for (const p of people) if (p.photo_path && p.active !== false) photoPaths[String(p.name).trim().toLowerCase()] = String(p.photo_path)
 
@@ -136,12 +166,12 @@ async function build(today: string) {
     named, top: topCleaners(thisWeek, staff, 3),
     love,
     needs: needsAHand({ arrivalsNotClean: notClean, inspectionsLeft, oldIssues }),
-    hires, birthdays: bdays, tip: tipFor(today), photoPaths,
+    hires, birthdays: bdays, birthdaysMonth: bdaysMonth, reviewScene, tip: tipFor(today), photoPaths,
   }
 }
 
 const STALE_MS = 15 * 60_000
-const cached = unstable_cache(async (day: string) => build(day), ['bulletin-today-v1'], { revalidate: 300 })
+const cached = unstable_cache(async (day: string) => build(day), ['bulletin-today-v2'], { revalidate: 300 })
 
 // photos are signed per request (6h links), outside the shared cache
 async function sign(paths: string[]): Promise<Record<string, string>> {

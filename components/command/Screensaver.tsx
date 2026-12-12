@@ -12,15 +12,18 @@
 // Colours: emerald = good or working, blue = available or phones, amber = waiting or not in.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { TODAY_URL, type TodayRes } from './BulletinSections'
-import { scenesFor, driftAt, clockParts, ringPct, SCENE_LABEL, keyAction, swipeAction, stepIndex, shouldAdvance, last4, HOLD_AFTER_MOVE_MS, CONTROLS_FADE_MS, type SaverMode, type SceneKey } from '@/lib/bulletin-saver'
+import { scenesFor, driftAt, clockParts, ringPct, shortUsd, SCENE_LABEL, keyAction, swipeAction, stepIndex, shouldAdvance, last4, HOLD_AFTER_MOVE_MS, CONTROLS_FADE_MS, type SaverMode, type SceneKey } from '@/lib/bulletin-saver'
 import { taskTime } from '@/lib/bulletin-live'
 import { changeText, greeting } from '@/lib/bulletin-today'
 import { cleanText } from '@/lib/api-v1-text'
 
 const BOARD_URL = '/api/command/bulletin'
 const LIVE_URL = '/api/command/bulletin/live'
+/** Owner only: every other login gets a 403 and the scene never appears. */
+const FORECAST_URL = '/api/command/bulletin/forecast'
 const wall = (s: any, max: number) => String(cleanText(String(s || '').slice(0, max)) || '')
 
+type Forecast = { ok: boolean; month: string; booked: number | null; budget: number | null; pct: number | null }
 type Board = { posts?: { id: string; kind: string; title?: string; body?: string; review?: { text: string; guest: string; unit: string } }[]; quote?: { q: string; a: string } }
 type Live = {
   ok: boolean; asOf: string; live: { tone: 'green' | 'amber'; old: string[] }
@@ -33,34 +36,38 @@ type Live = {
 const mins = (m: number | null | undefined) => m == null ? '–' : m < 60 ? m + 'm' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm'
 const secs = (s: number | null | undefined) => s == null ? '–' : Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0')
 const hm = (iso?: string | null) => { if (!iso) return '–'; try { return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }).format(new Date(iso)) } catch { return '–' } }
+const monthLabel = (ymd: string) => { try { return new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' }).format(new Date(ymd.slice(0, 7) + '-15T12:00:00Z')) } catch { return 'This month' } }
 const hourET = () => { try { return Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/New_York' }).format(new Date())) } catch { return 9 } }
 
 /** The data reads, refreshed every minute while showing. Live only for leaders (the API refuses anyone else). */
-function useSaverData(mode: SaverMode) {
+function useSaverData(mode: SaverMode, tv?: boolean) {
   const [t, setT] = useState<TodayRes | null>(null)
   const [b, setB] = useState<Board | null>(null)
   const [live, setLive] = useState<Live | null>(null)
+  const [fc, setFc] = useState<Forecast | null>(null)
   const [err, setErr] = useState(false)
   useEffect(() => {
     let stop = false
     const load = async () => {
       try {
-        const [a, c, l] = await Promise.all([
+        const [a, c, l, f] = await Promise.all([
           fetch(TODAY_URL, { cache: 'no-store' }).then(r => r.json()).catch(() => null),
           fetch(BOARD_URL, { cache: 'no-store' }).then(r => r.json()).catch(() => null),
           mode === 'leader' ? fetch(LIVE_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null),
+          mode === 'leader' && !tv ? fetch(FORECAST_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null),
         ])
         if (stop) return
         if (a?.ok) setT(a); setErr(!a?.ok)
         if (c && c.ok !== false) setB(c)
         if (l?.ok) setLive(l)
+        setFc(f?.ok && f.booked != null ? f : null)
       } catch { if (!stop) setErr(true) }
     }
     load()
     const id = setInterval(load, 60_000)
     return () => { stop = true; clearInterval(id) }
-  }, [mode])
-  return { t, b, live, err }
+  }, [mode, tv])
+  return { t, b, live, fc, err }
 }
 
 function useWakeLock() {
@@ -83,7 +90,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
   /** /bulletin/live and /bulletin/tv: nothing to return to; a click toggles fullscreen instead. */
   standalone?: boolean
 }) {
-  const { t, b, live, err } = useSaverData(mode)
+  const { t, b, live, fc, err } = useSaverData(mode, tv)
   useWakeLock()
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(id) }, [])
@@ -116,7 +123,8 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
     hasToday: !!t, buildings: t?.buildings.length || 0, wins: t?.wins.length || 0, named: t?.named.length || 0, top: t?.top.length || 0, love: t?.love.length || 0,
     hires: t?.hires.length || 0, birthdays: t?.birthdays.length || 0, hasTip: !!t?.tip, hasQuote: !!quote, posts: posts.length,
     hasLive: !!live, arrivalsBeforeClean: arrivals.length, staff: live?.people.rows.length || 0,
-  })
+    hasForecast: !!fc, reviews: t?.reviewScene?.n || 0, monthBirthdays: t?.birthdaysMonth?.length || 0,
+  }, { tv })
   const [i, setI] = useState(0)
   const n = scenes.length
   const cur = n ? i % n : 0
@@ -187,8 +195,8 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
         const blds = t.buildings.filter(x => x.cleansDue > 0).slice(0, 6)
         return <div style={{ display: 'flex', gap: 96, alignItems: 'center', height: '100%' }}>
           <Ring pct={ringPct(t.band.cleans.done, t.band.cleans.due)} color={EMERALD} size={460} inner={380}>
-            <div style={{ ...SERIF, fontSize: 115, lineHeight: 1, fontWeight: 600 }}>{t.band.cleans.done}<span style={{ fontSize: 56, color: MUTED }}> / {t.band.cleans.due}</span></div>
-            <div style={{ fontSize: 22, color: MUTED }}>cleans done today</div>
+            <div style={{ ...SERIF, fontSize: 115, lineHeight: 1 }}>{t.band.cleans.done}<span style={{ fontSize: 56, color: MUTED }}> / {t.band.cleans.due}</span></div>
+            <div style={{ fontSize: 31, color: MUTED }}>cleans done today</div>
           </Ring>
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 44, minWidth: 0 }}>
             <div style={{ ...SERIF, fontSize: 64, lineHeight: 1.1 }}>{g.en}<br /><span style={{ color: MUTED, fontSize: 44 }}>{g.es}</span></div>
@@ -203,22 +211,67 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
           </div>
         </div>
       }
+      case 'forecast': {
+        // JON ONLY: the data comes from an owner-only API (403 for anyone else) and the scene is never on the TV.
+        if (!fc || fc.booked == null) return null
+        const pct = fc.pct
+        const monthName = (() => { try { return new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' }).format(new Date(fc.month + '-15T12:00:00Z')) } catch { return 'This month' } })()
+        return <div style={{ display: 'flex', gap: 96, alignItems: 'center', height: '100%' }}>
+          <Ring pct={Math.min(100, pct ?? 0)} color={pct != null && pct >= 100 ? EMERALD : SAND} size={460} inner={380}>
+            <div style={{ ...SERIF, fontSize: 104, lineHeight: 1 }} className="tabular-nums">{pct == null ? '–' : pct + '%'}</div>
+            <div style={{ fontSize: 31, color: MUTED }}>of budget booked</div>
+          </Ring>
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 48, minWidth: 0 }}>
+            <div style={{ ...SERIF, fontSize: 64, lineHeight: 1.1 }}>{monthName}<br /><span style={{ color: MUTED, fontSize: 40 }}>room revenue on the books</span></div>
+            <div style={{ display: 'flex', gap: 96 }}>
+              <Stat v={shortUsd(fc.booked)} l="booked" />
+              <Stat v={shortUsd(fc.budget)} l="budget" color={SOFT} />
+              {fc.budget != null && fc.booked < fc.budget ? <Stat v={shortUsd(fc.budget - fc.booked)} l="to go" color={AMBER} /> : null}
+            </div>
+            <div style={{ fontSize: 25, color: FAINT }}>Only you see this scene. It never shows on the office TV.</div>
+          </div>
+        </div>
+      }
+      case 'reviews': {
+        const rv = t?.reviewScene
+        if (!rv) return null
+        return <div style={{ display: 'flex', gap: 96, alignItems: 'center', height: '100%' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18, flexShrink: 0 }}>
+            <Kicker>Last 30 days · Últimos 30 días</Kicker>
+            <div style={{ ...SERIF, fontSize: 200, lineHeight: 1 }} className="tabular-nums">{rv.avg.toFixed(2)}</div>
+            <div style={{ fontSize: 31, color: MUTED }}>average from {rv.n} guest reviews</div>
+          </div>
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 40, borderLeft: '1px solid ' + LINE, paddingLeft: 72, minWidth: 0 }}>
+            {rv.buildings.length > 0 && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: '22px 64px' }}>
+              {rv.buildings.map(x => <div key={x.name} style={{ display: 'flex', alignItems: 'baseline', gap: 16, fontSize: 31 }}>
+                <span style={{ fontWeight: 600 }}>{wall(x.name, 24)}</span><span style={{ flex: 1 }} />
+                <span style={{ ...SERIF, fontSize: 44 }} className="tabular-nums">{x.avg.toFixed(2)}</span>
+                <span style={{ fontSize: 25, color: MUTED, width: 70, textAlign: 'right' }}>{x.n}</span>
+              </div>)}
+            </div>}
+            {rv.quote ? <Tap onTap={() => setDetail({ kind: 'quote', q: rv.quote!.text, by: [rv.quote!.guest, rv.quote!.building].filter(Boolean).join(' · ') })}>
+              <div style={{ ...QUOTE, fontSize: 40, lineHeight: 1.35, color: TEXT }}>“{wall(rv.quote.text, 200)}”</div>
+              <div style={{ fontSize: 25, color: MUTED, marginTop: 12 }}>{wall(rv.quote.guest, 30)}{rv.quote.building ? ' · ' + wall(rv.quote.building, 30) : ''} · 5 stars</div>
+            </Tap> : null}
+          </div>
+        </div>
+      }
       case 'guests': {
         if (!live) return null
         const p = live.phones, m = live.messages
         return <div style={{ display: 'flex', gap: 40, height: '100%' }}>
           <Panel title="Phones · today">
             <div style={{ display: 'flex', gap: 44, alignItems: 'center' }}>
-              <Ring pct={ringPct(p.answered, p.inbound)} color={BLUE} size={260} inner={210}>
-                <div style={{ ...SERIF, fontSize: 65, lineHeight: 1, fontWeight: 600 }}>{p.answered}</div>
-                <div style={{ fontSize: 22, color: MUTED }}>of {p.inbound} answered</div>
+              <Ring pct={ringPct(p.answered, p.inbound)} color={BLUE} size={300} inner={252}>
+                <div style={{ ...SERIF, fontSize: 65, lineHeight: 1 }}>{p.answered}</div>
+                <div style={{ fontSize: 25, color: MUTED }}>of {p.inbound} answered</div>
               </Ring>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
                 <Stat v={secs(p.medianAnswerSec)} l="median time to answer" />
                 <Stat v={secs(p.longestAnswerSec)} l="longest wait today" color={SOFT} />
               </div>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: 26 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: 31 }}>
               {p.notCalledBack.length
                 ? <><div style={{ color: AMBER, fontWeight: 600 }}>{p.notCalledBack.length} missed {p.notCalledBack.length === 1 ? 'call' : 'calls'} not returned yet</div>
                   {p.notCalledBack.slice(0, 2).map(x => <Tap key={x.id} onTap={() => setDetail({ kind: 'call', c: x })}><div style={{ color: SOFT }}>{wall(x.who, 60)} · {mins(x.ageMin)} ago</div></Tap>)}</>
@@ -227,16 +280,16 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
           </Panel>
           <Panel title="Guest messages · today">
             <div style={{ display: 'flex', gap: 44, alignItems: 'center' }}>
-              <Ring pct={m.withinSla ?? 0} color={EMERALD} size={260} inner={210}>
-                <div style={{ ...SERIF, fontSize: 65, lineHeight: 1, fontWeight: 600 }}>{m.withinSla == null ? '–' : m.withinSla + '%'}</div>
-                <div style={{ fontSize: 22, color: MUTED }}>within 1 hour</div>
+              <Ring pct={m.withinSla ?? 0} color={EMERALD} size={300} inner={252}>
+                <div style={{ ...SERIF, fontSize: 65, lineHeight: 1 }}>{m.withinSla == null ? '–' : m.withinSla + '%'}</div>
+                <div style={{ fontSize: 25, color: MUTED }}>within 1 hour</div>
               </Ring>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
                 <Stat v={m.medianFirstMin == null ? '–' : m.medianFirstMin + ' min'} l="median first reply" />
                 <Stat v={m.waiting} l="guests waiting now" color={m.waiting ? AMBER : EMERALD} />
               </div>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: 26 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: 31 }}>
               {m.list?.length
                 ? <><div style={{ color: MUTED }}>Longest waiting</div>
                   {m.list.slice(0, 2).map((x, k) => <Tap key={k} onTap={() => setDetail({ kind: 'guest', g: x })}><div style={{ color: SOFT }}>{wall(x.guest, 30)} · {wall(x.unit, 40)} · {mins(x.waitMin)}</div></Tap>)}</>
@@ -251,20 +304,26 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
         const n = (st: string) => rows.filter(r => r.status === st).length
         const total = rows.reduce((a, r) => a + (r.total || 0), 0), done = rows.reduce((a, r) => a + (r.done || 0), 0)
         const bz = live.sources?.find(x => /breezeway/i.test(x.source))
-        const shown = rows.filter(r => r.status !== 'done').slice(0, 8)
+        // v2 (bigger type, Mia): one row of 4 full cards, the people working first; everyone else on one line below.
+        const ORDER: Record<string, number> = { working: 0, not_in: 1, break: 2, available: 3, done: 4 }
+        const open = rows.filter(r => r.status !== 'done').slice().sort((a, b) => ORDER[a.status] - ORDER[b.status])
+        const shown = open.slice(0, 4), more = open.slice(4)
         // Who is working on what (Jon, 2026-12-10: "should show who working what their tasks").
         return <div style={{ display: 'flex', flexDirection: 'column', gap: 28, height: '100%' }}>
-          <div style={{ display: 'flex', gap: 56, alignItems: 'center', fontSize: 24 }}>
-            <span><b style={{ ...SERIF, fontSize: 56, color: EMERALD }}>{n('working')}</b> working now</span>
+          <div style={{ display: 'flex', gap: 44, alignItems: 'baseline', fontSize: 31, whiteSpace: 'nowrap' }}>
+            <span><b style={{ ...SERIF, fontSize: 56, color: EMERALD }}>{n('working')}</b> working</span>
             <span><b style={{ ...SERIF, fontSize: 56, color: BLUE }}>{n('available')}</b> available</span>
             <span><b style={{ ...SERIF, fontSize: 56, color: AMBER }}>{n('not_in') + n('break')}</b> not in or on break</span>
             {total > 0 && <span><b style={{ ...SERIF, fontSize: 56, color: INK }}>{done}</b><span style={{ color: MUTED }}> of {total} tasks done</span></span>}
-            <span style={{ flex: 1 }} />
-            <span style={{ fontSize: 18, color: FAINT, textAlign: 'right' }}>Tasks: Breezeway, up to 30 min behind{bz?.at ? ' (synced ' + hm(bz.at) + ')' : ''}<br />Clock-ins and shifts: Homebase</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 20 }}>
             {shown.map(r => <Tap key={r.name} onTap={() => setDetail({ kind: 'person', r })}><Person r={r} /></Tap>)}
           </div>
+          {more.length ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px 28px', fontSize: 25, color: SOFT }}>
+            {more.slice(0, 12).map(r => <Tap key={r.name} onTap={() => setDetail({ kind: 'person', r })}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}><span style={{ width: 12, height: 12, borderRadius: '50%', background: STATUS[r.status].color }} />{wall(r.team ? r.name : r.name.split(/\s+/)[0], 30)} · {STATUS[r.status].label.toLowerCase()}</span></Tap>)}
+            {more.length > 12 ? <span style={{ color: MUTED }}>+{more.length - 12} more</span> : null}
+          </div> : null}
+          <div style={{ fontSize: 25, color: FAINT }}>Tasks: Breezeway, up to 30 min behind{bz?.at ? ' (synced ' + hm(bz.at) + ')' : ''} · Clock-ins and shifts: Homebase</div>
         </div>
       }
       case 'wins': {
@@ -274,8 +333,8 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
           <div style={{ flex: 1.3, display: 'flex', flexDirection: 'column', gap: 28, minWidth: 0 }}>
             {loveOne ? <>
               <Kicker>From our guests</Kicker>
-              <Tap onTap={() => setDetail({ kind: 'quote', q: loveOne.quote, by: [loveOne.guest, loveOne.unit].filter(Boolean).join(' · ') })}><div style={{ ...SERIF, fontSize: 68, lineHeight: 1.2 }}>“{wall(loveOne.quote, 220)}”</div></Tap>
-              <div style={{ fontSize: 28, color: MUTED }}>{wall(loveOne.guest, 30)} · {wall(loveOne.unit, 40)} · from recent reviews</div>
+              <Tap onTap={() => setDetail({ kind: 'quote', q: loveOne.quote, by: [loveOne.guest, loveOne.unit].filter(Boolean).join(' · ') })}><div style={{ ...QUOTE, fontSize: 50, lineHeight: 1.3 }}>“{wall(loveOne.quote, 220)}”</div></Tap>
+              <div style={{ fontSize: 32, color: MUTED }}>{wall(loveOne.guest, 30)} · {wall(loveOne.unit, 40)} · from recent reviews</div>
             </> : <>
               <Kicker>This week · Esta semana</Kicker>
               <div style={{ ...SERIF, fontSize: 68, lineHeight: 1.2 }}>Thank you, team.<br /><span style={{ color: MUTED, fontSize: 48 }}>Gracias, equipo.</span></div>
@@ -285,45 +344,63 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
             <Kicker>This week · Esta semana</Kicker>
             {t.wins.slice(0, 2).map(w => <Stat key={w.label.en} v={w.now} l={w.label.en.toLowerCase() + ' · ' + changeText(w.now, w.prev)} />)}
             {shout
-              ? <div style={{ fontSize: 28, lineHeight: 1.4, color: TEXT }}>Shout-out to <b>{wall(shout.who, 30)}</b>, named by guests at {wall(shout.unit, 40)}.</div>
-              : t.top[0] ? <div style={{ fontSize: 28, lineHeight: 1.4, color: TEXT }}>Shout-out to <b>{wall(t.top[0].who, 30)}</b>, {t.top[0].n} cleans this week.</div> : null}
+              ? <div style={{ fontSize: 32, lineHeight: 1.4, color: TEXT }}>Shout-out to <b>{wall(shout.who, 30)}</b>, named by guests at {wall(shout.unit, 40)}.</div>
+              : t.top[0] ? <div style={{ fontSize: 32, lineHeight: 1.4, color: TEXT }}>Shout-out to <b>{wall(t.top[0].who, 30)}</b>, {t.top[0].n} cleans this week.</div> : null}
           </div>
         </div>
       }
-      case 'people':
+      case 'people': {
+        const big = (t?.birthdaysMonth?.length ?? 0) <= 4 && (t?.hires.length ?? 0) <= 2
         return <div style={{ display: 'flex', flexDirection: 'column', gap: 40, justifyContent: 'center', height: '100%', maxWidth: 1500 }}>
           {t?.birthdays.filter(x => x.inDays <= 1).map(x => <div key={x.name} style={{ ...SERIF, fontSize: 64 }}>Happy birthday, {wall(x.name, 40)}{x.inDays ? <span style={{ color: MUTED }}> (tomorrow)</span> : null}</div>)}
-          {t?.hires.length ? <div style={{ ...SERIF, fontSize: 56 }}>Welcome to the team: {t.hires.map(h => wall(h.name, 40)).join(', ')}</div> : null}
-          {quote ? <Tap onTap={() => setDetail({ kind: 'quote', q: quote.q, by: quote.a })}><div style={{ ...SERIF, fontSize: 52, lineHeight: 1.25, color: TEXT }}>“{wall(quote.q, 220)}”{quote.a ? <span style={{ color: MUTED, fontSize: 32 }}> · {wall(quote.a, 60)}</span> : null}</div></Tap> : null}
-          {t?.tip ? <div style={{ fontSize: 32, lineHeight: 1.4, color: SOFT }}>{t.tip.en}<br /><span style={{ color: MUTED }}>{t.tip.es}</span></div> : null}
+          {/* v2: the whole month's birthdays, day and month only (Mia: their own row, space before the welcome line) */}
+          {t?.birthdaysMonth?.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 18, marginBottom: 24 }}>
+            <Kicker>{monthLabel(t.today)} birthdays · Cumpleaños</Kicker>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
+              {t.birthdaysMonth.slice(0, 12).map(x => <div key={x.name + x.md} style={{ border: '1px solid ' + (x.today ? SAND : LINE), background: x.today ? 'rgba(232,220,196,.12)' : 'transparent', borderRadius: 20, padding: '14px 24px', fontSize: 31, display: 'flex', gap: 14, alignItems: 'baseline' }}>
+                <span style={{ ...SERIF, fontSize: 36, color: SAND }} className="tabular-nums">{x.day}</span><span style={{ fontWeight: 600 }}>{wall(x.name, 30)}</span>
+              </div>)}
+            </div>
+          </div> : null}
+          {t?.hires.length ? <div style={{ ...SERIF, fontSize: big ? 72 : 56 }}>Welcome to the team: {t.hires.map(h => wall(h.name, 40)).join(', ')}</div> : null}
+          {quote ? <Tap onTap={() => setDetail({ kind: 'quote', q: quote.q, by: quote.a })}><div style={{ ...QUOTE, fontSize: big ? 56 : 46, lineHeight: 1.3, color: TEXT }}>“{wall(quote.q, 220)}”{quote.a ? <span style={{ color: MUTED, fontSize: 32 }}> · {wall(quote.a, 60)}</span> : null}</div></Tap> : null}
+          {t?.tip ? <div style={{ fontSize: big ? 40 : 32, lineHeight: 1.4, color: SOFT }}>{t.tip.en}<br /><span style={{ color: MUTED }}>{t.tip.es}</span></div> : null}
         </div>
-      case 'posts':
-        return <div style={{ display: 'flex', flexDirection: 'column', gap: 40, justifyContent: 'center', height: '100%', maxWidth: 1500 }}>
+      }
+      case 'posts': {
+        // Mia v2: one or two posts fill the screen instead of sitting as a small line.
+        const big = posts.length <= 2
+        return <div style={{ display: 'flex', flexDirection: 'column', gap: big ? 64 : 40, justifyContent: 'center', height: '100%', maxWidth: 1500 }}>
           {posts.map(p => <div key={p.id}>{p.review
-            ? <><Tap onTap={() => setDetail({ kind: 'quote', q: p.review!.text, by: [p.review!.guest, p.review!.unit].filter(Boolean).join(' · ') })}><div style={{ ...SERIF, fontSize: 52, lineHeight: 1.25 }}>“{wall(p.review.text, 200)}”</div></Tap><div style={{ fontSize: 26, color: MUTED, marginTop: 10 }}>{wall(p.review.guest, 30)} · {wall(p.review.unit, 40)}</div></>
-            : <><div style={{ ...SERIF, fontSize: 52, lineHeight: 1.2 }}>{wall(p.title, 120)}</div>{p.body ? <div style={{ fontSize: 30, color: SOFT, marginTop: 10, lineHeight: 1.4 }}>{wall(p.body, 220)}</div> : null}</>}</div>)}
+            ? <><Tap onTap={() => setDetail({ kind: 'quote', q: p.review!.text, by: [p.review!.guest, p.review!.unit].filter(Boolean).join(' · ') })}><div style={{ ...QUOTE, fontSize: big ? 58 : 46, lineHeight: 1.3 }}>“{wall(p.review.text, 200)}”</div></Tap><div style={{ fontSize: big ? 38 : 31, color: MUTED, marginTop: 14 }}>{wall(p.review.guest, 30)} · {wall(p.review.unit, 40)}</div></>
+            : <><div style={{ ...SERIF, fontSize: big ? 96 : 52, lineHeight: 1.15 }}>{wall(p.title, 120)}</div>{p.body ? <div style={{ fontSize: big ? 46 : 30, color: SOFT, marginTop: big ? 28 : 10, lineHeight: 1.4 }}>{wall(p.body, 220)}</div> : null}</>}</div>)}
         </div>
-      case 'arrivals':
-        return <div style={{ display: 'flex', flexDirection: 'column', gap: 28, justifyContent: 'center', height: '100%' }}>
-          <div style={{ ...SERIF, fontSize: 64 }}><span style={{ color: AMBER }}>{arrivals.length}</span> arriving before the clean is finished</div>
-          {arrivals.slice(0, 6).map(n => <div key={n.key} style={{ fontSize: 30, color: SOFT }}>{wall(n.text.en, 120)}</div>)}
+      }
+      case 'arrivals': {
+        const big = arrivals.length <= 3
+        return <div style={{ display: 'flex', flexDirection: 'column', gap: big ? 40 : 28, justifyContent: 'center', height: '100%' }}>
+          <div style={{ ...SERIF, fontSize: big ? 84 : 64, lineHeight: 1.15 }}><span style={{ color: AMBER }}>{arrivals.length}</span> arriving before the clean is finished</div>
+          {arrivals.slice(0, 6).map(n => <div key={n.key} style={{ fontSize: big ? 42 : 30, color: SOFT }}>{wall(n.text.en, 120)}</div>)}
         </div>
+      }
     }
     return null
   }
 
   return (
     <div className="fixed inset-0 z-[80] overflow-hidden select-none" style={{ background: BG, cursor: showCtl ? 'default' : 'none' }} role="dialog" aria-label="Bulletin screensaver">
+      {/* Julius Sans One (brand headline face) is not in the app's font links; only the screensaver loads it. */}
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Julius+Sans+One&display=swap" />
       <div style={{ position: 'absolute', left: '50%', top: '50%', width: W, height: H, transform: `translate(-50%, -50%) scale(${scale}) translate(${drift.x}px, ${drift.y}px)`, transformOrigin: 'center', transition: 'transform 3s' }}>
-        <div style={{ width: W, height: H, boxSizing: 'border-box', padding: '72px 96px', background: BG, color: INK, fontFamily: "var(--font-inter), Inter, system-ui, sans-serif", display: 'flex', flexDirection: 'column', gap: 48, position: 'relative' }}>
+        <div style={{ width: W, height: H, boxSizing: 'border-box', padding: '72px 96px', background: BG, color: INK, fontFamily: BODY, display: 'flex', flexDirection: 'column', gap: 48, position: 'relative' }}>
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 24 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ ...SERIF, fontSize: 96, lineHeight: 1, fontWeight: 400 }} className="tabular-nums">{c.time}<span style={{ fontSize: 40, color: MUTED }}> {c.ampm}</span></div>
-              <div style={{ fontSize: 26, color: MUTED }}>{c.date}</div>
+              <div style={{ ...SERIF, fontSize: 76, lineHeight: 1 }} className="tabular-nums">{c.time}<span style={{ fontSize: 34, color: MUTED }}> {c.ampm}</span></div>
+              <div style={{ fontSize: 31, color: MUTED }}>{c.date}</div>
             </div>
             <div style={{ flex: 1 }} />
             {key && <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
-              <div style={{ fontSize: 22, letterSpacing: '.2em', textTransform: 'uppercase', color: MUTED }}>{SCENE_LABEL[key]}</div>
+              <div style={{ fontSize: 31, letterSpacing: '.2em', textTransform: 'uppercase', color: MUTED }}>{SCENE_LABEL[key]}</div>
               {n > 1 && <div style={{ display: 'flex', gap: 4 }} role="tablist" aria-label="Scenes">{scenes.map((sk, k) => <button key={sk} role="tab" aria-selected={k === cur} aria-label={SCENE_LABEL[sk]} onClick={() => goTo(k)} style={{ padding: '14px 4px', background: 'none', border: 0, cursor: 'pointer' }}><span style={{ display: 'block', width: k === cur ? 36 : 12, height: 6, borderRadius: 9, background: k === cur ? INK : '#334155', transition: 'width .6s' }} /></button>)}</div>}
             </div>}
           </div>
@@ -331,12 +408,16 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
             {key ? <div key={key + ':' + i} className="lh-saver-fade" style={{ height: '100%' }}>{scene(key)}</div>
               : <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32, color: MUTED }}>{err ? 'Reconnecting…' : 'Loading the board…'}</div>}
           </div>
-          <div style={{ position: 'absolute', left: 96, right: 96, bottom: 40, display: 'flex', alignItems: 'center', gap: 14, fontSize: 18, color: FAINT }}>
+          {/* v2 (Mia): no footer on the office TV; 1.1cqw in a browser. */}
+          {/* Mia v2: the official white Stay logo on every scene; bottom-left on the TV, beside the status line on desk. */}
+          {tv && <img src="/stay-logo-white.svg" alt="Stay" style={{ position: 'absolute', left: 96, bottom: 36, height: 46, width: 'auto', opacity: .9 }} />}
+          {!tv && <div style={{ position: 'absolute', left: 96, right: 96, bottom: 36, display: 'flex', alignItems: 'center', gap: 14, fontSize: 21, color: FAINT }}>
+            <img src="/stay-logo-white.svg" alt="Stay" style={{ height: 44, width: 'auto', opacity: .9, marginRight: 18 }} />
             <span style={{ width: 10, height: 10, borderRadius: '50%', background: tone === 'green' ? EMERALD : AMBER }} />
             <span>{tone === 'green' ? 'Live' : 'Catching up'} · updated {hm(updated)}</span>
             <span style={{ flex: 1 }} />
             <span>{paused ? 'Paused · ' : ''}Esc or Exit to leave · ← → to move · tap anything for more</span>
-          </div>
+          </div>}
         </div>
       </div>
       {/* THE CONTROLS sit outside the scaled stage so they stay finger-sized on any screen. They fade after 4 s idle. */}
@@ -370,7 +451,7 @@ function Tap({ onTap, children }: { onTap: () => void; children: ReactNode }) {
 }
 function CtlBtn({ onClick, label, wide, children }: { onClick: () => void; label: string; wide?: boolean; children: ReactNode }) {
   return <button type="button" onClick={onClick} aria-label={label} title={label}
-    style={{ minWidth: wide ? 88 : 52, height: 52, padding: '0 16px', borderRadius: 14, border: '1px solid #334155', background: 'rgba(15,23,42,.85)', color: INK, fontSize: wide ? 18 : 24, fontWeight: 600, cursor: 'pointer', fontFamily: 'var(--font-inter), Inter, system-ui, sans-serif' }}>{children}</button>
+    style={{ minWidth: wide ? 88 : 52, height: 52, padding: '0 16px', borderRadius: 14, border: '1px solid #334155', background: 'rgba(15,23,42,.85)', color: INK, fontSize: wide ? 18 : 24, fontWeight: 600, cursor: 'pointer', fontFamily: BODY }}>{children}</button>
 }
 const STATE_LABEL = { done: 'done', running: 'in progress', open: 'not started' } as const
 const stateColor = (k: 'done' | 'running' | 'open') => k === 'done' ? EMERALD : k === 'running' ? BLUE : MUTED
@@ -423,7 +504,7 @@ function DetailPanel({ d, onClose }: { d: Detail; onClose: () => void }) {
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(2,6,23,.55)', display: 'flex', justifyContent: 'flex-end', zIndex: 2 }}>
       <div role="dialog" aria-label={title} onClick={e => e.stopPropagation()}
-        style={{ width: 'min(560px, 100vw)', height: '100%', overflowY: 'auto', background: '#0b1324', borderLeft: '1px solid ' + LINE, padding: '28px 28px 40px', color: INK, display: 'flex', flexDirection: 'column', gap: 14, fontFamily: 'var(--font-inter), Inter, system-ui, sans-serif', cursor: 'default' }}>
+        style={{ width: 'min(560px, 100vw)', height: '100%', overflowY: 'auto', background: '#0b1324', borderLeft: '1px solid ' + LINE, padding: '28px 28px 40px', color: INK, display: 'flex', flexDirection: 'column', gap: 14, fontFamily: BODY, cursor: 'default' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <div style={{ ...SERIF, fontSize: 34, flex: 1, minWidth: 0 }}>{title}</div>
           <CtlBtn onClick={onClose} label="Close">✕</CtlBtn>
@@ -436,10 +517,18 @@ function DetailPanel({ d, onClose }: { d: Detail; onClose: () => void }) {
 
 // ── the mockup's pieces ──────────────────────────────────────────────────────────────────────────
 const W = 1920, H = 1080
-const BG = 'radial-gradient(1200px 700px at 85% 10%, #13223b 0%, #0a1120 60%)'
-const INK = '#f1f5f9', TEXT = '#e2e8f0', SOFT = '#cbd5e1', MUTED = '#94a3b8', FAINT = '#64748b', LINE = '#1e293b', TRACK = '#1e293b', HOLE = '#0d1628'
-const EMERALD = '#34d399', BLUE = '#60a5fa', AMBER = '#fbbf24'
-const SERIF = { fontFamily: "var(--font-serif), Fraunces, Georgia, serif" } as const
+// v2 BRAND (Mia 12-11, spec PR A item 1): Stay navy ground, sand accents, white type. No gold anywhere.
+// Good = mint, attention = coral: functional colours only, always paired with words.
+const BG = 'radial-gradient(1500px 1000px at 80% 0%, #13237a 0%, #0A175F 48%, #071047 100%)'
+const INK = '#ffffff', TEXT = '#f4f5f9', SOFT = '#e3e5ee', MUTED = '#C7C9D7', FAINT = 'rgba(199,201,215,.78)', LINE = 'rgba(232,220,196,.2)', TRACK = 'rgba(255,255,255,.13)', HOLE = '#0A175F'
+const SAND = '#E8DCC4'
+const EMERALD = '#9FD9C0', BLUE = SAND, AMBER = '#F0937A'
+/** Julius Sans One: clock, headlines, numbers. It has one weight; never fake-bold it. */
+const SERIF = { fontFamily: "'Julius Sans One', Montserrat, system-ui, sans-serif", fontWeight: 400 } as const
+/** Montserrat (the web stand-in for Gotham): every label, line and quote. */
+const BODY = "Montserrat, system-ui, sans-serif"
+/** Quotes: Montserrat 500, sentence case (Julius capitals are hard to read from 3 m). */
+const QUOTE = { fontFamily: BODY, fontWeight: 500, textTransform: 'none' } as const
 
 function Ring({ pct, color, size, inner, children }: { pct: number; color: string; size: number; inner: number; children: ReactNode }) {
   return (
@@ -449,16 +538,16 @@ function Ring({ pct, color, size, inner, children }: { pct: number; color: strin
   )
 }
 function Stat({ v, l, color = INK }: { v: ReactNode; l: string; color?: string }) {
-  return <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}><div style={{ ...SERIF, fontSize: 72, lineHeight: 1, fontWeight: 600, color }} className="tabular-nums">{v}</div><div style={{ fontSize: 24, color: MUTED }}>{l}</div></div>
+  return <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}><div style={{ ...SERIF, fontSize: 72, lineHeight: 1, color }} className="tabular-nums">{v}</div><div style={{ fontSize: 31, color: MUTED }}>{l}</div></div>
 }
 function Kicker({ children }: { children: ReactNode }) {
-  return <div style={{ fontSize: 24, letterSpacing: '.18em', textTransform: 'uppercase', color: MUTED }}>{children}</div>
+  return <div style={{ fontSize: 31, letterSpacing: '.18em', textTransform: 'uppercase', color: MUTED }}>{children}</div>
 }
 function Bar({ label, done, total }: { label: string; done: number; total: number }) {
   const pct = ringPct(done, total)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={{ display: 'flex', fontSize: 26 }}><span style={{ fontWeight: 600 }}>{wall(label, 30)}</span><span style={{ flex: 1 }} /><span style={{ color: SOFT }} className="tabular-nums">{done} / {total}</span></div>
+      <div style={{ display: 'flex', fontSize: 31 }}><span style={{ fontWeight: 600 }}>{wall(label, 30)}</span><span style={{ flex: 1 }} /><span style={{ color: SOFT }} className="tabular-nums">{done} / {total}</span></div>
       <div style={{ height: 12, borderRadius: 9, background: TRACK, overflow: 'hidden' }}><div style={{ width: pct + '%', height: '100%', background: pct >= 100 ? EMERALD : BLUE }} /></div>
     </div>
   )
@@ -485,24 +574,24 @@ function Person({ r }: { r: PersonCard }) {
   return (
     <div style={{ background: 'rgba(15,23,42,.65)', border: '1px solid ' + LINE, borderRadius: 24, padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-        <div style={{ width: 48, height: 48, borderRadius: '50%', background: TRACK, border: '3px solid ' + st.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, fontWeight: 700, flexShrink: 0 }}>{name.charAt(0).toUpperCase()}</div>
+        <div style={{ width: 48, height: 48, borderRadius: '50%', background: TRACK, border: '3px solid ' + st.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 25, fontWeight: 700, flexShrink: 0 }}>{name.charAt(0).toUpperCase()}</div>
         <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <span style={{ fontSize: 26, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{wall(name, 30)}</span>
-          {r.role ? <span style={{ fontSize: 17, color: MUTED }}>{wall(r.role, 40)}</span> : null}
+          <span style={{ fontSize: 31, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{wall(name, 30)}</span>
+          {r.role ? <span style={{ fontSize: 25, color: MUTED }}>{wall(r.role, 40)}</span> : null}
         </div>
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        <div style={{ fontSize: 15, letterSpacing: '.14em', textTransform: 'uppercase', color: st.color }}>{st.label}</div>
-        <div style={{ fontSize: 24, fontWeight: 600, lineHeight: 1.25, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{line}</div>
-        {sub ? <div style={{ fontSize: 18, color: MUTED }}>{sub}</div> : null}
+        <div style={{ fontSize: 25, letterSpacing: '.14em', textTransform: 'uppercase', color: st.color }}>{st.label}</div>
+        <div style={{ fontSize: 31, fontWeight: 600, lineHeight: 1.25, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{line}</div>
+        {sub ? <div style={{ fontSize: 25, color: MUTED }}>{sub}</div> : null}
       </div>
       {r.total ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div style={{ display: 'flex', fontSize: 16, color: MUTED }}><span>Today’s tasks</span><span style={{ flex: 1 }} /><span>{r.done || 0} of {r.total} done</span></div>
+        <div style={{ display: 'flex', fontSize: 25, color: MUTED }}><span>Today’s tasks</span><span style={{ flex: 1 }} /><span>{r.done || 0} of {r.total} done</span></div>
         <div style={{ height: 8, borderRadius: 9, background: TRACK, overflow: 'hidden' }}><div style={{ width: pct + '%', height: '100%', background: st.color }} /></div>
       </div> : null}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {r.next?.length ? r.next.slice(0, 2).map((x, n) => <div key={n} style={{ display: 'flex', gap: 10, fontSize: 18, color: SOFT, minWidth: 0 }}><span style={{ color: FAINT, width: 62, flexShrink: 0 }}>{taskTime(x.at) || 'Next'}</span><span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{wall(x.label, 60)}</span></div>)
-          : !r.team ? <div style={{ fontSize: 18, color: FAINT }}>Nothing else assigned today</div> : null}
+        {r.next?.length ? r.next.slice(0, 2).map((x, n) => <div key={n} style={{ display: 'flex', gap: 10, fontSize: 25, color: SOFT, minWidth: 0 }}><span style={{ color: FAINT, width: 62, flexShrink: 0 }}>{taskTime(x.at) || 'Next'}</span><span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{wall(x.label, 60)}</span></div>)
+          : !r.team ? <div style={{ fontSize: 25, color: FAINT }}>Nothing else assigned today</div> : null}
       </div>
     </div>
   )
