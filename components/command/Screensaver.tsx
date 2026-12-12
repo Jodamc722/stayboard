@@ -110,6 +110,9 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
   // ── exit, move, interact (PR 5) ──
   const [paused, setPaused] = useState(false)
   const [detail, setDetail] = useState<Detail | null>(null)
+  // PR B: board search, Jon and admins only (the API refuses everyone else), never on the office TV.
+  const canSearch = mode === 'leader' && !tv
+  const [search, setSearch] = useState(false)
   const [showCtl, setShowCtl] = useState(true)
   const lastAdvance = useRef(Date.now())
   const holdUntil = useRef(0)
@@ -146,7 +149,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
   }, [n])
   const goTo = (k: number) => { setI(k); lastAdvance.current = Date.now(); holdUntil.current = Date.now() + HOLD_AFTER_MOVE_MS }
   const stateRef = useRef({ paused, detail: !!detail })
-  stateRef.current = { paused, detail: !!detail }
+  stateRef.current = { paused, detail: !!detail || search }
   useEffect(() => {
     const id = setInterval(() => {
       const now = Date.now()
@@ -156,6 +159,9 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
   }, [])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // While search is open it owns the keyboard: Esc closes search (never the screensaver), the rest is typing.
+      if (search) { if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); setSearch(false) } return }
+      if (canSearch && e.key === '/' && !detail) { e.preventDefault(); poke(); setSearch(true); return }
       const a = keyAction(e.key)
       if (!a) return
       e.preventDefault(); poke()
@@ -165,20 +171,20 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
     }
     let t0: { x: number; y: number } | null = null
     const onTs = (e: TouchEvent) => { poke(); const t = e.touches[0]; t0 = t ? { x: t.clientX, y: t.clientY } : null }
-    const onTe = (e: TouchEvent) => { const t = e.changedTouches[0]; if (!t0 || !t || detail) return; const a = swipeAction(t.clientX - t0.x, t.clientY - t0.y); t0 = null; if (a) go(a === 'next' ? 1 : -1) }
+    const onTe = (e: TouchEvent) => { const t = e.changedTouches[0]; if (!t0 || !t || detail || search) return; const a = swipeAction(t.clientX - t0.x, t.clientY - t0.y); t0 = null; if (a) go(a === 'next' ? 1 : -1) }
     window.addEventListener('keydown', onKey)
     window.addEventListener('mousemove', poke)
     window.addEventListener('touchstart', onTs, { passive: true })
     window.addEventListener('touchend', onTe, { passive: true })
     // Esc that the browser spends on leaving fullscreen still ends the screensaver opened from Today.
-    const onFs = () => { if (!document.fullscreenElement && !standalone && !detail) end() }
+    const onFs = () => { if (!document.fullscreenElement && !standalone && !detail && !search) end() }
     document.addEventListener('fullscreenchange', onFs)
     const prev = document.body.style.overflow; document.body.style.overflow = 'hidden'
     return () => {
       window.removeEventListener('keydown', onKey); window.removeEventListener('mousemove', poke); window.removeEventListener('touchstart', onTs); window.removeEventListener('touchend', onTe)
       document.removeEventListener('fullscreenchange', onFs); document.body.style.overflow = prev
     }
-  }, [end, go, poke, detail, standalone])
+  }, [end, go, poke, detail, standalone, search, canSearch])
   useEffect(() => { poke(); return () => clearTimeout(fadeT.current) }, [poke])
   const key: SceneKey | null = n ? scenes[cur] : null
   const loveOne = t?.love.length ? t.love[Math.floor(i / Math.max(1, n)) % t.love.length] : null
@@ -492,6 +498,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
       {/* THE CONTROLS sit outside the scaled stage so they stay finger-sized on any screen. They fade after 4 s idle. */}
       <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', opacity: showCtl || detail ? 1 : 0, transition: 'opacity .5s' }}>
         <div style={{ position: 'absolute', top: 16, right: 16, display: 'flex', gap: 10, pointerEvents: showCtl ? 'auto' : 'none' }}>
+          {canSearch && <CtlBtn onClick={() => setSearch(true)} label="Search (/)" wide>Search</CtlBtn>}
           {standalone && <CtlBtn onClick={fullscreen} label="Full screen">⛶</CtlBtn>}
           <CtlBtn onClick={() => setPaused(p => !p)} label={paused ? 'Play' : 'Pause'}>{paused ? '▶' : '❚❚'}</CtlBtn>
           <CtlBtn onClick={end} label="Exit" wide>Exit</CtlBtn>
@@ -502,6 +509,101 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
         </>}
       </div>
       {detail && <DetailPanel d={detail} onClose={() => setDetail(null)} />}
+      {search && canSearch && <SearchOverlay onClose={() => setSearch(false)} />}
+    </div>
+  )
+}
+
+// ── PR B: board search (Jon and admins). Type a person, a unit or a building; Esc or ✕ closes it. ──────────────
+const SEARCH_URL = '/api/command/bulletin/search'
+type SHit = { kind: 'person' | 'unit' | 'building'; key: string; label: string; sub?: string }
+type STask = { name: string; unit: string; state: 'done' | 'running' | 'open'; at: string | null; started: string | null; finished: string | null; url: string | null }
+type SPerson = { kind: 'person'; name: string; status: string; homebase: { ok: boolean; clockIn?: string | null; clockOut?: string | null; open?: boolean; punches?: number }; today: { done: number; total: number; tasks: STask[] }; week: { tasksDone: number; reviewMentions: number; positive: number } }
+type SHomes = { kind: 'unit' | 'building'; name: string; homes: number; today: { arrivals: number; departures: number; cleans: { done: number; total: number }; tasks: STask[] }; maintenance: { open: number; list: { name: string; unit: string; since: string | null }[] }; lastReview: { stars: number; date: string; guest: string; unit: string; text: string } | null }
+const KIND_LABEL: Record<SHit['kind'], string> = { person: 'Person', unit: 'Unit', building: 'Building' }
+const TASK_STATE: Record<STask['state'], { t: string; c: () => string }> = { done: { t: 'done', c: () => EMERALD }, running: { t: 'in progress', c: () => SAND }, open: { t: 'not started', c: () => MUTED } }
+
+function SearchOverlay({ onClose }: { onClose: () => void }) {
+  const [q, setQ] = useState('')
+  const [hits, setHits] = useState<SHit[]>([])
+  const [pick, setPick] = useState<SHit | null>(null)
+  const [res, setRes] = useState<SPerson | SHomes | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => { input.current?.focus() }, [])
+  useEffect(() => {
+    if (pick) return
+    const t = q.trim()
+    if (t.length < 2) { setHits([]); return }
+    const id = setTimeout(() => {
+      fetch(SEARCH_URL + '?q=' + encodeURIComponent(t), { cache: 'no-store' }).then(r => r.json()).then(j => { if (j?.ok) { setHits(j.hits || []); setErr(null) } else setErr(j?.error || 'Search failed') }).catch(() => setErr('Search failed'))
+    }, 250)
+    return () => clearTimeout(id)
+  }, [q, pick])
+  const open = (h: SHit) => {
+    setPick(h); setRes(null); setBusy(true); setErr(null)
+    fetch(SEARCH_URL + '?kind=' + h.kind + '&key=' + encodeURIComponent(h.key), { cache: 'no-store' }).then(r => r.json())
+      .then(j => { if (j?.ok) setRes(j.result); else setErr(j?.error || 'Not found') }).catch(() => setErr('Could not load')).finally(() => setBusy(false))
+  }
+  const row = { display: 'flex', gap: 12, alignItems: 'baseline', fontSize: 19, padding: '8px 0', borderBottom: '1px solid ' + LINE } as const
+  const tasks = (ts: STask[]) => ts.length ? <div>{ts.map((t, k) => <div key={k} style={row}>
+    <span style={{ width: 110, color: TASK_STATE[t.state].c(), fontSize: 16 }}>{TASK_STATE[t.state].t}</span>
+    <span style={{ flex: 1, minWidth: 0 }}>{wall(t.name, 60)}<span style={{ color: MUTED }}> · {wall(t.unit, 40)}</span></span>
+    <span style={{ color: MUTED, fontSize: 16 }}>{t.finished || t.started || ''}</span>
+    {t.url ? <a href={t.url} target="_blank" rel="noopener noreferrer" style={{ color: SAND, fontSize: 16 }}>report</a> : null}
+  </div>)}</div> : <div style={{ color: MUTED, fontSize: 19 }}>No tasks today.</div>
+  let body: ReactNode = null
+  if (pick) {
+    if (busy) body = <div style={{ color: MUTED, fontSize: 20 }}>Loading…</div>
+    else if (res && res.kind === 'person') {
+      const p = res as SPerson
+      body = <>
+        <div style={{ display: 'flex', gap: 40, flexWrap: 'wrap', fontSize: 20 }}>
+          <div><div style={{ color: MUTED, fontSize: 15 }}>NOW</div><div style={{ ...SERIF, fontSize: 30 }}>{wall(p.status, 20)}</div></div>
+          <div><div style={{ color: MUTED, fontSize: 15 }}>HOMEBASE TODAY</div><div style={{ fontSize: 22 }}>{!p.homebase.ok ? 'not reachable' : p.homebase.clockIn ? 'in ' + p.homebase.clockIn + (p.homebase.open ? ', still clocked in' : p.homebase.clockOut ? ', out ' + p.homebase.clockOut : '') : 'no clock-in'}</div></div>
+          <div><div style={{ color: MUTED, fontSize: 15 }}>TODAY</div><div style={{ fontSize: 22 }}>{p.today.done} of {p.today.total} tasks done</div></div>
+          <div><div style={{ color: MUTED, fontSize: 15 }}>LAST 7 DAYS</div><div style={{ fontSize: 22 }}>{p.week.tasksDone} tasks · {p.week.reviewMentions} review mention{p.week.reviewMentions === 1 ? '' : 's'}</div></div>
+        </div>
+        <div style={{ color: MUTED, fontSize: 15, marginTop: 8 }}>TODAY’S TASKS</div>
+        {tasks(p.today.tasks)}
+      </>
+    } else if (res) {
+      const u = res as SHomes
+      body = <>
+        <div style={{ display: 'flex', gap: 40, flexWrap: 'wrap', fontSize: 22 }}>
+          {u.kind === 'building' ? <div><div style={{ color: MUTED, fontSize: 15 }}>HOMES</div>{u.homes}</div> : null}
+          <div><div style={{ color: MUTED, fontSize: 15 }}>ARRIVING · LEAVING</div>{u.today.arrivals} · {u.today.departures}</div>
+          <div><div style={{ color: MUTED, fontSize: 15 }}>CLEANS TODAY</div>{u.today.cleans.done} of {u.today.cleans.total}</div>
+          <div><div style={{ color: MUTED, fontSize: 15 }}>OPEN MAINTENANCE</div>{u.maintenance.open}</div>
+        </div>
+        <div style={{ color: MUTED, fontSize: 15, marginTop: 8 }}>TODAY’S TASKS</div>
+        {tasks(u.today.tasks)}
+        {u.maintenance.list.length ? <><div style={{ color: MUTED, fontSize: 15, marginTop: 8 }}>OPEN MAINTENANCE</div>
+          {u.maintenance.list.map((m, k) => <div key={k} style={row}><span style={{ flex: 1 }}>{wall(m.name, 60)}<span style={{ color: MUTED }}> · {wall(m.unit, 40)}</span></span><span style={{ color: MUTED, fontSize: 16 }}>{m.since || ''}</span></div>)}</> : null}
+        {u.lastReview ? <><div style={{ color: MUTED, fontSize: 15, marginTop: 8 }}>LAST REVIEW · {u.lastReview.stars} STARS · {u.lastReview.date}</div>
+          <div style={{ ...QUOTE, fontSize: 20, lineHeight: 1.4 }}>“{wall(u.lastReview.text, 200)}”<span style={{ color: MUTED }}> · {wall(u.lastReview.guest, 30)}{u.kind === 'building' && u.lastReview.unit ? ', ' + wall(u.lastReview.unit, 40) : ''}</span></div></> : null}
+      </>
+    }
+  }
+  return (
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(2,6,23,.6)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: '8vh', zIndex: 3 }}>
+      <div role="dialog" aria-label="Search the board" onClick={e => e.stopPropagation()}
+        style={{ width: 'min(920px, 94vw)', maxHeight: '82vh', overflowY: 'auto', background: '#0A175F', border: '1px solid ' + LINE, borderRadius: 24, padding: '24px 28px 30px', color: INK, display: 'flex', flexDirection: 'column', gap: 14, fontFamily: BODY, cursor: 'default' }}>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+          {pick ? <CtlBtn onClick={() => { setPick(null); setRes(null); setErr(null); setTimeout(() => input.current?.focus(), 0) }} label="Back to results">‹</CtlBtn> : null}
+          {pick ? <div style={{ ...SERIF, fontSize: 32, flex: 1, minWidth: 0 }}>{wall(res?.name || pick.label, 60)}<span style={{ fontSize: 18, color: MUTED }}> · {KIND_LABEL[pick.kind]}</span></div>
+            : <input ref={input} value={q} onChange={e => setQ(e.target.value.slice(0, 40))} placeholder="Search a person, unit or building" aria-label="Search"
+              style={{ flex: 1, fontSize: 24, padding: '12px 16px', borderRadius: 14, border: '1px solid ' + LINE, background: 'rgba(255,255,255,.06)', color: INK, outline: 'none', fontFamily: BODY }} />}
+          <CtlBtn onClick={onClose} label="Close search">✕</CtlBtn>
+        </div>
+        {err ? <div style={{ color: AMBER, fontSize: 18 }}>{wall(err, 120)}</div> : null}
+        {!pick ? (hits.length ? <div>{hits.map(h => <button key={h.kind + h.key} onClick={() => open(h)}
+          style={{ display: 'flex', width: '100%', gap: 14, alignItems: 'baseline', textAlign: 'left', background: 'transparent', border: 0, borderBottom: '1px solid ' + LINE, color: INK, padding: '12px 4px', fontSize: 22, fontFamily: BODY, cursor: 'pointer' }}>
+          <span style={{ flex: 1, minWidth: 0 }}>{wall(h.label, 60)}{h.sub ? <span style={{ color: MUTED, fontSize: 17 }}> · {wall(h.sub, 40)}</span> : null}</span>
+          <span style={{ color: MUTED, fontSize: 15, letterSpacing: '.1em' }}>{KIND_LABEL[h.kind].toUpperCase()}</span>
+        </button>)}</div> : q.trim().length >= 2 && !err ? <div style={{ color: MUTED, fontSize: 19 }}>No match yet.</div> : <div style={{ color: MUTED, fontSize: 17 }}>Type at least 2 letters. Esc closes search.</div>) : body}
+      </div>
     </div>
   )
 }
