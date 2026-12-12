@@ -8,14 +8,14 @@
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 //   guidebook_retag   → lib/guidebook-photo-tags tagPhotos on one book's photos; live replaces sections._photoMeta only (dry: tags, writes nothing)
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
-//   guesty_listing_set → Guesty PUT /listings/{id} { isListed }, onboarding-tagged listings only (dry: reads it, writes nothing)
+//   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only (dry: reads it, writes nothing)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_create → Guesty POST /listings (active, no channels) + calendar closed to blockUntil (dry: duplicate check + body, creates nothing)
 // Each row is claimed (queued → running) before it runs, so two runs can never take the same row, and it is never
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -151,13 +151,15 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const l: any = await guestyGet('/listings/' + a.listingId)
     if (!l?._id) return { status: 'failed', result: { error: 'no such Guesty listing' } }
     if (!(Array.isArray(l.tags) && l.tags.includes('onboarding'))) return { status: 'refused', result: { error: 'only listings tagged onboarding can be changed here' } }
-    if (l.isListed === a.isListed) return { status: 'done', result: { unchanged: true, nickname: l.nickname, isListed: l.isListed } }
-    if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, from: !!l.isListed, to: a.isListed } }
-    await guestyWrite('/listings/' + a.listingId, { isListed: a.isListed }, 'PUT')
+    const todo = glPatchMismatch(a.patch, l)
+    if (!todo.length) return { status: 'done', result: { unchanged: true, nickname: l.nickname } }
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, wouldChange: todo, patch: a.patch } }
+    await guestyWrite('/listings/' + a.listingId, a.patch, 'PUT')
     const now: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
     if (now?._id) await db.from('guesty_listings').upsert([mapListing(now)], { onConflict: 'id' })
-    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listed', target: a.listingId, detail: { isListed: a.isListed, via: by } }).catch(() => {})
-    return { status: now?.isListed === a.isListed ? 'done' : 'unknown', result: { nickname: l.nickname, isListed: now?.isListed ?? null, active: now?.active ?? null } }
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch, via: by } }).catch(() => {})
+    const still = now?._id ? glPatchMismatch(a.patch, now) : todo
+    return { status: still.length ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), isListed: now?.isListed ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null } }
   }
   if (a.op === 'onboard_link_listing') {
     const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')
@@ -194,6 +196,8 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const made: any = await guestyWrite('/listings', body)
     const listingId = String(made?._id || made?.id || '')
     if (!listingId) return { status: 'unknown', result: { error: 'Guesty answered without a listing id; check Guesty before queuing again' } }
+    // Guesty ignores bedrooms/bathrooms on create (12-12: every new listing came back 1 bed / 0 bath); set them again.
+    if (made?.bedrooms !== a.bedrooms || made?.bathrooms !== a.bathrooms) await guestyWrite('/listings/' + listingId, { bedrooms: a.bedrooms, bathrooms: a.bathrooms }, 'PUT').catch(() => null)
     await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing', target: listingId, detail: { nickname: a.nickname, via: by } }).catch(() => {})
     try { await blockListingNights(listingId, today, a.blockUntil, 'Onboarding: closed until launch (Lighthouse)', 'Other') }
     catch (e: any) { return { status: 'unknown', result: { listingId, error: 'listing created but the calendar was NOT closed: ' + String(e?.message || e).slice(0, 200) } } }
