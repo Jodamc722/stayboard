@@ -48,12 +48,43 @@ export function glBody(a: GlArgs) {
 }
 /** The fields guesty_listing_set may change on an onboarding listing. Never channels, prices, photos or the calendar. */
 export type GlPatch = { isListed?: boolean; bedrooms?: number; bathrooms?: number; accommodates?: number
+  rooms?: GlRoom[]
   address?: { full: string; street: string; apt?: string; city: string; state: string; zipcode: string; country: string } }
+/** Guesty bed types (the ones our listings use). Owner form names map: King, Queen, Full=DOUBLE_BED, Twin=SINGLE_BED, Bunk, sofa sleeper. */
+export const GL_BED_TYPES = ['KING_BED', 'QUEEN_BED', 'DOUBLE_BED', 'SINGLE_BED', 'BUNK_BED', 'SOFA_BED'] as const
+export type GlRoom = { roomNumber: number; beds: { type: (typeof GL_BED_TYPES)[number]; quantity: number }[] }
+/** Rooms as a stable string (room number, then bed type) so Guesty's copy can be compared with ours. */
+export function glRoomsKey(rooms: any): string {
+  const list = Array.isArray(rooms) ? rooms : []
+  return list.map((r: any) => ({ n: Number(r?.roomNumber), beds: (Array.isArray(r?.beds) ? r.beds : []).filter((b: any) => Number(b?.quantity) > 0).map((b: any) => `${b.type}x${Number(b.quantity)}`).sort() }))
+    .filter((r: any) => r.beds.length).sort((a: any, b: any) => a.n - b.n).map((r: any) => `${r.n}:${r.beds.join('+')}`).join('|')
+}
+/** Validate rooms: [{roomNumber, beds:[{type, quantity}]}]. Room 0 = common area (sofa bed); bedrooms are 1..n. */
+export function glRooms(x: any): { ok: true; rooms: GlRoom[] } | { ok: false; error: string } {
+  if (!Array.isArray(x) || !x.length || x.length > 12) return { ok: false, error: 'rooms must be a list of 1-12 rooms' }
+  const seen = new Set<number>(); const rooms: GlRoom[] = []
+  for (const r of x) {
+    const n = Number(r?.roomNumber)
+    if (!Number.isInteger(n) || n < 0 || n > 20 || seen.has(n)) return { ok: false, error: 'each room needs a unique roomNumber 0-20 (0 = common area)' }
+    seen.add(n)
+    if (!Array.isArray(r?.beds) || !r.beds.length || r.beds.length > 6) return { ok: false, error: `room ${n} needs 1-6 bed entries` }
+    const beds: GlRoom['beds'] = []
+    for (const b of r.beds) {
+      const q = Number(b?.quantity)
+      if (!(GL_BED_TYPES as readonly string[]).includes(String(b?.type))) return { ok: false, error: `room ${n}: bed type must be one of ${GL_BED_TYPES.join(', ')}` }
+      if (!Number.isInteger(q) || q < 1 || q > 6) return { ok: false, error: `room ${n}: bed quantity must be 1-6` }
+      beds.push({ type: b.type, quantity: q })
+    }
+    rooms.push({ roomNumber: n, beds })
+  }
+  return { ok: true, rooms: rooms.sort((a, b) => a.roomNumber - b.roomNumber) }
+}
 /** Does Guesty's copy now show every patched field? Returns the fields that still differ. */
 export function glPatchMismatch(p: GlPatch, l: any): string[] {
   const out: string[] = []
   for (const k of ['isListed', 'bedrooms', 'bathrooms', 'accommodates'] as const) if (p[k] !== undefined && l?.[k] !== p[k]) out.push(k)
   if (p.address && String(l?.address?.street || '') !== p.address.street) out.push('address')
+  if (p.rooms && glRoomsKey(l?.listingRooms) !== glRoomsKey(p.rooms)) out.push('rooms')
   return out
 }
 /** Which unit of an onboarding record gets the listing, and what was there before. Pure: the runner saves. */
@@ -189,7 +220,14 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
         if (!/^\d{5}(-\d{4})?$/.test(zipcode)) return { ok: false, error: 'address zipcode must be a US zip' }
         patch.address = { full: `${street}${apt ? ' ' + apt : ''}, ${city}, ${state} ${zipcode}, ${country}`, street, ...(apt ? { apt } : {}), city, state, zipcode, country }
       }
-      if (!Object.keys(patch).length) return { ok: false, error: 'nothing to change: give isListed, bedrooms, bathrooms, accommodates or address' }
+      if (o.rooms !== undefined) {
+        // Jon 12-12: bed sizes from the owner's onboarding answers. Replaces the listing's whole room/bed list.
+        const r = glRooms(o.rooms); if (!r.ok) return r
+        const bedroomsNow = patch.bedrooms
+        if (bedroomsNow !== undefined && r.rooms.some(x => x.roomNumber > bedroomsNow)) return { ok: false, error: 'a room number is higher than the bedroom count' }
+        patch.rooms = r.rooms
+      }
+      if (!Object.keys(patch).length) return { ok: false, error: 'nothing to change: give isListed, bedrooms, bathrooms, accommodates, address or rooms' }
       return { ok: true, args: { op, listingId, patch } }
     }
     case 'onboard_link_listing': {
