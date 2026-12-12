@@ -21,6 +21,17 @@ export const LANES: ReadonlyArray<Lane> = [
   { key: 'data', name: 'Data', takes: 'a number that looks wrong, a feed that stopped, a report', area: 'app' },
   { key: 'hospitality', name: 'Hospitality', takes: 'reviewing wording that guests or owners will read', area: 'guests' },
   { key: 'security', name: 'Security', takes: 'access, keys, a possible leak, anything that looks like a security problem', area: 'app' },
+  { key: 'maintenance', name: 'Gus · Maintenance', takes: 'a repair, a vendor, upkeep, a recurring maintenance problem', area: 'ops' },
+  { key: 'housekeeping', name: 'Hazel · Housekeeping', takes: 'cleaning quality, checklists, housekeeping hours and training', area: 'ops' },
+  { key: 'inventory', name: 'Ivy · Inventory', takes: 'stock, linen, supplies and reorders', area: 'ops' },
+  { key: 'reviews', name: 'Remi · Reviews', takes: 'a guest review, a review reply, a pattern in reviews', area: 'guests' },
+  { key: 'listings', name: 'Lola · Listing Reviewer', takes: 'checking a listing before or after it changes', area: 'revenue' },
+  { key: 'onboarding', name: 'Ollie · Onboarding Tracker', takes: 'where a new unit stands on its way to launch', area: 'onboarding' },
+  { key: 'recaps', name: 'Scout · Supervisor Recaps', takes: 'the daily supervisor recaps', area: 'team' },
+  { key: 'briefs', name: 'Bree · Team Briefs', takes: 'morning game plans, unassigned cleans, the reservation audit', area: 'team' },
+  { key: 'trainer', name: 'Tess · Trainer', takes: 'how an agent should work, a lesson learned, agent training', area: 'other' },
+  { key: 'roadmap', name: 'Nova · Roadmap', takes: 'the roadmap, a future project idea', area: 'other' },
+  { key: 'pi', name: 'PI · Investigator', takes: 'the screensaver, board person search, camera health', area: 'app' },
   { key: 'jon', name: 'Jon', takes: 'a decision only Jon can make: money above the line, a new rule, a person', area: 'other' },
 ]
 

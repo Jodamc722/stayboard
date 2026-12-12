@@ -44,9 +44,9 @@ export const deskOwner = (b: { kind: string; owner_email: string }, email: strin
 
 type CardRow = {
   id: string; thread_id: string | null; done: boolean; done_by: string | null; title: string; summary: string | null; due_on: string | null; bucket: string; priority: string | null
-  updated_at: string; created_at: string; done_at: string | null; links: any; agent_task?: string | null; agent_seen_at?: string | null
+  updated_at: string; created_at: string; done_at: string | null; links: any; agent_task?: string | null; agent_seen_at?: string | null; src?: string | null
 }
-const CARD_COLS = 'id,thread_id,done,done_by,title,summary,due_on,bucket,priority,updated_at,created_at,done_at,links'
+const CARD_COLS = 'id,thread_id,done,done_by,title,summary,due_on,bucket,priority,updated_at,created_at,done_at,links,src'
 const TASK_COLS = 'id,title,detail,agent,due,link,state,priority,area,source,updated_at,done_at'
 
 /** The desk link on a card ("With Builder" → the Agents tab). First among its links, one only. */
@@ -84,6 +84,7 @@ export async function syncAgentDesk(b: { id: string; kind: string; owner_email: 
   const taskOf = new Map<string, any>()
   for (const t of (tasks || []) as any[]) taskOf.set(str(t.id), t)
 
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
   // 1. What waits on Jon: one card each. A desk card follows its task's title, date, detail and priority.
   for (const t of (tasks || []) as (AgentTask & { source?: string })[]) {
     const card = byTask.get(t.id)
@@ -93,12 +94,16 @@ export async function syncAgentDesk(b: { id: string; kind: string; owner_email: 
       const live = !card.done || patch.done === false
       // A card that came from the board keeps its own title, date and Claude line: the desk only links it.
       if (card.thread_id !== AGENT_PREFIX + t.id || t.source === 'board') continue
-      const f = cardFromAgentTask(t, nameOf)
+      const f = cardFromAgentTask(t, nameOf, today)
       // Eve or an agent updated the ask SINCE the card last changed: title and due date follow. Otherwise Jon's own
       // edit (or roll-over) stands; the desk does not undo it every hour.
       const deskMoved = !!t.updated_at && Date.parse(t.updated_at) > Date.parse(str(card.updated_at || 0))
       if (live && deskMoved && f.title !== card.title) patch.title = f.title
       if (live && deskMoved && f.due_on && f.due_on !== str(card.due_on).slice(0, 10)) patch.due_on = f.due_on
+      // A card with no date at all gets one from the desk priority, once (Jon 12-12); after that it is a normal date.
+      else if (live && !card.due_on && f.due_on) patch.due_on = f.due_on
+      // Who it is from: named agent and role (older cards said "Agent" or a bare role).
+      if (f.src && f.src !== card.src) patch.src = f.src
       // The detail, under the dated lines agents wrote (noteCard): those are never wiped.
       const summary = withAgentLines(card.summary, f.summary)
       if (live && f.summary && summary !== (card.summary || null)) { patch.summary = summary; card.summary = summary }
@@ -107,7 +112,7 @@ export async function syncAgentDesk(b: { id: string; kind: string; owner_email: 
       continue
     }
     if (t.source === 'board') continue // its card is on the board already (or was deleted there): never a second one
-    const row = { board_id: b.id, ...cardFromAgentTask(t, nameOf), created_by: 'agent desk', sort: 0 }
+    const row = { board_id: b.id, ...cardFromAgentTask(t, nameOf, today), created_by: 'agent desk', sort: 0 }
     const r = await db.from('board_cards').insert(row)
     if (!r.error) out.made++
   }
