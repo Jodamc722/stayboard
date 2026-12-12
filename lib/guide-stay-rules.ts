@@ -220,12 +220,28 @@ export function checkoutList(s: any): string[] {
 
 /** Nearby places with a name; placeholder names or notes hidden. */
 export function nearby(s: any): { name: string; why: string; dist: string; map: string }[] {
-  const items = Array.isArray(s?.localPlaces?.items) ? s.localPlaces.items : []
-  return items.map((x: any) => ({
+  // Things to do (Lucy v3, Jon 12-12): local places and restaurants, taken in turn, 6 at most, each with a Map.
+  const a = Array.isArray(s?.localPlaces?.items) ? s.localPlaces.items : []
+  const b = Array.isArray(s?.restaurants?.items) ? s.restaurants.items : []
+  const mixed: any[] = []
+  for (let i = 0; i < Math.max(a.length, b.length); i++) { if (a[i]) mixed.push(a[i]); if (b[i]) mixed.push(b[i]) }
+  const seen = new Set<string>()
+  return mixed.map((x: any) => ({
     name: clean(x?.name), why: clean(x?.note || x?.why || x?.description),
     dist: clean(x?.distance || x?.dist || x?.time), map: safeHttps(x?.mapUrl) ? safeHttps(x?.mapUrl) : (clean(x?.address) ? 'https://maps.google.com/?q=' + encodeURIComponent(clean(x.name) + ' ' + clean(x.address)) : ''),
     raw: str(x?.note || x?.why || x?.description),
-  })).filter((x: any) => x.name && !isPlaceholder(x.raw)).map(({ raw, ...x }: any) => x).slice(0, 6)
+  })).filter((x: any) => { const k = x.name.toLowerCase(); if (!x.name || isPlaceholder(x.raw) || seen.has(k)) return false; seen.add(k); return true })
+    .map(({ raw, ...x }: any) => x).slice(0, 6)
+}
+
+/** About this home (Lucy v3): the book's about text, cut to whole sentences, 3 at most and about 340 characters. */
+export function aboutText(s: any): string {
+  const body = clean(s?.about?.body)
+  if (!body || isPlaceholder(body)) return ''
+  const parts = body.match(/[^.!?]+[.!?]+(\s|$)/g) || [body]
+  let out = ''
+  for (const p of parts.slice(0, 3)) { if (out && (out + p).length > 340) break; out += p }
+  return out.trim() || body.slice(0, 340).replace(/\s+\S*$/, '') + '…'
 }
 
 // ── Contact goes through the booking app (Jon 12-12: "messaging should be in the OTA and remove the call button…

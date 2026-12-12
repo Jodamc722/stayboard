@@ -6,9 +6,9 @@
 // The classic look (components/GuideMobile) stays at /g/<id>?classic=1 while the content is moved over.
 import { useEffect, useMemo, useState } from 'react'
 import StayLogo from '@/components/StayLogo'
-import { Wifi, MapPin, MessageSquare, KeyRound, IdCard, LogOut, Copy, Check, Car, CreditCard, Waves, Trash2, Shirt, Snowflake, Flame, Umbrella, ShoppingBasket, Info, AlarmSmoke, Users } from 'lucide-react'
+import { Wifi, MapPin, MessageSquare, KeyRound, LogOut, Copy, Check, Car, Waves, Trash2, Shirt, Snowflake, Flame, Umbrella, ShoppingBasket, Info, AlarmSmoke, Users } from 'lucide-react'
 import { guideData } from '@/components/GuideMobile'
-import { stayHeading, otaChoices, normTime, goodToKnow, rulesShort, gettingIn, beforeArrive, checkoutList, nearby, clean, safeHttps, beforeIcon, photoSet } from '@/lib/guide-stay-rules'
+import { stayHeading, otaChoices, normTime, goodToKnow, rulesShort, gettingIn, checkoutList, nearby, aboutText, clean, safeHttps, photoSet } from '@/lib/guide-stay-rules'
 
 const NAVY = '#0A175F', BTN = '#07185F', DEEP = '#080F3B', INK = '#142143', SAND = '#FBF7F4', SLATE = '#6D7480', LINE = '#E6E2DA', DISC = '#EEF0F7', GREY = '#C7C9D7'
 const mapsUrl = (q: string) => 'https://maps.google.com/?q=' + encodeURIComponent(q)
@@ -91,6 +91,7 @@ const CSS = `
 .gs .sheet h3{margin:0 0 6px;font-size:18px;color:${NAVY}}.gs .sheet p{margin:0 0 14px;font-size:14px;color:${SLATE};line-height:1.45}
 .gs .sheet .ota{display:flex;align-items:center;justify-content:center;height:48px;border-radius:14px;background:${BTN};color:#fff;font-weight:600;text-decoration:none;margin-top:8px}
 .gs .sheet .x{display:block;width:100%;margin-top:10px;height:44px;border:0;background:none;color:${NAVY};font-weight:600;font-family:inherit;cursor:pointer}
+.gs .about{margin:0;font-size:15px;line-height:1.6;color:${INK}}
 .gs .foot .lg{display:flex;justify-content:center;margin:4px 0 8px}
 .gs .strip{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none;margin:0 -14px;padding:0 14px}
 .gs .strip::-webkit-scrollbar{display:none}
@@ -115,12 +116,12 @@ export function GuideStay({ gb }: { gb: any }) {
   const cover = ph.cover
   const checkIn = normTime(d.checkIn), checkOut = normTime(d.checkOut)
   const phone = d.phone || '954-526-8998'
-  const before = beforeArrive(s)
   const gi = gettingIn(s)
   const good = goodToKnow(s)
   const rules = rulesShort(s)
   const outList = checkoutList(s)
   const places = nearby(s)
+  const about = aboutText(s)
   const hospital = d.hospitals[0]
   const addrLines = d.address ? [d.address.split(',')[0], d.address.split(',').slice(1).join(',').trim()] : []
 
@@ -138,13 +139,14 @@ export function GuideStay({ gb }: { gb: any }) {
   const tick = (i: number) => setTicked(t => { const n = { ...t, [i]: !t[i] }; try { localStorage.setItem('gb-ticks-' + gb?.id, JSON.stringify(n)) } catch { /* fine */ } return n })
 
   const chips = [
-    { id: 'arrive', label: 'Arrive' },
+    { id: 'glance', label: 'At a glance' },
+    about || ph.strip.length ? { id: 'about', label: 'About' } : null,
     gi.steps.length ? { id: 'getin', label: 'Get in' } : null,
     good.length ? { id: 'good', label: 'Good to know' } : null,
-    places.length ? { id: 'nearby', label: 'Nearby' } : null,
+    places.length ? { id: 'todo', label: 'Things to do' } : null,
     { id: 'checkout', label: 'Checkout' },
   ].filter(Boolean) as { id: string; label: string }[]
-  const [active, setActive] = useState('arrive')
+  const [active, setActive] = useState('glance')
   useEffect(() => {
     const pick = () => { let cur = chips[0]?.id || ''; for (const c of chips) { const el = document.getElementById('gs-' + c.id); if (el && el.getBoundingClientRect().top <= 90) cur = c.id } setActive(cur) }
     pick(); window.addEventListener('scroll', pick, { passive: true }); return () => window.removeEventListener('scroll', pick)
@@ -165,7 +167,7 @@ export function GuideStay({ gb }: { gb: any }) {
         </header>
 
         <div className="wrap">
-          <section className="card" aria-label="Your stay at a glance">
+          <section className="card" id="gs-glance" aria-label="Your stay at a glance">
             <div className="lab" style={{ marginBottom: 10 }}>Your stay at a glance</div>
             {checkIn || checkOut ? <div className="times">
               <div className="t"><div className="lab">Check-in</div><b>{checkIn || '—'}</b></div>
@@ -186,21 +188,23 @@ export function GuideStay({ gb }: { gb: any }) {
               <button type="button" className="p" onClick={() => setMsg(true)}><MessageSquare size={18} />Message us</button>
             </div>
           </section>
-          {ph.strip.length ? <>
-            <div className="strip" aria-label="Photos of your stay" onScroll={e => { const el = e.currentTarget; const w = el.firstElementChild ? (el.firstElementChild as HTMLElement).offsetWidth + 10 : 1; setSlide(Math.round(el.scrollLeft / w)) }}>
-              {ph.strip.map((u, i) => <div key={i} role="img" aria-label="Photo of the home" style={{ backgroundImage: `url("${u}")` }} />)}
-            </div>
-            <div className="dots" aria-hidden="true">{ph.strip.map((_, i) => <i key={i} className={i === slide ? 'on' : ''} />)}</div>
-          </> : null}
 
           <nav className="chips" aria-label="Sections">
             {chips.map(c => <a key={c.id} href={'#gs-' + c.id} className={'chip' + (active === c.id ? ' on' : '')}>{c.label}</a>)}
           </nav>
 
-          <div className="sec" id="gs-arrive"><div className="k">{secNo()} · Before you arrive</div><h2 className="h">{before.length === 2 ? 'Two quick steps' : 'Quick steps'}</h2></div>
-          <section className="card">
-            {before.map((b, i) => <div key={i} className="step"><div className="ic">{(() => { const k = beforeIcon(b.title); const I = k === 'id' ? IdCard : k === 'card' ? CreditCard : k === 'car' ? Car : k === 'key' ? KeyRound : Info; return <I size={18} /> })()}</div><div className="m"><b>{b.title}</b><p>{b.body}</p></div></div>)}
-          </section>
+          {/* Jon 12-12: no pre-arrival steps here (ID, hold, codes live in the pre-arrival messages). */}
+          {about || ph.strip.length ? <>
+            <div className="sec" id="gs-about"><div className="k">{secNo()} · About this home</div><h2 className="h">Your home</h2></div>
+            {about ? <section className="card"><p className="about">{about}</p></section> : null}
+            {ph.strip.length ? <>
+            <div className="strip" aria-label="Photos of your stay" onScroll={e => { const el = e.currentTarget; const w = el.firstElementChild ? (el.firstElementChild as HTMLElement).offsetWidth + 10 : 1; setSlide(Math.round(el.scrollLeft / w)) }}>
+              {ph.strip.map((u, i) => <div key={i} role="img" aria-label="Photo of the home" style={{ backgroundImage: `url("${u}")` }} />)}
+            </div>
+            <div className="dots" aria-hidden="true">{ph.strip.map((_, i) => <i key={i} className={i === slide ? 'on' : ''} />)}</div>
+            </> : null}
+          </> : null}
+
 
           {gi.steps.length ? <>
             <div className="sec" id="gs-getin"><div className="k">{secNo()} · Getting in</div><h2 className="h">Step by step</h2></div>
@@ -219,7 +223,7 @@ export function GuideStay({ gb }: { gb: any }) {
           </> : null}
 
           {places.length ? <>
-            <div className="sec" id="gs-nearby"><div className="k">{secNo()} · Nearby</div><h2 className="h">Local favorites</h2></div>
+            <div className="sec" id="gs-todo"><div className="k">{secNo()} · Things to do</div><h2 className="h">Local favorites</h2></div>
             <section className="card">
               {places.map((p, i) => <div key={i} className="place"><div className="m"><b>{p.name}</b>{p.why ? <p>{p.why}</p> : null}</div>{p.dist ? <span className="dist">{p.dist}</span> : p.map ? <a className="pill o" href={p.map} target="_blank" rel="noreferrer">Map</a> : null}</div>)}
             </section>
@@ -258,7 +262,7 @@ export function GuideStay({ gb }: { gb: any }) {
       </div></div> : null}
       <nav className="bar" aria-label="Quick links"><div className="in">
         <a href="#top" onClick={e => { e.preventDefault(); window.scrollTo({ top: 0, behavior: 'smooth' }) }}><Wifi size={20} />Wi-Fi</a>
-        <a href={gi.steps.length ? '#gs-getin' : '#gs-arrive'}><KeyRound size={20} />Get in</a>
+        <a href={gi.steps.length ? '#gs-getin' : '#gs-glance'}><KeyRound size={20} />Get in</a>
         <button type="button" onClick={() => setMsg(true)}><MessageSquare size={20} />Message</button>
         <a href="#gs-checkout"><LogOut size={20} />Checkout</a>
       </div></nav>
