@@ -1,7 +1,7 @@
 // INACTIVITY FLAGS: the loader and the Slack hand-off (rules + wording: lib/saver-inactivity-rules.ts, tested).
 // Every 15 minutes from /api/cron/saver-inactivity, 9 AM–6 PM ET. LIVE ON MERGE (Jon 12-11): app_settings
-// saver_inactivity.mode 'off' is the only stop. DMs go through the Eve bot's outbox (event 'saver_inactivity') to Jon
-// plus the person's market supervisor, never a channel, never HR. One DM per person per episode (saver_inactivity_log).
+// saver_inactivity.mode 'off' is the only stop; 'calibration' sends to Jon only. DMs go through the Eve bot's outbox (event 'saver_inactivity') to Jon
+// plus the person's market supervisor, never a channel, never HR. One DM per person per day, claimed in saver_inactivity_log before it is queued.
 // Only people CLOCKED IN in Homebase are ever sent. The board read (/api/command/bulletin/inactivity) shows the same
 // flags to Jon and leaders and never sends.
 import 'server-only'
@@ -13,7 +13,7 @@ import { marketOf } from './segments'
 import { cleanText } from './api-v1-text'
 import { noCodes } from './briefs/field-recap'
 import { JON_SLACK_ID } from './slack-rules'
-import { settingsFrom, flagsFor, crewRollup, mediansOf, toSend, recipientsFor, inHours, type PIn, type PTask, type Flag, type Settings } from './saver-inactivity-rules'
+import { settingsFrom, flagsFor, crewRollup, mediansOf, toSend, claimKey, recipientsFor, inHours, type PIn, type PTask, type Flag, type Settings } from './saver-inactivity-rules'
 
 export const SAVER_INACTIVITY_KEY = 'saver_inactivity'
 const LOG = 'saver_inactivity_log'
@@ -85,10 +85,11 @@ export async function inactivityBoard(now = Date.now()) {
   return { homebaseOk, flags: flags.map(f => ({ kind: f.kind, line: f.line, minutes: f.minutes, market: f.market })), crews: crewRollup(people, now) }
 }
 
-/** The cron pass: in hours, mode live, DM each new clocked-in flag once to Jon + the market supervisor. */
+/** The cron pass: in hours, mode live (Jon + market supervisor) or calibration (Jon only); at most one DM per
+ *  clocked-in person per day, claimed in the log before it is queued. */
 export async function inactivityPass(now = Date.now()): Promise<{ ok: boolean; reason: string; sent?: number; flags?: number }> {
   const s = await inactivitySettings()
-  if (s.mode !== 'live') return { ok: true, reason: 'mode off' }
+  if (s.mode === 'off') return { ok: true, reason: 'mode off' }
   if (!inHours(etMin(now), s.thresholds)) return { ok: true, reason: 'outside 9 AM–6 PM ET' }
   const { people, medians, homebaseOk } = await peopleToday(now)
   if (!homebaseOk) return { ok: true, reason: 'Homebase not reachable: nothing sent (only clocked-in people are ever flagged)' }
@@ -104,9 +105,21 @@ export async function inactivityPass(now = Date.now()): Promise<{ ok: boolean; r
   for (const f of fresh) {
     const to = recipientsFor(s, f.market)
     if (!to.length) { why.push('no recipient'); continue }
-    const q = await draft({ eventKey: 'saver_inactivity', groupKey: 'saver_inactivity:' + f.key.slice(0, 160), dmUserIds: to, body: f.line, summary: 'Board · ' + (f.kind === 'long' ? 'task running long' : 'no task activity') + (f.market ? ' · ' + f.market : ''), itemCount: 1 })
-    if (!q.ok) { why.push(q.reason); continue }
-    await db.from(LOG).insert({ day, flag_key: f.key, kind: f.kind, market: f.market, recipients: to.length, line: f.line })
+    // CLAIM FIRST (Vic 12-12): the log row is written before the DM is queued. A conflict means someone already
+    // sent it; any other error stops the run, so a broken log can never turn into a DM every 15 minutes.
+    const ck = claimKey(f)
+    const { error: ce } = await db.from(LOG).insert({ day, flag_key: ck, kind: f.kind, market: f.market, recipients: to.length, line: f.line })
+    if (ce) {
+      if (String((ce as any).code) === '23505') { why.push('already sent'); continue }
+      return { ok: false, reason: 'log claim failed, run stopped: ' + String(ce.message || ce).slice(0, 120), sent, flags: flags.length }
+    }
+    const q = await draft({ eventKey: 'saver_inactivity', groupKey: 'saver_inactivity:' + ck.slice(0, 160) + ':' + day, dmUserIds: to, body: f.line, summary: 'Board · check in' + (f.kind === 'long' ? ' · task running long' : ' · no task activity') + (f.market ? ' · ' + f.market : ''), itemCount: 1 })
+    if (!q.ok) {
+      // Not queued: release the claim so the next pass can retry. If the release fails the row stays (held, no DM).
+      why.push(q.reason)
+      await db.from(LOG).delete().eq('day', day).eq('flag_key', ck)
+      continue
+    }
     sent++
   }
   return { ok: true, reason: `${flags.length} flags, ${fresh.length} new, ${sent} sent` + (why.length ? ' (held: ' + Array.from(new Set(why)).join(', ') + ')' : ''), sent, flags: flags.length }
