@@ -237,6 +237,21 @@ rules: short lines, one per rule.`
     // Written BEFORE the fill-in, so a PUT that fails leaves a row we can resume instead of a
     // listing in Guesty that nothing here knows about.
     await sb.from('unit_intake').update({ listing_id: listingId, status: 'pushed', pushed_at: new Date().toISOString(), push_error: null, updated_at: new Date().toISOString() }).eq('id', id)
+    // A draft from an owner onboarding: the new listing is that unit's (and its FAQ page hands over to it).
+    const ob = cur.data?.onboarding
+    if (ob && typeof ob.code === 'string' && Number.isFinite(Number(ob.unit))) {
+      try {
+        const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')
+        const rec = await readRecord(ob.code)
+        const i = Number(ob.unit)
+        const homes = rec?.home ? [rec.home, ...(rec.more || [])] : []
+        if (rec && homes[i] && !homes[i].listingId) {
+          homes[i].listingId = listingId
+          if (i === 0 && !rec.attach?.listingId) rec.attach = { ...(rec.attach || {}), listingId } as any
+          await saveRecord(rec, me || null)
+        }
+      } catch (e: any) { console.error('[unit-intake] onboarding link', String(e?.message || e)) }
+    }
     let fillError: string | null = null
     let photosSent = 0
     try {
