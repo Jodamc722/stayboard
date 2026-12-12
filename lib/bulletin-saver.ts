@@ -11,13 +11,13 @@ export type SaverMode = 'team' | 'leader'
 export type SceneKey =
   | 'today' | 'reviews' | 'wins' | 'people' | 'posts'   // everyone
   | 'bigdates' | 'kpis' | 'everybody'                   // everyone (v2 A2: no dollars; the rates on big dates are Jon only)
-  | 'guests' | 'staff' | 'arrivals'                     // leaders only
+  | 'guests' | 'staff' | 'arrivals' | 'inactivity'      // leaders only (inactivity: v2 B2, never the TV)
   | 'forecast'                                          // Jon only (v2, 12-11: "Everyone else should not have that")
 
 /** Scene order. Leaders see the mockup's 1-2-3-4 order; the team sees 1 and 4, then the extras. */
 // v2 (spec /mnt/project-files/screensaver/screensaver-v2-spec.md, PR A): forecast (Jon only) and reviews join.
-export const SCENE_ORDER: SceneKey[] = ['today', 'forecast', 'bigdates', 'kpis', 'reviews', 'guests', 'staff', 'wins', 'people', 'everybody', 'posts', 'arrivals']
-export const LEADER_ONLY: SceneKey[] = ['guests', 'staff', 'arrivals', 'forecast']
+export const SCENE_ORDER: SceneKey[] = ['today', 'forecast', 'bigdates', 'kpis', 'reviews', 'guests', 'staff', 'inactivity', 'wins', 'people', 'everybody', 'posts', 'arrivals']
+export const LEADER_ONLY: SceneKey[] = ['guests', 'staff', 'arrivals', 'forecast', 'inactivity']
 /** Scenes that need the owner's own data. The data comes from an owner-only API, so nobody else ever has it;
  *  this list is the second lock: the scene never shows on the TV, whatever the data says. */
 export const JON_ONLY: SceneKey[] = ['forecast']
@@ -29,7 +29,7 @@ export const SCENE_LABEL: Record<SceneKey, string> = {
   today: 'Today · Hoy', guests: 'Guests · leaders', staff: 'Who’s working · leaders', wins: 'Wins · Logros',
   people: 'Our people · Nuestro equipo', posts: 'From the leaders', arrivals: 'Arrivals · leaders',
   forecast: 'This month · Jon only', reviews: 'Guest reviews · Reseñas',
-  bigdates: 'Big dates · Fechas clave', kpis: 'This week · Esta semana', everybody: '#everybody',
+  inactivity: 'Needs a check-in · leaders', bigdates: 'Big dates · Fechas clave', kpis: 'This week · Esta semana', everybody: '#everybody',
 }
 
 /** What each scene needs to have something to say. A scene with nothing is skipped, never shown empty. */
@@ -42,6 +42,8 @@ export type SceneData = {
   hasForecast?: boolean; reviews?: number; monthBirthdays?: number
   /** v2 A2: big dates with a number, KPI tiles with fresh data, #everybody posts that passed the filter. */
   bigDates?: number; kpis?: number; everybody?: number
+  /** v2 B2: inactivity flags (leaders only; the API refuses everyone else). */
+  inactivity?: number
 }
 
 /** The scenes to cycle, in order. Leaders get the live scenes too. "Needs a hand" is never here. */
@@ -59,8 +61,9 @@ export function scenesFor(mode: SaverMode, x: SceneData, opts: { tv?: boolean } 
     bigdates: (x.bigDates || 0) > 0,
     kpis: (x.kpis || 0) >= 2,
     everybody: (x.everybody || 0) > 0,
+    inactivity: (x.inactivity || 0) > 0,
   }
-  return SCENE_ORDER.filter(k => has[k] && (mode === 'leader' || LEADER_ONLY.indexOf(k) < 0) && !(opts.tv && JON_ONLY.indexOf(k) >= 0))
+  return SCENE_ORDER.filter(k => has[k] && (mode === 'leader' || LEADER_ONLY.indexOf(k) < 0) && !(opts.tv && (JON_ONLY.indexOf(k) >= 0 || k === 'inactivity')))
 }
 
 /** A ring's fill, 0 to 100, safe for a zero total. */
