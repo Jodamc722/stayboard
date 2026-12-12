@@ -94,6 +94,8 @@ export type PhotoFacts = {
   /** 0–100 from the analyst: how specific this photo is to THIS unit (its own room, its own view) rather than
    *  something every unit in the building also shows (the pool, the lobby, a generic skyline). */
   distinct?: number
+  /** Measured focus (variance of the Laplacian at 1000px); below BLUR_BELOW the photo is blurry. */
+  focus?: number
 }
 
 export type Slot = 'cover' | 'showcase' | 'tour' | 'building' | 'demoted'
@@ -183,6 +185,15 @@ const SHOT_RANK: Record<ShotType, number> = { wide: 0, medium: 1, detail: 2 }
 const BAD_FAULTS = new Set(['blurry', 'dark', 'signage', 'people', 'watermark', 'clutter', 'text', 'collage'])
 // Never on a cover, never in the first five — the grid crops or suppresses them (THE CLICK).
 const COVER_KILLERS = new Set(['vertical', 'collage', 'text', 'watermark', 'people', 'blurry', 'dark', 'mirror-selfie'])
+// MEASURED BLUR (Jon, 2026-12-12: Eden 2103's cover "is extremely blurry"). The analyst sees each photo
+// at 360px, where an upscaled or out-of-focus shot looks fine; so the route also measures focus on the
+// photo at 1000px (variance of the Laplacian). Calibrated on the Eden set: the blurry cover measured 13,
+// soft-but-fine bathroom shots 48–65, normal interiors 200+.
+export const BLUR_BELOW = 30
+/** The fault a measured focus score earns, or null. NaN / missing = not measured. */
+export function blurFault(focus: number | null | undefined): 'blurry' | null {
+  return typeof focus === 'number' && Number.isFinite(focus) && focus >= 0 && focus < BLUR_BELOW ? 'blurry' : null
+}
 // Airbnb crops the search card to a centred square (its own photo guide: "keep key subjects centered").
 // A photo whose subject sits at the edge loses it there. Not a reason to cut it from the tour.
 const EDGE = 'edge-subject'
@@ -371,7 +382,10 @@ export const SPACE_LABEL: Record<SpaceType, string> = { special: 'the view', ame
 const SPACE_BONUS: Record<SpaceType, number> = { special: 14, amenity: 11, bedroom: 12, living: 10, kitchen: 9, outdoor: 7, bath: -8, other: 0 }
 // A plain exterior is held back the same way: it says "a building", not "this home" (THE CLICK).
 const plainExterior = (p: PhotoFacts) => p.category === 'exterior' && !/ocean|bay|water|pool|beach|rooftop/.test(p.sellingPoints.join(' ') + ' ' + rk(p.subject))
-const featureBath = (p: PhotoFacts) => p.quality >= 80 && (p.heroWorthy || /soaking-tub|freestanding|spa-bath/.test(p.sellingPoints.join(' ')))
+// A bathroom is in the five only when it is super nice (Jon, 2026-12-12: "don't want bathroom unless it's
+// super nice, amenities etc"): hero-grade AND a feature a guest books for. An ordinary bathroom never
+// takes a seat, even when the unit is short on photos; it waits for the tour.
+const featureBath = (p: PhotoFacts) => p.quality >= 85 && /soaking-tub|freestanding|spa-bath|rain-shower|walk-in-shower|double-vanity|jacuzzi|jetted|ocean-view|bay-view|view/.test(p.sellingPoints.join(' '))
 /** What a photo is worth in positions 2–5 on its own — before diversity. */
 export function showcaseScore(p: PhotoFacts): number {
   if (p.kind !== 'property' || p.duplicateOf) return 0
@@ -382,25 +396,59 @@ export function showcaseScore(p: PhotoFacts): number {
   for (const f of p.faults) { if (COVER_KILLERS.has(f)) s -= 30; else if (BAD_FAULTS.has(f)) s -= 12; else if (f === EDGE) s -= 8 }
   return Math.max(0, Math.round(s))
 }
+// THE FIVE SHOW THE UNIT (Jon, 2026-12-11: listings "don't make any sense when you share more of the
+// room in the first five" — Capri 101/102 opened with the pool, the bar lounge and an exterior; and on
+// Capri "the kitchen is lame, don't show it"). The five are filled in tiers:
+//   1. a new space of THIS unit (living, bedroom, view, balcony, a feature kitchen or bathroom);
+//   2. another real angle of a unit room already shown (a studio is one room: three good angles of it
+//      beat the gym), never a near-duplicate;
+//   3. at most ONE shared/building shot in the five, counting the cover (pool, rooftop, lobby, exterior,
+//      an area/beach shot);
+//   4. only then a plain kitchen/kitchenette, so a unit short on photos still fills.
+// An ordinary bathroom never takes a seat (Jon, 2026-12-12) — only a super-nice one (see featureBath).
+export const MAX_SHARED_IN_FIVE = 1
+/** A shot of the building or the area rather than this unit. */
+export function isSharedShot(p: PhotoFacts): boolean {
+  if (p.kind === 'stock') return true
+  if (SHARED_SCENE.test(sceneOf(p)) || p.category === 'amenity' || p.category === 'exterior') return true
+  return typeof p.distinct === 'number' && p.distinct <= 30
+}
+/** A kitchen that sells the stay on its own (an island, a chef's range, hero-grade light); the rest wait. */
+const featureKitchen = (p: PhotoFacts) => p.quality >= 80 && (p.heroWorthy || /full-kitchen|island|chef|dining-for/.test(p.sellingPoints.join(' ')))
+const waitsForTour = (p: PhotoFacts, studio: boolean) => { const t = spaceType(p, studio); return (t === 'kitchen' && !featureKitchen(p)) || (t === 'bath' && !featureBath(p)) }
 /** The engine's best four seats after `taken` (cover + any fixed seats), with a reason each. */
 export function pickShowcase(pool: PhotoFacts[], taken: PhotoFacts[], seats: number, studio = false, sibs?: SiblingOpening[]): { p: PhotoFacts; why: string; score: number }[] {
   const rooms = new Set(taken.map(t => rk(t.room)))
   const types = new Map<SpaceType, number>()
   for (const t of taken) { const k = spaceType(t, studio); types.set(k, (types.get(k) || 0) + 1) }
+  let shared = taken.filter(isSharedShot).length
+  const chosen: PhotoFacts[] = [...taken]
   const out: { p: PhotoFacts; why: string; score: number }[] = []
   const used = new Set(taken.map(t => t._id))
+  const twinOfChosen = (p: PhotoFacts) => chosen.some(c => (p.hash && c.hash && sameShot(p.hash, c.hash)) || p.duplicateOf === c._id || c.duplicateOf === p._id)
+  const tierOf = (p: PhotoFacts): number => {
+    if (isSharedShot(p)) return shared >= MAX_SHARED_IN_FIVE ? 5 : 3
+    if (spaceType(p, studio) === 'bath' && !featureBath(p)) return 5
+    if (waitsForTour(p, studio)) return 4
+    return rooms.has(rk(p.room)) ? 2 : 1
+  }
   while (out.length < seats) {
-    let best: { p: PhotoFacts; score: number; t: SpaceType } | null = null
+    let best: { p: PhotoFacts; score: number; t: SpaceType; tier: number } | null = null
     for (const p of pool) {
-      if (used.has(p._id) || rooms.has(rk(p.room))) continue
+      if (used.has(p._id) || twinOfChosen(p)) continue
+      const tier = tierOf(p)
+      if (tier === 5) continue
       const t = spaceType(p, studio)
       const seen = types.get(t) || 0
       const sc = showcaseScore(p) + (seen ? -10 * seen : t === 'bath' && featureBath(p) ? 4 : SPACE_BONUS[t]) - (plainExterior(p) ? 8 : 0) - showcaseCrowding(p, sibs)
-      if (sc > 0 && (!best || sc > best.score)) best = { p, score: sc, t }
+      if (sc <= 0) continue
+      if (!best || tier < best.tier || (tier === best.tier && sc > best.score)) best = { p, score: sc, t, tier }
     }
     if (!best) break
-    used.add(best.p._id); rooms.add(rk(best.p.room)); types.set(best.t, (types.get(best.t) || 0) + 1)
-    out.push({ p: best.p, score: best.score, why: `best photo for ${best.t === 'other' ? (best.p.category === 'exterior' ? 'the building' : sceneWords(sceneOf(best.p))) : SPACE_LABEL[best.t]} — ${best.p.subject || best.p.category}${best.p.shotType === 'wide' ? ', wide' : ''} · quality ${best.p.quality}` })
+    used.add(best.p._id); rooms.add(rk(best.p.room)); types.set(best.t, (types.get(best.t) || 0) + 1); chosen.push(best.p)
+    if (isSharedShot(best.p)) shared++
+    const what = best.tier === 2 ? `another angle of ${sceneWords(sceneOf(best.p))}` : best.t === 'other' ? (best.p.category === 'exterior' ? 'the building' : sceneWords(sceneOf(best.p))) : SPACE_LABEL[best.t]
+    out.push({ p: best.p, score: best.score, why: `best photo for ${what} — ${best.p.subject || best.p.category}${best.p.shotType === 'wide' ? ', wide' : ''} · quality ${best.p.quality}` })
   }
   // THE FIRST SWIPE DIFFERS TOO. When most sister units put the same scene second, the best of this
   // unit's other picks takes the second seat, as long as it is about as strong (within 10 points).
@@ -409,7 +457,7 @@ export function pickShowcase(pool: PhotoFacts[], taken: PhotoFacts[], seats: num
     const second = (scene: string) => live.filter(s => s.five[1].scene && s.five[1].scene === scene).length
     const lead = out[0], crowd = second(sceneOf(lead.p))
     if (crowd / live.length > 0.5) {
-      const alt = out.slice(1).filter(x => lead.score - x.score <= 10 && second(sceneOf(x.p)) < crowd).sort((a, b) => second(sceneOf(a.p)) - second(sceneOf(b.p)) || b.score - a.score)[0]
+      const alt = out.slice(1).filter(x => !isSharedShot(x.p) && lead.score - x.score <= 10 && second(sceneOf(x.p)) < crowd).sort((a, b) => second(sceneOf(a.p)) - second(sceneOf(b.p)) || b.score - a.score)[0]
       if (alt) { out.splice(out.indexOf(alt), 1); out.unshift({ ...alt, why: alt.why + ` · second here because ${crowd} of ${live.length} sister units show ${sceneWords(sceneOf(lead.p))} second` }) }
     }
   }
@@ -466,7 +514,6 @@ export function buildOrder(facts: PhotoFacts[], heroId: string | null, profile: 
   const seatsWanted = 4
   const pool = facts.filter(p => !used.has(p._id) && showable(p) && !dupOf(p)).sort((a, b) => b.quality - a.quality)
   const takenRooms = new Set<string>([heroRoom])
-  const sameSpace = (p: PhotoFacts) => takenRooms.has(rk(p.room)) || (profile.isStudio && (p.category === 'bedroom' || p.category === 'living') && (hero.category === 'bedroom' || hero.category === 'living'))
   // The host's own picks for 2–5 come first, exactly as ordered; the recipe only fills what is left.
   for (const id of (opts.showcase || [])) {
     if (placed.length - 1 >= seatsWanted) break
@@ -477,7 +524,7 @@ export function buildOrder(facts: PhotoFacts[], heroId: string | null, profile: 
   }
   // The engine fills what the host left: the best remaining photos that still tour the home.
   const fixed = placed.map(x => byId.get(x._id) as PhotoFacts).filter(Boolean)
-  for (const pick of pickShowcase(pool.filter(p => !sameSpace(p)), fixed, seatsWanted - (placed.length - 1), profile.isStudio, sibs)) {
+  for (const pick of pickShowcase(pool, fixed, seatsWanted - (placed.length - 1), profile.isStudio, sibs)) {
     used.add(pick.p._id); takenRooms.add(rk(pick.p.room))
     push(pick.p, { slot: 'showcase', group: 'Showcase', why: 'showcase — ' + pick.why })
   }

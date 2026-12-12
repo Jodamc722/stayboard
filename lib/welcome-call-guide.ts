@@ -117,7 +117,7 @@ export const BUILDINGS: BuildingGuide[] = [
     parking: 'Assigned / street spot - confirm which and that they have the permit if needed.',
     access: 'Smaller beach building, usually self check-in (lockbox/code).',
     questions: ['Do you have a rental car? (parking)', 'Need beach gear / chairs?'],
-    recs: { food: ['Las Olas Blvd (short drive)', 'Coconuts (waterfront)', 'S3 / Steak 954 on the beach'], coffee: 'Brew Urban Cafe', grocery: 'Publix on Sunrise (5 min)', beach: 'Fort Lauderdale Beach - a few blocks east (walk)', tip: 'Walk to the beach; Las Olas dining + the Galleria mall are a quick drive.' },
+    recs: { food: ['Las Olas Blvd (short drive)', 'Coconuts (waterfront)', 'S3 / Steak 954 on the beach'], coffee: 'Brew Urban Cafe', grocery: 'Publix on Sunrise (5 min)', beach: 'Fort Lauderdale Beach - a 1-2 minute walk east (Jon, 2026-12-12)', tip: 'The beach is a 1-2 minute walk; Las Olas dining + the Galleria mall are a quick drive.' },
   },
   {
     key: 'botanica', name: 'Botanica', area: 'Galt Ocean Mile, Fort Lauderdale - oceanfront A1A',

@@ -28,7 +28,7 @@ import { loadListingAiWithPreview } from '@/lib/listing-ai-server'
 import { captionSpec, AUTO_PRESET } from '@/lib/listing-ai'
 import { captionTagFor } from '@/lib/caption-tags'
 import { VISUAL_AMENITIES, amenityListed } from '@/lib/amenity-catalog'
-import { buildOrder, normalizeRooms, rankHeroes, heroScore, marketingChecks, titleHooks, isJunkCaption, sceneOf, sceneWords, ORDER_RULE, PLAYBOOK, type PhotoFacts, type ShotType, type SiblingOpening, type SiblingShot } from '@/lib/photo-order'
+import { blurFault, buildOrder, normalizeRooms, rankHeroes, heroScore, marketingChecks, titleHooks, isJunkCaption, sceneOf, sceneWords, ORDER_RULE, PLAYBOOK, type PhotoFacts, type ShotType, type SiblingOpening, type SiblingShot } from '@/lib/photo-order'
 import { rollupBuilding } from '@/lib/optimize-score'
 import sharp from 'sharp'
 import { modelFor } from '@/lib/ai-models'
@@ -109,6 +109,24 @@ async function fetchImage(url: string): Promise<{ data: string; media: string } 
 // difference hash: the image as 9×8 grey pixels, one bit per neighbouring pair. A re-upload, a resize
 // or a light edit of one photograph lands within a few bits; two different photographs do not. It is
 // what lets the engine see that two units lead with the SAME pool shot even though each has its own file.
+// Focus, measured: variance of the Laplacian on the photo at 1000px (see blurFault in lib/photo-order).
+function focusUrl(u: string): string {
+  if (u.includes('/image/upload/') && !/\/image\/upload\/[a-z]_/.test(u)) return u.replace('/image/upload/', '/image/upload/w_1000,h_1000,c_limit,q_auto,f_jpg/')
+  return u
+}
+async function measureFocus(url: string): Promise<number | null> {
+  try {
+    const ir = await fetch(focusUrl(url), { signal: AbortSignal.timeout(15000) })
+    if (!ir.ok) return null
+    const { data, info } = await sharp(Buffer.from(await ir.arrayBuffer())).greyscale().resize({ width: 1000, height: 1000, fit: 'inside' }).raw().toBuffer({ resolveWithObject: true })
+    const w = info.width, h = info.height
+    if (w < 3 || h < 3) return null
+    let s = 0, s2 = 0, n = 0
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; const v = data[i - 1] + data[i + 1] + data[i - w] + data[i + w] - 4 * data[i]; s += v; s2 += v * v; n++ }
+    const m = s / n
+    return Math.round(s2 / n - m * m)
+  } catch { return null }
+}
 async function dhash(buf: Buffer): Promise<string | undefined> {
   try {
     const px = await sharp(buf).greyscale().resize(9, 8, { fit: 'fill' }).raw().toBuffer()
@@ -216,7 +234,7 @@ export async function POST(req: NextRequest) {
 
   // ── PASS 1: facts per photo, in parallel batches. Photo numbers are GLOBAL (1..N) so the model can
   // point at a duplicate in the same batch by number.
-  const [images, sis] = await Promise.all([Promise.all(allPics.map(p => fetchImage(p.url))), loadSiblings(sb, listing)])
+  const [images, sis, focus] = await Promise.all([Promise.all(allPics.map(p => fetchImage(p.url))), loadSiblings(sb, listing), Promise.all(allPics.map(p => measureFocus(p.url)))])
   const hashes = await Promise.all(images.map(f => (f ? dhash(Buffer.from(f.data, 'base64')) : Promise.resolve(undefined))))
   const siblings = sis.openings
   // What the sister units open with now, in words, for the analyst.
@@ -294,7 +312,9 @@ Return ONLY JSON: {"items":[{"n":<photo number>,"room":"…","category":"…","s
       shotType,
       quality: Number.isFinite(q) ? Math.max(0, Math.min(100, Math.round(q))) : 50,
       kind: str(it.kind) === 'stock' ? 'stock' : 'property',
-      faults: Array.isArray(it.faults) ? it.faults.map((f: any) => str(f).toLowerCase()).filter(Boolean).slice(0, 6) : [],
+      // The analyst's faults plus the measured one: a photo that measures blurry is blurry, whatever it looked like at 360px.
+      faults: Array.from(new Set([...(Array.isArray(it.faults) ? it.faults.map((f: any) => str(f).toLowerCase()).filter(Boolean).slice(0, 6) : []), ...(blurFault(focus[i]) ? ['blurry'] : [])])),
+      focus: focus[i] ?? undefined,
       sellingPoints: Array.isArray(it.sellingPoints) ? it.sellingPoints.map((f: any) => str(f).toLowerCase().replace(/\s+/g, '-')).filter(Boolean).slice(0, 4) : [],
       duplicateOf: Number.isInteger(dupN) && dupN >= 1 && dupN <= allPics.length && dupN !== i + 1 ? allPics[dupN - 1]._id : null,
       heroWorthy: it.heroWorthy === true,
@@ -400,7 +420,7 @@ Return ONLY JSON: {"items":[{"n":<photo number>,"room":"…","category":"…","s
   const mirror: Record<string, any> = (raw._photoMirror && typeof raw._photoMirror === 'object') ? raw._photoMirror : {}
   const photos = placed.map(p => ({
     _id: p._id, url: p.url, caption: p.caption, captionIsPlaceholder: isPlaceholderCaption(p.caption) || p.captionSource === 'placeholder',
-    category: p.category, room: p.room, kind: p.kind, subject: p.subject, shotType: p.shotType, quality: p.quality, faults: p.faults, sellingPoints: p.sellingPoints, duplicateOf: p.duplicateOf, heroWorthy: p.heroWorthy,
+    category: p.category, room: p.room, kind: p.kind, subject: p.subject, shotType: p.shotType, quality: p.quality, faults: p.faults, focus: (p as any).focus ?? null, sellingPoints: p.sellingPoints, duplicateOf: p.duplicateOf, heroWorthy: p.heroWorthy,
     reason: p.placement.why, placement: p.placement, enhance: p.enhance, enhanceWhy: p.enhanceWhy, hash: p.hash, distinct: p.distinct,
     mirrorUrl: str(mirror[p._id]?.orig) || null,
   }))

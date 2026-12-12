@@ -255,7 +255,12 @@ export async function POST(req: NextRequest) {
   // unit, not only the 13 buildings with a hand-written pack.
   const pt = listingLatLng(listing)
   const area = pt ? await areaFactsFor(pt.lat, pt.lng).catch(() => null) : null
-  const areaBlock = areaPrompt(area)
+  // THE STAFF BEACH LINE WINS (Jon, 2026-12-12: "Eden is not a seven minute walk to Fort Lauderdale
+  // beach. It's like a 1 to 2 minute walk."). The measured list times the beach to one map point for the
+  // whole beach, which can sit blocks from the nearest sand; when staff have written how far the beach
+  // really is, the measured beach lines are left out so the copy cannot quote the longer time.
+  const areaForCopy = area && bFacts?.beach ? { ...area, items: area.items.filter(i => i.kind !== 'beach') } : area
+  const areaBlock = areaPrompt(areaForCopy)
   const factsBlock = [factsPrompt(bFacts), areaBlock].filter(Boolean).join('\n\n')
 
   const [sisters, bStyle] = await Promise.all([sisterUnits(supabaseAdmin(), listing), buildingStyle(supabaseAdmin(), listing)])
