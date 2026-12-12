@@ -6,14 +6,16 @@
 // colours, no over/under marks, never ranked.
 import { useCallback, useEffect, useState } from 'react'
 
-type Win = { days: number; rooms: number; estimated?: number; mpor: number | null; allMpor: number | null; target: number | null }
-type Day = { date: string; attMin: number; supportMin: number; partial: boolean; serviced: number; departures: number; stayovers: number; other: number; arrivals: number; noName: number; punchedRooms: number; contractRooms: number; estStayovers?: number; mpor: number | null; allMpor: number | null; target: number | null }
+type Win = { days: number; rooms: number; estimated?: number; mpor: number | null; mporEst?: number | null; allMpor: number | null; target: number | null }
+type Day = { date: string; attMin: number; supportMin: number; partial: boolean; serviced: number; departures: number; stayovers: number; other: number; arrivals: number; noName: number; punchedRooms: number; contractRooms: number; estStayovers?: number; mpor: number | null; allMpor: number | null; target: number | null; mporEst?: number | null; allMporEst?: number | null }
 type Data = {
   ok: boolean; error?: string; scope: Scope; from: string; to: string; today: string
   day: Day | null; avg7: Win; avg30: Win; range: Win
   rangeRooms: { serviced: number; departures: number; stayovers: number; other: number; arrivals: number; noName: number; punchedRooms: number; contractRooms: number; estStayovers?: number }
   trend: { date: string; mpor: number | null; allMpor: number | null; target: number | null; serviced: number; partial: boolean }[]
-  people: { name: string; hours: number; days: number; rooms: number; departures: number; stayovers: number; other: number; mpor: number | null; contract: boolean }[]
+  people: { name: string; hours: number; days: number; rooms: number; departures: number; stayovers: number; other: number; mpor: number | null; contract: boolean; costPerRoom?: number | null; rateKnown?: boolean }[]
+  /** Only present for logins that may see money. */
+  labor?: { coverage: number; supportCoverage: number; unratedAttendants: number; attendants: number; costPerRoom: number | null; allCostPerRoom: number | null; sample: { costPerRoom: number; attendants: number; rooms: number } | null } | null
   gaps: { date: string; rooms: number; roles: string[] }[]
   roles: { role: string; cls: string; punches: number; hours: number }[]
   unmatched?: { name: string; rooms: number }[]
@@ -24,6 +26,7 @@ type Scope = 'all' | 'garden' | 'botanica'
 const SIDES: [Scope, string][] = [['all', 'Whole property'], ['garden', 'Garden'], ['botanica', 'Botanica']]
 const RANGES: [number, string][] = [[1, 'Yesterday'], [7, 'Last 7 days'], [30, 'Last 30 days']]
 const addDays = (iso: string, n: number) => new Date(Date.parse(iso + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10)
+const usd = (n: number | null | undefined) => n == null ? '—' : '$' + n.toFixed(2)
 const fmt = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 const m = (n: number | null | undefined) => (n == null ? '—' : `${Math.round(n)} min`)
 const CLS: Record<string, string> = { attendant: 'Room attendant (headline)', support: 'Houseperson / laundry (all HK labor)', other: 'Not counted' }
@@ -85,13 +88,29 @@ export function GardenMpor() {
               <div className="text-[13px] text-ink space-y-0.5">
                 <div>7-day avg <b>{m(d.avg7.mpor)}</b> · 30-day avg <b>{m(d.avg30.mpor)}</b></div>
                 <div>Target <b>{m(day?.target ?? d.avg7.target)}</b> <span className="text-muted">(provisional: 30 per departure, 15 per stayover)</span></div>
+                {whole && day?.estStayovers && day.mporEst != null ? <div>With <b>{day.estStayovers}</b> estimated stayovers counted <b>{m(day.mporEst)}</b> <span className="text-muted">(estimate only, not in the headline until the stayover policy is confirmed)</span></div> : null}
                 <div>All HK labor per occupied room <b>{whole ? m(day?.allMpor) : '—'}</b> <span className="text-muted">(attendants + housepersons + laundry, over rooms not by contract staff)</span></div>
               </div>
             </div>
-            {day ? <div className="text-[12.5px] text-ink mt-2">Counted: {day.punchedRooms} rooms cleaned by attendants who clocked in{day.estStayovers ? <> + <b>{day.estStayovers}</b> stayovers <i>estimated</i> (in house, not skipped, not logged as cleaned)</> : null} · Rooms by contract staff: <b>{day.contractRooms}</b> (no clock time){day.serviced ? `, ${Math.round((day.contractRooms / day.serviced) * 100)}% of rooms` : ''}</div> : null}
+            {day ? <div className="text-[12.5px] text-ink mt-2">Counted: {day.punchedRooms} rooms cleaned by attendants who clocked in{day.estStayovers ? <> · <b>{day.estStayovers}</b> more stayovers <i>estimated</i> (in house, not skipped, not logged as cleaned), shown on their own line only</> : null} · Rooms by contract staff: <b>{day.contractRooms}</b> (no clock time){day.serviced ? `, ${Math.round((day.contractRooms / day.serviced) * 100)}% of rooms` : ''}</div> : null}
             {day ? <div className="text-[12.5px] text-muted mt-1">{day.serviced} rooms logged as serviced ({day.departures} departures, {day.stayovers} stayovers, {day.other} other){day.estStayovers ? ` + ${day.estStayovers} estimated stayovers` : ''} · {day.arrivals} arrival touch-ups not counted · {day.serviced ? Math.round((day.noName / day.serviced) * 100) : 0}% of rooms have no attendant name</div> : null}
             {!whole ? <div className="text-[12.5px] text-muted mt-1">Homebase hours aren&apos;t split between Garden and Botanica, so minutes per room is a whole-property number. This side shows its rooms only.</div> : null}
           </div>
+
+          {d.labor ? (
+            <div className="rounded-xl border border-line bg-white p-4">
+              <div className="text-[12px] uppercase tracking-wide text-muted">Labor cost per occupied room · {fmt(d.from)} to {fmt(d.to)} · visible only to logins that can see money</div>
+              <div className="flex items-end gap-6 flex-wrap mt-1">
+                <div className="text-[34px] leading-none text-ink">{usd(d.labor.costPerRoom)}</div>
+                <div className="text-[13px] text-ink space-y-0.5">
+                  <div>All HK labor per occupied room <b>{usd(d.labor.allCostPerRoom)}</b> <span className="text-muted">(attendants + housepersons + laundry)</span></div>
+                  <div className="text-muted">Hours × the wage rate in Homebase. Rates cover <b className="text-ink">{Math.round(d.labor.coverage * 100)}%</b> of attendant hours{d.labor.supportCoverage < 1 ? ` and ${Math.round(d.labor.supportCoverage * 100)}% of houseperson/laundry hours` : ''}; a figure shows once it reaches 90%.</div>
+                  {d.labor.costPerRoom == null && d.labor.sample ? <div>Sample: <b>{usd(d.labor.sample.costPerRoom)}</b> per room across the {d.labor.sample.attendants} attendant{d.labor.sample.attendants === 1 ? '' : 's'} with a rate ({d.labor.sample.rooms} rooms). Not the hotel figure.</div> : null}
+                  {d.labor.unratedAttendants ? <div className="text-muted">{d.labor.unratedAttendants} of {d.labor.attendants} attendants have no wage rate in Homebase. Add their rates there and this fills in on the next sync.</div> : null}
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           <div className="rounded-xl border border-line bg-white p-4">
             <div className="text-[12px] uppercase tracking-wide text-muted mb-1">Last 60 days · whole property <span className="normal-case">(solid: minutes per room · dashed: provisional target)</span></div>
@@ -102,15 +121,15 @@ export function GardenMpor() {
           <div className="rounded-xl border border-line bg-white p-4">
             <div className="text-[12px] uppercase tracking-wide text-muted mb-2">By attendant · {fmt(d.from)} to {fmt(d.to)} · manager view</div>
             <table className="w-full text-[13px]">
-              <thead><tr className="text-left text-muted text-[12px]"><th className="py-1">Attendant</th><th className="text-right">Paid hours</th><th className="text-right">Days</th><th className="text-right">Rooms</th><th className="text-right">Departures</th><th className="text-right">Stayovers</th><th className="text-right">Other</th>{whole ? <th className="text-right">Min / room</th> : null}</tr></thead>
+              <thead><tr className="text-left text-muted text-[12px]"><th className="py-1">Attendant</th><th className="text-right">Paid hours</th><th className="text-right">Days</th><th className="text-right">Rooms</th><th className="text-right">Departures</th><th className="text-right">Stayovers</th><th className="text-right">Other</th>{whole ? <th className="text-right">Min / room</th> : null}{whole && d.labor ? <th className="text-right">Labor $ / room</th> : null}</tr></thead>
               <tbody>
                 {d.people.map(p => (
-                  <tr key={p.name} className="border-t border-line"><td className="py-1">{p.name}{p.contract ? <span className="text-muted"> · contract, no clock time</span> : null}</td><td className="text-right">{p.hours || '—'}</td><td className="text-right">{p.days || '—'}</td><td className="text-right">{p.rooms || '—'}</td><td className="text-right">{p.departures}</td><td className="text-right">{p.stayovers}</td><td className="text-right">{p.other}</td>{whole ? <td className="text-right">{m(p.mpor)}</td> : null}</tr>
+                  <tr key={p.name} className="border-t border-line"><td className="py-1">{p.name}{p.contract ? <span className="text-muted"> · contract, no clock time</span> : null}</td><td className="text-right">{p.hours || '—'}</td><td className="text-right">{p.days || '—'}</td><td className="text-right">{p.rooms || '—'}</td><td className="text-right">{p.departures}</td><td className="text-right">{p.stayovers}</td><td className="text-right">{p.other}</td>{whole ? <td className="text-right">{m(p.mpor)}</td> : null}{whole && d.labor ? <td className="text-right">{p.contract ? <span className="text-muted">no clock time, rate unknown</span> : p.costPerRoom != null ? usd(p.costPerRoom) : <span className="text-muted">no rate in Homebase</span>}</td> : null}</tr>
                 ))}
-                {!d.people.length ? <tr><td colSpan={8} className="py-2 text-muted">No attendant hours or named rooms in this range.</td></tr> : null}
+                {!d.people.length ? <tr><td colSpan={9} className="py-2 text-muted">No attendant hours or named rooms in this range.</td></tr> : null}
               </tbody>
             </table>
-            <div className="text-[12px] text-muted mt-2">Rooms count when the clean names the attendant. {d.rangeRooms.contractRooms} of {d.rangeRooms.serviced} rooms were cleaned by contract staff (no clock time), so they sit outside minutes per room. {d.rangeRooms.noName} of {d.rangeRooms.serviced} rooms in this range have no name, so they count in the hotel total only.{d.rangeRooms.estStayovers ? ` ${d.rangeRooms.estStayovers} stayovers were estimated (not logged), so they count in the hotel total only.` : ''} Stayovers are estimated from the daily due list until logged stayovers reach 90% of it for a week.</div>
+            <div className="text-[12px] text-muted mt-2">Rooms count when the clean names the attendant. {d.rangeRooms.contractRooms} of {d.rangeRooms.serviced} rooms were cleaned by contract staff (no clock time), so they sit outside minutes per room. {d.rangeRooms.noName} of {d.rangeRooms.serviced} rooms in this range have no name, so they count in the hotel total only.{d.rangeRooms.estStayovers ? ` ${d.rangeRooms.estStayovers} stayovers were estimated (not logged); they are shown on their own line and are not in minutes per room.` : ''} Stayovers are estimated from the daily due list until logged stayovers reach 90% of it for a week.</div>
           </div>
 
           {d.gaps.length || d.roles.length || d.unmatched?.length || d.shortPunches?.length ? (

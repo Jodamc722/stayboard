@@ -9,6 +9,9 @@
 // Tasks (the lists below) and Feed (components/AgentFeed: what happened, by time, agent or area, and what
 // needs him). One summary strip sits above both: done this week, open, overdue, in review, and each
 // agent's open count. /agents?view=feed opens the Feed.
+// ON MY BOARDS (Jon, 2026-12-11: "the agent desk and my board should combine"): this is the Agents board on /boards
+// (/agents redirects there). Same tasks, statuses, feed and owner-only reads; the writes show only to the owner (canEdit),
+// and every choice is a row of buttons, not a drop-down (his standing UI rule).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Activity, ArrowUpRight, Check, ListTodo, Play, RotateCcw, Search, Trash2 } from 'lucide-react'
 import { DESK_AGENTS, DESK_AREAS, DESK_PRIORITIES, DESK_STATES, type DeskPriority, type DeskState } from '@/lib/agent-desk'
@@ -34,9 +37,10 @@ const shortDay = (d: string | null) => {
 }
 const REVIEW_LABEL: Record<string, string> = { pending: 'waiting for review', approved: 'approved', changes: 'changes asked' }
 const REVIEW_TONE: Record<string, string> = { pending: 'bg-amber-50 text-amber-800', approved: 'bg-emerald-50 text-emerald-800', changes: 'bg-rose-50 text-rose-800' }
-const sel = 'rounded-lg border border-line bg-white px-2 py-2 text-[13px]'
+const chipCls = (on: boolean) => 'shrink-0 rounded-full border px-2.5 py-1 text-[12px] font-semibold whitespace-nowrap ' + (on ? 'bg-ink text-white border-ink' : 'bg-white text-ink border-line hover:border-ink')
+const STRIP = 'flex gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible pb-1 -mx-1 px-1'
 
-export function AgentDeskView() {
+export function AgentDeskView({ canEdit = true, embedded = false }: { canEdit?: boolean; embedded?: boolean } = {}) {
   const [tasks, setTasks] = useState<Task[]>([])
   const [ready, setReady] = useState(true)
   const [loading, setLoading] = useState(true)
@@ -52,6 +56,7 @@ export function AgentDeskView() {
   const [area, setArea] = useState('all')
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
+  const [reviewFor, setReviewFor] = useState<string | null>(null)
   const [f, setF] = useState({ title: '', agent: 'jon', area: 'other', priority: 'week' as DeskPriority, due: '', reviewer: '' })
 
   const load = useCallback(async () => {
@@ -112,8 +117,8 @@ export function AgentDeskView() {
     <div className="max-w-4xl">
       <div className="flex items-end justify-between gap-3 flex-wrap mb-3">
         <div>
-          <h1 className="text-[22px] font-bold text-ink">Agent desk</h1>
-          <p className="text-[13px] text-muted">Your to-do list across the agent team. Tell the Chief of Staff a task and it hands the work out.</p>
+          {embedded ? <h2 className="text-[18px] font-bold text-ink">Agents</h2> : <h1 className="text-[22px] font-bold text-ink">Agent desk</h1>}
+          <p className="text-[13px] text-muted">Your to-do list across the agent team. Tell the Chief of Staff a task and it hands the work out.{!canEdit ? ' View only.' : ''}</p>
         </div>
         <a href={chatOf('eve') || '#'} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-ink text-white px-3 py-2 text-[13px] font-semibold">Ask Chief of Staff <ArrowUpRight size={14} /></a>
       </div>
@@ -127,10 +132,11 @@ export function AgentDeskView() {
         ))}
       </div>
       <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1" aria-label="Open tasks by agent">
-        {[{ key: 'jon', name: 'You' }, ...DESK_AGENTS].filter(a => openByAgent[a.key]).map(a => {
-          const c = openByAgent[a.key]
+        <button onClick={() => { setWho('all'); pickView('tasks') }} className={'shrink-0 rounded-full border px-2.5 py-1 text-[12px] font-semibold ' + (who === 'all' ? 'bg-ink text-white border-ink' : 'bg-white text-ink border-line hover:border-ink')}>Everyone</button>
+        {[{ key: 'jon', name: 'You' }, ...DESK_AGENTS].filter(a => openByAgent[a.key] || who === a.key).map(a => {
+          const c = openByAgent[a.key] || { open: 0, late: 0 }
           return (
-            <button key={a.key} onClick={() => { setWho(a.key); pickView('tasks') }} title={`${a.name}: ${c.open} open${c.late ? `, ${c.late} overdue` : ''}`}
+            <button key={a.key} onClick={() => { setWho(who === a.key ? 'all' : a.key); pickView('tasks') }} title={`${a.name}: ${c.open} open${c.late ? `, ${c.late} overdue` : ''}`}
               className={'shrink-0 rounded-full border px-2.5 py-1 text-[12px] font-semibold ' + (who === a.key ? 'bg-ink text-white border-ink' : 'bg-white text-ink border-line hover:border-ink')}>
               {a.name} <span className="tabular-nums opacity-70">{c.open}</span>{c.late ? <span className="ml-1 text-rose-600 tabular-nums">· {c.late} late</span> : null}
             </button>
@@ -157,20 +163,14 @@ export function AgentDeskView() {
           </button>
         ))}
       </div>
-      <div className="flex gap-2 flex-wrap mb-3 items-center">
-        <select value={who} onChange={e => setWho(e.target.value)} className={sel} aria-label="Agent">
-          <option value="all">Everyone</option><option value="jon">You</option>
-          {DESK_AGENTS.map(a => <option key={a.key} value={a.key}>{a.name}</option>)}
-        </select>
-        <select value={area} onChange={e => setArea(e.target.value)} className={sel} aria-label="Area">
-          <option value="all">All areas</option>
-          {DESK_AREAS.map(a => <option key={a.key} value={a.key}>{a.label}</option>)}
-        </select>
-        <label className="flex-1 min-w-[10rem] flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-2">
-          <Search size={14} className="text-muted" />
-          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search" className="w-full bg-transparent text-[14px] outline-none" />
-        </label>
+      <div className={STRIP + ' mb-2'} aria-label="Area">
+        <button onClick={() => setArea('all')} className={chipCls(area === 'all')}>All areas</button>
+        {DESK_AREAS.filter(a => area === a.key || tasks.some(t => t.area === a.key && t.state !== 'done')).map(a => <button key={a.key} onClick={() => setArea(area === a.key ? 'all' : a.key)} className={chipCls(area === a.key)}>{a.label}</button>)}
       </div>
+      <label className="mb-3 flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-2">
+        <Search size={14} className="text-muted" />
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search" className="w-full bg-transparent text-[16px] sm:text-[14px] outline-none" />
+      </label>
 
       <ul className="rounded-2xl border border-line bg-white divide-y divide-line/70">
         {loading ? <li className="px-4 py-6 text-[13px] text-muted">Loading…</li> : null}
@@ -192,49 +192,48 @@ export function AgentDeskView() {
                   {t.reviewer && t.review_state ? <span className={'rounded px-1.5 py-0.5 font-semibold ' + (REVIEW_TONE[t.review_state] || '')}>{nameOf(t.reviewer)}: {REVIEW_LABEL[t.review_state]}</span> : null}
                 </p>
                 {t.review_note ? <p className="mt-1 text-[12px] text-ink/80 border-l-2 border-line pl-2">{nameOf(t.reviewer)}: {t.review_note}</p> : null}
-              </div>
-              <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
-                {t.state !== 'done' ? (
-                  <select value="" disabled={!!busy} onChange={e => { const v = e.target.value; if (v) post({ action: 'update', id: t.id, reviewer: v === 'none' ? null : v }, t.id) }}
-                    className="rounded-md border border-line bg-white px-1.5 py-1 text-[12px] text-muted max-w-[7.5rem]" aria-label="Send for review" title="Send to an agent for review">
-                    <option value="">Review…</option>
-                    {t.reviewer ? <option value="none">No review</option> : null}
-                    {DESK_AGENTS.filter(a => a.key !== t.agent).map(a => <option key={a.key} value={a.key}>{a.name}</option>)}
-                  </select>
+                {canEdit && reviewFor === t.id ? (
+                  <div className={STRIP + ' mt-2'} aria-label="Send for review">
+                    {t.reviewer ? <button disabled={!!busy} onClick={() => { setReviewFor(null); post({ action: 'update', id: t.id, reviewer: null }, t.id) }} className={chipCls(false)}>No review</button> : null}
+                    {DESK_AGENTS.filter(a => a.key !== t.agent).map(a => <button key={a.key} disabled={!!busy} onClick={() => { setReviewFor(null); post({ action: 'update', id: t.id, reviewer: a.key }, t.id) }} className={chipCls(t.reviewer === a.key)}>{a.name}</button>)}
+                  </div>
                 ) : null}
+              </div>
+              {canEdit ? <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                {t.state !== 'done' ? <button disabled={!!busy} onClick={() => setReviewFor(reviewFor === t.id ? null : t.id)} title="Send to an agent for review" className={'rounded-md border px-2 py-1 text-[12px] font-semibold ' + (reviewFor === t.id ? 'border-ink text-ink' : 'border-line text-muted hover:text-ink')}>Review</button> : null}
                 {t.state === 'next' ? <button disabled={!!busy} onClick={() => post({ action: 'update', id: t.id, state: 'doing' }, t.id)} title="Start" className="rounded-md border border-line p-1.5 text-muted hover:text-ink"><Play size={14} /></button> : null}
                 {t.state !== 'done'
                   ? <button disabled={!!busy} onClick={() => post({ action: 'update', id: t.id, state: 'done' }, t.id)} title="Mark done" className="rounded-md border border-line p-1.5 text-emerald-700 hover:border-emerald-600"><Check size={14} /></button>
                   : <button disabled={!!busy} onClick={() => post({ action: 'update', id: t.id, state: 'needs' }, t.id)} title="Reopen" className="rounded-md border border-line p-1.5 text-muted hover:text-ink"><RotateCcw size={14} /></button>}
                 <button disabled={!!busy} onClick={() => post({ action: 'delete', id: t.id }, t.id)} title="Delete" className="rounded-md p-1.5 text-muted hover:text-rose-700"><Trash2 size={14} /></button>
-              </div>
+              </div> : null}
             </li>
           )
         })}
       </ul>
 
-      <form onSubmit={e => { e.preventDefault(); add() }} className="mt-3 rounded-2xl border border-line bg-white p-3 space-y-2">
-        <input value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Add a task" className="w-full rounded-lg border border-line bg-white px-3 py-2 text-[16px] sm:text-[14px]" />
-        <div className="flex gap-2 flex-wrap items-center">
-          <select value={f.agent} onChange={e => setF({ ...f, agent: e.target.value })} className={sel} aria-label="Who does it">
-            <option value="jon">For me</option>
-            {DESK_AGENTS.map(a => <option key={a.key} value={a.key}>{a.name}</option>)}
-          </select>
-          <select value={f.area} onChange={e => setF({ ...f, area: e.target.value })} className={sel} aria-label="Area">
-            {DESK_AREAS.map(a => <option key={a.key} value={a.key}>{a.label}</option>)}
-          </select>
-          <select value={f.priority} onChange={e => setF({ ...f, priority: e.target.value as DeskPriority })} className={sel} aria-label="Priority">
-            {DESK_PRIORITIES.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}
-          </select>
-          <input type="date" value={f.due} onChange={e => setF({ ...f, due: e.target.value })} className={sel} aria-label="Due date" />
-          <select value={f.reviewer} onChange={e => setF({ ...f, reviewer: e.target.value })} className={sel} aria-label="Reviewer">
-            <option value="">No review</option>
-            {DESK_AGENTS.map(a => <option key={a.key} value={a.key}>Review: {a.name}</option>)}
-          </select>
-          <button type="submit" disabled={!f.title.trim() || busy === 'add' || !ready} className="ml-auto rounded-lg bg-ink text-white px-4 py-2 text-[13px] font-semibold disabled:opacity-40">Add</button>
+      {canEdit ? <form onSubmit={e => { e.preventDefault(); add() }} className="mt-3 rounded-2xl border border-line bg-white p-3 space-y-2">
+        <div className="flex gap-2">
+          <input value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Add a task" className="w-full rounded-lg border border-line bg-white px-3 py-2 text-[16px] sm:text-[14px]" />
+          <button type="submit" disabled={!f.title.trim() || busy === 'add' || !ready} className="rounded-lg bg-ink text-white px-4 py-2 text-[13px] font-semibold disabled:opacity-40">Add</button>
         </div>
+        {f.title.trim() ? (<>
+          <div className={STRIP} aria-label="Who does it">
+            <button type="button" onClick={() => setF({ ...f, agent: 'jon' })} className={chipCls(f.agent === 'jon')}>For me</button>
+            {DESK_AGENTS.map(a => <button type="button" key={a.key} onClick={() => setF({ ...f, agent: a.key })} className={chipCls(f.agent === a.key)}>{a.name}</button>)}
+          </div>
+          <div className={STRIP} aria-label="Area">{DESK_AREAS.map(a => <button type="button" key={a.key} onClick={() => setF({ ...f, area: a.key })} className={chipCls(f.area === a.key)}>{a.label}</button>)}</div>
+          <div className="flex gap-1.5 flex-wrap items-center" aria-label="Priority and due date">
+            {DESK_PRIORITIES.map(p => <button type="button" key={p.key} onClick={() => setF({ ...f, priority: p.key })} className={chipCls(f.priority === p.key)}>{p.label}</button>)}
+            <input type="date" value={f.due} onChange={e => setF({ ...f, due: e.target.value })} className="rounded-lg border border-line bg-white px-2 py-1 text-[13px]" aria-label="Due date" />
+          </div>
+          <div className={STRIP} aria-label="Reviewer">
+            <button type="button" onClick={() => setF({ ...f, reviewer: '' })} className={chipCls(!f.reviewer)}>No review</button>
+            {DESK_AGENTS.map(a => <button type="button" key={a.key} onClick={() => setF({ ...f, reviewer: a.key })} className={chipCls(f.reviewer === a.key)}>Review: {a.name}</button>)}
+          </div>
+        </>) : null}
         <p className="text-[11.5px] text-muted">A task you give an agent waits in Coming up until it picks it up. To start it now, tell the Chief of Staff.</p>
-      </form>
+      </form> : null}
 
       </>)}
 

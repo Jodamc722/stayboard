@@ -7,11 +7,12 @@
 //   garden_status     → lib/garden/calendar-link readRoom (read-only: nights, reservations and blocks on one room)
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 //   guidebook_retag   → lib/guidebook-photo-tags tagPhotos on one book's photos; live replaces sections._photoMeta only (dry: tags, writes nothing)
+//   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
 // Each row is claimed (queued → running) before it runs, so two runs can never take the same row, and it is never
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -123,6 +124,24 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     if (row.dry) return { status: 'done', result: { dry: true, wouldJoin: true, name: ch.name } }
     const j = await slackApi('conversations.join', { channel: a.channel })
     return { status: j?.ok ? 'done' : 'failed', result: { name: ch.name, ...(j?.ok ? { joined: true } : { error: String(j?.error || 'join failed') }) } }
+  }
+  if (a.op === 'bz_task') {
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+    const no = bzDateRefusal(a.scheduledDate, today)
+    if (no) return { status: 'refused', result: { error: no } }
+    const { data: home } = await db.from('breezeway_properties').select('home_id,name,reference_property_id').eq('home_id', a.homeId).maybeSingle()
+    if (!home) return { status: 'failed', result: { error: 'no such Breezeway home in the mirror' } }
+    // Door codes never travel into a task through this path (Security): the text must come through the mask unchanged.
+    const text = [a.description, a.dueDate ? dueLine(a.dueDate) : '', '— Lighthouse'].filter(Boolean).join('\n\n')
+    if (noCodes(a.name) !== a.name || noCodes(a.description) !== a.description) return { status: 'refused', result: { error: 'name or description contains something the code mask hides; fix the text and queue again' } }
+    const body: Record<string, any> = { home_id: a.homeId, name: a.name, type_department: a.department, type_priority: a.priority, scheduled_date: a.scheduledDate, description: text, source: 'agent-ops', ...(a.assigneeIds.length ? { assignments: a.assigneeIds } : {}) }
+    if (row.dry) return { status: 'done', result: { dry: true, wouldCreate: { home: (home as any).name, department: a.department, scheduled: a.scheduledDate, priority: a.priority, assignees: a.assigneeIds.length, name: a.name } } }
+    const { createBreezewayTask } = await import('@/lib/breezeway')
+    const r = await createBreezewayTask(body)
+    const id = r.ok && r.data?.id != null ? String(r.data.id) : null
+    await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: 'agent-op-task', target: String(a.homeId), detail: { taskId: id, name: a.name, via: by, status: r.status } }).catch(() => {})
+    if (!id) return { status: r.status >= 500 || !r.status ? 'unknown' : 'failed', result: { httpStatus: r.status, error: String(r.text || '').slice(0, 200) } }
+    return { status: 'done', result: { taskId: id, home: (home as any).name, reused: r.reused ? true : undefined } }
   }
   return { status: 'refused', result: { error: 'unknown op' } }
 }

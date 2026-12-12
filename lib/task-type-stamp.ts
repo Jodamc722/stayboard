@@ -4,7 +4,7 @@
 // description that already carries the "Type: …" line is never stamped again.
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
-import { typeOf, dueBy, withTypeLine, hasTypeLine, priorityFor, type GuestCtx, type TaskType } from './task-types'
+import { typeOf, dueFor, withTypeLine, hasTypeLine, priorityFor, scheduleFix, guestUntilLine, guestUntil, type GuestCtx, type TaskType } from './task-types'
 
 const ymdET = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
 
@@ -27,8 +27,10 @@ export async function guestCtx(t: { home_id?: unknown; reference_property_id?: u
       .lte('check_in', in2 + 'T23:59:59').gte('check_out', today).in('status', ['confirmed', 'checked_in', 'checkedIn', 'reserved']).limit(10)
     const rows = (data || []) as any[]
     const d = (v: any) => String(v || '').slice(0, 10)
+    const inHouse = rows.filter(r => d(r.check_in) <= today && d(r.check_out) > today).map(r => d(r.check_out)).sort()
     return {
-      guestInHouse: rows.some(r => d(r.check_in) <= today && d(r.check_out) > today),
+      guestInHouse: inHouse.length > 0,
+      ...(inHouse.length ? { checkOut: inHouse[0] } : {}),
       checkInWithin48h: rows.some(r => d(r.check_in) >= today && d(r.check_in) <= in2),
     }
   } catch { return {} }
@@ -38,12 +40,18 @@ export async function guestCtx(t: { home_id?: unknown; reference_property_id?: u
  * The description and priority for a new reactive maintenance task, or null when there is nothing to add (planned work,
  * another department, already stamped). `type_priority` is only set over Breezeway's default.
  */
-export async function typeStamp(t: { name?: unknown; description?: unknown; type_department?: unknown; template_id?: unknown; home_id?: unknown; reference_property_id?: unknown; type_priority?: unknown; created_at?: unknown }): Promise<{ type: TaskType; description: string; type_priority?: string } | null> {
+export async function typeStamp(t: { name?: unknown; description?: unknown; type_department?: unknown; template_id?: unknown; home_id?: unknown; reference_property_id?: unknown; type_priority?: unknown; created_at?: unknown; scheduled_date?: unknown }): Promise<{ type: TaskType; description: string; type_priority?: string; scheduled_date?: string } | null> {
   if (hasTypeLine(t.description)) return null
   const ctx = await guestCtx(t)
   const type = typeOf(t, ctx); if (!type) return null
   const made = t.created_at ? String(t.created_at) : new Date().toISOString()
-  const description = withTypeLine(t.description, type, dueBy(type, made))
+  const due = dueFor(type, made, ctx)
+  let description = withTypeLine(t.description, type, due)
+  // GUEST IN HOUSE (Gus + Hazel 12-12): note the checkout so the lists escalate a task still open then, and pull a
+  // task scheduled after the checkout back to its deadline, saying why.
+  if (type === 'guest' && ctx.guestInHouse && ctx.checkOut && !guestUntil(description)) description += '\n' + guestUntilLine(ctx.checkOut)
+  const move = scheduleFix(t.scheduled_date, due, ctx)
+  if (move) description += `\n— Lighthouse: moved from ${String(t.scheduled_date).slice(0, 10)} to ${move}, because the guest checks out ${ctx.checkOut}.`
   const p = priorityFor(type, t.type_priority)
-  return { type, description, ...(p ? { type_priority: p } : {}) }
+  return { type, description, ...(p ? { type_priority: p } : {}), ...(move ? { scheduled_date: move } : {}) }
 }

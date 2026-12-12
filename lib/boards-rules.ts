@@ -13,10 +13,13 @@
 //   - THE HOURLY RUN (7 AM–7 PM New York) is Lighthouse's, not a chat's: starred email becomes cards, the thread behind
 //     each open email card gets a fresh Claude line when something new arrives, late cards roll to today.
 import { cleanLink, linkLabel } from './board-rules'
+import { cleanEmoji } from './boards-sources-rules'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 
 export const BOARDS_PATH = '/boards'
+/** The agent desk lives on My Boards now (Jon, 2026-12-11: "the agent desk and my board should combine"). /agents redirects here. */
+export const AGENTS_PATH = '/boards?b=agents'
 export const DEFAULT_NAME = 'To Do'
 
 // ── Lanes ───────────────────────────────────────────────────────────────────────────────────────
@@ -66,20 +69,32 @@ export type BoardSettings = {
   setupDone: boolean
   rollover: boolean           // unfinished cards move to today
   gmail: boolean              // starred email becomes cards (personal boards)
-  summaries: boolean          // a Claude line on each email card
+  summaries: boolean          // a Claude line on each email card (and each Slack card)
+  // SOURCES (Jon, 2026-12-11, lib/boards-sources-rules): each a plain on/off, personal boards only, read only.
+  slack: boolean              // Slack messages that mention the person or that they react to with slackEmoji
+  slackEmoji: string          // the reaction that turns a message into a card (no colons)
+  work: boolean               // their Breezeway tasks, glitches and approvals
+  money: boolean              // Revenue App pace and net cards (only when the money switch lets them)
   gmailStatus?: string        // what the last run found: 'ok' or why it could not read the mailbox
+  sourceStatus?: Record<string, string>  // the same, per source ('slack', 'work', 'money'): 'ok' or why not
   lastSweepAt?: string
 }
-export const DEFAULT_SETTINGS: BoardSettings = { setupDone: false, rollover: true, gmail: false, summaries: true }
+export const DEFAULT_SETTINGS: BoardSettings = { setupDone: false, rollover: true, gmail: false, summaries: true, slack: false, slackEmoji: 'pushpin', work: false, money: false }
 export function cleanSettings(input: unknown, prev: Partial<BoardSettings> = {}): BoardSettings {
   const i = (input && typeof input === 'object' ? input : {}) as any
   const pick = (k: keyof BoardSettings, d: boolean) => (typeof i[k] === 'boolean' ? i[k] : typeof (prev as any)[k] === 'boolean' ? (prev as any)[k] : d)
   const out: BoardSettings = {
     setupDone: pick('setupDone', false), rollover: pick('rollover', true), gmail: pick('gmail', false), summaries: pick('summaries', true),
+    slack: pick('slack', false), slackEmoji: cleanEmoji(typeof i.slackEmoji === 'string' ? i.slackEmoji : prev.slackEmoji), work: pick('work', false), money: pick('money', false),
   }
   // Written by the hourly run only; carried over, never taken from a request.
   if (prev.gmailStatus) out.gmailStatus = str(prev.gmailStatus).slice(0, 200)
   if (prev.lastSweepAt) out.lastSweepAt = str(prev.lastSweepAt)
+  if (prev.sourceStatus && typeof prev.sourceStatus === 'object') {
+    const ss: Record<string, string> = {}
+    for (const k of ['slack', 'work', 'money']) if (typeof (prev.sourceStatus as any)[k] === 'string') ss[k] = str((prev.sourceStatus as any)[k]).slice(0, 200)
+    if (Object.keys(ss).length) out.sourceStatus = ss
+  }
   return out
 }
 
@@ -214,7 +229,7 @@ export function cardFromAgentTask(t: AgentTask, agentName: (key: string) => stri
   title: string; bucket: 'claude'; due_on: string | null; due0: string | null; links: { id: string; label: string; url: string }[]
   summary: string | null; src: string; thread_id: string
 } {
-  const links = [{ id: 'desk', label: 'Agent desk', url: '/agents' }]
+  const links = [{ id: 'desk', label: 'Agents', url: AGENTS_PATH }]
   const l = typeof t.link === 'string' ? t.link.trim() : ''
   if (/^https?:\/\//i.test(l) || l.startsWith('/')) links.push({ id: 'task', label: 'Open', url: l.slice(0, 500) })
   const due = /^\d{4}-\d{2}-\d{2}$/.test(String(t.due || '').slice(0, 10)) ? String(t.due).slice(0, 10) : null

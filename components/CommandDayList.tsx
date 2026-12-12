@@ -40,7 +40,7 @@ import {
   RefreshCw, ExternalLink, UserPlus, Loader2, Check, X, AlertTriangle, ChevronDown, ChevronRight,
   Send, Copy, Circle, Plus, MapPin, CalendarDays, ClipboardCheck, Star, Settings2,
 } from 'lucide-react'
-import { LeanHead, Pill, Tag, IconBtn, Tip, type Tone as LeanTone } from '@/components/lean'
+import { LeanHead, Tag, IconBtn, Tip, type Tone as LeanTone } from '@/components/lean'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
 import { useAccess } from '@/lib/useAccess'
 import type { CommandDay, NextItem, NextAction, GuestDeskRow } from '@/lib/command-day'
@@ -55,7 +55,7 @@ import { BulletinBoard } from '@/components/command/Bulletin'
 import { BULLETIN_URL } from '@/components/command/Bulletin'
 import { dueState, type Post as BoardPost } from '@/lib/bulletin'
 import { EveInboxToday, useEveInboxToday } from '@/components/EveInboxToday'
-import { CommandHub, ApprovalRow } from '@/components/command/Hub'
+import { CommandHub, ApprovalRow, SecHead } from '@/components/command/Hub'
 import { TodayAsk } from '@/components/command/TodayAsk'
 
 type Sev = NextItem['severity']
@@ -191,7 +191,7 @@ export function CommandDayList() {
     // FULL WIDTH, LIKE EVERY OTHER PAGE (Jon, 2026-11-23: "look at spacing"). This was a 1120px column
     // centred in the page, so on a wide window Today sat a quarter of a screen in from the sidebar with
     // an empty band on each side, while Ops board, Maintenance and the rest start at the page's edge.
-    <div className="space-y-5">
+    <div className="space-y-9">
       <DayLine d={data} loading={loading} reload={reload} roster={roster} vendorsOnSite={vendorsOnSite} />
       {/* THE BULLETIN BOARD (Jon, 2026-10-06) — replaced the week Scoreboard strip: Did you know stats,
           Have to, and what leaders post (Employee of the month, quote, shout-outs, 5★ reviews). At the TOP,
@@ -239,23 +239,31 @@ function DayLine({ d, loading, reload, roster, vendorsOnSite }: { d: CommandDay;
     { key: 'guestDesk', label: 'Guest desk', value: String(t.guestDesk.total), sub: [t.guestDesk.messages ? t.guestDesk.messages + ' waiting' : '', t.guestDesk.welcome ? t.guestDesk.welcome + ' calls' : '', t.guestDesk.reviews ? t.guestDesk.reviews + ' reviews' : ''].filter(Boolean).slice(0, 2).join(' · '), tone: t.guestDesk.messages || t.guestDesk.approvals ? 'warn' : 'quiet' },
   ]
   const vTone: LeanTone = v.state === 'behind' ? 'rose' : v.state === 'at_risk' ? 'amber' : v.state === 'closing' ? 'slate' : 'emerald'
+  const DOT: Record<string, string> = { rose: 'bg-rose-500', amber: 'bg-amber-400', slate: 'bg-slate-400', emerald: 'bg-emerald-500' }
   const sTone = (x: Tone): LeanTone => x === 'hot' ? 'rose' : x === 'warn' ? 'amber' : x === 'ok' ? 'emerald' : 'slate'
   const left = p.cleansTotal > p.cleansDone ? (p.minsLeft < 0 ? fmtLeft(p.minsLeft) + ' past 4pm' : fmtLeft(p.minsLeft) + ' to 4pm') : ''
   // ONE LINE (lean pass, 2026-09-22): the verdict is a pill, its sentence is the pill's hover and the
   // first line of "How's the day". The eyebrow the page used to print is this title now.
   return (
     <section aria-live="polite">
+      {/* CALM HEADER (design pass, 2026-12-11): the verdict is the one thing in colour — a dot beside it —
+          and the time left and vendors on site read as plain words after it, not three coloured pills. */}
       <LeanHead title="Today" sub={new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'America/New_York' }) + ' · ' + v.detail}>
-        {/* One pill, not two (2026-11-16): past 4pm, the time over rides on the verdict itself. */}
-        <Pill tone={vTone} title={v.detail}>{v.headline}{left && p.minsLeft < 0 && /4\s?pm/i.test(v.headline) ? ' · ' + fmtLeft(p.minsLeft) + ' over' : ''}</Pill>
-        {/* The cleans pill that sat here repeated the Departure cleans tile directly under it (2026-10-01 audit); the time left rides on the verdict instead. */}
-        {left && p.cleansTotal > p.cleansDone && !(p.minsLeft < 0 && /4\s?pm/i.test(v.headline)) && <Pill tone={t.cleans.late ? 'rose' : 'slate'} title="Time left on today's cleans">{left}</Pill>}
-        {vendorsOnSite > 0 && <Pill title="Vendor visits booked for today">{plural(vendorsOnSite, 'vendor')} on site</Pill>}
-        <Tip label={'Refresh the day · read ' + ago(d.generatedAt, tick)}>
-          <button onClick={reload} aria-label="Refresh the day" className="inline-flex items-center gap-1 text-[11.5px] text-muted hover:text-ink min-h-[28px] px-1">
-            <RefreshCw size={11} className={loading ? 'animate-spin' : ''} /> as of {asOf(d.generatedAt)}
-          </button>
-        </Tip>
+        <span className="inline-flex items-center gap-x-3 gap-y-1 flex-wrap text-[13px] text-muted">
+          {/* One verdict, not two (2026-11-16): past 4pm, the time over rides on the verdict itself. */}
+          <span title={v.detail} className="inline-flex items-center gap-2 font-semibold text-ink">
+            <span aria-hidden className={'w-2 h-2 rounded-full ' + DOT[vTone]} />
+            {v.headline}{left && p.minsLeft < 0 && /4\s?pm/i.test(v.headline) ? ' · ' + fmtLeft(p.minsLeft) + ' over' : ''}
+          </span>
+          {/* The cleans pill that sat here repeated the Departure cleans tile directly under it (2026-10-01 audit); the time left rides on the verdict instead. */}
+          {left && p.cleansTotal > p.cleansDone && !(p.minsLeft < 0 && /4\s?pm/i.test(v.headline)) && <span title="Time left on today's cleans" className={'tabular-nums ' + (t.cleans.late ? 'text-ink font-medium' : '')}>{left}</span>}
+          {vendorsOnSite > 0 && <span title="Vendor visits booked for today">{plural(vendorsOnSite, 'vendor')} on site</span>}
+          <Tip label={'Refresh the day · read ' + ago(d.generatedAt, tick)}>
+            <button onClick={reload} aria-label="Refresh the day" className="inline-flex items-center gap-1.5 text-[12px] text-muted hover:text-ink min-h-[32px] px-2 -mr-2 rounded-lg hover:bg-white">
+              <RefreshCw size={12} className={loading ? 'animate-spin' : ''} /> as of {asOf(d.generatedAt)}
+            </button>
+          </Tip>
+        </span>
       </LeanHead>
       {d.degraded.length > 0 && (
         <div className="-mt-1 mb-2 text-[11.5px] font-semibold text-amber-800 flex items-center gap-1.5"><AlertTriangle size={12} /> Incomplete — could not read: {d.degraded.join(', ')}.</div>
@@ -278,11 +286,9 @@ function Band({ name, count, empty, children }: { name: string; count: number; e
   const [open, setOpen] = useState(true)
   return (
     <section>
-      <h2 className="px-1 mb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted flex items-center gap-2">
-        {count > 3
-          ? <button onClick={() => setOpen(o => !o)} aria-expanded={open} className="inline-flex items-center gap-1.5 hover:text-ink">{name} <span className="tabular-nums">{count}</span> {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</button>
-          : <>{name} {count ? <span className="tabular-nums">{count}</span> : <span className="normal-case tracking-normal font-medium">— {empty.replace(/\.$/, '').toLowerCase()}</span>}</>}
-      </h2>
+      {count > 3
+        ? <button onClick={() => setOpen(o => !o)} aria-expanded={open} className="block text-left"><SecHead title={<span className="inline-flex items-center gap-1.5">{name} {open ? <ChevronDown size={13} className="text-muted" /> : <ChevronRight size={13} className="text-muted" />}</span>} count={count} /></button>
+        : <SecHead title={name} count={count} note={count ? null : empty.replace(/\.$/, '').toLowerCase()} />}
       {count > 0 && open && <div className={LIST}>{children}</div>}
     </section>
   )
@@ -663,7 +669,7 @@ function YoursBand() {
         <span>Yours {total ? <span className="tabular-nums">{total}</span> : null}</span>
         {loading && !data && <Loader2 size={11} className="animate-spin" />}
         {data && shown.length === 0 && <span className="normal-case tracking-normal font-medium">— {total === 0 ? 'nothing has your name on it' : 'nothing due this week' + (later.length ? ', ' + later.length + ' later' : '')}</span>}
-        <Link href="/tasks" className="ml-auto normal-case tracking-normal text-[11.5px] font-semibold text-brand-700">Tasks &amp; Projects</Link>
+        <Link href="/tasks" className="ml-auto normal-case tracking-normal text-[12px] font-medium text-muted hover:text-ink">Tasks &amp; Projects</Link>
       </h2>
       {error && !data && <p className="px-1 text-[12px] text-rose-700">{error}</p>}
       <div className={LIST}>
@@ -714,10 +720,10 @@ function CompletedLine({ d, onChanged }: { d: CommandDay; onChanged: () => void 
   // line does not — rows cleared here, each with its Bring-it-back — and the line carries the calls.
   const hasRows = (d.handled || []).length > 0
   const line = <>Completed today: <b className="text-ink/80 font-semibold">{c.cleansDone}</b> cleans · <b className="text-ink/80 font-semibold">{c.tasksDone}</b> tasks · <b className="text-ink/80 font-semibold">{c.callsDone}</b> calls · <b className="text-ink/80 font-semibold">{c.handledDone}</b> cleared here</>
-  if (!hasRows) return <section><p className="px-1 text-[12px] text-muted min-h-[32px] flex items-center gap-1 flex-wrap">{line}</p></section>
+  if (!hasRows) return <section className="border-t border-line pt-4"><p className="px-1 text-[12.5px] text-muted min-h-[32px] flex items-center gap-1 flex-wrap">{line}</p></section>
   return (
-    <section>
-      <button onClick={() => setOpen(o => !o)} aria-expanded={open} className="px-1 inline-flex items-center gap-1 text-[12px] text-muted hover:text-ink min-h-[32px]">
+    <section className="border-t border-line pt-4">
+      <button onClick={() => setOpen(o => !o)} aria-expanded={open} className="px-1 inline-flex items-center gap-1 text-[12.5px] text-muted hover:text-ink min-h-[32px]">
         {line}
         {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
       </button>

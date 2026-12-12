@@ -110,6 +110,8 @@ export async function saveRecord(r: OORecord, by: string | null): Promise<{ ok: 
   await writeIndex(indexRow(r, items), by).catch(() => null)
   // The unit's FAQ page exists from onboarding on (lib/onboarding-faq-rules).
   if (r.home) await import('./unit-faq').then(m => m.syncOnboardingFaq(r as any)).catch(() => null)
+  // ...and a listing draft per unit on the New unit intake board (lib/onboarding-intake-rules).
+  if (r.home) await import('./onboarding-intake').then(m => m.syncIntakeDrafts(r as any, by)).catch(() => null)
   return { ok: true }
 }
 

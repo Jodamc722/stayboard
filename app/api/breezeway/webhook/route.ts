@@ -8,7 +8,7 @@ import { waitUntil } from '@vercel/functions'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { breezewayConfigured, getBreezewayToken, retrieveBreezewayTask, mapBreezewayTask, updateBreezewayTask } from '@/lib/breezeway'
 import { withTroubleshoot, optedOut, TROUBLESHOOT_MARKER } from '@/lib/troubleshoot'
-import { hasTypeLine } from '@/lib/task-types'
+import { hasTypeLine, isGuestRequest } from '@/lib/task-types'
 import { typeStamp } from '@/lib/task-type-stamp'
 import { requireVrAdmin } from '@/lib/vr-gate'
 import { bustBoards } from '@/lib/bust'
@@ -71,20 +71,24 @@ export async function POST(req: NextRequest) {
     // TROUBLESHOOT FIRST and the TASK TYPE for maintenance tasks made straight in Breezeway (lib/troubleshoot,
     // lib/task-types). Once: only open tasks created in the last 48 h that lack the marker or the "Type:" line — the
     // single PATCH below fires another webhook, which then sees both and stops.
-    else if (/maint/.test(String(row.type_department || '')) && (!String(task.description || '').includes(TROUBLESHOOT_MARKER) || !hasTypeLine(task.description))) {
+    // Guest requests in any department too (Gus + Hazel 12-12): typed "guest" with a guest in house, and never left
+    // scheduled after that guest's checkout. Troubleshoot stays maintenance-only.
+    else if ((/maint/.test(String(row.type_department || '')) && (!String(task.description || '').includes(TROUBLESHOOT_MARKER) || !hasTypeLine(task.description)))
+      || (isGuestRequest({ name: task.name }) && !hasTypeLine(task.description))) {
+      const maint = /maint/.test(String(row.type_department || ''))
       const made = Date.parse(String(task.created_at ?? task.created ?? ''))
       const notStarted = !task.started_at && !/start|progress/.test(String(row.status || ''))
       if (Number.isFinite(made) && Date.now() - made < 48 * 3600_000 && notStarted) {
         waitUntil((async () => {
           const was = String(task.description || '')
           let d = was
-          if (!was.includes(TROUBLESHOOT_MARKER) && !(await optedOut(String(task.id)))) {
+          if (maint && !was.includes(TROUBLESHOOT_MARKER) && !(await optedOut(String(task.id)))) {
             const ts = await withTroubleshoot({ type_department: row.type_department, name: task.name, description: d, template_id: task.template_id ?? task.template?.id, home_id: task.home_id })
             if (ts) d = ts
           }
           const patch: Record<string, any> = {}
-          const st = await typeStamp({ name: task.name, description: d, type_department: row.type_department, template_id: task.template_id ?? task.template?.id, home_id: task.home_id, reference_property_id: task.reference_property_id, type_priority: task.type_priority, created_at: task.created_at ?? task.created })
-          if (st) { d = st.description; if (st.type_priority) patch.type_priority = st.type_priority }
+          const st = await typeStamp({ name: task.name, description: d, type_department: row.type_department, template_id: task.template_id ?? task.template?.id, home_id: task.home_id, reference_property_id: task.reference_property_id, type_priority: task.type_priority, created_at: task.created_at ?? task.created, scheduled_date: task.scheduled_date ?? row.scheduled_date })
+          if (st) { d = st.description; if (st.type_priority) patch.type_priority = st.type_priority; if (st.scheduled_date) patch.scheduled_date = st.scheduled_date }
           if (d !== was) patch.description = d
           if (!Object.keys(patch).length) return
           const u = await updateBreezewayTask(String(task.id), patch)

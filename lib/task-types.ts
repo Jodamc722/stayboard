@@ -29,7 +29,7 @@ const GUEST = /^\s*(\[[^\]]*\]\s*)*guest[- ]reported/i
 const COSMETIC = /\b(unit review|paint(ing)?|touch[- ]?ups?|upgrade|shel(f|ves)|decor(ation)?|art ?work|picture|frame|scuff|caulk(ing)?|cosmetic|wall ?paper|grout)\b/i
 
 export type TaskLike = { name?: unknown; description?: unknown; type_department?: unknown; template_id?: unknown }
-export type GuestCtx = { guestInHouse?: boolean; checkInWithin48h?: boolean }
+export type GuestCtx = { guestInHouse?: boolean; checkInWithin48h?: boolean; /** Eastern YYYY-MM-DD the in-house guest leaves. */ checkOut?: string }
 
 const s = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 /** Names that say only where the task came from ("Field Reported Priority", "Guest Reported / Glitch"). */
@@ -49,9 +49,49 @@ export function isMaintenanceDept(dept: unknown): boolean {
 }
 export const isPlanned = (t: TaskLike) => PLANNED.test(s(t.name).replace(/^\s*\[Moved to [^\]]+\]\s*/i, ''))
 
-/** The type of a reactive maintenance task; null for planned work or another department. */
+/**
+ * GUEST REQUESTS IN ANY DEPARTMENT (Gus + Hazel, 2026-12-12; Arya 1705: a supply request at 10:46 PM mid-stay was
+ * scheduled for the day after checkout and the stay ended at 3 stars). A request or glitch task on a home with a guest
+ * in it is type "guest", whatever its department: due the same day if it came in before 4 PM ET, else 10 AM the next
+ * day, and never scheduled after that guest's checkout.
+ */
+const REQUEST = /\b(guest[- ]?(request(ed|s)?|reported)|requests?|requested|glitch(es)?)\b/i
+const nameOf = (t: TaskLike) => s(t.name).replace(/^\s*\[Moved to [^\]]+\]\s*/i, '')
+export const isGuestRequest = (t: TaskLike) => !isPlanned(t) && REQUEST.test(nameOf(t))
+/** 4 PM ET cut-off: before it, due the same day; from it, due 10 AM the next day. */
+export const GUEST_CUTOFF_HOUR = 16
+const hourET = (ms: number) => Number(new Date(ms).toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', hour12: false })) % 24
+/** The deadline for a guest-in-house request made at `createdAt`, never later than the guest's checkout. */
+export function guestDue(createdAt: string | number | Date, checkOut?: string): string {
+  const t = typeof createdAt === 'number' ? createdAt : Date.parse(String(createdAt instanceof Date ? createdAt.toISOString() : createdAt))
+  const base = Number.isFinite(t) ? t : Date.now()
+  const due = hourET(base) < GUEST_CUTOFF_HOUR ? ymd(base) : ymd(base + 86400_000)
+  return checkOut && /^\d{4}-\d{2}-\d{2}$/.test(checkOut) && checkOut < due ? checkOut : due
+}
+/** The deadline for any type: a guest in house uses the request clock; everything else the type's days. */
+export function dueFor(type: TaskType, createdAt: string | number | Date, ctx: GuestCtx = {}): string {
+  return type === 'guest' && ctx.guestInHouse ? guestDue(createdAt, ctx.checkOut) : dueBy(type, createdAt)
+}
+/**
+ * The date to move a task to when it is scheduled after the in-house guest's checkout (null = leave it). It goes to its
+ * deadline, which guestDue already caps at the checkout.
+ */
+export function scheduleFix(scheduled: unknown, due: string, ctx: GuestCtx = {}): string | null {
+  const d = s(scheduled).slice(0, 10)
+  if (!ctx.guestInHouse || !ctx.checkOut || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return null
+  return d > ctx.checkOut ? due : null
+}
+/** The note stamped when a guest is in house: carries the checkout so the lists can escalate at checkout. */
+export const GUEST_UNTIL = 'Guest in house until '
+export const guestUntilLine = (checkOut: string) => `${GUEST_UNTIL}${checkOut} (Lighthouse): do not schedule after checkout.`
+export function guestUntil(description: unknown): string | null {
+  const m = /(^|\n)Guest in house until (\d{4}-\d{2}-\d{2}) \(Lighthouse\)/.exec(s(description))
+  return m ? m[2] : null
+}
+
+/** The type of a reactive maintenance task, or of a guest request in any department; null otherwise. */
 export function typeOf(t: TaskLike, ctx: GuestCtx = {}): TaskType | null {
-  if (t.type_department != null && !isMaintenanceDept(t.type_department)) return null
+  if (t.type_department != null && !isMaintenanceDept(t.type_department)) return isGuestRequest(t) && ctx.guestInHouse ? 'guest' : null
   if (isPlanned(t)) return null
   const x = textOf(t)
   const occupied = !!ctx.guestInHouse
@@ -108,6 +148,8 @@ export function moveCount(description: unknown, name?: unknown): number {
 export function shouldEscalate(t: TaskLike & { created_at?: unknown }, today: string, ctx: GuestCtx = {}): { escalate: boolean; why: string; type: TaskType | null } {
   const type = stampedType(t.description) || typeOf(t, ctx)
   const moves = moveCount(t.description, t.name)
+  const until = guestUntil(t.description)
+  if (until && today >= until) return { escalate: true, why: `still open at the guest's checkout (${SHORT(until)})`, type }
   if (moves >= 2) return { escalate: true, why: `moved ${moves} times`, type }
   if (type && t.created_at && isOverdue(type, s(t.created_at), today)) return { escalate: true, why: `past its ${TYPE_LABEL[type].toLowerCase()} deadline (${SHORT(dueBy(type, s(t.created_at)))})`, type }
   return { escalate: false, why: '', type }

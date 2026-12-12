@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -19,6 +19,15 @@ export type CleanArgs =
   | { op: 'garden_status'; room: string; from: string; to: string }
   | { op: 'garden_member'; email: string; gardenRole: string; name: string }
   | { op: 'guidebook_retag'; bookId: string }
+  | { op: 'bz_task'; homeId: number; department: BzDept; name: string; description: string; scheduledDate: string; priority: BzPriority; assigneeIds: number[]; dueDate?: string }
+
+/** bz_task (Jon 2026-12-12: an approved Breezeway task made by the server, not by a person's clicks). */
+export const BZ_DEPTS = ['maintenance', 'housekeeping', 'inspection'] as const
+export type BzDept = typeof BZ_DEPTS[number]
+export const BZ_PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const
+export type BzPriority = typeof BZ_PRIORITIES[number]
+export const BZ_MAX_DESC = 2000
+export const BZ_MAX_DAYS_OUT = 60
 
 const ID = /^[A-Za-z0-9_-]{6,64}$/
 /** garden_roles keys (lib/garden people). */
@@ -87,9 +96,37 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(bookId)) return { ok: false, error: 'bookId must be a guidebook uuid' }
       return { ok: true, args: { op, bookId } }
     }
+    case 'bz_task': {
+      // One Breezeway task on one home. Text only, no HTML; dates within 60 days; at most 3 assignees by Breezeway id.
+      // The runner masks door codes in the name and description before the create (lib/briefs/field-recap noCodes).
+      const homeId = Number(o.homeId ?? o.home_id), name = s(o.name), description = s(o.description)
+      const department = s(o.department || 'maintenance').toLowerCase() as BzDept
+      const priority = s(o.priority || 'normal').toLowerCase() as BzPriority
+      const scheduledDate = s(o.scheduledDate ?? o.scheduled_date), dueDate = s(o.dueDate ?? o.due_date) || undefined
+      const ids = Array.isArray(o.assigneeIds ?? o.assignees) ? (o.assigneeIds ?? o.assignees) : (o.assigneeId != null ? [o.assigneeId] : [])
+      if (!Number.isInteger(homeId) || homeId <= 0) return { ok: false, error: 'homeId (a Breezeway home id) is missing or malformed' }
+      if ((BZ_DEPTS as readonly string[]).indexOf(department) < 0) return { ok: false, error: `department must be one of ${BZ_DEPTS.join(', ')}` }
+      if ((BZ_PRIORITIES as readonly string[]).indexOf(priority) < 0) return { ok: false, error: `priority must be one of ${BZ_PRIORITIES.join(', ')}` }
+      if (!name || name.length > 120 || /[<>]/.test(name)) return { ok: false, error: 'name is empty, over 120 characters, or has < >' }
+      if (description.length > BZ_MAX_DESC || /[<>]/.test(description)) return { ok: false, error: `description is over ${BZ_MAX_DESC} characters or has < >` }
+      if (!YMD.test(scheduledDate)) return { ok: false, error: 'scheduledDate must be YYYY-MM-DD' }
+      if (dueDate && (!YMD.test(dueDate) || dueDate < scheduledDate)) return { ok: false, error: 'dueDate must be YYYY-MM-DD on or after scheduledDate' }
+      const assigneeIds = ids.map((x: any) => Number(x))
+      if (assigneeIds.length > 3 || assigneeIds.some((x: number) => !Number.isInteger(x) || x <= 0)) return { ok: false, error: 'assigneeIds must be up to 3 Breezeway person ids' }
+      return { ok: true, args: { op, homeId, department, name, description, scheduledDate, priority, assigneeIds, ...(dueDate ? { dueDate } : {}) } }
+    }
   }
   return { ok: false, error: `unknown op "${op}"` }
 }
+
+/** The scheduled date must be today or later and within BZ_MAX_DAYS_OUT (checked at run time, `today` in Eastern). */
+export function bzDateRefusal(scheduledDate: string, today: string): string | null {
+  if (scheduledDate < today) return 'scheduledDate is in the past'
+  if ((Date.parse(scheduledDate) - Date.parse(today)) / 86400000 > BZ_MAX_DAYS_OUT) return `scheduledDate is over ${BZ_MAX_DAYS_OUT} days out`
+  return null
+}
+/** "Due by Dec 15" line for the description when a due date is given (Breezeway has no due field on create). */
+export const dueLine = (d: string) => { const [y, m, dd] = d.split('-').map(Number); return 'Due by ' + new Date(Date.UTC(y, m - 1, dd, 12)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) }
 
 /** A Jon-approval reference: the id of the message or card where he said yes. */
 export const APPROVAL_REF = /^cmsg_[A-Za-z0-9]{10,}$/

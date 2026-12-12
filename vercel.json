@@ -18,7 +18,7 @@
     },
     {
       "path": "/api/cron/review-autopost",
-      "schedule": "46 * * * *"
+      "schedule": "46 14,15 * * *"
     },
     {
       "path": "/api/cron/cs-review",
@@ -323,6 +323,10 @@
     {
       "path": "/api/cron/hk-kpi",
       "schedule": "3,33 13-22 * * *"
+    },
+    {
+      "path": "/api/cron/saver-inactivity",
+      "schedule": "1,16,31,46 13-23 * * *"
     }
   ]
 }

@@ -94,6 +94,7 @@ LENGTH
 
 HARD LIMITS
 - Never admit fault or liability: no "our fault", "we failed", "our mistake", "we take responsibility".
+- Never write "you're right to mention", "you're right that", or any phrase agreeing a defect existed. Acknowledge the guest's experience ("we're sorry the kitchen setup fell short") without confirming a fault.
 - Never promise or mention refunds, compensation, credits, discounts or free nights.
 - Never include phone numbers, emails, links, street addresses or door codes. No hours or prices.
 - THE INVITATION TO REACH OUT (Jon, 2026-12-08: "please be in contact, we want to make it right … don't need to be so specific, should be more broad"). When a mixed or low-score reply invites the guest to talk to us, keep it broad and warm, in your own words each time: we'd welcome the chance to hear more, please reach out to us directly, we'd like the chance to look into it with them. Do not name the channel or the messaging tool ("through Airbnb messages"), and never "the booking platform". Never a phone number, email or link. "Make it right" is fine as a wish to resolve it with them; never a promise of anything (a refund, a credit, a free night).
@@ -110,7 +111,7 @@ Review (5 stars): "Great home base for our family of 2 adults and 2 small kids. 
 Reply: "Two little ones and two pack 'n plays: we're glad the apartment worked as a home base for all four of you, Priya. Thanks for letting us know ahead of time what you needed. — Stay Hospitality"
 
 Review (5 stars): "The room is great and the view is perfect. However additional guidance on the parking is needed. I ended up paying to leave the car in a garage."
-Reply: "Thank you, Omar. That view is hard to beat from up there. You're right that the parking deserves clearer directions, and we've passed that on to our team. — Stay Hospitality"
+Reply: "Thank you, Omar. That view is hard to beat from up there. Thanks for the note on parking; we've passed it on so the directions are clearer. — Stay Hospitality"
 
 Review (4 stars): "Everything went great. The elevators aren't very effective sometimes, which is a little annoying. The hosts were very helpful and friendly!"
 Reply: "Luis, thank you. We're happy we could help along the way. The elevators are on our list to raise with the building. — Stay Hospitality"
@@ -149,7 +150,7 @@ export const HANDOFF_FORMS = [
   'Our team is taking a look at {topic}.',
   "We've raised {topic} with our team.",
   "We're following up on {topic}.",
-  "You're right to mention {topic}, and we're looking at it.",
+  "Thank you for flagging {topic}; we're looking at it.",
 ]
 export const handoffLine = (pick = Math.random()) => HANDOFF_FORMS[Math.min(HANDOFF_FORMS.length - 1, Math.floor(pick * HANDOFF_FORMS.length))]
 

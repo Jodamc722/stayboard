@@ -39,6 +39,7 @@ const BUILDINGS: BuildingDef[] = [
   { label: 'District 225', market: 'Miami', lux: true, re: /\bdistrict\s*-?\s*225\b|\bdist\s*-?\s*225\b|\bdistrict225\b/ },
   { label: 'Park Towers', market: 'Miami', vendor: true, re: /\bpark\s*towers?\b|\bpt\b/ },
   { label: 'Miami House', market: 'Miami', re: /\bmiami\s*house\b/ },
+  { label: 'Icon', market: 'Miami', re: /\bicon\b/ },
   // ── Broward ───────────────────────────────────────────────────────────────
   // Botanica sits in Broward geographically but an outside vendor cleans it (and does not close
   // Breezeway tasks — see DEFAULT_VENDOR_BUILDINGS in lib/ops-presets.ts, where it has always been
