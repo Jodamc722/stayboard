@@ -291,8 +291,9 @@ export function inSweepHours(d: Date): boolean {
 // ── The Claude line ─────────────────────────────────────────────────────────────────────────────
 export const SUMMARY_PROMPT = [
   'You write the status line on a to-do card. You get the card title and the email thread behind it, newest message last.',
-  'Write 2 to 4 plain sentences: who said what last, what is still open, and whose move it is now. Say the date of the last message.',
-  'If the thread shows the task is plainly finished, start with "Looks finished:" and say why.',
+  'Write ONE plain sentence: who wants what, and the next step (whose move it is). Name people by first name.',
+  'No times, no time zones, no "last message" preamble, no commentary on whether it is finished unless it plainly is.',
+  'If the thread shows the task is plainly finished, start with "Looks finished:" and say why in the same sentence.',
   'Never include door codes, lock codes, passwords, guest names or card numbers. Write only the sentences, no heading.',
 ].join(' ')
 /** An agent's dated status line (noteCard): "Dec 12 (Eve): …". */
@@ -307,9 +308,46 @@ export function withAgentLines(prev: unknown, fresh: unknown): string | null {
   const out = [...lines, ...(body ? [body] : [])].join('\n').slice(0, 1400)
   return out || null
 }
+/** A stored summary tidied again by today's rules: agents' dated lines kept as written, the rest through cleanSummary. */
+export function tidyStoredSummary(prev: unknown): string | null {
+  const lines = str(prev).split('\n')
+  const agent = lines.filter(l => AGENT_LINE.test(l))
+  const rest = cleanSummary(lines.filter(l => !AGENT_LINE.test(l)).join('\n'))
+  const out = [...agent, ...(rest ? [rest] : [])].join('\n').slice(0, 1400)
+  return out || null
+}
 /** The model's answer, tidied: plain text, at most 700 characters. */
+// Jon 12-12 ("review and fix my board"): no file paths, PR or migration numbers, click paths, setting keys or model
+// meta text ("Looks finished: no", "Last message: … UTC") on a card. Nothing readable left = no summary.
+const JUNK: RegExp[] = [
+  /\s*\([^()]*?(?:\/mnt|\/home|\/tmp|\/var|\/Users)\/[^()]*\)/g,                 // (see /mnt/…)
+  /\s*(?:\/mnt|\/home|\/tmp|\/var|\/Users)\/[^\s)]*/g,                              // file paths
+  /\s*\(?\b(?:PRs?|pull request)\s*#?\d+(?:\s*(?:,|and|\/|&)\s*#?\d+)*\)?/gi,   // PR 123, PRs 12 and 14
+  /\s*\(?\bmigrations?\s*#?\d+(?:\s*(?:,|and|\/|&)\s*#?\d+)*\)?/gi,           // migration 216
+  /\s*\(?\b[A-Za-z][\w&-]*(?:\s*>\s*[A-Za-z][\w&-]*(?: [A-Za-z][\w&-]*)?){2,}\)?/g,  // GitHub > repo > Settings > …
+  /\s*\(?\bapp_settings\s+[\w.]+\)?/gi, /\s*\(?\b[a-z]+(?:_[a-z0-9]+)+\.[a-z_][\w.]*\)?/g, // app_settings x.y, some_key.field
+  /\s*\b(?:at\s+)?\d{1,2}:\d{2}\s*UTC\b/gi, /\s*\bUTC\b/g,                       // UTC times
+]
 export function cleanSummary(s: unknown): string {
-  return str(s).replace(/^\s*(summary|status)\s*:\s*/i, '').replace(/\s+\n/g, '\n').trim().slice(0, 700)
+  let t = str(s).replace(/^\s*(summary|status)\s*:\s*/i, '')
+  // Model meta: "Looks finished: no, not finished, but …" → the rest; "Looks finished: yes …" stays (it is the news).
+  t = t.replace(/^\s*looks finished:\s*(?:no|not (?:yet|finished))[,.;:]?\s*(?:(?:it is )?not (?:yet )?finished[,.;:]?\s*)?(?:but\s+)?/i, '')
+  t = t.replace(/^\s*last message:\s*/i, '')
+  for (const re of JUNK) t = t.replace(re, '')
+  t = t.replace(/\(\s*\)/g, '').replace(/[ \t]{2,}/g, ' ').replace(/\s+([,.;:])/g, '$1').replace(/([,;:])(?=[,.;:])/g, '').replace(/\s+\n/g, '\n').trim()
+  t = t.replace(/^[,.;:\s-]+/, '')
+  if (t) t = t[0].toUpperCase() + t.slice(1)
+  return /[A-Za-z]{3}/.test(t) ? t.slice(0, 700) : ''
+}
+/** A due day from the desk's priority, counted from today (YYYY-MM-DD in Miami): now = today, week = the coming Friday
+ *  (today when it is Friday), later = 30 days out. Null for no priority. */
+export function dueFromDeskPriority(p: unknown, today: string): string | null {
+  if (!validDate(today)) return null
+  const d = new Date(today + 'T12:00:00Z')
+  if (p === 'now') return today
+  if (p === 'week') { d.setUTCDate(d.getUTCDate() + ((5 - d.getUTCDay() + 7) % 7)); return d.toISOString().slice(0, 10) }
+  if (p === 'later') { d.setUTCDate(d.getUTCDate() + 30); return d.toISOString().slice(0, 10) }
+  return null
 }
 
 // ── Order ───────────────────────────────────────────────────────────────────────────────────────
@@ -329,8 +367,8 @@ export function sortCards<T extends SortCard>(cards: T[]): T[] {
 export const AGENT_PREFIX = 'agent:'
 export const isAgentCard = (threadId: string | null | undefined) => typeof threadId === 'string' && threadId.startsWith(AGENT_PREFIX)
 export const agentTaskId = (threadId: string | null | undefined) => (isAgentCard(threadId) ? String(threadId).slice(AGENT_PREFIX.length) : '')
-export type AgentTask = { id: string; title: string; detail: string | null; agent: string | null; due: string | null; link: string | null; priority?: string | null; updated_at?: string | null }
-export function cardFromAgentTask(t: AgentTask, agentName: (key: string) => string): {
+export type AgentTask = { id: string; title: string; detail: string | null; agent: string | null; due: string | null; link: string | null; priority?: string | null; updated_at?: string | null; source?: string | null }
+export function cardFromAgentTask(t: AgentTask, agentName: (key: string) => string = k => deskCardFrom(k), today?: string): {
   title: string; bucket: 'claude'; priority: Priority | null; due_on: string | null; due0: string | null; links: { id: string; label: string; url: string }[]
   summary: string | null; src: string; thread_id: string
 } {
@@ -339,13 +377,14 @@ export function cardFromAgentTask(t: AgentTask, agentName: (key: string) => stri
   // Through cleanLink: a plain web address or a Lighthouse path, never '//host' or '/\\host'.
   const ok = l ? cleanLink(l) : null
   if (ok) links.push({ id: 'task', label: 'Open', url: ok.url.slice(0, 500) })
-  const due = validDate(String(t.due || '').slice(0, 10))
+  // No date on the desk: one from its priority (now = today, week = this Friday, later = +30 days; Jon 12-12).
+  const due = validDate(String(t.due || '').slice(0, 10)) || (today ? dueFromDeskPriority(t.priority, today) : null)
   const detail = typeof t.detail === 'string' ? t.detail.replace(/\s+/g, ' ').trim() : ''
   return {
     title: String(t.title || 'Agent task').trim().slice(0, 300),
     bucket: 'claude', priority: priorityFromDesk(t.priority), due_on: due, due0: null, links,
-    summary: detail ? cleanSummary(detail) : null,
-    src: agentName(String(t.agent || '')) || 'Agent', thread_id: AGENT_PREFIX + t.id,
+    summary: (detail && cleanSummary(detail)) || null,
+    src: deskCardFrom(t.agent, t.source) || agentName(String(t.agent || '')), thread_id: AGENT_PREFIX + t.id,
   }
 }
 
@@ -367,8 +406,16 @@ export const EVE_APPROVALS_KEY = 'lh:eve-approvals'
 /** Cards whose drawer lists the approvals behind them. */
 export const isApprovalsCard = (threadId: unknown) => threadId === AGENT_OPS_KEY || threadId === EVE_APPROVALS_KEY
 /** The agents a card can go to, the Chief of Staff (Eve) first. Jon is not an agent. */
-export const HANDOFF_AGENTS = AGENTS_ON_DESK.map(a => ({ key: a.key, name: a.key === 'eve' ? 'Eve' : a.name, role: a.role }))
+// Desk names read "Max · Builder"; in a sentence ("With Max", "Max needs you") only the first name is used.
+export const HANDOFF_AGENTS = AGENTS_ON_DESK.map(a => ({ key: a.key, name: a.name.split(' · ')[0], full: a.name, role: a.role }))
 export const handoffAgentName = (key: unknown) => HANDOFF_AGENTS.find(a => a.key === key)?.name || ''
+/** The "From" on a desk card: the agent's name and role ("Max · Builder"). A task aimed at Jon ('jon') shows the agent
+ *  that asked (its source), else Eve, who keeps the ledger of his asks. Never the bare word "Agent" (Jon 12-12). */
+export function deskCardFrom(agent: unknown, source?: unknown): string {
+  const full = (k: unknown) => HANDOFF_AGENTS.find(a => a.key === k)?.full || ''
+  if (agent === 'jon' || !full(agent)) return full(source) || full('eve')
+  return full(agent)
+}
 /** The desk task a card follows: its own column first (a card handed over again), else its 'agent:<id>' key. '' for none. */
 export function linkedTaskId(c: { thread_id?: string | null; agent_task?: string | null }): string {
   const own = str(c.agent_task)

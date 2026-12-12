@@ -27,7 +27,7 @@ import { getMoneyPeople, moneyAllowedFor, purgeMoney, scanSlack, syncMoney, sync
 import { isSyncedKey, sourceOfKey, withMoneyRule, MONEY_PREFIX } from './boards-sources-rules'
 import {
   DEFAULT_NAME, DEFAULT_SETTINGS, GMAIL_QUERY, SUMMARY_PROMPT, bucketOf, canManage, canSee, cardsFromThreads, cleanAreas, cleanCardLinks,
-  cleanMembers, cleanSettings, cleanSubs, cleanSummary, inSweepHours, rolloverPatch, sortCards, priorityOf, priorityLanePatch, cleanMedia, validDate, withAgentLines,
+  cleanMembers, cleanSettings, cleanSubs, cleanSummary, tidyStoredSummary, inSweepHours, rolloverPatch, sortCards, priorityOf, priorityLanePatch, cleanMedia, validDate, withAgentLines,
   type Area, type Priority, type Media, type BoardSettings, type Bucket, type CardLink, type NewThread, type Sub,
 } from './boards-rules'
 
@@ -388,7 +388,11 @@ async function refreshMail(b: Board, token: string, cards: Card[], opts: { lines
     }
     // Nothing new (or no line wanted): mark it looked at. A thread that moved keeps its old mark, so the line is
     // written on a later run once there is room.
-    if (!moved || !opts.lines || !key) await sb.from('board_cards').update({ briefed_at: nowIso() }).eq('id', c.id)
+    // Older lines written before the 12-12 tidy rules (meta text, UTC times) are cleaned in passing.
+    if (!moved || !opts.lines || !key) {
+      const tidy = tidyStoredSummary(c.summary)
+      await sb.from('board_cards').update({ briefed_at: nowIso(), ...(tidy !== (c.summary || null) ? { summary: tidy } : {}) }).eq('id', c.id)
+    }
   }
   return out
 }
