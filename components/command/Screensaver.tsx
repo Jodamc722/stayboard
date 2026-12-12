@@ -262,9 +262,9 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
         return <div style={{ display: 'flex', gap: 40, height: '100%' }}>
           <Panel title="Phones · today">
             <div style={{ display: 'flex', gap: 44, alignItems: 'center' }}>
-              <Ring pct={ringPct(p.answered, p.inbound)} color={BLUE} size={260} inner={210}>
+              <Ring pct={ringPct(p.answered, p.inbound)} color={BLUE} size={300} inner={252}>
                 <div style={{ ...SERIF, fontSize: 65, lineHeight: 1 }}>{p.answered}</div>
-                <div style={{ fontSize: 31, color: MUTED }}>of {p.inbound} answered</div>
+                <div style={{ fontSize: 25, color: MUTED }}>of {p.inbound} answered</div>
               </Ring>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
                 <Stat v={secs(p.medianAnswerSec)} l="median time to answer" />
@@ -280,9 +280,9 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
           </Panel>
           <Panel title="Guest messages · today">
             <div style={{ display: 'flex', gap: 44, alignItems: 'center' }}>
-              <Ring pct={m.withinSla ?? 0} color={EMERALD} size={260} inner={210}>
+              <Ring pct={m.withinSla ?? 0} color={EMERALD} size={300} inner={252}>
                 <div style={{ ...SERIF, fontSize: 65, lineHeight: 1 }}>{m.withinSla == null ? '–' : m.withinSla + '%'}</div>
-                <div style={{ fontSize: 31, color: MUTED }}>within 1 hour</div>
+                <div style={{ fontSize: 25, color: MUTED }}>within 1 hour</div>
               </Ring>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
                 <Stat v={m.medianFirstMin == null ? '–' : m.medianFirstMin + ' min'} l="median first reply" />
@@ -304,20 +304,26 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
         const n = (st: string) => rows.filter(r => r.status === st).length
         const total = rows.reduce((a, r) => a + (r.total || 0), 0), done = rows.reduce((a, r) => a + (r.done || 0), 0)
         const bz = live.sources?.find(x => /breezeway/i.test(x.source))
-        const shown = rows.filter(r => r.status !== 'done').slice(0, 8)
+        // v2 (bigger type, Mia): one row of 4 full cards, the people working first; everyone else on one line below.
+        const ORDER: Record<string, number> = { working: 0, not_in: 1, break: 2, available: 3, done: 4 }
+        const open = rows.filter(r => r.status !== 'done').slice().sort((a, b) => ORDER[a.status] - ORDER[b.status])
+        const shown = open.slice(0, 4), more = open.slice(4)
         // Who is working on what (Jon, 2026-12-10: "should show who working what their tasks").
         return <div style={{ display: 'flex', flexDirection: 'column', gap: 28, height: '100%' }}>
-          <div style={{ display: 'flex', gap: 56, alignItems: 'center', fontSize: 31 }}>
-            <span><b style={{ ...SERIF, fontSize: 56, color: EMERALD }}>{n('working')}</b> working now</span>
+          <div style={{ display: 'flex', gap: 44, alignItems: 'baseline', fontSize: 31, whiteSpace: 'nowrap' }}>
+            <span><b style={{ ...SERIF, fontSize: 56, color: EMERALD }}>{n('working')}</b> working</span>
             <span><b style={{ ...SERIF, fontSize: 56, color: BLUE }}>{n('available')}</b> available</span>
             <span><b style={{ ...SERIF, fontSize: 56, color: AMBER }}>{n('not_in') + n('break')}</b> not in or on break</span>
             {total > 0 && <span><b style={{ ...SERIF, fontSize: 56, color: INK }}>{done}</b><span style={{ color: MUTED }}> of {total} tasks done</span></span>}
-            <span style={{ flex: 1 }} />
-            <span style={{ fontSize: 25, color: FAINT, textAlign: 'right' }}>Tasks: Breezeway, up to 30 min behind{bz?.at ? ' (synced ' + hm(bz.at) + ')' : ''}<br />Clock-ins and shifts: Homebase</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 20 }}>
             {shown.map(r => <Tap key={r.name} onTap={() => setDetail({ kind: 'person', r })}><Person r={r} /></Tap>)}
           </div>
+          {more.length ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px 28px', fontSize: 25, color: SOFT }}>
+            {more.slice(0, 12).map(r => <Tap key={r.name} onTap={() => setDetail({ kind: 'person', r })}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}><span style={{ width: 12, height: 12, borderRadius: '50%', background: STATUS[r.status].color }} />{wall(r.team ? r.name : r.name.split(/\s+/)[0], 30)} · {STATUS[r.status].label.toLowerCase()}</span></Tap>)}
+            {more.length > 12 ? <span style={{ color: MUTED }}>+{more.length - 12} more</span> : null}
+          </div> : null}
+          <div style={{ fontSize: 25, color: FAINT }}>Tasks: Breezeway, up to 30 min behind{bz?.at ? ' (synced ' + hm(bz.at) + ')' : ''} · Clock-ins and shifts: Homebase</div>
         </div>
       }
       case 'wins': {
