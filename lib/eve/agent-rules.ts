@@ -92,16 +92,138 @@ export function tierOf(action: ActionType | string, payload?: any): Tier {
   return 'desk'
 }
 
+// ---- Per-person limits (Jon, 2026-12-12) ---------------------------------------------------------
+
+// "How do I set limitations on certain activities by certain team members with the agents?" The rungs
+// above are per ACTION; these are per PERSON, kept in the same agent-mode settings JSON (`people`, keyed
+// by login email — no migration). Someone with no entry behaves exactly as before: anyone may ask Eve for
+// anything, and the approver list / desk tier decide who may say yes. An entry can only take away:
+//   ask      — what they may ask her for ('all', or a list). Anything else steps DOWN to a draft for Jon.
+//   approve  — what they may say yes to: a list, 'desk' (desk-tier work only) or 'none'.
+//   dailyCap — requests a day (ET); past it, the rest are drafted for Jon.
+// Nothing here can raise anything: the caps, the welded actions and the master switch hold whatever an
+// entry says, and a superadmin is never limited.
+
+export type PersonRule = { ask: ActionType[] | 'all'; approve: ActionType[] | 'desk' | 'none'; dailyCap?: number; note?: string }
+export type PeopleRules = Record<string, PersonRule>
+
+/** Actions a person can be limited on: everything a person could ask for or approve. Never calendar blocks (cap 0) or her own notebook and ledger. */
+export const PERSON_ACTIONS: readonly ActionType[] = (Object.keys(ACTION_LIMITS) as ActionType[]).filter(a => ACTION_LIMITS[a].cap >= 2)
+
+/**
+ * The chips on Settings → Eve → Agent mode → Team limits. `locked` = always a person's yes, whatever is
+ * ticked (the welded actions): the chip says so with a lock.
+ */
+export const PERSON_GROUPS: readonly { key: string; label: string; actions: readonly ActionType[]; locked?: boolean }[] = [
+  { key: 'tasks', label: 'Tasks', actions: ['task_create', 'task_assign', 'task_note'] },
+  { key: 'guest', label: 'Guest messages', actions: ['guest_reply_draft', 'guest_notice_send'] },
+  { key: 'chat', label: 'Slack / Telegram', actions: ['slack_post', 'telegram_ask'] },
+  { key: 'email', label: 'Email drafts', actions: ['email_draft'] },
+  { key: 'cancel', label: 'Cancel tasks', actions: ['task_cancel'], locked: true },
+  { key: 'guest_send', label: 'Send to a guest', actions: ['guest_reply_send'], locked: true },
+  { key: 'door', label: 'Door codes', actions: ['door_code_release'], locked: true },
+  { key: 'guesty', label: 'Guesty writes', actions: ['guesty_write'], locked: true },
+  { key: 'email_send', label: 'Send an email', actions: ['email_send'], locked: true },
+]
+
+const normEmail = (e: any) => String(e || '').toLowerCase().trim()
+
+/** Whatever is stored → a clean people map: emails lower-cased, only known actions, a whole-number cap 1–500, a short note. */
+export function normalizePeople(raw: any): PeopleRules {
+  const out: PeopleRules = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  const acts = (v: any): ActionType[] => Array.from(new Set((Array.isArray(v) ? v : []).map((a: any) => String(a)).filter((a: string) => (PERSON_ACTIONS as readonly string[]).indexOf(a) >= 0))) as ActionType[]
+  for (const k of Object.keys(raw).slice(0, 200)) {
+    const email = normEmail(k)
+    if (!/^[^@\s]+@[^@\s]+$/.test(email)) continue
+    const r = raw[k] && typeof raw[k] === 'object' ? raw[k] : {}
+    const ask: PersonRule['ask'] = r.ask === 'all' || r.ask == null ? 'all' : acts(r.ask)
+    const approve: PersonRule['approve'] = r.approve === 'desk' || r.approve === 'none' ? r.approve : r.approve == null ? 'desk' : acts(r.approve)
+    const rule: PersonRule = { ask, approve }
+    const cap = Math.floor(Number(r.dailyCap))
+    if (r.dailyCap != null && r.dailyCap !== '' && Number.isFinite(cap) && cap >= 1) rule.dailyCap = Math.min(cap, 500)
+    const note = String(r.note || '').trim().slice(0, 200)
+    if (note) rule.note = note
+    out[email] = rule
+  }
+  return out
+}
+
+/** This person's entry, or null (no entry = today's behaviour). */
+export function personRuleOf(s: { people?: PeopleRules | null }, email: string | null | undefined): PersonRule | null {
+  const e = normEmail(email)
+  if (!e || !s || !s.people) return null
+  return s.people[e] || null
+}
+
+/**
+ * MAY THIS PERSON ASK EVE FOR THIS? ok:false means the request steps DOWN to a draft that waits for Jon
+ * (it never fails outright — "when she is not allowed, she steps down a rung"). `askedToday` is how many
+ * requests they have made today (countsAsRequest over today's eve_agent_log rows); only read for a cap.
+ */
+export function mayAsk(s: { people?: PeopleRules | null }, action: ActionType | string, requester: string | null | undefined, opts: { superadmin?: boolean; askedToday?: number } = {}): { ok: boolean; reason: string } {
+  const rule = opts.superadmin ? null : personRuleOf(s, requester)
+  if (!rule) return { ok: true, reason: '' }
+  const who = normEmail(requester).split('@')[0]
+  if (rule.ask !== 'all' && rule.ask.indexOf(action as ActionType) < 0) {
+    return { ok: false, reason: `person limit: ${who} may not ask for ${String(action).replace(/_/g, ' ')} — drafted for Jon` }
+  }
+  const n = Number(opts.askedToday) || 0
+  if (rule.dailyCap && n >= rule.dailyCap) {
+    return { ok: false, reason: `person limit: ${who} has made ${n} requests today (limit ${rule.dailyCap}) — drafted for Jon` }
+  }
+  return { ok: true, reason: '' }
+}
+
+/**
+ * Does one eve_agent_log row count as a REQUEST by its actor? Their asks through chat or a panel — not
+ * a yes they gave (approved by / one-off / sent by), not a request the limit already stopped, not her
+ * notebook or ledger, not a settings change.
+ */
+export function countsAsRequest(row: { action?: string | null; by?: string | null; reason?: string | null }): boolean {
+  const by = String(row?.by || '')
+  if (by !== 'chat' && by !== 'panel') return false
+  const a = String(row?.action || '')
+  if (a === 'memory_rule' || a === 'recommendation') return false
+  return !/^(approved by|one-off|sent by|person limit|settings changed|proposal rejected)/i.test(String(row?.reason || '').trim())
+}
+
+/** Midnight in New York for the ET day `now` falls on, as an ISO instant (the start of "today" for the daily cap). */
+export function etDayStart(now = new Date()): string {
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+  const local = new Date(day + 'T00:00:00Z')
+  return new Date(local.getTime() - etOffsetMinutes(local) * 60_000).toISOString()
+}
+
 /**
  * WHO MAY SAY YES TO ONE ACTION — the rule executeProposal applies, written once so the panel, the
  * Slack thread and the drafts list cannot drift apart. 'approver' = on the approver list (or a
  * superadmin, or the list is empty — the old rule); 'desk' = a desk-tier action while deskApprovals
  * is on, from anyone whose identity resolved to an email; null = may not.
+ *
+ * PER-PERSON (2026-12-12): someone with an entry in `people` may approve only what it lists — 'desk'
+ * = desk-tier work (whatever the deskApprovals switch says: the entry is Jon's word for this person),
+ * 'none' = nothing, a list = those actions, and an owner-tier one (money, Guesty, door codes,
+ * cancellations) still only if they are ALSO on the approver list. A superadmin always may. Never an
+ * action whose cap is 0 (calendar blocks). The welded actions still run only with this yes (human: true).
  */
-export function mayApprove(s: { approvers: readonly string[]; deskApprovals: boolean }, action: ActionType | string, payload: any, by: string | null | undefined, superadmin: boolean): 'approver' | 'desk' | null {
-  const e = String(by || '').toLowerCase().trim()
-  const list = (s.approvers || []).map(x => String(x).toLowerCase().trim()).filter(Boolean)
-  if (superadmin || !list.length || list.indexOf(e) >= 0) return 'approver'
+export function mayApprove(s: { approvers: readonly string[]; deskApprovals: boolean; people?: PeopleRules | null }, action: ActionType | string, payload: any, by: string | null | undefined, superadmin: boolean): 'approver' | 'desk' | null {
+  const e = normEmail(by)
+  const list = (s.approvers || []).map(x => normEmail(x)).filter(Boolean)
+  if (superadmin) return 'approver'
+  const onList = !list.length || list.indexOf(e) >= 0
+  const rule = personRuleOf(s, e)
+  if (rule) {
+    const lim = ACTION_LIMITS[action as ActionType]
+    if (!lim || lim.cap < 1 || !/@/.test(e)) return null
+    const tier = tierOf(action, payload)
+    if (rule.approve === 'none') return null
+    if (rule.approve === 'desk') return tier === 'desk' ? 'desk' : null
+    if (rule.approve.indexOf(action as ActionType) < 0) return null
+    if (tier === 'desk') return onList ? 'approver' : 'desk'
+    return onList ? 'approver' : null
+  }
+  if (onList) return 'approver'
   if (s.deskApprovals && tierOf(action, payload) === 'desk' && /@/.test(e)) return 'desk'
   return null
 }

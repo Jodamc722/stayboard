@@ -15,6 +15,7 @@ export type Person = { email: string; name: string }
 export type Home = {
   me: string; personal: Board | null; shared: Board[]; team: { canEdit: boolean } | null; people: Person[]; googleConnected: boolean
   agents: { canEdit: boolean } | null; money: { allowed: boolean; canSet: boolean; people: string[] }
+  presets?: { canSet: boolean }
 }
 /** One card, whichever board it is on. Tasks & Projects rows are mapped into this shape (fromTeam). */
 export type Card = {

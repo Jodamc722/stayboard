@@ -327,11 +327,14 @@ export async function doThought(id: string, by: string): Promise<{ ok: boolean; 
   // a try whose catch carried on, so if the settings or the access module could not be read, an
   // owner-tier action ran for any admin. Now: OFF refuses, and a check that cannot be made refuses.
   try {
-    const { getAgentSettings, tierOf } = await import('./agent-mode')
+    const { getAgentSettings, tierOf, personRuleOf, mayApprove } = await import('./agent-mode')
     const { isSuperadmin } = await import('@/lib/access')
     const s = await getAgentSettings()   // never throws; no row or no read → OFF
     if (!s.enabled) return { ok: false, error: 'Agent mode is OFF — switch it on (Settings → Eve → Agent mode) to let her carry this out, or do it by hand.' }
     const e = String(by || '').toLowerCase()
+    // TEAM LIMITS (2026-12-12): "Do it" is a yes, so someone with Team limits may tap it only for what
+    // their own approve list allows (./agent-rules mayApprove). No entry: the rule below, as before.
+    if (personRuleOf(s, e) && !isSuperadmin(e) && !mayApprove(s, action, t.payload, e, false)) return { ok: false, error: 'your approvals are limited (Settings → Eve → Agent mode → Team limits) — an approver has to run this one' }
     if (tierOf(action, t.payload) === 'owner' && s.approvers.length && !isSuperadmin(e) && !s.approvers.map(x => String(x).toLowerCase()).includes(e)) return { ok: false, error: `only an approver can run this one (${s.approvers.map(a => a.split('@')[0]).join(', ')})` }
   } catch (err: any) {
     return { ok: false, error: `could not check who may run this (${String(err?.message || err).slice(0, 120)}) — nothing was done; try again` }

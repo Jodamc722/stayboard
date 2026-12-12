@@ -22,7 +22,7 @@ import { getSetting, setSetting } from '@/lib/app-settings'
 import { postThreadReply, emailForSlackUser } from '@/lib/slack'
 import { isSuperadmin } from '@/lib/access'
 import { bustDay } from '@/lib/bust'
-import { getAgentSettings, executeProposal, rejectProposal, tierOf } from './agent-mode'
+import { getAgentSettings, executeProposal, rejectProposal, tierOf, mayApprove, personRuleOf } from './agent-mode'
 import { getApprovalsChannel } from './approvals'
 import { EVE_CHANNELS } from '@/lib/slack-rules'
 
@@ -48,24 +48,28 @@ async function isApprover(email: string | null): Promise<boolean> {
  */
 async function canDecide(email: string | null, rows: any[]): Promise<{ ok: boolean; why: string }> {
   const e = String(email || '').toLowerCase().trim()
-  if (await isApprover(e)) return { ok: true, why: 'approver' }
   if (!e) return { ok: false, why: 'I could not match your Slack account to a Lighthouse login' }
-  let desk = false
-  try { desk = (await getAgentSettings()).deskApprovals } catch { desk = false }
-  if (!desk) return { ok: false, why: 'Only an approver can decide this (Settings → Eve → Agent mode)' }
-  // A DRAFT TO A GUEST IS JUDGED LIKE ANY OTHER SEND (2026-11-10). A guest_draft row used to count as
-  // desk work whatever it carried. It now goes through the same tierOf rule executeProposal applies to
-  // a guest_reply_send — money attached, or a reason that reads as a refund, cancellation, discount or
-  // credit, is the approvers' — judged on the row's own summary / reason (deskTierOf below).
-  const allDesk = rows.length > 0 && rows.every(r => deskTierOf(r) === 'desk')
-  return allDesk ? { ok: true, why: 'desk' } : { ok: false, why: 'Only an approver can decide this one — it is money, a cancellation or outside the desk' }
+  if (isSuperadmin(e)) return { ok: true, why: 'approver' }
+  let s: any = null
+  try { s = await getAgentSettings() } catch { s = null }
+  if (!s) return { ok: false, why: 'I could not read who may approve — try again in a minute' }
+  // ONE RULE FOR EVERY YES (2026-12-12): ./agent-rules mayApprove, row by row — the approver list, the
+  // desk tier (a guest_draft row is judged as the guest_reply_send it is: money
+  // attached, or a reason that reads as a refund, cancellation, discount or credit, is the approvers'),
+  // and now the person's own Team limits. Someone with no Team limits gets exactly the old answer.
+  if (!rows.length) return s.approvers.map((x: string) => String(x).toLowerCase()).includes(e) && !personRuleOf(s, e) ? { ok: true, why: 'approver' } : { ok: false, why: 'Only an approver can decide this (Settings → Eve → Agent mode)' }
+  const verdicts = rows.map(r => {
+    const action = r && r.kind === 'guest_draft' ? 'guest_reply_send' : String(r?.payload?.action || '')
+    const payload = r && r.kind === 'guest_draft' ? { usd: r.payload?.usd, summary: String(r.payload?.summary || r.why || '') } : r?.payload
+    return mayApprove(s, action, payload, e, false)
+  })
+  if (rows.length && verdicts.every(v => v === 'approver')) return { ok: true, why: 'approver' }
+  if (rows.length && verdicts.every(v => !!v)) return { ok: true, why: 'desk' }
+  if (personRuleOf(s, e)) return { ok: false, why: 'Your approvals are limited (Settings → Eve → Agent mode → Team limits) — an approver has to decide this one' }
+  if (!s.deskApprovals && !s.approvers.map((x: string) => String(x).toLowerCase()).includes(e)) return { ok: false, why: 'Only an approver can decide this (Settings → Eve → Agent mode)' }
+  return { ok: false, why: 'Only an approver can decide this one — it is money, a cancellation or outside the desk' }
 }
 
-/** The tier of one row on a Slack list: a guest draft is a guest_reply_send; anything else is its own action. */
-function deskTierOf(r: any): 'desk' | 'owner' {
-  if (r && r.kind === 'guest_draft') return tierOf('guest_reply_send', { usd: r.payload?.usd, summary: String(r.payload?.summary || r.why || '') })
-  return tierOf(String(r?.payload?.action || ''), r?.payload)
-}
 
 // ── posting ─────────────────────────────────────────────────────────────────────────────────────
 

@@ -2,16 +2,22 @@
 // THE CARD, OPENED, on the right (full screen on a phone). Every choice is a row of buttons (Jon's standing rule: no
 // drop-downs). Title and notes save when you leave the box, press Escape, or close the card, whichever comes first.
 // Back on a phone closes it (the page pushes ?card= when it opens). Someone who cannot edit reads plain text.
+// YOUR AGENTS (Jon, 2026-12-12; lib/boards-agents): on the agent desk owner's board, a card not with an agent has "Give to
+// an agent" (agent chips, Eve first, an optional instruction, Send); a card with one has "Reply to <agent>". An approvals
+// card lists what waits on a yes, each with Approve / Decline (Eve's proposals) or a link to Eve's chat (agent actions).
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
-import { Check, X, Plus, Link2, ExternalLink, ArrowRightLeft, Sparkles, Camera, Trash2 } from 'lucide-react'
-import { PRIORITIES, type Area, type Media } from '@/lib/boards-rules'
+import { Check, X, Plus, Link2, ExternalLink, ArrowRightLeft, Sparkles, Camera, Trash2, Bot, Send, Loader2, ShieldCheck } from 'lucide-react'
+import { PRIORITIES, HANDOFF_AGENTS, agentBadge, type Area, type Media, type AgentLink } from '@/lib/boards-rules'
 import { cleanLink, linkLabel } from '@/lib/board-rules'
 import { type Card, type Board, type Person, type Lane, BTN, BTN_DARK, CHIP, FIELD, LABEL, ICON_BTN, chip, send, rid, cap, first, niceDate, todayET, addDays, lateSince, shortDate, looksFinished, ConfirmButton } from './shared'
 import { MediaSection } from './Media'
 
-export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, areas, people, me, onClose, onSave, onDelete, onMoved, onError, reload, onMedia }: {
-  c: Card; team: boolean; board?: Board; boards: Board[]; canEdit: boolean; canToggle: boolean; lanes: Lane[]; areas: Area[]; people: Person[]; me: string
+/** A card as the board API sends it to the desk's owner: linked to a desk task, or an approvals card. */
+export type AgentCard = Card & { agent?: AgentLink | null; approvals?: boolean }
+
+export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, areas, people, me, desk, onClose, onSave, onDelete, onMoved, onError, reload, onMedia }: {
+  c: AgentCard; team: boolean; board?: Board; boards: Board[]; canEdit: boolean; canToggle: boolean; lanes: Lane[]; areas: Area[]; people: Person[]; me: string; desk?: boolean
   onClose: () => void; onSave: (p: Partial<Card>) => void; onDelete: () => void; onMoved: () => void; onError: (s: string) => void; reload: () => void
   onMedia: (m: Media[] | ((prev: Media[]) => Media[])) => void
 }) {
@@ -112,6 +118,9 @@ export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, area
               {looksFinished(c) && canToggle ? <button type="button" className={BTN + ' mt-2 border-emerald-300 text-emerald-800'} onClick={() => onSave({ done: true })}><Check className="w-3.5 h-3.5" />Close it</button> : null}
             </div>
           ) : null}
+
+          {!team && board && desk && canEdit && !c.approvals ? <AgentSection c={c} board={board} flush={flush} onError={onError} reload={reload} /> : null}
+          {!team && c.approvals ? <ApprovalsSection onError={onError} reload={reload} /> : null}
 
           <Field label={team ? 'Priority' : 'Lane'}>
             {ro ? <Plain>{laneName}</Plain>
@@ -246,4 +255,117 @@ function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
 }
 function Plain({ children }: { children: ReactNode }) {
   return <p className="text-[13.5px] text-ink">{children}</p>
+}
+
+/** Give the card to an agent, or answer the agent it is with. */
+function AgentSection({ c, board, flush, onError, reload }: { c: AgentCard; board: Board; flush: () => void; onError: (s: string) => void; reload: () => void }) {
+  const [pick, setPick] = useState<string | null>(null)
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [sent, setSent] = useState('')
+  const a = c.agent && c.agent.state !== 'done' ? c.agent : null
+  if (c.done && !a) return null
+  const badge = agentBadge(a)
+  const name = a ? a.name : HANDOFF_AGENTS.find(x => x.key === pick)?.name || ''
+  const go = async () => {
+    if (busy || (a ? !text.trim() : !pick)) return
+    flush() // the title and notes typed so far go with it
+    setBusy(true)
+    const r = await send('/api/boards/cards', a ? { action: 'reply', board: board.id, id: c.id, text } : { action: 'handoff', board: board.id, id: c.id, agent: pick, text })
+    setBusy(false)
+    if (!r.ok) { onError(r.error || 'That did not reach the agent desk.'); return }
+    setText(''); setPick(null); setSent(a ? 'Sent to ' + name + '.' : 'Given to ' + name + '. It shows here as "With ' + name + '" while they work on it.')
+    reload()
+  }
+  return (
+    <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-3">
+      <div className={LABEL + ' mb-1.5 flex items-center gap-1'}><Bot className="w-3.5 h-3.5 text-violet-600" />{a ? 'Reply to ' + a.name : 'Give to an agent'}
+        {badge ? <span className={`ml-auto rounded-md px-1.5 py-0.5 text-[11.5px] font-semibold ${badge.tone === 'amber' ? 'bg-amber-100 text-amber-800' : 'bg-violet-100 text-violet-800'}`}>{badge.label}</span> : null}
+      </div>
+      {a ? (
+        <p className="text-[12px] text-muted mb-1.5">{a.state === 'needs' ? a.name + ' is waiting on you. Your answer goes to the agent desk; the card stays here, with them, until they ask again.' : a.name + ' is on it. Their updates land on this card. Anything you add goes to them on the agent desk.'}</p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5 mb-1.5" role="group" aria-label="Which agent">
+          {HANDOFF_AGENTS.map(x => <button type="button" key={x.key} title={x.role} className={chip(pick === x.key)} aria-pressed={pick === x.key} onClick={() => setPick(pick === x.key ? null : x.key)}>{x.name}</button>)}
+        </div>
+      )}
+      {a || pick ? (
+        <form onSubmit={e => { e.preventDefault(); go() }} className="space-y-1.5">
+          <textarea value={text} onChange={e => setText(e.target.value)} rows={a ? 3 : 2} maxLength={2000} className={FIELD} aria-label={a ? 'Reply' : 'Instruction (optional)'}
+            placeholder={a ? 'Your answer for ' + a.name : 'What should ' + name + ' do? (optional: the card and its notes go with it)'} />
+          <button className={BTN_DARK} disabled={busy || (a ? !text.trim() : !pick)}>{busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}{a ? 'Reply to ' + a.name : 'Send to ' + name}</button>
+        </form>
+      ) : null}
+      {sent ? <p role="status" className="mt-1.5 text-[12px] text-emerald-800">{sent}</p> : null}
+    </div>
+  )
+}
+
+type EveItem = { id: string; kind: string; action: string; summary: string; why: string; at: string }
+type OpsItem = { id: string; op: string; status: string; why: string; at: string; by: string }
+/** What an approvals card stands for, each with a yes and a no. Eve's go through her own approval path, as you. */
+function ApprovalsSection({ onError, reload }: { onError: (s: string) => void; reload: () => void }) {
+  const [d, setD] = useState<{ eve: EveItem[]; ops: OpsItem[] | null; chat: string } | null>(null)
+  const [why, setWhy] = useState('')
+  const [busy, setBusy] = useState('')
+  const [said, setSaid] = useState('')
+  const load = async () => {
+    try {
+      const r = await fetch('/api/boards/approvals', { cache: 'no-store' })
+      const j = await r.json().catch(() => null)
+      if (!r.ok || !j?.ok) { setWhy(r.status === 403 ? 'Only admins approve Eve\'s proposals.' : String(j?.error || 'The approvals could not be read.')); return }
+      setWhy(''); setD({ eve: j.eve || [], ops: j.ops ?? null, chat: String(j.chat || '') })
+    } catch { setWhy('No connection. Try again.') }
+  }
+  useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const act = async (kind: 'eve' | 'ops', id: string, op: 'approve' | 'decline') => {
+    setBusy(kind + id + op); setSaid('')
+    const r = await send('/api/boards/approvals', { kind, id, op })
+    setBusy('')
+    if (!r.ok) onError(r.error || 'That did not go through.')
+    else setSaid(op === 'approve' ? (r.done ? 'Done: ' + r.done : 'Approved.') : 'Declined.')
+    await load(); reload()
+  }
+  const when = (iso: string) => { const t = new Date(iso); return Number.isFinite(t.getTime()) ? t.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '' }
+  return (
+    <div className="rounded-xl border border-line bg-white p-3">
+      <div className={LABEL + ' mb-1.5 flex items-center gap-1'}><ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />Waiting for your yes</div>
+      {why ? <p className="text-[12.5px] text-rose-700">{why}</p> : !d ? <p className="text-[12.5px] text-muted flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" />Loading…</p> : (
+        <div className="space-y-3">
+          {d.eve.length ? (
+            <ul className="divide-y divide-line/70">
+              {d.eve.map(x => (
+                <li key={x.id} className="py-2">
+                  <p className="text-[13px] font-semibold text-ink break-words">{x.summary}</p>
+                  <p className="text-[11.5px] text-muted break-words">{[x.kind === 'draft' ? 'Draft' : 'Eve proposes', x.action.replace(/_/g, ' '), when(x.at)].filter(Boolean).join(' · ')}{x.why ? ' · ' + x.why : ''}</p>
+                  <div className="mt-1.5 flex gap-1.5">
+                    <button type="button" className={BTN_DARK} disabled={!!busy} onClick={() => act('eve', x.id, 'approve')}>{busy === 'eve' + x.id + 'approve' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}Approve</button>
+                    <button type="button" className={BTN} disabled={!!busy} onClick={() => act('eve', x.id, 'decline')}>{busy === 'eve' + x.id + 'decline' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}Decline</button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : d.ops === null || !d.ops.length ? <p className="text-[12.5px] text-muted">Nothing waiting from Eve.</p> : null}
+          {d.ops && d.ops.length ? (
+            <div>
+              <p className="text-[12px] text-muted mb-1">Agent actions run only with your yes in Eve&apos;s chat: that message is the approval on record, so they are approved there, not here. You can decline one here.</p>
+              <ul className="divide-y divide-line/70">
+                {d.ops.map(x => (
+                  <li key={x.id} className="py-2">
+                    <p className="text-[13px] font-semibold text-ink break-words">#{x.id} · {x.op.replace(/_/g, ' ')}</p>
+                    <p className="text-[11.5px] text-muted break-words">{[x.by ? 'Asked by ' + x.by : '', when(x.at), x.why].filter(Boolean).join(' · ')}</p>
+                    <div className="mt-1.5 flex gap-1.5 flex-wrap">
+                      {d.chat ? <a href={d.chat} target="_blank" rel="noreferrer" className={BTN}><ExternalLink className="w-3.5 h-3.5" />Approve in Eve&apos;s chat</a> : null}
+                      <button type="button" className={BTN} disabled={!!busy} onClick={() => act('ops', x.id, 'decline')}>{busy === 'ops' + x.id + 'decline' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}Decline</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {said ? <p role="status" className="text-[12px] text-emerald-800 break-words">{said}</p> : null}
+        </div>
+      )}
+    </div>
+  )
 }

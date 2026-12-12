@@ -48,10 +48,11 @@ import { todayET, pageRows } from './ctx'
 import {
   ACTION_LIMITS, clampRung, modeOf, tierOf, mayApprove, etOffsetMinutes, inQuietHours, inPostWindow, nextPostWindowOpen, POST_WINDOW_ET,
   quietHoursEnd, countersFor, bumpCounters, effectiveAiCap, gateStart, gateMoney, gateNeedsCounters, gateNeedsSpend, gateBudgets, gateQuiet,
-  type ActionType, type Rung, type Mode, type AgentCounters,
+  normalizePeople, personRuleOf, mayAsk, countsAsRequest, etDayStart, lower,
+  type ActionType, type Rung, type Mode, type AgentCounters, type PeopleRules,
 } from './agent-rules'
-export { DESK_ACTIONS, tierOf, mayApprove, modeOf, inQuietHours, quietHoursEnd, nextPostWindowOpen, effectiveAiCap, NEEDS_HUMAN, ACTION_LIMITS } from './agent-rules'
-export type { ActionType, Rung, Mode, Tier, AgentCounters } from './agent-rules'
+export { DESK_ACTIONS, tierOf, mayApprove, mayAsk, personRuleOf, PERSON_ACTIONS, PERSON_GROUPS, modeOf, inQuietHours, quietHoursEnd, nextPostWindowOpen, effectiveAiCap, NEEDS_HUMAN, ACTION_LIMITS } from './agent-rules'
+export type { ActionType, Rung, Mode, Tier, AgentCounters, PersonRule, PeopleRules } from './agent-rules'
 
 export const AGENT_KEY = 'eve_agent'
 export const AGENT_COUNTERS_KEY = 'eve_agent_counters'
@@ -170,6 +171,13 @@ export type AgentSettings = {
    * the pilot buildings. Cleans go live only with assignCleans on AND the shadow scheduler ready.
    */
   pilotTwo: { name: string; mode: 'off' | 'sandbox' | 'live'; buildings: string[]; assignTasks: boolean; assignCleans: boolean }
+  /**
+   * TEAM LIMITS (Jon, 2026-12-12: "how do I set limitations on certain activities by certain team members
+   * with the agents?"). Keyed by login email: what each person may ASK her for, what they may APPROVE,
+   * and how many requests a day. Nobody listed = today's behaviour. The rules are ./agent-rules mayAsk /
+   * mayApprove; applyPersonLimit below and requestDoorCode enforce the asking side.
+   */
+  people: PeopleRules
   updatedBy?: string | null
   updatedAt?: string | null
 }
@@ -233,6 +241,7 @@ export function normalizeAgentSettings(raw: any): AgentSettings {
       // Live needs a building list; the sandbox may watch the whole portfolio (empty list = everywhere).
       return { name: String(pl.name || PILOT_TWO_DEFAULT.name).slice(0, 40), mode: mode === 'live' && !buildings.length ? 'off' : mode, buildings, assignTasks: pl.assignTasks !== false, assignCleans: pl.assignCleans === true }
     })(),
+    people: normalizePeople(r.people),
     updatedBy: r.updatedBy || null,
     updatedAt: r.updatedAt || null,
   }
@@ -270,7 +279,7 @@ export async function saveAgentSettings(patch: any, by: string): Promise<{ ok: b
   merged.updatedAt = new Date().toISOString()
   const res = await setSetting(AGENT_KEY, merged, by)
   if (!res.ok) return { ok: false, settings: current, error: res.error }
-  await logAgent({ action: 'memory_rule', rung: 0, allowed: true, mode: 'observe', reason: `settings changed: ${current.enabled === merged.enabled ? 'parameters' : merged.enabled ? 'AGENT MODE ON' : 'AGENT MODE OFF'}`, summary: JSON.stringify({ enabled: merged.enabled, rungs: merged.rungs, budgets: merged.budgets }).slice(0, 400), by: 'chat', actor: by })
+  await logAgent({ action: 'memory_rule', rung: 0, allowed: true, mode: 'observe', reason: `settings changed: ${current.enabled === merged.enabled ? 'parameters' : merged.enabled ? 'AGENT MODE ON' : 'AGENT MODE OFF'}`, summary: JSON.stringify({ enabled: merged.enabled, rungs: merged.rungs, budgets: merged.budgets, limitedPeople: Object.keys(merged.people || {}).length }).slice(0, 400), by: 'chat', actor: by })
   return { ok: true, settings: merged }
 }
 
@@ -402,6 +411,44 @@ export type AgentVerdict = {
   asked?: boolean
   /** Set when the caller named a unit, pilot or not — stepDown does not re-ask then. */
   unitChecked?: boolean
+  /** Set by applyPersonLimit: the person who asked is limited on this, so it is drafted for Jon (the reason). */
+  personLimit?: string | null
+}
+
+/**
+ * HOW MANY REQUESTS THIS PERSON HAS MADE TODAY (ET) — eve_agent_log rows with them as the actor that
+ * countsAsRequest accepts. Read only for someone with a daily cap. Unreadable → 0 (the cap is a limit
+ * Jon chose, not a safety lock: the welded actions and the rungs still hold).
+ */
+export async function requestsToday(email: string, now = new Date()): Promise<number> {
+  const e = String(email || '').toLowerCase().trim()
+  if (!e) return 0
+  try {
+    const { data } = await supabaseAdmin().from('eve_agent_log').select('action,by,reason')
+      .ilike('actor', e.replace(/[\\%_]/g, m => '\\' + m)).gte('at', etDayStart(now)).limit(1000)
+    return ((data as any[]) || []).filter(countsAsRequest).length
+  } catch { return 0 }
+}
+
+/**
+ * THE PERSON'S OWN LIMIT, ON TOP OF THE FENCE (2026-12-12). A request a team member made of Eve — chat,
+ * Slack, a panel button — is checked against their entry in Settings → Eve → Agent mode → Team limits.
+ * Not on their list, or past their daily number: the verdict steps DOWN to a draft (never up, and an
+ * observe stays an observe), with a reason that starts "person limit", which is what the agent log
+ * shows. The draft waits in the Agent panel queue for Jon. A superadmin, someone with no entry, or a
+ * request with no person behind it: the verdict is returned as it was.
+ */
+export async function applyPersonLimit(verdict: AgentVerdict, action: ActionType, requester: string | null | undefined, now = new Date()): Promise<AgentVerdict> {
+  const e = String(requester || '').toLowerCase().trim()
+  if (!e || isSuperadmin(e)) return verdict
+  const s = verdict.settings || await getAgentSettings()
+  const rule = personRuleOf(s, e)
+  if (!rule) return verdict
+  const askedToday = rule.dailyCap ? await requestsToday(e, now) : 0
+  const m = mayAsk(s, action, e, { askedToday })
+  if (m.ok) return verdict
+  const mode = lower(verdict.mode, 'draft')
+  return { ...verdict, ok: false, mode, needsApproval: false, urgent: false, reason: `${m.reason}; ${verdict.reason}`, personLimit: m.reason }
 }
 
 /** Is this unit inside one of the pilot buildings? "Rustic 18 - 1BR", "Rustic 18", "rustic 21 · pest" all match 'Rustic'. */
@@ -681,7 +728,7 @@ function sameAskReason(same: SameAsk): string {
 }
 
 /** Rung 1: write it down and stop. Lands in eve_actions kind 'draft' so it shows in the queue. */
-export async function saveDraft(p: Proposal): Promise<{ ok: boolean; id?: string; duplicateOf?: string }> {
+export async function saveDraft(p: Proposal, limit?: string): Promise<{ ok: boolean; id?: string; duplicateOf?: string }> {
   const fp = proposalFingerprint(p.action, p.summary)
   const same = await sameAskRecently(fp)
   if (same) {
@@ -691,11 +738,12 @@ export async function saveDraft(p: Proposal): Promise<{ ok: boolean; id?: string
   try {
     const { data } = await supabaseAdmin().from('eve_actions').insert({
       created_by: p.actor || p.by, kind: 'draft',
-      payload: { action: p.action, summary: p.summary.slice(0, 600), exec: p.exec || null, usd: p.usd ?? null, fp },
+      // A draft a team limit made carries who asked and why, so the queue can say "Ana asked; limited — for Jon".
+      payload: { action: p.action, summary: p.summary.slice(0, 600), exec: p.exec || null, usd: p.usd ?? null, fp, ...(limit ? { person_limit: limit.slice(0, 200), requested_by: p.actor || null, for: OWNER } : {}) },
       why: (p.why || '').slice(0, 400), status: 'proposed',
     }).select('id').maybeSingle()
     const id = (data as any)?.id ? String((data as any).id) : undefined
-    await recordAgentAction(p.action, { rung: 1, allowed: false, mode: 'draft', reason: 'saved as draft', summary: p.summary, ref: id || null, by: p.by, actor: p.actor, usd: p.usd, countAs: 'none' })
+    await recordAgentAction(p.action, { rung: 1, allowed: false, mode: 'draft', reason: limit ? limit : 'saved as draft', summary: p.summary, ref: id || null, by: p.by, actor: p.actor, usd: p.usd, countAs: 'none' })
     return { ok: true, id }
   } catch { return { ok: false } }
 }
@@ -942,7 +990,7 @@ export async function stepDown(verdict: AgentVerdict, p: Proposal, act?: () => P
   // a pilot building and the fence was asked without it, ask again with it — the same budgets and quiet
   // hours decide, only the rung changes.
   const pcfg = verdict.settings ? pilotFor(verdict.settings, p.action) : null
-  if (!verdict.unitChecked && verdict.mode !== 'act' && pcfg && pcfg.mode !== 'off' && pcfg.acts.includes(p.action)) {
+  if (!verdict.unitChecked && !verdict.personLimit && verdict.mode !== 'act' && pcfg && pcfg.mode !== 'off' && pcfg.acts.includes(p.action)) {
     const unit = unitOfProposal(p)
     if (unit && pilotBuildingOf(verdict.settings, unit, p.action)) {
       try { verdict = await agentAllowed(p.action, { ask: verdict.asked, urgent: verdict.urgent, usd: p.usd == null ? undefined : Number(p.usd), unit }) } catch { /* the first verdict stands */ }
@@ -1022,7 +1070,7 @@ export async function stepDown(verdict: AgentVerdict, p: Proposal, act?: () => P
     return { mode: 'propose', ok: r.ok, ref: r.id || null, error: r.error }
   }
   if (verdict.mode === 'draft') {
-    const r = await saveDraft(p)
+    const r = await saveDraft(p, verdict.personLimit || undefined)
     await thinkAbout(verdict, p)
     return { mode: 'draft', ok: r.ok, ref: r.id || null }
   }
@@ -1104,6 +1152,7 @@ export async function executeProposal(id: string, by: string): Promise<{ ok: boo
   const byEmail = String(by || '').toLowerCase().trim()
   if (!mayApprove(s, action, row.payload, byEmail, isSuperadmin(byEmail))) {
     const approvers = (s.approvers || []).map((x: any) => String(x).toLowerCase().trim()).filter(Boolean)
+    if (personRuleOf(s, byEmail)) return { ok: false, error: `your approvals are limited (Settings → Eve → Agent mode → Team limits) — this one needs ${approvers.map(a => a.split('@')[0]).join(', ')}` }
     return { ok: false, error: `only an approver can carry this out (${approvers.map(a => a.split('@')[0]).join(', ')})` }
   }
 
@@ -1259,5 +1308,5 @@ export function renderAgentModeForPrompt(s: AgentSettings): string {
     else off.push(a.label.toLowerCase())
   }
   const quiet = `Quiet hours ${s.quietHours.start}–${s.quietHours.end} ET: anything you would act on is held and goes out on its own at ${s.quietHours.end}; nobody is woken for it.`
-  return `AGENT MODE IS ON, inside a fence. propose_action is how you do things; it applies these rungs for you. You may ACT on your own for: ${acts.length ? acts.join(', ') : 'nothing yet'}. You must PROPOSE and wait for a yes for: ${proposes.length ? proposes.join(', ') : 'nothing'}. You only DRAFT (a person picks it up) for: ${drafts.length ? drafts.join(', ') : 'nothing'}.${off.length ? ` You do not do: ${off.join(', ')}.` : ''} Budgets today: ${s.budgets.actionsPerDay} actions, ${s.budgets.asksPerDay} asks, $${s.budgets.aiUsdPerDay} of AI; money over $${s.budgets.moneyCeilingUsd} always needs a yes. ${quiet} Say which of these applied after you call propose_action — never claim you already did a thing that was only proposed, and never say you cannot do something you may act on. Anything you did can be undone for 24 hours ("undo").`
+  return `AGENT MODE IS ON, inside a fence. propose_action is how you do things; it applies these rungs for you. You may ACT on your own for: ${acts.length ? acts.join(', ') : 'nothing yet'}. You must PROPOSE and wait for a yes for: ${proposes.length ? proposes.join(', ') : 'nothing'}. You only DRAFT (a person picks it up) for: ${drafts.length ? drafts.join(', ') : 'nothing'}.${off.length ? ` You do not do: ${off.join(', ')}.` : ''} Budgets today: ${s.budgets.actionsPerDay} actions, ${s.budgets.asksPerDay} asks, $${s.budgets.aiUsdPerDay} of AI; money over $${s.budgets.moneyCeilingUsd} always needs a yes. ${quiet} Say which of these applied after you call propose_action — never claim you already did a thing that was only proposed, and never say you cannot do something you may act on. Anything you did can be undone for 24 hours ("undo").${Object.keys(s.people || {}).length ? ' Some team members have limits on what they may ask you for (Team limits); propose_action applies them — when its outcome says "person limit", tell them plainly it was drafted for Jon instead.' : ''}`
 }

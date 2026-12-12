@@ -24,6 +24,8 @@
 //     feed under the lanes. /agents redirects here.
 //   · THE MONEY LIST (Jon, 2026-12-11: "nobody gets it except Eric, Bethany and Jon"): in the owner's My board gear,
 //     "Money data on boards", the people whose boards may show Revenue App figures. Everyone else's never do.
+//   · TEAM PRESETS (Jon, 2026-12-12): admins give each person a role and markets from the same gear (components/boards/
+//     Presets); the person sees theirs, read only, in their settings. The rules are in lib/boards-presets-rules.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plus, Loader2, Users, Lock, Bot, X } from 'lucide-react'
 import { AgentDeskView } from '@/components/AgentDeskView'
@@ -94,7 +96,7 @@ export function Boards({ initial, initialCard }: { initial: string | null; initi
                 : <div className={empty}>That board is not shared with you.</div>}
         </div>
       </div>
-      {modal === 'setup' ? <SetupModal board={home.personal} googleConnected={home.googleConnected} money={home.money} people={home.people} onClose={() => setModal(null)} onSaved={() => { setModal(null); loadHome() }} /> : null}
+      {modal === 'setup' ? <SetupModal board={home.personal} googleConnected={home.googleConnected} money={home.money} people={home.people} canPresets={!!home.presets?.canSet} onClose={() => setModal(null)} onSaved={() => { setModal(null); loadHome() }} /> : null}
       {modal === 'settings' && board ? <SharedModal board={board} people={home.people} me={home.me} onClose={() => setModal(null)} onSaved={(gone) => { setModal(null); if (gone) setSel({ kind: 'me' }); loadHome() }} /> : null}
       {modal === 'new' ? <SharedModal board={null} people={home.people} me={home.me} onClose={() => setModal(null)} onSaved={(_, id) => { setModal(null); loadHome().then(() => { if (id) setSel({ kind: 'shared', id }) }) }} /> : null}
     </div>

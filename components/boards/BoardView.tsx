@@ -50,6 +50,7 @@ export function BoardView({ board, team, canEdit, me, people, title, areas, boar
   const [addPrio, setAddPrio] = useState<string | null>(null)
   const [busy, setBusy] = useState('')
   const [more, setMore] = useState(false)
+  const [desk, setDesk] = useState(false)       // this is the agent desk owner's board: cards can go to his agents
   const seq = useRef(0)            // bumped by every change made here
   const pending = useRef(0)        // saves not answered yet
   const pushed = useRef(false)     // this page pushed ?card= (so Back closes the card)
@@ -73,7 +74,9 @@ export function BoardView({ board, team, canEdit, me, people, title, areas, boar
     // A tap since this read started, or a save still out: this copy may be older than the screen. The next read carries it.
     if (seq.current !== at || pending.current > 0) return
     setLoadErr('')
-    setCards(isTeam ? (r.items || []).map(fromTeam) : (r.cards || []).map(fromMine))
+    // My boards: a card linked to an Agent desk task carries `agent`, an approvals card `approvals` (lib/boards-agents).
+    setCards(isTeam ? (r.items || []).map(fromTeam) : (r.cards || []).map((x: any) => ({ ...fromMine(x), agent: x.agent || null, approvals: !!x.approvals })))
+    if (!isTeam) setDesk(!!r.agentDesk)
   }, [isTeam, board])
   useEffect(() => { load() }, [load])
   useEffect(() => {
@@ -372,7 +375,7 @@ export function BoardView({ board, team, canEdit, me, people, title, areas, boar
       )}
       {feed}
 
-      {openCardObj ? <Drawer key={openCardObj.id} c={openCardObj} team={isTeam} board={board} boards={boards} canEdit={canEdit} canToggle={canToggle(openCardObj)} lanes={lanes} areas={areas} people={people} me={me}
+      {openCardObj ? <Drawer key={openCardObj.id} c={openCardObj} team={isTeam} board={board} boards={boards} canEdit={canEdit} canToggle={canToggle(openCardObj)} lanes={lanes} areas={areas} people={people} me={me} desk={desk}
         onClose={closeCard} onSave={p => { if (!allRef.current.some(x => x.id === openCardObj.id)) return; save(openCardObj.id, p); if (p.done === true) setFlash({ text: 'Done: ' + openCardObj.title, act: { label: 'Undo', fn: () => { setFlash(null); save(openCardObj.id, { done: false }) } } }) }}
         onDelete={() => remove(openCardObj.id)} onMoved={() => { closeCard(); load(true) }} onError={setErr} reload={() => load(true)} onMedia={m => setMedia(openCardObj.id, m)} /> : null}
     </div>

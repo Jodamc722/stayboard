@@ -4,7 +4,9 @@
 //   slack  the Lighthouse bot's own history reads (conversations.history) of the channels it is in, ONE scan per sweep
 //          shared by every board. No user token, no new Slack OAuth, no DMs (the bot has no im:history), nothing posted.
 //          A private channel's messages reach only its members' boards (conversations.members, read once per sweep).
-//   work   breezeway_tasks_sync, glitches and the approval queues, matched to the person through person_xref.
+//   work   breezeway_tasks_sync, glitches and the approval queues, matched to the person through person_xref. With a role
+//          and market preset (lib/boards-presets-rules), also that role's market roll-ups: listings, Breezeway homes and
+//          tasks, reviews, the inbox's waiting threads and reservation emails, each read once per sweep (WorkShared).
 //   money  the Revenue App mirror (rev_unit_month, rev_budget_month, rev_pnl_line), only for the money list (MONEY_PEOPLE_KEY).
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
@@ -23,6 +25,9 @@ import {
   profitCard, reconcile, refundCard, slackCards, slackIdFor, withMoneyRule,
   type BuildingPace, type HaveCard, type SlackHistMsg, type SourceCard, type SourceKey,
 } from './boards-sources-rules'
+import { cleanPreset, feedsOf, presetCards, unitIndex, type Preset, type PresetInput, type UnitIndex } from './boards-presets-rules'
+import { awaitingSet } from './response-times'
+import { pageRows } from './db-page'
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const low = (v: any) => str(v).trim().toLowerCase()
@@ -30,7 +35,7 @@ const nowIso = () => new Date().toISOString()
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 
-type BoardRef = { id: string; kind: string; owner_email: string; settings: { slackEmoji?: string; summaries?: boolean } }
+type BoardRef = { id: string; kind: string; owner_email: string; settings: { slackEmoji?: string; summaries?: boolean; preset?: Preset } }
 
 // ── The money list ──────────────────────────────────────────────────────────────────────────────
 /** Who gets money data on boards: the owner's allow-list (Eric, Bethany and Jon by default). */
@@ -181,7 +186,11 @@ const readOf = <T>(r: { data: any; error: any }, d: T): Read<T> => (r.error ? { 
 /** A query as a Read: an error, or a throw, is { ok: false }. */
 const read = <T>(q: PromiseLike<{ data: any; error: any }>, d: T): Promise<Read<T>> => Promise.resolve(q).then(r => readOf(r, d), () => ({ ok: false as const }))
 /** What every board's work source reads the same way: one read per sweep, like the Slack scan (lib/boards SweepCtx). */
-export type WorkShared = { glitches?: Promise<Read<any[]>>; refunds?: Promise<Read<any[]>>; eve?: Promise<Read<number>> }
+export type WorkShared = {
+  glitches?: Promise<Read<any[]>>; refunds?: Promise<Read<any[]>>; eve?: Promise<Read<number>>
+  // What role and market presets read (lib/boards-presets-rules), each once per sweep and only when a board needs it.
+  units?: Promise<Read<UnitIndex>>; mktTasks?: Promise<Read<any[]>>; reviews?: Promise<Read<any[]>>; waiting?: Promise<Read<any[]>>; notices?: Promise<Read<any[]>>
+}
 const COULD_NOT_READ = 'Lighthouse work could not be read this hour; your cards were left as they were.'
 
 export async function syncWork(b: BoardRef, shared: WorkShared = {}): Promise<{ made: number; closed: number; status: string }> {
@@ -220,7 +229,7 @@ export async function syncWork(b: BoardRef, shared: WorkShared = {}): Promise<{ 
   } else notes.push('no Breezeway match')
 
   // Glitches assigned to them (by Breezeway id or by name).
-  const glP = shared.glitches = shared.glitches || read(db.from('glitches').select('id,status,category,glitch_type,unit,due_date,priority,assignee,assignee_person_id').neq('status', 'closed').limit(500), [] as any[]) // deliberate cap: open glitches are a few dozen
+  const glP = shared.glitches = shared.glitches || read(db.from('glitches').select('id,status,category,glitch_type,unit,listing_id,due_date,priority,assignee,assignee_person_id').neq('status', 'closed').limit(500), [] as any[]) // deliberate cap: open glitches are a few dozen
   const gl = await glP
   if (!gl.ok) return failed
   for (const g of gl.data) if (glitchIsMine(g, me.bwId, me.name)) want.push(glitchCard(g))
@@ -243,6 +252,14 @@ export async function syncWork(b: BoardRef, shared: WorkShared = {}): Promise<{ 
     const c = eveApprovalsCard(ea.data)
     if (c) want.push(c)
   }
+  // THE PRESET (lib/boards-presets-rules): what the person's role reads across their markets, rolled up one card per
+  // market per day. Every read is shared by the sweep and must answer, like the rest of this source.
+  const preset = cleanPreset(b.settings.preset)
+  if (preset) {
+    const x = await presetReads(preset, shared, gl.data, today, me)
+    if (!x) return failed
+    want.push(...presetCards(preset, x))
+  }
   // A Breezeway card about to close: only when its task is really finished (or no longer theirs, or rolled into a
   // day card). A task outside the week this run read is looked up by id, not taken for done.
   const stillOpen = async (keys: string[]): Promise<Set<string> | null> => {
@@ -258,6 +275,56 @@ export async function syncWork(b: BoardRef, shared: WorkShared = {}): Promise<{ 
   }
   const r = await apply(b.id, WORK_PREFIX, want, false, stillOpen)
   return { made: r.made, closed: r.closed, status: notes.length && !want.length ? 'ok (' + notes.join(', ') + ')' : 'ok' }
+}
+
+/** Every listing's market and every Breezeway home's listing: one read of each per sweep (a few hundred rows). */
+async function readUnits(): Promise<Read<UnitIndex>> {
+  const db = supabaseAdmin()
+  const [l, h] = await Promise.all([
+    read(db.from('guesty_listings').select('id,nickname,title,building,address_city').order('id').limit(1000), [] as any[]), // deliberate cap: one row per listing (~300)
+    read(db.from('breezeway_properties').select('home_id,reference_property_id,name').order('home_id').limit(1000), [] as any[]), // deliberate cap: one row per Breezeway home (~300)
+  ])
+  if (!l.ok || !h.ok) return { ok: false }
+  return { ok: true, data: unitIndex(l.data, h.data) }
+}
+/** A paged read as a Read: a page that failed, or a range past the cap, is { ok: false }, never a short "complete" list. */
+const paged = (q: (a: number, b: number) => PromiseLike<any>, pages: number): Promise<Read<any[]>> =>
+  pageRows<any>(q, pages).then(r => (r.truncated ? { ok: false as const } : { ok: true as const, data: r.rows }), () => ({ ok: false as const }))
+
+/** The rows a preset's feeds need, read once per sweep for every board with a preset. Null when any read failed. */
+async function presetReads(p: Preset, shared: WorkShared, glitches: any[], today: string, me: { bwId: string | null; name: string | null }): Promise<PresetInput | null> {
+  const db = supabaseAdmin()
+  const feeds = feedsOf(p)
+  const ux = await (shared.units = shared.units || readUnits())
+  if (!ux.ok) return null
+  const out: PresetInput = { today, ix: ux.data, me, glitches }
+  if (feeds.has('late') || feeds.has('unassigned')) {
+    // Open tasks from a week back (late) to tomorrow (nobody on it), every market: one paged read for the whole sweep.
+    const r = await (shared.mktTasks = shared.mktTasks || paged((a, b) => db.from('breezeway_tasks_sync').select('id,name,status,scheduled_date,type_department,home_id,reference_property_id,assignee_id,assignees')
+      .gte('scheduled_date', addDays(today, -7)).lte('scheduled_date', addDays(today, 1)).not('status', 'in', '(finished,closed,deleted)').order('id').range(a, b), 5))
+    if (!r.ok) return null
+    out.tasks = r.data
+  }
+  if (feeds.has('reviews')) {
+    const since = new Date(Date.now() - 30 * 86400_000).toISOString()
+    const r = await (shared.reviews = shared.reviews || read(db.from('guesty_reviews').select('id,listing_id,rating,has_reply,dismissed,removed_at,created_at')
+      .gte('created_at', since).lte('rating', 3).order('created_at', { ascending: false }).limit(500), [] as any[])) // deliberate cap: a month of low reviews is a few dozen
+    if (!r.ok) return null
+    out.reviews = r.data
+  }
+  if (feeds.has('waiting')) {
+    // The inbox's own rule (lib/response-times): last message is the guest's, threads the desk parked left out.
+    const r = await (shared.waiting = shared.waiting || awaitingSet({ db }).then((w): Read<any[]> => (w.error ? { ok: false } : { ok: true, data: w.rows }), () => ({ ok: false as const })))
+    if (!r.ok) return null
+    out.waiting = r.data
+  }
+  if (feeds.has('notices')) {
+    const r = await (shared.notices = shared.notices || read(db.from('reservation_notices').select('id,property_id,listing_id,unit_no,arrival_date,sent_at,deleted_at')
+      .is('sent_at', null).is('deleted_at', null).gte('arrival_date', addDays(today, -3)).lte('arrival_date', addDays(today, 1)).limit(500), [] as any[])) // deliberate cap: a few days of unsent notices
+    if (!r.ok) return null
+    out.notices = r.data
+  }
+  return out
 }
 
 /** Someone off the money list keeps no money card at all, open or finished: the figures leave their board. */

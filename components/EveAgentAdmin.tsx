@@ -21,8 +21,13 @@ type Settings = {
   channels: { telegram: boolean; slack: boolean; email: boolean }
   pilot?: { name: string; enabled: boolean; mode: 'off' | 'sandbox' | 'live'; buildings: string[]; acts: string[] }
   pilotTwo?: { name: string; mode: 'off' | 'sandbox' | 'live'; buildings: string[]; assignTasks: boolean; assignCleans: boolean }
+  people?: Record<string, PersonRule>
   updatedBy?: string | null; updatedAt?: string | null
 }
+// TEAM LIMITS (Jon, 2026-12-12) — lib/eve/agent-rules.ts PersonRule / PERSON_GROUPS; the server sends the groups.
+type PersonRule = { ask: string[] | 'all'; approve: string[] | 'desk' | 'none'; dailyCap?: number; note?: string }
+type PersonGroup = { key: string; label: string; actions: string[]; locked?: boolean }
+type TeamMember = { email: string; name: string; owner?: boolean }
 type PilotRow = { id: number; at: string; action: string; mode: string | null; reason: string | null; summary: string | null; ref: string | null; outcome?: string | null; undone_at?: string | null; pilot?: string }
 type P2Task = { taskId: string; unit: string; building: string; title: string; dept: string; importance: number; because: string; assignee: string | null; reason: string; did?: string; ref?: string | null }
 type P2Plan = { date: string; builtAt: string; pass: string; cleans: { byPerson: Record<string, string[]>; unassigned: number; total: number; peopleUsed: number; shadowReady: boolean } | null; tasks: P2Task[]; people: { name: string; dept: string | null; onShift: boolean; cleans: string[]; tasks: string[]; utilisationPct: number | null }[]; unplaced: { unit: string; title: string; why: string }[]; notes: string[] }
@@ -97,6 +102,9 @@ export function EveAgentAdmin({ canEdit }: { canEdit: boolean }) {
   const [p2, setP2] = useState<P2Report | null>(null)
   const [p2BuildingsText, setP2BuildingsText] = useState('')
   const [p2Day, setP2Day] = useState<string>('')
+  const [team, setTeam] = useState<TeamMember[]>([])
+  const [groups, setGroups] = useState<PersonGroup[]>([])
+  const [peopleDirty, setPeopleDirty] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -109,7 +117,8 @@ export function EveAgentAdmin({ canEdit }: { canEdit: boolean }) {
       setP2(r.pilotTwo || null); setP2BuildingsText((r.settings?.pilotTwo?.buildings || []).join(', ')); setP2Day(d => d || (r.pilotTwo?.days?.[0]?.date || ''))
       if (r.expiredDigests) setNote(`Cleared ${r.expiredDigests} stale digest proposal${r.expiredDigests === 1 ? '' : 's'} older than a day.`)
       setApproversText((r.settings?.approvers || []).join(', '))
-      setDirty(false); setErr('')
+      setTeam(r.team || []); setGroups(r.personGroups || [])
+      setDirty(false); setPeopleDirty(false); setErr('')
     } catch (e: any) { setErr(e?.message || String(e)) } finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
@@ -164,7 +173,7 @@ export function EveAgentAdmin({ canEdit }: { canEdit: boolean }) {
     try {
       const r = await fetch('/api/eve/agent', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) }).then(x => x.json())
       if (!r?.ok) { setErr(r?.message || r?.error || 'Could not save.'); return }
-      setS(r.settings); setToday(r.today || today); setApproversText((r.settings?.approvers || []).join(', ')); setDirty(false); setNote(msg)
+      setS(r.settings); setToday(r.today || today); setApproversText((r.settings?.approvers || []).join(', ')); setDirty(false); setPeopleDirty(false); setNote(msg)
     } catch (e: any) { setErr(e?.message || String(e)) } finally { setSaving(false) }
   }
 
@@ -200,7 +209,17 @@ export function EveAgentAdmin({ canEdit }: { canEdit: boolean }) {
   async function saveParams() {
     if (!s) return
     const approvers = approversText.split(/[,\s]+/).map(e => e.trim().toLowerCase()).filter(e => /@/.test(e))
-    await put({ rungs: s.rungs, budgets: s.budgets, quietHours: s.quietHours, approvers, channels: s.channels, deskApprovals: s.deskApprovals !== false }, 'Parameters saved.')
+    await put({ rungs: s.rungs, budgets: s.budgets, quietHours: s.quietHours, approvers, channels: s.channels, deskApprovals: s.deskApprovals !== false, people: s.people || {} }, 'Parameters saved.')
+  }
+
+  function editPeople(fn: (p: Record<string, PersonRule>) => Record<string, PersonRule>) {
+    if (!s || !canEdit) return
+    setS({ ...s, people: fn({ ...(s.people || {}) }) }); setPeopleDirty(true)
+  }
+  async function savePeople() {
+    if (!s) return
+    const n = Object.keys(s.people || {}).length
+    await put({ people: s.people || {} }, n ? `Team limits saved — ${n} ${n === 1 ? 'person has' : 'people have'} limits.` : 'Team limits saved — nobody is limited.')
   }
 
   async function decide(id: string, op: 'approve' | 'reject') {
@@ -495,6 +514,10 @@ export function EveAgentAdmin({ canEdit }: { canEdit: boolean }) {
             </div>
           </div>
 
+          <TeamLimits s={s} team={team} groups={groups} canEdit={canEdit} saving={saving} dirty={peopleDirty}
+            approvers={approversText.split(/[,\s]+/).map(e => e.trim().toLowerCase()).filter(e => /@/.test(e))}
+            onChange={editPeople} onSave={savePeople} onDiscard={load} />
+
           {canEdit && (
             <div className="flex items-center gap-2">
               <button onClick={saveParams} disabled={saving || !dirty}
@@ -625,6 +648,149 @@ export function EveAgentAdmin({ canEdit }: { canEdit: boolean }) {
               </div>
             ))}
           </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ---- TEAM LIMITS ---------------------------------------------------------------------------------
+// Jon, 2026-12-12: "how do I set limitations on certain activities by certain team members with the
+// agents?" One row per active login. Nobody listed = no limits (everything works as it does today).
+// Chips, never dropdowns. What a person may ASK her for (anything else is drafted for Jon), what they may
+// say YES to, and how many requests a day. The rules themselves: lib/eve/agent-rules.ts mayAsk / mayApprove.
+
+const chip = (on: boolean, part = false) =>
+  `inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[12px] font-semibold transition-colors ${
+    on ? 'bg-brand-600 text-white border-brand-600' : part ? 'bg-brand-50 text-brand-700 border-brand-200 border-dashed' : 'bg-white text-muted border-line hover:text-ink'}`
+
+function groupState(list: string[] | 'all', g: PersonGroup): 'on' | 'off' | 'part' {
+  if (list === 'all') return 'on'
+  const n = g.actions.filter(a => list.includes(a)).length
+  return n === g.actions.length ? 'on' : n ? 'part' : 'off'
+}
+
+function TeamLimits({ s, team, groups, approvers, canEdit, saving, dirty, onChange, onSave, onDiscard }: {
+  s: Settings; team: TeamMember[]; groups: PersonGroup[]; approvers: string[]; canEdit: boolean; saving: boolean; dirty: boolean
+  onChange: (fn: (p: Record<string, PersonRule>) => Record<string, PersonRule>) => void; onSave: () => void; onDiscard: () => void
+}) {
+  const people = s.people || {}
+  const allActions = Array.from(new Set(groups.flatMap(g => g.actions)))
+  const locked = groups.filter(g => g.locked)
+  // Anyone limited who is no longer an active login still shows, so a rule is never invisible.
+  const rows: TeamMember[] = [...team, ...Object.keys(people).filter(e => !team.some(t => t.email === e)).map(e => ({ email: e, name: e.split('@')[0] + ' (not active)' }))]
+  rows.sort((a, b) => (people[a.email] ? 0 : 1) - (people[b.email] ? 0 : 1) || a.name.localeCompare(b.name))
+
+  // A new entry starts as what the person can do today, so adding someone changes nothing until a chip moves.
+  const startRule = (email: string): PersonRule => ({
+    ask: 'all',
+    approve: approvers.includes(email) ? allActions.slice() : s.deskApprovals !== false ? 'desk' : 'none',
+  })
+  const set = (email: string, fn: (r: PersonRule) => PersonRule) => onChange(p => ({ ...p, [email]: fn(p[email] || startRule(email)) }))
+  const toggleAsk = (email: string, g: PersonGroup) => set(email, r => {
+    const cur = r.ask === 'all' ? allActions.slice() : r.ask.slice()
+    const next = groupState(r.ask, g) === 'on' ? cur.filter(a => !g.actions.includes(a)) : Array.from(new Set([...cur, ...g.actions]))
+    return { ...r, ask: allActions.every(a => next.includes(a)) ? 'all' : next }
+  })
+  const toggleApprove = (email: string, g: PersonGroup) => set(email, r => {
+    const cur = Array.isArray(r.approve) ? r.approve.slice() : []
+    const next = groupState(cur, g) === 'on' ? cur.filter(a => !g.actions.includes(a)) : Array.from(new Set([...cur, ...g.actions]))
+    return { ...r, approve: next.length ? next : 'none' }
+  })
+  const limitedN = Object.keys(people).length
+
+  return (
+    <div className={`${card} p-4`}>
+      <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
+        <div className="text-[13px] font-bold text-ink">Team limits — what each person may ask Eve for</div>
+        <span className="text-[11px] text-muted">{limitedN ? `${limitedN} ${limitedN === 1 ? 'person has' : 'people have'} limits` : 'Nobody is limited'}</span>
+      </div>
+      <div className="text-[12px] text-muted mb-2">
+        Someone with no limits works as today: they may ask her for anything, and the approvers and desk approvals above decide who says yes.
+        Give someone limits and anything they ask for outside their list — or past their daily number — is <b>not done</b>: it is written up for Jon to decide in the queue. Jon is never limited.
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 mb-3">
+        {locked.map(g => <span key={g.key} className="inline-flex items-center gap-1 rounded-full border border-line bg-app px-2 py-0.5 text-[11px] font-semibold text-muted"><Lock size={10} /> {g.label}</span>)}
+        <span className="text-[11px] text-muted">— always a person&apos;s yes, whatever is ticked here.</span>
+      </div>
+      <div className="divide-y divide-line">
+        {rows.map(m => {
+          const r = people[m.email]
+          if (m.owner) return (
+            <div key={m.email} className="py-2.5 flex items-center gap-2 text-[13px]"><b className="text-ink">{m.name}</b><span className="text-[11px] text-muted">owner — never limited</span></div>
+          )
+          if (!r) return (
+            <div key={m.email} className="py-2.5 flex items-center gap-2 flex-wrap">
+              <div className="flex-1 min-w-0"><b className="text-[13px] text-ink">{m.name}</b> <span className="text-[11px] text-muted">{m.email} · no limits</span></div>
+              {canEdit && <button onClick={() => set(m.email, x => x)} className="text-[12px] font-semibold text-brand-700 bg-white border border-line rounded-lg px-2.5 py-1.5 hover:bg-app">Set limits</button>}
+            </div>
+          )
+          const approveList = Array.isArray(r.approve) ? r.approve : []
+          return (
+            <div key={m.email} className="py-3 space-y-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex-1 min-w-0"><b className="text-[13px] text-ink">{m.name}</b> <span className="text-[11px] text-muted">{m.email}</span></div>
+                {canEdit && <button onClick={() => onChange(p => { const n = { ...p }; delete n[m.email]; return n })} className="text-[12px] text-muted hover:text-ink border border-line rounded-lg px-2.5 py-1.5 bg-white">Remove limits</button>}
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold text-muted mb-1">Can ask Eve for</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {groups.map(g => {
+                    const st = groupState(r.ask, g)
+                    return (
+                      <button key={g.key} type="button" disabled={!canEdit} onClick={() => toggleAsk(m.email, g)} aria-pressed={st === 'on'}
+                        title={st === 'part' ? 'Some of this group — tap to allow all of it' : g.locked ? 'They may ask; a person still says yes' : ''} className={chip(st === 'on', st === 'part')}>
+                        {g.locked && <Lock size={10} />}{g.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold text-muted mb-1">Can approve</div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button type="button" disabled={!canEdit} onClick={() => set(m.email, x => ({ ...x, approve: 'desk' }))} aria-pressed={r.approve === 'desk'} className={chip(r.approve === 'desk')} title="Tasks, guest drafts and simple guest notices — never money, codes or cancellations">Desk work</button>
+                  <button type="button" disabled={!canEdit} onClick={() => set(m.email, x => ({ ...x, approve: 'none' }))} aria-pressed={r.approve === 'none'} className={chip(r.approve === 'none')}>Nothing</button>
+                  <span className="w-px bg-line mx-0.5" aria-hidden />
+                  {groups.map(g => {
+                    const st = groupState(approveList, g)
+                    return (
+                      <button key={g.key} type="button" disabled={!canEdit} onClick={() => toggleApprove(m.email, g)} aria-pressed={st === 'on'} className={chip(st === 'on', st === 'part')}>
+                        {g.locked && <Lock size={10} />}{g.label}
+                      </button>
+                    )
+                  })}
+                </div>
+                {Array.isArray(r.approve) && !approvers.includes(m.email) && groups.some(g => g.locked && groupState(approveList, g) !== 'off') && (
+                  <div className="text-[11px] text-[#9A6200] mt-1">Locked ones (cancellations, Guesty, door codes, money) also need them on the Approvers list above.</div>
+                )}
+              </div>
+              <div className="flex items-end gap-3 flex-wrap">
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-muted">Requests a day</span>
+                  <input type="number" inputMode="numeric" min={1} max={500} placeholder="No limit" disabled={!canEdit}
+                    value={r.dailyCap ?? ''} className="block w-28 text-[16px] sm:text-sm text-ink bg-app border border-line rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                    onChange={e => { const v = e.target.value; set(m.email, x => { const n = { ...x }; const k = Math.floor(Number(v)); if (v === '' || !(k >= 1)) delete n.dailyCap; else n.dailyCap = Math.min(500, k); return n }) }} />
+                </label>
+                <label className="block flex-1 min-w-[180px]">
+                  <span className="text-[11px] font-semibold text-muted">Note (optional)</span>
+                  <input value={r.note || ''} maxLength={200} disabled={!canEdit} placeholder="Why — for whoever reads this later"
+                    className="block w-full text-[16px] sm:text-sm text-ink bg-app border border-line rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                    onChange={e => { const v = e.target.value; set(m.email, x => ({ ...x, note: v })) }} />
+                </label>
+              </div>
+            </div>
+          )
+        })}
+        {!rows.length && <div className="py-2 text-[12px] text-muted">No active team members found.</div>}
+      </div>
+      {canEdit && (
+        <div className="flex items-center gap-2 mt-3">
+          <button onClick={onSave} disabled={saving || !dirty}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold bg-brand-600 text-white rounded-lg px-3 py-2 hover:bg-brand-700 disabled:opacity-50">
+            {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />} Save team limits
+          </button>
+          {dirty && <button onClick={onDiscard} className="text-xs text-muted hover:text-ink">Discard</button>}
         </div>
       )}
     </div>
