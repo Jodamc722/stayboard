@@ -95,24 +95,21 @@ export const DESKS: Desk[] = [
   },
   {
     // MY BOARDS IS ITS OWN TAB (Jon, 2026-12-11: "My Boards should be stand alone tab"). My board for every
-    // login, and the shared boards they are on (Tasks & Projects first).
+    // login, and the shared boards they are on (Tasks & Projects first). The Agent desk folded in the same day (Jon:
+    // "the agent desk and my board should combine"): for the owner it is the Agents board here, and /agents redirects.
     key: 'boards', label: 'My Boards',
-    blurb: 'My board, private to you, and the boards you share: priority lanes, areas, due dates, subtasks, starred email as cards.',
+    blurb: 'My board, private to you, and the boards you share: priority lanes, areas, due dates, subtasks; email, Slack, your Lighthouse work and the agent team as cards.',
     views: [
-      { to: '/boards', label: 'My Boards', hint: 'My board, private to you, and the boards you share: priority lanes, areas, due dates, subtasks, starred email as cards' },
+      { to: '/boards', match: ['/agents'], label: 'My Boards', hint: 'My board, private to you, and the boards you share: email, Slack, your Breezeway tasks, glitches and approvals as cards; the agent desk and its feed for the owner' },
     ],
   },
   {
     // Eve is her own tab (Jon, 2026-09-30: "I think Eve should be its own individual tab").
-    // 2026-12-09 (Jon: "Clean up the eve tab, also this is a mess"): ONE HOME FOR THE AGENTS. The Agent desk
-    // (Jon's tasks and the activity feed across his Claude agent team, owner only) is the first row; Eve's
-    // own page (what she needs from a person, what she is watching, her questions) is the second. In the
-    // sidebar each is its own top row with its own icon (Shell), so the Agent desk is never hidden behind Eve.
+    // 2026-12-09 (Jon: "Clean up the eve tab, also this is a mess"). The Agent desk row left this tab on 2026-12-11: it is
+    // the Agents board on My Boards now (tasks, statuses, feed, owner only), and /agents redirects there.
     key: 'eve', label: 'Eve',
-    blurb: 'Your agent team and Eve: the Agent desk (tasks and the activity feed) and Eve’s own page — what she needs from a person, what she is watching, her questions.',
+    blurb: 'Eve’s own page — what she needs from a person, what she is watching, her questions — and what the agents learned. The agent desk is on My Boards.',
     views: [
-      // Jon's agent desk (Jon, 2026-12-09): his tasks and the feed across his Claude agent team. Owner only (Shell hides the row).
-      { to: '/agents', label: 'Agent desk', hint: 'Your tasks and the activity feed across the agent team: what needs you, what is in progress, what happened' },
       // Jon's private tab (Jon, 2026-12-11): owner only (Shell hides the row; the page and API check the owner email).
       { to: '/private', label: 'Private', hint: 'Only you: your private tracker' },
       { to: '/eve', label: 'Eve', hint: 'What Eve needs from a person, what she is watching in Slack, her questions — and chat with her', match: ['/loops'] },

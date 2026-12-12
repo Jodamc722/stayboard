@@ -8,7 +8,7 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { isSuperadmin } from './access'
 import { DESK_AGENTS } from './agent-desk'
-import { AGENT_PREFIX, agentTaskId, cardFromAgentTask, isAgentCard, type AgentTask } from './boards-rules'
+import { AGENT_PREFIX, AGENTS_PATH, agentTaskId, cardFromAgentTask, isAgentCard, type AgentTask } from './boards-rules'
 
 const nameOf = (key: string) => DESK_AGENTS.find(a => a.key === key)?.name || ''
 
@@ -61,7 +61,7 @@ export async function agentCardChanged(card: { thread_id: string | null; title: 
     else if (!done && (t as any).state === 'done') await db.from('agent_desk_tasks').update({ state: 'needs', done_at: null, updated_at: now }).eq('id', id)
     else return
     await db.from('agent_desk_events').insert({
-      agent: (t as any).agent || null, kind: 'update', area: (t as any).area || null, task_id: id, link: '/agents',
+      agent: (t as any).agent || null, kind: 'update', area: (t as any).area || null, task_id: id, link: AGENTS_PATH,
       title: `${done ? 'Finished' : 'Reopened'} on ${by.split('@')[0]}'s board: ${card.title}`.slice(0, 300), detail: null,
     })
   } catch { /* the board never fails on the desk */ }

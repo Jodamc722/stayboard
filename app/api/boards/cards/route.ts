@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/lib/access'
 import { canManage } from '@/lib/boards-rules'
+import { moneyAllowedFor } from '@/lib/boards-sources'
 import { boardFor, listCards, addCard, setCard, deleteCard, BoardsNotReady, MIGRATION_HINT } from '@/lib/boards'
 
 export const dynamic = 'force-dynamic'
@@ -22,7 +23,7 @@ export async function GET(req: NextRequest) {
   try {
     const b = await boardFor(str(req.nextUrl.searchParams.get('board')), me)
     if (!b) return notFound()
-    return NextResponse.json({ ok: true, board: b, cards: await listCards(b.id), canManage: canManage(b, me) }, { headers: NO_STORE })
+    return NextResponse.json({ ok: true, board: b, cards: await listCards(b.id, { hideMoney: b.kind === 'shared' || !(await moneyAllowedFor(me)) }), canManage: canManage(b, me) }, { headers: NO_STORE })
   } catch (e) { return fail(e) }
 }
 

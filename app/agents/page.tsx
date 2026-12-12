@@ -1,20 +1,10 @@
-// JON'S AGENT DESK (Jon, 2026-12-09: "a page where I can manage all my tasks in Lighthouse, this is
-// for me, gives me access to all agents"). Every task across Jon and his Claude agents in four lists
-// (Needs you · In progress · Coming up · Done), one chat link per agent. Owner only.
+// THE AGENT DESK MOVED ONTO MY BOARDS (Jon, 2026-12-11: "the agent desk and my board should combine"). Its tasks,
+// statuses, feed and the agent list are the Agents board on /boards (components/AgentDeskView inside components/Boards),
+// still owner only (read-everything sees it, view only). Old links and bookmarks land there; ?view=feed keeps the Feed.
 import { redirect } from 'next/navigation'
-import { Shell } from '@/components/Shell'
-import { AgentDeskView } from '@/components/AgentDeskView'
-import { getAccess, canReadAll } from '@/lib/access'
 
 export const dynamic = 'force-dynamic'
 
-export default async function AgentsPage() {
-  const access = await getAccess()
-  if (!access.user) redirect('/login')
-  if (!canReadAll(access)) redirect('/no-access')  // owner, or read_all (view only; writes stay owner-only)
-  return (
-    <Shell>
-      <AgentDeskView />
-    </Shell>
-  )
+export default function AgentsPage({ searchParams }: { searchParams?: { view?: string } }) {
+  redirect(searchParams?.view === 'feed' ? '/boards?b=agents&view=feed' : '/boards?b=agents')
 }
