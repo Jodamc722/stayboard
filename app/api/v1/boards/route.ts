@@ -5,6 +5,9 @@
 //                                           each card: priority (high|med|low|null) and media [{ kind, name, dur }]
 //                                           (what is attached, never a file path or link)
 //   GET ?board=me|<id>&all=1              → one board; all=1 adds cards finished in the last 60 days
+//                                           each card also: agent { key, state } when it is linked to an Agent desk task
+//                                           (the desk's owner's own board only; null otherwise). Handing a card to an
+//                                           agent and replying stay on the board page: not actions here.
 //   POST { action: 'add', board?: 'me'|<id>, title, notes?, bucket? (default 'claude'), priority?, area?, due?, links?, subs? }
 //   POST { action: 'set', board, id, priority }     → high|med|low, or null to clear (the lane follows, lib/boards-rules)
 //   POST { action: 'note', board, id, text }        → one dated line at the top of the card's Claude line
@@ -16,6 +19,7 @@ import { v1Gate } from '@/lib/api-v1'
 import { moneyAllowedFor } from '@/lib/boards-sources'
 import { sourceOfKey } from '@/lib/boards-sources-rules'
 import { myBoards, boardFor, listCards, addCard, setCard, noteCard, BoardsNotReady, MIGRATION_HINT, type Board } from '@/lib/boards'
+import { agentLinks } from '@/lib/boards-agents'
 
 export const dynamic = 'force-dynamic'
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -42,7 +46,9 @@ export async function GET(req: NextRequest) {
     const moneyOk = g.canMoney && await moneyAllowedFor(email)
     for (const b of boards) {
       const cards = (await listCards(b.id, { hideMoney: b.kind === 'shared' || !moneyOk })).filter(c => all || !c.done)
-      out.push({ ...shape(b), cards: cards.map(c => ({ id: c.id, title: c.title, notes: c.notes, lane: c.bucket, priority: c.priority, media: c.media.map(m => ({ kind: m.kind, name: m.name, dur: m.dur })), area: c.area, due: c.due_on, done: c.done, doneAt: c.done_at, assignees: c.assignees, links: c.links, subs: c.subs, summary: c.summary, src: c.src, fromEmail: sourceOfKey(c.thread_id) === 'gmail', fromAgent: sourceOfKey(c.thread_id) === 'agents', source: sourceOfKey(c.thread_id), updatedAt: c.updated_at })) })
+      // Linked desk tasks: the key's owner must be the desk's owner, on his own board (agentLinks checks; {} otherwise).
+      const links = await agentLinks(b, email, cards)
+      out.push({ ...shape(b), cards: cards.map(c => ({ agent: links[c.id] ? { key: links[c.id].key, state: links[c.id].state } : null, id: c.id, title: c.title, notes: c.notes, lane: c.bucket, priority: c.priority, media: c.media.map(m => ({ kind: m.kind, name: m.name, dur: m.dur })), area: c.area, due: c.due_on, done: c.done, doneAt: c.done_at, assignees: c.assignees, links: c.links, subs: c.subs, summary: c.summary, src: c.src, fromEmail: sourceOfKey(c.thread_id) === 'gmail', fromAgent: sourceOfKey(c.thread_id) === 'agents', source: sourceOfKey(c.thread_id), updatedAt: c.updated_at })) })
     }
     return g.send(out, { count: out.length })
   } catch (e: any) {

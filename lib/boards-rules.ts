@@ -14,6 +14,7 @@
 //     each open email card gets a fresh Claude line when something new arrives, late cards roll to today.
 import { cleanLink, linkLabel } from './board-rules'
 import { cleanEmoji } from './boards-sources-rules'
+import { cleanPreset, type Preset } from './boards-presets-rules'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 
@@ -146,9 +147,17 @@ export type BoardSettings = {
   gmailStatus?: string        // what the last run found: 'ok' or why it could not read the mailbox
   sourceStatus?: Record<string, string>  // the same, per source ('slack', 'work', 'money'): 'ok' or why not
   lastSweepAt?: string
+  // ROLE AND MARKET PRESET (Jon, 2026-12-12; lib/boards-presets-rules): set by an admin, never by the person.
+  preset?: Preset
 }
 export const DEFAULT_SETTINGS: BoardSettings = { setupDone: false, rollover: true, gmail: false, summaries: true, slack: false, slackEmoji: 'pushpin', work: false, money: false }
-export function cleanSettings(input: unknown, prev: Partial<BoardSettings> = {}): BoardSettings {
+/**
+ * Settings as stored. `opts.preset` is ONLY for the admin path (lib/boards-presets applyPreset): there the preset comes
+ * from the input (null or an unusable one clears it). Everywhere else, the person's own setup and settings included,
+ * the stored preset is carried over and whatever preset a request sent is ignored: a person cannot change their own
+ * role or markets. They still change their areas and sources.
+ */
+export function cleanSettings(input: unknown, prev: Partial<BoardSettings> = {}, opts: { preset?: boolean } = {}): BoardSettings {
   const i = (input && typeof input === 'object' ? input : {}) as any
   const pick = (k: keyof BoardSettings, d: boolean) => (typeof i[k] === 'boolean' ? i[k] : typeof (prev as any)[k] === 'boolean' ? (prev as any)[k] : d)
   const out: BoardSettings = {
@@ -163,6 +172,8 @@ export function cleanSettings(input: unknown, prev: Partial<BoardSettings> = {})
     for (const k of ['slack', 'work', 'money']) if (typeof (prev.sourceStatus as any)[k] === 'string') ss[k] = str((prev.sourceStatus as any)[k]).slice(0, 200)
     if (Object.keys(ss).length) out.sourceStatus = ss
   }
+  const preset = cleanPreset(opts.preset ? i.preset : prev.preset)
+  if (preset) out.preset = preset
   return out
 }
 
@@ -335,5 +346,155 @@ export function cardFromAgentTask(t: AgentTask, agentName: (key: string) => stri
     bucket: 'claude', priority: priorityFromDesk(t.priority), due_on: due, due0: null, links,
     summary: detail ? cleanSummary(detail) : null,
     src: agentName(String(t.agent || '')) || 'Agent', thread_id: AGENT_PREFIX + t.id,
+  }
+}
+
+// ── HANDING A CARD TO AN AGENT, AND BACK (Jon, 2026-12-12; lib/boards-agents, migration 220) ─────────────────────────
+// The other direction: Jon gives any card on his board to one of his agents. That makes a desk task (state 'doing',
+// source 'board') linked to the card: a plain card gets thread_id 'agent:<task id>'; a card from email or Slack keeps
+// its own thread_id and is linked by board_cards.agent_task. While the task is doing / next the card stays open with
+// "With <agent>"; the agent's desk updates land on the card as dated lines; 'needs' shows "<agent> needs you"; 'done'
+// closes the card (done_by 'agent desk'). Jon answers from the card ("Reply to <agent>"): a 'decision' event on the desk.
+// The imports sit here, with the part that uses them: both are plain data and rules with no imports of their own.
+import { DESK_AGENTS as AGENTS_ON_DESK, DESK_AREAS as AREAS_ON_DESK } from './agent-desk'
+import { APPROVAL_REF } from './agent-ops-rules'
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** The rolling card for agent_ops rows waiting on Jon's yes (made by syncAgentDesk, never a desk task). */
+export const AGENT_OPS_KEY = AGENT_PREFIX + 'ops'
+/** Eve's rolling approvals card (lib/boards-sources-rules eveApprovalsCard, work source). */
+export const EVE_APPROVALS_KEY = 'lh:eve-approvals'
+/** Cards whose drawer lists the approvals behind them. */
+export const isApprovalsCard = (threadId: unknown) => threadId === AGENT_OPS_KEY || threadId === EVE_APPROVALS_KEY
+/** The agents a card can go to, the Chief of Staff (Eve) first. Jon is not an agent. */
+export const HANDOFF_AGENTS = AGENTS_ON_DESK.map(a => ({ key: a.key, name: a.key === 'eve' ? 'Eve' : a.name, role: a.role }))
+export const handoffAgentName = (key: unknown) => HANDOFF_AGENTS.find(a => a.key === key)?.name || ''
+/** The desk task a card follows: its own column first (a card handed over again), else its 'agent:<id>' key. '' for none. */
+export function linkedTaskId(c: { thread_id?: string | null; agent_task?: string | null }): string {
+  const own = str(c.agent_task)
+  if (UUID.test(own)) return own
+  const t = agentTaskId(c.thread_id)
+  return UUID.test(t) ? t : ''
+}
+/** Where the card is, for the agent: a path on Lighthouse (and the full address when the site's https origin is known). */
+export const cardPath = (cardId: string) => '/boards?b=me&card=' + encodeURIComponent(cardId)
+
+/** The desk area for a card: by its area's name (or id) when it names one of the desk's, else by where it came from. */
+export function deskAreaFor(area: { id?: string | null; name?: string | null } | null, source: unknown): string {
+  const words = [str(area?.name), str(area?.id)].map(s => s.toLowerCase().trim()).filter(Boolean)
+  for (const w of words) {
+    const hit = AREAS_ON_DESK.find(d => d.key === w || d.label.toLowerCase() === w || d.label.toLowerCase().split(/\s*&\s*|\s+and\s+/).includes(w))
+    if (hit) return hit.key
+  }
+  const SYN: [RegExp, string][] = [[/statement/, 'statements'], [/billable/, 'billables'], [/onboard/, 'onboarding'], [/guest|review/, 'guests'], [/revenue|pricing|money|finance/, 'revenue'], [/marketing|sales|ads?\b/, 'marketing'], [/staff|team|hiring|hr\b/, 'team'], [/ops|propert|maint|clean/, 'ops'], [/mail/, 'email'], [/slack/, 'slack']]
+  for (const w of words) for (const [re, key] of SYN) if (re.test(w)) return key
+  if (source === 'gmail') return 'email'
+  if (source === 'slack') return 'slack'
+  if (source === 'money') return 'revenue'
+  if (source === 'work') return 'ops'
+  return 'other'
+}
+
+export type HandoffCard = { id: string; title: string; notes: string | null; priority: string | null; area: { id?: string | null; name?: string | null } | null; source: unknown }
+/** The desk task a handed-over card becomes. `origin` is the site's https origin, when known: the link goes there. */
+export function taskFromCard(c: HandoffCard, agent: string, instruction: unknown, origin: string): {
+  title: string; detail: string; agent: string; state: 'doing'; area: string; priority: 'now' | 'week' | 'later'; source: 'board'; link: string | null
+} {
+  const path = cardPath(c.id)
+  const full = /^https:\/\/[^/\s]+$/.test(origin) ? origin + path : ''
+  const ask = str(instruction).trim().slice(0, 1000)
+  const notes = str(c.notes).trim()
+  const tail = ['Card on Jon\'s board: ' + (full || path)]
+  const head = [ask ? 'Jon: ' + ask : '', notes ? 'Card notes: ' + notes : ''].filter(Boolean).join('\n\n')
+  // The link back to the card always survives the 2,000-character cut.
+  const detail = (head ? head.slice(0, 1990 - tail[0].length) + '\n\n' : '') + tail[0]
+  return {
+    title: str(c.title).trim().slice(0, 300) || 'Card from the board', detail, agent, state: 'doing',
+    area: deskAreaFor(c.area, c.source), priority: deskFromPriority(c.priority) || 'week', source: 'board', link: full || null,
+  }
+}
+
+/** "Dec 12" in New York: the stamp on every dated line. */
+export const dayStamp = (at: unknown) => { const d = new Date(str(at) || Date.now()); return new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' }).format(Number.isFinite(d.getTime()) ? d : new Date()) }
+/** One dated line: "Dec 12 (Builder): …", on one line, in the shape withAgentLines keeps. */
+export function agentLine(at: unknown, who: unknown, text: unknown): string {
+  const name = str(who).replace(/[()\n]/g, '').trim().slice(0, 30) || 'Agent'
+  return dayStamp(at) + ' (' + name + '): ' + str(text).replace(/\s+/g, ' ').trim().slice(0, 300)
+}
+/** New dated lines on top of a card's summary. Older agent lines under them (three kept in all, newest first); the rest of the summary stays below. */
+export function withLinesOnTop(prev: unknown, lines: string[]): string | null {
+  const p = str(prev)
+  const body = p.split('\n').filter(l => !AGENT_LINE.test(l)).join('\n').trim()
+  return withAgentLines([...lines.filter(l => AGENT_LINE.test(l)), p].join('\n'), body)
+}
+
+/** Lines Lighthouse itself writes to the desk feed: never copied back onto the card as if an agent said them. */
+const OURS = /^(Jon (handed|replied|gave)\b|Finished on |Reopened on )/
+export type DeskEvent = { at: string; agent: string | null; kind: string; title: string; task_id: string | null }
+/**
+ * The agent's own status lines for one card: desk events of kind update or result, newer than what the card has
+ * seen, not written by Lighthouse. Newest first (that is how they sit on the card), at most three, and the newest `at`.
+ */
+export function deskLines(events: DeskEvent[], seen: string | null, taskAgent: string | null): { lines: string[]; seen: string | null } {
+  const since = seen ? Date.parse(seen) : 0
+  const fresh = events.filter(e => (e.kind === 'update' || e.kind === 'result') && Date.parse(e.at) > since && !OURS.test(str(e.title).trim()) && str(e.title).trim())
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+  if (!fresh.length) return { lines: [], seen }
+  const name = (k: string | null) => handoffAgentName(k || taskAgent) || 'Agent'
+  return { lines: fresh.slice(0, 3).map(e => agentLine(e.at, name(e.agent), (e.kind === 'result' ? 'Done: ' : '') + e.title)), seen: fresh[0].at }
+}
+
+/**
+ * What the hourly run does to a linked card, from its task's state:
+ *   needs        the card is open (one the desk closed comes back; one Jon finished stays his);
+ *   doing, next  a card that FOLLOWS the task (handed over from the board, or answered from it) stays open, coming back
+ *                if the desk closed it; a desk card nobody answered closes as before (the desk moved it on);
+ *   done, gone   the card closes (done_by 'agent desk'). Jon reopening it puts the task back in 'needs' (agentCardChanged).
+ */
+export function deskCardFate(state: string | null | undefined, follows: boolean, card: { done: boolean; done_by: string | null }): 'reopen' | 'close' | null {
+  const closedByDesk = card.done && card.done_by === 'agent desk'
+  if (state === 'needs') return closedByDesk ? 'reopen' : null
+  if ((state === 'doing' || state === 'next') && follows) return closedByDesk ? 'reopen' : null
+  return card.done ? null : 'close'
+}
+
+/** What the page shows for a card linked to a desk task. */
+export type AgentLink = { task: string; key: string; name: string; state: 'needs' | 'doing' | 'next' | 'done' }
+export function agentBadge(a: AgentLink | null | undefined): { label: string; tone: 'violet' | 'amber' | 'slate' } | null {
+  if (!a) return null
+  if (a.state === 'needs') return { label: (a.name || 'Agent') + ' needs you', tone: 'amber' }
+  if (a.state === 'doing' || a.state === 'next') return { label: 'With ' + (a.name || 'agent'), tone: 'violet' }
+  return null
+}
+
+// ── Approvals on the board ──────────────────────────────────────────────────────────────────────
+/** Eve's proposals the approvals card counts (the same filter as syncWork): drafts and action asks, not expired, not deferred. */
+export function eveWaiting<T extends { kind: string; payload: any; expires_at?: string | null }>(rows: T[], now = Date.now()): T[] {
+  return rows.filter(x => !(x.expires_at && Date.parse(x.expires_at) < now) && x?.payload?.type !== 'deferred' && !(x.kind === 'ask' && x?.payload?.type !== 'action'))
+}
+/**
+ * agent_ops rows waiting on Jon's yes: live rows queued without a valid approval_ref, and live rows the queue blocked
+ * for want of one in the last 7 days. Dry rows never wait. A yes is only ever the cmsg_ id of Jon's chat message, so the
+ * board never approves these: it sends Jon to the chat, and can only decline.
+ */
+export function opsWaiting<T extends { dry: boolean; status: string; approval_ref?: string | null; created_at?: string | null; ran_at?: string | null; result?: any }>(rows: T[], now = Date.now()): T[] {
+  const week = now - 7 * 86400_000
+  return rows.filter(r => {
+    if (r.dry) return false
+    if (r.status === 'queued') return !APPROVAL_REF.test(str(r.approval_ref))
+    if (r.status !== 'blocked') return false
+    const at = Date.parse(str(r.ran_at || r.created_at))
+    return Number.isFinite(at) && at >= week && /approv/i.test(str(r.result?.error))
+  })
+}
+/** The Chief of Staff's chat: where an agent_ops yes is given. */
+export const EVE_CHAT = AGENTS_ON_DESK.find(a => a.key === 'eve')?.chat || ''
+/** The rolling card for agent_ops rows waiting on a yes. */
+export function opsCard(n: number): { title: string; bucket: 'claude'; priority: 'high'; links: CardLink[]; src: string; thread_id: string; notes: string } | null {
+  if (!(n > 0)) return null
+  return {
+    title: n === 1 ? '1 agent action waits for your yes' : n + ' agent actions wait for your yes', bucket: 'claude', priority: 'high',
+    links: [{ id: 'eve-chat', label: 'Approve in Eve\'s chat', url: EVE_CHAT }], src: 'Agent ops', thread_id: AGENT_OPS_KEY,
+    notes: 'Live actions an agent queued (agent_ops). They run only with your yes in Eve\'s chat; you can decline them here.',
   }
 }

@@ -2,10 +2,12 @@
 // ONE CARD AS ONE ROW (lean.tsx rule 2). The done circle first (a 36px tap target), then the title in bold, the first line
 // of the Claude line under it in muted text, then one meta strip: priority (only when the lane does not already say it),
 // due, area, where it came from, subtasks, links, photos, people. The first photo sits at the right end.
+// A card linked to the Agent desk (lib/boards-agents) says so first: "With Builder" while the agent works on it,
+// "Builder needs you" when the agent is waiting on an answer.
 import { Check, ListChecks, Link2, Camera, MessageSquare, Mail, Wrench, DollarSign, Bot, Sparkles } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Tag } from '@/components/lean'
-import type { Area } from '@/lib/boards-rules'
+import { agentBadge, type Area, type AgentLink } from '@/lib/boards-rules'
 import { type Card, PRIO_LOOK, TEAM_PRIO_LOOK, dueTag, first, cap, looksFinished } from './shared'
 import { RowThumb } from './Media'
 
@@ -21,6 +23,7 @@ export function Row({ c, t, section, team, board, area, me, canToggle, onOpen, o
   onOpen: () => void; onDone: () => void
 }) {
   const due = dueTag(c, t)
+  const agent = c.done ? null : agentBadge((c as Card & { agent?: AgentLink | null }).agent)
   const subsDone = c.subs.filter(s => s.done).length
   // The card's priority, said only where the section it sits in does not say it already.
   const pKey = team ? c.lane : c.priority
@@ -40,11 +43,12 @@ export function Row({ c, t, section, team, board, area, me, canToggle, onOpen, o
         <span className={`block text-[14px] font-semibold text-ink break-words leading-snug ${c.done ? 'line-through text-muted' : ''}`}>{c.title}</span>
         {line ? <span className="mt-0.5 flex items-start gap-1 text-[12.5px] text-muted"><Sparkles className="w-3 h-3 mt-[3px] shrink-0 text-violet-500" /><span className="line-clamp-1 break-words">{finished ? 'Looks finished: ' : ''}{line}</span></span> : null}
         <span className="mt-1 flex items-center gap-x-2.5 gap-y-1 flex-wrap text-[11.5px] text-muted">
+          {agent ? <Tag tone={agent.tone}><Bot className="w-3 h-3 inline -mt-0.5 mr-0.5" />{agent.label}</Tag> : null}
           {prio ? <Tag tone={prio.tone}>{prio.name}</Tag> : null}
           {due ? <Tag tone={due.tone}>{due.label}</Tag> : null}
           {area ? <span className="inline-flex items-center gap-1"><span className={`w-1.5 h-1.5 rounded-full ${DOT[area.color] || DOT.slate}`} />{area.name}</span> : null}
           {c.property ? <span>{c.property}</span> : null}
-          {c.source && SRC_MARK[c.source] ? <span className="inline-flex items-center gap-0.5" title={'From ' + SRC_MARK[c.source].label}>{SRC_MARK[c.source].icon}{SRC_MARK[c.source].label}</span> : null}
+          {c.source && SRC_MARK[c.source] && !(agent && c.source === 'agents') ? <span className="inline-flex items-center gap-0.5" title={'From ' + SRC_MARK[c.source].label}>{SRC_MARK[c.source].icon}{SRC_MARK[c.source].label}</span> : null}
           {c.subs.length ? <span className="inline-flex items-center gap-0.5" title="Subtasks done"><ListChecks className="w-3 h-3" />{subsDone}/{c.subs.length}</span> : null}
           {c.links.length ? <span className="inline-flex items-center gap-0.5" title="Links"><Link2 className="w-3 h-3" />{c.links.length}</span> : null}
           {c.comments ? <span className="inline-flex items-center gap-0.5" title="Comments"><MessageSquare className="w-3 h-3" />{c.comments}</span> : null}

@@ -2,10 +2,12 @@
 // BOARD SETUP AND SETTINGS: My board's short setup (name, areas, sources, roll-over, the money list) and a shared board's
 // name, people and areas. Deleting a shared board takes two taps.
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { Plus, Check, X, Mail, Trash2, Loader2, Sparkles } from 'lucide-react'
+import { Plus, Check, X, Mail, Trash2, Loader2, Sparkles, Users, ArrowLeft, MapPin } from 'lucide-react'
 import { Tag, type Tone } from '@/components/lean'
 import { AREA_COLORS, type Area } from '@/lib/boards-rules'
 import { SOURCES, SLACK_EMOJI_CHOICES, type SourceKey } from '@/lib/boards-sources-rules'
+import { presetLine } from '@/lib/boards-presets-rules'
+import { TeamPresets } from './Presets'
 import { type Board, type Home, type Person, BTN, BTN_DARK, CHIP, FIELD, LABEL, chip, send, ConfirmButton } from './shared'
 
 // ── Setup and settings ──────────────────────────────────────────────────────────────────────────
@@ -50,8 +52,11 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   )
 }
 
-export function SetupModal({ board, googleConnected, money, people, onClose, onSaved }: { board: Board | null; googleConnected: boolean; money: Home['money']; people: Person[]; onClose: () => void; onSaved: () => void }) {
+export function SetupModal({ board, googleConnected, money, people, canPresets, onClose, onSaved }: { board: Board | null; googleConnected: boolean; money: Home['money']; people: Person[]; canPresets?: boolean; onClose: () => void; onSaved: () => void }) {
   const first = !board?.settings?.setupDone
+  // TEAM PRESETS (admins): the same gear, a second screen. Back returns to the settings as they were.
+  const [team, setTeam] = useState(false)
+  const preset = board?.settings?.preset || null
   const [name, setName] = useState(board?.name || 'To Do')
   const [areas, setAreas] = useState<Area[]>(board?.areas || [])
   const [gmail, setGmail] = useState(board?.settings?.gmail ?? false)
@@ -101,9 +106,23 @@ export function SetupModal({ board, googleConnected, money, people, onClose, onS
   }
   const needConnect = gmail && (!googleConnected || board?.settings?.gmailStatus && board.settings.gmailStatus !== 'ok')
   const hintOf = (k: SourceKey) => SOURCES.find(x => x.key === k)?.hint || ''
+  if (team) return (
+    <Modal title="Team presets" onClose={onClose}>
+      <button type="button" className={CHIP} onClick={() => setTeam(false)}><ArrowLeft className="w-3.5 h-3.5" />Back to My board settings</button>
+      <TeamPresets />
+    </Modal>
+  )
   return (
     <Modal title={first ? 'Set up My board' : 'My board settings'} onClose={onClose}>
       {first ? <p className="text-[13px] text-muted">Your own to-do board. Only you see it. A few quick choices; change any of them later with the gear.</p> : null}
+      {preset ? (
+        <div className="rounded-lg border border-line bg-app p-3 text-[12.5px]">
+          <div className="flex items-center gap-1.5 font-semibold text-ink"><MapPin className="w-3.5 h-3.5" />Your preset</div>
+          <div className="text-ink mt-0.5">{presetLine(preset)}</div>
+          <div className="text-muted mt-0.5">Your role and markets decide what Lighthouse work shows here{work ? '' : ' (turn Lighthouse work on below to see it)'}. Ask your manager to change them. Your areas and sources stay yours.</div>
+        </div>
+      ) : null}
+      {canPresets && !first ? <button type="button" className={CHIP + ' w-full justify-center'} onClick={() => setTeam(true)}><Users className="w-3.5 h-3.5" />Team presets: roles and markets</button> : null}
       <div><div className={LABEL + ' mb-1'}>1. Name it</div><input value={name} onChange={e => setName(e.target.value)} className={FIELD} aria-label="Board name" /></div>
       <div>
         <div className="flex items-center justify-between mb-1"><div className={LABEL}>2. Your areas</div>

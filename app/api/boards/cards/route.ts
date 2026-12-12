@@ -3,11 +3,16 @@
 //   POST { action: 'add', board, title, notes?, bucket?, area?, due?, assignees?, links?, subs? }
 //   POST { action: 'set', board, id, ...patch, done?, moveTo? }   → any field; done true/false; moveTo another board you see
 //   POST { action: 'delete', board, id }                    → an email card is closed instead, so its star never makes it again
+//   POST { action: 'handoff', board, id, agent, text? }     → the agent desk's owner gives the card to an agent (lib/boards-agents)
+//   POST { action: 'reply', board, id, text }               → the owner answers the agent a card is with
+// GET adds, per card: agent { task, key, name, state } when the card is linked to an Agent desk task (the desk's owner
+// only), approvals: true on the cards whose drawer lists approvals; and agentDesk: true when this is the desk owner's board.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/lib/access'
-import { canManage } from '@/lib/boards-rules'
+import { canManage, isApprovalsCard } from '@/lib/boards-rules'
 import { moneyAllowedFor } from '@/lib/boards-sources'
 import { boardFor, listCards, addCard, setCard, deleteCard, BoardsNotReady, MIGRATION_HINT } from '@/lib/boards'
+import { agentLinks, deskOwner, handOff, replyToAgent } from '@/lib/boards-agents'
 
 export const dynamic = 'force-dynamic'
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -26,7 +31,13 @@ export async function GET(req: NextRequest) {
   try {
     const b = await boardFor(str(req.nextUrl.searchParams.get('board')), me)
     if (!b) return notFound()
-    return NextResponse.json({ ok: true, board: b, cards: await listCards(b.id, { hideMoney: b.kind === 'shared' || !(await moneyAllowedFor(me)) }), canManage: canManage(b, me) }, { headers: NO_STORE })
+    const cards = await listCards(b.id, { hideMoney: b.kind === 'shared' || !(await moneyAllowedFor(me)) })
+    const desk = deskOwner(b, me)
+    const links = desk ? await agentLinks(b, me, cards) : {}
+    return NextResponse.json({
+      ok: true, board: b, canManage: canManage(b, me), agentDesk: desk,
+      cards: cards.map(c => ({ ...c, agent: links[c.id] || null, approvals: isApprovalsCard(c.thread_id) })),
+    }, { headers: NO_STORE })
   } catch (e) { return fail(e) }
 }
 
@@ -42,6 +53,10 @@ export async function POST(req: NextRequest) {
     if (action === 'add') { const r = await addCard(me, b, { ...body, src: body.src || me }); return 'error' in r ? bad(r.error) : NextResponse.json({ ok: true, id: r.id }, { headers: NO_STORE }) }
     if (action === 'set') { const r = await setCard(me, b, str(body.id), body); return 'error' in r ? bad(r.error) : NextResponse.json({ ok: true }, { headers: NO_STORE }) }
     if (action === 'delete') { const r = await deleteCard(me, b, str(body.id)); return 'error' in r ? bad(r.error) : NextResponse.json({ ok: true }, { headers: NO_STORE }) }
+    if (action === 'handoff' || action === 'reply') {
+      const r = action === 'handoff' ? await handOff(me, b, str(body.id), str(body.agent), body.text) : await replyToAgent(me, b, str(body.id), body.text)
+      return 'error' in r ? NextResponse.json({ ok: false, error: r.error }, { status: r.status || 400, headers: NO_STORE }) : NextResponse.json({ ok: true, task: r.task }, { headers: NO_STORE })
+    }
     return bad('Bad action.')
   } catch (e) { return fail(e) }
 }
