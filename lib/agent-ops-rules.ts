@@ -27,18 +27,21 @@ export type CleanArgs =
  *  be booked before launch. The combo link between listings (Capri 115/116 style) is not set here: Guesty's API
  *  does not show it, so it stays a person's one setting until the API is confirmed. */
 export type GlArgs = { nickname: string; title: string; street: string; unit: string; city: string; state: string; zipcode: string; country: string
-  accommodates: number; bedrooms: number; bathrooms: number; propertyType: string; tags: string[]; blockUntil: string }
+  accommodates: number; bedrooms: number; bathrooms: number; propertyType: string; tags: string[]; blockUntil: string; basePrice?: number }
 export const GL_PROPERTY_TYPES = ['Apartment', 'House', 'Condominium', 'Townhouse', 'Loft', 'Villa', 'Bungalow', 'Cottage', 'Guesthouse', 'Other']
 export const GL_MAX_BLOCK_DAYS = 400
+/** Optional starting nightly base rate in USD (Jon 2026-12-12: "set base rate at 1000 for now"). Whole dollars, 25-5000. */
+export const GL_MIN_BASE = 25, GL_MAX_BASE = 5000
 const GL_TEXT = /^[A-Za-z0-9 .,#'&+\/-]+$/
 /** Same nickname, ignoring case and spacing: the duplicate check. */
 export const glNickKey = (n: string) => String(n || '').toLowerCase().replace(/\s+/g, ' ').trim()
-/** The Guesty POST /listings body. Always tagged onboarding; never channels, prices or photos. Active (Breezeway imports it) but
+/** The Guesty POST /listings body. Always tagged onboarding; never channels or photos, and a price only when basePrice is given. Active (Breezeway imports it) but
  *  isListed false, so no booking site lists it while the calendar is still being closed (Vic); listing it is part of launch. */
 export function glBody(a: GlArgs) {
   const full = `${a.street}${a.unit ? ' ' + a.unit : ''}, ${a.city}, ${a.state} ${a.zipcode}, ${a.country}`
   return { nickname: a.nickname, title: a.title, propertyType: a.propertyType, roomType: 'Entire home/apt', accommodates: a.accommodates, bedrooms: a.bedrooms, bathrooms: a.bathrooms,
     address: { full, street: a.street, ...(a.unit ? { apt: a.unit } : {}), city: a.city, state: a.state, zipcode: a.zipcode, country: a.country },
+    ...(a.basePrice ? { prices: { basePrice: a.basePrice, currency: 'USD' } } : {}),
     timezone: 'America/New_York', tags: Array.from(new Set(['onboarding', ...a.tags])), active: true, isListed: false }
 }
 /** blockUntil must be after today and at most GL_MAX_BLOCK_DAYS out (`today` in Eastern). */
@@ -160,7 +163,10 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (GL_PROPERTY_TYPES.indexOf(propertyType) < 0) return { ok: false, error: `propertyType must be one of ${GL_PROPERTY_TYPES.join(', ')}` }
       if (tags.length > 5 || tags.some((x: string) => x.length > 30 || !GL_TEXT.test(x))) return { ok: false, error: 'tags: up to 5 short plain words' }
       if (!YMD.test(blockUntil)) return { ok: false, error: 'blockUntil (last night closed, YYYY-MM-DD) is required' }
-      return { ok: true, args: { op, nickname, title, street, unit, city, state, zipcode, country, accommodates, bedrooms, bathrooms, propertyType, tags, blockUntil } }
+      const hasBase = o.basePrice !== undefined && o.basePrice !== null && o.basePrice !== ''
+      const basePrice = hasBase ? num(o.basePrice) : undefined
+      if (hasBase && (!Number.isInteger(basePrice) || (basePrice as number) < GL_MIN_BASE || (basePrice as number) > GL_MAX_BASE)) return { ok: false, error: `basePrice must be whole dollars ${GL_MIN_BASE}-${GL_MAX_BASE}` }
+      return { ok: true, args: { op, nickname, title, street, unit, city, state, zipcode, country, accommodates, bedrooms, bathrooms, propertyType, tags, blockUntil, ...(hasBase ? { basePrice } : {}) } }
     }
   }
   return { ok: false, error: `unknown op "${op}"` }
