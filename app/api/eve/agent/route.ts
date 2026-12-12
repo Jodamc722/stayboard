@@ -6,18 +6,19 @@
 //   GET ?queue=1   → open proposals and drafts (eve_actions kind 'ask'/'action' and 'draft')
 //   GET ?watches=1 → the eight watches with their state (lib/eve/watches.ts)
 //   GET ?undoable=1→ actions of the last 24h that can still be undone
-//   PUT            → owner only: patch settings (enabled, rungs, budgets, quietHours, approvers, channels)
+//   PUT            → owner only: patch settings (enabled, rungs, budgets, quietHours, approvers, channels,
+//                    people — Team limits: { [email]: { ask, approve, dailyCap?, note? } }, sent whole)
 //                    { recommended: true } applies the recommended rungs (see RECOMMENDED_RUNGS)
 //   POST           → { op: 'approve' | 'reject', id } on a proposal (admin)
 //                    { op: 'undo', logId } reverses one logged action · { op: 'undo_last' }
 //                    { op: 'watch', key, enabled?, cooldownHours?, rungOverride? } (owner)
 //                    { op: 'run_watches', key?, force? } runs the watches now (admin)
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAdmin } from '@/lib/access'
+import { requireAdmin, isSuperadmin } from '@/lib/access'
 import { eveGate } from '../../agent/route'
 import {
   ACTIONS, RUNG_MEANING, RECOMMENDED_RUNGS, recommendedRungs, getAgentSettings, saveAgentSettings, agentToday, agentLog, listProposals, pilotReport, PILOT_ALLOWED,
-  executeProposal, rejectProposal, expireStaleDigests, queueStatus, flushDeferred,
+  executeProposal, rejectProposal, expireStaleDigests, queueStatus, flushDeferred, PERSON_GROUPS,
 } from '@/lib/eve/agent-mode'
 
 export const dynamic = 'force-dynamic'
@@ -53,8 +54,8 @@ export async function GET(req: NextRequest) {
   const expiredDigests = await expireStaleDigests().catch(() => 0)
   const flushed = await flushDeferred('panel').catch(() => null)
   const { pilotTwoReport } = await import('@/lib/eve/pilot-two')
-  const [settings, today, status, pilot, pilotTwo] = await Promise.all([getAgentSettings(), agentToday(), queueStatus(), pilotReport(), pilotTwoReport().catch(() => null)])
-  return NextResponse.json({ ok: true, settings, today, status, expiredDigests, flushed, actions: ACTIONS, rungs: RUNG_MEANING, recommended: recommendedRungs(), recommendedExplicit: RECOMMENDED_RUNGS, pilot, pilotAllowed: PILOT_ALLOWED, pilotTwo })
+  const [settings, today, status, pilot, pilotTwo, team] = await Promise.all([getAgentSettings(), agentToday(), queueStatus(), pilotReport(), pilotTwoReport().catch(() => null), activeTeam()])
+  return NextResponse.json({ ok: true, settings, today, status, expiredDigests, flushed, actions: ACTIONS, rungs: RUNG_MEANING, recommended: recommendedRungs(), recommendedExplicit: RECOMMENDED_RUNGS, pilot, pilotAllowed: PILOT_ALLOWED, pilotTwo, team, personGroups: PERSON_GROUPS })
 }
 
 export async function PUT(req: NextRequest) {
@@ -103,6 +104,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(r, { status: r.ok ? 200 : 400 })
   }
   return NextResponse.json({ error: 'op must be approve or reject' }, { status: 400 })
+}
+
+/** Team limits lists the people who can log in: app_users with status active, by name. */
+async function activeTeam(): Promise<{ email: string; name: string; owner: boolean }[]> {
+  try {
+    const { supabaseAdmin } = await import('@/lib/supabase-admin')
+    const { data } = await supabaseAdmin().from('app_users').select('email,profile').eq('status', 'active').limit(500) // one row per login
+    return ((data as any[]) || [])
+      .map(u => {
+        const email = String(u.email || '').toLowerCase().trim()
+        const name = String(u.profile?.name || '').trim() || email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+        return { email, name, owner: isSuperadmin(email) }
+      })
+      .filter(u => /@/.test(u.email))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  } catch { return [] }
 }
 
 /** Everything of the last 24 hours that still has an undo. */

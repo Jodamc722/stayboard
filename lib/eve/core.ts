@@ -577,7 +577,7 @@ export const CORE_TOOLS: EveTool[] = [
     description: 'DO SOMETHING IN THE BUSINESS — this is your hands, and the ONLY way you act. Pass the action, its full payload, a one-line summary in plain words (this is what Jon reads on Telegram after "Eve wants to:") and why. Agent mode then decides, per the rungs Jon set: it ACTS now (and you say what you did and that it can be undone), PROPOSES and waits for a yes (you say it is waiting on Jon), DRAFTS for a person to pick up, or only OBSERVES (you say you noted it). Read `outcome` and report exactly that — never say you did a thing that was only proposed. Actions and payloads: task_create {listingId or unit, title, department (housekeeping|inspection|maintenance|safety), priority (urgent|high|normal|low), date YYYY-MM-DD, description, assignees:[names]} · task_assign {taskId, person} · task_note {taskId, text} · task_cancel {taskId, reason} (never a departure clean) · guest_reply_draft {conversationId, draft, guest, unit} (saved on the thread with a Send button; nothing reaches the guest) · guest_reply_send {conversationId, body} (ALWAYS needs a yes) · email_draft {to:[emails], subject, text} (a Gmail draft, nobody receives it) · guesty_write {reservationId, note} (ALWAYS needs a yes) · slack_post {channel, text}. You NEVER block or unblock a calendar: that is a job for a person on the Schedule page (Jon, 2026-09-23), so say what you would block and who should. Read the thread / task / unit FIRST with the other tools so the payload is right; one call per action. For slack_post from a conversation, include in the payload the id or link of what the post is about (taskId, glitchId, reservationId, or the Slack permalink); without one it is only proposed, never posted.',
     input_schema: obj({ action: { type: 'string', enum: ['task_create', 'task_assign', 'task_note', 'task_cancel', 'guest_reply_draft', 'guest_reply_send', 'email_draft', 'guesty_write', 'slack_post'] }, payload: { type: 'object' }, summary: S.str, why: S.str, usd: S.num }, ['action', 'payload', 'summary']),
     run: async (input, ctx) => {
-      const { stepDown, ACTION_KEYS } = await import('./agent-mode')
+      const { stepDown, ACTION_KEYS, applyPersonLimit, mayApprove, personRuleOf } = await import('./agent-mode')
       // NOBODY BEHIND IT, NO ACTION (Jon, 2026-09-23 review). An unmapped Slack asker runs with an
       // empty Access; the Slack tier now removes this tool for them, and this is the second lock:
       // an action with no identity has no actor to log, nobody to undo it and nobody to ask.
@@ -610,14 +610,19 @@ export const CORE_TOOLS: EveTool[] = [
       const proposal = { action, summary, exec: payload, why: String(input?.why || '').slice(0, 300), by: 'chat', actor: ctx.email, usd: Number.isFinite(Number(input?.usd)) ? Number(input.usd) : null, snippet: ctx.question || null, slackOrigin: ctx.slack && ctx.slack.thread ? { channel: ctx.slack.channel, thread: String(ctx.slack.thread) } : null, subject: String(payload.unit || payload.conversationId || payload.conversation_id || payload.taskId || payload.task_id || payload.listingId || payload.listing_id || payload.reservationId || payload.reservation_id || '') || null, thoughtCooldownHours: 0 }
       // Same decision attemptAction makes — then, if the rung would let it run (now, or after quiet
       // hours) but the latest message did not ask for it, step down to a proposal instead.
-      const verdict0 = await agentAllowed(action, { usd: proposal.usd || undefined })
+      // TEAM LIMITS (Jon, 2026-12-12). The person asking may be limited in what they may ask her for, or in
+      // how many requests a day (Settings → Eve → Agent mode → Team limits): then it steps down to a draft
+      // for Jon, whatever the rung says, and their own ask is not the yes below.
+      const verdict0 = await applyPersonLimit(await agentAllowed(action, { usd: proposal.usd || undefined }), action, ctx.email)
       // THEIR ASK IS THE YES (Jon, 2026-12-07: "I should be able to request Breezway tax creation from
       // Slack same for our supervisors and field coordinator Karla, operations manager, Roberto, etc.").
       // The "propose" rung on task_create is for a task SHE thinks of; a person who runs the field asking
       // for one in so many words — or saying a plain yes to her offer — has already approved it. Only a
       // propose is lifted, and only for the people and the action the Slack tier named (ctx.actions.ownYes);
       // draft, observe and Agent mode off are Jon's switch and stay shut. The rule is ownYesApplies.
-      const ownYes = ownYesApplies({ action, ownYes: ctx.actions?.ownYes, mode: verdict0.mode, rung: verdict0.rung, asked: askedFor(action, ctx.question), question: ctx.question, prevAnswer: ctx.prevAnswer })
+      // Someone with Team limits is their own yes only for what their own approve list lets them say yes to.
+      const limitedYes = !!personRuleOf(verdict0.settings, ctx.email) && !mayApprove(verdict0.settings, action, payload, ctx.email, isSuperadmin(ctx.email))
+      const ownYes = !verdict0.personLimit && !limitedYes && ownYesApplies({ action, ownYes: ctx.actions?.ownYes, mode: verdict0.mode, rung: verdict0.rung, asked: askedFor(action, ctx.question), question: ctx.question, prevAnswer: ctx.prevAnswer })
       const verdict = ownYes
         ? { ...verdict0, ok: true, mode: 'act' as const, needsApproval: false, urgent: true, reason: `${verdict0.reason}; asked for by ${ctx.email}, whose ask is the yes for a task` }
         : verdict0
@@ -651,6 +656,7 @@ export const CORE_TOOLS: EveTool[] = [
         : r.mode === 'act' ? (r.ok ? `DONE: ${r.done || summary}.${madeLink ? ` The task: ${madeLink} — give this link in your reply, exactly as written.` : ''}${r.undo ? ' It can be undone for 24h (say "undo" or use the Agent panel).' : ''}` : `TRIED AND FAILED: ${r.error || 'unknown error'}. Say so plainly and suggest the person does it by hand.`)
         : r.mode === 'propose' ? (r.ok ? `PROPOSED, NOT DONE. It is waiting for a yes (Telegram / Settings → Eve → Agent mode). Say it is waiting on Jon.` : `Could not file the proposal: ${r.error}`)
         : r.mode === 'deferred' ? `HELD for quiet hours — it goes out on its own at ${r.verdict.settings.quietHours.end} ET. Say so.`
+        : verdict0.personLimit && (r.mode === 'draft' || r.mode === 'observe') ? `NOT DONE — PERSON LIMIT (${verdict0.personLimit}). Jon set limits on what this person may ask you for, so it was ${r.mode === 'draft' ? 'drafted for Jon to decide (Agent panel queue)' : 'only noted'}. Say that plainly and kindly: you have passed it to Jon; never say it happened, and never suggest another way round the limit.`
         : r.mode === 'draft' ? `DRAFTED ONLY (${r.verdict.reason}). A person picks it up in the Agent panel queue. Nothing happened in Breezeway, Guesty, Slack or a mailbox.`
         : `OBSERVED ONLY (${r.verdict.reason}). Nothing happened. It is written up on Settings → Eve → Thinking with a "Do it" button. Say what you would have done and who should do it.`
       return { ok: r.ok, mode: r.mode, rung: r.verdict.rung, reason: r.verdict.reason, ref: r.ref || null, link: madeLink || undefined, log_id: r.logId || null, outcome }

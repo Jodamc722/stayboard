@@ -15,7 +15,7 @@ import { requireLevel } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { nudgeText } from '@/lib/eve/slack-watch'
 import { askNudgeText, ageMinutes } from '@/lib/eve/ccs-desk'
-import { agentAllowed, stepDown } from '@/lib/eve/agent-mode'
+import { agentAllowed, stepDown, applyPersonLimit } from '@/lib/eve/agent-mode'
 import { postThreadReply } from '@/lib/slack'
 import { closeLoopItem } from '@/lib/eve/inbox'
 
@@ -65,7 +65,8 @@ export async function PATCH(req: NextRequest) {
   if (action === 'nudge') {
     const who = it.owner_slack ? `<@${it.owner_slack}>` : (it.owner_name || null)
     const text = it.kind === 'guest_ask' ? askNudgeText(it as any, who, ageMinutes(it as any)) : nudgeText(it as any, who)
-    const g = await agentAllowed('slack_post')
+    // The admin who pressed Nudge is the requester: their Team limits (Settings → Eve → Agent mode) apply.
+    const g = await applyPersonLimit(await agentAllowed('slack_post'), 'slack_post', by)
     const r = await stepDown(g, { action: 'slack_post', summary: `nudge (asked by ${by}) in #${it.channel_name}: ${text.slice(0, 120)}`, exec: { channel: it.channel, channel_name: it.channel_name, thread_ts: it.thread_ts || it.msg_ts, text }, by: 'panel', actor: by },
       async () => { const p = await postThreadReply(it.channel, it.thread_ts || it.msg_ts, text); return { ok: p.ok, ref: p.ts || null, error: p.error } })
     if (r.ok && r.mode !== 'observe') await db.from('eve_slack_items').update({ nudged_at: now, nudge_count: (Number(it.nudge_count) || 0) + 1 }).eq('id', id)

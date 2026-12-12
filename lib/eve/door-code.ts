@@ -724,8 +724,25 @@ export async function requestDoorCode(
     return { kind: 'denied', message: 'You are not on the list of people a door code can be given to. Ask your manager.' }
   }
 
-  const parked = await createRequest(check, { email: who.email, slackUserId: who.slackUserId, name: who.name, reason: who.reason })
+  // TEAM LIMITS (Jon, 2026-12-12 — Settings → Eve → Agent mode → Team limits). Someone limited on door
+  // codes, or past their requests for the day, is never released a code on their own say-so: a Direct
+  // release steps down to Ask, so an approver decides — the door-code version of "drafted for Jon". Every
+  // entry point (chat, Slack /doorcode, Telegram, the web) comes through here, so one check covers them.
+  let personLimit = ''
+  if (who.policy === 'direct' && who.email) {
+    try {
+      const { getAgentSettings, applyPersonLimit } = await import('./agent-mode')
+      const s = await getAgentSettings()
+      const v = await applyPersonLimit({ ok: true, rung: 2, mode: 'propose', reason: 'door code request', needsApproval: true, enabled: s.enabled, settings: s }, 'door_code_release', who.email)
+      if (v.personLimit) { personLimit = v.personLimit; who = { ...who, policy: 'ask' } }
+    } catch { /* the settings could not be read: the person's own door-code setting stands, as before */ }
+  }
+
+  const parked = await createRequest(check, { email: who.email, slackUserId: who.slackUserId, name: who.name, reason: [who.reason, personLimit].filter(Boolean).join(' — ') || undefined })
   if (!parked.ok || !parked.token) return { kind: 'error', message: parked.error || 'Could not park the request.' }
+  if (personLimit) {
+    try { const { logAgent } = await import('./agent-mode'); await logAgent({ action: 'door_code_release', rung: 2, allowed: false, mode: 'propose', reason: personLimit.replace('drafted for Jon', 'parked for an approver'), summary: `door code for ${check.unit || 'unit'}: Direct stepped down to an approver`, ref: parked.requestId || null, by: 'chat', actor: who.email || null }) } catch { /* the log never blocks */ }
+  }
 
   if (who.policy === 'ask') {
     await logShare(true, share.reason + ' Parked for an approver.')
@@ -782,6 +799,21 @@ export async function releaseByToken(token: string, approvedBy: string, opts?: {
   const SELF = 'You asked for this one, so somebody else has to release it. That is the whole point of the approval.'
   if (!opts?.selfReleaseOk && requester && approver && requester === approver) {
     return { ok: false, error: SELF }
+  }
+  // TEAM LIMITS ON SAYING YES (Jon, 2026-12-12). Being allowed to approve door codes is still Users & admin
+  // → People (the page checks it); someone who ALSO has an entry in Settings → Eve → Agent mode → Team
+  // limits may release only if that entry lets them approve door codes (./agent-rules mayApprove). No
+  // entry: unchanged. Settings that cannot be read: unchanged (the page's own permission still holds).
+  if (!opts?.selfReleaseOk && approver) {
+    try {
+      const { getAgentSettings, personRuleOf } = await import('./agent-mode')
+      const s = await getAgentSettings()
+      const rule = personRuleOf(s, approver)
+      const { isSuperadmin } = await import('@/lib/access')
+      if (rule && !isSuperadmin(approver) && !(Array.isArray(rule.approve) && rule.approve.indexOf('door_code_release') >= 0)) {
+        return { ok: false, error: 'Your approvals are limited (Settings → Eve → Agent mode → Team limits) and do not include door codes. Ask another approver.' }
+      }
+    } catch { /* unchanged */ }
   }
   // ...AND NOT BY WAY OF A SECOND ADDRESS (2026-09-29 review). A request from Slack carries the Slack id
   // Slack signed; since the Customer Service rooms let anyone there ask, a Slack profile on another
