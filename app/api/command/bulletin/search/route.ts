@@ -28,6 +28,8 @@ const isLeader = (a: any) => isSuperadmin(a.email) || a.role === 'admin'
 const DAY = 86400000
 const safe = <T,>(p: PromiseLike<T>, fb: T) => Promise.resolve(p).then(r => r, () => fb)
 const short = (s: any, n: number) => String(cleanText(String(s || '').slice(0, n)) || '')
+/** Task names: staff type real door codes into Breezeway task names (Vic 12-12), so the code mask too. */
+const taskName = (s: any, n: number) => noCodes(short(s, n))
 const hm = (iso?: string | null) => { if (!iso) return null; try { return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }).format(new Date(iso)) } catch { return null } }
 const MAINT_OPEN = ['created', 'in_progress', 'started', 'new', 'open']
 
@@ -73,7 +75,7 @@ async function unitNames(ids: string[]) {
   return out
 }
 const taskOut = (t: any, unit: Record<string, string>) => ({
-  name: short(t.name || 'Task', 60), unit: unit[String(t.reference_property_id)] || 'a unit', state: taskState(t),
+  name: taskName(t.name || 'Task', 60), unit: unit[String(t.reference_property_id)] || 'a unit', state: taskState(t),
   at: t.sched || null, started: hm(t.started_at), finished: hm(t.finished_at), url: safeReportUrl(t.report_url),
 })
 
@@ -131,7 +133,7 @@ async function homes(ids: string[], label: string, kind: 'unit' | 'building', to
       cleans: { done: list.filter(t => t.state === 'done' && /clean/i.test(t.name)).length, total: list.filter(t => /clean/i.test(t.name)).length },
       tasks: list.slice(0, 12),
     },
-    maintenance: { open: maint.length, list: maint.slice(0, 5).map(m => ({ name: short(m.name, 60), unit: unit[String(m.reference_property_id)] || 'a unit', since: m.scheduled_date || null })) },
+    maintenance: { open: maint.length, list: maint.slice(0, 5).map(m => ({ name: taskName(m.name, 60), unit: unit[String(m.reference_property_id)] || 'a unit', since: m.scheduled_date || null })) },
     lastReview: rv && stars != null ? { stars, date: String(rv.cg || '').slice(0, 10), guest: guestFirst(rv.guest_name), unit: unit[String(rv.listing_id)] || '', text: noCodes(String(cleanText(cleanQuote(String(rv.content || ''), 180)) || '')) } : null,
   }
 }
