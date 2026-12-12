@@ -349,7 +349,8 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
           </div>
         </div>
       }
-      case 'people':
+      case 'people': {
+        const big = (t?.birthdaysMonth?.length ?? 0) <= 4 && (t?.hires.length ?? 0) <= 2
         return <div style={{ display: 'flex', flexDirection: 'column', gap: 40, justifyContent: 'center', height: '100%', maxWidth: 1500 }}>
           {t?.birthdays.filter(x => x.inDays <= 1).map(x => <div key={x.name} style={{ ...SERIF, fontSize: 64 }}>Happy birthday, {wall(x.name, 40)}{x.inDays ? <span style={{ color: MUTED }}> (tomorrow)</span> : null}</div>)}
           {/* v2: the whole month's birthdays, day and month only (Mia: their own row, space before the welcome line) */}
@@ -361,21 +362,27 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
               </div>)}
             </div>
           </div> : null}
-          {t?.hires.length ? <div style={{ ...SERIF, fontSize: 56 }}>Welcome to the team: {t.hires.map(h => wall(h.name, 40)).join(', ')}</div> : null}
-          {quote ? <Tap onTap={() => setDetail({ kind: 'quote', q: quote.q, by: quote.a })}><div style={{ ...QUOTE, fontSize: 46, lineHeight: 1.3, color: TEXT }}>“{wall(quote.q, 220)}”{quote.a ? <span style={{ color: MUTED, fontSize: 32 }}> · {wall(quote.a, 60)}</span> : null}</div></Tap> : null}
-          {t?.tip ? <div style={{ fontSize: 32, lineHeight: 1.4, color: SOFT }}>{t.tip.en}<br /><span style={{ color: MUTED }}>{t.tip.es}</span></div> : null}
+          {t?.hires.length ? <div style={{ ...SERIF, fontSize: big ? 72 : 56 }}>Welcome to the team: {t.hires.map(h => wall(h.name, 40)).join(', ')}</div> : null}
+          {quote ? <Tap onTap={() => setDetail({ kind: 'quote', q: quote.q, by: quote.a })}><div style={{ ...QUOTE, fontSize: big ? 56 : 46, lineHeight: 1.3, color: TEXT }}>“{wall(quote.q, 220)}”{quote.a ? <span style={{ color: MUTED, fontSize: 32 }}> · {wall(quote.a, 60)}</span> : null}</div></Tap> : null}
+          {t?.tip ? <div style={{ fontSize: big ? 40 : 32, lineHeight: 1.4, color: SOFT }}>{t.tip.en}<br /><span style={{ color: MUTED }}>{t.tip.es}</span></div> : null}
         </div>
-      case 'posts':
-        return <div style={{ display: 'flex', flexDirection: 'column', gap: 40, justifyContent: 'center', height: '100%', maxWidth: 1500 }}>
+      }
+      case 'posts': {
+        // Mia v2: one or two posts fill the screen instead of sitting as a small line.
+        const big = posts.length <= 2
+        return <div style={{ display: 'flex', flexDirection: 'column', gap: big ? 64 : 40, justifyContent: 'center', height: '100%', maxWidth: 1500 }}>
           {posts.map(p => <div key={p.id}>{p.review
-            ? <><Tap onTap={() => setDetail({ kind: 'quote', q: p.review!.text, by: [p.review!.guest, p.review!.unit].filter(Boolean).join(' · ') })}><div style={{ ...QUOTE, fontSize: 46, lineHeight: 1.3 }}>“{wall(p.review.text, 200)}”</div></Tap><div style={{ fontSize: 31, color: MUTED, marginTop: 10 }}>{wall(p.review.guest, 30)} · {wall(p.review.unit, 40)}</div></>
-            : <><div style={{ ...SERIF, fontSize: 52, lineHeight: 1.2 }}>{wall(p.title, 120)}</div>{p.body ? <div style={{ fontSize: 30, color: SOFT, marginTop: 10, lineHeight: 1.4 }}>{wall(p.body, 220)}</div> : null}</>}</div>)}
+            ? <><Tap onTap={() => setDetail({ kind: 'quote', q: p.review!.text, by: [p.review!.guest, p.review!.unit].filter(Boolean).join(' · ') })}><div style={{ ...QUOTE, fontSize: big ? 58 : 46, lineHeight: 1.3 }}>“{wall(p.review.text, 200)}”</div></Tap><div style={{ fontSize: big ? 38 : 31, color: MUTED, marginTop: 14 }}>{wall(p.review.guest, 30)} · {wall(p.review.unit, 40)}</div></>
+            : <><div style={{ ...SERIF, fontSize: big ? 96 : 52, lineHeight: 1.15 }}>{wall(p.title, 120)}</div>{p.body ? <div style={{ fontSize: big ? 46 : 30, color: SOFT, marginTop: big ? 28 : 10, lineHeight: 1.4 }}>{wall(p.body, 220)}</div> : null}</>}</div>)}
         </div>
-      case 'arrivals':
-        return <div style={{ display: 'flex', flexDirection: 'column', gap: 28, justifyContent: 'center', height: '100%' }}>
-          <div style={{ ...SERIF, fontSize: 64 }}><span style={{ color: AMBER }}>{arrivals.length}</span> arriving before the clean is finished</div>
-          {arrivals.slice(0, 6).map(n => <div key={n.key} style={{ fontSize: 30, color: SOFT }}>{wall(n.text.en, 120)}</div>)}
+      }
+      case 'arrivals': {
+        const big = arrivals.length <= 3
+        return <div style={{ display: 'flex', flexDirection: 'column', gap: big ? 40 : 28, justifyContent: 'center', height: '100%' }}>
+          <div style={{ ...SERIF, fontSize: big ? 84 : 64, lineHeight: 1.15 }}><span style={{ color: AMBER }}>{arrivals.length}</span> arriving before the clean is finished</div>
+          {arrivals.slice(0, 6).map(n => <div key={n.key} style={{ fontSize: big ? 42 : 30, color: SOFT }}>{wall(n.text.en, 120)}</div>)}
         </div>
+      }
     }
     return null
   }
@@ -402,7 +409,10 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
               : <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32, color: MUTED }}>{err ? 'Reconnecting…' : 'Loading the board…'}</div>}
           </div>
           {/* v2 (Mia): no footer on the office TV; 1.1cqw in a browser. */}
-          {!tv && <div style={{ position: 'absolute', left: 96, right: 96, bottom: 40, display: 'flex', alignItems: 'center', gap: 14, fontSize: 21, color: FAINT }}>
+          {/* Mia v2: the official white Stay logo on every scene; bottom-left on the TV, beside the status line on desk. */}
+          {tv && <img src="/stay-logo-white.svg" alt="Stay" style={{ position: 'absolute', left: 96, bottom: 36, height: 46, width: 'auto', opacity: .9 }} />}
+          {!tv && <div style={{ position: 'absolute', left: 96, right: 96, bottom: 36, display: 'flex', alignItems: 'center', gap: 14, fontSize: 21, color: FAINT }}>
+            <img src="/stay-logo-white.svg" alt="Stay" style={{ height: 44, width: 'auto', opacity: .9, marginRight: 18 }} />
             <span style={{ width: 10, height: 10, borderRadius: '50%', background: tone === 'green' ? EMERALD : AMBER }} />
             <span>{tone === 'green' ? 'Live' : 'Catching up'} · updated {hm(updated)}</span>
             <span style={{ flex: 1 }} />
