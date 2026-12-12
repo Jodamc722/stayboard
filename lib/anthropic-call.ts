@@ -11,6 +11,9 @@ export { textOf } from './anthropic-text'
 export type AnthropicCall = { ok: boolean; status: number; data: any; model: string }
 
 /** `task` is the AI_TASKS key the call is billed to in the usage ledger (lib/ai-usage). */
+/** Models that answered a forced tool_choice with a 400 in this server instance. */
+const NO_FORCED_TOOL = new Set<string>()
+
 export async function anthropicMessages(key: string, body: Record<string, any>, fallbackModel = 'claude-sonnet-5', task = 'unknown'): Promise<AnthropicCall> {
   const post = async (model: string, b: Record<string, any>) => {
     const send = () => aiFetch(task, {
@@ -33,12 +36,17 @@ export async function anthropicMessages(key: string, body: Record<string, any>, 
   // it was read as an unknown model and retried on a fallback that refuses it the same way. The same call
   // is now retried once on the same model with the tool offered and the instruction to use it; every
   // caller already reads the tool call first and the text second.
+  // REMEMBERED (Tess 12-12): eve-investigate-auto logged half its calls as failed, every one a 400 refusal followed
+  // by a good auto retry. A model that refused a forced tool once is sent the auto form straight away for the life
+  // of this server instance, so the refusal costs one call per cold start, not one per ask.
+  const forced = body.tool_choice && body.tool_choice.type === 'tool' && body.tool_choice.name
+  const autoForm = () => { const ask = `\n\nDeliver your whole answer by calling the ${body.tool_choice.name} tool exactly once. Do not answer in prose.`; return { ...body, tool_choice: { type: 'auto' }, system: typeof body.system === 'string' ? body.system + ask : body.system } }
   const call = async (model: string) => {
+    if (forced && NO_FORCED_TOOL.has(model)) return post(model, autoForm())
     const r = await post(model, body)
-    const forced = body.tool_choice && body.tool_choice.type === 'tool' && body.tool_choice.name
     if (!r.ok && r.status === 400 && forced && /tool_choice|tool choice/i.test(String(r.data?.error?.message || ''))) {
-      const ask = `\n\nDeliver your whole answer by calling the ${body.tool_choice.name} tool exactly once. Do not answer in prose.`
-      return post(model, { ...body, tool_choice: { type: 'auto' }, system: typeof body.system === 'string' ? body.system + ask : body.system })
+      NO_FORCED_TOOL.add(model)
+      return post(model, autoForm())
     }
     return r
   }
