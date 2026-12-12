@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -20,6 +20,32 @@ export type CleanArgs =
   | { op: 'garden_member'; email: string; gardenRole: string; name: string }
   | { op: 'guidebook_retag'; bookId: string }
   | { op: 'bz_task'; homeId: number; department: BzDept; name: string; description: string; scheduledDate: string; priority: BzPriority; assigneeIds: number[]; dueDate?: string }
+  | { op: 'guesty_listing_create' } & GlArgs
+
+/** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
+ *  Breezeway imports it, no channels, no price, and the calendar is closed from today to blockUntil so nothing can
+ *  be booked before launch. The combo link between listings (Capri 115/116 style) is not set here: Guesty's API
+ *  does not show it, so it stays a person's one setting until the API is confirmed. */
+export type GlArgs = { nickname: string; title: string; street: string; unit: string; city: string; state: string; zipcode: string; country: string
+  accommodates: number; bedrooms: number; bathrooms: number; propertyType: string; tags: string[]; blockUntil: string }
+export const GL_PROPERTY_TYPES = ['Apartment', 'House', 'Condominium', 'Townhouse', 'Loft', 'Villa', 'Bungalow', 'Cottage', 'Guesthouse', 'Other']
+export const GL_MAX_BLOCK_DAYS = 400
+const GL_TEXT = /^[A-Za-z0-9 .,#'&+\/-]+$/
+/** Same nickname, ignoring case and spacing: the duplicate check. */
+export const glNickKey = (n: string) => String(n || '').toLowerCase().replace(/\s+/g, ' ').trim()
+/** The Guesty POST /listings body. Always tagged onboarding; never channels, prices or photos. */
+export function glBody(a: GlArgs) {
+  const full = `${a.street}${a.unit ? ' ' + a.unit : ''}, ${a.city}, ${a.state} ${a.zipcode}, ${a.country}`
+  return { nickname: a.nickname, title: a.title, propertyType: a.propertyType, roomType: 'Entire home/apt', accommodates: a.accommodates, bedrooms: a.bedrooms, bathrooms: a.bathrooms,
+    address: { full, street: a.street, ...(a.unit ? { apt: a.unit } : {}), city: a.city, state: a.state, zipcode: a.zipcode, country: a.country },
+    timezone: 'America/New_York', tags: Array.from(new Set(['onboarding', ...a.tags])), active: true, isListed: true }
+}
+/** blockUntil must be after today and at most GL_MAX_BLOCK_DAYS out (`today` in Eastern). */
+export function glBlockRefusal(blockUntil: string, today: string): string | null {
+  if (blockUntil <= today) return 'blockUntil must be after today'
+  if ((Date.parse(blockUntil) - Date.parse(today)) / 86400000 > GL_MAX_BLOCK_DAYS) return `blockUntil is over ${GL_MAX_BLOCK_DAYS} days out`
+  return null
+}
 
 /** bz_task (Jon 2026-12-12: an approved Breezeway task made by the server, not by a person's clicks). */
 export const BZ_DEPTS = ['maintenance', 'housekeeping', 'inspection'] as const
@@ -114,6 +140,26 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       const assigneeIds = ids.map((x: any) => Number(x))
       if (assigneeIds.length > 3 || assigneeIds.some((x: number) => !Number.isInteger(x) || x <= 0)) return { ok: false, error: 'assigneeIds must be up to 3 Breezeway person ids' }
       return { ok: true, args: { op, homeId, department, name, description, scheduledDate, priority, assigneeIds, ...(dueDate ? { dueDate } : {}) } }
+    }
+    case 'guesty_listing_create': {
+      const nickname = s(o.nickname), title = s(o.title) || nickname, street = s(o.street), unit = s(o.unit), city = s(o.city)
+      const state = s(o.state), zipcode = s(o.zipcode ?? o.zip), country = s(o.country) || 'United States', blockUntil = s(o.blockUntil)
+      const propertyType = s(o.propertyType) || 'Apartment'
+      const num = (x: any) => (typeof x === 'number' ? x : Number(s(x) || NaN))
+      const accommodates = num(o.accommodates), bedrooms = num(o.bedrooms), bathrooms = num(o.bathrooms)
+      const tags = Array.isArray(o.tags) ? o.tags.map((x: any) => s(x)).filter(Boolean) : []
+      if (!nickname || nickname.length > 60 || !GL_TEXT.test(nickname)) return { ok: false, error: 'nickname is empty, over 60 characters, or has unusual characters' }
+      if (title.length > 100 || /[<>]/.test(title)) return { ok: false, error: 'title is over 100 characters or has < >' }
+      for (const [k, v, max] of [['street', street, 100], ['city', city, 60], ['state', state, 40], ['country', country, 60]] as const) if (!v || v.length > max || !GL_TEXT.test(v)) return { ok: false, error: `${k} is missing, too long, or has unusual characters` }
+      if (unit && (unit.length > 30 || !GL_TEXT.test(unit))) return { ok: false, error: 'unit is too long or has unusual characters' }
+      if (!/^\d{5}(-\d{4})?$/.test(zipcode)) return { ok: false, error: 'zipcode must be a US zip' }
+      if (!Number.isInteger(accommodates) || accommodates < 1 || accommodates > 30) return { ok: false, error: 'accommodates must be a whole number 1-30' }
+      if (!Number.isInteger(bedrooms) || bedrooms < 0 || bedrooms > 20) return { ok: false, error: 'bedrooms must be a whole number 0-20' }
+      if (!Number.isFinite(bathrooms) || bathrooms < 0 || bathrooms > 20 || (bathrooms * 2) % 1 !== 0) return { ok: false, error: 'bathrooms must be 0-20 in halves' }
+      if (GL_PROPERTY_TYPES.indexOf(propertyType) < 0) return { ok: false, error: `propertyType must be one of ${GL_PROPERTY_TYPES.join(', ')}` }
+      if (tags.length > 5 || tags.some((x: string) => x.length > 30 || !GL_TEXT.test(x))) return { ok: false, error: 'tags: up to 5 short plain words' }
+      if (!YMD.test(blockUntil)) return { ok: false, error: 'blockUntil (last night closed, YYYY-MM-DD) is required' }
+      return { ok: true, args: { op, nickname, title, street, unit, city, state, zipcode, country, accommodates, bedrooms, bathrooms, propertyType, tags, blockUntil } }
     }
   }
   return { ok: false, error: `unknown op "${op}"` }
