@@ -17,9 +17,9 @@ export async function syncAgentDesk(b: { id: string; kind: string; owner_email: 
   const out = { made: 0, closed: 0 }
   if (b.kind !== 'personal' || !isSuperadmin(b.owner_email)) return out
   const db = supabaseAdmin()
-  const { data: tasks, error } = await db.from('agent_desk_tasks').select('id,title,detail,agent,due,link,state').eq('state', 'needs').order('created_at').limit(200)
+  const { data: tasks, error } = await db.from('agent_desk_tasks').select('id,title,detail,agent,due,link,state,priority').eq('state', 'needs').order('created_at').limit(200)
   if (error) return out
-  const { data: cards } = await db.from('board_cards').select('id,thread_id,done,title,summary,due_on').eq('board_id', b.id).like('thread_id', AGENT_PREFIX + '%').order('created_at', { ascending: false }).limit(900) // deliberate cap: one owner's agent cards, newest first
+  const { data: cards } = await db.from('board_cards').select('id,thread_id,done,title,summary,due_on,bucket,priority').eq('board_id', b.id).like('thread_id', AGENT_PREFIX + '%').order('created_at', { ascending: false }).limit(900) // deliberate cap: one owner's agent cards, newest first
   const have = new Map(((cards || []) as any[]).map(c => [String(c.thread_id), c]))
   const open = new Set(((tasks || []) as any[]).map(t => AGENT_PREFIX + t.id))
   for (const t of (tasks || []) as AgentTask[]) {
@@ -31,6 +31,8 @@ export async function syncAgentDesk(b: { id: string; kind: string; owner_email: 
       if (!card.done && f.title !== card.title) patch.title = f.title
       if (!card.done && f.summary && f.summary !== card.summary) patch.summary = f.summary
       if (!card.done && f.due_on && f.due_on !== String(card.due_on || '').slice(0, 10)) patch.due_on = f.due_on
+      // The desk's priority, until Jon triages the card off From Claude: then his choice wins.
+      if (!card.done && card.bucket === 'claude' && f.priority !== (card.priority || null)) patch.priority = f.priority
       if (Object.keys(patch).length) { patch.updated_at = new Date().toISOString(); await db.from('board_cards').update(patch).eq('id', card.id) }
       continue
     }

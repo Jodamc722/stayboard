@@ -23,8 +23,8 @@ import { getMoneyPeople, moneyAllowedFor, purgeMoney, scanSlack, syncMoney, sync
 import { sourceOfKey, withMoneyRule, MONEY_PREFIX } from './boards-sources-rules'
 import {
   DEFAULT_NAME, DEFAULT_SETTINGS, GMAIL_QUERY, SUMMARY_PROMPT, bucketOf, canManage, canSee, cardsFromThreads, cleanAreas, cleanCardLinks,
-  cleanMembers, cleanSettings, cleanSubs, cleanSummary, inSweepHours, rolloverPatch, sortCards,
-  type Area, type BoardSettings, type Bucket, type CardLink, type Sub,
+  cleanMembers, cleanSettings, cleanSubs, cleanSummary, inSweepHours, rolloverPatch, sortCards, priorityOf, priorityLanePatch, cleanMedia,
+  type Area, type Priority, type Media, type BoardSettings, type Bucket, type CardLink, type Sub,
 } from './boards-rules'
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -34,21 +34,21 @@ const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_
 const nowIso = () => new Date().toISOString()
 
 export class BoardsNotReady extends Error { needsMigration = true }
-const notReady = (e: any) => /boards|board_cards|does not exist|schema cache/i.test(str(e?.message || e)) && /relation|exist|schema/i.test(str(e?.message || e))
-export const MIGRATION_HINT = 'Boards are not set up in the database yet: run supabase/migrations/212_boards.sql in the Supabase SQL editor, then reload.'
+const notReady = (e: any) => /boards|board_cards|priority|media|does not exist|schema cache/i.test(str(e?.message || e)) && /relation|exist|schema|column/i.test(str(e?.message || e))
+export const MIGRATION_HINT = 'Boards are not set up in the database yet: run supabase/migrations/212_boards.sql and 219_board_cards_priority_media.sql in the Supabase SQL editor, then reload.'
 
 export type Board = {
   id: string; kind: 'personal' | 'shared'; name: string; owner_email: string; members: string[]
   areas: Area[]; settings: BoardSettings; created_at: string; updated_at: string
 }
 export type Card = {
-  id: string; board_id: string; title: string; notes: string | null; bucket: Bucket; area: string | null
+  id: string; board_id: string; title: string; notes: string | null; bucket: Bucket; priority: Priority | null; area: string | null
   due_on: string | null; due0: string | null; done: boolean; done_at: string | null; done_by: string | null
   assignees: string[]; links: CardLink[]; subs: Sub[]; summary: string | null; briefed_at: string | null
-  src: string | null; thread_id: string | null; sort: number; created_by: string | null; created_at: string; updated_at: string
+  src: string | null; thread_id: string | null; sort: number; created_by: string | null; created_at: string; updated_at: string; media: Media[]
 }
 const BOARD_COLS = 'id,kind,name,owner_email,members,areas,settings,created_at,updated_at'
-const CARD_COLS = 'id,board_id,title,notes,bucket,area,due_on,due0,done,done_at,done_by,assignees,links,subs,summary,briefed_at,src,thread_id,sort,created_by,created_at,updated_at'
+const CARD_COLS = 'id,board_id,title,notes,bucket,priority,media,area,due_on,due0,done,done_at,done_by,assignees,links,subs,summary,briefed_at,src,thread_id,sort,created_by,created_at,updated_at'
 
 const rowToBoard = (r: any): Board => ({
   id: str(r.id), kind: r.kind === 'shared' ? 'shared' : 'personal', name: str(r.name) || DEFAULT_NAME, owner_email: low(r.owner_email),
@@ -56,11 +56,11 @@ const rowToBoard = (r: any): Board => ({
   settings: cleanSettings(r.settings, r.settings || {}), created_at: str(r.created_at), updated_at: str(r.updated_at),
 })
 const rowToCard = (r: any): Card => ({
-  id: str(r.id), board_id: str(r.board_id), title: str(r.title), notes: r.notes || null, bucket: bucketOf(r.bucket), area: r.area || null,
+  id: str(r.id), board_id: str(r.board_id), title: str(r.title), notes: r.notes || null, bucket: bucketOf(r.bucket), priority: priorityOf(r.priority), area: r.area || null,
   due_on: dateOf(str(r.due_on).slice(0, 10)), due0: dateOf(str(r.due0).slice(0, 10)), done: r.done === true, done_at: r.done_at || null, done_by: r.done_by || null,
   assignees: (Array.isArray(r.assignees) ? r.assignees : []).map(low), links: cleanCardLinks(r.links), subs: cleanSubs(r.subs),
   summary: r.summary || null, briefed_at: r.briefed_at || null, src: r.src || null, thread_id: r.thread_id || null, sort: Number(r.sort) || 0,
-  created_by: r.created_by || null, created_at: str(r.created_at), updated_at: str(r.updated_at),
+  created_by: r.created_by || null, created_at: str(r.created_at), updated_at: str(r.updated_at), media: cleanMedia(r.media),
 })
 function check<T>(res: { data: T; error: any }): T {
   if (res.error) { if (notReady(res.error)) throw new BoardsNotReady(res.error.message); throw new Error(str(res.error.message)) }
@@ -141,7 +141,11 @@ export async function removeShared(email: string, id: string): Promise<{ ok: tru
   const b = await boardFor(id, email)
   if (!b || b.kind !== 'shared') return { error: 'No such shared board.' }
   const sb = supabaseAdmin()
-  if (canManage(b, email)) { check(await sb.from('boards').delete().eq('id', b.id) as any); return { ok: true } }
+  if (canManage(b, email)) {
+    // The cards go with the board (cascade); their photos and videos first, best effort.
+    try { const { data } = await sb.from('board_cards').select('media').eq('board_id', b.id).neq('media', '[]').limit(1000); const { dropCardMedia } = await import('./boards-media'); await dropCardMedia(((data || []) as any[]).map(r => ({ media: cleanMedia(r.media) }))) } catch { /* best effort */ }
+    check(await sb.from('boards').delete().eq('id', b.id) as any); return { ok: true }
+  }
   check(await sb.from('boards').update({ members: b.members.filter(m => m !== low(email)), updated_at: nowIso() }).eq('id', b.id) as any)
   return { ok: true, left: true }
 }
@@ -157,14 +161,19 @@ export async function listCards(boardId: string, opts: { hideMoney?: boolean } =
   return sortCards(opts.hideMoney ? cards.filter(c => !str(c.thread_id).startsWith(MONEY_PREFIX)) : cards)
 }
 
-export type CardInput = { title?: any; notes?: any; bucket?: any; area?: any; due?: any; assignees?: any; links?: any; subs?: any; summary?: any; src?: any; sort?: any }
+export type CardInput = { title?: any; notes?: any; bucket?: any; priority?: any; area?: any; due?: any; assignees?: any; links?: any; subs?: any; summary?: any; src?: any; sort?: any }
+/** A new card's lane and priority, in step: a priority with no lane puts it in that priority's lane. */
+const addLane = (inp: CardInput): { bucket: Bucket; priority: Priority | null } => {
+  const p = priorityLanePatch({ bucket: 'inbox', priority: null }, { bucket: inp.bucket, priority: inp.priority })
+  return { bucket: p.bucket || 'inbox', priority: p.priority ?? null }
+}
 const areaFor = (b: Board, v: any): string | null => { const a = str(v); return a && b.areas.some(x => x.id === a) ? a : null }
 
 export async function addCard(email: string, b: Board, inp: CardInput): Promise<{ id: string } | { error: string }> {
   const title = str(inp.title).trim().slice(0, 300)
   if (!title) return { error: 'A title is needed.' }
   const row: any = {
-    board_id: b.id, title, notes: str(inp.notes).trim().slice(0, 4000) || null, bucket: bucketOf(inp.bucket), area: areaFor(b, inp.area),
+    board_id: b.id, title, notes: str(inp.notes).trim().slice(0, 4000) || null, ...addLane(inp), area: areaFor(b, inp.area),
     due_on: dateOf(inp.due), links: cleanCardLinks(inp.links), subs: cleanSubs(inp.subs),
     assignees: b.kind === 'shared' ? cleanMembers(inp.assignees, '') : [],
     summary: str(inp.summary).trim().slice(0, 700) || null, briefed_at: str(inp.summary).trim() ? nowIso() : null,
@@ -175,7 +184,7 @@ export async function addCard(email: string, b: Board, inp: CardInput): Promise<
 }
 
 /** One card of a board this person sees. Never across boards. */
-async function cardOn(b: Board, id: string): Promise<Card | null> {
+export async function cardOn(b: Board, id: string): Promise<Card | null> {
   if (!/^[0-9a-f-]{36}$/i.test(str(id))) return null
   const r = await supabaseAdmin().from('board_cards').select(CARD_COLS).eq('id', id).eq('board_id', b.id).maybeSingle()
   const row = check(r as any) as any
@@ -188,7 +197,7 @@ export async function setCard(email: string, b: Board, id: string, p: CardInput 
   const upd: any = { updated_at: nowIso() }
   if (p.title !== undefined) { const t = str(p.title).trim().slice(0, 300); if (!t) return { error: 'A title is needed.' }; upd.title = t }
   if (p.notes !== undefined) upd.notes = str(p.notes).trim().slice(0, 4000) || null
-  if (p.bucket !== undefined) upd.bucket = bucketOf(p.bucket)
+  Object.assign(upd, priorityLanePatch(cur, { bucket: p.bucket, priority: p.priority }))
   if (p.area !== undefined) upd.area = areaFor(b, p.area)
   if (p.due !== undefined) { upd.due_on = dateOf(p.due); if (!upd.due_on) upd.due0 = null }
   if (p.links !== undefined) upd.links = cleanCardLinks(p.links)
@@ -222,6 +231,7 @@ export async function deleteCard(b: Board, id: string): Promise<{ ok: true } | {
     return { ok: true }
   }
   check(await supabaseAdmin().from('board_cards').delete().eq('id', cur.id).eq('board_id', b.id) as any)
+  if (cur.media.length) { const { dropCardMedia } = await import('./boards-media'); await dropCardMedia([cur]) }
   return { ok: true }
 }
 

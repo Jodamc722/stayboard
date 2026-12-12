@@ -35,6 +35,74 @@ export type Bucket = typeof BUCKETS[number]['id']
 export const BUCKET_IDS = BUCKETS.map(b => b.id) as Bucket[]
 export const bucketOf = (v: unknown): Bucket => ((BUCKET_IDS as string[]).includes(str(v)) ? str(v) as Bucket : 'inbox')
 
+// ── Priority (Jon, 2026-12-12: "there's no priority") ──────────────────────────────────────────────
+/** Every card can carry one, whatever lane it is in. Null is "not set". */
+export const PRIORITIES = [
+  { id: 'high', name: 'High', tone: 'roseSolid' },
+  { id: 'med', name: 'Medium', tone: 'amber' },
+  { id: 'low', name: 'Low', tone: 'sky' },
+] as const
+export type Priority = typeof PRIORITIES[number]['id']
+export const priorityOf = (v: unknown): Priority | null => (['high', 'med', 'low'].includes(str(v)) ? str(v) as Priority : null)
+const PRIORITY_RANK: Record<string, number> = { high: 0, med: 1, low: 2 }
+export const priorityRank = (p: unknown) => PRIORITY_RANK[str(p)] ?? 3
+/**
+ * Lane and priority kept in step. Moving to a priority lane sets the priority; setting a priority on an Unassigned or
+ * From Claude card moves it to that lane (the From Claude hint promises this); Up in the air keeps its lane.
+ * Returns the fields to write, or {} when nothing follows.
+ */
+export function priorityLanePatch(cur: { bucket: string; priority: string | null }, p: { bucket?: unknown; priority?: unknown }): { bucket?: Bucket; priority?: Priority | null } {
+  const out: { bucket?: Bucket; priority?: Priority | null } = {}
+  if (p.bucket !== undefined) {
+    const b = bucketOf(p.bucket)
+    out.bucket = b
+    if (b === 'high' || b === 'med' || b === 'low') out.priority = b
+    else if (p.priority !== undefined) out.priority = priorityOf(p.priority)
+    return out
+  }
+  if (p.priority !== undefined) {
+    const pr = priorityOf(p.priority)
+    out.priority = pr
+    if (pr && cur.bucket !== 'air') out.bucket = pr
+    else if (!pr && (cur.bucket === 'high' || cur.bucket === 'med' || cur.bucket === 'low')) out.bucket = 'inbox'
+  }
+  return out
+}
+/** The Agent desk's priorities as card priorities. */
+export const priorityFromDesk = (v: unknown): Priority | null => (v === 'now' ? 'high' : v === 'week' ? 'med' : v === 'later' ? 'low' : null)
+export const deskFromPriority = (p: unknown): 'now' | 'week' | 'later' | null => (p === 'high' ? 'now' : p === 'med' ? 'week' : p === 'low' ? 'later' : null)
+
+// ── Photos and videos ───────────────────────────────────────────────────────────────────────────
+export const MEDIA_MAX = 20
+export const IMAGE_MAX_BYTES = 15 * 1024 * 1024
+export const VIDEO_MAX_BYTES = 150 * 1024 * 1024
+export const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'gif']
+export const VIDEO_EXT = ['mp4', 'mov', 'm4v', 'webm']
+export type Media = { id: string; kind: 'image' | 'video'; path: string; thumb: string | null; name: string; mime: string; size: number; w: number | null; h: number | null; dur: number | null; by: string; at: string }
+const MEDIA_PATH = /^cards\/[0-9a-f-]{36}\/[a-z0-9]{6,40}\.(jpg|jpeg|png|webp|heic|heif|gif|mp4|mov|m4v|webm)$/
+export const mediaPathOk = (path: unknown, cardId?: string) => MEDIA_PATH.test(str(path)) && (!cardId || str(path).startsWith('cards/' + cardId + '/'))
+const num = (v: unknown, max: number) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? Math.min(Math.round(n * 10) / 10, max) : null }
+/** Media as stored: known kinds, our own paths only, at most 20. */
+export function cleanMedia(input: unknown, cardId?: string): Media[] {
+  const out: Media[] = []
+  const seen = new Set<string>()
+  for (const x of Array.isArray(input) ? input : []) {
+    const m = x as any
+    const kind = m?.kind === 'video' ? 'video' : m?.kind === 'image' ? 'image' : null
+    if (!kind || !mediaPathOk(m.path, cardId) || seen.has(str(m.path))) continue
+    seen.add(str(m.path))
+    out.push({
+      id: str(m.id).replace(/[^a-z0-9]/gi, '').slice(0, 20) || rid(), kind, path: str(m.path),
+      thumb: mediaPathOk(m.thumb, cardId) ? str(m.thumb) : null,
+      name: str(m.name).replace(/[\u0000-\u001f]/g, '').slice(0, 120) || (kind === 'video' ? 'Video' : 'Photo'),
+      mime: str(m.mime).slice(0, 60), size: num(m.size, 1e10) || 0, w: num(m.w, 20000), h: num(m.h, 20000), dur: num(m.dur, 36000),
+      by: str(m.by).slice(0, 120), at: str(m.at).slice(0, 40),
+    })
+    if (out.length >= MEDIA_MAX) break
+  }
+  return out
+}
+
 /** Tasks & Projects keeps its four priorities; in the board view they are its lanes. */
 export const TEAM_LANES = [
   { id: 'urgent', name: 'Urgent' }, { id: 'high', name: 'High' }, { id: 'normal', name: 'Normal' }, { id: 'low', name: 'Low' },
@@ -209,10 +277,11 @@ export function cleanSummary(s: unknown): string {
 }
 
 // ── Order ───────────────────────────────────────────────────────────────────────────────────────
-export type SortCard = { done: boolean; due_on: string | null; sort: number; created_at: string }
-/** Open first; then by due date (none last); then the order a person set; then newest first. */
+export type SortCard = { done: boolean; due_on: string | null; sort: number; created_at: string; priority?: string | null }
+/** Open first; then priority (high, medium, low, none); then by due date (none last); then the order a person set; then newest first. */
 export function sortCards<T extends SortCard>(cards: T[]): T[] {
   return cards.slice().sort((a, b) => (Number(a.done) - Number(b.done))
+    || (priorityRank(a.priority) - priorityRank(b.priority))
     || ((a.due_on || '9999') < (b.due_on || '9999') ? -1 : (a.due_on || '9999') > (b.due_on || '9999') ? 1 : 0)
     || (a.sort - b.sort) || (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
 }
@@ -224,9 +293,9 @@ export function sortCards<T extends SortCard>(cards: T[]): T[] {
 export const AGENT_PREFIX = 'agent:'
 export const isAgentCard = (threadId: string | null | undefined) => typeof threadId === 'string' && threadId.startsWith(AGENT_PREFIX)
 export const agentTaskId = (threadId: string | null | undefined) => (isAgentCard(threadId) ? String(threadId).slice(AGENT_PREFIX.length) : '')
-export type AgentTask = { id: string; title: string; detail: string | null; agent: string | null; due: string | null; link: string | null }
+export type AgentTask = { id: string; title: string; detail: string | null; agent: string | null; due: string | null; link: string | null; priority?: string | null }
 export function cardFromAgentTask(t: AgentTask, agentName: (key: string) => string): {
-  title: string; bucket: 'claude'; due_on: string | null; due0: string | null; links: { id: string; label: string; url: string }[]
+  title: string; bucket: 'claude'; priority: Priority | null; due_on: string | null; due0: string | null; links: { id: string; label: string; url: string }[]
   summary: string | null; src: string; thread_id: string
 } {
   const links = [{ id: 'desk', label: 'Agents', url: AGENTS_PATH }]
@@ -236,7 +305,7 @@ export function cardFromAgentTask(t: AgentTask, agentName: (key: string) => stri
   const detail = typeof t.detail === 'string' ? t.detail.replace(/\s+/g, ' ').trim() : ''
   return {
     title: String(t.title || 'Agent task').trim().slice(0, 300),
-    bucket: 'claude', due_on: due, due0: null, links,
+    bucket: 'claude', priority: priorityFromDesk(t.priority), due_on: due, due0: null, links,
     summary: detail ? cleanSummary(detail) : null,
     src: agentName(String(t.agent || '')) || 'Agent', thread_id: AGENT_PREFIX + t.id,
   }
