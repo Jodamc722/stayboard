@@ -18,7 +18,7 @@
     },
     {
       "path": "/api/cron/review-autopost",
-      "schedule": "46 14,15 * * *"
+      "schedule": "46 16 * * *"
     },
     {
       "path": "/api/cron/cs-review",
