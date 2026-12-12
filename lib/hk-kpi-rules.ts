@@ -139,7 +139,23 @@ export function evaluate(o: { cleans: HkClean[]; people: number; shiftHours: num
 }
 
 /** One market's hours: clocked (Homebase) against the KPI (P&L labor KPI on rev cleans), for a span. */
-export type HoursRow = { label: string; hours: number; kpiHours: number; note?: string }  // note: shown after the line (North: KPI covers revenue cleans only, Hazel)
+export type HoursRow = { label: string; hours: number; kpiHours: number; note?: string; excluded?: { unassigned: number; noCheckout: number; moved: number } }
+/** "(not counted: 3 unassigned, 1 no checkout, 1 moved)", only the nonzero parts; '' when nothing was left out (Hazel 12-12). */
+export function excludedTail(x: HoursRow['excluded'], lang: 'en' | 'es' = 'en'): string {
+  if (!x) return ''
+  const n = [Number(x.unassigned) || 0, Number(x.noCheckout) || 0, Number(x.moved) || 0]
+  if (lang === 'es') {
+    // Joy 12-12: "limpieza(s)" once, on the first item; counts agree (1 movida / 2 movidas).
+    const parts: string[] = []
+    const noun = (k: number) => (parts.length ? '' : (k === 1 ? 'limpieza ' : 'limpiezas '))
+    if (n[0]) parts.push(`${n[0]} ${noun(n[0])}sin asignar`)
+    if (n[1]) parts.push(`${n[1]} ${noun(n[1])}sin salida de huésped`)
+    if (n[2]) parts.push(`${n[2]} ${noun(n[2])}${n[2] === 1 ? 'movida' : 'movidas'} a otro día`)
+    return parts.length ? ` (no se cuentan: ${parts.join(', ')})` : ''
+  }
+  const parts = [[n[0], 'unassigned'], [n[1], 'no checkout'], [n[2], 'moved']].filter(([k]) => Number(k) > 0).map(([k, l]) => `${k} ${l}`)
+  return parts.length ? ` (not counted: ${parts.join(', ')})` : ''
+}  // the HoursRow note is shown after the line (North: KPI covers revenue cleans only, Hazel)
 /** 5. 🕒 TEAM OVER HOURS. Only at the overCheckAt run (one 30-min slot a day), so it is said once a day at most; the
  *  key carries the day, so tomorrow is a new line. A market with no KPI hours is skipped (nothing to compare with). */
 export function overHours(o: { day: string; nowMs: number; week: HoursRow[]; today: HoursRow[]; t?: Partial<HkThresholds> }): HkItem[] {
@@ -154,8 +170,8 @@ export function overHours(o: { day: string; nowMs: number; week: HoursRow[]; tod
       if (pct <= limit) continue
       const lab = slackEscape(r.label), h = Math.round(r.hours), k = Math.round(r.kpiHours)
       out.push({ key: `over:${span}:${r.label}:${o.day}`, trigger: 'over', level: 1, urgent: false,
-        en: `🕒 ${lab} ${span === 'week' ? 'week to date' : 'today'}: ${h} h worked / ${k} h KPI (+${pct}%)${r.note ? ` (${slackEscape(r.note)})` : ''}`,
-        es: `${span === 'week' ? 'semana' : 'hoy'}: ${h} h trabajadas / ${k} h KPI (+${pct}%)` })
+        en: `🕒 ${lab} ${span === 'week' ? 'week to date' : 'today'}: ${h} h worked / ${k} h KPI (+${pct}%)${r.note ? ` (${slackEscape(r.note)})` : ''}${excludedTail(r.excluded)}`,
+        es: `${span === 'week' ? 'semana' : 'hoy'}: ${h} h trabajadas / ${k} h KPI (+${pct}%)${excludedTail(r.excluded, 'es')}` })
     }
   }
   check(o.week, 'week', t.overWeekPct)

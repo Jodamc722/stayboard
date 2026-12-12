@@ -322,6 +322,8 @@ export type LaborEcon = {
     margin: number; marginPct: number | null
     /** KPI: the P&L's expected labor cost of every turn in this bucket, and its hours (÷ $20). */
     expectedCost?: number; expectedHours?: number; expectedCostPerClean?: number | null; expectedHoursPerClean?: number | null
+    /** Departure cleans in the window that carry no KPI hours (unassigned, no checkout matched, moved). Absent when none. */
+    kpiExcluded?: { unassigned: number; noCheckout: number; moved: number }
   }>
   /** THE LABOR KPI, in-house markets together: expected (P&L) vs actual housekeeper labor. */
   laborKpi?: { cleans: number; expectedCost: number; actualCost: number; expectedHours: number; actualHours: number; expectedCostPerClean: number | null; actualCostPerClean: number | null; payPerHour: number }
@@ -915,11 +917,16 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
   // is real work, but it is not a turn, so it never dilutes cost or hours per turn. Listed here
   // by unit / day / person so it can be chased in Breezeway or Guesty.
   const cleansNoCheckout: { unit: string; day: string; who: string; task: string }[] = []
+  // KPI EXCLUDED, per market (Hazel 12-12): the cleans in the window that carry no KPI hours, so a day that reads
+  // "over" can be told apart: an assignment gap or a refresh, not overtime.
+  const kpiExcl: Record<string, { unassigned: number; noCheckout: number; moved: number }> = {}
+  const exclMk = (t: any) => { const li = lmap[String(t.reference_property_id)]; return li ? (li.vendor ? 'vendor-inhouse' : li.market) : 'unassigned' }
+  const excl = (t: any, k: 'unassigned' | 'noCheckout' | 'moved') => { const m = exclMk(t); (kpiExcl[m] = kpiExcl[m] || { unassigned: 0, noCheckout: 0, moved: 0 })[k]++ }
   for (const t of cleanPool) {
     const day = cleanLandedDay(t)
     if (!day || day < from || day > to) continue
-    if (isMoved(t)) { clAudMoved++; continue }
-    if (!doer(t)) { clAudNoAssignee++; continue }
+    if (isMoved(t)) { clAudMoved++; excl(t, 'moved'); continue }
+    if (!doer(t)) { clAudNoAssignee++; excl(t, 'unassigned'); continue }
     if (!usedTask[String(t.id)]) {
       // VENDOR-MANAGED BUILDINGS never enter checkout matching (their fee sits in the vendor
       // bucket), so a clean there cannot be checkout-backed. Our OWN crew covering a turn there is
@@ -947,6 +954,7 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
       } else {
         // REFRESH / RE-CLEAN: unit vacant, the turn already happened. Labor with no revenue.
         clAudNoCheckout++
+        excl(t, 'noCheckout')
         if (cleansNoCheckout.length < 60) cleansNoCheckout.push({ unit: (liV || { name: String(t.reference_property_id) }).name, day, who: w, task: String(t.name || '').slice(0, 80) })
         continue
       }
@@ -1456,6 +1464,7 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
     laborCostPerCleanHkOnly: number | null; hoursPerCleanHkOnly: number | null
     margin: number; marginPct: number | null; people: number
     expectedCost: number; expectedHours: number; expectedCostPerClean: number | null; expectedHoursPerClean: number | null
+    kpiExcluded?: { unassigned: number; noCheckout: number; moved: number }
   }
   // 'vendor-inhouse' is OUR crew cleaning inside a vendor-managed building — our hours, our cost,
   // and revenue that belongs in housekeeping (Jon: "if HK gets rev for outside cleaning it should be
@@ -1617,6 +1626,8 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
     b.laborCostPerClean = b.inHouse && b.cleans > 0 && b.payroll > 0 ? round2(b.payroll / b.cleans) : null
     b.expectedCostPerClean = b.inHouse && b.cleans > 0 && b.expectedCost > 0 ? round2(b.expectedCost / b.cleans) : null
     b.expectedHoursPerClean = b.inHouse && b.cleans > 0 && b.expectedHours > 0 ? round2(b.expectedHours / b.cleans) : null
+    const ex = kpiExcl[k]
+    if (ex && (ex.unassigned || ex.noCheckout || ex.moved)) b.kpiExcluded = { ...ex }
     b.hoursPerClean = b.inHouse && b.cleans > 0 && b.hours > 0 ? round2(b.hours / b.cleans) : null
     b.laborCostPerCleanHkOnly = b.inHouse && b.cleansByHk > 0 && b.payroll > 0 ? round2(b.payroll / b.cleansByHk) : null
     b.hoursPerCleanHkOnly = b.inHouse && b.cleansByHk > 0 && b.hours > 0 ? round2(b.hours / b.cleansByHk) : null
