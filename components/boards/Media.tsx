@@ -114,9 +114,9 @@ function Lightbox({ board, card, media, at, onAt, onClose }: { board: string; ca
     window.addEventListener('keydown', k, true)
     return () => window.removeEventListener('keydown', k, true)
   })
-  useEffect(() => { closeRef.current?.focus() }, [])
+  useEffect(() => { closeRef.current?.focus({ preventScroll: true }) }, [])
   return (
-    <div className="fixed inset-0 z-[60] bg-black/90 flex flex-col" role="dialog" aria-modal="true" aria-label={m.name}>
+    <div className="fixed inset-0 z-[60] bg-black/90 flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]" role="dialog" aria-modal="true" aria-label={m.name}>
       <div className="flex items-center gap-2 px-3 py-2 text-white">
         <span className="flex-1 min-w-0 truncate text-[13px]">{m.name}{media.length > 1 ? <span className="opacity-60 tabular-nums"> · {at + 1} of {media.length}</span> : null}</span>
         <button ref={closeRef} type="button" onClick={onClose} aria-label="Close" className="w-10 h-10 inline-flex items-center justify-center rounded-lg hover:bg-white/10"><X className="w-5 h-5" /></button>

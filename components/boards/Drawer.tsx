@@ -51,7 +51,17 @@ export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, area
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
   })
-  useEffect(() => { panel.current?.focus() }, [])
+  // On a phone (Jon, 2026-12-12: "it auto scrolls a little bit down… I have to push it up to get the X"): focusing the
+  // panel scrolled the page, and the page kept scrolling behind the card. Focus without scrolling, start the card at
+  // its top, and hold the page still while the card is open.
+  useEffect(() => {
+    panel.current?.focus({ preventScroll: true })
+    if (panel.current) panel.current.scrollTop = 0
+    const html = document.documentElement, body = document.body
+    const was = [html.style.overflow, body.style.overflow, body.style.overscrollBehavior]
+    html.style.overflow = 'hidden'; body.style.overflow = 'hidden'; body.style.overscrollBehavior = 'none'
+    return () => { html.style.overflow = was[0]; body.style.overflow = was[1]; body.style.overscrollBehavior = was[2] }
+  }, [])
 
   const addLink = async () => {
     const l = cleanLink(url)
@@ -77,10 +87,10 @@ export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, area
   const prioName = PRIORITIES.find(p => p.id === c.priority)?.name || 'None'
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={c.title}>
+    <div className="fixed inset-0 z-[55] flex justify-end h-[100dvh]" role="dialog" aria-modal="true" aria-label={c.title}>
       <button type="button" className="absolute inset-0 bg-black/25" onClick={close} aria-label="Close" tabIndex={-1} />
-      <div ref={panel} tabIndex={-1} className="relative w-full sm:w-[480px] h-full bg-white shadow-xl overflow-y-auto outline-none">
-        <div className="sticky top-0 z-10 bg-white/95 backdrop-blur border-b border-line px-4 py-2.5 flex items-start gap-2">
+      <div ref={panel} tabIndex={-1} className="relative w-full sm:w-[480px] h-full bg-white shadow-xl overflow-y-auto overscroll-contain outline-none">
+        <div className="sticky top-0 z-10 bg-white/95 backdrop-blur border-b border-line px-4 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] flex items-start gap-2">
           {ro
             ? <h2 className="flex-1 text-[17px] font-bold text-ink break-words py-1">{c.title}</h2>
             : <textarea value={title} onChange={e => setTitle(e.target.value)} onBlur={flush} rows={2}
@@ -88,7 +98,7 @@ export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, area
           <button type="button" onClick={close} className={BTN + ' w-9 px-0'} aria-label="Close"><X className="w-4 h-4" /></button>
         </div>
 
-        <div className="p-4 space-y-5">
+        <div className="p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-5">
           <div className="flex items-center gap-2 flex-wrap">
             {canToggle ? <button type="button" className={c.done ? BTN : BTN_DARK} onClick={() => onSave({ done: !c.done })}><Check className="w-3.5 h-3.5" />{c.done ? 'Reopen' : 'Mark done'}</button>
               : <span className="text-[12.5px] text-muted">{c.done ? 'Done' : 'Open'}</span>}
