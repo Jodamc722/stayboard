@@ -38,18 +38,24 @@ export async function maintenanceLists(opts: { today?: string } = {}): Promise<L
   const db = supabaseAdmin()
   const today = opts.today || ymdET(Date.now())
   const since90 = ymdET(Date.now() - 90 * 86400_000)
-  const [L, r] = await Promise.all([
+  const [L, r, g] = await Promise.all([
     listings(),
     pageRows<any>((a, b) => db.from('breezeway_tasks_sync')
       .select('id,reference_property_id,name,status,scheduled_date,assignees,assignee_name,finished_at,total_minutes,report_url,type_department,raw')
       .ilike('type_department', '%maint%').or(`scheduled_date.gte.${since90},finished_at.gte.${since90}T00:00:00,scheduled_date.is.null`)
+      .order('id').range(a, b)),
+    // Guest requests in other departments (Gus + Hazel 12-12): only the ones Lighthouse typed "guest", for escalation.
+    pageRows<any>((a, b) => db.from('breezeway_tasks_sync')
+      .select('id,reference_property_id,name,status,scheduled_date,assignees,assignee_name,finished_at,total_minutes,report_url,type_department,raw')
+      .not('type_department', 'ilike', '%maint%').ilike('raw->>description', '%Type: Guest · due%').is('finished_at', null)
+      .or(`scheduled_date.gte.${since90},scheduled_date.is.null`)
       .order('id').range(a, b)),
   ])
   if (r.truncated) console.error('[maintenance-lists] read stopped early — lists may be missing rows')
   const out: Lists = { escalations: [], deleted: [], closeOut: [], rates: [], stale: [] }
   const since7 = ymdET(Date.now() - 7 * 86400_000)
   const per: Record<string, { finished: number; closed: number; markets: Set<Market> }> = {}
-  for (const t of r.rows) {
+  for (const t of r.rows.concat(g.rows.map((x: any) => ({ ...x, _guestOnly: true })))) {
     const raw = t.raw && typeof t.raw === 'object' ? t.raw : {}
     const lid = str(t.reference_property_id)
     const l = L.get(lid)
@@ -59,6 +65,12 @@ export async function maintenanceLists(opts: { today?: string } = {}): Promise<L
     const st = str(t.status).toLowerCase()
     const row: MaintRow = { id: str(t.id), listingId: lid, unit: l?.unit || 'Unknown unit', market: l?.market || 'North', name: str(t.name).replace(/^\s*\[Moved to [^\]]+\]\s*/i, ''), type, assignees: names(t.assignees).length ? names(t.assignees) : (t.assignee_name ? [str(t.assignee_name)] : []), scheduled: t.scheduled_date ? str(t.scheduled_date).slice(0, 10) : null, updated: raw.updated_at ? str(raw.updated_at) : null, reportUrl: t.report_url ? str(t.report_url) : null }
     const updatedDay = row.updated ? ymdET(Date.parse(row.updated)) : null
+    if (t._guestOnly) {                                     // escalations only; close-out and stale stay maintenance's
+      if (GONE.test(st) || DONE.test(st) || t.finished_at || !type) continue
+      const esc = shouldEscalate({ ...task, created_at: raw.created_at }, today)
+      if (esc.escalate) out.escalations.push({ ...row, why: esc.why })
+      continue
+    }
     if (GONE.test(st)) {
       // DELETED WORK: the kinds that should be cancelled with a reason, never deleted
       const kind = /\b(pm|preventa?tive|filter|deep[ -]?clean|inspections?|walk[- ]?through)\b/i.test(row.name) || /^\s*guest[- ]reported/i.test(row.name)
