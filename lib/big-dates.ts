@@ -5,7 +5,7 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { pageRows } from './db-page'
 import { getSetting } from './app-settings'
-import { bigDatesFrom, upcomingBigDates, nightsOf, countsForBooked, bookedPct, rangeLabel } from './bulletin-saver'
+import { bigDatesFrom, baseExcludeFrom, upcomingBigDates, nightsOf, countsForBooked, bookedPct, rangeLabel } from './bulletin-saver'
 
 const safe = <T,>(p: PromiseLike<T>, fb: T) => Promise.resolve(p).then(r => r, () => fb)
 export type BigDateRow = { label: string; start: string; end: string; range: string; nights: string[]; pct: number | null }
@@ -14,10 +14,12 @@ export type ResvRow = { listing_id: string; check_in: string; check_out: string;
 /** Booked base and unit-nights for the upcoming big dates. Shared with the owner-only forecast read. */
 export async function bigDatesBooked(today: string, extraNights: string[] = []): Promise<{ base: number; dates: BigDateRow[]; resv: ResvRow[] }> {
   const sb: any = supabaseAdmin()
-  const dates = upcomingBigDates(bigDatesFrom(await getSetting<unknown>('big_dates', null)), today)
+  const setting = await getSetting<unknown>('big_dates', null)
+  const dates = upcomingBigDates(bigDatesFrom(setting), today)
+  const exclude = baseExcludeFrom(setting)
   if (!dates.length) return { base: 0, dates: [] as BigDateRow[], resv: [] as ResvRow[] }
   const { data: ls } = await safe(sb.from('guesty_listings').select('id,nickname,building,status').eq('status', 'active').limit(2000), { data: [] } as any)
-  const base = new Set(((ls || []) as any[]).filter(countsForBooked).map(l => String(l.id)))
+  const base = new Set(((ls || []) as any[]).filter(l => countsForBooked(l, exclude)).map(l => String(l.id)))
   const first = dates[0].start < today ? today : dates[0].start
   const last = [...dates.map(d => d.end), ...extraNights].reduce((m, d) => d > m ? d : m, first)
   const { rows } = await safe(pageRows<any>((a, b) => sb.from('guesty_reservations').select('id,listing_id,check_in,check_out,nights,fare:raw->money->>fareAccommodation')

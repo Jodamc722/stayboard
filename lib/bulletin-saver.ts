@@ -239,15 +239,27 @@ export function upcomingBigDates(list: BigDate[], today: string, o: { days?: num
   const until = new Date(Date.parse(today + 'T12:00:00Z') + days * 86400000).toISOString().slice(0, 10)
   return list.filter(d => d.end >= today && d.start <= until).sort((a, b) => a.start.localeCompare(b.start)).slice(0, max)
 }
-/** Is this Guesty listing one bookable home for the % booked count? Not Botanica (Cloudbeds now), not a combined
- *  listing ("Full", "109/110"), not a sub-listing ("1418/1", "1002-1", "- B"), not a test/owner unit ("! …"). */
-export function countsForBooked(l: { nickname?: string | null; building?: string | null; status?: string | null }): boolean {
+/** Homes still in launch (no channels live or calendar not open) are not inventory yet (Ray 12-12). A unit leaves
+ *  this list when it goes live; app_settings big_dates.exclude replaces it when set. Matched on the nickname start. */
+export const LAUNCH_EXCLUDE = ['Capri 101', 'Capri 102']
+/** Is this Guesty listing one bookable home for the % booked count (Ray's rule, 12-12)? Not Botanica (Cloudbeds now),
+ *  not a combined listing ("Full", "109/110"), not a sub-listing ("1418/1", "1002-1", "- B"), not a "!" unit, not a
+ *  30-day-minimum unit, not a home still in launch. Dark units with no recent stays DO count: they are real inventory. */
+export function countsForBooked(l: { nickname?: string | null; building?: string | null; status?: string | null }, exclude: string[] = LAUNCH_EXCLUDE): boolean {
   if (String(l.status || '') !== 'active') return false
   const n = String(l.nickname || '').trim()
   if (!n || n.startsWith('!')) return false
   if (/^botanica$/i.test(String(l.building || '').trim().split(/\s+/)[0] || '')) return false
   if (/\bfull\b/i.test(n) || n.includes('/') || /\s-\s*B\b/.test(n) || /\b\d+-\d\b/.test(n)) return false
+  if (/\b30[\s-]*days?\b/i.test(n)) return false
+  const low = n.toLowerCase()
+  if (exclude.some(x => { const e = String(x || '').trim().toLowerCase(); return !!e && (low === e || low.startsWith(e + ' ')) })) return false
   return true
+}
+/** big_dates.exclude from the setting when it is a list of names, else the launch default. */
+export function baseExcludeFrom(setting: unknown): string[] {
+  const e = setting && !Array.isArray(setting) ? (setting as any).exclude : null
+  return Array.isArray(e) ? e.map((x: any) => String(x || '').slice(0, 60)).filter(Boolean) : LAUNCH_EXCLUDE
 }
 /** Whole % of the base booked across a date's nights (unit-nights booked / base x nights). null with no base. */
 export function bookedPct(bookedByNight: Record<string, number>, nights: string[], base: number): number | null {
