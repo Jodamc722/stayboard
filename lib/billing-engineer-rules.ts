@@ -132,6 +132,8 @@ export type EngTask = {
   costEntered: boolean
   /** A person already decided it: left off the statement, or approved at $0. */
   decided: boolean
+  /** Gus's maintenance type (lib/task-types typeOf); null = planned or not a repair. Absent = not computed. */
+  type?: string | null
 }
 export const daysBetween = (a: string, b: string): number => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 86400000)
 export const addDays = (ymd: string, n: number): string => new Date(Date.parse(ymd + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10)
@@ -142,9 +144,33 @@ export const inScope = (t: Pick<EngTask, 'department' | 'name'>): boolean =>
 export const isBillable = (t: Pick<EngTask, 'verdict' | 'department' | 'name'>): boolean => inScope(t) && (t.verdict === 'bill' || t.verdict === 'likely')
 export const isCaptured = (t: Pick<EngTask, 'costEntered' | 'decided'>): boolean => t.costEntered || t.decided
 
+// ── Not a repair (Gus, first send run 12-11) ──
+// Guest asks and info calls, status/arrival/delivery notes: nothing to photograph, time or price.
+const NOT_A_REPAIR = /\b(has requested|requested|requesting|extra (sheets?|towels?|linens?|pillows?|blankets?|toilet paper)|unable to (locate|find)|can'?t (locate|find)|how (to|do)|where (is|are)|status|arriv(e|es|ing|al|als)|update|deliver(y|ies|ed|ing)?|new items)\b/i
+const stripMoved = (n: string) => String(n || '').replace(/^\s*\[Moved to [^\]]+\]\s*/i, '')
+export const notARepair = (name: string): boolean => NOT_A_REPAIR.test(stripMoved(name))
+/** The close-out gate (photo + time) is for reactive repairs only: no PM (filter work) and no guest asks. */
+export const closeOutApplies = (name: string): boolean => !notARepair(name) && !isAcFilterName(stripMoved(name)) && !/\bfilters?\b[^\n]{0,20}\bclean/i.test(stripMoved(name))
+/** A cost nudge only for a typed repair (or an onboarding clean), never for status, arrival, delivery or request notes. */
+export const costNudgeApplies = (t: Pick<EngTask, 'name' | 'type'>): boolean =>
+  isOnboardingCleanName(t.name) || ((t.type === undefined || t.type !== null) && !notARepair(t.name))
+
+/** Company-style names (vendors), never DMed: "Opal Works", "Acme Plumbing LLC". */
+const COMPANY = /\b(works|llc|inc|corp|co|company|services?|solutions|group|plumbing|electric(al)?|roofing|pest|hvac|a\/c|glass|locksmith|appliances?|contractors?)\b\.?$|\b(llc|inc|corp)\b/i
+export function isVendorName(name: string, vendorLabels: string[] = [], vendorDoers: string[] = []): boolean {
+  const n = String(name || '').replace(/\s+/g, ' ').trim()
+  if (!n) return false
+  const words = n.split(' '); const half = words.length % 2 === 0 ? words.slice(0, words.length / 2).join(' ') : ''
+  const base = half && half.toLowerCase() === words.slice(words.length / 2).join(' ').toLowerCase() ? half : n  // "Opal Works Opal Works"
+  const low = base.toLowerCase()
+  if (COMPANY.test(base)) return true
+  return vendorLabels.some(v => String(v || '').trim().toLowerCase() === low) || vendorDoers.some(v => String(v || '').trim().toLowerCase() === low || String(v || '').trim().toLowerCase() === n.toLowerCase())
+}
+
 /** Finished in the window, billable, nothing on it, and somebody of ours to ask. */
 export function missingCost(t: EngTask, today: string, lookbackDays: number): boolean {
   if (!t.finishedDay || !isBillable(t) || isCaptured(t) || t.vendor || !t.doer) return false
+  if (!costNudgeApplies(t)) return false
   const age = daysBetween(t.finishedDay, today)
   return age >= 0 && age <= lookbackDays
 }
