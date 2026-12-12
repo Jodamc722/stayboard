@@ -122,7 +122,7 @@ export function BoardView({ board, team, canEdit, me, people, title, areas, boar
     if (!r.ok) setErr(r.error || 'Could not save.')
     if (pending.current === 0) load(true)
   }, [isTeam, board, load])
-  const setMedia = useCallback((id: string, media: Media[]) => { seq.current++; setCards(cs => (cs || []).map(c => (c.id === id ? { ...c, media } : c))) }, [])
+  const setMedia = useCallback((id: string, media: Media[] | ((prev: Media[]) => Media[])) => { seq.current++; setCards(cs => (cs || []).map(c => (c.id === id ? { ...c, media: typeof media === 'function' ? media(c.media || []) : media } : c))) }, [])
 
   const toggleDone = (c: Card) => {
     save(c.id, { done: !c.done })
@@ -131,7 +131,11 @@ export function BoardView({ board, team, canEdit, me, people, title, areas, boar
   }
 
   // ── a card opens with ?card= pushed, so a phone's Back closes it ─────────────────────────────
+  const openRef = useRef<string | null>(initialCard)
+  openRef.current = openId
   const openCard = useCallback((id: string) => {
+    // Already open (a double tap): no second history entry, or Back would land on the card again.
+    if (openRef.current === id) return
     setOpenId(id)
     try { const u = new URL(window.location.href); u.searchParams.set('card', id); window.history.pushState({ card: id }, '', u.toString()); pushed.current = true } catch { /* fine */ }
   }, [])
@@ -203,6 +207,7 @@ export function BoardView({ board, team, canEdit, me, people, title, areas, boar
   const lateRows = showDone ? [] : shown.filter(isLate)
   const rest = showDone ? shown : shown.filter(c => !isLate(c))
   const openCardObj = all.find(c => c.id === openId) || null
+  const allRef = useRef(all); allRef.current = all   // the drawer's last save on its way out checks the card is still here
   const mail = board?.kind === 'personal' ? board.settings : null
   const anySource = !!mail && (mail.gmail || mail.slack || mail.work || mail.money)
   const warnings: { key: string; text: string; link?: { href: string; label: string } }[] = []
@@ -368,7 +373,7 @@ export function BoardView({ board, team, canEdit, me, people, title, areas, boar
       {feed}
 
       {openCardObj ? <Drawer key={openCardObj.id} c={openCardObj} team={isTeam} board={board} boards={boards} canEdit={canEdit} canToggle={canToggle(openCardObj)} lanes={lanes} areas={areas} people={people} me={me}
-        onClose={closeCard} onSave={p => { save(openCardObj.id, p); if (p.done === true) setFlash({ text: 'Done: ' + openCardObj.title, act: { label: 'Undo', fn: () => { setFlash(null); save(openCardObj.id, { done: false }) } } }) }}
+        onClose={closeCard} onSave={p => { if (!allRef.current.some(x => x.id === openCardObj.id)) return; save(openCardObj.id, p); if (p.done === true) setFlash({ text: 'Done: ' + openCardObj.title, act: { label: 'Undo', fn: () => { setFlash(null); save(openCardObj.id, { done: false }) } } }) }}
         onDelete={() => remove(openCardObj.id)} onMoved={() => { closeCard(); load(true) }} onError={setErr} reload={() => load(true)} onMedia={m => setMedia(openCardObj.id, m)} /> : null}
     </div>
   )

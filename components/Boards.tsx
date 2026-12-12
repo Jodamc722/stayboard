@@ -24,7 +24,7 @@
 //     feed under the lanes. /agents redirects here.
 //   · THE MONEY LIST (Jon, 2026-12-11: "nobody gets it except Eric, Bethany and Jon"): in the owner's My board gear,
 //     "Money data on boards", the people whose boards may show Revenue App figures. Everyone else's never do.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plus, Loader2, Users, Lock, Bot, X } from 'lucide-react'
 import { AgentDeskView } from '@/components/AgentDeskView'
 import { type Board, type Home, TEAM_AREAS, CHIP, LABEL, STRIP, chip, send } from '@/components/boards/shared'
@@ -39,6 +39,10 @@ export function Boards({ initial, initialCard }: { initial: string | null; initi
   const [err, setErr] = useState('')
   const [sel, setSel] = useState<Sel>(initial === 'team' ? { kind: 'team' } : initial === 'agents' ? { kind: 'agents' } : initial && initial !== 'me' ? { kind: 'shared', id: initial } : { kind: 'me' })
   const [modal, setModal] = useState<null | 'setup' | 'settings' | 'new'>(null)
+  // The ?card= deep link opens once, on the board it came with: not again on every board switch.
+  const [deep, setDeep] = useState<string | null>(initialCard)
+  const firstSel = useRef(true)
+  useEffect(() => { if (firstSel.current) { firstSel.current = false; return } setDeep(null) }, [sel])
 
   const loadHome = useCallback(async () => {
     let r: any = null
@@ -80,9 +84,9 @@ export function Boards({ initial, initialCard }: { initial: string | null; initi
         <Rail home={home} sel={sel} onPick={setSel} onNew={() => setModal('new')} />
         <div className="min-w-0 flex-1">
           {sel.kind === 'agents' ? (home.agents ? <AgentDeskView key="agents" embedded canEdit={home.agents.canEdit} /> : <div className={empty}>The agent desk is the owner’s.</div>)
-            : isTeam && home.team ? <BoardView key="team" team canEdit={home.team.canEdit} me={home.me} people={home.people} boards={[]} title="Tasks & Projects" areas={TEAM_AREAS} initialCard={initialCard} />
+            : isTeam && home.team ? <BoardView key="team" team canEdit={home.team.canEdit} me={home.me} people={home.people} boards={[]} title="Tasks & Projects" areas={TEAM_AREAS} initialCard={deep} />
             : board ? <BoardView key={board.id} board={board} canEdit me={home.me} people={home.people} title={board.name} areas={board.areas}
-                boards={[home.personal, ...home.shared].filter(Boolean) as Board[]} initialCard={initialCard}
+                boards={[home.personal, ...home.shared].filter(Boolean) as Board[]} initialCard={deep}
                 onSettings={board.owner_email === home.me ? () => setModal(board.kind === 'personal' ? 'setup' : 'settings') : undefined}
                 onLeave={board.kind === 'shared' && board.owner_email !== home.me ? async () => { const r = await send('/api/boards', { action: 'remove', id: board.id }); if (!r.ok) { setErr(r.error || 'Could not leave.'); return } setSel({ kind: 'me' }); loadHome() } : undefined}
                 feed={board.kind === 'personal' && home.agents ? <FeedPanel onOpen={() => { setSel({ kind: 'agents' }); try { const u = new URL(window.location.href); u.searchParams.set('view', 'feed'); window.history.replaceState(null, '', u.toString()) } catch { /* fine */ } }} /> : null} />

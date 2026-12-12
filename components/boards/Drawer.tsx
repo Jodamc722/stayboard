@@ -13,7 +13,7 @@ import { MediaSection } from './Media'
 export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, areas, people, me, onClose, onSave, onDelete, onMoved, onError, reload, onMedia }: {
   c: Card; team: boolean; board?: Board; boards: Board[]; canEdit: boolean; canToggle: boolean; lanes: Lane[]; areas: Area[]; people: Person[]; me: string
   onClose: () => void; onSave: (p: Partial<Card>) => void; onDelete: () => void; onMoved: () => void; onError: (s: string) => void; reload: () => void
-  onMedia: (m: Media[]) => void
+  onMedia: (m: Media[] | ((prev: Media[]) => Media[])) => void
 }) {
   const [title, setTitle] = useState(c.title)
   const [notes, setNotes] = useState(c.notes)
@@ -29,16 +29,20 @@ export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, area
   const nameOf = (e: string) => people.find(p => p.email === e)?.name || cap(first(e))
 
   // ── title and notes: saved on blur, and on any way out ──────────────────────────────────────
-  const live = useRef({ title, notes, savedTitle: c.title, savedNotes: c.notes, gone: false, onSave })
-  live.current.title = title; live.current.notes = notes; live.current.onSave = onSave
-  const flush = () => {
+  const [property, setProperty] = useState(c.property || '')
+  const live = useRef({ title, notes, property, savedTitle: c.title, savedNotes: c.notes, savedProperty: c.property || '', gone: false, onSave })
+  live.current.title = title; live.current.notes = notes; live.current.property = property; live.current.onSave = onSave
+  /** What was typed and not saved yet, marked saved. */
+  const unsaved = (): Partial<Card> => {
     const l = live.current
-    if (l.gone || ro) return
+    if (l.gone || ro) return {}
     const p: Partial<Card> = {}
     if (l.title.trim() && l.title.trim() !== l.savedTitle) { p.title = l.title.trim(); l.savedTitle = p.title }
     if (l.notes !== l.savedNotes) { p.notes = l.notes; l.savedNotes = l.notes }
-    if (Object.keys(p).length) l.onSave(p)
+    if (team && l.property !== l.savedProperty) { p.property = l.property; l.savedProperty = l.property }
+    return p
   }
+  const flush = () => { const p = unsaved(); if (Object.keys(p).length) live.current.onSave(p) }
   // Closing by Back, by the shade, by Escape: the drawer unmounts, and what was typed is saved on the way out.
   useEffect(() => () => flush(), []) // eslint-disable-line react-hooks/exhaustive-deps
   const close = () => { flush(); onClose() }
@@ -61,8 +65,9 @@ export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, area
     else onSave({ links: c.links.filter(l => l.id !== id) })
   }
   const move = async (to: string) => {
-    flush()
-    const r = await send('/api/boards/cards', { action: 'set', board: board!.id, id: c.id, moveTo: to })
+    // The unsaved title and notes ride with the move, in one request: two would race and the edit could be lost.
+    const r = await send('/api/boards/cards', { action: 'set', board: board!.id, id: c.id, ...unsaved(), moveTo: to })
+    live.current.gone = true
     if (!r.ok) onError(r.error || 'Could not move.')
     onMoved()
   }
@@ -152,7 +157,7 @@ export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, area
           {team ? (
             <Field label="Property">
               {ro ? <Plain>{c.property || 'None'}</Plain>
-                : <input defaultValue={c.property || ''} onBlur={e => e.target.value !== (c.property || '') && onSave({ property: e.target.value })} className={FIELD} aria-label="Property" />}
+                : <input value={property} onChange={e => setProperty(e.target.value)} onBlur={flush} className={FIELD} aria-label="Property" />}
             </Field>
           ) : null}
 
@@ -209,7 +214,7 @@ export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, area
             ) : null}
           </Field>
 
-          {!team && boards.length > 1 && canEdit ? (
+          {!team && boards.length > 1 && canEdit && !c.source ? (
             <Field label={<span className="inline-flex items-center gap-1"><ArrowRightLeft className="w-3 h-3" />Move to another board</span>}>
               <div className="flex flex-wrap gap-1.5">{boards.filter(b => b.id !== board?.id).map(b => <button type="button" key={b.id} className={CHIP} onClick={() => move(b.id)}>{b.kind === 'personal' ? 'My board' : b.name}</button>)}</div>
             </Field>

@@ -11,7 +11,7 @@ import { uploadMedia, removeMedia, sortFile } from './upload'
 type Up = { key: string; name: string; pct: number }
 
 export function MediaSection({ board, card, media, canEdit, onMedia }: {
-  board: string; card: string; media: Media[]; canEdit: boolean; onMedia: (m: Media[]) => void
+  board: string; card: string; media: Media[]; canEdit: boolean; onMedia: (m: Media[] | ((prev: Media[]) => Media[])) => void
 }) {
   const [ups, setUps] = useState<Up[]>([])
   const [errs, setErrs] = useState<string[]>([])
@@ -43,7 +43,8 @@ export function MediaSection({ board, card, media, canEdit, onMedia }: {
   const drop = async (m: Media) => {
     setSure('')
     onMedia(media.filter(x => x.id !== m.id))
-    try { onMedia(await removeMedia(board, card, m.id)) } catch (e: any) { onMedia(media); setErrs([String(e?.message || e)]) }
+    // On failure put it back into the list as it is now: an upload may have landed meanwhile.
+    try { onMedia(await removeMedia(board, card, m.id)) } catch (e: any) { onMedia(prev => (prev.some(x => x.id === m.id) ? prev : [...prev, m])); setErrs([String(e?.message || e)]) }
   }
 
   return (

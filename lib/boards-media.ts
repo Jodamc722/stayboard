@@ -82,7 +82,9 @@ export async function removeMedia(b: Board, cardId: string, id: string): Promise
 export async function mediaLink(b: Board, cardId: string, path: string): Promise<string | null> {
   const card = await cardOn(b, cardId)
   if (!card || !card.media.some(m => m.path === path || m.thumb === path)) return null
-  const { data, error } = await supabaseAdmin().storage.from(MEDIA_BUCKET).createSignedUrl(path, SIGNED_SECONDS)
+  // A video gets an hour: the player asks for more of the file as it plays and seeks.
+  const ttl = /\.(mp4|mov|m4v|webm)$/.test(path) ? 3600 : SIGNED_SECONDS
+  const { data, error } = await supabaseAdmin().storage.from(MEDIA_BUCKET).createSignedUrl(path, ttl)
   return error || !data?.signedUrl ? null : data.signedUrl
 }
 
