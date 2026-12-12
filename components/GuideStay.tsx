@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from 'react'
 import StayLogo from '@/components/StayLogo'
 import { Wifi, MapPin, MessageSquare, Phone, KeyRound, IdCard, LogOut, Copy, Check, Car, CreditCard, Waves, Trash2, Shirt, Snowflake, Flame, Umbrella, ShoppingBasket, Info, AlarmSmoke, Users } from 'lucide-react'
 import { guideData } from '@/components/GuideMobile'
-import { guestName, guestSubtitle, normTime, goodToKnow, rulesShort, gettingIn, beforeArrive, checkoutList, nearby, clean, safeHttps, beforeIcon, photoSet } from '@/lib/guide-stay-rules'
+import { stayHeading, normTime, goodToKnow, rulesShort, gettingIn, beforeArrive, checkoutList, nearby, clean, safeHttps, beforeIcon, photoSet } from '@/lib/guide-stay-rules'
 
 const NAVY = '#0A175F', BTN = '#07185F', DEEP = '#080F3B', INK = '#142143', SAND = '#FBF7F4', SLATE = '#6D7480', LINE = '#E6E2DA', DISC = '#EEF0F7', GREY = '#C7C9D7'
 const tel = (v: any) => String(v || '').replace(/[^\d+]/g, '')
@@ -104,7 +104,7 @@ const CSS = `
 export function GuideStay({ gb }: { gb: any }) {
   const d = useMemo(() => guideData(gb), [gb])
   const s = d.s
-  const name = guestName(gb), sub = guestSubtitle(gb, d.subtitle)
+  const { name, sub } = stayHeading(gb, d.subtitle)
   const ph = useMemo(() => photoSet(s), [s])
   const cover = ph.cover
   const checkIn = normTime(d.checkIn), checkOut = normTime(d.checkOut)

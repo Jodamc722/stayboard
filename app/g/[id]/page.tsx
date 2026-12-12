@@ -17,13 +17,13 @@ import { maskGuideDeep, guestSafeBook, CODES_NOTE } from '@/lib/guidebook-codes'
 async function withListing(gb: any): Promise<any> {
   let l: any = null
   if (gb?.listing_id) {
-    try { const { data } = await supabaseAdmin().from('guesty_listings').select('id, nickname, title, building, unit, lat:raw->address->>lat, lng:raw->address->>lng').eq('id', gb.listing_id).limit(1); l = (data || [])[0] || null } catch { /* the book alone */ }
+    try { const { data } = await supabaseAdmin().from('guesty_listings').select('id, nickname, title, building, unit, address_city, lat:raw->address->>lat, lng:raw->address->>lng').eq('id', gb.listing_id).limit(1); l = (data || [])[0] || null } catch { /* the book alone */ }
   }
   const bg = buildingGuideFor([l?.nickname, l?.building, gb?.listing_name, gb?.title].filter(Boolean).join(' '))
   // The building's beach line only when it is written for guests (staff notes say "confirm…").
   const beach = bg && bg.recs.beach && !/confirm/i.test(bg.recs.beach) ? bg.recs.beach : ''
   const lat = Number(l?.lat), lng = Number(l?.lng)
-  return { ...gb, _unit: guestUnitFull(l), _unitName: guestUnitName(l), _unitNo: guestUnitNo(l), _beach: beach, _building: l?.building || '', _nickname: l?.nickname || '',
+  return { ...gb, _unit: guestUnitFull(l), _unitName: guestUnitName(l), _unitNo: guestUnitNo(l), _beach: beach, _building: l?.building || '', _nickname: l?.nickname || '', _city: l?.address_city || '', _unitField: l?.unit || '',
     _geo: isFinite(lat) && isFinite(lng) && (lat || lng) ? { lat, lng } : null }
 }
 

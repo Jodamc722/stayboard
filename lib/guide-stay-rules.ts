@@ -49,6 +49,36 @@ export function guestSubtitle(gb: any, fallback?: string): string {
   return f ? f.toLowerCase().replace(/(^|[\s·/-])([a-z])/g, (_m, a, b) => a + b.toUpperCase()) : ''
 }
 
+// ── Hero heading (Mia 12-11): the building's display name, never a street number or a lower-cased slug ──
+const TYPE_WORD = /^(stu|studio|suite|loft|ph|penthouse|\d*b(r|d)?|\d+br)$/i
+const hasLetter = (x: string) => /[A-Za-z]/.test(x)
+/** "17WEST", "Lucerne" (from "101/2 Lucerne - STU" when Guesty's building is just "101"), "Arya" ("Arya 1002"). */
+export function stayBuilding(gb: any): string {
+  const b = clean(gb?._building), nick = clean(gb?._nickname)
+  if (hasLetter(b)) return b.split(/\s+/).filter(w => !/^\d+[A-Za-z]?$/.test(w)).join(' ') || b
+  const words = nick.replace(/\s+-\s+/g, ' ').split(/\s+/).filter(w => /^[A-Za-z][A-Za-z'&.]{2,}$/.test(w) && !TYPE_WORD.test(w))
+  return words.join(' ') || b
+}
+/** "502", "2" (Lucerne "101/2"), "1418/1", "" (Oasis). Guesty's unit field first, else the number in the nickname. */
+export function stayUnit(gb: any): string {
+  const b = clean(gb?._building), nick = clean(gb?._nickname).replace(/\s+-\s+.*$/, '')
+  if (b && !hasLetter(b)) { const m = nick.match(new RegExp('^' + b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[/-]\\s*(\\w+)')); if (m) return m[1] }
+  const m = nick.match(/(?:^|\s)(\d{1,5}[A-Za-z]?(?:[/-]\d{1,3})?)(?:\s|$)/)
+  if (m) return m[1]
+  const u = clean(gb?._unitField).split(/\s+/)[0] || ''
+  return /^\d{1,5}[A-Za-z]?$/.test(u) ? u : ''
+}
+/** The hero: "Welcome to <name>" and "Unit 2 · Lake Worth Beach". The book's own guestName/guestSubtitle win. */
+export function stayHeading(gb: any, fallbackSub?: string): { name: string; sub: string } {
+  const s = gb?.sections || {}
+  const name = clean(s.guestName) || stayBuilding(gb) || 'Your stay'
+  const own = clean(s.guestSubtitle)
+  if (own) return { name, sub: own }
+  const unit = stayUnit(gb), city = clean(gb?._city)
+  const sub = [unit ? 'Unit ' + unit : '', city].filter(Boolean).join(' · ')
+  return { name, sub: sub || guestSubtitle(gb, fallbackSub) }
+}
+
 // ── Photos (Jon 12-11: "show the unit's photos"; Lucy + Mia rules) ──
 export type PhotoMeta = { url: string; category?: string; coverWorthy?: boolean; hasText?: boolean; overlayText?: boolean; sceneText?: boolean; showsLock?: boolean; collage?: boolean; quality?: number }
 /**
@@ -83,17 +113,21 @@ export function photoSet(s: any): { cover: string | null; strip: string[]; rows:
   const rest = worthy.filter(p => p.url !== cover)
   const seen = new Set<string>(), first: PhotoMeta[] = [], again: PhotoMeta[] = []
   for (const p of rest) { const c = p.category || 'other'; if (seen.has(c)) again.push(p); else { seen.add(c); first.push(p) } }
-  let strip = first.concat(again).slice(0, 6).map(p => p.url)
+  let strip = first.concat(again).slice(0, 7).map(p => p.url)
+  // Mia 12-11: never a plain navy hero above a strip of photos. With no cover, the first strip photo becomes it.
+  let hero = cover
+  if (!hero && strip.length) { hero = strip[0]; strip = strip.slice(1) }
+  strip = strip.slice(0, 6)
   if (strip.length < 3) strip = []
   const rows: Record<string, string> = {}
   for (const [key, cats] of Object.entries(ROW_PHOTO)) {
     for (const c of cats) { const hit = best(meta.filter(p => p.category === c))[0]; if (hit) { rows[key] = hit.url; break } }
   }
   const ext = best(meta.filter(p => p.category === 'exterior'))
-  const entry = (ext.find(p => p.url !== cover) || ext[0] || null)?.url || null
+  const entry = (ext.find(p => p.url !== hero) || ext[0] || null)?.url || null
   // Any other photo a section names (Getting in steps): https, CSS-safe, and not one the tags block (Vic 12-11).
   const allow = (u: unknown): string | null => { const v = safeHttps(u); return v && !bad.has(v) && !bad.has(String(u)) ? v : null }
-  return { cover, strip, rows, entry, allow }
+  return { cover: hero, strip, rows, entry, allow }
 }
 
 export type Row = { key: string; label: string; text: string; map?: string }
