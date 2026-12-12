@@ -33,12 +33,13 @@ export const GL_MAX_BLOCK_DAYS = 400
 const GL_TEXT = /^[A-Za-z0-9 .,#'&+\/-]+$/
 /** Same nickname, ignoring case and spacing: the duplicate check. */
 export const glNickKey = (n: string) => String(n || '').toLowerCase().replace(/\s+/g, ' ').trim()
-/** The Guesty POST /listings body. Always tagged onboarding; never channels, prices or photos. */
+/** The Guesty POST /listings body. Always tagged onboarding; never channels, prices or photos. Active (Breezeway imports it) but
+ *  isListed false, so no booking site lists it while the calendar is still being closed (Vic); listing it is part of launch. */
 export function glBody(a: GlArgs) {
   const full = `${a.street}${a.unit ? ' ' + a.unit : ''}, ${a.city}, ${a.state} ${a.zipcode}, ${a.country}`
   return { nickname: a.nickname, title: a.title, propertyType: a.propertyType, roomType: 'Entire home/apt', accommodates: a.accommodates, bedrooms: a.bedrooms, bathrooms: a.bathrooms,
     address: { full, street: a.street, ...(a.unit ? { apt: a.unit } : {}), city: a.city, state: a.state, zipcode: a.zipcode, country: a.country },
-    timezone: 'America/New_York', tags: Array.from(new Set(['onboarding', ...a.tags])), active: true, isListed: true }
+    timezone: 'America/New_York', tags: Array.from(new Set(['onboarding', ...a.tags])), active: true, isListed: false }
 }
 /** blockUntil must be after today and at most GL_MAX_BLOCK_DAYS out (`today` in Eastern). */
 export function glBlockRefusal(blockUntil: string, today: string): string | null {
