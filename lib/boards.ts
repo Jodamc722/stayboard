@@ -19,9 +19,11 @@ import { modelPairFor } from './ai-models'
 import { budgetBlock } from './ai-budget'
 import { maskCodeNearDigits } from './eve/redact'
 import { syncAgentDesk, agentCardChanged } from './boards-agents'
+import { getMoneyPeople, moneyAllowedFor, purgeMoney, scanSlack, syncMoney, syncSlack, syncWork, type SlackScan } from './boards-sources'
+import { sourceOfKey, withMoneyRule, MONEY_PREFIX } from './boards-sources-rules'
 import {
   DEFAULT_NAME, DEFAULT_SETTINGS, GMAIL_QUERY, SUMMARY_PROMPT, bucketOf, canManage, canSee, cardsFromThreads, cleanAreas, cleanCardLinks,
-  cleanMembers, cleanSettings, cleanSubs, cleanSummary, inSweepHours, isAgentCard, rolloverPatch, sortCards,
+  cleanMembers, cleanSettings, cleanSubs, cleanSummary, inSweepHours, rolloverPatch, sortCards,
   type Area, type BoardSettings, type Bucket, type CardLink, type Sub,
 } from './boards-rules'
 
@@ -147,10 +149,12 @@ export async function removeShared(email: string, id: string): Promise<{ ok: tru
 // ── Cards ───────────────────────────────────────────────────────────────────────────────────────
 
 /** Open cards, and what was finished in the last 60 days. */
-export async function listCards(boardId: string): Promise<Card[]> {
+export async function listCards(boardId: string, opts: { hideMoney?: boolean } = {}): Promise<Card[]> {
   const since = new Date(Date.now() - 60 * 86400_000).toISOString()
   const r = await supabaseAdmin().from('board_cards').select(CARD_COLS).eq('board_id', boardId).or(`done.eq.false,done_at.gte.${since}`).limit(1000) // deliberate cap: one person's board; 1,000 open and recent cards is far past usable
-  return sortCards(((check(r as any) as any[]) || []).map(rowToCard))
+  const cards = ((check(r as any) as any[]) || []).map(rowToCard)
+  // Revenue App cards only for a reader on the money list, and never on a shared board (lib/boards-sources-rules).
+  return sortCards(opts.hideMoney ? cards.filter(c => !str(c.thread_id).startsWith(MONEY_PREFIX)) : cards)
 }
 
 export type CardInput = { title?: any; notes?: any; bucket?: any; area?: any; due?: any; assignees?: any; links?: any; subs?: any; summary?: any; src?: any; sort?: any }
@@ -197,6 +201,8 @@ export async function setCard(email: string, b: Board, id: string, p: CardInput 
   if (p.moveTo !== undefined && str(p.moveTo) !== b.id) {
     const to = await boardFor(str(p.moveTo), email)
     if (!to) return { error: 'You cannot move a card to that board.' }
+    // Revenue App figures stay on the board of the person on the money list: never onto a shared board.
+    if (to.kind === 'shared' && sourceOfKey(cur.thread_id) === 'money') return { error: 'Revenue App cards stay on My board: they carry money figures.' }
     upd.board_id = to.id
     if (!to.areas.some(a => a.id === (upd.area ?? cur.area))) upd.area = null
     if (to.kind !== 'shared') upd.assignees = []
@@ -289,12 +295,12 @@ async function importMail(b: Board, token: string): Promise<{ made: number } | {
 }
 
 /** A fresh Claude line for each open email card whose thread moved since its last line. */
-async function summarize(b: Board, token: string, cards: Card[]): Promise<number> {
+async function summarize(b: Board, token: string, cards: Card[], moneyOk: boolean): Promise<number> {
   const key = process.env.ANTHROPIC_API_KEY
   if (!key) return 0
   const sb = supabaseAdmin()
   let done = 0
-  for (const c of cards.filter(x => !x.done && x.thread_id && !isAgentCard(x.thread_id))) {
+  for (const c of cards.filter(x => !x.done && x.thread_id && sourceOfKey(x.thread_id) === 'gmail')) {
     if (done >= 8) break
     const t = await gmailGet(token, '/threads/' + encodeURIComponent(str(c.thread_id)) + '?format=full')
     if (!t.ok) continue
@@ -308,7 +314,7 @@ async function summarize(b: Board, token: string, cards: Card[]): Promise<number
     }).join('\n\n')
     const content = maskCodeNearDigits('Card: ' + c.title + '\n\nThread (newest last):\n' + thread)
     const { model, fallback } = await modelPairFor('boards-summary')
-    const r = await anthropicMessages(key, { model, max_tokens: 300, system: SUMMARY_PROMPT, messages: [{ role: 'user', content }] }, fallback, 'boards-summary')
+    const r = await anthropicMessages(key, { model, max_tokens: 300, system: withMoneyRule(SUMMARY_PROMPT, moneyOk), messages: [{ role: 'user', content }] }, fallback, 'boards-summary')
     if (!r.ok) continue
     const line = cleanSummary(maskCodeNearDigits(textOf(r.data)))
     if (!line) continue
@@ -318,14 +324,17 @@ async function summarize(b: Board, token: string, cards: Card[]): Promise<number
   return done
 }
 
-export type SweepResult = { board: string; rolled: number; made: number; briefed: number; mail?: string }
+export type SweepResult = { board: string; rolled: number; made: number; briefed: number; mail?: string; sources?: Record<string, string> }
+/** What one sweep shares across boards: one Slack scan, one read of the money switch. */
+export type SweepCtx = { slack?: Promise<SlackScan>; people?: Promise<string[]> }
 
 /** One board's run. `force` runs outside the 7–7 window (the "Check now" button). */
-export async function sweepBoard(b: Board, opts: { force?: boolean } = {}): Promise<SweepResult> {
+export async function sweepBoard(b: Board, opts: { force?: boolean; ctx?: SweepCtx } = {}): Promise<SweepResult> {
   const out: SweepResult = { board: b.id, rolled: 0, made: 0, briefed: 0 }
   if (!opts.force && !inSweepHours(new Date())) return out
   const sb = supabaseAdmin()
   const today = todayET()
+  const ctx = opts.ctx || {}
   let cards = await listCards(b.id)
   if (b.settings.rollover) {
     for (const c of cards) {
@@ -337,21 +346,42 @@ export async function sweepBoard(b: Board, opts: { force?: boolean } = {}): Prom
   }
   // Your agents: what the Agent desk needs from you, as From Claude cards (owner of the desk only).
   try { const a = await syncAgentDesk(b); out.made += a.made } catch { /* the desk never stops the sweep */ }
-  if (b.kind === 'personal' && b.settings.gmail) {
+  if (b.kind !== 'personal') return out
+  const patch: Partial<BoardSettings> = {}
+  let touched = false
+  // The sources (lib/boards-sources): each reads only, each fails on its own without stopping the others.
+  const status: Record<string, string> = {}
+  ctx.people = ctx.people || getMoneyPeople()
+  const people = await ctx.people
+  // Off the money list: no money card stays on this board, whether the source is on or not.
+  if (!b.settings.money && !(await moneyAllowedFor(b.owner_email, people))) { try { await purgeMoney(b.id) } catch { /* next run */ } }
+  if (b.settings.slack) {
+    try { ctx.slack = ctx.slack || scanSlack(); const r = await syncSlack(b, await ctx.slack, people); out.made += r.made; status.slack = r.status } catch (e: any) { status.slack = 'Slack could not be read: ' + str(e?.message || e).slice(0, 120) }
+  }
+  if (b.settings.work) {
+    try { const r = await syncWork(b); out.made += r.made; status.work = r.status } catch (e: any) { status.work = 'Lighthouse work could not be read: ' + str(e?.message || e).slice(0, 120) }
+  }
+  if (b.settings.money) {
+    try { const r = await syncMoney(b, people); out.made += r.made; status.money = r.status } catch (e: any) { status.money = 'The Revenue App could not be read: ' + str(e?.message || e).slice(0, 120) }
+  }
+  if (Object.keys(status).length) { patch.sourceStatus = status; out.sources = status; touched = true }
+  if (b.settings.gmail) {
     const m = await mailFor(b.owner_email)
-    let status = 'ok'
-    if (!m.ok) status = m.why
+    let st = 'ok'
+    if (!m.ok) st = m.why
     else {
       const r = await importMail(b, m.token)
-      if ('why' in r) { status = r.why; if (r.status === 403) forgetToken(b.owner_email) }
+      if ('why' in r) { st = r.why; if (r.status === 403) forgetToken(b.owner_email) }
       else {
-        out.made = r.made
-        if (b.settings.summaries) { cards = await listCards(b.id); out.briefed = await summarize(b, m.token, cards).catch(() => 0) }
+        out.made += r.made
+        if (b.settings.summaries) { cards = await listCards(b.id); out.briefed = await summarize(b, m.token, cards, await moneyAllowedFor(b.owner_email, people)).catch(() => 0) }
       }
     }
-    out.mail = status
-    await sb.from('boards').update({ settings: { ...b.settings, gmailStatus: status, lastSweepAt: nowIso() } }).eq('id', b.id)
+    out.mail = st
+    patch.gmailStatus = st
+    touched = true
   }
+  if (touched) await sb.from('boards').update({ settings: { ...b.settings, ...patch, lastSweepAt: nowIso() } }).eq('id', b.id)
   return out
 }
 
@@ -360,11 +390,12 @@ export async function sweepAll(): Promise<{ boards: number; rolled: number; made
   const { data, error } = await supabaseAdmin().from('boards').select(BOARD_COLS).order('kind').limit(200)
   if (error) { if (notReady(error)) return { boards: 0, rolled: 0, made: 0, briefed: 0 }; throw new Error(error.message) }
   const t = { boards: 0, rolled: 0, made: 0, briefed: 0 }
+  const ctx: SweepCtx = {}  // one Slack scan and one read of the money switch for every board in this run
   for (const row of (data || []) as any[]) {
     const b = rowToBoard(row)
     if (!b.settings.setupDone) continue
     try {
-      const r = await sweepBoard(b)
+      const r = await sweepBoard(b, { ctx })
       t.boards++; t.rolled += r.rolled; t.made += r.made; t.briefed += r.briefed
     } catch (e) { console.error('boards sweep: board ' + b.id + ' failed', str((e as any)?.message || e).slice(0, 200)) }
   }
