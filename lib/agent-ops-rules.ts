@@ -21,7 +21,7 @@ export type CleanArgs =
   | { op: 'guidebook_retag'; bookId: string }
   | { op: 'bz_task'; homeId: number; department: BzDept; name: string; description: string; scheduledDate: string; priority: BzPriority; assigneeIds: number[]; dueDate?: string }
   | { op: 'guesty_listing_create' } & GlArgs
-  | { op: 'guesty_listing_set'; listingId: string; isListed: boolean }
+  | { op: 'guesty_listing_set'; listingId: string; patch: GlPatch }
   | { op: 'onboard_link_listing'; code: string; listingId: string; unit: string; replace: boolean }
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
@@ -45,6 +45,16 @@ export function glBody(a: GlArgs) {
     address: { full, street: a.street, ...(a.unit ? { apt: a.unit } : {}), city: a.city, state: a.state, zipcode: a.zipcode, country: a.country },
     ...(a.basePrice ? { prices: { basePrice: a.basePrice, currency: 'USD' } } : {}),
     timezone: 'America/New_York', tags: Array.from(new Set(['onboarding', ...a.tags])), active: true, isListed: false }
+}
+/** The fields guesty_listing_set may change on an onboarding listing. Never channels, prices, photos or the calendar. */
+export type GlPatch = { isListed?: boolean; bedrooms?: number; bathrooms?: number; accommodates?: number
+  address?: { full: string; street: string; apt?: string; city: string; state: string; zipcode: string; country: string } }
+/** Does Guesty's copy now show every patched field? Returns the fields that still differ. */
+export function glPatchMismatch(p: GlPatch, l: any): string[] {
+  const out: string[] = []
+  for (const k of ['isListed', 'bedrooms', 'bathrooms', 'accommodates'] as const) if (p[k] !== undefined && l?.[k] !== p[k]) out.push(k)
+  if (p.address && String(l?.address?.street || '') !== p.address.street) out.push('address')
+  return out
 }
 /** Which unit of an onboarding record gets the listing, and what was there before. Pure: the runner saves. */
 export function linkUnit(r: { attach?: { listingId?: string }; home?: { listingId?: string } | null; more?: { uid?: string; listingId?: string }[] }, unit: string, listingId: string, replace: boolean):
@@ -160,12 +170,27 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       return { ok: true, args: { op, homeId, department, name, description, scheduledDate, priority, assigneeIds, ...(dueDate ? { dueDate } : {}) } }
     }
     case 'guesty_listing_set': {
-      // Jon 2026-12-12: list an onboarding listing so it shows on his Guesty calendar. Only isListed changes; the
-      // runner refuses any listing not tagged onboarding, and never touches channels, prices or the calendar.
+      // Jon 2026-12-12: list an onboarding listing (on his calendar), and fix its size/address. Guesty ignored bedrooms
+      // and bathrooms on create (Lola's gate scan), so they are set here. The runner refuses any listing not tagged
+      // onboarding and never touches channels, prices, photos or the calendar.
       const listingId = s(o.listingId)
       if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
-      if (typeof o.isListed !== 'boolean') return { ok: false, error: 'isListed must be true or false' }
-      return { ok: true, args: { op, listingId, isListed: o.isListed } }
+      const num = (x: any) => (typeof x === 'number' ? x : Number(s(x) || NaN))
+      const patch: GlPatch = {}
+      if (o.isListed !== undefined) { if (typeof o.isListed !== 'boolean') return { ok: false, error: 'isListed must be true or false' }; patch.isListed = o.isListed }
+      if (o.bedrooms !== undefined) { const v = num(o.bedrooms); if (!Number.isInteger(v) || v < 0 || v > 20) return { ok: false, error: 'bedrooms must be a whole number 0-20' }; patch.bedrooms = v }
+      if (o.bathrooms !== undefined) { const v = num(o.bathrooms); if (!Number.isFinite(v) || v < 0 || v > 20 || (v * 2) % 1 !== 0) return { ok: false, error: 'bathrooms must be 0-20 in halves' }; patch.bathrooms = v }
+      if (o.accommodates !== undefined) { const v = num(o.accommodates); if (!Number.isInteger(v) || v < 1 || v > 30) return { ok: false, error: 'accommodates must be a whole number 1-30' }; patch.accommodates = v }
+      if (o.address !== undefined) {
+        const ad = o.address && typeof o.address === 'object' ? o.address : {}
+        const street = s(ad.street), apt = s(ad.unit ?? ad.apt), city = s(ad.city), state = s(ad.state), zipcode = s(ad.zipcode ?? ad.zip), country = s(ad.country) || 'United States'
+        for (const [k, v, max] of [['street', street, 100], ['city', city, 60], ['state', state, 40], ['country', country, 60]] as const) if (!v || v.length > max || !GL_TEXT.test(v)) return { ok: false, error: `address ${k} is missing, too long, or has unusual characters` }
+        if (apt && (apt.length > 30 || !GL_TEXT.test(apt))) return { ok: false, error: 'address unit is too long or has unusual characters' }
+        if (!/^\d{5}(-\d{4})?$/.test(zipcode)) return { ok: false, error: 'address zipcode must be a US zip' }
+        patch.address = { full: `${street}${apt ? ' ' + apt : ''}, ${city}, ${state} ${zipcode}, ${country}`, street, ...(apt ? { apt } : {}), city, state, zipcode, country }
+      }
+      if (!Object.keys(patch).length) return { ok: false, error: 'nothing to change: give isListed, bedrooms, bathrooms, accommodates or address' }
+      return { ok: true, args: { op, listingId, patch } }
     }
     case 'onboard_link_listing': {
       // Jon 2026-12-12 "connect to lighthouse": put a Guesty listing id on an onboarding record's unit.
