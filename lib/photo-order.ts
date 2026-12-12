@@ -382,7 +382,10 @@ export const SPACE_LABEL: Record<SpaceType, string> = { special: 'the view', ame
 const SPACE_BONUS: Record<SpaceType, number> = { special: 14, amenity: 11, bedroom: 12, living: 10, kitchen: 9, outdoor: 7, bath: -8, other: 0 }
 // A plain exterior is held back the same way: it says "a building", not "this home" (THE CLICK).
 const plainExterior = (p: PhotoFacts) => p.category === 'exterior' && !/ocean|bay|water|pool|beach|rooftop/.test(p.sellingPoints.join(' ') + ' ' + rk(p.subject))
-const featureBath = (p: PhotoFacts) => p.quality >= 80 && (p.heroWorthy || /soaking-tub|freestanding|spa-bath/.test(p.sellingPoints.join(' ')))
+// A bathroom is in the five only when it is super nice (Jon, 2026-12-12: "don't want bathroom unless it's
+// super nice, amenities etc"): hero-grade AND a feature a guest books for. An ordinary bathroom never
+// takes a seat, even when the unit is short on photos; it waits for the tour.
+const featureBath = (p: PhotoFacts) => p.quality >= 85 && /soaking-tub|freestanding|spa-bath|rain-shower|walk-in-shower|double-vanity|jacuzzi|jetted|ocean-view|bay-view|view/.test(p.sellingPoints.join(' '))
 /** What a photo is worth in positions 2–5 on its own — before diversity. */
 export function showcaseScore(p: PhotoFacts): number {
   if (p.kind !== 'property' || p.duplicateOf) return 0
@@ -401,7 +404,8 @@ export function showcaseScore(p: PhotoFacts): number {
 //      beat the gym), never a near-duplicate;
 //   3. at most ONE shared/building shot in the five, counting the cover (pool, rooftop, lobby, exterior,
 //      an area/beach shot);
-//   4. only then a plain kitchen/kitchenette or an ordinary bathroom, so a unit short on photos still fills.
+//   4. only then a plain kitchen/kitchenette, so a unit short on photos still fills.
+// An ordinary bathroom never takes a seat (Jon, 2026-12-12) — only a super-nice one (see featureBath).
 export const MAX_SHARED_IN_FIVE = 1
 /** A shot of the building or the area rather than this unit. */
 export function isSharedShot(p: PhotoFacts): boolean {
@@ -424,6 +428,7 @@ export function pickShowcase(pool: PhotoFacts[], taken: PhotoFacts[], seats: num
   const twinOfChosen = (p: PhotoFacts) => chosen.some(c => (p.hash && c.hash && sameShot(p.hash, c.hash)) || p.duplicateOf === c._id || c.duplicateOf === p._id)
   const tierOf = (p: PhotoFacts): number => {
     if (isSharedShot(p)) return shared >= MAX_SHARED_IN_FIVE ? 5 : 3
+    if (spaceType(p, studio) === 'bath' && !featureBath(p)) return 5
     if (waitsForTour(p, studio)) return 4
     return rooms.has(rk(p.room)) ? 2 : 1
   }
