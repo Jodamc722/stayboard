@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -21,6 +21,8 @@ export type CleanArgs =
   | { op: 'guidebook_retag'; bookId: string }
   | { op: 'bz_task'; homeId: number; department: BzDept; name: string; description: string; scheduledDate: string; priority: BzPriority; assigneeIds: number[]; dueDate?: string }
   | { op: 'guesty_listing_create' } & GlArgs
+  | { op: 'guesty_listing_set'; listingId: string; isListed: boolean }
+  | { op: 'onboard_link_listing'; code: string; listingId: string; unit: string; replace: boolean }
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
  *  Breezeway imports it, no channels, no price, and the calendar is closed from today to blockUntil so nothing can
@@ -43,6 +45,17 @@ export function glBody(a: GlArgs) {
     address: { full, street: a.street, ...(a.unit ? { apt: a.unit } : {}), city: a.city, state: a.state, zipcode: a.zipcode, country: a.country },
     ...(a.basePrice ? { prices: { basePrice: a.basePrice, currency: 'USD' } } : {}),
     timezone: 'America/New_York', tags: Array.from(new Set(['onboarding', ...a.tags])), active: true, isListed: false }
+}
+/** Which unit of an onboarding record gets the listing, and what was there before. Pure: the runner saves. */
+export function linkUnit(r: { attach?: { listingId?: string }; home?: { listingId?: string } | null; more?: { uid?: string; listingId?: string }[] }, unit: string, listingId: string, replace: boolean):
+  { ok: true; was: string } | { ok: false; error: string } {
+  const target: any = unit === 'main' ? r.home : (r.more || []).find(h => h.uid === unit)
+  if (!target) return { ok: false, error: unit === 'main' ? 'record has no first unit' : 'no unit with that uid' }
+  const was = String((unit === 'main' ? (target.listingId || r.attach?.listingId) : target.listingId) || '')
+  if (was && was !== listingId && !replace) return { ok: false, error: 'unit already has a different listing; queue with replace to change it' }
+  target.listingId = listingId
+  if (unit === 'main' && r.attach) r.attach.listingId = listingId
+  return { ok: true, was }
 }
 /** blockUntil must be after today and at most GL_MAX_BLOCK_DAYS out (`today` in Eastern). */
 export function glBlockRefusal(blockUntil: string, today: string): string | null {
@@ -144,6 +157,23 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       const assigneeIds = ids.map((x: any) => Number(x))
       if (assigneeIds.length > 3 || assigneeIds.some((x: number) => !Number.isInteger(x) || x <= 0)) return { ok: false, error: 'assigneeIds must be up to 3 Breezeway person ids' }
       return { ok: true, args: { op, homeId, department, name, description, scheduledDate, priority, assigneeIds, ...(dueDate ? { dueDate } : {}) } }
+    }
+    case 'guesty_listing_set': {
+      // Jon 2026-12-12: list an onboarding listing so it shows on his Guesty calendar. Only isListed changes; the
+      // runner refuses any listing not tagged onboarding, and never touches channels, prices or the calendar.
+      const listingId = s(o.listingId)
+      if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
+      if (typeof o.isListed !== 'boolean') return { ok: false, error: 'isListed must be true or false' }
+      return { ok: true, args: { op, listingId, isListed: o.isListed } }
+    }
+    case 'onboard_link_listing': {
+      // Jon 2026-12-12 "connect to lighthouse": put a Guesty listing id on an onboarding record's unit.
+      // unit = 'main' (the first unit + attach.listingId) or the uid of one of the owner's other units.
+      const code = s(o.code), listingId = s(o.listingId), unit = s(o.unit) || 'main'
+      if (!/^[a-f0-9]{14}$/.test(code)) return { ok: false, error: 'code must be an onboarding code' }
+      if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
+      if (unit !== 'main' && !/^[a-z0-9]{4,12}$/.test(unit)) return { ok: false, error: "unit must be 'main' or a unit uid" }
+      return { ok: true, args: { op, code, listingId, unit, replace: o.replace === true } }
     }
     case 'guesty_listing_create': {
       const nickname = s(o.nickname), title = s(o.title) || nickname, street = s(o.street), unit = s(o.unit), city = s(o.city)
