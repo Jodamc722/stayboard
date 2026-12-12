@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -18,6 +18,7 @@ export type CleanArgs =
   | { op: 'slack_join'; channel: string }
   | { op: 'garden_status'; room: string; from: string; to: string }
   | { op: 'garden_member'; email: string; gardenRole: string; name: string }
+  | { op: 'guidebook_retag'; bookId: string }
 
 const ID = /^[A-Za-z0-9_-]{6,64}$/
 /** garden_roles keys (lib/garden people). */
@@ -79,6 +80,12 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (AGENT_GARDEN_ROLES.indexOf(gardenRole) < 0) return { ok: false, error: `gardenRole must be one of ${AGENT_GARDEN_ROLES.join(', ')}` }
       if (name.length > 80 || /[<>]/.test(name)) return { ok: false, error: 'name is over 80 characters or has < >' }
       return { ok: true, args: { op, email, gardenRole, name } }
+    }
+    case 'guidebook_retag': {
+      // Re-tag one book's photos with the split text tags (Lucy 12-11). Only sections._photoMeta changes; the words never do.
+      const bookId = s(o.bookId).toLowerCase()
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(bookId)) return { ok: false, error: 'bookId must be a guidebook uuid' }
+      return { ok: true, args: { op, bookId } }
     }
   }
   return { ok: false, error: `unknown op "${op}"` }

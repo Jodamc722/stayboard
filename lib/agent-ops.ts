@@ -6,6 +6,7 @@
 //   garden_reconcile  → lib/garden/calendar-link reconcileRoom (its own dry mode)
 //   garden_status     → lib/garden/calendar-link readRoom (read-only: nights, reservations and blocks on one room)
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
+//   guidebook_retag   → lib/guidebook-photo-tags tagPhotos on one book's photos; live replaces sections._photoMeta only (dry: tags, writes nothing)
 // Each row is claimed (queued → running) before it runs, so two runs can never take the same row, and it is never
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
@@ -88,6 +89,28 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const L = await import('@/lib/garden/calendar-link')
     const r: any = await L.readRoom(a.room, a.from, a.to)
     return { status: 'done', result: trim({ readOnly: true, room: r.room, nights: r.nights, blocks: r.blocks }) }
+  }
+  if (a.op === 'guidebook_retag') {
+    const { data: gb } = await db.from('guidebooks').select('id,sections').eq('id', a.bookId).maybeSingle()
+    if (!gb) return { status: 'failed', result: { error: 'no such guidebook' } }
+    const old: any[] = Array.isArray((gb as any).sections?._photoMeta) ? (gb as any).sections._photoMeta : []
+    const pool = Array.from(new Set(old.map(p => String(p?.url || '')).filter(u => /^https:\/\//i.test(u)))).slice(0, 20)
+    if (!pool.length) return { status: 'failed', result: { error: 'book has no tagged photos to re-tag' } }
+    const { tagPhotos } = await import('@/lib/guidebook-photo-tags')
+    const { blocksPhoto } = await import('@/lib/guide-stay-rules')
+    const fresh = await tagPhotos(pool)
+    if (!fresh.some(p => p.category !== 'other' || p.quality !== 3 || p.coverWorthy)) return { status: 'failed', result: { error: 'the tagger returned nothing (no key or the model failed); nothing written' } }
+    // keep an appliance label the old pass read when the new one has none
+    const oldBy = new Map(old.map(p => [String(p?.url || ''), p]))
+    const meta = fresh.map(p => (p.label ? p : { ...p, label: String(oldBy.get(p.url)?.label || '').slice(0, 60) }))
+    const summary = { photos: pool.length, blockedBefore: old.filter(p => blocksPhoto(p)).length, blockedAfter: meta.filter(p => blocksPhoto(p)).length, overlayText: meta.filter(p => p.overlayText).length, sceneText: meta.filter(p => p.sceneText).length, showsLock: meta.filter(p => p.showsLock).length, coverWorthy: meta.filter(p => p.coverWorthy && !blocksPhoto(p)).length }
+    if (row.dry) return { status: 'done', result: { dry: true, ...summary } }
+    // Re-read right before the write so an edit made while the tagger ran is kept; only _photoMeta is replaced.
+    const { data: now } = await db.from('guidebooks').select('sections').eq('id', a.bookId).maybeSingle()
+    const sections = { ...(((now as any)?.sections) || {}), _photoMeta: meta }
+    const { error } = await db.from('guidebooks').update({ sections }).eq('id', a.bookId)
+    if (error) return { status: 'failed', result: { error: error.message.slice(0, 200) } }
+    return { status: 'done', result: summary }
   }
   if (a.op === 'slack_join') {
     const { slackGet, slackApi } = await import('@/lib/slack')

@@ -49,19 +49,32 @@ export function guestSubtitle(gb: any, fallback?: string): string {
 }
 
 // ── Photos (Jon 12-11: "show the unit's photos"; Lucy + Mia rules) ──
-export type PhotoMeta = { url: string; category?: string; coverWorthy?: boolean; hasText?: boolean; collage?: boolean; quality?: number }
-const okPhoto = (p: any): p is PhotoMeta => !!p && typeof p.url === 'string' && /^https:\/\//i.test(p.url) && !p.hasText && !p.collage
+export type PhotoMeta = { url: string; category?: string; coverWorthy?: boolean; hasText?: boolean; overlayText?: boolean; sceneText?: boolean; showsLock?: boolean; collage?: boolean; quality?: number }
+/**
+ * PHOTO TEXT TAGS (Lucy + Lola 12-11: the old hasText tag fired on wall art and signs, so Oasis lost most of its photos).
+ * overlayText = text laid OVER the photo (captions, watermarks, banners, badges, screenshots): blocks it.
+ * sceneText = text that is part of the room (wall art, a sign, a book spine): allowed.
+ * showsLock = a keypad, lockbox, key safe or any visible code: ALWAYS blocks (Vic).
+ * collage always blocks. Books tagged before the split have only hasText, which still blocks until they are re-tagged.
+ */
+export function blocksPhoto(p: any): boolean {
+  if (!p || typeof p !== 'object') return true
+  if (p.collage === true || p.showsLock === true) return true
+  if (typeof p.overlayText === 'boolean') return p.overlayText
+  return p.hasText === true
+}
+const okPhoto = (p: any): p is PhotoMeta => !!p && typeof p.url === 'string' && /^https:\/\//i.test(p.url) && !blocksPhoto(p)
 /** Row key → photo categories that may illustrate it. */
 export const ROW_PHOTO: Record<string, string[]> = { pool: ['pool'], beach: ['beach'], laundry: ['laundry', 'appliance', 'kitchen'], parking: ['exterior'] }
 /**
  * cover: the assigned cover unless it has text or is a collage, else the best cover-worthy photo.
  * strip: up to 6 more cover-worthy photos (best first, one per category before repeats); empty if fewer than 3.
  * rows: one thumbnail per Good-to-know row whose category matches. entry: an exterior photo for Getting in step 1.
- * Never a photo with hasText or collage.
+ * Never a photo that blocksPhoto refuses (overlay text, a lock or code, a collage).
  */
 export function photoSet(s: any): { cover: string | null; strip: string[]; rows: Record<string, string>; entry: string | null } {
   const meta: PhotoMeta[] = (Array.isArray(s?._photoMeta) ? s._photoMeta : []).filter(okPhoto)
-  const bad = new Set((Array.isArray(s?._photoMeta) ? s._photoMeta : []).filter((p: any) => p && typeof p.url === 'string' && (p.hasText || p.collage)).map((p: any) => p.url))
+  const bad = new Set((Array.isArray(s?._photoMeta) ? s._photoMeta : []).filter((p: any) => p && typeof p.url === 'string' && blocksPhoto(p)).map((p: any) => p.url))
   const best = (xs: PhotoMeta[]) => xs.slice().sort((a, b) => (b.quality || 0) - (a.quality || 0))
   const assigned = typeof s?._photoAssign?.cover === 'string' && /^https:\/\//i.test(s._photoAssign.cover) && !bad.has(s._photoAssign.cover) ? s._photoAssign.cover : null
   const worthy = best(meta.filter(p => p.coverWorthy))
