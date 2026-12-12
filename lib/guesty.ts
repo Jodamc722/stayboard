@@ -303,7 +303,7 @@ function mapReservation(r: any) {
 
 // (parseListing moved to lib/parse-listing.ts so the Listings page can re-parse client-side)
 
-function mapListing(l: any) {
+export function mapListing(l: any) {
   const addr = l.address || {}
   const tags = Array.isArray(l.tags) ? l.tags : []
   const { building, unit, room_type } = parseListing(l.nickname, l.title)

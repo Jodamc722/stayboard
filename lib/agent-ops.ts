@@ -8,12 +8,14 @@
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 //   guidebook_retag   → lib/guidebook-photo-tags tagPhotos on one book's photos; live replaces sections._photoMeta only (dry: tags, writes nothing)
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
+//   guesty_listing_set → Guesty PUT /listings/{id} { isListed }, onboarding-tagged listings only (dry: reads it, writes nothing)
+//   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_create → Guesty POST /listings (active, no channels) + calendar closed to blockUntil (dry: duplicate check + body, creates nothing)
 // Each row is claimed (queued → running) before it runs, so two runs can never take the same row, and it is never
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -143,6 +145,36 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: 'agent-op-task', target: String(a.homeId), detail: { taskId: id, name: a.name, via: by, status: r.status } }).catch(() => {})
     if (!id) return { status: r.status >= 500 || !r.status ? 'unknown' : 'failed', result: { httpStatus: r.status, error: String(r.text || '').slice(0, 200) } }
     return { status: 'done', result: { taskId: id, home: (home as any).name, reused: r.reused ? true : undefined } }
+  }
+  if (a.op === 'guesty_listing_set') {
+    const { guestyGet, guestyWrite, mapListing } = await import('@/lib/guesty')
+    const l: any = await guestyGet('/listings/' + a.listingId)
+    if (!l?._id) return { status: 'failed', result: { error: 'no such Guesty listing' } }
+    if (!(Array.isArray(l.tags) && l.tags.includes('onboarding'))) return { status: 'refused', result: { error: 'only listings tagged onboarding can be changed here' } }
+    if (l.isListed === a.isListed) return { status: 'done', result: { unchanged: true, nickname: l.nickname, isListed: l.isListed } }
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, from: !!l.isListed, to: a.isListed } }
+    await guestyWrite('/listings/' + a.listingId, { isListed: a.isListed }, 'PUT')
+    const now: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
+    if (now?._id) await db.from('guesty_listings').upsert([mapListing(now)], { onConflict: 'id' })
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listed', target: a.listingId, detail: { isListed: a.isListed, via: by } }).catch(() => {})
+    return { status: now?.isListed === a.isListed ? 'done' : 'unknown', result: { nickname: l.nickname, isListed: now?.isListed ?? null, active: now?.active ?? null } }
+  }
+  if (a.op === 'onboard_link_listing') {
+    const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')
+    const r: any = await readRecord(a.code)
+    if (!r) return { status: 'failed', result: { error: 'no such onboarding code' } }
+    const { guestyGet, mapListing } = await import('@/lib/guesty')
+    const l: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
+    if (!l?._id) return { status: 'failed', result: { error: 'no such Guesty listing' } }
+    const m = linkUnit(r, a.unit, a.listingId, a.replace)
+    if (!m.ok) return { status: 'refused', result: { error: m.error } }
+    if (row.dry) return { status: 'done', result: { dry: true, unit: a.unit, nickname: l.nickname, was: m.was || null } }
+    // Pull the listing into the mirror now so the record's links resolve without waiting for the catalog sync.
+    await db.from('guesty_listings').upsert([mapListing(l)], { onConflict: 'id' })
+    const w = await saveRecord(r, by)
+    if (!w.ok) return { status: 'failed', result: { error: 'could not save the record: ' + (w.error || '') } }
+    await logAdmin({ email: String(row.approved_by || ''), area: 'owner-onboarding', action: 'link-listing', target: a.code, detail: { unit: a.unit, listingId: a.listingId, was: m.was || null, via: by } }).catch(() => {})
+    return { status: 'done', result: { unit: a.unit, nickname: l.nickname, was: m.was || null } }
   }
   if (a.op === 'guesty_listing_create') {
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
