@@ -52,8 +52,9 @@ export const FEATURES: Feature[] = [
   // owner + admin out of the box AND can be switched on for one more role from the Roles grid
   // without a deploy. Migration 045 seeds admin=full and every other role=off.
   { key: 'eve',           label: 'Eve',               path: '/eve', group: 'Eve' },
-  // Agent desk (Jon, 2026-12-09): owner only, the page and API check the owner email themselves.
-  { key: 'agents',        label: 'Agent desk',        path: '/agents', group: 'Eve' },
+  // Agent desk (Jon, 2026-12-09): owner only, the page and API check the owner email themselves. Since 2026-12-11 it is the
+  // Agents board on My Boards (/agents redirects to /boards?b=agents); the key stays so no stored permission moves.
+  { key: 'agents',        label: 'Agent desk (on My Boards)', path: '/agents', group: 'My Boards' },
   // Learning (Learning PR 2, 2026-12-10): proposed rules, live rules and the scoreboard. Follows Eve until a role sets it
   // (LEVEL_FALLBACK); the page and its API also require Jon or a teacher (lib/eve/learning-tab learnerOf).
   { key: 'learning',      label: 'Learning',          path: '/learning', group: 'Eve' },

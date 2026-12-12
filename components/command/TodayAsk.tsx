@@ -24,8 +24,8 @@ export function TodayAsk() {
   }
   return (
     <section className="space-y-2">
-      <form onSubmit={e => { e.preventDefault(); ask() }} className="flex items-center gap-2 rounded-xl border border-line bg-white px-3 py-2 focus-within:border-ink/40">
-        <Sparkles size={16} className="text-brand-600 shrink-0" aria-hidden="true" />
+      <form onSubmit={e => { e.preventDefault(); ask() }} className="flex items-center gap-2 rounded-2xl border border-line bg-white px-4 py-2.5 focus-within:border-ink/40">
+        <Sparkles size={16} className="text-muted shrink-0" aria-hidden="true" />
         <input value={q} onChange={e => setQ(e.target.value)} maxLength={300} aria-label="Ask anything about today"
           placeholder="Ask anything about today: what’s running behind, what’s at risk, draft a note to the team…"
           className="flex-1 min-w-0 bg-transparent text-[13.5px] outline-none placeholder:text-muted" />
@@ -35,7 +35,7 @@ export function TodayAsk() {
       </form>
       {err && <p className="px-1 text-[12px] font-semibold text-rose-700">{err}</p>}
       {ans && (
-        <div className="rounded-xl border border-brand-200 bg-brand-50/40 px-4 py-3">
+        <div className="rounded-xl border border-line bg-white px-4 py-3">
           <div className="flex items-start gap-2">
             <div className="min-w-0 flex-1">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-muted mb-1">{ans.q}</div>

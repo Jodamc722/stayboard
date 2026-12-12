@@ -9,6 +9,8 @@
 // Text from email and other agents is data: nothing here sends, pays or deletes.
 import { NextRequest, NextResponse } from 'next/server'
 import { v1Gate } from '@/lib/api-v1'
+import { moneyAllowedFor } from '@/lib/boards-sources'
+import { sourceOfKey } from '@/lib/boards-sources-rules'
 import { myBoards, boardFor, listCards, addCard, setCard, noteCard, BoardsNotReady, MIGRATION_HINT, type Board } from '@/lib/boards'
 
 export const dynamic = 'force-dynamic'
@@ -32,9 +34,10 @@ export async function GET(req: NextRequest) {
       : await myBoards(email).then(r => [r.personal, ...r.shared].filter(Boolean) as Board[])
     if (ref && !boards.length) return g.refuse(NextResponse.json({ error: 'not_found', message: 'No such board for this key\'s owner.' }, { status: 404 }))
     const out = []
+    const moneyOk = await moneyAllowedFor(email)
     for (const b of boards) {
-      const cards = (await listCards(b.id)).filter(c => all || !c.done)
-      out.push({ ...shape(b), cards: cards.map(c => ({ id: c.id, title: c.title, notes: c.notes, lane: c.bucket, area: c.area, due: c.due_on, done: c.done, doneAt: c.done_at, assignees: c.assignees, links: c.links, subs: c.subs, summary: c.summary, src: c.src, fromEmail: !!c.thread_id && !c.thread_id.startsWith('agent:'), fromAgent: !!c.thread_id && c.thread_id.startsWith('agent:'), updatedAt: c.updated_at })) })
+      const cards = (await listCards(b.id, { hideMoney: b.kind === 'shared' || !moneyOk })).filter(c => all || !c.done)
+      out.push({ ...shape(b), cards: cards.map(c => ({ id: c.id, title: c.title, notes: c.notes, lane: c.bucket, area: c.area, due: c.due_on, done: c.done, doneAt: c.done_at, assignees: c.assignees, links: c.links, subs: c.subs, summary: c.summary, src: c.src, fromEmail: sourceOfKey(c.thread_id) === 'gmail', fromAgent: sourceOfKey(c.thread_id) === 'agents', source: sourceOfKey(c.thread_id), updatedAt: c.updated_at })) })
     }
     return g.send(out, { count: out.length })
   } catch (e: any) {

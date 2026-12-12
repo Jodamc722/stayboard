@@ -12,25 +12,40 @@
 //     subtasks, links, the Claude line from its email, people on a shared board.
 //   · SETUP IS SHORT: name the board, name your areas, turn on starred email and roll-over. All of it changes later
 //     in the gear.
+//   · SOURCES (Jon, 2026-12-11: "when people set up their boards, it should be AI integrated and connected to their stuff,
+//     their Slack, their email"): Email, Slack, Lighthouse work and the Revenue App, each a plain on/off, read only. Claude
+//     suggests the areas (and which sources fit) from the person's role. The rules are in lib/boards-sources-rules.
+//   · AGENTS (Jon, 2026-12-11: "the agent desk and my board should combine"): for the owner (read-everything sees it, view
+//     only) the rail has Agents, the whole agent desk (tasks, statuses, feed, the agent list), and My board shows the latest
+//     feed under the lanes. /agents redirects here.
+//   · THE MONEY LIST (Jon, 2026-12-11: "nobody gets it except Eric, Bethany and Jon"): in the owner's My board gear,
+//     "Money data on boards", the people whose boards may show Revenue App figures. Everyone else's never do.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import Link from 'next/link'
-import { Plus, Check, X, Settings, Mail, Search, Trash2, Link2, ExternalLink, Loader2, Users, Lock, RefreshCw, Sparkles, ListChecks, ArrowRightLeft } from 'lucide-react'
+import { Plus, Check, X, Settings, Mail, Search, Trash2, Link2, ExternalLink, Loader2, Users, Lock, RefreshCw, Sparkles, ListChecks, ArrowRightLeft, Bot, MessageSquare, Wrench, DollarSign, ArrowUpRight } from 'lucide-react'
 import { LeanHead, Pill, Tag, type Tone } from '@/components/lean'
 import { BUCKETS, TEAM_LANES, AREA_COLORS, type Area, type BoardSettings } from '@/lib/boards-rules'
+import { SOURCES, SLACK_EMOJI_CHOICES, sourceOfKey, type SourceKey } from '@/lib/boards-sources-rules'
+import { DESK_AGENTS, type FeedEvent } from '@/lib/agent-desk'
+import { AgentDeskView } from '@/components/AgentDeskView'
 import { LANES as TEAM_KINDS, ADD_LANES as TEAM_ADD_KINDS, cleanLink, linkLabel } from '@/lib/board-rules'
 
 type Sub = { id: string; title: string; done: boolean; due: string | null }
 type CLink = { id: string; label: string; url: string }
 type Board = { id: string; kind: 'personal' | 'shared'; name: string; owner_email: string; members: string[]; areas: Area[]; settings: BoardSettings }
 type Person = { email: string; name: string }
-type Home = { me: string; personal: Board | null; shared: Board[]; team: { canEdit: boolean } | null; people: Person[]; googleConnected: boolean }
+type Home = {
+  me: string; personal: Board | null; shared: Board[]; team: { canEdit: boolean } | null; people: Person[]; googleConnected: boolean
+  agents: { canEdit: boolean } | null; money: { allowed: boolean; canSet: boolean; people: string[] }
+}
 /** One card, whichever board it is on. Tasks & Projects rows are mapped into this shape (fromTeam). */
 type Card = {
   id: string; title: string; notes: string; lane: string; area: string | null; due: string | null; due0: string | null; done: boolean; doneAt: string | null
   assignees: string[]; links: CLink[]; subs: Sub[]; summary: string | null; src: string | null; fromEmail: boolean
+  source?: SourceKey | 'agents' | null
   property?: string | null; comments?: number; photos?: number; auto?: boolean
 }
-type Sel = { kind: 'me' } | { kind: 'team' } | { kind: 'shared'; id: string }
+type Sel = { kind: 'me' } | { kind: 'team' } | { kind: 'agents' } | { kind: 'shared'; id: string }
 
 const TEAM_AREAS: Area[] = TEAM_KINDS.map((k, i) => ({ id: k, name: k, color: (['sky', 'violet', 'amber', 'slate', 'rose'] as const)[i] || 'slate' }))
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
@@ -79,7 +94,7 @@ function fromMine(c: any): Card {
   return {
     id: String(c.id), title: String(c.title || ''), notes: String(c.notes || ''), lane: String(c.bucket || 'inbox'), area: c.area || null,
     due: c.due_on || null, due0: c.due0 || null, done: !!c.done, doneAt: c.done_at || null, assignees: c.assignees || [], links: c.links || [], subs: c.subs || [],
-    summary: c.summary || null, src: c.src || null, fromEmail: !!c.thread_id && !String(c.thread_id).startsWith('agent:'),
+    summary: c.summary || null, src: c.src || null, fromEmail: sourceOfKey(c.thread_id) === 'gmail', source: sourceOfKey(c.thread_id),
   }
 }
 
@@ -87,7 +102,7 @@ function fromMine(c: any): Card {
 export function Boards({ initial, initialCard }: { initial: string | null; initialCard: string | null }) {
   const [home, setHome] = useState<Home | null>(null)
   const [err, setErr] = useState('')
-  const [sel, setSel] = useState<Sel>(initial === 'team' ? { kind: 'team' } : initial && initial !== 'me' ? { kind: 'shared', id: initial } : { kind: 'me' })
+  const [sel, setSel] = useState<Sel>(initial === 'team' ? { kind: 'team' } : initial === 'agents' ? { kind: 'agents' } : initial && initial !== 'me' ? { kind: 'shared', id: initial } : { kind: 'me' })
   const [modal, setModal] = useState<null | 'setup' | 'settings' | 'new'>(null)
 
   const loadHome = useCallback(async () => {
@@ -100,9 +115,9 @@ export function Boards({ initial, initialCard }: { initial: string | null; initi
 
   // Keep the address in step, so a board can be bookmarked or sent.
   useEffect(() => {
-    const b = sel.kind === 'me' ? 'me' : sel.kind === 'team' ? 'team' : sel.id
+    const b = sel.kind === 'shared' ? sel.id : sel.kind
     const u = new URL(window.location.href)
-    if (u.searchParams.get('b') !== b) { u.searchParams.set('b', b); u.searchParams.delete('card'); window.history.replaceState(null, '', u.toString()) }
+    if (u.searchParams.get('b') !== b) { u.searchParams.set('b', b); u.searchParams.delete('card'); if (b !== 'agents') u.searchParams.delete('view'); window.history.replaceState(null, '', u.toString()) }
   }, [sel])
 
   if (err && !home) return <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-[13px] text-rose-700">{err}</div>
@@ -116,15 +131,17 @@ export function Boards({ initial, initialCard }: { initial: string | null; initi
       {err ? <div className="lg:hidden rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12.5px] text-rose-700">{err}</div> : null}
       <Rail home={home} sel={sel} onPick={setSel} onNew={() => setModal('new')} />
       <div className="min-w-0 flex-1">
-        {isTeam && home.team ? <BoardView key="team" team canEdit={home.team.canEdit} me={home.me} people={home.people} boards={[]} title="Tasks & Projects" areas={TEAM_AREAS} initialCard={initialCard} />
+        {sel.kind === 'agents' ? (home.agents ? <AgentDeskView key="agents" embedded canEdit={home.agents.canEdit} /> : <div className="rounded-xl border border-line bg-white p-6 text-[13px] text-muted">The agent desk is the owner’s.</div>)
+          : isTeam && home.team ? <BoardView key="team" team canEdit={home.team.canEdit} me={home.me} people={home.people} boards={[]} title="Tasks & Projects" areas={TEAM_AREAS} initialCard={initialCard} />
           : board ? <BoardView key={board.id} board={board} canEdit me={home.me} people={home.people} title={board.name} areas={board.areas}
               boards={[home.personal, ...home.shared].filter(Boolean) as Board[]} initialCard={initialCard}
               onSettings={board.owner_email === home.me ? () => setModal(board.kind === 'personal' ? 'setup' : 'settings') : undefined}
-              onLeave={board.kind === 'shared' && board.owner_email !== home.me ? async () => { const r = await send('/api/boards', { action: 'remove', id: board.id }); if (!r.ok) { setErr(r.error || 'Could not leave.'); return } setSel({ kind: 'me' }); loadHome() } : undefined} />
+              onLeave={board.kind === 'shared' && board.owner_email !== home.me ? async () => { const r = await send('/api/boards', { action: 'remove', id: board.id }); if (!r.ok) { setErr(r.error || 'Could not leave.'); return } setSel({ kind: 'me' }); loadHome() } : undefined}
+              feed={board.kind === 'personal' && home.agents ? <FeedPanel onOpen={() => { setSel({ kind: 'agents' }); try { const u = new URL(window.location.href); u.searchParams.set('view', 'feed'); window.history.replaceState(null, '', u.toString()) } catch { /* fine */ } }} /> : null} />
             : sel.kind === 'me' ? <div className="rounded-xl border border-line bg-white p-6 text-[13px] text-muted">Set up My board to start. <button className="underline text-ink font-semibold" onClick={() => setModal('setup')}>Set it up</button></div>
               : <div className="rounded-xl border border-line bg-white p-6 text-[13px] text-muted">That board is not shared with you.</div>}
       </div>
-      {modal === 'setup' ? <SetupModal board={home.personal} googleConnected={home.googleConnected} onClose={() => setModal(null)} onSaved={() => { setModal(null); loadHome() }} /> : null}
+      {modal === 'setup' ? <SetupModal board={home.personal} googleConnected={home.googleConnected} money={home.money} people={home.people} onClose={() => setModal(null)} onSaved={() => { setModal(null); loadHome() }} /> : null}
       {modal === 'settings' && board ? <SharedModal board={board} people={home.people} me={home.me} onClose={() => setModal(null)} onSaved={(gone) => { setModal(null); if (gone) setSel({ kind: 'me' }); loadHome() }} /> : null}
       {modal === 'new' ? <SharedModal board={null} people={home.people} me={home.me} onClose={() => setModal(null)} onSaved={(_, id) => { setModal(null); loadHome().then(() => { if (id) setSel({ kind: 'shared', id }) }) }} /> : null}
     </div>
@@ -140,6 +157,7 @@ function Rail({ home, sel, onPick, onNew }: { home: Home; sel: Sel; onPick: (s: 
     <nav className="lg:w-56 shrink-0">
       <div className={`${STRIP} lg:flex-col lg:items-stretch lg:gap-1`}>
         {row({ kind: 'me' }, home.personal?.name ? 'My board · ' + home.personal.name : 'My board', <Lock className="w-3.5 h-3.5" />, 'me')}
+        {home.agents ? row({ kind: 'agents' }, 'Agents', <Bot className="w-3.5 h-3.5" />, 'agents') : null}
         <div className={`${LABEL} hidden lg:block mt-3 mb-0.5 px-1`}>Shared</div>
         {home.team ? row({ kind: 'team' }, 'Tasks & Projects', <Users className="w-3.5 h-3.5" />, 'team') : null}
         {home.shared.map(b => row({ kind: 'shared', id: b.id }, b.name, <Users className="w-3.5 h-3.5" />, b.id))}
@@ -150,8 +168,8 @@ function Rail({ home, sel, onPick, onNew }: { home: Home; sel: Sel; onPick: (s: 
 }
 
 // ── One board ───────────────────────────────────────────────────────────────────────────────────
-function BoardView({ board, team, canEdit, me, people, title, areas, boards, initialCard, onSettings, onLeave }: {
-  board?: Board; team?: boolean; canEdit: boolean; me: string; people: Person[]; title: string; areas: Area[]; boards: Board[]; initialCard: string | null; onSettings?: () => void; onLeave?: () => void
+function BoardView({ board, team, canEdit, me, people, title, areas, boards, initialCard, onSettings, onLeave, feed }: {
+  board?: Board; team?: boolean; canEdit: boolean; me: string; people: Person[]; title: string; areas: Area[]; boards: Board[]; initialCard: string | null; onSettings?: () => void; onLeave?: () => void; feed?: ReactNode
 }) {
   const [cards, setCards] = useState<Card[] | null>(null)
   const [err, setErr] = useState('')
@@ -223,7 +241,8 @@ function BoardView({ board, team, canEdit, me, people, title, areas, boards, ini
     const r = await send('/api/boards', { action: 'sweep' })
     setBusy('')
     if (!r.ok) { setErr(r.error || 'Could not check.'); return }
-    setErr(r.mail && r.mail !== 'ok' ? r.mail : '')
+    const why = [r.mail && r.mail !== 'ok' ? 'Email: ' + r.mail : '', ...Object.entries(r.sources || {}).filter(([, v]) => !String(v).startsWith('ok')).map(([k, v]) => (SOURCES.find(x => x.key === k)?.label || k) + ': ' + v)].filter(Boolean)
+    setErr(why.join(' · '))
     load()
   }
 
@@ -236,6 +255,8 @@ function BoardView({ board, team, canEdit, me, people, title, areas, boards, ini
   const dueToday = open.filter(c => c.due === t).length
   const openCard = (cards || []).find(c => c.id === openId) || null
   const mail = board?.kind === 'personal' ? board.settings : null
+  const anySource = !!mail && (mail.gmail || mail.slack || mail.work || mail.money)
+  const srcTrouble = mail ? Object.entries(mail.sourceStatus || {}).filter(([k, v]) => (mail as any)[k] && v && !String(v).startsWith('ok')) : []
 
   return (
     <div>
@@ -244,13 +265,14 @@ function BoardView({ board, team, canEdit, me, people, title, areas, boards, ini
         <Pill>{open.length} open</Pill>
         {late ? <Pill tone="rose">{late} late</Pill> : null}
         {dueToday ? <Pill tone="amber">{dueToday} today</Pill> : null}
-        {mail?.gmail ? <button className={BTN} onClick={sweep} disabled={busy === 'sweep'} title="Check starred email and refresh the Claude lines now">{busy === 'sweep' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}Check email</button> : null}
+        {anySource ? <button className={BTN} onClick={sweep} disabled={busy === 'sweep'} title="Check your sources now (email, Slack, Lighthouse work, Revenue App) and refresh the Claude lines">{busy === 'sweep' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}Check now</button> : null}
         {team ? <Link href="/tasks?classic=1" className={BTN} title="The full Tasks & Projects screen: meeting notes into tasks, photos, comments, offline listings">Classic view</Link> : null}
         {onSettings ? <button className={BTN} onClick={onSettings} title="Board settings"><Settings className="w-3.5 h-3.5" /></button> : null}
         {onLeave ? <button className={BTN} onClick={onLeave} title="Take this board off your list. The owner can add you again.">Leave</button> : null}
       </LeanHead>
       {err ? <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12.5px] text-rose-700 flex items-start gap-2"><span className="flex-1">{err}</span><button onClick={() => setErr('')} aria-label="Dismiss"><X className="w-3.5 h-3.5" /></button></div> : null}
       {mail?.gmail && mail.gmailStatus && mail.gmailStatus !== 'ok' ? <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-800">Email: {mail.gmailStatus} <a className="underline font-semibold" href="/api/google/auth?scopes=mail">Connect Gmail</a></div> : null}
+      {srcTrouble.map(([k, v]) => <div key={k} className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-800">{SOURCES.find(x => x.key === k)?.label || k}: {v}</div>)}
 
       {canEdit ? (
         <form onSubmit={e => { e.preventDefault(); add() }} className="flex gap-2 mb-3">
@@ -286,10 +308,39 @@ function BoardView({ board, team, canEdit, me, people, title, areas, boards, ini
           {!shown.length && (showDone || q || area !== 'all') ? <div className="text-[13px] text-muted">Nothing matches.</div> : null}
         </div>
       )}
+      {feed}
 
       {openCard ? <Drawer key={openCard.id} c={openCard} team={!!team} board={board} boards={boards} canEdit={canEdit} lanes={lanes} areas={areas} people={people} me={me}
         onClose={() => setOpenId(null)} onSave={p => save(openCard.id, p)} onDelete={() => remove(openCard.id)} onMoved={() => { setOpenId(null); load() }} onError={setErr} reload={load} /> : null}
     </div>
+  )
+}
+
+const SRC_MARK: Record<string, { icon: ReactNode; label: string }> = {
+  gmail: { icon: <Mail className="w-3 h-3" />, label: 'email' }, slack: { icon: <MessageSquare className="w-3 h-3" />, label: 'slack' },
+  work: { icon: <Wrench className="w-3 h-3" />, label: 'lighthouse' }, money: { icon: <DollarSign className="w-3 h-3" />, label: 'revenue' },
+  agents: { icon: <Bot className="w-3 h-3" />, label: 'agent' },
+}
+
+/** My board's feed panel (owner): the latest from the agent team, one line each; the whole feed is on Agents. */
+function FeedPanel({ onOpen }: { onOpen: () => void }) {
+  const [events, setEvents] = useState<FeedEvent[] | null>(null)
+  useEffect(() => { fetch('/api/agent-desk?view=feed', { cache: 'no-store' }).then(r => r.json()).then(j => setEvents(j?.ok ? (j.events || []).slice(0, 6) : [])).catch(() => setEvents([])) }, [])
+  if (!events || !events.length) return null
+  const who = (k: string | null) => (!k ? 'Team' : DESK_AGENTS.find(a => a.key === k)?.name || k)
+  const when = (iso: string) => { const d = new Date(iso); return new Date().toDateString() === d.toDateString() ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) }
+  return (
+    <section className="mt-5">
+      <div className="flex items-baseline gap-2 mb-1"><h2 className="text-[13px] font-bold text-ink">Agent feed</h2><button onClick={onOpen} className="text-[12px] text-muted hover:text-ink inline-flex items-center gap-0.5">All of it<ArrowUpRight className="w-3 h-3" /></button></div>
+      <div className="rounded-xl border border-line bg-white divide-y divide-line">
+        {events.map(e => (
+          <button key={e.id} onClick={onOpen} className="w-full text-left flex items-baseline gap-2 px-3 py-2 hover:bg-app">
+            <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{e.title}</span>
+            <span className="shrink-0 text-[11.5px] text-muted">{who(e.agent)} · {when(e.at)}</span>
+          </button>
+        ))}
+      </div>
+    </section>
   )
 }
 
@@ -305,7 +356,7 @@ function Row({ c, t, area, me, canToggle, onOpen, onDone }: { c: Card; t: string
         <div className="flex items-center gap-1.5 flex-wrap mt-0.5 text-[11.5px] text-muted">
           {due ? <Tag tone={due.tone}>{due.label}</Tag> : null}
           {area ? <Tag tone={area.color as Tone}>{area.name}</Tag> : null}
-          {c.fromEmail ? <span className="inline-flex items-center gap-0.5"><Mail className="w-3 h-3" />email</span> : null}
+          {c.source && SRC_MARK[c.source] ? <span className="inline-flex items-center gap-0.5">{SRC_MARK[c.source].icon}{SRC_MARK[c.source].label}</span> : null}
           {c.subs.length ? <span className="inline-flex items-center gap-0.5"><ListChecks className="w-3 h-3" />{c.subs.length - subsOpen}/{c.subs.length}</span> : null}
           {c.assignees.length ? <span>{c.assignees.map(e => e === me ? 'you' : cap(first(e))).join(', ')}</span> : null}
           {c.property ? <span>{c.property}</span> : null}
@@ -509,38 +560,96 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   )
 }
 
-function SetupModal({ board, googleConnected, onClose, onSaved }: { board: Board | null; googleConnected: boolean; onClose: () => void; onSaved: () => void }) {
+function SetupModal({ board, googleConnected, money, people, onClose, onSaved }: { board: Board | null; googleConnected: boolean; money: Home['money']; people: Person[]; onClose: () => void; onSaved: () => void }) {
   const first = !board?.settings?.setupDone
   const [name, setName] = useState(board?.name || 'To Do')
   const [areas, setAreas] = useState<Area[]>(board?.areas || [])
   const [gmail, setGmail] = useState(board?.settings?.gmail ?? false)
   const [summaries, setSummaries] = useState(board?.settings?.summaries ?? true)
+  const [slack, setSlack] = useState(board?.settings?.slack ?? false)
+  const [emoji, setEmoji] = useState(board?.settings?.slackEmoji || 'pushpin')
+  const [work, setWork] = useState(board?.settings?.work ?? false)
+  const [moneyOn, setMoneyOn] = useState((board?.settings?.money ?? false) && money.allowed)
   const [rollover, setRollover] = useState(board?.settings?.rollover ?? true)
+  const [moneyPeople, setMoneyPeople] = useState<string[]>(money.people || [])
+  const [who, setWho] = useState('')
   const [busy, setBusy] = useState(false)
+  const [hint, setHint] = useState('')
+  const [suggesting, setSuggesting] = useState(false)
   const [err, setErr] = useState('')
+  // CLAUDE SUGGESTS (from the person's role and the tabs they can open): the areas, and which sources fit. Asked once on a
+  // first setup with no areas yet; the person can take, change or drop any of it.
+  const suggest = useCallback(async () => {
+    setSuggesting(true)
+    const r = await send('/api/boards', { action: 'suggest' })
+    setSuggesting(false)
+    if (!r.ok) { setErr(r.error || 'No suggestion right now.'); return }
+    const got: string[] = Array.isArray(r.areas) ? r.areas : []
+    setAreas(cur => { const out = [...cur]; for (const n of got) if (out.length < 12 && !out.some(x => x.name.toLowerCase() === String(n).toLowerCase())) out.push({ id: '', name: String(n), color: AREA_COLORS[out.length % AREA_COLORS.length] }); return out })
+    const src: string[] = Array.isArray(r.sources) ? r.sources : []
+    if (src.includes('gmail')) setGmail(true)
+    if (src.includes('slack')) setSlack(true)
+    if (src.includes('work')) setWork(true)
+    if (src.includes('money') && money.allowed) setMoneyOn(true)
+    setHint((r.by === 'claude' ? 'Claude: ' : '') + String(r.why || ''))
+  }, [money.allowed])
+  useEffect(() => { if (first && !(board?.areas || []).length) suggest() }, [first, board, suggest])
+  const saveMoneyPeople = async (next: string[]) => {
+    const prev = moneyPeople
+    setMoneyPeople(next)
+    const r = await send('/api/boards', { action: 'money-people', people: next })
+    if (!r.ok) { setMoneyPeople(prev); setErr(r.error || 'Could not save.') } else if (Array.isArray(r.people)) setMoneyPeople(r.people)
+  }
+  const whoMatches = who.trim() ? people.filter(p => !moneyPeople.includes(p.email) && (p.name + ' ' + p.email).toLowerCase().includes(who.trim().toLowerCase())).slice(0, 6) : []
   const save = async (thenConnect: boolean) => {
     setBusy(true)
-    const r = await send('/api/boards', { action: 'setup', name, areas, settings: { gmail, summaries, rollover } })
+    const r = await send('/api/boards', { action: 'setup', name, areas, settings: { gmail, summaries, rollover, slack, slackEmoji: emoji, work, money: moneyOn } })
     setBusy(false)
     if (!r.ok) { setErr(r.error || 'Could not save.'); return }
     if (thenConnect) { window.location.href = '/api/google/auth?scopes=mail'; return }
     onSaved()
   }
   const needConnect = gmail && (!googleConnected || board?.settings?.gmailStatus && board.settings.gmailStatus !== 'ok')
+  const hintOf = (k: SourceKey) => SOURCES.find(x => x.key === k)?.hint || ''
   return (
     <Modal title={first ? 'Set up My board' : 'My board settings'} onClose={onClose}>
-      {first ? <p className="text-[13px] text-muted">Your own to-do board. Only you see it. Four quick choices; change any of them later with the gear.</p> : null}
+      {first ? <p className="text-[13px] text-muted">Your own to-do board. Only you see it. A few quick choices; change any of them later with the gear.</p> : null}
       <div><div className={LABEL + ' mb-1'}>1. Name it</div><input value={name} onChange={e => setName(e.target.value)} className={FIELD} aria-label="Board name" /></div>
-      <div><div className={LABEL + ' mb-1'}>2. Your areas</div><p className="text-[12px] text-muted mb-1.5">The parts of your work and life you want to filter by. Pick some or type your own.</p><AreasEditor value={areas} onChange={setAreas} /></div>
+      <div>
+        <div className="flex items-center justify-between mb-1"><div className={LABEL}>2. Your areas</div>
+          <button type="button" className={CHIP + ' h-7'} onClick={suggest} disabled={suggesting}>{suggesting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}Suggest from my role</button></div>
+        <p className="text-[12px] text-muted mb-1.5">{hint || 'The parts of your work you want to filter by. Pick some or type your own.'}</p>
+        <AreasEditor value={areas} onChange={setAreas} />
+      </div>
       <div className="space-y-2">
-        <div className={LABEL}>3. Email</div>
-        <Toggle on={gmail} onChange={setGmail} label="Starred email becomes cards" hint="Every hour, 7 AM to 7 PM: mail you star (last 30 days) or label TODO lands in Unassigned with a link to the thread. Read only: nothing is sent, starred or archived." />
-        {gmail ? <Toggle on={summaries} onChange={setSummaries} label="Claude line on email cards" hint="When the thread behind a card gets a new message, Claude writes 2–4 sentences on where it stands and whose move it is." /> : null}
+        <div className={LABEL}>3. What becomes a card</div>
+        <p className="text-[12px] text-muted">Read only, every hour 7 AM to 7 PM. Nothing is sent, posted or changed for you.</p>
+        <Toggle on={gmail} onChange={setGmail} label="Email" hint={hintOf('gmail')} />
+        <Toggle on={slack} onChange={setSlack} label="Slack" hint={hintOf('slack')} />
+        {slack ? (
+          <div className="pl-3">
+            <div className="text-[12px] text-muted mb-1">React with this to make a message a card:</div>
+            <div className="flex flex-wrap gap-1.5">{SLACK_EMOJI_CHOICES.map(e => <button type="button" key={e} className={chip(emoji === e)} onClick={() => setEmoji(e)}>:{e}:</button>)}</div>
+          </div>
+        ) : null}
+        <Toggle on={work} onChange={setWork} label="Lighthouse work" hint={hintOf('work')} />
+        {money.allowed ? <Toggle on={moneyOn} onChange={setMoneyOn} label="Revenue App" hint={hintOf('money')} />
+          : <div className="rounded-lg border border-line p-3 text-[12px] text-muted"><span className="font-semibold text-ink">Revenue App</span> · not turned on for you. Jon decides who gets money data.</div>}
+        {gmail || slack ? <Toggle on={summaries} onChange={setSummaries} label="Claude line on email and Slack cards" hint="Claude writes where each one stands and whose move it is. Never a guest name or a door code." /> : null}
       </div>
       <div className="space-y-2">
         <div className={LABEL}>4. Roll-over</div>
         <Toggle on={rollover} onChange={setRollover} label="Unfinished cards move to today" hint="A card past its date moves to today, so nothing goes stale quietly. Its first date is kept." />
       </div>
+      {money.canSet ? (
+        <div className="space-y-1.5 rounded-lg border border-line p-3">
+          <div className={LABEL}>Money data on boards · only you see this</div>
+          <p className="text-[12px] text-muted">Only these people can turn on the Revenue App source. Everyone else’s board never shows revenue, budget or profit, and their Claude lines leave money out. Saved as soon as you tap.</p>
+          <div className="flex flex-wrap gap-1.5">{moneyPeople.map(e => <span key={e} className={CHIP}>{people.find(p => p.email === e)?.name || e}<button type="button" onClick={() => saveMoneyPeople(moneyPeople.filter(x => x !== e))} aria-label={'Remove ' + e}><X className="w-3 h-3" /></button></span>)}</div>
+          <input value={who} onChange={e => setWho(e.target.value)} placeholder="Type a name to add someone" className={FIELD} aria-label="Add a person to the money list" />
+          {whoMatches.length ? <div className="flex flex-wrap gap-1.5">{whoMatches.map(p => <button type="button" key={p.email} className={CHIP} onClick={() => { setWho(''); saveMoneyPeople([...moneyPeople, p.email]) }}><Plus className="w-3 h-3" />{p.name}</button>)}</div> : null}
+        </div>
+      ) : null}
       {err ? <div className="text-[12.5px] text-rose-700">{err}</div> : null}
       <div className="flex gap-2 justify-end">
         {needConnect ? <button className={BTN_DARK} disabled={busy} onClick={() => save(true)}><Mail className="w-3.5 h-3.5" />Save and connect Gmail</button>
