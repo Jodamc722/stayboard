@@ -13,6 +13,7 @@
 //     Booking.com sends them, its scoring sub-scores (rawReview.scoring). Absent fields render nothing.
 import { THEMES, looksNegative, type IntelKind } from './review-themes'
 import { isBookingChannel, isLowReview, ratingDisplay } from './review-scale'
+import { concedesDefect } from './review-concede'
 
 // ── SUB-SCORES ──────────────────────────────────────────────────────────────────────────────────
 
@@ -334,6 +335,7 @@ export function lintReply(text: string, r: { listing_name?: string | null; ratin
   if (hasPhone(t) || EMAIL.test(t) || /https?:\/\/|www\./i.test(t)) out.push({ key: 'contact', label: 'contains a phone, email or link', block: true })
   if (/\b(refund\w*|compensat\w*|reimburs\w*|discount\w*|money back|free night|credit toward)\b/i.test(t)) out.push({ key: 'money', label: 'mentions a refund, discount or compensation', block: true })
   if (/\b(our fault|we failed|we were negligent|we take full responsibility|we are liable|we admit|our mistake|we messed up|we dropped the ball)\b/i.test(t)) out.push({ key: 'fault', label: 'admits fault', block: true })
+  if (concedesDefect(t)) out.push({ key: 'concede', label: 'agrees a defect existed ("you\'re right…")', block: true })
   if (/\b(other guests?|most guests|previous guests?|no other guest|nobody else|other reviews?)\b/i.test(t)) out.push({ key: 'others', label: 'mentions other guests or reviews', block: false })
   if (/\b(you (?:failed|didn'?t|did not|never|should have|were told|ignored|violated|broke)|as (?:we|you were) (?:told|informed)|that is (?:not true|false|incorrect)|actually,|in fact,)\b/i.test(t)) out.push({ key: 'argue', label: 'reads as arguing with the guest', block: false })
   const unit = String(r.listing_name || '').trim()
