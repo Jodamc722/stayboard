@@ -165,8 +165,8 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // ---- TOP PRIORITIES — numbered, labeled, in the order the day breaks -------------------------
   const prio: Line[] = []
   const P = (label: string, tone: 'red' | 'amber' | 'blue' | 'grey', html: string, sub?: string, lineTone: Line['tone'] = 'none') => prio.push({ tone: lineTone, html: `${pill(label, tone)} ${html}`, sub })
-  // One deadline, 10 AM (review 2026-12-11: "before the crew leaves the lot" and "before 10am" disagreed).
-  for (const c of toAssign) P(pick('UNASSIGNED', 'SIN ASIGNAR'), 'red', `<b>${esc(unitShort(c.unit))}</b> — ${t('clean has no one assigned')}${c.sameDayArrival ? ` · ${pick('guest lands', 'el huésped llega')} ${landsAt(c.lid)}` : ''}`, pick('Assign it before 10 AM.', 'Asígnala antes de las 10 AM.'), 'red')
+  // One deadline, 7:45 AM (Jon 2026-12-11 7:17 PM ET: unassigned cleans must be covered by 7:45 AM; was 10 AM).
+  for (const c of toAssign) P(pick('UNASSIGNED', 'SIN ASIGNAR'), 'red', `<b>${esc(unitShort(c.unit))}</b> — ${t('clean has no one assigned')}${c.sameDayArrival ? ` · ${pick('guest lands', 'el huésped llega')} ${landsAt(c.lid)}` : ''}`, pick('Assign it before 7:45 AM.', 'Asígnala antes de las 7:45 AM.'), 'red')
   for (const c of toConfirm) P(pick('GUEST IN UNIT', 'HUÉSPED DENTRO'), 'amber', `<b>${esc(unitShort(c.unit))}</b> — ${pick('clean on the board, no one assigned', 'limpieza en el tablero, sin asignar')} · ${inHouseNote(str(c.lid))}`, pick('Confirm with the guest before assigning.', 'Confirmar con el huésped antes de asignar.'), 'amber')
   if (sameDay.length) {
     const byCleaner: Record<string, string[]> = {}
@@ -263,7 +263,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     return `<tr><td colspan="4" style="padding:10px 0 2px"><table width="100%" cellspacing="0" cellpadding="0"><tr><td bgcolor="#0A175F" style="background:#0A175F;border-radius:6px;padding:7px 10px;font-size:13.5px;color:#fff"><b>${esc(n)}</b> ${chip('#F3EADB', '#142143', `${list.length} ${list.length === 1 ? t('clean') : t('cleans')}`)}${hot ? ' ' + chip('#FEE4E2', '#B42318', `${hot} ${pick('same-day', 'mismo día')}`) : ''}${doneN || sched ? `<span style="font-size:12px;color:#C9CFE6">${doneN ? ` · ${doneN} ${t('done')}` : ''}${sched.replace(/<span style="[^"]*">/, '<span style="color:#FEC84B;font-weight:700">')}</span>` : ''}</td></tr></table></td></tr>`
   }
   const unassignedRows = toAssign.length
-    ? `<tr><td colspan="4" style="padding:6px 0 4px;font-size:13.5px"><b style="${T.red}">${t('NO ONE ASSIGNED')}</b> <span style="${T.muted};font-size:12px">· ${toAssign.length} — ${pick('nobody’s list; assign before 10 AM', 'sin dueño; asignar antes de las 10 AM')}</span></td></tr>` + toAssign.slice().sort(runOrder).map(c => cleanRow(c, null, '')).join('')
+    ? `<tr><td colspan="4" style="padding:6px 0 4px;font-size:13.5px"><b style="${T.red}">${t('NO ONE ASSIGNED')}</b> <span style="${T.muted};font-size:12px">· ${toAssign.length} — ${pick('nobody’s list; assign before 7:45 AM', 'sin dueño; asignar antes de las 7:45 AM')}</span></td></tr>` + toAssign.slice().sort(runOrder).map(c => cleanRow(c, null, '')).join('')
     : ''
   // A clean on a unit whose guest stays past today is its own group, so the headline and this table agree (review 2026-12-11).
   const confirmRows = toConfirm.length
