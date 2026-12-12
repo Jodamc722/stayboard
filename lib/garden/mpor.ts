@@ -23,7 +23,9 @@ export type RoleClass = 'attendant' | 'support' | 'other'
 export type Side = 'garden' | 'botanica'
 export type Scope = 'all' | Side
 /** aliases: the Cloudbeds spellings of this person, from garden_name_aliases (keyed on their Homebase id). */
-export type Punch = { date: string; name: string | null; staffName?: string | null; role: string | null; hours: number | null; open: boolean; aliases?: string[] }
+export type Punch = { date: string; name: string | null; staffName?: string | null; role: string | null; hours: number | null; open: boolean; aliases?: string[]
+  /** $ per hour from Homebase (the punch's own wage rate, else the person's default rate); null = Homebase has none. Never guessed. */
+  rate?: number | null }
 /** A day's stayover due list (garden_hk_daily: in house, not skipped, DND or refused). */
 export type Due = Record<string, number>
 /** Punches under 15 minutes are clock mistakes, not work (Hazel 12-11): left out of the minutes, listed in Data checks. */
@@ -62,6 +64,9 @@ export type MporDay = {
   mporEst: number | null; allMporEst: number | null
 }
 const r1 = (n: number) => Math.round(n * 10) / 10
+const r2 = (n: number) => Math.round(n * 100) / 100
+/** Labor $ shows only when Homebase has a wage rate for at least 90% of the hours behind it (no guessed rates). */
+export const RATED_ENOUGH = 0.9
 export const addDays = (iso: string, n: number) => new Date(Date.parse(iso + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10)
 export function datesBetween(from: string, to: string): string[] { const out: string[] = []; for (let d = from; d <= to && out.length < 400; d = addDays(d, 1)) out.push(d); return out }
 
@@ -204,14 +209,16 @@ const firstLast = (n: string) => { const t = n.split(' '); return t.length > 1 ?
  * only, sorted by name (never ranked). Rooms with no name are counted in the hotel total, never against anyone.
  */
 export function byAttendant(punches: Punch[], cleans: Clean[], from: string, to: string, scope: Scope = 'all') {
-  type Row = { key: string; first: string; minutes: number; rooms: number; departures: number; stayovers: number; other: number; days: Set<string>; contract: boolean }
+  type Row = { key: string; first: string; minutes: number; rooms: number; departures: number; stayovers: number; other: number; days: Set<string>; contract: boolean; cost: number; ratedMin: number }
   const idx = nameIndex(punches)
   const rows: Record<string, Row> = {}
-  const row = (key: string, display: string, contract: boolean) => rows[key] = rows[key] || { key, first: firstName(display), minutes: 0, rooms: 0, departures: 0, stayovers: 0, other: 0, days: new Set(), contract }
+  const row = (key: string, display: string, contract: boolean) => rows[key] = rows[key] || { key, first: firstName(display), minutes: 0, rooms: 0, departures: 0, stayovers: 0, other: 0, days: new Set(), contract, cost: 0, ratedMin: 0 }
   for (const p of punches) {
     if (p.date < from || p.date > to || roleClass(p.role) !== 'attendant' || p.open || isShort(p)) continue
     const key = idx.resolve(p.staffName) || idx.resolve(p.name); if (!key) continue
-    const r = row(key, idx.display[key] || p.name || '', false); r.minutes += Math.max(0, Number(p.hours) || 0) * 60; r.days.add(p.date)
+    const r = row(key, idx.display[key] || p.name || '', false); const mins = Math.max(0, Number(p.hours) || 0) * 60
+    r.minutes += mins; r.days.add(p.date)
+    if (p.rate != null && p.rate > 0) { r.ratedMin += mins; r.cost += (mins / 60) * p.rate }
   }
   const seen = new Set<string>()
   for (const c of cleans) {
@@ -231,6 +238,10 @@ export function byAttendant(punches: Punch[], cleans: Clean[], from: string, to:
     hours: r1(r.minutes / 60), days: r.days.size, rooms: r.rooms, departures: r.departures, stayovers: r.stayovers, other: r.other,
     mpor: scope === 'all' && r.rooms && r.minutes ? r1(r.minutes / r.rooms) : null,
     contract: r.contract,
+    /** Labor $ per room: only when Homebase has a wage rate for (nearly) all of this person's hours. */
+    costPerRoom: scope === 'all' && r.rooms && r.minutes && r.ratedMin >= RATED_ENOUGH * r.minutes ? r2(r.cost / r.rooms) : null,
+    rateKnown: r.minutes > 0 && r.ratedMin >= RATED_ENOUGH * r.minutes,
+    _cost: r.cost, _ratedMin: r.ratedMin, _minutes: r.minutes,
   })).sort((a, b) => a.name.localeCompare(b.name))
 }
 
@@ -250,4 +261,34 @@ export function shortPunches(punches: Punch[], from: string, to: string) {
   return punches.filter(p => isShort(p) && p.date >= from && p.date <= to)
     .map(p => ({ date: p.date, first: firstName(p.staffName || p.name), role: p.role || '', minutes: Math.round(Number(p.hours) * 60) }))
     .sort((a, b) => (a.date < b.date ? 1 : -1))
+}
+
+/**
+ * LABOR $ PER ROOM (Jon 12-12 via Adam: "labor for clean and minutes per clean"). Money: the API sends this only to
+ * logins that may see money (lib/access canSeeMoney). Same rooms and guardrails as MPOR: attendants who clock in,
+ * contract rooms apart, no per-person marks. Costs = hours × Homebase wage rate; a punch with no rate is never priced.
+ *   costPerRoom     attendant $ ÷ rooms by attendants who clocked in; null unless rates cover 90% of attendant hours
+ *   allCostPerRoom  attendant + support $ ÷ rooms not by contract staff; null unless both are 90% covered
+ *   sample          while coverage is short: $ ÷ rooms for the attendants whose hours all have a rate, labelled as a sample
+ */
+export function laborPerRoom(people: ReturnType<typeof byAttendant>, punches: Punch[], from: string, to: string, clockedRooms: number) {
+  const att = people.filter(p => !p.contract)
+  const minutes = att.reduce((a, p) => a + p._minutes, 0), rated = att.reduce((a, p) => a + p._ratedMin, 0), cost = att.reduce((a, p) => a + p._cost, 0)
+  const rooms = att.reduce((a, p) => a + p.rooms, 0)
+  let supMin = 0, supRated = 0, supCost = 0
+  for (const p of punches) {
+    if (p.date < from || p.date > to || roleClass(p.role) !== 'support' || p.open || isShort(p)) continue
+    const m = Math.max(0, Number(p.hours) || 0) * 60; supMin += m
+    if (p.rate != null && p.rate > 0) { supRated += m; supCost += (m / 60) * p.rate }
+  }
+  const coverage = minutes ? rated / minutes : 0, supCoverage = supMin ? supRated / supMin : 1
+  const full = att.filter(p => p.rateKnown && p.rooms > 0)
+  const fRooms = full.reduce((a, p) => a + p.rooms, 0), fCost = full.reduce((a, p) => a + p._cost, 0)
+  const unrated = att.filter(p => p._minutes > 0 && !p.rateKnown).length
+  return {
+    coverage: r2(coverage), supportCoverage: r2(supCoverage), unratedAttendants: unrated, attendants: att.filter(p => p._minutes > 0).length,
+    costPerRoom: coverage >= RATED_ENOUGH && rooms ? r2(cost / rooms) : null,
+    allCostPerRoom: coverage >= RATED_ENOUGH && supCoverage >= RATED_ENOUGH && clockedRooms > 0 ? r2((cost + supCost) / clockedRooms) : null,
+    sample: coverage < RATED_ENOUGH && full.length && fRooms ? { costPerRoom: r2(fCost / fRooms), attendants: full.length, rooms: fRooms } : null,
+  }
 }
