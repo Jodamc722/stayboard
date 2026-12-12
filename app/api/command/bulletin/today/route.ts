@@ -18,6 +18,7 @@ import { pageRows } from '@/lib/db-page'
 import { ratingToStars } from '@/lib/optimize-score'
 import { DOC_BUCKET } from '@/lib/team-portal'
 import { cleanText } from '@/lib/api-v1-text'
+import { noCodes } from '@/lib/briefs/field-recap'
 import { reviewBoard, buildingWord, type ReviewIn } from '@/lib/bulletin-saver'
 import {
   type TaskRow, type UnitDay, cleansToday, byBuilding, winsOf, firstNameIndex, namedIn, topCleaners, cleanQuote, guestFirst,
@@ -118,7 +119,8 @@ async function build(today: string) {
       const fresh = revG.filter(r => r.stars >= 4.8 && r.atMs >= now - 14 * DAY && String(r.content || '').trim().length >= 30).sort((a, b) => b.atMs - a.atMs)
       let quote: { text: string; guest: string; building: string } | null = null
       for (const r of fresh) {
-        const text = String(cleanText(cleanQuote(r.content, 220)) || '')
+        // Vic 12-11: the TV is the widest audience, so the door-code mask too (same as crewClean).
+        const text = noCodes(String(cleanText(cleanQuote(r.content, 220)) || ''))
         if (text) { quote = { text, guest: guestFirst(r.guest_name), building: bld[String(r.listing_id)] || '' }; break }
       }
       reviewScene = { ...board, quote }
