@@ -7,7 +7,9 @@ import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { etDay } from '@/lib/bulletin'
-import { pctOf } from '@/lib/bulletin-saver'
+import { pctOf, normalNight, rateMultiple, bigDatesFrom } from '@/lib/bulletin-saver'
+import { bigDatesBooked, nightStats } from '@/lib/big-dates'
+import { getSetting } from '@/lib/app-settings'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,9 +30,30 @@ export async function GET() {
     }
     const { data: b } = await sb.from('rev_budget_month').select('net_accom').eq('month', month).eq('scope', 'portfolio').eq('version', BUDGET_VERSION).maybeSingle()
     const budget = b && Number.isFinite(Number(b.net_accom)) ? Number(b.net_accom) : null
-    if (!rows) return NextResponse.json({ ok: true, month, booked: null, budget, pct: null }, { headers: { 'cache-control': 'private, no-store' } })
-    return NextResponse.json({ ok: true, month, booked: Math.round(booked), budget: budget == null ? null : Math.round(budget), pct: budget == null ? null : pctOf(booked, budget) }, { headers: { 'cache-control': 'private, no-store' } })
+    const bigDates = await bigDateRates(etDay()).catch(() => null)
+    if (!rows) return NextResponse.json({ ok: true, month, booked: null, budget, pct: null, bigDates }, { headers: { 'cache-control': 'private, no-store' } })
+    return NextResponse.json({ ok: true, month, booked: Math.round(booked), budget: budget == null ? null : Math.round(budget), pct: budget == null ? null : pctOf(booked, budget), bigDates }, { headers: { 'cache-control': 'private, no-store' } })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
+  }
+}
+
+// Big dates, Jon only (spec PR A 2b): the average nightly rate per date, its multiple over a normal weekday night
+// 7+ days out, and the room revenue on the books for those nights. Pace vs last year waits for a year of
+// rev_snapshot_day history (guesty_reservations 2025 createdAt is the migration date, so no pace from there).
+async function bigDateRates(today: string) {
+  const normal = normalNight(today, bigDatesFrom(await getSetting<unknown>('big_dates', null)))
+  const bd = await bigDatesBooked(today, [normal])
+  if (!bd.dates.length) return null
+  const all = Array.from(new Set([normal, ...bd.dates.flatMap(d => d.nights)]))
+  const st = nightStats(bd.resv, all)
+  const normalRate = st.rate[normal] ?? null
+  return {
+    normal: { night: normal, rate: normalRate, pct: pctOf(st.booked[normal] || 0, bd.base) },
+    dates: bd.dates.map(d => {
+      const rated = d.nights.filter(n => st.rate[n] != null)
+      const rate = rated.length ? Math.round(rated.reduce((a, n) => a + (st.rate[n] as number), 0) / rated.length) : null
+      return { start: d.start, rate, multiple: rateMultiple(rate, normalRate), revenue: d.nights.reduce((a, n) => a + (st.rev[n] || 0), 0) }
+    }),
   }
 }

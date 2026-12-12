@@ -10,12 +10,13 @@ export type SaverMode = 'team' | 'leader'
 // have something to say.
 export type SceneKey =
   | 'today' | 'reviews' | 'wins' | 'people' | 'posts'   // everyone
+  | 'bigdates' | 'kpis' | 'everybody'                   // everyone (v2 A2: no dollars; the rates on big dates are Jon only)
   | 'guests' | 'staff' | 'arrivals'                     // leaders only
   | 'forecast'                                          // Jon only (v2, 12-11: "Everyone else should not have that")
 
 /** Scene order. Leaders see the mockup's 1-2-3-4 order; the team sees 1 and 4, then the extras. */
 // v2 (spec /mnt/project-files/screensaver/screensaver-v2-spec.md, PR A): forecast (Jon only) and reviews join.
-export const SCENE_ORDER: SceneKey[] = ['today', 'forecast', 'reviews', 'guests', 'staff', 'wins', 'people', 'posts', 'arrivals']
+export const SCENE_ORDER: SceneKey[] = ['today', 'forecast', 'bigdates', 'kpis', 'reviews', 'guests', 'staff', 'wins', 'people', 'everybody', 'posts', 'arrivals']
 export const LEADER_ONLY: SceneKey[] = ['guests', 'staff', 'arrivals', 'forecast']
 /** Scenes that need the owner's own data. The data comes from an owner-only API, so nobody else ever has it;
  *  this list is the second lock: the scene never shows on the TV, whatever the data says. */
@@ -28,6 +29,7 @@ export const SCENE_LABEL: Record<SceneKey, string> = {
   today: 'Today · Hoy', guests: 'Guests · leaders', staff: 'Who’s working · leaders', wins: 'Wins · Logros',
   people: 'Our people · Nuestro equipo', posts: 'From the leaders', arrivals: 'Arrivals · leaders',
   forecast: 'This month · Jon only', reviews: 'Guest reviews · Reseñas',
+  bigdates: 'Big dates · Fechas clave', kpis: 'This week · Esta semana', everybody: '#everybody',
 }
 
 /** What each scene needs to have something to say. A scene with nothing is skipped, never shown empty. */
@@ -38,6 +40,8 @@ export type SceneData = {
   hasLive: boolean; arrivalsBeforeClean: number; staff: number
   /** v2: the owner-only month read loaded (null/false for everyone else), and the reviews board has a number. */
   hasForecast?: boolean; reviews?: number; monthBirthdays?: number
+  /** v2 A2: big dates with a number, KPI tiles with fresh data, #everybody posts that passed the filter. */
+  bigDates?: number; kpis?: number; everybody?: number
 }
 
 /** The scenes to cycle, in order. Leaders get the live scenes too. "Needs a hand" is never here. */
@@ -52,6 +56,9 @@ export function scenesFor(mode: SaverMode, x: SceneData, opts: { tv?: boolean } 
     arrivals: x.hasToday && x.arrivalsBeforeClean > 0,
     forecast: !!x.hasForecast,
     reviews: (x.reviews || 0) > 0,
+    bigdates: (x.bigDates || 0) > 0,
+    kpis: (x.kpis || 0) >= 2,
+    everybody: (x.everybody || 0) > 0,
   }
   return SCENE_ORDER.filter(k => has[k] && (mode === 'leader' || LEADER_ONLY.indexOf(k) < 0) && !(opts.tv && JON_ONLY.indexOf(k) >= 0))
 }
@@ -186,3 +193,153 @@ export function reviewBoard(rows: ReviewIn[], now: number, o: { days?: number; m
 }
 /** The first word of a Guesty building ("17WEST Residences" → "17WEST"); '' when none. */
 export const buildingWord = (b: unknown): string => String(b || '').trim().split(/\s+/)[0] || ''
+
+// ── v2 A2 scenes (12-12): big dates, team KPIs, #everybody. Spec PR A items 2b, 3, 6. ─────────────────
+export type BigDate = { label: string; start: string; end: string; market?: string }
+/** Ray's seed list (/mnt/project-files/revenue/big-dates-seed.md, 12-11): only the Fixed and Confirmed rows.
+ *  "To confirm" events stay off the wall until Ray checks them and adds them to app_settings big_dates.
+ *  end = the last NIGHT counted (a stay that checks out on the 26th covers the night of the 25th). */
+export const DEFAULT_BIG_DATES: BigDate[] = [
+  { label: 'Christmas', start: '2026-12-24', end: '2026-12-25' },
+  { label: 'New Year’s Eve', start: '2026-12-30', end: '2027-01-01' },
+  { label: 'MLK weekend', start: '2027-01-15', end: '2027-01-17' },
+  { label: 'Easter weekend', start: '2027-03-26', end: '2027-03-27' },
+  { label: 'F1 Miami Grand Prix', start: '2027-04-30', end: '2027-05-01', market: 'Miami' },
+  { label: 'Memorial Day weekend', start: '2027-05-28', end: '2027-05-30' },
+  { label: 'July 4th', start: '2027-07-02', end: '2027-07-04' },
+  { label: 'Labor Day weekend', start: '2027-09-03', end: '2027-09-05' },
+  { label: 'Thanksgiving', start: '2027-11-24', end: '2027-11-27' },
+  { label: 'Christmas', start: '2027-12-24', end: '2027-12-25' },
+  { label: 'New Year’s Eve', start: '2027-12-30', end: '2028-01-01' },
+]
+const YMD = /^\d{4}-\d{2}-\d{2}$/
+/** app_settings big_dates (Ray keeps it) when it is a usable list, else the seed. Bad rows are dropped, not fixed. */
+export function bigDatesFrom(setting: unknown): BigDate[] {
+  const list = Array.isArray(setting) ? setting : (setting && Array.isArray((setting as any).dates) ? (setting as any).dates : null)
+  if (!list) return DEFAULT_BIG_DATES
+  const out: BigDate[] = []
+  for (const r of list as any[]) {
+    const label = String(r?.label || '').replace(/[<>]/g, '').trim().slice(0, 40)
+    const start = String(r?.start || r?.date || ''), end = String(r?.end || r?.start || r?.date || '')
+    if (!label || !YMD.test(start) || !YMD.test(end) || end < start) continue
+    out.push({ label, start, end, ...(r?.market ? { market: String(r.market).slice(0, 20) } : {}) })
+  }
+  return out.length ? out : DEFAULT_BIG_DATES
+}
+/** The nights of a date range, both ends included, as YYYY-MM-DD. Capped at 31. */
+export function nightsOf(start: string, end: string): string[] {
+  const out: string[] = []
+  let t = Date.parse(start + 'T12:00:00Z'); const e = Date.parse(end + 'T12:00:00Z')
+  while (Number.isFinite(t) && t <= e && out.length < 31) { out.push(new Date(t).toISOString().slice(0, 10)); t += 86400000 }
+  return out
+}
+/** The next `max` big dates that end on or after today and start within `days`, soonest first. */
+export function upcomingBigDates(list: BigDate[], today: string, o: { days?: number; max?: number } = {}): BigDate[] {
+  const days = o.days ?? 120, max = o.max ?? 6
+  const until = new Date(Date.parse(today + 'T12:00:00Z') + days * 86400000).toISOString().slice(0, 10)
+  return list.filter(d => d.end >= today && d.start <= until).sort((a, b) => a.start.localeCompare(b.start)).slice(0, max)
+}
+/** Is this Guesty listing one bookable home for the % booked count? Not Botanica (Cloudbeds now), not a combined
+ *  listing ("Full", "109/110"), not a sub-listing ("1418/1", "1002-1", "- B"), not a test/owner unit ("! …"). */
+export function countsForBooked(l: { nickname?: string | null; building?: string | null; status?: string | null }): boolean {
+  if (String(l.status || '') !== 'active') return false
+  const n = String(l.nickname || '').trim()
+  if (!n || n.startsWith('!')) return false
+  if (/^botanica$/i.test(String(l.building || '').trim().split(/\s+/)[0] || '')) return false
+  if (/\bfull\b/i.test(n) || n.includes('/') || /\s-\s*B\b/.test(n) || /\b\d+-\d\b/.test(n)) return false
+  return true
+}
+/** Whole % of the base booked across a date's nights (unit-nights booked / base x nights). null with no base. */
+export function bookedPct(bookedByNight: Record<string, number>, nights: string[], base: number): number | null {
+  if (!(base > 0) || !nights.length) return null
+  const booked = nights.reduce((a, d) => a + Math.min(base, bookedByNight[d] || 0), 0)
+  return Math.round((booked / (base * nights.length)) * 100)
+}
+/** "Dec 24–25", "Dec 30 – Jan 1", "Apr 30" for the wall. */
+export function rangeLabel(start: string, end: string): string {
+  const f = (d: string) => { const [, m, day] = d.split('-').map(Number); return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1] + ' ' + day }
+  if (start === end) return f(start)
+  return start.slice(0, 7) === end.slice(0, 7) ? f(start) + '–' + Number(end.slice(8)) : f(start) + ' – ' + f(end)
+}
+
+export type KpiTile = { key: string; label: string; es: string; now: string; prev: string | null; better: boolean | null }
+export type KpiIn = {
+  /** Each is this week vs the week before, or null when the source is stale or too thin to say anything. */
+  cleansBeforeCheckIn?: { now: [number, number]; prev: [number, number] } | null
+  inspectionsPassed?: { now: [number, number]; prev: [number, number] } | null
+  repliedWithinHour?: { now: [number, number]; prev: [number, number] } | null
+  medianReplyMin?: { now: number | null; prev: number | null } | null
+  callsAnswered?: { now: [number, number]; prev: [number, number] } | null
+  maintenanceClosed?: { now: number; prev: number } | null
+}
+/** The KPI scene's tiles: team totals only, never a person. A tile with a stale or thin source is left out, never 0.
+ *  Rates need at least `minN` this week. HK hours are NOT here (Jon only while tuned). */
+export function kpiTiles(x: KpiIn, o: { minN?: number } = {}): KpiTile[] {
+  const minN = o.minN ?? 5
+  const pct = (p: [number, number]) => p[1] > 0 ? Math.round((p[0] / p[1]) * 100) : null
+  const out: KpiTile[] = []
+  const rate = (key: string, label: string, es: string, v?: { now: [number, number]; prev: [number, number] } | null) => {
+    if (!v || v.now[1] < minN) return
+    const a = pct(v.now), b = v.prev[1] >= minN ? pct(v.prev) : null
+    if (a == null) return
+    out.push({ key, label, es, now: a + '%', prev: b == null ? null : b + '%', better: b == null || a === b ? null : a > b })
+  }
+  rate('clean', 'cleans done before check-in', 'limpiezas antes del check-in', x.cleansBeforeCheckIn)
+  rate('insp', 'inspections passed first time', 'inspecciones aprobadas', x.inspectionsPassed)
+  rate('reply', 'guest messages answered within 1 hour', 'mensajes respondidos en 1 hora', x.repliedWithinHour)
+  const m = x.medianReplyMin
+  if (m && m.now != null && Number.isFinite(m.now)) {
+    const f = (v: number) => v < 60 ? Math.round(v) + ' min' : Math.floor(v / 60) + ' h ' + Math.round(v % 60) + ' min'
+    out.push({ key: 'median', label: 'median first reply to a guest', es: 'primera respuesta (mediana)', now: f(m.now), prev: m.prev == null ? null : f(m.prev), better: m.prev == null || Math.round(m.now) === Math.round(m.prev) ? null : m.now < m.prev })
+  }
+  rate('calls', 'guest calls answered', 'llamadas contestadas', x.callsAnswered)
+  const mc = x.maintenanceClosed
+  if (mc && mc.now + mc.prev > 0) out.push({ key: 'maint', label: 'maintenance tasks closed', es: 'tareas de mantenimiento cerradas', now: String(mc.now), prev: String(mc.prev), better: mc.now === mc.prev ? null : mc.now > mc.prev })
+  return out
+}
+
+export const EVERYBODY_CHANNEL = 'C01MURXK2QL'
+/** A post the wall must never show: door/lock codes, phone numbers, email addresses. The whole post is skipped. */
+export function unsafeForWall(text: string): boolean {
+  const t = String(text || '')
+  if (/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(t)) return true
+  if (/(\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/.test(t) || /\b\d{10,11}\b/.test(t)) return true
+  if (/\b(door|gate|lock(?:box)?|keypad|pass ?code|codes?|c[oó]digos?|clave|pin|combo|alarm|password|wi-?fi)\b[^.\n]{0,30}\b\d{3,8}\b/i.test(t)) return true
+  if (/\b\d{4,8}\s*#/.test(t)) return true
+  return false
+}
+export type SlackPostIn = { ts: string; user?: string; text?: string; bot_id?: string; subtype?: string; reactions?: { count?: number }[]; channel?: string }
+export type WallPost = { ts: string; who: string; text: string; reactions: number }
+/** The #everybody scene: the newest `max` real posts from people in that one channel, trimmed for a wall. */
+export function everybodyPosts(msgs: SlackPostIn[], firstName: (user: string) => string, clean: (text: string) => string, o: { max?: number; channel?: string } = {}): WallPost[] {
+  if ((o.channel ?? EVERYBODY_CHANNEL) !== EVERYBODY_CHANNEL) return []
+  const out: WallPost[] = []
+  for (const m of [...msgs].sort((a, b) => Number(b.ts) - Number(a.ts))) {
+    if (out.length >= (o.max ?? 3)) break
+    if (m.bot_id || (m.subtype && m.subtype !== 'file_share' && m.subtype !== 'thread_broadcast')) continue
+    const raw = String(m.text || '')
+    if (unsafeForWall(raw)) continue
+    const text = clean(raw).replace(/\s+/g, ' ').trim()
+    if (text.length < 3 || unsafeForWall(text)) continue
+    const who = String(firstName(String(m.user || '')) || '').split(/\s+/)[0]
+    if (!who) continue
+    const trimmed = text.length > 160 ? text.slice(0, 157).replace(/\s+\S*$/, '') + '…' : text
+    out.push({ ts: m.ts, who, text: trimmed, reactions: (m.reactions || []).reduce((a, r) => a + (Number(r?.count) || 0), 0) })
+  }
+  return out
+}
+/** The "normal" night to compare a big date with: the first Tue/Wed/Thu at least 7 days out that is not inside any
+ *  big date. Jon only (rates). */
+export function normalNight(today: string, list: BigDate[]): string {
+  let t = Date.parse(today + 'T12:00:00Z') + 7 * 86400000
+  for (let k = 0; k < 60; k++, t += 86400000) {
+    const d = new Date(t), ymd = d.toISOString().slice(0, 10), wd = d.getUTCDay()
+    if (wd >= 2 && wd <= 4 && !list.some(b => b.start <= ymd && ymd <= b.end)) return ymd
+  }
+  return new Date(Date.parse(today + 'T12:00:00Z') + 7 * 86400000).toISOString().slice(0, 10)
+}
+/** "2.4x" multiple of a big date's rate over the normal night's; null when either is missing. */
+export function rateMultiple(rate: number | null | undefined, normal: number | null | undefined): number | null {
+  if (!(Number(rate) > 0) || !(Number(normal) > 0)) return null
+  return Math.round((Number(rate) / Number(normal)) * 10) / 10
+}

@@ -12,7 +12,7 @@
 // Colours: emerald = good or working, blue = available or phones, amber = waiting or not in.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { TODAY_URL, type TodayRes } from './BulletinSections'
-import { scenesFor, driftAt, clockParts, ringPct, shortUsd, SCENE_LABEL, keyAction, swipeAction, stepIndex, shouldAdvance, last4, HOLD_AFTER_MOVE_MS, CONTROLS_FADE_MS, type SaverMode, type SceneKey } from '@/lib/bulletin-saver'
+import { scenesFor, driftAt, clockParts, ringPct, shortUsd, rangeLabel, SCENE_LABEL, keyAction, swipeAction, stepIndex, shouldAdvance, last4, HOLD_AFTER_MOVE_MS, CONTROLS_FADE_MS, type SaverMode, type SceneKey } from '@/lib/bulletin-saver'
 import { taskTime } from '@/lib/bulletin-live'
 import { changeText, greeting } from '@/lib/bulletin-today'
 import { cleanText } from '@/lib/api-v1-text'
@@ -21,9 +21,18 @@ const BOARD_URL = '/api/command/bulletin'
 const LIVE_URL = '/api/command/bulletin/live'
 /** Owner only: every other login gets a 403 and the scene never appears. */
 const FORECAST_URL = '/api/command/bulletin/forecast'
+/** v2 A2: big dates (% booked), team KPIs, #everybody. Team-safe: no dollars, no people. */
+const EXTRAS_URL = '/api/command/bulletin/extras'
 const wall = (s: any, max: number) => String(cleanText(String(s || '').slice(0, max)) || '')
 
-type Forecast = { ok: boolean; month: string; booked: number | null; budget: number | null; pct: number | null }
+type BigRate = { start: string; rate: number | null; multiple: number | null; revenue: number }
+type Forecast = { ok: boolean; month: string; booked: number | null; budget: number | null; pct: number | null; bigDates?: { normal: { night: string; rate: number | null; pct: number | null }; dates: BigRate[] } | null }
+type Extras = {
+  ok: boolean
+  bigDates: { base: number; dates: { label: string; start: string; end: string; range: string; nights: number; pct: number }[] }
+  kpis: { key: string; label: string; es: string; now: string; prev: string | null; better: boolean | null }[]
+  everybody: { who: string; text: string; reactions: number; date: string; photo: string | null }[]
+}
 type Board = { posts?: { id: string; kind: string; title?: string; body?: string; review?: { text: string; guest: string; unit: string } }[]; quote?: { q: string; a: string } }
 type Live = {
   ok: boolean; asOf: string; live: { tone: 'green' | 'amber'; old: string[] }
@@ -45,29 +54,32 @@ function useSaverData(mode: SaverMode, tv?: boolean) {
   const [b, setB] = useState<Board | null>(null)
   const [live, setLive] = useState<Live | null>(null)
   const [fc, setFc] = useState<Forecast | null>(null)
+  const [ex, setEx] = useState<Extras | null>(null)
   const [err, setErr] = useState(false)
   useEffect(() => {
     let stop = false
     const load = async () => {
       try {
-        const [a, c, l, f] = await Promise.all([
+        const [a, c, l, f, x] = await Promise.all([
           fetch(TODAY_URL, { cache: 'no-store' }).then(r => r.json()).catch(() => null),
           fetch(BOARD_URL, { cache: 'no-store' }).then(r => r.json()).catch(() => null),
           mode === 'leader' ? fetch(LIVE_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null),
           mode === 'leader' && !tv ? fetch(FORECAST_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null),
+          fetch(EXTRAS_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
         ])
         if (stop) return
         if (a?.ok) setT(a); setErr(!a?.ok)
         if (c && c.ok !== false) setB(c)
         if (l?.ok) setLive(l)
         setFc(f?.ok && f.booked != null ? f : null)
+        if (x?.ok) setEx(x)
       } catch { if (!stop) setErr(true) }
     }
     load()
     const id = setInterval(load, 60_000)
     return () => { stop = true; clearInterval(id) }
   }, [mode, tv])
-  return { t, b, live, fc, err }
+  return { t, b, live, fc, ex, err }
 }
 
 function useWakeLock() {
@@ -90,7 +102,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
   /** /bulletin/live and /bulletin/tv: nothing to return to; a click toggles fullscreen instead. */
   standalone?: boolean
 }) {
-  const { t, b, live, fc, err } = useSaverData(mode, tv)
+  const { t, b, live, fc, ex, err } = useSaverData(mode, tv)
   useWakeLock()
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(id) }, [])
@@ -124,6 +136,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
     hires: t?.hires.length || 0, birthdays: t?.birthdays.length || 0, hasTip: !!t?.tip, hasQuote: !!quote, posts: posts.length,
     hasLive: !!live, arrivalsBeforeClean: arrivals.length, staff: live?.people.rows.length || 0,
     hasForecast: !!fc, reviews: t?.reviewScene?.n || 0, monthBirthdays: t?.birthdaysMonth?.length || 0,
+    bigDates: ex?.bigDates.dates.length || 0, kpis: ex?.kpis.length || 0, everybody: ex?.everybody.length || 0,
   }, { tv })
   const [i, setI] = useState(0)
   const n = scenes.length
@@ -230,6 +243,62 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
             </div>
             <div style={{ fontSize: 25, color: FAINT }}>Only you see this scene. It never shows on the office TV.</div>
           </div>
+        </div>
+      }
+      case 'bigdates': {
+        // Everyone: % of homes booked. Rates and revenue only from the owner-only read (fc), so only Jon's screen has them.
+        const bd = ex?.bigDates
+        if (!bd || !bd.dates.length) return null
+        const rates = fc?.bigDates || null
+        const big = bd.dates.length <= 3
+        return <div style={{ display: 'flex', flexDirection: 'column', gap: big ? 56 : 34, justifyContent: 'center', height: '100%' }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 32 }}>
+            <Kicker>Homes booked · Ocupación</Kicker><span style={{ flex: 1 }} />
+            {rates?.normal.rate != null ? <span style={{ fontSize: 25, color: FAINT }}>Normal night {rangeLabel(rates.normal.night, rates.normal.night)}: {rates.normal.pct ?? '–'}% at {shortUsd(rates.normal.rate)} · rates only you see</span> : null}
+          </div>
+          {bd.dates.map(d => {
+            const r = rates?.dates.find(x => x.start === d.start)
+            return <div key={d.start + d.label} style={{ display: 'flex', alignItems: 'center', gap: 40 }}>
+              <div style={{ width: big ? 620 : 560, flexShrink: 0 }}>
+                <div style={{ ...SERIF, fontSize: big ? 60 : 44, lineHeight: 1.1 }}>{wall(d.label, 40)}</div>
+                <div style={{ fontSize: big ? 31 : 27, color: MUTED, marginTop: 6 }}>{d.range}</div>
+              </div>
+              <div style={{ flex: 1, height: big ? 22 : 16, borderRadius: 12, background: TRACK, overflow: 'hidden' }}><div style={{ width: Math.min(100, d.pct) + '%', height: '100%', background: SAND }} /></div>
+              <div style={{ ...SERIF, fontSize: big ? 84 : 60, width: big ? 230 : 180, textAlign: 'right' }} className="tabular-nums">{d.pct}%</div>
+              {r ? <div style={{ width: 300, fontSize: 27, color: SOFT, textAlign: 'right' }} className="tabular-nums">{r.rate != null ? shortUsd(r.rate) + '/night' : '–'}{r.multiple != null ? <span style={{ color: r.multiple >= 1.5 ? EMERALD : MUTED }}> · {r.multiple}x</span> : null}<div style={{ fontSize: 25, color: FAINT }}>{shortUsd(r.revenue)} on the books</div></div> : null}
+            </div>
+          })}
+          <div style={{ fontSize: 25, color: FAINT }}>Share of our {bd.base} homes booked for those nights</div>
+        </div>
+      }
+      case 'kpis': {
+        const ks = ex?.kpis || []
+        if (ks.length < 2) return null
+        const cols = ks.length <= 4 ? 2 : 3
+        return <div style={{ display: 'flex', flexDirection: 'column', gap: cols === 2 ? 48 : 30, justifyContent: 'center', height: '100%' }}>
+          <Kicker>Team · this week vs last week</Kicker>
+          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gap: cols === 2 ? '44px 56px' : '28px 40px' }}>
+            {ks.map(k => <div key={k.key} style={{ border: '1px solid ' + LINE, borderRadius: 32, padding: cols === 2 ? '36px 40px' : '26px 34px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ ...SERIF, fontSize: cols === 2 ? 110 : 80, lineHeight: 1, color: k.better === false ? AMBER : INK }} className="tabular-nums">{k.now}</div>
+              <div style={{ fontSize: 31, color: TEXT, lineHeight: 1.25 }}>{k.label}<br /><span style={{ color: MUTED, fontSize: 27 }}>{k.es}</span></div>
+              {k.prev != null ? <div style={{ fontSize: 27, color: k.better ? EMERALD : k.better === false ? AMBER : MUTED }}>last week {k.prev}</div> : null}
+            </div>)}
+          </div>
+        </div>
+      }
+      case 'everybody': {
+        const ps = ex?.everybody || []
+        if (!ps.length) return null
+        const big = ps.length <= 2
+        return <div style={{ display: 'flex', flexDirection: 'column', gap: big ? 64 : 44, justifyContent: 'center', height: '100%', maxWidth: 1600 }}>
+          <Kicker>From #everybody on Slack</Kicker>
+          {ps.map(p => <div key={p.date + p.who + p.text.slice(0, 20)} style={{ display: 'flex', gap: 40, alignItems: 'center' }}>
+            {p.photo ? <img src={p.photo} alt="" style={{ width: big ? 260 : 190, height: big ? 260 : 190, objectFit: 'cover', borderRadius: 24, flexShrink: 0 }} /> : null}
+            <div style={{ minWidth: 0 }}>
+              <div style={{ ...QUOTE, fontSize: big ? 52 : 40, lineHeight: 1.3, color: TEXT }}>{wall(p.text, 170)}</div>
+              <div style={{ fontSize: big ? 34 : 29, color: MUTED, marginTop: 12 }}>{wall(p.who, 30)}{p.reactions ? ' · ' + p.reactions + (p.reactions === 1 ? ' reaction' : ' reactions') : ''}</div>
+            </div>
+          </div>)}
         </div>
       }
       case 'reviews': {
