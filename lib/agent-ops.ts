@@ -245,7 +245,8 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
   if (a.op === 'guesty_listing_photos_reorder') {
     const { guestyGet, guestyWrite } = await import('@/lib/guesty')
     const read = async (): Promise<{ nickname: string; raw: any[]; pics: PrPic[] } | null> => {
-      const l: any = await guestyGet('/listings/' + a.listingId + '?fields=' + encodeURIComponent('nickname pictures')).catch(() => null)
+      // The whole listing, no field filter: the picture objects go back to Guesty as read, so none of their keys may be trimmed (Vic).
+      const l: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
       if (!l?._id) return null
       const all: any[] = Array.isArray(l.pictures) ? l.pictures : []
       const raw = all.filter((p: any) => p && typeof p === 'object')
@@ -265,6 +266,9 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const pictures = plan.order.map(id => byId.get(id))
     if (pictures.length !== live.raw.length || pictures.some(p => !p)) return { status: 'refused', result: { error: 'could not rebuild the photo list from Guesty; not reordered', nickname: live.nickname } }
     if (row.dry) return { status: 'done', result: { dry: true, nickname: live.nickname, count: live.pics.length, before: plan.before, after: plan.after } }
+    // A photo added or removed in Guesty since the read would be lost by the PUT: read the ids again right before it (Vic).
+    const again = await read()
+    if (!again || again.pics.map(p => p.id).join() !== live.pics.map(p => p.id).join()) return { status: 'refused', result: { error: 'the photos changed in Guesty while this row ran; queue it again', nickname: live.nickname } }
     try { await guestyWrite('/listings/' + a.listingId, { pictures }, 'PUT') }
     catch (e: any) {
       await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { error: String(e?.message || e).slice(0, 200), via: by } }).catch(() => {})
