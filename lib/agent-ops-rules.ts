@@ -59,7 +59,8 @@ export function glPatchMismatch(p: GlPatch, l: any): string[] {
 }
 /** guesty_listing_update (Jon 2026-12-13: "optimize it in lighthouse and it should push to Guesty"). A Jon-approved
  *  copy fix on a LIVE listing: title and description sections (set, or find/replace inside them), amenities add or
- *  remove, and accommodates. Never prices, channels, photos, the calendar, house rules or the address. The dry run
+ *  remove, accommodates, and the unit number in the address (Eve/Lola 12-13: Elser 4102's address said 2403, so guests
+ *  go to the wrong door). Never prices, channels, photos, the calendar, house rules, or any other part of the address. The dry run
  *  returns the before/after diff; a live run refuses when a find is no longer in Guesty's text (the copy changed
  *  since review), writes, then reads Guesty back. */
 export const LU_SECTIONS = ['summary', 'space', 'access', 'neighborhood', 'transit', 'notes'] as const
@@ -68,8 +69,8 @@ export type LuField = 'title' | LuSection
 export const LU_FIELDS: readonly LuField[] = ['title', ...LU_SECTIONS]
 export const LU_MAX_TITLE = 100, LU_MAX_SECTION = 5000, LU_MAX_REPLACE = 20, LU_MAX_AMENITY_CHANGES = 30
 export type LuReplace = { field: LuField; find: string; with: string; all: boolean }
-export type LuArgs = { listingId: string; set: Partial<Record<LuField, string>>; replace: LuReplace[]; amenitiesAdd: string[]; amenitiesRemove: string[]; accommodates?: number }
-export type LuLive = { title: string; sections: Partial<Record<LuSection, string>>; amenities: string[]; accommodates: number | null }
+export type LuArgs = { listingId: string; set: Partial<Record<LuField, string>>; replace: LuReplace[]; amenitiesAdd: string[]; amenitiesRemove: string[]; accommodates?: number; unit?: string }
+export type LuLive = { title: string; sections: Partial<Record<LuSection, string>>; amenities: string[]; accommodates: number | null; address?: Record<string, any> | null }
 export type LuChange = { field: string; before: string; after: string }
 
 function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: string } {
@@ -104,14 +105,30 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
   if (amenitiesRemove.some(x => lower.has(x.toLowerCase()))) return { ok: false, error: 'an amenity is both added and removed' }
   let accommodates: number | undefined
   if (o.accommodates !== undefined) { const v = typeof o.accommodates === 'number' ? o.accommodates : Number(s(o.accommodates) || NaN); if (!Number.isInteger(v) || v < 1 || v > 30) return { ok: false, error: 'accommodates must be a whole number 1-30' }; accommodates = v }
-  if (!Object.keys(set).length && !replace.length && !amenitiesAdd.length && !amenitiesRemove.length && accommodates === undefined) return { ok: false, error: 'nothing to change: give set, replace, amenitiesAdd, amenitiesRemove or accommodates' }
-  return { ok: true, args: { listingId, set, replace, amenitiesAdd, amenitiesRemove, ...(accommodates !== undefined ? { accommodates } : {}) } }
+  let unit: string | undefined
+  if (o.unit !== undefined) { const v = s(o.unit); if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,9}$/.test(v)) return { ok: false, error: 'unit must be 1-10 letters, digits or dashes (the apartment number only)' }; unit = v }
+  if (!Object.keys(set).length && !replace.length && !amenitiesAdd.length && !amenitiesRemove.length && accommodates === undefined && unit === undefined) return { ok: false, error: 'nothing to change: give set, replace, amenitiesAdd, amenitiesRemove, accommodates or unit' }
+  return { ok: true, args: { listingId, set, replace, amenitiesAdd, amenitiesRemove, ...(accommodates !== undefined ? { accommodates } : {}), ...(unit !== undefined ? { unit } : {}) } }
 }
 
 /** The text after the change, from Guesty's live copy. Refuses (never guesses) when a find is not in the live text,
  *  or is there more than once without all:true. Amenities: names are matched without case; the caller translates
  *  adds into Guesty's spelling first (resolveAmenity). Pure. */
-export function luPlan(a: LuArgs, live: LuLive): { ok: true; text: Partial<Record<LuField, string>>; amenities: string[] | null; accommodates: number | null; changes: LuChange[] } | { ok: false; error: string } {
+/** The address with only the unit changed: apt, and the same number inside `full` right after the street. Every other
+ *  key (street, city, zip, lat/lng…) is sent back as Guesty has it. Refuses when `full` is not "<street> <apt>, …". */
+export function luUnitAddress(addr: Record<string, any> | null | undefined, unit: string): { ok: true; address: Record<string, any> | null; before: string; after: string } | { ok: false; error: string } {
+  if (!addr || typeof addr !== 'object') return { ok: false, error: 'the listing has no address in Guesty to fix' }
+  const street = String(addr.street || '').trim(), full = String(addr.full || ''), old = String(addr.apt || '').trim()
+  if (!street || !full) return { ok: false, error: 'the Guesty address has no street or full line; fix it by hand' }
+  if (old === unit && full.includes(street + ' ' + unit + ',')) return { ok: true, address: null, before: full, after: full }
+  const find = old ? street + ' ' + old + ',' : street + ','
+  const n = full.split(find).length - 1
+  if (n !== 1) return { ok: false, error: `the full address is not "${street}${old ? ' ' + old : ''}, …" exactly once; fix it by hand` }
+  const next = full.replace(find, street + ' ' + unit + ',')
+  return { ok: true, address: { ...addr, apt: unit, full: next }, before: full, after: next }
+}
+
+export function luPlan(a: LuArgs, live: LuLive): { ok: true; text: Partial<Record<LuField, string>>; amenities: string[] | null; accommodates: number | null; address: Record<string, any> | null; changes: LuChange[] } | { ok: false; error: string } {
   const now = (f: LuField) => String((f === 'title' ? live.title : live.sections[f as LuSection]) || '')
   const text: Partial<Record<LuField, string>> = { ...a.set }
   for (const r of a.replace) {
@@ -142,7 +159,13 @@ export function luPlan(a: LuArgs, live: LuLive): { ok: true; text: Partial<Recor
   }
   let accommodates: number | null = null
   if (a.accommodates !== undefined && a.accommodates !== live.accommodates) { accommodates = a.accommodates; changes.push({ field: 'accommodates', before: String(live.accommodates ?? ''), after: String(a.accommodates) }) }
-  return { ok: true, text, amenities, accommodates, changes }
+  let address: Record<string, any> | null = null
+  if (a.unit !== undefined) {
+    const u = luUnitAddress(live.address, a.unit)
+    if (!u.ok) return u
+    if (u.address) { address = u.address; changes.push({ field: 'unit', before: u.before, after: u.after }) }
+  }
+  return { ok: true, text, amenities, accommodates, address, changes }
 }
 
 /** A short readable diff for the result row (kept under 8 KB): the common start and end are cut to CTX characters
@@ -168,11 +191,15 @@ export function luUntouchedChanged(before: Record<string, any>, after: Record<st
   return keys.filter(k => String(before?.[k] ?? '').trim() !== String(after?.[k] ?? '').trim()).map(k => 'untouched ' + k)
 }
 /** After the write: the fields Guesty's copy still does not show. */
-export function luMismatch(plan: { text: Partial<Record<LuField, string>>; amenities: string[] | null; accommodates: number | null }, live: LuLive): string[] {
+export function luMismatch(plan: { text: Partial<Record<LuField, string>>; amenities: string[] | null; accommodates: number | null; address?: Record<string, any> | null }, live: LuLive): string[] {
   const out: string[] = []
   for (const f of Object.keys(plan.text) as LuField[]) { const got = String((f === 'title' ? live.title : live.sections[f as LuSection]) || ''); if (got.trim() !== String(plan.text[f]).trim()) out.push(f) }
   if (plan.amenities) { const want = plan.amenities.map(x => x.toLowerCase()).sort().join('|'), got = live.amenities.map(x => x.toLowerCase()).sort().join('|'); if (want !== got) out.push('amenities') }
   if (plan.accommodates !== null && live.accommodates !== plan.accommodates) out.push('accommodates')
+  if (plan.address) {
+    if (String(live.address?.apt ?? '') !== String(plan.address.apt) || String(live.address?.full ?? '') !== String(plan.address.full)) out.push('unit')
+    else out.push(...luUntouchedChanged(plan.address, live.address || {}, ['apt', 'full']).map(x => x.replace('untouched ', 'untouched address.')))
+  }
   return out
 }
 /** Which unit of an onboarding record gets the listing, and what was there before. Pure: the runner saves. */
