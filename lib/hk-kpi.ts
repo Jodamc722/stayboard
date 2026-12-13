@@ -11,8 +11,10 @@ import { getSetting, setSetting } from './app-settings'
 import { gather } from './ops-brief'
 import { visibleNames } from './briefs/field-run-rules'
 import { getShifts, nameMatches } from './homebase'
+import { nameMatchesRoster } from './person-name'
+import { withLabel, EVENT_AGENT } from './slack-label'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from './clean-rates'
-import { endOfDay, paceCheck, otherStaff, displayNames, inPersonCheck, personMarket, PERSON_DEFAULTS, type PersonDay, type PersonTask, type PersonThresholds, type StaffDay } from './hk-kpi-people'
+import { endOfDay, noCleans, paceCheck, otherStaff, displayNames, inPersonCheck, personMarket, PERSON_DEFAULTS, type PersonDay, type PersonTask, type PersonThresholds, type StaffDay } from './hk-kpi-people'
 import { evaluate, newItems, mayPost, inCalibrationSlot, rollupText, recipientFor, teamOf, isSlackUserId, etMinutes, overHours, DEFAULT_THRESHOLDS, type HkClean, type HkItem, type HkSettings, type HkMode, type HkTeam, type HoursRow } from './hk-kpi-rules'
 
 export const HK_KPI_KEY = 'hk_kpi_alerts'
@@ -172,13 +174,23 @@ export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<M
     const pc = priceClean(rates, { building: l.building, name: unit, bedrooms: Number.isFinite(beds) ? beds : null, market: /miami/i.test(market) ? 'Miami' : 'Broward' } as any)
     lmap[str(l.id)] = { unit, market, kpiMin: pc.source === 'none' || pc.outsourced || pc.ownerCleans ? 0 : Math.round(pc.hours * 60) }
   }
-  const firstOf = (t: any): string => {
+  // WHO A TASK BELONGS TO, on the Homebase spelling (Hazel's audit 12-13: a cleaner whose Breezeway last name differs
+  // from Homebase got none of her timed cleans, so all her hours read as "no task"). Same roster-aware match as
+  // lib/labor-econ. A clean goes to its first assignee (the one labor-econ credits with the clean and its KPI); any
+  // other task goes to whoever finished it when they are on it (a task left on someone off that day, finished by a
+  // teammate, is the teammate's).
+  const roster = ((econ.people || []) as any[]).map(p => str(p.name)).filter(Boolean)
+  const canonCache: Record<string, string> = {}
+  const canon = (raw: string): string => (raw in canonCache ? canonCache[raw] : (canonCache[raw] = nameMatchesRoster(raw, roster) || raw))
+  const whoOf = (t: any): string => {
     const listed = (Array.isArray(t.assignees) ? t.assignees : []).map((a: any) => str(a && typeof a === 'object' ? a.name : a).trim()).filter(Boolean)
-    return listed[0] || str(t.assignee_name || t.finished_by_name).trim()
+    const fin = str(t.finished_by_name).trim()
+    const raw = kindOfTask(t) !== 'clean' && fin && listed.some((n: string) => nameMatches(n, fin)) ? fin : (listed[0] || str(t.assignee_name || fin).trim())
+    return raw ? canon(raw) : ''
   }
   const todays = taskRes.filter(t => etDay(t.finished_at) === day && !/^(deleted|cancel)/i.test(str(t.status)))
   const tasksOf = (name: string): { tasks: (PersonTask & { title: string })[]; markets: string[] } => {
-    const mine = todays.filter(t => { const w = firstOf(t); return !!w && nameMatches(w, name) })
+    const mine = todays.filter(t => { const w = whoOf(t); return !!w && (w === name || nameMatches(w, name)) })
     return {
       tasks: mine.map(t => { const li = lmap[str(t.reference_property_id)]; const kind = kindOfTask(t); const m = Number(t.total_minutes); return { unit: li?.unit || 'a unit', kind, minutes: Number.isFinite(m) ? m : null, title: str(t.name || t.type_department), ...(kind === 'clean' && li?.kpiMin ? { kpiMin: li.kpiMin } : {}) } }),
       markets: mine.map(t => lmap[str(t.reference_property_id)]?.market || ''),
@@ -239,7 +251,7 @@ async function otItems(nowMs: number, pp: Awaited<ReturnType<typeof peopleByMark
 function personItems(m: Market, pp: Awaited<ReturnType<typeof peopleByMarket>>, pt: PersonThresholds, what: { eod: boolean; pace: boolean }): HkItem[] {
   const out: (HkItem & { delta?: number })[] = []
   if (what.pace) out.push(...paceCheck(pp.day, pp.pace[m], pt))
-  if (what.eod) out.push(...endOfDay(pp.day, pp.cleaners[m], pt), ...otherStaff(pp.day, pp.staff[m]))
+  if (what.eod) out.push(...endOfDay(pp.day, pp.cleaners[m], pt), ...noCleans(pp.day, pp.cleaners[m]), ...otherStaff(pp.day, pp.staff[m]))
   return out.map(({ delta, ...i }) => i)
 }
 
@@ -263,7 +275,7 @@ export async function hkDryRun(nowMs = Date.now(), opts: { overAt?: boolean; pac
       if (!r0) throw new Error('could not read the market')
       const persons = pp && !pp.error ? personItems(m, pp, pt, { eod, pace }) : []
       const items = [...r0.items, ...persons, ...(ot ? ot[m] : [])]
-      out.push({ market: m, mode: s.mode, wouldSendTo: recipientFor(s, m) ? 'set' : 'nobody', ...(pp?.error ? { peopleError: pp.error } : {}), team: r0.team, teamSource: r0.source, cleans: r0.cleans, otherTracked: r0.otherTracked, items: items.length, text: items.length ? rollupText(m, nowMs, items, r0.otherTracked, s.mode === 'calibration' ? 'en' : 'both') : null })
+      out.push({ market: m, mode: s.mode, wouldSendTo: recipientFor(s, m) ? 'set' : 'nobody', ...(pp?.error ? { peopleError: pp.error } : {}), team: r0.team, teamSource: r0.source, cleans: r0.cleans, otherTracked: r0.otherTracked, items: items.length, text: items.length ? withLabel(rollupText(m, nowMs, items, r0.otherTracked, s.mode === 'calibration' ? 'en' : 'both'), EVENT_AGENT.hk_kpi) + '\n' + TRANSLATOR_TAG : null })
     } catch (e: any) { out.push({ market: m, error: String(e?.message || e).slice(0, 200) }) }
   }
   return { ok: true, dryRun: true, mode: s.mode, at: new Date(nowMs).toISOString(), markets: out }

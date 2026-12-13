@@ -11,7 +11,7 @@ import { getSetting, setSetting } from './app-settings'
 import { getShifts, nameMatches } from './homebase'
 import { getTimecardsAudited, computeLaborKpis } from './homebase-labor'
 import { getLaborSettings } from './labor-settings'
-import { endOfDay, otherStaff, displayNames, type PersonDay, type StaffDay } from './hk-kpi-people'
+import { endOfDay, noCleans, otherStaff, displayNames, type PersonDay, type StaffDay } from './hk-kpi-people'
 import { hygiene, overtimeWatch, staffEmail, inEmailSlot, type HygTask, type OtRow } from './staff-day-rules'
 import { etMinutes } from './hk-kpi-rules'
 
@@ -92,13 +92,13 @@ export async function staffDayReport(nowMs = Date.now()) {
   for (const u of pp.unplaced) everyone.push({ name: u.name, market: 'market not set', dept: u.dept.split(' ')[0] || 'other', p: u, maint: /maint/i.test(u.dept) })
   const first = displayNames(everyone.map(e => e.name))
   const firstOf = (n: string) => { const hit = everyone.find(e => nameMatches(e.name, n)); return hit ? first[hit.name] : (str(n).trim().split(/\s+/)[0] || 'Someone') }
-  const noTask = everyone.filter(e => !e.maint && !(e.p as StaffDay).outside).map(e => {
-    const taskMin = e.p.tasks.reduce((a, t) => a + (Number(t.minutes) > 0 ? Number(t.minutes) : 0), 0)
-    return { first: first[e.name], market: e.market, dept: e.dept, minutes: Math.max(0, e.p.clockedH * 60 - taskMin - Math.max(0, e.p.travelMin)), clockedH: e.p.clockedH }
-  })
+  // CLOCKED WITH NO TASKS = people with hours and ZERO Breezeway tasks today (Hazel 12-13). Partial untracked time is
+  // already in each person's own line, and for cleaners it is mostly unstarted timers.
+  const noTask = everyone.filter(e => !e.maint && !(e.p as StaffDay).outside && e.p.tasks.length === 0 && e.p.clockedH > 0)
+    .map(e => ({ first: first[e.name], market: e.market, dept: e.dept, minutes: e.p.clockedH * 60, clockedH: e.p.clockedH }))
   const overtime = overtimeWatch(ot.rows, ot.limit).map(r => ({ ...r, first: firstOf(r.name) }))
   const checks = everyone.map(e => ({ first: first[e.name], flags: hygiene(e.name, tasks, day, nowMs, nameMatches) }))
-  const markets = (['Miami', 'Broward'] as const).map(m => ({ market: m === 'Broward' ? 'Broward (with North)' : m, cleaners: endOfDay(day, pp.cleaners[m], pt).map(i => i.en), staff: otherStaff(day, pp.staff[m]).map(i => i.en) }))
+  const markets = (['Miami', 'Broward'] as const).map(m => ({ market: m === 'Broward' ? 'Broward (with North)' : m, cleaners: [...endOfDay(day, pp.cleaners[m], pt), ...noCleans(day, pp.cleaners[m].filter(p => p.tasks.length > 0))].map(i => i.en), staff: otherStaff(day, pp.staff[m]).map(i => i.en) }))
   const unplaced = pp.unplaced.filter(u => u.clockedH > 0 || u.tasks.length > 0).map(u => ({ first: first[u.name], dept: u.dept.split(' ')[0] || 'other', clockedH: u.clockedH, tasks: u.tasks.length }))
   const mail = staffEmail({ day, markets, noTask, overtime, checks, unplaced, notes: ['Work logged only in Slack is not checked yet.'] })
   return { day, ...mail, counts: { people: everyone.length, overtime: overtime.length, flagged: checks.filter(c => c.flags.length).length } }

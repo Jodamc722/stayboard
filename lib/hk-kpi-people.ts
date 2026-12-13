@@ -91,24 +91,57 @@ export function whyOf(p: PersonDay): Why | null {
 }
 
 const dot = (delta: number, t: PersonThresholds) => (delta > t.personRedH ? '🔴' : delta >= t.personAmberH ? '🟠' : '🟢')
+
+/** TIMERS NOT STARTED (Hazel's audit 12-13): a cleaner whose clean timers add up to under half of those cleans' KPI
+ *  minutes did not run the timers, so "clocked on no task" is really unstarted timers and the real over is unknown.
+ *  kpiRefMin: the KPI minutes the timers should be compared with (end of day: the person's KPI hours; intraday: the
+ *  KPI of the cleans finished so far). Returns the gap, or null when the timers are believable. */
+export function timerGap(p: PersonDay, kpiRefMin: number): { timedMin: number; kpiMin: number } | null {
+  if (!(kpiRefMin > 0)) return null
+  const timedMin = p.tasks.filter(t => t.kind === 'clean' && !t.running).reduce((a, t) => a + (Number(t.minutes) > 0 ? Number(t.minutes) : 0), 0)
+  return timedMin < 0.5 * kpiRefMin ? { timedMin, kpiMin: kpiRefMin } : null
+}
+const gapWhy = (g: { timedMin: number; kpiMin: number }) => ({
+  en: `clean timers show ${h1(g.timedMin / 60)} h of ${h1(g.kpiMin / 60)} h KPI, so timers likely not started; real over is unknown`,
+  es: `los cronómetros de limpieza muestran ${h1(g.timedMin / 60)} h de ${h1(g.kpiMin / 60)} h KPI, probablemente no se iniciaron; el exceso real no se sabe`,
+})
+/** A trusted-timer dot, or 🟠 at most when the timers can't be believed (never 🔴 on a number we can't trust). */
+const dotFor = (delta: number, t: PersonThresholds, gap: boolean) => { const d = dot(delta, t); return gap && d === '🔴' ? '🟠' : d }
 const nCleans = (n: number) => `${n} clean${n === 1 ? '' : 's'}`
 const nLimp = (n: number) => `${n} limpieza${n === 1 ? '' : 's'}`
 
-/** End of day: every cleaner with cleans or hours, worst first. Why only when over the KPI. */
+/** End of day: every cleaner WITH CLEANS, worst first. Why only when over the KPI. A cleaner with hours and no cleans
+ *  is not ranked against a KPI of zero (Hazel 12-13); noCleans() lists them. */
 export function endOfDay(day: string, people: PersonDay[], t0?: Partial<PersonThresholds>): PersonItem[] {
   const t = { ...PERSON_DEFAULTS, ...(t0 || {}) }
-  const rows = people.filter(p => p.clockedH > 0 || p.cleans > 0)
+  const rows = people.filter(p => p.cleans > 0)
   const names = displayNames(rows.map(p => p.name))
   return rows.map(p => {
     const delta = r1(p.clockedH) - r1(p.kpiH)
-    const w = delta > 0 ? whyOf(p) : null
-    const nm = esc(names[p.name])
+    const gap = delta > 0 ? timerGap(p, p.kpiH * 60) : null
+    const w = gap ? gapWhy(gap) : delta > 0 ? whyOf(p) : null
+    const nm = esc(names[p.name]), d = dotFor(delta, t, !!gap)
     const body = `${h1(p.clockedH)} h clocked vs ${h1(p.kpiH)} h KPI (${nCleans(p.cleans)}), ${signed(delta)} h${w ? `. Why: ${w.en}` : ''}`
-    return { key: `pp:eod:${nameKey(p.name)}:${day}`, trigger: 'person' as const, level: 1, urgent: false as const, delta,
-      en: `${dot(delta, t)} ${nm}: ${body}`,
+    return { key: `pp:eod:${nameKey(p.name)}:${day}`, trigger: 'person' as const, level: 1, urgent: false as const, delta: gap ? Math.min(delta, t.personRedH) : delta,
+      en: `${d} ${nm}: ${body}`,
       es: `${h1(p.clockedH)} h marcadas vs ${h1(p.kpiH)} h KPI (${nLimp(p.cleans)}), ${signed(delta)} h${w ? `. Por qué: ${w.es}` : ''}`,
-      log: `${dot(delta, t)} ${body}` }
+      log: `${d} ${body}` }
   }).sort((a, b) => b.delta - a.delta)
+}
+
+/** Housekeeping staff with hours but no cleans today: one line each, after the ranked cleaners, never ranked. */
+export function noCleans(day: string, people: PersonDay[]): PersonItem[] {
+  const rows = people.filter(p => !(p.cleans > 0) && p.clockedH > 0)
+  if (!rows.length) return []
+  const names = displayNames(rows.map(p => p.name))
+  return rows.sort((a, b) => b.clockedH - a.clockedH).map(p => {
+    const n = p.tasks.length
+    const body = `${h1(p.clockedH)} h clocked, no cleans${n ? ` (${n} other task${n === 1 ? '' : 's'})` : ', no Breezeway tasks'}`
+    return { key: `pp:noclean:${nameKey(p.name)}:${day}`, trigger: 'person' as const, level: 1, urgent: false as const, delta: 0,
+      en: `⚪ ${esc(names[p.name])}: ${body}`,
+      es: `${h1(p.clockedH)} h marcadas, sin limpiezas${n ? ` (${n} otra${n === 1 ? '' : 's'} tarea${n === 1 ? '' : 's'})` : ', sin tareas en Breezeway'}`,
+      log: `⚪ ${body}` }
+  })
 }
 
 /** Intraday: only cleaners projected past their budget + the amber margin. Said once per cleaner per day (the key). */
@@ -121,13 +154,15 @@ export function paceCheck(day: string, people: PersonDay[], t0?: Partial<PersonT
     const projected = p.clockedH + Math.max(0, Number(p.kpiLeftH) || 0)
     const delta = r1(projected) - r1(p.kpiH)
     if (!(delta > t.personAmberH)) continue
-    const w = whyOf(p)
+    const doneKpiMin = p.tasks.filter(x => x.kind === 'clean' && !x.running).reduce((a, x) => a + (Number(x.kpiMin) > 0 ? Number(x.kpiMin) : 0), 0)
+    const gap = timerGap(p, doneKpiMin)
+    const w = gap ? gapWhy(gap) : whyOf(p)
     const nm = esc(names[p.name]), done = Math.max(0, Number(p.cleansDone) || 0)
     const body = `on pace for ${h1(projected)} h vs ${h1(p.kpiH)} h KPI (${done} of ${nCleans(p.cleans)} done, ${h1(p.clockedH)} h clocked so far), ${signed(delta)} h${w ? `. Why: ${w.en}` : ''}`
     out.push({ key: `pp:pace:${nameKey(p.name)}:${day}`, trigger: 'pace', level: 1, urgent: false, delta,
-      en: `${dot(delta, t)} ${nm}: ${body}`,
+      en: `${dotFor(delta, t, !!gap)} ${nm}: ${body}`,
       es: `va para ${h1(projected)} h vs ${h1(p.kpiH)} h KPI (${done} de ${nLimp(p.cleans)} hechas), ${signed(delta)} h${w ? `. Por qué: ${w.es}` : ''}`,
-      log: `${dot(delta, t)} ${body}` })
+      log: `${dotFor(delta, t, !!gap)} ${body}` })
   }
   return out.sort((a, b) => b.delta - a.delta)
 }
@@ -137,14 +172,15 @@ export const inPersonCheck = (nowMin: number, t0?: Partial<PersonThresholds>) =>
   ({ ...PERSON_DEFAULTS, ...(t0 || {}) }).personChecks.some(m => nowMin >= m && nowMin < m + 30)
 
 /** Which post a person belongs in: Miami, or Broward (North and Palm Beach ride with Broward). Unknown → null. */
+/** PEOPLE FLOAT (Hazel 12-13: a Broward cleaner cleaned a Miami unit): the market of the units they worked that
+ *  day wins (most tasks; a tie goes to the roster area), then the roster area. */
 export function personMarket(area: string, taskMarkets: string[] = []): 'Miami' | 'Broward' | null {
   const a = String(area || '').toLowerCase()
-  if (/miami/.test(a)) return 'Miami'
-  if (/broward|north|palm|lauderdale|pompano|hollywood/.test(a)) return 'Broward'
-  const n: Record<string, number> = {}
-  for (const m of taskMarkets) { const k = /miami/i.test(m) ? 'Miami' : /broward|north|palm/i.test(m) ? 'Broward' : ''; if (k) n[k] = (n[k] || 0) + 1 }
-  const best = Object.keys(n).sort((x, y) => n[y] - n[x])[0]
-  return (best as any) || null
+  const roster: 'Miami' | 'Broward' | null = /miami/.test(a) ? 'Miami' : /broward|north|palm|lauderdale|pompano|hollywood/.test(a) ? 'Broward' : null
+  const n: Record<string, number> = { Miami: 0, Broward: 0 }
+  for (const m of taskMarkets) { const k = /miami/i.test(m) ? 'Miami' : /broward|north|palm/i.test(m) ? 'Broward' : ''; if (k) n[k]++ }
+  if (n.Miami !== n.Broward) return n.Miami > n.Broward ? 'Miami' : 'Broward'
+  return roster || (n.Miami ? 'Miami' : null)
 }
 
 /** OTHER STAFF, NO KPI (Jon 12-13: "Also show me maintenance and any other staff as well. It's important even though
@@ -174,6 +210,10 @@ export function maintType(title: string): 'S' | 'G' | 'R' | 'C' | 'planned' | 'o
   if (/repair|fix|replace|broken|leak/.test(s)) return 'R'
   return 'other'
 }
+const MAINT_ORDER = ['S', 'G', 'R', 'C', 'planned', 'other'] as const
+const MAINT_WORDS: Record<string, [string, string]> = { S: ['safety', 'safety'], G: ['guest glitch', 'guest glitches'], R: ['repair', 'repairs'], C: ['clean-up', 'clean-ups'], planned: ['planned', 'planned'], other: ['other', 'other'] }
+/** "1 guest glitch", "2 repairs" (Hazel 12-13: spell the type out, no letters). */
+export const maintLabel = (k: string, n: number) => `${n} ${(MAINT_WORDS[k] || [k, k])[n === 1 ? 0 : 1]}`
 export function otherStaff(day: string, staff: StaffDay[]): PersonItem[] {
   const rows = staff.filter(s => s.clockedH > 0 || s.tasks.length > 0)
   if (!rows.length) return []
@@ -191,12 +231,13 @@ export function otherStaff(day: string, staff: StaffDay[]): PersonItem[] {
   for (const { s, g, taskMin, idle } of calc) {
     const grp = STAFF_GROUPS[g]
     const n = s.tasks.length, ts = `${n} task${n === 1 ? '' : 's'}`, tsEs = `${n} tarea${n === 1 ? '' : 's'}`
-    let body: string, bodyEs: string
+    let body: string, bodyEs: string, mixNote = ''
     if (g === 0) {
       maintSeen = true
       const by: Record<string, number> = {}
       for (const x of s.tasks) { const k = maintType(x.title || ''); by[k] = (by[k] || 0) + 1 }
-      const mix = ['S', 'G', 'R', 'C', 'planned', 'other'].filter(k => by[k]).map(k => `${k} ${by[k]}`).join(' · ')
+      const mix = MAINT_ORDER.filter(k => by[k]).map(k => maintLabel(k, by[k])).join(' · ')
+      mixNote = mix ? ` (${mix})` : ''
       body = `${h1(s.clockedH)} h clocked · ${ts}${mix ? ` (${mix})` : ''}`
       bodyEs = `${h1(s.clockedH)} h marcadas · ${tsEs}${mix ? ` (${mix})` : ''}`
     } else if (s.outside) {
@@ -206,6 +247,8 @@ export function otherStaff(day: string, staff: StaffDay[]): PersonItem[] {
       body = `${h1(s.clockedH)} h clocked · ${ts} (${h1(taskMin / 60)} h on tasks) · ${h1(idle / 60)} h on no task · travel ${Math.round(Math.max(0, s.travelMin))} min`
       bodyEs = `${h1(s.clockedH)} h marcadas · ${tsEs} (${h1(taskMin / 60)} h en tareas) · ${h1(idle / 60)} h sin tarea · traslado ${Math.round(Math.max(0, s.travelMin))} min`
     }
+    // Tasks but no Homebase hours (Hazel 12-13): a day off with a task left on them, or a different name in Homebase.
+    if (!(s.clockedH > 0) && n > 0) { body = `no Homebase hours today · ${ts}${mixNote}`; bodyEs = `sin horas en Homebase hoy · ${tsEs}${mixNote}` }
     out.push(item(`pp:staff:${nameKey(s.name)}:${day}`, `${esc(names[s.name])} (${grp.label}): ${body}`, `${bodyEs} (${grp.es})`, `(${grp.label}): ${body}`))
     const next = calc[calc.indexOf(calc.find(c => c.s === s)!) + 1]
     if (g === 0 && maintSeen && (!next || next.g !== 0)) out.push(item(`pp:maintnote:${day}`, '_Breezeway time is under-logged for maintenance_', '_El tiempo en Breezeway de mantenimiento está sub-registrado_', 'maintenance note'))

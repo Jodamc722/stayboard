@@ -86,8 +86,8 @@ export function staffEmail(x: EmailInput): { subject: string; html: string; text
     const lines = [...flagged, ...(green.length ? [`🟢 ${green.length} on or under KPI: ${green.join(', ')}`] : [])]
     parts.push({ h: `Housekeeping · ${esc(m.market)}`, lines: lines.length ? lines : ['No housekeeping hours recorded today.'] })
   }
-  const nt = x.noTask.filter(n => n.minutes >= 30).sort((a, b) => b.minutes - a.minutes)
-  parts.push({ h: 'Clocked with no tasks', lines: nt.length ? nt.slice(0, 25).map(n => `${esc(n.first)} (${esc(n.dept)}, ${esc(n.market)}): ${Math.round(n.minutes)} min of ${h1(n.clockedH)} h clocked`) : ['Nobody over 30 min.'] })
+  const nt = x.noTask.filter(n => n.clockedH > 0).sort((a, b) => b.clockedH - a.clockedH)
+  parts.push({ h: 'Clocked with no tasks', lines: nt.length ? nt.slice(0, 25).map(n => `${esc(n.first)} (${esc(n.dept)}, ${esc(n.market)}): ${h1(n.clockedH)} h clocked, no Breezeway tasks`) : ['Nobody clocked without a task.'] })
   for (const m of x.markets) {
     const staff = m.staff.filter(l => !/^\*Other staff/.test(l))
     if (staff.length) parts.push({ h: `Maintenance, supervision and other · ${esc(m.market)}`, lines: staff })
