@@ -113,8 +113,8 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
  *  pool, in its first 5 photos). Moves a few of a LIVE listing's own photos to new places. Order only: it never
  *  deletes, uploads, re-captions or swaps a photo, and the count must be the same after. A move names its photo by
  *  Guesty picture id or by a caption match (case ignored, must hit exactly one photo). toIndex is 1-based (#1 = cover).
- *  The dry run returns the first 10 before and after; a live run writes through Guesty's photo-order endpoint and
- *  reads the listing back. */
+ *  The dry run returns the first 10 before and after; a live run PUTs the listing's own picture objects, reordered
+ *  (the write the Lighthouse photo-order route uses), and reads the listing back. */
 export const PR_MAX_MOVES = 10, PR_MAX_INDEX = 100, PR_SHOW = 10
 export type PrMove = { pictureId?: string; caption?: string; toIndex: number }
 export type PrArgs = { listingId: string; moves: PrMove[] }
