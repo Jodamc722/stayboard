@@ -19,8 +19,8 @@ import { MediaSection } from './Media'
 /** A card as the board API sends it to the desk's owner: linked to a desk task, or an approvals card. */
 export type AgentCard = Card & { agent?: AgentLink | null; approvals?: boolean }
 
-export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, areas, people, me, desk, onClose, onSave, onDelete, onMoved, onError, reload, onMedia }: {
-  c: AgentCard; team: boolean; board?: Board; boards: Board[]; canEdit: boolean; canToggle: boolean; lanes: Lane[]; areas: Area[]; people: Person[]; me: string; desk?: boolean
+export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, areas, people, me, desk, askFocus, onClose, onSave, onDelete, onMoved, onError, reload, onMedia }: {
+  c: AgentCard; team: boolean; board?: Board; boards: Board[]; canEdit: boolean; canToggle: boolean; lanes: Lane[]; areas: Area[]; people: Person[]; me: string; desk?: boolean; askFocus?: boolean
   onClose: () => void; onSave: (p: Partial<Card>) => void; onDelete: () => void; onMoved: () => void; onError: (s: string) => void; reload: () => void
   onMedia: (m: Media[] | ((prev: Media[]) => Media[])) => void
 }) {
@@ -108,17 +108,17 @@ export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, area
         </div>
 
         <div className="p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-5">
+          {!team && board && desk && canEdit && !c.approvals ? <PromptSection c={c} board={board} flush={flush} onError={onError} reload={reload} focus={!!askFocus} /> : null}
+
           <div className="flex items-center gap-2 flex-wrap">
             {canToggle ? <button type="button" className={c.done ? BTN : BTN_DARK} onClick={() => onSave({ done: !c.done })}><Check className="w-3.5 h-3.5" />{c.done ? 'Reopen' : 'Mark done'}</button>
               : <span className="text-[12.5px] text-muted">{c.done ? 'Done' : 'Open'}</span>}
             {since ? <span className="text-[12px] font-semibold text-rose-700">Late since {shortDate(since)}</span> : null}
           </div>
 
-          {!team && board && desk && canEdit && !c.approvals ? <PromptSection c={c} board={board} flush={flush} onError={onError} reload={reload} /> : null}
-
           {c.summary ? (
             <div className={`rounded-xl border p-3 ${looksFinished(c) ? 'border-emerald-200 bg-emerald-50/60' : 'border-line bg-app'}`}>
-              <div className={LABEL + ' mb-1 flex items-center gap-1'}><Sparkles className="w-3 h-3 text-violet-500" />Where it stands</div>
+              <div className={LABEL + ' mb-1 flex items-center gap-1'}><Sparkles className="w-3 h-3 text-[#0A175F]" />Where it stands</div>
               <p className="text-[13px] text-ink whitespace-pre-line break-words">{c.summary}</p>
               {looksFinished(c) && canToggle ? <button type="button" className={BTN + ' mt-2 border-emerald-300 text-emerald-800'} onClick={() => onSave({ done: true })}><Check className="w-3.5 h-3.5" />Close it</button> : null}
             </div>
@@ -283,9 +283,9 @@ function AgentSection({ c, board, flush, onError, reload }: { c: AgentCard; boar
     reload()
   }
   return (
-    <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-3">
-      <div className={LABEL + ' mb-1.5 flex items-center gap-1'}><Bot className="w-3.5 h-3.5 text-violet-600" />{a ? 'Reply to ' + a.name : 'Give to an agent'}
-        {badge ? <span className={`ml-auto rounded-md px-1.5 py-0.5 text-[11.5px] font-semibold ${badge.tone === 'amber' ? 'bg-amber-100 text-amber-800' : 'bg-violet-100 text-violet-800'}`}>{badge.label}</span> : null}
+    <div className="rounded-xl border border-line bg-[#FAF6EF] p-3">
+      <div className={LABEL + ' mb-1.5 flex items-center gap-1'}><Bot className="w-3.5 h-3.5 text-[#0A175F]" />{a ? 'Reply to ' + a.name : 'Give to an agent'}
+        {badge ? <span className={`ml-auto rounded-md px-1.5 py-0.5 text-[11.5px] font-semibold ${badge.tone === 'amber' ? 'bg-amber-100 text-amber-800' : 'bg-[#F3EADB] text-[#0A175F]'}`}>{badge.label}</span> : null}
       </div>
       {a ? (
         <p className="text-[12px] text-muted mb-1.5">{a.state === 'needs' ? a.name + ' is waiting on you. Your answer goes to the agent desk; the card stays here, with them, until they ask again.' : a.name + ' is on it. Their updates land on this card. Anything you add goes to them on the agent desk.'}</p>
@@ -307,8 +307,11 @@ function AgentSection({ c, board, flush, onError, reload }: { c: AgentCard; boar
 }
 
 type ChatLine = { at: string; who: string; kind: string; text: string }
-function PromptSection({ c, board, flush, onError, reload }: { c: AgentCard; board: Board; flush: () => void; onError: (s: string) => void; reload: () => void }) {
+function PromptSection({ c, board, flush, onError, reload, focus }: { c: AgentCard; board: Board; flush: () => void; onError: (s: string) => void; reload: () => void; focus: boolean }) {
   const [text, setText] = useState('')
+  const box = useRef<HTMLTextAreaElement | null>(null)
+  // Opened from a row's Ask button or the board's Ask bar: the box takes the focus (after the panel's own focus).
+  useEffect(() => { if (!focus) return; const i = window.setTimeout(() => box.current?.focus({ preventScroll: true }), 60); return () => window.clearTimeout(i) }, [focus])
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [lines, setLines] = useState<ChatLine[]>([])
@@ -340,9 +343,10 @@ function PromptSection({ c, board, flush, onError, reload }: { c: AgentCard; boa
     setStatus(String(r.line || '')); setRouted(agent); setMoving(false); reload()
   }
   return (
-    <div className="rounded-xl border border-line bg-white p-3">
+    <div className="rounded-xl border-[1.5px] border-[#0A175F] bg-white p-3">
+      <div className={LABEL + ' mb-1.5 flex items-center gap-1 text-[#0A175F]'}><Sparkles className="w-3 h-3" />Ask or delegate</div>
       <form onSubmit={e => { e.preventDefault(); go() }} className="flex items-end gap-1.5">
-        <textarea value={text} onChange={e => setText(e.target.value)} rows={2} maxLength={2000} className={FIELD + ' flex-1'} aria-label="Ask or delegate"
+        <textarea ref={box} value={text} onChange={e => setText(e.target.value)} rows={2} maxLength={2000} className={FIELD + ' flex-1'} aria-label="Ask or delegate"
           placeholder="Ask or delegate… (a question gets an answer here; a job goes to the right agent)"
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go() } }} />
         <button className={BTN_DARK} disabled={busy || !text.trim()} aria-label="Send">{busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}</button>
@@ -350,7 +354,7 @@ function PromptSection({ c, board, flush, onError, reload }: { c: AgentCard; boa
       <p className="mt-1 text-[11.5px] text-muted">Goes to the agent desk. Private items stay in /private.</p>
       {status ? (
         <p role="status" className="mt-1.5 text-[12px] text-emerald-800">{status}
-          {routed ? <button type="button" className="ml-2 underline text-violet-700" onClick={() => setMoving(!moving)}>Change</button> : null}
+          {routed ? <button type="button" className="ml-2 underline text-[#0A175F]" onClick={() => setMoving(!moving)}>Change</button> : null}
         </p>
       ) : null}
       {moving && routed ? (
@@ -361,7 +365,7 @@ function PromptSection({ c, board, flush, onError, reload }: { c: AgentCard; boa
       {lines.length ? (
         <ul className="mt-2 space-y-1.5 max-h-72 overflow-y-auto" aria-label="Card chat">
           {lines.map((l, i) => (
-            <li key={i} className={`rounded-lg px-2 py-1.5 text-[12.5px] whitespace-pre-line break-words ${l.who === 'Jon' || l.who === 'You' ? 'bg-app' : 'bg-violet-50/60'}`}>
+            <li key={i} className={`rounded-lg px-2 py-1.5 text-[12.5px] whitespace-pre-line break-words ${l.who === 'Jon' || l.who === 'You' ? 'bg-app' : 'bg-[#F3EADB]'}`}>
               <span className="font-semibold text-ink">{l.who}</span> <span className="text-muted text-[11.5px]">{shortDate(l.at.slice(0, 10))}</span>
               <div className="text-ink">{l.text}</div>
             </li>

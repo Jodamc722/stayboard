@@ -4,7 +4,8 @@
 // project board to this one"). The rules are in lib/boards-rules; the data in lib/boards (My board and shared boards)
 // and lib/board (Tasks & Projects, read through /api/leadership so the briefs and the offline sync are unchanged).
 //
-//   · THE RAIL: My board, then Shared — Tasks & Projects for whoever has it, then the boards shared with you.
+//   · THE RAIL: one strip across the top (no second sidebar; Jon 12-13): My board, Agents, then Tasks & Projects and the
+//     boards shared with you. The page is at most 1240px wide, centred. My board opens as the list (components/boards/ListView).
 //   · A BOARD IS LANES. My board and shared boards: Unassigned, High, Medium, Low, Up in the air, From Claude.
 //     Tasks & Projects: Urgent, High, Normal, Low (its priorities), with its kinds as the area chips.
 //   · ADDING IS ONE LINE: type, Enter, optionally a priority beside the box. The card lands in Unassigned (Normal on Tasks
@@ -29,7 +30,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plus, Loader2, Users, Lock, Bot, X } from 'lucide-react'
 import { AgentDeskView } from '@/components/AgentDeskView'
-import { type Board, type Home, TEAM_AREAS, CHIP, LABEL, STRIP, chip, send } from '@/components/boards/shared'
+import { type Board, type Home, TEAM_AREAS, CHIP, STRIP, chip, send } from '@/components/boards/shared'
 import { BoardView, FeedPanel } from '@/components/boards/BoardView'
 import { SetupModal, SharedModal } from '@/components/boards/Settings'
 
@@ -75,14 +76,14 @@ export function Boards({ initial, initialCard }: { initial: string | null; initi
   const empty = 'rounded-2xl border border-dashed border-line bg-white px-5 py-8 text-center text-[13px] text-muted'
 
   return (
-    <div>
+    <div className="mx-auto max-w-[1240px]">
       {err ? (
         <div role="alert" className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[12.5px] text-rose-800 flex items-center gap-2">
           <span className="flex-1 min-w-0 break-words">{err}</span>
           <button type="button" onClick={() => setErr('')} aria-label="Dismiss" className="w-8 h-8 shrink-0 inline-flex items-center justify-center"><X className="w-3.5 h-3.5" /></button>
         </div>
       ) : null}
-      <div className="flex flex-col lg:flex-row gap-4">
+      <div className="flex flex-col gap-3">
         <Rail home={home} sel={sel} onPick={setSel} onNew={() => setModal('new')} />
         <div className="min-w-0 flex-1">
           {sel.kind === 'agents' ? (home.agents ? <AgentDeskView key="agents" embedded canEdit={home.agents.canEdit} /> : <div className={empty}>The agent desk is the owner’s.</div>)
@@ -91,6 +92,7 @@ export function Boards({ initial, initialCard }: { initial: string | null; initi
                 boards={[home.personal, ...home.shared].filter(Boolean) as Board[]} initialCard={deep}
                 onSettings={board.owner_email === home.me ? () => setModal(board.kind === 'personal' ? 'setup' : 'settings') : undefined}
                 onLeave={board.kind === 'shared' && board.owner_email !== home.me ? async () => { const r = await send('/api/boards', { action: 'remove', id: board.id }); if (!r.ok) { setErr(r.error || 'Could not leave.'); return } setSel({ kind: 'me' }); loadHome() } : undefined}
+                onAgents={board.kind === 'personal' && home.agents ? () => { setSel({ kind: 'agents' }); try { const u = new URL(window.location.href); u.searchParams.set('view', 'feed'); window.history.replaceState(null, '', u.toString()) } catch { /* fine */ } } : undefined}
                 feed={board.kind === 'personal' && home.agents ? <FeedPanel onOpen={() => { setSel({ kind: 'agents' }); try { const u = new URL(window.location.href); u.searchParams.set('view', 'feed'); window.history.replaceState(null, '', u.toString()) } catch { /* fine */ } }} /> : null} />
               : sel.kind === 'me' ? <div className={empty}>Set up My board to start. <button type="button" className="underline text-ink font-semibold" onClick={() => setModal('setup')}>Set it up</button></div>
                 : <div className={empty}>That board is not shared with you.</div>}
@@ -106,17 +108,17 @@ export function Boards({ initial, initialCard }: { initial: string | null; initi
 function Rail({ home, sel, onPick, onNew }: { home: Home; sel: Sel; onPick: (s: Sel) => void; onNew: () => void }) {
   const on = (s: Sel) => s.kind === sel.kind && (s.kind !== 'shared' || (sel.kind === 'shared' && sel.id === s.id))
   const row = (s: Sel, label: string, icon: any, key: string) => (
-    <button type="button" key={key} onClick={() => onPick(s)} aria-current={on(s) ? 'page' : undefined} className={`lg:w-full text-left ${chip(on(s))} lg:h-9 lg:justify-start`}>{icon}<span className="truncate max-w-[180px]">{label}</span></button>
+    <button type="button" key={key} onClick={() => onPick(s)} aria-current={on(s) ? 'page' : undefined} className={`text-left ${chip(on(s))}`}>{icon}<span className="truncate max-w-[180px]">{label}</span></button>
   )
   return (
-    <nav className="lg:w-56 shrink-0" aria-label="Boards">
-      <div className={`${STRIP} lg:flex-col lg:items-stretch lg:gap-1`}>
+    <nav className="shrink-0" aria-label="Boards">
+      <div className={STRIP}>
         {row({ kind: 'me' }, home.personal?.name ? 'My board · ' + home.personal.name : 'My board', <Lock className="w-3.5 h-3.5" />, 'me')}
         {home.agents ? row({ kind: 'agents' }, 'Agents', <Bot className="w-3.5 h-3.5" />, 'agents') : null}
-        <div className={`${LABEL} hidden lg:block mt-3 mb-0.5 px-1`}>Shared</div>
+        <span className="w-px h-5 bg-line shrink-0 mx-0.5" aria-hidden="true" />
         {home.team ? row({ kind: 'team' }, 'Tasks & Projects', <Users className="w-3.5 h-3.5" />, 'team') : null}
         {home.shared.map(b => row({ kind: 'shared', id: b.id }, b.name, <Users className="w-3.5 h-3.5" />, b.id))}
-        <button type="button" onClick={onNew} className={`${CHIP} lg:h-9 lg:justify-start text-muted`}><Plus className="w-3.5 h-3.5" />New shared board</button>
+        <button type="button" onClick={onNew} className={`${CHIP} text-muted`}><Plus className="w-3.5 h-3.5" />New shared board</button>
       </div>
     </nav>
   )
