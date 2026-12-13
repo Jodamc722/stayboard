@@ -347,6 +347,7 @@ function PromptSection({ c, board, flush, onError, reload }: { c: AgentCard; boa
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go() } }} />
         <button className={BTN_DARK} disabled={busy || !text.trim()} aria-label="Send">{busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}</button>
       </form>
+      <p className="mt-1 text-[11.5px] text-muted">Goes to the agent desk. Private items stay in /private.</p>
       {status ? (
         <p role="status" className="mt-1.5 text-[12px] text-emerald-800">{status}
           {routed ? <button type="button" className="ml-2 underline text-violet-700" onClick={() => setMoving(!moving)}>Change</button> : null}
