@@ -18,7 +18,8 @@ import { getShifts, nameMatches } from '@/lib/homebase'
 import { translator, type BriefLang } from '@/lib/brief-lang'
 import { cleanText } from '@/lib/api-v1-text'
 import { recapSection, recapTaskIds, dayBefore, unitNumbersOf, cutWords, type RecapRow } from './field-recap'
-import { inHouseUntil, extensionAsks, recentReviewWalks, isDefaultCheckIn, shortDay, daysBefore, stripAccess } from './field-run-rules'
+import { inHouseUntil, extensionAsks, recentReviewWalks, isDefaultCheckIn, shortDay, daysBefore, stripAccess, mergeCleansByUnit, firstNamesOnly, visibleNames } from './field-run-rules'
+import { getSetting } from '@/lib/app-settings'
 import { marketOf } from '@/lib/segments'
 import { guestsToKnow, guestTags, isGuestToKnow, type GuestFlag } from './guests'
 import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, dayShape, footer, fit, pill, cleanTitle, unitShort, personName, crewNote, isOfficeLike, type Line, cleanOverview } from './ui'
@@ -80,7 +81,8 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // ---- the facts -----------------------------------------------------------------------------
   type Clean = { unit: string; lid: string; assignee: string; lead: string; state: string; sameDayArrival: boolean }
   type Other = { unit: string; lid: string; assignee: string; lead: string; task: string; dept: string; state: string; late?: number }
-  const cleans = d.cleans as Clean[]
+  // One row per unit: two live cleans on one listing are one clean, "· with" the second person (Bree 12-13).
+  const cleans = mergeCleansByUnit(d.cleans as Clean[])
   const other = d.hkOther as Other[]
   const arrivals: any[] = (sheet.arrivals || []).slice().sort((a: any, b: any) => str(a.checkInTime).localeCompare(str(b.checkInTime)) || str(a.unit).localeCompare(str(b.unit)))
   const departures: any[] = sheet.departures || []
@@ -129,7 +131,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   for (const a of arrivals) arrivalByLid[str(a.listingId)] = a
   // A welcome-call log is not a crew instruction: it stays on the reservation, off the Field Run.
   // Mia (PR 253): access details stay on the board; the note is one short line, cut at a word.
-  const noteOf = (lid: string) => { const raw = str((d.arrivalNotes || {})[lid]); return /welcome call by talkroute/i.test(raw) ? '' : cutWords(stripAccess(crewNote(raw)), 90) }
+  const noteOf = (lid: string) => { const raw = str((d.arrivalNotes || {})[lid]); return /welcome call by talkroute/i.test(raw) ? '' : cutWords(firstNamesOnly(stripAccess(crewNote(raw))), 90) }
   const timeOf = (lid: string) => str(arrivalByLid[lid]?.checkInTime || '4:00 PM')
   // "4 PM check-in" is said once in the headline; a row names a time only when it is not the default.
   const landsAt = (lid: string) => isDefaultCheckIn(timeOf(lid)) ? pick('today', 'hoy') : esc(timeOf(lid))
@@ -139,6 +141,11 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
 
   // Inspections pending: Lighthouse's arrival inspections (window: today + tomorrow), bad-review
   // walks, and any inspection/unit-check task on today's board — only the ones NOT done.
+  // PEOPLE A BRIEF NEVER NAMES (Bree 12-13): app_settings brief_hide_people = { names: [...] }, matched on first + last.
+  // A task that only they hold reads "With the office", never "Not assigned".
+  const hiddenPeople: string[] = await getSetting<any>('brief_hide_people', null).then(v => (Array.isArray(v?.names) ? v.names.map(str).filter(Boolean) : [])).catch(() => [])
+  const shown = (a: any): string[] => { const l = (Array.isArray(a) ? a : []).map(str).filter(Boolean); const v = visibleNames(l, hiddenPeople); return l.length && !v.length ? [pick('Office', 'Oficina')] : v }
+  for (const i of [...(autoRes as any[]), ...(reviewRes as any[])]) if (Array.isArray(i?.assignees)) i.assignees = shown(i.assignees)
   const autoInsp = (autoRes as any[]).filter(i => str(i.market) === market && !isDone(i.status))
   // A bad-review walk already carried by an arrival inspection (same unit, review reason) is one item, not two.
   // Only reviews from the last 14 days, newest first, at most 5 (review 2026-12-11: a 10-08 review was padding the list).
@@ -158,7 +165,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   }
   for (const o of boardInsp) {
     if (seenInsp.has(o.lid + '|arrival') && /llegada|arrival/i.test(o.task)) continue
-    inspLines.push({ tone: 'none', html: `${pill(pick('INSPECTION', 'INSPECCIÓN'), 'grey')} <b>${esc(unitShort(o.unit))}</b> · ${esc(cleanTitle(o.task, lang))}`, sub: `${/UNASSIGNED/.test(o.assignee) ? `<span style="${T.red}">${t('Not assigned — pick it up.')}</span>` : t('With') + ' ' + esc(personName(first(o.lead || o.assignee)))}${o.state === 'running' ? ' · ' + t('in progress') : ''}` })
+    inspLines.push({ tone: 'none', html: `${pill(pick('INSPECTION', 'INSPECCIÓN'), 'grey')} <b>${esc(unitShort(o.unit))}</b> · ${esc(cleanTitle(o.task, lang))}`, sub: `${/UNASSIGNED/.test(o.assignee) ? `<span style="${T.red}">${t('Not assigned — pick it up.')}</span>` : t('With') + ' ' + esc(personName(first(shown([o.lead || o.assignee.split(',')[0].trim()])[0] || '')))}${o.state === 'running' ? ' · ' + t('in progress') : ''}` })
   }
 
   // What is due TODAY (Team Briefs audit 2026-12-10: "17 inspections pending", mostly old bad-review walks; nobody acts on 17).
@@ -213,7 +220,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   try {
     const { maintenanceLists } = await import('@/lib/maintenance-lists')
     const ml = await maintenanceLists({ today })
-    const mine = ml.escalations.filter(e => e.market === market)
+    const mine = ml.escalations.filter(e => e.market === market).map(e => ({ ...e, assignees: shown(e.assignees) }))
     for (const e of mine.slice(0, 4)) P(pick('DECIDE', 'DECIDIR'), 'red', `<b>${esc(unitShort(e.unit))}</b> — ${esc(cleanTitle(e.name, lang))} · ${esc(e.why)}`, pick('Owner + date needed before the 8:00 huddle.', 'Responsable + fecha antes de la reunión de las 8:00.') + (e.assignees.length ? ` ${t('With')} ${esc(personName(first(e.assignees[0])))}.` : ''), 'red')
     if (mine.length > 4) P(pick('DECIDE', 'DECIDIR'), 'red', `<b>+${mine.length - 4}</b> ${pick('overdue repairs', 'reparaciones atrasadas')} — <a href="${APP_URL}/maintenance#decide" style="color:inherit">${pick('see them on Maintenance', 'verlas en Mantenimiento')}</a>`, undefined, 'red')
     const dow = new Date(today + 'T12:00:00Z').getUTCDay()

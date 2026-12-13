@@ -91,8 +91,9 @@ export function renderGarden(model: GardenModel, syncAt: string | null = null): 
     + `<p style="margin:10px 0 0;font-size:12.5px;${T.muted}"><b>${c.stayovers}</b> ${c.stayovers === 1 ? 'stayover' : 'stayovers'} in house${c.stayoversSkipped ? ` · ${c.stayoversSkipped} of them skip service today (DND or no HK)` : ''}.</p>`
 
   const oosLines: Line[] = model.oos.map(o => ({ tone: 'none', html: `<b>${esc(o.room)}</b> · ${esc(o.reason)} · <span style="${T.muted}">${o.until === 'no end date' ? 'no end date' : 'until ' + esc(o.until)}</span>` }))
-  // Held for a guest (Adam 12-12): not broken rooms, one line, no names.
-  if (model.held.length) oosLines.push({ tone: 'none', html: `<span style="${T.muted}">Held for a guest, not out of service · ${model.held.map(h => `${esc(h.room)} (until ${esc(h.until)})`).join(', ')}</span>` })
+  // Held for a guest (Adam 12-12): not broken rooms, one line, no names. A note under the section, never a line in it,
+  // so the section's count matches the header's "N out of service" (Bree 12-13: header 4, section 5).
+  const heldNote = model.held.length ? `Held for a guest, not out of service · ${model.held.map(h => `${esc(h.room)} (until ${esc(h.until)})`).join(', ')}` : ''
   const tom = model.tomorrow
   const tomHtml = `<p style="margin:6px 0 0;font-size:13px"><b>${tom.arrivals}</b> ${tom.arrivals === 1 ? 'arrival' : 'arrivals'}${tom.rooms.length ? `: ${tom.rooms.map(esc).join(', ')}` : ''}${tom.more ? ` <span style="${T.muted}">+${tom.more} on the board</span>` : ''}</p>`
 
@@ -101,7 +102,8 @@ export function renderGarden(model: GardenModel, syncAt: string | null = null): 
     { html: headline(A, head, [{ label: 'Garden board', href: `${APP_URL}/garden` }]) },
     { html: fix.length ? section('Fix first', fix, { cap: 10, accent: A }) : '', optional: true },
     { html: block('Turns today', turnsHtml, A, c.turns + c.checkouts + c.virtualOut) },
-    { html: oosLines.length ? section('Out of service', oosLines, { cap: 12, accent: A, more: 'on the board' }) : '', optional: true },
+    { html: oosLines.length ? section('Out of service', oosLines, { cap: 12, accent: A, more: 'on the board', note: heldNote || undefined })
+      : heldNote ? `<p style="margin:12px 0 0;font-size:12.5px;${T.muted}">${heldNote}</p>` : '', optional: true },
     { html: block(`Tomorrow · ${mdy(addDays(model.date, 1))}`, tomHtml, A) },
     { html: footer(`From Cloudbeds${syncAt ? `, synced ${esc(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }).format(new Date(syncAt)))} ET` : ''}. Confirm access before entering any room.<br>Garden Hotel morning · every day at 7 · Lighthouse`) },
   ]
