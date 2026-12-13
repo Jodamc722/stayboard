@@ -23,15 +23,17 @@ import {
 } from './shared'
 import { Row } from './Row'
 import { Drawer } from './Drawer'
+import { ListView, type BoardTab } from './ListView'
 
 type DueFilter = 'any' | 'late' | 'today' | 'week'
 type Flash = { text: string; act?: { label: string; fn: () => void } }
 const SORT_KEY = 'boards.sort'
+const TAB_KEY = 'boards.tab'
 const LANE_BAR: Record<string, string> = { inbox: 'bg-slate-300', air: 'bg-slate-200', claude: 'bg-violet-400', normal: 'bg-slate-300' }
 
-export function BoardView({ board, team, canEdit, me, people, title, areas, boards, initialCard, onSettings, onLeave, feed }: {
+export function BoardView({ board, team, canEdit, me, people, title, areas, boards, initialCard, onSettings, onLeave, feed, onAgents }: {
   board?: Board; team?: boolean; canEdit: boolean; me: string; people: Person[]; title: string; areas: Area[]; boards: Board[]; initialCard: string | null
-  onSettings?: () => void; onLeave?: () => void; feed?: ReactNode
+  onSettings?: () => void; onLeave?: () => void; feed?: ReactNode; onAgents?: () => void
 }) {
   const isTeam = !!team
   const [cards, setCards] = useState<Card[] | null>(null)
@@ -51,6 +53,9 @@ export function BoardView({ board, team, canEdit, me, people, title, areas, boar
   const [busy, setBusy] = useState('')
   const [more, setMore] = useState(false)
   const [desk, setDesk] = useState(false)       // this is the agent desk owner's board: cards can go to his agents
+  // My board opens as the list (sections by date); Board is the priority lanes. Shared boards and Tasks & Projects keep lanes.
+  const [tab, setTab] = useState<BoardTab>('list')
+  const [askFocus, setAskFocus] = useState(false) // the card was opened from an Ask button: focus its Ask box
   const seq = useRef(0)            // bumped by every change made here
   const pending = useRef(0)        // saves not answered yet
   const pushed = useRef(false)     // this page pushed ?card= (so Back closes the card)
@@ -62,6 +67,8 @@ export function BoardView({ board, team, canEdit, me, people, title, areas, boar
   const isShared = isTeam || board?.kind === 'shared'
 
   useEffect(() => { try { const s = window.localStorage.getItem(SORT_KEY) as SortKey; if (SORTS.some(x => x.key === s)) setSort(s) } catch { /* fine */ } }, [])
+  useEffect(() => { try { if (window.localStorage.getItem(TAB_KEY) === 'board') setTab('board') } catch { /* fine */ } }, [])
+  const chooseTab = (x: BoardTab) => { setTab(x); try { window.localStorage.setItem(TAB_KEY, x) } catch { /* fine */ } }
   const chooseSort = (s: SortKey) => { setSort(s); try { window.localStorage.setItem(SORT_KEY, s) } catch { /* fine */ } }
 
   // ── reading ─────────────────────────────────────────────────────────────────────────────────
@@ -136,7 +143,8 @@ export function BoardView({ board, team, canEdit, me, people, title, areas, boar
   // ── a card opens with ?card= pushed, so a phone's Back closes it ─────────────────────────────
   const openRef = useRef<string | null>(initialCard)
   openRef.current = openId
-  const openCard = useCallback((id: string) => {
+  const openCard = useCallback((id: string, ask = false) => {
+    setAskFocus(ask)
     // Already open (a double tap): no second history entry, or Back would land on the card again.
     if (openRef.current === id) return
     setOpenId(id)
@@ -172,6 +180,14 @@ export function BoardView({ board, team, canEdit, me, people, title, areas, boar
     setAddPrio(null)
     await load(true)
     setFlash({ text: 'Added to ' + where, act: r.id ? { label: 'Open', fn: () => { setFlash(null); openCard(String(r.id)) } } : undefined })
+  }
+  /** The list's + Add task and the Ask bar: one card with no date and no area. The id, or null when it failed. */
+  const addTitle = async (title: string): Promise<string | null> => {
+    const r = await send('/api/boards/cards', { action: 'add', board: board!.id, title, area: null })
+    if (!r.ok || !r.id) { setErr(r.error || 'Could not add.'); return null }
+    await load(true)
+    setFlash({ text: 'Added: ' + title, act: { label: 'Open', fn: () => { setFlash(null); openCard(String(r.id)) } } })
+    return String(r.id)
   }
   const remove = async (id: string) => {
     closeCard()
@@ -246,10 +262,57 @@ export function BoardView({ board, team, canEdit, me, people, title, areas, boar
   const menuItem = 'w-full justify-start ' + BTN
   const phoneItems = [checkNow, classic].filter(Boolean).length + (onLeave ? 1 : 0)
 
+  const drawerEl = openCardObj ? <Drawer key={openCardObj.id} c={openCardObj} team={isTeam} board={board} boards={boards} canEdit={canEdit} canToggle={canToggle(openCardObj)} lanes={lanes} areas={areas} people={people} me={me} desk={desk} askFocus={askFocus} hideLane={!isShared && tab === 'list'}
+        onClose={closeCard} onSave={p => { if (!allRef.current.some(x => x.id === openCardObj.id)) return; save(openCardObj.id, p); if (p.done === true) setFlash({ text: 'Done: ' + openCardObj.title, act: { label: 'Undo', fn: () => { setFlash(null); save(openCardObj.id, { done: false }) } } }) }}
+        onDelete={() => remove(openCardObj.id)} onMoved={() => { closeCard(); load(true) }} onError={setErr} reload={() => load(true)} onMedia={m => setMedia(openCardObj.id, m)} /> : null
+  const errEl = err ? (
+    <div role="alert" className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[12.5px] text-rose-800 flex items-center gap-2">
+      <span className="flex-1 min-w-0 break-words">{err}</span>
+      <button type="button" onClick={() => setErr('')} aria-label="Dismiss" className="w-8 h-8 shrink-0 inline-flex items-center justify-center"><X className="w-3.5 h-3.5" /></button>
+    </div>
+  ) : null
+
+  // ── My board: the list (sections by date) unless the person picked Board (the lanes) ─────────
+  if (!isShared && board && tab === 'list') {
+    const warnEl = warnings.length ? (
+      <div className="mb-3 rounded-xl border border-line bg-[#FAF6EF] px-3 py-2 text-[12.5px] text-[#0A175F] flex items-start gap-2">
+        <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+        <ul className="flex-1 min-w-0 space-y-0.5">{warnings.map(w => <li key={w.key} className="break-words">{w.text}{w.link ? <> <a className="underline font-semibold" href={w.link.href}>{w.link.label}</a></> : null}</li>)}</ul>
+        {note ? <button type="button" onClick={() => setNote('')} aria-label="Dismiss" className="w-6 h-6 -m-0.5 shrink-0 inline-flex items-center justify-center"><X className="w-3.5 h-3.5" /></button> : null}
+      </div>
+    ) : null
+    return (
+      <div>
+        {errEl}
+        {flash ? (
+          <div role="status" className="mx-auto max-w-[1240px] mb-3 rounded-xl bg-[#F3EADB] px-3 py-1 text-[12.5px] text-[#0A175F] flex items-center gap-2">
+            <Check className="w-3.5 h-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{flash.text}</span>
+            {flash.act ? <button type="button" onClick={flash.act.fn} className="font-semibold underline shrink-0 px-2 h-8">{flash.act.label}</button> : null}
+            <button type="button" onClick={() => setFlash(null)} aria-label="Dismiss" className="shrink-0 w-8 h-8 inline-flex items-center justify-center opacity-70 hover:opacity-100"><X className="w-3.5 h-3.5" /></button>
+          </div>
+        ) : <div role="status" className="sr-only" />}
+        {!cards ? (
+          loadErr ? (
+            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-[13px] text-rose-800 flex items-center gap-3 flex-wrap">
+              <span className="flex-1 min-w-0">Could not load this board. {loadErr}</span>
+              <button type="button" className={BTN} onClick={() => { setLoadErr(''); load() }}><RefreshCw className="w-3.5 h-3.5" />Try again</button>
+            </div>
+          ) : <div className="flex items-center gap-2 text-muted text-[13px] py-6"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</div>
+        ) : (
+          <ListView board={board} cards={all as any} t={t} areas={areas} me={me} desk={desk} canEdit={canEdit} canToggle={canToggle} tab={tab} onTab={chooseTab}
+            onOpen={openCard} onDone={toggleDone} onAdd={addTitle} onSettings={onSettings} onAgents={onAgents} onError={setErr} reload={() => load(true)} warnings={warnEl} />
+        )}
+        {drawerEl}
+      </div>
+    )
+  }
+
   return (
     <div>
       <LeanHead title={title} icon={isShared ? <Users className="w-5 h-5 text-muted" /> : <Lock className="w-5 h-5 text-muted" />}
         sub={isTeam ? 'Shared with the team · the briefs read this board' : board?.kind === 'shared' ? 'Shared · ' + [board.owner_email, ...board.members].map(first).map(cap).join(', ') : 'Only you see this board'}>
+        {!isShared ? <button type="button" className={BTN} onClick={() => chooseTab('list')} title="Sections by date">List view</button> : null}
         <Pill title="Open cards">{open.length} open</Pill>
         {nLate ? <Pill tone="rose" title={due === 'late' ? 'Show everything' : 'Show only what is late'} onClick={() => { setDue(due === 'late' ? 'any' : 'late'); setShowDone(false) }}>{nLate} late{due === 'late' ? ' ✓' : ''}</Pill> : null}
         {nToday ? <Pill tone="amber" title={due === 'today' ? 'Show everything' : 'Show only what is due today'} onClick={() => { setDue(due === 'today' ? 'any' : 'today'); setShowDone(false) }}>{nToday} today{due === 'today' ? ' ✓' : ''}</Pill> : null}
@@ -375,9 +438,7 @@ export function BoardView({ board, team, canEdit, me, people, title, areas, boar
       )}
       {feed}
 
-      {openCardObj ? <Drawer key={openCardObj.id} c={openCardObj} team={isTeam} board={board} boards={boards} canEdit={canEdit} canToggle={canToggle(openCardObj)} lanes={lanes} areas={areas} people={people} me={me} desk={desk}
-        onClose={closeCard} onSave={p => { if (!allRef.current.some(x => x.id === openCardObj.id)) return; save(openCardObj.id, p); if (p.done === true) setFlash({ text: 'Done: ' + openCardObj.title, act: { label: 'Undo', fn: () => { setFlash(null); save(openCardObj.id, { done: false }) } } }) }}
-        onDelete={() => remove(openCardObj.id)} onMoved={() => { closeCard(); load(true) }} onError={setErr} reload={() => load(true)} onMedia={m => setMedia(openCardObj.id, m)} /> : null}
+      {drawerEl}
     </div>
   )
 }

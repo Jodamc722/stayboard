@@ -31,10 +31,10 @@ export const TEAM_AREAS: Area[] = TEAM_KINDS.map((k, i) => ({ id: k, name: k, co
 
 // ── Look ────────────────────────────────────────────────────────────────────────────────────────
 export const BTN = 'inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-line bg-white text-[12.5px] font-semibold text-ink hover:bg-app disabled:opacity-40 whitespace-nowrap'
-export const BTN_DARK = 'inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-ink text-white text-[12.5px] font-semibold disabled:opacity-40 whitespace-nowrap'
+export const BTN_DARK = 'inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#0A175F] text-white text-[12.5px] font-semibold disabled:opacity-40 whitespace-nowrap'
 export const BTN_DANGER = 'inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-rose-600 text-white text-[12.5px] font-semibold whitespace-nowrap'
 export const CHIP = 'shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-line bg-white text-[12.5px] font-semibold text-ink hover:bg-app whitespace-nowrap'
-export const CHIP_ON = 'shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-ink bg-ink text-white text-[12.5px] font-semibold whitespace-nowrap'
+export const CHIP_ON = 'shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-[#0A175F] bg-[#0A175F] text-white text-[12.5px] font-semibold whitespace-nowrap'
 export const FIELD = 'w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-[16px] sm:text-[13px] text-ink'
 export const LABEL = 'text-[12px] font-semibold text-muted'
 export const STRIP = 'flex items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible -mx-1 px-1'
