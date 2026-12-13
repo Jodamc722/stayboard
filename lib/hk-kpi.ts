@@ -11,8 +11,8 @@ import { getSetting, setSetting } from './app-settings'
 import { gather } from './ops-brief'
 import { getShifts, nameMatches } from './homebase'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from './clean-rates'
-import { endOfDay, paceCheck, otherStaff, inPersonCheck, personMarket, PERSON_DEFAULTS, type PersonDay, type PersonTask, type PersonThresholds, type StaffDay } from './hk-kpi-people'
-import { evaluate, newItems, mayPost, inCalibrationSlot, rollupText, recipientFor, teamOf, isSlackUserId, etMinutes, DEFAULT_THRESHOLDS, type HkClean, type HkItem, type HkSettings, type HkMode, type HkTeam, type HoursRow } from './hk-kpi-rules'
+import { endOfDay, paceCheck, otherStaff, displayNames, inPersonCheck, personMarket, PERSON_DEFAULTS, type PersonDay, type PersonTask, type PersonThresholds, type StaffDay } from './hk-kpi-people'
+import { evaluate, newItems, mayPost, inCalibrationSlot, rollupText, recipientFor, teamOf, isSlackUserId, etMinutes, overHours, DEFAULT_THRESHOLDS, type HkClean, type HkItem, type HkSettings, type HkMode, type HkTeam, type HoursRow } from './hk-kpi-rules'
 
 export const HK_KPI_KEY = 'hk_kpi_alerts'
 const LOG = 'hk_kpi_alerts_log'
@@ -64,6 +64,8 @@ export async function setHkSettings(patch: any, by: string): Promise<{ ok: boole
     if (Array.isArray(pc) && pc.every((n: any) => Number.isInteger(Number(n)) && Number(n) >= 0 && Number(n) < 1440)) t.personChecks = pc.map(Number).slice(0, 6)
     next.thresholds = t
   }
+  // The per-person lines and the overtime flags (Jon 12-13) go out only once this is on; the dry run always shows them.
+  if (patch.perPerson !== undefined) next.perPerson = patch.perPerson === true
   // Name lists (Gus 12-13): who works mostly off Breezeway, and accounts that are not staff (a vendor). Plain names only.
   for (const k of ['outsideBreezeway', 'excludeStaff'] as const) {
     if (patch[k] === undefined) continue
@@ -203,6 +205,23 @@ export const personThresholds = (s: HkSettings): PersonThresholds => {
     personChecks: Array.isArray(x.personChecks) && x.personChecks.every((n: any) => Number.isFinite(Number(n))) ? x.personChecks.map(Number) : PERSON_DEFAULTS.personChecks }
 }
 
+const TRANSLATOR_TAG = '<@U0BR6RFTX8R>'
+/** OVERTIME CLOSE (Jon 12-13): at the 11 AM, 1 PM and 3 PM checks, anyone projected at 38 h or more this workweek,
+ *  once per person per day, in the market their Breezeway/roster record puts them in. Homebase via lib/staff-day. */
+async function otItems(nowMs: number, pp: Awaited<ReturnType<typeof peopleByMarket>>): Promise<Record<Market, HkItem[]>> {
+  const { overtimeRows } = await import('./staff-day')
+  const { overtimeClose } = await import('./staff-day-rules')
+  const { rows, limit } = await overtimeRows(nowMs)
+  const out: Record<Market, HkItem[]> = { Miami: [], Broward: [] }
+  for (const m of HK_MARKETS) {
+    const ppl = [...pp.cleaners[m].map(p => p.name), ...pp.staff[m].map(p => p.name)]
+    const names = displayNames(ppl)
+    const mine = rows.filter(r => ppl.some(n => nameMatches(n, r.name))).map(r => ({ ...r, first: names[ppl.find(n => nameMatches(n, r.name)) as string] }))
+    out[m] = overtimeClose(pp.day, mine, Math.max(0, limit - 2), limit)
+  }
+  return out
+}
+
 /** The per-person items for one market: end of day (cleaners worst first, then other staff) and/or the intraday pace
  *  flags. Replaces the market-total hours lines (Jon 12-13: "not helpful at all"). */
 function personItems(m: Market, pp: Awaited<ReturnType<typeof peopleByMarket>>, pt: PersonThresholds, what: { eod: boolean; pace: boolean }): HkItem[] {
@@ -225,12 +244,13 @@ export async function hkDryRun(nowMs = Date.now(), opts: { overAt?: boolean; pac
   const r0s: Partial<Record<Market, Awaited<ReturnType<typeof marketNow>>>> = {}
   for (const m of HK_MARKETS) r0s[m] = await marketNow(m, nowMs, s).catch(() => undefined)
   const pp = eod || pace ? await peopleByMarket(nowMs, { pace: { Miami: r0s.Miami?.revCleans || [], Broward: r0s.Broward?.revCleans || [] } }).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) }) as any) : null
+  const ot = pp && !pp.error && pace ? await otItems(nowMs, pp).catch(() => null) : null
   for (const m of HK_MARKETS) {
     try {
       const r0 = r0s[m]
       if (!r0) throw new Error('could not read the market')
       const persons = pp && !pp.error ? personItems(m, pp, pt, { eod, pace }) : []
-      const items = [...r0.items, ...persons]
+      const items = [...r0.items, ...persons, ...(ot ? ot[m] : [])]
       out.push({ market: m, mode: s.mode, wouldSendTo: recipientFor(s, m) ? 'set' : 'nobody', ...(pp?.error ? { peopleError: pp.error } : {}), team: r0.team, teamSource: r0.source, cleans: r0.cleans, otherTracked: r0.otherTracked, items: items.length, text: items.length ? rollupText(m, nowMs, items, r0.otherTracked, s.mode === 'calibration' ? 'en' : 'both') : null })
     } catch (e: any) { out.push({ market: m, error: String(e?.message || e).slice(0, 200) }) }
   }
@@ -263,7 +283,11 @@ export async function hkPass(nowMs = Date.now()) {
       : await marketNow(m, nowMs, s).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) }))
   }
   const rc = (m: Market) => { const x: any = r0s[m]; return x && !x.error ? (x.revCleans as RevClean[]) : [] }
-  const pp = (overSlot || paceSlot) && Object.keys(r0s).length ? await peopleByMarket(nowMs, { pace: { Miami: rc('Miami'), Broward: rc('Broward') } }).catch(() => null) : null
+  // PER PERSON (Jon 12-13) once hk_kpi_alerts.perPerson is on; until then the 5 PM run keeps the team-hours lines.
+  const perPerson = (await getSetting<any>(HK_KPI_KEY, null).catch(() => null))?.perPerson === true
+  const pp = perPerson && (overSlot || paceSlot) && Object.keys(r0s).length ? await peopleByMarket(nowMs, { pace: { Miami: rc('Miami'), Broward: rc('Broward') } }).catch(() => null) : null
+  const hrs = !perPerson && overSlot ? await hoursByMarket(nowMs).catch(() => null) : null
+  const ot = pp && paceSlot ? await otItems(nowMs, pp).catch(() => null) : null
   for (const m of HK_MARKETS) {
     const to = recipientFor(s, m)
     if (!to) { results.push({ market: m, skipped: 'no recipient' }); continue }
@@ -273,12 +297,14 @@ export async function hkPass(nowMs = Date.now()) {
       if (!x || x.error) throw new Error(x?.error || 'could not read the market')
       const base: HkItem[] = calib && !inCalibrationSlot(now) ? [] : x.items
       const persons = pp ? personItems(m, pp, pt, { eod: overSlot, pace: paceSlot }) : []
-      const r = { items: [...base, ...persons], otherTracked: x.otherTracked as number }
+      const over = hrs ? overHours({ day: hrs.day, nowMs, week: hrs.week[m], today: hrs.today[m], t }) : []
+      const r = { items: [...base, ...persons, ...(ot ? ot[m] : []), ...over], otherTracked: x.otherTracked as number }
       const { data: said } = await db.from(LOG).select('task_id,level,sent_at').eq('day', day).eq('market', m).limit(2000)
       const fresh = newItems(r.items, ((said || []) as any[]).map(x => ({ key: str(x.task_id), level: Number(x.level) || 0 })))
       const last = ((said || []) as any[]).reduce((a, x) => Math.max(a, Date.parse(x.sent_at) || 0), 0) || null
       if (calib ? !fresh.length : !mayPost(fresh, last, nowMs)) { results.push({ market: m, items: fresh.length, posted: false }); continue }
-      const text = rollupText(m, nowMs, fresh, r.otherTracked, calib ? 'en' : 'both')
+      // The Eve translator tag goes last on every Slack message (Jon 12-12); the "Jon's AI assistant (Hazel, …)" opener is added by lib/slack-label.
+      const text = rollupText(m, nowMs, fresh, r.otherTracked, calib ? 'en' : 'both') + '\n' + TRANSLATOR_TAG
       const { draft } = await import('./slack-queue')
       const q = await draft({ eventKey: 'hk_kpi', groupKey: `hk_kpi:${m}:${day}:${Math.floor(now / 30)}`, dmUserIds: [to], body: text, summary: `Housekeeping KPI · ${m} · ${fresh.length} item${fresh.length === 1 ? '' : 's'}`, itemCount: fresh.length })
       if (!q.ok) { results.push({ market: m, items: fresh.length, posted: false, reason: q.reason }); continue }
