@@ -92,7 +92,11 @@ export type SpendState = {
   day: number; month: number; budget: AiBudget; hour: Record<string, number>
   /** Today's spend by the NIGHTLY tasks only. Absent (an old cache entry) = the reserve does not apply. */
   nightly?: number
+  /** Today's spend by automatic jobs only (not INTERACTIVE, not NEVER_CAPPED). Absent (an old cache entry) = `day`. */
+  auto?: number
 }
+/** True when a task's spend counts toward the automatic cap: a job nobody is waiting on. */
+export const countsAsAutomatic = (task: string) => !INTERACTIVE.has(task) && !NEVER_CAPPED.has(task)
 export type BudgetVerdict = {
   /** Null when the call may go; otherwise the sentence the caller is given. */
   blocked: string | null
@@ -109,7 +113,10 @@ export function decideBudget(task: string, s: SpendState): BudgetVerdict {
   if (s.month >= b.monthUsd) return { blocked: `Lighthouse's monthly AI budget ($${b.monthUsd}) is used up — AI is paused until the 1st.` }
   if (WEEKLY_EXEMPT.has(task)) return { blocked: null }
   if (s.day >= b.totalUsd) return { blocked: `Lighthouse's daily AI budget ($${b.totalUsd}) is used up — AI is paused until midnight.` }
-  if (!INTERACTIVE.has(task) && s.day >= b.automaticUsd) return { blocked: `Automatic AI jobs hit today's $${b.automaticUsd} cap — paused until midnight.` }
+  // THE AUTOMATIC CAP COUNTS AUTOMATIC SPEND ONLY (Jon, 2026-12-13 card: "only automatic/background jobs"). On Dec 12
+  // Eve chat ($3) and a one-off photo re-tag ($2.12) used up the $5 by 1 PM ET and call notes stopped for the evening.
+  // People's calls still count toward the $9 total above.
+  if (!INTERACTIVE.has(task) && Number(s.auto ?? s.day) >= b.automaticUsd) return { blocked: `Automatic AI jobs hit today's $${b.automaticUsd} cap — paused until midnight.` }
   const night = nightlyAllowance(b)
   if (night > 0 && NIGHTLY.has(task) && Number(s.nightly) >= night) {
     return { blocked: `Nightly learning used its share of today's automatic AI allowance ($${night.toFixed(2)} of $${b.automaticUsd}) — the rest is kept for the daytime jobs.` }
