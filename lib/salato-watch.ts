@@ -37,6 +37,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { pageRows } from '@/lib/db-page'
 import { salatoListings } from '@/lib/salato-units'
 import { slackApi } from '@/lib/slack'
+import { withLabel } from '@/lib/slack-label'
 import { getSetting } from '@/lib/app-settings'
 
 export const SALATO_MIN_NIGHTS = 2
@@ -105,7 +106,7 @@ async function unclaim(key: string): Promise<void> {
 }
 
 async function post(text: string, threadTs?: string, summary?: string): Promise<string | null> {
-  const r = await slackApi('chat.postMessage', { channel: CHANNEL, text, ...(threadTs ? { thread_ts: threadTs } : {}), unfurl_links: false, unfurl_media: false })
+  const r = await slackApi('chat.postMessage', { channel: CHANNEL, text: withLabel(text), ...(threadTs ? { thread_ts: threadTs } : {}), unfurl_links: false, unfurl_media: false })
   const ts = r?.ok ? String(r.ts || '') : null
   try {
     const { logAgent } = await import('@/lib/eve/agent-mode')

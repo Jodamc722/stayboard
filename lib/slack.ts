@@ -101,6 +101,7 @@ export async function uploadFileToChannel(opts: {
   bytes: Buffer | Uint8Array
   title?: string
   comment?: string
+  agent?: string
 }): Promise<SlackResult & { fileId?: string }> {
   const token = await botToken()
   if (!token) return { ok: false, error: 'no_bot_token' }
@@ -122,7 +123,7 @@ export async function uploadFileToChannel(opts: {
     const step3 = await slackApi('files.completeUploadExternal', {
       files: [{ id: step1.file_id, title: opts.title || opts.filename }],
       channel_id: opts.channel,
-      ...(opts.comment ? { initial_comment: opts.comment } : {}),
+      initial_comment: (await import('./slack-label')).withLabel(opts.comment || '', opts.agent).trimEnd(),
     })
     if (!step3 || !step3.ok) return { ok: false, error: String((step3 && step3.error) || 'complete_failed') }
     return { ok: true, channel: opts.channel, fileId: String(step1.file_id) }
@@ -190,8 +191,10 @@ export async function slackGet(method: string, params: Record<string, string>): 
  * is untouched. The one caller that legitimately carries a code — the door-code DM to a single person —
  * passes `raw: true`. Never throws: a scrub that fails posts the text as it was.
  */
-export type PostOpts = { raw?: boolean }
+// `agent` / `unlabeled`: the "Jon's AI assistant (…):" line (lib/slack-label.ts, Jon 2026-12-13).
+export type PostOpts = { raw?: boolean; agent?: string; unlabeled?: boolean }
 async function outbound(text: string, opts?: PostOpts): Promise<string> {
+  if (!(opts && opts.unlabeled)) { const { withLabel } = await import('./slack-label'); text = withLabel(text, opts?.agent) }
   if (opts && opts.raw) return text
   // Room numbers survive the scrub (UNIT_KEEP_RE): "Botanica 2205" is a unit, never a door code.
   try { const { scrubStoredText, UNIT_KEEP_RE } = await import('./eve/redact'); return scrubStoredText(text, [], undefined, { room: true, keep: UNIT_KEEP_RE }) } catch { return text }
@@ -200,7 +203,7 @@ async function outbound(text: string, opts?: PostOpts): Promise<string> {
 export async function postToChannel(channel: string, text: string, blocks?: any[], opts?: PostOpts): Promise<SlackResult> {
   if (!channel) return { ok: false, error: 'no_channel' }
   const payload: Record<string, any> = { channel, text: await outbound(text, opts), unfurl_links: false, unfurl_media: false }
-  if (blocks && blocks.length) payload.blocks = blocks
+  if (blocks && blocks.length) { const { labelBlocks } = await import('./slack-label'); payload.blocks = opts?.unlabeled ? blocks : labelBlocks(blocks, opts?.agent) }
   const j = await slackApi('chat.postMessage', payload)
   return { ok: !!j.ok, error: j.ok ? undefined : String(j.error || 'failed'), ts: j.ts, channel: j.channel }
 }
@@ -220,13 +223,13 @@ export async function postThreadReply(channel: string, threadTs: string, text: s
 }
 
 /** Open (or reuse) the DM with one person and post into it. */
-export async function dmUser(userId: string, text: string, blocks?: any[]): Promise<SlackResult> {
+export async function dmUser(userId: string, text: string, blocks?: any[], opts?: Omit<PostOpts, 'raw'>): Promise<SlackResult> {
   if (!userId) return { ok: false, error: 'no_user' }
   const open = await slackApi('conversations.open', { users: userId })
   const ch = open && open.channel && open.channel.id ? String(open.channel.id) : ''
   if (!ch) return { ok: false, error: String((open && open.error) || 'cannot_open_dm') }
   // A DM is one person, not a room: what was released to them is theirs to read (door codes go this way).
-  return postToChannel(ch, text, blocks, { raw: true })
+  return postToChannel(ch, text, blocks, { ...(opts || {}), raw: true })
 }
 
 /** `<@U123>` — the only form Slack turns into a real, notifying mention. */

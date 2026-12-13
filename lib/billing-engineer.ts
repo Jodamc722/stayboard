@@ -226,7 +226,7 @@ async function sendDraftInto(d: Draft, by: string, today: string): Promise<void>
   if (!canSendToday(safe, d.person, today)) { d.status = 'held'; d.error = 'Already sent a nudge to this person today'; return }
   try {
     const { dmUser } = await import('./slack')
-    const r = await dmUser(d.slackId, d.text)
+    const r = await dmUser(d.slackId, d.text, undefined, { agent: 'Gus, maintenance billing' })
     if (r.ok) {
       d.status = 'sent'; d.sentAt = new Date().toISOString(); d.sentBy = by; d.error = null
       safe[normName(d.person)] = today
