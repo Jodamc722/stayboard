@@ -175,7 +175,7 @@ function ListRow({ c, t, me, area, desk, canToggle, onOpen, onDone }: {
           <span className={c.done ? 'on' : ''}>{c.done ? <Check className="w-3 h-3" /> : null}</span>
         </button>
         <button type="button" className="mbl-title" data-row={c.id} onClick={() => onOpen(c.id)}>
-          {prio ? <span className={'mbl-prio ' + prio} title={'Priority: ' + (prio === 'med' ? 'Medium' : cap(prio))} /> : null}
+          {prio ? <span className={'mbl-prio ' + prio} title={'Priority: ' + (prio === 'med' ? 'Medium' : cap(prio))} /> : <span className="mbl-prio none" aria-hidden="true" />}
           <span className="mbl-t">{c.title}</span>
           {yes ? <span className="mbl-yes">Needs yes</span> : null}
         </button>
@@ -210,7 +210,7 @@ function AskBar({ board, onAdd, onOpen, onError, reload }: { board: Board; onAdd
       <form onSubmit={e => { e.preventDefault(); go() }}>
         <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
         <input value={text} onChange={e => setText(e.target.value)} maxLength={2000} aria-label="Ask or delegate"
-          placeholder="Ask or delegate… a question gets an answer, a job goes to the right agent" />
+          placeholder="Ask a question or hand off a job…" />
         <button className="mbl-btn mbl-primary" disabled={busy || !text.trim()} aria-label="Send">{busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}<span className="mbl-hide-s">Send</span></button>
       </form>
       {said ? <p role="status" className="mbl-said">{said.line} <button type="button" className="underline font-semibold" onClick={() => onOpen(said.id)}>Open</button></p> : null}
@@ -246,6 +246,7 @@ const CSS = `
 .mbl-dot.on{background:var(--navy)}.mbl-dot.off{border:1.5px solid #B9BCC8}.mbl-dot.bad{background:var(--red)}
 .mbl-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
 .mbl-tile{text-align:left;border:1px solid var(--line);background:#fff;border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:2px;min-height:72px}
+@media (max-width:700px){.mbl-tile{min-height:60px;padding:10px 12px}}
 .mbl-tile:hover{background:var(--sand2)}
 .mbl-tile.sel{border-color:var(--navy);box-shadow:inset 0 0 0 1px var(--navy);background:var(--sand2)}
 .mbl-tile-n{font-family:'Julius Sans One',Montserrat,sans-serif;font-size:26px;line-height:1.1}
@@ -288,7 +289,7 @@ const CSS = `
 .mbl-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:600}
 .mbl-row.done .mbl-t{text-decoration:line-through;color:var(--mut)}
 .mbl-prio{width:8px;height:8px;border-radius:99px;flex:none;border:1.5px solid var(--navy)}
-.mbl-prio.high{background:var(--navy)}.mbl-prio.med{background:rgba(10,23,95,.4)}.mbl-prio.low{background:transparent}
+.mbl-prio.none{border-color:transparent}.mbl-prio.high{background:var(--navy)}.mbl-prio.med{background:rgba(10,23,95,.4)}.mbl-prio.low{background:transparent}
 .mbl-yes{flex:none;font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;border:1.5px solid var(--navy);border-radius:6px;padding:1px 6px}
 .mbl-ask{flex:none;display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 9px;border-radius:8px;border:1px solid var(--navy);color:var(--navy);background:#fff;font-size:12px;font-weight:600;opacity:0}
 .mbl-row:hover .mbl-ask,.mbl-row:focus-within .mbl-ask,.mbl-ask:focus-visible{opacity:1}

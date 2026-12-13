@@ -347,7 +347,7 @@ function PromptSection({ c, board, flush, onError, reload, focus }: { c: AgentCa
       <div className={LABEL + ' mb-1.5 flex items-center gap-1 text-[#0A175F]'}><Sparkles className="w-3 h-3" />Ask or delegate</div>
       <form onSubmit={e => { e.preventDefault(); go() }} className="flex items-end gap-1.5">
         <textarea ref={box} value={text} onChange={e => setText(e.target.value)} rows={2} maxLength={2000} className={FIELD + ' flex-1'} aria-label="Ask or delegate"
-          placeholder="Ask or delegate… (a question gets an answer here; a job goes to the right agent)"
+          placeholder="Ask a question or hand off a job…"
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go() } }} />
         <button className={BTN_DARK} disabled={busy || !text.trim()} aria-label="Send">{busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}</button>
       </form>
