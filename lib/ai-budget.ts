@@ -17,7 +17,7 @@ import { getSetting } from './app-settings'
 // The caps, the lists and the decision live in lib/ai-budget-rules.ts — a file with no imports, so the
 // rules are tested with plain numbers (lib/__tests__/ai-budget-rules.test.mjs). This file reads the
 // ledger and the setting and asks it.
-import { DEFAULT_BUDGET, NIGHTLY, decideBudget, type AiBudget, type SpendState } from './ai-budget-rules'
+import { DEFAULT_BUDGET, NIGHTLY, countsAsAutomatic, decideBudget, type AiBudget, type SpendState } from './ai-budget-rules'
 export { DEFAULT_BUDGET, INTERACTIVE, NEVER_CAPPED, WEEKLY_EXEMPT, NIGHTLY, AUTO_TWIN, decideBudget, nightlyAllowance } from './ai-budget-rules'
 export type { AiBudget, SpendState, BudgetVerdict } from './ai-budget-rules'
 
@@ -41,9 +41,9 @@ async function hourCounts(): Promise<Record<string, number>> {
   return out
 }
 /** Spend since `since`: the total, and the part of it the nightly learning jobs made (NIGHTLY). */
-async function sum(since: string): Promise<{ total: number; nightly: number }> {
+async function sum(since: string): Promise<{ total: number; nightly: number; auto: number }> {
   const db = supabaseAdmin()
-  let total = 0, nightly = 0
+  let total = 0, nightly = 0, auto = 0
   for (let page = 0; page < 20; page++) {
     const { data, error } = await db.from('ai_usage').select('task,cost_usd').gte('at', since).range(page * 1000, page * 1000 + 999)
     if (error || !data) break
@@ -51,21 +51,22 @@ async function sum(since: string): Promise<{ total: number; nightly: number }> {
       const usd = Number(r.cost_usd) || 0
       total += usd
       if (NIGHTLY.has(String(r.task || ''))) nightly += usd
+      if (countsAsAutomatic(String(r.task || ''))) auto += usd
     }
     if (data.length < 1000) break
   }
-  return { total, nightly }
+  return { total, nightly, auto }
 }
 export async function spendNow(force = false): Promise<SpendState> {
   if (!force && cache && Date.now() - cache.at < 60_000) return cache
-  const none = { total: 0, nightly: 0 }
+  const none = { total: 0, nightly: 0, auto: 0 }
   const [budget, day, month, hour] = await Promise.all([
     getSetting<Partial<AiBudget>>('ai_budget', {}).then(b => ({ ...DEFAULT_BUDGET, ...(b || {}) })).catch(() => DEFAULT_BUDGET),
     sum(etMidnightIso()).catch(() => none),
     sum(monthStartIso()).catch(() => none),
     hourCounts().catch(() => ({} as Record<string, number>)),
   ])
-  cache = { at: Date.now(), day: day.total, month: month.total, budget, hour, nightly: day.nightly }
+  cache = { at: Date.now(), day: day.total, month: month.total, budget, hour, nightly: day.nightly, auto: day.auto }
   return cache
 }
 /** Null when the call may go; otherwise why it may not. Never throws (a broken check lets the call through). */
