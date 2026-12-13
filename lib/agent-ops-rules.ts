@@ -106,7 +106,8 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
   let accommodates: number | undefined
   if (o.accommodates !== undefined) { const v = typeof o.accommodates === 'number' ? o.accommodates : Number(s(o.accommodates) || NaN); if (!Number.isInteger(v) || v < 1 || v > 30) return { ok: false, error: 'accommodates must be a whole number 1-30' }; accommodates = v }
   let unit: string | undefined
-  if (o.unit !== undefined) { const v = s(o.unit); if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,9}$/.test(v)) return { ok: false, error: 'unit must be 1-10 letters, digits or dashes (the apartment number only)' }; unit = v }
+  // unit '' removes the unit number and keeps the building address (Jon 12-13: "just remove it and keep the building address").
+  if (o.unit !== undefined) { const v = s(o.unit); if (v !== '' && !/^[A-Za-z0-9][A-Za-z0-9-]{0,9}$/.test(v)) return { ok: false, error: 'unit must be 1-10 letters, digits or dashes (the apartment number only), or empty to remove it' }; unit = v }
   if (!Object.keys(set).length && !replace.length && !amenitiesAdd.length && !amenitiesRemove.length && accommodates === undefined && unit === undefined) return { ok: false, error: 'nothing to change: give set, replace, amenitiesAdd, amenitiesRemove, accommodates or unit' }
   return { ok: true, args: { listingId, set, replace, amenitiesAdd, amenitiesRemove, ...(accommodates !== undefined ? { accommodates } : {}), ...(unit !== undefined ? { unit } : {}) } }
 }
@@ -120,11 +121,12 @@ export function luUnitAddress(addr: Record<string, any> | null | undefined, unit
   if (!addr || typeof addr !== 'object') return { ok: false, error: 'the listing has no address in Guesty to fix' }
   const street = String(addr.street || '').trim(), full = String(addr.full || ''), old = String(addr.apt || '').trim()
   if (!street || !full) return { ok: false, error: 'the Guesty address has no street or full line; fix it by hand' }
-  if (old === unit && full.includes(street + ' ' + unit + ',')) return { ok: true, address: null, before: full, after: full }
-  const find = old ? street + ' ' + old + ',' : street + ','
+  const at = (u: string) => street + (u ? ' ' + u : '') + ','
+  if (old === unit && full.includes(at(unit))) return { ok: true, address: null, before: full, after: full }
+  const find = at(old)
   const n = full.split(find).length - 1
   if (n !== 1) return { ok: false, error: `the full address is not "${street}${old ? ' ' + old : ''}, …" exactly once; fix it by hand` }
-  const next = full.replace(find, street + ' ' + unit + ',')
+  const next = full.replace(find, at(unit))
   return { ok: true, address: { ...addr, apt: unit, full: next }, before: full, after: next }
 }
 
