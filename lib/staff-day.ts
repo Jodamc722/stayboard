@@ -22,7 +22,7 @@ const str = (x: any) => (x == null ? '' : String(x))
 const ymd = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(ms))
 const addDays = (day: string, n: number) => ymd(Date.parse(day + 'T12:00:00Z') + n * 86400000)
 // Never HR or the payroll provider (Jon 12-10: the work-activity reports never go to HR).
-const NEVER_TO = /monarch|(^|[._-])hr@|^hr[._-]?|payroll/i
+const NEVER_TO = /monarch|(^|[._-])hr@|^hr[._-]|human.?resources|benefits|payroll/i
 
 export type StaffDaySettings = { enabled: boolean; from: string | null; to: string[] }
 export async function staffDaySettings(): Promise<StaffDaySettings> {
@@ -50,7 +50,10 @@ export async function overtimeRows(nowMs = Date.now()): Promise<{ rows: OtRow[];
   const shifts = (await Promise.all(dates.map(async d => (await getShifts(d, TZ).catch(() => [])).map(x => ({ ...x, date: d }))))).flat()
   const tc = await getTimecardsAudited(week.start, day)
   const k: any = computeLaborKpis({ start: day, end: day, shifts: shifts.filter(s => s.date === day), timecards: tc.cards, weekShifts: shifts, otWeeklyHours: limit, weekStartDate: week.start, cleansCompleted: null, occupiedNights: null, todayISO: new Date(nowMs).toISOString() } as any)
-  const rows: OtRow[] = ((k?.people || []) as any[]).map(p => ({ name: str(p.name), weekToDateHours: Number(p.weekToDateHours) || 0, projectedWeekHours: Number(p.projectedWeekHours) || 0, overtimeRisk: !!p.overtimeRisk }))
+  const { hiddenPeople } = await import('./hk-kpi')
+  const { visibleNames } = await import('./briefs/field-run-rules')
+  const hidden = await hiddenPeople()
+  const rows: OtRow[] = ((k?.people || []) as any[]).filter(p => !hidden.length || visibleNames([str(p.name)], hidden).length).map(p => ({ name: str(p.name), weekToDateHours: Number(p.weekToDateHours) || 0, projectedWeekHours: Number(p.projectedWeekHours) || 0, overtimeRisk: !!p.overtimeRisk }))
   return { rows, limit }
 }
 
@@ -86,6 +89,7 @@ export async function staffDayReport(nowMs = Date.now()) {
     for (const p of pp.cleaners[m]) everyone.push({ name: p.name, market: m, dept: 'housekeeping', p, maint: false })
     for (const p of pp.staff[m]) everyone.push({ name: p.name, market: m, dept: p.dept.split(' ')[0] || 'other', p, maint: /maint/i.test(p.dept) })
   }
+  for (const u of pp.unplaced) everyone.push({ name: u.name, market: 'market not set', dept: u.dept.split(' ')[0] || 'other', p: u, maint: /maint/i.test(u.dept) })
   const first = displayNames(everyone.map(e => e.name))
   const firstOf = (n: string) => { const hit = everyone.find(e => nameMatches(e.name, n)); return hit ? first[hit.name] : (str(n).trim().split(/\s+/)[0] || 'Someone') }
   const noTask = everyone.filter(e => !e.maint && !(e.p as StaffDay).outside).map(e => {
@@ -95,7 +99,8 @@ export async function staffDayReport(nowMs = Date.now()) {
   const overtime = overtimeWatch(ot.rows, ot.limit).map(r => ({ ...r, first: firstOf(r.name) }))
   const checks = everyone.map(e => ({ first: first[e.name], flags: hygiene(e.name, tasks, day, nowMs, nameMatches) }))
   const markets = (['Miami', 'Broward'] as const).map(m => ({ market: m === 'Broward' ? 'Broward (with North)' : m, cleaners: endOfDay(day, pp.cleaners[m], pt).map(i => i.en), staff: otherStaff(day, pp.staff[m]).map(i => i.en) }))
-  const mail = staffEmail({ day, markets, noTask, overtime, checks, notes: ['Work logged only in Slack is not checked yet.'] })
+  const unplaced = pp.unplaced.filter(u => u.clockedH > 0 || u.tasks.length > 0).map(u => ({ first: first[u.name], dept: u.dept.split(' ')[0] || 'other', clockedH: u.clockedH, tasks: u.tasks.length }))
+  const mail = staffEmail({ day, markets, noTask, overtime, checks, unplaced, notes: ['Work logged only in Slack is not checked yet.'] })
   return { day, ...mail, counts: { people: everyone.length, overtime: overtime.length, flagged: checks.filter(c => c.flags.length).length } }
 }
 
@@ -112,11 +117,17 @@ export async function staffDayPass(nowMs = Date.now()) {
   const s = await staffDaySettings()
   if (!s.enabled || !s.from) return { ok: true, skipped: 'off' }
   const day = ymd(nowMs)
+  // CLAIM FIRST (Vic 12-13, as PR 309): today's claim is written before anything is sent, so an overlapping or retried
+  // run finds it and stops. A failed send leaves the claim ('sending' + the error) and is never retried: a person checks.
   const sent = await getSetting<any>(SENT_KEY, null).catch(() => null)
-  if (sent?.day === day) return { ok: true, skipped: 'already sent today' }
+  if (sent?.day === day) return { ok: true, skipped: sent.state === 'sent' ? 'already sent today' : 'claimed today (sending or failed); not retried' }
+  const claim = await setSetting(SENT_KEY, { day, state: 'sending', at: new Date(nowMs).toISOString() }, 'staff-day-report')
+  if (!claim.ok) return { ok: false, reason: 'could not claim today; not sent' }
+  const again = await getSetting<any>(SENT_KEY, null).catch(() => null)
+  if (again?.day !== day || again?.at !== new Date(nowMs).toISOString()) return { ok: true, skipped: 'another run claimed today' }
   const r = await staffDayReport(nowMs)
   const { sendGmail } = await import('./gmail-send')
   const g = await sendGmail({ fromEmail: s.from, to: s.to, subject: r.subject, html: r.html, text: r.text, source: 'staff-day-report' })
-  if (g.ok) await setSetting(SENT_KEY, { day, at: new Date(nowMs).toISOString() }, 'staff-day-report')
+  await setSetting(SENT_KEY, g.ok ? { day, state: 'sent', at: new Date().toISOString() } : { day, state: 'sending', failed: true, error: String(g.error || '').slice(0, 160), at: new Date(nowMs).toISOString() }, 'staff-day-report')
   return { ok: g.ok, sent: g.ok, ...(g.ok ? {} : { error: g.error }), reason: g.ok ? `sent to ${s.to.length}` : `send failed: ${str(g.error).slice(0, 120)}` }
 }

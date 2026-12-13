@@ -9,6 +9,7 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { getSetting, setSetting } from './app-settings'
 import { gather } from './ops-brief'
+import { visibleNames } from './briefs/field-run-rules'
 import { getShifts, nameMatches } from './homebase'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from './clean-rates'
 import { endOfDay, paceCheck, otherStaff, displayNames, inPersonCheck, personMarket, PERSON_DEFAULTS, type PersonDay, type PersonTask, type PersonThresholds, type StaffDay } from './hk-kpi-people'
@@ -66,6 +67,7 @@ export async function setHkSettings(patch: any, by: string): Promise<{ ok: boole
   }
   // The per-person lines and the overtime flags (Jon 12-13) go out only once this is on; the dry run always shows them.
   if (patch.perPerson !== undefined) next.perPerson = patch.perPerson === true
+  if (patch.perPersonSupervisors !== undefined) next.perPersonSupervisors = patch.perPersonSupervisors === true
   // Name lists (Gus 12-13): who works mostly off Breezeway, and accounts that are not staff (a vendor). Plain names only.
   for (const k of ['outsideBreezeway', 'excludeStaff'] as const) {
     if (patch[k] === undefined) continue
@@ -134,10 +136,14 @@ export async function hoursByMarket(nowMs = Date.now()): Promise<{ day: string; 
   return { day, weekFrom, week: { Miami: rows(w, 'Miami'), Broward: rows(w, 'Broward') }, today: { Miami: rows(d, 'Miami'), Broward: rows(d, 'Broward') } }
 }
 
+/** app_settings brief_hide_people names (Vic 12-13): never on a per-person line, in the email, or in overtime. */
+export async function hiddenPeople(): Promise<string[]> {
+  return getSetting<any>('brief_hide_people', null).then(v => (Array.isArray(v?.names) ? v.names.map(str).filter(Boolean) : [])).catch(() => [])
+}
 /** PER CLEANER (Jon 2026-12-13, lib/hk-kpi-people): today's people per market, from the same engine as /api/labor/kpi
  *  (lib/labor-econ: Homebase hours, KPI hours of their departure cleans, travel) plus today's Breezeway tasks with
  *  their minutes. `eod` = the closed day; `pace` adds the cleans assigned today and the ones still running. */
-export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<Market, RevClean[]> } = {}): Promise<{ day: string; cleaners: Record<Market, PersonDay[]>; pace: Record<Market, PersonDay[]>; staff: Record<Market, StaffDay[]> }> {
+export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<Market, RevClean[]> } = {}): Promise<{ day: string; cleaners: Record<Market, PersonDay[]>; pace: Record<Market, PersonDay[]>; staff: Record<Market, StaffDay[]>; unplaced: StaffDay[] }> {
   const day = ymdET(new Date(nowMs))
   const { laborEconomics, kindOfTask } = await import('./labor-econ')
   const { etDay } = await import('./clean-day')
@@ -156,6 +162,8 @@ export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<M
   // expected, Gus 12-13) and who is not staff (a vendor's account).
   const nameList = (x: any): string[] => (Array.isArray(x) ? x.map(str).filter(Boolean).slice(0, 50) : [])
   const outsideBz = nameList(raw?.outsideBreezeway), notStaff = nameList(raw?.excludeStaff)
+  // PEOPLE NEVER NAMED (Vic 12-13): app_settings brief_hide_people, the same list and matcher the briefs use.
+  const hidden = await hiddenPeople()
   const rates = resolveCleanRates(saved)
   const lmap: Record<string, { unit: string; market: string; kpiMin: number }> = {}
   for (const l of listRes) {
@@ -179,12 +187,16 @@ export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<M
   const cleaners: Record<Market, PersonDay[]> = { Miami: [], Broward: [] }
   const pace: Record<Market, PersonDay[]> = { Miami: [], Broward: [] }
   const staff: Record<Market, StaffDay[]> = { Miami: [], Broward: [] }
+  // No market on the roster and no task that says where they worked: listed in the email under "Market not set"
+  // (Hazel 12-13), never guessed into a market's Slack post.
+  const unplaced: StaffDay[] = []
   for (const p of (econ.people || []) as any[]) {
     if (!(Number(p.hours) > 0) && !(Number(p.tasks) > 0) && !(Number(p.depCleans) > 0)) continue
     if (notStaff.some(n => nameMatches(p.name, n))) continue
+    if (hidden.length && !visibleNames([p.name], hidden).length) continue
     const { tasks, markets } = tasksOf(p.name)
     const mk = personMarket(p.market, markets)
-    if (!mk) continue
+    if (!mk) { unplaced.push({ name: p.name, dept: `${p.dept} ${str(p.role)}`.trim(), clockedH: Number(p.hours) || 0, tasks, travelMin: Number(p.travel?.minutes) || 0 }); continue }
     const travelMin = Number(p.travel?.minutes) || 0
     if (p.dept !== 'housekeeping') { staff[mk].push({ name: p.name, dept: `${p.dept} ${str(p.role)}`.trim(), clockedH: Number(p.hours) || 0, tasks, travelMin, outside: outsideBz.some(n => nameMatches(p.name, n)) }); continue }
     cleaners[mk].push({ name: p.name, clockedH: Number(p.hours) || 0, kpiH: Number(p.expectedHours) || 0, cleans: Number(p.depCleans) || 0, tasks, travelMin })
@@ -195,7 +207,7 @@ export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<M
         kpiLeftH: mineAll.filter(c => !c.done).reduce((a, c) => a + c.kpiMin, 0) / 60, tasks: [...tasks, ...running], travelMin })
     }
   }
-  return { day, cleaners, pace, staff }
+  return { day, cleaners, pace, staff, unplaced }
 }
 /** The person thresholds from settings (hk_kpi_alerts.thresholds), defaults where unset. */
 export const personThresholds = (s: HkSettings): PersonThresholds => {
@@ -284,7 +296,9 @@ export async function hkPass(nowMs = Date.now()) {
   }
   const rc = (m: Market) => { const x: any = r0s[m]; return x && !x.error ? (x.revCleans as RevClean[]) : [] }
   // PER PERSON (Jon 12-13) once hk_kpi_alerts.perPerson is on; until then the 5 PM run keeps the team-hours lines.
-  const perPerson = (await getSetting<any>(HK_KPI_KEY, null).catch(() => null))?.perPerson === true
+  // Supervisors (live mode) see per-person lines only on Jon's own separate yes: perPersonSupervisors (Vic 12-13).
+  const rawS = await getSetting<any>(HK_KPI_KEY, null).catch(() => null)
+  const perPerson = rawS?.perPerson === true && (calib || rawS?.perPersonSupervisors === true)
   const pp = perPerson && (overSlot || paceSlot) && Object.keys(r0s).length ? await peopleByMarket(nowMs, { pace: { Miami: rc('Miami'), Broward: rc('Broward') } }).catch(() => null) : null
   const hrs = !perPerson && overSlot ? await hoursByMarket(nowMs).catch(() => null) : null
   const ot = pp && paceSlot ? await otItems(nowMs, pp).catch(() => null) : null

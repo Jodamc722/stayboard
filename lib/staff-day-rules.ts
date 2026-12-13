@@ -68,6 +68,7 @@ export type EmailInput = {
   noTask: { first: string; market: string; dept: string; minutes: number; clockedH: number }[]
   overtime: (OtRow & { first: string })[]
   checks: { first: string; flags: HygFlag[] }[]
+  unplaced?: { first: string; dept: string; clockedH: number; tasks: number }[]
   notes?: string[]
 }
 
@@ -91,6 +92,7 @@ export function staffEmail(x: EmailInput): { subject: string; html: string; text
     const staff = m.staff.filter(l => !/^\*Other staff/.test(l))
     if (staff.length) parts.push({ h: `Maintenance, supervision and other · ${esc(m.market)}`, lines: staff })
   }
+  if (x.unplaced && x.unplaced.length) parts.push({ h: 'Market not set', lines: x.unplaced.map(u => `${esc(u.first)} (${esc(u.dept)}): ${h1(u.clockedH)} h clocked · ${u.tasks} task${u.tasks === 1 ? '' : 's'}`) })
   parts.push({ h: 'Overtime watch', lines: x.overtime.length ? x.overtime.map(r => `${r.projectedWeekHours >= 40 ? '🔴' : '🟠'} ${esc(r.first)}: ${h1(r.weekToDateHours)} h so far this week, projected ${h1(r.projectedWeekHours)} h`) : ['Nobody projected at 40 h or more.'] })
   const ck = x.checks.filter(c => c.flags.length)
   parts.push({ h: 'Task checks', lines: ck.length ? ck.map(c => `${esc(c.first)}: ${c.flags.map(f => f.en).join(' · ')}`) : ['Nothing to flag.'] })
