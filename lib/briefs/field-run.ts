@@ -18,7 +18,7 @@ import { getShifts, nameMatches } from '@/lib/homebase'
 import { translator, type BriefLang } from '@/lib/brief-lang'
 import { cleanText } from '@/lib/api-v1-text'
 import { recapSection, recapTaskIds, dayBefore, unitNumbersOf, cutWords, type RecapRow } from './field-recap'
-import { inHouseUntil, extensionAsks, recentReviewWalks, isDefaultCheckIn, shortDay, daysBefore, stripAccess, mergeCleansByUnit, firstNamesOnly, visibleNames } from './field-run-rules'
+import { inHouseUntil, extensionAsks, recentReviewWalks, isDefaultCheckIn, shortDay, daysBefore, stripAccess, mergeCleansByUnit, firstNamesOnly, visibleNames, hideInRows } from './field-run-rules'
 import { getSetting } from '@/lib/app-settings'
 import { marketOf } from '@/lib/segments'
 import { guestsToKnow, guestTags, isGuestToKnow, type GuestFlag } from './guests'
@@ -81,9 +81,15 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // ---- the facts -----------------------------------------------------------------------------
   type Clean = { unit: string; lid: string; assignee: string; lead: string; state: string; sameDayArrival: boolean }
   type Other = { unit: string; lid: string; assignee: string; lead: string; task: string; dept: string; state: string; late?: number }
+  // PEOPLE A BRIEF NEVER NAMES (Bree/Vic 12-13): app_settings brief_hide_people = { names: [...] }, matched on first +
+  // last. Filtered once here, at the source, for every clean and task row; inspections and escalations through shown().
+  // A task that only they hold reads "With Office", never "Not assigned".
+  const hiddenPeople: string[] = await getSetting<any>('brief_hide_people', null).then(v => (Array.isArray(v?.names) ? v.names.map(str).filter(Boolean) : [])).catch(() => [])
+  const officeWord = pick('Office', 'Oficina')
+  const shown = (a: any): string[] => { const l = (Array.isArray(a) ? a : []).map(str).filter(Boolean); const v = visibleNames(l, hiddenPeople); return l.length && !v.length ? [officeWord] : v }
   // One row per unit: two live cleans on one listing are one clean, "· with" the second person (Bree 12-13).
-  const cleans = mergeCleansByUnit(d.cleans as Clean[])
-  const other = d.hkOther as Other[]
+  const cleans = mergeCleansByUnit(hideInRows(d.cleans as Clean[], hiddenPeople, officeWord))
+  const other = hideInRows(d.hkOther as Other[], hiddenPeople, officeWord)
   const arrivals: any[] = (sheet.arrivals || []).slice().sort((a: any, b: any) => str(a.checkInTime).localeCompare(str(b.checkInTime)) || str(a.unit).localeCompare(str(b.unit)))
   const departures: any[] = sheet.departures || []
   const ownerStays: any[] = sheet.ownerStays || []
@@ -141,10 +147,6 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
 
   // Inspections pending: Lighthouse's arrival inspections (window: today + tomorrow), bad-review
   // walks, and any inspection/unit-check task on today's board — only the ones NOT done.
-  // PEOPLE A BRIEF NEVER NAMES (Bree 12-13): app_settings brief_hide_people = { names: [...] }, matched on first + last.
-  // A task that only they hold reads "With the office", never "Not assigned".
-  const hiddenPeople: string[] = await getSetting<any>('brief_hide_people', null).then(v => (Array.isArray(v?.names) ? v.names.map(str).filter(Boolean) : [])).catch(() => [])
-  const shown = (a: any): string[] => { const l = (Array.isArray(a) ? a : []).map(str).filter(Boolean); const v = visibleNames(l, hiddenPeople); return l.length && !v.length ? [pick('Office', 'Oficina')] : v }
   for (const i of [...(autoRes as any[]), ...(reviewRes as any[])]) if (Array.isArray(i?.assignees)) i.assignees = shown(i.assignees)
   const autoInsp = (autoRes as any[]).filter(i => str(i.market) === market && !isDone(i.status))
   // A bad-review walk already carried by an arrival inspection (same unit, review reason) is one item, not two.
@@ -314,7 +316,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // ---- RUNNING THE DAY — the clock, from the facts ----------------------------------------------
   const outTimes = departures.map((x: any) => str(x.checkOutTime)).filter(Boolean).sort()
   const firstOut = outTimes[0] || '10:00 AM'
-  const supervisor = Object.keys(deptMap).find(n => /superv/.test(deptMap[n]) && (cleans.some(c => nameMatches(c.lead, n)) || other.some(o => nameMatches(o.lead, n)))) || ''
+  const supervisor = Object.keys(deptMap).filter(n => visibleNames([n], hiddenPeople).length).find(n => /superv/.test(deptMap[n]) && (cleans.some(c => nameMatches(c.lead, n)) || other.some(o => nameMatches(o.lead, n)))) || ''
   const cleanerNames = Array.from(new Set(cleans.filter(c => !/UNASSIGNED/.test(c.assignee)).map(c => personName(first(c.lead || c.assignee)))))
   const notOnSched = cleanerNames.filter(n => onShift.size && !shiftOf(n) && !isTech(n) && !/superv|inspect/.test(dept(n)) && !isOffice(n))
   const vipArr = arrivals.filter(a => isVip(str(a.listingId)))

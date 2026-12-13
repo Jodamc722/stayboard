@@ -121,3 +121,19 @@ export function visibleNames(list: string[], hidden: string[]): string[] {
   const hid = hidden.map(norm).filter(h => h.length)
   return list.filter(n => { const t = norm(n); return !hid.some(h => h.every(p => t.includes(p))) })
 }
+
+/**
+ * The same, once at the source for task rows (Vic 12-13): every assignee and lead a brief prints comes from here. A row
+ * only hidden people hold keeps a placeholder (`office`) so it never reads as unassigned; UNASSIGNED stays as it is.
+ */
+export function hideInRows<R extends { assignee: string; lead: string }>(rows: R[], hidden: string[], office: string): R[] {
+  if (!hidden.length) return rows
+  return rows.map(r => {
+    if (/UNASSIGNED/.test(String(r.assignee || ''))) return r
+    const all = String(r.assignee || '').split(',').map(x => x.trim()).filter(Boolean)
+    const vis = visibleNames(all, hidden)
+    const assignee = vis.length ? vis.join(', ') : all.length ? office : r.assignee
+    const lead = r.lead && !visibleNames([r.lead], hidden).length ? (vis[0] || office) : r.lead
+    return { ...r, assignee, lead }
+  })
+}
