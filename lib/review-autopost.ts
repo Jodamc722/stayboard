@@ -16,7 +16,9 @@ import { codeNearDigits, looksLikeDoorCode } from './eve/redact'
 import { AUTOPOST_KEY, AUTOPOST_LOG_KEY, autopostVerdict, isForJon, retryable, unknownOutcome, blockedByEarlierPost, POST_FAILED, POST_UNKNOWN, cleanSettings, pushLog, startOfDayET, type AutopostLogEntry, type AutopostSettings } from './review-autopost-rules'
 
 const str = (v: any) => (v == null ? '' : String(v))
-const MAX_POSTS_PER_RUN = 5
+// PER RUN (Remi 2026-12-13): the run is once a day now (16:46 UTC, Jon 12-12 "once a day"), so a per-run cap below the
+// daily cap left eligible drafts behind every day (5 posted, 4 left on Dec 13). The run posts up to the daily cap; the
+// time budget and the 429 stop still end it early, and the next day picks up the rest.
 
 
 export async function readAutopost(): Promise<AutopostSettings> {
@@ -104,7 +106,7 @@ async function autopostLocked(opts: { origin: string; budgetMs?: number }): Prom
       }
       continue
     }
-    if (posted >= MAX_POSTS_PER_RUN) { waiting++; continue }
+    if (posted >= s.dailyCap) { waiting++; continue }
     // Read once more right before posting: a person may have answered it in the last minutes.
     const { data: fresh } = await db.from('guesty_reviews').select('has_reply,dismissed').eq('id', id).maybeSingle()
     if (!fresh || fresh.has_reply || fresh.dismissed) continue
