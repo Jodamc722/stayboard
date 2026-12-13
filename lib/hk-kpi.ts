@@ -11,7 +11,8 @@ import { getSetting, setSetting } from './app-settings'
 import { gather } from './ops-brief'
 import { getShifts, nameMatches } from './homebase'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from './clean-rates'
-import { evaluate, newItems, mayPost, inCalibrationSlot, rollupText, recipientFor, teamOf, isSlackUserId, etMinutes, overHours, DEFAULT_THRESHOLDS, type HkClean, type HkItem, type HkSettings, type HkMode, type HkTeam, type HoursRow } from './hk-kpi-rules'
+import { endOfDay, paceCheck, otherStaff, inPersonCheck, personMarket, PERSON_DEFAULTS, type PersonDay, type PersonTask, type PersonThresholds, type StaffDay } from './hk-kpi-people'
+import { evaluate, newItems, mayPost, inCalibrationSlot, rollupText, recipientFor, teamOf, isSlackUserId, etMinutes, DEFAULT_THRESHOLDS, type HkClean, type HkItem, type HkSettings, type HkMode, type HkTeam, type HoursRow } from './hk-kpi-rules'
 
 export const HK_KPI_KEY = 'hk_kpi_alerts'
 const LOG = 'hk_kpi_alerts_log'
@@ -36,7 +37,9 @@ export async function hkSettings(): Promise<HkSettings> {
 /** Admin-only (the route checks): change the mode or the recipients. Anything not a Slack user id is refused. */
 export async function setHkSettings(patch: any, by: string): Promise<{ ok: boolean; error?: string; settings?: HkSettings }> {
   const cur = await hkSettings()
-  const next: HkSettings = { ...cur }
+  // Keep every other key in the setting (the name lists below), not only the parsed ones.
+  const raw = await getSetting<any>(HK_KPI_KEY, null).catch(() => null)
+  const next: HkSettings & Record<string, any> = { ...(raw && typeof raw === 'object' ? raw : {}), ...cur }
   if (patch.mode != null) {
     if (!['off', 'calibration', 'live'].includes(patch.mode)) return { ok: false, error: 'mode must be off, calibration or live' }
     next.mode = patch.mode
@@ -55,7 +58,17 @@ export async function setHkSettings(patch: any, by: string): Promise<{ ok: boole
       if (k === 'teamChecks') { if (Array.isArray(v) && v.every((n: any) => Number.isFinite(n))) t[k] = v.map(Number).slice(0, 6); continue }
       if (Number.isFinite(Number(v))) t[k] = Number(v)
     }
+    // Per-cleaner thresholds (lib/hk-kpi-people): amber/red hours over, and the intraday check times (ET minutes).
+    for (const k of ['personAmberH', 'personRedH'] as const) { const v = patch.thresholds?.[k]; if (v !== undefined && Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 8) t[k] = Number(v) }
+    const pc = patch.thresholds?.personChecks
+    if (Array.isArray(pc) && pc.every((n: any) => Number.isInteger(Number(n)) && Number(n) >= 0 && Number(n) < 1440)) t.personChecks = pc.map(Number).slice(0, 6)
     next.thresholds = t
+  }
+  // Name lists (Gus 12-13): who works mostly off Breezeway, and accounts that are not staff (a vendor). Plain names only.
+  for (const k of ['outsideBreezeway', 'excludeStaff'] as const) {
+    if (patch[k] === undefined) continue
+    if (!Array.isArray(patch[k]) || patch[k].length > 50 || patch[k].some((n: any) => typeof n !== 'string' || !/^[A-Za-zÀ-ÿ' .-]{2,60}$/.test(n))) return { ok: false, error: `${k} must be a list of names` }
+    next[k] = patch[k].map((n: string) => n.trim())
   }
   if (next.mode === 'live' && !next.miami && !next.broward) return { ok: false, error: 'live needs a Miami or Broward recipient' }
   const r = await setSetting(HK_KPI_KEY, next, by)
@@ -63,7 +76,8 @@ export async function setHkSettings(patch: any, by: string): Promise<{ ok: boole
 }
 
 /** One market right now: the cleans priced against the KPI, the team, and what the rules flag. */
-export async function marketNow(market: Market, nowMs = Date.now(), s?: HkSettings): Promise<{ market: Market; items: HkItem[]; team: HkTeam; source: string; cleans: number; otherTracked: number }> {
+export type RevClean = { unit: string; people: string[]; kpiMin: number; done: boolean; startedAt: number | null }
+export async function marketNow(market: Market, nowMs = Date.now(), s?: HkSettings): Promise<{ market: Market; items: HkItem[]; team: HkTeam; source: string; cleans: number; otherTracked: number; revCleans: RevClean[] }> {
   const today = ymdET(new Date(nowMs))
   const settings = s || await hkSettings()
   const [d, listings, saved, shifts] = await Promise.all([
@@ -94,7 +108,8 @@ export async function marketNow(market: Market, nowMs = Date.now(), s?: HkSettin
   const roster = Object.keys(deptMap).filter(n => /housekeep|clean/i.test(str(deptMap[n])))
   const team = teamOf({ assignees: revCleans.map(c => (Array.isArray(c.people) ? c.people : []) as string[]), shifts: shifts as any[], roster, matches: nameMatches })
   const ev = evaluate({ cleans, people: team.people, shiftHours: rates.shiftHours, nowMs, t: settings.thresholds })
-  return { market, items: ev.items, team: ev.team, source: team.source === 'homebase' ? "Homebase shifts" : "Breezeway cleaners (no Homebase shifts)", cleans: cleans.length, otherTracked }
+  const rc: RevClean[] = revCleans.filter(c => c.id).map((c, i) => ({ unit: cleans[i]?.unit ?? str(c.unit), people: (Array.isArray(c.people) ? c.people : []).map(str).filter(Boolean), kpiMin: cleans[i]?.kpiMin ?? 0, done: c.state === 'done', startedAt: c.startedAt ? Date.parse(c.startedAt) : null }))
+  return { market, items: ev.items, team: ev.team, source: team.source === 'homebase' ? "Homebase shifts" : "Breezeway cleaners (no Homebase shifts)", cleans: cleans.length, otherTracked, revCleans: rc }
 }
 
 /** 🕒 TEAM OVER HOURS (Jon 2026-12-11): Homebase clocked hours vs KPI hours per market (lib/labor-econ buckets, the
@@ -117,19 +132,106 @@ export async function hoursByMarket(nowMs = Date.now()): Promise<{ day: string; 
   return { day, weekFrom, week: { Miami: rows(w, 'Miami'), Broward: rows(w, 'Broward') }, today: { Miami: rows(d, 'Miami'), Broward: rows(d, 'Broward') } }
 }
 
-/** What would go out now, without touching Slack or the log. */
-export async function hkDryRun(nowMs = Date.now(), opts: { overAt?: boolean } = {}) {
+/** PER CLEANER (Jon 2026-12-13, lib/hk-kpi-people): today's people per market, from the same engine as /api/labor/kpi
+ *  (lib/labor-econ: Homebase hours, KPI hours of their departure cleans, travel) plus today's Breezeway tasks with
+ *  their minutes. `eod` = the closed day; `pace` adds the cleans assigned today and the ones still running. */
+export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<Market, RevClean[]> } = {}): Promise<{ day: string; cleaners: Record<Market, PersonDay[]>; pace: Record<Market, PersonDay[]>; staff: Record<Market, StaffDay[]> }> {
+  const day = ymdET(new Date(nowMs))
+  const { laborEconomics, kindOfTask } = await import('./labor-econ')
+  const { etDay } = await import('./clean-day')
+  const { marketOf } = await import('./segments')
+  const db = supabaseAdmin()
+  const pad = (n: number) => new Date(Date.parse(day + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10)
+  const [econ, taskRes, listRes, saved, raw] = await Promise.all([
+    laborEconomics({ from: day, to: day }),
+    Promise.resolve(db.from('breezeway_tasks_sync').select('id,name,type_department,assignee_name,finished_by_name,assignees,reference_property_id,finished_at,status,total_minutes')
+      .gte('finished_at', pad(-1)).lte('finished_at', pad(1) + 'T23:59:59').order('id', { ascending: true }).limit(3000)).then(r => (r.data || []) as any[], () => [] as any[]),
+    Promise.resolve(db.from('guesty_listings').select('id,nickname,title,building,bedrooms,address_city').limit(1000)).then(r => (r.data || []) as any[], () => [] as any[]),
+    getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null),
+    getSetting<any>(HK_KPI_KEY, null).catch(() => null),
+  ])
+  // Names live in the database (hk_kpi_alerts), never in the code: who works mostly off Breezeway (no-task time is
+  // expected, Gus 12-13) and who is not staff (a vendor's account).
+  const nameList = (x: any): string[] => (Array.isArray(x) ? x.map(str).filter(Boolean).slice(0, 50) : [])
+  const outsideBz = nameList(raw?.outsideBreezeway), notStaff = nameList(raw?.excludeStaff)
+  const rates = resolveCleanRates(saved)
+  const lmap: Record<string, { unit: string; market: string; kpiMin: number }> = {}
+  for (const l of listRes) {
+    const unit = str(l.nickname || l.title || l.id), beds = l.bedrooms != null ? Number(l.bedrooms) : NaN
+    const market = String(marketOf(l.building, l.address_city, unit) || '')
+    const pc = priceClean(rates, { building: l.building, name: unit, bedrooms: Number.isFinite(beds) ? beds : null, market: /miami/i.test(market) ? 'Miami' : 'Broward' } as any)
+    lmap[str(l.id)] = { unit, market, kpiMin: pc.source === 'none' || pc.outsourced || pc.ownerCleans ? 0 : Math.round(pc.hours * 60) }
+  }
+  const firstOf = (t: any): string => {
+    const listed = (Array.isArray(t.assignees) ? t.assignees : []).map((a: any) => str(a && typeof a === 'object' ? a.name : a).trim()).filter(Boolean)
+    return listed[0] || str(t.assignee_name || t.finished_by_name).trim()
+  }
+  const todays = taskRes.filter(t => etDay(t.finished_at) === day && !/^(deleted|cancel)/i.test(str(t.status)))
+  const tasksOf = (name: string): { tasks: (PersonTask & { title: string })[]; markets: string[] } => {
+    const mine = todays.filter(t => { const w = firstOf(t); return !!w && nameMatches(w, name) })
+    return {
+      tasks: mine.map(t => { const li = lmap[str(t.reference_property_id)]; const kind = kindOfTask(t); const m = Number(t.total_minutes); return { unit: li?.unit || 'a unit', kind, minutes: Number.isFinite(m) ? m : null, title: str(t.name || t.type_department), ...(kind === 'clean' && li?.kpiMin ? { kpiMin: li.kpiMin } : {}) } }),
+      markets: mine.map(t => lmap[str(t.reference_property_id)]?.market || ''),
+    }
+  }
+  const cleaners: Record<Market, PersonDay[]> = { Miami: [], Broward: [] }
+  const pace: Record<Market, PersonDay[]> = { Miami: [], Broward: [] }
+  const staff: Record<Market, StaffDay[]> = { Miami: [], Broward: [] }
+  for (const p of (econ.people || []) as any[]) {
+    if (!(Number(p.hours) > 0) && !(Number(p.tasks) > 0) && !(Number(p.depCleans) > 0)) continue
+    if (notStaff.some(n => nameMatches(p.name, n))) continue
+    const { tasks, markets } = tasksOf(p.name)
+    const mk = personMarket(p.market, markets)
+    if (!mk) continue
+    const travelMin = Number(p.travel?.minutes) || 0
+    if (p.dept !== 'housekeeping') { staff[mk].push({ name: p.name, dept: `${p.dept} ${str(p.role)}`.trim(), clockedH: Number(p.hours) || 0, tasks, travelMin, outside: outsideBz.some(n => nameMatches(p.name, n)) }); continue }
+    cleaners[mk].push({ name: p.name, clockedH: Number(p.hours) || 0, kpiH: Number(p.expectedHours) || 0, cleans: Number(p.depCleans) || 0, tasks, travelMin })
+    if (opts.pace) {
+      const mineAll = (opts.pace[mk] || []).filter(c => c.people[0] && nameMatches(c.people[0], p.name))
+      const running: PersonTask[] = mineAll.filter(c => !c.done && c.startedAt).map(c => ({ unit: c.unit, kind: 'clean' as const, minutes: Math.max(0, Math.round((nowMs - (c.startedAt as number)) / 60000)), kpiMin: c.kpiMin, running: true }))
+      pace[mk].push({ name: p.name, clockedH: Number(p.hours) || 0, kpiH: mineAll.reduce((a, c) => a + c.kpiMin, 0) / 60, cleans: mineAll.length, cleansDone: mineAll.filter(c => c.done).length,
+        kpiLeftH: mineAll.filter(c => !c.done).reduce((a, c) => a + c.kpiMin, 0) / 60, tasks: [...tasks, ...running], travelMin })
+    }
+  }
+  return { day, cleaners, pace, staff }
+}
+/** The person thresholds from settings (hk_kpi_alerts.thresholds), defaults where unset. */
+export const personThresholds = (s: HkSettings): PersonThresholds => {
+  const x: any = s.thresholds || {}
+  return { personAmberH: Number.isFinite(Number(x.personAmberH)) ? Number(x.personAmberH) : PERSON_DEFAULTS.personAmberH,
+    personRedH: Number.isFinite(Number(x.personRedH)) ? Number(x.personRedH) : PERSON_DEFAULTS.personRedH,
+    personChecks: Array.isArray(x.personChecks) && x.personChecks.every((n: any) => Number.isFinite(Number(n))) ? x.personChecks.map(Number) : PERSON_DEFAULTS.personChecks }
+}
+
+/** The per-person items for one market: end of day (cleaners worst first, then other staff) and/or the intraday pace
+ *  flags. Replaces the market-total hours lines (Jon 12-13: "not helpful at all"). */
+function personItems(m: Market, pp: Awaited<ReturnType<typeof peopleByMarket>>, pt: PersonThresholds, what: { eod: boolean; pace: boolean }): HkItem[] {
+  const out: (HkItem & { delta?: number })[] = []
+  if (what.pace) out.push(...paceCheck(pp.day, pp.pace[m], pt))
+  if (what.eod) out.push(...endOfDay(pp.day, pp.cleaners[m], pt), ...otherStaff(pp.day, pp.staff[m]))
+  return out.map(({ delta, ...i }) => i)
+}
+
+/** What would go out now, without touching Slack or the log. ?over=1 shows the 5 PM per-person report as if now
+ *  were its slot; ?pace=1 shows the intraday per-cleaner check as if now were one of its slots. */
+export async function hkDryRun(nowMs = Date.now(), opts: { overAt?: boolean; paceAt?: boolean } = {}) {
   const s = await hkSettings()
   const out: any[] = []
-  // The hours check runs once a day (overCheckAt). ?over=1 on the dry run shows it as if it were that run.
   const t = { ...DEFAULT_THRESHOLDS, ...(s.thresholds || {}) }
-  const hrs = await hoursByMarket(nowMs).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) }) as any)
+  const pt = personThresholds(s)
+  const now = etMinutes(nowMs)
+  const eod = !!opts.overAt || (now >= t.overCheckAt && now < t.overCheckAt + 30)
+  const pace = !!opts.paceAt || inPersonCheck(now, pt)
+  const r0s: Partial<Record<Market, Awaited<ReturnType<typeof marketNow>>>> = {}
+  for (const m of HK_MARKETS) r0s[m] = await marketNow(m, nowMs, s).catch(() => undefined)
+  const pp = eod || pace ? await peopleByMarket(nowMs, { pace: { Miami: r0s.Miami?.revCleans || [], Broward: r0s.Broward?.revCleans || [] } }).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) }) as any) : null
   for (const m of HK_MARKETS) {
     try {
-      const r0 = await marketNow(m, nowMs, s)
-      const over = hrs.error ? [] : overHours({ day: hrs.day, nowMs, week: hrs.week[m], today: hrs.today[m], t: opts.overAt ? { ...t, overCheckAt: etMinutes(nowMs) } : t })
-      const r = { ...r0, items: [...r0.items, ...over] }
-      out.push({ market: m, mode: s.mode, wouldSendTo: recipientFor(s, m) ? 'set' : 'nobody', hours: hrs.error ? { error: hrs.error } : { weekFrom: hrs.weekFrom, week: hrs.week[m], today: hrs.today[m] }, team: r.team, teamSource: r.source, cleans: r.cleans, otherTracked: r.otherTracked, items: r.items.length, text: r.items.length ? rollupText(m, nowMs, r.items, r.otherTracked, s.mode === 'calibration' ? 'en' : 'both') : null })
+      const r0 = r0s[m]
+      if (!r0) throw new Error('could not read the market')
+      const persons = pp && !pp.error ? personItems(m, pp, pt, { eod, pace }) : []
+      const items = [...r0.items, ...persons]
+      out.push({ market: m, mode: s.mode, wouldSendTo: recipientFor(s, m) ? 'set' : 'nobody', ...(pp?.error ? { peopleError: pp.error } : {}), team: r0.team, teamSource: r0.source, cleans: r0.cleans, otherTracked: r0.otherTracked, items: items.length, text: items.length ? rollupText(m, nowMs, items, r0.otherTracked, s.mode === 'calibration' ? 'en' : 'both') : null })
     } catch (e: any) { out.push({ market: m, error: String(e?.message || e).slice(0, 200) }) }
   }
   return { ok: true, dryRun: true, mode: s.mode, at: new Date(nowMs).toISOString(), markets: out }
@@ -140,24 +242,38 @@ export async function hkPass(nowMs = Date.now()) {
   const s = await hkSettings()
   const now = etMinutes(nowMs)
   const t = { ...DEFAULT_THRESHOLDS, ...(s.thresholds || {}) }
+  const pt = personThresholds(s)
   const overSlot = now >= t.overCheckAt && now < t.overCheckAt + 30
+  const paceSlot = inPersonCheck(now, pt)
   if (now < t.start || (now > t.dayEnd && !overSlot)) return { ok: true, skipped: 'outside 9–5 ET' }
   if (s.mode === 'off') return { ok: true, skipped: 'off' }
   const db = supabaseAdmin()
   const day = ymdET(new Date(nowMs))
+  const calib = s.mode === 'calibration'
   // Keep 30 days of log (Security).
   await db.from(LOG).delete().lt('day', ymdET(new Date(nowMs - 30 * 86400000))).then(() => null, () => null)
   const results: any[] = []
-  const hrs = overSlot ? await hoursByMarket(nowMs).catch(() => null) : null
+  // The market reads first (the pace check needs both markets' assigned cleans), then the people once.
+  const r0s: Partial<Record<Market, { items: HkItem[]; otherTracked: number; revCleans: RevClean[] } | { error: string }>> = {}
+  for (const m of HK_MARKETS) {
+    if (!recipientFor(s, m)) continue
+    if (calib && !inCalibrationSlot(now) && !paceSlot) continue
+    // In calibration the 11 AM and 3 PM runs carry the per-cleaner pace check only (Jon's two digests stay at 1 PM and 5 PM).
+    r0s[m] = now > t.dayEnd && !calib ? { items: [], otherTracked: 0, revCleans: [] }
+      : await marketNow(m, nowMs, s).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) }))
+  }
+  const rc = (m: Market) => { const x: any = r0s[m]; return x && !x.error ? (x.revCleans as RevClean[]) : [] }
+  const pp = (overSlot || paceSlot) && Object.keys(r0s).length ? await peopleByMarket(nowMs, { pace: { Miami: rc('Miami'), Broward: rc('Broward') } }).catch(() => null) : null
   for (const m of HK_MARKETS) {
     const to = recipientFor(s, m)
     if (!to) { results.push({ market: m, skipped: 'no recipient' }); continue }
-    const calib = s.mode === 'calibration'
-    if (calib && !inCalibrationSlot(now)) { results.push({ market: m, skipped: 'calibration: 1 PM and 5 PM digests only' }); continue }
+    if (calib && !inCalibrationSlot(now) && !paceSlot) { results.push({ market: m, skipped: 'calibration: 11 AM, 1 PM, 3 PM and 5 PM only' }); continue }
     try {
-      const r0 = now > t.dayEnd && !calib ? { items: [] as HkItem[], otherTracked: 0 } : await marketNow(m, nowMs, s)
-      const over = hrs ? overHours({ day: hrs.day, nowMs, week: hrs.week[m], today: hrs.today[m], t }) : []
-      const r = { ...r0, items: [...r0.items, ...over] }
+      const x: any = r0s[m]
+      if (!x || x.error) throw new Error(x?.error || 'could not read the market')
+      const base: HkItem[] = calib && !inCalibrationSlot(now) ? [] : x.items
+      const persons = pp ? personItems(m, pp, pt, { eod: overSlot, pace: paceSlot }) : []
+      const r = { items: [...base, ...persons], otherTracked: x.otherTracked as number }
       const { data: said } = await db.from(LOG).select('task_id,level,sent_at').eq('day', day).eq('market', m).limit(2000)
       const fresh = newItems(r.items, ((said || []) as any[]).map(x => ({ key: str(x.task_id), level: Number(x.level) || 0 })))
       const last = ((said || []) as any[]).reduce((a, x) => Math.max(a, Date.parse(x.sent_at) || 0), 0) || null
@@ -167,8 +283,8 @@ export async function hkPass(nowMs = Date.now()) {
       const q = await draft({ eventKey: 'hk_kpi', groupKey: `hk_kpi:${m}:${day}:${Math.floor(now / 30)}`, dmUserIds: [to], body: text, summary: `Housekeeping KPI · ${m} · ${fresh.length} item${fresh.length === 1 ? '' : 's'}`, itemCount: fresh.length })
       if (!q.ok) { results.push({ market: m, items: fresh.length, posted: false, reason: q.reason }); continue }
       const sentAt = new Date(nowMs).toISOString()
-      // Units, triggers and numbers only: no names in the log either (Security).
-      await db.from(LOG).insert(fresh.map(i => ({ day, market: m, task_id: i.key, trigger: i.trigger, level: i.level, sent_at: sentAt, mode: s.mode, payload: { line: i.en } })))
+      // Units, triggers and numbers only: no names in the log either (Security). Per-person lines log their nameless form.
+      await db.from(LOG).insert(fresh.map(i => ({ day, market: m, task_id: i.key, trigger: i.trigger, level: i.level, sent_at: sentAt, mode: s.mode, payload: { line: i.log ?? i.en } })))
       results.push({ market: m, items: fresh.length, posted: true })
     } catch (e: any) { results.push({ market: m, error: String(e?.message || e).slice(0, 200) }) }
   }
