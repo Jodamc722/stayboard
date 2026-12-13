@@ -86,3 +86,54 @@ export function stripAccess(note: string): string {
   const parts = String(note || '').match(/[^.;!?]+[.;!?]*/g) || []
   return parts.filter(p => !ACCESS_RE.test(p)).join('').replace(/\s+/g, ' ').trim()
 }
+
+/**
+ * ONE ROW PER UNIT (Bree 12-13: 17W 401 had two live departure cleans in Breezeway, so the Miami run listed it under
+ * two people and counted 30 cleans / 12 same-day instead of 29 / 11). Cleans on the same listing merge into one: the
+ * first one's lead keeps it, the other people ride along in `assignee` (the row says "· with X"), same-day if any is,
+ * in progress if any is, done only when all are. A clean with no listing id is left alone.
+ */
+export function mergeCleansByUnit<C extends { lid: string; assignee: string; lead: string; state: string; sameDayArrival: boolean }>(cleans: C[]): C[] {
+  const out: C[] = []
+  const at: Record<string, number> = {}
+  const names = (a: string) => String(a || '').split(',').map(x => x.trim()).filter(x => x && !/UNASSIGNED/.test(x))
+  for (const c of cleans) {
+    const lid = String(c.lid || '')
+    if (!lid || at[lid] == null) { if (lid) at[lid] = out.length; out.push({ ...c }); continue }
+    const m = out[at[lid]]
+    const people = Array.from(new Set([...names(m.assignee), ...names(c.assignee)]))
+    m.assignee = people.length ? people.join(', ') : m.assignee
+    if (!names(m.lead).length) m.lead = c.lead || m.lead
+    m.sameDayArrival = m.sameDayArrival || c.sameDayArrival
+    m.state = m.state === 'running' || c.state === 'running' ? 'running' : m.state === 'done' && c.state === 'done' ? 'done' : m.state === 'done' ? c.state : m.state
+  }
+  return out
+}
+
+/** "Guest Alpha Bravo called…" → "Guest Alpha called…": crew notes name guests by first name only, like the rest. */
+export function firstNamesOnly(text: string): string {
+  return String(text || '').replace(/\b(Guest|guest|Huésped|huésped)\s+([A-ZÁÉÍÓÚÑ][A-Za-zÀ-ÿ'’-]+)\s+(?:[A-ZÁÉÍÓÚÑ][A-Za-zÀ-ÿ'’-]+\s+)*[A-ZÁÉÍÓÚÑ][A-Za-zÀ-ÿ'’-]+(?=[\s,.;:!?)]|$)/g, '$1 $2')
+}
+
+/** People a brief never names on a line (app_settings brief_hide_people = { names: [...] }). Matches first + last. */
+export function visibleNames(list: string[], hidden: string[]): string[] {
+  const norm = (s: string) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean)
+  const hid = hidden.map(norm).filter(h => h.length)
+  return list.filter(n => { const t = norm(n); return !hid.some(h => h.every(p => t.includes(p))) })
+}
+
+/**
+ * The same, once at the source for task rows (Vic 12-13): every assignee and lead a brief prints comes from here. A row
+ * only hidden people hold keeps a placeholder (`office`) so it never reads as unassigned; UNASSIGNED stays as it is.
+ */
+export function hideInRows<R extends { assignee: string; lead: string }>(rows: R[], hidden: string[], office: string): R[] {
+  if (!hidden.length) return rows
+  return rows.map(r => {
+    if (/UNASSIGNED/.test(String(r.assignee || ''))) return r
+    const all = String(r.assignee || '').split(',').map(x => x.trim()).filter(Boolean)
+    const vis = visibleNames(all, hidden)
+    const assignee = vis.length ? vis.join(', ') : all.length ? office : r.assignee
+    const lead = r.lead && !visibleNames([r.lead], hidden).length ? (vis[0] || office) : r.lead
+    return { ...r, assignee, lead }
+  })
+}
