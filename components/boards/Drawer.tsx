@@ -5,6 +5,9 @@
 // YOUR AGENTS (Jon, 2026-12-12; lib/boards-agents): on the agent desk owner's board, a card not with an agent has "Give to
 // an agent" (agent chips, Eve first, an optional instruction, Send); a card with one has "Reply to <agent>". An approvals
 // card lists what waits on a yes, each with Approve / Decline (Eve's proposals) or a link to Eve's chat (agent actions).
+// ASK OR DELEGATE (Jon, 2026-12-12; lib/board-prompt): at the top of the desk owner's card, one box. A question gets
+// Eve's answer right here; a job goes to the agent for its work type ("Sent to Hank · Properties: unit or building")
+// with Change chips to move it in one tap. The card's chat (your lines, Eve's answers, agent updates) is listed under it.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { Check, X, Plus, Link2, ExternalLink, ArrowRightLeft, Sparkles, Camera, Trash2, Bot, Send, Loader2, ShieldCheck } from 'lucide-react'
@@ -110,6 +113,8 @@ export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, area
               : <span className="text-[12.5px] text-muted">{c.done ? 'Done' : 'Open'}</span>}
             {since ? <span className="text-[12px] font-semibold text-rose-700">Late since {shortDate(since)}</span> : null}
           </div>
+
+          {!team && board && desk && canEdit && !c.approvals ? <PromptSection c={c} board={board} flush={flush} onError={onError} reload={reload} /> : null}
 
           {c.summary ? (
             <div className={`rounded-xl border p-3 ${looksFinished(c) ? 'border-emerald-200 bg-emerald-50/60' : 'border-line bg-app'}`}>
@@ -297,6 +302,71 @@ function AgentSection({ c, board, flush, onError, reload }: { c: AgentCard; boar
         </form>
       ) : null}
       {sent ? <p role="status" className="mt-1.5 text-[12px] text-emerald-800">{sent}</p> : null}
+    </div>
+  )
+}
+
+type ChatLine = { at: string; who: string; kind: string; text: string }
+function PromptSection({ c, board, flush, onError, reload }: { c: AgentCard; board: Board; flush: () => void; onError: (s: string) => void; reload: () => void }) {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState('')
+  const [lines, setLines] = useState<ChatLine[]>([])
+  const [routed, setRouted] = useState<string | null>(null)
+  const [moving, setMoving] = useState(false)
+  useEffect(() => {
+    let off = false
+    send('/api/boards/cards', { action: 'chat', board: board.id, id: c.id }).then(r => { if (!off && r.ok) setLines((r.lines as ChatLine[]) || []) })
+    return () => { off = true }
+  }, [board.id, c.id])
+  const go = async () => {
+    const t = text.trim()
+    if (busy || !t) return
+    flush()
+    setBusy(true); setStatus('')
+    const r = await send('/api/boards/cards', { action: 'prompt', board: board.id, id: c.id, text: t })
+    setBusy(false)
+    if (!r.ok) { onError(r.error || 'That did not reach the agents.'); return }
+    setText(''); setStatus(String(r.line || '')); setLines((r.lines as ChatLine[]) || [])
+    setRouted(r.kind === 'sent' || r.kind === 'added' ? String(r.agent || '') : null)
+    if (r.kind !== 'answer') reload()
+  }
+  const move = async (agent: string) => {
+    if (busy) return
+    setBusy(true)
+    const r = await send('/api/boards/cards', { action: 'reroute', board: board.id, id: c.id, agent })
+    setBusy(false)
+    if (!r.ok) { onError(r.error || 'That could not be moved.'); return }
+    setStatus(String(r.line || '')); setRouted(agent); setMoving(false); reload()
+  }
+  return (
+    <div className="rounded-xl border border-line bg-white p-3">
+      <form onSubmit={e => { e.preventDefault(); go() }} className="flex items-end gap-1.5">
+        <textarea value={text} onChange={e => setText(e.target.value)} rows={2} maxLength={2000} className={FIELD + ' flex-1'} aria-label="Ask or delegate"
+          placeholder="Ask or delegate… (a question gets an answer here; a job goes to the right agent)"
+          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go() } }} />
+        <button className={BTN_DARK} disabled={busy || !text.trim()} aria-label="Send">{busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}</button>
+      </form>
+      {status ? (
+        <p role="status" className="mt-1.5 text-[12px] text-emerald-800">{status}
+          {routed ? <button type="button" className="ml-2 underline text-violet-700" onClick={() => setMoving(!moving)}>Change</button> : null}
+        </p>
+      ) : null}
+      {moving && routed ? (
+        <div className="flex flex-wrap gap-1.5 mt-1.5" role="group" aria-label="Move to">
+          {HANDOFF_AGENTS.map(x => <button type="button" key={x.key} title={x.role} className={chip(routed === x.key)} aria-pressed={routed === x.key} disabled={busy} onClick={() => move(x.key)}>{x.name}</button>)}
+        </div>
+      ) : null}
+      {lines.length ? (
+        <ul className="mt-2 space-y-1.5 max-h-72 overflow-y-auto" aria-label="Card chat">
+          {lines.map((l, i) => (
+            <li key={i} className={`rounded-lg px-2 py-1.5 text-[12.5px] whitespace-pre-line break-words ${l.who === 'Jon' || l.who === 'You' ? 'bg-app' : 'bg-violet-50/60'}`}>
+              <span className="font-semibold text-ink">{l.who}</span> <span className="text-muted text-[11.5px]">{shortDate(l.at.slice(0, 10))}</span>
+              <div className="text-ink">{l.text}</div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   )
 }

@@ -5,6 +5,10 @@
 //   POST { action: 'delete', board, id }                    → an email card is closed instead, so its star never makes it again
 //   POST { action: 'handoff', board, id, agent, text? }     → the agent desk's owner gives the card to an agent (lib/boards-agents)
 //   POST { action: 'reply', board, id, text }               → the owner answers the agent a card is with
+//   POST { action: 'prompt', board, id, text, agent? }      → ask or delegate (lib/board-prompt): a question gets Eve's answer,
+//                                                             a job goes to the agent for its work type (agent = override)
+//   POST { action: 'reroute', board, id, agent }            → Change: the card's job moves to another agent
+//   POST { action: 'chat', board, id }                      → the card's chat lines (desk owner only)
 // GET adds, per card: agent { task, key, name, state } when the card is linked to an Agent desk task (the desk's owner
 // only), approvals: true on the cards whose drawer lists approvals; and agentDesk: true when this is the desk owner's board.
 import { NextRequest, NextResponse } from 'next/server'
@@ -13,6 +17,7 @@ import { canManage, isApprovalsCard } from '@/lib/boards-rules'
 import { moneyAllowedFor } from '@/lib/boards-sources'
 import { boardFor, listCards, addCard, setCard, deleteCard, BoardsNotReady, MIGRATION_HINT } from '@/lib/boards'
 import { agentLinks, deskOwner, handOff, replyToAgent } from '@/lib/boards-agents'
+import { cardChat, promptCard, rerouteCard } from '@/lib/board-prompt'
 
 export const dynamic = 'force-dynamic'
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -56,6 +61,12 @@ export async function POST(req: NextRequest) {
     if (action === 'handoff' || action === 'reply') {
       const r = action === 'handoff' ? await handOff(me, b, str(body.id), str(body.agent), body.text) : await replyToAgent(me, b, str(body.id), body.text)
       return 'error' in r ? NextResponse.json({ ok: false, error: r.error }, { status: r.status || 400, headers: NO_STORE }) : NextResponse.json({ ok: true, task: r.task }, { headers: NO_STORE })
+    }
+    if (action === 'prompt' || action === 'reroute' || action === 'chat') {
+      const id = str(body.id)
+      const r: any = action === 'prompt' ? await promptCard(me, b, id, body.text, body.agent)
+        : action === 'reroute' ? await rerouteCard(me, b, id, body.agent) : await cardChat(me, b, id)
+      return 'error' in r ? NextResponse.json({ ok: false, error: r.error }, { status: r.status || 400, headers: NO_STORE }) : NextResponse.json(r, { headers: NO_STORE })
     }
     return bad('Bad action.')
   } catch (e) { return fail(e) }
