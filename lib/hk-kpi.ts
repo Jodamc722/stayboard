@@ -11,7 +11,7 @@ import { getSetting, setSetting } from './app-settings'
 import { gather } from './ops-brief'
 import { getShifts, nameMatches } from './homebase'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from './clean-rates'
-import { evaluate, newItems, mayPost, rollupText, recipientFor, teamOf, isSlackUserId, etMinutes, overHours, DEFAULT_THRESHOLDS, type HkClean, type HkItem, type HkSettings, type HkMode, type HkTeam, type HoursRow } from './hk-kpi-rules'
+import { evaluate, newItems, mayPost, inCalibrationSlot, rollupText, recipientFor, teamOf, isSlackUserId, etMinutes, overHours, DEFAULT_THRESHOLDS, type HkClean, type HkItem, type HkSettings, type HkMode, type HkTeam, type HoursRow } from './hk-kpi-rules'
 
 export const HK_KPI_KEY = 'hk_kpi_alerts'
 const LOG = 'hk_kpi_alerts_log'
@@ -129,7 +129,7 @@ export async function hkDryRun(nowMs = Date.now(), opts: { overAt?: boolean } = 
       const r0 = await marketNow(m, nowMs, s)
       const over = hrs.error ? [] : overHours({ day: hrs.day, nowMs, week: hrs.week[m], today: hrs.today[m], t: opts.overAt ? { ...t, overCheckAt: etMinutes(nowMs) } : t })
       const r = { ...r0, items: [...r0.items, ...over] }
-      out.push({ market: m, mode: s.mode, wouldSendTo: recipientFor(s, m) ? 'set' : 'nobody', hours: hrs.error ? { error: hrs.error } : { weekFrom: hrs.weekFrom, week: hrs.week[m], today: hrs.today[m] }, team: r.team, teamSource: r.source, cleans: r.cleans, otherTracked: r.otherTracked, items: r.items.length, text: r.items.length ? rollupText(m, nowMs, r.items, r.otherTracked) : null })
+      out.push({ market: m, mode: s.mode, wouldSendTo: recipientFor(s, m) ? 'set' : 'nobody', hours: hrs.error ? { error: hrs.error } : { weekFrom: hrs.weekFrom, week: hrs.week[m], today: hrs.today[m] }, team: r.team, teamSource: r.source, cleans: r.cleans, otherTracked: r.otherTracked, items: r.items.length, text: r.items.length ? rollupText(m, nowMs, r.items, r.otherTracked, s.mode === 'calibration' ? 'en' : 'both') : null })
     } catch (e: any) { out.push({ market: m, error: String(e?.message || e).slice(0, 200) }) }
   }
   return { ok: true, dryRun: true, mode: s.mode, at: new Date(nowMs).toISOString(), markets: out }
@@ -152,15 +152,17 @@ export async function hkPass(nowMs = Date.now()) {
   for (const m of HK_MARKETS) {
     const to = recipientFor(s, m)
     if (!to) { results.push({ market: m, skipped: 'no recipient' }); continue }
+    const calib = s.mode === 'calibration'
+    if (calib && !inCalibrationSlot(now)) { results.push({ market: m, skipped: 'calibration: 1 PM and 5 PM digests only' }); continue }
     try {
-      const r0 = now > t.dayEnd ? { items: [] as HkItem[], otherTracked: 0 } : await marketNow(m, nowMs, s)
+      const r0 = now > t.dayEnd && !calib ? { items: [] as HkItem[], otherTracked: 0 } : await marketNow(m, nowMs, s)
       const over = hrs ? overHours({ day: hrs.day, nowMs, week: hrs.week[m], today: hrs.today[m], t }) : []
       const r = { ...r0, items: [...r0.items, ...over] }
       const { data: said } = await db.from(LOG).select('task_id,level,sent_at').eq('day', day).eq('market', m).limit(2000)
       const fresh = newItems(r.items, ((said || []) as any[]).map(x => ({ key: str(x.task_id), level: Number(x.level) || 0 })))
       const last = ((said || []) as any[]).reduce((a, x) => Math.max(a, Date.parse(x.sent_at) || 0), 0) || null
-      if (!mayPost(fresh, last, nowMs)) { results.push({ market: m, items: fresh.length, posted: false }); continue }
-      const text = rollupText(m, nowMs, fresh, r.otherTracked)
+      if (calib ? !fresh.length : !mayPost(fresh, last, nowMs)) { results.push({ market: m, items: fresh.length, posted: false }); continue }
+      const text = rollupText(m, nowMs, fresh, r.otherTracked, calib ? 'en' : 'both')
       const { draft } = await import('./slack-queue')
       const q = await draft({ eventKey: 'hk_kpi', groupKey: `hk_kpi:${m}:${day}:${Math.floor(now / 30)}`, dmUserIds: [to], body: text, summary: `Housekeeping KPI · ${m} · ${fresh.length} item${fresh.length === 1 ? '' : 's'}`, itemCount: fresh.length })
       if (!q.ok) { results.push({ market: m, items: fresh.length, posted: false, reason: q.reason }); continue }

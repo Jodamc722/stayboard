@@ -32,9 +32,10 @@ export function cleanWatchState(v: unknown): WatchState {
 const byPlace = (a: WatchItem, b: WatchItem) => a.building.localeCompare(b.building) || a.name.localeCompare(b.name, undefined, { numeric: true })
 const VERDICT: Record<string, string> = { delisted: 'page removed', suspended: 'suspended', failed: 'failed', disconnected: 'disconnected' }
 
-/** Active listings with no cleaning fee. */
+/** Active, listed listings with no cleaning fee. A listing not listed yet (onboarding) is left out (Jon 2026-12-13,
+ *  Slack noise audit: all six on the list were units not live yet). */
 export function feeItems(rows: WatchRow[]): WatchItem[] {
-  return rows.filter(noCleaningFee).map(r => ({ id: r.id, name: r.name, building: r.building, note: r.listed === false ? 'not listed yet' : '', since: null })).sort(byPlace)
+  return rows.filter(r => r.listed !== false && noCleaningFee(r)).map(r => ({ id: r.id, name: r.name, building: r.building, note: '', since: null })).sort(byPlace)
 }
 /** Active listings Airbnb is not selling, with how and since when. */
 export function airbnbItems(rows: WatchRow[]): WatchItem[] {
@@ -45,11 +46,15 @@ export function airbnbItems(rows: WatchRow[]): WatchItem[] {
 }
 
 /** Should this list be posted now? `reminder` is the morning run: it speaks once a day while the list is not empty. */
-export function decide(items: WatchItem[], s: WatchSide, today: string, reminder: boolean): { post: boolean; fresh: string[]; why: string } {
+/** `mondayOnly`: the reminder of an unchanged list goes out on Mondays only (Airbnb offline, Jon 2026-12-13: the same
+ *  10 listings were posted 6 days running with no replies). A new listing on the list still posts the day it appears. */
+export const isMonday = (ymd: string) => /^\d{4}-\d{2}-\d{2}$/.test(ymd) && new Date(ymd + 'T12:00:00Z').getUTCDay() === 1
+export function decide(items: WatchItem[], s: WatchSide, today: string, reminder: boolean, mondayOnly = false): { post: boolean; fresh: string[]; why: string } {
   if (!items.length) return { post: false, fresh: [], why: 'nothing on the list' }
   const fresh = items.filter(i => !s.seen[i.id]).map(i => i.id)
   if (fresh.length) return { post: true, fresh, why: fresh.length + ' new' }
-  if (reminder && s.lastDay !== today) return { post: true, fresh: [], why: 'morning reminder' }
+  if (reminder && mondayOnly && !isMonday(today)) return { post: false, fresh: [], why: 'unchanged; the reminder is Mondays only' }
+  if (reminder && s.lastDay !== today) return { post: true, fresh: [], why: mondayOnly ? 'Monday reminder' : 'morning reminder' }
   return { post: false, fresh: [], why: reminder ? 'already said today' : 'nothing new' }
 }
 /** What is remembered after a run. A listing that left the list is forgotten, so it is new if it returns. Only a message that went out marks anything as said. */

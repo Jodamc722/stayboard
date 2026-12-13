@@ -15,8 +15,8 @@
 // the fact and the time, no blame words. At most ONE DM per person per day (claimKey). Mode 'calibration' sends to
 // Jon only (no supervisors) while Hazel tunes it against real days.
 
-export type Thresholds = { idleMin: number; idleGraceMin: number; longX: number; longMinMin: number; longMinClean: number; medianMinMin: number; noClockInMin: number; startH: number; endH: number }
-export const DEFAULT_THRESHOLDS: Thresholds = { idleMin: 90, idleGraceMin: 45, longX: 2, longMinMin: 45, longMinClean: 60, medianMinMin: 20, noClockInMin: 20, startH: 9, endH: 18 }
+export type Thresholds = { idleMin: number; idleGraceMin: number; longX: number; longMinMin: number; longMinClean: number; medianMinMin: number; noClockInMin: number; startH: number; endH: number; staleMin: number }
+export const DEFAULT_THRESHOLDS: Thresholds = { idleMin: 90, idleGraceMin: 45, longX: 2, longMinMin: 45, longMinClean: 60, medianMinMin: 20, noClockInMin: 20, startH: 9, endH: 18, staleMin: 480 }
 export type Mode = 'off' | 'calibration' | 'live'
 export type Settings = { mode: Mode; jon: string | null; miami: string | null; broward: string | null; thresholds: Thresholds }
 
@@ -76,10 +76,15 @@ export function flagsFor(p: PIn, now: number, medians: Record<string, number>, t
   const doneN = p.tasks.filter(done).length
   const today = 'Today: ' + doneN + ' of ' + p.tasks.length + ' done.'
   const ms = (x: string | null) => (x ? Date.parse(x) : NaN)
+  // STALE TASKS ARE LEFT OUT (Jon 2026-12-13, Slack noise audit: a deep clean open 24 h and a glitch open 27 h were
+  // flagged as people running long). A task started over staleMin (8 h) ago and never finished is a task someone
+  // forgot to close, not a person to check in on: it is neither "running long" nor activity that hides an idle stretch.
+  const stale = (x: PTask) => running(x) && Number.isFinite(ms(x.started_at)) && (now - ms(x.started_at)) / 60000 >= t.staleMin
+  const live = (x: PTask) => running(x) && !stale(x)
   if (p.open && p.clockIn) {
     // idle: nothing started or finished since max(clock-in, last start/finish), and nothing running
-    if (!p.tasks.some(running) && p.tasks.some(x => !done(x)) && (now - ms(p.clockIn)) / 60000 >= t.idleGraceMin) {
-      const marks = [ms(p.clockIn), ...p.tasks.flatMap(x => [ms(x.started_at), ms(x.finished_at)])].filter(Number.isFinite).filter(x => x <= now)
+    if (!p.tasks.some(live) && p.tasks.some(x => !done(x) && !stale(x)) && (now - ms(p.clockIn)) / 60000 >= t.idleGraceMin) {
+      const marks = [ms(p.clockIn), ...p.tasks.filter(x => !stale(x)).flatMap(x => [ms(x.started_at), ms(x.finished_at)])].filter(Number.isFinite).filter(x => x <= now)
       const last = Math.max(...marks)
       const mins = (now - last) / 60000
       if (Number.isFinite(last) && mins >= t.idleMin) out.push({
@@ -87,7 +92,7 @@ export function flagsFor(p: PIn, now: number, medians: Record<string, number>, t
         line: `Check in on ${who}${mk}: no task activity since ${clock(new Date(last).toISOString())} (${dur(mins)}), clocked in at ${clock(p.clockIn)}. ${today}`,
       })
     }
-    for (const x of p.tasks.filter(running)) {
+    for (const x of p.tasks.filter(live)) {
       const usual = usualMinutes(medians, x.kind, x.size)
       const mins = (now - ms(x.started_at)) / 60000
       if (usual && Number.isFinite(mins) && mins >= Math.max(x.kind === 'clean' ? t.longMinClean : t.longMinMin, t.longX * usual)) out.push({

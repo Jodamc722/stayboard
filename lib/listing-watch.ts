@@ -83,7 +83,7 @@ export async function runListingWatch(opts: { reminder?: boolean; dry?: boolean;
     const out: any = { ok: true, fee: { ...none }, airbnb: { ...none } }
     if (opts.dry) out.preview = { fee: '', airbnb: '' }
     for (const l of lists) {
-      const d = decide(l.items, state[l.kind], today, !!opts.reminder)
+      const d = decide(l.items, state[l.kind], today, !!opts.reminder, l.kind === 'airbnb')
       const { body, summary } = l.say(l.items, d.fresh, APP_URL, cc)
       let posted = false, why = d.why
       if (opts.dry) { out.preview[l.kind] = l.items.length ? body : ''; out[l.kind] = { count: l.items.length, fresh: d.fresh.length, posted: false, why: d.post ? 'would post: ' + d.why : d.why }; continue }

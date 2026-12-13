@@ -104,6 +104,10 @@ export async function runOwnerArrivalCheck(slot: 'morning' | 'afternoon', opts: 
   const rules = await getSlackRules()
   const rule = rules.events.owner_arrivals
   if (!rule || !rule.enabled) return { skipped: 'disabled in Slack rules' }
+  // THE MORNING POST MOVED (Jon 2026-12-13, "Looks good" on the combined VR Ops morning check): owners arriving today
+  // are now one section of Bree's 7:27 AM morning check, so this morning post is not sent. The 3:45 PM "not confirmed
+  // yet" alert stays, and only speaks when someone is still unconfirmed. The preview still renders the morning list.
+  if (slot === 'morning' && !opts.preview) return { skipped: 'the morning list is in the VR Ops morning check now' }
   const now = nowMinutesET()
   // The two windows Jon named: the morning of arrival, and just before 4pm. Each is scheduled at two
   // UTC hours (EDT / EST); these windows are narrow enough that only one of the pair lands inside.

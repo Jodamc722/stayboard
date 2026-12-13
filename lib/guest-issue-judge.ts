@@ -11,9 +11,9 @@ const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : St
 // TIGHTENED 2026-10-10 (Eve audit): "lock is" matched "the smart lock is not accepting the code" and
 // "fell" matched "fell asleep", so Capri 110's code-that-worked-after-troubleshooting went to two rooms
 // as a Safety matter. A lock is a safety matter when it will NOT lock, not whenever a lock is mentioned.
-const SECURITY_RE = /\b(lock(?:s|ed|ing)?\s+(?:is |are |was |were )?(?:not (?:locking|working|engaging|catching|closing)|n't|won'?t|doesn'?t|does not|broken|fail(?:s|ed|ing)?|jammed)|(?:won'?t|will not|does ?not|doesn'?t|did ?not|didn'?t|cannot|can'?t|could ?not|couldn'?t|not) lock(?:ing)?\b|door (?:won'?t|will not|doesn'?t|does not|didn'?t|did not) (?:lock|close|latch|shut)|deadbolt|broke[rn]? in|break[- ]?in|intrud|tried to (?:open|get in|enter)|someone (?:was|is) (?:at|outside|trying)|stranger|unsafe|not safe|afraid|scared|threat|stalk|harass|assault|weapon|gun|robbed|stolen|theft|burglar|police|911|fire(?! ?(?:pit|place|alarm test))|smoke|gas leak|carbon monoxide|flood(?:ing|ed)|electrical (?:fire|shock)|injur|fell (?:down|off|in the|on the)|blood|hospital)\b/i
+const SECURITY_RE = /\b(lock(?:s|ed|ing)?\s+(?:is |are |was |were |keeps? )?(?:not (?:locking|working|engaging|catching|closing)|n't|won'?t|doesn'?t|does not|broken|fail(?:s|ed|ing)?|jammed)|(?:won'?t|will not|does ?not|doesn'?t|did ?not|didn'?t|cannot|can'?t|could ?not|couldn'?t|not) lock(?:ing)?\b|door (?:won'?t|will not|doesn'?t|does not|didn'?t|did not) (?:lock|close|latch|shut)|deadbolt|broke[rn]? in|break[- ]?in|intrud|tried to (?:open|get in|enter)|someone (?:was|is) (?:at|outside|trying)|stranger|unsafe|not safe|afraid|scared|threat|stalk\w*|harass\w*|assault|weapon|gun|robbed|stolen|theft|burglar|police|911|fire(?! ?(?:pit|place|alarm test))|smoke|gas leak|carbon monoxide|flood(?:ing|ed)|(?:water |active |ceiling |roof |pipe )leak\w*|leak(?:ing|s)? (?:from|through|in) the (?:ceiling|wall|roof)|burst pipe|electrical (?:fire|shock)|injur|fell (?:down|off|in the|on the)|blood|hospital)\b/i
 // Problems that stop the stay working but are not a safety matter.
-const HARD_RE = /\b(no (?:hot )?water|no (?:a\/?c|air|power|electricity|wifi|internet)|not working|doesn'?t work|won'?t turn|broken|leak|flood|mold|roach|bed ?bug|pest|infest|filthy|dirty|unclean|smell|sewage|locked out|lock(?:ed)? out|can'?t get in|couldn'?t get in|no access|code (?:doesn'?t|did not|didn'?t|does not|is not|isn'?t) work|double ?book|wrong unit|cancel)\b/i
+const HARD_RE = /\b(malfunction\w*|too (?:cold|hot)|freezing|missing (?:supplies|toilet paper|towels|linens?|items)|no toilet paper|no (?:hot )?water|no (?:a\/?c|air|power|electricity|wifi|internet)|not working|doesn'?t work|won'?t turn|broken|leak|flood|mold|roach|bed ?bug|pest|infest|filthy|dirty|unclean|smell|sewage|locked out|lock(?:ed)? out|can'?t get in|couldn'?t get in|no access|code (?:doesn'?t|did not|didn'?t|does not|is not|isn'?t) work|double ?book|wrong unit|cancel)\b/i
 // ROUTINE ASKS ARE NOT ISSUES (Eve audit 2026-10-10). The model lists what a call was ABOUT under
 // issues[] — "asked for check-in instructions", "early check-in request", "post-checkout feedback
 // call" — and each one posted to #vr-customercareteam as a Guest issue tagging three people, nine to
@@ -23,6 +23,12 @@ const ROUTINE_RE = /\b(early check[- ]?in|late check[- ]?out|check[- ]?in (?:ins
 // SETTLED ON THE CALL (Eve audit 2026-10-10). "The code worked after troubleshooting" is a glitch for
 // the record and nothing for customer care to do — they took the call. Filed quietly: no alert, no post.
 const RESOLVED_RE = /\b(was resolved|resolved (?:on|during) the call|got it working|now works?|worked after|is working now|working again|was able to (?:get in|enter|access|open|log ?in)|got in(?:side)?|let (?:them|him|her) in(?:side)?|issue (?:was |is )?fixed|fixed (?:it|on the call|during the call)|no further (?:action|issues?|help) (?:needed|required)|all set|settled|resolved the issue|walked (?:them|him|her) through)\b/i
+
+// THE SAFETY LIST, AND ONLY IT (Jon 2026-12-13, Slack noise audit: "unit too cold" and "missing toilet paper" were
+// posted as Safety next to a real one). A safety page needs one of: fire, smoke, gas, water leak/flood, a lock or entry
+// that is not secure, an injury, an intruder. Everything else that used to page as safety (a rude or "threatening"
+// guest, "we don't feel safe" about a high floor, a word in the scan's triggers) goes as an ordinary glitch.
+export const REAL_SAFETY_RE = /\b(fire(?! ?(?:pit|place|stick|tv|extinguishers?|exit|escape|alarm test))|flames?|smok(?:e|ing|ed|y)|sparks?|short[- ]?circuit\w*|electrical (?:fire|shock)|electrocut\w*|gas (?:leak|smell)|smell(?:s|ed)? (?:of |like )?gas|carbon monoxide|co (?:alarm|detector) (?:going off|beeping|sounding)|leak(?:s|ing|ed)?|flood(?:s|ing|ed)?|water (?:pouring|everywhere|coming (?:in|through|from)|on the floor|damage)|burst (?:pipe|pipes)|lock(?:s|ed|ing)?\s+(?:is |are |was |were |keeps? )?(?:not (?:locking|working|engaging|catching|closing)|n't|won'?t|doesn'?t|does not|broken|jammed|fail\w*)|(?:won'?t|will not|does ?not|doesn'?t|did ?not|didn'?t|cannot|can'?t|could ?not|couldn'?t|not) lock(?:ing)?\b|door (?:won'?t|will not|doesn'?t|does not|didn'?t|did not) (?:lock|close|latch|shut)|door (?:is |was |left |found )?unlocked|(?:found|finding) (?:the )?door unlocked|unlocked (?:door|connecting door)|stalk\w*|harass\w*|police|stolen|theft|threaten\w* (?:me|us|him|her|them|to)\b|threaten\w* (?:the |our |a )?(?:housekeeper|cleaner|staff|team|tech|technician|guest|neighbou?r|security|front desk)|deadbolt (?:is |was )?(?:broken|missing)|broke[rn]? in|break[- ]?in|intrud\w*|tried to (?:open|get in|enter)|someone (?:was|is) (?:at|outside|in|trying)|stranger|burglar\w*|robbed|weapon|gun|assault\w*|injur\w*|hurt (?:himself|herself|themselves|myself|my|his|her)|bleeding|blood|ambulance|hospital|911|fell (?:down|off|in the|on the))/i
 
 const STRONG_SAFETY_RE = /\b(afraid|scared|unsafe|not safe|intrud(?:er|ed|ing)?|broke[rn]? in|break[- ]?in|stranger|911|gas leak|carbon monoxide|weapon|gun|assault(?:ed)?|threat(?:en(?:ed|ing)?)?|robbed|burglar|stalk|harass|smoke (?:in|coming|filling)|fire in|flooding|electrical shock|bleeding|ambulance)\b/i
 
@@ -94,7 +100,8 @@ export function judgeIssue(issues: string[], context: string, sentiment: string 
   const noSafety = noSafetyCall(opts.callKind)
   // Safety: the named issues, plus the unmistakable words wherever they appear — a guest describing
   // somebody at the door belongs here even when the model filed it under the summary, not issues[].
-  if (!noSafety && (SECURITY_RE.test(withoutBenignSafetyWords(namedText, opts.taught)) || STRONG_SAFETY_RE.test(withoutBenignSafetyWords(context, opts.taught))))
+  if (!noSafety && (SECURITY_RE.test(withoutBenignSafetyWords(namedText, opts.taught)) || STRONG_SAFETY_RE.test(withoutBenignSafetyWords(context, opts.taught)))
+    && REAL_SAFETY_RE.test(withoutBenignSafetyWords(namedText + ' · ' + str(context), opts.taught)))
     return { severity: 'security', quiet: false, why: 'safety words' }
   if (!named.length) return { severity: 'watch', quiet: false, why: 'nothing named' }
   const concrete = named.filter(i => HARD_RE.test(i) || SECURITY_RE.test(i) || /\b(smok\w*|flood\w*|deadbolt)\b/i.test(i))
@@ -113,7 +120,7 @@ export function judgeIssue(issues: string[], context: string, sentiment: string 
 /** Category, from the CAT_CHIPS vocabulary the Glitches board already files under. `noSafety`: a welcome / feedback call (noSafetyCall). */
 export function categoryFor(text: string, opts: { noSafety?: boolean; taught?: string[] } = {}): string {
   const t = text.toLowerCase()
-  const safe = !opts.noSafety && SECURITY_RE.test(withoutBenignSafetyWords(t, opts.taught))
+  const safe = !opts.noSafety && SECURITY_RE.test(withoutBenignSafetyWords(t, opts.taught)) && REAL_SAFETY_RE.test(withoutBenignSafetyWords(t, opts.taught))
   if (safe || /\block|door|key|fob|entry|access|code\b/.test(t)) {
     // An access problem that is only "the code did not work" is a building/access matter; a lock
     // that will not lock, or somebody at the door, is security.
@@ -135,7 +142,7 @@ export function categoryFor(text: string, opts: { noSafety?: boolean; taught?: s
 /** How loud. Security wins; otherwise a concrete fault is an issue and a grumble is a watch. */
 export function severityFor(text: string, sentiment?: string | null): IssueSeverity {
   const t = text.toLowerCase()
-  if (SECURITY_RE.test(withoutBenignSafetyWords(t))) return 'security'
+  if (SECURITY_RE.test(withoutBenignSafetyWords(t)) && REAL_SAFETY_RE.test(withoutBenignSafetyWords(t))) return 'security'
   if (HARD_RE.test(t)) return 'issue'
   if (sentiment === 'unhappy' || sentiment === 'negative') return 'issue'
   return 'watch'

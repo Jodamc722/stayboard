@@ -467,12 +467,23 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
   // correct her or ask a follow-up, tag her at the FRONT. The previous exchange is still read below for
   // the answer path.
   const last = await lastExchange(channel, ev, me).catch(() => null)
-  if (!viaReply && tagPosition(String(ev.text || ''), me) === 'end') {
+  // AGENT POSTS: TRANSLATE ONLY (Jon, 2026-12-13, Slack noise audit). A post from Jon's account that is one of his
+  // agents' ("Jon's AI assistant (…)" or the "Sent using Claude" line) is never answered, wherever the tag sits: it is
+  // translated, with the "For Jon:" notes and the Claude line taken out first, and a bare thank-you is not translated.
+  const { isAgentPost, forRoom, isShortThanks } = await import('@/lib/eve/agent-post')
+  const { JON_SLACK_ID } = await import('@/lib/slack-rules')
+  const agentPost = user === JON_SLACK_ID && isAgentPost(String(ev.text || ''))
+  if (agentPost && (!String(ev.text || '').includes(`<@${me}>`) || isShortThanks(String(ev.text || '')))) {
+    await finish(eventId)
+    await recordRun({ name: 'slack-translate', ok: true, itemCount: 0, detail: { channel, ts: String(ev.ts || ''), outcome: 'agent post: nothing to translate' } })
+    return ok()
+  }
+  if (agentPost || (!viaReply && tagPosition(String(ev.text || ''), me) === 'end')) {
     const t0 = Date.now()
     // People's tags ride through the translation as placeholders and come back as real tags
     // (lib/eve/slack-mentions): the person named in the original is named — and pinged — in the
     // translation, instead of appearing as a raw user id.
-    const kept = protectMentions(String(ev.text || ''), me)
+    const kept = protectMentions(agentPost ? forRoom(String(ev.text || '')) : String(ev.text || ''), me)
     const out = await translateChecked(kept.text)
     let posted: { ok: boolean; error?: string } = { ok: true }
     if (out) posted = await say(channel, threadTs, kept.restore(out.text), { raw: true })
