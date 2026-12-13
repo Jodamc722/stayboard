@@ -123,6 +123,14 @@ export const AI_TASKS: AiTask[] = [
   { key: 'guest-id-link', title: 'ID link — read the ID against the booking', group: 'Guests', def: 'sonnet', inherit: 'direct-booking-id',
     what: 'Reads the ID photo and selfie a guest sends through the verification link: real current ID, the name on it against the booking, a live face. Verified only when they agree; otherwise flagged for the desk.',
     matters: 'A wrong pass lets the wrong person into a unit; a wrong flag costs the desk thirty seconds. It errs toward the flag.' },
+  // ASK OR DELEGATE ON A BOARD CARD (Jon, 2026-12-12; lib/board-prompt.ts). The route call runs only when no
+  // keyword in the work-type table matched; the answer call is Eve replying to a question typed on a card.
+  { key: 'board-route', title: 'Board card — pick the agent for a job', group: 'Operations', def: 'haiku', background: true,
+    what: 'When a job typed on a board card matches no work-type word, picks which agent should take it and says why in a few words.',
+    matters: 'A wrong pick costs one tap on Change. A few hundred tokens a call, only on the jobs the word table missed.' },
+  { key: 'board-ask', title: 'Board card — Eve answers a question', group: 'Operations', def: 'sonnet', background: true,
+    what: 'Answers a question typed on a board card from the card, its notes and the agent activity on it.',
+    matters: 'Jon reads it right away in the drawer. It answers only from the card; anything it cannot see it says so.' },
   { key: 'learn', title: 'Eve — nightly learning pass', group: 'Background', def: 'sonnet', background: true,
     what: 'Summarises 30 days of guest messages and reviews into FAQs and complaint themes.',
     matters: 'Shapes what Eve knows tomorrow. Runs once a night.' },

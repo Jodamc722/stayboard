@@ -240,7 +240,7 @@ export async function agentLinks(b: { id: string; kind: string; owner_email: str
 }
 
 type Result = { ok: true; task?: string } | { error: string; status?: number }
-async function readCard(b: Board, id: string): Promise<{ card: any | null; ready: boolean } | { error: string; status?: number }> {
+export async function readCard(b: Board, id: string): Promise<{ card: any | null; ready: boolean } | { error: string; status?: number }> {
   if (!UUID.test(str(id))) return { card: null, ready: true }
   const db = supabaseAdmin()
   const cols = 'id,title,notes,priority,area,thread_id,links,summary,done'
