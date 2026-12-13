@@ -18,8 +18,8 @@
 // Inside the 48 hours it reads "collect by <when>"; after it, "overdue <how long>".
 //
 // WHEN IT SPEAKS, in the customer care room, tagging the CCS group and Bernadette:
-//   · the first time a reservation needs collecting, and the moment one goes overdue;
-//   · once each morning while anything is still owed, overdue first.
+//   · once each morning (the 9:41 run) while anything is still owed: new and newly overdue lines first,
+//     group blocks on Mondays only (Jon 2026-12-13, Slack noise audit).
 // A day with nothing owed says nothing. A balance that is paid simply drops off.
 
 export const UNPAID_WATCH_KEY = 'unpaid_watch'
@@ -113,9 +113,25 @@ export function decide(items: WatchItem[], st: WatchState, today: string, hourET
   if (!items.length) return { post: false, fresh: [], crossed: [], why: 'nothing to collect' }
   const fresh = items.filter(i => !st.seen[i.id]).map(i => i.id)
   const crossed = items.filter(i => i.due.state === 'overdue' && st.seen[i.id] && !st.seen[i.id].overdueSaid).map(i => i.id)
-  if (fresh.length || crossed.length) return { post: true, fresh, crossed, why: [fresh.length ? fresh.length + ' new' : '', crossed.length ? crossed.length + ' now overdue' : ''].filter(Boolean).join(', ') }
-  if (st.lastDay !== today && hourET >= MORNING_HOUR) return { post: true, fresh, crossed, why: 'morning list' }
-  return { post: false, fresh, crossed, why: st.lastDay === today ? 'nothing new' : 'before the morning list' }
+  // ONCE A DAY (Jon 2026-12-13, Slack noise audit: the same 7 lines three times a day, no replies). The morning list
+  // only; what is new or newly overdue since yesterday leads it and is marked, instead of its own post.
+  if (st.lastDay === today) return { post: false, fresh, crossed, why: 'already said today' }
+  if (hourET < MORNING_HOUR) return { post: false, fresh, crossed, why: 'before the morning list' }
+  const what = [fresh.length ? fresh.length + ' new' : '', crossed.length ? crossed.length + ' now overdue' : ''].filter(Boolean).join(', ')
+  return { post: true, fresh, crossed, why: 'morning list' + (what ? ' (' + what + ')' : '') }
+}
+
+/** GROUP BLOCKS WEEKLY (Jon 2026-12-13): a block of GROUP_MIN or more reservations for one guest, booked the same day,
+ *  is one line on Mondays only (one Feb-Mar group hold was most of the money, the same every day). It still shows
+ *  any day it is new or newly overdue. Returns the items for today's message and the blocks held back. */
+export const GROUP_MIN = 3
+export function dailyItems(items: WatchItem[], d: { fresh: string[]; crossed: string[] }, today: string): { shown: WatchItem[]; held: WatchLine[] } {
+  const monday = /^\d{4}-\d{2}-\d{2}$/.test(today) && new Date(today + 'T12:00:00Z').getUTCDay() === 1
+  if (monday) return { shown: items, held: [] }
+  const changed = new Set(d.fresh.concat(d.crossed))
+  const held = watchLines(items).filter(L => L.ids.length >= GROUP_MIN && L.bucket !== 'in_house' && L.bucket !== 'today' && !L.ids.some(id => changed.has(id)))
+  const out = new Set(held.flatMap(L => L.ids))
+  return { shown: items.filter(i => !out.has(i.id)), held }
 }
 
 /** What is remembered after a run. A reservation that is paid (or no longer owed) is forgotten. Only a message that went out marks anything as said. */
@@ -192,7 +208,7 @@ export function lineText(L: WatchLine, isNew: boolean): string {
  * The message. `tags` is the line of mentions it ends with (the CCS group and Bernadette); it is on
  * every message, because every one of them is a request to collect.
  */
-export function watchMessage(items: WatchItem[], d: { fresh: string[]; crossed: string[] }, appUrl: string, tags = ''): { body: string; summary: string } {
+export function watchMessage(items: WatchItem[], d: { fresh: string[]; crossed: string[] }, appUrl: string, tags = '', held: WatchLine[] = []): { body: string; summary: string } {
   const over = items.filter(i => i.due.state === 'overdue').length, soon = items.length - over
   const changed = new Set(d.fresh.concat(d.crossed)), fresh = new Set(d.fresh)
   const counts = [over ? over + ' overdue' : '', soon ? soon + ' to collect within ' + COLLECT_HOURS + ' hours' : ''].filter(Boolean).join(', ')
@@ -206,6 +222,7 @@ export function watchMessage(items: WatchItem[], d: { fresh: string[]; crossed: 
   const total = items.reduce((a, i) => a + i.balance, 0)
   const body = [head, ...lines,
     money(total) + ' owed in all. Collect each within ' + COLLECT_HOURS + ' hours, and mark it on the Unpaid page when the guest has been contacted or has paid.',
+    held.length ? (held.length === 1 ? '1 group block' : held.length + ' group blocks') + ' (' + held.map(L => esc(L.unit)).join('; ') + ') listed Mondays.' : '',
     '<' + appUrl + '/reservations/unpaid|Open Unpaid>',
     tags].filter(Boolean).join('\n')
   return { body, summary: items.length + ' unpaid reservation' + (items.length === 1 ? '' : 's') + ': ' + counts }

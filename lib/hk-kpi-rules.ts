@@ -193,10 +193,17 @@ export function mayPost(items: HkItem[], lastSentMs: number | null, nowMs: numbe
   return lastSentMs == null || nowMs - lastSentMs >= 60 * 60000
 }
 
+/** CALIBRATION = TWO DIGESTS A DAY (Jon 2026-12-13, Slack noise audit: about 8 DMs a day, in two languages, that
+ *  only Jon reads). While the KPI goes to Jon only, it is one rollup at 1 PM and one at 5 PM ET, English only. The
+ *  live mode (supervisors) keeps its own cadence and both languages. Slots are ET minutes; a slot is 30 min wide
+ *  (the cron runs at :03 and :33). */
+export const CALIBRATION_SLOTS = [780, 1020]
+export const inCalibrationSlot = (nowMin: number) => CALIBRATION_SLOTS.some(m => nowMin >= m && nowMin < m + 30)
+
 /** The rollup: header, one line per item (urgent first), the data note. Every unit already escaped. */
-export function rollupText(market: string, nowMs: number, items: HkItem[], otherTracked = 0): string {
+export function rollupText(market: string, nowMs: number, items: HkItem[], otherTracked = 0, lang: 'both' | 'en' = 'both'): string {
   const order: Record<Trigger, number> = { turn: 0, long: 1, team: 2, unassigned: 3, over: 4 }
-  const lines = items.slice().sort((a, b) => order[a.trigger] - order[b.trigger]).map(i => `${i.en} · ${i.es}`)
+  const lines = items.slice().sort((a, b) => order[a.trigger] - order[b.trigger]).map(i => lang === 'en' ? i.en : `${i.en} · ${i.es}`)
   const n = Math.max(0, Math.floor(Number(otherTracked) || 0))
   const foot = 'Breezeway data up to 30 min behind · Standard = P&L labor KPI on rev cleans' + (n ? ` · +${n} other ${n === 1 ? 'task' : 'tasks'} tracked, not counted` : '')
   return [`*${slackEscape(market)} · ${clock(etMinutes(nowMs))} · Housekeeping KPI*`, ...lines, `_${foot}_`].join('\n')

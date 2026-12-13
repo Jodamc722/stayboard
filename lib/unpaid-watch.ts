@@ -13,7 +13,7 @@ import { getSlackRules, EVE_CHANNELS, BERNADETTE_SLACK_ID, CCS_SLACK_GROUP_ID } 
 import { draft } from './slack-queue'
 import { mention } from './slack'
 import { recordRun } from './automation-runs'
-import { UNPAID_WATCH_KEY, cleanWatchState, watchItems, decide, nextWatchState, watchMessage, type WatchRow, type WatchItem } from './unpaid-watch-rules'
+import { UNPAID_WATCH_KEY, cleanWatchState, watchItems, decide, dailyItems, nextWatchState, watchMessage, type WatchRow, type WatchItem } from './unpaid-watch-rules'
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
 const hourET = () => Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(new Date()))
@@ -46,9 +46,11 @@ export async function runUnpaidWatch(opts: { dry?: boolean; by?: string } = {}):
     const counts = { unpaid: rows.length, overdue: over, collect: items.length - over, scheduled: rows.length - items.length, owed: Math.round(items.reduce((a, i) => a + i.balance, 0)) }
     const state = cleanWatchState(raw)
     const d = decide(items, state, today, hour)
-    const { body, summary } = watchMessage(items, d, APP_URL, TAGS)
+    const { shown, held } = dailyItems(items, d, today)
+    const { body, summary } = watchMessage(shown, d, APP_URL, TAGS, held)
+    if (d.post && !shown.length) { d.post = false; d.why = 'only group blocks today; they are listed Mondays' }
     if (opts.dry) {
-      return { ok: true, posted: false, why: d.post ? 'would post: ' + d.why : d.why, counts, preview: items.length ? body : '',
+      return { ok: true, posted: false, why: d.post ? 'would post: ' + d.why : d.why, counts, preview: shown.length ? body : '',
         items: items.slice(0, 40).map(i => ({ unit: i.unit, state: i.due.state, why: i.due.why, balance: i.balance, deadline: i.due.deadline, checkIn: i.checkIn })) }
     }
     let posted = false, why = d.why
