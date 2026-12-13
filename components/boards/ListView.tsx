@@ -84,7 +84,7 @@ export function ListView({ board, cards, t, areas, me, desk, canEdit, canToggle,
         <div className="mbl-actions">
           {onSettings ? (
             <button type="button" className="mbl-btn" onClick={onSettings} title={'Connections: ' + conn.map(x => x.k + (x.cls.endsWith('on') ? ' on' : x.cls.endsWith('bad') ? ' needs a look' : ' off')).join(', ')}>
-              <Plug className="w-3.5 h-3.5" />Connections<span className="inline-flex gap-1 ml-0.5" aria-hidden="true">{conn.map(x => <span key={x.k} className={x.cls} />)}</span>
+              <Plug className="w-3.5 h-3.5" />Connections{conn.some(x => x.cls.endsWith('bad')) ? <span className="mbl-dot bad" aria-label="A connection needs a look" /> : null}
             </button>
           ) : null}
           {canEdit ? <button type="button" className="mbl-btn mbl-primary" onClick={() => setAdding(true)}><Plus className="w-4 h-4" />Add task</button> : null}
@@ -125,7 +125,7 @@ export function ListView({ board, cards, t, areas, me, desk, canEdit, canToggle,
 
       <div className="mbl-list" role="table" aria-label="My board">
         <div className="mbl-row mbl-head" role="row">
-          <span role="columnheader">Task</span><span role="columnheader" className="mbl-c-who">Assignee</span>
+          <span role="columnheader" className="mbl-th-task">Task<span className="mbl-legend" aria-label="Priority: filled dot high, half dot medium, ring low"><i className="mbl-prio high" />High<i className="mbl-prio med" />Medium<i className="mbl-prio low" />Low</span></span><span role="columnheader" className="mbl-c-who">Assignee</span>
           <span role="columnheader" className="mbl-c-due">Due</span><span role="columnheader" className="mbl-c-area">Area</span>
         </div>
         {LIST_SECTIONS.map(sec => {
@@ -183,7 +183,7 @@ function ListRow({ c, t, me, area, desk, canToggle, onOpen, onDone }: {
       </span>
       <span className="mbl-c-who" role="cell"><span className="mbl-av" aria-hidden="true">{initials(who)}</span><span className="mbl-ell">{who}</span></span>
       <span className={'mbl-c-due' + (due?.tone === 'rose' ? ' red' : '')} role="cell">{due ? due.label.replace('Late since ', 'Since ') : <span className="mbl-muted">No date</span>}</span>
-      <span className="mbl-c-area" role="cell">{area ? <><span className="mbl-adot" aria-hidden="true" /><span className="mbl-ell">{area.name}</span></> : <span className="mbl-muted">-</span>}</span>
+      <span className="mbl-c-area" role="cell">{area ? <><span className="mbl-adot" aria-hidden="true" /><span className="mbl-ell">{area.name}</span></> : null}</span>
     </div>
   )
 }
@@ -301,6 +301,9 @@ const CSS = `
 .mbl-adot{width:7px;height:7px;border-radius:99px;background:var(--navy);opacity:.55;flex:none}
 .mbl-ell{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mbl-muted{color:#A3A6B4}
+.mbl-th-task{display:flex;align-items:center;gap:14px}
+.mbl-legend{display:inline-flex;align-items:center;gap:5px;text-transform:none;letter-spacing:0;font-weight:500;font-size:11px}
+.mbl-legend i{display:inline-block;margin-left:6px}
 @media (hover:none){.mbl-ask{opacity:1}}
 @media (max-width:1100px){.mbl-row{grid-template-columns:minmax(0,1fr) 150px 110px}.mbl-c-area{display:none}}
 @media (max-width:700px){
@@ -310,8 +313,9 @@ const CSS = `
   .mbl-search{width:100%;margin-left:0}
   .mbl-bar{border-bottom:0}
   .mbl-tabs{width:100%;border-bottom:1px solid var(--line)}
-  .mbl-yes{display:none}
-  .mbl-ask{opacity:1;padding:0 7px}.mbl-ask span{display:none}
+  .mbl-yes{display:none}.mbl-legend{display:none}
+  .mbl-ask{opacity:1;border:0;width:44px;height:44px;padding:0;justify-content:center;background:transparent}.mbl-ask span{display:none}.mbl-ask:hover{background:transparent;color:var(--navy)}
+  .mbl-ask svg{width:18px;height:18px}
   .mbl-hide-s{display:none}
   .mbl-c-due{font-size:12px}
 }

@@ -262,7 +262,7 @@ export function BoardView({ board, team, canEdit, me, people, title, areas, boar
   const menuItem = 'w-full justify-start ' + BTN
   const phoneItems = [checkNow, classic].filter(Boolean).length + (onLeave ? 1 : 0)
 
-  const drawerEl = openCardObj ? <Drawer key={openCardObj.id} c={openCardObj} team={isTeam} board={board} boards={boards} canEdit={canEdit} canToggle={canToggle(openCardObj)} lanes={lanes} areas={areas} people={people} me={me} desk={desk} askFocus={askFocus}
+  const drawerEl = openCardObj ? <Drawer key={openCardObj.id} c={openCardObj} team={isTeam} board={board} boards={boards} canEdit={canEdit} canToggle={canToggle(openCardObj)} lanes={lanes} areas={areas} people={people} me={me} desk={desk} askFocus={askFocus} hideLane={!isShared && tab === 'list'}
         onClose={closeCard} onSave={p => { if (!allRef.current.some(x => x.id === openCardObj.id)) return; save(openCardObj.id, p); if (p.done === true) setFlash({ text: 'Done: ' + openCardObj.title, act: { label: 'Undo', fn: () => { setFlash(null); save(openCardObj.id, { done: false }) } } }) }}
         onDelete={() => remove(openCardObj.id)} onMoved={() => { closeCard(); load(true) }} onError={setErr} reload={() => load(true)} onMedia={m => setMedia(openCardObj.id, m)} /> : null
   const errEl = err ? (

@@ -19,8 +19,8 @@ import { MediaSection } from './Media'
 /** A card as the board API sends it to the desk's owner: linked to a desk task, or an approvals card. */
 export type AgentCard = Card & { agent?: AgentLink | null; approvals?: boolean }
 
-export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, areas, people, me, desk, askFocus, onClose, onSave, onDelete, onMoved, onError, reload, onMedia }: {
-  c: AgentCard; team: boolean; board?: Board; boards: Board[]; canEdit: boolean; canToggle: boolean; lanes: Lane[]; areas: Area[]; people: Person[]; me: string; desk?: boolean; askFocus?: boolean
+export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, areas, people, me, desk, askFocus, hideLane, onClose, onSave, onDelete, onMoved, onError, reload, onMedia }: {
+  c: AgentCard; team: boolean; board?: Board; boards: Board[]; canEdit: boolean; canToggle: boolean; lanes: Lane[]; areas: Area[]; people: Person[]; me: string; desk?: boolean; askFocus?: boolean; hideLane?: boolean
   onClose: () => void; onSave: (p: Partial<Card>) => void; onDelete: () => void; onMoved: () => void; onError: (s: string) => void; reload: () => void
   onMedia: (m: Media[] | ((prev: Media[]) => Media[])) => void
 }) {
@@ -98,7 +98,7 @@ export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, area
   return (
     <div className="fixed inset-0 z-[55] flex justify-end h-[100dvh]" role="dialog" aria-modal="true" aria-label={c.title}>
       <button type="button" className="absolute inset-0 bg-black/25" onClick={close} aria-label="Close" tabIndex={-1} />
-      <div ref={panel} tabIndex={-1} className="relative w-full sm:w-[480px] h-full bg-white shadow-xl overflow-y-auto overscroll-contain outline-none">
+      <div ref={panel} tabIndex={-1} className="relative w-full sm:w-[480px] h-full bg-white shadow-xl overflow-y-auto overscroll-contain outline-none text-[#0A175F]" style={{ fontFamily: "Montserrat, system-ui, sans-serif" }}>
         <div className="sticky top-0 z-10 bg-white/95 backdrop-blur border-b border-line px-4 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] flex items-start gap-2">
           {ro
             ? <h2 className="flex-1 text-[17px] font-bold text-ink break-words py-1">{c.title}</h2>
@@ -127,10 +127,12 @@ export function Drawer({ c, team, board, boards, canEdit, canToggle, lanes, area
           {!team && board && desk && canEdit && !c.approvals ? <AgentSection c={c} board={board} flush={flush} onError={onError} reload={reload} /> : null}
           {!team && c.approvals ? <ApprovalsSection onError={onError} reload={reload} /> : null}
 
+          {!hideLane ? (
           <Field label={team ? 'Priority' : 'Lane'}>
-            {ro ? <Plain>{laneName}</Plain>
-              : <div className="flex flex-wrap gap-1.5">{lanes.map(l => <button type="button" key={l.id} className={chip(c.lane === l.id)} aria-pressed={c.lane === l.id} onClick={() => onSave({ lane: l.id })}>{l.name}</button>)}</div>}
-          </Field>
+              {ro ? <Plain>{laneName}</Plain>
+                : <div className="flex flex-wrap gap-1.5">{lanes.map(l => <button type="button" key={l.id} className={chip(c.lane === l.id)} aria-pressed={c.lane === l.id} onClick={() => onSave({ lane: l.id })}>{l.name}</button>)}</div>}
+            </Field>
+          ) : null}
           {!team ? (
             <Field label="Priority">
               {ro ? <Plain>{prioName}</Plain> : (
@@ -265,6 +267,8 @@ function Plain({ children }: { children: ReactNode }) {
 /** Give the card to an agent, or answer the agent it is with. */
 function AgentSection({ c, board, flush, onError, reload }: { c: AgentCard; board: Board; flush: () => void; onError: (s: string) => void; reload: () => void }) {
   const [pick, setPick] = useState<string | null>(null)
+  // The Ask box routes on its own; the full agent list opens only when asked (one tap, still buttons, never a drop-down).
+  const [openPick, setOpenPick] = useState(false)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState('')
@@ -289,6 +293,8 @@ function AgentSection({ c, board, flush, onError, reload }: { c: AgentCard; boar
       </div>
       {a ? (
         <p className="text-[12px] text-muted mb-1.5">{a.state === 'needs' ? a.name + ' is waiting on you. Your answer goes to the agent desk; the card stays here, with them, until they ask again.' : a.name + ' is on it. Their updates land on this card. Anything you add goes to them on the agent desk.'}</p>
+      ) : !openPick ? (
+        <button type="button" className="text-[12.5px] font-semibold text-[#0A175F] underline" aria-expanded={false} onClick={() => setOpenPick(true)}>Or pick an agent yourself</button>
       ) : (
         <div className="flex flex-wrap gap-1.5 mb-1.5" role="group" aria-label="Which agent">
           {HANDOFF_AGENTS.map(x => <button type="button" key={x.key} title={x.role} className={chip(pick === x.key)} aria-pressed={pick === x.key} onClick={() => setPick(pick === x.key ? null : x.key)}>{x.name}</button>)}
@@ -351,7 +357,7 @@ function PromptSection({ c, board, flush, onError, reload, focus }: { c: AgentCa
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go() } }} />
         <button className={BTN_DARK} disabled={busy || !text.trim()} aria-label="Send">{busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}</button>
       </form>
-      <p className="mt-1 text-[11.5px] text-muted">Goes to the agent desk. Private items stay in /private.</p>
+      <p className="mt-1 text-[11.5px] text-muted">A question gets an answer here; a job goes to the right agent.</p>
       {status ? (
         <p role="status" className="mt-1.5 text-[12px] text-emerald-800">{status}
           {routed ? <button type="button" className="ml-2 underline text-[#0A175F]" onClick={() => setMoving(!moving)}>Change</button> : null}
