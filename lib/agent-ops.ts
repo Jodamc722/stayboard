@@ -10,12 +10,13 @@
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
 //   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only (dry: reads it, writes nothing)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
+//   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
 //   guesty_listing_create → Guesty POST /listings (active, no channels) + calendar closed to blockUntil (dry: duplicate check + body, creates nothing)
 // Each row is claimed (queued → running) before it runs, so two runs can never take the same row, and it is never
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -177,6 +178,68 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     if (!w.ok) return { status: 'failed', result: { error: 'could not save the record: ' + (w.error || '') } }
     await logAdmin({ email: String(row.approved_by || ''), area: 'owner-onboarding', action: 'link-listing', target: a.code, detail: { unit: a.unit, listingId: a.listingId, was: m.was || null, via: by } }).catch(() => {})
     return { status: 'done', result: { unit: a.unit, nickname: l.nickname, was: m.was || null } }
+  }
+  if (a.op === 'guesty_listing_update') {
+    const { guestyGet, guestyWrite } = await import('@/lib/guesty')
+    type Live = LuLive & { nickname: string; pub: Record<string, any>; amenitiesRead: boolean }
+    const read = async (): Promise<Live | null> => {
+      const l: any = await guestyGet('/listings/' + a.listingId + '?fields=' + encodeURIComponent('nickname title publicDescription accommodates amenities tags')).catch(() => null)
+      if (!l?._id) return null
+      let am: string[] | null = null
+      if (a.amenitiesAdd.length || a.amenitiesRemove.length) {
+        const j: any = await guestyGet('/properties-api/amenities/' + a.listingId).catch(() => null)
+        const arr = Array.isArray(j) ? j : Array.isArray(j?.amenities) ? j.amenities : Array.isArray(j?.data?.amenities) ? j.data.amenities : null
+        am = arr ? arr.map((x: any) => (typeof x === 'string' ? x : String(x?.name || x?.amenity || ''))).filter(Boolean) : null
+      }
+      const pub = l.publicDescription || {}
+      // Amenity writes replace the whole list, so their base is only ever the amenities API itself, never a fallback (Vic).
+      return { title: String(l.title || ''), sections: Object.fromEntries(LU_SECTIONS.map(k => [k, String(pub[k] || '')])), amenities: am ?? [], amenitiesRead: am !== null, accommodates: typeof l.accommodates === 'number' ? l.accommodates : null, nickname: String(l.nickname || ''), pub: pub && typeof pub === 'object' ? pub : {} }
+    }
+    const live = await read()
+    if (!live) return { status: 'failed', result: { error: 'no such Guesty listing' } }
+    if ((a.amenitiesAdd.length || a.amenitiesRemove.length) && !live.amenitiesRead) return { status: 'refused', result: { error: 'amenities could not be read from Guesty, so they are not changed; queue again later', nickname: live.nickname } }
+    // Adds go in Guesty's spelling: a name Guesty does not know would be dropped silently (2026-11-01).
+    const { resolveAmenity } = await import('@/lib/guesty-amenities')
+    const unknown = a.amenitiesAdd.filter(x => !resolveAmenity(x))
+    if (unknown.length) return { status: 'refused', result: { error: 'Guesty has no amenity named: ' + unknown.join(', ') } }
+    const plan = luPlan({ ...a, amenitiesAdd: a.amenitiesAdd.map(x => resolveAmenity(x) as string) }, live)
+    if (!plan.ok) return { status: 'refused', result: { error: plan.error, nickname: live.nickname } }
+    if (!plan.changes.length) return { status: 'done', result: { unchanged: true, nickname: live.nickname } }
+    // No codes in public copy (Security), and nothing a channel would refuse (the same lint the optimizer push uses).
+    for (const [f, v] of Object.entries(plan.text)) if (noCodes(String(v)) !== String(v)) return { status: 'refused', result: { error: `${f} contains something the code mask hides; fix the text and queue again` } }
+    const { lintCopy, blocks, warns } = await import('@/lib/channel-lint')
+    const lint = lintCopy(plan.text as any)
+    if (blocks(lint).length) return { status: 'refused', result: { error: 'channel lint: ' + blocks(lint).map(h => h.message).join(' '), nickname: live.nickname } }
+    const diff = plan.changes.map(c => (c.field === 'amenities' || c.field === 'accommodates') ? c : { field: c.field, ...luSnippet(c.before, c.after) })
+    const warnings = warns(lint).map(h => h.message)
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: live.nickname, diff, ...(warnings.length ? { warnings } : {}) } }
+    const body: Record<string, any> = {}
+    if (plan.text.title !== undefined) body.title = plan.text.title
+    const secs = Object.fromEntries(Object.entries(plan.text).filter(([k]) => k !== 'title'))
+    if (Object.keys(secs).length) body.publicDescription = luFullPub(live.pub, secs as Record<string, string>)
+    if (plan.accommodates !== null) body.accommodates = plan.accommodates
+    const wrote: string[] = []
+    try {
+      if (Object.keys(body).length) { await guestyWrite('/listings/' + a.listingId, body, 'PUT'); wrote.push('listing') }
+      if (plan.amenities) { await guestyWrite('/properties-api/amenities/' + a.listingId, { amenities: plan.amenities }, 'PUT'); wrote.push('amenities') }
+    } catch (e: any) {
+      await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-update', target: a.listingId, detail: { fields: plan.changes.map(c => c.field), wrote, error: String(e?.message || e).slice(0, 200), via: by } }).catch(() => {})
+      return { status: wrote.length ? 'unknown' : 'failed', result: { nickname: live.nickname, wrote, error: String(e?.message || e).slice(0, 240) } }
+    }
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-update', target: a.listingId, detail: { fields: plan.changes.map(c => c.field), via: by } }).catch(() => {})
+    // Read back: what Guesty shows now, and the local mirror so Lighthouse reflects it before the next sync.
+    const now = await read()
+    const still = now ? [...luMismatch(plan, now), ...luUntouchedChanged(live.pub, now.pub, Object.keys(secs))] : plan.changes.map(c => c.field)
+    try {
+      const { data: m } = await db.from('guesty_listings').select('raw').eq('id', a.listingId).maybeSingle()
+      const raw: any = m?.raw && typeof m.raw === 'object' ? m.raw : {}
+      const at = new Date().toISOString()
+      const upd: Record<string, any> = { last_optimized: at, raw: { ...raw, ...(now ? { title: now.title, publicDescription: { ...(raw.publicDescription || {}), ...now.sections }, accommodates: now.accommodates } : {}), _lastOptimized: at } }
+      if (now) { upd.title = now.title; if (now.accommodates !== null) upd.max_occupancy = now.accommodates }
+      if (now && plan.amenities) { upd.amenities = now.amenities; upd.raw.amenities = now.amenities; upd.amenities_pushed_at = at }
+      await db.from('guesty_listings').update(upd).eq('id', a.listingId)
+    } catch { /* the mirror is best-effort; the next sync fixes it */ }
+    return { status: still.length ? 'unknown' : 'done', result: { nickname: live.nickname, diff, ...(still.length ? { notTaken: still } : { readBack: 'matches' }), ...(warnings.length ? { warnings } : {}) } }
   }
   if (a.op === 'guesty_listing_create') {
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })

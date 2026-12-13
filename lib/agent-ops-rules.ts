@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -23,6 +23,7 @@ export type CleanArgs =
   | { op: 'guesty_listing_create' } & GlArgs
   | { op: 'guesty_listing_set'; listingId: string; patch: GlPatch }
   | { op: 'onboard_link_listing'; code: string; listingId: string; unit: string; replace: boolean }
+  | { op: 'guesty_listing_update' } & LuArgs
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
  *  Breezeway imports it, no channels, no price, and the calendar is closed from today to blockUntil so nothing can
@@ -54,6 +55,124 @@ export function glPatchMismatch(p: GlPatch, l: any): string[] {
   const out: string[] = []
   for (const k of ['isListed', 'bedrooms', 'bathrooms', 'accommodates'] as const) if (p[k] !== undefined && l?.[k] !== p[k]) out.push(k)
   if (p.address && String(l?.address?.street || '') !== p.address.street) out.push('address')
+  return out
+}
+/** guesty_listing_update (Jon 2026-12-13: "optimize it in lighthouse and it should push to Guesty"). A Jon-approved
+ *  copy fix on a LIVE listing: title and description sections (set, or find/replace inside them), amenities add or
+ *  remove, and accommodates. Never prices, channels, photos, the calendar, house rules or the address. The dry run
+ *  returns the before/after diff; a live run refuses when a find is no longer in Guesty's text (the copy changed
+ *  since review), writes, then reads Guesty back. */
+export const LU_SECTIONS = ['summary', 'space', 'access', 'neighborhood', 'transit', 'notes'] as const
+export type LuSection = typeof LU_SECTIONS[number]
+export type LuField = 'title' | LuSection
+export const LU_FIELDS: readonly LuField[] = ['title', ...LU_SECTIONS]
+export const LU_MAX_TITLE = 100, LU_MAX_SECTION = 5000, LU_MAX_REPLACE = 20, LU_MAX_AMENITY_CHANGES = 30
+export type LuReplace = { field: LuField; find: string; with: string; all: boolean }
+export type LuArgs = { listingId: string; set: Partial<Record<LuField, string>>; replace: LuReplace[]; amenitiesAdd: string[]; amenitiesRemove: string[]; accommodates?: number }
+export type LuLive = { title: string; sections: Partial<Record<LuSection, string>>; amenities: string[]; accommodates: number | null }
+export type LuChange = { field: string; before: string; after: string }
+
+function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: string } {
+  const listingId = s(o.listingId)
+  if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
+  for (const k of ['price', 'prices', 'basePrice', 'cleaningFee', 'pictures', 'photos', 'address', 'houseRules', 'calendar', 'channels', 'isListed', 'active']) if (o[k] !== undefined) return { ok: false, error: `${k} cannot be changed by this op` }
+  const set: Partial<Record<LuField, string>> = {}
+  const inSet = o.set && typeof o.set === 'object' && !Array.isArray(o.set) ? o.set : {}
+  for (const k of Object.keys(inSet)) {
+    if (!(LU_FIELDS as readonly string[]).includes(k)) return { ok: false, error: `set.${k}: only ${LU_FIELDS.join(', ')}` }
+    const v = s(inSet[k])
+    if (!v) return { ok: false, error: `set.${k} is empty` }
+    if (v.length > (k === 'title' ? LU_MAX_TITLE : LU_MAX_SECTION) || /[<>]/.test(v)) return { ok: false, error: `set.${k} is too long or has < >` }
+    set[k as LuField] = v
+  }
+  const inRep = Array.isArray(o.replace) ? o.replace : []
+  if (inRep.length > LU_MAX_REPLACE) return { ok: false, error: `up to ${LU_MAX_REPLACE} replacements per row` }
+  const replace: LuReplace[] = []
+  for (const r of inRep) {
+    const field = s(r?.field) as LuField, find = typeof r?.find === 'string' ? r.find : '', w = typeof r?.with === 'string' ? r.with : null
+    if (!(LU_FIELDS as readonly string[]).includes(field)) return { ok: false, error: `replace.field must be one of ${LU_FIELDS.join(', ')}` }
+    if (set[field] !== undefined) return { ok: false, error: `${field} is both set and replaced; pick one` }
+    if (!find.trim() || find.length > 1000) return { ok: false, error: 'replace.find is empty or over 1000 characters' }
+    if (w === null || w.length > 2000 || /[<>]/.test(w)) return { ok: false, error: 'replace.with is missing, over 2000 characters, or has < >' }
+    replace.push({ field, find, with: w, all: r?.all === true })
+  }
+  const list = (x: any) => (Array.isArray(x) ? x.map((y: any) => s(y)).filter(Boolean) : [])
+  const amenitiesAdd = list(o.amenitiesAdd), amenitiesRemove = list(o.amenitiesRemove)
+  if (amenitiesAdd.length + amenitiesRemove.length > LU_MAX_AMENITY_CHANGES) return { ok: false, error: `up to ${LU_MAX_AMENITY_CHANGES} amenity changes per row` }
+  if ([...amenitiesAdd, ...amenitiesRemove].some(x => x.length > 60 || /[<>]/.test(x))) return { ok: false, error: 'amenity names: short plain text' }
+  const lower = new Set(amenitiesAdd.map(x => x.toLowerCase()))
+  if (amenitiesRemove.some(x => lower.has(x.toLowerCase()))) return { ok: false, error: 'an amenity is both added and removed' }
+  let accommodates: number | undefined
+  if (o.accommodates !== undefined) { const v = typeof o.accommodates === 'number' ? o.accommodates : Number(s(o.accommodates) || NaN); if (!Number.isInteger(v) || v < 1 || v > 30) return { ok: false, error: 'accommodates must be a whole number 1-30' }; accommodates = v }
+  if (!Object.keys(set).length && !replace.length && !amenitiesAdd.length && !amenitiesRemove.length && accommodates === undefined) return { ok: false, error: 'nothing to change: give set, replace, amenitiesAdd, amenitiesRemove or accommodates' }
+  return { ok: true, args: { listingId, set, replace, amenitiesAdd, amenitiesRemove, ...(accommodates !== undefined ? { accommodates } : {}) } }
+}
+
+/** The text after the change, from Guesty's live copy. Refuses (never guesses) when a find is not in the live text,
+ *  or is there more than once without all:true. Amenities: names are matched without case; the caller translates
+ *  adds into Guesty's spelling first (resolveAmenity). Pure. */
+export function luPlan(a: LuArgs, live: LuLive): { ok: true; text: Partial<Record<LuField, string>>; amenities: string[] | null; accommodates: number | null; changes: LuChange[] } | { ok: false; error: string } {
+  const now = (f: LuField) => String((f === 'title' ? live.title : live.sections[f as LuSection]) || '')
+  const text: Partial<Record<LuField, string>> = { ...a.set }
+  for (const r of a.replace) {
+    const cur = text[r.field] ?? now(r.field)
+    const n = cur.split(r.find).length - 1
+    if (n === 0) return { ok: false, error: `"${r.find.slice(0, 60)}" is not in the live ${r.field}; the copy changed since review` }
+    if (n > 1 && !r.all) return { ok: false, error: `"${r.find.slice(0, 60)}" is in the live ${r.field} ${n} times; queue with all:true or a longer find` }
+    text[r.field] = cur.split(r.find).join(r.with)
+  }
+  const changes: LuChange[] = []
+  for (const f of LU_FIELDS) {
+    const v = text[f]
+    if (v === undefined) continue
+    if (v.length > (f === 'title' ? LU_MAX_TITLE : LU_MAX_SECTION)) return { ok: false, error: `${f} would be over ${f === 'title' ? LU_MAX_TITLE : LU_MAX_SECTION} characters` }
+    if (v.trim() === now(f).trim()) { delete text[f]; continue }
+    changes.push({ field: f, before: now(f), after: v })
+  }
+  let amenities: string[] | null = null
+  if (a.amenitiesAdd.length || a.amenitiesRemove.length) {
+    const missing = a.amenitiesRemove.filter(x => !live.amenities.some(y => y.toLowerCase() === x.toLowerCase()))
+    if (missing.length) return { ok: false, error: 'not on the listing, so cannot be removed (check Guesty\'s spelling): ' + missing.join(', ') }
+    const drop = new Set(a.amenitiesRemove.map(x => x.toLowerCase()))
+    const next = live.amenities.filter(x => !drop.has(x.toLowerCase()))
+    for (const x of a.amenitiesAdd) if (!next.some(y => y.toLowerCase() === x.toLowerCase())) next.push(x)
+    const added = next.filter(x => !live.amenities.some(y => y.toLowerCase() === x.toLowerCase()))
+    const removed = live.amenities.filter(x => !next.some(y => y.toLowerCase() === x.toLowerCase()))
+    if (added.length || removed.length) { amenities = next; changes.push({ field: 'amenities', before: removed.length ? 'remove: ' + removed.join(', ') : '', after: added.length ? 'add: ' + added.join(', ') : '' }) }
+  }
+  let accommodates: number | null = null
+  if (a.accommodates !== undefined && a.accommodates !== live.accommodates) { accommodates = a.accommodates; changes.push({ field: 'accommodates', before: String(live.accommodates ?? ''), after: String(a.accommodates) }) }
+  return { ok: true, text, amenities, accommodates, changes }
+}
+
+/** A short readable diff for the result row (kept under 8 KB): the common start and end are cut to CTX characters
+ *  of context around the part that changed. */
+export function luSnippet(before: string, after: string, CTX = 60): { before: string; after: string } {
+  let i = 0
+  while (i < before.length && i < after.length && before[i] === after[i]) i++
+  let j = 0
+  while (j < before.length - i && j < after.length - i && before[before.length - 1 - j] === after[after.length - 1 - j]) j++
+  const head = i > CTX ? '…' + before.slice(i - CTX, i) : before.slice(0, i)
+  const cut = (x: string) => { const mid = x.slice(i, x.length - j); const tail = j > CTX ? x.slice(x.length - j, x.length - j + CTX) + '…' : x.slice(x.length - j); return head + (mid.length > 1200 ? mid.slice(0, 1200) + '…' : mid) + tail }
+  return { before: cut(before), after: cut(after) }
+}
+/** Guesty may replace publicDescription whole on PUT, so the write sends every live key with the changes on top
+ *  (Vic 12-13: never wipe house rules). After the write, any key this row did not change must read back the same. */
+export function luFullPub(livePub: Record<string, any>, changed: Record<string, string>): Record<string, any> {
+  const out: Record<string, any> = {}
+  for (const [k, v] of Object.entries(livePub || {})) if (v !== undefined && v !== null) out[k] = v
+  return { ...out, ...changed }
+}
+export function luUntouchedChanged(before: Record<string, any>, after: Record<string, any>, changed: string[]): string[] {
+  const keys = Array.from(new Set([...Object.keys(before || {}), ...Object.keys(after || {})])).filter(k => !changed.includes(k))
+  return keys.filter(k => String(before?.[k] ?? '').trim() !== String(after?.[k] ?? '').trim()).map(k => 'untouched ' + k)
+}
+/** After the write: the fields Guesty's copy still does not show. */
+export function luMismatch(plan: { text: Partial<Record<LuField, string>>; amenities: string[] | null; accommodates: number | null }, live: LuLive): string[] {
+  const out: string[] = []
+  for (const f of Object.keys(plan.text) as LuField[]) { const got = String((f === 'title' ? live.title : live.sections[f as LuSection]) || ''); if (got.trim() !== String(plan.text[f]).trim()) out.push(f) }
+  if (plan.amenities) { const want = plan.amenities.map(x => x.toLowerCase()).sort().join('|'), got = live.amenities.map(x => x.toLowerCase()).sort().join('|'); if (want !== got) out.push('amenities') }
+  if (plan.accommodates !== null && live.accommodates !== plan.accommodates) out.push('accommodates')
   return out
 }
 /** Which unit of an onboarding record gets the listing, and what was there before. Pure: the runner saves. */
@@ -200,6 +319,10 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
       if (unit !== 'main' && !/^[a-z0-9]{4,12}$/.test(unit)) return { ok: false, error: "unit must be 'main' or a unit uid" }
       return { ok: true, args: { op, code, listingId, unit, replace: o.replace === true } }
+    }
+    case 'guesty_listing_update': {
+      const r = cleanLu(o)
+      return r.ok ? { ok: true, args: { op, ...r.args } } : r
     }
     case 'guesty_listing_create': {
       const nickname = s(o.nickname), title = s(o.title) || nickname, street = s(o.street), unit = s(o.unit), city = s(o.city)
