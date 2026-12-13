@@ -11,12 +11,13 @@
 //   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only (dry: reads it, writes nothing)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
+//   guesty_listing_photos_reorder → Guesty POST /properties-api/property-photos/property-photos/{id}/order (order only: never deletes or uploads); read back after (dry: first 10 before/after)
 //   guesty_listing_create → Guesty POST /listings (active, no channels) + calendar closed to blockUntil (dry: duplicate check + body, creates nothing)
 // Each row is claimed (queued → running) before it runs, so two runs can never take the same row, and it is never
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -240,6 +241,46 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
       await db.from('guesty_listings').update(upd).eq('id', a.listingId)
     } catch { /* the mirror is best-effort; the next sync fixes it */ }
     return { status: still.length ? 'unknown' : 'done', result: { nickname: live.nickname, diff, ...(still.length ? { notTaken: still } : { readBack: 'matches' }), ...(warnings.length ? { warnings } : {}) } }
+  }
+  if (a.op === 'guesty_listing_photos_reorder') {
+    const { guestyGet, guestyWrite } = await import('@/lib/guesty')
+    const read = async (): Promise<{ nickname: string; raw: any[]; pics: PrPic[] } | null> => {
+      const l: any = await guestyGet('/listings/' + a.listingId + '?fields=' + encodeURIComponent('nickname pictures')).catch(() => null)
+      if (!l?._id) return null
+      const raw: any[] = Array.isArray(l.pictures) ? l.pictures.filter((p: any) => p && typeof p === 'object') : []
+      return { nickname: String(l.nickname || ''), raw, pics: raw.map((p: any) => ({ id: String(p._id || p.id || ''), caption: String(p.caption || '') })) }
+    }
+    const live = await read()
+    if (!live) return { status: 'failed', result: { error: 'no such Guesty listing' } }
+    const plan = prPlan(a.moves, live.pics)
+    if (!plan.ok) return { status: 'refused', result: { error: plan.error, nickname: live.nickname } }
+    if (!plan.changed) return { status: 'done', result: { unchanged: true, nickname: live.nickname, first: plan.before } }
+    // The order endpoint takes the photo API's ids. Never write unless that API lists exactly the listing's photos,
+    // so an id mismatch can never move the wrong photo or leave one behind.
+    const j: any = await guestyGet('/properties-api/property-photos/property-photos/' + a.listingId).catch(() => null)
+    const arr: any[] = Array.isArray(j) ? j : Array.isArray(j?.data) ? j.data : Array.isArray(j?.photos) ? j.photos : Array.isArray(j?.results) ? j.results : []
+    const apiIds = new Set(arr.map((p: any) => String(p?._id || p?.id || '')).filter(Boolean))
+    if (apiIds.size !== live.pics.length || live.pics.some(p => !apiIds.has(p.id))) return { status: 'refused', result: { error: `Guesty's photo API lists ${apiIds.size} photos with ids that do not match the listing's ${live.pics.length}; not reordered`, nickname: live.nickname } }
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: live.nickname, count: live.pics.length, before: plan.before, after: plan.after } }
+    try { await guestyWrite('/properties-api/property-photos/property-photos/' + a.listingId + '/order', { order: plan.order }, 'POST') }
+    catch (e: any) {
+      await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { error: String(e?.message || e).slice(0, 200), via: by } }).catch(() => {})
+      return { status: 'unknown', result: { nickname: live.nickname, error: String(e?.message || e).slice(0, 240) } }
+    }
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { moves: a.moves.length, via: by } }).catch(() => {})
+    const now = await read()
+    const off = now ? prMismatch(plan.order, now.pics.map(p => p.id)) : 'could not read the listing back'
+    if (now && !off) {
+      try {
+        const { data: m } = await db.from('guesty_listings').select('raw,pictures').eq('id', a.listingId).maybeSingle()
+        const raw: any = m?.raw && typeof m.raw === 'object' ? m.raw : {}
+        const { picUrls } = await import('@/lib/pic-url')
+        const upd: Record<string, any> = { raw: { ...raw, pictures: now.raw } }
+        if (Array.isArray((m as any)?.pictures)) upd.pictures = picUrls(now.raw)
+        await db.from('guesty_listings').update(upd).eq('id', a.listingId)
+      } catch { /* the mirror is best-effort; the next sync fixes it */ }
+    }
+    return { status: off ? 'unknown' : 'done', result: { nickname: live.nickname, before: plan.before, after: plan.after, ...(off ? { notTaken: off } : { readBack: 'matches' }) } }
   }
   if (a.op === 'guesty_listing_create') {
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })

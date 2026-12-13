@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -24,6 +24,7 @@ export type CleanArgs =
   | { op: 'guesty_listing_set'; listingId: string; patch: GlPatch }
   | { op: 'onboard_link_listing'; code: string; listingId: string; unit: string; replace: boolean }
   | { op: 'guesty_listing_update' } & LuArgs
+  | { op: 'guesty_listing_photos_reorder' } & PrArgs
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
  *  Breezeway imports it, no channels, no price, and the calendar is closed from today to blockUntil so nothing can
@@ -106,6 +107,80 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
   if (o.accommodates !== undefined) { const v = typeof o.accommodates === 'number' ? o.accommodates : Number(s(o.accommodates) || NaN); if (!Number.isInteger(v) || v < 1 || v > 30) return { ok: false, error: 'accommodates must be a whole number 1-30' }; accommodates = v }
   if (!Object.keys(set).length && !replace.length && !amenitiesAdd.length && !amenitiesRemove.length && accommodates === undefined) return { ok: false, error: 'nothing to change: give set, replace, amenitiesAdd, amenitiesRemove or accommodates' }
   return { ok: true, args: { listingId, set, replace, amenitiesAdd, amenitiesRemove, ...(accommodates !== undefined ? { accommodates } : {}) } }
+}
+
+/** guesty_listing_photos_reorder (Ray/Jon 2026-12-13: every Elser listing shows the pool, or a building shot with the
+ *  pool, in its first 5 photos). Moves a few of a LIVE listing's own photos to new places. Order only: it never
+ *  deletes, uploads, re-captions or swaps a photo, and the count must be the same after. A move names its photo by
+ *  Guesty picture id or by a caption match (case ignored, must hit exactly one photo). toIndex is 1-based (#1 = cover).
+ *  The dry run returns the first 10 before and after; a live run writes through Guesty's photo-order endpoint and
+ *  reads the listing back. */
+export const PR_MAX_MOVES = 10, PR_MAX_INDEX = 100, PR_SHOW = 10
+export type PrMove = { pictureId?: string; caption?: string; toIndex: number }
+export type PrArgs = { listingId: string; moves: PrMove[] }
+export type PrPic = { id: string; caption: string }
+export type PrRow = { n: number; id: string; caption: string }
+
+function cleanPr(o: any): { ok: true; args: PrArgs } | { ok: false; error: string } {
+  const listingId = s(o.listingId)
+  if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
+  for (const k of ['pictures', 'photos', 'delete', 'remove', 'upload', 'add', 'url', 'original', 'order']) if (o[k] !== undefined) return { ok: false, error: `${k}: this op only moves photos already on the listing` }
+  const inMoves = Array.isArray(o.moves) ? o.moves : []
+  if (!inMoves.length || inMoves.length > PR_MAX_MOVES) return { ok: false, error: `moves: 1-${PR_MAX_MOVES} per row` }
+  const moves: PrMove[] = []
+  for (const m of inMoves) {
+    if (!m || typeof m !== 'object') return { ok: false, error: 'each move is { pictureId or caption, toIndex }' }
+    const pictureId = s(m.pictureId), caption = s(m.caption)
+    if (!!pictureId === !!caption) return { ok: false, error: 'each move names its photo by pictureId OR caption (one of them)' }
+    if (pictureId && !/^[A-Za-z0-9_-]{6,64}$/.test(pictureId)) return { ok: false, error: 'pictureId must be a Guesty picture id' }
+    if (caption && (caption.length > 200 || /[<>]/.test(caption))) return { ok: false, error: 'caption match is over 200 characters or has < >' }
+    const toIndex = typeof m.toIndex === 'number' ? m.toIndex : Number(s(m.toIndex) || NaN)
+    if (!Number.isInteger(toIndex) || toIndex < 1 || toIndex > PR_MAX_INDEX) return { ok: false, error: `toIndex is the new place, 1 (cover) to ${PR_MAX_INDEX}` }
+    moves.push({ ...(pictureId ? { pictureId } : { caption }), toIndex })
+  }
+  if (new Set(moves.map(m => m.toIndex)).size !== moves.length) return { ok: false, error: 'two moves go to the same place' }
+  return { ok: true, args: { listingId, moves } }
+}
+
+/** The new order of every photo id. Refuses (never guesses) when a photo is not found, a caption matches more than
+ *  one photo, the same photo is moved twice, or a place is past the end. Moved photos land exactly at their
+ *  toIndex; the rest keep their order around them. Pure. */
+export function prPlan(moves: PrMove[], pics: PrPic[]): { ok: true; order: string[]; changed: boolean; before: PrRow[]; after: PrRow[] } | { ok: false; error: string } {
+  if (!pics.length) return { ok: false, error: 'the listing has no photos' }
+  if (new Set(pics.map(p => p.id)).size !== pics.length || pics.some(p => !p.id)) return { ok: false, error: 'Guesty returned photos without unique ids; fix by hand' }
+  const at = new Map<number, string>()
+  const picked = new Set<string>()
+  for (const m of moves) {
+    let id = ''
+    if (m.pictureId) {
+      if (!pics.some(p => p.id === m.pictureId)) return { ok: false, error: `photo ${m.pictureId} is not on this listing` }
+      id = m.pictureId
+    } else {
+      const q = String(m.caption).toLowerCase()
+      const hits = pics.filter(p => p.caption.toLowerCase().includes(q))
+      if (hits.length !== 1) return { ok: false, error: `caption "${String(m.caption).slice(0, 60)}" matches ${hits.length} photos; use a longer caption or the pictureId` }
+      id = hits[0].id
+    }
+    if (picked.has(id)) return { ok: false, error: `the same photo is moved twice (${id})` }
+    if (m.toIndex > pics.length) return { ok: false, error: `toIndex ${m.toIndex} is past the last photo (#${pics.length})` }
+    picked.add(id); at.set(m.toIndex, id)
+  }
+  const rest = pics.map(p => p.id).filter(id => !picked.has(id))
+  const order: string[] = []
+  for (let n = 1; n <= pics.length; n++) order.push(at.get(n) ?? (rest.shift() as string))
+  const cap = new Map(pics.map(p => [p.id, p.caption]))
+  const rows = (ids: string[]) => ids.slice(0, PR_SHOW).map((id, i) => ({ n: i + 1, id, caption: String(cap.get(id) || '').slice(0, 80) }))
+  const was = pics.map(p => p.id)
+  return { ok: true, order, changed: order.some((id, i) => id !== was[i]), before: rows(was), after: rows(order) }
+}
+
+/** Read-back: the listing's photo ids now, against the wanted order. Same count, same photos, same order. */
+export function prMismatch(want: string[], got: string[]): string | null {
+  if (got.length !== want.length) return `photo count changed: ${want.length} wanted, ${got.length} now`
+  const w = new Set(want)
+  if (got.some(id => !w.has(id))) return 'the photos on the listing are not the same set'
+  const i = got.findIndex((id, k) => id !== want[k])
+  return i < 0 ? null : `order differs from #${i + 1}`
 }
 
 /** The text after the change, from Guesty's live copy. Refuses (never guesses) when a find is not in the live text,
@@ -322,6 +397,10 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
     }
     case 'guesty_listing_update': {
       const r = cleanLu(o)
+      return r.ok ? { ok: true, args: { op, ...r.args } } : r
+    }
+    case 'guesty_listing_photos_reorder': {
+      const r = cleanPr(o)
       return r.ok ? { ok: true, args: { op, ...r.args } } : r
     }
     case 'guesty_listing_create': {
