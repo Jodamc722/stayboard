@@ -16,7 +16,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, LU_SECTIONS, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -181,7 +181,8 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
   }
   if (a.op === 'guesty_listing_update') {
     const { guestyGet, guestyWrite } = await import('@/lib/guesty')
-    const read = async (): Promise<LuLive | null> => {
+    type Live = LuLive & { nickname: string; pub: Record<string, any>; amenitiesRead: boolean }
+    const read = async (): Promise<Live | null> => {
       const l: any = await guestyGet('/listings/' + a.listingId + '?fields=' + encodeURIComponent('nickname title publicDescription accommodates amenities tags')).catch(() => null)
       if (!l?._id) return null
       let am: string[] | null = null
@@ -191,10 +192,12 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
         am = arr ? arr.map((x: any) => (typeof x === 'string' ? x : String(x?.name || x?.amenity || ''))).filter(Boolean) : null
       }
       const pub = l.publicDescription || {}
-      return { title: String(l.title || ''), sections: Object.fromEntries(LU_SECTIONS.map(k => [k, String(pub[k] || '')])), amenities: am ?? (Array.isArray(l.amenities) ? l.amenities.map(String) : []), accommodates: typeof l.accommodates === 'number' ? l.accommodates : null, nickname: String(l.nickname || '') } as LuLive & { nickname: string }
+      // Amenity writes replace the whole list, so their base is only ever the amenities API itself, never a fallback (Vic).
+      return { title: String(l.title || ''), sections: Object.fromEntries(LU_SECTIONS.map(k => [k, String(pub[k] || '')])), amenities: am ?? [], amenitiesRead: am !== null, accommodates: typeof l.accommodates === 'number' ? l.accommodates : null, nickname: String(l.nickname || ''), pub: pub && typeof pub === 'object' ? pub : {} }
     }
-    const live = await read() as (LuLive & { nickname: string }) | null
+    const live = await read()
     if (!live) return { status: 'failed', result: { error: 'no such Guesty listing' } }
+    if ((a.amenitiesAdd.length || a.amenitiesRemove.length) && !live.amenitiesRead) return { status: 'refused', result: { error: 'amenities could not be read from Guesty, so they are not changed; queue again later', nickname: live.nickname } }
     // Adds go in Guesty's spelling: a name Guesty does not know would be dropped silently (2026-11-01).
     const { resolveAmenity } = await import('@/lib/guesty-amenities')
     const unknown = a.amenitiesAdd.filter(x => !resolveAmenity(x))
@@ -213,7 +216,7 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const body: Record<string, any> = {}
     if (plan.text.title !== undefined) body.title = plan.text.title
     const secs = Object.fromEntries(Object.entries(plan.text).filter(([k]) => k !== 'title'))
-    if (Object.keys(secs).length) body.publicDescription = secs
+    if (Object.keys(secs).length) body.publicDescription = luFullPub(live.pub, secs as Record<string, string>)
     if (plan.accommodates !== null) body.accommodates = plan.accommodates
     const wrote: string[] = []
     try {
@@ -226,7 +229,7 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-update', target: a.listingId, detail: { fields: plan.changes.map(c => c.field), via: by } }).catch(() => {})
     // Read back: what Guesty shows now, and the local mirror so Lighthouse reflects it before the next sync.
     const now = await read()
-    const still = now ? luMismatch(plan, now) : plan.changes.map(c => c.field)
+    const still = now ? [...luMismatch(plan, now), ...luUntouchedChanged(live.pub, now.pub, Object.keys(secs))] : plan.changes.map(c => c.field)
     try {
       const { data: m } = await db.from('guesty_listings').select('raw').eq('id', a.listingId).maybeSingle()
       const raw: any = m?.raw && typeof m.raw === 'object' ? m.raw : {}

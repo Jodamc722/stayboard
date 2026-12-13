@@ -131,6 +131,8 @@ export function luPlan(a: LuArgs, live: LuLive): { ok: true; text: Partial<Recor
   }
   let amenities: string[] | null = null
   if (a.amenitiesAdd.length || a.amenitiesRemove.length) {
+    const missing = a.amenitiesRemove.filter(x => !live.amenities.some(y => y.toLowerCase() === x.toLowerCase()))
+    if (missing.length) return { ok: false, error: 'not on the listing, so cannot be removed (check Guesty\'s spelling): ' + missing.join(', ') }
     const drop = new Set(a.amenitiesRemove.map(x => x.toLowerCase()))
     const next = live.amenities.filter(x => !drop.has(x.toLowerCase()))
     for (const x of a.amenitiesAdd) if (!next.some(y => y.toLowerCase() === x.toLowerCase())) next.push(x)
@@ -153,6 +155,17 @@ export function luSnippet(before: string, after: string, CTX = 60): { before: st
   const head = i > CTX ? '…' + before.slice(i - CTX, i) : before.slice(0, i)
   const cut = (x: string) => { const mid = x.slice(i, x.length - j); const tail = j > CTX ? x.slice(x.length - j, x.length - j + CTX) + '…' : x.slice(x.length - j); return head + (mid.length > 1200 ? mid.slice(0, 1200) + '…' : mid) + tail }
   return { before: cut(before), after: cut(after) }
+}
+/** Guesty may replace publicDescription whole on PUT, so the write sends every live key with the changes on top
+ *  (Vic 12-13: never wipe house rules). After the write, any key this row did not change must read back the same. */
+export function luFullPub(livePub: Record<string, any>, changed: Record<string, string>): Record<string, any> {
+  const out: Record<string, any> = {}
+  for (const [k, v] of Object.entries(livePub || {})) if (v !== undefined && v !== null) out[k] = v
+  return { ...out, ...changed }
+}
+export function luUntouchedChanged(before: Record<string, any>, after: Record<string, any>, changed: string[]): string[] {
+  const keys = Array.from(new Set([...Object.keys(before || {}), ...Object.keys(after || {})])).filter(k => !changed.includes(k))
+  return keys.filter(k => String(before?.[k] ?? '').trim() !== String(after?.[k] ?? '').trim()).map(k => 'untouched ' + k)
 }
 /** After the write: the fields Guesty's copy still does not show. */
 export function luMismatch(plan: { text: Partial<Record<LuField, string>>; amenities: string[] | null; accommodates: number | null }, live: LuLive): string[] {
