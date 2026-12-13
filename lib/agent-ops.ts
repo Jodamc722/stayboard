@@ -11,7 +11,7 @@
 //   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only (dry: reads it, writes nothing)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
-//   guesty_listing_photos_reorder → Guesty POST /properties-api/property-photos/property-photos/{id}/order (order only: never deletes or uploads); read back after (dry: first 10 before/after)
+//   guesty_listing_photos_reorder → Guesty PUT /listings/{id} { pictures } = the live picture objects, reordered (order only: never deletes, uploads or edits one); read back after (dry: first 10 before/after)
 //   guesty_listing_create → Guesty POST /listings (active, no channels) + calendar closed to blockUntil (dry: duplicate check + body, creates nothing)
 // Each row is claimed (queued → running) before it runs, so two runs can never take the same row, and it is never
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
@@ -247,7 +247,10 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const read = async (): Promise<{ nickname: string; raw: any[]; pics: PrPic[] } | null> => {
       const l: any = await guestyGet('/listings/' + a.listingId + '?fields=' + encodeURIComponent('nickname pictures')).catch(() => null)
       if (!l?._id) return null
-      const raw: any[] = Array.isArray(l.pictures) ? l.pictures.filter((p: any) => p && typeof p === 'object') : []
+      const all: any[] = Array.isArray(l.pictures) ? l.pictures : []
+      const raw = all.filter((p: any) => p && typeof p === 'object')
+      // A photo that is not an object would be dropped by the write below, so its ids are blanked and prPlan refuses.
+      if (raw.length !== all.length) return { nickname: String(l.nickname || ''), raw, pics: all.map(() => ({ id: '', caption: '' })) }
       return { nickname: String(l.nickname || ''), raw, pics: raw.map((p: any) => ({ id: String(p._id || p.id || ''), caption: String(p.caption || '') })) }
     }
     const live = await read()
@@ -255,14 +258,14 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const plan = prPlan(a.moves, live.pics)
     if (!plan.ok) return { status: 'refused', result: { error: plan.error, nickname: live.nickname } }
     if (!plan.changed) return { status: 'done', result: { unchanged: true, nickname: live.nickname, first: plan.before } }
-    // The order endpoint takes the photo API's ids. Never write unless that API lists exactly the listing's photos,
-    // so an id mismatch can never move the wrong photo or leave one behind.
-    const j: any = await guestyGet('/properties-api/property-photos/property-photos/' + a.listingId).catch(() => null)
-    const arr: any[] = Array.isArray(j) ? j : Array.isArray(j?.data) ? j.data : Array.isArray(j?.photos) ? j.photos : Array.isArray(j?.results) ? j.results : []
-    const apiIds = new Set(arr.map((p: any) => String(p?._id || p?.id || '')).filter(Boolean))
-    if (apiIds.size !== live.pics.length || live.pics.some(p => !apiIds.has(p.id))) return { status: 'refused', result: { error: `Guesty's photo API lists ${apiIds.size} photos with ids that do not match the listing's ${live.pics.length}; not reordered`, nickname: live.nickname } }
+    // The same write Lighthouse's photo-order route has used since August: PUT the listing's own picture objects,
+    // exactly as Guesty just returned them, in the new order. prPlan made `order` a permutation of these ids, so the
+    // body holds every photo once and nothing else. (Guesty's photo-order endpoint uses other ids: 12-13 dry runs.)
+    const byId = new Map(live.raw.map((p: any) => [String(p._id || p.id || ''), p]))
+    const pictures = plan.order.map(id => byId.get(id))
+    if (pictures.length !== live.raw.length || pictures.some(p => !p)) return { status: 'refused', result: { error: 'could not rebuild the photo list from Guesty; not reordered', nickname: live.nickname } }
     if (row.dry) return { status: 'done', result: { dry: true, nickname: live.nickname, count: live.pics.length, before: plan.before, after: plan.after } }
-    try { await guestyWrite('/properties-api/property-photos/property-photos/' + a.listingId + '/order', { order: plan.order }, 'POST') }
+    try { await guestyWrite('/listings/' + a.listingId, { pictures }, 'PUT') }
     catch (e: any) {
       await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { error: String(e?.message || e).slice(0, 200), via: by } }).catch(() => {})
       return { status: 'unknown', result: { nickname: live.nickname, error: String(e?.message || e).slice(0, 240) } }
