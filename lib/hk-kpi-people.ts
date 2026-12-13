@@ -53,9 +53,25 @@ export function displayNames(names: string[]): Record<string, string> {
   return out
 }
 
-export type Why = { kind: 'long' | 'other' | 'idle' | 'travel'; minutes: number; en: string; es: string }
-/** The biggest reason, with its number. null when nothing explains it (no minutes anywhere). */
+/** A TIMER LEFT RUNNING (Hazel 12-13: one 2023/5 task carried ~11 h on a 6 h day). A non-clean task over 4 h, or
+ *  longer than the person's whole clocked day, is not counted as work anywhere; the Why names it instead. */
+export const RUNAWAY_MIN = 240
+export function isRunaway(t: PersonTask, clockedH: number): boolean {
+  const m = Number(t.minutes)
+  return t.kind !== 'clean' && !t.running && m > 0 && (m > RUNAWAY_MIN || (clockedH > 0 && m > clockedH * 60))
+}
+/** Minutes that count as work: every timed task except a runaway timer. */
+export const workedMin = (tasks: PersonTask[], clockedH: number) =>
+  tasks.reduce((a, t) => a + (Number(t.minutes) > 0 && !isRunaway(t, clockedH) ? Number(t.minutes) : 0), 0)
+
+export type Why = { kind: 'long' | 'other' | 'idle' | 'travel' | 'runaway'; minutes: number; en: string; es: string }
+/** The biggest reason, with its number. null when nothing explains it (no minutes anywhere). A runaway timer wins:
+ *  the numbers can't be read until it is fixed. */
 export function whyOf(p: PersonDay): Why | null {
+  const run = p.tasks.filter(t => isRunaway(t, p.clockedH)).sort((a, b) => Number(b.minutes) - Number(a.minutes))[0]
+  if (run) return { kind: 'runaway', minutes: Math.round(Number(run.minutes)),
+    en: `a task timer at ${esc(run.unit)} ran ${h1(Number(run.minutes) / 60)} h, likely left running`,
+    es: `un cronómetro de tarea en ${esc(run.unit)} marcó ${h1(Number(run.minutes) / 60)} h, probablemente quedó encendido` }
   const c: Why[] = []
   // (a) the clean furthest past its KPI time
   let worst: PersonTask | null = null, worstOver = 0
@@ -81,7 +97,7 @@ export function whyOf(p: PersonDay): Why | null {
       es: `${Math.round(otherMin)} min en otras tareas (${other.length}; más en ${esc(top)}, ${Math.round(byUnit[top])} min)` })
   }
   // (c) clocked with no task on the clock
-  const taskMin = p.tasks.reduce((a, t) => a + (Number(t.minutes) > 0 ? Number(t.minutes) : 0), 0)
+  const taskMin = workedMin(p.tasks, p.clockedH)
   const idle = p.clockedH * 60 - taskMin - Math.max(0, p.travelMin)
   if (idle > 0) c.push({ kind: 'idle', minutes: Math.round(idle), en: `${Math.round(idle)} min clocked on no task`, es: `${Math.round(idle)} min marcados sin tarea` })
   // (d) travel between buildings
@@ -154,7 +170,8 @@ export function paceCheck(day: string, people: PersonDay[], t0?: Partial<PersonT
     const projected = p.clockedH + Math.max(0, Number(p.kpiLeftH) || 0)
     const delta = r1(projected) - r1(p.kpiH)
     if (!(delta > t.personAmberH)) continue
-    const doneKpiMin = p.tasks.filter(x => x.kind === 'clean' && !x.running).reduce((a, x) => a + (Number(x.kpiMin) > 0 ? Number(x.kpiMin) : 0), 0)
+    // The timers of the cleans finished so far vs those cleans' KPI (the same rule as end of day, Hazel 12-13).
+    const doneKpiMin = Math.max(0, (p.kpiH - Math.max(0, Number(p.kpiLeftH) || 0)) * 60)
     const gap = timerGap(p, doneKpiMin)
     const w = gap ? gapWhy(gap) : whyOf(p)
     const nm = esc(names[p.name]), done = Math.max(0, Number(p.cleansDone) || 0)
@@ -222,7 +239,7 @@ export function otherStaff(day: string, staff: StaffDay[]): PersonItem[] {
   const out: PersonItem[] = [item(`pp:staffhead:${day}`, '*Other staff (no KPI)*', '', 'Other staff (no KPI)')]
   const groupOf = (d: string) => STAFF_GROUPS.findIndex(g => g.match.test(String(d || '').toLowerCase()))
   const calc = rows.map(s => {
-    const taskMin = s.tasks.reduce((a, x) => a + (Number(x.minutes) > 0 ? Number(x.minutes) : 0), 0)
+    const taskMin = workedMin(s.tasks, s.clockedH)
     const idle = Math.max(0, s.clockedH * 60 - taskMin - Math.max(0, s.travelMin))
     const g = groupOf(s.dept)
     return { s, g, taskMin, idle: g === 0 || s.outside ? -1 : idle }
@@ -247,6 +264,8 @@ export function otherStaff(day: string, staff: StaffDay[]): PersonItem[] {
       body = `${h1(s.clockedH)} h clocked · ${ts} (${h1(taskMin / 60)} h on tasks) · ${h1(idle / 60)} h on no task · travel ${Math.round(Math.max(0, s.travelMin))} min`
       bodyEs = `${h1(s.clockedH)} h marcadas · ${tsEs} (${h1(taskMin / 60)} h en tareas) · ${h1(idle / 60)} h sin tarea · traslado ${Math.round(Math.max(0, s.travelMin))} min`
     }
+    const run = s.tasks.filter(x => isRunaway(x, s.clockedH)).sort((a, b) => Number(b.minutes) - Number(a.minutes))[0]
+    if (run) { body += ` · a task timer at ${esc(run.unit)} ran ${h1(Number(run.minutes) / 60)} h, likely left running (not counted)`; bodyEs += ` · un cronómetro en ${esc(run.unit)} marcó ${h1(Number(run.minutes) / 60)} h (no contado)` }
     // Tasks but no Homebase hours (Hazel 12-13): a day off with a task left on them, or a different name in Homebase.
     if (!(s.clockedH > 0) && n > 0) { body = `no Homebase hours today · ${ts}${mixNote}`; bodyEs = `sin horas en Homebase hoy · ${tsEs}${mixNote}` }
     out.push(item(`pp:staff:${nameKey(s.name)}:${day}`, `${esc(names[s.name])} (${grp.label}): ${body}`, `${bodyEs} (${grp.es})`, `(${grp.label}): ${body}`))

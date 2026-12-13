@@ -152,11 +152,12 @@ export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<M
   const { marketOf } = await import('./segments')
   const db = supabaseAdmin()
   const pad = (n: number) => new Date(Date.parse(day + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10)
-  const [econ, taskRes, listRes, saved, raw] = await Promise.all([
+  const [econ, taskRes, listRes, bzProps, saved, raw] = await Promise.all([
     laborEconomics({ from: day, to: day }),
-    Promise.resolve(db.from('breezeway_tasks_sync').select('id,name,type_department,assignee_name,finished_by_name,assignees,reference_property_id,finished_at,status,total_minutes')
+    Promise.resolve(db.from('breezeway_tasks_sync').select('id,name,type_department,assignee_name,finished_by_name,assignees,reference_property_id,home_id,finished_at,status,total_minutes')
       .gte('finished_at', pad(-1)).lte('finished_at', pad(1) + 'T23:59:59').order('id', { ascending: true }).limit(3000)).then(r => (r.data || []) as any[], () => [] as any[]),
     Promise.resolve(db.from('guesty_listings').select('id,nickname,title,building,bedrooms,address_city').limit(1000)).then(r => (r.data || []) as any[], () => [] as any[]),
+    Promise.resolve(db.from('breezeway_properties').select('home_id,name').limit(2000)).then(r => (r.data || []) as any[], () => [] as any[]),
     getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null),
     getSetting<any>(HK_KPI_KEY, null).catch(() => null),
   ])
@@ -186,13 +187,21 @@ export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<M
     const listed = (Array.isArray(t.assignees) ? t.assignees : []).map((a: any) => str(a && typeof a === 'object' ? a.name : a).trim()).filter(Boolean)
     const fin = str(t.finished_by_name).trim()
     const raw = kindOfTask(t) !== 'clean' && fin && listed.some((n: string) => nameMatches(n, fin)) ? fin : (listed[0] || str(t.assignee_name || fin).trim())
-    return raw ? canon(raw) : ''
+    return raw
   }
   const todays = taskRes.filter(t => etDay(t.finished_at) === day && !/^(deleted|cancel)/i.test(str(t.status)))
-  const tasksOf = (name: string): { tasks: (PersonTask & { title: string })[]; markets: string[] } => {
-    const mine = todays.filter(t => { const w = whoOf(t); return !!w && (w === name || nameMatches(w, name)) })
+  // A unit Guesty doesn't know (an owner home, an inactive listing): the Breezeway property name (Hazel 12-13).
+  const bzName: Record<string, string> = {}
+  for (const b of bzProps) if (b.home_id != null && b.name) bzName[str(b.home_id)] = str(b.name)
+  const isMine = (raw: string, name: string) => { const w = raw ? canon(raw) : ''; return !!w && (w === name || nameMatches(w, name)) }
+  // zeroHours: someone with no Homebase hours today still gets every task they are on (Hazel 12-13: a supervisor off
+  // that day with a task a teammate finished is shown "no Homebase hours today · 1 task", not dropped).
+  const tasksOf = (name: string, zeroHours = false): { tasks: (PersonTask & { title: string })[]; markets: string[] } => {
+    const mine = todays.filter(t => zeroHours
+      ? (Array.isArray(t.assignees) ? t.assignees : []).some((a: any) => isMine(str(a && typeof a === 'object' ? a.name : a).trim(), name)) || isMine(str(t.assignee_name).trim(), name)
+      : isMine(whoOf(t), name))
     return {
-      tasks: mine.map(t => { const li = lmap[str(t.reference_property_id)]; const kind = kindOfTask(t); const m = Number(t.total_minutes); return { unit: li?.unit || 'a unit', kind, minutes: Number.isFinite(m) ? m : null, title: str(t.name || t.type_department), ...(kind === 'clean' && li?.kpiMin ? { kpiMin: li.kpiMin } : {}) } }),
+      tasks: mine.map(t => { const li = lmap[str(t.reference_property_id)]; const kind = kindOfTask(t); const m = Number(t.total_minutes); return { unit: li?.unit || bzName[str(t.home_id)] || 'a unit', kind, minutes: Number.isFinite(m) ? m : null, title: str(t.name || t.type_department), ...(kind === 'clean' && li?.kpiMin ? { kpiMin: li.kpiMin } : {}) } }),
       markets: mine.map(t => lmap[str(t.reference_property_id)]?.market || ''),
     }
   }
@@ -206,14 +215,14 @@ export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<M
     if (!(Number(p.hours) > 0) && !(Number(p.tasks) > 0) && !(Number(p.depCleans) > 0)) continue
     if (notStaff.some(n => nameMatches(p.name, n))) continue
     if (hidden.length && !visibleNames([p.name], hidden).length) continue
-    const { tasks, markets } = tasksOf(p.name)
+    const { tasks, markets } = tasksOf(p.name, !(Number(p.hours) > 0))
     const mk = personMarket(p.market, markets)
     if (!mk) { unplaced.push({ name: p.name, dept: `${p.dept} ${str(p.role)}`.trim(), clockedH: Number(p.hours) || 0, tasks, travelMin: Number(p.travel?.minutes) || 0 }); continue }
     const travelMin = Number(p.travel?.minutes) || 0
     if (p.dept !== 'housekeeping') { staff[mk].push({ name: p.name, dept: `${p.dept} ${str(p.role)}`.trim(), clockedH: Number(p.hours) || 0, tasks, travelMin, outside: outsideBz.some(n => nameMatches(p.name, n)) }); continue }
     cleaners[mk].push({ name: p.name, clockedH: Number(p.hours) || 0, kpiH: Number(p.expectedHours) || 0, cleans: Number(p.depCleans) || 0, tasks, travelMin })
     if (opts.pace) {
-      const mineAll = (opts.pace[mk] || []).filter(c => c.people[0] && nameMatches(c.people[0], p.name))
+      const mineAll = (opts.pace[mk] || []).filter(c => !!c.people[0] && isMine(c.people[0], p.name))
       const running: PersonTask[] = mineAll.filter(c => !c.done && c.startedAt).map(c => ({ unit: c.unit, kind: 'clean' as const, minutes: Math.max(0, Math.round((nowMs - (c.startedAt as number)) / 60000)), kpiMin: c.kpiMin, running: true }))
       pace[mk].push({ name: p.name, clockedH: Number(p.hours) || 0, kpiH: mineAll.reduce((a, c) => a + c.kpiMin, 0) / 60, cleans: mineAll.length, cleansDone: mineAll.filter(c => c.done).length,
         kpiLeftH: mineAll.filter(c => !c.done).reduce((a, c) => a + c.kpiMin, 0) / 60, tasks: [...tasks, ...running], travelMin })
