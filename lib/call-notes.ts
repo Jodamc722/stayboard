@@ -130,9 +130,10 @@ export async function processCallIntel(sb: any, opts: { deadline?: number; limit
     // but they do leave their one line on the booking below.
     .or('result.eq.answered,result.is.null,result.eq.missed,result.eq.hangup')
     .gte('call_at', fromIso)
+    // A call transcribed but never read (the AI cap held the read) stays in the queue until it is read.
     // Unconnected calls from the last two days that never got their line (the rule changed
     // 2026-10-16) come back once so today's attempts are on the booking too.
-    .or(`transcript_status.is.null,transcript_status.eq.pending,and(transcript_status.eq.none,note_pushed_at.is.null,call_at.gte.${new Date(Date.now() - 48 * 3600_000).toISOString()})`)
+    .or(`transcript_status.is.null,transcript_status.eq.pending,and(transcript_status.eq.done,intel.is.null),and(transcript_status.eq.none,note_pushed_at.is.null,call_at.gte.${new Date(Date.now() - 48 * 3600_000).toISOString()})`)
     .order('call_at', { ascending: false })
     .limit(opts.limit || 40)
 

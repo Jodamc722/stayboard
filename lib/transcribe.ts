@@ -10,6 +10,7 @@
 // key itself). Nothing transcribes until it exists; the rest of the phone integration is unaffected.
 import 'server-only'
 import { getSetting, setSetting } from './app-settings'
+import { queueFrom } from './transcribe-rules'
 import { encryptSecret, decryptSecret, vaultKeyReady } from './vault'
 
 export const TRANSCRIBE_KEY = 'transcribe'
@@ -41,9 +42,9 @@ export const TRANSCRIBE_DEFAULTS = { minSeconds: 25, usdPerDay: 3, enabled: true
 export const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 /** The calendar day transcription starts from — set when the key is saved, editable on the panel. */
 export async function transcribeFrom(): Promise<string> {
-  const s = await getTranscribeSettings()
-  return /^\d{4}-\d{2}-\d{2}$/.test(String(s.fromDate || '')) ? String(s.fromDate) : todayET()
+  return queueFrom(await getTranscribeSettings(), todayET())
 }
+export { CATCH_UP_DAYS, queueFrom } from './transcribe-rules'
 /** Deepgram nova-3 list price, per minute of audio. Used for the ledger and the daily cap. */
 export const USD_PER_MINUTE = 0.0043
 
