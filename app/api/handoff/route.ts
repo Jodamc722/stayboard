@@ -134,7 +134,7 @@ export async function POST(req: NextRequest) {
           const who = tagged.length ? await mentionsFor(tagged.slice(0, 10)) : ''
           const more = tagged.length > 10 ? ` +${tagged.length - 10} more` : ''
           const tail = (head || who) ? `\n${head}${who}${more} — you were tagged on this.` : ''
-          await postThreadReply(al.channel, al.slackTs, `💬 *${c.by}:* ${text}` + tail)
+          await postThreadReply(al.channel, al.slackTs, `💬 *${c.by}:* ${text}` + tail, { unlabeled: true })
         } catch { /* Lighthouse has it either way */ }
       }
     } else if (action === 'resolve') {

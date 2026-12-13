@@ -109,7 +109,7 @@ async function perform(action: string, params: any, subject: any, ev: any, by: s
     const h = await getHotel()
     const channel = p.channel || h.slackChannel
     if (!channel) return { ok: false, error: 'no Slack channel set (Garden settings → Hotel)' }
-    const r = await postToChannel(channel, `🏨 ${fill(p.text || ev.event, subject)}`)
+    const r = await postToChannel(channel, `🏨 ${fill(p.text || ev.event, subject)}`, undefined, { agent: 'Adam, Garden Hotel' })
     return r.ok ? { ok: true, detail: { channel } } : { ok: false, error: r.error || 'slack failed' }
   }
   if (action === 'adam_note') {

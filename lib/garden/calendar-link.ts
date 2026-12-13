@@ -474,7 +474,7 @@ async function tellDouble(room: string, conflicts: Night[]): Promise<void> {
     const { postToChannel, mention } = await import('../slack')
     for (const [a, b] of fresh) {
       const detail = conflicts.find(n => n.date === a)?.detail || ''
-      const r = await postToChannel(st.slackChannel, `:warning: *Double booking: Botanica ${room}, ${a === b ? nice(a) : `${nice(a)} to ${nice(b)}`}*\nGuesty and Cloudbeds each have a guest in this room on ${a === b ? 'this night' : 'these nights'}. ${detail}\nOne of the two has to be moved. Nothing was changed.\n${st.slackTags.map(mention).filter(Boolean).join(' ')}`)
+      const r = await postToChannel(st.slackChannel, `:warning: *Double booking: Botanica ${room}, ${a === b ? nice(a) : `${nice(a)} to ${nice(b)}`}*\nGuesty and Cloudbeds each have a guest in this room on ${a === b ? 'this night' : 'these nights'}. ${detail}\nOne of the two has to be moved. Nothing was changed.\n${st.slackTags.map(mention).filter(Boolean).join(' ')}`, undefined, { agent: 'Adam, Garden Hotel' })
       if (!r.ok) await note(room, `Slack post for the double booking ${a} → ${b} failed: ${r.error || 'unknown'}`, 'calendar-link')
     }
   } catch { /* Slack never stops the link */ }

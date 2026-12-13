@@ -332,9 +332,12 @@ export async function sendOne(id: string, rulesIn?: SlackRules): Promise<{ ok: b
   let delivered = 0
 
   const { body: mainBody, thread: threadBody } = splitThread(row.body)
+  // Who asked for this post (Jon 2026-12-13): the label names that agent; the translation under it is the same post.
+  const { EVENT_AGENT } = await import('./slack-label')
+  const as = { agent: EVENT_AGENT[String(row.event_key)] }
 
   if (row.channel_id) {
-    const r = await postToChannel(row.channel_id, mainBody)
+    const r = await postToChannel(row.channel_id, mainBody, undefined, as)
     if (r.ok) {
       delivered++
       // Counted with Eve's own posts in this room (lib/eve/said.ts) — recorded only, never checked.
@@ -342,17 +345,17 @@ export async function sendOne(id: string, rulesIn?: SlackRules): Promise<{ ok: b
       // The reply is a nice-to-have: if it fails the main message still stands, so it is recorded
       // as a problem but never flips the row to 'failed'.
       if (threadBody && r.ts) {
-        const t = await postThreadReply(row.channel_id, String(r.ts), threadBody)
+        const t = await postThreadReply(row.channel_id, String(r.ts), threadBody, { unlabeled: true })
         if (!t.ok) problems.push('thread: ' + (t.error || 'failed'))
       }
     } else problems.push('channel: ' + (r.error || 'failed'))
   }
   for (const u of row.dm_user_ids || []) {
-    const r = await dmUser(u, mainBody)
+    const r = await dmUser(u, mainBody, undefined, as)
     if (r.ok) {
       delivered++
       if (threadBody && r.ts && r.channel) {
-        const t = await postThreadReply(String(r.channel), String(r.ts), threadBody)
+        const t = await postThreadReply(String(r.channel), String(r.ts), threadBody, { unlabeled: true })
         if (!t.ok) problems.push('thread dm ' + u + ': ' + (t.error || 'failed'))
       }
     } else problems.push('dm ' + u + ': ' + (r.error || 'failed'))
@@ -363,7 +366,7 @@ export async function sendOne(id: string, rulesIn?: SlackRules): Promise<{ ok: b
   // app_settings `slack_firehose` { copy: true } turns it back on.
   if (rules.firehose && rules.firehose !== row.channel_id && (await firehoseCopyOn())) {
     const tag = row.building ? '[' + row.building + '] ' : ''
-    await postToChannel(rules.firehose, tag + mainBody)
+    await postToChannel(rules.firehose, tag + mainBody, undefined, as)
   }
 
   const ok = delivered > 0
