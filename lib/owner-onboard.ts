@@ -89,9 +89,11 @@ export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOH
   // THE PLAIN-TEXT PART says what the designed email says ("B -stay", Jon 2026-12-11), with the links written out.
   const sig = (p: OOPerson) => [p.name, p.role, p.phone, p.email, 'stay-hospitality.com'].filter(Boolean).join('\n')
   const welcome = `Welcome to Stay Hospitality, and thank you for trusting us with ${w.many ? 'your ' + w.ownerWhere : home ? 'your home at ' + home : 'your home'}.`
-  const what = w.many ? `tell us about each home, confirm what's already in each one, and send your W-9 and payout details securely` : `tell us about the home, confirm what's already there, and send your W-9 and payout details securely`
-  const portal = `It takes about ten minutes and saves as you go: ${what}.\n${link}`
-  const call = callLink ? `Two things to do now:\n\nFirst, a quick hello. Pick a time for a 15-minute intro phone call, and I will call you then.\n${callLink}\n\nSecond, your owner portal. ${portal}` : `Your first step is the owner portal. ${portal}`
+  // TWO STEPS, HOME DETAILS FIRST (Jon, 2026-12-14: "Finish your home details and schedule your call").
+  const homeWhat = w.many ? `for each home, the unit number, bedrooms, bathrooms, and how many beds of each size (king, queen, full, twin). A unit laid out like the one before copies in one tap` : `the unit number, bedrooms, bathrooms, and how many beds of each size (king, queen, full, twin)`
+  const homeLink = link + (link.includes('?') ? '&' : '?') + 'step=home'
+  const step1 = `1. Finish your home details. About ten minutes, and it saves as you go: ${homeWhat}. In the same portal you will also send your W-9 and payout details securely.\n${homeLink}`
+  const call = callLink ? `Two things to do now:\n\n${step1}\n\n2. Schedule your call. Pick a time for a 15-minute intro phone call, and I will call you then.\n${callLink}` : `Your first step:\n\n${step1}`
   const signIn = `You'll also get a private sign-in link in a separate email, sent only to you.`
   const after = `Then we get to work on photography and your ${w.many ? 'listings' : 'listing'}. When ${w.many ? 'they are' : 'both are'} ready, you'll get a link to book a 30-minute onboarding call with me to walk through the ${w.many ? 'listings' : 'listing'} and pricing before your ${w.many ? 'homes go' : 'home goes'} live.`
   const note = 'Your tax ID and bank details are encrypted the moment you send them. We will never ask for them by email.'
@@ -225,7 +227,7 @@ export type OORecord = {
    *  that as they get they can mark"). `key` opens it without a login; `got` is what has been bought, by order-line key. */
   shop?: { key: string; got: Record<string, { at: string; by?: string }>; by?: string; openedAt?: string } | null
   /** Automatic reminders to the owner (lib/owner-onboard-remind): every one sent, and whether they are paused. */
-  remind?: { paused?: boolean; log: { at: string; kind: 'start' | 'home' | 'supplies' | 'paperwork' | 'order' | 'escalate'; about?: 'start' | 'home' | 'supplies' | 'paperwork' | 'order'; owner: string; to?: string }[] } | null
+  remind?: { paused?: boolean; log: { at: string; kind: 'start' | 'home' | 'supplies' | 'paperwork' | 'order' | 'call' | 'escalate'; about?: 'start' | 'home' | 'supplies' | 'paperwork' | 'order' | 'call'; owner: string; to?: string }[] } | null
   /** The team's call on an item that is short: not buying it. */
   decisions?: Record<string, OODecision>
   /** Every download of the filled W-9 or ACH form: who, which, when (newest first, last 200). */
@@ -252,6 +254,9 @@ export type OORecord = {
   /** The email that asks the owner to book the onboarding call: sent on its own once the photos and the listing are
    *  done (lib/owner-onboard-callinvite), or by hand from the desk. */
   callInvite?: { at: string; to: string[]; by: string; error?: string } | null
+  /** THE 15-MINUTE INTRO CALL (Jon, 2026-12-14): booked from the welcome's link (at = when, bookedAt = when it was
+   *  booked), or marked done by the team when it happened another way. Either stops the daily intro-call reminder. */
+  introCall?: { at?: string; bookedAt?: string; eventUrl?: string; doneAt?: string; by?: string } | null
   archived?: boolean
 }
 // WHERE THE OWNER STANDS, AT A GLANCE (Jon, 2026-11-16: "see if the onboarding email was sent or if the onboarding form

@@ -332,7 +332,9 @@ export async function sendGmail(opts: {
    *  the sender's Inbox, unread, in the same conversation (users.messages.insert; needs the write-only gmail.insert
    *  permission: /api/google/auth?scopes=inbox). Without it, a short copy goes to the sender from INBOX_COPY_FROM,
    *  never with the attachments (Security, PR 363: W-9/ACH must not sit in a shared mailbox). Best effort only. */
-  inboxCopy?: boolean
+  /** 'insert-only': the Inbox copy only through gmail.insert, never the support@ fallback (Security, PR 368: the
+   *  pre-call brief carries fee, terms and team notes, which must not sit in a shared mailbox). */
+  inboxCopy?: boolean | 'insert-only'
 }): Promise<{ ok: boolean; error?: string; id?: string; inbox?: 'labeled' | 'copied' | 'failed' }> {
   const to = opts.to.map(t => String(t || '').trim()).filter(Boolean)
   const cc = (opts.cc || []).map(t => String(t || '').trim()).filter(Boolean)
@@ -395,14 +397,14 @@ export async function sendGmail(opts: {
 
 /** The mailbox that sends the inbox copy when the sender's own connection cannot label its sent message. */
 export const INBOX_COPY_FROM = 'support@stay-hospitality.com'
-async function putInInbox(token: string, raw: string, threadId: string, opts: { fromEmail: string; subject: string; html: string; attachments?: GmailAttachment[]; source?: string }, to: string[], cc: string[]): Promise<'labeled' | 'copied' | 'failed'> {
+async function putInInbox(token: string, raw: string, threadId: string, opts: { fromEmail: string; subject: string; html: string; attachments?: GmailAttachment[]; source?: string; inboxCopy?: boolean | 'insert-only' }, to: string[], cc: string[]): Promise<'labeled' | 'copied' | 'failed'> {
   // the sender's own copy of the very message, filed in Inbox beside the Sent one
   const ins = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages?internalDateSource=receivedTime', {
     method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ raw: rawToB64url(`From: ${opts.fromEmail.replace(/[\r\n]+/g, '')}\r\n` + raw), labelIds: ['INBOX', 'UNREAD'], ...(threadId ? { threadId } : {}) }), cache: 'no-store',
   }).catch(() => null)
   if (ins?.ok) return 'labeled'
-  if (opts.fromEmail.toLowerCase() === INBOX_COPY_FROM) return 'failed'
+  if (opts.inboxCopy === 'insert-only' || opts.fromEmail.toLowerCase() === INBOX_COPY_FROM) return 'failed'
   const e = (t: string) => String(t || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c])
   const files = (opts.attachments || []).filter(a => a && !a.contentId).map(a => String(a.filename || 'file'))
   const note = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#6b7280;border-bottom:1px solid #e5e7eb;padding:0 0 8px;margin:0 0 12px">Your copy. Lighthouse sent this from your mailbox to ${e(to.join(', '))}${cc.length ? ', copying ' + e(cc.join(', ')) : ''}.${files.length ? ' Attachments (in your Sent message): ' + e(files.join(', ')) + '.' : ''} Reply from the message in Sent to keep everyone on it.</div>`

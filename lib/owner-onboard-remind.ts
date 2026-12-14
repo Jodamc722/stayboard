@@ -13,14 +13,23 @@
 //   · Never two reminders to the same owner within two days, whatever they are about.
 //   · After the third goes unanswered, the team is told once, so someone can call. The reminders carry on.
 //   · No reminders when the link is archived, paused, already live, or the owner was never invited by email.
+//   · THE INTRO CALL, EVERY WEEKDAY (Jon, 2026-12-14: "1 sent per day until the initial call is made"): once the
+//     welcome has gone, the main owner gets one reminder a day (the 10am weekday run) to finish the home details and
+//     book the 15-minute intro call, until the call is on the books or the team marks it done. It takes the place of
+//     their other reminder while it runs (one email a day, never two). Only welcomes sent from INTRO_REMIND_FROM on,
+//     so owners who were welcomed before this rule do not suddenly get a daily email.
 // Isomorphic and pure, so it is tested (lib/__tests__/owner-onboard-remind.test.mjs).
 import type { OORecord, OOAuth } from './owner-onboard'
 
-export type RemindKind = 'start' | 'home' | 'supplies' | 'paperwork' | 'order'
+export type RemindKind = 'start' | 'home' | 'supplies' | 'paperwork' | 'order' | 'call'
 export type RemindLog = { at: string; kind: RemindKind | 'escalate'; about?: RemindKind; owner: string; to?: string }
-export const REMIND_LABEL: Record<RemindKind, string> = { start: 'Set up the portal', home: 'Fill in the home', supplies: 'Supplies check', paperwork: 'W-9 and bank details', order: 'Review the order list' }
+export const REMIND_LABEL: Record<RemindKind, string> = { start: 'Set up the portal', home: 'Fill in the home', supplies: 'Supplies check', paperwork: 'W-9 and bank details', order: 'Review the order list', call: 'Book the intro call' }
 /** Days to wait before the 1st, 2nd and 3rd reminder of each kind; every one after that waits the 3rd's. */
-export const REMIND_GAPS: Record<RemindKind, [number, number, number]> = { start: [2, 3, 5], home: [3, 4, 7], supplies: [3, 4, 7], paperwork: [3, 4, 7], order: [2, 3, 5] }
+export const REMIND_GAPS: Record<RemindKind, [number, number, number]> = { start: [2, 3, 5], home: [3, 4, 7], supplies: [3, 4, 7], paperwork: [3, 4, 7], order: [2, 3, 5], call: [1, 1, 1] }
+/** The daily intro-call reminder starts with welcomes sent on or after this day (Eastern date of the rule). */
+export const INTRO_REMIND_FROM = '2026-12-14'
+/** "Daily" with room for the clock: the 10am run sends again the next weekday even when yesterday's went at 10:05. */
+const CALL_GAP_MS = 18 * 3_600_000
 const MIN_BETWEEN_DAYS = 2, ESCALATE_AFTER_DAYS = 3, DAY = 86_400_000
 const t = (s?: string | null) => { const n = s ? Date.parse(s) : NaN; return Number.isFinite(n) ? n : 0 }
 
@@ -37,7 +46,17 @@ export function ownerTask(r: OORecord): Exclude<RemindKind, 'start'> | null {
   return r.custom.askPayout !== false && payoutsMissing(r) ? 'paperwork' : null   // every LLC's, when there are several
 }
 
-export function remindState(r: OORecord, now = Date.now()): RemindState {
+/** The intro call is still owed: the welcome (with its booking link) went on or after INTRO_REMIND_FROM, and no intro
+ *  call is booked or marked done, and the later onboarding call is not booked either. */
+export function introCallOwed(r: Pick<OORecord, 'intro' | 'introCall' | 'call' | 'custom'> & { bookings?: { slug?: string }[] }): boolean {
+  if (r.custom?.paperworkOnly) return false
+  const sent = String(r.intro?.at || '')
+  if (!sent || sent.slice(0, 10) < INTRO_REMIND_FROM) return false
+  if (r.introCall?.at || r.introCall?.doneAt || r.call?.at) return false
+  return !(r.bookings || []).some(b => b?.slug === 'intro-call')
+}
+
+export function remindState(r: OORecord, now = Date.now(), opts: { introCallOn?: boolean } = {}): RemindState {
   const off = (why: string): RemindState => ({ on: false, why, plans: [], escalate: [] })
   if (r.archived) return off('This link is archived.')
   if (r.remind?.paused) return off('Reminders are paused for this owner.')
@@ -48,6 +67,16 @@ export function remindState(r: OORecord, now = Date.now()): RemindState {
   const task = ownerTask(r)
   for (const a of accts(r)) {
     if (!a.email) continue
+    const mine0 = log.filter(l => l.owner === a.id)
+    if (a.id === 'p' && opts.introCallOn !== false && introCallOwed(r as any)) {
+      const calls = mine0.filter(l => l.kind === 'call').sort((x, y) => t(x.at) - t(y.at))
+      const since = calls.length ? t(calls[calls.length - 1].at) : t(r.intro?.at)
+      const dueAt = since + CALL_GAP_MS
+      // after three unanswered, the team hears once, as for the others; the daily email carries on
+      if (calls.length >= 3 && now - t(calls[2].at) >= ESCALATE_AFTER_DAYS * DAY && !mine0.some(l => l.kind === 'escalate' && l.about === 'call')) escalate.push({ owner: a.id, name: a.name, kind: 'call' })
+      plans.push({ owner: a.id, name: a.name, email: a.email, kind: 'call', n: calls.length + 1, dueAt, due: now >= dueAt })
+      continue
+    }
     const started = !!a.auth?.pass
     if (!started && !a.auth?.invitedAt) continue                      // never invited by email: nothing to remind about
     const kind: RemindKind | null = started ? task : 'start'

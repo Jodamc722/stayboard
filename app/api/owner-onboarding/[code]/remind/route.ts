@@ -1,6 +1,7 @@
 // Reminders for one onboarding, the team's side:
 //   POST { action: 'pause' | 'resume' }      → stop or restart the automatic reminders for this owner
 //   POST { action: 'send', owner }           → send that owner's next reminder now, without waiting for its day
+//   POST { action: 'call-done' }             → the intro call happened another way: stop the daily intro-call reminder
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { readRecord, saveRecord, itemsFor } from '@/lib/owner-onboard-server'
@@ -17,6 +18,7 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
   const b = await req.json().catch(() => ({} as any))
   let note = '', error = ''
   if (b.action === 'pause' || b.action === 'resume') { r.remind = { ...(r.remind || { log: [] }), log: r.remind?.log || [], paused: b.action === 'pause' }; note = b.action === 'pause' ? 'Reminders are paused for this owner.' : 'Reminders are on again.' }
+  else if (b.action === 'call-done') { r.introCall = { ...(r.introCall || {}), doneAt: new Date().toISOString(), by: g.access.email || '' }; note = 'Marked done. The daily intro-call reminder has stopped.' }
   else if (b.action === 'send') {
     const p = remindState(r).plans.find(x => x.owner === String(b.owner || 'p'))
     if (!p) return NextResponse.json({ ok: false, error: 'There is nothing to remind this owner about right now.' }, { status: 400 })

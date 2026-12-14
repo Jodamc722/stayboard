@@ -52,15 +52,16 @@ export function welcomeHtml(p: WelcomeParts): string {
   const g = p.gm, tel = telHref(g.phone)
   const yours = p.home ? (p.many ? `your ${escW(p.home)}` : `your home at ${escW(p.home)}`) : (p.many ? 'your homes' : 'your home')
   const take = p.many ? 'your homes from signed agreement to their first guests' : 'your home from signed agreement to its first guest'
-  const portalWhat = p.many
-    ? "tell us about each home, confirm what's already in each one, and send your W-9 and payout details securely"
-    : "tell us about the home, confirm what's already there, and send your W-9 and payout details securely"
-  const portalBtn = join ? btn('Open my owner portal', join) : ''
-  const steps = call
-    ? para('Two things to do now:')
-      + para('<strong>First, a quick hello.</strong> Pick a time for a 15-minute intro phone call, and I will call you then.', 'margin-bottom:10px;') + btn('Book my intro call', call)
-      + para(`<strong>Second, your owner portal.</strong> It takes about ten minutes and saves as you go: ${portalWhat}.`, 'margin-bottom:10px;') + portalBtn
-    : para(`<strong>Your first step is the owner portal.</strong> It takes about ten minutes and saves as you go: ${portalWhat}.`, 'margin-bottom:10px;') + portalBtn
+  // TWO STEPS, HOME DETAILS FIRST (Jon, 2026-12-14: "Finish your home details and schedule your call"). The first button
+  // opens the portal on the home step; the W-9 and payout details are in the same portal, after the home.
+  const homeWhat = p.many
+    ? 'for each home, the unit number, bedrooms, bathrooms, and how many beds of each size (king, queen, full, twin). A unit laid out like the one before copies in one tap'
+    : 'the unit number, bedrooms, bathrooms, and how many beds of each size (king, queen, full, twin)'
+  const homeLink = join ? join + (join.includes('?') ? '&amp;' : '?') + 'step=home' : ''
+  const homeBtn = homeLink ? btn('Finish my home details', homeLink) : ''
+  const steps = para(call ? 'Two things to do now:' : 'Your first step:')
+    + para(`<strong>1. Finish your home details.</strong> About ten minutes, and it saves as you go: ${homeWhat}. In the same portal you will also send your W-9 and payout details securely.`, 'margin-bottom:10px;') + homeBtn
+    + (call ? para('<strong>2. Schedule your call.</strong> Pick a time for a 15-minute intro phone call, and I will call you then.', 'margin-bottom:10px;') + btn('Schedule my call', call) : '')
   const phoneLink = g.phone ? (tel ? `<a href="${tel}" style="color:inherit;white-space:nowrap;">${escW(g.phone)}</a>` : escW(g.phone)) : ''
   const photo = SIG_PHOTO[String(g.email || '').toLowerCase()]
   const line = (html: string, style: string) => `<div style="${FONT}font-size:13px;line-height:20px;${style}">${html}</div>`

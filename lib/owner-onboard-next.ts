@@ -72,7 +72,7 @@ export function progressOf(steps?: string): { done: number; total: number; label
 
 const isLive = (r: NextRow) => r.stage === 'Live' || !!r.liveSince
 const paperworkOwed = (r: NextRow) => !!r.track && (r.track.w9 === false || r.track.ach === false)
-const REMIND_WHAT: Record<string, string> = { start: 'Portal setup', paperwork: 'W-9 and bank details' }
+const REMIND_WHAT: Record<string, string> = { start: 'Portal setup', paperwork: 'W-9 and bank details', call: 'Intro call not booked' }
 
 export function nextStep(r: NextRow, now: number): Next {
   if (r.archived) return { text: 'Archived', who: 'none' }

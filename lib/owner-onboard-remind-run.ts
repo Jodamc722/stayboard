@@ -5,6 +5,7 @@ import { emailMagicLink } from './owner-onboard-auth'
 import { remindState, REMIND_LABEL, type RemindPlan } from './owner-onboard-remind'
 import { notify } from './notify'
 import type { OORecord } from './owner-onboard'
+import { readBooking, INTRO_CALL } from './booking'
 import { unitPhrase } from './owner-onboard-where'
 
 const push = (r: OORecord, e: NonNullable<OORecord['remind']>['log'][number]) => { r.remind = { ...(r.remind || {}), log: [...(r.remind?.log || []), e].slice(-120) } }
@@ -21,11 +22,13 @@ export async function runReminders(o: { origin: string; preview?: boolean; now?:
   const now = o.now || Date.now()
   const rows = (await listRecords()).filter(x => !x.archived && x.stage !== 'Live').slice(0, 400)
   const sent: any[] = [], escalated: any[] = [], failed: any[] = [], upcoming: any[] = []
+  // the daily intro-call reminder only while the intro-call booking link is switched on (its button is that link)
+  const introCallOn = (await readBooking().catch(() => null))?.types.some(t => t.slug === INTRO_CALL && t.on) ?? false
   for (const x of rows) {
     if (sent.length >= 40) break                                    // a ceiling on one run, whatever the data says
     const r = await readRecord(x.code)
     if (!r) continue
-    const st = remindState(r, now)
+    const st = remindState(r, now, { introCallOn })
     if (!st.on) continue
     let dirty = false
     const where = [r.attach.property, unitPhrase(r.attach.unitLabel)].filter(Boolean).join(' · ')
