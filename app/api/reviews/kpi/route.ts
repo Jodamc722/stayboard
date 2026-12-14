@@ -345,7 +345,7 @@ async function build(sp: URLSearchParams, canSeeCleaners: boolean): Promise<any>
     catch { return await page('guesty_reviews', LIFE_BASE, lifeApply, 20) }
   }
   const [reviewRows, lRes, ownerRows, stayRows, lifeRows] = await Promise.all([
-    page('guesty_reviews', 'id,listing_id,rating,content,channel,guest_name,created_at,has_reply,dismissed,excluded_from_score,raw',
+    page('guesty_reviews', 'id,listing_id,rating,content,channel,guest_name,created_at,received_at,has_reply,dismissed,excluded_from_score,raw',
       // EXCLUDED MEANS EXCLUDED. A review the app has told the user is "excluded from your average
       // score" (reply/route.ts, when the channel says the listing is not mapped) was still being
       // counted here and nowhere else — so this page disagreed with /buildings, with listing health
@@ -697,7 +697,9 @@ async function build(sp: URLSearchParams, canSeeCleaners: boolean): Promise<any>
     if (r.has_reply) { if (canReply) replied++; const m = replyMinutes(r.raw); if (m != null) replyTimes.push(m) }
     else if (!r.dismissed && canReply) {
       if (lowOne) lowAwaiting++
-      oldestAwaitDays = Math.max(oldestAwaitDays, daysBetween(etDay(r.created_at), today))
+      // Waiting since it ARRIVED (received_at, Remi 2026-12-14), not since the guest wrote it: an Airbnb review lands
+      // ~13 days after it is written, and nobody could answer it before then.
+      oldestAwaitDays = Math.max(oldestAwaitDays, daysBetween(etDay(r.received_at || r.created_at), today))
       awaitByUnit[lid] = (awaitByUnit[lid] || 0) + 1
       awaitByBuilding[li.building] = (awaitByBuilding[li.building] || 0) + 1
       awaitByOwner[li.ownerId] = (awaitByOwner[li.ownerId] || 0) + 1

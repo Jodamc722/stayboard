@@ -72,14 +72,14 @@ async function build(money = false): Promise<Fact[]> {
   // the same order as before. A read that is not needed (the review extras when the week's review
   // read failed) is simply not used.
   const d30 = new Date(Date.now() - 30 * 86400000).toISOString(), d7 = new Date(Date.now() - 7 * 86400000).toISOString()
-  const newestOf = (ch: string) => Promise.resolve(sb.from('guesty_reviews').select('created_at').ilike('channel', ch + '%').order('created_at', { ascending: false }).limit(1)).then(r => r, () => ({ data: null as any }))
+  const newestOf = (ch: string) => Promise.resolve(sb.from('guesty_reviews').select('received_at').ilike('channel', ch + '%').not('received_at', 'is', null).order('received_at', { ascending: false }).limit(1)).then(r => r, () => ({ data: null as any }))
   const [facts, w3, w7, gl, rv, r30Read, newestAirbnb, newestVrbo, teamRead] = await Promise.all([
     opsFacts(money).catch(() => [] as Fact[]),
     welcomeRate(sb, addDays(today, -3), addDays(today, -1)).catch(() => null),
     welcomeRate(sb, addDays(today, -7), addDays(today, -1)).catch(() => null),
     sb.from('glitches').select('created_at,closed_at,closed_at_estimated').gte('closed_at', d30).limit(2000),
-    sb.from('guesty_reviews').select('rating').eq('excluded_from_score', false).is('removed_at', null).gte('created_at', d7).limit(2000),
-    Promise.resolve(sb.from('guesty_reviews').select('rating').eq('excluded_from_score', false).is('removed_at', null).gte('created_at', d30).limit(5000)).then(r => r, () => ({ data: null as any })),
+    sb.from('guesty_reviews').select('rating').eq('excluded_from_score', false).is('removed_at', null).gte('received_at', d7).limit(2000),
+    Promise.resolve(sb.from('guesty_reviews').select('rating').eq('excluded_from_score', false).is('removed_at', null).gte('received_at', d30).limit(5000)).then(r => r, () => ({ data: null as any })),
     newestOf('Airbnb'), newestOf('Vrbo'),
     pageRows<any>((a, b) => sb.from('breezeway_tasks_sync').select('id,name,type_department,assignees,finished_at')
       .gte('finished_at', d7).order('id').range(a, b), 6).then(r => r, () => null),
@@ -103,7 +103,9 @@ async function build(money = false): Promise<Fact[]> {
 
   // ── REVIEWS (2026-10-09: "more up-to-date review scores, average review scores for the last 7 days").
   // The 7-day average always shows, next to the 30-day one, so a quiet week of five 5★ reviews never
-  // reads as the whole story. And when a channel goes SILENT — Guesty stops delivering its reviews,
+  // reads as the whole story. WINDOWS ARE BY ARRIVAL (received_at, Remi 2026-12-14): created_at is the day the guest
+  // wrote it, and Airbnb holds reviews up to 14 days, so a created_at window missed most of the week's Airbnb reviews and
+  // the silent check below fired almost every day. And when a channel goes SILENT — Guesty stops delivering its reviews,
   // as Airbnb did Oct 4 and in August — the board says so instead of averaging what did arrive.
   if (!rv.error) {
     const stars = ((rv.data || []) as any[]).map(r => ratingToStars(Number(r.rating))).filter((s): s is number => s != null)
@@ -113,7 +115,7 @@ async function build(money = false): Promise<Fact[]> {
     const tone = (v: number) => v >= 4.7 ? 'emerald' : v >= 4.4 ? 'sky' : 'amber'
     const silent: string[] = []
     for (const [ch, days, nd] of [['Airbnb', 3, newestAirbnb.data], ['Vrbo', 14, newestVrbo.data]] as [string, number, any[] | null][]) {
-      const newest = nd && nd[0] ? String((nd[0] as any).created_at) : ''
+      const newest = nd && nd[0] ? String((nd[0] as any).received_at) : ''
       if (newest && Date.now() - Date.parse(newest) > days * 86400000) silent.push(ch + ' since ' + md(newest))
     }
     const sil = silent.length ? ' · no ' + silent.join(', no ') + ' (Guesty isn’t sending them)' : ''
@@ -181,7 +183,7 @@ async function notes(facts: Fact[]): Promise<{ highlights: Note[]; lowlights: No
   // The week's reviews, by unit: five-star wins and anything three stars or under.
   try {
     const sb = supabaseAdmin()
-    const { data } = await sb.from('guesty_reviews').select('listing_id,rating,channel').eq('excluded_from_score', false).is('removed_at', null).gte('created_at', new Date(Date.now() - 7 * 86400000).toISOString()).limit(1000)
+    const { data } = await sb.from('guesty_reviews').select('listing_id,rating,channel').eq('excluded_from_score', false).is('removed_at', null).gte('received_at', new Date(Date.now() - 7 * 86400000).toISOString()).limit(1000)
     const rows = ((data || []) as any[]).map(r => ({ l: String(r.listing_id || ''), s: ratingToStars(Number(r.rating)) })).filter(r => r.s != null) as { l: string; s: number }[]
     const ids = Array.from(new Set(rows.map(r => r.l).filter(Boolean)))
     const name: Record<string, string> = {}
