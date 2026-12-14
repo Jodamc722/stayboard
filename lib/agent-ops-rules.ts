@@ -125,6 +125,16 @@ export function luUnitAddress(addr: Record<string, any> | null | undefined, unit
   if (old === unit && full.includes(at(unit))) return { ok: true, address: null, before: full, after: full }
   const find = at(old)
   const n = full.split(find).length - 1
+  // REMOVE when apt and full disagree (Eve/Lola 12-14, Capri 101/102: apt "Capri 102", full "… Capri 115, …"): the
+  // copied unit sits between the street and the first comma. Only for removal, and only a short unit-like piece.
+  if (n !== 1 && unit === '' && full.startsWith(street + ' ')) {
+    const rest = full.slice(street.length + 1), c = rest.indexOf(',')
+    const piece = c > 0 ? rest.slice(0, c).trim() : ''
+    if (piece && piece.length <= 24 && /^[A-Za-z0-9#][A-Za-z0-9 #-]*$/.test(piece) && /\d/.test(piece)) {
+      const next = street + rest.slice(c)
+      return { ok: true, address: { ...addr, apt: '', full: next }, before: full, after: next }
+    }
+  }
   if (n !== 1) return { ok: false, error: `the full address is not "${street}${old ? ' ' + old : ''}, …" exactly once; fix it by hand` }
   const next = full.replace(find, at(unit))
   return { ok: true, address: { ...addr, apt: unit, full: next }, before: full, after: next }
