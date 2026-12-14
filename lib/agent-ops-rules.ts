@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -25,6 +25,7 @@ export type CleanArgs =
   | { op: 'onboard_link_listing'; code: string; listingId: string; unit: string; replace: boolean }
   | { op: 'guesty_listing_update' } & LuArgs
   | { op: 'guesty_listing_photos_reorder' } & PrArgs
+  | { op: 'training_sync' } & TsArgs
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
  *  Breezeway imports it, no channels, no price, and the calendar is closed from today to blockUntil so nothing can
@@ -420,6 +421,10 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       const r = cleanLu(o)
       return r.ok ? { ok: true, args: { op, ...r.args } } : r
     }
+    case 'training_sync': {
+      const r = cleanTs(o)
+      return r.ok ? { ok: true, args: { op, ...r.args } } : r
+    }
     case 'guesty_listing_photos_reorder': {
       const r = cleanPr(o)
       return r.ok ? { ok: true, args: { op, ...r.args } } : r
@@ -460,23 +465,166 @@ export function bzDateRefusal(scheduledDate: string, today: string): string | nu
 /** "Due by Dec 15" line for the description when a due date is given (Breezeway has no due field on create). */
 export const dueLine = (d: string) => { const [y, m, dd] = d.split('-').map(Number); return 'Due by ' + new Date(Date.UTC(y, m - 1, dd, 12)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) }
 
+// TRAINING SYNC (Tess, the trainer; Jon 2026-12-14: agent training "should live in Lighthouse" instead of an email).
+// Tess's thread is SELECT-only and holds no keys, so her weekly tests, playbooks, misses, rules, daily log line and
+// weekly report reach Lighthouse as one agent_ops row that upserts into six tables (migration 225). Internal text
+// only: no deletes (a miss is closed with resolved_at, a rule with active false), and the text may carry no codes,
+// money, phone numbers, emails or links (refused, never masked, so nothing half-cleaned is stored).
+export type TsPlaybook = { agent: string; name: string; job: string; thread_id: string | null; body_md: string }
+export type TsResult = { week: string; agent: string; q_no: number; question: string; grade: 'pass' | 'partial' | 'miss'; note: string }
+export type TsMiss = { key: string; agent: string; at: string; what: string; instead: string; source: 'test' | 'jon' | 'peer' | 'self'; resolved_at: string | null }
+export type TsRule = { key: string; at: string; rule: string; test_no: number | null; source_text: string; active: boolean }
+export type TsLog = { day: string; line: string; numbers: Record<string, number> }
+export type TsReport = { week: string; summary: string; body_md: string }
+export type TsArgs = { playbooks: TsPlaybook[]; results: TsResult[]; misses: TsMiss[]; rules: TsRule[]; log: TsLog[]; report: TsReport | null }
+export const TS_LIMITS = { playbooks: 40, results: 400, misses: 150, rules: 150, log: 31, body: 20000, short: 500 }
+const TS_AGENT = /^[a-z][a-z0-9_-]{1,30}$/
+const TS_KEY = /^[A-Za-z0-9_.:-]{1,80}$/
+/** Why this text may not be stored, or null. Refuses anything code-like near a door word, money, phone numbers,
+ *  emails and links (links carry tokens; playbooks name files by path instead). */
+export function tsTextRefusal(t: string): string | null {
+  if (/\b\d{4,8}\s*#/.test(t) || /\b(?:door|codes?|c[oó]digos?|clave|pin|lock(?:box)?|gate|keypad|combo|entry|wi-?fi|alarm|passcode|password)\b[^.;\n]{0,30}\b\d{3,8}\b/i.test(t)) return 'looks like a door or Wi-Fi code'
+  if (/[$€£]\s?\d|\b\d[\d,.]*\s?(?:usd|dollars)\b/i.test(t)) return 'contains a money amount'
+  if (/(?:\+?1[\s.-]?)?\(?\b\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/.test(t)) return 'contains a phone number'
+  if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(t)) return 'contains an email address'
+  if (/https?:\/\//i.test(t)) return 'contains a link'
+  return null
+}
+export function cleanTs(o: any): { ok: true; args: TsArgs } | { ok: false; error: string } {
+  const arr = (x: any) => (Array.isArray(x) ? x : x == null ? [] : null)
+  const txt = (x: any, max: number, what: string, req = true): string | { error: string } => {
+    const v = s(x)
+    if (!v && req) return { error: `${what} is empty` }
+    if (v.length > max) return { error: `${what} is over ${max} characters` }
+    const r = v ? tsTextRefusal(v) : null
+    return r ? { error: `${what} ${r}` } : v
+  }
+  const E = (x: any): x is { error: string } => typeof x === 'object' && x && 'error' in x
+  const parts: Record<string, any[] | null> = { playbooks: arr(o?.playbooks), results: arr(o?.results), misses: arr(o?.misses), rules: arr(o?.rules), log: arr(o?.log) }
+  for (const [k, v] of Object.entries(parts)) {
+    if (v === null) return { ok: false, error: `${k} must be a list` }
+    if (v.length > (TS_LIMITS as any)[k]) return { ok: false, error: `${k}: at most ${(TS_LIMITS as any)[k]} per row` }
+  }
+  const out: TsArgs = { playbooks: [], results: [], misses: [], rules: [], log: [], report: null }
+  for (let i = 0; i < (parts.playbooks as any[]).length; i++) {
+    const x = (parts.playbooks as any[])[i]
+    const agent = s(x?.agent).toLowerCase(), name = txt(x?.name, 40, `playbooks[${i}].name`), job = txt(x?.job, 80, `playbooks[${i}].job`), body = txt(x?.body_md, TS_LIMITS.body, `playbooks[${i}].body_md`)
+    if (!TS_AGENT.test(agent)) return { ok: false, error: `playbooks[${i}].agent must be a short lowercase key` }
+    for (const v of [name, job, body]) if (E(v)) return { ok: false, error: v.error }
+    const tid = s(x?.thread_id)
+    if (tid && !APPROVAL_REF.test(tid)) return { ok: false, error: `playbooks[${i}].thread_id must be a cmsg_ id` }
+    out.playbooks.push({ agent, name: name as string, job: job as string, thread_id: tid || null, body_md: body as string })
+  }
+  for (let i = 0; i < (parts.results as any[]).length; i++) {
+    const x = (parts.results as any[])[i]
+    const agent = s(x?.agent).toLowerCase(), week = s(x?.week), q = Number(x?.q_no), grade = s(x?.grade)
+    const question = txt(x?.question, TS_LIMITS.short, `results[${i}].question`), note = txt(x?.note, 300, `results[${i}].note`, false)
+    if (!TS_AGENT.test(agent) || !YMD.test(week) || !Number.isInteger(q) || q < 1 || q > 50) return { ok: false, error: `results[${i}] needs agent, week (YYYY-MM-DD) and q_no 1-50` }
+    if (!['pass', 'partial', 'miss'].includes(grade)) return { ok: false, error: `results[${i}].grade must be pass, partial or miss` }
+    for (const v of [question, note]) if (E(v)) return { ok: false, error: v.error }
+    out.results.push({ week, agent, q_no: q, question: question as string, grade: grade as TsResult['grade'], note: note as string })
+  }
+  for (let i = 0; i < (parts.misses as any[]).length; i++) {
+    const x = (parts.misses as any[])[i]
+    const key = s(x?.key), agent = s(x?.agent).toLowerCase(), at = s(x?.at), src = s(x?.source) || 'test', res = s(x?.resolved_at)
+    const what = txt(x?.what, 400, `misses[${i}].what`), instead = txt(x?.instead, 400, `misses[${i}].instead`, false)
+    if (!TS_KEY.test(key) || !TS_AGENT.test(agent) || !YMD.test(at)) return { ok: false, error: `misses[${i}] needs key, agent and at (YYYY-MM-DD)` }
+    if (!['test', 'jon', 'peer', 'self'].includes(src)) return { ok: false, error: `misses[${i}].source must be test, jon, peer or self` }
+    if (res && !YMD.test(res)) return { ok: false, error: `misses[${i}].resolved_at must be YYYY-MM-DD` }
+    for (const v of [what, instead]) if (E(v)) return { ok: false, error: v.error }
+    out.misses.push({ key, agent, at, what: what as string, instead: instead as string, source: src as TsMiss['source'], resolved_at: res || null })
+  }
+  for (let i = 0; i < (parts.rules as any[]).length; i++) {
+    const x = (parts.rules as any[])[i]
+    const key = s(x?.key), at = s(x?.at), tn = x?.test_no == null || x?.test_no === '' ? null : Number(x.test_no)
+    const rule = txt(x?.rule, 400, `rules[${i}].rule`), src = txt(x?.source_text, 400, `rules[${i}].source_text`, false)
+    if (!TS_KEY.test(key) || !YMD.test(at)) return { ok: false, error: `rules[${i}] needs key and at (YYYY-MM-DD)` }
+    if (tn !== null && (!Number.isInteger(tn) || tn < 1 || tn > 500)) return { ok: false, error: `rules[${i}].test_no must be a whole number` }
+    for (const v of [rule, src]) if (E(v)) return { ok: false, error: v.error }
+    out.rules.push({ key, at, rule: rule as string, test_no: tn, source_text: src as string, active: x?.active !== false })
+  }
+  for (let i = 0; i < (parts.log as any[]).length; i++) {
+    const x = (parts.log as any[])[i]
+    const day = s(x?.day), line = txt(x?.line, 600, `log[${i}].line`)
+    if (!YMD.test(day)) return { ok: false, error: `log[${i}].day must be YYYY-MM-DD` }
+    if (E(line)) return { ok: false, error: line.error }
+    const nums: Record<string, number> = {}
+    const n0 = x?.numbers && typeof x.numbers === 'object' && !Array.isArray(x.numbers) ? x.numbers : {}
+    const keys = Object.keys(n0)
+    if (keys.length > 30) return { ok: false, error: `log[${i}].numbers: at most 30` }
+    for (const k of keys) { const v = Number(n0[k]); if (!/^[a-zA-Z][a-zA-Z0-9_]{0,30}$/.test(k) || !Number.isFinite(v)) return { ok: false, error: `log[${i}].numbers.${k.slice(0, 30)} must be a number with a plain name` }; nums[k] = v }
+    out.log.push({ day, line: line as string, numbers: nums })
+  }
+  if (o?.report != null) {
+    const week = s(o.report.week), summary = txt(o.report.summary, 600, 'report.summary'), body = txt(o.report.body_md, TS_LIMITS.body, 'report.body_md', false)
+    if (!YMD.test(week)) return { ok: false, error: 'report.week must be YYYY-MM-DD (the Monday)' }
+    for (const v of [summary, body]) if (E(v)) return { ok: false, error: v.error }
+    if ((summary as string).split(/\s+/).length > 80) return { ok: false, error: 'report.summary is over 80 words' }
+    out.report = { week, summary: summary as string, body_md: body as string }
+  }
+  if (!out.playbooks.length && !out.results.length && !out.misses.length && !out.rules.length && !out.log.length && !out.report) return { ok: false, error: 'nothing to sync' }
+  return { ok: true, args: out }
+}
+
+/** What a STANDING yes may not do (Vic 2026-12-14): it covers results, misses, the log, the report and NEW rule keys.
+ *  A playbook (an agent's instructions), an edit to an existing rule, or switching a rule off needs a per-row yes. */
+export function tsStandingRefusal(a: TsArgs, existingRuleKeys: Iterable<string>): string | null {
+  if (a.playbooks.length) return 'playbook changes need a per-row approval (approved_by + approval_ref), not the standing yes'
+  const have = new Set(existingRuleKeys)
+  const edited = a.rules.find(r => have.has(r.key))
+  if (edited) return `rule "${edited.key}" already exists; editing a rule needs a per-row approval`
+  if (a.rules.some(r => !r.active)) return 'switching a rule off needs a per-row approval'
+  return null
+}
+/** Private words the learning board may never hold (Vic 2026-12-14: /learning is readable by read_all users).
+ *  Built from app_settings brief_hide_people names (each full name and each part of 3+ letters) plus
+ *  app_settings training_private_terms { terms: [...] }. The words live only in the DB, never in code (public repo). */
+export function tsPrivateTerms(hideNames: string[], extra: string[]): string[] {
+  const out = new Set<string>()
+  for (const n of hideNames) {
+    const full = s(n).toLowerCase().replace(/\s+/g, ' ')
+    if (!full) continue
+    out.add(full)
+    for (const part of full.split(' ')) if (part.length >= 3) out.add(part)
+  }
+  for (const t of extra) { const v = s(t).toLowerCase(); if (v.length >= 3) out.add(v) }
+  return Array.from(out)
+}
+const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** Refusal when any text mentions a private term (whole word; "earn-out" also matches "earn out" and "earnout").
+ *  The message never repeats the term. */
+export function tsPrivateRefusal(texts: string[], terms: string[]): string | null {
+  if (!terms.length) return null
+  const res = terms.map(t => new RegExp('(?<![A-Za-z0-9])' + t.split(/[\s-]+/).map(esc).join('[\\s-]?') + '(?![A-Za-z0-9])', 'i'))
+  const i = texts.findIndex(x => res.some(re => re.test(String(x || ''))))
+  return i < 0 ? null : `line ${i + 1} mentions a private name or term; rewrite it without that and queue again`
+}
+
+/** OPS THAT MAY RUN ON A STANDING YES (Jon, once, on a card; app_settings agent_ops_standing {op: {by, ref}}).
+ *  Hard-coded here so a settings edit can never give a Guesty, Slack or Breezeway op a standing approval. */
+export const STANDING_OPS: readonly string[] = ['training_sync']
+export type Standing = Record<string, { by?: string; ref?: string } | undefined>
+
 /** A Jon-approval reference: the id of the message or card where he said yes. */
 export const APPROVAL_REF = /^cmsg_[A-Za-z0-9]{10,}$/
 
 /** May this row run now? Dry rows always may. A live row needs an approver who passes `isApprover` (the superadmin
  *  list, lib/access isSuperadmin), a cmsg_ reference to that yes, and room in this run's live budget.
  *  Security 2026-12-11: approved_by is free text, so it is checked, never trusted. A failed check BLOCKS the row. */
-export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) => boolean = () => false):
-  { run: true } | { run: false; status: 'refused' | 'blocked' | null; reason: string } {
+export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) => boolean = () => false, standing: Standing = {}):
+  { run: true; standing?: { by: string; ref: string } } | { run: false; status: 'refused' | 'blocked' | null; reason: string } {
   if (row.status && row.status !== 'queued') return { run: false, status: null, reason: `status is ${row.status}` }
   if (!(OPS as readonly string[]).includes(row.op)) return { run: false, status: 'refused', reason: `unknown op "${row.op}"` }
   if (row.dry) return { run: true }
+  // A standing yes fills in an empty approval for the allow-listed ops only, and is checked exactly like a per-row one.
+  const st = STANDING_OPS.includes(row.op) && !s(row.approved_by) ? standing[row.op] : undefined
+  if (st) row = { ...row, approved_by: s(st.by), approval_ref: s(st.ref) }
   const who = s(row.approved_by)
   if (!who) return { run: false, status: 'blocked', reason: 'live row with no approved_by' }
   if (!isApprover(who)) return { run: false, status: 'blocked', reason: `approved_by "${who.slice(0, 80)}" is not an approver` }
   if (!APPROVAL_REF.test(s(row.approval_ref))) return { run: false, status: 'blocked', reason: 'live row needs approval_ref = the cmsg_ id of the yes' }
   if (liveSoFar >= MAX_LIVE_PER_RUN) return { run: false, status: null, reason: 'live budget for this run is used; next run' }
-  return { run: true }
+  return st ? { run: true, standing: { by: who, ref: s(row.approval_ref) } } : { run: true }
 }
 
 // SLACK JOIN LIMITS (Security 2026-12-11): never Slack Connect channels, never the GM channel, never channels
