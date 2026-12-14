@@ -777,15 +777,17 @@ function BigTile({ t }: { t: Tile & { jon?: boolean } }) {
   const foot = t.delta ? <div style={line(t.delta.good === true ? EMERALD : t.delta.good === false ? CORAL : MUTED)}>{t.delta.text}</div>
     : t.sub ? <div style={line(MUTED)}>{t.sub}</div> : null
   const num = <div style={{ flexShrink: 0, ...SERIF, fontSize: t.hero ? 132 : 96, lineHeight: 1.02, letterSpacing: '-.02em', color: act ? '#FFD9CF' : INK, whiteSpace: 'nowrap' }} className="tabular-nums">
-    {t.value}{t.unit ? <span style={{ fontSize: t.hero ? 56 : 42, color: MUTED }}>{t.unit.startsWith('/') || t.unit === '%' || t.unit === '★' ? '' : ' '}{t.unit}</span> : null}
+    {t.value}{t.unit ? <span style={{ fontFamily: t.unit === '/' || t.unit.startsWith('/') || t.unit === '%' ? undefined : BODY, fontSize: t.hero ? 56 : 42, color: MUTED }}>{t.unit.startsWith('/') || t.unit === '%' || t.unit === '★' ? '' : ' '}{t.unit}</span> : null}
   </div>
-  return <div style={{ gridColumn: t.hero ? 'span 2' : undefined, minHeight: 0, overflow: 'hidden', borderRadius: 26, border: '1px solid ' + border, borderTop: act ? '7px solid ' + CORAL : '1px solid ' + border, background: act ? 'rgba(240,147,122,.08)' : t.hero ? 'rgba(232,220,196,.1)' : 'rgba(255,255,255,.04)', padding: '16px 22px', display: 'flex', flexDirection: 'column', gap: 2 }}>
+  return <div style={{ gridColumn: t.hero ? 'span 2' : undefined, minHeight: 0, overflow: 'hidden', borderRadius: 26, border: '1px solid ' + border, borderTop: act ? '7px solid ' + CORAL : '1px solid ' + border, background: act ? 'rgba(240,147,122,.08)' : t.hero ? 'rgba(232,220,196,.1)' : 'rgba(255,255,255,.04)', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 2 }}>
     <div style={{ flexShrink: 0, display: 'flex', gap: 10, fontSize: 25, lineHeight: 1.3, fontWeight: 500, color: TEXT, whiteSpace: 'nowrap' }}>
       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{t.label}</span>
       {act ? <span style={{ color: CORAL, fontWeight: 600, flexShrink: 0 }}>· Act now</span> : null}{t.jon ? <span style={{ color: SAND, flexShrink: 0 }}>· only you</span> : null}
     </div>
     {/* the hero is two tiles wide: its change sits beside the number, not under it */}
-    {t.hero ? <div style={{ display: 'flex', alignItems: 'flex-end', gap: 40 }}>{num}<div style={{ paddingBottom: 18, minWidth: 0, fontSize: 25 }}>{foot}</div></div> : num}
+    {t.hero ? <div style={{ display: 'flex', alignItems: 'flex-end', gap: 40 }}>{num}<div style={{ paddingBottom: 18, minWidth: 0, fontSize: 25 }}>{foot}</div></div>
+      : t.side?.length ? <div style={{ display: 'flex', alignItems: 'center', gap: 28 }}>{num}<div style={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>{t.side.map(l => <div key={l} style={line(SOFT)}>{l}</div>)}</div></div>
+      : num}
     {t.bar != null && !foot ? <div style={{ flexShrink: 0, marginTop: 'auto', height: 12, borderRadius: 9, background: TRACK, overflow: 'hidden' }}><div style={{ width: Math.max(0, Math.min(100, t.bar)) + '%', height: '100%', background: SAND }} /></div> : null}
     {!t.hero && foot ? <div style={{ marginTop: 'auto' }}>{foot}</div> : null}
   </div>

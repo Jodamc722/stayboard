@@ -25,6 +25,8 @@ export type Tile = {
   /** Change vs last week: the words and whether it is better (true), worse (false) or level (null). */
   delta?: { text: string; good: boolean | null }
   hero?: boolean
+  /** Short lines beside the number (the check-ins split by market), so long names never get cut. */
+  side?: string[]
   /** Needs action now (Ops watch): coral tile and the words "Act now". */
   act?: boolean
   /** 0 to 100, a thin bar under the number. */
@@ -44,6 +46,10 @@ export type WallIn = {
   units: UnitIn[] | null
   /** The same weekday last week, for the occupancy arrow. */
   unitsLastWeek?: UnitIn[] | null
+  /** Ray's home map (lib/bulletin-saver homeMap, the Big dates base): listing id → the physical homes it covers.
+   *  When set, occupancy counts each home once (a booked Full listing fills its halves) and listings outside the
+   *  base (Botanica, "!" units, 30-day units, homes in launch) are left out, so the % matches Big dates. */
+  covers?: Record<string, string[]> | null
   tomorrow?: UnitIn[] | null
   /** Today's Breezeway tasks (deleted already dropped); null when the Breezeway sync is stale. */
   tasks: TaskIn[] | null
@@ -98,8 +104,10 @@ const marketOfListing = (units: UnitIn[] | null | undefined) => {
   for (const u of units || []) out[u.listing] = u
   return out
 }
-const tasksIn = (tasks: TaskIn[], where: Record<string, UnitIn>, m: WallMarket) =>
-  m === 'All' ? tasks : tasks.filter(t => !!t.listing && where[t.listing]?.market === m)
+/** Rows on homes in the wall's base, in this market. 'All' still drops rows on listings outside the base (Botanica etc). */
+const onHomes = <T extends { listing: string | null }>(rows: T[], where: Record<string, UnitIn>, m: WallMarket) =>
+  rows.filter(t => !!t.listing && !!where[t.listing] && (m === 'All' || where[t.listing].market === m))
+const tasksIn = (tasks: TaskIn[], where: Record<string, UnitIn>, m: WallMarket) => onHomes(tasks, where, m)
 const isDoneTask = (t: { status?: string | null; finished_at?: string | null }) => !!t.finished_at || /finish|complete|approved|closed/i.test(String(t.status || ''))
 
 // ── THE BIG-NUMBER WALL ─────────────────────────────────────────────────────────────────────────────
@@ -107,7 +115,7 @@ export function wallTiles(x: WallIn, m: WallMarket): Tile[] {
   const out: Tile[] = []
   const where = marketOfListing(x.units)
   const units = x.units ? inMarket(x.units, m) : null
-  const occ = (rows: UnitIn[]) => ({ occ: rows.filter(u => u.state === 'occupied').length, all: rows.length })
+  const occ = (rows: UnitIn[]) => homesOcc(rows, x.covers)
 
   if (units && units.length) {
     const o = occ(units)
@@ -116,9 +124,9 @@ export function wallTiles(x: WallIn, m: WallMarket): Tile[] {
     if (p != null) out.push({ key: 'occ', label: 'Homes occupied tonight', value: String(p), unit: '%', hero: true, delta: lw && lw.all ? ptsDelta(p, pct(lw.occ, lw.all), { vs: 'last ' + weekday(x.nowMs) }) : undefined })
     const arr = units.filter(u => u.arrival).length
     const split = m === 'All'
-      ? (['Miami', 'Broward', 'North'] as WallMarket[]).map(k => ({ k, n: units.filter(u => u.arrival && u.market === k).length })).filter(r => r.n > 0).map(r => r.n + ' ' + MARKET_NAME[r.k]).join(' · ')
-      : ''
-    out.push({ key: 'in', label: 'Check-ins today', value: String(arr), sub: split || undefined })
+      ? (['Miami', 'Broward', 'North'] as WallMarket[]).map(k => ({ k, n: units.filter(u => u.arrival && u.market === k).length })).filter(r => r.n > 0).map(r => r.n + ' ' + MARKET_NAME[r.k])
+      : []
+    out.push({ key: 'in', label: 'Check-ins today', value: String(arr), side: split.length ? split : undefined })
     out.push({ key: 'out', label: 'Check-outs today', value: String(units.filter(u => u.departure).length) })
   }
   if (x.tasks) {
@@ -129,7 +137,7 @@ export function wallTiles(x: WallIn, m: WallMarket): Tile[] {
     }
   }
   if (x.reviews) {
-    const rs = m === 'All' ? x.reviews : x.reviews.filter(r => where[r.listing]?.market === m)
+    const rs = onHomes(x.reviews, where, m)
     if (rs.length >= MIN_N) {
       const avg = Math.round((rs.reduce((a, r) => a + r.stars, 0) / rs.length) * 10) / 10
       out.push({ key: 'reviews', label: 'Reviews, last 30 days', value: avg.toFixed(1), unit: '★', sub: rs.length + ' ' + plural(rs.length, 'review') })
@@ -146,11 +154,11 @@ export function wallTiles(x: WallIn, m: WallMarket): Tile[] {
     out.push({ key: 'calls', label: 'Calls answered', value: String(a), unit: '%', sub: 'last 7 days', delta: ptsDelta(a, b) })
   }
   if (x.maint) {
-    const ms = m === 'All' ? x.maint : x.maint.filter(t => !!t.listing && where[t.listing]?.market === m)
+    const ms = onHomes(x.maint, where, m)
     out.push({ key: 'maint', label: 'Maintenance open', value: String(ms.length) })
   }
   if (x.cleanWeek) {
-    const cw = m === 'All' ? x.cleanWeek : x.cleanWeek.filter(r => where[r.listing]?.market === m)
+    const cw = onHomes(x.cleanWeek, where, m)
     const now = cw.filter(r => r.week === 'now'), prev = cw.filter(r => r.week === 'prev')
     if (now.length >= MIN_N) {
       const a = pct(now.filter(r => r.ok).length, now.length)!
@@ -167,6 +175,15 @@ export function wallTiles(x: WallIn, m: WallMarket): Tile[] {
     out.push({ key: 'house', label: 'Homes with guests tonight', value: String(o.occ), sub: 'of ' + o.all + ' homes' })
   }
   return out
+}
+
+/** Homes occupied / homes. With a home map, each physical home counts once and is occupied when any listing covering
+ *  it is; without one, each listing row counts. */
+export function homesOcc(rows: UnitIn[], covers?: Record<string, string[]> | null): { occ: number; all: number } {
+  if (!covers) return { occ: rows.filter(u => u.state === 'occupied').length, all: rows.length }
+  const all = new Set<string>(), occ = new Set<string>()
+  for (const u of rows) for (const h of covers[u.listing] || []) { all.add(h); if (u.state === 'occupied') occ.add(h) }
+  return { occ: occ.size, all: all.size }
 }
 
 // ── OPS WATCH ───────────────────────────────────────────────────────────────────────────────────────
@@ -217,7 +234,7 @@ export function opsTiles(x: WallIn, m: WallMarket): Tile[] {
     out.push({ key: 'missed', label: 'Calls to return', value: String(c.count), sub: c.count && c.oldestMin != null ? 'missed · oldest ' + minText(c.oldestMin).value + ' ' + minText(c.oldestMin).unit + ' ago' : 'missed calls not returned', act: c.count > 0 })
   }
   if (x.maint) {
-    const urgent = (m === 'All' ? x.maint : x.maint.filter(t => !!t.listing && where[t.listing]?.market === m)).filter(t => t.urgent)
+    const urgent = onHomes(x.maint, where, m).filter(t => t.urgent)
     out.push({ key: 'urgent', label: 'Urgent maintenance', value: String(urgent.length), sub: urgent.length ? buildingList(urgent.map(t => bld(t.listing))) || undefined : undefined, act: urgent.length > 0 })
   }
   if (x.glitches) {

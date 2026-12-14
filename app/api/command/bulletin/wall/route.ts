@@ -16,6 +16,8 @@ import { ratingToStars } from '@/lib/optimize-score'
 import { awaitingSet } from '@/lib/response-times'
 import { notCalledBack, type CallRow } from '@/lib/bulletin-live'
 import { isOpenGlitch } from '@/lib/glitch-count'
+import { getSetting } from '@/lib/app-settings'
+import { homeMap, eligibleListing, baseExcludeFrom } from '@/lib/bulletin-saver'
 import { wallTiles, opsTiles, wallMarkets, type WallIn, type UnitIn, type TaskIn, type CleanWeekIn, type WallMarket, type Tile } from '@/lib/saver-wall'
 
 export const dynamic = 'force-dynamic'
@@ -38,7 +40,9 @@ async function build(today: string) {
   const t0 = etStartMs(today)
   const d14 = addDays(today, -14), d60 = addDays(today, -60)
   const unitCols = 'listing_id,market,building_id,state,is_arrival,is_departure'
-  const [uR, lwR, tmR, runsR, tasksR, maintR, wkR, arrR, revR, glR, convR, callsR, todayCallsR, waiting] = await Promise.all([
+  const [lsR, bdSet, uR, lwR, tmR, runsR, tasksR, maintR, wkR, arrR, revR, glR, convR, callsR, todayCallsR, waiting] = await Promise.all([
+    safe(sb.from('guesty_listings').select('id,nickname,building,status').eq('status', 'active').limit(2000), { data: [] }),
+    safe(getSetting<unknown>('big_dates', null), null),
     safe(sb.from('fact_unit_day').select(unitCols).eq('day', today).limit(3000), { data: [] }),
     safe(sb.from('fact_unit_day').select(unitCols).eq('day', addDays(today, -7)).limit(3000), { data: [] }),
     safe(sb.from('fact_unit_day').select(unitCols).eq('day', addDays(today, 1)).limit(3000), { data: [] }),
@@ -55,14 +59,19 @@ async function build(today: string) {
     safe(awaitingSet({ db: sb, now }), null as any),
   ])
 
+  // THE HOME COUNT IS RAY'S (PI review 12-14): the same eligible listings and home map as Big dates, so "homes occupied"
+  // and "% booked" use one base. Botanica (Cloudbeds), "!" units, 30-day units and homes in launch are not on the wall.
+  const hm = homeMap(((lsR.data || []) as any[]).filter(l => eligibleListing(l, baseExcludeFrom(bdSet))).map(l => ({ id: String(l.id), nickname: l.nickname })))
+  const inBase = (u: any) => (hm.covers[String(u.listing_id)] || []).length > 0
   const unit = (u: any): UnitIn => { const b = String(u.building_id || 'unassigned'); return { listing: String(u.listing_id), market: u.market || null, building: buildingLabel(b), state: String(u.state || ''), arrival: !!u.is_arrival, departure: !!u.is_departure } }
-  const units = ((uR.data || []) as any[]).map(unit)
+  const units = ((uR.data || []) as any[]).filter(inBase).map(unit)
   const bzFresh = ((runsR.data || []) as any[]).length > 0
   const x: WallIn = {
     nowMs: now, hourET: hourET(now),
     units: units.length ? units : null,
-    unitsLastWeek: ((lwR.data || []) as any[]).length ? (lwR.data as any[]).map(unit) : null,
-    tomorrow: ((tmR.data || []) as any[]).length ? (tmR.data as any[]).map(unit) : null,
+    unitsLastWeek: ((lwR.data || []) as any[]).length ? (lwR.data as any[]).filter(inBase).map(unit) : null,
+    tomorrow: ((tmR.data || []) as any[]).length ? (tmR.data as any[]).filter(inBase).map(unit) : null,
+    covers: hm.covers,
     tasks: bzFresh ? ((tasksR.data || []) as any[]).filter(t => !isDel(t.status)).map(t => ({ listing: t.reference_property_id ? String(t.reference_property_id) : null, kind: kind(t), status: t.status, finished_at: t.finished_at, assignees: Array.isArray(t.assignees) ? t.assignees.length : 0 })) : null,
     maint: bzFresh ? ((maintR?.rows || []) as any[]).filter(t => !isDel(t.status) && !done(t)).map(t => ({ listing: t.reference_property_id ? String(t.reference_property_id) : null, urgent: String(t.pri || '').toLowerCase() === 'urgent' })) : null,
   }
