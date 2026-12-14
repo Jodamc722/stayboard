@@ -567,8 +567,58 @@ export type TsMiss = { key: string; agent: string; at: string; what: string; ins
 export type TsRule = { key: string; at: string; rule: string; test_no: number | null; source_text: string; active: boolean }
 export type TsLog = { day: string; line: string; numbers: Record<string, number> }
 export type TsReport = { week: string; summary: string; body_md: string }
-export type TsArgs = { playbooks: TsPlaybook[]; results: TsResult[]; misses: TsMiss[]; rules: TsRule[]; log: TsLog[]; report: TsReport | null }
-export const TS_LIMITS = { playbooks: 40, results: 400, misses: 150, rules: 150, log: 31, body: 20000, short: 500 }
+export type TsWork = { key: string; agent: string; kind: WorkKind; what: string; link: string | null; at: string; points: number }
+export type TsArgs = { playbooks: TsPlaybook[]; results: TsResult[]; misses: TsMiss[]; rules: TsRule[]; log: TsLog[]; report: TsReport | null; work: TsWork[] }
+export const TS_LIMITS = { playbooks: 40, results: 400, misses: 150, rules: 150, log: 31, work: 400, body: 20000, short: 500 }
+
+// AGENT WORK LOG (Jon 2026-12-14 scoreboard v2: "track all work completed"; audits, approvals and catches count).
+// Points come from the kind, set here (never from the payload). No allowed link = 0 points ("no link, no points").
+export const WORK_POINTS = {
+  pr: 5, ask_closed: 5, listing: 3, review_reply: 3, bz_task: 3, onboarding: 3, catch: 3,
+  email: 2, audit: 2, peer_review: 2, approved_draft: 2, slack: 1, report: 1, test: 1, other: 1,
+} as const
+export type WorkKind = keyof typeof WORK_POINTS
+export const WORK_KINDS = Object.keys(WORK_POINTS) as WorkKind[]
+export const WORK_WEEK_CAP = 30
+/** The link as stored, or null when it isn't one the board may show. Links that can carry tokens are never kept:
+ *  only these shapes, with any query string dropped. */
+export function workLink(raw: any): string | null {
+  const v = s(raw).replace(/[).,;]+$/, '')
+  if (!v) return null
+  let m: RegExpMatchArray | null
+  if ((m = v.match(/^https:\/\/github\.com\/jodamc722\/stayboard\/(pull|commit|issues)\/([0-9a-f]{1,40})(?:[/?#].*)?$/i))) return `https://github.com/Jodamc722/stayboard/${m[1]}/${m[2]}`
+  if ((m = v.match(/^https:\/\/claude\.ai\/artifact\/([A-Za-z0-9_-]{6,60})(?:[/?#].*)?$/))) return `https://claude.ai/artifact/${m[1]}`
+  if ((m = v.match(/^https:\/\/(?:www\.)?airbnb\.com\/rooms\/(\d{3,25})(?:[/?#].*)?$/))) return `https://www.airbnb.com/rooms/${m[1]}`
+  if ((m = v.match(/^https:\/\/stayhospitality\.slack\.com\/archives\/([CG][A-Z0-9]{6,20})\/(p\d{10,20})(?:[?#].*)?$/))) return `https://stayhospitality.slack.com/archives/${m[1]}/${m[2]}`
+  if ((m = v.match(/^https:\/\/lighthouse-stay\.vercel\.app(\/[A-Za-z0-9/_-]{0,120})?(?:[?#].*)?$/))) return `https://lighthouse-stay.vercel.app${m[1] || '/'}`
+  if (/^\/mnt\/project-files\/[A-Za-z0-9 ._/-]{1,200}$/.test(v) && !v.includes('..')) return v
+  if ((m = v.match(/^agent_ops (\d{1,7}(?:-\d{1,7})?)$/i))) return `agent_ops ${m[1]}`
+  if (/^cmsg_[A-Za-z0-9]{10,80}$/.test(v)) return v
+  return null
+}
+/** FNV-1a of agent|at|what|link: the same logged line always gets the same key, so a re-sync is a no-op. */
+export function workKey(agent: string, at: string, what: string, link: string | null): string {
+  let h1 = 0x811c9dc5, h2 = 0x01000193
+  const t = [agent, at, what.toLowerCase().replace(/\s+/g, ' '), link || ''].join('|')
+  for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619) >>> 0; h2 = Math.imul(h2 ^ c, 2246822519) >>> 0 }
+  return `w:${agent}:${at}:${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`
+}
+/** One "Agent | kind | what | link" line from a work-log file, or why it can't be used. Unknown kinds count as other. */
+export function parseWorkLine(line: string, at: string): { ok: true; row: { agent: string; kind: WorkKind; what: string; link: string | null } } | { ok: false; error: string } | null {
+  const raw = String(line || '').trim()
+  if (!raw || raw.startsWith('#')) return null
+  const parts = raw.split('|').map(x => x.trim())
+  if (parts.length < 3) return { ok: false, error: 'not "Agent | kind | what | link"' }
+  const agent = parts[0].toLowerCase().replace(/[^a-z0-9_-]/g, '')
+  const k = parts[1].toLowerCase().replace(/[\s-]+/g, '_')
+  const kind: WorkKind = (WORK_KINDS as string[]).includes(k) ? (k as WorkKind) : 'other'
+  const linkRaw = parts.length >= 4 ? parts[parts.length - 1] : ''
+  const what = (parts.length >= 4 ? parts.slice(2, -1) : parts.slice(2)).join(' | ').trim()
+  if (!TS_AGENT.test(agent)) return { ok: false, error: 'agent name' }
+  if (!what) return { ok: false, error: 'empty' }
+  if (!YMD.test(at)) return { ok: false, error: 'date' }
+  return { ok: true, row: { agent, kind, what: what.slice(0, 300), link: workLink(linkRaw) } }
+}
 const TS_AGENT = /^[a-z][a-z0-9_-]{1,30}$/
 const TS_KEY = /^[A-Za-z0-9_.:-]{1,80}$/
 /** Why this text may not be stored, or null. Refuses anything code-like near a door word, money, phone numbers,
@@ -591,12 +641,12 @@ export function cleanTs(o: any): { ok: true; args: TsArgs } | { ok: false; error
     return r ? { error: `${what} ${r}` } : v
   }
   const E = (x: any): x is { error: string } => typeof x === 'object' && x && 'error' in x
-  const parts: Record<string, any[] | null> = { playbooks: arr(o?.playbooks), results: arr(o?.results), misses: arr(o?.misses), rules: arr(o?.rules), log: arr(o?.log) }
+  const parts: Record<string, any[] | null> = { playbooks: arr(o?.playbooks), results: arr(o?.results), misses: arr(o?.misses), rules: arr(o?.rules), log: arr(o?.log), work: arr(o?.work) }
   for (const [k, v] of Object.entries(parts)) {
     if (v === null) return { ok: false, error: `${k} must be a list` }
     if (v.length > (TS_LIMITS as any)[k]) return { ok: false, error: `${k}: at most ${(TS_LIMITS as any)[k]} per row` }
   }
-  const out: TsArgs = { playbooks: [], results: [], misses: [], rules: [], log: [], report: null }
+  const out: TsArgs = { playbooks: [], results: [], misses: [], rules: [], log: [], report: null, work: [] }
   for (let i = 0; i < (parts.playbooks as any[]).length; i++) {
     const x = (parts.playbooks as any[])[i]
     const agent = s(x?.agent).toLowerCase(), name = txt(x?.name, 40, `playbooks[${i}].name`), job = txt(x?.job, 80, `playbooks[${i}].job`), body = txt(x?.body_md, TS_LIMITS.body, `playbooks[${i}].body_md`)
@@ -653,7 +703,24 @@ export function cleanTs(o: any): { ok: true; args: TsArgs } | { ok: false; error
     if ((summary as string).split(/\s+/).length > 80) return { ok: false, error: 'report.summary is over 80 words' }
     out.report = { week, summary: summary as string, body_md: body as string }
   }
-  if (!out.playbooks.length && !out.results.length && !out.misses.length && !out.rules.length && !out.log.length && !out.report) return { ok: false, error: 'nothing to sync' }
+  // WORK: kind and points are the server's; a link outside workLink's shapes is refused (the loader script drops it first).
+  const seenWork = new Set<string>()
+  for (let i = 0; i < (parts.work as any[]).length; i++) {
+    const x = (parts.work as any[])[i]
+    const agent = s(x?.agent).toLowerCase(), at = s(x?.at), kind = s(x?.kind).toLowerCase()
+    const what = txt(x?.what, 300, `work[${i}].what`)
+    if (!TS_AGENT.test(agent) || !YMD.test(at)) return { ok: false, error: `work[${i}] needs agent and at (YYYY-MM-DD)` }
+    if (!(WORK_KINDS as string[]).includes(kind)) return { ok: false, error: `work[${i}].kind must be one of ${WORK_KINDS.join(', ')}` }
+    if (E(what)) return { ok: false, error: what.error }
+    const rawLink = s(x?.link)
+    const link = rawLink ? workLink(rawLink) : null
+    if (rawLink && !link) return { ok: false, error: `work[${i}].link is not a kind of link the board may show` }
+    const key = workKey(agent, at, what as string, link)
+    if (seenWork.has(key)) continue
+    seenWork.add(key)
+    out.work.push({ key, agent, kind: kind as WorkKind, what: what as string, link, at, points: link ? WORK_POINTS[kind as WorkKind] : 0 })
+  }
+  if (!out.playbooks.length && !out.results.length && !out.misses.length && !out.rules.length && !out.log.length && !out.report && !out.work.length) return { ok: false, error: 'nothing to sync' }
   return { ok: true, args: out }
 }
 
