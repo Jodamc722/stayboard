@@ -221,6 +221,14 @@
       "schedule": "30 10 * * 1"
     },
     {
+      "path": "/api/cron/eve-quality",
+      "schedule": "45 10 * * 1"
+    },
+    {
+      "path": "/api/cron/eve-expectations",
+      "schedule": "0 11 * * 1"
+    },
+    {
       "path": "/api/cron/talkroute",
       "schedule": "16,46 * * * *"
     },
