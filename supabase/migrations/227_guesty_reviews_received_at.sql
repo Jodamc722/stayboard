@@ -24,7 +24,7 @@ create trigger guesty_reviews_received_at before insert or update on public.gues
 
 -- Backfill (all 4,918 rows carry a well-formed createdAtGuesty on 2026-12-14).
 update public.guesty_reviews
-   set received_at = coalesce(nullif(raw->>'createdAtGuesty', '')::timestamptz, created_at)
+   set received_at = case when raw->>'createdAtGuesty' ~ '^\d{4}-\d{2}-\d{2}T' then (raw->>'createdAtGuesty')::timestamptz else created_at end
  where received_at is null;
 
 create index if not exists guesty_reviews_received_at_idx on public.guesty_reviews (received_at desc);
