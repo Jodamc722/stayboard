@@ -19,7 +19,7 @@ export type CleanArgs =
   | { op: 'garden_status'; room: string; from: string; to: string }
   | { op: 'garden_member'; email: string; gardenRole: string; name: string }
   | { op: 'guidebook_retag'; bookId: string }
-  | { op: 'bz_task'; homeId: number; department: BzDept; name: string; description: string; scheduledDate: string; priority: BzPriority; assigneeIds: number[]; dueDate?: string }
+  | { op: 'bz_task'; homeId: number; department: BzDept; name: string; description: string; scheduledDate: string; priority: BzPriority; assigneeIds: number[]; dueDate?: string; /** the Guesty listing, when the Breezeway home is not known yet (homeId 0): the runner finds it, live if the mirror lacks it */ listingId?: string }
   | { op: 'guesty_listing_create' } & GlArgs
   | { op: 'guesty_listing_set'; listingId: string; patch: GlPatch }
   | { op: 'onboard_link_listing'; code: string; listingId: string; unit: string; replace: boolean }
@@ -435,12 +435,16 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
     case 'bz_task': {
       // One Breezeway task on one home. Text only, no HTML; dates within 60 days; at most 3 assignees by Breezeway id.
       // The runner masks door codes in the name and description before the create (lib/briefs/field-recap noCodes).
-      const homeId = Number(o.homeId ?? o.home_id), name = s(o.name), description = s(o.description)
+      // A NEW UNIT BY ITS GUESTY ID (Jon 12-14, Salato 303 onboarding job): Breezeway imports new Guesty listings on its own
+      // clock and the homes mirror can lag, so a task may name the Guesty listing instead; the runner finds the home.
+      const listingId = s(o.listingId ?? o.guestyListingId)
+      if (listingId && !/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
+      const homeId = o.homeId == null && o.home_id == null && listingId ? 0 : Number(o.homeId ?? o.home_id), name = s(o.name), description = s(o.description)
       const department = s(o.department || 'maintenance').toLowerCase() as BzDept
       const priority = s(o.priority || 'normal').toLowerCase() as BzPriority
       const scheduledDate = s(o.scheduledDate ?? o.scheduled_date), dueDate = s(o.dueDate ?? o.due_date) || undefined
       const ids = Array.isArray(o.assigneeIds ?? o.assignees) ? (o.assigneeIds ?? o.assignees) : (o.assigneeId != null ? [o.assigneeId] : [])
-      if (!Number.isInteger(homeId) || homeId <= 0) return { ok: false, error: 'homeId (a Breezeway home id) is missing or malformed' }
+      if (!Number.isInteger(homeId) || homeId < 0 || (homeId === 0 && !listingId)) return { ok: false, error: 'homeId (a Breezeway home id) or listingId (a Guesty id) is missing or malformed' }
       if ((BZ_DEPTS as readonly string[]).indexOf(department) < 0) return { ok: false, error: `department must be one of ${BZ_DEPTS.join(', ')}` }
       if ((BZ_PRIORITIES as readonly string[]).indexOf(priority) < 0) return { ok: false, error: `priority must be one of ${BZ_PRIORITIES.join(', ')}` }
       if (!name || name.length > 120 || /[<>]/.test(name)) return { ok: false, error: 'name is empty, over 120 characters, or has < >' }
@@ -449,7 +453,7 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (dueDate && (!YMD.test(dueDate) || dueDate < scheduledDate)) return { ok: false, error: 'dueDate must be YYYY-MM-DD on or after scheduledDate' }
       const assigneeIds = ids.map((x: any) => Number(x))
       if (assigneeIds.length > 3 || assigneeIds.some((x: number) => !Number.isInteger(x) || x <= 0)) return { ok: false, error: 'assigneeIds must be up to 3 Breezeway person ids' }
-      return { ok: true, args: { op, homeId, department, name, description, scheduledDate, priority, assigneeIds, ...(dueDate ? { dueDate } : {}) } }
+      return { ok: true, args: { op, homeId, department, name, description, scheduledDate, priority, assigneeIds, ...(dueDate ? { dueDate } : {}), ...(listingId ? { listingId } : {}) } }
     }
     case 'guesty_listing_set': {
       // Jon 2026-12-12: list an onboarding listing (on his calendar), and fix its size/address. Guesty ignored bedrooms

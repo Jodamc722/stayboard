@@ -228,13 +228,35 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
     const no = bzDateRefusal(a.scheduledDate, today)
     if (no) return { status: 'refused', result: { error: no } }
-    const { data: home } = await db.from('breezeway_properties').select('home_id,name,reference_property_id').eq('home_id', a.homeId).maybeSingle()
+    let home: any = null
+    if (a.homeId > 0) home = (await db.from('breezeway_properties').select('home_id,name,reference_property_id').eq('home_id', a.homeId).maybeSingle()).data
+    else if (a.listingId) {
+      // by the Guesty listing: the mirror first, then Breezeway itself (new units arrive there before the mirror refresh)
+      home = ((await db.from('breezeway_properties').select('home_id,name,reference_property_id').eq('reference_property_id', a.listingId).limit(1)).data || [])[0] || null
+      if (!home) {
+        const { bzApi } = await import('@/lib/breezeway')
+        for (let page = 1; page <= 10 && !home; page++) {
+          const r = await bzApi(`/property?limit=100&page=${page}`)
+          if (!r.ok) return { status: 'unknown', result: { error: 'Breezeway did not answer the home lookup (' + r.status + ')' } }
+          const arr: any[] = Array.isArray(r.data) ? r.data : Array.isArray(r.data?.results) ? r.data.results : Array.isArray(r.data?.data) ? r.data.data : []
+          const hit = arr.find(p => String(p?.reference_property_id || '') === a.listingId)
+          if (hit) {
+            home = { home_id: Number(hit.id), name: hit.name || null, reference_property_id: a.listingId }
+            // the mirror learns the new home now, the same row the full sync writes
+            await db.from('breezeway_properties').upsert({ home_id: Number(hit.id), reference_property_id: a.listingId, name: hit.name || null, status: hit.status || null, updated_at: new Date().toISOString() }, { onConflict: 'home_id' }).then(() => {}, () => {})
+          }
+          if (arr.length < 100) break
+        }
+      }
+      if (!home) return { status: 'failed', result: { error: 'Breezeway has no home for this Guesty listing yet (checked live). It usually imports new listings within a day; queue again later.' } }
+      a.homeId = Number(home.home_id)
+    }
     if (!home) return { status: 'failed', result: { error: 'no such Breezeway home in the mirror' } }
     // Door codes never travel into a task through this path (Security): the text must come through the mask unchanged.
     const text = [a.description, a.dueDate ? dueLine(a.dueDate) : '', '— Lighthouse'].filter(Boolean).join('\n\n')
     if (noCodes(a.name) !== a.name || noCodes(a.description) !== a.description) return { status: 'refused', result: { error: 'name or description contains something the code mask hides; fix the text and queue again' } }
     const body: Record<string, any> = { home_id: a.homeId, name: a.name, type_department: a.department, type_priority: a.priority, scheduled_date: a.scheduledDate, description: text, source: 'agent-ops', ...(a.assigneeIds.length ? { assignments: a.assigneeIds } : {}) }
-    if (row.dry) return { status: 'done', result: { dry: true, wouldCreate: { home: (home as any).name, department: a.department, scheduled: a.scheduledDate, priority: a.priority, assignees: a.assigneeIds.length, name: a.name } } }
+    if (row.dry) return { status: 'done', result: { dry: true, wouldCreate: { home: (home as any).name, homeId: a.homeId, department: a.department, scheduled: a.scheduledDate, priority: a.priority, assignees: a.assigneeIds.length, name: a.name } } }
     const { createBreezewayTask } = await import('@/lib/breezeway')
     const r = await createBreezewayTask(body)
     const id = r.ok && r.data?.id != null ? String(r.data.id) : null
