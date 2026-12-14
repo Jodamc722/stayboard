@@ -71,11 +71,12 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
   const base = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
   // THE PRE-CALL BRIEF (Jon, 2026-12-14: "in my email preferably"): an owner's booking carries what is done, what is
   // open and the contract's terms, in this email only (the calendar event is shared with the owner). It lands in the
-  // host's Inbox too (inboxCopy), since a send from their own box otherwise sits in Sent alone.
+  // host's Inbox too (inboxCopy 'insert-only': never the support@ copy, Security PR 368), since a send from their own box
+  // otherwise sits in Sent alone.
   const todayET = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
   const brief = owner ? (() => { try { return preCallBrief(owner, todayET) } catch { return undefined } })() : undefined
   const mail = { title: t.title, guest: name, email, phone, note, day, time, minutes: t.minutes, where: t.where, link: ev.link, place, eventUrl: ev.eventUrl, moved: !!(owner && isCall && owner.call?.eventId), ownerUrl: owner ? base + '/owner-onboarding/' + owner.code : '', brief }
-  await sendGmail({ fromEmail: t.host, to: [t.host], subject: bookedSubject(mail), html: bookedHtml(mail), source: 'booking-link', inboxCopy: !!owner }).catch(() => null)
+  await sendGmail({ fromEmail: t.host, to: [t.host], subject: bookedSubject(mail), html: bookedHtml(mail), source: 'booking-link', ...(owner ? { inboxCopy: 'insert-only' as const } : {}) }).catch(() => null)
   if (owner) {
     // on the owner's onboarding: the call record the desk and their timeline already read
     // the intro call is on the books: the daily intro-call reminder stops (lib/owner-onboard-remind introCallOwed)
