@@ -48,6 +48,14 @@ export function introCc(address: string, sender: string, owner: string, team: st
   const skip = new Set([String(sender || '').toLowerCase(), String(owner || '').toLowerCase()])
   return Array.from(new Set([...team, ...(area ? AREA_SUPERVISORS[area] : [])].map(x => x.toLowerCase()))).filter(x => !skip.has(x))
 }
+/** WHO IS COPIED WHEN A NEW OWNER IS ADDED (Jon, 2026-12-14: "The new owner added should send to our team, Eric, Ryan,
+ *  Nick and Supervisor of the market area"): the onboarding team list, the salespeople, Eric and the area's
+ *  supervisor; never anyone already in To, never the sender. An address outside Miami and Broward adds no supervisor. */
+export function newOwnerCc(address: string, to: string[], sender: string, team: string[] = []): string[] {
+  const area = areaOf(address)
+  const skip = new Set([...to, sender].map(x => String(x || '').trim().toLowerCase()))
+  return Array.from(new Set([...team, ...SALES_TEAM, 'eric@stay-hospitality.com', ...(area ? AREA_SUPERVISORS[area] : [])].map(x => String(x || '').trim().toLowerCase()).filter(Boolean))).filter(x => !skip.has(x))
+}
 /** The welcome email's plain text as simple HTML paragraphs with clickable links (it should read like a person wrote it). */
 export function introHtml(body: string): string {
   const e = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')

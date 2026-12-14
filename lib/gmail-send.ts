@@ -327,7 +327,12 @@ export async function sendGmail(opts: {
   references?: string
   /** Send a message over about 1 MB through Gmail's upload address, which takes up to 35 MB. Asked for by the email review, whose answer carries the original files. */
   largeUpload?: boolean
-}): Promise<{ ok: boolean; error?: string }> {
+  /** ALSO IN THE SENDER'S INBOX (Jon, 2026-12-14: onboarding emails "should also land in my inbox not just sent").
+   *  Gmail files a message you send only under Sent, even with yourself copied. With this, the sent message is put in
+   *  the sender's Inbox, unread (needs the gmail.modify permission: /api/google/auth?scopes=inbox). Without that
+   *  permission, a copy goes to the sender from INBOX_COPY_FROM instead. Best effort: the send's result never changes. */
+  inboxCopy?: boolean
+}): Promise<{ ok: boolean; error?: string; id?: string; inbox?: 'labeled' | 'copied' | 'failed' }> {
   const to = opts.to.map(t => String(t || '').trim()).filter(Boolean)
   const cc = (opts.cc || []).map(t => String(t || '').trim()).filter(Boolean)
   if (!to.length && !cc.length) return { ok: false, error: 'no recipients' }
@@ -359,7 +364,10 @@ export async function sendGmail(opts: {
       // through six cron routes and every future one, which is the kind of wiring that gets
       // forgotten and then quietly lies.
       recordEmail({ source: opts.source || sourceFromSubject(opts.subject), fromEmail: opts.fromEmail, to, cc, subject: opts.subject, ok: true, attachments: (opts.attachments || []).length })
-      return { ok: true }
+      const id = String(((await r.json().catch(() => ({}))) as any)?.id || '')
+      if (!opts.inboxCopy) return { ok: true, id }
+      const inbox = await putInInbox(token, id, opts, to, cc).catch(() => 'failed' as const)
+      return { ok: true, id, inbox }
     }
     const body = await r.text().catch(() => '')
     // Two very different 403s: scope missing on the TOKEN vs Gmail API disabled on the PROJECT.
@@ -381,6 +389,23 @@ export async function sendGmail(opts: {
     recordEmail({ source: opts.source || sourceFromSubject(opts.subject), fromEmail: opts.fromEmail, to, cc, subject: opts.subject, ok: false, error: err })
     return { ok: false, error: err }
   }
+}
+
+/** The mailbox that sends the inbox copy when the sender's own connection cannot label its sent message. */
+export const INBOX_COPY_FROM = 'support@stay-hospitality.com'
+async function putInInbox(token: string, id: string, opts: { fromEmail: string; subject: string; html: string; attachments?: GmailAttachment[]; source?: string }, to: string[], cc: string[]): Promise<'labeled' | 'copied' | 'failed'> {
+  if (id) {
+    const m = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/' + encodeURIComponent(id) + '/modify', {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ addLabelIds: ['INBOX', 'UNREAD'] }), cache: 'no-store',
+    }).catch(() => null)
+    if (m?.ok) return 'labeled'
+  }
+  if (opts.fromEmail.toLowerCase() === INBOX_COPY_FROM) return 'failed'
+  const e = (t: string) => String(t || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c])
+  const note = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#6b7280;border-bottom:1px solid #e5e7eb;padding:0 0 8px;margin:0 0 12px">Your copy. Lighthouse sent this from your mailbox to ${e(to.join(', '))}${cc.length ? ', copying ' + e(cc.join(', ')) : ''}. Reply from the message in Sent to keep everyone on it.</div>`
+  const c = await sendGmail({ fromEmail: INBOX_COPY_FROM, to: [opts.fromEmail], subject: 'Your copy: ' + opts.subject, html: note + opts.html, attachments: opts.attachments, source: (opts.source || 'mail') + '-copy' }).catch(() => ({ ok: false }))
+  return c.ok ? 'copied' : 'failed'
 }
 
 // ── COMPAT EXPORTS for the desk's "Add to drafts" button + the support-draft watch (built in a
