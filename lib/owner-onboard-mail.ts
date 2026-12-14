@@ -151,7 +151,14 @@ export async function sendNewOwnerNote(r: OORecord, origin: string, by: string):
     cta: { label: 'Open the owner in Lighthouse', url: link },
     footer: 'Sent by Lighthouse for Stay Hospitality · Owner onboarding',
   })
-  const res = await sendOnboardingMail({ to, cc, subject: `New owner added: ${owner}${w.subject ? ' · ' + w.subject : ''}`, html, attachments: await agreementFile(r) })
+  // The signed agreement (fees, terms) goes only to company mailboxes; anyone copied at an outside address gets the same
+  // note without the file (Security, PR 363). It is in Lighthouse behind the button either way.
+  const inside = (e: string) => /@stay-hospitality\.com$/i.test(e)
+  const subject = `New owner added: ${owner}${w.subject ? ' · ' + w.subject : ''}`
+  const files = await agreementFile(r)
+  const outside = files.length ? cc.filter(e => !inside(e)) : []
+  const res = await sendOnboardingMail({ to, cc: cc.filter(e => !outside.includes(e)), subject, html, attachments: files })
+  if (res.ok && outside.length) await sendOnboardingMail({ to: outside, subject, html }).catch(() => null)
   return { ok: res.ok, error: res.error, to, cc }
 }
 

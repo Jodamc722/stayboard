@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
   // the hourly run can turn their starred mail into cards. Nothing is sent, starred, labelled or archived with it.
   const wantMail = !wantRead && sp.get('scopes') === 'mail'
   // ?scopes=inbox — onboarding emails also land in the sender's Inbox (Jon, 2026-12-14). Own account only: adds
-  // gmail.modify, used only to put a message Lighthouse just sent into Inbox (lib/gmail-send putInInbox).
+  // the write-only gmail.insert, used only to file a copy of a message Lighthouse just sent in Inbox (lib/gmail-send putInInbox).
   const wantInbox = !wantRead && !wantMail && sp.get('scopes') === 'inbox'
   const host = req.headers.get('host') || ''
   const redirect = 'https://' + host + '/api/google/callback'
@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
     + '?client_id=' + encodeURIComponent(clientId)
     + '&redirect_uri=' + encodeURIComponent(redirect)
     + '&response_type=code'
-    + '&scope=' + encodeURIComponent('openid email https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy' + (wantRead ? ' ' + GOOGLE_READ_SCOPES.join(' ') : '') + (wantMail ? ' https://www.googleapis.com/auth/gmail.readonly' : '') + (wantInbox ? ' https://www.googleapis.com/auth/gmail.modify' : ''))
+    + '&scope=' + encodeURIComponent('openid email https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy' + (wantRead ? ' ' + GOOGLE_READ_SCOPES.join(' ') : '') + (wantMail ? ' https://www.googleapis.com/auth/gmail.readonly' : '') + (wantInbox ? ' https://www.googleapis.com/auth/gmail.insert' : ''))
     + '&access_type=offline'
     + '&prompt=consent'
   if (wantRead || wantMail || wantInbox) url += '&include_granted_scopes=true'
