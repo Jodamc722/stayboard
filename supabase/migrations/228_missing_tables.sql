@@ -70,4 +70,6 @@ create table if not exists area_facts (
 alter table area_facts enable row level security;
 comment on table area_facts is 'Measured walk/drive times from a spot to the places guests book South Florida for, with staff edits. Read by the listing copywriter (lib/local-area).';
 
+revoke all on public.eve_said, public.eve_reminders, public.area_facts from anon, authenticated;
+
 notify pgrst, 'reload schema';
