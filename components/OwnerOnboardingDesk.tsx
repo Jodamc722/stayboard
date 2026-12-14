@@ -7,11 +7,11 @@
 import { BookingLinksAdmin, OwnerBookingLinks } from '@/components/BookingLinksAdmin'
 import { remindState, REMIND_LABEL } from '@/lib/owner-onboard-remind'
 import { AddressInput } from './AddressInput'
-import { readRow, chipOf, chipCounts, pendingOf, type Chip, type Read, type Pending, type Brief } from '@/lib/owner-onboard-next'
+import { readRow, chipCounts, inChip, byLive, pendingOf, type Chip, type Read, type Pending } from '@/lib/owner-onboard-next'
 import { unitListing, matchUnits, type UnitMatch } from '@/lib/owner-onboard-listings'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Plus, Loader2, Copy, Check, Mail, Phone, MessageSquare, ExternalLink, FileUp, Download, Send, Lock, Printer, Search, Archive, Clock, ChevronDown } from 'lucide-react'
-import { OO_STEPS, OO_BEDS, OO_APPLIANCES, OO_APPLIANCE_LABEL, DEFAULT_GM, DEFAULT_SALES, DEFAULT_HOME, OO_DECISIONS, stockOf, orderTierLabel, linenLines, introEmail, withPhone, stepLabel, daysToLive, liveLabel, liveIn, feeLabel, byLiveDate, DEFAULT_FEE, type OOIndexRow, type OOItem, type OOStepStatus, type OOHome, type OOTrack } from '@/lib/owner-onboard'
+import { OO_STEPS, OO_BEDS, OO_APPLIANCES, OO_APPLIANCE_LABEL, DEFAULT_GM, DEFAULT_SALES, DEFAULT_HOME, OO_DECISIONS, stockOf, orderTierLabel, linenLines, introEmail, withPhone, stepLabel, daysToLive, liveLabel, liveIn, feeLabel, DEFAULT_FEE, type OOIndexRow, type OOItem, type OOStepStatus, type OOHome, type OOTrack } from '@/lib/owner-onboard'
 
 type Any = any
 const lab = 'text-[10.5px] uppercase tracking-[0.16em] text-muted font-semibold'
@@ -59,35 +59,31 @@ function copyText(t: string, done: () => void) {
   const fb = () => { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand('copy') } catch { /* */ } a.remove(); done() }
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(t).then(done).catch(fb); else fb()
 }
-/* WHAT'S PENDING ON HOVER (Jon, 2026-12-10: "I should be able to hover over name and see whats pending"). Hover or
-   keyboard focus shows it; a tap pins it (phones). Fixed-position so the table's scroll box doesn't clip it. Read-only. */
-function OwnerPendingName({ name, p, open, onToggle }: { name: string; p: Pending; open: boolean; onToggle: () => void }) {
-  const ref = useRef<HTMLButtonElement>(null)
-  const [hover, setHover] = useState(false)
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
-  const show = hover || open
-  useEffect(() => {
-    if (!show || !ref.current) return
-    const r = ref.current.getBoundingClientRect()
-    setPos({ top: Math.min(r.bottom + 6, window.innerHeight - 40), left: Math.max(8, Math.min(r.left, window.innerWidth - 300)) })
-  }, [show])
+/* THE OVERVIEW ON HOVER (Jon 12-10 "hover over name and see whats pending"; 12-14 "an overview of what's completed and
+   some notes ... clean cut"). Hovering a row (or focusing / tapping the name on a phone) shows one short card: live
+   date, what's done, what's open, the next step and the team notes. Fixed-position so the table's scroll box doesn't
+   clip it. Read-only, team-only page. */
+function RowOverview({ x, p, at, onEnter, onClose }: { x: Read; p: Pending; at: { top: number; bottom: number; left: number }; onEnter: () => void; onClose: () => void }) {
+  const r = x.row as Any
+  const W = 340
+  const notes = String(r.notes || '').trim()
+  const below = typeof window === 'undefined' || at.bottom + 260 < window.innerHeight
+  const style = { position: 'fixed' as const, left: Math.max(8, Math.min(at.left, (typeof window === 'undefined' ? 1200 : window.innerWidth) - W - 8)), ...(below ? { top: at.bottom + 4 } : { bottom: (typeof window === 'undefined' ? 0 : window.innerHeight) - at.top + 4 }) }
+  const live = r.liveSince ? 'Live since ' + liveLabel(r.liveSince) : r.liveDate ? 'Live ' + liveLabel(r.liveDate) + (daysToLive(r.liveDate) != null ? ' · ' + liveIn(daysToLive(r.liveDate) as number) : '') : 'No live date set'
   return (
-    <span className="inline-block">
-      <button ref={ref} type="button" aria-expanded={show} onClick={e => { e.stopPropagation(); onToggle() }}
-        onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} onFocus={() => setHover(true)} onBlur={() => setHover(false)}
-        className="text-left font-semibold text-ink underline decoration-dotted decoration-line underline-offset-4 hover:decoration-ink">{name}</button>
-      {show && pos ? (
-        <span role="tooltip" onClick={e => e.stopPropagation()} style={{ position: 'fixed', top: pos.top, left: pos.left }}
-          className="z-50 block w-[288px] rounded-xl border border-line bg-white p-3 shadow-soft text-left font-normal cursor-default">
-          <span className="block text-[11px] uppercase tracking-[0.12em] text-muted font-semibold mb-1.5">{p.open.length ? 'Pending' : 'Nothing pending'}</span>
-          {p.open.map(i => (
-            <span key={i.label} className="flex items-baseline justify-between gap-3 py-0.5 text-[12.5px]"><span className="text-ink">{i.label}</span><span className="text-muted text-right">{i.state}</span></span>
-          ))}
-          {p.reminder ? <span className="block mt-1.5 pt-1.5 border-t border-line text-[12px] text-muted">{p.reminder}</span> : null}
-          {p.done ? <span className="block mt-1 text-[11.5px] text-emerald-700">{p.done} done</span> : null}
-        </span>
+    <div role="tooltip" onClick={e => e.stopPropagation()} onMouseEnter={onEnter} onMouseLeave={onClose} style={{ ...style, width: W }}
+      className="z-50 rounded-xl border border-line bg-white p-3.5 shadow-soft text-left cursor-default">
+      <p className="text-[13px] font-semibold text-ink truncate">{r.ownerName || '—'}</p>
+      <p className="text-[12px] text-muted mt-0.5">{live}</p>
+      {p.doneLabels.length ? <p className="mt-2.5 text-[12px] leading-snug text-emerald-800"><span className="font-semibold">Done</span> · {p.doneLabels.join(', ')}</p> : null}
+      {p.open.length ? (
+        <div className="mt-2"><p className="text-[12px] font-semibold text-ink">Open</p>
+          <ul className="mt-0.5 space-y-0.5">{p.open.map(i => <li key={i.label} className="flex justify-between gap-3 text-[12px]"><span className="text-ink">{i.label}</span><span className="text-muted text-right">{i.state}</span></li>)}</ul>
+        </div>
       ) : null}
-    </span>
+      {x.next.text && x.next.text !== 'Done' ? <p className="mt-2 text-[12px] text-ink"><span className="font-semibold">Next</span> · {x.next.text}</p> : null}
+      {notes ? <p className="mt-2 pt-2 border-t border-line text-[12px] leading-snug text-ink/80 line-clamp-3"><span className="font-semibold text-muted">Notes</span> · {notes}</p> : null}
+    </div>
   )
 }
 
@@ -747,17 +743,19 @@ export function OwnerOnboardingDesk() {
   const [q, setQ] = useState('')
   const [showArch, setShowArch] = useState(false)
   // FILTER CHIPS (revamp PR 4): Needs us (default) · Waiting on owner · Live · All.
-  const [chip, setChip] = useState<Chip>('us')
+  const [chip, setChip] = useState<Chip>('open')
   const [bookOpen, setBookOpen] = useState(false)
   const [peek, setPeek] = useState<string | null>(null)   // tapped owner name (mobile): its pending card stays open
-  const [sum, setSum] = useState<{ text: string; at: string; ai?: boolean; brief?: Brief } | null>(null)
-  useEffect(() => { fetch('/api/owner-onboarding/summary').then(r => r.json()).then(j => { if (j?.ok && j.text) setSum({ text: j.text, at: j.at, ai: !!j.ai, brief: j.brief }) }).catch(() => { /* the list never waits on it */ }) }, [])
+  const [sum, setSum] = useState<{ text: string; at: string } | null>(null)
+  useEffect(() => { fetch('/api/owner-onboarding/summary').then(r => r.json()).then(j => { if (j?.ok && j.text) setSum({ text: j.text, at: j.at }) }).catch(() => { /* the list never waits on it */ }) }, [])
+  const [hov, setHov] = useState<{ code: string; at: { top: number; bottom: number; left: number } } | null>(null)
+  const hovT = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const hoverRow = (code: string, el: HTMLElement | null) => { if (hovT.current) clearTimeout(hovT.current); if (!el) { hovT.current = setTimeout(() => setHov(null), 120); return } hovT.current = setTimeout(() => { const r = el.getBoundingClientRect(); setHov({ code, at: { top: r.top, bottom: r.bottom, left: r.left + 12 } }) }, 250) }
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [made, setMade] = useState<Any>(null)
   const [f, setF] = useState<Any>({ owners: [], ownerName: '', ownerEmail: '', ownerPhone: '', property: '', listingId: '', unitLabel: '', from: 'gm', greeting: '', gm: { ...DEFAULT_GM }, sales: { ...DEFAULT_SALES }, askSupplies: true, askLinen: true, askPayout: true, prefill: false, home: { ...DEFAULT_HOME }, teamNotes: '', liveDate: '', noLive: false, fee: '', noAgree: false, llc: '', address: '', terms: '' })
-  const [sort, setSort] = useState<'live' | 'updated'>('live')
   const agree = useRef<HTMLInputElement>(null)
   const [agreeFile, setAgreeFile] = useState<File | null>(null)
   const load = () => fetch('/api/owner-onboarding', { cache: 'no-store' }).then(r => r.json()).then(d => setLinks(d?.ok ? d.links : [])).catch(() => setLinks([]))
@@ -799,9 +797,12 @@ export function OwnerOnboardingDesk() {
   const nowMs = Date.now()
   const reads: Read[] = inScope.map(l => readRow(l as Any, todayYmd, nowMs))
   const counts = chipCounts(reads)
-  const shown0 = reads.filter(x => chip === 'all' || chipOf(x) === chip)
-  const shown = sort === 'live' ? [...shown0].sort((a, b) => byLiveDate(a.row as Any, b.row as Any)) : shown0
-  const CHIPS: { key: Chip; label: string }[] = [{ key: 'us', label: 'Needs us' }, { key: 'owner', label: 'Waiting on owner' }, { key: 'live', label: 'Live' }, { key: 'all', label: 'All' }]
+  // ALWAYS BY LIVE DATE (Jon 12-14); Completed is its own filter, never in the default Open view. Archived rows show
+  // only with the Archived box ticked, after the rest.
+  const shown = [...reads.filter(x => inChip(x, chip) || (showArch && x.status.key === 'archived'))].sort((a, b) => Number(a.status.key === 'archived') - Number(b.status.key === 'archived') || byLive(a, b, chip === 'done'))
+  const CHIPS: { key: Chip; label: string }[] = [{ key: 'open', label: 'Open' }, { key: 'us', label: 'Needs us' }, { key: 'owner', label: 'Waiting on owner' }, { key: 'live', label: 'Live, finishing up' }, { key: 'done', label: 'Completed' }]
+  const hovX = hov ? shown.find(x => x.row.code === hov.code) : undefined
+  const peekX = peek ? shown.find(x => x.row.code === peek) : undefined
   const toneOf = (k: string) => (k === 'late' ? 'text-red-700 font-semibold' : k === 'live' ? 'text-emerald-700' : k === 'waiting' ? 'text-[#8C6D3A]' : 'text-muted')
   const P = (k: 'gm' | 'sales', key: string, label: string) => <label className="block"><span className={lab}>{label}</span><input value={f[k][key]} onChange={e => setF({ ...f, [k]: { ...f[k], [key]: e.target.value } })} className={field} /></label>
 
@@ -889,25 +890,24 @@ export function OwnerOnboardingDesk() {
       ) : null}
 
       {/* THE SUMMARY ON TOP (revamp PR 4): 2-3 sentences from the same rules as the list, number-guarded, 10 min cache. */}
-      {sum ? <OnboardBrief text={sum.text} at={sum.at} ai={!!sum.ai} brief={sum.brief} /> : null}
+      {sum ? <p className="mb-4 rounded-2xl border border-line bg-app px-4 py-3 text-[13.5px] text-ink leading-relaxed">{sum.text}</p> : null}
       <section className="rounded-2xl border border-line bg-white">
         <div className="flex flex-wrap items-center gap-2 p-4 border-b border-line">
           <h2 className="font-serif text-[24px] leading-none text-ink mr-auto">Owners <span className="text-muted text-[15px]">{shown.length}</span></h2>
-          <span className="inline-flex rounded-full bg-app p-0.5 text-[12px] font-semibold" title="The order of the list">{([['live', 'By live date'], ['updated', 'Recently updated']] as const).map(([k, l]) => <button key={k} type="button" onClick={() => setSort(k)} className={'rounded-full px-3 py-1 ' + (sort === k ? 'bg-white text-ink shadow-sm' : 'text-muted')}>{l}</button>)}</span>
-          <label className="inline-flex items-center gap-1.5 text-[12.5px] text-muted" title="Archived links show under All"><input type="checkbox" checked={showArch} onChange={e => { setShowArch(e.target.checked); if (e.target.checked) setChip('all') }} /> Archived</label>
+                    <label className="inline-flex items-center gap-1.5 text-[12.5px] text-muted" title="Show archived links at the end of the list"><input type="checkbox" checked={showArch} onChange={e => setShowArch(e.target.checked)} /> Archived</label>
           <label className="flex items-center gap-2 rounded-xl border border-line px-3 py-2 w-full sm:w-64"><Search size={14} className="text-muted" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Find an owner or property" className="w-full min-w-0 text-[13px] bg-transparent outline-none" /></label>
         </div>
         {links && inScope.length ? (
           <div className="flex flex-wrap items-center gap-1.5 px-4 py-2.5 border-b border-line" role="tablist" aria-label="Which owners">
-            {CHIPS.map(c => <button key={c.key} type="button" role="tab" aria-selected={chip === c.key} onClick={() => setChip(c.key)} className={'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12.5px] ' + (chip === c.key ? 'bg-ink text-white border-ink font-semibold' : 'bg-white text-ink border-line')}>{c.label}<span className="tabular-nums font-semibold">{c.key === 'all' ? counts.all + (showArch ? reads.filter(x => x.status.key === 'archived').length : 0) : counts[c.key]}</span></button>)}
+            {CHIPS.map(c => <button key={c.key} type="button" role="tab" aria-selected={chip === c.key} onClick={() => setChip(c.key)} className={'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12.5px] ' + (chip === c.key ? 'bg-ink text-white border-ink font-semibold' : 'bg-white text-ink border-line')}>{c.label}<span className="tabular-nums font-semibold">{counts[c.key]}</span></button>)}
           </div>
         ) : null}
-        {!links ? <p className="py-10 text-center text-muted"><Loader2 size={15} className="inline animate-spin" /></p> : !shown.length ? <p className="p-5 text-[13px] text-muted">{inScope.length ? (chip === 'us' ? 'Nothing needs us right now.' : chip === 'owner' ? 'Nobody is waiting on an owner.' : 'No owners here.') : 'No owner links yet. Make the first with “New owner link”.'}</p> : (
+        {!links ? <p className="py-10 text-center text-muted"><Loader2 size={15} className="inline animate-spin" /></p> : !shown.length ? <p className="p-5 text-[13px] text-muted">{inScope.length ? (chip === 'us' ? 'Nothing needs us right now.' : chip === 'owner' ? 'Nobody is waiting on an owner.' : chip === 'done' ? 'No completed onboardings yet.' : chip === 'open' ? 'Every onboarding is complete.' : 'No owners here.') : 'No owner links yet. Make the first with “New owner link”.'}</p> : (
           <div className="overflow-x-auto"><table className="w-full min-w-[880px] text-[13px]">
             <thead><tr className="text-left text-[10.5px] uppercase tracking-[0.14em] text-muted border-b border-line"><th className="py-2.5 pl-4 pr-3 font-semibold">Owner</th><th className="pr-3 font-semibold">Home</th><th className="pr-3 font-semibold">Live date</th><th className="pr-3 font-semibold">Status</th><th className="pr-3 font-semibold">Progress</th><th className="pr-4 font-semibold">Next step</th></tr></thead>
             <tbody>{shown.map(x => { const l = x.row as unknown as OOIndexRow; return (<Fragment key={l.code}>
-              <tr onClick={() => { window.location.href = '/owner-onboarding/' + l.code }} className="border-b border-line last:border-0 cursor-pointer hover:bg-app align-top">
-                <td className="py-2.5 pl-4 pr-3 font-semibold text-ink"><OwnerPendingName name={l.ownerName || '—'} p={pendingOf(x.row, nowMs)} open={peek === l.code} onToggle={() => setPeek(v => (v === l.code ? null : l.code))} />{l.archived ? <span className="ml-1 text-[11px] text-muted">(archived)</span> : null}{feeLabel(l.fee) ? <span className="block text-[11.5px] font-normal text-muted mt-0.5">{feeLabel(l.fee)} fee</span> : null}{(l as Any).notes ? <span title={(l as Any).notes} className="mt-1 block max-w-[260px] text-[12px] font-normal leading-snug text-ink/80 line-clamp-2"><span className="font-semibold text-muted">Notes: </span>{(l as Any).notes}</span> : null}</td>
+              <tr onClick={() => { window.location.href = '/owner-onboarding/' + l.code }} onMouseEnter={e => hoverRow(l.code, e.currentTarget)} onMouseLeave={() => hoverRow(l.code, null)} data-oo-row={l.code} className="border-b border-line last:border-0 cursor-pointer hover:bg-app align-top">
+                <td className="py-2.5 pl-4 pr-3 font-semibold text-ink"><button type="button" aria-expanded={peek === l.code} onClick={e => { e.stopPropagation(); setPeek(v => (v === l.code ? null : l.code)) }} className="text-left font-semibold text-ink underline decoration-dotted decoration-line underline-offset-4 hover:decoration-ink">{l.ownerName || '—'}</button>{l.archived ? <span className="ml-1 text-[11px] text-muted">(archived)</span> : null}{feeLabel(l.fee) ? <span className="block text-[11.5px] font-normal text-muted mt-0.5">{feeLabel(l.fee)} fee</span> : null}</td>
                 <td className="py-2.5 pr-3 text-ink">{[l.property, l.unitLabel].filter(Boolean).join(' · ') || <span className="text-muted">—</span>}{(l.units || 0) > 1 ? <span className="block text-[11.5px] text-muted mt-0.5">{l.units} units</span> : null}</td>
                 <td className="py-2.5 pr-3 whitespace-nowrap"><LiveCell liveDate={l.liveDate} liveSince={l.liveSince} /></td>
                 <td className="py-2.5 pr-3 whitespace-nowrap"><span className={'text-[12.5px] ' + toneOf(x.status.key)} title={l.liveDate ? 'Planned live date ' + liveLabel(l.liveDate) : 'No live date set'}>{x.status.label}</span></td>
@@ -918,6 +918,9 @@ export function OwnerOnboardingDesk() {
           </table></div>
         )}
       </section>
+      {(() => { const x = peekX || hovX; if (!x) return null
+        const at = peekX ? (() => { const el = document.querySelector('[data-oo-row="' + peekX.row.code + '"]'); const r = el?.getBoundingClientRect(); return r ? { top: r.top, bottom: r.bottom, left: r.left + 12 } : { top: 80, bottom: 80, left: 16 } })() : hov!.at
+        return <RowOverview x={x} p={pendingOf(x.row, nowMs)} at={at} onEnter={() => { if (hovT.current) clearTimeout(hovT.current) }} onClose={() => { if (!peekX) setHov(null) }} /> })()}
       <HandoffSettings />
     </div>
   )
@@ -929,34 +932,6 @@ function LiveCell({ liveDate, liveSince }: { liveDate?: string; liveSince?: stri
   if (!liveDate) return <span className="text-[12.5px] text-muted">Not set</span>
   const d = daysToLive(liveDate)
   return <span><span className="block text-[13px] font-semibold text-ink">{liveLabel(liveDate)}</span>{d != null ? <span className={'block text-[11.5px] ' + (d < 0 ? 'text-red-700' : d <= 14 ? 'text-amber-800' : 'text-muted')}>{liveIn(d)}</span> : null}</span>
-}
-
-/** THE BRIEF ON TOP (Jon 12-14: "an AI brief ... what's happened, email sent, etc., where we're at"). The model's few
- *  sentences, then who sits where (rules) and the last 7 days, newest first. Read-only. */
-function OnboardBrief({ text, at, ai, brief }: { text: string; at: string; ai: boolean; brief?: Brief }) {
-  const [more, setMore] = useState(false)
-  const when = at ? new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) : ''
-  return (
-    <section className="mb-4 rounded-2xl border border-line bg-app px-4 py-3">
-      <div className="flex items-baseline gap-2"><h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">Brief</h2><span className="text-[11px] text-muted">{ai ? 'AI summary' : 'Summary'}{when ? ' · ' + when : ''}</span>{brief ? <button type="button" onClick={() => setMore(m => !m)} className="ml-auto text-[12px] font-semibold text-ink">{more ? 'Less' : 'Who is where and what happened'} {more ? '▴' : '▾'}</button> : null}</div>
-      <p className="mt-1 text-[13.5px] text-ink leading-relaxed">{text}</p>
-      {brief && more ? (
-        <div className="mt-3 grid gap-4 md:grid-cols-2">
-          <div className="space-y-3">{brief.groups.map(g => (
-            <div key={g.key}><h3 className="text-[12px] font-semibold text-ink">{g.title} <span className="font-normal text-muted">· {g.rows.length}</span></h3>
-              <ul className="mt-1 space-y-1">{g.rows.slice(0, 12).map(r => (
-                <li key={r.code} className="text-[12.5px] leading-snug"><a href={'/owner-onboarding/' + r.code} className="font-semibold text-ink hover:underline">{r.name}</a>{r.home ? <span className="text-muted"> · {r.home}</span> : null}<span className="text-muted"> · {r.live}</span><span className={'block ' + (r.who === 'us' ? 'text-ink' : 'text-muted')}>{r.next}</span></li>
-              ))}{g.rows.length > 12 ? <li className="text-[12px] text-muted">+{g.rows.length - 12} more in the list below</li> : null}</ul></div>
-          ))}</div>
-          <div><h3 className="text-[12px] font-semibold text-ink">Last 7 days</h3>
-            {brief.recent.length ? <ul className="mt-1 space-y-0.5">{brief.recent.slice(0, 25).map((e, i) => (
-              <li key={i} className="text-[12.5px] leading-snug"><span className="text-muted tabular-nums">{new Date(e.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })}</span> · {e.text} · <a href={'/owner-onboarding/' + e.code} className="text-ink hover:underline">{e.name}</a></li>
-            ))}</ul> : <p className="mt-1 text-[12.5px] text-muted">Nothing new in the last 7 days.</p>}
-          </div>
-        </div>
-      ) : null}
-    </section>
-  )
 }
 
 function HandoffSettings() {
