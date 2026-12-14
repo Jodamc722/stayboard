@@ -65,6 +65,22 @@ export function glPatchMismatch(p: GlPatch, l: any): string[] {
  *  listing is new (created in the last GL_ARCHIVE_MAX_DAYS days), unlisted, on no channel, has never had a reservation,
  *  and no onboarding record links it (the real units stay untouched). */
 export const GL_ARCHIVE_MAX_DAYS = 30
+// Guesty ignores a bare {active:false} on PUT /listings (Dec 14: rows 221/222 read back active). Its documented
+// deactivate body switches the PMS side and automations off in the same PUT; sending it whole is what makes it take.
+export function glArchiveBody() {
+  const off = { active: false }
+  return {
+    active: false,
+    pms: {
+      active: false,
+      automation: { hooks: off, answeringMachine: off, calendarSmartRules: off, autoReviews: off, autoList: off, autoPricing: off, homeAutomation: { buzzer: off } },
+      cleaningStatus: off,
+    },
+    receptionistsService: off,
+    postBookingService: { monitorReservations: false, manualWork: false, findServiceProvider: false, handleEmergencies: false, reservationTask: false },
+  }
+}
+
 export function glArchiveRefusal(l: any, reservations: number | null, linkedBy: string[], nowMs: number): string | null {
   const made = Date.parse(String(l?.createdAt || ''))
   if (!Number.isFinite(made) || (nowMs - made) / 86400000 > GL_ARCHIVE_MAX_DAYS) return `only listings created in the last ${GL_ARCHIVE_MAX_DAYS} days can be archived here`
