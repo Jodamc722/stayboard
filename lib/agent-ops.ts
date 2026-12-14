@@ -19,7 +19,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -27,7 +27,7 @@ import { getSetting } from '@/lib/app-settings'
 
 type Outcome = { status: 'done' | 'failed' | 'unknown' | 'refused'; result: Record<string, any> }
 
-async function runOne(row: OpRow, a: CleanArgs, viaStanding = false): Promise<Outcome> {
+async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team = {}): Promise<Outcome> {
   const by = actorOf(row)
   const db = supabaseAdmin()
   if (a.op === 'training_sync') {
@@ -98,6 +98,21 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false): Promise<Ou
     if (cr) return { status: 'refused', result: { error: cr, nickname: l.nickname } }
     const nights = nightsBetween(a.from, a.to)
     if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, wouldBlock: [a.from, a.to], nights, note: a.note } }
+    // A TEAM YES IS PROVED, NOT TRUSTED (Vic 12-14): the Slack message must exist, be by the named approver and be recent.
+    const ref = String(row.approval_ref || '')
+    if (SLACK_REF.test(ref)) {
+      const entry = teamEntryFor(team, 'guesty_block_nights', String(row.approved_by || ''))
+      if (!entry) return { status: 'refused', result: { error: 'approver is not on the team list' } }
+      const [, channel, ts] = ref.split(':')
+      const { slackGet, emailForSlackUser } = await import('@/lib/slack')
+      let msg: any = null
+      const h = await slackGet('conversations.history', { channel, latest: ts, oldest: ts, inclusive: 'true', limit: '1' })
+      if (h?.ok && Array.isArray(h.messages) && h.messages[0]?.ts === ts) msg = h.messages[0]
+      if (!msg) { const r = await slackGet('conversations.replies', { channel, ts, limit: '1' }); if (r?.ok && Array.isArray(r.messages)) msg = r.messages.find((m: any) => m?.ts === ts) || null }
+      const authorEmail = msg && !entry.slack ? await emailForSlackUser(String(msg.user || '')).catch(() => null) : null
+      const why = teamYesRefusal(entry, msg, authorEmail, Date.now())
+      if (why) return { status: 'refused', result: { error: why, nickname: l.nickname } }
+    }
     await blockListingNights(a.listingId, a.from, a.to, a.note + ' (Lighthouse)', 'Maintenance')
     await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-block-nights', target: a.listingId, detail: { from: a.from, to: a.to, note: a.note, via: by } }).catch(() => {})
     const after = await getMultiCalendar([a.listingId], a.from, a.to)
@@ -456,7 +471,7 @@ export async function runAgentOps(): Promise<{ ok: boolean; taken: number; ran: 
     const r1 = may.standing ? { ...row, approved_by: may.standing.by, approval_ref: may.standing.ref } : row
     if (may.standing) await db.from('agent_ops').update({ approved_by: may.standing.by, approval_ref: may.standing.ref }).eq('id', row.id)
     let out: Outcome
-    try { out = await runOne(r1, c.args, viaStanding) }
+    try { out = await runOne(r1, c.args, viaStanding, team || {}) }
     catch (e: any) { out = { status: 'unknown', result: { error: String(e?.message || e).slice(0, 500), note: 'not retried; check before queuing again' } } }
     const w = await db.from('agent_ops').update({ status: out.status, result: out.result }).eq('id', row.id)
     if (w.error) errors.push(`#${row.id}: ${w.error.message}`)

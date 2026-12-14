@@ -643,7 +643,26 @@ export type Standing = Record<string, { by?: string; ref?: string } | undefined>
  *  { op: [emails] } (names live in the DB only), and the reference may be the Slack message where they said yes
  *  (slack:<channel>:<ts>). Jon's own yes (superadmin + cmsg_) still works on its own. Hard-coded like STANDING_OPS. */
 export const TEAM_OPS: readonly string[] = ['guesty_block_nights']
-export type Team = Record<string, string[] | undefined>
+export type TeamEntry = string | { email?: string; slack?: string }
+export type Team = Record<string, TeamEntry[] | undefined>
+export const teamEmail = (e: TeamEntry) => s(typeof e === 'string' ? e : e?.email).toLowerCase()
+/** The team entry for an approver email, or null. */
+export function teamEntryFor(team: Team, op: string, who: string): { email: string; slack: string } | null {
+  const e = (Array.isArray(team[op]) ? team[op]! : []).find(x => teamEmail(x) && teamEmail(x) === s(who).toLowerCase())
+  return e ? { email: teamEmail(e), slack: typeof e === 'string' ? '' : s(e?.slack) } : null
+}
+export const TEAM_REF_MAX_HOURS = 48
+/** A Slack yes must be by the named team member and recent (Vic 12-14). `authorEmail` is the Slack profile email,
+ *  used only when the entry carries no Slack id. Returns the refusal or null. */
+export function teamYesRefusal(entry: { email: string; slack: string }, msg: { user?: string; ts?: string; text?: string } | null, authorEmail: string | null, nowMs: number): string | null {
+  if (!msg) return 'the Slack yes could not be read; nothing blocked'
+  const ok = entry.slack ? s(msg.user) === entry.slack : !!authorEmail && authorEmail.toLowerCase() === entry.email
+  if (!ok) return 'the Slack yes was not written by the named approver; nothing blocked'
+  const t = Number(s(msg.ts)) * 1000
+  if (!Number.isFinite(t) || nowMs - t > TEAM_REF_MAX_HOURS * 3600_000 || t - nowMs > 300_000) return `the Slack yes is over ${TEAM_REF_MAX_HOURS} hours old; ask again`
+  if (!s(msg.text)) return 'the Slack yes is empty; nothing blocked'
+  return null
+}
 export const SLACK_REF = /^slack:[CDG][A-Z0-9]{6,}:\d{9,11}\.\d{6}$/
 
 /** A Jon-approval reference: the id of the message or card where he said yes. */
@@ -663,7 +682,7 @@ export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) 
   const who = s(row.approved_by)
   if (!who) return { run: false, status: 'blocked', reason: 'live row with no approved_by' }
   const owner = isApprover(who)
-  const teamMate = !owner && TEAM_OPS.includes(row.op) && (Array.isArray(team[row.op]) ? team[row.op]! : []).map(e => s(e).toLowerCase()).filter(Boolean).includes(who.toLowerCase())
+  const teamMate = !owner && TEAM_OPS.includes(row.op) && !!teamEntryFor(team, row.op, who)
   if (!owner && !teamMate) return { run: false, status: 'blocked', reason: `approved_by "${who.slice(0, 80)}" is not an approver` }
   const ref = s(row.approval_ref)
   if (!(APPROVAL_REF.test(ref) || (teamMate && SLACK_REF.test(ref)))) return { run: false, status: 'blocked', reason: teamMate ? 'team approval needs approval_ref = slack:<channel>:<ts> of their yes, or a cmsg_ id' : 'live row needs approval_ref = the cmsg_ id of the yes' }
