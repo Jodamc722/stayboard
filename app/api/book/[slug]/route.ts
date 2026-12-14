@@ -6,7 +6,7 @@ import { readBooking, openSlots, createBookingEvent, rateCheck, publicType, BOOK
 import { setSetting } from '@/lib/app-settings'
 import { readRecord, saveRecord } from '@/lib/owner-onboard-server'
 import { sendGmail } from '@/lib/gmail-send'
-import { bookedSubject, bookedHtml } from '@/lib/booking-rules'
+import { bookedSubject, bookedHtml, cleanPhone, phoneLine } from '@/lib/booking-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -40,6 +40,12 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
   const email = (String(b?.email || '').trim().toLowerCase() || onFile).slice(0, 120)
   if (!name) return NextResponse.json({ ok: false, error: 'Add your name.' }, { status: 400 })
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return NextResponse.json({ ok: false, error: 'Add an email we can send the invitation to.' }, { status: 400 })
+  // A PHONE CALL NEEDS A NUMBER WE CAN DIAL (Jon, 2026-12-14). Other types keep the phone optional, but a number typed
+  // there is still cleaned when it can be.
+  const typedPhone = String(b?.phone || '').trim().slice(0, 40)
+  const goodPhone = cleanPhone(typedPhone)
+  if (t.where === 'phone' && !goodPhone) return NextResponse.json({ ok: false, error: typedPhone ? 'That phone number doesn\'t look right. Please check the area code and number.' : 'Add the phone number we should call.', field: 'phone' }, { status: 400 })
+  const phone = goodPhone || typedPhone
   const ip = String(req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'unknown'
   const why = rateCheck(st, ip)
   if (why) return NextResponse.json({ ok: false, error: why }, { status: 429 })
@@ -49,13 +55,13 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
   if (!s.days[0]?.times.some(x => x.time === time)) return NextResponse.json({ ok: false, error: 'That time was just taken. Please pick another.', taken: true }, { status: 409 })
   const isCall = t.slug === 'onboarding-call'
   const place = owner ? [owner.home?.address, owner.home?.unit ? 'Unit ' + owner.home.unit : ''].filter(Boolean).join(', ') : ''
-  const ev = await createBookingEvent(t, { day, time, name, email, phone: String(b?.phone || '').slice(0, 40), note: String(b?.note || '').slice(0, 500), place, ref: (owner?.code || 'pub') + '-' + t.slug,
+  const ev = await createBookingEvent(t, { day, time, name, email, phone, note: String(b?.note || '').slice(0, 500), place, ref: (owner?.code || 'pub') + '-' + t.slug,
     also: owner ? [onFile, ...(owner.owners || []).map((x: any) => String(x?.email || ''))] : [], moveEventId: owner && isCall ? owner.call?.eventId : undefined })
   if (!ev.ok) return NextResponse.json({ ok: false, error: ev.error }, { status: 502 })
   // THE HOST IS TOLD (Jon, 2026-11-24: "please make sure I get email of confirmation of a time booked").
   // Google emails the guest the invitation but tells the organizer nothing, so a booking used to arrive
   // silently on the calendar. One email to the host, from their own mailbox. Never fails the booking.
-  const phone = String(b?.phone || '').slice(0, 40), note = String(b?.note || '').slice(0, 500)
+  const note = String(b?.note || '').slice(0, 500)
   const base = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
   const mail = { title: t.title, guest: name, email, phone, note, day, time, minutes: t.minutes, where: t.where, link: ev.link, place, eventUrl: ev.eventUrl, moved: !!(owner && isCall && owner.call?.eventId), ownerUrl: owner ? base + '/owner-onboarding/' + owner.code : '' }
   await sendGmail({ fromEmail: t.host, to: [t.host], subject: bookedSubject(mail), html: bookedHtml(mail), source: 'booking-link' }).catch(() => null)
@@ -70,5 +76,5 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
   }
   st.log = [{ at: new Date().toISOString(), slug: t.slug, day, time, name, email, ...(owner ? { code: owner.code } : {}), eventUrl: ev.eventUrl }, ...st.log].slice(0, 200)
   await setSetting(BOOKING_KEY, st, 'booking link').catch(() => {})
-  return NextResponse.json({ ok: true, booked: { day, time, minutes: t.minutes, link: t.where === 'meet' ? ev.link || '' : '', email } })
+  return NextResponse.json({ ok: true, booked: { day, time, minutes: t.minutes, link: t.where === 'meet' ? ev.link || '' : '', email, ...(t.where === 'phone' ? { phone, callLine: phoneLine(t.hostName, phone) } : {}) } })
 }

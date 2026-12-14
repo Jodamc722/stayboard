@@ -21,7 +21,7 @@ import 'server-only'
 import { getSettingFresh, setSetting } from './app-settings'
 import { accessTokenFor, forgetToken } from './gmail-send'
 import { eastern } from './owner-onboard-calendar'
-import { usHoliday, offDays, holdMinutes, upgradeCall, type CalEvent } from './booking-rules'
+import { usHoliday, offDays, holdMinutes, upgradeCall, eventSummary, phoneLine, type CalEvent } from './booking-rules'
 
 export const BOOKING_KEY = 'booking_links'
 const TZ = 'America/New_York'
@@ -42,7 +42,7 @@ export type BookingSettings = { types: BookingType[]; log: BookingLog[]; hits?: 
  *  hours, days, notice and length are edited like any other link, on the host's Account page. */
 export const INTRO_CALL = 'intro-call'
 export const ONBOARDING_CALL = 'onboarding-call'
-const INTRO_DEFAULT: BookingType = { slug: INTRO_CALL, title: 'Introductory call', blurb: 'A quick hello with your General Manager, and any first questions.', minutes: 15, where: 'meet', host: 'jon@stay-hospitality.com', hostName: 'Jon McGill', days: [1, 2, 3, 4, 5], from: '11:00', to: '14:00', noticeHours: 4, horizonDays: 14, bufferMin: 10, on: true }
+const INTRO_DEFAULT: BookingType = { slug: INTRO_CALL, title: 'Introductory call', blurb: 'A quick hello by phone with your General Manager, and any first questions.', minutes: 15, where: 'phone', host: 'jon@stay-hospitality.com', hostName: 'Jon McGill', days: [1, 2, 3, 4, 5], from: '11:00', to: '14:00', noticeHours: 4, horizonDays: 14, bufferMin: 10, on: true }
 const DEFAULTS: BookingType[] = [
   INTRO_DEFAULT,
   { slug: 'onboarding-call', title: 'Onboarding call', blurb: 'A walk through your listing and the pricing strategy, on Google Meet.', minutes: 30, blockMin: 60, where: 'meet', host: 'jon@stay-hospitality.com', hostName: 'Jon McGill', days: [1, 2, 3, 4, 5], from: '09:00', to: '17:00', noticeHours: 24, horizonDays: 21, bufferMin: 15, on: true },
@@ -183,8 +183,10 @@ export async function createBookingEvent(t: BookingType, o: { day: string; time:
   const start = eastern(o.day, o.time), end = new Date(start.getTime() + t.minutes * 60_000)
   const attendees = Array.from(new Set([o.email, ...(o.also || [])].map(e => String(e || '').trim().toLowerCase()).filter(e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && e !== t.host))).map(email => ({ email }))
   const body: any = {
-    summary: `Stay Hospitality · ${t.title} · ${o.name}`,
-    description: [t.blurb, o.phone ? 'Phone: ' + o.phone : '', o.note ? 'From ' + o.name + ': ' + o.note : '', 'Booked through the Stay Hospitality booking link.'].filter(Boolean).join('\n\n'),
+    summary: eventSummary(t, o.name),
+    // A PHONE CALL SAYS WHO CALLS WHOM (Jon, 2026-12-14) and has no Meet link (only a 'meet' type adds one, below).
+    description: [t.where === 'phone' && o.phone ? phoneLine(t.hostName, o.phone) : '', t.blurb, t.where !== 'phone' && o.phone ? 'Phone: ' + o.phone : '', o.note ? 'From ' + o.name + ': ' + o.note : '', 'Booked through the Stay Hospitality booking link.'].filter(Boolean).join('\n\n'),
+    ...(t.where === 'phone' && o.phone ? { location: 'Phone: ' + o.phone } : {}),
     start: { dateTime: start.toISOString(), timeZone: TZ }, end: { dateTime: end.toISOString(), timeZone: TZ },
     attendees, reminders: { useDefault: true },
     ...(t.where === 'in-person' && o.place ? { location: o.place } : {}),

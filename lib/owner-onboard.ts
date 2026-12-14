@@ -91,7 +91,7 @@ export function introEmail(r: Pick<OORecord, 'custom' | 'attach'> & { home?: OOH
   const welcome = `Welcome to Stay Hospitality, and thank you for trusting us with ${w.many ? 'your ' + w.ownerWhere : home ? 'your home at ' + home : 'your home'}.`
   const what = w.many ? `tell us about each home, confirm what's already in each one, and send your W-9 and payout details securely` : `tell us about the home, confirm what's already there, and send your W-9 and payout details securely`
   const portal = `It takes about ten minutes and saves as you go: ${what}.\n${link}`
-  const call = callLink ? `Two things to do now:\n\nFirst, a quick hello. Pick a time for a 15-minute intro call with me.\n${callLink}\n\nSecond, your owner portal. ${portal}` : `Your first step is the owner portal. ${portal}`
+  const call = callLink ? `Two things to do now:\n\nFirst, a quick hello. Pick a time for a 15-minute intro phone call, and I will call you then.\n${callLink}\n\nSecond, your owner portal. ${portal}` : `Your first step is the owner portal. ${portal}`
   const signIn = `You'll also get a private sign-in link in a separate email, sent only to you.`
   const after = `Then we get to work on photography and your ${w.many ? 'listings' : 'listing'}. When ${w.many ? 'they are' : 'both are'} ready, you'll get a link to book a 30-minute onboarding call with me to walk through the ${w.many ? 'listings' : 'listing'} and pricing before your ${w.many ? 'homes go' : 'home goes'} live.`
   const note = 'Your tax ID and bank details are encrypted the moment you send them. We will never ask for them by email.'

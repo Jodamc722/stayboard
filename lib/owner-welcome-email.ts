@@ -58,7 +58,7 @@ export function welcomeHtml(p: WelcomeParts): string {
   const portalBtn = join ? btn('Open my owner portal', join) : ''
   const steps = call
     ? para('Two things to do now:')
-      + para('<strong>First, a quick hello.</strong> Pick a time for a 15-minute intro call with me.', 'margin-bottom:10px;') + btn('Book my intro call', call)
+      + para('<strong>First, a quick hello.</strong> Pick a time for a 15-minute intro phone call, and I will call you then.', 'margin-bottom:10px;') + btn('Book my intro call', call)
       + para(`<strong>Second, your owner portal.</strong> It takes about ten minutes and saves as you go: ${portalWhat}.`, 'margin-bottom:10px;') + portalBtn
     : para(`<strong>Your first step is the owner portal.</strong> It takes about ten minutes and saves as you go: ${portalWhat}.`, 'margin-bottom:10px;') + portalBtn
   const phoneLink = g.phone ? (tel ? `<a href="${tel}" style="color:inherit;white-space:nowrap;">${escW(g.phone)}</a>` : escW(g.phone)) : ''

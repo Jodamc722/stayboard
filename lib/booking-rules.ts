@@ -112,3 +112,36 @@ export function upgradeCall<T extends { slug: string; minutes: number; blockMin?
   if (t.slug === 'onboarding-call' && t.blockMin == null && t.minutes === 60) return { ...t, minutes: 30, blockMin: 60 }
   return t
 }
+
+// ── 5. A phone call is a phone call (Jon, 2026-12-14: "this should just be a phone call for owners") ──────────────
+// A phone-type booking needs a number we can actually dial: a US/Canada number with a real area code and exchange
+// (first digit 2-9 in both; "+1 158…" was accepted before and is not a number), or an international one written with
+// its "+" country code. The event has no Meet link and says who calls whom.
+
+/** A dialable phone number, formatted, or null. US/Canada: 10 digits (or 1 + 10). International: "+" and 8-15 digits. */
+export function cleanPhone(raw: unknown): string | null {
+  const s = String(raw == null ? '' : raw).trim()
+  if (!s || s.length > 40 || /[a-z]/i.test(s.replace(/\b(ext|x)\.?\s*\d+$/i, ''))) return null
+  const digits = s.replace(/\D/g, '')
+  const intl = s.startsWith('+') && !s.startsWith('+1')
+  if (intl) return digits.length >= 8 && digits.length <= 15 ? '+' + digits : null
+  const ten = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits
+  if (ten.length !== 10 || !/^[2-9]\d{2}[2-9]\d{6}$/.test(ten)) return null
+  if (/^\d11/.test(ten)) return null                        // N11 codes (411, 911) are not area codes
+  return `+1 (${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6)}`
+}
+
+/** "Jon" from "Jon McGill"; "We" when there is no host name. */
+export const hostFirst = (hostName?: string) => String(hostName || '').trim().split(/\s+/)[0] || ''
+
+/** The calendar event's title. A phone booking reads "Intro call (phone) · <name>". */
+export function eventSummary(t: { slug: string; title: string; where: string }, name: string): string {
+  if (t.where === 'phone') return `${t.slug === 'intro-call' ? 'Intro call' : t.title} (phone) · ${name}`
+  return `Stay Hospitality · ${t.title} · ${name}`
+}
+
+/** The line that says who calls whom, for the invite, the confirmation page and the emails. */
+export function phoneLine(hostName: string | undefined, phone: string): string {
+  const who = hostFirst(hostName)
+  return `${who || 'We'} will call you at ${phone}.`
+}
