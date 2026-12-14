@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -28,6 +28,7 @@ export type CleanArgs =
   | { op: 'training_sync' } & TsArgs
   | { op: 'guesty_block_nights'; listingId: string; from: string; to: string; note: string }
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
+  | { op: 'onboard_record_create' } & OcArgs
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
  *  Breezeway imports it, no channels, no price, and the calendar is closed from today to blockUntil so nothing can
@@ -483,6 +484,10 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (tsTextRefusal(note)) return { ok: false, error: 'note ' + tsTextRefusal(note) }
       return { ok: true, args: { op, listingId, from, to, note } }
     }
+    case 'onboard_record_create': {
+      const r = cleanOnboardCreate(o)
+      return r.ok ? { ok: true, args: { op, ...r.args } } : r
+    }
     case 'bz_task_close': {
       const r = cleanBzClose(o)
       return r.ok ? { ok: true, args: { op, tasks: r.tasks } } : r
@@ -828,4 +833,52 @@ export function bzCloseDecision(it: BzCloseItem, me: BzCloseTask | null, later: 
 /** A comment from an earlier attempt, so a re-run does not post it twice. */
 export function bzHasCloseNote(comments: { body: string }[]): boolean {
   return comments.some(c => /^Duplicate: done in task \d+/.test(String(c.body || '').trim()))
+}
+
+/** onboard_record_create (Jon 2026-12-14, Arya: "add the owner of all the new Arya units to Lighthouse… send it all filled
+ *  out and completed, units based on data in Guesty. Everything already been ordered, just need his ach and w9"). One
+ *  owner-onboarding record for units that are already in Guesty: every unit carries its listing, the steps named in
+ *  stepsDone are marked done, and paperworkOnly keeps the owner's page and emails to the W-9 and ACH alone. The
+ *  owner's portal email is put in the sending mailbox's Gmail DRAFTS when draftInvite is set; it is never sent here. */
+export const OC_STEPS = ['details', 'supplies', 'paperwork', 'photos', 'listing', 'guesty', 'call', 'live'] as const
+export const OC_MAX_UNITS = 30
+export type OcUnit = { unit: string; listingId: string; bedrooms: number; bathrooms: number; guests: number; sqft: number }
+export type OcArgs = { ownerName: string; ownerEmail: string; ownerPhone: string; property: string; llc: string; address: string; fee: number; liveDate: string; terms: string
+  paperworkOnly: boolean; stepsDone: string[]; units: OcUnit[]; teamNotes: string; draftInvite: boolean }
+export function cleanOnboardCreate(o: any): { ok: true; args: OcArgs } | { ok: false; error: string } {
+  const t = (x: any, n: number) => (typeof x === 'string' ? x.replace(/[\r<>]/g, '').trim() : '').slice(0, n)
+  const ownerName = t(o?.ownerName, 120), ownerEmail = t(o?.ownerEmail, 160).toLowerCase(), ownerPhone = t(o?.ownerPhone, 30)
+  if (!ownerName) return { ok: false, error: 'ownerName is missing' }
+  if (!/^[^@\s,]{1,64}@[^@\s,]{1,100}\.[a-z]{2,}$/i.test(ownerEmail)) return { ok: false, error: 'ownerEmail is missing or malformed' }
+  if (ownerPhone && !/^[\d\s()+.\-]{7,30}$/.test(ownerPhone)) return { ok: false, error: 'ownerPhone may hold only digits, spaces and ( ) + . -' }
+  const property = t(o?.property, 120), address = t(o?.address, 200), llc = t(o?.llc, 160), terms = t(o?.terms, 1500), teamNotes = t(o?.teamNotes, 4000)
+  if (!property) return { ok: false, error: 'property is missing' }
+  if (!address) return { ok: false, error: 'address is missing' }
+  const fee = Number(o?.fee)
+  if (!Number.isFinite(fee) || fee <= 0 || fee > 50) return { ok: false, error: 'fee must be a percent above 0 and at most 50' }
+  const liveDate = t(o?.liveDate, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(liveDate) || Number.isNaN(Date.parse(liveDate))) return { ok: false, error: 'liveDate must be YYYY-MM-DD' }
+  const stepsDone: string[] = Array.from(new Set<string>((Array.isArray(o?.stepsDone) ? o.stepsDone : []).map((x: any) => String(x || '').trim())))
+  const bad = stepsDone.filter(k => !(OC_STEPS as readonly string[]).includes(k))
+  if (bad.length) return { ok: false, error: 'unknown step: ' + bad.join(', ') }
+  const raw = Array.isArray(o?.units) ? o.units : []
+  if (!raw.length || raw.length > OC_MAX_UNITS) return { ok: false, error: `units must hold 1 to ${OC_MAX_UNITS} units` }
+  const units: OcUnit[] = []
+  for (const u of raw) {
+    const unit = t(u?.unit, 40), listingId = t(u?.listingId, 24)
+    if (!unit) return { ok: false, error: 'a unit has no unit label' }
+    if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: `unit ${unit}: listingId must be a 24-character Guesty id` }
+    const n = (x: any, lo: number, hi: number, d: number) => { const v = Number(x); return Number.isFinite(v) && v >= lo && v <= hi ? v : d }
+    units.push({ unit, listingId, bedrooms: Math.round(n(u?.bedrooms, 0, 12, 0)), bathrooms: n(u?.bathrooms, 0, 12, 1), guests: Math.round(n(u?.guests, 1, 30, 2)), sqft: Math.round(n(u?.sqft, 0, 20000, 0)) })
+  }
+  const ids = units.map(u => u.listingId), labels = units.map(u => u.unit.toLowerCase())
+  if (new Set(ids).size !== ids.length) return { ok: false, error: 'the same listing is on two units' }
+  if (new Set(labels).size !== labels.length) return { ok: false, error: 'the same unit label is used twice' }
+  return { ok: true, args: { ownerName, ownerEmail, ownerPhone, property, llc, address, fee: Math.round(fee * 100) / 100, liveDate, terms, paperworkOnly: o?.paperworkOnly === true, stepsDone, units, teamNotes, draftInvite: o?.draftInvite === true } }
+}
+/** The record's steps: the named ones done (dated today), the rest left to do; the first not-done one is under way. */
+export function ocSteps(done: string[], today: string): { key: string; status: 'todo' | 'doing' | 'done'; date: string; note: string }[] {
+  const out = OC_STEPS.map(k => ({ key: k as string, status: (done.includes(k) ? 'done' : 'todo') as 'todo' | 'doing' | 'done', date: done.includes(k) ? today : '', note: done.includes(k) ? 'Set when the record was made from Guesty' : '' }))
+  const next = out.find(x => x.status !== 'done'); if (next) next.status = 'doing'
+  return out
 }
