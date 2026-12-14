@@ -138,6 +138,19 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const { data: ex } = await db.from('app_users').select('email,garden_role,businesses,status').eq('email', a.email).maybeSingle()
     // a turned-off login is never quietly re-enabled (upsertMember writes status 'active')
     if (ex && (ex as any).status && (ex as any).status !== 'active') return { status: 'refused', result: { error: 'login is disabled; re-enable by hand' } }
+    if (a.resend) {
+      // RESEND THE SIGN-IN (Eve 12-14): only for a login that already exists, is active and holds this hotel role. Supabase
+      // emails a one-time link (the same one the login page sends); no user is created, no role or access changes.
+      if (!ex) return { status: 'refused', result: { error: 'no such login; queue it without resend to invite' } }
+      if (String((ex as any).garden_role || '') !== a.gardenRole) return { status: 'refused', result: { error: 'gardenRole does not match the login; a resend never changes a role', currentRole: (ex as any).garden_role || null } }
+      if (row.dry) return { status: 'done', result: { dry: true, exists: true, wouldResend: true, currentRole: (ex as any).garden_role } }
+      const { siteOrigin } = await import('@/lib/site-origin')
+      const origin = siteOrigin(null).replace(/\/$/, '') || 'https://lighthouse-stay.vercel.app'
+      const { error: oErr } = await (db as any).auth.signInWithOtp({ email: a.email, options: { emailRedirectTo: origin + '/auth/callback', shouldCreateUser: false } })
+      await db.from('app_users').update({ last_invited_at: new Date().toISOString() }).eq('email', a.email).then(() => null, () => null)
+      await logAdmin({ email: String(row.approved_by || ''), area: 'garden', action: 'member-resend', target: a.email, detail: { via: 'agent-ops#' + row.id, ok: !oErr } }).catch(() => {})
+      return oErr ? { status: 'failed', result: { error: String(oErr.message || 'could not send').slice(0, 200) } } : { status: 'done', result: { resent: true } }
+    }
     if (row.dry) return { status: 'done', result: { dry: true, exists: !!ex, currentRole: (ex as any)?.garden_role || null, wouldSet: a.gardenRole, wouldInvite: !ex } }
     const { upsertMember } = await import('@/lib/garden/people')
     const { siteOrigin } = await import('@/lib/site-origin')
