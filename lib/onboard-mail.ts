@@ -88,12 +88,18 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
   const started = Date.now(), budget = opts.budgetMs ?? 200_000
   const lock = await getSettingFresh<{ until?: number } | null>(LOCK, null).catch(() => null)
   if (lock?.until && lock.until > Date.now()) return { ok: true, ran: false, handled: [], waiting: 0, note: 'a pass is already running' }
-  await setSetting(LOCK, { until: Date.now() + budget + 90_000 }, by)
+  // CLAIM, THEN CHECK THE CLAIM IS OURS (Vic 12-14: two passes in the same second sent the handoff answer and Jon's
+  // hold note twice on 12-11). Both may write; after a pause only the last writer's token reads back, so one runs.
+  const token = Math.random().toString(36).slice(2) + Date.now().toString(36)
+  await setSetting(LOCK, { until: Date.now() + budget + 90_000, token }, by)
+  await new Promise(res => setTimeout(res, 1500))
+  const ownsLock = async () => (await getSettingFresh<{ token?: string } | null>(LOCK, null).catch(() => null))?.token === token
+  if (!(await ownsLock())) return { ok: true, ran: false, handled: [], waiting: 0, note: 'another pass claimed this run' }
   const done: Handled[] = []
   let waiting = 0
   const finish = async (error?: string): Promise<OnboardRun> => {
     state.lastRun = new Date().toISOString(); state.lastError = error || done.find(d => d.error)?.error || null
-    await save(state, by); await setSetting(LOCK, { until: 0 }, by)
+    await save(state, by); if (await ownsLock()) await setSetting(LOCK, { until: 0 }, by)
     return { ok: !error, ran: true, handled: done, waiting: Math.max(0, waiting), ...(error ? { error } : {}) }
   }
   try {
@@ -113,6 +119,8 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
 
     for (const id of fresh) {
       if (Date.now() - started > budget * 0.6) break
+      // Still ours? A pass that lost its claim stops before it reads, drafts or sends anything more.
+      if (!(await ownsLock())) return { ok: true, ran: true, handled: done, waiting: Math.max(0, waiting), note: 'another pass took over; stopped without saving over it' }
       const r = await g(`/messages/${id}?format=full`)
       if (!r.ok) continue
       const m = await r.json()

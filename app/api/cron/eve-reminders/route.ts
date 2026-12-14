@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
       await recordRun({ name: 'move-watch', ok: !m.errors.length, itemCount: m.raised, ms: 0, error: m.errors.slice(0, 2).join(' · ') || null, detail: { found: m.found, raised: m.raised, checked: m.checked } })
     }
     handoffs = await runHandoffs()
-    if (handoffs.fired || handoffs.nagged || handoffs.closed || handoffs.notes.length) await recordRun({ name: 'handoff-alerts', ok: !handoffs.notes.length, itemCount: handoffs.fired, ms: 0, error: handoffs.notes.slice(0, 2).join(' · ') || null, detail: handoffs })
+    if (handoffs.fired || handoffs.nagged || handoffs.closed || handoffs.notes.length || handoffs.held.length) await recordRun({ name: 'handoff-alerts', ok: !handoffs.notes.length, itemCount: handoffs.fired, ms: 0, error: handoffs.notes.slice(0, 2).join(' · ') || null, detail: { ...handoffs, heldCount: handoffs.held.length } })
   } catch (e: any) { handoffs = { error: String(e?.message || e).slice(0, 200) } }
   return NextResponse.json({ ok: true, ...r, handoffs, moves })
 }

@@ -470,7 +470,7 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
   // AGENT POSTS: TRANSLATE ONLY (Jon, 2026-12-13, Slack noise audit). A post from Jon's account that is one of his
   // agents' ("Jon's AI assistant (…)" or the "Sent using Claude" line) is never answered, wherever the tag sits: it is
   // translated, with the "For Jon:" notes and the Claude line taken out first, and a bare thank-you is not translated.
-  const { isAgentPost, forRoom, isShortThanks } = await import('@/lib/eve/agent-post')
+  const { isAgentPost, forRoom, isShortThanks, stripSentLine } = await import('@/lib/eve/agent-post')
   const { JON_SLACK_ID } = await import('@/lib/slack-rules')
   const agentPost = user === JON_SLACK_ID && isAgentPost(String(ev.text || ''))
   if (agentPost && (!String(ev.text || '').includes(`<@${me}>`) || isShortThanks(String(ev.text || '')))) {
@@ -486,7 +486,7 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
     const kept = protectMentions(agentPost ? forRoom(String(ev.text || '')) : String(ev.text || ''), me)
     const out = await translateChecked(kept.text)
     let posted: { ok: boolean; error?: string } = { ok: true }
-    if (out) posted = await say(channel, threadTs, kept.restore(out.text), { raw: true })
+    if (out) posted = await say(channel, threadTs, kept.restore(agentPost ? stripSentLine(out.text) : out.text), { raw: true })
     if (posted.ok) await finish(eventId)
     // THE RECEIPT. Every back-tag writes one (automation_runs, 'slack-translate'), so "is the
     // translation working?" is answered by the Health page and by Eve herself, not by guessing:
