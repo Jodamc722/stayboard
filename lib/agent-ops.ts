@@ -108,7 +108,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       let msg: any = null
       const h = await slackGet('conversations.history', { channel, latest: ts, oldest: ts, inclusive: 'true', limit: '1' })
       if (h?.ok && Array.isArray(h.messages) && h.messages[0]?.ts === ts) msg = h.messages[0]
-      if (!msg) { const r = await slackGet('conversations.replies', { channel, ts, limit: '1' }); if (r?.ok && Array.isArray(r.messages)) msg = r.messages.find((m: any) => m?.ts === ts) || null }
+      if (!msg) { const r = await slackGet('conversations.replies', { channel, ts, oldest: ts, latest: ts, inclusive: 'true', limit: '200' }); if (r?.ok && Array.isArray(r.messages)) msg = r.messages.find((m: any) => m?.ts === ts) || null }
       const authorEmail = msg && !entry.slack ? await emailForSlackUser(String(msg.user || '')).catch(() => null) : null
       const why = teamYesRefusal(entry, msg, authorEmail, Date.now())
       if (why) return { status: 'refused', result: { error: why, nickname: l.nickname } }
