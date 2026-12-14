@@ -3,7 +3,8 @@
 // GET                              → every intake, newest first, each with its gate and progress
 // POST { action:'create', nickname, building }
 // POST { action:'save',   id, data }            → merge answers (partial saves are normal)
-// POST { action:'push',   id }                  → create in Guesty, then fill it in
+// POST { action:'push',   id }                  → Jon only: create in Guesty, close the calendar, then fill it in.
+//                                                  Anyone else: a request to Jon (desk item), nothing is created.
 // POST { action:'channel', id, channel, done }  → record the manual publish step
 // POST { action:'golive', id }                  → isListed true on the channels it is connected to
 // POST { action:'write',  id }                  → PROPOSE listing copy from the answered facts
@@ -17,16 +18,20 @@
 // fill-in leaves a resumable row rather than an orphan in Guesty nobody knows about.
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { requireLevel } from '@/lib/access'
-import { getToken } from '@/lib/guesty'
+import { requireLevel, isSuperadmin } from '@/lib/access'
+import { getToken, blockListingNights } from '@/lib/guesty'
 import { gate, progress, createPayload, updatePayload, photosPayload, facts, COPY_KEYS, PUBLISH_CHANNELS, type Intake } from '@/lib/unit-intake'
 import { anthropicMessages } from '@/lib/anthropic-call'
 import { modelFor } from '@/lib/ai-models'
+import { GL_MAX_BLOCK_DAYS } from '@/lib/agent-ops-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 45
 
 const BASE = process.env.GUESTY_BASE_URL || 'https://open-api.guesty.com/v1'
+const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
+/** The desk row is readable by read_all users (Vic 2026-12-14): a first name from the email, never the email. */
+const firstName = (email: string) => { const w = String(email || '').split('@')[0].split(/[._-]/)[0]; return w ? w[0].toUpperCase() + w.slice(1).toLowerCase() : 'A teammate' }
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v)).trim()
 
 async function guesty(path: string, method: 'POST' | 'PUT', body: any) {
@@ -225,6 +230,21 @@ rules: short lines, one per rule.`
     if (cur.listing_id) return NextResponse.json({ error: 'Already in Guesty.' }, { status: 400 })
     const { blockers } = gate(cur.data)
     if (blockers.length) return NextResponse.json({ error: `Not ready: ${blockers.join(', ')}.` }, { status: 400 })
+    // JON SAYS YES TO EVERY NEW LISTING (Jon 2026-12-14: "Creating listing should also be asked before you do it").
+    // Anyone else's push becomes a request: one desk row for Jon, and the draft records who asked. Nothing calls this
+    // automatically (no cron, no retry): only a person pressing Push on the New unit page.
+    if (!isSuperadmin(me)) {
+      const asked = cur.data?.pushRequest
+      if (!asked?.at) {
+        const at = new Date().toISOString()
+        const nick = str(cur.data?.nickname) || 'a new unit'
+        const desk = await sb.from('agent_desk_tasks').insert({ title: `Create ${nick} in Guesty?`.slice(0, 200), detail: `${firstName(me)} asked to create this listing. It is created unlisted with the calendar closed; press Push on the New unit page to create it.`,
+          agent: 'sales', state: 'needs', area: 'onboarding', priority: 'now', link: APP_URL + '/buildings/new' })
+        if (desk.error) return NextResponse.json({ error: 'Could not send the request to Jon: ' + desk.error.message }, { status: 500 })
+        await sb.from('unit_intake').update({ data: { ...(cur.data || {}), pushRequest: { by: me, at } }, updated_at: at }).eq('id', id)
+      }
+      return NextResponse.json({ ok: true, requested: true, message: 'Sent to Jon for a yes. Only Jon creates new listings.' }, { status: 202 })
+    }
     let listingId = ''
     try {
       const created: any = await guesty('/listings', 'POST', createPayload(cur.data))
@@ -237,6 +257,19 @@ rules: short lines, one per rule.`
     // Written BEFORE the fill-in, so a PUT that fails leaves a row we can resume instead of a
     // listing in Guesty that nothing here knows about.
     await sb.from('unit_intake').update({ listing_id: listingId, status: 'pushed', pushed_at: new Date().toISOString(), push_error: null, updated_at: new Date().toISOString() }).eq('id', id)
+    // ALWAYS BLOCKED (Jon 2026-12-14: "they should always be blocked. The unblock should be manual from our team.")
+    // Every night from today to GL_MAX_BLOCK_DAYS out is closed right after the create. Nothing in Lighthouse ever
+    // opens them (Go live only flips isListed); a person unblocks in Guesty. If the block fails, the push stops here.
+    {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+      const until = new Date(Date.parse(today + 'T12:00:00Z') + GL_MAX_BLOCK_DAYS * 86400000).toISOString().slice(0, 10)
+      try { await blockListingNights(listingId, today, until, 'New listing: closed until the team opens it (Lighthouse)', 'Other') }
+      catch (e: any) {
+        const msg = 'Listing created but the calendar was NOT closed; it stays unlisted. ' + String(e?.message || e).slice(0, 200)
+        await sb.from('unit_intake').update({ push_error: msg, updated_at: new Date().toISOString() }).eq('id', id)
+        return NextResponse.json({ error: msg, listingId }, { status: 502 })
+      }
+    }
     // A draft from an owner onboarding: the new listing is that unit's (and its FAQ page hands over to it).
     const ob = cur.data?.onboarding
     if (ob && typeof ob.code === 'string' && Number.isFinite(Number(ob.unit))) {

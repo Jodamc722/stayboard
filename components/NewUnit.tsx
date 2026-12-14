@@ -219,9 +219,10 @@ function IntakePanel({ row, post, busy, setNote }: {
   const push = async () => {
     if (dirty) await save()
     const j = await post({ action: 'push', id: row.id })
+    if (j?.requested) { setNote(j.message || 'Sent to Jon for a yes.'); return }
     if (j?.ok) setNote(j.fillError
       ? `Created in Guesty (${j.listingId}) but the details did not all land: ${j.fillError} — use "Retry details".`
-      : `Created in Guesty. Listing ${j.listingId}. It is unlisted until you go live.`)
+      : `Created in Guesty. Listing ${j.listingId}. It is unlisted and its calendar is closed; a person opens the dates in Guesty.`)
   }
 
   const connected = PUBLISH_CHANNELS.filter(c => row.channels[c.key]?.done).length

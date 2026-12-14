@@ -11,7 +11,9 @@
 //   5. 🕒 the team over its KPI hours (Jon 2026-12-11: "indicators if team is working over hours, flag me for now but
 //      eventually the supervisors"): Homebase clocked hours vs KPI hours per market, week to date (> 10%) and today
 //      once the day closes (> 15%). Team level, never a name; once a day at most (overHours, below).
-// UNITS, TIMES AND NUMBERS ONLY (Theo's rule, Security): never a person's name, a task title or a note.
+// UNITS, TIMES AND NUMBERS ONLY (Theo's rule, Security): never a person's name, a task title or a note. One exception,
+// at Jon's own ask (12-13): the per-cleaner and staff lines (lib/hk-kpi-people) carry FIRST names, in the DM to Jon only
+// while calibrating; the log keeps their lines without the name.
 
 export type HkClean = {
   id: string
@@ -38,9 +40,10 @@ export type HkThresholds = {
 }
 export const DEFAULT_THRESHOLDS: HkThresholds = { longFactor: 1.5, longMinOver: 30, notStartedBy: 720, finishBy: 930, unassignedAt: 600, teamChecks: [660, 780], dayEnd: 1020, start: 540, overWeekPct: 10, overDayPct: 15, overCheckAt: 1020 }
 
-export type Trigger = 'long' | 'turn' | 'team' | 'unassigned' | 'over'
+export type Trigger = 'long' | 'turn' | 'team' | 'unassigned' | 'over' | 'pace' | 'person'
 /** level: a task already said at a level is said again only at a higher one ("long" → "past 3:30" is worse). */
-export type HkItem = { key: string; trigger: Trigger; level: number; en: string; es: string; urgent: boolean }
+/** log: what the log keeps when the line names a person (per-cleaner lines keep the line without the name). */
+export type HkItem = { key: string; trigger: Trigger; level: number; en: string; es: string; urgent: boolean; log?: string }
 export type HkTeam = { leftH: number; capH: number; pct: number; people: number }
 
 export const slackEscape = (s: string): string => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -202,8 +205,8 @@ export const inCalibrationSlot = (nowMin: number) => CALIBRATION_SLOTS.some(m =>
 
 /** The rollup: header, one line per item (urgent first), the data note. Every unit already escaped. */
 export function rollupText(market: string, nowMs: number, items: HkItem[], otherTracked = 0, lang: 'both' | 'en' = 'both'): string {
-  const order: Record<Trigger, number> = { turn: 0, long: 1, team: 2, unassigned: 3, over: 4 }
-  const lines = items.slice().sort((a, b) => order[a.trigger] - order[b.trigger]).map(i => lang === 'en' ? i.en : `${i.en} · ${i.es}`)
+  const order: Record<Trigger, number> = { turn: 0, long: 1, pace: 2, team: 3, unassigned: 4, over: 5, person: 6 }
+  const lines = items.slice().sort((a, b) => order[a.trigger] - order[b.trigger]).map(i => lang === 'en' || !i.es ? i.en : `${i.en} · ${i.es}`)
   const n = Math.max(0, Math.floor(Number(otherTracked) || 0))
   const foot = 'Breezeway data up to 30 min behind · Standard = P&L labor KPI on rev cleans' + (n ? ` · +${n} other ${n === 1 ? 'task' : 'tasks'} tracked, not counted` : '')
   return [`*${slackEscape(market)} · ${clock(etMinutes(nowMs))} · Housekeeping KPI*`, ...lines, `_${foot}_`].join('\n')

@@ -1,6 +1,7 @@
 // THE LIVE HOUSEKEEPING KPI — dry run and switch (lib/hk-kpi). Admins only.
 //   GET                                              → settings (ids masked) + a dry run of both markets. Never calls Slack.
-//   GET ?over=1                                      → the same, with the once-a-day team-hours check run as if now were its slot
+//   GET ?over=1                                      → the same, with the 5 PM per-person report run as if now were its slot
+//   GET ?pace=1                                      → the same, with the intraday per-cleaner pace check run as if now were its slot
 //   POST { op: 'set', mode?, jon?, miami?, broward?, thresholds? }  → change the mode or recipients (Slack user ids only)
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
@@ -14,7 +15,7 @@ const mask = (id: string | null) => (id ? id.slice(0, 3) + '…' + id.slice(-2) 
 export async function GET(req: NextRequest) {
   const g = await requireAdmin(); if (!g.ok) return g.res
   const s = await hkSettings()
-  const dry = await hkDryRun(Date.now(), { overAt: req.nextUrl.searchParams.get('over') === '1' })
+  const dry = await hkDryRun(Date.now(), { overAt: req.nextUrl.searchParams.get('over') === '1', paceAt: req.nextUrl.searchParams.get('pace') === '1' })
   return NextResponse.json({ ...dry, settings: { mode: s.mode, jon: mask(s.jon), miami: mask(s.miami), broward: mask(s.broward), thresholds: s.thresholds || null } })
 }
 export async function POST(req: NextRequest) {

@@ -221,6 +221,14 @@
       "schedule": "30 10 * * 1"
     },
     {
+      "path": "/api/cron/eve-quality",
+      "schedule": "45 10 * * 1"
+    },
+    {
+      "path": "/api/cron/eve-expectations",
+      "schedule": "0 11 * * 1"
+    },
+    {
       "path": "/api/cron/talkroute",
       "schedule": "16,46 * * * *"
     },
@@ -323,6 +331,10 @@
     {
       "path": "/api/cron/hk-kpi",
       "schedule": "3,33 13-22 * * *"
+    },
+    {
+      "path": "/api/cron/staff-day-email",
+      "schedule": "55 22,23 * * *"
     },
     {
       "path": "/api/cron/saver-inactivity",

@@ -8,24 +8,117 @@
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 //   guidebook_retag   → lib/guidebook-photo-tags tagPhotos on one book's photos; live replaces sections._photoMeta only (dry: tags, writes nothing)
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
-//   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only (dry: reads it, writes nothing)
+//   guesty_block_nights → Guesty calendar PUT status unavailable over from..to (block only; refused if any night is booked)
+//   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only;
+//                        or active:false alone (archive a new, unlisted, channel-less, never-booked, unlinked listing) (dry: reads it, writes nothing)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
+//   guesty_listing_photos_reorder → Guesty PUT /listings/{id} { pictures } = the live picture objects, reordered (order only: never deletes, uploads or edits one); read back after (dry: first 10 before/after)
 //   guesty_listing_create → Guesty POST /listings (active, no channels) + calendar closed to blockUntil (dry: duplicate check + body, creates nothing)
 // Each row is claimed (queued → running) before it runs, so two runs can never take the same row, and it is never
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
+import { getSetting } from '@/lib/app-settings'
 
 type Outcome = { status: 'done' | 'failed' | 'unknown' | 'refused'; result: Record<string, any> }
 
-async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
+async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team = {}): Promise<Outcome> {
   const by = actorOf(row)
   const db = supabaseAdmin()
+  if (a.op === 'training_sync') {
+    // Second check on every stored line: the shared scrubber and the door-code mask must leave it unchanged.
+    const texts = [...a.playbooks.flatMap(p => [p.name, p.job, p.body_md]), ...a.results.flatMap(r => [r.question, r.note]), ...a.misses.flatMap(m => [m.what, m.instead]),
+      ...a.rules.flatMap(r => [r.rule, r.source_text]), ...a.log.map(l => l.line), ...(a.report ? [a.report.summary, a.report.body_md] : [])].filter(Boolean)
+    const bad = texts.find(t => !replyTextOk(t, noCodes(cleanText(t) || '')))
+    if (bad) return { status: 'refused', result: { error: 'a line contains something the redactors mask (a code, phone or address); fix it and queue again', line: bad.slice(0, 80).replace(/\d/g, '•') } }
+    // PRIVATE NAMES AND TERMS (Vic 2026-12-14): /learning is readable by read_all users. Settings only (public repo).
+    const hide = await getSetting<any>('brief_hide_people', null).then(v => (Array.isArray(v?.names) ? v.names : [])).catch(() => null)
+    const extra = await getSetting<any>('training_private_terms', null).then(v => (Array.isArray(v?.terms) ? v.terms : [])).catch(() => null)
+    if (hide === null || extra === null) return { status: 'failed', result: { error: 'could not read the private-terms settings; not written' } }
+    const priv = tsPrivateRefusal(texts, tsPrivateTerms(hide.map(String), extra.map(String)))
+    if (priv) return { status: 'refused', result: { error: priv } }
+    // A STANDING yes covers low-stakes rows only (Vic 2026-12-14).
+    let oldRules: any[] = []
+    if (a.rules.length) {
+      const { data, error } = await db.from('agent_rules').select('*').in('key', a.rules.map(r => r.key))
+      if (error) return { status: 'failed', result: { error: `agent_rules read: ${error.message}` } }
+      oldRules = (data || []) as any[]
+    }
+    if (viaStanding) { const r = tsStandingRefusal(a, oldRules.map(x => x.key)); if (r) return { status: 'refused', result: { error: r } } }
+    const counts = { playbooks: a.playbooks.length, results: a.results.length, misses: a.misses.length, rules: a.rules.length, log: a.log.length, report: a.report ? 1 : 0 }
+    if (row.dry) return { status: 'done', result: { dry: true, wouldWrite: counts } }
+    const now = new Date().toISOString()
+    const up = async (table: string, rows: any[], onConflict: string) => {
+      if (!rows.length) return null
+      const { error } = await db.from(table).upsert(rows, { onConflict })
+      return error ? `${table}: ${error.message}` : null
+    }
+    // HISTORY (Vic 2026-12-14): the old playbook or rule is copied before it is replaced, so any change can be undone.
+    let oldBooks: any[] = []
+    if (a.playbooks.length) {
+      const { data, error } = await db.from('agent_playbooks').select('*').in('agent', a.playbooks.map(p => p.agent))
+      if (error) return { status: 'failed', result: { error: `agent_playbooks read: ${error.message}` } }
+      oldBooks = (data || []) as any[]
+    }
+    const hist = [...oldBooks.map(p => ({ tbl: 'agent_playbooks', key: p.agent, prev: p })), ...oldRules.map(r => ({ tbl: 'agent_rules', key: r.key, prev: r }))]
+      .map(h => ({ ...h, changed_at: now, changed_by: by }))
+    if (hist.length) {
+      const { error } = await db.from('agent_training_history').insert(hist)
+      if (error) return { status: 'failed', result: { error: `history: ${error.message}; nothing written` } }
+    }
+    const errs = (await Promise.all([
+      up('agent_playbooks', a.playbooks.map(p => ({ ...p, updated_at: now, updated_by: by })), 'agent'),
+      up('agent_test_results', a.results.map(r => ({ ...r, graded_at: now })), 'week,agent,q_no'),
+      up('agent_misses', a.misses.map(m => ({ ...m, updated_at: now })), 'key'),
+      up('agent_rules', a.rules.map(r => ({ ...r, updated_at: now })), 'key'),
+      up('trainer_log', a.log.map(l => ({ ...l, updated_at: now })), 'day'),
+      up('trainer_reports', a.report ? [{ ...a.report, updated_at: now }] : [], 'week'),
+    ])).filter(Boolean)
+    return errs.length ? { status: 'failed', result: { error: errs.join('; ').slice(0, 500), counts } } : { status: 'done', result: { wrote: counts } }
+  }
+  if (a.op === 'guesty_block_nights') {
+    // Block only (Jon 2026-12-14). Every night must be readable and free of reservations, else nothing is written.
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+    const dr = bnDateRefusal(a.from, a.to, today)
+    if (dr) return { status: 'refused', result: { error: dr } }
+    const { guestyGet, getMultiCalendar, blockListingNights } = await import('@/lib/guesty')
+    const l: any = await guestyGet('/listings/' + a.listingId + '?fields=nickname').catch(() => null)
+    if (!l?._id) return { status: 'failed', result: { error: 'no such Guesty listing' } }
+    const { data: res, error: rErr } = await db.from('guesty_reservations').select('status,check_in,check_out').eq('listing_id', a.listingId).lte('check_in', a.to).gt('check_out', a.from)
+    if (rErr) return { status: 'refused', result: { error: 'could not read the reservation mirror; nothing blocked' } }
+    const held = ((res || []) as any[]).filter(r => bnHolds(r.status))
+    if (held.length) return { status: 'refused', result: { error: `${held.length} reservation(s) overlap these nights (first check-in ${String(held[0].check_in).slice(0, 10)}); nothing blocked`, nickname: l.nickname } }
+    const days = await getMultiCalendar([a.listingId], a.from, a.to)
+    const cr = bnCalendarRefusal(days, a.from, a.to)
+    if (cr) return { status: 'refused', result: { error: cr, nickname: l.nickname } }
+    const nights = nightsBetween(a.from, a.to)
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, wouldBlock: [a.from, a.to], nights, note: a.note } }
+    // A TEAM YES IS PROVED, NOT TRUSTED (Vic 12-14): the Slack message must exist, be by the named approver and be recent.
+    const ref = String(row.approval_ref || '')
+    if (SLACK_REF.test(ref)) {
+      const entry = teamEntryFor(team, 'guesty_block_nights', String(row.approved_by || ''))
+      if (!entry) return { status: 'refused', result: { error: 'approver is not on the team list' } }
+      const [, channel, ts] = ref.split(':')
+      const { slackGet, emailForSlackUser } = await import('@/lib/slack')
+      let msg: any = null
+      const h = await slackGet('conversations.history', { channel, latest: ts, oldest: ts, inclusive: 'true', limit: '1' })
+      if (h?.ok && Array.isArray(h.messages) && h.messages[0]?.ts === ts) msg = h.messages[0]
+      if (!msg) { const r = await slackGet('conversations.replies', { channel, ts, oldest: ts, latest: ts, inclusive: 'true', limit: '200' }); if (r?.ok && Array.isArray(r.messages)) msg = r.messages.find((m: any) => m?.ts === ts) || null }
+      const authorEmail = msg && !entry.slack ? await emailForSlackUser(String(msg.user || '')).catch(() => null) : null
+      const why = teamYesRefusal(entry, msg, authorEmail, Date.now())
+      if (why) return { status: 'refused', result: { error: why, nickname: l.nickname } }
+    }
+    await blockListingNights(a.listingId, a.from, a.to, a.note + ' (Lighthouse)', 'Maintenance')
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-block-nights', target: a.listingId, detail: { from: a.from, to: a.to, note: a.note, via: by } }).catch(() => {})
+    const after = await getMultiCalendar([a.listingId], a.from, a.to)
+    const open = after.filter(d => d.date >= a.from && d.date <= a.to && !/unavailable|blocked|booked/.test(d.status)).length
+    return { status: after.length && !open ? 'done' : 'unknown', result: { nickname: l.nickname, blocked: [a.from, a.to], nights, ...(open || !after.length ? { stillOpen: after.length ? open : 'calendar not readable' } : {}) } }
+  }
   if (a.op === 'review_reply') {
     const { data: rv } = await db.from('guesty_reviews').select('id,has_reply,rating,channel,listing_id').eq('id', a.reviewId).maybeSingle()
     if (!rv) return { status: 'failed', result: { error: 'no such review' } }
@@ -151,16 +244,32 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const { guestyGet, guestyWrite, mapListing } = await import('@/lib/guesty')
     const l: any = await guestyGet('/listings/' + a.listingId)
     if (!l?._id) return { status: 'failed', result: { error: 'no such Guesty listing' } }
-    if (!(Array.isArray(l.tags) && l.tags.includes('onboarding'))) return { status: 'refused', result: { error: 'only listings tagged onboarding can be changed here' } }
+    if (a.patch.active === false) {
+      // Archive (Jon 2026-12-14): its own guard instead of the onboarding tag; intake-made listings carry no tags.
+      let n: number | null = null
+      try {
+        const f = encodeURIComponent(JSON.stringify([{ field: 'listingId', operator: '$eq', value: a.listingId }]))
+        const r: any = await guestyGet(`/reservations?fields=_id&limit=1&filters=${f}`)
+        const c = Number(r?.count ?? (Array.isArray(r?.results) ? r.results.length : NaN))
+        n = Number.isFinite(c) ? c : null
+      } catch { n = null }
+      const { count: mirrored, error: mErr } = await db.from('guesty_reservations').select('id', { count: 'exact', head: true }).eq('listing_id', a.listingId)
+      if (mErr) return { status: 'refused', result: { error: 'could not read the reservation mirror; archive refused' } }
+      if (n !== null && (mirrored || 0) > n) n = mirrored || 0
+      const { data: links, error: lErr } = await db.from('app_settings').select('key').like('key', 'oo:%').like('value', `%${a.listingId}%`).limit(5)
+      if (lErr || !links) return { status: 'refused', result: { error: 'could not check onboarding links; archive refused' } }
+      const why = glArchiveRefusal(l, n, ((links || []) as any[]).map(x => String(x.key)), Date.now())
+      if (why) return { status: 'refused', result: { error: why, nickname: l.nickname } }
+    } else if (!(Array.isArray(l.tags) && l.tags.includes('onboarding'))) return { status: 'refused', result: { error: 'only listings tagged onboarding can be changed here' } }
     const todo = glPatchMismatch(a.patch, l)
     if (!todo.length) return { status: 'done', result: { unchanged: true, nickname: l.nickname } }
     if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, wouldChange: todo, patch: a.patch } }
-    await guestyWrite('/listings/' + a.listingId, a.patch, 'PUT')
+    await guestyWrite('/listings/' + a.listingId, a.patch.active === false ? glArchiveBody() : a.patch, 'PUT')
     const now: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
     if (now?._id) await db.from('guesty_listings').upsert([mapListing(now)], { onConflict: 'id' })
-    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch, via: by } }).catch(() => {})
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch.active === false ? glArchiveBody() : a.patch, via: by } }).catch(() => {})
     const still = now?._id ? glPatchMismatch(a.patch, now) : todo
-    return { status: still.length ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), isListed: now?.isListed ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null } }
+    return { status: still.length ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), isListed: now?.isListed ?? null, active: now?.active ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null } }
   }
   if (a.op === 'onboard_link_listing') {
     const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')
@@ -244,6 +353,53 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     } catch { /* the mirror is best-effort; the next sync fixes it */ }
     return { status: still.length ? 'unknown' : 'done', result: { nickname: live.nickname, diff, ...(still.length ? { notTaken: still } : { readBack: 'matches' }), ...(warnings.length ? { warnings } : {}) } }
   }
+  if (a.op === 'guesty_listing_photos_reorder') {
+    const { guestyGet, guestyWrite } = await import('@/lib/guesty')
+    const read = async (): Promise<{ nickname: string; raw: any[]; pics: PrPic[] } | null> => {
+      // The whole listing, no field filter: the picture objects go back to Guesty as read, so none of their keys may be trimmed (Vic).
+      const l: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
+      if (!l?._id) return null
+      const all: any[] = Array.isArray(l.pictures) ? l.pictures : []
+      const raw = all.filter((p: any) => p && typeof p === 'object')
+      // A photo that is not an object would be dropped by the write below, so its ids are blanked and prPlan refuses.
+      if (raw.length !== all.length) return { nickname: String(l.nickname || ''), raw, pics: all.map(() => ({ id: '', caption: '' })) }
+      return { nickname: String(l.nickname || ''), raw, pics: raw.map((p: any) => ({ id: String(p._id || p.id || ''), caption: String(p.caption || '') })) }
+    }
+    const live = await read()
+    if (!live) return { status: 'failed', result: { error: 'no such Guesty listing' } }
+    const plan = prPlan(a.moves, live.pics)
+    if (!plan.ok) return { status: 'refused', result: { error: plan.error, nickname: live.nickname } }
+    if (!plan.changed) return { status: 'done', result: { unchanged: true, nickname: live.nickname, first: plan.before } }
+    // The same write Lighthouse's photo-order route has used since August: PUT the listing's own picture objects,
+    // exactly as Guesty just returned them, in the new order. prPlan made `order` a permutation of these ids, so the
+    // body holds every photo once and nothing else. (Guesty's photo-order endpoint uses other ids: 12-13 dry runs.)
+    const byId = new Map(live.raw.map((p: any) => [String(p._id || p.id || ''), p]))
+    const pictures = plan.order.map(id => byId.get(id))
+    if (pictures.length !== live.raw.length || pictures.some(p => !p)) return { status: 'refused', result: { error: 'could not rebuild the photo list from Guesty; not reordered', nickname: live.nickname } }
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: live.nickname, count: live.pics.length, before: plan.before, after: plan.after } }
+    // A photo added or removed in Guesty since the read would be lost by the PUT: read the ids again right before it (Vic).
+    const again = await read()
+    if (!again || again.pics.map(p => p.id).join() !== live.pics.map(p => p.id).join()) return { status: 'refused', result: { error: 'the photos changed in Guesty while this row ran; queue it again', nickname: live.nickname } }
+    try { await guestyWrite('/listings/' + a.listingId, { pictures }, 'PUT') }
+    catch (e: any) {
+      await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { error: String(e?.message || e).slice(0, 200), via: by } }).catch(() => {})
+      return { status: 'unknown', result: { nickname: live.nickname, error: String(e?.message || e).slice(0, 240) } }
+    }
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { moves: a.moves.length, via: by } }).catch(() => {})
+    const now = await read()
+    const off = now ? prMismatch(plan.order, now.pics.map(p => p.id)) : 'could not read the listing back'
+    if (now && !off) {
+      try {
+        const { data: m } = await db.from('guesty_listings').select('raw,pictures').eq('id', a.listingId).maybeSingle()
+        const raw: any = m?.raw && typeof m.raw === 'object' ? m.raw : {}
+        const { picUrls } = await import('@/lib/pic-url')
+        const upd: Record<string, any> = { raw: { ...raw, pictures: now.raw } }
+        if (Array.isArray((m as any)?.pictures)) upd.pictures = picUrls(now.raw)
+        await db.from('guesty_listings').update(upd).eq('id', a.listingId)
+      } catch { /* the mirror is best-effort; the next sync fixes it */ }
+    }
+    return { status: off ? 'unknown' : 'done', result: { nickname: live.nickname, before: plan.before, after: plan.after, ...(off ? { notTaken: off } : { readBack: 'matches' }) } }
+  }
   if (a.op === 'guesty_listing_create') {
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
     const no = glBlockRefusal(a.blockUntil, today)
@@ -291,8 +447,12 @@ export async function runAgentOps(): Promise<{ ok: boolean; taken: number; ran: 
   const { data, error } = await db.from('agent_ops').select('id,op,args,dry,approved_by,approval_ref,status').eq('status', 'queued').order('id', { ascending: true }).limit(MAX_PER_RUN)
   if (error) return { ok: false, taken: 0, ran: 0, refused: 0, errors: [error.message] }
   let live = 0, ran = 0, refused = 0
+  // Standing yeses (Jon, once, on a card): only STANDING_OPS can use them (lib/agent-ops-rules).
+  const standing = await getSetting<Standing>('agent_ops_standing', {}).catch(() => ({} as Standing))
+  // Team approvers per op (Jon 12-14: the team checks before a block; Jon can override). Emails in the DB only.
+  const team = await getSetting<Team>('agent_ops_team', {}).catch(() => ({} as Team))
   for (const row of (data || []) as OpRow[]) {
-    const may = mayRun(row, live, isSuperadmin)
+    const may = mayRun(row, live, isSuperadmin, standing || {}, team || {})
     if (!may.run) {
       if (may.status) {
         await db.from('agent_ops').update({ status: may.status, result: { error: may.reason }, ran_at: new Date().toISOString() }).eq('id', row.id).eq('status', 'queued')
@@ -309,8 +469,12 @@ export async function runAgentOps(): Promise<{ ok: boolean; taken: number; ran: 
     const { data: claimed } = await db.from('agent_ops').update({ status: 'running', ran_at: new Date().toISOString() }).eq('id', row.id).eq('status', 'queued').select('id')
     if (!claimed || !(claimed as any[]).length) continue
     if (!row.dry) live++
+    // A standing yes is written onto the row, so the audit trail names who approved it and where.
+    const viaStanding = !!may.standing
+    const r1 = may.standing ? { ...row, approved_by: may.standing.by, approval_ref: may.standing.ref } : row
+    if (may.standing) await db.from('agent_ops').update({ approved_by: may.standing.by, approval_ref: may.standing.ref }).eq('id', row.id)
     let out: Outcome
-    try { out = await runOne(row, c.args) }
+    try { out = await runOne(r1, c.args, viaStanding, team || {}) }
     catch (e: any) { out = { status: 'unknown', result: { error: String(e?.message || e).slice(0, 500), note: 'not retried; check before queuing again' } } }
     const w = await db.from('agent_ops').update({ status: out.status, result: out.result }).eq('id', row.id)
     if (w.error) errors.push(`#${row.id}: ${w.error.message}`)
