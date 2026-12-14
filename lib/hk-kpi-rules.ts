@@ -43,7 +43,7 @@ export const DEFAULT_THRESHOLDS: HkThresholds = { longFactor: 1.5, longMinOver: 
 export type Trigger = 'long' | 'turn' | 'team' | 'unassigned' | 'over' | 'pace' | 'person'
 /** level: a task already said at a level is said again only at a higher one ("long" → "past 3:30" is worse). */
 /** log: what the log keeps when the line names a person (per-cleaner lines keep the line without the name). */
-export type HkItem = { key: string; trigger: Trigger; level: number; en: string; es: string; urgent: boolean; log?: string }
+export type HkItem = { key: string; trigger: Trigger; level: number; en: string; es: string; urgent: boolean; log?: string; notStarted?: boolean; arrivalMin?: number | null }
 export type HkTeam = { leftH: number; capH: number; pct: number; people: number }
 
 export const slackEscape = (s: string): string => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -91,12 +91,12 @@ export function evaluate(o: { cleans: HkClean[]; people: number; shiftHours: num
       const guest = arr != null ? clock(arr) : ''
       const projEnd = etMinutes((c.startedAt ?? o.nowMs) + c.kpiMin * 60000)
       if (!c.startedAt && now >= t.notStartedBy) {
-        items.push({ key: c.id, trigger: 'turn', level: 2, urgent: true,
+        items.push({ key: c.id, trigger: 'turn', level: 2, urgent: true, notStarted: true, arrivalMin: arr,
           en: `⚡ ${u}: not started${guest ? ', guest at ' + guest : ''}`, es: `no empezada${guest ? ', llega a las ' + guest : ''}` })
         continue
       }
       if (projEnd > t.finishBy) {
-        items.push({ key: c.id, trigger: 'turn', level: 2, urgent: true,
+        items.push({ key: c.id, trigger: 'turn', level: 2, urgent: true, notStarted: !c.startedAt, arrivalMin: arr,
           en: `⚡ ${u}: ${c.startedAt ? 'projected finish' : 'not started, would finish'} ${clock(projEnd)}${guest ? ', guest at ' + guest : ''}`,
           es: `terminaría ${clock(projEnd)}${guest ? ', llega a las ' + guest : ''}` })
         continue

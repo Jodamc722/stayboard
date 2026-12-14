@@ -339,6 +339,10 @@
     {
       "path": "/api/cron/saver-inactivity",
       "schedule": "1,16,31,46 13-23 * * *"
+    },
+    {
+      "path": "/api/cron/jon-digest",
+      "schedule": "20,50 * * * *"
     }
   ]
 }
