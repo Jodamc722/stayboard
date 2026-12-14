@@ -19,7 +19,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -264,7 +264,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const todo = glPatchMismatch(a.patch, l)
     if (!todo.length) return { status: 'done', result: { unchanged: true, nickname: l.nickname } }
     if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, wouldChange: todo, patch: a.patch } }
-    await guestyWrite('/listings/' + a.listingId, a.patch, 'PUT')
+    await guestyWrite('/listings/' + a.listingId, a.patch.active === false ? glArchiveBody() : a.patch, 'PUT')
     const now: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
     if (now?._id) await db.from('guesty_listings').upsert([mapListing(now)], { onConflict: 'id' })
     await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch, via: by } }).catch(() => {})
