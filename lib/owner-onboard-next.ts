@@ -29,7 +29,15 @@ export type NextRow = {
   /** three reminders went unanswered: the team was told to call */
   escalate?: boolean
   paperworkOnly?: boolean
+  /** the team notes (never shown to the owner), trimmed, for the list (Jon 12-14: "easy to see") */
+  notes?: string
+  /** what happened on the link, newest first (oo record dates, read on the server; never stored) */
+  events?: OOEvt[]
+  property?: string; unitLabel?: string; units?: number
 }
+/** One thing that happened on an owner's link (Jon 12-14: "what's happened, email sent, etc."). */
+export type OOEvtKind = 'welcome' | 'welcome_draft' | 'portal_invite' | 'signed_in' | 'home_in' | 'supplies_in' | 'paperwork_in' | 'agreement_in' | 'handoff' | 'call_invite' | 'call_booked' | 'call_held' | 'reminder' | 'linen_sent' | 'walk_done'
+export type OOEvt = { at: string; kind: OOEvtKind }
 export type StatusKey = 'live' | 'late' | 'waiting' | 'on-track' | 'archived'
 export type Status = { key: StatusKey; label: string; daysLate?: number }
 export type Who = 'us' | 'owner' | 'none'
@@ -135,6 +143,10 @@ export function chipCounts(xs: Read[]): Record<Chip, number> {
 export type OOSumFacts = {
   active: number; late: { name: string; days: number; why: string }[]; paperwork: number; paperworkNext: string
   call: string; waiting: number; live: number
+  /** last 7 days (Jon 12-14 brief): emails, calls, paperwork, home details, reminders */
+  recent?: { welcome: number; calls: number; paperwork: number; homes: number; reminders: number }
+  /** going live in the next 30 days: first name and "Dec 20" */
+  soon?: { name: string; live: string }[]
 }
 export function summaryFacts(xs: Read[], now: number): OOSumFacts {
   const act = xs.filter(x => x.status.key !== 'archived')
@@ -162,10 +174,11 @@ export function plainSummary(f: OOSumFacts): string {
 /** The number guard (as in PR 208): only numbers the facts carry, nothing harsh, short. */
 export function summaryOk(text: string, f: OOSumFacts): boolean {
   const t = String(text || '').trim()
-  if (!t || t.length > 480) return false
+  if (!t || t.length > 640) return false
   if (/\b(fail|failed|lazy|forgot|ignored|ignoring|refus\w*)\b/i.test(t)) return false
-  const allowed = new Set([f.active, f.paperwork, f.waiting, f.live, ...f.late.map(l => l.days), 1, 2, 3].map(String))
-  for (const s of [f.paperworkNext, ...f.late.map(l => l.why)]) for (const d of String(s).match(/\d+/g) || []) allowed.add(d)
+  const r = f.recent
+  const allowed = new Set([f.active, f.paperwork, f.waiting, f.live, ...f.late.map(l => l.days), 1, 2, 3, 7, 30, ...(r ? [r.welcome, r.calls, r.paperwork, r.homes, r.reminders] : []), (f.soon || []).length].map(String))
+  for (const s of [f.paperworkNext, ...f.late.map(l => l.why), ...(f.soon || []).map(x => x.live)]) for (const d of String(s).match(/\d+/g) || []) allowed.add(d)
   for (const n of t.match(/\d+/g) || []) if (!allowed.has(n)) return false
   return true
 }
@@ -221,4 +234,86 @@ export function talkingPoints(x: TalkInput, today: string): string[] {
   if (x.walk === 'needed') out.push('The walkthrough still needs a date.')
   if (x.callAt) out.push('Onboarding call ' + (Date.parse(x.callAt) < Date.parse(today + 'T00:00:00Z') ? 'was on ' : 'is booked for ') + shortDate(x.callAt.slice(0, 10)) + '.')
   return out
+}
+
+
+// ── THE BRIEF ON TOP (Jon 12-14: "an AI brief that gives me an overview of what's happened, email sent, etc., where
+// we're at"; "I should be able to see the expected live date and the notes. Very easy to see."). Rules make the groups
+// and the "last 7 days" lines; the model only phrases the top two or three sentences (summary route, number guard).
+export const EVT_WORDS: Record<OOEvtKind, string> = {
+  welcome: 'Welcome email sent', welcome_draft: 'Welcome email drafted for Jon', portal_invite: 'Portal invite sent', signed_in: 'Signed in to the portal',
+  home_in: 'Home details in', supplies_in: 'Supplies check in', paperwork_in: 'W-9 and bank details in', agreement_in: 'Agreement on file',
+  handoff: 'Handed to accounting', call_invite: 'Call booking link sent', call_booked: 'Onboarding call booked', call_held: 'Onboarding call held',
+  reminder: 'Reminder sent', linen_sent: 'Linen ordered', walk_done: 'Walkthrough done',
+}
+export type BriefRow = { code: string; name: string; home: string; live: string; next: string; who: Who }
+export type BriefGroupKey = 'late' | 'soon' | 'us' | 'owner' | 'live'
+export type Brief = {
+  groups: { key: BriefGroupKey; title: string; rows: BriefRow[] }[]
+  recent: { at: string; code: string; name: string; text: string }[]
+  counts: { welcome: number; calls: number; paperwork: number; homes: number; reminders: number }
+}
+const BRIEF_TITLES: Record<BriefGroupKey, string> = { late: 'Past the live date', soon: 'Going live in the next 30 days', us: 'In progress, with us', owner: 'Waiting on the owner', live: 'Live' }
+/** Groups (each owner in one), newest-first activity over the last `days`, and counts for the model. Pure. */
+export function briefOf(xs: Read[], today: string, now: number, days = 7): Brief {
+  const act = xs.filter(x => x.status.key !== 'archived')
+  const homeOf = (r: NextRow) => [r.property, r.unitLabel].filter(Boolean).join(' · ') + ((r.units || 0) > 1 ? ' (' + r.units + ' units)' : '')
+  const liveOf = (x: Read) => x.row.liveSince ? 'live since ' + shortDate(x.row.liveSince) : x.row.liveDate ? shortDate(x.row.liveDate) : 'no date'
+  const toRow = (x: Read): BriefRow => ({ code: x.row.code, name: x.row.ownerName || '—', home: homeOf(x.row), live: liveOf(x), next: x.next.text, who: x.next.who })
+  const soonEnd = new Date(dayMs(today) + 30 * DAY).toISOString().slice(0, 10)
+  const keyOf = (x: Read): BriefGroupKey => {
+    if (x.status.key === 'live') return 'live'
+    if (x.status.key === 'late') return 'late'
+    if (x.row.liveDate && x.row.liveDate <= soonEnd) return 'soon'
+    return chipOf(x) === 'owner' ? 'owner' : 'us'
+  }
+  const order: BriefGroupKey[] = ['late', 'soon', 'us', 'owner', 'live']
+  const byLive = (a: Read, b: Read) => String(a.row.liveDate || '9999').localeCompare(String(b.row.liveDate || '9999'))
+  const groups = order.map(k => ({ key: k, title: BRIEF_TITLES[k], rows: act.filter(x => keyOf(x) === k).sort(byLive).map(toRow) })).filter(g => g.rows.length)
+  const since = now - days * DAY
+  const recent: Brief['recent'] = []
+  for (const x of act) for (const e of x.row.events || []) {
+    const t = Date.parse(e.at)
+    if (Number.isFinite(t) && t >= since && t <= now) recent.push({ at: e.at, code: x.row.code, name: x.row.ownerName || '—', text: EVT_WORDS[e.kind] || e.kind })
+  }
+  recent.sort((a, b) => b.at.localeCompare(a.at))
+  const n = (k: OOEvtKind[]) => act.reduce((c, x) => c + (x.row.events || []).filter(e => k.includes(e.kind) && Date.parse(e.at) >= since).length, 0)
+  return { groups, recent: recent.slice(0, 40), counts: { welcome: n(['welcome', 'welcome_draft', 'portal_invite']), calls: n(['call_booked', 'call_held']), paperwork: n(['paperwork_in', 'agreement_in']), homes: n(['home_in']), reminders: n(['reminder']) } }
+}
+/** Dates on one record, as events. Takes the record loosely (no import of the server record type: this file stays pure). */
+export function eventsOf(rec: any): OOEvt[] {
+  const out: OOEvt[] = []
+  const add = (at: unknown, kind: OOEvtKind) => { const s = String(at || ''); if (s && Number.isFinite(Date.parse(s))) out.push({ at: s, kind }) }
+  add(rec?.intro?.at, 'welcome'); add(rec?.introDraft?.at, 'welcome_draft')
+  add(rec?.auth?.invitedAt, 'portal_invite'); add(rec?.auth?.activatedAt, 'signed_in')
+  for (const o of rec?.owners || []) { add(o?.auth?.invitedAt, 'portal_invite'); add(o?.auth?.activatedAt, 'signed_in') }
+  const steps: any[] = rec?.steps || []
+  const stepDone = (k: string) => steps.find(s => s?.key === k && s?.status === 'done')?.date
+  add(stepDone('details'), 'home_in'); add(rec?.submittedAt, 'supplies_in')
+  add(rec?.payout?.sign?.at, 'paperwork_in'); for (const e of rec?.entities || []) add(e?.payout?.sign?.at, 'paperwork_in')
+  add(rec?.agreement?.at, 'agreement_in'); if (!rec?.handoff?.error) add(rec?.handoff?.at, 'handoff')
+  add(rec?.callInvite?.error ? '' : rec?.callInvite?.at, 'call_invite')
+  const callAt = String(rec?.call?.at || '')
+  if (callAt && Date.parse(callAt) < Date.now()) add(callAt, 'call_held')
+  for (const l of rec?.remind?.log || []) if (l?.kind !== 'escalate') add(l?.at, 'reminder')
+  add(rec?.linen?.sentAt, 'linen_sent'); add(rec?.walk?.doneAt, 'walk_done')
+  return out.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 40)
+}
+
+/** The summary facts plus the brief's last-7-days counts and who goes live in the next 30 days. */
+export function briefFacts(xs: Read[], b: Brief, now: number): OOSumFacts {
+  const f = summaryFacts(xs, now)
+  const soon = b.groups.find(g => g.key === 'soon')?.rows || []
+  return { ...f, recent: b.counts, soon: soon.slice(0, 4).map(r => ({ name: firstName(r.name), live: r.live })) }
+}
+/** The plain brief (no model): the summary, then what happened this week, then who goes live soon. */
+export function plainBrief(f: OOSumFacts): string {
+  const out = [plainSummary(f)]
+  const r = f.recent
+  if (r) {
+    const bits = [r.welcome ? r.welcome + (r.welcome === 1 ? ' welcome or portal email' : ' welcome or portal emails') : '', r.homes ? r.homes + (r.homes === 1 ? ' home filled in' : ' homes filled in') : '', r.paperwork ? r.paperwork + ' paperwork in' : '', r.calls ? r.calls + (r.calls === 1 ? ' onboarding call' : ' onboarding calls') : '', r.reminders ? r.reminders + (r.reminders === 1 ? ' reminder' : ' reminders') : ''].filter(Boolean)
+    out.push(bits.length ? 'Last 7 days: ' + bits.join(', ') + '.' : 'Nothing new from owners in the last 7 days.')
+  }
+  if (f.soon?.length) out.push('Going live soon: ' + f.soon.map(x => x.name + ' (' + x.live + ')').join(', ') + '.')
+  return out.join(' ')
 }

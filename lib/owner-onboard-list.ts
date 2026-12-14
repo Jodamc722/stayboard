@@ -9,6 +9,7 @@ import 'server-only'
 import { listRecords, readRecord } from '@/lib/owner-onboard-server'
 import { unitsOf, type OOIndexRow, type OORecord } from '@/lib/owner-onboard'
 import { remindState } from '@/lib/owner-onboard-remind'
+import { eventsOf, type OOEvt } from '@/lib/owner-onboard-next'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 
 export type OOListRow = OOIndexRow & {
@@ -16,6 +17,10 @@ export type OOListRow = OOIndexRow & {
   remindOff?: string
   escalate?: boolean
   paperworkOnly?: boolean
+  /** team notes, trimmed (team-only list; never on the owner's page) */
+  notes?: string
+  /** what happened, newest first (Jon 12-14 brief) */
+  events?: OOEvt[]
 }
 
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
@@ -38,6 +43,8 @@ export async function listWithNext(): Promise<OOListRow[]> {
       remindOff: st.on ? '' : st.why,
       escalate: st.escalate.length > 0 || (!!plan && plan.n > 3 && told),
       paperworkOnly: !!rec.custom?.paperworkOnly,
+      notes: String(rec.teamNotes || '').replace(/\s+/g, ' ').trim().slice(0, 400),
+      events: eventsOf(rec),
     }
   })
   return withLiveSince(out, recs)
