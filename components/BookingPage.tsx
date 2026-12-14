@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Check, Clock, Video, Phone, MapPin, ChevronLeft, Loader2, CalendarDays } from 'lucide-react'
 
 type Any = any
-const WHERE: Record<string, { icon: Any; text: string }> = { meet: { icon: Video, text: 'Google Meet video call' }, phone: { icon: Phone, text: 'Phone call' }, 'in-person': { icon: MapPin, text: 'In person, at the home' } }
+const WHERE: Record<string, { icon: Any; text: string }> = { meet: { icon: Video, text: 'Google Meet video call' }, phone: { icon: Phone, text: 'Phone call: we call you' }, 'in-person': { icon: MapPin, text: 'In person, at the home' } }
 const longDay = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
 const hm12 = (t: string) => { const [h, m] = t.split(':').map(Number); return ((h % 12) || 12) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' AM' : ' PM') }
 
@@ -42,7 +42,8 @@ export function BookingPage({ slug, owner }: { slug: string; owner: string }) {
             <h1 className="mt-4 font-serif text-[30px] leading-tight">You’re booked.</h1>
             <p className="mt-2 text-[16px] font-semibold">{t.title}</p>
             <p className="text-[15px]">{longDay(done.day)} at {hm12(done.time)} Eastern · {done.minutes} minutes</p>
-            <p className="mt-3 text-[14px] text-[#6b665c]">A calendar invitation is on its way to {done.email}. It has everything you need, and a reminder before we meet.</p>
+            {done.callLine ? <p className="mt-3 text-[15px] font-semibold">{done.callLine}</p> : null}
+            <p className="mt-3 text-[14px] text-[#6b665c]">A calendar invitation is on its way to {done.email}. It has everything you need, and a reminder before {done.callLine ? 'the call' : 'we meet'}.</p>
             {done.link ? <p className="mt-3 text-[14px]">Video link: <a href={done.link} className="font-semibold underline break-all">{done.link}</a></p> : null}
             <p className="mt-4 text-[13px] text-[#6b665c]">Need a different time? Open this link again and pick one{known && slug === 'onboarding-call' ? ': it moves your booking' : ''}.</p>
           </div>
@@ -87,7 +88,7 @@ export function BookingPage({ slug, owner }: { slug: string; owner: string }) {
                         On an owner's link the name is filled in and the email on file is used unless they give another. */}
                     <label className="block text-[13px] font-semibold">Your name<input required value={f.name} onChange={e => setF({ ...f, name: e.target.value })} autoComplete="name" className="mt-1 w-full rounded-xl border border-[#d9d3c6] px-3 py-2.5 text-[15px] font-normal" /></label>
                     <label className="block text-[13px] font-semibold">Email for the invitation{knownEmail ? <span className="font-normal text-[#8a8478]"> (leave blank to use the one we have for you)</span> : null}<input required={!knownEmail} type="email" value={f.email} onChange={e => setF({ ...f, email: e.target.value })} autoComplete="email" className="mt-1 w-full rounded-xl border border-[#d9d3c6] px-3 py-2.5 text-[15px] font-normal" /></label>
-                    <label className="block text-[13px] font-semibold">Phone <span className="font-normal text-[#8a8478]">(optional)</span><input value={f.phone} onChange={e => setF({ ...f, phone: e.target.value })} autoComplete="tel" inputMode="tel" className="mt-1 w-full rounded-xl border border-[#d9d3c6] px-3 py-2.5 text-[15px] font-normal" /></label>
+                    <label className="block text-[13px] font-semibold">{t.where === 'phone' ? <>Phone number we should call <span className="font-normal text-[#8a8478]">(with area code)</span></> : <>Phone <span className="font-normal text-[#8a8478]">(optional)</span></>}<input required={t.where === 'phone'} type="tel" value={f.phone} onChange={e => setF({ ...f, phone: e.target.value })} autoComplete="tel" inputMode="tel" className="mt-1 w-full rounded-xl border border-[#d9d3c6] px-3 py-2.5 text-[15px] font-normal" /></label>
                     <label className="block text-[13px] font-semibold">Anything you would like to cover <span className="font-normal text-[#8a8478]">(optional)</span><textarea rows={3} value={f.note} onChange={e => setF({ ...f, note: e.target.value })} className="mt-1 w-full rounded-xl border border-[#d9d3c6] px-3 py-2.5 text-[15px] font-normal" /></label>
                     {/* a field people never see: anything typed here is a machine */}
                     <input tabIndex={-1} autoComplete="off" value={f.website} onChange={e => setF({ ...f, website: e.target.value })} aria-hidden="true" className="absolute left-[-9999px] h-0 w-0 opacity-0" name="website" />
