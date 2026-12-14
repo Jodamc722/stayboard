@@ -483,9 +483,12 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
   const { isAgentPost, forRoom, isShortThanks } = await import('@/lib/eve/agent-post')
   const { JON_SLACK_ID } = await import('@/lib/slack-rules')
   const agentPost = user === JON_SLACK_ID && isAgentPost(String(ev.text || ''))
-  if (agentPost && (!String(ev.text || '').includes(`<@${me}>`) || isShortThanks(String(ev.text || '')))) {
+  // NO TRANSLATION OF AGENT POSTS AT ALL (Jon 2026-12-14, quiet plan: "Approve all 6 changes"). Agents now write
+  // English and Spanish in ONE message, so the second, translated copy is gone even when the old tag is still on it.
+  // (Posts sent from the Eve bot itself never reach here: bot messages are dropped above.)
+  if (agentPost) {
     await finish(eventId)
-    await recordRun({ name: 'slack-translate', ok: true, itemCount: 0, detail: { channel, ts: String(ev.ts || ''), outcome: 'agent post: nothing to translate' } })
+    await recordRun({ name: 'slack-translate', ok: true, itemCount: 0, detail: { channel, ts: String(ev.ts || ''), outcome: isShortThanks(String(ev.text || '')) ? 'agent post: nothing to translate' : 'agent post: not translated (one bilingual message)' } })
     return ok()
   }
   if (agentPost || (!viaReply && tagPosition(String(ev.text || ''), me) === 'end')) {

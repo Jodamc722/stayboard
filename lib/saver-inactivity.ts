@@ -100,6 +100,8 @@ export async function inactivityPass(now = Date.now()): Promise<{ ok: boolean; r
   if (error) return { ok: false, reason: 'log table: ' + String(error.message || error).slice(0, 120) }
   const fresh = toSend(flags, new Set(((said || []) as any[]).map(r => String(r.flag_key)))).slice(0, MAX_DMS_PER_RUN)
   const { draft } = await import('./slack-queue')
+  const { quietSettings, stashDm } = await import('./jon-digest')
+  const quietDm = (await quietSettings().catch(() => ({ dm: false }))).dm
   let sent = 0
   const why: string[] = []
   for (const f of fresh) {
@@ -113,7 +115,14 @@ export async function inactivityPass(now = Date.now()): Promise<{ ok: boolean; r
       if (String((ce as any).code) === '23505') { why.push('already sent'); continue }
       return { ok: false, reason: 'log claim failed, run stopped: ' + String(ce.message || ce).slice(0, 120), sent, flags: flags.length }
     }
-    const q = await draft({ eventKey: 'saver_inactivity', groupKey: 'saver_inactivity:' + ck.slice(0, 160) + ':' + day, dmUserIds: to, body: f.line, summary: 'Board · check in' + (f.kind === 'long' ? ' · task running long' : ' · no task activity') + (f.market ? ' · ' + f.market : ''), itemCount: 1 })
+    // JON'S QUIET PLAN (Jon 12-14): Jon's copy waits for his 1 PM / 5 PM digest; a supervisor (live mode) still gets it now.
+    let others = to
+    if (quietDm && s.jon && to.includes(s.jon)) {
+      const st = await stashDm('saver_inactivity', [{ key: ck, rank: f.kind === 'long' ? 30 : 40, line: f.line }], now)
+      if (st.ok && st.held) others = to.filter(u => u !== s.jon)
+    }
+    if (!others.length) { sent++; continue }
+    const q = await draft({ eventKey: 'saver_inactivity', groupKey: 'saver_inactivity:' + ck.slice(0, 160) + ':' + day, dmUserIds: others, body: f.line, summary: 'Board · check in' + (f.kind === 'long' ? ' · task running long' : ' · no task activity') + (f.market ? ' · ' + f.market : ''), itemCount: 1 })
     if (!q.ok) {
       // Not queued: release the claim so the next pass can retry. If the release fails the row stays (held, no DM).
       why.push(q.reason)

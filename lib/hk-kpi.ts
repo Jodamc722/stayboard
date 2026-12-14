@@ -15,9 +15,12 @@ import { nameMatchesRoster } from './person-name'
 import { withLabel, EVENT_AGENT } from './slack-label'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from './clean-rates'
 import { endOfDay, noCleans, paceCheck, otherStaff, displayNames, inPersonCheck, personMarket, PERSON_DEFAULTS, type PersonDay, type PersonTask, type PersonThresholds, type StaffDay } from './hk-kpi-people'
+import { quietSettings, stashDm } from './jon-digest'
+import { nowUrgent } from './jon-digest-rules'
 import { evaluate, newItems, mayPost, inCalibrationSlot, rollupText, recipientFor, teamOf, isSlackUserId, etMinutes, overHours, DEFAULT_THRESHOLDS, type HkClean, type HkItem, type HkSettings, type HkMode, type HkTeam, type HoursRow } from './hk-kpi-rules'
 
 export const HK_KPI_KEY = 'hk_kpi_alerts'
+const TRIGGER_RANK: Record<string, number> = { turn: 0, long: 1, pace: 2, team: 3, unassigned: 4, over: 5, person: 6 }
 const LOG = 'hk_kpi_alerts_log'
 export const HK_MARKETS = ['Miami', 'Broward'] as const
 type Market = typeof HK_MARKETS[number]
@@ -303,6 +306,7 @@ export async function hkPass(nowMs = Date.now()) {
   const db = supabaseAdmin()
   const day = ymdET(new Date(nowMs))
   const calib = s.mode === 'calibration'
+  const quietDm = (await quietSettings().catch(() => ({ dm: false }))).dm
   // Keep 30 days of log (Security).
   await db.from(LOG).delete().lt('day', ymdET(new Date(nowMs - 30 * 86400000))).then(() => null, () => null)
   const results: any[] = []
@@ -310,8 +314,9 @@ export async function hkPass(nowMs = Date.now()) {
   const r0s: Partial<Record<Market, { items: HkItem[]; otherTracked: number; revCleans: RevClean[] } | { error: string }>> = {}
   for (const m of HK_MARKETS) {
     if (!recipientFor(s, m)) continue
-    if (calib && !inCalibrationSlot(now) && !paceSlot) continue
-    // In calibration the 11 AM and 3 PM runs carry the per-cleaner pace check only (Jon's two digests stay at 1 PM and 5 PM).
+    // JON'S QUIET PLAN (Jon 12-14): in calibration every run reads the market, so a guest arriving within 3 h with the
+    // clean not started reaches Jon at once; everything else waits for his 1 PM / 5 PM digest (lib/jon-digest).
+    if (calib && !quietDm && !inCalibrationSlot(now) && !paceSlot) continue
     r0s[m] = now > t.dayEnd && !calib ? { items: [], otherTracked: 0, revCleans: [] }
       : await marketNow(m, nowMs, s).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) }))
   }
@@ -326,20 +331,32 @@ export async function hkPass(nowMs = Date.now()) {
   for (const m of HK_MARKETS) {
     const to = recipientFor(s, m)
     if (!to) { results.push({ market: m, skipped: 'no recipient' }); continue }
-    if (calib && !inCalibrationSlot(now) && !paceSlot) { results.push({ market: m, skipped: 'calibration: 11 AM, 1 PM, 3 PM and 5 PM only' }); continue }
+    if (calib && !quietDm && !inCalibrationSlot(now) && !paceSlot) { results.push({ market: m, skipped: 'calibration: 11 AM, 1 PM, 3 PM and 5 PM only' }); continue }
     try {
       const x: any = r0s[m]
       if (!x || x.error) throw new Error(x?.error || 'could not read the market')
-      const base: HkItem[] = calib && !inCalibrationSlot(now) ? [] : x.items
+      const base: HkItem[] = calib && !quietDm && !inCalibrationSlot(now) ? [] : x.items
       const persons = pp ? personItems(m, pp, pt, { eod: overSlot, pace: paceSlot }) : []
       const over = hrs ? overHours({ day: hrs.day, nowMs, week: hrs.week[m], today: hrs.today[m], t }) : []
       const r = { items: [...base, ...persons, ...(ot ? ot[m] : []), ...over], otherTracked: x.otherTracked as number }
       const { data: said } = await db.from(LOG).select('task_id,level,sent_at').eq('day', day).eq('market', m).limit(2000)
       const fresh = newItems(r.items, ((said || []) as any[]).map(x => ({ key: str(x.task_id), level: Number(x.level) || 0 })))
       const last = ((said || []) as any[]).reduce((a, x) => Math.max(a, Date.parse(x.sent_at) || 0), 0) || null
+      if (calib && quietDm && fresh.length) {
+        // Jon's digest: the now-urgent turns go at once (below); the rest are held for 1 PM / 5 PM and logged as said.
+        const urgentNow = fresh.filter(i => nowUrgent({ trigger: i.trigger, started: !i.notStarted, arrivalMin: i.arrivalMin ?? null, nowMin: now }))
+        const later = fresh.filter(i => !urgentNow.includes(i))
+        if (later.length) {
+          const st = await stashDm('hk_kpi', later.map(i => ({ key: m + ':' + i.key, rank: (TRIGGER_RANK[i.trigger] ?? 6) * 10 - i.level, line: `${m}: ${i.en}` })), nowMs)
+          if (!st.ok || !st.held) { results.push({ market: m, items: later.length, posted: false, reason: 'digest: ' + (st.error || 'off') }); continue }
+          await db.from(LOG).insert(later.map(i => ({ day, market: m, task_id: i.key, trigger: i.trigger, level: i.level, sent_at: new Date(nowMs).toISOString(), mode: s.mode, payload: { line: i.log ?? i.en, digest: true } })))
+        }
+        if (!urgentNow.length) { results.push({ market: m, items: later.length, posted: false, reason: `${later.length} held for the digest` }); continue }
+        fresh.splice(0, fresh.length, ...urgentNow)
+      }
       if (calib ? !fresh.length : !mayPost(fresh, last, nowMs)) { results.push({ market: m, items: fresh.length, posted: false }); continue }
       // The Eve translator tag goes last on every Slack message (Jon 12-12); the "Jon's AI assistant (Hazel, …)" opener is added by lib/slack-label.
-      const text = rollupText(m, nowMs, fresh, r.otherTracked, calib ? 'en' : 'both') + '\n' + TRANSLATOR_TAG
+      const text = rollupText(m, nowMs, fresh, r.otherTracked, calib ? 'en' : 'both') + (calib ? '' : '\n' + TRANSLATOR_TAG)
       const { draft } = await import('./slack-queue')
       const q = await draft({ eventKey: 'hk_kpi', groupKey: `hk_kpi:${m}:${day}:${Math.floor(now / 30)}`, dmUserIds: [to], body: text, summary: `Housekeeping KPI · ${m} · ${fresh.length} item${fresh.length === 1 ? '' : 's'}`, itemCount: fresh.length })
       if (!q.ok) { results.push({ market: m, items: fresh.length, posted: false, reason: q.reason }); continue }

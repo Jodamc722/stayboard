@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -16,6 +16,7 @@ export type CleanArgs =
   | { op: 'garden_port'; guestyId: string; baseFallback: boolean; fromToday: boolean; paymentType?: string }
   | { op: 'garden_reconcile'; room: string; from: string; to: string }
   | { op: 'slack_join'; channel: string }
+  | { op: 'slack_post'; channel: string; text: string; threadTs: string | null; agent: string }
   | { op: 'garden_status'; room: string; from: string; to: string }
   | { op: 'garden_member'; email: string; gardenRole: string; name: string }
   | { op: 'guidebook_retag'; bookId: string }
@@ -411,6 +412,15 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if ((Date.parse(to) - Date.parse(from)) / 86400000 > 60) return { ok: false, error: 'window is over 60 days' }
       return { ok: true, args: { op, room, from, to } }
     }
+    case 'slack_post': {
+      // AN AGENT'S POST FROM THE EVE BOT (Jon 2026-12-14, quiet plan: agents stop posting from his Slack account).
+      const channel = s(o.channel), threadTs = s(o.thread_ts || o.threadTs) || null
+      if (!/^[CG][A-Z0-9]{8,12}$/.test(channel)) return { ok: false, error: 'channel must be a channel id (C… or G…); no DMs' }
+      if (threadTs && !/^\d{9,11}\.\d{6}$/.test(threadTs)) return { ok: false, error: 'thread_ts must look like 1700000000.000100' }
+      const l = spLint(String(o.text ?? ''))
+      if (!l.ok) return { ok: false, error: l.error }
+      return { ok: true, args: { op, channel, text: l.text, threadTs, agent: l.agent } }
+    }
     case 'slack_join': {
       // The bot adds itself to a PUBLIC channel (scope channels:join). Private channels need a person's /invite.
       const channel = s(o.channel)
@@ -782,9 +792,34 @@ export function bnCalendarRefusal(days: { date: string; reservationId?: string |
   return booked.length ? `${booked.length} night(s) are booked (first ${booked[0]}); nothing blocked` : null
 }
 
+/** THE QUIET PLAN'S POSTING RULES, checked on every agent post (Jon 2026-12-14, noise audit). Returns the text to post
+ *  (the old translator tag taken out: the post is already in both languages) and the agent named in the opener. */
+export const SP_MAX_CHARS = 3500
+export const SP_MAX_ITEMS = 5
+export const SP_MAX_TAGS = 2
+const SP_OPENER = /^\s*Jon['’]s AI assistant \(([^()\n]{2,60})\):/
+const SP_TRANSLATOR = /\s*<@U0BR6RFTX8R>\s*/g
+const SP_JON = 'U04G9B24ECT'
+export function spLint(raw: string): { ok: true; text: string; agent: string } | { ok: false; error: string } {
+  const text = String(raw || '').replace(SP_TRANSLATOR, ' ').replace(/[ \t]+\n/g, '\n').replace(/[ \t]{2,}/g, ' ').trim()
+  if (!text) return { ok: false, error: 'text is empty' }
+  if (text.length > SP_MAX_CHARS) return { ok: false, error: `text is over ${SP_MAX_CHARS} characters; put the details in the thread or Lighthouse` }
+  const m = SP_OPENER.exec(text)
+  if (!m) return { ok: false, error: 'text must open with "Jon\'s AI assistant (Name, job):"' }
+  if (/<!(channel|here|everyone)\b/i.test(text)) return { ok: false, error: '@channel / @here / @everyone are not allowed; tag one owner' }
+  const tags = Array.from(new Set(Array.from(text.matchAll(/<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g)).map(x => x[1]).filter(u => u !== SP_JON)))
+  if (tags.length > SP_MAX_TAGS) return { ok: false, error: `${tags.length} people tagged; tag one owner (at most ${SP_MAX_TAGS})` }
+  // Items = list lines. English and Spanish in one message list each item twice, so the cap is per language half.
+  const items = text.split('\n').filter(l => /^\s*(?:[-•*▪◦]|\d{1,2}[.)])\s+\S/.test(l)).length
+  if (items > SP_MAX_ITEMS * 2) return { ok: false, error: `${items} list lines; at most ${SP_MAX_ITEMS} items per post (one line each), details in the thread or Lighthouse` }
+  return { ok: true, text, agent: m[1].trim() }
+}
+
 /** OPS THAT MAY RUN ON A STANDING YES (Jon, once, on a card; app_settings agent_ops_standing {op: {by, ref}}).
  *  Hard-coded here so a settings edit can never give a Guesty, Slack or Breezeway op a standing approval. */
-export const STANDING_OPS: readonly string[] = ['training_sync']
+// slack_post (Jon 2026-12-14, quiet plan): agents already post without a per-post yes; this moves the same posts
+// from his account to the Eve bot, with the posting rules checked on every row (spLint) and the code check in the runner.
+export const STANDING_OPS: readonly string[] = ['training_sync', 'slack_post']
 export type Standing = Record<string, { by?: string; ref?: string } | undefined>
 
 /** OPS THE TEAM APPROVES (Jon 2026-12-14: "Blocks should be approved by team", "I can override but they need to check

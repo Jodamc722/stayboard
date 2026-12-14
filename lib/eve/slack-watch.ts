@@ -43,6 +43,7 @@ import { winsFor } from './wins'
 import { checkLoop, resolveUnitInText } from './loop-match'
 import { investigateLoop, MAX_PER_RUN as MAX_INVESTIGATIONS, type Investigation } from './investigate'
 import { recordVoiceLesson } from './match-lessons'
+import { tierOf, nudgeDue } from '@/lib/jon-digest-rules'
 import { GUEST_ASK_SIG, askKindOf, getCcsDesk, shouldEscalate, escalationTags, escalate, askNudgeText, ageMinutes, bookedSince, runHandoff, type AskItem } from './ccs-desk'
 
 export const WATCH_KEY = 'eve_slack_watch'
@@ -382,6 +383,8 @@ async function state(): Promise<State> {
   return { cursors: (v && v.cursors) || {}, lastRun: v?.lastRun || null, lastDigest: v?.lastDigest || null, lastDigestAt: v?.lastDigestAt || null }
 }
 
+const etDayOf = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(ms))
+const etMinOf = (ms: number) => { const p = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZone: 'America/New_York' }).formatToParts(new Date(ms)); const g = (t: string) => Number(p.find(x => x.type === t)?.value || 0); return g('hour') * 60 + g('minute') }
 function etHour(): number {
   return Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hour12: false }).format(new Date()))
 }
@@ -771,25 +774,29 @@ export async function runSlackWatch(opts?: { digest?: boolean; nudge?: boolean }
       // A question nobody answered in a day is not Eve's to re-ask (independent audit 2026-10-10: "this one
       // never got an answer. Still needed?" to Karla, in a vendor room). Questions expire on their own.
       if (it.status !== 'open' || it.tracked_in || it.kind === 'decision' || it.kind === 'question') continue
-      // GUEST ASKS RUN ON THE DESK'S CLOCK: a first nudge at nudgeAfterMin, a second at
-      // secondNudgeMin, then the handoff list carries it. Everything else nudges once, after a day.
+      // Guest asks follow the same urgency cadence (below); the CCS handoff list still carries what stays open.
       const isAsk = it.kind === 'guest_ask'
       // Small loops are visibility, not a chase (Jon, 2026-09-28: "delineate between something
       // small and something big").
       if (!isAsk && it.evidence?.weight === 'small') continue
       if (!isAsk && quietNudges) continue
-      if (!isAsk && it.nudge_count > 0) continue
-      if (isAsk && (!ccs.enabled || it.nudge_count >= 2)) continue
-      const due = isAsk
-        ? Date.parse(it.first_seen) + (it.nudge_count === 0 ? ccs.nudgeAfterMin : ccs.secondNudgeMin) * 60_000
-        : (it.due_at ? Date.parse(it.due_at) : Date.parse(it.first_seen) + NUDGE_AFTER_HOURS * 3600_000)
-      if (now < due) continue
-      // NOBODY ON IT → THE SUPERVISOR IS ASKED BY NAME (Eve audit 2026-10-10). A nudge to a thread with
-      // no owner was addressed to nobody, and nobody answered it. The market's supervisor (Staffing →
-      // crew supervision, same area) is tagged and asked to name someone — or take it.
-      const sup = !it.owner_slack && !it.owner_name && !isAsk ? await supervisorTag(it, n) : null
-      const who = it.owner_slack ? `<@${it.owner_slack}>` : (it.owner_name || sup || null)
-      const text = isAsk ? askNudgeText(it as unknown as AskItem, who, ageMinutes(it, now)) : (sup ? `${sup} — nobody has this yet. Can you take it or name who does? ` + nudgeText(it, null) : nudgeText(it, who))
+      if (isAsk && !ccs.enabled) continue
+      // NUDGES BY URGENCY (Jon 2026-12-14, quiet plan; lib/jon-digest-rules nudgeDue). Now (affects a guest today):
+      // the owner at 30 min, then the market supervisor 30 min later, then stop. Today: one nudge at 2 PM ET. This
+      // week: nothing before the due day (Eve's Friday list carries it). This replaces the 1 h / 4 h desk clock and the
+      // "once after a day" rule, which re-pinged people about a guest arriving tomorrow.
+      const todayEt = etDayOf(now), seen = Date.parse(it.first_seen)
+      const tier = tierOf({ urgent: !!it.urgent, dueDay: it.due_at ? etDayOf(Date.parse(it.due_at)) : null, today: todayEt, kind: it.kind, firstSeenDay: etDayOf(seen) })
+      const plan = nudgeDue({ tier, nudgeCount: it.nudge_count, firstSeenMs: seen, lastNudgeMs: it.nudged_at ? Date.parse(it.nudged_at) : null, nowMs: now, nowEtMin: etMinOf(now), firstSeenEtMin: etMinOf(seen), firstSeenToday: etDayOf(seen) === todayEt })
+      if (!plan.due) continue
+      // NOBODY ON IT → THE SUPERVISOR IS ASKED BY NAME (Eve audit 2026-10-10). A nudge to a thread with no owner was
+      // addressed to nobody. The market's supervisor is tagged and asked to name someone, or take it. A Now item still
+      // open after its first nudge goes to the supervisor too.
+      const sup = (plan.to === 'supervisor' || (!it.owner_slack && !it.owner_name && !isAsk)) ? await supervisorTag(it, n) : null
+      if (plan.to === 'supervisor' && !sup) continue
+      const who = plan.to === 'supervisor' ? sup : it.owner_slack ? `<@${it.owner_slack}>` : (it.owner_name || sup || null)
+      const text = isAsk && plan.to === 'owner' ? askNudgeText(it as unknown as AskItem, who, ageMinutes(it, now))
+        : (sup ? `${sup} — ${plan.to === 'supervisor' ? 'this still needs someone. Can you take it or name who does?' : 'nobody has this yet. Can you take it or name who does?'} ` + nudgeText(it, null) : nudgeText(it, who))
       // AGENT MODE GATE (slack_post). Below "act" the nudge is proposed or drafted instead.
       const gate = await agentAllowed('slack_post', { ask: true })
       const r = await stepDown(gate, { action: 'slack_post', summary: `nudge in #${it.channel_name}: ${text.slice(0, 160)}`, exec: { channel: it.channel, channel_name: it.channel_name, thread_ts: it.thread_ts || it.msg_ts, text }, why: it.summary.slice(0, 200), by: 'cron:slack-watch' },

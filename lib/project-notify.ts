@@ -21,6 +21,7 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { sendGmail } from './gmail-send'
+import { projectsSig } from './jon-digest-rules'
 import { getSetting } from './app-settings'
 import { parseMentions, prefsOf, todayISO, type Person, type Member, type NotifyType, type NotifyPrefs } from './projects-shared'
 import { tagAndNotify } from './mentions'
@@ -285,8 +286,10 @@ export async function sendDigest(opts: { dryRun?: boolean; only?: string } = {})
     if (wanted.length && !opts.dryRun) {
       const late = wanted.filter(n => n.type === 'overdue').length, soon = wanted.filter(n => n.type === 'due_soon').length
       const bits = [late ? `${late} overdue` : '', soon ? `${soon} due tomorrow` : '', wanted.length - late - soon ? `${wanted.length - late - soon} unread` : ''].filter(Boolean)
+      // source + signature: Jon's copy joins his one morning email, and only when the list changed (lib/jon-digest).
       const r = await sendGmail({ fromEmail: from, to: [email], subject: `Projects today: ${bits.join(' · ')}`,
-        html: renderEmail('Your projects this morning', bits.join(' · ') + '.', wanted, titles) })
+        html: renderEmail('Your projects this morning', bits.join(' · ') + '.', wanted, titles), source: 'projects-today',
+        bundleSig: projectsSig(wanted.map(n => ({ project_id: n.project_id, task_id: n.task_id, type: n.type, title: n.title }))) })
       if (!r.ok) { errors.push(`${email}: ${r.error}`); continue }
       sent++
     }

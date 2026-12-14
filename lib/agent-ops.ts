@@ -225,6 +225,22 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     if (error) return { status: 'failed', result: { error: error.message.slice(0, 200) } }
     return { status: 'done', result: summary }
   }
+  if (a.op === 'slack_post') {
+    // From the Eve bot, never Jon's account. No door codes or Wi-Fi in a post (those stay in their own channel and DMs).
+    if (noCodes(a.text) !== a.text) return { status: 'refused', result: { error: 'the text looks like it carries a code; nothing posted' } }
+    const { slackGet } = await import('@/lib/slack')
+    const info = await slackGet('conversations.info', { channel: a.channel })
+    if (!info?.ok) return { status: 'failed', result: { error: String(info?.error || 'conversations.info failed') } }
+    const ch = info.channel || {}
+    if (ch.is_im || ch.is_mpim) return { status: 'refused', result: { error: 'DMs are not posted from here' } }
+    if (!ch.is_member) return { status: 'refused', result: { error: 'the Eve bot is not in #' + String(ch.name || a.channel) + '; queue a slack_join first (public) or ask for an invite (private)', name: ch.name } }
+    if (row.dry) return { status: 'done', result: { dry: true, wouldPost: a.text.slice(0, 600), name: ch.name, thread: a.threadTs, agent: a.agent } }
+    const { postToChannel, postThreadReply } = await import('@/lib/slack')
+    const p = a.threadTs ? await postThreadReply(a.channel, a.threadTs, a.text, { agent: a.agent }) : await postToChannel(a.channel, a.text, undefined, { agent: a.agent })
+    if (!p.ok) return { status: 'failed', result: { error: String(p.error || 'post failed'), name: ch.name } }
+    try { const { markSaid } = await import('@/lib/eve/said'); await markSaid({ channel: a.channel, threadTs: a.threadTs, text: a.text, subject: 'agent:' + a.agent, by: 'agent-ops:' + by, ts: p.ts ? String(p.ts) : null }) } catch { /* recorded only */ }
+    return { status: 'done', result: { ts: p.ts || null, channel: a.channel, name: ch.name, thread: a.threadTs, agent: a.agent } }
+  }
   if (a.op === 'slack_join') {
     const { slackGet, slackApi } = await import('@/lib/slack')
     const info = await slackGet('conversations.info', { channel: a.channel })

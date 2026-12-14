@@ -333,10 +333,31 @@ export async function sendGmail(opts: {
    *  permission: /api/google/auth?scopes=inbox). Without it, nothing else is sent (no copy from support@ or anyone,
    *  Jon 2026-12-14). Best effort only. 'insert-only' is kept as a synonym for true. */
   inboxCopy?: boolean | 'insert-only'
-}): Promise<{ ok: boolean; error?: string; id?: string; inbox?: 'labeled' | 'failed' }> {
-  const to = opts.to.map(t => String(t || '').trim()).filter(Boolean)
-  const cc = (opts.cc || []).map(t => String(t || '').trim()).filter(Boolean)
+  /** Projects today only: the list's signature, so Jon's copy is dropped when the list is the same as last time. */
+  bundleSig?: string
+}): Promise<{ ok: boolean; error?: string; id?: string; inbox?: 'labeled' | 'failed'; bundled?: boolean }> {
+  let to = opts.to.map(t => String(t || '').trim()).filter(Boolean)
+  let cc = (opts.cc || []).map(t => String(t || '').trim()).filter(Boolean)
   if (!to.length && !cc.length) return { ok: false, error: 'no recipients' }
+  // JON'S QUIET PLAN (Jon 2026-12-14, noise audit): his copy of the daily briefs goes into ONE morning and ONE evening
+  // email (lib/jon-digest), and he is off the booking audit. Everyone else on the list still gets this email now.
+  // A warning or [TEST] email, a reply in a thread, and any email whose bundle can't be saved go out as before.
+  if (opts.source && !opts.threadId) {
+    try {
+      const { quietSettings, stashMail } = await import('./jon-digest')
+      const { mailRoute } = await import('./jon-digest-rules')
+      const q = await quietSettings()
+      const r = mailRoute({ source: opts.source, subject: opts.subject, to, cc, s: q.mail })
+      if (r.kind === 'split') {
+        const held = r.slot ? await stashMail({ slot: r.slot, source: opts.source, subject: opts.subject, html: opts.html, sig: opts.bundleSig || null }) : { ok: true }
+        if (held.ok) {
+          to = r.to; cc = r.cc
+          if (!to.length && cc.length) { to = cc; cc = [] }
+          if (!to.length) return { ok: true, bundled: true }
+        }
+      }
+    } catch { /* the bundle never stops an email: it goes out as it is */ }
+  }
   const { token, error } = await accessTokenFor(opts.fromEmail)
   if (!token) return { ok: false, error }
   const raw = buildRaw({ to, cc, bcc: opts.bcc, subject: opts.subject, html: opts.html, text: opts.text, attachments: opts.attachments, inReplyTo: opts.inReplyTo, references: opts.references })
