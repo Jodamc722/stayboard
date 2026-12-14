@@ -8,6 +8,7 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { getSetting } from './app-settings'
 import { etDay } from './bulletin'
+import { etStartMs } from './bulletin-today'
 import { kindOfTask } from './labor-econ'
 import { marketOf } from './segments'
 import { cleanText } from './api-v1-text'
@@ -31,11 +32,14 @@ export async function inactivitySettings(): Promise<Settings> {
 export async function peopleToday(now = Date.now()): Promise<{ people: PIn[]; medians: Record<string, number>; homebaseOk: boolean }> {
   const sb: any = supabaseAdmin()
   const today = etDay()
-  const [tasksR, histR, staffR] = await Promise.all([
+  const [tasksR, histR, staffR, hkR] = await Promise.all([
     safe(sb.from('breezeway_tasks_sync').select('id,name,type_department,status,reference_property_id,started_at,finished_at,assignees').eq('scheduled_date', today).neq('status', 'deleted').limit(2000), { data: [] } as any),
     safe(sb.from('breezeway_tasks_sync').select('name,type_department,reference_property_id,total_minutes').gte('finished_at', new Date(now - 30 * 86400000).toISOString()).neq('status', 'deleted').gt('total_minutes', 0).limit(8000), { data: [] } as any),
     safe(sb.from('staff').select('name,agency,active'), { data: [] } as any),
+    safe(getSetting<any>('hk_kpi_alerts', null), null),
   ])
+  // Supervisors who work mostly off Breezeway (Hazel 12-14): the same name list the KPI alert skips, kept in the DB.
+  const outsideBz: string[] = Array.isArray(hkR?.outsideBreezeway) ? hkR.outsideBreezeway.map((n: any) => String(n || '')).filter(Boolean).slice(0, 50) : []
   const tasks = (tasksR.data || []) as any[], hist = (histR.data || []) as any[]
   const ids = Array.from(new Set([...tasks, ...hist].map(t => String(t.reference_property_id || '')).filter(Boolean)))
   const L: Record<string, { name: string; market: string; size: string }> = {}
@@ -72,7 +76,7 @@ export async function peopleToday(now = Date.now()): Promise<{ people: PIn[]; me
     const sh = shifts.filter(s => same(s.name, r.name)).map(s => s.startAt).filter(Boolean).sort()[0] || null
     const counts: Record<string, number> = {}; for (const m of r.markets) counts[m] = (counts[m] || 0) + 1
     const market = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || null
-    return { name: r.name, market, clockIn: mine[0]?.clockIn || null, open: !!last?.open, shiftStart: sh, tasks: r.tasks }
+    return { name: r.name, market, clockIn: mine[0]?.clockIn || null, open: !!last?.open, shiftStart: sh, tasks: r.tasks, outside: outsideBz.some(n => same(n, r.name)) }
   })
   return { people, medians, homebaseOk }
 }
@@ -81,7 +85,7 @@ export async function peopleToday(now = Date.now()): Promise<{ people: PIn[]; me
 export async function inactivityBoard(now = Date.now()) {
   const s = await inactivitySettings()
   const { people, medians, homebaseOk } = await peopleToday(now)
-  const flags = people.flatMap(p => flagsFor(p, now, medians, s.thresholds)).sort((a, b) => b.minutes - a.minutes)
+  const flags = people.flatMap(p => flagsFor(p, now, medians, s.thresholds, etStartMs(etDay()))).sort((a, b) => b.minutes - a.minutes)
   return { homebaseOk, flags: flags.map(f => ({ kind: f.kind, line: f.line, minutes: f.minutes, market: f.market })), crews: crewRollup(people, now) }
 }
 
@@ -93,7 +97,7 @@ export async function inactivityPass(now = Date.now()): Promise<{ ok: boolean; r
   if (!inHours(etMin(now), s.thresholds)) return { ok: true, reason: 'outside 9 AM–6 PM ET' }
   const { people, medians, homebaseOk } = await peopleToday(now)
   if (!homebaseOk) return { ok: true, reason: 'Homebase not reachable: nothing sent (only clocked-in people are ever flagged)' }
-  const flags = people.flatMap(p => flagsFor(p, now, medians, s.thresholds))
+  const flags = people.flatMap(p => flagsFor(p, now, medians, s.thresholds, etStartMs(etDay())))
   const db: any = supabaseAdmin()
   const day = etDay()
   const { data: said, error } = await db.from(LOG).select('flag_key').eq('day', day).limit(5000)

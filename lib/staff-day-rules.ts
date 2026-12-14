@@ -9,11 +9,15 @@
 //   3. Maintenance, supervision and other staff: hours, tasks, task minutes (maintenance by task type).
 //   4. Overtime watch: projected week ≥ 40 h, or Homebase's overtime risk.
 //   5. Task checks (Rosa's per-person report logic): closed by someone else, closes of 2 min or less, batch closes,
-//      self-created tasks, guest items open more than a day, timers over 12 h.
+//      self-created tasks, guest items open more than a day, timers over 12 h, timers left running (Hazel 12-14: open
+//      4 h+, from an earlier day, or another task started since) and a clock-in 1 h+ before cleans could start (11 AM).
 // Recipients come from app_settings only (never code); never HR. First names only; no codes, no notes, no titles.
 
-export type HygTask = { id: string; unit: string; title: string; dept: string; status: string; scheduledDate: string; startedAt: number | null; finishedAt: number | null; minutes: number | null; assignee: string; finishedBy: string; createdBy: string }
-export type HygFlag = { kind: 'closedByOthers' | 'quickClose' | 'batch' | 'selfCreated' | 'guestOpen' | 'longTimer'; n: number; en: string }
+export type HygTask = { id: string; unit: string; title: string; dept: string; status: string; scheduledDate: string; startedAt: number | null; finishedAt: number | null; minutes: number | null; assignee: string; finishedBy: string; createdBy: string; kind?: string }
+export type HygFlag = { kind: 'closedByOthers' | 'quickClose' | 'batch' | 'selfCreated' | 'guestOpen' | 'longTimer' | 'timerLeft' | 'earlyIn'; n: number; en: string }
+/** Hazel 12-14: departure cleans can't start before 11 AM ET; a timer open this long counts as left running. */
+export const CLEAN_START_H = 11
+export const TIMER_LEFT_MIN = 240
 
 const esc = (s: string): string => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const h1 = (n: number) => (Math.round(n * 10) / 10).toFixed(1)
@@ -21,7 +25,7 @@ const units = (ts: HygTask[], max = 3) => { const u = Array.from(new Set(ts.map(
 const DONE = /finish|complete|closed|done|approved/i
 
 /** Rosa's task checks for one person on one day. `same(a, b)` is the fuzzy name match (lib/homebase nameMatches). */
-export function hygiene(name: string, tasks: HygTask[], day: string, nowMs: number, same: (a: string, b: string) => boolean): HygFlag[] {
+export function hygiene(name: string, tasks: HygTask[], day: string, nowMs: number, same: (a: string, b: string) => boolean, o: { clockInMs?: number | null; dayStartMs?: number | null } = {}): HygFlag[] {
   const mine = tasks.filter(t => t.assignee && same(t.assignee, name))
   const out: HygFlag[] = []
   const add = (kind: HygFlag['kind'], ts: HygTask[], label: string) => { if (ts.length) out.push({ kind, n: ts.length, en: `${label} ${ts.length} (${units(ts)})` }) }
@@ -39,9 +43,23 @@ export function hygiene(name: string, tasks: HygTask[], day: string, nowMs: numb
   if (best.length >= 3) out.push({ kind: 'batch', n: best.length, en: `${best.length} tasks closed within 15 min (${units(best)})` })
   add('selfCreated', mine.filter(t => (finishedToday(t) || t.scheduledDate === day) && t.createdBy && same(t.createdBy, name)), 'self-created:')
   add('guestOpen', mine.filter(t => /guest/i.test(t.title + ' ' + t.dept) && !DONE.test(t.status) && t.finishedAt == null && t.scheduledDate && t.scheduledDate < day), 'guest items open more than a day:')
-  add('longTimer', mine.filter(t => (t.minutes != null && t.minutes > 720 && finishedToday(t)) || (t.startedAt != null && t.finishedAt == null && nowMs - t.startedAt > 12 * 3600000)), 'timer over 12 h:')
+  add('longTimer', mine.filter(t => t.minutes != null && t.minutes > 720 && finishedToday(t)), 'timer over 12 h:')
+  // TIMER LEFT RUNNING (Hazel 12-14): still open and started 4 h+ ago, on an earlier day, or before another task of theirs started.
+  const open = (t: HygTask) => t.startedAt != null && t.finishedAt == null && !DONE.test(t.status)
+  add('timerLeft', mine.filter(t => open(t) && (nowMs - (t.startedAt as number) >= TIMER_LEFT_MIN * 60000 || (o.dayStartMs != null && (t.startedAt as number) < o.dayStartMs)
+    || mine.some(x => x.id !== t.id && x.startedAt != null && x.startedAt > (t.startedAt as number)))), 'timer left running:')
+  // EARLY CLOCK-IN (Hazel 12-14): a cleans-only day clocked in an hour or more before cleans could start (11 AM ET).
+  const todays = mine.filter(t => t.scheduledDate === day)
+  if (o.clockInMs != null && o.dayStartMs != null && todays.length && todays.every(t => t.kind === 'clean')) {
+    const early = (o.dayStartMs + CLEAN_START_H * 3600000 - o.clockInMs) / 3600000
+    if (early >= 1) {
+      const starts = todays.map(t => t.startedAt).filter((x): x is number => x != null).sort((a, b) => a - b)
+      out.push({ kind: 'earlyIn', n: 1, en: `clocked in ${h1(early)} h before the first clean could start (11 AM)` + (starts.length ? `, first task started ${clockET(starts[0])}` : '') })
+    }
+  }
   return out
 }
+function clockET(ms: number): string { try { return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }).format(new Date(ms)) } catch { return '' } }
 function etDayOf(ms: number): string { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(ms)) }
 
 export type OtRow = { name: string; weekToDateHours: number; projectedWeekHours: number; overtimeRisk: boolean }

@@ -14,6 +14,8 @@ import { getLaborSettings } from './labor-settings'
 import { endOfDay, noCleans, otherStaff, displayNames, type PersonDay, type StaffDay } from './hk-kpi-people'
 import { hygiene, overtimeWatch, staffEmail, inEmailSlot, type HygTask, type OtRow } from './staff-day-rules'
 import { etMinutes } from './hk-kpi-rules'
+import { kindOfTask } from './labor-econ'
+import { etStartMs } from './bulletin-today'
 
 export const STAFF_DAY_KEY = 'staff_day_email'
 const SENT_KEY = 'staff_day_email_sent'
@@ -74,7 +76,7 @@ async function hygieneTasks(day: string): Promise<HygTask[]> {
     const ms = (v: any) => (v ? Date.parse(v) : NaN)
     return { id: str(t.id), unit: unit[str(t.reference_property_id)] || 'a unit', title: str(t.name), dept: str(t.type_department), status: str(t.status), scheduledDate: str(t.scheduled_date).slice(0, 10),
       startedAt: Number.isFinite(ms(t.started_at)) ? ms(t.started_at) : null, finishedAt: Number.isFinite(ms(t.finished_at)) ? ms(t.finished_at) : null,
-      minutes: t.total_minutes == null ? null : Number(t.total_minutes), assignee: listed[0] || str(t.assignee_name), finishedBy: str(t.finished_by_name), createdBy: str(t.creator) }
+      minutes: t.total_minutes == null ? null : Number(t.total_minutes), assignee: listed[0] || str(t.assignee_name), finishedBy: str(t.finished_by_name), createdBy: str(t.creator), kind: kindOfTask(t) }
   })
 }
 
@@ -82,7 +84,11 @@ async function hygieneTasks(day: string): Promise<HygTask[]> {
 export async function staffDayReport(nowMs = Date.now()) {
   const { peopleByMarket, personThresholds, hkSettings } = await import('./hk-kpi')
   const day = ymd(nowMs)
-  const [pp, s, ot, tasks] = await Promise.all([peopleByMarket(nowMs), hkSettings(), overtimeRows(nowMs).catch(() => ({ rows: [] as OtRow[], limit: 40 })), hygieneTasks(day)])
+  const [pp, s, ot, tasks, cards] = await Promise.all([peopleByMarket(nowMs), hkSettings(), overtimeRows(nowMs).catch(() => ({ rows: [] as OtRow[], limit: 40 })), hygieneTasks(day),
+    // first clock-in of the day, for the early clock-in check (names and times only; wages never leave homebase-labor)
+    import('./homebase-labor').then(m => m.getTimecards(day, day)).then(cs => cs.map(c => ({ name: c.name, clockIn: c.clockIn })), () => [] as { name: string; clockIn: string | null }[])])
+  const dayStart = etStartMs(day)
+  const clockInOf = (n: string) => { const t = cards.filter(c => c.clockIn && nameMatches(c.name, n)).map(c => Date.parse(String(c.clockIn))).filter(Number.isFinite).sort((a, b) => a - b); return t.length ? t[0] : null }
   const pt = personThresholds(s)
   const everyone: { name: string; market: string; dept: string; p: PersonDay | StaffDay; maint: boolean }[] = []
   for (const m of ['Miami', 'Broward'] as const) {
@@ -97,7 +103,7 @@ export async function staffDayReport(nowMs = Date.now()) {
   const noTask = everyone.filter(e => !e.maint && !(e.p as StaffDay).outside && e.p.tasks.length === 0 && e.p.clockedH > 0)
     .map(e => ({ first: first[e.name], market: e.market, dept: e.dept, minutes: e.p.clockedH * 60, clockedH: e.p.clockedH }))
   const overtime = overtimeWatch(ot.rows, ot.limit).map(r => ({ ...r, first: firstOf(r.name) }))
-  const checks = everyone.map(e => ({ first: first[e.name], flags: hygiene(e.name, tasks, day, nowMs, nameMatches) }))
+  const checks = everyone.map(e => ({ first: first[e.name], flags: hygiene(e.name, tasks, day, nowMs, nameMatches, { clockInMs: clockInOf(e.name), dayStartMs: dayStart }) }))
   const markets = (['Miami', 'Broward'] as const).map(m => ({ market: m === 'Broward' ? 'Broward (with North)' : m, cleaners: [...endOfDay(day, pp.cleaners[m], pt), ...noCleans(day, pp.cleaners[m].filter(p => p.tasks.length > 0))].map(i => i.en), staff: otherStaff(day, pp.staff[m]).map(i => i.en) }))
   // Someone already in "Clocked with no tasks" (which says "market not set") is not listed twice (Hazel 12-13).
   const unplaced = pp.unplaced.filter(u => u.tasks.length > 0).map(u => ({ first: first[u.name], dept: u.dept.split(' ')[0] || 'other', clockedH: u.clockedH, tasks: u.tasks.length }))
