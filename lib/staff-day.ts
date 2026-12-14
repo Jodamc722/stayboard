@@ -99,7 +99,8 @@ export async function staffDayReport(nowMs = Date.now()) {
   const overtime = overtimeWatch(ot.rows, ot.limit).map(r => ({ ...r, first: firstOf(r.name) }))
   const checks = everyone.map(e => ({ first: first[e.name], flags: hygiene(e.name, tasks, day, nowMs, nameMatches) }))
   const markets = (['Miami', 'Broward'] as const).map(m => ({ market: m === 'Broward' ? 'Broward (with North)' : m, cleaners: [...endOfDay(day, pp.cleaners[m], pt), ...noCleans(day, pp.cleaners[m].filter(p => p.tasks.length > 0))].map(i => i.en), staff: otherStaff(day, pp.staff[m]).map(i => i.en) }))
-  const unplaced = pp.unplaced.filter(u => u.clockedH > 0 || u.tasks.length > 0).map(u => ({ first: first[u.name], dept: u.dept.split(' ')[0] || 'other', clockedH: u.clockedH, tasks: u.tasks.length }))
+  // Someone already in "Clocked with no tasks" (which says "market not set") is not listed twice (Hazel 12-13).
+  const unplaced = pp.unplaced.filter(u => u.tasks.length > 0).map(u => ({ first: first[u.name], dept: u.dept.split(' ')[0] || 'other', clockedH: u.clockedH, tasks: u.tasks.length }))
   const mail = staffEmail({ day, markets, noTask, overtime, checks, unplaced, notes: ['Work logged only in Slack is not checked yet.'] })
   return { day, ...mail, counts: { people: everyone.length, overtime: overtime.length, flagged: checks.filter(c => c.flags.length).length } }
 }

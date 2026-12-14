@@ -27,7 +27,8 @@ export function hygiene(name: string, tasks: HygTask[], day: string, nowMs: numb
   const add = (kind: HygFlag['kind'], ts: HygTask[], label: string) => { if (ts.length) out.push({ kind, n: ts.length, en: `${label} ${ts.length} (${units(ts)})` }) }
   const finishedToday = (t: HygTask) => t.finishedAt != null && etDayOf(t.finishedAt) === day
   add('closedByOthers', mine.filter(t => finishedToday(t) && t.finishedBy && !same(t.finishedBy, name)), 'closed by someone else:')
-  add('quickClose', mine.filter(t => finishedToday(t) && t.minutes != null && t.minutes <= 2), 'closed in 2 min or less:')
+  // A drop-off really takes a minute (a pillow delivery): not a quick close.
+  add('quickClose', mine.filter(t => finishedToday(t) && t.minutes != null && t.minutes <= 2 && !/deliver|drop ?off|pick ?up/i.test(t.title)), 'closed in 2 min or less:')
   // Batch: 3 or more of their closes inside one 15-minute window.
   const closes = mine.filter(finishedToday).sort((a, b) => (a.finishedAt as number) - (b.finishedAt as number))
   let best: HygTask[] = []
