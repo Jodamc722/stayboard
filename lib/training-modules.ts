@@ -619,6 +619,10 @@ Cada unidad se revisa por cámaras: en cada limpieza de salida, cada vez que se 
  *  whose COURSE_ORDER lists it. A module only a reserved role uses is not seeded (Vic 12-14). */
 export const COURSE: StarterModule[] = STARTER.concat(ROLE_SEED).map(m => ({ ...m, tracks: rolesForModule(m.id) })).filter(m => m.tracks.length > 0)
 
+/** The 12-14 role modules are created as DRAFTS: nobody's portal shows them until a manager turns each one on
+ *  (after the Spanish is in and Jon has reviewed the course). */
+const ROLE_SEED_IDS = new Set(ROLE_SEED.map(m => m.id))
+
 /** Wording fixes to live lessons, applied once by the seed when the old line is still there word for word.
  *  12-14 (Jon's rule, Hazel): a found camera = photo + direct message to CCS, never posted in a channel. */
 const LESSON_FIXES: { titleEn: string; en: [string, string]; es: [string, string] }[] = [{
@@ -665,7 +669,7 @@ export async function seedStarter(by: string): Promise<{ ok: true; itemsCreated:
     }
     if (!next.some(m => m.id === sm.id)) {
       order += 10
-      next = next.concat([{ id: sm.id, title: { en: sm.titleEn, es: sm.titleEs }, summary: { en: sm.summaryEn, es: sm.summaryEs }, tracks: sm.tracks, itemIds: ids, sortOrder: order, status: 'active', updatedAt: new Date().toISOString(), updatedBy: by }])
+      next = next.concat([{ id: sm.id, title: { en: sm.titleEn, es: sm.titleEs }, summary: { en: sm.summaryEn, es: sm.summaryEs }, tracks: sm.tracks, itemIds: ids, sortOrder: order, status: ROLE_SEED_IDS.has(sm.id) ? 'draft' : 'active', updatedAt: new Date().toISOString(), updatedBy: by }])
       modulesCreated++
     }
   }
