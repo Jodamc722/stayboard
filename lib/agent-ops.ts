@@ -8,6 +8,7 @@
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 //   guidebook_retag   → lib/guidebook-photo-tags tagPhotos on one book's photos; live replaces sections._photoMeta only (dry: tags, writes nothing)
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
+//   guesty_block_nights → Guesty calendar PUT status unavailable over from..to (block only; refused if any night is booked)
 //   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only;
 //                        or active:false alone (archive a new, unlisted, channel-less, never-booked, unlinked listing) (dry: reads it, writes nothing)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
@@ -18,7 +19,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -26,7 +27,7 @@ import { getSetting } from '@/lib/app-settings'
 
 type Outcome = { status: 'done' | 'failed' | 'unknown' | 'refused'; result: Record<string, any> }
 
-async function runOne(row: OpRow, a: CleanArgs, viaStanding = false): Promise<Outcome> {
+async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team = {}): Promise<Outcome> {
   const by = actorOf(row)
   const db = supabaseAdmin()
   if (a.op === 'training_sync') {
@@ -79,6 +80,44 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false): Promise<Ou
       up('trainer_reports', a.report ? [{ ...a.report, updated_at: now }] : [], 'week'),
     ])).filter(Boolean)
     return errs.length ? { status: 'failed', result: { error: errs.join('; ').slice(0, 500), counts } } : { status: 'done', result: { wrote: counts } }
+  }
+  if (a.op === 'guesty_block_nights') {
+    // Block only (Jon 2026-12-14). Every night must be readable and free of reservations, else nothing is written.
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+    const dr = bnDateRefusal(a.from, a.to, today)
+    if (dr) return { status: 'refused', result: { error: dr } }
+    const { guestyGet, getMultiCalendar, blockListingNights } = await import('@/lib/guesty')
+    const l: any = await guestyGet('/listings/' + a.listingId + '?fields=nickname').catch(() => null)
+    if (!l?._id) return { status: 'failed', result: { error: 'no such Guesty listing' } }
+    const { data: res, error: rErr } = await db.from('guesty_reservations').select('status,check_in,check_out').eq('listing_id', a.listingId).lte('check_in', a.to).gt('check_out', a.from)
+    if (rErr) return { status: 'refused', result: { error: 'could not read the reservation mirror; nothing blocked' } }
+    const held = ((res || []) as any[]).filter(r => bnHolds(r.status))
+    if (held.length) return { status: 'refused', result: { error: `${held.length} reservation(s) overlap these nights (first check-in ${String(held[0].check_in).slice(0, 10)}); nothing blocked`, nickname: l.nickname } }
+    const days = await getMultiCalendar([a.listingId], a.from, a.to)
+    const cr = bnCalendarRefusal(days, a.from, a.to)
+    if (cr) return { status: 'refused', result: { error: cr, nickname: l.nickname } }
+    const nights = nightsBetween(a.from, a.to)
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, wouldBlock: [a.from, a.to], nights, note: a.note } }
+    // A TEAM YES IS PROVED, NOT TRUSTED (Vic 12-14): the Slack message must exist, be by the named approver and be recent.
+    const ref = String(row.approval_ref || '')
+    if (SLACK_REF.test(ref)) {
+      const entry = teamEntryFor(team, 'guesty_block_nights', String(row.approved_by || ''))
+      if (!entry) return { status: 'refused', result: { error: 'approver is not on the team list' } }
+      const [, channel, ts] = ref.split(':')
+      const { slackGet, emailForSlackUser } = await import('@/lib/slack')
+      let msg: any = null
+      const h = await slackGet('conversations.history', { channel, latest: ts, oldest: ts, inclusive: 'true', limit: '1' })
+      if (h?.ok && Array.isArray(h.messages) && h.messages[0]?.ts === ts) msg = h.messages[0]
+      if (!msg) { const r = await slackGet('conversations.replies', { channel, ts, oldest: ts, latest: ts, inclusive: 'true', limit: '200' }); if (r?.ok && Array.isArray(r.messages)) msg = r.messages.find((m: any) => m?.ts === ts) || null }
+      const authorEmail = msg && !entry.slack ? await emailForSlackUser(String(msg.user || '')).catch(() => null) : null
+      const why = teamYesRefusal(entry, msg, authorEmail, Date.now())
+      if (why) return { status: 'refused', result: { error: why, nickname: l.nickname } }
+    }
+    await blockListingNights(a.listingId, a.from, a.to, a.note + ' (Lighthouse)', 'Maintenance')
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-block-nights', target: a.listingId, detail: { from: a.from, to: a.to, note: a.note, via: by } }).catch(() => {})
+    const after = await getMultiCalendar([a.listingId], a.from, a.to)
+    const open = after.filter(d => d.date >= a.from && d.date <= a.to && !/unavailable|blocked|booked/.test(d.status)).length
+    return { status: after.length && !open ? 'done' : 'unknown', result: { nickname: l.nickname, blocked: [a.from, a.to], nights, ...(open || !after.length ? { stillOpen: after.length ? open : 'calendar not readable' } : {}) } }
   }
   if (a.op === 'review_reply') {
     const { data: rv } = await db.from('guesty_reviews').select('id,has_reply,rating,channel,listing_id').eq('id', a.reviewId).maybeSingle()
@@ -407,8 +446,10 @@ export async function runAgentOps(): Promise<{ ok: boolean; taken: number; ran: 
   let live = 0, ran = 0, refused = 0
   // Standing yeses (Jon, once, on a card): only STANDING_OPS can use them (lib/agent-ops-rules).
   const standing = await getSetting<Standing>('agent_ops_standing', {}).catch(() => ({} as Standing))
+  // Team approvers per op (Jon 12-14: the team checks before a block; Jon can override). Emails in the DB only.
+  const team = await getSetting<Team>('agent_ops_team', {}).catch(() => ({} as Team))
   for (const row of (data || []) as OpRow[]) {
-    const may = mayRun(row, live, isSuperadmin, standing || {})
+    const may = mayRun(row, live, isSuperadmin, standing || {}, team || {})
     if (!may.run) {
       if (may.status) {
         await db.from('agent_ops').update({ status: may.status, result: { error: may.reason }, ran_at: new Date().toISOString() }).eq('id', row.id).eq('status', 'queued')
@@ -430,7 +471,7 @@ export async function runAgentOps(): Promise<{ ok: boolean; taken: number; ran: 
     const r1 = may.standing ? { ...row, approved_by: may.standing.by, approval_ref: may.standing.ref } : row
     if (may.standing) await db.from('agent_ops').update({ approved_by: may.standing.by, approval_ref: may.standing.ref }).eq('id', row.id)
     let out: Outcome
-    try { out = await runOne(r1, c.args, viaStanding) }
+    try { out = await runOne(r1, c.args, viaStanding, team || {}) }
     catch (e: any) { out = { status: 'unknown', result: { error: String(e?.message || e).slice(0, 500), note: 'not retried; check before queuing again' } } }
     const w = await db.from('agent_ops').update({ status: out.status, result: out.result }).eq('id', row.id)
     if (w.error) errors.push(`#${row.id}: ${w.error.message}`)

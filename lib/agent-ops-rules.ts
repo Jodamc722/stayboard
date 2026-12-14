@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -26,6 +26,7 @@ export type CleanArgs =
   | { op: 'guesty_listing_update' } & LuArgs
   | { op: 'guesty_listing_photos_reorder' } & PrArgs
   | { op: 'training_sync' } & TsArgs
+  | { op: 'guesty_block_nights'; listingId: string; from: string; to: string; note: string }
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
  *  Breezeway imports it, no channels, no price, and the calendar is closed from today to blockUntil so nothing can
@@ -417,6 +418,14 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (unit !== 'main' && !/^[a-z0-9]{4,12}$/.test(unit)) return { ok: false, error: "unit must be 'main' or a unit uid" }
       return { ok: true, args: { op, code, listingId, unit, replace: o.replace === true } }
     }
+    case 'guesty_block_nights': {
+      const listingId = s(o.listingId), from = s(o.from), to = s(o.to), note = s(o.note)
+      if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
+      if (!YMD.test(from) || !YMD.test(to)) return { ok: false, error: 'from and to must be YYYY-MM-DD (the first and last night blocked)' }
+      if (!note || note.length > 200 || /[<>]/.test(note)) return { ok: false, error: 'note is required, at most 200 characters, no < >' }
+      if (tsTextRefusal(note)) return { ok: false, error: 'note ' + tsTextRefusal(note) }
+      return { ok: true, args: { op, listingId, from, to, note } }
+    }
     case 'guesty_listing_update': {
       const r = cleanLu(o)
       return r.ok ? { ok: true, args: { op, ...r.args } } : r
@@ -600,10 +609,61 @@ export function tsPrivateRefusal(texts: string[], terms: string[]): string | nul
   return i < 0 ? null : `line ${i + 1} mentions a private name or term; rewrite it without that and queue again`
 }
 
+// BLOCK NIGHTS ON A LIVE LISTING (Eve/Jon 2026-12-14: Eden unit held until a mold check clears it). Block only:
+// nothing in Lighthouse ever opens nights. `from`..`to` are the NIGHTS blocked, inclusive (Guesty's endDate is the
+// last blocked night). Refused when any night in the range holds a reservation (Guesty's calendar or our mirror).
+export const BN_MAX_NIGHTS = 120
+export const nightsBetween = (from: string, to: string) => Math.round((Date.parse(to + 'T12:00:00Z') - Date.parse(from + 'T12:00:00Z')) / 86400000) + 1
+export function bnDateRefusal(from: string, to: string, today: string): string | null {
+  if (from < today) return 'from is in the past'
+  if (to < from) return 'to is before from'
+  if (nightsBetween(from, to) > BN_MAX_NIGHTS) return `over ${BN_MAX_NIGHTS} nights; queue a second row later`
+  return null
+}
+/** Statuses that hold nights (inquiries, cancellations and declines don't). */
+export const bnHolds = (status: string) => !['canceled', 'cancelled', 'declined', 'inquiry', 'closed', 'expired'].includes(String(status || '').toLowerCase())
+const BN_RES_KEYS = ['r', 'reserved', 'reservation', 'booked', 'b']
+/** The calendar must answer for every night, and none may be a reservation. Returns the refusal or null. */
+export function bnCalendarRefusal(days: { date: string; reservationId?: string | null; blocks?: Record<string, any> | null }[], from: string, to: string): string | null {
+  const want = nightsBetween(from, to)
+  const seen = new Map<string, any>()
+  for (const d of days) { const k = String(d?.date || '').slice(0, 10); if (k >= from && k <= to) seen.set(k, d) }
+  if (seen.size < want) return `Guesty's calendar answered for ${seen.size} of ${want} nights; not blocked`
+  const booked = Array.from(seen.values()).filter(d => d.reservationId || Object.keys(d.blocks || {}).some(k => { const v = (d.blocks as any)[k]; return (v === true || (v && typeof v === 'object')) && BN_RES_KEYS.includes(k.toLowerCase()) })).map(d => String(d.date).slice(0, 10)).sort()
+  return booked.length ? `${booked.length} night(s) are booked (first ${booked[0]}); nothing blocked` : null
+}
+
 /** OPS THAT MAY RUN ON A STANDING YES (Jon, once, on a card; app_settings agent_ops_standing {op: {by, ref}}).
  *  Hard-coded here so a settings edit can never give a Guesty, Slack or Breezeway op a standing approval. */
 export const STANDING_OPS: readonly string[] = ['training_sync']
 export type Standing = Record<string, { by?: string; ref?: string } | undefined>
+
+/** OPS THE TEAM APPROVES (Jon 2026-12-14: "Blocks should be approved by team", "I can override but they need to check
+ *  before blocking"). For these, approved_by may also be a team member listed in app_settings agent_ops_team
+ *  { op: [emails] } (names live in the DB only), and the reference may be the Slack message where they said yes
+ *  (slack:<channel>:<ts>). Jon's own yes (superadmin + cmsg_) still works on its own. Hard-coded like STANDING_OPS. */
+export const TEAM_OPS: readonly string[] = ['guesty_block_nights']
+export type TeamEntry = string | { email?: string; slack?: string }
+export type Team = Record<string, TeamEntry[] | undefined>
+export const teamEmail = (e: TeamEntry) => s(typeof e === 'string' ? e : e?.email).toLowerCase()
+/** The team entry for an approver email, or null. */
+export function teamEntryFor(team: Team, op: string, who: string): { email: string; slack: string } | null {
+  const e = (Array.isArray(team[op]) ? team[op]! : []).find(x => teamEmail(x) && teamEmail(x) === s(who).toLowerCase())
+  return e ? { email: teamEmail(e), slack: typeof e === 'string' ? '' : s(e?.slack) } : null
+}
+export const TEAM_REF_MAX_HOURS = 48
+/** A Slack yes must be by the named team member and recent (Vic 12-14). `authorEmail` is the Slack profile email,
+ *  used only when the entry carries no Slack id. Returns the refusal or null. */
+export function teamYesRefusal(entry: { email: string; slack: string }, msg: { user?: string; ts?: string; text?: string } | null, authorEmail: string | null, nowMs: number): string | null {
+  if (!msg) return 'the Slack yes could not be read; nothing blocked'
+  const ok = entry.slack ? s(msg.user) === entry.slack : !!authorEmail && authorEmail.toLowerCase() === entry.email
+  if (!ok) return 'the Slack yes was not written by the named approver; nothing blocked'
+  const t = Number(s(msg.ts)) * 1000
+  if (!Number.isFinite(t) || nowMs - t > TEAM_REF_MAX_HOURS * 3600_000 || t - nowMs > 300_000) return `the Slack yes is over ${TEAM_REF_MAX_HOURS} hours old; ask again`
+  if (!s(msg.text)) return 'the Slack yes is empty; nothing blocked'
+  return null
+}
+export const SLACK_REF = /^slack:[CDG][A-Z0-9]{6,}:\d{9,11}\.\d{6}$/
 
 /** A Jon-approval reference: the id of the message or card where he said yes. */
 export const APPROVAL_REF = /^cmsg_[A-Za-z0-9]{10,}$/
@@ -611,7 +671,7 @@ export const APPROVAL_REF = /^cmsg_[A-Za-z0-9]{10,}$/
 /** May this row run now? Dry rows always may. A live row needs an approver who passes `isApprover` (the superadmin
  *  list, lib/access isSuperadmin), a cmsg_ reference to that yes, and room in this run's live budget.
  *  Security 2026-12-11: approved_by is free text, so it is checked, never trusted. A failed check BLOCKS the row. */
-export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) => boolean = () => false, standing: Standing = {}):
+export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) => boolean = () => false, standing: Standing = {}, team: Team = {}):
   { run: true; standing?: { by: string; ref: string } } | { run: false; status: 'refused' | 'blocked' | null; reason: string } {
   if (row.status && row.status !== 'queued') return { run: false, status: null, reason: `status is ${row.status}` }
   if (!(OPS as readonly string[]).includes(row.op)) return { run: false, status: 'refused', reason: `unknown op "${row.op}"` }
@@ -621,8 +681,11 @@ export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) 
   if (st) row = { ...row, approved_by: s(st.by), approval_ref: s(st.ref) }
   const who = s(row.approved_by)
   if (!who) return { run: false, status: 'blocked', reason: 'live row with no approved_by' }
-  if (!isApprover(who)) return { run: false, status: 'blocked', reason: `approved_by "${who.slice(0, 80)}" is not an approver` }
-  if (!APPROVAL_REF.test(s(row.approval_ref))) return { run: false, status: 'blocked', reason: 'live row needs approval_ref = the cmsg_ id of the yes' }
+  const owner = isApprover(who)
+  const teamMate = !owner && TEAM_OPS.includes(row.op) && !!teamEntryFor(team, row.op, who)
+  if (!owner && !teamMate) return { run: false, status: 'blocked', reason: `approved_by "${who.slice(0, 80)}" is not an approver` }
+  const ref = s(row.approval_ref)
+  if (!(APPROVAL_REF.test(ref) || (teamMate && SLACK_REF.test(ref)))) return { run: false, status: 'blocked', reason: teamMate ? 'team approval needs approval_ref = slack:<channel>:<ts> of their yes, or a cmsg_ id' : 'live row needs approval_ref = the cmsg_ id of the yes' }
   if (liveSoFar >= MAX_LIVE_PER_RUN) return { run: false, status: null, reason: 'live budget for this run is used; next run' }
   return st ? { run: true, standing: { by: who, ref: s(row.approval_ref) } } : { run: true }
 }
