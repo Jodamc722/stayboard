@@ -76,8 +76,16 @@ export function isOwnCard(row: { name: string }, mgr: TcManager | null | undefin
 export function mayApprove(row: { name: string; place: TcPlace }, who: { admin: boolean; market: TcMarket | null }, mgr: TcManager | null | undefined, sameName: (a: string, b: string) => boolean): string | null {
   if (who.admin) return null
   if (!who.market || row.place !== who.market) return 'This day is not in your market.'
+  // FAIL CLOSED (Vic 12-14): with no manager name on file, their own card can't be told apart, so nothing is approved.
+  if (!String(mgr?.name || '').trim()) return 'Set your name in the review setting first.'
   if (isOwnCard(row, mgr, sameName)) return 'Your own time card is approved by Jon.'
   return null
+}
+
+/** WHAT A MANAGER SEES (Jon 12-13: per-cleaner KPI goes to Jon only until he says). Unless the setting shows KPI to
+ *  managers, a non-admin view drops the KPI hours, the clean count and the over-KPI flag. */
+export function forViewer<T extends { kpiH: number | null; cleans: number; flags: TcFlag[] }>(row: T, showKpi: boolean): T {
+  return showKpi ? row : { ...row, kpiH: null, cleans: 0, flags: row.flags.filter(f => f !== 'over_kpi') }
 }
 
 /** Approving a flagged row needs a short note (what was fixed in Homebase, or why it is right). */
@@ -103,7 +111,9 @@ const esc = (s: string) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, 
 const TZ = 'America/New_York'
 export const timeET = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ }) : '')
 export const dayLabel = (day: string) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
-const h = (n: number | null) => (n == null ? '–' : (Math.round(n * 10) / 10).toFixed(1))
+/** Hours as Homebase shows them: "9h 30m" (the managers compare against Homebase). */
+export const hm = (n: number | null) => { if (n == null) return '–'; const m = Math.round(Math.abs(n) * 60); return (n < 0 ? '−' : '') + Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + String(m % 60).padStart(2, '0') + 'm' : '') }
+const h = hm
 
 export type TcEmail = { subject: string; html: string; text: string }
 /** One market's morning email: every open day (oldest first), one line per person, flags spelled out, link to the page.
@@ -134,7 +144,7 @@ export function morningEmail(market: TcPlace, rows: TcRow[], link: string, opts:
   const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#1a1a1a;max-width:720px">${parts.join('')}</div>`
   const text = [subject, '', `Review: ${link}`, '', ...days.flatMap(d => {
     const list = open.filter(r => r.day === d)
-    return list.length ? [dayLabel(d) + ':', ...list.map(r => `- ${r.name}: ${h(r.hours)} h${r.flags.length ? ' · ' + r.flags.map(f => FLAG_LABEL[f]).join('; ') : ''}`), ''] : []
+    return list.length ? [dayLabel(d) + ':', ...list.map(r => `- ${r.name}: ${h(r.hours)}${r.flags.length ? ' · ' + r.flags.map(f => FLAG_LABEL[f]).join('; ') : ''}`), ''] : []
   })].join('\n')
   return { subject, html, text }
 }

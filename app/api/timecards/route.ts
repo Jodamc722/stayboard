@@ -4,7 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireVrUser } from '@/lib/vr-gate'
 import { whoIs, listRows, review, snapshotDay, tcSettings } from '@/lib/timecard-review'
-import { TC_MARKETS, type TcPlace } from '@/lib/timecard-review-rules'
+import { TC_MARKETS, forViewer, type TcPlace } from '@/lib/timecard-review-rules'
 import { nameMatches } from '@/lib/homebase'
 
 export const dynamic = 'force-dynamic'
@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
   // which rows this person may approve (the manager's own card is Jon's)
   const own = (name: string, p: TcPlace) => p !== 'Unplaced' && !!s.managers[p]?.name && nameMatches(name, s.managers[p]!.name)
   return NextResponse.json({ ok: true, admin: g.who.admin, market: g.who.market, place, on: s.enabled, test: s.test,
-    rows: rows.map(r => ({ ...r, canApprove: g.who.admin || (r.place === g.who.market && !own(r.name, r.place)) })) })
+    rows: rows.map(r => (g.who.admin ? r : forViewer(r, s.kpiToManagers))).map(r => ({ ...r, canApprove: g.who.admin || (r.place === g.who.market && !!s.managers[g.who.market as 'Broward' | 'Miami']?.name && !own(r.name, r.place)) })) })
 }
 
 export async function POST(req: NextRequest) {

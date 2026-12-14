@@ -11,7 +11,7 @@ import { getSetting, setSetting, getSettingFresh } from './app-settings'
 import { getShifts, nameMatches } from './homebase'
 import { getTimecardsAudited } from './homebase-labor'
 import { etMinutes } from './hk-kpi-rules'
-import { flagsFor, personKey, morningEmail, slackReminder, openDays, dayDone, inMorningSlot, mayApprove, approveRefusal, TC_MARKETS,
+import { flagsFor, personKey, morningEmail, slackReminder, openDays, dayDone, inMorningSlot, mayApprove, approveRefusal, forViewer, TC_MARKETS,
   type TcFacts, type TcRow, type TcMarket, type TcPlace, type TcManager, type TcFlag } from './timecard-review-rules'
 
 export const TC_KEY = 'timecard_review'
@@ -29,6 +29,8 @@ export type TcMgrSetting = TcManager & { slackId: string | null; slackChannel: s
 export type TcSettings = {
   enabled: boolean; test: boolean; from: string | null; testTo: string[]; cc: string[]; unplacedTo: string[]
   managers: Partial<Record<TcMarket, TcMgrSetting>>; slackAgent: string
+  /** per-cleaner KPI hours on the managers' page and email (default off: Jon 12-13, KPI is his only until he says) */
+  kpiToManagers: boolean
 }
 export async function tcSettings(): Promise<TcSettings> {
   const s = await getSettingFresh<any>(TC_KEY, null).catch(() => null)
@@ -45,7 +47,7 @@ export async function tcSettings(): Promise<TcSettings> {
   }
   const from = email(s?.from)
   return { enabled: s?.enabled === true && !!from, test: s?.test !== false, from, testTo: list(s?.testTo).length ? list(s?.testTo) : (from ? [from] : []),
-    cc: list(s?.cc), unplacedTo: list(s?.unplacedTo), managers, slackAgent: str(s?.slackAgent).trim().slice(0, 40) || 'Rosa, time cards' }
+    cc: list(s?.cc), unplacedTo: list(s?.unplacedTo), managers, slackAgent: str(s?.slackAgent).trim().slice(0, 40) || 'Rosa, time cards', kpiToManagers: s?.kpiToManagers === true }
 }
 
 // ── reading one day ───────────────────────────────────────────────────────────────────────────────────────
@@ -158,7 +160,8 @@ export async function review(who: TcWho, body: any): Promise<{ ok: boolean; erro
   const note = str(body?.note).trim().slice(0, 500) || null
   const now = new Date().toISOString()
   const all = (await db.from('timecard_reviews').select('*').eq('day', day).limit(500)).data || []
-  const rows = all.map(fromDb)
+  // a manager approves what they can see (no KPI flag unless KPI is shown to managers)
+  const rows = all.map(fromDb).map(r => (who.admin ? r : forViewer(r, s.kpiToManagers)))
   let targets: TcRow[] = []
   if (action === 'approve' || action === 'reopen' || action === 'note') {
     const r = rows.find(x => x.key === str(body?.key))
@@ -229,7 +232,8 @@ export async function morningPass(nowMs = Date.now(), opts: { force?: boolean } 
   for (const place of [...TC_MARKETS, 'Unplaced'] as TcPlace[]) {
     const { days, more } = openDays(rows, place)
     if (!days.length) { report[place] = 'nothing open'; continue }
-    const mine = rows.filter(r => r.place === place && days.includes(r.day))
+    // the managers' email carries KPI only when the setting says so; Jon's test and unplaced emails always do
+    const mine = rows.filter(r => r.place === place && days.includes(r.day)).map(r => (s.test || place === 'Unplaced' ? r : forViewer(r, s.kpiToManagers)))
     const mgr = place === 'Unplaced' ? null : s.managers[place]
     const to = s.test ? s.testTo : place === 'Unplaced' ? (s.unplacedTo.length ? s.unplacedTo : s.testTo) : mgr ? [mgr.email] : []
     if (!to.length) { report[place] = 'no manager set'; continue }

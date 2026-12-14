@@ -4,14 +4,14 @@
 // Open days first, oldest first; reviewed days of the last week below. A flagged row needs a short note to approve.
 import { useEffect, useMemo, useState } from 'react'
 import { Loader2, Check, ExternalLink, RotateCcw } from 'lucide-react'
-import { FLAG_LABEL, dayLabel, timeET, type TcFlag, type TcPlace } from '@/lib/timecard-review-rules'
+import { FLAG_LABEL, dayLabel, timeET, hm, type TcFlag, type TcPlace } from '@/lib/timecard-review-rules'
 
 type Row = { day: string; key: string; name: string; place: TcPlace; firstIn: string | null; lastOut: string | null; open: boolean; cards: number; hours: number; scheduledH: number
   kpiH: number | null; cleans: number; tasks: number; flags: TcFlag[]; status: 'open' | 'approved'; reviewedBy?: string | null; reviewedAt?: string | null; note?: string | null; canApprove: boolean }
 type Data = { ok: boolean; admin: boolean; market: string | null; place: TcPlace | null; on: boolean; test: boolean; rows: Row[]; error?: string }
 const HOMEBASE = 'https://app.joinhomebase.com/timesheets'
 const PLACES: { key: TcPlace | ''; label: string }[] = [{ key: '', label: 'All' }, { key: 'Broward', label: 'Broward' }, { key: 'Miami', label: 'Miami' }, { key: 'Unplaced', label: 'Market not set' }]
-const h1 = (n: number | null) => (n == null ? '–' : (Math.round(n * 10) / 10).toFixed(1))
+const h1 = hm
 
 export function TimecardReview() {
   const [place, setPlace] = useState<TcPlace | ''>(() => (typeof window === 'undefined' ? '' : ((new URLSearchParams(window.location.search).get('place') || '') as TcPlace | '')))
@@ -73,7 +73,7 @@ export function TimecardReview() {
                     <td className="py-2.5 pr-3 whitespace-nowrap">{r.open ? <span className="text-red-700 font-semibold">Missing</span> : timeET(r.lastOut) || '–'}</td>
                     <td className="py-2.5 pr-3 tabular-nums font-semibold">{h1(r.hours)}</td>
                     <td className="py-2.5 pr-3 tabular-nums">{r.scheduledH ? h1(r.scheduledH) : '–'}</td>
-                    <td className="py-2.5 pr-3 tabular-nums whitespace-nowrap">{h1(r.kpiH)}{overKpi != null ? <span className={'block text-[11.5px] ' + (overKpi >= 0.5 ? 'text-red-700' : 'text-muted')}>{overKpi >= 0 ? '+' : '−'}{h1(Math.abs(overKpi))} h · {r.cleans} clean{r.cleans === 1 ? '' : 's'}</span> : null}</td>
+                    <td className="py-2.5 pr-3 tabular-nums whitespace-nowrap">{h1(r.kpiH)}{overKpi != null ? <span className={'block text-[11.5px] ' + (overKpi >= 0.5 ? 'text-red-700' : 'text-muted')}>{overKpi >= 0 ? '+' : '−'}{h1(Math.abs(overKpi))} · {r.cleans} clean{r.cleans === 1 ? '' : 's'}</span> : null}</td>
                     <td className="py-2.5 pr-3 tabular-nums">{r.tasks}</td>
                     <td className="py-2.5 pr-3 max-w-[240px]">{r.flags.length ? <ul className="space-y-0.5">{r.flags.map(f => <li key={f} className="text-[12.5px] text-red-700">{FLAG_LABEL[f]}</li>)}</ul> : <span className="text-[12.5px] text-emerald-700">Looks right</span>}</td>
                     <td className="py-2.5 pr-4">
