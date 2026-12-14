@@ -222,6 +222,29 @@ export async function postThreadReply(channel: string, threadTs: string, text: s
   return { ok: !!j.ok, error: j.ok ? undefined : String(j.error || 'failed'), ts: j.ts, channel: j.channel }
 }
 
+/** Edit one of the bot's own messages in place (chat.update), labelled and scrubbed like a new post. */
+export async function updateMessage(channel: string, ts: string, text: string, opts?: PostOpts): Promise<SlackResult> {
+  if (!channel || !ts) return { ok: false, error: 'no_message' }
+  const j = await slackApi('chat.update', { channel, ts, text: await outbound(text, opts) })
+  return { ok: !!j.ok, error: j.ok ? undefined : String(j.error || 'failed'), ts: j.ts, channel: j.channel }
+}
+
+/** Delete one of the bot's own messages (chat.delete; a bot token can only delete its own). */
+export async function deleteMessage(channel: string, ts: string): Promise<SlackResult> {
+  if (!channel || !ts) return { ok: false, error: 'no_message' }
+  const j = await slackApi('chat.delete', { channel, ts })
+  return { ok: !!j.ok, error: j.ok ? undefined : String(j.error || 'failed'), ts: j.ts, channel: j.channel }
+}
+
+/** One message by ts, top-level or in a thread (threadTs). Null when Slack doesn't return it. */
+export async function readMessage(channel: string, ts: string, threadTs?: string | null): Promise<any | null> {
+  const h = await slackGet('conversations.history', { channel, latest: ts, oldest: ts, inclusive: 'true', limit: '1' })
+  if (h?.ok && Array.isArray(h.messages) && h.messages[0]?.ts === ts) return h.messages[0]
+  const r = await slackGet('conversations.replies', { channel, ts: threadTs || ts, limit: '200' })
+  if (r?.ok && Array.isArray(r.messages)) return r.messages.find((m: any) => m?.ts === ts) || null
+  return null
+}
+
 /** Open (or reuse) the DM with one person and post into it. */
 export async function dmUser(userId: string, text: string, blocks?: any[], opts?: Omit<PostOpts, 'raw'>): Promise<SlackResult> {
   if (!userId) return { ok: false, error: 'no_user' }

@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -17,6 +17,8 @@ export type CleanArgs =
   | { op: 'garden_reconcile'; room: string; from: string; to: string }
   | { op: 'slack_join'; channel: string }
   | { op: 'slack_post'; channel: string; text: string; threadTs: string | null; agent: string; now: boolean }
+  | { op: 'slack_update'; channel: string; ts: string; threadTs: string | null; text: string; agent: string }
+  | { op: 'slack_delete'; channel: string; ts: string; threadTs: string | null; agent: string | null }
   | { op: 'garden_status'; room: string; from: string; to: string }
   | { op: 'garden_member'; email: string; gardenRole: string; name: string }
   | { op: 'guidebook_retag'; bookId: string }
@@ -373,6 +375,7 @@ export const GARDEN_ROLES = ['front_desk', 'gm', 'housekeeping', 'maintenance', 
 /** What this op may grant: never the hotel owner role, which is only ever set by hand on the Garden team page (Vic). */
 export const AGENT_GARDEN_ROLES = GARDEN_ROLES.filter(r => r !== 'owner')
 const YMD = /^\d{4}-\d{2}-\d{2}$/
+const SLACK_TS = /^\d{9,11}\.\d{6}$/
 const s = (x: any) => (typeof x === 'string' ? x.trim() : '')
 
 /** The arguments a row may carry, checked and trimmed. Anything else is refused, never guessed. */
@@ -421,6 +424,23 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       const l = spLint(String(o.text ?? ''))
       if (!l.ok) return { ok: false, error: l.error }
       return { ok: true, args: { op, channel, text: l.text, threadTs, agent: l.agent, now: o.now === true } }
+    }
+    case 'slack_update':
+    case 'slack_delete': {
+      // ONE CURRENT VERSION (Jon 2026-12-14: "if you are resending a message with updates, you should delete the old
+      // message"). The bot's OWN messages only (checked live in the runner).
+      const channel = s(o.channel), ts = s(o.ts), threadTs = s(o.thread_ts || o.threadTs) || null
+      if (!/^[CG][A-Z0-9]{8,12}$/.test(channel)) return { ok: false, error: 'channel must be a channel id (C… or G…)' }
+      if (!SLACK_TS.test(ts)) return { ok: false, error: 'ts must look like 1700000000.000100' }
+      if (threadTs && !SLACK_TS.test(threadTs)) return { ok: false, error: 'thread_ts must look like 1700000000.000100' }
+      if (op === 'slack_delete') {
+        // agent = the name in the original post's opener ("Carmen"); required under a standing yes (Vic 12-14).
+        const agent = s(o.agent).slice(0, 40) || null
+        return { ok: true, args: { op, channel, ts, threadTs, agent } }
+      }
+      const l = spLint(String(o.text ?? ''))
+      if (!l.ok) return { ok: false, error: l.error }
+      return { ok: true, args: { op: 'slack_update', channel, ts, threadTs, text: l.text, agent: l.agent } }
     }
     case 'slack_join': {
       // The bot adds itself to a PUBLIC channel (scope channels:join). Private channels need a person's /invite.
@@ -858,6 +878,28 @@ export function spLint(raw: string): { ok: true; text: string; agent: string } |
   return { ok: true, text, agent: m[1].trim() }
 }
 
+/** Was this message posted by the bot itself? (bot_id on it, or its user is the bot's user.) */
+export function isBotOwn(msg: { user?: string; bot_id?: string; subtype?: string } | null, bot: { userId: string; botId?: string | null }): boolean {
+  if (!msg) return false
+  if (bot.botId && s(msg.bot_id) === bot.botId) return true
+  return !!bot.userId && s(msg.user) === bot.userId
+}
+
+/** STANDING-YES EDIT/DELETE GUARD (Vic 2026-12-14). Under the standing yes an agent may only edit or delete a message
+ *  that came from a done slack_post row in agent_ops (the ts never changes on edit, so that row covers later edits too),
+ *  and only the same agent that posted it. Anything else needs Jon's own cmsg_ yes on the row. */
+export function spOwnRefusal(orig: { agent?: string | null } | null, agent: string | null | undefined): string | null {
+  if (!orig) return 'not a message an agent posted through slack_post; editing or deleting it needs Jon\'s own yes on the row'
+  const was = s(orig.agent).toLowerCase(), now = s(agent).toLowerCase()
+  if (!now) return 'say which agent posted it (agent, the name in the opener)'
+  if (!was || was !== now) return `this message was posted by ${s(orig.agent) || 'another agent'}; only that agent may edit or delete it without Jon's own yes`
+  return null
+}
+/** A message with thread replies is never deleted under the standing yes (the replies would lose their parent): edit it. */
+export function spDeleteRepliesRefusal(msg: { reply_count?: number } | null): string | null {
+  return Number(msg?.reply_count || 0) > 0 ? 'this message has thread replies; edit it (slack_update) instead of deleting it' : null
+}
+
 /** WHERE A STANDING-YES POST MAY GO (Vic 2026-12-14). Never #vr-gm. Shared or Slack Connect channels and #everybody
  *  need a row with Jon's own cmsg_ yes. */
 export const SP_EVERYBODY = 'C01MURXK2QL'
@@ -884,7 +926,9 @@ export function spQuietRefusal(etHour: number, threadTs: string | null, now: boo
  *  Hard-coded here so a settings edit can never give a Guesty, Slack or Breezeway op a standing approval. */
 // slack_post (Jon 2026-12-14, quiet plan): agents already post without a per-post yes; this moves the same posts
 // from his account to the Eve bot, with the posting rules checked on every row (spLint) and the code check in the runner.
-export const STANDING_OPS: readonly string[] = ['training_sync', 'slack_post']
+// slack_update / slack_delete (Jon 12-14, one current version of a message): the bot's own messages only.
+// slack_join: public channels only, adds the bot and nothing else (every agent's first post needs it).
+export const STANDING_OPS: readonly string[] = ['training_sync', 'slack_post', 'slack_update', 'slack_delete', 'slack_join']
 export type Standing = Record<string, { by?: string; ref?: string } | undefined>
 
 /** OPS THE TEAM APPROVES (Jon 2026-12-14: "Blocks should be approved by team", "I can override but they need to check

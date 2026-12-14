@@ -5,6 +5,7 @@
 //   garden_port       → lib/garden/port portOne (its own dry mode)
 //   garden_reconcile  → lib/garden/calendar-link reconcileRoom (its own dry mode)
 //   garden_status     → lib/garden/calendar-link readRoom (read-only: nights, reservations and blocks on one room)
+//   slack_update / slack_delete → chat.update / chat.delete on a message the Eve bot itself posted (dry: shows the message)
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 //   guidebook_retag   → lib/guidebook-photo-tags tagPhotos on one book's photos; live replaces sections._photoMeta only (dry: tags, writes nothing)
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
@@ -22,13 +23,27 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { getSetting } from '@/lib/app-settings'
 
 type Outcome = { status: 'done' | 'failed' | 'unknown' | 'refused'; result: Record<string, any> }
+
+/** Content + private-term checks for any text the bot posts or edits under a standing yes (Vic 12-14). */
+async function spContentRefusal(text: string): Promise<Outcome | null> {
+  // 1. CONTENT: the shared scrubber (phones, emails, money, addresses) and the code mask must leave it unchanged.
+  if (!replyTextOk(text, noCodes(cleanText(text) || ''))) return { status: 'refused', result: { error: 'the text contains something the redactors mask (a code, phone, email, address or amount); rewrite it and queue again' } }
+  // 2. PRIVATE NAMES AND TERMS (settings only; refused while the terms are not set).
+  const hide = await getSetting<any>('brief_hide_people', null).then(v => (Array.isArray(v?.names) ? v.names : [])).catch(() => null)
+  const extra = await getSetting<any>('training_private_terms', null).then(v => (Array.isArray(v?.terms) ? v.terms : [])).catch(() => null)
+  if (hide === null || extra === null) return { status: 'failed', result: { error: 'could not read the private-terms settings; nothing posted' } }
+  if (!extra.filter((x: any) => String(x || '').trim()).length) return { status: 'refused', result: { error: 'private terms not set (app_settings training_private_terms); nothing posted' } }
+  const priv = tsPrivateRefusal([text], tsPrivateTerms(hide.map(String), extra.map(String)))
+  if (priv) return { status: 'refused', result: { error: 'the text mentions a private name or term; rewrite it without that and queue again' } }
+  return null
+}
 
 async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team = {}): Promise<Outcome> {
   const by = actorOf(row)
@@ -262,18 +277,38 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     if (error) return { status: 'failed', result: { error: error.message.slice(0, 200) } }
     return { status: 'done', result: summary }
   }
+  if (a.op === 'slack_update' || a.op === 'slack_delete') {
+    // ONE CURRENT VERSION (Jon 12-14). Only a message the Eve bot itself posted; never a person's, never Jon's account.
+    const { slackGet, slackApi, readMessage, updateMessage, deleteMessage } = await import('@/lib/slack')
+    if (a.op === 'slack_update') { const bad = await spContentRefusal(a.text); if (bad) return bad }
+    const info = await slackGet('conversations.info', { channel: a.channel })
+    if (!info?.ok) return { status: 'failed', result: { error: String(info?.error || 'conversations.info failed') } }
+    const ch = info.channel || {}
+    const where = spWhereRefusal({ ...ch, id: a.channel }, viaStanding)
+    if (where) return { status: 'refused', result: { error: where, name: ch.name } }
+    const auth = await slackApi('auth.test', {}).catch(() => null)
+    if (!auth?.ok || !auth.user_id) return { status: 'failed', result: { error: 'could not read the bot identity' } }
+    const me = { userId: String(auth.user_id) }
+    const msg = await readMessage(a.channel, a.ts, a.threadTs)
+    if (!msg) return { status: 'refused', result: { error: 'message not found (give thread_ts for a reply)', name: ch.name } }
+    if (!isBotOwn(msg, { userId: me.userId, botId: auth.bot_id ? String(auth.bot_id) : null })) return { status: 'refused', result: { error: 'not a message the Eve bot posted; only the bot\'s own messages can be edited or deleted', name: ch.name } }
+    if (viaStanding) {
+      // Vic 12-14: only a message from a done slack_post row, and only by the agent that posted it.
+      const { data: origRows } = await db.from('agent_ops').select('id,args,result').eq('op', 'slack_post').eq('status', 'done').eq('dry', false).eq('result->>ts', a.ts).limit(5)
+      const orig = ((origRows || []) as any[]).find(r => String(r?.args?.channel || r?.result?.channel || '') === a.channel) || null
+      const own = spOwnRefusal(orig ? { agent: orig.result?.agent ?? orig.args?.agent ?? null } : null, a.agent)
+      if (own) return { status: 'refused', result: { error: own, name: ch.name } }
+      if (a.op === 'slack_delete') { const rep = spDeleteRepliesRefusal(msg); if (rep) return { status: 'refused', result: { error: rep, name: ch.name } } }
+    }
+    if (row.dry) return { status: 'done', result: { dry: true, name: ch.name, would: a.op === 'slack_update' ? 'edit' : 'delete', was: String(msg.text || '').slice(0, 300), ...(a.op === 'slack_update' ? { to: a.text.slice(0, 600) } : {}) } }
+    const r = a.op === 'slack_update' ? await updateMessage(a.channel, a.ts, a.text, { agent: a.agent }) : await deleteMessage(a.channel, a.ts)
+    return { status: r.ok ? 'done' : 'failed', result: { name: ch.name, ts: a.ts, agent: a.agent, [a.op === 'slack_update' ? 'edited' : 'deleted']: r.ok, ...(r.ok ? {} : { error: String(r.error || 'failed') }) } }
+  }
   if (a.op === 'slack_post') {
     // From the Eve bot, never Jon's account (quiet plan, Jon 12-14). A standing yes means no person sees the row first,
     // so every check runs here (Vic 12-14): content, private terms, where, volume, quiet hours.
-    // 1. CONTENT: the shared scrubber (phones, emails, money, addresses) and the code mask must leave it unchanged.
-    if (!replyTextOk(a.text, noCodes(cleanText(a.text) || ''))) return { status: 'refused', result: { error: 'the text contains something the redactors mask (a code, phone, email, address or amount); rewrite it and queue again' } }
-    // 2. PRIVATE NAMES AND TERMS (settings only; refused while the terms are not set).
-    const hide = await getSetting<any>('brief_hide_people', null).then(v => (Array.isArray(v?.names) ? v.names : [])).catch(() => null)
-    const extra = await getSetting<any>('training_private_terms', null).then(v => (Array.isArray(v?.terms) ? v.terms : [])).catch(() => null)
-    if (hide === null || extra === null) return { status: 'failed', result: { error: 'could not read the private-terms settings; nothing posted' } }
-    if (!extra.filter((x: any) => String(x || '').trim()).length) return { status: 'refused', result: { error: 'private terms not set (app_settings training_private_terms); nothing posted' } }
-    const priv = tsPrivateRefusal([a.text], tsPrivateTerms(hide.map(String), extra.map(String)))
-    if (priv) return { status: 'refused', result: { error: 'the post mentions a private name or term; rewrite it without that and queue again' } }
+    const bad = await spContentRefusal(a.text)
+    if (bad) return bad
     // 3. WHERE: a channel the bot is in; never a DM or #vr-gm; shared channels and #everybody need Jon's own yes.
     const { slackGet } = await import('@/lib/slack')
     const info = await slackGet('conversations.info', { channel: a.channel })
