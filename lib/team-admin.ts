@@ -22,16 +22,24 @@ import { supabaseAdmin } from './supabase-admin'
 import { getSetting, getSettingFresh, setSetting } from './app-settings'
 import { personByKey, listPeople } from './training'
 
-export type Track = 'housekeeping' | 'maintenance' | 'ops' | 'ccs_admin'
+import { roleOf, type Role } from './team-roles'
+export type Track = Role
 export type AppKey = 'homebase' | 'breezeway' | 'slack' | 'lighthouse'
 export const APP_KEYS: AppKey[] = ['homebase', 'breezeway', 'slack', 'lighthouse']
 export type Path = { apps: AppKey[]; inspectFirst: number }
+const FIELD_APPS: AppKey[] = ['homebase', 'breezeway', 'slack', 'lighthouse']
+const OFFICE_APPS: AppKey[] = ['homebase', 'slack', 'lighthouse']
 export const PATH_DEFAULTS: Record<Track, Path> = {
-  housekeeping: { apps: ['homebase', 'breezeway', 'slack', 'lighthouse'], inspectFirst: 3 },
-  maintenance: { apps: ['homebase', 'breezeway', 'slack', 'lighthouse'], inspectFirst: 0 },
-  ops: { apps: ['homebase', 'breezeway', 'slack', 'lighthouse'], inspectFirst: 0 },
-  ccs_admin: { apps: ['homebase', 'slack', 'lighthouse'], inspectFirst: 0 },
+  housekeeper: { apps: FIELD_APPS, inspectFirst: 3 },
+  supervisor: { apps: FIELD_APPS, inspectFirst: 0 },
+  ops_manager: { apps: FIELD_APPS, inspectFirst: 0 },
+  maintenance: { apps: FIELD_APPS, inspectFirst: 0 },
+  field_coordinator: { apps: FIELD_APPS, inspectFirst: 0 },
+  ccs: { apps: OFFICE_APPS, inspectFirst: 0 },
+  ccs_manager: { apps: OFFICE_APPS, inspectFirst: 0 },
 }
+/** Paths saved before 12-14 are keyed by the old tracks; read them as the role they map to. */
+const LEGACY_PATH_KEY: Partial<Record<Track, string>> = { housekeeper: 'housekeeping', supervisor: 'ops', ops_manager: 'ops', field_coordinator: 'ops', ccs: 'ccs_admin', ccs_manager: 'ccs_admin' }
 const KEY = 'onboarding_paths'
 const str = (v: any) => (v == null ? '' : String(v))
 const clean = (v: any, max: number) => str(v).replace(/\s+/g, ' ').trim().slice(0, max)
@@ -46,10 +54,11 @@ function normPath(raw: any, d: Path): Path {
 export async function getPaths(fresh = false): Promise<Record<Track, Path>> {
   const raw = await (fresh ? getSettingFresh : getSetting)<Record<string, any>>(KEY, {})
   const out = {} as Record<Track, Path>
-  for (const t of Object.keys(PATH_DEFAULTS) as Track[]) out[t] = normPath(raw?.[t], PATH_DEFAULTS[t])
+  for (const t of Object.keys(PATH_DEFAULTS) as Track[]) out[t] = normPath(raw?.[t] ?? (LEGACY_PATH_KEY[t] ? raw?.[LEGACY_PATH_KEY[t]!] : undefined), PATH_DEFAULTS[t])
   return out
 }
 export async function savePath(track: string, inp: any, by: string): Promise<{ ok: boolean; error?: string; paths?: Record<Track, Path> }> {
+  track = roleOf(track) || track
   if (!(track in PATH_DEFAULTS)) return { ok: false, error: 'Which role?' }
   const cur = await getPaths(true)
   const next = { ...cur, [track]: normPath({ ...cur[track as Track], ...inp }, PATH_DEFAULTS[track as Track]) }
@@ -143,6 +152,6 @@ export async function shirtList(): Promise<{ ok: true; rows: ShirtRow[] }> {
   return {
     ok: true,
     rows: ((data || []) as any[]).filter(p => p.active !== false && p.role_track && !isTest(p))
-      .map(p => ({ key: str(p.key), name: str(p.name), market: p.market ?? null, track: p.role_track ?? null, size: str(p.about?.shirt) || null })),
+      .map(p => ({ key: str(p.key), name: str(p.name), market: p.market ?? null, track: roleOf(p.role_track), size: str(p.about?.shirt) || null })),
   }
 }

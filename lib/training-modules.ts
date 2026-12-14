@@ -111,7 +111,7 @@ type Lesson = {
   tags: string[]; audience: string[]
   quiz?: { q: { en: string; es: string }; options: { en: string[]; es: string[] }; answer: number }[]
 }
-type StarterModule = { id: string; titleEn: string; titleEs: string; summaryEn: string; summaryEs: string; tracks: Track[]; lessons: Lesson[] }
+export type StarterModule = { id: string; titleEn: string; titleEs: string; summaryEn: string; summaryEs: string; tracks: Track[]; lessons: Lesson[] }
 
 // Starter modules take their roles from the course order (lib/team-roles.ts COURSE_ORDER).
 const FIELD: Track[] = []
@@ -617,7 +617,7 @@ Cada unidad se revisa por cámaras: en cada limpieza de salida, cada vez que se 
 
 /** The whole course to seed: the 8 starter modules, then the 12-14 role modules (Tess's seed), each on the roles
  *  whose COURSE_ORDER lists it. */
-export const COURSE: StarterModule[] = STARTER.concat(ROLE_SEED as StarterModule[]).map(m => ({ ...m, tracks: rolesForModule(m.id) }))
+export const COURSE: StarterModule[] = STARTER.concat(ROLE_SEED).map(m => ({ ...m, tracks: rolesForModule(m.id) }))
 
 /** Wording fixes to live lessons, applied once by the seed when the old line is still there word for word.
  *  12-14 (Jon's rule, Hazel): a found camera = photo + direct message to CCS, never posted in a channel. */

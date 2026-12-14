@@ -1,4 +1,5 @@
 'use client'
+import { ROLES } from '@/lib/team-roles'
 // THE MANAGER'S TEAM TOOLS (Jon, 2026-12-09). Server side: lib/team-admin + lib/training-inspections.
 //
 //   PersonAdmin   on one person's Record tab: their first cleans + the training inspection on each, the keys /
@@ -22,7 +23,8 @@ const H = ({ children, n, right }: { children: ReactNode; n?: number; right?: Re
 const Card = ({ children, className = '' }: { children: ReactNode; className?: string }) => <div className={`rounded-2xl border border-neutral-200 bg-white ${className}`}>{children}</div>
 const dayShort = (s: string | null) => s ? new Date(s.slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
-const TRACKS = [{ v: 'housekeeping', label: 'Housekeeping' }, { v: 'maintenance', label: 'Maintenance' }, { v: 'ops', label: 'Supervisors / Ops' }, { v: 'ccs_admin', label: 'CCS + Admin' }]
+// Roles (lib/team-roles.ts). Labels show every role a stored row can have; pickers offer only ROLE_PICK.
+const TRACKS: { v: string; label: string }[] = ROLES.map(r => ({ v: r.key, label: r.label.en }))
 const APP_LABEL: Record<string, string> = { homebase: 'Homebase', breezeway: 'Breezeway', slack: 'Slack', lighthouse: 'Lighthouse' }
 const ACCESS_KINDS = [{ v: 'key', label: 'Key' }, { v: 'fob', label: 'Fob' }, { v: 'garage', label: 'Garage remote' }, { v: 'lockbox', label: 'Lockbox' }, { v: 'app', label: 'Building app' }, { v: 'smartlock', label: 'Smart lock user' }, { v: 'other', label: 'Other' }]
 const kindLabel = (k: string) => ACCESS_KINDS.find(x => x.v === k)?.label || k
@@ -159,7 +161,7 @@ export function RolePaths({ say }: { say: (m: string) => void }) {
   const [mods, setMods] = useState<Mod[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState('')
-  const [role, setRole] = useState('housekeeping')
+  const [role, setRole] = useState('housekeeper')
   const load = useCallback(async () => {
     try {
       const [p, m] = await Promise.all([get('paths=1'), fetch('/api/training/modules', { cache: 'no-store' }).then(r => r.json())])

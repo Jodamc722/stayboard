@@ -20,6 +20,7 @@ import { getTaskAutomation } from './auto-inspections'
 import { neverAssignGuard } from './never-assign'
 import { getNoService, skipsInspectionsIn } from './no-service'
 import { getPaths, type Track } from './team-admin'
+import { roleOf, storedValuesFor } from './team-roles'
 import { personTasksExport } from './team-member'
 
 const str = (v: any) => (v == null ? '' : String(v))
@@ -48,7 +49,7 @@ export async function trainingCleansFor(personKey: string): Promise<{ inspectFir
   const { data: p } = await db.from('training_people').select('key,name,role_track,start_date,hired_on').eq('key', personKey).maybeSingle()
   if (!p) return { inspectFirst: 0, rows: [] }
   const paths = await getPaths()
-  const n = paths[(p as any).role_track as Track]?.inspectFirst || 0
+  const n = paths[roleOf((p as any).role_track) as Track]?.inspectFirst || 0
   if (!n) return { inspectFirst: 0, rows: [] }
   const first = await firstCleans(p as any, n, today)
   const ids = first.map(f => KEY(str(f.clean.id)))
@@ -76,17 +77,17 @@ export async function runTrainingInspections(opts: { dryRun?: boolean } = {}): P
   const paths = await getPaths()
   const tracks = (Object.keys(paths) as Track[]).filter(t => paths[t].inspectFirst > 0)
   if (!tracks.length) return { ok: true, people: 0, candidates: [], created: 0, failed: 0 }
-  const { data: people, error } = await db.from('training_people').select('key,name,email,market,role_track,active,start_date,hired_on').in('role_track', tracks)
+  const { data: people, error } = await db.from('training_people').select('key,name,email,market,role_track,active,start_date,hired_on').in('role_track', storedValuesFor(tracks))
   if (error) return { ok: false, people: 0, candidates: [], created: 0, failed: 0, error: error.message }
-  const team = ((people || []) as any[]).filter(p => p.active !== false && !isTest(p))
+  const team = ((people || []) as any[]).filter(p => p.active !== false && !isTest(p) && tracks.indexOf(roleOf(p.role_track) as Track) >= 0)
 
   const candidates: any[] = []
   for (const p of team) {
-    const first = await firstCleans(p, paths[p.role_track as Track].inspectFirst, today).catch(() => [])
+    const first = await firstCleans(p, paths[roleOf(p.role_track) as Track].inspectFirst, today).catch(() => [])
     for (const f of first) {
       const date = str(f.clean.scheduled_date).slice(0, 10)
       if (date < addDays(today, -1) || date > addDays(today, 3)) continue
-      candidates.push({ personKey: str(p.key), name: str(p.name), market: str(p.market) || 'Miami', n: f.n, of: paths[p.role_track as Track].inspectFirst, cleanId: str(f.clean.id), listingId: str(f.clean.reference_property_id), date })
+      candidates.push({ personKey: str(p.key), name: str(p.name), market: str(p.market) || 'Miami', n: f.n, of: paths[roleOf(p.role_track) as Track].inspectFirst, cleanId: str(f.clean.id), listingId: str(f.clean.reference_property_id), date })
     }
   }
   if (!candidates.length) return { ok: true, people: team.length, candidates, created: 0, failed: 0 }

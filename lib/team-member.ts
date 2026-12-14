@@ -30,6 +30,7 @@
 // FAIL-OPEN: before migration 182 runs, every read degrades (no onboarding block, no quizzes) and
 // the writes answer "run migration 182".
 import 'server-only'
+import { ROLES, roleOf, storedValuesFor, type Role } from './team-roles'
 import { supabaseAdmin } from './supabase-admin'
 import { pageRows } from './db-page'
 import { nameMatches } from './person-name'
@@ -41,7 +42,7 @@ import { MARKETS } from './segments'
 import { sendResendEmail } from './resend-send'
 import { sendGmail } from './gmail-send'
 import { stayEmail, escHtml } from './email-layout'
-import { listModules, moduleItemIds } from './training-modules'
+import { listModules, moduleItemIds, roleModules } from './training-modules'
 import {
   listItems, playableUrls, assignmentsFor, personByKey, ensurePerson, complete as completeItem,
   type Person, type TrainingItem, type Assignment, type Lang,
@@ -55,14 +56,11 @@ export const MIGRATION = '182_team_onboarding.sql'
 export const HANDBOOK_VERSION = '2026-11'
 
 // ---------------------------------------------------------------- tracks + steps
-export type Track = 'housekeeping' | 'maintenance' | 'ops' | 'ccs_admin'
-export const TRACKS: { key: Track; label: { en: string; es: string }; audience: string[] }[] = [
-  { key: 'housekeeping', label: { en: 'Housekeeping', es: 'Limpieza' }, audience: ['housekeeping'] },
-  { key: 'maintenance', label: { en: 'Maintenance', es: 'Mantenimiento' }, audience: ['maintenance'] },
-  { key: 'ops', label: { en: 'Supervisors / Ops', es: 'Supervisores / Operaciones' }, audience: ['supervision', 'inspection'] },
-  { key: 'ccs_admin', label: { en: 'CCS + Admin', es: 'Atención al cliente + Oficina' }, audience: ['ccs', 'office'] },
-]
-export const trackOf = (v: any): Track | null => (TRACKS.some(t => t.key === v) ? (v as Track) : null)
+// A person's track is their ROLE (Jon 12-14: one course per role, inside their Team portal). lib/team-roles.ts;
+// old stored tracks (housekeeping, ops...) read as their role.
+export type Track = Role
+export const TRACKS: { key: Track; label: { en: string; es: string }; audience: string[] }[] = ROLES.map(r => ({ key: r.key, label: r.label, audience: r.audience }))
+export const trackOf = (v: any): Track | null => roleOf(v)
 
 export type AppStep = 'homebase' | 'breezeway' | 'slack' | 'lighthouse'
 export const APPS: { key: AppStep; label: string; how: { en: string; es: string } }[] = [
@@ -396,8 +394,11 @@ async function trainingPart(p: Person): Promise<TrainingPart> {
   const isDone = (t: TrainingRow) => !!t.assignment?.completedAt && (!t.quiz || !!t.quiz.passedAt)
   const rowById: Record<string, TrainingRow> = {}
   for (const t of training) rowById[t.id] = t
-  const modules: ModuleRow[] = mods
-    .filter(m => m.status === 'active' && (!!ob.track && m.tracks.indexOf(ob.track) >= 0 || m.itemIds.some(id => rowById[id]?.assignment)))
+  // The Training tab = the person's ROLE course, in course order (Jon 12-14). A module outside the role shows only
+  // when a manager assigned them something in it (retraining), after the course.
+  const course = roleModules(mods, ob.track)
+  const extraMods = mods.filter(m => m.status === 'active' && course.indexOf(m) < 0 && m.itemIds.some(id => rowById[id]?.assignment))
+  const modules: ModuleRow[] = course.concat(extraMods)
     .map(m => { const ids = m.itemIds.filter(id => rowById[id]); return { id: m.id, title: m.title, summary: m.summary, itemIds: ids, done: ids.filter(id => isDone(rowById[id])).length, total: ids.length } })
     .filter(m => m.total > 0)
   return { appsNeeded, inspectFirst: path?.inspectFirst || 0, migrated, ob, training, modules, steps, trainingDone, trainingTotal }
@@ -815,7 +816,7 @@ export async function moduleStats(): Promise<Record<string, ModuleStat>> {
     for (const a of assigned as any[]) { const k = str(a.person_key); (byPerson[k] = byPerson[k] || {})[str(a.item_id)] = !!a.completed_at }
     for (const m of mods) {
       const s: ModuleStat = { people: 0, assigned: 0, finished: 0, inProgress: 0, notStarted: 0, missing: 0 }
-      for (const p of ((ppl || []) as any[]).filter(x => x.active !== false && m.tracks.indexOf(x.role_track) >= 0)) {
+      for (const p of ((ppl || []) as any[]).filter(x => { const r = roleOf(x.role_track); return x.active !== false && !!r && m.tracks.indexOf(r) >= 0 })) {
         s.people++
         const mine = byPerson[str(p.key)] || {}
         const has = m.itemIds.filter(id => id in mine)
@@ -839,9 +840,9 @@ export async function syncModule(moduleId: string, by: string): Promise<{ ok: tr
   if (!m.itemIds.length) return { ok: false, error: 'This module has no lessons yet.' }
   if (!m.tracks.length) return { ok: false, error: 'Pick at least one role for this module.' }
   const db = supabaseAdmin()
-  const { data: ppl, error } = await db.from('training_people').select('key,role_track,active').in('role_track', m.tracks)
+  const { data: ppl, error } = await db.from('training_people').select('key,role_track,active').in('role_track', storedValuesFor(m.tracks))
   if (error) return { ok: false, error: isMissing(error) ? `Run migration ${MIGRATION} in Supabase first.` : error.message }
-  const people = ((ppl || []) as any[]).filter(p => p.active !== false)
+  const people = ((ppl || []) as any[]).filter(p => { const r = roleOf(p.role_track); return p.active !== false && !!r && m.tracks.indexOf(r) >= 0 })
   const due = addDays(ymdET(), 7)
   let created = 0
   for (const p of people) {

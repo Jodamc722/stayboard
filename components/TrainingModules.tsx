@@ -1,4 +1,5 @@
 'use client'
+import { ROLES, type Role } from '@/lib/team-roles'
 // THE COURSE — training modules, the admin side (Jon, 2026-11-25). Training → Course.
 //
 // One card per module, in course order: its number, title (EN/ES), the roles it is for, its lessons
@@ -12,15 +13,14 @@ import { Sheet } from '@/components/Sheet'
 import { LeanPick, Tag, IconBtn, LeanEmpty } from '@/components/lean'
 
 type Lang = 'en' | 'es'
-type Track = 'housekeeping' | 'maintenance' | 'ops' | 'ccs_admin'
+type Track = Role
 type Module = { id: string; title: { en: string; es: string | null }; summary: { en: string | null; es: string | null }; tracks: Track[]; itemIds: string[]; sortOrder: number; status: 'active' | 'draft'; updatedAt: string | null; updatedBy: string | null }
 type Stat = { people: number; assigned: number; finished: number; inProgress: number; notStarted: number; missing: number }
 export type CourseItem = { id: string; kind: 'video' | 'faq' | 'doc'; status: string; title: { en: string; es: string | null }; videoPath: { en: string | null; es: string | null }; videoUrl: { en: string | null; es: string | null }; durationSec: number | null }
 type Data = { modules: Module[]; stats: Record<string, Stat>; missingStarter: string[]; quizCount: Record<string, number> }
 
-const TRACKS: { v: Track; label: string }[] = [
-  { v: 'housekeeping', label: 'Housekeeping' }, { v: 'maintenance', label: 'Maintenance' }, { v: 'ops', label: 'Supervisors / Ops' }, { v: 'ccs_admin', label: 'CCS + Admin' },
-]
+// Every role, Operations Manager included: a module can sit on that course before anyone holds the title.
+const TRACKS: { v: Track; label: string }[] = ROLES.map(r => ({ v: r.key, label: r.label.en }))
 const field = 'w-full rounded-xl border border-line px-3 py-2 text-[13px] bg-white focus:outline-none focus:ring-2 focus:ring-brand-200'
 const btn = (tone: 'ink' | 'ghost' | 'ok' = 'ink') => `inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[12.5px] font-semibold disabled:opacity-50 ${tone === 'ink' ? 'bg-ink text-white hover:opacity-90' : tone === 'ok' ? 'bg-emerald-600 text-white hover:opacity-90' : 'border border-line bg-white text-ink hover:bg-app'}`
 const Label = ({ children, hint }: { children: ReactNode; hint?: string }) => <span className="block text-[11px] font-semibold uppercase tracking-wider text-muted mb-1">{children}{hint ? <span className="normal-case tracking-normal font-normal"> · {hint}</span> : null}</span>

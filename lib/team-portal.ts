@@ -16,6 +16,7 @@
 //   DOCUMENTS  files kept on a person in a private bucket. The person sees a file only when it is
 //              marked shared, or when they uploaded it themselves.
 import 'server-only'
+import { roleOf } from './team-roles'
 import { supabaseAdmin } from './supabase-admin'
 import { nameMatches } from './person-name'
 import { getStaff, getAgencies } from './staffing'
@@ -546,7 +547,7 @@ export async function teamOverview(): Promise<{ ok: true; today: string; hoursOk
   for (const p of team) {
     const r = tp[p.key] || {}
     acc[p.key] = {
-      key: p.key, name: p.name, code: p.code, market: p.market, track: r.role_track ?? null, title: r.title ?? null, agency: r.agency ?? null,
+      key: p.key, name: p.name, code: p.code, market: p.market, track: roleOf(r.role_track), title: r.title ?? null, agency: r.agency ?? null,
       hasEmail: !!p.email, invited: !!r.invited_at, onboarded: !!r.onboarded_at, inspector: isInspector(p.name),
       cleans30: 0, turns: 0, late: 0, onTime: null, inspected30: 0, inspPass: null, misses30: 0, did30: 0,
       hoursThisWeek: null, hoursLastWeek: null, trainingDone: 0, trainingTotal: 0, trainingLate: 0, lastClean: null, passSum: 0, passN: 0,
