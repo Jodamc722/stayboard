@@ -37,19 +37,22 @@ export async function GET(req: NextRequest) {
   // ?scopes=mail — My board's email cards (Jon, 2026-12-11). Anyone, for their OWN account only: adds gmail.readonly so
   // the hourly run can turn their starred mail into cards. Nothing is sent, starred, labelled or archived with it.
   const wantMail = !wantRead && sp.get('scopes') === 'mail'
+  // ?scopes=inbox — onboarding emails also land in the sender's Inbox (Jon, 2026-12-14). Own account only: adds
+  // the write-only gmail.insert, used only to file a copy of a message Lighthouse just sent in Inbox (lib/gmail-send putInInbox).
+  const wantInbox = !wantRead && !wantMail && sp.get('scopes') === 'inbox'
   const host = req.headers.get('host') || ''
   const redirect = 'https://' + host + '/api/google/callback'
   let url = 'https://accounts.google.com/o/oauth2/v2/auth'
     + '?client_id=' + encodeURIComponent(clientId)
     + '&redirect_uri=' + encodeURIComponent(redirect)
     + '&response_type=code'
-    + '&scope=' + encodeURIComponent('openid email https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy' + (wantRead ? ' ' + GOOGLE_READ_SCOPES.join(' ') : '') + (wantMail ? ' https://www.googleapis.com/auth/gmail.readonly' : ''))
+    + '&scope=' + encodeURIComponent('openid email https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy' + (wantRead ? ' ' + GOOGLE_READ_SCOPES.join(' ') : '') + (wantMail ? ' https://www.googleapis.com/auth/gmail.readonly' : '') + (wantInbox ? ' https://www.googleapis.com/auth/gmail.insert' : ''))
     + '&access_type=offline'
     + '&prompt=consent'
-  if (wantRead || wantMail) url += '&include_granted_scopes=true'
+  if (wantRead || wantMail || wantInbox) url += '&include_granted_scopes=true'
   // state carries the intended mailbox and, for the read grant, a marker the callback reads.
-  const state = [wantMail ? own : mailbox && /@/.test(mailbox) ? mailbox : '', wantRead ? 'scopes=read' : '', wantMail ? 'scopes=mail' : ''].filter(Boolean).join(';')
-  const hint = wantMail ? own : mailbox
+  const state = [wantMail || wantInbox ? own : mailbox && /@/.test(mailbox) ? mailbox : '', wantRead ? 'scopes=read' : '', wantMail ? 'scopes=mail' : ''].filter(Boolean).join(';')
+  const hint = wantMail || wantInbox ? own : mailbox
   if (hint && /@/.test(hint)) url += '&login_hint=' + encodeURIComponent(hint)
   if (state) url += '&state=' + encodeURIComponent(state)
   return NextResponse.redirect(url)

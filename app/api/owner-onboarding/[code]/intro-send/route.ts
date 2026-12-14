@@ -54,7 +54,7 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
   const cc = introCc([r.home?.address || '', r.attach.property].join(' '), box, to, s?.welcomeCc).filter(x => OKMAIL.test(x) && x !== box && x !== to.toLowerCase())
   const e = introEmail(withPhone({ ...r, custom: { ...r.custom, from } }, s?.phone), origin + '/join/' + r.code, (await introCallOn()) ? origin + '/book/' + INTRO_CALL + '?o=' + r.code : '', cc.length > 0)
   // THE DESIGNED WELCOME (Jon, 2026-12-11: buttons and linked text, never a bare link), with the plain-text version beside it
-  const sent = await sendGmail({ fromEmail: box, to: [to], cc, subject: e.subject, html: e.html, text: e.body, source: 'owner-onboarding' }).catch(err => ({ ok: false, error: String(err?.message || err) }))
+  const sent = await sendGmail({ fromEmail: box, to: [to], cc, subject: e.subject, html: e.html, text: e.body, source: 'owner-onboarding', inboxCopy: true }).catch(err => ({ ok: false, error: String(err?.message || err) }))
   if (!sent.ok) {
     const why = String(sent.error || 'not sent')
     const who = box === me ? 'Your' : (persona.name || box) + '’s'
