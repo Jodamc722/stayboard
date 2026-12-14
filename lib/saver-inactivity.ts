@@ -14,6 +14,7 @@ import { marketOf } from './segments'
 import { cleanText } from './api-v1-text'
 import { noCodes } from './briefs/field-recap'
 import { JON_SLACK_ID } from './slack-rules'
+import { nameMatches } from './person-name'
 import { settingsFrom, flagsFor, crewRollup, mediansOf, toSend, claimKey, recipientsFor, inHours, type PIn, type PTask, type Flag, type Settings } from './saver-inactivity-rules'
 
 export const SAVER_INACTIVITY_KEY = 'saver_inactivity'
@@ -49,7 +50,8 @@ export async function peopleToday(now = Date.now()): Promise<{ people: PIn[]; me
   }
   const medians = mediansOf(hist.map(t => ({ kind: kindOfTask(t), size: L[String(t.reference_property_id)]?.size || '?', minutes: Number(t.total_minutes) })))
   let cards: { name: string; clockIn: string | null; open: boolean }[] = [], shifts: { name: string; startAt: string | null }[] = [], homebaseOk = true
-  let same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+  // Breezeway names can carry double spaces ('Gehron  Regis'): the shared matcher collapses whitespace + case.
+  let same = (a: string, b: string) => nameMatches(a, b)
   try {
     const hb = await import('./homebase')
     if (typeof (hb as any).nameMatches === 'function') same = (hb as any).nameMatches
