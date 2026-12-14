@@ -438,7 +438,7 @@ export function ReviewActionBoard() {
     <section className="mb-5">
       <div className="flex items-center gap-2 px-3 py-2 rounded-xl border border-line bg-white mb-3 flex-wrap">
         <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted font-semibold cursor-help"
-          title="What guests raised in the last 10 days, turned into jobs and grouped by unit — so one visit closes everything outstanding on that door. Tick them off as they are done. Anything marked done that a guest raises again comes back flagged, because a fix that did not hold is the argument for replacing something rather than repairing it again.">
+          title="What guests raised in reviews that arrived in the last 3 weeks, turned into jobs and grouped by unit — so one visit closes everything outstanding on that door. Tick them off as they are done. Anything marked done that a guest raises again comes back flagged, because a fix that did not hold is the argument for replacing something rather than repairing it again.">
           <ClipboardList size={13} /> Actions from feedback
         </span>
         {!!(counts.open || counts.doing) && <span className="text-[12px] font-semibold text-ink">{counts.open || 0} to do{counts.doing ? ' · ' + counts.doing + ' in progress' : ''}</span>}
@@ -453,7 +453,7 @@ export function ReviewActionBoard() {
           <select value={kind} onChange={e => setKind(e.target.value)} className="text-[11px] border border-line rounded px-1.5 py-0.5 bg-white">
             {KINDS.map(k => <option key={k.k} value={k.k}>{k.l}</option>)}
           </select>
-          <button onClick={generate} disabled={gen} title="Re-scan the last 10 days of reviews and refresh this list"
+          <button onClick={generate} disabled={gen} title="Re-scan the reviews that arrived in the last 3 weeks and refresh this list (it also refreshes itself every morning)"
             className="inline-flex items-center gap-1 text-[11px] font-semibold px-1.5 py-0.5 rounded border border-line text-muted hover:text-ink hover:bg-app disabled:opacity-50">
             <RefreshCw size={11} className={gen ? 'animate-spin' : ''} /> {gen ? 'Scanning…' : 'Rebuild'}
           </button>
@@ -470,7 +470,7 @@ export function ReviewActionBoard() {
       {loading && <div className="text-[12px] text-muted px-3 py-3">Loading…</div>}
       {!loading && !groups.length && !needsMigration && (
         <div className="text-[12px] text-muted px-3 py-3">
-          {view === 'live' ? 'Nothing outstanding from the last 10 days. Hit Rebuild to re-scan.' : 'Nothing here.'}
+          {view === 'live' ? 'Nothing outstanding from the last 3 weeks. Hit Rebuild to re-scan.' : 'Nothing here.'}
         </div>
       )}
       {groups.map(g => (
