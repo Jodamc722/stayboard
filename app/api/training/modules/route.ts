@@ -9,7 +9,7 @@
 //     seed                                      create the starter course (idempotent; never overwrites)
 import { NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
-import { listModules, saveModule, deleteModule, moveModule, seedStarter, STARTER } from '@/lib/training-modules'
+import { listModules, saveModule, deleteModule, moveModule, seedStarter, COURSE } from '@/lib/training-modules'
 import { moduleStats, syncModule, quizzesFor } from '@/lib/team-member'
 
 export const dynamic = 'force-dynamic'
@@ -22,7 +22,7 @@ export async function GET() {
   const gate = await requireLevel('training', 'view')
   if (!gate.ok) return gate.res
   const [modules, stats] = await Promise.all([listModules(true), moduleStats()])
-  const missingStarter = STARTER.filter(s => !modules.some(m => m.id === s.id)).map(s => s.titleEn)
+  const missingStarter = COURSE.filter(s => !modules.some(m => m.id === s.id)).map(s => s.titleEn)
   const ids = Array.from(new Set(modules.flatMap(m => m.itemIds)))
   const quizzes = await quizzesFor(ids)
   const quizCount: Record<string, number> = {}

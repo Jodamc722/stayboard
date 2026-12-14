@@ -19,8 +19,10 @@ import { getSettingFresh, getSetting, setSetting } from './app-settings'
 import { supabaseAdmin } from './supabase-admin'
 import { listItems, createItem, type TrainingItem } from './training'
 
-export type Track = 'housekeeping' | 'maintenance' | 'ops' | 'ccs_admin'
-const TRACK_KEYS: Track[] = ['housekeeping', 'maintenance', 'ops', 'ccs_admin']
+import { expandTracks, orderRoleModules, rolesForModule, type Role } from './team-roles'
+import { ROLE_SEED } from './training-role-seed'
+// A module's tracks are role keys (lib/team-roles.ts). Old track keys saved before 12-14 are read as their roles.
+export type Track = Role
 export type Module = {
   id: string
   title: { en: string; es: string | null }
@@ -44,7 +46,7 @@ function norm(m: any): Module | null {
     id: clean(m?.id, 80) || slug(en),
     title: { en, es: clean(m?.title?.es ?? m?.titleEs, 120) || null },
     summary: { en: clean(m?.summary?.en ?? m?.summaryEn, 300) || null, es: clean(m?.summary?.es ?? m?.summaryEs, 300) || null },
-    tracks: (Array.isArray(m?.tracks) ? m.tracks : []).filter((t: any) => TRACK_KEYS.indexOf(t) >= 0),
+    tracks: expandTracks(m?.tracks),
     itemIds: Array.from(new Set((Array.isArray(m?.itemIds) ? m.itemIds : []).map(str).filter(Boolean))),
     sortOrder: Number.isFinite(Number(m?.sortOrder)) ? Number(m.sortOrder) : 100,
     status: m?.status === 'draft' ? 'draft' : 'active',
@@ -87,14 +89,19 @@ export async function moveModule(id: string, dir: -1 | 1, by: string): Promise<{
   return writeModules(mods, by)
 }
 
-/** The lessons on a track, in course order — or null when no module covers the track (old rule applies). */
+/** The lessons of a role's course, in course order (COURSE_ORDER, then other modules on the role by sort order),
+ *  or null when no module covers the role (old rule applies). */
 export function moduleItemIds(mods: Module[], track: Track | null): string[] | null {
   if (!track) return null
-  const mine = mods.filter(m => m.status === 'active' && m.tracks.indexOf(track) >= 0)
+  const mine = orderRoleModules(mods.filter(m => m.status === 'active').sort(sortMods), track)
   if (!mine.length) return null
   const out: string[] = []
-  for (const m of mine.sort(sortMods)) for (const id of m.itemIds) if (out.indexOf(id) < 0) out.push(id)
+  for (const m of mine) for (const id of m.itemIds) if (out.indexOf(id) < 0) out.push(id)
   return out
+}
+/** A role's modules in course order (the portal's Training tab). */
+export function roleModules(mods: Module[], track: Track | null): Module[] {
+  return track ? orderRoleModules(mods.filter(m => m.status === 'active').sort(sortMods), track) : []
 }
 
 // ---------------------------------------------------------------- the starter course
@@ -106,8 +113,9 @@ type Lesson = {
 }
 type StarterModule = { id: string; titleEn: string; titleEs: string; summaryEn: string; summaryEs: string; tracks: Track[]; lessons: Lesson[] }
 
-const FIELD: Track[] = ['housekeeping', 'maintenance', 'ops']
-const ALL: Track[] = ['housekeeping', 'maintenance', 'ops', 'ccs_admin']
+// Starter modules take their roles from the course order (lib/team-roles.ts COURSE_ORDER).
+const FIELD: Track[] = []
+const ALL: Track[] = []
 
 export const STARTER: StarterModule[] = [
   {
@@ -582,7 +590,7 @@ When a guest reports bed bugs:
 2. THE CAMERA SWEEP
 Every unit gets a sweep for cameras: on every departure clean, every time a unit is stripped, and on every preventative maintenance visit.
 • Look up. Look down. Look in the closets.
-• Anything that looks like a camera: take a photo and report it in Slack right away. Tag your manager and @ccs.`,
+• Anything that looks like a camera: take a photo and send it in a direct message to CCS right away. Never post it in a channel.`,
       bodyEs: `1. LAS CHINCHES SON UN PROBLEMA DE BOTÓN ROJO
 Cuando un huésped reporta chinches:
 • No entres a la unidad, y no dejes entrar a un proveedor, hasta que control de plagas o un gerente lo autorice.
@@ -592,7 +600,7 @@ Cuando un huésped reporta chinches:
 2. LA REVISIÓN DE CÁMARAS
 Cada unidad se revisa por cámaras: en cada limpieza de salida, cada vez que se desviste una unidad y en cada visita de mantenimiento preventivo.
 • Mira arriba. Mira abajo. Mira en los clósets.
-• Cualquier cosa que parezca una cámara: toma una foto y repórtalo en Slack de inmediato. Etiqueta a tu gerente y a @ccs.`,
+• Cualquier cosa que parezca una cámara: toma una foto y envíala por mensaje directo a CCS de inmediato. Nunca la publiques en un canal.`,
       quiz: [
         { q: { en: "A guest reported bed bugs in a unit. When can you go in?", es: "Un huésped reportó chinches en una unidad. ¿Cuándo puedes entrar?" }, options: { en: ["Right away, to check", "Only after pest control or a manager clears it", "After 11 am"], es: ["De inmediato, para revisar", "Solo cuando control de plagas o un gerente lo autorice", "Después de las 11 am"] }, answer: 1 },
         { q: { en: "Where do you look on a camera sweep?", es: "¿Dónde miras en una revisión de cámaras?" }, options: { en: ["Up, down and in the closets", "Only in the bedroom", "Only at the front door"], es: ["Arriba, abajo y en los clósets", "Solo en el cuarto", "Solo en la puerta de entrada"] }, answer: 0 },
@@ -607,6 +615,18 @@ Cada unidad se revisa por cámaras: en cada limpieza de salida, cada vez que se 
   },
 ]
 
+/** The whole course to seed: the 8 starter modules, then the 12-14 role modules (Tess's seed), each on the roles
+ *  whose COURSE_ORDER lists it. */
+export const COURSE: StarterModule[] = STARTER.concat(ROLE_SEED as StarterModule[]).map(m => ({ ...m, tracks: rolesForModule(m.id) }))
+
+/** Wording fixes to live lessons, applied once by the seed when the old line is still there word for word.
+ *  12-14 (Jon's rule, Hazel): a found camera = photo + direct message to CCS, never posted in a channel. */
+const LESSON_FIXES: { titleEn: string; en: [string, string]; es: [string, string] }[] = [{
+  titleEn: 'Bed bugs and the camera sweep',
+  en: ['• Anything that looks like a camera: take a photo and report it in Slack right away. Tag your manager and @ccs.', '• Anything that looks like a camera: take a photo and send it in a direct message to CCS right away. Never post it in a channel.'],
+  es: ['• Cualquier cosa que parezca una cámara: toma una foto y repórtalo en Slack de inmediato. Etiqueta a tu gerente y a @ccs.', '• Cualquier cosa que parezca una cámara: toma una foto y envíala por mensaje directo a CCS de inmediato. Nunca la publiques en un canal.'],
+}]
+
 /** Create whatever of the starter course is missing. Never overwrites an item, a quiz or a module that exists. */
 export async function seedStarter(by: string): Promise<{ ok: true; itemsCreated: number; quizzesCreated: number; modulesCreated: number; textsFilled: number } | { ok: false; error: string }> {
   const db = supabaseAdmin()
@@ -617,8 +637,8 @@ export async function seedStarter(by: string): Promise<{ ok: true; itemsCreated:
   const mods = await listModules(true)
   let next = mods.slice()
   let order = mods.length ? mods[mods.length - 1].sortOrder : 0
-  for (let mi = 0; mi < STARTER.length; mi++) {
-    const sm = STARTER[mi]
+  for (let mi = 0; mi < COURSE.length; mi++) {
+    const sm = COURSE[mi]
     const ids: string[] = []
     for (let li = 0; li < sm.lessons.length; li++) {
       const l = sm.lessons[li]
@@ -649,6 +669,27 @@ export async function seedStarter(by: string): Promise<{ ok: true; itemsCreated:
       modulesCreated++
     }
   }
-  if (modulesCreated) { const r = await writeModules(next, by); if (!r.ok) return { ok: false, error: r.error || 'could not save the modules' } }
+  // Existing modules: add any role whose course now lists them (old modules were on the 4 old tracks).
+  let rolesAdded = 0
+  next = next.map(m => {
+    const want = rolesForModule(m.id)
+    const add = want.filter(r => m.tracks.indexOf(r) < 0)
+    if (!add.length) return m
+    rolesAdded++
+    return { ...m, tracks: m.tracks.concat(add), updatedAt: new Date().toISOString(), updatedBy: by }
+  })
+  for (const f of LESSON_FIXES) {
+    const it = byTitle[f.titleEn.toLowerCase()]
+    if (!it) continue
+    const en = it.body.en || '', es = it.body.es || ''
+    const patch: Record<string, any> = {}
+    if (en.indexOf(f.en[0]) >= 0) patch.body_en = en.replace(f.en[0], f.en[1])
+    if (es.indexOf(f.es[0]) >= 0) patch.body_es = es.replace(f.es[0], f.es[1])
+    if (Object.keys(patch).length) {
+      const { error } = await db.from('training_items').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', it.id)
+      if (!error) textsFilled++
+    }
+  }
+  if (modulesCreated || rolesAdded) { const r = await writeModules(next, by); if (!r.ok) return { ok: false, error: r.error || 'could not save the modules' } }
   return { ok: true, itemsCreated, quizzesCreated, modulesCreated, textsFilled }
 }
