@@ -254,7 +254,7 @@ export function luUnitAddress(addr: Record<string, any> | null | undefined, unit
     const c = full.indexOf(','), head = c > 0 ? full.slice(0, c) : ''
     // the street as Guesty shortened it: same words in order, each one the start of the street's word ("Ave" for "Avenue")
     const sw = street.toLowerCase().split(/\s+/)
-    const isStreet = (t: string) => { const w = t.toLowerCase().replace(/\./g, '').split(/\s+/); return w.length === sw.length && w.every((x, i) => !!x && sw[i].startsWith(x)) }
+    const isStreet = (t: string) => { const w = t.toLowerCase().replace(/\./g, '').split(/\s+/); return w.length === sw.length && w.every((x, i) => !!x && (/\d/.test(x) || /\d/.test(sw[i]) ? x === sw[i] : sw[i].startsWith(x))) }  // numbers match whole (Vic)
     const m = /^(.*\S)\s+(?:#\s?|(?:unit|apt|apartment|suite|ste)\.?\s+#?)[A-Za-z0-9-]{1,10}$/i.exec(head)
     if (m && isStreet(m[1])) { const next = m[1] + full.slice(c); return { ok: true, address: { ...addr, apt: '', full: next }, before: full, after: next } }
     if (old && isStreet(head)) return { ok: true, address: { ...addr, apt: '' }, before: full, after: full }
