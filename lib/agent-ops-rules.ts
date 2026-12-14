@@ -331,13 +331,39 @@ export function luUntouchedChanged(before: Record<string, any>, after: Record<st
   return keys.filter(k => String(before?.[k] ?? '').trim() !== String(after?.[k] ?? '').trim()).map(k => 'untouched ' + k)
 }
 /** After the write: the fields Guesty's copy still does not show. */
-export function luMismatch(plan: { text: Partial<Record<LuField, string>>; amenities: string[] | null; accommodates: number | null; address?: Record<string, any> | null }, live: LuLive): string[] {
+/** UNIT READ-BACK (Vic 12-14 audit, ops 240-250): Guesty rewrites `full` into its own short form ("398 NE 5th St, Miami,
+ *  FL 33132, USA"), so an exact match of `full` reads every unit change as not taken. The unit counts as taken when
+ *  apt matches, the street key is unchanged, and either `full` matches exactly or, in the first part of `full`: for a
+ *  removal, the old unit piece (between the street and the first comma of the old line) is gone; for a new unit, the
+ *  unit is there. */
+export function luUnitTaken(want: Record<string, any>, live: Record<string, any> | null | undefined, beforeFull: string | null): boolean {
+  if (!live) return false
+  if (String(live.apt ?? '') !== String(want.apt ?? '')) return false
+  if (String(live.full ?? '') === String(want.full ?? '')) return true
+  // Guesty keeps `street` as sent but shortens `full` ("398 Northeast 5th Street" → "398 NE 5th St"), so the street
+  // is checked on its own key and the unit is looked for in the first part of `full` (before the first comma).
+  const norm = (x: any) => String(x ?? '').toLowerCase().replace(/\s+/g, ' ').trim()
+  if (want.street != null && norm(live.street) !== norm(want.street)) return false
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const has = (hay: string, needle: string) => !!needle && new RegExp('(^|[^a-z0-9])' + esc(needle) + '(?![a-z0-9])').test(hay)
+  const head = norm(live.full).split(',')[0]
+  if (!head) return false
+  const apt = norm(want.apt)
+  if (apt) return has(head, apt)
+  const before = norm(beforeFull), street = norm(want.street || live.street)
+  if (!street || !before.startsWith(street)) return false
+  const comma = before.indexOf(',', street.length)
+  const piece = before.slice(street.length, comma < 0 ? undefined : comma).trim()
+  return !!piece && !has(head, piece)
+}
+
+export function luMismatch(plan: { text: Partial<Record<LuField, string>>; amenities: string[] | null; accommodates: number | null; address?: Record<string, any> | null; changes?: LuChange[] }, live: LuLive): string[] {
   const out: string[] = []
   for (const f of Object.keys(plan.text) as LuField[]) { const got = String((f === 'title' ? live.title : live.sections[f as LuSection]) || ''); if (got.trim() !== String(plan.text[f]).trim()) out.push(f) }
   if (plan.amenities) { const want = plan.amenities.map(x => x.toLowerCase()).sort().join('|'), got = live.amenities.map(x => x.toLowerCase()).sort().join('|'); if (want !== got) out.push('amenities') }
   if (plan.accommodates !== null && live.accommodates !== plan.accommodates) out.push('accommodates')
   if (plan.address) {
-    if (String(live.address?.apt ?? '') !== String(plan.address.apt) || String(live.address?.full ?? '') !== String(plan.address.full)) out.push('unit')
+    if (!luUnitTaken(plan.address, live.address, plan.changes?.find(c => c.field === 'unit')?.before ?? null)) out.push('unit')
     else out.push(...luUntouchedChanged(plan.address, live.address || {}, ['apt', 'full']).map(x => x.replace('untouched ', 'untouched address.')))
   }
   return out
