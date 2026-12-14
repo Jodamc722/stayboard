@@ -4,8 +4,7 @@
 //    app_settings big_dates). Rates and revenue per date are Jon only and come from /api/command/bulletin/forecast.
 //  - KPIs: team totals, this week vs last. A tile whose source is stale or thin is left out, never shown as 0.
 //    HK hours vs KPI hours is NOT here (Jon only while it is tuned).
-//  - #everybody: the newest 3 posts from that one channel id, posts with codes, phones or emails skipped whole,
-//    bots skipped, text scrubbed and trimmed. Photos only when the Our Story scan already copied that post.
+//  - #everybody was removed in v3 (Jon 12-14: "I don't need the everybody chat"); no Slack read here any more.
 // Rules are pure and tested in lib/bulletin-saver.ts. Cached 10 minutes.
 import { NextResponse } from 'next/server'
 import { unstable_cache } from 'next/cache'
@@ -15,13 +14,9 @@ import { etDay } from '@/lib/bulletin'
 import { etStartMs, isDeleted, isDone, isQuickClose, type TaskRow } from '@/lib/bulletin-today'
 import { kindOfTask } from '@/lib/labor-econ'
 import { pageRows } from '@/lib/db-page'
-import { getSetting } from '@/lib/app-settings'
 import { bigDatesBooked } from '@/lib/big-dates'
-import { slackGet, getDirectory } from '@/lib/slack'
-import { cleanText } from '@/lib/api-v1-text'
-import { noCodes } from '@/lib/briefs/field-recap'
 import {
-  kpiTiles, everybodyPosts, EVERYBODY_CHANNEL,
+  kpiTiles,
   type KpiIn,
 } from '@/lib/bulletin-saver'
 
@@ -98,45 +93,19 @@ async function kpis(today: string): Promise<KpiIn> {
   return out
 }
 
-async function everybody() {
-  const j = await safe(slackGet('conversations.history', { channel: EVERYBODY_CHANNEL, limit: '30' }), { ok: false } as any)
-  if (!j?.ok || !Array.isArray(j.messages)) return []
-  const dir = await safe(getDirectory(), { users: [], channels: [], fetchedAt: '' } as any)
-  const names: Record<string, string> = {}
-  for (const u of (dir.users || []) as any[]) names[u.id] = String(u.name || '')
-  const clean = (t: string) => noCodes(String(cleanText(
-    t.replace(/<@([A-Z0-9]+)>/g, (_, id) => '@' + (String(names[id] || '').split(/\s+/)[0] || 'someone'))
-      .replace(/<#[A-Z0-9]+\|([^>]*)>/g, '#$1').replace(/<(https?:[^>|]+)(\|[^>]*)?>/g, '').replace(/<!(here|channel|everyone)>/g, '@$1')
-      .replace(/:[a-z0-9_+-]+:/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')) || ''))
-  const posts = everybodyPosts(j.messages, u => names[u] || '', clean)
-  // photo: only when the Our Story Slack scan already copied it into the private story bucket
-  const story = await safe(getSetting<any>('history_slack', {}), {})
-  const cards: any[] = Array.isArray(story?.cards) ? story.cards : []
-  const paths: Record<string, string> = {}
-  for (const p of posts) { const c = cards.find(x => x?.id === EVERYBODY_CHANNEL + ':' + p.ts); if (c?.paths?.[0]) paths[p.ts] = String(c.paths[0]) }
-  let signed: Record<string, string> = {}
-  if (Object.keys(paths).length) {
-    const { data } = await safe((supabaseAdmin() as any).storage.from('story').createSignedUrls(Object.values(paths), 6 * 3600), { data: [] } as any)
-    for (const s of (data || []) as any[]) if (s?.path && s?.signedUrl) signed[s.path] = s.signedUrl
-  }
-  return posts.map(p => ({ who: p.who, text: p.text, reactions: p.reactions, date: new Date(Number(p.ts) * 1000).toISOString().slice(0, 10), photo: paths[p.ts] ? signed[paths[p.ts]] || null : null }))
-}
-
 async function build(today: string) {
-  const [bd, k, ev] = await Promise.all([
+  const [bd, k] = await Promise.all([
     safe(bigDatesBooked(today), { base: 0, dates: [], resv: [], covers: {} } as any),
     safe(kpis(today), {} as KpiIn),
-    safe(everybody(), [] as any[]),
   ])
   return {
     asOf: new Date().toISOString(),
     bigDates: { base: bd.base, dates: (bd.dates as any[]).filter(d => d.pct != null).map(({ nights, ...d }) => ({ ...d, nights: nights.length })) },
     kpis: kpiTiles(k),
-    everybody: ev,
   }
 }
 // The cache holds only the team-safe result (no dollars, no people); photo links are 6h and the cache is 10 min.
-const cached = unstable_cache(async (day: string) => build(day), ['bulletin-extras-v1'], { revalidate: 600 })
+const cached = unstable_cache(async (day: string) => build(day), ['bulletin-extras-v2'], { revalidate: 600 })
 
 export async function GET() {
   const gate = await requireVrUser()

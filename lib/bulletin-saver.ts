@@ -13,10 +13,14 @@ export type SceneKey =
   | 'bigdates' | 'kpis' | 'everybody'                   // everyone (v2 A2: no dollars; the rates on big dates are Jon only)
   | 'guests' | 'staff' | 'arrivals' | 'inactivity'      // leaders only (inactivity: v2 B2, never the TV)
   | 'forecast'                                          // Jon only (v2, 12-11: "Everyone else should not have that")
+  | 'numbers' | 'ops'                                   // v3 (12-14): the big-number wall and Ops watch, everyone
 
 /** Scene order. Leaders see the mockup's 1-2-3-4 order; the team sees 1 and 4, then the extras. */
 // v2 (spec /mnt/project-files/screensaver/screensaver-v2-spec.md, PR A): forecast (Jon only) and reviews join.
-export const SCENE_ORDER: SceneKey[] = ['today', 'forecast', 'bigdates', 'kpis', 'reviews', 'guests', 'staff', 'inactivity', 'wins', 'people', 'everybody', 'posts', 'arrivals']
+// v3 (Jon 12-14 "Do it", spec /mnt/project-files/screensaver/screensaver-v3-spec.md): the big-number wall opens the loop,
+// Ops watch follows Today by building. #everybody, quotes and tips are gone; the wall and Ops watch replace the KPI,
+// wins, guests and arrivals scenes. Leaders add Who's working and Needs a check-in; Jon adds the month.
+export const SCENE_ORDER: SceneKey[] = ['numbers', 'today', 'ops', 'reviews', 'bigdates', 'people', 'posts', 'staff', 'inactivity', 'forecast']
 export const LEADER_ONLY: SceneKey[] = ['guests', 'staff', 'arrivals', 'forecast', 'inactivity']
 /** Scenes that need the owner's own data. The data comes from an owner-only API, so nobody else ever has it;
  *  this list is the second lock: the scene never shows on the TV, whatever the data says. */
@@ -30,6 +34,7 @@ export const SCENE_LABEL: Record<SceneKey, string> = {
   people: 'Our people · Nuestro equipo', posts: 'From the leaders', arrivals: 'Arrivals · leaders',
   forecast: 'This month · Jon only', reviews: 'Guest reviews · Reseñas',
   inactivity: 'Needs a check-in · leaders', bigdates: 'Big dates · Fechas clave', kpis: 'This week · Esta semana', everybody: '#everybody',
+  numbers: 'The numbers · Los números', ops: 'Ops watch · what needs action now',
 }
 
 /** What each scene needs to have something to say. A scene with nothing is skipped, never shown empty. */
@@ -44,6 +49,8 @@ export type SceneData = {
   bigDates?: number; kpis?: number; everybody?: number
   /** v2 B2: inactivity flags (leaders only; the API refuses everyone else). */
   inactivity?: number
+  /** v3: markets on the big-number wall (0 = no wall), Ops watch tiles in the All view. */
+  wallMarkets?: number; opsTiles?: number
 }
 
 /** The scenes to cycle, in order. Leaders get the live scenes too. "Needs a hand" is never here. */
@@ -53,7 +60,8 @@ export function scenesFor(mode: SaverMode, x: SceneData, opts: { tv?: boolean } 
     guests: x.hasLive,
     staff: x.hasLive && x.staff > 0,
     wins: x.hasToday && (x.love > 0 || x.wins > 0 || x.named > 0 || x.top > 0),
-    people: x.hires > 0 || x.birthdays > 0 || (x.monthBirthdays || 0) > 0 || x.hasTip || x.hasQuote,
+    // v3: tips and quotes are gone; people is birthdays and new hires only
+    people: x.hires > 0 || x.birthdays > 0 || (x.monthBirthdays || 0) > 0,
     posts: x.posts > 0,
     arrivals: x.hasToday && x.arrivalsBeforeClean > 0,
     forecast: !!x.hasForecast,
@@ -62,8 +70,15 @@ export function scenesFor(mode: SaverMode, x: SceneData, opts: { tv?: boolean } 
     kpis: (x.kpis || 0) >= 2,
     everybody: (x.everybody || 0) > 0,
     inactivity: (x.inactivity || 0) > 0,
+    numbers: (x.wallMarkets || 0) > 0,
+    ops: (x.opsTiles || 0) > 0,
   }
   return SCENE_ORDER.filter(k => has[k] && (mode === 'leader' || LEADER_ONLY.indexOf(k) < 0) && !(opts.tv && (JON_ONLY.indexOf(k) >= 0 || k === 'inactivity')))
+}
+
+/** Seconds a scene stays up: the wall and Ops watch give each market 15 s; the rest SCENE_SECONDS. */
+export function sceneSecondsFor(k: SceneKey, markets: number): number {
+  return (k === 'numbers' || k === 'ops') && markets > 0 ? 15 * markets : SCENE_SECONDS
 }
 
 /** A ring's fill, 0 to 100, safe for a zero total. */

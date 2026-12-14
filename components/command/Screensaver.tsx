@@ -10,12 +10,13 @@
 // THE LOOK is Jon's approved mockup (2026-12-10, https://claude.ai/artifact/JtJZcQE56vqSdqxkxF7Zx4): a fixed
 // 1920x1080 stage scaled to the screen, navy radial ground, Fraunces numbers, Inter labels, conic rings.
 // Colours: emerald = good or working, blue = available or phones, amber = waiting or not in.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { TODAY_URL, type TodayRes } from './BulletinSections'
-import { scenesFor, driftAt, clockParts, ringPct, shortUsd, rangeLabel, SCENE_LABEL, keyAction, swipeAction, stepIndex, shouldAdvance, last4, HOLD_AFTER_MOVE_MS, CONTROLS_FADE_MS, type SaverMode, type SceneKey } from '@/lib/bulletin-saver'
+import { scenesFor, sceneSecondsFor, driftAt, clockParts, ringPct, shortUsd, rangeLabel, SCENE_LABEL, keyAction, swipeAction, stepIndex, shouldAdvance, last4, HOLD_AFTER_MOVE_MS, CONTROLS_FADE_MS, type SaverMode, type SceneKey } from '@/lib/bulletin-saver'
 import { taskTime } from '@/lib/bulletin-live'
 import { changeText, greeting } from '@/lib/bulletin-today'
 import { cleanText } from '@/lib/api-v1-text'
+import { MARKET_NAME, MARKET_SECONDS, type Tile, type WallMarket } from '@/lib/saver-wall'
 
 const BOARD_URL = '/api/command/bulletin'
 const LIVE_URL = '/api/command/bulletin/live'
@@ -25,16 +26,18 @@ const FORECAST_URL = '/api/command/bulletin/forecast'
 const EXTRAS_URL = '/api/command/bulletin/extras'
 /** v2 B2: leaders only (403 for anyone else), never fetched on the TV. */
 const INACTIVITY_URL = '/api/command/bulletin/inactivity'
+/** v3: the big-number wall and Ops watch. Team-safe tiles built on the server (no dollars, guests or people). */
+const WALL_URL = '/api/command/bulletin/wall'
+type WallRes = { ok: boolean; asOf: string; markets: WallMarket[]; wall: Partial<Record<WallMarket, Tile[]>>; ops: Partial<Record<WallMarket, Tile[]>> }
 type Inactivity = { ok: boolean; homebaseOk: boolean; flags: { kind: 'idle' | 'long' | 'noclock'; line: string; minutes: number; market: string | null }[]; crews: { market: string; active: number; total: number }[] }
 const wall = (s: any, max: number) => String(cleanText(String(s || '').slice(0, max)) || '')
 
 type BigRate = { start: string; rate: number | null; multiple: number | null; revenue: number }
-type Forecast = { ok: boolean; month: string; booked: number | null; budget: number | null; pct: number | null; bigDates?: { normal: { night: string; rate: number | null; pct: number | null }; dates: BigRate[] } | null }
+type Forecast = { ok: boolean; month: string; booked: number | null; budget: number | null; pct: number | null; rate?: { now: number; prev: number | null } | null; bigDates?: { normal: { night: string; rate: number | null; pct: number | null }; dates: BigRate[] } | null }
 type Extras = {
   ok: boolean
   bigDates: { base: number; dates: { label: string; start: string; end: string; range: string; nights: number; pct: number }[] }
   kpis: { key: string; label: string; es: string; now: string; prev: string | null; better: boolean | null }[]
-  everybody: { who: string; text: string; reactions: number; date: string; photo: string | null }[]
 }
 type Board = { posts?: { id: string; kind: string; title?: string; body?: string; review?: { text: string; guest: string; unit: string } }[]; quote?: { q: string; a: string } }
 type Live = {
@@ -59,18 +62,20 @@ function useSaverData(mode: SaverMode, tv?: boolean) {
   const [fc, setFc] = useState<Forecast | null>(null)
   const [ex, setEx] = useState<Extras | null>(null)
   const [ia, setIa] = useState<Inactivity | null>(null)
+  const [wl, setWl] = useState<WallRes | null>(null)
   const [err, setErr] = useState(false)
   useEffect(() => {
     let stop = false
     const load = async () => {
       try {
-        const [a, c, l, f, x, y] = await Promise.all([
+        const [a, c, l, f, x, y, w] = await Promise.all([
           fetch(TODAY_URL, { cache: 'no-store' }).then(r => r.json()).catch(() => null),
           fetch(BOARD_URL, { cache: 'no-store' }).then(r => r.json()).catch(() => null),
           mode === 'leader' ? fetch(LIVE_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null),
           mode === 'leader' && !tv ? fetch(FORECAST_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null),
           fetch(EXTRAS_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
           mode === 'leader' && !tv ? fetch(INACTIVITY_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null),
+          fetch(WALL_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
         ])
         if (stop) return
         if (a?.ok) setT(a); setErr(!a?.ok)
@@ -79,13 +84,14 @@ function useSaverData(mode: SaverMode, tv?: boolean) {
         setFc(f?.ok && f.booked != null ? f : null)
         if (x?.ok) setEx(x)
         setIa(y?.ok ? y : null)
+        if (w?.ok) setWl(w)
       } catch { if (!stop) setErr(true) }
     }
     load()
     const id = setInterval(load, 60_000)
     return () => { stop = true; clearInterval(id) }
   }, [mode, tv])
-  return { t, b, live, fc, ex, ia, err }
+  return { t, b, live, fc, ex, ia, wl, err }
 }
 
 function useWakeLock() {
@@ -108,7 +114,7 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
   /** /bulletin/live and /bulletin/tv: nothing to return to; a click toggles fullscreen instead. */
   standalone?: boolean
 }) {
-  const { t, b, live, fc, ex, ia, err } = useSaverData(mode, tv)
+  const { t, b, live, fc, ex, ia, wl, err } = useSaverData(mode, tv)
   useWakeLock()
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(id) }, [])
@@ -137,16 +143,15 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
   const fullscreen = () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen() } catch { /* not supported */ } }
   // ── the scenes ──
   const posts = useMemo(() => (b?.posts || []).filter(p => p.kind !== 'reminder' && p.kind !== 'quote').slice(0, 3), [b])
-  const quotePost = (b?.posts || []).find(p => p.kind === 'quote')
-  const quote = quotePost ? { q: String(quotePost.body || quotePost.title || ''), a: quotePost.body && quotePost.title ? String(quotePost.title) : '' } : b?.quote?.q ? b.quote : null
   const arrivals = (t?.needs || []).filter(n => n.key.startsWith('arr:'))
   const scenes = scenesFor(mode, {
     hasToday: !!t, buildings: t?.buildings.length || 0, wins: t?.wins.length || 0, named: t?.named.length || 0, top: t?.top.length || 0, love: t?.love.length || 0,
-    hires: t?.hires.length || 0, birthdays: t?.birthdays.length || 0, hasTip: !!t?.tip, hasQuote: !!quote, posts: posts.length,
+    hires: t?.hires.length || 0, birthdays: t?.birthdays.length || 0, hasTip: false, hasQuote: false, posts: posts.length,
     hasLive: !!live, arrivalsBeforeClean: arrivals.length, staff: live?.people.rows.length || 0,
     hasForecast: !!fc, reviews: t?.reviewScene?.n || 0, monthBirthdays: t?.birthdaysMonth?.length || 0,
-    bigDates: ex?.bigDates.dates.length || 0, kpis: ex?.kpis.length || 0, everybody: ex?.everybody.length || 0,
+    bigDates: ex?.bigDates.dates.length || 0, kpis: ex?.kpis.length || 0,
     inactivity: ia?.flags.length || 0,
+    wallMarkets: wl?.markets.filter(m => (wl.wall[m] || []).length > 0).length || 0, opsTiles: wl?.ops.All?.length || 0,
   }, { tv })
   const [i, setI] = useState(0)
   const n = scenes.length
@@ -155,12 +160,14 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
     setI(x => stepIndex(n ? x % n : 0, n, dir)); lastAdvance.current = Date.now(); holdUntil.current = Date.now() + HOLD_AFTER_MOVE_MS
   }, [n])
   const goTo = (k: number) => { setI(k); lastAdvance.current = Date.now(); holdUntil.current = Date.now() + HOLD_AFTER_MOVE_MS }
-  const stateRef = useRef({ paused, detail: !!detail })
-  stateRef.current = { paused, detail: !!detail || search }
+  const curKey: SceneKey | null = n ? scenes[cur] : null
+  const wallMk = (k: SceneKey | null): WallMarket[] => !wl || !k ? [] : wl.markets.filter(m => ((k === 'ops' ? wl.ops[m] : wl.wall[m]) || []).length > 0)
+  const stateRef = useRef({ paused, detail: !!detail, secs: 13 })
+  stateRef.current = { paused, detail: !!detail || search, secs: curKey ? sceneSecondsFor(curKey, wallMk(curKey).length) : 13 }
   useEffect(() => {
     const id = setInterval(() => {
       const now = Date.now()
-      if (shouldAdvance({ msSinceAdvance: now - lastAdvance.current, paused: stateRef.current.paused, detailOpen: stateRef.current.detail, holdUntil: holdUntil.current, now })) { setI(x => x + 1); lastAdvance.current = now }
+      if (shouldAdvance({ msSinceAdvance: now - lastAdvance.current, paused: stateRef.current.paused, detailOpen: stateRef.current.detail, holdUntil: holdUntil.current, now }, stateRef.current.secs)) { setI(x => x + 1); lastAdvance.current = now }
     }, 1000)
     return () => clearInterval(id)
   }, [])
@@ -207,11 +214,32 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
   const minute = Math.floor(now / 60_000)
   const drift = driftAt(minute)
   const c = clockParts(now)
-  const updated = live?.asOf || t?.asOf || null
+  const updated = live?.asOf || t?.asOf || wl?.asOf || null
   const tone = live ? live.live.tone : t && !t.fresh.stale ? 'green' : 'amber'
 
   const scene = (k: SceneKey): ReactNode => {
     switch (k) {
+      case 'numbers':
+      case 'ops': {
+        // v3: the big-number wall and Ops watch, each market 15 s (All → Miami → Broward → Palm Beach).
+        const mks = wallMk(k)
+        if (!wl || !mks.length) return null
+        // Jon only: revenue vs budget and tonight's nightly rate replace the last two wall tiles. The numbers come from the
+        // owner-only forecast read (403 for anyone else) and that read is never made on the TV.
+        const jon = (m: WallMarket): Tile[] => {
+          if (k !== 'numbers' || m !== 'All' || !fc || tv) return []
+          const out: Tile[] = []
+          if (fc.pct != null) out.push({ key: 'jon-budget', label: 'Revenue vs budget', value: String(fc.pct), unit: '%', sub: monthLabel(fc.month + '-01') + ' · booked so far' })
+          if (fc.rate?.now != null) out.push({ key: 'jon-rate', label: 'Avg nightly rate', value: '$' + fc.rate.now, sub: 'tonight, occupied homes', delta: fc.rate.prev != null && fc.rate.prev !== fc.rate.now ? { text: (fc.rate.now > fc.rate.prev ? '▲ $' : '▼ $') + Math.abs(fc.rate.now - fc.rate.prev) + ' vs last week', good: fc.rate.now > fc.rate.prev } : undefined })
+          return out
+        }
+        return <MarketCycle key={k + ':' + i} markets={mks} paused={paused || !!detail}>{m => {
+          const base = (k === 'ops' ? wl.ops[m] : wl.wall[m]) || []
+          const extra = jon(m)
+          const tiles = extra.length ? [...base.filter(x => !(extra.length >= 1 && x.key === 'house') && !(extra.length >= 2 && x.key === 'issues')), ...extra.map(x => ({ ...x, jon: true }))] : base
+          return <TileWall tiles={tiles.slice(0, 12)} markets={mks} on={m} />
+        }}</MarketCycle>
+      }
       case 'today': {
         if (!t) return null
         const g = greeting(hourET())
@@ -315,21 +343,6 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
               {k.prev != null ? <div style={{ fontSize: 27, color: k.better ? EMERALD : k.better === false ? AMBER : MUTED }}>last week {k.prev}</div> : null}
             </div>)}
           </div>
-        </div>
-      }
-      case 'everybody': {
-        const ps = ex?.everybody || []
-        if (!ps.length) return null
-        const big = ps.length <= 2
-        return <div style={{ display: 'flex', flexDirection: 'column', gap: big ? 64 : 44, justifyContent: 'center', height: '100%', maxWidth: 1600 }}>
-          <Kicker>From #everybody on Slack</Kicker>
-          {ps.map(p => <div key={p.date + p.who + p.text.slice(0, 20)} style={{ display: 'flex', gap: 40, alignItems: 'center' }}>
-            {p.photo ? <img src={p.photo} alt="" style={{ width: big ? 260 : 190, height: big ? 260 : 190, objectFit: 'cover', borderRadius: 24, flexShrink: 0 }} /> : null}
-            <div style={{ minWidth: 0 }}>
-              <div style={{ ...QUOTE, fontSize: big ? 52 : 40, lineHeight: 1.3, color: TEXT }}>{wall(p.text, 170)}</div>
-              <div style={{ fontSize: big ? 34 : 29, color: MUTED, marginTop: 12 }}>{wall(p.who, 30)}{p.reactions ? ' · ' + p.reactions + (p.reactions === 1 ? ' reaction' : ' reactions') : ''}</div>
-            </div>
-          </div>)}
         </div>
       }
       case 'reviews': {
@@ -463,8 +476,6 @@ export function Screensaver({ mode, onExit, tv, standalone }: {
             </div>
           </div> : null}
           {t?.hires.length ? <div style={{ ...SERIF, fontSize: big ? 72 : 56 }}>Welcome to the team: {t.hires.map(h => wall(h.name, 40)).join(', ')}</div> : null}
-          {quote ? <Tap onTap={() => setDetail({ kind: 'quote', q: quote.q, by: quote.a })}><div style={{ ...QUOTE, fontSize: big ? 56 : 46, lineHeight: 1.3, color: TEXT }}>“{wall(quote.q, 220)}”{quote.a ? <span style={{ color: MUTED, fontSize: 32 }}> · {wall(quote.a, 60)}</span> : null}</div></Tap> : null}
-          {t?.tip ? <div style={{ fontSize: big ? 40 : 32, lineHeight: 1.4, color: SOFT }}>{t.tip.en}<br /><span style={{ color: MUTED }}>{t.tip.es}</span></div> : null}
         </div>
       }
       case 'posts': {
@@ -735,6 +746,49 @@ function Ring({ pct, color, size, inner, children }: { pct: number; color: strin
 }
 function Stat({ v, l, color = INK }: { v: ReactNode; l: string; color?: string }) {
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}><div style={{ ...SERIF, fontSize: 72, lineHeight: 1, color }} className="tabular-nums">{v}</div><div style={{ fontSize: 31, color: MUTED }}>{l}</div></div>
+}
+// ── v3: the big-number wall (Mia: labels ~24px, sub-lines 20px+, numbers about 1.5x v2, pinned to one top line) ──
+const CORAL = '#F0937A'
+/** Shows each market for 15 s, then the next. Holds while paused or while a panel is open. */
+function MarketCycle({ markets, paused, children }: { markets: WallMarket[]; paused: boolean; children: (m: WallMarket) => ReactNode }) {
+  const [k, setK] = useState(0)
+  useEffect(() => {
+    if (paused || markets.length < 2) return
+    const id = setInterval(() => setK(x => (x + 1) % markets.length), MARKET_SECONDS * 1000)
+    return () => clearInterval(id)
+  }, [paused, markets.length])
+  return <>{children(markets[k % markets.length])}</>
+}
+function TileWall({ tiles, markets, on }: { tiles: (Tile & { jon?: boolean })[]; markets: WallMarket[]; on: WallMarket }) {
+  const rows = tiles.reduce((a, t) => a + (t.hero ? 2 : 1), 0) > 8 ? 3 : 2
+  return <div style={{ display: 'flex', flexDirection: 'column', gap: 18, height: '100%' }}>
+    <div style={{ display: 'flex', gap: 14, flexShrink: 0 }}>
+      {markets.map(m => <span key={m} style={{ fontSize: 24, padding: '6px 24px', borderRadius: 99, border: '1px solid ' + (m === on ? SAND : LINE), background: m === on ? SAND : 'transparent', color: m === on ? '#0A175F' : MUTED, fontWeight: m === on ? 600 : 400 }}>{MARKET_NAME[m]}</span>)}
+    </div>
+    <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gridTemplateRows: `repeat(${rows},minmax(0,1fr))`, gap: 22 }}>
+      {tiles.map(t => <BigTile key={t.key} t={t} />)}
+    </div>
+  </div>
+}
+function BigTile({ t }: { t: Tile & { jon?: boolean } }) {
+  const act = !!t.act
+  const border = act ? 'rgba(240,147,122,.6)' : t.jon ? SAND : t.hero ? 'rgba(232,220,196,.4)' : LINE
+  const line = (c: string): CSSProperties => ({ flexShrink: 0, fontSize: 20, lineHeight: 1.3, color: c, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' })
+  const foot = t.delta ? <div style={line(t.delta.good === true ? EMERALD : t.delta.good === false ? CORAL : MUTED)}>{t.delta.text}</div>
+    : t.sub ? <div style={line(MUTED)}>{t.sub}</div> : null
+  const num = <div style={{ flexShrink: 0, ...SERIF, fontSize: t.hero ? 132 : 96, lineHeight: 1.02, letterSpacing: '-.02em', color: act ? '#FFD9CF' : INK, whiteSpace: 'nowrap' }} className="tabular-nums">
+    {t.value}{t.unit ? <span style={{ fontSize: t.hero ? 56 : 42, color: MUTED }}>{t.unit.startsWith('/') || t.unit === '%' || t.unit === '★' ? '' : ' '}{t.unit}</span> : null}
+  </div>
+  return <div style={{ gridColumn: t.hero ? 'span 2' : undefined, minHeight: 0, overflow: 'hidden', borderRadius: 26, border: '1px solid ' + border, borderTop: act ? '7px solid ' + CORAL : '1px solid ' + border, background: act ? 'rgba(240,147,122,.08)' : t.hero ? 'rgba(232,220,196,.1)' : 'rgba(255,255,255,.04)', padding: '16px 22px', display: 'flex', flexDirection: 'column', gap: 2 }}>
+    <div style={{ flexShrink: 0, display: 'flex', gap: 10, fontSize: 25, lineHeight: 1.3, fontWeight: 500, color: TEXT, whiteSpace: 'nowrap' }}>
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{t.label}</span>
+      {act ? <span style={{ color: CORAL, fontWeight: 600, flexShrink: 0 }}>· Act now</span> : null}{t.jon ? <span style={{ color: SAND, flexShrink: 0 }}>· only you</span> : null}
+    </div>
+    {/* the hero is two tiles wide: its change sits beside the number, not under it */}
+    {t.hero ? <div style={{ display: 'flex', alignItems: 'flex-end', gap: 40 }}>{num}<div style={{ paddingBottom: 18, minWidth: 0, fontSize: 25 }}>{foot}</div></div> : num}
+    {t.bar != null && !foot ? <div style={{ flexShrink: 0, marginTop: 'auto', height: 12, borderRadius: 9, background: TRACK, overflow: 'hidden' }}><div style={{ width: Math.max(0, Math.min(100, t.bar)) + '%', height: '100%', background: SAND }} /></div> : null}
+    {!t.hero && foot ? <div style={{ marginTop: 'auto' }}>{foot}</div> : null}
+  </div>
 }
 function Kicker({ children }: { children: ReactNode }) {
   return <div style={{ fontSize: 31, letterSpacing: '.18em', textTransform: 'uppercase', color: MUTED }}>{children}</div>
