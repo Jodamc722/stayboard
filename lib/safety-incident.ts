@@ -46,12 +46,12 @@ export const SAFETY_PROMPT = `You decide whether a guest message or call summary
 Safety is ONLY these, and only when it is happening now to someone at the unit:
 - injury: someone is hurt, fell, is bleeding, needs an ambulance, or 911 was called
 - lockout: the guest cannot get into the unit now (code tried and failed, door will not open, stuck outside, locked out at night)
-- leak: water is coming into the unit now (active leak or flood inside)
+- leak: water is coming into or out of the unit now (active leak or flood inside, or an overflow onto a neighbor below)
 - fire: fire, smoke, sparks, burning smell, gas smell, CO alarm, electrical burning, now
 - walk_in: someone walked into an occupied unit (another guest, a double booking, staff without permission to enter)
-- security: a door or lock will not lock or secure, a break-in or intruder, a stranger trying to get in
+- security: a door or lock will not lock or secure, a break-in or intruder, a stranger trying to get in, or someone threatening, stalking or attacking a person at the unit now (real danger, not just rudeness)
 
-NOT safety (answer category "none"): anything past or already fixed, refund or cancellation questions about an earlier problem, asking for repair status, temperature or AC, TV or Wi-Fi, missing supplies, cleanliness, feeling "unsafe" about the floor or the area in general, a rude or "threatening" guest or staff member with no danger, threats to leave a bad review or sue, a worry about being able to check in later.
+NOT safety (answer category "none"): anything past or already fixed, refund or cancellation questions about an earlier problem, asking for repair status, temperature or AC, TV or Wi-Fi, missing supplies, cleanliness, feeling "unsafe" about the floor or the area in general, a rude or loosely "threatening" guest or staff member with no real danger to anyone, threats to leave a bad review or sue, a worry about being able to check in later.
 
 Answer with ONE line of JSON and nothing else:
 {"category":"injury|lockout|leak|fire|walk_in|security|none","happening_now":true|false,"who_at_risk":"guest|staff|neighbor|property|none","why":"under 12 words"}
@@ -86,7 +86,8 @@ export function safetyTitle(kind: SafetyKind | null | undefined, where: string):
 
 /** The text the model reads: the named issues first, then the guest's words or the call summary. Capped. */
 export function safetyInput(issues: string[], evidence: string, headline = ''): string {
-  return [issues.filter(Boolean).join(' · '), headline, evidence].map(s => String(s || '').trim()).filter(Boolean).join('\n').slice(0, 2500)
+  // The text goes between <<< and >>> markers; a guest can't close them early (Vic, PR 360).
+  return [issues.filter(Boolean).join(' · '), headline, evidence].map(s => String(s || '').replace(/<{3,}|>{3,}/g, ' ').trim()).filter(Boolean).join('\n').slice(0, 2500)
 }
 
 type Judged = { severity: string; issues: string[]; evidence: string; headline: string; judged?: string; quiet?: boolean; category: string; noSafety?: boolean; safetyKind?: SafetyKind | null }
