@@ -33,7 +33,9 @@ export type RuleVerdict = { verdict: 'bill' | 'no' | 'maybe'; category: 'extra_c
 
 export const isOnboardingCleanName = (name: string): boolean => {
   const n = String(name || '')
-  return /onboarding[\s\-_]*clean/i.test(n) && !/post[\s\-_]*onboarding|ready check/i.test(n)
+  // a task named just "Onboarding" is the new unit's setup clean too (Jon, 2026-12-14: "Call it onboarding so we can
+  // track billable tasks": bed setup, strip and laundry, touch-up clean)
+  return (/onboarding[\s\-_]*clean/i.test(n) || /^\s*onboarding\s*$/i.test(n)) && !/post[\s\-_]*onboarding|ready check/i.test(n)
 }
 /** "A/C filter change", "AC filter", "Cambio de filtro", "replace air filter". Not "water filter". */
 export const isAcFilterName = (name: string): boolean => {
