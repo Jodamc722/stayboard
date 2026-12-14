@@ -83,7 +83,7 @@ export type OnboardRun = { ok: boolean; ran: boolean; handled: Handled[]; waitin
 
 export async function scanOnboardMail(opts: { force?: boolean; by?: string; budgetMs?: number; origin?: string } = {}): Promise<OnboardRun> {
   const by = opts.by || 'onboard-mail'
-  const state = await onboardState()
+  let state = await onboardState()
   if (!state.on && !opts.force) return { ok: true, ran: false, handled: [], waiting: 0, note: 'off' }
   const started = Date.now(), budget = opts.budgetMs ?? 200_000
   const lock = await getSettingFresh<{ until?: number } | null>(LOCK, null).catch(() => null)
@@ -95,11 +95,14 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
   await new Promise(res => setTimeout(res, 1500))
   const ownsLock = async () => (await getSettingFresh<{ token?: string } | null>(LOCK, null).catch(() => null))?.token === token
   if (!(await ownsLock())) return { ok: true, ran: false, handled: [], waiting: 0, note: 'another pass claimed this run' }
+  // Re-read after the claim (Vic 12-14): the copy read before it may miss what another pass saved.
+  state = await onboardState()
   const done: Handled[] = []
   let waiting = 0
   const finish = async (error?: string): Promise<OnboardRun> => {
     state.lastRun = new Date().toISOString(); state.lastError = error || done.find(d => d.error)?.error || null
-    await save(state, by); if (await ownsLock()) await setSetting(LOCK, { until: 0 }, by)
+    // Only the owner saves and releases (Vic 12-14): a pass that lost the claim never writes over the winner.
+    if (await ownsLock()) { await save(state, by); await setSetting(LOCK, { until: 0 }, by) }
     return { ok: !error, ran: true, handled: done, waiting: Math.max(0, waiting), ...(error ? { error } : {}) }
   }
   try {
