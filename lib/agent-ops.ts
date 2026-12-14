@@ -17,6 +17,7 @@
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
 //   guesty_listing_photos_reorder → Guesty PUT /listings/{id} { pictures } = the live picture objects, reordered (order only: never deletes, uploads or edits one); read back after (dry: first 10 before/after)
+//   training_seed → seedStarter: load the role course (new role modules as drafts); dry lists the modules it would add
 //   guesty_price_adjust → Guesty POST /price-adjustments/manual-total-amount: move existing lines of one booking by set amounts (dry: before/after lines)
 //   guesty_reservation_create → Guesty POST /reservations: one confirmed booking on an existing guest, every night free on the live calendar (dry: checks + body, creates nothing)
 //   guesty_listing_create → Guesty POST /listings (active, no channels) + calendar closed to blockUntil (dry: duplicate check + body, creates nothing)
@@ -49,6 +50,14 @@ async function spContentRefusal(text: string): Promise<Outcome | null> {
 async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team = {}): Promise<Outcome> {
   const by = actorOf(row)
   const db = supabaseAdmin()
+  if (a.op === 'training_seed') {
+    // The course seed (lib/training-modules seedStarter): creates missing lessons, quizzes and modules (role modules as
+    // drafts), adds roles to existing modules, applies exact-match lesson fixes. Never overwrites written text.
+    const { seedStarter, listModules, COURSE } = await import('@/lib/training-modules')
+    if (row.dry) { const mods = await listModules(true); return { status: 'done', result: { dry: true, wouldCreate: COURSE.filter(c => !mods.some(m => m.id === c.id)).map(c => c.id) } } }
+    const r = await seedStarter('agent-ops:' + by)
+    return r.ok ? { status: 'done', result: r } : { status: 'failed', result: { error: r.error } }
+  }
   if (a.op === 'training_sync') {
     // Second check on every stored line: the shared scrubber and the door-code mask must leave it unchanged.
     const texts = [...a.playbooks.flatMap(p => [p.name, p.job, p.body_md]), ...a.results.flatMap(r => [r.question, r.note]), ...a.misses.flatMap(m => [m.what, m.instead]),
