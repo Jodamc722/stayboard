@@ -26,6 +26,7 @@
 //   guest cleanliness 35 · supervisor pass rate 25 · ready by 4 pm 25 · clocked in on days worked 15
 // Fewer than 5 departure cleans in the month: no score.
 import 'server-only'
+import { roleOf } from './team-roles'
 import { supabaseAdmin } from './supabase-admin'
 import { isDepartureCleanName } from './breezeway'
 import { listPeople } from './training'
@@ -201,7 +202,7 @@ export async function computeMonth(month: string): Promise<{ cards: MonthCard[];
   const blank = (k: string): MonthCard => {
     const p = byKey[k]
     return {
-      month, key: k, name: p.name, market: p.market || tp[k]?.market || null, track: tp[k]?.role_track || null,
+      month, key: k, name: p.name, market: p.market || tp[k]?.market || null, track: roleOf(tp[k]?.role_track),
       cleans: 0, turns: 0, late: 0, onTime: null, otherTasks: 0, maintenance: 0,
       inspected: 0, scored: 0, passAvg: null, misses: 0, guestN: 0, guestAvg: null, guestLow: 0, guestVsUnit: null, guestAdj: null, lowStays: [], guestExcluded: [], byBuilding: [],
       inspectionsDone: 0, hours: null, daysWorked: null, workDays: 0, noClockDays: [], cleansPerDay: null, lastClean: null, score: null, parts: [],

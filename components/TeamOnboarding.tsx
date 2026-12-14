@@ -16,6 +16,7 @@ import { Sheet } from '@/components/Sheet'
 import { LeanPick, Tag } from '@/components/lean'
 import { MemberProfile, type Profile, type Lang } from '@/components/MemberProfile'
 import { PersonAdmin } from '@/components/TeamAdmin'
+import { ROLE_PICK } from '@/lib/team-roles'
 
 const field = 'w-full rounded-xl border border-line px-3 py-2 text-[13px] bg-white focus:outline-none focus:ring-2 focus:ring-brand-200'
 const btn = (tone: 'ink' | 'ghost' | 'ok' | 'bad' = 'ink') => `inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[12.5px] font-semibold disabled:opacity-50 ${tone === 'ink' ? 'bg-ink text-white hover:opacity-90' : tone === 'ok' ? 'bg-emerald-600 text-white hover:opacity-90' : tone === 'bad' ? 'bg-rose-600 text-white hover:opacity-90' : 'border border-line bg-white text-ink hover:bg-app'}`
@@ -25,12 +26,8 @@ const addDays = (ymd: string, n: number) => { const d = new Date(ymd + 'T12:00:0
 const sunOf = (ymd: string) => addDays(ymd, -new Date(ymd + 'T12:00:00Z').getUTCDay())
 const dayShort = (ymd: string) => new Date(ymd + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 
-export const TRACKS = [
-  { v: 'housekeeping', label: 'Housekeeping' },
-  { v: 'maintenance', label: 'Maintenance' },
-  { v: 'ops', label: 'Supervisors / Ops' },
-  { v: 'ccs_admin', label: 'CCS + Admin' },
-]
+/** Role pickers (lib/team-roles.ts): open roles only. */
+export const TRACKS: { v: string; label: string }[] = ROLE_PICK
 const MARKETS = ['Miami', 'Broward', 'North']
 
 async function member(body: Record<string, any>) {
@@ -141,7 +138,7 @@ function RetrainForm({ personKey, name, items, training, onSent }: { personKey: 
 
 // ---------------------------------------------------------------- a new hire
 export function OnboardSheet({ preset, candidates, onClose, onDone }: { preset?: { key?: string; name?: string; email?: string | null; market?: string | null } | null; candidates: { key: string; name: string; email: string | null; market: string | null; dept: string | null }[]; onClose: () => void; onDone: (m: string, key: string) => void }) {
-  const [f, setF] = useState({ key: preset?.key || '', name: preset?.name || '', email: preset?.email || '', phone: '', track: 'housekeeping', market: preset?.market || 'Miami', lang: 'es' as Lang, startDate: todayET(), invite: false })
+  const [f, setF] = useState({ key: preset?.key || '', name: preset?.name || '', email: preset?.email || '', phone: '', track: 'housekeeper', market: preset?.market || 'Miami', lang: 'es' as Lang, startDate: todayET(), invite: false })
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -182,11 +179,11 @@ export function OnboardSheet({ preset, candidates, onClose, onDone }: { preset?:
 }
 
 // ---------------------------------------------------------------- the team we already have
-const DEPT_OF: Record<string, string[]> = { housekeeping: ['housekeeping'], maintenance: ['maintenance'], ops: ['supervision'], ccs_admin: ['ccs', 'office'] }
+const DEPT_OF: Record<string, string[]> = { housekeeper: ['housekeeping'], maintenance: ['maintenance'], supervisor: ['supervision'], field_coordinator: ['supervision'], ccs: ['ccs', 'office'], ccs_manager: ['ccs', 'office'] }
 type BulkRow = { key: string; name: string; email: string; market: string; on: boolean }
 /** Add people already on the roster, a whole team at a time. Nothing is emailed from here. */
 export function BulkSheet({ candidates, haveKeys, onClose, onDone }: { candidates: { key: string; name: string; email: string | null; market: string | null; dept: string | null }[]; haveKeys: string[]; onClose: () => void; onDone: (m: string) => void }) {
-  const [track, setTrack] = useState('housekeeping')
+  const [track, setTrack] = useState('housekeeper')
   const [rows, setRows] = useState<BulkRow[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
