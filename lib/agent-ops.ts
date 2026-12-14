@@ -19,7 +19,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -431,8 +431,10 @@ export async function runAgentOps(): Promise<{ ok: boolean; taken: number; ran: 
   let live = 0, ran = 0, refused = 0
   // Standing yeses (Jon, once, on a card): only STANDING_OPS can use them (lib/agent-ops-rules).
   const standing = await getSetting<Standing>('agent_ops_standing', {}).catch(() => ({} as Standing))
+  // Team approvers per op (Jon 12-14: the team checks before a block; Jon can override). Emails in the DB only.
+  const team = await getSetting<Team>('agent_ops_team', {}).catch(() => ({} as Team))
   for (const row of (data || []) as OpRow[]) {
-    const may = mayRun(row, live, isSuperadmin, standing || {})
+    const may = mayRun(row, live, isSuperadmin, standing || {}, team || {})
     if (!may.run) {
       if (may.status) {
         await db.from('agent_ops').update({ status: may.status, result: { error: may.reason }, ran_at: new Date().toISOString() }).eq('id', row.id).eq('status', 'queued')

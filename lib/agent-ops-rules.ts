@@ -638,13 +638,21 @@ export function bnCalendarRefusal(days: { date: string; reservationId?: string |
 export const STANDING_OPS: readonly string[] = ['training_sync']
 export type Standing = Record<string, { by?: string; ref?: string } | undefined>
 
+/** OPS THE TEAM APPROVES (Jon 2026-12-14: "Blocks should be approved by team", "I can override but they need to check
+ *  before blocking"). For these, approved_by may also be a team member listed in app_settings agent_ops_team
+ *  { op: [emails] } (names live in the DB only), and the reference may be the Slack message where they said yes
+ *  (slack:<channel>:<ts>). Jon's own yes (superadmin + cmsg_) still works on its own. Hard-coded like STANDING_OPS. */
+export const TEAM_OPS: readonly string[] = ['guesty_block_nights']
+export type Team = Record<string, string[] | undefined>
+export const SLACK_REF = /^slack:[CDG][A-Z0-9]{6,}:\d{9,11}\.\d{6}$/
+
 /** A Jon-approval reference: the id of the message or card where he said yes. */
 export const APPROVAL_REF = /^cmsg_[A-Za-z0-9]{10,}$/
 
 /** May this row run now? Dry rows always may. A live row needs an approver who passes `isApprover` (the superadmin
  *  list, lib/access isSuperadmin), a cmsg_ reference to that yes, and room in this run's live budget.
  *  Security 2026-12-11: approved_by is free text, so it is checked, never trusted. A failed check BLOCKS the row. */
-export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) => boolean = () => false, standing: Standing = {}):
+export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) => boolean = () => false, standing: Standing = {}, team: Team = {}):
   { run: true; standing?: { by: string; ref: string } } | { run: false; status: 'refused' | 'blocked' | null; reason: string } {
   if (row.status && row.status !== 'queued') return { run: false, status: null, reason: `status is ${row.status}` }
   if (!(OPS as readonly string[]).includes(row.op)) return { run: false, status: 'refused', reason: `unknown op "${row.op}"` }
@@ -654,8 +662,11 @@ export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) 
   if (st) row = { ...row, approved_by: s(st.by), approval_ref: s(st.ref) }
   const who = s(row.approved_by)
   if (!who) return { run: false, status: 'blocked', reason: 'live row with no approved_by' }
-  if (!isApprover(who)) return { run: false, status: 'blocked', reason: `approved_by "${who.slice(0, 80)}" is not an approver` }
-  if (!APPROVAL_REF.test(s(row.approval_ref))) return { run: false, status: 'blocked', reason: 'live row needs approval_ref = the cmsg_ id of the yes' }
+  const owner = isApprover(who)
+  const teamMate = !owner && TEAM_OPS.includes(row.op) && (Array.isArray(team[row.op]) ? team[row.op]! : []).map(e => s(e).toLowerCase()).filter(Boolean).includes(who.toLowerCase())
+  if (!owner && !teamMate) return { run: false, status: 'blocked', reason: `approved_by "${who.slice(0, 80)}" is not an approver` }
+  const ref = s(row.approval_ref)
+  if (!(APPROVAL_REF.test(ref) || (teamMate && SLACK_REF.test(ref)))) return { run: false, status: 'blocked', reason: teamMate ? 'team approval needs approval_ref = slack:<channel>:<ts> of their yes, or a cmsg_ id' : 'live row needs approval_ref = the cmsg_ id of the yes' }
   if (liveSoFar >= MAX_LIVE_PER_RUN) return { run: false, status: null, reason: 'live budget for this run is used; next run' }
   return st ? { run: true, standing: { by: who, ref: s(row.approval_ref) } } : { run: true }
 }
