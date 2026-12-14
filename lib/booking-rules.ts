@@ -68,7 +68,52 @@ export function offDays(events: CalEvent[]): Set<string> {
 }
 
 // ── 3. The host's confirmation ──────────────────────────────────────────────────────────────────
-export type BookedMail = { title: string; guest: string; email: string; phone?: string; note?: string; day: string; time: string; minutes: number; where: 'meet' | 'phone' | 'in-person'; link?: string; place?: string; eventUrl?: string; moved?: boolean; ownerUrl?: string }
+export type BookedMail = { title: string; guest: string; email: string; phone?: string; note?: string; day: string; time: string; minutes: number; where: 'meet' | 'phone' | 'in-person'; link?: string; place?: string; eventUrl?: string; moved?: boolean; ownerUrl?: string
+  /** THE PRE-CALL BRIEF (Jon, 2026-12-14): for an owner's booking, what is done, what is still open and the contract's
+   *  terms. Only in the host's own email, never in the calendar event the owner is invited to. */
+  brief?: PreCallBrief }
+/** What the host reads before an owner call. Lines are plain text (escaped when drawn). */
+export type PreCallBrief = { done: string[]; open: string[]; terms: [string, string][]; notes?: string }
+
+/**
+ * THE BRIEF, FROM THE ONBOARDING RECORD (Jon, 2026-12-14: "once it's scheduled ... there should be a brief on what's
+ * been completed, what needs to be completed, anything that's in the contract"). Pure; takes the record loosely so this
+ * file needs no import of the server record type. The guest cleaning fee is never named here (owner-facing rule kept
+ * even in a team email, so it is not copied onward).
+ */
+export function preCallBrief(r: any, today: string): PreCallBrief {
+  const steps: any[] = Array.isArray(r?.steps) ? r.steps : []
+  const LABEL: Record<string, string> = { details: 'Home details', supplies: 'Supplies check', paperwork: 'W-9 and payout details', photos: 'Photos', listing: 'Listing', guesty: 'Booking system', call: 'Onboarding call', live: 'Live' }
+  const st = (k: string) => steps.find(x => x?.key === k)?.status || 'todo'
+  const done: string[] = [], open: string[] = []
+  const put = (ok: boolean, label: string, openText = label) => (ok ? done : open).push(ok ? label : openText)
+  const homes = [r?.home, ...(Array.isArray(r?.more) ? r.more : [])].filter(Boolean)
+  const beds = (h: any) => Object.entries(h?.beds || {}).filter(([, n]) => Number(n) > 0).map(([b, n]) => n + ' ' + b.toLowerCase()).join(', ')
+  put(!!r?.intro?.at, 'Welcome email sent' + (r?.intro?.at ? ' ' + shortDay(String(r.intro.at).slice(0, 10)) : ''), 'Welcome email not sent yet')
+  const signed = !!(r?.auth?.activatedAt || r?.auth?.pass || (r?.owners || []).some((o: any) => o?.auth?.activatedAt))
+  put(signed, 'Signed in to the owner portal', 'Has not signed in to the owner portal yet')
+  if (!r?.custom?.paperworkOnly) {
+    const filled = homes.filter(h => String(h?.unit || '').trim() && beds(h))
+    put(st('details') === 'done' || (homes.length > 0 && filled.length === homes.length), 'Home details in' + (homes.length > 1 ? ' for all ' + homes.length + ' units' : '') + (homes[0] && beds(homes[0]) ? ' (' + (homes.length > 1 ? 'first unit: ' : '') + [homes[0].bedrooms === 0 ? 'studio' : homes[0].bedrooms + ' bed', homes[0].bathrooms + ' bath', beds(homes[0])].join(', ') + ')' : ''),
+      homes.length > 1 ? 'Home details: ' + filled.length + ' of ' + homes.length + ' units filled in' : 'Home details not filled in yet')
+    put(st('supplies') === 'done' || !!r?.submittedAt, 'Supplies check done', 'Supplies check not done')
+  }
+  const ents: any[] = Array.isArray(r?.entities) && r.entities.length >= 2 ? r.entities : []
+  const paid = ents.length ? ents.filter((e, i) => (i === 0 ? r?.payout : e?.payout)).length : r?.payout ? 1 : 0
+  if (r?.custom?.askPayout !== false) put(ents.length ? paid === ents.length : paid === 1, 'W-9 and payout details in', ents.length ? 'W-9 and payout details: ' + paid + ' of ' + ents.length + ' LLCs' : 'W-9 and payout details not sent yet')
+  put(!!r?.agreement, 'Signed agreement on file', 'No signed agreement on file')
+  if (!r?.custom?.paperworkOnly) for (const k of ['photos', 'listing', 'guesty']) put(st(k) === 'done', LABEL[k] + ' done', LABEL[k] + ': ' + (st(k) === 'doing' ? 'in progress' : 'not started'))
+  const d = r?.deal || {}
+  const terms: [string, string][] = []
+  if (typeof d.fee === 'number') terms.push(['Management fee', String(d.fee).replace(/\.0+$/, '') + '%'])
+  terms.push(['Live date', d.liveDate ? shortDay(d.liveDate) + (d.liveDate < today ? ' (passed)' : '') : d.liveTbd ? 'Not decided yet' : 'Not set'])
+  if (d.llc) terms.push(['Owner LLC', String(d.llc)])
+  if (homes.length > 1) terms.push(['Units', String(homes.length)])
+  if (r?.agreement?.name) terms.push(['Agreement', String(r.agreement.name) + (r.agreement.at ? ', on file ' + shortDay(String(r.agreement.at).slice(0, 10)) : '')])
+  if (d.terms) terms.push(['Special terms', String(d.terms).replace(/[^\n]*cleaning fee[^\n]*/gi, '').trim().slice(0, 600)])
+  const notes = String(r?.teamNotes || '').trim().slice(0, 600)
+  return { done, open, terms: terms.filter(([, v]) => v), ...(notes ? { notes } : {}) }
+}
 const esc = (v: unknown) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const safeUrl = (u?: string) => (u && /^https:\/\//.test(u) ? u : '')
 const clock = (hm: string) => { const [h, m] = hm.split(':').map(Number); return ((h % 12) || 12) + ':' + pad(m) + (h < 12 ? ' AM' : ' PM') }
@@ -84,6 +129,13 @@ export const bookedSubject = (b: BookedMail) => `${b.moved ? 'Moved' : 'Booked'}
 const F = `-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif`
 const INK = '#161614', MUTED = '#6f6d66', LINE = '#e7e4dc', SOFT = '#f6f4ee'
 /** The email the host gets. Everything a guest typed is escaped: it is text, never markup. */
+function briefHtml(br: PreCallBrief): string {
+  const list = (h: string, xs: string[], mark: string) => xs.length ? `<div style="font:700 12.5px/1.5 ${F};color:${INK};margin:12px 0 4px">${h}</div>` + xs.map(x => `<div style="font:14px/1.5 ${F};color:${INK};padding:1px 0">${mark} ${esc(x)}</div>`).join('') : ''
+  const terms = br.terms.length ? `<div style="font:700 12.5px/1.5 ${F};color:${INK};margin:12px 0 4px">In the contract</div><table role="presentation" cellpadding="0" cellspacing="0" width="100%">` + br.terms.map(([k, v]) => `<tr><td valign="top" width="120" style="padding:2px 8px 2px 0;font:12.5px/1.5 ${F};color:${MUTED}">${esc(k)}</td><td valign="top" style="padding:2px 0;font:14px/1.5 ${F};color:${INK};white-space:pre-line">${esc(v)}</td></tr>`).join('') + `</table>` : ''
+  const notes = br.notes ? `<div style="font:700 12.5px/1.5 ${F};color:${INK};margin:12px 0 4px">Team notes</div><div style="font:14px/1.5 ${F};color:${INK};white-space:pre-line">${esc(br.notes)}</div>` : ''
+  return `<tr><td style="padding:6px 24px 0"><div style="border-top:1px solid ${LINE};padding-top:12px"><div style="font:700 11px/1.3 ${F};letter-spacing:.08em;text-transform:uppercase;color:${MUTED}">Before the call</div>`
+    + list('Done', br.done, '&#10003;') + list('Still open', br.open, '&#9675;') + terms + notes + `</div></td></tr>`
+}
 export function bookedHtml(b: BookedMail): string {
   const where = b.where === 'meet' ? (safeUrl(b.link) ? `<a href="${esc(b.link)}" style="color:${INK}">Google Meet</a>` : 'Google Meet') : b.where === 'phone' ? 'By phone' + (b.phone ? ', ' + esc(b.phone) : '') : esc(b.place || 'At the home')
   const row = (k: string, v: string) => v ? `<tr><td valign="top" width="72" style="padding:0 0 8px;font:12.5px/1.5 ${F};color:${MUTED}">${k}</td><td valign="top" style="padding:0 0 8px;font:14.5px/1.5 ${F};color:${INK}">${v}</td></tr>` : ''
@@ -97,6 +149,7 @@ export function bookedHtml(b: BookedMail): string {
     + row('Where', where)
     + row('Note', b.note ? esc(b.note) : '')
     + `</table></td></tr>`
+    + (b.brief ? briefHtml(b.brief) : '')
     + `<tr><td style="padding:14px 24px 24px"><div style="border-top:1px solid ${LINE};padding-top:14px;font:12.5px/1.5 ${F};color:${MUTED}">${links ? links + '<br>' : ''}It is on your calendar and ${esc(b.guest)} has the invitation from Google. Sent by Lighthouse when someone books through one of your links.</div></td></tr>`
     + `</table></div>`
 }

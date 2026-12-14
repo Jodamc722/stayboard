@@ -2,11 +2,11 @@
 //   GET  ?o=<owner code>                              → the type, who is booking (owner links), and every open time
 //   POST { day, time, name, email, phone?, note?, o?, website } → books it: a calendar event, the guest invited
 import { NextRequest, NextResponse } from 'next/server'
-import { readBooking, openSlots, createBookingEvent, rateCheck, publicType, BOOKING_KEY } from '@/lib/booking'
+import { readBooking, openSlots, createBookingEvent, rateCheck, publicType, BOOKING_KEY, INTRO_CALL } from '@/lib/booking'
 import { setSetting } from '@/lib/app-settings'
 import { readRecord, saveRecord } from '@/lib/owner-onboard-server'
 import { sendGmail } from '@/lib/gmail-send'
-import { bookedSubject, bookedHtml, cleanPhone, icsFor, phoneEnds, phoneLine } from '@/lib/booking-rules'
+import { bookedSubject, bookedHtml, cleanPhone, icsFor, phoneEnds, phoneLine, preCallBrief } from '@/lib/booking-rules'
 import { eastern } from '@/lib/owner-onboard-calendar'
 
 export const dynamic = 'force-dynamic'
@@ -69,10 +69,17 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
   // silently on the calendar. One email to the host, from their own mailbox. Never fails the booking.
   const note = String(b?.note || '').slice(0, 500)
   const base = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
-  const mail = { title: t.title, guest: name, email, phone, note, day, time, minutes: t.minutes, where: t.where, link: ev.link, place, eventUrl: ev.eventUrl, moved: !!(owner && isCall && owner.call?.eventId), ownerUrl: owner ? base + '/owner-onboarding/' + owner.code : '' }
-  await sendGmail({ fromEmail: t.host, to: [t.host], subject: bookedSubject(mail), html: bookedHtml(mail), source: 'booking-link' }).catch(() => null)
+  // THE PRE-CALL BRIEF (Jon, 2026-12-14: "in my email preferably"): an owner's booking carries what is done, what is
+  // open and the contract's terms, in this email only (the calendar event is shared with the owner). It lands in the
+  // host's Inbox too (inboxCopy), since a send from their own box otherwise sits in Sent alone.
+  const todayET = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+  const brief = owner ? (() => { try { return preCallBrief(owner, todayET) } catch { return undefined } })() : undefined
+  const mail = { title: t.title, guest: name, email, phone, note, day, time, minutes: t.minutes, where: t.where, link: ev.link, place, eventUrl: ev.eventUrl, moved: !!(owner && isCall && owner.call?.eventId), ownerUrl: owner ? base + '/owner-onboarding/' + owner.code : '', brief }
+  await sendGmail({ fromEmail: t.host, to: [t.host], subject: bookedSubject(mail), html: bookedHtml(mail), source: 'booking-link', inboxCopy: !!owner }).catch(() => null)
   if (owner) {
     // on the owner's onboarding: the call record the desk and their timeline already read
+    // the intro call is on the books: the daily intro-call reminder stops (lib/owner-onboard-remind introCallOwed)
+    if (t.slug === INTRO_CALL) owner.introCall = { ...(owner.introCall || {}), at: day + 'T' + time, bookedAt: new Date().toISOString(), eventUrl: ev.eventUrl || '' }
     if (isCall) {
       owner.call = { at: day + 'T' + time, link: ev.link || owner.call?.link || '', note: String(b?.note || owner.call?.note || '').slice(0, 500), minutes: t.minutes, eventId: ev.eventId, eventUrl: ev.eventUrl, host: t.host }
       const stp = owner.steps.find(x => x.key === 'call'); if (stp && stp.status === 'todo') { stp.status = 'doing'; stp.date = day }

@@ -114,7 +114,10 @@ export function OwnerJoin({ code }: { code: string }) {
   useEffect(() => {
     const go = async () => {
       // a magic link: spend its token, then drop it from the address bar
-      const k = new URLSearchParams(window.location.search).get('k')
+      const qs = new URLSearchParams(window.location.search)
+      const k = qs.get('k')
+      // "Finish your home details" in the welcome and the daily reminder opens straight on the home step (Jon, 2026-12-14)
+      const wantHome = qs.get('step') === 'home'
       if (k) { const a = await auth({ magic: k }); window.history.replaceState(null, '', window.location.pathname); if (a?.ok && !a.hasPassword) setNeedPw(true); else if (a?.resent) setSent(true); else if (!a?.ok) setMsg(a?.error || '') }
       const d = await fetch('/api/join/' + code, { cache: 'no-store' }).then(r => r.json()).catch(() => null)
       if (!d) { setErr('Could not open this link. Check your connection and try again.'); return }
@@ -130,7 +133,7 @@ export function OwnerJoin({ code }: { code: string }) {
       // OPEN ON THE WELCOME PAGE, THEN MOVE THROUGH (Jon, 2026-11-13: "make sure it opens to the home page then move
       // through"). It used to jump to Supplies whenever the home was already filled in, which is every link the team
       // pre-fills. Only two things skip the welcome: an order list waiting for review, and a finished form.
-      setTab(r.order && r.order.status === 'sent' ? 'order' : r.submittedAt ? 'timeline' : 'welcome')
+      setTab(r.order && r.order.status === 'sent' ? 'order' : wantHome && !r.paperworkOnly && !r.custom?.paperworkOnly ? 'home' : r.submittedAt ? 'timeline' : 'welcome')
       if (r.entities?.length >= 2) { const first = r.entities.find((e: Any) => !e.payout) || r.entities[0]; setPe(first.id); fillPay(first.payout, first.name) }
       else if (r.payout) setPay((p: Any) => ({ ...p, w9: { ...p.w9, ...r.payout.w9, tin: '' }, ach: { ...p.ach, ...r.payout.ach, routing: '', account: '' }, sign: { name: r.payout.sign.name, agree: true } }))
     }
@@ -174,7 +177,16 @@ export function OwnerJoin({ code }: { code: string }) {
   const next = () => go(tabs[Math.min(tabs.length - 1, tabs.indexOf(tab) + 1)])
   const back = () => go(tabs[Math.max(0, tabs.indexOf(tab) - 1)])
 
-  async function saveHome() { setBusy(true); setMsg(''); try { apply(await patch({ home: homes[0], more: homes.slice(1), entities: ents.length >= 2 ? ents : [] })); setSu(0); next() } catch (e: Any) { setMsg(e.message) } finally { setBusy(false) } }
+  // HOME DETAILS ARE REQUIRED, UNIT BY UNIT (Jon, 2026-12-14: "they should fill out their home details, meaning unit, bed
+  // sizes, etc."): every unit needs its unit number (when there is more than one) and at least one bed. The first unit
+  // missing something opens, and the message names each one.
+  const unitName = (h: OOHome, i: number) => (h.unit ? 'Unit ' + h.unit : 'Unit ' + (i + 1))
+  const missingOf = (h: OOHome, many: boolean) => [many && !String(h.unit || '').trim() ? 'unit number' : '', !OO_BEDS.some(b => (h.beds as Any)[b]) ? 'beds' : ''].filter(Boolean)
+  async function saveHome() {
+    const many = homes.length > 1
+    const gaps = homes.map((h, i) => ({ i, m: missingOf(h, many) })).filter(x => x.m.length)
+    if (gaps.length) { setUi(gaps[0].i); setMsg('Almost there. Still needed: ' + gaps.map(x => unitName(homes[x.i], x.i) + ' (' + x.m.join(' and ') + ')').join(', ') + '.'); return }
+    setBusy(true); setMsg(''); try { apply(await patch({ home: homes[0], more: homes.slice(1), entities: ents.length >= 2 ? ents : [] })); setSu(0); next() } catch (e: Any) { setMsg(e.message) } finally { setBusy(false) } }
   async function finishSupplies() { setBusy(true); setMsg(''); try { clearTimeout(timer.current); const m = pending.current, c = pendingC.current; pending.current = {}; pendingC.current = {}; apply(await patch({ marks: m, counts: c, ownerNotes: notes, submit: flags.askPayout === false })); next() } catch (e: Any) { setMsg(e.message) } finally { setBusy(false) } }
   async function savePayout(e: React.FormEvent) {
     e.preventDefault(); setMsg('')
@@ -302,10 +314,12 @@ export function OwnerJoin({ code }: { code: string }) {
             <h1>Tell us about <em>{homes.length > 1 ? 'each unit.' : 'the home.'}</em></h1>
             <p className="oj-p">This builds the list of everything the home needs, sized to its beds, baths and kitchen. More than one unit with us? Add each one.</p>
             <div className="oj-units">
-              {homes.map((h, i) => <button key={i} type="button" className={i === ui ? 'on' : ''} onClick={() => setUi(i)}>{h.unit ? 'Unit ' + h.unit : 'Unit ' + (i + 1)}</button>)}
+              {homes.map((h, i) => { const m = missingOf(h, homes.length > 1); return <button key={i} type="button" className={i === ui ? 'on' : ''} onClick={() => setUi(i)}>{unitName(h, i)}{homes.length > 1 ? <small> · {m.length ? 'needs ' + m.join(' and ') : 'done'}</small> : null}</button> })}
               <button type="button" className="add" onClick={() => { setHomes(hs => [...hs, { ...DEFAULT_HOME, address: hs[0].address, uid: Math.random().toString(36).slice(2, 8) }]); setUi(homes.length) }}><Plus size={13} /> Add another unit</button>
               {ui > 0 ? <button type="button" className="rm" onClick={() => { setHomes(hs => hs.filter((_, i) => i !== ui)); setUi(ui - 1) }}>Remove this unit</button> : null}
             </div>
+            {homes.length > 1 ? <p className="oj-p"><b>{unitName(home, ui)}</b>, {ui + 1} of {homes.length}. {homes.filter(h => !missingOf(h, true).length).length} of {homes.length} units done.</p> : null}
+            {ui > 0 ? <button type="button" className="oj-ghost" onClick={() => { const src = homes[ui - 1]; setHome({ ...src, unit: home.unit, uid: (home as Any).uid, wifiName: home.wifiName || '', wifiPass: home.wifiPass || '', entity: home.entity }) }}>Same layout as {unitName(homes[ui - 1], ui - 1)}: copy its beds, baths and kitchen</button> : null}
             <div className="oj-sec">
               <p className="oj-sec-h"><em>1</em> The basics</p>
               <div className="oj-form">
@@ -366,7 +380,7 @@ export function OwnerJoin({ code }: { code: string }) {
               </>)}
             </div>
             {msg ? <p className="oj-err">{msg}</p> : null}
-            <div className="oj-nav"><button type="button" className="oj-ghost" onClick={back}><ChevronLeft size={16} /> Back</button><button type="button" className="oj-cta" disabled={busy} onClick={saveHome}>{busy ? 'Saving…' : 'Save and continue'} <ChevronRight size={16} /></button></div>
+            <div className="oj-nav"><button type="button" className="oj-ghost" onClick={back}><ChevronLeft size={16} /> Back</button>{ui < homes.length - 1 ? <button type="button" className="oj-cta" onClick={() => { setUi(ui + 1); setMsg(''); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Next: {unitName(homes[ui + 1], ui + 1)} <ChevronRight size={16} /></button> : <button type="button" className="oj-cta" disabled={busy} onClick={saveHome}>{busy ? 'Saving…' : homes.length > 1 ? 'Save all ' + homes.length + ' units and continue' : 'Save and continue'} <ChevronRight size={16} /></button>}</div>
           </section>
         ) : null}
 

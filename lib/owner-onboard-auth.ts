@@ -169,7 +169,7 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
     list: ORDER_EMAIL_STEPS,
     cta: 'Review my order list', after: ['If you have any questions about an item, reply to this email.'],
     note: 'Nothing is ordered until you approve the list.',
-  } : kind === 'remind' && remind ? remindCopy(remind, { first, at, yours, noun, paperOnly, gmPhone: gm.phone }) : kind === 'invite' && paperOnly ? {
+  } : kind === 'remind' && remind ? remindCopy(remind, { first, at, yours, noun, paperOnly, gmPhone: gm.phone, portal: link + (link.includes('?') ? '&' : '?') + 'step=home', many: w.many }) : kind === 'invite' && paperOnly ? {
     // PAPERWORK ONLY (Jon, 2026-12-09): the owner is already with us; the portal asks for the W-9 and ACH and nothing else
     eyebrow: 'Owner portal', heading: 'Your W-9 and payout details',
     pre: 'Two short forms so we can pay you. About three minutes.',
@@ -198,8 +198,9 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
   }
   const html = stayEmail({
     origin: site, preheader: copy.pre, eyebrow: copy.eyebrow, heading: copy.heading, paragraphs: copy.paragraphs, list: copy.list, lead: copy.lead,
-    cta: { label: copy.cta, url: link },
-    ctaNote: shared ? (needsPrivate ? `${kind === 'invite' && paperOnly ? 'Your private sign-in link is on its way in a separate email, for your security.' : 'For your security, your private sign-in link arrives in a separate email sent only to you.'} Use it the first time to create your password. After that, sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a> with your email and password.` : `Sign in with your email and password. If you have forgotten it, the sign-in page can email you a new link.`) : setup ? `This button opens your portal whenever you need it, until you create your password. After that, sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a> with your email and password.` : kind === 'remind' ? `This button signs you in once and works for 7 days. After that, sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a> with your email and password.` : kind === 'signin' ? `You can also sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a> with your email and password.` : `This button signs you in once and works for 7 days. You will create a password on your first visit, and after that you can sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a>.`,
+    // the intro-call reminder's button books the call (the welcome's own link); every other button opens the portal
+    cta: { label: copy.cta, url: kind === 'remind' && remind?.kind === 'call' ? site + '/book/intro-call?o=' + r.code : link },
+    ctaNote: shared ? (needsPrivate ? `${kind === 'invite' && paperOnly ? 'Your private sign-in link is on its way in a separate email, for your security.' : 'For your security, your private sign-in link arrives in a separate email sent only to you.'} Use it the first time to create your password. After that, sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a> with your email and password.` : `Sign in with your email and password. If you have forgotten it, the sign-in page can email you a new link.`) : setup ? `This button opens your portal whenever you need it, until you create your password. After that, sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a> with your email and password.` : kind === 'remind' && remind?.kind === 'call' ? `The button opens a page with open times. Pick one and I will call you then.` : kind === 'remind' ? `This button signs you in once and works for 7 days. After that, sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a> with your email and password.` : kind === 'signin' ? `You can also sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a> with your email and password.` : `This button signs you in once and works for 7 days. You will create a password on your first visit, and after that you can sign in any time to <a href="${escHtml(site)}/portal" style="color:#7A7B80">your owner portal</a>.`,
     note: copy.note, after: copy.after,
     sign: { name: gm.name, role: gm.role, phone: gm.phone, email: gm.email, photo: gm.photo ? (gm.photo.startsWith('/') ? site + gm.photo : gm.photo) : undefined },
   })
@@ -233,8 +234,8 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
 
 // ── REMINDERS (lib/owner-onboard-remind): short, specific, and kinder each time. There is no last one (Jon,
 //    2026-12-02), so none says it is; from the third on, each offers a call or a reply instead. ──
-const REMIND_SUBJECT: Record<RemindKind, string> = { start: 'Reminder: set up your Stay Hospitality owner portal', home: 'Reminder: tell us about your home', supplies: 'Reminder: your supplies check', paperwork: 'Reminder: your W-9 and payout details', order: 'Reminder: your order list is waiting for approval' }
-function remindCopy(m: { kind: RemindKind; n: number }, c: { first: string; at: string; yours?: string; noun?: string; paperOnly?: boolean; gmPhone?: string }) {
+const REMIND_SUBJECT: Record<RemindKind, string> = { start: 'Reminder: set up your Stay Hospitality owner portal', home: 'Reminder: tell us about your home', supplies: 'Reminder: your supplies check', paperwork: 'Reminder: your W-9 and payout details', order: 'Reminder: your order list is waiting for approval', call: 'Reminder: finish your home details and schedule your call' }
+function remindCopy(m: { kind: RemindKind; n: number }, c: { first: string; at: string; yours?: string; noun?: string; paperOnly?: boolean; gmPhone?: string; portal?: string; many?: boolean }) {
   const noun = c.noun || 'home', yours = c.yours || 'your home' + c.at
   const hi = `Hi ${escHtml(c.first)},`
   const last = m.n >= 3 ? [`If now is not a good time, or something is holding you up, just reply${c.gmPhone ? ' or call me at ' + escHtml(c.gmPhone) : ''} and we will work around it.`] : ['If you have a question, reply to this email and it comes straight to me.']
@@ -251,6 +252,11 @@ function remindCopy(m: { kind: RemindKind; n: number }, c: { first: string; at: 
     paperwork: { heading: 'We still need your W-9 and payout details', pre: 'So we can pay you. It takes about three minutes.',
       paragraphs: [hi, `We are nearly there. To set up payouts for ${yours} we still need two things from you. It takes about three minutes:`], list: ['Your W-9 details', 'The bank account you want your payouts sent to'], cta: c.paperOnly ? 'Send my W-9 and payout details' : 'Finish my paperwork',
       note: 'Your tax ID and bank details are encrypted the moment you send them, and only the last four digits are ever shown again. We will never ask for them by email.' },
+    // THE INTRO CALL, DAILY (Jon, 2026-12-14): the welcome's two steps again. The button books the call; the portal
+    // link (the owner's own, this email goes to them alone) is in the text.
+    call: { heading: 'Two quick steps to get started', pre: 'Finish your home details and pick a time for a 15-minute call.',
+      paragraphs: [hi, `A quick reminder of the two first steps for ${yours}:`], list: [`<b>Finish your home details:</b> ${c.many ? 'for each unit, ' : ''}the unit number, bedrooms, and how many beds of each size. It saves as you go.${c.portal ? ` <a href="${escHtml(c.portal)}" style="color:inherit">Open my home details</a>` : ''}`, '<b>Schedule your call:</b> pick a time for a 15-minute intro phone call, and I will call you then.'], cta: 'Schedule my call',
+      note: 'Already booked or spoken with us? Just reply and we will stop these reminders.' },
     order: { heading: 'Your order list is waiting for your approval', pre: 'We place the order as soon as you approve it.',
       paragraphs: [hi, `Your order list${c.at} is ready, and we are holding the order until you have looked at it. Please review it, mark anything you already own, and approve it or tell us what to change.`], cta: 'Review and approve',
       note: 'Getting the home stocked is usually what decides the go-live date, so an early answer helps.' },
