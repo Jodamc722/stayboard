@@ -239,7 +239,8 @@ export function luUnitAddress(addr: Record<string, any> | null | undefined, unit
   if (n !== 1 && unit === '' && full.startsWith(street + ' ')) {
     const rest = full.slice(street.length + 1), c = rest.indexOf(',')
     const piece = c > 0 ? rest.slice(0, c).trim() : ''
-    if (piece && piece.length <= 24 && /^[A-Za-z0-9#][A-Za-z0-9 #-]*$/.test(piece) && /\d/.test(piece)) {
+    if (piece && piece.length <= 24 && /^[A-Za-z0-9#][A-Za-z0-9 #-]*$/.test(piece) && /\d/.test(piece)
+      && ![addr.city, addr.zipcode].some(v => v && piece.toLowerCase().includes(String(v).toLowerCase()))) {  // never cut a city or zip (Vic)
       const next = street + rest.slice(c)
       return { ok: true, address: { ...addr, apt: '', full: next }, before: full, after: next }
     }
