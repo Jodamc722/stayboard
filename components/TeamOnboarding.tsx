@@ -26,7 +26,7 @@ const addDays = (ymd: string, n: number) => { const d = new Date(ymd + 'T12:00:0
 const sunOf = (ymd: string) => addDays(ymd, -new Date(ymd + 'T12:00:00Z').getUTCDay())
 const dayShort = (ymd: string) => new Date(ymd + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 
-/** Role pickers (lib/team-roles.ts). Operations Manager is not offered until Jon announces that title. */
+/** Role pickers (lib/team-roles.ts): open roles only. */
 export const TRACKS: { v: string; label: string }[] = ROLE_PICK
 const MARKETS = ['Miami', 'Broward', 'North']
 

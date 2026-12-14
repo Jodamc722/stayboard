@@ -1,5 +1,5 @@
 'use client'
-import { ROLES, type Role } from '@/lib/team-roles'
+import { ROLE_PICK, type Role } from '@/lib/team-roles'
 // THE COURSE — training modules, the admin side (Jon, 2026-11-25). Training → Course.
 //
 // One card per module, in course order: its number, title (EN/ES), the roles it is for, its lessons
@@ -19,8 +19,8 @@ type Stat = { people: number; assigned: number; finished: number; inProgress: nu
 export type CourseItem = { id: string; kind: 'video' | 'faq' | 'doc'; status: string; title: { en: string; es: string | null }; videoPath: { en: string | null; es: string | null }; videoUrl: { en: string | null; es: string | null }; durationSec: number | null }
 type Data = { modules: Module[]; stats: Record<string, Stat>; missingStarter: string[]; quizCount: Record<string, number> }
 
-// Every role, Operations Manager included: a module can sit on that course before anyone holds the title.
-const TRACKS: { v: Track; label: string }[] = ROLES.map(r => ({ v: r.key, label: r.label.en }))
+// The open roles (reserved roles are not shown).
+const TRACKS: { v: Track; label: string }[] = ROLE_PICK
 const field = 'w-full rounded-xl border border-line px-3 py-2 text-[13px] bg-white focus:outline-none focus:ring-2 focus:ring-brand-200'
 const btn = (tone: 'ink' | 'ghost' | 'ok' = 'ink') => `inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[12.5px] font-semibold disabled:opacity-50 ${tone === 'ink' ? 'bg-ink text-white hover:opacity-90' : tone === 'ok' ? 'bg-emerald-600 text-white hover:opacity-90' : 'border border-line bg-white text-ink hover:bg-app'}`
 const Label = ({ children, hint }: { children: ReactNode; hint?: string }) => <span className="block text-[11px] font-semibold uppercase tracking-wider text-muted mb-1">{children}{hint ? <span className="normal-case tracking-normal font-normal"> · {hint}</span> : null}</span>

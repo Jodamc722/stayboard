@@ -30,7 +30,7 @@
 // FAIL-OPEN: before migration 182 runs, every read degrades (no onboarding block, no quizzes) and
 // the writes answer "run migration 182".
 import 'server-only'
-import { ROLES, roleOf, storedValuesFor, type Role } from './team-roles'
+import { ROLES, roleOf, storedValuesFor, isReserved, type Role } from './team-roles'
 import { supabaseAdmin } from './supabase-admin'
 import { pageRows } from './db-page'
 import { nameMatches } from './person-name'
@@ -566,7 +566,7 @@ async function afterProgress(key: string): Promise<void> {
  *  emailing them are two separate decisions. `apps` ticks the apps we already know they are on. */
 export async function onboard(inp: { key?: string; name: string; email?: string | null; phone?: string | null; track: string; market?: string | null; lang?: Lang; startDate?: string | null; dept?: string | null; invite?: boolean; apps?: string[] }, by: string): Promise<{ ok: true; person: Person; assigned: number; emailed: boolean; emailError?: string } | { ok: false; error: string }> {
   const track = trackOf(inp.track)
-  if (!track) return { ok: false, error: 'Pick a role track.' }
+  if (!track || isReserved(track)) return { ok: false, error: 'Pick a role track.' }
   const name = clean(inp.name, 80)
   if (!name) return { ok: false, error: 'Their name is required.' }
   const email = clean(inp.email, 160).toLowerCase() || null

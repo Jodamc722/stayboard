@@ -5,13 +5,14 @@
 // The old 4 tracks are still stored on older rows (training_people.role_track, module tracks in app_settings).
 // They are read through roleOf / expandTracks, never rewritten in bulk:
 //   housekeeping → housekeeper, maintenance → maintenance, ops → supervisor, ccs_admin → ccs   (a person)
-//   ops → supervisor + ops_manager + field_coordinator, ccs_admin → ccs + ccs_manager           (a module)
+//   ops → supervisor + field_coordinator, ccs_admin → ccs + ccs_manager                          (a module)
+//   (reserved roles are left out everywhere a module's roles are read or written)
 
 export type Role = 'housekeeper' | 'supervisor' | 'ops_manager' | 'maintenance' | 'field_coordinator' | 'ccs' | 'ccs_manager'
 export const ROLE_KEYS: Role[] = ['housekeeper', 'supervisor', 'ops_manager', 'maintenance', 'field_coordinator', 'ccs', 'ccs_manager']
 
-/** pickable:false = not offered in any picker. The Operations Manager title is never given to anyone until Jon
- *  announces it, so that course exists but nobody can be put on it from a picker yet. */
+/** pickable:false = a reserved role: not offered in pickers, not shown in the course admin, not put on any stored
+ *  module and not seeded. Flip it to true to open the role. */
 export const ROLES: { key: Role; label: { en: string; es: string }; audience: string[]; pickable: boolean }[] = [
   { key: 'housekeeper', label: { en: 'Housekeeper', es: 'Limpieza' }, audience: ['housekeeping'], pickable: true },
   { key: 'supervisor', label: { en: 'Field Operations Supervisor', es: 'Supervisor de operaciones' }, audience: ['supervision', 'inspection'], pickable: true },
@@ -21,7 +22,8 @@ export const ROLES: { key: Role; label: { en: string; es: string }; audience: st
   { key: 'ccs', label: { en: 'Customer Care Specialist', es: 'Atención al cliente' }, audience: ['ccs', 'office'], pickable: true },
   { key: 'ccs_manager', label: { en: 'Customer Care Manager', es: 'Gerente de atención al cliente' }, audience: ['ccs', 'office'], pickable: true },
 ]
-/** For pickers: { v, label } of the roles that may be assigned. */
+export const isReserved = (r: string): boolean => ROLES.some(x => x.key === r && !x.pickable)
+/** For pickers and the course admin: { v, label } of the open roles. */
 export const ROLE_PICK: { v: Role; label: string }[] = ROLES.filter(r => r.pickable).map(r => ({ v: r.key, label: r.label.en }))
 export const roleLabel = (r: string | null | undefined): string => ROLES.find(x => x.key === r)?.label.en || ''
 
@@ -45,7 +47,7 @@ export function expandTracks(list: any): Role[] {
     if ((ROLE_KEYS as string[]).indexOf(s) >= 0) out.add(s as Role)
     else for (const r of LEGACY_MODULE[s] || []) out.add(r)
   }
-  return ROLE_KEYS.filter(r => out.has(r))
+  return ROLE_KEYS.filter(r => out.has(r) && !isReserved(r))
 }
 /** Stored role_track values that read as one of these roles (for a DB .in() filter while old rows remain). */
 export function storedValuesFor(roles: Role[]): string[] {
@@ -64,8 +66,8 @@ export const COURSE_ORDER: Record<Role, string[]> = {
   ccs: ['welcome', 'apps', 'slack', 'slack-channels-ccs', 'red-button', 'role-ccs'],
   ccs_manager: ['welcome', 'apps', 'slack', 'slack-channels-ccs_manager', 'red-button', 'role-ccs', 'role-ccs-manager'],
 }
-/** The roles whose course lists this module id. */
-export const rolesForModule = (id: string): Role[] => ROLE_KEYS.filter(r => COURSE_ORDER[r].indexOf(id) >= 0)
+/** The open roles whose course lists this module id (empty = not seeded yet). */
+export const rolesForModule = (id: string): Role[] => ROLE_KEYS.filter(r => !isReserved(r) && COURSE_ORDER[r].indexOf(id) >= 0)
 
 /** A role's modules, in course order: the COURSE_ORDER ids first, then any other module put on the role by a
  *  manager (by its own sort order). Only modules that list the role are included. */

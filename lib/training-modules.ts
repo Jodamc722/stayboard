@@ -615,9 +615,9 @@ Cada unidad se revisa por cámaras: en cada limpieza de salida, cada vez que se 
   },
 ]
 
-/** The whole course to seed: the 8 starter modules, then the 12-14 role modules (Tess's seed), each on the roles
- *  whose COURSE_ORDER lists it. */
-export const COURSE: StarterModule[] = STARTER.concat(ROLE_SEED).map(m => ({ ...m, tracks: rolesForModule(m.id) }))
+/** The whole course to seed: the 8 starter modules, then the 12-14 role modules (Tess's seed), each on the open roles
+ *  whose COURSE_ORDER lists it. A module only a reserved role uses is not seeded (Vic 12-14). */
+export const COURSE: StarterModule[] = STARTER.concat(ROLE_SEED).map(m => ({ ...m, tracks: rolesForModule(m.id) })).filter(m => m.tracks.length > 0)
 
 /** Wording fixes to live lessons, applied once by the seed when the old line is still there word for word.
  *  12-14 (Jon's rule, Hazel): a found camera = photo + direct message to CCS, never posted in a channel. */
