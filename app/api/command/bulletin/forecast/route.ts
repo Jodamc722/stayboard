@@ -31,8 +31,9 @@ export async function GET() {
     const { data: b } = await sb.from('rev_budget_month').select('net_accom').eq('month', month).eq('scope', 'portfolio').eq('version', BUDGET_VERSION).maybeSingle()
     const budget = b && Number.isFinite(Number(b.net_accom)) ? Number(b.net_accom) : null
     const bigDates = await bigDateRates(etDay()).catch(() => null)
-    if (!rows) return NextResponse.json({ ok: true, month, booked: null, budget, pct: null, bigDates }, { headers: { 'cache-control': 'private, no-store' } })
-    return NextResponse.json({ ok: true, month, booked: Math.round(booked), budget: budget == null ? null : Math.round(budget), pct: budget == null ? null : pctOf(booked, budget), bigDates }, { headers: { 'cache-control': 'private, no-store' } })
+    const rate = await rateTonight(etDay()).catch(() => null)
+    if (!rows) return NextResponse.json({ ok: true, month, booked: null, budget, pct: null, bigDates, rate }, { headers: { 'cache-control': 'private, no-store' } })
+    return NextResponse.json({ ok: true, month, booked: Math.round(booked), budget: budget == null ? null : Math.round(budget), pct: budget == null ? null : pctOf(booked, budget), bigDates, rate }, { headers: { 'cache-control': 'private, no-store' } })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
   }
@@ -56,4 +57,19 @@ async function bigDateRates(today: string) {
       return { start: d.start, rate, multiple: rateMultiple(rate, normalRate), revenue: d.nights.reduce((a, n) => a + (st.rev[n] || 0), 0) }
     }),
   }
+}
+
+// v3 wall (Jon only): tonight's average nightly rate over occupied homes, and the same weekday last week.
+// Gross room revenue per occupied night from fact_unit_day; null with fewer than 5 rated nights.
+async function rateTonight(today: string) {
+  const sb: any = supabaseAdmin()
+  const lw = new Date(Date.parse(today + 'T12:00:00Z') - 7 * 86400000).toISOString().slice(0, 10)
+  const avg = async (day: string) => {
+    const { data, error } = await sb.from('fact_unit_day').select('gross_accom').eq('day', day).eq('state', 'occupied').gt('gross_accom', 0).limit(3000)
+    if (error) throw error
+    const xs = ((data || []) as any[]).map(r => Number(r.gross_accom)).filter(n => Number.isFinite(n) && n > 0)
+    return xs.length >= 5 ? Math.round(xs.reduce((a, n) => a + n, 0) / xs.length) : null
+  }
+  const [now, prev] = await Promise.all([avg(today), avg(lw)])
+  return now == null ? null : { now, prev }
 }
