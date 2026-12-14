@@ -145,3 +145,20 @@ export function phoneLine(hostName: string | undefined, phone: string): string {
   const who = hostFirst(hostName)
   return `${who || 'We'} will call you at ${phone}.`
 }
+
+/** The last 4 digits of a dialable number on file, for "leave blank to use the number ending 0123". Never the number. */
+export function phoneEnds(raw: unknown): string {
+  const c = cleanPhone(raw)
+  return c ? c.replace(/\D/g, '').slice(-4) : ''
+}
+
+/** A calendar file for "Add to my calendar" (RFC 5545). Times in UTC; text escaped. */
+export function icsFor(e: { uid: string; startISO: string; minutes: number; title: string; description?: string; location?: string }): string {
+  const t = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
+  const esc = (v: string) => String(v || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n')
+  const start = new Date(e.startISO), end = new Date(start.getTime() + e.minutes * 60_000)
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Stay Hospitality//Booking//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
+    'UID:' + esc(e.uid), 'DTSTAMP:' + t(new Date()), 'DTSTART:' + t(start), 'DTEND:' + t(end), 'SUMMARY:' + esc(e.title),
+    ...(e.description ? ['DESCRIPTION:' + esc(e.description)] : []), ...(e.location ? ['LOCATION:' + esc(e.location)] : []),
+    'END:VEVENT', 'END:VCALENDAR'].join('\r\n') + '\r\n'
+}
