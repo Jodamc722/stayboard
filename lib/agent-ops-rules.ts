@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -26,6 +26,7 @@ export type CleanArgs =
   | { op: 'guesty_listing_update' } & LuArgs
   | { op: 'guesty_listing_photos_reorder' } & PrArgs
   | { op: 'training_sync' } & TsArgs
+  | { op: 'guesty_block_nights'; listingId: string; from: string; to: string; note: string }
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
  *  Breezeway imports it, no channels, no price, and the calendar is closed from today to blockUntil so nothing can
@@ -417,6 +418,14 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (unit !== 'main' && !/^[a-z0-9]{4,12}$/.test(unit)) return { ok: false, error: "unit must be 'main' or a unit uid" }
       return { ok: true, args: { op, code, listingId, unit, replace: o.replace === true } }
     }
+    case 'guesty_block_nights': {
+      const listingId = s(o.listingId), from = s(o.from), to = s(o.to), note = s(o.note)
+      if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
+      if (!YMD.test(from) || !YMD.test(to)) return { ok: false, error: 'from and to must be YYYY-MM-DD (the first and last night blocked)' }
+      if (!note || note.length > 200 || /[<>]/.test(note)) return { ok: false, error: 'note is required, at most 200 characters, no < >' }
+      if (tsTextRefusal(note)) return { ok: false, error: 'note ' + tsTextRefusal(note) }
+      return { ok: true, args: { op, listingId, from, to, note } }
+    }
     case 'guesty_listing_update': {
       const r = cleanLu(o)
       return r.ok ? { ok: true, args: { op, ...r.args } } : r
@@ -598,6 +607,30 @@ export function tsPrivateRefusal(texts: string[], terms: string[]): string | nul
   const res = terms.map(t => new RegExp('(?<![A-Za-z0-9])' + t.split(/[\s-]+/).map(esc).join('[\\s-]?') + '(?![A-Za-z0-9])', 'i'))
   const i = texts.findIndex(x => res.some(re => re.test(String(x || ''))))
   return i < 0 ? null : `line ${i + 1} mentions a private name or term; rewrite it without that and queue again`
+}
+
+// BLOCK NIGHTS ON A LIVE LISTING (Eve/Jon 2026-12-14: Eden unit held until a mold check clears it). Block only:
+// nothing in Lighthouse ever opens nights. `from`..`to` are the NIGHTS blocked, inclusive (Guesty's endDate is the
+// last blocked night). Refused when any night in the range holds a reservation (Guesty's calendar or our mirror).
+export const BN_MAX_NIGHTS = 120
+export const nightsBetween = (from: string, to: string) => Math.round((Date.parse(to + 'T12:00:00Z') - Date.parse(from + 'T12:00:00Z')) / 86400000) + 1
+export function bnDateRefusal(from: string, to: string, today: string): string | null {
+  if (from < today) return 'from is in the past'
+  if (to < from) return 'to is before from'
+  if (nightsBetween(from, to) > BN_MAX_NIGHTS) return `over ${BN_MAX_NIGHTS} nights; queue a second row later`
+  return null
+}
+/** Statuses that hold nights (inquiries, cancellations and declines don't). */
+export const bnHolds = (status: string) => !['canceled', 'cancelled', 'declined', 'inquiry', 'closed', 'expired'].includes(String(status || '').toLowerCase())
+const BN_RES_KEYS = ['r', 'reserved', 'reservation', 'booked', 'b']
+/** The calendar must answer for every night, and none may be a reservation. Returns the refusal or null. */
+export function bnCalendarRefusal(days: { date: string; reservationId?: string | null; blocks?: Record<string, any> | null }[], from: string, to: string): string | null {
+  const want = nightsBetween(from, to)
+  const seen = new Map<string, any>()
+  for (const d of days) { const k = String(d?.date || '').slice(0, 10); if (k >= from && k <= to) seen.set(k, d) }
+  if (seen.size < want) return `Guesty's calendar answered for ${seen.size} of ${want} nights; not blocked`
+  const booked = Array.from(seen.values()).filter(d => d.reservationId || Object.keys(d.blocks || {}).some(k => { const v = (d.blocks as any)[k]; return (v === true || (v && typeof v === 'object')) && BN_RES_KEYS.includes(k.toLowerCase()) })).map(d => String(d.date).slice(0, 10)).sort()
+  return booked.length ? `${booked.length} night(s) are booked (first ${booked[0]}); nothing blocked` : null
 }
 
 /** OPS THAT MAY RUN ON A STANDING YES (Jon, once, on a card; app_settings agent_ops_standing {op: {by, ref}}).
