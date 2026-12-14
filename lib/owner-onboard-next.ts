@@ -119,24 +119,44 @@ export function statusOf(r: NextRow, today: string, next?: Next): Status {
   return { key: 'on-track', label: 'On track' }
 }
 
-export type Chip = 'us' | 'owner' | 'live' | 'all'
+/** The list's filters (Jon 12-14): the default "Open" view is every onboarding still in progress; a finished one
+ *  leaves it and shows only under "Completed". */
+export type Chip = 'open' | 'us' | 'owner' | 'live' | 'done'
 export type Read = { row: NextRow; status: Status; next: Next; progress: ReturnType<typeof progressOf> }
 export function readRow(r: NextRow, today: string, now: number): Read {
   const next = nextStep(r, now)
   return { row: r, status: statusOf(r, today, next), next, progress: progressOf(r.steps) }
 }
-/** Which chip a row sits under (a row is in exactly one of us / owner / live; All is every one shown). */
-export function chipOf(x: Read): Exclude<Chip, 'all'> | null {
+/** FINISHED (Jon 12-14 "if the onboarding process is complete, it should be removed from the initial open page"):
+ *  the home is live, the next step reads Done (stage Live or every step ticked) and nothing is pending. */
+export function isComplete(x: Read): boolean {
+  return x.status.key === 'live' && x.next.text === 'Done' && pendingOf(x.row, 0).open.length === 0
+}
+/** Which chip a row sits under (exactly one of us / owner / live / done; Open = us + owner + live). */
+export function chipOf(x: Read): Exclude<Chip, 'open'> | null {
   if (x.status.key === 'archived') return null
+  if (isComplete(x)) return 'done'
   // A home taking guests sits under Live even when paperwork is still owed; the Next step still says so.
   if (x.status.key === 'live') return 'live'
   if (x.next.who === 'us' || x.status.key === 'late') return 'us'
   return 'owner'
 }
 export function chipCounts(xs: Read[]): Record<Chip, number> {
-  const c: Record<Chip, number> = { us: 0, owner: 0, live: 0, all: 0 }
-  for (const x of xs) { const k = chipOf(x); if (!k) continue; c[k]++; c.all++ }
+  const c: Record<Chip, number> = { open: 0, us: 0, owner: 0, live: 0, done: 0 }
+  for (const x of xs) { const k = chipOf(x); if (!k) continue; c[k]++; if (k !== 'done') c.open++ }
   return c
+}
+export function inChip(x: Read, chip: Chip): boolean {
+  const k = chipOf(x)
+  return chip === 'open' ? !!k && k !== 'done' : k === chip
+}
+/** ALWAYS BY LIVE DATE (Jon 12-14): the live date (or the day it went live), soonest first; no date at the end.
+ *  Completed reads newest first, so the most recent launches lead. */
+export function byLive(a: Read, b: Read, newestFirst = false): number {
+  const d = (x: Read) => x.row.liveSince || x.row.liveDate || ''
+  const da = d(a), db = d(b)
+  if (!da || !db) return (da ? 0 : 1) - (db ? 0 : 1) || String(a.row.ownerName || '').localeCompare(String(b.row.ownerName || ''))
+  return (newestFirst ? db.localeCompare(da) : da.localeCompare(db)) || String(a.row.ownerName || '').localeCompare(String(b.row.ownerName || ''))
 }
 
 // ── THE SUMMARY ON TOP ─────────────────────────────────────────────────────────────────────────────
@@ -187,7 +207,7 @@ export function summaryOk(text: string, f: OOSumFacts): boolean {
 // over the name and see what's pending"). Read-only, from the list row; no model call. The same steps the Progress
 // count reads, plus the portal track, W-9 and ACH, and the next reminder. Done steps fold into "N done".
 export type PendingItem = { label: string; state: string }
-export type Pending = { open: PendingItem[]; done: number; reminder: string | null }
+export type Pending = { open: PendingItem[]; done: number; doneLabels: string[]; reminder: string | null }
 export function pendingOf(r: NextRow, now: number): Pending {
   const s = String(r.steps || ''), t = r.track || {}
   const st = (i: number) => (s[i] === 'd' ? 'done' : s[i] === 'g' ? 'In progress' : 'Not started')
@@ -206,7 +226,7 @@ export function pendingOf(r: NextRow, now: number): Pending {
   const open = shown.filter(i => !i.done).map(i => ({ label: i.label, state: i.state }))
   const reminder = r.archived ? null : r.remind ? (REMIND_WHAT[r.remind.kind] || 'Owner reminder') + ' reminder ' + r.remind.n + ' goes ' + whenLabel(r.remind.dueAt, now)
     : r.remindOff ? 'Reminders are off' : null
-  return { open, done: shown.length - open.length, reminder }
+  return { open, done: shown.length - open.length, doneLabels: shown.filter(i => i.done).map(i => i.label), reminder }
 }
 
 // ── TALKING POINTS (read-only, for the person making the call) ──────────────────────────────────
