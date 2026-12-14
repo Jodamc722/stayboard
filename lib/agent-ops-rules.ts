@@ -16,7 +16,7 @@ export type CleanArgs =
   | { op: 'garden_port'; guestyId: string; baseFallback: boolean; fromToday: boolean; paymentType?: string }
   | { op: 'garden_reconcile'; room: string; from: string; to: string }
   | { op: 'slack_join'; channel: string }
-  | { op: 'slack_post'; channel: string; text: string; threadTs: string | null; agent: string }
+  | { op: 'slack_post'; channel: string; text: string; threadTs: string | null; agent: string; now: boolean }
   | { op: 'garden_status'; room: string; from: string; to: string }
   | { op: 'garden_member'; email: string; gardenRole: string; name: string }
   | { op: 'guidebook_retag'; bookId: string }
@@ -419,7 +419,7 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (threadTs && !/^\d{9,11}\.\d{6}$/.test(threadTs)) return { ok: false, error: 'thread_ts must look like 1700000000.000100' }
       const l = spLint(String(o.text ?? ''))
       if (!l.ok) return { ok: false, error: l.error }
-      return { ok: true, args: { op, channel, text: l.text, threadTs, agent: l.agent } }
+      return { ok: true, args: { op, channel, text: l.text, threadTs, agent: l.agent, now: o.now === true } }
     }
     case 'slack_join': {
       // The bot adds itself to a PUBLIC channel (scope channels:join). Private channels need a person's /invite.
@@ -813,6 +813,27 @@ export function spLint(raw: string): { ok: true; text: string; agent: string } |
   const items = text.split('\n').filter(l => /^\s*(?:[-•*▪◦]|\d{1,2}[.)])\s+\S/.test(l)).length
   if (items > SP_MAX_ITEMS * 2) return { ok: false, error: `${items} list lines; at most ${SP_MAX_ITEMS} items per post (one line each), details in the thread or Lighthouse` }
   return { ok: true, text, agent: m[1].trim() }
+}
+
+/** WHERE A STANDING-YES POST MAY GO (Vic 2026-12-14). Never #vr-gm. Shared or Slack Connect channels and #everybody
+ *  need a row with Jon's own cmsg_ yes. */
+export const SP_EVERYBODY = 'C01MURXK2QL'
+export const SP_NEVER_NAMES: readonly string[] = ['vr-gm']
+export function spWhereRefusal(ch: { id?: string; name?: string; is_ext_shared?: boolean; is_shared?: boolean; is_org_shared?: boolean; is_pending_ext_shared?: boolean }, viaStanding: boolean): string | null {
+  if (SP_NEVER_NAMES.includes(s(ch.name).toLowerCase())) return `#${s(ch.name)} is never posted to by agents`
+  if (!viaStanding) return null
+  if (ch.is_ext_shared || ch.is_shared || ch.is_org_shared || ch.is_pending_ext_shared) return 'a shared or Slack Connect channel needs a row with Jon\'s own yes (approved_by + cmsg_ ref)'
+  if (s(ch.id) === SP_EVERYBODY) return '#everybody needs a row with Jon\'s own yes (approved_by + cmsg_ ref)'
+  return null
+}
+/** At most this many top-level agent posts per channel per ET day under the standing yes; thread replies don't count. */
+export const SP_DAILY_CAP = 4
+/** Quiet hours for top-level posts under the standing yes: 8 PM to 7 AM ET, unless the row is marked now:true
+ *  (a Now item: lockout, leak, guest arriving and the clean not started). Thread replies are fine. */
+export function spQuietRefusal(etHour: number, threadTs: string | null, now: boolean, viaStanding: boolean): string | null {
+  if (!viaStanding || threadTs || now) return null
+  if (etHour >= 20 || etHour < 7) return 'quiet hours (8 PM to 7 AM ET): queue it again after 7 AM, or set now:true for a Now item'
+  return null
 }
 
 /** OPS THAT MAY RUN ON A STANDING YES (Jon, once, on a card; app_settings agent_ops_standing {op: {by, ref}}).

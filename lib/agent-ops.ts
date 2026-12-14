@@ -21,7 +21,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -226,19 +226,46 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     return { status: 'done', result: summary }
   }
   if (a.op === 'slack_post') {
-    // From the Eve bot, never Jon's account. No door codes or Wi-Fi in a post (those stay in their own channel and DMs).
-    if (noCodes(a.text) !== a.text) return { status: 'refused', result: { error: 'the text looks like it carries a code; nothing posted' } }
+    // From the Eve bot, never Jon's account (quiet plan, Jon 12-14). A standing yes means no person sees the row first,
+    // so every check runs here (Vic 12-14): content, private terms, where, volume, quiet hours.
+    // 1. CONTENT: the shared scrubber (phones, emails, money, addresses) and the code mask must leave it unchanged.
+    if (!replyTextOk(a.text, noCodes(cleanText(a.text) || ''))) return { status: 'refused', result: { error: 'the text contains something the redactors mask (a code, phone, email, address or amount); rewrite it and queue again' } }
+    // 2. PRIVATE NAMES AND TERMS (settings only; refused while the terms are not set).
+    const hide = await getSetting<any>('brief_hide_people', null).then(v => (Array.isArray(v?.names) ? v.names : [])).catch(() => null)
+    const extra = await getSetting<any>('training_private_terms', null).then(v => (Array.isArray(v?.terms) ? v.terms : [])).catch(() => null)
+    if (hide === null || extra === null) return { status: 'failed', result: { error: 'could not read the private-terms settings; nothing posted' } }
+    if (!extra.filter((x: any) => String(x || '').trim()).length) return { status: 'refused', result: { error: 'private terms not set (app_settings training_private_terms); nothing posted' } }
+    const priv = tsPrivateRefusal([a.text], tsPrivateTerms(hide.map(String), extra.map(String)))
+    if (priv) return { status: 'refused', result: { error: 'the post mentions a private name or term; rewrite it without that and queue again' } }
+    // 3. WHERE: a channel the bot is in; never a DM or #vr-gm; shared channels and #everybody need Jon's own yes.
     const { slackGet } = await import('@/lib/slack')
     const info = await slackGet('conversations.info', { channel: a.channel })
     if (!info?.ok) return { status: 'failed', result: { error: String(info?.error || 'conversations.info failed') } }
     const ch = info.channel || {}
     if (ch.is_im || ch.is_mpim) return { status: 'refused', result: { error: 'DMs are not posted from here' } }
+    const where = spWhereRefusal({ ...ch, id: a.channel }, viaStanding)
+    if (where) return { status: 'refused', result: { error: where, name: ch.name } }
     if (!ch.is_member) return { status: 'refused', result: { error: 'the Eve bot is not in #' + String(ch.name || a.channel) + '; queue a slack_join first (public) or ask for an invite (private)', name: ch.name } }
+    // 4. QUIET HOURS for top-level posts (standing yes only).
+    const etHour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/New_York' }).format(new Date()))
+    const quiet = spQuietRefusal(etHour, a.threadTs, a.now, viaStanding)
+    if (quiet) return { status: 'refused', result: { error: quiet, name: ch.name } }
+    // 5. VOLUME: the same words already in this room or thread (eve_said), and a daily cap on top-level posts.
+    const { alreadySaid, markSaid } = await import('@/lib/eve/said')
+    const dup = await alreadySaid({ channel: a.channel, threadTs: a.threadTs, text: a.text, subject: null })
+    if (dup.dup) return { status: 'refused', result: { error: 'already said: ' + dup.why, name: ch.name } }
+    if (viaStanding && !a.threadTs) {
+      const etDayOf = (t: string | number | Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(t))
+      const todayEt = etDayOf(Date.now())
+      const { data: today } = await db.from('agent_ops').select('id,args,result,ran_at').eq('op', 'slack_post').eq('status', 'done').gte('ran_at', new Date(Date.now() - 30 * 3600_000).toISOString()).limit(1000)
+      const n = ((today || []) as any[]).filter(r => r?.ran_at && etDayOf(r.ran_at) === todayEt && String(r?.args?.channel || '') === a.channel && !r?.args?.thread_ts && !r?.args?.threadTs && !r?.result?.dry).length
+      if (n >= SP_DAILY_CAP) return { status: 'refused', result: { error: `#${String(ch.name || a.channel)} already had ${n} agent posts today (cap ${SP_DAILY_CAP}); reply in the existing thread instead`, name: ch.name } }
+    }
     if (row.dry) return { status: 'done', result: { dry: true, wouldPost: a.text.slice(0, 600), name: ch.name, thread: a.threadTs, agent: a.agent } }
     const { postToChannel, postThreadReply } = await import('@/lib/slack')
     const p = a.threadTs ? await postThreadReply(a.channel, a.threadTs, a.text, { agent: a.agent }) : await postToChannel(a.channel, a.text, undefined, { agent: a.agent })
     if (!p.ok) return { status: 'failed', result: { error: String(p.error || 'post failed'), name: ch.name } }
-    try { const { markSaid } = await import('@/lib/eve/said'); await markSaid({ channel: a.channel, threadTs: a.threadTs, text: a.text, subject: 'agent:' + a.agent, by: 'agent-ops:' + by, ts: p.ts ? String(p.ts) : null }) } catch { /* recorded only */ }
+    await markSaid({ channel: a.channel, threadTs: a.threadTs, text: a.text, subject: null, by: 'agent-ops:' + by, ts: p.ts ? String(p.ts) : null }).catch(() => null)
     return { status: 'done', result: { ts: p.ts || null, channel: a.channel, name: ch.name, thread: a.threadTs, agent: a.agent } }
   }
   if (a.op === 'slack_join') {
