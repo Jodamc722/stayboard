@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -30,6 +30,8 @@ export type CleanArgs =
   | { op: 'guesty_listing_photos_reorder' } & PrArgs
   | { op: 'training_sync' } & TsArgs
   | { op: 'guesty_block_nights'; listingId: string; from: string; to: string; note: string }
+  | { op: 'training_seed' }
+  | { op: 'guesty_price_adjust'; reservationId: string; adjustments: PaAdj[]; expectSubTotal: number; expectTaxes: number | null }
   | { op: 'guesty_reservation_create'; listingId: string; checkIn: string; checkOut: string; guestId: string | null; guestFromCode: string | null; fareAccommodation: number; fareCleaning: number; source: string }
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
   | { op: 'onboard_record_create' } & OcArgs
@@ -549,6 +551,33 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (unit !== 'main' && !/^[a-z0-9]{4,12}$/.test(unit)) return { ok: false, error: "unit must be 'main' or a unit uid" }
       return { ok: true, args: { op, code, listingId, unit, replace: o.replace === true } }
     }
+    case 'training_seed':
+      // Load the role course (Jon 12-14, card "load the courses as drafts"): the idempotent seedStarter, nothing else.
+      return { ok: true, args: { op } }
+    case 'guesty_price_adjust': {
+      // FIX A BOOKING'S LINES (Jon 12-14, David's booking: Guesty added a Monthly Discount to the agreed rate). Moves
+      // existing folio lines by set amounts; the runner refuses unless the resulting subtotal is exactly expectSubTotal.
+      const reservationId = s(o.reservationId)
+      if (!/^[a-f0-9]{24}$/.test(reservationId)) return { ok: false, error: 'reservationId must be a Guesty reservation id' }
+      const list = Array.isArray(o.adjustments) ? o.adjustments : []
+      if (!list.length || list.length > PA_MAX) return { ok: false, error: `give 1 to ${PA_MAX} adjustments` }
+      const adjustments: PaAdj[] = []
+      for (const x of list) {
+        const normalType = s(x?.normalType).toUpperCase()
+        if (PA_TYPES.indexOf(normalType) < 0) return { ok: false, error: 'normalType must be one of ' + PA_TYPES.join(', ') }
+        const secondIdentifier = s(x?.secondIdentifier).toUpperCase() || null
+        if (normalType === 'AFE' && !secondIdentifier) return { ok: false, error: 'an AFE (fee) adjustment needs secondIdentifier (the fee type)' }
+        if (normalType !== 'AFE' && secondIdentifier) return { ok: false, error: 'secondIdentifier only goes with AFE' }
+        const amount = Number(x?.amount)
+        if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > PA_MAX_AMOUNT || Math.round(amount * 100) !== amount * 100) return { ok: false, error: `each amount must be non-zero, at most ${PA_MAX_AMOUNT} either way, in cents` }
+        adjustments.push({ normalType, secondIdentifier, amount, description: s(x?.description).slice(0, 120) || null })
+      }
+      const expectSubTotal = Number(o.expectSubTotal)
+      if (!Number.isFinite(expectSubTotal) || expectSubTotal <= 0) return { ok: false, error: 'expectSubTotal (the stay subtotal after the change) is required' }
+      const et = o.expectTaxes == null ? null : Number(o.expectTaxes)
+      if (et !== null && !(Number.isFinite(et) && et >= 0)) return { ok: false, error: 'expectTaxes must be a number' }
+      return { ok: true, args: { op, reservationId, adjustments, expectSubTotal, expectTaxes: et } }
+    }
     case 'guesty_reservation_create': {
       // A NEW CONFIRMED BOOKING (Jon 2026-12-14 via Carmen: "if you can create the booking yourself, new booking").
       const listingId = s(o.listingId), checkIn = s(o.checkIn), checkOut = s(o.checkOut)
@@ -858,6 +887,30 @@ export function bnCalendarRefusal(days: { date: string; reservationId?: string |
   if (seen.size < want) return `Guesty's calendar answered for ${seen.size} of ${want} nights; not blocked`
   const booked = Array.from(seen.values()).filter(d => d.reservationId || Object.keys(d.blocks || {}).some(k => { const v = (d.blocks as any)[k]; return (v === true || (v && typeof v === 'object')) && BN_RES_KEYS.includes(k.toLowerCase()) })).map(d => String(d.date).slice(0, 10)).sort()
   return booked.length ? `${booked.length} night(s) are booked (first ${booked[0]}); nothing blocked` : null
+}
+
+/** BOOKING LINE FIXES (guesty_price_adjust). Only lines a stay is priced with; taxes are left to Guesty. */
+export type PaAdj = { normalType: string; secondIdentifier: string | null; amount: number; description: string | null }
+export const PA_TYPES = ['AF', 'PRO', 'AFE', 'CF']
+export const PA_MAX = 6
+export const PA_MAX_AMOUNT = 10000
+const cents = (x: number) => Math.round(x * 100) / 100
+/** Plan the change against the live folio: every adjustment must hit exactly one existing line, and the subtotal after
+ *  (current subtotal + the adjustments) must equal expectSubTotal to the cent. Returns the lines before and after. */
+export function paPlan(items: any[], subTotal: number, adj: PaAdj[], expectSubTotal: number):
+  { ok: true; lines: { title: string; normalType: string; secondIdentifier: string | null; before: number; after: number }[]; subTotalAfter: number } | { ok: false; error: string } {
+  const base = (Array.isArray(items) ? items : []).filter(i => !i?.isTax && String(i?.type || '') !== 'TAX')
+  const lines: { title: string; normalType: string; secondIdentifier: string | null; before: number; after: number }[] = []
+  for (const a of adj) {
+    const hits = base.filter(i => String(i?.normalType || '') === a.normalType && (a.normalType !== 'AFE' || String(i?.secondIdentifier || '') === a.secondIdentifier))
+    if (hits.length !== 1) return { ok: false, error: `${a.normalType}${a.secondIdentifier ? ' ' + a.secondIdentifier : ''}: ${hits.length ? 'more than one line' : 'no such line'} on this booking` }
+    if (lines.some(l => l.normalType === a.normalType && l.secondIdentifier === a.secondIdentifier)) return { ok: false, error: 'the same line is adjusted twice' }
+    const before = Number(hits[0].amount) || 0
+    lines.push({ title: String(hits[0].title || a.normalType), normalType: a.normalType, secondIdentifier: a.secondIdentifier, before, after: cents(before + a.amount) })
+  }
+  const subTotalAfter = cents(subTotal + adj.reduce((t, a) => t + a.amount, 0))
+  if (Math.abs(subTotalAfter - expectSubTotal) > 0.005) return { ok: false, error: `the subtotal would be ${subTotalAfter.toFixed(2)}, not the expected ${expectSubTotal.toFixed(2)}; nothing changed` }
+  return { ok: true, lines, subTotalAfter }
 }
 
 /** NEW BOOKINGS (guesty_reservation_create). Nights are checkIn..checkOut-1. */

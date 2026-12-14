@@ -17,13 +17,15 @@
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
 //   guesty_listing_photos_reorder → Guesty PUT /listings/{id} { pictures } = the live picture objects, reordered (order only: never deletes, uploads or edits one); read back after (dry: first 10 before/after)
+//   training_seed → seedStarter: load the role course (new role modules as drafts); dry lists the modules it would add
+//   guesty_price_adjust → Guesty POST /price-adjustments/manual-total-amount: move existing lines of one booking by set amounts (dry: before/after lines)
 //   guesty_reservation_create → Guesty POST /reservations: one confirmed booking on an existing guest, every night free on the live calendar (dry: checks + body, creates nothing)
 //   guesty_listing_create → Guesty POST /listings (active, no channels) + calendar closed to blockUntil (dry: duplicate check + body, creates nothing)
 // Each row is claimed (queued → running) before it runs, so two runs can never take the same row, and it is never
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -48,6 +50,14 @@ async function spContentRefusal(text: string): Promise<Outcome | null> {
 async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team = {}): Promise<Outcome> {
   const by = actorOf(row)
   const db = supabaseAdmin()
+  if (a.op === 'training_seed') {
+    // The course seed (lib/training-modules seedStarter): creates missing lessons, quizzes and modules (role modules as
+    // drafts), adds roles to existing modules, applies exact-match lesson fixes. Never overwrites written text.
+    const { seedStarter, listModules, COURSE } = await import('@/lib/training-modules')
+    if (row.dry) { const mods = await listModules(true); return { status: 'done', result: { dry: true, wouldCreate: COURSE.filter(c => !mods.some(m => m.id === c.id)).map(c => c.id) } } }
+    const r = await seedStarter('agent-ops:' + by)
+    return r.ok ? { status: 'done', result: r } : { status: 'failed', result: { error: r.error } }
+  }
   if (a.op === 'training_sync') {
     // Second check on every stored line: the shared scrubber and the door-code mask must leave it unchanged.
     const texts = [...a.playbooks.flatMap(p => [p.name, p.job, p.body_md]), ...a.results.flatMap(r => [r.question, r.note]), ...a.misses.flatMap(m => [m.what, m.instead]),
@@ -111,6 +121,32 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       up('agent_work_log', work.map(w => ({ ...w, source: 'work-log', updated_at: now })), 'key'),
     ])).filter(Boolean)
     return errs.length ? { status: 'failed', result: { error: errs.join('; ').slice(0, 500), counts, skippedWork } } : { status: 'done', result: { wrote: counts, skippedWork } }
+  }
+  if (a.op === 'guesty_price_adjust') {
+    // Money on a guest's booking (Jon 12-14, David): never standing, never twice, exact subtotal or nothing.
+    const { guestyGet, guestyWrite } = await import('@/lib/guesty')
+    const { data: prior } = await db.from('agent_ops').select('id,status').eq('op', 'guesty_price_adjust').eq('dry', false).neq('id', row.id).eq('args->>reservationId', a.reservationId).in('status', ['running', 'done', 'unknown']).limit(5)
+    if ((prior || []).length) return { status: 'refused', result: { error: 'this booking was already adjusted by row ' + (prior as any[])[0].id + '; read it back before adjusting again' } }
+    const r: any = await guestyGet('/reservations/' + a.reservationId + '?fields=confirmationCode%20status%20money').catch(() => null)
+    if (!r?._id) return { status: 'failed', result: { error: 'could not read the booking from Guesty' } }
+    if (['canceled', 'cancelled', 'declined', 'expired'].indexOf(String(r.status)) >= 0) return { status: 'refused', result: { error: 'booking is ' + r.status } }
+    const m = r.money || {}
+    const plan = paPlan(m.invoiceItems || [], Number(m.subTotalPrice) || 0, a.adjustments, a.expectSubTotal)
+    if (!plan.ok) return { status: 'refused', result: { error: plan.error, confirmationCode: r.confirmationCode } }
+    const was = { subTotal: Number(m.subTotalPrice) || 0, totalTaxes: Number(m.totalTaxes) || 0, balanceDue: Number(m.balanceDue) || 0 }
+    if (row.dry) return { status: 'done', result: { dry: true, confirmationCode: r.confirmationCode, lines: plan.lines, was, subTotalAfter: plan.subTotalAfter, expectTaxes: a.expectTaxes } }
+    if (a.expectTaxes == null) return { status: 'refused', result: { error: 'a live row needs expectTaxes (the taxes after the change), so the read-back can check them' } }
+    for (const x of a.adjustments) if (x.description && noCodes(cleanText(x.description) || "").trim() !== x.description.trim()) return { status: 'refused', result: { error: 'a description has text the guest must not see (a code, phone or email); reword it' } }
+    const body = { reservationId: a.reservationId, priceAdjustments: a.adjustments.map(x => ({ normalType: x.normalType, ...(x.secondIdentifier ? { secondIdentifier: x.secondIdentifier } : {}), amount: x.amount, ...(x.description ? { description: x.description } : {}) })) }
+    await guestyWrite('/price-adjustments/manual-total-amount', body)
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-price-adjust', target: a.reservationId, detail: { lines: plan.lines, via: by } }).catch(() => {})
+    const back: any = await guestyGet('/reservations/' + a.reservationId + '?fields=confirmationCode%20money').catch(() => null)
+    const n = back?.money || {}
+    const now = { subTotal: Number(n.subTotalPrice) || 0, totalTaxes: Number(n.totalTaxes) || 0, balanceDue: Number(n.balanceDue) || 0 }
+    const subOk = Math.abs(now.subTotal - plan.subTotalAfter) < 0.005
+    const taxOk = a.expectTaxes == null || Math.abs(now.totalTaxes - a.expectTaxes) < 0.015
+    const items = (n.invoiceItems || []).map((i: any) => ({ title: i.title, normalType: i.normalType, amount: i.amount }))
+    return { status: subOk && taxOk ? 'done' : 'unknown', result: { confirmationCode: back?.confirmationCode || r.confirmationCode, was, now, lines: plan.lines, items, ...(subOk ? {} : { warning: 'subtotal read back differs from the plan' }), ...(taxOk ? {} : { warning: `taxes read back ${now.totalTaxes.toFixed(2)}, expected ${Number(a.expectTaxes).toFixed(2)}` }) } }
   }
   if (a.op === 'guesty_reservation_create') {
     // New confirmed booking (Jon 12-14 via Carmen). Live calendar must show every night available; never ignoreCalendar.
