@@ -162,9 +162,11 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
         const c = Number(r?.count ?? (Array.isArray(r?.results) ? r.results.length : NaN))
         n = Number.isFinite(c) ? c : null
       } catch { n = null }
-      const { count: mirrored } = await db.from('guesty_reservations').select('id', { count: 'exact', head: true }).eq('listing_id', a.listingId)
+      const { count: mirrored, error: mErr } = await db.from('guesty_reservations').select('id', { count: 'exact', head: true }).eq('listing_id', a.listingId)
+      if (mErr) return { status: 'refused', result: { error: 'could not read the reservation mirror; archive refused' } }
       if (n !== null && (mirrored || 0) > n) n = mirrored || 0
-      const { data: links } = await db.from('app_settings').select('key').like('key', 'oo:%').like('value', `%${a.listingId}%`).limit(5)
+      const { data: links, error: lErr } = await db.from('app_settings').select('key').like('key', 'oo:%').like('value', `%${a.listingId}%`).limit(5)
+      if (lErr || !links) return { status: 'refused', result: { error: 'could not check onboarding links; archive refused' } }
       const why = glArchiveRefusal(l, n, ((links || []) as any[]).map(x => String(x.key)), Date.now())
       if (why) return { status: 'refused', result: { error: why, nickname: l.nickname } }
     } else if (!(Array.isArray(l.tags) && l.tags.includes('onboarding'))) return { status: 'refused', result: { error: 'only listings tagged onboarding can be changed here' } }
