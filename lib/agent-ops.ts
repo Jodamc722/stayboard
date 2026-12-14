@@ -242,8 +242,8 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
           const hit = arr.find(p => String(p?.reference_property_id || '') === a.listingId)
           if (hit) {
             home = { home_id: Number(hit.id), name: hit.name || null, reference_property_id: a.listingId }
-            // the mirror learns the new home now, the same row the full sync writes
-            await db.from('breezeway_properties').upsert({ home_id: Number(hit.id), reference_property_id: a.listingId, name: hit.name || null, status: hit.status || null, updated_at: new Date().toISOString() }, { onConflict: 'home_id' }).then(() => {}, () => {})
+            // the mirror learns the new home now, the same row the full sync writes (live rows only: a dry run writes nothing)
+            if (!row.dry) await db.from('breezeway_properties').upsert({ home_id: Number(hit.id), reference_property_id: a.listingId, name: hit.name || null, status: hit.status || null, updated_at: new Date().toISOString() }, { onConflict: 'home_id' }).then(() => {}, () => {})
           }
           if (arr.length < 100) break
         }
