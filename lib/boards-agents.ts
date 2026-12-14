@@ -264,7 +264,7 @@ export async function handOff(email: string, b: Board, cardId: string, agent: st
   const card = read.card
   if (!card) return { error: 'No such card.', status: 404 }
   let why = ''
-  if (auto) { const r = pickRoute({ prompt: instruction, context: [card.title, card.notes].filter(Boolean).join('\n') }); agent = r.agent; why = r.why }
+  if (auto) { const r = pickRoute({ prompt: instruction, context: [card.title, card.notes].filter(Boolean).join('\n') }); agent = HANDOFF_AGENTS.some(x => x.key === r.agent) ? r.agent : 'eve'; why = r.why }  // never an unknown desk key (Vic)
   // A card from email or Slack is linked by the agent_task column, and every card's agent lines need agent_seen_at:
   // the whole hand-over waits for migration 220.
   if (!read.ready) return { error: MIGRATION_220, status: 503 }
