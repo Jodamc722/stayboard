@@ -148,6 +148,15 @@ async function run(req: NextRequest) {
 
     // A DRAFT FOR EVERY REVIEW STILL WAITING (2026-11-18): written here, right after the sync, so a
     // new review is never opened blank. Bounded by what is left of this run; nothing is posted.
+    // ACTIONS FROM FEEDBACK, ONCE A DAY (Remi 2026-12-14). The board was only rebuilt when someone pressed Rebuild
+    // (last on Aug 4), so new complaints never became work. The 9:26 UTC run (4:26 AM ET) rebuilds it right after
+    // the sync, 21 days by arrival; ?actions=1 forces it. DB only, nothing is posted; a failure is noted, not thrown.
+    let actions: any = null
+    if (now.getUTCHours() === 9 || req.nextUrl.searchParams.get('actions') === '1') {
+      try { const { generateReviewActions } = await import('@/lib/review-actions'); actions = await generateReviewActions() }
+      catch (e: any) { actions = { ok: false, error: String(e?.message || e).slice(0, 160) } }
+    }
+
     let drafts: any = null
     try {
       const left = 270_000 - (Date.now() - startedAt)
@@ -163,9 +172,11 @@ async function run(req: NextRequest) {
       ms: Date.now() - startedAt,
       // The receipt (automation_runs.detail) keeps only scalar keys, so a stalled draft or post
       // step shows up there instead of only in a response body nobody reads.
-      reason: [drafts?.stoppedBy ? 'drafts: ' + drafts.stoppedBy : '', autopost?.stoppedBy ? 'autopost: ' + autopost.stoppedBy : '', drafts?.error ? 'drafts: ' + drafts.error : '', autopost?.error ? 'autopost: ' + autopost.error : ''].filter(Boolean).join(' | ').slice(0, 300) || undefined,
+      reason: [actions && !actions.ok ? 'actions: ' + actions.error : '', drafts?.stoppedBy ? 'drafts: ' + drafts.stoppedBy : '', autopost?.stoppedBy ? 'autopost: ' + autopost.stoppedBy : '', drafts?.error ? 'drafts: ' + drafts.error : '', autopost?.error ? 'autopost: ' + autopost.error : ''].filter(Boolean).join(' | ').slice(0, 300) || undefined,
       drafted: typeof drafts?.drafted === 'number' ? drafts.drafted : undefined,
       drafts,
+      actions,
+      actionsCreated: actions?.ok ? actions.created : undefined,
       autopost,
       staffMentions,
       expectedVsActual,

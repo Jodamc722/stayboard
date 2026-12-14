@@ -714,7 +714,7 @@ export function Reputation({ f, setF, onFocusUnit, tab: tabProp, setTab: setTabP
           { key: 'units', label: 'Units', n: d ? failingN : null },
           { key: 'buildings', label: 'Buildings', n: buildingsN },
           { key: 'all', label: 'All reviews', n: feedCounts && !feedCounts.loading ? feedCounts.total : null },
-          // The action board (last 10 days of complaints turned into jobs, grouped by unit) was its own
+          // The action board (last 3 weeks of complaints turned into jobs, grouped by unit) was its own
           // page until 2026-09-28; /reviews/actions now redirects to this tab.
           ...(actions ? [{ key: 'actions' as const, label: 'Actions' }] : []),
         ]}
