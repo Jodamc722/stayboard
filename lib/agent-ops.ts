@@ -23,7 +23,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, isBotOwn, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -292,9 +292,17 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const msg = await readMessage(a.channel, a.ts, a.threadTs)
     if (!msg) return { status: 'refused', result: { error: 'message not found (give thread_ts for a reply)', name: ch.name } }
     if (!isBotOwn(msg, { userId: me.userId, botId: auth.bot_id ? String(auth.bot_id) : null })) return { status: 'refused', result: { error: 'not a message the Eve bot posted; only the bot\'s own messages can be edited or deleted', name: ch.name } }
+    if (viaStanding) {
+      // Vic 12-14: only a message from a done slack_post row, and only by the agent that posted it.
+      const { data: origRows } = await db.from('agent_ops').select('id,args,result').eq('op', 'slack_post').eq('status', 'done').eq('dry', false).eq('result->>ts', a.ts).limit(5)
+      const orig = ((origRows || []) as any[]).find(r => String(r?.args?.channel || r?.result?.channel || '') === a.channel) || null
+      const own = spOwnRefusal(orig ? { agent: orig.result?.agent ?? orig.args?.agent ?? null } : null, a.agent)
+      if (own) return { status: 'refused', result: { error: own, name: ch.name } }
+      if (a.op === 'slack_delete') { const rep = spDeleteRepliesRefusal(msg); if (rep) return { status: 'refused', result: { error: rep, name: ch.name } } }
+    }
     if (row.dry) return { status: 'done', result: { dry: true, name: ch.name, would: a.op === 'slack_update' ? 'edit' : 'delete', was: String(msg.text || '').slice(0, 300), ...(a.op === 'slack_update' ? { to: a.text.slice(0, 600) } : {}) } }
     const r = a.op === 'slack_update' ? await updateMessage(a.channel, a.ts, a.text, { agent: a.agent }) : await deleteMessage(a.channel, a.ts)
-    return { status: r.ok ? 'done' : 'failed', result: { name: ch.name, ts: a.ts, [a.op === 'slack_update' ? 'edited' : 'deleted']: r.ok, ...(r.ok ? {} : { error: String(r.error || 'failed') }) } }
+    return { status: r.ok ? 'done' : 'failed', result: { name: ch.name, ts: a.ts, agent: a.agent, [a.op === 'slack_update' ? 'edited' : 'deleted']: r.ok, ...(r.ok ? {} : { error: String(r.error || 'failed') }) } }
   }
   if (a.op === 'slack_post') {
     // From the Eve bot, never Jon's account (quiet plan, Jon 12-14). A standing yes means no person sees the row first,
