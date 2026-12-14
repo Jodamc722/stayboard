@@ -24,7 +24,7 @@ import { xlsxCsv } from './xlsx-read'
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
 const STATE = 'mail_review'
 const LOCK = 'mail_review_lock'
-const QUERY = `{deliveredto:${REVIEW_ADDRESS} to:${REVIEW_ADDRESS} cc:${REVIEW_ADDRESS} bcc:${REVIEW_ADDRESS}} newer_than:7d`
+const QUERY = `{deliveredto:${REVIEW_ADDRESS} to:${REVIEW_ADDRESS} cc:${REVIEW_ADDRESS} bcc:${REVIEW_ADDRESS}} newer_than:7d -in:drafts`
 const etDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 
 export async function reviewState(): Promise<ReviewState> { return cleanReviewState(await getSetting<unknown>(STATE, EMPTY_REVIEW_STATE).catch(() => EMPTY_REVIEW_STATE)) }

@@ -52,7 +52,7 @@ export function driveQuery(text: string): string {
 /** Gmail search: messages with a PDF attachment that match the words. */
 export function gmailQuery(text: string): string {
   const words = String(text || '').replace(/["\\]/g, '').split(/\s+/).filter(w => w.length > 1).slice(0, 5)
-  return ['has:attachment', 'filename:pdf', ...words].join(' ')
+  return ['has:attachment', 'filename:pdf', '-in:drafts', ...words].join(' ')
 }
 
 /** A safe file name for the stored copy. */

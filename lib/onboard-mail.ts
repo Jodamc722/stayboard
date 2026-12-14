@@ -33,7 +33,7 @@ import {
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
 const STATE = 'onboard_mail'
 const LOCK = 'onboard_mail_lock'
-const QUERY = `{deliveredto:${ONBOARD_ADDRESS} to:${ONBOARD_ADDRESS} cc:${ONBOARD_ADDRESS} bcc:${ONBOARD_ADDRESS}} newer_than:7d`
+const QUERY = `{deliveredto:${ONBOARD_ADDRESS} to:${ONBOARD_ADDRESS} cc:${ONBOARD_ADDRESS} bcc:${ONBOARD_ADDRESS}} newer_than:7d -in:drafts`
 const MAX_PDF = 10 * 1024 * 1024
 const etDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 

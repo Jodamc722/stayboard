@@ -8,6 +8,7 @@
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 //   guidebook_retag   → lib/guidebook-photo-tags tagPhotos on one book's photos; live replaces sections._photoMeta only (dry: tags, writes nothing)
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
+//   onboard_record_create → one owner-onboarding record for units already in Guesty (dry: checks only); invite to DRAFTS only
 //   bz_task_close → finish stale duplicate Breezeway tasks (still open, later task done), comment first; never delete
 //   guesty_block_nights → Guesty calendar PUT status unavailable over from..to (block only; refused if any night is booked)
 //   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only;
@@ -20,7 +21,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -240,6 +241,47 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: 'agent-op-task', target: String(a.homeId), detail: { taskId: id, name: a.name, via: by, status: r.status } }).catch(() => {})
     if (!id) return { status: r.status >= 500 || !r.status ? 'unknown' : 'failed', result: { httpStatus: r.status, error: String(r.text || '').slice(0, 200) } }
     return { status: 'done', result: { taskId: id, home: (home as any).name, reused: r.reused ? true : undefined } }
+  }
+  if (a.op === 'onboard_record_create') {
+    // Jon 2026-12-14 (Arya): the owner's record, filled from Guesty, every step done but what the owner still owes.
+    const { data: ls } = await db.from('guesty_listings').select('id, nickname, address_full').in('id', a.units.map(u => u.listingId))
+    const byId = new Map(((ls || []) as any[]).map(l => [String(l.id), l]))
+    const missing = a.units.filter(u => !byId.has(u.listingId)).map(u => u.unit)
+    if (missing.length) return { status: 'refused', result: { error: 'not in the Guesty mirror: ' + missing.join(', ') } }
+    // never a second record for the same owner or the same listing
+    const { listRecords, readRecord, createRecord, saveRecord } = await import('@/lib/owner-onboard-server')
+    const clash: string[] = []
+    for (const row0 of await listRecords().catch(() => [])) {
+      if ((row0 as any).archived) continue
+      const r0: any = await readRecord(row0.code).catch(() => null)
+      if (!r0) continue
+      if (String(r0.custom?.ownerEmail || '').toLowerCase() === a.ownerEmail) clash.push(row0.code + ' (same owner email)')
+      const linked = [r0.attach?.listingId, r0.home?.listingId, ...((r0.more || []) as any[]).map(h => h?.listingId)].filter(Boolean)
+      const hit = a.units.filter(u => linked.includes(u.listingId)).map(u => u.unit)
+      if (hit.length) clash.push(row0.code + ' (has ' + hit.join(', ') + ')')
+    }
+    if (clash.length) return { status: 'refused', result: { error: 'already in onboarding: ' + clash.slice(0, 5).join('; ') } }
+    const units = a.units.map(u => ({ unit: u.unit, nickname: String(byId.get(u.listingId)?.nickname || '') }))
+    if (row.dry) return { status: 'done', result: { dry: true, owner: a.ownerName, units, stepsDone: a.stepsDone, paperworkOnly: a.paperworkOnly, draftInvite: a.draftInvite } }
+    const home = (u: typeof a.units[number]) => ({ address: a.address, unit: u.unit, listingId: u.listingId, bedrooms: u.bedrooms, bathrooms: u.bathrooms, guests: u.guests, sqft: u.sqft })
+    const r: any = await createRecord({
+      custom: { ownerName: a.ownerName, ownerEmail: a.ownerEmail, ownerPhone: a.ownerPhone, askHome: !a.paperworkOnly, askSupplies: !a.paperworkOnly, askLinen: !a.paperworkOnly, askPayout: true, paperworkOnly: a.paperworkOnly },
+      attach: { property: a.property, listingId: a.units[0].listingId, unitLabel: a.units[0].unit },
+      home: home(a.units[0]), more: a.units.slice(1).map(home),
+      deal: { liveDate: a.liveDate, fee: a.fee, llc: a.llc, address: a.address, terms: a.terms },
+      teamNotes: a.teamNotes,
+    }, by)
+    r.steps = ocSteps(a.stepsDone, new Date().toISOString().slice(0, 10))
+    const w = await saveRecord(r, by)
+    if (!w.ok) return { status: 'failed', result: { error: 'record made (' + r.code + ') but the steps did not save: ' + (w.error || '') } }
+    let draftId = '', draftError = ''
+    if (a.draftInvite) {
+      const { emailMagicLink } = await import('@/lib/owner-onboard-auth')
+      const d = await emailMagicLink(r, process.env.NEXT_PUBLIC_SITE_URL || 'https://lighthouse-stay.vercel.app', 'invite', 'p', undefined, undefined, { draft: true }).catch((e: any) => ({ ok: false, error: String(e?.message || e), draftId: '' }))
+      draftId = d.draftId || ''; draftError = d.ok ? '' : String(d.error || 'draft failed')
+    }
+    await logAdmin({ email: String(row.approved_by || ''), area: 'owner-onboarding', action: 'agent-op-create', target: r.code, detail: { units: units.length, stepsDone: a.stepsDone, draftId, via: by } }).catch(() => {})
+    return { status: 'done', result: { code: r.code, units, draftId, ...(draftId ? { draftNote: r.auth?.pass ? 'the draft carries a one-time link that stops working 7 days from now' : 'the draft carries the owner\'s setup link: it works until they set a password; the draft sits in Gmail drafts until a person sends it' } : {}), ...(draftError ? { draftError } : {}) } }
   }
   if (a.op === 'bz_task_close') {
     // Close stale duplicates (Jon via Gus 12-14): finished, never deleted. Each one is re-read live first and skipped

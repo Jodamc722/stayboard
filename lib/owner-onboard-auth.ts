@@ -123,7 +123,7 @@ export async function orderEmailPreview(r: OORecord) {
   return { to: to.map(a => ({ name: a.name, email: a.email })), cc, ...orderEmailDefaults(r), steps: ORDER_EMAIL_STEPS, button: 'Review my order list', note: 'Nothing is ordered until you approve the list.', from: gm.name }
 }
 const esc = (s: string) => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c])
-export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite' | 'signin' | 'order' | 'remind', id = 'p', remind?: { kind: RemindKind; n: number }, custom?: { subject?: string; message?: string }): Promise<{ ok: boolean; error?: string }> {
+export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite' | 'signin' | 'order' | 'remind', id = 'p', remind?: { kind: RemindKind; n: number }, custom?: { subject?: string; message?: string }, mode?: { draft?: boolean }): Promise<{ ok: boolean; error?: string; draftId?: string }> {
   const who = account(r, id)
   const to = who?.email || ''
   if (!who || !to) return { ok: false, error: 'There is no email for this owner.' }
@@ -135,8 +135,11 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
   // ONE EMAIL PER STEP FOR THE OWNER (Jon, 2026-12-11: "why are we doubling up on the emails on owner portals"): once
   // the welcome has gone, it already carried the portal steps and the portal link and said a private sign-in email
   // follows. The invite then sends only that private sign-in email, not a second "your portal is ready" email.
-  const welcomed = kind === 'invite' && !r.custom.paperworkOnly && !!r.intro
-  const shared = (kind === 'invite' && !welcomed) || kind === 'order'
+  // DRAFT ONLY (agent op onboard_record_create, Jon 2026-12-14): the invite goes to the owner alone, with their own
+  // setup link, into the sending mailbox's Gmail drafts for a person to read and send. Nothing is sent from here.
+  const draft = !!mode?.draft && kind === 'invite'
+  const welcomed = !draft && kind === 'invite' && !r.custom.paperworkOnly && !!r.intro
+  const shared = !draft && ((kind === 'invite' && !welcomed) || kind === 'order')
   const cc = shared ? (await readOOSettings().catch(() => null))?.teamCc.filter(e => e !== to.toLowerCase()) || [] : []
   const needsPrivate = welcomed || (shared && (kind === 'invite' || !who.auth?.pass))
   // no password yet → their setup link, which always works; a password → a one-time link
@@ -200,6 +203,14 @@ export async function emailMagicLink(r: OORecord, origin: string, kind: 'invite'
     note: copy.note, after: copy.after,
     sign: { name: gm.name, role: gm.role, phone: gm.phone, email: gm.email, photo: gm.photo ? (gm.photo.startsWith('/') ? site + gm.photo : gm.photo) : undefined },
   })
+  if (draft) {
+    const box = (await readOOSettings().catch(() => null))?.replyTo || ''
+    if (!box) return { ok: false, error: 'No sending mailbox in the onboarding settings.' }
+    const subject = paperOnly ? (w.many ? `Set up your payouts for your ${w.n} ${w.place ? w.place + ' ' : ''}homes · Stay Hospitality` : `Set up your payouts for your home${w.where ? ' at ' + w.where : ''} · Stay Hospitality`) : `Your Stay Hospitality owner portal is ready${home ? ' · ' + home : ''}`
+    const { draftGmail } = await import('./gmail-send')
+    const d = await draftGmail({ fromEmail: box, to: [to], subject, html })
+    return d.ok ? { ok: true, draftId: d.draftId } : { ok: false, error: d.error }
+  }
   const res = welcomed ? { ok: true as boolean, error: undefined as string | undefined } : await sendOnboardingMail({ to: [to], cc, subject: kind === 'remind' && remind ? REMIND_SUBJECT[remind.kind] + (home ? ' · ' + home : '') : kind === 'order' ? (String(custom?.subject || '').trim().slice(0, 200) || orderEmailDefaults(r).subject) : kind === 'invite' ? (paperOnly ? (w.many ? `Set up your payouts for your ${w.n} ${w.place ? w.place + ' ' : ''}homes · Stay Hospitality` : `Set up your payouts for your home${w.where ? ' at ' + w.where : ''} · Stay Hospitality`) : `Your Stay Hospitality owner portal is ready${home ? ' · ' + home : ''}`) : 'Your Stay Hospitality sign-in link', html })
   if (res.ok && kind === 'invite') authOf(r, id).invitedAt = new Date().toISOString()
   // the owner's own way in, to the owner alone

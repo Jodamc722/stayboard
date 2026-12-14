@@ -252,7 +252,7 @@ export function rolloverPatch(c: RollCard, today: string): { due_on?: string; du
 // ── Email ───────────────────────────────────────────────────────────────────────────────────────
 /** Starred mail from the last 30 days, or anything labelled TODO. Older stars stay out: years of stars would bury a new board. */
 // Promotions and social are left out: a starred coupon is not a to-do.
-export const GMAIL_QUERY = '(label:todo OR (is:starred newer_than:30d)) -category:promotions -category:social'
+export const GMAIL_QUERY = '(label:todo OR (is:starred newer_than:30d)) -category:promotions -category:social -in:drafts'
 export const threadLink = (threadId: string) => 'https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(threadId)
 export const cleanSubject = (s: unknown) => str(s).replace(/^\s*((re|fwd?|fw)\s*:\s*)+/i, '').replace(/\s+/g, ' ').trim().slice(0, 300) || '(no subject)'
 /** The sender's name, or the address when there is no name. */
