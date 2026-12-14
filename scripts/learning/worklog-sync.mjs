@@ -4,7 +4,8 @@
 // Each line is "Agent | kind | what | link". Prints {"work":[...]} for the op's args, or with --merge <file.json>
 // adds them under that sync file's "standing" (the standing yes covers work rows). Lines the server would refuse
 // (a money amount, phone, email, code-like text, a link inside the text) are left out here and listed on stderr;
-// a link the board may not show is dropped (the line stays, with 0 points). Same line twice = one row.
+// a link the board may not show is dropped (the line stays, with 0 points). Same line twice = one row. In a
+// per-agent file, a line naming another agent is left out.
 // Usage: node scripts/learning/worklog-sync.mjs [YYYY-MM-DD] [--dir /mnt/project-files/learning/work-log] [--merge f.json]
 import { readFileSync, readdirSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -26,6 +27,9 @@ for (const f of files) {
     const p = R.parseWorkLine(line, date)
     if (!p) return
     if (!p.ok) { skipped.push(`${f}:${n + 1} ${p.error}`); return }
+    // An agent's own file holds only that agent's work (Vic 12-14): nobody logs points for someone else.
+    const owner = f.includes(`/${date}/`) ? f.split('/').pop().replace(/\.md$/, '').toLowerCase() : null
+    if (owner && p.row.agent !== owner) { skipped.push(`${f}:${n + 1} names ${p.row.agent}, not ${owner}`); return }
     const bad = R.tsTextRefusal(p.row.what)
     if (bad) { skipped.push(`${f}:${n + 1} ${bad}`); return }
     const key = R.workKey(p.row.agent, date, p.row.what, p.row.link)

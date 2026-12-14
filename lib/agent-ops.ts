@@ -43,6 +43,8 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const hide = await getSetting<any>('brief_hide_people', null).then(v => (Array.isArray(v?.names) ? v.names : [])).catch(() => null)
     const extra = await getSetting<any>('training_private_terms', null).then(v => (Array.isArray(v?.terms) ? v.terms : [])).catch(() => null)
     if (hide === null || extra === null) return { status: 'failed', result: { error: 'could not read the private-terms settings; not written' } }
+    // Work rows show to read_all readers too (Vic 2026-12-14): none are stored until the private terms are set.
+    if (a.work.length && !extra.filter((x: any) => String(x || '').trim()).length) return { status: 'refused', result: { error: 'private terms not set (app_settings training_private_terms); work rows not stored' } }
     const terms = tsPrivateTerms(hide.map(String), extra.map(String))
     const priv = tsPrivateRefusal(texts, terms)
     if (priv) return { status: 'refused', result: { error: priv } }
