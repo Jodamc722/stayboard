@@ -292,7 +292,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const { guestyGet, guestyWrite } = await import('@/lib/guesty')
     type Live = LuLive & { nickname: string; pub: Record<string, any>; amenitiesRead: boolean }
     const read = async (): Promise<Live | null> => {
-      const l: any = await guestyGet('/listings/' + a.listingId + '?fields=' + encodeURIComponent('nickname title publicDescription accommodates amenities tags')).catch(() => null)
+      const l: any = await guestyGet('/listings/' + a.listingId + '?fields=' + encodeURIComponent('nickname title publicDescription accommodates amenities tags address')).catch(() => null)
       if (!l?._id) return null
       let am: string[] | null = null
       if (a.amenitiesAdd.length || a.amenitiesRemove.length) {
@@ -302,7 +302,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       }
       const pub = l.publicDescription || {}
       // Amenity writes replace the whole list, so their base is only ever the amenities API itself, never a fallback (Vic).
-      return { title: String(l.title || ''), sections: Object.fromEntries(LU_SECTIONS.map(k => [k, String(pub[k] || '')])), amenities: am ?? [], amenitiesRead: am !== null, accommodates: typeof l.accommodates === 'number' ? l.accommodates : null, nickname: String(l.nickname || ''), pub: pub && typeof pub === 'object' ? pub : {} }
+      return { title: String(l.title || ''), sections: Object.fromEntries(LU_SECTIONS.map(k => [k, String(pub[k] || '')])), amenities: am ?? [], amenitiesRead: am !== null, accommodates: typeof l.accommodates === 'number' ? l.accommodates : null, nickname: String(l.nickname || ''), pub: pub && typeof pub === 'object' ? pub : {}, address: l.address && typeof l.address === 'object' ? l.address : null }
     }
     const live = await read()
     if (!live) return { status: 'failed', result: { error: 'no such Guesty listing' } }
@@ -319,7 +319,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const { lintCopy, blocks, warns } = await import('@/lib/channel-lint')
     const lint = lintCopy(plan.text as any)
     if (blocks(lint).length) return { status: 'refused', result: { error: 'channel lint: ' + blocks(lint).map(h => h.message).join(' '), nickname: live.nickname } }
-    const diff = plan.changes.map(c => (c.field === 'amenities' || c.field === 'accommodates') ? c : { field: c.field, ...luSnippet(c.before, c.after) })
+    const diff = plan.changes.map(c => (c.field === 'amenities' || c.field === 'accommodates' || c.field === 'unit') ? c : { field: c.field, ...luSnippet(c.before, c.after) })
     const warnings = warns(lint).map(h => h.message)
     if (row.dry) return { status: 'done', result: { dry: true, nickname: live.nickname, diff, ...(warnings.length ? { warnings } : {}) } }
     const body: Record<string, any> = {}
@@ -327,6 +327,8 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const secs = Object.fromEntries(Object.entries(plan.text).filter(([k]) => k !== 'title'))
     if (Object.keys(secs).length) body.publicDescription = luFullPub(live.pub, secs as Record<string, string>)
     if (plan.accommodates !== null) body.accommodates = plan.accommodates
+    // The whole address object as Guesty has it, with only apt and the number in `full` changed (luUnitAddress).
+    if (plan.address) body.address = plan.address
     const wrote: string[] = []
     try {
       if (Object.keys(body).length) { await guestyWrite('/listings/' + a.listingId, body, 'PUT'); wrote.push('listing') }
@@ -345,6 +347,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       const at = new Date().toISOString()
       const upd: Record<string, any> = { last_optimized: at, raw: { ...raw, ...(now ? { title: now.title, publicDescription: { ...(raw.publicDescription || {}), ...now.sections }, accommodates: now.accommodates } : {}), _lastOptimized: at } }
       if (now) { upd.title = now.title; if (now.accommodates !== null) upd.max_occupancy = now.accommodates }
+      if (now && plan.address && now.address) { upd.address_full = String(now.address.full || ''); upd.raw.address = now.address }
       if (now && plan.amenities) { upd.amenities = now.amenities; upd.raw.amenities = now.amenities; upd.amenities_pushed_at = at }
       await db.from('guesty_listings').update(upd).eq('id', a.listingId)
     } catch { /* the mirror is best-effort; the next sync fixes it */ }
