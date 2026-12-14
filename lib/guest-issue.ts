@@ -24,7 +24,7 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { marketOf } from './segments'
 import { dropRepeatedNotes, dropRepeatedHistory, judgeIssue, categoryFor, noSafetyCall, alertTier, guestWaitingNow, type IssueSeverity, type AlertTier } from './guest-issue-judge'
-import { SAFETY_PROMPT, SAFETY_LABEL, isSafetyIncident, parseSafetyVerdict, safetyInput, safetyPrefilter, safetyTitle, type SafetyKind } from './safety-incident'
+import { SAFETY_PROMPT, applySafety, safetyTitle, type SafetyKind } from './safety-incident'
 export { judgeIssue, categoryFor, severityFor } from './guest-issue-judge'
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
@@ -318,24 +318,9 @@ async function askSafety(text: string): Promise<string> {
   return r.ok ? str(textOf(r.data)).trim() : ''
 }
 
-/** Run the safety check on every detection that might be one. Exported for the dry replay (?safetyReplay=1). */
+/** Run the safety check on every detection that might be one (lib/safety-incident.ts applySafety). */
 export async function confirmSafety(found: Detection[], ask: (text: string) => Promise<string> = askSafety): Promise<Detection[]> {
-  let calls = 0
-  const out: Detection[] = []
-  for (const d of found) {
-    const text = safetyInput(d.issues, d.evidence, d.headline)
-    const maybe = !d.noSafety && (d.severity === 'security' || safetyPrefilter(text))
-    if (!maybe || calls >= SAFETY_MAX_PER_RUN) { out.push(d); continue }
-    calls++
-    const v = parseSafetyVerdict(await ask(text).catch(() => ''))
-    if (!v.ok) { out.push({ ...d, judged: (d.judged ? d.judged + '; ' : '') + 'safety check unavailable, word rule kept' }); continue }
-    if (isSafetyIncident(v)) {
-      out.push({ ...d, severity: 'security', quiet: false, safetyKind: v.kind, category: 'Safety / security', judged: `safety: ${SAFETY_LABEL[v.kind as SafetyKind]}, happening now${v.why ? ' (' + v.why + ')' : ''}` })
-    } else if (d.severity === 'security') {
-      out.push({ ...d, severity: 'issue', safetyKind: null, judged: `not a safety incident now${v.why ? ': ' + v.why : ''}` })
-    } else out.push(d)
-  }
-  return out
+  return applySafety(found, ask, SAFETY_MAX_PER_RUN, text => categoryFor(text, { noSafety: true }))
 }
 
 /** The line customer care sees — in the pop-up they must acknowledge, and in Slack. */

@@ -27,13 +27,13 @@ export const SAFETY_PREFILTER_RE = new RegExp([
   // lockout
   String.raw`lock(?:ed)? ?out|can'?t get in|cannot get in|couldn'?t get in|can'?t (?:get|go) inside|code (?:does ?n'?t|won'?t|isn'?t|is not|not) work\w*|door (?:won'?t|will not|does ?n'?t|doesn'?t) open|stuck outside|outside (?:the|my) (?:door|unit|room)`,
   // leak / flood
-  String.raw`leak\w*|flood\w*|water (?:pouring|everywhere|coming|dripping|on the floor|from the ceiling)|burst|overflow\w*|ceiling (?:is )?drip\w*`,
+  String.raw`leak\w*|flood\w*|water (?:is |was )?(?:pouring|everywhere|coming|dripping|gushing|on the floor|from the ceiling)|pouring (?:in|from|through)|burst|overflow\w*|ceiling (?:is )?drip\w*`,
   // fire / smoke / gas / electrical
   String.raw`fire\b|flames?|smok\w*|sparks?|short[- ]?circuit\w*|burning|electrical|electrocut\w*|shock|gas\b|carbon monoxide|\bco\b (?:alarm|detector)|alarm (?:is )?(?:going off|beeping|sounding)`,
   // walk-in
   String.raw`walk(?:ed|s)? in|came in(?:to)?|someone (?:came|walked|entered|opened|is|was) (?:in|into|inside)|(?:entered|opened) (?:our|my|the) (?:door|unit|room|apartment)|another guest|double[- ]?book\w*|without knocking|let (?:themselves|himself|herself) in`,
   // security
-  String.raw`(?:won'?t|will not|does ?n'?t|doesn'?t|can'?t|cannot|not|isn'?t) lock\w*|lock\w* (?:is |are |was )?(?:broken|jammed|not working)|unlocked|deadbolt|latch|break[- ]?in|broke[rn]? in|intrud\w*|stranger|someone (?:at|outside|trying)|tried to (?:open|get in|enter)|burglar\w*|robbed|stolen|theft|police|weapon|gun|assault\w*|threaten\w*|stalk\w*|harass\w*|peephole`,
+  String.raw`(?:won'?t|will not|does ?n'?t|doesn'?t|can'?t|cannot|not|isn'?t) (?:lock|close|latch|shut|secure)\w*|lock\w* (?:is |are |was )?(?:broken|jammed|not working)|unlocked|deadbolt|latch|break[- ]?in|broke[rn]? in|intrud\w*|stranger|someone (?:at|outside|trying)|tried to (?:open|get in|enter)|burglar\w*|robbed|stolen|theft|police|weapon|gun|assault\w*|threaten\w*|stalk\w*|harass\w*|peephole`,
 ].join('|'), 'i')
 
 export function safetyPrefilter(text: string): boolean {
@@ -87,4 +87,31 @@ export function safetyTitle(kind: SafetyKind | null | undefined, where: string):
 /** The text the model reads: the named issues first, then the guest's words or the call summary. Capped. */
 export function safetyInput(issues: string[], evidence: string, headline = ''): string {
   return [issues.filter(Boolean).join(' · '), headline, evidence].map(s => String(s || '').trim()).filter(Boolean).join('\n').slice(0, 2500)
+}
+
+type Judged = { severity: string; issues: string[]; evidence: string; headline: string; judged?: string; quiet?: boolean; category: string; noSafety?: boolean; safetyKind?: SafetyKind | null }
+
+/**
+ * The check over a run's detections. A detection is looked at when its words pass the prefilter, or when the old word
+ * rule already called it security. Confirmed: security, with the kind. Not confirmed: an ordinary issue. Unreadable or
+ * unavailable (no key, budget, error): the word rule's answer stands, so a real incident is never dropped. At most
+ * `max` model calls a run; past that, the word rule stands too.
+ */
+export async function applySafety<T extends Judged>(found: T[], ask: (text: string) => Promise<string>, max = 15, categoryOf: (text: string) => string = () => 'Other'): Promise<T[]> {
+  let calls = 0
+  const out: T[] = []
+  for (const d of found) {
+    const text = safetyInput(d.issues, d.evidence, d.headline)
+    const maybe = !d.noSafety && (d.severity === 'security' || safetyPrefilter(text))
+    if (!maybe || calls >= max) { out.push(d); continue }
+    calls++
+    const v = parseSafetyVerdict(await ask(text).catch(() => ''))
+    if (!v.ok) { out.push({ ...d, judged: (d.judged ? d.judged + '; ' : '') + 'safety check unavailable, word rule kept' }); continue }
+    if (isSafetyIncident(v)) {
+      out.push({ ...d, severity: 'security', quiet: false, safetyKind: v.kind, category: 'Safety/Security Concern', judged: `safety: ${SAFETY_LABEL[v.kind as SafetyKind]}, happening now${v.why ? ' (' + v.why + ')' : ''}` })
+    } else if (d.severity === 'security') {
+      out.push({ ...d, severity: 'issue', safetyKind: null, category: categoryOf(text), judged: `not a safety incident now${v.why ? ': ' + v.why : ''}` })
+    } else out.push(d)
+  }
+  return out
 }

@@ -125,6 +125,11 @@ export const AI_TASKS: AiTask[] = [
     matters: 'A wrong pass lets the wrong person into a unit; a wrong flag costs the desk thirty seconds. It errs toward the flag.' },
   // ASK OR DELEGATE ON A BOARD CARD (Jon, 2026-12-12; lib/board-prompt.ts). The route call runs only when no
   // keyword in the work-type table matched; the answer call is Eve replying to a question typed on a card.
+  // A SAFETY PAGE IS AN INCIDENT HAPPENING NOW (Jon, 2026-12-14; lib/safety-incident.ts). Only on guest issues whose words
+  // pass the safety prefilter: is it injury, lockout, leak, fire, walk-in or security, and is it happening now?
+  { key: 'safety-check', title: 'Guest issue — is it a safety incident now?', group: 'Operations', def: 'haiku', background: true,
+    what: 'Reads a guest issue that mentions a safety word and decides if it is one of injury, lockout, leak, fire, walk-in or security happening now.',
+    matters: 'A wrong no could leave a real emergency as an ordinary issue, so if the check cannot run the old word rule decides. A wrong yes pages customer care for nothing.' },
   { key: 'board-route', title: 'Board card — pick the agent for a job', group: 'Operations', def: 'haiku', background: true,
     what: 'When a job typed on a board card matches no work-type word, picks which agent should take it and says why in a few words.',
     matters: 'A wrong pick costs one tap on Change. A few hundred tokens a call, only on the jobs the word table missed.' },
