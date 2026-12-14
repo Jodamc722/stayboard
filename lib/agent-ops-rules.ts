@@ -545,6 +545,40 @@ export function cleanTs(o: any): { ok: true; args: TsArgs } | { ok: false; error
   return { ok: true, args: out }
 }
 
+/** What a STANDING yes may not do (Vic 2026-12-14): it covers results, misses, the log, the report and NEW rule keys.
+ *  A playbook (an agent's instructions), an edit to an existing rule, or switching a rule off needs a per-row yes. */
+export function tsStandingRefusal(a: TsArgs, existingRuleKeys: Iterable<string>): string | null {
+  if (a.playbooks.length) return 'playbook changes need a per-row approval (approved_by + approval_ref), not the standing yes'
+  const have = new Set(existingRuleKeys)
+  const edited = a.rules.find(r => have.has(r.key))
+  if (edited) return `rule "${edited.key}" already exists; editing a rule needs a per-row approval`
+  if (a.rules.some(r => !r.active)) return 'switching a rule off needs a per-row approval'
+  return null
+}
+/** Private words the learning board may never hold (Vic 2026-12-14: /learning is readable by read_all users).
+ *  Built from app_settings brief_hide_people names (each full name and each part of 3+ letters) plus
+ *  app_settings training_private_terms { terms: [...] }. The words live only in the DB, never in code (public repo). */
+export function tsPrivateTerms(hideNames: string[], extra: string[]): string[] {
+  const out = new Set<string>()
+  for (const n of hideNames) {
+    const full = s(n).toLowerCase().replace(/\s+/g, ' ')
+    if (!full) continue
+    out.add(full)
+    for (const part of full.split(' ')) if (part.length >= 3) out.add(part)
+  }
+  for (const t of extra) { const v = s(t).toLowerCase(); if (v.length >= 3) out.add(v) }
+  return Array.from(out)
+}
+const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** Refusal when any text mentions a private term (whole word; "earn-out" also matches "earn out" and "earnout").
+ *  The message never repeats the term. */
+export function tsPrivateRefusal(texts: string[], terms: string[]): string | null {
+  if (!terms.length) return null
+  const res = terms.map(t => new RegExp('(?<![A-Za-z0-9])' + t.split(/[\s-]+/).map(esc).join('[\\s-]?') + '(?![A-Za-z0-9])', 'i'))
+  const i = texts.findIndex(x => res.some(re => re.test(String(x || ''))))
+  return i < 0 ? null : `line ${i + 1} mentions a private name or term; rewrite it without that and queue again`
+}
+
 /** OPS THAT MAY RUN ON A STANDING YES (Jon, once, on a card; app_settings agent_ops_standing {op: {by, ref}}).
  *  Hard-coded here so a settings edit can never give a Guesty, Slack or Breezeway op a standing approval. */
 export const STANDING_OPS: readonly string[] = ['training_sync']
@@ -557,7 +591,7 @@ export const APPROVAL_REF = /^cmsg_[A-Za-z0-9]{10,}$/
  *  list, lib/access isSuperadmin), a cmsg_ reference to that yes, and room in this run's live budget.
  *  Security 2026-12-11: approved_by is free text, so it is checked, never trusted. A failed check BLOCKS the row. */
 export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) => boolean = () => false, standing: Standing = {}):
-  { run: true } | { run: false; status: 'refused' | 'blocked' | null; reason: string } {
+  { run: true; standing?: { by: string; ref: string } } | { run: false; status: 'refused' | 'blocked' | null; reason: string } {
   if (row.status && row.status !== 'queued') return { run: false, status: null, reason: `status is ${row.status}` }
   if (!(OPS as readonly string[]).includes(row.op)) return { run: false, status: 'refused', reason: `unknown op "${row.op}"` }
   if (row.dry) return { run: true }
@@ -569,7 +603,7 @@ export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) 
   if (!isApprover(who)) return { run: false, status: 'blocked', reason: `approved_by "${who.slice(0, 80)}" is not an approver` }
   if (!APPROVAL_REF.test(s(row.approval_ref))) return { run: false, status: 'blocked', reason: 'live row needs approval_ref = the cmsg_ id of the yes' }
   if (liveSoFar >= MAX_LIVE_PER_RUN) return { run: false, status: null, reason: 'live budget for this run is used; next run' }
-  return { run: true }
+  return st ? { run: true, standing: { by: who, ref: s(row.approval_ref) } } : { run: true }
 }
 
 // SLACK JOIN LIMITS (Security 2026-12-11): never Slack Connect channels, never the GM channel, never channels
