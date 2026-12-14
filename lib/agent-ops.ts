@@ -8,7 +8,8 @@
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 //   guidebook_retag   → lib/guidebook-photo-tags tagPhotos on one book's photos; live replaces sections._photoMeta only (dry: tags, writes nothing)
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
-//   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only (dry: reads it, writes nothing)
+//   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only;
+//                        or active:false alone (archive a new, unlisted, channel-less, never-booked, unlinked listing) (dry: reads it, writes nothing)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
 //   guesty_listing_photos_reorder → Guesty PUT /listings/{id} { pictures } = the live picture objects, reordered (order only: never deletes, uploads or edits one); read back after (dry: first 10 before/after)
@@ -17,7 +18,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -152,7 +153,21 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     const { guestyGet, guestyWrite, mapListing } = await import('@/lib/guesty')
     const l: any = await guestyGet('/listings/' + a.listingId)
     if (!l?._id) return { status: 'failed', result: { error: 'no such Guesty listing' } }
-    if (!(Array.isArray(l.tags) && l.tags.includes('onboarding'))) return { status: 'refused', result: { error: 'only listings tagged onboarding can be changed here' } }
+    if (a.patch.active === false) {
+      // Archive (Jon 2026-12-14): its own guard instead of the onboarding tag; intake-made listings carry no tags.
+      let n: number | null = null
+      try {
+        const f = encodeURIComponent(JSON.stringify([{ field: 'listingId', operator: '$eq', value: a.listingId }]))
+        const r: any = await guestyGet(`/reservations?fields=_id&limit=1&filters=${f}`)
+        const c = Number(r?.count ?? (Array.isArray(r?.results) ? r.results.length : NaN))
+        n = Number.isFinite(c) ? c : null
+      } catch { n = null }
+      const { count: mirrored } = await db.from('guesty_reservations').select('id', { count: 'exact', head: true }).eq('listing_id', a.listingId)
+      if (n !== null && (mirrored || 0) > n) n = mirrored || 0
+      const { data: links } = await db.from('app_settings').select('key').like('key', 'oo:%').like('value', `%${a.listingId}%`).limit(5)
+      const why = glArchiveRefusal(l, n, ((links || []) as any[]).map(x => String(x.key)), Date.now())
+      if (why) return { status: 'refused', result: { error: why, nickname: l.nickname } }
+    } else if (!(Array.isArray(l.tags) && l.tags.includes('onboarding'))) return { status: 'refused', result: { error: 'only listings tagged onboarding can be changed here' } }
     const todo = glPatchMismatch(a.patch, l)
     if (!todo.length) return { status: 'done', result: { unchanged: true, nickname: l.nickname } }
     if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, wouldChange: todo, patch: a.patch } }
@@ -161,7 +176,7 @@ async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
     if (now?._id) await db.from('guesty_listings').upsert([mapListing(now)], { onConflict: 'id' })
     await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch, via: by } }).catch(() => {})
     const still = now?._id ? glPatchMismatch(a.patch, now) : todo
-    return { status: still.length ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), isListed: now?.isListed ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null } }
+    return { status: still.length ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), isListed: now?.isListed ?? null, active: now?.active ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null } }
   }
   if (a.op === 'onboard_link_listing') {
     const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')

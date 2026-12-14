@@ -49,14 +49,30 @@ export function glBody(a: GlArgs) {
     timezone: 'America/New_York', tags: Array.from(new Set(['onboarding', ...a.tags])), active: true, isListed: false }
 }
 /** The fields guesty_listing_set may change on an onboarding listing. Never channels, prices, photos or the calendar. */
-export type GlPatch = { isListed?: boolean; bedrooms?: number; bathrooms?: number; accommodates?: number
+export type GlPatch = { isListed?: boolean; bedrooms?: number; bathrooms?: number; accommodates?: number; active?: false
   address?: { full: string; street: string; apt?: string; city: string; state: string; zipcode: string; country: string } }
 /** Does Guesty's copy now show every patched field? Returns the fields that still differ. */
 export function glPatchMismatch(p: GlPatch, l: any): string[] {
   const out: string[] = []
-  for (const k of ['isListed', 'bedrooms', 'bathrooms', 'accommodates'] as const) if (p[k] !== undefined && l?.[k] !== p[k]) out.push(k)
+  for (const k of ['isListed', 'bedrooms', 'bathrooms', 'accommodates', 'active'] as const) if (p[k] !== undefined && l?.[k] !== p[k]) out.push(k)
   if (p.address && String(l?.address?.street || '') !== p.address.street) out.push('address')
   return out
+}
+/** ARCHIVE A MISTAKEN LISTING (Jon 2026-12-14, "delete them": two intake-made duplicates). guesty_listing_set
+ *  { active: false } and nothing else. Guesty's open API has no listing delete, so this deactivates. Refused unless the
+ *  listing is new (created in the last GL_ARCHIVE_MAX_DAYS days), unlisted, on no channel, has never had a reservation,
+ *  and no onboarding record links it (the real units stay untouched). */
+export const GL_ARCHIVE_MAX_DAYS = 30
+export function glArchiveRefusal(l: any, reservations: number | null, linkedBy: string[], nowMs: number): string | null {
+  const made = Date.parse(String(l?.createdAt || ''))
+  if (!Number.isFinite(made) || (nowMs - made) / 86400000 > GL_ARCHIVE_MAX_DAYS) return `only listings created in the last ${GL_ARCHIVE_MAX_DAYS} days can be archived here`
+  if (l?.isListed === true) return 'listing is listed; it must be unlisted first'
+  const ch = (Array.isArray(l?.integrations) ? l.integrations : []).filter((x: any) => x && (x.platform || x._id))
+  if (ch.length) return `listing is connected to ${ch.length} channel(s); archive refused`
+  if (reservations === null) return 'could not confirm the listing has no reservations; archive refused'
+  if (reservations > 0) return `listing has ${reservations} reservation(s); archive refused`
+  if (linkedBy.length) return 'an onboarding record links this listing; archive refused'
+  return null
 }
 /** guesty_listing_update (Jon 2026-12-13: "optimize it in lighthouse and it should push to Guesty"). A Jon-approved
  *  copy fix on a LIVE listing: title and description sections (set, or find/replace inside them), amenities add or
@@ -383,7 +399,12 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
         if (!/^\d{5}(-\d{4})?$/.test(zipcode)) return { ok: false, error: 'address zipcode must be a US zip' }
         patch.address = { full: `${street}${apt ? ' ' + apt : ''}, ${city}, ${state} ${zipcode}, ${country}`, street, ...(apt ? { apt } : {}), city, state, zipcode, country }
       }
-      if (!Object.keys(patch).length) return { ok: false, error: 'nothing to change: give isListed, bedrooms, bathrooms, accommodates or address' }
+      if (o.active !== undefined) {
+        if (o.active !== false) return { ok: false, error: 'active may only be false (archive); turning a listing on is done by a person' }
+        if (Object.keys(patch).length) return { ok: false, error: 'an archive row changes nothing else; send active:false alone' }
+        patch.active = false
+      }
+      if (!Object.keys(patch).length) return { ok: false, error: 'nothing to change: give isListed, bedrooms, bathrooms, accommodates, address or active:false' }
       return { ok: true, args: { op, listingId, patch } }
     }
     case 'onboard_link_listing': {
