@@ -805,11 +805,27 @@ export function cleanBzClose(o: any): { ok: true; tasks: BzCloseItem[] } | { ok:
 export function bzCloseNote(it: BzCloseItem): string {
   return `Duplicate: done in task ${it.laterTaskId} on ${it.laterDone}. Closed by Lighthouse.`
 }
-/** What to do with one item given the two tasks' normalized statuses: close it, or skip with a reason. */
-export function bzCloseDecision(thisStatus: string | null, laterStatus: string | null): { close: true } | { close: false; why: string } {
-  if (!thisStatus) return { close: false, why: 'task not found' }
-  if (thisStatus !== 'created' && thisStatus !== 'in_progress') return { close: false, why: 'already ' + thisStatus }
-  if (!laterStatus) return { close: false, why: 'later task not found' }
-  if (laterStatus !== 'completed' && laterStatus !== 'approved') return { close: false, why: 'later task is ' + laterStatus + ', not done' }
+/** One task as the close check sees it (the runner fills this from a live Breezeway read). */
+export type BzCloseTask = { status: string; homeId: number | null; dept: string | null; name: string | null; createdAt: string | null
+  finishedAt: string | null; minutes: number; costLines: number; ratePaid: number }
+/** Close only a real duplicate (Vic 12-14): this task still open; the later one done, on the SAME home and department,
+ *  created after this one, finished within a day of laterDone; and this task carries no time, cost or supply lines,
+ *  so finishing it can never put anything on an owner's bill. Anything else is skipped with the reason. */
+export function bzCloseDecision(it: BzCloseItem, me: BzCloseTask | null, later: BzCloseTask | null): { close: true } | { close: false; why: string } {
+  if (!me) return { close: false, why: 'task not found' }
+  if (me.status !== 'created' && me.status !== 'in_progress') return { close: false, why: 'already ' + me.status }
+  if (!later) return { close: false, why: 'later task not found' }
+  if (later.status !== 'completed' && later.status !== 'approved') return { close: false, why: 'later task is ' + later.status + ', not done' }
+  if (me.homeId == null || later.homeId == null || Number(me.homeId) !== Number(later.homeId)) return { close: false, why: 'different home' }
+  if (!me.dept || !later.dept || me.dept !== later.dept) return { close: false, why: 'different department' }
+  const c1 = Date.parse(me.createdAt || ''), c2 = Date.parse(later.createdAt || '')
+  if (!Number.isFinite(c1) || !Number.isFinite(c2) || c2 <= c1) return { close: false, why: 'later task was not created after this one' }
+  const f = Date.parse(later.finishedAt || ''), want = Date.parse(it.laterDone + 'T12:00:00Z')
+  if (!Number.isFinite(f) || Math.abs(f - want) > 36 * 3600 * 1000) return { close: false, why: 'later task finish date does not match ' + it.laterDone }
+  if (me.minutes > 0 || me.costLines > 0 || me.ratePaid > 0) return { close: false, why: 'task has time, cost or supply lines; check by hand' }
   return { close: true }
+}
+/** A comment from an earlier attempt, so a re-run does not post it twice. */
+export function bzHasCloseNote(comments: { body: string }[]): boolean {
+  return comments.some(c => /^Duplicate: done in task \d+/.test(String(c.body || '').trim()))
 }
