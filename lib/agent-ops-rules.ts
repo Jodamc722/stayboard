@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -28,6 +28,7 @@ export type CleanArgs =
   | { op: 'guesty_listing_photos_reorder' } & PrArgs
   | { op: 'training_sync' } & TsArgs
   | { op: 'guesty_block_nights'; listingId: string; from: string; to: string; note: string }
+  | { op: 'guesty_reservation_create'; listingId: string; checkIn: string; checkOut: string; guestId: string | null; guestFromCode: string | null; fareAccommodation: number; fareCleaning: number; source: string }
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
   | { op: 'onboard_record_create' } & OcArgs
 
@@ -502,6 +503,27 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (unit !== 'main' && !/^[a-z0-9]{4,12}$/.test(unit)) return { ok: false, error: "unit must be 'main' or a unit uid" }
       return { ok: true, args: { op, code, listingId, unit, replace: o.replace === true } }
     }
+    case 'guesty_reservation_create': {
+      // A NEW CONFIRMED BOOKING (Jon 2026-12-14 via Carmen: "if you can create the booking yourself, new booking").
+      const listingId = s(o.listingId), checkIn = s(o.checkIn), checkOut = s(o.checkOut)
+      if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
+      if (!YMD.test(checkIn) || !YMD.test(checkOut)) return { ok: false, error: 'checkIn and checkOut must be YYYY-MM-DD' }
+      const nights = rcNights(checkIn, checkOut)
+      if (nights < 1) return { ok: false, error: 'checkOut must be after checkIn' }
+      if (nights > RC_MAX_NIGHTS) return { ok: false, error: `over ${RC_MAX_NIGHTS} nights` }
+      const guestId = s(o.guestId) || null, guestFromCode = s(o.guestFromCode) || null
+      if (!!guestId === !!guestFromCode) return { ok: false, error: 'give exactly one of guestId (24-character Guesty guest id) or guestFromCode (a confirmation code whose guest is reused)' }
+      if (guestId && !/^[a-f0-9]{24}$/.test(guestId)) return { ok: false, error: 'guestId must be a 24-character Guesty id' }
+      if (guestFromCode && !/^[A-Za-z0-9-]{6,30}$/.test(guestFromCode)) return { ok: false, error: 'guestFromCode looks malformed' }
+      const fa = Number(o.fareAccommodation), fc = Number(o.fareCleaning)
+      if (!Number.isFinite(fa) || fa <= 0) return { ok: false, error: 'fareAccommodation (the total for the stay) is required' }
+      if (o.fareCleaning === undefined || o.fareCleaning === null || !Number.isFinite(fc) || fc < 0 || fc > 2000) return { ok: false, error: 'fareCleaning is required (0 for none), at most 2000' }
+      const nightly = fa / nights
+      if (nightly < RC_MIN_NIGHTLY || nightly > RC_MAX_NIGHTLY) return { ok: false, error: `fareAccommodation works out to ${Math.round(nightly)} a night; outside ${RC_MIN_NIGHTLY}-${RC_MAX_NIGHTLY}, check the total` }
+      const source = s(o.source) || 'manual'
+      if (!RC_SOURCES.includes(source)) return { ok: false, error: 'source must be one of ' + RC_SOURCES.join(', ') }
+      return { ok: true, args: { op, listingId, checkIn, checkOut, guestId, guestFromCode, fareAccommodation: Math.round(fa * 100) / 100, fareCleaning: Math.round(fc * 100) / 100, source } }
+    }
     case 'guesty_block_nights': {
       const listingId = s(o.listingId), from = s(o.from), to = s(o.to), note = s(o.note)
       if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
@@ -790,6 +812,27 @@ export function bnCalendarRefusal(days: { date: string; reservationId?: string |
   if (seen.size < want) return `Guesty's calendar answered for ${seen.size} of ${want} nights; not blocked`
   const booked = Array.from(seen.values()).filter(d => d.reservationId || Object.keys(d.blocks || {}).some(k => { const v = (d.blocks as any)[k]; return (v === true || (v && typeof v === 'object')) && BN_RES_KEYS.includes(k.toLowerCase()) })).map(d => String(d.date).slice(0, 10)).sort()
   return booked.length ? `${booked.length} night(s) are booked (first ${booked[0]}); nothing blocked` : null
+}
+
+/** NEW BOOKINGS (guesty_reservation_create). Nights are checkIn..checkOut-1. */
+export const RC_MAX_NIGHTS = 120
+export const RC_MIN_NIGHTLY = 30
+export const RC_MAX_NIGHTLY = 5000
+export const RC_SOURCES: readonly string[] = ['manual', 'direct']
+export const rcNights = (checkIn: string, checkOut: string) => Math.round((Date.parse(checkOut + 'T00:00:00Z') - Date.parse(checkIn + 'T00:00:00Z')) / 86400000)
+/** Every night of the stay must be on Guesty's live calendar and 'available' (not booked, not blocked). */
+export function rcCalendarRefusal(days: { date: string; status: string; reservationId?: string | null }[], checkIn: string, checkOut: string): string | null {
+  const last = new Date(Date.parse(checkOut + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10)
+  const seen = new Map<string, { date: string; status: string; reservationId?: string | null }>()
+  for (const d of days) { const k = String(d?.date || '').slice(0, 10); if (k >= checkIn && k <= last) seen.set(k, d) }
+  const want = rcNights(checkIn, checkOut)
+  if (seen.size < want) return `Guesty's calendar answered for ${seen.size} of ${want} nights; nothing created`
+  const taken = Array.from(seen.values()).filter(d => d.reservationId || String(d.status || '').toLowerCase() !== 'available').map(d => d.date.slice(0, 10)).sort()
+  return taken.length ? `${taken.length} night(s) are not available (first ${taken[0]}); nothing created` : null
+}
+/** The Guesty body: a confirmed booking on an existing guest. Taxes come from the listing's own tax setup (none added here). */
+export function rcBody(a: { listingId: string; checkIn: string; checkOut: string; fareAccommodation: number; fareCleaning: number; source: string }, guestId: string) {
+  return { listingId: a.listingId, checkInDateLocalized: a.checkIn, checkOutDateLocalized: a.checkOut, status: 'confirmed', guestId, source: a.source, money: { fareAccommodation: a.fareAccommodation, fareCleaning: a.fareCleaning } }
 }
 
 /** THE QUIET PLAN'S POSTING RULES, checked on every agent post (Jon 2026-12-14, noise audit). Returns the text to post

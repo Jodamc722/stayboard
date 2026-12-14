@@ -16,12 +16,13 @@
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
 //   guesty_listing_photos_reorder → Guesty PUT /listings/{id} { pictures } = the live picture objects, reordered (order only: never deletes, uploads or edits one); read back after (dry: first 10 before/after)
+//   guesty_reservation_create → Guesty POST /reservations: one confirmed booking on an existing guest, every night free on the live calendar (dry: checks + body, creates nothing)
 //   guesty_listing_create → Guesty POST /listings (active, no channels) + calendar closed to blockUntil (dry: duplicate check + body, creates nothing)
 // Each row is claimed (queued → running) before it runs, so two runs can never take the same row, and it is never
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -95,6 +96,42 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       up('agent_work_log', work.map(w => ({ ...w, source: 'work-log', updated_at: now })), 'key'),
     ])).filter(Boolean)
     return errs.length ? { status: 'failed', result: { error: errs.join('; ').slice(0, 500), counts, skippedWork } } : { status: 'done', result: { wrote: counts, skippedWork } }
+  }
+  if (a.op === 'guesty_reservation_create') {
+    // New confirmed booking (Jon 12-14 via Carmen). Live calendar must show every night available; never ignoreCalendar.
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+    if (a.checkIn < today) return { status: 'refused', result: { error: 'checkIn is in the past' } }
+    const { guestyGet, guestyWrite, getMultiCalendar } = await import('@/lib/guesty')
+    const l: any = await guestyGet('/listings/' + a.listingId + '?fields=nickname%20active').catch(() => null)
+    if (!l?._id) return { status: 'failed', result: { error: 'no such Guesty listing' } }
+    // The guest: given, or the guest on an earlier booking (by confirmation code, from the mirror).
+    let guestId = a.guestId
+    if (!guestId && a.guestFromCode) {
+      const { data: g } = await db.from('guesty_reservations').select('id,raw').eq('confirmation_code', a.guestFromCode).limit(1)
+      guestId = String((g as any)?.[0]?.raw?.guest?._id || '') || null
+      if (!guestId || !/^[a-f0-9]{24}$/.test(guestId)) return { status: 'refused', result: { error: 'no guest found on ' + a.guestFromCode } }
+    }
+    const { data: res, error: rErr } = await db.from('guesty_reservations').select('id,confirmation_code,status,check_in,check_out,raw').eq('listing_id', a.listingId).lt('check_in', a.checkOut).gt('check_out', a.checkIn)
+    if (rErr) return { status: 'refused', result: { error: 'could not read the reservation mirror; nothing created' } }
+    const held = ((res || []) as any[]).filter(r => bnHolds(r.status))
+    // A booking already made for this guest on these dates means this row ran before (never create twice).
+    const same = held.find(r => String(r?.raw?.guest?._id || '') === guestId && String(r.check_in).slice(0, 10) === a.checkIn)
+    if (same) return { status: 'refused', result: { error: 'this guest already has a booking on these dates: ' + String(same.confirmation_code || same.id), nickname: l.nickname } }
+    if (held.length) return { status: 'refused', result: { error: `${held.length} reservation(s) still overlap these nights (${held.map(r => String(r.confirmation_code || r.id)).slice(0, 3).join(', ')}); nothing created`, nickname: l.nickname } }
+    const lastNight = new Date(Date.parse(a.checkOut + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10)
+    const days = await getMultiCalendar([a.listingId], a.checkIn, lastNight)
+    const cr = rcCalendarRefusal(days, a.checkIn, a.checkOut)
+    if (cr) return { status: 'refused', result: { error: cr, nickname: l.nickname } }
+    const body = rcBody(a, guestId as string)
+    const nights = rcNights(a.checkIn, a.checkOut)
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, listingActive: l.active !== false, nights, wouldCreate: body } }
+    const made: any = await guestyWrite('/reservations', body)
+    const id = String(made?._id || made?.id || '')
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-reservation-create', target: a.listingId, detail: { id, checkIn: a.checkIn, checkOut: a.checkOut, via: by } }).catch(() => {})
+    if (!id) return { status: 'unknown', result: { error: 'Guesty answered without a reservation id; check Guesty before queuing again', nickname: l.nickname } }
+    const back: any = await guestyGet('/reservations/' + id + '?fields=confirmationCode%20status%20checkInDateLocalized%20checkOutDateLocalized%20money%20guestId%20source').catch(() => null)
+    const m = back?.money || {}
+    return { status: back?.status === 'confirmed' ? 'done' : 'unknown', result: { id, confirmationCode: back?.confirmationCode || null, status: back?.status || null, nickname: l.nickname, nights, checkIn: back?.checkInDateLocalized || a.checkIn, checkOut: back?.checkOutDateLocalized || a.checkOut, fareAccommodation: m.fareAccommodation ?? null, fareCleaning: m.fareCleaning ?? null, totalTaxes: m.totalTaxes ?? null, hostPayout: m.hostPayout ?? null, totalPaid: m.totalPaid ?? null, guestId: back?.guestId || guestId } }
   }
   if (a.op === 'guesty_block_nights') {
     // Block only (Jon 2026-12-14). Every night must be readable and free of reservations, else nothing is written.
