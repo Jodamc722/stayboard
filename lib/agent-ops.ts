@@ -267,7 +267,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     await guestyWrite('/listings/' + a.listingId, a.patch.active === false ? glArchiveBody() : a.patch, 'PUT')
     const now: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
     if (now?._id) await db.from('guesty_listings').upsert([mapListing(now)], { onConflict: 'id' })
-    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch, via: by } }).catch(() => {})
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch.active === false ? glArchiveBody() : a.patch, via: by } }).catch(() => {})
     const still = now?._id ? glPatchMismatch(a.patch, now) : todo
     return { status: still.length ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), isListed: now?.isListed ?? null, active: now?.active ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null } }
   }
