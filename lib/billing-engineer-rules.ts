@@ -75,6 +75,10 @@ export function houseRule(department: string, name: string, description?: string
   const dept = String(department || '').toLowerCase()
   const n = String(name || '')
   if (isOnboardingCleanName(n)) return { verdict: 'bill', category: 'extra_clean', reason: 'Onboarding clean — billable to the new owner' }
+  // A HOUSEKEEPING task named just "Onboarding" is the new unit's setup clean (Jon, 2026-12-14: "Call it onboarding so we
+  // can track billable tasks": bed setup, strip and laundry, touch-up clean). Housekeeping only: three older maintenance
+  // tasks named "Onboarding" (Sep 1) stay as they were.
+  if (/house|clean/.test(dept) && /^\s*onboarding\s*$/i.test(n)) return { verdict: 'bill', category: 'extra_clean', reason: 'Onboarding (housekeeping) — billable to the new owner' }
   if (isAcFilterName(n)) return { verdict: 'no', category: 'pm', reason: 'A/C filter change — not billed' }
   // Jon, 2026-12-09: "In House is always billed but can vary, learn" — in-house pest control always
   // bills; the price comes from what past jobs were approved at (the price book).
