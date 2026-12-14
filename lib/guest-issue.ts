@@ -24,6 +24,7 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { marketOf } from './segments'
 import { dropRepeatedNotes, dropRepeatedHistory, judgeIssue, categoryFor, noSafetyCall, alertTier, guestWaitingNow, type IssueSeverity, type AlertTier } from './guest-issue-judge'
+import { SAFETY_PROMPT, applySafety, safetyTitle, type SafetyKind } from './safety-incident'
 export { judgeIssue, categoryFor, severityFor } from './guest-issue-judge'
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
@@ -54,6 +55,10 @@ export type Detection = {
   /** The guest is waiting on us now (guestWaitingNow) — with a concrete issue, that reaches Slack. */
   waiting?: boolean
   judged?: string                   // why it was judged the way it was — on the Detected tab
+  /** A welcome or post-checkout call: never a safety matter (noSafetyCall). */
+  noSafety?: boolean
+  /** Which of Jon's six it is, when the safety check confirmed one happening now (lib/safety-incident.ts). */
+  safetyKind?: SafetyKind | null
 }
 
 export const SEV_LABEL: Record<IssueSeverity, string> = {
@@ -119,6 +124,7 @@ async function fromCalls(sinceISO: string, seen: Set<string>): Promise<Detection
       quiet: j.quiet,
       judged: j.why,
       waiting: guestWaitingNow({ kind: 'call', callAt: str(c.call_at), followUp: intel.followUp === true, callKind }),
+      noSafety: noSafetyCall(callKind),
       category: categoryFor(issues.length ? issues.join(' · ') : blob, { noSafety: noSafetyCall(callKind), taught }),
       headline: clean(intel.summary || issues[0], 400),
       issues,
@@ -291,11 +297,37 @@ async function healRepeatedNotes(): Promise<number> {
   return n
 }
 
+// ── THE SAFETY CHECK (Jon, 2026-12-14: "your flag is too sensitive") ─────────────────────────────────────────────
+// Words alone no longer page anyone. A detection whose text passes the wide prefilter (or that the word rule already
+// called security) is read by a short model check against Jon's six: injury, lockout, leak, fire, walk-in, security,
+// happening NOW. Confirmed: security, with the kind in the title. Not confirmed: an ordinary guest issue. When the
+// check cannot run (no key, AI budget, error), the word rule's answer stands, so a real one is never dropped.
+
+const SAFETY_TASK = 'safety-check'
+const SAFETY_MAX_PER_RUN = 15
+
+async function askSafety(text: string): Promise<string> {
+  const key = process.env.ANTHROPIC_API_KEY
+  if (!key) return ''
+  try { const { budgetBlock } = await import('./ai-budget'); if (await budgetBlock(SAFETY_TASK)) return '' } catch { /* budget unknown: go on */ }
+  const { anthropicMessages, textOf } = await import('./anthropic-call')
+  const { modelPairFor } = await import('./ai-models')
+  const { maskCodeNearDigits } = await import('./eve/redact')
+  const { model, fallback } = await modelPairFor(SAFETY_TASK)
+  const r = await anthropicMessages(key, { model, max_tokens: 120, system: SAFETY_PROMPT, messages: [{ role: 'user', content: '<<<\n' + maskCodeNearDigits(text) + '\n>>>' }] }, fallback, SAFETY_TASK)
+  return r.ok ? str(textOf(r.data)).trim() : ''
+}
+
+/** Run the safety check on every detection that might be one (lib/safety-incident.ts applySafety). */
+export async function confirmSafety(found: Detection[], ask: (text: string) => Promise<string> = askSafety): Promise<Detection[]> {
+  return applySafety(found, ask, SAFETY_MAX_PER_RUN, text => categoryFor(text, { noSafety: true }))
+}
+
 /** The line customer care sees — in the pop-up they must acknowledge, and in Slack. */
 export function alertText(d: Detection, glitchId: string | null): { title: string; body: string } {
   const who = [d.guestName || 'A guest', d.unit ? 'at ' + d.unit : ''].filter(Boolean).join(' ')
-  const title = (d.severity === 'security' ? '🚨 Safety/security — ' : 'Guest issue — ')
-    + (d.unit || d.guestName || 'a stay')
+  // The incident type in the title (Jon, 2026-12-14): "🚨 Lockout, Eden 2201".
+  const title = d.severity === 'security' ? safetyTitle(d.safetyKind, d.unit || d.guestName || 'a stay') : 'Guest issue — ' + (d.unit || d.guestName || 'a stay')
   const body = [
     who + (d.channel ? ' (' + d.channel + ')' : '') + ' — ' + (d.kind === 'call' ? 'said this on the phone' : 'wrote this to us') + ':',
     d.headline,
@@ -366,6 +398,7 @@ export async function runGuestIssueWatch(opts: { hours?: number; dryRun?: boolea
     return { ...out, ok: false, error: String(e?.message || e).slice(0, 300) }
   }
   out.found = found.length
+  found = await confirmSafety(found)
   const autoFile = dryRun ? false : await guestIssueAutoFile()
   if (!dryRun) await healRepeatedNotes().catch(() => 0)
 
