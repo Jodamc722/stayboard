@@ -15,8 +15,12 @@
 // the fact and the time, no blame words. At most ONE DM per person per day (claimKey). Mode 'calibration' sends to
 // Jon only (no supervisors) while Hazel tunes it against real days.
 
-export type Thresholds = { idleMin: number; idleGraceMin: number; longX: number; longMinMin: number; longMinClean: number; medianMinMin: number; noClockInMin: number; startH: number; endH: number; staleMin: number }
-export const DEFAULT_THRESHOLDS: Thresholds = { idleMin: 90, idleGraceMin: 45, longX: 2, longMinMin: 45, longMinClean: 60, medianMinMin: 20, noClockInMin: 20, startH: 9, endH: 18, staleMin: 480 }
+// HAZEL'S CALIBRATION (12-14, Dec 12-14: 13 of 18 flags false): staleMin 8 h → 4 h, a timer is also "left running"
+// when it started on an earlier day or the person has started another task since, and a cleaner whose day is only
+// departure cleans starts the idle clock at cleanStartH (11 AM, when cleans can start) if they clocked in earlier.
+// Supervisors who work mostly off Breezeway (hk_kpi_alerts.outsideBreezeway) are never flagged.
+export type Thresholds = { idleMin: number; idleGraceMin: number; longX: number; longMinMin: number; longMinClean: number; medianMinMin: number; noClockInMin: number; startH: number; endH: number; staleMin: number; cleanStartH: number }
+export const DEFAULT_THRESHOLDS: Thresholds = { idleMin: 90, idleGraceMin: 45, longX: 2, longMinMin: 45, longMinClean: 60, medianMinMin: 20, noClockInMin: 20, startH: 9, endH: 18, staleMin: 240, cleanStartH: 11 }
 export type Mode = 'off' | 'calibration' | 'live'
 export type Settings = { mode: Mode; jon: string | null; miami: string | null; broward: string | null; thresholds: Thresholds }
 
@@ -41,7 +45,7 @@ export function recipientsFor(s: Settings, market: string | null): string[] {
 export const inHours = (etMin: number, t: Thresholds) => etMin >= t.startH * 60 && etMin < t.endH * 60
 
 export type PTask = { id: string; kind: string; size: string; unit: string; name: string; started_at: string | null; finished_at: string | null; status?: string | null }
-export type PIn = { name: string; market: string | null; clockIn: string | null; open: boolean; shiftStart: string | null; tasks: PTask[] }
+export type PIn = { name: string; market: string | null; clockIn: string | null; open: boolean; shiftStart: string | null; tasks: PTask[]; outside?: boolean }
 export type Flag = { key: string; person: string; kind: 'idle' | 'long' | 'noclock'; who: string; market: string | null; minutes: number; send: boolean; line: string; usual?: number }
 
 const first = (n: string) => String(n || '').trim().split(/\s+/)[0] || 'Someone'
@@ -68,9 +72,24 @@ export function mediansOf(rows: { kind: string; size: string; minutes: number }[
   return out
 }
 
-/** One person's flags right now. The episode key changes when they start or finish anything, so one DM per episode. */
-export function flagsFor(p: PIn, now: number, medians: Record<string, number>, t: Thresholds = DEFAULT_THRESHOLDS): Flag[] {
-  if (!p.tasks.length) return []
+/** A timer someone left running (Hazel 12-14): open for staleMin (4 h) or more, started before today (ET), or the
+ *  same person started another task after it. It goes in the staff email as "timer left running", never a check-in. */
+export function leftRunning(p: Pick<PIn, 'tasks'>, now: number, dayStartMs: number | null, t: Thresholds = DEFAULT_THRESHOLDS): PTask[] {
+  const ms = (x: string | null) => (x ? Date.parse(x) : NaN)
+  return p.tasks.filter(x => {
+    if (!running(x)) return false
+    const st = ms(x.started_at)
+    if (!Number.isFinite(st)) return false
+    if ((now - st) / 60000 >= t.staleMin) return true
+    if (dayStartMs != null && st < dayStartMs) return true
+    return p.tasks.some(o => o.id !== x.id && Number.isFinite(ms(o.started_at)) && ms(o.started_at) > st)
+  })
+}
+
+/** One person's flags right now. The episode key changes when they start or finish anything, so one DM per episode.
+ *  dayStartMs = today's ET midnight (for timers carried over from an earlier day and the 11 AM clean start). */
+export function flagsFor(p: PIn, now: number, medians: Record<string, number>, t: Thresholds = DEFAULT_THRESHOLDS, dayStartMs: number | null = null): Flag[] {
+  if (!p.tasks.length || p.outside) return []
   const out: Flag[] = []
   const who = first(p.name), mk = p.market ? ' (' + p.market + ')' : '', person = p.name.trim().toLowerCase()
   const doneN = p.tasks.filter(done).length
@@ -79,12 +98,16 @@ export function flagsFor(p: PIn, now: number, medians: Record<string, number>, t
   // STALE TASKS ARE LEFT OUT (Jon 2026-12-13, Slack noise audit: a deep clean open 24 h and a glitch open 27 h were
   // flagged as people running long). A task started over staleMin (8 h) ago and never finished is a task someone
   // forgot to close, not a person to check in on: it is neither "running long" nor activity that hides an idle stretch.
-  const stale = (x: PTask) => running(x) && Number.isFinite(ms(x.started_at)) && (now - ms(x.started_at)) / 60000 >= t.staleMin
+  const left = new Set(leftRunning(p, now, dayStartMs, t).map(x => x.id))
+  const stale = (x: PTask) => left.has(x.id)
   const live = (x: PTask) => running(x) && !stale(x)
+  // Departure cleans can't start before 11 AM: for a cleans-only day the idle clock starts at the later of clock-in and 11.
+  const cleansOnly = p.tasks.every(x => x.kind === 'clean')
+  const from = p.clockIn ? Math.max(ms(p.clockIn), cleansOnly && dayStartMs != null ? dayStartMs + t.cleanStartH * 3600000 : -Infinity) : NaN
   if (p.open && p.clockIn) {
     // idle: nothing started or finished since max(clock-in, last start/finish), and nothing running
-    if (!p.tasks.some(live) && p.tasks.some(x => !done(x) && !stale(x)) && (now - ms(p.clockIn)) / 60000 >= t.idleGraceMin) {
-      const marks = [ms(p.clockIn), ...p.tasks.filter(x => !stale(x)).flatMap(x => [ms(x.started_at), ms(x.finished_at)])].filter(Number.isFinite).filter(x => x <= now)
+    if (!p.tasks.some(live) && p.tasks.some(x => !done(x) && !stale(x)) && (now - from) / 60000 >= t.idleGraceMin) {
+      const marks = [from, ...p.tasks.filter(x => !stale(x)).flatMap(x => [ms(x.started_at), ms(x.finished_at)])].filter(Number.isFinite).filter(x => x <= now)
       const last = Math.max(...marks)
       const mins = (now - last) / 60000
       if (Number.isFinite(last) && mins >= t.idleMin) out.push({
