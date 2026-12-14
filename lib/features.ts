@@ -432,7 +432,9 @@ export function isOpenPath(path: string): boolean {
 // '/projects' (2026-11-06) and '/leadership' (2026-11-25): redirects to the board at /tasks, which gates itself.
 // '/private' (2026-12-11): Jon's private tab. Deliberately NOT a feature key, so no role, per-person setting or API key can
 // grant it; the page and its API check the owner email themselves (like /users checks admin).
-export const UNGATED_PAGES = ['/', '/users', '/private', '/stay-window', '/welcome/password', '/doorcode', '/front-desk', '/projects', '/leadership', '/account']
+// '/timecards' (2026-12-14): the daily time card review. Its API lets in only an admin or a market's manager (by login
+// email in app_settings timecard_review), so it needs no role setting; managers reach it from the morning email link.
+export const UNGATED_PAGES = ['/', '/users', '/private', '/stay-window', '/welcome/password', '/doorcode', '/front-desk', '/projects', '/leadership', '/account', '/timecards']
 
 // ---- Permission LEVELS (2026-08-04). Each DB role (app_roles) assigns one level per feature. ----
 // off  = hidden + middleware-blocked (like the old toggle-off)
