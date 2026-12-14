@@ -29,6 +29,9 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 45
 
 const BASE = process.env.GUESTY_BASE_URL || 'https://open-api.guesty.com/v1'
+const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
+/** The desk row is readable by read_all users (Vic 2026-12-14): a first name from the email, never the email. */
+const firstName = (email: string) => { const w = String(email || '').split('@')[0].split(/[._-]/)[0]; return w ? w[0].toUpperCase() + w.slice(1).toLowerCase() : 'A teammate' }
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v)).trim()
 
 async function guesty(path: string, method: 'POST' | 'PUT', body: any) {
@@ -235,8 +238,8 @@ rules: short lines, one per rule.`
       if (!asked?.at) {
         const at = new Date().toISOString()
         const nick = str(cur.data?.nickname) || 'a new unit'
-        const desk = await sb.from('agent_desk_tasks').insert({ title: `Create ${nick} in Guesty?`.slice(0, 200), detail: `${me || 'A teammate'} asked to create this listing. It is created unlisted with the calendar closed; press Push on the New unit page to create it.`,
-          agent: 'sales', state: 'needs', area: 'onboarding', priority: 'now', link: req.nextUrl.origin.replace(/^http:/, 'https:') + '/buildings/new' })
+        const desk = await sb.from('agent_desk_tasks').insert({ title: `Create ${nick} in Guesty?`.slice(0, 200), detail: `${firstName(me)} asked to create this listing. It is created unlisted with the calendar closed; press Push on the New unit page to create it.`,
+          agent: 'sales', state: 'needs', area: 'onboarding', priority: 'now', link: APP_URL + '/buildings/new' })
         if (desk.error) return NextResponse.json({ error: 'Could not send the request to Jon: ' + desk.error.message }, { status: 500 })
         await sb.from('unit_intake').update({ data: { ...(cur.data || {}), pushRequest: { by: me, at } }, updated_at: at }).eq('id', id)
       }
