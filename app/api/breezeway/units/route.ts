@@ -7,30 +7,13 @@
 import { NextResponse } from 'next/server'
 import { requireVrUser } from '@/lib/vr-gate'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { breezewayConfigured, bzApi } from '@/lib/breezeway'
+import { breezewayConfigured } from '@/lib/breezeway'
+import { refreshBreezewayProperties } from '@/lib/breezeway-properties'
 import { buildingOf } from '@/lib/segments'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
-const asArray = (d: any): any[] => Array.isArray(d?.results) ? d.results : Array.isArray(d) ? d : Array.isArray(d?.data) ? d.data : []
-
-async function refresh(db: ReturnType<typeof supabaseAdmin>) {
-  const all: any[] = []
-  for (let page = 1; page <= 20; page++) {
-    const r = await bzApi(`/property?limit=100&page=${page}`)
-    if (!r.ok) return
-    const arr = asArray(r.data)
-    all.push(...arr)
-    const total = r.data?.total_results ?? r.data?.total ?? null
-    if (arr.length < 100 || (total && all.length >= total)) break
-  }
-  const rows = all.filter(p => p?.id != null).map(p => ({
-    home_id: Number(p.id), reference_property_id: p?.reference_property_id != null ? String(p.reference_property_id) : null,
-    name: p?.name || null, status: p?.status || null, updated_at: new Date().toISOString(),
-  }))
-  if (rows.length) await db.from('breezeway_properties').upsert(rows, { onConflict: 'home_id' })
-}
 
 export async function GET() {
   const gate = await requireVrUser()
@@ -40,7 +23,7 @@ export async function GET() {
   let { data: props } = await read()
   const newest = Math.max(0, ...(props || []).map((p: any) => Date.parse(p.updated_at) || 0))
   if (breezewayConfigured() && (!props?.length || Date.now() - newest > 12 * 3600_000)) {
-    try { await refresh(db); props = (await read()).data } catch { /* serve what we have */ }
+    try { await refreshBreezewayProperties(); props = (await read()).data } catch { /* serve what we have; the cron's receipt shows the failure */ }
   }
   const { data: gl } = await db.from('guesty_listings').select('id,nickname,title,building,status').limit(5000)
   const byId = new Map<string, any>((gl || []).map((l: any) => [String(l.id), l]))

@@ -8,6 +8,7 @@ import { bustBoards } from '@/lib/bust'
 import { withRouteReceipt, withReceipt as receipted } from '@/lib/automation-runs'
 import { assignVendorTasks } from '@/lib/vendor-assign'
 import { syncGarden } from '@/lib/garden/sync'
+import { refreshBreezewayProperties } from '@/lib/breezeway-properties'
 import { requireCron, tooSoon } from '@/lib/cron-auth'
 
 export const dynamic = 'force-dynamic'
@@ -54,6 +55,16 @@ async function run(req: NextRequest) {
     // read in between does not keep "Unassigned" for the length of its cache.
     bustBoards()
   }
+  // THE PROPERTY MIRROR (Dana/Hank 12-11): every 6 hours, with its own receipt, so new Breezeway homes reach the
+  // picker and the FAQ joins without waiting for someone to open the add-task picker.
+  let properties: any = outOfTime
+  if (left() > MIN_STEP_MS) {
+    properties = null
+    try {
+      properties = (await tooSoon('breezeway-properties', 360))
+        || await receipted('breezeway-properties', () => refreshBreezewayProperties(), r => ({ itemCount: r.count, detail: { pages: r.pages } }))
+    } catch (e) { properties = { error: String((e as any)?.message || e).slice(0, 120) } }
+  }
   // THE GARDEN HOTEL rides this line (Jon, 2026-09-28: a separate business on Cloudbeds; see
   // lib/garden). Its own tables, its own ledger; not connected is a quiet no-op, never an error here.
   let garden: any = outOfTime
@@ -81,7 +92,7 @@ async function run(req: NextRequest) {
   // is following that task. Best effort - a comment failure must never fail the task mirror.
   let comments: any = null
   try { comments = await syncBreezewayComments(120, { deadline }) } catch (e) { comments = { error: String((e as any)?.message || e).slice(0, 120) } }
-  return NextResponse.json({ ranAt: new Date().toISOString(), ...result, comments, alert, vendors, garden, ms: Date.now() - started })
+  return NextResponse.json({ ranAt: new Date().toISOString(), ...result, comments, alert, vendors, properties, garden, ms: Date.now() - started })
 }
 
 const withReceipt = withRouteReceipt<NextRequest>('breezeway-tasks', run)
