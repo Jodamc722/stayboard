@@ -819,8 +819,9 @@ export function spLint(raw: string): { ok: true; text: string; agent: string } |
  *  need a row with Jon's own cmsg_ yes. */
 export const SP_EVERYBODY = 'C01MURXK2QL'
 export const SP_NEVER_NAMES: readonly string[] = ['vr-gm']
+export const SP_NEVER_IDS: readonly string[] = ['C04JB4FG6JD']
 export function spWhereRefusal(ch: { id?: string; name?: string; is_ext_shared?: boolean; is_shared?: boolean; is_org_shared?: boolean; is_pending_ext_shared?: boolean }, viaStanding: boolean): string | null {
-  if (SP_NEVER_NAMES.includes(s(ch.name).toLowerCase())) return `#${s(ch.name)} is never posted to by agents`
+  if (SP_NEVER_NAMES.includes(s(ch.name).toLowerCase()) || SP_NEVER_IDS.includes(s(ch.id))) return `#${s(ch.name)} is never posted to by agents`
   if (!viaStanding) return null
   if (ch.is_ext_shared || ch.is_shared || ch.is_org_shared || ch.is_pending_ext_shared) return 'a shared or Slack Connect channel needs a row with Jon\'s own yes (approved_by + cmsg_ ref)'
   if (s(ch.id) === SP_EVERYBODY) return '#everybody needs a row with Jon\'s own yes (approved_by + cmsg_ ref)'
