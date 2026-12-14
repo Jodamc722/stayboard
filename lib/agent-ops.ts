@@ -17,16 +17,41 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
+import { getSetting } from '@/lib/app-settings'
 
 type Outcome = { status: 'done' | 'failed' | 'unknown' | 'refused'; result: Record<string, any> }
 
 async function runOne(row: OpRow, a: CleanArgs): Promise<Outcome> {
   const by = actorOf(row)
   const db = supabaseAdmin()
+  if (a.op === 'training_sync') {
+    // Second check on every stored line: the shared scrubber and the door-code mask must leave it unchanged.
+    const texts = [...a.playbooks.flatMap(p => [p.name, p.job, p.body_md]), ...a.results.flatMap(r => [r.question, r.note]), ...a.misses.flatMap(m => [m.what, m.instead]),
+      ...a.rules.flatMap(r => [r.rule, r.source_text]), ...a.log.map(l => l.line), ...(a.report ? [a.report.summary, a.report.body_md] : [])].filter(Boolean)
+    const bad = texts.find(t => !replyTextOk(t, noCodes(cleanText(t) || '')))
+    if (bad) return { status: 'refused', result: { error: 'a line contains something the redactors mask (a code, phone or address); fix it and queue again', line: bad.slice(0, 80).replace(/\d/g, '•') } }
+    const counts = { playbooks: a.playbooks.length, results: a.results.length, misses: a.misses.length, rules: a.rules.length, log: a.log.length, report: a.report ? 1 : 0 }
+    if (row.dry) return { status: 'done', result: { dry: true, wouldWrite: counts } }
+    const now = new Date().toISOString()
+    const up = async (table: string, rows: any[], onConflict: string) => {
+      if (!rows.length) return null
+      const { error } = await db.from(table).upsert(rows, { onConflict })
+      return error ? `${table}: ${error.message}` : null
+    }
+    const errs = (await Promise.all([
+      up('agent_playbooks', a.playbooks.map(p => ({ ...p, updated_at: now, updated_by: by })), 'agent'),
+      up('agent_test_results', a.results.map(r => ({ ...r, graded_at: now })), 'week,agent,q_no'),
+      up('agent_misses', a.misses.map(m => ({ ...m, updated_at: now })), 'key'),
+      up('agent_rules', a.rules.map(r => ({ ...r, updated_at: now })), 'key'),
+      up('trainer_log', a.log.map(l => ({ ...l, updated_at: now })), 'day'),
+      up('trainer_reports', a.report ? [{ ...a.report, updated_at: now }] : [], 'week'),
+    ])).filter(Boolean)
+    return errs.length ? { status: 'failed', result: { error: errs.join('; ').slice(0, 500), counts } } : { status: 'done', result: { wrote: counts } }
+  }
   if (a.op === 'review_reply') {
     const { data: rv } = await db.from('guesty_reviews').select('id,has_reply,rating,channel,listing_id').eq('id', a.reviewId).maybeSingle()
     if (!rv) return { status: 'failed', result: { error: 'no such review' } }
@@ -336,8 +361,10 @@ export async function runAgentOps(): Promise<{ ok: boolean; taken: number; ran: 
   const { data, error } = await db.from('agent_ops').select('id,op,args,dry,approved_by,approval_ref,status').eq('status', 'queued').order('id', { ascending: true }).limit(MAX_PER_RUN)
   if (error) return { ok: false, taken: 0, ran: 0, refused: 0, errors: [error.message] }
   let live = 0, ran = 0, refused = 0
+  // Standing yeses (Jon, once, on a card): only STANDING_OPS can use them (lib/agent-ops-rules).
+  const standing = await getSetting<Standing>('agent_ops_standing', {}).catch(() => ({} as Standing))
   for (const row of (data || []) as OpRow[]) {
-    const may = mayRun(row, live, isSuperadmin)
+    const may = mayRun(row, live, isSuperadmin, standing || {})
     if (!may.run) {
       if (may.status) {
         await db.from('agent_ops').update({ status: may.status, result: { error: may.reason }, ran_at: new Date().toISOString() }).eq('id', row.id).eq('status', 'queued')
