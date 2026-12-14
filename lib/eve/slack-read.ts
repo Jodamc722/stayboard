@@ -17,6 +17,7 @@
 import 'server-only'
 import { botToken, getDirectory, inviteHint } from '@/lib/slack'
 import { lc } from './ctx'
+import { clip, keepSubtype, ROOT_CAP } from './thread-context'
 
 const API = 'https://slack.com/api/'
 
@@ -40,6 +41,7 @@ export type SlackMsg = {
   who: string; text: string; at: string
   threadTs?: string | null; replies?: number
   permalink?: string
+  truncated?: boolean
 }
 
 /** Slack renders <@U123> and <#C123|name>; raw ids are unreadable to a model AND to a person. */
@@ -106,15 +108,20 @@ export async function channelHistory(nameOrId: string, opts?: { days?: number; l
       : j.error === 'missing_scope' ? ' The install predates the read scopes — reconnect Slack from /command.' : ''
     return { error: `Slack: ${j.error}.${hint}`, channel: '#' + ch.name }
   }
+  // LONGER READS (Eve audit 2026-12-14): 1,500 each here (60 posts x 4,000 would swamp the answer); a cut one
+  // says truncated: true, and threadReplies on it gives the whole root.
   const msgs: SlackMsg[] = (j.messages || [])
-    .filter((x: any) => x?.type === 'message' && !x.subtype)
-    .map((x: any) => ({
-      channel: '#' + ch.name, channelId: ch.id, ts: x.ts,
-      who: m.users[x.user] || x.username || x.bot_id || 'unknown',
-      text: humanise(x.text, m.users, m.channels).slice(0, 900),
-      at: new Date(Number(x.ts) * 1000).toISOString(),
-      threadTs: x.thread_ts || null, replies: x.reply_count || 0,
-    }))
+    .filter((x: any) => x?.type === 'message' && keepSubtype(x.subtype))
+    .map((x: any) => {
+      const c = clip(humanise(x.text, m.users, m.channels), 1500)
+      return {
+        channel: '#' + ch.name, channelId: ch.id, ts: x.ts,
+        who: m.users[x.user] || x.username || x.bot_id || 'unknown',
+        text: c.text, ...(c.truncated ? { truncated: true } : {}),
+        at: new Date(Number(x.ts) * 1000).toISOString(),
+        threadTs: x.thread_ts || null, replies: x.reply_count || 0,
+      }
+    })
     .filter((x: SlackMsg) => x.text)
   msgs.reverse()
   return { channel: '#' + ch.name, window_days: days, count: msgs.length, truncated: (j.messages || []).length >= limit, messages: msgs }
@@ -127,11 +134,15 @@ export async function threadReplies(nameOrId: string, threadTs: string): Promise
   if (!ch) return { error: `No channel matching "${nameOrId}".` }
   const j = await slackGet('conversations.replies', { channel: ch.id, ts: String(threadTs), limit: '100' })
   if (!j.ok) return { error: `Slack: ${j.error}`, channel: '#' + ch.name }
-  const msgs = (j.messages || []).map((x: any) => ({
-    who: m.users[x.user] || x.username || 'unknown',
-    text: humanise(x.text, m.users, m.channels).slice(0, 900),
-    at: new Date(Number(x.ts) * 1000).toISOString(),
-  })).filter((x: any) => x.text)
+  // The first message is the root: ROOT_CAP. Replies: 1,500. A cut message says truncated: true.
+  const msgs = (j.messages || []).map((x: any, i: number) => {
+    const c = clip(humanise(x.text, m.users, m.channels), i === 0 ? ROOT_CAP : 1500)
+    return {
+      who: m.users[x.user] || x.username || 'unknown',
+      text: c.text, ...(c.truncated ? { truncated: true } : {}),
+      at: new Date(Number(x.ts) * 1000).toISOString(),
+    }
+  }).filter((x: any) => x.text)
   return { channel: '#' + ch.name, thread_ts: threadTs, count: msgs.length, messages: msgs }
 }
 
