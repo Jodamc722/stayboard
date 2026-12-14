@@ -247,6 +247,18 @@ export function luUnitAddress(addr: Record<string, any> | null | undefined, unit
       return { ok: true, address: { ...addr, apt: '', full: next }, before: full, after: next }
     }
   }
+  // REMOVE when Guesty wrote the street short and the unit with a marker (Salato 303 12-14: street "305 Briny Avenue",
+  // full "305 Briny Ave #303, …", apt "Unit 303"): strip only an explicit "#303" / "Unit 303" / "Apt 3B" ending of
+  // the first part of `full`. Nothing else in the line moves.
+  if (n !== 1 && unit === '') {
+    const c = full.indexOf(','), head = c > 0 ? full.slice(0, c) : ''
+    // the street as Guesty shortened it: same words in order, each one the start of the street's word ("Ave" for "Avenue")
+    const sw = street.toLowerCase().split(/\s+/)
+    const isStreet = (t: string) => { const w = t.toLowerCase().replace(/\./g, '').split(/\s+/); return w.length === sw.length && w.every((x, i) => !!x && sw[i].startsWith(x)) }
+    const m = /^(.*\S)\s+(?:#\s?|(?:unit|apt|apartment|suite|ste)\.?\s+#?)[A-Za-z0-9-]{1,10}$/i.exec(head)
+    if (m && isStreet(m[1])) { const next = m[1] + full.slice(c); return { ok: true, address: { ...addr, apt: '', full: next }, before: full, after: next } }
+    if (old && isStreet(head)) return { ok: true, address: { ...addr, apt: '' }, before: full, after: full }
+  }
   if (n !== 1) return { ok: false, error: `the full address is not "${street}${old ? ' ' + old : ''}, …" exactly once; fix it by hand` }
   const next = full.replace(find, at(unit))
   return { ok: true, address: { ...addr, apt: unit, full: next }, before: full, after: next }
