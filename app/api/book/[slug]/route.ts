@@ -6,7 +6,8 @@ import { readBooking, openSlots, createBookingEvent, rateCheck, publicType, BOOK
 import { setSetting } from '@/lib/app-settings'
 import { readRecord, saveRecord } from '@/lib/owner-onboard-server'
 import { sendGmail } from '@/lib/gmail-send'
-import { bookedSubject, bookedHtml, cleanPhone, phoneLine } from '@/lib/booking-rules'
+import { bookedSubject, bookedHtml, cleanPhone, icsFor, phoneEnds, phoneLine } from '@/lib/booking-rules'
+import { eastern } from '@/lib/owner-onboard-calendar'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest, { params }: { params: { slug: string
   if (!t) return NextResponse.json({ ok: false, error: 'This booking link is not open.' }, { status: 404 })
   const code = String(req.nextUrl.searchParams.get('o') || '')
   const r = CODE.test(code) ? await readRecord(code).catch(() => null) : null
-  const owner = r && !r.archived ? { name: String(r.custom.ownerName || ''), hasEmail: /@/.test(String(r.custom.ownerEmail || '')), booked: params.slug === 'onboarding-call' && r.call?.at ? r.call.at : '' } : null
+  const owner = r && !r.archived ? { name: String(r.custom.ownerName || ''), hasEmail: /@/.test(String(r.custom.ownerEmail || '')), phoneEnds: phoneEnds(r.custom.ownerPhone), booked: params.slug === 'onboarding-call' && r.call?.at ? r.call.at : '' } : null
   const s = await openSlots(t)
   return NextResponse.json({ ok: true, type: publicType(t), owner, days: s.days, ...(s.ok ? {} : { calendarDown: true }) })
 }
@@ -42,10 +43,15 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return NextResponse.json({ ok: false, error: 'Add an email we can send the invitation to.' }, { status: 400 })
   // A PHONE CALL NEEDS A NUMBER WE CAN DIAL (Jon, 2026-12-14). Other types keep the phone optional, but a number typed
   // there is still cleaned when it can be.
-  const typedPhone = String(b?.phone || '').trim().slice(0, 40)
+  // The number on the owner's onboarding page fills a blank field (Jon, 2026-12-14: "pull it from onboarding page"), like the email.
+  const typedPhone = (String(b?.phone || '').trim() || (owner ? String(owner.custom.ownerPhone || '').trim() : '')).slice(0, 40)
   const goodPhone = cleanPhone(typedPhone)
   if (t.where === 'phone' && !goodPhone) return NextResponse.json({ ok: false, error: typedPhone ? 'That phone number doesn\'t look right. Please check the area code and number.' : 'Add the phone number we should call.', field: 'phone' }, { status: 400 })
   const phone = goodPhone || typedPhone
+  // A NUMBER FROM FILE IS NEVER SHOWN IN FULL to whoever holds the link (Vic, PR 359): the page, the response, the .ics
+  // and the guest's invitation say "the number ending 0123". The full number goes only in Jon's own booking email.
+  const fromFile = !String(b?.phone || '').trim() && !!owner && !!phone
+  const shown = fromFile ? 'the number ending ' + phoneEnds(phone) : phone
   const ip = String(req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'unknown'
   const why = rateCheck(st, ip)
   if (why) return NextResponse.json({ ok: false, error: why }, { status: 429 })
@@ -55,7 +61,7 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
   if (!s.days[0]?.times.some(x => x.time === time)) return NextResponse.json({ ok: false, error: 'That time was just taken. Please pick another.', taken: true }, { status: 409 })
   const isCall = t.slug === 'onboarding-call'
   const place = owner ? [owner.home?.address, owner.home?.unit ? 'Unit ' + owner.home.unit : ''].filter(Boolean).join(', ') : ''
-  const ev = await createBookingEvent(t, { day, time, name, email, phone, note: String(b?.note || '').slice(0, 500), place, ref: (owner?.code || 'pub') + '-' + t.slug,
+  const ev = await createBookingEvent(t, { day, time, name, email, phone: shown, note: String(b?.note || '').slice(0, 500), place, ref: (owner?.code || 'pub') + '-' + t.slug,
     also: owner ? [onFile, ...(owner.owners || []).map((x: any) => String(x?.email || ''))] : [], moveEventId: owner && isCall ? owner.call?.eventId : undefined })
   if (!ev.ok) return NextResponse.json({ ok: false, error: ev.error }, { status: 502 })
   // THE HOST IS TOLD (Jon, 2026-11-24: "please make sure I get email of confirmation of a time booked").
@@ -76,5 +82,12 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
   }
   st.log = [{ at: new Date().toISOString(), slug: t.slug, day, time, name, email, ...(owner ? { code: owner.code } : {}), eventUrl: ev.eventUrl }, ...st.log].slice(0, 200)
   await setSetting(BOOKING_KEY, st, 'booking link').catch(() => {})
-  return NextResponse.json({ ok: true, booked: { day, time, minutes: t.minutes, link: t.where === 'meet' ? ev.link || '' : '', email, ...(t.where === 'phone' ? { phone, callLine: phoneLine(t.hostName, phone) } : {}) } })
+  // A CALENDAR FILE TOO (Jon, 2026-12-14: "There should be a meeting ical"). Google already emails the invitation; this is
+  // the same meeting as an .ics the guest can add from the confirmation page, whatever calendar they use.
+  const callLine = t.where === 'phone' ? phoneLine(t.hostName, shown) : ''
+  const ics = icsFor({ uid: (ev.eventId || owner?.code || 'pub') + '-' + t.slug + '@stay-hospitality.com', startISO: eastern(day, time).toISOString(), minutes: t.minutes,
+    title: `${t.title}${t.hostName ? ' with ' + t.hostName : ''} · Stay Hospitality`,
+    description: [callLine, t.where === 'meet' && ev.link ? 'Google Meet: ' + ev.link : '', t.blurb].filter(Boolean).join('\n\n'),
+    location: t.where === 'phone' ? 'Phone: ' + shown : t.where === 'meet' ? (ev.link || 'Google Meet') : place })
+  return NextResponse.json({ ok: true, booked: { day, time, minutes: t.minutes, link: t.where === 'meet' ? ev.link || '' : '', email, ics, ...(t.where === 'phone' ? { phone: shown, callLine } : {}) } })
 }
