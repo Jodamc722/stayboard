@@ -3,7 +3,8 @@
 //   POST { action: 'add', board, title, notes?, bucket?, area?, due?, assignees?, links?, subs? }
 //   POST { action: 'set', board, id, ...patch, done?, moveTo? }   → any field; done true/false; moveTo another board you see
 //   POST { action: 'delete', board, id }                    → an email card is closed instead, so its star never makes it again
-//   POST { action: 'handoff', board, id, agent, text? }     → the agent desk's owner gives the card to an agent (lib/boards-agents)
+//   POST { action: 'handoff', board, id, agent, text? }     → the agent desk's owner gives the card to an agent (lib/boards-agents);
+//                                                             agent 'auto' = routed like the Ask box (work type, else Eve)
 //   POST { action: 'reply', board, id, text }               → the owner answers the agent a card is with
 //   POST { action: 'prompt', board, id, text, agent? }      → ask or delegate (lib/board-prompt): a question gets Eve's answer,
 //                                                             a job goes to the agent for its work type (agent = override)
@@ -60,7 +61,7 @@ export async function POST(req: NextRequest) {
     if (action === 'delete') { const r = await deleteCard(me, b, str(body.id)); return 'error' in r ? bad(r.error) : NextResponse.json({ ok: true }, { headers: NO_STORE }) }
     if (action === 'handoff' || action === 'reply') {
       const r = action === 'handoff' ? await handOff(me, b, str(body.id), str(body.agent), body.text) : await replyToAgent(me, b, str(body.id), body.text)
-      return 'error' in r ? NextResponse.json({ ok: false, error: r.error }, { status: r.status || 400, headers: NO_STORE }) : NextResponse.json({ ok: true, task: r.task }, { headers: NO_STORE })
+      return 'error' in r ? NextResponse.json({ ok: false, error: r.error }, { status: r.status || 400, headers: NO_STORE }) : NextResponse.json({ ok: true, task: r.task, agent: (r as any).agent, why: (r as any).why }, { headers: NO_STORE })
     }
     if (action === 'prompt' || action === 'reroute' || action === 'chat') {
       const id = str(body.id)

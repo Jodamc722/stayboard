@@ -21,6 +21,7 @@ import { supabaseAdmin } from './supabase-admin'
 import { isSuperadmin } from './access'
 import { siteOrigin } from './site-origin'
 import { sourceOfKey } from './boards-sources-rules'
+import { pickRoute } from './board-prompt-rules'
 import {
   AGENT_PREFIX, AGENTS_PATH, AGENT_OPS_KEY, HANDOFF_AGENTS, EVE_CHAT, agentLine, cardFromAgentTask, cardPath, cleanCardLinks, deskCardFate, deskLines, eveWaiting,
   handoffAgentName, isApprovalsCard, linkedTaskId, opsCard, opsWaiting, taskFromCard, withAgentLines, withLinesOnTop,
@@ -239,7 +240,7 @@ export async function agentLinks(b: { id: string; kind: string; owner_email: str
   return out
 }
 
-type Result = { ok: true; task?: string } | { error: string; status?: number }
+type Result = { ok: true; task?: string; agent?: string; why?: string } | { error: string; status?: number }
 export async function readCard(b: Board, id: string): Promise<{ card: any | null; ready: boolean } | { error: string; status?: number }> {
   if (!UUID.test(str(id))) return { card: null, ready: true }
   const db = supabaseAdmin()
@@ -254,11 +255,16 @@ export async function readCard(b: Board, id: string): Promise<{ card: any | null
 /** "Give to an agent": the card becomes a desk task (doing, source 'board'), linked to the card both ways. */
 export async function handOff(email: string, b: Board, cardId: string, agent: string, instruction: unknown): Promise<Result> {
   if (!deskOwner(b, email)) return { error: 'Only the agent desk\'s owner can give cards to agents, from his own board.', status: 403 }
-  if (!HANDOFF_AGENTS.some(a => a.key === agent)) return { error: 'Pick an agent.' }
+  // 'auto' (Jon 12-14: "you shouldn't have to select it"): the same routing as the Ask box, from the card's own words
+  // and the instruction: an @name, the work-type table, else Eve, who hands it on. No model call; Change still moves it.
+  const auto = agent === 'auto' || agent === ''
+  if (!auto && !HANDOFF_AGENTS.some(a => a.key === agent)) return { error: 'Pick an agent.' }
   const read = await readCard(b, cardId)
   if ('error' in read) return read
   const card = read.card
   if (!card) return { error: 'No such card.', status: 404 }
+  let why = ''
+  if (auto) { const r = pickRoute({ prompt: instruction, context: [card.title, card.notes].filter(Boolean).join('\n') }); agent = r.agent; why = r.why }
   // A card from email or Slack is linked by the agent_task column, and every card's agent lines need agent_seen_at:
   // the whole hand-over waits for migration 220.
   if (!read.ready) return { error: MIGRATION_220, status: 503 }
@@ -289,7 +295,7 @@ export async function handOff(email: string, b: Board, cardId: string, agent: st
     agent, kind: 'update', area: t.area, task_id: id, link: t.link,
     title: `Jon handed "${t.title.slice(0, 200)}" to ${name}`.slice(0, 300), detail: ask ? ask.slice(0, 2000) : null,
   })
-  return { ok: true, task: id }
+  return { ok: true, task: id, agent, ...(why ? { why } : {}) }
 }
 
 /** "Reply to <agent>": a 'decision' event the agent reads; a task waiting on Jon goes back to 'doing'. */
