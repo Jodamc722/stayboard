@@ -36,14 +36,24 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     // Second check on every stored line: the shared scrubber and the door-code mask must leave it unchanged.
     const texts = [...a.playbooks.flatMap(p => [p.name, p.job, p.body_md]), ...a.results.flatMap(r => [r.question, r.note]), ...a.misses.flatMap(m => [m.what, m.instead]),
       ...a.rules.flatMap(r => [r.rule, r.source_text]), ...a.log.map(l => l.line), ...(a.report ? [a.report.summary, a.report.body_md] : [])].filter(Boolean)
-    const bad = texts.find(t => !replyTextOk(t, noCodes(cleanText(t) || '')))
+    const masked = (t: string) => !replyTextOk(t, noCodes(cleanText(t) || ''))
+    const bad = texts.find(masked)
     if (bad) return { status: 'refused', result: { error: 'a line contains something the redactors mask (a code, phone or address); fix it and queue again', line: bad.slice(0, 80).replace(/\d/g, '•') } }
     // PRIVATE NAMES AND TERMS (Vic 2026-12-14): /learning is readable by read_all users. Settings only (public repo).
     const hide = await getSetting<any>('brief_hide_people', null).then(v => (Array.isArray(v?.names) ? v.names : [])).catch(() => null)
     const extra = await getSetting<any>('training_private_terms', null).then(v => (Array.isArray(v?.terms) ? v.terms : [])).catch(() => null)
     if (hide === null || extra === null) return { status: 'failed', result: { error: 'could not read the private-terms settings; not written' } }
-    const priv = tsPrivateRefusal(texts, tsPrivateTerms(hide.map(String), extra.map(String)))
+    const terms = tsPrivateTerms(hide.map(String), extra.map(String))
+    const priv = tsPrivateRefusal(texts, terms)
     if (priv) return { status: 'refused', result: { error: priv } }
+    // WORK LINES are one finished item each: a line the redactors would mask, or that names a private term, is left
+    // out (never stored, never masked) and counted, so one bad line doesn't hold back the whole day's log.
+    const skippedWork: { i: number; why: string }[] = []
+    const work = a.work.filter((w, i) => {
+      if (masked(w.what)) { skippedWork.push({ i, why: 'redactor would mask it' }); return false }
+      if (tsPrivateRefusal([w.what], terms)) { skippedWork.push({ i, why: 'private name or term' }); return false }
+      return true
+    })
     // A STANDING yes covers low-stakes rows only (Vic 2026-12-14).
     let oldRules: any[] = []
     if (a.rules.length) {
@@ -52,8 +62,8 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       oldRules = (data || []) as any[]
     }
     if (viaStanding) { const r = tsStandingRefusal(a, oldRules.map(x => x.key)); if (r) return { status: 'refused', result: { error: r } } }
-    const counts = { playbooks: a.playbooks.length, results: a.results.length, misses: a.misses.length, rules: a.rules.length, log: a.log.length, report: a.report ? 1 : 0 }
-    if (row.dry) return { status: 'done', result: { dry: true, wouldWrite: counts } }
+    const counts = { playbooks: a.playbooks.length, results: a.results.length, misses: a.misses.length, rules: a.rules.length, log: a.log.length, report: a.report ? 1 : 0, work: work.length }
+    if (row.dry) return { status: 'done', result: { dry: true, wouldWrite: counts, skippedWork } }
     const now = new Date().toISOString()
     const up = async (table: string, rows: any[], onConflict: string) => {
       if (!rows.length) return null
@@ -80,8 +90,9 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       up('agent_rules', a.rules.map(r => ({ ...r, updated_at: now })), 'key'),
       up('trainer_log', a.log.map(l => ({ ...l, updated_at: now })), 'day'),
       up('trainer_reports', a.report ? [{ ...a.report, updated_at: now }] : [], 'week'),
+      up('agent_work_log', work.map(w => ({ ...w, source: 'work-log', updated_at: now })), 'key'),
     ])).filter(Boolean)
-    return errs.length ? { status: 'failed', result: { error: errs.join('; ').slice(0, 500), counts } } : { status: 'done', result: { wrote: counts } }
+    return errs.length ? { status: 'failed', result: { error: errs.join('; ').slice(0, 500), counts, skippedWork } } : { status: 'done', result: { wrote: counts, skippedWork } }
   }
   if (a.op === 'guesty_block_nights') {
     // Block only (Jon 2026-12-14). Every night must be readable and free of reservations, else nothing is written.

@@ -3,6 +3,7 @@
 // the same day), Live rules (retire, undo the same day) and Scoreboard (the PR 1 summary card plus per-agent weeks).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { LearningSummaryCard } from './LearningSummaryCard'
+import { LearningAgents } from './LearningAgents'
 
 type Verdict = { risk: 'jon' | 'team'; who: string; reasons: string[] }
 type Ev = { id: string; at: string; action: string; proposed: string | null; final: string | null; by: string | null; diff: number | null }
@@ -15,17 +16,20 @@ const WHO: Record<string, string> = { jon: 'Jon', ccs: 'Jon or a Customer Care t
 const post = async (url: string, body: any) => { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const d = await r.json().catch(() => ({})); return { ok: r.ok && d.ok !== false, error: d.error || d.message } }
 
 export function LearningPage({ isJon }: { isJon: boolean }) {
-  const [tab, setTab] = useState<'proposed' | 'live' | 'score'>('proposed')
+  // Agents first (Jon 2026-12-14: "We should be able to see it all"); ?tab= opens another tab.
+  const [tab, setTab] = useState<'agents' | 'proposed' | 'live' | 'score'>('agents')
+  useEffect(() => { const t = new URLSearchParams(window.location.search).get('tab'); if (t === 'proposed' || t === 'live' || t === 'score' || t === 'agents') setTab(t) }, [])
   return (
     <div className="max-w-5xl mx-auto px-4 py-6">
       <h1 className="text-[20px] font-semibold text-ink">Learning</h1>
       <p className="text-[13px] text-muted mt-1">Rules the agents learned from the team’s edits. Nothing here reaches an agent until a person approves it. Money, refunds, owners, codes, legal and claims are Jon’s to approve.</p>
-      <div className="flex gap-2 mt-4 border-b border-line">
-        {([['proposed', 'Proposed'], ['live', 'Live rules'], ['score', 'Scoreboard']] as const).map(([k, l]) => (
+      <div className="flex gap-2 mt-4 border-b border-line overflow-x-auto">
+        {([['agents', 'Agents'], ['proposed', 'Proposed'], ['live', 'Live rules'], ['score', 'Edit scores']] as const).map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} className={`px-3 py-2 text-[13px] -mb-px border-b-2 ${tab === k ? 'border-ink text-ink font-semibold' : 'border-transparent text-muted'}`}>{l}</button>
         ))}
       </div>
       <div className="mt-4">
+        {tab === 'agents' && <LearningAgents />}
         {tab === 'proposed' && <Proposed />}
         {tab === 'live' && <Live />}
         {tab === 'score' && <Scoreboard isJon={isJon} />}
