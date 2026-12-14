@@ -136,7 +136,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const was = { subTotal: Number(m.subTotalPrice) || 0, totalTaxes: Number(m.totalTaxes) || 0, balanceDue: Number(m.balanceDue) || 0 }
     if (row.dry) return { status: 'done', result: { dry: true, confirmationCode: r.confirmationCode, lines: plan.lines, was, subTotalAfter: plan.subTotalAfter, expectTaxes: a.expectTaxes } }
     if (a.expectTaxes == null) return { status: 'refused', result: { error: 'a live row needs expectTaxes (the taxes after the change), so the read-back can check them' } }
-    for (const x of a.adjustments) if (x.description && noCodes(cleanText(x.description)).trim() !== x.description.trim()) return { status: 'refused', result: { error: 'a description has text the guest must not see (a code, phone or email); reword it' } }
+    for (const x of a.adjustments) if (x.description && noCodes(cleanText(x.description) || "").trim() !== x.description.trim()) return { status: 'refused', result: { error: 'a description has text the guest must not see (a code, phone or email); reword it' } }
     const body = { reservationId: a.reservationId, priceAdjustments: a.adjustments.map(x => ({ normalType: x.normalType, ...(x.secondIdentifier ? { secondIdentifier: x.secondIdentifier } : {}), amount: x.amount, ...(x.description ? { description: x.description } : {}) })) }
     await guestyWrite('/price-adjustments/manual-total-amount', body)
     await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-price-adjust', target: a.reservationId, detail: { lines: plan.lines, via: by } }).catch(() => {})
