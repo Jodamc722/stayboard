@@ -8,6 +8,7 @@
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 //   guidebook_retag   → lib/guidebook-photo-tags tagPhotos on one book's photos; live replaces sections._photoMeta only (dry: tags, writes nothing)
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
+//   bz_task_close → finish stale duplicate Breezeway tasks (still open, later task done), comment first; never delete
 //   guesty_block_nights → Guesty calendar PUT status unavailable over from..to (block only; refused if any night is booked)
 //   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only;
 //                        or active:false alone (archive a new, unlisted, channel-less, never-booked, unlinked listing) (dry: reads it, writes nothing)
@@ -19,7 +20,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, BZ_CLOSE_ROW_MS } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -239,6 +240,33 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: 'agent-op-task', target: String(a.homeId), detail: { taskId: id, name: a.name, via: by, status: r.status } }).catch(() => {})
     if (!id) return { status: r.status >= 500 || !r.status ? 'unknown' : 'failed', result: { httpStatus: r.status, error: String(r.text || '').slice(0, 200) } }
     return { status: 'done', result: { taskId: id, home: (home as any).name, reused: r.reused ? true : undefined } }
+  }
+  if (a.op === 'bz_task_close') {
+    // Close stale duplicates (Jon via Gus 12-14): finished, never deleted. Each one is re-read live first and skipped
+    // unless it is still open and its later task is done. The comment goes on before the close so the crew sees why.
+    const { retrieveBreezewayTask, completeBreezewayTask, createBreezewayComment, normalizeTaskStatus } = await import('@/lib/breezeway')
+    const statusOf = async (id: number): Promise<string | null> => {
+      const r = await retrieveBreezewayTask(id)
+      const t = r.ok ? (r.data?.task || r.data) : null
+      return t && (t.id != null || t.type_task_status) ? normalizeTaskStatus(t) : null
+    }
+    const closed: number[] = [], skipped: { taskId: number; why: string }[] = [], failed: { taskId: number; error: string }[] = []
+    const notReached: number[] = [], stopAt = Date.now() + BZ_CLOSE_ROW_MS  // a run takes up to 10 rows inside 300 s
+    for (const it of a.tasks) {
+      if (Date.now() > stopAt) { notReached.push(it.taskId); continue }
+      try {
+        const d = bzCloseDecision(await statusOf(it.taskId), await statusOf(it.laterTaskId))
+        if (!d.close) { skipped.push({ taskId: it.taskId, why: d.why }); continue }
+        if (row.dry) { closed.push(it.taskId); continue }
+        await createBreezewayComment(it.taskId, bzCloseNote(it)).catch(() => null)
+        const r = await completeBreezewayTask(it.taskId)
+        if (r.ok && r.status >= 200 && r.status < 300) closed.push(it.taskId)
+        else failed.push({ taskId: it.taskId, error: ('HTTP ' + r.status + ' ' + String(r.text || '')).slice(0, 120) })
+      } catch (e: any) { failed.push({ taskId: it.taskId, error: String(e?.message || e).slice(0, 120) }) }
+    }
+    await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: row.dry ? 'agent-op-close-dry' : 'agent-op-close', target: String(a.tasks.length), detail: { via: by, closed, skipped, failed } }).catch(() => {})
+    const res = { ...(row.dry ? { dry: true, wouldClose: closed.length } : { closed: closed.length }), skipped: skipped.length, failed: failed.length, closedIds: closed, skippedList: skipped, failedList: failed, ...(notReached.length ? { notReached, note: 'out of time; queue these again' } : {}) }
+    return { status: failed.length && !closed.length ? 'failed' : 'done', result: res }
   }
   if (a.op === 'guesty_listing_set') {
     const { guestyGet, guestyWrite, mapListing } = await import('@/lib/guesty')

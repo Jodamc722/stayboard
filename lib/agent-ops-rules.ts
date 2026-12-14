@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -27,6 +27,7 @@ export type CleanArgs =
   | { op: 'guesty_listing_photos_reorder' } & PrArgs
   | { op: 'training_sync' } & TsArgs
   | { op: 'guesty_block_nights'; listingId: string; from: string; to: string; note: string }
+  | { op: 'bz_task_close'; tasks: BzCloseItem[] }
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
  *  Breezeway imports it, no channels, no price, and the calendar is closed from today to blockUntil so nothing can
@@ -482,6 +483,10 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (tsTextRefusal(note)) return { ok: false, error: 'note ' + tsTextRefusal(note) }
       return { ok: true, args: { op, listingId, from, to, note } }
     }
+    case 'bz_task_close': {
+      const r = cleanBzClose(o)
+      return r.ok ? { ok: true, args: { op, tasks: r.tasks } } : r
+    }
     case 'guesty_listing_update': {
       const r = cleanLu(o)
       return r.ok ? { ok: true, args: { op, ...r.args } } : r
@@ -772,3 +777,39 @@ export const isStuck = (ranAt: string | null | undefined, now: number) => { cons
 
 /** The actor written on every audit trail. */
 export const actorOf = (row: OpRow) => `agent-ops#${row.id}` + (row.approved_by ? ` (approved ${s(row.approved_by)})` : ' (dry)')
+
+/** bz_task_close (Jon via Gus 2026-12-14, "Close 108"): close stale Breezeway tasks whose work was already done under a
+ *  LATER task. Finished, never deleted, so the work stays visible. Each item names the later task; the runner closes
+ *  only when this task is still open (created / in progress) and the later task is itself done, and leaves a comment
+ *  "Duplicate: done in task <later> on <date>." At most BZ_CLOSE_MAX per row so one run stays inside the time limit. */
+export type BzCloseItem = { taskId: number; laterTaskId: number; laterDone: string }
+export const BZ_CLOSE_MAX = 10
+export const BZ_CLOSE_ROW_MS = 25_000
+export function cleanBzClose(o: any): { ok: true; tasks: BzCloseItem[] } | { ok: false; error: string } {
+  const list = Array.isArray(o?.tasks) ? o.tasks : null
+  if (!list || !list.length) return { ok: false, error: 'tasks must be a non-empty list of {taskId, laterTaskId, laterDone}' }
+  if (list.length > BZ_CLOSE_MAX) return { ok: false, error: `at most ${BZ_CLOSE_MAX} tasks per row; split the list` }
+  const seen = new Set<number>(), out: BzCloseItem[] = []
+  for (const x of list) {
+    const taskId = Number(x?.taskId ?? x?.breezeway_task_id), laterTaskId = Number(x?.laterTaskId ?? x?.later_task_id)
+    const laterDone = String(x?.laterDone ?? x?.later_done ?? '').trim()
+    if (!Number.isInteger(taskId) || taskId <= 0 || !Number.isInteger(laterTaskId) || laterTaskId <= 0) return { ok: false, error: 'taskId and laterTaskId must be Breezeway task ids' }
+    if (taskId === laterTaskId) return { ok: false, error: `task ${taskId} cannot be its own later task` }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(laterDone)) return { ok: false, error: `laterDone for task ${taskId} must be YYYY-MM-DD` }
+    if (seen.has(taskId)) return { ok: false, error: `task ${taskId} is listed twice` }
+    seen.add(taskId); out.push({ taskId, laterTaskId, laterDone })
+  }
+  return { ok: true, tasks: out }
+}
+/** The comment left on each closed task (plain text; the crew reads it in the Breezeway app). */
+export function bzCloseNote(it: BzCloseItem): string {
+  return `Duplicate: done in task ${it.laterTaskId} on ${it.laterDone}. Closed by Lighthouse.`
+}
+/** What to do with one item given the two tasks' normalized statuses: close it, or skip with a reason. */
+export function bzCloseDecision(thisStatus: string | null, laterStatus: string | null): { close: true } | { close: false; why: string } {
+  if (!thisStatus) return { close: false, why: 'task not found' }
+  if (thisStatus !== 'created' && thisStatus !== 'in_progress') return { close: false, why: 'already ' + thisStatus }
+  if (!laterStatus) return { close: false, why: 'later task not found' }
+  if (laterStatus !== 'completed' && laterStatus !== 'approved') return { close: false, why: 'later task is ' + laterStatus + ', not done' }
+  return { close: true }
+}
