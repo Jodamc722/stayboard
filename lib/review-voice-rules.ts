@@ -113,8 +113,9 @@ export function closingLine(input: { band: Band; review: unknown }, rnd: () => n
   if (input.band === 'mixed' || input.band === 'low') return 'Do not invite them back. End on the one thing we are doing, or on a broad, warm invitation to reach out to us directly.'
   if (saysWillReturn(text)) return 'They said they would return or recommend us: you may answer that once, in your own words. Not "we\'d love to host you again".'
   return rnd() < 0.33
-    ? 'You may end with a short, specific invitation back, worded freshly (not "we\'d love to host you again" or "have you back").'
-    : 'No invitation back this time. End on the strongest sentence, which is usually the specific one.'
+    ? 'You may end with a short, specific invitation back, worded freshly (not "we\'d love to host you again", "have you back", or "we\'ll be ready / have everything ready whenever you return").'
+    // "we'll have everything ready whenever you return" is an invitation back too (Joy's audit, 12-14: 4 of 10 closings)
+    : 'No invitation back this time, and no return-visit line of any kind ("we\'ll be ready whenever you return", "next time you\'re in town"). End on the guest\'s own detail, usually the strongest, most specific sentence.'
 }
 
 // ── WHAT WE HAVE BEEN LEANING ON ─────────────────────────────────────────────────────────────────────
