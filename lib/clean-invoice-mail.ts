@@ -25,7 +25,7 @@ const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
 const STATE = 'clean_invoice_mail'
 const LOCK = 'clean_invoice_mail_lock'
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
-const QUERY = `{deliveredto:${INVOICE_ADDRESS} to:${INVOICE_ADDRESS} cc:${INVOICE_ADDRESS} bcc:${INVOICE_ADDRESS}} newer_than:7d`
+const QUERY = `{deliveredto:${INVOICE_ADDRESS} to:${INVOICE_ADDRESS} cc:${INVOICE_ADDRESS} bcc:${INVOICE_ADDRESS}} newer_than:7d -in:drafts`
 const etDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 
 export async function mailState(): Promise<MailState> { return cleanState(await getSetting<unknown>(STATE, EMPTY_STATE).catch(() => EMPTY_STATE)) }

@@ -281,7 +281,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       draftId = d.draftId || ''; draftError = d.ok ? '' : String(d.error || 'draft failed')
     }
     await logAdmin({ email: String(row.approved_by || ''), area: 'owner-onboarding', action: 'agent-op-create', target: r.code, detail: { units: units.length, stepsDone: a.stepsDone, draftId, via: by } }).catch(() => {})
-    return { status: 'done', result: { code: r.code, units, draftId, ...(draftError ? { draftError } : {}) } }
+    return { status: 'done', result: { code: r.code, units, draftId, ...(draftId ? { draftNote: r.auth?.pass ? 'the draft carries a one-time link that stops working 7 days from now' : 'the draft carries the owner\'s setup link: it works until they set a password; the draft sits in Gmail drafts until a person sends it' } : {}), ...(draftError ? { draftError } : {}) } }
   }
   if (a.op === 'bz_task_close') {
     // Close stale duplicates (Jon via Gus 12-14): finished, never deleted. Each one is re-read live first and skipped

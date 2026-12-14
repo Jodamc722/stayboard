@@ -21,7 +21,7 @@ import {
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
 const STATE = 'cos_mail'
 const LOCK = 'cos_mail_lock'
-const QUERY = `{deliveredto:${COS_ADDRESS} to:${COS_ADDRESS} cc:${COS_ADDRESS} bcc:${COS_ADDRESS}} newer_than:7d`
+const QUERY = `{deliveredto:${COS_ADDRESS} to:${COS_ADDRESS} cc:${COS_ADDRESS} bcc:${COS_ADDRESS}} newer_than:7d -in:drafts`
 const etDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 
 export async function cosState(): Promise<CosState> { return cleanCosState(await getSetting<unknown>(STATE, EMPTY_COS_STATE).catch(() => EMPTY_COS_STATE)) }
