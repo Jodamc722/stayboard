@@ -57,7 +57,8 @@ async function handlePost(req: NextRequest) {
   async function handleItem(it: any) {
     const listingId = String(it?.listingId || '').trim()
     const date = String(it?.date || '').slice(0, 10)
-    const assigneeIds = (Array.isArray(it?.assigneeIds) ? it.assigneeIds : []).map((x: any) => Number(x)).filter((n: number) => Number.isFinite(n))
+    // Up to 3 people on one clean (Breezeway's limit for us; lib/crew-share MAX_CREW), no repeats.
+    const assigneeIds = (Array.isArray(it?.assigneeIds) ? it.assigneeIds : []).map((x: any) => Number(x)).filter((n: number, i: number, a: number[]) => Number.isFinite(n) && a.indexOf(n) === i).slice(0, 3)
     const description = typeof it?.description === 'string' ? it.description.slice(0, 1000) : ''
     const sdt = it?.sameDayTurn === true
     const knownTaskId = String(it?.taskId || '').trim()

@@ -14,6 +14,7 @@ import { getShifts, nameMatches } from './homebase'
 import { nameMatchesRoster } from './person-name'
 import { withLabel, EVENT_AGENT } from './slack-label'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from './clean-rates'
+import { MULTI_ASSIGN_KEY, readMultiAssign } from './crew-share'
 import { endOfDay, noCleans, paceCheck, otherStaff, displayNames, inPersonCheck, personMarket, PERSON_DEFAULTS, type PersonDay, type PersonTask, type PersonThresholds, type StaffDay } from './hk-kpi-people'
 import { quietSettings, stashDm } from './jon-digest'
 import { nowUrgent } from './jon-digest-rules'
@@ -164,6 +165,9 @@ export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<M
     getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null),
     getSetting<any>(HK_KPI_KEY, null).catch(() => null),
   ])
+  // SHARED CLEANS (lib/crew-share, Jon 12-15): with shareCredit on, a clean with several cleaners is on each one's day
+  // with an even share of its KPI minutes, matching labor-econ's split. Off = first assignee only, as before.
+  const shareCredit = readMultiAssign(await getSetting<any>(MULTI_ASSIGN_KEY, null).catch(() => null)).shareCredit
   // Names live in the database (hk_kpi_alerts), never in the code: who works mostly off Breezeway (no-task time is
   // expected, Gus 12-13) and who is not staff (a vendor's account).
   const nameList = (x: any): string[] => (Array.isArray(x) ? x.map(str).filter(Boolean).slice(0, 50) : [])
@@ -211,12 +215,15 @@ export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<M
   const isMine = (raw: string, name: string) => { const w = raw ? canon(raw) : ''; return !!w && (w === name || nameMatches(w, name)) }
   // zeroHours: someone with no Homebase hours today still gets every task they are on (Hazel 12-13: a supervisor off
   // that day with a task a teammate finished is shown "no Homebase hours today · 1 task", not dropped).
+  const listedOf = (t: any): string[] => (Array.isArray(t.assignees) ? t.assignees : []).map((a: any) => str(a && typeof a === 'object' ? a.name : a).trim()).filter(Boolean)
+  // A shared clean: everyone listed has it, each with 1/n of its KPI minutes.
+  const crewN = (t: any): number => (shareCredit && kindOfTask(t) === 'clean' ? Math.max(1, Math.min(3, listedOf(t).length)) : 1)
   const tasksOf = (name: string, zeroHours = false): { tasks: (PersonTask & { title: string })[]; markets: string[] } => {
-    const mine = todays.filter(t => zeroHours
-      ? (Array.isArray(t.assignees) ? t.assignees : []).some((a: any) => isMine(str(a && typeof a === 'object' ? a.name : a).trim(), name)) || isMine(str(t.assignee_name).trim(), name)
+    const mine = todays.filter(t => zeroHours || crewN(t) > 1
+      ? listedOf(t).some((n: string) => isMine(n, name)) || isMine(str(t.assignee_name).trim(), name)
       : isMine(whoOf(t), name))
     return {
-      tasks: mine.map(t => { const li = lmap[str(t.reference_property_id)]; const kind = kindOfTask(t); const m = Number(t.total_minutes); return { unit: li?.unit || bzName[str(t.home_id)] || 'a unit', kind, minutes: Number.isFinite(m) ? m : null, title: str(t.name || t.type_department), ...(kind === 'clean' && li?.kpiMin ? { kpiMin: li.kpiMin } : {}) } }),
+      tasks: mine.map(t => { const li = lmap[str(t.reference_property_id)]; const kind = kindOfTask(t); const m = Number(t.total_minutes); return { unit: li?.unit || bzName[str(t.home_id)] || 'a unit', kind, minutes: Number.isFinite(m) ? m : null, title: str(t.name || t.type_department), ...(kind === 'clean' && li?.kpiMin ? { kpiMin: Math.round(li.kpiMin / crewN(t)) } : {}) } }),
       markets: mine.map(t => lmap[str(t.reference_property_id)]?.market || ''),
     }
   }
@@ -237,7 +244,9 @@ export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<M
     if (p.dept !== 'housekeeping') { staff[mk].push({ name: p.name, dept: `${p.dept} ${str(p.role)}`.trim(), clockedH: Number(p.hours) || 0, tasks, travelMin, outside: outsideBz.some(n => nameMatches(p.name, n)) }); continue }
     cleaners[mk].push({ name: p.name, clockedH: Number(p.hours) || 0, kpiH: Number(p.expectedHours) || 0, cleans: Number(p.depCleans) || 0, tasks, travelMin, earlyMin: earlyOf(p.name, tasks, Number(p.depCleans) || 0) })
     if (opts.pace) {
-      const mineAll = (opts.pace[mk] || []).filter(c => !!c.people[0] && isMine(c.people[0], p.name))
+      // Shared: everyone on the clean carries it at 1/n of its KPI minutes (crewShare below). Off: the first assignee.
+      const mineAll = (opts.pace[mk] || []).filter(c => shareCredit && c.people.length > 1 ? c.people.some(n => isMine(n, p.name)) : !!c.people[0] && isMine(c.people[0], p.name))
+        .map(c => (shareCredit && c.people.length > 1 ? { ...c, kpiMin: Math.round(c.kpiMin / Math.min(3, c.people.length)) } : c))
       const running: PersonTask[] = mineAll.filter(c => !c.done && c.startedAt).map(c => ({ unit: c.unit, kind: 'clean' as const, minutes: Math.max(0, Math.round((nowMs - (c.startedAt as number)) / 60000)), kpiMin: c.kpiMin, running: true }))
       pace[mk].push({ name: p.name, clockedH: Number(p.hours) || 0, kpiH: mineAll.reduce((a, c) => a + c.kpiMin, 0) / 60, cleans: mineAll.length, cleansDone: mineAll.filter(c => c.done).length,
         kpiLeftH: mineAll.filter(c => !c.done).reduce((a, c) => a + c.kpiMin, 0) / 60, tasks: [...tasks, ...running], travelMin, earlyMin: earlyOf(p.name, [...tasks, ...running], mineAll.length) })

@@ -47,6 +47,7 @@ import { isDepartureCleanName } from './breezeway'
 import { resolveStaff, getAgencies } from './staffing'
 import { laborAmount, isTaskDone } from './billing'
 import { isOwnerOrFriendsFamily } from './owner-audit'
+import { MULTI_ASSIGN_KEY, readMultiAssign, crewShares, type CrewShare } from './crew-share'
 
 // A booking that actually happened. Same list as lib/kpi.ts — inquiries, expired requests and
 // pending bookings are NOT checkouts and never earned a cleaning fee.
@@ -380,6 +381,8 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
   const sb = supabaseAdmin()
   // Expected labor cost per clean — the P&L KPI (lib/clean-rates.ts, editable on the scheduler).
   const kpiRates = resolveCleanRates(await getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null))
+  // SHARED CREDIT (lib/crew-share, Jon 12-15): off = one doer per task, as always.
+  const shareCredit = readMultiAssign(await getSetting<any>(MULTI_ASSIGN_KEY, null).catch(() => null)).shareCredit
 
   // EVERY READ STARTS AT ONCE (2026-09-28 audit, 02 F9). The window's tasks, both halves of the
   // clean pool, the checkouts, the stays, the agencies and the salaried roster depend on nothing but
@@ -605,6 +608,14 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
     if (!raw) return null
     return canon(String(raw))
   }
+  // EVERY FIELD PERSON ON THE TASK (lib/crew-share): with shareCredit on, each one counts the task and carries an even
+  // share of its money and KPI hours. Off, or one field person: [{ doer, 1 }]. Market totals and cost per clean
+  // stay on the single doer, so a shared turn is still one turn.
+  const crewOf = (t: any): CrewShare[] => {
+    const listed = (Array.isArray(t.assignees) ? t.assignees : [])
+      .map((a: any) => String((a && typeof a === 'object' ? a.name : a) || '').trim()).filter(Boolean).map((n: string) => canon(n))
+    return crewShares(listed, isOffice, doer(t), shareCredit)
+  }
 
   // ── cleaning fees: one checkout, one clean, one fee ──────────────────────
   // THE CHECKOUT A CLEAN BELONGS TO MAY SIT BEFORE THIS WINDOW. The task pool has always been
@@ -807,7 +818,7 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
     const w = !isMoved(t) ? doer(t) : null
     if (w) {
       cleansAttributed++
-      revBy[w] = round2((revBy[w] || 0) + p.fee)
+      for (const c of crewOf(t)) revBy[c.name] = round2((revBy[c.name] || 0) + p.fee * c.share)
       // Still worth seeing: money riding on a task nobody closed is a hygiene problem even when
       // the accounting is right. Counted here, never subtracted from anyone.
       if (!isClosed(t)) feesCleanOpenCredited = round2(feesCleanOpenCredited + p.fee)
@@ -986,9 +997,7 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
   // loading so every day carries its share of the markup.
   const ledgerT: Record<string, Record<string, { cleans: number; depCleans: number; fee: number; billable: number }>> = {}
   const ledgerW: Record<string, Record<string, { hours: number; wages: number }>> = {}
-  for (const t of taskRows) {
-    const w = doer(t)
-    if (!w) continue
+  for (const t of taskRows) for (const { name: w, share } of crewOf(t)) {
     const k = keyFor(w)
     const p = acc[k] = acc[k] || blank(w)
     p.tasks++
@@ -1010,17 +1019,17 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
       if (day) {
         const L = (ledgerT[k] = ledgerT[k] || {})
         const e = (L[day] = L[day] || { cleans: 0, depCleans: 0, fee: 0, billable: 0 })
-        if (chargedCleanIds[String(t.id)]) { e.cleans++; if (isOnboardingCleanName(t.name) && chargeOfRaw(t) > 0) e.depCleans++; e.billable = round2(e.billable + chargeOfRaw(t)) }
+        if (chargedCleanIds[String(t.id)]) { e.cleans++; if (isOnboardingCleanName(t.name) && chargeOfRaw(t) > 0) e.depCleans++; e.billable = round2(e.billable + chargeOfRaw(t) * share) }
         else if (kind === 'clean') { /* counted on its landed day in the cleansDone pass below */ }
-        else e.billable = round2(e.billable + ch.billable)
+        else e.billable = round2(e.billable + ch.billable * share)
       }
     }
     // A charged CLEANING task is cleaning revenue (counted via cleanRecs below), not a billable —
     // otherwise the same $25 linen refresh would show up in both columns.
     const isChargedClean = chargedCleanIds[String(t.id)]
     if (!isChargedClean) {
-      p.billableRevenue = round2(p.billableRevenue + ch.billable)
-      p.materials = round2(p.materials + ch.materials)
+      p.billableRevenue = round2(p.billableRevenue + ch.billable * share)
+      p.materials = round2(p.materials + ch.materials * share)
       if (ch.billable > 0) p.billableTasks++
       // 17WEST tasks are unbilled BY DESIGN (they pay for George + Yoslenis instead), so a $0
       // there is not a coverage gap and never inflates the "tasks with no charge entered" line.
@@ -1033,15 +1042,13 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
   }
   // DEPARTURE CLEANS, ON THE DAY THEY LANDED. One pass, one rule (see cleansDone above), so the
   // person row, the room mix and the day ledger can never disagree with the headline count.
-  for (const t of cleansDoneMk) {
-    const w = doer(t)
-    if (!w) continue
+  for (const t of cleansDoneMk) for (const { name: w, share } of crewOf(t)) {
     const k = keyFor(w)
     const p = acc[k] = acc[k] || blank(w)
     p.cleans++
     p.depCleans++
     const li = lmap[String(t.reference_property_id)]
-    if (li) { p.expectedCost = round2((p.expectedCost || 0) + li.expCost); p.expectedHours = round2((p.expectedHours || 0) + li.expHours) }
+    if (li) { p.expectedCost = round2((p.expectedCost || 0) + li.expCost * share); p.expectedHours = round2((p.expectedHours || 0) + li.expHours * share) }
     // ROOM MIX (Jon, 2026-08-22: "the type of room that they cleaned — one bedrooms, studios,
     // two bedrooms, three bedrooms"). A 3BR turn is not a studio turn; the mix says whether a
     // cleaner's day was heavy or light, and it rides on every per-person row.
@@ -1056,7 +1063,7 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
       const e = (L[day] = L[day] || { cleans: 0, depCleans: 0, fee: 0, billable: 0 })
       e.cleans++
       e.depCleans++
-      e.fee = round2(e.fee + (feeByTask[String(t.id)] || 0))
+      e.fee = round2(e.fee + (feeByTask[String(t.id)] || 0) * share)
     }
     if (li) { const mk = li.vendor ? 'vendor' : li.market; p._mk[mk] = (p._mk[mk] || 0) + 1 }
   }
@@ -1138,14 +1145,13 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
   // The housekeeping block below only totals charged cleans by housekeepers, so without this a
   // supervisor's $25 linen refresh earned nobody anything. (Jon, 2026-09-07: supervisors and
   // maintenance are judged on "a departure clean or other billable revenue" they produced.)
-  for (const t of chargedCleanTasks) {
-    const w = doer(t); if (!w) continue
+  for (const t of chargedCleanTasks) for (const { name: w, share } of crewOf(t)) {
     const p = acc[keyFor(w)]; if (!p || p.dept === 'housekeeping') continue
     // AN ONBOARDING CLEAN'S FEE IS HOUSEKEEPING'S, WHOEVER DID IT (Jon, 2026-12-02: the fees "associated with
     // onboarding clean should count towards housekeeping hours"). Same rule as a departure turn's fee
     // (2026-09-09). It is added to housekeeping's charged-clean revenue below, so it is not also his.
     if (isOnboardingCleanName(t.name)) continue
-    const chg = chargeOfRaw(t); if (!(chg > 0)) continue
+    const chg = chargeOfRaw(t) * share; if (!(chg > 0)) continue
     p.billableRevenue = round2(p.billableRevenue + chg)
     p.billableTasks++
     p.revenue = round2(p.cleaningRevenue + p.billableRevenue)
