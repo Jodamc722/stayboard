@@ -19,6 +19,9 @@
 //
 // Three buckets: ready (approve) · needs_team (proof or time missing) · not_billed (read-only).
 
+import { cleanText } from './api-v1-text'
+import { noCodes } from './briefs/field-recap'
+
 export const RULE_RATE = 40
 export const RULE_STEP_H = 0.25
 export const RULE_MIN_H = 0.5
@@ -103,6 +106,7 @@ const NOISE: RegExp[] = [
   /\s*\(copy\)\s*/gi,
   /\b(glitch|priority)\b\s*[-:]?\s*/gi,
 ]
+const MASKED = /\s*(\[redacted\]|•+#?)/g
 const CODEISH = /\b(code|clave|c[oó]digo|pin|lockbox)\b\s*[:#-]?\s*[A-Za-z]*\d[\w-]*/gi
 const SMALL = new Set(['a', 'an', 'and', 'at', 'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'])
 
@@ -111,7 +115,9 @@ const SMALL = new Set(['a', 'an', 'and', 'at', 'for', 'in', 'of', 'on', 'or', 't
  * Breezeway's titles collect are stripped, ALL CAPS is calmed, anything code-like is removed.
  */
 export function cleanTitle(name: unknown): string {
-  let s = str(name).replace(/\s+/g, ' ').trim()
+  // The shared redactors first (Vic, PR 395): "Gate code is 4455", "door 1234", "keypad 2468" are masked, then the
+  // mask itself is dropped so the owner sees "Gate code", not dots.
+  let s = noCodes(cleanText(str(name).replace(/\s+/g, ' ').trim()) ?? '').replace(MASKED, ' ')
   for (let i = 0; i < 3; i++) for (const re of PREFIXES) s = s.replace(re, '')
   for (const re of NOISE) s = s.replace(re, ' ')
   s = s.replace(CODEISH, ' ').replace(/\s*[/|]\s*/g, ' / ').replace(/\s+/g, ' ').replace(/^[\s\-–:/·.,]+|[\s\-–:/·,]+$/g, '').trim()
@@ -126,6 +132,8 @@ export function cleanTitle(name: unknown): string {
   }).join(' ')
   s = s.charAt(0).toUpperCase() + s.slice(1)
   if (s.length > 60) { const cut = s.slice(0, 60); const sp = cut.lastIndexOf(' '); s = (sp > 30 ? cut.slice(0, sp) : cut).replace(/[\s,;:/-]+$/, '') + '…' }
+  // Final pass with the same maskers, so nothing the steps above reshaped can carry a code out.
+  s = noCodes(cleanText(s) ?? '').replace(MASKED, '').replace(/\s+(is|es|=)$/i, '').trim()
   return s || 'Maintenance task'
 }
 
