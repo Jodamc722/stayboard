@@ -24,12 +24,30 @@ export function noCodes(s: string): string {
 }
 /** A checklist answer whose QUESTION names a code ("Door Code:", "Gate PIN", "Lockbox") is itself the code, even as a
  *  bare number, so the whole answer becomes dots (Vic 12-11). Any other answer goes through noCodes. */
-const CODE_QUESTION = /\b(door|gate|lock|lockbox|keypad|pass ?code|codes?|c[oó]digos?|pin|combo|entry|wi-?fi|alarm|password)\b/i
+const CODE_QUESTION = /\b(door|gate|lock|lockbox|keypad|pass ?code|codes?|c[oó]digos?|clave|pin|combo|entry|wi-?fi|alarm|password)\b/i
 export function maskAnswer(question: string, answer: string): string {
   const a = String(answer || '')
   if (!a.trim()) return a
   if (/^\s*(yes|no|si|sí|true|false|n\/?a|ok|done|working|not working|broken|fixed)\s*\.?\s*$/i.test(a)) return a   // a yes/no keeps its meaning (issue detection)
   return CODE_QUESTION.test(String(question || '')) ? '••••' : noCodes(a)
+}
+/**
+ * CAN AN OWNER SEE THIS REPORT? (Vic 12-15). A Breezeway report_url is a public page that shows every checklist
+ * answer, and some live templates ask staff to type the door code. So a released inspection keeps its report link
+ * only when its checklist answers were read AND none of them would be masked: no answer under a code question
+ * ("Door Code:", "Gate PIN", "clave") and no code-looking number in any answer or note. A plain yes/no stays safe.
+ * Unreadable (null) = unsafe: fail closed.
+ */
+export function reportLinkSafe(rows: any[] | null | undefined): boolean {
+  if (!Array.isArray(rows)) return false
+  for (const q of rows) {
+    const question = (Array.isArray(q?.action) ? q.action.join(' ') : String(q?.action ?? q?.name ?? q?.question ?? '')) + ' ' + String(q?.section_name ?? q?.section ?? '')
+    const answer = String(q?.response ?? q?.value ?? q?.answer ?? '').trim()
+    if (answer && maskAnswer(question, answer) !== answer) return false
+    const note = String(q?.note ?? q?.comment ?? '').trim()
+    if (note && noCodes(note) !== note) return false
+  }
+  return true
 }
 let redactFn: ((s: string) => string | null) | null = null
 let keepSet: Set<string> | null = null

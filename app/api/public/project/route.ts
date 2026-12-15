@@ -17,6 +17,8 @@ import { getProjectByToken, addNote, shareLocked, shareCanEdit } from '@/lib/pro
 import { onComment } from '@/lib/project-notify'
 import { getAccess } from '@/lib/access'
 import { atLeast } from '@/lib/features'
+import { bzApi } from '@/lib/breezeway'
+import { reportLinkSafe } from '@/lib/briefs/field-recap'
 
 export const dynamic = 'force-dynamic'
 
@@ -135,6 +137,30 @@ function vendorView(p: any) {
  * view: the share table says WHICH, breezeway_tasks_sync says what they were, and the project's
  * own unit links supply the name of the flat — the owner should read "Arya 1404", not an id.
  */
+/**
+ * WHICH RELEASED REPORTS ARE SAFE FOR AN OWNER (Vic 12-15). Reads each task's checklist answers from Breezeway and keeps
+ * only those reportLinkSafe passes. A read that fails, or a task past the first 25, stays unlinked: fail closed. A
+ * finished task's answers don't change, so a verdict is kept for six hours per server instance.
+ */
+const SAFE_CACHE = new Map<string, { at: number; ok: boolean }>()
+async function safeReports(ids: string[]): Promise<Set<string>> {
+  const out = new Set<string>()
+  const now = Date.now()
+  await Promise.all(ids.slice(0, 25).map(async id => {
+    const hit = SAFE_CACHE.get(id)
+    if (hit && now - hit.at < 6 * 3600_000) { if (hit.ok) out.add(id); return }
+    let ok = false
+    try {
+      const r = await bzApi('/task/' + encodeURIComponent(id) + '/requirements')
+      const rows = !r.ok ? null : Array.isArray(r.data) ? r.data : Array.isArray(r.data?.results) ? r.data.results : Array.isArray(r.data?.data) ? r.data.data : null
+      ok = reportLinkSafe(rows)
+      SAFE_CACHE.set(id, { at: now, ok })
+    } catch { ok = false }
+    if (ok) out.add(id)
+  }))
+  return out
+}
+
 async function sharedInspections(p: any) {
   const ids = (await supabaseAdmin().from('project_inspection_shares').select('bz_task_id').eq('project_id', p.id)).data || []
   const list = (ids as any[]).map(r => String(r.bz_task_id)).slice(0, 200)
@@ -150,14 +176,17 @@ async function sharedInspections(p: any) {
     const a = Array.isArray(t.assignees) ? t.assignees : []
     return a.map((x: any) => (typeof x === 'string' ? x : str(x?.name) || str(x?.display))).filter(Boolean).join(', ')
   }
-  return ((data || []) as any[])
+  const rows = (data || []) as any[]
+  const safe = await safeReports(rows.filter(t => !!t.report_url).map(t => String(t.id)))
+  return rows
     .map(t => ({
       id: String(t.id),
       unit: labelOf[String(t.reference_property_id)] || String(t.reference_property_id),
       name: str(t.name) || 'Inspection',
       inspector: who(t) || null,
       date: str(t.finished_at).slice(0, 10) || str(t.scheduled_date).slice(0, 10) || null,
-      reportUrl: t.report_url || null,
+      // The report page is public and can show a typed door code (Vic 12-15): link only when the answers were read and hold none.
+      reportUrl: t.report_url && safe.has(String(t.id)) ? t.report_url : null,
     }))
     .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
 }
