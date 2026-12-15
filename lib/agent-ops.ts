@@ -11,6 +11,7 @@
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
 //   onboard_record_create → one owner-onboarding record for units already in Guesty (dry: checks only); invite to DRAFTS only
 //   bz_task_close → finish stale duplicate Breezeway tasks (still open, later task done), comment first; never delete
+//   bz_task_delete → delete them instead, same guard, only on Jon's per-row yes (Jon 12-15); what was deleted is logged
 //   guesty_block_nights → Guesty calendar PUT status unavailable over from..to (block only; refused if any night is booked)
 //   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only;
 //                        or active:false alone (archive a new, unlisted, channel-less, never-booked, unlinked listing) (dry: reads it, writes nothing)
@@ -504,6 +505,42 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: row.dry ? 'agent-op-close-dry' : 'agent-op-close', target: String(a.tasks.length), detail: { via: by, closed: closed.map(x => x.taskId), skipped: skipped.map(x => [x.taskId, x.why]), failed } }).catch(() => {})
     const res = { ...(row.dry ? { dry: true, wouldClose: closed.length } : { closed: closed.length }), skipped: skipped.length, failed: failed.length, closedList: closed, skippedList: skipped, failedList: failed, ...(notReached.length ? { notReached, note: 'out of time; queue these again' } : {}) }
     return { status: failed.length && !closed.length ? 'failed' : 'done', result: res }
+  }
+  if (a.op === 'bz_task_delete') {
+    // DELETE OLD DUPLICATES (Jon 12-15: "if similar job was done later delete the old task"; card "Delete the 58 clear
+    // matches"). The same live guard as bz_task_close (bzCloseDecision): still open, later task done on the same home
+    // and department, no time/cost/supply lines. What is deleted is kept in the result and the admin log (name, home,
+    // department, later task), since Breezeway keeps nothing after a DELETE.
+    const { retrieveBreezewayTask, deleteBreezewayTask, normalizeTaskStatus, mapBreezewayTask } = await import('@/lib/breezeway')
+    const read = async (id: number): Promise<BzCloseTask | null> => {
+      const r = await retrieveBreezewayTask(id)
+      const t = r.ok ? (r.data?.task || r.data) : null
+      if (!t || (t.id == null && !t.type_task_status)) return null
+      const m: any = mapBreezewayTask(t)
+      const lines = (x: any) => (Array.isArray(x) ? x.length : 0)
+      return { status: normalizeTaskStatus(t), homeId: m.home_id != null ? Number(m.home_id) : null, dept: m.type_department, name: m.name,
+        createdAt: t.created_at ?? null, finishedAt: m.finished_at, minutes: Number(m.total_minutes) || 0,
+        costLines: lines(t.costs) + lines(t.supplies), ratePaid: Number(m.rate_paid) || 0 }
+    }
+    type Seen = { taskId: number; home: number | null; dept: string | null; name: string | null; created: string | null; laterTaskId: number; laterName: string | null; laterDone: string }
+    const deleted: Seen[] = [], skipped: (Seen & { why: string })[] = [], failed: { taskId: number; error: string }[] = []
+    const notReached: number[] = [], stopAt = Date.now() + BZ_CLOSE_ROW_MS
+    for (const it of a.tasks) {
+      if (Date.now() > stopAt) { notReached.push(it.taskId); continue }
+      try {
+        const me = await read(it.taskId), later = await read(it.laterTaskId)
+        const seen: Seen = { taskId: it.taskId, home: me?.homeId ?? null, dept: me?.dept ?? null, name: me?.name ?? null, created: me?.createdAt ?? null, laterTaskId: it.laterTaskId, laterName: later?.name ?? null, laterDone: it.laterDone }
+        const d = bzCloseDecision(it, me, later)
+        if (!d.close) { skipped.push({ ...seen, why: d.why }); continue }
+        if (row.dry) { deleted.push(seen); continue }
+        const r = await deleteBreezewayTask(it.taskId)
+        if (r.ok && r.status >= 200 && r.status < 300) deleted.push(seen)
+        else failed.push({ taskId: it.taskId, error: ('HTTP ' + r.status + ' ' + String(r.text || '')).slice(0, 120) })
+      } catch (e: any) { failed.push({ taskId: it.taskId, error: String(e?.message || e).slice(0, 120) }) }
+    }
+    await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: row.dry ? 'agent-op-delete-dry' : 'agent-op-delete', target: String(a.tasks.length), detail: { via: by, deleted, skipped: skipped.map(x => [x.taskId, x.why]), failed } }).catch(() => {})
+    const res = { ...(row.dry ? { dry: true, wouldDelete: deleted.length } : { deleted: deleted.length }), skipped: skipped.length, failed: failed.length, deletedList: deleted, skippedList: skipped, failedList: failed, ...(notReached.length ? { notReached, note: 'out of time; queue these again' } : {}) }
+    return { status: failed.length && !deleted.length ? 'failed' : 'done', result: res }
   }
   if (a.op === 'guesty_listing_set') {
     const { guestyGet, guestyWrite, mapListing } = await import('@/lib/guesty')
