@@ -170,6 +170,18 @@ export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<M
   const outsideBz = nameList(raw?.outsideBreezeway), notStaff = nameList(raw?.excludeStaff)
   // PEOPLE NEVER NAMED (Vic 12-13): app_settings brief_hide_people, the same list and matcher the briefs use.
   const hidden = await hiddenPeople()
+  // FIRST CLOCK-IN per person (Hazel 12-14): on a clean-only day, time clocked before 11 AM is named as early, not idle.
+  const cards: { name: string; clockIn: string | null }[] = await import('./homebase-labor').then(h => h.getTimecards(day, day)).then(cs => cs.map(c => ({ name: c.name, clockIn: c.clockIn })), () => [])
+  const { etStartMs } = await import('./bulletin-today')
+  const { CLEAN_START_H } = await import('./staff-day-rules')
+  const cleanStart = etStartMs(day) + CLEAN_START_H * 3600000
+  // Clean-only = cleans given (done or assigned) and no other kind of task.
+  const earlyOf = (name: string, tasks: PersonTask[], cleansGiven: number): number => {
+    if (!(cleansGiven > 0) || !tasks.every(t => t.kind === 'clean')) return 0
+    const ins = cards.filter(c => c.clockIn && nameMatches(c.name, name)).map(c => Date.parse(c.clockIn as string)).filter(Number.isFinite)
+    if (!ins.length) return 0
+    return Math.max(0, Math.round((Math.min(nowMs, cleanStart) - Math.min(...ins)) / 60000))
+  }
   const rates = resolveCleanRates(saved)
   const lmap: Record<string, { unit: string; market: string; kpiMin: number }> = {}
   for (const l of listRes) {
@@ -223,12 +235,12 @@ export async function peopleByMarket(nowMs = Date.now(), opts: { pace?: Record<M
     if (!mk) { unplaced.push({ name: p.name, dept: `${p.dept} ${str(p.role)}`.trim(), clockedH: Number(p.hours) || 0, tasks, travelMin: Number(p.travel?.minutes) || 0 }); continue }
     const travelMin = Number(p.travel?.minutes) || 0
     if (p.dept !== 'housekeeping') { staff[mk].push({ name: p.name, dept: `${p.dept} ${str(p.role)}`.trim(), clockedH: Number(p.hours) || 0, tasks, travelMin, outside: outsideBz.some(n => nameMatches(p.name, n)) }); continue }
-    cleaners[mk].push({ name: p.name, clockedH: Number(p.hours) || 0, kpiH: Number(p.expectedHours) || 0, cleans: Number(p.depCleans) || 0, tasks, travelMin })
+    cleaners[mk].push({ name: p.name, clockedH: Number(p.hours) || 0, kpiH: Number(p.expectedHours) || 0, cleans: Number(p.depCleans) || 0, tasks, travelMin, earlyMin: earlyOf(p.name, tasks, Number(p.depCleans) || 0) })
     if (opts.pace) {
       const mineAll = (opts.pace[mk] || []).filter(c => !!c.people[0] && isMine(c.people[0], p.name))
       const running: PersonTask[] = mineAll.filter(c => !c.done && c.startedAt).map(c => ({ unit: c.unit, kind: 'clean' as const, minutes: Math.max(0, Math.round((nowMs - (c.startedAt as number)) / 60000)), kpiMin: c.kpiMin, running: true }))
       pace[mk].push({ name: p.name, clockedH: Number(p.hours) || 0, kpiH: mineAll.reduce((a, c) => a + c.kpiMin, 0) / 60, cleans: mineAll.length, cleansDone: mineAll.filter(c => c.done).length,
-        kpiLeftH: mineAll.filter(c => !c.done).reduce((a, c) => a + c.kpiMin, 0) / 60, tasks: [...tasks, ...running], travelMin })
+        kpiLeftH: mineAll.filter(c => !c.done).reduce((a, c) => a + c.kpiMin, 0) / 60, tasks: [...tasks, ...running], travelMin, earlyMin: earlyOf(p.name, [...tasks, ...running], mineAll.length) })
     }
   }
   return { day, cleaners, pace, staff, unplaced }

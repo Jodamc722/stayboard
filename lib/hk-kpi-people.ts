@@ -23,9 +23,12 @@ export type PersonDay = {
   kpiLeftH?: number      // intraday: KPI hours of assigned cleans not finished yet
   tasks: PersonTask[]    // today's Breezeway tasks with their minutes
   travelMin: number
+  earlyMin?: number      // clean-only day: minutes clocked before cleans could start (11 AM); a scheduling issue, not idle
 }
 export type PersonThresholds = { personAmberH: number; personRedH: number; personChecks: number[] }
 export const PERSON_DEFAULTS: PersonThresholds = { personAmberH: 0.5, personRedH: 1, personChecks: [660, 780, 900] }
+/** One shift (Hazel 12-14): a cleaner given more KPI hours than this can't finish them; the line says move cleans. */
+export const SHIFT_H = 8
 export type PersonItem = { key: string; trigger: 'person' | 'pace'; level: number; en: string; es: string; urgent: false; log: string; delta: number }
 
 const r1 = (n: number) => Math.round(n * 10) / 10
@@ -64,7 +67,7 @@ export function isRunaway(t: PersonTask, clockedH: number): boolean {
 export const workedMin = (tasks: PersonTask[], clockedH: number) =>
   tasks.reduce((a, t) => a + (Number(t.minutes) > 0 && !isRunaway(t, clockedH) ? Number(t.minutes) : 0), 0)
 
-export type Why = { kind: 'long' | 'other' | 'idle' | 'travel' | 'runaway'; minutes: number; en: string; es: string }
+export type Why = { kind: 'long' | 'other' | 'idle' | 'travel' | 'runaway' | 'early'; minutes: number; en: string; es: string }
 /** The biggest reason, with its number. null when nothing explains it (no minutes anywhere). A runaway timer wins:
  *  the numbers can't be read until it is fixed. */
 export function whyOf(p: PersonDay): Why | null {
@@ -98,7 +101,13 @@ export function whyOf(p: PersonDay): Why | null {
   }
   // (c) clocked with no task on the clock
   const taskMin = workedMin(p.tasks, p.clockedH)
-  const idle = p.clockedH * 60 - taskMin - Math.max(0, p.travelMin)
+  // CLEAN-ONLY DAY (Hazel 12-14, same rule as the saver check-ins): time clocked before 11 AM, when cleans can start,
+  // is a scheduling call for the supervisor, not idle time. It gets its own reason and leaves the idle figure.
+  const early = Math.max(0, Math.min(Number(p.earlyMin) || 0, p.clockedH * 60))
+  if (early > 0) c.push({ kind: 'early', minutes: Math.round(early),
+    en: `clocked in ${h1(early / 60)} h before cleans could start (11 AM)`,
+    es: `marcó entrada ${h1(early / 60)} h antes de que pudieran empezar las limpiezas (11 AM)` })
+  const idle = p.clockedH * 60 - early - taskMin - Math.max(0, p.travelMin)
   if (idle > 0) c.push({ kind: 'idle', minutes: Math.round(idle), en: `${Math.round(idle)} min clocked on no task`, es: `${Math.round(idle)} min marcados sin tarea` })
   // (d) travel between buildings
   if (p.travelMin > 0) c.push({ kind: 'travel', minutes: Math.round(p.travelMin), en: `${Math.round(p.travelMin)} min travel between buildings`, es: `${Math.round(p.travelMin)} min de traslado entre edificios` })
@@ -117,6 +126,7 @@ export function timerGap(p: PersonDay, kpiRefMin: number): { timedMin: number; k
   const timedMin = p.tasks.filter(t => t.kind === 'clean' && !t.running).reduce((a, t) => a + (Number(t.minutes) > 0 ? Number(t.minutes) : 0), 0)
   return timedMin < 0.5 * kpiRefMin ? { timedMin, kpiMin: kpiRefMin } : null
 }
+const timedCleanMin = (p: PersonDay) => p.tasks.filter(t => t.kind === 'clean' && !t.running).reduce((a, t) => a + (Number(t.minutes) > 0 ? Number(t.minutes) : 0), 0)
 const gapWhy = (g: { timedMin: number; kpiMin: number }) => ({
   en: `clean timers show ${h1(g.timedMin / 60)} h of ${h1(g.kpiMin / 60)} h KPI, so timers likely not started; real over is unknown`,
   es: `los cronómetros de limpieza muestran ${h1(g.timedMin / 60)} h de ${h1(g.kpiMin / 60)} h KPI, probablemente no se iniciaron; el exceso real no se sabe`,
@@ -133,6 +143,16 @@ export function endOfDay(day: string, people: PersonDay[], t0?: Partial<PersonTh
   const rows = people.filter(p => p.cleans > 0)
   const names = displayNames(rows.map(p => p.name))
   return rows.map(p => {
+    // CLEANS DONE, ALMOST NO HOURS (Hazel 12-14): clocked under half the timed clean minutes = a missed clock-in or a
+    // Homebase name that didn't match, not "under KPI". ⚪, never counted green.
+    const timed = timedCleanMin(p)
+    if (timed > 0 && p.clockedH * 60 < 0.5 * timed) {
+      const body = `check Homebase: clocked ${h1(p.clockedH)} h but ${nCleans(p.cleans)} done`
+      return { key: `pp:eod:${nameKey(p.name)}:${day}`, trigger: 'person' as const, level: 1, urgent: false as const, delta: -1000,
+        en: `⚪ ${esc(names[p.name])}: ${body}`,
+        es: `revisar Homebase: ${h1(p.clockedH)} h marcadas pero ${nLimp(p.cleans)} hechas`,
+        log: `⚪ ${body}` }
+    }
     const delta = r1(p.clockedH) - r1(p.kpiH)
     const gap = delta > 0 ? timerGap(p, p.kpiH * 60) : null
     const w = gap ? gapWhy(gap) : delta > 0 ? whyOf(p) : null
@@ -175,6 +195,16 @@ export function paceCheck(day: string, people: PersonDay[], t0?: Partial<PersonT
     const gap = timerGap(p, doneKpiMin)
     const w = gap ? gapWhy(gap) : whyOf(p)
     const nm = esc(names[p.name]), done = Math.max(0, Number(p.cleansDone) || 0)
+    // MORE THAN ONE SHIFT (Hazel 12-14): the cleans given exceed a shift, so no pace can make it; the fix is to move cleans.
+    if (Math.max(0, Number(p.kpiLeftH) || 0) > SHIFT_H) {
+      const ew = w && (w as any).kind === 'early' ? w : null
+      const b2 = `${nCleans(p.cleans)} = ${h1(p.kpiH)} KPI h, more than one shift; move cleans (${done} done, ${h1(p.clockedH)} h clocked so far)${ew ? `. Also: ${ew.en}` : ''}`
+      out.push({ key: `pp:pace:${nameKey(p.name)}:${day}`, trigger: 'pace', level: 1, urgent: false, delta,
+        en: `🟠 ${nm}: ${b2}`,
+        es: `${nLimp(p.cleans)} = ${h1(p.kpiH)} h KPI, más de un turno; mover limpiezas (${done} hechas, ${h1(p.clockedH)} h marcadas)${ew ? `. También: ${ew.es}` : ''}`,
+        log: `🟠 ${b2}` })
+      continue
+    }
     const body = `on pace for ${h1(projected)} h vs ${h1(p.kpiH)} h KPI (${done} of ${nCleans(p.cleans)} done, ${h1(p.clockedH)} h clocked so far), ${signed(delta)} h${w ? `. Why: ${w.en}` : ''}`
     out.push({ key: `pp:pace:${nameKey(p.name)}:${day}`, trigger: 'pace', level: 1, urgent: false, delta,
       en: `${dotFor(delta, t, !!gap)} ${nm}: ${body}`,
@@ -241,15 +271,19 @@ export function otherStaff(day: string, staff: StaffDay[]): PersonItem[] {
   const calc = rows.map(s => {
     const taskMin = workedMin(s.tasks, s.clockedH)
     const idle = Math.max(0, s.clockedH * 60 - taskMin - Math.max(0, s.travelMin))
-    const g = groupOf(s.dept)
+    // NO TASKS (Hazel 12-14): hours but no Breezeway task go last, in their own group, whatever the department.
+    const g = s.clockedH > 0 && !s.tasks.length ? STAFF_GROUPS.length : groupOf(s.dept)
     return { s, g, taskMin, idle: g === 0 || s.outside ? -1 : idle }
   }).sort((a, b) => a.g - b.g || b.idle - a.idle || b.s.clockedH - a.s.clockedH)
   let maintSeen = false
   for (const { s, g, taskMin, idle } of calc) {
-    const grp = STAFF_GROUPS[g]
+    const grp = STAFF_GROUPS[g] || STAFF_GROUPS[groupOf(s.dept)]
     const n = s.tasks.length, ts = `${n} task${n === 1 ? '' : 's'}`, tsEs = `${n} tarea${n === 1 ? '' : 's'}`
     let body: string, bodyEs: string, mixNote = ''
-    if (g === 0) {
+    if (g === STAFF_GROUPS.length) {
+      body = `${h1(s.clockedH)} h clocked · no Breezeway tasks`
+      bodyEs = `${h1(s.clockedH)} h marcadas · sin tareas en Breezeway`
+    } else if (g === 0) {
       maintSeen = true
       const by: Record<string, number> = {}
       for (const x of s.tasks) { const k = maintType(x.title || ''); by[k] = (by[k] || 0) + 1 }
@@ -270,7 +304,7 @@ export function otherStaff(day: string, staff: StaffDay[]): PersonItem[] {
     if (!(s.clockedH > 0) && n > 0) { body = `no Homebase hours today · ${ts}${mixNote}`; bodyEs = `sin horas en Homebase hoy · ${tsEs}${mixNote}` }
     out.push(item(`pp:staff:${nameKey(s.name)}:${day}`, `${esc(names[s.name])} (${grp.label}): ${body}`, `${bodyEs} (${grp.es})`, `(${grp.label}): ${body}`))
     const next = calc[calc.indexOf(calc.find(c => c.s === s)!) + 1]
-    if (g === 0 && maintSeen && (!next || next.g !== 0)) out.push(item(`pp:maintnote:${day}`, '_Breezeway time is under-logged for maintenance_', '_El tiempo en Breezeway de mantenimiento está sub-registrado_', 'maintenance note'))
+    if (g === 0 && maintSeen && (!next || next.g !== 0)) out.push(item(`pp:maintnote:${day}`, '_Breezeway time is under-logged for maintenance_', '_El tiempo en Breezeway de mantenimiento está sub-registrado_', 'Breezeway time is under-logged for maintenance'))
   }
   return out
 }
