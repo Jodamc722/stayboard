@@ -11,9 +11,9 @@ import { loadUnpaid, shiftDay, ymdET } from './unpaid'
 import { getSettingFresh, setSetting } from './app-settings'
 import { getSlackRules, EVE_CHANNELS, BERNADETTE_SLACK_ID, CCS_SLACK_GROUP_ID } from './slack-rules'
 import { draft } from './slack-queue'
-import { mention } from './slack'
+import { mention, slackGet } from './slack'
 import { recordRun } from './automation-runs'
-import { UNPAID_WATCH_KEY, UNPAID_CONFIG_KEY, cleanUnpaidConfig, withinDays, cleanWatchState, watchItems, decide, dailyItems, nextWatchState, watchMessage, type WatchRow, type WatchItem } from './unpaid-watch-rules'
+import { UNPAID_WATCH_KEY, UNPAID_CONFIG_KEY, cleanUnpaidConfig, safeUnpaidChannel, withinDays, cleanWatchState, watchItems, decide, dailyItems, nextWatchState, watchMessage, type WatchRow, type WatchItem } from './unpaid-watch-rules'
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
 const hourET = () => Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(new Date()))
@@ -40,6 +40,8 @@ export async function runUnpaidWatch(opts: { dry?: boolean; by?: string } = {}):
     // A year ahead, not the page's thirty days: a booking made today for next summer is on the 48-hour clock too.
     const [rep, rules, raw, cfgRaw] = await Promise.all([loadUnpaid({ to: shiftDay(today, 365) }), getSlackRules(), getSettingFresh<unknown>(UNPAID_WATCH_KEY, null), getSettingFresh<unknown>(UNPAID_CONFIG_KEY, null)])
     const cfg = cleanUnpaidConfig(cfgRaw)
+    // The configured room only if Slack confirms it is private and not shared; else the customer care room.
+    const target = cfg.channelId && safeUnpaidChannel(await slackGet('conversations.info', { channel: cfg.channelId }).catch(() => null), cfg.channelId) ? cfg.channelId : EVE_CHANNELS.ccsJon
     const rows: WatchRow[] = rep.rows.map(r => ({
       id: r.id, unit: r.unit, guest: r.guest, source: r.source, checkIn: r.checkIn, balance: r.balance, paid: r.paid,
       bookedAt: r.bookedAt, bucket: r.bucket, tracking: r.tracking.status, payments: r.payments || [],
@@ -55,7 +57,7 @@ export async function runUnpaidWatch(opts: { dry?: boolean; by?: string } = {}):
     const { body, summary } = watchMessage(shown, d, APP_URL, TAGS, held, { count: win.later, until: win.until })
     if (d.post && !shown.length) { d.post = false; d.why = 'only group blocks today; they are listed Mondays' }
     if (opts.dry) {
-      return { ok: true, posted: false, why: d.post ? 'would post: ' + d.why : d.why, counts, channelId: cfg.channelId || EVE_CHANNELS.ccsJon, later: win.later, preview: shown.length ? body : '',
+      return { ok: true, posted: false, why: d.post ? 'would post: ' + d.why : d.why, counts, channelId: target, later: win.later, preview: shown.length ? body : '',
         items: items.slice(0, 40).map(i => ({ unit: i.unit, state: i.due.state, why: i.due.why, balance: i.balance, deadline: i.due.deadline, checkIn: i.checkIn })) }
     }
     let posted = false, why = d.why
@@ -64,7 +66,7 @@ export async function runUnpaidWatch(opts: { dry?: boolean; by?: string } = {}):
         eventKey: 'unpaid_reservations',
         // What is new gets its own message; the morning list is one per day.
         groupKey: 'unpaid:' + today + ':' + (d.fresh.length || d.crossed.length ? 'new:' + d.fresh.concat(d.crossed).sort().join(',').slice(0, 120) : 'morning'),
-        channelId: cfg.channelId || EVE_CHANNELS.ccsJon, body, summary, audience: [BERNADETTE_SLACK_ID], itemCount: items.length,
+        channelId: target, body, summary, audience: [BERNADETTE_SLACK_ID], itemCount: items.length,
       }, rules)
       posted = !!(res as any).ok
       if (!posted) why = String((res as any).reason || 'not sent')

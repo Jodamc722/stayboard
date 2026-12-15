@@ -57,6 +57,17 @@ export function cleanUnpaidConfig(raw: unknown): UnpaidConfig {
   const n = Number(o.days)
   return { channelId: ch, days: o.days != null && Number.isFinite(n) && n >= 1 && n <= 365 ? Math.round(n) : null }
 }
+/**
+ * The list carries guest names and money, so a configured channel is used only if Slack says, at send
+ * time, it is private and not shared outside (Vic, 2026-12-15). Never #vr-gm. Anything else, or no
+ * answer, falls back to the customer care room.
+ */
+export const NEVER_UNPAID_CHANNELS = ['C04JB4FG6JD']
+export function safeUnpaidChannel(info: any, id: string): boolean {
+  const c = info && info.ok && info.channel
+  if (!c || String(c.id || '') !== id || NEVER_UNPAID_CHANNELS.indexOf(id) >= 0) return false
+  return c.is_private === true && !c.is_shared && !c.is_ext_shared && !c.is_org_shared && !c.is_pending_ext_shared && !c.is_archived
+}
 /** The reservations arriving within `days` of today (in-house and today included), and how many arrive later. */
 export function withinDays<T extends { checkIn: string }>(items: T[], today: string, days: number | null): { near: T[]; later: number; until: string } {
   if (!days || !/^\d{4}-\d{2}-\d{2}$/.test(today)) return { near: items, later: 0, until: '' }
