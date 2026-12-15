@@ -28,7 +28,7 @@ import { buildGmMorning } from '@/lib/briefs/gm-morning'
 import { buildAdminBrief } from '@/lib/briefs/admin-desk'
 import { markLaborDelivered } from '@/lib/briefs/labor-scorecard'
 import { buildMaintenanceRun, maintenanceTechs } from '@/lib/briefs/maintenance-run'
-import { asLang, type BriefLang } from '@/lib/brief-lang'
+import { asLang, splitByLang, type BriefLang } from '@/lib/brief-lang'
 import { sendGmail } from '@/lib/gmail-send'
 import { sendResendEmail } from '@/lib/resend-send'
 import { briefAlertTo, briefsSentToday, stampBriefSent } from '@/lib/briefs/delivery'
@@ -46,6 +46,9 @@ type BriefCfg = {
   // THE CREW'S LANGUAGE, PER BRIEF (Jon, 2026-08-25). Only the field day sheets take one — Ops
   // Command and the GM brief are management documents and stay English.
   lang?: { miami?: string; broward?: string }
+  // ONE PERSON'S LANGUAGE (Jon 12-15: "To Yoslenis and Oscar, please send it in Spanish"): addresses here get the
+  // Field Run in Spanish whatever their market's language; everyone else on the list gets the market's language.
+  es?: string[]
   // ONE ROLE, ONE EMAIL (Jon, 2026-10-01). miami/broward now feed the Field Runs, full the Ops
   // Desk (keys kept so no list was lost). `techs` is the Maintenance Run — one email per
   // technician, in that person's language; `maint` gets the combined run (Roberto).
@@ -61,6 +64,7 @@ type BriefCfg = {
 const build = (v: BriefVariant, lang: BriefLang = 'en') => v === 'GM' ? buildGmMorning() : v === 'full' ? buildOpsDesk() : buildFieldRun(v as 'Miami' | 'Broward', lang)
 const langFor = (cfg: BriefCfg, v: BriefVariant): BriefLang =>
   v === 'Miami' ? asLang(cfg.lang?.miami) : v === 'Broward' ? asLang(cfg.lang?.broward) : 'en'
+const langGroups = (cfg: BriefCfg, v: BriefVariant, to: string[]) => splitByLang(to, v === 'Miami' || v === 'Broward' ? langFor(cfg, v) : 'en', v === 'Miami' || v === 'Broward' ? cfg.es : [])
 const ALL_VARIANTS: BriefVariant[] = ['Miami', 'Broward', 'full', 'GM']
 
 const DEFAULT_FROM = 'jon@stay-hospitality.com'
@@ -226,14 +230,22 @@ async function send(req: NextRequest) {
     if (!wanted(v)) { out.push({ variant: v, skipped: 'not in ?only' }); continue }
     if (!to.length) { out.push({ variant: v, skipped: 'no recipients' }); continue }
     if (done(v)) { out.push({ variant: v, skipped: ALREADY }); continue }
-    try {
-      const b = await build(v, langFor(cfg, v))
-      const r = await sendGmail({ fromEmail, to, cc: ccFor(cfg, to), subject: b.subject, html: b.html, source: 'ops-brief' })
-      out.push({ variant: v, to: to.length, subject: b.subject, counts: b.counts, sent: r.ok, error: r.error })
-      if (r.ok) await stampBriefSent(v, today)
-    } catch (e: any) {
-      out.push({ variant: v, to: to.length, sent: false, error: 'build failed: ' + String(e?.message || e) })
+    // One send per language (Jon 12-15). The cc rides the first send only, so nobody on it gets the brief twice.
+    // The day is stamped once any send went out: a retry must never re-send the copy that already arrived.
+    let anySent = false
+    const groups = langGroups(cfg, v, to)
+    for (let gi = 0; gi < groups.length; gi++) {
+      const g = groups[gi]
+      try {
+        const b = await build(v, g.lang)
+        const r = await sendGmail({ fromEmail, to: g.to, cc: gi === 0 ? ccFor(cfg, to) : [], subject: b.subject, html: b.html, source: 'ops-brief' })
+        out.push({ variant: v, lang: g.lang, to: g.to.length, subject: b.subject, counts: b.counts, sent: r.ok, error: r.error })
+        if (r.ok) anySent = true
+      } catch (e: any) {
+        out.push({ variant: v, lang: g.lang, to: g.to.length, sent: false, error: 'build failed: ' + String(e?.message || e) })
+      }
     }
+    if (anySent) await stampBriefSent(v, today)
   }
   // Maintenance Run — one email per technician, in that person's language; the combined run to `maint`.
   const techCfg = cfg.techs || {}

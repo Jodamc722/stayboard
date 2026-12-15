@@ -21,6 +21,16 @@ export type BriefLang = 'en' | 'es'
 export const isLang = (v: any): v is BriefLang => v === 'en' || v === 'es'
 export const asLang = (v: any): BriefLang => (isLang(v) ? v : 'en')
 
+/** ONE PERSON'S LANGUAGE (Jon 12-15: "To Yoslenis and Oscar, please send it in Spanish"). A brief's list split into
+ *  one send per language: addresses in `es` get Spanish, the rest the brief's own language. Empty groups are dropped;
+ *  the base-language group comes first (it carries the cc). */
+export function splitByLang(to: string[], base: BriefLang, es: string[] | null | undefined): { lang: BriefLang; to: string[] }[] {
+  if (base === 'es') return to.length ? [{ lang: 'es', to }] : []
+  const set = new Set((Array.isArray(es) ? es : []).map(x => String(x || '').trim().toLowerCase()).filter(Boolean))
+  const inEs = (t: string) => set.has(String(t || '').trim().toLowerCase())
+  return ([{ lang: base, to: to.filter(t => !inEs(t)) }, { lang: 'es', to: to.filter(inEs) }] as { lang: BriefLang; to: string[] }[]).filter(g => g.to.length)
+}
+
 const ES: Record<string, string> = {
   // ── mastheads and section furniture
   'Day Sheet': 'Hoja del Día',
