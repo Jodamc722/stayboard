@@ -19,6 +19,7 @@ import { getEmployeeNames, nameMatchesRoster } from './homebase'
 import { getSetting, setSetting, getOpsPresets } from './app-settings'
 import { classify, loadModel, type Billable } from './billable-model'
 import { isExteriorCleanName, isDeepOrPressureWash } from './billing-engineer-rules'
+import { judgeTask, cleanTitle, readRulesSetting, underRules, RULES_KEY, RULE_FLAG_LABEL, type RuleView } from './billing-rules'
 
 // key identifies a line item across pulls ('cost:<breezewayId>' / 'supply:<id>' / 'extra:<idx>').
 // originalAmount is set when OUR override replaced the Breezeway amount (the override wins in
@@ -75,6 +76,10 @@ export type BillingTask = {
   reportUrl: string | null
   /** What looks off about this task. Empty means nothing tripped. */
   flags: BillingFlag[]
+  /** The work in plain words (lib/billing-rules cleanTitle) — what the tab, exports and statements show. `name` stays the Breezeway original. */
+  title: string
+  /** The simple rules (Jon, 2026-12-15) when they apply to this task (switch on, dated on/after `from`); null otherwise. */
+  rule: RuleView | null
   /** The billable model's read (lib/billable-model): should this bill the owner, and why. */
   billable: Billable
   /** What it should bill at the house rate (hours rounded up to 15 min, half-hour minimum) plus owner items. */
@@ -624,6 +629,8 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
       billedAmount: billed,
       reportUrl: t.report_url ? String(t.report_url) : null,
       flags: [],
+      title: cleanTitle(t.name),
+      rule: null,
       billable: null as any,
       suggested: null, evidence: null, flagWhy: {}, kind: '', usual: null,
     }
@@ -656,6 +663,8 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
   }
   // ── PRICE + REPORT CONTEXT (Jon, 2026-11-02) ────────────────────────────────────────────────
   let houseRate = 40
+  let rulesSetting = readRulesSetting(null)
+  try { rulesSetting = readRulesSetting(await getSetting<any>(RULES_KEY, null)) } catch { /* off */ }
   try { const r = await getSetting<any>('billing_default_rate', null); if (Number(r?.rate) > 0) houseRate = Number(r.rate) } catch { /* $40 */ }
   let evidence: Record<string, any> = {}
   try { const { readEvidence } = await import('./billing-evidence'); evidence = await readEvidence() } catch { /* unchecked */ }
@@ -780,6 +789,18 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
       if (t.evidence.verdict === 'none') { f.push('no_report'); why.no_report = t.evidence.why }
       else if (t.evidence.verdict === 'thin') { f.push('thin_report'); why.thin_report = t.evidence.why }
     }
+    // THE SIMPLE RULES (Jon, 2026-12-15): $40/h on completed time, no delivery, maintenance only, proof
+    // before approval. From the switch's date on, the rule's amount IS the bill (a hand-typed amount no
+    // longer counts; hours do). November and anything before `from` stay exactly as they were.
+    if (underRules(rulesSetting, t.scheduledDate)) {
+      t.rule = judgeTask({
+        name: t.name, description: t.description, department: t.department, actualMinutes: t.actualMinutes, billedHours: t.billedHours,
+        itemsOwner: ownerItems(t), excluded: t.excluded, routine: !!t.routine || isDepartureCleanName(t.name),
+        evidence: t.evidence ? { photos: Number(t.evidence.photos) || 0, words: Number(t.evidence.words) || 0, answered: Number(t.evidence.answered) || 0, items: Number(t.evidence.items) || 0 } : null,
+        legacyFlags: f, hasOwner: !!t.ownerId,
+      })
+      t.billedAmount = t.excluded ? 0 : t.rule.amount
+    }
     // AN APPROVED ROW STAYS QUIET (Jon, 2026-12-09: "Flags and approved should not be repopulated").
     // Once a person has given the final yes, the flags were seen and decided; a later sync or rule change
     // must not light the row up again. Auto sign-offs ($0 routine) keep theirs, so a rule that now says
@@ -792,6 +813,8 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
     if (humanFinal && t.gmAmount != null && !stillAsApproved) { f.push('changed_after_approval'); why.changed_after_approval = 'approved at ' + $(t.gmAmount) + ', now ' + $(t.billedAmount) }
     t.flags = stillAsApproved ? f.filter(x => ALWAYS.includes(x)) : f
     t.flagWhy = stillAsApproved ? Object.fromEntries(Object.entries(why).filter(([k]) => ALWAYS.includes(k as BillingFlag))) : why
+    if (t.rule && f.includes('changed_after_approval') && !t.rule.flags.includes('check_this')) { t.rule.flags.push('check_this'); t.rule.why.check_this = why.changed_after_approval || RULE_FLAG_LABEL.check_this }
+    else if (t.rule && f.includes('changed_after_approval')) t.rule.why.check_this = (t.rule.why.check_this ? t.rule.why.check_this + '; ' : '') + (why.changed_after_approval || 'changed after final approval')
   }
 
   const groups: Record<string, OwnerGroup> = {}
