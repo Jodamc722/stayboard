@@ -26,7 +26,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -356,7 +356,12 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const dc = applyDoneCheck(a.text, pr.refs, states)
     const doneLog = dc.dropped.length ? { doneDropped: dc.dropped.map(r => ({ kind: r.kind, id: r.id, line: r.lines[0] })) } : {}
     if (dc.hold) return { status: 'refused', result: { held: true, error: 'done-check: ' + dc.hold, ...doneLog } }
-    a.text = dc.text
+    // The shorter post must still pass the post rules (opener, length, items) (Vic 12-15).
+    if (dc.dropped.length) {
+      const relint = spLint(dc.text)
+      if (!relint.ok) return { status: 'refused', result: { held: true, error: 'done-check: after taking out done items the post fails the post rules (' + relint.error + '); queue it again', ...doneLog } }
+      a.text = relint.text
+    }
     // 3. WHERE: a channel the bot is in; never a DM or #vr-gm; shared channels and #everybody need Jon's own yes.
     const { slackGet } = await import('@/lib/slack')
     const info = await slackGet('conversations.info', { channel: a.channel })
@@ -807,7 +812,13 @@ async function refStates(refs: SlackRef[]): Promise<Record<string, RefState>> {
       if (r.kind === 'bz_task') {
         const { retrieveBreezewayTask, mapBreezewayTask } = await import('@/lib/breezeway')
         const live = await retrieveBreezewayTask(r.id)
-        if (live.status === 404) { out[key] = 'done'; return }   // gone from Breezeway: nothing left to ask for
+        if (live.status === 404) {
+          // Gone from Breezeway counts as done only when our mirror agrees: no row, or a deleted one. A mistyped id
+          // that matches a live mirror task is unknown and holds the post (Vic 12-15).
+          const { data: m } = await db.from('breezeway_tasks_sync').select('status').eq('id', r.id).maybeSingle()
+          out[key] = !m || /^(deleted|cancel)/i.test(String((m as any).status || '')) ? 'done' : 'unknown'
+          return
+        }
         const t: any = live.ok && live.data && live.data.id ? mapBreezewayTask(live.data) : null
         out[key] = t ? (isDoneStatus('bz_task', t.status, { finishedAt: t.finished_at }) ? 'done' : 'open') : 'unknown'
         return

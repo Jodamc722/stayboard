@@ -57,6 +57,10 @@ const NUMBERED = /^(\s*)(\d+)([.)])\s+/
 export function applyDoneCheck(text: string, refs: SlackRef[], states: Record<string, RefState>): { hold: string | null; text: string; dropped: SlackRef[] } {
   const dropped: SlackRef[] = []
   if (!refs.length) return { hold: null, text, dropped }
+  // A ref line may never be the post's opener ("Jon's AI assistant (…)"): taking it out would unlabel the post (Vic 12-15).
+  const opener = String(text || '').split('\n')[0] || ''
+  const badRef = refs.find(r => r.lines.some(l => opener.includes(l)))
+  if (badRef) return { hold: 'ref ' + badRef.kind + ' ' + badRef.id + ' points at the opener line; point it at the item line', text, dropped }
   const unknown = refs.filter(r => (states[r.kind + ':' + r.id] || 'unknown') === 'unknown')
   if (unknown.length) return { hold: 'could not check ' + unknown.map(r => r.kind + ' ' + r.id).join(', ') + ' live; held rather than ask for work that may be done', text, dropped }
   const done = refs.filter(r => states[r.kind + ':' + r.id] === 'done')
