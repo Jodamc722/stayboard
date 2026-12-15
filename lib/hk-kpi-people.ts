@@ -27,8 +27,6 @@ export type PersonDay = {
 }
 export type PersonThresholds = { personAmberH: number; personRedH: number; personChecks: number[] }
 export const PERSON_DEFAULTS: PersonThresholds = { personAmberH: 0.5, personRedH: 1, personChecks: [660, 780, 900] }
-/** One shift (Hazel 12-14): a cleaner given more KPI hours than this can't finish them; the line says move cleans. */
-export const SHIFT_H = 8
 export type PersonItem = { key: string; trigger: 'person' | 'pace'; level: number; en: string; es: string; urgent: false; log: string; delta: number }
 
 const r1 = (n: number) => Math.round(n * 10) / 10
@@ -195,16 +193,7 @@ export function paceCheck(day: string, people: PersonDay[], t0?: Partial<PersonT
     const gap = timerGap(p, doneKpiMin)
     const w = gap ? gapWhy(gap) : whyOf(p)
     const nm = esc(names[p.name]), done = Math.max(0, Number(p.cleansDone) || 0)
-    // MORE THAN ONE SHIFT (Hazel 12-14): the cleans given exceed a shift, so no pace can make it; the fix is to move cleans.
-    if (Math.max(0, Number(p.kpiLeftH) || 0) > SHIFT_H) {
-      const ew = w && (w as any).kind === 'early' ? w : null
-      const b2 = `${nCleans(p.cleans)} = ${h1(p.kpiH)} KPI h, more than one shift; move cleans (${done} done, ${h1(p.clockedH)} h clocked so far)${ew ? `. Also: ${ew.en}` : ''}`
-      out.push({ key: `pp:pace:${nameKey(p.name)}:${day}`, trigger: 'pace', level: 1, urgent: false, delta,
-        en: `🟠 ${nm}: ${b2}`,
-        es: `${nLimp(p.cleans)} = ${h1(p.kpiH)} h KPI, más de un turno; mover limpiezas (${done} hechas, ${h1(p.clockedH)} h marcadas)${ew ? `. También: ${ew.es}` : ''}`,
-        log: `🟠 ${b2}` })
-      continue
-    }
+    // No "move cleans" note (Jon 12-15: "No move clean notes"): a long day reads as pace like any other.
     const body = `on pace for ${h1(projected)} h vs ${h1(p.kpiH)} h KPI (${done} of ${nCleans(p.cleans)} done, ${h1(p.clockedH)} h clocked so far), ${signed(delta)} h${w ? `. Why: ${w.en}` : ''}`
     out.push({ key: `pp:pace:${nameKey(p.name)}:${day}`, trigger: 'pace', level: 1, urgent: false, delta,
       en: `${dotFor(delta, t, !!gap)} ${nm}: ${body}`,
