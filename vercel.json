@@ -329,6 +329,10 @@
       "schedule": "13 23 * * *"
     },
     {
+      "path": "/api/cron/billing-proof",
+      "schedule": "37 13 * * *"
+    },
+    {
       "path": "/api/cron/hk-kpi",
       "schedule": "3,33 13-22 * * *"
     },

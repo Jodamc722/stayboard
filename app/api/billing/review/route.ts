@@ -44,6 +44,7 @@ function slim(t: BillingTask) {
     routine: t.routine, aiVerdict: t.aiVerdict, aiReason: t.aiReason, aiAmount: t.aiAmount,
     billable: t.billable,
     suggested: t.suggested, evidence: t.evidence, flagWhy: t.flagWhy, kind: t.kind, usual: t.usual,
+    title: t.title, rule: t.rule,
   }
 }
 
@@ -112,6 +113,14 @@ export async function POST(req: NextRequest) {
     .map((x: any) => String(x || '').trim()).filter(Boolean).slice(0, 500)
   if (!ids.length) return NextResponse.json({ ok: false, error: 'taskId or taskIds required' }, { status: 400 })
 
+  // PROOF BEFORE BILLING (Jon, 2026-12-15): under the simple rules only a Ready line with its hours
+  // settled can be approved. Checked here, on the server, from the same assembly the board shows.
+  if (to !== 'open') {
+    const blocked = await rulesBlocked(ids).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) }))
+    if ('error' in blocked) return NextResponse.json({ ok: false, error: 'Could not check the billing rules: ' + blocked.error }, { status: 503 })
+    if (blocked.ids.length) return NextResponse.json({ ok: false, error: blocked.ids.length + ' line(s) are not ready to approve (missing proof, time not logged, hours to set, or not billed).', blocked: blocked.ids }, { status: 409 })
+  }
+
   const who = gate.access.email || 'unknown'
   const now = new Date().toISOString()
   // ONLY the state columns travel. The old adjust path read the whole row and wrote the whole row
@@ -140,4 +149,18 @@ export async function POST(req: NextRequest) {
   if ('ops_by' in patch) { delta.opsBy = patch.ops_by; delta.opsAt = patch.ops_at }
   if ('gm_by' in patch) { delta.gmBy = patch.gm_by; delta.gmAt = patch.gm_at }
   return NextResponse.json({ ok: true, to, by: who, at: now, changed: ids.map(id => ({ id, ...delta })) })
+}
+
+/** Task ids (of those asked) the simple rules say cannot be approved. Nothing when the rules are off. */
+async function rulesBlocked(ids: string[]): Promise<{ ids: string[] }> {
+  const { readRulesSetting, RULES_KEY, canApprove } = await import('@/lib/billing-rules')
+  const { getSetting } = await import('@/lib/app-settings')
+  const rules = readRulesSetting(await getSetting<any>(RULES_KEY, null))
+  if (!rules.enabled) return { ids: [] }
+  const { data } = await supabaseAdmin().from('breezeway_tasks_sync').select('id, scheduled_date').in('id', ids)
+  const dates = ((data || []) as any[]).map(r => String(r.scheduled_date || '').slice(0, 10)).filter(d => d >= rules.from).sort()
+  if (!dates.length) return { ids: [] }
+  const view = await billingRange(dates[0], dates[dates.length - 1])
+  const want = new Set(ids)
+  return { ids: view.tasks.filter(t => want.has(t.id) && t.rule && !canApprove(t.rule)).map(t => t.id) }
 }

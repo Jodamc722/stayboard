@@ -9,6 +9,7 @@
 // GM-approved (review_state = 'gm_approved'; the close-out set).
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
+import { RULE_RATE } from '@/lib/billing-rules'
 import { billingMonth, billingRange, type BillingTask } from '@/lib/billing'
 import { getSetting, setSetting } from '@/lib/app-settings'
 import { stayLogoPng, STAY_LOGO_W, STAY_LOGO_H } from '@/lib/brand-logo'
@@ -44,10 +45,20 @@ type Line = { owner: string; unit: string; building: string; date: string; task:
 function linesOf(t: BillingTask): Line[] {
   const base = {
     owner: t.ownerName, unit: t.unit, building: t.building || '', date: t.scheduledDate || (t.finishedAt || '').slice(0, 10),
-    task: t.name, dept: t.department, assignee: t.assignees.map(a => a.name).filter(Boolean).join(', ') || t.finishedBy || '',
+    task: t.rule ? t.rule.title : t.name, dept: t.department, assignee: t.assignees.map(a => a.name).filter(Boolean).join(', ') || t.finishedBy || '',
     status: t.status, excluded: t.excluded, note: t.note || '',
   }
   const out: Line[] = []
+  // THE SIMPLE RULES (2026-12-15): labor is hours × $40, shown as such; parts follow at cost.
+  if (t.rule) {
+    if (t.rule.labor > 0) out.push({ ...base, kind: 'labor', description: 'Labor ' + t.rule.hours + 'h × $' + RULE_RATE, hours: t.rule.hours.toFixed(2), rate: money(RULE_RATE), amount: t.rule.labor })
+    for (const it of t.items) {
+      if (String(it.bill_to || 'owner') === 'guest') continue
+      out.push({ ...base, kind: it.type ? it.type.toLowerCase() : it.kind, description: it.description, hours: '', rate: '', amount: it.amount })
+    }
+    if (!out.length) out.push({ ...base, kind: 'labor', description: 'Not billed', hours: '', rate: '', amount: 0 })
+    return out
+  }
   if (t.overrideAmount != null) {
     out.push({ ...base, kind: 'override', description: 'Billed amount (manual override)', hours: hrs(t.actualMinutes), rate: '', amount: t.overrideAmount })
     return out
@@ -499,6 +510,8 @@ export async function GET(req: NextRequest) {
     const { tasks } = xCustom ? await billingRange(xFrom, xTo) : await billingMonth(month)
     const doneOnly = sp.get('done') === '1'
     let scoped = ownerId ? tasks.filter(t => String(t.ownerId || '') === ownerId) : tasks
+    // Under the simple rules only Ready lines leave the building (Needs team and Not billed stay home).
+    scoped = scoped.filter(t => !t.rule || t.rule.bucket === 'ready')
     if (doneOnly) scoped = scoped.filter(t => /complet|close|approv|finish/.test(t.status) || t.finishedAt || t.overrideAmount != null)
     if (sp.get('reviewed') === '1') {
       // The close-out set: only lines that passed ops review AND GM sign-off (billing_adjustments.review_state).

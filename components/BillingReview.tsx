@@ -34,6 +34,7 @@ import { Check, CheckSquare, ChevronLeft, ChevronRight, RefreshCw, AlertTriangle
 import { isTaskDone } from '@/lib/task-done'
 import { LeanHead, Pill, Tag, LeanTabs, LeanEmpty, IconBtn, Tip, type Tone } from '@/components/lean'
 import { AddTaskDialog, TaskExtrasPanel, type Extra } from '@/components/BillingTaskTools'
+import { canApprove, RULE_FLAG_LABEL, RULE_RATE, type RuleView, type RuleBucket } from '@/lib/billing-rules'
 
 type Flag = 'over_150' | 'no_price' | 'override_far' | 'no_detail' | 'duplicate' | 'long_hours' | 'no_owner' | 'ai_bill' | 'ai_pending' | 'not_done' | 'should_bill' | 'billed_routine' | 'exterior_clean' | 'changed_after_approval'
   | 'price_outlier' | 'repeat_unit' | 'no_time' | 'underpriced' | 'no_report' | 'thin_report'
@@ -60,6 +61,8 @@ type Task = {
   evidence?: Evidence | null
   flagWhy?: Partial<Record<Flag, string>>
   kind?: string
+  title?: string
+  rule?: RuleView | null
 }
 type Owner = { ownerId: string | null; ownerName: string; units: number; tasks: number; billed: number; open: number; opsApproved: number; gmApproved: number; flagged: number }
 type Payload = { ok: true; month: string; from: string; to: string; me: { email: string; isGm: boolean }; tasks: Task[]; owners: Owner[]; missingDetail: number; aiPending?: number; billableModel?: { stale: boolean; trainedAt: number | null; maybes: number }; pricebook?: { stale: boolean; builtAt: string | null; kinds: number } | null; extras?: Record<string, Extra> }
@@ -218,6 +221,14 @@ function breakdown(t: Task): string[] {
   return out
 }
 
+/** Why a line can't be approved yet, in a sentence. */
+function notReadyWhy(r: RuleView | null | undefined): string {
+  if (!r) return ''
+  if (r.bucket === 'not_billed') return 'Not billed — nothing to approve'
+  if (r.needsHours) return 'Set the hours first — the clock looks left running'
+  return 'Needs team: ' + [r.why.missing_proof, r.why.time_not_logged].filter(Boolean).join('; ')
+}
+
 const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, onToggle, onState, onEdit, onText, extra, onExtra, onReload }: {
   t: Task; stage: Stage; isGm: boolean; busy: boolean; open: boolean; checked: boolean
   extra?: Extra; onExtra: (id: string, e: Extra) => void; onReload: () => void
@@ -225,7 +236,7 @@ const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, on
   onText: (id: string, name: string, description: string) => Promise<string | null>
   onToggle: (id: string) => void
   onState: (id: string, to: State) => void
-  onEdit: (id: string, patch: { override_amount?: number | null; note?: string; excluded?: boolean }) => Promise<void>
+  onEdit: (id: string, patch: { override_amount?: number | null; billed_hours?: number | null; note?: string; excluded?: boolean }) => Promise<void>
 }) {
   const over = t.flags.includes('over_150')
   const local = t.id.startsWith('lh-')
@@ -249,7 +260,7 @@ const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, on
         <button onClick={() => onToggle(t.id)} className="text-left min-w-0">
           <span className="flex items-center gap-1.5 flex-wrap">
             <span className={'text-[13.5px] font-bold truncate ' + (t.excluded ? 'text-muted line-through' : 'text-ink')}>{t.unit}</span>
-            <span className="text-[12.5px] text-ink/80 break-words min-w-0" title={t.name}>{t.name}</span>
+            <span className="text-[12.5px] text-ink/80 break-words min-w-0" title={t.name}>{t.rule ? t.rule.title : t.name}</span>
             {local ? <Tag tone="amber" title="Added in Lighthouse — Breezeway did not take it yet. Open the row to push it.">Not in Breezeway</Tag> : null}
             {(extra?.photos?.length || 0) > 0 ? <Tag tone="sky" title="Photos attached in Lighthouse">{extra!.photos.length} photo{extra!.photos.length === 1 ? '' : 's'}</Tag> : null}
             {looksSpanish(t) ? <Tag tone="sky" title="Written in Spanish — translate it from the row, or in bulk from the toolbar">ES</Tag> : null}
@@ -258,7 +269,9 @@ const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, on
               {t.actualMinutes ? ' · ' + (t.actualMinutes / 60).toFixed(1) + 'h' : ''}
             </span>
             {t.evidence && t.evidence.verdict === 'solid' && t.billedAmount > 0 ? <Tag tone="emerald" title={'Report checked: ' + t.evidence.why + (t.evidence.said.length ? ' — “' + t.evidence.said[0] + '”' : '')}>Report ✓</Tag> : null}
-            {t.flags.filter(f => (FLAG_LEVEL[f] || 0) >= 2 || f === 'no_price').sort((a, b) => (FLAG_LEVEL[b] || 0) - (FLAG_LEVEL[a] || 0)).map(f => (
+            {t.rule ? t.rule.flags.map(f => (
+              <Tag key={f} tone={f === 'missing_proof' || f === 'time_not_logged' ? 'rose' : f === 'check_this' ? 'amber' : 'sky'} title={RULE_FLAG_LABEL[f] + (t.rule!.why[f] ? ' — ' + t.rule!.why[f] : '')}>{RULE_FLAG_LABEL[f]}</Tag>
+            )) : t.flags.filter(f => (FLAG_LEVEL[f] || 0) >= 2 || f === 'no_price').sort((a, b) => (FLAG_LEVEL[b] || 0) - (FLAG_LEVEL[a] || 0)).map(f => (
               <Tag key={f} tone={FLAG_TONE(f)}
                 title={t.flagWhy?.[f] ? FLAG_LABEL[f] + ' — ' + t.flagWhy[f] : f === 'ai_bill' && t.aiReason ? t.aiReason + (t.aiAmount != null ? ' — suggests ' + money(t.aiAmount) : '') : (f === 'should_bill' || f === 'no_price' || f === 'billed_routine') && t.billable ? FLAG_LABEL[f] + ' — ' + (CAT_LABEL[t.billable.category] || t.billable.category) + ': ' + t.billable.reasons.join(' · ') : FLAG_LABEL[f]}>{FLAG_SHORT[f]}{f === 'should_bill' && t.billable ? ' · ' + (CAT_LABEL[t.billable.category] || '') : ''}</Tag>
             ))}
@@ -267,7 +280,18 @@ const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, on
 
         <div className="text-right">
           {/* The price is editable right here — click it, type, Enter or click away to save. Esc cancels. */}
-          {editing ? (
+          {t.rule && t.rule.bucket !== 'not_billed' && editing ? (
+            <input autoFocus value={amt} onChange={e => setAmt(e.target.value)} inputMode="decimal" placeholder={t.rule.hours + 'h'} aria-label="Billed hours"
+              onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setAmt(''); setEditing(false) } }}
+              onBlur={() => { setEditing(false); const v = amt.trim() === '' ? null : Number(amt.replace(/[h\s,]/gi, '')); if (v === null || (Number.isFinite(v) && v >= 0 && v <= 24)) onEdit(t.id, { billed_hours: v }) ; setAmt('') }}
+              className="h-8 w-24 rounded-lg border border-brand-400 ring-2 ring-brand-100 bg-white px-2 text-right text-[15px] font-bold tabular-nums text-ink outline-none" />
+          ) : t.rule ? (
+            <button onClick={() => { if (t.rule!.bucket !== 'not_billed' && (!done || isGm)) setEditing(true) }} disabled={t.rule.bucket === 'not_billed' || (done && !isGm)}
+              title={t.rule.bucket === 'not_billed' ? 'Not billed' : t.rule.hours + 'h × $' + RULE_RATE + (t.rule.amount > t.rule.labor ? ' + parts $' + (t.rule.amount - t.rule.labor).toFixed(2) : '') + '\nClick to set the hours (15-minute steps). The amount follows.'}
+              className={'block ml-auto text-[15px] font-bold tabular-nums leading-tight rounded px-1 -mx-1 hover:bg-brand-50 ' + (t.billedAmount === 0 ? 'text-muted' : 'text-ink')}>
+              {money(t.billedAmount)}
+            </button>
+          ) : editing ? (
             <input autoFocus value={amt} onChange={e => setAmt(e.target.value)} inputMode="decimal" placeholder={money(t.billedAmount)}
               onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setAmt(t.overrideAmount != null ? String(t.overrideAmount) : ''); setEditing(false) } }}
               onBlur={() => { setEditing(false); const v = amt.trim() === '' ? null : Number(amt.replace(/[$,]/g, '')); if (v !== (t.overrideAmount ?? null) && (v === null || Number.isFinite(v))) onEdit(t.id, { override_amount: v }) }}
@@ -282,7 +306,9 @@ const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, on
           {/* One small line under the number at most: the recommendation when there is one to act on,
               or "set by hand". The breakdown (labor $10 · parts $60) is on the hover and in the details
               (Jon, 2026-10-05: "full amount on the title, the breakdown or type when you expand"). */}
-          {t.overrideAmount != null ? (
+          {t.rule ? (
+            <span className="block text-[10.5px] text-muted ml-auto whitespace-nowrap">{t.rule.bucket === 'not_billed' ? 'not billed' : t.rule.hours + 'h × $' + RULE_RATE + ' · ' + (t.rule.hoursFrom === 'set' ? 'hours set' : t.rule.hoursFrom === 'clock' ? 'from the clock' : 'no time')}</span>
+          ) : t.overrideAmount != null ? (
             <span className="block text-[10.5px] text-muted ml-auto">set by hand</span>
           ) : t.suggested || t.usual ? (
             <span className={'block text-[10.5px] ml-auto whitespace-nowrap ' + (t.usual && t.billedAmount > t.usual.high * 1.5 ? 'text-rose-700 font-semibold' : t.usual && t.billedAmount > 0 && t.billedAmount < t.usual.low * 0.7 ? 'text-amber-800' : 'text-brand-700')}
@@ -301,7 +327,7 @@ const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, on
           ) : inGmQueue ? (
             <>
               <span className="text-[11px] text-muted mr-1">ops {who(t.opsBy)}</span>
-              {isGm ? <button disabled={busy} onClick={() => onState(t.id, 'gm_approved')} className={btn + ' bg-ink text-white hover:bg-ink/90'}>{busy ? <Loader2 size={12} className="animate-spin" /> : <Check size={13} />} Final approve</button> : null}
+              {isGm ? <button disabled={busy || !canApprove(t.rule)} title={canApprove(t.rule) ? undefined : notReadyWhy(t.rule)} onClick={() => onState(t.id, 'gm_approved')} className={btn + ' bg-ink text-white hover:bg-ink/90 disabled:opacity-40'}>{busy ? <Loader2 size={12} className="animate-spin" /> : <Check size={13} />} Final approve</button> : null}
               <Tip label="Send back to ops"><button disabled={busy} onClick={() => onState(t.id, 'open')} aria-label="Send back to ops" className={btn + ' text-muted hover:text-rose-700'}><Undo2 size={12} /></button></Tip>
             </>
           ) : (
@@ -311,7 +337,7 @@ const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, on
               ) : t.aiVerdict === 'bill' && t.aiAmount != null && t.overrideAmount == null && !t.excluded ? (
                 <button disabled={busy} onClick={() => { setAmt(String(t.aiAmount)); onEdit(t.id, { override_amount: t.aiAmount }) }} title="Take the AI's suggested price" className={btn + ' border border-brand-200 text-brand-700 hover:bg-brand-50'}>Use {money(t.aiAmount)}</button>
               ) : null}
-              <button disabled={busy} onClick={() => onState(t.id, 'ops_approved')} className={btn + ' bg-brand-600 text-white hover:bg-brand-700'}>{busy ? <Loader2 size={12} className="animate-spin" /> : <Check size={13} />} Approve</button>
+              <button disabled={busy || !canApprove(t.rule)} title={canApprove(t.rule) ? undefined : notReadyWhy(t.rule)} onClick={() => onState(t.id, 'ops_approved')} className={btn + ' bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-40'}>{busy ? <Loader2 size={12} className="animate-spin" /> : <Check size={13} />} Approve</button>
             </>
           )}
           {local ? null : <Tip label="Open the task in Breezeway"><a href={'https://app.breezeway.io/task/' + encodeURIComponent(t.id)} target="_blank" rel="noreferrer" aria-label="Open the task in Breezeway" className="p-1 text-muted hover:text-ink"><ExternalLink size={13} /></a></Tip>}
@@ -639,6 +665,7 @@ export function BillingReview() {
   const [studyOpen, setStudyOpen] = useState(false)
   const [moreF, setMoreF] = useState(false)   // the extra filters stay folded away (Jon, 2026-11-02: "cleaner and easier")
   const [q, setQ] = useState('')
+  const [bucketF, setBucketF] = useState<'' | RuleBucket>('')   // the simple rules' three lists (2026-12-15)
   // 'bill' = only what there is to decide (see toDecide); 'all' = every row in the queue.
   const [scope, setScope] = useState<'bill' | 'all'>('bill')
   const [sureQuiet, setSureQuiet] = useState(false)
@@ -751,7 +778,7 @@ export function BillingReview() {
     const needle = q.trim().toLowerCase()
     const num = (v: string) => { const n = v.trim() === '' ? null : Number(v.replace(/[$,]/g, '')); return n != null && Number.isFinite(n) ? n : null }
     const min = num(minAmt), max = num(maxAmt)
-    return (t: Task) => (!flagF || (flagF === 'any' ? t.flags.length > 0 : flagF === 'stop' ? severity(t) >= 3 : t.flags.includes(flagF)))
+    return (t: Task) => (!bucketF || (!!t.rule && t.rule.bucket === bucketF)) && (!flagF || (flagF === 'any' ? t.flags.length > 0 : flagF === 'stop' ? severity(t) >= 3 : t.flags.includes(flagF)))
       && (!billOnly || t.billedAmount > 0)
       && (!bFilter || (bFilter === 'should' ? t.flags.includes('should_bill') : bFilter === 'bill' ? (t.billable?.verdict === 'bill' || t.billable?.verdict === 'likely') : t.billable?.verdict === bFilter))
       && (min == null || t.billedAmount >= min)
@@ -762,7 +789,7 @@ export function BillingReview() {
       && (!building || (t.building || '—') === building)
       && (!person || (t.doer || '—') === person)
       && (!needle || (t.unit + ' ' + t.name + ' ' + (t.description || '') + ' ' + (t.doer || '') + ' ' + t.ownerName).toLowerCase().includes(needle))
-  }, [q, flagF, billOnly, minAmt, maxAmt, ownerF, taskF, depts, building, person, bFilter])
+  }, [q, flagF, billOnly, minAmt, maxAmt, ownerF, taskF, depts, building, person, bFilter, bucketF])
   // Everything the stage and the filters let through — then the scope takes the quiet rows out of
   // the list and counts them for the folded lines under it. (The Approved tab's by-owner read never
   // sees the scope: a statement total is the whole thing.)
@@ -771,7 +798,9 @@ export function BillingReview() {
     return tasks.filter(t => viewIds.has(t.id)).filter(passes)
   }, [tasks, viewIds, passes])
   const hidden = useMemo(() => ({ routine: scoped.filter(quietRoutine), later: scoped.filter(notReady) }), [scoped])
-  const visible = useMemo(() => scope === 'all' ? scoped : scoped.filter(toDecide), [scoped, scope])
+  const visible = useMemo(() => scope === 'all' || bucketF ? scoped : scoped.filter(toDecide), [scoped, scope, bucketF])
+  // The three lists' counts over the whole window (the simple rules; empty while the rules are off).
+  const buckets = useMemo(() => { const n = { ready: 0, needs_team: 0, not_billed: 0 } as Record<RuleBucket, number>; let any = false; for (const t of tasks) if (t.rule) { any = true; n[t.rule.bucket]++ } return any ? n : null }, [tasks])
   // The choices each filter offers — what this window actually holds, with counts.
   const facets = useMemo(() => {
     // Counts for what is in the current queue, so a number in a dropdown matches what it shows.
@@ -906,7 +935,7 @@ export function BillingReview() {
   }, [applyState])
   const onState = useCallback((id: string, to: State) => { setState([id], to) }, [setState])
 
-  const onEdit = useCallback(async (id: string, patch: { override_amount?: number | null; note?: string; excluded?: boolean }) => {
+  const onEdit = useCallback(async (id: string, patch: { override_amount?: number | null; billed_hours?: number | null; note?: string; excluded?: boolean }) => {
     const before = byId.get(id); if (!before) return
     // Optimistic, recomputed the same way the server does; the server's own reply carries no task.
     setData(d => d ? { ...d, tasks: d.tasks.map(t => t.id === id ? recompute({ ...t, ...(patch.override_amount !== undefined ? { overrideAmount: patch.override_amount } : {}), ...(patch.note !== undefined ? { note: patch.note || null } : {}), ...(patch.excluded !== undefined ? { excluded: patch.excluded } : {}) }) : t) } : d)
@@ -914,11 +943,13 @@ export function BillingReview() {
       const r = await fetch('/api/billing/task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'adjust', taskId: id, ...patch }) })
       const j = await r.json().catch(() => ({}))
       if (!r.ok || !j.ok) throw new Error(j?.error || 'Could not save the change.')
+      // Hours under the simple rules: the server works out the bucket, the flags and the amount.
+      if (patch.billed_hours !== undefined) loadRef.current(month, range)
     } catch (e: any) {
       setErr(String(e?.message || e))
       setData(d => d ? { ...d, tasks: d.tasks.map(t => t.id === id ? before : t) } : d)   // roll back
     }
-  }, [byId])
+  }, [byId, month, range])
   const onToggle = useCallback((id: string) => setOpenId(cur => (cur === id ? '' : id)), [])
 
   // ── THE REPORT AUDIT RUNS ON ITS OWN (Jon, 2026-11-02) ─────────────────────────────────────
@@ -1119,7 +1150,6 @@ export function BillingReview() {
         <IconBtn title="Download final-approved statements (ZIP)" href={'/api/billing/export?' + winQS + '&format=zip&reviewed=1'}><Download size={14} /></IconBtn>
         <button onClick={() => { setStudyOpen(v => !v); if (!study) fetch('/api/billing/pricebook', { cache: 'no-store' }).then(r => r.json()).then(setStudy).catch(() => setStudy({ ok: false })) }} title="What each type of job bills, per hour and per job, and the rate we recommend" className={'h-8 px-2.5 rounded-lg border text-[12px] font-semibold ' + (studyOpen ? 'bg-ink text-white border-ink' : 'bg-white border-line text-ink hover:bg-app')}>Rate study</button>
         <a href="/billing/engineer" title="Billing engineer: missing costs, capture score, upkeep, questions" className="text-[12px] font-semibold text-muted hover:text-ink px-1">Engineer</a>
-        <a href="/billing?view=labor" title="The older board: labor vs payroll, rates, bulk edits" className="text-[12px] font-semibold text-muted hover:text-ink px-1">Labor &amp; rates</a>
         <span className="inline-flex items-center gap-1 rounded-lg border border-line bg-white pl-2 pr-1 h-8 text-[12px]">
           <button onClick={translateAll} disabled={!!trBusy && trBusy.endsWith('…')} title="Translate every Spanish title and description in this window to English, and write them back to Breezeway" className="font-semibold text-ink disabled:opacity-50">{trBusy || ('ES → EN' + (spanishCount ? ' (' + spanishCount + ')' : ''))}</button>
           <label className="inline-flex items-center gap-1 text-muted pl-1.5 border-l border-line" title="Translate Spanish to English automatically whenever this desk opens a window">
@@ -1127,6 +1157,17 @@ export function BillingReview() {
           </label>
         </span>
       </div>
+      {buckets ? (
+        <div className="flex items-center gap-1.5 flex-wrap mb-2" role="group" aria-label="Billing lists">
+          {([['', 'Everything', null], ['ready', 'Ready to approve', buckets.ready], ['needs_team', 'Needs team', buckets.needs_team], ['not_billed', 'Not billed', buckets.not_billed]] as const).map(([k, l, n]) => (
+            <button key={k || 'all'} onClick={() => setBucketF(k as '' | RuleBucket)}
+              title={k === 'ready' ? 'Proof complete and the rules pass: approve' : k === 'needs_team' ? 'Missing photos, notes or checklist, or the hours are not on the clock: the team fills it in' : k === 'not_billed' ? 'Delivery, not maintenance, routine: listed so nothing disappears' : 'Every line'}
+              className={'h-8 px-3 rounded-lg border text-[12.5px] font-semibold ' + (bucketF === k ? 'bg-ink text-white border-ink' : 'bg-white text-ink border-line hover:border-ink/40')}>
+              {l}{n != null ? ' · ' + n : ''}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <LeanTabs
         tabs={[
           { key: 'ops' as Stage, label: 'Ops review', n: kpi.open.n },
