@@ -49,11 +49,12 @@ const HeroStat = ({ label, value, sub }: { label: string; value: string; sub?: s
     {sub ? <div className="text-[11px] text-neutral-400 mt-0.5">{sub}</div> : null}
   </div>
 )
-const RowCells = ({ d, today }: { d: Day; today: string }) => {
+const RowCells = ({ d, today, picked, onPick }: { d: Day; today: string; picked?: boolean; onPick?: (date: string) => void }) => {
   const noInv = d.inv <= 0, weekend = d.dow === 'Fri' || d.dow === 'Sat', future = !!today && d.date > today
   return (
-    <tr className={future ? 'bg-sky-50/50' : (weekend ? 'bg-amber-50/60' : '')}>
-      <td className="px-3 py-1.5 whitespace-nowrap text-neutral-700">{fmtDate(d.date)} <span className="text-neutral-400">{d.dow}</span>{future ? <span className="ml-1.5 text-[10px] uppercase tracking-wide text-sky-500 font-semibold">soon</span> : null}</td>
+    <tr className={picked ? 'bg-amber-100 ring-1 ring-inset ring-amber-400' : (future ? 'bg-sky-50/50' : (weekend ? 'bg-amber-50/60' : ''))}>
+      <td className="px-3 py-1.5 whitespace-nowrap text-neutral-700">
+        <button onClick={() => onPick?.(d.date)} title="Show this day in the comparison table" className={'hover:underline print:no-underline ' + (picked ? 'font-semibold text-neutral-900' : '')}>{fmtDate(d.date)}</button> <span className="text-neutral-400">{d.dow}</span>{future ? <span className="ml-1.5 text-[10px] uppercase tracking-wide text-sky-500 font-semibold">soon</span> : null}</td>
       <td className="px-3 py-1.5 text-right text-neutral-500">{noInv ? '—' : d.inv}</td>
       <td className="px-3 py-1.5 text-right font-medium text-neutral-900">{noInv ? '—' : d.rns}</td>
       <td className="px-3 py-1.5 text-right text-neutral-700">{noInv ? '—' : pct1(d.rns / d.inv)}</td>
@@ -73,6 +74,8 @@ export function GardenNightly({ api = '/api/garden/revenue', onLocked }: { api?:
   const [fromD, setFromD] = useState('')
   const [toD, setToD] = useState('')
   const [scope, setScope] = useState<Scope>('all')
+  // Margaux 12-15: click a date in the daily table and the Hotel/Botanica comparison shows that one day; click again (or "Whole range") to go back.
+  const [pickDay, setPickDay] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -102,7 +105,8 @@ export function GardenNightly({ api = '/api/garden/revenue', onLocked }: { api?:
   const inRange = useCallback((s: Scope) => (data?.days?.[s] || []).filter(d => d.date >= range.from && d.date <= range.to), [data, range])
   const rows = useMemo(() => inRange(scope), [inRange, scope])
   const total = useMemo(() => aggregate(rows), [rows])
-  const sides = useMemo(() => SIDES.map(([k, label]) => ({ k, label, a: aggregate(inRange(k)), units: data?.rooms?.[k] || 0 })), [inRange, data])
+  const day = pickDay && pickDay >= range.from && pickDay <= range.to ? pickDay : null
+  const sides = useMemo(() => SIDES.map(([k, label]) => ({ k, label, a: aggregate(day ? (data?.days?.[k] || []).filter(d => d.date === day) : inRange(k)), units: data?.rooms?.[k] || 0 })), [inRange, data, day])
   const months = useMemo(() => {
     const keys: string[] = [], by: Record<string, Day[]> = {}
     for (const d of rows) { const k = d.date.slice(0, 7); if (!by[k]) { by[k] = []; keys.push(k) } by[k].push(d) }
@@ -167,7 +171,7 @@ export function GardenNightly({ api = '/api/garden/revenue', onLocked }: { api?:
 
       <div className="flex flex-wrap items-center gap-2 mt-4 print:hidden">
         {PRESETS.map(p => (
-          <button key={p.key} onClick={() => { setPreset(p.key); if (p.key === 'custom' && !fromD) { setFromD(firstOfMonth(today)); setToD(today) } }}
+          <button key={p.key} onClick={() => { setPreset(p.key); setPickDay(null); if (p.key === 'custom' && !fromD) { setFromD(firstOfMonth(today)); setToD(today) } }}
             className={'text-xs font-medium px-3 py-1.5 rounded-full border transition-colors ' + (preset === p.key ? 'bg-amber-500 text-white border-amber-500 shadow-sm' : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-100')}>{p.label}</button>
         ))}
         {preset === 'custom' && (
@@ -193,7 +197,9 @@ export function GardenNightly({ api = '/api/garden/revenue', onLocked }: { api?:
         <div className="overflow-x-auto">
           <table className="w-full min-w-[560px] sm:min-w-0 text-xs sm:text-sm tabular-nums">
             <thead><tr className="text-[11px] uppercase tracking-wide text-neutral-400 border-b border-neutral-200">
-              <th className="px-3 py-2 text-left font-semibold">Compared · {fmtDate(range.from)} – {fmtDate(range.to)}</th>
+              <th className="px-3 py-2 text-left font-semibold">{day
+                ? <span className="normal-case tracking-normal">Compared · <span className="text-neutral-900">{fmtDate(day)} only</span> <button onClick={() => setPickDay(null)} className="ml-1.5 text-amber-700 hover:underline print:hidden">Whole range</button></span>
+                : <>Compared · {fmtDate(range.from)} – {fmtDate(range.to)} <span className="normal-case tracking-normal font-normal text-neutral-400 print:hidden">· click a date below for one day</span></>}</th>
               {sides.map(s => <th key={s.k} className={'px-3 py-2 text-right font-semibold ' + (s.k === scope ? 'text-neutral-900 bg-amber-50/70' : '')}><button onClick={() => setScope(s.k)} className="uppercase tracking-wide hover:underline print:no-underline">{s.label}</button></th>)}
               <th className="px-3 py-2 text-right font-semibold">Botanica share</th>
             </tr></thead>
@@ -223,7 +229,7 @@ export function GardenNightly({ api = '/api/garden/revenue', onLocked }: { api?:
               {months.map(m => (
                 <Fragment key={m.key}>
                   {months.length > 1 && <tr className="bg-neutral-100/80"><td colSpan={7} className="px-3 py-1.5 text-[11px] uppercase tracking-wide font-semibold text-neutral-500">{monthLabel(m.key)}</td></tr>}
-                  {m.rows.map(d => <RowCells key={d.date} d={d} today={today} />)}
+                  {m.rows.map(d => <RowCells key={d.date} d={d} today={today} picked={d.date === day} onPick={dt => setPickDay(p => p === dt ? null : dt)} />)}
                   {months.length > 1 && (
                     <tr className="bg-neutral-50 font-semibold text-neutral-900 border-t border-neutral-200">
                       <td className="px-3 py-2">{monthLabel(m.key)} total</td><td className="px-3 py-2 text-right">{m.agg.inv}</td><td className="px-3 py-2 text-right">{m.agg.rns}</td>
