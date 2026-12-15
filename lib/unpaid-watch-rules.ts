@@ -41,6 +41,40 @@ export type WatchRow = {
 export type DueState = 'overdue' | 'collect' | 'scheduled' | 'skip'
 export type Due = { state: DueState; deadline: string | null; hoursLate: number; why: string; nextPayment?: string | null }
 export type WatchItem = WatchRow & { due: Due }
+
+/**
+ * WHERE AND HOW FAR AHEAD (Jon, 2026-12-15: "push to unpaid chat vs customer care and should show
+ * next 7 days"). app_settings `unpaid_watch_config` = { channelId, days }. Unset keeps the old way:
+ * the customer care room, every unpaid reservation. A bad channel id is ignored, never guessed.
+ */
+export const UNPAID_CONFIG_KEY = 'unpaid_watch_config'
+export type UnpaidConfig = { channelId: string | null; days: number | null }
+export function cleanUnpaidConfig(raw: unknown): UnpaidConfig {
+  let o: any = raw
+  if (typeof o === 'string') { try { o = JSON.parse(o) } catch { o = null } }
+  if (!o || typeof o !== 'object') return { channelId: null, days: null }
+  const ch = typeof o.channelId === 'string' && /^[CG][A-Z0-9]{6,15}$/.test(o.channelId.trim()) ? o.channelId.trim() : null
+  const n = Number(o.days)
+  return { channelId: ch, days: o.days != null && Number.isFinite(n) && n >= 1 && n <= 365 ? Math.round(n) : null }
+}
+/**
+ * The list carries guest names and money, so a configured channel is used only if Slack says, at send
+ * time, it is private and not shared outside (Vic, 2026-12-15). Never #vr-gm. Anything else, or no
+ * answer, falls back to the customer care room.
+ */
+export const NEVER_UNPAID_CHANNELS = ['C04JB4FG6JD']
+export function safeUnpaidChannel(info: any, id: string): boolean {
+  const c = info && info.ok && info.channel
+  if (!c || String(c.id || '') !== id || NEVER_UNPAID_CHANNELS.indexOf(id) >= 0) return false
+  return c.is_private === true && !c.is_shared && !c.is_ext_shared && !c.is_org_shared && !c.is_pending_ext_shared && !c.is_archived
+}
+/** The reservations arriving within `days` of today (in-house and today included), and how many arrive later. */
+export function withinDays<T extends { checkIn: string }>(items: T[], today: string, days: number | null): { near: T[]; later: number; until: string } {
+  if (!days || !/^\d{4}-\d{2}-\d{2}$/.test(today)) return { near: items, later: 0, until: '' }
+  const until = new Date(Date.parse(today + 'T12:00:00Z') + days * 86400000).toISOString().slice(0, 10)
+  const near = items.filter(i => !/^\d{4}-\d{2}-\d{2}/.test(String(i.checkIn || '')) || String(i.checkIn).slice(0, 10) <= until)
+  return { near, later: items.length - near.length, until }
+}
 export type SeenRow = { first: string; overdueSaid: boolean }
 export type WatchState = { seen: Record<string, SeenRow>; lastDay: string; lastRun: string | null; lastError: string | null }
 
@@ -208,7 +242,7 @@ export function lineText(L: WatchLine, isNew: boolean): string {
  * The message. `tags` is the line of mentions it ends with (the CCS group and Bernadette); it is on
  * every message, because every one of them is a request to collect.
  */
-export function watchMessage(items: WatchItem[], d: { fresh: string[]; crossed: string[] }, appUrl: string, tags = '', held: WatchLine[] = []): { body: string; summary: string } {
+export function watchMessage(items: WatchItem[], d: { fresh: string[]; crossed: string[] }, appUrl: string, tags = '', held: WatchLine[] = [], later: { count: number; until: string } = { count: 0, until: '' }): { body: string; summary: string } {
   const over = items.filter(i => i.due.state === 'overdue').length, soon = items.length - over
   const changed = new Set(d.fresh.concat(d.crossed)), fresh = new Set(d.fresh)
   const counts = [over ? over + ' overdue' : '', soon ? soon + ' to collect within ' + COLLECT_HOURS + ' hours' : ''].filter(Boolean).join(', ')
@@ -223,6 +257,7 @@ export function watchMessage(items: WatchItem[], d: { fresh: string[]; crossed: 
   const body = [head, ...lines,
     money(total) + ' owed in all. Collect each within ' + COLLECT_HOURS + ' hours, and mark it on the Unpaid page when the guest has been contacted or has paid.',
     held.length ? (held.length === 1 ? '1 group block' : held.length + ' group blocks') + ' (' + held.map(L => esc(L.unit)).join('; ') + ') listed Mondays.' : '',
+    later.count > 0 && later.until ? (later.count === 1 ? '1 more unpaid reservation arrives' : later.count + ' more unpaid reservations arrive') + ' after ' + dayOf(later.until) + '. They are on the Unpaid page.' : '',
     '<' + appUrl + '/reservations/unpaid|Open Unpaid>',
     tags].filter(Boolean).join('\n')
   return { body, summary: items.length + ' unpaid reservation' + (items.length === 1 ? '' : 's') + ': ' + counts }
