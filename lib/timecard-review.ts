@@ -11,8 +11,8 @@ import { getSetting, setSetting, getSettingFresh } from './app-settings'
 import { getShifts, nameMatches } from './homebase'
 import { getTimecardsAudited } from './homebase-labor'
 import { etMinutes } from './hk-kpi-rules'
-import { flagsFor, personKey, morningEmail, slackReminder, openDays, dayDone, inMorningSlot, mayApprove, approveRefusal, forViewer, TC_MARKETS,
-  type TcFacts, type TcRow, type TcMarket, type TcPlace, type TcManager, type TcFlag } from './timecard-review-rules'
+import { flagsFor, personKey, shiftFromPunch, editedSince, morningEmail, slackReminder, openDays, dayDone, inMorningSlot, mayApprove, approveRefusal, forViewer, TC_MARKETS,
+  type TcFacts, type TcRow, type TcWas, type TcAlert, type TcMarket, type TcPlace, type TcManager, type TcFlag } from './timecard-review-rules'
 
 export const TC_KEY = 'timecard_review'
 const SENT_KEY = 'timecard_review_sent'
@@ -31,6 +31,8 @@ export type TcSettings = {
   managers: Partial<Record<TcMarket, TcMgrSetting>>; slackAgent: string
   /** per-cleaner KPI hours on the managers' page and email (default off: Jon 12-13, KPI is his only until he says) */
   kpiToManagers: boolean
+  /** the per-person Homebase link pattern ({date}, {userId}); unset → the timesheets page */
+  homebaseLink: string | null
 }
 export async function tcSettings(): Promise<TcSettings> {
   const s = await getSettingFresh<any>(TC_KEY, null).catch(() => null)
@@ -47,7 +49,8 @@ export async function tcSettings(): Promise<TcSettings> {
   }
   const from = email(s?.from)
   return { enabled: s?.enabled === true && !!from, test: s?.test !== false, from, testTo: list(s?.testTo).length ? list(s?.testTo) : (from ? [from] : []),
-    cc: list(s?.cc), unplacedTo: list(s?.unplacedTo), managers, slackAgent: str(s?.slackAgent).trim().slice(0, 40) || 'Rosa, time cards', kpiToManagers: s?.kpiToManagers === true }
+    cc: list(s?.cc), unplacedTo: list(s?.unplacedTo), managers, slackAgent: str(s?.slackAgent).trim().slice(0, 40) || 'Rosa, time cards', kpiToManagers: s?.kpiToManagers === true,
+    homebaseLink: typeof s?.homebaseLink === 'string' && /^https:\/\/([a-z0-9-]+\.)*joinhomebase\.com\//i.test(s.homebaseLink) ? s.homebaseLink.slice(0, 300) : null }
 }
 
 // ── reading one day ───────────────────────────────────────────────────────────────────────────────────────
@@ -59,7 +62,7 @@ export async function readDay(day: string): Promise<TcFacts[]> {
     getTimecardsAudited(day, day),
     getShifts(day, TZ),
     import('./hk-kpi').then(m => m.peopleByMarket(noonMs)),
-    Promise.resolve(supabaseAdmin().from('staff').select('name,area,active').limit(1000)).then(r => (r.data || []) as any[], () => [] as any[]),
+    Promise.resolve(supabaseAdmin().from('staff').select('name,area,active,salaried').limit(1000)).then(r => (r.data || []) as any[], () => [] as any[]),
   ])
   if (!tc.complete) throw new Error('Homebase timecards could not be read completely; snapshot not written')
   const { hiddenPeople } = await import('./hk-kpi')
@@ -68,33 +71,40 @@ export async function readDay(day: string): Promise<TcFacts[]> {
   const visible = (n: string) => !hidden.length || visibleNames([n], hidden).length > 0
 
   // Homebase cards → one entry per person
-  type Card = { name: string; firstIn: string | null; lastOut: string | null; open: boolean; hours: number; cards: number }
+  type Card = { name: string; firstIn: string | null; lastOut: string | null; open: boolean; hours: number; cards: number; approved: boolean; userId: string | null }
   const cards: Card[] = []
   for (const c of tc.cards) {
     if (c.date && c.date !== day) continue
     let p = cards.find(x => nameMatches(x.name, c.name))
-    if (!p) cards.push(p = { name: c.name.trim(), firstIn: null, lastOut: null, open: false, hours: 0, cards: 0 })
+    if (!p) cards.push(p = { name: c.name.trim(), firstIn: null, lastOut: null, open: false, hours: 0, cards: 0, approved: true, userId: null })
     p.cards++
+    if (c.approved !== true) p.approved = false
+    if (!p.userId && c.userId) p.userId = c.userId
     if (c.clockIn && (!p.firstIn || c.clockIn < p.firstIn)) p.firstIn = c.clockIn
     if (c.clockOut && (!p.lastOut || c.clockOut > p.lastOut)) p.lastOut = c.clockOut
     if (c.open) p.open = true
     p.hours += Number(c.hours) || 0
   }
   // Homebase schedule → hours per person
-  const sched: { name: string; h: number }[] = []
+  // A shift that is only the punch (Homebase keeps one for an unscheduled clock-in) is not a schedule (Jon 12-15 audit).
+  const sched: { name: string; h: number; fromPunch: boolean }[] = []
   for (const s of shifts) {
     if (s.open || !s.startAt || !s.endAt) continue
     const hh = Math.max(0, (Date.parse(s.endAt) - Date.parse(s.startAt)) / 3600000)
+    const c = cards.find(x => nameMatches(x.name, s.name))
+    const fromPunch = !!c && shiftFromPunch(s, c)
     const p = sched.find(x => nameMatches(x.name, s.name))
-    if (p) p.h += hh; else sched.push({ name: s.name.trim(), h: hh })
+    if (p) { p.h += hh; p.fromPunch = p.fromPunch && fromPunch } else sched.push({ name: s.name.trim(), h: hh, fromPunch })
   }
+  const salaried = (n: string) => staffRows.some(x => x.salaried === true && nameMatches(str(x.name), n))
 
   const out: TcFacts[] = []
   const seen = (n: string) => out.some(x => nameMatches(x.name, n))
   const facts = (name: string, place: TcPlace, extra: Partial<TcFacts>): TcFacts => {
     const c = cards.find(x => nameMatches(x.name, name)), s = sched.find(x => nameMatches(x.name, name))
     return { name, place, firstIn: c?.firstIn || null, lastOut: c?.open ? null : (c?.lastOut || null), open: !!c?.open, cards: c?.cards || 0,
-      hours: Math.round((c?.hours || 0) * 100) / 100, scheduledH: Math.round((s?.h || 0) * 100) / 100, kpiH: null, cleans: 0, tasks: 0, ...extra }
+      hours: Math.round((c?.hours || 0) * 100) / 100, scheduledH: s?.fromPunch ? 0 : Math.round((s?.h || 0) * 100) / 100, schedFromPunch: !!s?.fromPunch,
+      salaried: salaried(name), hbApproved: !!c && c.approved, hbUserId: c?.userId || null, kpiH: null, cleans: 0, tasks: 0, ...extra }
   }
   for (const m of TC_MARKETS) {
     for (const p of pp.cleaners[m] || []) out.push(facts(p.name, m, { kpiH: Math.round(p.kpiH * 100) / 100, cleans: p.cleans, tasks: p.tasks.length }))
@@ -116,8 +126,19 @@ export async function snapshotDay(day: string): Promise<{ ok: boolean; rows?: nu
   let facts: TcFacts[]
   try { facts = await readDay(day) } catch (e: any) { return { ok: false, error: String(e?.message || e).slice(0, 200) } }
   const now = new Date().toISOString()
-  const rows = facts.map(f => ({ day, person_key: personKey(f.name), name: f.name, place: f.place, first_in: f.firstIn, last_out: f.lastOut, open_card: f.open,
-    cards: f.cards, hours: f.hours, scheduled_h: f.scheduledH, kpi_h: f.kpiH, cleans: f.cleans, tasks: f.tasks, outside_bz: !!f.outsideBz, flags: flagsFor(f), snapshot_at: now }))
+  // EDITED IN HOMEBASE (Jon 12-15): a row already on the page keeps what it first showed (`was`) once Homebase differs,
+  // so the manager sees "was 9h 45m" after fixing the card. Only the first version is kept; later edits move edited_at.
+  const prev = new Map<string, any>((((await supabaseAdmin().from('timecard_reviews').select('person_key,first_in,last_out,hours,open_card,was,edited_at').eq('day', day).limit(1000)).data) || []).map((r: any) => [r.person_key, r]))
+  const rows = facts.map(f => {
+    const key = personKey(f.name), p = prev.get(key)
+    const nowFacts: TcWas = { firstIn: f.firstIn, lastOut: f.lastOut, hours: f.hours, open: f.open }
+    const first: TcWas | null = p ? { firstIn: p.first_in, lastOut: p.last_out, hours: Number(p.hours) || 0, open: !!p.open_card } : null
+    const changed = !!first && editedSince(first, nowFacts)
+    return { day, person_key: key, name: f.name, place: f.place, first_in: f.firstIn, last_out: f.lastOut, open_card: f.open,
+      cards: f.cards, hours: f.hours, scheduled_h: f.scheduledH, kpi_h: f.kpiH, cleans: f.cleans, tasks: f.tasks, outside_bz: !!f.outsideBz, flags: flagsFor(f), snapshot_at: now,
+      sched_from_punch: !!f.schedFromPunch, hb_approved: !!f.hbApproved, hb_user_id: f.hbUserId || null,
+      was: p?.was ?? (changed ? first : null), edited_at: changed ? now : (p?.edited_at ?? null) }
+  })
   if (!rows.length) return { ok: true, rows: 0 }
   // upsert on (day, person_key): the review columns are not in the payload, so they keep their values
   const { error } = await supabaseAdmin().from('timecard_reviews').upsert(rows, { onConflict: 'day,person_key' })
@@ -127,7 +148,8 @@ export async function snapshotDay(day: string): Promise<{ ok: boolean; rows?: nu
 const fromDb = (r: any): TcRow => ({ day: str(r.day).slice(0, 10), key: r.person_key, name: r.name, place: r.place, firstIn: r.first_in, lastOut: r.last_out, open: !!r.open_card,
   cards: Number(r.cards) || 0, hours: Number(r.hours) || 0, scheduledH: Number(r.scheduled_h) || 0, kpiH: r.kpi_h == null ? null : Number(r.kpi_h), cleans: Number(r.cleans) || 0,
   tasks: Number(r.tasks) || 0, outsideBz: !!r.outside_bz, flags: (Array.isArray(r.flags) ? r.flags : []) as TcFlag[], status: r.status === 'approved' ? 'approved' : 'open',
-  reviewedBy: r.reviewed_by, reviewedAt: r.reviewed_at, note: r.note })
+  reviewedBy: r.reviewed_by, reviewedAt: r.reviewed_at, note: r.note, schedFromPunch: !!r.sched_from_punch, hbApproved: !!r.hb_approved, hbUserId: r.hb_user_id ?? null,
+  was: r.was && typeof r.was === 'object' ? (r.was as TcWas) : null, editedAt: r.edited_at ?? null, alerts: [] })
 
 /** Rows for the page: every open day, plus the last `recentDays` days (reviewed rows too). */
 export async function listRows(opts: { place?: TcPlace | null; recentDays?: number; nowMs?: number } = {}): Promise<TcRow[]> {
@@ -139,6 +161,15 @@ export async function listRows(opts: { place?: TcPlace | null; recentDays?: numb
   const [a, b] = await Promise.all([q1, q2])
   const by = new Map<string, TcRow>()
   for (const r of [...(a.data || []), ...(b.data || [])]) by.set(str(r.day).slice(0, 10) + '|' + r.person_key, fromDb(r))
+  // Same-day alerts (early clock-in, running long) from the KPI check-ins, on their person's row (Jon 12-15).
+  const days = Array.from(new Set(Array.from(by.values()).map(r => r.day)))
+  if (days.length) {
+    const { data: al } = await db.from('timecard_alerts').select('day,person_key,kind,at,line').in('day', days).order('at', { ascending: true }).limit(2000)
+    for (const x of (al || []) as any[]) {
+      const row = by.get(str(x.day).slice(0, 10) + '|' + x.person_key)
+      if (row) row.alerts = [...(row.alerts || []), { kind: x.kind, at: x.at, line: str(x.line) } as TcAlert]
+    }
+  }
   return Array.from(by.values())
 }
 
@@ -237,7 +268,9 @@ export async function morningPass(nowMs = Date.now(), opts: { force?: boolean } 
     const mgr = place === 'Unplaced' ? null : s.managers[place]
     const to = s.test ? s.testTo : place === 'Unplaced' ? (s.unplacedTo.length ? s.unplacedTo : s.testTo) : mgr ? [mgr.email] : []
     if (!to.length) { report[place] = 'no manager set'; continue }
-    const e = morningEmail(place, mine, link(place), { test: s.test, more })
+    const since = nowMs - 24 * 3600000
+    const reviewed = rows.filter(r => r.place === place && r.status === 'approved' && r.reviewedAt && Date.parse(r.reviewedAt) >= since).length
+    const e = morningEmail(place, mine, link(place), { test: s.test, more, reviewedSince: reviewed })
     const g = await sendGmail({ fromEmail: s.from, to, cc: s.test || place === 'Unplaced' ? [] : s.cc, subject: e.subject, html: e.html, text: e.text, source: 'timecard-review' })
     report[place] = g.ok ? `sent to ${to.length}` : 'send failed: ' + str(g.error).slice(0, 100)
     if (s.test || place === 'Unplaced' || !mgr) continue

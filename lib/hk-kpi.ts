@@ -14,13 +14,14 @@ import { getShifts, nameMatches } from './homebase'
 import { nameMatchesRoster } from './person-name'
 import { withLabel, EVENT_AGENT } from './slack-label'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from './clean-rates'
-import { endOfDay, noCleans, paceCheck, otherStaff, displayNames, inPersonCheck, personMarket, PERSON_DEFAULTS, type PersonDay, type PersonTask, type PersonThresholds, type StaffDay } from './hk-kpi-people'
+import { shiftAlerts, type ShiftItem, type ShiftPerson, endOfDay, noCleans, paceCheck, otherStaff, displayNames, inPersonCheck, personMarket, PERSON_DEFAULTS, type PersonDay, type PersonTask, type PersonThresholds, type StaffDay } from './hk-kpi-people'
 import { quietSettings, stashDm } from './jon-digest'
+import { shiftFromPunch, personKey } from './timecard-review-rules'
 import { nowUrgent } from './jon-digest-rules'
 import { evaluate, newItems, mayPost, inCalibrationSlot, rollupText, recipientFor, teamOf, isSlackUserId, etMinutes, overHours, DEFAULT_THRESHOLDS, type HkClean, type HkItem, type HkSettings, type HkMode, type HkTeam, type HoursRow } from './hk-kpi-rules'
 
 export const HK_KPI_KEY = 'hk_kpi_alerts'
-const TRIGGER_RANK: Record<string, number> = { turn: 0, long: 1, pace: 2, team: 3, unassigned: 4, over: 5, person: 6 }
+const TRIGGER_RANK: Record<string, number> = { turn: 0, long: 1, pace: 2, shift_long: 2, early_in: 3, team: 3, unassigned: 4, over: 5, person: 6 }
 const LOG = 'hk_kpi_alerts_log'
 export const HK_MARKETS = ['Miami', 'Broward'] as const
 type Market = typeof HK_MARKETS[number]
@@ -270,6 +271,38 @@ async function otItems(nowMs: number, pp: Awaited<ReturnType<typeof peopleByMark
   return out
 }
 
+/** EARLY CLOCK-IN AND RUNNING LONG (Jon 12-15, lib/hk-kpi-shift): every person the engine placed in a market today,
+ *  against their Homebase punches and shift. A shift that is only the punch is not a schedule. */
+async function shiftItems(nowMs: number, pp: Awaited<ReturnType<typeof peopleByMarket>>): Promise<Record<Market, ShiftItem[]>> {
+  const { getTimecards } = await import('./homebase-labor')
+  const [shifts, cards] = await Promise.all([getShifts(pp.day), getTimecards(pp.day, pp.day)])
+  const out: Record<Market, ShiftItem[]> = { Miami: [], Broward: [] }
+  for (const m of HK_MARKETS) {
+    const early: Record<string, number> = {}
+    for (const p of [...pp.cleaners[m], ...pp.pace[m]]) if (p.earlyMin) early[p.name] = Math.max(early[p.name] || 0, p.earlyMin)
+    const names = Array.from(new Set([...pp.cleaners[m].map(p => p.name), ...pp.staff[m].map(p => p.name)]))
+    const people: ShiftPerson[] = []
+    for (const name of names) {
+      const mine = cards.filter(c => c.clockIn && (!c.date || c.date === pp.day) && nameMatches(c.name, name))
+      if (!mine.length) continue
+      const firstIn = mine.map(c => c.clockIn as string).sort()[0]
+      const lastOut = mine.map(c => c.clockOut).filter(Boolean).sort().pop() || null
+      const sh = shifts.filter(x => !x.open && x.startAt && x.endAt && nameMatches(x.name, name)).sort((a, b) => String(a.startAt).localeCompare(String(b.startAt)))
+      const start = sh[0]?.startAt || null, end = sh.length ? sh[sh.length - 1].endAt : null
+      people.push({ name, firstIn, open: mine.some(c => c.open), shiftStart: start, shiftEnd: end,
+        fromPunch: !!start && !!end && shiftFromPunch({ startAt: start, endAt: end }, { firstIn, lastOut }), earlyMin: early[name] })
+    }
+    out[m] = shiftAlerts(nowMs, people)
+  }
+  return out
+}
+async function stampShiftAlerts(day: string, items: HkItem[], nowMs: number): Promise<void> {
+  const rows = (items as any[]).filter(i => (i.trigger === 'early_in' || i.trigger === 'shift_long') && i.person && i.line)
+    .map(i => ({ day, person_key: personKey(i.person), kind: i.trigger, at: new Date(nowMs).toISOString(), line: String(i.line).slice(0, 300) }))
+  if (!rows.length) return
+  await supabaseAdmin().from('timecard_alerts').upsert(rows, { onConflict: 'day,person_key,kind', ignoreDuplicates: true }).then(() => null, () => null)
+}
+
 /** The per-person items for one market: end of day (cleaners worst first, then other staff) and/or the intraday pace
  *  flags. Replaces the market-total hours lines (Jon 12-13: "not helpful at all"). */
 function personItems(m: Market, pp: Awaited<ReturnType<typeof peopleByMarket>>, pt: PersonThresholds, what: { eod: boolean; pace: boolean }): HkItem[] {
@@ -313,6 +346,8 @@ export async function hkPass(nowMs = Date.now()) {
   const pt = personThresholds(s)
   const overSlot = now >= t.overCheckAt && now < t.overCheckAt + 30
   const paceSlot = inPersonCheck(now, pt)
+  // 9:30 AM: the early clock-in check (Jon 12-15). The shift alerts also ride every pace check and the 5 PM run.
+  const earlySlot = now >= 570 && now < 600
   if (now < t.start || (now > t.dayEnd && !overSlot)) return { ok: true, skipped: 'outside 9–5 ET' }
   if (s.mode === 'off') return { ok: true, skipped: 'off' }
   const db = supabaseAdmin()
@@ -328,7 +363,7 @@ export async function hkPass(nowMs = Date.now()) {
     if (!recipientFor(s, m)) continue
     // JON'S QUIET PLAN (Jon 12-14): in calibration every run reads the market, so a guest arriving within 3 h with the
     // clean not started reaches Jon at once; everything else waits for his 1 PM / 5 PM digest (lib/jon-digest).
-    if (calib && !quietDm && !inCalibrationSlot(now) && !paceSlot) continue
+    if (calib && !quietDm && !inCalibrationSlot(now) && !paceSlot && !earlySlot) continue
     r0s[m] = now > t.dayEnd && !calib ? { items: [], otherTracked: 0, revCleans: [] }
       : await marketNow(m, nowMs, s).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) }))
   }
@@ -337,22 +372,25 @@ export async function hkPass(nowMs = Date.now()) {
   // Supervisors (live mode) see per-person lines only on Jon's own separate yes: perPersonSupervisors (Vic 12-13).
   const rawS = await getSetting<any>(HK_KPI_KEY, null).catch(() => null)
   const perPerson = rawS?.perPerson === true && (calib || rawS?.perPersonSupervisors === true)
-  const pp = perPerson && (overSlot || paceSlot) && Object.keys(r0s).length ? await peopleByMarket(nowMs, { pace: { Miami: rc('Miami'), Broward: rc('Broward') } }).catch(() => null) : null
+  const pp = perPerson && (overSlot || paceSlot || earlySlot) && Object.keys(r0s).length ? await peopleByMarket(nowMs, { pace: { Miami: rc('Miami'), Broward: rc('Broward') } }).catch(() => null) : null
   const hrs = !perPerson && overSlot ? await hoursByMarket(nowMs).catch(() => null) : null
   const ot = pp && paceSlot ? await otItems(nowMs, pp).catch(() => null) : null
+  const sh = pp ? await shiftItems(nowMs, pp).catch(() => null) : null
   for (const m of HK_MARKETS) {
     const to = recipientFor(s, m)
     if (!to) { results.push({ market: m, skipped: 'no recipient' }); continue }
-    if (calib && !quietDm && !inCalibrationSlot(now) && !paceSlot) { results.push({ market: m, skipped: 'calibration: 11 AM, 1 PM, 3 PM and 5 PM only' }); continue }
+    if (calib && !quietDm && !inCalibrationSlot(now) && !paceSlot && !earlySlot) { results.push({ market: m, skipped: 'calibration: 11 AM, 1 PM, 3 PM and 5 PM only' }); continue }
     try {
       const x: any = r0s[m]
       if (!x || x.error) throw new Error(x?.error || 'could not read the market')
       const base: HkItem[] = calib && !quietDm && !inCalibrationSlot(now) ? [] : x.items
       const persons = pp ? personItems(m, pp, pt, { eod: overSlot, pace: paceSlot }) : []
       const over = hrs ? overHours({ day: hrs.day, nowMs, week: hrs.week[m], today: hrs.today[m], t }) : []
-      const r = { items: [...base, ...persons, ...(ot ? ot[m] : []), ...over], otherTracked: x.otherTracked as number }
+      const r = { items: [...base, ...persons, ...(ot ? ot[m] : []), ...(sh ? sh[m] : []), ...over], otherTracked: x.otherTracked as number }
       const { data: said } = await db.from(LOG).select('task_id,level,sent_at').eq('day', day).eq('market', m).limit(2000)
       const fresh = newItems(r.items, ((said || []) as any[]).map(x => ({ key: str(x.task_id), level: Number(x.level) || 0 })))
+      // Each new shift alert is stamped on that person's time card row for the next morning's review (Jon 12-15).
+      await stampShiftAlerts(day, fresh, nowMs)
       const last = ((said || []) as any[]).reduce((a, x) => Math.max(a, Date.parse(x.sent_at) || 0), 0) || null
       if (calib && quietDm && fresh.length) {
         // Jon's digest: the now-urgent turns go at once (below); the rest are held for 1 PM / 5 PM and logged as said.

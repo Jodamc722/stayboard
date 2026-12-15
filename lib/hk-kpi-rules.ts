@@ -40,7 +40,7 @@ export type HkThresholds = {
 }
 export const DEFAULT_THRESHOLDS: HkThresholds = { longFactor: 1.5, longMinOver: 30, notStartedBy: 720, finishBy: 930, unassignedAt: 600, teamChecks: [660, 780], dayEnd: 1020, start: 540, overWeekPct: 10, overDayPct: 15, overCheckAt: 1020 }
 
-export type Trigger = 'long' | 'turn' | 'team' | 'unassigned' | 'over' | 'pace' | 'person'
+export type Trigger = 'long' | 'turn' | 'team' | 'unassigned' | 'over' | 'pace' | 'person' | 'early_in' | 'shift_long'
 /** level: a task already said at a level is said again only at a higher one ("long" → "past 3:30" is worse). */
 /** log: what the log keeps when the line names a person (per-cleaner lines keep the line without the name). */
 export type HkItem = { key: string; trigger: Trigger; level: number; en: string; es: string; urgent: boolean; log?: string; notStarted?: boolean; arrivalMin?: number | null }
@@ -205,7 +205,7 @@ export const inCalibrationSlot = (nowMin: number) => CALIBRATION_SLOTS.some(m =>
 
 /** The rollup: header, one line per item (urgent first), the data note. Every unit already escaped. */
 export function rollupText(market: string, nowMs: number, items: HkItem[], otherTracked = 0, lang: 'both' | 'en' = 'both'): string {
-  const order: Record<Trigger, number> = { turn: 0, long: 1, pace: 2, team: 3, unassigned: 4, over: 5, person: 6 }
+  const order: Record<Trigger, number> = { turn: 0, long: 1, pace: 2, shift_long: 2, early_in: 3, team: 3, unassigned: 4, over: 5, person: 6 }
   const lines = items.slice().sort((a, b) => order[a.trigger] - order[b.trigger]).map(i => lang === 'en' || !i.es ? i.en : `${i.en} · ${i.es}`)
   const n = Math.max(0, Math.floor(Number(otherTracked) || 0))
   const foot = 'Breezeway data up to 30 min behind · Standard = P&L labor KPI on rev cleans' + (n ? ` · +${n} other ${n === 1 ? 'task' : 'tasks'} tracked, not counted` : '')
