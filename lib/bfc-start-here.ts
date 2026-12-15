@@ -12,6 +12,7 @@ import { TASK_DONE_RE } from './task-categories'
 import { vacantSince, pickStartHere, type Stay, type OpenClean } from './bfc-start-here-rules'
 
 const str = (v: any): string => (v == null ? '' : String(v))
+const TASK_CAP = 500, STAY_CAP = 5000, FRESH_MS = 3 * 3600000
 const ymd = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
 
 export type StartHereRun = { ok: boolean; enabled: boolean; found: number; noted: { id: string; unit: string; since: string }[]; skipped: { marked: number; vendor: number; overCap: number }; failed: { id: string; error: string }[]; error?: string }
@@ -26,8 +27,10 @@ export async function startHereOnBfc(opts: { dryRun?: boolean; nowMs?: number } 
     const back = ymd(new Date(Date.parse(today + 'T12:00:00Z') - 30 * 86400000))
     const { data: tasks, error } = await db.from('breezeway_tasks_sync')
       .select('id,reference_property_id,name,status,scheduled_date,finished_at')
-      .eq('scheduled_date', today).ilike('name', '%clean%').limit(500)
+      .eq('scheduled_date', today).ilike('name', '%clean%').limit(TASK_CAP)
     if (error) return { ...base, ok: false, error: error.message }
+    // FAIL CLOSED (Vic 12-15): a partial read must never make an occupied unit look empty.
+    if ((tasks || []).length >= TASK_CAP) return { ...base, ok: false, error: 'Task read hit its cap, so no note was added.' }
     const open = ((tasks || []) as any[]).filter(t => !t.finished_at && !TASK_DONE_RE.test(str(t.status)) && !/delete|cancel/i.test(str(t.status))
       && /departure clean|turnover clean/i.test(str(t.name)) && t.reference_property_id)
     if (!open.length) return base
@@ -35,10 +38,16 @@ export async function startHereOnBfc(opts: { dryRun?: boolean; nowMs?: number } 
     const [lRes, rRes, presets] = await Promise.all([
       db.from('guesty_listings').select('id,nickname,title,building').in('id', ids).limit(1000),
       // Stays touching the last 30 days on these units: enough to see the last checkout and last night.
-      db.from('guesty_reservations').select('listing_id,check_in,check_out,status').in('listing_id', ids).gte('check_out', back).lte('check_in', today).limit(5000),
+      db.from('guesty_reservations').select('listing_id,check_in,check_out,status').in('listing_id', ids).gte('check_out', back).lte('check_in', today).limit(STAY_CAP),
       getOpsPresets(),
     ])
     if (rRes.error) return { ...base, ok: false, error: 'Could not read stays, so no note was added.' }
+    if ((rRes.data || []).length >= STAY_CAP) return { ...base, ok: false, error: 'Stay read hit its cap, so no note was added.' }
+    // FRESH STAYS ONLY (Vic 12-15): a late booking not yet mirrored would read as vacant. The Guesty mirror must have
+    // written within the last 3 h, or nothing is noted.
+    const { data: fr } = await db.from('guesty_reservations').select('synced_at').order('synced_at', { ascending: false, nullsFirst: false }).limit(1)
+    const last = Date.parse(str((fr || [])[0]?.synced_at))
+    if (!Number.isFinite(last) || (opts.nowMs ?? Date.now()) - last > FRESH_MS) return { ...base, ok: false, error: 'Guesty stays not synced in the last 3 h, so no note was added.' }
     const UNTRACKED = untrackedRegex(presets.vendorBuildings)
     const L: Record<string, { unit: string; building: string }> = {}
     for (const l of ((lRes.data || []) as any[])) L[str(l.id)] = { unit: str(l.nickname || l.title) || 'Unit', building: str(l.building) }
