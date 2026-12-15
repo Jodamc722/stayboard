@@ -16,7 +16,7 @@ export type CleanArgs =
   | { op: 'garden_port'; guestyId: string; baseFallback: boolean; fromToday: boolean; paymentType?: string }
   | { op: 'garden_reconcile'; room: string; from: string; to: string }
   | { op: 'slack_join'; channel: string }
-  | { op: 'slack_post'; channel: string; text: string; threadTs: string | null; agent: string; now: boolean }
+  | { op: 'slack_post'; channel: string; text: string; threadTs: string | null; agent: string; now: boolean; /** the work it asks about, checked live at send time (lib/slack-done-check, Jon 12-15) */ refs: unknown }
   | { op: 'slack_update'; channel: string; ts: string; threadTs: string | null; text: string; agent: string }
   | { op: 'slack_delete'; channel: string; ts: string; threadTs: string | null; agent: string | null }
   | { op: 'garden_status'; room: string; from: string; to: string }
@@ -452,7 +452,7 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (threadTs && !/^\d{9,11}\.\d{6}$/.test(threadTs)) return { ok: false, error: 'thread_ts must look like 1700000000.000100' }
       const l = spLint(String(o.text ?? ''))
       if (!l.ok) return { ok: false, error: l.error }
-      return { ok: true, args: { op, channel, text: l.text, threadTs, agent: l.agent, now: o.now === true } }
+      return { ok: true, args: { op, channel, text: l.text, threadTs, agent: l.agent, now: o.now === true, refs: o.refs } }
     }
     case 'slack_update':
     case 'slack_delete': {

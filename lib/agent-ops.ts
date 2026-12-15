@@ -31,6 +31,7 @@ import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { getSetting } from '@/lib/app-settings'
+import { parseRefs, isDoneStatus, applyDoneCheck, type SlackRef, type RefState } from '@/lib/slack-done-check'
 
 type Outcome = { status: 'done' | 'failed' | 'unknown' | 'refused'; result: Record<string, any> }
 
@@ -346,6 +347,16 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     // so every check runs here (Vic 12-14): content, private terms, where, volume, quiet hours.
     const bad = await spContentRefusal(a.text)
     if (bad) return bad
+    // 2b. DONE-CHECK (Jon 12-15: "audit every message slack before it goes out, to make sure the work was not completed").
+    // Every post names the work it asks about (refs, [] for none); each is read live now, done items come out, and
+    // the post is held when nothing is left or a ref can't be read. What came out is logged on the row.
+    const pr = parseRefs(a.refs)
+    if (!pr.ok) return { status: 'refused', result: { error: pr.error } }
+    const states = await refStates(pr.refs)
+    const dc = applyDoneCheck(a.text, pr.refs, states)
+    const doneLog = dc.dropped.length ? { doneDropped: dc.dropped.map(r => ({ kind: r.kind, id: r.id, line: r.lines[0] })) } : {}
+    if (dc.hold) return { status: 'refused', result: { held: true, error: 'done-check: ' + dc.hold, ...doneLog } }
+    a.text = dc.text
     // 3. WHERE: a channel the bot is in; never a DM or #vr-gm; shared channels and #everybody need Jon's own yes.
     const { slackGet } = await import('@/lib/slack')
     const info = await slackGet('conversations.info', { channel: a.channel })
@@ -370,12 +381,12 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       const n = ((today || []) as any[]).filter(r => r?.ran_at && etDayOf(r.ran_at) === todayEt && String(r?.args?.channel || '') === a.channel && !r?.args?.thread_ts && !r?.args?.threadTs && !r?.result?.dry).length
       if (n >= SP_DAILY_CAP) return { status: 'refused', result: { error: `#${String(ch.name || a.channel)} already had ${n} agent posts today (cap ${SP_DAILY_CAP}); reply in the existing thread instead`, name: ch.name } }
     }
-    if (row.dry) return { status: 'done', result: { dry: true, wouldPost: a.text.slice(0, 600), name: ch.name, thread: a.threadTs, agent: a.agent } }
+    if (row.dry) return { status: 'done', result: { dry: true, wouldPost: a.text.slice(0, 600), name: ch.name, thread: a.threadTs, agent: a.agent, ...doneLog } }
     const { postToChannel, postThreadReply } = await import('@/lib/slack')
     const p = a.threadTs ? await postThreadReply(a.channel, a.threadTs, a.text, { agent: a.agent }) : await postToChannel(a.channel, a.text, undefined, { agent: a.agent })
     if (!p.ok) return { status: 'failed', result: { error: String(p.error || 'post failed'), name: ch.name } }
     await markSaid({ channel: a.channel, threadTs: a.threadTs, text: a.text, subject: null, by: 'agent-ops:' + by, ts: p.ts ? String(p.ts) : null }).catch(() => null)
-    return { status: 'done', result: { ts: p.ts || null, channel: a.channel, name: ch.name, thread: a.threadTs, agent: a.agent } }
+    return { status: 'done', result: { ts: p.ts || null, channel: a.channel, name: ch.name, thread: a.threadTs, agent: a.agent, ...doneLog } }
   }
   if (a.op === 'slack_join') {
     const { slackGet, slackApi } = await import('@/lib/slack')
@@ -783,4 +794,30 @@ export async function runAgentOps(): Promise<{ ok: boolean; taken: number; ran: 
     ran++
   }
   return { ok: !errors.length, taken: (data || []).length, ran, refused, errors }
+}
+
+/** The live state of each ref a Slack post names (lib/slack-done-check): Breezeway asked directly, the rest from their rows. */
+async function refStates(refs: SlackRef[]): Promise<Record<string, RefState>> {
+  const out: Record<string, RefState> = {}
+  if (!refs.length) return out
+  const db = supabaseAdmin()
+  await Promise.all(refs.map(async r => {
+    const key = r.kind + ':' + r.id
+    try {
+      if (r.kind === 'bz_task') {
+        const { retrieveBreezewayTask, mapBreezewayTask } = await import('@/lib/breezeway')
+        const live = await retrieveBreezewayTask(r.id)
+        if (live.status === 404) { out[key] = 'done'; return }   // gone from Breezeway: nothing left to ask for
+        const t: any = live.ok && live.data && live.data.id ? mapBreezewayTask(live.data) : null
+        out[key] = t ? (isDoneStatus('bz_task', t.status, { finishedAt: t.finished_at }) ? 'done' : 'open') : 'unknown'
+        return
+      }
+      const table = r.kind === 'glitch' ? 'glitches' : r.kind === 'claim' ? 'claims' : 'guesty_reservations'
+      const col = r.kind === 'claim' ? 'stage' : 'status'
+      const { data, error } = await db.from(table).select(col).eq('id', r.id).maybeSingle()
+      if (error || !data) { out[key] = 'unknown'; return }
+      out[key] = isDoneStatus(r.kind, (data as any)[col]) ? 'done' : 'open'
+    } catch { out[key] = 'unknown' }
+  }))
+  return out
 }
