@@ -5,7 +5,7 @@
 //   POST { action: 'rule' | 'delete_rule' | 'property' | 'par' | 'override', ... }
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
-import { loadSupplyConfig, loadUnits, hubShelf, saveRule, deleteRule, saveProperty, savePar, saveOverride } from '@/lib/supplies'
+import { isVendorManaged, loadSupplyConfig, loadUnits, hubShelf, saveRule, deleteRule, saveProperty, savePar, saveOverride } from '@/lib/supplies'
 import { settingFor, SLUG_RE } from '@/lib/supplies-rules'
 
 export const dynamic = 'force-dynamic'
@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
       const b = u.building || '(no building)'
       if (!buildings[b]) buildings[b] = { building: b, units: 0, setting: cfg.settings.find(s => s.building && s.building.toLowerCase() === b.toLowerCase()) || null }
       buildings[b].units++
-      if (!settingFor(u, cfg.settings)) unmapped.push({ listingId: u.listingId, label: u.label || u.listingId, building: u.building })
+      if (!settingFor(u, cfg.settings) && !isVendorManaged(u.building, u.label)) unmapped.push({ listingId: u.listingId, label: u.label || u.listingId, building: u.building })
     }
     const unitOverrides = cfg.settings.filter(s => s.listing_id).map(s => ({ ...s, label: units.find(u => u.listingId === s.listing_id)?.label || s.listing_id }))
     return NextResponse.json({

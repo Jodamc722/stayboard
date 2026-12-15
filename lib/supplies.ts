@@ -4,7 +4,7 @@
 // Nothing here orders, emails or posts. A blank on the count is not a zero. Every edit is one supply_change_log row.
 import { supabaseAdmin } from './supabase-admin'
 import { pageRows } from './db-page'
-import { buildingOf } from './segments'
+import { buildingOf, isVendorManaged } from './segments'
 import { isDepartureCleanName } from './breezeway'
 import {
   kitFor, settingFor, expectedOnHand, cleanRule, DEFAULT_CONDITION_WORDS, CONDITIONS, SLUG_RE,
@@ -55,6 +55,7 @@ export async function loadSupplyConfig(): Promise<SupplyConfig> {
 }
 
 /** Every Guesty unit with the facts a kit needs. Building = Lighthouse's canonical building name. */
+export { isVendorManaged }
 export async function loadUnits(): Promise<UnitFacts[]> {
   const { rows } = await pageRows<any>((a, b) => supabaseAdmin().from('guesty_listings')
     .select('id,nickname,title,building,bedrooms,bathrooms,max_occupancy,amenities').order('id').range(a, b), 5)
@@ -85,6 +86,8 @@ export async function drawsBetween(fromIso: string, toIso: string, cfg?: SupplyC
     if (!isDepartureCleanName(t.name)) continue
     const lid = String(t.reference_property_id || '')
     const u = byId[lid]
+    // Vendor-cleaned buildings (Ivy 12-15: Botanica, Amrit) use the vendor's supplies: skipped, not flagged.
+    if (u && isVendorManaged(u.building, u.label)) continue
     cleans++
     const s = u ? settingFor(u, c.settings) : null
     if (!u || !s) { if (lid) unmapped.add(lid); continue }
