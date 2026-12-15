@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -34,6 +34,7 @@ export type CleanArgs =
   | { op: 'guesty_price_adjust'; reservationId: string; adjustments: PaAdj[]; expectSubTotal: number; expectTaxes: number | null }
   | { op: 'guesty_reservation_create'; listingId: string; checkIn: string; checkOut: string; guestId: string | null; guestFromCode: string | null; fareAccommodation: number; fareCleaning: number; source: string }
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
+  | { op: 'bz_task_delete'; tasks: BzCloseItem[] }
   | { op: 'onboard_record_create' } & OcArgs
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
@@ -612,6 +613,12 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       return r.ok ? { ok: true, args: { op, ...r.args } } : r
     }
     case 'bz_task_close': {
+      const r = cleanBzClose(o)
+      return r.ok ? { ok: true, args: { op, tasks: r.tasks } } : r
+    }
+    case 'bz_task_delete': {
+      // DELETE (Jon 12-15, on his card "Delete the 58 clear matches"): the same list shape and the same live guard as
+      // bz_task_close; never on a standing yes (it is not in STANDING_OPS), always a per-row approval.
       const r = cleanBzClose(o)
       return r.ok ? { ok: true, args: { op, tasks: r.tasks } } : r
     }
