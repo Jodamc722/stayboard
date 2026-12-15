@@ -162,7 +162,7 @@ export async function loadBehind(): Promise<Behind & { date: string; nowMin: num
       taskId: String(t.id), unit,
       checkOutTime: li ? li.checkOut : null,
       arrivingAt: arriving[String(t.reference_property_id)] ? ((li && li.checkIn) || '4:00 PM') : null,
-      assignee: (ppl[0] && ppl[0].name) || null,
+      assignee: ppl.map((p: any) => p && p.name).filter(Boolean).slice(0, 3).join(' + ') || null,   // the whole crew (Jon 12-15)
     })
   }
   return { ...summariseBehind(rows, nowMin), date: today, nowMin }

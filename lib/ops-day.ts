@@ -491,7 +491,8 @@ async function buildOpsDayFresh(dateParam: string | null) {
     taskId: t.id, unit: t.unit, market: t.market,
     checkOutTime: (lmap[t.listingId] && lmap[t.listingId].checkOutTime) || null,
     arrivingAt: inToday[t.listingId] ? ((lmap[t.listingId] && lmap[t.listingId].checkInTime) || '4:00 PM') : null,
-    assignee: t.assignees[0] || null,
+    // Everyone on it (Jon 12-15: several people can share a clean), first names joined.
+    assignee: t.assignees.length ? t.assignees.slice(0, 3).join(' + ') : null,
   }))
   const behind = summariseBehind(isToday ? behindRows : [], nowMin)
   const cleans = tasks.filter(t => t.clocked)

@@ -10,7 +10,8 @@ import { unstable_cache } from 'next/cache'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { pageRows } from '@/lib/db-page'
 import { marketOf, MARKETS, type Market } from '@/lib/segments'
-import { getOpsPresets } from '@/lib/app-settings'
+import { getOpsPresets, getSetting } from '@/lib/app-settings'
+import { MULTI_ASSIGN_KEY, readMultiAssign } from '@/lib/crew-share'
 import { vendorNameOf, noBreezewayRegex } from '@/lib/ops-presets'
 import { sameGuest } from '@/lib/same-guest'
 import { breezewayConfigured, listBreezewayPeople, listPropertyHousekeeping, pickDepartureClean, isDepartureCleanName} from '@/lib/breezeway'
@@ -524,7 +525,7 @@ return snapshot
 
 // The two uncached reads (saved picks, never-assign list) do not depend on the build: they start
 // now and run alongside it instead of one after the other once it is done.
-const stagedRead = Promise.resolve(supabaseAdmin().from('schedule_staged').select('listing_id,date,cleaner_id,cleaner_name').gte('date', start).lte('date', end)).catch((e: any) => ({ data: null, error: e }))
+const stagedRead = Promise.resolve(supabaseAdmin().from('schedule_staged').select('*').gte('date', start).lte('date', end)).catch((e: any) => ({ data: null, error: e }))
 const guardRead = import('@/lib/never-assign').then(m => m.neverAssignGuard()).catch((e: any) => { console.error('schedule: never-assign filter failed', e); return null })
 let payload: any
 const _tc = Date.now()
@@ -546,7 +547,14 @@ const _to = Date.now()
           for (const key of Object.keys(mk)) {
             for (const c of ((mk[key] || []) as any[])) {
               const hit = smap.get(String(c.listingId) + '|' + String(c.date).slice(0, 10))
-              if (hit) { c.assignedIds = [Number(hit.cleaner_id)]; c.assignedNames = hit.cleaner_name ? [String(hit.cleaner_name)] : c.assignedNames; c.staged = true }
+              if (hit) {
+                // The main pick, then its helpers (migration 239; absent columns read as none).
+                const hIds = Array.isArray(hit.helper_ids) ? hit.helper_ids.map(Number).filter((n: number) => Number.isFinite(n) && n > 0) : []
+                const hNames = Array.isArray(hit.helper_names) ? hit.helper_names.map(String) : []
+                c.assignedIds = [Number(hit.cleaner_id), ...hIds]
+                c.assignedNames = hit.cleaner_name ? [String(hit.cleaner_name), ...hIds.map((_: number, i: number) => hNames[i] || '')] : c.assignedNames
+                c.staged = true
+              }
             }
           }
         }
@@ -561,6 +569,8 @@ const _to = Date.now()
     const g = await guardRead
     if (g && g.active && payload && Array.isArray((payload as any).housekeepers)) (payload as any).housekeepers = g.keepPeople((payload as any).housekeepers)
   } catch (e) { console.error('schedule: never-assign filter failed', e) }
+  // MORE THAN ONE PERSON PER CLEAN (lib/crew-share, Jon 12-15): the board shows "+ helper" only while this is on.
+  try { if (payload) (payload as any).multiAssign = readMultiAssign(await getSetting<any>(MULTI_ASSIGN_KEY, null)).enabled } catch { /* off */ }
   mark('overlay', _to)
   return payload
 }

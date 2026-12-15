@@ -55,7 +55,7 @@ type NewArrival = { id: string; listingId: string; unit: string; market: string;
 type Clean = { rebook?: boolean; nextNights?: number | null; nextGuest?: string | null; nextArrival?: string | null; extended?: boolean; extendedFrom?: string | null; listingId: string; unit: string; market: string; hub: string; date: string; guestOut: string | null; nights: number | null; bedrooms: number | null; checkOutTime: string | null; sameDayTurn: boolean; doorCode: string | null; vendor?: string | null; assignedIds?: number[]; assignedNames?: string[] ; syncStatus?: string; breezewayTaskId?: string | null; breezewayReportUrl?: string | null; taskStatus?: string; manual?: boolean; bzOnly?: boolean; taskDate?: string | null; movedTo?: string | null; movedFrom?: string | null; blocked?: boolean; blockedFrom?: string | null; missing?: boolean; walkInRisk?: boolean; guestyOnly?: boolean; cleanMinutes?: number | null; cleaningFee?: number | null; feeSource?: 'guest' | 'listing' | null; city?: string | null; lat?: number | null; lng?: number | null; reservationId?: string | null; staged?: boolean; newBooking?: NewBooking | null }
 type Day = { date: string; dow: string; count: number; markets: Record<string, Clean[]> }
 type Person = { id: number; name: string; region: string | null }
-type Data = { longStayNights?: number; ok: boolean; view: string; today: string; weekStart: string; weekEnd: string; prev: string; next: string; totals: { cleans: number; feeTotal?: number; byMarket: { market: string; count: number; fee?: number }[] }; days: Day[]; housekeepers: Person[]; units?: { id: string; name: string }[]; newArrivals?: NewArrival[]; breezeway: boolean; syncedAt?: string; error?: string }
+type Data = { longStayNights?: number; ok: boolean; view: string; today: string; weekStart: string; weekEnd: string; prev: string; next: string; totals: { cleans: number; feeTotal?: number; byMarket: { market: string; count: number; fee?: number }[] }; days: Day[]; housekeepers: Person[]; multiAssign?: boolean; units?: { id: string; name: string }[]; newArrivals?: NewArrival[]; breezeway: boolean; syncedAt?: string; error?: string }
 
 // ---- One-pager helpers: weekly roster + forecast strip (mirrors ForecastBoard) ----
 type TeamDoc = { members: string[]; cells: Record<string, string>; rate?: number; locked?: boolean }
@@ -210,6 +210,9 @@ export function ScheduleBoard({ embedded, tab: tabProp, tabs: tabsSlot }: { embe
   const [market, setMarket] = useState<'all' | 'vendor' | typeof MARKETS[number]>('all')
   const [sortBy, setSortBy] = useState<'building' | 'area' | 'unit' | 'checkout' | 'nights' | 'cleaner'>('building')
   const [overrides, setOverrides] = useState<Record<string, Person>>({})
+  // HELPERS (Jon 12-15: more than one person on a clean). Extra people beyond the main cleaner, per clean; set only
+  // once someone edits the crew on this board. Unset = whatever Breezeway / the staged pick already says.
+  const [helpers, setHelpers] = useState<Record<string, Person[]>>({})
   const [tabOwn, setTab] = useState<'board' | 'gelog' | 'planner'>('board')
   const tab = tabProp || tabOwn
   const [fc, setFc] = useState<Fc | null>(null)
@@ -417,7 +420,7 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
       setData(j); setDate(prev => (d || j.weekStart) === prev ? prev : (d || j.weekStart)); setCopyAt(null)
       if (v === 'day' && !embedded && d) writeBoardCopy(v, d, j)
       // Keep row selections across day nav (they're keyed by listingId__date so only matching rows light up); overrides/cleared re-derive from the server staged overlay.
-      if (!silent) { setOverrides({}); setCleared({}); setPushMsg(null); setPushErrors({}) }
+      if (!silent) { setOverrides({}); setHelpers({}); setCleared({}); setPushMsg(null); setPushErrors({}) }
     } catch (e: any) { if (my === loadSeq.current && !silent) setError(e.message || String(e)) } finally {
       if (!silent) busyRef.current.load = Math.max(0, busyRef.current.load - 1)
       if (my === loadSeq.current) setLoading(false)
@@ -462,21 +465,45 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
   const people = data?.housekeepers || []
   const cleanByKey = useMemo(() => { const m: Record<string, Clean> = {}; (data?.days || []).forEach(d => MARKETS.forEach(mk => (d.markets[mk] || []).forEach(c => { m[keyOf(c)] = c }))); return m }, [data])
 
-  function effective(c: Clean): { ids: number[]; label: string; source: 'override' | 'existing' | 'none' } {
+  function baseEffective(c: Clean): { ids: number[]; label: string; source: 'override' | 'existing' | 'none' } {
     const k = keyOf(c)
     if (overrides[k]) return { ids: [overrides[k].id], label: overrides[k].name, source: 'override' }
     if (cleared[k]) return { ids: [], label: '', source: 'none' }
     if (c.assignedIds && c.assignedIds.length) return { ids: c.assignedIds, label: (c.assignedNames || []).join(', '), source: 'existing' }
     return { ids: [], label: '', source: 'none' }
   }
+  // The main cleaner (override, else the first on the clean) and the helpers after them.
+  function mainOf(c: Clean): Person | null {
+    const k = keyOf(c)
+    if (overrides[k]) return overrides[k]
+    if (cleared[k] || !(c.assignedIds && c.assignedIds.length)) return null
+    return { id: c.assignedIds[0], name: (c.assignedNames || [])[0] || '', region: null }
+  }
+  function helpersOf(c: Clean): Person[] {
+    const k = keyOf(c)
+    if (helpers[k]) return helpers[k]
+    if (overrides[k] || cleared[k] || !(c.assignedIds && c.assignedIds.length > 1)) return []
+    return c.assignedIds.slice(1, 3).map((id, i) => ({ id, name: (c.assignedNames || [])[i + 1] || '', region: null }))
+  }
+  function effective(c: Clean): { ids: number[]; label: string; source: 'override' | 'existing' | 'none' } {
+    const k = keyOf(c)
+    const base = baseEffective(c)
+    if (!helpers[k]) return base
+    const main = mainOf(c)
+    if (!main) return base
+    const crew = [main, ...helpers[k].filter(h => h.id !== main.id)].slice(0, 3)
+    return { ids: crew.map(p => p.id), label: crew.map(p => p.name).filter(Boolean).join(', '), source: 'override' }
+  }
   // A pick is only "Staged" if the server took it. This used to be fire-and-forget: a refused save
   // (never-assign list, no edit access, a dropped connection) left the name on screen until the
   // next refresh quietly removed it. Now the row goes back and the reason is shown.
-  async function stageSave(listingId: string, date: string, p: Person | null, unit?: string) {
+  async function stageSave(listingId: string, date: string, p: Person | null, unit?: string, crewHelpers?: Person[]) {
     const k = `${listingId}__${date}`
     busyRef.current.stage++
     try {
-      const r = await fetch('/api/schedule/stage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ listingId, date, cleanerId: p ? p.id : null, cleanerName: p ? p.name : null }) })
+      const body: any = { listingId, date, cleanerId: p ? p.id : null, cleanerName: p ? p.name : null }
+      if (crewHelpers && data?.multiAssign) body.helpers = crewHelpers.map(h => ({ id: h.id, name: h.name }))
+      const r = await fetch('/api/schedule/stage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       if (!r.ok) { const j = await r.json().catch(() => null); throw new Error((j && j.error) || ('error ' + r.status)) }
     } catch (e: any) {
       if (p) setOverrides(prev => { if (!prev[k] || prev[k].id !== p.id) return prev; const n = { ...prev }; delete n[k]; return n })
@@ -492,7 +519,21 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
     setPushErrors(prev => { if (!prev[k]) return prev; const n = { ...prev }; delete n[k]; return n })
     // Acting on a clean is seeing its booking.
     if (c.newBooking) markSeen([c.newBooking.id])
-    stageSave(c.listingId, c.date, p, c.unit)
+    // Changing the main cleaner keeps the helpers already on the clean (none, when the clean is cleared).
+    const hs = p ? helpersOf(c).filter(h => h.id !== p.id) : []
+    if (data?.multiAssign && (helpers[k] || hs.length)) setHelpers(prev => ({ ...prev, [k]: hs }))
+    stageSave(c.listingId, c.date, p, c.unit, data?.multiAssign ? hs : undefined)
+  }
+  // Add or take off a helper on one clean. Needs a main cleaner first; at most two helpers (three people).
+  function setCrew(c: Clean, next: Person[]) {
+    const k = keyOf(c)
+    const main = mainOf(c)
+    if (!main) return
+    const hs = next.filter((h, i, a) => h.id !== main.id && a.findIndex(x => x.id === h.id) === i).slice(0, 2)
+    setHelpers(prev => ({ ...prev, [k]: hs }))
+    setSelected(prev => ({ ...prev, [k]: true }))
+    setPushErrors(prev => { if (!prev[k]) return prev; const n = { ...prev }; delete n[k]; return n })
+    stageSave(c.listingId, c.date, main, c.unit, hs)
   }
   function toggleSelect(c: Clean, on?: boolean) { const k = keyOf(c); setSelected(prev => { const n = { ...prev }; const v = on === undefined ? !n[k] : on; if (v) n[k] = true; else delete n[k]; return n }) }
   // Vendor rows never join a bulk selection: there is nobody of ours to assign and no Breezeway
@@ -692,12 +733,12 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
       if (!(pr.hours > 0)) continue
       const h = pr.hours
       const k = keyOf(c)
-      const names = overrides[k] ? [overrides[k].name] : cleared[k] ? [] : (c.assignedNames || []).filter(Boolean)
+      const names = helpers[k] ? effective(c).label.split(', ').filter(Boolean) : overrides[k] ? [overrides[k].name] : cleared[k] ? [] : (c.assignedNames || []).filter(Boolean)
       if (!names.length) { unH += h; unN++; continue }
       for (const n of names) { const r = (by[n] = by[n] || { name: n, hours: 0, cleans: 0 }); r.hours += h / names.length; r.cleans++ }
     }
     return { people: Object.values(by).map(r => ({ ...r, hours: r60(r.hours) })).sort((a, b) => b.hours - a.hours), unassigned: { hours: r60(unH), cleans: unN } }
-  }, [activeCleans, cleanRates, overrides, cleared])
+  }, [activeCleans, cleanRates, overrides, cleared, helpers])
 
   // UNASSIGNED CLEANS (Jon, 2026-11-16: "get rid of the new booking flag and just [an] indicator if unassigned").
   // A real clean on our side with nobody on it yet: not a vendor-covered building, not one that moved to another day,
@@ -777,7 +818,7 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
     for (const o of ok) tid[o.key] = o.taskId
     const has = (k: string) => Object.prototype.hasOwnProperty.call(tid, k)
     const drop = <T,>(prev: Record<string, T>): Record<string, T> => { const n: Record<string, T> = { ...prev }; for (const o of ok) delete n[o.key]; return n }
-    setOverrides(prev => drop(prev)); setCleared(prev => drop(prev)); setSelected(prev => drop(prev)); setPushErrors(prev => drop(prev))
+    setOverrides(prev => drop(prev)); setHelpers(prev => drop(prev)); setCleared(prev => drop(prev)); setSelected(prev => drop(prev)); setPushErrors(prev => drop(prev))
     setData(prev => {
       if (!prev) return prev
       const days = prev.days.map(d => {
@@ -1350,7 +1391,14 @@ async function pushBlocks() {
                           const off = names.filter(n => isOffToday(n))
                           if (!off.length) return null
                           return <div className="mt-1 text-[10px] font-semibold text-amber-700" title="On this week's rota but off today: no Homebase shift and no clock-in, or set OFF by hand on the team list. Reassign the clean, or set them Working on the team list.">{names.length > 1 ? off.map(shortTeamName).join(', ') + ' — ' : ''}off today</div>
-                        })()}{pushErrors[keyOf(c)] ? <div className="mt-1 text-[10px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5 whitespace-normal" title="The last push for this clean did not go through. Fix and push again.">Not pushed — {pushErrors[keyOf(c)]}</div> : null}</>}</td>
+                        })()}{data.multiAssign && data.breezeway && !boardIsPast && mainOf(c) ? (() => {
+                          // HELPERS (Jon 12-15): up to two more people on this clean, pushed to Breezeway with the main cleaner.
+                          const hs = helpersOf(c)
+                          return <div className="mt-1 flex flex-wrap items-center gap-1">
+                            {hs.map(h => <span key={h.id} className="inline-flex items-center gap-1 text-[10px] font-semibold text-brand-700 bg-brand-50 border border-brand-100 rounded px-1.5 py-0.5">+ {shortTeamName(h.name || 'helper')}<button type="button" aria-label={'Take ' + (h.name || 'helper') + ' off this clean'} className="text-ink/50 hover:text-rose-600" onClick={() => setCrew(c, hs.filter(x => x.id !== h.id))}>×</button></span>)}
+                            {hs.length < 2 && <div className="w-32"><CleanerPicker people={people.filter(p => p.id !== mainOf(c)?.id && !hs.some(h => h.id === p.id))} scheduled={scheduledSet} value={null} existing="" onChange={p => { if (p) setCrew(c, [...hs, p]) }} placeholder="+ Add helper" /></div>}
+                          </div>
+                        })() : null}{pushErrors[keyOf(c)] ? <div className="mt-1 text-[10px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5 whitespace-normal" title="The last push for this clean did not go through. Fix and push again.">Not pushed — {pushErrors[keyOf(c)]}</div> : null}</>}</td>
                         
                         <td className="order-2 grow basis-0 min-w-0 sm:table-cell px-2.5 py-1.5 align-middle font-medium text-ink">{c.vendor && <span className="mr-1 text-[9px] font-semibold px-1 py-0.5 rounded bg-amber-50 text-amber-700 align-middle">vendor</span>}{statusRing(c)}{c.listingId ? <button type="button" onClick={() => { if (c.newBooking) markSeen([c.newBooking.id]); setOpsFor({ listingId: String(c.listingId), unit: String(c.unit), date }) }} className="text-left font-semibold whitespace-nowrap lg:whitespace-normal hover:underline decoration-dotted underline-offset-2">{c.unit}</button> : c.unit}{c.taskStatus === 'in_progress' && <span title={'Started in Breezeway' + (c.assignedNames?.length ? ' · ' + c.assignedNames.join(', ') : '')} className="ml-1 inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 align-middle whitespace-nowrap">in progress</span>}{c.rebook
   ? <span title={'Re-book, not a turnover: ' + (c.guestOut || 'the same guest') + ' checks out and books straight back into this unit today instead of extending. Nobody leaves — do not strip the unit, and check whether it should have been an extension.'} className="ml-1 inline-flex items-center gap-0.5 text-[10px] font-semibold text-violet-700 bg-violet-50 rounded px-1.5 py-0.5"><Repeat size={9} /> re-book · same guest</span>

@@ -23,7 +23,8 @@ import { getShifts, nameMatches, nameMatchesRoster, type Shift } from '@/lib/hom
 import { getTimecardsAudited, computeLaborKpis } from '@/lib/homebase-labor'
 import { getLaborSettings } from '@/lib/labor-settings'
 import { marketOf } from '@/lib/segments'
-import { getOpsPresets } from '@/lib/app-settings'
+import { getOpsPresets, getSetting } from '@/lib/app-settings'
+import { MULTI_ASSIGN_KEY, readMultiAssign } from '@/lib/crew-share'
 import { vendorRegex } from '@/lib/ops-presets'
 import { staffByName, resolveStaff } from '@/lib/staffing'
 import { laborEconomics, kindOfTask } from '@/lib/labor-econ'
@@ -211,7 +212,7 @@ export async function GET(req: Request) {
     const qStart = dISO(new Date(new Date(start + 'T12:00:00Z').getTime() - 864e5))
     const qEnd = dISO(new Date(new Date(end + 'T12:00:00Z').getTime() + 864e5))
     const taskPage = await pageAll((a, b) => sb.from('breezeway_tasks_sync')
-      .select('id,name,type_department,assignee_name,finished_by_name,reference_property_id,finished_at,rate_paid,total_minutes')
+      .select('id,name,type_department,assignee_name,assignees,finished_by_name,reference_property_id,finished_at,rate_paid,total_minutes')
       .gte('finished_at', qStart).lte('finished_at', qEnd + 'T23:59:59')
       .order('id').range(a, b))
     const taskRowsAll = taskPage.rows
@@ -238,6 +239,17 @@ export async function GET(req: Request) {
       if (!(raw in aliasCache)) aliasCache[raw] = nameMatchesRoster(String(raw), rosterNames)
       return aliasCache[raw] || String(raw)
     }
+    // EVERYONE ON THE TASK (lib/crew-share, Jon 12-15): with shareCredit on, a task with several assignees is in each
+    // one's task list and market count. Off = the single doer above. Money attribution stays on the single doer.
+    const shareCredit = readMultiAssign(await getSetting<any>(MULTI_ASSIGN_KEY, null).catch(() => null)).shareCredit
+    const doers = (t: any): string[] => {
+      const one = doer(t)
+      if (!shareCredit) return one ? [one] : []
+      const listed = (Array.isArray(t.assignees) ? t.assignees : []).map((a: any) => String((a && typeof a === 'object' ? a.name : a) || '').trim()).filter(Boolean)
+      const out: string[] = []
+      for (const raw of listed) { if (!(raw in aliasCache)) aliasCache[raw] = nameMatchesRoster(raw, rosterNames); const n = aliasCache[raw] || raw; if (out.indexOf(n) < 0) out.push(n) }
+      return out.length ? out : (one ? [one] : [])
+    }
 
     // ---- Market scoping for PEOPLE (Jon 2026-08-07) ------------------------
     // Homebase is one location with no market concept. A person belongs to the
@@ -245,9 +257,7 @@ export async function GET(req: Request) {
     // of their tasks, ALL markets considered). Payroll, hours, OT and rosters
     // then parse out by market tab instead of showing the whole company everywhere.
     const personMarketCount: Record<string, Record<string, number>> = {}
-    for (const t of taskRowsAll) {
-      const d0 = doer(t)
-      if (!d0) continue
+    for (const t of taskRowsAll) for (const d0 of doers(t)) {
       const li0 = lmap[String(t.reference_property_id)]
       if (!li0) continue
       personMarketCount[d0] = personMarketCount[d0] || {}
@@ -345,12 +355,12 @@ export async function GET(req: Request) {
     const vendorFees = round2(totalFees - inhouseFees)
     // ---- Per-cleaner + person task detail ---------------------------------
     const personNames = new Set<string>()
-    taskRows.forEach(t => { const d = doer(t); if (d) personNames.add(d) })
+    taskRows.forEach(t => { for (const d of doers(t)) personNames.add(d) })
     timecards.forEach(t => personNames.add(t.name))
 
     const personTasks: Record<string, any[]> = {}
     for (const name of Array.from(personNames)) {
-      const mine = taskRows.filter(t => doer(t) && nameMatches(doer(t) as string, name))
+      const mine = taskRows.filter(t => doers(t).some(d => nameMatches(d, name)))
       if (mine.length) personTasks[name] = mine
         .sort((a, b) => String(a.finished_at).localeCompare(String(b.finished_at)))
         .map(t => ({
@@ -448,7 +458,7 @@ export async function GET(req: Request) {
     const mtNames = mtD.names
     const mtTaskMinutes = taskRows
       .filter(t => /maint|repair|fix|hvac|plumb|electric|pest/.test(`${t.type_department || ''} ${t.name || ''}`.toLowerCase()))
-      .filter(t => { const d0 = doer(t); return !!d0 && mtNames.some(p => nameMatches(d0 as string, p)) })
+      .filter(t => doers(t).some(d0 => mtNames.some(p => nameMatches(d0, p))))
       .reduce((a, t) => a + Math.min(num(t.total_minutes) ?? 0, 480), 0) // cap runaway timers at 8h
     const departments = {
       housekeeping: {
