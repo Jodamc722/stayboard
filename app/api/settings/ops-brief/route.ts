@@ -88,6 +88,8 @@ export async function GET() {
       // The EOD recap lives on this key (Eve audit 2026-10-10): on unless switched off, to its own list or the GM morning list.
       eod: { enabled: !(s.eod && s.eod.enabled === false), to: cleanEmails(s.eod?.to) },
       lang: { miami: asLang(s.lang?.miami), broward: asLang(s.lang?.broward) },
+      // People who get the Field Run in Spanish whatever their market's language (Jon 12-15).
+      es: cleanEmails(s.es),
       laborPlan: { targetMarginPct: Number.isFinite(lpTarget) && lpTarget > 0 ? Math.round(lpTarget) : null },
     },
   })
@@ -106,6 +108,8 @@ export async function PUT(req: NextRequest) {
     maint: cleanEmails(c.maint), techs: cleanTechs(c.techs),
     vendors: { botanica: cleanEmails(c.vendors?.botanica), pt: cleanEmails(c.vendors?.pt), north: cleanEmails(c.vendors?.north) },
     lang: { miami: asLang(c.lang?.miami), broward: asLang(c.lang?.broward) },
+    // Kept on save (Jon 12-15): the Field Run in Spanish for these addresses only.
+    es: cleanEmails(c.es),
     eod: { enabled: !(c.eod && typeof c.eod === 'object' && c.eod.enabled === false), to: cleanEmails(c.eod?.to) },
     cc: cleanEmails(c.cc),
     // Kept on save since 2026-11-10 — this route writes a fixed list of fields, so it was wiped before.
