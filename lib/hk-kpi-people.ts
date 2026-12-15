@@ -297,3 +297,66 @@ export function otherStaff(day: string, staff: StaffDay[]): PersonItem[] {
   }
   return out
 }
+
+// SAME-DAY SHIFT ALERTS on the KPI check-ins (Jon 2026-12-15: "if they start early it flags us and if they work over
+// there a lot of time it flagged us before this card comes out so that we can keep track on the KPI's").
+//
+// Two kinds, once per person per day each (the hk-kpi log key):
+//   early_in   — first clock-in 15 min or more before the Homebase shift start. A shift that is only the punch, or no
+//                shift at all, is never "early" by the schedule; then only Hazel's 11 AM rule counts (clean-only day,
+//                clocked before cleans could start, lib/hk-kpi-people earlyMin), and only from 15 min.
+//   shift_long — still on the clock 30 min or more past the scheduled end. (Projected over KPI hours is the pace check.)
+// Both are said in ONE line each, with the 11 AM reason folded into the early line. No "move cleans" wording (Jon).
+// Pure (lib/__tests__/hk-kpi-shift.test.mjs). The pass that reads Homebase is lib/hk-kpi.ts.
+
+export type ShiftPerson = {
+  name: string
+  firstIn: string | null      // ISO, the day's first clock-in
+  open: boolean               // still on the clock
+  shiftStart: string | null   // ISO, Homebase shift (null = none)
+  shiftEnd: string | null
+  fromPunch?: boolean         // the "shift" is the punch itself (lib/timecard-review-rules shiftFromPunch)
+  earlyMin?: number           // minutes clocked before 11 AM on a clean-only day (Hazel's rule)
+}
+export const SHIFT_LIMITS = { earlyMin: 15, longMin: 30 }
+export type ShiftItem = { key: string; trigger: 'early_in' | 'shift_long'; level: number; en: string; es: string; urgent: false; log: string } & { kind: 'early_in' | 'shift_long'; person: string; line: string }
+
+const SHIFT_TZ = 'America/New_York'
+const t12 = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: SHIFT_TZ })
+const mins = (n: number) => (n >= 90 ? `${(Math.round(n / 6) / 10).toFixed(1)} h` : `${Math.round(n)} min`)
+
+export function shiftAlerts(nowMs: number, people: ShiftPerson[]): ShiftItem[] {
+  const names = displayNames(people.map(p => p.name))
+  const out: ShiftItem[] = []
+  for (const p of people) {
+    const who = esc(names[p.name] || p.name)
+    const realShift = !!p.shiftStart && !!p.shiftEnd && !p.fromPunch
+    const inMs = Date.parse(String(p.firstIn))
+    // early
+    if (Number.isFinite(inMs)) {
+      const before = realShift ? (Date.parse(String(p.shiftStart)) - inMs) / 60000 : 0
+      const at11 = Math.max(0, Number(p.earlyMin) || 0)
+      const bySched = before >= SHIFT_LIMITS.earlyMin
+      const by11 = at11 >= SHIFT_LIMITS.earlyMin
+      if (bySched || by11) {
+        const parts = [`clocked in ${t12(p.firstIn as string)}`]
+        const partsEs = [`marcó entrada ${t12(p.firstIn as string)}`]
+        if (bySched) { parts.push(`${mins(before)} before shift`); partsEs.push(`${mins(before)} antes del turno`) }
+        if (by11) { parts.push(`${mins(at11)} before cleans could start (11 AM)`); partsEs.push(`${mins(at11)} antes de que pudieran empezar las limpiezas (11 AM)`) }
+        const line = parts.join(', ')
+        out.push({ key: 'early_in:' + nameKey(p.name), trigger: 'early_in', level: 1, urgent: false, kind: 'early_in', person: p.name, line,
+          en: `⏰ ${who}: ${esc(line)}`, es: esc(partsEs.join(', ')), log: `⏰ ${esc(line)}` })
+      }
+    }
+    // running long
+    if (p.open && realShift) {
+      const past = (nowMs - Date.parse(String(p.shiftEnd))) / 60000
+      if (past >= SHIFT_LIMITS.longMin) {
+        const line = `still on the clock ${mins(past)} past shift end (${t12(p.shiftEnd as string)})`
+        out.push({ key: 'shift_long:' + nameKey(p.name), trigger: 'shift_long', level: 1, urgent: false, kind: 'shift_long', person: p.name, line,
+          en: `🕔 ${who}: ${esc(line)}`, es: esc(`sigue marcado ${mins(past)} después del fin del turno (${t12(p.shiftEnd as string)})`), log: `🕔 ${esc(line)}` })
+      }
+    }
+  }
+  return out
+}

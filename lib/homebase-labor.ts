@@ -81,6 +81,10 @@ export type Timecard = {
   open: boolean              // clocked in, not yet out
   /** `hours` is time elapsed since clock-in on a card that is still running, not a settled figure. */
   hoursSoFar?: boolean
+  /** Homebase's own approved flag (the timesheet was approved/locked there); undefined when the payload has none. */
+  approved?: boolean
+  /** The Homebase employee id on the card, when the payload carries one. */
+  userId?: string | null
 }
 
 // HOMEBASE CAPS ONE TIMECARD RESPONSE, SILENTLY.
@@ -248,6 +252,8 @@ function mergeTimecards(pages: Json[][]): Timecard[] {
       // Anything presenting this as final payroll should say it is still running.
       hoursSoFar: openHours,
       open: !!clockIn && !clockOut,
+      approved: typeof t.approved === 'boolean' ? t.approved : typeof t.is_approved === 'boolean' ? t.is_approved : undefined,
+      userId: (() => { const u = pick(t, 'user_id', 'employee_id') ?? pick(nested, 'id'); return u != null && u !== '' ? String(u) : null })(),
     }
   })
 }
