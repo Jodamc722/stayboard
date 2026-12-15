@@ -53,7 +53,9 @@ export async function POST(req: NextRequest) {
     const { data: last } = await supabaseAdmin().from('timecard_reviews').select('snapshot_at').eq('day', day).order('snapshot_at', { ascending: false }).limit(1)
     const at = Date.parse(String(last?.[0]?.snapshot_at || ''))
     if (Number.isFinite(at) && Date.now() - at < (body?.auto ? 10 : 2) * 60000) return NextResponse.json({ ok: true, skipped: 'read less than 2 minutes ago' })
-    return NextResponse.json(await snapshotDay(day))
+    const snap = await snapshotDay(day)
+    // a Homebase error string is for admins only (Vic 12-15)
+    return NextResponse.json(snap.ok || g.who.admin ? snap : { ok: false, error: 'Homebase could not be read just now. Try again in a few minutes.' })
   }
   const r = await review(g.who, body)
   return NextResponse.json(r, { status: r.ok ? 200 : 400 })
