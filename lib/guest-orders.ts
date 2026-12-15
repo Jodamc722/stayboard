@@ -593,12 +593,16 @@ export async function loadCatalog(opts?: { building?: string | null; market?: st
         // the hub row wins; the global row is the fallback shelf when a hub has no row yet
         if (!byItem[row.item_id] || row.scope === scope) byItem[row.item_id] = row
       }
+      // NO STOCK ROW = NOT COUNTED YET, NOT SOLD OUT (Ivy, 2026-12-15): an item nobody has counted at this hub or
+      // globally stays on the guest form; only a counted shelf that hit zero hides it.
+      const uncounted = new Set<string>()
       for (const r of rows) {
         if (!r.track_stock) continue
         const row = byItem[r.id]
+        if (!row) uncounted.add(r.id)
         r.available = row ? Math.max(0, Number(row.on_hand) - Number(row.reserved)) : 0
       }
-      if (opts.hideOutOfStock) rows = rows.filter(r => !r.track_stock || (r.available || 0) > 0)
+      if (opts.hideOutOfStock) rows = rows.filter(r => !r.track_stock || uncounted.has(r.id) || (r.available || 0) > 0)
     }
   }
   return rows
