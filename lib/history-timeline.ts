@@ -27,6 +27,7 @@ import { getSettingFresh, setSetting } from './app-settings'
 import { getEmployees } from './homebase'
 import { getCard, markCard } from './history-slack'
 import { yearsSince, anniversaryOn } from './story-rules'
+import { isLiveStay } from './stay-status'
 
 export type StoryPhoto = { path: string; url: string }
 export type StoryEvent = { id: string; date: string; title: string; note: string | null; kind: 'system' | 'property' | 'team' | 'milestone' | 'feature' | 'ai'; auto: boolean; by?: string | null; photos?: StoryPhoto[] }
@@ -189,27 +190,51 @@ async function autoEvents(): Promise<StoryEvent[]> {
     cur.n++; if (c < cur.first) cur.first = c
     byB[b] = cur
   }
-  for (const b of buildings) {
-    const x = byB[str(b.id)]
-    if (!x || !b.label) continue
-    // Buildings created in the same first days as the account were the opening portfolio, not arrivals.
-    if (created[0] && x.first <= addDays(created[0], 14)) continue
-    out.push({ id: 'auto:building:' + b.id, date: x.first, title: `${b.label} comes online`, note: `${x.n} listing${x.n === 1 ? '' : 's'} today${b.market ? ' · ' + b.market : ''}.`, kind: 'property', auto: true })
+  // LIVE MEANS BOOKABLE (Jon 12-15: "Gale is not online … live means like bookable"). A listing created in Guesty is
+  // only SIGNED until a guest booking (live stay, not an owner stay) lands on it; the "comes online" date is that
+  // first booking's check-in. One small read per building/batch, never the whole reservation table.
+  const idsOf: Record<string, string[]> = {}
+  for (const u of units) { const b = str(u.building_id); if (b) (idsOf[b] = idsOf[b] || []).push(str(u.listing_id)) }
+  const firstBooked = async (ids: string[]): Promise<string | null> => {
+    if (!ids.length) return null
+    const { data, error } = await db.from('guesty_reservations').select('check_in,status,source').in('listing_id', ids.slice(0, 300))
+      .not('source', 'ilike', 'owner%').order('check_in', { ascending: true }).limit(25)
+    if (error) return null
+    const r = ((data || []) as any[]).find(x => isLiveStay(x.status) && day(x.check_in))
+    return r ? day(r.check_in) : null
   }
+  const opening = (first: string) => !!created[0] && first <= addDays(created[0], 14)
+  const bEvents = await Promise.all(buildings.map(async b => {
+    const x = byB[str(b.id)]
+    if (!x || !b.label) return null
+    // Buildings created in the same first days as the account were the opening portfolio, not arrivals.
+    if (opening(x.first)) return null
+    const booked = await firstBooked(idsOf[str(b.id)] || [])
+    const where = b.market ? ' · ' + b.market : ''
+    return booked
+      ? { id: 'auto:building:' + b.id, date: booked < x.first ? x.first : booked, title: `${b.label} comes online`, note: `${x.n} listing${x.n === 1 ? '' : 's'}${where}.`, kind: 'property', auto: true }
+      : { id: 'auto:building:' + b.id, date: x.first, title: `${b.label} signed`, note: `${x.n} listing${x.n === 1 ? '' : 's'}${where} · not bookable yet.`, kind: 'property', auto: true }
+  }))
+  for (const e of bEvents) if (e) out.push(e as StoryEvent)
   // NEW UNITS AT A BUILDING WE ALREADY HAD (Jon: "we also have new Arya units, 12 new ones"): three or more
   // listings created on one day, after the building's own first day.
   const labelOf: Record<string, string> = {}
   for (const b of buildings) labelOf[str(b.id)] = str(b.label)
-  const batch: Record<string, number> = {}
+  const batch: Record<string, string[]> = {}
   for (const u of units) {
     const b = str(u.building_id), c = createdOf[str(u.listing_id)]
     if (!b || !c || !labelOf[b] || !byB[b] || c <= addDays(byB[b].first, 6)) continue
-    batch[b + '|' + c] = (batch[b + '|' + c] || 0) + 1
+    ;(batch[b + '|' + c] = batch[b + '|' + c] || []).push(str(u.listing_id))
   }
-  for (const k of Object.keys(batch)) {
-    const [b, c] = k.split('|')
-    if (batch[k] >= 3) out.push({ id: `auto:units:${b}:${c}`, date: c, title: `${batch[k]} new ${labelOf[b]} listings come online`, note: `${labelOf[b]} now has ${byB[b].n} listings.`, kind: 'property', auto: true })
-  }
+  // Same rule: a batch "comes online" at its first guest booking; until then it is signed.
+  const uEvents = await Promise.all(Object.keys(batch).filter(k => batch[k].length >= 3).map(async k => {
+    const [b, c] = k.split('|'), n = batch[k].length
+    const booked = await firstBooked(batch[k])
+    return booked
+      ? { id: `auto:units:${b}:${c}`, date: booked < c ? c : booked, title: `${n} new ${labelOf[b]} listings come online`, note: `${labelOf[b]} now has ${byB[b].n} listings.`, kind: 'property', auto: true }
+      : { id: `auto:units:${b}:${c}`, date: c, title: `${n} new ${labelOf[b]} listings signed`, note: `Not bookable yet. ${labelOf[b]} has ${byB[b].n} listings.`, kind: 'property', auto: true }
+  }))
+  for (const e of uEvents) out.push(e as StoryEvent)
 
   // First of its kind, from the tables themselves.
   const firsts: [string, string, string, string, string | null][] = [
