@@ -21,6 +21,7 @@ import { Loader2, CalendarClock, X, Wrench, Sparkles, ClipboardList, Trash2, Che
 import CommentThread from '@/components/CommentThread'
 import { useSuggestions, useEnsureSuggestions, type Sug } from '@/components/SuggestionsBand'
 import { StayDatePicker } from '@/components/StayDatePicker'
+import { isInspectionTask } from '@/lib/occupancy-rules'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
 
 const bzTask = (id: string) => 'https://app.breezeway.io/task/' + encodeURIComponent(id)
@@ -394,7 +395,7 @@ function RowLine({ row, today, busy, roster, selected, onToggle, onSchedule, onA
           </select>
           <span className="text-[11px] text-muted">on</span>
           {/* The unit's stays on the date (Jon, 2026-12-16) — the multi-calendar's own data. */}
-          <StayDatePicker listingId={rowListingId} value={when} min={today} onChange={setWhen} className="w-[210px]" label="Move to" />
+          <StayDatePicker listingId={rowListingId} value={when} min={today} onChange={setWhen} className="w-[210px]" label="Move to" inspection={isInspectionTask(row.label, row.dept)} />
           {target && when !== target.date && <span className="text-[11px] text-amber-700">Recommended day was {niceDate(target.date)}.</span>}
         </div>
       )}

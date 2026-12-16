@@ -36,6 +36,7 @@ import { useModal } from '@/components/Modal'
 import { previewRows, type BriefIntel } from '@/lib/task-brief'
 import { matchRoster } from '@/lib/roster-match'
 import { StayDatePicker } from '@/components/StayDatePicker'
+import { isInspectionTask } from '@/lib/occupancy-rules'
 
 export type Roster = { id: number; name: string; departments: string[] }
 type Listing = { id: string; nickname?: string | null; title?: string | null; building?: string | null; status?: string | null; homeId?: number; bzName?: string | null }
@@ -595,7 +596,7 @@ export function AddTaskSheet({
           {/* THE UNIT'S STAYS ON THE DATE (Jon, 2026-12-16: "when we click to assign a date to a task, it shows the
               checkouts (from /calendar) so we know when we can book the next activity"). Bands appear as soon as a
               unit is picked; the data is the multi-calendar's own (components/StayDatePicker). */}
-          <StayDatePicker listingId={unit ? String(unit.id) : null} value={date} onChange={setDate} label="Date" />
+          <StayDatePicker listingId={unit ? String(unit.id) : null} value={date} onChange={setDate} label="Date" inspection={isInspectionTask(title, dept)} />
         </div>
 
         {/* ── THE INSTRUCTION ───────────────────────────────────────────────────────────────── */}

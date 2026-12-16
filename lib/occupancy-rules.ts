@@ -145,10 +145,11 @@ export function bandCss(am: Seg | null, pm: Seg | null): string {
  * first 'ok' day (arrival morning, same-day turn, a non-owner hold) with its warning; failing that
  * nothing, with the reason. Days before `today` are never picked.
  */
-export function chooseDate(stays: readonly PickStay[], blocks: readonly PickBlock[], window: readonly string[], today: string): { date: string; info: DayInfo } | { date: null; reason: string } {
+export function chooseDate(stays: readonly PickStay[], blocks: readonly PickBlock[], window: readonly string[], today: string, opts: { inspection?: boolean } = {}): { date: string; info: DayInfo } | { date: null; reason: string } {
   const days = window.filter(d => d >= today)
   if (!days.length) return { date: null, reason: 'the window is in the past' }
-  const infos = days.map(d => dayInfo(stays, blocks, d))
+  // INSPECTIONS NEVER ON A DAY SOMEONE IS IN THE UNIT (Jon, 2026-12-16) — those days are not candidates at all.
+  const infos = days.map(d => dayInfo(stays, blocks, d)).filter(i => !opts.inspection || !inspectionBlocked(i))
   const best = infos.find(i => i.fit === 'best')
   if (best) return { date: best.day, info: best }
   const ok = infos.find(i => i.fit === 'ok')
@@ -157,5 +158,31 @@ export function chooseDate(stays: readonly PickStay[], blocks: readonly PickBloc
   const last = days[days.length - 1]
   const after = stays.filter(s => s.ci <= last && s.co > last).sort((a, b) => a.co.localeCompare(b.co))[0]
   const next = after ? ' (next checkout ' + shortDay(after.co) + (after.coTime ? ' ' + clock12(after.coTime) : '') + ')' : ''
-  return { date: null, reason: 'occupied or owner-blocked every day ' + shortDay(days[0]) + (days.length > 1 ? '–' + shortDay(last) : '') + next }
+  const span = shortDay(days[0]) + (days.length > 1 ? '–' + shortDay(last) : '')
+  if (opts.inspection) return { date: null, reason: 'guest or owner in the unit every day ' + span + ' — inspection not allowed' + next }
+  return { date: null, reason: 'occupied or owner-blocked every day ' + span + next }
+}
+
+// ── NO INSPECTION WITH A GUEST IN THE UNIT (Jon, 2026-12-16: "It should show the plan, then assign. If there is
+// a guest it should flag and not allow you to assign an inspection.") ───────────────────────────────────────────
+// Not allowed: a day a guest or the owner is in the unit all day (a stayover, an owner reservation, an owner
+// block) — and any day a live stay spans even when a Guesty hold also covers it. Allowed: the checkout day (after
+// the checkout time), an arrival morning, a same-day turn (with its short-window flag), a maintenance hold with
+// nobody in, and vacant days. Other task types keep warn-but-allow. Enforced in the picker, the planner and the
+// create route (app/api/ops-today/add-task), all through this one function.
+export const INSPECTION_BLOCK_MSG = 'Guest in unit — inspection not allowed'
+export function isInspectionTask(title: string | null | undefined, department: string | null | undefined): boolean {
+  return String(department || '').toLowerCase() === 'inspection' || /inspect|unit\s*check/i.test(String(title || ''))
+}
+/** Why an inspection may not go on this day, or null when it may. */
+export function inspectionBlocked(i: DayInfo): string | null {
+  if (i.inHouse) return (i.inHouse.owner ? 'Owner in unit' : 'Guest in unit') + ' (' + (i.inHouse.owner ? 'owner stay' : firstName(i.inHouse.guest)) + ' until ' + shortDay(i.inHouse.co) + (i.inHouse.coTime ? ' ' + clock12(i.inHouse.coTime) : '') + ') — inspection not allowed'
+  if (i.state === 'blocked' && i.block && i.block.kind === 'owner') return 'Owner block (' + (i.block.label || 'owner') + ') — inspection not allowed'
+  return null
+}
+/** The create route's check: null when the task may be created on `date`, else the message for the person. */
+export function inspectionRefusal(input: { title: string; department: string; date: string; unit?: string | null; stays: readonly PickStay[]; blocks: readonly PickBlock[] }): string | null {
+  if (!isInspectionTask(input.title, input.department)) return null
+  const why = inspectionBlocked(dayInfo(input.stays, input.blocks, input.date))
+  return why ? (input.unit ? input.unit.trim() + ' on ' : 'On ') + shortDay(input.date) + ': ' + why + '. Pick a checkout or vacant day.' : null
 }

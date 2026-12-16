@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Sparkles, Loader2, X, Check, AlertTriangle } from 'lucide-react'
 import { StayDatePicker } from '@/components/StayDatePicker'
+import { isInspectionTask } from '@/lib/occupancy-rules'
 import { questionFor, type Proposal, type ProposalRow } from '@/lib/schedule-prompt-rules'
 
 type Person = { id: number; name: string; departments: string[] }
@@ -122,7 +123,7 @@ export function SchedulePrompt() {
             {rows.map((r, i) => r.skip ? null : (
               <div key={r.listingId} className={'flex flex-wrap items-center gap-2 px-2.5 py-1.5 ' + (!r.keep ? 'opacity-40' : '')}>
                 <span className="text-[12.5px] font-semibold text-ink w-[150px] truncate" title={r.unit}>{r.unit}</span>
-                <StayDatePicker listingId={r.listingId} value={r.date || ''} onChange={d => setRow(i, { date: d, why: 'picked by hand' })} className="w-[230px]" label={'Date for ' + r.unit} />
+                <StayDatePicker listingId={r.listingId} value={r.date || ''} onChange={d => setRow(i, { date: d, why: 'picked by hand' })} className="w-[230px]" label={'Date for ' + r.unit} inspection={isInspectionTask(title, plan.department)} />
                 <span className="text-[11px] text-muted min-w-[120px]">{r.why}</span>
                 <select value={r.personId ?? ''} disabled={running || r.state === 'done'} onChange={e => setRow(i, { personId: e.target.value ? Number(e.target.value) : null })}
                   className="rounded-lg border border-line bg-white px-1.5 py-1 text-[12px] max-w-[160px]">

@@ -16,7 +16,7 @@
 // occupied or owner-blocked day shows a warning under the field (it does not stop you).
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, Loader2, AlertTriangle } from 'lucide-react'
-import { dayInfo, monthGrid, bandCss, clock12, shortDay, type DayInfo, type PickStay, type PickBlock } from '@/lib/occupancy-rules'
+import { dayInfo, monthGrid, bandCss, clock12, shortDay, inspectionBlocked, INSPECTION_BLOCK_MSG, type DayInfo, type PickStay, type PickBlock } from '@/lib/occupancy-rules'
 
 type Occ = { ok: boolean; today: string; stays: PickStay[]; blocks: PickBlock[]; unsure: string[]; onCalendar?: boolean; error?: string }
 const CACHE = new Map<string, { at: number; p: Promise<Occ> }>()
@@ -46,13 +46,15 @@ export function dayTitle(i: DayInfo): string {
   return lines.join('\n')
 }
 
-export function StayDatePicker({ listingId, value, onChange, min, className, label = 'Date' }: {
+export function StayDatePicker({ listingId, value, onChange, min, className, label = 'Date', inspection = false }: {
   listingId: string | null | undefined
   value: string
   onChange: (d: string) => void
   min?: string
   className?: string
   label?: string
+  /** An inspection: days with a guest or owner in the unit cannot be picked (Jon, 2026-12-16). */
+  inspection?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [month, setMonth] = useState((value || todayET()).slice(0, 7))
@@ -102,7 +104,9 @@ export function StayDatePicker({ listingId, value, onChange, min, className, lab
         {picked && <span className={'ml-auto text-[10.5px] font-semibold truncate ' + (picked.fit === 'warn' ? 'text-rose-700' : picked.fit === 'best' ? 'text-emerald-700' : 'text-amber-700')}>{picked.why}</span>}
         {busy && !picked && <Loader2 size={11} className="ml-auto animate-spin text-muted" />}
       </button>
-      {picked && picked.warn && (
+      {inspection && picked && inspectionBlocked(picked) ? (
+        <p className="mt-1 text-[11px] leading-snug flex gap-1 text-rose-700 font-semibold"><AlertTriangle size={11} className="shrink-0 mt-[2px]" />{inspectionBlocked(picked)}. Pick a checkout or vacant day.</p>
+      ) : picked && picked.warn && (
         <p className={'mt-1 text-[11px] leading-snug flex gap-1 ' + (picked.fit === 'warn' ? 'text-rose-700' : 'text-amber-700')}><AlertTriangle size={11} className="shrink-0 mt-[2px]" />{picked.warn}</p>
       )}
       {open && (
@@ -122,18 +126,19 @@ export function StayDatePicker({ listingId, value, onChange, min, className, lab
               const other = d.slice(0, 7) !== month
               const sel = d === value
               const isToday = d === today
+              const noInsp = inspection && i ? inspectionBlocked(i) : null
               const off = !!min && d < min
               const dot = i && (i.out || i.arrive)
               return (
-                <button type="button" key={d} disabled={off} onClick={() => { onChange(d); setOpen(false) }}
-                  title={i ? dayTitle(i) : shortDay(d)}
-                  className={'relative h-[30px] flex items-center justify-center disabled:opacity-30 ' + (other ? 'opacity-50' : '')}>
+                <button type="button" key={d} disabled={off} aria-disabled={off || !!noInsp} onClick={() => { if (noInsp) return; onChange(d); setOpen(false) }}
+                  title={(i ? dayTitle(i) : shortDay(d)) + (noInsp ? '\n' + INSPECTION_BLOCK_MSG : '')}
+                  className={'relative h-[30px] flex items-center justify-center disabled:opacity-30 ' + (noInsp ? 'cursor-not-allowed ' : '') + (other ? 'opacity-50' : '')}>
                   {/* the band, mid-height like Breezeway's */}
                   {i && (i.am || i.pm) && <span aria-hidden className="absolute inset-x-0 top-[5px] bottom-[5px]" style={{ background: bandCss(i.am, i.pm) }} />}
                   <span className={'relative z-[1] w-[24px] h-[24px] rounded-full flex items-center justify-center text-[11.5px] '
                     + (sel ? 'bg-[#4a9fe0] text-white font-bold' : isToday ? 'ring-2 ring-[#4a9fe0] text-ink font-semibold' : 'text-[#1f2933]')
                     + (!sel && i && i.fit === 'best' ? ' font-bold' : '')}>
-                    {Number(d.slice(8, 10))}
+                    {noInsp ? <s className="opacity-60">{Number(d.slice(8, 10))}</s> : Number(d.slice(8, 10))}
                   </span>
                   {dot && !sel && <span aria-hidden className="absolute z-[1] bottom-[3px] left-1/2 -translate-x-1/2 w-[3px] h-[3px] rounded-full bg-[#1f2933]" />}
                 </button>
@@ -146,6 +151,7 @@ export function StayDatePicker({ listingId, value, onChange, min, className, lab
             <span className="inline-flex items-center gap-1"><i className="inline-block w-3 h-2 rounded-sm border border-line bg-white" />open</span>
             <span><b className="text-ink">bold</b> = checkout or vacant</span>
             <span>• = check-in/out</span>
+            {inspection && <span className="text-rose-700"><s>12</s> = guest/owner in, no inspection</span>}
           </div>
           {!lid && <p className="mt-1.5 text-[10.5px] text-muted">Pick a unit to see its stays on the calendar.</p>}
           {occ && !occ.ok && <p className="mt-1.5 text-[10.5px] text-rose-700">{occ.error || 'Could not read the calendar'} — the dates are not checked.</p>}

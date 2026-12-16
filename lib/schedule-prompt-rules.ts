@@ -9,7 +9,7 @@
 // stays and blocks), who, what the task is called, and which units are skipped and why. Nothing here
 // writes; the proposal waits for a person to press Yes.
 import { matchRoster, type RosterPerson } from './roster-match'
-import { chooseDate, plusDay, shortDay, type PickBlock, type PickStay, type DayInfo } from './occupancy-rules'
+import { chooseDate, isInspectionTask, plusDay, shortDay, type PickBlock, type PickStay, type DayInfo } from './occupancy-rules'
 
 // ── TASK TYPES: the team's own task names (the same ones the Add task sheet offers) ──────────────
 export type TaskTypeKey = 'inspection' | 'audit' | 'scoring' | 'pest' | 'pm' | 'refresh' | 'batteries' | 'maintenance' | 'clean'
@@ -229,7 +229,7 @@ export function buildProposal(input: {
     if (dupe) return { ...base, date: null, why: '', warn: null, fit: null, skip: 'already has an open ' + department + ' task: "' + (dupe.name || 'task') + '" on ' + shortDay(String(dupe.scheduled_date).slice(0, 10)) + ' (#' + dupe.id + ')' }
     const ss = input.stays.filter(s => s.listingId === u.listingId)
     const bs = input.blocks.filter(b => b.listingId === u.listingId)
-    const c = chooseDate(ss, bs, window, today)
+    const c = chooseDate(ss, bs, window, today, { inspection: isInspectionTask(title, department) })
     if (c.date === null) return { ...base, date: null, why: '', warn: null, fit: null, skip: c.reason }
     return { ...base, date: c.date, why: c.info.why, warn: c.info.warn, fit: c.info.fit, skip: null }
   })

@@ -9,6 +9,8 @@ import { buildIntel, intelKindFor, INTEL_STRIP_RE } from '@/lib/listingIntel'
 import { requireLevel } from '@/lib/access'
 import { bustBoards } from '@/lib/bust'
 import { neverAssignRefusal } from '@/lib/never-assign'
+import { loadMultiCal } from '@/lib/multical-data'
+import { inspectionRefusal, isInspectionTask } from '@/lib/occupancy-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -93,6 +95,17 @@ async function handlePost(req: NextRequest) {
     const wantIds = (Array.isArray(body?.assigneeIds) ? body.assigneeIds : []).map((x: any) => Number(x)).filter((n: number) => Number.isFinite(n))
     const refusal = await neverAssignRefusal({ ids: wantIds })
     if (refusal) return NextResponse.json({ ok: false, error: refusal }, { status: 400 })
+    // NO INSPECTION WITH A GUEST IN THE UNIT (Jon, 2026-12-16: "If there is a guest it should flag and not allow you
+    // to assign an inspection"). Re-checked here against the calendar's own data (lib/multical-data), whatever the
+    // page sent: a stayover, an owner stay or an owner block on the date refuses the inspection. Unreadable → refused.
+    if (listingId && isInspectionTask(title, department)) {
+      let why: string | null = null
+      try {
+        const mc = await loadMultiCal({ start: date, days: 1, listingIds: [listingId] })
+        why = inspectionRefusal({ title, department, date, unit: mc.units[0]?.unit || null, stays: mc.stays, blocks: mc.blocks })
+      } catch { why = 'Could not check whether a guest is in the unit on ' + date + ' — the inspection was not created. Try again.' }
+      if (why) return NextResponse.json({ ok: false, occupied: true, error: why }, { status: 409 })
+    }
     if (listingId && department === 'inspection' && INSPECTION_TITLE.test(title) && body?.force !== true) {
       let open: Awaited<ReturnType<typeof openAutoInspection>> = null
       try { open = await openAutoInspection(db, listingId) } catch { open = null }   // unreadable: the button works as before
