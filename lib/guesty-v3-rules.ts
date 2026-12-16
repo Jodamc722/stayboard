@@ -277,6 +277,35 @@ function nightsOf(a: any, b: any): number | null {
   const x = Date.parse(String(a || '').slice(0, 10) + 'T12:00:00Z'), y = Date.parse(String(b || '').slice(0, 10) + 'T12:00:00Z')
   return Number.isFinite(x) && Number.isFinite(y) && y > x ? Math.round((y - x) / 86_400_000) : null
 }
+/** Offset (ms) of `tz` from UTC at instant `t`, via Intl. */
+function tzOffsetMs(tz: string, t: number): number {
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  const v: any = {}
+  for (const x of f.formatToParts(new Date(t))) v[x.type] = x.value
+  return Date.UTC(+v.year, +v.month - 1, +v.day, +v.hour, +v.minute, +v.second) - Math.floor(t / 1000) * 1000
+}
+/**
+ * v3 gives checkIn / checkOut as the LISTING'S wall-clock time (the shadow run, Dec 16: all 10 bookings in
+ * America/New_York were exactly 5 hours early when read as UTC; legacy 21:00Z = 4 PM EST, v3 16:00).
+ * Legacy stored the true instant. So: an explicit offset like -05:00 is trusted as-is; a bare time or one
+ * ending in Z is read as local clock in the listing's time zone. With no time zone known it is left alone.
+ */
+export function v3LocalToUtc(v: any, tz: string | null | undefined, localDate?: string | null): string | null {
+  if (v === undefined || v === null || v === '') return null
+  const s = String(v)
+  if (/[+-]\d\d:?\d\d$/.test(s)) { const t = Date.parse(s); return Number.isFinite(t) ? new Date(t).toISOString() : s }
+  const m = s.match(/^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::(\d\d))?)?/)
+  if (!m || !tz) return s
+  let y = +m[1], mo = +m[2], d = +m[3]
+  const lm = String(localDate || '').match(/^(\d{4})-(\d\d)-(\d\d)$/)
+  if (lm) { y = +lm[1]; mo = +lm[2]; d = +lm[3] }
+  const wall = Date.UTC(y, mo - 1, d, +(m[4] || 0), +(m[5] || 0), +(m[6] || 0))
+  try {
+    let t = wall - tzOffsetMs(tz, wall)
+    t = wall - tzOffsetMs(tz, t)          // second pass settles daylight-saving edges
+    return new Date(t).toISOString()
+  } catch { return s }
+}
 /** A v3 stay in the legacy shape mapReservation (lib/guesty.ts) and every raw-> reader expect. */
 export function legacyReservation(p: ReservationParts): any {
   const r = p.res || {}
@@ -299,8 +328,8 @@ export function legacyReservation(p: ReservationParts): any {
     status: r.status ?? null,
     source: r.source ?? null,
     confirmationCode: r.confirmationCode ?? null,
-    checkIn: r.checkIn ?? stay0?.checkIn ?? null,
-    checkOut: r.checkOut ?? stay0?.checkOut ?? null,
+    checkIn: v3LocalToUtc(r.checkIn ?? stay0?.checkIn, L?.timezone, r.checkInDateLocalized ?? stay0?.checkInDateLocalized),
+    checkOut: v3LocalToUtc(r.checkOut ?? stay0?.checkOut, L?.timezone, r.checkOutDateLocalized ?? stay0?.checkOutDateLocalized),
     checkInDateLocalized: r.checkInDateLocalized ?? stay0?.checkInDateLocalized ?? null,
     checkOutDateLocalized: r.checkOutDateLocalized ?? stay0?.checkOutDateLocalized ?? null,
     nightsCount: r.nightsCount ?? stay0?.nightsCount ?? nightsOf(r.checkInDateLocalized ?? stay0?.checkInDateLocalized, r.checkOutDateLocalized ?? stay0?.checkOutDateLocalized),
@@ -334,7 +363,7 @@ export function legacyReservation(p: ReservationParts): any {
     bookingDate: r.bookingDate ?? null,
     lastUpdatedAt: r.lastUpdatedAt ?? null,
     money: legacyMoney(p),
-    _v3: { at: new Date().toISOString(), keys: Object.keys(r).sort() },
+    _v3: { at: new Date().toISOString(), keys: Object.keys(r).sort(), rawCheckIn: r.checkIn ?? stay0?.checkIn ?? null, rawCheckOut: r.checkOut ?? stay0?.checkOut ?? null },
   }
   return out
 }
