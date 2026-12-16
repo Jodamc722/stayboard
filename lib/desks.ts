@@ -184,6 +184,8 @@ export const DESKS: Desk[] = [
       // Later that evening ("The map should be a tab on the page vs showing at top, multi cal should be full
       // page"): the calendar is the page and the map is its second tab, so the row leads with the calendar.
       { to: '/buildings/map', label: 'Calendar & map', hint: 'The multi-calendar as a full page (stays, blocks, short gaps, each night\'s occupancy) with the property map as its second tab' },
+      // LICENSES (Jon, 2026-12-16: "Attach licensing somehow in a tab and organize it somewhere in Lighthouse that's easily accessible").
+      { to: '/licenses', label: 'Licenses', hint: 'Every building license: expired, expiring or current, units licensed vs operated, inspections, violations, what is due and who renews it' },
       { to: '/guidebooks', label: 'Guidebooks', hint: 'Guest guidebooks by building: build, fix and push to Guesty' },
       // The administrator's working page (Jon, 2026-10-26: "a full admin dashboard page that directs our
       // administrator"). It is listing work, so it is a Properties row; Settings is the gear.

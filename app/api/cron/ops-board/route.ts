@@ -16,7 +16,8 @@ async function run(req: NextRequest) {
   if (!gate.ok) return gate.res
   const origin = siteOrigin(req.nextUrl.origin)
   const r = await remindersPass(origin)
-  // Building license renewals (migration 203) ride on this cron: one desk row per license, 60 days before expiry.
+  // Building license renewals (migrations 203, 243) ride on this cron: 60 days before expiry, then weekly while expired
+  // (Jon, 2026-12-16), per row only when its reminders are on.
   const licenses = await licenseRenewalPass(origin).catch((e: any) => ({ reminded: 0, error: String(e?.message || e).slice(0, 200) }))
   return NextResponse.json({ ...r, licenses })
 }

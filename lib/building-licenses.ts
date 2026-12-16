@@ -1,9 +1,11 @@
-// BUILDING LICENSES (migration 203; rules in lib/building-licenses-rules.ts). Read on the Property FAQ
-// (Licenses tab), edited by admins, and a once-per-expiry renewal reminder on the agent desk (Properties lane),
-// run from the ops-board cron.
+// BUILDING LICENSES (migrations 203 and 243; rules in lib/building-licenses-rules.ts). The Licenses page (/licenses, also a
+// tab beside the DBPR checklist), the Licenses tab on the Property FAQ, and the renewal reminders (60 days before, then
+// weekly while expired), run from the ops-board cron.
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
-import { needsReminder, reminderTitle, status, remindOn, type License } from './building-licenses-rules'
+import { reminderStep, reminderText, status, remindOn, licenseBadge, sortLicenses, coveredListings, unitCheck, nextDue, dbprLink, type License, type ListingLite } from './building-licenses-rules'
+import { buildingOf, marketOf } from './segments'
+import { pageRows } from './db-page'
 
 const notReady = (e: any) => /building_licenses|does not exist|schema cache/i.test(String(e?.message || e || ''))
 export const LICENSES_MIGRATION = 'Run migration 203_building_licenses.sql'
@@ -32,23 +34,80 @@ export async function retireLicense(id: string, by: string) {
   return { ok: !error, error: error?.message }
 }
 
-/** Renewal reminders: one agent-desk row (Properties) per license per expiry date. Fail-quiet before migration 203. */
-export async function licenseRenewalPass(origin: string): Promise<{ reminded: number; error?: string }> {
+/**
+ * RENEWAL REMINDERS (Jon, 2026-12-16: the Licenses page). Every active row: 60 days before expiry (remind_days), once
+ * per expiration date, and once a week while it stays expired. Jon gets an agent-desk row (Properties lane); the
+ * responsible person gets a Slack DM drafted into the approvals outbox (event license_renewal, which ships OFF and with
+ * approval on, lib/slack-rules). A row with reminders_on false sends nothing: the rows seeded from the DBPR review are
+ * off until Jon turns them on, and the page shows what each would send. Fail-quiet before migrations 203 and 243.
+ */
+export async function licenseRenewalPass(origin: string): Promise<{ reminded: number; nagged: number; dms: number; error?: string }> {
   const db = supabaseAdmin()
   const { data, error } = await db.from('building_licenses').select('*').eq('active', true)
-  if (error) return { reminded: 0, error: notReady(error) ? undefined : error.message }
-  const today = todayNY()
-  let reminded = 0
+  if (error) return { reminded: 0, nagged: 0, dms: 0, error: notReady(error) ? undefined : error.message }
+  const today = todayNY(), now = Date.now()
+  const link = origin.replace(/\/$/, '') + '/licenses'
+  let reminded = 0, nagged = 0, dms = 0
+  let users: { id: string; email: string | null; deleted: boolean }[] | null = null
   for (const l of (data || []) as any[]) {
-    if (!needsReminder(l, today)) continue
-    const row = { title: reminderTitle(l).slice(0, 200), detail: `${l.issuer || 'License'}${l.units_covered != null ? ', ' + l.units_covered + ' units' : ''}. Expires ${l.expires_on}. Renew, then update the date on the Property FAQ (Licenses).`,
-      agent: 'properties', state: 'needs', area: 'properties', priority: 'week', due: l.expires_on, link: origin.replace(/\/$/, '') + '/faq' }
+    const step = reminderStep(l, today, now)
+    if (!step) continue
+    // Before migration 243 there is no nagged_at to stamp, so a weekly nag would repeat every pass: skip it until 243 runs.
+    if (step === 'expired' && !('nagged_at' in l)) continue
+    const m = reminderText(l, step, today, link)
+    const row = { title: m.title, detail: `${l.issuer || 'License'}${l.units_covered != null ? ', ' + l.units_covered + ' units' : ''}. Expires ${l.expires_on}. Responsible: ${l.responsible_name || l.responsible_email || 'not set'}. Renew, then update the row on Licenses.`,
+      agent: 'properties', state: 'needs', area: 'properties', priority: step === 'expired' ? 'now' : 'week', due: l.expires_on, link }
     const ins = await db.from('agent_desk_tasks').insert(row).select('id').single()
-    if (ins.error) return { reminded, error: ins.error.message }
-    await db.from('building_licenses').update({ reminded_at: new Date().toISOString(), reminded_for: l.expires_on }).eq('id', l.id)
-    reminded++
+    if (ins.error) return { reminded, nagged, dms, error: ins.error.message }
+    const stamp = step === 'expired' ? { nagged_at: new Date().toISOString() } : { reminded_at: new Date().toISOString(), reminded_for: l.expires_on }
+    const up = await db.from('building_licenses').update(stamp).eq('id', l.id)
+    if (up.error) return { reminded, nagged, dms, error: up.error.message }   // never repeat a reminder that could not be stamped
+    if (step === 'expired') nagged++; else reminded++
+    if (l.responsible_email) {
+      try {
+        if (!users) { const { getDirectory } = await import('./slack'); users = (await getDirectory()).users as any }
+        const sid = (users || []).find(u => !u.deleted && String(u.email || '').toLowerCase() === String(l.responsible_email).toLowerCase())?.id
+        if (sid) {
+          const { draft } = await import('./slack-queue')
+          const r = await draft({ eventKey: 'license_renewal', groupKey: 'license:' + l.id + ':' + step + ':' + (step === 'expired' ? today : l.expires_on), body: m.text, summary: m.title.slice(0, 160), dmUserIds: [sid] })
+          if (r.ok) dms++
+        }
+      } catch { /* the desk row is the record; a Slack miss never stops the pass */ }
+    }
   }
-  return { reminded }
+  return { reminded, nagged, dms }
+}
+
+// ── THE LICENSES PAGE (Jon, 2026-12-16: "Attach licensing somehow in a tab and organize it somewhere in Lighthouse that's
+// easily accessible."). Every active license with its badge, the units we operate (active Guesty listings) against the
+// units licensed, what is due next, and the reminder it would send. Sorted expired first.
+export type BoardRow = License & { id: string; badge: ReturnType<typeof licenseBadge>['badge']; days: number | null; market: string; units: ReturnType<typeof unitCheck>
+  onGuesty: number; due: ReturnType<typeof nextDue>; dbpr: string; remind_on: string | null; wouldSend: ReturnType<typeof reminderText> | null; buildingSlug: string }
+export async function licensesBoard(): Promise<{ ok: boolean; ready: boolean; today: string; rows: BoardRow[]; buildings: string[]; error?: string }> {
+  const db = supabaseAdmin()
+  const today = todayNY()
+  const { data, error } = await db.from('building_licenses').select('*').eq('active', true).limit(1000)
+  if (error) return { ok: !notReady(error), ready: !notReady(error), today, rows: [], buildings: [], error: notReady(error) ? LICENSES_MIGRATION : error.message }
+  const page = await pageRows<any>((a, b) => db.from('guesty_listings').select('id,building,unit,nickname,address_full,address_city,status,pln:raw->>propertyLicenseNumber').order('id').range(a, b))
+  const listings: (ListingLite & { city: string | null })[] = page.rows.map((x: any) => ({
+    building: buildingOf(x.building, x.nickname) || x.building || null, unit: x.unit ?? null, nickname: x.nickname ?? null,
+    address: x.address_full ?? null, license_number: x.pln ?? null, status: x.status ?? null, city: x.address_city ?? null,
+  }))
+  const buildings = Array.from(new Set(listings.filter(x => String(x.status).toLowerCase() === 'active').map(x => String(x.building || '')).filter(Boolean))).sort()
+  const now = Date.now(), link = '/licenses'
+  const rows = sortLicenses((data || []) as any[], today).map((l: any) => {
+    const covered = coveredListings(l, listings)
+    const b = licenseBadge(l, today)
+    const step = reminderStep({ ...l, reminders_on: true }, today, now)
+    const city = covered[0] ? (covered[0] as any).city : null
+    return { ...l, ...b, market: l.market || marketOf(l.building, city, l.building), units: unitCheck(l, covered),
+      onGuesty: l.license_number ? listings.filter(x => String(x.status).toLowerCase() === 'active' && String(x.license_number || '').toUpperCase() === String(l.license_number).toUpperCase()).length : 0,
+      due: nextDue(l, today), dbpr: dbprLink(l), remind_on: remindOn(l),
+      // What this row would send today if its reminders were on (shown when they are off, so Jon can judge before switching).
+      wouldSend: l.reminders_on === false && step ? reminderText(l, step, today, link) : null,
+      buildingSlug: encodeURIComponent(String(l.building).trim().toLowerCase().replace(/\s+/g, '-')) } as BoardRow
+  })
+  return { ok: true, ready: true, today, rows, buildings }
 }
 
 // ── FILL THE LICENSE NUMBER ON GUESTY (Jon via Properties, 2026-12-10: "Yes, fill MOT1620743" for Eden) ─────────

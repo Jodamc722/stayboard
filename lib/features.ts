@@ -181,6 +181,11 @@ export const FEATURES: Feature[] = [
   // money data, so like Integrations it is deliberately left out of the ops/cs/data bundles.
   { key: 'share-links',   label: 'Share Links',       path: '/links', group: 'Settings' },
   { key: 'buildings',     label: 'Properties',        path: '/buildings', group: 'Properties' },
+  // LICENSES (Jon, 2026-12-16: "Attach licensing somehow in a tab and organize it somewhere in Lighthouse that's easily
+  // accessible."). Every building license (DBPR and others): status, units licensed vs operated, inspections, violations,
+  // what is due, documents, who is responsible. Also a tab beside the DBPR checklist and linked from each building page.
+  // view reads; edit adds and changes licenses. Follows Properties until a role sets it (LEVEL_FALLBACK).
+  { key: 'licenses',      label: 'Licenses',          path: '/licenses', group: 'Properties' },
   { key: 'listings',      label: 'Listings',          path: '/listings', group: 'Properties' },
   { key: 'optimize',      label: 'Listing Optimizer', path: '/optimize', group: 'Properties' },   // -> /buildings?v=fix; the optimizer itself is per-listing
   // Health Score is a view on /buildings since 2026-09-03 (/buildings?v=health); /health redirects
@@ -469,7 +474,7 @@ export type RoleDef = {
 // leadership → projects (2026-11-06): the Leadership board REPLACED Projects, so whoever could see
 // Projects sees the board until a role says otherwise.
 // scorecards → training (2026-11-20): the Scorecards page follows the inspection scoreboard's gate.
-const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', 'owner-notes': 'owner-onboarding', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command', 'ops-board': 'checklist', 'cs-review': 'claims' }
+const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', 'owner-notes': 'owner-onboarding', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command', 'ops-board': 'checklist', 'cs-review': 'claims', licenses: 'buildings' }
 export function roleLevel(role: RoleDef | null | undefined, featureKey: string): Level {
   if (!role || !role.perms || typeof role.perms !== 'object') return 'off'
   // The fallback is followed up to three steps (owner-notes → owner-onboarding → sales), so a page that borrows a
@@ -597,7 +602,7 @@ export const WORKSPACES: { key: Workspace; label: string; landing: string; blurb
   { key: 'admin', label: 'Admin',            landing: '/command', blurb: 'Everything + user management', pages: 'all' },
   { key: 'gm',    label: 'GM',               landing: '/command', blurb: 'Everything except admin tools', pages: 'all' },
   { key: 'ops',   label: 'Ops',              landing: '/command',    blurb: 'Field operations: cleans, glitches, audits, orders',
-    pages: ['home', 'plan', 'upkeep', 'schedule', 'glitches', 'lost-found', 'audits', 'orders', 'requests', 'leadership', 'ffe', 'catalogs', 'onboarding', 'linens', 'cleaners', 'labor', 'labor-dashboard', 'buildings', 'blocked', 'faq', 'guest-orders', 'api-keys', 'loops'] },
+    pages: ['home', 'plan', 'upkeep', 'schedule', 'glitches', 'lost-found', 'audits', 'orders', 'requests', 'leadership', 'ffe', 'catalogs', 'onboarding', 'linens', 'cleaners', 'labor', 'labor-dashboard', 'buildings', 'licenses', 'blocked', 'faq', 'guest-orders', 'api-keys', 'loops'] },
   { key: 'cs',    label: 'Customer Service', landing: '/reservations', blurb: 'Guests: reservations, messages, reviews, calls',
     pages: ['home', 'reservations', 'reservation-emails', 'messages', 'reviews', 'welcome-calls', 'guidebooks', 'faq', 'glitches', 'lost-found', 'requests', 'claims', 'guests', 'guest-orders', 'api-keys', 'loops'] },
   { key: 'data',  label: 'Data',             landing: '/revenue', blurb: 'Money & performance: revenue, channels, reports',
