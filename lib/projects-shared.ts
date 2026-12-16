@@ -185,6 +185,9 @@ export type VendorRecord = {
   /** The vendor tags (lib/vendor-tags-rules, Jon 2026-12-02): 'ours' = a vendor we use, 'new' = never
    *  used by us; and the markets they work in. A favorite is `regular`. */
   use?: 'ours' | 'new' | ''; markets?: string[]
+  /** Status and market (lib/vendor-status-rules, Jon 2026-12-16): saved in migration 241's columns, or
+   *  derived until it is run. `status_saved` says a person (or the backfill) set it. */
+  status?: 'approved' | 'contacted' | 'not_contacted'; market?: string | null; status_saved?: boolean
 }
 
 export const CADENCES = ['weekly', 'biweekly', 'monthly', 'quarterly', 'yearly'] as const

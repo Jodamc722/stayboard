@@ -13,6 +13,8 @@ import { clearVendorsCache } from './staffing'
 import { type VendorRecord, VENDOR_TRADES, RATE_UNITS, CADENCES } from './projects-shared'
 import { getSettingFresh, setSetting } from './app-settings'
 import { VENDOR_TAGS_KEY, cleanTags, tagsOf, withTags, type VendorTagMap } from './vendor-tags-rules'
+import { deriveStatus, deriveMarket, cleanStatus, cleanMarket, useForStatus } from './vendor-status-rules'
+import { pageRows } from './db-page'
 
 // THE TAGS (ours / new, and the markets) live in one setting, by vendor key: see lib/vendor-tags-rules.
 // FAIL-OPEN: a setting that cannot be read means no tags, never a broken vendor list.
@@ -20,6 +22,40 @@ async function tagMap(): Promise<VendorTagMap> {
   try { return cleanTags(await getSettingFresh<unknown>(VENDOR_TAGS_KEY, null)) } catch { return {} }
 }
 const tagged = (v: VendorRecord, map: VendorTagMap): VendorRecord => ({ ...v, ...tagsOf(map, v.key, v.address) })
+
+// STATUS AND MARKET (Jon, 2026-12-16: "separated as 'never used / never contacted' vs vendors that are
+// approved and used"). Rules: lib/vendor-status-rules. The columns come from migration 241; until it is
+// run they are missing and both are DERIVED here (work on record, favorite or Ours = approved; notes that
+// say "Contacted Dec 16" = contacted; the area line gives the market). After it is run a saved value wins.
+// `worked` is every vendor with a piece of work on record (vendor_work, migration 183), read once a minute.
+let workedCache: { at: number; keys: Set<string> } | null = null
+async function workedKeys(): Promise<Set<string>> {
+  if (workedCache && Date.now() - workedCache.at < 60_000) return workedCache.keys
+  const keys = new Set<string>()
+  try {
+    const r = await pageRows<any>((a, b) => supabaseAdmin().from('vendor_work').select('id,vendor_key')
+      .not('vendor_key', 'is', null).neq('status', 'dismissed').order('id').range(a, b))
+    for (const row of r.rows) if (row?.vendor_key) keys.add(String(row.vendor_key))
+  } catch { /* before 183: nobody has work on record */ }
+  workedCache = { at: Date.now(), keys }
+  return keys
+}
+const withStatus = (v: VendorRecord, raw: any, map: VendorTagMap, worked: Set<string>): VendorRecord => ({
+  ...v,
+  status: deriveStatus({ status: raw?.status, regular: v.regular, worked: worked.has(v.key), use: v.use, notes: raw?.notes }),
+  market: deriveMarket({ market: raw?.market, address: v.address, buildings: v.buildings, notes: raw?.notes, tagMarkets: map[v.key]?.markets }),
+  status_saved: !!cleanStatus(raw?.status),
+})
+
+/** Whether migration 241 has been run (the status and market columns exist). Checked once a minute. */
+let colsCache: { at: number; ok: boolean } | null = null
+export async function hasStatusColumns(): Promise<boolean> {
+  if (colsCache && Date.now() - colsCache.at < 60_000) return colsCache.ok
+  let ok = false
+  try { const { error } = await supabaseAdmin().from('vendors').select('status,market').limit(1); ok = !error } catch { ok = false }
+  colsCache = { at: Date.now(), ok }
+  return ok
+}
 
 const str = (v: any) => (typeof v === 'string' ? v.trim() : '')
 const num = (v: any): number | null => { const n = Number(v); return Number.isFinite(n) ? n : null }
@@ -62,8 +98,8 @@ export async function listVendors(includeInactive = false): Promise<VendorRecord
   try {
     const { data, error } = await supabaseAdmin().from('vendors').select('*').order('sort').order('label').limit(1000) // deliberate cap: the vendor directory, a few dozen rows
     if (error) return []
-    const map = await tagMap()
-    const rows = ((data || []) as any[]).map(r => tagged(shape(r), map))
+    const [map, worked] = await Promise.all([tagMap(), workedKeys()])
+    const rows = ((data || []) as any[]).map(r => withStatus(tagged(shape(r), map), r, map, worked))
     return includeInactive ? rows : rows.filter(v => v.active)
   } catch { return [] }
 }
@@ -73,7 +109,8 @@ export async function getVendor(key: string): Promise<VendorRecord | null> {
   try {
     const { data, error } = await supabaseAdmin().from('vendors').select('*').eq('key', k).maybeSingle()
     if (error || !data) return null
-    return tagged(shape(data), await tagMap())
+    const [map, worked] = await Promise.all([tagMap(), workedKeys()])
+    return withStatus(tagged(shape(data), map), data, map, worked)
   } catch { return null }
 }
 
@@ -105,16 +142,36 @@ export async function saveVendor(v: Record<string, any>, by?: string): Promise<{
   if (v.active !== undefined) row.active = !!v.active
   if (v.regular !== undefined) row.regular = !!v.regular
   if (v.cadence !== undefined) row.cadence = (CADENCES as readonly string[]).includes(str(v.cadence)) ? str(v.cadence) : null
+  // Status and market (migration 241). A status that is sent also sets the Ours/New tag below, so Eve and
+  // the pickers say the same thing as the list. A market sent as '' (Unassigned) clears it.
+  if (v.status !== undefined && cleanStatus(v.status)) row.status = cleanStatus(v.status)
+  if (v.market !== undefined) row.market = cleanMarket(v.market) || null
 
   try {
     const sb = supabaseAdmin()
     const existing = await getVendor(key)
     if (!existing && by) row.created_by = by
+    // Ours/New changed on the form, with no status sent: the status follows it. A new vendor saved as
+    // Ours is approved; one moved to New is no longer approved (it keeps Contacted if it had it).
+    let use: any = v.use
+    if (row.status) { if (use === undefined) use = useForStatus(row.status) }
+    else if (use === 'ours' || use === 'new') {
+      const was = existing?.use || ''
+      if (!existing || was !== use) {
+        if (use === 'ours') row.status = 'approved'
+        else if (!existing || existing.status === 'approved') row.status = 'not_contacted'
+      }
+    }
     // `contact` is 062's free-text column and several ops screens still read it. Keep it readable
     // so a vendor saved here shows a human on the staffing page too, instead of an empty cell.
     const human = [row.contact_name, row.phone].filter(Boolean).join(' · ')
     if (human) row.contact = human
     let { error } = await sb.from('vendors').upsert(row, { onConflict: 'key' })
+    if (error && /status|market/i.test(error.message) && ('status' in row || 'market' in row)) {
+      // 241 not run yet: keep everything else. The status still lands as the Ours/New tag below.
+      delete row.status; delete row.market
+      ;({ error } = await sb.from('vendors').upsert(row, { onConflict: 'key' }))
+    }
     if (error && /regular|cadence/i.test(error.message)) {
       // 109 not run yet: keep everything else rather than losing the save over two columns.
       const { regular: _r, cadence: _c, ...rest } = row
@@ -136,9 +193,9 @@ export async function saveVendor(v: Record<string, any>, by?: string): Promise<{
     // minute; a vendor saved from a project must show on the staffing and scheduler side next read.
     clearVendorsCache()
     // The tags, when the form sent any. Read fresh and write back only this vendor's entry.
-    if (v.use !== undefined || Array.isArray(v.markets)) {
+    if (use !== undefined || Array.isArray(v.markets)) {
       const cur = await tagMap()
-      const next = withTags(cur, key, { use: v.use, markets: Array.isArray(v.markets) ? v.markets : undefined })
+      const next = withTags(cur, key, { use, markets: Array.isArray(v.markets) ? v.markets : undefined })
       if (next !== cur) await setSetting(VENDOR_TAGS_KEY, next, by || 'vendors')
     }
     const saved = await getVendor(key)
