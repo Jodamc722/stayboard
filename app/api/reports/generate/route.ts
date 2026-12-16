@@ -27,6 +27,10 @@ import { measurePacingPdf } from '@/lib/pacing-pixels'
 import { coverageFor } from '@/lib/owner-statements'
 import { buildStatementSection } from '@/lib/statement-section'
 import { yoySection } from '@/lib/report-yoy'
+import { cleanNoteSlides } from '@/lib/report-notes'
+import { reviewDataset, unitTableFor } from '@/lib/report-dataset'
+import { sumFig, metricSetFromFig } from '@/lib/report-by-building'
+import { buildingSplitFor } from '@/lib/report-buildings'
 import { projectionSectionFor } from '@/lib/projections'
 import { getOnboardingTemplate, buildOnboardingContent, listingCardFrom, type ListingCard, type KV } from '@/lib/onboarding-report'
 import { buildSalesContent } from '@/lib/sales-deck'
@@ -709,8 +713,16 @@ export async function POST(req: NextRequest) {
 
   // ---- scope ----
   const scope = await resolveScope(listingIds, buildings)
-  const listings = scope.listings
-  if (!listings.length) return NextResponse.json({ error: 'no active listings matched the scope' }, { status: 400 })
+  if (!scope.listings.length) return NextResponse.json({ error: 'no active listings matched the scope' }, { status: 400 })
+  // ONE FROZEN DATASET (design audit, Jon approved 2026-12-16). Which units sit in the denominator
+  // and which stays count is decided ONCE, here (lib/report-dataset): combined / FULL listings hand
+  // their stays to their units instead of adding nights of their own, unlisted or long-stay-only
+  // units with no stay leave available nights. Every figure below — the per-unit table, the
+  // snapshot, the cover sentence — comes from this, and the per-unit table is stored with the
+  // report so nothing is recomputed live afterwards.
+  const toExcl = addDaysIso(periodEnd, 1)
+  const ds = await reviewDataset(scope.listings, periodStart, toExcl, REPORT_ENGINE)
+  const listings = ds.listings
   const ids = listings.map(l => l.id)
   const byId: Record<string, ReportListing> = {}
   for (const l of listings) byId[l.id] = l
@@ -718,12 +730,15 @@ export async function POST(req: NextRequest) {
   const scopeLabel = str(body?.scopeLabel) || scope.scopeLabel
 
   // ---- period metrics ----
-  const toExcl = addDaysIso(periodEnd, 1)
   // Every review generated from here on is computed under the current engine, and says so on
   // itself (meta.engine) so later recomputes on this report keep using it — see lib/owner-report.
-  const calc: CalcOpts = { engine: REPORT_ENGINE, listings }
-  const resv = await pullReservations(ids, periodStart, toExcl)
-  const period = metricsFor(resv, units, periodStart, toExcl, calc)
+  const calc: CalcOpts = { engine: REPORT_ENGINE, listings, combos: ds.combos }
+  const resv = ds.resv
+  // The headline numbers ARE the per-unit table's total (lib/report-by-building), so the cover,
+  // the snapshot and the table cannot disagree. The whole-scope pass is kept only for its owner /
+  // excluded-night footnote counts.
+  const unitTable = unitTableFor(ds, periodStart, toExcl, periodEnd, REPORT_ENGINE)
+  const period: MetricSet = metricSetFromFig(sumFig(unitTable.rows), metricsFor(resv, units, periodStart, toExcl, calc))
   const daysRemaining = asOf >= periodStart && asOf <= periodEnd ? Math.max(0, Math.round((Date.parse(periodEnd + 'T00:00:00Z') - Date.parse(asOf + 'T00:00:00Z')) / 86_400_000)) : 0
 
   // ---- ONE source of truth for the four headline numbers ----
@@ -767,7 +782,11 @@ export async function POST(req: NextRequest) {
   const yoySafe = async (): Promise<ReportContent['yoy']> => {
     try { return await yoySection(listings, periodStart, asOf, calc, 'netota') } catch { return null }
   }
-  const [ytd, mAhead, reviews, tasks, pacingSection, statementSection, newBookings, calendar, yoy] = await Promise.all([
+  // Per building, frozen with everything else (null for a single-building review).
+  const splitSafe = async (withYoy: boolean) => {
+    try { return await buildingSplitFor(listings, REPORT_ENGINE, asOf, periodStart, withYoy, ds.combos) } catch { return null }
+  }
+  const [ytd, mAhead, reviews, tasks, pacingSection, statementSection, newBookings, calendar, yoy, splitWithYoy] = await Promise.all([
     ytdStats(ids, asOf, units, calc),
     monthsAhead(ids, asOf, units, 6, calc), // [prev, current, +1..+5]
     pullReviews(ids, reviewFrom, asOf),
@@ -778,7 +797,10 @@ export async function POST(req: NextRequest) {
     newBookingsFor(),
     calendarSafe(),
     yoySafe(),
+    splitSafe(true),
   ])
+  // The by-building YoY slide only exists alongside the YoY slide.
+  const buildingSplit = splitWithYoy && !yoy ? { ...splitWithYoy, yoy: null } : splitWithYoy
 
   // ---- budgets (Performance vs Plan only if rows exist) ----
   // The section itself is built by planSectionFor() in lib/owner-report, shared with the per-slide
@@ -1040,6 +1062,13 @@ export async function POST(req: NextRequest) {
     newBookings,
     calendar,
     yoy,
+    // OWNER NOTES SLIDES from the builder (lib/report-notes): plain text, trimmed and capped here;
+    // absent when none were written, so the deck draws nothing.
+    ...(cleanNoteSlides(body?.noteSlides).length ? { noteSlides: cleanNoteSlides(body?.noteSlides), noteSlidesAt: new Date().toISOString() } : {}),
+    // THE FROZEN FIGURES (2026-12-16): the per-unit table and the per-building parts, as of `asOf`.
+    // /r/[code] reads these instead of recomputing, so every slide shows the same dataset.
+    unitTable: { ...unitTable, asOf, engine: REPORT_ENGINE },
+    buildingSplit,
     bigDates: {
       headline: 'The dates that matter, and how they are selling.',
       subtitle: 'Holidays and Miami event weekends in this report month and the next two — booked occupancy and rate on each.',

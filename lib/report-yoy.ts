@@ -19,7 +19,7 @@
 // WHEN THERE IS NO SLIDE: no stays at all in last year's month (the building was not with us yet).
 // A month where some units joined later is still shown, and says how many units were here then.
 import 'server-only'
-import { pullReservations, metricsFor, type CalcOpts, type ReportListing, type MetricSet } from './owner-report'
+import { pullScoped, metricsFor, type CalcOpts, type ReportListing, type MetricSet } from './owner-report'
 import { basisTriple, type Basis } from './basis'
 
 export type YoyFig = {
@@ -79,7 +79,7 @@ export async function yoySection(listings: ReportListing[], periodStart: string,
   const live = asOf < curEnd
 
   // One pull covers the ribbon and the year before each month on it.
-  const resv = await pullReservations(ids, shiftMonth(cur, -24), curEnd)
+  const resv = await pullScoped(ids, shiftMonth(cur, -24), curEnd, calc)
   const lyAll = metricsFor(resv, units, ly, lyEnd, calc)
   if (lyAll.occupiedNights <= 0) return null
 
