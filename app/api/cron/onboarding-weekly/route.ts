@@ -1,0 +1,26 @@
+// THE WEEKLY ONBOARDING UPDATE (lib/onboarding-weekly): Monday 8am Eastern. Scheduled at two UTC hours (EDT and EST);
+// the Eastern-hour check lets one of them send, and the week is remembered so it never goes twice.
+//   GET             (scheduler: sends on Monday at 8am ET)
+//   GET ?preview=1  (an admin: the email as HTML, nothing sent)
+//   GET ?force=1    (an admin: send it now)
+import { NextRequest, NextResponse } from 'next/server'
+import { requireCron } from '@/lib/cron-auth'
+import { sendWeekly } from '@/lib/onboarding-weekly'
+import { siteOrigin } from '@/lib/site-origin'
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 120
+
+export async function GET(req: NextRequest) {
+  const gate = await requireCron(req)
+  if (!gate.ok) return gate.res
+  const sp = req.nextUrl.searchParams
+  const preview = sp.get('preview') === '1', force = sp.get('force') === '1' && !gate.viaSecret
+  const et = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }))
+  if (!preview && !force && !(et.getDay() === 1 && et.getHours() === 8)) return NextResponse.json({ ok: true, skipped: 'The weekly update goes on Monday at 8am Eastern.' })
+  try {
+    const r: any = await sendWeekly(siteOrigin(req.nextUrl.origin), { force, preview })
+    if (preview) return new NextResponse(r.html, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+    return NextResponse.json(r, { status: r.ok ? 200 : 500 })
+  } catch (e: any) { return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 }) }
+}

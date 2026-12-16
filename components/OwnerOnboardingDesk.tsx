@@ -808,18 +808,14 @@ export function OwnerOnboardingDesk() {
 
   return (
     <div className="max-w-[1200px] mx-auto">
-      <header className="flex flex-wrap items-end gap-3 pb-5 mb-6 border-b border-line">
-        <div className="mr-auto">
-          <p className="text-[11px] uppercase tracking-[0.24em] text-muted font-semibold">Owners</p>
-          <h1 className="font-serif text-[40px] leading-none text-ink mt-1">Owner onboarding</h1>
-          <p className="text-[13.5px] text-muted mt-2 max-w-[70ch]">One link per owner. They tell us about the home, tick the supplies it already has, and send their W-9 and bank details securely; the team gets a report and a timeline to work from, before anyone visits.</p>
-        </div>
-        {/* The booking-links card folds into this button (revamp PR 4); it opens in place. */}
-        <button type="button" onClick={() => setBookOpen(o => !o)} aria-expanded={bookOpen} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-4 py-2.5 text-[13.5px] font-semibold text-ink">Booking links <ChevronDown size={14} className={bookOpen ? 'rotate-180 transition-transform' : 'transition-transform'} /></button>
-        <button type="button" onClick={() => { setCreating(c => !c); setMade(null) }} className="inline-flex items-center gap-1.5 rounded-xl bg-ink text-white px-4 py-2.5 text-[13.5px] font-semibold"><Plus size={15} /> New owner link</button>
+      {/* CLEANER HEADER (Jon, 2026-12-16: "feels so messy… clean it up, make it more useful"): one line, the to-do page
+          first, the booking links and email settings moved to the foot of the page. */}
+      <header className="flex flex-wrap items-center gap-2 mb-4">
+        <h1 className="font-serif text-[30px] leading-none text-ink mr-auto">Owner onboarding</h1>
+        <a href="/owner-onboarding/todos" className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3.5 py-2 text-[13px] font-semibold text-ink">Onboarding to-dos</a>
+        <button type="button" onClick={() => { setCreating(c => !c); setMade(null) }} className="inline-flex items-center gap-1.5 rounded-xl bg-ink text-white px-3.5 py-2 text-[13px] font-semibold"><Plus size={15} /> New owner</button>
       </header>
 
-      {bookOpen ? <BookingLinksAdmin /> : null}
       {made ? (
         <div className="space-y-4 mb-8">
           <section className={card + ' border-emerald-300 bg-emerald-50/40'}>
@@ -903,7 +899,15 @@ export function OwnerOnboardingDesk() {
           </div>
         ) : null}
         {!links ? <p className="py-10 text-center text-muted"><Loader2 size={15} className="inline animate-spin" /></p> : !shown.length ? <p className="p-5 text-[13px] text-muted">{inScope.length ? (chip === 'us' ? 'Nothing needs us right now.' : chip === 'owner' ? 'Nobody is waiting on an owner.' : chip === 'done' ? 'No completed onboardings yet.' : chip === 'open' ? 'Every onboarding is complete.' : 'No owners here.') : 'No owner links yet. Make the first with “New owner link”.'}</p> : (
-          <div className="overflow-x-auto"><table className="w-full min-w-[880px] text-[13px]">
+          <>
+          {/* ON A PHONE (2026-12-16): one card per owner instead of a table that scrolls sideways. */}
+          <ul className="md:hidden divide-y divide-line">{shown.map(x => { const l = x.row as unknown as OOIndexRow; return (
+            <li key={l.code}><a href={'/owner-onboarding/' + l.code} className="block px-4 py-3 active:bg-app">
+              <div className="flex items-baseline gap-2"><span className="font-semibold text-ink text-[14px] mr-auto">{l.ownerName || 'Owner'}</span><span className={'text-[12px] ' + toneOf(x.status.key)}>{x.status.label}</span></div>
+              <div className="text-[12.5px] text-muted mt-0.5">{[l.property, l.unitLabel].filter(Boolean).join(' · ') || 'No home yet'}{l.liveDate && !l.liveSince ? ' · live ' + liveLabel(l.liveDate) : ''}</div>
+              <div className="flex items-center gap-2 mt-1.5"><span className="inline-block w-12 h-1.5 rounded-full bg-line overflow-hidden shrink-0"><i className="block h-full bg-emerald-600" style={{ width: Math.round(100 * x.progress.done / x.progress.total) + '%' }} /></span><span className={'text-[12.5px] min-w-0 ' + (x.next.who === 'us' ? 'text-ink font-semibold' : 'text-muted')}>{x.next.text}</span></div>
+            </a></li>) })}</ul>
+          <div className="hidden md:block overflow-x-auto"><table className="w-full min-w-[880px] text-[13px]">
             <thead><tr className="text-left text-[10.5px] uppercase tracking-[0.14em] text-muted border-b border-line"><th className="py-2.5 pl-4 pr-3 font-semibold">Owner</th><th className="pr-3 font-semibold">Home</th><th className="pr-3 font-semibold">Live date</th><th className="pr-3 font-semibold">Status</th><th className="pr-3 font-semibold">Progress</th><th className="pr-4 font-semibold">Next step</th></tr></thead>
             <tbody>{shown.map(x => { const l = x.row as unknown as OOIndexRow; return (<Fragment key={l.code}>
               <tr onClick={() => { window.location.href = '/owner-onboarding/' + l.code }} onMouseEnter={e => hoverRow(l.code, e.currentTarget)} onMouseLeave={() => hoverRow(l.code, null)} data-oo-row={l.code} className="border-b border-line last:border-0 cursor-pointer hover:bg-app align-top">
@@ -916,11 +920,16 @@ export function OwnerOnboardingDesk() {
               </tr>
             </Fragment>) })}</tbody>
           </table></div>
+          </>
         )}
       </section>
       {(() => { const x = peekX || hovX; if (!x) return null
         const at = peekX ? (() => { const el = document.querySelector('[data-oo-row="' + peekX.row.code + '"]'); const r = el?.getBoundingClientRect(); return r ? { top: r.top, bottom: r.bottom, left: r.left + 12 } : { top: 80, bottom: 80, left: 16 } })() : hov!.at
         return <RowOverview x={x} p={pendingOf(x.row, nowMs)} at={at} onEnter={() => { if (hovT.current) clearTimeout(hovT.current) }} onClose={() => { if (!peekX) setHov(null) }} /> })()}
+      <section className="mt-6 rounded-2xl border border-line bg-white">
+        <button type="button" onClick={() => setBookOpen(o => !o)} aria-expanded={bookOpen} className="w-full text-left px-4 py-3 text-[13.5px] font-semibold text-ink">Booking links {bookOpen ? '▾' : '▸'} <span className="font-normal text-muted text-[12.5px]">· the links owners use to book their calls</span></button>
+        {bookOpen ? <div className="px-4 pb-4"><BookingLinksAdmin /></div> : null}
+      </section>
       <HandoffSettings />
     </div>
   )
