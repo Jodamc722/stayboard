@@ -356,7 +356,7 @@ export const AUTOMATIONS: AutomationDef[] = [
     settingsPath: '/users → Settings → Slack alerts & rules', receipt: 'slack_outbox',
     notes: 'Its own cron line went on 2026-09-28; the Slack alerts cron runs it only on the pass inside 07:15–07:45 ET, all year. Its receipt is the Slack alerts run (slack-alerts).' },
   { key: 'botanica-turnover', label: 'Botanica checkouts & stayovers (Slack)', area: 'slack', path: '/api/cron/botanica-turnover',
-    what: 'Each morning (7:15 am ET by default), one post to the VR Botanica Slack: today\'s checkouts split into hotel and Airbnb / virtual-room checkouts, then the rooms that need a stayover clean, from Cloudbeds. First names only. Ships off.',
+    what: 'Each morning (7:15 am ET by default), one post to the VR Botanica Slack: today\'s checkouts split into hotel and Airbnb checkouts (by booking source), then the rooms that need a stayover clean (Airbnb stays get none, Jon 12-16), from Cloudbeds. First names only. Ships off.',
     configKey: 'garden_botanica_slack', enabledPath: 'on', defaultOff: true,
     settingsPath: 'Garden Hotel → Users & admin → Settings → Botanica Slack: checkouts & stayovers', receipt: 'automation_runs',
     notes: 'lib/garden/botanica-turnover.ts (rules: botanica-turnover-rules.ts). Posts through the outbox (event botanica_turnover), once a day; ?dry=1 on the cron path returns the text without posting.' },

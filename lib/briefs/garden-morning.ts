@@ -26,9 +26,9 @@ export async function loadGardenModel(): Promise<{ model: GardenModel; syncAt: s
     hkPlan(tomorrow),
     db.from('garden_rooms').select('id,name,status,blocked').or('raw->>isVirtual.is.null,raw->>isVirtual.eq.false').limit(1000),
     db.from('garden_rooms').select('id,name').eq('raw->>isVirtual', 'true').limit(1000),
-    db.from('garden_reservations').select('id,guest_name,check_in,check_out,status,room_ids,adults,children').gte('check_in', today).lte('check_in', tomorrow).limit(2000),
-    db.from('garden_reservations').select('id,guest_name,check_in,check_out,status,room_ids,adults,children').eq('check_out', today).lt('check_in', today).limit(2000),
-    db.from('garden_reservations').select('id,guest_name,check_in,check_out,status,room_ids,adults,children').lt('check_in', today).gt('check_out', today).eq('status', 'checked_in').limit(2000),
+    db.from('garden_reservations').select('id,guest_name,check_in,check_out,status,room_ids,adults,children,source').gte('check_in', today).lte('check_in', tomorrow).limit(2000),
+    db.from('garden_reservations').select('id,guest_name,check_in,check_out,status,room_ids,adults,children,source').eq('check_out', today).lt('check_in', today).limit(2000),
+    db.from('garden_reservations').select('id,guest_name,check_in,check_out,status,room_ids,adults,children,source').lt('check_in', today).gt('check_out', today).eq('status', 'checked_in').limit(2000),
     Promise.resolve(db.from('garden_room_blocks').select('room_ids,kind,reason,start_date,end_date').lte('start_date', today)).then(r => (r.data || []) as any[], () => [] as any[]),
     linkSettings().then(x => x.audit).catch(() => null),
   ])

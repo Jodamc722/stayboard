@@ -6,11 +6,17 @@
 // Pure, no imports, so it is tested in plain node (lib/__tests__/botanica-turnover.test.mjs). The loader, the switch and
 // the send live in lib/garden/botanica-turnover.ts; the Slack post goes through the outbox (lib/slack-queue).
 //
-// HOTEL vs AIRBNB. Airbnb / Guesty stays always go on VIRTUAL rooms in Cloudbeds, never physical ones (Adam, 2026-12-09,
-// lib/garden/airbnb-fix). A virtual room's name is the unit number of its physical twin (lib/briefs/garden-morning-rules).
-// So a checkout is AIRBNB / VIRTUAL ROOM when the booking sits on a virtual room, or when its Cloudbeds source names
-// Airbnb (or Vrbo / Guesty) — a belt for an Airbnb import that landed on no room. Everything else (Expedia, Booking.com,
-// HotelTonight, the CRS, walk-ins, the website) is a HOTEL checkout.
+// HOTEL vs AIRBNB — BY THE BOOKING'S SOURCE, NEVER BY THE ROOM (2026-12-16 data check: virtual rooms are not Airbnb-only.
+// Over 30 days, on virtual rooms: Airbnb (API) 84 of 122, Expedia 6 of 613, Booking.com 5 of 158, Website 3 of 79,
+// HotelTonight 1 of 669; and 38 Airbnb (API) bookings sit on physical rooms). A checkout is AIRBNB when its Cloudbeds
+// source names Airbnb or Vrbo ("Airbnb (API)"); everything else is a HOTEL checkout, whatever room it is on, and
+// HotelTonight is always hotel (Jon, 2026-12-16: "unless it's a HotelTonight booking").
+//
+// AIRBNB GETS NO STAYOVER CLEAN (Jon, 2026-12-16: "Airbnb bookings through the Airbnb API connection (direct, not through
+// HotelTonight) get no stayover clean. Airbnbs only get a checkout clean unless it's a HotelTonight booking."). An Airbnb
+// booking is never on the stayover list; it still shows under Checkouts on its last day. The housekeeping board
+// (lib/garden/hk-plan) and the morning email (lib/briefs/garden-morning-rules) ask the same question, noStayoverClean(),
+// so all three agree. A virtual room still counts as its physical twin for the room number (its name is the unit number).
 //
 // THE STAYOVER RULE is the housekeeping board's (lib/garden/hk-plan, Jon 2026-11-20), so the Slack list and the board
 // never disagree. The hotel services every occupied room every day:
@@ -20,6 +26,7 @@
 //     a checked-in booking whose room Cloudbeds shows EMPTY is left off (the board flags it for the desk).
 //   - every physical room of the booking counts (a two-room stay is two stayover cleans); a virtual room counts as its
 //     physical twin.
+//   - never an Airbnb booking (by source, above): Airbnbs get a checkout clean only.
 //   - SKIPPED, listed on one line by room number only: Do not disturb, refused service, or a desk note saying no
 //     housekeeping ("NO HKS").
 // A date other than today is a forecast from the bookings: no room flags, any confirmed or checked-in stay counts.
@@ -32,7 +39,7 @@ export type TRoom = { id: string; name: string; virtual?: boolean; dnd?: boolean
 export type TNotes = Record<string, { lco?: string | null; nohk?: boolean }>
 
 export type CheckoutLine = { room: string; guest: string; time: string | null; left: boolean; side: 'hotel' | 'airbnb' }
-export type StayLine = { room: string; night: number; of: number; airbnb: boolean }
+export type StayLine = { room: string; night: number; of: number }
 export type SkipLine = { room: string; why: 'DND' | 'refused' | 'no service' }
 export type TurnoverModel = {
   date: string
@@ -54,7 +61,13 @@ const roomCmp = (a: string, b: string) => a.localeCompare(b, undefined, { numeri
 export const firstName = (n: any) => { const w = s(n).trim().split(/\s+/)[0] || ''; return w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : '' }
 
 /** An Airbnb-side source in Cloudbeds ("Airbnb (API)", "Airbnb", "Vrbo", "Guesty"). */
-export const isAirbnbSource = (src: any) => /\b(airbnb|vrbo|homeaway|guesty)\b/i.test(s(src))
+export const isAirbnbSource = (src: any) => /\b(airbnb|vrbo|homeaway)\b/i.test(s(src))
+/** A HotelTonight booking ("HotelTonight", "Hotel Tonight"): always the hotel's, and it keeps its stayover clean. */
+export const isHotelTonight = (src: any) => /hotel\s*tonight/i.test(s(src))
+/** Airbnb side: an Airbnb / Vrbo source, never HotelTonight. The room (virtual or physical) does not decide it. */
+export const isAirbnbBooking = (source: any) => !isHotelTonight(source) && isAirbnbSource(source)
+/** Jon 2026-12-16: an Airbnb booking gets a checkout clean only, never a stayover clean. Shared with hk-plan. */
+export const noStayoverClean = (source: any) => isAirbnbBooking(source)
 
 /** "11:00" → "11 AM", "13:30" → "1:30 PM". */
 export function clock(hhmm: any): string {
@@ -108,13 +121,12 @@ export function turnoverModel(input: {
   for (const r of input.rooms || []) if (!r.virtual) physByName[s(r.name)] = r
   const physOf = (id: string): TRoom | null => { const r = byId[s(id)]; if (!r) return null; return r.virtual ? physByName[s(r.name)] || r : r }
   const roomsOf = (r: TRes): TRoom[] => { const out: TRoom[] = []; for (const id of r.room_ids || []) { const p = physOf(s(id)); if (p && !out.some(x => x.name === p.name)) out.push(p) } return out }
-  const onVirtual = (r: TRes) => (r.room_ids || []).some(id => !!byId[s(id)]?.virtual)
   const live_ = (input.reservations || []).filter(r => LIVE.test(s(r.status)))
 
   // Checkouts: the guest was in last night and leaves today. One line per room.
   const hotel: CheckoutLine[] = [], airbnb: CheckoutLine[] = []
   for (const r of live_.filter(x => s(x.check_out) === date && s(x.check_in) < date)) {
-    const side: 'hotel' | 'airbnb' = onVirtual(r) || isAirbnbSource(r.source) ? 'airbnb' : 'hotel'
+    const side: 'hotel' | 'airbnb' = isAirbnbBooking(r.source) ? 'airbnb' : 'hotel'
     const lco = notes[s(r.id)]?.lco || null
     const base = { guest: firstName(r.guest_name) || 'Guest', time: lco ? (lco === 'late' ? 'late checkout' : `late checkout ${lco}`) : null, left: /checked_out/i.test(s(r.status)), side }
     const rms = roomsOf(r)
@@ -129,6 +141,7 @@ export function turnoverModel(input: {
   for (const r of live_.filter(x => s(x.check_in) < date && s(x.check_out) > date)) {
     const st = s(r.status).toLowerCase()
     if (st === 'checked_out') continue                                        // left early
+    if (noStayoverClean(r.source)) continue                     // Airbnb: checkout clean only (Jon 12-16)
     for (const rm of roomsOf(r)) {
       if (outRooms.has(rm.name)) continue                                     // the room is a checkout today: no stayover
       if (live) {
@@ -138,7 +151,7 @@ export function turnoverModel(input: {
         if (why) { skipBy[rm.name] = { room: rm.name, why }; continue }
       } else if (notes[s(r.id)]?.nohk) { skipBy[rm.name] = { room: rm.name, why: 'no service' }; continue }
       // Night x of y: tonight is night x of the stay's y nights (in Dec 14, out Dec 18 → Dec 16 is night 3 of 4).
-      if (!stayBy[rm.name]) stayBy[rm.name] = { room: rm.name, night: days(s(r.check_in), date) + 1, of: Math.max(1, days(s(r.check_in), s(r.check_out))), airbnb: onVirtual(r) || isAirbnbSource(r.source) }
+      if (!stayBy[rm.name]) stayBy[rm.name] = { room: rm.name, night: days(s(r.check_in), date) + 1, of: Math.max(1, days(s(r.check_in), s(r.check_out))) }
     }
   }
   const stayovers = Object.values(stayBy).sort((a, b) => roomCmp(a.room, b.room))
@@ -165,7 +178,7 @@ export const MAX_CHARS = 3400
  */
 export function turnoverText(m: TurnoverModel): string {
   const co = (l: CheckoutLine) => `${l.room} ${l.guest}${l.time ? ` (${l.time})` : ''}${l.left ? ' (checked out)' : ''}`
-  const so = (l: StayLine) => `${l.room} · night ${l.night} of ${l.of}${l.airbnb ? ' · Airbnb' : ''}`
+  const so = (l: StayLine) => `${l.room} · night ${l.night} of ${l.of}`
   const build = (compact: boolean) => {
     const list = (xs: string[]) => !xs.length ? ['_none_'] : compact ? [xs.join(' · ')] : xs.map(x => '• ' + x)
     const c = m.counts
@@ -174,7 +187,7 @@ export function turnoverText(m: TurnoverModel): string {
       '',
       `*Checkouts today (${c.checkouts})* · checkout ${m.checkoutTime}`,
       `*Hotel (${c.hotel})*`, ...list(m.hotel.map(co)),
-      `*Airbnb / virtual rooms (${c.airbnb})*`, ...list(m.airbnb.map(co)),
+      `*Airbnb (${c.airbnb})*`, ...list(m.airbnb.map(co)),
       '',
       `*Stayover cleans (${c.stayovers})*`, ...list(m.stayovers.map(so)),
     ]
