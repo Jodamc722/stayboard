@@ -9,6 +9,8 @@ import { buildIntel, intelKindFor, INTEL_STRIP_RE } from '@/lib/listingIntel'
 import { requireLevel } from '@/lib/access'
 import { bustBoards } from '@/lib/bust'
 import { neverAssignRefusal } from '@/lib/never-assign'
+import { loadMultiCal } from '@/lib/multical-data'
+import { inspectionRefusal, isInspectionTask } from '@/lib/occupancy-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -93,6 +95,17 @@ async function handlePost(req: NextRequest) {
     const wantIds = (Array.isArray(body?.assigneeIds) ? body.assigneeIds : []).map((x: any) => Number(x)).filter((n: number) => Number.isFinite(n))
     const refusal = await neverAssignRefusal({ ids: wantIds })
     if (refusal) return NextResponse.json({ ok: false, error: refusal }, { status: 400 })
+    // NO INSPECTION WITH A GUEST IN THE UNIT (Jon, 2026-12-16: "If there is a guest it should flag and not allow you
+    // to assign an inspection"). Re-checked here against the calendar's own data (lib/multical-data), whatever the
+    // page sent: a stayover, an owner stay or an owner block on the date refuses the inspection. Unreadable → refused.
+    if (listingId && isInspectionTask(title, department)) {
+      let why: string | null = null
+      try {
+        const mc = await loadMultiCal({ start: date, days: 1, listingIds: [listingId] })
+        why = inspectionRefusal({ title, department, date, unit: mc.units[0]?.unit || null, stays: mc.stays, blocks: mc.blocks })
+      } catch { why = 'Could not check whether a guest is in the unit on ' + date + ' — the inspection was not created. Try again.' }
+      if (why) return NextResponse.json({ ok: false, occupied: true, error: why }, { status: 409 })
+    }
     if (listingId && department === 'inspection' && INSPECTION_TITLE.test(title) && body?.force !== true) {
       let open: Awaited<ReturnType<typeof openAutoInspection>> = null
       try { open = await openAutoInspection(db, listingId) } catch { open = null }   // unreadable: the button works as before
@@ -117,10 +130,14 @@ async function handlePost(req: NextRequest) {
     // quoted review in the browser, and this route then appended the real thing underneath — so the
     // crew opened a task carrying the same complaint twice, in two formats. The sheet sends the
     // standing instruction now; this strips any block from an older client to be certain.
+    // ASK THE SCHEDULER (Jon, 2026-12-16: "… then asks: 'Would you like to assign 17 West 403, 407, 408, 409 to
+    // Guillermo?' and you say yes"). The proposal's Yes creates each task HERE, through this same gate and the
+    // same never-assign check; the task says who approved it and the approval is logged (user_activity).
+    const fromPrompt = body?.origin === 'scheduler-prompt'
     const description = String(body?.description || '').replace(INTEL_STRIP_RE, '').trim().slice(0, 1000)
       + (link ? '\n\nAUDIT LINK (open on your phone): ' + link + '\nLog every finding in that link as you walk — fixes and cleans become team tasks, and anything below par becomes an order automatically. Photograph anything below standard.' : '')
       + (intel ? '\n\n' + intel : '')
-      + (user.email ? '\n\nAdded from Today in Ops by ' + user.email : '')
+      + (user.email ? (fromPrompt ? '\n\nScheduled from Ask the scheduler — approved by ' + user.email : '\n\nAdded from Today in Ops by ' + user.email) : '')
     const { data: props } = bzOnly ? { data: [{ home_id: Number(rawId.slice(3)) }] } : await db.from('breezeway_properties').select('home_id').eq('reference_property_id', listingId).limit(1)
     const homeId = Number(((props || [])[0] || {}).home_id)
     const payload: Record<string, any> = { name: title, type_department: department, type_priority: priority, scheduled_date: date, description }
@@ -173,6 +190,13 @@ async function handlePost(req: NextRequest) {
         raw: r.data && typeof r.data === 'object' ? r.data : {}, synced_at: new Date().toISOString(),
       }, { onConflict: 'id' })
     } catch { /* the sync catches up */ }
+    if (fromPrompt && user.email) {
+      // Awaited (like lib/activity logAdmin): a fire-and-forget insert can be cut off when the function freezes.
+      try {
+        await db.from('user_activity').insert({ email: String(user.email).toLowerCase(), kind: 'api', path: '/schedule', feature: 'schedule-prompt:approve', need: 'edit', allowed: true,
+          meta: { approvedBy: user.email, taskId: String(r.data.id), listingId: listingId || rawId, title, department, date, assigneeIds: wantIds, assigned: assigned ?? null } })
+      } catch { /* logging never blocks the task */ }
+    }
     return NextResponse.json({ ok: true, taskId: String(r.data.id), reportUrl: r.data.report_url || null, department, priority, date, assigned })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })

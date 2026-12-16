@@ -51,6 +51,8 @@ export function ScheduleTabs() {
       ))}
     </div>
   )
+  // The departure board and the calendar stay exactly as they were (Jon, 2026-12-16: "without impacting its primary
+  // goal (departure cleans and KPIs)"). Ask the scheduler (components/SchedulePrompt) lives on the task tabs instead.
   if (view === 'calendar') return <><div className="mb-3">{strip}</div><ScheduleMultiCal /></>
   return <ScheduleBoard tab={view} tabs={strip} />
 }

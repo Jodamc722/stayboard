@@ -20,6 +20,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Loader2, CalendarClock, X, Wrench, Sparkles, ClipboardList, Trash2, CheckSquare, Square, ChevronRight, ChevronDown, ExternalLink, FileText, Cpu, ListOrdered } from 'lucide-react'
 import CommentThread from '@/components/CommentThread'
 import { useSuggestions, useEnsureSuggestions, type Sug } from '@/components/SuggestionsBand'
+import { StayDatePicker } from '@/components/StayDatePicker'
+import { isInspectionTask } from '@/lib/occupancy-rules'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
 
 const bzTask = (id: string) => 'https://app.breezeway.io/task/' + encodeURIComponent(id)
@@ -338,6 +340,7 @@ function RowLine({ row, today, busy, roster, selected, onToggle, onSchedule, onA
   const [detail, setDetail] = useState(false)
   const [who, setWho] = useState(defaultWho)
   const [when, setWhen] = useState(defaultDate)
+  const rowListingId = row.kind === 'suggestion' ? row.sug.listingId : row.kind === 'pending' ? row.item.listingId : row.group.listingId
   const Icon = DEPT_ICON[row.dept] || Wrench
   const mine = busy === row.id
   const inDept = roster.filter(p => (p.departments || []).some(d => String(d).toLowerCase().includes(String(row.dept).slice(0, 6))))
@@ -391,7 +394,8 @@ function RowLine({ row, today, busy, roster, selected, onToggle, onSchedule, onA
             {rest.map(p => <option key={'r' + p.id} value={p.name}>{p.name}</option>)}
           </select>
           <span className="text-[11px] text-muted">on</span>
-          <input type="date" value={when} min={today} onChange={e => setWhen(e.target.value)} className="rounded-lg border border-line bg-white px-1.5 py-1 text-[11.5px]" />
+          {/* The unit's stays on the date (Jon, 2026-12-16) — the multi-calendar's own data. */}
+          <StayDatePicker listingId={rowListingId} value={when} min={today} onChange={setWhen} className="w-[210px]" label="Move to" inspection={isInspectionTask(row.label, row.dept)} />
           {target && when !== target.date && <span className="text-[11px] text-amber-700">Recommended day was {niceDate(target.date)}.</span>}
         </div>
       )}
