@@ -89,6 +89,7 @@ const L = {
   gTeam: dynamic(() => import('@/components/GardenTeam').then(m => m.GardenTeam), { loading: spin, ssr: false }),
   gAdam: dynamic(() => import('@/components/AdamAdmin').then(m => m.AdamAdmin), { loading: spin, ssr: false }),
   gHomebase: dynamic(() => import('@/components/GardenHomebase').then(m => m.GardenHomebase), { loading: spin, ssr: false }),
+  gBotanicaSlack: dynamic(() => import('@/components/GardenBotanicaSlack').then(m => m.GardenBotanicaSlack), { loading: spin, ssr: false }),
 }
 
 // ── THE DIRECTORY ───────────────────────────────────────────────────────────────────────────────
@@ -289,6 +290,12 @@ const GARDEN_ENTRIES: Entry[] = [
     blurb: 'When something happens at the hotel (an arrival tomorrow, a dirty room, a missed call, a bad review), what the app does by itself.',
     find: 'trigger triggers automation automatic event rule action queue call task slack review',
     render: p => <L.gSettings only="triggers" owner={p.isOwner} canEdit={!!p.canEdit} /> },
+  // Jon, 2026-12-16: checkouts (hotel / Airbnb) and stayover cleans to the VR Botanica Slack each morning, built and
+  // triggered in Lighthouse. Gated like the hotel's other settings: view sees the preview, full switches it or posts.
+  { key: 'botanica-slack', title: 'Botanica Slack: checkouts & stayovers', group: 'Operations', Icon: MessageSquare, need: 'settings',
+    blurb: 'One post each morning to the VR Botanica Slack: today\'s checkouts split hotel / Airbnb (virtual rooms), then the stayover cleans. Switch, time, channel, preview and Send now.',
+    find: 'botanica slack checkout checkouts stayover stayovers housekeeping airbnb virtual rooms morning post vr-botanica channel turnover',
+    render: p => <L.gBotanicaSlack owner={p.isOwner} /> },
   { key: 'staff', title: 'Staff roster', group: 'Team & money', Icon: HardHat, need: 'staff',
     blurb: 'The hotel\'s front desk, housekeeping, maintenance and managers — who reports to whom. The scheduler plans shifts from this list.',
     find: 'staff roster team housekeeping front desk maintenance manager department reports to crew people',

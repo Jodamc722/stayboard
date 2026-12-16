@@ -351,6 +351,10 @@
     {
       "path": "/api/cron/jon-digest",
       "schedule": "20,50 * * * *"
+    },
+    {
+      "path": "/api/cron/botanica-turnover",
+      "schedule": "0,15,30,45 11-17 * * *"
     }
   ]
 }

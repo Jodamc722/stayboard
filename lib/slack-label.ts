@@ -36,4 +36,5 @@ export const EVENT_AGENT: Readonly<Record<string, string>> = {
   hk_kpi: 'Hazel, housekeeping',
   saver_inactivity: 'PI, inactivity check',
   airbnb_offline: 'Lola, listing review',
+  botanica_turnover: 'Adam, Garden Hotel',
 }
