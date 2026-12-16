@@ -24,6 +24,8 @@ import { Shell } from '@/components/Shell'
 import { RefreshCw, Search, ExternalLink, Plus, X, Camera, Ban, CheckSquare, Square, Link2, Slack, Settings2, Phone, Mail, Truck, Check, Trash2, Gift, PackageCheck, DollarSign, Send, ClipboardList, ImagePlus, RotateCcw } from 'lucide-react'
 import { QUOTE_CHASE_DAYS, QUOTE_EXPIRE_DAYS, SHIPPED_CLOSE_DAYS, isValuable, holdDaysLeft, trackingSentAt } from '@/lib/lost-found-rules'
 import { LeanHead, LeanTabs, Pill, Tag, LeanList, LeanRow, LeanSection, LeanEmpty, Tip, type Tone } from '@/components/lean'
+import { ShipToEditor, ShipEstimate } from '@/components/LostFoundShip'
+import { useAccess } from '@/lib/useAccess'
 
 type Stay = { reservationId: string; listingId: string; unit: string; market: string; guestName: string; guestPhone: string | null; guestEmail: string | null; checkIn: string; checkOut: string; channel: string | null; confirmationCode: string | null; guestyUrl: string }
 type Item = {
@@ -32,6 +34,8 @@ type Item = {
   reservation_id: string | null; guest_name: string | null; guest_phone: string | null; guest_email: string | null; check_in: string | null; check_out: string | null
   status: string; contacted_at: string | null; contact_note: string | null; shipping_carrier: string | null; tracking: string | null; shipping_cost: number | null; shipping_paid: boolean
   ship_to?: string | null; pay_requested_at?: string | null; pay_requested_via?: string | null; paid_at?: string | null; paid_by?: string | null; paid_via?: string | null
+  // The last shipping estimate (migration 241, optional — lib/lost-found-ship).
+  ship_estimate?: { pkg?: string; lbs?: number; total?: number; markupPct?: number; at?: string } | null
   folio_item_ids?: string[]; breezeway_task_id?: string | null; breezeway_error?: string | null; receipts?: string[]; sent_at?: string | null; sent_by?: string | null
   // Where the Breezeway delivery task stands (read from the mirror with the list; absent right after it is created).
   delivery?: { status: string; date: string | null; assignees: string[] }
@@ -839,6 +843,7 @@ function ShipPay({ i, run, busy, onErr }: { i: Item; run: (body: any) => Promise
   const [paying, setPaying] = useState(false)
   const [via, setVia] = useState(PAID_VIA[0])
   const [telling, setTelling] = useState(false)
+  const canMarkup = useAccess().atLeast('lost-found', 'full')
   const toldAt = trackingSentAt(i)
   const cost = i.shipping_cost != null ? Number(i.shipping_cost) : null
   const closed = RESOLVED.includes(i.status)
@@ -861,9 +866,14 @@ function ShipPay({ i, run, busy, onErr }: { i: Item; run: (body: any) => Promise
           Weigh and measure it, then
           <a href="https://postcalc.usps.com/" target="_blank" rel="noreferrer" className="text-brand-700 font-semibold hover:underline inline-flex items-center gap-0.5 py-1">get the price on USPS <ExternalLink size={10} /></a>
           {zip ? <span>· destination ZIP <b className="text-ink">{zip}</b></span> : <span>· add the ship-to address for the destination ZIP</span>}
+          <span>· or use the estimate below</span>
         </div>
       )}
-      <InlineField label="Ship to" value={i.ship_to} onSave={v => run({ shipTo: v })} placeholder="Name, street, city, state, ZIP" />
+      {/* THE ADDRESS IN PARTS, LOOKED UP AS IT IS TYPED, AND THE ESTIMATE WITH OUR MARKUP (Jon, 2026-12-16:
+          "have address connection, meaning as you type the address it populates, etc." and "estimated cost with
+          20% markup for our time") — components/LostFoundShip. */}
+      <ShipToEditor i={i} run={run} busy={busy} />
+      {!i.shipping_paid && !closed && !shipped && <ShipEstimate i={i} run={run} busy={busy} canSetMarkup={canMarkup} />}
       <div className="grid grid-cols-2 gap-1.5">
         {i.shipping_paid
           ? <div><span className="text-[10.5px] uppercase tracking-wide text-muted">Shipping cost</span><div className="py-1.5 font-semibold">{cost != null ? fmt$(cost) : 'not recorded'}</div></div>

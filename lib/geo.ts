@@ -4,9 +4,13 @@
 //   verify(a)   → one typed US address checked and standardised with its ZIP and coordinates (US Census geocoder)
 // Suggestions are best effort (an address OpenStreetMap does not have will not be offered); verify is the one
 // that turns any real US street address into a pin. Server-only: the browser calls /api/geo.
+// The parts (Jon, 2026-12-16, Lost & Found ship-to: "as you type the address it populates"): every hit also carries
+// its street, city, state, ZIP and country, so a form with separate boxes fills them from one pick. `world` lets a
+// guest's address abroad be suggested too (the owner forms stay US-only).
 import 'server-only'
+import type { GeoParts } from './ship-address'
 
-export type GeoHit = { label: string; lat: number; lng: number }
+export type GeoHit = { label: string; lat: number; lng: number; parts?: GeoParts }
 const ST: Record<string, string> = { Alabama: 'AL', Alaska: 'AK', Arizona: 'AZ', Arkansas: 'AR', California: 'CA', Colorado: 'CO', Connecticut: 'CT', Delaware: 'DE', 'District of Columbia': 'DC', Florida: 'FL', Georgia: 'GA', Hawaii: 'HI', Idaho: 'ID', Illinois: 'IL', Indiana: 'IN', Iowa: 'IA', Kansas: 'KS', Kentucky: 'KY', Louisiana: 'LA', Maine: 'ME', Maryland: 'MD', Massachusetts: 'MA', Michigan: 'MI', Minnesota: 'MN', Mississippi: 'MS', Missouri: 'MO', Montana: 'MT', Nebraska: 'NE', Nevada: 'NV', 'New Hampshire': 'NH', 'New Jersey': 'NJ', 'New Mexico': 'NM', 'New York': 'NY', 'North Carolina': 'NC', 'North Dakota': 'ND', Ohio: 'OH', Oklahoma: 'OK', Oregon: 'OR', Pennsylvania: 'PA', 'Rhode Island': 'RI', 'South Carolina': 'SC', 'South Dakota': 'SD', Tennessee: 'TN', Texas: 'TX', Utah: 'UT', Vermont: 'VT', Virginia: 'VA', Washington: 'WA', 'West Virginia': 'WV', Wisconsin: 'WI', Wyoming: 'WY' }
 const okPt = (lat: number, lng: number) => Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0)
 async function getJson(url: string, ms: number): Promise<any> {
@@ -15,7 +19,7 @@ async function getJson(url: string, ms: number): Promise<any> {
   return r.json()
 }
 
-export async function suggest(q: string): Promise<GeoHit[]> {
+export async function suggest(q: string, opts: { world?: boolean } = {}): Promise<GeoHit[]> {
   const s = q.trim().slice(0, 120)
   if (s.length < 4) return []
   try {
@@ -24,14 +28,16 @@ export async function suggest(q: string): Promise<GeoHit[]> {
     for (const f of Array.isArray(d?.features) ? d.features : []) {
       const p = f?.properties || {}, c = f?.geometry?.coordinates || []
       const lng = Number(c[0]), lat = Number(c[1])
-      if (String(p.countrycode || '').toUpperCase() !== 'US' || !okPt(lat, lng)) continue
+      const us = String(p.countrycode || '').toUpperCase() === 'US'
+      if ((!us && !opts.world) || !okPt(lat, lng)) continue
       const street = p.street ? [p.housenumber, p.street].filter(Boolean).join(' ') : ''
       const first = street || p.name || ''
       if (!first) continue
       const named = street && p.name && p.name !== p.street ? p.name + ', ' : ''
-      const label = named + [first, p.city || p.town || p.village || p.county || '', [ST[p.state] || p.state || '', p.postcode || ''].filter(Boolean).join(' ')].filter(Boolean).join(', ')
+      const city = p.city || p.town || p.village || p.county || ''
+      const label = named + [first, city, [ST[p.state] || p.state || '', p.postcode || ''].filter(Boolean).join(' ')].filter(Boolean).join(', ') + (us ? '' : p.country ? ', ' + p.country : '')
       if (seen.has(label)) continue
-      seen.add(label); out.push({ label, lat, lng })
+      seen.add(label); out.push({ label, lat, lng, parts: { street: street || p.name || '', city, state: us ? (ST[p.state] || p.state || '') : (p.state || ''), zip: p.postcode || '', country: us ? 'United States' : (p.country || '') } })
       if (out.length >= 6) break
     }
     return out
@@ -51,7 +57,7 @@ export async function verify(address: string): Promise<GeoHit | null> {
     if (!m || !okPt(lat, lng)) return null
     const parts = String(m.matchedAddress || '').split(',').map((x: string) => x.trim())
     const label = parts.length >= 4 ? `${nice(parts[0])}, ${nice(parts[1])}, ${parts[2]} ${parts[3]}` : nice(String(m.matchedAddress || s))
-    return { label, lat, lng }
+    return parts.length >= 4 ? { label, lat, lng, parts: { street: nice(parts[0]), city: nice(parts[1]), state: parts[2], zip: parts[3], country: 'United States' } } : { label, lat, lng }
   } catch { return null }
 }
 
