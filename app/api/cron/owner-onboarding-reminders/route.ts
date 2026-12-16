@@ -6,7 +6,7 @@
 // LIVE TWO WEEKS = ONBOARDED (Jon, 2026-12-16: "If unit is live meaning booked, mark onboarding complete if it's been live
 // for two weeks or more, even if call not booked or marked done"): every scheduled run, every day of the week, first marks
 // those records' steps done except the paperwork (lib/owner-onboard-autolive-run). It sends nothing, and it runs before the
-// reminders so a record it closes out gets no reminder. ?preview=1 shows what it would change and writes nothing.
+// reminders so a record it closes out gets only the W-9 / bank-details reminder, if that is still owed. ?preview=1 shows what it would change and writes nothing.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireCron } from '@/lib/cron-auth'
 import { runReminders } from '@/lib/owner-onboard-remind-run'

@@ -5,7 +5,8 @@
 // NOTHING IS EMAILED FROM HERE. It changes steps and saves through saveRecord (the index row is rebuilt there). It never
 // calls the step-change route (app/api/owner-onboarding/[code]/route.ts), which is the only place the onboarding-call
 // booking email (lib/owner-onboard-callinvite) is sent, and that email is not owed once the call step is done anyway
-// (callInviteDue). The daily intro-call and paperwork reminders stop once the Live step is done.
+// (callInviteDue). Once the Live step is done the intro-call and portal set-up reminders stop; only the W-9 and
+// bank-details reminder carries on while the paperwork step is open (Jon, 2026-12-16; lib/owner-onboard-remind).
 import 'server-only'
 import { listRecords, readRecord, saveRecord } from './owner-onboard-server'
 import { liveSinceFor } from './owner-onboard-list'
