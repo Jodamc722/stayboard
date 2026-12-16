@@ -162,6 +162,9 @@ export const FEATURES: Feature[] = [
   // OWNER ONBOARDING, FROM SCRATCH (Jon, 2026-11-12): one link per owner — the home, a supplies check, a
   // timeline and the team's report. /join/<code> is the owner's side and stays public (OPEN_PREFIXES).
   { key: 'owner-onboarding', label: 'Owner onboarding', path: '/owner-onboarding', group: 'Owners & sales' },
+  // OWNER NOTES (Jon, 2026-12-16): internal notes on conversations with owners and the to-dos from them; Claude adds them
+  // from Claude Duet. Its level follows Owner onboarding unless a role sets it (LEVEL_FALLBACK).
+  { key: 'owner-notes', label: 'Owner notes', path: '/owner-notes', group: 'Owners & sales' },
   // OWNER CONTACTS (Jon, 2026-12-11: "have a owner contact page with all owner details please pull from guesty like
   // vendor"). Every Guesty owner's details plus what onboarding knows. Owner data is sensitive, so this key is
   // PER_PERSON: admins have it, and otherwise only a person's own setting on /users (or a role that names this
@@ -466,10 +469,13 @@ export type RoleDef = {
 // leadership → projects (2026-11-06): the Leadership board REPLACED Projects, so whoever could see
 // Projects sees the board until a role says otherwise.
 // scorecards → training (2026-11-20): the Scorecards page follows the inspection scoreboard's gate.
-const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command', 'ops-board': 'checklist', 'cs-review': 'claims' }
+const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', 'owner-notes': 'owner-onboarding', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command', 'ops-board': 'checklist', 'cs-review': 'claims' }
 export function roleLevel(role: RoleDef | null | undefined, featureKey: string): Level {
   if (!role || !role.perms || typeof role.perms !== 'object') return 'off'
-  const explicit = role.perms[featureKey] ?? (LEVEL_FALLBACK[featureKey] ? role.perms[LEVEL_FALLBACK[featureKey]] : null)
+  // The fallback is followed up to three steps (owner-notes → owner-onboarding → sales), so a page that borrows a
+  // borrowed level still opens for whoever has the area.
+  let explicit: string | null | undefined = role.perms[featureKey]
+  for (let k = featureKey, i = 0; explicit == null && LEVEL_FALLBACK[k] && i < 3; i++) { k = LEVEL_FALLBACK[k]; explicit = role.perms[k] }
   if (explicit != null) return normLevel(explicit)
   const star = role.perms['*']
   return star != null ? normLevel(star) : 'off'
