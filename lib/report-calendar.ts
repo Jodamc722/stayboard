@@ -15,6 +15,9 @@
 
 import type { Basis } from './basis'
 
+/** The three markets we run (lib/segments): Miami-Dade, Broward, and North = Palm Beach County. */
+export type Region = 'Miami' | 'Broward' | 'North'
+
 export type CalStay = {
   /** Index into ReportCalendar.units. */
   u: number
@@ -37,13 +40,21 @@ export type ReportCalendar = {
   /** Inclusive last night shown. */
   toIncl: string
   asOf: string
-  units: { id: string; label: string; building: string; beds: number | null; liveFrom?: string | null }[]
+  units: { id: string; label: string; building: string; beds: number | null; liveFrom?: string | null
+    /** The unit's market (lib/segments marketOf), written by the server since 2026-12-16. */
+    market?: Region }[]
   stays: CalStay[]
+  /** LAST YEAR, SAME WINDOW (2026-12-16): the same units' stays a year earlier, so the big-dates
+   *  slide can tell whether a date actually lifts demand here. Same unit indexes as `stays`. */
+  ly?: { from: string; toIncl: string; stays: CalStay[] }
   /** The team's shared big dates (app_settings 'owner_report_dates') as they stood when pulled. */
   shared?: BigEvent[]
 }
 
-export type BigEvent = { label: string; from: string; to: string; source?: 'holiday' | 'market' | 'team' }
+export type BigEvent = { label: string; from: string; to: string; source?: 'holiday' | 'market' | 'team'
+  /** Where the event happens (Jon, 2026-12-16: "Basel is not going to impact Lake Worth"). An event
+   *  with a region shows for units in that market; elsewhere only if the data shows a lift. */
+  region?: Region[] }
 
 export type BigDatesSection = {
   headline?: string
@@ -52,6 +63,8 @@ export type BigDatesSection = {
   events?: BigEvent[]
   /** Built-in events the team removed from this report, keyed label|from. */
   hidden?: string[]
+  /** Events the local filter left out that the team put back on this report, keyed label|from. */
+  include?: string[]
 }
 
 // ── DATES ────────────────────────────────────────────────────────────────────
@@ -82,11 +95,11 @@ export function rangeLabel(from: string, to: string): string {
 // Orange Bowl) is left for the team to type on the slide, rather than guessed. Each night of an
 // event range counts; `to` is the last NIGHT, so a fair that closes Sunday ends on Saturday night.
 export const MARKET_EVENTS: BigEvent[] = [
-  { label: 'Art Basel Miami Beach', from: '2026-12-02', to: '2026-12-05', source: 'market' },
-  { label: 'Miami Boat Show', from: '2027-02-10', to: '2027-02-13', source: 'market' },
-  { label: 'South Beach Wine & Food', from: '2027-02-25', to: '2027-02-27', source: 'market' },
-  { label: 'Miami Open', from: '2027-03-14', to: '2027-03-27', source: 'market' },
-  { label: 'Ultra Music Festival', from: '2027-03-26', to: '2027-03-27', source: 'market' },
+  { label: 'Art Basel Miami Beach', region: ['Miami'], from: '2026-12-02', to: '2026-12-05', source: 'market' },
+  { label: 'Miami Boat Show', region: ['Miami'], from: '2027-02-10', to: '2027-02-13', source: 'market' },
+  { label: 'South Beach Wine & Food', region: ['Miami'], from: '2027-02-25', to: '2027-02-27', source: 'market' },
+  { label: 'Miami Open', region: ['Miami'], from: '2027-03-14', to: '2027-03-27', source: 'market' },
+  { label: 'Ultra Music Festival', region: ['Miami'], from: '2027-03-26', to: '2027-03-27', source: 'market' },
 ]
 
 const nth = (y: number, m: number, dow: number, n: number) => { const d = new Date(Date.UTC(y, m, 1)); const shift = (dow - d.getUTCDay() + 7) % 7; return new Date(Date.UTC(y, m, 1 + shift + (n - 1) * 7)).toISOString().slice(0, 10) }
@@ -199,4 +212,75 @@ export function channelLabel(source: string, owner: boolean): string {
   if (/expedia|hotels\.com|orbitz|egencia|travelocity/.test(s)) return 'Expedia'
   if (/direct|website|manual|stay|google/.test(s)) return 'Direct'
   return 'Other'
+}
+
+// ── LOCAL BIG DATES (Jon, 2026-12-16: "Basel is not going to impact Lake Worth") ──────────────
+// The slide shows only dates that matter to THESE units:
+//   · an event the team added on this report, or put back after the filter dropped it — always;
+//   · a market event in the units' own market (Art Basel for Miami units) — always;
+//   · anything else — a market event elsewhere, a national holiday, a shared date with no region —
+//     only when the units' own bookings show a lift on it: last year on the same dates (from
+//     content.calendar.ly) or, failing that, what is on the books now, against the window's average.
+// "Distance" is by market (lib/segments: Miami-Dade, Broward, North = Palm Beach County), which is
+// the unit every other report slide already uses.
+
+/** A building → market lookup (lib/segments marketOf); passed in so this file stays import-free. */
+export type MarketFn = (building: string, city: string | null, name: string) => string
+
+/** The markets the calendar's units sit in: the market stored on each unit (calendars built since
+ *  2026-12-16), else looked up from its building with `marketFn`. */
+export function calMarkets(cal: Pick<ReportCalendar, 'units'> | null | undefined, marketFn?: MarketFn): Region[] {
+  const out: Region[] = []
+  for (const u of (cal && cal.units) || []) {
+    const m = (u.market || (marketFn ? marketFn(u.building || '', null, u.label || '') : '')) as Region
+    if (m && out.indexOf(m) < 0) out.push(m)
+  }
+  return out
+}
+
+/** A lift: occupancy 10+ points over the window's average, or a rate 15%+ over it, on sold nights. */
+export const LIFT_OCC_PTS = 10
+export const LIFT_ADR = 1.15
+export function showsLift(s: EventStats, base: EventStats): boolean {
+  if (!s || !base || s.sold <= 0 || s.unitNights <= 0) return false
+  return s.occPct >= base.occPct + LIFT_OCC_PTS || (base.adr > 0 && s.adr >= base.adr * LIFT_ADR)
+}
+
+/** The same event a year earlier: a holiday recomputed for that year (Thanksgiving moves), anything
+ *  else moved back by a year. */
+export function eventYearBefore(e: BigEvent): BigEvent {
+  if (e.source === 'holiday') {
+    const y = Number(e.from.slice(0, 4)) - 1
+    const hit = holidayEvents(y).find(h => h.label === e.label)
+    if (hit) return hit
+  }
+  const back = (iso: string) => (Number(iso.slice(0, 4)) - 1) + iso.slice(4)
+  return { ...e, from: back(e.from), to: back(e.to) }
+}
+
+/** Did this date lift demand for these units — last year, or on the books now? */
+export function eventLift(cal: ReportCalendar, e: BigEvent, basis: Basis): { lift: boolean; seen: 'last year' | 'on the books' | null } {
+  if (cal.ly && Array.isArray(cal.ly.stays)) {
+    const lyCal: ReportCalendar = { ...cal, from: cal.ly.from, toIncl: cal.ly.toIncl, stays: cal.ly.stays }
+    const eLy = eventYearBefore(e)
+    if (eLy.to >= lyCal.from && eLy.from <= lyCal.toIncl && showsLift(eventStats(lyCal, eLy, basis), baselineStats(lyCal, basis))) return { lift: true, seen: 'last year' }
+  }
+  if (showsLift(eventStats(cal, e, basis), baselineStats(cal, basis))) return { lift: true, seen: 'on the books' }
+  return { lift: false, seen: null }
+}
+
+/** The events this report's slide shows, and the ones it leaves out with the reason. */
+export function localEvents(cal: ReportCalendar, section: BigDatesSection | null | undefined, basis: Basis, marketFn?: MarketFn): { shown: BigEvent[]; dropped: { e: BigEvent; why: string }[] } {
+  const all = eventsFor(cal.from, cal.toIncl, Array.isArray(cal.shared) ? cal.shared : [], section)
+  const markets = calMarkets(cal, marketFn)
+  const include = new Set(section && Array.isArray(section.include) ? section.include : [])
+  const shown: BigEvent[] = [], dropped: { e: BigEvent; why: string }[] = []
+  for (const e of all) {
+    if (e.source === 'team' || include.has(eventKey(e))) { shown.push(e); continue }
+    const regions = Array.isArray(e.region) ? e.region : []
+    if (regions.length && regions.some(r => markets.indexOf(r) >= 0)) { shown.push(e); continue }
+    if (eventLift(cal, e, basis).lift) { shown.push(e); continue }
+    dropped.push({ e, why: regions.length ? 'A ' + regions.join(' / ') + ' event, and no lift in these units\u2019 bookings' : 'No lift in these units\u2019 bookings on these dates' })
+  }
+  return { shown, dropped }
 }
