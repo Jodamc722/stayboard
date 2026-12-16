@@ -12,7 +12,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { readRecord, saveRecord, buildOrder, cleanOrderLines, ensureShop, hasCatalogLines } from '@/lib/owner-onboard-server'
-import { emailMagicLink, accounts, orderEmailPreview } from '@/lib/owner-onboard-auth'
+import { emailMagicLink, emailAccounts, orderEmailPreview } from '@/lib/owner-onboard-auth'
 import { teamView, unitsOf } from '@/lib/owner-onboard'
 import { orderDoc } from '@/lib/owner-onboard-order-doc'
 import { syncFaq } from '@/lib/owner-onboard-faq'
@@ -37,7 +37,7 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
     if (hasCatalogLines(r.order)) return NextResponse.json({ ok: false, error: 'This list was built from the catalog, which is not ready to show owners. Click “Rebuild from the supplies list” first, then send it.' }, { status: 400 })
     r.order = { ...r.order, status: 'sent', sentAt: new Date().toISOString(), review: undefined }
     // every owner on the link with an email gets their own link to the list
-    const to = accounts(r).filter(a => a.email)
+    const to = emailAccounts(r).filter(a => a.email)   // one email per inbox (lib/owner-onboard-remind onePerEmail)
     if (to.length) { let sent = 0; for (const a of to) { const m = await emailMagicLink(r, siteOrigin(req.nextUrl.origin), 'order', a.id, undefined, { subject: typeof b.subject === 'string' ? b.subject : '', message: typeof b.message === 'string' ? b.message : '' }).catch(() => ({ ok: false })); if (m.ok) sent++ } note = sent === to.length ? (to.length > 1 ? `All ${to.length} owners were emailed a link to review it.` : 'The owner was emailed a link to review it.') : sent ? `It is on the owners’ page; ${sent} of ${to.length} emails sent.` : 'It is on the owner’s page, but the email did not send.' }
     else note = 'It is on the owner’s page. There is no owner email, so send them the link yourself.'
   } else if (b.action === 'unsend' && r.order) {

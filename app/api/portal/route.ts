@@ -6,7 +6,7 @@
 //   POST { email, sendLink } → emails a one-time sign-in link for each (the same answer either way)
 import { NextRequest, NextResponse } from 'next/server'
 import { listRecords, readRecord, saveRecord } from '@/lib/owner-onboard-server'
-import { matchPassword, sessionCookie, seen, canSend, emailMagicLink, accounts } from '@/lib/owner-onboard-auth'
+import { matchPassword, sessionCookie, seen, canSend, emailMagicLink, emailAccounts, claimLinkSend } from '@/lib/owner-onboard-auth'
 import { siteOrigin } from '@/lib/site-origin'
 import { unitPhrase } from '@/lib/owner-onboard-where'
 
@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
   for (const x of all.filter(x => x.email === undefined).slice(0, 80)) { const r = await readRecord(x.code); if (r && String(r.custom.ownerEmail || '').trim().toLowerCase() === email) rows.push(x) }
   rows.splice(12)
   if (b.sendLink) {
-    for (const x of rows) { const r = await readRecord(x.code); if (!r || r.archived) continue; let any = false; for (const a of accounts(r)) { if (a.email.trim().toLowerCase() === email && canSend(r, a.id)) { await emailMagicLink(r, siteOrigin(req.nextUrl.origin), 'signin', a.id).catch(() => null); any = true } } if (any) await saveRecord(r, 'owner:' + email).catch(() => null) }
+    for (const x of rows) { const r = await readRecord(x.code); if (!r || r.archived) continue; let any = false; for (const a of emailAccounts(r)) { if (a.email.trim().toLowerCase() === email && canSend(r, a.id) && await claimLinkSend(r.code, a.email)) { await emailMagicLink(r, siteOrigin(req.nextUrl.origin), 'signin', a.id).catch(() => null); any = true } } if (any) await saveRecord(r, 'owner:' + email).catch(() => null) }
     return NextResponse.json({ ok: true })   // never says whether the address is known
   }
   const pw = String(b.password || '')

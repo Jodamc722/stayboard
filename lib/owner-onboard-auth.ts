@@ -19,6 +19,8 @@ import type { RemindKind } from './owner-onboard-remind'
 import { stayEmail, escHtml } from './email-layout'
 import { readOOSettings, sendOnboardingMail } from './owner-onboard-mail'
 import { homeWhere } from './owner-onboard-where'
+import { onePerEmail } from './owner-onboard-remind'
+import { supabaseAdmin } from './supabase-admin'
 
 const secret = () => process.env.VAULT_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.RESEND_API_KEY || 'stay-owner-onboarding'
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex')
@@ -103,6 +105,25 @@ export function canSend(r: OORecord, id = 'p'): boolean {
   if (a.sent.length >= 3) return false
   a.sent.push(now); return true
 }
+/** One account per email address (lib/owner-onboard-remind): the loops that email owners use this. */
+export const emailAccounts = (r: OORecord) => onePerEmail(accounts(r))
+
+/** AT MOST ONE SIGN-IN EMAIL PER ADDRESS PER MINUTE, ACROSS EVERY SERVER (Jon, 2026-12-15). canSend's three-an-hour
+ *  count lives on the record, so requests that arrive together all read it before any of them saves, and all pass
+ *  (four clicks sent Dr. Challa eight emails). This claim is a row insert on a unique key, which the database lets
+ *  only one request win. Fails closed: if the claim cannot be made, nothing is sent. */
+export async function claimLinkSend(code: string, email: string): Promise<boolean> {
+  const minute = Math.floor(Date.now() / 60_000)
+  const key = `oo_send:${code}:${sha(String(email).trim().toLowerCase()).slice(0, 16)}:${minute}`
+  try {
+    const db = supabaseAdmin()
+    const { error } = await db.from('app_settings').insert({ key, value: '1', updated_by: 'owner-signin-link', updated_at: new Date().toISOString() })
+    if (error) return false
+    // tidy: claims older than a day are no longer needed
+    if (minute % 30 === 0) await db.from('app_settings').delete().like('key', 'oo_send:%').lt('updated_at', new Date(Date.now() - 86_400_000).toISOString())
+    return true
+  } catch { return false }
+}
 export const emailHint = (e: string) => { const [u, d] = String(e || '').split('@'); return u && d ? u.slice(0, 2) + '•••@' + d : '' }
 
 // ── THE ORDER-LIST EMAIL, AS THE TEAM SEES IT BEFORE IT GOES. The subject and the message are editable; the greeting
@@ -117,7 +138,7 @@ export function orderEmailDefaults(r: OORecord): { subject: string; message: str
 const orderMessageHtml = (t: string) => String(t || '').slice(0, 4000).split(/\n\s*\n/).map(p => p.trim()).filter(Boolean).slice(0, 12).map(p => escHtml(p).replace(/\n/g, '<br>'))
 /** Who it goes to and what it says, for the desk's preview. */
 export async function orderEmailPreview(r: OORecord) {
-  const to = accounts(r).filter(a => a.email)
+  const to = emailAccounts(r).filter(a => a.email)
   const cc = ((await readOOSettings().catch(() => null))?.teamCc || []).filter(e => !to.some(a => a.email.toLowerCase() === e))
   const gm = gmOf(r.custom.gm)
   return { to: to.map(a => ({ name: a.name, email: a.email })), cc, ...orderEmailDefaults(r), steps: ORDER_EMAIL_STEPS, button: 'Review my order list', note: 'Nothing is ordered until you approve the list.', from: gm.name }

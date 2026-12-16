@@ -108,7 +108,7 @@ export function OwnerJoin({ code }: { code: string }) {
   const [em, setEm] = useState('')
   const [gate, setGate] = useState<Any>(null)        // { hasPassword, emailHint, firstName } when locked
   const [needPw, setNeedPw] = useState(false)       // signed in by link, no password yet
-  const [pw, setPw] = useState(''); const [pw2, setPw2] = useState(''); const [sent, setSent] = useState(false)
+  const [pw, setPw] = useState(''); const [pw2, setPw2] = useState(''); const [sent, setSent] = useState(false); const [sending, setSending] = useState(false)
   const auth = (body: Any) => fetch('/api/join/' + code + '/auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json()).catch(() => ({ ok: false, error: 'Check your connection and try again.' }))
   const [tick, setTick] = useState(0)
   useEffect(() => {
@@ -237,7 +237,7 @@ export function OwnerJoin({ code }: { code: string }) {
       <p className="oj-lab">{gate.hasPassword ? 'Forgot it?' : 'Need a link?'}</p>
       {sent ? <p className="oj-ok"><Check size={15} /> {gate.hasPassword ? 'If we have an email for this link, a sign-in link is on its way' : 'We have emailed you a new link'}{gate.emailHint && !gate.multi ? ' to ' + gate.emailHint : ''}. {gate.hasPassword ? 'It works for 30 minutes.' : 'It opens your portal whenever you need it, until you create your password.'}</p>
         : <><p className="oj-p">We will email a sign-in link{gate.multi ? ' to each owner’s own address (enter yours above to get only your own)' : gate.emailHint ? ' to ' + gate.emailHint : ' to the address we have for you'}.</p>
-          <button type="button" className="oj-ghost" onClick={async () => { await auth({ sendLink: 1, email: gate.multi && em.trim() ? em : undefined }); setSent(true) }}><Mail size={15} /> Email me a sign-in link</button></>}
+          <button type="button" className="oj-ghost" disabled={sending || sent} onClick={async () => { if (sending || sent) return; setSending(true); try { await auth({ sendLink: 1, email: gate.multi && em.trim() ? em : undefined }); setSent(true) } finally { setSending(false) } }}><Mail size={15} /> {sending ? 'Sending…' : 'Email me a sign-in link'}</button></>}
     </div>
   </>)
   if (rec && (needPw)) return shell(<>

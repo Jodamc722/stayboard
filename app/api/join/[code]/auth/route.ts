@@ -6,7 +6,7 @@
 //   POST { sendLink: 1 }  → email a fresh sign-in link to the address on file (three an hour)
 import { NextRequest, NextResponse } from 'next/server'
 import { readRecord, saveRecord } from '@/lib/owner-onboard-server'
-import { whoSignedIn, sessionCookie, clearedCookie, seen, setPassword, matchPassword, useToken, canSend, emailMagicLink, accounts, account } from '@/lib/owner-onboard-auth'
+import { whoSignedIn, sessionCookie, clearedCookie, seen, setPassword, matchPassword, useToken, canSend, emailMagicLink, account, emailAccounts, claimLinkSend } from '@/lib/owner-onboard-auth'
 import { siteOrigin } from '@/lib/site-origin'
 
 export const dynamic = 'force-dynamic'
@@ -28,8 +28,9 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
       //     emailed to them now, and the page says so
       //   · several owners → we cannot tell whose old link it was, so the page offers each their own
       if (whoSignedIn(req, r)) return NextResponse.json({ ok: true, hasPassword: !!account(r, whoSignedIn(req, r)!)?.auth?.pass })
-      const all = accounts(r), anyPass = all.some(a => !!a.auth?.pass)
-      if (all.length === 1 && !anyPass && all[0].email && canSend(r, all[0].id)) {
+      // one account per inbox: the same person added twice is still one owner here
+      const all = emailAccounts(r), anyPass = all.some(a => !!a.auth?.pass)
+      if (all.length === 1 && !anyPass && all[0].email && canSend(r, all[0].id) && await claimLinkSend(r.code, all[0].email)) {
         const s = await emailMagicLink(r, siteOrigin(req.nextUrl.origin), 'signin', all[0].id).catch(() => ({ ok: false }))
         await saveRecord(r, by).catch(() => null)
         if (s.ok) return NextResponse.json({ ok: false, resent: true, error: '' }, { status: 401 })
@@ -43,7 +44,7 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
   if (typeof b.password === 'string') {
     if (limited(r.code)) return NextResponse.json({ ok: false, error: 'Too many tries. Wait a few minutes, or ask for a sign-in link by email.' }, { status: 429 })
     // several owners on the link: each signs in with their own email and password
-    const multi = accounts(r).length > 1
+    const multi = emailAccounts(r).length > 1
     const email = String(b.email || '').trim()
     if (multi && !email) return NextResponse.json({ ok: false, error: 'Enter your email address too.' }, { status: 400 })
     const id = matchPassword(r, b.password, multi ? email : undefined)
@@ -65,7 +66,8 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
     // owner; without one, every owner on the link gets their own link at their own address.
     const email = String(b.email || '').trim().toLowerCase()
     let any = false
-    for (const a of accounts(r)) { if (!a.email || (email && a.email.trim().toLowerCase() !== email)) continue; if (canSend(r, a.id)) { await emailMagicLink(r, siteOrigin(req.nextUrl.origin), 'signin', a.id).catch(() => null); any = true } }
+    // one email per inbox (emailAccounts), and one per minute per inbox however many requests arrive together (claimLinkSend)
+    for (const a of emailAccounts(r)) { if (!a.email || (email && a.email.trim().toLowerCase() !== email)) continue; if (canSend(r, a.id) && await claimLinkSend(r.code, a.email)) { await emailMagicLink(r, siteOrigin(req.nextUrl.origin), 'signin', a.id).catch(() => null); any = true } }
     if (any) await saveRecord(r, by)
     return NextResponse.json({ ok: true })
   }
