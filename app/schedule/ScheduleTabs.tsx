@@ -10,7 +10,6 @@
 import { useEffect, useState } from 'react'
 import { ScheduleBoard } from '@/components/ScheduleBoard'
 import { ScheduleMultiCal } from '@/components/ScheduleMultiCal'
-import { SchedulePrompt } from '@/components/SchedulePrompt'
 
 type View = 'board' | 'gelog' | 'planner' | 'calendar'
 const TABS: { key: View; label: string; title: string }[] = [
@@ -52,8 +51,8 @@ export function ScheduleTabs() {
       ))}
     </div>
   )
-  // ASK THE SCHEDULER (Jon, 2026-12-16): one sentence box above the board and the calendar; it proposes, a
-  // person says Yes (components/SchedulePrompt).
-  if (view === 'calendar') return <><div className="mb-3">{strip}</div><SchedulePrompt /><ScheduleMultiCal /></>
-  return <><SchedulePrompt /><ScheduleBoard tab={view} tabs={strip} /></>
+  // The departure board and the calendar stay exactly as they were (Jon, 2026-12-16: "without impacting its primary
+  // goal (departure cleans and KPIs)"). Ask the scheduler (components/SchedulePrompt) lives on the task tabs instead.
+  if (view === 'calendar') return <><div className="mb-3">{strip}</div><ScheduleMultiCal /></>
+  return <ScheduleBoard tab={view} tabs={strip} />
 }
