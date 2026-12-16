@@ -217,6 +217,10 @@ export type ReportContent = {
   } | null
   // Listing ids blocked/off-market for the period — dropped from revenue and the occupancy denominator.
   excludeListings?: string[]
+  /** OWNER NOTES SLIDES (Jon, 2026-12-16): plain-text pages written by the team — "Highlights",
+   *  "What we fixed", "Plan for the season"… — drawn straight after the snapshot. Shape and
+   *  cleaning rules in lib/report-notes. Stored here, on the content JSON, so no migration. */
+  noteSlides?: import('./report-notes').NoteSlide[]
   // Legacy (pre-basis) flag; superseded by `basis` above. Kept so old reports still parse.
   showGross?: boolean
   omit: string[]

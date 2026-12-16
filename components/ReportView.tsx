@@ -12,6 +12,8 @@ import { createPortal } from 'react-dom'
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Pencil, Save, Loader2, Eye, EyeOff, X, Plus, Link as LinkIcon, Check, Paperclip, Image as ImageIcon, Download, UploadCloud, Sparkles, Star, Play, ChevronLeft, ChevronRight, Lock, RefreshCw, CalendarCheck, Wrench, TrendingUp, Camera, BookOpen, MessagesSquare } from 'lucide-react'
 import { type Basis, BASES, BASIS_SHORT, BASIS_LABEL, BASIS_NOTE, basisTriple, isBasis } from '@/lib/basis'
+import { groupByBuilding, statementByBuilding, buildingMap } from '@/lib/report-by-building'
+import { noteBlocks, newNoteSlide, NOTE_PRESETS } from '@/lib/report-notes'
 import { paceTier, paceStatus, paceThresholds, PACE_TONE } from '@/lib/pacing'
 import { SAMPLE_STATEMENT, statementHasRows, statementIsHouseSample, STATEMENT_ALSO } from '@/lib/statement-sample'
 import {
@@ -1445,7 +1447,7 @@ const PITCH_SEEDS: string[] = Object.keys(PITCH_DEFAULTS)
 /** The slides the Short switch puts away. Named once, so the switch and the test agree. */
 const SHORT_HIDDEN: string[] = shortOmit()
 
-export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, recs, delta }: { initial: Any; canEdit: boolean; isTeam?: boolean; gallery?: string[]; listingTable?: Any; recs?: Any; delta?: Any }) {
+export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, recs, delta, buildingSplit }: { initial: Any; canEdit: boolean; isTeam?: boolean; gallery?: string[]; listingTable?: Any; recs?: Any; delta?: Any; buildingSplit?: Any }) {
   const [c, setC] = useState<Any>(initial.content || {})
   // Marks every in-slide scroll area that has more below it (see .onb-scroll[data-more] above).
   useEffect(() => {
@@ -2855,6 +2857,22 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
     const seen: Record<string, true> = {}
     return a.concat(b).filter(u => !!u && !seen[u] && (seen[u] = true))
   })()
+  // SPLIT BY BUILDING (Jon, 2026-12-16). A review whose units sit in two or more buildings shows each
+  // building on its own as well as the combined total: a by-building snapshot slide, the per-unit
+  // table grouped under building headings with a subtotal each, and on-the-books and year-over-year
+  // by building (those two come from the server, lib/report-buildings). The grouping and every
+  // subtotal come from lib/report-by-building — occupancy from nights over nights, never averaged,
+  // and the buildings add up to the combined line. One building: multiBuilding is false and the
+  // deck is exactly what it was.
+  const bGroups = listingTable && Array.isArray(listingTable.rows) && listingTable.rows.length ? groupByBuilding(listingTable.rows as Any[]) : null
+  const multiBuilding = !!(bGroups && bGroups.multi)
+  const bSplit: Any = multiBuilding && buildingSplit ? buildingSplit : null
+  const stmtByB = multiBuilding && c.statement && Array.isArray((c.statement as Any).units) && (c.statement as Any).units.length
+    ? statementByBuilding((c.statement as Any).units, buildingMap(listingTable.rows as Any[])) : null
+  // OWNER NOTES SLIDES (Jon, 2026-12-16) — content.noteSlides, see lib/report-notes. Plain text,
+  // drawn as React text (escaped), straight after the snapshot.
+  const noteSlides: Any[] = Array.isArray(c.noteSlides) ? (c.noteSlides as Any[]).filter((x: Any) => x && typeof x === 'object') : []
+  const noteSlidesShown = isHidden('noteSlides') ? 0 : noteSlides.filter((x: Any) => edit || String(x.title || '').trim() || String(x.body || '').trim()).length
   const PHOTO_ORDER = ['pacing', 'plan', 'statement', 'ahead', 'voices', 'projects']
   const photoFor = (key: string): string | null => {
     const pics = Array.isArray(gallery) ? gallery : []
@@ -2927,7 +2945,11 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
     ? (1
         + ((verdict && !isHidden('verdict') && VERDICT_ON_DECK) ? 1 : 0)
         + (!isHidden('snapshot') ? 1 : 0)
+        + ((multiBuilding && !isHidden('buildings')) ? 1 : 0)
+        + noteSlidesShown
         + ((listingTable && listingTable.rows.length && !isHidden('listings')) ? 1 : 0)
+        + ((bSplit && bSplit.ahead && !isHidden('aheadBuildings')) ? 1 : 0)
+        + ((bSplit && bSplit.yoy && (c as Any).yoy && !isHidden('yoy') && !isHidden('yoyBuildings')) ? 1 : 0)
         + ((c.pacing && (c.pacing.rows || []).length && !isHidden('pacing')) ? 1 : 0)
         + ((plan && (plan.months || []).length && !isHidden('plan')) ? 1 : 0)
         + ((c.statement && (((c.statement.kpis || []).length) || ((c.statement.months || []).length)) && !isHidden('statement')) ? 1 : 0)
@@ -9271,6 +9293,123 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
             ) })
           }
 
+          // ── 3a · BY BUILDING (Jon, 2026-12-16) ───────────────────────────
+          // Only when the report's units span two or more buildings. One column per building and a
+          // combined column, each with the month's revenue on the snapshot's own basis, nights,
+          // occupancy, ADR and RevPAR — and the owner statement's net per building when the report
+          // carries a statement. Every figure is a sum of raw parts from lib/report-by-building, so
+          // the building columns add up to the combined one.
+          if (multiBuilding && bGroups && !hid('buildings')) {
+            const n = next()
+            const b: Basis = snapPrimary
+            const cells: { key: string; name: string; f: Any; combined?: boolean }[] = [
+              ...bGroups.groups.map(g => ({ key: g.building, name: g.building, f: g.subtotal as Any })),
+              { key: 'all', name: 'Combined', f: bGroups.overall as Any, combined: true },
+            ]
+            const stmtNet = (key: string, combined?: boolean): number | null => {
+              if (!stmtByB || !stmtByB.any) return null
+              if (!combined) return stmtByB.net[key] || 0
+              return bGroups.groups.reduce((sm, g) => sm + (stmtByB.net[g.building] || 0), 0)
+            }
+            const st: Any = c.statement || null
+            const paidAll = st && st.totals && Number.isFinite(Number(st.totals.paid)) ? Number(st.totals.paid) : null
+            const kv = (label: string, val: string, k: string) => (
+              <div key={k} className="flex items-baseline justify-between" style={{ gap: 10, padding: '7px 0', borderBottom: '1px solid ' + t.rule }}>
+                <span style={{ fontSize: 12, color: tint(0.5) }}>{label}</span>
+                <span style={{ fontSize: 14, color: t.ink, fontVariantNumeric: 'tabular-nums' }}>{O(k, val)}</span>
+              </div>
+            )
+            slides.push({ key: 'buildings', node: (
+              <Frame note="buildings" nav="By building" sec="Performance" subj={bnote(b)} tone="light" n={n}>
+                <Tick />
+                <H2 w="24ch">
+                  <Ed v={String(c.buildingsTitle || ('Building by building, and all ' + bGroups.overall.units + ' units together.'))} set={v => patch('buildingsTitle', v)} edit={edit} />
+                </H2>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(' + Math.min(4, cells.length) + ', minmax(0,1fr))', columnGap: 26, rowGap: 22, marginTop: 26 }}>
+                  {cells.map(x => {
+                    const tr = basisTriple(x.f, b)
+                    const net = stmtNet(x.key, x.combined)
+                    return (
+                      <div key={x.key} style={{ paddingTop: 16, borderTop: '2px solid ' + (x.combined ? t.accent : t.ink) }}>
+                        <Lbl ok={'bld_' + x.key + '_name'}>{x.name + ' · ' + x.f.units + ' unit' + (x.f.units === 1 ? '' : 's')}</Lbl>
+                        <div style={{ marginTop: 14 }}><Fig size={44} color={x.combined ? t.accent : undefined} ok={'bld_' + x.key + '_rev'}>{usd(tr.revenue)}</Fig></div>
+                        <p style={{ fontSize: 11, color: tint(0.45), margin: '8px 0 10px' }}>{'Revenue · ' + BASIS_SHORT[b]}</p>
+                        {kv('Nights', String(x.f.occNights) + ' of ' + String(x.f.availNights), 'bld_' + x.key + '_nights')}
+                        {kv('Occupancy', String(x.f.occPct) + '%', 'bld_' + x.key + '_occ')}
+                        {kv('ADR', usd(tr.adr), 'bld_' + x.key + '_adr')}
+                        {kv('RevPAR', usd(tr.revpar), 'bld_' + x.key + '_revpar')}
+                        {net != null ? kv('Owner net (statement)', usd(net), 'bld_' + x.key + '_net') : null}
+                        {x.combined && paidAll != null ? kv('Paid out (statement)', usd(paidAll), 'bld_all_paid') : null}
+                      </div>
+                    )
+                  })}
+                </div>
+                <p style={{ fontSize: 12, lineHeight: 1.5, color: tint(0.45), margin: '18px 0 0', maxWidth: '90ch' }}>
+                  {O('bld_note', 'Occupancy is occupied over available nights in each building; the combined column is the buildings added together.'
+                    + (stmtByB && stmtByB.any && Math.abs(stmtByB.unattributed) >= 1 ? ' Statement lines not tied to a unit (' + usd(stmtByB.unattributed) + ') are left out of the building figures.' : '')
+                    + (paidAll != null ? ' Payouts are settled per owner, not per building, so they are shown combined only.' : ''), true)}
+                </p>
+                <SlideNote k="buildings" />
+              </Frame>
+            ) })
+          }
+
+          // ── 3b · OWNER NOTES (Jon, 2026-12-16) ───────────────────────────
+          // "Highlights", "What we fixed", "Plan for the season", "Open items and next steps": a few
+          // plain-text pages the team writes, right after the numbers. content.noteSlides, shaped and
+          // cleaned by lib/report-notes. Lines starting with "-" read as bullets. Every string is
+          // rendered as React text, so anything typed is printed, never interpreted.
+          if (!hid('noteSlides')) noteSlides.forEach((ns: Any, i: number) => {
+            const title = String(ns.title || '')
+            const body = String(ns.body || '')
+            if (!edit && !title.trim() && !body.trim()) return
+            const n = next()
+            const blocks = noteBlocks(body)
+            const setNs = (f: string, v: Any) => patch('noteSlides.' + i + '.' + f, v)
+            const move = (d: number) => mutate((x: Any) => {
+              const arr: Any[] = Array.isArray(x.noteSlides) ? x.noteSlides : []
+              const j = i + d
+              if (j < 0 || j >= arr.length) return
+              const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp
+            })
+            slides.push({ key: 'noteSlides', node: (
+              <Frame nav={title || 'Notes'} sec="From the team" subj={title || 'Notes'} tone={i % 2 ? 'tint' : 'light'} n={n}>
+                {edit ? (
+                  <div className="sb-noprint flex items-center justify-end" style={{ gap: 6, marginBottom: 8 }}>
+                    {([['Earlier', () => move(-1)], ['Later', () => move(1)], ['Delete', () => { if (confirm('Remove this notes slide from the report?')) mutate((x: Any) => { if (Array.isArray(x.noteSlides)) x.noteSlides.splice(i, 1) }) }]] as [string, () => void][]).map(([l, f]) => (
+                      <button key={l} onClick={f} style={{ fontSize: 11, fontWeight: 600, borderRadius: 999, padding: '5px 11px', background: 'rgba(255,255,255,0.9)', border: '1px solid rgba(0,0,0,0.12)', color: l === 'Delete' ? t.accent : '#333' }}>{l}</button>
+                    ))}
+                  </div>
+                ) : null}
+                <Tick />
+                <H2 w="24ch"><Ed v={title} set={v => setNs('title', v)} edit={edit} placeholder="Highlights" /></H2>
+                {edit ? (
+                  <div style={{ marginTop: 20, maxWidth: '76ch' }}>
+                    <p style={{ fontSize: 17, lineHeight: 1.6, color: tint(0.72), margin: 0, whiteSpace: 'pre-wrap' }}>
+                      <Ed v={body} set={v => setNs('body', v)} edit multiline placeholder={'A short paragraph, or one point per line starting with -'} />
+                    </p>
+                    <p className="sb-noprint" style={{ fontSize: 11.5, color: tint(0.45), margin: '8px 0 0' }}>Plain text. Start a line with - for a bullet; leave a blank line between paragraphs.</p>
+                  </div>
+                ) : (
+                  <div style={{ marginTop: 20, maxWidth: '72ch' }}>
+                    {blocks.map((bk, j) => bk.kind === 'ul' ? (
+                      <ul key={j} style={{ margin: j ? '16px 0 0' : 0, padding: 0, listStyle: 'none' }}>
+                        {bk.items.map((it, k) => (
+                          <li key={k} style={{ display: 'flex', gap: 14, fontSize: 18, lineHeight: 1.55, color: tint(0.72), padding: '6px 0' }}>
+                            <span style={{ flexShrink: 0, width: 7, height: 7, borderRadius: 9, background: t.accent, marginTop: '0.62em' }} />
+                            <span>{it}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p key={j} style={{ fontSize: 18, lineHeight: 1.62, color: tint(0.62), margin: j ? '16px 0 0' : 0, whiteSpace: 'pre-line' }}>{bk.text}</p>
+                    ))}
+                  </div>
+                )}
+              </Frame>
+            ) })
+          })
+
           // ── 4 · UNIT BY UNIT — scrolls inside its own frame ────────────────
           // Jon, 2026-09-22: "the lsiitng should be on scrollable page not 3 sperate pages" and
           // then "use scrollability on the slides instead of a giant slide". So: the 16:9 frame is
@@ -9333,9 +9472,10 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
                         <p key={x.key} style={{ fontSize: 9, fontWeight: 600, letterSpacing: '0.15em', textTransform: 'uppercase', color: tint(0.45), margin: 0, textAlign: x.key === 'unit' || x.key === 'share' ? 'left' : 'right' }}>{O('lt_h_' + x.key, x.label)}</p>
                       ))}
                     </div>
-                    {listingTable.rows.map((r: Any) => {
-                      const rev = revOf(r)
-                      return (
+                    {(() => {
+                      const unitRow = (r: Any) => {
+                        const rev = revOf(r)
+                        return (
                         <div key={r.id} style={{ display: 'grid', gridTemplateColumns: grid, gap: 10, padding: '9px 0', borderBottom: '1px solid ' + t.rule, alignItems: 'center' }}>
                           <div style={{ minWidth: 0, display: 'flex', alignItems: 'baseline', gap: 9 }}>
                             <span style={{ fontSize: 14, color: t.ink, fontWeight: 500, whiteSpace: 'nowrap' }}>{O('lt_' + r.id + '_unit', String(r.unit || r.name || ''))}</span>
@@ -9352,14 +9492,38 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
                             <p key={x.key} style={{ fontSize: 13.5, color: x.key === 'rev' ? t.ink : tint(0.62), fontWeight: x.key === 'rev' ? 500 : 400, margin: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{O('lt_' + r.id + '_' + x.key, cell(r, x.key))}</p>
                           ))}
                         </div>
-                      )
-                    })}
+                        )
+                      }
+                      // SPLIT BY BUILDING (Jon, 2026-12-16): a heading per building, its units, and
+                      // a subtotal line (lib/report-by-building — sums of raw parts, occupancy from
+                      // nights). The combined total stays pinned below, as before.
+                      if (!multiBuilding || !bGroups) return listingTable.rows.map(unitRow)
+                      return bGroups.groups.map(g => {
+                        const subRev = revOf(g.subtotal)
+                        return (
+                          <Fragment key={'bg_' + g.building}>
+                            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, padding: '16px 0 7px', borderBottom: '1px solid ' + tint(0.25) }}>
+                              <span style={{ fontFamily: SERIF, fontSize: 19, color: t.ink }}>{O('lt_bg_' + g.building + '_name', g.building)}</span>
+                              <span style={{ fontSize: 11, color: tint(0.45) }}>{g.subtotal.units + ' unit' + (g.subtotal.units === 1 ? '' : 's')}</span>
+                            </div>
+                            {g.rows.map(unitRow)}
+                            <div style={{ display: 'grid', gridTemplateColumns: grid, gap: 10, padding: '9px 0 12px', borderBottom: '1px solid ' + tint(0.25), alignItems: 'center', background: inkA(t.ink, 0.03) }}>
+                              <p style={{ fontSize: 13, fontWeight: 600, color: t.ink, margin: 0 }}>{O('lt_bg_' + g.building + '_tot', g.building + ' subtotal')}</p>
+                              <p style={{ fontSize: 11, color: tint(0.45), margin: 0, fontVariantNumeric: 'tabular-nums' }}>{O('lt_bg_' + g.building + '_share', ((subRev / all) * 100).toFixed(1) + '%')}</p>
+                              {cols.slice(2).map(x => (
+                                <p key={x.key} style={{ fontSize: 13.5, fontWeight: 600, color: t.ink, margin: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{O('lt_bg_' + g.building + '_' + x.key, cell(g.subtotal, x.key))}</p>
+                              ))}
+                            </div>
+                          </Fragment>
+                        )
+                      })
+                    })()}
                   </div>
                   <div style={{ position: 'absolute', left: 0, right: 8, bottom: 0, height: 40, pointerEvents: 'none', background: 'linear-gradient(transparent, ' + GROUND.tint + ')' }} />
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: grid, gap: 10, padding: '11px 8px 0 0', borderTop: '1px solid ' + t.ink, flex: '0 0 auto' }}>
-                  <p style={{ fontSize: 14, fontWeight: 500, color: t.ink, margin: 0 }}>{O('lt_tot_unit', 'All ' + listingTable.totals.units + ' units')}</p>
+                  <p style={{ fontSize: 14, fontWeight: 500, color: t.ink, margin: 0 }}>{O('lt_tot_unit', multiBuilding && bGroups ? 'Combined · ' + listingTable.totals.units + ' units, ' + bGroups.groups.length + ' buildings' : 'All ' + listingTable.totals.units + ' units')}</p>
                   <p style={{ fontSize: 12.5, color: tint(0.45), margin: 0 }}>{O('lt_tot_share', '100%')}</p>
                   {cols.slice(2).map(x => (
                     <p key={x.key} style={{ fontSize: 14, fontWeight: 500, color: t.ink, margin: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{O('lt_tot_' + x.key, cell(listingTable.totals, x.key))}</p>
@@ -9801,6 +9965,66 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
             ) })
           }
 
+          // ── 6a+ · A YEAR APART, BUILDING BY BUILDING (Jon, 2026-12-16) ────
+          // Multi-building reviews only, and only when the report carries the year-over-year slide.
+          // Each building's month this year against the same month last year (booked by this date
+          // while the month is still selling, final once it is over); a building that was not with
+          // us last year says so instead of showing a made-up comparison.
+          if (bSplit && bSplit.yoy && Array.isArray(bSplit.yoy.rows) && bSplit.yoy.rows.length && (c as Any).yoy && !hid('yoy') && !hid('yoyBuildings')) {
+            const Y: Any = bSplit.yoy
+            const n = next()
+            const b: Basis = snapPrimary
+            const tri = (f: Any) => (f ? basisTriple({ accomNum: f.accomNum || 0, accomGrossNum: f.accomGrossNum || 0, cleaningNum: f.cleaningNum || 0, feeNum: f.feeNum == null ? undefined : (f.feeNum || 0), occNights: f.occNights || 0, availNights: f.availNights || 0 }, b) : null)
+            const usePace = !!Y.live
+            const cmpHead = usePace ? 'Booked by this date last year' : String(Y.lyLabel || 'Last year')
+            const pctTxt = (a: number, bb: number) => (bb > 0 ? ((a - bb) >= 0 ? '+' : '−') + Math.abs(Math.round(((a - bb) / bb) * 100)) + '%' : '—')
+            const grid = 'minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,0.8fr)'
+            const heads = ['', String(Y.label || 'This year') + (Y.live ? ' · on the books' : ''), cmpHead, String(Y.lyLabel || 'Last year') + ' · final', 'Change']
+            const line = (key: string, name: string, units: number, now: Any, cmp: Any, fin: Any, combined: boolean) => {
+              const nT = tri(now), cT = tri(cmp), fT = tri(fin)
+              const cell = (T: Any, f: Any, k: string) => (
+                <div style={{ textAlign: 'right' }}>
+                  <p style={{ fontFamily: SERIF, fontSize: 22, color: combined ? t.accent : t.ink, margin: 0, fontVariantNumeric: 'tabular-nums' }}>{O('yb_' + key + '_' + k + '_v', T ? usd(T.revenue) : '—')}</p>
+                  <p style={{ fontSize: 11, color: tint(0.5), margin: '5px 0 0', fontVariantNumeric: 'tabular-nums' }}>{O('yb_' + key + '_' + k + '_s', f ? (Number(f.occPct) || 0) + '% occ · ADR ' + usd(T ? T.adr : 0) : 'Not with us yet')}</p>
+                </div>
+              )
+              return (
+                <div key={key} style={{ display: 'grid', gridTemplateColumns: grid, gap: 16, padding: '14px 0', borderTop: '1px solid ' + (combined ? t.ink : t.rule), alignItems: 'baseline' }}>
+                  <div>
+                    <p style={{ fontSize: 15, fontWeight: combined ? 600 : 500, color: t.ink, margin: 0 }}>{O('yb_' + key + '_n', name)}</p>
+                    <p style={{ fontSize: 11, color: tint(0.45), margin: '3px 0 0' }}>{units + ' unit' + (units === 1 ? '' : 's')}</p>
+                  </div>
+                  {cell(nT, now, 'now')}
+                  {cell(cT, cmp, 'cmp')}
+                  {cell(fT, fin, 'fin')}
+                  <p style={{ fontSize: 15, fontWeight: 600, color: nT && cT && nT.revenue >= cT.revenue ? t.good : tint(0.62), margin: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                    {O('yb_' + key + '_chg', nT && cT ? pctTxt(nT.revenue, cT.revenue) : 'New')}
+                  </p>
+                </div>
+              )
+            }
+            const cmpOf = (r: Any) => (usePace ? (r.pace || null) : (r.lastFinal || null))
+            slides.push({ key: 'yoyBuildings', node: (
+              <Frame note="yoyBuildings" nav="A year apart, by building" sec="Performance" subj={'By building · ' + BASIS_SHORT[b]} tone="light" n={n}>
+                <Tick />
+                <H2 w="26ch"><Ed v={String(c.yoyBuildingsTitle || 'A year apart, building by building.')} set={v => patch('yoyBuildingsTitle', v)} edit={edit} /></H2>
+                <div style={{ marginTop: 24 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: grid, gap: 16, paddingBottom: 9 }}>
+                    {heads.map((h, i) => (
+                      <p key={i} style={{ fontSize: 9.5, fontWeight: 600, letterSpacing: '0.15em', textTransform: 'uppercase', color: tint(0.45), margin: 0, textAlign: i ? 'right' : 'left' }}>{O('yb_h_' + i, h)}</p>
+                    ))}
+                  </div>
+                  {(Y.rows as Any[]).map((r: Any) => line(String(r.building), String(r.building), Number(r.units) || 0, r.now, cmpOf(r), r.lastFinal || null, false))}
+                  {line('all', 'Combined', (Y.rows as Any[]).reduce((sm: number, r: Any) => sm + (Number(r.units) || 0), 0), Y.combined ? Y.combined.now : null, Y.combined ? (usePace ? Y.combined.pace : Y.combined.lastFinal) : null, Y.combined ? Y.combined.lastFinal : null, true)}
+                </div>
+                <p style={{ fontSize: 12, lineHeight: 1.5, color: tint(0.45), margin: '16px 0 0', maxWidth: '90ch' }}>
+                  {O('yb_note', 'Revenue, with occupancy and ADR beneath, for each building. Change is against ' + (usePace ? 'what was booked by this date last year, while the month is still selling' : 'last year’s final month') + '. The combined line is the buildings added together, and is compared only when every building has last year’s figures.', true)}
+                </p>
+                <SlideNote k="yoyBuildings" />
+              </Frame>
+            ) })
+          }
+
           // ── 6b · THE OWNER STATEMENT ──────────────────────────────────────
           if (c.statement && ((c.statement.kpis || []).length || (c.statement.months || []).length) && !hid('statement')) {
             const n = next()
@@ -10015,6 +10239,55 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
 
           const cal: ReportCalendar | null = ((c as Any).calendar && Array.isArray((c as Any).calendar.stays)) ? ((c as Any).calendar as ReportCalendar) : null
           const bd: Any = (c as Any).bigDates || {}
+          // ── 7a · ON THE BOOKS, BUILDING BY BUILDING (Jon, 2026-12-16) ─────
+          // Multi-building reviews only. The report's month and the two after it, one line per
+          // building and a combined line that is the buildings added together. Read live when the
+          // page opens (lib/report-buildings), like the per-unit table.
+          if (bSplit && bSplit.ahead && Array.isArray(bSplit.ahead.rows) && bSplit.ahead.rows.length && !hid('aheadBuildings')) {
+            const A: Any = bSplit.ahead
+            const n = next()
+            const ab: Basis = bSection('ahead')
+            const months: Any[] = Array.isArray(A.months) ? A.months : []
+            const grid = 'minmax(0,1.1fr) ' + months.map(() => 'minmax(0,1fr)').join(' ')
+            const line = (key: string, name: string, units: number, figs: Any[], combined: boolean) => (
+              <div key={key} style={{ display: 'grid', gridTemplateColumns: grid, gap: 18, padding: '15px 0', borderTop: '1px solid ' + (combined ? t.ink : t.rule), alignItems: 'baseline' }}>
+                <div>
+                  <p style={{ fontSize: 15, fontWeight: combined ? 600 : 500, color: t.ink, margin: 0 }}>{O('ab_' + key + '_n', name)}</p>
+                  <p style={{ fontSize: 11, color: tint(0.45), margin: '3px 0 0' }}>{units + ' unit' + (units === 1 ? '' : 's')}</p>
+                </div>
+                {figs.map((f: Any, i: number) => {
+                  const tr = basisTriple(f, ab)
+                  return (
+                    <div key={i} style={{ textAlign: 'right' }}>
+                      <Fig size={30} color={combined ? t.accent : undefined} ok={'ab_' + key + '_' + i + '_o'}>{(Number(f.occPct) || 0) + '%'}</Fig>
+                      <p style={{ fontSize: 11, color: tint(0.5), margin: '7px 0 0', fontVariantNumeric: 'tabular-nums' }}>{O('ab_' + key + '_' + i + '_s', f.occNights + ' nights · ADR ' + usd(tr.adr) + ' · ' + usd(tr.revenue))}</p>
+                    </div>
+                  )
+                })}
+              </div>
+            )
+            slides.push({ key: 'aheadBuildings', node: (
+              <Frame note="aheadBuildings" nav="On the books by building" sec="Ahead" subj={'By building · ' + BASIS_SHORT[ab]} tone="tint" n={n}>
+                <Tick />
+                <H2 w="26ch"><Ed v={String(c.aheadBuildingsTitle || 'On the books, building by building.')} set={v => patch('aheadBuildingsTitle', v)} edit={edit} /></H2>
+                <div style={{ marginTop: 24 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: grid, gap: 18, paddingBottom: 9 }}>
+                    <span />
+                    {months.map((m: Any, i: number) => (
+                      <p key={i} style={{ fontSize: 9.5, fontWeight: 600, letterSpacing: '0.15em', textTransform: 'uppercase', color: tint(0.45), margin: 0, textAlign: 'right' }}>{O('ab_h_' + i, String(m.label || ''))}</p>
+                    ))}
+                  </div>
+                  {(A.rows as Any[]).map((r: Any) => line(String(r.building), String(r.building), Number(r.units) || 0, Array.isArray(r.months) ? r.months : [], false))}
+                  {line('all', 'Combined', (A.rows as Any[]).reduce((sm: number, r: Any) => sm + (Number(r.units) || 0), 0), Array.isArray(A.combined) ? A.combined : [], true)}
+                </div>
+                <p style={{ fontSize: 12, lineHeight: 1.5, color: tint(0.45), margin: '16px 0 0', maxWidth: '90ch' }}>
+                  {O('ab_note', 'Booked occupancy by stay month, read from the booking system when this page was opened. Occupancy is booked over available nights in each building; the combined line is the buildings added together.', true)}
+                </p>
+                <SlideNote k="aheadBuildings" />
+              </Frame>
+            ) })
+          }
+
           // ── 7c · THE MULTI-CALENDAR (Jon, 2026-11-10: "maybe a multi cal view of the listing") ──
           // Every unit a row, every night a column, one month at a time (the report month and the
           // next two, picked with the pills). Bars are stays; the channel prints inside a bar wide
@@ -10761,6 +11034,15 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
                       <button onClick={() => add('photos', 'The property', { photos: ['', '', ''], caps: [] })} style={btn}>+ Photos</button>
                       <button onClick={() => add('photos', 'Work completed', { photos: ['', '', ''], caps: [] })} style={btn}>+ Work completed</button>
                       <button onClick={() => add('notes', 'Notes from this review', {})} style={btn}>+ Notes page</button>
+                      {/* OWNER NOTES SLIDES (2026-12-16): land straight after the snapshot, titled with
+                          the next starter not already used ("Highlights", "What we fixed"…). */}
+                      <button onClick={() => mutate((d: Any) => {
+                        d.noteSlides = Array.isArray(d.noteSlides) ? d.noteSlides : []
+                        const used = (d.noteSlides as Any[]).map((x: Any) => String(x && x.title || ''))
+                        const pick = NOTE_PRESETS.find(p => used.indexOf(p.title) < 0)
+                        d.noteSlides.push(newNoteSlide(d.noteSlides, pick ? pick.title : 'Notes'))
+                        if (Array.isArray(d.omit)) d.omit = d.omit.filter((k: string) => k !== 'noteSlides')
+                      })} style={btn}>+ Owner notes</button>
                     </div>
                     <p style={{ fontSize: 12.5, color: t.muted, marginTop: 10, maxWidth: '72ch' }}>
                       ✨ Build a slide: say what it is for, give it the details and photos, and it lays the page out in this deck’s style. It lands at the end — move it with Earlier / Later.
@@ -10882,6 +11164,140 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
             )}
           </div>
         </SectionShell>
+
+        {/* ---------- BY BUILDING (Jon, 2026-12-16) — multi-building reviews only ----------
+            The same figures as the deck's by-building slides, as plain tables for the team's
+            Report view. Each part hides on its own (and is restored from here). */}
+        {multiBuilding && bGroups ? (() => {
+          const th = 'text-[10px] font-bold uppercase tracking-wider'
+          const money = (f: Any, b: Basis) => basisTriple(f, b)
+          const showNet = !!(stmtByB && stmtByB.any)
+          const cols = '1.6fr 0.6fr 0.9fr 0.7fr 0.9fr 0.9fr 1fr' + (showNet ? ' 1fr' : '')
+          const rowsB: { key: string; name: string; f: Any; combined?: boolean }[] = [
+            ...bGroups.groups.map(g => ({ key: g.building, name: g.building, f: g.subtotal as Any })),
+            { key: 'all', name: 'Combined', f: bGroups.overall as Any, combined: true },
+          ]
+          const netOf = (key: string, combined?: boolean) => !stmtByB ? 0 : combined ? bGroups.groups.reduce((sm, g) => sm + (stmtByB.net[g.building] || 0), 0) : (stmtByB.net[key] || 0)
+          const A: Any = bSplit && bSplit.ahead ? bSplit.ahead : null
+          const Y: Any = bSplit && bSplit.yoy && (c as Any).yoy ? bSplit.yoy : null
+          return (
+            <>
+              <SectionShell id="buildings" title="By building" hidden={isHidden('buildings')} edit={edit} onToggle={() => toggleSection('buildings')}>
+                <div className="pt-10">
+                  <Eyebrow>BY BUILDING</Eyebrow>
+                  <p className="mt-1 text-[13px]" style={{ color: t.muted }}>{BASIS_LABEL[snapPrimary]} · occupancy is occupied over available nights in each building · the combined line is the buildings added together.</p>
+                  <div className="mt-4 overflow-hidden rounded-2xl border" style={{ borderColor: t.cardBorder }}>
+                    <div className="lh-hscroll"><div className="min-w-[640px] sm:min-w-0">
+                      <div className={'grid gap-2 px-4 py-2.5 ' + th} style={{ background: t.chip, color: t.muted, gridTemplateColumns: cols }}>
+                        <div>Building</div><div className="text-right">Units</div><div className="text-right">Nights</div><div className="text-right">Occ</div><div className="text-right">ADR</div><div className="text-right">RevPAR</div><div className="text-right">Revenue</div>{showNet ? <div className="text-right">Owner net</div> : null}
+                      </div>
+                      {rowsB.map(x => {
+                        const tr = money(x.f, snapPrimary)
+                        return (
+                          <div key={x.key} className="grid gap-2 px-4 py-3 items-center border-t text-[13px] tabular-nums" style={{ borderColor: x.combined ? t.ink : t.cardBorder, gridTemplateColumns: cols, background: t.card, color: t.ink, fontWeight: x.combined ? 800 : 400 }}>
+                            <div className="font-semibold truncate">{x.name}</div>
+                            <div className="text-right">{x.f.units}</div>
+                            <div className="text-right">{x.f.occNights} / {x.f.availNights}</div>
+                            <div className="text-right">{x.f.occPct}%</div>
+                            <div className="text-right">{fmtMoney(tr.adr)}</div>
+                            <div className="text-right">{fmtMoney(tr.revpar)}</div>
+                            <div className="text-right font-black">{fmtMoney(tr.revenue)}</div>
+                            {showNet ? <div className="text-right">{fmtMoney(netOf(x.key, x.combined))}</div> : null}
+                          </div>
+                        )
+                      })}
+                    </div></div>
+                  </div>
+                  {showNet && stmtByB && Math.abs(stmtByB.unattributed) >= 1 ? (
+                    <p className="mt-2 text-[12px]" style={{ color: t.muted }}>Owner net is from the attached statement; {fmtMoney(stmtByB.unattributed)} of it is not tied to a unit and is left out of the building lines.</p>
+                  ) : null}
+                </div>
+              </SectionShell>
+              {A && Array.isArray(A.rows) ? (
+                <SectionShell id="aheadBuildings" title="On the books by building" hidden={isHidden('aheadBuildings')} edit={edit} onToggle={() => toggleSection('aheadBuildings')}>
+                  <div className="pt-8">
+                    <Eyebrow>ON THE BOOKS · BY BUILDING</Eyebrow>
+                    <p className="mt-1 text-[13px]" style={{ color: t.muted }}>Booked occupancy by stay month, read live when this page opened · {BASIS_LABEL[bSection('ahead')]}</p>
+                    <div className="mt-4 overflow-hidden rounded-2xl border" style={{ borderColor: t.cardBorder }}>
+                      <div className={'grid gap-2 px-4 py-2.5 ' + th} style={{ background: t.chip, color: t.muted, gridTemplateColumns: '1.4fr ' + (A.months as Any[]).map(() => '1fr').join(' ') }}>
+                        <div>Building</div>{(A.months as Any[]).map((m: Any, i: number) => <div key={i} className="text-right">{String(m.label || '')}</div>)}
+                      </div>
+                      {[...(A.rows as Any[]).map((r: Any) => ({ key: String(r.building), name: String(r.building), figs: r.months as Any[], combined: false })), { key: 'all', name: 'Combined', figs: (A.combined || []) as Any[], combined: true }].map(x => (
+                        <div key={x.key} className="grid gap-2 px-4 py-3 items-center border-t text-[13px] tabular-nums" style={{ borderColor: x.combined ? t.ink : t.cardBorder, gridTemplateColumns: '1.4fr ' + (A.months as Any[]).map(() => '1fr').join(' '), background: t.card, color: t.ink, fontWeight: x.combined ? 800 : 400 }}>
+                          <div className="font-semibold truncate">{x.name}</div>
+                          {x.figs.map((f: Any, i: number) => <div key={i} className="text-right">{f.occPct}% <span style={{ color: t.muted, fontWeight: 400 }}>· {fmtMoney(basisTriple(f, bSection('ahead')).revenue)}</span></div>)}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </SectionShell>
+              ) : null}
+              {Y && Array.isArray(Y.rows) ? (
+                <SectionShell id="yoyBuildings" title="A year apart by building" hidden={isHidden('yoyBuildings')} edit={edit} onToggle={() => toggleSection('yoyBuildings')}>
+                  <div className="pt-8">
+                    <Eyebrow>A YEAR APART · BY BUILDING</Eyebrow>
+                    <p className="mt-1 text-[13px]" style={{ color: t.muted }}>{String(Y.label || '')} against {Y.live ? 'what was booked by this date last year' : String(Y.lyLabel || 'last year')} · {BASIS_LABEL[snapPrimary]}</p>
+                    <div className="mt-4 overflow-hidden rounded-2xl border" style={{ borderColor: t.cardBorder }}>
+                      <div className={'grid gap-2 px-4 py-2.5 ' + th} style={{ background: t.chip, color: t.muted, gridTemplateColumns: '1.4fr 1fr 1fr 1fr' }}>
+                        <div>Building</div><div className="text-right">This year</div><div className="text-right">{Y.live ? 'Booked by this date LY' : 'Last year'}</div><div className="text-right">Last year final</div>
+                      </div>
+                      {[...(Y.rows as Any[]).map((r: Any) => ({ key: String(r.building), name: String(r.building), now: r.now, cmp: Y.live ? r.pace : r.lastFinal, fin: r.lastFinal, combined: false })),
+                        { key: 'all', name: 'Combined', now: Y.combined ? Y.combined.now : null, cmp: Y.combined ? (Y.live ? Y.combined.pace : Y.combined.lastFinal) : null, fin: Y.combined ? Y.combined.lastFinal : null, combined: true }].map(x => (
+                        <div key={x.key} className="grid gap-2 px-4 py-3 items-center border-t text-[13px] tabular-nums" style={{ borderColor: x.combined ? t.ink : t.cardBorder, gridTemplateColumns: '1.4fr 1fr 1fr 1fr', background: t.card, color: t.ink, fontWeight: x.combined ? 800 : 400 }}>
+                          <div className="font-semibold truncate">{x.name}</div>
+                          {[x.now, x.cmp, x.fin].map((f: Any, i: number) => <div key={i} className="text-right">{f ? fmtMoney(basisTriple({ ...f, feeNum: f.feeNum == null ? undefined : f.feeNum }, snapPrimary).revenue) + ' · ' + (Number(f.occPct) || 0) + '%' : '—'}</div>)}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </SectionShell>
+              ) : null}
+            </>
+          )
+        })() : null}
+
+        {/* ---------- OWNER NOTES SLIDES (Jon, 2026-12-16) — content.noteSlides, lib/report-notes ---------- */}
+        {(noteSlides.length > 0 || edit) && (
+          <SectionShell id="noteSlides" title="Owner notes" hidden={isHidden('noteSlides')} edit={edit} onToggle={() => toggleSection('noteSlides')}>
+            <div className="pt-10">
+              <Eyebrow>FROM THE TEAM</Eyebrow>
+              {noteSlides.map((ns: Any, i: number) => (
+                <div key={String(ns.id || i)} className="mt-5 rounded-2xl border p-5" style={{ background: t.card, borderColor: t.cardBorder }}>
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="text-xl font-extrabold tracking-tight" style={{ color: t.ink }}>
+                      <Ed v={String(ns.title || '')} set={v => patch('noteSlides.' + i + '.title', v)} edit={edit} placeholder="Highlights" />
+                    </h3>
+                    {edit && (
+                      <button onClick={() => { if (confirm('Remove this notes slide?')) mutate((d: Any) => { if (Array.isArray(d.noteSlides)) d.noteSlides.splice(i, 1) }) }} title="Remove this notes slide" style={{ color: t.accent }}><X size={14} /></button>
+                    )}
+                  </div>
+                  {edit ? (
+                    <div className="mt-2 text-[15px] leading-[1.6]" style={{ color: t.body }}>
+                      <Ed v={String(ns.body || '')} set={v => patch('noteSlides.' + i + '.body', v)} edit multiline placeholder="A short paragraph, or one point per line starting with -" />
+                    </div>
+                  ) : (
+                    <div className="mt-2 space-y-2 text-[15px] leading-[1.6]" style={{ color: t.body }}>
+                      {noteBlocks(ns.body).map((bk, j) => bk.kind === 'ul'
+                        ? <ul key={j} className="list-disc pl-5 space-y-1">{bk.items.map((it, k) => <li key={k}>{it}</li>)}</ul>
+                        : <p key={j} style={{ whiteSpace: 'pre-line' }}>{bk.text}</p>)}
+                    </div>
+                  )}
+                </div>
+              ))}
+              {edit && (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {NOTE_PRESETS.map(pr => (
+                    <button key={pr.title} onClick={() => mutate((d: Any) => { d.noteSlides = Array.isArray(d.noteSlides) ? d.noteSlides : []; d.noteSlides.push(newNoteSlide(d.noteSlides, pr.title)) })}
+                      className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[12px] font-semibold" style={{ background: t.chip, border: '1px solid ' + t.cardBorder, color: t.ink }}>
+                      <Plus size={12} /> {pr.title}
+                    </button>
+                  ))}
+                  <span className="text-[12px] self-center" style={{ color: t.muted }}>Plain text · a line starting with - is a bullet · shown after the snapshot.</span>
+                </div>
+              )}
+            </div>
+          </SectionShell>
+        )}
 
         {/* ---------- MONTH-BY-MONTH (toggle, only for multi-month periods) ---------- */}
         {Array.isArray(c.byMonth) && c.byMonth.length >= 2 && (

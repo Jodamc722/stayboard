@@ -27,6 +27,7 @@ import { measurePacingPdf } from '@/lib/pacing-pixels'
 import { coverageFor } from '@/lib/owner-statements'
 import { buildStatementSection } from '@/lib/statement-section'
 import { yoySection } from '@/lib/report-yoy'
+import { cleanNoteSlides } from '@/lib/report-notes'
 import { projectionSectionFor } from '@/lib/projections'
 import { getOnboardingTemplate, buildOnboardingContent, listingCardFrom, type ListingCard, type KV } from '@/lib/onboarding-report'
 import { buildSalesContent } from '@/lib/sales-deck'
@@ -1040,6 +1041,9 @@ export async function POST(req: NextRequest) {
     newBookings,
     calendar,
     yoy,
+    // OWNER NOTES SLIDES from the builder (lib/report-notes): plain text, trimmed and capped here;
+    // absent when none were written, so the deck draws nothing.
+    ...(cleanNoteSlides(body?.noteSlides).length ? { noteSlides: cleanNoteSlides(body?.noteSlides) } : {}),
     bigDates: {
       headline: 'The dates that matter, and how they are selling.',
       subtitle: 'Holidays and Miami event weekends in this report month and the next two — booked occupancy and rate on each.',

@@ -11,6 +11,8 @@ import { AUDIENCES, type Audience } from '@/lib/sales-audience'
 import { LibraryCompPicker } from '@/components/LibraryCompPicker'
 import { SalesCmaEditor } from '@/components/SalesCmaEditor'
 import { LeanHead, Pill, Tag, LeanTabs, LeanList, LeanRow, LeanEmpty, IconBtn, Tip } from '@/components/lean'
+import { NoteSlidesEditor, NoteSlidesPanel } from '@/components/report/NoteSlidesEditor'
+import { cleanNoteSlides, type NoteSlide } from '@/lib/report-notes'
 
 type StatementPick = {
   id: string; ownerId: string; ownerName: string; month: string; label: string
@@ -195,6 +197,10 @@ export function ReportsDesk({ scope = 'owners' }: { scope?: 'owners' | 'sales' }
     return () => window.removeEventListener('sales:start-from', on)
   }, [salesOnly])
   const [cmaFor, setCmaFor] = useState<ReportRow | null>(null)
+  // OWNER NOTES SLIDES (Jon, 2026-12-16): written on the New report form for a review, or later from
+  // the Owner notes button on a review's row. Stored on the report's content.noteSlides.
+  const [noteSlides, setNoteSlides] = useState<NoteSlide[]>([])
+  const [notesFor, setNotesFor] = useState<ReportRow | null>(null)
   const [ownerName, setOwnerName] = useState('')
   /** Who is presenting the sales deck. Seeds the contact card; the photo is added on the slide. */
   const [presenter, setPresenter] = useState('')
@@ -444,6 +450,7 @@ export function ReportsDesk({ scope = 'owners' }: { scope?: 'owners' | 'sales' }
           // document types, so nothing it holds may ride along with them.
           pacingUrl: kind === 'review' && pacing ? pacing.url : undefined,
           statementIds: kind === 'review' && stmtPicked.length ? stmtPicked : undefined,
+          noteSlides: kind === 'review' && cleanNoteSlides(noteSlides).length ? cleanNoteSlides(noteSlides) : undefined,
           heroImageUrl: heroImg ? heroImg.url : undefined,
           brand: kind === 'sales' && brand ? brand : undefined,
         }),
@@ -1023,6 +1030,15 @@ export function ReportsDesk({ scope = 'owners' }: { scope?: 'owners' | 'sales' }
                 </div>
               </div>
             )}
+            {/* OWNER NOTES SLIDES (2026-12-16) — optional pages after the snapshot. */}
+            {kind === 'review' && (
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-muted font-semibold mb-2" title="Optional plain-text slides for the owner, shown right after the snapshot. Editable later from the Owner notes button on the report, or in place on the deck.">
+                  Owner notes slides {noteSlides.length ? '· ' + noteSlides.length : ''}
+                </p>
+                <NoteSlidesEditor value={noteSlides} onChange={setNoteSlides} />
+              </div>
+            )}
             <div>
               <p className="text-[11px] uppercase tracking-wider text-muted font-semibold mb-2" title="Performance vs Plan appears automatically when the property has a stored budget. A PriceLabs pacing PDF adds Pacing vs Market; a hero photo becomes the cover.">Optional attachments</p>
               <div className="flex flex-wrap items-center gap-2">
@@ -1078,6 +1094,7 @@ export function ReportsDesk({ scope = 'owners' }: { scope?: 'owners' | 'sales' }
           </label>
         ) : undefined} />}
       {cmaFor && <SalesCmaEditor report={cmaFor} onClose={() => setCmaFor(null)} />}
+      {notesFor && <NoteSlidesPanel report={notesFor} onClose={() => setNotesFor(null)} />}
       {listErr && (
         <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 flex items-center gap-3 flex-wrap">
           <p className="text-[13px] text-rose-800 flex-1 min-w-[12rem]">{listErr}</p>
@@ -1132,6 +1149,12 @@ export function ReportsDesk({ scope = 'owners' }: { scope?: 'owners' | 'sales' }
                     onClick={() => setStatus(r, sent ? 'draft' : 'sent')}>
                     <Send size={14} />
                   </IconBtn>
+                  {rk === 'review' && (
+                    <button type="button" onClick={() => setNotesFor(notesFor && notesFor.id === r.id ? null : r)} title="Plain-text slides for the owner after the snapshot: Highlights, What we fixed, Plan for the season…"
+                      className={'shrink-0 inline-flex items-center gap-1 rounded-lg border px-2 h-8 text-[12px] font-semibold ' + (notesFor && notesFor.id === r.id ? 'border-ink bg-ink text-white' : 'border-line bg-white text-ink hover:bg-app')}>
+                      Owner notes
+                    </button>
+                  )}
                   {rk === 'sales' && (
                     <>
                       <button type="button" onClick={() => setCmaFor(cmaFor && cmaFor.id === r.id ? null : r)} title="Floor plans, comps, partner program and second-option pages"

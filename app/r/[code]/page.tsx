@@ -12,6 +12,7 @@ import { reportGallery } from '@/lib/report-gallery'
 import { reportByListingForEngine } from '@/lib/report-listings-v2'
 import { reportRecommendations } from '@/lib/report-recommendations'
 import { reportDelta } from '@/lib/report-delta'
+import { reportBuildingSplit } from '@/lib/report-buildings'
 import { picsAsUrls } from '@/lib/pic-url'
 // SPLIT, SO A MAGAZINE READER NEVER DOWNLOADS THE DECK EDITOR (2026-11-11 performance pass). Both are
 // client components; importing them statically put ReportView (the whole keynote and its editor, about
@@ -99,13 +100,17 @@ export default async function PublicReportPage({ params, searchParams }: { param
   const docKind = String((rep.content as any)?.meta?.kind || '')
   const isDeckDoc = docKind === 'onboarding' || docKind === 'sales'
   const isReview = !isDeckDoc && docKind !== 'projection'
-  const [gallery, listingTable, recs, delta] = await Promise.all([
+  // SPLIT BY BUILDING (Jon, 2026-12-16): a review whose units span two or more buildings also gets
+  // each building's months on the books and year over year (lib/report-buildings). Null — and no
+  // extra read — for a single-building review. A failure costs those slides, never the report.
+  const [gallery, listingTable, recs, delta, buildingSplit] = await Promise.all([
     reportGallery(rep).catch(() => [] as string[]),
     isReview ? reportByListingForEngine(rep).catch(() => null) : Promise.resolve(null),
     !isDeckDoc ? reportRecommendations(rep).catch(() => null) : Promise.resolve(null),
     isReview ? reportDelta(rep).catch(() => null) : Promise.resolve(null),
+    isReview ? reportBuildingSplit(rep).catch(() => null) : Promise.resolve(null),
   ])
-  const view = <ReportView initial={rep} canEdit={!!user || unlocked} isTeam={!!user} gallery={gallery} listingTable={listingTable} recs={recs} delta={delta} />
+  const view = <ReportView initial={rep} canEdit={!!user || unlocked} isTeam={!!user} gallery={gallery} listingTable={listingTable} recs={recs} delta={delta} buildingSplit={buildingSplit} />
   if (docKind !== 'sales') return view
   // One control for the deck's four presentations, the same one the magazine carries (components/DeckViewSwitch).
   return (
