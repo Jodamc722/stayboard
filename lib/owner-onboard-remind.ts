@@ -13,6 +13,7 @@
 //   · Never two reminders to the same owner within two days, whatever they are about.
 //   · After the third goes unanswered, the team is told once, so someone can call. The reminders carry on.
 //   · No reminders when the link is archived, paused, already live, or the owner was never invited by email.
+//     Live with the paperwork step still open is the exception: the W-9 and bank-details reminder only (Jon, 2026-12-16).
 //   · THE INTRO CALL, EVERY WEEKDAY (Jon, 2026-12-14: "1 sent per day until the initial call is made"): once the
 //     welcome has gone, the main owner gets one reminder a day (the 10am weekday run) to finish the home details and
 //     book the 15-minute intro call, until the call is on the books or the team marks it done. It takes the place of
@@ -81,7 +82,13 @@ export function remindState(r: OORecord, now = Date.now(), opts: { introCallOn?:
   if (r.archived) return off('This link is archived.')
   if (r.remind?.paused) return off('Reminders are paused for this owner.')
   // a paperwork-only owner is usually live already: the W-9 and ACH are still owed, so the reminders go on
-  if (!r.custom?.paperworkOnly && r.steps?.find(s => s.key === 'live')?.status === 'done') return off('The home is live.')
+  // LIVE, PAPERWORK STILL OWED (Jon, 2026-12-16: "Yes, if we still need W-9 and ACH, set those reminders up. Keep those
+  // going, but you can still mark it live"). A home marked live (by hand, or by the two-week rule in
+  // lib/owner-onboard-autolive) whose paperwork step is not done keeps the W-9 and bank-details reminder, and only that:
+  // no intro-call, portal set-up or onboarding-call email. Paperwork step done (or nothing missing) → nothing.
+  const liveDone = !r.custom?.paperworkOnly && r.steps?.find(s => s.key === 'live')?.status === 'done'
+  if (liveDone && r.steps?.find(s => s.key === 'paperwork')?.status === 'done') return off('The home is live.')
+  if (liveDone && !ownerTask(r)) return off('The home is live.')
   const log: RemindLog[] = r.remind?.log || []
   const plans: RemindPlan[] = [], escalate: RemindState['escalate'] = []
   const task = ownerTask(r)
@@ -89,7 +96,7 @@ export function remindState(r: OORecord, now = Date.now(), opts: { introCallOn?:
   for (const a of onePerEmail(accts(r))) {
     if (!a.email) continue
     const mine0 = log.filter(l => l.owner === a.id)
-    if (a.id === 'p' && opts.introCallOn !== false && introCallOwed(r as any)) {
+    if (!liveDone && a.id === 'p' && opts.introCallOn !== false && introCallOwed(r as any)) {
       const calls = mine0.filter(l => l.kind === 'call').sort((x, y) => t(x.at) - t(y.at))
       const since = calls.length ? t(calls[calls.length - 1].at) : t(r.intro?.at)
       const dueAt = since + CALL_GAP_MS
@@ -100,11 +107,12 @@ export function remindState(r: OORecord, now = Date.now(), opts: { introCallOn?:
     }
     const started = !!a.auth?.pass
     if (!started && !a.auth?.invitedAt) continue                      // never invited by email: nothing to remind about
-    const kind: RemindKind | null = started ? task : 'start'
+    // live: the paperwork reminder even to an owner with no password yet (its button is their set-up link), never 'start'
+    const kind: RemindKind | null = liveDone ? task : started ? task : 'start'
     if (!kind) continue
     const mine = log.filter(l => l.owner === a.id)
     const sent = mine.filter(l => l.kind === kind).sort((x, y) => t(x.at) - t(y.at))
-    const anchor = kind === 'start' ? t(a.auth?.invitedAt) : kind === 'order' ? Math.max(t(r.order?.sentAt), t(a.auth?.lastSeenAt)) : Math.max(t(a.auth?.lastSeenAt), t(a.auth?.activatedAt))
+    const anchor = kind === 'start' ? t(a.auth?.invitedAt) : kind === 'order' ? Math.max(t(r.order?.sentAt), t(a.auth?.lastSeenAt)) : !started ? t(a.auth?.invitedAt) : Math.max(t(a.auth?.lastSeenAt), t(a.auth?.activatedAt))
     if (!anchor) continue
     // three sent and still nothing: the team hears about it once. The owner keeps being reminded.
     if (sent.length >= 3 && now - t(sent[2].at) >= ESCALATE_AFTER_DAYS * DAY && !mine.some(l => l.kind === 'escalate' && l.about === kind)) escalate.push({ owner: a.id, name: a.name, kind })

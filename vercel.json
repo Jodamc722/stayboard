@@ -294,7 +294,7 @@
     },
     {
       "path": "/api/cron/owner-onboarding-reminders",
-      "schedule": "7 14,15 * * 1-5"
+      "schedule": "7 14,15 * * *"
     },
     {
       "path": "/api/cron/owner-arrivals",
