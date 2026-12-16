@@ -148,3 +148,37 @@ export function buildingMap(rows: { id?: string | null; building?: string | null
   for (const r of rows || []) if (r && r.id) m[String(r.id)] = buildingOf(r)
   return m
 }
+
+// ---------- ONE SOURCE OF TRUTH (design audit, Jon approved 2026-12-16) ----------
+// The Oct draft printed "$24K gross" on the cover, $17.8K / 55% on the snapshot and $20K / 61% on
+// the per-unit table: the first two were frozen at generation from one pass over the scope, the
+// table was recomputed live on every view from another. Now the generator freezes the per-unit
+// rows (content.unitTable) and the snapshot, the cover and every total are derived FROM THOSE ROWS,
+// so cover = snapshot = table total by construction. These two helpers are that derivation; the
+// test asserts the equality.
+
+/** The snapshot's raw metrics (content.snapshot.metrics) from the frozen unit rows' total. */
+export function snapshotMetricsOf(f: SplitFig): { accomNum: number; accomGrossNum: number; cleaningNum: number; feeNum: number; occNights: number; availNights: number; reservations: number; units: number; occPct: number } {
+  return {
+    accomNum: f.accomNum, accomGrossNum: f.accomGrossNum, cleaningNum: f.cleaningNum, feeNum: f.feeNum || 0,
+    occNights: f.occNights, availNights: f.availNights, reservations: f.reservations, units: f.units, occPct: f.occPct,
+  }
+}
+
+/** A lib/owner-report MetricSet rebuilt from the unit rows' total, so the headline sentence, the AI
+ *  prompt and the snapshot cards all quote the numbers the table adds up to. Owner/excluded night
+ *  counts are carried over from the whole-scope pass (they are footnotes, not totals). */
+export function metricSetFromFig(f: SplitFig, base?: { ownerNights?: number; excludedNights?: number } | null) {
+  const gross = f.accomGrossNum + f.cleaningNum
+  return {
+    accomRevenue: f.accomNum, grossRevenue: gross, accomGrossRevenue: f.accomGrossNum, cleaningRevenue: f.cleaningNum,
+    channelFees: f.feeNum || 0, occupiedNights: f.occNights, availableNights: f.availNights, occupancyPct: f.occPct,
+    adr: f.occNights > 0 ? Math.round(f.accomNum / f.occNights) : 0,
+    grossAdr: f.occNights > 0 ? Math.round(gross / f.occNights) : 0,
+    revpar: f.availNights > 0 ? Math.round(f.accomNum / f.availNights) : 0,
+    grossRevpar: f.availNights > 0 ? Math.round(gross / f.availNights) : 0,
+    reservations: f.reservations,
+    ownerNights: (base && base.ownerNights) || 0,
+    excludedNights: (base && base.excludedNights) || 0,
+  }
+}

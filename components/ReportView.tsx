@@ -12,7 +12,8 @@ import { createPortal } from 'react-dom'
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Pencil, Save, Loader2, Eye, EyeOff, X, Plus, Link as LinkIcon, Check, Paperclip, Image as ImageIcon, Download, UploadCloud, Sparkles, Star, Play, ChevronLeft, ChevronRight, Lock, RefreshCw, CalendarCheck, Wrench, TrendingUp, Camera, BookOpen, MessagesSquare } from 'lucide-react'
 import { type Basis, BASES, BASIS_SHORT, BASIS_LABEL, BASIS_NOTE, basisTriple, isBasis } from '@/lib/basis'
-import { groupByBuilding, statementByBuilding, buildingMap } from '@/lib/report-by-building'
+import { groupByBuilding, statementByBuilding, buildingMap, sumFig, snapshotMetricsOf } from '@/lib/report-by-building'
+import { periodStamp, periodOpen, snapshotHeadline, buildingsHeadline, unitsHeadline, aheadHeadline, yoyBuildingsHeadline, lateBookingNote, bookWindowOf, futureMonths } from '@/lib/report-headlines'
 import { noteBlocks, newNoteSlide, NOTE_PRESETS } from '@/lib/report-notes'
 import { paceTier, paceStatus, paceThresholds, PACE_TONE } from '@/lib/pacing'
 import { SAMPLE_STATEMENT, statementHasRows, statementIsHouseSample, STATEMENT_ALSO } from '@/lib/statement-sample'
@@ -1447,7 +1448,7 @@ const PITCH_SEEDS: string[] = Object.keys(PITCH_DEFAULTS)
 /** The slides the Short switch puts away. Named once, so the switch and the test agree. */
 const SHORT_HIDDEN: string[] = shortOmit()
 
-export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, recs, delta, buildingSplit }: { initial: Any; canEdit: boolean; isTeam?: boolean; gallery?: string[]; listingTable?: Any; recs?: Any; delta?: Any; buildingSplit?: Any }) {
+export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: listingTableIn, recs, delta, buildingSplit }: { initial: Any; canEdit: boolean; isTeam?: boolean; gallery?: string[]; listingTable?: Any; recs?: Any; delta?: Any; buildingSplit?: Any }) {
   const [c, setC] = useState<Any>(initial.content || {})
   // Marks every in-slide scroll area that has more below it (see .onb-scroll[data-more] above).
   useEffect(() => {
@@ -1628,6 +1629,20 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
   })
   // Listings blocked/off-market for the period — dropped from revenue AND the occupancy denominator.
   const excluded: string[] = Array.isArray(c.excludeListings) ? c.excludeListings : []
+  // ONE SOURCE OF TRUTH ON THE PAGE (design audit, Jon approved 2026-12-16). The per-unit table is
+  // the dataset: for a review generated since then it is the frozen content.unitTable, for an older
+  // one the live read. Its rows (less any unit excluded on the report) ARE the figures — the total
+  // row, the snapshot cards, the cover numbers and the by-building split are all sums of these rows
+  // (lib/report-by-building), so no two slides can show different numbers for the same thing.
+  const listingTable: Any = (() => {
+    const lt: Any = listingTableIn
+    if (!lt || !Array.isArray(lt.rows) || !lt.rows.length) return lt || null
+    const rows = (lt.rows as Any[]).filter((r: Any) => excluded.indexOf(String(r.id)) < 0)
+    if (!rows.length) return null
+    const f = sumFig(rows)
+    return { ...lt, rows, totals: { ...snapshotMetricsOf(f), occPct: f.occPct, reservations: f.reservations, units: rows.length } }
+  })()
+  const frozenNumbers = !!(c.unitTable && Array.isArray((c.unitTable as Any).rows))
   const toggleExclude = (id: string) => mutate((d: Any) => { d.excludeListings = Array.isArray(d.excludeListings) ? d.excludeListings : []; const i = d.excludeListings.indexOf(id); if (i >= 0) d.excludeListings.splice(i, 1); else d.excludeListings.push(id) })
   const [fltBld, setFltBld] = useState('')
   const [fltBr, setFltBr] = useState('')
@@ -1733,7 +1748,8 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
       const m = c.meta || {}
       // Refresh snapshot metrics whenever the exclusion set changes (occupancy/availability depend on it),
       // or when the report predates the 3-basis model and has no raw numbers yet.
-      if ((!hasBasisRaw(c.snapshot?.metrics) || exKey) && m.periodStart && m.periodEnd) {
+      // A frozen review never re-reads its snapshot live: its numbers are the stored unit table.
+      if (!c.unitTable && (!hasBasisRaw(c.snapshot?.metrics) || exKey) && m.periodStart && m.periodEnd) {
         try {
           const r = await fetch('/api/reports/snapshot-range?id=' + encodeURIComponent(initial.id) + '&from=' + m.periodStart + '&to=' + m.periodEnd + exQ)
           const d = await r.json()
@@ -2743,7 +2759,18 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
 
   const meta = c.meta || {}
   const hero = c.hero || {}
-  const snap = c.snapshot || {}
+  const snap = listingTable
+    ? { ...(c.snapshot || {}), metrics: { ...(((c.snapshot || {}) as Any).metrics || {}), ...snapshotMetricsOf(sumFig(listingTable.rows)) } }
+    : (c.snapshot || {})
+  // THE AS-OF STAMP ON EVERY SLIDE (2026-12-16): "Month to date through Oct 26, 2026" while the
+  // period is still open, "Final · as of …" once it has closed. A frozen review is as of its own
+  // generation date; an older one reads its table live, so it is as of today.
+  const todayEt = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+  const stampAsOf = frozenNumbers ? String((c.unitTable as Any).asOf || (c.meta || {}).asOf || '') : (listingTable ? todayEt : String((c.meta || {}).asOf || ''))
+  const stampP = { periodStart: String((c.meta || {}).periodStart || initial.period_start || ''), periodEnd: String((c.meta || {}).periodEnd || initial.period_end || ''), asOf: stampAsOf }
+  const asOfStamp = periodStamp(stampP)
+  const periodToDate = periodOpen(stampP)
+  const denomNotes: string[] = frozenNumbers && Array.isArray((c.unitTable as Any).notes) ? ((c.unitTable as Any).notes as Any[]).map(String) : []
   const plan = c.plan
   const ahead = c.ahead || {}
   // THE NEXT SEASON SECTION BELONGS TO THE PROJECTION REPORT, NOT THE OWNER REVIEW (Jon,
@@ -8910,7 +8937,8 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
 
           // The one line of furniture on every slide: who this is for, and where you are in it.
           const periodLabel = String(hero.dateLabel || meta.period || '').trim()
-          const footLeft = [String(hero.title || ''), periodLabel].filter(Boolean).join(' · ')
+          // …and the one as-of stamp, on every slide (2026-12-16): month to date while the period is open.
+          const footLeft = [String(hero.title || ''), periodLabel, asOfStamp].filter(Boolean).join(' · ')
 
           /** THE FRAME. Header, margins, footer — identical on every slide, set once. */
           // EVERYTHING ON THE DECK IS EDITABLE (Jon, 2026-09-29: "make it all editable for the owner
@@ -9120,6 +9148,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
                     <div style={{ pointerEvents: 'auto' }}>
                       <p style={{ fontSize: 9.5, fontWeight: 600, letterSpacing: '0.2em', textTransform: 'uppercase', color: 'rgba(255,255,255,0.62)', margin: '0 0 18px' }}>
                         <Ed v={hero.dateLabel || 'OWNER REVIEW'} set={v => patch('hero.dateLabel', v)} edit={edit} />
+                        {asOfStamp ? <span style={{ display: 'block', marginTop: 8, letterSpacing: '0.12em', opacity: 0.85 }}>{O('cover_stamp', asOfStamp)}</span> : null}
                       </p>
                       <h1 style={{ fontFamily: SERIF, fontWeight: 400, fontSize: 66, lineHeight: 1.02, letterSpacing: '-0.028em', color: '#fff', margin: 0, maxWidth: '13ch' }}>
                         <Ed v={hero.title || ''} set={v => patch('hero.title', v)} edit={edit} />
@@ -9218,6 +9247,19 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
                     <span style={{ fontSize: 12, color: tint(0.45) }}>Every figure here and on the cover follows the big number.</span>
                   </div>
                 )}
+                {/* LEAD WITH THE FINDING (2026-12-16): one sentence with the month's number in it. */}
+                {(() => {
+                  if (!hasBasisRaw(SM)) return null
+                  const rev = basisTriple(SM as Any, snapPrimary).revenue
+                  const y: Any = (c as Any).yoy
+                  const ps = String(stampP.periodStart).slice(0, 10), pe = String(stampP.periodEnd).slice(0, 10)
+                  const sameMonth = !!(y && ps.slice(8) === '01' && ps.slice(0, 7) === pe.slice(0, 7) && String(y.iso || '').slice(0, 7) === ps.slice(0, 7))
+                  const cmp: Any = sameMonth ? (y.live && y.pace ? y.pace : y.lastFinal) : null
+                  const mName = sameMonth ? String(y.label || '').replace(/\s+\d{4}$/, '') : ''
+                  const ly = cmp ? { revenue: basisTriple({ accomNum: cmp.accomNum || 0, accomGrossNum: cmp.accomGrossNum || 0, cleaningNum: cmp.cleaningNum || 0, feeNum: cmp.feeNum == null ? undefined : (cmp.feeNum || 0), occNights: cmp.occNights || 0, availNights: cmp.availNights || 0 }, snapPrimary).revenue, label: 'last ' + mName, pace: !!(y.live && y.pace) } : null
+                  const line = snapshotHeadline({ revenue: rev, occPct: Number(SM.occPct) || 0, units: Number(SM.units) || (listingTable ? listingTable.totals.units : 0), toDate: periodToDate, ly })
+                  return <p style={{ fontFamily: SERIF, fontSize: 24, lineHeight: 1.3, color: t.ink, margin: '0 0 26px', maxWidth: '46ch' }}>{O('hl_snapshot', line, true)}</p>
+                })()}
                 {lead ? (
                   <div className="flex items-center" style={{ gap: 56 }}>
                     <div style={{ width: 352, flexShrink: 0 }}>
@@ -9288,6 +9330,9 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
                     </div>
                   </div>
                 ) : null}
+                {denomNotes.length ? (
+                  <p style={{ fontSize: 11.5, lineHeight: 1.5, color: tint(0.45), margin: '18px 0 0', maxWidth: '100ch' }}>{O('snap_denom', denomNotes.join(' '), true)}</p>
+                ) : null}
                 <SlideNote k="snapshot" />
               </Frame>
             ) })
@@ -9325,6 +9370,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
                 <H2 w="24ch">
                   <Ed v={String(c.buildingsTitle || ('Building by building, and all ' + bGroups.overall.units + ' units together.'))} set={v => patch('buildingsTitle', v)} edit={edit} />
                 </H2>
+                <p style={{ fontSize: 16, lineHeight: 1.45, color: tint(0.72), margin: '10px 0 0', maxWidth: '80ch' }}>{O('hl_buildings', buildingsHeadline(bGroups.groups.map(g => ({ building: g.building, revenue: basisTriple(g.subtotal as Any, b).revenue, occPct: g.subtotal.occPct }))), true)}</p>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(' + Math.min(4, cells.length) + ', minmax(0,1fr))', columnGap: 26, rowGap: 22, marginTop: 26 }}>
                   {cells.map(x => {
                     const tr = basisTriple(x.f, b)
@@ -9452,6 +9498,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
                     <H2 w="20ch">
                       <Ed v={String(c.listingsTitle || ('All ' + listingTable.totals.units + ' units.'))} set={v => patch('listingsTitle', v)} edit={edit} />
                     </H2>
+                    <p style={{ fontSize: 16, lineHeight: 1.45, color: tint(0.72), margin: '10px 0 0', maxWidth: '80ch' }}>{O('hl_listings', unitsHeadline(best ? { label: String(best.unit ? 'Unit ' + best.unit : best.name || ''), revenue: revOf(best), occPct: Number(best.occPct) || 0 } : null, listingTable.totals.units), true)}</p>
                   </div>
                   <div className="flex items-center" style={{ gap: 14, flexShrink: 0 }}>
                     <p style={{ fontSize: 12.5, lineHeight: 1.5, color: tint(0.45), margin: 0, maxWidth: '30ch', textAlign: 'right' }}>
@@ -9529,6 +9576,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
                     <p key={x.key} style={{ fontSize: 14, fontWeight: 500, color: t.ink, margin: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{O('lt_tot_' + x.key, cell(listingTable.totals, x.key))}</p>
                   ))}
                 </div>
+                {denomNotes.length ? <p style={{ fontSize: 11, lineHeight: 1.45, color: tint(0.45), margin: '8px 0 0' }}>{O('lt_denom', denomNotes.join(' '), true)}</p> : null}
               </Frame>
             ) })
           }
@@ -10008,6 +10056,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
               <Frame note="yoyBuildings" nav="A year apart, by building" sec="Performance" subj={'By building · ' + BASIS_SHORT[b]} tone="light" n={n}>
                 <Tick />
                 <H2 w="26ch"><Ed v={String(c.yoyBuildingsTitle || 'A year apart, building by building.')} set={v => patch('yoyBuildingsTitle', v)} edit={edit} /></H2>
+                <p style={{ fontSize: 16, lineHeight: 1.45, color: tint(0.72), margin: '10px 0 0', maxWidth: '80ch' }}>{O('hl_yoyBuildings', yoyBuildingsHeadline((Y.rows as Any[]).map((r: Any) => { const cm = cmpOf(r); const tn = tri(r.now), tc = tri(cm); return { building: String(r.building), now: tn ? tn.revenue : 0, then: tc && cm ? tc.revenue : null } })), true)}</p>
                 <div style={{ marginTop: 24 }}>
                   <div style={{ display: 'grid', gridTemplateColumns: grid, gap: 16, paddingBottom: 9 }}>
                     {heads.map((h, i) => (
@@ -10151,7 +10200,12 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
             const ms = (ahead.months as Any[]) || []
             const stripRaw: Any[] = Array.isArray(ahead.strip) && ahead.strip.length ? (ahead.strip as Any[]) : ms
             const norm = (v: Any) => String(v || '').replace(/\s+\d{4}$/, '').trim().slice(0, 3).toLowerCase()
-            const strip: Any[] = stripRaw.slice(0, 6).map((x: Any) => {
+            // FROM THE NEXT FULL MONTH (design audit, 2026-12-16): the chart is about what is ahead,
+            // so a month that has closed or is half over is not on it (lib/report-headlines).
+            const aheadFrom = String((c.meta || {}).asOf || initial.as_of || '').slice(0, 10)
+            const lateNote = lateBookingNote(bookWindowOf(snap))
+            const fut = futureMonths(stripRaw, aheadFrom)
+            const strip: Any[] = (fut.length ? fut : stripRaw).slice(0, 6).map((x: Any) => {
               // The month's own record, when this report predates the fuller strip.
               const m = ms.find((y: Any) => (x.iso && y.iso ? String(y.iso) === String(x.iso) : false))
                 || ms.find((y: Any) => norm(y.label) === norm(x.month || x.label)) || {}
@@ -10195,7 +10249,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
                         <div key={i} style={{ paddingTop: 14, borderTop: '2px solid ' + (i === curIx ? t.accent : tint(0.14)) }}>
                           <Lbl ok={'ahead_' + (x.month || i) + '_l'}>{String(x.full || x.month || '')}</Lbl>
                           <div style={{ marginTop: 10 }}><Fig size={36} ok={'ahead_' + (x.month || i) + '_v'}>{Math.round(pct) + '%'}</Fig></div>
-                          <p style={{ fontSize: 12.5, color: tint(0.45), margin: '8px 0 0', fontVariantNumeric: 'tabular-nums' }}>{O('ahead_' + (x.month || i) + '_s', bits.length ? 'booked · ' + bits.join(' · ') : 'booked so far')}</p>
+                          <p style={{ fontSize: 12.5, color: tint(0.45), margin: '8px 0 0', fontVariantNumeric: 'tabular-nums' }}>{O('ahead_' + (x.month || i) + '_s', pct <= 0 ? lateNote : bits.length ? 'booked · ' + bits.join(' · ') : 'booked so far')}</p>
                         </div>
                       )
                     })}
@@ -10222,7 +10276,12 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
                         ] as [string, string][]) : []),
                       ]} style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', height: '100%' }}>
                         <Fig size={26} ok={'ahead_' + (x.month || i) + '_v'}>{Math.round(pct) + '%'}</Fig>
+                        {/* NOT A DEAD MONTH (2026-12-16): nothing booked yet means not sold yet. */}
+                        {pct <= 0 && !ovOf('ahead_' + (x.month || i) + '_v') ? (
+                          <span style={{ marginTop: 9, fontSize: 10.5, lineHeight: 1.35, color: tint(0.5), borderTop: '2px dashed ' + tint(0.22), paddingTop: 7 }}>{O('ahead_' + (x.month || i) + '_late', lateNote)}</span>
+                        ) : (
                         <span style={{ marginTop: 9, borderRadius: '4px 4px 0 0', background: i === curIx ? t.accent : tint(0.22), height: Math.max(4, ((ovOf('ahead_' + (x.month || i) + '_v') ? (parseFloat(ovOf('ahead_' + (x.month || i) + '_v')) || 0) : pct) / 100) * 142) }} />
+                        )}
                         <span style={{ fontSize: 9.5, fontWeight: 600, letterSpacing: '0.16em', textTransform: 'uppercase', color: tint(0.45), marginTop: 12 }}>{O('ahead_' + (x.month || i) + '_m', String(x.month || ''))}</span>
                         {/* The rate used to print here AND in the hover card. One of them had to go,
                             and the hover is the one that can hold the whole row. */}
@@ -10270,6 +10329,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
               <Frame note="aheadBuildings" nav="On the books by building" sec="Ahead" subj={'By building · ' + BASIS_SHORT[ab]} tone="tint" n={n}>
                 <Tick />
                 <H2 w="26ch"><Ed v={String(c.aheadBuildingsTitle || 'On the books, building by building.')} set={v => patch('aheadBuildingsTitle', v)} edit={edit} /></H2>
+                <p style={{ fontSize: 16, lineHeight: 1.45, color: tint(0.72), margin: '10px 0 0', maxWidth: '80ch' }}>{O('hl_aheadBuildings', months.length ? aheadHeadline(String(months[0].label || ''), Number(((A.combined || [])[0] || {}).occPct) || 0, (A.rows as Any[]).map((r: Any) => ({ building: String(r.building), occPct: Number(((r.months || [])[0] || {}).occPct) || 0 }))) : '', true)}</p>
                 <div style={{ marginTop: 24 }}>
                   <div style={{ display: 'grid', gridTemplateColumns: grid, gap: 18, paddingBottom: 9 }}>
                     <span />
@@ -11066,6 +11126,8 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable, re
           <div className="pt-16 sm:pt-24">
             <SectionPhoto src={photoFor('snapshot')} t={t} />
             <Eyebrow>SNAPSHOT</Eyebrow>
+            {asOfStamp ? <p className="mt-1 text-[12px] font-semibold uppercase tracking-wider" style={{ color: periodToDate ? t.accent : t.muted }}>{asOfStamp}</p> : null}
+            {denomNotes.length ? <p className="mt-1 text-[12px]" style={{ color: t.muted }}>{denomNotes.join(' ')}</p> : null}
             <h2 className="mt-1.5 text-3xl font-extrabold tracking-tight">
               <Ed v={snap.headline || ''} set={v => patch('snapshot.headline', v)} edit={edit} multiline />
             </h2>

@@ -221,6 +221,13 @@ export type ReportContent = {
    *  "What we fixed", "Plan for the season"… — drawn straight after the snapshot. Shape and
    *  cleaning rules in lib/report-notes. Stored here, on the content JSON, so no migration. */
   noteSlides?: import('./report-notes').NoteSlide[]
+  /** THE FROZEN PER-UNIT TABLE (2026-12-16): the dataset every figure on the review is computed from,
+   *  stored at generation (lib/report-dataset) so the cover, snapshot and table never disagree.
+   *  `notes` are the denominator footnotes (combined listings, units left out). Absent on reviews
+   *  generated before it existed — those still read the table live. */
+  unitTable?: import('./report-listings').ListingTable & { notes?: string[]; asOf?: string; engine?: number }
+  /** Per-building on-the-books and YoY, frozen with the table (lib/report-buildings). Null = one building. */
+  buildingSplit?: import('./report-buildings').BuildingSplit | null
   // Legacy (pre-basis) flag; superseded by `basis` above. Kept so old reports still parse.
   showGross?: boolean
   omit: string[]

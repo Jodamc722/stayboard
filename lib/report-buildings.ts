@@ -23,7 +23,7 @@ export type BuildingSplit = {
   buildings: string[]
   /** listing id → building, for the statement split and anything else keyed by unit. */
   buildingOfId: Record<string, string>
-  /** On the books for the report's month and the two after it, per building and combined. */
+  /** On the books for the three full months after the as-of date, per building and combined. */
   ahead: { asOf: string; months: { iso: string; label: string }[]; rows: { building: string; units: number; months: AheadFig[] }[]; combined: AheadFig[] } | null
   /** The year-over-year comparison per building. Null when the report has no year-over-year slide. */
   yoy: {
@@ -60,6 +60,14 @@ export async function reportBuildingSplit(report: any): Promise<BuildingSplit | 
     .map((x: any) => String(x || '')).filter(Boolean).filter((x: string) => exclude.indexOf(x) < 0)
   if (ids.length < 2) return null
   const { listings } = await resolveScope(ids, [])
+  const asOf = String(report?.as_of || content?.meta?.asOf || '').slice(0, 10)
+  const periodStart = String(report?.period_start || content?.meta?.periodStart || '').slice(0, 10)
+  return buildingSplitFor(listings, eng, asOf, periodStart, !!content.yoy)
+}
+
+/** The per-building parts for a set of units. Called by the generator on the frozen dataset (and
+ *  stored as content.buildingSplit), and at render for reviews generated before that existed. */
+export async function buildingSplitFor(listings: ReportListing[], eng: number, asOf: string, periodStart: string, withYoy: boolean): Promise<BuildingSplit | null> {
   const byB: Record<string, ReportListing[]> = {}
   for (const l of listings) (byB[buildingOf(l)] = byB[buildingOf(l)] || []).push(l)
   const buildings = Object.keys(byB).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
@@ -68,15 +76,13 @@ export async function reportBuildingSplit(report: any): Promise<BuildingSplit | 
   for (const l of listings) buildingOfId[l.id] = buildingOf(l)
   const calcFor = (ls: ReportListing[]): CalcOpts => ({ engine: eng, listings: ls })
 
-  const asOf = String(report?.as_of || content?.meta?.asOf || '').slice(0, 10)
-  const periodStart = String(report?.period_start || content?.meta?.periodStart || '').slice(0, 10)
-
   // ---- on the books: the as-of month and the two after it, one read for every building ----
   const aheadPart = async (): Promise<BuildingSplit['ahead']> => {
     if (!isDay(asOf)) return null
     const first = monthStart(asOf)
-    const months = [0, 1, 2].map(k => shiftMonth(first, k))
-    const resv = await pullReservations(listings.map(l => l.id), first, shiftMonth(first, 3))
+    // From the first FULL month after the as-of date (design audit, 2026-12-16: no past months).
+    const months = [1, 2, 3].map(k => shiftMonth(first, k))
+    const resv = await pullReservations(listings.map(l => l.id), months[0], shiftMonth(first, 4))
     const rows = buildings.map(b => {
       const ls = byB[b]
       const want = new Set(ls.map(l => l.id))
@@ -89,7 +95,7 @@ export async function reportBuildingSplit(report: any): Promise<BuildingSplit | 
 
   // ---- a year apart, per building — only when the report carries the slide at all ----
   const yoyPart = async (): Promise<BuildingSplit['yoy']> => {
-    if (!content.yoy || !isDay(asOf) || !isDay(periodStart)) return null
+    if (!withYoy || !isDay(asOf) || !isDay(periodStart)) return null
     const each = await Promise.all(buildings.map(b => yoySection(byB[b], periodStart, asOf, calcFor(byB[b])).catch(() => null)))
     const rows: NonNullable<BuildingSplit['yoy']>['rows'] = []
     let label = '', lyLabel = '', live = false

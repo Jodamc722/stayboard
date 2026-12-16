@@ -103,12 +103,18 @@ export default async function PublicReportPage({ params, searchParams }: { param
   // SPLIT BY BUILDING (Jon, 2026-12-16): a review whose units span two or more buildings also gets
   // each building's months on the books and year over year (lib/report-buildings). Null — and no
   // extra read — for a single-building review. A failure costs those slides, never the report.
+  // ONE SOURCE OF TRUTH (2026-12-16): a review generated since then carries its own frozen per-unit
+  // table and per-building parts (content.unitTable / content.buildingSplit), and those are what
+  // every slide reads — nothing is recomputed on view. Older reviews still read them live.
+  const ct: any = rep.content || {}
+  const frozenTable = isReview && ct.unitTable && Array.isArray(ct.unitTable.rows) ? ct.unitTable : null
+  const frozenSplit = isReview && frozenTable && Object.prototype.hasOwnProperty.call(ct, 'buildingSplit')
   const [gallery, listingTable, recs, delta, buildingSplit] = await Promise.all([
     reportGallery(rep).catch(() => [] as string[]),
-    isReview ? reportByListingForEngine(rep).catch(() => null) : Promise.resolve(null),
+    isReview ? (frozenTable ? Promise.resolve(frozenTable) : reportByListingForEngine(rep).catch(() => null)) : Promise.resolve(null),
     !isDeckDoc ? reportRecommendations(rep).catch(() => null) : Promise.resolve(null),
     isReview ? reportDelta(rep).catch(() => null) : Promise.resolve(null),
-    isReview ? reportBuildingSplit(rep).catch(() => null) : Promise.resolve(null),
+    isReview ? (frozenSplit ? Promise.resolve(ct.buildingSplit || null) : reportBuildingSplit(rep).catch(() => null)) : Promise.resolve(null),
   ])
   const view = <ReportView initial={rep} canEdit={!!user || unlocked} isTeam={!!user} gallery={gallery} listingTable={listingTable} recs={recs} delta={delta} buildingSplit={buildingSplit} />
   if (docKind !== 'sales') return view
