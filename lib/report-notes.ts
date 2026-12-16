@@ -102,3 +102,25 @@ export function newNoteSlide(existing: { id: string }[], title = ''): NoteSlide 
   while (ids['n' + i]) i++
   return { id: 'n' + i, title, body: '' }
 }
+
+/**
+ * NOTES ARE NEVER WIPED BY AN OLDER COPY (review 2026-12-16). The Owner notes panel on /reports
+ * saves noteSlides on their own; a deck that was already open still holds the content it loaded
+ * and, on its next save, would put the old notes back. Every write that changes the notes stamps
+ * content.noteSlidesAt (ISO time); the PUT route keeps the stored notes whenever the incoming
+ * content carries an older stamp (or none) than what is stored. Returns the content to write.
+ */
+export function keepNewerNotes<T extends Record<string, any>>(stored: Record<string, any> | null | undefined, incoming: T): T {
+  const sAt = String((stored && stored.noteSlidesAt) || '')
+  const iAt = String((incoming && incoming.noteSlidesAt) || '')
+  if (!sAt || sAt <= iAt) return incoming
+  return { ...incoming, noteSlides: stored ? stored.noteSlides : undefined, noteSlidesAt: sAt }
+}
+
+/** The content to send from an editor: stamped with noteSlidesAt when its notes differ from the
+ *  notes it last saw (`baseline`, JSON), unchanged otherwise. */
+export function stampNotes<T extends Record<string, any>>(content: T, baseline: string, now: string): { content: T; baseline: string } {
+  const cur = JSON.stringify((content && content.noteSlides) || [])
+  if (cur === baseline) return { content, baseline }
+  return { content: { ...content, noteSlidesAt: now }, baseline: cur }
+}

@@ -8,6 +8,7 @@ import { hasEditCookie } from '@/lib/edit-access'
 import { requireReportLevel } from '@/lib/garden/access'
 import { makeCode } from '@/lib/owner-report'
 import { pageRows } from '@/lib/db-page'
+import { keepNewerNotes } from '@/lib/report-notes'
 
 export const dynamic = 'force-dynamic'
 
@@ -81,7 +82,14 @@ export async function PUT(req: NextRequest) {
   if (!(await canEdit())) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 })
   const patch: Record<string, any> = { updated_at: new Date().toISOString() }
-  if (body.content && typeof body.content === 'object') patch.content = body.content
+  if (body.content && typeof body.content === 'object') {
+    patch.content = body.content
+    // OWNER NOTES ARE NEVER WIPED BY AN OLDER COPY (review 2026-12-16): an open deck saving the
+    // content it loaded keeps notes saved since from the /reports panel (lib/report-notes).
+    const { data: cur } = await supabaseAdmin().from('owner_reports').select('content').eq('id', id).limit(1)
+    const stored: any = ((cur || [])[0] as any)?.content
+    if (stored && typeof stored === 'object') patch.content = keepNewerNotes(stored, body.content)
+  }
   if (body.title != null) patch.title = str(body.title).slice(0, 160)
   if (body.theme != null) patch.theme = str(body.theme).slice(0, 40)
   if (body.status != null) patch.status = str(body.status).slice(0, 40)

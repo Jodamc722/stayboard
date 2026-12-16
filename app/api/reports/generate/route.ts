@@ -732,7 +732,7 @@ export async function POST(req: NextRequest) {
   // ---- period metrics ----
   // Every review generated from here on is computed under the current engine, and says so on
   // itself (meta.engine) so later recomputes on this report keep using it — see lib/owner-report.
-  const calc: CalcOpts = { engine: REPORT_ENGINE, listings }
+  const calc: CalcOpts = { engine: REPORT_ENGINE, listings, combos: ds.combos }
   const resv = ds.resv
   // The headline numbers ARE the per-unit table's total (lib/report-by-building), so the cover,
   // the snapshot and the table cannot disagree. The whole-scope pass is kept only for its owner /
@@ -784,7 +784,7 @@ export async function POST(req: NextRequest) {
   }
   // Per building, frozen with everything else (null for a single-building review).
   const splitSafe = async (withYoy: boolean) => {
-    try { return await buildingSplitFor(listings, REPORT_ENGINE, asOf, periodStart, withYoy) } catch { return null }
+    try { return await buildingSplitFor(listings, REPORT_ENGINE, asOf, periodStart, withYoy, ds.combos) } catch { return null }
   }
   const [ytd, mAhead, reviews, tasks, pacingSection, statementSection, newBookings, calendar, yoy, splitWithYoy] = await Promise.all([
     ytdStats(ids, asOf, units, calc),
@@ -1064,7 +1064,7 @@ export async function POST(req: NextRequest) {
     yoy,
     // OWNER NOTES SLIDES from the builder (lib/report-notes): plain text, trimmed and capped here;
     // absent when none were written, so the deck draws nothing.
-    ...(cleanNoteSlides(body?.noteSlides).length ? { noteSlides: cleanNoteSlides(body?.noteSlides) } : {}),
+    ...(cleanNoteSlides(body?.noteSlides).length ? { noteSlides: cleanNoteSlides(body?.noteSlides), noteSlidesAt: new Date().toISOString() } : {}),
     // THE FROZEN FIGURES (2026-12-16): the per-unit table and the per-building parts, as of `asOf`.
     // /r/[code] reads these instead of recomputing, so every slide shows the same dataset.
     unitTable: { ...unitTable, asOf, engine: REPORT_ENGINE },

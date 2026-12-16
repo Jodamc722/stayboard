@@ -28,6 +28,7 @@ import {
 } from '@/lib/owner-report'
 import { buildStatementSection } from '@/lib/statement-section'
 import { yoySection } from '@/lib/report-yoy'
+import { freezeReview } from '@/lib/report-dataset'
 import { basisTriple, isBasis, BASIS_NOTE, type Basis } from '@/lib/basis'
 import { paceStatus } from '@/lib/pacing'
 import { hasEditCookie } from '@/lib/edit-access'
@@ -111,6 +112,19 @@ export async function POST(req: NextRequest) {
   const calc: CalcOpts | undefined = eng >= 2 ? { engine: eng, listings } : undefined
   const calcFor = (l: { id: string; liveFrom?: string | null }): CalcOpts | undefined => eng >= 2 ? { engine: eng, listings: [l] } : undefined
   let summary = ''
+  // AN OWNER REVIEW RE-FREEZES ON REFRESH (review 2026-12-16). Refreshing the snapshot, the
+  // per-unit table, the months ahead or the year apart rebuilds the frozen unit table and the
+  // per-building split from the generator's dataset rules (lib/report-dataset), and those sections
+  // are computed from the same units, stays and combined-listing attribution — so the page never
+  // shows a refreshed snapshot over an old table.
+  const kindNow = str(meta.kind)
+  const fz = (!kindNow || kindNow === 'review') && ['snapshot', 'listings', 'ahead', 'yoy'].indexOf(section) >= 0
+    ? await freezeReview(content, listings, from, nextDay(to), to, eng, etToday())
+    : null
+  const L2 = fz ? fz.ds.listings : listings
+  const ids2 = L2.map(l => l.id)
+  const units2 = L2.length
+  const calc2: CalcOpts | undefined = eng >= 2 ? (fz ? fz.calc : calc) : undefined
 
   // ── THE BUDGET SLIDE ────────────────────────────────────────────────────────
   // The section Jon asked for. planSectionFor() is the generator's own builder, so a month he
@@ -157,14 +171,14 @@ export async function POST(req: NextRequest) {
   // never report two different bases.
   if (section === 'snapshot') {
     const toExcl = nextDay(to)
-    const resv = await pullReservations(ids, from, toExcl)
-    const period = metricsFor(resv, units, from, toExcl, calc)
+    const resv = fz ? fz.ds.resv : await pullReservations(ids, from, toExcl)
+    const period = fz ? fz.period : metricsFor(resv, units, from, toExcl, calc)
     const snap = content.snapshot || (content.snapshot = {})
     snap.metrics = {
       accomNum: period.accomRevenue, accomGrossNum: period.accomGrossRevenue,
       cleaningNum: period.cleaningRevenue, feeNum: period.channelFees,
       occNights: period.occupiedNights, availNights: period.availableNights,
-      reservations: period.reservations, units, occPct: period.occupancyPct,
+      reservations: period.reservations, units: units2, occPct: period.occupancyPct,
     }
     const bCfg = content.basis || {}
     const primary: Basis = isBasis(bCfg.snapshotPrimary) ? bCfg.snapshotPrimary : (isBasis(bCfg.default) ? bCfg.default : 'netota')
@@ -198,7 +212,7 @@ export async function POST(req: NextRequest) {
     let mIso = from.slice(0, 7) + '-01'
     for (let guard = 0; mIso <= to && guard < 36; guard++) {
       const mNext = nextMonthIso(mIso)
-      const mm = metricsFor(resv, units, mIso < from ? from : mIso, mNext > toExcl ? toExcl : mNext, calc)
+      const mm = metricsFor(resv, units2, mIso < from ? from : mIso, mNext > toExcl ? toExcl : mNext, calc2)
       byMonth.push({
         label: monthLabel(mIso), monthIso: mIso,
         revenue: fmtK(mm.accomRevenue), grossRevenue: fmtK(mm.grossRevenue),
@@ -216,10 +230,10 @@ export async function POST(req: NextRequest) {
   // ── PER-LISTING ────────────────────────────────────────────────────────────
   if (section === 'listings') {
     const toExcl = nextDay(to)
-    const resv = await pullReservations(ids, from, toExcl)
+    const resv = fz ? fz.ds.resv : await pullReservations(ids, from, toExcl)
     const byId: Record<string, any[]> = {}
     for (const r of resv) { (byId[r.listing_id] = byId[r.listing_id] || []).push(r) }
-    content.byListing = listings.map(l => {
+    content.byListing = L2.map(l => {
       const m = metricsFor(byId[l.id] || [], 1, from, toExcl, calcFor(l))
       return {
         id: l.id, name: l.unit ? ('Unit ' + l.unit) : l.name, unit: l.unit || '',
@@ -239,7 +253,7 @@ export async function POST(req: NextRequest) {
   // On-the-books by stay month, as of today's mirror. The per-month notes are written copy and
   // follow their month across the refresh.
   if (section === 'ahead') {
-    const mAhead = await monthsAhead(ids, asOf, units, 6, calc)
+    const mAhead = await monthsAhead(ids2, asOf, units2, 6, calc2)
     if (!mAhead.length) return NextResponse.json({ error: 'nothing on the books to recompute' }, { status: 400 })
     const aheadRaw = (m: any) => ({
       accomNum: m.accomRevenue, accomGrossNum: m.accomGrossRevenue, cleaningNum: m.cleaningRevenue,
@@ -309,7 +323,7 @@ export async function POST(req: NextRequest) {
   if (section === 'yoy') {
     const old: any = content.yoy || {}
     const pb: Basis = isBasis(content?.basis?.snapshotPrimary) ? content.basis.snapshotPrimary : isBasis(content?.basis?.default) ? content.basis.default : 'netota'
-    const next = await yoySection(listings, from, etToday() < to ? etToday() : to, calc, pb)
+    const next = await yoySection(L2, from, etToday() < to ? etToday() : to, calc2, pb)
     if (!next) return NextResponse.json({ error: 'There are no stays on these units in the same month last year, so there is nothing to compare yet.' }, { status: 400 })
     const typed = (k: 'headline' | 'subtitle', auto: 'autoHeadline' | 'autoSubtitle') => str(old[k]) && str(old[k]) !== str(old[auto]) ? str(old[k]) : ''
     content.yoy = { ...next, headline: typed('headline', 'autoHeadline') || next.headline, subtitle: typed('subtitle', 'autoSubtitle') || next.subtitle }

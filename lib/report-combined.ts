@@ -16,12 +16,20 @@
 export type ListingLite = { id: string; name: string; building: string; status?: string | null; minNights?: number | null; isListed?: boolean | null }
 export type Combo = { id: string; name: string; building: string; components: string[] }
 
-/** The unit part of a listing name: "Capri 101 - 1BR" → "101", "101/1 Lucerne - STU" → "101/1",
- *  "Capri 115/116" → "115/116", "101 Lucerne FULL 4BR" → "101". Null when there is no number. */
+/** The unit part of a listing name, with a part written either way normalised to "/":
+ *  "Capri 101 - 1BR" → "101", "101/1 Lucerne - STU" → "101/1", "Arya 1002-1 - Studio" → "1002/1",
+ *  "Capri 115/116" → "115/116", "Arya 1002 Full - 2BR" → "1002". Null when there is no number.
+ *  (Review 2026-12-16: Arya names its halves with a hyphen, "1002-1", not a slash.) */
 export function unitKey(name: string): string | null {
   const head = String(name || '').split(/\s+[-–—]\s+/)[0]
-  const m = head.match(/\b(\d{1,5}(?:\s*\/\s*\d{1,5})?)\b/)
-  return m ? m[1].replace(/\s+/g, '') : null
+  const m = head.match(/\b(\d{1,5}(?:\s*[\/-]\s*\d{1,5})?)\b/)
+  return m ? m[1].replace(/\s+/g, '').replace('-', '/') : null
+}
+
+const INACTIVE = ['inactive', 'disabled', 'archived', 'deleted']
+/** A listing that is switched off is never a part and never adds available nights. */
+export function isLive(l: { status?: string | null }): boolean {
+  return INACTIVE.indexOf(String((l && l.status) || '').toLowerCase()) < 0
 }
 
 /** True for a whole-building / whole-apartment listing ("FULL"). */
@@ -35,24 +43,31 @@ function pairOf(key: string | null): [string, string] | null {
 
 /**
  * Every combined listing among `all` (one building or many), with the ids of its component units
- * in the same building. A FULL listing's components are the units numbered under it ("101/1",
- * "101/2" under "101"), else every other unit in its building. A pair's components are the units
- * whose number is either half; a pair with neither half on the account is not treated as combined.
+ * in the same building:
+ *   · a FULL listing, or a parent unit that has numbered parts under it ("Arya 1705 - 2BR" over
+ *     "Arya 1705/1" and "Arya 1705/2"; "Arya 1002 Full" over "Arya 1002-1" / "1002-2"): its parts;
+ *   · a pair ("Capri 115/116"): the units whose number is either half.
+ * Parts are LIVE listings only. NO FALLBACK: a FULL listing with no parts found is not treated as
+ * combined, so its stays are never spread across a whole building (review 2026-12-16: "Arya 1002
+ * Full" once came back with every Arya unit as its parts).
  */
 export function findCombos(all: ListingLite[]): Combo[] {
   const list = (all || []).filter(l => l && l.id)
   const keyOf: Record<string, string | null> = {}
   for (const l of list) keyOf[l.id] = unitKey(l.name)
-  const comboish = (l: ListingLite) => isFull(l.name) || !!pairOf(keyOf[l.id])
+  const partsUnder = (c: ListingLite): ListingLite[] => {
+    const k = keyOf[c.id]
+    if (!k || k.indexOf('/') >= 0) return []
+    return list.filter(u => u.id !== c.id && u.building === c.building && isLive(u) && !isFull(u.name) && String(keyOf[u.id] || '').indexOf(k + '/') === 0 && !pairOf(keyOf[u.id]))
+  }
+  const comboish = (l: ListingLite) => isFull(l.name) || !!pairOf(keyOf[l.id]) || partsUnder(l).length > 0
   const out: Combo[] = []
   for (const c of list) {
     if (!comboish(c)) continue
-    const peers = list.filter(u => u.id !== c.id && u.building === c.building && !comboish(u))
+    const peers = list.filter(u => u.id !== c.id && u.building === c.building && isLive(u) && !comboish(u))
     let comps: ListingLite[] = []
-    if (isFull(c.name)) {
-      const k = keyOf[c.id]
-      const under = k ? peers.filter(u => String(keyOf[u.id] || '').indexOf(k + '/') === 0) : []
-      comps = under.length ? under : peers
+    if (!pairOf(keyOf[c.id])) {
+      comps = partsUnder(c)
     } else {
       const pair = pairOf(keyOf[c.id]) as [string, string]
       comps = peers.filter(u => {
@@ -65,7 +80,7 @@ export function findCombos(all: ListingLite[]): Combo[] {
   return out
 }
 
-type MoneyResv = { listing_id: string; fare: number; grossFare: number; fee: number; cleaning: number }
+type MoneyResv = { listing_id: string; fare: number; grossFare: number; fee: number; cleaning: number; countAs?: number }
 
 /**
  * Stays on combined listings handed to their components: each component in scope gets the stay's
@@ -82,9 +97,13 @@ export function attributeCombined<T extends MoneyResv>(resv: T[], combos: Combo[
     if (!c) { out.push(r); continue }
     const k = c.components.length
     if (!k) continue
+    // ONE RESERVATION STAYS ONE RESERVATION (review 2026-12-16): nights and money are shared out,
+    // but only the first part in scope counts it (countAs 1); the others carry countAs 0.
+    let counted = false
     for (const comp of c.components) {
       if (!inScope.has(comp)) continue
-      out.push({ ...r, listing_id: comp, fare: r.fare / k, grossFare: r.grossFare / k, fee: r.fee / k, cleaning: r.cleaning / k })
+      out.push({ ...r, listing_id: comp, fare: r.fare / k, grossFare: r.grossFare / k, fee: r.fee / k, cleaning: r.cleaning / k, countAs: counted ? 0 : 1 })
+      counted = true
     }
   }
   return out

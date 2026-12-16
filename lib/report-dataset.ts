@@ -16,8 +16,9 @@ import 'server-only'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { pullReservations, metricsFor, type CalcOpts, type ReportListing } from '@/lib/owner-report'
 import { rollupBuilding } from '@/lib/optimize-score'
-import { findCombos, attributeCombined, notSellableWhy, type ListingLite } from '@/lib/report-combined'
-import { sumFig, occPctOf } from '@/lib/report-by-building'
+import { findCombos, attributeCombined, notSellableWhy, isLive, type ListingLite, type Combo } from '@/lib/report-combined'
+import { sumFig, occPctOf, metricSetFromFig } from '@/lib/report-by-building'
+import { buildingSplitFor } from '@/lib/report-buildings'
 import type { ListingRow, ListingTable } from '@/lib/report-listings'
 
 type Resv = Awaited<ReturnType<typeof pullReservations>>[number]
@@ -26,6 +27,9 @@ export type ReviewDataset = {
   listings: ReportListing[]
   resv: Resv[]
   notes: string[]
+  /** Combined listings whose stays were handed to these units. Passed on (CalcOpts.combos) to every
+   *  other read the review makes — YTD, months ahead, YoY, per building — so they count the same. */
+  combos: Combo[]
 }
 
 const money = (n: number) => '$' + Math.round(n).toLocaleString('en-US')
@@ -36,7 +40,7 @@ export async function reviewDataset(scopeListings: ReportListing[], from: string
   const buildings = Array.from(new Set(scopeListings.map(l => l.building)))
   // Every listing in the scope's buildings, sellable or not: combined listings and FULL ones are
   // not in the scope (resolveScope drops FULL) but their stays belong to the scope's units.
-  let all: (ListingLite & { raw: any })[] = []
+  let all: ListingLite[] = []
   try {
     const { data } = await supabaseAdmin().from('guesty_listings')
       .select('id, title, nickname, building, status, minNights:raw->terms->>minNights, isListed:raw->>isListed')
@@ -44,8 +48,10 @@ export async function reviewDataset(scopeListings: ReportListing[], from: string
     all = ((data || []) as any[]).map(l => ({
       id: String(l.id), name: String(l.nickname || l.title || l.id), building: rollupBuilding(String(l.building || '').trim()),
       status: l.status, minNights: l.minNights == null ? null : Number(l.minNights),
-      isListed: l.isListed == null ? null : String(l.isListed) !== 'false', raw: null,
-    })).filter(l => buildings.indexOf(l.building) >= 0)
+      isListed: l.isListed == null ? null : String(l.isListed) !== 'false',
+    }))
+      // Switched-off listings are never parts and never add available nights (review 2026-12-16).
+      .filter(l => buildings.indexOf(l.building) >= 0 && isLive(l))
   } catch { all = [] }
 
   const combos = findCombos(all)
@@ -82,7 +88,7 @@ export async function reviewDataset(scopeListings: ReportListing[], from: string
     units = kept
   }
   const finalIds = new Set(units.map(l => l.id))
-  return { listings: units, resv: resv.filter(r => finalIds.has(String(r.listing_id))), notes }
+  return { listings: units, resv: resv.filter(r => finalIds.has(String(r.listing_id))), notes, combos: relevant }
 }
 
 /** The frozen per-unit table: one metricsFor per unit under the report's engine, biggest first,
@@ -110,4 +116,25 @@ export function unitTableFor(ds: ReviewDataset, from: string, toExcl: string, en
     },
     from, to: endIncl, notes: ds.notes,
   }
+}
+
+/**
+ * Re-freeze a review's figures for a period (review 2026-12-16): the reperiod and refresh-section
+ * routes call this, so a report whose period or numbers are refreshed gets a NEW unit table and
+ * per-building split rather than serving the old one under the new snapshot. Writes
+ * content.unitTable and content.buildingSplit in place and returns the dataset, the CalcOpts every
+ * other read must use, and the period MetricSet that IS the table's total.
+ */
+export async function freezeReview(content: any, scopeListings: ReportListing[], from: string, toExcl: string, endIncl: string, engine: number, asOf: string) {
+  const ds = await reviewDataset(scopeListings, from, toExcl, engine)
+  const calc: CalcOpts = { engine, listings: ds.listings, combos: ds.combos }
+  const table = unitTableFor(ds, from, toExcl, endIncl, engine)
+  const period = metricSetFromFig(sumFig(table.rows), metricsFor(ds.resv, ds.listings.length, from, toExcl, calc))
+  let split: Awaited<ReturnType<typeof buildingSplitFor>> = null
+  try { split = await buildingSplitFor(ds.listings, engine, asOf, from, !!(content && content.yoy), ds.combos) } catch { split = null }
+  if (content && typeof content === 'object') {
+    content.unitTable = { ...table, asOf, engine }
+    content.buildingSplit = split
+  }
+  return { ds, calc, period, table, split }
 }

@@ -12,7 +12,8 @@
 // reads the sentence first. Everything else — voices, projects, statement, themes — is untouched.
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { resolveScope, pullReservations, metricsFor, fmtK, engineOf, type CalcOpts } from '@/lib/owner-report'
+import { resolveScope, pullReservations, metricsFor, fmtK, engineOf, etToday, type CalcOpts, type MetricSet, type ReportListing } from '@/lib/owner-report'
+import { freezeReview } from '@/lib/report-dataset'
 import { basisTriple, isBasis, BASIS_NOTE, type Basis } from '@/lib/basis'
 import { hasEditCookie } from '@/lib/edit-access'
 import { requireLevel } from '@/lib/access'
@@ -80,13 +81,31 @@ export async function POST(req: NextRequest) {
   if (!ids.length) return NextResponse.json({ error: 'this report has no listings to recompute' }, { status: 400 })
 
   const scope = await resolveScope(ids, [])
-  const units = scope.listings.length
   const toExcl = nextDay(to)
-  const resv = await pullReservations(scope.listings.map(l => l.id), from, toExcl)
   // The report keeps the engine it was generated under; one without the flag recomputes as before.
   const eng = engineOf(content)
-  const calc: CalcOpts | undefined = eng >= 2 ? { engine: eng, listings: scope.listings } : undefined
-  const period = metricsFor(resv, units, from, toExcl, calc)
+  // AN OWNER REVIEW RE-FREEZES (review 2026-12-16). Its per-unit table and per-building split are
+  // rebuilt for the new period from the same dataset rules as the generator (lib/report-dataset),
+  // and the snapshot below IS that table's total — so the cover, snapshot and listings slides move
+  // together instead of the page serving the old period's table under the new snapshot.
+  const kindNow = String(content?.meta?.kind || '')
+  const isReview = !kindNow || kindNow === 'review'
+  let listingsUse: ReportListing[] = scope.listings
+  let resv: Awaited<ReturnType<typeof pullReservations>>
+  let calc: CalcOpts | undefined
+  let period: MetricSet
+  if (isReview) {
+    const fz = await freezeReview(content, scope.listings, from, toExcl, to, eng, etToday())
+    listingsUse = fz.ds.listings
+    resv = fz.ds.resv
+    calc = eng >= 2 ? fz.calc : undefined
+    period = fz.period
+  } else {
+    resv = await pullReservations(scope.listings.map(l => l.id), from, toExcl)
+    calc = eng >= 2 ? { engine: eng, listings: scope.listings } : undefined
+    period = metricsFor(resv, scope.listings.length, from, toExcl, calc)
+  }
+  const units = listingsUse.length
 
   // ---- snapshot: raw metrics drive every basis; card strings stay in sync as the fallback ----
   content.meta = Object.assign({}, content.meta, { periodStart: from, periodEnd: to, activeListings: units })
@@ -175,7 +194,7 @@ export async function POST(req: NextRequest) {
   if (Array.isArray(content.byListing) && content.byListing.length > 0) {
     const byId: Record<string, any[]> = {}
     for (const r of resv) { (byId[r.listing_id] = byId[r.listing_id] || []).push(r) }
-    content.byListing = scope.listings.map(l => {
+    content.byListing = listingsUse.map(l => {
       const m = metricsFor(byId[l.id] || [], 1, from, toExcl, eng >= 2 ? { engine: eng, listings: [l] } : undefined)
       return {
         id: l.id, name: l.unit ? ('Unit ' + l.unit) : l.name, unit: l.unit || '',

@@ -21,17 +21,16 @@ const day = (iso: string, year = true) => new Date(String(iso).slice(0, 10) + 'T
 const pct = (a: number, b: number) => (b > 0 ? Math.round(((a - b) / b) * 100) : null)
 
 /**
- * The stamp on every slide. A period that has not closed on the as-of date is labelled for what it
- * is — "Month to date through Oct 26, 2026" — so a report cut with five days left never reads as
- * the finished month. A closed period says "Final · as of <date>".
+ * The stamp on every slide. A period that has not closed on the as-of date is labelled for what
+ * its numbers are: the WHOLE period as booked on that date — stays already had plus nights booked
+ * for the rest of it, over the whole period's available nights — so "On the books as of Oct 26,
+ * 2026" (review 2026-12-16: "month to date" was wrong, these are not to-date figures). A closed
+ * period says "Final · as of <date>".
  */
 export function periodStamp(p: { periodStart?: string | null; periodEnd?: string | null; asOf?: string | null }): string {
-  const s = String(p.periodStart || '').slice(0, 10), e = String(p.periodEnd || '').slice(0, 10), a = String(p.asOf || '').slice(0, 10)
+  const e = String(p.periodEnd || '').slice(0, 10), a = String(p.asOf || '').slice(0, 10)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(a)) return ''
-  if (/^\d{4}-\d{2}-\d{2}$/.test(e) && a < e) {
-    const oneMonth = s && s.slice(0, 7) === e.slice(0, 7)
-    return (oneMonth ? 'Month' : 'Period') + ' to date through ' + day(a)
-  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(e) && a < e) return 'On the books as of ' + day(a)
   return 'Final · as of ' + day(a)
 }
 
@@ -43,7 +42,7 @@ export function periodOpen(p: { periodEnd?: string | null; asOf?: string | null 
 
 /** Snapshot: "Revenue $24.1K at 61% occupancy across 17 units, up 12% on last October." */
 export function snapshotHeadline(x: { revenue: number; occPct: number; units: number; toDate?: boolean; ly?: { revenue: number; label: string; pace?: boolean } | null }): string {
-  let s = 'Revenue ' + money(x.revenue) + (x.toDate ? ' so far' : '') + ' at ' + Math.round(x.occPct) + '% occupancy across ' + x.units + ' unit' + (x.units === 1 ? '' : 's')
+  let s = 'Revenue ' + money(x.revenue) + (x.toDate ? ' on the books' : '') + ' at ' + Math.round(x.occPct) + '% occupancy across ' + x.units + ' unit' + (x.units === 1 ? '' : 's')
   const d = x.ly ? pct(x.revenue, x.ly.revenue) : null
   if (x.ly && d != null) {
     const vs = x.ly.pace ? 'where ' + x.ly.label + ' stood on this date' : x.ly.label

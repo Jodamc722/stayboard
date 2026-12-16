@@ -7,6 +7,7 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { getSetting } from './app-settings'
 import { rollupBuilding } from './optimize-score'
+import { attributeCombined, type Combo } from './report-combined'
 import type { Basis } from './basis'
 import { isOwnerOrFriendsFamily } from './owner-audit'
 import { type ReportCalendar, type BigDatesSection, type BigEvent } from './report-calendar'
@@ -28,6 +29,11 @@ export type CalcOpts = {
   engine?: number
   /** The scope's listings — carries each unit's first live date for the availability denominator. */
   listings?: { id: string; liveFrom?: string | null; building?: string }[]
+  /** Combined listings ("Capri 115/116", "101 Lucerne FULL") whose stays belong to these units
+   *  (lib/report-combined). Every read through pullScoped hands those stays to their parts, so the
+   *  YTD, months-ahead, year-over-year and per-building slides count them exactly as the snapshot
+   *  does (review 2026-12-16). */
+  combos?: Combo[]
 }
 /** The engine a stored report was generated under (1 when it predates the flag). */
 export function engineOf(content: any): number {
@@ -271,7 +277,10 @@ export async function resolveScope(listingIds: string[], buildings: string[]): P
 //   (netIncome = fareAccommodationAdjusted - 2 x hostServiceFee), which understates owner net.
 type Resv = { listing_id: string; check_in: string; check_out: string; nights: number; fare: number; grossFare: number; fee: number; cleaning: number; source: string; created_at: string | null; owner: boolean
   /** An owner or friends-and-family stay that carries no accommodation rate (engine 2 excludes these nights). */
-  noRate: boolean }
+  noRate: boolean
+  /** A share of a combined listing's stay: 1 on the part that counts the reservation, 0 on the rest
+   *  (lib/report-combined attributeCombined). Absent on an ordinary stay, which counts as one. */
+  countAs?: number }
 // An owner's own stay — the day sheet's rule, used app-wide: the Guesty source starts with "owner".
 const OWNER_SRC = /^owner/
 // Expedia-family channels bundle the cleaning fee into accommodation, so ~1/3 arrive with cleaning=0.
@@ -347,6 +356,17 @@ export async function pullReservations(listingIds: string[], from: string, toExc
 // Per-night proration: a stay contributes fare/nights for each night inside the window,
 // so month boundaries and partial ranges attribute revenue correctly. Cleaning fees are
 // whole-stay and attributed when the CHECKOUT falls inside the window.
+/** pullReservations for a set of units, plus the stays of any combined listing in opts.combos
+ *  handed to those units (nights to each part, money split, one reservation). Without combos it is
+ *  exactly pullReservations. */
+export async function pullScoped(listingIds: string[], from: string, toExcl: string, opts?: CalcOpts): Promise<Resv[]> {
+  const want = new Set(listingIds.map(String))
+  const combos = ((opts && opts.combos) || []).filter(c => c.components.some(id => want.has(id)) && !want.has(c.id))
+  if (!combos.length) return pullReservations(listingIds, from, toExcl)
+  const all = await pullReservations(listingIds.concat(combos.map(c => c.id)), from, toExcl)
+  return attributeCombined(all, combos, want)
+}
+
 export function metricsFor(resv: Resv[], units: number, from: string, toExcl: string, opts?: CalcOpts): MetricSet {
   const e2 = v2(opts)
   let accom = 0, grossAccom = 0, cleaning = 0, fees = 0, occNights = 0, resCount = 0, ownerNights = 0, excluded = 0
@@ -358,7 +378,7 @@ export function metricsFor(resv: Resv[], units: number, from: string, toExcl: st
     const on = overlapNights(r.check_in, r.check_out, from, toExcl)
     if (on <= 0) continue
     if (e2 && r.noRate) { excluded += on; continue } // not sold and not for sale: out of both sides
-    resCount++
+    resCount += r.countAs == null ? 1 : r.countAs
     occNights += on
     if (r.owner && r.fare <= 0 && r.grossFare <= 0) ownerNights += on // owner nights that carry no rate
     accom += (r.fare / r.nights) * on
@@ -422,11 +442,12 @@ export function fmtK(n: number): string {
 export async function ytdStats(listingIds: string[], asOf: string, units: number, opts?: CalcOpts) {
   const jan1 = asOf.slice(0, 4) + '-01-01'
   const toExcl = addDays(asOf, 1)
-  const pulled = await pullReservations(listingIds, jan1, toExcl)
+  const pulled = await pullScoped(listingIds, jan1, toExcl, opts)
   const m = metricsFor(pulled, units, jan1, toExcl, opts)
   // Engine 2: an owner's own no-rate stay is not a reservation we booked, so it stays out of the
   // count, the average stay and the booking window as well as out of occupancy.
-  const resv = v2(opts) ? pulled.filter(r => !r.noRate) : pulled
+  // A combined stay shared across its parts is one reservation: only the counting share is kept here.
+  const resv = (v2(opts) ? pulled.filter(r => !r.noRate) : pulled).filter(r => r.countAs !== 0)
   let stayNights = 0, windows = 0, windowCount = 0
   for (const r of resv) {
     stayNights += r.nights
@@ -571,7 +592,7 @@ export async function monthsAhead(listingIds: string[], asOf: string, units: num
   let horizonEnd = first
   for (let i = 0; i < count; i++) horizonEnd = monthEndExcl(horizonEnd)
   const prevStart = monthStart(addDays(first, -1)) // include the just-closed month for the strip
-  const resv = await pullReservations(listingIds, prevStart, horizonEnd)
+  const resv = await pullScoped(listingIds, prevStart, horizonEnd, opts)
   const beds: Record<string, number | null> = {}
   try {
     const { data: ls } = await supabaseAdmin().from('guesty_listings').select('id, bedrooms').in('id', listingIds)

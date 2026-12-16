@@ -14,7 +14,7 @@ import { Pencil, Save, Loader2, Eye, EyeOff, X, Plus, Link as LinkIcon, Check, P
 import { type Basis, BASES, BASIS_SHORT, BASIS_LABEL, BASIS_NOTE, basisTriple, isBasis } from '@/lib/basis'
 import { groupByBuilding, statementByBuilding, buildingMap, sumFig, snapshotMetricsOf } from '@/lib/report-by-building'
 import { periodStamp, periodOpen, snapshotHeadline, buildingsHeadline, unitsHeadline, aheadHeadline, yoyBuildingsHeadline, lateBookingNote, bookWindowOf, futureMonths } from '@/lib/report-headlines'
-import { noteBlocks, newNoteSlide, NOTE_PRESETS } from '@/lib/report-notes'
+import { noteBlocks, newNoteSlide, NOTE_PRESETS, stampNotes } from '@/lib/report-notes'
 import { paceTier, paceStatus, paceThresholds, PACE_TONE } from '@/lib/pacing'
 import { SAMPLE_STATEMENT, statementHasRows, statementIsHouseSample, STATEMENT_ALSO } from '@/lib/statement-sample'
 import {
@@ -1448,7 +1448,7 @@ const PITCH_SEEDS: string[] = Object.keys(PITCH_DEFAULTS)
 /** The slides the Short switch puts away. Named once, so the switch and the test agree. */
 const SHORT_HIDDEN: string[] = shortOmit()
 
-export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: listingTableIn, recs, delta, buildingSplit }: { initial: Any; canEdit: boolean; isTeam?: boolean; gallery?: string[]; listingTable?: Any; recs?: Any; delta?: Any; buildingSplit?: Any }) {
+export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: listingTableIn, recs, delta, buildingSplit, today }: { initial: Any; canEdit: boolean; isTeam?: boolean; gallery?: string[]; listingTable?: Any; recs?: Any; delta?: Any; buildingSplit?: Any; today?: string }) {
   const [c, setC] = useState<Any>(initial.content || {})
   // Marks every in-slide scroll area that has more below it (see .onb-scroll[data-more] above).
   useEffect(() => {
@@ -1471,6 +1471,16 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
     return () => { els.forEach(e => e.removeEventListener('scroll', onScroll)); if (ro) ro.disconnect() }
   })
   const [edit, setEdit] = useState(false)
+  // OWNER NOTES STAMP (review 2026-12-16): every content save from this page goes through
+  // withNotesStamp, which marks content.noteSlidesAt only when the notes here changed since they
+  // were loaded or last saved. The PUT route then keeps notes saved from the /reports panel in the
+  // meantime instead of letting this page's older copy wipe them (lib/report-notes keepNewerNotes).
+  const notesBase = useRef<string>(JSON.stringify((initial && initial.content && initial.content.noteSlides) || []))
+  function withNotesStamp(content: Any): Any {
+    const r = stampNotes(content, notesBase.current, new Date().toISOString())
+    notesBase.current = r.baseline
+    return r.content
+  }
   const [saving, setSaving] = useState(false)
   const [savedFlash, setSavedFlash] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -1520,7 +1530,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
   function setStyle(patchObj: Any) {
     const next = { ...c, style: { ...(c.style || {}), ...patchObj } }
     setC(next)
-    fetch('/api/reports', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: initial.id, content: next }) }).catch(() => {})
+    fetch('/api/reports', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: initial.id, content: withNotesStamp(next) }) }).catch(() => {})
   }
   const [busy, setBusy] = useState('')
   const [attachMsg, setAttachMsg] = useState('')
@@ -2018,7 +2028,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
       const r = await fetch('/api/reports', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: initial.id, content: c }),
+        body: JSON.stringify({ id: initial.id, content: withNotesStamp(c) }),
       })
       const d = await r.json()
       if (d?.ok) { setSavedFlash(true); setTimeout(() => setSavedFlash(false), 2000) }
@@ -2043,7 +2053,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
       try {
         const r = await fetch('/api/reports', {
           method: 'PUT', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: initial.id, content: cRef.current }),
+          body: JSON.stringify({ id: initial.id, content: withNotesStamp(cRef.current) }),
         })
         const d = await r.json()
         if (d?.ok) { setAskSaved(true); setTimeout(() => setAskSaved(false), 1800) }
@@ -2762,10 +2772,12 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
   const snap = listingTable
     ? { ...(c.snapshot || {}), metrics: { ...(((c.snapshot || {}) as Any).metrics || {}), ...snapshotMetricsOf(sumFig(listingTable.rows)) } }
     : (c.snapshot || {})
-  // THE AS-OF STAMP ON EVERY SLIDE (2026-12-16): "Month to date through Oct 26, 2026" while the
+  // THE AS-OF STAMP ON EVERY SLIDE (2026-12-16): "On the books as of Oct 26, 2026" while the
   // period is still open, "Final · as of …" once it has closed. A frozen review is as of its own
   // generation date; an older one reads its table live, so it is as of today.
-  const todayEt = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+  // "Today" comes from the server, once per page load, so the stamp cannot flip at midnight between
+  // the server render and the browser's (review 2026-12-16). The fallback is for any other caller.
+  const todayEt = today || new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
   const stampAsOf = frozenNumbers ? String((c.unitTable as Any).asOf || (c.meta || {}).asOf || '') : (listingTable ? todayEt : String((c.meta || {}).asOf || ''))
   const stampP = { periodStart: String((c.meta || {}).periodStart || initial.period_start || ''), periodEnd: String((c.meta || {}).periodEnd || initial.period_end || ''), asOf: stampAsOf }
   const asOfStamp = periodStamp(stampP)
@@ -8937,7 +8949,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
 
           // The one line of furniture on every slide: who this is for, and where you are in it.
           const periodLabel = String(hero.dateLabel || meta.period || '').trim()
-          // …and the one as-of stamp, on every slide (2026-12-16): month to date while the period is open.
+          // …and the one as-of stamp, on every slide (2026-12-16): on the books as of <date> while the period is open.
           const footLeft = [String(hero.title || ''), periodLabel, asOfStamp].filter(Boolean).join(' · ')
 
           /** THE FRAME. Header, margins, footer — identical on every slide, set once. */

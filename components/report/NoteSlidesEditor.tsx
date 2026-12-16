@@ -82,7 +82,8 @@ export function NoteSlidesPanel({ report, onClose }: { report: { id: string; tit
       const content = cur?.report?.content
       if (!content || typeof content !== 'object') { setMsg('Could not load this report.'); setSaving(false); return }
       const clean = cleanNoteSlides(slides || [])
-      const next = { ...content, noteSlides: clean }
+      // Stamped, so a deck that is open with older notes cannot put them back (lib/report-notes).
+      const next = { ...content, noteSlides: clean, noteSlidesAt: new Date().toISOString() }
       const res = await fetch('/api/reports', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: report.id, content: next }) })
       const d = await res.json().catch(() => null)
       if (!res.ok || !d?.ok) setMsg(d?.message || d?.error || 'Could not save (' + res.status + ').')

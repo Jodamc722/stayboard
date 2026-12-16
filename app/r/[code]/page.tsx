@@ -13,6 +13,7 @@ import { reportByListingForEngine } from '@/lib/report-listings-v2'
 import { reportRecommendations } from '@/lib/report-recommendations'
 import { reportDelta } from '@/lib/report-delta'
 import { reportBuildingSplit } from '@/lib/report-buildings'
+import { etToday } from '@/lib/owner-report'
 import { picsAsUrls } from '@/lib/pic-url'
 // SPLIT, SO A MAGAZINE READER NEVER DOWNLOADS THE DECK EDITOR (2026-11-11 performance pass). Both are
 // client components; importing them statically put ReportView (the whole keynote and its editor, about
@@ -116,7 +117,7 @@ export default async function PublicReportPage({ params, searchParams }: { param
     isReview ? reportDelta(rep).catch(() => null) : Promise.resolve(null),
     isReview ? (frozenSplit ? Promise.resolve(ct.buildingSplit || null) : reportBuildingSplit(rep).catch(() => null)) : Promise.resolve(null),
   ])
-  const view = <ReportView initial={rep} canEdit={!!user || unlocked} isTeam={!!user} gallery={gallery} listingTable={listingTable} recs={recs} delta={delta} buildingSplit={buildingSplit} />
+  const view = <ReportView initial={rep} canEdit={!!user || unlocked} isTeam={!!user} gallery={gallery} listingTable={listingTable} recs={recs} delta={delta} buildingSplit={buildingSplit} today={etToday()} />
   if (docKind !== 'sales') return view
   // One control for the deck's four presentations, the same one the magazine carries (components/DeckViewSwitch).
   return (

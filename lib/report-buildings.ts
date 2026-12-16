@@ -13,7 +13,8 @@
 //
 // Returns null for a single-building report: nothing is split and nothing extra is read.
 import 'server-only'
-import { pullReservations, metricsFor, resolveScope, engineOf, type CalcOpts, type ReportListing } from '@/lib/owner-report'
+import { pullScoped, metricsFor, resolveScope, engineOf, type CalcOpts, type ReportListing } from '@/lib/owner-report'
+import type { Combo } from '@/lib/report-combined'
 import { yoySection, type YoyFig } from '@/lib/report-yoy'
 import { sumFig, buildingOf, type SplitFig } from '@/lib/report-by-building'
 
@@ -67,14 +68,15 @@ export async function reportBuildingSplit(report: any): Promise<BuildingSplit | 
 
 /** The per-building parts for a set of units. Called by the generator on the frozen dataset (and
  *  stored as content.buildingSplit), and at render for reviews generated before that existed. */
-export async function buildingSplitFor(listings: ReportListing[], eng: number, asOf: string, periodStart: string, withYoy: boolean): Promise<BuildingSplit | null> {
+export async function buildingSplitFor(listings: ReportListing[], eng: number, asOf: string, periodStart: string, withYoy: boolean, combos?: Combo[]): Promise<BuildingSplit | null> {
   const byB: Record<string, ReportListing[]> = {}
   for (const l of listings) (byB[buildingOf(l)] = byB[buildingOf(l)] || []).push(l)
   const buildings = Object.keys(byB).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
   if (buildings.length < 2) return null
   const buildingOfId: Record<string, string> = {}
   for (const l of listings) buildingOfId[l.id] = buildingOf(l)
-  const calcFor = (ls: ReportListing[]): CalcOpts => ({ engine: eng, listings: ls })
+  // Combined listings ride along, so their stays land on their parts here too (review 2026-12-16).
+  const calcFor = (ls: ReportListing[]): CalcOpts => ({ engine: eng, listings: ls, combos })
 
   // ---- on the books: the as-of month and the two after it, one read for every building ----
   const aheadPart = async (): Promise<BuildingSplit['ahead']> => {
@@ -82,7 +84,7 @@ export async function buildingSplitFor(listings: ReportListing[], eng: number, a
     const first = monthStart(asOf)
     // From the first FULL month after the as-of date (design audit, 2026-12-16: no past months).
     const months = [1, 2, 3].map(k => shiftMonth(first, k))
-    const resv = await pullReservations(listings.map(l => l.id), months[0], shiftMonth(first, 4))
+    const resv = await pullScoped(listings.map(l => l.id), months[0], shiftMonth(first, 4), { combos })
     const rows = buildings.map(b => {
       const ls = byB[b]
       const want = new Set(ls.map(l => l.id))
@@ -117,7 +119,7 @@ export async function buildingSplitFor(listings: ReportListing[], eng: number, a
     if (missing.length) {
       const cur = monthStart(periodStart)
       const ids2 = missing.flatMap(r => byB[r.building].map(l => l.id))
-      const resv: any[] = await pullReservations(ids2, cur, shiftMonth(cur, 1)).catch(() => [])
+      const resv: any[] = await pullScoped(ids2, cur, shiftMonth(cur, 1), { combos }).catch(() => [])
       for (const r of missing) {
         const ls = byB[r.building]
         const want = new Set(ls.map(l => l.id))
