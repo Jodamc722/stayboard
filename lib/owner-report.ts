@@ -8,9 +8,10 @@ import { supabaseAdmin } from './supabase-admin'
 import { getSetting } from './app-settings'
 import { rollupBuilding } from './optimize-score'
 import { attributeCombined, type Combo } from './report-combined'
+import { marketOf } from './segments'
 import type { Basis } from './basis'
 import { isOwnerOrFriendsFamily } from './owner-audit'
-import { type ReportCalendar, type BigDatesSection, type BigEvent } from './report-calendar'
+import { type ReportCalendar, type BigDatesSection, type BigEvent, type Region } from './report-calendar'
 
 // ---------- ENGINE VERSION (2026-11-09, pass 3) ----------
 // A report's numbers are computed under the engine it was GENERATED with, forever. The engine is
@@ -523,6 +524,8 @@ function mixFor(resv: Resv[], beds: Record<string, number | null>, listingIds: s
 // ---------- bookings since the last owner report (Jon, 2026-11-03) ----------
 export type NewBookings = {
   since: string; sinceLabel: string; asOf: string
+  /** The start date was set on the slide (2026-12-16): refreshes keep counting from it. */
+  pinned?: boolean
   count: number; nights: number; revenue: number; adr: number; avgLead: number; avgStay: number
   byMonth: { iso: string; label: string; count: number; nights: number; revenue: number }[]
   byChannel: { channel: string; count: number; revenue: number }[]
@@ -620,14 +623,19 @@ export async function calendarFor(listings: ReportListing[], periodStart: string
   let endExcl = from
   for (let i = 0; i < 3; i++) endExcl = monthEndExcl(endExcl)
   const ids = listings.map(l => l.id)
-  const resv = ids.length ? await pullReservations(ids, from, endExcl) : []
+  // Last year's same window too (2026-12-16), so the big-dates slide can show only the dates that
+  // actually lift demand for these units (lib/report-calendar localEvents).
+  const lyYear = (iso: string) => (Number(iso.slice(0, 4)) - 1) + iso.slice(4)
+  const [resv, resvLy] = ids.length
+    ? await Promise.all([pullReservations(ids, from, endExcl), pullReservations(ids, lyYear(from), lyYear(endExcl)).catch(() => [] as Resv[])])
+    : ([[], []] as [Resv[], Resv[]])
   const ix: Record<string, number> = {}
   const units = listings
-    .map(l => ({ id: l.id, label: l.unit ? 'Unit ' + l.unit : l.name, building: l.building || '', beds: l.bedrooms, liveFrom: l.liveFrom || null }))
+    .map(l => ({ id: l.id, label: l.unit ? 'Unit ' + l.unit : l.name, building: l.building || '', beds: l.bedrooms, liveFrom: l.liveFrom || null, market: marketOf(l.building || '', null, l.name) as Region }))
     .sort((a, b) => a.building.localeCompare(b.building) || a.label.localeCompare(b.label, 'en', { numeric: true }))
   units.forEach((u, i) => { ix[u.id] = i })
   const r2 = (n: number) => Math.round(n * 100) / 100
-  const stays = resv
+  const toStays = (rows: Resv[]) => rows
     .filter(r => ix[r.listing_id] != null)
     .map(r => {
       const own = r.noRate || (r.owner && r.fare <= 0 && r.grossFare <= 0)
@@ -640,7 +648,9 @@ export async function calendarFor(listings: ReportListing[], periodStart: string
       }
     })
     .sort((a, b) => a.u - b.u || a.ci.localeCompare(b.ci))
-  return { from, toIncl: addDays(endExcl, -1), asOf, units, stays, shared: await sharedBigDates() }
+  const stays = toStays(resv)
+  const ly = { from: lyYear(from), toIncl: lyYear(addDays(endExcl, -1)), stays: toStays(resvLy) }
+  return { from, toIncl: addDays(endExcl, -1), asOf, units, stays, ly, shared: await sharedBigDates() }
 }
 
 /** The shared list of big dates the team keeps in app_settings ('owner_report_dates'), as ranges. */
@@ -650,7 +660,9 @@ export async function sharedBigDates(): Promise<BigEvent[]> {
     const list: any[] = Array.isArray(v?.dates) ? v.dates : []
     return list.map((x: any) => {
       const from = String(x?.from || x?.date || ''), to = String(x?.to || x?.date || '')
-      return { label: String(x?.label || '').slice(0, 40), from, to }
+      // A shared date can say where it happens: region "Miami" | "Broward" | "North" (or a list).
+      const reg = (Array.isArray(x?.region) ? x.region : x?.region ? [x.region] : []).map(String).filter((r: string) => r === 'Miami' || r === 'Broward' || r === 'North') as Region[]
+      return { label: String(x?.label || '').slice(0, 40), from, to, ...(reg.length ? { region: reg } : {}) }
     }).filter(e => e.label && /^\d{4}-\d{2}-\d{2}$/.test(e.from) && /^\d{4}-\d{2}-\d{2}$/.test(e.to))
   } catch { return [] }
 }

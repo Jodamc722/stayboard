@@ -7,13 +7,13 @@
 // scope (never inline in render) so inputs keep focus while typing.
 import { ComposedSlide } from '@/components/report/ComposedSlide'
 import { buildVerdict } from '@/lib/report-verdict'
-import { type ReportCalendar, type BigEvent, eventsFor, eventStats, baselineStats, eventKey, rangeLabel, nightsIn, addDaysIso } from '@/lib/report-calendar'
+import { type ReportCalendar, type BigEvent, eventsFor, eventStats, baselineStats, eventKey, rangeLabel, nightsIn, addDaysIso, localEvents } from '@/lib/report-calendar'
 import { createPortal } from 'react-dom'
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Pencil, Save, Loader2, Eye, EyeOff, X, Plus, Link as LinkIcon, Check, Paperclip, Image as ImageIcon, Download, UploadCloud, Sparkles, Star, Play, ChevronLeft, ChevronRight, Lock, RefreshCw, CalendarCheck, Wrench, TrendingUp, Camera, BookOpen, MessagesSquare } from 'lucide-react'
 import { type Basis, BASES, BASIS_SHORT, BASIS_LABEL, BASIS_NOTE, basisTriple, isBasis } from '@/lib/basis'
 import { groupByBuilding, statementByBuilding, buildingMap, sumFig, snapshotMetricsOf } from '@/lib/report-by-building'
-import { periodStamp, periodOpen, snapshotHeadline, buildingsHeadline, unitsHeadline, aheadHeadline, yoyBuildingsHeadline, lateBookingNote, bookWindowOf, futureMonths } from '@/lib/report-headlines'
+import { bookingsTitle, periodStamp, periodOpen, snapshotHeadline, buildingsHeadline, unitsHeadline, aheadHeadline, yoyBuildingsHeadline, lateBookingNote, bookWindowOf, futureMonths } from '@/lib/report-headlines'
 import { noteBlocks, newNoteSlide, NOTE_PRESETS, stampNotes } from '@/lib/report-notes'
 import { paceTier, paceStatus, paceThresholds, PACE_TONE } from '@/lib/pacing'
 import { SAMPLE_STATEMENT, statementHasRows, statementIsHouseSample, STATEMENT_ALSO } from '@/lib/statement-sample'
@@ -42,6 +42,7 @@ import { SEASON_SHAPE, SEASON_PEAK_SHARE, SEASON_PEAK_LABEL, SEASON_BODY, season
 import { CANVAS, TYPE, blend, SERIF, inkA, type SlideTone } from '@/lib/deck'
 import { cmaSlides, CmaTuneModal } from '@/components/SalesCmaSlides'
 import { normalizeCma } from '@/lib/sales-cma'
+import { marketOf } from '@/lib/segments'
 import { isGoogleFace, googleHrefPair, faceStack } from '@/lib/brand-fonts'
 import { DeckShare } from '@/components/DeckShare'
 import { AUDIENCES, audienceOf } from '@/lib/sales-audience'
@@ -2679,7 +2680,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
     if (!from || !to || from > to || rfKey) return
     setRfKey('newBookings'); setRfMsg(null)
     try {
-      const r = await fetch('/api/reports/refresh-section', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: initial.id, section: 'newBookings', from, to }) })
+      const r = await fetch('/api/reports/refresh-section', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: initial.id, section: 'newBookings', sinceDate: from, from, to }) })
       const d = await r.json()
       if (d?.ok && d?.content) { setC(d.content); setRfMsg({ key: 'newBookings', text: String(d.summary || 'Recounted.') + ' Saved.', bad: false }) }
       else setRfMsg({ key: 'newBookings', text: String((d && d.error) || 'Could not recount.'), bad: true })
@@ -10140,7 +10141,10 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
             const sinceTxt = new Date(String(nb.since) + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
             slides.push({ key: 'newBookings', ai: false, node: (
               <Frame note="newBookings" nav="New bookings" sec="Bookings" subj={'Since ' + sinceTxt} tone="light" n={n}>
-                {nb.headline || edit ? <RTitle k="newBookings" /> : null}
+                {nb.headline || edit ? <RTitle k="newBookings" /> : (
+                  // THE DATE IN THE TITLE (2026-12-16): "New bookings since Nov 3".
+                  <div><Tick /><H2 w="26ch">{O('nb_title', bookingsTitle(String(nb.since || ''), String(nb.asOf || ''), todayEt))}</H2></div>
+                )}
                 <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1.05fr) minmax(0,1fr)', gap: 46, marginTop: nb.headline || edit ? 26 : 0, alignItems: 'start' }}>
                   <div>
                     {edit ? (
@@ -10388,7 +10392,8 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
             const days = M ? nightsIn(M.from, M.to) : []
             const evNights = new Set<string>()
             const evName: Record<string, string> = {}
-            if (cal && M) for (const e of eventsFor(M.from, M.to, Array.isArray(cal.shared) ? cal.shared : [], bd)) for (const d of nightsIn(e.from < M.from ? M.from : e.from, e.to > M.to ? M.to : e.to)) { evNights.add(d); evName[d] = evName[d] ? evName[d] + ', ' + e.label : e.label }
+            // Only the LOCAL big dates (2026-12-16): the ones the big-dates slide shows (localEvents).
+            if (cal && M) for (const e of localEvents(cal, bd, snapPrimary, marketOf).shown.filter(x => x.to >= M.from && x.from <= M.to)) for (const d of nightsIn(e.from < M.from ? M.from : e.from, e.to > M.to ? M.to : e.to)) { evNights.add(d); evName[d] = evName[d] ? evName[d] + ', ' + e.label : e.label }
             const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
             const unitStats = cal && M ? cal.units.map((u, ui) => {
               let sold = 0, live = 0
@@ -10508,7 +10513,18 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
           // else the team types on the slide and it is priced instantly from the stored stays.
           if (!hid('bigDates') && (cal || edit)) {
             const n = next()
-            const evs = cal ? eventsFor(cal.from, cal.toIncl, Array.isArray(cal.shared) ? cal.shared : [], bd) : []
+            // LOCAL ONLY (Jon, 2026-12-16: "Basel is not going to impact Lake Worth"): events in the
+            // units' own market, the team's own, and anything else only where these units' bookings
+            // show a lift (lib/report-calendar localEvents). What was left out is listed in edit mode
+            // with a one-click "Show anyway".
+            const loc = cal ? localEvents(cal, bd, snapPrimary, marketOf) : { shown: [] as BigEvent[], dropped: [] as { e: BigEvent; why: string }[] }
+            const evs = loc.shown
+            const includeEv = (e: BigEvent) => mutate((d: Any) => {
+              d.bigDates = d.bigDates || {}
+              const inc: string[] = Array.isArray(d.bigDates.include) ? d.bigDates.include : []
+              if (inc.indexOf(eventKey(e)) < 0) inc.push(eventKey(e))
+              d.bigDates.include = inc
+            })
             const base = cal ? baselineStats(cal, snapPrimary) : null
             const asOfIso = cal ? cal.asOf : ''
             const removeEv = (e: BigEvent) => mutate((d: Any) => {
@@ -10623,6 +10639,17 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
                         <input type="date" value={bdNew.to} min={bdNew.from || cal.from} max={cal.toIncl} onChange={e => setBdNew({ ...bdNew, to: e.target.value })} style={inp} />
                         <button onClick={addEv} style={{ fontSize: 12, fontWeight: 600, padding: '7px 14px', borderRadius: 999, background: t.accent, color: '#fff' }}>Add</button>
                         {hiddenCount ? <button onClick={restoreAll} style={{ fontSize: 12, color: tint(0.55), textDecoration: 'underline' }}>{'Bring back ' + hiddenCount + ' removed'}</button> : null}
+                      </div>
+                    ) : null}
+                    {edit && loc.dropped.length ? (
+                      <div className="sb-noprint" style={{ marginTop: 12, fontSize: 12, color: tint(0.55) }}>
+                        <span style={{ fontWeight: 600 }}>Not shown, not local:</span>{' '}
+                        {loc.dropped.map(({ e, why }) => (
+                          <span key={eventKey(e)} title={why} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginRight: 12 }}>
+                            {e.label + ' (' + rangeLabel(e.from, e.to) + ')'}
+                            <button onClick={() => includeEv(e)} style={{ fontSize: 11.5, color: t.accent, textDecoration: 'underline' }}>Show anyway</button>
+                          </span>
+                        ))}
                       </div>
                     ) : null}
                   </>

@@ -109,3 +109,32 @@ export function futureMonths<T extends { iso?: string | null }>(strip: T[], asOf
   if (!withIso.length) return (strip || []).slice(2) // pre-iso strips run [previous, current, …]
   return withIso.filter(x => String(x.iso).slice(0, 7) > cut)
 }
+
+/**
+ * THE "BOOKINGS SINCE" WINDOW (Jon, 2026-12-16: "new bookings since <date>"). Which bookings the
+ * slide counts, by the date they were MADE:
+ *   · a start date set on the slide (sinceDate, or the older from/to pair) wins, and is kept on the
+ *     report (content.newBookings.since + pinned) so a later plain refresh recounts from it;
+ *   · otherwise the start already on the report; otherwise the last owner report; otherwise 30 days
+ *     before the as-of date.
+ * The end is the `to` sent, else today when a start date is being set, else the end on the report,
+ * else the report's as-of date. A start after the end is pulled back to the end.
+ */
+export function bookingsWindow(x: {
+  sinceDate?: string | null; from?: string | null; to?: string | null
+  stored?: { since?: string | null; asOf?: string | null; pinned?: boolean | null } | null
+  lastReport?: string | null; asOf: string; today: string
+}): { since: string; until: string; pinned: boolean } {
+  const ymd = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '')
+  const set = ymd(x.sinceDate) || ymd(x.from)
+  const back30 = new Date(Date.parse(x.asOf + 'T12:00:00Z') - 30 * 86400000).toISOString().slice(0, 10)
+  const since = set || ymd(x.stored && x.stored.since) || ymd(x.lastReport) || back30
+  const until = ymd(x.to) || (set ? x.today : '') || ymd(x.stored && x.stored.asOf) || x.asOf
+  return { since: since > until ? until : since, until, pinned: !!set || !!(x.stored && x.stored.pinned) }
+}
+
+/** The slide title: "New bookings since Nov 3" (with the end date when it is not today). */
+export function bookingsTitle(since: string, until: string, today: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) return 'New bookings'
+  return 'New bookings since ' + day(since, false) + (until && until !== today && /^\d{4}-\d{2}-\d{2}$/.test(until) ? ' to ' + day(until, false) : '')
+}
