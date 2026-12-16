@@ -66,10 +66,13 @@ export async function POST(req: NextRequest) {
   // THE CALENDAR LINK (lib/garden/calendar-link): a booking or a calendar change on a linked Botanica unit is
   // carried to its Cloudbeds room at once. Not a message event, so it ends here.
   if (/^(reservation\.(new|updated|created|canceled|cancelled)|reservation\.(created|updated)\.v2|listing\.calendar\.updated|calendar\.updated\.v2)$/i.test(event)) {
-    const lid = String(body?.reservation?.listingId || body?.reservation?.listing?._id || body?.listingId || body?.listing?._id || body?.calendar?.[0]?.listingId || '')
+    // v2 events (reservation.created.v2 / .updated.v2) carry only `data` — the booking id, unitId and dates —
+    // where the legacy ones carried the whole booking; both are read (lib/guesty-v3-rules webhookBooking).
+    const D = /^reservation\.(created|updated)\.v2$/i.test(event) && body?.data && typeof body.data === 'object' ? body.data : {}
+    const lid = String(body?.reservation?.listingId || body?.reservation?.listing?._id || D.unitId || D.listingId || body?.listingId || body?.listing?._id || body?.calendar?.[0]?.listingId || '')
     // The dates in the message are a hint about which nights to do first, nothing more: the room is read from both systems before a write.
     const R = body?.reservation || {}, C = Array.isArray(body?.calendar) ? body.calendar.map((d: any) => String(d?.date || '').slice(0, 10)).filter(Boolean).sort() : []
-    const hint = { from: String(R.checkInDateLocalized || R.checkIn || C[0] || body?.startDate || '').slice(0, 10), to: String(R.checkOutDateLocalized || R.checkOut || C[C.length - 1] || body?.endDate || '').slice(0, 10) }
+    const hint = { from: String(R.checkInDateLocalized || R.checkIn || D.checkIn || C[0] || body?.startDate || '').slice(0, 10), to: String(R.checkOutDateLocalized || R.checkOut || D.checkOut || C[C.length - 1] || body?.endDate || '').slice(0, 10) }
     try {
       const { onGuestyEvent } = await import('@/lib/garden/calendar-link')
       const r = await onGuestyEvent(lid, hint)

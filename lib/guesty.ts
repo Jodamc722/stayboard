@@ -491,6 +491,19 @@ export async function pullReservationsByIds(ids: string[]): Promise<number> {
   if (!clean.length) return 0
   const sb = supabaseAdmin()
   let total = 0
+  // GUESTY V3 (2026-12-16, lib/guesty-v3): 'on' reads these through the new API (money-in included,
+  // since a targeted re-pull is always about money); 'shadow' re-reads them there afterwards and compares.
+  const v3 = await import('./guesty-v3').then(m => m.v3Switches()).catch(() => null)
+  if (v3?.sync === 'on') {
+    const { v3ByIds } = await import('./guesty-v3')
+    // Money-in read fresh for a short list; a long one (folio refresh, owner audit) reads it near the stay only.
+    const rows = (await v3ByIds(clean, { payments: clean.length <= 20 ? 'all' : 'matters' })).map(mapReservation)
+    if (rows.length) {
+      const { error } = await sb.from('guesty_reservations').upsert(rows, { onConflict: 'id' })
+      if (error) throw new Error(`upsert reservations: ${error.message}`)
+    }
+    return rows.length
+  }
   for (let i = 0; i < clean.length; i += 50) {
     const chunk = clean.slice(i, i + 50)
     const filter = `&filters=${encodeURIComponent(JSON.stringify([{ field: '_id', operator: '$in', value: chunk }]))}`
@@ -502,6 +515,7 @@ export async function pullReservationsByIds(ids: string[]): Promise<number> {
       total += rows.length
     }
   }
+  if (v3?.sync === 'shadow') { const { shadowCompare } = await import('./guesty-v3'); await shadowCompare(clean, 10) }
   return total
 }
 
@@ -525,6 +539,25 @@ export async function syncReservations(
   // outage silently skipped every past-stay edit made during it. Default: incremental runs stamp,
   // full-window runs do not; the 5-minute cron passes stamp:true for its one bootstrap run.
   const stamp = opts.stamp ?? !!since
+  // GUESTY V3 (2026-12-16, lib/guesty-v3; switch `guesty_v3.sync`, 'off' by default). 'on' = the new
+  // API writes this table in the legacy shape; 'shadow' = legacy writes it and v3 is compared beside it.
+  const v3 = await import('./guesty-v3').then(m => m.v3Switches()).catch(() => null)
+  if (v3?.sync === 'on') {
+    const { syncReservationsV3 } = await import('./guesty-v3')
+    const r = await syncReservationsV3(maxPages, since, windowDays, async (raws) => {
+      const rows = raws.map(mapReservation)
+      if (!rows.length) return
+      const { error } = await sb.from('guesty_reservations').upsert(rows, { onConflict: 'id' })
+      if (error) throw new Error(`upsert reservations: ${error.message}`)
+    })
+    if (r.errors.length) console.error('[guesty-v3] sync notes', r.errors.slice(0, 5))
+    // A run that had to skip bookings is not clean: the error keeps the watermark from moving, so the
+    // next run looks wider instead of trusting "all caught up".
+    const incomplete = r.errors.find(e => e.startsWith('INCOMPLETE'))
+    if (stamp || incomplete) await recordSync('reservations', r.total, incomplete ? 'v3: ' + incomplete : null)
+    return r.total
+  }
+  const seen: string[] = []
   const filter = since ? sinceFilter(since) : `&filters=${encodeURIComponent(JSON.stringify([{ field: 'checkOut', operator: '$gte', value: windowIso }]))}`
   const sort = since ? '-lastUpdatedAt' : 'checkOut'
   for (let page = 0; page < maxPages; page++) {
@@ -538,10 +571,14 @@ export async function syncReservations(
     const { error } = await sb.from('guesty_reservations').upsert(rows, { onConflict: 'id' })
     if (error) throw new Error(`upsert reservations: ${error.message}`)
     total += rows.length
+    for (const r of rows) if (r.id && seen.length < 50) seen.push(String(r.id))
     if (since && results.some((r: any) => (r.lastUpdatedAt || r.updatedAt) && new Date(r.lastUpdatedAt || r.updatedAt).getTime() < new Date(since).getTime())) break
     if (rows.length < 100) break
   }
   if (stamp) await recordSync('reservations', total)
+  // Shadow compare runs AFTER the legacy rows are safely written, on at most 10 of them, and swallows
+  // its own failures — the legacy sync's result never depends on it.
+  if (v3?.sync === 'shadow' && seen.length) { const { shadowCompare } = await import('./guesty-v3'); await shadowCompare(seen, 10) }
   return total
 }
 
