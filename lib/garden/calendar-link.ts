@@ -778,7 +778,11 @@ export async function enableGuestyEvents(by: string): Promise<{ events: string[]
   if (!cur?.subscriptionId || !cur?.url) throw new Error('Guesty notifications are not connected yet (Inbox → Connect sources).')
   const sub = (await listGuestyWebhooks()).find(w => w.id === cur.subscriptionId)
   if (!sub) throw new Error('Lighthouse\'s Guesty subscription was not found in Guesty.')
-  const events = Array.from(new Set([...sub.events, ...GY_EVENTS]))
+  // GUESTY V3 (2026-12-16): with `guesty_v3.webhooks` on, the v2 booking events are ADDED beside the legacy ones
+  // (the handler reads both shapes). Guesty: update the existing subscription, never delete and recreate it.
+  const v3 = await import('../guesty-v3').then(m => m.v3Switches(true)).catch(() => null)
+  const { V2_RESERVATION_EVENTS } = await import('../guesty-v3-rules')
+  const events = Array.from(new Set([...sub.events, ...GY_EVENTS, ...(v3?.webhooks ? V2_RESERVATION_EVENTS : [])]))
   await guestyWrite('/webhooks/' + encodeURIComponent(sub.id), { url: sub.url, events }, 'PUT')
   await setSetting('guesty_webhook', { ...cur, linkEvents: true, linkEventsAt: new Date().toISOString(), linkEventsBy: by }, by)
   return { events }

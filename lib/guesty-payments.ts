@@ -8,12 +8,20 @@
 //                                          external payment when no card is involved
 //   GET  /guests/{guestId}/payment-methods the saved cards Guesty is allowed to charge
 //
+// GUESTY V3 (2026-12-16): with `guesty_v3.payments` on, these go to POST /payments (charge now),
+// POST /payments/record and GET /payment-methods instead (lib/guesty-v3.ts). Off by default.
+//
 // WHAT WE NEVER DO: mark an order paid on anything other than a payment object Guesty handed back
 // that is not FAILED. An OTA stay with no card on file (every Airbnb booking) returns an empty
 // method list and the order goes to "awaiting payment" with that exact reason on the card —
 // the team collects through the platform and marks it paid by hand.
 import 'server-only'
 import { getToken } from './guesty'
+
+/** GUESTY V3 (2026-12-16): behind `guesty_v3.payments`, OFF by default. Any doubt means legacy. */
+async function v3PaymentsOn(): Promise<boolean> {
+  try { const { v3Switches } = await import('./guesty-v3'); return (await v3Switches()).payments } catch { return false }
+}
 
 const BASE = process.env.GUESTY_BASE_URL || 'https://open-api.guesty.com/v1'
 
@@ -54,6 +62,18 @@ function normMethod(m: any): GuestyPaymentMethod {
 
 /** Saved payment methods for a guest, preferring ones linked to this reservation. */
 export async function listPaymentMethods(guestId: string, reservationId?: string | null): Promise<{ ok: boolean; methods: GuestyPaymentMethod[]; error?: string }> {
+  if (await v3PaymentsOn()) {
+    if (!guestId && !reservationId) return { ok: false, methods: [], error: 'reservation has no guest id' }
+    const { listPaymentMethodsV3 } = await import('./guesty-v3')
+    // v3 states a card's standing outright: only ACTIVE may be charged (INCOMPLETE, PENDING_ACTIVATION … may not).
+    const active = (d: any[]) => d.map(normMethod).filter(m => m.id && String(m.status || '').toUpperCase() === 'ACTIVE')
+    const r = await listPaymentMethodsV3(guestId, reservationId)
+    if (!r.ok) return { ok: false, methods: [], error: r.error || 'could not read payment methods' }
+    let methods = active(r.data)
+    // The legacy read was by GUEST: a returning guest's saved card that is not linked to this stay still counts.
+    if (!methods.length && guestId && reservationId) { const g = await listPaymentMethodsV3(guestId, null); if (g.ok) methods = active(g.data) }
+    return { ok: true, methods }
+  }
   if (!guestId) return { ok: false, methods: [], error: 'reservation has no guest id' }
   const qs = new URLSearchParams()
   if (reservationId) qs.set('reservationId', reservationId)
@@ -118,6 +138,7 @@ export type ChargeResult = {
 
 /** Charge a saved card. Only a returned payment that is not FAILED counts as money in. */
 export async function chargeSavedCard(reservationId: string, paymentMethodId: string, amount: number, note: string): Promise<ChargeResult> {
+  if (await v3PaymentsOn()) { const { chargeV3 } = await import('./guesty-v3'); return chargeV3(reservationId, paymentMethodId, amount, note) }
   const body = {
     paymentMethod: { method: 'CREDIT_CARD', _id: paymentMethodId },
     amount: Math.round(Number(amount) * 100) / 100,
@@ -136,6 +157,7 @@ export async function chargeSavedCard(reservationId: string, paymentMethodId: st
 
 /** Record money that came in outside Guesty (Airbnb resolution, cash, Zelle…). */
 export async function recordExternalPayment(reservationId: string, amount: number, note: string, method = 'OTHER'): Promise<ChargeResult> {
+  if (await v3PaymentsOn()) { const { recordV3 } = await import('./guesty-v3'); return recordV3(reservationId, amount, note, method) }
   const body = {
     paymentMethod: { method },
     amount: Math.round(Number(amount) * 100) / 100,

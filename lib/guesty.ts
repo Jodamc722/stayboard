@@ -78,7 +78,7 @@ export async function getToken(force = false): Promise<string> {
 // ------------------------------------------------------------
 // Authed fetch with retry on 401 (token rotation) and pause on 429
 // ------------------------------------------------------------
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
+async function api<T>(path: string, init?: RequestInit, opts?: { noRefresh?: boolean }): Promise<T> {
   let attempt = 0
   let forceRefresh = false
   while (true) {
@@ -95,7 +95,9 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
       },
       cache: 'no-store'
     }, { label: `Guesty ${path.split('?')[0]}` })
-    if (r.status === 401 && attempt === 1) { forceRefresh = true; continue } // refresh token once on real auth failure
+    // refresh token once on real auth failure — except for the Guesty v3 reads (lib/guesty-v3): a v3 endpoint
+    // refusing our token must never mint new tokens (Guesty rations them) and starve the legacy connection.
+    if (r.status === 401 && attempt === 1 && !opts?.noRefresh) { forceRefresh = true; continue }
     if (r.status === 429 && attempt < 6) {                            // back off + retry, REUSING the same token (don't hammer the token endpoint)
       const wait = Math.min(1000 * attempt, 8000)
       await new Promise(res => setTimeout(res, wait))
@@ -460,6 +462,11 @@ async function recordSync(entity: string, items_synced: number, last_error: stri
   })
 }
 
+/** Mark a feed unclean without touching last_sync_at (the watermark). */
+async function recordSyncError(entity: string, last_error: string) {
+  await supabaseAdmin().from('guesty_sync_status').upsert({ entity, last_error, updated_at: new Date().toISOString() })
+}
+
 async function getSince(entity: string): Promise<string | null> {
   const sb = supabaseAdmin()
   const { data, error } = await sb.from('guesty_sync_status').select('last_sync_at, last_error').eq('entity', entity).maybeSingle()
@@ -486,11 +493,24 @@ const FIELDS = encodeURIComponent('status guest listing checkIn checkOut checkIn
  * by the owner-audit Prep tab's "Re-check Guesty" so a folio edit maps straight back to
  * the app.
  */
-export async function pullReservationsByIds(ids: string[]): Promise<number> {
+export async function pullReservationsByIds(ids: string[], opts: { shadow?: boolean } = {}): Promise<number> {
   const clean = Array.from(new Set(ids.map(x => String(x || '')).filter(Boolean))).slice(0, 200)
   if (!clean.length) return 0
   const sb = supabaseAdmin()
   let total = 0
+  // GUESTY V3 (2026-12-16, lib/guesty-v3): 'on' reads these through the new API (money-in included,
+  // since a targeted re-pull is always about money); 'shadow' re-reads them there afterwards and compares.
+  const v3 = await import('./guesty-v3').then(m => m.v3Switches()).catch(() => null)
+  if (v3?.sync === 'on') {
+    const { v3ByIds } = await import('./guesty-v3')
+    // Money-in read fresh for a short list; a long one (folio refresh, owner audit) reads it near the stay only.
+    const rows = (await v3ByIds(clean, { payments: clean.length <= 20 ? 'all' : 'matters' })).map(mapReservation)
+    if (rows.length) {
+      const { error } = await sb.from('guesty_reservations').upsert(rows, { onConflict: 'id' })
+      if (error) throw new Error(`upsert reservations: ${error.message}`)
+    }
+    return rows.length
+  }
   for (let i = 0; i < clean.length; i += 50) {
     const chunk = clean.slice(i, i + 50)
     const filter = `&filters=${encodeURIComponent(JSON.stringify([{ field: '_id', operator: '$in', value: chunk }]))}`
@@ -502,13 +522,14 @@ export async function pullReservationsByIds(ids: string[]): Promise<number> {
       total += rows.length
     }
   }
+  if (v3?.sync === 'shadow' && opts.shadow) { const { shadowCompare } = await import('./guesty-v3'); await shadowCompare(clean, 10) }
   return total
 }
 
 export async function syncReservations(
   maxPages = 40,
   since: string | null = null,
-  opts: { windowDays?: number; stamp?: boolean } = {},
+  opts: { windowDays?: number; stamp?: boolean; shadow?: boolean } = {},
 ): Promise<number> {
   const sb = supabaseAdmin()
   let total = 0
@@ -525,6 +546,26 @@ export async function syncReservations(
   // outage silently skipped every past-stay edit made during it. Default: incremental runs stamp,
   // full-window runs do not; the 5-minute cron passes stamp:true for its one bootstrap run.
   const stamp = opts.stamp ?? !!since
+  // GUESTY V3 (2026-12-16, lib/guesty-v3; switch `guesty_v3.sync`, 'off' by default). 'on' = the new
+  // API writes this table in the legacy shape; 'shadow' = legacy writes it and v3 is compared beside it.
+  const v3 = await import('./guesty-v3').then(m => m.v3Switches()).catch(() => null)
+  if (v3?.sync === 'on') {
+    const { syncReservationsV3 } = await import('./guesty-v3')
+    const r = await syncReservationsV3(maxPages, since, windowDays, async (raws) => {
+      const rows = raws.map(mapReservation)
+      if (!rows.length) return
+      const { error } = await sb.from('guesty_reservations').upsert(rows, { onConflict: 'id' })
+      if (error) throw new Error(`upsert reservations: ${error.message}`)
+    })
+    if (r.errors.length) console.error('[guesty-v3] sync notes', r.errors.slice(0, 5))
+    // A run that did not read everything is not clean. It records the error WITHOUT moving the watermark
+    // (getSince then looks wider next time); only a complete stamping run moves it.
+    const incomplete = r.errors.find(e => e.startsWith('INCOMPLETE'))
+    if (incomplete) await recordSyncError('reservations', 'v3: ' + incomplete)
+    else if (stamp) await recordSync('reservations', r.total)
+    return r.total
+  }
+  const seen: string[] = []
   const filter = since ? sinceFilter(since) : `&filters=${encodeURIComponent(JSON.stringify([{ field: 'checkOut', operator: '$gte', value: windowIso }]))}`
   const sort = since ? '-lastUpdatedAt' : 'checkOut'
   for (let page = 0; page < maxPages; page++) {
@@ -538,10 +579,15 @@ export async function syncReservations(
     const { error } = await sb.from('guesty_reservations').upsert(rows, { onConflict: 'id' })
     if (error) throw new Error(`upsert reservations: ${error.message}`)
     total += rows.length
+    for (const r of rows) if (r.id && seen.length < 50) seen.push(String(r.id))
     if (since && results.some((r: any) => (r.lastUpdatedAt || r.updatedAt) && new Date(r.lastUpdatedAt || r.updatedAt).getTime() < new Date(since).getTime())) break
     if (rows.length < 100) break
   }
   if (stamp) await recordSync('reservations', total)
+  // Shadow compare runs AFTER the legacy rows are safely written, on at most 10 of them, and swallows
+  // its own failures — the legacy sync's result never depends on it.
+  // Only callers that pass shadow:true (the reservation crons) run it, so no button or partner route waits on it.
+  if (v3?.sync === 'shadow' && opts.shadow && seen.length) { const { shadowCompare } = await import('./guesty-v3'); await shadowCompare(seen, 10) }
   return total
 }
 
@@ -947,6 +993,12 @@ function mapReview(v: any) {
 /** A plain authenticated GET against the Open API, for admin diagnostics (e.g. what a booking's guest
  *  verification looks like on the live record). Throws on a non-2xx like every other call here. */
 export async function guestyGet<T = any>(path: string): Promise<T> { return api<T>(path) }
+/** guestyGet / guestyWrite for the Guesty v3 connection: identical, but a 401 is returned as an error
+ *  instead of forcing a token refresh (see api()). */
+export async function guestyGetV3<T = any>(path: string): Promise<T> { return api<T>(path, undefined, { noRefresh: true }) }
+export async function guestyWriteV3<T = any>(path: string, body?: any, method: 'POST' | 'PUT' | 'DELETE' = 'POST'): Promise<T> {
+  return api<T>(path, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }, { noRefresh: true })
+}
 /** A write to Guesty with a JSON body (POST unless told otherwise). Throws "Guesty <path> <status>: <body>" on a refusal. */
 export async function guestyWrite<T = any>(path: string, body?: any, method: 'POST' | 'PUT' | 'DELETE' = 'POST'): Promise<T> {
   return api<T>(path, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })

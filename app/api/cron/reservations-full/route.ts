@@ -30,7 +30,7 @@ async function run(req: NextRequest) {
   if (!gate.ok) return gate.res
   const started = Date.now()
   try {
-    const n = await syncReservations(80, null, { windowDays: WINDOW_DAYS })
+    const n = await syncReservations(80, null, { windowDays: WINDOW_DAYS, shadow: true })
     return NextResponse.json({ ranAt: new Date().toISOString(), mode: 'full-window', windowDays: WINDOW_DAYS, reservations: n, elapsed_ms: Date.now() - started })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
