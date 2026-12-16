@@ -20,6 +20,9 @@ export type StayEmail = {
   /** Small print under the button (e.g. how long the link works). */
   ctaNote?: string
   details?: { title?: string; rows: [string, string][] }
+  /** Several titled lists, one after another, before the button (the weekly owner note to accounting, 2026-12-16). Each row:
+   *  a bold first line and a muted second line, both safe HTML. An empty section is left out. */
+  sections?: { title: string; count?: number; rows: { main: string; sub?: string }[] }[]
   /** A full-width table (already safe HTML cells): the linen quantities. */
   table?: { head: string[]; rows: string[][]; alignRight?: number[] }
   note?: string                          // a tinted box, safe HTML
@@ -33,6 +36,14 @@ export const escHtml = (s: any) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&
 const INK = '#142143', BODY = '#142143', MUT = '#6D7480', RULE = '#E6E1D6', NAVY = '#0A175F', BUTTON = '#07185F', PAPER = '#FBF7F4', SAND = '#F3EADB', ON_NAVY = '#C9CFE6'
 const SANS = 'Helvetica,Arial,sans-serif'
 const p = (html: string) => `<p style="margin:0 0 16px;font:400 15px/1.65 ${SANS};color:${BODY}">${html}</p>`
+
+function sections(e: StayEmail, cap: string): string {
+  return (e.sections || []).filter(x => x.rows.length).map(x => `
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 22px">
+<tr><td style="padding:0 0 8px;border-bottom:2px solid ${NAVY};${cap};color:${NAVY}">${escHtml(x.title)}${x.count != null ? `<span style="float:right;color:${MUT}">${x.count}</span>` : ''}</td></tr>
+${x.rows.map(r => `<tr><td style="padding:11px 0;border-bottom:1px solid ${RULE}"><div style="font:600 14.5px/1.45 ${SANS};color:${INK}">${r.main}</div>${r.sub ? `<div style="margin-top:2px;font:400 13px/1.5 ${SANS};color:${MUT}">${r.sub}</div>` : ''}</td></tr>`).join('\n')}
+</table>`).join('')
+}
 
 export function stayEmail(e: StayEmail): string {
   const logo = e.origin.replace(/\/$/, '') + '/stay-logo-white.png'
@@ -70,7 +81,7 @@ ${e.eyebrow ? `<p style="margin:0 0 10px;font:600 11px/1.3 ${SANS};letter-spacin
 ${e.paragraphs.map(p).join('\n')}
 ${e.list?.length ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px">${e.list.map((x, i) => `<tr><td width="26" valign="top" style="padding:4px 0;font:700 14px/1.6 ${SANS};color:${NAVY}">${e.ordered ? i + 1 + '.' : '&bull;'}</td><td valign="top" style="padding:4px 0;font:400 15px/1.6 ${SANS};color:${BODY}">${x}</td></tr>`).join('')}</table>` : ''}
 ${(e.lead || []).map(p).join('\n')}
-${cta}${details}${table}
+${sections(e, cap)}${cta}${details}${table}
 ${e.note ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px"><tr><td bgcolor="${SAND}" style="background:${SAND};border-radius:8px;padding:14px 16px;font:400 13.5px/1.6 ${SANS};color:${BODY}">${e.note}</td></tr></table>` : ''}
 ${(e.after || []).map(p).join('\n')}
 ${sign}

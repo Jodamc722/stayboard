@@ -11,7 +11,8 @@ import 'server-only'
 import { listRecords, readRecord, saveRecord } from './owner-onboard-server'
 import { liveSinceFor } from './owner-onboard-list'
 import { stageOf } from './owner-onboard'
-import { autoLiveSteps } from './owner-onboard-autolive'
+import { autoLiveSteps, autoLiveNote } from './owner-onboard-autolive'
+import { autoLiveInternal } from './owner-onboard-internal'
 import { recordRun } from './automation-runs'
 
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
@@ -37,6 +38,8 @@ export async function runAutoLive(o: { dry?: boolean; today?: string } = {}): Pr
       const row: AutoLiveChange = { code: r.code, owner: r.custom.ownerName, where: [r.attach.property, r.attach.unitLabel].filter(Boolean).join(' · '), liveSince: since, changed: next.changed, stageBefore: stageOf(r), stageAfter: stageOf({ steps: next.steps }) }
       if (!o.dry) {
         r.steps = next.steps
+        // the internal checklist under Booking system (Jon, 2026-12-16): closed with the step, same note (lib/owner-onboard-internal)
+        r.internal = autoLiveInternal(r.internal, next.changed, autoLiveNote(since), new Date().toISOString())
         const w = await saveRecord(r, 'auto-live').catch((e: any) => ({ ok: false, error: String(e?.message || e) }))
         row.saved = w.ok
         if (!w.ok) row.error = String(w.error || 'not saved').slice(0, 200)

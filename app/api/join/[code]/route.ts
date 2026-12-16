@@ -134,6 +134,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { code: stri
       by: meId,
     }
     if (ei === 0) r.payout = p; else ents[ei] = { ...ents[ei], payout: p }
+    // A CHANGE TO PAPERWORK ALREADY IN (Jon, 2026-12-16: the weekly note to Bethany lists changed W-9 / ACH details).
+    // Only that it changed and when; never a number. Team only (ownerView drops payoutChanges).
+    if (prev) {
+      const w9 = !!tin || prev.w9.name !== p.w9.name || prev.w9.business !== p.w9.business || prev.w9.tinType !== p.w9.tinType || prev.w9.taxClass !== p.w9.taxClass || prev.w9.address !== p.w9.address || prev.w9.cityStateZip !== p.w9.cityStateZip
+      const ach = !!routing || !!account || prev.ach.bank !== p.ach.bank || prev.ach.holder !== p.ach.holder || prev.ach.accountType !== p.ach.accountType || (prev.ach.ownership || '') !== (p.ach.ownership || '')
+      if (w9 || ach) r.payoutChanges = [{ at: p.sign.at, entity: ents.length >= 2 ? String(ents[ei]?.name || '').slice(0, 120) : '', w9, ach }, ...(r.payoutChanges || [])].slice(0, 50)
+    }
     // paperwork is done once every LLC has sent theirs; the handoff to accounting goes then, once
     const allIn = entityPayouts(r).every(e => !!e.payout)
     firstPayout = allIn && !r.handoff

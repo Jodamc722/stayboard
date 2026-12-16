@@ -190,6 +190,7 @@ export type OOFile = { path: string; name: string; size: number; at: string; by:
 // The deal sales signed: live date and management fee (lib/owner-onboard-deal).
 export { cleanDeal, daysToLive, liveLabel, liveIn, feeLabel, byLiveDate, DEFAULT_FEE, type OODeal } from './owner-onboard-deal'
 import type { OODeal } from './owner-onboard-deal'
+import type { OOInternal } from './owner-onboard-internal'
 export type OORecord = {
   code: string; createdAt: string; createdBy: string; updatedAt: string
   custom: OOCustom; attach: OOAttach
@@ -257,6 +258,12 @@ export type OORecord = {
   /** THE 15-MINUTE INTRO CALL (Jon, 2026-12-14): booked from the welcome's link (at = when, bookedAt = when it was
    *  booked), or marked done by the team when it happened another way. Either stops the daily intro-call reminder. */
   introCall?: { at?: string; bookedAt?: string; eventUrl?: string; doneAt?: string; by?: string } | null
+  /** THE TEAM'S INTERNAL CHECKLIST (Jon, 2026-12-16: "an internal checklist, not a guest- or owner-facing checklist"):
+   *  business model, Guesty owner portal and listings assigned (lib/owner-onboard-internal). Team only: ownerView drops it. */
+  internal?: OOInternal | null
+  /** W-9 / ACH sent again after the first time (Jon, 2026-12-16, the weekly note to Bethany): when, which LLC, what
+   *  changed. Never a number, only that it changed. Team only. Newest first, last 50. */
+  payoutChanges?: { at: string; entity: string; w9: boolean; ach: boolean }[]
   archived?: boolean
 }
 // WHERE THE OWNER STANDS, AT A GLANCE (Jon, 2026-11-16: "see if the onboarding email was sent or if the onboarding form
@@ -346,8 +353,9 @@ export function payoutHints(p?: OOPayout | null) {
 }
 /** The owner's view: no team notes, no internal fields, nothing encrypted. */
 export function ownerView(r: OORecord) {
-  const { teamNotes, createdBy, payout, entities, agreement, handoff, auth, linen, order, faq, payoutLog, owners, walk, decisions, remind, shop, deal, callInvite, ...rest } = r
-  void deal; void callInvite; void owners; void entities; void walk; void decisions; void remind
+  // internal and payoutChanges are the team's own (Jon, 2026-12-16: "not a guest- or owner-facing checklist")
+  const { teamNotes, createdBy, payout, entities, agreement, handoff, auth, linen, order, faq, payoutLog, owners, walk, decisions, remind, shop, deal, callInvite, internal, payoutChanges, ...rest } = r
+  void deal; void callInvite; void internal; void payoutChanges; void owners; void entities; void walk; void decisions; void remind
   void payoutLog; void faq; void teamNotes; void createdBy; void agreement; void handoff; void linen
   // the owner sees the order list only once the team has sent it
   // the home's place, so the owner page can fill an empty home form from it (the deal itself stays internal)
