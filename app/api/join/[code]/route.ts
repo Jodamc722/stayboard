@@ -14,7 +14,7 @@ import { keepListings } from '@/lib/owner-onboard-listings'
 import { encryptSecret, maskHint, vaultKeyReady } from '@/lib/vault'
 import { sendHandoff } from '@/lib/owner-onboard-mail'
 import { notify } from '@/lib/notify'
-import { signedIn as ownerSignedIn, whoSignedIn, account as acctOf, accounts, emailHint, isProtected } from '@/lib/owner-onboard-auth'
+import { signedIn as ownerSignedIn, whoSignedIn, account as acctOf, accounts, emailAccounts, emailHint, isProtected } from '@/lib/owner-onboard-auth'
 import { requireLevel } from '@/lib/access'
 import { siteOrigin } from '@/lib/site-origin'
 
@@ -25,7 +25,7 @@ async function signedIn(req: NextRequest, r: any): Promise<boolean> {
 }
 
 /** What a locked link may say: who it greets, whether a password exists, where a sign-in link would go. */
-const locked = (r: any) => NextResponse.json({ ok: false, need: 'signin', multi: accounts(r).length > 1, hasPassword: accounts(r).some(a => !!a.auth?.pass), emailHint: emailHint(r.custom.ownerEmail), firstName: (n => (n === 'there' ? '' : n))(greetingName(String(r.custom.ownerName || ''))) }, { status: 401, headers: { 'Cache-Control': 'no-store' } })
+const locked = (r: any) => NextResponse.json({ ok: false, need: 'signin', multi: emailAccounts(r).length > 1, hasPassword: accounts(r).some(a => !!a.auth?.pass), emailHint: emailHint(r.custom.ownerEmail), firstName: (n => (n === 'there' ? '' : n))(greetingName(String(r.custom.ownerName || ''))) }, { status: 401, headers: { 'Cache-Control': 'no-store' } })
 
 export const dynamic = 'force-dynamic'
 const NO_STORE = { 'Cache-Control': 'no-store' }

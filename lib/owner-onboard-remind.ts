@@ -39,6 +39,26 @@ export type RemindState = { on: boolean; why: string; plans: RemindPlan[]; escal
 type Acct = { id: string; name: string; email: string; auth?: OOAuth | null }
 const accts = (r: OORecord): Acct[] => [{ id: 'p', name: r.custom.ownerName, email: r.custom.ownerEmail, auth: r.auth }, ...(r.owners || []).map(o => ({ id: o.id, name: o.name, email: o.email, auth: o.auth }))]
 
+// ONE EMAIL PER ADDRESS (Jon, 2026-12-15: Dr. Challa got 8 sign-in emails in 2 seconds). The same person can end up on
+// a link twice: as the main owner and again as an added owner with the same email. Every email loop goes through
+// this (the reminders here, the sign-in links in lib/owner-onboard-auth), so one inbox gets one email.
+export type AcctLike = { id: string; email?: string | null; auth?: { pass?: unknown } | null }
+
+/** One account per email address, in the original order. When two share an address, the one with a password wins
+ *  (that is the one the owner actually uses), then the main owner ('p'), then the first. Accounts without an email
+ *  are kept as they are (nothing is sent to them anyway). */
+export function onePerEmail<T extends AcctLike>(list: T[]): T[] {
+  const best = new Map<string, T>()
+  const rank = (a: T) => (a.auth?.pass ? 2 : 0) + (a.id === 'p' ? 1 : 0)
+  for (const a of list) {
+    const k = String(a.email || '').trim().toLowerCase()
+    if (!k) continue
+    const cur = best.get(k)
+    if (!cur || rank(a) > rank(cur)) best.set(k, a)
+  }
+  return list.filter(a => { const k = String(a.email || '').trim().toLowerCase(); return !k || best.get(k) === a })
+}
+
 /** What an owner already in the portal is reminded about. ONLY THE PAPERWORK (Jon, 2026-11-13: "only reminder for W-9
  *  and ACH and getting access to their portal"): the home, the supplies check and the order list are chased by the
  *  team, not by automatic email. */
@@ -65,7 +85,8 @@ export function remindState(r: OORecord, now = Date.now(), opts: { introCallOn?:
   const log: RemindLog[] = r.remind?.log || []
   const plans: RemindPlan[] = [], escalate: RemindState['escalate'] = []
   const task = ownerTask(r)
-  for (const a of accts(r)) {
+  // one reminder per inbox, even when the same person is on the link twice (onePerEmail, above)
+  for (const a of onePerEmail(accts(r))) {
     if (!a.email) continue
     const mine0 = log.filter(l => l.owner === a.id)
     if (a.id === 'p' && opts.introCallOn !== false && introCallOwed(r as any)) {
