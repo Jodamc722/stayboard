@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 type Shelf = { scope: string; label: string; items: number }
-type Item = { id: string; name: string; category: string; size: string | null; unit: string | null; image: string | null; onHand: number; lowAt: number; countedAt: string | null; countedBy: string | null }
+type Item = { id: string; name: string; category: string; size: string | null; unit: string | null; image: string | null; onHand: number; lowAt: number; countedAt: string | null; countedBy: string | null; par?: number | null; expected?: number | null }
 type Line = { itemId: string; name: string; before: number; after: number; delta: number }
 
 const ink = '#1B1A17'
@@ -170,7 +170,9 @@ export function InventoryCount({ code }: { code: string }) {
                     className="w-[84px] text-center rounded-xl border border-neutral-300 px-2 py-3 text-[22px] font-semibold tabular-nums bg-white focus:outline-none focus:ring-2 focus:ring-black/10" />
                 </div>
                 <div className="flex items-center justify-between mt-1.5 pl-[60px]">
-                  <span className="text-[12px] text-neutral-400">we had {i.onHand}{i.countedBy ? ' · last counted by ' + i.countedBy.split('@')[0] : ''}</span>
+                  <span className="text-[12px] text-neutral-400">{i.expected !== undefined
+                    ? (i.expected === null ? 'never counted' : 'expect about ' + i.onHand) + (i.par != null ? ' · par ' + i.par : '')
+                    : 'we had ' + i.onHand}{i.countedBy ? ' · last counted by ' + i.countedBy.split('@')[0] : ''}</span>
                   {delta === null ? null : delta === 0
                     ? <span className="text-[12px] text-neutral-500">matches</span>
                     : <span className={'text-[12px] font-semibold ' + (delta < 0 ? 'text-amber-700' : 'text-emerald-700')}>{delta > 0 ? '+' : ''}{delta}</span>}

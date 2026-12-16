@@ -14,10 +14,12 @@
 import { randomBytes } from 'crypto'
 import { supabaseAdmin } from './supabase-admin'
 import { getGuestOrdersCfg, loadCatalog, listStock, setStock } from './guest-orders'
+import { supplyShelves, supplySheet, submitSupplyCount } from './supplies'
+import { SUPPLY_SCOPE_RE } from './supplies-rules'
 
 export type CountLink = { code: string; label: string | null; passcode: string | null; created_by: string | null; created_at: string; last_used_at: string | null; revoked_at: string | null }
 export type CountShelf = { scope: string; label: string; items: number }
-export type CountItem = { id: string; name: string; category: string; size: string | null; unit: string | null; image: string | null; onHand: number; lowAt: number; countedAt: string | null; countedBy: string | null }
+export type CountItem = { id: string; name: string; category: string; size: string | null; unit: string | null; image: string | null; onHand: number; lowAt: number; countedAt: string | null; countedBy: string | null; par?: number | null; expected?: number | null }
 export type CountLine = { itemId: string; name: string; before: number; after: number; delta: number }
 export type CountRow = { id: string; scope: string; scope_label: string | null; counted_by: string; note: string | null; lines: CountLine[]; items: number; changed: number; created_at: string; link_code: string | null }
 
@@ -35,16 +37,22 @@ export async function linkByCode(code: string): Promise<CountLink | null> {
 export async function shelvesFor(): Promise<CountShelf[]> {
   const [cfg, catalog, stock] = await Promise.all([getGuestOrdersCfg(), loadCatalog({ activeOnly: false }), listStock()])
   const scopes = [{ id: 'global', label: 'Global shelf' }, ...cfg.hubs.map(h => ({ id: 'hub:' + h.id, label: h.label }))]
-  return scopes.map(s => ({
+  // SUPPLIES (Jon 2026-12-15): each supply hub is a shelf on the same link, the linen count's twin. A supplies read
+  // failure (tables not there yet) leaves the guest shelves working.
+  let supplies: CountShelf[] = []
+  try { supplies = await supplyShelves() } catch { supplies = [] }
+  return [...supplies, ...scopes.map(s => ({
     scope: s.id, label: s.label,
     // "on this shelf" means counted here at least once — an item nobody has ever counted anywhere
     // would otherwise appear on every shelf and make each one look like the whole catalog.
     items: catalog.filter(c => c.track_stock && stock.some(r => r.item_id === c.id && r.scope === s.id)).length,
-  }))
+  }))]
 }
 
 /** The sheet: everything countable on one shelf, worst-first is NOT used — shelf order is. */
 export async function sheetFor(scope: string): Promise<{ label: string; items: CountItem[] }> {
+  const sup = SUPPLY_SCOPE_RE.exec(scope)
+  if (sup) { const s = await supplySheet(sup[1]); return { label: s.label, items: s.items as CountItem[] } }
   const [cfg, catalog, stock] = await Promise.all([getGuestOrdersCfg(), loadCatalog({ activeOnly: false }), listStock()])
   const hub = cfg.hubs.find(h => 'hub:' + h.id === scope)
   const label = scope === 'global' ? 'Global shelf' : (hub ? hub.label : scope)
@@ -72,6 +80,13 @@ export async function submitCount(opts: {
   counts: { itemId: string; count: number }[]
 }): Promise<{ ok: boolean; error?: string; count?: CountRow }> {
   const scope = String(opts.scope || '')
+  const sup = SUPPLY_SCOPE_RE.exec(scope)
+  if (sup) {
+    const r = await submitSupplyCount({ hubId: sup[1], counter: opts.counter, note: opts.note, linkCode: opts.linkCode, counts: opts.counts })
+    if (!r.ok) return { ok: false, error: r.error }
+    if (opts.linkCode) { try { await supabaseAdmin().from('inventory_count_links').update({ last_used_at: new Date().toISOString() }).eq('code', opts.linkCode) } catch { /* cosmetic */ } }
+    return { ok: true, count: r.count as CountRow }
+  }
   if (!/^(global|hub:[a-z0-9-]{1,40})$/.test(scope)) return { ok: false, error: 'That shelf is not one we know.' }
   const counter = String(opts.counter || '').trim().slice(0, 60)
   if (!counter) return { ok: false, error: 'Please put your name on the count.' }
