@@ -15,6 +15,7 @@ import { type Basis, BASES, BASIS_SHORT, BASIS_LABEL, BASIS_NOTE, basisTriple, i
 import { groupByBuilding, statementByBuilding, buildingMap, sumFig, snapshotMetricsOf } from '@/lib/report-by-building'
 import { periodStamp, periodOpen, snapshotHeadline, buildingsHeadline, unitsHeadline, aheadHeadline, yoyBuildingsHeadline, lateBookingNote, bookWindowOf, futureMonths } from '@/lib/report-headlines'
 import { noteBlocks, newNoteSlide, NOTE_PRESETS, stampNotes } from '@/lib/report-notes'
+import { effectiveVariant, chosenVariant, VARIANT_HELP, heatDays, lastMonths, waterfallSteps, extraOn, toggleExtra, EXTRA_SLIDES, EXTRA_LABEL, type Variant, type HeatDay } from '@/lib/report-variants'
 import { paceTier, paceStatus, paceThresholds, PACE_TONE } from '@/lib/pacing'
 import { SAMPLE_STATEMENT, statementHasRows, statementIsHouseSample, STATEMENT_ALSO } from '@/lib/statement-sample'
 import {
@@ -2988,6 +2989,9 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
         + noteSlidesShown
         + ((listingTable && listingTable.rows.length && !isHidden('listings')) ? 1 : 0)
         + ((bSplit && bSplit.ahead && !isHidden('aheadBuildings')) ? 1 : 0)
+        + (extraOn(c, 'waterfall') && c.statement && (c.statement as Any).totals ? 1 : 0)
+        + (extraOn(c, 'compare') && multiBuilding ? 1 : 0)
+        + (extraOn(c, 'decisions') ? 1 : 0)
         + ((bSplit && bSplit.yoy && (c as Any).yoy && !isHidden('yoy') && !isHidden('yoyBuildings')) ? 1 : 0)
         + ((c.pacing && (c.pacing.rows || []).length && !isHidden('pacing')) ? 1 : 0)
         + ((plan && (plan.months || []).length && !isHidden('plan')) ? 1 : 0)
@@ -8979,7 +8983,10 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
             return def
           }
 
-          const Frame = stable('Frame', ({ sec, subj, tone, n, children, nav, note }: { sec: string; subj?: string; tone: SlideTone; n: number; children: React.ReactNode; nav: string; note?: string }) => {
+          // The style picker (variants, 2026-12-16) is set further down, once the slide data it
+          // checks is known; Frame reads it at render, so it is always the current one.
+          const stylePickRef: { current: ((k: string, dark?: boolean) => React.ReactNode) | null } = { current: null }
+          const Frame = stable('Frame', ({ sec, subj, tone, n, children, nav, note, vk }: { sec: string; subj?: string; tone: SlideTone; n: number; children: React.ReactNode; nav: string; note?: string; vk?: string }) => {
             const dark = tone === 'dark'
             const meta1 = { fontSize: 9.5, fontWeight: 600, letterSpacing: '0.2em', textTransform: 'uppercase' as const, color: dark ? D.muted : tint(0.45), margin: 0 }
             return (
@@ -9014,6 +9021,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
                       instead of clipping its head. The 'Scroll for more ↓' tag (.onb-scroll) shows
                       only while there is more below. */}
                   <div className="onb-scroll" style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', justifyContent: 'safe center', overflowY: 'auto', paddingTop: 22, paddingBottom: 18, paddingRight: 6 }}>
+                    {edit && vk && stylePickRef.current ? stylePickRef.current(vk, dark) : null}
                     {children}
                   </div>
                   <div className="flex items-baseline justify-between" style={{ flex: '0 0 auto' }}>
@@ -9123,12 +9131,755 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
           let slides: { key: string; node: React.ReactNode; ai?: boolean }[] = []
           const next = () => slides.length + 1
 
+          // ── STYLE VARIANTS (Jon approved 2026-12-16; designer's mockup, revamp-mockup/) ─────────
+          // Seven slides can be drawn as Classic (today's slide, the default — nothing about it
+          // changes), A or B: content.variant[slideKey]. A variant only draws data the report
+          // already has; when its data is missing the slide stays Classic (lib/report-variants).
+          // The picker sits on each of these slides in edit mode; PowerPoint export draws Classic.
+          const vb: Basis = snapPrimary
+          const vtri = (f: Any) => basisTriple({ accomNum: Number(f && f.accomNum) || 0, accomGrossNum: Number(f && f.accomGrossNum) || 0, cleaningNum: Number(f && f.cleaningNum) || 0, feeNum: f && f.feeNum != null ? Number(f.feeNum) || 0 : undefined, occNights: Number(f && f.occNights) || 0, availNights: Number(f && f.availNights) || 0 }, vb)
+          const yoyC: Any = (c as Any).yoy || null
+          const ym: Any[] = yoyC && Array.isArray(yoyC.months) ? yoyC.months : []
+          const vPs = String(stampP.periodStart).slice(0, 10), vPe = String(stampP.periodEnd).slice(0, 10)
+          // Last year's same month, when the report is one calendar month and the YoY slide has it.
+          const vLy: Any = yoyC && vPs.slice(8) === '01' && vPs.slice(0, 7) === vPe.slice(0, 7) && String(yoyC.iso || '').slice(0, 7) === vPs.slice(0, 7)
+            ? { fig: yoyC.live && yoyC.pace ? yoyC.pace : yoyC.lastFinal, label: String(yoyC.lyLabel || 'last year').replace(/^(\w{3})\w*/, '$1') + (yoyC.live && yoyC.pace ? ' (same date)' : '') } : null
+          const pctCh = (a: number, b: number) => (b > 0 ? ((a - b) >= 0 ? '+' : '−') + Math.abs(Math.round(((a - b) / b) * 100)) + '%' : '')
+          const ptsCh = (a: number, b: number) => ((a - b) >= 0 ? '+' : '−') + Math.abs(Math.round(a - b)) + ' pts'
+          const mkt = (metric: string): number | null => {
+            const r = ((c.pacing && c.pacing.rows) || []).find((x: Any) => String(x.metric || '').toLowerCase().slice(0, 3) === metric.slice(0, 3))
+            const v = r ? num(r.comps) : 0
+            return v > 0 ? v : null
+          }
+          const statementC: Any = c.statement || null
+          const stMonths: Any[] = statementC && Array.isArray(statementC.months) ? statementC.months.filter((m: Any) => Number(m.rental) > 0 || Number(m.net) > 0) : []
+          const aheadAsOf = String((c.meta || {}).asOf || initial.as_of || '').slice(0, 10)
+          const fut3: Any[] = futureMonths(Array.isArray(ahead.strip) ? (ahead.strip as Any[]) : [], aheadAsOf).slice(0, 3)
+          const shiftIso = (iso: string, k: number) => { const y = Number(iso.slice(0, 4)), m = Number(iso.slice(5, 7)) - 1 + k; return (y + Math.floor(m / 12)) + '-' + String(((m % 12) + 12) % 12 + 1).padStart(2, '0') + '-01' }
+          const lyFinalOf = (iso: string): Any => ym.find((x: Any) => String(x.iso || '').slice(0, 7) === shiftIso(String(iso), -12).slice(0, 7)) || null
+          const calV: Any = (c as Any).calendar && Array.isArray((c as Any).calendar.stays) ? (c as Any).calendar : null
+          const heatFrom = (() => { const d = new Date((aheadAsOf || todayEt) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); const x = d.toISOString().slice(0, 10); return calV && calV.from > x ? calV.from : x })()
+          const heat = calV ? heatDays(calV, heatFrom, String(calV.toIncl || '')) : []
+          const quotesV: Any[] = Array.isArray(voices.quotes) ? voices.quotes : []
+          const recItems: Any[] = recs && Array.isArray(recs.items) ? recs.items : []
+          const lifeV: Any = recs && recs.lifetime && recs.lifetime.reviews ? recs.lifetime : null
+          const workItems: { when: string; text: string; cat: string }[] = (() => {
+            const out: { when: string; text: string; cat: string }[] = []
+            for (const g of manualGroups()) for (const it of (g.items || [])) out.push({ when: '', text: String(it), cat: String(g.category || '') })
+            for (const w of ((projects.weeks || []) as Any[])) for (const g of (w.groups || [])) for (const it of (g.items || [])) if (!out.some(o => o.text === String(it))) out.push({ when: String(w.label || ''), text: String(it), cat: String(g.category || '') })
+            return out
+          })()
+          const vAvail: Record<string, { a: boolean; b: boolean }> = {
+            hero: { a: !!String(hero.headline || '').trim(), b: hasBasisRaw(SM) },
+            snapshot: { a: hasBasisRaw(SM), b: ym.length >= 3 },
+            listings: { a: !!(listingTable && listingTable.rows.length), b: !!(listingTable && listingTable.rows.length) },
+            ahead: { a: fut3.some((x: Any) => !!lyFinalOf(String(x.iso || ''))), b: heat.length > 0 },
+            statement: { a: stMonths.length >= 1, b: stMonths.length >= 2 },
+            voices: { a: recItems.length > 0, b: quotesV.length > 0 && !!(lifeV || (recs && recs.avgRating != null)) },
+            projects: { a: workItems.length > 0, b: workItems.length > 0 && !!(listingTable && listingTable.rows.length) },
+          }
+          const VR = (k: string): Variant => effectiveVariant(c, k, vAvail[k] || {})
+          stylePickRef.current = (k: string, dark?: boolean) => {
+            if (!edit) return null
+            const av = vAvail[k] || { a: false, b: false }
+            const chosen = chosenVariant(c, k)
+            const help: Any = (VARIANT_HELP as Any)[k] || { a: '', b: '' }
+            return (
+              <div className="sb-noprint flex items-center" style={{ gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 9.5, fontWeight: 600, letterSpacing: '0.14em', textTransform: 'uppercase', color: dark ? D.muted : tint(0.45), marginRight: 4 }}>Style</span>
+                {(['classic', 'a', 'b'] as Variant[]).map(v => {
+                  const ok = v === 'classic' || (v === 'a' ? av.a : av.b)
+                  const on = chosen === v
+                  return (
+                    <button key={v} disabled={!ok} onClick={() => patch('variant.' + k, v)}
+                      title={v === 'classic' ? 'Today’s slide' : (ok ? help[v] : help[v] + ' — this report does not have the data for it')}
+                      style={{ fontSize: 11.5, fontWeight: 600, padding: '5px 11px', borderRadius: 999, opacity: ok ? 1 : 0.4, background: on ? t.accent : (dark ? 'rgba(255,255,255,0.14)' : tint(0.07)), color: on ? '#fff' : (dark ? '#fff' : tint(0.62)) }}>
+                      {v === 'classic' ? 'Classic' : v.toUpperCase()}
+                    </button>
+                  )
+                })}
+              </div>
+            )
+          }
+          const vHead = (k: string, def: string) => <p style={{ fontFamily: SERIF, fontSize: 30, lineHeight: 1.2, letterSpacing: '-0.015em', color: t.ink, margin: 0, maxWidth: '40ch' }}>{O('vh_' + k, def, true)}</p>
+          const legendSw = (color: string, label: string, dashed?: boolean) => (
+            <span key={label} className="flex items-center" style={{ gap: 6, fontSize: 12, color: tint(0.62) }}>
+              <span style={{ width: 12, height: 12, borderRadius: 2, background: dashed ? 'transparent' : color, border: dashed ? '1.5px dashed ' + color : 'none' }} />{label}
+            </span>
+          )
+
+          const pushVariant = (k: string) => {
+            const v = VR(k)
+            if (v === 'classic') return
+            const n = next()
+            // ---------- COVER ----------
+            if (k === 'hero') {
+              const coverImg = String(hero.heroImage || photoAt('hero', 0) || '')
+              const SMr = hasBasisRaw(SM) ? vtri(SM) : null
+              if (v === 'a') {
+                // A · the verdict, with proof: the month's sentence large, and the rate over the last
+                // three months beside it (bars from zero).
+                const last3 = lastMonths(ym, 3)
+                const adrs = last3.map((m: Any) => vtri(m).adr)
+                const top = Math.max(1, ...adrs)
+                slides.push({ key: 'hero', node: (
+                  <Slide nav="Cover" warn={edit} bleed ground={GROUND.dark}>
+                    <div style={{ position: 'absolute', inset: 0, padding: '44px 72px 40px', display: 'flex', flexDirection: 'column', color: '#fff' }}>
+                      {stylePickRef.current ? stylePickRef.current('hero', true) : null}
+                      <div className="flex justify-between" style={{ fontSize: 11, letterSpacing: '0.16em', textTransform: 'uppercase', color: D.muted }}>
+                        <span style={{ fontSize: 13, letterSpacing: '0.12em', color: '#fff' }}>{mark.word}</span><span>{String(hero.dateLabel || 'Owner review')}</span>
+                      </div>
+                      <div className="flex items-end" style={{ marginTop: 'auto', gap: 48 }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <p style={{ fontSize: 11, letterSpacing: '0.16em', textTransform: 'uppercase', color: D.muted, margin: 0 }}>{String(hero.title || '') + (asOfStamp ? ' · ' + asOfStamp : '')}</p>
+                          <h1 style={{ fontFamily: SERIF, fontWeight: 400, fontSize: 50, lineHeight: 1.08, letterSpacing: '-0.02em', margin: '16px 0 0', maxWidth: '18ch' }}>
+                            <Ed v={String(hero.headline || '')} set={x => patch('hero.headline', x)} edit={edit} multiline />
+                          </h1>
+                          {SMr ? <p style={{ fontSize: 17, lineHeight: 1.55, color: D.body, margin: '16px 0 0' }}>{O('cvA_sub', usd(SMr.revenue) + ' ' + BASIS_SHORT[vb] + ' across ' + (Number(SM.units) || 0) + ' units at ' + (Number(SM.occPct) || 0) + '% occupancy.')}</p> : null}
+                        </div>
+                        {last3.length ? (
+                          <div style={{ flexShrink: 0 }}>
+                            <p style={{ fontSize: 11, letterSpacing: '0.14em', textTransform: 'uppercase', color: D.muted, margin: '0 0 10px' }}>{'Average nightly rate · ' + BASIS_SHORT[vb]}</p>
+                            <div className="flex items-end" style={{ gap: 10, height: 104 }}>
+                              {last3.map((m: Any, i: number) => (
+                                <div key={i} className="flex flex-col items-center justify-end" style={{ width: 40, gap: 4, height: '100%' }}>
+                                  <span style={{ fontSize: 13, color: '#fff' }}>{usd(adrs[i])}</span>
+                                  <div style={{ width: 40, height: Math.max(2, (adrs[i] / top) * 80), background: i === last3.length - 1 ? t.accent : 'rgba(255,255,255,0.32)' }} />
+                                </div>
+                              ))}
+                            </div>
+                            <div className="flex" style={{ gap: 10, marginTop: 6 }}>
+                              {last3.map((m: Any, i: number) => <span key={i} style={{ width: 40, textAlign: 'center', fontSize: 11, color: D.muted }}>{String(m.short || '')}</span>)}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  </Slide>
+                ) })
+                return
+              }
+              // B · photo and three figures: the property and the month on the paper side, the
+              // photograph on the other.
+              const net = statementC && statementC.totals && Number.isFinite(Number(statementC.totals.net)) ? Number(statementC.totals.net) : null
+              const lyR = vLy && vLy.fig ? vtri(vLy.fig) : null
+              const figs: [string, string, string][] = [
+                [BASIS_SHORT[vb], SMr ? usd(SMr.revenue) : '', lyR ? pctCh(SMr ? SMr.revenue : 0, lyR.revenue) + ' vs ' + vLy.label : ''],
+                ['Occupancy', (Number(SM && SM.occPct) || 0) + '%', vLy && vLy.fig ? ptsCh(Number(SM.occPct) || 0, Number(vLy.fig.occPct) || 0) + ' vs ' + vLy.label : ''],
+                net != null ? ['Net to you (statement)', usd(net), ''] : ['ADR', SMr ? usd(SMr.adr) : '', lyR ? pctCh(SMr ? SMr.adr : 0, lyR.adr) + ' vs ' + vLy.label : ''],
+              ]
+              slides.push({ key: 'hero', node: (
+                <Slide nav="Cover" warn={edit} bleed ground={GROUND.light}>
+                  <div style={{ position: 'absolute', inset: 0, display: 'flex' }}>
+                    <div style={{ width: 640, flexShrink: 0, padding: '44px 56px 40px 72px', display: 'flex', flexDirection: 'column' }}>
+                      {stylePickRef.current ? stylePickRef.current('hero') : null}
+                      <div className="flex justify-between" style={{ fontSize: 11, letterSpacing: '0.16em', textTransform: 'uppercase', color: tint(0.45) }}>
+                        <span style={{ fontSize: 13, letterSpacing: '0.12em', color: t.ink }}>{mark.word}</span><span>{String(hero.dateLabel || 'Owner review')}</span>
+                      </div>
+                      <div style={{ marginTop: 'auto' }}>
+                        <Tick />
+                        <h1 style={{ fontFamily: SERIF, fontWeight: 400, fontSize: 60, lineHeight: 1.04, letterSpacing: '-0.02em', color: t.ink, margin: 0 }}>
+                          <Ed v={String(hero.title || '')} set={x => patch('hero.title', x)} edit={edit} />
+                        </h1>
+                        <p style={{ fontSize: 18, lineHeight: 1.5, color: tint(0.62), margin: '14px 0 0', maxWidth: '40ch' }}>
+                          <Ed v={String(hero.headline || '')} set={x => patch('hero.headline', x)} edit={edit} multiline />
+                        </p>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: 20, marginTop: 28 }}>
+                          {figs.map(([l, val, sub], i) => (
+                            <div key={i}>
+                              <Lbl ok={'cvB_' + i + '_l'}>{l}</Lbl>
+                              <div style={{ marginTop: 8 }}><Fig size={32} ok={'cvB_' + i + '_v'}>{val}</Fig></div>
+                              {sub ? <p style={{ fontSize: 13, color: t.accent, margin: '6px 0 0' }}>{O('cvB_' + i + '_s', sub)}</p> : null}
+                            </div>
+                          ))}
+                        </div>
+                        {asOfStamp ? <p style={{ fontSize: 10.5, letterSpacing: '0.14em', textTransform: 'uppercase', color: tint(0.45), margin: '22px 0 0' }}>{asOfStamp}</p> : null}
+                      </div>
+                    </div>
+                    <div style={{ flex: 1, position: 'relative', background: t.chip }}>
+                      {coverImg ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={coverImg} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+                      ) : null}
+                      {edit && (
+                        <button onClick={() => { setPhotoUrl(''); setPhotoPick({ title: 'Cover photo', cur: coverImg, set: u => patch('hero.heroImage', u) }) }}
+                          className="sb-noprint" style={{ position: 'absolute', bottom: 14, right: 14, fontSize: 10.5, fontWeight: 600, padding: '4px 10px', borderRadius: 999, background: 'rgba(255,255,255,0.94)', color: '#111' }}>
+                          {coverImg ? 'Change cover' : 'Add a cover photo'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </Slide>
+              ) })
+              return
+            }
+            // ---------- SNAPSHOT ----------
+            if (k === 'snapshot') {
+              const cur = vtri(SM)
+              if (v === 'a') {
+                const lyR = vLy && vLy.fig ? vtri(vLy.fig) : null
+                const occ = Number(SM.occPct) || 0, lyOcc = vLy && vLy.fig ? Number(vLy.fig.occPct) || 0 : null
+                const mOcc = mkt('occupancy'), mAdr = mkt('adr')
+                const metrics: { key: string; label: string; value: string; d1: string; d2: string; bars: { name: string; val: string; v: number; color: string }[]; max: number }[] = [
+                  { key: 'rev', label: 'Revenue', value: usd(cur.revenue), d1: lyR ? pctCh(cur.revenue, lyR.revenue) : '', d2: '',
+                    bars: [{ name: 'This period', val: usd(cur.revenue), v: cur.revenue, color: t.accent }].concat(lyR ? [{ name: vLy.label, val: usd(lyR.revenue), v: lyR.revenue, color: tint(0.55) }] : []), max: 0 },
+                  { key: 'occ', label: 'Occupancy', value: occ + '%', d1: lyOcc != null ? ptsCh(occ, lyOcc) : '', d2: mOcc != null ? ptsCh(occ, mOcc) : '',
+                    bars: [{ name: 'This period', val: occ + '%', v: occ, color: t.accent }].concat(lyOcc != null ? [{ name: vLy.label, val: lyOcc + '%', v: lyOcc, color: tint(0.55) }] : []).concat(mOcc != null ? [{ name: 'Market', val: Math.round(mOcc) + '%', v: mOcc, color: tint(0.2) }] : []), max: 100 },
+                  { key: 'adr', label: 'ADR', value: usd(cur.adr), d1: lyR ? pctCh(cur.adr, lyR.adr) : '', d2: mAdr != null && vb === 'netota' ? pctCh(cur.adr, mAdr) : '',
+                    bars: [{ name: 'This period', val: usd(cur.adr), v: cur.adr, color: t.accent }].concat(lyR ? [{ name: vLy.label, val: usd(lyR.adr), v: lyR.adr, color: tint(0.55) }] : []).concat(mAdr != null && vb === 'netota' ? [{ name: 'Market', val: usd(mAdr), v: mAdr, color: tint(0.2) }] : []), max: 0 },
+                ]
+                slides.push({ key: 'snapshot', node: (
+                  <Frame note="snapshot" vk="snapshot" nav="Snapshot" sec="Performance" subj={BASIS_NOTE[vb]} tone="tint" n={n}>
+                    <Tick />
+                    {vHead('snapshotA', snapshotHeadline({ revenue: cur.revenue, occPct: occ, units: Number(SM.units) || 0, toDate: periodToDate, ly: lyR && vLy ? { revenue: lyR.revenue, label: vLy.label } : null }))}
+                    {asOfStamp ? <p style={{ fontSize: 14, color: tint(0.5), margin: '10px 0 0' }}>{asOfStamp}</p> : null}
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: 44, marginTop: 30 }}>
+                      {metrics.map(m => {
+                        const top = m.max || Math.max(1, ...m.bars.map(b => b.v))
+                        return (
+                          <div key={m.key}>
+                            <Lbl ok={'snA_' + m.key + '_l'}>{m.label}</Lbl>
+                            <div style={{ marginTop: 10 }}><Fig size={60} ok={'snA_' + m.key + '_v'}>{m.value}</Fig></div>
+                            <div style={{ marginTop: 12, fontSize: 14, color: tint(0.62), display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              {m.d1 ? <span><b style={{ color: t.ink }}>{O('snA_' + m.key + '_d1', m.d1)}</b> vs {vLy ? vLy.label : 'last year'}</span> : null}
+                              {m.d2 ? <span><b style={{ color: t.ink }}>{O('snA_' + m.key + '_d2', m.d2)}</b> vs market (comp set)</span> : null}
+                            </div>
+                            <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 7 }}>
+                              {m.bars.map(b => (
+                                <div key={b.name} className="flex items-center" style={{ gap: 10, fontSize: 12, height: 18 }}>
+                                  <span style={{ width: 84, color: tint(0.55) }}>{b.name}</span>
+                                  <div style={{ flex: 1, height: 8, background: tint(0.08), borderRadius: 4, overflow: 'hidden' }}>
+                                    <div style={{ width: Math.max(1, Math.min(100, (b.v / top) * 100)) + '%', height: '100%', background: b.color }} />
+                                  </div>
+                                  <span style={{ width: 60, textAlign: 'right', color: t.ink, fontVariantNumeric: 'tabular-nums' }}>{b.val}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                    <p style={{ fontSize: 12, color: tint(0.45), margin: '22px 0 0' }}>{O('snA_foot', (mOcc != null ? 'Market: the comp set on the pacing slide. ' : '') + 'Bars start at zero.', true)}</p>
+                  </Frame>
+                ) })
+                return
+              }
+              // B · trends: the last three months this year (solid) and the same months last year (light).
+              const last3 = lastMonths(ym, 3)
+              const cards: { key: string; label: string; val: (f: Any) => number; fmt: (x: number) => string; ch: (a: number, b: number) => string }[] = [
+                { key: 'rev', label: 'Revenue', val: f => vtri(f).revenue, fmt: usd, ch: pctCh },
+                { key: 'occ', label: 'Occupancy', val: f => Number(f && f.occPct) || 0, fmt: x => Math.round(x) + '%', ch: ptsCh },
+                { key: 'adr', label: 'ADR', val: f => vtri(f).adr, fmt: usd, ch: pctCh },
+                { key: 'revpar', label: 'RevPAR', val: f => vtri(f).revpar, fmt: usd, ch: pctCh },
+              ]
+              const lastM = last3[last3.length - 1] || null
+              slides.push({ key: 'snapshot', node: (
+                <Frame note="snapshot" vk="snapshot" nav="Snapshot" sec="Performance" subj={BASIS_NOTE[vb]} tone="tint" n={n}>
+                  <Tick />
+                  {vHead('snapshotB', 'The last three months, against the same months last year.')}
+                  <p style={{ fontSize: 15, color: tint(0.55), margin: '10px 0 0' }}>{O('snB_sub', last3.map((m: Any) => String(m.short || '')).join(', ') + '. Solid bars: this year. Light bars: the same month last year. Bars start at zero.' + (asOfStamp ? ' ' + asOfStamp + '.' : ''), true)}</p>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0,1fr))', gap: 28, marginTop: 28 }}>
+                    {cards.map(cd => {
+                      const vals = last3.map((m: Any) => cd.val(m))
+                      const lys = last3.map((m: Any) => (m.ly ? cd.val(m.ly) : null))
+                      const top = cd.key === 'occ' ? 100 : Math.max(1, ...vals, ...lys.map(x => x || 0))
+                      const lv = vals[vals.length - 1] || 0, ll = lys[lys.length - 1]
+                      return (
+                        <div key={cd.key}>
+                          <Lbl ok={'snB_' + cd.key + '_l'}>{cd.label}</Lbl>
+                          <div style={{ marginTop: 8 }}><Fig size={38} ok={'snB_' + cd.key + '_v'}>{cd.fmt(lv)}</Fig></div>
+                          <p style={{ fontSize: 13, color: t.accent, margin: '6px 0 0', minHeight: 18 }}>{ll != null && lastM ? O('snB_' + cd.key + '_d', cd.ch(lv, ll) + ' vs ' + String(lastM.short || '') + ' last year') : ''}</p>
+                          <div className="flex items-end" style={{ gap: 6, marginTop: 14 }}>
+                            {last3.map((m: Any, i: number) => (
+                              <div key={i} className="flex flex-col items-center" style={{ flex: 1, gap: 4 }}>
+                                <span style={{ fontSize: 11, color: tint(0.55) }}>{cd.fmt(vals[i])}</span>
+                                <div className="flex items-end" style={{ gap: 3, height: 84 }}>
+                                  <div style={{ width: 18, height: Math.max(1, (vals[i] / top) * 84), background: i === last3.length - 1 ? t.accent : tint(0.6) }} />
+                                  {lys[i] != null ? <div style={{ width: 12, height: Math.max(1, ((lys[i] as number) / top) * 84), background: tint(0.16) }} /> : null}
+                                </div>
+                                <span style={{ fontSize: 11, color: tint(0.45) }}>{String(m.short || '')}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </Frame>
+              ) })
+              return
+            }
+            // ---------- BY LISTING ----------
+            if (k === 'listings') {
+              const lb: Basis = (isBasis(bSection('byListing')) ? bSection('byListing') : 'netota') as Basis
+              const ltri = (r: Any) => basisTriple(r as Any, lb)
+              const G = groupByBuilding(listingTable.rows as Any[])
+              const unitLabel = (r: Any) => String(r.unit ? r.unit : r.name || '')
+              const size = (r: Any) => (r.bedrooms == null ? '' : Number(r.bedrooms) === 0 ? 'Studio' : Number(r.bedrooms) + 'BR')
+              const tot = ltri(listingTable.totals)
+              if (v === 'a') {
+                slides.push({ key: 'listings', node: (
+                  <Frame note="listings" vk="listings" nav="By listing" sec="By building, then by unit" subj={BASIS_NOTE[lb]} tone="tint" n={n}>
+                    <div className="flex" style={{ gap: 32, minHeight: 0, flex: '1 1 auto' }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <Tick />
+                        {vHead('listingsA', unitsHeadline(listingTable.rows[0] ? { label: (listingTable.rows[0].unit ? 'Unit ' + listingTable.rows[0].unit : String(listingTable.rows[0].name || '')), revenue: ltri(listingTable.rows[0]).revenue, occPct: Number(listingTable.rows[0].occPct) || 0 } : null, listingTable.totals.units))}
+                        <div style={{ marginTop: 26 }}>
+                          <p style={{ fontSize: 10, letterSpacing: '0.16em', textTransform: 'uppercase', color: tint(0.45), margin: 0 }}>{G.groups.length > 1 ? 'All buildings · ' : 'All '}{listingTable.totals.units} units</p>
+                          <p style={{ fontFamily: SERIF, fontSize: 26, color: t.ink, margin: '6px 0 0' }}>{O('lsA_tot', listingTable.totals.occPct + '% · ' + usd(tot.adr) + ' · ' + usd(tot.revenue))}</p>
+                          <p style={{ fontSize: 12, color: tint(0.5), margin: '4px 0 0' }}>{'occupancy · ADR · revenue · ' + listingTable.totals.occNights + ' nights'}</p>
+                        </div>
+                      </div>
+                      <div className="sb-scrollpane" style={{ width: 572, flexShrink: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        {G.groups.map(g => {
+                          const st = ltri(g.subtotal)
+                          return (
+                            <div key={g.building}>
+                              <div className="flex items-baseline justify-between" style={{ background: t.chip, padding: '8px 12px', borderRadius: 6 }}>
+                                <span style={{ fontFamily: SERIF, fontSize: 20, color: t.ink }}>{g.building} <span style={{ fontFamily: 'inherit', fontSize: 12, color: tint(0.5) }}>{g.subtotal.units} units</span></span>
+                                <span style={{ fontSize: 13, color: tint(0.62), fontVariantNumeric: 'tabular-nums' }}><b style={{ color: t.ink }}>{g.subtotal.occPct}%</b> · {usd(st.adr)} ADR · <b style={{ color: t.ink }}>{usd(st.revenue)}</b> · {g.subtotal.occNights} nights</span>
+                              </div>
+                              {g.rows.map((r: Any) => {
+                                const rt = ltri(r)
+                                const occ = Math.max(0, Math.min(100, Number(r.occPct) || 0))
+                                return (
+                                  <div key={r.id} style={{ display: 'grid', gridTemplateColumns: '20% 40% 12% 12% 16%', alignItems: 'center', padding: '6px 12px', borderBottom: '1px solid ' + t.rule, fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
+                                    <span style={{ color: t.ink }}><b style={{ fontWeight: 600 }}>{unitLabel(r)}</b> <span style={{ color: tint(0.45) }}>{size(r) ? '· ' + size(r) : ''}</span></span>
+                                    <span className="flex items-center" style={{ gap: 8 }}>
+                                      <span style={{ position: 'relative', flex: 1, height: 8, background: tint(0.08), borderRadius: 4 }}>
+                                        <span style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: occ + '%', background: tint(0.55), borderRadius: 4 }} />
+                                        <span title="Building average" style={{ position: 'absolute', top: -2, bottom: -2, left: Math.min(100, g.subtotal.occPct) + '%', width: 2, background: t.ink }} />
+                                      </span>
+                                      <span style={{ width: 32, textAlign: 'right', color: t.ink }}>{occ}%</span>
+                                    </span>
+                                    <span style={{ textAlign: 'right', color: tint(0.62) }}>{r.occNights}</span>
+                                    <span style={{ textAlign: 'right', color: tint(0.62) }}>{usd(rt.adr)}</span>
+                                    <span style={{ textAlign: 'right', color: t.ink }}>{usd(rt.revenue)}</span>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )
+                        })}
+                        <p style={{ fontSize: 11, color: tint(0.45), margin: '2px 0 0' }}>Bar: the unit&rsquo;s occupancy. Tick: its building&rsquo;s average. Bars start at zero.</p>
+                      </div>
+                    </div>
+                  </Frame>
+                ) })
+                return
+              }
+              // B · a card per unit.
+              const rows: Any[] = G.groups.flatMap(g => g.rows)
+              slides.push({ key: 'listings', node: (
+                <Frame note="listings" vk="listings" nav="By listing" sec="By unit" subj={BASIS_NOTE[lb]} tone="tint" n={n}>
+                  <Tick />
+                  {vHead('listingsB', unitsHeadline(listingTable.rows[0] ? { label: (listingTable.rows[0].unit ? 'Unit ' + listingTable.rows[0].unit : String(listingTable.rows[0].name || '')), revenue: ltri(listingTable.rows[0]).revenue, occPct: Number(listingTable.rows[0].occPct) || 0 } : null, listingTable.totals.units))}
+                  <div className="sb-scrollpane" style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0,1fr))', gap: 10, marginTop: 20, overflowY: 'auto', minHeight: 0 }}>
+                    {rows.map((r: Any) => {
+                      const rt = ltri(r)
+                      const occ = Math.max(0, Math.min(100, Number(r.occPct) || 0))
+                      return (
+                        <div key={r.id} style={{ background: t.card, border: '1px solid ' + t.rule, borderRadius: 8, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <div className="flex items-baseline justify-between"><span style={{ fontSize: 13, fontWeight: 600, color: t.ink }}>{(multiBuilding ? String(r.building || '') + ' ' : '') + unitLabel(r)}</span><span style={{ fontSize: 11, color: tint(0.45) }}>{size(r)}</span></div>
+                          <span style={{ fontFamily: SERIF, fontSize: 28, color: t.ink }}>{occ}%</span>
+                          <div style={{ height: 5, background: tint(0.08), borderRadius: 3 }}><div style={{ width: occ + '%', height: '100%', background: tint(0.55), borderRadius: 3 }} /></div>
+                          <span style={{ fontSize: 12, color: tint(0.55), fontVariantNumeric: 'tabular-nums' }}>{r.occNights} nts · {usd(rt.adr)} · <b style={{ color: t.ink }}>{usd(rt.revenue)}</b></span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </Frame>
+              ) })
+              return
+            }
+            // ---------- LOOKING AHEAD ----------
+            if (k === 'ahead') {
+              if (v === 'a') {
+                // A · on the books now against last year's FINAL for the same month (ghost bar). We do
+                // not have last year's on-the-books at the same date for future months, so the
+                // slide says "final" and does not pretend otherwise.
+                const rowsA = fut3.map((x: Any) => ({ iso: String(x.iso || ''), label: String(x.label || x.month || ''), now: Math.max(0, Math.min(100, Number(x.occPct) || 0)), ly: lyFinalOf(String(x.iso || '')) }))
+                slides.push({ key: 'ahead', node: (
+                  <Frame note="ahead" vk="ahead" nav="Looking ahead" sec="Ahead" subj={'As of ' + aheadAsOf + ' · vs last year’s final'} tone="light" n={n}>
+                    <Tick />
+                    {vHead('aheadA', rowsA[0] ? rowsA[0].label + ' is ' + rowsA[0].now + '% booked' + (rowsA[0].ly ? '; it finished at ' + (Number(rowsA[0].ly.occPct) || 0) + '% last year.' : '.') : '')}
+                    <div className="flex" style={{ gap: 20, marginTop: 18 }}>{legendSw(t.accent, 'On the books now')}{legendSw(tint(0.55), 'Where last year finished', true)}</div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(' + Math.max(1, rowsA.length) + ', minmax(0,1fr))', gap: 30, marginTop: 18, alignItems: 'end' }}>
+                      {rowsA.map(r => (
+                        <div key={r.iso}>
+                          <div className="flex items-end" style={{ gap: 10, height: 220, borderBottom: '1px solid ' + t.ink }}>
+                            <div className="flex flex-col items-center justify-end" style={{ height: '100%' }}>
+                              <span style={{ fontSize: 13, color: t.ink }}>{r.now}%</span>
+                              <div style={{ width: 48, height: Math.max(1, (r.now / 100) * 196), background: t.accent }} />
+                            </div>
+                            {r.ly ? (
+                              <div className="flex flex-col items-center justify-end" style={{ height: '100%' }}>
+                                <span style={{ fontSize: 13, color: tint(0.55) }}>{Number(r.ly.occPct) || 0}%</span>
+                                <div style={{ width: 48, height: Math.max(1, ((Number(r.ly.occPct) || 0) / 100) * 196), border: '1.5px dashed ' + tint(0.55), background: 'transparent', boxSizing: 'border-box' }} />
+                              </div>
+                            ) : null}
+                          </div>
+                          <p style={{ fontSize: 14, color: t.ink, margin: '10px 0 0' }}>{r.label}</p>
+                          <p style={{ fontSize: 12, color: tint(0.5), margin: '2px 0 0' }}>{r.ly ? O('ahA_' + r.iso + '_n', 'Last year added ' + Math.max(0, (Number(r.ly.occPct) || 0) - r.now) + ' pts more than is booked today') : lateBookingNote(bookWindowOf(snap))}</p>
+                        </div>
+                      ))}
+                    </div>
+                    <p style={{ fontSize: 12, color: tint(0.45), margin: '16px 0 0' }}>Bars start at zero. Scale: 0&ndash;100% of available nights.</p>
+                  </Frame>
+                ) })
+                return
+              }
+              // B · the heat strip: every coming night, shaded by the share of units booked.
+              const byMonth: Record<string, HeatDay[]> = {}
+              const order: string[] = []
+              for (const d of heat) { const m = d.date.slice(0, 7); if (!byMonth[m]) { byMonth[m] = []; order.push(m) } byMonth[m].push(d) }
+              const units = heat.length ? Math.max(...heat.map(d => d.units)) : 0
+              slides.push({ key: 'ahead', node: (
+                <Frame note="ahead" vk="ahead" nav="Looking ahead" sec="Ahead" subj={'Units booked per night · as of ' + aheadAsOf} tone="light" n={n}>
+                  <Tick />
+                  {vHead('aheadB', 'Every coming night, shaded by how much is booked.')}
+                  <p style={{ fontSize: 15, color: tint(0.55), margin: '10px 0 0' }}>{O('ahB_sub', 'Each square is one night. Darker = more of the ' + units + ' units booked. Outlined squares are Saturdays and Sundays.', true)}</p>
+                  <div style={{ marginTop: 20, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="flex" style={{ gap: 12 }}>
+                      <span style={{ width: 110 }} />
+                      <div className="flex" style={{ gap: 2 }}>{Array.from({ length: 31 }, (_, i) => <span key={i} style={{ width: 25, textAlign: 'center', fontSize: 10, color: tint(0.45) }}>{i + 1}</span>)}</div>
+                    </div>
+                    {order.map(m => {
+                      const days = byMonth[m]
+                      const bookedN = days.reduce((s, d) => s + d.booked, 0), unitN = days.reduce((s, d) => s + d.units, 0)
+                      return (
+                        <div key={m} className="flex items-center" style={{ gap: 12 }}>
+                          <div style={{ width: 110, flexShrink: 0 }}>
+                            <span style={{ display: 'block', fontSize: 15, color: t.ink }}>{new Date(m + '-15T12:00:00Z').toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })}</span>
+                            <span style={{ fontSize: 12, color: tint(0.5) }}>{(unitN ? Math.round((bookedN / unitN) * 100) : 0) + '% of the nights shown'}</span>
+                          </div>
+                          <div className="flex" style={{ gap: 2 }}>
+                            {Array.from({ length: Number(days[0].date.slice(8)) - 1 }, (_, i) => <span key={'p' + i} style={{ width: 25 }} />)}
+                            {days.map(d => {
+                              const wd = new Date(d.date + 'T12:00:00Z').getUTCDay()
+                              return <ChartTip key={d.date} title={d.date} rows={[['Booked', d.booked + ' of ' + d.units + ' units']]}><div style={{ width: 25, height: 34, borderRadius: 3, background: inkA(t.accent, 0.06 + 0.86 * (d.pct / 100)), boxShadow: wd === 0 || wd === 6 ? 'inset 0 0 0 1.5px ' + tint(0.45) : 'none' }} /></ChartTip>
+                            })}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </Frame>
+              ) })
+              return
+            }
+            // ---------- STATEMENT ----------
+            if (k === 'statement') {
+              const chargesOf = (m: Any) => Math.round(((Number(m.rental) || 0) - (Number(m.commission) || 0) - (Number(m.net) || 0)) * 100) / 100
+              if (v === 'a') {
+                // A · where each statement month's rental income went: to you, commission, charges.
+                const top = Math.max(1, ...stMonths.map((m: Any) => Number(m.rental) || 0))
+                slides.push({ key: 'statement', node: (
+                  <Frame note="statement" vk="statement" nav="Owner statement" sec="Statement" subj={'Rental income per statement · ' + String(statementC.scope || '')} tone="light" n={n}>
+                    <Tick />
+                    {vHead('statementA', 'Your payout ' + stMonths.map((m: Any) => usd(Number(m.net) || 0)).join(', then ') + '.')}
+                    <div className="flex" style={{ gap: 18, marginTop: 16 }}>{legendSw(t.accent, 'To you')}{legendSw(tint(0.55), 'Commission')}{legendSw(tint(0.22), 'Expenses and charges')}</div>
+                    <div style={{ marginTop: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                      {stMonths.map((m: Any, i: number) => {
+                        const rental = Number(m.rental) || 0, net = Math.max(0, Number(m.net) || 0), com = Math.max(0, Number(m.commission) || 0), ch = Math.max(0, chargesOf(m))
+                        const W = 640
+                        return (
+                          <div key={i} className="flex items-center" style={{ gap: 16 }}>
+                            <span style={{ width: 92, fontSize: 14, color: t.ink }}>{String(m.label || m.month || '')}</span>
+                            <div className="flex" style={{ width: W, height: 34, background: tint(0.05) }}>
+                              <div style={{ width: (net / top) * W, background: t.accent }} />
+                              <div style={{ width: (com / top) * W, background: tint(0.55) }} />
+                              <div style={{ width: (ch / top) * W, background: tint(0.22) }} />
+                            </div>
+                            <span style={{ fontSize: 13, color: tint(0.62), fontVariantNumeric: 'tabular-nums' }}><b style={{ color: t.ink }}>{usd(Number(m.net) || 0)}</b> of {usd(rental)} · {rental ? Math.round(((Number(m.net) || 0) / rental) * 1000) / 10 : 0}%</span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                    <p style={{ fontSize: 12, color: tint(0.45), margin: '18px 0 0' }}>{O('stA_foot', 'From the recognised Guesty owner ledger. Bars are rental income on the statement, from zero; charges are rental less commission less net.', true)}</p>
+                  </Frame>
+                ) })
+                return
+              }
+              // B · net to you by statement month, and the total so far.
+              const nets = stMonths.map((m: Any) => Number(m.net) || 0)
+              const top = Math.max(1, ...nets)
+              const totalNet = nets.reduce((a: number, b: number) => a + b, 0)
+              slides.push({ key: 'statement', node: (
+                <Frame note="statement" vk="statement" nav="Owner statement" sec="Statement" subj={'Net to you · ' + String((stMonths[0] || {}).label || '') + ' – ' + String((stMonths[stMonths.length - 1] || {}).label || '')} tone="light" n={n}>
+                  <Tick />
+                  {vHead('statementB', usd(totalNet) + ' net to you across these ' + stMonths.length + ' months.')}
+                  <div className="flex items-end" style={{ gap: 10, height: 262, marginTop: 26, borderBottom: '1px solid ' + t.ink }}>
+                    {stMonths.map((m: Any, i: number) => (
+                      <div key={i} className="flex flex-col items-center justify-end" style={{ width: 54, gap: 4, height: '100%' }}>
+                        <span style={{ fontSize: 11, color: t.ink }}>{usd(nets[i])}</span>
+                        <div style={{ width: 30, height: Math.max(1, (Math.max(0, nets[i]) / top) * 226), background: i === stMonths.length - 1 ? t.accent : tint(0.55) }} />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex" style={{ gap: 10, marginTop: 6 }}>{stMonths.map((m: Any, i: number) => <span key={i} style={{ width: 54, textAlign: 'center', fontSize: 11, color: tint(0.45) }}>{String(m.label || '').slice(0, 3)}</span>)}</div>
+                  <p style={{ fontSize: 12, color: tint(0.45), margin: '16px 0 0' }}>{O('stB_foot', 'Net to owner on the statements attached to this report; paid out ' + usd(Number(statementC.totals && statementC.totals.paid) || 0) + '. Bars start at zero.', true)}</p>
+                </Frame>
+              ) })
+              return
+            }
+            // ---------- GUEST VOICES ----------
+            if (k === 'voices') {
+              if (v === 'a') {
+                const items = recItems.slice().sort((a: Any, b: Any) => (Number(b.mentions) || 0) - (Number(a.mentions) || 0)).slice(0, 6)
+                const top = Math.max(1, ...items.map((x: Any) => Number(x.mentions) || 0))
+                slides.push({ key: 'voices', node: (
+                  <Frame note="voices" vk="voices" nav="Guest voices" sec="Guests" subj={(recs && recs.reviews ? recs.reviews + ' reviews read' : 'What guests mention')} tone="light" n={n}>
+                    <Tick />
+                    {vHead('voicesA', items[0] ? items[0].label + ' is what guests raise most (' + items[0].mentions + ').' : '')}
+                    <div className="flex" style={{ gap: 48, marginTop: 26 }}>
+                      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <span style={{ fontSize: 10, letterSpacing: '0.16em', textTransform: 'uppercase', color: tint(0.45) }}>Raised · guests mentioning it</span>
+                        {items.map((x: Any) => (
+                          <div key={x.key} className="flex items-center" style={{ gap: 12, fontSize: 14 }}>
+                            <span style={{ width: 170, color: t.ink }}>{x.label}</span>
+                            <div style={{ width: Math.max(4, ((Number(x.mentions) || 0) / top) * 260), height: 16, background: x.cause === 'ours' ? t.accent : tint(0.55) }} />
+                            <span style={{ color: tint(0.62) }}>{x.mentions}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <div style={{ width: 340, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <span style={{ fontSize: 10, letterSpacing: '0.16em', textTransform: 'uppercase', color: tint(0.45) }}>What we are doing</span>
+                        {items.slice(0, 3).map((x: Any) => <p key={x.key} style={{ fontSize: 13, lineHeight: 1.5, color: tint(0.72), margin: 0 }}><b style={{ color: t.ink }}>{x.label}.</b> {String(x.action || '')}</p>)}
+                      </div>
+                    </div>
+                  </Frame>
+                ) })
+                return
+              }
+              const q = quotesV[0]
+              const bars: [string, number | null, number][] = [
+                ['Last 90 days', recs && recs.avgRating != null ? Number(recs.avgRating) : null, recs ? Number(recs.reviews) || 0 : 0],
+                ['Lifetime', lifeV && lifeV.avgRating != null ? Number(lifeV.avgRating) : null, lifeV ? Number(lifeV.reviews) || 0 : 0],
+              ]
+              slides.push({ key: 'voices', node: (
+                <Frame note="voices" vk="voices" nav="Guest voices" sec="Guests" subj="Ratings out of 5" tone="light" n={n}>
+                  <div className="flex items-center" style={{ gap: 56 }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <span style={{ fontFamily: SERIF, fontSize: 72, lineHeight: 0.6, color: t.accent }}>&ldquo;</span>
+                      <p style={{ fontFamily: SERIF, fontSize: 30, lineHeight: 1.35, color: t.ink, margin: '8px 0 0' }}><Ed v={String(q.text || '')} set={x => patch('voices.quotes.0.text', x)} edit={edit} multiline /></p>
+                      <p style={{ fontSize: 10, letterSpacing: '0.16em', textTransform: 'uppercase', color: tint(0.45), margin: '16px 0 0' }}>{[q.guest, q.unit].filter(Boolean).join(' · ')}</p>
+                    </div>
+                    <div style={{ width: 300, flexShrink: 0 }}>
+                      <span style={{ fontSize: 10, letterSpacing: '0.16em', textTransform: 'uppercase', color: tint(0.45) }}>Average rating · reviews below</span>
+                      <div className="flex items-end" style={{ gap: 26, height: 240, marginTop: 12, borderBottom: '1px solid ' + t.ink }}>
+                        {bars.filter(b => b[1] != null).map(([l, r, cnt], i) => (
+                          <div key={l} className="flex flex-col items-center justify-end" style={{ height: '100%', gap: 4 }}>
+                            <span style={{ fontSize: 13, color: t.ink }}>{(r as number).toFixed(2)}</span>
+                            <div style={{ width: 44, height: Math.max(1, ((r as number) / 5) * 200), background: i === 0 ? t.accent : tint(0.55) }} />
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex" style={{ gap: 26, marginTop: 6 }}>
+                        {bars.filter(b => b[1] != null).map(([l, , cnt]) => <span key={l} style={{ width: 44, textAlign: 'center', fontSize: 11, color: tint(0.5), lineHeight: 1.3 }}>{l}<br />{cnt}</span>)}
+                      </div>
+                      <p style={{ fontSize: 11, color: tint(0.45), margin: '10px 0 0' }}>Scale 0&ndash;5, from zero.</p>
+                    </div>
+                  </div>
+                </Frame>
+              ) })
+              return
+            }
+            // ---------- THE WORK ----------
+            if (k === 'projects') {
+              const split = (s: string) => { const m = s.match(/^(.*?)\s+[—–-]\s+(.*)$/); return m ? { where: m[1], what: m[2] } : { where: '', what: s } }
+              const decisions: Any[] = (c as Any).decisions && Array.isArray((c as Any).decisions.items) ? (c as Any).decisions.items.filter((d: Any) => d && String(d.text || '').trim()) : []
+              if (v === 'a') {
+                const tracking: Any[] = Array.isArray(projects.tracking) ? projects.tracking : []
+                const cols = decisions.length ? 3 : 2
+                slides.push({ key: 'projects', node: (
+                  <Frame note="projects" vk="projects" nav="The work" sec="The work" subj={workItems.length + ' done · ' + tracking.length + ' next'} tone="light" n={n}>
+                    <Tick />
+                    {vHead('projectsA', workItems.length + ' jobs done this period' + (tracking.length ? '; ' + tracking.length + ' on the list next.' : '.'))}
+                    <div className="sb-scrollpane" style={{ display: 'grid', gridTemplateColumns: 'repeat(' + cols + ', minmax(0,1fr))', gap: 40, marginTop: 22, overflowY: 'auto', minHeight: 0 }}>
+                      <div>
+                        <span style={{ fontSize: 10, letterSpacing: '0.16em', textTransform: 'uppercase', color: tint(0.45) }}>What we did</span>
+                        {workItems.slice(0, 12).map((w, i) => { const s = split(w.text); return (
+                          <div key={i} className="flex" style={{ gap: 14, padding: '7px 0', borderBottom: '1px solid ' + t.rule }}>
+                            <span style={{ width: 64, flexShrink: 0, fontSize: 12, color: tint(0.5) }}>{w.when ? w.when.split(/[–-]/)[0].trim() : ''}</span>
+                            <span><span style={{ display: 'block', fontSize: 14, color: t.ink }}>{s.what}</span>{s.where ? <span style={{ fontSize: 12, color: tint(0.5) }}>{s.where}</span> : null}</span>
+                          </div>
+                        ) })}
+                      </div>
+                      <div>
+                        <span style={{ fontSize: 10, letterSpacing: '0.16em', textTransform: 'uppercase', color: tint(0.45) }}>What&rsquo;s next</span>
+                        {tracking.map((x: Any, i: number) => (
+                          <div key={i} style={{ padding: '7px 0', borderBottom: '1px solid ' + t.rule }}>
+                            <span style={{ display: 'block', fontSize: 14, color: t.ink }}>{String(x.title || '')}</span><span style={{ fontSize: 12, color: tint(0.5) }}>{String(x.body || '')}</span>
+                          </div>
+                        ))}
+                      </div>
+                      {decisions.length ? (
+                        <div>
+                          <span style={{ fontSize: 10, letterSpacing: '0.16em', textTransform: 'uppercase', color: t.accent }}>Decisions for you</span>
+                          {decisions.map((d: Any, i: number) => <p key={i} style={{ fontSize: 14, color: t.ink, padding: '7px 0', margin: 0, borderBottom: '1px solid ' + t.rule }}>{String(d.text)}</p>)}
+                        </div>
+                      ) : null}
+                    </div>
+                  </Frame>
+                ) })
+                return
+              }
+              // B · by building: how many jobs of each kind, per building (no spend: the report does not
+              // carry per-building job costs).
+              const unitToB: Record<string, string> = {}
+              for (const r of (listingTable.rows as Any[])) { if (r.unit) unitToB[String(r.unit).toLowerCase()] = String(r.building || ''); if (r.name) unitToB[String(r.name).toLowerCase()] = String(r.building || '') }
+              const bOf = (text: string) => { const s = split(text).where.replace(/^unit\s+/i, '').toLowerCase(); return unitToB[s] || (multiBuilding ? 'Other' : String((listingTable.rows[0] || {}).building || 'All')) }
+              const cats: string[] = []
+              for (const w of workItems) { const k2 = w.cat.toUpperCase(); if (k2 && cats.indexOf(k2) < 0) cats.push(k2) }
+              const topCats = cats.slice(0, 4)
+              const bNames: string[] = []
+              for (const w of workItems) { const b = bOf(w.text); if (bNames.indexOf(b) < 0) bNames.push(b) }
+              const countOf = (b: string | null, cat: string | null) => workItems.filter(w => (b == null || bOf(w.text) === b) && (cat == null || w.cat.toUpperCase() === cat)).length
+              const grid = '24% ' + topCats.map(() => (52 / Math.max(1, topCats.length)) + '%').join(' ') + ' 24%'
+              slides.push({ key: 'projects', node: (
+                <Frame note="projects" vk="projects" nav="The work" sec="The work" subj="By building" tone="light" n={n}>
+                  <Tick />
+                  {vHead('projectsB', workItems.length + ' jobs across ' + bNames.length + ' building' + (bNames.length === 1 ? '' : 's') + '.')}
+                  <div style={{ marginTop: 24 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: grid, paddingBottom: 9, borderBottom: '1px solid ' + t.ink }}>
+                      {['Building'].concat(topCats.map(x => x.charAt(0) + x.slice(1).toLowerCase())).concat(['All jobs']).map((h, i) => <span key={i} style={{ fontSize: 9.5, fontWeight: 600, letterSpacing: '0.15em', textTransform: 'uppercase', color: tint(0.45), textAlign: i ? 'right' : 'left' }}>{h}</span>)}
+                    </div>
+                    {bNames.map(b => (
+                      <div key={b} style={{ display: 'grid', gridTemplateColumns: grid, padding: '12px 0', borderBottom: '1px solid ' + t.rule, alignItems: 'baseline', fontVariantNumeric: 'tabular-nums' }}>
+                        <span style={{ fontFamily: SERIF, fontSize: 20, color: t.ink }}>{b}</span>
+                        {topCats.map(cat => <span key={cat} style={{ textAlign: 'right', fontSize: 15, color: tint(0.72) }}>{countOf(b, cat)}</span>)}
+                        <span style={{ textAlign: 'right', fontSize: 15, color: t.ink }}>{countOf(b, null)}</span>
+                      </div>
+                    ))}
+                    {bNames.length > 1 ? (
+                      <div style={{ display: 'grid', gridTemplateColumns: grid, padding: '12px 0', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+                        <span style={{ color: t.ink }}>All</span>
+                        {topCats.map(cat => <span key={cat} style={{ textAlign: 'right', color: t.ink }}>{countOf(null, cat)}</span>)}
+                        <span style={{ textAlign: 'right', color: t.ink }}>{workItems.length}</span>
+                      </div>
+                    ) : null}
+                  </div>
+                </Frame>
+              ) })
+              return
+            }
+          }
+
+          // ── OPTIONAL SLIDES (off unless added; content.extraSlides) ─────────────────────────
+          const extraTools = (k: string) => edit ? (
+            <div className="sb-noprint flex items-center justify-end" style={{ marginBottom: 8 }}>
+              <button onClick={() => patch('extraSlides', toggleExtra(c.extraSlides, k))} style={{ fontSize: 11, fontWeight: 600, borderRadius: 999, padding: '5px 11px', background: 'rgba(255,255,255,0.9)', border: '1px solid rgba(0,0,0,0.12)', color: t.accent }}>Remove this slide</button>
+            </div>
+          ) : null
+          const pushExtra = (k: string) => {
+            if (!extraOn(c, k)) return
+            if (k === 'waterfall') {
+              const tot: Any = statementC && statementC.totals
+              if (!tot || !hasBasisRaw(SM)) return
+              const gross = (Number(SM.accomGrossNum) || 0) + (Number(SM.cleaningNum) || 0)
+              const wf = waterfallSteps({ gross, fees: Number(SM.feeNum) || 0, cleaning: Number(SM.cleaningNum) || 0, statement: { rental: Number(tot.rental) || 0, commission: Number(tot.commission) || 0, net: Number(tot.net) || 0 } })
+              const top = Math.max(1, ...wf.steps.map(s => Math.max(s.from, s.to)))
+              const H = 240
+              const n = next()
+              slides.push({ key: 'waterfall', node: (
+                <Frame note="waterfall" nav="To your payout" sec="From bookings to your payout" subj={'Gross, then the statement · ' + String(statementC.scope || '')} tone="light" n={n}>
+                  {extraTools('waterfall')}
+                  <Tick />
+                  {vHead('waterfall', 'Of ' + usd(gross) + ' guests paid, ' + usd(Number(tot.net) || 0) + ' is your net on the statement.')}
+                  <div className="flex items-end" style={{ gap: 14, height: H + 40, marginTop: 20, borderBottom: '1px solid ' + t.ink, position: 'relative' }}>
+                    {wf.steps.map(s => {
+                      const lo = Math.min(s.from, s.to), hi = Math.max(s.from, s.to)
+                      return (
+                        <div key={s.key} style={{ flex: 1, position: 'relative', height: H }}>
+                          <div style={{ position: 'absolute', left: '12%', right: '12%', bottom: (lo / top) * H, height: Math.max(1, ((hi - lo) / top) * H), background: s.kind === 'total' ? (s.key === 'net' ? t.accent : t.ink) : s.kind === 'up' ? t.good : tint(0.4) }} />
+                          <span style={{ position: 'absolute', left: 0, right: 0, bottom: (hi / top) * H + 4, textAlign: 'center', fontSize: 12.5, color: t.ink, fontVariantNumeric: 'tabular-nums' }}>{(s.kind === 'down' ? '−' : s.kind === 'up' ? '+' : '') + usd(Math.abs(s.value))}</span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                  <div className="flex" style={{ gap: 14, marginTop: 8 }}>{wf.steps.map(s => <span key={s.key} style={{ flex: 1, textAlign: 'center', fontSize: 11.5, lineHeight: 1.3, color: tint(0.62) }}>{s.label}</span>)}</div>
+                  <p style={{ fontSize: 11.5, color: tint(0.45), margin: '14px 0 0' }}>{O('wf_foot', 'Gross, channel fees and cleaning are this report’s bookings (' + BASIS_LABEL.gross + '). Rental income, commission, charges and net are the attached owner statement; the adjustment line is the difference between the two (timing, refunds, taxes). Bars start at zero.' + (wf.ties ? '' : ' These figures do not tie; check the statement.'), true)}</p>
+                </Frame>
+              ) })
+              return
+            }
+            if (k === 'compare') {
+              if (!multiBuilding || !bGroups) return
+              const n = next()
+              const cols = [t.ink, tint(0.35), t.accent, tint(0.6)]
+              const ms: { label: string; f: (g: Any) => number; fmt: (x: number) => string }[] = [
+                { label: 'Occupancy', f: g => Number(g.subtotal.occPct) || 0, fmt: x => Math.round(x) + '%' },
+                { label: 'ADR', f: g => basisTriple(g.subtotal, vb).adr, fmt: usd },
+                { label: 'RevPAR', f: g => basisTriple(g.subtotal, vb).revpar, fmt: usd },
+                { label: 'Revenue per unit', f: g => (g.subtotal.units ? basisTriple(g.subtotal, vb).revenue / g.subtotal.units : 0), fmt: usd },
+              ]
+              slides.push({ key: 'compare', node: (
+                <Frame note="compare" nav="Building comparison" sec="Building comparison" subj={BASIS_NOTE[vb]} tone="light" n={n}>
+                  {extraTools('compare')}
+                  <Tick />
+                  {vHead('compare', buildingsHeadline(bGroups.groups.map(g => ({ building: g.building, revenue: basisTriple(g.subtotal as Any, vb).revenue, occPct: g.subtotal.occPct }))))}
+                  <div className="flex" style={{ gap: 18, marginTop: 16 }}>{bGroups.groups.map((g, i) => legendSw(cols[i % cols.length], g.building + ' · ' + g.subtotal.units + ' units'))}</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '170px 1fr', rowGap: 16, columnGap: 16, marginTop: 20, maxWidth: 760 }}>
+                    {ms.map(m => {
+                      const vals = bGroups.groups.map(g => m.f(g))
+                      const top = m.label === 'Occupancy' ? 100 : Math.max(1, ...vals)
+                      return (
+                        <Fragment key={m.label}>
+                          <span style={{ fontSize: 14, color: t.ink }}>{m.label}</span>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            {vals.map((x, i) => (
+                              <div key={i} className="flex items-center" style={{ gap: 10 }}>
+                                <div style={{ width: Math.max(2, (x / top) * 420), height: 13, background: cols[i % cols.length] }} />
+                                <span style={{ fontSize: 13, color: t.ink, fontVariantNumeric: 'tabular-nums' }}>{m.fmt(x)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </Fragment>
+                      )
+                    })}
+                  </div>
+                  <p style={{ fontSize: 11.5, color: tint(0.45), margin: '14px 0 0' }}>Bars start at zero. Occupancy on a 0&ndash;100% scale.</p>
+                </Frame>
+              ) })
+              return
+            }
+            if (k === 'decisions') {
+              const d: Any = (c as Any).decisions || {}
+              const items: Any[] = Array.isArray(d.items) && d.items.length ? d.items : (edit ? [{}, {}, {}] : [])
+              if (!edit && !items.some((x: Any) => String(x && x.text || '').trim())) return
+              const n = next()
+              const setD = (path: string, val: Any) => patch('decisions.' + path, val)
+              slides.push({ key: 'decisions', node: (
+                <Frame note="decisions" nav="Decisions for you" sec="Decisions for you" subj={String(d.by || '')} tone="light" n={n}>
+                  {extraTools('decisions')}
+                  <Tick />
+                  <H2 w="26ch"><Ed v={String(d.title || '')} set={x => setD('title', x)} edit={edit} placeholder="Three decisions for you." /></H2>
+                  <p style={{ fontSize: 15, color: tint(0.55), margin: '10px 0 0' }}><Ed v={String(d.note || '')} set={x => setD('note', x)} edit={edit} placeholder="Reply to this email, or tick and return this page." /></p>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(' + Math.max(1, Math.min(3, items.length)) + ', minmax(0,1fr))', gap: 20, marginTop: 22 }}>
+                    {items.slice(0, 3).map((it: Any, i: number) => (!edit && !String(it && it.text || '').trim()) ? null : (
+                      <div key={i} style={{ background: t.card, border: '1px solid ' + t.rule, borderRadius: 10, padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <span style={{ fontFamily: SERIF, fontSize: 30, color: t.accent }}>{'0' + (i + 1)}</span>
+                        <span style={{ fontSize: 17, lineHeight: 1.4, color: t.ink }}><Ed v={String(it && it.text || '')} set={x => setD('items.' + i + '.text', x)} edit={edit} multiline placeholder="What we need you to decide" /></span>
+                        <span style={{ fontSize: 14, lineHeight: 1.45, color: tint(0.55) }}><Ed v={String(it && it.why || '')} set={x => setD('items.' + i + '.why', x)} edit={edit} multiline placeholder="Why it matters" /></span>
+                        <span className="flex" style={{ gap: 16, fontSize: 14, color: t.ink, marginTop: 'auto' }}>
+                          {['Approve', 'Talk first'].map(o => <span key={o} className="flex items-center" style={{ gap: 6 }}><span style={{ width: 12, height: 12, border: '1.5px solid ' + t.ink }} />{o}</span>)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </Frame>
+              ) })
+            }
+          }
+
           // ── 1 · COVER ─────────────────────────────────────────────────────
           // Full-bleed photography with a directional scrim, the wordmark small and quiet at the
           // top, the property at display size, and the month's headline figures on a rule beneath
           // it. The previous cover set the logo alone above a void with a photo butting into the
           // text, which is the single clearest tell of a generated deck.
-          {
+          if (VR('hero') !== 'classic') pushVariant('hero')
+          else {
             const coverImg = String(hero.heroImage || photoAt('hero', 0) || '')
             const cards: Any[] = Array.isArray(snap.cards) ? snap.cards : []
             slides.push({ key: 'hero', node: (
@@ -9147,6 +9898,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
                       </span>
                     </button>
                   )}
+                  {edit && stylePickRef.current ? <div className="sb-noprint" style={{ position: 'absolute', top: 12, right: 72, zIndex: 3 }}>{stylePickRef.current('hero', true)}</div> : null}
                   <div style={{ position: 'absolute', inset: 0, padding: '44px 72px 40px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', pointerEvents: 'none' }}>
                     <div className="flex items-baseline justify-between">
                       {mark.logo ? (
@@ -9245,13 +9997,13 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
           // The old slide set four numbers at identical size under a headline that recited two of
           // them. Revenue now carries the slide and everything else sits on a hairline grid, so
           // the hierarchy itself says what the month was about.
-          if (!hid('snapshot')) {
+          if (VR('snapshot') !== 'classic') { if (!hid('snapshot')) pushVariant('snapshot') } else if (!hid('snapshot')) {
             const n = next()
             const cards: Any[] = Array.isArray(snap.cards) ? snap.cards : []
             const lead = cards.find((x: Any) => String(x.key).toLowerCase() === 'revenue') || cards[0]
             const rest = cards.filter((x: Any) => x !== lead).slice(0, 6)
             slides.push({ key: 'snapshot', ai: true, node: (
-              <Frame note="snapshot" nav="Snapshot" sec="Performance" subj={bnote(snapPrimary)} tone="tint" n={n}>
+              <Frame note="snapshot" vk="snapshot" nav="Snapshot" sec="Performance" subj={bnote(snapPrimary)} tone="tint" n={n}>
                 {edit && (
                   <div className="sb-noprint flex items-center flex-wrap" style={{ gap: 12, marginBottom: 18 }}>
                     <BasisPicker label="Big number" value={snapPrimary} onPick={(v: string) => setBasis('snapshotPrimary', v)} t={t} />
@@ -9412,6 +10164,8 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
             ) })
           }
 
+          pushExtra('compare')
+
           // ── 3b · OWNER NOTES (Jon, 2026-12-16) ───────────────────────────
           // "Highlights", "What we fixed", "Plan for the season", "Open items and next steps": a few
           // plain-text pages the team writes, right after the numbers. content.noteSlides, shaped and
@@ -9474,7 +10228,8 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
           // preserved, the head sticks, the total is pinned below the scroller where it is always
           // readable, and each row carries a bar of that unit's share of the building's month —
           // which turns a wall of digits into a picture of where the money came from.
-          if (listingTable && listingTable.rows.length && !hid('listings')) {
+          if (listingTable && listingTable.rows.length && !hid('listings') && VR('listings') !== 'classic') pushVariant('listings')
+          else if (listingTable && listingTable.rows.length && !hid('listings')) {
             const n = next()
             const netBasis: Basis = (isBasis(bSection('byListing')) ? bSection('byListing') : 'netota') as Basis
             const tri = (r: Any, b: Basis) => basisTriple(r as Any, b)
@@ -9503,7 +10258,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
             }
             const best = listingTable.rows[0]
             slides.push({ key: 'listings', node: (
-              <Frame note="listings" nav={isGarden ? 'By room type' : 'By listing'} sec={isGarden ? 'Rooms' : 'Portfolio'} subj={bnote(netBasis)} tone="tint" n={n}>
+              <Frame note="listings" vk="listings" nav={isGarden ? 'By room type' : 'By listing'} sec={isGarden ? 'Rooms' : 'Portfolio'} subj={bnote(netBasis)} tone="tint" n={n}>
                 <div className="flex items-end justify-between" style={{ gap: 24, flex: '0 0 auto' }}>
                   <div style={{ minWidth: 0 }}>
                     <Tick />
@@ -10087,10 +10842,11 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
           }
 
           // ── 6b · THE OWNER STATEMENT ──────────────────────────────────────
-          if (c.statement && ((c.statement.kpis || []).length || (c.statement.months || []).length) && !hid('statement')) {
+          if (c.statement && ((c.statement.kpis || []).length || (c.statement.months || []).length) && !hid('statement') && VR('statement') !== 'classic') pushVariant('statement')
+          else if (c.statement && ((c.statement.kpis || []).length || (c.statement.months || []).length) && !hid('statement')) {
             const n = next()
             slides.push({ key: 'statement', ai: true, node: (
-              <Frame note="statement" nav="Owner statement" sec="Performance" subj="Your statement" tone="light" n={n}>
+              <Frame note="statement" vk="statement" nav="Owner statement" sec="Performance" subj="Your statement" tone="light" n={n}>
                 <RTitle k="statement" />
                 {(c.statement.kpis || []).length ? (
                   <div className="flex" style={{ gap: 44, marginTop: 26, flexWrap: 'wrap' }}>
@@ -10128,6 +10884,8 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
               </Frame>
             ) })
           }
+
+          pushExtra('waterfall')
 
           // ── 6b · BOOKINGS SINCE THE LAST REPORT (Jon, 2026-11-03) ─────────────
           // One big number — what has been booked since the owners last heard from us — then where
@@ -10190,7 +10948,8 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
           // The column carries one number, because a slide has room for one. Rate, RevPAR, revenue
           // and what the month held last year all live in the hover card (Jon, 2026-09-22: "if i
           // hover over the charts on this slide it can show adr, rev gorss values").
-          if ((ahead.months || []).length && !hid('ahead')) {
+          if ((ahead.months || []).length && !hid('ahead') && VR('ahead') !== 'classic') pushVariant('ahead')
+          else if ((ahead.months || []).length && !hid('ahead')) {
             const n = next()
             // Build the strip from the months themselves so every column keeps its own figures —
             // ahead.strip carries only a label and an occupancy, which is what the hover was
@@ -10250,7 +11009,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
             // booked, in nights and money, with nothing drawn to scale.
             const aheadView = viewOf('ahead', ['bars', 'numbers'], 'bars')
             slides.push({ key: 'ahead', ai: true, node: (
-              <Frame note="ahead" nav="Looking ahead" sec="Ahead" subj="On the books" tone="light" n={n}>
+              <Frame note="ahead" vk="ahead" nav="Looking ahead" sec="Ahead" subj="On the books" tone="light" n={n}>
                 <RTitle k="ahead" />
                 {aheadView === 'numbers' ? (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(' + Math.max(1, Math.min(3, strip.length)) + ', minmax(0,1fr))', gap: '26px 34px', marginTop: 30 }}>
@@ -10633,7 +11392,8 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
           }
 
           // ── 8 · GUEST VOICES — the score, then the words ───────────────────
-          if (((voices.quotes || []).length || (voices.themes || []).length) && !hid('voices')) {
+          if (((voices.quotes || []).length || (voices.themes || []).length) && !hid('voices') && VR('voices') !== 'classic') pushVariant('voices')
+          else if (((voices.quotes || []).length || (voices.themes || []).length) && !hid('voices')) {
             const n = next()
             // LIFETIME, NOT THE LAST 90 DAYS (Jon, 2026-11-03): every review these units have had.
             const life = recs && recs.lifetime && recs.lifetime.reviews ? recs.lifetime : null
@@ -10647,7 +11407,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
             const rest = quotes.slice(1, 3)
             const CIRC = 326.7
             slides.push({ key: 'voices', ai: true, node: (
-              <Frame note="voices" nav="Guest voices" sec="Guests" subj={count ? count + ' reviews' : 'What guests said'} tone="light" n={n}>
+              <Frame note="voices" vk="voices" nav="Guest voices" sec="Guests" subj={count ? count + ' reviews' : 'What guests said'} tone="light" n={n}>
                 <div className="flex items-center" style={{ gap: 54 }}>
                   {avg != null ? (
                     <div style={{ width: 240, flexShrink: 0 }}>
@@ -10875,7 +11635,8 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
           // it. Now: one slide, the typed/auto-filled groups first, the pulled work merged in, and
           // in Edit the same auto-fill tools sit on the slide itself. It shows in Edit even when
           // empty, so there is always a page to fill.
-          if (!hid('projects')) {
+          if (!hid('projects') && VR('projects') !== 'classic') pushVariant('projects')
+          else if (!hid('projects')) {
             const manual = manualGroups()
             // A legacy report stored projects.manual as a flat string[]; its lines are shown through
             // the override layer until a first write migrates it to groups.
@@ -10893,7 +11654,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
               // Every item shows; a long month scrolls inside the slide instead of hiding behind "+N more".
               const perGroup = 999
               slides.push({ key: 'projects', ai: true, node: (
-                <Frame note="projects" nav="The work" sec="Ahead" subj="What we accomplished" tone="light" n={n}>
+                <Frame note="projects" vk="projects" nav="The work" sec="Ahead" subj="What we accomplished" tone="light" n={n}>
                   <div>
                     <Tick />
                     <H2 w="26ch"><Ed v={projects.headline || 'What we accomplished.'} set={v => patch('projects.headline', v)} edit={edit} multiline /></H2>
@@ -10958,6 +11719,8 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
               ) })
             }
           }
+
+          pushExtra('decisions')
 
           // ── 11 · ANYTHING JON ADDED ───────────────────────────────────────
           // THREE KINDS OF ADDED SLIDE (Jon, 2026-09-22: "want to be able to add photos from the
@@ -11115,6 +11878,10 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
                         d.noteSlides.push(newNoteSlide(d.noteSlides, pick ? pick.title : 'Notes'))
                         if (Array.isArray(d.omit)) d.omit = d.omit.filter((k: string) => k !== 'noteSlides')
                       })} style={btn}>+ Owner notes</button>
+                      {/* OPTIONAL SLIDES (2026-12-16): off unless added here; each has its own Remove. */}
+                      {EXTRA_SLIDES.filter(k => !extraOn(c, k) && (k !== 'compare' || multiBuilding) && (k !== 'waterfall' || !!(c.statement && (c.statement as Any).totals))).map(k => (
+                        <button key={k} onClick={() => patch('extraSlides', toggleExtra(c.extraSlides, k))} style={btn}>+ {EXTRA_LABEL[k]}</button>
+                      ))}
                     </div>
                     <p style={{ fontSize: 12.5, color: t.muted, marginTop: 10, maxWidth: '72ch' }}>
                       ✨ Build a slide: say what it is for, give it the details and photos, and it lays the page out in this deck’s style. It lands at the end — move it with Earlier / Later.
