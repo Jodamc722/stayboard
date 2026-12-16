@@ -33,6 +33,8 @@ function pace(): Promise<void> {
   gate = mine.catch(() => undefined)
   return gate
 }
+/** An error message with any query string removed first, so the status code survives truncation (the breaker reads it). */
+const errMsg = (e: any) => String(e?.message || e).replace(/(Guesty \S+?)\?\S*/, '$1')
 /** Past the caller's deadline? Every per-booking read checks this first, so a budget really bounds the work. */
 const late = (deadline?: number) => !!deadline && Date.now() > deadline
 
@@ -59,7 +61,7 @@ export async function folioOverview(ids: string[], errors: string[] = []): Promi
     try {
       const p = await guestyGet<any>(`/guest-folio/overview?reservationIds=${ch.map(encodeURIComponent).join(',')}&fields=${FOLIO_FIELDS.join(',')}`)
       for (const r of listOf(p, 'reservations')) { const id = String(r?.reservationId || ''); if (id) out.set(id, r) }
-    } catch (e: any) { errors.push('folio overview: ' + String(e?.message || e).slice(0, 160)) }
+    } catch (e: any) { errors.push('folio overview: ' + errMsg(e).slice(0, 160)) }
   }
   return out
 }
@@ -74,7 +76,7 @@ export async function folioItems(ids: string[], errors: string[] = []): Promise<
         const id = String(r?.reservationId || ''); if (!id) continue
         out.set(id, { currency: r?.currency ? String(r.currency) : null, items: Array.isArray(r?.invoiceItems) ? r.invoiceItems : [] })
       }
-    } catch (e: any) { errors.push('folio lines: ' + String(e?.message || e).slice(0, 160)) }
+    } catch (e: any) { errors.push('folio lines: ' + errMsg(e).slice(0, 160)) }
   }
   return out
 }
@@ -104,7 +106,7 @@ async function guestsFor(guestIds: string[], errors: string[], deadline?: number
   for (const id of want.filter(id => !out.get(id)?.phone || !out.get(id)?.email)) {
     if (late(deadline)) break
     try { await pace(); const g = await guestyGet<any>('/guests/' + encodeURIComponent(id)); const v = g?.data ?? g; if (v && typeof v === 'object') out.set(id, { ...(out.get(id) || {}), ...v }) }
-    catch (e: any) { errors.push('guest ' + id + ': ' + String(e?.message || e).slice(0, 120)) }
+    catch (e: any) { errors.push('guest ' + id + ': ' + errMsg(e).slice(0, 120)) }
   }
   return out
 }
@@ -150,7 +152,7 @@ export async function assemble(results: any[], o: AssembleOpts = {}): Promise<an
     const id = String(r?.reservationId || r?._id || '')
     if (mode === 'none' || (mode === 'matters' && !moneyMatters(r))) continue
     if (pays.size >= cap || late(o.deadline)) break
-    try { pays.set(id, await paymentsFor(id)) } catch (e: any) { errors.push('payments ' + id + ': ' + String(e?.message || e).slice(0, 120)) }
+    try { pays.set(id, await paymentsFor(id)) } catch (e: any) { errors.push('payments ' + id + ': ' + errMsg(e).slice(0, 120)) }
   }
   // What we already hold for these bookings: the fallback for anything v3 did not give us this time.
   const prior = new Map<string, { m: any; tags: any; g: any; L: any; cf: any }>()
@@ -190,10 +192,14 @@ export async function assemble(results: any[], o: AssembleOpts = {}): Promise<an
       L.money._v3.from = { ...L.money._v3.from, totalPaid: 'carried', balanceDue: 'carried', isFullyPaid: 'carried' }
     }
     // v3 search carries no tags; Lighthouse's own reports read raw.tags, so the stored ones stay.
-    if (!Array.isArray(L.tags) && Array.isArray(p?.tags)) L.tags = p.tags
+    const carried: string[] = []
+    if (L.money?._v3?.carried) carried.push('money')
+    if (!Array.isArray(L.tags) && Array.isArray(p?.tags)) { L.tags = p.tags; carried.push('tags') }
+    if (!guests.has(gid) && p?.g) carried.push('guest')
     // A search answer WITHOUT customFields is "not given", never "none": keep what we hold (door codes,
     // welcome-call flags, ID checks live there). An empty list Guesty did send is respected.
-    if (L.customFields === undefined) L.customFields = Array.isArray(p?.cf) ? p.cf : []
+    if (L.customFields === undefined) { L.customFields = Array.isArray(p?.cf) ? p.cf : []; carried.push('customFields') }
+    if (carried.length) L._v3 = { ...(L._v3 || {}), carried }
     out.push(L)
   }
   if (skipped || carriedLive) errors.push(`INCOMPLETE: ${skipped} booking(s) skipped, ${carriedLive} kept old money because the folio was not read`)
@@ -241,11 +247,11 @@ export async function auditV3(o: { ids?: string[]; n?: number } = {}): Promise<A
     try {
       const p = await guestyGet<{ results: any[] }>(`/reservations?limit=100&skip=0&fields=${LEGACY_FIELDS}&filters=${filter}`)
       for (const r of p.results || []) legacy.set(String(r._id), r)
-    } catch (e: any) { errors.push('legacy read: ' + String(e?.message || e).slice(0, 160)) }
+    } catch (e: any) { errors.push('legacy read: ' + errMsg(e).slice(0, 160)) }
   }
   const raw: any[] = []
   for (const ch of chunk(ids, 100)) {
-    try { raw.push(...(await searchPage({ ids: ch, limit: 100 })).results) } catch (e: any) { errors.push('v3 search: ' + String(e?.message || e).slice(0, 160)) }
+    try { raw.push(...(await searchPage({ ids: ch, limit: 100 })).results) } catch (e: any) { errors.push('v3 search: ' + errMsg(e).slice(0, 160)) }
   }
   const keys = new Set<string>()
   for (const r of raw) for (const k of Object.keys(r || {})) keys.add(k)
@@ -280,7 +286,7 @@ export async function shadowCompare(ids: string[], max = 10, budgetMs = 10_000):
   await Promise.race([shadowCompareInner(ids, max, deadline), new Promise<void>(r => { t = setTimeout(r, budgetMs + 2000) })])
   clearTimeout(t)
 }
-const REDACT = new Set(['guest.email', 'guest.phone', 'guest.fullName', 'customFields'])
+const REDACT = new Set(['guest.email', 'guest.phone', 'guest.fullName', 'guest.firstName', 'guest.lastName', 'customFields'])
 async function shadowCompareInner(ids: string[], max: number, deadline: number): Promise<void> {
   try {
     const pick = Array.from(new Set(ids.filter(Boolean))).slice(0, max)
@@ -298,14 +304,20 @@ async function shadowCompareInner(ids: string[], max: number, deadline: number):
     const rebuilt = await v3ByIds(pick, { payments: 'matters', payCap: 3, errors, deadline })
     const got = new Set(rebuilt.map(b => String(b._id)))
     const per = rebuilt.filter(b => legacy.has(String(b._id))).map(b => {
-      const diffs = diffReservation(legacy.get(String(b._id)), b)
+      // A value filled in from our own stored row is not something v3 gave us: it would make v3 look better
+      // than it is, so each one counts as a difference of its own.
+      const diffs: FieldDiff[] = [...diffReservation(legacy.get(String(b._id)), b), ...((b._v3?.carried || []) as string[]).map(f => ({ field: '(not from v3) ' + f, legacy: 'present', v3: 'carried' }))]
       // A balance carried over from our own row is not a v3 read; leave it out of the tally.
       // Guest contact details and note values are never copied into the settings row, only that they differ.
       return { id: String(b._id), diffs: diffs.filter(d => d.source !== 'carried').map(d => REDACT.has(d.field) ? { field: d.field, legacy: '(differs)', v3: '(differs)' } : d) }
     })
     // A booking we hold that v3 did not return at all is the worst kind of difference: count it.
     for (const id of pick) if (legacy.has(id) && !got.has(id)) per.push({ id, diffs: [{ field: '(missing in v3)', legacy: 'present', v3: 'missing' }] })
-    if (Date.now() > deadline + 1500) return
+    if (Date.now() > deadline + 1500) {
+      // Too late to count this run, but its errors still go on record (a 401 there must reach the breaker).
+      if (errors.length) await setSetting(V3_SHADOW_KEY, { ...(cur || {}), lateAt: new Date().toISOString(), errors: [...errors.map(msg => ({ at: new Date().toISOString(), msg: msg.slice(0, 200) })), ...(cur?.errors || [])].slice(0, 20) }, 'guesty-v3-shadow')
+      return
+    }
     const tally: Record<string, number> = { ...(cur?.tally || {}) }
     for (const b of per) for (const d of b.diffs) tally[d.field] = (tally[d.field] || 0) + 1
     const recent = [...per.filter(b => b.diffs.length).map(b => ({ id: b.id, at: new Date().toISOString(), diffs: b.diffs.slice(0, 12) })), ...(cur?.recent || [])].slice(0, 40)
@@ -315,7 +327,7 @@ async function shadowCompareInner(ids: string[], max: number, deadline: number):
       tally, recent, errors: [...errors.map(msg => ({ at: new Date().toISOString(), msg: msg.slice(0, 200) })), ...(cur?.errors || [])].slice(0, 20),
     }, 'guesty-v3-shadow')
   } catch (e: any) {
-    const msg = String(e?.message || e).slice(0, 200)
+    const msg = errMsg(e).slice(0, 200)
     console.error('[guesty-v3] shadow compare failed', msg)
     // Recorded, so the breaker above sees a refused token and the owner sees why the tally stopped.
     try {
@@ -377,7 +389,7 @@ export async function listPaymentMethodsV3(guestId: string, reservationId?: stri
   try {
     const p = await guestyGet<any>('/payment-methods?' + qs)
     return { ok: true, data: listOf(p, 'paymentMethods') }
-  } catch (e: any) { return { ok: false, data: [], error: String(e?.message || e).slice(0, 200) } }
+  } catch (e: any) { return { ok: false, data: [], error: errMsg(e).slice(0, 200) } }
 }
 
 export type V3Charge = { ok: boolean; paymentId?: string; status?: string; error?: string; raw?: any }
@@ -394,7 +406,7 @@ export async function chargeV3(reservationId: string, paymentMethodId: string, a
   if (!(amt >= 1)) return { ok: false, status: 'FAILED', error: 'Guesty takes card charges of $1 or more; nothing was charged.' }
   let pay: any
   try { pay = await paymentsFor(reservationId) }
-  catch (e: any) { return { ok: false, status: 'FAILED', error: 'Could not read the booking\'s payments first, so nothing was charged (' + String(e?.message || e).slice(0, 120) + '). Try again in a minute.' } }
+  catch (e: any) { return { ok: false, status: 'FAILED', error: 'Could not read the booking\'s payments first, so nothing was charged (' + errMsg(e).slice(0, 120) + '). Try again in a minute.' } }
   const onFile = listOf(pay, 'payments')
   const dup = sameChargeOnFile(onFile, amt, note)
   if (dup) {
@@ -407,7 +419,7 @@ export async function chargeV3(reservationId: string, paymentMethodId: string, a
   if (Number.isFinite(bal) && amt > bal + 0.005) return { ok: false, status: 'FAILED', error: `Guesty shows a balance of $${bal.toFixed(2)}, below this $${amt.toFixed(2)} charge, so nothing was charged. Wait a minute for the folio lines to land, then approve again.` }
   let p: any
   try { p = paymentOf(await guestyWrite<any>('/payments', { reservationId, paymentMethodId, amount: amt, note: note.slice(0, 500) })) }
-  catch (e: any) { return v3WriteError(String(e?.message || e), 'charge') }
+  catch (e: any) { return v3WriteError(errMsg(e), 'charge') }
   const status = String(p?.status || '').toUpperCase(), paymentId = String(p?._id || '') || undefined
   const out = chargeOutcome(status)
   if (out === 'paid') return { ok: true, paymentId, status, raw: p }
@@ -420,13 +432,15 @@ export async function recordV3(reservationId: string, amount: number, note: stri
   const amt = Math.round(Number(amount) * 100) / 100
   if (!(amt >= 1)) return { ok: false, status: 'FAILED', error: 'Guesty records payments of $1 or more; nothing was recorded.' }
   try {
-    const dup = sameChargeOnFile(listOf(await paymentsFor(reservationId), 'payments'), amt, note)
+    // Only a note carrying the order's own token can prove "already recorded"; without one, two genuine
+    // identical payments must not be merged into one.
+    const dup = /Lighthouse order [0-9a-f]{6,}/i.test(note) ? sameChargeOnFile(listOf(await paymentsFor(reservationId), 'payments'), amt, note) : null
     if (dup) return { ok: true, paymentId: String(dup._id || '') || undefined, status: String(dup.status || 'RECORDED'), raw: dup }
-  } catch (e: any) { return { ok: false, status: 'FAILED', error: 'Could not read the booking\'s payments first, so nothing was recorded (' + String(e?.message || e).slice(0, 120) + ').' } }
+  } catch (e: any) { return { ok: false, status: 'FAILED', error: 'Could not read the booking\'s payments first, so nothing was recorded (' + errMsg(e).slice(0, 120) + ').' } }
   try {
     const p = paymentOf(await guestyWrite<any>('/payments/record', { reservationId, amount: amt, paymentMethod: { method: recordedMethod(method) }, note: note.slice(0, 500) }))
     return { ok: true, paymentId: String(p?._id || '') || undefined, status: String(p?.status || 'RECORDED'), raw: p }
-  } catch (e: any) { return v3WriteError(String(e?.message || e), 'record') }
+  } catch (e: any) { return v3WriteError(errMsg(e), 'record') }
 }
 
 export { getToken }
