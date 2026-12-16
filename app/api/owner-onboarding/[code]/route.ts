@@ -10,6 +10,8 @@ import { requireLevel, requireAdmin, isSuperadmin } from '@/lib/access'
 import { readRecord, saveRecord, deleteRecord, itemsFor, cleanCustom, cleanMore, cleanOwners, mergeCounts, ensureWalk, linenCountsChanged } from '@/lib/owner-onboard-server'
 import { cleanHome, cleanDeal, OO_STEPS, teamView, readyForCall, type OOStep } from '@/lib/owner-onboard'
 import { maybeSendCallInvite } from '@/lib/owner-onboard-callinvite'
+import { cleanInternal, guestyDoneBlocked } from '@/lib/owner-onboard-internal'
+import { guestyShowsFor } from '@/lib/owner-onboard-guesty-check'
 import { siteOrigin } from '@/lib/site-origin'
 
 export const dynamic = 'force-dynamic'
@@ -19,7 +21,9 @@ export async function GET(_: NextRequest, { params }: { params: { code: string }
   const r = await readRecord(params.code)
   if (!r) return NextResponse.json({ ok: false, error: 'No such onboarding link.' }, { status: 404 })
   const items = await itemsFor(r)
-  return NextResponse.json({ ok: true, record: teamView(r), items, canDelete: isSuperadmin(g.access.email) })
+  // what synced Guesty data says about the internal checklist (hints only; read-only)
+  const guestyShows = await guestyShowsFor(r).catch(() => null)
+  return NextResponse.json({ ok: true, record: teamView(r), items, canDelete: isSuperadmin(g.access.email), guestyShows })
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: { code: string } }) {
@@ -41,9 +45,16 @@ export async function PATCH(req: NextRequest, { params }: { params: { code: stri
   if (b.counts && typeof b.counts === 'object') r.counts = mergeCounts(r.counts || {}, b.counts)
   if (b.walkCounts && typeof b.walkCounts === 'object') { const w = ensureWalk(r); w.counts = mergeCounts(w.counts || {}, b.walkCounts); linenCountsChanged(r, b.walkCounts) }
   if (b.decisions && typeof b.decisions === 'object') { const d = { ...(r.decisions || {}) }; let n = 0; for (const [k, v] of Object.entries(b.decisions)) { if (++n > 800) break; if (v === 'no-buy' || v === 'owner') d[String(k).slice(0, 120)] = v; else { delete d[String(k).slice(0, 120)]; /* clearing it also clears the owner's own "Don't want" */ if (r.marks[String(k).slice(0, 120)] === 'skip') r.marks[String(k).slice(0, 120)] = '' } } r.decisions = d }
+  // THE INTERNAL CHECKLIST (Jon, 2026-12-16; lib/owner-onboard-internal): team only, ticked here, before the steps so a
+  // tick and "Booking system: done" can go in one save.
+  if (b.internal && typeof b.internal === 'object') r.internal = cleanInternal(b.internal, r.internal, String(g.access.email || ''), new Date().toISOString())
   if (Array.isArray(b.steps)) {
     const keys = OO_STEPS.map(s => s.key)
-    r.steps = keys.map(k => { const n: any = b.steps.find((x: any) => x?.key === k) || r.steps.find(x => x.key === k) || {}; return { key: k, status: ['todo', 'doing', 'done'].includes(n.status) ? n.status : 'todo', date: String(n.date || '').slice(0, 30), note: String(n.note || '').slice(0, 300) } as OOStep })
+    const next = keys.map(k => { const n: any = b.steps.find((x: any) => x?.key === k) || r.steps.find(x => x.key === k) || {}; return { key: k, status: ['todo', 'doing', 'done'].includes(n.status) ? n.status : 'todo', date: String(n.date || '').slice(0, 30), note: String(n.note || '').slice(0, 300) } as OOStep })
+    // Booking system is done only once the business model, the Guesty owner portal and the listings are ticked
+    const blocked = guestyDoneBlocked(r.steps, next, r.internal)
+    if (blocked) return NextResponse.json({ ok: false, error: blocked, blocked: 'guesty' }, { status: 409 })
+    r.steps = next
   }
   if (b.call) {
     r.call = { at: String(b.call.at ?? r.call.at).slice(0, 40), link: String(b.call.link ?? r.call.link).slice(0, 300), note: String(b.call.note ?? r.call.note).slice(0, 500) }

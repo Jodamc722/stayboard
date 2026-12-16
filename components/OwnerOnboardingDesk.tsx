@@ -9,6 +9,7 @@ import { remindState, REMIND_LABEL } from '@/lib/owner-onboard-remind'
 import { AddressInput } from './AddressInput'
 import { readRow, chipCounts, inChip, byLive, pendingOf, type Chip, type Read, type Pending } from '@/lib/owner-onboard-next'
 import { unitListing, matchUnits, type UnitMatch } from '@/lib/owner-onboard-listings'
+import { OO_INTERNAL_ITEMS, internalItem, internalDone, type OOInternal, type OOInternalKey, type GuestyShows } from '@/lib/owner-onboard-internal'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Plus, Loader2, Copy, Check, Mail, Phone, MessageSquare, ExternalLink, FileUp, Download, Send, Lock, Printer, Search, Archive, Clock, ChevronDown } from 'lucide-react'
 import { OO_STEPS, OO_BEDS, OO_APPLIANCES, OO_APPLIANCE_LABEL, DEFAULT_GM, DEFAULT_SALES, DEFAULT_HOME, OO_DECISIONS, stockOf, orderTierLabel, linenLines, introEmail, withPhone, stepLabel, daysToLive, liveLabel, liveIn, feeLabel, DEFAULT_FEE, type OOIndexRow, type OOItem, type OOStepStatus, type OOHome, type OOTrack } from '@/lib/owner-onboard'
@@ -922,6 +923,7 @@ export function OwnerOnboardingDesk() {
         const at = peekX ? (() => { const el = document.querySelector('[data-oo-row="' + peekX.row.code + '"]'); const r = el?.getBoundingClientRect(); return r ? { top: r.top, bottom: r.bottom, left: r.left + 12 } : { top: 80, bottom: 80, left: 16 } })() : hov!.at
         return <RowOverview x={x} p={pendingOf(x.row, nowMs)} at={at} onEnter={() => { if (hovT.current) clearTimeout(hovT.current) }} onClose={() => { if (!peekX) setHov(null) }} /> })()}
       <HandoffSettings />
+      <WeeklyAccountingSettings />
     </div>
   )
 }
@@ -932,6 +934,36 @@ function LiveCell({ liveDate, liveSince }: { liveDate?: string; liveSince?: stri
   if (!liveDate) return <span className="text-[12.5px] text-muted">Not set</span>
   const d = daysToLive(liveDate)
   return <span><span className="block text-[13px] font-semibold text-ink">{liveLabel(liveDate)}</span>{d != null ? <span className={'block text-[11.5px] ' + (d < 0 ? 'text-red-700' : d <= 14 ? 'text-amber-800' : 'text-muted')}>{liveIn(d)}</span> : null}</span>
+}
+
+/**
+ * THE WEEKLY OWNER UPDATE TO ACCOUNTING (Jon, 2026-12-16: "send a weekly email to Bethany with any updates: any new ACH
+ * and W-9 imported, new owners, management fees, etc."). Off until switched on; Mondays 8am Eastern; once a week.
+ * Preview opens the exact email this week would send (nothing is sent). lib/owner-weekly-accounting.
+ */
+function WeeklyAccountingSettings() {
+  const [s, setS] = useState<Any>(null)
+  const [open, setOpen] = useState(false)
+  const [msg, setMsg] = useState('')
+  useEffect(() => { if (open && !s) fetch('/api/owner-onboarding/weekly').then(r => r.json()).then(d => d?.ok && setS({ ...d.settings, to: d.settings.to.join(', '), cc: d.settings.cc.join(', ') })).catch(() => {}) }, [open, s])
+  return (
+    <section className="mt-3 rounded-2xl border border-line bg-white">
+      <button type="button" onClick={() => setOpen(o => !o)} className="w-full text-left px-4 py-3 text-[13.5px] font-semibold text-ink">Weekly owner update to accounting {open ? '▾' : '▸'} <span className="font-normal text-muted text-[12.5px]">· Mondays 8am: new owners, W-9s, ACH, fees{s ? (s.on ? ' · on' : ' · off') : ''}</span></button>
+      {open && s ? (
+        <div className="px-4 pb-4 grid gap-3 sm:grid-cols-3">
+          <label className="flex items-center gap-2 text-[13px] text-ink sm:col-span-3"><input type="checkbox" checked={!!s.on} onChange={e => setS({ ...s, on: e.target.checked })} /> Send it every Monday at 8am Eastern</label>
+          <label className="block"><span className={lab}>To</span><input value={s.to} onChange={e => setS({ ...s, to: e.target.value })} className={field} /></label>
+          <label className="block sm:col-span-2"><span className={lab}>Copy</span><input value={s.cc} onChange={e => setS({ ...s, cc: e.target.value })} className={field} /></label>
+          <p className="sm:col-span-3 text-[11.5px] text-muted">The past seven days: new owners with their management fee and Guesty business model, W-9s and ACH details received (last four digits only), changes to payout details, homes that went live, and new owners in Guesty. A quiet week sends one line. Sent once per week from the onboarding mailbox.{s.sentAt ? ' Last sent ' + shortDay(s.sentAt) + (s.sentWeek ? ' (week of ' + s.sentWeek + ')' : '') + '.' : ''}{s.lastError ? ' Last try failed: ' + s.lastError : ''}</p>
+          <div className="sm:col-span-3 flex flex-wrap items-center gap-3">
+            <button type="button" onClick={async () => { const d = await fetch('/api/owner-onboarding/weekly', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: !!s.on, to: s.to, cc: s.cc }) }).then(r => r.json()).catch(() => null); if (d?.ok) setS({ ...d.settings, to: d.settings.to.join(', '), cc: d.settings.cc.join(', ') }); setMsg(d?.ok ? 'Saved.' : 'Could not save (full access needed).') }} className="rounded-xl bg-ink text-white px-4 py-2 text-[13px] font-semibold">Save</button>
+            <a href="/api/owner-onboarding/weekly?preview=1" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-xl border border-line px-3 py-2 text-[13px] font-semibold text-ink"><ExternalLink size={12} /> Preview this week’s email</a>
+            <span className="text-[12.5px] text-muted">{msg}</span>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  )
 }
 
 function HandoffSettings() {
@@ -960,6 +992,36 @@ function HandoffSettings() {
   )
 }
 
+/**
+ * THE INTERNAL CHECKLIST UNDER "BOOKING SYSTEM" (Jon, 2026-12-16: "an internal checklist, not a guest- or owner-facing
+ * checklist… setting up the business model in Guesty for all new owners, setting up their Guesty owner portal, and
+ * assigning their listings"). Team only: this report is behind Owner onboarding access, and the owner's page never gets
+ * `internal` (lib/owner-onboard ownerView). Each item: a tick (who and when are stamped), a note, and what the synced
+ * Guesty data shows. The Booking system step can be marked done once all three are ticked.
+ */
+function InternalChecklist({ internal, shows, stepDone, onSave }: { internal: OOInternal | null | undefined; shows: GuestyShows | null; stepDone: boolean; onSave: (v: Any, note: string) => void }) {
+  const [notes, setNotes] = useState<Record<string, string>>({})
+  const n = internalDone(internal)
+  return (
+    <li className="ml-8 rounded-xl border border-dashed border-line bg-app px-3 py-2.5">
+      <p className="text-[10.5px] uppercase tracking-[0.16em] text-muted font-semibold flex items-center gap-1.5"><Lock size={10} /> Internal checklist · team only · {n}/{OO_INTERNAL_ITEMS.length}</p>
+      {!stepDone && n < OO_INTERNAL_ITEMS.length ? <p className="text-[11.5px] text-muted mt-0.5">Booking system can be marked done once all three are ticked.</p> : null}
+      <ul className="mt-1.5 space-y-2">{OO_INTERNAL_ITEMS.map(i => { const x = internalItem(internal, i.key as OOInternalKey); const g = shows?.[i.key as OOInternalKey]; const note = notes[i.key] ?? x.note; return (
+        <li key={i.key} className="text-[12.5px]">
+          <label className="flex items-start gap-2 cursor-pointer">
+            <input type="checkbox" checked={x.done} onChange={e => onSave({ [i.key]: { done: e.target.checked } }, e.target.checked ? i.label + ': ticked.' : i.label + ': unticked.')} className="mt-0.5" />
+            <span className="min-w-0 flex-1">
+              <span className="font-semibold text-ink">{i.label}</span>
+              <span className="block text-[11.5px] text-muted">{x.done ? 'Done' + (x.by ? ' by ' + (x.by === 'auto-live' ? 'the two-week live rule' : x.by.split('@')[0]) : '') + (x.at ? ' · ' + shortDay(x.at) : '') : i.help}</span>
+              {g ? <span className={'block text-[11.5px] ' + (g.ok === true ? 'text-emerald-700' : g.ok === false ? 'text-amber-800' : 'text-muted')} title="From the Guesty data Lighthouse syncs; a hint only, it never ticks anything">Guesty shows: {g.ok === true ? '✓' : g.ok === false ? '✗' : '–'} {g.text}{g.warn ? <b className="block text-red-700">{g.warn}</b> : null}</span> : null}
+            </span>
+          </label>
+          <input value={note} onChange={e => setNotes(m => ({ ...m, [i.key]: e.target.value }))} onBlur={() => { if (note !== x.note) onSave({ [i.key]: { note } }, 'Note saved.') }} placeholder="Note (optional)" className="oo-noprint mt-1 ml-6 w-[calc(100%-1.5rem)] rounded-lg border border-line bg-white px-2 py-1 text-[12px]" />
+        </li>) })}</ul>
+    </li>
+  )
+}
+
 // ── one owner: the report ──
 export function OwnerOnboardingReport({ code }: { code: string }) {
   const [rec, setRec] = useState<Any>(null)
@@ -982,7 +1044,9 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
   const [eu, setEu] = useState(0)
   async function linen(action: string, extra: Any = {}) { setBusy('linen'); const d = await fetch(`/api/owner-onboarding/${code}/linen`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...extra }) }).then(r => r.json()).catch(() => null); if (d?.record) setRec(d.record); if (Array.isArray(d?.items)) setItems(d.items); if (d?.ok && (action === 'save' || action === 'reset')) setLinEdit(null); setMsg(d?.ok ? (action === 'send' ? 'Sent to the vendor.' : 'Saved.') : (d?.error || 'Not saved.')); setBusy('') }
   const agree = useRef<HTMLInputElement>(null)
-  const apply = (d: Any) => { setRec(d.record); setItems(d.items || []); setCanDelete(!!d.canDelete) }
+  const [gShows, setGShows] = useState<GuestyShows | null>(null)
+  // guestyShows comes with GET only (a Guesty read); a save keeps the last one
+  const apply = (d: Any) => { setRec(d.record); setItems(d.items || []); setCanDelete(!!d.canDelete); if ('guestyShows' in d) setGShows(d.guestyShows || null) }
   const load = () => fetch('/api/owner-onboarding/' + code, { cache: 'no-store' }).then(r => r.json()).then(d => (d?.ok ? apply(d) : setErr(d?.error || 'Not found.'))).catch(() => setErr('Could not load.'))
   useEffect(() => { load() }, [code])
   async function patch(body: Any, note = 'Saved.') {
@@ -1219,11 +1283,14 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
           <section className={card}>
             <h2 className="font-serif text-[22px] leading-none text-ink mb-3">Timeline</h2>
             <ol className="space-y-2">{OO_STEPS.map(s => { const st = rec.steps.find((x: Any) => x.key === s.key) || { status: 'todo' }; return (
-              <li key={s.key} className="flex items-start gap-3">
+              <Fragment key={s.key}>
+              <li className="flex items-start gap-3">
                 <span className={'mt-0.5 w-5 h-5 rounded-full grid place-items-center shrink-0 ' + (st.status === 'done' ? 'bg-emerald-600 text-white' : st.status === 'doing' ? 'bg-[#8C6D3A] text-white' : 'border-2 border-line')}>{st.status === 'done' ? <Check size={11} /> : null}</span>
                 <div className="min-w-0 flex-1"><p className="text-[13.5px] font-semibold text-ink">{s.label}</p><p className="text-[12px] text-muted">{s.team}{st.date ? ' · ' + st.date : ''}</p></div>
                 <select value={st.status} onChange={e => setStep(s.key, e.target.value as OOStepStatus)} className="oo-noprint rounded-lg border border-line px-2 py-1 text-[12px]"><option value="todo">To do</option><option value="doing">In progress</option><option value="done">Done</option></select>
-              </li>) })}</ol>
+              </li>
+              {s.key === 'guesty' ? <InternalChecklist internal={rec.internal} shows={gShows} stepDone={st.status === 'done'} onSave={(v, note) => patch({ internal: v }, note)} /> : null}
+              </Fragment>) })}</ol>
           </section>
 
           {/* the onboarding call */}
