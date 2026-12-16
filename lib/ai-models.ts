@@ -199,6 +199,11 @@ export const AI_TASKS: AiTask[] = [
   { key: 'today-ask', title: 'Today — answering a question in the Ask box', group: 'Background', def: 'haiku', background: true,
     what: 'When someone asks about today on the Today page ("who is late?", "what is at risk at Eden?"), reads the day picture they are allowed to see (cleans, glitches, claims, calls, team) and answers in a few sentences. It can draft a note for the person to send themselves; it never sends anything.',
     matters: 'One call per question, at most 15 a minute per person. Rows the person cannot open are never sent to the model.' },
+  // ASK THE SCHEDULER (Jon, 2026-12-16: "please assign an inspection for every unit at 17 West and assign it to a
+  // person … then asks: 'Would you like to assign 17 West 403, 407, 408, 409 to Guillermo?'").
+  { key: 'schedule-prompt', title: 'Scheduler — reading an "Ask the scheduler" request', group: 'Operations', def: 'haiku',
+    what: 'Reads one sentence typed in the Scheduler ("an inspection for every unit at 17 West to Guillermo next week") and returns only its parts as JSON: task type, building or units, person, and when. Units, dates and people are then worked out by plain code from the calendar and the Breezeway roster; nothing is created until a person presses Yes.',
+    matters: 'A few hundred tokens per request. If it is unavailable a keyword reader takes over; a misread shows up in the proposal the person checks before anything is created.' },
   { key: 'learning-trainer', title: 'Trainer — proposing a house rule from repeated edits', group: 'Background', def: 'haiku', background: true,
     what: 'Nightly, after the memory fade: reads a cluster of 3+ edits people made to one agent\'s drafts and proposes ONE rule (or none). The rule waits for a person\'s approval on /learning; nothing goes live by itself.',
     matters: 'A few hundred tokens per cluster, at most 5 clusters per agent per night. A weak model here proposes vague rules, which people reject; it cannot change what agents do on its own.' },

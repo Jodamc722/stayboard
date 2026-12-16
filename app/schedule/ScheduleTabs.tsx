@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react'
 import { ScheduleBoard } from '@/components/ScheduleBoard'
 import { ScheduleMultiCal } from '@/components/ScheduleMultiCal'
+import { SchedulePrompt } from '@/components/SchedulePrompt'
 
 type View = 'board' | 'gelog' | 'planner' | 'calendar'
 const TABS: { key: View; label: string; title: string }[] = [
@@ -51,6 +52,8 @@ export function ScheduleTabs() {
       ))}
     </div>
   )
-  if (view === 'calendar') return <><div className="mb-3">{strip}</div><ScheduleMultiCal /></>
-  return <ScheduleBoard tab={view} tabs={strip} />
+  // ASK THE SCHEDULER (Jon, 2026-12-16): one sentence box above the board and the calendar; it proposes, a
+  // person says Yes (components/SchedulePrompt).
+  if (view === 'calendar') return <><div className="mb-3">{strip}</div><SchedulePrompt /><ScheduleMultiCal /></>
+  return <><SchedulePrompt /><ScheduleBoard tab={view} tabs={strip} /></>
 }
