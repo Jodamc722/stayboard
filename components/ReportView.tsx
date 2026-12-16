@@ -9417,7 +9417,9 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
           // plain-text pages the team writes, right after the numbers. content.noteSlides, shaped and
           // cleaned by lib/report-notes. Lines starting with "-" read as bullets. Every string is
           // rendered as React text, so anything typed is printed, never interpreted.
-          if (!hid('noteSlides')) noteSlides.forEach((ns: Any, i: number) => {
+          // pushNote draws one notes slide; slides marked placement 'end' are drawn at the end of the
+          // deck instead (after reviews, recommendations and the work), see "3c" below.
+          const pushNote = (ns: Any, i: number) => {
             const title = String(ns.title || '')
             const body = String(ns.body || '')
             if (!edit && !title.trim() && !body.trim()) return
@@ -9434,7 +9436,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
               <Frame nav={title || 'Notes'} sec="From the team" subj={title || 'Notes'} tone={i % 2 ? 'tint' : 'light'} n={n}>
                 {edit ? (
                   <div className="sb-noprint flex items-center justify-end" style={{ gap: 6, marginBottom: 8 }}>
-                    {([['Earlier', () => move(-1)], ['Later', () => move(1)], ['Delete', () => { if (confirm('Remove this notes slide from the report?')) mutate((x: Any) => { if (Array.isArray(x.noteSlides)) x.noteSlides.splice(i, 1) }) }]] as [string, () => void][]).map(([l, f]) => (
+                    {([[ns.placement === 'end' ? 'Show after the numbers' : 'Show at the end', () => patch('noteSlides.' + i + '.placement', ns.placement === 'end' ? undefined : 'end')], ['Earlier', () => move(-1)], ['Later', () => move(1)], ['Delete', () => { if (confirm('Remove this notes slide from the report?')) mutate((x: Any) => { if (Array.isArray(x.noteSlides)) x.noteSlides.splice(i, 1) }) }]] as [string, () => void][]).map(([l, f]) => (
                       <button key={l} onClick={f} style={{ fontSize: 11, fontWeight: 600, borderRadius: 999, padding: '5px 11px', background: 'rgba(255,255,255,0.9)', border: '1px solid rgba(0,0,0,0.12)', color: l === 'Delete' ? t.accent : '#333' }}>{l}</button>
                     ))}
                   </div>
@@ -9466,7 +9468,8 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
                 )}
               </Frame>
             ) })
-          })
+          }
+          if (!hid('noteSlides')) noteSlides.forEach((ns: Any, i: number) => { if (ns.placement !== 'end') pushNote(ns, i) })
 
           // ── 4 · UNIT BY UNIT — scrolls inside its own frame ────────────────
           // Jon, 2026-09-22: "the lsiitng should be on scrollable page not 3 sperate pages" and
@@ -10985,6 +10988,10 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
                 ))}
             </div>
           ) : null
+
+          // ── 3c · OWNER NOTES AT THE END (Jon, 2026-12-16): numbers first, then guest reviews, then
+          // the work, then the team's notes marked "Show at the end" (what we improved, what to discuss).
+          if (!hid('noteSlides')) noteSlides.forEach((ns: Any, i: number) => { if (ns.placement === 'end') pushNote(ns, i) })
 
           customSecs.forEach((cs: Any, ci: number) => {
             const n = next()

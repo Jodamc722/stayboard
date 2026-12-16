@@ -14,7 +14,10 @@
 //
 // Pure: no imports, shared by the API route, the builder, the deck and the plain-node test.
 
-export type NoteSlide = { id: string; title: string; body: string }
+// placement (Jon, 2026-12-16: "all of the text slides about work completed, things to discuss, guest experience
+// should be at the end of the presentation"): 'end' puts a notes slide after the reviews and the work, at the end
+// of the deck. Missing = right after the numbers, as before.
+export type NoteSlide = { id: string; title: string; body: string; placement?: 'end' }
 export type NoteBlock = { kind: 'p'; text: string } | { kind: 'ul'; items: string[] }
 
 /** The four starters the builder offers (any title can be typed instead). */
@@ -60,7 +63,7 @@ export function cleanNoteSlides(input: unknown): NoteSlide[] {
     let id = typeof r.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(r.id) ? r.id : ''
     if (!id || used[id]) { let i = out.length + 1; while (used['n' + i]) i++; id = 'n' + i }
     used[id] = true
-    out.push({ id, title: title || 'Notes', body })
+    out.push(r.placement === 'end' ? { id, title: title || 'Notes', body, placement: 'end' } : { id, title: title || 'Notes', body })
   }
   return out
 }
