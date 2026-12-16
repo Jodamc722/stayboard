@@ -39,7 +39,7 @@ export type TRoom = { id: string; name: string; virtual?: boolean; dnd?: boolean
 export type TNotes = Record<string, { lco?: string | null; nohk?: boolean }>
 
 export type CheckoutLine = { room: string; guest: string; time: string | null; left: boolean; side: 'hotel' | 'airbnb' }
-export type StayLine = { room: string; night: number; of: number }
+export type StayLine = { room: string; night: number; of: number; guest: string }
 export type SkipLine = { room: string; why: 'DND' | 'refused' | 'no service' }
 export type TurnoverModel = {
   date: string
@@ -151,7 +151,7 @@ export function turnoverModel(input: {
         if (why) { skipBy[rm.name] = { room: rm.name, why }; continue }
       } else if (notes[s(r.id)]?.nohk) { skipBy[rm.name] = { room: rm.name, why: 'no service' }; continue }
       // Night x of y: tonight is night x of the stay's y nights (in Dec 14, out Dec 18 → Dec 16 is night 3 of 4).
-      if (!stayBy[rm.name]) stayBy[rm.name] = { room: rm.name, night: days(s(r.check_in), date) + 1, of: Math.max(1, days(s(r.check_in), s(r.check_out))) }
+      if (!stayBy[rm.name]) stayBy[rm.name] = { room: rm.name, night: days(s(r.check_in), date) + 1, of: Math.max(1, days(s(r.check_in), s(r.check_out))), guest: firstName(r.guest_name) || 'Guest' }
     }
   }
   const stayovers = Object.values(stayBy).sort((a, b) => roomCmp(a.room, b.room))
@@ -169,33 +169,70 @@ export function niceDay(ymd: string): string {
   return isNaN(d.getTime()) ? s(ymd) : `${D[d.getUTCDay()]}, ${M[d.getUTCMonth()]} ${d.getUTCDate()}`
 }
 
-/** The outbox keeps 3,500 characters of a post; the text is fitted under this. */
+/** The outbox keeps 3,500 characters of a post (and as much again for its thread reply); the text is fitted under this. */
 export const MAX_CHARS = 3400
+/** Names are cut to this many characters so a table row stays about 36 characters wide (a phone in portrait). */
+export const NAME_W = 10
+
+/** "Christopher" → "Christophe" (10). Cut on characters, not bytes; never pads. */
+export const cut = (v: any, n = NAME_W) => Array.from(s(v)).slice(0, n).join('')
+const padR = (v: string, n: number) => v + ' '.repeat(Math.max(0, n - Array.from(v).length))
+const padL = (v: string, n: number) => ' '.repeat(Math.max(0, n - Array.from(v).length)) + v
+/**
+ * Columns padded to their widest cell, two spaces apart; the first column (the room) right-aligned so 203 and 1209 end
+ * in the same place (Jon 12-16: "super clean"); the last column never padded (no trailing spaces).
+ */
+export function table(head: string[], rows: string[][]): string {
+  const w = head.map((h, i) => Math.max(Array.from(h).length, ...rows.map(r => Array.from(r[i] || '').length)))
+  const line = (r: string[]) => r.map((c, i) => i === 0 ? padL(c, w[i]) : i === r.length - 1 ? c : padR(c, w[i])).join('  ').replace(/\s+$/, '')
+  return ['```', line(head), ...rows.map(line), '```'].join('\n')
+}
+
+/** "late checkout 1 PM" → "late 1 PM"; a guest already gone → "checked out". */
+const noteOf = (l: CheckoutLine) => [l.left ? 'checked out' : '', l.time ? (l.time === 'late checkout' ? 'late' : l.time.replace(/^late checkout /, 'late ')) : ''].filter(Boolean).join(', ')
 
 /**
- * THE SLACK MESSAGE. Three sections and nothing else (Jon: checkouts split hotel / Airbnb, then the stayover cleans).
- * One room per line; if a very full day would run past the outbox's limit, the lists fold onto shared lines instead.
+ * THE SLACK MESSAGE AS CLEAN TABLES (Jon, 2026-12-16: "Make it a clean table"). Monospace code blocks, so the columns line
+ * up on a phone and on a desktop; about 36 characters wide, names cut to 10:
+ *
+ *   *Botanica · Wed, Dec 16*
+ *   23 checkouts (15 hotel · 8 Airbnb) · 20 stayovers · 3 skip
+ *   *Checkouts (11 AM)*      Room | Guest | Type (Hotel / Airbnb) | Note (checked out, late 1 PM), by room
+ *   *Stayover cleans*        Room | Night (3/4) | Guest, by room
+ *   Skip today (DND / no service): 202, 411, 1109
+ *
+ * The outbox keeps MAX_CHARS of a post. A day too full for one post (about 70 rooms of tables) moves the stayover table
+ * into the thread reply under the post, which the outbox also carries; past that, each table is cut with "+N more".
  */
+export function turnoverParts(m: TurnoverModel): { body: string; thread: string | null } {
+  const c = m.counts
+  const head = [
+    `*Botanica · ${niceDay(m.date)}*`,
+    `${c.checkouts} ${c.checkouts === 1 ? 'checkout' : 'checkouts'} (${c.hotel} hotel · ${c.airbnb} Airbnb) · ${c.stayovers} ${c.stayovers === 1 ? 'stayover' : 'stayovers'}${c.skipped ? ` · ${c.skipped} skip` : ''}`,
+  ].join('\n')
+  const roomCell = (r: string) => r === 'no room yet' ? '—' : r
+  const outs = [...m.hotel, ...m.airbnb].sort((a, b) => (a.room === 'no room yet' ? 1 : 0) - (b.room === 'no room yet' ? 1 : 0) || roomCmp(a.room, b.room) || a.guest.localeCompare(b.guest))
+  const outRows = outs.map(l => [roomCell(l.room), cut(l.guest), l.side === 'airbnb' ? 'Airbnb' : 'Hotel', noteOf(l)])
+  const stayRows = m.stayovers.map(l => [l.room, `${l.night}/${l.of}`, cut(l.guest)])
+  const fit = (rows: string[][], max: number) => rows.length <= max ? rows : [...rows.slice(0, max), [`+${rows.length - max} more`, '', '', ''].slice(0, rows[0].length)]
+  const outBlock = (rows: string[][]) => `*Checkouts (${m.checkoutTime})*\n` + (outs.length ? table(['Room', 'Guest', 'Type', 'Note'], rows) : '_none_')
+  const stayBlock = (rows: string[][]) => `*Stayover cleans*\n` + (m.stayovers.length ? table(['Room', 'Night', 'Guest'], rows) : '_none_')
+  const skip = m.skipped.length ? `Skip today (DND / no service): ${m.skipped.map(x => x.room).join(', ')}` : ''
+  const join = (...xs: string[]) => xs.filter(Boolean).join('\n\n')
+
+  const one = join(head, outBlock(outRows), stayBlock(stayRows), skip)
+  if (one.length <= MAX_CHARS) return { body: one, thread: null }
+  // Too full for one post: the stayover table goes in the thread; each table is cut to fit if it must be.
+  const shrink = (build: (n: number) => string, n: number) => { let k = n; while (k > 0 && build(k).length > MAX_CHARS) k -= 5; return build(Math.max(0, k)) }
+  const body = shrink(k => join(head, outBlock(fit(outRows, k)), `_Stayover cleans (${c.stayovers}) are in the thread._`, skip), outRows.length)
+  const thread = shrink(k => stayBlock(fit(stayRows, k)), stayRows.length)
+  return { body, thread }
+}
+
+/** The post as one text (the preview shows the thread part under the post). */
 export function turnoverText(m: TurnoverModel): string {
-  const co = (l: CheckoutLine) => `${l.room} ${l.guest}${l.time ? ` (${l.time})` : ''}${l.left ? ' (checked out)' : ''}`
-  const so = (l: StayLine) => `${l.room} · night ${l.night} of ${l.of}`
-  const build = (compact: boolean) => {
-    const list = (xs: string[]) => !xs.length ? ['_none_'] : compact ? [xs.join(' · ')] : xs.map(x => '• ' + x)
-    const c = m.counts
-    const out = [
-      `*Botanica · ${niceDay(m.date)} · checkouts & stayover cleans*`,
-      '',
-      `*Checkouts today (${c.checkouts})* · checkout ${m.checkoutTime}`,
-      `*Hotel (${c.hotel})*`, ...list(m.hotel.map(co)),
-      `*Airbnb (${c.airbnb})*`, ...list(m.airbnb.map(co)),
-      '',
-      `*Stayover cleans (${c.stayovers})*`, ...list(m.stayovers.map(so)),
-    ]
-    if (m.skipped.length) out.push(`_Skip today (DND / no service): ${m.skipped.map(x => x.room).join(', ')}_`)
-    return out.join('\n')
-  }
-  const full = build(false)
-  return full.length <= MAX_CHARS ? full : build(true).slice(0, MAX_CHARS)
+  const p = turnoverParts(m)
+  return p.thread ? `${p.body}\n\n(thread reply)\n${p.thread}` : p.body
 }
 
 /** "07:15" → minutes after midnight; null when it is not a time. */
