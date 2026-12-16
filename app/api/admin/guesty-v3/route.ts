@@ -6,6 +6,7 @@
 //   GET ?audit=1&ids=a,b      rebuilds the legacy shape from v3 and lists every field that differs.
 //                             Reads only — nothing is written to Guesty or to our tables. Costs about
 //                             2 calls per booking against Guesty's shared 120/minute budget, so n ≤ 20.
+//                             The latest report is kept in app_settings `guesty_v3_audit` (contact values redacted).
 //   POST {customFields?, payments?, sync?, webhooks?}
 //                             owner only: flips a switch. Each one moves ONE piece to v3; off returns it
 //                             to the legacy path at once (the legacy code is untouched).
@@ -27,7 +28,12 @@ export async function GET(req: NextRequest) {
     const { auditV3 } = await import('@/lib/guesty-v3')
     const ids = String(sp.get('ids') || '').split(',').map(s => s.trim()).filter(s => /^[a-f0-9]{24}$/i.test(s))
     try {
-      const report = await auditV3({ ids, n: Number(sp.get('n')) || 20 })
+      const report = await auditV3({ ids, n: Number(sp.get('n')) || 10 })
+      // The latest report is kept (app_settings `guesty_v3_audit`) so it can be read back later without
+      // calling Guesty again. Guest contact values are not kept, only that they differ.
+      const { setSetting } = await import('@/lib/app-settings')
+      const keep = { ...report, bookings: report.bookings.map(b => ({ ...b, diffs: b.diffs.map(d => /^guest\.(email|phone|fullName)$|^customFields$/.test(d.field) ? { field: d.field, legacy: '(differs)', v3: '(differs)' } : d) })) }
+      await setSetting('guesty_v3_audit', keep, gate.access.email || null).catch(() => null)
       return NextResponse.json({ ok: true, report })
     } catch (e: any) {
       return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 502 })
