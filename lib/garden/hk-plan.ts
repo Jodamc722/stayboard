@@ -27,6 +27,7 @@ import 'server-only'
 import { supabaseAdmin } from '../supabase-admin'
 import { todayET } from './sync'
 import { readNotes } from './notes-read'
+import { noStayoverClean } from './botanica-turnover-rules'
 
 export const HK_MINUTES = { turn: 45, checkout: 45, stayover: 20, arrival: 30, dirty: 45, inspect: 8 } as const
 export const SHIFT_MINUTES = 420   // a 7-hour working shift once breaks are out
@@ -51,12 +52,20 @@ const LIVE = ['confirmed', 'not_confirmed', 'checked_in', 'checked_out']
 export const areaOf = (name: string) => { const d = s(name).replace(/\D/g, ''); return d.length >= 4 ? d[0] + '000s' : d.length === 3 ? d[0] + '00s' : 'Other' }
 const KEEP_TAGS = ['eci', 'lco', 'vip', 'nohk', 'pet', 'nomove', 'access', 'connecting', 'topfloor']
 
+// AIRBNB GETS NO STAYOVER CLEAN (Jon, 2026-12-16: "Airbnb bookings through the Airbnb API connection (direct, not through
+// HotelTonight) get no stayover clean. Airbnbs only get a checkout clean unless it's a HotelTonight booking"). Decided by
+// the booking's SOURCE ("Airbnb (API)", any Airbnb / Vrbo source), never the room. The board reads physical rooms only,
+// so this is an Airbnb booking on a physical room: it is not a stayover row, not in the week's stayover count, and its
+// room is not reported as disagreeing with Cloudbeds' "stayover" label (`airbnbStay`). Its checkout clean is unchanged.
+// Same rule as the Botanica Slack post (lib/garden/botanica-turnover-rules noStayoverClean).
 function classify(date: string, t0: string, R: any[]) {
   const out = R.find(r => r.check_out === date && r.check_in < date) || R.find(r => r.check_out === date) || null
   const inn = R.find(r => r.check_in === date && r.id !== out?.id) || null
-  const stay = R.find(r => r.check_in < date && r.check_out > date) || null
+  const staying = R.filter(r => r.check_in < date && r.check_out > date)
+  const stay = staying.find(r => !noStayoverClean(r.source)) || null
+  const airbnbStay = !stay && staying.length > 0
   void t0
-  return { out, inn, stay }
+  return { out, inn, stay, airbnbStay }
 }
 
 export async function hkPlan(dateIn?: string) {
@@ -107,7 +116,7 @@ export async function hkPlan(dateIn?: string) {
   const rows: HkRow[] = [], mismatches: { room: string; ours: string; cloudbeds: string }[] = [], notArrived: { room: string; guest: string }[] = [], vacantCheckedIn: string[] = []
   for (const rm of rooms) {
     const id = s(rm.id), R = resByRoom[id] || [], T = tasksByRoom[id] || []
-    const { out, inn, stay } = classify(date, t0, R)
+    const { out, inn, stay, airbnbStay } = classify(date, t0, R)
     const cond = rm.hk_status ? s(rm.hk_status) : null
     const occ = rm.occupied == null ? null : !!rm.occupied
     const blocked = oos.has(id) || !!rm.blocked || (rm.status && rm.status !== 'active')
@@ -124,7 +133,7 @@ export async function hkPlan(dateIn?: string) {
     }
     if (!type && live && cond === 'dirty' && occ !== true && !blocked) type = 'dirty'
     if (!type) {
-      if (live && rm.frontdesk_status && !['unused', ''].includes(s(rm.frontdesk_status)) && !flag) mismatches.push({ room: rm.name, ours: 'no work', cloudbeds: s(rm.frontdesk_status) })
+      if (live && rm.frontdesk_status && !['unused', ''].includes(s(rm.frontdesk_status)) && !flag && !(airbnbStay && s(rm.frontdesk_status) === 'stayover')) mismatches.push({ room: rm.name, ours: 'no work', cloudbeds: s(rm.frontdesk_status) })
       continue
     }
 

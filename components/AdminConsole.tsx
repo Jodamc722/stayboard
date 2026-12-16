@@ -293,7 +293,7 @@ const GARDEN_ENTRIES: Entry[] = [
   // Jon, 2026-12-16: checkouts (hotel / Airbnb) and stayover cleans to the VR Botanica Slack each morning, built and
   // triggered in Lighthouse. Gated like the hotel's other settings: view sees the preview, full switches it or posts.
   { key: 'botanica-slack', title: 'Botanica Slack: checkouts & stayovers', group: 'Operations', Icon: MessageSquare, need: 'settings',
-    blurb: 'One post each morning to the VR Botanica Slack: today\'s checkouts split hotel / Airbnb (virtual rooms), then the stayover cleans. Switch, time, channel, preview and Send now.',
+    blurb: 'One post each morning to the VR Botanica Slack: today\'s checkouts split hotel / Airbnb (by source), then the stayover cleans (none for Airbnb). Switch, time, channel, preview and Send now.',
     find: 'botanica slack checkout checkouts stayover stayovers housekeeping airbnb virtual rooms morning post vr-botanica channel turnover',
     render: p => <L.gBotanicaSlack owner={p.isOwner} /> },
   { key: 'staff', title: 'Staff roster', group: 'Team & money', Icon: HardHat, need: 'staff',

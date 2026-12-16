@@ -18,7 +18,7 @@ import { getSetting, setSetting } from '../app-settings'
 import { todayET } from './sync'
 import { getHotel } from './settings'
 import { readNotes } from './notes-read'
-import { turnoverModel, turnoverText, lateCheckout, mergeSlackSettings, postDue, type BotanicaSlackSettings, type TurnoverModel, type TNotes } from './botanica-turnover-rules'
+import { turnoverModel, turnoverText, turnoverParts, lateCheckout, mergeSlackSettings, postDue, type BotanicaSlackSettings, type TurnoverModel, type TNotes } from './botanica-turnover-rules'
 
 export const BOTANICA_SLACK_KEY = 'garden_botanica_slack'
 export const EVENT = 'botanica_turnover'
@@ -41,7 +41,7 @@ export async function saveBotanicaSlackSettings(patch: Partial<BotanicaSlackSett
 }
 
 /** The day's model and message, read-only. */
-export async function loadTurnover(dateIn?: string): Promise<{ model: TurnoverModel; text: string; syncAt: string | null }> {
+export async function loadTurnover(dateIn?: string): Promise<{ model: TurnoverModel; text: string; parts: { body: string; thread: string | null }; syncAt: string | null }> {
   const db = supabaseAdmin()
   const today = todayET(0)
   const date = /^\d{4}-\d{2}-\d{2}$/.test(s(dateIn)) ? s(dateIn) : today
@@ -66,7 +66,7 @@ export async function loadTurnover(dateIn?: string): Promise<{ model: TurnoverMo
     for (const [id, bodies] of Object.entries(by)) notes[id] = { lco: lateCheckout(bodies), nohk: readNotes(bodies).tags.some(t => t.key === 'nohk') }
   }
   const model = turnoverModel({ date, live: date === today, reservations, rooms, notes, checkOutTime: hotel?.checkOutTime || '11:00' })
-  return { model, text: turnoverText(model), syncAt: (syncQ.data as any)?.last_sync_at || null }
+  return { model, text: turnoverText(model), parts: turnoverParts(model), syncAt: (syncQ.data as any)?.last_sync_at || null }
 }
 
 /** Today's posts of this message in the outbox (sent, or approved and waiting for the 7am window). */
@@ -79,9 +79,9 @@ const nowMinET = () => { const m = /(\d{1,2}):(\d{2})/.exec(new Date().toLocaleS
 const STALE_MIN = 180
 
 /** Post through the outbox. `manual` = the panel's Send now (any time inside the posting window, needs no switch). */
-async function post(model: TurnoverModel, text: string, channel: string, groupKey: string): Promise<{ ok: boolean; action?: string; id?: string; reason?: string }> {
+async function post(model: TurnoverModel, parts: { body: string; thread: string | null }, channel: string, groupKey: string): Promise<{ ok: boolean; action?: string; id?: string; reason?: string }> {
   const { draft } = await import('../slack-queue')
-  const r = await draft({ eventKey: 'botanica_turnover', groupKey, channelId: channel, building: 'Botanica', body: text, summary: `Botanica · ${model.counts.checkouts} checkouts (${model.counts.hotel} hotel, ${model.counts.airbnb} Airbnb) · ${model.counts.stayovers} stayovers`, itemCount: Math.max(1, model.counts.checkouts + model.counts.stayovers) })
+  const r = await draft({ eventKey: 'botanica_turnover', groupKey, channelId: channel, building: 'Botanica', body: parts.body, threadBody: parts.thread, summary: `Botanica · ${model.counts.checkouts} checkouts (${model.counts.hotel} hotel, ${model.counts.airbnb} Airbnb) · ${model.counts.stayovers} stayovers`, itemCount: Math.max(1, model.counts.checkouts + model.counts.stayovers) })
   return r.ok ? { ok: true, action: r.action, id: r.id } : { ok: false, reason: r.reason }
 }
 
@@ -93,10 +93,10 @@ export async function botanicaTurnoverPass(): Promise<{ ok: boolean; posted: boo
   const already = (await postsToday(date)).some(p => p.status === 'sent' || p.status === 'approved')
   const due = postDue({ on: st.on, time: st.time, nowMin: nowMinET(), alreadyToday: already })
   if (!due.due) return { ok: true, posted: false, reason: due.why }
-  const { model, text, syncAt } = await loadTurnover(date)
+  const { model, parts, syncAt } = await loadTurnover(date)
   // A stale mirror would post yesterday's picture: hold, and say why (the next pass tries again).
   if (!syncAt || Date.now() - Date.parse(syncAt) > STALE_MIN * 60_000) return { ok: true, posted: false, reason: `Cloudbeds reservations last synced ${syncAt || 'never'}: not posting a stale list`, counts: model.counts }
-  const r = await post(model, text, st.channel, `${EVENT}:${date}`)
+  const r = await post(model, parts, st.channel, `${EVENT}:${date}`)
   return { ok: r.ok, posted: r.ok, reason: r.ok ? `posted (${r.action})` : `not posted: ${r.reason}`, counts: model.counts }
 }
 
@@ -106,8 +106,8 @@ export async function botanicaTurnoverSendNow(opts: { again?: boolean; by: strin
   const date = todayET(0)
   const prior = (await postsToday(date)).filter(p => p.status === 'sent' || p.status === 'approved')
   if (prior.length && !opts.again) return { ok: false, reason: 'Today\'s message has already gone (or is waiting for 7 am). Use Send again to post a fresh copy.' }
-  const { model, text } = await loadTurnover(date)
+  const { model, text, parts } = await loadTurnover(date)
   const stamp = new Date().toISOString().slice(11, 16).replace(':', '')
-  const r = await post(model, text, st.channel, `${EVENT}:${date}:now:${stamp}`)
+  const r = await post(model, parts, st.channel, `${EVENT}:${date}:now:${stamp}`)
   return r.ok ? { ok: true, reason: r.action === 'queued' ? 'Queued: it posts at 7 am ET (nothing posts overnight).' : 'Posted.', text } : { ok: false, reason: r.reason || 'not posted', text }
 }

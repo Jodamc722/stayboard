@@ -10,7 +10,7 @@ export type GRow = {
   out: { name: string; people: string } | null; in: { name: string; people: string; checkIn?: string } | null
   assignedTo?: string | null
 }
-export type GRes = { id: string; guest_name?: string | null; check_in: string; check_out: string; status?: string | null; room_ids?: string[] | null; adults?: number | null; children?: number | null }
+export type GRes = { id: string; guest_name?: string | null; check_in: string; check_out: string; status?: string | null; room_ids?: string[] | null; adults?: number | null; children?: number | null; source?: string | null }
 export type GBlock = { room_ids?: string[] | null; kind?: string | null; reason?: string | null; start_date?: string | null; end_date?: string | null }
 export type GDouble = { room: string; from: string; to: string; kind: string; detail?: string }
 
@@ -32,6 +32,14 @@ export type GardenModel = {
 
 const LIVE = /^(confirmed|not_confirmed|checked_in|checked_out)$/i
 const s = (v: any) => (v == null ? '' : String(v))
+/**
+ * AIRBNB GETS NO STAYOVER CLEAN (Jon, 2026-12-16: "Airbnbs only get a checkout clean unless it's a HotelTonight booking").
+ * By the booking's SOURCE (an Airbnb / Vrbo source, never HotelTonight), never by the room: virtual rooms also carry
+ * Expedia, Booking.com, website and HotelTonight bookings. The same rule as noStayoverClean() in
+ * lib/garden/botanica-turnover-rules.ts (written out here because this file imports nothing, so its tests run in plain
+ * node); lib/__tests__/garden-morning-rules.test.mjs checks the two agree.
+ */
+export const noStayoverClean = (source: any) => !/hotel\s*tonight/i.test(s(source)) && /\b(airbnb|vrbo|homeaway)\b/i.test(s(source))
 /** "ana MARÍA pérez" → "Ana". Calmed case: Cloudbeds names come in all caps or all lower. */
 export const firstName = (n: any) => { const w = s(n).trim().split(/\s+/)[0] || ''; return w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : '' }
 
@@ -196,11 +204,11 @@ export function gardenModel(input: {
   const virtualOut = live.filter(r => s(r.check_out) === today && s(r.check_in) < today && !onPhysical(r)).map(r => firstName(r.guest_name) || 'Guest').sort()
   const nTurn = turns.filter(t => t.kind === 'turn').length
   const nOut = turns.filter(t => t.kind === 'checkout').length
-  // Stayovers: hkPlan's physical rows, plus guests in house on a virtual room (Airbnb stays ported from Guesty,
-  // Adam 12-11) whose physical twin has no other work today. Skipped stayovers stay in the count.
+  // Stayovers: hkPlan's physical rows, plus guests in house on a virtual room whose physical twin has no other work
+  // today. Skipped stayovers stay in the count. Airbnb stays (by source) are not stayovers (Jon 12-16, noStayoverClean).
   const stayRooms = new Set(rows.filter(r => r.type === 'stayover').map(r => r.roomId))
   // Every room of an in-house booking counts (multi-room stays, and a blocked room a guest is in: Adam 12-12).
-  for (const r of live.filter(x => s(x.check_in) < today && s(x.check_out) > today && /checked_in/i.test(s(x.status)))) {
+  for (const r of live.filter(x => s(x.check_in) < today && s(x.check_out) > today && /checked_in/i.test(s(x.status)) && !noStayoverClean(x.source))) {
     for (const id of roomsOf(r)) if (!byRoomId[id]) stayRooms.add(id)
   }
   const stayovers = stayRooms.size

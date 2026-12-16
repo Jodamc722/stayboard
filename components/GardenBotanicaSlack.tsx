@@ -35,7 +35,7 @@ export function GardenBotanicaSlack({ owner }: { owner: boolean }) {
   return (
     <LeanSection title={title} right={<Tag tone={st.on ? 'emerald' : 'slate'}>{st.on ? `on · ${nice(st.time)} ET` : 'off'}</Tag>}>
       <div className="rounded-xl border border-line bg-white p-3.5 text-[12.5px] space-y-3">
-        <p className="text-muted">Each morning, one post: today&apos;s checkouts split into hotel and Airbnb / virtual rooms, then the rooms that need a stayover clean. First names only. Read from Cloudbeds.</p>
+        <p className="text-muted">Each morning, one post: today&apos;s checkouts split into hotel and Airbnb (by booking source), then the rooms that need a stayover clean (Airbnb stays get none). First names only. Read from Cloudbeds.</p>
         <div className="flex items-center gap-2 flex-wrap">
           <span className="w-28 shrink-0 text-muted">Daily post</span>
           <button className={btn} disabled={!owner || !!busy} onClick={() => save({ on: !st.on })}>{st.on ? 'Switch off' : 'Switch on'}</button>
