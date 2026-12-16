@@ -786,17 +786,9 @@ export async function listPropertyHousekeeping(refId: string, from: string, to: 
 // none of which are the turnover, and one of which then walked into cost per clean as a free clean.
 // Requiring the clean word after the turnover word keeps every real name ("Departure Clean
 // Checklist", "Departure clean + strip beds", "Limpieza de salida") and drops the rest.
-const SAYS_TURNOVER = /(departur\w*|turnover|move-?out|check-?out)[\s\-_/]*(clean|limpieza)|limpieza de salida/i
-const NOT_THE_TURNOVER = /strip|walk-?through|inspect|unit check/i
-
-export function isDepartureCleanName(name: any): boolean {
-  const n = String(name || '')
-  if (!n.trim()) return false
-  if (SAYS_TURNOVER.test(n)) return true          // says departure -> it is one, appended notes are fine
-  return false                                     // everything else stays off the board
-}
-/** Kept separate: strip/walkthrough/inspection are never the clean even if adopted as a fallback. */
-export function isPrepTaskName(name: any): boolean { return NOT_THE_TURNOVER.test(String(name || '')) }
+// The rule itself lives in lib/task-names (pure, shared with the scheduler's task tabs); re-exported here unchanged.
+import { isDepartureCleanName, isPrepTaskName } from './task-names'
+export { isDepartureCleanName, isPrepTaskName }
 
 export function pickDepartureClean(tasks: ReturnType<typeof mapBreezewayTask>[], date: string) {
   const onDate = tasks.filter(t => String(t.scheduled_date || '').slice(0, 10) === date)

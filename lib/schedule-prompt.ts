@@ -18,6 +18,7 @@ import { modelPairFor } from './ai-models'
 import { parseJson } from './json-repair'
 import { loadMultiCal, liveListings, ymdET } from './multical-data'
 import { listBreezewayPeople } from './breezeway'
+import type { PlanTab, TabTemplate } from './task-tabs-rules'
 import { buildProposal, intentPrompt, keywordParse, pickIntent, resolveUnits, windowFor, taskTypeOf, type Intent, type OpenTask, type Proposal } from './schedule-prompt-rules'
 
 export const PROMPT_TASK = 'schedule-prompt'
@@ -47,7 +48,7 @@ export async function readIntent(prompt: string, today: string, buildings: strin
 export type PlanResult = (Proposal | { ok: false; error: string; notes: string[] }) & { reader: 'model' | 'keywords'; model?: string; intent: Intent }
 
 /** Plan from a sentence. Read-only. `roster` may be passed in (tests, dry runs); else Breezeway's live list. */
-export async function planFromPrompt(prompt: string, opts: { today?: string; roster?: { id: number; name: string; departments?: string[] }[]; intent?: Intent } = {}): Promise<PlanResult> {
+export async function planFromPrompt(prompt: string, opts: { today?: string; roster?: { id: number; name: string; departments?: string[] }[]; intent?: Intent; tab?: PlanTab | null; template?: TabTemplate | null } = {}): Promise<PlanResult> {
   const today = opts.today || ymdET(new Date())
   const units = await liveListings()
   const buildings = Array.from(new Set(units.map(u => u.building))).sort()
@@ -57,7 +58,7 @@ export async function planFromPrompt(prompt: string, opts: { today?: string; ros
   const res = resolveUnits(units, intent.building, intent.units)
   const window = windowFor(intent.when, today)
   const tt = taskTypeOf(intent.taskType)
-  const department = tt ? tt.department : 'maintenance'
+  const department = opts.template ? opts.template.department : tt ? tt.department : 'maintenance'
   const ids = res.matched.map(u => u.listingId)
   let stays: any[] = [], blocks: any[] = [], openTasks: OpenTask[] = []
   if (ids.length && window.length) {
@@ -78,6 +79,6 @@ export async function planFromPrompt(prompt: string, opts: { today?: string; ros
     try { const { neverAssignGuard } = await import('./never-assign'); roster = (await neverAssignGuard()).keepPeople(roster as any) as any } catch { /* the create path refuses them anyway */ }
     if (!roster!.length && intent.assignee) notes.push('The Breezeway roster could not be read.')
   }
-  const p = buildProposal({ intent, today, units, stays, blocks, openTasks, roster: roster || [], notes })
+  const p = buildProposal({ intent, today, units, stays, blocks, openTasks, roster: roster || [], notes, tab: opts.tab || null, template: opts.template || null })
   return { ...(p as any), reader: read.reader, model: read.model, intent }
 }

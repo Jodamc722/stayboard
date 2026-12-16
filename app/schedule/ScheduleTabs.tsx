@@ -10,10 +10,19 @@
 import { useEffect, useState } from 'react'
 import { ScheduleBoard } from '@/components/ScheduleBoard'
 import { ScheduleMultiCal } from '@/components/ScheduleMultiCal'
+import { ScheduleTaskTab } from '@/components/ScheduleTaskTab'
+import { PLAN_TABS, type PlanTab } from '@/lib/task-tabs-rules'
 
-type View = 'board' | 'gelog' | 'planner' | 'calendar'
+type View = 'board' | 'gelog' | 'planner' | 'calendar' | PlanTab
 const TABS: { key: View; label: string; title: string }[] = [
-  { key: 'board', label: 'Board', title: 'The day (or week) of cleans: assign, stage and push' },
+  // DEPARTURES | INSPECTIONS | STRIPS | MAINTENANCE | OTHER (Jon, 2026-12-16: "Assign tasks other than departure cleans
+  // in the scheduler without impacting its primary goal (departure cleans and KPIs) … click a tab to move to
+  // Inspections … Same with stripping units, or any task we want"). Departures is the board, unchanged.
+  { key: 'board', label: 'Departures', title: 'The day (or week) of departure cleans: assign, stage and push' },
+  { key: 'inspections', label: 'Inspections', title: 'Unit checks and inspections: see them, and create them from a sentence' },
+  { key: 'strips', label: 'Strips', title: 'Strip & walkthrough tasks, on checkout days' },
+  { key: 'maintenance', label: 'Maintenance', title: 'Maintenance tasks' },
+  { key: 'other', label: 'Other', title: 'Every other non-departure task' },
   // Second, beside Board, where it was before the rows were merged (Jon, 2026-11-20: "Multi calendar, where is that").
   { key: 'calendar', label: 'Multi-calendar', title: 'Every unit across the coming weeks: stays, blocks and gaps' },
   { key: 'gelog', label: 'GE Log', title: 'The same day read by person: every task under whoever holds it' },
@@ -29,6 +38,7 @@ export function ScheduleTabs() {
       if (sp.get('view') === 'calendar') setView('calendar')
       else if (t === 'weekly' || t === 'planner') setView('planner')
       else if (t === 'gelog' || t === 'ge') setView('gelog')
+      else if (t && PLAN_TABS.indexOf(t as PlanTab) >= 0) setView(t as PlanTab)
     } catch { /* board */ }
   }, [])
   const pick = (v: View) => {
@@ -36,7 +46,7 @@ export function ScheduleTabs() {
     try {
       const u = new URL(window.location.href)
       if (v === 'calendar') u.searchParams.set('view', 'calendar'); else u.searchParams.delete('view')
-      if (v === 'gelog') u.searchParams.set('tab', 'gelog'); else if (v === 'planner') u.searchParams.set('tab', 'weekly'); else u.searchParams.delete('tab')
+      if (v === 'gelog') u.searchParams.set('tab', 'gelog'); else if (v === 'planner') u.searchParams.set('tab', 'weekly'); else if (PLAN_TABS.indexOf(v as PlanTab) >= 0) u.searchParams.set('tab', v); else u.searchParams.delete('tab')
       window.history.replaceState(null, '', u.toString())
     } catch { /* fine */ }
   }
@@ -54,5 +64,6 @@ export function ScheduleTabs() {
   // The departure board and the calendar stay exactly as they were (Jon, 2026-12-16: "without impacting its primary
   // goal (departure cleans and KPIs)"). Ask the scheduler (components/SchedulePrompt) lives on the task tabs instead.
   if (view === 'calendar') return <><div className="mb-3">{strip}</div><ScheduleMultiCal /></>
-  return <ScheduleBoard tab={view} tabs={strip} />
+  if (PLAN_TABS.indexOf(view as PlanTab) >= 0) return <ScheduleTaskTab tab={view as PlanTab} tabs={strip} />
+  return <ScheduleBoard tab={view as 'board' | 'gelog' | 'planner'} tabs={strip} />
 }

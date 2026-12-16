@@ -10,6 +10,8 @@ import { adminPasswordOk } from '@/lib/shareAuth'
 import { requireLevel } from '@/lib/access'
 import { isTaskDone } from '@/lib/task-categories'
 import { bustBoards } from '@/lib/bust'
+import { loadMultiCal } from '@/lib/multical-data'
+import { guardInspectionDate, isInspectionTask } from '@/lib/occupancy-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -37,9 +39,11 @@ async function handlePost(req: NextRequest) {
     // trusting it once renamed a real task to literally "VENDOR NEEDED - " and let the
     // no-deleting-cleans guard pass on an empty string. Breezeway is the truth; mirror is fallback.
     let name = ''
+    let live: any = null
     try {
       const cur = await retrieveBreezewayTask(taskId)
       const t: any = cur.ok && cur.data ? (cur.data.task || cur.data) : null
+      live = t
       name = str(t && t.name)
     } catch { /* fall back to the mirror */ }
     if (!name) {
@@ -73,6 +77,28 @@ async function handlePost(req: NextRequest) {
       // moving one by hand desynchronises it from the reservation that created it.
       if (CLEAN.test(name)) {
         return NextResponse.json({ ok: false, error: 'Departure cleans follow the checkout — reschedule the reservation, not the task.' }, { status: 403 })
+      }
+      // NO INSPECTION WITH A GUEST IN THE UNIT (Jon, 2026-12-16: "If there is a guest it should flag and not allow
+      // you to assign an inspection"). A move is checked like a create (app/api/ops-today/add-task): the calendar's
+      // own data (lib/multical-data) for that unit on that day; a guest, an owner stay or an owner block refuses it,
+      // and so does a unit or a calendar we cannot read.
+      {
+        const { data: m } = await db.from('breezeway_tasks_sync').select('reference_property_id,home_id,type_department').eq('id', taskId).maybeSingle()
+        const dept = str(live?.type_department || (m as any)?.type_department)
+        if (isInspectionTask(name, dept)) {
+          let listingId = str(live?.reference_property_id || (m as any)?.reference_property_id)
+          const homeId = Number(live?.home_id || (m as any)?.home_id)
+          if (!listingId && Number.isFinite(homeId) && homeId > 0) {
+            const { data: p } = await db.from('breezeway_properties').select('reference_property_id').eq('home_id', homeId).limit(1)
+            listingId = str((p || [])[0] && (p as any)[0].reference_property_id)
+          }
+          let calendar: any = null
+          if (listingId) {
+            try { const mc = await loadMultiCal({ start: date, days: 1, listingIds: [listingId] }); calendar = { unit: mc.units[0]?.unit || null, stays: mc.stays, blocks: mc.blocks } } catch { calendar = 'error' }
+          }
+          const why = guardInspectionDate({ title: name, department: dept, date, listingId: listingId || null, calendar, verb: 'moved' })
+          if (why) return NextResponse.json({ ok: false, occupied: true, error: why }, { status: 409 })
+        }
       }
       // ASSIGN AND SCHEDULE IN ONE CALL (Jon, 2026-09-01: "lets make it where we can assign, pick
       // date, etc"). Two round trips from the browser could half-succeed — a job moved to Thursday

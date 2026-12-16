@@ -13,12 +13,13 @@ import { Sparkles, Loader2, X, Check, AlertTriangle } from 'lucide-react'
 import { StayDatePicker } from '@/components/StayDatePicker'
 import { isInspectionTask } from '@/lib/occupancy-rules'
 import { questionFor, type Proposal, type ProposalRow } from '@/lib/schedule-prompt-rules'
+import type { PlanTab } from '@/lib/task-tabs-rules'
 
 type Person = { id: number; name: string; departments: string[] }
 type Row = ProposalRow & { keep: boolean; personId: number | null; state?: 'busy' | 'done' | 'fail'; msg?: string }
 type Plan = Proposal & { reader: 'model' | 'keywords'; model?: string; intent: { building: string | null } }
 
-export function SchedulePrompt() {
+export function SchedulePrompt({ tab, placeholder, onCreated }: { tab?: PlanTab; placeholder?: string; onCreated?: () => void } = {}) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -38,7 +39,7 @@ export function SchedulePrompt() {
     if (text.trim().length < 4 || busy) return
     setBusy(true); setErr(''); setPlan(null); setRows([]); setFinished(false)
     try {
-      const r = await fetch('/api/schedule/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: text.trim() }) })
+      const r = await fetch('/api/schedule/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: text.trim(), ...(tab ? { tab } : {}) }) })
       const j = await r.json().catch(() => null)
       if (!j || !j.ok) throw new Error((j && (j.error || j.message)) || 'The scheduler could not plan that.')
       const p = j as Plan
@@ -73,6 +74,8 @@ export function SchedulePrompt() {
           body: JSON.stringify({
             listingId: r.listingId, title: title.trim(), department: plan.department, priority: plan.priority, date: r.date,
             assigneeIds: r.personId != null ? [r.personId] : [],
+            // The tab's template: its Breezeway checklist travels with the task (the "format we want").
+            ...(plan.templateId ? { templateId: plan.templateId } : {}),
             description: 'Scheduled for ' + r.date + ' — ' + r.why + '.',
             ...(plan.department === 'maintenance' ? { troubleshoot: '' } : {}),
             origin: 'scheduler-prompt',
@@ -85,6 +88,7 @@ export function SchedulePrompt() {
     }
     setRunning(false); setFinished(true)
     try { window.dispatchEvent(new CustomEvent('task:added')) } catch { /* SSR */ }
+    if (onCreated) onCreated()
   }
   const cancel = () => { setPlan(null); setRows([]); setErr(''); setFinished(false) }
 
@@ -93,11 +97,11 @@ export function SchedulePrompt() {
       <div className="flex items-center gap-2 px-3 py-2">
         <Sparkles size={14} className="text-brand-600 shrink-0" />
         <input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') ask() }}
-          placeholder="Ask the scheduler… e.g. an inspection for every unit at 17 West to Guillermo next week"
+          placeholder={placeholder || 'Ask the scheduler… e.g. an inspection for every unit at 17 West to Guillermo next week'}
           className="flex-1 min-w-0 bg-transparent outline-none text-[13px] text-ink placeholder:text-muted" aria-label="Ask the scheduler" />
         <button onClick={ask} disabled={busy || text.trim().length < 4}
           className="rounded-lg bg-ink text-white px-3 py-1.5 text-[12px] font-bold disabled:opacity-40 inline-flex items-center gap-1">
-          {busy && <Loader2 size={11} className="animate-spin" />} {busy ? 'Thinking…' : 'Plan it'}
+          {busy && <Loader2 size={11} className="animate-spin" />} {busy ? 'Thinking…' : 'Go'}
         </button>
       </div>
       {err && <p className="px-3 pb-2 text-[12px] text-rose-700">{err}</p>}

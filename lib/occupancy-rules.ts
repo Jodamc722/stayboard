@@ -145,11 +145,12 @@ export function bandCss(am: Seg | null, pm: Seg | null): string {
  * first 'ok' day (arrival morning, same-day turn, a non-owner hold) with its warning; failing that
  * nothing, with the reason. Days before `today` are never picked.
  */
-export function chooseDate(stays: readonly PickStay[], blocks: readonly PickBlock[], window: readonly string[], today: string, opts: { inspection?: boolean } = {}): { date: string; info: DayInfo } | { date: null; reason: string } {
+export function chooseDate(stays: readonly PickStay[], blocks: readonly PickBlock[], window: readonly string[], today: string, opts: { inspection?: boolean; checkoutOnly?: boolean } = {}): { date: string; info: DayInfo } | { date: null; reason: string } {
   const days = window.filter(d => d >= today)
   if (!days.length) return { date: null, reason: 'the window is in the past' }
   // INSPECTIONS NEVER ON A DAY SOMEONE IS IN THE UNIT (Jon, 2026-12-16) — those days are not candidates at all.
-  const infos = days.map(d => dayInfo(stays, blocks, d)).filter(i => !opts.inspection || !inspectionBlocked(i))
+  // STRIPS LAND ON CHECKOUT DAYS (Jon, 2026-12-16): only a day a guest leaves (a same-day turn keeps its flag).
+  const infos = days.map(d => dayInfo(stays, blocks, d)).filter(i => (!opts.inspection || !inspectionBlocked(i)) && (!opts.checkoutOnly || i.state === 'out' || i.state === 'turn'))
   const best = infos.find(i => i.fit === 'best')
   if (best) return { date: best.day, info: best }
   const ok = infos.find(i => i.fit === 'ok')
@@ -159,6 +160,7 @@ export function chooseDate(stays: readonly PickStay[], blocks: readonly PickBloc
   const after = stays.filter(s => s.ci <= last && s.co > last).sort((a, b) => a.co.localeCompare(b.co))[0]
   const next = after ? ' (next checkout ' + shortDay(after.co) + (after.coTime ? ' ' + clock12(after.coTime) : '') + ')' : ''
   const span = shortDay(days[0]) + (days.length > 1 ? '–' + shortDay(last) : '')
+  if (opts.checkoutOnly) return { date: null, reason: 'no checkout ' + span + next }
   if (opts.inspection) return { date: null, reason: 'guest or owner in the unit every day ' + span + ' — inspection not allowed' + next }
   return { date: null, reason: 'occupied or owner-blocked every day ' + span + next }
 }
@@ -185,4 +187,17 @@ export function inspectionRefusal(input: { title: string; department: string; da
   if (!isInspectionTask(input.title, input.department)) return null
   const why = inspectionBlocked(dayInfo(input.stays, input.blocks, input.date))
   return why ? (input.unit ? input.unit.trim() + ' on ' : 'On ') + shortDay(input.date) + ': ' + why + '. Pick a checkout or vacant day.' : null
+}
+
+/**
+ * THE SERVER'S WHOLE DECISION for an inspection being created or moved onto `date` (add-task and task-action):
+ * not an inspection → null; no unit or an unreadable calendar → refused (we never assume the unit is empty);
+ * otherwise inspectionRefusal on the calendar's own stays and blocks.
+ */
+export function guardInspectionDate(input: { title: string; department: string; date: string; listingId: string | null; calendar: { unit: string | null; stays: readonly PickStay[]; blocks: readonly PickBlock[] } | 'error' | null; verb?: 'created' | 'moved' }): string | null {
+  if (!isInspectionTask(input.title, input.department)) return null
+  const verb = input.verb || 'created'
+  if (!input.listingId) return 'Could not tell which unit this inspection is for, so we cannot check whether a guest is in on ' + input.date + ' — not ' + verb + '.'
+  if (!input.calendar || input.calendar === 'error') return 'Could not check whether a guest is in the unit on ' + input.date + ' — the inspection was not ' + verb + '. Try again.'
+  return inspectionRefusal({ title: input.title, department: input.department, date: input.date, unit: input.calendar.unit, stays: input.calendar.stays, blocks: input.calendar.blocks })
 }
