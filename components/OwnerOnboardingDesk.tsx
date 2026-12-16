@@ -1247,7 +1247,9 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
           </section>
 
           <section className={card}>
-            <h2 className="font-serif text-[22px] leading-none text-ink mb-2">Team notes</h2>
+            <h2 className="font-serif text-[22px] leading-none text-ink mb-2 flex items-baseline gap-3">Team notes
+              {/* OWNER NOTES (2026-12-16): the dated notes and to-dos on this owner live on their own page. */}
+              <a href={'/owner-notes?owner=' + rec.code} className="oo-noprint font-sans text-[12.5px] font-semibold text-brand-700 hover:underline">Notes and to-dos</a></h2>
             <textarea rows={4} defaultValue={rec.teamNotes} onBlur={e => e.target.value !== rec.teamNotes && patch({ teamNotes: e.target.value })} className={field} placeholder="Never shown to the owner" />
           </section>
 
