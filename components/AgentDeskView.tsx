@@ -14,7 +14,7 @@
 // and every choice is a row of buttons, not a drop-down (his standing UI rule).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Activity, ArrowUpRight, Check, ListTodo, Play, RotateCcw, Search, Trash2 } from 'lucide-react'
-import { DESK_AGENTS, DESK_AREAS, DESK_PRIORITIES, DESK_STATES, type DeskPriority, type DeskState } from '@/lib/agent-desk'
+import { DESK_AGENTS, DESK_AREAS, DESK_PRIORITIES, DESK_STATES, deskChat, type DeskPriority, type DeskState } from '@/lib/agent-desk'
 import { AgentFeed } from '@/components/AgentFeed'
 
 type Task = {
@@ -26,7 +26,7 @@ type Task = {
 /** Only an https:// link becomes a link (Security review, PR 171). */
 const safeLink = (u: string | null | undefined) => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : null)
 const nameOf = (k: string | null) => (!k ? '' : k === 'jon' ? 'You' : DESK_AGENTS.find(a => a.key === k)?.name || k)
-const chatOf = (k: string) => DESK_AGENTS.find(a => a.key === k)?.chat || null
+const chatOf = (k: string) => deskChat(k)
 const areaOf = (k: string) => DESK_AREAS.find(a => a.key === k)?.label || 'Other'
 const PRI_RANK: Record<string, number> = { now: 0, week: 1, later: 2 }
 const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
@@ -248,7 +248,10 @@ export function AgentDeskView({ canEdit = true, embedded = false }: { canEdit?: 
                 <div className="text-[11.5px] text-muted">Runs {a.runs}{c ? ` · ${c.open} open` : ''}{c && c.late ? <span className="text-rose-700 font-semibold"> · {c.late} overdue</span> : null}</div>
               </div>
               <button onClick={() => { setWho(a.key); setTab('needs'); pickView('tasks'); window.scrollTo({ top: 0, behavior: 'smooth' }) }} className="shrink-0 text-[12.5px] font-semibold text-muted hover:text-ink">Tasks</button>
-              <a href={a.chat} target="_blank" rel="noopener noreferrer" className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-[12.5px] font-semibold text-ink hover:border-ink">Open chat <ArrowUpRight size={13} /></a>
+              {/* An agent with no thread yet (Bea, Jon 2026-12-16) says so instead of a dead link. */}
+              {chatOf(a.key)
+                ? <a href={chatOf(a.key)!} target="_blank" rel="noopener noreferrer" className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-[12.5px] font-semibold text-ink hover:border-ink">Open chat <ArrowUpRight size={13} /></a>
+                : <span className="shrink-0 rounded-lg border border-dashed border-line px-2.5 py-1.5 text-[12.5px] text-muted">Chat not set up yet</span>}
             </li>
           )
         })}

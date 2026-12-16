@@ -19,7 +19,10 @@ export const isAgentKey = (k: unknown) => HANDOFF_AGENTS.some(a => a.key === k)
 export const ROUTES: ReadonlyArray<{ agent: string; why: string; words: RegExp; strong?: boolean }> = [
   { agent: 'service', why: 'claim or refund', strong: true, words: /\b(claims?|refunds?|compensat\w*|chargebacks?|resolution center|damage deposit|escalat\w*)\b/gi },
   { agent: 'adam', why: 'Garden Hotel / Cloudbeds', words: /\b(garden hotel|garden|botanica|cloudbeds|margaux)\b/gi },
-  { agent: 'money', why: 'owners and money', words: /\b(owner statements?|statements?|payouts?|owner pay\w*|billables?|invoices?|owners?|1099|w-?9|quickbooks|reimburs\w*)\b/gi },
+  // Billables go to Bea, Penny's assistant, ahead of Penny (Jon, 2026-12-16: "Looks like Penny is being overloaded, give
+  // her an agent assistant."). A tie goes to Bea ("billables on the owner statement"); two owner words keep it with Penny.
+  { agent: 'billing', why: 'billables and invoices', words: /\b(billables?|invoices?|reimburs\w*|bill(?:ed|ing)?[ -]backs?)\b/gi },
+  { agent: 'money', why: 'owners and money', words: /\b(owner statements?|statements?|payouts?|owner pay\w*|owners?|1099|w-?9|quickbooks)\b/gi },
   { agent: 'reviews', why: 'reviews', words: /\b(reviews?|ratings?|stars?|review repl(?:y|ies))\b/gi },
   { agent: 'revenue', why: 'listing or pricing', words: /\b(listings?|pric(?:e|es|ing)|rates?|pricelabs|min(?:imum)? nights?|occupancy|pacing|airbnb title|vrbo|booking\.com)\b/gi },
   { agent: 'marketing', why: 'ads and visuals', words: /\b(ad studio|ads?|campaigns?|visuals?|instagram|social|reels?|creatives?|flyers?|brand)\b/gi },
