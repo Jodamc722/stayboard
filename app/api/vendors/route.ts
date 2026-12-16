@@ -2,11 +2,12 @@
 // glitches and requests). It answers anyone signed in, because a glitch or a request is raised by
 // people who never open Projects.
 //
-//   GET  /api/vendors[?all=1]   → active vendors (all: inactive too), regulars first
+//   GET  /api/vendors[?all=1]   → active vendors (all: inactive too), regulars first, each with its status
+//                                 and market (lib/vendor-status-rules), and whether migration 241 is run
 //   POST /api/vendors { … }     → save one (create or update) and hand it back — the inline add
 import { NextRequest, NextResponse } from 'next/server'
 import { requireVrUser } from '@/lib/vr-gate'
-import { listVendors, saveVendor, coiState } from '@/lib/project-vendors'
+import { listVendors, saveVendor, coiState, hasStatusColumns } from '@/lib/project-vendors'
 import { todayISO, CADENCE_DAYS } from '@/lib/projects-shared'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { pageRows } from '@/lib/db-page'
@@ -45,7 +46,8 @@ export async function GET(req: NextRequest) {
       }
     } catch { /* columns not there yet */ }
   }
-  return NextResponse.json({ ok: true, vendors, today })
+  // statusColumns: migration 241 has been run, so a status or market changed on the Vendors page sticks.
+  return NextResponse.json({ ok: true, vendors, today, statusColumns: await hasStatusColumns() })
 }
 
 export async function POST(req: NextRequest) {

@@ -14,6 +14,12 @@
 // (the star: the one we call first, and first in every vendor picker). The buttons above the list
 // narrow it by any of the three. The rules are lib/vendor-tags-rules.
 //
+// TWO VIEWS (Jon, 2026-12-16: "a list of vendors we can contact in the market areas, but separated as
+// 'never used / never contacted' vs vendors that are approved and used"). LOCAL VENDOR LIST, the default,
+// groups by market and, inside each, Approved & used / Contacted, awaiting reply / Not contacted
+// (components/VendorLocalList, rules lib/vendor-status-rules). ALL VENDORS is the one list below, as it
+// was. The search box and the trade buttons narrow both.
+//
 // It is the SAME directory the vendor pickers on projects, glitches and work orders read
 // (/api/vendors), so a vendor added here is pickable there and the other way round.
 //
@@ -22,7 +28,8 @@
 // getOpsPresets). So where a vendor works is kept in the free-text area line here, never in that list.
 import { useMemo, useState, type ReactNode } from 'react'
 import { Phone, Mail, Plus, Search, Truck, Star } from 'lucide-react'
-import { LeanHead, Tag, LeanSection, LeanList, LeanRow, LeanEmpty, IconBtn, LeanPick } from '@/components/lean'
+import { LeanHead, Tag, LeanSection, LeanList, LeanRow, LeanEmpty, IconBtn, LeanPick, LeanTabs } from '@/components/lean'
+import { VendorLocalList } from '@/components/VendorLocalList'
 import { useVendorDirectory, saveVendorInline, type VendorHit } from '@/components/VendorCard'
 import { findVendors, tradeLabel, dialable, TRADE_LIST } from '@/lib/vendor-find'
 import { VendorWork, SeenOnReceipts } from '@/components/VendorWork'
@@ -40,7 +47,8 @@ type Show = 'all' | 'fav' | 'ours' | 'new'
 const etToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 
 export function VendorList({ canEdit, canRun = false }: { canEdit: boolean; canRun?: boolean }) {
-  const { vendors, reload } = useVendorDirectory()
+  const { vendors, reload, statusColumns } = useVendorDirectory()
+  const [view, setView] = useState<'local' | 'all'>('local')
   const [q, setQ] = useState('')
   const [trade, setTrade] = useState('')
   const [show, setShow] = useState<Show>('all')
@@ -61,6 +69,8 @@ export function VendorList({ canEdit, canRun = false }: { canEdit: boolean; canR
     && (show === 'all' || (show === 'fav' ? !!v.regular : v.use === show))
     && (!market || (v.markets || []).indexOf(market) >= 0)), q), [vendors, q, trade, show, market])
   const shown = found.vendors
+  // The Local vendor list is narrowed by the search and the trade only: its own groups are the market and status.
+  const local = useMemo(() => findVendors(vendors.filter(v => !trade || String(v.trade || '').toLowerCase() === trade), q).vendors, [vendors, q, trade])
   // A button only when it leads somewhere: no "New" button on a list with nobody new on it.
   const have = useMemo(() => ({
     fav: vendors.some(v => v.regular), ours: vendors.some(v => v.use === 'ours'), isNew: vendors.some(v => v.use === 'new'),
@@ -86,14 +96,14 @@ export function VendorList({ canEdit, canRun = false }: { canEdit: boolean; canR
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="plumber, a/c, roofer, Fort Lauderdale, a name…" aria-label="Search vendors" className={input + ' pl-8'} />
         </label>
-        {(have.fav || have.ours || have.isNew) && (
+        {view === 'all' && (have.fav || have.ours || have.isNew) && (
           <LeanPick<Show> size="sm" title="Favorites, the vendors we use, or the ones never used" value={show} onPick={setShow}
             options={([{ v: 'all', label: 'Everyone' }] as { v: Show; label: ReactNode; title?: string }[])
               .concat(have.fav ? [{ v: 'fav', label: <><Star size={11} /> Favorites</>, title: 'The ones we call first' }] : [])
               .concat(have.ours ? [{ v: 'ours', label: 'Ours', title: USE_TITLE.ours }] : [])
               .concat(have.isNew ? [{ v: 'new', label: 'New', title: USE_TITLE.new }] : [])} />
         )}
-        {have.markets.length > 0 && (
+        {view === 'all' && have.markets.length > 0 && (
           <LeanPick size="sm" title="Market" value={market || 'all'} onPick={v => setMarket(v === 'all' ? '' : v)}
             options={[{ v: 'all', label: 'All markets' }].concat(have.markets.map(m => ({ v: m.key as string, label: m.label })))} />
         )}
@@ -111,50 +121,58 @@ export function VendorList({ canEdit, canRun = false }: { canEdit: boolean; canR
         </div>
       )}
 
-      <LeanSection title={narrowed ? 'Matches' : 'Everyone we call'} n={shown.length}
-        right={found.loose ? <span className="text-[11px] text-muted">nothing fits every word; these fit part of it</span> : undefined}>
-        {!vendors.length ? <LeanEmpty>No vendors yet.{canEdit ? ' Add the first one with Add vendor.' : ''}</LeanEmpty>
-          : !shown.length ? <LeanEmpty>Nobody on the list fits that.</LeanEmpty> : (
-            <LeanList>
-              {shown.map(v => {
-                const tel = dialable(v.phone)
-                const who = [v.contact_name && v.contact_name !== v.label ? v.contact_name : '', v.phone || '', v.address || ''].filter(Boolean).join(' · ')
-                return (
-                  <LeanRow key={v.key} name={v.label} meta={who || undefined}
-                    open={openKey === v.key} onToggle={() => setOpenKey(k => k === v.key ? '' : v.key)}
-                    tags={<>
-                      {v.regular ? <Tag tone="amber" title="A favorite: the one we call first"><Star size={9} className="inline -mt-px" /> Favorite</Tag> : null}
-                      {v.use === 'ours' ? <Tag tone="emerald" title={USE_TITLE.ours}>{USE_LABEL.ours}</Tag> : v.use === 'new' ? <Tag tone="sky" title={USE_TITLE.new}>{USE_LABEL.new}</Tag> : null}
-                      {v.trade ? <Tag title="What they do">{tradeLabel(v.trade)}</Tag> : null}
-                      {(v.markets || []).map(m => <Tag key={m} title="Market">{marketLabel(m)}</Tag>)}
-                      {v.coi && v.coi.tone !== 'ok' ? <Tag tone={v.coi.tone === 'bad' ? 'rose' : 'amber'} title="Insurance certificate">{v.coi.label}</Tag> : null}
-                    </>}
-                    actions={<>
-                      {canEdit ? <IconBtn title={v.regular ? 'Remove from favorites' : 'Make a favorite'} onClick={() => star(v)} disabled={starring === v.key}><Star size={14} className={v.regular ? 'fill-amber-400 text-amber-500' : ''} /></IconBtn> : null}
-                      {tel ? <IconBtn title={'Call ' + (v.phone || '')} href={'tel:+1' + tel}><Phone size={14} /></IconBtn> : null}
-                      {v.email ? <IconBtn title={'Email ' + v.email} href={'mailto:' + v.email.split(/[\s/;,]+/)[0]}><Mail size={14} /></IconBtn> : null}
-                    </>}>
-                    {/* Everything they have done for us, then the card itself (lib/vendor-work). */}
-                    <div className="mb-3"><VendorWork vendorKey={v.key} canEdit={canEdit} today={etToday()} /></div>
-                    {canEdit
-                      ? <VendorForm start={draftOf(v)} onDone={saved => { setOpenKey(''); if (saved) reload() }} />
-                      : (
-                        <div className="text-[12.5px] text-ink/85 space-y-1">
-                          {v.contact_name ? <p>Contact: {v.contact_name}</p> : null}
-                          {v.phone ? <p>Phone: <span className="select-all">{v.phone}</span></p> : null}
-                          {v.email ? <p>Email: <span className="select-all break-all">{v.email}</span></p> : null}
-                          {v.address ? <p>Area: {v.address}</p> : null}
-                          {v.use === 'new' ? <p>New: never used by us yet.</p> : null}
-                          {v.notes ? <p className="whitespace-pre-wrap">{v.notes}</p> : null}
-                          {!v.contact_name && !v.phone && !v.email && !v.address && !v.notes ? <p className="text-muted">No details saved yet.</p> : null}
-                        </div>
-                      )}
-                  </LeanRow>
-                )
-              })}
-            </LeanList>
-          )}
-      </LeanSection>
+      <LeanTabs<'local' | 'all'> value={view} onChange={setView}
+        tabs={[{ key: 'local', label: 'Local vendor list', n: local.length }, { key: 'all', label: 'All vendors', n: shown.length }]} />
+
+      {view === 'local' ? (
+        <VendorLocalList vendors={local} total={vendors.length} canEdit={canEdit} statusColumns={statusColumns} reload={reload}
+          renderForm={(v, done) => <VendorForm start={draftOf(v)} onDone={done} />} />
+      ) : (
+        <LeanSection title={narrowed ? 'Matches' : 'Everyone we call'} n={shown.length}
+          right={found.loose ? <span className="text-[11px] text-muted">nothing fits every word; these fit part of it</span> : undefined}>
+          {!vendors.length ? <LeanEmpty>No vendors yet.{canEdit ? ' Add the first one with Add vendor.' : ''}</LeanEmpty>
+            : !shown.length ? <LeanEmpty>Nobody on the list fits that.</LeanEmpty> : (
+              <LeanList>
+                {shown.map(v => {
+                  const tel = dialable(v.phone)
+                  const who = [v.contact_name && v.contact_name !== v.label ? v.contact_name : '', v.phone || '', v.address || ''].filter(Boolean).join(' · ')
+                  return (
+                    <LeanRow key={v.key} name={v.label} meta={who || undefined}
+                      open={openKey === v.key} onToggle={() => setOpenKey(k => k === v.key ? '' : v.key)}
+                      tags={<>
+                        {v.regular ? <Tag tone="amber" title="A favorite: the one we call first"><Star size={9} className="inline -mt-px" /> Favorite</Tag> : null}
+                        {v.use === 'ours' ? <Tag tone="emerald" title={USE_TITLE.ours}>{USE_LABEL.ours}</Tag> : v.use === 'new' ? <Tag tone="sky" title={USE_TITLE.new}>{USE_LABEL.new}</Tag> : null}
+                        {v.trade ? <Tag title="What they do">{tradeLabel(v.trade)}</Tag> : null}
+                        {(v.markets || []).map(m => <Tag key={m} title="Market">{marketLabel(m)}</Tag>)}
+                        {v.coi && v.coi.tone !== 'ok' ? <Tag tone={v.coi.tone === 'bad' ? 'rose' : 'amber'} title="Insurance certificate">{v.coi.label}</Tag> : null}
+                      </>}
+                      actions={<>
+                        {canEdit ? <IconBtn title={v.regular ? 'Remove from favorites' : 'Make a favorite'} onClick={() => star(v)} disabled={starring === v.key}><Star size={14} className={v.regular ? 'fill-amber-400 text-amber-500' : ''} /></IconBtn> : null}
+                        {tel ? <IconBtn title={'Call ' + (v.phone || '')} href={'tel:+1' + tel}><Phone size={14} /></IconBtn> : null}
+                        {v.email ? <IconBtn title={'Email ' + v.email} href={'mailto:' + v.email.split(/[\s/;,]+/)[0]}><Mail size={14} /></IconBtn> : null}
+                      </>}>
+                      {/* Everything they have done for us, then the card itself (lib/vendor-work). */}
+                      <div className="mb-3"><VendorWork vendorKey={v.key} canEdit={canEdit} today={etToday()} /></div>
+                      {canEdit
+                        ? <VendorForm start={draftOf(v)} onDone={saved => { setOpenKey(''); if (saved) reload() }} />
+                        : (
+                          <div className="text-[12.5px] text-ink/85 space-y-1">
+                            {v.contact_name ? <p>Contact: {v.contact_name}</p> : null}
+                            {v.phone ? <p>Phone: <span className="select-all">{v.phone}</span></p> : null}
+                            {v.email ? <p>Email: <span className="select-all break-all">{v.email}</span></p> : null}
+                            {v.address ? <p>Area: {v.address}</p> : null}
+                            {v.use === 'new' ? <p>New: never used by us yet.</p> : null}
+                            {v.notes ? <p className="whitespace-pre-wrap">{v.notes}</p> : null}
+                            {!v.contact_name && !v.phone && !v.email && !v.address && !v.notes ? <p className="text-muted">No details saved yet.</p> : null}
+                          </div>
+                        )}
+                    </LeanRow>
+                  )
+                })}
+              </LeanList>
+            )}
+        </LeanSection>
+      )}
       <SeenOnReceipts canEdit={canEdit} canRun={canRun} onChanged={reload} />
       <p className="px-1 text-[11.5px] text-muted">Open a vendor to see the work on record for them. Ours is a vendor we use; New has never been used by us. Eve reads this list: ask her “who is our plumber in Broward” and she answers from it.</p>
     </div>

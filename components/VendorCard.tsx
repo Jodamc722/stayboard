@@ -35,11 +35,15 @@ type Summary = {
 let dirCache: { at: number; list: VendorHit[] } | null = null
 let dirInflight: Promise<VendorHit[]> | null = null
 const DIR_TTL = 60_000
+// Whether migration 241 (vendors.status / vendors.market) has been run, as the last directory read said.
+// Before it, the Local vendor list shows status and market worked out from what is known, read-only.
+let dirStatusColumns = false
 async function fetchDirectory(force = false): Promise<VendorHit[]> {
   if (!force && dirCache && Date.now() - dirCache.at < DIR_TTL) return dirCache.list
   if (!dirInflight) {
     dirInflight = fetch('/api/vendors', { cache: 'no-store' }).then(r => r.json()).then(j => {
       const list = (Array.isArray(j?.vendors) ? j.vendors : []) as VendorHit[]
+      dirStatusColumns = j?.statusColumns === true
       dirCache = { at: Date.now(), list }; return list
     }).catch(() => dirCache?.list || []).finally(() => { dirInflight = null })
   }
@@ -49,7 +53,7 @@ export function useVendorDirectory() {
   const [vendors, setVendors] = useState<VendorHit[]>(dirCache?.list || [])
   const reload = useCallback(() => { fetchDirectory(true).then(setVendors) }, [])
   useEffect(() => { let on = true; fetchDirectory().then(l => { if (on) setVendors(l) }); return () => { on = false } }, [])
-  return { vendors, reload }
+  return { vendors, reload, statusColumns: dirStatusColumns }
 }
 
 /** Save (create or update) a vendor and refresh the shared directory. */

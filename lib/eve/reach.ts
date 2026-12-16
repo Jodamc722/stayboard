@@ -429,7 +429,10 @@ const VENDOR_DIRECTORY: EveTool = {
     const rows = vendors.slice(0, 40).map(v => ({
       name: v.label, contact: v.contact_name || undefined, trade: tradeLabel(v.trade) || undefined, area: v.address || undefined,
       phone: v.phone || undefined, email: v.email || undefined, notes: v.notes ? String(v.notes).slice(0, 300) : undefined,
-      favorite: v.regular || undefined, status: v.use === 'ours' ? 'ours: a vendor we use' : v.use === 'new' ? 'NEW: never used by us' : undefined,
+      favorite: v.regular || undefined,
+      // Status (lib/vendor-status-rules, Jon 2026-12-16): approved and used, contacted, or listed for reference only.
+      status: v.status === 'approved' ? 'ours: approved and used by us' : v.status === 'contacted' ? 'NEW: contacted, awaiting reply, never used by us' : v.status === 'not_contacted' ? 'NEW: not contacted, never used, listed for reference only (not vetted)' : v.use === 'ours' ? 'ours: a vendor we use' : v.use === 'new' ? 'NEW: never used by us' : undefined,
+      market: v.market || undefined,
       markets: v.markets && v.markets.length ? v.markets.map(marketLabel) : undefined,
     }))
     return {
