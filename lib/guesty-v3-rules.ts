@@ -211,7 +211,10 @@ export function legacyMoney(p: MoneyParts): any {
     totalTaxes: taxes,
     subTotalPrice: subTotal,
     totalFees: pick('totalFees', f.totalFees, () => null),
-    hostPayout: pick('hostPayout', f.hostPayout ?? pay.hostPayout, () => null),
+    // Legacy hostPayout is the GUEST TOTAL (subTotalPrice + totalTaxes on 4,518 of 4,518 stored bookings,
+    // every channel — it is not net of the channel fee), and money_total is built on it. The folio's
+    // hostPayout may well be net of commission, so it is only the fallback; the audit compares both.
+    hostPayout: (() => { if (subTotal !== null && taxes !== null) { from.hostPayout = 'derived'; return r2(subTotal + taxes) } return pick('hostPayout', f.hostPayout ?? pay.hostPayout, () => null) })(),
     hostPayoutUsd: pick('hostPayoutUsd', f.hostPayoutUsd, () => null),
     hostOriginalPayout: pick('hostOriginalPayout', f.hostOriginalPayout, () => null),
     netIncome: pick('netIncome', f.netIncome, () => null),
@@ -258,6 +261,18 @@ export type ReservationParts = MoneyParts & {
   guest?: any | null       // /guests/{id}
   listing?: any | null     // our guesty_listings row's raw (nickname, title, timezone, address)
 }
+export function legacyGuests(n: any): any {
+  if (!n || typeof n !== 'object') return null
+  const pick = (a: any, b: any) => (a !== undefined && a !== null ? a : b)
+  const out: any = {
+    numberOfAdults: pick(n.numberOfAdults, n.adults) ?? null,
+    numberOfChildren: pick(n.numberOfChildren, n.children) ?? null,
+    numberOfInfants: pick(n.numberOfInfants, n.infants) ?? null,
+    numberOfPets: pick(n.numberOfPets, n.pets) ?? null,
+  }
+  out.totalNumberOfGuests = n.totalNumberOfGuests ?? (num(out.numberOfAdults) + num(out.numberOfChildren) + num(out.numberOfInfants))
+  return out
+}
 function nightsOf(a: any, b: any): number | null {
   const x = Date.parse(String(a || '').slice(0, 10) + 'T12:00:00Z'), y = Date.parse(String(b || '').slice(0, 10) + 'T12:00:00Z')
   return Number.isFinite(x) && Number.isFinite(y) && y > x ? Math.round((y - x) / 86_400_000) : null
@@ -271,10 +286,12 @@ export function legacyReservation(p: ReservationParts): any {
   const g = p.guest || null
   const guestId = String(r.guestId || r.bookerId || g?._id || '') || null
   const L = p.listing || null
-  const nog = stay0?.numberOfGuests ?? r.numberOfGuests ?? null
-  const gc = stay0?.guestsCount ?? r.guestsCount ?? (nog && typeof nog === 'object'
-    ? num(nog.numberOfAdults ?? nog.adults) + num(nog.numberOfChildren ?? nog.children) + num(nog.numberOfInfants ?? nog.infants) || null
-    : null)
+  // Legacy spells the breakdown numberOfAdults / numberOfChildren / numberOfInfants / numberOfPets (6,616 stored
+  // rows); v3 says adults / children / infants / pets. The Cloudbeds port and the Botanica export read the
+  // legacy keys, so the legacy keys are what is stored. guestsCount = adults + children (legacy: 6,609 of 6,616).
+  const nog = legacyGuests(stay0?.numberOfGuests ?? r.numberOfGuests ?? null)
+  const gcRaw = stay0?.guestsCount ?? r.guestsCount
+  const gc = typeof gcRaw === 'number' ? gcRaw : (nog ? (num(nog.numberOfAdults) + num(nog.numberOfChildren)) || null : null)
   const notes = r.notes && typeof r.notes === 'object' ? r.notes : null
   const out: any = {
     _id: id,
@@ -306,9 +323,12 @@ export function legacyReservation(p: ReservationParts): any {
       ...(g?.picture ? { picture: g.picture } : {}),
     } : null,
     integration: { platform: r.channel ?? r.source ?? null, ...(r.channelMetadata?.confirmationCode ? { confirmationCode: r.channelMetadata.confirmationCode } : {}) },
-    customFields: Array.isArray(r.customFields) ? r.customFields : [],
-    note: notes ? (notes.notes ?? notes.note ?? null) : (r.note ?? null),
-    ...(notes?.specialRequests ? { specialRequests: notes.specialRequests } : {}),
+    // undefined = "search did not say": assemble() then keeps the stored fields rather than wiping them.
+    customFields: Array.isArray(r.customFields) ? r.customFields : undefined,
+    // Parity: the legacy feed never filled `note` (0 of 25,746 stored rows), and several screens and the
+    // Botanica export would start showing it. v3's notes are kept aside under v3Notes until that is decided.
+    note: r.note ?? null,
+    ...(notes ? { v3Notes: notes } : {}),
     ...(Array.isArray(r.tags) ? { tags: r.tags } : {}),
     createdAt: r.createdAt ?? null,
     bookingDate: r.bookingDate ?? null,
@@ -325,10 +345,10 @@ export function legacyReservation(p: ReservationParts): any {
 export const AUDIT_FIELDS: string[] = [
   'status', 'source', 'confirmationCode', 'checkIn', 'checkOut', 'checkInDateLocalized', 'checkOutDateLocalized',
   'nightsCount', 'listingId', 'listing.nickname', 'guestId', 'guest.fullName', 'guest.email', 'guest.phone',
-  'guestsCount', 'plannedArrival', 'integration.platform', 'createdAt', 'lastUpdatedAt', 'tags', 'customFields',
+  'guestsCount', 'numberOfGuests', 'guest.firstName', 'guest.lastName', 'integration.platform', 'createdAt', 'lastUpdatedAt', 'tags', 'customFields',
   'money.currency', 'money.fareAccommodation', 'money.fareAccommodationAdjusted', 'money.fareCleaning',
   'money.totalTaxes', 'money.subTotalPrice', 'money.totalFees', 'money.hostPayout', 'money.netIncome',
-  'money.commission', 'money.commissionIncTax', 'money.hostServiceFee', 'money.hostServiceFeeIncTax', 'money.ownerRevenue',
+  'money.commission', 'money.commissionIncTax', 'money.hostServiceFee', 'money.hostServiceFeeTax', 'money.hostServiceFeeIncTax', 'money.ownerRevenue',
   'money.totalPaid', 'money.balanceDue', 'money.isFullyPaid', 'money.invoiceItems', 'money.payments',
 ]
 export function at(o: any, path: string): any {
@@ -340,13 +360,14 @@ function norm(path: string, v: any): any {
     return (Array.isArray(v) ? v : []).map((i: any) => `${i?.normalType || ''}|${r2(num(i?.amount ?? i?.totalPrice)).toFixed(2)}`).sort().join(',')
   }
   if (path === 'money.payments') {
-    return (Array.isArray(v) ? v : []).map((x: any) => `${String(x?.status || '').toUpperCase()}|${r2(num(x?.amount)).toFixed(2)}`).sort().join(',')
+    return (Array.isArray(v) ? v : []).map((x: any) => `${String(x?.status || '').toUpperCase()}|${r2(num(x?.amount)).toFixed(2)}|${x?.isSecurityDeposit ? 'dep' : ''}|${x?.isAuthorizationHold ? 'hold' : ''}|${String(x?.shouldBePaidAt || '').slice(0, 10)}`).sort().join(',')
   }
   if (path === 'customFields') {
     return (Array.isArray(v) ? v : []).map((c: any) => `${(c?.fieldId && typeof c.fieldId === 'object') ? c.fieldId._id : c?.fieldId}=${JSON.stringify(c?.value)}`).sort().join(',')
   }
   if (path === 'tags') return (Array.isArray(v) ? v : []).map(String).sort().join(',')
   if (path === 'guestsCount' && typeof v === 'object') return num(v.adults) + num(v.children)
+  if (path === 'numberOfGuests') { const g = legacyGuests(v); return g ? `${num(g.numberOfAdults)}/${num(g.numberOfChildren)}/${num(g.numberOfInfants)}` : null }
   if (path === 'status' || path === 'source' || path === 'integration.platform') return String(v).toLowerCase()
   if (path === 'checkIn' || path === 'checkOut' || path === 'createdAt' || path === 'lastUpdatedAt') { const t = Date.parse(String(v)); return Number.isFinite(t) ? new Date(t).toISOString() : String(v) }
   if (path === 'guest.phone') return String(v).replace(/[^\d+]/g, '')
@@ -401,7 +422,14 @@ export function paymentOf(p: any): any {
 /** A payment already on the booking that matches this charge (same amount, same note, not refused) — the double-charge guard. */
 export function sameChargeOnFile(payments: any[], amount: number, note: string): any | null {
   const want = Math.round(Number(amount) * 100) / 100, n = String(note || '').slice(0, 500).trim()
-  return (payments || []).find(x => Math.abs(num(x?.amount) - want) < 0.005 && String(x?.note || '').trim() === n && chargeOutcome(x?.status) !== 'failed') || null
+  // The order's own token ("Lighthouse order 1a2b3c4d") also counts, in case Guesty trims or re-encodes the note.
+  const tok = (t: string) => (t.match(/Lighthouse order [0-9a-f]{6,}/i) || [''])[0].toLowerCase()
+  const mine = tok(n)
+  return (payments || []).find(x => {
+    if (Math.abs(num(x?.amount) - want) >= 0.005 || chargeOutcome(x?.status) === 'failed') return false
+    const theirs = String(x?.note || '').trim()
+    return theirs === n || (!!mine && tok(theirs) === mine)
+  }) || null
 }
 /** The legacy free-text methods our callers pass → the v3 recorded-payment enum (legacy CASH is refused there). */
 export function recordedMethod(m: any): string {
@@ -413,6 +441,17 @@ export function recordedMethod(m: any): string {
   return 'OTHER'
 }
 
+/**
+ * What a thrown v3 money write means. api() throws "Guesty <path> <status>: <body>". A refusal Guesty
+ * states (4xx) or a 503 "reservation not ready" created nothing; a timeout or other 5xx might have.
+ */
+export function v3WriteError(msg: string, what: 'charge' | 'record'): { ok: false; status: string; error: string } {
+  const m = msg.match(/Guesty \S+ (\d{3}):/)
+  const code = m ? Number(m[1]) : 0
+  if (code === 503) return { ok: false, status: 'FAILED', error: 'Guesty says the reservation is not ready for payments yet; nothing was ' + (what === 'charge' ? 'charged' : 'recorded') + '. Try again in a minute.' }
+  if (code >= 400 && code < 500) return { ok: false, status: 'FAILED', error: msg.slice(0, 240) }
+  return { ok: false, status: 'UNKNOWN', error: 'Guesty did not confirm the ' + what + ' (' + msg.slice(0, 160) + '). Check the reservation in Guesty before trying again.' }
+}
 // ─── WEBHOOKS ───────────────────────────────────────────────────────────────────────────────────
 
 export const V2_RESERVATION_EVENTS = ['reservation.created.v2', 'reservation.updated.v2']

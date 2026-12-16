@@ -161,6 +161,9 @@ async function writeCustomFieldsV3(reservationId: string, token: string, updates
   } catch (e: any) {
     return { ok: false, note: 'could not read the booking first (' + String(e?.message || e).slice(0, 80) + '), so nothing was written' }
   }
+  // A value that is undefined (and no append) would be dropped from the JSON and send a bare {fieldId}:
+  // refuse it rather than guess what Guesty does with that. An explicit null or '' is sent as given.
+  if (updates.some(u => u.value === undefined && !(typeof u.append === 'string' && u.append))) return { ok: false, note: 'a field had no value to write, so nothing was written' }
   const merged: any[] = existing.map((c) => ({ ...c }))
   const send: { fieldId: string; value: any }[] = []
   for (const u of updates) {
@@ -172,7 +175,9 @@ async function writeCustomFieldsV3(reservationId: string, token: string, updates
     }
     if (i >= 0) merged[i] = { ...merged[i], value }
     else merged.push({ fieldId: u.fieldId, value })
-    send.push({ fieldId: u.fieldId, value })
+    const j = send.findIndex(x => x.fieldId === u.fieldId)
+    if (j >= 0) send[j] = { fieldId: u.fieldId, value }
+    else send.push({ fieldId: u.fieldId, value })
   }
   try {
     const r = await putCustomFieldsV3(reservationId, token, send)

@@ -10,12 +10,12 @@
 // only where it matters now (in house, arriving within 14 days, departed within 3) or when a caller
 // names the booking; every other row keeps the payment figures it already had.
 import 'server-only'
-import { guestyGet, guestyWrite, getToken } from './guesty'
+import { guestyGetV3 as guestyGet, guestyWriteV3 as guestyWrite, getToken } from './guesty'
 import { supabaseAdmin } from './supabase-admin'
 import { guestyFetch, isRateLimited } from './guesty-retry'
 import {
   V3_SWITCHES_KEY, V3_SHADOW_KEY, readSwitches, searchQs, chunk, listOf, customFieldsOf, legacyReservation,
-  FOLIO_FIELDS, INVOICE_FIELDS, diffReservation, summarize, chargeOutcome, recordedMethod, paymentOf, sameChargeOnFile,
+  FOLIO_FIELDS, INVOICE_FIELDS, diffReservation, summarize, chargeOutcome, recordedMethod, paymentOf, sameChargeOnFile, v3WriteError,
   type V3Switches, type SearchOpts, type FieldDiff,
 } from './guesty-v3-rules'
 
@@ -26,12 +26,15 @@ const BASE = process.env.GUESTY_BASE_URL || 'https://open-api.guesty.com/v1'
 // buttons share. PAY_CAP bounds the /payments reads in any one run; the rest keep what they had.
 const GAP_MS = 600
 const PAY_CAP = 40
-let lastCall = 0
-async function pace(): Promise<void> {
-  const wait = lastCall + GAP_MS - Date.now()
-  if (wait > 0) await new Promise(r => setTimeout(r, wait))
-  lastCall = Date.now()
+// A real queue: concurrent callers on one instance line up behind each other instead of firing together.
+let gate: Promise<void> = Promise.resolve()
+function pace(): Promise<void> {
+  const mine = gate.then(() => new Promise<void>(r => setTimeout(r, GAP_MS)))
+  gate = mine.catch(() => undefined)
+  return gate
 }
+/** Past the caller's deadline? Every per-booking read checks this first, so a budget really bounds the work. */
+const late = (deadline?: number) => !!deadline && Date.now() > deadline
 
 export async function v3Switches(fresh = false): Promise<V3Switches> {
   const { getSetting, getSettingFresh } = await import('./app-settings')
@@ -84,16 +87,23 @@ export async function paymentsFor(reservationId: string): Promise<any> {
 }
 
 /** Guests: reuse what our table already holds for the same guest id; only unknown guests are read from Guesty. */
-async function guestsFor(guestIds: string[], errors: string[]): Promise<Map<string, any>> {
+async function guestsFor(guestIds: string[], errors: string[], deadline?: number): Promise<Map<string, any>> {
   const out = new Map<string, any>()
   const want = Array.from(new Set(guestIds.filter(Boolean)))
   if (!want.length) return out
   for (const ch of chunk(want, 200)) {
     const { data } = await supabaseAdmin().from('guesty_reservations').select('guest_id, g:raw->guest').in('guest_id', ch).not('guest_name', 'is', null).limit(1000)
-    for (const r of (data || []) as any[]) if (r.g && !out.has(String(r.guest_id))) out.set(String(r.guest_id), r.g)
+    // Prefer the most complete stored copy (one with a phone and an email) when a guest has several rows.
+    for (const r of (data || []) as any[]) {
+      const id = String(r.guest_id), cur = out.get(id), score = (g: any) => (g?.phone ? 1 : 0) + (g?.email ? 1 : 0)
+      if (r.g && (!cur || score(r.g) > score(cur))) out.set(id, r.g)
+    }
   }
-  for (const id of want.filter(id => !out.has(id))) {
-    try { await pace(); const g = await guestyGet<any>('/guests/' + encodeURIComponent(id)); out.set(id, g?.data ?? g) }
+  // Read from Guesty when we have never seen the guest, or our copy lacks a phone or email (an inquiry's guest
+  // gains them when the booking confirms — a cached inquiry copy would otherwise stay contact-less for good).
+  for (const id of want.filter(id => !out.get(id)?.phone || !out.get(id)?.email)) {
+    if (late(deadline)) break
+    try { await pace(); const g = await guestyGet<any>('/guests/' + encodeURIComponent(id)); const v = g?.data ?? g; if (v && typeof v === 'object') out.set(id, { ...(out.get(id) || {}), ...v }) }
     catch (e: any) { errors.push('guest ' + id + ': ' + String(e?.message || e).slice(0, 120)) }
   }
   return out
@@ -117,7 +127,7 @@ export function moneyMatters(res: any, nowMs = Date.now()): boolean {
   return ci <= nowMs + 14 * 86_400_000 && co >= nowMs - 3 * 86_400_000
 }
 
-export type AssembleOpts = { payments?: 'matters' | 'all' | 'none'; errors?: string[]; payCap?: number }
+export type AssembleOpts = { payments?: 'matters' | 'all' | 'none'; errors?: string[]; payCap?: number; deadline?: number }
 /**
  * v3 search results → legacy-shaped bookings (what lib/guesty.ts mapReservation reads).
  * Where /payments was not read, the money-in fields are carried over from the row we already hold,
@@ -130,7 +140,7 @@ export async function assemble(results: any[], o: AssembleOpts = {}): Promise<an
   const [folio, lines, guests, listings] = await Promise.all([
     folioOverview(ids, errors),
     folioItems(ids, errors),
-    guestsFor(results.map(r => String(r?.guestId || r?.bookerId || '')), errors),
+    guestsFor(results.map(r => String(r?.guestId || r?.bookerId || '')), errors, o.deadline),
     listingsFor(results.map(r => String((Array.isArray(r?.stay) && r.stay[0]?.listingId) || r?.listingId || ''))),
   ])
   const mode = o.payments || 'matters'
@@ -139,17 +149,17 @@ export async function assemble(results: any[], o: AssembleOpts = {}): Promise<an
   for (const r of results) {
     const id = String(r?.reservationId || r?._id || '')
     if (mode === 'none' || (mode === 'matters' && !moneyMatters(r))) continue
-    if (pays.size >= cap) break
+    if (pays.size >= cap || late(o.deadline)) break
     try { pays.set(id, await paymentsFor(id)) } catch (e: any) { errors.push('payments ' + id + ': ' + String(e?.message || e).slice(0, 120)) }
   }
   // What we already hold for these bookings: the fallback for anything v3 did not give us this time.
-  const prior = new Map<string, { m: any; tags: any; g: any; L: any }>()
+  const prior = new Map<string, { m: any; tags: any; g: any; L: any; cf: any }>()
   for (const ch of chunk(ids, 200)) {
-    const { data } = await supabaseAdmin().from('guesty_reservations').select('id, m:raw->money, tags:raw->tags, g:raw->guest, L:raw->listing').in('id', ch)
-    for (const r of (data || []) as any[]) prior.set(String(r.id), { m: r.m, tags: r.tags, g: r.g, L: r.L })
+    const { data } = await supabaseAdmin().from('guesty_reservations').select('id, m:raw->money, tags:raw->tags, g:raw->guest, L:raw->listing, cf:raw->customFields').in('id', ch)
+    for (const r of (data || []) as any[]) prior.set(String(r.id), { m: r.m, tags: r.tags, g: r.g, L: r.L, cf: r.cf })
   }
   const out: any[] = []
-  let skipped = 0
+  let skipped = 0, carriedLive = 0
   for (const r of results) {
     const id = String(r?.reservationId || r?._id || '')
     const li = lines.get(id), fo = folio.get(id), p = prior.get(id)
@@ -167,8 +177,13 @@ export async function assemble(results: any[], o: AssembleOpts = {}): Promise<an
     // money we already hold is kept whole; a booking we have never stored is left out of this run
     // (and the caller marks the run unclean so the next one looks again).
     if (!fo || !li) {
-      if (p?.m) { L.money = { ...p.m, _v3: { carried: true, haveFolio: !!fo, haveItems: !!li } } }
-      else { skipped++; errors.push('folio not read for ' + id + ', booking left for the next run'); continue }
+      // Inquiries and bookings that never went ahead may have no folio at all: they are stored with money
+      // unknown (null), never skipped, so they cannot hold the feed in "incomplete" for ever.
+      const needsFolio = /^(confirmed|checked_?in|checked_?out)$/i.test(String(r?.status || ''))
+      if (p?.m) {
+        L.money = { ...p.m, _v3: { carried: true, haveFolio: !!fo, haveItems: !!li } }
+        if (needsFolio) carriedLive++
+      } else if (needsFolio) { skipped++; errors.push('folio not read for ' + id + ', booking left for the next run'); continue }
     } else if (!pays.has(id) && p?.m) {
       // Money-in not read this time: carry it over, so a quiet booking's balance is never blanked.
       for (const k of ['totalPaid', 'balanceDue', 'isFullyPaid', 'payments', 'paymentsDue', 'totalRefunded', 'totalPaymentFees', 'isTouchedPayments']) if (p.m[k] !== undefined) L.money[k] = p.m[k]
@@ -176,9 +191,12 @@ export async function assemble(results: any[], o: AssembleOpts = {}): Promise<an
     }
     // v3 search carries no tags; Lighthouse's own reports read raw.tags, so the stored ones stay.
     if (!Array.isArray(L.tags) && Array.isArray(p?.tags)) L.tags = p.tags
+    // A search answer WITHOUT customFields is "not given", never "none": keep what we hold (door codes,
+    // welcome-call flags, ID checks live there). An empty list Guesty did send is respected.
+    if (L.customFields === undefined) L.customFields = Array.isArray(p?.cf) ? p.cf : []
     out.push(L)
   }
-  if (skipped) errors.push(`INCOMPLETE: ${skipped} booking(s) skipped`)
+  if (skipped || carriedLive) errors.push(`INCOMPLETE: ${skipped} booking(s) skipped, ${carriedLive} kept old money because the folio was not read`)
   return out
 }
 
@@ -255,18 +273,29 @@ export async function auditV3(o: { ids?: string[]; n?: number } = {}): Promise<A
  */
 export async function shadowCompare(ids: string[], max = 10, budgetMs = 10_000): Promise<void> {
   // A time budget: the sync that called this has already written its rows and must not be held past
-  // its own limit by a slow or rate-limited comparison.
-  await Promise.race([shadowCompareInner(ids, max), new Promise<void>(r => setTimeout(r, budgetMs))])
+  // its own limit. The deadline is checked before every per-booking read (so the work itself stops,
+  // not only the wait), and a run that finishes late does not write its tally.
+  const deadline = Date.now() + budgetMs
+  let t: any
+  await Promise.race([shadowCompareInner(ids, max, deadline), new Promise<void>(r => { t = setTimeout(r, budgetMs + 2000) })])
+  clearTimeout(t)
 }
 const REDACT = new Set(['guest.email', 'guest.phone', 'guest.fullName', 'customFields'])
-async function shadowCompareInner(ids: string[], max: number): Promise<void> {
+async function shadowCompareInner(ids: string[], max: number, deadline: number): Promise<void> {
   try {
     const pick = Array.from(new Set(ids.filter(Boolean))).slice(0, max)
     if (!pick.length) return
+    const { getSettingFresh, setSetting } = await import('./app-settings')
+    const cur: any = await getSettingFresh<any>(V3_SHADOW_KEY, null)
+    // BREAKER: if a v3 read was refused for our token (401/403) in the last 30 minutes, stand down — an
+    // access problem is for a person to fix, not for every 5-minute run to keep hitting.
+    const refused = (cur?.errors || []).find((e: any) => typeof e === 'object' && / 40[13]\b/.test(String(e.msg || '')) && Date.now() - Date.parse(String(e.at || '')) < 30 * 60_000)
+    if (refused) return
     const errors: string[] = []
     const { data } = await supabaseAdmin().from('guesty_reservations').select('id, raw').in('id', pick)
     const legacy = new Map(((data || []) as any[]).map(r => [String(r.id), r.raw]))
-    const rebuilt = await v3ByIds(pick, { payments: 'matters', errors })
+    // At most 3 balance reads a run: the money comparison mostly rides on the folio totals.
+    const rebuilt = await v3ByIds(pick, { payments: 'matters', payCap: 3, errors, deadline })
     const got = new Set(rebuilt.map(b => String(b._id)))
     const per = rebuilt.filter(b => legacy.has(String(b._id))).map(b => {
       const diffs = diffReservation(legacy.get(String(b._id)), b)
@@ -276,18 +305,24 @@ async function shadowCompareInner(ids: string[], max: number): Promise<void> {
     })
     // A booking we hold that v3 did not return at all is the worst kind of difference: count it.
     for (const id of pick) if (legacy.has(id) && !got.has(id)) per.push({ id, diffs: [{ field: '(missing in v3)', legacy: 'present', v3: 'missing' }] })
-    const { getSettingFresh, setSetting } = await import('./app-settings')
-    const cur: any = await getSettingFresh<any>(V3_SHADOW_KEY, null)
+    if (Date.now() > deadline + 1500) return
     const tally: Record<string, number> = { ...(cur?.tally || {}) }
     for (const b of per) for (const d of b.diffs) tally[d.field] = (tally[d.field] || 0) + 1
     const recent = [...per.filter(b => b.diffs.length).map(b => ({ id: b.id, at: new Date().toISOString(), diffs: b.diffs.slice(0, 12) })), ...(cur?.recent || [])].slice(0, 40)
     await setSetting(V3_SHADOW_KEY, {
       since: cur?.since || new Date().toISOString(), lastAt: new Date().toISOString(),
       compared: (cur?.compared || 0) + per.length, matched: (cur?.matched || 0) + per.filter(b => !b.diffs.length).length,
-      tally, recent, errors: [...errors, ...(cur?.errors || [])].slice(0, 20),
+      tally, recent, errors: [...errors.map(msg => ({ at: new Date().toISOString(), msg: msg.slice(0, 200) })), ...(cur?.errors || [])].slice(0, 20),
     }, 'guesty-v3-shadow')
   } catch (e: any) {
-    console.error('[guesty-v3] shadow compare failed', String(e?.message || e).slice(0, 200))
+    const msg = String(e?.message || e).slice(0, 200)
+    console.error('[guesty-v3] shadow compare failed', msg)
+    // Recorded, so the breaker above sees a refused token and the owner sees why the tally stopped.
+    try {
+      const { getSettingFresh, setSetting } = await import('./app-settings')
+      const cur: any = await getSettingFresh<any>(V3_SHADOW_KEY, null)
+      await setSetting(V3_SHADOW_KEY, { ...(cur || {}), lastFailAt: new Date().toISOString(), errors: [{ at: new Date().toISOString(), msg }, ...(cur?.errors || [])].slice(0, 20) }, 'guesty-v3-shadow')
+    } catch { /* nothing more to do */ }
   }
 }
 
@@ -355,35 +390,43 @@ export type V3Charge = { ok: boolean; paymentId?: string; status?: string; error
  * UNKNOWN with "check Guesty", never as failed.
  */
 export async function chargeV3(reservationId: string, paymentMethodId: string, amount: number, note: string): Promise<V3Charge> {
-  let onFile: any[] = []
-  try { onFile = listOf(await paymentsFor(reservationId), 'payments') }
-  catch (e: any) { return { ok: false, status: 'UNKNOWN', error: 'Could not read the booking\'s payments first, so nothing was charged (' + String(e?.message || e).slice(0, 120) + '). Try again in a minute.' } }
-  const dup = sameChargeOnFile(onFile, amount, note)
+  const amt = Math.round(Number(amount) * 100) / 100
+  if (!(amt >= 1)) return { ok: false, status: 'FAILED', error: 'Guesty takes card charges of $1 or more; nothing was charged.' }
+  let pay: any
+  try { pay = await paymentsFor(reservationId) }
+  catch (e: any) { return { ok: false, status: 'FAILED', error: 'Could not read the booking\'s payments first, so nothing was charged (' + String(e?.message || e).slice(0, 120) + '). Try again in a minute.' } }
+  const onFile = listOf(pay, 'payments')
+  const dup = sameChargeOnFile(onFile, amt, note)
   if (dup) {
     const st = String(dup.status || '').toUpperCase()
     if (chargeOutcome(st) === 'paid') return { ok: true, paymentId: String(dup._id || '') || undefined, status: st, raw: dup }
     return { ok: false, paymentId: String(dup._id || '') || undefined, status: st || 'UNKNOWN', error: 'This charge is already on the booking (' + (st || 'status unknown') + '). Check the reservation in Guesty before charging again.', raw: dup }
   }
+  // Guesty refuses a charge above the booking's balance; say so plainly instead of sending it.
+  const bal = Number(pay?.balanceDue)
+  if (Number.isFinite(bal) && amt > bal + 0.005) return { ok: false, status: 'FAILED', error: `Guesty shows a balance of $${bal.toFixed(2)}, below this $${amt.toFixed(2)} charge, so nothing was charged. Wait a minute for the folio lines to land, then approve again.` }
   let p: any
-  try { p = paymentOf(await guestyWrite<any>('/payments', { reservationId, paymentMethodId, amount: Math.round(Number(amount) * 100) / 100, note: note.slice(0, 500) })) }
-  catch (e: any) {
-    const msg = String(e?.message || e)
-    // A refusal Guesty states (4xx) charged nothing. A timeout or 5xx might have: say so.
-    if (/Guesty \S+ (400|401|402|403|404|422) /.test(msg)) return { ok: false, status: 'FAILED', error: msg.slice(0, 240) }
-    return { ok: false, status: 'UNKNOWN', error: 'Guesty did not confirm the charge (' + msg.slice(0, 160) + '). Check the reservation in Guesty before charging again.' }
-  }
+  try { p = paymentOf(await guestyWrite<any>('/payments', { reservationId, paymentMethodId, amount: amt, note: note.slice(0, 500) })) }
+  catch (e: any) { return v3WriteError(String(e?.message || e), 'charge') }
   const status = String(p?.status || '').toUpperCase(), paymentId = String(p?._id || '') || undefined
   const out = chargeOutcome(status)
   if (out === 'paid') return { ok: true, paymentId, status, raw: p }
   if (out === 'failed') return { ok: false, paymentId, status, error: 'Guesty reported the charge as ' + status + (p?.processorError ? ' — ' + String(p.processorError?.message || p.processorError).slice(0, 160) : ''), raw: p }
   return { ok: false, paymentId, status: status || 'UNKNOWN', error: 'Guesty has not confirmed the charge yet (' + (status || 'no status') + '). Check the reservation in Guesty before charging again.', raw: p }
 }
-/** POST /payments/record — money that came in outside Guesty. */
+
+/** POST /payments/record — money that came in outside Guesty. Never twice: the same amount + note already on file is reused. */
 export async function recordV3(reservationId: string, amount: number, note: string, method = 'OTHER'): Promise<V3Charge> {
+  const amt = Math.round(Number(amount) * 100) / 100
+  if (!(amt >= 1)) return { ok: false, status: 'FAILED', error: 'Guesty records payments of $1 or more; nothing was recorded.' }
   try {
-    const p = paymentOf(await guestyWrite<any>('/payments/record', { reservationId, amount: Math.round(Number(amount) * 100) / 100, paymentMethod: { method: recordedMethod(method) }, note: note.slice(0, 500) }))
+    const dup = sameChargeOnFile(listOf(await paymentsFor(reservationId), 'payments'), amt, note)
+    if (dup) return { ok: true, paymentId: String(dup._id || '') || undefined, status: String(dup.status || 'RECORDED'), raw: dup }
+  } catch (e: any) { return { ok: false, status: 'FAILED', error: 'Could not read the booking\'s payments first, so nothing was recorded (' + String(e?.message || e).slice(0, 120) + ').' } }
+  try {
+    const p = paymentOf(await guestyWrite<any>('/payments/record', { reservationId, amount: amt, paymentMethod: { method: recordedMethod(method) }, note: note.slice(0, 500) }))
     return { ok: true, paymentId: String(p?._id || '') || undefined, status: String(p?.status || 'RECORDED'), raw: p }
-  } catch (e: any) { return { ok: false, error: String(e?.message || e).slice(0, 240) } }
+  } catch (e: any) { return v3WriteError(String(e?.message || e), 'record') }
 }
 
 export { getToken }

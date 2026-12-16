@@ -32,7 +32,12 @@ export async function GET(req: NextRequest) {
       // The latest report is kept (app_settings `guesty_v3_audit`) so it can be read back later without
       // calling Guesty again. Guest contact values are not kept, only that they differ.
       const { setSetting } = await import('@/lib/app-settings')
-      const keep = { ...report, bookings: report.bookings.map(b => ({ ...b, diffs: b.diffs.map(d => /^guest\.(email|phone|fullName)$|^customFields$/.test(d.field) ? { field: d.field, legacy: '(differs)', v3: '(differs)' } : d) })) }
+      const hide = (f: string) => /^guest\.(email|phone|fullName|firstName|lastName)$|^customFields$/.test(f)
+      const keep = {
+        ...report,
+        summary: report.summary.map(x => hide(x.field) && x.example ? { ...x, example: { ...x.example, legacy: '(differs)', v3: '(differs)' } } : x),
+        bookings: report.bookings.map(b => ({ ...b, diffs: b.diffs.map(d => hide(d.field) ? { field: d.field, legacy: '(differs)', v3: '(differs)' } : d) })),
+      }
       await setSetting('guesty_v3_audit', keep, gate.access.email || null).catch(() => null)
       return NextResponse.json({ ok: true, report })
     } catch (e: any) {
