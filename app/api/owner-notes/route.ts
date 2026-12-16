@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
     const body = str(b.body, 20000)
     if (!body) return bad('Write the note.')
     const kind = (KINDS as readonly string[]).includes(b.kind) ? b.kind : 'note'
-    const { data, error } = await db.from('owner_notes').insert({ ...base, kind, title: str(b.title, 200) || null, body, happened_on: dateOrNull(b.happened_on), author: by }).select('*').single()
+    const { data, error } = await db.from('owner_notes').insert({ ...base, kind, title: str(b.title, 200) || null, body, raw: str(b.raw, 20000) || null, happened_on: dateOrNull(b.happened_on), author: by }).select('*').single()
     if (error) return bad(error.message, 500)
     return NextResponse.json({ ok: true, note: data })
   }

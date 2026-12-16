@@ -408,7 +408,13 @@ export const AI_TASKS: AiTask[] = [
   { key: 'onboard', title: 'Onboarding — rooms to inventory', group: 'Operations', def: 'sonnet',
     what: 'Turns room answers and photos into the inventory list for a new unit.',
     matters: 'Seeds a unit\'s inventory; errors are caught on the desk before ordering.' },
-  { key: 'orders', title: 'Orders — brief & estimate', group: 'Operations', def: 'opus',
+  // ONBOARDING TO-DOS (Jon, 2026-12-16: "you'll fill in details with AI to organize my thoughts into concrete words not just
+  // transcript"). A rough note about an owner becomes a clean internal note and the to-dos in it. Nothing is saved until
+  // the person saves it, and nothing reaches an owner.
+  { key: 'owner-notes-organize', title: 'Onboarding to-dos — rough notes to a clean note and to-dos', group: 'Operations', def: 'sonnet',
+    what: 'Rewrites a rough note or dictation about an owner as a short internal note in plain words, picks which onboarding owner it is about, and lists the to-dos in it with due dates when the note gives one.',
+    matters: 'Read by Jon and the team before they save it; a wrong owner or date is caught on the preview. Never shown to owners.' },
+, group: 'Operations', def: 'opus',
     what: 'Writes the owner-facing order brief and estimates costs.',
     matters: 'Owners approve money off this. Long-form.' },
   { key: 'order-suggest', title: 'Orders — product suggestions', group: 'Operations', def: 'sonnet',
