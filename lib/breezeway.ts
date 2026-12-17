@@ -312,6 +312,9 @@ export async function createBreezewayTask(body: Record<string, any>): Promise<{ 
       if (st) body = { ...body, description: st.description, ...(st.type_priority ? { type_priority: st.type_priority } : {}), ...(st.scheduled_date ? { scheduled_date: st.scheduled_date } : {}) }
     } catch { /* the task matters more than the stamp */ }
   }
+  // TASKS IN SPANISH (lib/task-lang; Jon, 2026-12-17): the team's default language, or per assignee from the roster.
+  // Last, after the template and stamps, so it translates the description the crew will actually read. Never blocks.
+  try { const { applyTaskLanguage } = await import('@/lib/task-lang'); body = await applyTaskLanguage(body) } catch { /* English as built */ }
   let r = await bzApi('/task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   // A template Breezeway will not take on create (deleted there, or an API version that rejects the
   // field) must not cost us the task: retry bare, and say so in the log. The glitch route did this
