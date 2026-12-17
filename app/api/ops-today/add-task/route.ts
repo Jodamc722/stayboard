@@ -11,6 +11,7 @@ import { bustBoards } from '@/lib/bust'
 import { neverAssignRefusal } from '@/lib/never-assign'
 import { loadMultiCal } from '@/lib/multical-data'
 import { guardInspectionDate, isInspectionTask } from '@/lib/occupancy-rules'
+import { guardTypeOf, judgeTask, guardLabel } from '@/lib/task-guard-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -107,6 +108,19 @@ async function handlePost(req: NextRequest) {
       try { const mc = await loadMultiCal({ start: date, days: 1, listingIds: [listingId] }); calendar = { unit: mc.units[0]?.unit || null, stays: mc.stays, blocks: mc.blocks } } catch { calendar = 'error' }
       const why = guardInspectionDate({ title, department, date, listingId, calendar })
       if (why) return NextResponse.json({ ok: false, occupied: true, error: why }, { status: 409 })
+    }
+    // THE TASK GUARD (Jon, 2026-12-17: "make it smart"): strips, deep cleans, audits and vacant-unit work never
+    // land on a unit with a guest in house; a stayover clean needs a guest; a departure clean needs a checkout;
+    // onboarding work never lands on a live booking. Same calendar read as above; unreadable → refused.
+    {
+      const gt = guardTypeOf(title)
+      if (listingId && !pte && gt !== 'other' && gt !== 'inspection') {
+        let stays: { checkIn: string; checkOut: string }[] | null = null
+        try { const mc = await loadMultiCal({ start: date, days: 1, listingIds: [listingId] }); stays = mc.stays.map((x: any) => ({ checkIn: String(x.ci).slice(0, 10), checkOut: String(x.co).slice(0, 10) })) } catch { stays = null }
+        if (!stays) return NextResponse.json({ ok: false, guarded: true, error: 'Could not read the bookings for that day, so this was not created.' }, { status: 409 })
+        const v = judgeTask(gt, date, stays)
+        if (v.level === 'block') return NextResponse.json({ ok: false, guarded: true, error: guardLabel(gt) + ' not created: ' + v.reason + '.' }, { status: 409 })
+      }
     }
     if (listingId && department === 'inspection' && INSPECTION_TITLE.test(title) && body?.force !== true) {
       let open: Awaited<ReturnType<typeof openAutoInspection>> = null

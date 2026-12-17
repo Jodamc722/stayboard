@@ -178,6 +178,8 @@ export type CleanRow = {
 }
 /** inspection 'auto' = a big arrival with none yet that Task automation files on its next run — nobody is asked. */
 export type ArrivalRow = { reservationId: string; guest: string; unit: string; listingId: string | null; checkIn: string; nights: number; value: number; big: boolean; today: boolean; inspection: 'none' | 'open' | 'done' | 'n/a' | 'auto'; inspectionTaskId: string | null; welcomeDone: boolean
+  /** The listing's board market (Miami / Broward / North / Vendor), for the one-page desk's market filter. */
+  market?: string | null
   /** No welcome call is owed here at all — a no-service building (lib/no-service, Jon 2026-11-06). */
   welcomeSkip?: boolean }
 export type TaskRow = { taskId: string; unit: string; market: string; name: string; dept: string; type: string; who: string; state: 'done' | 'running' | 'open'; prio: string; late: boolean }
@@ -198,10 +200,10 @@ export type TeamRow = { person: string; role: string | null; cleans: number; oth
   namedOnly?: number
   /** ROOM RIGHT NOW: the smaller of (capacity − load) and the minutes left in their shift. Null with no shift on record. Worked out per request, never cached. */
   roomNowMinutes?: number | null }
-export type GlitchRow = { id: string; unit: string; issue: string; status: string; due: string | null; overdue: boolean; ageDays: number; assignee: string; hasTask: boolean; taskStatus: string | null; href: string }
-export type ClaimRow = { id: string; unit: string; property: string; guest: string; stage: string; stageLabel: string; deadline: string | null; daysLeft: number | null; amount: number | null; waitingOn: string | null }
+export type GlitchRow = { market?: string | null; id: string; unit: string; issue: string; status: string; due: string | null; overdue: boolean; ageDays: number; assignee: string; hasTask: boolean; taskStatus: string | null; href: string }
+export type ClaimRow = { market?: string | null; id: string; unit: string; property: string; guest: string; stage: string; stageLabel: string; deadline: string | null; daysLeft: number | null; amount: number | null; waitingOn: string | null }
 export type OverdueRow = { key: string; kind: 'breezeway' | 'field' | 'glitch' | 'urgent'; text: string; href: string | null; count?: number }
-export type GuestDeskRow = { key: string; kind: 'review' | 'message' | 'welcome' | 'approval'; who: string; unit: string; text: string; meta: string; href: string }
+export type GuestDeskRow = { market?: string | null; key: string; kind: 'review' | 'message' | 'welcome' | 'approval'; who: string; unit: string; text: string; meta: string; href: string }
 
 export type CommandDay = {
   ok: true
@@ -698,7 +700,7 @@ async function buildCommandCore(today: string): Promise<CommandCore> {
     const inspection: ArrivalRow['inspection'] = !canFile(lid) && !openInsp && !doneInsp[lid] ? 'n/a' : openInsp ? 'open' : (doneInsp[lid] || inspByRes.has(str(r.id))) ? 'done' : (big && autoBig) ? 'auto' : 'none'
     const welcomeDone = guestyCalled(r.custom_fields) || welcomeCalled.has(str(r.id))
     const welcomeSkip = !!noSvc && skipsWelcomeCallsIn(noSvc, (meta[lid] || {} as any).building, unit, r.listing_name)
-    arrivalRows.push({ reservationId: str(r.id), guest: str(r.guest_name) || 'Guest', unit, listingId: lid || null, checkIn, nights, value, big, today: isToday, inspection, inspectionTaskId: openInsp ? str(openInsp.id) : (doneInsp[lid] || null), welcomeDone, welcomeSkip })
+    arrivalRows.push({ reservationId: str(r.id), guest: str(r.guest_name) || 'Guest', unit, listingId: lid || null, checkIn, nights, value, big, today: isToday, inspection, inspectionTaskId: openInsp ? str(openInsp.id) : (doneInsp[lid] || null), welcomeDone, welcomeSkip, market: marketOfId(lid) })
 
     if (!isToday && !isTomorrow) continue
     const when = isToday ? 'today' : 'tomorrow'
@@ -820,7 +822,7 @@ async function buildCommandCore(today: string): Promise<CommandCore> {
     const issue = str(g.overview || g.glitch_type || g.category) || 'Guest issue'
     // The card itself, not the unit's search (2026-09-28 audit, D11): ?q= only filtered History.
     const href = '/glitches?id=' + encodeURIComponent(str(g.id))
-    glitchRows.push({ id: str(g.id), unit, issue: issue.slice(0, 160), status: lane, due, overdue, ageDays, assignee: str(g.assignee), hasTask, taskStatus: hasTask ? (taskStatus[str(g.breezeway_task_id)] || null) : null, href })
+    glitchRows.push({ market: marketOfId(g.listing_id), id: str(g.id), unit, issue: issue.slice(0, 160), status: lane, due, overdue, ageDays, assignee: str(g.assignee), hasTask, taskStatus: hasTask ? (taskStatus[str(g.breezeway_task_id)] || null) : null, href })
     if (overdue || (!hasTask && lane === 'ops') || lane === 'incident') {
       push({
         key: 'gl:' + str(g.id), kind: 'glitch', severity: lane === 'incident' || overdue ? 'now' : 'today', rank: lane === 'incident' ? 1 : overdue ? 2 : 4,
@@ -869,7 +871,7 @@ async function buildCommandCore(today: string): Promise<CommandCore> {
     if (stage === 'review') clReview++
     const dueSoon = !filed && daysLeft != null && daysLeft <= 5
     if (dueSoon) clDueSoon++
-    claimRows.push({ id: str(c.id), unit, property: str(c.property), guest: str(c.guest_name), stage, stageLabel: CLAIM_STAGE_LABEL[stage] || stage, deadline, daysLeft, amount: c.amount_sought != null ? Number(c.amount_sought) : null, waitingOn: c.waiting_on ? str(c.waiting_on) : null })
+    claimRows.push({ market: marketOfId(c.listing_id), id: str(c.id), unit, property: str(c.property), guest: str(c.guest_name), stage, stageLabel: CLAIM_STAGE_LABEL[stage] || stage, deadline, daysLeft, amount: c.amount_sought != null ? Number(c.amount_sought) : null, waitingOn: c.waiting_on ? str(c.waiting_on) : null })
     if (stage === 'review' || dueSoon) {
       // Opens THIS claim (ClaimsBoard reads ?claim=), not the whole desk (2026-09-28 audit, D20).
       const href = '/claims?claim=' + encodeURIComponent(str(c.id))
@@ -1003,13 +1005,13 @@ async function buildCommandCore(today: string): Promise<CommandCore> {
   const welcomeDue = arrivalRows.filter(a => a.today && !a.welcomeDone && !a.welcomeSkip)
   const approvals = guard<any[]>('approvals', approvalsRes as any, []).filter(r => !/^(approved|rejected)$/i.test(str(r.approval_status)))
   const deskRows: GuestDeskRow[] = []
-  for (const r of reviews.slice(0, 8)) deskRows.push({ key: 'rv:' + str(r.id), kind: 'review', who: str(r.guest_name) || 'Guest', unit: nameOf(r.listing_id), text: str(r.content).replace(/\s+/g, ' ').slice(0, 140), meta: (Number.isFinite(norm5(r.rating)) ? starsText(r.rating, r.channel) + ' · ' : '') + str(r.channel), href: '/reviews' })
+  for (const r of reviews.slice(0, 8)) deskRows.push({ market: marketOfId(r.listing_id), key: 'rv:' + str(r.id), kind: 'review', who: str(r.guest_name) || 'Guest', unit: nameOf(r.listing_id), text: str(r.content).replace(/\s+/g, ' ').slice(0, 140), meta: (Number.isFinite(norm5(r.rating)) ? starsText(r.rating, r.channel) + ' · ' : '') + str(r.channel), href: '/reviews' })
   for (const w of waitingFirst.slice(0, 8)) {
     const c = threadBy[w.conversation_id] || {}
     const channel = str(w.channel || c.channel)
-    deskRows.push({ key: 'msg:' + w.conversation_id, kind: 'message', who: str(c.guest_name) || 'Guest', unit: nameOf(w.listing_id || c.listing_id), text: previewText(c.last_message_preview), meta: replyOf[w.conversation_id].label + (channel ? ' · ' + channel : ''), href: '/inbox/' + encodeURIComponent(w.conversation_id) })
+    deskRows.push({ market: marketOfId(w.listing_id || c.listing_id), key: 'msg:' + w.conversation_id, kind: 'message', who: str(c.guest_name) || 'Guest', unit: nameOf(w.listing_id || c.listing_id), text: previewText(c.last_message_preview), meta: replyOf[w.conversation_id].label + (channel ? ' · ' + channel : ''), href: '/inbox/' + encodeURIComponent(w.conversation_id) })
   }
-  for (const a of welcomeDue.slice(0, 8)) deskRows.push({ key: 'wc:' + a.reservationId, kind: 'welcome', who: a.guest, unit: a.unit, text: 'Welcome call due today', meta: a.nights + ' nt · ' + money(a.value), href: '/welcome-calls' })
+  for (const a of welcomeDue.slice(0, 8)) deskRows.push({ market: a.market ?? null, key: 'wc:' + a.reservationId, kind: 'welcome', who: a.guest, unit: a.unit, text: 'Welcome call due today', meta: a.nights + ' nt · ' + money(a.value), href: '/welcome-calls' })
   for (const a of approvals.slice(0, 6)) deskRows.push({ key: 'ap:' + str(a.id), kind: 'approval', who: str(a.vendor) || str(a.type), unit: [str(a.building), str(a.unit)].filter(Boolean).join(' '), text: str(a.title), meta: a.amount_usd != null ? money(Number(a.amount_usd)) : str(a.priority), href: '/requests' })
   const deskTotal = reviewsTotal + waiting.rows.length + welcomeDue.length + approvals.length
 
