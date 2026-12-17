@@ -1,0 +1,25 @@
+// THE MARKET DESK (Jon, 2026-12-17): one page per market head — today's work, the schedule and the brief for the
+// markets they run. Yoslenis: Miami. Guillermo: Broward and North. Oscar floats over all three. Admins see every market.
+import { redirect } from 'next/navigation'
+import { getAccess } from '@/lib/access'
+import { getSettingFresh } from '@/lib/app-settings'
+import { Shell } from '@/components/Shell'
+import { MarketDesk } from '@/components/MarketDesk'
+import { MARKET_HEADS_KEY, cleanHeads, marketsFor, headsOf, DESK_MARKETS } from '@/lib/market-heads-rules'
+
+export const dynamic = 'force-dynamic'
+const NAMES: Record<string, string> = { 'rhyosenis575@gmail.com': 'Yoslenis', 'guillermo.stayhospitality@gmail.com': 'Guillermo', 'oscararciniegasu@gmail.com': 'Oscar' }
+
+export default async function MarketDeskPage() {
+  const a = await getAccess()
+  if (!a.user) redirect('/login')
+  const heads = cleanHeads(await getSettingFresh<unknown>(MARKET_HEADS_KEY, null).catch(() => null))
+  const { markets, mine } = marketsFor(a.email, heads, a.accessRole === 'admin')
+  const who: Record<string, string[]> = {}
+  for (const m of DESK_MARKETS) who[m] = headsOf(m, heads, NAMES)
+  return (
+    <Shell>
+      <MarketDesk markets={markets} mine={mine} heads={who} />
+    </Shell>
+  )
+}
