@@ -3,6 +3,7 @@
 // 30 days / Custom; each number sits beside the prior period of the same length. A number the data can't support
 // shows "—" and "Not tracked yet". Red only for an alert (missing receipts). Pillar: Absolute clarity.
 import { useEffect, useState } from 'react'
+import type React from 'react'
 import type { Kpi } from '@/lib/board-kpis-rules'
 
 const PRESETS: { key: string; label: string }[] = [{ key: 'today', label: 'Today' }, { key: '7d', label: 'Last 7 days' }, { key: '30d', label: '30 days' }, { key: 'custom', label: 'Custom' }]
@@ -13,10 +14,14 @@ function fmt(v: number | null | undefined, unit?: Kpi['unit']): string {
   if (unit === 'hours') return v < 1 ? Math.round(v * 60) + 'm' : v < 48 ? (Math.round(v * 10) / 10) + 'h' : (Math.round((v / 24) * 10) / 10) + 'd'
   if (unit === 'stars') return v.toFixed(2)
   if (unit === 'pct') return Math.round(v) + '%'
+  if (unit === 'sec') return v < 90 ? Math.round(v) + ' sec' : (Math.round((v / 60) * 10) / 10) + ' min'
   return String(v)
 }
 
-export function BoardKpis({ board }: { board: 'glitches' | 'claims' | 'reviews' }) {
+// BAND (board 9/10, Mia 12-17): a page can hand its eyebrow + title, and the strip draws the navy page band with ONLY
+// those and the range picker in it; the KPIs sit below as white tiles on sand (one KPI style across the app).
+export type KpiBoard = 'glitches' | 'claims' | 'reviews' | 'calls' | 'lost_found'
+export function BoardKpis({ board, band }: { board: KpiBoard; band?: { eyebrow: string; title: string; right?: React.ReactNode } }) {
   const [preset, setPreset] = useState('7d')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
@@ -37,6 +42,27 @@ export function BoardKpis({ board }: { board: 'glitches' | 'claims' | 'reviews' 
   const priorLabel = preset === 'today' ? 'yesterday' : preset === '30d' ? 'prior 30 days' : preset === 'custom' ? 'prior period' : 'prior 7 days'
   return (
     <section className="mb-4" aria-label="Key numbers">
+      {band ? (
+        <div className="rounded-2xl mb-4 bg-brand-800 text-white px-4 sm:px-6 py-5 flex items-end gap-4 flex-wrap">
+          <div className="min-w-0">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/75">{band.eyebrow}</div>
+            <h1 className="lh-display text-[28px] sm:text-[32px] leading-tight text-white uppercase">{band.title}</h1>
+          </div>
+          <div className="ml-auto flex items-center gap-1 rounded-full bg-white/10 p-1 flex-wrap" role="group" aria-label="Range">
+            {PRESETS.map(p => (
+              <button key={p.key} type="button" onClick={() => setPreset(p.key)} aria-pressed={preset === p.key}
+                className={'px-3 py-1 rounded-full text-[12.5px] font-semibold ' + (preset === p.key ? 'bg-white text-brand-800' : 'text-white hover:bg-white/10')}>{p.label}</button>
+            ))}
+            {preset === 'custom' && (
+              <span className="inline-flex items-center gap-1 text-[12.5px] text-white/85 px-1">
+                <input type="date" value={from} onChange={e => setFrom(e.target.value)} aria-label="From" className="rounded-lg px-2 py-0.5 bg-white text-ink" />
+                to <input type="date" value={to} onChange={e => setTo(e.target.value)} aria-label="To" className="rounded-lg px-2 py-0.5 bg-white text-ink" />
+              </span>
+            )}
+          </div>
+          {band.right}
+        </div>
+      ) : (
       <div className="flex flex-wrap items-center gap-1.5 mb-2">
         {PRESETS.map(p => (
           <button key={p.key} type="button" onClick={() => setPreset(p.key)} aria-pressed={preset === p.key}
@@ -50,6 +76,8 @@ export function BoardKpis({ board }: { board: 'glitches' | 'claims' | 'reviews' 
         )}
         {err && <span className="text-[12.5px] text-muted ml-2">{err}</span>}
       </div>
+      )}
+      {band && err ? <p className="text-[12.5px] text-muted mb-2">{err}</p> : null}
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
         {(kpis?.filter(k => !k.row) || Array.from({ length: board === 'reviews' ? 5 : 6 }).map((_, i) => ({ key: 'l' + i, label: '', value: null } as Kpi))).map(k => (
           <div key={k.key} className="bg-white border border-line rounded-2xl px-3.5 py-3 min-w-0" title={k.note || undefined}>

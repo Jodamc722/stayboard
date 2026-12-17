@@ -6,7 +6,7 @@
 // Pillar: Absolute clarity.
 
 export type Range = { from: string; to: string } // ISO instants, [from, to)
-export type Kpi = { /** 'channels': drawn as the small row under the tiles */ row?: 'channels'; key: string; label: string; value: number | null; prior?: number | null; unit?: 'count' | 'hours' | 'usd' | 'pct' | 'stars'; sub?: string; alert?: boolean; note?: string }
+export type Kpi = { /** 'channels': drawn as the small row under the tiles */ row?: 'channels'; key: string; label: string; value: number | null; prior?: number | null; unit?: 'count' | 'hours' | 'usd' | 'pct' | 'stars' | 'sec'; sub?: string; alert?: boolean; note?: string }
 
 const t = (v: any): number => { const n = Date.parse(String(v || '')); return Number.isFinite(n) ? n : NaN }
 const inR = (v: any, r: Range) => { const n = t(v); return Number.isFinite(n) && n >= t(r.from) && n < t(r.to) }
@@ -144,4 +144,37 @@ export function channelKpis(rows: ReviewRow[], r: Range): Kpi[] {
   const avg = (v: number[]) => v.length ? Math.round((v.reduce((s, x) => s + x, 0) / v.length) * 100) / 100 : null
   return Array.from(by.entries()).sort((x, y) => y[1].a.length - x[1].a.length || y[1].b.length - x[1].b.length || x[0].localeCompare(y[0]))
     .map(([ch, e]) => ({ row: 'channels' as const, key: 'ch:' + ch, label: ch, value: avg(e.a), prior: avg(e.b), unit: 'stars' as const, sub: e.a.length + (e.a.length === 1 ? ' review' : ' reviews') }))
+}
+
+// ── CALLS DESK (board 9, Jon 2026-12-17) ────────────────────────────────────────────────────────────
+// Phones from talkroute_calls; welcome / after-stay calls from the guest_calls log (done = reached or voicemail,
+// counted on the day the call was due). answerSec is Talkroute's ring-to-answer, when its events carry it.
+export type CallKpiRow = { direction: string | null; result: string | null; call_at: string; external_number: string; answerSec?: number | null }
+export type CallTallyIn = { done: number; due: number }
+const numK = (s: any) => String(s || '').replace(/\D/g, '').slice(-10)
+function callPeriod(rows: CallKpiRow[], r: Range) {
+  const inb = rows.filter(c => String(c.direction).toLowerCase() === 'inbound' && inR(c.call_at, r))
+  const answered = inb.filter(c => String(c.result || '').toLowerCase() === 'answered')
+  const waits = answered.map(c => c.answerSec).filter((x): x is number => typeof x === 'number' && Number.isFinite(x))
+  const missed = inb.filter(c => /^(missed|hangup)$/i.test(String(c.result || '')))
+  let back = 0
+  for (const m of missed) {
+    const k = numK(m.external_number), at = t(m.call_at)
+    if (k.length < 7) continue
+    if (rows.some(c => numK(c.external_number) === k && t(c.call_at) > at && t(c.call_at) - at <= 3600e3 && (String(c.direction).toLowerCase() === 'outbound' || String(c.result || '').toLowerCase() === 'answered'))) back++
+  }
+  const missedK = missed.filter(m => numK(m.external_number).length >= 7).length
+  return { inbound: inb.length, answered: answered.length, waitSec: mean(waits), missed: missedK, back }
+}
+export function callKpis(rows: CallKpiRow[], r: Range, welcome: CallTallyIn | null, post: CallTallyIn | null): Kpi[] {
+  const a = callPeriod(rows, r), b = callPeriod(rows, priorRange(r))
+  const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : null)
+  return [
+    { key: 'in', label: 'Calls in', value: a.inbound, prior: b.inbound, unit: 'count' },
+    { key: 'answered', label: 'Answered', value: pct(a.answered, a.inbound), prior: pct(b.answered, b.inbound), unit: 'pct', sub: (a.inbound - a.answered) + ' not answered' },
+    { key: 'wait', label: 'Avg time to answer', value: a.waitSec == null ? null : Math.round(a.waitSec), prior: b.waitSec == null ? null : Math.round(b.waitSec), unit: 'sec', note: a.waitSec == null ? 'Talkroute did not log ring times' : undefined },
+    { key: 'back', label: 'Missed calls returned', value: pct(a.back, a.missed), prior: pct(b.back, b.missed), unit: 'pct', sub: a.missed ? a.back + ' of ' + a.missed + ' within 1 hour' : 'no missed calls' },
+    { key: 'welcome', label: 'Welcome calls done', value: welcome ? welcome.done : null, unit: 'count', sub: welcome ? 'of ' + welcome.due + ' due' : undefined, note: welcome ? undefined : 'Not tracked yet' },
+    { key: 'post', label: 'After-stay calls done', value: post ? post.done : null, unit: 'count', sub: post ? 'of ' + post.due + ' due' : undefined, note: post ? undefined : 'Not tracked yet' },
+  ]
 }
