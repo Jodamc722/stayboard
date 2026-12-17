@@ -3,19 +3,23 @@
 // owner per arrival and tags its market — the same rows the morning brief reads.
 import { NextResponse } from 'next/server'
 import { upcomingAutoInspections } from '@/lib/auto-inspections'
-import { requireVrUser } from '@/lib/vr-gate'
+import { requireLevel } from '@/lib/access'
 import { railStays } from '@/lib/one-page-rules'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET(req: Request) {
-  const gate = await requireVrUser()
+  // Who arrives as an owner or VIP, where and when, is the plan page's to see, not every login (Vic).
+  const gate = await requireLevel('plan', 'view')
   if (!gate.ok) return gate.res
-  const m = new URL(req.url).searchParams.get('market') || 'All'
+  const q = new URL(req.url).searchParams.get('market') || 'All'
+  if (!['All', 'Miami', 'Broward', 'North'].includes(q)) return NextResponse.json({ ok: true, stays: [] })
+  const m = q
   try {
     const rows = await upcomingAutoInspections(1)
     return NextResponse.json({ ok: true, stays: railStays(rows, m) })
   } catch (e: any) {
-    return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
+    console.error('one-page stays', e)
+    return NextResponse.json({ ok: false, error: 'Could not load stays.' }, { status: 500 })
   }
 }
