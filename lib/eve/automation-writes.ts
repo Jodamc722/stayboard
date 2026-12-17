@@ -15,6 +15,7 @@ export type AwFinding = { id: string; severity: 'critical' | 'warn'; title: stri
 export const AW_WINDOW_H = 36
 export const AW_STUCK_MIN = 15
 export const AW_PENDING_MIN = 60
+export const AW_DUP_MAIL_H = 6
 // Same list the staff-day and time-card emails refuse (lib/staff-day.ts, lib/timecard-review.ts).
 export const NEVER_TO = /monarch|(^|[._-])hr@|^hr[._-]|human.?resources|benefits|payroll/i
 
@@ -81,13 +82,15 @@ export function automationWriteFindings(x: AwInput): AwFinding[] {
 
   // 3 · duplicate emails and HR / payroll recipients
   const emails = (x.emails || []).filter(e => inWindow(e.sent_at) && e.ok !== false)
-  const byKey = new Map<string, number>()
+  // A daily email keeps its subject, so "twice" means two sends of the same key under AW_DUP_MAIL_H apart
+  // (the 12-16 and 12-17 7:13 AM sends of one daily email are not a duplicate).
+  const byKey = new Map<string, number[]>()
   for (const e of emails) {
     const k = [String(e.source || ''), (e.to_emails || []).map(s => String(s).toLowerCase().trim()).sort().join(','), String(e.subject || '').trim()].join('|')
-    byKey.set(k, (byKey.get(k) || 0) + 1)
+    byKey.set(k, [...(byKey.get(k) || []), ms(e.sent_at)])
   }
-  const dupMail = Array.from(byKey.entries()).filter(([, n]) => n > 1)
-  if (dupMail.length) out.push({ id: 'email_duplicate', severity: 'critical', count: dupMail.length, title: `${dupMail.length} email(s) went out more than once`, detail: 'Same source, recipients and subject in the last 36 hours.', evidence: { sources: Array.from(new Set(dupMail.map(([k]) => k.split('|')[0]))).slice(0, 5) } })
+  const dupMail = Array.from(byKey.entries()).filter(([, ts]) => { const s = ts.slice().sort((a, b) => a - b); return s.some((v, i) => i > 0 && v - s[i - 1] < AW_DUP_MAIL_H * 3600_000) })
+  if (dupMail.length) out.push({ id: 'email_duplicate', severity: 'critical', count: dupMail.length, title: `${dupMail.length} email(s) went out more than once`, detail: `Same source, recipients and subject, sent less than ${AW_DUP_MAIL_H} hours apart.`, evidence: { sources: Array.from(new Set(dupMail.map(([k]) => k.split('|')[0]))).slice(0, 5) } })
   const hr = emails.filter(e => [...(e.to_emails || []), ...(e.cc_emails || [])].some(a => NEVER_TO.test(String(a || ''))))
   if (hr.length) out.push({ id: 'email_never_to', severity: 'critical', count: hr.length, title: `${hr.length} email(s) went to an HR or payroll address`, detail: 'Staff reports must never go to HR (Monarch). Find the source and remove that recipient.', evidence: { sources: Array.from(new Set(hr.map(e => String(e.source || '')))).slice(0, 5) } })
 
