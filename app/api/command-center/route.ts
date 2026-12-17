@@ -1,0 +1,79 @@
+// THE OPS COMMAND CENTER — one day of the field (rules: lib/command-center-rules.ts; page: /command).
+//   GET ?date=YYYY-MM-DD → { ok, date, today, tasks[], onShift{}, slack[], people[] }
+// Read-only. Every Breezeway task scheduled that day (the breezeway_tasks_sync mirror), placed by the live listings
+// (lib/multical-data), marked AI when an automation or agent made it (task_creations), same-day when a guest arrives
+// that day, and off-shift when its person has no Homebase shift. Filtering by market / person / type is the page's.
+import { NextRequest, NextResponse } from 'next/server'
+import { requireLevel } from '@/lib/access'
+import { supabaseAdmin } from '@/lib/supabase-admin'
+import { liveListings } from '@/lib/multical-data'
+import { pageRows } from '@/lib/db-page'
+import { getShifts, nameMatches } from '@/lib/homebase'
+import { taskTabOf, isDoneStatus } from '@/lib/task-tabs-rules'
+import { isAiSource, AI_SOURCE_LABEL, type CcTask } from '@/lib/command-center-rules'
+import { CHANNEL_MARKET } from '@/lib/brief-short-rules'
+import { marketOf } from '@/lib/segments'
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 60
+const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
+const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+
+export async function GET(req: NextRequest) {
+  const g = await requireLevel('schedule', 'view'); if (!g.ok) return g.res
+  const today = todayET()
+  const qd = str(req.nextUrl.searchParams.get('date'))
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(qd) ? qd : today
+  try {
+    const db = supabaseAdmin()
+    const [units, r, props, shifts, arrivals, slackRows] = await Promise.all([
+      liveListings(),
+      pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,report_url,finished_at,started_at')
+        .eq('scheduled_date', date).neq('status', 'deleted').order('id').range(a, b), 10),
+      db.from('breezeway_properties').select('home_id,reference_property_id,name').limit(3000),
+      getShifts(date).catch(() => []),
+      db.from('guesty_reservations').select('listing_id').gte('check_in', date).lte('check_in', date + 'T23:59:59').in('status', ['confirmed', 'checked_in']).limit(1000),
+      db.from('eve_slack_items').select('id,kind,summary,urgent,owner_name,channel,channel_name,listing_id,first_seen').eq('status', 'open').order('first_seen', { ascending: true }).limit(200),
+    ])
+    const byL: Record<string, { unit: string; building: string; market: string }> = {}
+    for (const u of units) byL[u.listingId] = { unit: u.unit, building: u.building, market: u.market }
+    const byHome: Record<string, { lid: string; name: string }> = {}
+    for (const p of ((props.data || []) as any[])) byHome[String(p.home_id)] = { lid: str(p.reference_property_id), name: str(p.name) }
+    const arriving = new Set(((arrivals.data || []) as any[]).map(a => str(a.listing_id)))
+    const ids = (r.rows as any[]).map(t => str(t.id))
+    const made: Record<string, string> = {}
+    for (let i = 0; i < ids.length; i += 300) {
+      const { data } = await db.from('task_creations').select('task_id,source').in('task_id', ids.slice(i, i + 300))
+      for (const c of (data || []) as any[]) if (isAiSource(c.source)) made[str(c.task_id)] = str(c.source)
+    }
+    const shiftNames = (shifts as any[]).filter(s => !s.open).map(s => ({ name: str(s.name), label: str(s.label) }))
+    const onShiftOf = (person: string) => shiftNames.find(s => nameMatches(s.name, person)) || null
+    const onShift: Record<string, { label: string; market: string }> = {}
+    const tasks: CcTask[] = []
+    for (const t of (r.rows as any[])) {
+      const lid = str(t.reference_property_id) || byHome[String(t.home_id)]?.lid || ''
+      const place = byL[lid] || { unit: byHome[String(t.home_id)]?.name || 'Breezeway home ' + str(t.home_id), building: 'Other', market: '' }
+      const asg: string[] = Array.isArray(t.assignees) ? t.assignees.map((a: any) => str(a?.name)).filter(Boolean) : []
+      if (!asg.length && str(t.assignee_name)) asg.push(str(t.assignee_name))
+      const off: string[] = []
+      for (const p of asg) { const s = onShiftOf(p); if (s) onShift[p] = { label: s.label, market: '' }; else off.push(p) }
+      const kind = taskTabOf(str(t.name), t.type_department)
+      const done = isDoneStatus(t.status, t.finished_at)
+      tasks.push({ id: str(t.id), name: str(t.name), kind, unit: place.unit, building: place.building, market: place.market, listingId: lid || null,
+        assignees: asg, status: str(t.status), done, started: !done && (!!t.started_at || /progress|start/i.test(str(t.status))),
+        sameDay: kind === 'departures' && !!lid && arriving.has(lid), ai: !!made[str(t.id)], aiSource: made[str(t.id)] ? (AI_SOURCE_LABEL[made[str(t.id)]] || made[str(t.id)]) : null,
+        offShift: shiftNames.length ? off : [], reportUrl: t.report_url || null })
+    }
+    // People on shift who hold nothing yet still get a lane on the page (who is free).
+    const people = Array.from(new Set([...tasks.flatMap(t => t.assignees), ...shiftNames.map(s => s.name)])).sort()
+    for (const s of shiftNames) if (!Object.keys(onShift).some(k => nameMatches(k, s.name))) onShift[s.name] = { label: s.label, market: '' }
+    const lmk: Record<string, string> = {}
+    const lids = Array.from(new Set(((slackRows.data || []) as any[]).map(s => str(s.listing_id)).filter(Boolean)))
+    if (lids.length) { const { data } = await db.from('guesty_listings').select('id,building,nickname').in('id', lids); for (const l of (data || []) as any[]) lmk[str(l.id)] = marketOf(l.building, null, l.nickname) }
+    const slack = ((slackRows.data || []) as any[]).map(s => ({ id: str(s.id), summary: str(s.summary), urgent: !!s.urgent, owner: str(s.owner_name), channel: str(s.channel_name), since: str(s.first_seen),
+      market: lmk[str(s.listing_id)] || CHANNEL_MARKET[str(s.channel)] || '' })).sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.since.localeCompare(b.since))
+    return NextResponse.json({ ok: true, date, today, tasks, onShift, people, slack, truncated: !!r.truncated, shiftsKnown: shiftNames.length > 0 })
+  } catch (e: any) {
+    return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
+  }
+}

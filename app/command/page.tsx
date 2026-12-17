@@ -9,7 +9,7 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase-server'
 import { Shell } from '@/components/Shell'
-import { CommandDayList } from '@/components/CommandDayList'
+import { CommandHome } from '@/components/CommandHome'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,7 +20,7 @@ export default async function CommandCenterPage() {
 
   return (
     <Shell>
-      <CommandDayList />
+      <CommandHome />
     </Shell>
   )
 }
