@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react'
 import { ScheduleBoard } from '@/components/ScheduleBoard'
 import { ScheduleMultiCal } from '@/components/ScheduleMultiCal'
 import { ScheduleTaskTab } from '@/components/ScheduleTaskTab'
+import { TaskLangPanel } from '@/components/TaskLangPanel'
 import { PLAN_TABS, type PlanTab } from '@/lib/task-tabs-rules'
 
 type View = 'board' | 'gelog' | 'planner' | 'calendar' | PlanTab
@@ -65,5 +66,7 @@ export function ScheduleTabs() {
   // goal (departure cleans and KPIs)"). Ask the scheduler (components/SchedulePrompt) lives on the task tabs instead.
   if (view === 'calendar') return <><div className="mb-3">{strip}</div><ScheduleMultiCal /></>
   if (PLAN_TABS.indexOf(view as PlanTab) >= 0) return <ScheduleTaskTab tab={view as PlanTab} tabs={strip} />
+  // Who reads Spanish lives with the roster (Jon, 2026-12-17: "based on how they assign their team and roster").
+  if (view === 'planner') return <><ScheduleBoard tab="planner" tabs={strip} /><TaskLangPanel /></>
   return <ScheduleBoard tab={view as 'board' | 'gelog' | 'planner'} tabs={strip} />
 }
