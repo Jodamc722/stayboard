@@ -77,10 +77,13 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
           <h3 className="text-[14px] font-bold">VIP, big and owner stays</h3>
           <ul className="mt-2 flex flex-col gap-1.5">
             {stays.rows.slice(0, 8).map(r => (
-              <li key={r.id} className="flex items-center gap-2 text-[12.5px]">
-                <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: SAND, color: NAVY }}>{r.kind}</span>
-                <span className="min-w-0 flex-1 truncate">{r.unit} · {r.guest}</span>
-                <span className="shrink-0 text-white/75">{r.checkIn === todayYmd ? 'Today' : 'Tomorrow'}{r.inspected ? ' · inspected' : ''}</span>
+              <li key={r.id} className="flex items-start gap-2 text-[12.5px]">
+                <span className="mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: SAND, color: NAVY }}>{r.kind}</span>
+                {/* the unit never cuts off (Mia): when and status sit on their own line under it */}
+                <span className="min-w-0 flex-1">
+                  <span className="block break-words">{r.unit} · {r.guest}</span>
+                  <span className="block text-[11.5px] text-white/70">{r.checkIn === todayYmd ? 'Today' : 'Tomorrow'}{r.inspected ? ' · inspected' : ''}</span>
+                </span>
               </li>))}
           </ul>
           {stays.rows.length > 8 ? <p className="mt-1.5 text-[11.5px] text-white/70">+{stays.rows.length - 8} more</p> : null}
