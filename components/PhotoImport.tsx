@@ -18,11 +18,12 @@ export function PhotoImport({ canPush }: { canPush: boolean }) {
   const [off, setOff] = useState<Set<string>>(new Set())
   const [amOn, setAmOn] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState('')
+  const [armed, setArmed] = useState(false)
   const [msg, setMsg] = useState('')
 
   useEffect(() => { fetch('/api/photo-import', { cache: 'no-store' }).then(r => r.json()).then(j => setUnits(j.units || [])).catch(() => null) }, [])
   useEffect(() => {
-    setInfo(null); setMsg('')
+    setInfo(null); setMsg(''); setArmed(false)
     if (!id) return
     fetch('/api/photo-import?listingId=' + encodeURIComponent(id), { cache: 'no-store' }).then(r => r.json()).then((j: Info) => { setInfo(j); setAmOn(new Set((j.amenity?.photos || []).map(p => p.url))) }).catch(() => setMsg('Could not read that unit.'))
   }, [id])
@@ -38,7 +39,10 @@ export function PhotoImport({ canPush }: { canPush: boolean }) {
   }
   const push = async () => {
     if (!info || !pick.length) return
-    if (!window.confirm(`Replace the photos on ${info.listing.nickname} with ${pick.length} unit photos and ${amOn.size} building amenity photos?`)) return
+    // NO BROWSER POP-UP (Jon, 2026-12-16): the confirm is two buttons on the page, so anyone (or an assistant driving the
+    // page) can finish it. First press arms it; "Confirm push" sends.
+    if (!armed) { setArmed(true); return }
+    setArmed(false)
     setBusy('push'); setMsg('')
     try {
       const j = await fetch('/api/photo-import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'push', listingId: info.listing.id, own: pick, amenity: Array.from(amOn) }) }).then(r => r.json())
@@ -111,7 +115,11 @@ export function PhotoImport({ canPush }: { canPush: boolean }) {
               <p className="text-[12.5px] text-muted">This replaces the unit’s {info.listing.photos} current photos: the unit’s own first, then the amenity photos. Captions are written next by Revenue.</p>
               {info.block ? <p className="text-[12.5px] font-semibold text-rose-700">Can’t push: {info.block}.</p>
                 : !canPush ? <p className="text-[12.5px] text-muted">Pushing needs edit on Listings or the Optimizer.</p>
-                : <button onClick={push} disabled={!pick.length || busy === 'push'} className={BTN + ' bg-ink text-white disabled:opacity-50'}>{busy === 'push' ? <Loader2 size={13} className="animate-spin" /> : null} Push {pick.length + amOn.size} photos</button>}
+                : armed
+                  ? <span className="flex flex-wrap items-center gap-2"><span className="text-[12.5px] text-ink">Replace the photos on {info.listing.nickname} with {pick.length} unit photos and {amOn.size} building amenity photos?</span>
+                      <button onClick={push} disabled={busy === 'push'} className={BTN + ' bg-ink text-white disabled:opacity-50'}>Confirm push</button>
+                      <button onClick={() => setArmed(false)} className={BTN + ' border border-line bg-white text-ink'}>Cancel</button></span>
+                  : <button onClick={push} disabled={!pick.length || busy === 'push'} className={BTN + ' bg-ink text-white disabled:opacity-50'}>{busy === 'push' ? <Loader2 size={13} className="animate-spin" /> : null} {busy === 'push' ? 'Pushing…' : `Push ${pick.length + amOn.size} photos`}</button>}
             </section>
           </div>
 
