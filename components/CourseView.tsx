@@ -14,7 +14,10 @@ import { Check, Play, FileText, ChevronRight, ChevronLeft, X, Loader2, Clock, Aw
 import type { Profile, TrainingRow, Lang, Act } from '@/components/MemberProfile'
 import { AppLogo, StoreLinks, InstallGuide, InstallSheet, appOfHeading } from '@/components/InstallGuide'
 
-const serif: React.CSSProperties = { fontFamily: "'Playfair Display','Iowan Old Style','Palatino Linotype',Georgia,ui-serif,serif", letterSpacing: '-0.01em' }
+// STAY BRAND (Jon 12-17): titles in the display face (Julius Sans One in the Stay theme), one weight only, never
+// faux-bold; numbers stay in Montserrat (see `figure`).
+const serif: React.CSSProperties = { fontFamily: "var(--font-display, 'Julius Sans One'), 'Montserrat', sans-serif", fontWeight: 400, letterSpacing: '0.01em' }
+const figure: React.CSSProperties = { fontFamily: "'Montserrat', system-ui, sans-serif", fontVariantNumeric: 'tabular-nums lining-nums', letterSpacing: '-0.01em' }
 const tx = (o: { en: string | null; es: string | null }, lang: Lang) => (lang === 'es' && o.es ? o.es : o.en) || ''
 const day = (ymd: string | null, lang: Lang) => ymd ? new Date(ymd.slice(0, 10) + 'T12:00:00').toLocaleDateString(lang === 'es' ? 'es-US' : 'en-US', { month: 'short', day: 'numeric' }) : ''
 const finishedRow = (i: TrainingRow) => !!i.assignment?.completedAt && (!i.quiz || !!i.quiz.passedAt)
@@ -78,15 +81,15 @@ function Prose({ text, lang }: { text: string; lang: Lang }) {
         <section key={si}>
           {s.head ? (
             <div className="flex items-center gap-3 mb-3">
-              {app ? <AppLogo app={app} size={40} /> : s.n ? <span className="shrink-0 w-8 h-8 rounded-full bg-neutral-900 text-white inline-flex items-center justify-center text-[14px] font-semibold" style={serif}>{s.n}</span> : null}
-              {app ? <h3 className="leading-tight"><span className="block text-[19px] font-semibold text-neutral-900" style={serif}>{app[0].toUpperCase() + app.slice(1)}</span>{rest ? <span className="block text-[13px] text-neutral-500 mt-0.5">{rest[0].toUpperCase() + rest.slice(1)}</span> : null}</h3>
-                : <h3 className="text-[19px] font-semibold text-neutral-900 leading-tight" style={serif}>{s.head}</h3>}
+              {app ? <AppLogo app={app} size={40} /> : s.n ? <span className="shrink-0 w-8 h-8 rounded-full bg-brand-600 text-white inline-flex items-center justify-center text-[14px] font-semibold" style={figure}>{s.n}</span> : null}
+              {app ? <h3 className="leading-tight"><span className="block text-[19px] font-semibold text-ink" style={serif}>{app[0].toUpperCase() + app.slice(1)}</span>{rest ? <span className="block text-[13px] text-muted mt-0.5">{rest[0].toUpperCase() + rest.slice(1)}</span> : null}</h3>
+                : <h3 className="text-[19px] font-semibold text-ink leading-tight" style={serif}>{s.head}</h3>}
             </div>
           ) : null}
-          <div className={`space-y-2.5 text-[16px] leading-[1.6] text-neutral-800 ${app ? 'pl-[52px]' : s.n ? 'pl-11' : ''}`}>
+          <div className={`space-y-2.5 text-[16px] leading-[1.6] text-ink ${app ? 'pl-[52px]' : s.n ? 'pl-11' : ''}`}>
             {s.lines.map((l, li) => !l ? null : /^[•\-]\s/.test(l)
-              ? <p key={li} className="flex gap-3"><span className="mt-[0.62em] w-1.5 h-1.5 rounded-full bg-neutral-900 shrink-0" /><span>{l.replace(/^[•\-]\s*/, '')}</span></p>
-              : <p key={li} className={!s.head && si === 0 ? 'text-[17px] text-neutral-700' : ''}>{l}</p>)}
+              ? <p key={li} className="flex gap-3"><span className="mt-[0.62em] w-1.5 h-1.5 rounded-full bg-brand-600 shrink-0" /><span>{l.replace(/^[•\-]\s*/, '')}</span></p>
+              : <p key={li} className={!s.head && si === 0 ? 'text-[17px] text-ink/80' : ''}>{l}</p>)}
             {app && app !== 'lighthouse' ? <StoreLinks app={app} lang={lang} /> : null}
           </div>
           {app === 'lighthouse' ? <div className="mt-4"><InstallGuide lang={lang} /></div> : null}
@@ -138,34 +141,34 @@ function Player({ item, index, total, moduleTitle, data, lang, canAct, act, onCh
   const at = stage === 'read' ? 1 : stage === 'quiz' ? 2 + qi : steps
   const q = qs[qi]
   const opts = q ? ((lang === 'es' && q.options.es) || q.options.en) : []
-  const Bar = ({ children }: { children: ReactNode }) => <div className="shrink-0 border-t border-neutral-200 bg-white px-4 py-3" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}><div className="max-w-xl mx-auto flex gap-2">{children}</div></div>
-  const Primary = ({ onClick, children, disabled }: { onClick: () => void; children: ReactNode; disabled?: boolean }) => <button type="button" onClick={onClick} disabled={disabled} className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-neutral-900 text-white py-3.5 text-[15.5px] font-semibold disabled:opacity-40">{children}</button>
-  const Ghost = ({ onClick, children }: { onClick: () => void; children: ReactNode }) => <button type="button" onClick={onClick} className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-neutral-300 bg-white text-neutral-800 px-4 py-3.5 text-[15px] font-semibold">{children}</button>
+  const Bar = ({ children }: { children: ReactNode }) => <div className="shrink-0 border-t border-line bg-white px-4 py-3" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}><div className="max-w-xl mx-auto flex gap-2">{children}</div></div>
+  const Primary = ({ onClick, children, disabled }: { onClick: () => void; children: ReactNode; disabled?: boolean }) => <button type="button" onClick={onClick} disabled={disabled} className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-brand-600 text-white py-3.5 text-[15.5px] font-semibold disabled:opacity-40">{children}</button>
+  const Ghost = ({ onClick, children }: { onClick: () => void; children: ReactNode }) => <button type="button" onClick={onClick} className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-ink/20 bg-white text-ink px-4 py-3.5 text-[15px] font-semibold">{children}</button>
 
   return (
     <div className="fixed inset-0 z-[80] bg-white flex flex-col" style={{ fontFamily: "'Montserrat',system-ui,sans-serif" }}>
-      <header className="shrink-0 border-b border-neutral-200">
+      <header className="shrink-0 border-b border-line">
         <div className="max-w-xl mx-auto px-4 h-14 flex items-center gap-3">
-          <button type="button" onClick={onClose} aria-label="Close" className="w-9 h-9 -ml-1.5 rounded-full inline-flex items-center justify-center text-neutral-600 hover:bg-neutral-100"><X size={20} /></button>
+          <button type="button" onClick={onClose} aria-label="Close" className="w-9 h-9 -ml-1.5 rounded-full inline-flex items-center justify-center text-ink/70 hover:bg-brand-50"><X size={20} /></button>
           <div className="min-w-0 flex-1">
-            <div className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-neutral-500 truncate">{moduleTitle}</div>
-            <div className="text-[12.5px] text-neutral-700">{t.lessonOf(index + 1, total)}</div>
+            <div className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-muted truncate">{moduleTitle}</div>
+            <div className="text-[12.5px] text-ink/80">{t.lessonOf(index + 1, total)}</div>
           </div>
           {finished ? <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 text-emerald-700 text-[11.5px] font-semibold px-2.5 py-1"><Check size={12} /> {t.done}</span> : null}
         </div>
-        <div className="h-1 bg-neutral-100"><div className="h-full bg-neutral-900 transition-all duration-500" style={{ width: `${(at / steps) * 100}%` }} /></div>
+        <div className="h-1 bg-brand-50"><div className="h-full bg-brand-600 transition-all duration-500" style={{ width: `${(at / steps) * 100}%` }} /></div>
       </header>
 
       <div className="flex-1 overflow-y-auto">
         <div className="max-w-xl mx-auto px-5 py-7">
           {stage === 'read' ? <>
-            <div className="flex items-center gap-2 text-[12px] text-neutral-500 font-medium">
+            <div className="flex items-center gap-2 text-[12px] text-muted font-medium">
               <span className="inline-flex items-center gap-1"><Clock size={13} /> {minutes(item, lang)} {t.min}</span>
               {qs.length ? <span>· {qs.length} {qs.length === 1 ? (lang === 'es' ? 'pregunta' : 'question') : (lang === 'es' ? 'preguntas' : 'questions')}</span> : null}
             </div>
-            <h1 className="text-[30px] leading-[1.15] font-semibold text-neutral-900 mt-2" style={serif}>{tx(item.title, lang)}</h1>
-            {tx(item.summary, lang) ? <p className="text-[16px] text-neutral-600 mt-2.5 leading-relaxed">{tx(item.summary, lang)}</p> : null}
-            <div className="h-px bg-neutral-200 my-6" />
+            <h1 className="text-[30px] leading-[1.15] font-semibold text-ink mt-2" style={serif}>{tx(item.title, lang)}</h1>
+            {tx(item.summary, lang) ? <p className="text-[16px] text-ink/70 mt-2.5 leading-relaxed">{tx(item.summary, lang)}</p> : null}
+            <div className="h-px bg-brand-100 my-6" />
             {item.kind === 'video' && (url || !body) ? (
               <div className="rounded-2xl overflow-hidden bg-black mb-7">
                 {url ? (external
@@ -178,14 +181,14 @@ function Player({ item, index, total, moduleTitle, data, lang, canAct, act, onCh
           </> : null}
 
           {stage === 'quiz' && q ? <>
-            <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-neutral-500">{t.q(qi + 1, qs.length)}</div>
-            <h2 className="text-[24px] leading-snug font-semibold text-neutral-900 mt-2 mb-6" style={serif}>{tx(q.q, lang)}</h2>
+            <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">{t.q(qi + 1, qs.length)}</div>
+            <h2 className="text-[24px] leading-snug font-semibold text-ink mt-2 mb-6" style={serif}>{tx(q.q, lang)}</h2>
             <div className="space-y-2.5">
               {opts.map((o, oi) => {
                 const on = answers[qi] === oi
                 return (
-                  <button key={oi} type="button" onClick={() => { const a = answers.slice(); a[qi] = oi; setAnswers(a) }} className={`w-full text-left rounded-2xl border-2 px-4 py-4 text-[16px] leading-snug flex items-center gap-3 transition ${on ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-neutral-200 bg-white text-neutral-900 hover:border-neutral-400'}`}>
-                    <span className={`shrink-0 w-7 h-7 rounded-full inline-flex items-center justify-center text-[13px] font-bold ${on ? 'bg-white text-neutral-900' : 'bg-neutral-100 text-neutral-600'}`}>{String.fromCharCode(65 + oi)}</span>
+                  <button key={oi} type="button" onClick={() => { const a = answers.slice(); a[qi] = oi; setAnswers(a) }} className={`w-full text-left rounded-2xl border-2 px-4 py-4 text-[16px] leading-snug flex items-center gap-3 transition ${on ? 'border-brand-600 bg-brand-600 text-white' : 'border-line bg-white text-ink hover:border-brand-300'}`}>
+                    <span className={`shrink-0 w-7 h-7 rounded-full inline-flex items-center justify-center text-[13px] font-bold ${on ? 'bg-white text-ink' : 'bg-brand-50 text-ink/70'}`}>{String.fromCharCode(65 + oi)}</span>
                     <span>{o}</span>
                   </button>
                 )
@@ -196,22 +199,22 @@ function Player({ item, index, total, moduleTitle, data, lang, canAct, act, onCh
           {stage === 'pass' ? (
             <div className="text-center py-10">
               <span className="inline-flex w-20 h-20 rounded-full bg-emerald-600 text-white items-center justify-center"><Award size={38} /></span>
-              <h2 className="text-[30px] font-semibold text-neutral-900 mt-5" style={serif}>{t.passTitle}</h2>
-              <p className="text-[16px] text-neutral-600 mt-2">{qs.length ? t.passSub : tx(item.title, lang)}</p>
+              <h2 className="text-[30px] font-semibold text-ink mt-5" style={serif}>{t.passTitle}</h2>
+              <p className="text-[16px] text-ink/70 mt-2">{qs.length ? t.passSub : tx(item.title, lang)}</p>
             </div>
           ) : null}
 
           {stage === 'fail' ? <>
-            <h2 className="text-[28px] font-semibold text-neutral-900" style={serif}>{t.failTitle}</h2>
-            <p className="text-[16px] text-neutral-600 mt-1.5 mb-6">{t.failSub(wrong.length, qs.length)}</p>
+            <h2 className="text-[28px] font-semibold text-ink" style={serif}>{t.failTitle}</h2>
+            <p className="text-[16px] text-ink/70 mt-1.5 mb-6">{t.failSub(wrong.length, qs.length)}</p>
             <div className="space-y-2.5">
               {qs.map((qq, i) => {
                 const bad = wrong.indexOf(i) >= 0
                 const oo = (lang === 'es' && qq.options.es) || qq.options.en
                 return (
                   <div key={i} className={`rounded-2xl border px-4 py-3 ${bad ? 'border-rose-200 bg-rose-50' : 'border-emerald-200 bg-emerald-50'}`}>
-                    <p className="text-[14.5px] font-semibold text-neutral-900 flex items-start gap-2">{bad ? <X size={16} className="text-rose-600 shrink-0 mt-0.5" /> : <Check size={16} className="text-emerald-600 shrink-0 mt-0.5" />}<span>{tx(qq.q, lang)}</span></p>
-                    <p className="text-[13px] text-neutral-600 mt-1 pl-6">{t.yourAnswer}: {oo[answers[i]] ?? '—'}</p>
+                    <p className="text-[14.5px] font-semibold text-ink flex items-start gap-2">{bad ? <X size={16} className="text-rose-600 shrink-0 mt-0.5" /> : <Check size={16} className="text-emerald-600 shrink-0 mt-0.5" />}<span>{tx(qq.q, lang)}</span></p>
+                    <p className="text-[13px] text-ink/70 mt-1 pl-6">{t.yourAnswer}: {oo[answers[i]] ?? '—'}</p>
                   </div>
                 )
               })}
@@ -223,7 +226,7 @@ function Player({ item, index, total, moduleTitle, data, lang, canAct, act, onCh
 
       {stage === 'read' ? (
         <Bar>
-          {!canAct ? <span className="flex-1 text-center text-[13px] text-neutral-500 py-3">{finished ? `${t.finished} ${day(item.assignment?.completedAt || item.quiz?.passedAt || null, lang)}` : t.managerOnly}</span>
+          {!canAct ? <span className="flex-1 text-center text-[13px] text-muted py-3">{finished ? `${t.finished} ${day(item.assignment?.completedAt || item.quiz?.passedAt || null, lang)}` : t.managerOnly}</span>
             : qs.length && !item.quiz?.passedAt ? <Primary onClick={startQuiz}>{t.toQuiz} <ChevronRight size={17} /></Primary>
             : !finished ? <Primary onClick={markDone} disabled={busy}>{busy ? <Loader2 size={16} className="animate-spin" /> : <Check size={17} />} {t.markDone}</Primary>
             : onNext ? <Primary onClick={onNext}>{t.nextLesson} <ChevronRight size={17} /></Primary>
@@ -278,18 +281,18 @@ export function CourseView({ data, lang, mode, act, onChanged }: { data: Profile
     const late = !!r.assignment?.dueOn && !fin && r.assignment.dueOn < data.today
     const current = nextUp?.row.id === r.id
     return (
-      <button type="button" onClick={() => setOpenId(r.id)} className={`w-full text-left flex items-center gap-3.5 px-4 py-3.5 transition hover:bg-neutral-50 ${current ? 'bg-neutral-50' : ''}`}>
-        <span className={`shrink-0 w-9 h-9 rounded-full inline-flex items-center justify-center text-[13px] font-semibold ${fin ? 'bg-emerald-600 text-white' : current ? 'bg-neutral-900 text-white' : 'bg-white border border-neutral-300 text-neutral-500'}`}>{fin ? <Check size={16} /> : n}</span>
+      <button type="button" onClick={() => setOpenId(r.id)} className={`w-full text-left flex items-center gap-3.5 px-4 py-3.5 transition hover:bg-app ${current ? 'bg-app' : ''}`}>
+        <span className={`shrink-0 w-9 h-9 rounded-full inline-flex items-center justify-center text-[13px] font-semibold ${fin ? 'bg-emerald-600 text-white' : current ? 'bg-brand-600 text-white' : 'bg-white border border-ink/20 text-muted'}`}>{fin ? <Check size={16} /> : n}</span>
         <span className="flex-1 min-w-0">
-          <span className={`block text-[15px] font-semibold leading-snug ${fin ? 'text-neutral-500' : 'text-neutral-900'}`}>{tx(r.title, lang)}</span>
-          <span className="flex items-center gap-1.5 flex-wrap text-[12px] text-neutral-500 mt-0.5">
+          <span className={`block text-[15px] font-semibold leading-snug ${fin ? 'text-muted' : 'text-ink'}`}>{tx(r.title, lang)}</span>
+          <span className="flex items-center gap-1.5 flex-wrap text-[12px] text-muted mt-0.5">
             <span className="inline-flex items-center gap-1">{r.kind === 'video' && (r.url.en || r.url.es) ? <Play size={11} /> : <FileText size={11} />}{minutes(r, lang)} {t.min}</span>
             {r.quiz ? <span>· {t.quiz}{r.quiz.passedAt ? ' ✓' : ''}</span> : null}
-            {r.assignment?.reason === 'retraining' && !fin ? <span className="rounded-full bg-amber-100 text-amber-800 font-semibold px-1.5">{t.redo}</span> : null}
-            {fin ? <span>· {day(r.assignment?.completedAt || r.quiz?.passedAt || null, lang)}</span> : late ? <span className="text-rose-600 font-semibold">· {t.late} {day(r.assignment!.dueOn, lang)}</span> : r.assignment?.dueOn ? <span>· {t.due} {day(r.assignment.dueOn, lang)}</span> : null}
+            {r.assignment?.reason === 'retraining' && !fin ? <span className="rounded-full bg-brand-50 text-brand-600 font-semibold px-1.5">{t.redo}</span> : null}
+            {fin ? <span>· {day(r.assignment?.completedAt || r.quiz?.passedAt || null, lang)}</span> : late ? <span className="text-brand-600 font-semibold">· {t.late} {day(r.assignment!.dueOn, lang)}</span> : r.assignment?.dueOn ? <span>· {t.due} {day(r.assignment.dueOn, lang)}</span> : null}
           </span>
         </span>
-        {current && canAct ? <span className="shrink-0 rounded-full bg-neutral-900 text-white text-[12px] font-semibold px-3 py-1.5">{doneN ? t.cont : t.start}</span> : <ChevronRight size={18} className="shrink-0 text-neutral-300" />}
+        {current && canAct ? <span className="shrink-0 rounded-full bg-brand-600 text-white text-[12px] font-semibold px-3 py-1.5">{doneN ? t.cont : t.start}</span> : <ChevronRight size={18} className="shrink-0 text-muted/50" />}
       </button>
     )
   }
@@ -298,7 +301,7 @@ export function CourseView({ data, lang, mode, act, onChanged }: { data: Profile
   return (
     <div className="mt-4">
       {/* the course bar */}
-      <div className="rounded-3xl bg-neutral-900 text-white px-5 py-5 flex items-center gap-4">
+      <div className="rounded-3xl bg-brand-600 text-white px-5 py-5 flex flex-wrap sm:flex-nowrap items-center gap-4">
         <span className="relative shrink-0"><Ring pct={total ? doneN / total : 0} /><span className="absolute inset-0 flex items-center justify-center text-[15px] font-semibold">{total ? Math.round(doneN / total * 100) : 0}%</span></span>
         <div className="min-w-0 flex-1">
           <div className="text-[10.5px] font-bold uppercase tracking-[0.16em] text-white/50">{t.course}</div>
@@ -310,30 +313,30 @@ export function CourseView({ data, lang, mode, act, onChanged }: { data: Profile
             <div className="text-[12.5px] text-white/60 mt-1">{total ? t.allDoneSub : ''}</div>
           </>}
         </div>
-        {nextUp && canAct ? <button type="button" onClick={() => setOpenId(nextUp.row.id)} className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white text-neutral-900 px-4 py-2.5 text-[13.5px] font-semibold">{doneN ? t.cont : t.start} <ChevronRight size={15} /></button> : null}
+        {nextUp && canAct ? <button type="button" onClick={() => setOpenId(nextUp.row.id)} className="w-full sm:w-auto shrink-0 inline-flex items-center justify-center gap-1 rounded-full bg-white text-brand-600 px-4 py-2.5 text-[13.5px] font-semibold">{doneN ? t.cont : t.start} <ChevronRight size={15} /></button> : null}
       </div>
 
       {/* the four apps */}
-      <section className="mt-5 rounded-3xl border border-neutral-200 bg-white overflow-hidden">
+      <section className="mt-5 rounded-3xl border border-line bg-white overflow-hidden">
         <div className="px-4 pt-4 pb-2 flex items-center gap-3">
-          <span className="w-9 h-9 rounded-full bg-neutral-100 inline-flex items-center justify-center text-neutral-700"><Smartphone size={17} /></span>
-          <div className="flex-1"><div className="text-[16px] font-semibold text-neutral-900" style={serif}>{t.apps(myApps.length)}</div><div className="text-[12px] text-neutral-500">{appsOn}/{myApps.length} · {t.appsSub}</div></div>
+          <span className="w-9 h-9 rounded-full bg-brand-50 inline-flex items-center justify-center text-ink/80"><Smartphone size={17} /></span>
+          <div className="flex-1"><div className="text-[16px] font-semibold text-ink">{t.apps(myApps.length)}</div><div className="text-[12px] text-muted">{appsOn}/{myApps.length} · {t.appsSub}</div></div>
         </div>
         <div className="grid grid-cols-2 gap-2 p-3 pt-1">
           {myApps.map(a => {
             const on = !!data.onboarding.apps[a.key]
             return (
-              <button key={a.key} type="button" disabled={!!busy || !data.migrated} onClick={() => run('app:' + a.key, { action: 'app', app: a.key, on: !on })} title={a.how[lang]} className={`text-left rounded-2xl border px-3 py-2.5 transition ${on ? 'border-emerald-200 bg-emerald-50' : 'border-neutral-200 bg-white hover:border-neutral-400'}`}>
-                <span className="flex items-center gap-2"><AppLogo app={a.key} size={28} /><span className="text-[14px] font-semibold text-neutral-900 flex-1 min-w-0 truncate">{a.label}</span><span className={`shrink-0 w-5 h-5 rounded-full inline-flex items-center justify-center ${on ? 'bg-emerald-600 text-white' : 'border border-neutral-300 text-transparent'}`}>{busy === 'app:' + a.key ? <Loader2 size={11} className="animate-spin text-neutral-500" /> : <Check size={12} />}</span></span>
-                <span className="block text-[11.5px] text-neutral-500 mt-1 leading-snug line-clamp-2">{a.how[lang]}</span>
+              <button key={a.key} type="button" disabled={!!busy || !data.migrated} onClick={() => run('app:' + a.key, { action: 'app', app: a.key, on: !on })} title={a.how[lang]} className={`text-left rounded-2xl border px-3 py-2.5 transition ${on ? 'border-emerald-200 bg-emerald-50' : 'border-line bg-white hover:border-brand-300'}`}>
+                <span className="flex items-center gap-1.5"><AppLogo app={a.key} size={24} /><span className="text-[13px] font-semibold text-ink flex-1 min-w-0 whitespace-nowrap">{a.label}</span><span className={`shrink-0 w-5 h-5 rounded-full inline-flex items-center justify-center ${on ? 'bg-emerald-600 text-white' : 'border border-ink/20 text-transparent'}`}>{busy === 'app:' + a.key ? <Loader2 size={11} className="animate-spin text-muted" /> : <Check size={12} />}</span></span>
+                <span className="block text-[11.5px] text-muted mt-1 leading-snug line-clamp-2">{a.how[lang]}</span>
               </button>
             )
           })}
         </div>
-        <button type="button" onClick={() => setGuide(true)} className="w-full border-t border-neutral-100 px-4 py-3 flex items-center gap-3 text-left hover:bg-neutral-50">
+        <button type="button" onClick={() => setGuide(true)} className="w-full border-t border-line/70 px-4 py-3 flex items-center gap-3 text-left hover:bg-app">
           <AppLogo app="lighthouse" size={28} />
-          <span className="flex-1 min-w-0"><span className="block text-[14px] font-semibold text-neutral-900">{lang === 'es' ? 'Guarda Lighthouse en tu teléfono' : 'Save Lighthouse to your phone'}</span><span className="block text-[12px] text-neutral-500">{lang === 'es' ? 'Paso a paso, iPhone y Android' : 'Step by step, iPhone and Android'}</span></span>
-          <ChevronRight size={18} className="text-neutral-300 shrink-0" />
+          <span className="flex-1 min-w-0"><span className="block text-[14px] font-semibold text-ink">{lang === 'es' ? 'Guarda Lighthouse en tu teléfono' : 'Save Lighthouse to your phone'}</span><span className="block text-[12px] text-muted">{lang === 'es' ? 'Paso a paso, iPhone y Android' : 'Step by step, iPhone and Android'}</span></span>
+          <ChevronRight size={18} className="text-muted/50 shrink-0" />
         </button>
       </section>
 
@@ -341,42 +344,42 @@ export function CourseView({ data, lang, mode, act, onChanged }: { data: Profile
       {mods.map((m, mi) => {
         const d = m.rows.filter(finishedRow).length, complete = d === m.rows.length
         return (
-          <section key={m.id} className="mt-4 rounded-3xl border border-neutral-200 bg-white overflow-hidden">
+          <section key={m.id} className="mt-4 rounded-3xl border border-line bg-white overflow-hidden">
             <div className="px-4 pt-4 pb-3 flex items-start gap-3">
               <div className="flex-1 min-w-0">
-                <div className="text-[10.5px] font-bold uppercase tracking-[0.16em] text-neutral-500">{t.module} {mi + 1}</div>
-                <div className="text-[19px] font-semibold text-neutral-900 leading-tight mt-0.5" style={serif}>{tx(m.title, lang)}</div>
-                {tx(m.summary, lang) ? <div className="text-[12.5px] text-neutral-500 mt-1 leading-snug">{tx(m.summary, lang)}</div> : null}
+                <div className="text-[10.5px] font-bold uppercase tracking-[0.16em] text-muted">{t.module} {mi + 1}</div>
+                <div className="text-[19px] font-semibold text-ink leading-tight mt-0.5" style={serif}>{tx(m.title, lang)}</div>
+                {tx(m.summary, lang) ? <div className="text-[12.5px] text-muted mt-1 leading-snug">{tx(m.summary, lang)}</div> : null}
               </div>
-              <span className={`shrink-0 rounded-full text-[11.5px] font-semibold px-2.5 py-1 ${complete ? 'bg-emerald-50 text-emerald-700' : 'bg-neutral-100 text-neutral-600'}`}>{complete ? <span className="inline-flex items-center gap-1"><Check size={12} /> {t.done}</span> : `${d}/${m.rows.length}`}</span>
+              <span className={`shrink-0 rounded-full text-[11.5px] font-semibold px-2.5 py-1 ${complete ? 'bg-emerald-50 text-emerald-700' : 'bg-brand-50 text-ink/70'}`}>{complete ? <span className="inline-flex items-center gap-1"><Check size={12} /> {t.done}</span> : `${d}/${m.rows.length}`}</span>
             </div>
-            <div className="divide-y divide-neutral-100 border-t border-neutral-100">{m.rows.map(r => <Row key={r.id} r={r} n={++counter} />)}</div>
+            <div className="divide-y divide-line/70 border-t border-line/70">{m.rows.map(r => <Row key={r.id} r={r} n={++counter} />)}</div>
           </section>
         )
       })}
       {loose.length ? (
-        <section className="mt-4 rounded-3xl border border-neutral-200 bg-white overflow-hidden">
-          <div className="px-4 pt-4 pb-3 text-[19px] font-semibold text-neutral-900" style={serif}>{t.other}</div>
-          <div className="divide-y divide-neutral-100 border-t border-neutral-100">{loose.map(r => <Row key={r.id} r={r} n={++counter} />)}</div>
+        <section className="mt-4 rounded-3xl border border-line bg-white overflow-hidden">
+          <div className="px-4 pt-4 pb-3 text-[19px] font-semibold text-ink" style={serif}>{t.other}</div>
+          <div className="divide-y divide-line/70 border-t border-line/70">{loose.map(r => <Row key={r.id} r={r} n={++counter} />)}</div>
         </section>
       ) : null}
 
       {/* the sign-off */}
-      <section className="mt-4 rounded-3xl border border-neutral-200 bg-white px-4 py-4">
+      <section className="mt-4 rounded-3xl border border-line bg-white px-4 py-4">
         <div className="flex items-center gap-3">
-          <span className={`w-9 h-9 rounded-full inline-flex items-center justify-center ${data.onboarding.ack ? 'bg-emerald-600 text-white' : 'bg-neutral-100 text-neutral-700'}`}>{data.onboarding.ack ? <Check size={17} /> : <PenLine size={16} />}</span>
-          <div className="flex-1 min-w-0"><div className="text-[16px] font-semibold text-neutral-900" style={serif}>{t.sign}</div>
-            {data.onboarding.ack ? <div className="text-[12.5px] text-neutral-500">{t.signed}: <b className="text-neutral-800">{data.onboarding.ack.name}</b> · {day(data.onboarding.ack.at, lang)}</div> : null}</div>
+          <span className={`w-9 h-9 rounded-full inline-flex items-center justify-center ${data.onboarding.ack ? 'bg-emerald-600 text-white' : 'bg-brand-50 text-ink/80'}`}>{data.onboarding.ack ? <Check size={17} /> : <PenLine size={16} />}</span>
+          <div className="flex-1 min-w-0"><div className="text-[16px] font-semibold text-ink">{t.sign}</div>
+            {data.onboarding.ack ? <div className="text-[12.5px] text-muted">{t.signed}: <b className="text-ink">{data.onboarding.ack.name}</b> · {day(data.onboarding.ack.at, lang)}</div> : null}</div>
         </div>
         {!data.onboarding.ack ? (canAct && data.migrated ? (
-          nextUp ? <p className="mt-3 text-[13px] text-neutral-500 flex items-center gap-2"><Lock size={13} /> {t.signLocked}</p> : (
+          nextUp ? <p className="mt-3 text-[13px] text-muted flex items-center gap-2"><Lock size={13} /> {t.signLocked}</p> : (
             <div className="mt-3 space-y-2.5">
-              <p className="text-[14px] text-neutral-700 leading-relaxed">{t.signIntro}</p>
-              <input value={name} onChange={e => setName(e.target.value)} placeholder={t.typeName} autoComplete="name" className="w-full rounded-2xl border border-neutral-300 px-4 py-3 text-[16px]" style={serif} />
-              <button type="button" disabled={!!busy || name.trim().split(/\s+/).length < 2} onClick={() => run('sign', { action: 'sign', name })} className="w-full rounded-2xl bg-neutral-900 text-white py-3.5 text-[15px] font-semibold disabled:opacity-40 inline-flex items-center justify-center gap-2">{busy === 'sign' ? <Loader2 size={15} className="animate-spin" /> : <PenLine size={15} />} {t.signBtn}</button>
+              <p className="text-[14px] text-ink/80 leading-relaxed">{t.signIntro}</p>
+              <input value={name} onChange={e => setName(e.target.value)} placeholder={t.typeName} autoComplete="name" className="w-full rounded-2xl border border-ink/20 px-4 py-3 text-[16px]" />
+              <button type="button" disabled={!!busy || name.trim().split(/\s+/).length < 2} onClick={() => run('sign', { action: 'sign', name })} className="w-full rounded-2xl bg-brand-600 text-white py-3.5 text-[15px] font-semibold disabled:opacity-40 inline-flex items-center justify-center gap-2">{busy === 'sign' ? <Loader2 size={15} className="animate-spin" /> : <PenLine size={15} />} {t.signBtn}</button>
             </div>
           )
-        ) : <p className="mt-2 text-[13px] text-neutral-500 flex items-center gap-2"><Circle size={12} /> {canAct ? '' : t.managerOnly}</p>) : null}
+        ) : <p className="mt-2 text-[13px] text-muted flex items-center gap-2"><Circle size={12} /> {canAct ? '' : t.managerOnly}</p>) : null}
       </section>
       {err ? <p className="text-[13px] text-rose-600 mt-3 px-1">{err}</p> : null}
 
