@@ -158,8 +158,9 @@ export const DESKS: Desk[] = [
       { to: '/glitches', label: 'Glitches', hint: 'Guest-reported problems: fix, refund advice, vendor, history and patterns', match: ['/refunds'] },
       { to: '/cs-review', label: 'CS review', hint: 'Claims and glitches waiting on Customer Service, and its Flags and Denies to override or act on' },
       { to: '/claims', label: 'Claims', hint: 'Damage claims with the filing countdown per channel' },
-      // OFF THE SIDEBAR 2026-12-07 (same read: no opens by anyone in 14 days). Still in Jump and at its link.
-      { to: '/lost-found', label: 'Lost & Found', hint: 'Items found in units, read from the lost-and-found Slack channel: attach the stay, contact the guest, ship or close', jump: true },
+      // BACK ON THE SIDEBAR (Jon, 2026-12-16: "Also ensure the Lost and Found tab is in the panel"). It went to Jump
+      // only on 2026-12-07; it is a Guests row again, for everyone (lib/features EVERYONE_EDIT_PAGES).
+      { to: '/lost-found', label: 'Lost & Found', hint: 'Items found in units, read from the lost-and-found Slack channel: attach the stay, contact the guest, ship (address lookup, shipping estimate) or close' },
       { to: '/reviews', label: 'Reviews', hint: 'Reply, see failing units and buildings, and the jobs feedback created' },
       // Parking (Jon, 2026-10-26): the lots we sell and enforce ourselves — Eden first.
       { to: '/lots', label: 'Parking', hint: 'Our lots: the calendar of spots, who is parked where, the staff link, and the cars that should not be there' },

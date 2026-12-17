@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { requireLevel } from '@/lib/access'
 import { pageRows } from '@/lib/db-page'
-import { rangeFor, priorRange, glitchKpis, claimKpis, reviewKpis, reviewSkip, callKpis, type ReviewRow } from '@/lib/board-kpis-rules'
+import { rangeFor, priorRange, glitchKpis, claimKpis, reviewKpis, reviewSkip, callKpis, lostFoundKpis, type ReviewRow } from '@/lib/board-kpis-rules'
 import { answerSeconds } from '@/lib/bulletin-live'
 import { callLogRows, isCompleted } from '@/lib/call-desk'
 
@@ -13,9 +13,9 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 30
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
-const BOARDS = ['glitches', 'claims', 'reviews', 'calls'] as const
+const BOARDS = ['glitches', 'claims', 'reviews', 'calls', 'lost_found'] as const
 // The desk each board's numbers belong to (the gate). The Calls desk is the 'welcome-calls' feature.
-const FEATURE: Record<string, string> = { calls: 'welcome-calls' }
+const FEATURE: Record<string, string> = { calls: 'welcome-calls', lost_found: 'lost-found' }
 const etYmd = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(iso))
 
 export async function GET(req: NextRequest) {
@@ -57,6 +57,11 @@ export async function GET(req: NextRequest) {
       }
       const [w, p] = await Promise.all([tally('welcome').catch(() => null), tally('post_checkout').catch(() => null)])
       return NextResponse.json({ ok: true, board, range, prior, kpis: callKpis(calls, range, w, p) })
+    }
+    if (board === 'lost_found') {
+      // Every item (the table is small): "held over 30 days" needs the old open ones too. Counts and the shipping total only.
+      const { rows } = await pageRows<any>((a, b) => db.from('lost_found_items').select('created_at,found_date,contacted_at,sent_at,status,resolved_at,paid_at,shipping_paid,shipping_cost').order('created_at').range(a, b), 12)
+      return NextResponse.json({ ok: true, board, range, prior, kpis: lostFoundKpis(rows, range, new Date().toISOString()) })
     }
     const sinceRv = new Date(Math.min(Date.parse(prior.from), Date.now() - 31 * 864e5)).toISOString()
     const { rows } = await pageRows<any>((a, b) => db.from('guesty_reviews').select('channel,rating,has_reply,removed_at,exclude_reason,at:raw->>createdAtGuesty,replies:raw->reviewReplies')
