@@ -106,7 +106,8 @@ const inp = 'text-[16px] sm:text-[12.5px] border border-line rounded-lg px-2.5 p
 const btn = 'inline-flex items-center justify-center gap-1.5 min-h-[36px] text-[12.5px] font-semibold rounded-lg px-3 py-1.5 border border-line bg-white text-ink hover:bg-slate-50 disabled:opacity-50'
 const btnP = 'inline-flex items-center justify-center gap-1.5 min-h-[36px] text-[12.5px] font-semibold rounded-lg px-3 py-1.5 bg-brand-700 text-white hover:bg-brand-800 disabled:opacity-50'
 const tool = 'shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-lg border border-line bg-white text-muted hover:text-ink hover:bg-slate-50 disabled:opacity-40'
-const cap = 'text-[10.5px] uppercase tracking-wide text-muted font-semibold'
+// Field labels in an open row: sentence case, 13/600 slate, same as the KPI labels (Mia 12-17).
+const cap = 'text-[13px] font-semibold text-slate-600'
 
 // ── uploads: shrink on the phone, say so when one fails ─────────────────────────────────────────
 // A phone photo is 3–12 MB; sent as-is it was refused ("Image too large") and the failure was
@@ -499,8 +500,8 @@ function ItemRow({ i, today, holdDays, patch, focus, dup, listings, onErr, onDel
       name={i.item}
       meta={<>{unitLabel(i.unit)} · found {fmtShort(i.found_date)}{i.guest_name ? ' · ' + i.guest_name : ''}</>}
       tags={<>
-        <Tag tone={open ? (sm.group === 'ship' ? 'roseLine' : 'outline') : 'slate'}>{open ? sm.label : (STATUS[i.status] || 'Closed')}</Tag>
-        {waited != null && waited >= 1 && <Tag tone={sm.group === 'ship' ? 'roseLine' : 'outline'} title={sk === 'awaiting_pay' ? 'When the guest was asked to pay' : sk === 'waiting_guest' ? 'When the guest was contacted' : 'When the guest paid'}>{sk === 'awaiting_pay' ? (waited >= QUOTE_CHASE_DAYS ? 'chase · asked ' : 'asked ') : sk === 'waiting_guest' ? 'told ' : 'paid '}{ago(waited)}</Tag>}
+        <Tag tone={open ? (sm.group === 'ship' ? 'roseLine' : 'outline') : 'slate'}>{open ? (sm.group === 'ship' && waited != null && waited >= 1 ? sm.label.replace(/^Paid/, 'Paid ' + ago(waited)) : sm.label) : (STATUS[i.status] || 'Closed')}</Tag>
+        {waited != null && waited >= 1 && sm.group !== 'ship' && <Tag tone="outline" title={sk === 'awaiting_pay' ? 'When the guest was asked to pay' : sk === 'waiting_guest' ? 'When the guest was contacted' : 'When the guest paid'}>{sk === 'awaiting_pay' ? (waited >= QUOTE_CHASE_DAYS ? 'chase · asked ' : 'asked ') : sk === 'waiting_guest' ? 'told ' : 'paid '}{ago(waited)}</Tag>}
         {open && onClock && holdLeft <= 7 && <Tag tone="amber" title={'Not collected or requested within ' + holdDays + ' days of the find or the last contact → ' + (valuable ? 'needs a decision (valuables are never discarded automatically)' : 'closed as Discarded')}>{holdLeft <= 0 ? 'hold ended' : 'hold ends in ' + holdLeft + 'd'}</Tag>}
         {open && !onClock && age > holdDays && sm.group !== 'ship' && sm.group !== 'shipped' && <Tag title="The guest asked for it, so it is never tossed — but it has been a while">found {age}d ago</Tag>}
         <StepChips i={i} compact />
@@ -654,7 +655,7 @@ function InlineField({ label, value, onSave, placeholder, inputMode }: { label: 
   useEffect(() => { setV(value || '') }, [value])
   return (
     <label className="block">
-      <span className="text-[10.5px] uppercase tracking-wide text-muted">{label}</span>
+      <span className="text-[13px] font-semibold text-slate-600">{label}</span>
       <input value={v} inputMode={inputMode} onChange={e => setV(e.target.value)} onBlur={() => { if (v !== (value || '')) onSave(v) }} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} placeholder={placeholder} className={inp} />
     </label>
   )
@@ -813,11 +814,11 @@ function NewItemForm({ listings, existing, onDone, onErr }: { listings: Listing[
 
       {more ? (
         <div className="grid sm:grid-cols-2 gap-2">
-          <label className="block"><span className="text-[10.5px] uppercase tracking-wide text-muted">Where in the unit</span><input value={f.foundWhere} onChange={e => set('foundWhere', e.target.value)} placeholder="Closet shelf" className={inp} /></label>
-          <label className="block"><span className="text-[10.5px] uppercase tracking-wide text-muted">Kept at</span><input value={f.storageLocation} onChange={e => set('storageLocation', e.target.value)} placeholder="Broward office, bin 3" className={inp} /></label>
-          <label className="block"><span className="text-[10.5px] uppercase tracking-wide text-muted">Found by</span><input value={f.foundBy} onChange={e => set('foundBy', e.target.value)} placeholder="Cleaner / inspector" className={inp} /></label>
-          <label className="block"><span className="text-[10.5px] uppercase tracking-wide text-muted">Found on</span><input type="date" value={f.foundDate} max={todayISO()} onChange={e => set('foundDate', e.target.value || todayISO())} className={inp} /></label>
-          <label className="block sm:col-span-2"><span className="text-[10.5px] uppercase tracking-wide text-muted">Details</span><input value={f.description} onChange={e => set('description', e.target.value)} placeholder="Anything that identifies it" className={inp} /></label>
+          <label className="block"><span className="text-[13px] font-semibold text-slate-600">Where in the unit</span><input value={f.foundWhere} onChange={e => set('foundWhere', e.target.value)} placeholder="Closet shelf" className={inp} /></label>
+          <label className="block"><span className="text-[13px] font-semibold text-slate-600">Kept at</span><input value={f.storageLocation} onChange={e => set('storageLocation', e.target.value)} placeholder="Broward office, bin 3" className={inp} /></label>
+          <label className="block"><span className="text-[13px] font-semibold text-slate-600">Found by</span><input value={f.foundBy} onChange={e => set('foundBy', e.target.value)} placeholder="Cleaner / inspector" className={inp} /></label>
+          <label className="block"><span className="text-[13px] font-semibold text-slate-600">Found on</span><input type="date" value={f.foundDate} max={todayISO()} onChange={e => set('foundDate', e.target.value || todayISO())} className={inp} /></label>
+          <label className="block sm:col-span-2"><span className="text-[13px] font-semibold text-slate-600">Details</span><input value={f.description} onChange={e => set('description', e.target.value)} placeholder="Anything that identifies it" className={inp} /></label>
         </div>
       ) : <button onClick={() => setMore(true)} className="text-[12.5px] text-brand-700 font-semibold underline py-1">Add where it was, where it is kept, who found it (optional)</button>}
 
@@ -908,7 +909,7 @@ function ShipPay({ i, run, busy, onErr }: { i: Item; run: (body: any) => Promise
       {!i.shipping_paid && !closed && !shipped && <ShipEstimate i={i} run={run} busy={busy} canSetMarkup={canMarkup} />}
       <div className="grid grid-cols-2 gap-1.5">
         {i.shipping_paid
-          ? <div><span className="text-[10.5px] uppercase tracking-wide text-muted">Shipping cost</span><div className="py-1.5 font-semibold">{cost != null ? fmt$(cost) : 'not recorded'}</div></div>
+          ? <div><span className="text-[13px] font-semibold text-slate-600">Shipping cost</span><div className="py-1.5 font-semibold">{cost != null ? fmt$(cost) : 'not recorded'}</div></div>
           : <InlineField label="Shipping cost $ (from USPS)" inputMode="decimal" value={cost != null ? String(cost) : ''} onSave={v => run({ shippingCost: v })} placeholder="18.50" />}
         <InlineField label="Carrier" value={i.shipping_carrier} onSave={v => run({ shippingCarrier: v })} placeholder="USPS" />
       </div>
@@ -965,7 +966,7 @@ function ShipPay({ i, run, busy, onErr }: { i: Item; run: (body: any) => Promise
       {/* RECEIPTS (Jon, 2026-11-05: "can we also have receipt attached") — the payment confirmation
           and the postage receipt, photos or PDFs, kept on the item. */}
       <div className="flex items-center gap-2 flex-wrap text-[12.5px]">
-        <span className="text-[10.5px] uppercase tracking-wide text-muted">Receipts</span>
+        <span className="text-[13px] font-semibold text-slate-600">Receipts</span>
         {(i.receipts || []).map((p, k) => <a key={p} href={photoSrc(p)} target="_blank" rel="noreferrer" className="text-brand-700 hover:underline inline-flex items-center gap-0.5 py-1">{/\.pdf$/i.test(p) ? 'PDF' : 'Receipt'} {k + 1} <ExternalLink size={10} /></a>)}
         <FilePick label="Attach receipt" icon={<Plus size={13} />} accept="image/*,application/pdf" max={4} itemId={i.id} prefix="receipt_" onErr={onErr} onAdded={paths => run({ addReceipts: paths })} />
       </div>

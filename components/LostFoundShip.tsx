@@ -31,7 +31,7 @@ type Run = (body: any) => Promise<void>
 const inp = 'text-[16px] sm:text-[12.5px] border border-line rounded-lg px-2.5 py-2 sm:py-1.5 bg-white w-full focus:outline-none focus:ring-2 focus:ring-brand-200'
 const btn = 'inline-flex items-center justify-center gap-1.5 min-h-[36px] text-[12.5px] font-semibold rounded-lg px-3 py-1.5 border border-line bg-white text-ink hover:bg-slate-50 disabled:opacity-50'
 const btnP = 'inline-flex items-center justify-center gap-1.5 min-h-[36px] text-[12.5px] font-semibold rounded-lg px-3 py-1.5 bg-brand-700 text-white hover:bg-brand-800 disabled:opacity-50'
-const lab = 'text-[10.5px] uppercase tracking-wide text-muted'
+const lab = 'text-[13px] font-semibold text-slate-600'
 const fmt$ = (n: number) => '$' + n.toFixed(2)
 
 export function ShipToEditor({ i, run, busy }: { i: ShipItem; run: Run; busy: boolean }) {
