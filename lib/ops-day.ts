@@ -8,7 +8,7 @@
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { unstable_cache } from 'next/cache'
 import { DAY_TAG, bustDay, freshEnough } from '@/lib/bust'
-import { marketOf, MARKETS } from '@/lib/segments'
+import { marketOf, MARKETS, unitLabel } from '@/lib/segments'
 import { getOpsPresets } from '@/lib/app-settings'
 import { vendorRegex, untrackedRegex, noBreezewayRegex } from '@/lib/ops-presets'
 import { isLiveStay } from '@/lib/stay-status'
@@ -182,7 +182,8 @@ async function buildOpsDayFresh(dateParam: string | null) {
     const lat = Number(l.lat), lng = Number(l.lng)
     const geo = geoOf(l, name)
     const alsoGeo = isVendor && !geoHasOwnUnits.has(geo)   // only to keep an empty tab alive
-    lmap[String(l.id)] = { name, market: isVendor ? VENDOR_MARKET : geo, market2: alsoGeo ? geo : null, active: str(l.status).trim().toLowerCase() === 'active', city: l.city2 || l.address_city || null, address: l.address_full || null, bedrooms: l.bedrooms != null ? Number(l.bedrooms) : null, building: str(l.building) || null, lat: Number.isFinite(lat) ? lat : null, lng: Number.isFinite(lng) ? lng : null, checkInTime: fmt12(l.checkIn), checkOutTime: fmt12(l.checkOut) }
+    // Building first on every Today/ops row (Jon, 2026-12-17: "Arya 906", never a bare number).
+    lmap[String(l.id)] = { name: unitLabel(name, str(l.building)), market: isVendor ? VENDOR_MARKET : geo, market2: alsoGeo ? geo : null, active: str(l.status).trim().toLowerCase() === 'active', city: l.city2 || l.address_city || null, address: l.address_full || null, bedrooms: l.bedrooms != null ? Number(l.bedrooms) : null, building: str(l.building) || null, lat: Number.isFinite(lat) ? lat : null, lng: Number.isFinite(lng) ? lng : null, checkInTime: fmt12(l.checkIn), checkOutTime: fmt12(l.checkOut) }
   }
   // same-day turns + who is leaving, for unit context
   const outToday: Record<string, string> = {}
