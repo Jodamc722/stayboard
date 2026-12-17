@@ -33,6 +33,9 @@ import { auditCodes } from './code-integrity'
 import { visionCoverage } from './vision'
 import { crewScorecard } from './accountability'
 import { expectedCronPaths } from './automations'
+import { cronFailures } from './cron-failures'
+import { automationWriteFindings, AW_WINDOW_H } from './automation-writes'
+import { getAgentSettings } from './agent-mode'
 import { readSnapshot } from '@/lib/channel-health'
 import { channelFindings } from '@/lib/channel-check'
 import { awaitingSet, slaDueAt, SLA_RULE_TEXT } from '@/lib/response-times'
@@ -559,9 +562,56 @@ async function auditEveLoops(c: Row): Promise<AuditFinding[]> {
 // THE RUNNER
 // =================================================================================================
 
+// CRON FAILURES (restart plan, Jon 2026-12-17): the red part of Dana's and Vic's daily checks. Rules: lib/eve/cron-failures.
+async function auditCronFailures(c: Row): Promise<AuditFinding[]> {
+  const since = new Date(Date.now() - 26 * 3600_000).toISOString()
+  const r: any = await c.db.from('automation_runs').select('name,ok,ran_at,error').gte('ran_at', since).order('ran_at', { ascending: false }).limit(5000)
+  if (r?.error) throw new Error('automation_runs: ' + String(r.error.message || r.error).slice(0, 120))
+  return cronFailures((r?.data || []) as any[]).map(f => ({
+    id: f.id, area: 'pipeline', severity: f.severity, count: f.fails,
+    title: f.severity === 'critical' ? `Job "${f.name}" failed on its last run` : `Job "${f.name}" failed ${f.fails} times in a day`,
+    detail: `${f.fails} of ${f.runs} runs failed in the last 26 hours.` + (f.lastError ? ` Last error: ${f.lastError}` : ''),
+    fix: f.severity === 'critical' ? 'Read the error on the Automations page and run the job once by hand; if it fails the same way, it goes to the Builder.' : 'Usually a timeout or a rate limit; if it is still here tomorrow, it goes to the Builder.',
+    evidence: { name: f.name, fails: f.fails, runs: f.runs, lastAt: f.lastAt },
+  }))
+}
+
+async function auditAutomationWrites(c: Row): Promise<AuditFinding[]> {
+  // Vic 12-17 (review of PR 437): watch what the automations WRITE. Rules + tests in ./automation-writes.
+  const since = new Date(Date.now() - AW_WINDOW_H * 3600_000).toISOString()
+  const need = (label: string, r: any) => { if (r?.error) throw new Error(label + ': ' + String(r.error.message || r.error).slice(0, 120)); return (r?.data || []) as any[] }
+  const [ops, listings, intake, emails, outbox, eveLog, creates, settings] = await Promise.all([
+    c.db.from('agent_ops').select('id,op,args,dry,status,requested_by,approved_by,result,created_at').gte('created_at', since).limit(2000),
+    c.db.from('guesty_listings').select('id,c:raw->>createdAt,s:raw->>sourceOfCreation').gte('raw->>createdAt', since).limit(500),
+    c.db.from('unit_intake').select('listing_id').not('listing_id', 'is', null).limit(2000),
+    c.db.from('email_log').select('source,to_emails,cc_emails,subject,ok,sent_at').gte('sent_at', since).limit(3000),
+    c.db.from('slack_outbox').select('id,status,created_at').gte('created_at', since).limit(3000),
+    c.db.from('eve_agent_log').select('id,action,rung,allowed,at').gte('at', since).eq('allowed', true).limit(3000),
+    c.db.from('agent_ops').select('id,op,args,dry,status,requested_by,approved_by,result,created_at').eq('op', 'guesty_listing_create').eq('dry', false).limit(500),
+    getAgentSettings().catch(() => null),
+  ])
+  const opRows = need('agent_ops', ops), createRows = need('agent_ops create', creates)
+  return automationWriteFindings({
+    now: new Date(),
+    ops: [...opRows, ...createRows.filter((o: any) => !opRows.some((p: any) => p.id === o.id))],
+    listings: need('guesty_listings', listings).map((l: any) => ({ id: l.id, createdAt: l.c, source: l.s })),
+    intakeListingIds: need('unit_intake', intake).map((r: any) => String(r.listing_id)),
+    emails: need('email_log', emails),
+    outbox: need('slack_outbox', outbox),
+    eveLog: need('eve_agent_log', eveLog),
+    rungs: ((settings as any)?.rungs || {}) as Record<string, number>,
+  }).map(f => ({
+    id: 'aw_' + f.id, area: 'eve' as Area, severity: f.severity, count: f.count, title: f.title, detail: f.detail,
+    fix: f.severity === 'critical' ? 'Vic checks the rows named in the evidence today; the Builder fixes the job that wrote them.' : 'Vic reviews it at the next audit; fix the job if it repeats.',
+    evidence: f.evidence,
+  }))
+}
+
 export const CHECKS: { key: string; run: (c: Row) => Promise<AuditFinding[]> }[] = [
   { key: 'feeds', run: auditFeeds },
   { key: 'crons', run: async () => auditCrons() },
+  { key: 'cron_failures', run: auditCronFailures },
+  { key: 'automation_writes', run: auditAutomationWrites },
   { key: 'sentiment_backlog', run: auditSentimentBacklog },
   { key: 'metric_gaps', run: auditMetricGaps },
   { key: 'awaiting_reply', run: auditAwaitingReply },
