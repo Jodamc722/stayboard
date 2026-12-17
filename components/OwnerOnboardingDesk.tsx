@@ -1230,7 +1230,10 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
             <ol className="space-y-2">{OO_STEPS.map(s => { const st = rec.steps.find((x: Any) => x.key === s.key) || { status: 'todo' }; return (
               <li key={s.key} className="flex items-start gap-3">
                 <span className={'mt-0.5 w-5 h-5 rounded-full grid place-items-center shrink-0 ' + (st.status === 'done' ? 'bg-emerald-600 text-white' : st.status === 'doing' ? 'bg-[#8C6D3A] text-white' : 'border-2 border-line')}>{st.status === 'done' ? <Check size={11} /> : null}</span>
-                <div className="min-w-0 flex-1"><p className="text-[13.5px] font-semibold text-ink">{s.label}</p><p className="text-[12px] text-muted">{s.team}{st.date ? ' · ' + st.date : ''}</p></div>
+                <div className="min-w-0 flex-1"><p className="text-[13.5px] font-semibold text-ink">{s.label}</p><p className="text-[12px] text-muted">{s.team}{st.date ? ' · ' + st.date : ''}</p>
+                  {s.key === 'guesty' && Array.isArray(rec.guestySkeletons) ? rec.guestySkeletons.map((k: Any) => (
+                    <p key={k.listingId} className="mt-1 text-[12px] text-ink"><span className="inline-block rounded-md border border-line bg-brand-50 text-brand-700 px-1.5 py-px mr-1.5 text-[11px] font-semibold">Skeleton</span>
+                      Lighthouse created {k.nickname || 'a listing'} in Guesty on {new Date(k.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })}. It is unlisted with the calendar closed until the team finishes it.</p>)) : null}</div>
                 <select value={st.status} onChange={e => setStep(s.key, e.target.value as OOStepStatus)} className="oo-noprint rounded-lg border border-line px-2 py-1 text-[12px]"><option value="todo">To do</option><option value="doing">In progress</option><option value="done">Done</option></select>
               </li>) })}</ol>
           </section>

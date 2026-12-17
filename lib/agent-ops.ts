@@ -32,6 +32,7 @@ import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { getSetting } from '@/lib/app-settings'
 import { parseRefs, isDoneStatus, applyDoneCheck, type SlackRef, type RefState } from '@/lib/slack-done-check'
+import { markGuestySkeleton } from '@/lib/owner-onboard'
 
 type Outcome = { status: 'done' | 'failed' | 'unknown' | 'refused'; result: Record<string, any> }
 
@@ -614,10 +615,14 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     if (row.dry) return { status: 'done', result: { dry: true, unit: a.unit, nickname: l.nickname, was: m.was || null } }
     // Pull the listing into the mirror now so the record's links resolve without waiting for the catalog sync.
     await db.from('guesty_listings').upsert([mapListing(l)], { onConflict: 'id' })
+    // A listing Lighthouse created itself is a skeleton: mark it on the record (Jon 12-17).
+    const { data: made } = await db.from('agent_ops').select('id,ran_at,args').eq('op', 'guesty_listing_create').eq('dry', false).eq('status', 'done').eq('result->>listingId', a.listingId).limit(1)
+    const mk = (made || [])[0] as any
+    const marked = mk ? markGuestySkeleton(r, { listingId: a.listingId, nickname: String(l.nickname || mk.args?.nickname || ''), at: String(mk.ran_at || new Date().toISOString()), via: 'agent-op', unit: a.unit }) : false
     const w = await saveRecord(r, by)
     if (!w.ok) return { status: 'failed', result: { error: 'could not save the record: ' + (w.error || '') } }
     await logAdmin({ email: String(row.approved_by || ''), area: 'owner-onboarding', action: 'link-listing', target: a.code, detail: { unit: a.unit, listingId: a.listingId, was: m.was || null, via: by } }).catch(() => {})
-    return { status: 'done', result: { unit: a.unit, nickname: l.nickname, was: m.was || null } }
+    return { status: 'done', result: { unit: a.unit, nickname: l.nickname, was: m.was || null, ...(marked ? { skeletonMarked: true } : {}) } }
   }
   if (a.op === 'guesty_listing_update') {
     const { guestyGet, guestyWrite } = await import('@/lib/guesty')
@@ -759,9 +764,25 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     try { await guestyWrite('/listings/' + listingId + '/availability-settings', GL_BLOCKED_BODY, 'PUT'); const back: any = await guestyGet('/listings/' + listingId).catch(() => null); calendarDefault = back?.calendarRules?.defaultAvailability ?? null }
     catch (e: any) { return { status: 'unknown', result: { listingId, closed: [today, a.blockUntil], error: 'listing created and nights closed, but the calendar default was NOT set to blocked: ' + String(e?.message || e).slice(0, 200) } } }
     if (calendarDefault !== 'BLOCKED') return { status: 'unknown', result: { listingId, closed: [today, a.blockUntil], calendarDefault, error: 'calendar default did not read back as BLOCKED; queue guesty_listing_set calendarBlocked:true' } }
-    return { status: 'done', result: { listingId, nickname: a.nickname, active: made?.active ?? null, closed: [today, a.blockUntil], calendarDefault } }
+    const onboarding = a.onboardCode ? await linkSkeleton(a.onboardCode, a.onboardUnit || 'main', listingId, a.nickname, by) : null
+    return { status: 'done', result: { listingId, nickname: a.nickname, active: made?.active ?? null, closed: [today, a.blockUntil], calendarDefault, ...(onboarding ? { onboarding } : {}) } }
   }
   return { status: 'refused', result: { error: 'unknown op' } }
+}
+
+/** After a live create: link the new listing to its onboarding unit and mark it as a Guesty skeleton. Never fails the
+ *  create (the listing exists either way); what happened goes in the row's result. */
+async function linkSkeleton(code: string, unit: string, listingId: string, nickname: string, by: string): Promise<string> {
+  try {
+    const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')
+    const r: any = await readRecord(code)
+    if (!r) return 'not linked: no such onboarding code'
+    const m = linkUnit(r, unit, listingId, false)
+    markGuestySkeleton(r, { listingId, nickname, at: new Date().toISOString(), via: 'agent-op', unit })
+    const w = await saveRecord(r, by)
+    if (!w.ok) return 'not marked: ' + (w.error || 'save failed')
+    return m.ok ? 'linked and marked' : 'marked; not linked (' + m.error + ')'
+  } catch (e: any) { return 'not marked: ' + String(e?.message || e).slice(0, 120) }
 }
 
 async function postReviewReplyLazy(id: string, text: string) {
