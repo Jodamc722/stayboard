@@ -150,6 +150,13 @@ const task_create: Executor = async (p, ctx) => {
   }
   const priority = PRIOS.indexOf(str(p?.priority)) >= 0 ? str(p.priority) : 'normal'
   const date = /^\d{4}-\d{2}-\d{2}$/.test(str(p?.date || p?.scheduled_date)) ? str(p.date || p.scheduled_date) : todayET()
+  // THE TASK GUARD (Jon, 2026-12-17): no strip / deep clean / audit with a guest in house, no stayover clean on an
+  // empty unit, departure cleans only on a checkout day (lib/task-guard). Eve can't file one either.
+  if (home.listingId) {
+    const { checkTasks } = await import('@/lib/task-guard')
+    const v = (await checkTasks([{ listingId: str(home.listingId), name: title, date }]))[0]
+    if (v && v.level === 'block') return { ok: false, summary: `refused: ${title} at ${home.unit} on ${date}: ${v.reason}`, error: 'task guard' }
+  }
   // WHO ASKED (2026-12-07): a task a supervisor or manager asked for in Slack says so on the task,
   // by name — the crew reading it should know it came from a person and which one.
   const askedBy = str(p?.requestedBy).replace(/\s+/g, ' ').trim().slice(0, 80)
