@@ -13,7 +13,7 @@
 //   bz_task_close → finish stale duplicate Breezeway tasks (still open, later task done), comment first; never delete
 //   bz_task_delete → delete them instead, same guard, only on Jon's per-row yes (Jon 12-15); what was deleted is logged
 //   guesty_block_nights → Guesty calendar PUT status unavailable over from..to (block only; refused if any night is booked)
-//   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only;
+//   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only (minNights alone: any listing);
 //                        or active:false alone (archive a new, unlisted, channel-less, never-booked, unlinked listing) (dry: reads it, writes nothing)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
@@ -26,7 +26,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, glPutBody, glMinNightsOnly, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -578,16 +578,16 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       if (lErr || !links) return { status: 'refused', result: { error: 'could not check onboarding links; archive refused' } }
       const why = glArchiveRefusal(l, n, ((links || []) as any[]).map(x => String(x.key)), Date.now())
       if (why) return { status: 'refused', result: { error: why, nickname: l.nickname } }
-    } else if (!(Array.isArray(l.tags) && l.tags.includes('onboarding'))) return { status: 'refused', result: { error: 'only listings tagged onboarding can be changed here' } }
+    } else if (!glMinNightsOnly(a.patch) && !(Array.isArray(l.tags) && l.tags.includes('onboarding'))) return { status: 'refused', result: { error: 'only listings tagged onboarding can be changed here (a minNights-only row may change any listing)' } }
     const todo = glPatchMismatch(a.patch, l)
     if (!todo.length) return { status: 'done', result: { unchanged: true, nickname: l.nickname } }
     if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, wouldChange: todo, patch: a.patch } }
-    await guestyWrite('/listings/' + a.listingId, a.patch.active === false ? glArchiveBody() : a.patch, 'PUT')
+    await guestyWrite('/listings/' + a.listingId, a.patch.active === false ? glArchiveBody() : glPutBody(a.patch, l), 'PUT')
     const now: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
     if (now?._id) await db.from('guesty_listings').upsert([mapListing(now)], { onConflict: 'id' })
-    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch.active === false ? glArchiveBody() : a.patch, via: by } }).catch(() => {})
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch.active === false ? glArchiveBody() : glPutBody(a.patch, l), via: by } }).catch(() => {})
     const still = now?._id ? glPatchMismatch(a.patch, now) : todo
-    return { status: still.length ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), isListed: now?.isListed ?? null, active: now?.active ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null } }
+    return { status: still.length ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), isListed: now?.isListed ?? null, active: now?.active ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null, minNights: now?.terms?.minNights ?? null } }
   }
   if (a.op === 'onboard_link_listing') {
     const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')

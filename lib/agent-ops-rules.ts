@@ -61,12 +61,25 @@ export function glBody(a: GlArgs) {
 }
 /** The fields guesty_listing_set may change on an onboarding listing. Never channels, prices, photos or the calendar. */
 export type GlPatch = { isListed?: boolean; bedrooms?: number; bathrooms?: number; accommodates?: number; active?: false
+  /** minimum stay (Jon 12-17, Amrit owner agreement: strict 14 nights). The only field allowed on a non-onboarding listing, alone. */
+  minNights?: number
   address?: { full: string; street: string; apt?: string; city: string; state: string; zipcode: string; country: string } }
 /** Does Guesty's copy now show every patched field? Returns the fields that still differ. */
+/** The PUT body for a patch. minNights goes inside terms, with the listing's current maxNights kept (Guesty replaces
+ *  the terms object it is sent). */
+export function glPutBody(p: GlPatch, l: any): Record<string, unknown> {
+  const { minNights, ...rest } = p
+  if (minNights === undefined) return rest
+  const maxNights = Number(l?.terms?.maxNights)
+  return { ...rest, terms: { minNights, ...(Number.isInteger(maxNights) && maxNights >= minNights ? { maxNights } : {}) } }
+}
+/** Only minNights in the patch: allowed on a live (non-onboarding) listing. */
+export const glMinNightsOnly = (p: GlPatch) => p.minNights !== undefined && Object.keys(p).length === 1
 export function glPatchMismatch(p: GlPatch, l: any): string[] {
   const out: string[] = []
   for (const k of ['isListed', 'bedrooms', 'bathrooms', 'accommodates', 'active'] as const) if (p[k] !== undefined && l?.[k] !== p[k]) out.push(k)
   if (p.address && String(l?.address?.street || '') !== p.address.street) out.push('address')
+  if (p.minNights !== undefined && Number(l?.terms?.minNights) !== p.minNights) out.push('minNights')
   return out
 }
 /** ARCHIVE A MISTAKEN LISTING (Jon 2026-12-14, "delete them": two intake-made duplicates). guesty_listing_set
@@ -535,12 +548,17 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
         if (!/^\d{5}(-\d{4})?$/.test(zipcode)) return { ok: false, error: 'address zipcode must be a US zip' }
         patch.address = { full: `${street}${apt ? ' ' + apt : ''}, ${city}, ${state} ${zipcode}, ${country}`, street, ...(apt ? { apt } : {}), city, state, zipcode, country }
       }
+      if (o.minNights !== undefined) {
+        const v = num(o.minNights)
+        if (!Number.isInteger(v) || v < 1 || v > 365) return { ok: false, error: 'minNights must be a whole number 1-365' }
+        patch.minNights = v
+      }
       if (o.active !== undefined) {
         if (o.active !== false) return { ok: false, error: 'active may only be false (archive); turning a listing on is done by a person' }
         if (Object.keys(patch).length) return { ok: false, error: 'an archive row changes nothing else; send active:false alone' }
         patch.active = false
       }
-      if (!Object.keys(patch).length) return { ok: false, error: 'nothing to change: give isListed, bedrooms, bathrooms, accommodates, address or active:false' }
+      if (!Object.keys(patch).length) return { ok: false, error: 'nothing to change: give isListed, bedrooms, bathrooms, accommodates, address, minNights or active:false' }
       return { ok: true, args: { op, listingId, patch } }
     }
     case 'onboard_link_listing': {
