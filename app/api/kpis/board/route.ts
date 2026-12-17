@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { requireLevel } from '@/lib/access'
 import { pageRows } from '@/lib/db-page'
-import { rangeFor, priorRange, glitchKpis, claimKpis, reviewKpis, type ReviewRow } from '@/lib/board-kpis-rules'
+import { rangeFor, priorRange, glitchKpis, claimKpis, reviewKpis, reviewSkip, type ReviewRow } from '@/lib/board-kpis-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -41,12 +41,12 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: true, board, range, prior, kpis: claimKpis(rows.map(r => ({ ...r, receipts: receipts[r.id] || 0 })), range) })
     }
     const sinceRv = new Date(Math.min(Date.parse(prior.from), Date.now() - 31 * 864e5)).toISOString()
-    const { rows } = await pageRows<any>((a, b) => db.from('guesty_reviews').select('rating,has_reply,dismissed,removed_at,excluded_from_score,at:raw->>createdAtGuesty,replies:raw->reviewReplies')
+    const { rows } = await pageRows<any>((a, b) => db.from('guesty_reviews').select('channel,rating,has_reply,removed_at,exclude_reason,at:raw->>createdAtGuesty,replies:raw->reviewReplies')
       .gte('raw->>createdAtGuesty', sinceRv).order('id').range(a, b), 12)
     const rv: ReviewRow[] = rows.map(r => {
       const reps = Array.isArray(r.replies) ? r.replies : []
       const firstAt = reps.map((x: any) => str(x?.replyAt)).filter(Boolean).sort()[0] || null
-      return { rating: typeof r.rating === 'number' ? r.rating : r.rating == null ? null : Number(r.rating), at: str(r.at) || null, replyAt: firstAt, hasReply: !!r.has_reply || reps.length > 0, skip: !!r.removed_at || !!r.dismissed }
+      return { channel: str(r.channel) || null, rating: typeof r.rating === 'number' ? r.rating : r.rating == null ? null : Number(r.rating), at: str(r.at) || null, replyAt: firstAt, hasReply: !!r.has_reply || reps.length > 0, skip: reviewSkip(r) }
     })
     return NextResponse.json({ ok: true, board, range, prior, kpis: reviewKpis(rv, range, new Date().toISOString()) })
   } catch (e: any) {
