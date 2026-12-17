@@ -6,7 +6,7 @@
 // Pillar: Absolute clarity.
 
 export type Range = { from: string; to: string } // ISO instants, [from, to)
-export type Kpi = { key: string; label: string; value: number | null; prior?: number | null; unit?: 'count' | 'hours' | 'usd' | 'pct' | 'stars'; sub?: string; alert?: boolean; note?: string }
+export type Kpi = { /** 'channels': drawn as the small row under the tiles */ row?: 'channels'; key: string; label: string; value: number | null; prior?: number | null; unit?: 'count' | 'hours' | 'usd' | 'pct' | 'stars'; sub?: string; alert?: boolean; note?: string }
 
 const t = (v: any): number => { const n = Date.parse(String(v || '')); return Number.isFinite(n) ? n : NaN }
 const inR = (v: any, r: Range) => { const n = t(v); return Number.isFinite(n) && n >= t(r.from) && n < t(r.to) }
@@ -98,7 +98,13 @@ export function claimKpis(rows: ClaimRow[], r: Range): Kpi[] {
   ]
 }
 
-export type ReviewRow = { rating: number | null; at: string | null; replyAt: string | null; hasReply: boolean; skip: boolean }
+// ALL REVIEWS (Jon 2026-12-17: "all available reviews except for the ones that are pulled out due to them not being active
+// on that listing"). Every channel counts, a review a person dismissed included. Left out: reviews excluded because the
+// listing is no longer active, and reviews the channel itself removed (no longer available anywhere).
+export function reviewSkip(r: { removed_at?: string | null; exclude_reason?: string | null }): boolean {
+  return !!r.removed_at || /listing no longer active|removed by the channel/i.test(String(r.exclude_reason || ''))
+}
+export type ReviewRow = { channel?: string | null; rating: number | null; at: string | null; replyAt: string | null; hasReply: boolean; skip: boolean }
 
 function reviewPeriod(rows: ReviewRow[], r: Range) {
   const inside = rows.filter(x => !x.skip && inR(x.at, r))
@@ -115,7 +121,27 @@ export function reviewKpis(rows: ReviewRow[], r: Range, now: string): Kpi[] {
     { key: 'new', label: 'New reviews', value: a.n, prior: b.n, unit: 'count' },
     { key: 'avg', label: 'Average rating', value: a.avg, prior: b.avg, unit: 'stars' },
     { key: 'under4', label: 'Under 4 stars', value: a.under4, prior: b.under4, unit: 'count' },
-    { key: 'replyHrs', label: 'Avg time to respond', value: a.replyHrs, prior: b.replyHrs, unit: 'hours' },
-    { key: 'waiting', label: 'Waiting on a reply', value: waiting, unit: 'count', sub: 'last 30 days' },
+    { key: 'replyHrs', label: 'Time to reply', value: a.replyHrs, prior: b.replyHrs, unit: 'hours' },
+    { key: 'waiting', label: 'Needs a reply', value: waiting, unit: 'count', sub: 'last 30 days' },
+    ...channelKpis(rows, r),
   ]
+}
+
+// RATING BY CHANNEL at the top of Reviews (Jon 2026-12-17: "I wanna see the channel ratings at the top of the KPIs").
+// One small entry per channel with reviews in the range or the prior period, most reviews first.
+export function channelKpis(rows: ReviewRow[], r: Range): Kpi[] {
+  const p = priorRange(r)
+  const by = new Map<string, { a: number[]; b: number[] }>()
+  for (const x of rows) {
+    if (x.skip || typeof x.rating !== 'number') continue
+    const inA = inR(x.at, r), inB = inR(x.at, p)
+    if (!inA && !inB) continue
+    const ch = String(x.channel || '').trim() || 'Other'
+    const e = by.get(ch) || { a: [], b: [] }
+    if (inA) e.a.push(x.rating); else e.b.push(x.rating)
+    by.set(ch, e)
+  }
+  const avg = (v: number[]) => v.length ? Math.round((v.reduce((s, x) => s + x, 0) / v.length) * 100) / 100 : null
+  return Array.from(by.entries()).sort((x, y) => y[1].a.length - x[1].a.length || y[1].b.length - x[1].b.length || x[0].localeCompare(y[0]))
+    .map(([ch, e]) => ({ row: 'channels' as const, key: 'ch:' + ch, label: ch, value: avg(e.a), prior: avg(e.b), unit: 'stars' as const, sub: e.a.length + (e.a.length === 1 ? ' review' : ' reviews') }))
 }

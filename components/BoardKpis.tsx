@@ -51,7 +51,7 @@ export function BoardKpis({ board }: { board: 'glitches' | 'claims' | 'reviews' 
         {err && <span className="text-[12.5px] text-muted ml-2">{err}</span>}
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
-        {(kpis || Array.from({ length: board === 'reviews' ? 5 : 6 }).map((_, i) => ({ key: 'l' + i, label: '', value: null } as Kpi))).map(k => (
+        {(kpis?.filter(k => !k.row) || Array.from({ length: board === 'reviews' ? 5 : 6 }).map((_, i) => ({ key: 'l' + i, label: '', value: null } as Kpi))).map(k => (
           <div key={k.key} className="bg-white border border-line rounded-2xl px-3.5 py-3 min-w-0" title={k.note || undefined}>
             <div className="text-[11.5px] font-semibold uppercase tracking-[0.12em] text-muted truncate">{k.label || ' '}</div>
             <div className={'mt-1 text-[22px] font-semibold leading-tight ' + (k.alert ? 'text-rose-600' : 'text-ink')}>{kpis ? fmt(k.value, k.unit) : '…'}</div>
@@ -64,6 +64,17 @@ export function BoardKpis({ board }: { board: 'glitches' | 'claims' | 'reviews' 
           </div>
         ))}
       </div>
+      {kpis && kpis.some(k => k.row === 'channels') && (
+        <div className="mt-2 flex flex-wrap items-stretch gap-2" aria-label="Average rating by channel">
+          {kpis.filter(k => k.row === 'channels').map(k => (
+            <div key={k.key} className="bg-white border border-line rounded-xl px-3 py-1.5 flex items-baseline gap-2 min-w-0">
+              <span className="text-[11.5px] font-semibold uppercase tracking-[0.12em] text-muted truncate">{k.label}</span>
+              <span className="text-[15px] font-semibold text-ink">{fmt(k.value, k.unit)}</span>
+              <span className="text-[12px] text-muted whitespace-nowrap">{k.value == null ? 'none in this range' : k.sub}{k.prior != null ? ' · ' + fmt(k.prior, k.unit) + ' ' + priorLabel : ''}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   )
 }
