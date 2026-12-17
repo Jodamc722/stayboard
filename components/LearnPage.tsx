@@ -3,16 +3,14 @@
 // the link they get by email is the key. Onboarding (apps, training + quizzes, the handbook), their
 // schedule once it is pushed, hours, tasks, the inspections a supervisor has sent them, and their
 // profile. English or Spanish, one tap, remembered.
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { MemberProfile, type Profile, type Lang } from '@/components/MemberProfile'
-import { Avatar } from '@/components/MemberAbout'
-import { ROLES, roleOf } from '@/lib/team-roles'
+import { greetLine } from '@/components/MemberDashboard'
 
 const BAD = { en: 'This link is not valid. Ask your supervisor for a new one.', es: 'Este enlace no es válido. Pide uno nuevo a tu supervisor.' }
 // STAY BRAND (Jon 12-17): titles in the display face (Julius Sans One in the Stay theme), one weight only, never
 // faux-bold.
-const serif: React.CSSProperties = { fontFamily: "var(--font-display, 'Julius Sans One'), 'Montserrat', sans-serif", fontWeight: 400, letterSpacing: '0.01em' }
 
 export function LearnPage({ code, preview = false }: { code: string; preview?: boolean }) {
   const [data, setData] = useState<Profile | null>(null)
@@ -56,26 +54,20 @@ export function LearnPage({ code, preview = false }: { code: string; preview?: b
   return (
     <div className="min-h-[100dvh] bg-app text-ink" style={{ fontFamily: "'Montserrat',system-ui,sans-serif" }}>
       {preview ? <div className="sticky top-0 z-20 bg-brand-600 text-white text-center text-[12.5px] font-semibold px-3 py-2">Preview of {data.person.name}'s portal. This is what they see. Nothing you tap here is saved.</div> : null}
-      {/* The Stay look (Jon 12-17): navy bar, white logo, sand page. Was black (2026-11-10). */}
+      {/* v2 header (Mia 12-17, Jon approved): one 56px navy bar with the logo and EN/ES; the greeting is one line below. */}
       <div className="bg-brand-600">
-        <div className="max-w-md mx-auto px-4 py-3 flex items-center justify-between">
+        <div className="max-w-md mx-auto px-4 h-14 flex items-center justify-between">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/stay-logo-white.png" alt="Stay Hospitality" className="h-7 w-auto" />
-          <span className="text-[10.5px] font-bold uppercase tracking-[0.18em] text-white/60">{lang === 'es' ? 'Portal del equipo' : 'Team portal'}</span>
+          <div className="inline-flex rounded-full bg-white/15 p-0.5 text-[12px] font-bold">
+            {(['en', 'es'] as Lang[]).map(l => <button key={l} type="button" onClick={() => pickLang(l)} aria-pressed={lang === l} className={`rounded-full px-3 py-1 ${lang === l ? 'bg-white text-brand-600' : 'text-white/80'}`}>{l === 'en' ? 'EN' : 'ES'}</button>)}
+          </div>
         </div>
       </div>
-      <div className="max-w-md mx-auto px-4 py-5 pb-16">
-        <div className="flex items-start justify-between gap-3 mb-4">
-          <div className="min-w-0 flex items-center gap-3">
-            <Avatar url={data.portal?.about?.photoUrl} name={data.person.name} size={52} dark />
-            <div className="min-w-0">
-            <h1 className="text-[26px] font-bold leading-tight" style={serif}>{lang === 'es' ? 'Hola' : 'Hi'}, {data.portal?.about?.answers?.nickname || data.person.name.split(' ')[0]}</h1>
-            <p className="text-[13px] text-muted mt-0.5">{[(lang === 'es' && roleOf(data.onboarding.track) ? ROLES.find(r => r.key === roleOf(data.onboarding.track))?.label.es : null) || data.portal?.details?.title || data.onboarding.trackLabel, data.person.market].filter(Boolean).join(' · ') || 'Stay Hospitality'}</p>
-            </div>
-          </div>
-          <div className="inline-flex rounded-xl border border-ink/20 overflow-hidden text-[12.5px] font-bold shrink-0">
-            {(['en', 'es'] as Lang[]).map(l => <button key={l} type="button" onClick={() => pickLang(l)} className={`px-3 py-1.5 ${lang === l ? 'bg-brand-600 text-white' : 'bg-white text-muted'}`}>{l === 'en' ? 'EN' : 'ES'}</button>)}
-          </div>
+      <div className="max-w-md mx-auto px-4 pt-3.5 pb-16">
+        <div className="mb-1">
+          <h1 className="text-[22px] font-semibold leading-tight text-brand-600">{lang === 'es' ? 'Hola' : 'Hi'}, {data.portal?.about?.answers?.nickname || data.person.name.split(' ')[0]}</h1>
+          <p className="text-[14px] text-ink/70 mt-0.5">{greetLine(data, lang).map((x, i) => <Fragment key={i}>{i ? ' · ' : ''}<span className="whitespace-nowrap">{x}</span></Fragment>)}</p>
         </div>
         <MemberProfile data={data} lang={lang} mode="self" act={act} onChanged={() => load()} />
       </div>

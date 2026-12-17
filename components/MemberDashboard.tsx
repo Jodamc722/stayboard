@@ -13,9 +13,10 @@
 import type { ReactNode } from 'react'
 import { ChevronRight, ClipboardCheck, Check, X, GraduationCap, TrendingUp, TrendingDown, Minus } from 'lucide-react'
 import type { Profile, Lang } from '@/components/MemberProfile'
+import { taskName } from '@/components/MemberPortal'
 
 const serif: React.CSSProperties = { fontFamily: "var(--font-display, 'Julius Sans One'), 'Montserrat', sans-serif", fontWeight: 400, letterSpacing: '0.01em' }
-const H = ({ children, right }: { children: ReactNode; right?: ReactNode }) => <div className="flex items-baseline justify-between mb-2 mt-5 px-1"><h2 className="text-[11px] font-bold uppercase tracking-wider text-muted">{children}</h2>{right}</div>
+const H = ({ children, right }: { children: ReactNode; right?: ReactNode }) => <div className="flex items-baseline justify-between mb-2 mt-5 px-1"><h2 className="text-[17px] font-semibold text-ink">{children}</h2>{right}</div>
 const Card = ({ children, className = '' }: { children: ReactNode; className?: string }) => <div className={`rounded-2xl bg-white border border-line ${className}`}>{children}</div>
 const pct = (n: number | null | undefined) => n == null ? '—' : `${Math.round(n * 100)}%`
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
@@ -148,9 +149,9 @@ export function MonthsCard({ data, lang, onOpen, kind = 'clean' }: { data: Profi
             </div>
           ))}
         </div>
-        <div className="flex gap-1.5 mt-1">{asc.map(c => <span key={c.month} className={`flex-1 min-w-0 text-center text-[10px] uppercase ${c.month === cur.month ? 'text-ink font-bold' : 'text-muted'}`}>{mName(c.month)}</span>)}</div>
+        <div className="flex gap-1.5 mt-1">{asc.map(c => <span key={c.month} className={`flex-1 min-w-0 text-center text-[11px] ${c.month === cur.month ? 'text-ink font-bold' : 'text-muted'}`}>{mName(c.month)}</span>)}</div>
         <div className="mt-2 pt-1 border-t border-line/70 divide-y divide-line/50">
-          <div className="pt-1.5 text-[11px] font-bold uppercase tracking-wider text-muted">{mName(cur.month, true)}</div>
+          <div className="pt-1.5 text-[13px] font-semibold text-ink capitalize">{mName(cur.month, true)}</div>
           {kind === 'fix' ? row(t.tasksDone, String(val(cur)), <Delta a={val(cur)} b={prev ? val(prev) : null} fmt={n => String(n)} />) : null}
           {kind === 'lead' ? row(t.inspDone, String(cur.inspectionsDone), <Delta a={cur.inspectionsDone} b={prev?.inspectionsDone} fmt={n => String(n)} />) : null}
           {kind !== 'fix' ? row(t.cleans, String(cur.cleans), <Delta a={cur.cleans} b={prev?.cleans} fmt={n => String(n)} />) : null}
@@ -267,6 +268,156 @@ export function NoticesTab({ notices, lang, onTraining, onRead }: { notices: Not
           </Card>
         ))}</div>
       )}
+    </>
+  )
+}
+
+// ---------------------------------------------------------------- v2 Home (Jon 2026-12-17 approved the mock: "Looks good go,
+// but remember, they're likely to use Breezeway for their task. I'm OK with being able to open the Breezeway task from here
+// but you don't need the now feature or big.") Home fits one phone screen: greeting line, Today list (each row opens the
+// task in Breezeway), one To do card, one This week row. Stats, story and notices live on the Me tab. Mia's v2 review.
+const bzUrl = (id: string) => 'https://app.breezeway.io/task/' + encodeURIComponent(id)
+const V = {
+  en: { today: 'Today', nxt: 'Next', none: 'Nothing assigned today.', noneYet: 'Nothing assigned yet.', shifts: 'Your next shifts', noShifts: 'Your supervisor adds your shifts in Homebase.', cont: 'Continue', setup: (a: string) => `Set up ${a}`, done: 'Done', prog: 'In progress', sch: 'Scheduled', open: 'Open in Breezeway', todo: 'To do', start: 'Start', openN: 'Open', trainings: (n: number) => n === 1 ? '1 training due' : `${n} trainings due`, notices: (n: number) => n === 1 ? '1 new notice' : `${n} new notices`, next: 'Next', due: 'due', week: 'This week', cleans: 'cleans', by4: 'by 4 PM', insp: 'inspection', jobs: 'jobs done', openT: 'open today', hours: 'hours', inspD: 'inspections', team: 'team pass', own: 'own cleans', shift: 'Shift', off: 'Off today', bday: 'birthday', hi: 'Hi' },
+  es: { today: 'Hoy', nxt: 'Siguiente', none: 'Nada asignado hoy.', noneYet: 'Aún no tienes nada asignado.', shifts: 'Tus próximos turnos', noShifts: 'Tu supervisor añade tus turnos en Homebase.', cont: 'Continuar', setup: (a: string) => `Configura ${a}`, done: 'Listo', prog: 'En curso', sch: 'Programado', open: 'Abrir en Breezeway', todo: 'Por hacer', start: 'Empezar', openN: 'Abrir', trainings: (n: number) => n === 1 ? '1 capacitación pendiente' : `${n} capacitaciones pendientes`, notices: (n: number) => n === 1 ? '1 aviso nuevo' : `${n} avisos nuevos`, next: 'Sigue', due: 'para el', week: 'Esta semana', cleans: 'limpiezas', by4: 'a las 4 PM', insp: 'inspección', jobs: 'trabajos', openT: 'pendientes hoy', hours: 'horas', inspD: 'inspecciones', team: 'aprobado', own: 'limpiezas', shift: 'Turno', off: 'Libre hoy', bday: 'cumpleaños', hi: 'Hola' },
+}
+
+/** "Thu, Dec 17 · 9 AM–5 PM · 🎂 Dec 22": the greeting's second line, as parts (each kept unbroken).
+ *  The birthday shows only in its own week (Mia, v2 review). */
+export function greetLine(data: Profile, lang: Lang): string[] {
+  const v = V[lang]
+  const parts = [at(data.today).toLocaleDateString(lang === 'es' ? 'es-US' : 'en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })]
+  const today = data.schedule.flatMap(w => w.days).find(d => d.date === data.today)
+  if (today) parts.push(today.status === 'Working' && today.shift ? today.shift.replace(/:00/g, '').replace(/\s*[–-]\s*/g, '–') : v.off)
+  const b = data.portal.details.birthday
+  if (b && /^\d\d-\d\d$/.test(b)) {
+    const sun = weekStart(data.today), sat = ymd(new Date(at(sun).getTime() + 6 * 86400000))
+    const hit = [data.today.slice(0, 4), String(Number(data.today.slice(0, 4)) + 1)].map(y => `${y}-${b}`).find(d => d >= sun && d <= sat)
+    if (hit) parts.push(`🎂 ${day(hit, lang)}`)
+  }
+  return parts
+}
+
+/** Today's tasks, big rows; each opens the task in Breezeway (that's where the work happens). The first unfinished one is tinted. */
+export function TodayList({ data, lang, fresh }: { data: Profile; lang: Lang; fresh?: boolean }) {
+  const v = V[lang]
+  const rows = data.tasks.today
+  const nextId = rows.find(r => r.status !== 'done')?.id
+  return (
+    <>
+      <div className="flex items-baseline justify-between mt-4 mb-2 px-0.5"><h2 className="text-[17px] font-semibold text-ink">{v.today}</h2>{rows.length ? <span className="text-[14px] font-semibold text-brand-600">{rows.length}</span> : null}</div>
+      <Card className="overflow-hidden divide-y divide-line/60">
+        {!rows.length ? <p className="px-4 py-3 text-[15px] text-muted">{fresh ? v.noneYet : v.none}</p> : rows.map(r => (
+          <a key={r.id} href={bzUrl(r.id)} target="_blank" rel="noopener noreferrer" aria-label={`${r.unit} · ${v.open}`} className={`flex items-center gap-3 px-4 py-3 ${r.id === nextId ? 'bg-[#F3EADB]' : ''} ${r.status === 'done' ? 'opacity-55' : ''}`}>
+            <span className="flex-1 min-w-0"><span className="block text-[16px] font-semibold text-ink truncate">{r.unit || '—'}</span><span className="block text-[14px] text-ink/70 line-clamp-2">{taskName(r.name, lang)}{r.cleaner ? ` · ${r.cleaner}` : ''}</span></span>
+            <span className={`shrink-0 rounded-full px-3 py-1 text-[14px] font-semibold ${r.status === 'done' ? 'text-emerald-700' : r.status === 'in progress' || r.id === nextId ? 'bg-brand-600 text-white' : 'border-[1.5px] border-[#6D7480] text-ink/80'}`}>{r.status === 'done' ? `✓ ${v.done}` : r.status === 'in progress' ? v.prog : r.id === nextId ? v.nxt : v.sch}</span>
+            <ChevronRight size={16} className="text-muted/60 shrink-0" />
+          </a>
+        ))}
+      </Card>
+    </>
+  )
+}
+
+/** One To do card: lessons due (from notices or training) first, else unread notices. Nothing waiting = no card. */
+export function TodoCard({ data, lang, onTraining, onNotices }: { data: Profile; lang: Lang; onTraining: () => void; onNotices: () => void }) {
+  const v = V[lang]
+  const due = data.training.filter(r => r.assignment && !r.assignment.completedAt || (r.quiz && !r.quiz.passedAt))
+  const unread = (data.notices || []).filter(n => !n.read)
+  if (!due.length && !unread.length) return null
+  const lesson = due.slice().sort((a, b) => String(a.assignment?.dueOn || '9').localeCompare(String(b.assignment?.dueOn || '9')))[0]
+  const training = due.length > 0
+  const n = training ? due.length : unread.length
+  const title = training ? v.trainings(n) : v.notices(n)
+  const sub = training ? `${v.next}: ${(lang === 'es' && lesson.title.es) || lesson.title.en}${lesson.assignment?.dueOn ? ` · ${v.due} ${day(lesson.assignment.dueOn, lang)}` : ''}` : two(unread[0].title, lang)
+  return (
+    <>
+      <h2 className="text-[17px] font-semibold text-ink mt-4 mb-2 px-0.5">{v.todo}</h2>
+      <Card className="flex items-center gap-3 px-4 py-3">
+        <span className="flex-1 min-w-0"><span className="block text-[16px] font-semibold text-ink">{title}</span><span className="block text-[14px] text-ink/70 line-clamp-2">{sub}</span></span>
+        <button type="button" onClick={training ? onTraining : onNotices} className="shrink-0 rounded-full bg-brand-600 text-white px-4 py-2 text-[14px] font-bold">{training ? v.start : v.openN}</button>
+      </Card>
+    </>
+  )
+}
+
+/** This week in one white row of three numbers, by role. */
+export function WeekRow({ data, lang, kind }: { data: Profile; lang: Lang; kind: Kind }) {
+  const v = V[lang]
+  const mon = weekStart(data.today)
+  const wk = data.portal.cleans.filter(c => c.date.slice(0, 10) >= mon && c.date.slice(0, 10) <= data.today)
+  const arr = wk.filter(c => c.arrival), chk = wk.filter(c => c.inspection && c.inspection.passRate != null)
+  const onTime = arr.length ? arr.filter(c => !c.late).length / arr.length : null
+  const pass = chk.length ? chk.reduce((a, c) => a + (c.inspection!.passRate || 0), 0) / chk.length : null
+  const all = [...data.tasks.recent, ...data.tasks.today]
+  const doneWk = new Set(all.filter(x => x.status === 'done' && x.date.slice(0, 10) >= mon && x.date.slice(0, 10) <= data.today).map(x => x.id)).size
+  const did = data.portal.reports.theyDid.filter(r => r.at.slice(0, 10) >= mon), ds = did.filter(r => r.passRate != null)
+  const didPass = ds.length ? ds.reduce((a, r) => a + (r.passRate || 0), 0) / ds.length : null
+  const cells: [string, string][] = kind === 'fix' ? [[String(doneWk), v.jobs], [String(data.tasks.today.filter(x => x.status !== 'done').length), v.openT], [data.hours.ok ? `${data.hours.thisWeek}` : '—', v.hours]]
+    : kind === 'lead' ? [[String(did.length), v.inspD], [pct(didPass), v.team], [String(wk.length), v.own]]
+    : [[String(wk.length), v.cleans], [pct(onTime), v.by4], [pct(pass), v.insp]]
+  return (
+    <>
+      <h2 className="text-[17px] font-semibold text-ink mt-4 mb-2 px-0.5">{v.week}</h2>
+      <Card className="grid grid-cols-3 divide-x divide-line/60">
+        {cells.map(([n, l]) => <div key={l} className="px-4 py-3"><div className="text-[20px] font-bold tabular-nums text-ink leading-tight">{n}</div><div className="text-[13px] text-ink/70">{l}</div></div>)}
+      </Card>
+    </>
+  )
+}
+
+/** Me tab: their story in one white row (the big navy story card stays on the manager's view). */
+export function StoryRow({ data, lang }: { data: Profile; lang: Lang }) {
+  const st = data.portal.story
+  if (!st) return null
+  const es = lang === 'es'
+  const cleaner = st.cleansAll >= 10
+  const all = cleaner ? st.cleansAll : st.tasksAll
+  const year = cleaner ? st.cleansYear : st.tasksYear
+  const months = st.since ? Math.max(0, Math.round((at(data.today).getTime() - at(st.since).getTime()) / (30.44 * 86400000))) : null
+  const cells: [string, string][] = [[all.toLocaleString(), cleaner ? (es ? 'limpiezas en total' : 'cleans all time') : (es ? 'tareas en total' : 'tasks all time')]]
+  if (year !== all) cells.push([year.toLocaleString(), es ? `en ${st.year}` : `in ${st.year}`])
+  if (months != null) cells.push([months >= 12 ? `${Math.floor(months / 12)} ${es ? 'año' : 'yr'}${months >= 24 ? (es ? 's' : 's') : ''}` : `${months} ${es ? 'mes' : 'mo'}`, es ? 'con Stay' : 'with Stay'])
+  return (
+    <>
+      <h2 className="text-[17px] font-semibold text-ink mt-4 mb-2 px-0.5">{es ? 'Tu historia' : 'Your story'}</h2>
+      <Card className={`grid ${cells.length === 3 ? 'grid-cols-3' : cells.length === 2 ? 'grid-cols-2' : 'grid-cols-1'} divide-x divide-line/60`}>
+        {cells.map(([n, l]) => <div key={l} className="px-4 py-3"><div className="text-[20px] font-bold tabular-nums text-ink leading-tight">{n}</div><div className="text-[13px] text-ink/70">{l}</div></div>)}
+      </Card>
+    </>
+  )
+}
+
+/** Before onboarding is done: the one next step as the To do card (same look as the v2 Home). */
+export function SetupTodo({ title, sub, lang, onGo }: { title: string; sub?: string; lang: Lang; onGo: () => void }) {
+  const v = V[lang]
+  return (
+    <>
+      <h2 className="text-[17px] font-semibold text-ink mt-4 mb-2 px-0.5">{v.todo}</h2>
+      <Card className="flex items-center gap-3 px-4 py-3">
+        <span className="flex-1 min-w-0"><span className="block text-[16px] font-semibold text-ink">{title}</span>{sub ? <span className="block text-[14px] text-ink/70 line-clamp-2">{sub}</span> : null}</span>
+        <button type="button" onClick={onGo} className="shrink-0 rounded-full bg-brand-600 text-white px-4 py-2 text-[14px] font-bold">{v.cont}</button>
+      </Card>
+    </>
+  )
+}
+export const setupLabel = (app: string, lang: Lang) => V[lang].setup(app)
+
+/** New hire: the next three shifts as plain rows (no numbers to show yet). */
+export function NextShifts({ data, lang }: { data: Profile; lang: Lang }) {
+  const v = V[lang]
+  const rows = data.schedule.flatMap(w => w.days).filter(d => d.date >= data.today && d.status === 'Working').sort((a, b) => a.date.localeCompare(b.date)).slice(0, 3)
+  return (
+    <>
+      <h2 className="text-[17px] font-semibold text-ink mt-4 mb-2 px-0.5">{v.shifts}</h2>
+      <Card className="divide-y divide-line/60">
+        {!rows.length ? <p className="px-4 py-3 text-[15px] text-muted">{v.noShifts}</p> : rows.map(d => (
+          <div key={d.date} className="flex items-center justify-between gap-3 px-4 py-3 text-[15px]">
+            <span className="text-ink">{d.date === data.today ? `${v.today} · ` : ''}{day(d.date, lang, { weekday: 'short', month: 'short', day: 'numeric' })}</span>
+            <span className="font-semibold text-ink tabular-nums">{d.shift ? d.shift.replace(/:00/g, '').replace(/\s*[–-]\s*/g, '–') : ''}</span>
+          </div>
+        ))}
+      </Card>
     </>
   )
 }
