@@ -102,7 +102,7 @@ export const CC_ES: Record<string, string> = {
   'Command center': 'Centro de operaciones', 'Person': 'Persona', 'Market': 'Mercado', 'Task type': 'Tipo de tarea', 'Date': 'Fecha',
   'nothing open': 'nada abierto', 'tasks': 'tareas', 'task': 'tarea', 'open': 'abiertas',
   'Add task': 'Agregar tarea', 'Add to many': 'Agregar a varias', 'One task on many units at once (e.g. strips), assigned in one go': 'Una tarea en varias unidades a la vez (p. ej. desmontes), asignada de una vez',
-  'Moved · extension': 'Movida · extensión', 'arrivals': 'llegadas', 'VIPs, big bookings and owners': 'VIPs, reservas grandes y dueños', 'more in the brief': 'más en el resumen',
+  'Moved · extension': 'Movida · extensión', 'Unassigned cleans': 'Limpiezas sin asignar', 'Assign to…': 'Asignar a…', 'Assigned': 'Asignada', 'Could not assign': 'No se pudo asignar', 'Owner': 'Dueño', 'arrivals': 'llegadas', 'VIPs, big bookings and owners': 'VIPs, reservas grandes y dueños', 'more in the brief': 'más en el resumen',
 }
 
 // TASK NAMES IN SPANISH (Jon, 2026-12-17: "the Spanish feature should convert everything into Spanish on that page").
@@ -118,3 +118,30 @@ const ES_TASK: [RegExp, string][] = [
 ]
 export function esTask(name: string): string { let s = String(name || ''); for (const [re, es] of ES_TASK) s = s.replace(re, es); return s }
 export const ccT = (lang: 'en' | 'es') => (s: string) => (lang === 'es' ? CC_ES[s] || s : s)
+
+
+// THE TASK TYPE, AS A TAG (Jon, 2026-12-17: "delineate easier by types of tasks … a departure clean has a particular
+// symbol, and a different type of cleaning task … stripping the unit or a mid-stay clean … or just add it written at
+// the top, like a tag"). Read from the Breezeway name first (it says what the job is), then the department.
+export type TypeTag = { key: string; label: string; es: string; cls: string }
+const TAGS: { key: string; re: RegExp; label: string; es: string; cls: string }[] = [
+  { key: 'departure', re: /departure|check[- ]?out clean|turnover/i, label: 'Departure clean', es: 'Limpieza de salida', cls: 'bg-sky-100 text-sky-800' },
+  { key: 'midstay', re: /mid[- ]?stay|stay[- ]?over|refresh|exchange linen|towel/i, label: 'Mid-stay', es: 'Durante la estadía', cls: 'bg-teal-100 text-teal-800' },
+  { key: 'strip', re: /\bstrip/i, label: 'Strip', es: 'Desmonte', cls: 'bg-orange-100 text-orange-800' },
+  { key: 'deep', re: /deep clean/i, label: 'Deep clean', es: 'Limpieza profunda', cls: 'bg-indigo-100 text-indigo-800' },
+  { key: 'touchup', re: /touch[- ]?up/i, label: 'Touch-up', es: 'Retoque', cls: 'bg-cyan-100 text-cyan-800' },
+  { key: 'inspection', re: /inspect|unit check|walk[- ]?through|audit/i, label: 'Inspection', es: 'Inspección', cls: 'bg-amber-100 text-amber-800' },
+  { key: 'pest', re: /pest|exterminat/i, label: 'Pest control', es: 'Plagas', cls: 'bg-lime-100 text-lime-800' },
+  { key: 'maintenance', re: /maint|repair|fix|filter|batter|hvac|a\/c|plumb/i, label: 'Maintenance', es: 'Mantenimiento', cls: 'bg-stone-200 text-stone-800' },
+]
+export function typeTagOf(name: string, kind: string): TypeTag {
+  const n = String(name || '')
+  for (const t of TAGS) if (t.re.test(n)) return t
+  if (kind === 'departures') return TAGS[0]
+  if (kind === 'inspections') return TAGS.find(t => t.key === 'inspection')!
+  if (kind === 'strips') return TAGS.find(t => t.key === 'strip')!
+  if (kind === 'maintenance') return TAGS.find(t => t.key === 'maintenance')!
+  return { key: 'other', label: /clean|housekeep/i.test(n) ? 'Cleaning' : 'Task', es: /clean|housekeep/i.test(n) ? 'Limpieza' : 'Tarea', cls: 'bg-neutral-100 text-neutral-700' }
+}
+/** The unassigned departure cleans that sit on top of the board to be handed out. */
+export const unassignedCleans = (tasks: CcTask[]) => tasks.filter(t => t.kind === 'departures' && !t.done && !t.assignees.length)
