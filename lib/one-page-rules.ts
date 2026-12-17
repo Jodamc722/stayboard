@@ -42,6 +42,16 @@ export function railStays(rows: { reservation_id: string; unit_name: string; gue
 // "Show N dismissed" brings them back, and we log who). Stored in app_settings `op_dismissed` as
 // { 'YYYY-MM-DD': { email: { rowKey: { outcome, at } } } }, the last 7 days kept.
 export const OP_DISMISS_KEY = 'op_dismissed'
+export const OP_DISMISS_CAP = 300
+/** One-page desk dot colours (Mia 2026-12-17: no amber). Red only when someone has to act now: a clean that
+ *  is late, at risk or has nobody on it, a guest waiting in the inbox, or a red inspection/task row.
+ *  Everything else that had a dot (past-due glitch, low review, a call to make) is navy. Red rows offer Done only. */
+export function opDot(sub: string, dot: 'rose' | 'amber' | null | undefined): 'red' | 'navy' | null {
+  if (!dot) return null
+  if (sub === 'Cleans' || sub === 'Inbox') return 'red'
+  if (dot === 'rose' && (sub === 'Inspections' || sub === 'Tasks')) return 'red'
+  return 'navy'
+}
 export type OpDismissEntry = { outcome: 'skipped' | 'done'; at: string }
 export type OpDismissStore = Record<string, Record<string, Record<string, OpDismissEntry>>>
 export function applyOpDismiss(store: unknown, day: string, email: string, key: string, change: { outcome: 'skipped' | 'done'; at: string } | null, keepFrom: string): OpDismissStore {
@@ -49,7 +59,13 @@ export function applyOpDismiss(store: unknown, day: string, email: string, key: 
   const out: OpDismissStore = {}
   for (const d of Object.keys(cur)) if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d >= keepFrom) out[d] = { ...cur[d] }
   const mine = { ...((out[day] || {})[email] || {}) }
-  if (change) mine[key] = { outcome: change.outcome, at: change.at }
+  if (change) {
+    // Vic 2026-12-17: one person can't bloat the shared row: at most OP_DISMISS_CAP rows a day, oldest dropped.
+    delete mine[key]
+    const keys = Object.keys(mine).sort((a, b) => String(mine[a].at).localeCompare(String(mine[b].at)))
+    for (const k of keys.slice(0, Math.max(0, keys.length - OP_DISMISS_CAP + 1))) delete mine[k]
+    mine[key] = { outcome: change.outcome, at: change.at }
+  }
   else delete mine[key]
   out[day] = { ...(out[day] || {}), [email]: mine }
   return out
