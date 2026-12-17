@@ -180,23 +180,28 @@ export type MoneyParts = {
 export type CommissionFacts = {
   ledger?: number | null                          // net CMS on the owner statements for this booking
   rate?: number | null                            // this listing's usual rate (usualRate)
-  prior?: { commission: any; base: number | null } | null  // what we stored before, and on what base
+  // What we stored before, on what base, and where that figure first came from ('legacy' for a row the
+  // old feed wrote). Only a figure that came from the statements, a rate or the old feed is held over.
+  prior?: { commission: any; base: number | null; from?: string | null } | null
 }
+const isNum = (v: any) => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))
 /** The base Stay's commission is charged on: room revenue after the channel's fee (tax included). */
 export function commissionBase(m: any): number | null {
-  if (!m || !Number.isFinite(Number(m.fareAccommodationAdjusted)) || m.fareAccommodationAdjusted === null) return null
-  const fee = m.hostServiceFeeIncTax ?? m.hostServiceFee ?? 0
-  return r2(Number(m.fareAccommodationAdjusted) - (Number.isFinite(Number(fee)) ? Number(fee) : 0))
+  if (!m || !isNum(m.fareAccommodationAdjusted)) return null
+  const fee = isNum(m.hostServiceFeeIncTax) ? m.hostServiceFeeIncTax : isNum(m.hostServiceFee) ? m.hostServiceFee : 0
+  return r2(Number(m.fareAccommodationAdjusted) - Number(fee))
 }
-/** A listing's usual rate from its recent bookings: the most common commission / base, if clear. */
+/** A listing's usual rate from its recent bookings: the most common commission / base, if clear. Pass-through
+ *  units (Stay keeps the rent, about 1.0) count too; anything above 1.1 is junk. */
 export function usualRate(samples: { commission: any; base: any }[]): number | null {
   const counts = new Map<number, number>()
   let n = 0
   for (const x of samples) {
-    const c = Number(x?.commission), b = Number(x?.base)
-    if (!Number.isFinite(c) || !Number.isFinite(b) || b < 50 || c < 0) continue
+    if (!isNum(x?.commission) || !isNum(x?.base)) continue
+    const c = Number(x.commission), b = Number(x.base)
+    if (b < 50 || c < 0) continue
     const r = Math.round((c / b) * 100) / 100
-    if (r <= 0 || r > 0.5) continue
+    if (r <= 0 || r > 1.1) continue
     counts.set(r, (counts.get(r) || 0) + 1); n++
   }
   if (n < 3) return null
@@ -204,19 +209,37 @@ export function usualRate(samples: { commission: any; base: any }[]): number | n
   counts.forEach((k, r) => { if (k > bestN) { best = r; bestN = k } })
   return bestN / n >= 0.6 ? best : null
 }
+export const HOLDABLE_COMMISSION = new Set(['ledger', 'rate', 'legacy'])
+/** Is a statement total believable for this booking? Never above 1.1x the base (pass-through is ~1.0),
+ *  never far above what the listing's rate says (a double-counted mirror line reads 2-3x). */
+function ledgerBelievable(ledger: number, base: number | null, rate: number | null | undefined): boolean {
+  if (base === null || base <= 0) return ledger >= -0.015
+  if (ledger < -0.015 || ledger > 1.1 * base + 0.015) return false
+  if (isNum(rate) && Number(rate) > 0 && ledger > 1.5 * Number(rate) * base + 1) return false
+  return true
+}
 /**
- * Stay's PM commission for one booking. Order: the owner statement; what we held before when the
- * price has not moved; the listing's usual rate on today's base; what we held before; Guesty's formula.
+ * Stay's PM commission for one booking. Order: the owner statement (if believable); what we held before
+ * when the price has not moved and that figure came from the statements, a rate or the old feed; the
+ * listing's usual rate on today's base; what we held before; Guesty's formula.
  */
 export function pmCommission(m: any, f: CommissionFacts | null | undefined, formula: number | null): { value: number | null; source: string } {
   const base = commissionBase(m)
-  const okN = (v: any) => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))
-  if (f && okN(f.ledger)) return { value: r2(Number(f.ledger)), source: 'ledger' }
-  const prior = f?.prior && okN(f.prior.commission) ? Number(f.prior.commission) : null
-  if (prior !== null && base !== null && f?.prior?.base !== null && f?.prior?.base !== undefined && Math.abs(Number(f.prior.base) - base) < 0.015) return { value: prior, source: 'carried' }
-  if (f && okN(f.rate) && base !== null) return { value: r2(Number(f.rate) * base), source: 'rate' }
-  if (prior !== null) return { value: prior, source: 'carried-stale' }
+  if (f && isNum(f.ledger) && ledgerBelievable(Number(f.ledger), base, f.rate)) return { value: r2(Number(f.ledger)), source: 'ledger' }
+  const prior = f?.prior && isNum(f.prior.commission) ? Number(f.prior.commission) : null
+  const priorFrom = String(f?.prior?.from || 'legacy')
+  if (prior !== null && base !== null && isNum(f?.prior?.base) && Math.abs(Number(f!.prior!.base) - base) < 0.015 && HOLDABLE_COMMISSION.has(priorFrom)) return { value: prior, source: 'held' }
+  if (f && isNum(f.rate) && base !== null) return { value: base > 0 ? r2(Number(f.rate) * base) : 0, source: 'rate' }
+  if (prior !== null) return { value: prior, source: 'held-stale' }
   return { value: formula, source: formula === null ? 'none' : 'formula' }
+}
+/** Where a stored row's commission first came from, for the next run's hold rule. */
+export function commissionOrigin(m: any): string {
+  if (!m || typeof m !== 'object') return 'unknown'
+  if (!m._v3) return 'legacy'
+  const f = m._v3?.from?.commission
+  if (f === 'held' || f === 'held-stale') return String(m._v3?.commissionHeldFrom || 'unknown')
+  return f ? String(f) : 'unknown'
 }
 /**
  * The legacy `money` object from the new reads. The folio's own totals win where Guesty gives them;
@@ -288,7 +311,10 @@ export function legacyMoney(p: MoneyParts): any {
   const formulaCommission = m.commission
   const pm = pmCommission(m, p.commission, formulaCommission)
   m.commission = pm.value
-  from.commission = pm.source as any
+  from.commission = pm.source
+  // The same figure WITHOUT anything we held: what a brand-new booking would get. The parallel run
+  // compares this one too, because the held figure is just the old feed's value copied back.
+  const fresh = pmCommission(m, p.commission ? { ...p.commission, prior: null } : null, formulaCommission)
   // Legacy money.totalPrice (the Botanica export's "Room Total") is everything the guest is charged.
   m.totalPrice = subTotal !== null && taxes !== null ? r2(subTotal + taxes) : null
   // Money in: only /payments knows it. Without that read the fields stay null (never 0 — a 0 balance
@@ -306,7 +332,7 @@ export function legacyMoney(p: MoneyParts): any {
   } else {
     m.totalPaid = null; m.balanceDue = null; m.isFullyPaid = null; m.payments = null
   }
-  m._v3 = { from, formulaCommission, haveFolio: !!p.folio, haveItems, havePayments: !!p.pay, ...(unknownTypes.length ? { unknownTypes } : {}) }
+  m._v3 = { from, formulaCommission, commissionFresh: fresh, ...(pm.source.startsWith('held') ? { commissionHeldFrom: p.commission?.prior?.from || 'legacy' } : {}), haveFolio: !!p.folio, haveItems, havePayments: !!p.pay, ...(unknownTypes.length ? { unknownTypes } : {}) }
   return m
 }
 
