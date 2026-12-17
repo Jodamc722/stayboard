@@ -29,6 +29,7 @@ import { getNoService, skipsInspectionsIn } from './no-service'
 import { supabaseAdmin } from './supabase-admin'
 import { getSetting, setSetting } from './app-settings'
 import { buildingOf } from './segments'
+import { isBuildingHome } from './building-home'
 import { lighthouseCreatedIds, removeOwnDuplicate } from './own-tasks'
 import { isTaskDone, isTaskGone } from './task-categories'
 import {
@@ -495,9 +496,7 @@ function resolvePlace(place: Place, ctx: Ctx): { homeId: number | null; where: s
   // Breezeway homes not linked to a listing yet but named like the building's units (a new building).
   const named = ctx.props.filter(p => !p.reference_property_id && buildingKey('', str(p.name)).toLowerCase() === key)
   const all = unitProps.concat(named)
-  const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const words = [place.ref, place.label].filter(Boolean).map(w => new RegExp('\\b' + esc(w) + '\\b', 'i'))
-  const ext = ctx.props.find(p => /exterior|building|common/i.test(str(p.name)) && words.some(re => re.test(str(p.name))))
+  const ext = ctx.props.find(p => isBuildingHome(str(p.name), place.ref, place.label))
   const homeIds = all.map(p => Number(p.home_id)).concat(ext ? [Number(ext.home_id)] : [])
   if (ext) return { homeId: Number(ext.home_id), where: str(ext.name), homeIds }
   const first = units.filter(u => !/\bfull\b/i.test(u.name)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
