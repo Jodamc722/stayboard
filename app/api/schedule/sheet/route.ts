@@ -46,6 +46,15 @@ export async function GET(req: NextRequest) {
   }
 }
 
+const BY_MARKET = ['miami', 'broward', 'north']
+function commentOf(sheet: { title: string; counts: any }): string {
+  const c = sheet.counts || {}
+  return sheet.title + ' — ' + c.cleans + ' ' + (c.cleans === 1 ? 'clean' : 'cleans')
+    + (c.cleaners ? ' across ' + c.cleaners + ' ' + (c.cleaners === 1 ? 'cleaner' : 'cleaners') : '')
+    + (c.sameDay ? ' · ' + c.sameDay + ' same-day ' + (c.sameDay === 1 ? 'turn' : 'turns') : '')
+    + (c.unassigned ? ' · ' + c.unassigned + ' still unassigned' : '')
+}
+
 export async function POST(req: NextRequest) {
   // POSTING IS A WRITE. It puts a picture in front of the whole field crew, so it takes the same
   // level as changing the schedule rather than the level that can look at it.
@@ -60,6 +69,26 @@ export async function POST(req: NextRequest) {
     // allow-list (lib/slack-rules' master mute): that list exists to stop AUTOMATIC broadcasts,
     // and this is a person pressing a button about their own schedule. Muting it there would make
     // the button silently do nothing, which is the worst of both.
+    // PUSH TO SLACK BY MARKET (Jon, 2026-12-17: "a push to Slack button that will send the Miami to the Miami and the
+    // Broward to the Broward chat and send the North team to North chat"). One sheet per market, each to its routing
+    // group's housekeeping channel (Users & admin → Slack, editable); a market with no cleans that day posts nothing.
+    if (body?.byMarket === true) {
+      const out: { market: string; channel: string | null; ok: boolean; cleans: number; unassigned: number; error?: string }[] = []
+      for (const m of BY_MARKET) {
+        const group = (rules.groups || []).find(g => g.id === m) || null
+        const ch = group ? channelFor(rules, group, 'housekeeping') : null
+        try {
+          const sheet = await buildScheduleSheet({ date, market: m })
+          const c = sheet.counts
+          if (!c.cleans) { out.push({ market: m, channel: ch, ok: true, cleans: 0, unassigned: 0 }); continue }
+          if (!ch) { out.push({ market: m, channel: null, ok: false, cleans: c.cleans, unassigned: c.unassigned || 0, error: 'no channel set for ' + m }); continue }
+          const res = await uploadFileToChannel({ channel: ch, filename: sheet.filename, bytes: sheet.jpeg, title: sheet.title, comment: commentOf(sheet) })
+          out.push({ market: m, channel: ch, ok: !!res.ok, cleans: c.cleans, unassigned: c.unassigned || 0, ...(res.ok ? {} : { error: res.error || 'Slack refused the upload' }) })
+        } catch (e: any) { out.push({ market: m, channel: ch, ok: false, cleans: 0, unassigned: 0, error: String(e?.message || e).slice(0, 160) }) }
+      }
+      const failed = out.filter(o => !o.ok)
+      return NextResponse.json({ ok: !failed.length, byMarket: out, error: failed.length ? failed.map(f => f.market + ': ' + f.error).join(' · ') : undefined }, { status: failed.length === out.length ? 502 : 200 })
+    }
     const channel = String(body?.channel || '').trim()
       || channelFor(rules, null, 'housekeeping') || rules.opsChannel || ''
     if (!channel) {
@@ -68,10 +97,7 @@ export async function POST(req: NextRequest) {
 
     const sheet = await buildScheduleSheet({ date, market })
     const c = sheet.counts
-    const comment = sheet.title + ' — ' + c.cleans + ' ' + (c.cleans === 1 ? 'clean' : 'cleans')
-      + (c.cleaners ? ' across ' + c.cleaners + ' ' + (c.cleaners === 1 ? 'cleaner' : 'cleaners') : '')
-      + (c.sameDay ? ' · ' + c.sameDay + ' same-day ' + (c.sameDay === 1 ? 'turn' : 'turns') : '')
-      + (c.unassigned ? ' · ' + c.unassigned + ' still unassigned' : '')
+    const comment = commentOf(sheet)
 
     const res = await uploadFileToChannel({
       channel, filename: sheet.filename, bytes: sheet.jpeg, title: sheet.title, comment,
