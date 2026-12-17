@@ -295,7 +295,7 @@ export function trackOf(r: OORecord): OOTrack {
 /** READY FOR THE ONBOARDING CALL: the photos and the listing are both done (Jon, 2026-11-20: "once the photos and
  *  listing is created"). */
 // GUESTY SKELETON MARK (Jon 2026-12-17): lib/owner-onboard-skeleton.
-export { markGuestySkeleton, skeletonLabel, type OOSkeleton } from './owner-onboard-skeleton'
+export { markGuestySkeleton, skeletonLabel, listingOptimized, OPT_MIN_PHOTOS, type OOSkeleton } from './owner-onboard-skeleton'
 import type { OOSkeleton } from './owner-onboard-skeleton'
 export const readyForCall = (r: Pick<OORecord, 'steps'>) => ['photos', 'listing'].every(k => r.steps.find(s => s.key === k)?.status === 'done')
 /** The booking-link email is owed: ready, no call on the books yet, not sent before, and the onboarding is active. */

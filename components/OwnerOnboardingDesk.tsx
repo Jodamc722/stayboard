@@ -1231,9 +1231,14 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
               <li key={s.key} className="flex items-start gap-3">
                 <span className={'mt-0.5 w-5 h-5 rounded-full grid place-items-center shrink-0 ' + (st.status === 'done' ? 'bg-emerald-600 text-white' : st.status === 'doing' ? 'bg-[#8C6D3A] text-white' : 'border-2 border-line')}>{st.status === 'done' ? <Check size={11} /> : null}</span>
                 <div className="min-w-0 flex-1"><p className="text-[13.5px] font-semibold text-ink">{s.label}</p><p className="text-[12px] text-muted">{s.team}{st.date ? ' · ' + st.date : ''}</p>
-                  {s.key === 'guesty' && Array.isArray(rec.guestySkeletons) ? rec.guestySkeletons.map((k: Any) => (
-                    <p key={k.listingId} className="mt-1 text-[12px] text-ink"><span className="inline-block rounded-md border border-line bg-brand-50 text-brand-700 px-1.5 py-px mr-1.5 text-[11px] font-semibold">Skeleton</span>
-                      Lighthouse created {k.nickname || 'a listing'} in Guesty on {new Date(k.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })}. It was created unlisted with the calendar closed, for the team to finish.</p>)) : null}</div>
+                  {s.key === 'guesty' && Array.isArray(rec.guestySkeletons) ? rec.guestySkeletons.map((k: Any) => { const day = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' }); return (
+                    <div key={k.listingId} className="mt-1.5 space-y-1 text-[12px] text-ink">
+                      <p><span className="inline-block rounded-md border border-line bg-brand-50 text-brand-700 px-1.5 py-px mr-1.5 text-[11px] font-semibold">Listing created in Guesty</span>
+                        {k.nickname || 'A listing'} · {day(k.at)} · created unlisted with the calendar closed</p>
+                      <p>{k.optimizedAt
+                        ? <><span className="inline-block rounded-md border border-line bg-brand-50 text-brand-700 px-1.5 py-px mr-1.5 text-[11px] font-semibold">Listing optimized</span>{day(k.optimizedAt)} · {k.photos} photos</>
+                        : <><span className="inline-block rounded-md border border-line px-1.5 py-px mr-1.5 text-[11px] font-semibold text-muted">Listing optimized</span><span className="text-muted">Not yet · {k.photos ? k.photos + ' photos so far' : 'no photos yet'}</span></>}</p>
+                    </div>) }) : null}</div>
                 <select value={st.status} onChange={e => setStep(s.key, e.target.value as OOStepStatus)} className="oo-noprint rounded-lg border border-line px-2 py-1 text-[12px]"><option value="todo">To do</option><option value="doing">In progress</option><option value="done">Done</option></select>
               </li>) })}</ol>
           </section>

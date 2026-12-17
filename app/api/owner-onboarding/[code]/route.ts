@@ -5,10 +5,11 @@ import { syncFaq } from '@/lib/owner-onboard-faq'
 import { buildingAddress, followBuilding } from '@/lib/building-address'
 import { reviewData } from '@/lib/onboard-intake-data'
 import { NextRequest, NextResponse } from 'next/server'
+import { supabaseAdmin } from '@/lib/supabase-admin'
 import { pinHomes } from '@/lib/geo'
 import { requireLevel, requireAdmin, isSuperadmin } from '@/lib/access'
 import { readRecord, saveRecord, deleteRecord, itemsFor, cleanCustom, cleanMore, cleanOwners, mergeCounts, ensureWalk, linenCountsChanged } from '@/lib/owner-onboard-server'
-import { cleanHome, cleanDeal, OO_STEPS, teamView, readyForCall, type OOStep } from '@/lib/owner-onboard'
+import { cleanHome, cleanDeal, OO_STEPS, teamView, readyForCall, listingOptimized, type OOStep } from '@/lib/owner-onboard'
 import { maybeSendCallInvite } from '@/lib/owner-onboard-callinvite'
 import { siteOrigin } from '@/lib/site-origin'
 
@@ -19,7 +20,15 @@ export async function GET(_: NextRequest, { params }: { params: { code: string }
   const r = await readRecord(params.code)
   if (!r) return NextResponse.json({ ok: false, error: 'No such onboarding link.' }, { status: 404 })
   const items = await itemsFor(r)
-  return NextResponse.json({ ok: true, record: teamView(r), items, canDelete: isSuperadmin(g.access.email) })
+  const view: any = teamView(r)
+  // "Listing optimized" (Jon 12-17) is read from the mirror each time, never stored on the record.
+  if (Array.isArray(r.guestySkeletons) && r.guestySkeletons.length) {
+    const ids = r.guestySkeletons.map(k => k.listingId).filter(Boolean).slice(0, 20)
+    const { data } = await supabaseAdmin().from('guesty_listings').select('id,last_optimized,pictures').in('id', ids)
+    const by = new Map(((data || []) as any[]).map(l => [String(l.id), l]))
+    view.guestySkeletons = r.guestySkeletons.map(k => { const l: any = by.get(k.listingId); const photos = Array.isArray(l?.pictures) ? l.pictures.length : 0; return { ...k, photos, optimizedAt: listingOptimized(l?.last_optimized, photos) } })
+  }
+  return NextResponse.json({ ok: true, record: view, items, canDelete: isSuperadmin(g.access.email) })
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: { code: string } }) {
