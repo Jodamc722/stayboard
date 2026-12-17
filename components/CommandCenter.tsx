@@ -8,9 +8,10 @@ import { ChevronLeft, ChevronRight, RefreshCw, ExternalLink, Plus } from 'lucide
 import { AddTaskSheet, type AddTaskSeed } from '@/components/AddTaskSheet'
 import { BulkTaskSheet } from '@/components/BulkTaskSheet'
 import { DayPrompt } from '@/components/DayPrompt'
+import { DispatchBoard } from '@/components/DispatchBoard'
 import { lanesOf, numbersOf, toneOf, ccT, esTask, typeTagOf, unassignedCleans, type CcTask } from '@/lib/command-center-rules'
 
-type Data = { ok: boolean; error?: string; date: string; today: string; tasks: CcTask[]; onShift: Record<string, { label: string; market: string }>; people: string[]; slack: { id: string; summary: string; urgent: boolean; owner: string; channel: string; since: string; market: string }[]; shiftsKnown: boolean }
+type Data = { ok: boolean; error?: string; date: string; today: string; tasks: CcTask[]; onShift: Record<string, { label: string; market: string }>; people: string[]; slack: { id: string; summary: string; urgent: boolean; owner: string; channel: string; since: string; market: string }[]; shiftsKnown: boolean; dashV2?: boolean; kpiView?: boolean; shiftMin?: number }
 const MARKETS = ['All', 'Miami', 'Broward', 'North']
 const KINDS: { k: string; label: string }[] = [{ k: 'all', label: 'All tasks' }, { k: 'departures', label: 'Cleans' }, { k: 'inspections', label: 'Inspections' }, { k: 'strips', label: 'Strips' }, { k: 'maintenance', label: 'Maintenance' }, { k: 'other', label: 'Other' }]
 const TONE: Record<string, string> = {
@@ -19,8 +20,10 @@ const TONE: Record<string, string> = {
 const addDays = (d: string, n: number) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10) }
 const niceDay = (d: string, lang: 'en' | 'es') => new Date(d + 'T12:00:00Z').toLocaleDateString(lang === 'es' ? 'es-US' : 'en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' })
 
-/** `initialMarket`: where a market head's desk opens (lib/market-heads-rules). The URL still wins. */
-export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}) {
+/** `initialMarket`: where a market head's desk opens (lib/market-heads-rules). The URL still wins.
+ *  `embedded` (the market dashboard, PR 440): its navy header owns the date and the language and the market is fixed,
+ *  so the date title, EN/ES and market chips are hidden here; `lang` then comes from that header. */
+export function CommandCenter({ initialMarket, embedded = false, lang: langProp }: { initialMarket?: string; embedded?: boolean; lang?: 'en' | 'es' } = {}) {
   const [date, setDate] = useState('')
   const [market, setMarket] = useState(initialMarket && MARKETS.includes(initialMarket) ? initialMarket : 'All')
   const [person, setPerson] = useState('all')
@@ -31,12 +34,16 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
   // ADD TASK (Jon, 2026-12-17: "Add button for tasks in ops board"): one unit, or many at once.
   const [addFor, setAddFor] = useState<AddTaskSeed | null>(null)
   const [bulk, setBulk] = useState(false)
+  useEffect(() => { if (langProp) setLang(langProp) }, [langProp])
   const t = ccT(lang)
+  // THE NEW DISPATCH BOARD (market dashboards PR 1): on with app_settings market_dash_v2, or ?v2=1 to preview.
+  const [v2q, setV2q] = useState(false)
 
   useEffect(() => {
     try {
       const sp = new URLSearchParams(window.location.search)
       if (sp.get('date')) setDate(sp.get('date') || '')
+      if (sp.get('v2') === '1') setV2q(true)
       if (MARKETS.includes(sp.get('market') || '')) setMarket(sp.get('market') || 'All')
       if (sp.get('person')) setPerson(sp.get('person') || 'all')
       if (KINDS.some(k => k.k === sp.get('kind'))) setKind(sp.get('kind') || 'all')
@@ -97,6 +104,7 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
   }, [date, market, person, kind, lang, data?.today])
 
   const tasks = data?.tasks || []
+  const v2 = !!(embedded || data?.dashV2 || v2q)
   const inMarket = useMemo(() => tasks.filter(x => market === 'All' || x.market === market), [tasks, market])
   const lanes = useMemo(() => lanesOf(tasks, data?.onShift || {}, { market, person, kind })
     // Unassigned departure cleans sit in their own block on top; the Unassigned lane keeps the rest.
@@ -104,14 +112,15 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
   const nums = numbersOf(inMarket.filter(x => kind === 'all' || x.kind === kind))
   const people = useMemo(() => Array.from(new Set(inMarket.flatMap(x => x.assignees))).sort(), [inMarket])
   const slack = (data?.slack || []).filter(s => market === 'All' || s.market === market)
-  const chip = (on: boolean) => 'h-9 px-3 rounded-full text-[13px] font-semibold border ' + (on ? 'bg-ink text-white border-ink' : 'bg-white text-ink border-line hover:border-ink/40')
+  const onCls = v2 ? 'bg-[#0A175F] text-white border-[#0A175F]' : 'bg-ink text-white border-ink'
+  const chip = (on: boolean) => 'h-9 px-3 rounded-full text-[13px] font-semibold border ' + (on ? onCls : 'bg-white text-ink border-line hover:border-ink/40')
   const schedHref = (k: string) => '/schedule?' + new URLSearchParams({ ...(date ? { date } : {}), ...(k !== 'departures' && k !== 'all' ? { tab: k } : {}) }).toString()
 
   return (
     <div className="flex flex-col gap-4">
       {/* HEADER: date, market, person, type, language */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
+      <div className={'flex flex-wrap items-end gap-3 ' + (embedded ? '' : 'justify-between')}>
+        <div className={embedded ? 'hidden' : ''}>
           <h1 className="text-[22px] font-bold text-ink leading-tight">{date ? niceDay(date, lang) : '…'}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -120,17 +129,17 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
           <button aria-label="Next day" onClick={() => setDate(addDays(date || data?.today || '', 1))} className="h-9 w-9 grid place-items-center rounded-lg border border-line bg-white"><ChevronRight size={16} /></button>
           <label className="sr-only" htmlFor="cc-date">{t('Date')}</label>
           <input id="cc-date" type="date" value={date} onChange={e => e.target.value && setDate(e.target.value)} className="h-9 rounded-lg border border-line bg-white px-2 text-[13px]" />
-          <span className="inline-flex rounded-lg border border-line overflow-hidden" title="English / Español">
-            <button onClick={() => setLang('en')} aria-pressed={lang === 'en'} className={'h-9 px-2.5 text-[12.5px] font-semibold ' + (lang === 'en' ? 'bg-ink text-white' : 'bg-white text-muted')}>EN</button>
-            <button onClick={() => setLang('es')} aria-pressed={lang === 'es'} className={'h-9 px-2.5 text-[12.5px] font-semibold ' + (lang === 'es' ? 'bg-ink text-white' : 'bg-white text-muted')}>ES</button>
+          <span className={'inline-flex rounded-lg border border-line overflow-hidden' + (embedded ? ' hidden' : '')} title="English / Español">
+            <button onClick={() => setLang('en')} aria-pressed={lang === 'en'} className={'h-9 px-2.5 text-[12.5px] font-semibold ' + (lang === 'en' ? (v2 ? 'bg-[#0A175F] text-white' : 'bg-ink text-white') : 'bg-white text-muted')}>EN</button>
+            <button onClick={() => setLang('es')} aria-pressed={lang === 'es'} className={'h-9 px-2.5 text-[12.5px] font-semibold ' + (lang === 'es' ? (v2 ? 'bg-[#0A175F] text-white' : 'bg-ink text-white') : 'bg-white text-muted')}>ES</button>
           </span>
           <button aria-label="Refresh" onClick={() => load(date)} className="h-9 w-9 grid place-items-center rounded-lg border border-line bg-white"><RefreshCw size={14} className={busy ? 'animate-spin' : ''} /></button>
-          <button onClick={() => setAddFor({ date: date || undefined })} className="h-9 px-3 inline-flex items-center gap-1 rounded-lg bg-brand-600 text-white text-[13px] font-semibold"><Plus size={14} />{t('Add task')}</button>
+          <button onClick={() => setAddFor({ date: date || undefined })} className={"h-9 px-3 inline-flex items-center gap-1 rounded-lg text-white text-[13px] font-semibold " + (v2 ? 'bg-[#0A175F]' : 'bg-brand-600')}><Plus size={14} />{t('Add task')}</button>
           <button onClick={() => setBulk(true)} className="h-9 px-3 rounded-lg border border-line bg-white text-[13px] font-semibold text-ink" title={t('One task on many units at once (e.g. strips), assigned in one go')}>{t('Add to many')}</button>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {MARKETS.map(m => <button key={m} onClick={() => { setMarket(m); setPerson('all') }} aria-pressed={market === m} className={chip(market === m)}>{m === 'All' ? t('All markets') : m}</button>)}
+        {!embedded && MARKETS.map(m => <button key={m} onClick={() => { setMarket(m); setPerson('all') }} aria-pressed={market === m} className={chip(market === m)}>{m === 'All' ? t('All markets') : m}</button>)}
         <select aria-label={t('All tasks')} value={kind} onChange={e => setKind(e.target.value)} className="h-9 rounded-full border border-line bg-white px-3 text-[13px] font-semibold">
           {KINDS.map(k => <option key={k.k} value={k.k}>{t(k.label)}</option>)}
         </select>
@@ -144,8 +153,8 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
 
       {data && !data.ok ? <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[13px] text-rose-800">{data.error}</div> : null}
 
-      {/* THE DAY IN ONE LINE (was four big tiles). Red only when it needs someone. */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
+      {/* THE DAY IN ONE LINE (was four big tiles). Red only when it needs someone. The new board has its own strip. */}
+      <div className={(v2 ? 'hidden ' : '') + "flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]"}>
         <span><b className="text-ink">{nums.cleansDone}/{nums.cleans}</b> <span className="text-muted">{t('Cleans done')}</span>{nums.sameDayOpen ? <span className="font-semibold text-rose-700"> · {nums.sameDayOpen} {t('same-day turns not started')}</span> : null}</span>
         {nums.unassigned > 0 && <span className="font-semibold text-rose-700">{nums.unassigned} {t('With nobody on them')}</span>}
         {nums.offShift > 0 && <span className="font-semibold text-rose-700">{nums.offShift} {t('Held by people who are off')}</span>}
@@ -156,12 +165,12 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
           its tags as pills, who and when, and the clean's state in colour. Four show; the rest open on tap. */}
       {brief && brief.vip.length > 0 && (
         <div className="flex flex-wrap items-stretch gap-2">
-          <span className="self-center text-[11px] font-bold uppercase tracking-wider text-amber-800 mr-1">{t('VIPs, big bookings and owners')}</span>
+          <span className={'self-center text-[11px] font-bold uppercase tracking-wider mr-1 ' + (v2 ? 'text-[#0A175F]' : 'text-amber-800')}>{t('VIPs, big bookings and owners')}</span>
           {(vipAll ? brief.vip : brief.vip.slice(0, 4)).map(v => (
-            <div key={v.id} className={'rounded-xl border px-2.5 py-1.5 min-w-[170px] max-w-[260px] ' + (v.tone === 'red' ? 'border-rose-200 bg-rose-50/60' : 'border-amber-200 bg-amber-50/60')}>
+            <div key={v.id} className={'rounded-xl border px-2.5 py-1.5 min-w-[170px] max-w-[260px] ' + (v2 ? 'border-line bg-white' : v.tone === 'red' ? 'border-rose-200 bg-rose-50/60' : 'border-amber-200 bg-amber-50/60')}>
               <div className="flex items-center gap-1 flex-wrap">
                 <b className="text-[12.5px] text-ink">{v.title}</b>
-                {v.tags.slice(0, 2).map((g, i) => <span key={i} className={'rounded px-1 text-[10px] font-bold ' + (g.tone === 'red' ? 'bg-rose-100 text-rose-800' : g.tone === 'gold' ? 'bg-yellow-100 text-yellow-800' : 'bg-amber-100 text-amber-800')}>{g.text}</span>)}
+                {v.tags.slice(0, 2).map((g, i) => <span key={i} className={'rounded px-1 text-[10px] font-bold ' + (v2 ? (g.tone === 'red' ? 'bg-[#B42318] text-white' : 'bg-[#0A175F] text-white') : g.tone === 'red' ? 'bg-rose-100 text-rose-800' : g.tone === 'gold' ? 'bg-yellow-100 text-yellow-800' : 'bg-amber-100 text-amber-800')}>{g.text}</span>)}
               </div>
               {v.meta && <div className="text-[11.5px] text-muted truncate">{v.meta}</div>}
               {v.note && <div className={'text-[11px] font-semibold ' + (v.tone === 'red' ? 'text-rose-700' : 'text-ink/70')}>{v.note}</div>}
@@ -172,7 +181,7 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
       )}
 
       {/* UNASSIGNED DEPARTURE CLEANS, ON TOP, TO HAND OUT */}
-      {(() => { const un = unassignedCleans(inMarket); if (!un.length) return null
+      {(() => { const un = unassignedCleans(inMarket); if (!un.length || v2) return null
         const onShift = new Set(Object.keys(data?.onShift || {}).map(n => n.toLowerCase()))
         const people = roster.filter(p => !p.departments?.length || p.departments.some(d => /clean|housekeep/i.test(d))).sort((a, b) => Number(onShift.has(b.name.toLowerCase())) - Number(onShift.has(a.name.toLowerCase())) || a.name.localeCompare(b.name))
         return (
@@ -194,8 +203,13 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
           </div>) })()}
 
       <div className="flex flex-wrap items-start gap-4">
+        {v2 && <div className="min-w-0" style={{ flex: '999 1 620px' }}>
+          <DispatchBoard tasks={tasks} onShift={data?.onShift || {}} roster={roster} market={market} kind={kind} lang={lang} date={date || data?.today || ''}
+            arrivals={brief?.arrivals ?? null} vipUnits={(brief?.vip || []).map(v => v.title)} shiftMin={data?.shiftMin} kpiView={!!data?.kpiView} onChanged={() => load(date)}
+            reportHref={x => x.reportUrl || schedHref(x.kind)} />
+        </div>}
         {/* THE DAY BY PERSON */}
-        <div className="min-w-0 rounded-2xl border border-line bg-white overflow-hidden" style={{ flex: '999 1 620px' }}>
+        <div className={(v2 ? 'hidden ' : '') + "min-w-0 rounded-2xl border border-line bg-white overflow-hidden"} style={{ flex: '999 1 620px' }}>
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-line">
             <h2 className="text-[16px] font-bold text-ink">{t('The day, by person')}</h2>
           </div>

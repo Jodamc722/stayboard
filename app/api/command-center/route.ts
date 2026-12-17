@@ -5,7 +5,7 @@
 // that day, and off-shift when its person has no Homebase shift. Filtering by market / person / type is the page's.
 import { extensionFlags } from '@/lib/extension-moves'
 import { NextRequest, NextResponse } from 'next/server'
-import { requireLevel } from '@/lib/access'
+import { requireLevel, isSuperadmin } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { liveListings } from '@/lib/multical-data'
 import { pageRows } from '@/lib/db-page'
@@ -13,6 +13,9 @@ import { getShifts, nameMatches } from '@/lib/homebase'
 import { taskTabOf, isDoneStatus } from '@/lib/task-tabs-rules'
 import { isAiSource, AI_SOURCE_LABEL, CC_CHANNEL_MARKET as CHANNEL_MARKET, type CcTask } from '@/lib/command-center-rules'
 import { marketOf } from '@/lib/segments'
+import { getSetting } from '@/lib/app-settings'
+import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from '@/lib/clean-rates'
+import { DASH_V2_KEY, mergeDashV2, kpiVisible } from '@/lib/dispatch-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -26,7 +29,7 @@ export async function GET(req: NextRequest) {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(qd) ? qd : today
   try {
     const db = supabaseAdmin()
-    const [units, r, props, shifts, arrivals, slackRows] = await Promise.all([
+    const [units, r, props, shifts, arrivals, slackRows, rateCfg, dashCfg] = await Promise.all([
       liveListings(),
       pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,report_url,finished_at,started_at')
         .eq('scheduled_date', date).neq('status', 'deleted').order('id').range(a, b), 10),
@@ -34,7 +37,22 @@ export async function GET(req: NextRequest) {
       getShifts(date).catch(() => []),
       db.from('guesty_reservations').select('listing_id').gte('check_in', date).lte('check_in', date + 'T23:59:59').in('status', ['confirmed', 'checked_in']).limit(1000),
       db.from('eve_slack_items').select('id,kind,summary,urgent,owner_name,channel,channel_name,listing_id,first_seen').eq('status', 'open').order('first_seen', { ascending: true }).limit(200),
+      getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null),
+      getSetting<any>(DASH_V2_KEY, null).catch(() => null),
     ])
+    // KPI MINUTES PER DEPARTURE CLEAN for the dispatch board's load bars (Hazel's KPI: the clean's P&L labor $ / $20 an
+    // hour, the same priceClean the live KPI uses). 0 when the clean is outsourced, owner-cleaned or has no rate.
+    // Per-cleaner KPI actuals (started/finished) go only to owner/admin until Jon turns on kpiToTeam (Vic 12-17, rule 12-13).
+    const em = String(g.access.email || '')
+    const kpiOk = kpiVisible(isSuperadmin(em) || g.access.role === 'admin', mergeDashV2(dashCfg))
+    const rates = resolveCleanRates(rateCfg)
+    const unitById = new Map(units.map(u => [u.listingId, u]))
+    const kpiOf = (lid: string): number | null => {
+      const u = unitById.get(lid)
+      if (!u) return null
+      const pc = priceClean(rates, { building: u.building, name: u.unit, bedrooms: u.beds, market: u.market })
+      return pc.source === 'none' || pc.outsourced || pc.ownerCleans ? 0 : Math.round(pc.hours * 60)
+    }
     const byL: Record<string, { unit: string; building: string; market: string }> = {}
     for (const u of units) byL[u.listingId] = { unit: u.unit, building: u.building, market: u.market }
     const byHome: Record<string, { lid: string; name: string }> = {}
@@ -56,6 +74,7 @@ export async function GET(req: NextRequest) {
       const place = byL[lid] || { unit: byHome[String(t.home_id)]?.name || 'Breezeway home ' + str(t.home_id), building: 'Other', market: '' }
       const asg: string[] = Array.isArray(t.assignees) ? t.assignees.map((a: any) => str(a?.name)).filter(Boolean) : []
       if (!asg.length && str(t.assignee_name)) asg.push(str(t.assignee_name))
+      const asgIds: number[] = Array.isArray(t.assignees) ? t.assignees.map((a: any) => Number(a?.id ?? a?.assignee_id)).filter((n: number) => Number.isFinite(n) && n > 0) : []
       const off: string[] = []
       for (const p of asg) { const s = onShiftOf(p); if (s) onShift[p] = { label: s.label, market: '' }; else off.push(p) }
       const kind = taskTabOf(str(t.name), t.type_department)
@@ -63,7 +82,9 @@ export async function GET(req: NextRequest) {
       tasks.push({ id: str(t.id), name: str(t.name), kind, unit: place.unit, building: place.building, market: place.market, listingId: lid || null,
         assignees: asg, status: str(t.status), done, started: !done && (!!t.started_at || /progress|start/i.test(str(t.status))),
         sameDay: kind === 'departures' && !!lid && arriving.has(lid), movedFrom: ext[str(t.id)]?.from || null, ai: !!made[str(t.id)], aiSource: made[str(t.id)] ? (AI_SOURCE_LABEL[made[str(t.id)]] || made[str(t.id)]) : null,
-        offShift: shiftNames.length ? off : [], reportUrl: t.report_url || null })
+        offShift: shiftNames.length ? off : [], reportUrl: t.report_url || null,
+        assigneeIds: asgIds.length === asg.length ? asgIds : [], kpiMin: kind === 'departures' && lid ? kpiOf(lid) : null,
+        startedAt: kpiOk ? t.started_at || null : null, finishedAt: kpiOk ? t.finished_at || null : null } as CcTask)
     }
     // People on shift who hold nothing yet still get a lane on the page (who is free).
     const people = Array.from(new Set([...tasks.flatMap(t => t.assignees), ...shiftNames.map(s => s.name)])).sort()
@@ -82,7 +103,7 @@ export async function GET(req: NextRequest) {
         if (es) x.summary = es
       }))
     }
-    return NextResponse.json({ ok: true, date, today, tasks, onShift, people, slack, truncated: !!r.truncated, shiftsKnown: shiftNames.length > 0 })
+    return NextResponse.json({ ok: true, date, today, tasks, onShift, people, slack, truncated: !!r.truncated, shiftsKnown: shiftNames.length > 0, dashV2: mergeDashV2(dashCfg).on, kpiView: kpiOk, shiftMin: Math.round((Number(rates.shiftHours) || 8) * 60) })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
   }
