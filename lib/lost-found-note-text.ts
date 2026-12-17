@@ -21,3 +21,15 @@ export function paidNoteText(o: { item: string; unit: string; guest: string; dat
   const es = `Pagado, listo para enviar: ${item} de ${unit}${g ? ' (huésped ' + g + ')' : ''}. Tarea de entrega en Breezeway para ${dayEs}${who.length ? ', con ' + who.join(' y ') : ', sin asignar todavía'}.`
   return { text: "Jon's AI assistant (Lighthouse, Lost & Found):\n" + en + '\n' + es, lines: [en, es] }
 }
+
+const str = (v: any): string => typeof v === 'string' ? v : (v == null ? '' : String(v))
+/** The channel and ts of the item's OWN Slack post (from its permalink), or null. The note only ever replies there. */
+export function ownPost(item: { slack_ts?: string | null; slack_permalink?: string | null }): { channel: string; ts: string } | null {
+  const ts = str(item.slack_ts)
+  const m = /\/archives\/([CG][A-Z0-9]{6,})\/p(\d{10})(\d{6})\b/.exec(str(item.slack_permalink))
+  if (!m || !/^\d{9,11}\.\d{1,8}$/.test(ts)) return null
+  // the permalink and the stored ts must name the same message
+  if (m[2] + '.' + m[3] !== ts) return null
+  return { channel: m[1], ts }
+}
+

@@ -15,6 +15,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { unstable_cache } from 'next/cache'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { requireVrUser } from '@/lib/vr-gate'
+import { requireLevel } from '@/lib/access'
 import { getToken } from '@/lib/guesty'
 
 export const dynamic = 'force-dynamic'
@@ -34,6 +35,9 @@ const guestPhone = unstable_cache(async (guestId: string): Promise<string> => {
 export async function POST(req: NextRequest) {
   const gate = await requireVrUser()
   if (!gate.ok) return gate.res
+  // Only the Calls desk asks here (Vic 12-17: any VR login could POST reservation ids and read guest phones back).
+  const desk = await requireLevel('welcome-calls', 'view')
+  if (!desk.ok) return desk.res
   try {
     const b = await req.json().catch(() => ({} as any))
     const ids: string[] = Array.from(new Set<string>((Array.isArray(b?.reservationIds) ? b.reservationIds : []).map((x: any) => String(x || '')).filter(Boolean))).slice(0, 200)
