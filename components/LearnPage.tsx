@@ -22,7 +22,7 @@ export function LearnPage({ code, preview = false }: { code: string; preview?: b
 
   const act = useCallback(async (body: Record<string, any>) => {
     // PREVIEW (a manager looking): nothing is saved, signed, ticked or logged as this person.
-    if (preview) { if (body?.action === 'lang' || body?.action === 'view') return { ok: true }; throw new Error('Preview only. Nothing is saved from here; they do this on their own phone.') }
+    if (preview) { if (body?.action === 'lang' || body?.action === 'view' || body?.action === 'notice.read') return { ok: true }; throw new Error('Preview only. Nothing is saved from here; they do this on their own phone.') }
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const j = await r.json().catch(() => ({}))
     if (!r.ok || j?.ok === false) throw new Error(j?.error || `HTTP ${r.status}`)

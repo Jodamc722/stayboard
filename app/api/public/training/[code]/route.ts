@@ -5,12 +5,13 @@
 //
 //   GET                               their profile (lib/team-member profileFor, manager: false)
 //   POST { action, ... }              complete · view · lang · quiz · app · sign · doc.sign · doc.add ·
-//                                     about.save · photo.sign · photo.done
+//                                     about.save · photo.sign · photo.done · notice.read
 import { NextRequest, NextResponse } from 'next/server'
 import { personByCode, recordView, updatePerson } from '@/lib/training'
 import { profileFor, markDone, submitQuiz, setApp, signHandbook, logActivity } from '@/lib/team-member'
 
 import { signDocUpload, addDoc, saveAbout, signPhotoUpload, setPhoto } from '@/lib/team-portal'
+import { noticesFor, markRead } from '@/lib/team-notices'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -22,7 +23,9 @@ export async function GET(req: NextRequest, { params }: { params: { code: string
   const p = await personByCode(params.code)
   if (!p) return bad('This link is not valid.', 404)
   try {
-    const prof = await profileFor(p, { manager: false })
+    const prof: any = await profileFor(p, { manager: false })
+    // Their notices (the notifications hub, 2026-12-17); [] until migration 244 is run.
+    prof.notices = await noticesFor(p.key)
     // A manager looking at someone's portal (?preview=1) is not that person opening it.
     if (new URL(req.url).searchParams.get('preview') !== '1') logActivity(p.key, 'opened', {}).catch(() => {})
     return NextResponse.json(prof)
@@ -44,6 +47,10 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
         await recordView(String(body.itemId || ''), p.key, langOf(body.lang))
         await logActivity(p.key, 'watched', { itemId: String(body.itemId || '') })
         return NextResponse.json({ ok: true })
+      }
+      case 'notice.read': {
+        const r = await markRead(String(body.id || ''), p.key)
+        return NextResponse.json(r)
       }
       case 'lang': {
         const u = await updatePerson(p.key, { lang: langOf(body.lang) })
