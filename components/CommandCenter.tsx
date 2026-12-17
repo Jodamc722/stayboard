@@ -207,7 +207,7 @@ export function CommandCenter({ initialMarket, embedded = false, lang: langProp 
       <div className="flex flex-wrap items-start gap-4">
         {/* The new board takes the full width; Ask the scheduler and Slack wrap below it. */}
         {v2 && <div className="min-w-0" style={{ flex: '1 1 100%' }}>
-          <DispatchBoard tasks={tasks} onShift={data?.onShift || {}} roster={roster} market={market} kind={kind} lang={lang} date={date || data?.today || ''}
+          <DispatchBoard guarded={embedded} tasks={tasks} onShift={data?.onShift || {}} roster={roster} market={market} kind={kind} lang={lang} date={date || data?.today || ''}
             arrivals={brief?.arrivals ?? null} vipUnits={(brief?.vip || []).map(v => v.title)} shiftMin={data?.shiftMin} kpiView={!!data?.kpiView} onChanged={() => load(date)}
             reportHref={x => x.reportUrl || schedHref(x.kind)} />
         </div>}

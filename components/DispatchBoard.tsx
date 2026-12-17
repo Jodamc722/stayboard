@@ -11,12 +11,14 @@ import { ccT, esTask, typeTagOf } from '@/lib/command-center-rules'
 import { kpiTiles, kpiByCleaner, timelineBlocks, TL_START, TL_END, boardOf, planMove, applyMove, quietTag, isGenericName, estMinOf, dispT, fmtH, plural, SHIFT_MIN, type DispatchTask, type DispatchColumn, type RosterPerson } from '@/lib/dispatch-rules'
 
 const NAVY = '#0A175F'
-type Toast = { text: string; undo?: { taskId: string; assigneeIds: number[] }; error?: boolean }
+type Toast = { text: string; undo?: { taskId: string; assigneeIds: number[] }; error?: boolean; confirm?: () => void }
 
 export function DispatchBoard(p: {
   tasks: DispatchTask[]; onShift: Record<string, { label: string; market: string }>; roster: RosterPerson[]
   market: string; kind: string; lang: 'en' | 'es'; date: string; arrivals: number | null; vipUnits: string[]; shiftMin?: number
   onChanged: () => void; reportHref: (x: DispatchTask) => string; kpiView?: boolean
+  /** One-page desk (piece 3): hand-offs go through /api/one-page/move, so the task guard checks the day first. */
+  guarded?: boolean
 }) {
   const t0 = ccT(p.lang), td = dispT(p.lang)
   const t = (s: string) => { const a = td(s); return a !== s ? a : t0(s) }
@@ -28,7 +30,7 @@ export function DispatchBoard(p: {
   const [busy, setBusy] = useState<string | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
   const [confirm, setConfirm] = useState<{ id: string; from: number | null } | null>(null)
-  useEffect(() => { if (!toast || toast.error) return; const h = setTimeout(() => setToast(null), 8000); return () => clearTimeout(h) }, [toast])
+  useEffect(() => { if (!toast || toast.error || toast.confirm) return; const h = setTimeout(() => setToast(null), 8000); return () => clearTimeout(h) }, [toast])
 
   const shiftMin = p.shiftMin || SHIFT_MIN
   const [view, setView] = useState<'board' | 'kpi' | 'timeline'>('board')
@@ -48,7 +50,7 @@ export function DispatchBoard(p: {
     return j
   }
 
-  const move = async (taskId: string, to: number | null, from: number | null) => {
+  const move = async (taskId: string, to: number | null, from: number | null, confirmed = false) => {
     setPicked(null); setConfirm(null)
     const x = tasks.find(y => y.id === taskId)
     if (!x) return
@@ -59,7 +61,13 @@ export function DispatchBoard(p: {
     setTasks(applyMove(tasks, taskId, ids, p.roster))
     setBusy(taskId)
     try {
-      await post(m.url, m.body)
+      if (p.guarded && m.kind === 'reassign') {
+        // The task guard (lib/task-guard) on the task's own day: a task that doesn't fit its day asks before it changes hands.
+        const r = await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId, assigneeIds: m.body.assigneeIds, confirm: confirmed }) })
+        const j = await r.json().catch(() => null)
+        if (r.status === 409 && j?.needsConfirm) { setTasks(before); setToast({ text: `${x.unit}: ${j.reason}`, confirm: () => move(taskId, to, from, true) }); return }
+        if (!r.ok || !j?.ok) throw new Error(String(j?.reason || j?.error || 'Breezeway did not answer'))
+      } else await post(m.url, m.body)
       const who = to == null ? t('To assign') : rosterName(to)
       setToast({ text: `${x.unit} → ${who} · ${t('sent to Breezeway')}`, undo: m.undo })
       p.onChanged()
@@ -278,6 +286,7 @@ export function DispatchBoard(p: {
       {toast && (
         <div role="status" className={'fixed bottom-4 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-[13px] font-semibold text-white shadow-lg ' + (toast.error ? 'bg-[#B42318]' : '')} style={toast.error ? undefined : { background: NAVY }}>
           <span className="truncate">{toast.text}</span>
+          {toast.confirm && <button onClick={() => { const c = toast.confirm!; setToast(null); c() }} className="rounded-md bg-white px-2 py-1" style={{ color: NAVY }}>{es ? 'Mover igual' : 'Move anyway'}</button>}
           {toast.undo && <button onClick={() => undo(toast.undo!)} className="inline-flex items-center gap-1 rounded-md bg-white/15 px-2 py-1 hover:bg-white/25"><Undo2 size={13} />{t('Undo')}</button>}
           <button aria-label="Close" onClick={() => setToast(null)} className="opacity-70 hover:opacity-100"><X size={14} /></button>
         </div>)}
