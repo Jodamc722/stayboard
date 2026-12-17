@@ -31,11 +31,28 @@ export const birthdayLong = (mmdd: string | null, lang: Lang) => { const m = (mm
 
 /** BIRTHDAY PICKER (Jon, 2026-12-08: "the birthday should have a date selector, don't need actual age or
  *  year"). Tap the month, then the day — a calendar of that month's days, no year anywhere. Value: MM-DD or ''. */
-export function BirthdayPicker({ value, onChange, lang }: { value: string; onChange: (v: string) => void; lang: Lang }) {
+export function BirthdayPicker({ value, onChange, lang, compact = false }: { value: string; onChange: (v: string) => void; lang: Lang; compact?: boolean }) {
   const m0 = (value || '').match(/^(\d{2})-(\d{2})$/)
   const [month, setMonth] = useState<number | null>(m0 ? Number(m0[1]) : null)
   const dayOn = m0 && month === Number(m0[1]) ? Number(m0[2]) : null
   const es = lang === 'es'
+  if (compact) {
+    // Two selects on one line (Mia 12-17: the grids pushed the next field off the screen in Setup).
+    const sel = 'flex-1 min-w-0 rounded-2xl border border-line bg-white px-3 py-3 text-[16px] text-ink'
+    const pick = (m: number | null, d: number | null) => { setMonth(m); if (m && d && d <= DAYS_IN[m - 1]) onChange(`${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`); else if (!m || !d) onChange('') }
+    return (
+      <div className="flex gap-2">
+        <select aria-label={es ? 'Mes' : 'Month'} value={month ?? ''} onChange={e => pick(e.target.value ? Number(e.target.value) : null, dayOn)} className={sel}>
+          <option value="">{es ? 'Mes' : 'Month'}</option>
+          {MONTHS_LONG[lang].map((mm, i) => <option key={mm} value={i + 1}>{mm[0].toUpperCase() + mm.slice(1)}</option>)}
+        </select>
+        <select aria-label={es ? 'Día' : 'Day'} value={dayOn ?? ''} disabled={!month} onChange={e => pick(month, e.target.value ? Number(e.target.value) : null)} className={`${sel} max-w-[110px] disabled:opacity-50`}>
+          <option value="">{es ? 'Día' : 'Day'}</option>
+          {Array.from({ length: month ? DAYS_IN[month - 1] : 31 }, (_, i) => i + 1).map(d => <option key={d} value={d}>{d}</option>)}
+        </select>
+      </div>
+    )
+  }
   return (
     <div className="rounded-2xl border border-line bg-app p-2.5">
       <div className="flex items-center justify-between px-1 mb-2">
@@ -64,7 +81,7 @@ export function Avatar({ url, name, size = 44, dark = false }: { url: string | n
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={url} alt={name} onError={() => setBroken(true)} className="rounded-full object-cover shrink-0 bg-brand-100" style={{ width: size, height: size }} />
   }
-  return <span className={`rounded-full inline-flex items-center justify-center shrink-0 font-semibold ${dark ? 'bg-brand-600 text-white' : 'bg-brand-100 text-ink/80'}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.36), ...serif }}>{initials(name)}</span>
+  return <span className={`rounded-full inline-flex items-center justify-center shrink-0 font-semibold ${dark ? 'bg-brand-600 text-white' : 'bg-[#F3EADB] text-brand-600'}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.36), ...serif }}>{initials(name)}</span>
 }
 
 /** Square-crop the middle of the picture and shrink it to 640 px, as a JPEG. Runs on the phone. */

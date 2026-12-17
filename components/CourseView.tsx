@@ -10,7 +10,7 @@
 //
 // Used on the person's own portal (they can act) and in the manager's view of a person (read only).
 import { useEffect, useState, type ReactNode } from 'react'
-import { Check, Play, FileText, ChevronRight, ChevronLeft, X, Loader2, Clock, Award, RotateCcw, PenLine, Smartphone, Circle, Lock } from 'lucide-react'
+import { Bell, Check, Play, FileText, ChevronRight, ChevronLeft, X, Loader2, Clock, Award, RotateCcw, PenLine, Smartphone, Circle, Lock } from 'lucide-react'
 import type { Profile, TrainingRow, Lang, Act } from '@/components/MemberProfile'
 import { AppLogo, StoreLinks, InstallGuide, InstallSheet, appOfHeading } from '@/components/InstallGuide'
 
@@ -249,7 +249,11 @@ function Player({ item, index, total, moduleTitle, data, lang, canAct, act, onCh
 }
 
 // ---------------------------------------------------------------- the course
-export function CourseView({ data, lang, mode, act, onChanged }: { data: Profile; lang: Lang; mode: 'self' | 'manager'; act: Act; onChanged: () => void }) {
+/** v3 Learn (Mia 12-17): what is due this week on top, then the course as module rows with bars; the lessons of a
+ * module show when it is opened, finished ones folded. No navy course bar (the tab header has the ring) and no apps
+ * grid (Setup and Me have those). `due` comes from the portal so the badge, Home and this list agree. */
+export type DueNotice = { id: string; title: { en: string; es: string | null }; dueOn: string | null }
+export function CourseView({ data, lang, mode, act, onChanged, look = 'classic', due, onNotice }: { data: Profile; lang: Lang; mode: 'self' | 'manager'; act: Act; onChanged: () => void; look?: 'classic' | 'v3'; due?: { training: TrainingRow[]; notices: DueNotice[] }; onNotice?: (id: string) => void }) {
   const t = S[lang]
   const canAct = mode === 'self'
   const [openId, setOpenId] = useState<string | null>(null)
@@ -298,6 +302,13 @@ export function CourseView({ data, lang, mode, act, onChanged }: { data: Profile
     )
   }
   let counter = 0
+
+  if (look === 'v3') return (
+    <V3 data={data} lang={lang} canAct={canAct} mods={mods} loose={loose} order={order} nextUp={nextUp} due={due} onNotice={onNotice}
+      onOpen={setOpenId} name={name} setName={setName} busy={busy} err={err} sign={() => run('sign', { action: 'sign', name })}
+      player={open ? <Player key={open.row.id} item={open.row} index={at} total={total} moduleTitle={open.module} data={data} lang={lang} canAct={canAct} act={act} onChanged={onChanged}
+        onClose={() => setOpenId(null)} onNext={after ? () => setOpenId(after.row.id) : null} /> : null} />
+  )
 
   return (
     <div className="mt-4">
@@ -387,6 +398,110 @@ export function CourseView({ data, lang, mode, act, onChanged }: { data: Profile
       {guide ? <InstallSheet lang={lang} onClose={() => setGuide(false)} /> : null}
       {open ? <Player key={open.row.id} item={open.row} index={at} total={total} moduleTitle={open.module} data={data} lang={lang} canAct={canAct} act={act} onChanged={onChanged}
         onClose={() => setOpenId(null)} onNext={after ? () => setOpenId(after.row.id) : null} /> : null}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- v3 layout (Team portal Learn tab)
+const V3T = {
+  en: { due: 'Due this week', nothingDue: 'Nothing due this week', course: 'Your course', of: (a: number, n: number) => `${a} of ${n} lessons`, start: 'Start', cont: 'Continue', open: 'Open', notice: 'Notice', dueOn: 'due', late: 'late since', finished: (n: number) => (n === 1 ? 'Show 1 finished lesson' : `Show ${n} finished lessons`), hide: 'Hide finished', sign: 'Sign the standards', after: (n: number) => `After module ${n}`, afterAll: 'After every lesson', ready: 'Ready to sign', signed: 'Signed' },
+  es: { due: 'Para esta semana', nothingDue: 'Nada pendiente esta semana', course: 'Tu curso', of: (a: number, n: number) => `${a} de ${n} lecciones`, start: 'Empezar', cont: 'Continuar', open: 'Abrir', notice: 'Aviso', dueOn: 'para el', late: 'vencida desde', finished: (n: number) => (n === 1 ? 'Ver 1 lección terminada' : `Ver ${n} lecciones terminadas`), hide: 'Ocultar terminadas', sign: 'Firmar los estándares', after: (n: number) => `Después del módulo ${n}`, afterAll: 'Después de todas las lecciones', ready: 'Lista para firmar', signed: 'Firmado' },
+}
+const v3Shadow = 'shadow-[0_1px_3px_rgba(10,23,95,0.08),0_4px_14px_rgba(10,23,95,0.05)]'
+const dayLong = (ymd: string, lang: Lang) => new Date(ymd.slice(0, 10) + 'T12:00:00').toLocaleDateString(lang === 'es' ? 'es-US' : 'en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+
+function V3({ data, lang, canAct, mods, loose, order, nextUp, due, onNotice, onOpen, name, setName, busy, err, sign, player }: {
+  data: Profile; lang: Lang; canAct: boolean; mods: { id: string; title: { en: string; es: string | null }; summary: { en: string | null; es: string | null }; rows: TrainingRow[] }[]; loose: TrainingRow[]
+  order: { row: TrainingRow; module: string }[]; nextUp: { row: TrainingRow; module: string } | null; due?: { training: TrainingRow[]; notices: DueNotice[] }; onNotice?: (id: string) => void
+  onOpen: (id: string) => void; name: string; setName: (s: string) => void; busy: string | null; err: string; sign: () => void; player: ReactNode
+}) {
+  const t = S[lang], w = V3T[lang]
+  const groups = [...mods.map(m => ({ id: m.id, title: tx(m.title as any, lang), summary: tx(m.summary as any, lang), rows: m.rows })), ...(loose.length ? [{ id: '_loose', title: t.other, summary: '', rows: loose }] : [])]
+  const curGroup = nextUp ? groups.find(g => g.rows.some(r => r.id === nextUp.row.id))?.id || null : null
+  const [openG, setOpenG] = useState<string | null>(curGroup)
+  const [showDone, setShowDone] = useState<Record<string, boolean>>({})
+  const anyStarted = order.some(o => finishedRow(o.row))
+  const meta = (r: TrainingRow) => {
+    const late = !!r.assignment?.dueOn && r.assignment.dueOn < data.today
+    return [`${minutes(r, lang)} ${t.min}`, r.quiz ? t.quiz : '', r.assignment?.dueOn ? `${late ? w.late : w.dueOn} ${dayLong(r.assignment.dueOn, lang)}` : ''].filter(Boolean).join(' · ')
+  }
+  const dueT = due?.training || [], dueN = due?.notices || []
+  const lastMod = groups.length
+  return (
+    <div>
+      <h2 className="text-[18px] font-semibold text-ink mt-6 mb-2.5 px-0.5">{w.due}</h2>
+      {dueT.length || dueN.length ? (
+        <div className={`rounded-[18px] bg-white ${v3Shadow} overflow-hidden divide-y divide-[#F2ECE2]`}>
+          {dueT.map(r => (
+            <button key={r.id} type="button" onClick={() => onOpen(r.id)} className="w-full text-left flex items-center gap-3 px-4 py-3.5">
+              <span className="w-10 h-10 rounded-xl bg-[#E8EAF4] text-brand-600 inline-flex items-center justify-center shrink-0">{r.kind === 'video' ? <Play size={18} /> : <FileText size={18} />}</span>
+              <span className="flex-1 min-w-0"><span className="block text-[15px] font-semibold text-ink leading-snug">{tx(r.title, lang)}</span><span className={`block text-[13px] ${r.assignment?.dueOn && r.assignment.dueOn < data.today ? 'text-[#B42318] font-semibold' : 'text-[#5E6470]'}`}>{meta(r)}</span></span>
+              {canAct ? <span className="shrink-0 rounded-full bg-brand-600 text-white text-[13px] font-bold px-3.5 py-1.5">{w.start}</span> : <ChevronRight size={18} className="shrink-0 text-[#A4A9B6]" />}
+            </button>
+          ))}
+          {dueN.map(n => (
+            <button key={n.id} type="button" onClick={() => onNotice?.(n.id)} className="w-full text-left flex items-center gap-3 px-4 py-3.5">
+              <span className="w-10 h-10 rounded-xl bg-[#F3EADB] text-brand-600 inline-flex items-center justify-center shrink-0"><Bell size={18} /></span>
+              <span className="flex-1 min-w-0"><span className="block text-[15px] font-semibold text-ink leading-snug">{(lang === 'es' && n.title.es) || n.title.en}</span><span className="block text-[13px] text-[#5E6470]">{[w.notice, n.dueOn ? `${w.dueOn} ${dayLong(n.dueOn, lang)}` : ''].filter(Boolean).join(' · ')}</span></span>
+              <span className="shrink-0 rounded-full border-[1.5px] border-brand-600 text-brand-600 text-[13px] font-bold px-3.5 py-1">{w.open}</span>
+            </button>
+          ))}
+        </div>
+      ) : <div className={`rounded-[18px] bg-white ${v3Shadow} px-4 py-3.5 text-[15px] text-[#5E6470]`}>{w.nothingDue}</div>}
+
+      <h2 className="text-[18px] font-semibold text-ink mt-6 mb-2.5 px-0.5">{w.course}</h2>
+      <div className={`rounded-[18px] bg-white ${v3Shadow} overflow-hidden divide-y divide-[#F2ECE2]`}>
+        {groups.map((g, gi) => {
+          const d = g.rows.filter(finishedRow).length, complete = d === g.rows.length, isOpen = openG === g.id
+          const fin = g.rows.filter(finishedRow), left = g.rows.filter(r => !finishedRow(r))
+          const rows = showDone[g.id] ? g.rows : left
+          return (
+            <div key={g.id}>
+              <button type="button" onClick={() => setOpenG(isOpen ? null : g.id)} aria-expanded={isOpen} className="w-full text-left flex items-center gap-3 px-4 py-3.5">
+                <span className={`w-[30px] h-[30px] rounded-full shrink-0 inline-flex items-center justify-center text-[13px] font-bold border-2 border-brand-600 ${complete ? 'bg-brand-600 text-white' : 'text-brand-600'}`}>{complete ? <Check size={15} /> : gi + 1}</span>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-[15px] font-semibold text-ink leading-snug">{g.title}</span>
+                  <span className="block text-[13px] text-[#5E6470] truncate">{[w.of(d, g.rows.length), !complete && g.summary ? g.summary : ''].filter(Boolean).join(' · ')}</span>
+                  {!complete && d > 0 ? <span className="block h-1.5 rounded-full bg-[#F3EADB] mt-2 overflow-hidden"><span className="block h-full rounded-full bg-brand-600" style={{ width: `${(d / g.rows.length) * 100}%` }} /></span> : null}
+                </span>
+                <ChevronRight size={18} className={`shrink-0 text-[#A4A9B6] transition ${isOpen ? 'rotate-90' : ''}`} />
+              </button>
+              {isOpen ? (
+                <div className="bg-[#FBF7F4] px-3 pb-3">
+                  {rows.map(r => {
+                    const f = finishedRow(r), cur = nextUp?.row.id === r.id
+                    return (
+                      <button key={r.id} type="button" onClick={() => onOpen(r.id)} className="w-full text-left flex items-center gap-3 rounded-xl bg-white px-3 py-3 mt-2">
+                        <span className={`w-7 h-7 rounded-full shrink-0 inline-flex items-center justify-center ${f ? 'bg-brand-600 text-white' : 'bg-[#E8EAF4] text-brand-600'}`}>{f ? <Check size={14} /> : r.kind === 'video' ? <Play size={13} /> : <FileText size={13} />}</span>
+                        <span className="flex-1 min-w-0"><span className={`block text-[14.5px] font-semibold leading-snug ${f ? 'text-[#5E6470]' : 'text-ink'}`}>{tx(r.title, lang)}</span><span className="block text-[12.5px] text-[#5E6470]">{meta(r)}</span></span>
+                        {cur && canAct ? <span className="shrink-0 rounded-full bg-brand-600 text-white text-[12.5px] font-bold px-3 py-1.5">{anyStarted ? w.cont : w.start}</span> : <ChevronRight size={16} className="shrink-0 text-[#A4A9B6]" />}
+                      </button>
+                    )
+                  })}
+                  {fin.length && left.length ? <button type="button" onClick={() => setShowDone({ ...showDone, [g.id]: !showDone[g.id] })} className="mt-2.5 px-1 text-[13px] font-semibold text-brand-600">{showDone[g.id] ? w.hide : w.finished(fin.length)}</button> : null}
+                </div>
+              ) : null}
+            </div>
+          )
+        })}
+        {/* the sign-off, last; locked until every lesson is done */}
+        <div>
+          <div className="flex items-center gap-3 px-4 py-3.5">
+            <span className={`w-[30px] h-[30px] rounded-full shrink-0 inline-flex items-center justify-center text-[13px] font-bold border-2 ${data.onboarding.ack ? 'bg-brand-600 border-brand-600 text-white' : nextUp ? 'border-[#C5C9D4] text-[#A4A9B6]' : 'border-brand-600 text-brand-600'}`}>{data.onboarding.ack ? <Check size={15} /> : nextUp ? <Lock size={13} /> : <PenLine size={13} />}</span>
+            <span className="flex-1 min-w-0"><span className={`block text-[15px] font-semibold ${nextUp && !data.onboarding.ack ? 'text-[#9AA0AE]' : 'text-ink'}`}>{w.sign}</span>
+              <span className="block text-[13px] text-[#5E6470]">{data.onboarding.ack ? `${w.signed} · ${day(data.onboarding.ack.at, lang)}` : nextUp ? (lastMod ? w.after(lastMod) : w.afterAll) : w.ready}</span></span>
+          </div>
+          {!data.onboarding.ack && !nextUp && canAct && data.migrated ? (
+            <div className="px-4 pb-4 space-y-2.5">
+              <p className="text-[14px] text-ink/80 leading-relaxed">{t.signIntro}</p>
+              <input value={name} onChange={e => setName(e.target.value)} placeholder={t.typeName} autoComplete="name" className="w-full rounded-2xl border border-ink/20 px-4 py-3 text-[16px]" />
+              <button type="button" disabled={!!busy || name.trim().split(/\s+/).length < 2} onClick={sign} className="w-full rounded-2xl bg-brand-600 text-white py-3.5 text-[15px] font-semibold disabled:opacity-40 inline-flex items-center justify-center gap-2">{busy === 'sign' ? <Loader2 size={15} className="animate-spin" /> : <PenLine size={15} />} {t.signBtn}</button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {err ? <p className="text-[13px] text-[#B42318] mt-3 px-1">{err}</p> : null}
+      {player}
     </div>
   )
 }

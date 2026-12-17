@@ -22,7 +22,7 @@ import { CourseView } from '@/components/CourseView'
 import { DocsTab, ReportsTab, taskName } from '@/components/MemberPortal'
 import { ScoreHistory } from '@/components/TeamScorecards'
 import { AboutForm, Avatar, PhotoButton, BirthdayPicker } from '@/components/MemberAbout'
-import { NoticeCards, NoticesTab, noticesOpen, kindOf, type Kind } from '@/components/MemberDashboard'
+import { NoticesTab, noticesOpen, kindOf, type Kind } from '@/components/MemberDashboard'
 
 const julius: React.CSSProperties = { fontFamily: "var(--font-display, 'Julius Sans One'), 'Montserrat', sans-serif", fontWeight: 400, letterSpacing: '0.04em' }
 const tab: React.CSSProperties = { fontVariantNumeric: 'tabular-nums lining-nums' }
@@ -47,29 +47,41 @@ const H2 = ({ children, right }: { children: ReactNode; right?: ReactNode }) => 
 const L = {
   en: {
     home: 'Home', schedule: 'Schedule', learn: 'Learn', me: 'Me', hi: 'Hi', off: 'Off today', openSched: 'Open schedule', jobsDone: (a: number, b: number) => `${a} of ${b} ${b === 1 ? 'job' : 'jobs'} done`,
-    allDone: 'All done for today', next: 'Next', noJobs: 'No jobs assigned today', week: 'This week', cleans: 'cleans', jobs: 'jobs done', onTime: 'ready by 4 PM', pass: 'inspection pass', insp: 'inspections', team: 'team pass', own: 'own cleans', open: 'open today', hours: 'hours',
+    allDone: 'All done for today', next: 'Next', noJobs: 'No jobs assigned today', week: 'This week', cleans: 'cleans', jobs: 'jobs done', onTime: 'ready by 4 PM', pass: 'inspection pass', insp: 'inspections', team: 'team pass', own: 'own cleans', open: 'open today', hours: 'hours', doneToday: (n: number) => `${n} done today`,
     goal: (g: string) => `Goal ${g}`, lastWk: (n: number) => `Last week: ${n}`, lastInsp: 'Last inspection', noInsp: 'No inspection yet', milestone: 'Your milestone', depCleans: 'departure cleans', tasks: 'jobs', toGo: (n: number, m: number) => `${n.toLocaleString()} to ${m.toLocaleString()}`,
-    due: (n: number) => (n === 1 ? '1 training due' : `${n} trainings due`), newNotice: (n: number) => (n === 1 ? '1 new notice' : `${n} new notices`), start: 'Start', openB: 'Open', dueOn: 'due', bday: 'Happy birthday week! 🎂',
+    due: (n: number) => (n === 1 ? '1 thing due this week' : `${n} things due this week`), newNotice: (n: number) => (n === 1 ? '1 new notice' : `${n} new notices`), start: 'Start', openB: 'Open', dueOn: 'due', bday: 'Happy birthday week! 🎂',
     weekOf: (d: string) => `Week of ${d} · from Homebase`, today: 'Today', work: 'Your work', workToday: 'Your work today', nothing: 'Nothing assigned', offDay: 'Off', noShift: 'No shift in Homebase', comingUp: 'Coming up', done: 'Done', inProg: 'In progress', sched: 'Scheduled', clocked: (t: string) => `clocked in ${t}`, jobsN: (n: number) => (n === 1 ? '1 job' : `${n} jobs`), hoursTitle: 'Hours', thisWeek: 'This week', lastWeek: 'Last week', noneYet: 'Nothing assigned yet', soFar: 'so far',
-    learnSub: (left: number) => (left ? `${left} left to finish` : 'Course complete'), numbers: 'Your numbers', monthly: 'Month by month', inMonth: (m: string) => `${m}`, allTime: 'all time', settings: 'Settings', language: 'Language', showPhoto: 'Show my photo', showSub: 'Your team and supervisors see it', blocked: 'Hidden by your manager', notices: 'Notifications', noticesSub: (n: number) => (n ? `${n} to check` : 'All caught up'), about: 'About me', aboutSub: 'Photo, nickname, birthday', reports: 'My inspections', reportsSub: 'Inspections of your cleans', docs: 'Documents', docsSub: (n: number) => (n ? `${n} ${n === 1 ? 'file' : 'files'}` : 'Upload your documents'), months: (n: number) => (n >= 12 ? `with Stay ${Math.floor(n / 12)} yr${n >= 24 ? 's' : ''}` : `with Stay ${n} mo`), back: 'Me',
+    learnSub: (left: number) => (left ? `${left} left to finish` : 'Course complete'), numbers: 'Your numbers', monthly: 'Month by month', inMonth: (m: string) => `${m}`, allTime: 'all time', settings: 'Settings', language: 'Language', showPhoto: 'Show my photo', showSub: 'Team and supervisors see it', blocked: 'Hidden by your manager', notices: 'Notifications', noticesSub: (n: number) => (n ? `${n} to check` : 'All caught up'), about: 'About me', aboutSub: 'Photo, nickname, birthday', reports: 'My inspections', reportsSub: 'Inspections of your cleans', docs: 'Documents', docsSub: (n: number) => (n ? `${n} ${n === 1 ? 'file' : 'files'}` : 'Upload your documents'), apps: 'Your apps', appsSub: 'Tap each one once it works on your phone.', appsOf: (a: number, b: number) => `${a} of ${b} set up`, months: (n: number) => (n >= 12 ? `with Stay ${Math.floor(n / 12)} yr${n >= 24 ? 's' : ''}` : `with Stay ${n} mo`), back: 'Me',
   },
   es: {
     home: 'Inicio', schedule: 'Horario', learn: 'Aprender', me: 'Yo', hi: 'Hola', off: 'Libre hoy', openSched: 'Ver horario', jobsDone: (a: number, b: number) => `${a} de ${b} ${b === 1 ? 'trabajo' : 'trabajos'} listos`,
-    allDone: 'Todo listo por hoy', next: 'Sigue', noJobs: 'Hoy no tienes trabajos', week: 'Esta semana', cleans: 'limpiezas', jobs: 'trabajos', onTime: 'listas a las 4 PM', pass: 'inspección', insp: 'inspecciones', team: 'aprobado equipo', own: 'limpiezas propias', open: 'pendientes hoy', hours: 'horas',
+    allDone: 'Todo listo por hoy', next: 'Sigue', noJobs: 'Hoy no tienes trabajos', week: 'Esta semana', cleans: 'limpiezas', jobs: 'trabajos', onTime: 'listas a las 4 PM', pass: 'inspección', insp: 'inspecciones', team: 'aprobado equipo', own: 'limpiezas propias', open: 'pendientes hoy', hours: 'horas', doneToday: (n: number) => `${n} listos hoy`,
     goal: (g: string) => `Meta ${g}`, lastWk: (n: number) => `Semana pasada: ${n}`, lastInsp: 'Última inspección', noInsp: 'Aún sin inspección', milestone: 'Tu meta', depCleans: 'limpiezas de salida', tasks: 'trabajos', toGo: (n: number, m: number) => `faltan ${n.toLocaleString()} para ${m.toLocaleString()}`,
-    due: (n: number) => (n === 1 ? '1 capacitación pendiente' : `${n} capacitaciones pendientes`), newNotice: (n: number) => (n === 1 ? '1 aviso nuevo' : `${n} avisos nuevos`), start: 'Empezar', openB: 'Abrir', dueOn: 'para el', bday: '¡Feliz semana de cumpleaños! 🎂',
+    due: (n: number) => (n === 1 ? '1 pendiente esta semana' : `${n} pendientes esta semana`), newNotice: (n: number) => (n === 1 ? '1 aviso nuevo' : `${n} avisos nuevos`), start: 'Empezar', openB: 'Abrir', dueOn: 'para el', bday: '¡Feliz semana de cumpleaños! 🎂',
     weekOf: (d: string) => `Semana del ${d} · de Homebase`, today: 'Hoy', work: 'Tu trabajo', workToday: 'Tu trabajo de hoy', nothing: 'Nada asignado', offDay: 'Libre', noShift: 'Sin turno en Homebase', comingUp: 'Próximos días', done: 'Listo', inProg: 'En curso', sched: 'Programado', clocked: (t: string) => `entrada ${t}`, jobsN: (n: number) => (n === 1 ? '1 trabajo' : `${n} trabajos`), hoursTitle: 'Horas', thisWeek: 'Esta semana', lastWeek: 'Semana pasada', noneYet: 'Aún nada asignado', soFar: 'hasta ahora',
-    learnSub: (left: number) => (left ? `Te faltan ${left}` : 'Curso completo'), numbers: 'Tus números', monthly: 'Mes a mes', inMonth: (m: string) => `${m}`, allTime: 'en total', settings: 'Ajustes', language: 'Idioma', showPhoto: 'Mostrar mi foto', showSub: 'La ven tu equipo y tus supervisores', blocked: 'Ocultada por tu supervisor', notices: 'Avisos', noticesSub: (n: number) => (n ? `${n} por revisar` : 'Todo al día'), about: 'Sobre mí', aboutSub: 'Foto, apodo, cumpleaños', reports: 'Mis inspecciones', reportsSub: 'Las inspecciones de tus limpiezas', docs: 'Documentos', docsSub: (n: number) => (n ? `${n} ${n === 1 ? 'archivo' : 'archivos'}` : 'Sube tus documentos'), months: (n: number) => (n >= 12 ? `con Stay ${Math.floor(n / 12)} año${n >= 24 ? 's' : ''}` : `con Stay ${n} mes${n === 1 ? '' : 'es'}`), back: 'Yo',
+    learnSub: (left: number) => (left ? `Te faltan ${left}` : 'Curso completo'), numbers: 'Tus números', monthly: 'Mes a mes', inMonth: (m: string) => `${m}`, allTime: 'en total', settings: 'Ajustes', language: 'Idioma', showPhoto: 'Mostrar mi foto', showSub: 'La ven el equipo y supervisores', blocked: 'Ocultada por tu supervisor', notices: 'Avisos', noticesSub: (n: number) => (n ? `${n} por revisar` : 'Todo al día'), about: 'Sobre mí', aboutSub: 'Foto, apodo, cumpleaños', reports: 'Mis inspecciones', reportsSub: 'Las inspecciones de tus limpiezas', docs: 'Documentos', docsSub: (n: number) => (n ? `${n} ${n === 1 ? 'archivo' : 'archivos'}` : 'Sube tus documentos'), apps: 'Tus apps', appsSub: 'Toca cada una cuando funcione en tu teléfono.', appsOf: (a: number, b: number) => `${a} de ${b} listas`, months: (n: number) => (n >= 12 ? `con Stay ${Math.floor(n / 12)} año${n >= 24 ? 's' : ''}` : `con Stay ${n} mes${n === 1 ? '' : 'es'}`), back: 'Yo',
   },
 }
 
 type TabKey = 'home' | 'schedule' | 'learn' | 'me'
-type Sub = null | 'notices' | 'about' | 'reports' | 'docs' | 'months'
+type Sub = null | 'notices' | 'about' | 'reports' | 'docs' | 'months' | 'apps'
 
-/** Training that still needs them (not done, or quiz not passed), soonest due first. */
-function dueTraining(d: Profile) {
-  return d.training.filter(r => (r.assignment && !r.assignment.completedAt) || (r.quiz && !r.quiz.passedAt))
+/** WHAT IS DUE (Mia 12-17: one definition for the Learn badge, the Home line and Learn's "Due this week"):
+ *  a lesson not finished whose due date is within 7 days or past, or that was pushed to them again (retraining or
+ *  a notice); and every notice still open (unread, or its lessons not done). A lesson a notice already lists counts
+ *  once, under the notice. Course lessons with no date are not "due"; a new hire's day one shows 0. */
+export function dueSoon(d: Profile) {
+  const notices = noticesOpen(d.notices)
+  const onNotice = new Set(notices.flatMap(n => n.items.map(i => i.id)))
+  const soon = addDays(d.today, 7)
+  const fin = (r: Profile['training'][number]) => !!r.assignment?.completedAt && (!r.quiz || !!r.quiz.passedAt)
+  const pushed = (r: Profile['training'][number]) => r.assignment?.reason === 'retraining' || r.assignment?.reason === 'notice'
+  // In their first week the course is on "Your first week" (Mia: "6 trainings due" on day one is alarming).
+  const fresh = isFresh(d)
+  const training = d.training.filter(r => r.assignment && !fin(r) && !onNotice.has(r.id)
+    && (pushed(r) || (!fresh && !!r.assignment.dueOn && r.assignment.dueOn <= soon)))
     .sort((a, b) => String(a.assignment?.dueOn || '9').localeCompare(String(b.assignment?.dueOn || '9')))
+  return { training, notices, count: training.length + notices.length }
 }
 
 export function PortalApp({ data, lang, onLang, act, onChanged, preview = false }: { data: Profile; lang: Lang; onLang: (l: Lang) => void; act: Act; onChanged: () => void; preview?: boolean }) {
@@ -81,7 +93,7 @@ export function PortalApp({ data, lang, onLang, act, onChanged, preview = false 
   const go = (k: TabKey) => { setT(k); setSub(null); try { window.scrollTo({ top: 0 }) } catch { /* no window */ } }
   const open = (s: Sub) => { setT('me'); setSub(s); try { window.scrollTo({ top: 0 }) } catch { /* no window */ } }
   const readNotice = (id: string) => { act({ action: 'notice.read', id }).then(onChanged).catch(() => { /* shown again next load */ }) }
-  const badge = dueTraining(data).length + noticesOpen(data.notices).filter(n => !n.read).length
+  const badge = dueSoon(data).count
 
   // FIRST SIGN-IN: only for someone not onboarded yet who has not been through it (or skipped it). Never in a
   // manager's preview (nothing saves there).
@@ -98,7 +110,7 @@ export function PortalApp({ data, lang, onLang, act, onChanged, preview = false 
     <div className="min-h-[100dvh] bg-[#FBF7F4] text-ink pb-24" style={{ fontFamily: "'Montserrat',system-ui,sans-serif" }}>
       {preview ? <div className="sticky top-0 z-30 bg-ink text-white text-center text-[12.5px] font-semibold px-3 py-2">Preview of {data.person.name}'s portal. This is what they see. Nothing you tap here is saved.</div> : null}
       <div className="max-w-md mx-auto">
-        {t === 'home' ? <HomeTab data={data} lang={lang} onLang={onLang} kind={kind} go={go} /> : null}
+        {t === 'home' ? <HomeTab data={data} lang={lang} onLang={onLang} kind={kind} go={go} open={open} /> : null}
         {t === 'schedule' ? <ScheduleTab data={data} lang={lang} onLang={onLang} /> : null}
         {t === 'learn' ? <LearnTab data={data} lang={lang} onLang={onLang} act={act} onChanged={onChanged} readNotice={readNotice} onNotices={() => open('notices')} /> : null}
         {t === 'me' && !sub ? <MeTab data={data} lang={lang} onLang={onLang} kind={kind} act={act} onChanged={onChanged} open={open} /> : null}
@@ -110,6 +122,7 @@ export function PortalApp({ data, lang, onLang, act, onChanged, preview = false 
               {sub === 'about' ? <AboutForm data={data} lang={lang} mode="self" act={act} onChanged={onChanged} /> : null}
               {sub === 'reports' ? <><ReportsTab data={data} lang={lang} mode="self" />{data.inspections.reports.length || data.inspections.rows.length ? <Inspections data={data} lang={lang} mode="self" /> : null}</> : null}
               {sub === 'docs' ? <DocsTab data={data} lang={lang} mode="self" act={act} onChanged={onChanged} /> : null}
+              {sub === 'apps' ? <><h2 className="text-[18px] font-semibold text-ink mt-6 px-0.5">{v.apps}</h2><p className="text-[14px] text-[#5E6470] mt-1 px-0.5">{v.appsSub}</p><AppsList data={data} lang={lang} act={act} onChanged={onChanged} /></> : null}
               {sub === 'months' ? <div className="mt-4"><ScoreHistory history={data.portal.history || []} mode="self" lang={lang} /></div> : null}
             </div>
           </>
@@ -155,7 +168,7 @@ function TopBar({ lang, onLang, children, round = true, hideLang = false }: { la
 }
 
 // ---------------------------------------------------------------- Home
-function HomeTab({ data, lang, onLang, kind, go }: { data: Profile; lang: Lang; onLang: (l: Lang) => void; kind: Kind; go: (k: TabKey) => void }) {
+function HomeTab({ data, lang, onLang, kind, go, open }: { data: Profile; lang: Lang; onLang: (l: Lang) => void; kind: Kind; go: (k: TabKey) => void; open: (s: Sub) => void }) {
   const v = L[lang]
   const today = data.schedule.flatMap(w => w.days).find(d => d.date === data.today)
   const shift = today ? (today.status === 'Working' && today.shift ? shiftText(today.shift) : v.off) : ''
@@ -189,24 +202,66 @@ function HomeTab({ data, lang, onLang, kind, go }: { data: Profile; lang: Lang; 
         </button>
       </TopBar>
       <div className="px-4">
-        <H2>{v.week}</H2>
-        <WeekTiles data={data} lang={lang} kind={kind} />
+        {isFresh(data) ? <FirstWeek data={data} lang={lang} go={go} open={open} /> : <><H2>{v.week}</H2><WeekTiles data={data} lang={lang} kind={kind} /></>}
         <Milestone data={data} lang={lang} kind={kind} />
-        <DueCard data={data} lang={lang} go={go} />
+        {isFresh(data) ? null : <DueCard data={data} lang={lang} go={go} />}
         <BirthdayNote data={data} lang={lang} />
       </div>
     </>
   )
 }
 
-function Tile({ n, label, bar, mean, wide }: { n: string; label: string; bar?: number | null; mean?: string; wide?: boolean }) {
+/** Every tile: number, label, a bar ONLY when there is a goal (Mia 12-17), one line. */
+function Tile({ n, label, bar, mean, wide, quiet }: { n: string; label: string; bar?: number | null; mean?: string; wide?: boolean; quiet?: boolean }) {
   return (
     <Card className={`px-3.5 pt-3.5 pb-3 ${wide ? 'col-span-2' : ''}`}>
       <div className="text-[32px] font-bold text-brand-600 leading-[1.1]" style={tab}>{n}</div>
       <div className="text-[14px] font-medium text-[#5E6470]">{label}</div>
       {bar != null ? <div className="h-1.5 rounded-full bg-[#F3EADB] mt-2.5 overflow-hidden"><div className="h-full rounded-full bg-brand-600" style={{ width: `${Math.max(3, Math.min(100, bar * 100))}%` }} /></div> : null}
-      {mean ? <div className="text-[13px] font-semibold text-brand-600 mt-1.5">{mean}</div> : null}
+      {mean ? <div className={`text-[13px] font-semibold mt-1.5 ${quiet ? 'text-[#5E6470]' : 'text-brand-600'}`} style={tab}>{mean}</div> : null}
     </Card>
+  )
+}
+/** "▲ 7 vs last week" (slate), for tiles with no goal. */
+const vsLast = (now: number, last: number, lang: Lang) => {
+  const d = Math.round((now - last) * 10) / 10
+  if (!d) return lang === 'es' ? 'Igual que la semana pasada' : 'Same as last week'
+  return `${d > 0 ? '▲' : '▼'} ${Math.abs(d)} ${lang === 'es' ? 'vs semana pasada' : 'vs last week'}`
+}
+
+/** No week of history yet (new hire): show "Your first week" instead of empty KPI tiles. */
+function isFresh(d: Profile) {
+  const st = d.portal.story
+  if (st && (st.cleansAll >= 10 || st.tasksAll >= 10)) return false
+  const start = (st?.firstTask || d.portal.details.hiredOn || d.onboarding.startDate || '').slice(0, 10)
+  return !start || start > addDays(d.today, -7)
+}
+const FW = {
+  en: { title: 'Your first week', apps: 'Apps set up', course: 'Your course', next: 'Next shift', none: 'Your supervisor adds it in Homebase', start: 'Start', cont: 'Continue', view: 'View', setUp: 'Set up', done: 'Done', of: (a: number, b: number) => `${a} of ${b}` },
+  es: { title: 'Tu primera semana', apps: 'Apps listas', course: 'Tu curso', next: 'Próximo turno', none: 'Tu supervisor lo agrega en Homebase', start: 'Empezar', cont: 'Continuar', view: 'Ver', setUp: 'Configurar', done: 'Listo', of: (a: number, b: number) => `${a} de ${b}` },
+}
+function FirstWeek({ data, lang, go, open }: { data: Profile; lang: Lang; go: (k: TabKey) => void; open: (s: Sub) => void }) {
+  const w = FW[lang]
+  const keys = appsNeed(data), on = appsOn(data)
+  const total = data.stats.trainingTotal, done = data.stats.trainingDone
+  const days = data.schedule.flatMap(x => x.days).filter(x => x.status === 'Working' && x.date >= data.today).sort((a, b) => a.date.localeCompare(b.date))
+  const nx = days.find(x => x.date > data.today) || days[0]
+  const row = (label: string, value: string, sub: string, btn: ReactNode) => (
+    <div className="flex items-center gap-3 px-4 py-3.5">
+      <span className="flex-1 min-w-0"><span className="block text-[14px] font-medium text-[#5E6470]">{label}</span><span className="block text-[16px] font-semibold text-ink" style={tab}>{value}</span>{sub ? <span className="block text-[13px] text-[#5E6470] truncate">{sub}</span> : null}</span>
+      {btn}
+    </div>
+  )
+  const pill = (t: string, k: TabKey, solid = true) => <button type="button" onClick={() => go(k)} className={`shrink-0 rounded-full px-4 py-2 text-[14px] font-bold ${solid ? 'bg-brand-600 text-white' : 'border-[1.5px] border-brand-600 text-brand-600'}`}>{t}</button>
+  return (
+    <>
+      <H2>{w.title}</H2>
+      <Card className="overflow-hidden divide-y divide-[#F2ECE2]">
+        {row(w.apps, w.of(on, keys.length), '', on < keys.length ? <button type="button" onClick={() => open('apps')} className="shrink-0 rounded-full px-4 py-2 text-[14px] font-bold border-[1.5px] border-brand-600 text-brand-600">{w.setUp}</button> : <span className="shrink-0 text-[13px] font-semibold text-[#5E6470]">✓ {w.done}</span>)}
+        {total ? row(w.course, w.of(done, total), data.onboarding.trackLabel || '', done < total ? pill(done ? w.cont : w.start, 'learn') : <span className="shrink-0 text-[13px] font-semibold text-[#5E6470]">✓ {w.done}</span>) : null}
+        {row(w.next, nx ? `${fmt(nx.date, lang, { weekday: 'short' }).replace('.', '')} ${at(nx.date).getUTCDate()} · ${shiftText(nx.shift)}` : '—', nx ? (data.person.market || '') : w.none, pill(w.view, 'schedule', false))}
+      </Card>
+    </>
   )
 }
 
@@ -227,8 +282,9 @@ function WeekTiles({ data, lang, kind }: { data: Profile; lang: Lang; kind: Kind
   const lastCard = (unit: string | null, score: string, when: string, who?: string | null) => (
     <Card className="px-3.5 py-3.5 flex flex-col justify-center">
       <div className="text-[14px] font-medium text-[#5E6470]">{v.lastInsp}</div>
-      <div className="text-[16px] font-semibold text-ink mt-1 truncate">{unit || '—'}{who ? <span className="font-medium text-[#5E6470]"> · {who}</span> : null}</div>
-      <div className="flex items-center justify-between mt-2"><span className="rounded-xl bg-brand-600 text-white text-[13px] font-bold px-2.5 py-1" style={tab}>{score}</span><span className="text-[13px] text-[#5E6470]">{when}</span></div>
+      <div className="text-[16px] font-semibold text-ink mt-1 truncate">{unit || '—'}</div>
+      <div className="text-[13px] text-[#5E6470] mt-0.5 truncate">{[when, who].filter(Boolean).join(' · ')}</div>
+      <div className="mt-2"><span className="rounded-xl bg-brand-600 text-white text-[13px] font-bold px-2.5 py-1" style={tab}>{score}</span></div>
     </Card>
   )
   const when = (s: string | null | undefined) => (s ? fmt(s, lang, { month: 'short', day: 'numeric' }) : '')
@@ -236,9 +292,9 @@ function WeekTiles({ data, lang, kind }: { data: Profile; lang: Lang; kind: Kind
     const doneWk = doneIn(sun, data.today), doneLast = doneIn(lastSun, addDays(sun, -1))
     return (
       <div className="grid grid-cols-2 gap-3">
-        <Tile n={String(doneWk)} label={v.jobs} bar={doneLast ? doneWk / doneLast : null} mean={v.lastWk(doneLast)} />
-        <Tile n={String(data.tasks.today.filter(x => x.status !== 'done').length)} label={v.open} />
-        <Tile n={data.hours.ok ? `${data.hours.thisWeek}` : '—'} label={v.hours} bar={data.hours.ok ? data.hours.thisWeek / 40 : null} mean={data.hours.ok ? v.lastWk(data.hours.lastWeek) : undefined} wide />
+        <Tile n={String(doneWk)} label={v.jobs} mean={vsLast(doneWk, doneLast, lang)} quiet />
+        <Tile n={String(data.tasks.today.filter(x => x.status !== 'done').length)} label={v.open} mean={v.doneToday(data.tasks.today.filter(x => x.status === 'done').length)} quiet />
+        <Tile n={data.hours.ok ? `${data.hours.thisWeek}` : '—'} label={v.hours} mean={data.hours.ok ? vsLast(data.hours.thisWeek, data.hours.lastWeek, lang) : undefined} quiet wide />
       </div>
     )
   }
@@ -248,16 +304,16 @@ function WeekTiles({ data, lang, kind }: { data: Profile; lang: Lang; kind: Kind
     const teamPass = ds.length ? ds.reduce((a, r) => a + (r.passRate || 0), 0) / ds.length : null
     return (
       <div className="grid grid-cols-2 gap-3">
-        <Tile n={String(did.length)} label={v.insp} bar={didLast ? did.length / didLast : null} mean={v.lastWk(didLast)} />
+        <Tile n={String(did.length)} label={v.insp} mean={vsLast(did.length, didLast, lang)} quiet />
         <Tile n={pct(teamPass)} label={v.team} bar={teamPass} mean={met(teamPass, GOALS.teamPass)} />
-        <Tile n={String(cleansWk.length)} label={v.own} />
+        <Tile n={String(cleansWk.length)} label={v.own} mean={vsLast(cleansWk.length, cleansLast, lang)} quiet />
         {lastDid ? lastCard(lastDid.unit, lastDid.passRate != null ? pct(lastDid.passRate) : lastDid.score != null ? `${lastDid.score}/5` : '✓', when(lastDid.at), lastDid.cleaner) : <Tile n="—" label={v.lastInsp} />}
       </div>
     )
   }
   return (
     <div className="grid grid-cols-2 gap-3">
-      <Tile n={String(cleansWk.length)} label={v.cleans} bar={cleansLast ? cleansWk.length / cleansLast : null} mean={v.lastWk(cleansLast)} />
+      <Tile n={String(cleansWk.length)} label={v.cleans} mean={vsLast(cleansWk.length, cleansLast, lang)} quiet />
       <Tile n={pct(onTime)} label={v.onTime} bar={onTime} mean={met(onTime, GOALS.onTime)} />
       <Tile n={pct(pass)} label={v.pass} bar={pass} mean={met(pass, GOALS.pass)} />
       {last ? lastCard(last.unit, last.inspection!.passRate != null ? pct(last.inspection!.passRate) : last.inspection!.score != null ? `${last.inspection!.score}/5` : '✓', when(last.inspection!.at || last.date)) : <Card className="px-3.5 py-3.5"><div className="text-[14px] font-medium text-[#5E6470]">{v.lastInsp}</div><div className="text-[15px] text-ink mt-1">{v.noInsp}</div></Card>}
@@ -287,11 +343,10 @@ function Milestone({ data, lang, kind }: { data: Profile; lang: Lang; kind: Kind
 
 function DueCard({ data, lang, go }: { data: Profile; lang: Lang; go: (k: TabKey) => void }) {
   const v = L[lang]
-  const due = dueTraining(data)
-  const unread = (data.notices || []).filter(n => !n.read)
-  if (!due.length && !unread.length) return null
+  const { training: due, notices: unread, count } = dueSoon(data)
+  if (!count) return null
   const first = due[0]
-  const title = due.length ? v.due(due.length) : v.newNotice(unread.length)
+  const title = v.due(count)
   const sub = due.length ? `${v.next}: ${(lang === 'es' && first.title.es) || first.title.en}${first.assignment?.dueOn ? ` · ${v.dueOn} ${fmt(first.assignment.dueOn, lang, { weekday: 'short', month: 'short', day: 'numeric' })}` : ''}` : ((lang === 'es' && unread[0].title.es) || unread[0].title.en)
   return (
     <>
@@ -375,7 +430,7 @@ function ScheduleTab({ data, lang, onLang }: { data: Profile; lang: Lang; onLang
                 const js = jobsOn(d.date)
                 return (
                   <button key={d.date} type="button" onClick={() => { setSel(d.date); try { window.scrollTo({ top: 0 }) } catch { /* */ } }} className="w-full text-left flex items-center gap-3 px-4 py-3.5">
-                    <span className="w-14 text-[13px] font-bold text-[#5E6470]">{fmt(d.date, lang, { weekday: 'short', day: 'numeric' })}</span>
+                    <span className="w-14 text-[13px] font-bold text-[#5E6470]">{fmt(d.date, lang, { weekday: 'short' }).replace('.', '')} {at(d.date).getUTCDate()}</span>
                     <span className="flex-1 min-w-0"><span className="block text-[15px] font-bold text-ink">{shiftText(d.shift)}</span><span className="block text-[13px] text-[#5E6470] truncate">{js.length ? `${v.jobsN(js.length)} ${v.soFar} · ${js.map(j => j.unit).filter(Boolean).slice(0, 2).join(', ')}` : v.noneYet}</span></span>
                     <ChevronRight size={18} className="text-[#A4A9B6] shrink-0" />
                   </button>
@@ -414,8 +469,7 @@ function LearnTab({ data, lang, onLang, act, onChanged, readNotice, onNotices }:
         </div>
       </TopBar>
       <div className="px-4">
-        <NoticeCards notices={data.notices} lang={lang} onTraining={() => { /* already here */ }} onRead={readNotice} onAll={onNotices} />
-        <CourseView data={data} lang={lang} mode="self" act={act} onChanged={onChanged} />
+        <CourseView data={data} lang={lang} mode="self" act={act} onChanged={onChanged} look="v3" due={dueSoon(data)} onNotice={() => onNotices()} />
       </div>
     </>
   )
@@ -437,7 +491,7 @@ function MeTab({ data, lang, onLang, kind, act, onChanged, open }: { data: Profi
     ? [[String(cur ? cur.otherTasks + cur.maintenance : 0), `${v.jobs} · ${monthName}`], [data.hours.ok ? `${data.hours.thisWeek}` : '—', `${v.hours} · ${v.thisWeek.toLowerCase()}`], [(st?.tasksAll || 0).toLocaleString(), v.allTime]]
     : kind === 'lead'
       ? [[String(cur?.inspectionsDone ?? 0), `${v.insp} · ${monthName}`], [String(cur?.cleans ?? 0), `${v.cleans} · ${monthName}`], [((st && st.cleansAll >= 10 ? st.cleansAll : st?.tasksAll) || 0).toLocaleString(), v.allTime]]
-      : [[String(cur?.cleans ?? 0), `${v.cleans} · ${monthName}`], [cur?.scored ? pct(cur.passAvg) : '—', v.pass], [(st?.cleansAll || 0).toLocaleString(), v.allTime]]
+      : [[String(cur?.cleans ?? 0), `${v.cleans} · ${monthName}`], [cur?.scored ? pct(cur.passAvg) : '—', `${v.pass} · ${monthName}`], [(st?.cleansAll || 0).toLocaleString(), v.allTime]]
   const row = (icon: ReactNode, title: string, sub: string, onClick: () => void) => (
     <button type="button" onClick={onClick} className="w-full text-left flex items-center gap-3 px-4 py-3.5">
       <span className="w-10 h-10 rounded-xl bg-[#E8EAF4] text-brand-600 inline-flex items-center justify-center shrink-0">{icon}</span>
@@ -477,6 +531,7 @@ function MeTab({ data, lang, onLang, kind, act, onChanged, open }: { data: Profi
           </div>
           {row(<Bell size={19} />, v.notices, v.noticesSub(unread), () => open('notices'))}
           {row(<UserRound size={19} />, v.about, v.aboutSub, () => open('about'))}
+          {row(<Smartphone size={19} />, v.apps, v.appsOf(appsOn(data), appsNeed(data).length), () => open('apps'))}
           {row(<ClipboardCheck size={19} />, v.reports, v.reportsSub, () => open('reports'))}
           {row(<FileText size={19} />, v.docs, v.docsSub(data.portal.docs.length), () => open('docs'))}
           {row(<BarChart3 size={19} />, v.monthly, '', () => open('months'))}
@@ -501,8 +556,6 @@ function Setup({ data, lang, onLang, act, onChanged, onDone }: { data: Profile; 
   const [shirt, setShirt] = useState(data.portal.about?.answers?.shirt || '')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const need = ((data.onboarding as any).appsNeeded as string[] | undefined) || []
-  const apps = APPS.filter(a => !need.length || need.indexOf(a.key) >= 0)
   const hidden = !!data.portal.about?.hidden
   const LAST = 5
   const finish = async () => { setBusy(true); try { await act({ action: 'setup.done' }) } catch { /* shows again next time */ } finally { setBusy(false); onChanged(); onDone() } }
@@ -547,7 +600,7 @@ function Setup({ data, lang, onLang, act, onChanged, onDone }: { data: Profile; 
               <div className="text-[13px] font-semibold text-brand-600 mt-2">{s.wrong}</div>
             </Card>
             <label className="block mt-4"><span className="block text-[13px] font-bold text-[#3B4256] mb-1.5">{s.call}</span><input value={nick} onChange={e => setNick(e.target.value)} maxLength={40} className={field} /></label>
-            <div className="mt-4"><span className="block text-[13px] font-bold text-[#3B4256] mb-1.5">{s.bday}</span><BirthdayPicker value={bday} onChange={setBday} lang={lang} /></div>
+            <div className="mt-4"><span className="block text-[13px] font-bold text-[#3B4256] mb-1.5">{s.bday}</span><BirthdayPicker value={bday} onChange={setBday} lang={lang} compact /></div>
             <div className="mt-4"><span className="block text-[13px] font-bold text-[#3B4256] mb-1.5">{s.shirt}</span><div className="flex flex-wrap gap-2">{SHIRTS.map(z => <button key={z} type="button" onClick={() => setShirt(shirt === z ? '' : z)} className={`rounded-full px-4 py-2 text-[14px] font-semibold border-[1.5px] ${shirt === z ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-[#ECE3D4] text-[#3B4256]'}`}>{z}</button>)}</div></div>
           </> : null}
           {step === 2 ? <>
@@ -563,17 +616,7 @@ function Setup({ data, lang, onLang, act, onChanged, onDone }: { data: Profile; 
           {step === 3 ? <>
             <h1 className="text-[24px] font-semibold text-brand-600">{s.appsQ}</h1>
             <p className="text-[15px] text-[#5E6470] mt-2">{s.appsSub}</p>
-            <Card className="mt-4 overflow-hidden divide-y divide-[#F2ECE2]">
-              {apps.map(a => {
-                const on = !!(data.onboarding.apps as any)[a.key]
-                return (
-                  <button key={a.key} type="button" onClick={() => act({ action: 'app', app: a.key, on: !on }).then(onChanged).catch(() => { /* stays */ })} className="w-full text-left flex items-center gap-3 px-4 py-3.5">
-                    <span className={`w-7 h-7 rounded-full inline-flex items-center justify-center shrink-0 ${on ? 'bg-brand-600 text-white' : 'border-[1.5px] border-[#C5C9D4] text-transparent'}`}><Check size={15} /></span>
-                    <span className="flex-1 min-w-0"><span className="block text-[15px] font-semibold text-ink">{a.label}</span><span className="block text-[13px] text-[#5E6470]">{a.how[lang]}</span></span>
-                  </button>
-                )
-              })}
-            </Card>
+            <AppsList data={data} lang={lang} act={act} onChanged={onChanged} />
           </> : null}
           {step === 4 ? <>
             <h1 className="text-[24px] font-semibold text-brand-600">{s.homeQ}</h1>
@@ -598,3 +641,24 @@ function Setup({ data, lang, onLang, act, onChanged, onDone }: { data: Profile; 
     </div>
   )
 }
+
+/** The apps they need, each one a tap to mark set up (Setup step 3, and Me → Your apps). */
+function AppsList({ data, lang, act, onChanged }: { data: Profile; lang: Lang; act: Act; onChanged: () => void }) {
+  const need = ((data.onboarding as any).appsNeeded as string[] | undefined) || []
+  const apps = APPS.filter(a => !need.length || need.indexOf(a.key) >= 0)
+  return (
+    <Card className="mt-4 overflow-hidden divide-y divide-[#F2ECE2]">
+              {apps.map(a => {
+                const on = !!(data.onboarding.apps as any)[a.key]
+                return (
+                  <button key={a.key} type="button" onClick={() => act({ action: 'app', app: a.key, on: !on }).then(onChanged).catch(() => { /* stays */ })} className="w-full text-left flex items-center gap-3 px-4 py-3.5">
+                    <span className={`w-7 h-7 rounded-full inline-flex items-center justify-center shrink-0 ${on ? 'bg-brand-600 text-white' : 'border-[1.5px] border-[#C5C9D4] text-transparent'}`}><Check size={15} /></span>
+                    <span className="flex-1 min-w-0"><span className="block text-[15px] font-semibold text-ink">{a.label}</span><span className="block text-[13px] text-[#5E6470]">{a.how[lang]}</span></span>
+                  </button>
+                )
+              })}
+            </Card>
+  )
+}
+const appsNeed = (d: Profile) => { const n = ((d.onboarding as any).appsNeeded as string[] | undefined) || []; return n.length ? n : APPS.map(a => a.key) }
+const appsOn = (d: Profile) => appsNeed(d).filter(k => (d.onboarding.apps as any)[k]).length

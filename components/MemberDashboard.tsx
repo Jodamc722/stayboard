@@ -226,7 +226,7 @@ function NoticeBody({ n, lang, onTraining, onRead }: { n: Notice; lang: Lang; on
       {two(n.body, lang) ? <p className="text-[13.5px] text-ink/85 mt-1.5 whitespace-pre-line leading-relaxed">{two(n.body, lang)}</p> : null}
       {n.items.length ? <ul className="mt-2.5 space-y-1.5">{n.items.map(i => (
         <li key={i.id} className="flex items-center gap-2 text-[13px]">
-          <span className={`w-5 h-5 rounded-full inline-flex items-center justify-center shrink-0 ${i.done ? 'bg-emerald-600 text-white' : 'border border-ink/25'}`}>{i.done ? <Check size={12} /> : null}</span>
+          <span className={`w-5 h-5 rounded-full inline-flex items-center justify-center shrink-0 ${i.done ? 'bg-brand-600 text-white' : 'border border-ink/25'}`}>{i.done ? <Check size={12} /> : null}</span>
           <span className={i.done ? 'text-muted line-through' : 'text-ink font-medium'}>{two(i.title, lang)}</span>
         </li>
       ))}</ul> : null}
