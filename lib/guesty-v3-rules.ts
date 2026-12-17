@@ -388,6 +388,11 @@ export function v3LocalToUtc(v: any, tz: string | null | undefined, localDate?: 
     return new Date(t).toISOString()
   } catch { return s }
 }
+/** v3 channel name → the legacy integration.platform word. */
+export function v3Platform(v: any): string | null {
+  if (v === undefined || v === null || v === '') return null
+  return String(v).toLowerCase() === 'direct' ? 'manual' : String(v)
+}
 /** A v3 stay in the legacy shape mapReservation (lib/guesty.ts) and every raw-> reader expect. */
 export function legacyReservation(p: ReservationParts): any {
   const r = p.res || {}
@@ -433,7 +438,9 @@ export function legacyReservation(p: ReservationParts): any {
       ...(g?.hometown ? { hometown: g.hometown } : {}),
       ...(g?.picture ? { picture: g.picture } : {}),
     } : null,
-    integration: { platform: r.channel ?? r.source ?? null, ...(r.channelMetadata?.confirmationCode ? { confirmationCode: r.channelMetadata.confirmationCode } : {}) },
+    // v3 says 'direct' where legacy said 'manual' for every non-channel booking (shadow 12-17: 122 of 1,342,
+    // all manual→direct). Legacy's word is kept so every 'manual' check downstream keeps working.
+    integration: { platform: v3Platform(r.channel ?? r.source ?? null), ...(r.channelMetadata?.confirmationCode ? { confirmationCode: r.channelMetadata.confirmationCode } : {}) },
     // undefined = "search did not say": assemble() then keeps the stored fields rather than wiping them.
     customFields: Array.isArray(r.customFields) ? r.customFields : undefined,
     // Parity: the legacy feed never filled `note` (0 of 25,746 stored rows), and several screens and the

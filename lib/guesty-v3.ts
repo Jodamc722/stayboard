@@ -18,6 +18,7 @@ import {
   FOLIO_FIELDS, INVOICE_FIELDS, diffReservation, summarize, chargeOutcome, recordedMethod, paymentOf, sameChargeOnFile, v3WriteError,
   type V3Switches, type SearchOpts, type FieldDiff,
   commissionBase, usualRate, commissionOrigin, type CommissionFacts,
+  foldCompleteness, missesDue, settleMisses, MATERIAL_COLS, materialChange,
 } from './guesty-v3-rules'
 
 const BASE = process.env.GUESTY_BASE_URL || 'https://open-api.guesty.com/v1'
@@ -378,13 +379,18 @@ export async function shadowCompare(ids: string[], max = 10, budgetMs = 10_000):
   await Promise.race([shadowCompareInner(ids, max, deadline), new Promise<void>(r => { t = setTimeout(r, budgetMs + 2000) })])
   clearTimeout(t)
 }
+const SHADOW_VERSION = 2
 const REDACT = new Set(['guest.email', 'guest.phone', 'guest.fullName', 'guest.firstName', 'guest.lastName', 'customFields'])
 async function shadowCompareInner(ids: string[], max: number, deadline: number): Promise<void> {
   try {
     const pick = Array.from(new Set(ids.filter(Boolean))).slice(0, max)
     if (!pick.length) return
     const { getSettingFresh, setSetting } = await import('./app-settings')
-    const cur: any = await getSettingFresh<any>(V3_SHADOW_KEY, null)
+    const stored: any = await getSettingFresh<any>(V3_SHADOW_KEY, null)
+    // FRESH TALLY (12-17, Dana): the counts before the time-zone fix were mixed with later ones. Version 2 starts
+    // clean, keeps the old totals under `prior`, and keeps up to 3 examples per field.
+    const cur: any = stored && stored.version === SHADOW_VERSION ? stored
+      : { version: SHADOW_VERSION, prior: stored ? { since: stored.since, lastAt: stored.lastAt, compared: stored.compared, tally: stored.tally } : null, errors: stored?.errors || [], completeness: stored?.completeness }
     // BREAKER: if a v3 read was refused for our token (401/403) in the last 30 minutes, stand down — an
     // access problem is for a person to fix, not for every 5-minute run to keep hitting.
     const refused = (cur?.errors || []).find((e: any) => typeof e === 'object' && / 40[13]\b/.test(String(e.msg || '')) && Date.now() - Date.parse(String(e.at || '')) < 30 * 60_000)
@@ -422,11 +428,20 @@ async function shadowCompareInner(ids: string[], max: number, deadline: number):
       commissionSources['fresh:' + fsrc] = (commissionSources['fresh:' + fsrc] || 0) + 1
     }
     for (const b of per) for (const d of b.diffs) tally[d.field] = (tally[d.field] || 0) + 1
+    const examples: Record<string, any[]> = { ...(cur?.examples || {}) }
+    for (const b of per) for (const d of b.diffs) {
+      if (d.field === 'lastUpdatedAt') continue
+      const xs = examples[d.field] || []
+      if (xs.length < 3 && !xs.some((x: any) => x.id === b.id)) examples[d.field] = [...xs, { id: b.id, legacy: d.legacy, v3: d.v3, ...(d.source ? { source: d.source } : {}) }]
+    }
     const recent = [...per.filter(b => b.diffs.length).map(b => ({ id: b.id, at: new Date().toISOString(), diffs: b.diffs.slice(0, 12) })), ...(cur?.recent || [])].slice(0, 40)
     await setSetting(V3_SHADOW_KEY, {
+      ...cur, version: SHADOW_VERSION,
       since: cur?.since || new Date().toISOString(), lastAt: new Date().toISOString(),
       compared: (cur?.compared || 0) + per.length, matched: (cur?.matched || 0) + per.filter(b => !b.diffs.length).length,
-      tally, commissionSources, recent, errors: [...errors.map(msg => ({ at: new Date().toISOString(), msg: msg.slice(0, 200) })), ...(cur?.errors || [])].slice(0, 20),
+      // lastUpdatedAt differs on every booking (v3's stamp lags); the completeness check covers what that risks.
+      matchedButStamp: (cur?.matchedButStamp || 0) + per.filter(b => !b.diffs.some(d => d.field !== 'lastUpdatedAt')).length,
+      tally, examples, commissionSources, recent, errors: [...errors.map(msg => ({ at: new Date().toISOString(), msg: msg.slice(0, 200) })), ...(cur?.errors || [])].slice(0, 20),
     }, 'guesty-v3-shadow')
   } catch (e: any) {
     const msg = errMsg(e).slice(0, 200)
@@ -546,3 +561,38 @@ export async function recordV3(reservationId: string, amount: number, note: stri
 }
 
 export { getToken }
+
+// ─── COMPLETENESS (12-17): does v3's incremental search return every booking the legacy feed just saw change? ─────
+/**
+ * Called by the legacy incremental sync in shadow mode with the window it read and what changed. Asks v3 for the
+ * same window (ids only, no money reads), folds misses into guesty_v3_shadow.completeness, and re-asks v3 about
+ * misses older than 30 minutes to tell "late" (v3 caught up) from "never". Read-only on Guesty; swallows its errors.
+ */
+export async function shadowCompleteness(since: string, changed: Map<string, string[]>, budgetMs = 8_000): Promise<void> {
+  const deadline = Date.now() + budgetMs
+  try {
+    if (!since || !changed.size) return
+    const v3Ids = new Set<string>()
+    for (let page = 0; page < 5 && Date.now() < deadline; page++) {
+      const { results, hasMore } = await searchPage({ since, skip: page * 100, limit: 100 })
+      for (const r of results) { const id = String(r?.reservationId || r?._id || r?.id || ''); if (id) v3Ids.add(id) }
+      if (!hasMore || results.length < 100) break
+    }
+    if (Date.now() > deadline) return
+    const { getSettingFresh, setSetting } = await import('./app-settings')
+    const stored: any = await getSettingFresh<any>(V3_SHADOW_KEY, null)
+    let c = foldCompleteness(stored?.completeness, { at: new Date().toISOString(), since, changed, v3Ids })
+    const due = missesDue(c, Date.now())
+    if (due.length && Date.now() < deadline) {
+      const ids = due.map(m => m.id)
+      const { results } = await searchPage({ ids, limit: 100 })
+      const stamp = new Map<string, string | null>(ids.map(id => [id, null]))
+      for (const r of results) { const id = String(r?.reservationId || r?._id || r?.id || ''); if (id) stamp.set(id, r?.lastUpdatedAt ? String(r.lastUpdatedAt) : null) }
+      c = settleMisses(c, stamp, ids)
+    }
+    const fresh: any = await getSettingFresh<any>(V3_SHADOW_KEY, null)
+    await setSetting(V3_SHADOW_KEY, { ...(fresh || {}), completeness: c }, 'guesty-v3-shadow')
+  } catch (e: any) {
+    console.error('[guesty-v3] completeness check failed', errMsg(e).slice(0, 200))
+  }
+}
