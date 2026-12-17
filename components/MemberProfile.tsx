@@ -12,7 +12,8 @@ import { KpiBoard, Signals, CleansTab, DocsTab, DetailsCard, ReportsTab, TodayCa
 import { CourseView } from '@/components/CourseView'
 import { ScoreHistory } from '@/components/TeamScorecards'
 import { AboutForm, AboutPrompt, AboutTags, StoryCard, BirthdayLine } from '@/components/MemberAbout'
-import { Check, Play, BookOpen, FileText, ChevronDown, Loader2, Circle, CalendarDays, ClipboardCheck, GraduationCap, ExternalLink, AlertTriangle, RotateCcw, Home, ListChecks, MoreHorizontal, ChevronRight, ChevronLeft, BarChart3, UserRound } from 'lucide-react'
+import { WeekCard, LastCheck, MonthsCard, DueTraining, DidChecks, NoticeCards, NoticesTab, noticesOpen, kindOf, type Notice } from '@/components/MemberDashboard'
+import { Bell, Check, Play, BookOpen, FileText, ChevronDown, Loader2, Circle, CalendarDays, ClipboardCheck, GraduationCap, ExternalLink, AlertTriangle, RotateCcw, Home, ListChecks, MoreHorizontal, ChevronRight, ChevronLeft, BarChart3, UserRound } from 'lucide-react'
 
 export type Lang = 'en' | 'es'
 export type Q = { q: { en: string; es: string | null }; options: { en: string[]; es: string[] | null } }
@@ -55,11 +56,12 @@ export type Profile = {
     company: { year: number; stays: number | null; nights: number | null; cleans: number | null; tasks: number | null; reviews: number | null } | null
     history?: import('@/components/TeamScorecards').Card[]
   }
+  notices?: Notice[]
   ms?: number
 }
 export type ReportRow = { id: string; at: string; unit: string; name: string; inspector: string | null; cleaner: string | null; cleanAt: string | null; score: number | null; passRate: number | null; misses: number | null; url: string | null }
 export type Act = (body: Record<string, any>) => Promise<any>
-type TabKey = 'home' | 'training' | 'cleans' | 'schedule' | 'work' | 'inspections' | 'docs' | 'profile' | 'record' | 'score' | 'more'
+type TabKey = 'home' | 'training' | 'cleans' | 'schedule' | 'work' | 'inspections' | 'docs' | 'profile' | 'record' | 'score' | 'notices' | 'more'
 
 const APPS: { key: string; label: string; how: { en: string; es: string } }[] = [
   { key: 'homebase', label: 'Homebase', how: { en: 'Your schedule and hours. Clock in when you start, clock out when you finish.', es: 'Tu horario y horas. Marca entrada al empezar y salida al terminar.' } },
@@ -69,7 +71,7 @@ const APPS: { key: string; label: string; how: { en: string; es: string } }[] = 
 ]
 const T = {
   en: {
-    hi: 'Hi', tabs: { home: 'Overview', training: 'Training', cleans: 'Cleans + tasks', schedule: 'Schedule + hours', work: 'Hours + tasks', inspections: 'Inspections', docs: 'Documents', profile: 'About + details', record: 'Record', score: 'Scorecard', more: 'More' },
+    hi: 'Hi', tabs: { home: 'Overview', training: 'Training', cleans: 'Cleans + tasks', schedule: 'Schedule + hours', work: 'Hours + tasks', inspections: 'Inspections', docs: 'Documents', profile: 'About + details', record: 'Record', score: 'Scorecard', notices: 'Notifications', more: 'More' },
     onboarding: 'Your onboarding', onboarded: 'Onboarded', apps: 'Set up your apps', imIn: "I'm set up", setUp: 'Done', training: 'Training', todo: 'To do', done: 'Done',
     watch: 'Watch', markDone: 'Mark as done', takeQuiz: 'Take the quiz', quiz: 'Quiz', submit: 'Check my answers', passed: 'Passed', tryAgain: 'Not quite — the ones in red are wrong. Try again.', allRight: 'All correct. Done!',
     handbook: 'Standards sign-off', signIntro: 'I have read the Stay Hospitality brand standards in this training and I agree to follow them.', typeName: 'Type your full name', sign: 'Sign', signed: 'Signed',
@@ -83,7 +85,7 @@ const T = {
     stepsLabel: 'steps', module: 'Module', more: 'More training', next: 'Up next', cont: 'Continue', allDone: 'Course complete', lessons: 'lessons',
   },
   es: {
-    hi: 'Hola', tabs: { home: 'Inicio', training: 'Capacitación', cleans: 'Limpiezas + tareas', schedule: 'Horario + horas', work: 'Horas + tareas', inspections: 'Mis reportes', docs: 'Documentos', profile: 'Sobre mí', record: 'Historial', score: 'Mis meses', more: 'Más' },
+    hi: 'Hola', tabs: { home: 'Inicio', training: 'Capacitación', cleans: 'Limpiezas + tareas', schedule: 'Horario + horas', work: 'Horas + tareas', inspections: 'Mis reportes', docs: 'Documentos', profile: 'Sobre mí', record: 'Historial', score: 'Mis meses', notices: 'Avisos', more: 'Más' },
     onboarding: 'Tu incorporación', onboarded: 'Incorporado', apps: 'Configura tus apps', imIn: 'Ya estoy', setUp: 'Hecho', training: 'Capacitación', todo: 'Por hacer', done: 'Hecho',
     watch: 'Ver', markDone: 'Marcar como hecho', takeQuiz: 'Hacer la prueba', quiz: 'Prueba', submit: 'Revisar mis respuestas', passed: 'Aprobada', tryAgain: 'Casi — las rojas están mal. Inténtalo otra vez.', allRight: '¡Todo correcto!',
     handbook: 'Firma de estándares', signIntro: 'He leído los estándares de marca de Stay Hospitality en esta capacitación y acepto seguirlos.', typeName: 'Escribe tu nombre completo', sign: 'Firmar', signed: 'Firmado',
@@ -123,7 +125,12 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
   // More. More holds the four pages they open less (reports, my months, documents, about me). A manager's view
   // of a person keeps one scrolling row of tabs inside the sheet.
   const self = mode === 'self'
-  const MORE: TabKey[] = ['inspections', 'score', 'docs', 'profile']
+  const MORE: TabKey[] = ['notices', 'inspections', 'score', 'docs', 'profile']
+  const unread = noticesOpen(data.notices).length
+  const readNotice = (id: string) => { act({ action: 'notice.read', id }).then(onChanged).catch(() => { /* shown again next load */ }) }
+  // Done with onboarding (and past day one): their own mini dashboard (Jon, 2026-12-17), shaped by role.
+  const dash = !!data.onboarding.onboardedAt && !isNew(data)
+  const kind = kindOf(data.onboarding.track)
   const BAR: { k: TabKey; icon: ReactNode; en: string; es: string }[] = [
     { k: 'home', icon: <Home size={21} />, en: 'Home', es: 'Inicio' },
     { k: 'cleans', icon: <ListChecks size={21} />, en: 'Work', es: 'Trabajo' },
@@ -140,7 +147,7 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
           <div className="max-w-xl mx-auto grid grid-cols-5">
             {BAR.map(b => (
               <button key={b.k} type="button" onClick={() => go(b.k)} className={`flex flex-col items-center gap-0.5 pt-2 pb-1.5 text-[10.5px] font-semibold ${barOn(b.k) ? 'text-ink' : 'text-muted/80'}`}>
-                <span className={`inline-flex items-center justify-center w-11 h-7 rounded-full ${barOn(b.k) ? 'bg-brand-600 text-white' : ''}`}>{b.icon}</span>
+                <span className={`relative inline-flex items-center justify-center w-11 h-7 rounded-full ${barOn(b.k) ? 'bg-brand-600 text-white' : ''}`}>{b.icon}{b.k === 'more' && unread ? <span className="absolute -top-0.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-brand-600 text-white ring-2 ring-white text-[10px] font-bold leading-4 text-center">{unread}</span> : null}</span>
                 {lang === 'es' ? b.es : b.en}
               </button>
             ))}
@@ -155,6 +162,7 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
           <H>{lang === 'es' ? 'Más' : 'More'}</H>
           <Card className="divide-y divide-line/70 overflow-hidden">
             {([
+              ['notices', <Bell key="n" size={19} />, lang === 'es' ? 'Avisos' : 'Notifications', unread ? (lang === 'es' ? `${unread} por revisar` : `${unread} to check`) : (lang === 'es' ? 'Todo al día' : 'All caught up')],
               ['inspections', <ClipboardCheck key="i" size={19} />, lang === 'es' ? 'Mis reportes' : 'My reports', lang === 'es' ? 'Las inspecciones de tus limpiezas' : 'Inspections of your cleans'],
               ['score', <BarChart3 key="s" size={19} />, lang === 'es' ? 'Mis meses' : 'My months', lang === 'es' ? 'Tus limpiezas y horas, mes a mes' : 'Your cleans and hours, month by month'],
               ['docs', <FileText key="d" size={19} />, lang === 'es' ? 'Documentos' : 'Documents', data.portal.docs.length ? `${data.portal.docs.length} ${lang === 'es' ? 'archivos' : 'files'}` : (lang === 'es' ? 'Sube tus documentos' : 'Upload your documents')],
@@ -188,7 +196,17 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
         </> : <>
           {/* Their own page: today first, then the one thing to do next, then the week, their story, the numbers. */}
           <TodayCard data={data} lang={lang} />
+          <NoticeCards notices={data.notices} lang={lang} onTraining={() => go('training')} onRead={readNotice} onAll={() => go('notices')} />
           <BirthdayLine data={data} lang={lang} />
+          {dash ? <>
+            <DueTraining data={data} lang={lang} onGo={() => go('training')} />
+            <AboutPrompt data={data} lang={lang} onGo={() => go('profile')} />
+            <TaskList title={t.today} rows={data.tasks.today} lang={lang} noDate />
+            <WeekCard data={data} lang={lang} kind={kind} />
+            {kind === 'clean' ? <LastCheck data={data} lang={lang} onAll={() => go('inspections')} /> : kind === 'lead' ? <DidChecks data={data} lang={lang} onAll={() => go('inspections')} /> : null}
+            <MonthsCard data={data} lang={lang} kind={kind} onOpen={() => go('score')} />
+            {kind === 'clean' ? <StoryCard data={data} lang={lang} mode={mode} /> : null}
+          </> : <>
           {!data.onboarding.onboardedAt ? <div className="mt-3"><NextUp data={data} lang={lang} onGo={() => go('training')} /></div> : null}
           {isNew(data) ? null : <AboutPrompt data={data} lang={lang} onGo={() => go('profile')} />}
           <TaskList title={t.today} rows={data.tasks.today} lang={lang} noDate />
@@ -199,9 +217,11 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
             <KpiBoard data={data} lang={lang} />
           </>}
           {!data.onboarding.onboardedAt && !isNew(data) ? <Onboarding data={data} lang={lang} onGo={() => go('training')} /> : null}
+          </>}
         </>}
       </> : null}
 
+      {tab === 'notices' ? <NoticesTab notices={data.notices} lang={lang} onTraining={() => go('training')} onRead={readNotice} /> : null}
       {tab === 'training' ? <CourseView data={data} lang={lang} mode={mode} act={act} onChanged={onChanged} /> : null}
       {/* Today first (Jon, 2026-12-08: "Today should show first, not 30 days"): what is on their plate now,
           then what is coming, then the last 30 days of cleans, then the rest of their recent work. */}
@@ -379,7 +399,7 @@ function Inspections({ data, lang, mode }: { data: Profile; lang: Lang; mode: 's
 }
 
 const KIND: Record<string, string> = { red_button: 'Red-button', inspection: 'Inspection', guest: 'Guest issue', other: 'Other' }
-const ACT: Record<string, string> = { reset: 'Lesson reset (retake)', access: 'Keys + access', training_inspection: 'Training inspection filed', about: 'About me saved', photo: 'Photo added', assigned: 'Lessons assigned', opened: 'Opened their page', watched: 'Watched', completed: 'Finished an item', quiz: 'Took a quiz', signed: 'Signed the standards', details: 'Details updated', document: 'Document added', step: 'App set up', invited: 'Invite emailed', onboard: 'Onboarding started', onboarded: 'Onboarded', issue: 'Issue logged', retrained: 'Retraining finished', schedule: 'Schedule emailed' }
+const ACT: Record<string, string> = { notice: 'Notice sent', notice_read: 'Read a notice', reset: 'Lesson reset (retake)', access: 'Keys + access', training_inspection: 'Training inspection filed', about: 'About me saved', photo: 'Photo added', assigned: 'Lessons assigned', opened: 'Opened their page', watched: 'Watched', completed: 'Finished an item', quiz: 'Took a quiz', signed: 'Signed the standards', details: 'Details updated', document: 'Document added', step: 'App set up', invited: 'Invite emailed', onboard: 'Onboarding started', onboarded: 'Onboarded', issue: 'Issue logged', retrained: 'Retraining finished', schedule: 'Schedule emailed' }
 function Record({ data }: { data: Profile }) {
   const titleOf = (id: string) => { const i = data.training.find(x => x.id === id); return i ? i.title.en : 'an item' }
   // Page opens are kept once a day — 30 opens in a sitting is not 30 things they did.

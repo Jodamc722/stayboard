@@ -288,7 +288,7 @@ export function CourseView({ data, lang, mode, act, onChanged }: { data: Profile
           <span className="flex items-center gap-1.5 flex-wrap text-[12px] text-muted mt-0.5">
             <span className="inline-flex items-center gap-1">{r.kind === 'video' && (r.url.en || r.url.es) ? <Play size={11} /> : <FileText size={11} />}{minutes(r, lang)} {t.min}</span>
             {r.quiz ? <span>· {t.quiz}{r.quiz.passedAt ? ' ✓' : ''}</span> : null}
-            {r.assignment?.reason === 'retraining' && !fin ? <span className="rounded-full bg-brand-50 text-brand-600 font-semibold px-1.5">{t.redo}</span> : null}
+            {(r.assignment?.reason === 'retraining' || r.assignment?.reason === 'notice') && !fin ? <span className="rounded-full bg-brand-50 text-brand-600 font-semibold px-1.5">{t.redo}</span> : null}
             {fin ? <span>· {day(r.assignment?.completedAt || r.quiz?.passedAt || null, lang)}</span> : late ? <span className="text-brand-600 font-semibold">· {t.late} {day(r.assignment!.dueOn, lang)}</span> : r.assignment?.dueOn ? <span>· {t.due} {day(r.assignment.dueOn, lang)}</span> : null}
           </span>
         </span>

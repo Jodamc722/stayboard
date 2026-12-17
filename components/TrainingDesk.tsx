@@ -17,6 +17,7 @@ import { ProfileSheet, OnboardSheet, BulkSheet, PushSheet, QuizEditor, TRACKS as
 import { HireRequests } from '@/components/HireRequests'
 import { CourseView } from '@/components/TrainingModules'
 import { RolePaths, TeamLog, ShirtsKeys } from '@/components/TeamAdmin'
+import { NoticesDesk } from '@/components/NoticesDesk'
 
 type Lang = 'en' | 'es'
 type Item = {
@@ -30,7 +31,7 @@ type Assignment = { id: string; itemId: string; personKey: string; assignedBy: s
 type Candidate = { key: string; name: string; email: string | null; dept: string | null; market: string | null; source: 'user' | 'staff' }
 type OnbSum = { track: string | null; startDate: string | null; invitedAt: string | null; onboardedAt: string | null; apps: number; ack: boolean; openIssues: number; title?: string | null; agency?: string | null }
 type Bundle = { items: Item[]; urls: Record<string, { en: string | null; es: string | null }>; people: Person[]; assignments: Assignment[]; candidates: Candidate[]; onboarding?: Record<string, OnbSum>; can: { edit: boolean; full: boolean }; me: string }
-type TabKey = 'manager' | 'course' | 'library' | 'people' | 'mine' | 'inspections' | 'scores' | 'log' | 'shirts'
+type TabKey = 'manager' | 'course' | 'library' | 'people' | 'mine' | 'inspections' | 'scores' | 'log' | 'shirts' | 'notices'
 
 const TAGS = ['breezeway', 'housekeeping', 'maintenance', 'inspection', 'ccs', 'office', 'safety', 'lighthouse']
 const AUDIENCES = ['housekeeping', 'maintenance', 'inspection', 'supervision', 'ccs', 'office']
@@ -195,7 +196,7 @@ export function TrainingDesk() {
         value={tab} onChange={setTab}
         tabs={[
           ...(can.edit ? [{ key: 'manager' as TabKey, label: lang === 'es' ? 'Equipo' : 'Team' }, { key: 'people' as TabKey, label: lang === 'es' ? 'Incorporación' : 'Onboarding' }] : []),
-          ...(can.edit ? [{ key: 'course' as TabKey, label: lang === 'es' ? 'Curso' : 'Course' }] : []),
+          ...(can.edit ? [{ key: 'course' as TabKey, label: lang === 'es' ? 'Curso' : 'Course' }, { key: 'notices' as TabKey, label: lang === 'es' ? 'Avisos' : 'Notices' }] : []),
           { key: 'library', label: lang === 'es' ? 'Biblioteca' : 'Library' },
           // "Mine" is for someone with lessons of their own; a manager with none does not need the tab.
           ...(!can.edit || mine.length ? [{ key: 'mine' as TabKey, label: lang === 'es' ? 'Lo mío' : 'Mine', n: mine.filter(a => !a.completedAt).length }] : []),
@@ -220,6 +221,7 @@ export function TrainingDesk() {
       {tab === 'manager' && data && can.edit ? <TeamManagerView onProfile={setProfileKey} /> : null}
       {tab === 'course' && data && can.edit ? <RolePaths say={say} /> : null}
       {tab === 'log' && can.edit ? <TeamLog /> : null}
+      {tab === 'notices' && data && can.edit ? <NoticesDesk items={items} say={say} /> : null}
       {tab === 'shirts' && can.edit ? <ShirtsKeys /> : null}
       {tab === 'course' && data && can.edit ? <CourseView items={items} lang={lang} can={can} say={say} onEditItem={(id) => { const it = itemById[id]; if (it) setEditing(it) }} onChanged={() => load(true)} /> : null}
 
