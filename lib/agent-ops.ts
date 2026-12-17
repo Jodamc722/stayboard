@@ -13,7 +13,7 @@
 //   bz_task_close → finish stale duplicate Breezeway tasks (still open, later task done), comment first; never delete
 //   bz_task_delete → delete them instead, same guard, only on Jon's per-row yes (Jon 12-15); what was deleted is logged
 //   guesty_block_nights → Guesty calendar PUT status unavailable over from..to (block only; refused if any night is booked)
-//   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, onboarding-tagged only;
+//   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, calendarBlocked (default BLOCKED via /availability-settings), onboarding-tagged only;
 //                        or active:false alone (archive a new, unlisted, channel-less, never-booked, unlinked listing) (dry: reads it, writes nothing)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
@@ -26,7 +26,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, GL_BLOCKED_BODY, glRulesPrint, glPriceRefusal, glPriceBody, glPricesPrint, glPriceExtras, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -579,15 +579,28 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       const why = glArchiveRefusal(l, n, ((links || []) as any[]).map(x => String(x.key)), Date.now())
       if (why) return { status: 'refused', result: { error: why, nickname: l.nickname } }
     } else if (!(Array.isArray(l.tags) && l.tags.includes('onboarding'))) return { status: 'refused', result: { error: 'only listings tagged onboarding can be changed here' } }
+    const priceNo = glPriceRefusal(a.patch, l)
+    if (priceNo) return { status: 'refused', result: { error: priceNo, nickname: l.nickname, calendarDefault: l.calendarRules?.defaultAvailability ?? null } }
     const todo = glPatchMismatch(a.patch, l)
     if (!todo.length) return { status: 'done', result: { unchanged: true, nickname: l.nickname } }
-    if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, wouldChange: todo, patch: a.patch } }
-    await guestyWrite('/listings/' + a.listingId, a.patch.active === false ? glArchiveBody() : a.patch, 'PUT')
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, wouldChange: todo, patch: a.patch, calendarDefault: l.calendarRules?.defaultAvailability ?? null, ...(todo.includes('basePrice') || todo.includes('cleaningFee') ? { pricesNow: { basePrice: l.prices?.basePrice ?? null, cleaningFee: l.prices?.cleaningFee ?? null }, priceExtras: glPriceExtras(l) } : {}) } }
+    const pricesBefore = glPricesPrint(l)
+    const { calendarBlocked, basePrice, cleaningFee, ...rest } = a.patch
+    const rulesBefore = glRulesPrint(l)
+    // Calendar first: a price never lands on a listing that could still open on its own.
+    if (calendarBlocked && todo.includes('calendarBlocked')) await guestyWrite('/listings/' + a.listingId + '/availability-settings', GL_BLOCKED_BODY, 'PUT')
+    if (Object.keys(rest).length && todo.some(k => !['calendarBlocked', 'basePrice', 'cleaningFee'].includes(k))) await guestyWrite('/listings/' + a.listingId, a.patch.active === false ? glArchiveBody() : rest, 'PUT')
+    if (todo.includes('basePrice') || todo.includes('cleaningFee')) {
+      if (calendarBlocked) { const mid: any = await guestyGet('/listings/' + a.listingId).catch(() => null); if (mid?.calendarRules?.defaultAvailability !== 'BLOCKED') return { status: 'unknown', result: { nickname: l.nickname, error: 'calendar default did not read back BLOCKED, so prices were NOT written', calendarDefault: mid?.calendarRules?.defaultAvailability ?? null } } }
+      await guestyWrite('/listings/' + a.listingId, glPriceBody({ basePrice, cleaningFee }, l), 'PUT')
+    }
     const now: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
+    const rulesMoved = !!(calendarBlocked && now?._id && glRulesPrint(now) !== rulesBefore)
+    const pricesMoved = !!((todo.includes('basePrice') || todo.includes('cleaningFee')) && (!now?._id || glPricesPrint(now) !== pricesBefore))
     if (now?._id) await db.from('guesty_listings').upsert([mapListing(now)], { onConflict: 'id' })
-    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch.active === false ? glArchiveBody() : a.patch, via: by } }).catch(() => {})
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch.active === false ? glArchiveBody() : a.patch, ...(a.patch.calendarBlocked ? { endpoint: 'availability-settings' } : {}), via: by } }).catch(() => {})
     const still = now?._id ? glPatchMismatch(a.patch, now) : todo
-    return { status: still.length ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), isListed: now?.isListed ?? null, active: now?.active ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null } }
+    return { status: still.length || rulesMoved || pricesMoved ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), ...(rulesMoved ? { warning: 'other calendar rules changed after the default was set; check them in Guesty', rulesBefore, rulesAfter: glRulesPrint(now) } : {}), ...(pricesMoved ? { priceWarning: 'other price fields changed (or could not be read back) after the price write; check them in Guesty', pricesBefore, pricesAfter: now?._id ? glPricesPrint(now) : null } : {}), isListed: now?.isListed ?? null, active: now?.active ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null, calendarDefault: now?.calendarRules?.defaultAvailability ?? null, basePrice: now?.prices?.basePrice ?? null, cleaningFee: now?.prices?.cleaningFee ?? null } }
   }
   if (a.op === 'onboard_link_listing') {
     const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')
@@ -732,7 +745,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     if (twin) return { status: 'refused', result: { error: 'an earlier row already created (or may have created) this listing', row: (twin as any).id, listingId: (twin as any).result?.listingId || null } }
     const body = glBody(a)
     if (row.dry) return { status: 'done', result: { dry: true, wouldCreate: body, closeNights: [today, a.blockUntil] } }
-    const { guestyWrite, blockListingNights } = await import('@/lib/guesty')
+    const { guestyGet, guestyWrite, blockListingNights } = await import('@/lib/guesty')
     const made: any = await guestyWrite('/listings', body)
     const listingId = String(made?._id || made?.id || '')
     if (!listingId) return { status: 'unknown', result: { error: 'Guesty answered without a listing id; check Guesty before queuing again' } }
@@ -741,7 +754,12 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing', target: listingId, detail: { nickname: a.nickname, via: by } }).catch(() => {})
     try { await blockListingNights(listingId, today, a.blockUntil, 'Onboarding: closed until launch (Lighthouse)', 'Other') }
     catch (e: any) { return { status: 'unknown', result: { listingId, error: 'listing created but the calendar was NOT closed: ' + String(e?.message || e).slice(0, 200) } } }
-    return { status: 'done', result: { listingId, nickname: a.nickname, active: made?.active ?? null, closed: [today, a.blockUntil] } }
+    // Jon 12-14: new listings stay closed until the team opens them by hand, including nights past blockUntil.
+    let calendarDefault: string | null = null
+    try { await guestyWrite('/listings/' + listingId + '/availability-settings', GL_BLOCKED_BODY, 'PUT'); const back: any = await guestyGet('/listings/' + listingId).catch(() => null); calendarDefault = back?.calendarRules?.defaultAvailability ?? null }
+    catch (e: any) { return { status: 'unknown', result: { listingId, closed: [today, a.blockUntil], error: 'listing created and nights closed, but the calendar default was NOT set to blocked: ' + String(e?.message || e).slice(0, 200) } } }
+    if (calendarDefault !== 'BLOCKED') return { status: 'unknown', result: { listingId, closed: [today, a.blockUntil], calendarDefault, error: 'calendar default did not read back as BLOCKED; queue guesty_listing_set calendarBlocked:true' } }
+    return { status: 'done', result: { listingId, nickname: a.nickname, active: made?.active ?? null, closed: [today, a.blockUntil], calendarDefault } }
   }
   return { status: 'refused', result: { error: 'unknown op' } }
 }
