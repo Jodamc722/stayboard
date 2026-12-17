@@ -33,6 +33,7 @@ import { auditCodes } from './code-integrity'
 import { visionCoverage } from './vision'
 import { crewScorecard } from './accountability'
 import { expectedCronPaths } from './automations'
+import { cronFailures } from './cron-failures'
 import { readSnapshot } from '@/lib/channel-health'
 import { channelFindings } from '@/lib/channel-check'
 import { awaitingSet, slaDueAt, SLA_RULE_TEXT } from '@/lib/response-times'
@@ -559,9 +560,24 @@ async function auditEveLoops(c: Row): Promise<AuditFinding[]> {
 // THE RUNNER
 // =================================================================================================
 
+// CRON FAILURES (restart plan, Jon 2026-12-17): the red part of Dana's and Vic's daily checks. Rules: lib/eve/cron-failures.
+async function auditCronFailures(c: Row): Promise<AuditFinding[]> {
+  const since = new Date(Date.now() - 26 * 3600_000).toISOString()
+  const r: any = await c.db.from('automation_runs').select('name,ok,ran_at,error').gte('ran_at', since).order('ran_at', { ascending: false }).limit(5000)
+  if (r?.error) throw new Error('automation_runs: ' + String(r.error.message || r.error).slice(0, 120))
+  return cronFailures((r?.data || []) as any[]).map(f => ({
+    id: f.id, area: 'pipeline', severity: f.severity, count: f.fails,
+    title: f.severity === 'critical' ? `Job "${f.name}" failed on its last run` : `Job "${f.name}" failed ${f.fails} times in a day`,
+    detail: `${f.fails} of ${f.runs} runs failed in the last 26 hours.` + (f.lastError ? ` Last error: ${f.lastError}` : ''),
+    fix: f.severity === 'critical' ? 'Read the error on the Automations page and run the job once by hand; if it fails the same way, it goes to the Builder.' : 'Usually a timeout or a rate limit; if it is still here tomorrow, it goes to the Builder.',
+    evidence: { name: f.name, fails: f.fails, runs: f.runs, lastAt: f.lastAt },
+  }))
+}
+
 export const CHECKS: { key: string; run: (c: Row) => Promise<AuditFinding[]> }[] = [
   { key: 'feeds', run: auditFeeds },
   { key: 'crons', run: async () => auditCrons() },
+  { key: 'cron_failures', run: auditCronFailures },
   { key: 'sentiment_backlog', run: auditSentimentBacklog },
   { key: 'metric_gaps', run: auditMetricGaps },
   { key: 'awaiting_reply', run: auditAwaitingReply },

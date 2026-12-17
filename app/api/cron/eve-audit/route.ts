@@ -56,10 +56,15 @@ async function run(req: NextRequest) {
   // Learning PR 2: rule proposals from the last 14 days of edits, after the fade. Pending until a person approves on /learning.
   try { const { nightlyProposals } = await import('@/lib/learning/trainer'); learning.trainer = await nightlyProposals() } catch (e: any) { learning.trainer = { ok: false, error: String(e?.message || e).slice(0, 160) } }
 
+  // RED ONLY (restart plan, Jon 2026-12-17): newly opened critical findings go to the owning agent's desk feed.
+  // Off unless app_settings audit_red_ping.on; fails open.
+  let red: Record<string, any> = {}
+  try { const { redPing } = await import('@/lib/eve/audit-red'); red = await redPing((res as any)?.opened || []) } catch (e: any) { red = { error: String(e?.message || e).slice(0, 160) } }
+
   // NO SLACK. The findings live on /system-health. `posted` stays in the response shape so the
   // automation-runs record and anything reading this endpoint keep the same contract.
   const posted: string | null = null
 
   recordRun({ name: 'eve-audit', ok: true, itemCount: (res as any)?.open?.length ?? (res as any)?.found ?? undefined, detail: { posted, resolved: (res as any)?.resolved?.length } })
-  return NextResponse.json({ ...res, learning, ranBy: viaCron ? 'cron' : 'admin', posted, reportsTo: '/system-health' })
+  return NextResponse.json({ ...res, learning, red, ranBy: viaCron ? 'cron' : 'admin', posted, reportsTo: '/system-health' })
 }
