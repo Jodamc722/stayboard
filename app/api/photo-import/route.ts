@@ -5,7 +5,8 @@
 //   POST { op:'pricelabs', listingId, done } → mark (or unmark) the unit's pricing as set up in PriceLabs (launch check)
 //   POST { op:'push', listingId, own:[url], amenity:[url] } → host the unit's photos, write Guesty's pictures
 //        (own first, then building amenity photos from a sibling), put "optimize" on Revenue's desk lane.
-// Reading needs Photo library view; the push needs edit on Listings or the Optimizer (the same bar as hero/push).
+// Reading needs Photo library view. The push too (Jon, 2026-12-16: "anyone"): any teammate with the Photo library can push
+// a new unit's photos. The guard still refuses a unit that is live or on an OTA, so this never touches a selling listing.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel, requireAnyLevel } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
@@ -131,7 +132,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(r, { status: r.ok ? 200 : 400 })
   }
   if (b.op !== 'push') return NextResponse.json({ ok: false, error: 'Nothing to do.' }, { status: 400 })
-  const g = await requireAnyLevel(['optimize', 'listings'], 'edit'); if (!g.ok) return g.res
+  const g = await requireAnyLevel(['photo-library', 'optimize', 'listings'], 'view'); if (!g.ok) return g.res
   const listingId = String(b.listingId || '')
   const u = listingId ? await unitOf(listingId) : null
   if (!u) return NextResponse.json({ ok: false, error: 'Listing not found.' }, { status: 404 })
