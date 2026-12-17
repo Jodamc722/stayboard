@@ -6,7 +6,7 @@
 //
 // So the short brief is four sections and nothing else, each one filtered to the team's market:
 //   1. Urgent and pending in Slack   open items the Slack watch is tracking, urgent first, oldest first
-//   2. Claims with nobody on them    open claims with no assignee
+//   2. Claims with nobody on them    open claims with no assignee (Customer Care only: CCS manages claims)
 //   3. Guests asking to extend       a guest ask in Slack about more nights, or a guest leaving today or tomorrow
 //                                    who wrote asking to stay on
 //   4. VIP and owner arrivals        the same rows the full plan's VIP section has, arrivals only

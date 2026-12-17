@@ -94,10 +94,11 @@ export async function buildShortPlan(key: PlanKey, full: Plan): Promise<Plan> {
     ...full, name: PLAN_NAMES[key] + ' · short', forWhom: PLAN_FOR[key],
     tiles: [
       { label: 'Open in Slack', value: String(n(slackSection)), tone: mySlack.some(s => s.urgent) ? 'red' : 'none', note: mySlack.filter(s => s.urgent).length ? mySlack.filter(s => s.urgent).length + ' urgent' : undefined },
-      { label: 'Claims, nobody on them', value: String(myClaims.length), tone: myClaims.length ? 'red' : 'green' },
+      ...(key === 'care' ? [{ label: 'Claims, nobody on them', value: String(myClaims.length), tone: (myClaims.length ? 'red' : 'green') as Tone }] : []),
       { label: 'Asking to extend', value: String(extRows.length), tone: extRows.length ? 'amber' : 'none' },
       { label: 'VIP and owner arrivals', value: String(vipRows.length), tone: 'none' },
     ],
-    sections: [slackSection, claimSection, extSection, vipSection],
+    // Claims belong to Customer Care (Jon, 2026-12-17: "Claims are managed by CCS so should not live there").
+    sections: key === 'care' ? [slackSection, claimSection, extSection, vipSection] : [slackSection, extSection, vipSection],
   }
 }
