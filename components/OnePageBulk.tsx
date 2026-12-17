@@ -31,6 +31,9 @@ export function OnePageBulk({ market }: { market: string }) {
   const [task, setTask] = useState<{ name: string; department: BulkPreset['department']; date: string; assigneeId: number | null; presetId?: string } | null>(null)
   const [panel, setPanel] = useState<'' | 'task' | 'ai'>('')
   const [showWhy, setShowWhy] = useState(false)
+  // The AI's picks are marked until a person changes that tick; units it left out say why (Mia 2026-12-17).
+  const [aiPicked, setAiPicked] = useState<Record<string, boolean>>({})
+  const [aiWhy, setAiWhy] = useState<Record<string, string>>({})
   const [ai, setAi] = useState(''), [aiNote, setAiNote] = useState('')
   const [checks, setChecks] = useState<Verdict[] | null>(null)
   const [busy, setBusy] = useState(''), [err, setErr] = useState(''), [done, setDone] = useState<{ text: string; runId: string | null } | null>(null)
@@ -73,9 +76,12 @@ export function OnePageBulk({ market }: { market: string }) {
       const ids: string[] = Array.isArray(b.draft.unitIds) ? b.draft.unitIds : []
       if (ids.length) {
         const v: Verdict[] = b.verdicts || []
-        setSel(() => { const n: Record<string, boolean> = {}; for (const id of ids) if (!v.some(x => x.id === id && x.level === 'block')) n[id] = true; return n })
+        const n: Record<string, boolean> = {}
+        for (const id of ids) if (!v.some(x => x.id === id && x.level === 'block')) n[id] = true
+        setSel(n); setAiPicked(n)
         setChecks(v.length ? v : null); setPick('')
       }
+      setAiWhy(b.why && typeof b.why === 'object' ? b.why : {})
       setAiNote([b.draft.reason, b.note, b.draft.person && !who ? 'Could not match "' + b.draft.person + '" to a Breezeway person.' : '', 'Draft only: check it, then Confirm.'].filter(Boolean).join(' '))
     } catch (e: any) { setErr(e.message) }
     setBusy('')
@@ -128,8 +134,8 @@ export function OnePageBulk({ market }: { market: string }) {
         {mode === 'unit'
           ? <input value={pick} onChange={e => setPick(e.target.value)} placeholder="Type a unit" className="h-8 w-44 rounded-lg border border-line px-2.5 text-[12.5px]" />
           : <select value={pick} onChange={e => setPick(e.target.value)} className="h-8 rounded-lg border border-line px-2 text-[12.5px]"><option value="">{mode === 'people' ? 'Anyone working today' : 'Every building'}</option>{options.map(o => <option key={o} value={o}>{o}</option>)}</select>}
-        <button onClick={() => { setPanel('ai'); setErr('') }} className="ml-auto inline-flex items-center gap-1 text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }} title="Say what you want; the AI looks at the day and picks the units"><Sparkles size={13} />Ask AI</button>
-        <button onClick={() => setSel(s => { const n = { ...s }; for (const u of shown) { if (allOn) delete n[u.id]; else n[u.id] = true } return n })} className="ml-3 text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }} disabled={!shown.length}>{allOn ? 'Clear these' : 'Select all ' + shown.length}</button>
+        {chosen.length === 0 ? <button onClick={() => { setPanel('ai'); setErr('') }} className="ml-auto inline-flex items-center gap-1 text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }} title="Say what you want; the AI looks at the day and picks the units"><Sparkles size={13} />Ask AI</button> : null}
+        <button onClick={() => setSel(s => { const n = { ...s }; for (const u of shown) { if (allOn) delete n[u.id]; else n[u.id] = true } return n })} className={(chosen.length === 0 ? 'ml-3' : 'ml-auto') + ' text-[12.5px] font-semibold hover:underline'} style={{ color: NAVY }} disabled={!shown.length}>{allOn ? 'Clear these' : 'Select all ' + shown.length}</button>
       </div>
       <div className="max-h-[360px] overflow-auto px-2 py-2">
         {units === null ? <p className="px-2 py-3 text-[12.5px] text-slate-500"><Loader2 size={13} className="mr-1 inline animate-spin" />Loading units…</p>
@@ -139,11 +145,13 @@ export function OnePageBulk({ market }: { market: string }) {
               const blocked = v?.level === 'block'
               return (
                 <label key={u.id} className={'flex min-h-[36px] items-center gap-2 rounded-lg px-2 text-[12.5px] ' + (blocked ? 'cursor-not-allowed' : 'hover:bg-slate-50')} title={v && v.level !== 'ok' ? v.reason : undefined}>
-                  <input type="checkbox" disabled={blocked} checked={!!sel[u.id] && !blocked} onChange={() => setSel(s => { const n = { ...s }; if (n[u.id]) delete n[u.id]; else n[u.id] = true; return n })} className="h-4 w-4 shrink-0 accent-[#0A175F] disabled:opacity-40" />
+                  <input type="checkbox" disabled={blocked} checked={!!sel[u.id] && !blocked} onChange={() => { setAiPicked(a => { if (!a[u.id]) return a; const n = { ...a }; delete n[u.id]; return n }); setSel(s => { const n = { ...s }; if (n[u.id]) delete n[u.id]; else n[u.id] = true; return n }) }} className="h-4 w-4 shrink-0 accent-[#0A175F] disabled:opacity-40" />
                   <span className="flex min-w-0 items-center gap-1.5">
                     <span className={'truncate ' + (blocked ? 'text-slate-400' : 'text-ink')}>{u.unit}</span>
                     {blocked ? <span className="shrink-0 text-[11px] text-slate-500">· {v!.reason.split(':')[0]}</span>
                       : v?.level === 'warn' ? <span className="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold text-[#0A175F]" style={{ background: SAND }}>Check</span> : null}
+                    {aiPicked[u.id] && sel[u.id] ? <span className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-semibold text-[#6D7480]" title="Picked by Ask AI: check it before Confirm"><Sparkles size={10} />AI</span> : null}
+                    {!sel[u.id] && !blocked && aiWhy[u.id] ? <span className="shrink-0 text-[11px] text-[#6D7480]">· {aiWhy[u.id]}</span> : null}
                   </span>
                 </label>)
             })}</div>}
@@ -160,7 +168,7 @@ export function OnePageBulk({ market }: { market: string }) {
             {presets.map(p => <button key={p.id} onClick={() => startTask(p)} aria-pressed={task?.presetId === p.id && panel === 'task'} className="h-7 rounded-full px-2.5 text-[12px] font-semibold" style={{ background: SAND, color: NAVY }}>{p.name}</button>)}
             <button onClick={() => startTask({ name: '', department: 'maintenance' })} className="inline-flex h-7 items-center gap-1 rounded-full border border-white/40 px-2.5 text-[12px] font-semibold"><Plus size={12} />New task</button>
             <button onClick={() => { setPanel('ai'); setErr('') }} className="inline-flex h-7 items-center gap-1 rounded-full border border-white/40 px-2.5 text-[12px] font-semibold"><Sparkles size={12} />Ask AI</button>
-            <button onClick={() => { setSel({}); setChecks(null); setPanel('') }} className="ml-auto inline-flex h-7 items-center gap-1 text-[12px] font-semibold text-white/85 hover:text-white"><X size={12} />Clear</button>
+            <button onClick={() => { setSel({}); setChecks(null); setPanel(''); setAiPicked({}); setAiWhy({}) }} className="ml-auto inline-flex h-7 items-center gap-1 text-[12px] font-semibold text-white/85 hover:text-white"><X size={12} />Clear</button>
           </div>
           {panel === 'ai' ? (
             <div className="px-4 py-3 flex flex-wrap items-center gap-2">

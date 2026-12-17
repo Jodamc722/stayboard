@@ -62,3 +62,26 @@ export function draftFromContext(c: DayContext, raw: { units?: unknown; person?:
   }
   return { unitIds, unknownUnits, person, personNote }
 }
+
+/** Why a unit was or wasn't a fit that day, in a few words, for the line after its name (Mia 2026-12-17). */
+export function unitWhy(u: CtxUnit): string {
+  const st = [u.inHouse ? 'guest in house' : '', u.ownerBlock ? 'owner block' : '', u.departing ? 'checkout' : '', u.arriving ? 'arrival' : ''].filter(Boolean)
+  if (st.length) return st.join(', ')
+  if (u.tasks.length) return 'has ' + u.tasks[0]
+  return 'vacant'
+}
+/** Who has the most hours free, from the same capacity numbers the Board shows (on shift first). */
+export function freest(c: DayContext): CtxPerson | null {
+  const on = c.people.filter(p => p.onShift)
+  return (on.length ? on : c.people).slice().sort((a, b) => b.freeMin - a.freeMin)[0] || null
+}
+/** The draft's sentence, written from the data, never by the model: "Picked 3 vacant on 12/18; Luis has the most hours free." */
+export function draftReason(c: DayContext, unitIds: string[], person: string | null, personNamed: boolean): string {
+  const picked = c.units.filter(u => unitIds.includes(u.id))
+  const vacant = picked.filter(u => unitWhy(u) === 'vacant').length
+  const md = c.date.slice(5).replace('-', '/')
+  const what = picked.length ? 'Picked ' + picked.length + (vacant === picked.length ? ' vacant' : '') + ' on ' + md : 'No units picked for ' + md
+  const p = person ? c.people.find(x => x.name === person) : null
+  const who = p ? (personNamed ? p.name.split(/\s+/)[0] + ' (' + Math.round(p.freeMin / 6) / 10 + 'h free)' : p.name.split(/\s+/)[0] + ' has the most hours free (' + Math.round(p.freeMin / 6) / 10 + 'h)') : ''
+  return what + (who ? '; ' + who : '') + '.'
+}

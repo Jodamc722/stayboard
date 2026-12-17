@@ -7,7 +7,7 @@ import { requireLevel } from '@/lib/access'
 import { taskTypeOf, windowFor, keywordParse } from '@/lib/schedule-prompt-rules'
 import { ymdET } from '@/lib/multical-data'
 import { dayContext, askDay } from '@/lib/day-context'
-import { draftFromContext } from '@/lib/day-context-rules'
+import { draftFromContext, draftReason, freest, unitWhy } from '@/lib/day-context-rules'
 import { checkTasks } from '@/lib/task-guard'
 
 export const dynamic = 'force-dynamic'
@@ -34,11 +34,17 @@ export async function POST(req: Request) {
     const name = (r.intent.title || (strip ? 'Strip unit' : tt ? tt.title : '') || prompt).slice(0, 120)
     const department = strip ? 'housekeeping' : tt ? tt.department : 'maintenance'
     const picked = draftFromContext(ctx, { units: Array.isArray(r.raw?.units) && r.raw.units.length ? r.raw.units : r.intent.units, person: r.intent.assignee })
+    // No person named: suggest whoever is on shift with the most hours free (the Board's own numbers).
+    const personNamed = !!picked.person
+    const person = picked.person || (r.intent.assignee ? null : freest(ctx)?.name || null)
+    const why: Record<string, string> = {}
+    for (const u of ctx.units) if (!picked.unitIds.includes(u.id)) why[u.id] = unitWhy(u)
     const v = picked.unitIds.length ? await checkTasks(picked.unitIds.map(listingId => ({ listingId, name, date }))) : []
     const notes = [r.note, picked.personNote, picked.unknownUnits.length ? 'Not in this market that day: ' + picked.unknownUnits.slice(0, 5).join(', ') + '.' : null].filter(Boolean)
     return NextResponse.json({
       ok: true, reader: r.reader,
-      draft: { name, department, date, person: picked.person, unitIds: picked.unitIds, reason: typeof r.raw?.reason === 'string' ? r.raw.reason.slice(0, 200) : null },
+      draft: { name, department, date, person, unitIds: picked.unitIds, reason: draftReason(ctx, picked.unitIds, person, personNamed) },
+      why,
       verdicts: picked.unitIds.map((id, i) => ({ id, level: v[i].level, reason: v[i].reason })),
       note: notes.join(' ') || null,
     })
