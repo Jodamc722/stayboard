@@ -117,7 +117,7 @@ export function MarketDashboard({ markets, heads, name }: { markets: DeskMarket[
         <div className="min-w-0">
           <div className="text-[11px] uppercase tracking-[0.2em] text-white/60">Lighthouse</div>
           <h1 className="text-[22px] leading-tight" style={{ fontFamily: '"Julius Sans One", var(--font-display), serif' }}>{greeting(etHour(), name, lang)}</h1>
-          <div className="text-[12.5px] text-white/70 capitalize">{today}{who ? ` · ${t('Run by')} ${who}` : ''}</div>
+          <div className="text-[12.5px] text-white/70"><span className="capitalize">{today}</span>{who ? ` · ${t('Run by')} ${who}` : ''}</div>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {markets.length > 1 ? markets.map(m => <button key={m} onClick={() => setMarket(m)} aria-pressed={market === m} className={'h-8 rounded-full px-3 text-[12.5px] font-semibold border ' + (market === m ? 'bg-white text-[#0A175F] border-white' : 'border-white/30 text-white hover:border-white/60')}>{marketLabel(m)}</button>)
