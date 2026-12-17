@@ -410,7 +410,7 @@ async function shadowCompareInner(ids: string[], max: number, deadline: number):
       if (fr && lc !== undefined && lc !== null && (fr.value === null || Math.abs(Number(fr.value) - Number(lc)) >= 0.02)) diffs.push({ field: 'money.commission (fresh)', legacy: lc, v3: fr.value, source: fr.source } as FieldDiff)
       // A balance carried over from our own row is not a v3 read; leave it out of the tally.
       // Guest contact details and note values are never copied into the settings row, only that they differ.
-      return { id: String(b._id), diffs: diffs.filter(d => d.source !== 'carried').map(d => REDACT.has(d.field) ? { field: d.field, legacy: '(differs)', v3: '(differs)' } : d) }
+      return { id: String(b._id), diffs: diffs.filter(d => d.source !== 'carried').map(d => REDACT.has(d.field) || d.field.startsWith('guest.') ? { field: d.field, legacy: '(differs)', v3: '(differs)' } : d) }
     })
     // A booking we hold that v3 did not return at all is the worst kind of difference: count it.
     for (const id of pick) if (legacy.has(id) && !got.has(id)) per.push({ id, diffs: [{ field: '(missing in v3)', legacy: 'present', v3: 'missing' }] })
@@ -435,8 +435,10 @@ async function shadowCompareInner(ids: string[], max: number, deadline: number):
       if (xs.length < 3 && !xs.some((x: any) => x.id === b.id)) examples[d.field] = [...xs, { id: b.id, legacy: d.legacy, v3: d.v3, ...(d.source ? { source: d.source } : {}) }]
     }
     const recent = [...per.filter(b => b.diffs.length).map(b => ({ id: b.id, at: new Date().toISOString(), diffs: b.diffs.slice(0, 12) })), ...(cur?.recent || [])].slice(0, 40)
+    // completeness has its own writer (shadowCompleteness): take it from a fresh read, never from this run's older copy.
+    const latest: any = await getSettingFresh<any>(V3_SHADOW_KEY, null).catch(() => null)
     await setSetting(V3_SHADOW_KEY, {
-      ...cur, version: SHADOW_VERSION,
+      ...cur, version: SHADOW_VERSION, completeness: latest?.completeness ?? cur?.completeness,
       since: cur?.since || new Date().toISOString(), lastAt: new Date().toISOString(),
       compared: (cur?.compared || 0) + per.length, matched: (cur?.matched || 0) + per.filter(b => !b.diffs.length).length,
       // lastUpdatedAt differs on every booking (v3's stamp lags); the completeness check covers what that risks.
