@@ -322,7 +322,7 @@ export default function LostFoundPage() {
       <div className="flex items-center gap-2 flex-wrap mb-3">
         {tab === 'open' && !loading && <span className="text-[12.5px] text-muted mr-1">{nOpen ? nOpen + ' open · ' + (nShip + n.no_stay + n.contact + n.quote + n.sent_no_tracking + n.sent_tell + n.quote_expired + n.hold_decision) + ' need you' : 'Nothing open'}</span>}
         <button onClick={() => { setAdding(true); try { window.scrollTo({ top: 0, behavior: 'smooth' }) } catch { /* fine */ } }} className={btnP + ' lh-primary'}><Camera size={14} /> Log a find</button>
-        {tab === 'open' && nShip > 0 && <Pill tone="rose" onClick={() => jump('lf-sec-ship')} title="The guest paid and is waiting for it to ship">{nShip} paid, not shipped</Pill>}
+        {tab === 'open' && nShip > 0 && <Pill tone="roseLine" onClick={() => jump('lf-sec-ship')} title="The guest paid and is waiting for it to ship">{nShip} paid, not shipped</Pill>}
         {tab === 'open' && n.quote > 0 && <Pill tone="brand" onClick={() => jump('lf-sec-you')} title="The guest wants it back — work out the shipping cost and ask them to pay">{n.quote} waiting on a quote</Pill>}
         {tab === 'open' && n.contact > 0 && <Pill tone="brand" onClick={() => jump('lf-sec-you')} title="Stay attached, guest not told yet">{n.contact} to contact</Pill>}
         {tab === 'open' && n.quote_expired > 0 && <Pill tone="brand" onClick={() => jump('lf-sec-you')} title={'Asked to pay ' + QUOTE_EXPIRE_DAYS + '+ days ago and still unpaid — close it'}>{n.quote_expired} quote expired</Pill>}
@@ -411,7 +411,7 @@ export default function LostFoundPage() {
           </>
         ) : list(rows)}
 
-      <p className="text-[11.5px] text-muted mt-3 px-1">Items nobody collects or asks for within {holdDays} days of the find — or of the last contact with the guest — are closed as Discarded automatically and listed under “Hold ended” until someone confirms. Valuables (electronics, jewellery, documents, wallets, IDs) and anything a guest asked for are never tossed automatically. Shipped items close {SHIPPED_CLOSE_DAYS} days after shipping.</p>
+      <details className="text-[11.5px] text-muted mt-3 px-1"><summary className="cursor-pointer">Unclaimed items close as Discarded after {holdDays} days; valuables and anything a guest asked for never do.</summary><p className="mt-1">Items nobody collects or asks for within {holdDays} days of the find — or of the last contact with the guest — are closed as Discarded automatically and listed under “Hold ended” until someone confirms. Valuables (electronics, jewellery, documents, wallets, IDs) and anything a guest asked for are never tossed automatically. Shipped items close {SHIPPED_CLOSE_DAYS} days after shipping.</p></details>
     </Shell>
   )
 }
@@ -495,23 +495,23 @@ function ItemRow({ i, today, holdDays, patch, focus, dup, listings, onErr, onDel
   return (
     <LeanRow
       open={isOpen} onToggle={() => setIsOpen(o => !o)}
-      tint={sm.group === 'ship' ? 'rose' : undefined}
       lead={<Thumb i={i} />}
       name={i.item}
       meta={<>{unitLabel(i.unit)} · found {fmtShort(i.found_date)}{i.guest_name ? ' · ' + i.guest_name : ''}</>}
       tags={<>
-        <Tag tone={open ? sm.tone : 'slate'}>{open ? sm.label : (STATUS[i.status] || 'Closed')}</Tag>
-        {waited != null && waited >= 1 && <Tag tone={sm.group === 'ship' ? 'rose' : waited >= 3 ? 'amber' : 'slate'} title={sk === 'awaiting_pay' ? 'When the guest was asked to pay' : sk === 'waiting_guest' ? 'When the guest was contacted' : 'When the guest paid'}>{sk === 'awaiting_pay' ? (waited >= QUOTE_CHASE_DAYS ? 'chase · asked ' : 'asked ') : sk === 'waiting_guest' ? 'told ' : 'paid '}{ago(waited)}</Tag>}
+        <Tag tone={open ? (sm.group === 'ship' ? 'roseLine' : 'outline') : 'slate'}>{open ? sm.label : (STATUS[i.status] || 'Closed')}</Tag>
+        {waited != null && waited >= 1 && <Tag tone={sm.group === 'ship' ? 'roseLine' : 'outline'} title={sk === 'awaiting_pay' ? 'When the guest was asked to pay' : sk === 'waiting_guest' ? 'When the guest was contacted' : 'When the guest paid'}>{sk === 'awaiting_pay' ? (waited >= QUOTE_CHASE_DAYS ? 'chase · asked ' : 'asked ') : sk === 'waiting_guest' ? 'told ' : 'paid '}{ago(waited)}</Tag>}
         {open && onClock && holdLeft <= 7 && <Tag tone="amber" title={'Not collected or requested within ' + holdDays + ' days of the find or the last contact → ' + (valuable ? 'needs a decision (valuables are never discarded automatically)' : 'closed as Discarded')}>{holdLeft <= 0 ? 'hold ended' : 'hold ends in ' + holdLeft + 'd'}</Tag>}
         {open && !onClock && age > holdDays && sm.group !== 'ship' && sm.group !== 'shipped' && <Tag title="The guest asked for it, so it is never tossed — but it has been a while">found {age}d ago</Tag>}
-        <StepChips i={i} />
+        <StepChips i={i} compact />
         {dup && open && <Tag title="Another open item from the same unit, found within a day, with a similar name — close one as Not lost & found if it is the same thing">possible duplicate</Tag>}
       </>}
       actions={<button disabled={busy} onClick={e => { e.stopPropagation(); pGo() }} className={(open ? btnP : btn) + ' whitespace-nowrap'}>{busy ? 'Saving…' : pLabel}</button>}
     >
+      <StepChips i={i} />
       {/* NEXT STEP — what to do, and the controls to do it */}
       {open && (
-        <div className={'rounded-xl border px-3 py-2.5 space-y-2 ' + (sm.group === 'ship' ? 'border-rose-200 bg-rose-50/50' : 'border-brand-200 bg-brand-50/40')}>
+        <div className={'rounded-xl border px-3 py-2.5 space-y-2 ' + (sm.group === 'ship' ? 'border-rose-300 bg-white' : 'border-brand-200 bg-brand-50/40')}>
           <div><div className={cap}>Next step</div><div className="text-[13px] font-semibold text-ink">{sm.next}</div></div>
           {sm.group !== 'ship' && sm.group !== 'shipped' && !i.shipping_paid && <InHand i={i} run={run} busy={busy} />}
           {sk === 'hold_decision' && (
@@ -613,16 +613,17 @@ function ItemRow({ i, today, holdDays, patch, focus, dup, listings, onErr, onDel
 
 // THE STEPS (board 10): Found > In our hands > Guest contacted > Paid > Shipped > Returned. Done steps navy, the rest slate.
 const STEP_LABEL: Record<LfStep, string> = { found: 'Found', in_hand: 'In our hands', contacted: 'Guest contacted', paid: 'Paid', shipped: 'Shipped', returned: 'Returned' }
-function StepChips({ i }: { i: Item }) {
+// In the list a row shows one line ("Step 3 of 6 · Guest contacted"); the full pills show once the row is open (Mia 12-17).
+function StepChips({ i, compact }: { i: Item; compact?: boolean }) {
   if (['donated', 'discarded', 'not_lost_found'].includes(i.status)) return null
   const at = LF_STEPS.indexOf(stepOf(i))
   const inHand = !!inHandAt(i) || at >= 3
+  if (compact) return <span className="shrink-0 whitespace-nowrap text-[11px] font-semibold text-muted">Step {at + 1} of {LF_STEPS.length} · {STEP_LABEL[LF_STEPS[at]]}</span>
   return (
     <span className="inline-flex items-center gap-0.5 flex-wrap" aria-label={'Step: ' + STEP_LABEL[LF_STEPS[at]]}>
       {LF_STEPS.map((s, k) => {
         const done = s === 'in_hand' ? inHand : k <= at
-        const notContacted = s === 'contacted' && !done && !!i.reservation_id
-        return <span key={s} className={'text-[10.5px] font-semibold rounded-full px-1.5 py-0.5 border ' + (done ? 'bg-brand-700 border-brand-700 text-white' : notContacted ? 'border-rose-300 text-rose-700 bg-white' : 'border-line text-muted bg-white')}>{STEP_LABEL[s]}</span>
+        return <span key={s} className={'text-[10.5px] font-semibold rounded-full px-1.5 py-0.5 border ' + (done ? 'bg-brand-700 border-brand-700 text-white' : 'border-slate-300 text-slate-600 bg-white')}>{STEP_LABEL[s]}</span>
       })}
     </span>
   )
