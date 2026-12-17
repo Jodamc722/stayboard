@@ -23,6 +23,10 @@ export type CcTask = {
   offShift: string[]; reportUrl: string | null
   /** Moved to this day by a guest's extension (lib/extension-moves): the day it was on before. */
   movedFrom?: string | null
+  /** Breezeway ids of the assignees, same order as `assignees` (empty when the mirror lacked an id). */
+  assigneeIds?: number[]
+  /** KPI minutes for a departure clean (lib/clean-rates priceClean); null when unknown. */
+  kpiMin?: number | null
 }
 export type CcLane = { person: string; market: string; onShift: boolean; shift: string; tasks: CcTask[]; flag: string }
 export type CcFilter = { market: string; person: string; kind: string }

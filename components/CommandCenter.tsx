@@ -8,9 +8,10 @@ import { ChevronLeft, ChevronRight, RefreshCw, ExternalLink, Plus } from 'lucide
 import { AddTaskSheet, type AddTaskSeed } from '@/components/AddTaskSheet'
 import { BulkTaskSheet } from '@/components/BulkTaskSheet'
 import { DayPrompt } from '@/components/DayPrompt'
+import { DispatchBoard } from '@/components/DispatchBoard'
 import { lanesOf, numbersOf, toneOf, ccT, esTask, typeTagOf, unassignedCleans, type CcTask } from '@/lib/command-center-rules'
 
-type Data = { ok: boolean; error?: string; date: string; today: string; tasks: CcTask[]; onShift: Record<string, { label: string; market: string }>; people: string[]; slack: { id: string; summary: string; urgent: boolean; owner: string; channel: string; since: string; market: string }[]; shiftsKnown: boolean }
+type Data = { ok: boolean; error?: string; date: string; today: string; tasks: CcTask[]; onShift: Record<string, { label: string; market: string }>; people: string[]; slack: { id: string; summary: string; urgent: boolean; owner: string; channel: string; since: string; market: string }[]; shiftsKnown: boolean; dashV2?: boolean; shiftMin?: number }
 const MARKETS = ['All', 'Miami', 'Broward', 'North']
 const KINDS: { k: string; label: string }[] = [{ k: 'all', label: 'All tasks' }, { k: 'departures', label: 'Cleans' }, { k: 'inspections', label: 'Inspections' }, { k: 'strips', label: 'Strips' }, { k: 'maintenance', label: 'Maintenance' }, { k: 'other', label: 'Other' }]
 const TONE: Record<string, string> = {
@@ -32,11 +33,14 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
   const [addFor, setAddFor] = useState<AddTaskSeed | null>(null)
   const [bulk, setBulk] = useState(false)
   const t = ccT(lang)
+  // THE NEW DISPATCH BOARD (market dashboards PR 1): on with app_settings market_dash_v2, or ?v2=1 to preview.
+  const [v2q, setV2q] = useState(false)
 
   useEffect(() => {
     try {
       const sp = new URLSearchParams(window.location.search)
       if (sp.get('date')) setDate(sp.get('date') || '')
+      if (sp.get('v2') === '1') setV2q(true)
       if (MARKETS.includes(sp.get('market') || '')) setMarket(sp.get('market') || 'All')
       if (sp.get('person')) setPerson(sp.get('person') || 'all')
       if (KINDS.some(k => k.k === sp.get('kind'))) setKind(sp.get('kind') || 'all')
@@ -97,6 +101,7 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
   }, [date, market, person, kind, lang, data?.today])
 
   const tasks = data?.tasks || []
+  const v2 = !!(data?.dashV2 || v2q)
   const inMarket = useMemo(() => tasks.filter(x => market === 'All' || x.market === market), [tasks, market])
   const lanes = useMemo(() => lanesOf(tasks, data?.onShift || {}, { market, person, kind })
     // Unassigned departure cleans sit in their own block on top; the Unassigned lane keeps the rest.
@@ -144,8 +149,8 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
 
       {data && !data.ok ? <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[13px] text-rose-800">{data.error}</div> : null}
 
-      {/* THE DAY IN ONE LINE (was four big tiles). Red only when it needs someone. */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
+      {/* THE DAY IN ONE LINE (was four big tiles). Red only when it needs someone. The new board has its own strip. */}
+      <div className={(v2 ? 'hidden ' : '') + "flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]"}>
         <span><b className="text-ink">{nums.cleansDone}/{nums.cleans}</b> <span className="text-muted">{t('Cleans done')}</span>{nums.sameDayOpen ? <span className="font-semibold text-rose-700"> · {nums.sameDayOpen} {t('same-day turns not started')}</span> : null}</span>
         {nums.unassigned > 0 && <span className="font-semibold text-rose-700">{nums.unassigned} {t('With nobody on them')}</span>}
         {nums.offShift > 0 && <span className="font-semibold text-rose-700">{nums.offShift} {t('Held by people who are off')}</span>}
@@ -172,7 +177,7 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
       )}
 
       {/* UNASSIGNED DEPARTURE CLEANS, ON TOP, TO HAND OUT */}
-      {(() => { const un = unassignedCleans(inMarket); if (!un.length) return null
+      {(() => { const un = unassignedCleans(inMarket); if (!un.length || v2) return null
         const onShift = new Set(Object.keys(data?.onShift || {}).map(n => n.toLowerCase()))
         const people = roster.filter(p => !p.departments?.length || p.departments.some(d => /clean|housekeep/i.test(d))).sort((a, b) => Number(onShift.has(b.name.toLowerCase())) - Number(onShift.has(a.name.toLowerCase())) || a.name.localeCompare(b.name))
         return (
@@ -194,8 +199,13 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
           </div>) })()}
 
       <div className="flex flex-wrap items-start gap-4">
+        {v2 && <div className="min-w-0" style={{ flex: '999 1 620px' }}>
+          <DispatchBoard tasks={tasks} onShift={data?.onShift || {}} roster={roster} market={market} kind={kind} lang={lang} date={date || data?.today || ''}
+            arrivals={brief?.arrivals ?? null} vipUnits={(brief?.vip || []).map(v => v.title)} shiftMin={data?.shiftMin} onChanged={() => load(date)}
+            reportHref={x => x.reportUrl || schedHref(x.kind)} />
+        </div>}
         {/* THE DAY BY PERSON */}
-        <div className="min-w-0 rounded-2xl border border-line bg-white overflow-hidden" style={{ flex: '999 1 620px' }}>
+        <div className={(v2 ? 'hidden ' : '') + "min-w-0 rounded-2xl border border-line bg-white overflow-hidden"} style={{ flex: '999 1 620px' }}>
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-line">
             <h2 className="text-[16px] font-bold text-ink">{t('The day, by person')}</h2>
           </div>
