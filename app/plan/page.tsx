@@ -1,4 +1,3 @@
-'use client'
 // Today in Ops — v2 (Jon, 2026-08-14: "complete revamp", then "feels a bit busy, love the push
 // section" on the first draft).
 //
