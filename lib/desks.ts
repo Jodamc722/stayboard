@@ -121,7 +121,7 @@ export const DESKS: Desk[] = [
     key: 'operations', label: 'Operations',
     blurb: 'The field: the ops board, the cleaning schedule and week plan, Open & Close, maintenance, blocked units, upkeep and Tasks & Projects.',
     views: [
-      { to: '/plan', label: 'Ops board', hint: 'Command center for the day: every team’s tasks by market and person, AI tasks marked; the unit board is a tab' },
+      { to: '/plan', label: 'Ops board', hint: 'Every unit’s work today against the 4pm deadline; assign and add tasks. The command center is a tab' },
       { to: '/market', label: 'Market desk', hint: 'Your market(s): today’s work, the schedule and the morning brief' },
       { to: '/schedule', label: 'Schedule', hint: 'Turnovers by day: stage, assign and push to Breezeway' },
       { to: '/task-questions', label: 'Staff questions', hint: 'Crew questions tagged @Stay Help on Breezeway tasks: draft, approve and post the answer' },
