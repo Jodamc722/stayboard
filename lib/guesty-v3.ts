@@ -17,6 +17,7 @@ import {
   V3_SWITCHES_KEY, V3_SHADOW_KEY, readSwitches, searchQs, chunk, listOf, customFieldsOf, legacyReservation,
   FOLIO_FIELDS, INVOICE_FIELDS, diffReservation, summarize, chargeOutcome, recordedMethod, paymentOf, sameChargeOnFile, v3WriteError,
   type V3Switches, type SearchOpts, type FieldDiff,
+  commissionBase, usualRate, commissionOrigin, type CommissionFacts,
 } from './guesty-v3-rules'
 
 const BASE = process.env.GUESTY_BASE_URL || 'https://open-api.guesty.com/v1'
@@ -135,6 +136,91 @@ export type AssembleOpts = { payments?: 'matters' | 'all' | 'none'; errors?: str
  * Where /payments was not read, the money-in fields are carried over from the row we already hold,
  * so a quiet booking's balance is never blanked by a sync that did not look at it.
  */
+/**
+ * What we need to give each booking Stay's real PM commission (see pmCommission in the rules):
+ *  - the owner statements' CMS total per confirmation code + listing, only for stays whose every month
+ *    the mirror has finished (guesty_ledger_months status 'done'). ALL lines, recognized or not: a stay in
+ *    progress has its later nights posted as not-yet-recognized, and the booking's commission is the whole
+ *    total (parallel run Dec 17: recognized-only read 30.35 where the statement and old feed say 58.57). Exact repeat
+ *    lines (the mirror can hold old copies of one Guesty transaction until a sweep retires them) counted once;
+ *  - each listing's CURRENT rate: the 10 most recently created bookings of the last year, any stay date,
+ *    leaving out rows whose commission was Guesty's formula or a stale hold. Owners' rates change for new
+ *    bookings (one listing went 14% -> 13% from late Oct), so the newest bookings decide, not old stays.
+ *    Checked on 412 upcoming bookings: 392 get a rate, 361 exact, total within 0.2% of Guesty's.
+ * Read-only. A failed or cut-short read leaves that fact out and the booking falls to the next source.
+ */
+async function commissionFactsFor(results: any[], errors: string[], deadline?: number): Promise<{ ledger: Map<string, number>; rate: Map<string, number> }> {
+  const ledger = new Map<string, number>(), rate = new Map<string, number>()
+  if (late(deadline)) return { ledger, rate }
+  const sb = supabaseAdmin()
+  const lidOf = (r: any) => String((Array.isArray(r?.stay) && r.stay[0]?.listingId) || r?.listingId || '')
+  try {
+    const { data: months, error: mErr } = await sb.from('guesty_ledger_months').select('month, status')
+    if (mErr) throw new Error(String(mErr.message))
+    const done = new Set(((months || []) as any[]).filter(x => x.status === 'done').map(x => String(x.month)))
+    const monthsOf = (a: string, b: string): string[] => {   // the nights' months: check-in to the night before check-out
+      const out: string[] = []
+      const end = new Date(Date.parse(b + 'T12:00:00Z') - 86_400_000).toISOString().slice(0, 7)
+      let y = +a.slice(0, 4), m = +a.slice(5, 7)
+      for (let i = 0; i < 40; i++) { const k = `${y}-${String(m).padStart(2, '0')}`; out.push(k); if (k >= end) break; m++; if (m > 12) { m = 1; y++ } }
+      return out
+    }
+    const want = new Set<string>()
+    for (const r of results) {
+      const code = String(r?.confirmationCode || '').trim()
+      const s0 = Array.isArray(r?.stay) ? r.stay[0] : null
+      const a = String(r?.checkInDateLocalized || s0?.checkInDateLocalized || '').slice(0, 10), b = String(r?.checkOutDateLocalized || s0?.checkOutDateLocalized || '').slice(0, 10)
+      if (!code || !/^\d{4}-\d\d-\d\d$/.test(a) || !/^\d{4}-\d\d-\d\d$/.test(b) || b <= a) continue
+      if (monthsOf(a, b).every(k => done.has(k))) want.add(code)
+    }
+    for (const ch of chunk(Array.from(want), 10)) {
+      if (late(deadline)) break
+      const seen = new Set<string>(), sum = new Map<string, number>()
+      let ok = true
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await sb.from('guesty_owner_ledger').select('id, tx:raw->>transactionId, res_code, listing_id, entry_date, amount')
+          .eq('charge_code', 'CMS').in('res_code', ch).order('id').range(from, from + 999)
+        if (error) { errors.push('ledger read: ' + String(error.message).slice(0, 120)); ok = false; break }
+        for (const x of (data || []) as any[]) {
+          const dup = [x.tx || x.id, x.entry_date, x.amount].join('|')   // one Guesty transaction, however many mirror copies
+          if (seen.has(dup)) continue
+          seen.add(dup)
+          const k = String(x.res_code) + '|' + String(x.listing_id || '')
+          sum.set(k, (sum.get(k) || 0) + Number(x.amount || 0))
+        }
+        if ((data || []).length < 1000) break
+        if (from >= 9000) { errors.push('ledger read: too many lines, skipped'); ok = false; break }
+      }
+      if (ok) sum.forEach((v, k) => ledger.set(k, Math.round(v * 100) / 100))
+    }
+  } catch (e: any) { errors.push('ledger read: ' + errMsg(e).slice(0, 120)) }
+  try {
+    const lids = Array.from(new Set(results.map(lidOf).filter(Boolean)))
+    const self = new Set(results.map(r => String(r?.reservationId || r?._id || '')).filter(Boolean))
+    const since = new Date(Date.now() - 365 * 86_400_000).toISOString()
+    for (const ch of chunk(lids, 5)) {
+      if (late(deadline)) break
+      const { data, error } = await sb.from('guesty_reservations')
+        .select('id, listing_id, created_at, c:raw->money->>commission, faa:raw->money->>fareAccommodationAdjusted, fi:raw->money->>hostServiceFeeIncTax, f:raw->money->>hostServiceFee, src:raw->money->_v3->from->>commission')
+        .in('listing_id', ch).in('status', ['confirmed', 'checked_in', 'checked_out']).gte('created_at', since)
+        .order('created_at', { ascending: false }).limit(1000)
+      if (error) { errors.push('rate read: ' + String(error.message).slice(0, 120)); continue }
+      const by = new Map<string, { commission: any; base: any }[]>()
+      const n = (v: any) => (v === null || v === undefined || v === '' ? null : Number(v))
+      for (const x of (data || []) as any[]) {   // newest first
+        if (self.has(String(x.id))) continue   // a booking never sets its own rate
+        if (x.src && !['ledger', 'rate', 'held'].includes(String(x.src))) continue   // Guesty's formula or a stale hold
+        const base = commissionBase({ fareAccommodationAdjusted: n(x.faa), hostServiceFeeIncTax: n(x.fi), hostServiceFee: n(x.f) })
+        if (base === null || base < 50 || n(x.c) === null) continue
+        const k = String(x.listing_id); if (!by.has(k)) by.set(k, [])
+        if (by.get(k)!.length < 10) by.get(k)!.push({ commission: x.c, base })
+      }
+      by.forEach((xs, k) => { const r = usualRate(xs); if (r !== null) rate.set(k, r) })
+    }
+  } catch (e: any) { errors.push('rate read: ' + errMsg(e).slice(0, 120)) }
+  return { ledger, rate }
+}
+
 export async function assemble(results: any[], o: AssembleOpts = {}): Promise<any[]> {
   const errors = o.errors || []
   const ids = results.map(r => String(r?.reservationId || r?._id || '')).filter(Boolean)
@@ -160,6 +246,7 @@ export async function assemble(results: any[], o: AssembleOpts = {}): Promise<an
     const { data } = await supabaseAdmin().from('guesty_reservations').select('id, m:raw->money, tags:raw->tags, g:raw->guest, L:raw->listing, cf:raw->customFields').in('id', ch)
     for (const r of (data || []) as any[]) prior.set(String(r.id), { m: r.m, tags: r.tags, g: r.g, L: r.L, cf: r.cf })
   }
+  const cf = await commissionFactsFor(results, errors, o.deadline)
   const out: any[] = []
   let skipped = 0, carriedLive = 0
   for (const r of results) {
@@ -174,6 +261,11 @@ export async function assemble(results: any[], o: AssembleOpts = {}): Promise<an
       pay: pays.get(id) || null,
       guest: guests.get(gid) || (p?.g && String(p.g?._id || '') === gid ? p.g : null),
       listing: listings.get(String((Array.isArray(r?.stay) && r.stay[0]?.listingId) || r?.listingId || '')) || p?.L || null,
+      commission: {
+        ledger: cf.ledger.get(String(r?.confirmationCode || '').trim() + '|' + String((Array.isArray(r?.stay) && r.stay[0]?.listingId) || r?.listingId || '')) ?? null,
+        rate: cf.rate.get(String((Array.isArray(r?.stay) && r.stay[0]?.listingId) || r?.listingId || '')) ?? null,
+        prior: p?.m ? { commission: p.m.commission, base: commissionBase(p.m), from: commissionOrigin(p.m) } : null,
+      } as CommissionFacts,
     })
     // A FOLIO READ THAT FAILED MUST NOT ERASE MONEY. Without both the folio totals and the lines, the
     // money we already hold is kept whole; a booking we have never stored is left out of this run
@@ -183,7 +275,7 @@ export async function assemble(results: any[], o: AssembleOpts = {}): Promise<an
       // unknown (null), never skipped, so they cannot hold the feed in "incomplete" for ever.
       const needsFolio = /^(confirmed|checked_?in|checked_?out)$/i.test(String(r?.status || ''))
       if (p?.m) {
-        L.money = { ...p.m, _v3: { carried: true, haveFolio: !!fo, haveItems: !!li } }
+        L.money = { ...p.m, _v3: { carried: true, haveFolio: !!fo, haveItems: !!li, from: { commission: 'held' }, commissionHeldFrom: commissionOrigin(p.m) } }
         if (needsFolio) carriedLive++
       } else if (needsFolio) { skipped++; errors.push('folio not read for ' + id + ', booking left for the next run'); continue }
     } else if (!pays.has(id) && p?.m) {
@@ -307,6 +399,9 @@ async function shadowCompareInner(ids: string[], max: number, deadline: number):
       // A value filled in from our own stored row is not something v3 gave us: it would make v3 look better
       // than it is, so each one counts as a difference of its own.
       const diffs: FieldDiff[] = [...diffReservation(legacy.get(String(b._id)), b), ...((b._v3?.carried || []) as string[]).map(f => ({ field: '(not from v3) ' + f, legacy: 'present', v3: 'carried' }))]
+      // The commission a brand-new booking would get (no held value), against what the old feed says.
+      const fr = b.money?._v3?.commissionFresh, lc = legacy.get(String(b._id))?.money?.commission
+      if (fr && lc !== undefined && lc !== null && (fr.value === null || Math.abs(Number(fr.value) - Number(lc)) >= 0.02)) diffs.push({ field: 'money.commission (fresh)', legacy: lc, v3: fr.value, source: fr.source } as FieldDiff)
       // A balance carried over from our own row is not a v3 read; leave it out of the tally.
       // Guest contact details and note values are never copied into the settings row, only that they differ.
       return { id: String(b._id), diffs: diffs.filter(d => d.source !== 'carried').map(d => REDACT.has(d.field) ? { field: d.field, legacy: '(differs)', v3: '(differs)' } : d) }
@@ -319,12 +414,19 @@ async function shadowCompareInner(ids: string[], max: number, deadline: number):
       return
     }
     const tally: Record<string, number> = { ...(cur?.tally || {}) }
+    // Where each compared booking's commission came from, held and fresh: shows which path is being tested.
+    const commissionSources: Record<string, number> = { ...(cur?.commissionSources || {}) }
+    for (const b of rebuilt) {
+      const h = String(b.money?._v3?.from?.commission || 'unknown'), fsrc = String(b.money?._v3?.commissionFresh?.source || 'unknown')
+      commissionSources['used:' + h] = (commissionSources['used:' + h] || 0) + 1
+      commissionSources['fresh:' + fsrc] = (commissionSources['fresh:' + fsrc] || 0) + 1
+    }
     for (const b of per) for (const d of b.diffs) tally[d.field] = (tally[d.field] || 0) + 1
     const recent = [...per.filter(b => b.diffs.length).map(b => ({ id: b.id, at: new Date().toISOString(), diffs: b.diffs.slice(0, 12) })), ...(cur?.recent || [])].slice(0, 40)
     await setSetting(V3_SHADOW_KEY, {
       since: cur?.since || new Date().toISOString(), lastAt: new Date().toISOString(),
       compared: (cur?.compared || 0) + per.length, matched: (cur?.matched || 0) + per.filter(b => !b.diffs.length).length,
-      tally, recent, errors: [...errors.map(msg => ({ at: new Date().toISOString(), msg: msg.slice(0, 200) })), ...(cur?.errors || [])].slice(0, 20),
+      tally, commissionSources, recent, errors: [...errors.map(msg => ({ at: new Date().toISOString(), msg: msg.slice(0, 200) })), ...(cur?.errors || [])].slice(0, 20),
     }, 'guesty-v3-shadow')
   } catch (e: any) {
     const msg = errMsg(e).slice(0, 200)
