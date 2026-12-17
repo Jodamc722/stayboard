@@ -434,6 +434,13 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       a.homeId = Number(home.home_id)
     }
     if (!home) return { status: 'failed', result: { error: 'no such Breezeway home in the mirror' } }
+    // THE TASK GUARD (Jon, 2026-12-17: "you don't strip units that have guests in them"): a unit's own home is
+    // judged against its bookings that day (lib/task-guard). Building homes (no listing) are not judged.
+    if (home.reference_property_id) {
+      const { checkTasks } = await import('@/lib/task-guard')
+      const v = (await checkTasks([{ listingId: String(home.reference_property_id), name: a.name, date: a.scheduledDate }]))[0]
+      if (v && v.level === 'block') return { status: 'refused', result: { error: 'task guard: ' + v.reason + ' on ' + a.scheduledDate } }
+    }
     // Door codes never travel into a task through this path (Security): the text must come through the mask unchanged.
     const text = [a.description, a.dueDate ? dueLine(a.dueDate) : '', '— Lighthouse'].filter(Boolean).join('\n\n')
     if (noCodes(a.name) !== a.name || noCodes(a.description) !== a.description) return { status: 'refused', result: { error: 'name or description contains something the code mask hides; fix the text and queue again' } }

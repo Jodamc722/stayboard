@@ -58,3 +58,27 @@ export function myOpDismissed(store: unknown, day: string, email: string): Recor
   const s = (store && typeof store === 'object' ? store : {}) as OpDismissStore
   return { ...(((s[day] || {})[email]) || {}) }
 }
+
+// ── BULK BAR PRESETS (Jon, 2026-12-17): the common jobs first. Editable in app_settings `bulk_presets`
+// (an array of these); a bad or empty setting falls back to the defaults.
+export const BULK_PRESETS_KEY = 'bulk_presets'
+export type BulkPreset = { id: string; name: string; department: 'housekeeping' | 'inspection' | 'maintenance'; priority: 'urgent' | 'high' | 'normal' | 'low' }
+export const DEFAULT_BULK_PRESETS: BulkPreset[] = [
+  { id: 'strip', name: 'Strip unit', department: 'housekeeping', priority: 'normal' },
+  { id: 'inspection', name: 'Inspection', department: 'inspection', priority: 'normal' },
+  { id: 'hk-audit', name: 'HK audit', department: 'inspection', priority: 'normal' },
+  { id: 'onboarding-clean', name: 'Onboarding clean', department: 'housekeeping', priority: 'normal' },
+  { id: 'onboarding-task', name: 'Onboarding task', department: 'maintenance', priority: 'normal' },
+]
+export function readBulkPresets(v: unknown): BulkPreset[] {
+  const arr = Array.isArray(v) ? v : []
+  const out: BulkPreset[] = []
+  for (const x of arr as any[]) {
+    const name = String(x?.name || '').trim().slice(0, 80)
+    if (!name) continue
+    const department = ['housekeeping', 'inspection', 'maintenance'].includes(x?.department) ? x.department : 'maintenance'
+    const priority = ['urgent', 'high', 'normal', 'low'].includes(x?.priority) ? x.priority : 'normal'
+    out.push({ id: String(x?.id || name).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40), name, department, priority })
+  }
+  return out.length ? out.slice(0, 12) : DEFAULT_BULK_PRESETS
+}
