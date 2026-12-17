@@ -1,5 +1,5 @@
 'use client'
-// ADD TEAM MEMBER (Jon, 2026-12-17): the operations managers add a housekeeper, handyman or supervisor in their own
+// ADD TEAM MEMBER (2026-12-17): market heads add a housekeeper, handyman or supervisor in their own
 // market and send them the Team portal. Adding them starts onboarding (training assigned for the role, the portal
 // invite emailed); the manager then ticks each app once the person has access. Phone-first, English / Spanish.
 // Server: app/api/team-add (scoped to the caller's markets).

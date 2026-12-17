@@ -1,12 +1,12 @@
-// OPERATIONS MANAGERS ADD THEIR OWN PEOPLE (Jon, 2026-12-17: "Can we create a way for operation managers, Yoslenis,
-// Guillermo, and Oscar to be able to add users in lighthouse as a housekeeper to send the new team portal").
+// MARKET HEADS ADD FIELD STAFF IN THEIR OWN MARKETS (2026-12-17): a market head (app_settings market_heads) adds a
+// housekeeper, handyman or supervisor and sends them the Team portal.
 //
 // A narrow door, not Training access: a market head (app_settings market_heads, email -> markets) can list the field
 // team in THEIR markets, add a housekeeper / handyman / supervisor there, and email that person their Team portal
 // link. Nothing else in Training opens up (no notices, no other markets, no lessons, no scores).
 //
 // SWITCH: app_settings team_add_heads = { on: true }. Off (default) = admins only. Turning it on gives the heads
-// this access, so it waits for Jon's yes (Vic, 2026-12-17: market scope is enforced here on the server).
+// this access, so it waits for the owner's yes (Vic, 2026-12-17: market scope is enforced here on the server).
 import 'server-only'
 import { getSettingFresh } from './app-settings'
 import { cleanHeads, MARKET_HEADS_KEY, DESK_MARKETS, type DeskMarket } from './market-heads-rules'
@@ -37,6 +37,14 @@ export async function scopeFor(email: string | null, admin: boolean): Promise<Sc
 }
 
 const inScope = (market: string | null | undefined, s: { markets: DeskMarket[] }) => !!market && s.markets.some(m => m.toLowerCase() === str(market).toLowerCase())
+/** In the caller's market AND a field role this door handles (never CCS or office people tagged to the market). */
+async function mine(key: string, s: { markets: DeskMarket[] }) {
+  const p = await personByKey(str(key))
+  if (!p || !inScope(p.market, s)) return null
+  const { data } = await supabaseAdmin().from('training_people').select('role_track').eq('key', p.key).maybeSingle()
+  const role = roleOf((data as any)?.role_track)
+  return role && (ADD_ROLES as readonly string[]).indexOf(role) >= 0 ? p : null
+}
 
 /** The field team in these markets: who is on file, invited, onboarded. No scores, no documents. */
 export async function listMembers(s: { markets: DeskMarket[] }): Promise<Member[]> {
@@ -74,7 +82,7 @@ export async function addMember(inp: AddInput, s: { admin: boolean; markets: Des
   const key = 'crew:' + name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
   if (await personByKey(key)) return { ok: false as const, error: `${name} is already on the team list. Use Resend invite, or ask Jon if this is a different person.` }
   if (email) {
-    const { data: dup } = await supabaseAdmin().from('training_people').select('key').eq('email', email).limit(1)
+    const { data: dup } = await supabaseAdmin().from('training_people').select('key').ilike('email', email.replace(/[\\%_]/g, m => '\\' + m)).limit(1)
     if (dup && dup.length) return { ok: false as const, error: 'That email already belongs to someone on the team list.' }
   }
   const r = await onboard({ key, name, email, phone: str(inp.phone) || null, track: role, market, lang: inp.lang === 'es' ? 'es' : 'en', startDate: inp.startDate || null, invite: inp.invite !== false }, by)
@@ -83,14 +91,14 @@ export async function addMember(inp: AddInput, s: { admin: boolean; markets: Des
 
 /** Email the portal link again, only for someone in the caller's markets. */
 export async function resendInvite(key: string, s: { markets: DeskMarket[] }, by: string): Promise<{ ok: boolean; error?: string }> {
-  const p = await personByKey(str(key))
-  if (!p || !inScope(p.market, s)) return { ok: false, error: 'That person is not in your market.' }
+  const p = await mine(key, s)
+  if (!p) return { ok: false, error: 'That person is not in your market.' }
   return sendInvite(p, by)
 }
 
 /** The team marks an app done once the person has access (Homebase, Breezeway, Slack, Lighthouse). Own market only. */
 export async function markApp(key: string, app: string, on: boolean, s: { markets: DeskMarket[] }, by: string): Promise<{ ok: boolean; error?: string }> {
-  const p = await personByKey(str(key))
-  if (!p || !inScope(p.market, s)) return { ok: false, error: 'That person is not in your market.' }
+  const p = await mine(key, s)
+  if (!p) return { ok: false, error: 'That person is not in your market.' }
   return setApp(p, app, on, by)
 }
