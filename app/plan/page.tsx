@@ -17,13 +17,14 @@ import { Shell } from '@/components/Shell'
 import { OpsV2 } from '@/components/OpsV2'
 import { LaborStrip } from '@/components/LaborStrip'
 import { AuditFollowUps } from '@/components/AuditFollowUps'
+import { PlanHome } from '@/components/PlanHome'
 
 export default function OpsPlanPage() {
   return (
     <Shell>
       {/* CONSOLIDATED (2026-09-22): audit follow-ups sit under the Units list and the team/labor strip
           under the People list — each on the view it belongs to, instead of stacked below the board. */}
-      <OpsV2 unitsFooter={<AuditFollowUps />} peopleFooter={<LaborStrip />} />
+      <PlanHome board={<OpsV2 unitsFooter={<AuditFollowUps />} peopleFooter={<LaborStrip />} />} />
     </Shell>
   )
 }
