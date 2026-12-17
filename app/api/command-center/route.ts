@@ -5,7 +5,7 @@
 // that day, and off-shift when its person has no Homebase shift. Filtering by market / person / type is the page's.
 import { extensionFlags } from '@/lib/extension-moves'
 import { NextRequest, NextResponse } from 'next/server'
-import { requireLevel } from '@/lib/access'
+import { requireLevel, isSuperadmin } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { liveListings } from '@/lib/multical-data'
 import { pageRows } from '@/lib/db-page'
@@ -15,7 +15,7 @@ import { isAiSource, AI_SOURCE_LABEL, CC_CHANNEL_MARKET as CHANNEL_MARKET, type 
 import { marketOf } from '@/lib/segments'
 import { getSetting } from '@/lib/app-settings'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from '@/lib/clean-rates'
-import { DASH_V2_KEY, mergeDashV2 } from '@/lib/dispatch-rules'
+import { DASH_V2_KEY, mergeDashV2, kpiVisible } from '@/lib/dispatch-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -42,6 +42,9 @@ export async function GET(req: NextRequest) {
     ])
     // KPI MINUTES PER DEPARTURE CLEAN for the dispatch board's load bars (Hazel's KPI: the clean's P&L labor $ / $20 an
     // hour, the same priceClean the live KPI uses). 0 when the clean is outsourced, owner-cleaned or has no rate.
+    // Per-cleaner KPI actuals (started/finished) go only to owner/admin until Jon turns on kpiToTeam (Vic 12-17, rule 12-13).
+    const em = String(g.access.email || '')
+    const kpiOk = kpiVisible(isSuperadmin(em) || g.access.role === 'admin', mergeDashV2(dashCfg))
     const rates = resolveCleanRates(rateCfg)
     const unitById = new Map(units.map(u => [u.listingId, u]))
     const kpiOf = (lid: string): number | null => {
@@ -81,7 +84,7 @@ export async function GET(req: NextRequest) {
         sameDay: kind === 'departures' && !!lid && arriving.has(lid), movedFrom: ext[str(t.id)]?.from || null, ai: !!made[str(t.id)], aiSource: made[str(t.id)] ? (AI_SOURCE_LABEL[made[str(t.id)]] || made[str(t.id)]) : null,
         offShift: shiftNames.length ? off : [], reportUrl: t.report_url || null,
         assigneeIds: asgIds.length === asg.length ? asgIds : [], kpiMin: kind === 'departures' && lid ? kpiOf(lid) : null,
-        startedAt: t.started_at || null, finishedAt: t.finished_at || null } as CcTask)
+        startedAt: kpiOk ? t.started_at || null : null, finishedAt: kpiOk ? t.finished_at || null : null } as CcTask)
     }
     // People on shift who hold nothing yet still get a lane on the page (who is free).
     const people = Array.from(new Set([...tasks.flatMap(t => t.assignees), ...shiftNames.map(s => s.name)])).sort()
@@ -100,7 +103,7 @@ export async function GET(req: NextRequest) {
         if (es) x.summary = es
       }))
     }
-    return NextResponse.json({ ok: true, date, today, tasks, onShift, people, slack, truncated: !!r.truncated, shiftsKnown: shiftNames.length > 0, dashV2: mergeDashV2(dashCfg).on, shiftMin: Math.round((Number(rates.shiftHours) || 8) * 60) })
+    return NextResponse.json({ ok: true, date, today, tasks, onShift, people, slack, truncated: !!r.truncated, shiftsKnown: shiftNames.length > 0, dashV2: mergeDashV2(dashCfg).on, kpiView: kpiOk, shiftMin: Math.round((Number(rates.shiftHours) || 8) * 60) })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
   }
