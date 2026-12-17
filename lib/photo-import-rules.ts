@@ -10,6 +10,11 @@ const DELIVERY_HOST = /(^|\.)(aryeo\.com|swift-pix\.com|swiftpix\.com|swiftpix\.
 const IMAGE_HOST = /(^|\.)(aryeo\.com|swiftpix\.com|swiftpix\.media|swiftpixphotography\.com|cloudfront\.net|amazonaws\.com|imgix\.net|aryeocdn\.com)$/i
 export const MAX_IMPORT = 60
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024
+// A listing photo's long side must be at least this many pixels, or the push is refused (Jon, 2026-12-17: Amrit 1101
+// went to Guesty as 300x200 previews). Airbnb's own floor is 1024x683.
+export const MIN_LONG_SIDE = 1024
+// Guesty's Airbnb connection refuses a file over 4 MB; a larger original is re-saved under this before it is stored.
+export const GUESTY_MAX_BYTES = 4 * 1024 * 1024
 export const MAJOR_CHANNELS = ['airbnb2', 'bookingCom', 'homeaway2', 'expedia']
 
 function url(u: unknown): URL | null { try { const x = new URL(String(u || '').trim()); return x.protocol === 'https:' && !x.username && !x.password && !x.port ? x : null } catch { return null } }
@@ -22,6 +27,26 @@ export function imageUrl(u: unknown): string | null {
   return /\.(jpe?g|png|webp)(\?|$)/i.test(x.pathname + (x.search ? '?' : '')) ? x.toString() : null
 }
 
+/**
+ * The camera original behind a delivery-page preview. An Aryeo/SwiftPix page shows each photo as a resized preview
+ * (an image-resizer link wrapping .../resized/large/large-<id>.jpeg); the original the Download button gives is
+ * .../<id>.jpeg in the same folder. Anything that is not that shape comes back unchanged.
+ */
+export function fullSizeUrl(u: string): string {
+  let s = String(u || '')
+  // https://aryeo.com/cdn-cgi/image/width=600,height=350,.../https://cdn.aryeo.com/... -> the inner link
+  const wrapped = s.match(/^https:\/\/[^/]+\/cdn-cgi\/image\/[^/]+\/(https:\/\/.+)$/i)
+  if (wrapped) s = wrapped[1]
+  // .../resized/large/large-<id>.jpeg -> .../<id>.jpeg
+  s = s.replace(/\/resized\/([a-z0-9]+)\/\1-([^/?#]+\.(?:jpe?g|png|webp))(?=$|[?#])/i, '/$2')
+  return imageUrl(s) || String(u || '')
+}
+
+/** True when a photo this size may go on a listing. */
+export function bigEnough(width: unknown, height: unknown): boolean {
+  return Math.max(Number(width) || 0, Number(height) || 0) >= MIN_LONG_SIDE
+}
+
 /** The photos on a delivery page: img src/srcset, links and og:image, in page order, deduped, full size preferred. */
 export function parseImageLinks(html: string, base: string): string[] {
   const found: string[] = []
@@ -30,6 +55,8 @@ export function parseImageLinks(html: string, base: string): string[] {
     if (!s || s.startsWith('data:')) return
     try { s = new URL(s, base).toString() } catch { return }
     const ok = imageUrl(s)
+    // The photographer's own logo (the page's share image) is not a photo of the unit.
+    if (ok && /\/company_media\//i.test(ok)) return
     if (ok && !found.includes(ok)) found.push(ok)
   }
   const h = String(html || '')

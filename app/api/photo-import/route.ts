@@ -15,7 +15,8 @@ import { listRecords, readRecord } from '@/lib/owner-onboard-server'
 import { unitsOf } from '@/lib/owner-onboard'
 import { cleanText } from '@/lib/api-v1-text'
 import { priceLabsMark, setPriceLabsMark } from '@/lib/pricelabs-setup'
-import { deliveryUrl, imageUrl, parseImageLinks, isAmenityCaption, cleanCaption, majorChannels, pushBlock, picturesFor, launchChecks, fieldFilled, unitNumberOf, PROGRAM_CODE_FIELD, MAX_IMPORT, MAX_IMAGE_BYTES } from '@/lib/photo-import-rules'
+import sharp from 'sharp'
+import { deliveryUrl, imageUrl, fullSizeUrl, bigEnough, MIN_LONG_SIDE, GUESTY_MAX_BYTES, parseImageLinks, isAmenityCaption, cleanCaption, majorChannels, pushBlock, picturesFor, launchChecks, fieldFilled, unitNumberOf, PROGRAM_CODE_FIELD, MAX_IMPORT, MAX_IMAGE_BYTES } from '@/lib/photo-import-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -138,7 +139,8 @@ export async function POST(req: NextRequest) {
   if (!u) return NextResponse.json({ ok: false, error: 'Listing not found.' }, { status: 404 })
   const block = pushBlock({ channels: u.channels, liveDate: await liveDateFor(listingId), today: todayET() })
   if (block) return NextResponse.json({ ok: false, error: 'Not pushed: ' + block + '.' }, { status: 409 })
-  const own = (Array.isArray(b.own) ? b.own : []).map(imageUrl).filter(Boolean).slice(0, MAX_IMPORT) as string[]
+  // The page lists previews; the push always fetches the original behind each one (fullSizeUrl).
+  const own = (Array.isArray(b.own) ? b.own : []).map(imageUrl).filter(Boolean).map((x: any) => fullSizeUrl(String(x))).slice(0, MAX_IMPORT) as string[]
   if (!own.length) return NextResponse.json({ ok: false, error: 'Pick at least one of the unit’s photos.' }, { status: 400 })
   // Amenity photos only from the server's own sibling list: the page can untick them, never add one.
   const sib = await siblingAmenities(listingId, u.row.building || null)
@@ -149,6 +151,7 @@ export async function POST(req: NextRequest) {
   try { await sb.storage.createBucket(BUCKET, { public: true }) } catch { /* exists */ }
   const hosted: string[] = new Array(own.length).fill('')
   const failed: string[] = []
+  const small: number[] = []
   const stamp = Date.now()
   let next = 0
   await Promise.all(Array.from({ length: 6 }, async () => {
@@ -156,13 +159,28 @@ export async function POST(req: NextRequest) {
       const k = next++
       const f = await grab(own[k], 25_000, /^image\/(jpeg|jpg|png|webp)/, MAX_IMAGE_BYTES)
       if (!f.ok) { failed.push('photo ' + (k + 1) + ': ' + f.error); continue }
-      const ext = /png/.test(f.type) ? 'png' : /webp/.test(f.type) ? 'webp' : 'jpg'
+      // Never a preview on a listing: measure the file that was actually downloaded.
+      let bytes = f.bytes, type = f.type.split(';')[0]
+      const meta = await sharp(bytes, { failOn: 'none' }).metadata().catch(() => null)
+      if (!meta || !bigEnough(meta.width, meta.height)) { small.push(k + 1); continue }
+      // Over Guesty's 4 MB: re-save as JPEG at the same pixel size, stepping quality down until it fits.
+      if (bytes.length > GUESTY_MAX_BYTES) {
+        for (const q of [92, 86, 80, 72]) {
+          const out = await sharp(f.bytes, { failOn: 'none' }).rotate().toColourspace('srgb').withIccProfile('srgb').jpeg({ quality: q, mozjpeg: true }).toBuffer().catch(() => null)
+          if (out) { bytes = out; type = 'image/jpeg' }
+          if (bytes.length <= GUESTY_MAX_BYTES) break
+        }
+        if (bytes.length > GUESTY_MAX_BYTES) { failed.push('photo ' + (k + 1) + ': over 4 MB even after re-saving'); continue }
+      }
+      const ext = /png/.test(type) ? 'png' : /webp/.test(type) ? 'webp' : 'jpg'
       const path = `${listingId}/${stamp}-${String(k + 1).padStart(2, '0')}.${ext}`
-      const up = await sb.storage.from(BUCKET).upload(path, f.bytes, { contentType: f.type.split(';')[0], upsert: true })
+      const up = await sb.storage.from(BUCKET).upload(path, bytes, { contentType: type, upsert: true })
       if (up.error) { failed.push('photo ' + (k + 1) + ': could not be stored'); continue }
       hosted[k] = sb.storage.from(BUCKET).getPublicUrl(path).data?.publicUrl || ''
     }
   }))
+  // One preview-sized file stops the whole push: nothing is written to Guesty, and the reason is plain.
+  if (small.length) return NextResponse.json({ ok: false, error: `Not pushed: ${small.length} of ${own.length} photos are smaller than ${MIN_LONG_SIDE} pixels on the long side (previews, not the originals). Download the full-size files from the delivery page and add them through the Photo library upload instead.`, small: small.sort((a, b) => a - b), failed }, { status: 422 })
   const kept = hosted.filter(Boolean)
   if (!kept.length) return NextResponse.json({ ok: false, error: 'None of the photos could be read.', failed }, { status: 502 })
   const pictures = picturesFor(kept, amenity)
