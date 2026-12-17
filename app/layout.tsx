@@ -32,7 +32,7 @@ export const metadata: Metadata = {
 }
 export const viewport: Viewport = {
   width: 'device-width', initialScale: 1, viewportFit: 'cover',
-  themeColor: '#15161a',
+  themeColor: '#0A175F',
   // The on-screen keyboard SHRINKS the layout instead of sliding it up behind itself. Without this
   // the Eve composer and every filter box scrolled under the keyboard the moment you typed.
   interactiveWidget: 'resizes-content',
@@ -47,7 +47,7 @@ export const viewport: Viewport = {
 // round-trip to read, so the device keeps a copy in localStorage and this inline script applies it
 // before anything renders — no flash of the other theme. Shell reconciles with the saved copy once
 // /api/access/prefs answers. Only the two known values are ever applied.
-const THEME_BOOT = "try{var t=localStorage.getItem('lh:theme');if(t==='legacy')document.documentElement.setAttribute('data-theme','legacy')}catch(e){}"
+const THEME_BOOT = "try{var t=localStorage.getItem('lh:theme');if(t==='legacy'||t==='paper')document.documentElement.setAttribute('data-theme',t)}catch(e){}"
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -60,7 +60,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Instrument+Serif&display=swap" />
         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Fraunces:wght@300;400;500;600&display=swap" />
         {/* The Garden Hotel & Resort's own faces, for the hotel side (globals.css [data-business="garden"]). */}
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Playfair+Display:wght@500;600&display=swap" />
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Playfair+Display:wght@500;600&family=Julius+Sans+One&display=swap" />
         <style dangerouslySetInnerHTML={{ __html: FONT_VARS }} />
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
       </head>

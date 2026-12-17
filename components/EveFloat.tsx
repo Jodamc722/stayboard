@@ -187,7 +187,7 @@ export function EveFloat() {
       {!open && !onEvePage && (
         <button onClick={() => setOpen(true)} aria-label="Ask Eve" title="Ask Eve"
           className="print:hidden fixed hidden lg:inline-flex lg:bottom-5 right-4 z-40 h-11 pl-3 pr-3.5 rounded-full bg-ink text-white shadow-lg hover:opacity-90 items-center gap-2 transition-transform active:scale-95">
-          <span aria-hidden className="w-2 h-2 rounded-full bg-brand-400 shadow-[0_0_0_3px_rgb(var(--c-brand-400)/0.3)]" />
+          <span aria-hidden className="lh-eve-dot w-2 h-2 rounded-full bg-brand-400 shadow-[0_0_0_3px_rgb(var(--c-brand-400)/0.3)]" />
           <span className="text-[13px] font-semibold tracking-wide">Eve</span>
         </button>
       )}

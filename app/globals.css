@@ -12,6 +12,82 @@
    localStorage), then kept in step with the saved preference by Shell.
    ================================================================================================ */
 :root {
+  --c-app: 251 247 244;        /* STAY REBRAND (Jon 12-17): sand ground */
+  --c-rail: 10 23 95;          /* navy nav rail (only the sidebar uses bg-rail) */
+  --c-ink: 27 31 46;
+  --c-muted: 94 100 112;         /* captions — 6.4:1 on white (Jon, 2026-10-02: "easy on the eyes") */
+  --c-line: 236 227 212;
+  --c-brand-50: 238 240 248;   /* Stay navy, centred on #0A175F; no gold or brass */
+  --c-brand-100: 221 225 241;
+  --c-brand-200: 189 196 226;
+  --c-brand-300: 140 151 200;
+  --c-brand-400: 84 98 166;
+  --c-brand-500: 40 56 136;
+  --c-brand-600: 10 23 95;
+  --c-brand-700: 10 23 95;
+  --c-brand-800: 8 15 59;
+  --c-brand-900: 8 15 59;
+  --font-ui: 'Montserrat', system-ui, sans-serif;
+  --font-display: 'Julius Sans One', 'Montserrat', sans-serif;
+  --r-xl: 0.75rem;
+  --r-2xl: 0.875rem;
+  --shadow-soft: 0 1px 2px 0 rgb(21 22 26 / 0.04);
+  /* status families — calmer and warmer than Tailwind's; violet (Eve) becomes brass */
+  --s-rose-50: 252 241 239;
+  --s-rose-100: 248 225 221;
+  --s-rose-200: 240 196 189;
+  --s-rose-300: 227 158 147;
+  --s-rose-400: 216 92 79;
+  --s-rose-500: 200 57 43;
+  --s-rose-600: 180 35 24;     /* #B42318: red only for 'needs someone now' */
+  --s-rose-700: 143 42 28;
+  --s-rose-800: 112 35 26;
+  --s-amber-50: 251 243 228;
+  --s-amber-100: 246 230 200;
+  --s-amber-200: 238 210 160;
+  --s-amber-300: 226 184 110;
+  --s-amber-400: 207 142 46;
+  --s-amber-500: 181 100 15;
+  --s-amber-600: 157 86 13;
+  --s-amber-700: 125 69 16;
+  --s-amber-800: 99 56 18;
+  --s-emerald-50: 234 245 238;
+  --s-emerald-100: 214 236 223;
+  --s-emerald-200: 179 219 194;
+  --s-emerald-300: 134 194 158;
+  --s-emerald-400: 63 156 104;
+  --s-emerald-500: 30 122 74;
+  --s-emerald-600: 31 107 69;  /* #1F6B45 done/on */
+  --s-emerald-700: 23 90 56;
+  --s-emerald-800: 18 69 44;
+  --s-sky-50: 237 242 250;
+  --s-sky-100: 220 231 246;
+  --s-sky-200: 191 210 238;
+  --s-sky-300: 149 179 223;
+  --s-sky-400: 75 125 196;
+  --s-sky-500: 42 93 168;
+  --s-sky-600: 36 79 143;
+  --s-sky-700: 31 66 120;
+  --s-sky-800: 25 52 94;
+  --s-slate-50: 243 234 219;   /* sand-2 #F3EADB: folded sections, tracks */
+  --s-slate-100: 240 239 235;
+  --s-slate-200: 230 228 222;
+  --s-slate-300: 212 209 201;
+  --s-slate-400: 163 160 154;
+  --s-slate-500: 133 131 125;
+  --s-slate-600: 91 91 87;
+  --s-slate-700: 69 69 63;
+  --s-slate-800: 46 46 42;
+  --s-slate-900: 28 28 25;
+  --s-violet-50: 238 240 248;  /* Eve: navy chip, no brass */
+  --s-violet-100: 221 225 241;
+  --s-violet-200: 189 196 226;
+  --s-violet-600: 10 23 95;
+  --s-violet-700: 10 23 95;
+}
+
+/* PAPER (Oct 2026 redesign, brass + serif): kept as a switch in Settings since the Stay rebrand (12-17). */
+:root[data-theme="paper"] {
   --c-app: 247 247 245;        /* page ground, warm off-white */
   --c-rail: 246 245 240;       /* sidebar and panels, paper */
   --c-ink: 16 17 20;
@@ -514,3 +590,38 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 }
 [data-business="garden"] main h1 { font-family: var(--font-display); font-weight: 500; text-transform: uppercase; letter-spacing: 0.03em; font-size: 1.5rem; }
 [data-business="garden"] .gh-display { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.04em; }
+
+/* STAY REBRAND (Jon approved the theme 12-17; spec lighthouse-rebrand/spec.md). Default theme = no data-theme.
+   The navy rail re-maps the tokens inside it so the existing nav markup reads white on navy, and the active item
+   is a sand pill with navy text. Julius Sans One only for titles 18px and up; small labels Montserrat 600 caps. */
+:root:not([data-theme]) .lh-rail {
+  --c-ink: 255 255 255;
+  --c-muted: 205 210 228;
+  --c-line: 44 58 132;
+  --c-app: 30 44 120;
+  --c-brand-50: 243 234 219;
+  --c-brand-100: 243 234 219;
+  --c-brand-200: 243 234 219;
+  --c-brand-400: 243 234 219;
+  --c-brand-600: 243 234 219;
+  --c-brand-700: 243 234 219;
+  color: rgb(255 255 255);
+}
+:root:not([data-theme]) .lh-rail .bg-brand-50, :root:not([data-theme]) .lh-rail .bg-brand-50 * { color: rgb(10 23 95); }
+:root:not([data-theme]) .lh-rail .bg-white,
+:root:not([data-theme]) .lh-rail .hover\:bg-white:hover { background-color: rgb(255 255 255 / 0.1); }
+:root:not([data-theme]) [data-business="vr"] .lh-rail .bg-ink { background-color: rgb(243 234 219); color: rgb(10 23 95); }
+:root:not([data-theme]) [data-business="vr"] .lh-display { font-family: var(--font-ui); font-weight: 600; letter-spacing: 0; }
+:root:not([data-theme]) [data-business="vr"] main h1, :root:not([data-theme]) [data-business="vr"] main h1.lh-display { font-family: var(--font-display); font-weight: 400; letter-spacing: 0.02em; }
+:root:not([data-theme]) .lh-label { font-family: var(--font-ui); font-weight: 600; text-transform: uppercase; letter-spacing: 0.14em; font-size: 11.5px; color: rgb(var(--c-muted)); }
+:root:not([data-theme]) .lh-btn-primary { background: rgb(10 23 95); color: #fff; border-radius: 999px; }
+:root:not([data-theme]) .lh-btn-secondary { background: #fff; color: rgb(10 23 95); border: 1px solid rgb(236 227 212); border-radius: 999px; }
+.lh-stay-logo { display: none; }
+:root:not([data-theme]) .lh-rail .lh-stay-logo { display: block; }
+:root:not([data-theme]) .lh-rail .lh-old-logo { display: none; }
+:root:not([data-theme]) .lh-rail-drawer { background-color: rgb(10 23 95); }
+:root:not([data-theme]) [data-business="vr"] .bg-ink { background-color: rgb(10 23 95); }
+:root:not([data-theme]) [data-business="vr"] .hover\:bg-ink\/90:hover { background-color: rgb(8 15 59); }
+/* Mia 12-17: the page name in the top strip is the page title on pages without an h1: Julius, navy, 22px. */
+:root:not([data-theme]) [data-business="vr"] .lh-crumb { font-family: var(--font-display); font-weight: 400; font-size: 22px; letter-spacing: 0.06em; color: rgb(10 23 95); }
+:root:not([data-theme]) .lh-eve-dot { display: none; }
