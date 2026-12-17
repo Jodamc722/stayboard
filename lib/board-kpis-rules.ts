@@ -90,7 +90,7 @@ export function claimKpis(rows: ClaimRow[], r: Range): Kpi[] {
     { key: 'filed', label: 'Filed', value: a.filed, prior: b.filed, unit: 'count' },
     { key: 'closed', label: 'Decided', value: a.closed, prior: b.closed, unit: 'count', sub: `${a.won} won · ${a.lost} lost` },
     { key: 'paid', label: 'Paid out', value: a.paidUsd, prior: b.paidUsd, unit: 'usd', sub: a.paidN + (a.paidN === 1 ? ' claim' : ' claims') },
-    { key: 'waiting', label: 'Waiting to be paid', value: Math.round(waiting.reduce((s, c) => s + Number(c.amount_sought || 0), 0)), unit: 'usd', sub: waiting.length + (waiting.length === 1 ? ' claim' : ' claims') },
+    { key: 'waiting', label: 'Awaiting payment', value: Math.round(waiting.reduce((s, c) => s + Number(c.amount_sought || 0), 0)), unit: 'usd', sub: waiting.length + (waiting.length === 1 ? ' claim' : ' claims') },
     { key: 'receipt', label: 'Missing receipt', value: noReceipt, unit: 'count', alert: noReceipt > 0, sub: 'open claims' },
   ]
 }
