@@ -20,6 +20,8 @@ export const KEY_FEATURES: { key: string; label: string }[] = [
   { key: 'garden', label: 'Garden Hotel and Botanica (Cloudbeds)' },
   // My Boards (Jon 12-11: "allow Eve to be able communicate"): read the owner's boards, add cards, notes, finish.
   { key: 'boards', label: 'My Boards (read, add cards and notes, finish)' },
+  // Agent desk (Jon 12-17, his second Claude account): read desk tasks + feed, add tasks and notes. Owner's keys only.
+  { key: 'desk', label: 'Agent desk (read tasks and feed, add tasks and notes)' },
   { key: 'money', label: 'Dollar amounts' },
   // Not a feed: lets an APP key write Customer Service briefs, suggestions and chat notes (/api/cs-review)
   { key: 'cs-review', label: 'Customer Service reviews (writes briefs and suggestions)' },
@@ -36,7 +38,7 @@ export function cleanFeatures(v: unknown): string[] | null {
  * Feeds a key reaches only when they are NAMED on it: a key with no list ("every feed", 2026-09-25) predates them.
  * My Boards are private boards (Jon 12-11: a key acts as its owner, and writes cards), so no old key gets in by default.
  */
-export const NAMED_ONLY = ['boards']
+export const NAMED_ONLY = ['boards', 'desk']
 /** May this key read this feed? `me` is always answerable. */
 export function scopeAllows(features: string[] | null | undefined, feature: string): boolean {
   if (feature === 'me') return true
