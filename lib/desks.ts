@@ -235,6 +235,9 @@ export const DESKS: Desk[] = [
     blurb: 'The money pages and the team behind them: owner statements, billable hours, revenue, labor and the team scorecards.',
     views: [
       { to: '/owner-audit', label: 'Statements', hint: 'Owner statements checked against bookings — review, approve, sign off' },
+      // EXPEDIA SPLIT (Jon, 2026-12-16: "Build the Expedia fee split into Lighthouse, then let's test and audit").
+      // Under Statement review's permission: view to look, edit to split.
+      { to: '/owner-audit/expedia-split', label: 'Expedia split', hint: 'Paid Expedia bookings: split the Service line into Cleaning fee + Revenue Fee in Guesty, audit the splits already made, and set the Expedia cleaning fee per unit type' },
       { to: '/billing', label: 'Billing', hint: 'Owner billables: ops review, then final review, then export' },
       // The Revenue row is the page the team opens: the booked-revenue report at /revenue/sales. The older
       // Revenue Center (/revenue) had no opens in the 30-day read and is in Jump.

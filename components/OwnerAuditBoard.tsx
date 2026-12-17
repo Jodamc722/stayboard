@@ -1996,6 +1996,12 @@ export function OwnerAuditBoard({ share }: { share?: boolean }) {
                       className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border border-line bg-white text-brand-700 hover:bg-app disabled:opacity-40">
                       <RefreshCw size={12} className={recheckBusy ? 'animate-spin' : ''} /> {recheckBusy ? 'Re-checking…' : 'Re-check Guesty'}
                     </button>}
+                    {/* The split itself, done from Lighthouse (Jon, 2026-12-16): paid bookings, before → after, verified. */}
+                    {internal && !share && <a href="/owner-audit/expedia-split"
+                      title="Split the paid ones in Lighthouse: Revenue Fee + Cleaning fee added, Service to $0, taxes squared to what was paid, verified on Guesty"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border border-line bg-white text-brand-700 hover:bg-app">
+                      <Scissors size={12} /> Split in Lighthouse
+                    </a>}
                   </div>
                 </div>
 
