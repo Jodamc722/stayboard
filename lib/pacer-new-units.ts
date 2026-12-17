@@ -83,6 +83,21 @@ export async function pendingPacerIds(cfg: PacerCfg): Promise<string[]> {
   return pickNew(((data || []) as any[]).map(r => ({ id: String(r.id), raw: r.raw })), cfg.since, cfg.sent).slice(0, 15)
 }
 
+/** Send the brief for chosen listings now (Jon's "send it" for a listing created before the email was on). Records them
+ *  as sent so the nightly run does not send them again. */
+export async function sendPacerNow(ids: string[]): Promise<{ sent: number; error?: string; units?: string[] }> {
+  const cfg = await getPacerCfg()
+  if (!cfg.to.length) return { sent: 0, error: 'no recipients' }
+  const units = await buildPacerUnits(ids.slice(0, 10))
+  if (!units.length) return { sent: 0, error: 'listings not found' }
+  const today = ymdET()
+  const r = await sendResendEmail({ to: cfg.to, cc: cfg.cc, subject: pacerSubject(units, today), html: pacerHtml(units, today), replyTo: ['jon@stay-hospitality.com', 'eric@stay-hospitality.com'] })
+  if (!r.ok) return { sent: 0, error: r.error }
+  const fresh = await getPacerCfg()
+  const saved = await setSetting(PACER_KEY, { ...fresh, sent: { ...fresh.sent, ...Object.fromEntries(units.map(u => [u.id, today])) } }, 'pacer-new-units')
+  return { sent: units.length, units: units.map(u => u.nickname), ...(saved.ok ? {} : { error: 'sent, but could not record it: ' + saved.error }) }
+}
+
 export async function runPacerNewUnits(opts: { force?: boolean } = {}): Promise<{ sent: number; skipped?: string; error?: string; units?: string[] }> {
   const cfg = await getPacerCfg()
   if (!cfg.on) return { sent: 0, skipped: 'off' }

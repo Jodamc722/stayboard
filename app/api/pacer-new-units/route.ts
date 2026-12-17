@@ -2,10 +2,11 @@
 //   GET  ?ids=a,b          → the email as Pacer would get it for those listings (HTML), nothing sent
 //   GET                    → the setting and what tonight's email would hold
 //   POST { op:'on' | 'off' } → Jon only. Turning it on starts from now: listings created before are never sent.
+//   POST { op:'send', ids }  → Jon only. Send those listings' brief to Pacer now (one created before it was on).
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel, isSuperadmin } from '@/lib/access'
 import { setSetting } from '@/lib/app-settings'
-import { getPacerCfg, buildPacerUnits, pendingPacerIds, PACER_KEY } from '@/lib/pacer-new-units'
+import { getPacerCfg, buildPacerUnits, pendingPacerIds, sendPacerNow, PACER_KEY } from '@/lib/pacer-new-units'
 import { pacerHtml, pacerSubject } from '@/lib/pacer-new-units-rules'
 
 export const dynamic = 'force-dynamic'
@@ -29,6 +30,12 @@ export async function POST(req: NextRequest) {
   const g = await requireLevel('listings', 'edit'); if (!g.ok) return g.res
   if (!isSuperadmin(g.access.email)) return NextResponse.json({ ok: false, error: 'Only Jon turns this on or off.' }, { status: 403 })
   const b = await req.json().catch(() => ({} as any))
+  if (b.op === 'send') {
+    const ids = (Array.isArray(b.ids) ? b.ids : []).map((s: any) => String(s)).filter((s: string) => /^[0-9a-f]{24}$/i.test(s))
+    if (!ids.length) return NextResponse.json({ ok: false, error: 'Which listings?' }, { status: 400 })
+    const r = await sendPacerNow(ids)
+    return NextResponse.json({ ok: r.sent > 0 && !r.error, ...r }, { status: r.sent > 0 ? 200 : 502 })
+  }
   if (b.op !== 'on' && b.op !== 'off') return NextResponse.json({ ok: false, error: 'Nothing to do.' }, { status: 400 })
   const cfg = await getPacerCfg()
   const next = { ...cfg, on: b.op === 'on', since: b.op === 'on' && !cfg.on ? new Date().toISOString() : cfg.since }
