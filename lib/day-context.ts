@@ -11,6 +11,8 @@ import { modelPairFor } from './ai-models'
 import { parseJson } from './json-repair'
 import { intentPrompt, keywordParse, pickIntent, type Intent } from './schedule-prompt-rules'
 import { PROMPT_TASK } from './schedule-prompt'
+import { cleanText } from './api-v1-text'
+import { noCodes } from './briefs/field-recap'
 import { unitDay, contextText, CONTEXT_RULES, type DayContext, type CtxUnit, type CtxPerson } from './day-context-rules'
 
 export async function dayContext(market: string, date: string): Promise<DayContext> {
@@ -23,7 +25,9 @@ export async function dayContext(market: string, date: string): Promise<DayConte
     buildDayPicture(date, market === 'All' ? undefined : market).catch(() => null),
   ])
   const tasksOf: Record<string, string[]> = {}
-  for (const t of ((tasksQ as any).data || []) as any[]) (tasksOf[String(t.reference_property_id)] = tasksOf[String(t.reference_property_id)] || []).push(String(t.name || 'task'))
+  // Task names are typed by staff and can hold door codes or guest names (PR 275): clean and mask them before they
+  // reach the model or the page (Vic 2026-12-17).
+  for (const t of ((tasksQ as any).data || []) as any[]) (tasksOf[String(t.reference_property_id)] = tasksOf[String(t.reference_property_id)] || []).push(noCodes(cleanText(String(t.name || '')) || '').slice(0, 60) || 'task')
   const stays = ((cal as any).stays || []).map((s: any) => ({ listingId: String(s.listingId), ci: s.ci, co: s.co }))
   const blocks = ((cal as any).blocks || []).map((b: any) => ({ listingId: String(b.listingId), from: b.from, to: b.to, kind: b.kind }))
   const outUnits: CtxUnit[] = units.map(u => ({ id: u.listingId, unit: u.unit, building: u.building, ...unitDay(u.listingId, date, stays, blocks), tasks: tasksOf[u.listingId] || [] }))

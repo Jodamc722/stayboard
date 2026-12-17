@@ -58,7 +58,7 @@ export function draftFromContext(c: DayContext, raw: { units?: unknown; person?:
   if (pn) {
     const p = c.people.find(x => x.name.toLowerCase() === pn) || c.people.find(x => x.name.toLowerCase().startsWith(pn) || x.name.toLowerCase().split(/\s+/)[0] === pn.split(/\s+/)[0])
     if (p) { person = p.name; if (!p.onShift) personNote = p.name + ' is not on shift that day.' }
-    else personNote = 'Nobody called "' + String(raw.person) + '" works in this market that day.'
+    else personNote = 'Nobody called "' + String(raw.person).slice(0, 60) + '" works in this market that day.'
   }
   return { unitIds, unknownUnits, person, personNote }
 }
@@ -67,7 +67,7 @@ export function draftFromContext(c: DayContext, raw: { units?: unknown; person?:
 export function unitWhy(u: CtxUnit): string {
   const st = [u.inHouse ? 'guest in house' : '', u.ownerBlock ? 'owner block' : '', u.departing ? 'checkout' : '', u.arriving ? 'arrival' : ''].filter(Boolean)
   if (st.length) return st.join(', ')
-  if (u.tasks.length) return 'has ' + u.tasks[0]
+  if (u.tasks.length) return 'has ' + u.tasks[0].toLowerCase()
   return 'vacant'
 }
 /** Who has the most hours free, from the same capacity numbers the Board shows (on shift first). */

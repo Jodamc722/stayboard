@@ -9,6 +9,7 @@ import { ymdET } from '@/lib/multical-data'
 import { dayContext, askDay } from '@/lib/day-context'
 import { draftFromContext, draftReason, freest, unitWhy } from '@/lib/day-context-rules'
 import { checkTasks } from '@/lib/task-guard'
+import { noCodes } from '@/lib/briefs/field-recap'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -43,10 +44,10 @@ export async function POST(req: Request) {
     const notes = [r.note, picked.personNote, picked.unknownUnits.length ? 'Not in this market that day: ' + picked.unknownUnits.slice(0, 5).join(', ') + '.' : null].filter(Boolean)
     return NextResponse.json({
       ok: true, reader: r.reader,
-      draft: { name, department, date, person, unitIds: picked.unitIds, reason: draftReason(ctx, picked.unitIds, person, personNamed) },
+      draft: { name, department, date, person, unitIds: picked.unitIds, reason: noCodes(draftReason(ctx, picked.unitIds, person, personNamed)) },
       why,
       verdicts: picked.unitIds.map((id, i) => ({ id, level: v[i].level, reason: v[i].reason })),
-      note: notes.join(' ') || null,
+      note: notes.length ? noCodes(notes.join(' ')).slice(0, 400) : null,
     })
   } catch (e: any) {
     console.error('one-page bulk-draft', e)
