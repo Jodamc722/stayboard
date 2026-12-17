@@ -101,5 +101,20 @@ export const CC_ES: Record<string, string> = {
   'Schedule': 'Programación', 'Glitches': 'Incidencias', 'Inbox': 'Mensajes', 'Briefs': 'Resúmenes', 'Market heads': 'Jefes de mercado', 'Classic board': 'Tablero clásico',
   'Command center': 'Centro de operaciones', 'Person': 'Persona', 'Market': 'Mercado', 'Task type': 'Tipo de tarea', 'Date': 'Fecha',
   'nothing open': 'nada abierto', 'tasks': 'tareas', 'task': 'tarea', 'open': 'abiertas',
+  'Add task': 'Agregar tarea', 'Add to many': 'Agregar a varias', 'One task on many units at once (e.g. strips), assigned in one go': 'Una tarea en varias unidades a la vez (p. ej. desmontes), asignada de una vez',
+  'Moved · extension': 'Movida · extensión', 'arrivals': 'llegadas', 'VIPs, big bookings and owners': 'VIPs, reservas grandes y dueños', 'more in the brief': 'más en el resumen',
 }
+
+// TASK NAMES IN SPANISH (Jon, 2026-12-17: "the Spanish feature should convert everything into Spanish on that page").
+// Breezeway names are English; the common words are swapped, the unit and anything unknown stay as written.
+const ES_TASK: [RegExp, string][] = [
+  [/departure clean/gi, 'Limpieza de salida'], [/deep clean/gi, 'Limpieza profunda'], [/touch[- ]?up( clean)?/gi, 'Retoque'], [/mid[- ]?stay clean/gi, 'Limpieza durante la estadía'],
+  [/strip unit|strip & walkthrough|strip/gi, 'Desmonte'], [/unit check/gi, 'Revisión de unidad'], [/pre[- ]?arrival inspection/gi, 'Inspección antes de la llegada'],
+  [/quality inspection/gi, 'Inspección de calidad'], [/inspection/gi, 'Inspección'], [/preventative maintenance( task)?/gi, 'Mantenimiento preventivo'],
+  [/maintenance( check)?/gi, 'Mantenimiento'], [/pest control/gi, 'Control de plagas'], [/linens?/gi, 'Ropa de cama'], [/towels?/gi, 'Toallas'], [/trash/gi, 'Basura'],
+  [/report/gi, 'Reporte'], [/walkthrough/gi, 'Recorrido'], [/refresh/gi, 'Refrescar'], [/exchange/gi, 'Cambio'], [/amenities/gi, 'Amenidades'], [/arrival/gi, 'Llegada'],
+  [/replace batteries/gi, 'Cambiar baterías'], [/after checkout/gi, 'después de la salida'], [/guest in unit/gi, 'Huésped en la unidad'], [/confirm PTE/gi, 'confirmar permiso de entrada'],
+  [/\bclean\b/gi, 'Limpieza'],
+]
+export function esTask(name: string): string { let s = String(name || ''); for (const [re, es] of ES_TASK) s = s.replace(re, es); return s }
 export const ccT = (lang: 'en' | 'es') => (s: string) => (lang === 'es' ? CC_ES[s] || s : s)

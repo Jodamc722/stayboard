@@ -7,8 +7,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, RefreshCw, ExternalLink, Plus } from 'lucide-react'
 import { AddTaskSheet, type AddTaskSeed } from '@/components/AddTaskSheet'
 import { BulkTaskSheet } from '@/components/BulkTaskSheet'
-import { SchedulePrompt } from '@/components/SchedulePrompt'
-import { lanesOf, numbersOf, toneOf, ccT, type CcTask } from '@/lib/command-center-rules'
+import { DayPrompt } from '@/components/DayPrompt'
+import { lanesOf, numbersOf, toneOf, ccT, esTask, type CcTask } from '@/lib/command-center-rules'
 
 type Data = { ok: boolean; error?: string; date: string; today: string; tasks: CcTask[]; onShift: Record<string, { label: string; market: string }>; people: string[]; slack: { id: string; summary: string; urgent: boolean; owner: string; channel: string; since: string; market: string }[]; shiftsKnown: boolean }
 const MARKETS = ['All', 'Miami', 'Broward', 'North']
@@ -46,9 +46,28 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
   }, [])
   const load = (d: string) => {
     setBusy(true)
-    fetch('/api/command-center' + (d ? '?date=' + d : ''), { cache: 'no-store' }).then(r => r.json()).then((j: Data) => { setData(j); if (j.ok && !d) setDate(j.date) }).catch(() => setData({ ok: false, error: 'Could not load the day.' } as Data)).finally(() => setBusy(false))
+    fetch('/api/command-center?' + new URLSearchParams({ ...(d ? { date: d } : {}), ...(lang === 'es' ? { lang: 'es' } : {}) }).toString(), { cache: 'no-store' }).then(r => r.json()).then((j: Data) => { setData(j); if (j.ok && !d) setDate(j.date) }).catch(() => setData({ ok: false, error: 'Could not load the day.' } as Data)).finally(() => setBusy(false))
   }
-  useEffect(() => { load(date) }, [date]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(date) }, [date, lang]) // eslint-disable-line react-hooks/exhaustive-deps
+  // THE BRIEF'S DETAILS ON THE BOARD (Jon, 2026-12-17: "the dashboard should include VIP arrivals, big arrivals, etc.
+  // Kind of some of the details that are in the field briefs that get sent"). The same plan the morning brief is built
+  // from: the market's own plan, or the ops plan for all markets. Its VIP / big booking / owner rows, and its arrivals.
+  const [brief, setBrief] = useState<{ key: string; vip: { id: string; title: string; meta?: string }[]; arrivals: number | null } | null>(null)
+  useEffect(() => {
+    const d = date || data?.today
+    if (!d) return
+    const plan = market === 'Miami' ? 'miami' : market === 'Broward' ? 'broward' : market === 'North' ? 'north' : 'ops'
+    const key = plan + ':' + d
+    if (brief && brief.key === key) return
+    fetch('/api/briefs?' + new URLSearchParams({ plan, day: d }).toString(), { cache: 'no-store' }).then(r => r.json()).then(j => {
+      if (!j || !j.ok) { setBrief({ key, vip: [], arrivals: null }); return }
+      const secs: any[] = j.plan?.sections || []
+      const vip = (secs.find(x => x.key === 'vip')?.rows || []).filter((r: any) => !r.hidden).map((r: any) => ({ id: r.id, title: r.title, meta: r.meta }))
+      const arr = secs.find(x => x.key === 'arrivals')
+      const arrivals = arr ? (arr.rows || []).length + (arr.groups || []).reduce((n: number, g: any) => n + (g.rows || []).length, 0) : null
+      setBrief({ key, vip, arrivals })
+    }).catch(() => setBrief({ key, vip: [], arrivals: null }))
+  }, [date, data?.today, market]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     try {
       const u = new URL(window.location.href)
@@ -86,8 +105,8 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
             <button onClick={() => setLang('es')} aria-pressed={lang === 'es'} className={'h-9 px-2.5 text-[12.5px] font-semibold ' + (lang === 'es' ? 'bg-ink text-white' : 'bg-white text-muted')}>ES</button>
           </span>
           <button aria-label="Refresh" onClick={() => load(date)} className="h-9 w-9 grid place-items-center rounded-lg border border-line bg-white"><RefreshCw size={14} className={busy ? 'animate-spin' : ''} /></button>
-          <button onClick={() => setAddFor({ date: date || undefined })} className="h-9 px-3 inline-flex items-center gap-1 rounded-lg bg-brand-600 text-white text-[13px] font-semibold"><Plus size={14} />{lang === 'es' ? 'Tarea' : 'Add task'}</button>
-          <button onClick={() => setBulk(true)} className="h-9 px-3 rounded-lg border border-line bg-white text-[13px] font-semibold text-ink" title="One task on many units at once (e.g. strips), assigned in one go">{lang === 'es' ? 'Varias' : 'Add to many'}</button>
+          <button onClick={() => setAddFor({ date: date || undefined })} className="h-9 px-3 inline-flex items-center gap-1 rounded-lg bg-brand-600 text-white text-[13px] font-semibold"><Plus size={14} />{t('Add task')}</button>
+          <button onClick={() => setBulk(true)} className="h-9 px-3 rounded-lg border border-line bg-white text-[13px] font-semibold text-ink" title={t('One task on many units at once (e.g. strips), assigned in one go')}>{t('Add to many')}</button>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -111,7 +130,17 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
         {nums.unassigned > 0 && <span className="font-semibold text-rose-700">{nums.unassigned} {t('With nobody on them')}</span>}
         {nums.offShift > 0 && <span className="font-semibold text-rose-700">{nums.offShift} {t('Held by people who are off')}</span>}
         {nums.aiMade > 0 && <span className="text-violet-700"><b>{nums.aiMade}</b> {t('Made by AI today')}</span>}
+        {brief && brief.arrivals != null && <span><b className="text-ink">{brief.arrivals}</b> <span className="text-muted">{t('arrivals')}</span></span>}
       </div>
+      {brief && brief.vip.length > 0 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-amber-800 mb-1">{t('VIPs, big bookings and owners')}</div>
+          <div className="flex flex-col gap-0.5">
+            {brief.vip.slice(0, 6).map(v => <div key={v.id} className="text-[12.5px]"><b className="text-ink">{v.title}</b>{v.meta ? <span className="text-muted"> · {v.meta}</span> : null}</div>)}
+            {brief.vip.length > 6 && <div className="text-[11.5px] text-muted">+{brief.vip.length - 6} {t('more in the brief')}</div>}
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-start gap-4">
         {/* THE DAY BY PERSON */}
@@ -139,9 +168,9 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
                       <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
                         <span className="truncate">{x.unit}</span>
                         {x.ai ? <span className="rounded bg-violet-200 px-1 text-[10px] font-bold text-violet-800">AI</span> : null}
-                        {x.movedFrom ? <span title={'Guest extended: moved from ' + x.movedFrom + ', cleaner taken off in Breezeway'} className="rounded bg-sky-100 px-1 text-[10px] font-bold text-sky-800">Moved · extension</span> : null}
+                        {x.movedFrom ? <span title={'Guest extended: moved from ' + x.movedFrom + ', cleaner taken off in Breezeway'} className="rounded bg-sky-100 px-1 text-[10px] font-bold text-sky-800">{t('Moved · extension')}</span> : null}
                       </div>
-                      <div className="truncate text-[11.5px] text-muted">{x.name}</div>
+                      <div className="truncate text-[11.5px] text-muted">{lang === 'es' ? esTask(x.name) : x.name}</div>
                       <div className="mt-0.5 flex flex-wrap gap-1 text-[10.5px] font-bold">
                         {x.sameDay && !x.done ? <span className="text-rose-700">{t('Same-day')}</span> : null}
                         {x.started ? <span className="text-emerald-700">{t('In progress')}</span> : null}
@@ -161,7 +190,7 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
         <div className="flex min-w-0 flex-col gap-3" style={{ flex: '1 1 320px' }}>
           <div className="rounded-2xl border border-line bg-white p-4">
             <h2 className="mb-2 text-[15px] font-bold text-ink">{t('Ask the scheduler')}</h2>
-            <SchedulePrompt tab={kind !== 'all' && kind !== 'departures' ? (kind as any) : undefined} placeholder={lang === 'es' ? 'Dale a Paola las dos limpiezas de Arya de Yunisleidi' : "Give Yunisleidi's two Arya cleans to Paola"} onCreated={() => load(date)} />
+            <DayPrompt day={date || data?.today || ''} lang={lang} onCreated={() => load(date)} />
           </div>
           {slack.length > 0 && <div className="rounded-2xl border border-line bg-white p-4">
             <h2 className="mb-1 text-[15px] font-bold text-ink">{t('Urgent in Slack')} <span className="font-medium text-muted">· {slack.length}</span></h2>

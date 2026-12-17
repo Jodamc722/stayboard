@@ -84,7 +84,11 @@ async function handlePost(req: NextRequest) {
     const rawId = String(body?.listingId || '').trim()
     const bzOnly = /^bz:\d+$/.test(rawId)
     const listingId = bzOnly ? '' : rawId
-    const title = String(body?.title || '').trim().slice(0, 120)
+    // GUEST IN UNIT, CONFIRMED (Jon, 2026-12-17: "It's not that you can't create it, but you need to flag it as guest in
+    // unit. Are you sure? … it should flag it in the Breezeway tasks and notify the team to please confirm PTE with
+    // customer service"). The person said yes on the page; the task carries the flag in its name and description.
+    const pte = body?.pte === true
+    const title = (String(body?.title || '').trim() + (pte ? ' · GUEST IN UNIT – confirm PTE' : '')).slice(0, 120)
     if (!rawId || !title) return NextResponse.json({ ok: false, error: 'listingId and title are required' }, { status: 400 })
     const department = DEPTS.indexOf(String(body?.department)) >= 0 ? String(body.department) : 'maintenance'
     const priority = PRIOS.indexOf(String(body?.priority)) >= 0 ? String(body.priority) : 'normal'
@@ -98,7 +102,7 @@ async function handlePost(req: NextRequest) {
     // NO INSPECTION WITH A GUEST IN THE UNIT (Jon, 2026-12-16: "If there is a guest it should flag and not allow you
     // to assign an inspection"). Re-checked here against the calendar's own data (lib/multical-data), whatever the
     // page sent: a stayover, an owner stay or an owner block on the date refuses the inspection. Unreadable → refused.
-    if (listingId && isInspectionTask(title, department)) {
+    if (listingId && !pte && isInspectionTask(title, department)) {
       let calendar: any = null
       try { const mc = await loadMultiCal({ start: date, days: 1, listingIds: [listingId] }); calendar = { unit: mc.units[0]?.unit || null, stays: mc.stays, blocks: mc.blocks } } catch { calendar = 'error' }
       const why = guardInspectionDate({ title, department, date, listingId, calendar })
@@ -132,7 +136,7 @@ async function handlePost(req: NextRequest) {
     // Guillermo?' and you say yes"). The proposal's Yes creates each task HERE, through this same gate and the
     // same never-assign check; the task says who approved it and the approval is logged (user_activity).
     const fromPrompt = body?.origin === 'scheduler-prompt'
-    const description = String(body?.description || '').replace(INTEL_STRIP_RE, '').trim().slice(0, 1000)
+    const description = ((pte ? 'GUEST IN UNIT — confirm PTE (permission to enter) with customer service before going in.' + (body?.pteNote ? ' ' + String(body.pteNote).slice(0, 120) : '') + '\n\n' : '') + String(body?.description || '').replace(INTEL_STRIP_RE, '').trim()).slice(0, 1000)
       + (link ? '\n\nAUDIT LINK (open on your phone): ' + link + '\nLog every finding in that link as you walk — fixes and cleans become team tasks, and anything below par becomes an order automatically. Photograph anything below standard.' : '')
       + (intel ? '\n\n' + intel : '')
       + (user.email ? (fromPrompt ? '\n\nScheduled from Ask the scheduler — approved by ' + user.email : '\n\nAdded from Today in Ops by ' + user.email) : '')
