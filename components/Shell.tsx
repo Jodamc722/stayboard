@@ -609,7 +609,7 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
             stop floating over each page's header buttons. The page name on the left doubles as a breadcrumb. */}
         {!full && (
           <div className="hidden lg:flex items-center h-[46px] flex-shrink-0 border-b border-line/70 bg-app px-8 print:hidden">
-            <span className="text-[12px] font-semibold uppercase tracking-[0.14em] text-muted">{currentLabel}</span>
+            <span className="lh-crumb text-[12px] font-semibold uppercase tracking-[0.14em] text-muted">{currentLabel}</span>
           </div>
         )}
         {/* until a person has connected their Google account (email and calendar): one line, on every page */}
