@@ -11,6 +11,11 @@
 // (an automation or an agent: lib/task-automations sources in task_creations), or needs a person now (unassigned,
 // or held by someone not on shift today). Filters: date, market, person, task type.
 
+/** Slack rooms → market, for a Slack item with no unit we can place (the routing groups' housekeeping/maintenance rooms). */
+export const CC_CHANNEL_MARKET: Record<string, string> = {
+  C09PGAX5ARL: 'Miami', C09T9T65VGU: 'Miami', C094TA92QGM: 'Miami', C04BE7CL90W: 'Broward', C02S24UE1EZ: 'Broward', C08HW9XBZ8U: 'North',
+}
+
 export type CcKind = 'departures' | 'inspections' | 'strips' | 'maintenance' | 'other'
 export type CcTask = {
   id: string; name: string; kind: CcKind; unit: string; building: string; market: string; listingId: string | null
