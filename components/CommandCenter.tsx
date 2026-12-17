@@ -133,6 +133,7 @@ export function CommandCenter() {
                       <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
                         <span className="truncate">{x.unit}</span>
                         {x.ai ? <span className="rounded bg-violet-200 px-1 text-[10px] font-bold text-violet-800">AI</span> : null}
+                        {x.movedFrom ? <span title={'Guest extended: moved from ' + x.movedFrom + ', cleaner taken off in Breezeway'} className="rounded bg-sky-100 px-1 text-[10px] font-bold text-sky-800">Moved · extension</span> : null}
                       </div>
                       <div className="truncate text-[11.5px] text-muted">{x.name}</div>
                       <div className="mt-0.5 flex flex-wrap gap-1 text-[10.5px] font-bold">

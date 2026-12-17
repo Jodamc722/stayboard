@@ -98,6 +98,8 @@ const ALERTS: { key: string; title: string; blurb: string; dest: Dest }[] = [
     blurb: 'An active listing with no cleaning fee in Guesty: guests are charged nothing for the clean. Said the first time it is seen and once each morning while it stays that way. The list is on the Listing desk, where a listing with no fee on purpose can be marked Not needed.' },
   { key: 'airbnb_offline', title: 'Listing offline on Airbnb', dest: { kind: 'channel', field: 'leadershipChannel' },
     blurb: 'An active listing Airbnb is not selling: the page is removed, or it is suspended, failed or disconnected. Said the first time it is seen and once each morning while any are offline. Listings never connected to Airbnb are not counted.' },
+  { key: 'extension_move', title: 'Clean moved by an extension', dest: { kind: 'area', note: 'the market housekeeping room' },
+    blurb: 'A guest extended, Breezeway moved the departure clean to the new check-out, and the cleaner on it was taken off so the day can be planned again. Said once per move.' },
   { key: 'unpaid_reservations', title: 'Unpaid reservations', dest: { kind: 'area', note: 'customer care room (#vr-customercareteam)' },
     blurb: 'Direct, Vrbo and Google reservations with money still owed, tagging @ccs and Bernadette. Said the first time a reservation needs collecting, the moment one passes its 48 hours, and once each morning while anything is owed. A balance whose next payment is still ahead on Guesty\u2019s schedule is left alone. The list is the Unpaid page on Reservations.' },
   { key: 'expedia_promo', title: 'Expedia promotion or a jump in bookings', dest: { kind: 'channel', field: 'leadershipChannel' },

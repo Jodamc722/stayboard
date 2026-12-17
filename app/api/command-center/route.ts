@@ -3,6 +3,7 @@
 // Read-only. Every Breezeway task scheduled that day (the breezeway_tasks_sync mirror), placed by the live listings
 // (lib/multical-data), marked AI when an automation or agent made it (task_creations), same-day when a guest arrives
 // that day, and off-shift when its person has no Homebase shift. Filtering by market / person / type is the page's.
+import { extensionFlags } from '@/lib/extension-moves'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
@@ -41,6 +42,7 @@ export async function GET(req: NextRequest) {
     const arriving = new Set(((arrivals.data || []) as any[]).map(a => str(a.listing_id)))
     const ids = (r.rows as any[]).map(t => str(t.id))
     const made: Record<string, string> = {}
+    const ext = await extensionFlags().catch(() => ({} as Record<string, { from: string }>))
     for (let i = 0; i < ids.length; i += 300) {
       const { data } = await db.from('task_creations').select('task_id,source').in('task_id', ids.slice(i, i + 300))
       for (const c of (data || []) as any[]) if (isAiSource(c.source)) made[str(c.task_id)] = str(c.source)
@@ -60,7 +62,7 @@ export async function GET(req: NextRequest) {
       const done = isDoneStatus(t.status, t.finished_at)
       tasks.push({ id: str(t.id), name: str(t.name), kind, unit: place.unit, building: place.building, market: place.market, listingId: lid || null,
         assignees: asg, status: str(t.status), done, started: !done && (!!t.started_at || /progress|start/i.test(str(t.status))),
-        sameDay: kind === 'departures' && !!lid && arriving.has(lid), ai: !!made[str(t.id)], aiSource: made[str(t.id)] ? (AI_SOURCE_LABEL[made[str(t.id)]] || made[str(t.id)]) : null,
+        sameDay: kind === 'departures' && !!lid && arriving.has(lid), movedFrom: ext[str(t.id)]?.from || null, ai: !!made[str(t.id)], aiSource: made[str(t.id)] ? (AI_SOURCE_LABEL[made[str(t.id)]] || made[str(t.id)]) : null,
         offShift: shiftNames.length ? off : [], reportUrl: t.report_url || null })
     }
     // People on shift who hold nothing yet still get a lane on the page (who is free).
