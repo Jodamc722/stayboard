@@ -555,7 +555,7 @@ export async function teamOverview(): Promise<{ ok: true; today: string; hoursOk
     }
   }
   const photos = await signPhotos(team.map(p => str(tp[p.key]?.photo_path)).filter(Boolean))
-  for (const p of team) { const pp = str(tp[p.key]?.photo_path); if (pp && photos[pp]) acc[p.key].photoUrl = photos[pp] }
+  for (const p of team) { const pp = str(tp[p.key]?.photo_path); if (pp && photos[pp] && !photoOff(tp[p.key]?.about)) acc[p.key].photoUrl = photos[pp] }
   const since30 = new Date(Date.now() - 30 * 864e5).toISOString()
   for (const listing of Object.keys(L.cleans)) {
     for (const c of L.cleans[listing]) {
@@ -629,7 +629,19 @@ export async function teamOverview(): Promise<{ ok: true; today: string; hoursOk
 // use this info." The person answers on their own portal; a manager can fill it in for them. Short answers
 // only. The birthday (month-day) and start date live in their own columns so the Team tab can use them.
 export const ABOUT_KEYS = ['nickname', 'snack', 'drink', 'candy', 'food', 'shirt', 'hobbies', 'recognize', 'funFact'] as const
-export type About = { photoUrl: string | null; answers: Record<string, string>; at: string | null }
+export type About = { photoUrl: string | null; answers: Record<string, string>; at: string | null; hidden: boolean; blocked: boolean; setupAt: string | null }
+// PHOTO HIDING + FIRST SIGN-IN (Jon, 2026-12-17: "give me the ability to hide a photo"; "when they sign up for the
+// first time ... go through who they are, adding a profile photo"). Kept as flags in the same about JSON (no
+// migration): _hide = the person turned their photo off; _block = a manager hid it (only a manager can undo);
+// _setup = when they finished the first sign-in steps. Hidden or blocked photos show as initials to everyone else.
+const FLAG_KEYS = ['_hide', '_block', '_setup'] as const
+function flagsOf(raw: any): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (raw && typeof raw === 'object') for (const k of FLAG_KEYS) { const v = clean((raw as any)[k], 40); if (v) out[k] = v }
+  return out
+}
+/** Hidden by the person (_hide) or a manager (_block): every reader of staff photos uses this. */
+export const photoOff = (raw: any) => { const f = flagsOf(raw); return !!(f._hide || f._block) }
 const SHIRTS = ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL']
 function answersOf(raw: any): Record<string, string> {
   const out: Record<string, string> = {}
@@ -645,14 +657,44 @@ async function signPhotos(paths: string[]): Promise<Record<string, string>> {
   } catch { /* no photos: initials show */ }
   return out
 }
-export async function aboutFor(key: string): Promise<About> {
+/** viewer 'self': they see their own photo while they have it switched off (so they know what is there), not one a
+ *  manager hid. viewer 'manager': sees it either way (to decide whether to show it again). */
+export async function aboutFor(key: string, viewer: 'self' | 'manager' = 'manager'): Promise<About> {
+  const none: About = { photoUrl: null, answers: {}, at: null, hidden: false, blocked: false, setupAt: null }
   try {
     const { data, error } = await supabaseAdmin().from('training_people').select('photo_path,about,about_at').eq('key', key).maybeSingle()
-    if (error || !data) return { photoUrl: null, answers: {}, at: null }
+    if (error || !data) return none
     const r = data as any
-    const path = str(r.photo_path)
-    return { photoUrl: path ? (await signPhotos([path]))[path] || null : null, answers: answersOf(r.about), at: r.about_at ?? null }
-  } catch { return { photoUrl: null, answers: {}, at: null } }
+    const f = flagsOf(r.about)
+    const path = viewer === 'self' && f._block ? '' : str(r.photo_path)
+    return { photoUrl: path ? (await signPhotos([path]))[path] || null : null, answers: answersOf(r.about), at: r.about_at ?? null, hidden: !!f._hide, blocked: !!f._block, setupAt: f._setup || null }
+  } catch { return none }
+}
+/** Show or hide a photo. bySelf flips the person's own switch; a manager's hide (block) only a manager can lift. */
+export async function setPhotoHidden(key: string, hide: boolean, by: string, bySelf: boolean): Promise<{ ok: boolean; error?: string }> {
+  const db = supabaseAdmin()
+  const { data, error } = await db.from('training_people').select('about').eq('key', key).maybeSingle()
+  if (error) return { ok: false, error: error.message }
+  if (!data) return { ok: false, error: 'That person is not on file.' }
+  const about: Record<string, string> = { ...answersOf((data as any).about), ...flagsOf((data as any).about) }
+  const k = bySelf ? '_hide' : '_block'
+  if (hide) about[k] = '1'; else delete about[k]
+  const { error: e2 } = await db.from('training_people').update({ about }).eq('key', key)
+  if (e2) return { ok: false, error: e2.message }
+  try { await db.from('team_activity').insert({ person_key: key, kind: 'photo', detail: { bySelf, hidden: hide }, by: bySelf ? null : by }) } catch {}
+  return { ok: true }
+}
+/** First sign-in steps done (or skipped): stamp once, so the setup screens do not show again. */
+export async function markSetupDone(key: string): Promise<{ ok: boolean; error?: string }> {
+  const db = supabaseAdmin()
+  const { data, error } = await db.from('training_people').select('about').eq('key', key).maybeSingle()
+  if (error) return { ok: false, error: error.message }
+  if (!data) return { ok: false, error: 'That person is not on file.' }
+  const flags = flagsOf((data as any).about)
+  if (flags._setup) return { ok: true }
+  const about: Record<string, string> = { ...answersOf((data as any).about), ...flags, _setup: new Date().toISOString() }
+  const { error: e2 } = await db.from('training_people').update({ about }).eq('key', key)
+  return e2 ? { ok: false, error: e2.message } : { ok: true }
 }
 /** Save the questionnaire. Only the answers sent are touched; an empty answer clears one. From the person's own
  *  page the start date is taken only when none is on file (a manager's date is not overwritten). */
@@ -662,6 +704,7 @@ export async function saveAbout(key: string, inp: { answers?: Record<string, any
   if (error) return { ok: false, error: isMissing(error) ? 'Run migration 186 in Supabase first.' : error.message }
   if (!data) return { ok: false, error: 'That person is not on file.' }
   const about: Record<string, string> = answersOf((data as any).about)
+  const keep = flagsOf((data as any).about)
   const a = inp.answers && typeof inp.answers === 'object' ? inp.answers : {}
   for (const k of ABOUT_KEYS) {
     if (a[k] === undefined) continue
@@ -669,7 +712,7 @@ export async function saveAbout(key: string, inp: { answers?: Record<string, any
     if (k === 'shirt') v = SHIRTS.indexOf(v.toUpperCase()) >= 0 ? v.toUpperCase() : ''
     if (v) about[k] = v; else delete about[k]
   }
-  const p: Record<string, any> = { about, about_at: new Date().toISOString() }
+  const p: Record<string, any> = { about: { ...about, ...keep }, about_at: new Date().toISOString() }
   if (inp.birthday !== undefined) {
     const v = str(inp.birthday).trim()
     if (v && !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v)) return { ok: false, error: 'Birthday is a month and a day.' }

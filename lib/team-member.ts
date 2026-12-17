@@ -438,7 +438,7 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
     hoursFor(p.name, hoursFrom, today),
     scheduleFor(p.name, p.market).catch(() => [] as ScheduleWeek[]),
     inspectionsFor(p.key, !opts.manager),
-    detailsFor(p.key, opts.manager), docsFor(p.key, opts.manager), aboutFor(p.key), companyYear(),
+    detailsFor(p.key, opts.manager), docsFor(p.key, opts.manager), aboutFor(p.key, opts.manager ? 'manager' : 'self'), companyYear(),
     // Their stored month-by-month scorecard (lib/team-scorecard). The person's own page leaves out the score.
     // Jon, 2026-12-08: the score and anything from guest reviews are for managers only — not on her portal.
     readHistory(p.key).then(h => opts.manager ? h : h.map(c => ({

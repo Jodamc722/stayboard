@@ -20,6 +20,7 @@ import { DOC_BUCKET } from '@/lib/team-portal'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { reviewBoard, buildingWord, type ReviewIn } from '@/lib/bulletin-saver'
+import { photoOff } from '@/lib/team-portal'
 import {
   type TaskRow, type UnitDay, cleansToday, byBuilding, winsOf, firstNameIndex, namedIn, topCleaners, cleanQuote, guestFirst,
   needsAHand, newHires, birthdaysSoon, birthdaysMonth, tipFor, freshness, isDone, isDeleted, reviewsLive, answeredToday, etStartMs,
@@ -52,7 +53,7 @@ async function build(today: string) {
     safe(sb.from('glitches').select('closed_at,closed_at_estimated').gte('closed_at', d14).limit(2000), { data: [] }),
     safe(sb.from('guesty_reviews').select('id,listing_id,rating,content,channel,guest_name,created_at').eq('excluded_from_score', false).is('removed_at', null).gte('created_at', d30).order('created_at', { ascending: false }).limit(3000), { data: [] }),
     safe(sb.from('staff').select('name,agency,active'), { data: [] }),
-    safe(sb.from('training_people').select('name,hired_on,birthday,active,photo_path'), { data: [] }),
+    safe(sb.from('training_people').select('name,hired_on,birthday,active,photo_path,about'), { data: [] }),
     safe(sb.from('automation_runs').select('name,ran_at').in('name', ['breezeway-tasks', 'sync-reviews']).eq('ok', true).gte('ran_at', iso(now - 2 * DAY)).order('ran_at', { ascending: false }).limit(40), { data: [] }),
     safe(sb.from('guesty_sync_status').select('entity,last_sync_at').in('entity', ['reservations', 'reviews']), { data: [] }),
     safe(sb.from('conversation_response').select('last_guest_at,last_host_at,last_responder,awaiting').gte('last_guest_at', iso(t0)).limit(3000), { data: [] }),
@@ -146,7 +147,7 @@ async function build(today: string) {
   const bdays = birthdaysSoon(people, today, 6)
   const bdaysMonth = birthdaysMonth(people, today)
   const photoPaths: Record<string, string> = {}
-  for (const p of people) if (p.photo_path && p.active !== false) photoPaths[String(p.name).trim().toLowerCase()] = String(p.photo_path)
+  for (const p of people) if (p.photo_path && p.active !== false && !photoOff(p.about)) photoPaths[String(p.name).trim().toLowerCase()] = String(p.photo_path)
 
   // freshness from the sync logs
   const runs = (runsR.data || []) as any[]

@@ -51,7 +51,7 @@ export type Profile = {
     signals: { tone: 'bad' | 'warn' | 'good' | 'info'; text: string }[]
     reports: { ofTheirCleans: ReportRow[]; theyDid: ReportRow[] }
     docs: { id: string; kind: string; title: string; mime: string | null; size: number | null; shared: boolean; bySelf: boolean; expiresOn: string | null; uploadedBy: string | null; createdAt: string; url: string | null }[]
-    about: { photoUrl: string | null; answers: Record<string, string>; at: string | null }
+    about: { photoUrl: string | null; answers: Record<string, string>; at: string | null; hidden?: boolean; blocked?: boolean; setupAt?: string | null }
     story: { year: number; cleansAll: number; cleansYear: number; tasksAll: number; tasksYear: number; since: string | null; sinceIsHire: boolean; firstTask: string | null } | null
     company: { year: number; stays: number | null; nights: number | null; cleans: number | null; tasks: number | null; reviews: number | null } | null
     history?: import('@/components/TeamScorecards').Card[]
@@ -63,7 +63,7 @@ export type ReportRow = { id: string; at: string; unit: string; name: string; in
 export type Act = (body: Record<string, any>) => Promise<any>
 type TabKey = 'home' | 'training' | 'cleans' | 'schedule' | 'work' | 'inspections' | 'docs' | 'profile' | 'record' | 'score' | 'notices' | 'more'
 
-const APPS: { key: string; label: string; how: { en: string; es: string } }[] = [
+export const APPS: { key: string; label: string; how: { en: string; es: string } }[] = [
   { key: 'homebase', label: 'Homebase', how: { en: 'Your schedule and hours. Clock in when you start, clock out when you finish.', es: 'Tu horario y horas. Marca entrada al empezar y salida al terminar.' } },
   { key: 'breezeway', label: 'Breezeway', how: { en: 'Your tasks: every clean, inspection and job.', es: 'Tus tareas: cada limpieza, inspección y trabajo.' } },
   { key: 'slack', label: 'Slack', how: { en: 'How the team talks. Add your photo, role, email and phone.', es: 'Cómo habla el equipo. Agrega tu foto, puesto, correo y teléfono.' } },
@@ -360,7 +360,7 @@ function TaskList({ title, rows, lang, noDate }: { title: string; rows: Task[]; 
   )
 }
 
-function Inspections({ data, lang, mode }: { data: Profile; lang: Lang; mode: 'self' | 'manager' }) {
+export function Inspections({ data, lang, mode }: { data: Profile; lang: Lang; mode: 'self' | 'manager' }) {
   const t = T[lang]
   const { reports, rows } = data.inspections
   return (
