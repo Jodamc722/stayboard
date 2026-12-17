@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'onboard_invite'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -36,6 +36,7 @@ export type CleanArgs =
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
   | { op: 'bz_task_delete'; tasks: BzCloseItem[] }
   | { op: 'onboard_record_create' } & OcArgs
+  | { op: 'onboard_invite'; code: string; owner: string }
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
  *  Breezeway imports it, no channels, no price, and the calendar is closed from today to blockUntil so nothing can
@@ -603,6 +604,14 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
       if (unit !== 'main' && !/^[a-z0-9]{4,12}$/.test(unit)) return { ok: false, error: "unit must be 'main' or a unit uid" }
       return { ok: true, args: { op, code, listingId, unit, replace: o.replace === true } }
+    }
+    case 'onboard_invite': {
+      // RESEND THE OWNER-PORTAL SIGN-IN (Jon 12-17: "if they haven't joined the Owner portal, let's resend it"). The same
+      // email the desk's Invite button sends, to one owner on one record: owner = 'p' (main owner) or a co-owner id.
+      const code = s(o.code), owner = s(o.owner) || 'p'
+      if (!/^[a-f0-9]{14}$/.test(code)) return { ok: false, error: 'code must be an onboarding code' }
+      if (owner !== 'p' && !/^[a-z0-9]{4,12}$/.test(owner)) return { ok: false, error: "owner must be 'p' or a co-owner id" }
+      return { ok: true, args: { op, code, owner } }
     }
     case 'training_seed':
       // Load the role course (Jon 12-14, card "load the courses as drafts"): the idempotent seedStarter, nothing else.
@@ -1249,4 +1258,16 @@ export function ocSteps(done: string[], today: string): { key: string; status: '
   const out = OC_STEPS.map(k => ({ key: k as string, status: (done.includes(k) ? 'done' : 'todo') as 'todo' | 'doing' | 'done', date: done.includes(k) ? today : '', note: done.includes(k) ? 'Set when the record was made from Guesty' : '' }))
   const next = out.find(x => x.status !== 'done'); if (next) next.status = 'doing'
   return out
+}
+
+/** onboard_invite: refuse a resend to an owner who has already set a password (they sign in, they don't need an
+ *  invite) or one sent less than 12 hours ago (no double emails). `sent` holds ms times, newest last. */
+export const OI_MIN_GAP_MS = 12 * 3600 * 1000
+export function inviteRefusal(acct: { email?: string; auth?: { pass?: unknown; sent?: number[] } } | null, now: number): string | null {
+  if (!acct) return 'no such owner on this record'
+  if (!acct.email) return 'this owner has no email'
+  if (acct.auth?.pass) return 'this owner already signed in to the portal'
+  const last = Math.max(0, ...((acct.auth?.sent || []).filter(n => typeof n === 'number')))
+  if (last && now - last < OI_MIN_GAP_MS) return 'an invite went to this owner less than 12 hours ago'
+  return null
 }

@@ -9,6 +9,7 @@
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 //   guidebook_retag   → lib/guidebook-photo-tags tagPhotos on one book's photos; live replaces sections._photoMeta only (dry: tags, writes nothing)
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
+//   onboard_invite → the owner-portal invite email to one owner on a record (dry: checks only)
 //   onboard_record_create → one owner-onboarding record for units already in Guesty (dry: checks only); invite to DRAFTS only
 //   bz_task_close → finish stale duplicate Breezeway tasks (still open, later task done), comment first; never delete
 //   bz_task_delete → delete them instead, same guard, only on Jon's per-row yes (Jon 12-15); what was deleted is logged
@@ -26,7 +27,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, GL_BLOCKED_BODY, glRulesPrint, glPriceRefusal, glPriceBody, glPricesPrint, glPriceExtras, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, GL_BLOCKED_BODY, glRulesPrint, glPriceRefusal, glPriceBody, glPricesPrint, glPriceExtras, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint, inviteRefusal } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -602,6 +603,21 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch.active === false ? glArchiveBody() : a.patch, ...(a.patch.calendarBlocked ? { endpoint: 'availability-settings' } : {}), via: by } }).catch(() => {})
     const still = now?._id ? glPatchMismatch(a.patch, now) : todo
     return { status: still.length || rulesMoved || pricesMoved ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), ...(rulesMoved ? { warning: 'other calendar rules changed after the default was set; check them in Guesty', rulesBefore, rulesAfter: glRulesPrint(now) } : {}), ...(pricesMoved ? { priceWarning: 'other price fields changed (or could not be read back) after the price write; check them in Guesty', pricesBefore, pricesAfter: now?._id ? glPricesPrint(now) : null } : {}), isListed: now?.isListed ?? null, active: now?.active ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null, calendarDefault: now?.calendarRules?.defaultAvailability ?? null, basePrice: now?.prices?.basePrice ?? null, cleaningFee: now?.prices?.cleaningFee ?? null } }
+  }
+  if (a.op === 'onboard_invite') {
+    const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')
+    const { account, emailMagicLink } = await import('@/lib/owner-onboard-auth')
+    const r: any = await readRecord(a.code)
+    if (!r) return { status: 'failed', result: { error: 'no such onboarding code' } }
+    const acct: any = account(r, a.owner)
+    const why = inviteRefusal(acct, Date.now())
+    if (why) return { status: 'refused', result: { error: why } }
+    if (row.dry) return { status: 'done', result: { dry: true, owner: a.owner, hasEmail: true } }
+    const sent = await emailMagicLink(r, process.env.NEXT_PUBLIC_SITE_URL || 'https://lighthouse-stay.vercel.app', 'invite', a.owner).catch((e: any) => ({ ok: false, error: String(e?.message || e) }))
+    // The token and send time are on the record, so it is saved whether or not the mail went (same as the desk button).
+    await saveRecord(r, by)
+    await logAdmin({ email: String(row.approved_by || ''), area: 'owner-onboarding', action: 'agent-op-invite', target: a.code, detail: { owner: a.owner, ok: sent.ok, via: by } }).catch(() => {})
+    return sent.ok ? { status: 'done', result: { owner: a.owner, sent: true } } : { status: 'failed', result: { error: sent.error || 'send failed' } }
   }
   if (a.op === 'onboard_link_listing') {
     const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')
