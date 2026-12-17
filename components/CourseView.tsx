@@ -252,7 +252,7 @@ function Player({ item, index, total, moduleTitle, data, lang, canAct, act, onCh
 /** v3 Learn (Mia 12-17): what is due this week on top, then the course as module rows with bars; the lessons of a
  * module show when it is opened, finished ones folded. No navy course bar (the tab header has the ring) and no apps
  * grid (Setup and Me have those). `due` comes from the portal so the badge, Home and this list agree. */
-export type DueNotice = { id: string; title: { en: string; es: string | null }; dueOn: string | null }
+export type DueNotice = { id: string; title: { en: string; es: string | null }; dueOn: string | null; items?: { id: string; title: { en: string; es: string | null }; done: boolean }[] }
 export function CourseView({ data, lang, mode, act, onChanged, look = 'classic', due, onNotice }: { data: Profile; lang: Lang; mode: 'self' | 'manager'; act: Act; onChanged: () => void; look?: 'classic' | 'v3'; due?: { training: TrainingRow[]; notices: DueNotice[] }; onNotice?: (id: string) => void }) {
   const t = S[lang]
   const canAct = mode === 'self'
@@ -442,7 +442,7 @@ function V3({ data, lang, canAct, mods, loose, order, nextUp, due, onNotice, onO
           {dueN.map(n => (
             <button key={n.id} type="button" onClick={() => onNotice?.(n.id)} className="w-full text-left flex items-center gap-3 px-4 py-3.5">
               <span className="w-10 h-10 rounded-xl bg-[#F3EADB] text-brand-600 inline-flex items-center justify-center shrink-0"><Bell size={18} /></span>
-              <span className="flex-1 min-w-0"><span className="block text-[15px] font-semibold text-ink leading-snug">{(lang === 'es' && n.title.es) || n.title.en}</span><span className="block text-[13px] text-[#5E6470]">{[w.notice, n.dueOn ? `${w.dueOn} ${dayLong(n.dueOn, lang)}` : ''].filter(Boolean).join(' · ')}</span></span>
+              <span className="flex-1 min-w-0"><span className="block text-[15px] font-semibold text-ink leading-snug">{(lang === 'es' && n.title.es) || n.title.en}</span><span className="block text-[13px] text-[#5E6470]">{[w.notice, (n.items || []).filter(i => !i.done).map(i => (lang === 'es' && i.title.es) || i.title.en).join(', '), n.dueOn ? `${w.dueOn} ${dayLong(n.dueOn, lang)}` : ''].filter(Boolean).join(' · ')}</span></span>
               <span className="shrink-0 rounded-full border-[1.5px] border-brand-600 text-brand-600 text-[13px] font-bold px-3.5 py-1">{w.open}</span>
             </button>
           ))}
