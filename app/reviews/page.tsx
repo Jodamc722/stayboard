@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase-server'
 import { Shell } from '@/components/Shell'
 import { ReviewsPage } from '@/components/ReviewsPage'
+import { BoardKpis } from '@/components/BoardKpis'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,6 +29,7 @@ export default async function ReviewsRoute() {
   // <ReviewsPage> (lean pass).
   return (
     <Shell>
+      <BoardKpis board="reviews" />
       <ReviewsPage />
     </Shell>
   )

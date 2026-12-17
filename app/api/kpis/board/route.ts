@@ -1,0 +1,56 @@
+// GET /api/kpis/board?board=glitches|claims|reviews&range=today|7d|30d|custom&from=YYYY-MM-DD&to=YYYY-MM-DD
+// The KPI strip at the top of Glitches, Claims and Reviews (Jon 2026-12-17). Read-only; gated on the board's own
+// feature at view level. Numbers come from lib/board-kpis-rules (stored data only; null = "Not tracked yet").
+import { NextRequest, NextResponse } from 'next/server'
+import { supabaseAdmin } from '@/lib/supabase-admin'
+import { requireLevel } from '@/lib/access'
+import { pageRows } from '@/lib/db-page'
+import { rangeFor, priorRange, glitchKpis, claimKpis, reviewKpis, type ReviewRow } from '@/lib/board-kpis-rules'
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 30
+const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
+const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+const BOARDS = ['glitches', 'claims', 'reviews'] as const
+
+export async function GET(req: NextRequest) {
+  const q = req.nextUrl.searchParams
+  const board = str(q.get('board')) as (typeof BOARDS)[number]
+  if (BOARDS.indexOf(board) < 0) return NextResponse.json({ ok: false, error: 'unknown board' }, { status: 400 })
+  const gate = await requireLevel(board, 'view'); if (!gate.ok) return gate.res
+  const preset = ['today', '7d', '30d', 'custom'].indexOf(str(q.get('range'))) >= 0 ? str(q.get('range')) : '7d'
+  const range = rangeFor(preset, todayET(), { from: str(q.get('from')), to: str(q.get('to')) })
+  const prior = priorRange(range)
+  // Rows that can touch either period: anything created in the last 400 days or before (closed late) is read by its
+  // own dates; a glitch or claim open for more than 400 days is ignored by the strip.
+  const since = new Date(Math.min(Date.parse(prior.from), Date.now()) - 400 * 864e5).toISOString()
+  try {
+    const db = supabaseAdmin()
+    if (board === 'glitches') {
+      const { rows } = await pageRows<any>((a, b) => db.from('glitches').select('created_at,closed_at,closed_at_estimated,status,refund_approved,refund_approved_at,history').gte('created_at', since).order('created_at').range(a, b), 12)
+      return NextResponse.json({ ok: true, board, range, prior, kpis: glitchKpis(rows, range) })
+    }
+    if (board === 'claims') {
+      const { rows } = await pageRows<any>((a, b) => db.from('claims').select('id,stage,outcome,submitted_on,decided_on,paid_on,amount_paid,amount_sought').is('deleted_at', null).gte('created_at', since).order('created_at').range(a, b), 6)
+      const ids = rows.map(r => r.id)
+      const receipts: Record<string, number> = {}
+      for (let i = 0; i < ids.length; i += 300) {
+        const { data } = await db.from('claim_items').select('claim_id').in('claim_id', ids.slice(i, i + 300)).not('receipt_url', 'is', null)
+        for (const it of (data || []) as any[]) receipts[it.claim_id] = (receipts[it.claim_id] || 0) + 1
+      }
+      return NextResponse.json({ ok: true, board, range, prior, kpis: claimKpis(rows.map(r => ({ ...r, receipts: receipts[r.id] || 0 })), range) })
+    }
+    const sinceRv = new Date(Math.min(Date.parse(prior.from), Date.now() - 31 * 864e5)).toISOString()
+    const { rows } = await pageRows<any>((a, b) => db.from('guesty_reviews').select('rating,has_reply,dismissed,removed_at,excluded_from_score,at:raw->>createdAtGuesty,replies:raw->reviewReplies')
+      .gte('raw->>createdAtGuesty', sinceRv).order('id').range(a, b), 12)
+    const rv: ReviewRow[] = rows.map(r => {
+      const reps = Array.isArray(r.replies) ? r.replies : []
+      const firstAt = reps.map((x: any) => str(x?.replyAt)).filter(Boolean).sort()[0] || null
+      return { rating: typeof r.rating === 'number' ? r.rating : r.rating == null ? null : Number(r.rating), at: str(r.at) || null, replyAt: firstAt, hasReply: !!r.has_reply || reps.length > 0, skip: !!r.removed_at || !!r.dismissed }
+    })
+    return NextResponse.json({ ok: true, board, range, prior, kpis: reviewKpis(rv, range, new Date().toISOString()) })
+  } catch (e: any) {
+    console.error('kpis/board', e)
+    return NextResponse.json({ ok: false, error: 'Could not read the numbers.' }, { status: 500 })
+  }
+}

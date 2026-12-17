@@ -9,6 +9,7 @@ import { BuildingPatterns } from '@/components/BuildingPatterns'
 import { GlitchReport } from '@/components/GlitchReport'
 import { RefreshCw, Search, ExternalLink, FileText, X } from 'lucide-react'
 import { LeanHead, LeanTabs, Pill, Tag, IconBtn, LeanList, LeanRow, LeanEmpty } from '@/components/lean'
+import { BoardKpis } from '@/components/BoardKpis'
 
 type Person = { id: number; name: string; departments: string[] }
 type Glitch = { id: string; unit: string; market: string; building?: string | null; issue: string; rawName: string; status: string; done: boolean; resolvedDate: string | null; scheduledDate: string | null; reportedDate: string | null; ageDays: number | null; running: boolean; unassigned: boolean; assignees: string[]; reportUrl: string | null }
@@ -146,6 +147,7 @@ export default function GlitchesPage() {
       <p className="text-[12px] text-muted px-1 -mt-1.5 mb-2.5">{TAB_QUESTION[tab]}</p>
       </>)}
 
+      {tab === 'board' && <BoardKpis board="glitches" />}
       {tab === 'board' && <GlitchBoard onReports={setTab} />}
       {tab === 'report' && <GlitchReport initialQ={q} />}
       {tab !== 'board' && tab !== 'report' && tab !== 'patterns' && loading && !data && <LeanEmpty>Loading glitches…</LeanEmpty>}
