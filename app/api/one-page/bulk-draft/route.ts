@@ -1,29 +1,47 @@
-// ONE-PAGE DESK BULK BAR: "Ask AI". One sentence ("strip these units Friday, Guillermo") → a DRAFT task
-// (name, department, date, person). Uses the Scheduler's reader (lib/schedule-prompt readIntent, Haiku by
-// default, inside the automatic AI cap; keywords when the AI is off or capped). Creates nothing.
+// ONE-PAGE DESK BULK BAR: "Ask AI". One sentence ("strip the vacant Eden units Friday, Guillermo") → a DRAFT task
+// (name, team, day, person, units). The AI looks at the day first (lib/day-context: stays, owner blocks, tasks
+// already there, who is on shift and how loaded) in ONE Haiku call inside the automatic AI cap; it may only name
+// units and people from that day, and the task guard then judges every unit it picked. Creates nothing.
 import { NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
-import { readIntent } from '@/lib/schedule-prompt'
-import { taskTypeOf, windowFor } from '@/lib/schedule-prompt-rules'
+import { taskTypeOf, windowFor, keywordParse } from '@/lib/schedule-prompt-rules'
 import { ymdET } from '@/lib/multical-data'
+import { dayContext, askDay } from '@/lib/day-context'
+import { draftFromContext } from '@/lib/day-context-rules'
+import { checkTasks } from '@/lib/task-guard'
 
 export const dynamic = 'force-dynamic'
+export const maxDuration = 60
+const MARKETS = ['All', 'Miami', 'Broward', 'North']
 
 export async function POST(req: Request) {
   const gate = await requireLevel('plan', 'edit')
   if (!gate.ok) return gate.res
   const body = await req.json().catch(() => ({} as any))
   const prompt = String(body?.prompt || '').trim().slice(0, 400)
+  const market = MARKETS.includes(body?.market) ? String(body.market) : 'All'
   if (!prompt) return NextResponse.json({ ok: false, error: 'Type what you want done.' }, { status: 400 })
   try {
     const today = ymdET(new Date())
-    const r = await readIntent(prompt, today, [])
+    // The day is read once, for the day the sentence names (keywords, no AI), before the one model call.
+    const guessDay = windowFor(keywordParse(prompt, today).when, today)[0] || today
+    let ctx = await dayContext(market, guessDay)
+    const r = await askDay(prompt, ctx, today)
+    const date = windowFor(r.intent.when, today)[0] || guessDay
+    if (date !== ctx.date) ctx = await dayContext(market, date)
     const tt = taskTypeOf(r.intent.taskType)
     const strip = /\bstrip/i.test(prompt)
     const name = (r.intent.title || (strip ? 'Strip unit' : tt ? tt.title : '') || prompt).slice(0, 120)
     const department = strip ? 'housekeeping' : tt ? tt.department : 'maintenance'
-    const date = windowFor(r.intent.when, today)[0] || today
-    return NextResponse.json({ ok: true, draft: { name, department, date, person: r.intent.assignee || null }, reader: r.reader, note: r.note || null })
+    const picked = draftFromContext(ctx, { units: Array.isArray(r.raw?.units) && r.raw.units.length ? r.raw.units : r.intent.units, person: r.intent.assignee })
+    const v = picked.unitIds.length ? await checkTasks(picked.unitIds.map(listingId => ({ listingId, name, date }))) : []
+    const notes = [r.note, picked.personNote, picked.unknownUnits.length ? 'Not in this market that day: ' + picked.unknownUnits.slice(0, 5).join(', ') + '.' : null].filter(Boolean)
+    return NextResponse.json({
+      ok: true, reader: r.reader,
+      draft: { name, department, date, person: picked.person, unitIds: picked.unitIds, reason: typeof r.raw?.reason === 'string' ? r.raw.reason.slice(0, 200) : null },
+      verdicts: picked.unitIds.map((id, i) => ({ id, level: v[i].level, reason: v[i].reason })),
+      note: notes.join(' ') || null,
+    })
   } catch (e: any) {
     console.error('one-page bulk-draft', e)
     return NextResponse.json({ ok: false, error: 'Could not read that. Try a preset.' }, { status: 500 })

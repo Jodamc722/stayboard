@@ -66,10 +66,17 @@ export function OnePageBulk({ market }: { market: string }) {
   const askAi = async () => {
     setBusy('ai'); setErr(''); setAiNote('')
     try {
-      const b = await j('/api/one-page/bulk-draft', { method: 'POST', body: JSON.stringify({ prompt: ai }) })
-      const who = b.draft.person ? people.find(p => p.name.toLowerCase().includes(String(b.draft.person).toLowerCase())) : null
+      const b = await j('/api/one-page/bulk-draft', { method: 'POST', body: JSON.stringify({ prompt: ai, market }) })
+      const who = b.draft.person ? people.find(p => p.name.toLowerCase() === String(b.draft.person).toLowerCase()) || people.find(p => p.name.toLowerCase().startsWith(String(b.draft.person).toLowerCase().split(/\s+/)[0])) : null
       startTask({ name: b.draft.name, department: b.draft.department, date: b.draft.date, assigneeId: who ? who.id : null })
-      setAiNote(b.note || (b.draft.person && !who ? 'Could not match "' + b.draft.person + '" to a person.' : 'Draft only: check it, then press Check.'))
+      // The AI picked units from the day: tick them (blocked ones stay unticked), and show the guard's verdicts.
+      const ids: string[] = Array.isArray(b.draft.unitIds) ? b.draft.unitIds : []
+      if (ids.length) {
+        const v: Verdict[] = b.verdicts || []
+        setSel(() => { const n: Record<string, boolean> = {}; for (const id of ids) if (!v.some(x => x.id === id && x.level === 'block')) n[id] = true; return n })
+        setChecks(v.length ? v : null); setPick('')
+      }
+      setAiNote([b.draft.reason, b.note, b.draft.person && !who ? 'Could not match "' + b.draft.person + '" to a Breezeway person.' : '', 'Draft only: check it, then Confirm.'].filter(Boolean).join(' '))
     } catch (e: any) { setErr(e.message) }
     setBusy('')
   }
@@ -121,7 +128,8 @@ export function OnePageBulk({ market }: { market: string }) {
         {mode === 'unit'
           ? <input value={pick} onChange={e => setPick(e.target.value)} placeholder="Type a unit" className="h-8 w-44 rounded-lg border border-line px-2.5 text-[12.5px]" />
           : <select value={pick} onChange={e => setPick(e.target.value)} className="h-8 rounded-lg border border-line px-2 text-[12.5px]"><option value="">{mode === 'people' ? 'Anyone working today' : 'Every building'}</option>{options.map(o => <option key={o} value={o}>{o}</option>)}</select>}
-        <button onClick={() => setSel(s => { const n = { ...s }; for (const u of shown) { if (allOn) delete n[u.id]; else n[u.id] = true } return n })} className="ml-auto text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }} disabled={!shown.length}>{allOn ? 'Clear these' : 'Select all ' + shown.length}</button>
+        <button onClick={() => { setPanel('ai'); setErr('') }} className="ml-auto inline-flex items-center gap-1 text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }} title="Say what you want; the AI looks at the day and picks the units"><Sparkles size={13} />Ask AI</button>
+        <button onClick={() => setSel(s => { const n = { ...s }; for (const u of shown) { if (allOn) delete n[u.id]; else n[u.id] = true } return n })} className="ml-3 text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }} disabled={!shown.length}>{allOn ? 'Clear these' : 'Select all ' + shown.length}</button>
       </div>
       <div className="max-h-[360px] overflow-auto px-2 py-2">
         {units === null ? <p className="px-2 py-3 text-[12.5px] text-slate-500"><Loader2 size={13} className="mr-1 inline animate-spin" />Loading units…</p>
@@ -145,7 +153,7 @@ export function OnePageBulk({ market }: { market: string }) {
       {done ? <p className="border-t border-line px-4 py-2 text-[12.5px] text-ink flex items-center gap-3">{done.text}{done.runId ? <button onClick={undo} disabled={!!busy} className="inline-flex items-center gap-1 font-semibold hover:underline" style={{ color: NAVY }}><Undo2 size={13} />Undo</button> : null}</p> : null}
 
       {/* ONE FLOW (Mia 2026-12-17): the navy bar, presets first; a preset opens the form row under it; one Confirm. */}
-      {chosen.length > 0 ? (
+      {chosen.length > 0 || panel === 'ai' ? (
         <div className="sticky bottom-3 z-20 mx-3 mb-3 overflow-hidden rounded-xl border border-line bg-white shadow-lg">
           <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 text-white" style={{ background: NAVY }}>
             <span className="mr-2 text-[13px] font-semibold">{chosen.length} unit{chosen.length === 1 ? '' : 's'} selected</span>

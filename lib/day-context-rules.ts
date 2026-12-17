@@ -1,0 +1,64 @@
+// THE DAY PICTURE FOR ASK AI (Jon 2026-12-17: "the agent is looking at the day"). Pure: what each unit and person
+// looks like on one day in one market, a short text version for ONE Haiku call, and the checks that keep the AI's
+// draft inside that picture (units and people it names must exist in it). The task guard still has the final say.
+
+export type CtxUnit = { id: string; unit: string; building: string; arriving: boolean; departing: boolean; inHouse: boolean; ownerBlock: boolean; tasks: string[] }
+export type CtxPerson = { name: string; onShift: boolean; loadPct: number; freeMin: number; cleans: number }
+export type DayContext = { date: string; market: string; units: CtxUnit[]; people: CtxPerson[] }
+
+type Stay = { listingId: string; ci: string; co: string }
+type Block = { listingId: string; from: string; to: string; kind: string }
+
+/** One unit's state on `date`: a stay holds nights ci..co-1; checkout day is departing, not in house. */
+export function unitDay(id: string, date: string, stays: Stay[], blocks: Block[]) {
+  let arriving = false, departing = false, inHouse = false, ownerBlock = false
+  for (const s of stays) {
+    if (s.listingId !== id) continue
+    if (s.ci === date) arriving = true
+    if (s.co === date) departing = true
+    if (s.ci < date && s.co > date) inHouse = true
+  }
+  for (const b of blocks) if (b.listingId === id && b.kind === 'owner' && b.from <= date && b.to >= date) ownerBlock = true
+  return { arriving, departing, inHouse, ownerBlock }
+}
+
+const stateWord = (u: CtxUnit) => [u.inHouse ? 'guest in house' : '', u.ownerBlock ? 'owner block' : '', u.departing ? 'checkout' : '', u.arriving ? 'arrival' : '',
+  !u.inHouse && !u.ownerBlock && !u.departing && !u.arriving ? 'vacant' : ''].filter(Boolean).join('+')
+
+/** The day as short lines for the model: one line per unit, one per person. Capped so one call stays small. */
+export function contextText(c: DayContext, maxUnits = 160): string {
+  const lines = [`Day ${c.date}, market ${c.market}. Units (name | state | tasks already that day):`]
+  for (const u of c.units.slice(0, maxUnits)) lines.push(`- ${u.unit} | ${stateWord(u)}${u.tasks.length ? ' | ' + u.tasks.slice(0, 3).join('; ') : ''}`)
+  if (c.units.length > maxUnits) lines.push(`(+${c.units.length - maxUnits} more units not listed)`)
+  lines.push('People (name | on shift | load):')
+  for (const p of c.people.slice(0, 40)) lines.push(`- ${p.name} | ${p.onShift ? 'on shift' : 'off'} | ${p.loadPct}% loaded, ${Math.max(0, Math.round(p.freeMin / 60 * 10) / 10)}h free, ${p.cleans} cleans`)
+  return lines.join('\n')
+}
+
+/** The rules the model is given on top of the day. */
+export const CONTEXT_RULES = [
+  'Use ONLY the units and people in the day below. Never name a unit or person that is not listed.',
+  'Work that needs an empty unit (strip, deep clean, HK audit, preventive maintenance) goes on vacant units or after checkout; never on "guest in house" or "owner block".',
+  'A stayover clean only on "guest in house". A departure clean only on "checkout".',
+  'When the person is not named, prefer someone on shift with the most hours free.',
+  'Add "units": the unit names you pick (exactly as listed), and "reason": one short sentence.',
+].join('\n')
+
+/** Keep the AI's draft inside the day: unit names must match a listed unit, the person must be listed (on shift first). */
+export function draftFromContext(c: DayContext, raw: { units?: unknown; person?: unknown }): { unitIds: string[]; unknownUnits: string[]; person: string | null; personNote: string | null } {
+  const want = Array.isArray(raw.units) ? raw.units.map(x => String(x || '').trim()).filter(Boolean).slice(0, 60) : []
+  const unitIds: string[] = [], unknownUnits: string[] = []
+  for (const w of want) {
+    const lw = w.toLowerCase()
+    const hit = c.units.find(u => u.unit.toLowerCase() === lw) || c.units.find(u => u.unit.toLowerCase().endsWith(' ' + lw))
+    if (hit) { if (!unitIds.includes(hit.id)) unitIds.push(hit.id) } else unknownUnits.push(w)
+  }
+  const pn = String(raw.person || '').trim().toLowerCase()
+  let person: string | null = null, personNote: string | null = null
+  if (pn) {
+    const p = c.people.find(x => x.name.toLowerCase() === pn) || c.people.find(x => x.name.toLowerCase().startsWith(pn) || x.name.toLowerCase().split(/\s+/)[0] === pn.split(/\s+/)[0])
+    if (p) { person = p.name; if (!p.onShift) personNote = p.name + ' is not on shift that day.' }
+    else personNote = 'Nobody called "' + String(raw.person) + '" works in this market that day.'
+  }
+  return { unitIds, unknownUnits, person, personNote }
+}
