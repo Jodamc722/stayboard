@@ -1,0 +1,118 @@
+// BOARD KPI STRIPS (Jon 2026-12-17: "KPIs on each of the important boards ... glitches open, closed in the last seven
+// days, average time for it to be closed, refund given ... claims open, closed, paid out ... select range").
+// Pure: rows in, numbers out. Every number is computed from stored data; a number the data can't support is null and
+// the strip shows "Not tracked yet" (spec rule: never fake a number). Each range figure has the prior period of equal
+// length beside it. Snapshot figures (open now, waiting now) have no prior.
+// Pillar: Absolute clarity.
+
+export type Range = { from: string; to: string } // ISO instants, [from, to)
+export type Kpi = { key: string; label: string; value: number | null; prior?: number | null; unit?: 'count' | 'hours' | 'usd' | 'pct' | 'stars'; sub?: string; alert?: boolean; note?: string }
+
+const t = (v: any): number => { const n = Date.parse(String(v || '')); return Number.isFinite(n) ? n : NaN }
+const inR = (v: any, r: Range) => { const n = t(v); return Number.isFinite(n) && n >= t(r.from) && n < t(r.to) }
+const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null)
+const r1 = (n: number | null) => (n == null ? null : Math.round(n * 10) / 10)
+const hrs = (a: any, b: any) => (t(b) - t(a)) / 3600e3
+
+/** The prior period: the same length, ending where this one starts. */
+export function priorRange(r: Range): Range {
+  const len = t(r.to) - t(r.from)
+  return { from: new Date(t(r.from) - len).toISOString(), to: r.from }
+}
+
+/** A preset or custom range, in Eastern days. `today` is the Eastern YYYY-MM-DD; days counts back including today. */
+export function rangeFor(preset: string, today: string, custom?: { from?: string; to?: string }): Range {
+  const day = (ymd: string) => new Date(ymd + 'T05:00:00Z') // midnight Eastern (EST); one hour off in summer is fine for a strip
+  const plus = (ymd: string, n: number) => new Date(Date.parse(ymd + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10)
+  const ymd = /^\d{4}-\d{2}-\d{2}$/
+  if (preset === 'custom' && custom && ymd.test(custom.from || '') && ymd.test(custom.to || '') && (custom.from as string) <= (custom.to as string))
+    return { from: day(custom.from as string).toISOString(), to: day(plus(custom.to as string, 1)).toISOString() }
+  const days = preset === 'today' ? 1 : preset === '30d' ? 30 : 7
+  return { from: day(plus(today, 1 - days)).toISOString(), to: day(plus(today, 1)).toISOString() }
+}
+
+type Hist = { at?: string; action?: string; to?: string }
+const hist = (h: any): Hist[] => (Array.isArray(h) ? h : [])
+
+export type GlitchRow = { created_at: string; closed_at?: string | null; closed_at_estimated?: boolean | null; status?: string | null; refund_approved?: number | null; refund_approved_at?: string | null; history?: any }
+
+function glitchPeriod(rows: GlitchRow[], r: Range) {
+  const opened = rows.filter(g => inR(g.created_at, r)).length
+  const closedRows = rows.filter(g => g.status === 'closed' && inR(g.closed_at, r))
+  const closeHrs = closedRows.filter(g => !g.closed_at_estimated).map(g => hrs(g.created_at, g.closed_at)).filter(h => h >= 0)
+  const taskHrs: number[] = []
+  let reopened = 0
+  for (const g of rows) {
+    const h = hist(g.history)
+    if (inR(g.created_at, r)) { const p = h.find(x => x.action === 'pushed_to_breezeway'); if (p && p.at) { const v = hrs(g.created_at, p.at); if (v >= 0) taskHrs.push(v) } }
+    let wasClosed = false
+    for (const x of h) {
+      if (x.action !== 'moved') continue
+      if (wasClosed && x.to && x.to !== 'closed' && inR(x.at, r)) reopened++
+      wasClosed = x.to === 'closed'
+    }
+  }
+  const refunds = rows.filter(g => Number(g.refund_approved) > 0 && inR(g.refund_approved_at, r))
+  return { opened, closed: closedRows.length, closeHrs: r1(mean(closeHrs)), taskHrs: r1(mean(taskHrs)), reopened, refundN: refunds.length, refundUsd: Math.round(refunds.reduce((a, g) => a + Number(g.refund_approved), 0)) }
+}
+
+export function glitchKpis(rows: GlitchRow[], r: Range): Kpi[] {
+  const a = glitchPeriod(rows, r), b = glitchPeriod(rows, priorRange(r))
+  const pct = a.opened ? Math.round((a.closed / a.opened) * 100) : null
+  return [
+    { key: 'opened', label: 'Opened', value: a.opened, prior: b.opened, unit: 'count' },
+    { key: 'closed', label: 'Closed', value: a.closed, prior: b.closed, unit: 'count', sub: pct == null ? undefined : pct + '% of opened' },
+    { key: 'closeHrs', label: 'Avg time to close', value: a.closeHrs, prior: b.closeHrs, unit: 'hours' },
+    { key: 'taskHrs', label: 'Avg time to task', sub: 'Breezeway task opened', value: a.taskHrs, prior: b.taskHrs, unit: 'hours' },
+    { key: 'refunds', label: 'Refunds given', value: a.refundUsd, prior: b.refundUsd, unit: 'usd', sub: a.refundN + (a.refundN === 1 ? ' refund' : ' refunds') },
+    { key: 'reopened', label: 'Reopened', value: a.reopened, prior: b.reopened, unit: 'count' },
+  ]
+}
+
+export type ClaimRow = { stage: string; outcome?: string | null; submitted_on?: string | null; decided_on?: string | null; paid_on?: string | null; amount_paid?: number | null; amount_sought?: number | null; receipts?: number }
+
+function claimPeriod(rows: ClaimRow[], r: Range) {
+  const filed = rows.filter(c => inR(c.submitted_on, r)).length
+  const decided = rows.filter(c => inR(c.decided_on, r))
+  const won = decided.filter(c => c.outcome === 'won' || c.outcome === 'partial').length
+  const lost = decided.filter(c => c.outcome === 'denied').length
+  const paid = rows.filter(c => inR(c.paid_on, r) && Number(c.amount_paid) > 0)
+  return { filed, closed: decided.length, won, lost, paidN: paid.length, paidUsd: Math.round(paid.reduce((a, c) => a + Number(c.amount_paid), 0)) }
+}
+
+export function claimKpis(rows: ClaimRow[], r: Range): Kpi[] {
+  const a = claimPeriod(rows, r), b = claimPeriod(rows, priorRange(r))
+  const open = rows.filter(c => c.stage !== 'closed' && c.stage !== 'decided' && c.stage !== 'settle')
+  const waiting = rows.filter(c => (c.outcome === 'won' || c.outcome === 'partial') && !c.paid_on)
+  const noReceipt = open.filter(c => !c.receipts).length
+  return [
+    { key: 'open', label: 'Open now', value: open.length, unit: 'count' },
+    { key: 'filed', label: 'Filed', value: a.filed, prior: b.filed, unit: 'count' },
+    { key: 'closed', label: 'Decided', value: a.closed, prior: b.closed, unit: 'count', sub: `${a.won} won · ${a.lost} lost` },
+    { key: 'paid', label: 'Paid out', value: a.paidUsd, prior: b.paidUsd, unit: 'usd', sub: a.paidN + (a.paidN === 1 ? ' claim' : ' claims') },
+    { key: 'waiting', label: 'Waiting to be paid', value: Math.round(waiting.reduce((s, c) => s + Number(c.amount_sought || 0), 0)), unit: 'usd', sub: waiting.length + (waiting.length === 1 ? ' claim' : ' claims') },
+    { key: 'receipt', label: 'Missing receipt', value: noReceipt, unit: 'count', alert: noReceipt > 0, sub: 'open claims' },
+  ]
+}
+
+export type ReviewRow = { rating: number | null; at: string | null; replyAt: string | null; hasReply: boolean; skip: boolean }
+
+function reviewPeriod(rows: ReviewRow[], r: Range) {
+  const inside = rows.filter(x => !x.skip && inR(x.at, r))
+  const rated = inside.filter(x => typeof x.rating === 'number')
+  const replyHrs = inside.filter(x => x.replyAt).map(x => hrs(x.at, x.replyAt)).filter(h => h >= 0)
+  return { n: inside.length, avg: rated.length ? Math.round((rated.reduce((a, x) => a + (x.rating as number), 0) / rated.length) * 100) / 100 : null, under4: rated.filter(x => (x.rating as number) < 4).length, replyHrs: r1(mean(replyHrs)) }
+}
+
+export function reviewKpis(rows: ReviewRow[], r: Range, now: string): Kpi[] {
+  const a = reviewPeriod(rows, r), b = reviewPeriod(rows, priorRange(r))
+  const cutoff = t(now) - 30 * 864e5
+  const waiting = rows.filter(x => !x.skip && !x.hasReply && t(x.at) >= cutoff).length
+  return [
+    { key: 'new', label: 'New reviews', value: a.n, prior: b.n, unit: 'count' },
+    { key: 'avg', label: 'Average rating', value: a.avg, prior: b.avg, unit: 'stars' },
+    { key: 'under4', label: 'Under 4 stars', value: a.under4, prior: b.under4, unit: 'count' },
+    { key: 'replyHrs', label: 'Avg time to respond', value: a.replyHrs, prior: b.replyHrs, unit: 'hours' },
+    { key: 'waiting', label: 'Waiting on a reply', value: waiting, unit: 'count', sub: 'last 30 days' },
+  ]
+}
