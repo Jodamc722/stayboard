@@ -106,13 +106,6 @@ const shortTeamName = (n: string) => { const p = String(n || '').trim().split(/\
 const statusChip = (v: string) => { const s = String(v || '').toLowerCase(); if (/req\s*off/.test(s)) return 'bg-rose-100 text-rose-700'; if (/on\s*call/.test(s)) return 'bg-yellow-100 text-yellow-800'; if (/off/.test(s)) return 'bg-neutral-100 text-neutral-500'; if (/work/.test(s)) return 'bg-green-100 text-green-700'; return 'bg-white text-neutral-500' }
 const sunOf = (s: string) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() - d.getDay()); return d.toISOString().slice(0, 10) }
 const ET_HOUR_FMT = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', hour12: false }) // hoisted: constructing per row was expensive
-const _hubColorCache = new Map<string, string>()
-const HUB_COLOR = (hub: string) => {
-  const _c = _hubColorCache.get(hub); if (_c) return _c
-  let h = 0; for (let i = 0; i < hub.length; i++) h = (h * 31 + hub.charCodeAt(i)) >>> 0
-  const palette = ['bg-slate-100 text-slate-600', 'bg-sky-50 text-sky-700', 'bg-emerald-50 text-emerald-700', 'bg-amber-50 text-amber-700', 'bg-violet-50 text-violet-700', 'bg-rose-50 text-rose-600', 'bg-teal-50 text-teal-700', 'bg-indigo-50 text-indigo-700']
-  const _cls = palette[h % palette.length]; _hubColorCache.set(hub, _cls); return _cls
-}
 /** 3.25 → "3h 15m". */
 function fmtH(h: number): string { return fmtMins(Math.round(h * 60)) }
 function fmtMins(m: number): string { const h = Math.floor(m / 60); const mm = m % 60; return h > 0 ? h + 'h' + (mm ? ' ' + mm + 'm' : '') : mm + 'm' }
@@ -923,6 +916,12 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
     finally { setWeekBusy(b => { const n = { ...b }; delete n[k]; return n }) }
   }
 
+  // On a phone the week stacks one day under another: open on today, not three past days up (Mia).
+  useEffect(() => {
+    if (view === 'day' || !data || typeof window === 'undefined' || window.innerWidth >= 640) return
+    const el = document.getElementById('sched-week-today'); if (el) el.scrollIntoView({ block: 'start' })
+  }, [view, data?.weekStart])
+
   const sheetQuery = () => new URLSearchParams({ date: (view === 'day' ? date : (data?.weekStart || date)) || '', market: sheetMkt }).toString()
 
   async function downloadSheet() {
@@ -1528,8 +1527,8 @@ async function pushBlocks() {
             const total = visibleMarkets.reduce((s, m) => s + (day.markets[m]?.length || 0), 0)
             const isToday = day.date === data.today
             return (
-              <div key={day.date} className={`rounded-xl border bg-white overflow-hidden ${isToday ? 'border-brand-300 ring-1 ring-brand-200' : 'border-line'}`}>
-                <button onClick={() => { setView('day'); load('day', day.date) }} className={`w-full text-left px-2.5 py-1.5 border-b hover:bg-app/50 ${isToday ? 'bg-brand-50 border-brand-200' : 'bg-app/50 border-line'}`}>
+              <div key={day.date} id={isToday ? 'sched-week-today' : undefined} className={`rounded-xl border bg-white overflow-hidden scroll-mt-20 ${isToday ? 'border-[#0A175F] ring-1 ring-[#0A175F]' : 'border-line'}`}>
+                <button onClick={() => { setView('day'); load('day', day.date) }} className={`w-full text-left px-2.5 py-1.5 border-b hover:bg-app/50 ${isToday ? 'bg-[#F3EADB] border-[#E6D9C3]' : 'bg-app/50 border-line'}`}>
                   <div className="text-[11px] font-bold text-ink">{day.dow} <span className="text-muted font-medium">{fmtDate(day.date)}</span></div>
                   <div className="text-[10px] text-muted">{total} clean{total === 1 ? '' : 's'}{(() => { const v = visibleMarkets.reduce((s, m) => s + (day.markets[m] || []).filter(c => !c.movedTo && !c.vendor).reduce((a, c) => a + (c.cleaningFee || 0), 0), 0); return v > 0 ? <span className="text-emerald-700 font-semibold"> · ${Math.round(v).toLocaleString()}</span> : null })()}</div>
                 </button>
@@ -1537,7 +1536,8 @@ async function pushBlocks() {
                   {visibleMarkets.map(m => (day.markets[m] || []).map(c => (
                     <div key={keyOf(c)} className={`rounded border px-1.5 py-1 ${c.sameDayTurn ? 'border-rose-200 bg-rose-50/40' : 'border-line'}`}>
                       <div className="text-[11px] font-semibold text-ink truncate">{c.unit}</div>
-                      <div className="text-[9px] text-muted flex items-center gap-1"><span className={`px-1 rounded ${HUB_COLOR(c.hub)}`}>{c.hub}</span>{c.doorCode && <span className="font-mono">{c.doorCode}</span>}</div>
+                      {/* No building tag here (Mia, 2026-12-17): it repeated the first word of the unit name. */}
+                      {c.doorCode && <div className="text-[9px] text-slate-600 font-mono">{c.doorCode}</div>}
                       <WeekAssign clean={c} today={data.today} people={people} onShift={weekShift(day.date, String(c.market))} hours={weekHours(day)} busy={!!weekBusy[keyOf(c)]} canAssign={!!data.breezeway && !embedded && day.date >= data.today && c.taskStatus !== 'completed'} onPick={p => weekAssign(c, p)} />
                     </div>
                   )))}
