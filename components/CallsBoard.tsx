@@ -15,6 +15,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Loader2, Phone } from 'lucide-react'
 import { BoardKpis } from '@/components/BoardKpis'
+import { unitLabel } from '@/lib/segments'
 import { welcomeNext, postNext } from '@/lib/calls-next'
 import { useCachedFetch } from '@/lib/swr'
 import { useAccess } from '@/lib/useAccess'
@@ -33,14 +34,15 @@ export type BoardPost = {
 
 const LABEL = 'text-[11px] font-semibold uppercase tracking-[0.14em] text-muted'
 const CALL = 'inline-flex items-center justify-center gap-1.5 min-h-[36px] px-4 rounded-full bg-brand-800 text-white text-[12.5px] font-semibold hover:bg-brand-700'
-const SELECT = 'min-h-[36px] rounded-full border border-line bg-white px-3 text-[12.5px] font-semibold text-ink'
+const SELECT = 'min-h-[36px] w-[10.5rem] shrink-0 rounded-full border border-line bg-white px-3 text-[12.5px] font-semibold text-ink'
 const CHIP = 'px-3 py-1 rounded-full text-[12.5px] font-semibold border'
 const tel = (p: string) => 'tel:' + String(p || '').replace(/[^+\d]/g, '')
 const ymdET = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
 const short = (ymd: string) => { const t = Date.parse(String(ymd).slice(0, 10) + 'T12:00:00Z'); return Number.isFinite(t) ? new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '' }
 const clock = (iso: string) => { try { return new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) } catch { return '' } }
 const ago = (iso: string, now: number) => { const m = Math.max(0, Math.round((now - Date.parse(iso)) / 60000)); return m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago' }
-const unitOf = (building: string, listing: string) => listing && building && !listing.toLowerCase().startsWith(building.toLowerCase()) ? building + ' ' + listing : listing || building
+// Building first, as people read it ("17 West 409"), through the shared label helper (lib/segments unitLabel).
+const unitOf = (building: string, listing: string) => unitLabel(listing && building && !listing.toLowerCase().startsWith(building.toLowerCase()) ? building + ' ' + listing : listing || building, building)
 
 type Kind = 'missed' | 'welcome' | 'post'
 type Card = { key: string; kind: Kind; lane: 'call' | 'follow' | 'done'; sort: number; who: string; context: string; due: string; late?: boolean; open?: string; phone: string; id: string; red?: boolean; outcome?: string; href?: string }
@@ -86,14 +88,14 @@ function CallCard({ c, canLog, onLogged }: { c: Card; canLog: boolean; onLogged:
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <h4 className="text-[14.5px] font-semibold text-brand-800 truncate">{c.who}</h4>
-          <p className="text-[12.5px] text-muted truncate">{c.context}</p>
+          <p className="text-[12.5px] text-muted leading-snug">{c.context}</p>
         </div>
         {c.red ? <span className="shrink-0 rounded-full bg-rose-700 px-2 py-0.5 text-[11.5px] font-semibold text-white">Missed call</span> : chip}
       </div>
       {c.lane !== 'done' ? <p className={'mt-1.5 text-[12.5px] font-semibold ' + (c.red ? 'text-rose-700' : 'text-brand-800')}>{c.due}{c.late ? <span className="font-bold"> · late</span> : null}</p> : <p className="mt-1.5 text-[12.5px] text-ink">{c.due}</p>}
       {c.open && c.lane !== 'done' ? <p className="mt-2 rounded-lg bg-app px-3 py-2 text-[12.5px] text-ink">{c.open}</p> : null}
       {c.lane !== 'done' ? (
-        <div className="mt-2.5 flex items-center gap-2 flex-wrap">
+        <div className="mt-2.5 flex items-center gap-2">
           {c.phone ? <a href={tel(c.phone)} className={CALL}><Phone size={13} /> Call</a> : <span className="text-[12px] text-muted">No phone on the booking</span>}
           {c.kind !== 'missed' && canLog ? <LogOutcome c={c} onDone={onLogged} /> : null}
           {c.kind === 'missed' && c.href ? <Link href={c.href} prefetch={false} className="text-[12.5px] font-semibold text-brand-800 underline underline-offset-2">Open the thread</Link> : null}
@@ -176,14 +178,24 @@ export function CallsBoard({ rows: rows0, outRows, today }: { rows: BoardWelcome
   return (
     <div>
       <BoardKpis board="calls" band={{ eyebrow: 'Guests', title: 'Calls' }} />
-      <div className="flex items-center gap-1.5 flex-wrap mb-3" role="group" aria-label="Show">
+      <div className="flex items-center gap-2 mb-3">
+      <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap min-w-0 flex-1 -mx-1 px-1" role="group" aria-label="Show">
         {([['all', 'All', cards.filter(c => c.lane !== 'done').length], ['missed', 'Missed calls', n('missed')], ['welcome', 'Welcome', n('welcome')], ['post', 'After stay', n('post')]] as const).map(([k, l, c]) => (
           <button key={k} onClick={() => setFilter(k)} aria-pressed={filter === k} className={CHIP + ' ' + (filter === k ? 'bg-brand-800 border-brand-800 text-white' : 'bg-white border-line text-ink hover:border-ink/40')}>{l} {c}</button>
         ))}
-        <span className="ml-auto flex items-center gap-3 text-[12.5px]">
+      </div>
+        <span className="ml-auto hidden sm:flex items-center gap-3 text-[12.5px] shrink-0">
           <Link href="/welcome-calls?tab=checks" prefetch={false} className="font-semibold text-brand-800 underline underline-offset-2">ID &amp; deposits</Link>
           <button onClick={() => router.push('/welcome-calls?view=classic')} className="font-semibold text-brand-800 underline underline-offset-2">Classic desk (scripts, scoreboard)</button>
         </span>
+        {/* PHONE: the two links fold into More (Mia 12-17), so the chips stay on one line. */}
+        <details className="sm:hidden relative shrink-0">
+          <summary className={CHIP + ' list-none cursor-pointer bg-white border-line text-ink'}>More</summary>
+          <div className="absolute right-0 mt-1 z-20 rounded-xl border border-line bg-white shadow-lg p-1 flex flex-col text-[13px] min-w-[13rem]">
+            <Link href="/welcome-calls?tab=checks" prefetch={false} className="px-3 py-2 rounded-lg hover:bg-app font-semibold text-brand-800">ID &amp; deposits</Link>
+            <button onClick={() => router.push('/welcome-calls?view=classic')} className="text-left px-3 py-2 rounded-lg hover:bg-app font-semibold text-brand-800">Classic desk (scripts, scoreboard)</button>
+          </div>
+        </details>
       </div>
       <div className="grid gap-3 lg:grid-cols-3 items-start">
         <Lane title="To call" items={lane('call').length}>
@@ -200,7 +212,6 @@ export function CallsBoard({ rows: rows0, outRows, today }: { rows: BoardWelcome
           {showDone ? done.map(c => <CallCard key={c.key} c={c} canLog={false} onLogged={() => {}} />) : null}
         </Lane>
       </div>
-      <p className="mt-3 text-[12px] text-muted">Red only for a missed call nobody has called back. A missed call leaves this list once Talkroute logs the call back.</p>
     </div>
   )
 }

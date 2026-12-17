@@ -24,6 +24,7 @@ import { Shell } from '@/components/Shell'
 import { RefreshCw, Search, ExternalLink, Plus, X, Camera, Ban, CheckSquare, Square, Link2, Slack, Settings2, Phone, Mail, Truck, Check, Trash2, Gift, PackageCheck, DollarSign, Send, ClipboardList, ImagePlus, RotateCcw } from 'lucide-react'
 import { QUOTE_CHASE_DAYS, QUOTE_EXPIRE_DAYS, SHIPPED_CLOSE_DAYS, isValuable, holdDaysLeft, trackingSentAt, inHandAt, payBlockedReason, stepOf, LF_STEPS, type LfStep } from '@/lib/lost-found-rules'
 import { BoardKpis } from '@/components/BoardKpis'
+import { unitLabel } from '@/lib/segments'
 import { LeanTabs, Pill, Tag, LeanList, LeanRow, LeanSection, LeanEmpty, Tip, type Tone } from '@/components/lean'
 import { ShipToEditor, ShipEstimate } from '@/components/LostFoundShip'
 import { useAccess } from '@/lib/useAccess'
@@ -60,16 +61,16 @@ type GroupKey = 'ship' | 'you' | 'decide' | 'guest' | 'shipped' | 'closed'
 const STAGE: Record<StageKey, { label: string; tone: Tone; group: GroupKey; next: string }> = {
   paid_no_task:     { label: 'Paid · no delivery task', tone: 'rose', group: 'ship', next: 'The guest paid, but the delivery task was not created. Create it so the team ships it.' },
   task_cancelled:   { label: 'Paid · task cancelled', tone: 'rose', group: 'ship', next: 'The guest paid, but the delivery task was cancelled in Breezeway. Create a new one so the team ships it.' },
-  quote_expired:    { label: 'Quote expired', tone: 'amber', group: 'you', next: 'The guest was asked to pay ' + QUOTE_EXPIRE_DAYS + ' or more days ago and has not. Close it — or mark it paid if the money did come in. Nothing is sent to the guest.' },
-  hold_decision:    { label: 'Hold ended · decide', tone: 'amber', group: 'decide', next: 'The 30-day hold has ended. Valuables are never discarded automatically — decide: keep holding, donate or discard.' },
-  sent_tell:        { label: 'Shipped · send tracking', tone: 'amber', group: 'you', next: 'It shipped and the tracking number is in. Send it to the guest.' },
+  quote_expired:    { label: 'Quote expired', tone: 'brand', group: 'you', next: 'The guest was asked to pay ' + QUOTE_EXPIRE_DAYS + ' or more days ago and has not. Close it — or mark it paid if the money did come in. Nothing is sent to the guest.' },
+  hold_decision:    { label: 'Hold ended · decide', tone: 'brand', group: 'decide', next: 'The 30-day hold has ended. Valuables are never discarded automatically — decide: keep holding, donate or discard.' },
+  sent_tell:        { label: 'Shipped · send tracking', tone: 'brand', group: 'you', next: 'It shipped and the tracking number is in. Send it to the guest.' },
   paid_waiting:     { label: 'Paid · not shipped', tone: 'rose', group: 'ship', next: 'The guest paid and is waiting. The team ships it on delivery day — add the tracking number when it goes out.' },
-  sent_no_tracking: { label: 'Shipped · no tracking', tone: 'amber', group: 'you', next: 'It has shipped. Add the tracking number so there is a record for the guest.' },
-  sent:             { label: 'Shipped', tone: 'emerald', group: 'shipped', next: 'Shipped, and the guest has the tracking number. It closes on its own ' + SHIPPED_CLOSE_DAYS + ' days after shipping — or close it now.' },
-  no_stay:          { label: 'No stay attached', tone: 'amber', group: 'you', next: 'Attach the stay this belongs to, so the guest can be contacted.' },
-  contact:          { label: 'Contact guest', tone: 'amber', group: 'you', next: 'Tell the guest we have it and ask whether they want it back.' },
-  quote:            { label: 'Guest waiting on a quote', tone: 'amber', group: 'you', next: 'The guest wants it back. Work out the shipping cost, then ask them to pay.' },
-  awaiting_pay:     { label: 'Waiting on payment', tone: 'sky', group: 'guest', next: 'The guest has been asked to pay. Once they have, mark it paid — that sends the delivery task.' },
+  sent_no_tracking: { label: 'Shipped · no tracking', tone: 'brand', group: 'you', next: 'It has shipped. Add the tracking number so there is a record for the guest.' },
+  sent:             { label: 'Shipped', tone: 'slate', group: 'shipped', next: 'Shipped, and the guest has the tracking number. It closes on its own ' + SHIPPED_CLOSE_DAYS + ' days after shipping — or close it now.' },
+  no_stay:          { label: 'No stay attached', tone: 'brand', group: 'you', next: 'Attach the stay this belongs to, so the guest can be contacted.' },
+  contact:          { label: 'Contact guest', tone: 'brand', group: 'you', next: 'Tell the guest we have it and ask whether they want it back.' },
+  quote:            { label: 'Guest waiting on a quote', tone: 'brand', group: 'you', next: 'The guest wants it back. Work out the shipping cost, then ask them to pay.' },
+  awaiting_pay:     { label: 'Waiting on payment', tone: 'slate', group: 'guest', next: 'The guest has been asked to pay. Once they have, mark it paid — that sends the delivery task.' },
   waiting_guest:    { label: 'Waiting on guest', tone: 'slate', group: 'guest', next: 'The guest has been told. When they answer, record it here.' },
   closed:           { label: 'Closed', tone: 'slate', group: 'closed', next: '' },
 }
@@ -322,13 +323,13 @@ export default function LostFoundPage() {
         {tab === 'open' && !loading && <span className="text-[12.5px] text-muted mr-1">{nOpen ? nOpen + ' open · ' + (nShip + n.no_stay + n.contact + n.quote + n.sent_no_tracking + n.sent_tell + n.quote_expired + n.hold_decision) + ' need you' : 'Nothing open'}</span>}
         <button onClick={() => { setAdding(true); try { window.scrollTo({ top: 0, behavior: 'smooth' }) } catch { /* fine */ } }} className={btnP + ' lh-primary'}><Camera size={14} /> Log a find</button>
         {tab === 'open' && nShip > 0 && <Pill tone="rose" onClick={() => jump('lf-sec-ship')} title="The guest paid and is waiting for it to ship">{nShip} paid, not shipped</Pill>}
-        {tab === 'open' && n.quote > 0 && <Pill tone="amber" onClick={() => jump('lf-sec-you')} title="The guest wants it back — work out the shipping cost and ask them to pay">{n.quote} waiting on a quote</Pill>}
-        {tab === 'open' && n.contact > 0 && <Pill tone="amber" onClick={() => jump('lf-sec-you')} title="Stay attached, guest not told yet">{n.contact} to contact</Pill>}
-        {tab === 'open' && n.quote_expired > 0 && <Pill tone="amber" onClick={() => jump('lf-sec-you')} title={'Asked to pay ' + QUOTE_EXPIRE_DAYS + '+ days ago and still unpaid — close it'}>{n.quote_expired} quote expired</Pill>}
-        {tab === 'open' && n.hold_decision > 0 && <Pill tone="amber" onClick={() => jump('lf-sec-decide')} title="The hold ended on something valuable — it is never discarded automatically">{n.hold_decision} need a decision</Pill>}
-        {tab === 'open' && n.no_stay > 0 && <Pill tone="amber" onClick={() => jump('lf-sec-you')} title="Nobody knows whose it is yet">{n.no_stay} with no stay</Pill>}
+        {tab === 'open' && n.quote > 0 && <Pill tone="brand" onClick={() => jump('lf-sec-you')} title="The guest wants it back — work out the shipping cost and ask them to pay">{n.quote} waiting on a quote</Pill>}
+        {tab === 'open' && n.contact > 0 && <Pill tone="brand" onClick={() => jump('lf-sec-you')} title="Stay attached, guest not told yet">{n.contact} to contact</Pill>}
+        {tab === 'open' && n.quote_expired > 0 && <Pill tone="brand" onClick={() => jump('lf-sec-you')} title={'Asked to pay ' + QUOTE_EXPIRE_DAYS + '+ days ago and still unpaid — close it'}>{n.quote_expired} quote expired</Pill>}
+        {tab === 'open' && n.hold_decision > 0 && <Pill tone="brand" onClick={() => jump('lf-sec-decide')} title="The hold ended on something valuable — it is never discarded automatically">{n.hold_decision} need a decision</Pill>}
+        {tab === 'open' && n.no_stay > 0 && <Pill tone="brand" onClick={() => jump('lf-sec-you')} title="Nobody knows whose it is yet">{n.no_stay} with no stay</Pill>}
         {tab === 'open' && tossQueue.length > 0 && <Pill tone="slate" onClick={() => jump('lf-sec-toss')} title={'Past the ' + holdDays + '-day hold with nothing requested — toss or donate'}>{tossQueue.length} hold ended</Pill>}
-        {slackBad && <Pill tone="amber" onClick={() => setSlackOpen(true)} title={String(slack.state.lastError)}>Slack not reading</Pill>}
+        {slackBad && <Pill tone="brand" onClick={() => setSlackOpen(true)} title={String(slack.state.lastError)}>Slack not reading</Pill>}
       </div>
 
       <LeanTabs value={tab} onChange={setTab}
@@ -497,7 +498,7 @@ function ItemRow({ i, today, holdDays, patch, focus, dup, listings, onErr, onDel
       tint={sm.group === 'ship' ? 'rose' : undefined}
       lead={<Thumb i={i} />}
       name={i.item}
-      meta={<>{i.unit} · found {fmtShort(i.found_date)}{i.guest_name ? ' · ' + i.guest_name : ''}</>}
+      meta={<>{unitLabel(i.unit)} · found {fmtShort(i.found_date)}{i.guest_name ? ' · ' + i.guest_name : ''}</>}
       tags={<>
         <Tag tone={open ? sm.tone : 'slate'}>{open ? sm.label : (STATUS[i.status] || 'Closed')}</Tag>
         {waited != null && waited >= 1 && <Tag tone={sm.group === 'ship' ? 'rose' : waited >= 3 ? 'amber' : 'slate'} title={sk === 'awaiting_pay' ? 'When the guest was asked to pay' : sk === 'waiting_guest' ? 'When the guest was contacted' : 'When the guest paid'}>{sk === 'awaiting_pay' ? (waited >= QUOTE_CHASE_DAYS ? 'chase · asked ' : 'asked ') : sk === 'waiting_guest' ? 'told ' : 'paid '}{ago(waited)}</Tag>}

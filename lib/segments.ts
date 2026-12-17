@@ -140,6 +140,8 @@ export function buildingOf(building?: string | null, name?: string | null): stri
 const DISPLAY: Record<string, string> = {
   '906': 'Pompano 906', '3316': 'Pompano 3316', '1587': 'Pompano 1587',
   '7071 SW': 'Plantation 7071', '2023 Miami Rd': 'Miami Rd 2023',
+  // Mia 12-17: people read it "17 West 409", not "17WEST 409" (the label key stays 17WEST for grouping).
+  '17WEST': '17 West',
 }
 /** The building as people should read it on a label ("Pompano 906", "Arya"), or null. */
 export function buildingDisplay(building?: string | null, name?: string | null): string | null {
@@ -148,7 +150,7 @@ export function buildingDisplay(building?: string | null, name?: string | null):
 }
 /**
  * "Arya 906/1 - Studio" stays as is; "906/3 - Studio" becomes "Pompano 906 · 3 - Studio";
- * "101/1 Lucerne - STU" becomes "Lucerne 101/1 - STU"; "17WEST - 401 - 3BR" becomes "17WEST 401 - 3BR".
+ * "101/1 Lucerne - STU" becomes "Lucerne 101/1 - STU"; "17WEST - 401 - 3BR" becomes "17 West 401 - 3BR".
  * A unit we cannot place keeps its own name. Never doubles the building.
  */
 export function unitLabel(name?: string | null, building?: string | null): string {
