@@ -64,36 +64,43 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
     </section>)
   const rail = (
     <aside className="flex flex-col gap-3 w-full lg:w-[300px] shrink-0">
-      <section className="rounded-2xl p-4 text-white" style={{ background: NAVY }}>
-        <h3 className="text-[14px] font-bold">VIP, big and owner stays</h3>
-        <p className="mt-1 text-[12.5px] text-white/80">Coming in the next update: today&apos;s VIP, large-group and owner stays for this market.</p>
+      {/* A placeholder looks like one (Mia): the solid navy box comes back when real stays fill it. */}
+      <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-4">
+        <h3 className="text-[14px] font-bold text-ink">VIP, big and owner stays</h3>
+        <p className="mt-1 text-[12.5px] text-slate-600">Coming in the next update: today&apos;s VIP, large-group and owner stays for this market.</p>
       </section>
       {briefBox}
     </aside>)
 
   return (
     <div className="flex flex-col gap-4">
-      <header className="rounded-2xl px-5 py-4 text-white flex flex-wrap items-center gap-3" style={{ background: NAVY }}>
+      <header className="rounded-2xl px-5 py-4 text-white flex flex-wrap items-center gap-4" style={{ background: NAVY }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/stay-logo-white.svg" alt="Stay" className="h-7 w-auto" />
         <div className="min-w-0">
           <div className="text-[11px] uppercase tracking-[0.2em] text-white/70">Ops desk · preview</div>
-          <h1 className="text-[20px] font-bold leading-tight">{m === 'All' ? 'All markets' : m === 'Miami' ? 'Miami' : `North · ${sub}`}</h1>
+          <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Julius+Sans+One&display=swap" />
+          <h1 className="text-[22px] leading-tight" style={{ fontFamily: '"Julius Sans One", var(--font-ui), sans-serif' }}>{m === 'All' ? 'All markets' : m === 'Miami' ? 'Miami' : `North · ${sub}`}</h1>
+          {m === 'North' ? <div className="mt-1.5 inline-flex gap-1" role="group" aria-label="North area">
+            {OP_SUBS.map(s2 => <button key={s2} onClick={() => setSub(s2)} aria-pressed={sub === s2} className={'h-6 rounded-full px-2.5 text-[11.5px] font-semibold border ' + (sub === s2 ? 'border-transparent text-[#0A175F]' : 'border-white/30 text-white/85 hover:text-white')} style={sub === s2 ? { background: SAND } : undefined}>{s2}</button>)}
+          </div> : null}
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2" role="group" aria-label="Market">
           {OP_MARKETS.map(x => <button key={x} onClick={() => setM(x)} aria-pressed={m === x} className={pill(m === x)} style={m === x ? { background: SAND } : undefined}>{x === 'All' ? 'All markets' : x}</button>)}
-          {m === 'North' ? <span className="inline-flex overflow-hidden rounded-full border border-white/30" role="group" aria-label="North area">
-            {OP_SUBS.map(s => <button key={s} onClick={() => setSub(s)} aria-pressed={sub === s} className={'h-8 px-3 text-[12px] font-semibold ' + (sub === s ? 'bg-white text-[#0A175F]' : 'text-white/85')}>{s}</button>)}
-          </span> : null}
         </div>
       </header>
 
-      <nav className="flex gap-1 overflow-x-auto rounded-xl border border-line bg-white p-1 self-start max-w-full" aria-label="Desk tabs">
+      <div className="relative self-start max-w-full">
+      <nav className="flex gap-1 overflow-x-auto rounded-xl border border-line bg-white p-1 pr-6 max-w-full" aria-label="Desk tabs">
         {OP_TABS.map(k => <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k} className={'shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-semibold ' + (tab === k ? 'text-white' : 'text-slate-600 hover:text-ink')} style={tab === k ? { background: NAVY } : undefined}>{OP_TAB_LABEL[k]}</button>)}
       </nav>
+      {/* the tabs scroll on a phone: a soft sand fade says there is more (Mia) */}
+      <div aria-hidden className="pointer-events-none absolute inset-y-px right-px w-8 rounded-r-xl sm:hidden" style={{ background: 'linear-gradient(to right, rgba(251,247,244,0), #F3EADB)' }} />
+      </div>
 
       {tab === 'today' && (
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
           <div className="min-w-0 flex-1">
-            {m !== 'All' ? <p className="mb-2 text-[12px] text-slate-600">Showing every market&apos;s list for now. The {m === 'North' ? sub : m} filter on this list comes in the next update.</p> : null}
             <CommandDayList />
           </div>
           {rail}
