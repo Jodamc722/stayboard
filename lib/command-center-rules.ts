@@ -21,6 +21,8 @@ export type CcTask = {
   id: string; name: string; kind: CcKind; unit: string; building: string; market: string; listingId: string | null
   assignees: string[]; status: string; done: boolean; started: boolean; sameDay: boolean; ai: boolean; aiSource: string | null
   offShift: string[]; reportUrl: string | null
+  /** Moved to this day by a guest's extension (lib/extension-moves): the day it was on before. */
+  movedFrom?: string | null
 }
 export type CcLane = { person: string; market: string; onShift: boolean; shift: string; tasks: CcTask[]; flag: string }
 export type CcFilter = { market: string; person: string; kind: string }
