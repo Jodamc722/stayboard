@@ -34,6 +34,8 @@ export function OnePageBulk({ market }: { market: string }) {
   // The AI's picks are marked until a person changes that tick; units it left out say why (Mia 2026-12-17).
   const [aiPicked, setAiPicked] = useState<Record<string, boolean>>({})
   const [aiWhy, setAiWhy] = useState<Record<string, string>>({})
+  // A preset picked with nothing ticked: the guard reads every unit in view and offers the eligible ones.
+  const [eligible, setEligible] = useState<Verdict[] | null>(null)
   const [ai, setAi] = useState(''), [aiNote, setAiNote] = useState('')
   const [checks, setChecks] = useState<Verdict[] | null>(null)
   const [busy, setBusy] = useState(''), [err, setErr] = useState(''), [done, setDone] = useState<{ text: string; runId: string | null } | null>(null)
@@ -64,7 +66,24 @@ export function OnePageBulk({ market }: { market: string }) {
   const allOn = shown.length > 0 && shown.every(u => sel[u.id])
 
   const startTask = (t: { name: string; department: BulkPreset['department']; date?: string; assigneeId?: number | null; id?: string }) => {
-    setTask({ name: t.name, department: t.department, date: t.date || ymdET(new Date()), assigneeId: t.assigneeId ?? task?.assigneeId ?? null, presetId: t.id }); setPanel('task'); setChecks(null); setErr(''); setShowWhy(false)
+    const next = { name: t.name, department: t.department, date: t.date || ymdET(new Date()), assigneeId: t.assigneeId ?? task?.assigneeId ?? null, presetId: t.id }
+    setTask(next); setPanel('task'); setChecks(null); setErr(''); setShowWhy(false); setEligible(null)
+    if (!chosen.length && t.name && t.id) findEligible(next)
+  }
+  const findEligible = async (t: { name: string; date: string; presetId?: string }) => {
+    if (!shown.length) return
+    setBusy('eligible')
+    try {
+      const b = await j('/api/one-page/guard', { method: 'POST', body: JSON.stringify({ name: t.name, date: t.date, presetId: t.presetId, listingIds: shown.slice(0, 300).map(u => u.id) }) })
+      setEligible(b.verdicts || [])
+    } catch (e: any) { setErr(e.message) }
+    setBusy('')
+  }
+  const takeEligible = () => {
+    if (!eligible) return
+    const n: Record<string, boolean> = {}
+    for (const v of eligible) if (v.level !== 'block') n[v.id] = true
+    setSel(n); setChecks(eligible); setEligible(null)
   }
   const askAi = async () => {
     setBusy('ai'); setErr(''); setAiNote('')
@@ -79,7 +98,10 @@ export function OnePageBulk({ market }: { market: string }) {
         const n: Record<string, boolean> = {}
         for (const id of ids) if (!v.some(x => x.id === id && x.level === 'block')) n[id] = true
         setSel(n); setAiPicked(n)
-        setChecks(v.length ? v : null); setPick('')
+        // Show the building the AI worked in, so the skipped units and their reasons sit beside the picks.
+        const blds = Array.from(new Set((units || []).filter(u => ids.includes(u.id)).map(u => u.building)))
+        if (blds.length === 1) { setMode('building'); setPick(blds[0]) } else setPick('')
+        setChecks(v.length ? v : null)
       }
       setAiWhy(b.why && typeof b.why === 'object' ? b.why : {})
       setAiNote([b.draft.reason, b.note, b.draft.person && !who ? 'Could not match "' + b.draft.person + '" to a Breezeway person.' : '', 'Draft only: check it, then Confirm.'].filter(Boolean).join(' '))
@@ -161,13 +183,13 @@ export function OnePageBulk({ market }: { market: string }) {
       {done ? <p className="border-t border-line px-4 py-2 text-[12.5px] text-ink flex items-center gap-3">{done.text}{done.runId ? <button onClick={undo} disabled={!!busy} className="inline-flex items-center gap-1 font-semibold hover:underline" style={{ color: NAVY }}><Undo2 size={13} />Undo</button> : null}</p> : null}
 
       {/* ONE FLOW (Mia 2026-12-17): the navy bar, presets first; a preset opens the form row under it; one Confirm. */}
-      {chosen.length > 0 || panel === 'ai' ? (
+      {(units || []).length > 0 ? (
         <div className="sticky bottom-3 z-20 mx-3 mb-3 overflow-hidden rounded-xl border border-line bg-white shadow-lg">
           <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 text-white" style={{ background: NAVY }}>
-            <span className="mr-2 text-[13px] font-semibold">{chosen.length} unit{chosen.length === 1 ? '' : 's'} selected</span>
+            <span className="mr-2 text-[13px] font-semibold">{chosen.length ? chosen.length + ' unit' + (chosen.length === 1 ? '' : 's') + ' selected' : 'Pick a task, or tick units'}</span>
             {presets.map(p => <button key={p.id} onClick={() => startTask(p)} aria-pressed={task?.presetId === p.id && panel === 'task'} className="h-7 rounded-full px-2.5 text-[12px] font-semibold" style={{ background: SAND, color: NAVY }}>{p.name}</button>)}
             <button onClick={() => startTask({ name: '', department: 'maintenance' })} className="inline-flex h-7 items-center gap-1 rounded-full border border-white/40 px-2.5 text-[12px] font-semibold"><Plus size={12} />New task</button>
-            <button onClick={() => { setPanel('ai'); setErr('') }} className="inline-flex h-7 items-center gap-1 rounded-full border border-white/40 px-2.5 text-[12px] font-semibold"><Sparkles size={12} />Ask AI</button>
+            {chosen.length > 0 ? <button onClick={() => { setPanel('ai'); setErr('') }} className="inline-flex h-7 items-center gap-1 rounded-full border border-white/40 px-2.5 text-[12px] font-semibold"><Sparkles size={12} />Ask AI</button> : null}
             <button onClick={() => { setSel({}); setChecks(null); setPanel(''); setAiPicked({}); setAiWhy({}) }} className="ml-auto inline-flex h-7 items-center gap-1 text-[12px] font-semibold text-white/85 hover:text-white"><X size={12} />Clear</button>
           </div>
           {panel === 'ai' ? (
@@ -182,7 +204,11 @@ export function OnePageBulk({ market }: { market: string }) {
               <label className="text-[11.5px] text-slate-600">Team<select value={task.department} onChange={e => setTask({ ...task, department: e.target.value as any })} className="mt-0.5 block h-8 rounded-lg border border-line px-2 text-[12.5px] text-ink"><option value="housekeeping">Housekeeping</option><option value="inspection">Inspection</option><option value="maintenance">Maintenance</option></select></label>
               <label className="text-[11.5px] text-slate-600">Day<input type="date" value={task.date} onChange={e => { setTask({ ...task, date: e.target.value }); setChecks(null) }} className="mt-0.5 block h-8 rounded-lg border border-line px-2 text-[12.5px] text-ink" /></label>
               <label className="text-[11.5px] text-slate-600">Person<select value={task.assigneeId ?? ''} onChange={e => setTask({ ...task, assigneeId: e.target.value ? Number(e.target.value) : null })} className="mt-0.5 block h-8 max-w-[180px] rounded-lg border border-line px-2 text-[12.5px] text-ink"><option value="">Nobody yet</option>{people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-              {!checks
+              {!chosen.length
+                ? (busy === 'eligible' ? <span className="h-8 inline-flex items-center text-[12.5px] text-[#6D7480]"><Loader2 size={13} className="mr-1 animate-spin" />Finding eligible units…</span>
+                  : eligible ? <button onClick={takeEligible} disabled={!eligible.some(v => v.level !== 'block')} className={btn + ' text-white disabled:opacity-50'} style={{ background: NAVY }}>Select the {eligible.filter(v => v.level !== 'block').length} eligible units</button>
+                  : <button onClick={() => findEligible(task)} disabled={!task.name.trim()} className={btn + ' border border-line disabled:opacity-50'} style={{ color: NAVY }}>Find eligible units</button>)
+                : !checks
                 ? <button onClick={check} disabled={!task.name.trim() || !!busy} className={btn + ' text-white disabled:opacity-50'} style={{ background: NAVY }}>{busy === 'check' ? 'Checking…' : 'Check ' + chosen.length + ' unit' + (chosen.length === 1 ? '' : 's')}</button>
                 : <button onClick={confirm} disabled={!!busy || !ready} className={btn + ' text-white disabled:opacity-50'} style={{ background: NAVY }}>{busy === 'confirm' ? 'Creating…' : 'Confirm ' + ready}</button>}
               <button onClick={() => { setPanel(''); setChecks(null) }} className={btn + ' border border-line text-slate-600'}>Cancel</button>

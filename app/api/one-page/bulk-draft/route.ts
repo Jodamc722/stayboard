@@ -7,7 +7,9 @@ import { requireLevel } from '@/lib/access'
 import { taskTypeOf, windowFor, keywordParse } from '@/lib/schedule-prompt-rules'
 import { ymdET } from '@/lib/multical-data'
 import { dayContext, askDay } from '@/lib/day-context'
-import { draftFromContext, draftReason, freest, unitWhy } from '@/lib/day-context-rules'
+import { draftReason, freest, candidateUnits, resolvePerson, hoursAfter, dateLock } from '@/lib/day-context-rules'
+import { guardTypeOf } from '@/lib/task-guard-rules'
+import { OTHER_TASK } from '@/lib/capacity'
 import { checkTasks } from '@/lib/task-guard'
 import { noCodes } from '@/lib/briefs/field-recap'
 
@@ -30,24 +32,32 @@ export async function POST(req: Request) {
     const r = await askDay(prompt, ctx, today)
     const date = windowFor(r.intent.when, today)[0] || guessDay
     if (date !== ctx.date) ctx = await dayContext(market, date)
+    // DATE-LOCKED (Jon 2026-12-17): the desk plans today (tomorrow at most); another day asks to switch.
+    const lock = dateLock(today, date)
+    if (lock) return NextResponse.json({ ok: false, error: lock, switchTo: date }, { status: 409 })
     const tt = taskTypeOf(r.intent.taskType)
     const strip = /\bstrip/i.test(prompt)
     const name = (r.intent.title || (strip ? 'Strip unit' : tt ? tt.title : '') || prompt).slice(0, 120)
     const department = strip ? 'housekeeping' : tt ? tt.department : 'maintenance'
-    const picked = draftFromContext(ctx, { units: Array.isArray(r.raw?.units) && r.raw.units.length ? r.raw.units : r.intent.units, person: r.intent.assignee })
-    // No person named: suggest whoever is on shift with the most hours free (the Board's own numbers).
-    const personNamed = !!picked.person
-    const person = picked.person || (r.intent.assignee ? null : freest(ctx)?.name || null)
+    // UNITS FROM THE ALLOWED SET, never a blanket list: the units or building the request names (a planned type may
+    // fall back to the whole market), then the guard's whitelist keeps only the eligible ones.
+    const type = guardTypeOf(name)
+    const cands = candidateUnits(ctx, { building: r.intent.building, units: r.intent.units }, type !== 'other')
+    const v = cands.length ? await checkTasks(cands.map(u => ({ listingId: u.id, name, date }))) : []
+    const unitIds = cands.filter((_, i) => v[i].level !== 'block').map(u => u.id)
     const why: Record<string, string> = {}
-    for (const u of ctx.units) if (!picked.unitIds.includes(u.id)) why[u.id] = unitWhy(u)
-    const v = picked.unitIds.length ? await checkTasks(picked.unitIds.map(listingId => ({ listingId, name, date }))) : []
-    const notes = [r.note, picked.personNote, picked.unknownUnits.length ? 'Not in this market that day: ' + picked.unknownUnits.slice(0, 5).join(', ') + '.' : null].filter(Boolean)
+    cands.forEach((u, i) => { if (v[i].level === 'block') why[u.id] = v[i].reason })
+    // The person: named → matched on the day's roster (none / several / off shift → ask); not named → the freest on shift.
+    const named = resolvePerson(ctx, r.intent.assignee)
+    const person = named.person || (r.intent.assignee ? null : freest(ctx))
+    const hours = person && unitIds.length ? hoursAfter(person, unitIds.length, OTHER_TASK.defaultMinutes) + '.' : null
+    const notes = [r.note, named.note, !cands.length ? (type === 'other' ? 'Name the units or the building for this task.' : 'No units in that building on this desk.') : null, cands.length && !unitIds.length ? 'None of them are eligible that day.' : null, hours]
     return NextResponse.json({
       ok: true, reader: r.reader,
-      draft: { name, department, date, person, unitIds: picked.unitIds, reason: noCodes(draftReason(ctx, picked.unitIds, person, personNamed)) },
+      draft: { name, department, date, person: person ? person.name : null, unitIds, reason: noCodes(draftReason(ctx, unitIds, hours ? null : person ? person.name : null, !!named.person)) },
       why,
-      verdicts: picked.unitIds.map((id, i) => ({ id, level: v[i].level, reason: v[i].reason })),
-      note: notes.length ? noCodes(notes.join(' ')).slice(0, 400) : null,
+      verdicts: cands.map((u, i) => ({ id: u.id, level: v[i].level, reason: v[i].reason })),
+      note: notes.filter(Boolean).length ? noCodes(notes.filter(Boolean).join(' ')).slice(0, 400) : null,
     })
   } catch (e: any) {
     console.error('one-page bulk-draft', e)
