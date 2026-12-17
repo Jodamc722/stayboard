@@ -9,7 +9,7 @@
 // limits and a brief that runs past either is a brief nobody reads to the end.
 import 'server-only'
 import { cleanText } from '@/lib/api-v1-text'
-import { noCodes, cutWords, dropRepeats } from './field-recap'
+import { noCodes, cutWords, dropRepeats, dropMasked } from './field-recap'
 import { BRAND as B, BRAND_FONT, HEAD } from '@/lib/email-brand'
 
 export const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app'
@@ -176,12 +176,20 @@ export function cleanTitle(raw: string, lang: 'en' | 'es' = 'en'): string {
   // DOOR CODES (Security, 2026-12-11; staff type codes into task names, PR 183 finding): every brief's task title
   // goes through the shared redactor and the door-code mask before it can reach a crew list.
   t = noCodes(String(cleanText(t) ?? ''))
+  // NEVER A MASK IN THE EMAIL (Bree's gate, Miami 12-17): a title keeps its words, the masked code is left out.
+  t = stripMask(t)
   return cutWords(dropRepeats(t), 64)
 }
 
 /** A guest issue's overview for an email line: redacted, door codes masked, one line, capped. Not escaped. */
 export function cleanOverview(raw: any, max = 120): string {
-  return cutWords(dropRepeats(noCodes(String(cleanText(String(raw == null ? '' : raw)) ?? '')).replace(/\s+/g, ' ')), max)
+  // A sentence that still carries a masked code is dropped (as in the recap), then any stray mask is cut.
+  return cutWords(dropRepeats(stripMask(dropMasked(noCodes(String(cleanText(String(raw == null ? '' : raw)) ?? '')).replace(/\s+/g, ' ')))), max)
+}
+
+/** Cut "[redacted]" / "••••" (and a "#" after it) out of a line, then tidy what is left ("code is" → "code"). */
+export function stripMask(s: string): string {
+  return String(s || '').replace(/\s*(\[redacted\]|•{2,})#?/gi, '').replace(/\s+(is|es|=|:)(?=\s*([.,;)]|$))/gi, '').replace(/\s+([.,;)])/g, '$1').replace(/\s+/g, ' ').trim()
 }
 
 /** "with Marilay, Work Cell, +10" → the crew, not the roll call. */
