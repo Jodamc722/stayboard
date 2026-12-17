@@ -994,7 +994,9 @@ function HandoffSettings() {
 // see what's going on"). The first thing on an owner's page: status and whose move it is, the live date, the eight
 // steps, what is still open, the next reminder, and where each owner stands on the portal. Read with the same rules as
 // the list (lib/owner-onboard-next rowOfRecord → readRow), so both pages always say the same thing. Read-only. ──
-function AtAGlance({ rec }: { rec: Any }) {
+// MARK IT DONE BY HAND (Jon 12-17: "Should be able to mark done if i want"): each step tile has a Mark done / Undo
+// button, and the whole onboarding has Mark complete, right here, without going down to the timeline.
+function AtAGlance({ rec, onStep, onComplete }: { rec: Any; onStep: (k: string, status: OOStepStatus) => void; onComplete: () => void }) {
   const now = Date.now()
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(now))
   let rs: Any = null
@@ -1023,13 +1025,16 @@ function AtAGlance({ rec }: { rec: Any }) {
         </div>
       </div>
       <div className="px-5 py-4 border-t border-slate-200">
-        <div className="flex items-baseline gap-3 mb-2.5"><p className={lab + ' mr-auto'}>The eight steps</p><span className="text-[12.5px] font-semibold text-ink tabular-nums">{x.progress.label} done</span></div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2.5"><p className={lab + ' mr-auto'}>The eight steps</p><span className="text-[12.5px] font-semibold text-ink tabular-nums">{x.progress.label} done</span>
+          <button type="button" onClick={onComplete} className={'oo-noprint rounded-lg px-3 py-1.5 text-[12.5px] font-semibold ' + (rec.completedAt ? 'border border-slate-300 bg-white text-ink hover:border-ink' : 'bg-emerald-600 text-white hover:bg-emerald-700')}>{rec.completedAt ? 'Reopen this onboarding' : <><Check size={13} className="inline -mt-0.5" /> Mark whole onboarding complete</>}</button></div>
         <ol className="grid grid-cols-4 lg:grid-cols-8 gap-1.5">
           {stepStates(row.steps).map((s, i) => (
             <li key={s.key} className={'rounded-lg px-2 py-2 border ' + (s.state === 'done' ? 'bg-emerald-50 border-emerald-200' : s.state === 'doing' ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-300/70')}>
               <span className={'block h-1.5 rounded-full mb-1.5 ' + STEP_TONE[s.state]} />
               <span className="block text-[12px] font-semibold text-ink leading-tight">{i + 1}. {s.label}</span>
               <span className={'block text-[11.5px] ' + (s.state === 'done' ? 'text-emerald-700' : s.state === 'doing' ? 'text-amber-800 font-semibold' : 'text-slate-700')}>{STEP_WORD[s.state]}</span>
+              <button type="button" onClick={() => onStep(s.key, s.state === 'done' ? 'todo' : 'done')} title={s.state === 'done' ? 'Set back to To do' : 'Mark this step done'}
+                className={'oo-noprint mt-1.5 w-full rounded-md px-1.5 py-1 text-[11.5px] font-semibold ' + (s.state === 'done' ? 'text-slate-700 hover:text-ink underline' : 'border border-emerald-600 text-emerald-700 bg-white hover:bg-emerald-600 hover:text-white')}>{s.state === 'done' ? 'Undo' : 'Mark done'}</button>
             </li>))}
         </ol>
       </div>
@@ -1130,7 +1135,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
         </div>
       </header>
       {msg ? <p className="oo-noprint text-[12.5px] text-muted -mt-3 mb-3">{msg}</p> : null}
-      <AtAGlance rec={rec} />
+      <AtAGlance rec={rec} onStep={setStep} onComplete={() => patch({ completed: !rec.completedAt }, rec.completedAt ? 'Back on the open list.' : 'Marked complete: it now shows under Completed.')} />
       <OwnerInfo rec={rec} onRec={setRec} />
       {/* PAPERWORK ONLY (Jon, 2026-12-09: "Have a way to bypass all the emails, all we need is ACH and w9") */}
       <div className="oo-noprint mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-white px-3 py-2 text-[12.5px]">
