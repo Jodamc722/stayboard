@@ -4,7 +4,7 @@
 //   POST { action: 'push', notice }       save, re-open the linked lessons, email each person (lib/team-notices)
 //   POST { action: 'edit', id, ... }      fix the words in place; nobody is emailed again
 //   POST { action: 'archive', id }        take it off everyone's portal
-// Sending is for managers only (training: edit).
+// Preview needs training: edit; send / edit / archive need training: full (Jon + managers).
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
@@ -26,6 +26,8 @@ export async function POST(req: NextRequest) {
   const gate = await requireLevel('training', 'edit')
   if (!gate.ok) return gate.res
   const body = await req.json().catch(() => ({} as any))
+  // Sending, fixing and archiving reach every person's phone and inbox: Jon and full-access managers only (Tess).
+  if (String(body?.action || '') !== 'preview') { const full = await requireLevel('training', 'full'); if (!full.ok) return full.res }
   try {
     switch (String(body?.action || '')) {
       case 'preview': return reply(await previewNotice(body.notice || {}))

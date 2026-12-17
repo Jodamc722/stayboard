@@ -30,14 +30,32 @@ export type Recipient = { key: string; name: string; email: string | null; lang:
 type Two = { en: string; es: string | null }
 export type PortalNotice = { id: string; title: Two; body: Two; at: string; dueOn: string | null; read: boolean; items: { id: string; title: Two; done: boolean }[] }
 
+const plusDays = (ymd: string, n: number) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 const str = (v: any) => (v == null ? '' : String(v)).trim()
 const isYmd = (v: any) => /^\d{4}-\d{2}-\d{2}$/.test(str(v))
 const isMissing = (e: any) => /relation .* does not exist|could not find the table|schema cache/i.test(String(e?.message || e || ''))
 const MONEY = /\$\s?\d|\b\d+\s?(dollars?|usd)\b/i
 const PHONE = /(?:\+?\d[\s().-]?){10,}/
 
+/** Guests staying now or soon (last 14 days to next 30): their full names may not go in a notice (Tess). */
+async function guestNames(): Promise<string[]> {
+  try {
+    const now = Date.now(), day = 86400000
+    const iso = (t: number) => new Date(t).toISOString().slice(0, 10)
+    const { data } = await supabaseAdmin().from('guesty_reservations').select('guest_name,status').gte('check_out', iso(now - 14 * day)).lte('check_in', iso(now + 30 * day)).limit(3000)
+    const out = new Set<string>()
+    for (const r of (data || []) as any[]) {
+      if (/cancel/i.test(str(r.status))) continue
+      const n = str(r.guest_name).replace(/\s+/g, ' ')
+      if (n.split(' ').length >= 2 && n.length >= 5) out.add(n)
+    }
+    return Array.from(out)
+  } catch { return [] }
+}
+const hasName = (text: string, names: string[]) => names.find(n => new RegExp('(?<![\\p{L}])' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}])', 'iu').test(text))
+
 /** Things that stop a notice from going out. Empty = it may go. */
-export function noticeProblems(inp: NoticeInput, items: TrainingItem[], draftOnly: Set<string>, field: boolean): string[] {
+export function noticeProblems(inp: NoticeInput, items: TrainingItem[], draftOnly: Set<string>, field: boolean, guests: string[] = []): string[] {
   const out: string[] = []
   if (!str(inp.title)) out.push('Give it a title.')
   if (field && (!str(inp.titleEs) || (str(inp.body) && !str(inp.bodyEs)))) out.push('Field teams need the Spanish title and message too.')
@@ -45,6 +63,7 @@ export function noticeProblems(inp: NoticeInput, items: TrainingItem[], draftOnl
   if (checkReply(text).some(w => w.key === 'door_code')) out.push('It looks like it has a door code. Codes never go in a notice.')
   if (PHONE.test(text)) out.push('Take the phone number out.')
   if (MONEY.test(text)) out.push('Take the money amount out.')
+  if (hasName(text, guests)) out.push('It names a guest. Guest names never go in a notice.')
   for (const id of inp.itemIds || []) {
     const it = items.find(i => i.id === id)
     if (!it) { out.push('One of the lessons no longer exists.'); continue }
@@ -78,18 +97,18 @@ export async function recipients(a: Audience): Promise<Recipient[]> {
   return out.sort((x, y) => x.name.localeCompare(y.name))
 }
 
-async function context(): Promise<{ items: TrainingItem[]; draftOnly: Set<string> }> {
-  const [items, mods] = await Promise.all([listItems(true), listModules(true)])
+async function context(): Promise<{ items: TrainingItem[]; draftOnly: Set<string>; guests: string[] }> {
+  const [items, mods, guests] = await Promise.all([listItems(true), listModules(true), guestNames()])
   const live = new Set<string>(), draft = new Set<string>()
   for (const m of mods) for (const id of m.itemIds || []) (m.status === 'draft' ? draft : live).add(id)
-  return { items, draftOnly: new Set(Array.from(draft).filter(id => !live.has(id))) }
+  return { items, draftOnly: new Set(Array.from(draft).filter(id => !live.has(id))), guests }
 }
 const isField = (ps: Recipient[]) => ps.some(p => p.role !== 'ccs' && p.role !== 'ccs_manager')
 
 export async function previewNotice(inp: NoticeInput): Promise<{ ok: true; people: { key: string; name: string; role: string | null; market: string | null; email: boolean }[]; problems: string[]; noEmail: string[] } | { ok: false; error: string }> {
   try {
     const [ps, ctx] = await Promise.all([recipients(inp.audience || {}), context()])
-    const problems = noticeProblems(inp, ctx.items, ctx.draftOnly, isField(ps))
+    const problems = noticeProblems(inp, ctx.items, ctx.draftOnly, isField(ps), ctx.guests)
     if (!ps.length) problems.unshift('Nobody matches. Pick a role, a market or people.')
     return { ok: true, people: ps.map(p => ({ key: p.key, name: p.name, role: p.role, market: p.market, email: !!p.email && p.invited })), problems, noEmail: ps.filter(p => !p.email || !p.invited).map(p => p.name) }
   } catch (e: any) { return { ok: false, error: String(e?.message || e) } }
@@ -108,7 +127,8 @@ export async function pushNotice(inp: NoticeInput, by: string): Promise<{ ok: tr
   const ps = await recipients(inp.audience || {})
   const { items } = await context()
   const linked = items.filter(i => (inp.itemIds || []).indexOf(i.id) >= 0)
-  const dueOn = isYmd(inp.dueOn) ? str(inp.dueOn) : (linked.length ? ymdET() : null)
+  // A retrain needs a few days: due in 3 days unless the sender picks a date (Tess).
+  const dueOn = isYmd(inp.dueOn) ? str(inp.dueOn) : (linked.length ? plusDays(ymdET(), 3) : null)
   const db = supabaseAdmin()
   const { data: n, error } = await db.from('team_notices').insert({
     title: str(inp.title).slice(0, 160), body: str(inp.body).slice(0, 4000), title_es: str(inp.titleEs) || null, body_es: str(inp.bodyEs) || null,
@@ -160,7 +180,11 @@ export async function editNotice(id: string, patch: { title?: string; body?: str
   if (cur.error || !cur.data) return { ok: false, error: cur.error?.message || 'Not found.' }
   const r: any = cur.data
   const next = { title: patch.title ?? r.title, body: patch.body ?? r.body, titleEs: patch.titleEs ?? r.title_es, bodyEs: patch.bodyEs ?? r.body_es }
-  const probs = noticeProblems({ ...next, audience: {} }, [], new Set(), !!(next.titleEs || next.bodyEs)).filter(p => !/lesson/i.test(p))
+  // Field or office comes from who it actually went to, never from whether Spanish is still filled in (Tess).
+  const { data: sent } = await supabaseAdmin().from('team_notice_people').select('person_key').eq('notice_id', id)
+  const sentKeys = ((sent || []) as any[]).map(x => str(x.person_key))
+  const ps = sentKeys.length ? await recipients({ keys: sentKeys, agency: true }) : await recipients(r.audience || {})
+  const probs = noticeProblems({ ...next, audience: {} }, [], new Set(), ps.length ? isField(ps) : true, await guestNames()).filter(p => !/lesson/i.test(p))
   if (probs.length) return { ok: false, error: probs.join(' ') }
   const { error } = await supabaseAdmin().from('team_notices').update({ title: str(next.title), body: str(next.body), title_es: str(next.titleEs) || null, body_es: str(next.bodyEs) || null }).eq('id', id)
   return error ? { ok: false, error: error.message } : { ok: true }

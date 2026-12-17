@@ -96,7 +96,7 @@ export function NoticesDesk({ items, say }: { items: Item[]; say: (m: string) =>
             {live.filter(i => f.itemIds.indexOf(i.id) < 0).map(i => <option key={i.id} value={i.id}>{i.title.en}{i.title.es ? '' : ' (no Spanish yet)'}</option>)}
           </select>
           {f.itemIds.length ? <div className="flex flex-wrap gap-1.5 mt-1.5">{f.itemIds.map(id => <span key={id} className="inline-flex items-center gap-1 rounded-full bg-brand-50 text-brand-600 px-2.5 py-1 text-[12px] font-semibold">{items.find(i => i.id === id)?.title.en || id}<button type="button" aria-label="Remove" onClick={() => toggle('itemIds', id)}><X size={13} /></button></span>)}</div> : null}
-          {f.itemIds.length ? <div className="mt-2 max-w-[200px]"><Label>Finish by</Label><input type="date" className={input} value={f.dueOn} onChange={e => set('dueOn', e.target.value)} /></div> : null}
+          {f.itemIds.length ? <div className="mt-2 max-w-[200px]"><Label>Finish by (blank = in 3 days)</Label><input type="date" className={input} value={f.dueOn} onChange={e => set('dueOn', e.target.value)} /></div> : null}
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <button type="button" className={btn('ghost')} onClick={preview} disabled={!!busy || !f.title.trim()}>{busy === 'preview' ? <Loader2 size={14} className="animate-spin" /> : <Eye size={14} />}Check who it reaches</button>
@@ -117,7 +117,7 @@ export function NoticesDesk({ items, say }: { items: Item[]; say: (m: string) =>
           <LeanList>
             {rows.map(r => (
               <LeanRow key={r.id} lead={<Bell size={16} className="text-brand-600" />} name={r.title}
-                meta={`${when(r.at)}${r.by ? ` · ${r.by}` : ''}${r.dueOn ? ` · due ${r.dueOn}` : ''}`}
+                meta={`${when(r.at)}${r.by ? ` · ${r.by}` : ''}${r.dueOn ? ` · due ${new Date(r.dueOn + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}` : ''}`}
                 tags={<><Tag tone="slate">{r.people} reached</Tag><Tag tone="slate">{r.emailed} emailed</Tag><Tag tone="slate">{r.read} read</Tag><Tag tone={r.done === r.people ? 'emerald' : 'brand'}>{r.done}/{r.people} done</Tag></>}
                 actions={<><IconBtn title="Fix the words" onClick={() => setEditing(r)}><Pencil size={14} /></IconBtn><IconBtn title="Archive" onClick={() => archive(r.id)}><Archive size={14} /></IconBtn></>}>
                 <div className="text-[12.5px] text-ink/80 space-y-1.5">

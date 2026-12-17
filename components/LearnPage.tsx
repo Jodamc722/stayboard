@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { MemberProfile, type Profile, type Lang } from '@/components/MemberProfile'
 import { Avatar } from '@/components/MemberAbout'
+import { ROLES, roleOf } from '@/lib/team-roles'
 
 const BAD = { en: 'This link is not valid. Ask your supervisor for a new one.', es: 'Este enlace no es válido. Pide uno nuevo a tu supervisor.' }
 // STAY BRAND (Jon 12-17): titles in the display face (Julius Sans One in the Stay theme), one weight only, never
@@ -69,7 +70,7 @@ export function LearnPage({ code, preview = false }: { code: string; preview?: b
             <Avatar url={data.portal?.about?.photoUrl} name={data.person.name} size={52} dark />
             <div className="min-w-0">
             <h1 className="text-[26px] font-bold leading-tight" style={serif}>{lang === 'es' ? 'Hola' : 'Hi'}, {data.portal?.about?.answers?.nickname || data.person.name.split(' ')[0]}</h1>
-            <p className="text-[13px] text-muted mt-0.5">{[data.portal?.details?.title || data.onboarding.trackLabel, data.person.market].filter(Boolean).join(' · ') || 'Stay Hospitality'}</p>
+            <p className="text-[13px] text-muted mt-0.5">{[(lang === 'es' && roleOf(data.onboarding.track) ? ROLES.find(r => r.key === roleOf(data.onboarding.track))?.label.es : null) || data.portal?.details?.title || data.onboarding.trackLabel, data.person.market].filter(Boolean).join(' · ') || 'Stay Hospitality'}</p>
             </div>
           </div>
           <div className="inline-flex rounded-xl border border-ink/20 overflow-hidden text-[12.5px] font-bold shrink-0">
