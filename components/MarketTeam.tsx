@@ -55,7 +55,7 @@ export function MarketTeam({ market, markets, lang }: { market: string; markets:
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {tiles.map(x => <div key={x.key} className="rounded-2xl border border-line bg-white p-3">
           <div className="text-[12px] font-semibold text-slate-600">{es ? x.es : x.en}</div>
-          <div className={'mt-0.5 text-[24px] font-bold ' + (x.red ? 'text-[#B42318]' : 'text-[#0A175F]')}>{people === null || !cc ? '…' : x.value}</div>
+          <div className={'mt-0.5 text-[24px] font-bold ' + 'text-[#0A175F]'}>{people === null || !cc ? '…' : x.value}</div>
           {x.sub && <div className="text-[11.5px] text-slate-500">{es ? x.sub.es : x.sub.en}</div>}
         </div>)}
       </div>
@@ -69,14 +69,14 @@ export function MarketTeam({ market, markets, lang }: { market: string; markets:
               {people === null || !cc ? <tr><td colSpan={6} className="px-3 py-4 text-slate-500">…</td></tr>
                 : !rows.length ? <tr><td colSpan={6} className="px-3 py-4 text-slate-500">{t('Nobody on this market yet.')}</td></tr>
                 : rows.map(r => <tr key={r.key} className="border-b border-line/60 last:border-0">
-                  <td className="px-3 py-2"><div className="font-semibold text-[#0A175F]">{r.name}</div><div className="text-[11.5px] text-slate-500">{[r.title, r.tenure && (es ? r.tenure.es : r.tenure.en)].filter(Boolean).join(' · ')}</div></td>
+                  <td className="px-3 py-2"><button type="button" onClick={() => setOpen(r)} className="text-left font-semibold text-[#0A175F] hover:underline">{r.name}</button><div className="text-[11.5px] text-slate-500">{[r.title, r.tenure && (es ? r.tenure.es : r.tenure.en)].filter(Boolean).join(' · ')}</div></td>
                   <td className="px-3 py-2 text-slate-700">{r.shift || <span className="text-slate-400">{t('Off')}</span>}</td>
                   <td className="px-3 py-2" title={r.kpiPct == null ? t('No finished cleans yet') : undefined}>{r.kpiPct == null ? <span className="text-slate-400">—</span> : <span className="font-semibold text-[#0A175F]">{r.kpiPct}%</span>}</td>
                   <td className="px-3 py-2">{r.inspPass == null ? <span className="text-slate-400">—</span> : r.inspPass + '%'}</td>
-                  <td className="px-3 py-2"><span className={r.training.red ? 'font-semibold text-[#B42318]' : 'text-slate-700'}>{es ? r.training.es : r.training.en}</span>
+                  <td className="px-3 py-2"><span className={r.trainingLate > 0 ? 'font-bold text-[#0A175F]' : r.training.red ? 'font-semibold text-slate-500' : 'text-slate-700'}>{es ? r.training.es : r.training.en}</span>
                     {r.training.pct != null && <div className="mt-1 h-1 w-24 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full" style={{ width: r.training.pct + '%', background: NAVY }} /></div>}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-right">
-                    <button onClick={() => setOpen(r)} className="rounded-lg px-2.5 py-1 text-[12px] font-semibold text-white" style={{ background: NAVY }}>{t('Dashboard')}</button>
+                    <button onClick={() => setOpen(r)} className="rounded-lg border border-line px-2.5 py-1 text-[12px] font-semibold text-ink">{t('Dashboard')}</button>
                     {r.code && <a href={'/learn/' + r.code} target="_blank" rel="noreferrer" className="ml-1.5 inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1 text-[12px] font-semibold text-ink">{t('Portal')}<ExternalLink size={11} /></a>}
                   </td>
                 </tr>)}
@@ -91,6 +91,8 @@ export function MarketTeam({ market, markets, lang }: { market: string; markets:
 }
 
 function Leaderboard({ sc, st }: { sc: Sc; st: (s: string) => string }) {
+  // Scores stay Jon-only until he turns them on for the team: no card at all for anyone else.
+  if (sc && sc.reason === 'jon_only') return null
   return (
     <aside className="w-full shrink-0 rounded-2xl border border-line bg-white p-4 lg:w-[300px]">
       <div className="flex items-center gap-2"><Trophy size={15} style={{ color: NAVY }} /><h3 className="text-[14px] font-bold text-ink">{st('Top of the team')}</h3>{sc?.period && <span className="ml-auto text-[11.5px] text-slate-500">{sc.period}</span>}</div>
@@ -104,12 +106,13 @@ function Leaderboard({ sc, st }: { sc: Sc; st: (s: string) => string }) {
   )
 }
 
-const TONE: Record<ScBar['tone'], string> = { good: NAVY, mid: '#5E6470', low: '#B42318', nudge: NAVY }
+// One bar colour (Mia 12-17): the number tells the story.
+const TONE: Record<ScBar['tone'], string> = { good: NAVY, mid: NAVY, low: NAVY, nudge: NAVY }
 
 function PersonPanel({ row, market, lang, onClose }: { row: TeamRow; market: string; lang: DashLang; onClose: () => void }) {
   const t = dashT(lang), st = scT(lang), es = lang === 'es'
   const [prof, setProf] = useState<any>(null)
-  const [me, setMe] = useState<Me | 'none'>(null)
+  const [me, setMe] = useState<Me | 'none' | 'hidden'>(null)
   const [pick, setPick] = useState<string[]>([])
   const [note, setNote] = useState('')
   const [due, setDue] = useState('')
@@ -117,7 +120,7 @@ function PersonPanel({ row, market, lang, onClose }: { row: TeamRow; market: str
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     getJson('/api/training/member?key=' + encodeURIComponent(row.key)).then(({ j }) => setProf(j && j.ok ? j : false))
-    getJson('/api/scorecards/kpi?market=' + encodeURIComponent(market) + '&person=' + encodeURIComponent(row.name) + '&lang=' + lang).then(({ j }) => setMe(j && j.ok && j.me ? j.me : 'none'))
+    getJson('/api/scorecards/kpi?market=' + encodeURIComponent(market) + '&person=' + encodeURIComponent(row.name) + '&lang=' + lang).then(({ j }) => setMe(j && j.ok && j.reason === 'jon_only' ? 'hidden' : j && j.ok && j.me ? j.me : 'none'))
   }, [row.key, row.name, market, lang])
   const post = async (body: any, ok: string) => {
     setBusy(true)
@@ -132,7 +135,7 @@ function PersonPanel({ row, market, lang, onClose }: { row: TeamRow; market: str
         <div className="flex items-start gap-2"><div><h2 className="text-[18px] font-bold text-[#0A175F]">{row.name}</h2><div className="text-[12px] text-slate-500">{[row.title, row.tenure && (es ? row.tenure.es : row.tenure.en)].filter(Boolean).join(' · ')}</div></div>
           <button onClick={onClose} aria-label={t('Close')} className="ml-auto rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X size={18} /></button></div>
 
-        <section className="mt-4">
+        {me !== 'hidden' && <section className="mt-4">
           <h3 className="text-[13px] font-bold text-ink">{st('Score')}</h3>
           {me === null ? <p className="text-[12.5px] text-slate-500">…</p>
             : me === 'none' ? <p className="text-[12.5px] text-slate-600">{st('Not connected yet')}</p>
@@ -143,7 +146,7 @@ function PersonPanel({ row, market, lang, onClose }: { row: TeamRow; market: str
                 <div className="flex text-[12px]"><span className="text-slate-700">{es ? b.es : b.en}</span><span className="ml-auto font-semibold text-ink">{b.points ?? '—'}</span></div>
                 <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full" style={{ width: (b.points ?? 0) + '%', background: TONE[b.tone] }} /></div></li>)}</ul>
             </>}
-        </section>
+        </section>}
 
         <section className="mt-5 grid grid-cols-3 gap-2">
           {[['Cleans (30 days)', s?.cleans30], ['Hours per clean', s?.hoursPerClean], ['Inspection pass', s?.avgPassRate != null ? Math.round(s.avgPassRate) + '%' : null]].map(([k, v]) =>
@@ -159,8 +162,8 @@ function PersonPanel({ row, market, lang, onClose }: { row: TeamRow; market: str
               return <li key={x.id}><button type="button" aria-pressed={on} title={t('Pick the lessons to redo')} onClick={() => setPick(p => on ? p.filter(y => y !== x.id) : [...p, x.id])}
                 className={'flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-[12.5px] ' + (on ? 'bg-[#F3EADB]' : 'hover:bg-slate-50')}>
                 <span aria-hidden className={'w-3 shrink-0 font-bold ' + (done ? 'text-[#0A175F]' : 'text-slate-400')}>{done ? '✓' : '○'}</span>
-                <span className={'truncate ' + (late ? 'font-semibold text-[#B42318]' : done ? 'text-slate-500' : 'text-[#0A175F]')}>{(es && x.title.es) || x.title.en}</span>
-                {late && <span className="ml-auto shrink-0 text-[11px] font-semibold text-[#B42318]">{t('Overdue')}</span>}</button></li>
+                <span className={'truncate ' + (late ? 'font-bold text-[#0A175F]' : done ? 'text-slate-500' : 'text-[#0A175F]')}>{(es && x.title.es) || x.title.en}</span>
+                {late && <span className="ml-auto shrink-0 text-[11px] font-bold text-[#0A175F]">{t('Overdue')}</span>}</button></li>
             })}</ul>}
         </section>
 
