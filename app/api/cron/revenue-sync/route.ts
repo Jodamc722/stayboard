@@ -220,6 +220,11 @@ async function syncFeed(feed: Feed, month: string, today: string): Promise<FeedR
       rep.unitMonths = units.length
       break
     }
+    case 'kpi-scorecard': {
+      // One document per pull (Eric's scorecard, rebuilt each time). Keep only the newest copy, so hourly pulls don't pile up.
+      await supabaseAdmin().from('rev_feed_row').delete().eq('feed', 'kpi-scorecard').lt('synced_at', now)
+      break
+    }
     case 'pnl': {
       // QuickBooks actuals (the qb-actuals-year document: accounts {code: {label, byMonth}} and year), kind 'actual',
       // with account names (Dana 12-11). The older months-map shape still works through pnlLines.
