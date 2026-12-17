@@ -81,7 +81,7 @@ export function BoardKpis({ board, band }: { board: KpiBoard; band?: { eyebrow: 
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
         {(kpis?.filter(k => !k.row) || Array.from({ length: board === 'reviews' ? 5 : 6 }).map((_, i) => ({ key: 'l' + i, label: '', value: null } as Kpi))).map(k => (
           <div key={k.key} className="bg-white border border-line rounded-2xl px-3.5 py-3 min-w-0" title={k.note || undefined}>
-            <div className="text-[11.5px] font-semibold uppercase tracking-[0.12em] text-muted truncate">{k.label || ' '}</div>
+            <div className="text-[11.5px] font-semibold uppercase tracking-[0.12em] text-muted leading-snug">{k.label || ' '}</div>
             <div className={'mt-1 text-[22px] font-semibold leading-tight ' + (k.alert ? 'text-rose-600' : 'text-ink')}>{kpis ? fmt(k.value, k.unit) : '…'}</div>
             <div className="mt-0.5 text-[12px] text-muted truncate">
               {kpis && k.value == null ? (k.note ? 'Not tracked yet' : 'None in this range') : k.sub || ''}
