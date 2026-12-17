@@ -21,6 +21,8 @@ export type NextTrack = { owners?: number; invited?: number; signedIn?: number; 
 export type NextRemind = { kind: string; n: number; dueAt: string; due: boolean }
 export type NextRow = {
   code: string; ownerName?: string; stage?: string; steps?: string; liveDate?: string; liveSince?: string; archived?: boolean
+  /** the team marked it complete (day): Completed, whatever small items are left */
+  completed?: string
   agreement?: boolean; walk?: string; callAt?: string; track?: NextTrack
   /** the next automatic reminder (remindState plans[0]), when reminders are on */
   remind?: NextRemind | null
@@ -130,6 +132,8 @@ export function readRow(r: NextRow, today: string, now: number): Read {
 /** FINISHED (Jon 12-14 "if the onboarding process is complete, it should be removed from the initial open page"):
  *  the home is live, the next step reads Done (stage Live or every step ticked) and nothing is pending. */
 export function isComplete(x: Read): boolean {
+  // Marked complete by the team (Jon 12-17): live and active, the leftovers are not a reason to keep it open.
+  if (x.row.completed && x.status.key !== 'archived') return true
   return x.status.key === 'live' && x.next.text === 'Done' && pendingOf(x.row, 0).open.length === 0
 }
 /** Which chip a row sits under (exactly one of us / owner / live / done; Open = us + owner + live). */

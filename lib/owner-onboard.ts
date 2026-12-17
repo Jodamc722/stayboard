@@ -261,6 +261,8 @@ export type OORecord = {
    *  booked), or marked done by the team when it happened another way. Either stops the daily intro-call reminder. */
   introCall?: { at?: string; bookedAt?: string; eventUrl?: string; doneAt?: string; by?: string } | null
   archived?: boolean
+  /** MARKED COMPLETE by the team (Jon 12-17: "live and active, remove them from the pending list"): off the open list even with small leftovers (e.g. no agreement file). */
+  completedAt?: string; completedBy?: string
 }
 // WHERE THE OWNER STANDS, AT A GLANCE (Jon, 2026-11-16: "see if the onboarding email was sent or if the onboarding form
 // was logged in… super visible in the main page and in the admin page… should show inventory finished and W-9 and ACH
@@ -301,7 +303,7 @@ export const readyForCall = (r: Pick<OORecord, 'steps'>) => ['photos', 'listing'
 /** The booking-link email is owed: ready, no call on the books yet, not sent before, and the onboarding is active. */
 export const callInviteDue = (r: Pick<OORecord, 'steps' | 'call' | 'callInvite' | 'archived'> & { custom?: Pick<OOCustom, 'paperworkOnly'> }) => !r.custom?.paperworkOnly && readyForCall(r) && !r.call?.at && !r.callInvite?.at && !r.archived && r.steps.find(s => s.key === 'call')?.status !== 'done'
 /** What the list of links shows. */
-export type OOIndexRow = { /** newest Guesty skeleton Lighthouse made for this owner: day + nickname */ skeleton?: string; code: string; ownerName: string; property: string; unitLabel: string; listingId: string; createdAt: string; updatedAt: string; createdBy: string; stage: string; submitted: boolean; have: number; need: number; archived?: boolean
+export type OOIndexRow = { /** newest Guesty skeleton Lighthouse made for this owner: day + nickname */ skeleton?: string; code: string; ownerName: string; property: string; unitLabel: string; listingId: string; createdAt: string; updatedAt: string; createdBy: string; stage: string; submitted: boolean; have: number; need: number; archived?: boolean; /** day the team marked it complete */ completed?: string
   /** Where it stands, for the team's list: each step's status in order (t/g/d), and the paperwork. */
   steps?: string; units?: number; paperwork?: boolean; agreement?: boolean; password?: boolean; /** the owner's email, lower case: how /portal finds their links */ email?: string; /** every owner's email on the link */ emails?: string[]; /** the first home's address and pin, for the properties map */ address?: string; lat?: number; lng?: number; callAt?: string; linen?: 'approved' | 'sent' | ''; /** the unit walkthrough: needed once supplies are in, then sent, then done */ walk?: 'needed' | 'sent' | 'done' | ''; /** where the owner stands (trackOf); missing on rows written before 2026-11-16 until they are rebuilt */ track?: OOTrack; /** when the home can start taking guests (YYYY-MM-DD) and the management fee, from the deal */ liveDate?: string; fee?: number | null
   /** the first check-in on any of the link's Guesty listings, when the live date has passed (added by GET /api/owner-onboarding, not stored) */ liveSince?: string }
