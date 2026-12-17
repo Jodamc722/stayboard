@@ -73,6 +73,15 @@ export async function GET(req: NextRequest) {
     if (lids.length) { const { data } = await db.from('guesty_listings').select('id,building,nickname').in('id', lids); for (const l of (data || []) as any[]) lmk[str(l.id)] = marketOf(l.building, null, l.nickname) }
     const slack = ((slackRows.data || []) as any[]).map(s => ({ id: str(s.id), summary: str(s.summary), urgent: !!s.urgent, owner: str(s.owner_name), channel: str(s.channel_name), since: str(s.first_seen),
       market: lmk[str(s.listing_id)] || CHANNEL_MARKET[str(s.channel)] || '' })).sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.since.localeCompare(b.since))
+    // SPANISH (Jon, 2026-12-17): the Slack summaries are English; with ?lang=es the first eight are translated
+    // (the same helper as Eve's Slack translations), each capped at 5 seconds. A miss keeps the English.
+    if (req.nextUrl.searchParams.get('lang') === 'es' && slack.length) {
+      const { translate } = await import('@/lib/eve/slack-triage')
+      await Promise.all(slack.slice(0, 8).map(async (x: any) => {
+        const es = await Promise.race([translate(x.summary, 'en', 'es').catch(() => null), new Promise<null>(r => setTimeout(() => r(null), 5000))])
+        if (es) x.summary = es
+      }))
+    }
     return NextResponse.json({ ok: true, date, today, tasks, onShift, people, slack, truncated: !!r.truncated, shiftsKnown: shiftNames.length > 0 })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })

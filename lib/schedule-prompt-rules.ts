@@ -205,6 +205,25 @@ export type ProposalRow = {
   listingId: string; unit: string; unitNo: string
   date: string | null; why: string; warn: string | null; fit: DayInfo['fit'] | null
   skip: string | null
+  /** DAY MODE: someone is staying in the unit that day. Not refused — flagged, and the push asks "are you sure?";
+   *  the Breezeway task then carries the PTE flag (Jon, 2026-12-17). */
+  guest?: string | null
+}
+
+// ── DAY MODE (Jon, 2026-12-17: the Ops board's prompt "is always for the day. It doesn't schedule it for the week").
+// Every unit gets the board's day. Nothing is skipped for being occupied: a guest (or owner) staying through the day
+// is flagged "Guest in unit", and the team must confirm PTE (permission to enter) with customer service.
+export function dayRow(day: string, stays: readonly PickStay[], blocks: readonly PickBlock[]): { why: string; guest: string | null } {
+  const inHouse = stays.find(s => s.ci <= day && s.co > day && s.ci !== day)
+  const out = stays.find(s => s.co === day)
+  const arr = stays.find(s => s.ci === day)
+  if (inHouse) return { why: (inHouse.owner ? 'owner' : 'guest') + ' staying until ' + shortDay(inHouse.co), guest: (inHouse.owner ? 'Owner in unit' : 'Guest in unit') + (inHouse.guest ? ' (' + inHouse.guest + ')' : '') + ' until ' + shortDay(inHouse.co) }
+  if (out && arr) return { why: 'same-day turn: checkout' + (out.coTime ? ' ' + out.coTime : '') + ', arrival' + (arr.ciTime ? ' ' + arr.ciTime : ''), guest: null }
+  if (out) return { why: 'checkout today' + (out.coTime ? ' ' + out.coTime : ''), guest: null }
+  if (arr) return { why: 'arrival today' + (arr.ciTime ? ' ' + arr.ciTime : '') + ' — do it before', guest: null }
+  const b = blocks.find(x => x.from <= day && x.to >= day)
+  if (b) return { why: 'blocked' + (b.label ? ': ' + b.label : ''), guest: null }
+  return { why: 'vacant', guest: null }
 }
 export type Proposal = {
   ok: true
@@ -224,6 +243,8 @@ export function buildProposal(input: {
   openTasks: readonly OpenTask[]; roster: readonly RosterPerson[]; notes?: string[]
   /** A task tab: its template decides the task (the "format we want"); the prompt only adds a label. */
   tab?: PlanTab | null; template?: TabTemplate | null
+  /** DAY MODE: every task on this day, occupied units flagged instead of skipped. */
+  day?: string | null
 }): Proposal | { ok: false; error: string; notes: string[] } {
   const { intent, today } = input
   const notes = (input.notes || []).slice()
@@ -239,7 +260,8 @@ export function buildProposal(input: {
   const res = resolveUnits(input.units, intent.building, intent.units)
   if (res.error) return { ok: false, error: res.error, notes }
   if (res.unknown.length) notes.push('Not found: ' + res.unknown.join(', ') + '.')
-  const window = windowFor(intent.when, today)
+  const day = input.day && isYmd(input.day) ? input.day : null
+  const window = day ? [day] : windowFor(intent.when, today)
   let assignee: Proposal['assignee'] = null, assigneeNote: string | null = null
   if (intent.assignee) {
     const m = matchRoster(input.roster as RosterPerson[], intent.assignee)
@@ -252,13 +274,14 @@ export function buildProposal(input: {
     if (dupe) return { ...base, date: null, why: '', warn: null, fit: null, skip: 'already has an open ' + (tab && tab !== 'other' ? noun : department) + ' task: "' + (dupe.name || 'task') + '" on ' + shortDay(String(dupe.scheduled_date).slice(0, 10)) + ' (#' + dupe.id + ')' }
     const ss = input.stays.filter(s => s.listingId === u.listingId)
     const bs = input.blocks.filter(b => b.listingId === u.listingId)
+    if (day) { const d = dayRow(day, ss, bs); return { ...base, date: day, why: d.why, warn: null, fit: null, skip: null, guest: d.guest } }
     const c = chooseDate(ss, bs, window, today, { inspection: isInspectionTask(title, department), checkoutOnly: strips })
     if (c.date === null) return { ...base, date: null, why: '', warn: null, fit: null, skip: c.reason }
     return { ...base, date: c.date, why: c.info.why, warn: c.info.warn, fit: c.info.fit, skip: null }
   })
   const p: Proposal = {
     ok: true, question: '', taskType: tt ? tt.key : null, title, department, priority, noun, templateId: tpl ? tpl.templateId : null, tab, assignee, assigneeNote,
-    window: { from: window[0], to: window[window.length - 1], label: windowLabel(intent.when, window) }, rows, notes,
+    window: { from: window[0], to: window[window.length - 1], label: day ? 'on ' + shortDay(day) : windowLabel(intent.when, window) }, rows, notes,
   }
   p.question = questionFor(p, intent.building)
   return p

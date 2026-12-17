@@ -31,7 +31,9 @@ export async function POST(req: NextRequest) {
     // On a scheduler task tab (Inspections, Strips, Maintenance, Other) the tab's template is the format.
     const tab = PLAN_TABS.indexOf(body?.tab) >= 0 ? body.tab as PlanTab : null
     const template = tab ? (await getTabTemplates()).templates[tab] : null
-    const plan = await planFromPrompt(prompt, { tab, template })
+    // The Ops board's prompt: always the board's day (Jon, 2026-12-17). The scheduler's own box still plans a window.
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.day || '')) ? String(body.day) : null
+    const plan = await planFromPrompt(prompt, { tab, template, day })
     return NextResponse.json(plan, { status: plan.ok ? 200 : 422 })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
