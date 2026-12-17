@@ -13,6 +13,7 @@
 // team picks and its weight, the destination ZIP → postage from the built-in table (lib/lost-found-ship, an estimate,
 // said so on the page), plus the markup for our time (a setting, 20%), = the total to charge the guest. One tap puts
 // the total in the shipping cost the guest is asked for.
+import { useAccess } from '@/lib/useAccess'
 import { useEffect, useMemo, useState } from 'react'
 import { MapPin, Check, Calculator, Pencil, ExternalLink } from 'lucide-react'
 import { AddressInput } from './AddressInput'
@@ -34,6 +35,7 @@ const lab = 'text-[10.5px] uppercase tracking-wide text-muted'
 const fmt$ = (n: number) => '$' + n.toFixed(2)
 
 export function ShipToEditor({ i, run, busy }: { i: ShipItem; run: Run; busy: boolean }) {
+  const acc = useAccess()
   const [editing, setEditing] = useState(false)
   const [a, setA] = useState<ShipAddr>(EMPTY_ADDR)
   const [pin, setPin] = useState<{ lat?: number; lng?: number }>({})
@@ -51,7 +53,7 @@ export function ShipToEditor({ i, run, busy }: { i: ShipItem; run: Run; busy: bo
     if (!i.reservation_id) return
     setWorking('booking'); setMsg(null)
     try {
-      const j = await fetch('/api/lost-found?guestaddr=' + encodeURIComponent(i.reservation_id), { cache: 'no-store' }).then(r => r.json())
+      const j = await fetch('/api/lost-found?guestaddr=' + encodeURIComponent(i.id), { cache: 'no-store' }).then(r => r.json())
       const g = j?.addr ? (j.addr as ShipAddr) : null
       if (!g) { setMsg({ tone: 'muted', text: 'The booking has no address for this guest — ask them for it.' }); return }
       setA(x => ({ ...x, name: x.name || g.name, street: g.street || x.street, unit: g.unit || x.unit, city: g.city || x.city, state: g.state || x.state, zip: g.zip || x.zip, country: g.country })); setPin({})
@@ -75,13 +77,15 @@ export function ShipToEditor({ i, run, busy }: { i: ShipItem; run: Run; busy: bo
   }
 
   if (!editing) {
+    // The address is for the guest team (guest messages view or Lost & Found full); others see "(address on file)".
+    const canEditAddr = acc.atLeast('messages', 'view') || acc.atLeast('lost-found', 'full')
     return (
       <div className="flex items-start gap-2">
         <div className="flex-1 min-w-0">
           <span className={lab}>Ship to</span>
           <div className={'py-1 text-[12.5px] break-words ' + (i.ship_to ? 'text-ink' : 'text-muted')}>{i.ship_to || 'No address yet'}</div>
         </div>
-        <button type="button" disabled={busy} onClick={open} className={(i.ship_to ? btn : btnP) + ' shrink-0'}>{i.ship_to ? <><Pencil size={13} /> Edit</> : <><MapPin size={13} /> Add address</>}</button>
+        {canEditAddr && <button type="button" disabled={busy} onClick={open} className={(i.ship_to ? btn : btnP) + ' shrink-0'}>{i.ship_to ? <><Pencil size={13} /> Edit</> : <><MapPin size={13} /> Add address</>}</button>}
       </div>
     )
   }

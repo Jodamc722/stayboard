@@ -146,6 +146,7 @@ async function uploadAll(files: File[], itemId: string, prefix: string): Promise
 }
 
 export default function LostFoundPage() {
+  const canDelete = useAccess().atLeast('lost-found', 'full')
   const [tab, setTab] = useState<'open' | 'resolved' | 'all'>('open')
   const [items, setItems] = useState<Item[]>([])
   const [tossQueue, setTossQueue] = useState<Item[]>([])
@@ -357,7 +358,7 @@ export default function LostFoundPage() {
           </button>
           <span className="flex-1" />
           <button disabled={!picked.size} onClick={() => closeNotLF(Array.from(picked))} className={btn}><Ban size={13} /> Not lost &amp; found</button>
-          <button disabled={!picked.size} onClick={() => remove(Array.from(picked))} className={btn}><Trash2 size={13} /> Delete</button>
+          {canDelete && <button disabled={!picked.size} onClick={() => remove(Array.from(picked))} className={btn}><Trash2 size={13} /> Delete</button>}
         </div>
       )}
 
@@ -436,6 +437,7 @@ function Thumb({ i }: { i: Item }) {
 
 // ── found → contacted → quoted → paid → shipped ─────────────────────────────────────────────────
 function ItemRow({ i, today, holdDays, patch, focus, dup, listings, onErr, onDelete, onNotLF }: { i: Item; today: string; holdDays: number; patch: Patch; focus?: boolean; dup: boolean; listings: Listing[]; onErr: (e: string) => void; onDelete: () => void; onNotLF: () => void }) {
+  const canDelete = useAccess().atLeast('lost-found', 'full')
   const sk = stageOf(i, today)
   const sm = STAGE[sk]
   const open = sk !== 'closed'
@@ -595,7 +597,7 @@ function ItemRow({ i, today, holdDays, patch, focus, dup, listings, onErr, onDel
         {open && !i.shipping_paid && !i.sent_at && i.status !== 'shipping' && <button disabled={busy} title="A goodwill shipment: we pay the postage. Asks for the reason." onClick={shipFree} className={btn}><Truck size={13} /> Shipped at no charge</button>}
         {open && <button disabled={busy} title="Not a lost & found item — close it and keep the record" onClick={onNotLF} className={btn}><Ban size={13} /> Not lost &amp; found</button>}
         {!open && <button disabled={busy} onClick={() => run({ status: 'held', note: 'Reopened' })} className={btn}><RotateCcw size={13} /> Reopen</button>}
-        <button title="Delete for good" onClick={onDelete} className={btn + ' text-muted'}><Trash2 size={13} /> Delete</button>
+        {canDelete && <button title="Delete for good" onClick={onDelete} className={btn + ' text-muted'}><Trash2 size={13} /> Delete</button>}
       </div>
 
       {Array.isArray(i.history) && i.history.length > 0 && (
@@ -685,7 +687,7 @@ function StayPicker({ listingId, unit, date, onPick, onClose, auto }: { listingI
   useEffect(() => {
     const ctrl = new AbortController()
     const url = mode === 'unit' && listingId ? '/api/lost-found?stays=1&listing=' + encodeURIComponent(listingId) + '&date=' + date
-      : guest.trim().length >= 2 ? '/api/lost-found?stays=1&guest=' + encodeURIComponent(guest.trim()) : null
+      : guest.trim().length >= 3 ? '/api/lost-found?stays=1&guest=' + encodeURIComponent(guest.trim()) : null
     setFailed(false)
     if (!url) { setStays([]); return }
     setStays(null)
@@ -986,7 +988,7 @@ function PayAsk({ i, cost, run, onDone }: { i: Item; cost: number; run: (body: a
       const amt = '$' + cost.toFixed(2)
       setText('Hi ' + first + ',\n\nOur housekeeping team found your ' + i.item.toLowerCase() + ' in ' + i.unit + ' after your stay, and we have it safe. We can ship it to you — shipping is ' + amt + '. '
         + (j.airbnb ? 'We will send the ' + amt + ' as a payment request through Airbnb; once it is accepted, it goes out.' : 'We have added it to your booking — you can pay with the card on file or the payment link we send you; once it is paid, it goes out.')
-        + (i.ship_to ? '\n\nWe will send it to: ' + i.ship_to + ' — let us know if that should change.' : '\n\nPlease reply with the full address you would like it sent to.')
+        + (i.ship_to && i.ship_to !== '(address on file)' ? '\n\nWe will send it to: ' + i.ship_to + ' — let us know if that should change.' : '\n\nPlease reply with the full address you would like it sent to.')
         + '\n\n' + (j.signOff || 'Stay Hospitality'))
     }).catch(() => setMsg('Could not read the booking — check the connection.'))
   }, [i.reservation_id, i.unit, i.item, i.ship_to, i.guest_name, cost, onFolio])

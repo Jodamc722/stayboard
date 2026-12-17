@@ -11,6 +11,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { marketOf } from '@/lib/segments'
 import { requireLevel } from '@/lib/access'
+import { atLeast } from '@/lib/features'
 import { unitLabel } from '@/lib/unit-label'
 import { HOLD_DAYS, autoToss, ignoreSlackTs } from '@/lib/lost-found-cleanup'
 import { payContext, billOnFolio, pushShipTask, syncSent, lostFoundHome, deliveryTuesday } from '@/lib/lost-found-pay'
@@ -83,10 +84,14 @@ export async function GET(req: NextRequest) {
 
     // ---- The guest's address on the booking (Jon, 2026-12-16: "as you type the address it populates, etc.") ----
     // Guesty's reservation keeps the guest's hometown, and a full address when the channel sent one.
+    // By ITEM id (Vic 12-17): only the booking attached to that item, and only for people who contact guests.
     if (str(p.get('guestaddr')).trim()) {
+      if (!canContact(gate.access)) return NextResponse.json({ ok: false, error: 'The guest address is for the guest team.' }, { status: 403 })
+      const { data: it } = await db.from('lost_found_items').select('reservation_id').eq('id', str(p.get('guestaddr')).trim()).maybeSingle()
+      if (!it || !(it as any).reservation_id) return NextResponse.json({ ok: true, addr: null })
       const { data: r } = await db.from('guesty_reservations')
         .select('id,guest_name,gAddress:raw->guest->address,gHometown:raw->guest->>hometown,gCountry:raw->guest->>country')
-        .eq('id', str(p.get('guestaddr')).trim()).maybeSingle()
+        .eq('id', str((it as any).reservation_id)).maybeSingle()
       const row: any = r || {}
       const addr = r ? fromGuestyGuest({ name: str(row.guest_name), address: row.gAddress, hometown: str(row.gHometown), country: str(row.gCountry) }) : null
       return NextResponse.json({ ok: true, addr })
@@ -103,6 +108,7 @@ export async function GET(req: NextRequest) {
       const listing = str(p.get('listing')).trim()
       const date = isDate(str(p.get('date'))) ? str(p.get('date')) : todayET()
       const guest = str(p.get('guest')).trim()
+      if (guest && guest.length < 3) return NextResponse.json({ ok: true, stays: [] })
       let qy = db.from('guesty_reservations')
         .select('id,listing_id,guest_name,guest_phone,guest_email,check_in,check_out,status,source,confirmation_code')
         .in('status', ['confirmed', 'closed'])
@@ -117,7 +123,8 @@ export async function GET(req: NextRequest) {
       }
       const { data: rows, error } = await qy.order('check_out', { ascending: false }).limit(12)
       if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
-      const stays = ((rows || []) as any[]).filter(r => !/cancel|inquiry/i.test(str(r.status))).map(r => shapeStay(r, lmap))
+      const okC = canContact(gate.access)
+      const stays = ((rows || []) as any[]).filter(r => !/cancel|inquiry/i.test(str(r.status))).map(r => shapeStay(r, lmap)).map(s => okC ? s : { ...s, guestPhone: null, guestEmail: null })
       return NextResponse.json({ ok: true, stays })
     }
 
@@ -165,7 +172,8 @@ export async function GET(req: NextRequest) {
     const today = todayET()
     const counts: Record<string, number> = {}
     for (const i of items) counts[i.status] = (counts[i.status] || 0) + 1
-    return NextResponse.json({ ok: true, today, holdDays: HOLD_DAYS, count: items.length, counts, items, tossQueue })
+    const okC = canContact(gate.access)
+    return NextResponse.json({ ok: true, today, holdDays: HOLD_DAYS, count: items.length, counts, canContact: okC, items: items.map(i => maskItem(i, okC)), tossQueue: tossQueue.map(i => maskItem(i, okC)) })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
   }
@@ -201,13 +209,27 @@ export async function POST(req: NextRequest) {
       history: [entry(who, 'logged', 'Found in ' + unit + (b.foundWhere ? ' — ' + str(b.foundWhere) : ''))],
     }
     // The stay can be attached at logging time (the form offers the picker right away).
+    if (b.stay && typeof b.stay === 'object') b.stay = await stayFromBooking(db, b.stay)
     if (b.stay && typeof b.stay === 'object') Object.assign(row, stayCols(b.stay), { history: [...row.history, entry(who, 'attached', stayLine(b.stay))] })
     const { data, error } = await db.from('lost_found_items').insert(row).select('*').single()
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
-    return NextResponse.json({ ok: true, item: data })
+    return NextResponse.json({ ok: true, item: maskItem(data, canContact(gate.access)) })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
   }
+}
+
+// GUEST CONTACT DETAILS (Vic 12-17): lost-found is open to every login (edit), but a guest's phone, email and home
+// address are only for people who contact guests: messages view, or lost-found full. Everyone else sees the name,
+// unit and dates. Applied to every response that carries an item or a stay.
+function canContact(access: any): boolean { const lv = (access && access.levels) || {}; return atLeast(lv['messages'], 'view') || atLeast(lv['lost-found'], 'full') }
+function maskItem<T extends Record<string, any> | null | undefined>(i: T, ok: boolean): T { return (!i || ok) ? i : ({ ...i, guest_phone: null, guest_email: null, ship_to: i.ship_to ? '(address on file)' : null } as any) }
+// A stay is attached by its reservation id; phone and email are read here from the booking, never taken from the page.
+async function stayFromBooking(db: any, s: any): Promise<any> {
+  const id = str(s && s.reservationId).trim()
+  if (!id) return s
+  const { data } = await db.from('guesty_reservations').select('guest_phone,guest_email').eq('id', id).maybeSingle()
+  return { ...s, guestPhone: data ? (data.guest_phone || null) : null, guestEmail: data ? (data.guest_email || null) : null }
 }
 
 function stayCols(s: any) {
@@ -237,7 +259,8 @@ export async function PATCH(req: NextRequest) {
       Object.assign(upd, { reservation_id: null, guest_name: null, guest_phone: null, guest_email: null, check_in: null, check_out: null })
       history.push(entry(who, 'detached', 'Stay removed'))
     } else if (b.stay && typeof b.stay === 'object') {
-      Object.assign(upd, stayCols(b.stay)); history.push(entry(who, 'attached', stayLine(b.stay)))
+      const st = await stayFromBooking(db, b.stay)
+      Object.assign(upd, stayCols(st)); history.push(entry(who, 'attached', stayLine(st)))
     }
     if (b.status !== undefined) {
       const s = str(b.status)
@@ -280,6 +303,7 @@ export async function PATCH(req: NextRequest) {
       if (cur.shipping_paid && c !== (cur.shipping_cost == null ? null : Number(cur.shipping_cost))) return NextResponse.json({ ok: false, error: 'The guest already paid — the shipping cost is locked. Add a note if the postage came out different.' }, { status: 400 })
       upd.shipping_cost = c
     }
+    if (b.shipTo !== undefined && !canContact(gate.access)) return NextResponse.json({ ok: false, error: 'The ship-to address is for the guest team.' }, { status: 403 })
     if (b.shipTo !== undefined) upd.ship_to = str(b.shipTo).trim().slice(0, 500) || null
     // THE SHIPPING ESTIMATE (Jon, 2026-12-16: "estimated cost with 20% markup for our time"). Worked out here again
     // from the ship-to ZIP, the package and the markup setting — the page's numbers are never taken as they are.
@@ -345,7 +369,7 @@ export async function PATCH(req: NextRequest) {
       history.push(entry(who, 'payment requested', '$' + amount.toFixed(2) + ' via ' + via))
     }
     if (b.action === 'paid') {
-      if (cur.shipping_paid) return NextResponse.json({ ok: true, item: cur })
+      if (cur.shipping_paid) return NextResponse.json({ ok: true, item: maskItem(cur, canContact(gate.access)) })
       if (cur.shipping_cost == null || Number(cur.shipping_cost) <= 0) return NextResponse.json({ ok: false, error: 'Type the shipping cost first — the delivery task tells the team what the guest was charged.' }, { status: 400 })
       upd.shipping_paid = true; upd.paid_at = new Date().toISOString(); upd.paid_by = who; upd.paid_via = str(b.via).slice(0, 60) || 'not recorded'
       if (cur.status === 'held' || cur.status === 'contacted') upd.status = 'claimed'
@@ -387,7 +411,7 @@ export async function PATCH(req: NextRequest) {
       if (add.length) history.push(entry(who, 'receipt', add.length + ' receipt' + (add.length === 1 ? '' : 's') + ' attached'))
     }
     if (Array.isArray(b.addPhotos)) upd.photos = [...(Array.isArray(cur.photos) ? cur.photos : []), ...b.addPhotos.filter((x: any) => typeof x === 'string')].slice(0, 12)
-    if (Object.keys(upd).length === 0 && history.length === (Array.isArray(cur.history) ? cur.history.length : 0) && !after) return NextResponse.json({ ok: true, item: cur })
+    if (Object.keys(upd).length === 0 && history.length === (Array.isArray(cur.history) ? cur.history.length : 0) && !after) return NextResponse.json({ ok: true, item: maskItem(cur, canContact(gate.access)) })
     upd.history = history.slice(-60); upd.updated_at = new Date().toISOString()
     // Two presses of "Paid" at once (a double tap, two people) used to make two Breezeway tasks: the
     // paid update now only lands on a row that is still unpaid, and the loser just gets the item back.
@@ -404,7 +428,7 @@ export async function PATCH(req: NextRequest) {
     if (!data) {
       const { data: now } = await db.from('lost_found_items').select('*').eq('id', id).maybeSingle()
       if (!now) return NextResponse.json({ ok: false, error: 'Not found' }, { status: 404 })
-      return NextResponse.json({ ok: true, item: now })
+      return NextResponse.json({ ok: true, item: maskItem(now, canContact(gate.access)) })
     }
     // Paid → the Breezeway task that ships it. The payment is saved either way; a failed push is
     // written on the item and the page offers a retry.
@@ -420,9 +444,9 @@ export async function PATCH(req: NextRequest) {
         h2.push(entry('Lighthouse', 'slack note', n.queued ? 'Delivery note queued for the team in Slack' : 'No Slack note: ' + n.why))
       }
       const { data: d2 } = await db.from('lost_found_items').update({ breezeway_task_id: t.ok ? t.taskId : data.breezeway_task_id, breezeway_error: t.ok ? null : (t.error || 'failed'), history: h2.slice(-60), updated_at: new Date().toISOString() }).eq('id', id).select('*').single()
-      return NextResponse.json({ ok: true, item: d2 || data, task: t })
+      return NextResponse.json({ ok: true, item: maskItem(d2 || data, canContact(gate.access)), task: t })
     }
-    return NextResponse.json({ ok: true, item: data })
+    return NextResponse.json({ ok: true, item: maskItem(data, canContact(gate.access)) })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
   }
@@ -443,7 +467,8 @@ export async function PUT(req: NextRequest) {
 // DELETE { ids: string[] } — gone for good (Jon, 2026-11-05: "have delete options"). Photos are
 // removed from storage; a Slack-read row's post is remembered so the reader never re-adds it.
 export async function DELETE(req: NextRequest) {
-  const gate = await requireLevel('lost-found', 'edit')
+  // Delete is for full only (Vic 12-17): everyone else closes an item (Discarded / Not lost & found), which keeps the history.
+  const gate = await requireLevel('lost-found', 'full')
   if (!gate.ok) return gate.res
   const who = gate.access.email || 'unknown'
   try {

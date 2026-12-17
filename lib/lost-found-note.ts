@@ -16,7 +16,8 @@ export async function paidSlackNote(item: any, task: { date: string; assignedTo:
   const own = ownPost(item)
   if (!own) return { queued: false, why: 'logged by hand, no Slack post to reply under; the Monday and Tuesday brief carries it' }
   const st = await readState()
-  if (st.channelId && st.channelId !== own.channel) return { queued: false, why: 'its Slack post is not in the lost-and-found channel' }
+  if (!st.channelId) return { queued: false, why: 'no lost-and-found Slack channel is set' }
+  if (st.channelId !== own.channel) return { queued: false, why: 'its Slack post is not in the lost-and-found channel' }
   const n = paidNoteText({ item: str(item.item), unit: str(item.unit), guest: str(item.guest_name), date: task.date, people: task.assignedTo })
   const args: Record<string, any> = { channel: own.channel, thread_ts: own.ts, text: n.text, refs: [{ kind: 'bz_task', id: str(item.breezeway_task_id), lines: n.lines }] }
   const { error } = await supabaseAdmin().from('agent_ops').insert({ op: 'slack_post', dry: false, requested_by: 'lost-found', args })
