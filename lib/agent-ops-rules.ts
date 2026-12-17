@@ -53,9 +53,24 @@ export function glPriceRefusal(p: { basePrice?: number; cleaningFee?: number; ca
   if (p.calendarBlocked || l?.calendarRules?.defaultAvailability === 'BLOCKED') return null
   return 'prices only change on a listing whose calendar default is BLOCKED; add calendarBlocked:true to this row'
 }
-/** The PUT /listings body for the price fields: Guesty keeps the currency, so it is sent with them. */
+/** The PUT /listings body for the price fields. Guesty may replace `prices` whole on PUT (Vic), so every other
+ *  price field the listing already has is sent back unchanged (stamps left out); only the two named fields move. */
 export function glPriceBody(p: { basePrice?: number; cleaningFee?: number }, l: any) {
-  return { prices: { currency: l?.prices?.currency || 'USD', ...(p.basePrice !== undefined ? { basePrice: p.basePrice } : {}), ...(p.cleaningFee !== undefined ? { cleaningFee: p.cleaningFee } : {}) } }
+  const keep: Record<string, any> = {}
+  for (const [k, v] of Object.entries(l?.prices || {})) if (!/^(updatedAt|updatedBy|createdAt|_id)$/.test(k) && v !== undefined) keep[k] = v
+  return { prices: { ...keep, currency: l?.prices?.currency || 'USD', ...(p.basePrice !== undefined ? { basePrice: p.basePrice } : {}), ...(p.cleaningFee !== undefined ? { cleaningFee: p.cleaningFee } : {}) } }
+}
+/** The listing's price fields other than basePrice / cleaningFee, minus stamps: compared before and after a price write. */
+export function glPricesPrint(l: any): string {
+  const strip = (v: any): any => Array.isArray(v) ? v.map(strip) : v && typeof v === 'object'
+    ? Object.fromEntries(Object.keys(v).sort().filter(k => !/^(updatedAt|updatedBy|createdAt|basePrice|cleaningFee)$/.test(k)).map(k => [k, strip(v[k])])) : v
+  return JSON.stringify(strip(l?.prices || {}))
+}
+/** Non-zero price extras on a listing (deposit, extra-person fee, ...), for the dry run and Jon's card. */
+export function glPriceExtras(l: any): Record<string, any> {
+  const out: Record<string, any> = {}
+  for (const [k, v] of Object.entries(l?.prices || {})) if (!/^(updatedAt|updatedBy|createdAt|_id|currency|basePrice|cleaningFee)$/.test(k) && v !== null && v !== 0 && v !== false && !(typeof v === 'object' && !Object.keys(v as any).length)) out[k] = v
+  return out
 }
 const GL_TEXT = /^[A-Za-z0-9 .,#'&+\/-]+$/
 /** Same nickname, ignoring case and spacing: the duplicate check. */
