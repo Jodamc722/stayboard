@@ -206,7 +206,7 @@ export function CommandDayList({ market }: { market?: DayMarket | 'All' | null }
           every row actionable in place, no drop-downs. components/command/Hub.tsx. */}
       {/* Eve's inbox head, reminders and Slack posts waiting to send now sit INSIDE the Hub's "Needs you",
           right under the strip (Today revamp, 2026-11-10) — they used to be at the very bottom. */}
-      <CommandHub d={data} live={live} roster={roster} fixRows={fixRows} claims={claims} links={links} approvals={approvals} onCleared={hide} onChanged={reload}
+      <CommandHub personal={!!market} d={data} live={live} roster={roster} fixRows={fixRows} claims={claims} links={links} approvals={approvals} onCleared={hide} onChanged={reload}
         needsCount={decideN} needs={<DecideBand d={data} claims={[]} links={[]} approvals={[]} onCleared={hide} onChanged={reload} bare onCount={setDecideN} />} />
       <ClearBand d={data} dups={dups} vendorNotes={vendorNotes} backlog={backlog} onCleared={hide} onChanged={reload} />
       {/* "Eve is thinking about N things" lived here until 2026-11-10: her thoughts are a filter of

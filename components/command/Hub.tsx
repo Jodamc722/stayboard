@@ -30,6 +30,7 @@ import { Tag, type Tone } from '@/components/lean'
 import { signalLabel } from '@/lib/checklist-shared'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
 import { useAccess } from '@/lib/useAccess'
+import { opDot } from '@/lib/one-page-rules'
 import type { CommandDay, NextItem, GuestDeskRow, CleanRow as CleanRowT, ArrivalRow, TaskRow, TeamRow as TeamRowT, GlitchRow as GlitchRowT } from '@/lib/command-day'
 import type { PersonTask } from '@/lib/capacity-day'
 type PersonTaskGroup = PersonTask['group']
@@ -137,21 +138,29 @@ export function Row({ dot, title, meta, tags, actions, children, err, lane, note
   const [notesOpen, setNotesOpen] = useState(false)
   const notesCtx = useContext(NotesCtx)
   const noteBtn = noteKey && notesCtx ? <NoteBtn noteKey={noteKey} open={notesOpen} onToggle={() => setNotesOpen(o => !o)} /> : null
+  // One-page desk: Stay dot colours (red = act now, navy otherwise) and this person's own Not important / Done
+  // on the same line as the title (Mia 2026-12-17). Rows nested inside this one don't get them again.
+  const pers = useContext(PersonalCtx)
+  const pd = pers ? opDot(pers.sub, dot) : null
+  const dotCls = pers ? (pd === 'red' ? 'bg-rose-500' : pd === 'navy' ? 'bg-[#0A175F]' : 'bg-transparent')
+    : (dot === 'rose' ? 'bg-rose-500' : dot === 'amber' ? 'bg-amber-400' : 'bg-transparent')
+  const persBtns = pers ? pers.render(pd === 'red') : null
   return (
     <div className="lh-row px-3.5 py-2 min-h-[48px] flex flex-col justify-center hover:bg-app/60 transition-colors">
       <div className="flex items-center gap-2 min-w-0 flex-wrap sm:flex-nowrap">
-        <span aria-hidden className={'w-1.5 h-1.5 rounded-full shrink-0 ' + (dot === 'rose' ? 'bg-rose-500' : dot === 'amber' ? 'bg-amber-400' : 'bg-transparent')} />
+        <span aria-hidden className={'w-1.5 h-1.5 rounded-full shrink-0 ' + dotCls} />
         <span className="flex-1 min-w-[55%] sm:min-w-0 flex items-center gap-x-1.5 flex-wrap">
+          {pers?.done ? <Check size={13} className="text-[#0A175F] shrink-0" aria-label="Done" /> : null}
           <span className="text-[13px] font-semibold text-ink truncate max-w-full">{title}</span>
           {tags}
           {meta ? <span className="text-[11.5px] text-muted truncate max-w-full">{meta}</span> : null}
           {lane ? <span className="hidden sm:inline text-[11px] font-medium text-muted/70 ml-auto pl-2" title={'From the ' + lane + ' lane'}>{lane}</span> : null}
         </span>
-        {actions || noteBtn ? <span className="flex items-center gap-1.5 shrink-0 ml-3.5 sm:ml-0">{noteBtn}{actions}</span> : null}
+        {actions || noteBtn || persBtns ? <span className="flex items-center gap-1.5 shrink-0 ml-3.5 sm:ml-0">{noteBtn}{actions}{persBtns}</span> : null}
       </div>
       {err && <p className="text-[11.5px] font-semibold mt-1 pl-3.5 text-rose-600">{err}</p>}
       {notesOpen && noteKey && <NoteThread noteKey={noteKey} />}
-      {children}
+      {pers ? <PersonalCtx.Provider value={null}>{children}</PersonalCtx.Provider> : children}
     </div>
   )
 }
@@ -848,9 +857,11 @@ function Lane({ area, items, focused, empty, right, hide }: { area: Area; items:
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
-export function CommandHub({ d, live, roster, fixRows, claims, links, approvals, onCleared, onChanged, needs, needsCount = 0 }: {
+export function CommandHub({ d, live, roster, fixRows, claims, links, approvals, onCleared, onChanged, needs, needsCount = 0, personal = false }: {
   d: CommandDay; live: NextItem[]; roster: Roster[]; fixRows: NextItem[]; claims: NextItem[]; links: NextItem[]; approvals: GuestDeskRow[]
   onCleared: (key: string) => void; onChanged: () => void
+  /** The one-page desk (2026-12-17): every row gets "Not important" / "Done" that hide it for THIS person today only. */
+  personal?: boolean
   /** Eve's asks and Slack posts waiting to send (CommandDayList's DecideBand rows), drawn inside Needs you. */
   needs?: ReactNode; needsCount?: number
 }) {
@@ -1013,6 +1024,17 @@ export function CommandHub({ d, live, roster, fixRows, claims, links, approvals,
 
   // NOW: the top of everything, across areas — but only rows that clear the bar.
   // Decisions stay in Needs you; Now is the work (2026-11-10).
+  // PER-PERSON DISMISS (one-page desk only): hidden rows leave every list; "Show N dismissed" brings them back.
+  const mineHidden = usePersonalHidden(personal)
+  if (personal) {
+    const kept: HubItem[] = []
+    for (const it of items) {
+      const h = mineHidden.hidden[it.key]
+      if (h && !mineHidden.showAll) continue
+      kept.push({ ...it, node: <PersonalRow itemKey={it.key} sub={it.sub} hidden={h || null} act={mineHidden.act}>{it.node}</PersonalRow> })
+    }
+    items.splice(0, items.length, ...kept)
+  }
   const nowAll = items.filter(i => i.score >= NOW_MIN && i.sub !== 'Needs you').sort((a, b) => b.score - a.score)
   // Everything that clears the bar is drawn (2026-11-10: "open, not collapsible").
   const now = nowAll
@@ -1095,6 +1117,10 @@ export function CommandHub({ d, live, roster, fixRows, claims, links, approvals,
           </div>
         </div>
       </div>
+      {personal && Object.keys(mineHidden.hidden).length > 0 ? (
+        <button onClick={() => mineHidden.setShowAll(v => !v)} className="block text-[12.5px] font-semibold text-slate-600 hover:text-[#0A175F] hover:underline">
+          {(mineHidden.showAll ? 'Hide ' : 'Show ') + Object.keys(mineHidden.hidden).length + ' dismissed'}
+        </button>) : null}
     </div>
     </NotesCtx.Provider>
   )
@@ -1150,4 +1176,47 @@ function withLane(i: HubItem): ReactNode {
 }
 export function tomorrowOf(ymd: string): string {
   const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10)
+}
+
+// ── PER-PERSON DISMISS (one-page desk, Jon 2026-12-17) ──────────────────────────────────────────
+const OP_DISMISS_URL = '/api/one-page/dismiss'
+type PersonalHidden = Record<string, { outcome: 'skipped' | 'done'; at: string }>
+function usePersonalHidden(on: boolean) {
+  const q = useCachedFetch<{ ok: boolean; hidden: PersonalHidden }>(on ? OP_DISMISS_URL : null, { ttl: 60_000 })
+  const [local, setLocal] = useState<PersonalHidden | null>(null)
+  const [showAll, setShowAll] = useState(false)
+  useEffect(() => { setLocal(null) }, [q.data])
+  const hidden: PersonalHidden = local || (q.data && q.data.ok ? q.data.hidden || {} : {})
+  const act = async (key: string, outcome: 'skipped' | 'done' | null) => {
+    const prev = hidden
+    const next = { ...hidden }
+    if (outcome) next[key] = { outcome, at: new Date().toISOString() }; else delete next[key]
+    setLocal(next)
+    try {
+      const r = await fetch(OP_DISMISS_URL, { method: outcome ? 'POST' : 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, outcome }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok || !j.ok) throw new Error('save')
+      setLocal(j.hidden || next); invalidateCache(OP_DISMISS_URL)
+    } catch { setLocal(prev) }
+  }
+  return { hidden, act, showAll, setShowAll }
+}
+type PersonalCtxT = { sub: string; done: boolean; render: (red: boolean) => ReactNode }
+const PersonalCtx = createContext<PersonalCtxT | null>(null)
+/** A Today row with this person's own "Not important" / "Done" on its title line (Row draws them). Red "now"
+ *  rows get Done only, so nobody can wave away an unassigned clean before an arrival (Mia 2026-12-17).
+ *  A dismissed row shown again is faded: "✓ Done · Bring back" or "Not important · Bring back" in slate. */
+export function PersonalRow({ itemKey, sub = '', hidden, act, children, lane }: { itemKey: string; sub?: string; hidden: { outcome: 'skipped' | 'done' } | null; act: (k: string, o: 'skipped' | 'done' | null) => void; children: ReactNode; lane?: string }) {
+  const child = lane && isValidElement(children) ? cloneElement(children as any, { lane }) : children
+  const render = (red: boolean): ReactNode => hidden
+    ? <span className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-600 whitespace-nowrap">{hidden.outcome === 'done' ? 'Done' : 'Not important'}<span aria-hidden>·</span><button onClick={() => act(itemKey, null)} className="font-semibold text-[#0A175F] hover:underline">Bring back</button></span>
+    : <span className="inline-flex items-center gap-1.5 text-[11.5px] whitespace-nowrap">
+        {red ? null : <><button onClick={() => act(itemKey, 'skipped')} title="Hide it for you, for today" className="text-slate-600 hover:text-ink">Not important</button><span aria-hidden className="text-slate-400">·</span></>}
+        <button onClick={() => act(itemKey, 'done')} title="Hide it for you, for today" className="font-semibold text-[#0A175F] hover:underline">Done</button>
+      </span>
+  return (
+    <div className={hidden ? 'opacity-55' : undefined}>
+      <PersonalCtx.Provider value={{ sub, done: hidden?.outcome === 'done', render }}>{child}</PersonalCtx.Provider>
+    </div>
+  )
 }
