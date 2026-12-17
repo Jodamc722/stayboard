@@ -20,7 +20,7 @@ import { draft, ccLine } from './slack-queue'
 import { recordRun } from './automation-runs'
 
 const BOOKING_ALERT_EMAIL = 'bernadette@stay-hospitality.com'
-import { EXPEDIA_KEY, cleanState, newPromoBookings, bookingAlert, bookingAlertEmail, type XAlert, isExpedia, isAirbnb, promoOf, study, decide, nextState, watchMessage, windowStart, addDays, PRICE_DAYS, type XBooking, type XPromos, type XStudy } from './expedia-watch-rules'
+import { channelLabel, otaPromoOf, ALERT_DAYS, EXPEDIA_KEY, cleanState, newPromoBookings, bookingAlert, bookingAlertEmail, type XAlert, isExpedia, isAirbnb, promoOf, study, decide, nextState, watchMessage, windowStart, addDays, PRICE_DAYS, type XBooking, type XPromos, type XStudy } from './expedia-watch-rules'
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
 const etDay = (d: Date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
@@ -92,6 +92,29 @@ async function readPromos(ids: string[]): Promise<{ got: XPromos; calls: number;
   }
 }
 
+/** Non-Expedia OTA bookings made in the last ALERT_DAYS with a promotion line, not yet said. */
+async function otaPromoBookings(today: string, alerted: Record<string, string>): Promise<{ list: XBooking[]; promos: Record<string, string>; channels: Record<string, string> }> {
+  const sb = supabaseAdmin()
+  const fromIso = new Date(addDays(today, -ALERT_DAYS - 1) + 'T00:00:00Z').toISOString()
+  const { data } = await sb.from('guesty_reservations').select('id, listing_id, source, nights, created_at, items:raw->money->invoiceItems, adj:raw->money->fareAccommodationAdjusted, fare:raw->money->fareAccommodation')
+    .gte('created_at', fromIso).in('status', BOOKED).limit(2000)
+  const ids = Array.from(new Set((data || []).map((r: any) => str(r.listing_id)).filter(Boolean)))
+  const { data: ls } = ids.length ? await sb.from('guesty_listings').select('id, title, nickname, building').in('id', ids) : { data: [] as any[] }
+  const place = new Map<string, string>((ls || []).map((l: any) => [str(l.id), rollupBuilding(l.building, str(l.nickname) || str(l.title))]))
+  const list: XBooking[] = [], promos: Record<string, string> = {}, channels: Record<string, string> = {}
+  const from = addDays(today, -ALERT_DAYS)
+  for (const r of data || []) {
+    const id = str(r.id), day = r.created_at ? etDay(new Date(r.created_at)) : ''
+    if (!id || alerted[id] || day < from) continue
+    const promo = otaPromoOf(r.source, r.items)
+    if (!promo) continue
+    promos[id] = promo; channels[id] = channelLabel(r.source)
+    list.push({ id, listingId: str(r.listing_id), building: place.get(str(r.listing_id)) || 'Unassigned', day, nights: num(r.nights), fare: num(r.adj) || num(r.fare), channel: 'airbnb' })
+  }
+  list.sort((a, b) => a.day.localeCompare(b.day) || a.id.localeCompare(b.id))
+  return { list, promos, channels }
+}
+
 export type ExpediaRun = { ok: boolean; posted: boolean; why: string; study?: XStudy; read?: { asked: number; calls: number; left: number; error: string | null }; preview?: string; error?: string }
 
 /**
@@ -142,6 +165,12 @@ export async function runExpediaWatch(opts: { reminder?: boolean; dry?: boolean;
     }
     // EACH NEW BOOKING ON A PROMOTION (Jon, 2026-12-09), one short line each, said once.
     const fresh = newPromoBookings(all, cache, state.alerted || {}, today)
+    // Every other OTA's promotions ride the same alert: read off the booking's own discount lines.
+    const ota = await otaPromoBookings(today, state.alerted || {})
+    const promoOfId: Record<string, string> = { ...ota.promos }
+    for (const b of fresh) promoOfId[b.id] = cache[b.id]
+    const chanOf: Record<string, string> = { ...ota.channels }
+    fresh.push(...ota.list)
     const alertedNow: Record<string, string> = {}
     // WHERE THEY GO (Jon, 2026-12-09): the customer care room AND #leadership, tagging Bernadette,
     // plus an email to her. Each booking is said once; it counts as said if any of the three landed.
@@ -150,7 +179,7 @@ export async function runExpediaWatch(opts: { reminder?: boolean; dry?: boolean;
       const ids = Array.from(new Set(fresh.map(b => b.listingId))).filter(Boolean)
       const { data: ls } = ids.length ? await supabaseAdmin().from('guesty_listings').select('id, nickname, title').in('id', ids) : { data: [] as any[] }
       const unit = new Map<string, string>((ls || []).map((l: any) => [str(l.id), str(l.nickname) || str(l.title)]))
-      const list: XAlert[] = fresh.map(b => ({ id: b.id, unit: unit.get(b.listingId) || '', building: b.building, day: b.day, nights: b.nights, fare: b.fare, promo: cache[b.id] }))
+      const list: XAlert[] = fresh.map(b => ({ id: b.id, unit: unit.get(b.listingId) || '', building: b.building, day: b.day, nights: b.nights, fare: b.fare, promo: promoOfId[b.id], channel: chanOf[b.id] || 'Expedia' }))
       const msg = bookingAlert(list, APP_URL, ccLine([BERNADETTE_SLACK_ID]))
       const key = fresh.map(b => b.id).sort().join(',').slice(0, 150)
       let landed = false
