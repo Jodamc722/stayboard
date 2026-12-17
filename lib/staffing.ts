@@ -58,6 +58,8 @@ export type Vendor = {
   buildings: string[]
   billing: string | null; contact: string | null; notes: string | null
   active: boolean; sort: number
+  /** What the vendor does (lib/vendor-find TRADE_LIST); null on the older cleaning crews. */
+  trade?: string | null
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100
@@ -321,7 +323,7 @@ export async function getVendors(includeInactive = false): Promise<Vendor[]> {
         key: String(r.key), label: String(r.label || r.key),
         buildings: Array.isArray(r.buildings) ? r.buildings.map(String) : [],
         billing: r.billing ?? null, contact: r.contact ?? null, notes: r.notes ?? null,
-        active: r.active !== false, sort: num(r.sort, 100),
+        active: r.active !== false, sort: num(r.sort, 100), trade: r.trade ? String(r.trade) : null,
       }))
       if (!error) vendorsCache = { at: Date.now(), rows }
     }
