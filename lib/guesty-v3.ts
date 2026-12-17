@@ -17,6 +17,7 @@ import {
   V3_SWITCHES_KEY, V3_SHADOW_KEY, readSwitches, searchQs, chunk, listOf, customFieldsOf, legacyReservation,
   FOLIO_FIELDS, INVOICE_FIELDS, diffReservation, summarize, chargeOutcome, recordedMethod, paymentOf, sameChargeOnFile, v3WriteError,
   type V3Switches, type SearchOpts, type FieldDiff,
+  commissionBase, usualRate, type CommissionFacts,
 } from './guesty-v3-rules'
 
 const BASE = process.env.GUESTY_BASE_URL || 'https://open-api.guesty.com/v1'
@@ -135,6 +136,53 @@ export type AssembleOpts = { payments?: 'matters' | 'all' | 'none'; errors?: str
  * Where /payments was not read, the money-in fields are carried over from the row we already hold,
  * so a quiet booking's balance is never blanked by a sync that did not look at it.
  */
+/**
+ * What we need to give each booking Stay's real PM commission (see pmCommission in the rules):
+ * the owner statements' CMS total per confirmation code (only for stays the mirror fully covers), and
+ * each listing's usual rate from its last 180 days of stored bookings. Read-only; a failed read just
+ * leaves that fact out, and the booking falls to the next source.
+ */
+async function commissionFactsFor(results: any[], errors: string[]): Promise<{ ledger: Map<string, number>; rate: Map<string, number> }> {
+  const ledger = new Map<string, number>(), rate = new Map<string, number>()
+  const sb = supabaseAdmin()
+  try {
+    const { data: last } = await sb.from('guesty_owner_ledger').select('entry_date').order('entry_date', { ascending: false }).limit(1)
+    const through = String((last as any[])?.[0]?.entry_date || '').slice(0, 10)
+    const want = new Map<string, string>()   // confirmation code -> check-out date
+    for (const r of results) {
+      const code = String(r?.confirmationCode || '').trim()
+      const out = String(r?.checkOutDateLocalized || (Array.isArray(r?.stay) && r.stay[0]?.checkOutDateLocalized) || '').slice(0, 10)
+      // A stay running past what the mirror holds would only have part of its commission there.
+      if (code && out && through && out <= through) want.set(code, out)
+    }
+    for (const ch of chunk(Array.from(want.keys()), 40)) {
+      const { data, error } = await sb.from('guesty_owner_ledger').select('res_code, amount').eq('charge_code', 'CMS').in('res_code', ch).limit(1000)
+      if (error) { errors.push('ledger read: ' + String(error.message).slice(0, 120)); continue }
+      if ((data || []).length >= 1000) { errors.push('ledger read: too many lines in one batch, skipped'); continue }
+      const sum = new Map<string, number>()
+      for (const x of (data || []) as any[]) sum.set(String(x.res_code), (sum.get(String(x.res_code)) || 0) + Number(x.amount || 0))
+      sum.forEach((v, k) => ledger.set(k, Math.round(v * 100) / 100))
+    }
+  } catch (e: any) { errors.push('ledger read: ' + errMsg(e).slice(0, 120)) }
+  try {
+    const lids = Array.from(new Set(results.map(r => String((Array.isArray(r?.stay) && r.stay[0]?.listingId) || r?.listingId || '')).filter(Boolean)))
+    const since = new Date(Date.now() - 180 * 86_400_000).toISOString().slice(0, 10)
+    for (const ch of chunk(lids, 10)) {
+      const { data, error } = await sb.from('guesty_reservations')
+        .select('listing_id, c:raw->money->>commission, faa:raw->money->>fareAccommodationAdjusted, fi:raw->money->>hostServiceFeeIncTax, f:raw->money->>hostServiceFee')
+        .in('listing_id', ch).in('status', ['confirmed', 'checked_in', 'checked_out']).gte('check_in', since).limit(1000)
+      if (error) { errors.push('rate read: ' + String(error.message).slice(0, 120)); continue }
+      const by = new Map<string, { commission: any; base: any }[]>()
+      for (const x of (data || []) as any[]) {
+        const base = commissionBase({ fareAccommodationAdjusted: x.faa === null ? null : Number(x.faa), hostServiceFeeIncTax: x.fi === null ? null : Number(x.fi), hostServiceFee: x.f === null ? null : Number(x.f) })
+        const k = String(x.listing_id); if (!by.has(k)) by.set(k, []); by.get(k)!.push({ commission: x.c, base })
+      }
+      by.forEach((xs, k) => { const r = usualRate(xs); if (r !== null) rate.set(k, r) })
+    }
+  } catch (e: any) { errors.push('rate read: ' + errMsg(e).slice(0, 120)) }
+  return { ledger, rate }
+}
+
 export async function assemble(results: any[], o: AssembleOpts = {}): Promise<any[]> {
   const errors = o.errors || []
   const ids = results.map(r => String(r?.reservationId || r?._id || '')).filter(Boolean)
@@ -160,6 +208,7 @@ export async function assemble(results: any[], o: AssembleOpts = {}): Promise<an
     const { data } = await supabaseAdmin().from('guesty_reservations').select('id, m:raw->money, tags:raw->tags, g:raw->guest, L:raw->listing, cf:raw->customFields').in('id', ch)
     for (const r of (data || []) as any[]) prior.set(String(r.id), { m: r.m, tags: r.tags, g: r.g, L: r.L, cf: r.cf })
   }
+  const cf = await commissionFactsFor(results, errors)
   const out: any[] = []
   let skipped = 0, carriedLive = 0
   for (const r of results) {
@@ -174,6 +223,11 @@ export async function assemble(results: any[], o: AssembleOpts = {}): Promise<an
       pay: pays.get(id) || null,
       guest: guests.get(gid) || (p?.g && String(p.g?._id || '') === gid ? p.g : null),
       listing: listings.get(String((Array.isArray(r?.stay) && r.stay[0]?.listingId) || r?.listingId || '')) || p?.L || null,
+      commission: {
+        ledger: cf.ledger.get(String(r?.confirmationCode || '').trim()) ?? null,
+        rate: cf.rate.get(String((Array.isArray(r?.stay) && r.stay[0]?.listingId) || r?.listingId || '')) ?? null,
+        prior: p?.m ? { commission: p.m.commission, base: commissionBase(p.m) } : null,
+      } as CommissionFacts,
     })
     // A FOLIO READ THAT FAILED MUST NOT ERASE MONEY. Without both the folio totals and the lines, the
     // money we already hold is kept whole; a booking we have never stored is left out of this run

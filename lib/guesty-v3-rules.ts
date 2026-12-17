@@ -166,6 +166,57 @@ export type MoneyParts = {
   items?: any[] | null    // the booking's /guest-folio/invoice-items lines (new shape)
   pay?: any | null        // the /payments?reservationId= answer
   currency?: string | null
+  commission?: CommissionFacts | null   // what we know of Stay's real PM commission (see pmCommission)
+}
+
+// ─── STAY'S PM COMMISSION ───────────────────────────────────────────────────────────────────────
+// Audit Dec 16 (stored legacy rows + the owner-statement mirror, guesty_owner_ledger):
+//   legacy money.commission == the owner statement's CMS line on 12,869 of 13,105 bookings, and is
+//   the owner's rate x (fareAccommodationAdjusted - hostServiceFeeIncTax): 15% on 7,172 bookings,
+//   10% on 4,087, then 14 / 13 / 18%. One rate per listing on 6,712 of 6,995 bookings since June.
+//   The folio's "commission" is the per-booking commissionFormula (mostly net_income*0.1) run on a
+//   netIncome that takes the Airbnb fee off twice: it matched the owner statement on 1,022 of 13,105
+//   and would understate the management fee by about 38%. It is kept under _v3.formulaCommission only.
+export type CommissionFacts = {
+  ledger?: number | null                          // net CMS on the owner statements for this booking
+  rate?: number | null                            // this listing's usual rate (usualRate)
+  prior?: { commission: any; base: number | null } | null  // what we stored before, and on what base
+}
+/** The base Stay's commission is charged on: room revenue after the channel's fee (tax included). */
+export function commissionBase(m: any): number | null {
+  if (!m || !Number.isFinite(Number(m.fareAccommodationAdjusted)) || m.fareAccommodationAdjusted === null) return null
+  const fee = m.hostServiceFeeIncTax ?? m.hostServiceFee ?? 0
+  return r2(Number(m.fareAccommodationAdjusted) - (Number.isFinite(Number(fee)) ? Number(fee) : 0))
+}
+/** A listing's usual rate from its recent bookings: the most common commission / base, if clear. */
+export function usualRate(samples: { commission: any; base: any }[]): number | null {
+  const counts = new Map<number, number>()
+  let n = 0
+  for (const x of samples) {
+    const c = Number(x?.commission), b = Number(x?.base)
+    if (!Number.isFinite(c) || !Number.isFinite(b) || b < 50 || c < 0) continue
+    const r = Math.round((c / b) * 100) / 100
+    if (r <= 0 || r > 0.5) continue
+    counts.set(r, (counts.get(r) || 0) + 1); n++
+  }
+  if (n < 3) return null
+  let best = 0, bestN = 0
+  counts.forEach((k, r) => { if (k > bestN) { best = r; bestN = k } })
+  return bestN / n >= 0.6 ? best : null
+}
+/**
+ * Stay's PM commission for one booking. Order: the owner statement; what we held before when the
+ * price has not moved; the listing's usual rate on today's base; what we held before; Guesty's formula.
+ */
+export function pmCommission(m: any, f: CommissionFacts | null | undefined, formula: number | null): { value: number | null; source: string } {
+  const base = commissionBase(m)
+  const okN = (v: any) => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))
+  if (f && okN(f.ledger)) return { value: r2(Number(f.ledger)), source: 'ledger' }
+  const prior = f?.prior && okN(f.prior.commission) ? Number(f.prior.commission) : null
+  if (prior !== null && base !== null && f?.prior?.base !== null && f?.prior?.base !== undefined && Math.abs(Number(f.prior.base) - base) < 0.015) return { value: prior, source: 'carried' }
+  if (f && okN(f.rate) && base !== null) return { value: r2(Number(f.rate) * base), source: 'rate' }
+  if (prior !== null) return { value: prior, source: 'carried-stale' }
+  return { value: formula, source: formula === null ? 'none' : 'formula' }
 }
 /**
  * The legacy `money` object from the new reads. The folio's own totals win where Guesty gives them;
@@ -177,7 +228,7 @@ export function legacyMoney(p: MoneyParts): any {
   const pay = p.pay || {}
   const currency = String(f.currency || pay.currency || p.currency || 'USD')
   const items = (p.items || []).map(i => legacyInvoiceItem(i, currency))
-  const from: Record<string, 'folio' | 'payments' | 'derived'> = {}
+  const from: Record<string, string> = {}
   const okNum = (v: any) => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))
   const pick = (key: string, folioVal: any, derived: () => number | null, src: 'folio' | 'payments' = 'folio'): number | null => {
     if (okNum(folioVal)) { from[key] = src; return Number(folioVal) }
@@ -233,6 +284,11 @@ export function legacyMoney(p: MoneyParts): any {
     ownerRevenueFormula: f.ownerRevenueFormula ?? null,
     invoiceItems: items,
   }
+  // Stay's real commission (see pmCommission); Guesty's formula figure is kept aside for the audit.
+  const formulaCommission = m.commission
+  const pm = pmCommission(m, p.commission, formulaCommission)
+  m.commission = pm.value
+  from.commission = pm.source as any
   // Legacy money.totalPrice (the Botanica export's "Room Total") is everything the guest is charged.
   m.totalPrice = subTotal !== null && taxes !== null ? r2(subTotal + taxes) : null
   // Money in: only /payments knows it. Without that read the fields stay null (never 0 — a 0 balance
@@ -250,7 +306,7 @@ export function legacyMoney(p: MoneyParts): any {
   } else {
     m.totalPaid = null; m.balanceDue = null; m.isFullyPaid = null; m.payments = null
   }
-  m._v3 = { from, haveFolio: !!p.folio, haveItems, havePayments: !!p.pay, ...(unknownTypes.length ? { unknownTypes } : {}) }
+  m._v3 = { from, formulaCommission, haveFolio: !!p.folio, haveItems, havePayments: !!p.pay, ...(unknownTypes.length ? { unknownTypes } : {}) }
   return m
 }
 
