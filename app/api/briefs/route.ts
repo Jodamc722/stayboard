@@ -4,7 +4,8 @@
 //   Every POST may carry `day` too: the note, the added lines, the rows left out and a send are that day's.
 //   POST { plan, op, … } (edit):
 //     note { text } · add { text } · remove { id } · hide { id } · show { id }   → today's edits for that plan
-//     to { emails } · auto { on }                                               → who gets it, and whether it sends itself at 7
+//     to { emails } · auto { on } · short { on } (the four-section short version, Jon 2026-12-17)
+//                                                 → who gets it, and whether it sends itself at 7
 //     test                                                                       → emails it to you only
 //     send                                                                       → emails it to the plan's list now
 import { NextRequest, NextResponse } from 'next/server'
@@ -23,7 +24,8 @@ export async function GET(req: NextRequest) {
   const key = req.nextUrl.searchParams.get('plan')
   if (!isPlanKey(key)) return NextResponse.json({ ok: false, error: 'Unknown plan.' }, { status: 400 })
   try {
-    const [raw, settings] = await Promise.all([buildPlan(key, cleanDay(req.nextUrl.searchParams.get('day'), today())), readPlanSettings()])
+    const settings = await readPlanSettings()
+    const raw = await buildPlan(key, cleanDay(req.nextUrl.searchParams.get('day'), today()), { short: !!settings[key]?.short })
     const edits = await readEdits(key, raw.day)
     return NextResponse.json({ ok: true, plan: applyEdits(raw, edits, false), edits, settings: settings[key], me: String((g as any).access?.email || ''), today: today() })
   } catch (e: any) {
@@ -41,9 +43,10 @@ export async function POST(req: NextRequest) {
     if (!isPlanKey(b.plan)) return NextResponse.json({ ok: false, error: 'Unknown plan.' }, { status: 400 })
     const key: PlanKey = b.plan, op = String(b.op || '')
     const day = cleanDay(b.day, today())
-    if (op === 'to' || op === 'auto') {
+    if (op === 'to' || op === 'auto' || op === 'short') {
       const s = await readPlanSettings()
       if (op === 'to') s[key] = { ...s[key], to: parseEmails(b.emails) }
+      else if (op === 'short') s[key] = { ...s[key], short: !!b.on }
       else s[key] = { ...s[key], auto: !!b.on }
       if (s[key].auto && !s[key].to.length) return NextResponse.json({ ok: false, error: 'Add who it goes to before turning it on.' }, { status: 400 })
       const r = await savePlanSettings(s, who)

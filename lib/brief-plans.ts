@@ -37,6 +37,7 @@ import {
 
 import { boardForBrief, laneOf as boardLane, daysLate as boardDaysLate, BOARD_NAME, BOARD_PATH, LANE_ONE, type RowLite, type BriefPick } from './board-rules'
 import { KNOWN_BUILDINGS } from './segments'
+import { buildShortPlan } from './brief-short'
 
 const EDITS_KEY = 'brief_plan_edits', SETTINGS_KEY = 'brief_plan_settings'
 /** Today in Eastern time: the day a plan is for unless another is asked for. */
@@ -506,9 +507,11 @@ async function buildCarePlan(day?: string): Promise<Plan> {
 
 /** One plan, as the day stands now, with nobody's edits on it. */
 /** One plan, for today or (`day`) any of the next seven days. */
-export async function buildPlan(key: PlanKey, day?: string): Promise<Plan> {
+export async function buildPlan(key: PlanKey, day?: string, opts: { short?: boolean } = {}): Promise<Plan> {
   const d = day ? cleanDay(day, planToday()) : undefined
-  return key === 'care' ? buildCarePlan(d) : key === 'ops' ? buildOpsPlan(d) : buildMarketPlan(key, d)
+  const full = await (key === 'care' ? buildCarePlan(d) : key === 'ops' ? buildOpsPlan(d) : buildMarketPlan(key, d))
+  // THE SHORT BRIEF (Jon, 2026-12-17): four sections per team, switched per plan on /briefs (lib/brief-short).
+  return opts.short ? buildShortPlan(key, full) : full
 }
 
 // ── Edits, settings, sending ────────────────────────────────────────────────────────────────────
@@ -532,7 +535,7 @@ export async function savePlanSettings(s: PlanSettings, by: string): Promise<{ o
 /** Send one plan, with today's edits on it, to the addresses given. `record` writes "sent today" on its settings. */
 export async function sendPlan(key: PlanKey, to: string[], by: string, opts: { test?: boolean; record?: boolean; day?: string } = {}): Promise<{ ok: boolean; error?: string; n: number }> {
   if (!to.length) return { ok: false, error: 'Nobody to send it to: add an address first.', n: 0 }
-  const raw = await buildPlan(key, opts.day)
+  const raw = await buildPlan(key, opts.day, { short: !!(await readPlanSettings())[key]?.short })
   const plan = applyEdits(raw, await readEdits(key, raw.day), true)
   const r = await sendGmail({ fromEmail: SENDER, to, subject: (opts.test ? '[Test] ' : '') + planSubject(plan), html: planEmailHtml(plan), source: 'brief-plans' })
   if (r.ok && opts.record) {

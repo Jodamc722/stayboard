@@ -119,7 +119,7 @@ export function pruneEdits(all: Record<string, unknown>, today: string): Record<
 }
 
 // ── Who gets it, and whether it goes out on its own ─────────────────────────────────────────────
-export type PlanSetting = { to: string[]; auto: boolean; lastSent?: { day: string; at: string; by: string; n: number } | null }
+export type PlanSetting = { to: string[]; auto: boolean; /** send and show the short version (lib/brief-short) */ short?: boolean; lastSent?: { day: string; at: string; by: string; n: number } | null }
 export type PlanSettings = Record<PlanKey, PlanSetting>
 const EMAIL = /^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/
 /** Addresses out of what a person typed: commas, semicolons, spaces or new lines between them. */
@@ -129,7 +129,7 @@ export function parseEmails(v: unknown): string[] {
 }
 export function cleanSettings(v: unknown): PlanSettings {
   const x = (v && typeof v === 'object' ? v : {}) as any
-  const one = (k: PlanKey): PlanSetting => ({ to: parseEmails(x[k]?.to), auto: !!x[k]?.auto, lastSent: x[k]?.lastSent && x[k].lastSent.day ? { day: String(x[k].lastSent.day), at: String(x[k].lastSent.at || ''), by: String(x[k].lastSent.by || ''), n: Number(x[k].lastSent.n) || 0 } : null })
+  const one = (k: PlanKey): PlanSetting => ({ to: parseEmails(x[k]?.to), auto: !!x[k]?.auto, short: !!x[k]?.short, lastSent: x[k]?.lastSent && x[k].lastSent.day ? { day: String(x[k].lastSent.day), at: String(x[k].lastSent.at || ''), by: String(x[k].lastSent.by || ''), n: Number(x[k].lastSent.n) || 0 } : null })
   return { ops: one('ops'), broward: one('broward'), miami: one('miami'), north: one('north'), care: one('care') }
 }
 
