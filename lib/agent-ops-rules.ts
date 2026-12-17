@@ -120,10 +120,12 @@ export function glArchiveRefusal(l: any, reservations: number | null, linkedBy: 
 /** guesty_listing_update (Jon 2026-12-13: "optimize it in lighthouse and it should push to Guesty"). A Jon-approved
  *  copy fix on a LIVE listing: title and description sections (set, or find/replace inside them), amenities add or
  *  remove, accommodates, and the unit number in the address (Eve/Lola 12-13: Elser 4102's address said 2403, so guests
- *  go to the wrong door). Never prices, channels, photos, the calendar, house rules, or any other part of the address. The dry run
+ *  go to the wrong door). House rules too, as a section (Lola/Ray 12-17, Amrit 1101: the 4,387-character template replaced
+ *  by a reviewed short text; the write still sends every live publicDescription key). Never prices, channels, photos,
+ *  the calendar, or any other part of the address. The dry run
  *  returns the before/after diff; a live run refuses when a find is no longer in Guesty's text (the copy changed
  *  since review), writes, then reads Guesty back. */
-export const LU_SECTIONS = ['summary', 'space', 'access', 'neighborhood', 'transit', 'notes'] as const
+export const LU_SECTIONS = ['summary', 'space', 'access', 'neighborhood', 'transit', 'notes', 'houseRules'] as const
 export type LuSection = typeof LU_SECTIONS[number]
 export type LuField = 'title' | LuSection
 export const LU_FIELDS: readonly LuField[] = ['title', ...LU_SECTIONS]
