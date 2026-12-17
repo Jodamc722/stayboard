@@ -18,6 +18,7 @@ import { createClient } from '@/lib/supabase-server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { Shell } from '@/components/Shell'
 import { CallsDeskPhones } from '@/components/CallsDeskPhones'
+import { CallsBoard } from '@/components/CallsBoard'
 import { ymdET } from '@/lib/team-schedule'
 import { loadCallsDesk } from '@/lib/call-desk'
 import { signedInName } from '@/lib/caller-name'
@@ -30,7 +31,7 @@ export const dynamic = 'force-dynamic'
 // what made it take 3–5 seconds. The desk now draws at once and components/CallsDeskPhones asks
 // /api/calls/guest-phones for the blanks (cached per guest, 30 minutes).
 
-export default async function CallsPage({ searchParams }: { searchParams?: { date?: string } }) {
+export default async function CallsPage({ searchParams }: { searchParams?: { date?: string; view?: string; tab?: string } }) {
   const supabase = createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
@@ -44,6 +45,14 @@ export default async function CallsPage({ searchParams }: { searchParams?: { dat
     signedInName(supabaseAdmin(), String(user.email || '')),
   ])
 
+  // THE CALM BOARD IS THE DESK (board 9, Jon 2026-12-17). The classic desk (scripts, claims, scoreboard, ID & deposits,
+  // another day) stays one click away: ?view=classic, any ?tab=, or ?date= for a day other than today.
+  const classic = searchParams?.view === 'classic' || !!searchParams?.tab || date !== today
+  if (!classic) return (
+    <Shell>
+      <CallsBoard rows={d.rows as any} outRows={d.outRows as any} today={d.today} />
+    </Shell>
+  )
   return (
     <Shell>
       <CallsDeskPhones meName={meName} rows={d.rows} outRows={d.outRows} kpis={d.kpis as any} today={d.today} date={date} me={String(user.email || '')} talkroute={d.talkroute} callers={d.callers} />

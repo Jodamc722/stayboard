@@ -50,6 +50,7 @@ import { waited, WAIT_LATE_MS } from '@/lib/today-waiting'
 import { NeedsNow } from '@/components/command/NeedsNow'
 import { buildNeeds } from '@/lib/today-needs'
 import { nextStep, laneKey } from '@/lib/glitch-next'
+import { CsStrip, SmallTile, PanelFrame, ReviewDesk, ThreadDesk, LABEL } from '@/components/command/TodayPanels'
 
 export const CALLS_URL = '/api/command/calls'
 type Key = 'team' | 'cleans' | 'insp' | 'welcome' | 'recovery' | 'maint' | 'unpaid' | 'glitches' | 'claims' | 'lostfound' | 'reviews' | 'notices' | 'checks' | 'blocked' | 'channels' | 'messages' | 'missed'
@@ -62,12 +63,19 @@ type Key = 'team' | 'cleans' | 'insp' | 'welcome' | 'recovery' | 'maint' | 'unpa
 // desk the viewer can't open stay hidden (tileOk, revamp PR 0). "Needs you now" sits under the tiles, folded.
 // TODAY v2 (Jon approved the mockup, 2026-12-10: "looks great"): 17 tiles in four labeled rows, guests waiting on us
 // first. Two new tiles: Messages waiting and Missed calls (/api/command/waiting, Messages access only).
-const GROUPS: { label: string; keys: Key[] }[] = [
-  { label: 'Guests waiting on us', keys: ['messages', 'missed', 'glitches', 'reviews', 'welcome', 'recovery'] },
-  { label: 'Field today', keys: ['cleans', 'insp', 'maint', 'team', 'lostfound'] },
-  { label: 'Arrivals & money', keys: ['checks', 'notices', 'unpaid', 'claims'] },
-  { label: 'Listings', keys: ['blocked', 'channels'] },
-]
+// TODAY = THE GUEST TEAM'S HOME (Jon 2026-12-17 4:00 PM ET, board 8): "How we're doing today" numbers on top, then
+// BIG tiles in the order the team works them, then SMALLER tiles, always visible. Every current tile stays; each opens
+// its own panel under the tiles (navy header, Open <page>, close X), and the work happens in the panel.
+const BIG: Key[] = ['messages', 'glitches', 'claims', 'unpaid', 'reviews', 'missed', 'welcome', 'notices', 'blocked', 'channels', 'lostfound']
+const SMALL: Key[] = ['checks', 'recovery', 'cleans', 'insp', 'maint', 'team']
+const PAGE_LINK: Record<Key, { href: string; label: string }> = {
+  team: { href: '/schedule', label: 'Open Schedule' }, cleans: { href: '/plan', label: 'Open Today board' }, insp: { href: '/plan', label: 'Open Today board' },
+  welcome: { href: '/welcome-calls', label: 'Open Calls desk' }, recovery: { href: '/welcome-calls', label: 'Open Calls desk' }, checks: { href: '/welcome-calls?tab=checks', label: 'Open ID & deposits' },
+  maint: { href: '/maintenance', label: 'Open Maintenance' }, unpaid: { href: '/reservations/unpaid', label: 'Open Unpaid board' }, glitches: { href: '/glitches', label: 'Open Glitches' },
+  claims: { href: '/claims', label: 'Open Claims' }, lostfound: { href: '/lost-found', label: 'Open Lost & Found' }, reviews: { href: '/reviews', label: 'Open Reviews' },
+  notices: { href: '/reservation-emails', label: 'Open Front-desk notices' }, blocked: { href: '/blocked', label: 'Open Blocked units' }, channels: { href: '/channels', label: 'Open Channels' },
+  messages: { href: '/inbox', label: 'Open Inbox' }, missed: { href: '/inbox', label: 'Open Inbox' },
+}
 const WAITING_URL = '/api/command/waiting'
 /** The desk each tile reads from, and the level its API asks for (Lighthouse revamp PR 0). Tiles not listed read the day itself. */
 const TILE_FEATURE: Partial<Record<Key, [string, 'view' | 'edit']>> = {
@@ -91,7 +99,7 @@ type BlockedRunT = { listingId: string; unit: string; building: string; market: 
 type ChannelListingT = { id: string; name: string; building: string; verdict: string; missingMajor: string[]; cells: Record<string, { verdict: string; status: string | null }> }
 const REVIEWS_URL = '/api/reviews?days=60&hub=1'
 const NOTICES_URL = '/api/reservation-notices?scope=today'
-type ReviewT = { id: string; rating: number | null; channel: string; guest: string; created_at: string; hasReply: boolean; listing_name: string; dismissed?: boolean; removed?: boolean }
+type ReviewT = { id: string; rating: number | null; channel: string; guest: string; created_at: string; hasReply: boolean; listing_name: string; dismissed?: boolean; removed?: boolean; content?: string; listingId?: string }
 type NoticeT = { id: string; guest_name: string; unit_no: string; propertyName?: string; arrival_date: string; sent_at: string | null; sent_by?: string | null; urgency?: string; hasRecipient?: boolean }
 const fiveStar = (r: number | null, ch: string) => r == null ? null : /booking/i.test(ch) && r > 5 ? Math.round((r / 2) * 10) / 10 : r
 // LOST & FOUND REPLACES THE CHECKLIST TILE (Jon, 2026-11-05: "remove the tab checklist in today page
@@ -318,6 +326,8 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   // TABS, NOT DRAWERS (Jon, 2026-11-10: "I like tabs open not collapsible … and open with tab selected").
   // Departure cleans is selected when the page opens; a tile switches the list, it never closes it.
   const [open, setOpen] = useState<Key | null>('cleans')
+  // THE GUEST TEAM OPENS ON MESSAGES (board 8): someone with the inbox lands on Messages waiting; everyone else on cleans.
+  const touched = useRef(false)
   const [filter, setFilter] = useState<string>('all')
   // ONLY WHAT YOU CAN OPEN (Lighthouse revamp PR 0, 2026-12-10). Today asked every desk for its data whether or not the
   // viewer's role opens that desk: ~1,000 refused calls in 30 days (lost-found, channels, welcome calls, blocked,
@@ -326,6 +336,7 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   const acc = useAccess()
   const may = (f: string, need: 'view' | 'edit' = 'view') => !acc.loading && acc.atLeast(f, need)
   const tileOk = (k: Key): boolean => { const f = TILE_FEATURE[k]; return !f || acc.loading || acc.atLeast(f[0], f[1]) }
+  useEffect(() => { if (!touched.current && !acc.loading && acc.atLeast('messages', 'view')) setOpen(o => (o === 'cleans' ? 'messages' : o)) }, [acc.loading])   // eslint-disable-line react-hooks/exhaustive-deps
   const callsQ = useCachedFetch<DayCalls & { error?: string }>(may('welcome-calls') ? CALLS_URL : null, { ttl: 120_000 })
   const waitQ = useCachedFetch<DayWaiting & { error?: string }>(may('messages') ? WAITING_URL : null, { ttl: 120_000 })
   const wait = waitQ.data && waitQ.data.ok ? waitQ.data : null
@@ -680,9 +691,9 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   const nudgePeople = new Set(shown.filter(i => i.taskId && i.who && i.state !== 'done').map(i => i.who)).size
   const toggle = (k: Key) => {
     // The Unpaid tile points at the list already on the page (under the checklist) rather than opening a second copy.
-    setOpen(k); setFilter('all')
+    touched.current = true; setOpen(k); setFilter('all')
   }
-  const headline = !tile ? '' : tile.state ? (tile.state === 'loading' ? 'reading…' : 'could not read') : (tile.key === 'lostfound' ? tile.needed + ' open' : tile.key === 'team' ? teamRead.length + ' field team · ' + shCount('on') + ' on shift · ' + shCount('out') + ' clocked out · ' + tmCount('at') + ' in a unit' : tile.key === 'unpaid' ? money(uOwed) + ' owed · ' + tile.done + ' of ' + tile.needed + ' contacted' : tile.key === 'glitches' || tile.key === 'claims' ? tile.needed + ' open' : tile.key === 'reviews' ? tile.done + ' of ' + tile.needed + ' responded' : tile.key === 'blocked' ? tile.needed + ' blocks in 30 days' : tile.key === 'channels' ? chHard + ' broken · ' + chMissing + ' not on every channel' : tile.key === 'checks' ? items.filter(i => i.state === 'done').length + ' of ' + items.length + ' guests ready' : tile.key === 'notices' ? tile.done + ' of ' + tile.needed + ' sent' : tile.done + ' of ' + tile.needed + ' done')
+  const headline = !tile ? '' : tile.state ? (tile.state === 'loading' ? 'reading…' : 'could not read') : (tile.key === 'messages' ? tile.needed + ' waiting' : tile.key === 'missed' ? tile.needed + ' to call back' : tile.key === 'lostfound' ? tile.needed + ' open' : tile.key === 'team' ? teamRead.length + ' field team · ' + shCount('on') + ' on shift · ' + shCount('out') + ' clocked out · ' + tmCount('at') + ' in a unit' : tile.key === 'unpaid' ? money(uOwed) + ' owed · ' + tile.done + ' of ' + tile.needed + ' contacted' : tile.key === 'glitches' || tile.key === 'claims' ? tile.needed + ' open' : tile.key === 'reviews' ? (tile.needed - tile.done) + ' to answer · ' + tile.done + ' of ' + tile.needed + ' answered in 60 days' : tile.key === 'blocked' ? tile.needed + ' blocks in 30 days' : tile.key === 'channels' ? chHard + ' broken · ' + chMissing + ' not on every channel' : tile.key === 'checks' ? items.filter(i => i.state === 'done').length + ' of ' + items.length + ' guests ready' : tile.key === 'notices' ? tile.done + ' of ' + tile.needed + ' sent' : tile.done + ' of ' + tile.needed + ' done')
 
   // ── OPS HEALTH (Jon, 2026-10-05: "a scorecard for the today board, like health of our operations").
   // One number from the same counts as the tiles — lib/ops-health — so it can never say something a
@@ -832,49 +843,52 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
           })}
         </div>
       ) : null}
-      {/* EVERY TILE, ALWAYS (Jon, 2026-11-12: "I want to see all the tabs, not have to open or collapse").
-          Four labeled rows, 17 tiles (GROUPS, Today v2 2026-12-10). In the Today-plan
-          view the grid is not drawn at all (it used to be drawn and hidden). */}
+      {/* TODAY = THE GUEST TEAM'S HOME (board 8, Jon 2026-12-17): numbers on top, big tiles, small tiles, all visible.
+          In the Today-plan view the grid is not drawn at all. */}
       {view !== 'tiles' ? null : (
-        <div id="day-kpis-tiles" className="space-y-6">
-          {GROUPS.map(gp => {
-            const row = gp.keys.filter(k => tileOk(k)).map(k => tiles.find(x => x.key === k)).filter((x): x is typeof tiles[number] => !!x)
-            if (!row.length) return null
-            return (
-              <div key={gp.label}>
-                <h3 className="px-1 mb-2 text-[12.5px] font-medium text-muted">{gp.label}</h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                  {row.map(x => (
-                    <Tile key={x.key} label={x.label} done={x.done} needed={x.needed} segs={x.segs} sub={x.sub} on={open === x.key} onClick={() => toggle(x.key)} title={x.title} state={x.state} big={x.big} word={x.word} />
-                  ))}
-                </div>
-              </div>
-            )
-          })}
+        <div id="day-kpis-tiles">
+          <CsStrip unpaid={tileOk('unpaid') && unpaidQ.data ? { owed: uOwed, n: unpaidRows.length, arrivingToday: uToday } : null}
+            welcome={tileOk('welcome') && calls ? { done: wTodayDone, total: wToday.length } : null} />
+          <h3 className={LABEL + ' px-1 mb-2'}>Main board · tap a tile to work it here</h3>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2.5">
+            {BIG.filter(k => tileOk(k)).map(k => tiles.find(x => x.key === k)).filter((x): x is typeof tiles[number] => !!x).map(x => (
+              <Tile key={x.key} label={x.label} done={x.done} needed={x.needed} segs={x.segs} sub={x.sub} on={open === x.key} onClick={() => toggle(x.key)} title={x.title} state={x.state} big={x.big} word={x.word} />
+            ))}
+          </div>
+          <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+            {SMALL.filter(k => tileOk(k)).map(k => tiles.find(x => x.key === k)).filter((x): x is typeof tiles[number] => !!x).map(x => (
+              <SmallTile key={x.key} label={x.label} sub={x.state === 'loading' ? 'reading…' : x.sub} on={open === x.key} onClick={() => toggle(x.key)} title={x.title}
+                value={x.state ? '—' : x.big ? x.big.value : x.done + ' / ' + x.needed} now={!x.state && (x.big ? /rose/.test(x.big.tone) : x.needed > x.done && x.segs.some(s => s.n && /late|urgent|unassigned|missing|check|release/.test(s.filter)))} />
+            ))}
+          </div>
         </div>
       )}
       {view !== 'learn' && open && tile && (
-        <div className="mt-6 rounded-2xl border border-line bg-app/60 p-2 sm:p-3">
-          <div className="flex items-center gap-2 flex-wrap mb-2 px-1">
-            <h3 className="text-[14px] font-semibold text-ink">{tile.label}</h3>
-            <span className="text-[12px] text-muted tabular-nums mr-1">{headline}</span>
+        <PanelFrame title={tile.label} count={headline} link={PAGE_LINK[open]} onClose={() => { touched.current = true; setOpen(null) }}>
+          {open === 'reviews' ? <ReviewDesk reviews={rvAll} canSend={may('reviews', 'edit')} onPosted={() => { invalidateCache(REVIEWS_URL); rvQ.refresh() }} />
+          : open === 'messages' ? <ThreadDesk empty={tile.state === 'loading' ? 'Reading…' : 'Nobody is waiting on a reply.'} rows={(wait?.messages.rows || []).map(m => ({ key: m.key, href: m.href, title: m.name + (m.unit ? ' · ' + m.unit : ''), sub: m.channel || 'Message', when: 'waiting ' + waited(m.since, nowMs), late: nowMs - Date.parse(m.since) > WAIT_LATE_MS }))} />
+          : open === 'missed' ? <ThreadDesk empty={tile.state === 'loading' ? 'Reading…' : 'No missed calls waiting on a call back.'} rows={(wait?.missed.rows || []).map(c => ({ key: 'p:' + c.number, href: c.href, call: c.number, title: (c.name || c.display) + (c.unit ? ' · ' + c.unit : ''), sub: [c.name ? c.display : '', c.tries > 1 ? c.tries + ' tries' : '', c.voicemail ? 'left a voicemail' : '', !c.reservationId ? 'no booking match' : ''].filter(Boolean).join(' · ') || 'missed call', when: waited(c.at, nowMs) + ' ago', late: true }))} />
+          : (
+          <div className="p-2 sm:p-3">
+            <div className="flex items-center gap-2 flex-wrap mb-2 px-1">
             <div className="flex items-center gap-1 flex-wrap" role="group" aria-label={tile.label + ' filters'}>
               <button onClick={() => setFilter('all')} aria-pressed={pick === 'all'} className={'text-[11px] font-semibold px-2 py-0.5 rounded-full border ' + (pick === 'all' ? 'bg-ink text-white border-ink' : 'bg-white text-muted border-line hover:text-ink')}>All {items.length}</button>
               {chips.map(c => <button key={c.filter} onClick={() => setFilter(pick === c.filter ? 'all' : c.filter)} aria-pressed={pick === c.filter} className={'text-[11px] font-semibold px-2 py-0.5 rounded-full border tabular-nums ' + (pick === c.filter ? 'bg-ink text-white border-ink' : 'bg-white text-muted border-line hover:text-ink')}>{c.label} {c.n}</button>)}
             </div>
-            <span className="ml-auto flex items-center gap-2">
-              {(can.assign || can.plan) && (open === 'cleans' || open === 'insp' || open === 'maint') && nudgeIds.length > 0 && (
-                <NudgeBtn taskIds={nudgeIds} label={'Message the team · ' + nudgePeople} className={DARK} title={'One Slack message per person, listing their open ' + (open === 'cleans' ? 'cleans' : open === 'insp' ? 'inspections' : 'jobs') + ' in view — posted in the building’s channel tagging them, or a DM when the building has no channel'} />
-              )}
-              {open === 'team' ? <Link href="/schedule" className="text-[12px] font-medium text-muted hover:text-ink">Schedule →</Link> : open === 'checks' ? <Link href="/welcome-calls" className="text-[12px] font-medium text-muted hover:text-ink">Calls desk →</Link> : open === 'blocked' ? <Link href="/blocked" className="text-[12px] font-medium text-muted hover:text-ink">Blocked units →</Link> : open === 'channels' ? <Link href="/channels" className="text-[12px] font-medium text-muted hover:text-ink">Channels →</Link> : open === 'reviews' ? <Link href="/reviews" className="text-[12px] font-medium text-muted hover:text-ink">Reviews →</Link> : open === 'notices' ? <Link href="/reservation-emails" className="text-[12px] font-medium text-muted hover:text-ink">Front-desk notices →</Link> : open === 'glitches' ? <Link href="/glitches" className="text-[12px] font-medium text-muted hover:text-ink">Glitch board →</Link> : open === 'claims' ? <Link href="/claims" className="text-[12px] font-medium text-muted hover:text-ink">Claims →</Link> : open === 'lostfound' ? <span className="inline-flex items-center gap-3"><Link href="/lost-found?new=1" prefetch={false} className="text-[12px] font-semibold text-white bg-ink hover:bg-ink/85 rounded-md px-2 py-0.5">+ Log a find</Link><Link href="/lost-found" className="text-[12px] font-medium text-muted hover:text-ink">Lost &amp; Found →</Link></span> : open === 'unpaid' ? <Link href="/reservations/unpaid" className="text-[12px] font-medium text-muted hover:text-ink">Unpaid board →</Link> : open === 'welcome' || open === 'recovery' ? <Link href="/welcome-calls" className="text-[12px] font-medium text-muted hover:text-ink">Calls desk →</Link> : open === 'maint' ? <Link href="/maintenance" className="text-[12px] font-medium text-muted hover:text-ink">Maintenance →</Link> : <Link href="/plan" className="text-[12px] font-medium text-muted hover:text-ink">Today board →</Link>}
-
-            </span>
-          </div>
-          {open === 'team' && <div className={LIST + ' mb-2'}><TeamWhereStrip rows={fieldRows} /></div>}
+              <span className="ml-auto flex items-center gap-2">
+                {(can.assign || can.plan) && (open === 'cleans' || open === 'insp' || open === 'maint') && nudgeIds.length > 0 && (
+                  <NudgeBtn taskIds={nudgeIds} label={'Message the team · ' + nudgePeople} className={DARK} title={'One Slack message per person, listing their open ' + (open === 'cleans' ? 'cleans' : open === 'insp' ? 'inspections' : 'jobs') + ' in view — posted in the building’s channel tagging them, or a DM when the building has no channel'} />
+                )}
+                {open === 'lostfound' ? <Link href="/lost-found?new=1" prefetch={false} className={DARK}>+ Log a find</Link> : null}
+              </span>
+            </div>
+            {open === 'team' && <div className={LIST + ' mb-2'}><TeamWhereStrip rows={fieldRows} /></div>}
           {shown.length === 0
             ? <p className="px-2 py-3 text-[12.5px] text-muted">{tile.state === 'loading' ? 'Reading…' : tile.state === 'error' ? (tile.sub ? tile.sub[0].toUpperCase() + tile.sub.slice(1) + '.' : 'Could not read this list.') : 'Nothing here.'}</p>
             : <div className={LIST + ' max-h-[520px] overflow-y-auto'} onScroll={onListScroll}>{shown.slice(0, listLimit).map(i => <div key={i.key}>{i.node}</div>)}</div>}
         </div>
+          )}
+        </PanelFrame>
       )}
       {/* NEEDS YOU NOW, under the tiles and their list, folded to one line (Jon, 2026-12-10). */}
       {view === 'tiles' && <NeedsNow needs={needs} roster={roster} canAssign={can.assign} onChanged={changed} folded />}
