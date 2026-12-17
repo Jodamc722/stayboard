@@ -25,7 +25,7 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
 
-export type Tone = 'slate' | 'rose' | 'roseSolid' | 'amber' | 'emerald' | 'violet' | 'brand' | 'sky'
+export type Tone = 'slate' | 'rose' | 'roseSolid' | 'amber' | 'emerald' | 'violet' | 'brand' | 'sky' | 'outline' | 'roseLine'
 const TONE: Record<Tone, string> = {
   slate: 'bg-slate-100 text-slate-600',
   rose: 'bg-rose-100 text-rose-700',
@@ -35,6 +35,9 @@ const TONE: Record<Tone, string> = {
   violet: 'bg-violet-100 text-violet-700',
   brand: 'bg-brand-50 text-brand-700',
   sky: 'bg-sky-100 text-sky-700',
+  // Stay calm tones (Mia 12-17): a slate outline for a plain next step, a red outline only when a guest is waiting.
+  outline: 'bg-white text-slate-600 ring-1 ring-inset ring-slate-300',
+  roseLine: 'bg-white text-rose-700 ring-1 ring-inset ring-rose-300',
 }
 
 /** A small flag on a row. Two or three words at most. */

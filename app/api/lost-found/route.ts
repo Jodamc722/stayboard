@@ -319,7 +319,7 @@ export async function PATCH(req: NextRequest) {
       upd.ship_estimate = { ...est, at: new Date().toISOString(), by: who }
       estimateCol = true
       const pk = PACKAGES.find(x => x.key === est.pkg)
-      history.push(entry(who, 'shipping estimate', '$' + est.postage.toFixed(2) + ' postage (' + (pk ? pk.label.toLowerCase() : est.pkg) + ', ' + est.lbs + ' lb, zone ' + est.zone + ' to ' + est.zip + ') + ' + est.markupPct + '% for our time $' + est.markup.toFixed(2) + ' = $' + est.total.toFixed(2) + ' — built-in estimate'))
+      history.push(entry(who, 'shipping estimate', '$' + est.postage.toFixed(2) + ' postage (' + (pk ? pk.label.toLowerCase() : est.pkg) + ', ' + est.lbs + ' lb, zone ' + est.zone + ') + ' + est.markupPct + '% for our time $' + est.markup.toFixed(2) + ' = $' + est.total.toFixed(2) + ' — built-in estimate'))
       if (b.shipEstimate.useAsCost === true) {
         if (cur.shipping_paid) return NextResponse.json({ ok: false, error: 'The guest already paid — the shipping cost is locked.' }, { status: 400 })
         upd.shipping_cost = est.total

@@ -48,7 +48,7 @@ export function BoardKpis({ board, band }: { board: KpiBoard; band?: { eyebrow: 
             <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/75">{band.eyebrow}</div>
             <h1 className="lh-display text-[28px] sm:text-[32px] leading-tight text-white uppercase">{band.title}</h1>
           </div>
-          <div className="ml-auto flex items-center gap-1 rounded-full bg-white/10 p-1 flex-wrap" role="group" aria-label="Range">
+          <div className="ml-auto max-w-full overflow-x-auto flex items-center gap-1 rounded-full bg-white/10 p-1 whitespace-nowrap" role="group" aria-label="Range">
             {PRESETS.map(p => (
               <button key={p.key} type="button" onClick={() => setPreset(p.key)} aria-pressed={preset === p.key}
                 className={'px-3 py-1 rounded-full text-[12.5px] font-semibold ' + (preset === p.key ? 'bg-white text-brand-800' : 'text-white hover:bg-white/10')}>{p.label}</button>
@@ -81,14 +81,12 @@ export function BoardKpis({ board, band }: { board: KpiBoard; band?: { eyebrow: 
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
         {(kpis?.filter(k => !k.row) || Array.from({ length: board === 'reviews' ? 5 : 6 }).map((_, i) => ({ key: 'l' + i, label: '', value: null } as Kpi))).map(k => (
           <div key={k.key} className="bg-white border border-line rounded-2xl px-3.5 py-3 min-w-0" title={k.note || undefined}>
-            <div className="text-[11.5px] font-semibold uppercase tracking-[0.12em] text-muted leading-snug">{k.label || ' '}</div>
-            <div className={'mt-1 text-[22px] font-semibold leading-tight ' + (k.alert ? 'text-rose-600' : 'text-ink')}>{kpis ? fmt(k.value, k.unit) : '…'}</div>
-            <div className="mt-0.5 text-[12px] text-muted truncate">
-              {kpis && k.value == null ? (k.note ? 'Not tracked yet' : 'None in this range') : k.sub || ''}
+            {/* ONE KPI STYLE (Mia 12-17): number 28/700 navy, sentence-case label 14/600 slate that wraps, one meta line. */}
+            <div className={'text-[28px] font-bold leading-none tabular-nums ' + (k.alert ? 'text-rose-700' : kpis && k.value == null ? 'text-slate-400' : 'text-brand-800')}>{kpis ? fmt(k.value, k.unit) : '…'}</div>
+            <div className="mt-1.5 text-[14px] font-semibold text-slate-600 leading-snug">{k.label || ' '}</div>
+            <div className="mt-0.5 text-[12px] text-muted leading-snug">
+              {kpis && k.value == null ? (k.note ? 'Not tracked yet' : 'None in this range') : [k.sub, kpis && k.prior !== undefined ? fmt(k.prior, k.unit) + ' ' + priorLabel : ''].filter(Boolean).join(' · ')}
             </div>
-            {kpis && k.prior !== undefined && (
-              <div className="text-[12px] text-muted truncate">{fmt(k.prior, k.unit)} {priorLabel}</div>
-            )}
           </div>
         ))}
       </div>
