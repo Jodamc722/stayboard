@@ -30,6 +30,7 @@ import { Tag, type Tone } from '@/components/lean'
 import { signalLabel } from '@/lib/checklist-shared'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
 import { useAccess } from '@/lib/useAccess'
+import { opDot } from '@/lib/one-page-rules'
 import type { CommandDay, NextItem, GuestDeskRow, CleanRow as CleanRowT, ArrivalRow, TaskRow, TeamRow as TeamRowT, GlitchRow as GlitchRowT } from '@/lib/command-day'
 import type { PersonTask } from '@/lib/capacity-day'
 type PersonTaskGroup = PersonTask['group']
@@ -137,21 +138,29 @@ export function Row({ dot, title, meta, tags, actions, children, err, lane, note
   const [notesOpen, setNotesOpen] = useState(false)
   const notesCtx = useContext(NotesCtx)
   const noteBtn = noteKey && notesCtx ? <NoteBtn noteKey={noteKey} open={notesOpen} onToggle={() => setNotesOpen(o => !o)} /> : null
+  // One-page desk: Stay dot colours (red = act now, navy otherwise) and this person's own Not important / Done
+  // on the same line as the title (Mia 2026-12-17). Rows nested inside this one don't get them again.
+  const pers = useContext(PersonalCtx)
+  const pd = pers ? opDot(pers.sub, dot) : null
+  const dotCls = pers ? (pd === 'red' ? 'bg-rose-500' : pd === 'navy' ? 'bg-[#0A175F]' : 'bg-transparent')
+    : (dot === 'rose' ? 'bg-rose-500' : dot === 'amber' ? 'bg-amber-400' : 'bg-transparent')
+  const persBtns = pers ? pers.render(pd === 'red') : null
   return (
     <div className="lh-row px-3.5 py-2 min-h-[48px] flex flex-col justify-center hover:bg-app/60 transition-colors">
       <div className="flex items-center gap-2 min-w-0 flex-wrap sm:flex-nowrap">
-        <span aria-hidden className={'w-1.5 h-1.5 rounded-full shrink-0 ' + (dot === 'rose' ? 'bg-rose-500' : dot === 'amber' ? 'bg-amber-400' : 'bg-transparent')} />
+        <span aria-hidden className={'w-1.5 h-1.5 rounded-full shrink-0 ' + dotCls} />
         <span className="flex-1 min-w-[55%] sm:min-w-0 flex items-center gap-x-1.5 flex-wrap">
+          {pers?.done ? <Check size={13} className="text-[#0A175F] shrink-0" aria-label="Done" /> : null}
           <span className="text-[13px] font-semibold text-ink truncate max-w-full">{title}</span>
           {tags}
           {meta ? <span className="text-[11.5px] text-muted truncate max-w-full">{meta}</span> : null}
           {lane ? <span className="hidden sm:inline text-[11px] font-medium text-muted/70 ml-auto pl-2" title={'From the ' + lane + ' lane'}>{lane}</span> : null}
         </span>
-        {actions || noteBtn ? <span className="flex items-center gap-1.5 shrink-0 ml-3.5 sm:ml-0">{noteBtn}{actions}</span> : null}
+        {actions || noteBtn || persBtns ? <span className="flex items-center gap-1.5 shrink-0 ml-3.5 sm:ml-0">{noteBtn}{actions}{persBtns}</span> : null}
       </div>
       {err && <p className="text-[11.5px] font-semibold mt-1 pl-3.5 text-rose-600">{err}</p>}
       {notesOpen && noteKey && <NoteThread noteKey={noteKey} />}
-      {children}
+      {pers ? <PersonalCtx.Provider value={null}>{children}</PersonalCtx.Provider> : children}
     </div>
   )
 }
@@ -1022,7 +1031,7 @@ export function CommandHub({ d, live, roster, fixRows, claims, links, approvals,
     for (const it of items) {
       const h = mineHidden.hidden[it.key]
       if (h && !mineHidden.showAll) continue
-      kept.push({ ...it, node: <PersonalRow itemKey={it.key} hidden={h || null} act={mineHidden.act}>{it.node}</PersonalRow> })
+      kept.push({ ...it, node: <PersonalRow itemKey={it.key} sub={it.sub} hidden={h || null} act={mineHidden.act}>{it.node}</PersonalRow> })
     }
     items.splice(0, items.length, ...kept)
   }
@@ -1070,10 +1079,6 @@ export function CommandHub({ d, live, roster, fixRows, claims, links, approvals,
       {/* THE DAY IN SIX NUMBERS — done against needed; the other counts sit under More. */}
       <DayKpis d={d} live={live} roster={roster} can={{ assign: can.assign, plan: can.plan, calls: can.calls, glitchApprove: acc.atLeast('glitches', 'full') }} onChanged={onChanged} />
 
-      {personal && Object.keys(mineHidden.hidden).length > 0 ? (
-        <button onClick={() => mineHidden.setShowAll(v => !v)} className="-mb-6 text-[12.5px] font-semibold text-[#0A175F] hover:underline">
-          {mineHidden.showAll ? 'Hide dismissed' : 'Show ' + Object.keys(mineHidden.hidden).length + ' dismissed'}
-        </button>) : null}
       {/* NEEDS YOU — the calls only you make, at the top, always here. */}
       <section id="needs" className="scroll-mt-4">
         <SecHead title="Your decisions" count={needsN} note={needsN ? 'approvals, refunds, claims, Eve’s asks and Slack posts waiting to send' : 'nothing waiting on your decision'} />
@@ -1112,6 +1117,10 @@ export function CommandHub({ d, live, roster, fixRows, claims, links, approvals,
           </div>
         </div>
       </div>
+      {personal && Object.keys(mineHidden.hidden).length > 0 ? (
+        <button onClick={() => mineHidden.setShowAll(v => !v)} className="block text-[12.5px] font-semibold text-slate-600 hover:text-[#0A175F] hover:underline">
+          {(mineHidden.showAll ? 'Hide ' : 'Show ') + Object.keys(mineHidden.hidden).length + ' dismissed'}
+        </button>) : null}
     </div>
     </NotesCtx.Provider>
   )
@@ -1192,17 +1201,22 @@ function usePersonalHidden(on: boolean) {
   }
   return { hidden, act, showAll, setShowAll }
 }
-/** A Today row with this person's own "Not important" / "Done" under it; a dismissed row shown again offers "Bring back". */
-export function PersonalRow({ itemKey, hidden, act, children, lane }: { itemKey: string; hidden: { outcome: 'skipped' | 'done' } | null; act: (k: string, o: 'skipped' | 'done' | null) => void; children: ReactNode; lane?: string }) {
+type PersonalCtxT = { sub: string; done: boolean; render: (red: boolean) => ReactNode }
+const PersonalCtx = createContext<PersonalCtxT | null>(null)
+/** A Today row with this person's own "Not important" / "Done" on its title line (Row draws them). Red "now"
+ *  rows get Done only, so nobody can wave away an unassigned clean before an arrival (Mia 2026-12-17).
+ *  A dismissed row shown again is faded: "✓ Done · Bring back" or "Not important · Bring back" in slate. */
+export function PersonalRow({ itemKey, sub = '', hidden, act, children, lane }: { itemKey: string; sub?: string; hidden: { outcome: 'skipped' | 'done' } | null; act: (k: string, o: 'skipped' | 'done' | null) => void; children: ReactNode; lane?: string }) {
   const child = lane && isValidElement(children) ? cloneElement(children as any, { lane }) : children
+  const render = (red: boolean): ReactNode => hidden
+    ? <span className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-600 whitespace-nowrap">{hidden.outcome === 'done' ? 'Done' : 'Not important'}<span aria-hidden>·</span><button onClick={() => act(itemKey, null)} className="font-semibold text-[#0A175F] hover:underline">Bring back</button></span>
+    : <span className="inline-flex items-center gap-1.5 text-[11.5px] whitespace-nowrap">
+        {red ? null : <><button onClick={() => act(itemKey, 'skipped')} title="Hide it for you, for today" className="text-slate-600 hover:text-ink">Not important</button><span aria-hidden className="text-slate-400">·</span></>}
+        <button onClick={() => act(itemKey, 'done')} title="Hide it for you, for today" className="font-semibold text-[#0A175F] hover:underline">Done</button>
+      </span>
   return (
-    <div className={hidden ? 'opacity-60' : undefined}>
-      {child}
-      <div className="flex items-center justify-end gap-3 px-3 pb-1.5 -mt-1 text-[11.5px]">
-        {hidden
-          ? <><span className="text-muted">{hidden.outcome === 'done' ? 'You marked this done' : 'You marked this not important'}</span><button onClick={() => act(itemKey, null)} className="font-semibold text-[#0A175F] hover:underline">Bring back</button></>
-          : <><button onClick={() => act(itemKey, 'skipped')} title="Hide it for you, for today" className="text-muted hover:text-ink">Not important</button><button onClick={() => act(itemKey, 'done')} title="Hide it for you, for today" className="font-semibold text-[#0A175F] hover:underline">Done</button></>}
-      </div>
+    <div className={hidden ? 'opacity-55' : undefined}>
+      <PersonalCtx.Provider value={{ sub, done: hidden?.outcome === 'done', render }}>{child}</PersonalCtx.Provider>
     </div>
   )
 }
