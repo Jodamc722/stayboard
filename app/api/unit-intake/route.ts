@@ -278,9 +278,14 @@ rules: short lines, one per rule.`
         const rec = await readRecord(ob.code)
         const i = Number(ob.unit)
         const homes = rec?.home ? [rec.home, ...(rec.more || [])] : []
-        if (rec && homes[i] && !homes[i].listingId) {
-          homes[i].listingId = listingId
-          if (i === 0 && !rec.attach?.listingId) rec.attach = { ...(rec.attach || {}), listingId } as any
+        if (rec) {
+          if (homes[i] && !homes[i].listingId) {
+            homes[i].listingId = listingId
+            if (i === 0 && !rec.attach?.listingId) rec.attach = { ...(rec.attach || {}), listingId } as any
+          }
+          // A listing made here is a skeleton until the team finishes it: mark it on the record (Jon 12-17).
+          const { markGuestySkeleton } = await import('@/lib/owner-onboard')
+          markGuestySkeleton(rec, { listingId, nickname: str(cur.data?.nickname), at: new Date().toISOString(), via: 'intake', ...(homes[i]?.uid ? { unit: homes[i].uid } : {}) })
           await saveRecord(rec, me || null)
         }
       } catch (e: any) { console.error('[unit-intake] onboarding link', String(e?.message || e)) }

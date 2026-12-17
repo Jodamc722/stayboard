@@ -42,7 +42,9 @@ export type CleanArgs =
  *  be booked before launch. The combo link between listings (Capri 115/116 style) is not set here: Guesty's API
  *  does not show it, so it stays a person's one setting until the API is confirmed. */
 export type GlArgs = { nickname: string; title: string; street: string; unit: string; city: string; state: string; zipcode: string; country: string
-  accommodates: number; bedrooms: number; bathrooms: number; propertyType: string; tags: string[]; blockUntil: string; basePrice?: number }
+  accommodates: number; bedrooms: number; bathrooms: number; propertyType: string; tags: string[]; blockUntil: string; basePrice?: number
+  /** the onboarding record this unit belongs to: the new listing is linked to it and marked as a Guesty skeleton (Jon 12-17) */
+  onboardCode?: string; onboardUnit?: string }
 export const GL_PROPERTY_TYPES = ['Apartment', 'House', 'Condominium', 'Townhouse', 'Loft', 'Villa', 'Bungalow', 'Cottage', 'Guesthouse', 'Other']
 export const GL_MAX_BLOCK_DAYS = 400
 /** Optional starting nightly base rate in USD (Jon 2026-12-12: "set base rate at 1000 for now"). Whole dollars, 25-5000. */
@@ -705,7 +707,10 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       const hasBase = o.basePrice !== undefined && o.basePrice !== null && o.basePrice !== ''
       const basePrice = hasBase ? num(o.basePrice) : undefined
       if (hasBase && (!Number.isInteger(basePrice) || (basePrice as number) < GL_MIN_BASE || (basePrice as number) > GL_MAX_BASE)) return { ok: false, error: `basePrice must be whole dollars ${GL_MIN_BASE}-${GL_MAX_BASE}` }
-      return { ok: true, args: { op, nickname, title, street, unit, city, state, zipcode, country, accommodates, bedrooms, bathrooms, propertyType, tags, blockUntil, ...(hasBase ? { basePrice } : {}) } }
+      const onboardCode = s(o.onboardCode), onboardUnit = s(o.onboardUnit) || 'main'
+      if (onboardCode && !/^[a-f0-9]{14}$/.test(onboardCode)) return { ok: false, error: 'onboardCode must be an onboarding code' }
+      if (onboardCode && onboardUnit !== 'main' && !/^[a-z0-9]{4,12}$/.test(onboardUnit)) return { ok: false, error: "onboardUnit must be 'main' or a unit uid" }
+      return { ok: true, args: { op, nickname, title, street, unit, city, state, zipcode, country, accommodates, bedrooms, bathrooms, propertyType, tags, blockUntil, ...(hasBase ? { basePrice } : {}), ...(onboardCode ? { onboardCode, onboardUnit } : {}) } }
     }
   }
   return { ok: false, error: `unknown op "${op}"` }

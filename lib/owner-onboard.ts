@@ -234,6 +234,9 @@ export type OORecord = {
   payoutLog?: { at: string; by: string; doc: 'w9' | 'ach' }[]
   /** When this onboarding last fed the attached listing's FAQ, and how many entries it has added. */
   faq?: { at: string; listingId: string; added: number }
+  /** Skeleton listings Lighthouse created in Guesty for this owner (Jon 2026-12-17: "mark it in the onboarding process so
+   *  we're aware of it"). Written by markGuestySkeleton. Team only. */
+  guestySkeletons?: OOSkeleton[]
   linen?: { approvedAt?: string; approvedBy?: string; sentAt?: string; sentTo?: string[]; error?: string
     /** The team's own lines (Jon, 2026-11-13: "should be able to edit the linen quote"): when set, these replace the counts from the linen standard. qty is per unit. */
     rows?: { name: string; size: string; qty: number[] }[]; editedAt?: string; editedBy?: string
@@ -291,11 +294,14 @@ export function trackOf(r: OORecord): OOTrack {
 }
 /** READY FOR THE ONBOARDING CALL: the photos and the listing are both done (Jon, 2026-11-20: "once the photos and
  *  listing is created"). */
+// GUESTY SKELETON MARK (Jon 2026-12-17): lib/owner-onboard-skeleton.
+export { markGuestySkeleton, skeletonLabel, listingOptimized, OPT_MIN_PHOTOS, type OOSkeleton } from './owner-onboard-skeleton'
+import type { OOSkeleton } from './owner-onboard-skeleton'
 export const readyForCall = (r: Pick<OORecord, 'steps'>) => ['photos', 'listing'].every(k => r.steps.find(s => s.key === k)?.status === 'done')
 /** The booking-link email is owed: ready, no call on the books yet, not sent before, and the onboarding is active. */
 export const callInviteDue = (r: Pick<OORecord, 'steps' | 'call' | 'callInvite' | 'archived'> & { custom?: Pick<OOCustom, 'paperworkOnly'> }) => !r.custom?.paperworkOnly && readyForCall(r) && !r.call?.at && !r.callInvite?.at && !r.archived && r.steps.find(s => s.key === 'call')?.status !== 'done'
 /** What the list of links shows. */
-export type OOIndexRow = { code: string; ownerName: string; property: string; unitLabel: string; listingId: string; createdAt: string; updatedAt: string; createdBy: string; stage: string; submitted: boolean; have: number; need: number; archived?: boolean
+export type OOIndexRow = { /** newest Guesty skeleton Lighthouse made for this owner: day + nickname */ skeleton?: string; code: string; ownerName: string; property: string; unitLabel: string; listingId: string; createdAt: string; updatedAt: string; createdBy: string; stage: string; submitted: boolean; have: number; need: number; archived?: boolean
   /** Where it stands, for the team's list: each step's status in order (t/g/d), and the paperwork. */
   steps?: string; units?: number; paperwork?: boolean; agreement?: boolean; password?: boolean; /** the owner's email, lower case: how /portal finds their links */ email?: string; /** every owner's email on the link */ emails?: string[]; /** the first home's address and pin, for the properties map */ address?: string; lat?: number; lng?: number; callAt?: string; linen?: 'approved' | 'sent' | ''; /** the unit walkthrough: needed once supplies are in, then sent, then done */ walk?: 'needed' | 'sent' | 'done' | ''; /** where the owner stands (trackOf); missing on rows written before 2026-11-16 until they are rebuilt */ track?: OOTrack; /** when the home can start taking guests (YYYY-MM-DD) and the management fee, from the deal */ liveDate?: string; fee?: number | null
   /** the first check-in on any of the link's Guesty listings, when the live date has passed (added by GET /api/owner-onboarding, not stored) */ liveSince?: string }
@@ -346,9 +352,9 @@ export function payoutHints(p?: OOPayout | null) {
 }
 /** The owner's view: no team notes, no internal fields, nothing encrypted. */
 export function ownerView(r: OORecord) {
-  const { teamNotes, createdBy, payout, entities, agreement, handoff, auth, linen, order, faq, payoutLog, owners, walk, decisions, remind, shop, deal, callInvite, ...rest } = r
+  const { teamNotes, createdBy, guestySkeletons, payout, entities, agreement, handoff, auth, linen, order, faq, payoutLog, owners, walk, decisions, remind, shop, deal, callInvite, ...rest } = r
   void deal; void callInvite; void owners; void entities; void walk; void decisions; void remind
-  void payoutLog; void faq; void teamNotes; void createdBy; void agreement; void handoff; void linen
+  void payoutLog; void faq; void guestySkeletons; void teamNotes; void createdBy; void agreement; void handoff; void linen
   // the owner sees the order list only once the team has sent it
   // the home's place, so the owner page can fill an empty home form from it (the deal itself stays internal)
   const place = { address: deal?.address || '', liveDate: deal?.liveDate || '' }
