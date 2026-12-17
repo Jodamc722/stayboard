@@ -8,7 +8,7 @@ import { ChevronLeft, ChevronRight, RefreshCw, ExternalLink, Plus } from 'lucide
 import { AddTaskSheet, type AddTaskSeed } from '@/components/AddTaskSheet'
 import { BulkTaskSheet } from '@/components/BulkTaskSheet'
 import { DayPrompt } from '@/components/DayPrompt'
-import { lanesOf, numbersOf, toneOf, ccT, esTask, type CcTask } from '@/lib/command-center-rules'
+import { lanesOf, numbersOf, toneOf, ccT, esTask, typeTagOf, unassignedCleans, type CcTask } from '@/lib/command-center-rules'
 
 type Data = { ok: boolean; error?: string; date: string; today: string; tasks: CcTask[]; onShift: Record<string, { label: string; market: string }>; people: string[]; slack: { id: string; summary: string; urgent: boolean; owner: string; channel: string; since: string; market: string }[]; shiftsKnown: boolean }
 const MARKETS = ['All', 'Miami', 'Broward', 'North']
@@ -52,7 +52,25 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
   // THE BRIEF'S DETAILS ON THE BOARD (Jon, 2026-12-17: "the dashboard should include VIP arrivals, big arrivals, etc.
   // Kind of some of the details that are in the field briefs that get sent"). The same plan the morning brief is built
   // from: the market's own plan, or the ops plan for all markets. Its VIP / big booking / owner rows, and its arrivals.
-  const [brief, setBrief] = useState<{ key: string; vip: { id: string; title: string; meta?: string }[]; arrivals: number | null } | null>(null)
+  const [brief, setBrief] = useState<{ key: string; vip: { id: string; title: string; meta?: string; note?: string; tone?: string; tags: { text: string; tone?: string }[] }[]; arrivals: number | null } | null>(null)
+  const [vipAll, setVipAll] = useState(false)
+  // ASSIGNING THE UNASSIGNED DEPARTURE CLEANS (Jon, 2026-12-17: "we should be able to assign the departure cleans … they
+  // can sit at the top as unassigned"). The scheduler's own push (/api/schedule/assign: the checkout's clean for that
+  // listing and day, door code and notes written in) so the board and the scheduler assign the same way.
+  const [roster, setRoster] = useState<{ id: number; name: string; departments: string[] }[]>([])
+  const [assigning, setAssigning] = useState<Record<string, string>>({})
+  useEffect(() => { fetch('/api/breezeway/people', { cache: 'no-store' }).then(r => r.json()).then(j => setRoster(Array.isArray(j.people) ? j.people : [])).catch(() => {}) }, [])
+  const assignClean = async (x: CcTask, personId: number) => {
+    if (!x.listingId || !personId) return
+    setAssigning(a => ({ ...a, [x.id]: 'busy' }))
+    try {
+      const r = await fetch('/api/schedule/assign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ listingId: x.listingId, date: date || data?.today, assigneeIds: [personId] }] }) })
+      const j = await r.json().catch(() => null)
+      if (!r.ok || !j || !j.ok || !j.pushed) throw new Error((j && (j.error || (j.results && j.results[0] && j.results[0].error))) || 'failed')
+      setAssigning(a => ({ ...a, [x.id]: 'ok' }))
+      load(date)
+    } catch (e: any) { setAssigning(a => ({ ...a, [x.id]: String(e?.message || e) })) }
+  }
   useEffect(() => {
     const d = date || data?.today
     if (!d) return
@@ -62,7 +80,7 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
     fetch('/api/briefs?' + new URLSearchParams({ plan, day: d }).toString(), { cache: 'no-store' }).then(r => r.json()).then(j => {
       if (!j || !j.ok) { setBrief({ key, vip: [], arrivals: null }); return }
       const secs: any[] = j.plan?.sections || []
-      const vip = (secs.find(x => x.key === 'vip')?.rows || []).filter((r: any) => !r.hidden).map((r: any) => ({ id: r.id, title: r.title, meta: r.meta }))
+      const vip = (secs.find(x => x.key === 'vip')?.rows || []).filter((r: any) => !r.hidden).map((r: any) => ({ id: r.id, title: r.title, meta: r.meta, note: r.note, tone: r.tone, tags: Array.isArray(r.tags) ? r.tags : [] }))
       const arr = secs.find(x => x.key === 'arrivals')
       const arrivals = arr ? (arr.rows || []).length + (arr.groups || []).reduce((n: number, g: any) => n + (g.rows || []).length, 0) : null
       setBrief({ key, vip, arrivals })
@@ -80,7 +98,9 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
 
   const tasks = data?.tasks || []
   const inMarket = useMemo(() => tasks.filter(x => market === 'All' || x.market === market), [tasks, market])
-  const lanes = useMemo(() => lanesOf(tasks, data?.onShift || {}, { market, person, kind }), [tasks, data?.onShift, market, person, kind])
+  const lanes = useMemo(() => lanesOf(tasks, data?.onShift || {}, { market, person, kind })
+    // Unassigned departure cleans sit in their own block on top; the Unassigned lane keeps the rest.
+    .map(l => l.person === 'Unassigned' ? { ...l, tasks: l.tasks.filter(x => !(x.kind === 'departures' && !x.done)) } : l).filter(l => l.tasks.length), [tasks, data?.onShift, market, person, kind])
   const nums = numbersOf(inMarket.filter(x => kind === 'all' || x.kind === kind))
   const people = useMemo(() => Array.from(new Set(inMarket.flatMap(x => x.assignees))).sort(), [inMarket])
   const slack = (data?.slack || []).filter(s => market === 'All' || s.market === market)
@@ -132,15 +152,46 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
         {nums.aiMade > 0 && <span className="text-violet-700"><b>{nums.aiMade}</b> {t('Made by AI today')}</span>}
         {brief && brief.arrivals != null && <span><b className="text-ink">{brief.arrivals}</b> <span className="text-muted">{t('arrivals')}</span></span>}
       </div>
+      {/* VIPs, BIG BOOKINGS AND OWNERS (2026-12-17 pass: was a block of run-on lines). One small card each: the unit,
+          its tags as pills, who and when, and the clean's state in colour. Four show; the rest open on tap. */}
       {brief && brief.vip.length > 0 && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-amber-800 mb-1">{t('VIPs, big bookings and owners')}</div>
-          <div className="flex flex-col gap-0.5">
-            {brief.vip.slice(0, 6).map(v => <div key={v.id} className="text-[12.5px]"><b className="text-ink">{v.title}</b>{v.meta ? <span className="text-muted"> · {v.meta}</span> : null}</div>)}
-            {brief.vip.length > 6 && <div className="text-[11.5px] text-muted">+{brief.vip.length - 6} {t('more in the brief')}</div>}
-          </div>
+        <div className="flex flex-wrap items-stretch gap-2">
+          <span className="self-center text-[11px] font-bold uppercase tracking-wider text-amber-800 mr-1">{t('VIPs, big bookings and owners')}</span>
+          {(vipAll ? brief.vip : brief.vip.slice(0, 4)).map(v => (
+            <div key={v.id} className={'rounded-xl border px-2.5 py-1.5 min-w-[170px] max-w-[260px] ' + (v.tone === 'red' ? 'border-rose-200 bg-rose-50/60' : 'border-amber-200 bg-amber-50/60')}>
+              <div className="flex items-center gap-1 flex-wrap">
+                <b className="text-[12.5px] text-ink">{v.title}</b>
+                {v.tags.slice(0, 2).map((g, i) => <span key={i} className={'rounded px-1 text-[10px] font-bold ' + (g.tone === 'red' ? 'bg-rose-100 text-rose-800' : g.tone === 'gold' ? 'bg-yellow-100 text-yellow-800' : 'bg-amber-100 text-amber-800')}>{g.text}</span>)}
+              </div>
+              {v.meta && <div className="text-[11.5px] text-muted truncate">{v.meta}</div>}
+              {v.note && <div className={'text-[11px] font-semibold ' + (v.tone === 'red' ? 'text-rose-700' : 'text-ink/70')}>{v.note}</div>}
+            </div>
+          ))}
+          {brief.vip.length > 4 && <button onClick={() => setVipAll(o => !o)} className="self-center text-[12px] font-semibold text-brand-700 hover:underline">{vipAll ? '−' : '+' + (brief.vip.length - 4)}</button>}
         </div>
       )}
+
+      {/* UNASSIGNED DEPARTURE CLEANS, ON TOP, TO HAND OUT */}
+      {(() => { const un = unassignedCleans(inMarket); if (!un.length) return null
+        const onShift = new Set(Object.keys(data?.onShift || {}).map(n => n.toLowerCase()))
+        const people = roster.filter(p => !p.departments?.length || p.departments.some(d => /clean|housekeep/i.test(d))).sort((a, b) => Number(onShift.has(b.name.toLowerCase())) - Number(onShift.has(a.name.toLowerCase())) || a.name.localeCompare(b.name))
+        return (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50/40 px-4 py-3">
+            <div className="mb-2 text-[13px] font-bold text-rose-800">{t('Unassigned cleans')} · {un.length}</div>
+            <div className="flex flex-wrap gap-2">
+              {un.map(x => { const st = assigning[x.id]
+                return (
+                  <div key={x.id} className="rounded-xl border border-line bg-white px-2.5 py-1.5 min-w-[180px] max-w-[240px] flex-1">
+                    <div className="flex items-center gap-1.5"><b className="truncate text-[12.5px] text-ink">{x.unit}</b>{x.sameDay ? <span className="text-[10px] font-bold text-rose-700">{t('Same-day')}</span> : null}</div>
+                    {st === 'ok' ? <div className="text-[11.5px] font-semibold text-emerald-700">{t('Assigned')}</div>
+                      : <select disabled={st === 'busy' || !x.listingId} value="" onChange={e => e.target.value && assignClean(x, Number(e.target.value))} className="mt-1 w-full rounded-lg border border-line bg-white px-1.5 py-1 text-[12px]">
+                          <option value="">{st === 'busy' ? '…' : t('Assign to…')}</option>
+                          {people.map(p => <option key={p.id} value={p.id}>{p.name}{onShift.has(p.name.toLowerCase()) ? ' ●' : ''}</option>)}
+                        </select>}
+                    {st && st !== 'ok' && st !== 'busy' && <div className="text-[10.5px] text-rose-700 truncate" title={st}>{t('Could not assign')}: {st}</div>}
+                  </div>) })}
+            </div>
+          </div>) })()}
 
       <div className="flex flex-wrap items-start gap-4">
         {/* THE DAY BY PERSON */}
@@ -160,11 +211,12 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
                 {l.flag ? <div className="mt-1 inline-block rounded-md bg-rose-50 px-1.5 py-0.5 text-[11px] font-bold text-rose-700">{l.flag.replace('Off today, still holds', t('Off today, still holds')).replace('with nobody on them', t('with nobody on them'))}</div> : null}
               </div>
               <div className="flex min-w-0 flex-1 flex-wrap gap-2">
-                {l.tasks.map(x => { const tone = toneOf(x)
+                {l.tasks.map(x => { const tone = toneOf(x), tag = typeTagOf(x.name, x.kind)
                   return (
                     <a key={x.id + l.person} href={x.reportUrl || schedHref(x.kind)} target={x.reportUrl ? '_blank' : undefined} rel="noreferrer"
                       className={'block min-w-[150px] max-w-[230px] flex-1 rounded-xl border px-3 py-2 hover:shadow-sm ' + TONE[tone]}
                       title={[x.name, x.aiSource || '', x.offShift.length ? 'Not on shift: ' + x.offShift.join(', ') : ''].filter(Boolean).join('\n')}>
+                      <div className="mb-0.5 flex items-center gap-1"><span className={'rounded px-1.5 py-px text-[10px] font-bold uppercase tracking-wide ' + tag.cls}>{lang === 'es' ? tag.es : tag.label}</span></div>
                       <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
                         <span className="truncate">{x.unit}</span>
                         {x.ai ? <span className="rounded bg-violet-200 px-1 text-[10px] font-bold text-violet-800">AI</span> : null}
