@@ -1233,7 +1233,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
                 <div className="min-w-0 flex-1"><p className="text-[13.5px] font-semibold text-ink">{s.label}</p><p className="text-[12px] text-muted">{s.team}{st.date ? ' · ' + st.date : ''}</p>
                   {s.key === 'guesty' && Array.isArray(rec.guestySkeletons) ? rec.guestySkeletons.map((k: Any) => (
                     <p key={k.listingId} className="mt-1 text-[12px] text-ink"><span className="inline-block rounded-md border border-line bg-brand-50 text-brand-700 px-1.5 py-px mr-1.5 text-[11px] font-semibold">Skeleton</span>
-                      Lighthouse created {k.nickname || 'a listing'} in Guesty on {new Date(k.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })}. It is unlisted with the calendar closed until the team finishes it.</p>)) : null}</div>
+                      Lighthouse created {k.nickname || 'a listing'} in Guesty on {new Date(k.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })}. It was created unlisted with the calendar closed, for the team to finish.</p>)) : null}</div>
                 <select value={st.status} onChange={e => setStep(s.key, e.target.value as OOStepStatus)} className="oo-noprint rounded-lg border border-line px-2 py-1 text-[12px]"><option value="todo">To do</option><option value="doing">In progress</option><option value="done">Done</option></select>
               </li>) })}</ol>
           </section>
