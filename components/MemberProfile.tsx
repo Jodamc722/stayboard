@@ -8,11 +8,11 @@
 // 'manager' — read the same page, plus the issues and the activity log). Tabs are buttons, never
 // a drop-down. English / Spanish throughout.
 import { useState, type ReactNode } from 'react'
-import { KpiBoard, Signals, CleansTab, DocsTab, DetailsCard, ReportsTab, TodayCard, taskName } from '@/components/MemberPortal'
+import { KpiBoard, Signals, CleansTab, DocsTab, DetailsCard, ReportsTab, taskName } from '@/components/MemberPortal'
 import { CourseView } from '@/components/CourseView'
 import { ScoreHistory } from '@/components/TeamScorecards'
-import { AboutForm, AboutPrompt, AboutTags, StoryCard, BirthdayLine } from '@/components/MemberAbout'
-import { TodayList, TodoCard, WeekRow, StoryRow, LastCheck, MonthsCard, DidChecks, NoticeCards, NoticesTab, noticesOpen, kindOf, type Notice } from '@/components/MemberDashboard'
+import { AboutForm, AboutPrompt, AboutTags, StoryCard } from '@/components/MemberAbout'
+import { TodayList, TodoCard, WeekRow, StoryRow, LastCheck, MonthsCard, DidChecks, NoticesTab, noticesOpen, kindOf, SetupTodo, setupLabel, NextShifts, type Notice } from '@/components/MemberDashboard'
 import { Bell, Check, Play, BookOpen, FileText, ChevronDown, Loader2, Circle, CalendarDays, ClipboardCheck, GraduationCap, ExternalLink, AlertTriangle, RotateCcw, Home, ListChecks, MoreHorizontal, ChevronRight, ChevronLeft, BarChart3, UserRound } from 'lucide-react'
 
 export type Lang = 'en' | 'es'
@@ -23,7 +23,7 @@ export type TrainingRow = {
   assignment: { dueOn: string | null; completedAt: string | null; reason: string | null; round: number } | null
   quiz: { questions: Q[]; passedAt: string | null; lastScore: string | null; attempts: number } | null
 }
-type Task = { id: string; date: string; unit: string; name: string; status: 'done' | 'in progress' | 'scheduled'; clean: boolean }
+type Task = { id: string; date: string; unit: string; name: string; status: 'done' | 'in progress' | 'scheduled'; clean: boolean; cleaner?: string | null }
 export type Profile = {
   ok: true; migrated: boolean; today: string
   person: { key: string; name: string; email: string | null; phone: string | null; lang: Lang; dept: string | null; market: string | null; code: string }
@@ -159,20 +159,20 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
       ) : null}
       {self && tab === 'more' ? (
         <div className="mt-1">
+          {!dash ? <FirstWeek data={data} lang={lang} go={go} /> : null}
           {dash ? <>
-            <NoticeCards notices={data.notices} lang={lang} onTraining={() => go('training')} onRead={readNotice} onAll={() => go('notices')} />
             <MonthsCard data={data} lang={lang} kind={kind} onOpen={() => go('score')} />
             {kind === 'clean' ? <LastCheck data={data} lang={lang} onAll={() => go('inspections')} /> : kind === 'lead' ? <DidChecks data={data} lang={lang} onAll={() => go('inspections')} /> : null}
             <StoryRow data={data} lang={lang} />
             <AboutPrompt data={data} lang={lang} onGo={() => go('profile')} />
           </> : null}
-          <H>{lang === 'es' ? 'Más' : 'More'}</H>
+          <h2 className="text-[17px] font-semibold text-ink mt-5 mb-2 px-0.5">{lang === 'es' ? 'Más' : 'More'}</h2>
           <Card className="divide-y divide-line/70 overflow-hidden">
             {([
               ['notices', <Bell key="n" size={19} />, lang === 'es' ? 'Avisos' : 'Notifications', unread ? (lang === 'es' ? `${unread} por revisar` : `${unread} to check`) : (lang === 'es' ? 'Todo al día' : 'All caught up')],
               ['inspections', <ClipboardCheck key="i" size={19} />, lang === 'es' ? 'Mis reportes' : 'My reports', lang === 'es' ? 'Las inspecciones de tus limpiezas' : 'Inspections of your cleans'],
               ['score', <BarChart3 key="s" size={19} />, lang === 'es' ? 'Mis meses' : 'My months', lang === 'es' ? 'Tus limpiezas y horas, mes a mes' : 'Your cleans and hours, month by month'],
-              ['docs', <FileText key="d" size={19} />, lang === 'es' ? 'Documentos' : 'Documents', data.portal.docs.length ? `${data.portal.docs.length} ${lang === 'es' ? 'archivos' : 'files'}` : (lang === 'es' ? 'Sube tus documentos' : 'Upload your documents')],
+              ['docs', <FileText key="d" size={19} />, lang === 'es' ? 'Documentos' : 'Documents', data.portal.docs.length ? `${data.portal.docs.length} ${lang === 'es' ? (data.portal.docs.length === 1 ? 'archivo' : 'archivos') : (data.portal.docs.length === 1 ? 'file' : 'files')}` : (lang === 'es' ? 'Sube tus documentos' : 'Upload your documents')],
               ['profile', <UserRound key="p" size={19} />, lang === 'es' ? 'Sobre mí' : 'About me', lang === 'es' ? 'Tu foto, cumpleaños y datos' : 'Your photo, birthday and details'],
             ] as [TabKey, ReactNode, string, string][]).map(([k, icon, title, sub]) => (
               <button key={k} type="button" onClick={() => go(k)} className="w-full flex items-center gap-3.5 px-4 py-3.5 text-left hover:bg-app">
@@ -208,19 +208,10 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
             <TodoCard data={data} lang={lang} onTraining={() => go('training')} onNotices={() => go('notices')} />
             <WeekRow data={data} lang={lang} kind={kind} />
           </> : <>
-          <TodayCard data={data} lang={lang} />
-          <NoticeCards notices={data.notices} lang={lang} onTraining={() => go('training')} onRead={readNotice} onAll={() => go('notices')} />
-          <BirthdayLine data={data} lang={lang} />
-          {!data.onboarding.onboardedAt ? <div className="mt-3"><NextUp data={data} lang={lang} onGo={() => go('training')} /></div> : null}
-          {isNew(data) ? null : <AboutPrompt data={data} lang={lang} onGo={() => go('profile')} />}
-          <TaskList title={t.today} rows={data.tasks.today} lang={lang} noDate />
-          <ScheduleList data={data} lang={lang} compact />
-          {/* Day one has no numbers yet: a first-week checklist instead of a wall of zeros (audit 2026-12-09). */}
-          {isNew(data) ? <FirstWeek data={data} lang={lang} go={go} /> : <>
-            <StoryCard data={data} lang={lang} mode={mode} />
-            <KpiBoard data={data} lang={lang} />
-          </>}
-          {!data.onboarding.onboardedAt && !isNew(data) ? <Onboarding data={data} lang={lang} onGo={() => go('training')} /> : null}
+          {/* Not onboarded yet / day one, on the same v2 skeleton (Mia, v2 review): Today, the next setup step, shifts. */}
+          <TodayList data={data} lang={lang} fresh={isNew(data)} />
+          {!data.onboarding.onboardedAt ? <NextUp data={data} lang={lang} onGo={() => go('training')} /> : <TodoCard data={data} lang={lang} onTraining={() => go('training')} onNotices={() => go('notices')} />}
+          {isNew(data) ? <NextShifts data={data} lang={lang} /> : <WeekRow data={data} lang={lang} kind={kind} />}
           </>}
         </>}
       </> : null}
@@ -280,7 +271,7 @@ function FirstWeek({ data, lang, go }: { data: Profile; lang: Lang; go: (k: TabK
   ]
   return (
     <>
-      <H>{es ? 'Tu primera semana' : 'Your first week'}</H>
+      <h2 className="text-[17px] font-semibold text-ink mt-4 mb-2 px-0.5">{es ? 'Tu primera semana' : 'Your first week'}</h2>
       <Card className="divide-y divide-line/70">
         {rows.map(r => (
           <button key={r.title} type="button" disabled={!r.to} onClick={() => r.to && go(r.to)} className="w-full text-left flex items-center gap-3 px-4 py-3">
@@ -311,20 +302,9 @@ function NextUp({ data, lang, onGo }: { data: Profile; lang: Lang; onGo: () => v
   if (app && data.migrated) { title = `${t.apps}: ${app.label}`; sub = app.how[lang] }
   else if (lesson) { title = tx(lesson.title, lang); sub = [modOf >= 0 ? `${t.module} ${modOf + 1} · ${tx(data.modules![modOf].title, lang)}` : null, lesson.quiz && !lesson.quiz.passedAt ? t.quiz : null].filter(Boolean).join(' · ') }
   else if (!data.onboarding.ack && data.migrated) { title = t.handbook; sub = t.signIntro }
-  if (!title) {
-    if (!data.training.length) return null
-    return <div className="mt-4 rounded-2xl bg-emerald-600 text-white px-4 py-4 flex items-center gap-3"><Check size={22} /><span className="text-[18px]" style={serif}>{t.allDone}</span></div>
-  }
-  return (
-    <button type="button" onClick={onGo} className="mt-4 w-full text-left rounded-2xl bg-white border border-line border-l-4 border-l-brand-600 px-4 py-3.5 flex items-center gap-3">
-      <span className="flex-1 min-w-0">
-        <span className="block text-[10.5px] font-bold uppercase tracking-wider text-brand-600">{t.next}</span>
-        <span className="block text-[18px] leading-snug mt-0.5 text-ink" style={serif}>{title}</span>
-        {sub ? <span className="block text-[12.5px] text-muted mt-0.5 leading-snug line-clamp-2">{sub}</span> : null}
-      </span>
-      <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-brand-600 text-white px-3.5 py-2 text-[13px] font-bold">{t.cont}<ChevronRight size={15} /></span>
-    </button>
-  )
+  if (app && data.migrated) title = setupLabel(app.label, lang)
+  if (!title) return null
+  return <SetupTodo title={title} sub={sub} lang={lang} onGo={onGo} />
 }
 
 function Onboarding({ data, lang, onGo }: { data: Profile; lang: Lang; onGo: () => void }) {

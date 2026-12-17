@@ -3,11 +3,10 @@
 // the link they get by email is the key. Onboarding (apps, training + quizzes, the handbook), their
 // schedule once it is pushed, hours, tasks, the inspections a supervisor has sent them, and their
 // profile. English or Spanish, one tap, remembered.
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { MemberProfile, type Profile, type Lang } from '@/components/MemberProfile'
 import { greetLine } from '@/components/MemberDashboard'
-import { ROLES, roleOf } from '@/lib/team-roles'
 
 const BAD = { en: 'This link is not valid. Ask your supervisor for a new one.', es: 'Este enlace no es válido. Pide uno nuevo a tu supervisor.' }
 // STAY BRAND (Jon 12-17): titles in the display face (Julius Sans One in the Stay theme), one weight only, never
@@ -68,7 +67,7 @@ export function LearnPage({ code, preview = false }: { code: string; preview?: b
       <div className="max-w-md mx-auto px-4 pt-3.5 pb-16">
         <div className="mb-1">
           <h1 className="text-[22px] font-semibold leading-tight text-brand-600">{lang === 'es' ? 'Hola' : 'Hi'}, {data.portal?.about?.answers?.nickname || data.person.name.split(' ')[0]}</h1>
-          <p className="text-[14px] text-ink/70 mt-0.5">{data.onboarding.onboardedAt ? greetLine(data, lang) : ([(lang === 'es' && roleOf(data.onboarding.track) ? ROLES.find(r => r.key === roleOf(data.onboarding.track))?.label.es : null) || data.portal?.details?.title || data.onboarding.trackLabel, data.person.market].filter(Boolean).join(' · ') || 'Stay Hospitality')}</p>
+          <p className="text-[14px] text-ink/70 mt-0.5">{greetLine(data, lang).map((x, i) => <Fragment key={i}>{i ? ' · ' : ''}<span className="whitespace-nowrap">{x}</span></Fragment>)}</p>
         </div>
         <MemberProfile data={data} lang={lang} mode="self" act={act} onChanged={() => load()} />
       </div>
