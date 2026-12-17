@@ -13,6 +13,7 @@
 import type { ReactNode } from 'react'
 import { ChevronRight, ClipboardCheck, Check, X, GraduationCap, TrendingUp, TrendingDown, Minus } from 'lucide-react'
 import type { Profile, Lang } from '@/components/MemberProfile'
+import { taskName } from '@/components/MemberPortal'
 
 const serif: React.CSSProperties = { fontFamily: "var(--font-display, 'Julius Sans One'), 'Montserrat', sans-serif", fontWeight: 400, letterSpacing: '0.01em' }
 const H = ({ children, right }: { children: ReactNode; right?: ReactNode }) => <div className="flex items-baseline justify-between mb-2 mt-5 px-1"><h2 className="text-[11px] font-bold uppercase tracking-wider text-muted">{children}</h2>{right}</div>
@@ -267,6 +268,117 @@ export function NoticesTab({ notices, lang, onTraining, onRead }: { notices: Not
           </Card>
         ))}</div>
       )}
+    </>
+  )
+}
+
+// ---------------------------------------------------------------- v2 Home (Jon 2026-12-17 approved the mock: "Looks good go,
+// but remember, they're likely to use Breezeway for their task. I'm OK with being able to open the Breezeway task from here
+// but you don't need the now feature or big.") Home fits one phone screen: greeting line, Today list (each row opens the
+// task in Breezeway), one To do card, one This week row. Stats, story and notices live on the Me tab. Mia's v2 review.
+const bzUrl = (id: string) => 'https://app.breezeway.io/task/' + encodeURIComponent(id)
+const V = {
+  en: { today: 'Today', none: 'Nothing assigned today.', done: 'Done', prog: 'In progress', sch: 'Scheduled', open: 'Open in Breezeway', todo: 'To do', start: 'Start', openN: 'Open', trainings: (n: number) => n === 1 ? '1 training due' : `${n} trainings due`, notices: (n: number) => n === 1 ? '1 new notice' : `${n} new notices`, next: 'Next', due: 'due', week: 'This week', cleans: 'cleans', by4: 'by 4 PM', insp: 'inspection', jobs: 'jobs done', openT: 'open today', hours: 'hours', inspD: 'inspections', team: 'team pass', own: 'own cleans', shift: 'Shift', off: 'Off today', bday: 'birthday', hi: 'Hi' },
+  es: { today: 'Hoy', none: 'Nada asignado hoy.', done: 'Listo', prog: 'En curso', sch: 'Programado', open: 'Abrir en Breezeway', todo: 'Por hacer', start: 'Empezar', openN: 'Abrir', trainings: (n: number) => n === 1 ? '1 capacitación pendiente' : `${n} capacitaciones pendientes`, notices: (n: number) => n === 1 ? '1 aviso nuevo' : `${n} avisos nuevos`, next: 'Sigue', due: 'para el', week: 'Esta semana', cleans: 'limpiezas', by4: 'a las 4 PM', insp: 'inspección', jobs: 'trabajos', openT: 'pendientes hoy', hours: 'horas', inspD: 'inspecciones', team: 'aprobado', own: 'limpiezas', shift: 'Turno', off: 'Libre hoy', bday: 'cumpleaños', hi: 'Hola' },
+}
+
+/** "Thu, Dec 17 · Shift 9:00 AM – 5:00 PM · 🎂 Dec 22" — the greeting's second line once onboarded. */
+export function greetLine(data: Profile, lang: Lang): string {
+  const v = V[lang]
+  const parts = [at(data.today).toLocaleDateString(lang === 'es' ? 'es-US' : 'en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })]
+  const today = data.schedule.flatMap(w => w.days).find(d => d.date === data.today)
+  if (today) parts.push(today.status === "Working" && today.shift ? `${v.shift} ${today.shift.replace(/:00/g, "")}` : v.off)
+  const b = data.portal.details.birthday
+  if (b && b.slice(0, 2) === data.today.slice(5, 7)) parts.push(`🎂 ${v.bday} ${day(data.today.slice(0, 4) + '-' + b, lang)}`)
+  return parts.join(' · ')
+}
+
+/** Today's tasks, big rows; each opens the task in Breezeway (that's where the work happens). The first unfinished one is tinted. */
+export function TodayList({ data, lang }: { data: Profile; lang: Lang }) {
+  const v = V[lang]
+  const rows = data.tasks.today
+  const nextId = rows.find(r => r.status !== 'done')?.id
+  return (
+    <>
+      <div className="flex items-baseline justify-between mt-4 mb-2 px-0.5"><h2 className="text-[17px] font-semibold text-ink">{v.today}</h2>{rows.length ? <span className="text-[14px] font-semibold text-brand-600">{rows.length}</span> : null}</div>
+      <Card className="overflow-hidden divide-y divide-line/60">
+        {!rows.length ? <p className="px-4 py-3 text-[15px] text-muted">{v.none}</p> : rows.map(r => (
+          <a key={r.id} href={bzUrl(r.id)} target="_blank" rel="noopener noreferrer" aria-label={`${r.unit} · ${v.open}`} className={`flex items-center gap-3 px-4 py-3 ${r.id === nextId ? 'bg-[#F3EADB]' : ''} ${r.status === 'done' ? 'opacity-55' : ''}`}>
+            <span className="flex-1 min-w-0"><span className="block text-[16px] font-semibold text-ink truncate">{r.unit || '—'}</span><span className="block text-[14px] text-ink/70 truncate">{taskName(r.name, lang)}</span></span>
+            <span className={`shrink-0 rounded-full px-3 py-1 text-[14px] font-semibold ${r.status === 'done' ? 'text-emerald-700' : r.status === 'in progress' ? 'bg-brand-600 text-white' : 'border-[1.5px] border-[#6D7480] text-ink/80'}`}>{r.status === 'done' ? `✓ ${v.done}` : r.status === 'in progress' ? v.prog : v.sch}</span>
+            <ChevronRight size={16} className="text-muted/60 shrink-0" />
+          </a>
+        ))}
+      </Card>
+    </>
+  )
+}
+
+/** One To do card: lessons due (from notices or training) first, else unread notices. Nothing waiting = no card. */
+export function TodoCard({ data, lang, onTraining, onNotices }: { data: Profile; lang: Lang; onTraining: () => void; onNotices: () => void }) {
+  const v = V[lang]
+  const due = data.training.filter(r => r.assignment && !r.assignment.completedAt || (r.quiz && !r.quiz.passedAt))
+  const unread = (data.notices || []).filter(n => !n.read)
+  if (!due.length && !unread.length) return null
+  const lesson = due.slice().sort((a, b) => String(a.assignment?.dueOn || '9').localeCompare(String(b.assignment?.dueOn || '9')))[0]
+  const training = due.length > 0
+  const n = training ? due.length : unread.length
+  const title = training ? v.trainings(n) : v.notices(n)
+  const sub = training ? `${v.next}: ${(lang === 'es' && lesson.title.es) || lesson.title.en}${lesson.assignment?.dueOn ? ` · ${v.due} ${day(lesson.assignment.dueOn, lang)}` : ''}` : two(unread[0].title, lang)
+  return (
+    <>
+      <h2 className="text-[17px] font-semibold text-ink mt-4 mb-2 px-0.5">{v.todo}</h2>
+      <Card className="flex items-center gap-3 px-4 py-3">
+        <span className="w-9 h-9 rounded-xl bg-brand-50 text-brand-600 inline-flex items-center justify-center font-bold text-[15px] shrink-0">{n}</span>
+        <span className="flex-1 min-w-0"><span className="block text-[16px] font-semibold text-ink">{title}</span><span className="block text-[14px] text-ink/70 line-clamp-2">{sub}</span></span>
+        <button type="button" onClick={training ? onTraining : onNotices} className="shrink-0 rounded-full bg-brand-600 text-white px-4 py-2 text-[14px] font-bold">{training ? v.start : v.openN}</button>
+      </Card>
+    </>
+  )
+}
+
+/** This week in one white row of three numbers, by role. */
+export function WeekRow({ data, lang, kind }: { data: Profile; lang: Lang; kind: Kind }) {
+  const v = V[lang]
+  const mon = weekStart(data.today)
+  const wk = data.portal.cleans.filter(c => c.date.slice(0, 10) >= mon && c.date.slice(0, 10) <= data.today)
+  const arr = wk.filter(c => c.arrival), chk = wk.filter(c => c.inspection && c.inspection.passRate != null)
+  const onTime = arr.length ? arr.filter(c => !c.late).length / arr.length : null
+  const pass = chk.length ? chk.reduce((a, c) => a + (c.inspection!.passRate || 0), 0) / chk.length : null
+  const all = [...data.tasks.recent, ...data.tasks.today]
+  const doneWk = new Set(all.filter(x => x.status === 'done' && x.date.slice(0, 10) >= mon && x.date.slice(0, 10) <= data.today).map(x => x.id)).size
+  const did = data.portal.reports.theyDid.filter(r => r.at.slice(0, 10) >= mon), ds = did.filter(r => r.passRate != null)
+  const didPass = ds.length ? ds.reduce((a, r) => a + (r.passRate || 0), 0) / ds.length : null
+  const cells: [string, string][] = kind === 'fix' ? [[String(doneWk), v.jobs], [String(data.tasks.today.filter(x => x.status !== 'done').length), v.openT], [data.hours.ok ? `${data.hours.thisWeek}` : '—', v.hours]]
+    : kind === 'lead' ? [[String(did.length), v.inspD], [pct(didPass), v.team], [String(wk.length), v.own]]
+    : [[String(wk.length), v.cleans], [pct(onTime), v.by4], [pct(pass), v.insp]]
+  return (
+    <>
+      <h2 className="text-[17px] font-semibold text-ink mt-4 mb-2 px-0.5">{v.week}</h2>
+      <Card className="grid grid-cols-3 divide-x divide-line/60">
+        {cells.map(([n, l]) => <div key={l} className="px-4 py-3"><div className="text-[20px] font-bold tabular-nums text-ink leading-tight">{n}</div><div className="text-[13px] text-ink/70">{l}</div></div>)}
+      </Card>
+    </>
+  )
+}
+
+/** Me tab: their story in one white row (the big navy story card stays on the manager's view). */
+export function StoryRow({ data, lang }: { data: Profile; lang: Lang }) {
+  const st = data.portal.story
+  if (!st) return null
+  const es = lang === 'es'
+  const cleaner = st.cleansAll >= 10
+  const all = cleaner ? st.cleansAll : st.tasksAll
+  const year = cleaner ? st.cleansYear : st.tasksYear
+  const months = st.since ? Math.max(0, Math.round((at(data.today).getTime() - at(st.since).getTime()) / (30.44 * 86400000))) : null
+  const cells: [string, string][] = [[all.toLocaleString(), cleaner ? (es ? 'limpiezas en total' : 'cleans all time') : (es ? 'tareas en total' : 'tasks all time')], [year.toLocaleString(), es ? `en ${st.year}` : `in ${st.year}`]]
+  if (months != null) cells.push([months >= 12 ? `${Math.floor(months / 12)} ${es ? 'año' : 'yr'}${months >= 24 ? (es ? 's' : 's') : ''}` : `${months} ${es ? 'mes' : 'mo'}`, es ? 'con Stay' : 'with Stay'])
+  return (
+    <>
+      <h2 className="text-[17px] font-semibold text-ink mt-4 mb-2 px-0.5">{es ? 'Tu historia' : 'Your story'}</h2>
+      <Card className={`grid ${cells.length === 3 ? 'grid-cols-3' : 'grid-cols-2'} divide-x divide-line/60`}>
+        {cells.map(([n, l]) => <div key={l} className="px-4 py-3"><div className="text-[20px] font-bold tabular-nums text-ink leading-tight">{n}</div><div className="text-[13px] text-ink/70">{l}</div></div>)}
+      </Card>
     </>
   )
 }

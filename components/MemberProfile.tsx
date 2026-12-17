@@ -12,7 +12,7 @@ import { KpiBoard, Signals, CleansTab, DocsTab, DetailsCard, ReportsTab, TodayCa
 import { CourseView } from '@/components/CourseView'
 import { ScoreHistory } from '@/components/TeamScorecards'
 import { AboutForm, AboutPrompt, AboutTags, StoryCard, BirthdayLine } from '@/components/MemberAbout'
-import { WeekCard, LastCheck, MonthsCard, DueTraining, DidChecks, NoticeCards, NoticesTab, noticesOpen, kindOf, type Notice } from '@/components/MemberDashboard'
+import { TodayList, TodoCard, WeekRow, StoryRow, LastCheck, MonthsCard, DidChecks, NoticeCards, NoticesTab, noticesOpen, kindOf, type Notice } from '@/components/MemberDashboard'
 import { Bell, Check, Play, BookOpen, FileText, ChevronDown, Loader2, Circle, CalendarDays, ClipboardCheck, GraduationCap, ExternalLink, AlertTriangle, RotateCcw, Home, ListChecks, MoreHorizontal, ChevronRight, ChevronLeft, BarChart3, UserRound } from 'lucide-react'
 
 export type Lang = 'en' | 'es'
@@ -136,7 +136,7 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
     { k: 'cleans', icon: <ListChecks size={21} />, en: 'Work', es: 'Trabajo' },
     { k: 'schedule', icon: <CalendarDays size={21} />, en: 'Schedule', es: 'Horario' },
     { k: 'training', icon: <GraduationCap size={21} />, en: 'Learn', es: 'Aprender' },
-    { k: 'more', icon: <MoreHorizontal size={21} />, en: 'More', es: 'Más' },
+    { k: 'more', icon: <UserRound size={21} />, en: 'Me', es: 'Yo' },
   ]
   const go = (k: TabKey) => { setTab(k); try { window.scrollTo({ top: 0 }) } catch { /* no window */ } }
   const barOn = (k: TabKey) => tab === k || (k === 'more' && MORE.indexOf(tab) >= 0)
@@ -155,10 +155,17 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
         </nav>
       ) : null}
       {self && MORE.indexOf(tab) >= 0 ? (
-        <button type="button" onClick={() => go('more')} className="inline-flex items-center gap-1 text-[13px] font-semibold text-muted mb-1"><ChevronLeft size={16} />{lang === 'es' ? 'Más' : 'More'}</button>
+        <button type="button" onClick={() => go('more')} className="inline-flex items-center gap-1 text-[13px] font-semibold text-muted mb-1"><ChevronLeft size={16} />{lang === 'es' ? 'Yo' : 'Me'}</button>
       ) : null}
       {self && tab === 'more' ? (
         <div className="mt-1">
+          {dash ? <>
+            <NoticeCards notices={data.notices} lang={lang} onTraining={() => go('training')} onRead={readNotice} onAll={() => go('notices')} />
+            <MonthsCard data={data} lang={lang} kind={kind} onOpen={() => go('score')} />
+            {kind === 'clean' ? <LastCheck data={data} lang={lang} onAll={() => go('inspections')} /> : kind === 'lead' ? <DidChecks data={data} lang={lang} onAll={() => go('inspections')} /> : null}
+            <StoryRow data={data} lang={lang} />
+            <AboutPrompt data={data} lang={lang} onGo={() => go('profile')} />
+          </> : null}
           <H>{lang === 'es' ? 'Más' : 'More'}</H>
           <Card className="divide-y divide-line/70 overflow-hidden">
             {([
@@ -195,18 +202,15 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
           <ScheduleList data={data} lang={lang} compact />
         </> : <>
           {/* Their own page: today first, then the one thing to do next, then the week, their story, the numbers. */}
+          {/* v2 (Jon 12-17 approved): once onboarded, Home is one screen: Today (opens Breezeway), To do, This week. */}
+          {dash ? <>
+            <TodayList data={data} lang={lang} />
+            <TodoCard data={data} lang={lang} onTraining={() => go('training')} onNotices={() => go('notices')} />
+            <WeekRow data={data} lang={lang} kind={kind} />
+          </> : <>
           <TodayCard data={data} lang={lang} />
           <NoticeCards notices={data.notices} lang={lang} onTraining={() => go('training')} onRead={readNotice} onAll={() => go('notices')} />
           <BirthdayLine data={data} lang={lang} />
-          {dash ? <>
-            <DueTraining data={data} lang={lang} onGo={() => go('training')} />
-            <AboutPrompt data={data} lang={lang} onGo={() => go('profile')} />
-            <TaskList title={t.today} rows={data.tasks.today} lang={lang} noDate />
-            <WeekCard data={data} lang={lang} kind={kind} />
-            {kind === 'clean' ? <LastCheck data={data} lang={lang} onAll={() => go('inspections')} /> : kind === 'lead' ? <DidChecks data={data} lang={lang} onAll={() => go('inspections')} /> : null}
-            <MonthsCard data={data} lang={lang} kind={kind} onOpen={() => go('score')} />
-            {kind === 'clean' ? <StoryCard data={data} lang={lang} mode={mode} /> : null}
-          </> : <>
           {!data.onboarding.onboardedAt ? <div className="mt-3"><NextUp data={data} lang={lang} onGo={() => go('training')} /></div> : null}
           {isNew(data) ? null : <AboutPrompt data={data} lang={lang} onGo={() => go('profile')} />}
           <TaskList title={t.today} rows={data.tasks.today} lang={lang} noDate />
