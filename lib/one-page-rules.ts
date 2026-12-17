@@ -26,3 +26,14 @@ export function readOpQuery(q: { m?: string | null; sub?: string | null; tab?: s
   const tab = (OP_TABS as readonly string[]).includes(String(q.tab)) ? q.tab as OpTab : 'today'
   return { m, sub, tab }
 }
+
+/** The rail's stays: big / VIP / owner arrivals (the auto-inspection reasons), one market, soonest first. */
+export type RailStay = { id: string; unit: string; guest: string; checkIn: string; kind: 'Big' | 'VIP' | 'Owner'; inspected: boolean }
+export function railStays(rows: { reservation_id: string; unit_name: string; guest_name: string; check_in: string; reason: string; market: string; status?: string | null; task_id?: string | null }[], market: string): RailStay[] {
+  const KIND: Record<string, RailStay['kind']> = { 'big arrival': 'Big', VIP: 'VIP', 'owner stay': 'Owner' }
+  const m = market === 'All' ? null : market
+  return rows
+    .filter(r => KIND[r.reason] && (!m || r.market === m))
+    .map(r => ({ id: r.reservation_id, unit: r.unit_name, guest: (r.guest_name || 'Guest').split(/\s+/)[0], checkIn: String(r.check_in).slice(0, 10), kind: KIND[r.reason], inspected: /finished|done|complete/i.test(String(r.status || '')) }))
+    .sort((a, b) => a.checkIn.localeCompare(b.checkIn) || a.unit.localeCompare(b.unit))
+}
