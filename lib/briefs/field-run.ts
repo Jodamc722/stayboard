@@ -229,6 +229,15 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     const del = ml.deleted.filter(x => x.market === market)
     if (dow === 1 && del.length) P(pick('THIS WEEK', 'ESTA SEMANA'), 'grey', `<b>${del.length}</b> ${pick('planned or guest-reported tasks were deleted last week', 'tareas planificadas o reportadas por huéspedes se borraron la semana pasada')} — <a href="${APP_URL}/maintenance#deleted" style="color:inherit">${pick('review', 'revisar')}</a>`, pick('Cancel with a reason instead of deleting.', 'Cancelar con un motivo en vez de borrar.'))
   } catch { /* the brief never fails over this list */ }
+  // LOST & FOUND DELIVERIES (Jon 2026-12-17: paid → Breezeway task for Tuesday + "a line in the brief"). Monday and
+  // Tuesday only, paid and not shipped yet; lib/lost-found-rules briefDeliveries. Item words and unit only, no money.
+  try {
+    const { briefDeliveries } = await import('@/lib/lost-found-rules')
+    const { safeItem } = await import('@/lib/lost-found-note-text')
+    const { data: lf } = await supabaseAdmin().from('lost_found_items').select('id,item,unit,market,status,shipping_paid,sent_at,history').eq('shipping_paid', true).is('sent_at', null).limit(200)
+    const due = briefDeliveries(((lf || []) as any[]).filter(x => str(x.market) === market || (market === 'Broward' && str(x.market) === 'North')), today)
+    if (due.length) P(pick('LOST & FOUND', 'OBJETOS PERDIDOS'), 'blue', `<b>${due.length}</b> ${due.length === 1 ? pick('paid package to ship by Tuesday', 'paquete pagado para enviar el martes') : pick('paid packages to ship by Tuesday', 'paquetes pagados para enviar el martes')} — ${due.slice(0, 4).map(x => esc(unitShort(str(x.unit))) + ' · ' + esc(safeItem(str(x.item)))).join(', ')}`, pick('The delivery task is in Breezeway; add the tracking number in Lighthouse.', 'La tarea de entrega está en Breezeway; agrega el número de rastreo en Lighthouse.'))
+  } catch { /* the brief never fails over this line */ }
   // VIPs, owners and inspections have their own sections below; the priorities are what is broken.
   const inspSub = (lid: string, unit: string) => {
     const insp = autoInsp.find(i => str(i.listing_id) === lid)

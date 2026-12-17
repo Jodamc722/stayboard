@@ -527,9 +527,14 @@ export const EVERYONE_PAGES: string[] = ['command', 'inbox', 'boards']
 // view, so adding milestones and photos stays with whoever a role gives edit to.
 // THE VENDOR LIST TOO (Jon, 2026-12-02: "Make sure everyone gets access"): every login reads it.
 export const EVERYONE_VIEW_PAGES: string[] = ['history', 'vendors']
+// LOST & FOUND FOR THE WHOLE TEAM (Jon, 2026-12-16: "Give all CCS and all team access to it"): every login can open
+// it, log a find, attach the stay, fill the ship-to and estimate the shipping (edit). Choosing the Slack channel and
+// the markup setting stay with full. Only an 'off' is lifted, so a role already at view (Partner) stays at view, and
+// a per-person "off" on Users → Edit access still wins.
+export const EVERYONE_EDIT_PAGES: string[] = ['lost-found']
 export function everyoneFloor(key: string, lv: Level): Level {
   if (lv !== 'off') return lv
-  return EVERYONE_PAGES.includes(key) ? 'full' : EVERYONE_VIEW_PAGES.includes(key) ? 'view' : lv
+  return EVERYONE_PAGES.includes(key) ? 'full' : EVERYONE_EDIT_PAGES.includes(key) ? 'edit' : EVERYONE_VIEW_PAGES.includes(key) ? 'view' : lv
 }
 export function applyHandPicked(levels: Record<string, Level>, features?: Record<string, any> | null): Record<string, Level> {
   for (const k of HAND_PICKED) levels[k] = userOverride(features, k) ?? 'off'

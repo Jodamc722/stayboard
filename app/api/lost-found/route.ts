@@ -4,6 +4,8 @@
 //                                 picker's first guess at whose it is), plus ?guest= name search
 //   POST                        → log a find
 //   PATCH                       → attach a stay / change status / add a note / shipping details
+//   GET ?guestaddr=<reservation> → the guest's address from the Guesty booking, in parts (2026-12-16)
+//   GET ?shipcfg=1 / PUT {markupPct} → the markup for our time on the shipping estimate (app_settings, 20%)
 // Table: lost_found_items (172_lost_found.sql). Every change appends to `history`.
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
@@ -12,6 +14,11 @@ import { requireLevel } from '@/lib/access'
 import { unitLabel } from '@/lib/unit-label'
 import { HOLD_DAYS, autoToss, ignoreSlackTs } from '@/lib/lost-found-cleanup'
 import { payContext, billOnFolio, pushShipTask, syncSent, lostFoundHome, deliveryTuesday } from '@/lib/lost-found-pay'
+import { getSetting, setSetting } from '@/lib/app-settings'
+import { fromGuestyGuest } from '@/lib/ship-address'
+import { inHandAt, payBlockedReason } from '@/lib/lost-found-rules'
+import { paidSlackNote } from '@/lib/lost-found-note'
+import { estimateShipping, zipFromShipTo, cleanMarkup, DEFAULT_MARKUP_PCT, MARKUP_SETTING_KEY, PACKAGES, type PackageKey } from '@/lib/lost-found-ship'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -73,6 +80,22 @@ export async function GET(req: NextRequest) {
 
     // ---- How to ask this guest to pay: the booking's channel and its Guesty conversation ----
     if (str(p.get('pay')).trim()) return NextResponse.json({ ok: true, ...(await payContext(str(p.get('pay')).trim(), str(p.get('unit')))) })
+
+    // ---- The guest's address on the booking (Jon, 2026-12-16: "as you type the address it populates, etc.") ----
+    // Guesty's reservation keeps the guest's hometown, and a full address when the channel sent one.
+    if (str(p.get('guestaddr')).trim()) {
+      const { data: r } = await db.from('guesty_reservations')
+        .select('id,guest_name,gAddress:raw->guest->address,gHometown:raw->guest->>hometown,gCountry:raw->guest->>country')
+        .eq('id', str(p.get('guestaddr')).trim()).maybeSingle()
+      const row: any = r || {}
+      const addr = r ? fromGuestyGuest({ name: str(row.guest_name), address: row.gAddress, hometown: str(row.gHometown), country: str(row.gCountry) }) : null
+      return NextResponse.json({ ok: true, addr })
+    }
+    // ---- The markup for our time on the shipping estimate (Jon, 2026-12-16: "20% markup for our time") ----
+    if (str(p.get('shipcfg')) === '1') {
+      const cfg = await getSetting<any>(MARKUP_SETTING_KEY, null)
+      return NextResponse.json({ ok: true, markupPct: cfg && cfg.markupPct != null ? cleanMarkup(cfg.markupPct) : DEFAULT_MARKUP_PCT })
+    }
 
     // ---- Stay picker: who was in this unit when the item turned up? ----
     if (str(p.get('stays')) === '1' || str(p.get('guest')).trim()) {
@@ -258,9 +281,45 @@ export async function PATCH(req: NextRequest) {
       upd.shipping_cost = c
     }
     if (b.shipTo !== undefined) upd.ship_to = str(b.shipTo).trim().slice(0, 500) || null
+    // THE SHIPPING ESTIMATE (Jon, 2026-12-16: "estimated cost with 20% markup for our time"). Worked out here again
+    // from the ship-to ZIP, the package and the markup setting — the page's numbers are never taken as they are.
+    // Kept on the item (ship_estimate, migration 246) and always as a history line, so it survives without the
+    // column. useAsCost puts the total in the shipping cost the guest is asked for (locked once paid).
+    let estimateCol = false
+    if (b.shipEstimate && typeof b.shipEstimate === 'object') {
+      const cfg = await getSetting<any>(MARKUP_SETTING_KEY, null)
+      const pkg = (PACKAGES.find(x => x.key === str(b.shipEstimate.pkg)) || PACKAGES[1]).key as PackageKey
+      const lbsIn = Number(b.shipEstimate.lbs)
+      const est = estimateShipping({ zip: zipFromShipTo(upd.ship_to !== undefined ? upd.ship_to : cur.ship_to), country: str(b.shipEstimate.country), pkg, lbs: Number.isFinite(lbsIn) && lbsIn > 0 ? lbsIn : null, markupPct: cfg && cfg.markupPct != null ? cleanMarkup(cfg.markupPct) : DEFAULT_MARKUP_PCT })
+      if (!est.ok) return NextResponse.json({ ok: false, error: est.reason }, { status: 400 })
+      upd.ship_estimate = { ...est, at: new Date().toISOString(), by: who }
+      estimateCol = true
+      const pk = PACKAGES.find(x => x.key === est.pkg)
+      history.push(entry(who, 'shipping estimate', '$' + est.postage.toFixed(2) + ' postage (' + (pk ? pk.label.toLowerCase() : est.pkg) + ', ' + est.lbs + ' lb, zone ' + est.zone + ' to ' + est.zip + ') + ' + est.markupPct + '% for our time $' + est.markup.toFixed(2) + ' = $' + est.total.toFixed(2) + ' — built-in estimate'))
+      if (b.shipEstimate.useAsCost === true) {
+        if (cur.shipping_paid) return NextResponse.json({ ok: false, error: 'The guest already paid — the shipping cost is locked.' }, { status: 400 })
+        upd.shipping_cost = est.total
+      }
+    }
 
     // ── PAID SHIPPING (lib/lost-found-pay). Ask → paid → Breezeway task. ──
     let after: 'push' | 'recreate' | null = null
+    // IN OUR HANDS (Jon 2026-12-17: "the team needs to confirm they have it in possession before we have the guest
+    // pay for it"). A person says so; the line lives in the history (lib/lost-found-rules inHandAt), no column.
+    if (b.action === 'in_hand') {
+      const where = str(b.where).trim().slice(0, 200)
+      if (where) upd.storage_location = where
+      history.push(entry(who, 'in hand', where || str(cur.storage_location) || ''))
+    }
+    if (b.action === 'not_in_hand') {
+      if (!inHandAt(cur)) return NextResponse.json({ ok: false, error: 'It was not marked as in our hands.' }, { status: 400 })
+      if (cur.shipping_paid) return NextResponse.json({ ok: false, error: 'The guest already paid — add a note and call the guest instead.' }, { status: 400 })
+      history.push(entry(who, 'not in hand', str(b.note).trim().slice(0, 300) || 'Not found in the office'))
+    }
+    if (b.action === 'request_pay' || b.action === 'paid') {
+      const no = payBlockedReason(cur)
+      if (no) return NextResponse.json({ ok: false, error: no }, { status: 400 })
+    }
     if (b.action === 'request_pay') {
       const amount = num(b.amount ?? cur.shipping_cost)
       if (!amount || amount <= 0) return NextResponse.json({ ok: false, error: 'Type the shipping cost first.' }, { status: 400 })
@@ -334,7 +393,13 @@ export async function PATCH(req: NextRequest) {
     // paid update now only lands on a row that is still unpaid, and the loser just gets the item back.
     let uq = db.from('lost_found_items').update(upd).eq('id', id)
     if (b.action === 'paid') uq = uq.eq('shipping_paid', false)
-    const { data, error } = await uq.select('*').maybeSingle()
+    let { data, error } = await uq.select('*').maybeSingle()
+    // Migration 246 not run yet: the estimate stays in the history line, everything else saves.
+    if (error && estimateCol && /ship_estimate/i.test(error.message)) {
+      delete upd.ship_estimate
+      const again = await db.from('lost_found_items').update(upd).eq('id', id).select('*').maybeSingle()
+      data = again.data; error = again.error
+    }
     if (error) return NextResponse.json({ ok: false, error: /column|schema cache/i.test(error.message) ? 'Lost & Found needs migration 173_lost_found_payment.sql run in Supabase first.' : error.message }, { status: 500 })
     if (!data) {
       const { data: now } = await db.from('lost_found_items').select('*').eq('id', id).maybeSingle()
@@ -348,13 +413,31 @@ export async function PATCH(req: NextRequest) {
       // cancelled task's id is put aside for this call (and kept on the item if the new one fails).
       const t = await pushShipTask(after === 'recreate' ? { ...data, breezeway_task_id: null } : data)
       const h2 = [...(Array.isArray(data.history) ? data.history : []), t.ok ? entry('Lighthouse', 'breezeway task', 'Lost & Found Delivery #' + t.taskId + ' created in Breezeway for Tuesday ' + ((t as any).date || '') + ((t as any).assignedTo?.length ? ' — assigned to ' + (t as any).assignedTo.join(', ') : ' — unassigned (nobody matched in Breezeway)')) : entry('Lighthouse', 'breezeway task failed', t.error || '')].slice(-60)
-      const { data: d2 } = await db.from('lost_found_items').update({ breezeway_task_id: t.ok ? t.taskId : data.breezeway_task_id, breezeway_error: t.ok ? null : (t.error || 'failed'), history: h2, updated_at: new Date().toISOString() }).eq('id', id).select('*').single()
+      // The Slack note for the team (Jon 2026-12-17: "with a Slack message"): once, on the paid press, only when the
+      // task really went out. Queued through agent_ops slack_post (the Eve bot); a failed queue never fails the payment.
+      if (after === 'push' && t.ok) {
+        const n = await paidSlackNote({ ...data, breezeway_task_id: t.taskId }, { date: (t as any).date || '', assignedTo: (t as any).assignedTo || [] }).catch(() => ({ queued: false, why: 'error' }))
+        h2.push(entry('Lighthouse', 'slack note', n.queued ? 'Delivery note queued for the team in Slack' : 'No Slack note: ' + n.why))
+      }
+      const { data: d2 } = await db.from('lost_found_items').update({ breezeway_task_id: t.ok ? t.taskId : data.breezeway_task_id, breezeway_error: t.ok ? null : (t.error || 'failed'), history: h2.slice(-60), updated_at: new Date().toISOString() }).eq('id', id).select('*').single()
       return NextResponse.json({ ok: true, item: d2 || data, task: t })
     }
     return NextResponse.json({ ok: true, item: data })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
   }
+}
+
+// PUT { markupPct } — the markup for our time on the shipping estimate (a setting, 20% unless changed).
+export async function PUT(req: NextRequest) {
+  const gate = await requireLevel('lost-found', 'full')
+  if (!gate.ok) return gate.res
+  const b = await req.json().catch(() => ({} as any))
+  const n = Number(b?.markupPct)
+  if (!Number.isFinite(n) || n < 0 || n > 200) return NextResponse.json({ ok: false, error: 'The markup should be a percent between 0 and 200.' }, { status: 400 })
+  const w = await setSetting(MARKUP_SETTING_KEY, { markupPct: cleanMarkup(n) }, gate.access.email)
+  if (!w.ok) return NextResponse.json({ ok: false, error: w.error || 'Could not save' }, { status: 500 })
+  return NextResponse.json({ ok: true, markupPct: cleanMarkup(n) })
 }
 
 // DELETE { ids: string[] } — gone for good (Jon, 2026-11-05: "have delete options"). Photos are
