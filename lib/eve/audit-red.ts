@@ -8,13 +8,17 @@ import 'server-only'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getSetting } from '@/lib/app-settings'
 import { mergeRedPing, redPingEvents } from './cron-failures'
+import { cleanText } from '@/lib/api-v1-text'
+import { noCodes } from '@/lib/briefs/field-recap'
+
+const scrub = (s: string) => noCodes(cleanText(s) ?? '')
 
 export const RED_PING_KEY = 'audit_red_ping'
 const APP = () => (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
 
 export async function redPing(opened: any[], opts: { dry?: boolean } = {}): Promise<{ on: boolean; events: number; written: number; error?: string; preview?: any[] }> {
   const st = mergeRedPing(await getSetting<any>(RED_PING_KEY, null).catch(() => null))
-  const events = redPingEvents(Array.isArray(opened) ? opened : [], st.max, APP() + '/system-health')
+  const events = redPingEvents(Array.isArray(opened) ? opened : [], st.max, APP() + '/system-health', scrub)
   if (opts.dry) return { on: st.on, events: events.length, written: 0, preview: events }
   if (!st.on || !events.length) return { on: st.on, events: events.length, written: 0 }
   const { error } = await supabaseAdmin().from('agent_desk_events').insert(events)

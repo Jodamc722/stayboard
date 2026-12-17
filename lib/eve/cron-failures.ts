@@ -38,6 +38,7 @@ export function cronFailures(rows: RunRow[]): CronFinding[] {
 // code → Max ('builder'); guests/reviews → the guests desk; ops → properties; the rest → Eve.
 export function deskAgentFor(f: { id: string; area: string }): string {
   if (/^(cron_failing|cron_flaky|cron_missing|code_)/.test(f.id)) return 'builder'
+  if (/^aw_/.test(f.id)) return 'security'   // automation writes (Vic 12-17)
   switch (f.area) {
     case 'pipeline': return 'data'
     case 'guests': case 'reviews': return 'guests'
@@ -57,7 +58,7 @@ export function mergeRedPing(v: any): RedPingSettings {
 
 /** The desk area (lib/agent-desk DESK_AREAS) for an audit area. */
 export function deskAreaFor(f: { id: string; area: string }): string {
-  if (/^(cron_|code_)/.test(f.id)) return 'app'
+  if (/^(cron_|code_|aw_)/.test(f.id)) return 'app'
   switch (f.area) {
     case 'pipeline': case 'eve': return 'app'
     case 'guests': case 'reviews': return 'guests'
@@ -68,11 +69,13 @@ export function deskAreaFor(f: { id: string; area: string }): string {
 }
 
 /** The desk events for this run: newly opened critical findings only, at most `max`, one per finding. */
-export function redPingEvents(opened: { id: string; area: string; severity: string; title: string; detail?: string | null; fix?: string | null }[], max: number, link: string | null) {
+/** `scrub` runs over the title and detail before they reach the desk (Vic 12-17: a job's error text can carry a
+ *  code or a name, and Eric's key can read the desk). The server passes the shared redactor + noCodes. */
+export function redPingEvents(opened: { id: string; area: string; severity: string; title: string; detail?: string | null; fix?: string | null }[], max: number, link: string | null, scrub: (s: string) => string = s => s) {
   return opened.filter(f => f.severity === 'critical').slice(0, max).map(f => ({
     agent: deskAgentFor(f), kind: 'alert' as const, area: deskAreaFor(f),
-    title: String(f.title || f.id).slice(0, 300),
-    detail: [f.detail, f.fix ? 'Fix: ' + f.fix : null].filter(Boolean).join(' ').slice(0, 1500) || null,
+    title: scrub(String(f.title || f.id)).slice(0, 300),
+    detail: scrub([f.detail, f.fix ? 'Fix: ' + f.fix : null].filter(Boolean).join(' ')).slice(0, 1500) || null,
     link: link && /^https:\/\/[^\s]+$/.test(link) ? link : null,
   }))
 }
