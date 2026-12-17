@@ -133,9 +133,20 @@ export function stripOf(tasks: DispatchTask[], columns: DispatchColumn[], arriva
 /** Type tag per Mia: the departure clean (the everyday card) gets none; colour only for the special jobs. */
 export function quietTag(tag: { key: string; label: string; es: string; cls: string }): { label: string; es: string; cls: string } | null {
   if (tag.key === 'departure') return null
-  if (['strip', 'inspection', 'deep', 'maintenance'].includes(tag.key)) return tag
-  return { label: tag.label, es: tag.es, cls: 'border border-slate-300 text-slate-600 bg-white' }
+  // Mia 12-17: on-palette only. The special jobs get a sand chip with navy text; the rest a slate outline.
+  if (['strip', 'inspection', 'deep', 'maintenance'].includes(tag.key)) return { label: tag.label, es: tag.es, cls: 'bg-[#F3EADB] text-[#0A175F]' }
+  return { label: tag.label, es: tag.es, cls: 'border border-slate-300 text-[#5E6470] bg-white' }
 }
+
+/** A task name that only repeats its type ("Strip Unit", "Quality Inspection") adds nothing under the tag (Mia 12-17). */
+export function isGenericName(name: string): boolean {
+  const w = String(name || '').toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean)
+  const generic = new Set(['strip', 'unit', 'quality', 'inspection', 'deep', 'clean', 'cleaning', 'maintenance', 'preventative', 'preventive', 'task', 'check', 'departure', 'pre', 'arrival', 'walkthrough', 'and', 'the'])
+  return w.length > 0 && w.every(x => generic.has(x))
+}
+/** The estimate printed on a card: the KPI for a departure clean, else an hour (Mia 12-17: "est. 1h"). Only the KPI
+ *  counts toward the load bar. */
+export const estMinOf = (t: DispatchTask): number => (t.kind === 'departures' ? Number(t.kpiMin) || 0 : 60)
 
 export const DISPATCH_ES: Record<string, string> = {
   'To assign': 'Por asignar', 'Drop here to unassign': 'Suelta aquí para quitar la asignación', 'Move here': 'Mover aquí', 'Cancel': 'Cancelar',
@@ -146,4 +157,98 @@ export const DISPATCH_ES: Record<string, string> = {
   'Same-day': 'Mismo día', 'In progress': 'En curso', 'Done': 'Hecha', 'clean': 'limpieza', 'cleans': 'limpiezas', 'done': 'hechas', 'est.': 'est.',
   'Nobody on shift yet': 'Nadie en turno todavía', 'New board (preview)': 'Tablero nuevo (vista previa)', 'Moving…': 'Moviendo…', 'Undone': 'Deshecho',
 }
+Object.assign(DISPATCH_ES, {
+  'Scheduling': 'Programación', 'Ops board': 'Tablero', 'Departure cleans · KPI': 'Limpiezas de salida · KPI', 'Timeline': 'Línea de tiempo',
+  'On KPI': 'En KPI', 'Over KPI': 'Sobre KPI', 'About to miss': 'A punto de pasarse', 'Running': 'En curso', 'At risk': 'En riesgo', 'Not started': 'Sin empezar',
+  'Over': 'Pasada', 'KPI hours': 'Horas KPI', 'Actual so far': 'Real hasta ahora', 'vs KPI on finished': 'vs KPI en terminadas', 'No departure cleans assigned yet.': 'Aún no hay limpiezas de salida asignadas.',
+  'Not started yet': 'Aún sin empezar', 'Nothing started yet.': 'Nada empezado todavía.',
+})
 export const dispT = (lang: 'en' | 'es') => (s: string) => (lang === 'es' ? DISPATCH_ES[s] || s : s)
+
+// ---- Departure cleans · KPI view and the six tiles (Jon 12-17 1:00 PM ET, artboard 0) ------------------------------
+// Same math as Hazel's per-cleaner KPI check-ins (lib/hk-kpi): KPI = the clean's P&L labor $ / $20 an hour (kpiMin),
+// actual = Breezeway start -> finish, or start -> now while it runs. A clean is credited to its FIRST assignee, as
+// lib/labor-econ credits it. Red only for "About to miss": a running clean past 85% of its KPI.
+export const RISK_PCT = 0.85
+export type CleanState = 'done' | 'over' | 'running' | 'risk' | 'notStarted'
+export type KpiRow = { id: string; unit: string; kpiMin: number; actualMin: number | null; state: CleanState; sameDay: boolean }
+export type KpiCleaner = { person: string; kpiMin: number; actualMin: number; finishedDelta: number | null; pill: 'on' | 'over' | 'risk'; rows: KpiRow[] }
+
+const mins = (a?: string | null, b?: string | number | null) => {
+  const s = a ? Date.parse(a) : NaN, e = typeof b === 'number' ? b : b ? Date.parse(b) : NaN
+  return Number.isFinite(s) && Number.isFinite(e) && e >= s ? Math.round((e - s) / 60000) : null
+}
+
+export function cleanRow(t: DispatchTask, nowMs: number): KpiRow {
+  const kpi = Number(t.kpiMin) || 0
+  if (t.done) {
+    const a = mins(t.startedAt, t.finishedAt)
+    return { id: t.id, unit: t.unit, kpiMin: kpi, actualMin: a, state: a != null && kpi > 0 && a > kpi ? 'over' : 'done', sameDay: t.sameDay }
+  }
+  if (t.started || t.startedAt) {
+    const a = mins(t.startedAt, nowMs)
+    return { id: t.id, unit: t.unit, kpiMin: kpi, actualMin: a, state: a != null && kpi > 0 && a >= kpi * RISK_PCT ? 'risk' : 'running', sameDay: t.sameDay }
+  }
+  return { id: t.id, unit: t.unit, kpiMin: kpi, actualMin: null, state: 'notStarted', sameDay: t.sameDay }
+}
+
+export function kpiByCleaner(tasks: DispatchTask[], market: string, nowMs: number): KpiCleaner[] {
+  const by = new Map<string, KpiRow[]>()
+  for (const t of tasks) {
+    if (t.kind !== 'departures' || !t.assignees.length) continue
+    if (market && market !== 'All' && t.market !== market) continue
+    const p = t.assignees[0]
+    by.set(p, [...(by.get(p) || []), cleanRow(t, nowMs)])
+  }
+  const rank: Record<CleanState, number> = { risk: 0, running: 1, notStarted: 2, over: 3, done: 4 }
+  const out: KpiCleaner[] = []
+  for (const [person, rows] of Array.from(by.entries())) {
+    const fin = rows.filter(r => (r.state === 'done' || r.state === 'over') && r.actualMin != null && r.kpiMin > 0)
+    const finishedDelta = fin.length ? fin.reduce((n, r) => n + (r.actualMin as number) - r.kpiMin, 0) : null
+    const pill = rows.some(r => r.state === 'risk') ? 'risk' : finishedDelta != null && finishedDelta > 0 ? 'over' : 'on'
+    out.push({ person, kpiMin: rows.reduce((n, r) => n + r.kpiMin, 0), actualMin: rows.reduce((n, r) => n + (r.actualMin || 0), 0), finishedDelta, pill, rows: rows.sort((a, b) => rank[a.state] - rank[b.state] || a.unit.localeCompare(b.unit, 'en', { numeric: true })) })
+  }
+  return out.sort((a, b) => Number(b.pill === 'risk') - Number(a.pill === 'risk') || Number(b.pill === 'over') - Number(a.pill === 'over') || a.person.localeCompare(b.person))
+}
+
+export type Tile = { key: string; en: string; es: string; value: string; pct: number | null; red: boolean; note?: { en: string; es: string } }
+/** The six tiles. A number we cannot work out yet is '—' with "Not connected yet", never a guess. */
+export function kpiTiles(tasks: DispatchTask[], market: string, nowMs: number, extra: { readyPct?: number | null; inspPassPct?: number | null } = {}): Tile[] {
+  const ts = tasks.filter(t => !market || market === 'All' || t.market === market)
+  const cleans = ts.filter(t => t.kind === 'departures')
+  const done = cleans.filter(t => t.done).length
+  const toAssign = ts.filter(t => !t.done && !t.assignees.length).length
+  const fin = cleans.map(t => cleanRow(t, nowMs)).filter(r => (r.state === 'done' || r.state === 'over') && r.actualMin != null && r.kpiMin > 0)
+  const avgA = fin.length ? fin.reduce((n, r) => n + (r.actualMin as number), 0) / fin.length : null
+  const avgK = fin.length ? fin.reduce((n, r) => n + r.kpiMin, 0) / fin.length : null
+  const within = fin.length ? Math.round((fin.filter(r => (r.actualMin as number) <= r.kpiMin).length / fin.length) * 100) : null
+  const nc = { en: 'Not connected yet', es: 'Sin conexión todavía' }
+  const pctTile = (key: string, en: string, es: string, v: number | null | undefined): Tile => v == null ? { key, en, es, value: '—', pct: null, red: false, note: nc } : { key, en, es, value: v + '%', pct: v, red: false }
+  return [
+    { key: 'done', en: 'Cleans done', es: 'Limpiezas hechas', value: `${done}/${cleans.length}`, pct: cleans.length ? Math.round((done / cleans.length) * 100) : null, red: false },
+    { key: 'assign', en: 'To assign', es: 'Por asignar', value: String(toAssign), pct: null, red: toAssign > 0 },
+    avgA == null || avgK == null
+      ? { key: 'hpc', en: 'Hours / clean vs KPI', es: 'Horas / limpieza vs KPI', value: '—', pct: null, red: false, note: { en: 'No finished cleans yet', es: 'Aún no hay limpiezas terminadas' } }
+      : { key: 'hpc', en: 'Hours / clean vs KPI', es: 'Horas / limpieza vs KPI', value: `${fmtH(avgA)} / ${fmtH(avgK)}`, pct: Math.min(100, Math.round((avgK / Math.max(avgA, 1)) * 100)), red: false },
+    within == null ? { key: 'within', en: 'Within KPI', es: 'Dentro del KPI', value: '—', pct: null, red: false, note: { en: 'No finished cleans yet', es: 'Aún no hay limpiezas terminadas' } } : { key: 'within', en: 'Within KPI', es: 'Dentro del KPI', value: within + '%', pct: within, red: false },
+    pctTile('ready', 'Ready by check-in (7 days)', 'Listas para la llegada (7 días)', extra.readyPct),
+    pctTile('insp', 'Inspections passed', 'Inspecciones aprobadas', extra.inspPassPct),
+  ]
+}
+
+/** Timeline: minutes since 7 AM ET for a stamp, clipped to the 7 AM – 7 PM window. */
+export const TL_START = 7 * 60, TL_END = 19 * 60
+export function etMinuteOf(iso: string | number): number | null {
+  const d = new Date(iso); if (!Number.isFinite(d.getTime())) return null
+  const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(d)
+  return (Number(p.find(x => x.type === 'hour')?.value) % 24) * 60 + Number(p.find(x => x.type === 'minute')?.value)
+}
+export function timelineBlocks(tasks: DispatchTask[], person: string, nowMs: number): { id: string; unit: string; left: number; width: number; state: CleanState }[] {
+  const span = TL_END - TL_START
+  return tasks.filter(t => t.assignees[0] === person && t.kind === 'departures' && t.startedAt).map(t => {
+    const s = etMinuteOf(t.startedAt as string), e = etMinuteOf(t.finishedAt || nowMs)
+    if (s == null || e == null) return null
+    const a = Math.max(TL_START, Math.min(TL_END, s)), b = Math.max(a + 5, Math.min(TL_END, e))
+    return { id: t.id, unit: t.unit, left: ((a - TL_START) / span) * 100, width: ((b - a) / span) * 100, state: cleanRow(t, nowMs).state }
+  }).filter(Boolean) as any[]
+}

@@ -80,7 +80,8 @@ export async function GET(req: NextRequest) {
         assignees: asg, status: str(t.status), done, started: !done && (!!t.started_at || /progress|start/i.test(str(t.status))),
         sameDay: kind === 'departures' && !!lid && arriving.has(lid), movedFrom: ext[str(t.id)]?.from || null, ai: !!made[str(t.id)], aiSource: made[str(t.id)] ? (AI_SOURCE_LABEL[made[str(t.id)]] || made[str(t.id)]) : null,
         offShift: shiftNames.length ? off : [], reportUrl: t.report_url || null,
-        assigneeIds: asgIds.length === asg.length ? asgIds : [], kpiMin: kind === 'departures' && lid ? kpiOf(lid) : null } as CcTask)
+        assigneeIds: asgIds.length === asg.length ? asgIds : [], kpiMin: kind === 'departures' && lid ? kpiOf(lid) : null,
+        startedAt: t.started_at || null, finishedAt: t.finished_at || null } as CcTask)
     }
     // People on shift who hold nothing yet still get a lane on the page (who is free).
     const people = Array.from(new Set([...tasks.flatMap(t => t.assignees), ...shiftNames.map(s => s.name)])).sort()
