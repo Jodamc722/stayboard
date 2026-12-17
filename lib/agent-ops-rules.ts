@@ -46,7 +46,17 @@ export type GlArgs = { nickname: string; title: string; street: string; unit: st
 export const GL_PROPERTY_TYPES = ['Apartment', 'House', 'Condominium', 'Townhouse', 'Loft', 'Villa', 'Bungalow', 'Cottage', 'Guesthouse', 'Other']
 export const GL_MAX_BLOCK_DAYS = 400
 /** Optional starting nightly base rate in USD (Jon 2026-12-12: "set base rate at 1000 for now"). Whole dollars, 25-5000. */
-export const GL_MIN_BASE = 25, GL_MAX_BASE = 5000
+export const GL_MIN_BASE = 25, GL_MAX_BASE = 5000, GL_MAX_CLEANING = 1000
+/** A price row only runs on a listing whose calendar stays shut until the team opens it (Jon 12-17). */
+export function glPriceRefusal(p: { basePrice?: number; cleaningFee?: number; calendarBlocked?: true }, l: any): string | null {
+  if (p.basePrice === undefined && p.cleaningFee === undefined) return null
+  if (p.calendarBlocked || l?.calendarRules?.defaultAvailability === 'BLOCKED') return null
+  return 'prices only change on a listing whose calendar default is BLOCKED; add calendarBlocked:true to this row'
+}
+/** The PUT /listings body for the price fields: Guesty keeps the currency, so it is sent with them. */
+export function glPriceBody(p: { basePrice?: number; cleaningFee?: number }, l: any) {
+  return { prices: { currency: l?.prices?.currency || 'USD', ...(p.basePrice !== undefined ? { basePrice: p.basePrice } : {}), ...(p.cleaningFee !== undefined ? { cleaningFee: p.cleaningFee } : {}) } }
+}
 const GL_TEXT = /^[A-Za-z0-9 .,#'&+\/-]+$/
 /** Same nickname, ignoring case and spacing: the duplicate check. */
 export const glNickKey = (n: string) => String(n || '').toLowerCase().replace(/\s+/g, ' ').trim()
@@ -65,6 +75,9 @@ export type GlPatch = { isListed?: boolean; bedrooms?: number; bathrooms?: numbe
   /** Jon 12-14: a new listing stays closed until the team opens it by hand. true = Guesty's calendar default becomes
    *  BLOCKED (nights nobody opened stay shut). Only ever true: opening the default is a person's call, never an op. */
   calendarBlocked?: true
+  /** Jon 12-17 (onboarding launch): a starting nightly base rate and the guest cleaning fee, whole dollars. Real prices
+   *  come from PriceLabs later. The runner refuses unless the calendar default is BLOCKED (already, or in this row). */
+  basePrice?: number; cleaningFee?: number
   address?: { full: string; street: string; apt?: string; city: string; state: string; zipcode: string; country: string } }
 /** Does Guesty's copy now show every patched field? Returns the fields that still differ. */
 export function glPatchMismatch(p: GlPatch, l: any): string[] {
@@ -72,6 +85,8 @@ export function glPatchMismatch(p: GlPatch, l: any): string[] {
   for (const k of ['isListed', 'bedrooms', 'bathrooms', 'accommodates', 'active'] as const) if (p[k] !== undefined && l?.[k] !== p[k]) out.push(k)
   if (p.address && String(l?.address?.street || '') !== p.address.street) out.push('address')
   if (p.calendarBlocked && l?.calendarRules?.defaultAvailability !== 'BLOCKED') out.push('calendarBlocked')
+  if (p.basePrice !== undefined && Number(l?.prices?.basePrice) !== p.basePrice) out.push('basePrice')
+  if (p.cleaningFee !== undefined && Number(l?.prices?.cleaningFee) !== p.cleaningFee) out.push('cleaningFee')
   return out
 }
 /** Guesty PUT /listings/{id}/availability-settings body that makes nights nobody opened stay closed. Only this one key
@@ -553,12 +568,14 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
         if (o.calendarBlocked !== true) return { ok: false, error: 'calendarBlocked may only be true; opening the calendar is done by a person' }
         patch.calendarBlocked = true
       }
+      if (o.basePrice !== undefined) { const v = num(o.basePrice); if (!Number.isInteger(v) || v < GL_MIN_BASE || v > GL_MAX_BASE) return { ok: false, error: `basePrice must be whole dollars ${GL_MIN_BASE}-${GL_MAX_BASE}` }; patch.basePrice = v }
+      if (o.cleaningFee !== undefined) { const v = num(o.cleaningFee); if (!Number.isInteger(v) || v < 0 || v > GL_MAX_CLEANING) return { ok: false, error: `cleaningFee must be whole dollars 0-${GL_MAX_CLEANING}` }; patch.cleaningFee = v }
       if (o.active !== undefined) {
         if (o.active !== false) return { ok: false, error: 'active may only be false (archive); turning a listing on is done by a person' }
         if (Object.keys(patch).length) return { ok: false, error: 'an archive row changes nothing else; send active:false alone' }
         patch.active = false
       }
-      if (!Object.keys(patch).length) return { ok: false, error: 'nothing to change: give isListed, bedrooms, bathrooms, accommodates, address, calendarBlocked:true or active:false' }
+      if (!Object.keys(patch).length) return { ok: false, error: 'nothing to change: give isListed, bedrooms, bathrooms, accommodates, address, calendarBlocked:true, basePrice, cleaningFee or active:false' }
       return { ok: true, args: { op, listingId, patch } }
     }
     case 'onboard_link_listing': {
