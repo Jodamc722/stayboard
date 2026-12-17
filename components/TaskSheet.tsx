@@ -61,7 +61,7 @@ export function TaskSheet(p: { task: SheetTask; roster: RosterPerson[]; onShift:
           <div className="min-w-0 flex-1">
             <div className="text-[16px] font-bold leading-tight" style={{ color: NAVY }}>{t.unit}</div>
             <div className="truncate text-[12.5px] text-[#6D7480]">{t.name}</div>
-            <div className="mt-1 text-[12px] text-ink"><b className={t.done ? 'text-[#1F6B45]' : ''}>{status}</b> · {t.assignees.length ? t.assignees.join(', ') : 'nobody yet'}</div>
+            <div className="mt-1 text-[12px] text-ink"><b>{status}</b> · {t.assignees.length ? t.assignees.join(', ') : 'nobody yet'}</div>
           </div>
           <button aria-label="Close" onClick={p.onClose} className="rounded-lg p-1 text-[#6D7480] hover:text-ink"><X size={18} /></button>
         </div>

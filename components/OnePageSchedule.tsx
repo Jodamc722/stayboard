@@ -19,14 +19,13 @@ const dayLabel = (ymd: string) => {
   const d = new Date(ymd + 'T12:00:00Z')
   return { wd: d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }), md: (d.getUTCMonth() + 1) + '/' + d.getUTCDate() }
 }
-const tagOf = (c: WeekCard) => isDepartureClean(c) ? 'Departure' : c.kind === 'inspections' ? 'Inspection' : c.kind === 'maintenance' ? 'Maint.' : ''
 
 export function OnePageSchedule(p: { market: string }) {
   const [from, setFrom] = useState<string>('')
   const [week, setWeek] = useState<Week | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
-  const [picked, setPicked] = useState<{ card: WeekCard; fromPerson: number | null } | null>(null)
+  const [dragging, setDragging] = useState<WeekCard | null>(null)
   const [over, setOver] = useState<string | null>(null)
   const [sheet, setSheet] = useState<WeekCard | null>(null)
   const [roster, setRoster] = useState<RosterPerson[]>([])
@@ -50,12 +49,12 @@ export function OnePageSchedule(p: { market: string }) {
     const before = week
     // Optimistic: the card shows on its new row/day at once; snaps back on a refusal.
     setWeek({ ...week, cards: week.cards.map(c => c.id === a.card.id ? { ...c, date: a.toDate, assigneeIds: ids, assignees: ids.map(nameOf) } : c) })
-    setBusy(a.card.id); setPicked(null); setToast(null)
+    setBusy(a.card.id); setDragging(null); setToast(null)
     try {
       const r = await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ taskId: a.card.id, assigneeIds: ids, ...(a.toDate !== a.card.date ? { date: a.toDate } : {}), confirm }) })
       const j = await r.json().catch(() => null)
-      if (r.status === 409 && j?.needsConfirm) { setWeek(before); setToast({ text: `Check ${a.card.unit}: ${j.reason}`, confirm: a }); return }
+      if (r.status === 409 && j?.needsConfirm) { setWeek(before); setToast({ text: `${a.card.unit} on ${dayLabel(a.toDate).wd} ${dayLabel(a.toDate).md}: ${String(j.reason || '').replace(/\btoday\b/g, 'that day')}`, confirm: a }); return }
       if (!r.ok || !j?.ok) { setWeek(before); setToast({ text: `Could not move ${a.card.unit}: ${j?.reason || j?.error || 'Breezeway did not answer'}`, error: true }); return }
       const who = ids.length ? ids.map(nameOf).filter(Boolean).join(', ') : 'To assign'
       const when = a.toDate !== a.card.date ? ' · ' + dayLabel(a.toDate).wd + ' ' + dayLabel(a.toDate).md : ''
@@ -85,7 +84,8 @@ export function OnePageSchedule(p: { market: string }) {
       send({ card, fromPerson, toPerson: personId, toDate: day }, false)
     } catch { /* not ours */ }
   }
-  const canDropOn = (day: string) => !picked || !(isDepartureClean(picked.card) && picked.card.date !== day)
+  // A departure clean only changes person, so while one is dragged every other day is shut (Mia 12-17).
+  const canDropOn = (day: string) => !dragging || !(isDepartureClean(dragging) && dragging.date !== day)
 
   if (!week) return <p className="text-[13px] text-slate-500">Loading the week…</p>
   if (!week.ok) return <p className="text-[13px] text-[#B42318]">{week.error || 'Could not load the week.'}</p>
@@ -111,7 +111,6 @@ export function OnePageSchedule(p: { market: string }) {
           </select>
         )}
       </div>
-      {picked && <div className="mb-2 rounded-lg px-3 py-1.5 text-[12.5px] text-white" style={{ background: NAVY }}>Moving {picked.card.unit}: tap “Move here” on a person and day. <button onClick={() => setPicked(null)} className="ml-2 underline">Cancel</button></div>}
       <div className="overflow-x-auto rounded-xl border border-line bg-white">
         <table className="w-full min-w-[900px] table-fixed border-collapse text-left">
           <thead>
@@ -132,38 +131,30 @@ export function OnePageSchedule(p: { market: string }) {
                 {week.days.map(d => {
                   const key = r.key + '|' + d
                   return (
-                    <td key={d} onDragOver={r.readOnly ? undefined : e => { e.preventDefault(); setOver(key) }} onDragLeave={() => setOver(o => (o === key ? null : o))} onDrop={r.readOnly ? undefined : drop(r.personId, d)}
-                      className={'min-w-[110px] border-b border-l border-line p-1 ' + (over === key ? 'bg-[#F3EADB]' : d === today ? 'bg-[#FBF7F4]' : '')}>
+                    <td key={d} onDragOver={r.readOnly || !canDropOn(d) ? undefined : e => { e.preventDefault(); setOver(key) }} onDragLeave={() => setOver(o => (o === key ? null : o))} onDrop={r.readOnly || !canDropOn(d) ? undefined : drop(r.personId, d)}
+                      className={'min-w-[110px] border-b border-l border-line p-1 ' + (dragging && !canDropOn(d) ? 'opacity-40' : over === key ? 'bg-[#F3EADB]' : dragging && !r.readOnly ? 'bg-[#FBF7F4]' : d === today ? 'bg-[#FBF7F4]' : '')}>
                       <div className="flex flex-col gap-1">
                         {r.byDay[d].map(c => {
-                          const isPicked = picked?.card.id === c.id && picked.fromPerson === r.personId
                           const movable = !c.done && busy !== c.id && !r.readOnly
-                          const tag = tagOf(c)
-                          return (
+                                                    return (
                             <div key={c.id + r.key} draggable={movable}
-                              onDragStart={e => { e.dataTransfer.setData('application/json', JSON.stringify({ id: c.id, fromPerson: r.personId })); e.dataTransfer.effectAllowed = 'move' }}
+                              onDragEnd={() => setDragging(null)} onDragStart={e => { setDragging(c); e.dataTransfer.setData('application/json', JSON.stringify({ id: c.id, fromPerson: r.personId })); e.dataTransfer.effectAllowed = 'move' }}
                               onClick={() => setSheet(c)}
-                              role="button" tabIndex={0} aria-pressed={isPicked}
+                              role="button" tabIndex={0}
                               onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSheet(c) } }}
                               title={c.name}
-                              className={'group rounded-lg border border-line bg-white px-1.5 py-1 text-left ' + (c.done ? 'opacity-50' : 'cursor-grab hover:shadow-sm') + (isPicked ? ' ring-2 ring-[#0A175F]' : '') + (busy === c.id ? ' animate-pulse' : '')}>
+                              className={'group rounded-lg border border-line bg-white px-1.5 py-1 text-left ' + (c.done ? 'opacity-50' : 'cursor-grab hover:shadow-sm') + (busy === c.id ? ' animate-pulse' : '')}>
                               <div className="flex items-start gap-1">
                                 {movable && <GripVertical size={12} className="mt-0.5 shrink-0 text-slate-300 group-hover:text-slate-500" aria-hidden />}
-                                {c.done && <Check size={12} className="mt-0.5 shrink-0 text-[#1F6B45]" aria-label="Done" />}
+                                {c.done && <Check size={12} className="mt-0.5 shrink-0 text-[#6D7480]" aria-label="Done" />}
                                 <div className="min-w-0">
                                   <b className="block text-[12px] leading-tight text-[#0A175F] break-words">{c.unit}</b>
-                                  {!isDepartureClean(c) && <span className="block truncate text-[10.5px] text-[#6D7480]">{c.name}</span>}
-                                  <span className="mt-0.5 flex flex-wrap gap-1">
-                                    {tag && <span className="rounded border border-[#6D7480]/40 px-1 text-[9.5px] font-bold uppercase tracking-wide text-[#6D7480]">{tag}</span>}
-                                    {c.started && <span className="rounded bg-[#1F6B45]/10 px-1 text-[9.5px] font-bold text-[#1F6B45]">In progress</span>}
-                                  </span>
+                                  <span className="block truncate text-[10.5px] text-[#6D7480]">{isDepartureClean(c) ? 'Departure clean' : c.name}</span>
+                                  {c.started && <span className="mt-0.5 inline-block rounded bg-[#0A175F]/10 px-1 text-[9.5px] font-bold text-[#0A175F]">In progress</span>}
                                 </div>
                               </div>
                             </div>)
                         })}
-                        {picked && !r.readOnly && canDropOn(d) && !(picked.fromPerson === r.personId && picked.card.date === d) && (
-                          <button onClick={() => send({ card: picked.card, fromPerson: picked.fromPerson, toPerson: r.personId, toDate: d }, false)}
-                            className="rounded-lg border border-dashed px-1 py-0.5 text-[11px] font-semibold" style={{ borderColor: NAVY, color: NAVY }}>Move here</button>)}
                       </div>
                     </td>)
                 })}
@@ -176,9 +167,10 @@ export function OnePageSchedule(p: { market: string }) {
       {toast && (
         <div role="status" className={'fixed bottom-4 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-[13px] shadow-lg ' + (toast.error ? 'bg-white text-[#B42318] border border-[#B42318]/40' : 'text-white')} style={toast.error ? undefined : { background: NAVY }}>
           <span>{toast.text}</span>
-          {toast.confirm && <button onClick={() => send(toast.confirm!, true)} className="rounded-md bg-white px-2 py-1 text-[12px] font-semibold" style={{ color: NAVY }}>Move anyway</button>}
+          {toast.confirm && <button onClick={() => setToast(null)} className="rounded-md bg-white px-2 py-1 text-[12px] font-semibold" style={{ color: NAVY }}>Cancel</button>}
+          {toast.confirm && <button onClick={() => send(toast.confirm!, true)} className="rounded-md border border-white/60 px-2 py-1 text-[12px] font-semibold text-white">Move anyway</button>}
           {toast.undo && <button onClick={() => undo(toast.undo!)} className="flex items-center gap-1 font-semibold underline"><Undo2 size={13} />Undo</button>}
-          <button aria-label="Close" onClick={() => setToast(null)} className="opacity-80"><X size={14} /></button>
+          {!toast.confirm && <button aria-label="Close" onClick={() => setToast(null)} className="opacity-80"><X size={14} /></button>}
         </div>)}
     </div>
   )

@@ -9,6 +9,7 @@ import { pageRows } from '@/lib/db-page'
 import { taskTabOf, isDoneStatus } from '@/lib/task-tabs-rules'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { cleanText } from '@/lib/api-v1-text'
+import { unitLabel } from '@/lib/segments'
 import { weekDays, type WeekCard } from '@/lib/one-page-move-rules'
 
 export const dynamic = 'force-dynamic'
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest) {
       db.from('breezeway_properties').select('home_id,reference_property_id,name').limit(3000),
     ])
     const byL: Record<string, { unit: string; market: string }> = {}
-    for (const u of units) byL[u.listingId] = { unit: u.unit, market: u.market }
+    for (const u of units) byL[u.listingId] = { unit: unitLabel(u.unit, u.building), market: u.market }
     const byHome: Record<string, { lid: string; name: string }> = {}
     for (const p of ((props.data || []) as any[])) byHome[String(p.home_id)] = { lid: str(p.reference_property_id), name: str(p.name) }
     const cards: (WeekCard & { market: string })[] = []
