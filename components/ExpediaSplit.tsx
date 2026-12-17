@@ -154,12 +154,12 @@ function Queue({ d, sel, setSel, open, setOpen, busy, results, onSplit, onBulk, 
                 <td className="px-3 py-2 text-right tabular-nums">{money(r.paid)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{money(r.service)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{p ? money(p.revenueFee) : '—'}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{p ? money(p.cleaning) : '—'}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{p ? <>{money(p.cleaning)}{p.check?.flag ? <span className="ml-1"><Tag tone="amber" title={p.check.flag}>check</Tag></span> : null}</> : '—'}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{p ? money(p.plug) : '—'}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap" onClick={e => e.stopPropagation()}>
                   {res?.ok ? <Tag tone="emerald">Split · verified</Tag>
                     : res ? <Tag tone="rose" title={res.reason || ''}>{res.status === 'stopped' ? 'Stopped' : 'Refused'}</Tag>
-                    : !p ? <Tag tone="amber" title={r.blocked?.reason}>{r.blocked?.code === 'no_fee' ? 'Set cleaning fee' : r.blocked?.code === 'big_plug' ? 'Needs a person' : 'Blocked'}</Tag>
+                    : !p ? <Tag tone="amber" title={r.blocked?.reason}>{r.blocked?.code === 'no_remainder' ? 'Nothing left for cleaning' : r.blocked?.code === 'big_plug' ? 'Needs a person' : 'Blocked'}</Tag>
                     : canEdit ? <button onClick={() => onSplit(r)} disabled={!!busy} className="h-7 px-2.5 rounded-lg bg-ink text-white text-[12px] font-semibold inline-flex items-center gap-1 disabled:opacity-40">{busy === r.id ? <Loader2 size={12} className="animate-spin" /> : <Scissors size={12} />} Split</button>
                     : <Tag tone="emerald">Ready</Tag>}
                 </td>
@@ -175,7 +175,8 @@ function Queue({ d, sel, setSel, open, setOpen, busy, results, onSplit, onBulk, 
                       <div><div className="text-[10.5px] uppercase tracking-wider text-muted mb-1">After</div><Lines lines={p.after} field="after" /></div>
                       <div><div className="text-[10.5px] uppercase tracking-wider text-muted mb-1">Guesty calls, in order</div>
                         <ol className="text-[12px] space-y-0.5">{p.ops.map((o: any, i: number) => <li key={i}><span className="text-muted">{o.step}.</span> {o.label} <span className="text-muted">· POST {o.path.split('/').slice(0, 3).join('/')}</span></li>)}</ol>
-                        <p className="text-[12px] text-muted mt-2">Total after {money(p.expectedTotal)} = paid {money(p.totalPaid)}. Revenue Fee {d.settings?.revenuePct}% × ({money(p.fare)} fare + {money(p.markup)} markup). Fees realized on {day(p.checkIn)}.</p>
+                        <p className="text-[12px] text-muted mt-2">Cleaning fee = Service {money(p.service)} − Revenue Fee {money(p.revenueFee)} = {money(p.cleaning)}. Table {money(p.check?.table)}, Guesty {money(p.check?.guesty)}{p.check?.flag ? <span className="text-amber-800"> · {p.check.flag} (flagged, not blocked)</span> : null}. Lighthouse re-reads the booking and the listing from Guesty when you split.</p>
+                        <p className="text-[12px] text-muted mt-1">Total after {money(p.expectedTotal)} = paid {money(p.totalPaid)}. Revenue Fee {d.settings?.revenuePct}% × ({money(p.fare)} fare + {money(p.markup)} markup). Fees realized on {day(p.checkIn)}.</p>
                       </div>
                     </div>) : null}
                 </td></tr>) : null,
@@ -260,7 +261,7 @@ function Fees({ d, onSaved }: any) {
   const acceptAll = () => { const next = { ...vals }; for (const t of types) if (!next[t.key] && prop[t.key]) next[t.key] = String(prop[t.key].proposed); setVals(next) }
   return (
     <div>
-      <p className="text-[12.5px] text-muted mb-2">The Expedia cleaning fee per building and bedroom count. A booking whose unit type has no fee here is not split (&ldquo;set the Expedia cleaning fee for this unit type&rdquo;). Proposed = the most common fee in Bernadette&rsquo;s newest 20 splits of that type; the listing&rsquo;s Guesty cleaning fee is shown beside it.</p>
+      <p className="text-[12.5px] text-muted mb-2">The cleaning fee on a split is the rest of the Service after the Revenue Fee (Jon, 2026-12-16). This table is only a check: a remainder more than $10 from both the table and the listing&rsquo;s Guesty fee is flagged on the row, never blocked. Proposed = the most common fee in Bernadette&rsquo;s newest 20 splits of that type; the listing&rsquo;s Guesty cleaning fee is shown beside it.</p>
       {d.canEdit ? (
         <div className="flex items-center gap-2 flex-wrap mb-2">
           <button onClick={acceptAll} className="h-8 px-3 rounded-lg border border-line bg-white text-[12.5px] font-semibold">Fill empty ones with the proposal</button>

@@ -9,8 +9,12 @@
 //   1. Only bookings that are already PAID (fully paid, balance 0), from Expedia, with a Service line
 //      above $0 and no Revenue Fee / Cleaning fee line yet.
 //   2. Add "Revenue Fee" = 2% x (Accommodation fare + Markup), realized on the check-in date.
-//   3. Add "Cleaning fee" = the unit type's Expedia cleaning fee (the table in settings), realized on the
-//      check-in date (one date, not spread by night).
+//   3. Add "Cleaning fee", realized on the check-in date (one date, not spread by night). Jon, 2026-12-16: "Start
+//      with the RMV (Revenue Fee), and then the rest should be the cleaning fee": Cleaning fee = Service - Revenue
+//      Fee, from the live booking, so the fee lines net to the Service exactly and only the taxes can need a plug.
+//      The cleaning-fee table and the listing's own Guesty fee are only a check now: a remainder more than $10 from
+//      both is flagged on the row, never blocked. Only a remainder of $0 or less blocks. (On XT4WV the remainder
+//      is 132.90 - 3.63 = 129.27, where Bernadette entered the table's $130; the $0.73 lands on the Tourism Tax.)
 //   4. Set Service to 0 (adjust it by -Service, on the check-in date).
 //   5. Remove the first set of Tourism Tax / Florida State Tax.
 //   6. Put whatever is left over on the second Tourism Tax, so the folio total equals what the guest
@@ -157,8 +161,10 @@ export type SplitInput = {
   building: string
   bedrooms: number | null
   money: any                // the reservation's money: invoiceItems, totalPaid, balanceDue, isFullyPaid, settingsSnapshot
+  /** The listing's own cleaning fee in Guesty (prices.cleaningFee), read live at split time. Shown beside the remainder only. */
+  guestyCleaningFee?: number | null
 }
-export type RefusalCode = 'not_expedia' | 'not_confirmed' | 'not_paid' | 'no_service' | 'already_split' | 'touched' | 'no_fee' | 'tax_setup' | 'no_tt' | 'big_plug' | 'mismatch'
+export type RefusalCode = 'not_expedia' | 'not_confirmed' | 'not_paid' | 'no_service' | 'already_split' | 'touched' | 'no_remainder' | 'tax_setup' | 'no_tt' | 'big_plug' | 'mismatch'
 export type Refusal = { ok: false; code: RefusalCode; reason: string }
 
 /** One Guesty call. `body` is sent as is; a 'tax' op's body is filled in at run time against the live line. */
@@ -172,6 +178,9 @@ export type Plan = {
   ok: true
   id: string; code: string; checkIn: string; unitType: string
   service: number; fare: number; markup: number; revenueFee: number; cleaning: number
+  /** The sanity check on the cleaning fee (the remainder): the table's value, the listing's Guesty fee, and a flag
+   *  when the remainder is more than CHECK_TOL away from both (flagged, never blocked). */
+  check: { table: number | null; guesty: number | null; flag: string | null }
   /** What Guesty will put on its AUTOMATIC tax lines when the fees move, by tax name. */
   autoPredicted: Record<string, number>
   /** What those lines end at after step 5. */
@@ -184,6 +193,17 @@ export type Plan = {
   ops: Op[]
   /** Changes when anything the plan rests on changes: the page sends it back, the server refuses on a mismatch. */
   fingerprint: string
+}
+
+/** Flag (never block) a remainder more than this far from both the table and the listing's Guesty cleaning fee. */
+export const CHECK_TOL = 10
+export function cleaningCheck(remainder: number, table: number | null, guesty: number | null): { table: number | null; guesty: number | null; flag: string | null } {
+  const refs = [table, guesty].filter((x): x is number => x != null && x > 0)
+  const far = (x: number) => Math.abs(remainder - x) > CHECK_TOL + 1e-9
+  const flag = !refs.length ? 'no table or Guesty cleaning fee to compare with'
+    : refs.every(far) ? 'cleaning fee $' + remainder.toFixed(2) + ' is more than $' + CHECK_TOL + ' from ' + [table != null ? 'the table ($' + table.toFixed(2) + ')' : '', guesty != null ? 'Guesty ($' + guesty.toFixed(2) + ')' : ''].filter(Boolean).join(' and ')
+    : null
+  return { table, guesty, flag }
 }
 
 const ADD_PATH = (id: string) => '/invoice-items/reservation/' + id
@@ -225,14 +245,17 @@ export function planSplit(r: SplitInput, s: SplitSettings): Plan | Refusal {
     return no('touched', 'the folio already has automatic tax lines from an earlier change; split it in Guesty')
   if (!/^\d{4}-\d{2}-\d{2}$/.test(r.checkIn)) return no('mismatch', 'no check-in date')
   const unitType = typeKey(r.building, r.bedrooms)
-  const cleaning = s.cleaning[unitType]
-  if (!(cleaning > 0)) return no('no_fee', 'set the Expedia cleaning fee for this unit type (' + typeLabel(unitType) + ')')
 
   const service = svc[0].amount
   const fare = cents(lines.filter(l => !l.isTax && l.normalType === 'AF').reduce((t, l) => t + l.amount, 0))
   const markup = cents(lines.filter(l => !l.isTax && l.normalType === 'MAR').reduce((t, l) => t + l.amount, 0))
   const revenueFee = cents((s.revenuePct / 100) * (fare + markup))
   if (!(revenueFee > 0)) return no('mismatch', 'no accommodation fare to take the Revenue Fee from')
+  // THE REMAINDER (Jon, 2026-12-16: "Start with the RMV (Revenue Fee), and then the rest should be the cleaning fee").
+  // Cleaning fee = Service - Revenue Fee, so the fee lines always net to the Service exactly; only taxes can need a plug.
+  const cleaning = cents(service - revenueFee)
+  if (!(cleaning > 0)) return no('no_remainder', 'the Revenue Fee ($' + revenueFee.toFixed(2) + ') is not less than the Service ($' + service.toFixed(2) + '); nothing is left for the cleaning fee')
+  const check = cleaningCheck(cleaning, s.cleaning[unitType] ?? null, r.guestyCleaningFee ?? null)
 
   // The taxes Guesty will move. Every tax that touches Service, the Revenue Fee or the Cleaning fee must be a
   // plain exclusive percentage, or the arithmetic below is not Guesty's.
@@ -304,9 +327,9 @@ export function planSplit(r: SplitInput, s: SplitSettings): Plan | Refusal {
 
   return {
     ok: true, id: r.id, code: r.code, checkIn: r.checkIn, unitType,
-    service, fare, markup, revenueFee, cleaning, autoPredicted, autoFinal, plug, totalPaid, expectedTotal,
+    service, fare, markup, revenueFee, cleaning, check, autoPredicted, autoFinal, plug, totalPaid, expectedTotal,
     before, after, ops,
-    fingerprint: fp([r.id, r.checkIn, unitType, lines.map(l => [l.title.toLowerCase(), l.normalType, l.secondIdentifier, l.origin, l.amount]), totalPaid, cents(num(m.balanceDue)), s, ops.map(o => [o.kind, o.label])]),
+    fingerprint: fp([r.id, r.checkIn, lines.map(l => [l.title.toLowerCase(), l.normalType, l.secondIdentifier, l.origin, l.amount]), totalPaid, cents(num(m.balanceDue)), s.revenuePct, s.plugMax, s.autoTax, s.taxMethod, ops.map(o => [o.kind, o.label])]),
   }
 }
 
@@ -328,10 +351,14 @@ export function taxBody(op: Extract<Op, { kind: 'tax' }>, reservationId: string,
     return { body: { title: op.tax, normalType: ch.normalType, amount: op.delta, description: 'Expedia fee split', realizationDates: realize }, amount: op.delta, lineId: null }
   }
   const origin = op.target === 'auto' ? 'AUTOMATIC' : 'CHANNEL'
-  const hits = lines.filter(l => l.isTax && l.origin === origin && l.title.toLowerCase() === name)
+  let hits = lines.filter(l => l.isTax && l.origin === origin && l.title.toLowerCase() === name)
+  // Guesty adds an automatic line only when the tax on the moved lines is not $0 (with the remainder rule it can
+  // net to $0). Then the same amount goes on that tax's own channel line: the money per tax is the same.
+  let onChannel = false
+  if (op.target === 'auto' && !hits.length) { hits = lines.filter(l => l.isTax && l.origin === 'CHANNEL' && l.title.toLowerCase() === name); onChannel = true }
   if (hits.length !== 1) return { error: (hits.length ? 'more than one ' : 'no ') + origin.toLowerCase() + ' ' + op.tax + ' line on the folio' }
   const l = hits[0]
-  const amount = op.target === 'auto' ? cents(op.final - l.amount) : op.delta
+  const amount = op.target === 'auto' ? (onChannel ? op.final : cents(op.final - l.amount)) : op.delta
   return {
     body: { reservationId, priceAdjustments: [{ normalType: l.normalType, amount, description: 'Expedia fee split', realizationDates: realize, ...(l.id ? { parentInvoiceItemId: l.id } : {}) }] },
     amount, lineId: l.id || null,
@@ -359,14 +386,19 @@ export function verifyFolio(plan: Plan, money: any): { ok: boolean; problems: st
   const total = folioTotal(ls)
   if (!same(total, plan.totalPaid)) problems.push('folio total is ' + total.toFixed(2) + ', paid ' + plan.totalPaid.toFixed(2))
   if (!same(cents(num(money?.totalPaid)), plan.totalPaid)) problems.push('total paid moved to ' + cents(num(money?.totalPaid)).toFixed(2))
-  // Line by line: same title + type + origin, same amounts (as a multiset, so order does not matter).
+  // Fee lines line by line (same title + type + origin + amount, as a multiset, so order does not matter).
   const key = (l: { title: string; normalType: string; origin: string }) => l.title.toLowerCase() + '|' + l.normalType + '|' + (l.origin || '')
-  // An AUTOMATIC line the plan expects at $0 may simply not be there (Guesty adds one only when a tax moved).
-  const want = plan.after.map(l => ({ k: key(l) + '|' + l.after.toFixed(2), optional: l.origin === 'AUTOMATIC' && same(l.after, 0) }))
-  const got = ls.map(l => key(l) + '|' + l.amount.toFixed(2)).sort()
-  const miss = want.filter(w => { const i = got.indexOf(w.k); if (i < 0) return !w.optional; got.splice(i, 1); return false }).map(w => w.k).sort()
+  const want = plan.after.filter(l => !TAX_TYPES.includes(l.normalType)).map(l => key(l) + '|' + l.after.toFixed(2)).sort()
+  const got = ls.filter(l => !l.isTax).map(l => key(l) + '|' + l.amount.toFixed(2)).sort()
+  const miss = want.filter(w => { const i = got.indexOf(w); if (i < 0) return true; got.splice(i, 1); return false })
   if (miss.length) problems.push('expected but not on the folio: ' + miss.join('; '))
   if (got.length) problems.push('on the folio but not expected: ' + got.join('; '))
+  // Taxes per tax: the money on each tax must be what the plan said (Guesty may hold it on the automatic line or,
+  // when it made none, on the channel line).
+  const perTax = (xs: { title: string; amt: number }[]) => { const m: Record<string, number> = {}; for (const x of xs) m[x.title.toLowerCase()] = cents((m[x.title.toLowerCase()] || 0) + x.amt); return m }
+  const wantTax = perTax(plan.after.filter(l => TAX_TYPES.includes(l.normalType)).map(l => ({ title: l.title, amt: l.after })))
+  const gotTax = perTax(ls.filter(l => l.isTax).map(l => ({ title: l.title, amt: l.amount })))
+  for (const k of Array.from(new Set(Object.keys(wantTax).concat(Object.keys(gotTax))))) if (!same(wantTax[k] || 0, gotTax[k] || 0)) problems.push(k + ' totals ' + (gotTax[k] || 0).toFixed(2) + ', expected ' + (wantTax[k] || 0).toFixed(2))
   return { ok: problems.length === 0, problems, lines: ls }
 }
 
@@ -396,8 +428,17 @@ export function auditSplit(r: AuditInput, s: SplitSettings): AuditRow {
   const unitType = typeKey(r.building, r.bedrooms)
   const table = s.cleaning[unitType]
   const cf = cents(ls.filter(isCleaning).reduce((t, l) => t + l.amount, 0))
-  if (!(table > 0)) issues.push({ kind: 'no_fee', text: 'no Expedia cleaning fee set for ' + typeLabel(unitType) + ' (folio has $' + cf.toFixed(2) + ')' })
-  else if (!same(cf, table)) issues.push({ kind: 'cleaning', text: 'Cleaning fee $' + cf.toFixed(2) + ', table says $' + table.toFixed(2) })
+  // The remainder rule (Jon, 2026-12-16): Cleaning fee = the Service Expedia sent - the Revenue Fee. The Service's
+  // original amount stays on its line as baseAmount after it is set to $0.
+  const raw: any[] = Array.isArray(r.money?.invoiceItems) ? r.money.invoiceItems : []
+  const svcRaw = raw.find(x => isService(lineOf(x)))
+  const orig = svcRaw && Number(svcRaw.baseAmount) > 0 ? cents(Number(svcRaw.baseAmount)) : null
+  if (orig != null) {
+    const want = cents(orig - wantRf)
+    // Splits made before 2026-12-16 used the table's fee instead; that still passes (Bernadette's convention then).
+    if (Math.abs(cf - want) > AUDIT_REV_TOL + 1e-9 && !(table > 0 && same(cf, table))) issues.push({ kind: 'cleaning', text: 'Cleaning fee $' + cf.toFixed(2) + ', remainder is $' + want.toFixed(2) + ' (Service $' + orig.toFixed(2) + ' - Revenue Fee $' + wantRf.toFixed(2) + ')' + (table > 0 ? '; table $' + table.toFixed(2) : '') })
+  } else if (!(table > 0)) issues.push({ kind: 'no_fee', text: 'no Service amount on record and no Expedia cleaning fee set for ' + typeLabel(unitType) + ' (folio has $' + cf.toFixed(2) + ')' })
+  else if (!same(cf, table)) issues.push({ kind: 'cleaning', text: 'Cleaning fee $' + cf.toFixed(2) + ', table says $' + table.toFixed(2) + ' (no Service amount on record)' })
   const bal = cents(num(r.money?.balanceDue))
   const paid = cents(num(r.money?.totalPaid))
   if (!same(bal, 0)) issues.push(paid <= 0 ? { kind: 'unpaid', text: 'nothing paid yet (balance $' + bal.toFixed(2) + ')' } : { kind: 'balance', text: 'balance due $' + bal.toFixed(2) + ' (paid $' + paid.toFixed(2) + ')' })

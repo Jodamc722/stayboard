@@ -79,7 +79,7 @@ async function readRows(o: { from?: string; to?: string; split?: boolean } = {})
     const l = lm.get(str(r.listing_id))
     out.push({
       id: str(r.id), code: str(r.confirmation_code), source: str(r.source), status: str(r.status), checkIn: str(r.check_in).slice(0, 10),
-      building: l?.building || 'Unassigned', bedrooms: l?.bedrooms ?? null, unit: l?.unit || '', guest: str(r.guest_name), listingId: str(r.listing_id),
+      building: l?.building || 'Unassigned', bedrooms: l?.bedrooms ?? null, unit: l?.unit || '', guest: str(r.guest_name), listingId: str(r.listing_id), guestyCleaningFee: l?.fee ?? null,
       money: r.money || {}, splitBy: splitByOf(items),
     })
   }
@@ -168,7 +168,7 @@ export type LogEntry = {
   at: string; by: string; reservationId: string; code: string
   status: 'done' | 'refused' | 'stopped'
   reason: string | null
-  plan: { revenueFee: number; cleaning: number; service: number; plug: number; totalPaid: number } | null
+  plan: { revenueFee: number; cleaning: number; service: number; plug: number; totalPaid: number; check?: Plan['check'] } | null
   before: ReturnType<typeof lineView> | null
   after: ReturnType<typeof lineView> | null
   balanceAfter: number | null
@@ -194,6 +194,16 @@ async function readLive(id: string, building: string, bedrooms: number | null): 
   if (!r || !str(r._id || r.id)) throw new Error('Guesty did not return the booking')
   const checkIn = str(r.checkInDateLocalized) || str(r.checkIn).slice(0, 10)
   return { id, code: str(r.confirmationCode), source: str(r.source), status: str(r.status), checkIn, building, bedrooms, money: r.money || {}, raw: r }
+}
+
+/** The listing's cleaning fee as Guesty has it now (Jon, 2026-12-16: "pull the data from Guesty each time"). Null when unread. */
+async function liveListingFee(listingId: string): Promise<number | null> {
+  if (!listingId) return null
+  try {
+    const l: any = await guestyGet('/listings/' + encodeURIComponent(listingId) + '?fields=' + encodeURIComponent('prices'))
+    const n = Number(l?.prices?.cleaningFee)
+    return Number.isFinite(n) ? n : null
+  } catch { return null }
 }
 
 export type SplitResult = { ok: boolean; status: LogEntry['status']; reason: string | null; entry: LogEntry; folio?: { lines: ReturnType<typeof lineView>; balanceDue: number; totalPaid: number; total: number } }
@@ -230,12 +240,12 @@ export async function runSplit(id: string, fingerprint: string, by: string): Pro
   const settings = await getSplitSettings()
 
   let live: SplitInput & { raw: any }
-  try { live = await readLive(id, l?.building || 'Unassigned', l?.bedrooms ?? null) } catch (e: any) { return finish('refused', 'could not read the booking from Guesty: ' + str(e?.message).slice(0, 200)) }
+  try { live = await readLive(id, l?.building || 'Unassigned', l?.bedrooms ?? null); live.guestyCleaningFee = await liveListingFee(str(live.raw?.listingId) || str((mr || [])[0]?.listing_id)) } catch (e: any) { return finish('refused', 'could not read the booking from Guesty: ' + str(e?.message).slice(0, 200)) }
   entry.code = live.code
   entry.before = lineView((live.money.invoiceItems || []).map(lineOf))
   const plan = planSplit(live, settings)
   if (!plan.ok) return finish('refused', plan.reason)
-  entry.plan = { revenueFee: plan.revenueFee, cleaning: plan.cleaning, service: plan.service, plug: plan.plug, totalPaid: plan.totalPaid }
+  entry.plan = { revenueFee: plan.revenueFee, cleaning: plan.cleaning, service: plan.service, plug: plan.plug, totalPaid: plan.totalPaid, check: plan.check }
   if (plan.fingerprint !== fingerprint) return finish('refused', 'the booking changed in Guesty since the page was loaded; reload and look again')
 
   // Read-only: what Guesty offers to adjust on this booking, kept on the log so the shape is on record.
