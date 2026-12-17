@@ -70,8 +70,11 @@ export type GlPatch = { isListed?: boolean; bedrooms?: number; bathrooms?: numbe
 export function glPutBody(p: GlPatch, l: any): Record<string, unknown> {
   const { minNights, ...rest } = p
   if (minNights === undefined) return rest
+  // Every other key Guesty holds in terms is carried over (Vic 12-17); maxNights only while it is not below the new min.
+  const cur = l?.terms && typeof l.terms === 'object' && !Array.isArray(l.terms) ? l.terms : {}
+  const { maxNights: _m, minNights: _n, ...other } = cur as Record<string, unknown>
   const maxNights = Number(l?.terms?.maxNights)
-  return { ...rest, terms: { minNights, ...(Number.isInteger(maxNights) && maxNights >= minNights ? { maxNights } : {}) } }
+  return { ...rest, terms: { ...other, minNights, ...(Number.isInteger(maxNights) && maxNights >= minNights ? { maxNights } : {}) } }
 }
 /** Only minNights in the patch: allowed on a live (non-onboarding) listing. */
 export const glMinNightsOnly = (p: GlPatch) => p.minNights !== undefined && Object.keys(p).length === 1
