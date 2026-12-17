@@ -11,6 +11,7 @@ import 'server-only'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes, cutWords, dropRepeats, dropMasked } from './field-recap'
 import { BRAND as B, BRAND_FONT, HEAD } from '@/lib/email-brand'
+import { unitLabel } from '@/lib/segments'
 
 export const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app'
 
@@ -219,7 +220,8 @@ export function crewNote(note: string): string {
 export const isOfficeLike = (n: string) => /customer care|support team|\bccs\b|front desk|office/i.test(String(n || ''))
 
 export function unitShort(u: string): string {
-  const n = String(u || '').replace(/\s+-\s*|\s*-\s+/g, ' - ').replace(/\s+/g, ' ').trim()
+  // Building first in every brief (Jon, 2026-12-17): "906/3" reads "Pompano 906 · 3".
+  const n = unitLabel(String(u || '')).replace(/\s+-\s*|\s*-\s+/g, ' - ').replace(/\s+/g, ' ').trim()
   if (n.length <= 26) return n
   const parts = n.split(' - ')
   if (parts.length >= 3) return parts[0] + ' ' + parts[1] + ' · ' + parts.slice(2).join(' ').slice(0, 10)

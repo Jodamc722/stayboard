@@ -132,6 +132,50 @@ export function buildingOf(building?: string | null, name?: string | null): stri
   return null
 }
 
+// ── UNIT LABELS: BUILDING FIRST ─────────────────────────────────────────────
+// Jon, 2026-12-17: "label our properties with the building name first, so Arya 906". Every page
+// that names a unit uses unitLabel(), so nothing prints a bare number that could be a unit of
+// another building (the 906 building in Pompano vs Arya unit 906). Number-named buildings get a
+// place word so they cannot be read as a unit: "Pompano 906 · 3 - Studio".
+const DISPLAY: Record<string, string> = {
+  '906': 'Pompano 906', '3316': 'Pompano 3316', '1587': 'Pompano 1587',
+  '7071 SW': 'Plantation 7071', '2023 Miami Rd': 'Miami Rd 2023',
+}
+/** The building as people should read it on a label ("Pompano 906", "Arya"), or null. */
+export function buildingDisplay(building?: string | null, name?: string | null): string | null {
+  const d = defFor(building, name)
+  return d ? (DISPLAY[d.label] || d.label) : null
+}
+/**
+ * "Arya 906/1 - Studio" stays as is; "906/3 - Studio" becomes "Pompano 906 · 3 - Studio";
+ * "101/1 Lucerne - STU" becomes "Lucerne 101/1 - STU"; "17WEST - 401 - 3BR" becomes "17WEST 401 - 3BR".
+ * A unit we cannot place keeps its own name. Never doubles the building.
+ */
+export function unitLabel(name?: string | null, building?: string | null): string {
+  const raw = String(name ?? '').replace(/\s+/g, ' ').trim()
+  if (!raw) return raw
+  const d = defFor(building, raw)
+  if (!d) return raw
+  const disp = DISPLAY[d.label] || d.label
+  // Find the building's own words in the name (same normalising as hay(), so indexes line up).
+  const low = raw.toLowerCase().replace(/[_/,]/g, ' ')
+  const re = new RegExp(d.re.source, 'g')
+  const m = re.exec(low)
+  let rest = raw, dashed = false
+  if (m) {
+    const at = m.index, end = at + m[0].length
+    const lead = raw.slice(0, at).replace(/^the\s+/i, '')
+    const joined = (lead + ' ' + raw.slice(end))
+    dashed = /^[\s/·]*-/.test(joined)
+    rest = joined.replace(/^[\s\-/·]+/, '').replace(/\s+-\s*$/, '').replace(/\s+/g, ' ').trim()
+  }
+  if (!rest) return disp
+  // "1587 - 3BR": the size keeps its dash. A unit number after a number-named building gets a dot.
+  const size = /^(\d+\s*(br|bd|b\b|ba)|studio|stu\b|suite|full\b)/i.test(rest)
+  const sep = dashed && size ? ' - ' : (/\d$/.test(disp) && /^\d/.test(rest) ? ' · ' : ' ')
+  return disp + sep + rest
+}
+
 export function isLux(building?: string | null, name?: string | null): boolean {
   return !!defFor(building, name)?.lux
 }

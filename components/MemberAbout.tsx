@@ -13,8 +13,11 @@ import { useRef, useState, type ReactNode } from 'react'
 import { Camera, Loader2, Check, Cake, Sparkles, ChevronRight, Trophy } from 'lucide-react'
 import type { Profile, Lang, Act } from '@/components/MemberProfile'
 
-const serif: React.CSSProperties = { fontFamily: "'Playfair Display','Iowan Old Style','Palatino Linotype',Georgia,ui-serif,serif", letterSpacing: '-0.01em' }
-const H = ({ children }: { children: ReactNode }) => <h2 className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 mb-2 mt-5 px-1">{children}</h2>
+// STAY BRAND (Jon 12-17): titles in the display face (Julius Sans One in the Stay theme), one weight only, never
+// faux-bold; numbers stay in Montserrat (see `figure`).
+const serif: React.CSSProperties = { fontFamily: "var(--font-display, 'Julius Sans One'), 'Montserrat', sans-serif", fontWeight: 400, letterSpacing: '0.01em' }
+const figure: React.CSSProperties = { fontFamily: "'Montserrat', system-ui, sans-serif", fontVariantNumeric: 'tabular-nums lining-nums', letterSpacing: '-0.01em' }
+const H = ({ children }: { children: ReactNode }) => <h2 className="text-[11px] font-bold uppercase tracking-wider text-muted mb-2 mt-5 px-1">{children}</h2>
 const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase()
 const MONTHS = { en: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], es: ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'] }
 const SHIRTS = ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL']
@@ -34,20 +37,20 @@ export function BirthdayPicker({ value, onChange, lang }: { value: string; onCha
   const dayOn = m0 && month === Number(m0[1]) ? Number(m0[2]) : null
   const es = lang === 'es'
   return (
-    <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-2.5">
+    <div className="rounded-2xl border border-line bg-app p-2.5">
       <div className="flex items-center justify-between px-1 mb-2">
-        <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-neutral-900"><Cake size={15} className="text-amber-600" />{value ? birthdayLong(value, lang) : (es ? 'Elige el mes y el día' : 'Pick the month, then the day')}</span>
-        {value ? <button type="button" onClick={() => { onChange(''); setMonth(null) }} className="text-[12px] font-semibold text-neutral-500 underline underline-offset-2">{es ? 'Borrar' : 'Clear'}</button> : null}
+        <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-ink"><Cake size={15} className="text-brand-500" />{value ? birthdayLong(value, lang) : (es ? 'Elige el mes y el día' : 'Pick the month, then the day')}</span>
+        {value ? <button type="button" onClick={() => { onChange(''); setMonth(null) }} className="text-[12px] font-semibold text-muted underline underline-offset-2">{es ? 'Borrar' : 'Clear'}</button> : null}
       </div>
       <div className="grid grid-cols-4 gap-1.5">
         {MONTHS[lang].map((mm, i) => (
-          <button key={mm} type="button" onClick={() => setMonth(i + 1)} className={`rounded-xl py-2 text-[13px] font-semibold border ${month === i + 1 ? 'bg-neutral-900 border-neutral-900 text-white' : 'bg-white border-neutral-200 text-neutral-700'}`}>{mm}</button>
+          <button key={mm} type="button" onClick={() => setMonth(i + 1)} className={`rounded-xl py-2 text-[13px] font-semibold border ${month === i + 1 ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-line text-ink/80'}`}>{mm}</button>
         ))}
       </div>
       {month ? (
         <div className="grid grid-cols-7 gap-1.5 mt-2.5">
           {Array.from({ length: DAYS_IN[month - 1] }, (_, i) => i + 1).map(d => (
-            <button key={d} type="button" onClick={() => onChange(`${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`)} className={`aspect-square rounded-full text-[14px] font-semibold tabular-nums ${dayOn === d ? 'bg-amber-500 text-white' : 'bg-white border border-neutral-200 text-neutral-800'}`}>{d}</button>
+            <button key={d} type="button" onClick={() => onChange(`${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`)} className={`aspect-square rounded-full text-[14px] font-semibold tabular-nums ${dayOn === d ? 'bg-brand-600 text-white' : 'bg-white border border-line text-ink'}`}>{d}</button>
           ))}
         </div>
       ) : null}
@@ -59,9 +62,9 @@ export function Avatar({ url, name, size = 44, dark = false }: { url: string | n
   const [broken, setBroken] = useState(false)
   if (url && !broken) {
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={url} alt={name} onError={() => setBroken(true)} className="rounded-full object-cover shrink-0 bg-neutral-200" style={{ width: size, height: size }} />
+    return <img src={url} alt={name} onError={() => setBroken(true)} className="rounded-full object-cover shrink-0 bg-brand-100" style={{ width: size, height: size }} />
   }
-  return <span className={`rounded-full inline-flex items-center justify-center shrink-0 font-semibold ${dark ? 'bg-neutral-900 text-white' : 'bg-neutral-200 text-neutral-700'}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.36), ...serif }}>{initials(name)}</span>
+  return <span className={`rounded-full inline-flex items-center justify-center shrink-0 font-semibold ${dark ? 'bg-brand-600 text-white' : 'bg-brand-100 text-ink/80'}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.36), ...serif }}>{initials(name)}</span>
 }
 
 /** Square-crop the middle of the picture and shrink it to 640 px, as a JPEG. Runs on the phone. */
@@ -99,7 +102,7 @@ export function PhotoButton({ data, lang, act, onChanged, size = 76 }: { data: P
     <span className="inline-flex flex-col items-center gap-1">
       <button type="button" onClick={() => input.current?.click()} disabled={busy} className="relative rounded-full" aria-label={lang === 'es' ? 'Cambiar foto' : 'Change photo'}>
         <Avatar url={url} name={data.person.name} size={size} />
-        <span className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded-full bg-neutral-900 text-white border-2 border-white inline-flex items-center justify-center">{busy ? <Loader2 size={13} className="animate-spin" /> : <Camera size={13} />}</span>
+        <span className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded-full bg-brand-600 text-white border-2 border-white inline-flex items-center justify-center">{busy ? <Loader2 size={13} className="animate-spin" /> : <Camera size={13} />}</span>
       </button>
       <input ref={input} type="file" accept="image/*" className="hidden" onChange={e => pick(e.target.files?.[0])} />
       {err ? <span className="text-[11.5px] text-rose-600 max-w-[12rem] text-center">{err}</span> : null}
@@ -141,17 +144,17 @@ export function AboutForm({ data, lang, mode, act, onChanged }: { data: Profile;
       setMsg({ ok: true, text: es ? 'Guardado. ¡Gracias!' : 'Saved. Thank you!' }); onChanged()
     } catch (e: any) { setMsg({ ok: false, text: e?.message || String(e) }) } finally { setBusy(false) }
   }
-  const label = 'block text-[12.5px] font-semibold text-neutral-700 mb-1.5'
-  const field = 'w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-[16px] text-neutral-900 placeholder:text-neutral-400'
+  const label = 'block text-[12.5px] font-semibold text-ink/80 mb-1.5'
+  const field = 'w-full rounded-xl border border-ink/20 bg-white px-3.5 py-2.5 text-[16px] text-ink placeholder:text-muted/70'
   return (
     <>
       <H>{es ? 'Sobre mí' : mode === 'manager' ? 'About them' : 'About me'}</H>
-      <div className="rounded-3xl bg-white border border-neutral-200 px-4 py-5">
+      <div className="rounded-3xl bg-white border border-line px-4 py-5">
         <div className="flex items-center gap-4">
           <PhotoButton data={data} lang={lang} act={act} onChanged={onChanged} />
           <div className="min-w-0">
-            <div className="text-[19px] font-semibold text-neutral-900 leading-tight" style={serif}>{es ? 'Cuéntanos de ti' : mode === 'manager' ? data.person.name : 'Tell us about you'}</div>
-            <p className="text-[12.5px] text-neutral-500 mt-1 leading-snug">{es ? 'Dos minutos. Así sabemos cómo celebrarte. Toca la cámara para poner tu foto.' : mode === 'manager' ? 'Fill this in for them, or they can from their own portal. Tap the camera to add a photo.' : 'Two minutes. It is how we know what to bring you and when to celebrate you. Tap the camera to add your photo.'}</p>
+            <div className="text-[19px] font-semibold text-ink leading-tight" style={serif}>{es ? 'Cuéntanos de ti' : mode === 'manager' ? data.person.name : 'Tell us about you'}</div>
+            <p className="text-[12.5px] text-muted mt-1 leading-snug">{es ? 'Dos minutos. Así sabemos cómo celebrarte. Toca la cámara para poner tu foto.' : mode === 'manager' ? 'Fill this in for them, or they can from their own portal. Tap the camera to add a photo.' : 'Two minutes. It is how we know what to bring you and when to celebrate you. Tap the camera to add your photo.'}</p>
           </div>
         </div>
 
@@ -163,7 +166,7 @@ export function AboutForm({ data, lang, mode, act, onChanged }: { data: Profile;
           <div>
             <span className={label}>{es ? '¿Cuándo empezaste con Stay?' : mode === 'manager' ? 'Hire date' : 'When did you start with Stay?'}</span>
             {hiredLocked
-              ? <p className="text-[14.5px] text-neutral-800">{new Date(hired + 'T12:00:00').toLocaleDateString(es ? 'es-US' : 'en-US', { month: 'long', day: 'numeric', year: 'numeric' })} <span className="text-neutral-500 text-[12.5px]">· {es ? 'si no es correcto, dile a tu supervisor' : 'tell your supervisor if this is wrong'}</span></p>
+              ? <p className="text-[14.5px] text-ink">{new Date(hired + 'T12:00:00').toLocaleDateString(es ? 'es-US' : 'en-US', { month: 'long', day: 'numeric', year: 'numeric' })} <span className="text-muted text-[12.5px]">· {es ? 'si no es correcto, dile a tu supervisor' : 'tell your supervisor if this is wrong'}</span></p>
               : <input type="date" value={hired} max={data.today} onChange={e => { setHired(e.target.value); setMsg(null) }} className={field} />}
           </div>
           {Q.map(q => (
@@ -174,10 +177,10 @@ export function AboutForm({ data, lang, mode, act, onChanged }: { data: Profile;
           ))}
           <div>
             <span className={label}>{es ? 'Talla de camiseta' : 'T-shirt size'}</span>
-            <div className="flex gap-1.5 flex-wrap">{SHIRTS.map(sz => <button key={sz} type="button" onClick={() => set('shirt', ans.shirt === sz ? '' : sz)} className={`rounded-lg px-3.5 py-2 text-[13px] font-semibold border ${ans.shirt === sz ? 'bg-neutral-900 border-neutral-900 text-white' : 'bg-white border-neutral-200 text-neutral-600'}`}>{sz}</button>)}</div>
+            <div className="flex gap-1.5 flex-wrap">{SHIRTS.map(sz => <button key={sz} type="button" onClick={() => set('shirt', ans.shirt === sz ? '' : sz)} className={`rounded-lg px-3.5 py-2 text-[13px] font-semibold border ${ans.shirt === sz ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-line text-ink/70'}`}>{sz}</button>)}</div>
           </div>
         </div>
-        <button type="button" onClick={save} disabled={busy} className="mt-5 w-full rounded-2xl bg-neutral-900 text-white py-3.5 text-[15px] font-semibold disabled:opacity-40 inline-flex items-center justify-center gap-2">{busy ? <Loader2 size={15} className="animate-spin" /> : <Check size={16} />} {es ? 'Guardar' : 'Save'}</button>
+        <button type="button" onClick={save} disabled={busy} className="mt-5 w-full rounded-2xl bg-brand-600 text-white py-3.5 text-[15px] font-semibold disabled:opacity-40 inline-flex items-center justify-center gap-2">{busy ? <Loader2 size={15} className="animate-spin" /> : <Check size={16} />} {es ? 'Guardar' : 'Save'}</button>
         {msg ? <p className={`text-[13px] mt-2 text-center ${msg.ok ? 'text-emerald-700' : 'text-rose-600'}`}>{msg.text}</p> : null}
       </div>
     </>
@@ -191,10 +194,10 @@ export function AboutPrompt({ data, lang, onGo }: { data: Profile; lang: Lang; o
   if (answered(data) >= 4) return null
   const es = lang === 'es'
   return (
-    <button type="button" onClick={onGo} className="mt-3 w-full text-left rounded-2xl bg-white border border-neutral-200 px-4 py-3.5 flex items-center gap-3">
-      <span className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 inline-flex items-center justify-center shrink-0"><Sparkles size={18} /></span>
-      <span className="flex-1 min-w-0"><span className="block text-[15px] font-semibold text-neutral-900">{es ? 'Cuéntanos de ti' : 'Tell us about you'}</span><span className="block text-[12.5px] text-neutral-500 leading-snug">{es ? 'Tu foto, tu cumpleaños, tu snack favorito. Dos minutos.' : 'Your photo, your birthday, your favorite snack. Two minutes.'}</span></span>
-      <ChevronRight size={18} className="text-neutral-300 shrink-0" />
+    <button type="button" onClick={onGo} className="mt-3 w-full text-left rounded-2xl bg-white border border-line px-4 py-3.5 flex items-center gap-3">
+      <span className="w-10 h-10 rounded-full bg-brand-50 text-brand-600 inline-flex items-center justify-center shrink-0"><Sparkles size={18} /></span>
+      <span className="flex-1 min-w-0"><span className="block text-[15px] font-semibold text-ink">{es ? 'Cuéntanos de ti' : 'Tell us about you'}</span><span className="block text-[12.5px] text-muted leading-snug">{es ? 'Tu foto, tu cumpleaños, tu snack favorito. Dos minutos.' : 'Your photo, your birthday, your favorite snack. Two minutes.'}</span></span>
+      <ChevronRight size={18} className="text-muted/50 shrink-0" />
     </button>
   )
 }
@@ -207,13 +210,13 @@ export function AboutTags({ data, lang, onGo }: { data: Profile; lang: Lang; onG
   if (a.snack) tags.push(['Snack', a.snack]); if (a.drink) tags.push(['Drink', a.drink]); if (a.candy) tags.push(['Sweet', a.candy]); if (a.food) tags.push(['Food', a.food])
   if (a.shirt) tags.push(['Shirt', a.shirt]); if (a.recognize) tags.push(['Thank them with', a.recognize]); if (a.hobbies) tags.push(['Outside work', a.hobbies]); if (a.funFact) tags.push(['Good to know', a.funFact])
   return (
-    <div className="mt-3 rounded-2xl bg-white border border-neutral-200 px-4 py-3.5 flex items-start gap-3.5">
+    <div className="mt-3 rounded-2xl bg-white border border-line px-4 py-3.5 flex items-start gap-3.5">
       <Avatar url={data.portal.about?.photoUrl} name={data.person.name} size={56} dark />
       <div className="min-w-0 flex-1">
-        <div className="text-[17px] font-semibold text-neutral-900 leading-tight" style={serif}>{a.nickname ? `${data.person.name} · “${a.nickname}”` : data.person.name}</div>
-        {tags.length ? <div className="flex gap-1.5 flex-wrap mt-2">{tags.map(([k, v]) => <span key={k} className="rounded-full bg-neutral-100 text-neutral-800 text-[12px] px-2.5 py-1 max-w-full"><b className="font-semibold text-neutral-500">{k}</b> {v}</span>)}</div>
-          : <p className="text-[12.5px] text-neutral-500 mt-1">They have not answered the “about me” questions yet.</p>}
-        <button type="button" onClick={onGo} className="mt-2 text-[12.5px] font-semibold text-neutral-900 underline underline-offset-2">{tags.length ? 'Edit' : 'Fill it in for them'}</button>
+        <div className="text-[17px] font-semibold text-ink leading-tight">{a.nickname ? `${data.person.name} · “${a.nickname}”` : data.person.name}</div>
+        {tags.length ? <div className="flex gap-1.5 flex-wrap mt-2">{tags.map(([k, v]) => <span key={k} className="rounded-full bg-brand-50 text-ink text-[12px] px-2.5 py-1 max-w-full"><b className="font-semibold text-muted">{k}</b> {v}</span>)}</div>
+          : <p className="text-[12.5px] text-muted mt-1">They have not answered the “about me” questions yet.</p>}
+        <button type="button" onClick={onGo} className="mt-2 text-[12.5px] font-semibold text-ink underline underline-offset-2">{tags.length ? 'Edit' : 'Fill it in for them'}</button>
       </div>
     </div>
   )
@@ -239,14 +242,14 @@ export function StoryCard({ data, lang, mode }: { data: Profile; lang: Lang; mod
   const next = MILESTONES.find(m => m > total) || null
   const prev = next ? (MILESTONES[MILESTONES.indexOf(next) - 1] || 0) : 0
   const unit = cleaner ? (es ? 'limpiezas' : 'cleans') : (es ? 'tareas' : 'tasks')
-  const Big = ({ v, l }: { v: string; l: string }) => <div><div className="text-[30px] leading-none font-semibold tabular-nums" style={serif}>{v}</div><div className="text-[11.5px] text-white/60 mt-1.5 leading-snug">{l}</div></div>
-  const Small = ({ v, l }: { v: string; l: string }) => <div className="rounded-xl bg-neutral-50 border border-neutral-100 px-3 py-2.5"><div className="text-[19px] font-semibold tabular-nums text-neutral-900 leading-none" style={serif}>{v}</div><div className="text-[11px] text-neutral-500 mt-1 leading-snug">{l}</div></div>
+  const Big = ({ v, l }: { v: string; l: string }) => <div><div className="text-[30px] leading-none font-semibold tabular-nums" style={figure}>{v}</div><div className="text-[11.5px] text-white/60 mt-1.5 leading-snug">{l}</div></div>
+  const Small = ({ v, l }: { v: string; l: string }) => <div className="rounded-xl bg-app border border-line/70 px-3 py-2.5"><div className="text-[19px] font-semibold tabular-nums text-ink leading-none" style={figure}>{v}</div><div className="text-[11px] text-muted mt-1 leading-snug">{l}</div></div>
   const share = st && co && co.cleans && cleaner && st.cleansYear ? st.cleansYear / co.cleans : null
   return (
     <>
       <H>{mode === 'manager' ? 'Their story at Stay' : es ? 'Tu historia en Stay' : 'Your story at Stay'}</H>
       {st && (st.tasksAll > 0 || st.since) ? (
-        <div className="rounded-3xl bg-neutral-900 text-white px-5 py-5 overflow-hidden relative">
+        <div className="rounded-3xl bg-brand-600 text-white px-5 py-5 overflow-hidden relative">
           <div className="absolute -right-8 -top-8 w-36 h-36 rounded-full bg-white/5" /><div className="absolute -right-2 top-16 w-20 h-20 rounded-full bg-white/5" />
           {st.since ? <div className="relative text-[10.5px] font-bold uppercase tracking-[0.16em] text-white/50">{es ? 'Con nosotros desde' : 'With us since'} {new Date(st.since + 'T12:00:00').toLocaleDateString(es ? 'es-US' : 'en-US', { month: 'long', year: 'numeric' })} · {tenure(st.since, data.today, lang)}{!st.sinceIsHire && mode === 'manager' ? ' · first Breezeway task' : ''}</div> : null}
           <div className="relative grid grid-cols-3 gap-3 mt-4">
@@ -256,22 +259,22 @@ export function StoryCard({ data, lang, mode }: { data: Profile; lang: Lang; mod
           </div>
           {next && total > 0 ? (
             <div className="relative mt-5">
-              <div className="flex items-center gap-2 text-[12.5px] text-white/80"><Trophy size={14} className="text-amber-300" /><span><b className="text-white">{num(next - total)}</b> {es ? `${unit} más para llegar a` : `more ${unit} to reach`} <b className="text-white">{num(next)}</b></span></div>
-              <div className="h-1.5 rounded-full bg-white/15 mt-2 overflow-hidden"><div className="h-full rounded-full bg-amber-300" style={{ width: `${Math.max(4, Math.min(100, (total - prev) / (next - prev) * 100))}%` }} /></div>
+              <div className="flex items-center gap-2 text-[12.5px] text-white/80"><Trophy size={14} className="text-white" /><span><b className="text-white">{num(next - total)}</b> {es ? `${unit} más para llegar a` : `more ${unit} to reach`} <b className="text-white">{num(next)}</b></span></div>
+              <div className="h-1.5 rounded-full bg-white/15 mt-2 overflow-hidden"><div className="h-full rounded-full bg-white" style={{ width: `${Math.max(4, Math.min(100, (total - prev) / (next - prev) * 100))}%` }} /></div>
             </div>
           ) : null}
         </div>
       ) : null}
       {co ? (
-        <div className="mt-2 rounded-3xl bg-white border border-neutral-200 px-4 py-4">
-          <div className="text-[10.5px] font-bold uppercase tracking-[0.16em] text-neutral-500">{es ? `Nuestro equipo en ${co.year}` : `Our team in ${co.year}`}</div>
+        <div className="mt-2 rounded-3xl bg-white border border-line px-4 py-4">
+          <div className="text-[10.5px] font-bold uppercase tracking-[0.16em] text-muted">{es ? `Nuestro equipo en ${co.year}` : `Our team in ${co.year}`}</div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2.5">
             {co.stays != null ? <Small v={num(co.stays)} l={es ? 'estadías de huéspedes' : 'guest stays'} /> : null}
             {co.nights != null ? <Small v={num(co.nights)} l={es ? 'noches hospedadas' : 'nights hosted'} /> : null}
             {co.cleans != null ? <Small v={num(co.cleans)} l={es ? 'limpiezas de salida' : 'departure cleans'} /> : null}
             {co.reviews != null ? <Small v={num(co.reviews)} l={es ? 'reseñas de huéspedes' : 'guest reviews'} /> : null}
           </div>
-          {share != null && share >= 0.005 ? <p className="text-[13px] text-neutral-700 mt-3 leading-snug">{mode === 'manager' ? `${data.person.name.split(' ')[0]} did` : es ? 'Tú hiciste' : 'You did'} <b>{num(st!.cleansYear)}</b> {es ? 'de esas limpiezas' : 'of those cleans'}: <b>{(share * 100).toFixed(share < 0.1 ? 1 : 0)}%</b> {es ? 'de todo el año.' : 'of the whole year.'}</p> : null}
+          {share != null && share >= 0.005 ? <p className="text-[13px] text-ink/80 mt-3 leading-snug">{mode === 'manager' ? `${data.person.name.split(' ')[0]} did` : es ? 'Tú hiciste' : 'You did'} <b>{num(st!.cleansYear)}</b> {es ? 'de esas limpiezas' : 'of those cleans'}: <b>{(share * 100).toFixed(share < 0.1 ? 1 : 0)}%</b> {es ? 'de todo el año.' : 'of the whole year.'}</p> : null}
         </div>
       ) : null}
     </>
@@ -283,5 +286,5 @@ export function BirthdayLine({ data, lang }: { data: Profile; lang: Lang }) {
   const b = data.portal.details.birthday
   if (!b || b.slice(0, 2) !== data.today.slice(5, 7)) return null
   const today = b === data.today.slice(5)
-  return <div className="mt-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 text-[14px] flex items-center gap-2.5"><Cake size={18} className="shrink-0" /><span>{today ? (lang === 'es' ? '¡Feliz cumpleaños de parte de todo el equipo!' : 'Happy birthday from the whole team!') : (lang === 'es' ? `Tu cumpleaños es este mes: ${birthdayText(b, lang)}.` : `Your birthday is this month: ${birthdayText(b, lang)}.`)}</span></div>
+  return <div className="mt-3 rounded-2xl bg-[#F3EADB] border border-line text-brand-600 px-4 py-3 text-[14px] flex items-center gap-2.5"><Cake size={18} className="shrink-0" /><span>{today ? (lang === 'es' ? '¡Feliz cumpleaños de parte de todo el equipo!' : 'Happy birthday from the whole team!') : (lang === 'es' ? `Tu cumpleaños es este mes: ${birthdayText(b, lang)}.` : `Your birthday is this month: ${birthdayText(b, lang)}.`)}</span></div>
 }

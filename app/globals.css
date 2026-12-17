@@ -625,3 +625,10 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 /* Mia 12-17: the page name in the top strip is the page title on pages without an h1: Julius, navy, 22px. */
 :root:not([data-theme]) [data-business="vr"] .lh-crumb { font-family: var(--font-display); font-weight: 400; font-size: 22px; letter-spacing: 0.06em; color: rgb(10 23 95); }
 :root:not([data-theme]) .lh-eve-dot { display: none; }
+
+/* THE LIGHTHOUSE MARK, recoloured to Stay (Jon 12-17): sand lamp, never gold. On light surfaces the sand lamp gets a
+   thin navy ring so it reads; in the navy rail the tower is white (rail ink) and the lamp plain sand.
+   Paper and Legacy keep their brass lamp. */
+.lh-mark-lamp { fill: #F3EADB; stroke: #0A175F; stroke-width: 0.9px; }
+.lh-rail .lh-mark-lamp { stroke: none; }
+:root[data-theme="paper"] .lh-mark-lamp, :root[data-theme="legacy"] .lh-mark-lamp { fill: rgb(var(--c-brand-500)); stroke: none; }

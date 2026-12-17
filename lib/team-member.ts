@@ -81,7 +81,7 @@ const ymdET = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: '
 const addDays = (ymd: string, n: number) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 const sunOf = (ymd: string) => { const d = new Date(ymd + 'T12:00:00Z'); return addDays(ymd, -d.getUTCDay()) }
 export const isMissing = (e: any) => /does not exist|schema cache|could not find the (table|column)|42P01|42703|PGRST20[45]/i.test(str(e?.message || e))
-const siteOrigin = () => (process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/$/, '')
+export const siteOrigin = () => (process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/$/, '')
 export const pageUrl = (code: string) => siteOrigin() + '/learn/' + code
 
 function normQuestions(raw: any): QuizQuestion[] {
@@ -753,7 +753,7 @@ const first = (n: string) => escHtml(str(n).split(' ')[0] || n)
 // the owner emails go: from a connected Google mailbox first, Resend only if that fails. When both
 // fail the reason for each is kept, so the person on Training → People can see why.
 const TEAM_SENDER = 'jon@stay-hospitality.com'
-async function teamMail(to: string[], subject: string, html: string): Promise<{ ok: boolean; error?: string }> {
+export async function teamMail(to: string[], subject: string, html: string): Promise<{ ok: boolean; error?: string }> {
   let gmail = ''
   try {
     const g: { ok: boolean; error?: string } = await sendGmail({ fromEmail: TEAM_SENDER, to, subject, html, source: 'team-onboarding' })

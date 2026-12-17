@@ -313,7 +313,7 @@ export function ScoreHistory({ history, mode, lang = 'en', onCall }: { history: 
           {asc.map(c => (
             <button key={c.month} onClick={() => setSel(c.month)} className="flex-1 min-w-0 h-full flex flex-col items-center justify-end gap-1 group" title={`${c.month}: ${c.cleans} cleans${showScore && c.score != null ? ' · score ' + c.score : ''}`}>
               {showScore ? <span className={`text-[10.5px] font-semibold tabular-nums ${c.score == null ? 'text-transparent' : 'text-ink'}`}>{c.score ?? '·'}</span> : <span className="text-[10.5px] text-muted tabular-nums">{c.cleans || ''}</span>}
-              <span className={`w-full rounded-t-md ${c.month === cur.month ? 'bg-ink' : 'bg-ink/20 group-hover:bg-ink/40'}`} style={{ height: Math.max(2, (c.cleans / top) * 100) + '%' }} />
+              <span className={`w-full rounded-t-md ${c.month === cur.month ? 'bg-brand-600' : 'bg-brand-600/20 group-hover:bg-brand-600/40'}`} style={{ height: Math.max(2, (c.cleans / top) * 100) + '%' }} />
             </button>
           ))}
         </div>
@@ -323,7 +323,7 @@ export function ScoreHistory({ history, mode, lang = 'en', onCall }: { history: 
       {/* the selected month */}
       <div className="rounded-2xl border border-line bg-white px-4 py-3.5 mt-3">
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="font-serif text-[20px] text-ink">{new Date(cur.month + '-15T12:00:00Z').toLocaleDateString(es ? 'es-US' : 'en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</div>
+          <div className="lh-display text-[20px] text-ink">{new Date(cur.month + '-15T12:00:00Z').toLocaleDateString(es ? 'es-US' : 'en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</div>
           {showScore && cur.score != null ? <span className={`rounded-full border px-2 py-0.5 text-[11.5px] font-semibold ${gradeTone(cur.score)}`}>{cur.score} · {gradeOf(cur.score)}</span> : null}
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
@@ -339,7 +339,7 @@ export function ScoreHistory({ history, mode, lang = 'en', onCall }: { history: 
           ].map(([l, v, s]) => (
             <div key={l} className="rounded-xl bg-app/70 px-3 py-2.5">
               <div className="text-[10.5px] font-bold uppercase tracking-wider text-muted">{l}</div>
-              <div className="font-serif text-[22px] leading-none text-ink mt-1 tabular-nums">{v}</div>
+              <div className="text-[22px] font-semibold leading-none text-ink mt-1 tabular-nums">{v}</div>
               {s ? <div className="text-[11px] text-muted mt-1">{s}</div> : null}
             </div>
           ))}

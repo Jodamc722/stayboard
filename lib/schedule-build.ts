@@ -9,7 +9,7 @@ import { getListingCalendar } from '@/lib/guesty'
 import { unstable_cache } from 'next/cache'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { pageRows } from '@/lib/db-page'
-import { marketKnown, MARKETS, type Market } from '@/lib/segments'
+import { marketKnown, MARKETS, unitLabel, type Market } from '@/lib/segments'
 import { getOpsPresets, getSetting } from '@/lib/app-settings'
 import { MULTI_ASSIGN_KEY, readMultiAssign } from '@/lib/crew-share'
 import { vendorNameOf, noBreezewayRegex } from '@/lib/ops-presets'
@@ -103,7 +103,9 @@ const raw = { customFields: (l as any).cfRaw, defaultCheckInTime: (l as any).ciR
 const building = str((l as any).building)
 const name = (l as any).nickname || (l as any).title || 'Unit'
 meta[id] = {
-name,
+// Building first (Jon, 2026-12-17): "Pompano 906 · 3 - Studio", "Arya 906/1 - Studio". The sheet,
+// the board, the CSV and the Breezeway notes all read this.
+name: unitLabel(name, building),
 market: marketKnown(building, (l as any).address_city, name) || 'Miami',
 // Nothing names this unit's market (no known building, no city): it still shows on the board, but
 // a per-market sheet never carries it (lib/schedule-sheet), so it cannot reach the wrong team.

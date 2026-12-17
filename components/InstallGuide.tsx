@@ -28,7 +28,7 @@ export function AppLogo({ app, size = 36 }: { app: string; size?: number }) {
   const info = APP_INFO[app]
   const [broken, setBroken] = useState(false)
   const box: React.CSSProperties = { width: size, height: size, borderRadius: Math.round(size * 0.24) }
-  if (!info || broken) return <span className="shrink-0 inline-flex items-center justify-center bg-neutral-900 text-white font-semibold" style={{ ...box, fontSize: Math.round(size * 0.42), ...serif }}>{(info?.label || app)[0]?.toUpperCase()}</span>
+  if (!info || broken) return <span className="shrink-0 inline-flex items-center justify-center bg-[#0A175F] text-white font-semibold" style={{ ...box, fontSize: Math.round(size * 0.42), ...serif }}>{(info?.label || app)[0]?.toUpperCase()}</span>
   // eslint-disable-next-line @next/next/no-img-element
   return <img src={info.logo} alt={info.label} onError={() => setBroken(true)} className="shrink-0 object-cover bg-white border border-neutral-200" style={box} />
 }
