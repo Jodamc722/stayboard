@@ -354,9 +354,9 @@ export function payoutHints(p?: OOPayout | null) {
 }
 /** The owner's view: no team notes, no internal fields, nothing encrypted. */
 export function ownerView(r: OORecord) {
-  const { teamNotes, createdBy, guestySkeletons, payout, entities, agreement, handoff, auth, linen, order, faq, payoutLog, owners, walk, decisions, remind, shop, deal, callInvite, ...rest } = r
+  const { teamNotes, createdBy, guestySkeletons, completedAt, completedBy, payout, entities, agreement, handoff, auth, linen, order, faq, payoutLog, owners, walk, decisions, remind, shop, deal, callInvite, ...rest } = r
   void deal; void callInvite; void owners; void entities; void walk; void decisions; void remind
-  void payoutLog; void faq; void guestySkeletons; void teamNotes; void createdBy; void agreement; void handoff; void linen
+  void payoutLog; void faq; void guestySkeletons; void completedAt; void completedBy; void teamNotes; void createdBy; void agreement; void handoff; void linen
   // the owner sees the order list only once the team has sent it
   // the home's place, so the owner page can fill an empty home form from it (the deal itself stays internal)
   const place = { address: deal?.address || '', liveDate: deal?.liveDate || '' }
