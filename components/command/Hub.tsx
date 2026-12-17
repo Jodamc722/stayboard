@@ -1209,7 +1209,7 @@ const PersonalCtx = createContext<PersonalCtxT | null>(null)
 export function PersonalRow({ itemKey, sub = '', hidden, act, children, lane }: { itemKey: string; sub?: string; hidden: { outcome: 'skipped' | 'done' } | null; act: (k: string, o: 'skipped' | 'done' | null) => void; children: ReactNode; lane?: string }) {
   const child = lane && isValidElement(children) ? cloneElement(children as any, { lane }) : children
   const render = (red: boolean): ReactNode => hidden
-    ? <span className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-600 whitespace-nowrap">{hidden.outcome === 'done' ? 'Done' : 'Not important'}<span aria-hidden>·</span><button onClick={() => act(itemKey, null)} className="font-semibold text-[#0A175F] hover:underline">Bring back</button></span>
+    ? <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[#6D7480] whitespace-nowrap">{hidden.outcome === 'done' ? 'Done' : 'Not important'}<span aria-hidden>·</span><button onClick={() => act(itemKey, null)} className="font-semibold text-[#6D7480] hover:text-ink hover:underline">Bring back</button></span>
     : <span className="inline-flex items-center gap-1.5 text-[11.5px] whitespace-nowrap">
         {red ? null : <><button onClick={() => act(itemKey, 'skipped')} title="Hide it for you, for today" className="text-slate-600 hover:text-ink">Not important</button><span aria-hidden className="text-slate-400">·</span></>}
         <button onClick={() => act(itemKey, 'done')} title="Hide it for you, for today" className="font-semibold text-[#0A175F] hover:underline">Done</button>
