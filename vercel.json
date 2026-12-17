@@ -289,6 +289,10 @@
       "schedule": "4,34 * * * *"
     },
     {
+      "path": "/api/cron/pacer-new-units",
+      "schedule": "41 * * * *"
+    },
+    {
       "path": "/api/cron/owner-arrivals",
       "schedule": "15 12,13 * * *"
     },

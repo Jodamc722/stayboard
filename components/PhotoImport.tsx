@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { Check, X, Loader2, Images, Link2 } from 'lucide-react'
 
 type Unit = { id: string; nickname: string; building: string }
-type Info = { ok: boolean; error?: string; listing: { id: string; nickname: string; building: string; photos: number }; liveDate: string | null; channels: string[]; block: string; checks: { key: string; label: string; ok: boolean; note?: string }[]; amenity: { from: string; photos: { url: string; caption: string }[] } }
+type Info = { ok: boolean; error?: string; listing: { id: string; nickname: string; building: string; photos: number }; liveDate: string | null; channels: string[]; block: string; pricelabs?: { at: string; by: string } | null; checks: { key: string; label: string; ok: boolean; note?: string }[]; amenity: { from: string; photos: { url: string; caption: string }[] } }
 const BTN = 'inline-flex items-center gap-1.5 rounded-lg px-3 min-h-[36px] text-[13px] font-semibold'
 
 export function PhotoImport({ canPush }: { canPush: boolean }) {
@@ -43,6 +43,16 @@ export function PhotoImport({ canPush }: { canPush: boolean }) {
     try {
       const j = await fetch('/api/photo-import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'push', listingId: info.listing.id, own: pick, amenity: Array.from(amOn) }) }).then(r => r.json())
       setMsg(j.ok ? `Pushed ${j.count} photos (${j.own} of the unit, ${j.amenity} building amenity). Revenue has the optimize task.${j.failed?.length ? ' Skipped: ' + j.failed.join('; ') + '.' : ''}` : (j.error || 'Not pushed.'))
+    } finally { setBusy('') }
+  }
+  const markPriceLabs = async (done: boolean) => {
+    if (!info) return
+    setBusy('pl'); setMsg('')
+    try {
+      const j = await fetch('/api/photo-import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'pricelabs', listingId: info.listing.id, done }) }).then(r => r.json())
+      if (!j.ok) { setMsg(j.error || 'Not saved.'); return }
+      const fresh: Info = await fetch('/api/photo-import?listingId=' + encodeURIComponent(info.listing.id), { cache: 'no-store' }).then(r => r.json())
+      if (fresh?.ok) setInfo(fresh)
     } finally { setBusy('') }
   }
   const toggle = (set: Set<string>, setF: (s: Set<string>) => void, u: string) => { const n = new Set(set); n.has(u) ? n.delete(u) : n.add(u); setF(n) }
@@ -111,7 +121,10 @@ export function PhotoImport({ canPush }: { canPush: boolean }) {
             <ul className="space-y-1">
               {info.checks.map(c => <li key={c.key} className="flex items-start gap-2 text-[12.5px]">
                 {c.ok ? <Check size={14} className="text-emerald-600 shrink-0 mt-0.5" /> : <X size={14} className="text-rose-600 shrink-0 mt-0.5" />}
-                <span className={c.ok ? 'text-ink' : 'text-rose-800'}>{c.label}{c.note ? <span className="text-muted"> ({c.note})</span> : null}</span>
+                <span className={c.ok ? 'text-ink' : 'text-rose-800'}>{c.label}{c.note ? <span className="text-muted"> ({c.note})</span> : null}
+                  {c.key === 'pricelabs' ? <button type="button" disabled={busy === 'pl'} onClick={() => markPriceLabs(!c.ok)} className="ml-2 text-[11.5px] font-semibold text-muted underline decoration-line underline-offset-2 hover:text-ink disabled:opacity-50">{c.ok ? 'Undo' : 'Mark done'}</button> : null}
+                  {c.key === 'pricelabs' && c.ok && info.pricelabs ? <span className="text-muted"> · {info.pricelabs.by}, {info.pricelabs.at.slice(0, 10)}</span> : null}
+                </span>
               </li>)}
             </ul>
             <p className="text-[11px] text-muted">Yes or no only. Codes and Wi-Fi values are never shown here.</p>

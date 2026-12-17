@@ -6,7 +6,7 @@
 //   - The push is allowed only while no major OTA channel is connected AND the live date has not come yet.
 //   - Launch checks are yes/no only: never a door code or a Wi-Fi value.
 
-const DELIVERY_HOST = /(^|\.)(aryeo\.com|swiftpix\.com|swiftpix\.media|swiftpixphotography\.com)$/i
+const DELIVERY_HOST = /(^|\.)(aryeo\.com|swift-pix\.com|swiftpix\.com|swiftpix\.media|swiftpixphotography\.com)$/i
 const IMAGE_HOST = /(^|\.)(aryeo\.com|swiftpix\.com|swiftpix\.media|swiftpixphotography\.com|cloudfront\.net|amazonaws\.com|imgix\.net|aryeocdn\.com)$/i
 export const MAX_IMPORT = 60
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -108,7 +108,7 @@ export function bedCount(raw: any): number {
   const rooms: any[] = Array.isArray(raw?.listingRooms) ? raw.listingRooms : []
   return rooms.reduce((a, r) => a + (Array.isArray(r?.beds) ? r.beds.reduce((b: number, x: any) => b + (Number(x?.quantity) || 0), 0) : 0), 0)
 }
-export type LaunchExtra = { breezeway: boolean; siblingIds?: string[]; siblingUnits?: string[]; siblingHasProgram?: boolean; titleTaken?: boolean }
+export type LaunchExtra = { breezeway: boolean; /** a person marked the unit's pricing set up in PriceLabs (lib/pricelabs-setup) */ pricelabs?: boolean; siblingIds?: string[]; siblingUnits?: string[]; siblingHasProgram?: boolean; titleTaken?: boolean }
 /** The launch checks a page can read from the Guesty listing: yes or no only (Listing Reviewer's gate). */
 export function launchChecks(raw: any, extra: LaunchExtra): LaunchCheck[] {
   const r = raw && typeof raw === 'object' ? raw : {}
@@ -128,6 +128,9 @@ export function launchChecks(raw: any, extra: LaunchExtra): LaunchCheck[] {
   const checks: LaunchCheck[] = [
     { key: 'cleaning', label: 'Cleaning fee set', ok: Number(r.prices?.cleaningFee) > 0 },
     { key: 'base', label: 'Base price set', ok: Number(r.prices?.basePrice) > 0 },
+    // PRICELABS BEFORE LIVE (Jon, 2026-12-16: "before live, we get pricing setup in pricelabs"). PriceLabs has no API here,
+    // so a person marks it on the launch checks; the mark is stored in app_settings 'pricelabs_setup'.
+    { key: 'pricelabs', label: 'Pricing set up in PriceLabs', ok: extra.pricelabs === true },
     { key: 'taxes', label: 'Taxes set', ok: taxes, note: taxes ? (ownTaxes ? 'listing-specific' : 'account default') : undefined },
     { key: 'wifi', label: 'Wi-Fi name and password in Guesty', ok: has(r.wifiName) && has(r.wifiPassword) },
     { key: 'door', label: 'Door code in Guesty', ok: fieldFilled(r, DOOR_CODE_FIELD) },
