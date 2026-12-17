@@ -27,7 +27,7 @@ import {
   fetchFeed, fetchType, parseFeed, parseJson, rowKey, pick, num, bool, coverage, monthsBack,
   FEEDS_LIVE, FEEDS_REQUESTED, revenueAppConfig, type Feed, type Row,
 } from '@/lib/revenue-app'
-import { unitMonthsFromReservations, budgetRows, budgetYears, pnlLines, paceProjections, planDocKeys, rosterUnits, listingIdFor, nightsAvailable, shortListing, qbActuals, type UnitMonth, type RosterUnit } from '@/lib/drr-feeds'
+import { unitMonthsFromReservations, budgetRows, budgetYears, pnlLines, paceProjections, planDocKeys, rosterUnits, listingIdFor, nightsAvailable, shortListing, qbActuals, scorecardDocToKeep, KPI_SCORECARD_DOC, type UnitMonth, type RosterUnit } from '@/lib/drr-feeds'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -191,6 +191,16 @@ async function syncFeed(feed: Feed, month: string, today: string): Promise<FeedR
   // "not shared yet", not a broken key, so it reads as missing and the hourly run stays green. The code is kept.
   const notShared = feed === 'kpi-scorecard' && !res.ok && (res.status === 401 || res.status === 403)
   if (!res.ok) return { feed, month: month || undefined, status: res.missing || notShared ? 'missing' : 'error', items: 0, ms: res.ms, http: res.status, error: notShared ? 'not shared with this key yet' : res.error }
+  if (feed === 'kpi-scorecard') {
+    // One document, overwritten in place (Vic 12-17: never delete, so an empty pull can't wipe the last good copy).
+    // Stored under 'doc:kpi-scorecard', which only app/api/scorecards/kpi reads (owner/admin).
+    const keep = scorecardDocToKeep(parseJson(res))
+    if (!keep) return { feed, status: 'error', items: 0, ms: res.ms, http: res.status, error: 'no housekeepers in the scorecard; kept the last copy' }
+    const d = KPI_SCORECARD_DOC
+    const { error } = await supabaseAdmin().from('rev_feed_row').upsert({ ...d, row_no: 0, row: keep.doc, synced_at: new Date().toISOString() }, { onConflict: 'feed,month,row_key' })
+    if (error) throw new Error('rev_feed_row: ' + error.message)
+    return { feed, status: 'ok', items: keep.people, ms: res.ms, http: res.status }
+  }
   const rows = parseFeed(res)
   // Reservation exports name the guest. Nothing here reads that, and the DRR and Guesty keep it: don't store it.
   if (feed === 'reservations' || feed === 'eom' || feed === 'official-prior') for (const r of rows) for (const k of Object.keys(r)) if (GUEST_KEY.test(k)) delete r[k]
@@ -218,11 +228,6 @@ async function syncFeed(feed: Feed, month: string, today: string): Promise<FeedR
       const units = unitMonthsFromReservations(rows, m => m >= thisMonth)
       await landUnitMonths(units, 'live', 'drr:current', today)
       rep.unitMonths = units.length
-      break
-    }
-    case 'kpi-scorecard': {
-      // One document per pull (Eric's scorecard, rebuilt each time). Keep only the newest copy, so hourly pulls don't pile up.
-      await supabaseAdmin().from('rev_feed_row').delete().eq('feed', 'kpi-scorecard').lt('synced_at', now)
       break
     }
     case 'pnl': {
