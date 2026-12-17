@@ -184,7 +184,7 @@ export function DispatchBoard(p: {
 
 
   return (
-    <div className="flex flex-col gap-3" style={{ fontFamily: 'Montserrat, var(--font-ui), system-ui, sans-serif' }}>
+    <div className="flex flex-col gap-3">
       {/* SIX TILES (Jon 12-17 1:00 PM, artboard 0). Only To assign goes red. */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
         {tiles.map(k => (
