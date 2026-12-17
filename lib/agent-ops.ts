@@ -609,12 +609,27 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const { account, emailMagicLink } = await import('@/lib/owner-onboard-auth')
     const r: any = await readRecord(a.code)
     if (!r) return { status: 'failed', result: { error: 'no such onboarding code' } }
+    if (r.archived) return { status: 'refused', result: { error: 'this onboarding is archived' } }
     const acct: any = account(r, a.owner)
     const why = inviteRefusal(acct, Date.now())
     if (why) return { status: 'refused', result: { error: why } }
     if (row.dry) return { status: 'done', result: { dry: true, owner: a.owner, hasEmail: true } }
-    const sent = await emailMagicLink(r, process.env.NEXT_PUBLIC_SITE_URL || 'https://lighthouse-stay.vercel.app', 'invite', a.owner).catch((e: any) => ({ ok: false, error: String(e?.message || e) }))
-    // The token and send time are on the record, so it is saved whether or not the mail went (same as the desk button).
+    // Stamp the send on the record BEFORE mailing (Vic), so a re-queued row inside 12 hours is refused even if this
+    // run dies mid-send.
+    const holder: any = a.owner === 'p' ? r : (r.owners || []).find((x: any) => x.id === a.owner)
+    holder.auth = holder.auth || { tokens: [], sent: [], ver: 1 }
+    holder.auth.sent = [...(holder.auth.sent || []), Date.now()]
+    const pre = await saveRecord(r, by)
+    if (!pre.ok) return { status: 'failed', result: { error: 'could not stamp the record, nothing sent: ' + (pre.error || '') } }
+    let sent: { ok: boolean; error?: string }
+    try {
+      sent = await emailMagicLink(r, process.env.NEXT_PUBLIC_SITE_URL || 'https://lighthouse-stay.vercel.app', 'invite', a.owner)
+    } catch (e: any) {
+      // It may have gone: never 'failed' (that invites a re-queue), 'unknown' for a person to check.
+      await logAdmin({ email: String(row.approved_by || ''), area: 'owner-onboarding', action: 'agent-op-invite', target: a.code, detail: { owner: a.owner, ok: null, via: by } }).catch(() => {})
+      return { status: 'unknown', result: { error: 'the send threw, it may have gone: check the mailbox before any retry', detail: String(e?.message || e).slice(0, 200) } }
+    }
+    // The new token and invitedAt are on the record, so it is saved whether or not the mail went (same as the desk button).
     await saveRecord(r, by)
     await logAdmin({ email: String(row.approved_by || ''), area: 'owner-onboarding', action: 'agent-op-invite', target: a.code, detail: { owner: a.owner, ok: sent.ok, via: by } }).catch(() => {})
     return sent.ok ? { status: 'done', result: { owner: a.owner, sent: true } } : { status: 'failed', result: { error: sent.error || 'send failed' } }
