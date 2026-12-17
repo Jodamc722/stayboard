@@ -19,6 +19,9 @@ import { getSetting, setSetting } from '@/lib/app-settings'
 import { fromGuestyGuest } from '@/lib/ship-address'
 import { inHandAt, payBlockedReason } from '@/lib/lost-found-rules'
 import { paidSlackNote } from '@/lib/lost-found-note'
+import { liveQuote, liveQuoteOn, shippoKeyProblem, SHIPPO_KEY_SETTING } from '@/lib/ship-quote'
+import { quoteHistoryLine, shipFrom, type QuoteAddr } from '@/lib/ship-quote-rules'
+import { parseShipTo } from '@/lib/ship-address'
 import { estimateShipping, zipFromShipTo, cleanMarkup, DEFAULT_MARKUP_PCT, MARKUP_SETTING_KEY, PACKAGES, type PackageKey } from '@/lib/lost-found-ship'
 
 export const dynamic = 'force-dynamic'
@@ -99,7 +102,19 @@ export async function GET(req: NextRequest) {
     // ---- The markup for our time on the shipping estimate (Jon, 2026-12-16: "20% markup for our time") ----
     if (str(p.get('shipcfg')) === '1') {
       const cfg = await getSetting<any>(MARKUP_SETTING_KEY, null)
-      return NextResponse.json({ ok: true, markupPct: cfg && cfg.markupPct != null ? cleanMarkup(cfg.markupPct) : DEFAULT_MARKUP_PCT })
+      const full = atLeast(((gate.access as any)?.levels || {})['lost-found'], 'full')
+      return NextResponse.json({ ok: true, markupPct: cfg && cfg.markupPct != null ? cleanMarkup(cfg.markupPct) : DEFAULT_MARKUP_PCT, live: await liveQuoteOn(), from: full ? { Miami: fromAddr(cfg, 'Miami'), Broward: fromAddr(cfg, 'Broward'), North: fromAddr(cfg, 'North'), 'Palm Beach': fromAddr(cfg, 'Palm Beach') } : null })
+    }
+    // ---- LIVE CARRIER QUOTE (Jon 2026-12-17: "an actual quoted price ... and add a 20% buffer"): ?quote=<item id>&pkg=&lbs=.
+    // The guest's address is read here from the item, never sent by the page, and never sent back.
+    if (p.get('quote')) {
+      const { data: it } = await supabaseAdmin().from('lost_found_items').select('id,ship_to,market').eq('id', str(p.get('quote'))).maybeSingle()
+      if (!it) return NextResponse.json({ ok: false, error: 'Item not found' }, { status: 404 })
+      const cfg = await getSetting<any>(MARKUP_SETTING_KEY, null)
+      const pk = PACKAGES.find(x => x.key === str(p.get('pkg'))) || PACKAGES[1]
+      const lbsIn = Number(p.get('lbs'))
+      const q = await liveQuote({ from: fromAddr(cfg, (it as any).market), to: toAddr(it.ship_to), lbs: Number.isFinite(lbsIn) && lbsIn > 0 ? lbsIn : pk.lbs, dims: pk.dims, markupPct: cfg && cfg.markupPct != null ? cleanMarkup(cfg.markupPct) : DEFAULT_MARKUP_PCT })
+      return NextResponse.json(q.ok ? { ok: true, quote: q } : { ok: true, quote: null, reason: q.reason, setup: !!q.setup })
     }
 
     // ---- Stay picker: who was in this unit when the item turned up? ----
@@ -222,6 +237,8 @@ export async function POST(req: NextRequest) {
 // GUEST CONTACT DETAILS (Vic 12-17): lost-found is open to every login (edit), but a guest's phone, email and home
 // address are only for people who contact guests: messages view, or lost-found full. Everyone else sees the name,
 // unit and dates. Applied to every response that carries an item or a stay.
+function fromAddr(cfg: any, market: any): QuoteAddr { return shipFrom(str(market), cfg && cfg.from) }
+function toAddr(line: any): QuoteAddr | null { const a = parseShipTo(str(line)); return str(a.street) ? a : null }
 function canContact(access: any): boolean { const lv = (access && access.levels) || {}; return atLeast(lv['messages'], 'view') || atLeast(lv['lost-found'], 'full') }
 function maskItem<T extends Record<string, any> | null | undefined>(i: T, ok: boolean): T { return (!i || ok) ? i : ({ ...i, guest_phone: null, guest_email: null, ship_to: i.ship_to ? '(address on file)' : null } as any) }
 // A stay is attached by its reservation id; phone and email are read here from the booking, never taken from the page.
@@ -314,6 +331,21 @@ export async function PATCH(req: NextRequest) {
       const cfg = await getSetting<any>(MARKUP_SETTING_KEY, null)
       const pkg = (PACKAGES.find(x => x.key === str(b.shipEstimate.pkg)) || PACKAGES[1]).key as PackageKey
       const lbsIn = Number(b.shipEstimate.lbs)
+      const pkLive = PACKAGES.find(x => x.key === pkg) || PACKAGES[1]
+      const lbsLive = Number.isFinite(lbsIn) && lbsIn > 0 ? lbsIn : pkLive.lbs
+      const mk = cfg && cfg.markupPct != null ? cleanMarkup(cfg.markupPct) : DEFAULT_MARKUP_PCT
+      // A live carrier quote wins when it is switched on; if it is on and fails, say so (no silent fallback to the table).
+      const live = (await liveQuoteOn()) ? await liveQuote({ from: fromAddr(cfg, cur.market), to: toAddr(upd.ship_to !== undefined ? upd.ship_to : cur.ship_to), lbs: lbsLive, dims: pkLive.dims, markupPct: mk }) : null
+      if (live && !live.ok) return NextResponse.json({ ok: false, error: live.reason }, { status: 400 })
+      if (live && live.ok) {
+        upd.ship_estimate = { ...live, pkg, lbs: lbsLive, source: 'live carrier quote (Shippo)', at: new Date().toISOString(), by: who }
+        estimateCol = true
+        history.push(entry(who, 'shipping estimate', quoteHistoryLine(live, pkLive.label.toLowerCase(), lbsLive)))
+        if (b.shipEstimate.useAsCost === true) {
+          if (cur.shipping_paid) return NextResponse.json({ ok: false, error: 'The guest already paid — the shipping cost is locked.' }, { status: 400 })
+          upd.shipping_cost = live.total
+        }
+      } else {
       const est = estimateShipping({ zip: zipFromShipTo(upd.ship_to !== undefined ? upd.ship_to : cur.ship_to), country: str(b.shipEstimate.country), pkg, lbs: Number.isFinite(lbsIn) && lbsIn > 0 ? lbsIn : null, markupPct: cfg && cfg.markupPct != null ? cleanMarkup(cfg.markupPct) : DEFAULT_MARKUP_PCT })
       if (!est.ok) return NextResponse.json({ ok: false, error: est.reason }, { status: 400 })
       upd.ship_estimate = { ...est, at: new Date().toISOString(), by: who }
@@ -323,6 +355,7 @@ export async function PATCH(req: NextRequest) {
       if (b.shipEstimate.useAsCost === true) {
         if (cur.shipping_paid) return NextResponse.json({ ok: false, error: 'The guest already paid — the shipping cost is locked.' }, { status: 400 })
         upd.shipping_cost = est.total
+      }
       }
     }
 
@@ -457,11 +490,34 @@ export async function PUT(req: NextRequest) {
   const gate = await requireLevel('lost-found', 'full')
   if (!gate.ok) return gate.res
   const b = await req.json().catch(() => ({} as any))
-  const n = Number(b?.markupPct)
-  if (!Number.isFinite(n) || n < 0 || n > 200) return NextResponse.json({ ok: false, error: 'The markup should be a percent between 0 and 200.' }, { status: 400 })
-  const w = await setSetting(MARKUP_SETTING_KEY, { markupPct: cleanMarkup(n) }, gate.access.email)
+  // PUT { shippoKey } — the team saves the Shippo live token here (write-only; never sent back, never logged).
+  if (typeof b?.shippoKey === 'string') {
+    const k = b.shippoKey.trim()
+    const bad = shippoKeyProblem(k)
+    if (bad) return NextResponse.json({ ok: false, error: bad }, { status: 400 })
+    const w = await setSetting(SHIPPO_KEY_SETTING, { key: k, set_at: new Date().toISOString(), set_by: gate.access.email }, gate.access.email)
+    if (!w.ok) return NextResponse.json({ ok: false, error: 'Could not save the key' }, { status: 500 })
+    return NextResponse.json({ ok: true, live: true })
+  }
+  const cur = (await getSetting<any>(MARKUP_SETTING_KEY, null)) || {}
+  const next: any = { ...cur }
+  if (b?.markupPct !== undefined) {
+    const n = Number(b.markupPct)
+    if (!Number.isFinite(n) || n < 0 || n > 200) return NextResponse.json({ ok: false, error: 'The markup should be a percent between 0 and 200.' }, { status: 400 })
+    next.markupPct = cleanMarkup(n)
+  }
+  // The office address we ship from (for the live carrier quote). Full level only, like the markup.
+  // PUT { from: { market, street, city, state, zip, ... } } overrides one market's hub; street '' goes back to the hub.
+  if (b?.from && typeof b.from === 'object' && ['Miami', 'Broward', 'North', 'Palm Beach'].includes(str(b.from.market))) {
+    const f = b.from
+    const map = cur.from && typeof cur.from === 'object' && !Array.isArray(cur.from) ? { ...cur.from } : {}
+    if (str(f.street)) map[str(f.market)] = { name: str(f.name).slice(0, 80) || 'Stay Hospitality', street: str(f.street).slice(0, 120), unit: str(f.unit).slice(0, 40), city: str(f.city).slice(0, 60), state: str(f.state).slice(0, 40), zip: str(f.zip).slice(0, 12), country: str(f.country).slice(0, 40) || 'US' }
+    else delete map[str(f.market)]
+    next.from = map
+  }
+  const w = await setSetting(MARKUP_SETTING_KEY, next, gate.access.email)
   if (!w.ok) return NextResponse.json({ ok: false, error: w.error || 'Could not save' }, { status: 500 })
-  return NextResponse.json({ ok: true, markupPct: cleanMarkup(n) })
+  return NextResponse.json({ ok: true, markupPct: next.markupPct != null ? cleanMarkup(next.markupPct) : DEFAULT_MARKUP_PCT, from: { Miami: fromAddr(next, 'Miami'), Broward: fromAddr(next, 'Broward'), North: fromAddr(next, 'North'), 'Palm Beach': fromAddr(next, 'Palm Beach') } })
 }
 
 // DELETE { ids: string[] } — gone for good (Jon, 2026-11-05: "have delete options"). Photos are
