@@ -541,11 +541,18 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
     <ShellMenu.Provider value={{ open: () => setDrawerOpen(true), full }}>
     <div data-business={business} className="h-screen overflow-hidden flex bg-app">
       {/* Sidebar — desktop only. Below lg the header + drawer + bottom bar take over. */}
-      <aside className={full ? 'hidden' : 'hidden lg:flex w-60 bg-rail border-r border-line flex-col'}>
+      <aside className={full ? 'hidden' : 'hidden lg:flex w-60 bg-rail border-r border-line flex-col' + (business === 'garden' ? '' : ' lh-rail')}>
         {business === 'garden' ? <GardenBrand /> : (
-        <div className="px-4 pt-5 pb-4 flex items-center gap-2.5">
-          <LighthouseMark size={24} />
-          <span className="font-bold text-[13px] tracking-[0.22em] text-ink">LIGHTHOUSE</span>
+        <div className="px-4 pt-5 pb-4">
+          {/* STAY REBRAND (12-17): white STAY logo on the navy rail; the old mark stays for the Paper/Legacy themes. */}
+          <div className="lh-stay-logo">
+            <img src="/stay-logo-white.svg" alt="Stay" width={84} height={40} className="block" />
+            <span className="block mt-1.5 font-semibold text-[10px] tracking-[0.3em] text-ink/80">LIGHTHOUSE</span>
+          </div>
+          <div className="lh-old-logo flex items-center gap-2.5">
+            <LighthouseMark size={24} />
+            <span className="font-bold text-[13px] tracking-[0.22em] text-ink">LIGHTHOUSE</span>
+          </div>
         </div>
         )}
         {bizSwitcher()}
@@ -602,7 +609,7 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
             stop floating over each page's header buttons. The page name on the left doubles as a breadcrumb. */}
         {!full && (
           <div className="hidden lg:flex items-center h-[46px] flex-shrink-0 border-b border-line/70 bg-app px-8 print:hidden">
-            <span className="text-[12px] font-semibold uppercase tracking-[0.14em] text-muted">{currentLabel}</span>
+            <span className="lh-crumb text-[12px] font-semibold uppercase tracking-[0.14em] text-muted">{currentLabel}</span>
           </div>
         )}
         {/* until a person has connected their Google account (email and calendar): one line, on every page */}
@@ -666,10 +673,12 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
       {drawerOpen && (
         <div className={(full ? '' : 'lg:hidden ') + 'fixed inset-0 z-50'} role="dialog" aria-modal="true">
           <div className="absolute inset-0 bg-ink/40" onClick={() => setDrawerOpen(false)} />
-          <div className="absolute left-0 top-0 bottom-0 w-[86%] max-w-[320px] bg-white shadow-lifted flex flex-col pt-safe pb-safe">
+          <div className={'absolute left-0 top-0 bottom-0 w-[86%] max-w-[320px] bg-white shadow-lifted flex flex-col pt-safe pb-safe' + (business === 'garden' ? '' : ' lh-rail lh-rail-drawer')}>
             <div className="px-4 pt-4 pb-3 flex items-center gap-2.5 border-b border-line">
-              {business === 'garden' ? <GardenBrand compact /> : <><LighthouseMark size={22} />
-              <span className="font-bold text-[12px] tracking-[0.22em] text-ink">LIGHTHOUSE</span></>}
+              {business === 'garden' ? <GardenBrand compact /> : <>
+              <img src="/stay-logo-white.svg" alt="Stay" width={64} height={31} className="lh-stay-logo" />
+              <span className="lh-old-logo flex items-center gap-2.5"><LighthouseMark size={22} />
+              <span className="font-bold text-[12px] tracking-[0.22em] text-ink">LIGHTHOUSE</span></span></>}
               <button type="button" onClick={() => setDrawerOpen(false)} aria-label="Close menu"
                 className="ml-auto w-8 h-8 rounded-lg grid place-items-center text-muted hover:text-ink">
                 <X size={17} />
