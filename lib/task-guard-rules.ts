@@ -56,14 +56,40 @@ export function judgeTask(type: GuardType, date: string, stays: GuardStay[]): Gu
 }
 
 /** "12 OK · 3 skipped: guest in house (Eden 1101, Eden 1102) · 1 to check: turn day (Arya 906)". */
+/** One line with three counts (Mia 2026-12-17): "5 ready · 1 to check · 2 skipped". Ready = goes through as is;
+ *  to check = goes through with a note (turn day, occupied inspection); skipped = blocked, never created. */
 export function guardSummary(rows: { unit: string; v: GuardVerdict }[]): string {
-  const ok = rows.filter(r => r.v.level !== 'block').length
-  const group = (lv: 'block' | 'warn') => {
+  const n = (lv: GuardVerdict['level']) => rows.filter(r => r.v.level === lv).length
+  return [n('ok') + ' ready', n('warn') ? n('warn') + ' to check' : '', n('block') ? n('block') + ' skipped' : ''].filter(Boolean).join(' · ')
+}
+/** The unit names behind each count, for the tap/hover detail: "skipped: guest in house (Eden 1101, Eden 1102)". */
+export function guardDetail(rows: { unit: string; v: GuardVerdict }[]): string[] {
+  const out: string[] = []
+  for (const lv of ['warn', 'block'] as const) {
     const by: Record<string, string[]> = {}
-    for (const r of rows) if (r.v.level === lv) (by[r.v.reason] = by[r.v.reason] || []).push(r.unit)
-    return Object.entries(by).map(([why, us]) => why.split(':')[0] + ' (' + us.slice(0, 4).join(', ') + (us.length > 4 ? ', +' + (us.length - 4) : '') + ')').join('; ')
+    for (const r of rows) if (r.v.level === lv) (by[r.v.reason.split(':')[0]] = by[r.v.reason.split(':')[0]] || []).push(r.unit)
+    for (const [why, us] of Object.entries(by)) out.push((lv === 'block' ? 'Skipped' : 'To check') + ': ' + why + ' (' + us.join(', ') + ')')
   }
-  const nb = rows.filter(r => r.v.level === 'block').length, nw = rows.filter(r => r.v.level === 'warn').length
-  return [ok + ' OK', nb ? nb + ' skipped: ' + group('block') : '', nw ? nw + ' to check: ' + group('warn') : ''].filter(Boolean).join(' · ')
+  return out
+}
+/** The guard's type: from the task name, and when the name says nothing (e.g. "Prep unit") from the preset it
+ *  came from or its team (Vic 2026-12-17). The name wins when it names a type, so a preset can't soften it. */
+export function resolveGuardType(name: string, preset?: { id?: string; name?: string } | null): GuardType {
+  const byName = guardTypeOf(name)
+  if (byName !== 'other' || !preset) return byName
+  return guardTypeOf(String(preset.id || '') + ' ' + String(preset.name || ''))
+}
+/** Units whose bookings live outside Guesty (Botanica/Garden are in Cloudbeds, Jon 12-10). Lighthouse can't see
+ *  those stays, so work that needs an empty unit is blocked there and an inspection is a "check". */
+export const CLOUDBEDS_BUILDINGS_KEY = 'guard_cloudbeds_buildings'
+export const CLOUDBEDS_BUILDINGS_DEFAULT = ['Botanica', 'Garden']
+export function isOutsideGuesty(building: string, nickname: string, list: string[]): boolean {
+  const s = (String(building || '') + ' ' + String(nickname || '')).toLowerCase()
+  return list.some(b => b && s.includes(String(b).toLowerCase()))
+}
+export function judgeOutsideGuesty(type: GuardType): GuardVerdict {
+  if (type === 'other') return { level: 'ok', reason: '' }
+  if (type === 'inspection') return { level: 'warn', reason: 'bookings are in Cloudbeds: check who is in house' }
+  return { level: 'block', reason: 'bookings are in Cloudbeds: Lighthouse can\'t see if a guest is in house' }
 }
 export const guardLabel = (t: GuardType) => LABEL[t]

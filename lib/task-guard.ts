@@ -2,7 +2,8 @@
 // (lib/task-guard-rules). Use before filing any task on a unit (bulk bar, Ask AI drafts, drag/assign, Eve).
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
-import { judgeTask, guardTypeOf, type GuardType, type GuardVerdict, type GuardStay } from './task-guard-rules'
+import { judgeTask, guardTypeOf, isOutsideGuesty, judgeOutsideGuesty, CLOUDBEDS_BUILDINGS_KEY, CLOUDBEDS_BUILDINGS_DEFAULT, type GuardType, type GuardVerdict, type GuardStay } from './task-guard-rules'
+import { getSetting } from './app-settings'
 
 export type GuardAsk = { listingId: string; date: string; type?: GuardType; name?: string }
 /** Stays that hold the unit: confirmed and checked in/out bookings (not inquiries, not cancelled). */
@@ -22,7 +23,19 @@ export async function checkTasks(asks: GuardAsk[]): Promise<GuardVerdict[]> {
     if (error) return asks.map(a => { const t = a.type || guardTypeOf(a.name || ''); return t === 'other' ? { level: 'ok', reason: '' } : { level: 'block', reason: 'could not read the bookings' } })
     for (const r of (data || []) as any[]) (byId[String(r.listing_id)] = byId[String(r.listing_id)] || []).push({ checkIn: String(r.check_in).slice(0, 10), checkOut: String(r.check_out).slice(0, 10) })
   }
-  return asks.map(a => judgeTask(a.type || guardTypeOf(a.name || ''), a.date, byId[String(a.listingId)] || []))
+  // Units whose bookings aren't in Guesty (Cloudbeds) can't be judged from guesty_reservations (Vic 2026-12-17).
+  const outside: Record<string, boolean> = {}
+  if (ids.length) {
+    const list = await getSetting<unknown>(CLOUDBEDS_BUILDINGS_KEY, CLOUDBEDS_BUILDINGS_DEFAULT).catch(() => CLOUDBEDS_BUILDINGS_DEFAULT)
+    const names = Array.isArray(list) ? list.map(String).filter(Boolean) : CLOUDBEDS_BUILDINGS_DEFAULT
+    const { data, error } = await supabaseAdmin().from('guesty_listings').select('id,building,nickname').in('id', ids)
+    if (error) return asks.map(a => { const t = a.type || guardTypeOf(a.name || ''); return t === 'other' ? { level: 'ok', reason: '' } : { level: 'block', reason: 'could not read the unit' } })
+    for (const l of (data || []) as any[]) if (isOutsideGuesty(l.building, l.nickname, names)) outside[String(l.id)] = true
+  }
+  return asks.map(a => {
+    const t = a.type || guardTypeOf(a.name || '')
+    return outside[String(a.listingId)] ? judgeOutsideGuesty(t) : judgeTask(t, a.date, byId[String(a.listingId)] || [])
+  })
 }
 
 export async function checkTask(listingId: string, type: GuardType, date: string): Promise<GuardVerdict> {
