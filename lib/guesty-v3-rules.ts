@@ -388,6 +388,11 @@ export function v3LocalToUtc(v: any, tz: string | null | undefined, localDate?: 
     return new Date(t).toISOString()
   } catch { return s }
 }
+/** v3 channel name → the legacy integration.platform word. */
+export function v3Platform(v: any): string | null {
+  if (v === undefined || v === null || v === '') return null
+  return String(v).toLowerCase() === 'direct' ? 'manual' : String(v)
+}
 /** A v3 stay in the legacy shape mapReservation (lib/guesty.ts) and every raw-> reader expect. */
 export function legacyReservation(p: ReservationParts): any {
   const r = p.res || {}
@@ -433,7 +438,9 @@ export function legacyReservation(p: ReservationParts): any {
       ...(g?.hometown ? { hometown: g.hometown } : {}),
       ...(g?.picture ? { picture: g.picture } : {}),
     } : null,
-    integration: { platform: r.channel ?? r.source ?? null, ...(r.channelMetadata?.confirmationCode ? { confirmationCode: r.channelMetadata.confirmationCode } : {}) },
+    // v3 says 'direct' where legacy said 'manual' for every non-channel booking (shadow 12-17: 122 of 1,342,
+    // all manual→direct). Legacy's word is kept so every 'manual' check downstream keeps working.
+    integration: { platform: v3Platform(r.channel ?? r.source ?? null), ...(r.channelMetadata?.confirmationCode ? { confirmationCode: r.channelMetadata.confirmationCode } : {}) },
     // undefined = "search did not say": assemble() then keeps the stored fields rather than wiping them.
     customFields: Array.isArray(r.customFields) ? r.customFields : undefined,
     // Parity: the legacy feed never filled `note` (0 of 25,746 stored rows), and several screens and the
@@ -579,4 +586,59 @@ export function webhookBooking(body: any): { reservationId: string; listingId: s
     status: s(d.status || R.status).toLowerCase(),
     changedFields: Array.isArray(body?.meta?.changedFields) ? body.meta.changedFields.map(String) : [],
   }
+}
+
+// ─── COMPLETENESS: does v3's incremental feed see every change the legacy feed sees? ─────────────
+//
+// Jon 2026-12-17: "calendar synchronization is super super important". The shadow showed v3's lastUpdatedAt
+// lagging the legacy one, sometimes by days. The v3 incremental sync filters on lastUpdatedAt >= since, so
+// a lagging stamp means a change Lighthouse never reads. Each shadow run asks v3 for the same window the
+// legacy feed just read and records every booking legacy saw that v3 did not. MATERIAL = the change moved
+// something a clean, a calendar or a payout depends on (listing, dates, nights, status, guests, total).
+
+/** The stored-row columns a change is judged on. */
+export const MATERIAL_COLS = ['listing_id', 'check_in', 'check_out', 'nights', 'status', 'money_total', 'guests'] as const
+/** The material fields that differ between the row we held and the row legacy just wrote. A booking we did not hold is 'new'. */
+export function materialChange(old: any, neu: any): string[] {
+  if (!old) return ['new']
+  const out: string[] = []
+  for (const k of MATERIAL_COLS) {
+    const a = old[k], b = neu?.[k]
+    if (k === 'money_total') { if (Math.abs(num(a) - num(b)) >= 0.015) out.push(k); continue }
+    if (k === 'check_in' || k === 'check_out') { const x = Date.parse(String(a ?? '')), y = Date.parse(String(b ?? '')); if ((Number.isFinite(x) ? x : String(a ?? '')) !== (Number.isFinite(y) ? y : String(b ?? ''))) out.push(k); continue }
+    if (String(a ?? '') !== String(b ?? '')) out.push(k)
+  }
+  return out
+}
+export type MissRow = { id: string; at: string; since: string; fields: string[]; state: 'pending' | 'late' | 'never' }
+export type Completeness = { version: 1; from: string; runs: number; legacyChanged: number; v3Returned: number; missed: number; materialMissed: number; late: number; never: number; neverMaterial: number; misses: MissRow[]; lastAt?: string }
+export const COMPLETENESS_RECHECK_MS = 30 * 60_000
+/** Fold one run into the running tally. `changed` = legacy ids with their material fields ([] = only a stamp moved). */
+export function foldCompleteness(cur: Completeness | null | undefined, run: { at: string; since: string; changed: Map<string, string[]>; v3Ids: Set<string> }): Completeness {
+  const c: Completeness = cur && cur.version === 1 ? { ...cur, misses: [...(cur.misses || [])] } : { version: 1, from: run.at, runs: 0, legacyChanged: 0, v3Returned: 0, missed: 0, materialMissed: 0, late: 0, never: 0, neverMaterial: 0, misses: [] }
+  c.runs++; c.lastAt = run.at; c.legacyChanged += run.changed.size; c.v3Returned += run.v3Ids.size
+  for (const [id, fields] of Array.from(run.changed.entries())) {
+    if (run.v3Ids.has(id)) continue
+    c.missed++
+    if (fields.length) c.materialMissed++
+    if (!c.misses.some(m => m.id === id && m.state === 'pending')) c.misses.unshift({ id, at: run.at, since: run.since, fields, state: 'pending' })
+  }
+  c.misses = c.misses.slice(0, 60)
+  return c
+}
+/** Pending misses old enough to ask v3 again. */
+export function missesDue(c: Completeness | null | undefined, nowMs: number, max = 20): MissRow[] {
+  return (c?.misses || []).filter(m => m.state === 'pending' && nowMs - Date.parse(m.at) >= COMPLETENESS_RECHECK_MS).slice(0, max)
+}
+/** Settle re-checked misses: v3 now stamps the booking at/after the window it was missed in = late (seen later); else never. */
+export function settleMisses(c: Completeness, v3Stamp: Map<string, string | null>, checked: string[]): Completeness {
+  const out: Completeness = { ...c, misses: c.misses.map(m => ({ ...m })) }
+  for (const m of out.misses) {
+    if (m.state !== 'pending' || !checked.includes(m.id)) continue
+    const st = v3Stamp.get(m.id)
+    const t = st ? Date.parse(st) : NaN
+    if (Number.isFinite(t) && t >= Date.parse(m.since)) { m.state = 'late'; out.late++ }
+    else { m.state = 'never'; out.never++; if (m.fields.length) out.neverMaterial++ }
+  }
+  return out
 }

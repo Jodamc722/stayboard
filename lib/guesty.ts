@@ -566,6 +566,10 @@ export async function syncReservations(
     return r.total
   }
   const seen: string[] = []
+  // Completeness (12-17): in shadow mode an incremental run notes every booking it saw change, and whether a
+  // material field moved, so lib/guesty-v3 can ask v3 for the same window and count what v3 would have missed.
+  const watch = v3?.sync === 'shadow' && opts.shadow && !!since
+  const changed = new Map<string, string[]>()
   const filter = since ? sinceFilter(since) : `&filters=${encodeURIComponent(JSON.stringify([{ field: 'checkOut', operator: '$gte', value: windowIso }]))}`
   const sort = since ? '-lastUpdatedAt' : 'checkOut'
   for (let page = 0; page < maxPages; page++) {
@@ -576,6 +580,20 @@ export async function syncReservations(
     const results = data.results || []
     const rows = results.map(mapReservation)
     if (rows.length === 0) break
+    if (watch) {
+      try {
+        const { materialChange, MATERIAL_COLS } = await import('./guesty-v3-rules')
+        const ids = rows.map((r: any) => String(r.id)).filter(Boolean)
+        const { data: held } = await sb.from('guesty_reservations').select('id, listing_id, check_in, check_out, nights, status, money_total, raw->guestsCount').in('id', ids)
+        const before = new Map(((held || []) as any[]).map(h => [String(h.id), { ...h, guests: h.guestsCount ?? null }]))
+        for (const r of rows as any[]) {
+          const lu = Date.parse(String(r.raw?.lastUpdatedAt || ''))
+          if (!(Number.isFinite(lu) && lu >= Date.parse(since as string))) continue
+          const neu: any = {}; for (const k of MATERIAL_COLS) neu[k] = k === 'guests' ? (r.raw?.guestsCount ?? null) : r[k]
+          changed.set(String(r.id), materialChange(before.get(String(r.id)) || null, neu))
+        }
+      } catch { /* the check never stops the sync */ }
+    }
     const { error } = await sb.from('guesty_reservations').upsert(rows, { onConflict: 'id' })
     if (error) throw new Error(`upsert reservations: ${error.message}`)
     total += rows.length
@@ -588,6 +606,7 @@ export async function syncReservations(
   // its own failures — the legacy sync's result never depends on it.
   // Only callers that pass shadow:true (the reservation crons) run it, so no button or partner route waits on it.
   if (v3?.sync === 'shadow' && opts.shadow && seen.length) { const { shadowCompare } = await import('./guesty-v3'); await shadowCompare(seen, 10) }
+  if (watch && since && changed.size) { const { shadowCompleteness } = await import('./guesty-v3'); await shadowCompleteness(since, changed) }
   return total
 }
 
