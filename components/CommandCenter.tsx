@@ -17,9 +17,10 @@ const TONE: Record<string, string> = {
 const addDays = (d: string, n: number) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10) }
 const niceDay = (d: string, lang: 'en' | 'es') => new Date(d + 'T12:00:00Z').toLocaleDateString(lang === 'es' ? 'es-US' : 'en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' })
 
-export function CommandCenter() {
+/** `initialMarket`: where a market head's desk opens (lib/market-heads-rules). The URL still wins. */
+export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}) {
   const [date, setDate] = useState('')
-  const [market, setMarket] = useState('All')
+  const [market, setMarket] = useState(initialMarket && MARKETS.includes(initialMarket) ? initialMarket : 'All')
   const [person, setPerson] = useState('all')
   const [kind, setKind] = useState('all')
   const [lang, setLang] = useState<'en' | 'es'>('en')

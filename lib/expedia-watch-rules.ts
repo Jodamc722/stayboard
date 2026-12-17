@@ -264,7 +264,41 @@ export function watchMessage(s: XStudy, d: { newPromos: string[]; newJumps: stri
 // promotion is posted once, as one short line each. Older bookings are never announced, so the first run does
 // not flood the room with the backlog.
 export const ALERT_DAYS = 2
-export type XAlert = { id: string; unit: string; building: string; day: string; nights: number; fare: number; promo: string }
+export type XAlert = { id: string; unit: string; building: string; day: string; nights: number; fare: number; promo: string; channel?: string }
+
+// ── EVERY OTA, NOT ONLY EXPEDIA (Jon, 2026-12-17: "build into Lighthouse a way to catch promotions on all the OTAs,
+// but specifically Expedia"). Expedia names its promotion only in the booking notes (promoOf, above). Airbnb, Vrbo,
+// Booking.com and the rest put it on the booking itself, as a discount line: "Early bird", "Last Minute", "Member
+// Price", "Mobile Price", "New listing promotion", a generic channel discount. Our own discounts are NOT promotions:
+// the length-of-stay discount, a weekly/monthly discount, a manual fare cut, a refund. Direct bookings are ours too.
+const OWN_SOURCE = /^(manual|direct|website|be-api|owner|guesty)/i
+const PROMO_TYPE = /^(PROMOTION|GENERIC_CHANNEL_DISCOUNT|CHANNEL_PROMOTION|COUPON)$/i
+const NOT_PROMO = /length\s*of\s*stay|weekly|monthly|refund|resolution|channel\s*fee|tax/i
+const PROMO_WORDS = /promo|early\s*(bird|booking)|last\s*minute|member|mobile|genius|deal|campaign|sale|offer/i
+/** The site a booking came from, as people say it. */
+export function channelLabel(source: unknown): string {
+  const s = str(source)
+  if (isExpedia(s)) return 'Expedia'
+  if (isAirbnb(s)) return 'Airbnb'
+  if (/vrbo|homeaway/i.test(s)) return 'Vrbo'
+  if (/booking/i.test(s)) return 'Booking.com'
+  if (/marriott/i.test(s)) return 'Homes & Villas by Marriott'
+  if (/whimstay/i.test(s)) return 'Whimstay'
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : 'OTA'
+}
+/** The promotions on a non-Expedia OTA booking, from its invoice lines: names joined, or '' when none (or it is ours). */
+export function otaPromoOf(source: unknown, items: unknown): string {
+  if (isExpedia(source) || OWN_SOURCE.test(str(source)) || !Array.isArray(items)) return ''
+  const names: string[] = []
+  for (const i of items as any[]) {
+    const title = str(i?.title), type = str(i?.type), amount = Number(i?.amount)
+    if (!title || !(amount < 0) || NOT_PROMO.test(title)) continue
+    if (!PROMO_TYPE.test(type) && !PROMO_WORDS.test(title)) continue
+    const name = type.toUpperCase() === 'GENERIC_CHANNEL_DISCOUNT' && /^discount$/i.test(title) ? 'Channel discount' : title.slice(0, 60)
+    if (!names.includes(name)) names.push(name)
+  }
+  return names.join(', ')
+}
 export function newPromoBookings(bookings: XBooking[], promos: XPromos, alerted: Record<string, string>, today: string): XBooking[] {
   const from = addDays(today, -ALERT_DAYS)
   return bookings.filter(b => b.channel === 'expedia' && b.day >= from && !!(promos[b.id] || '').trim() && !alerted[b.id])
@@ -272,19 +306,21 @@ export function newPromoBookings(bookings: XBooking[], promos: XPromos, alerted:
 }
 const money0 = (n: number) => '$' + Math.round(n).toLocaleString('en-US')
 export function bookingAlert(list: XAlert[], appUrl: string, cc = ''): { body: string; summary: string } {
-  const head = ':label: *New Expedia booking' + (list.length === 1 ? '' : 's') + ' on a promotion*'
-  const lines = list.slice(0, 8).map(a => '• *' + esc(a.unit || a.building) + '* · ' + a.nights + ' night' + (a.nights === 1 ? '' : 's') + (a.fare ? ' · ' + money0(a.fare) : '') + ' · _' + esc(a.promo) + '_ · booked ' + shortDay(a.day))
+  const ota = list.some(a => a.channel && a.channel !== 'Expedia')
+  const head = ':label: *New ' + (ota ? 'OTA ' : 'Expedia ') + 'booking' + (list.length === 1 ? '' : 's') + ' on a promotion*'
+  const lines = list.slice(0, 8).map(a => '• ' + (ota ? (a.channel || 'Expedia') + ' · ' : '') + '*' + esc(a.unit || a.building) + '* · ' + a.nights + ' night' + (a.nights === 1 ? '' : 's') + (a.fare ? ' · ' + money0(a.fare) : '') + ' · _' + esc(a.promo) + '_ · booked ' + shortDay(a.day))
   if (list.length > 8) lines.push('…and ' + (list.length - 8) + ' more.')
-  lines.push('<' + appUrl + '/admin|Listing desk> · promotions are set in Expedia Partner Central, not Guesty.')
+  lines.push('<' + appUrl + '/admin|Listing desk> · ' + (ota ? 'each promotion is set on that site (Expedia in Partner Central), not in Guesty.' : 'promotions are set in Expedia Partner Central, not Guesty.'))
   if (cc) lines.push(cc)
-  return { body: [head, ...lines].join('\n'), summary: list.length + ' new Expedia booking' + (list.length === 1 ? '' : 's') + ' on a promotion: ' + Array.from(new Set(list.map(a => a.promo))).join(', ') }
+  return { body: [head, ...lines].join('\n'), summary: list.length + ' new ' + (ota ? 'OTA' : 'Expedia') + ' booking' + (list.length === 1 ? '' : 's') + ' on a promotion: ' + Array.from(new Set(list.map(a => a.promo))).join(', ') }
 }
 
 /** The same alert as an email (Jon, 2026-12-09: "Send email too"). Plain HTML, escaped. */
 export function bookingAlertEmail(list: XAlert[], appUrl: string): { subject: string; html: string } {
   const h = (t: string) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-  const rows = list.map(a => '<li><b>' + h(a.unit || a.building) + '</b> · ' + a.nights + ' night' + (a.nights === 1 ? '' : 's') + (a.fare ? ' · ' + h(money0(a.fare)) : '') + ' · <i>' + h(a.promo) + '</i> · booked ' + h(shortDay(a.day)) + '</li>').join('')
-  const subject = 'New Expedia booking' + (list.length === 1 ? '' : 's') + ' on a promotion' + (list.length === 1 ? ': ' + (list[0].unit || list[0].building) : ' (' + list.length + ')')
-  const html = '<p>' + (list.length === 1 ? 'A new Expedia booking came in' : list.length + ' new Expedia bookings came in') + ' on a promotion:</p><ul>' + rows + '</ul><p><a href="' + h(appUrl) + '/admin">Listing desk</a> · promotions are set in Expedia Partner Central, not Guesty.</p>'
+  const ota = list.some(a => a.channel && a.channel !== 'Expedia')
+  const rows = list.map(a => '<li>' + (ota ? h(a.channel || 'Expedia') + ' · ' : '') + '<b>' + h(a.unit || a.building) + '</b> · ' + a.nights + ' night' + (a.nights === 1 ? '' : 's') + (a.fare ? ' · ' + h(money0(a.fare)) : '') + ' · <i>' + h(a.promo) + '</i> · booked ' + h(shortDay(a.day)) + '</li>').join('')
+  const subject = 'New ' + (ota ? 'OTA' : 'Expedia') + ' booking' + (list.length === 1 ? '' : 's') + ' on a promotion' + (list.length === 1 ? ': ' + (list[0].unit || list[0].building) : ' (' + list.length + ')')
+  const html = '<p>' + (list.length === 1 ? 'A new ' + (ota ? 'OTA' : 'Expedia') + ' booking came in' : list.length + ' new ' + (ota ? 'OTA' : 'Expedia') + ' bookings came in') + ' on a promotion:</p><ul>' + rows + '</ul><p><a href="' + h(appUrl) + '/admin">Listing desk</a> · ' + (ota ? 'each promotion is set on that site (Expedia in Partner Central), not in Guesty.' : 'promotions are set in Expedia Partner Central, not Guesty.') + '</p>'
   return { subject, html }
 }

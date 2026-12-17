@@ -1638,76 +1638,31 @@ function WorkingRail({ head, date, dayLabel, docs, rosters, staff, crew, skipped
   return (
     <div className="rounded-xl border border-line bg-white p-3.5 lg:sticky lg:top-3">
       <button type="button" onClick={() => setOpenSm(o => !o)} aria-expanded={openSm} className="lg:hidden w-full flex items-center justify-between gap-2 text-left">
-        <span className="text-[12.5px] font-bold text-ink min-w-0 truncate">Team <span className="font-semibold text-muted">· {isPast ? staff.working + ' scheduled' : staff.working + ' working · ' + staff.need + ' needed'} · </span><span className={short ? 'text-rose-700' : (!isPast && gap > shiftHours) ? 'text-amber-700' : 'text-emerald-700'}>{barTail}</span></span>
+        <span className="text-[12.5px] font-bold text-ink min-w-0 truncate">Team <span className="font-semibold text-muted">· {staff.working} {isPast ? 'scheduled' : 'working'} · {fmtH(staff.kpiH)} KPI</span></span>
         <span className="text-[11px] font-semibold text-brand-700 shrink-0">{openSm ? 'Hide' : 'Open'}</span>
       </button>
       <div className={(openSm ? 'mt-2.5 ' : 'hidden ') + 'lg:block lg:mt-0'}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-2">
         <div className="text-[13px] font-bold text-ink whitespace-nowrap mr-auto">Team · {dayLabel}</div>
-        <span className={'text-[11px] px-1.5 py-0.5 rounded-full font-semibold shrink-0 ' + (isPast ? 'bg-neutral-100 text-neutral-600' : short ? 'bg-rose-100 text-rose-700' : 'bg-green-100 text-green-700')}>{isPast ? staff.working + ' scheduled' : staff.working + ' working · ' + staff.need + ' needed'}</span>
-        {punches && punches.date === date && !punches.error && punches.list.length > 0 && <span className="text-[11px] px-1.5 py-0.5 rounded-full font-semibold shrink-0 bg-emerald-50 text-emerald-800" title="Clocked in on Homebase today: on the clock now / punched at all">{punches.list.filter(p => p.open).length} on the clock · {punches.list.length} punched</span>}
-        {head ? <div className="w-full">{head}</div> : null}
+        <span className="text-[11px] text-muted shrink-0">{staff.working} {isPast ? 'scheduled' : 'working'}{punches && punches.date === date && !punches.error && punches.list.length > 0 ? ' · ' + punches.list.filter(p => p.open).length + ' on the clock' : ''}</span>
       </div>
+      {/* KPI HOURS, AS A GUIDE (Jon, 2026-12-17: "this is a mess … Homebase we use more as a weekly scheduler, not the
+          amount of hours they should work in a shift … it should be a tool that gives our schedulers and team insights in
+          what their hours should look like"). Each clean's KPI time is its labor rate ÷ the hourly pay ($40 → 2h). No
+          shift, no over/short: the gap against clocked hours is the end-of-day report's job. */}
       <div className="mb-2.5 rounded-lg bg-app border border-line px-2.5 py-2">
-        <div className="flex items-baseline justify-between text-[10px] uppercase tracking-wide text-muted font-semibold mb-1"><span>Labor KPI · hours</span><button onClick={() => setRatesOpen(true)} className="normal-case tracking-normal underline decoration-dotted hover:text-ink">Rates</button></div>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-x-2.5 gap-y-0.5 text-[11.5px] tabular-nums items-baseline">
-          <span />
-          <span className="text-[9.5px] uppercase tracking-wide text-muted text-right">KPI</span>
-          <span className="text-[9.5px] uppercase tracking-wide text-muted text-right">Scheduled</span>
-          <span className="text-[9.5px] uppercase tracking-wide text-muted text-right">+/&minus;</span>
-          {shownLines.map(l => (
+        <div className="flex items-baseline justify-between text-[10px] uppercase tracking-wide text-muted font-semibold mb-1"><span>KPI hours today</span><button onClick={() => setRatesOpen(true)} className="normal-case tracking-normal underline decoration-dotted hover:text-ink">Rates</button></div>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 text-[12px] tabular-nums items-baseline">
+          {shownLines.filter(l => l.cleans > 0).map(l => (
             <Fragment key={l.market}>
-              <span className="col-span-4 text-ink font-semibold mt-1">{mkLabel(l.market)} <span className="font-normal text-muted">· {l.cleans} clean{l.cleans === 1 ? '' : 's'}</span></span>
-              <span />
-              <span className="text-right text-ink">{fmtH(l.kpiH)}</span>
-              <span className="text-right text-ink" title={l.working + ' working × ' + shiftHours + 'h' + (l.onCall ? ' · ' + l.onCall + ' on call, not counted' : '')}>{fmtH(l.schedH)} <span className="text-muted">({l.working})</span></span>
-              <span className={'text-right ' + diffCls(l.schedH - l.kpiH)}>{diffTxt(l.schedH - l.kpiH)}</span>
+              <span className="text-ink">{mkLabel(l.market)} <span className="text-muted">· {l.cleans} clean{l.cleans === 1 ? '' : 's'}</span></span>
+              <span className="text-right text-ink font-semibold">{fmtH(l.kpiH)}</span>
             </Fragment>
           ))}
-          {staff.projCleans > 0 && (
-            <>
-              <span className="col-span-4 text-muted mt-1" title="Cleans history says are still likely to book for this weekday, at the market's average hours. Not on the list below yet.">Likely still to book · {staff.projCleans}</span>
-              <span />
-              <span className="text-right text-muted">{fmtH(staff.projH)}</span>
-              <span className="text-right text-muted">&mdash;</span>
-              <span className="text-right text-muted">{'−' + fmtH(staff.projH)}</span>
-            </>
-          )}
-          {staff.bufferH > 0 && (
-            <>
-              <span className="col-span-4 text-muted mt-1" title="The growth buffer from Ops presets, on top of the hours above.">Buffer · {growth}%</span>
-              <span />
-              <span className="text-right text-muted">{fmtH(staff.bufferH)}</span>
-              <span className="text-right text-muted">&mdash;</span>
-              <span className="text-right text-muted">{'−' + fmtH(staff.bufferH)}</span>
-            </>
-          )}
-          <span className="col-span-4 text-ink font-bold border-t border-line pt-1 mt-1.5">Total <span className="font-normal text-muted">· {staff.cleans} clean{staff.cleans === 1 ? '' : 's'}</span></span>
-          <span />
-          <span className="text-right text-ink font-bold">{fmtH(staff.targetH)}</span>
-          <span className="text-right text-ink font-bold">{fmtH(staff.schedH)} <span className="text-muted font-normal">({staff.working})</span></span>
-          <span className={'text-right font-bold ' + diffCls(gap, true)}>{diffTxt(gap)}</span>
+          <span className="text-ink font-bold border-t border-line pt-1 mt-1">Total <span className="font-normal text-muted">· {staff.cleans} clean{staff.cleans === 1 ? '' : 's'}</span></span>
+          <span className="text-right text-ink font-bold border-t border-line pt-1 mt-1">{fmtH(staff.kpiH)}</span>
         </div>
-        <div className={'mt-1.5 text-[11.5px] ' + verdict.cls}>{verdict.text}</div>
-        {staff.onCall > 0 && <div className="text-[10.5px] text-muted">{staff.onCall} on call — not counted in Scheduled.</div>}
-        {dollars && staff.targetH > 0 && <div className="text-[10.5px] text-muted">Expected labor {money(staff.cost + staff.projH * payPerHour)} · scheduled {money(staff.schedH * payPerHour)}</div>}
-        <details className="mt-1">
-          <summary className="text-[10.5px] text-muted cursor-pointer hover:text-ink">How this is worked out</summary>
-          <div className="mt-1 text-[10.5px] leading-snug text-muted space-y-1">
-            <p><b className="text-ink">KPI</b> — each clean on the list at the labor the P&amp;L expects for it, turned into hours at the hourly pay rate (Rates). Vendor cleans and cleans moved to another day are left out.</p>
-            <p><b className="text-ink">Scheduled</b> — cleaners working today × a {shiftHours}h shift. A status set by hand wins; otherwise it is the Homebase schedule. On-call people, supervisors, maintenance and inspectors are not counted unless set to Working by hand. A person on two market lists is counted once.</p>
-            <p><b className="text-ink">Needed</b> — the Total KPI hours ({fmtH(staff.targetH)}) ÷ {shiftHours}h, rounded up (a quarter-hour over does not add a person) = {staff.need}.</p>
-            <p><b className="text-ink">+/&minus;</b> — Scheduled minus KPI. Each column adds up to its Total.</p>
-            {/* WHO COUNTS, BY NAME — so "8 working" can be checked against the rota, and changed
-                from the list below without anyone touching code. */}
-            <div className="border-t border-line pt-1 space-y-0.5">
-              <p><b className="text-ink">Who counts · {crew.filter(p => p.status === 'Working').length} working</b>{crew.some(p => p.status === 'Working') ? ' — ' + crew.filter(p => p.status === 'Working').map(p => shortTeamName(p.name)).join(', ') : ' — nobody'}</p>
-              {crew.some(p => p.status === 'On Call') && <p><b className="text-ink">On call, not counted</b> — {crew.filter(p => p.status === 'On Call').map(p => shortTeamName(p.name)).join(', ')}</p>}
-              {skipped.length > 0 && <p><b className="text-ink">On the schedule, not counted</b> — {skipped.map(x => shortTeamName(x.name) + ' (' + x.why + ')').join(', ')}</p>}
-              <p>To change it: set a person to <b className="text-ink">Working</b> in the list below and they count today, whatever their department; set them to OFF or On Call and they do not. To leave someone out every day, add them to the non-cleaners list in Users → Ops presets.</p>
-            </div>
-          </div>
-        </details>
+        <div className="mt-1 text-[10.5px] text-muted">Each clean at its rate ÷ ${payPerHour}/h ($40 = 2h). Per person below.</div>
       </div>
       {ratesOpen && <CleanRatesEditor onClose={() => setRatesOpen(false)} onSaved={() => { /* the board re-reads on the next load */ }} />}
       <div className="space-y-3 max-h-[480px] overflow-auto pr-1">
@@ -1756,7 +1711,7 @@ function WorkingRail({ head, date, dayLabel, docs, rosters, staff, crew, skipped
                         if (/work/i.test(eff(r)) && dayStarted && shiftBegun(r.shift)) return <span className="text-[10.5px] font-semibold text-amber-700 shrink-0 order-2" title="Working today, but no Homebase clock-in yet">No clock-in</span>
                         return null
                       })()}
-                      {lp ? <span className={'text-[10.5px] tabular-nums shrink-0 order-2 ' + (over ? 'text-rose-700 font-bold' : 'text-ink font-semibold')} title={lp.cleans + ' clean' + (lp.cleans === 1 ? '' : 's') + ' at their estimated time, against a ' + shiftHours + 'h shift' + (over ? ' — over a full shift' : '')}>{fmtH(lp.hours)}<span className="text-muted font-normal">/{shiftHours}h</span></span> : null}
+                      {lp ? <span className="text-[10.5px] tabular-nums shrink-0 order-2 text-ink font-semibold" title={lp.cleans + ' clean' + (lp.cleans === 1 ? '' : 's') + ': the hours they should take on the KPI'}>{fmtH(lp.hours)} <span className="text-muted font-normal">KPI · {lp.cleans}</span></span> : null}
                       {/* Blank means "whatever Homebase says" — the placeholder shows what that is, so
                           an untouched cell still reads as a real answer rather than a dash. */}
                       <select value={r.val} onChange={e => onSet(mk, r.mem, date, e.target.value)} style={{ order: 1, marginLeft: 'auto', maxWidth: 108 }}
@@ -1766,7 +1721,6 @@ function WorkingRail({ head, date, dayLabel, docs, rosters, staff, crew, skipped
                         {TEAM_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
                       </select>
                     </div>
-                    {lp ? <div className="h-1 rounded-full bg-neutral-100 mt-0.5"><div className={'h-full rounded-full ' + (over ? 'bg-rose-500' : 'bg-neutral-400')} style={{ width: Math.min(100, Math.max(4, (lp.hours / shiftHours) * 100)) + '%' }} /></div> : null}
                   </div>
                 )
               })}
