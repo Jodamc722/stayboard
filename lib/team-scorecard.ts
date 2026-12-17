@@ -477,8 +477,8 @@ export function attentionFor(cur: StoredMonth, prev: StoredMonth | null): Flag[]
   for (const c of prev?.cards || []) before[c.key] = c
   for (const c of cur.cards) {
     const p = before[c.key]
-    // A month still running is not compared with a finished one: eight days in, one late turn moves a score 20 points.
-    if (!cur.check.partial && c.score != null && p?.score != null && p.score - c.score >= 10) out.push({ tone: 'bad', key: c.key, text: `${c.name}: score down ${p.score - c.score} points (${p.score} → ${c.score}).` })
+    // No "score down" flag: Lighthouse's own monthly score is retired; the team KPI is Eric's (Jon 12-17).
+    void p
     if (c.late >= 3) out.push({ tone: 'warn', key: c.key, text: `${c.name}: ${c.late} of ${c.turns} same-day turns finished after 4 pm.` })
     if (c.guestN >= 5 && c.guestVsUnit != null && c.guestVsUnit <= -0.25) out.push({ tone: 'warn', key: c.key, text: `${c.name}: guests rate her cleans ${Math.abs(c.guestVsUnit).toFixed(2)} below what those units usually get (${c.guestAvg?.toFixed(2)} of 5 over ${c.guestN} stays, ${c.guestLow} at 4 or under).` })
     if (c.scored >= 2 && c.passAvg != null && c.passAvg < 0.85) out.push({ tone: 'warn', key: c.key, text: `${c.name}: supervisor inspections after their cleans pass ${Math.round(c.passAvg * 100)}% of items.` })

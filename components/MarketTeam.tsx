@@ -6,14 +6,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { X, ExternalLink, Trophy } from 'lucide-react'
 import { teamRows, teamTiles, dashT, type DashLang, type TeamPerson, type TeamRow } from '@/lib/market-dash-rules'
-import { scT, type ScBar } from '@/lib/kpi-scorecard'
+import { scT, indexTone, noTaskTone, type ScBar, type ScMarketKpis, type ScPerson } from '@/lib/kpi-scorecard'
 import { nameMatches } from '@/lib/person-name'
 
 const NAVY = '#0A175F'
 const getJson = (u: string) => fetch(u, { cache: 'no-store' }).then(async r => ({ status: r.status, j: r.ok ? await r.json().catch(() => null) : null })).catch(() => ({ status: 0, j: null }))
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 
-type Sc = { connected: boolean; reason?: string; period?: string; board: { rank: number; name: string; score: number; cleans: number }[] } | null
+type Sc = { connected: boolean; reason?: string; period?: string; board: { rank: number; name: string; score: number; cleans: number }[]; team?: ScMarketKpis | null; people?: ScPerson[] } | null
 type Me = { name: string; score: number | null; rank: number | null; of: number; ranked: boolean; bars: ScBar[]; nudge: string | null } | null
 
 export function MarketTeam({ market, markets, lang }: { market: string; markets: string[]; lang: DashLang }) {
@@ -43,17 +43,22 @@ export function MarketTeam({ market, markets, lang }: { market: string; markets:
       setCc({ shifts, kpi: Array.from(by.entries()).map(([person, r]) => ({ person, within: r.within, finished: r.finished, delta: Math.round(r.delta) })) })
     })
     getJson('/api/scorecards/kpi?market=' + encodeURIComponent(market) + '&lang=' + lang).then(({ status, j }) =>
-      setSc(status === 401 || status === 403 ? { connected: false, reason: 'access', board: [] } : j && j.ok ? { connected: !!j.connected, reason: j.reason, period: j.period, board: j.board || [] } : { connected: false, board: [] }))
+      setSc(status === 401 || status === 403 ? { connected: false, reason: 'access', board: [] } : j && j.ok ? { connected: !!j.connected, reason: j.reason, period: j.period, board: j.board || [], team: j.team || null, people: Array.isArray(j.people) ? j.people : undefined } : { connected: false, board: [] }))
   }, [market, lang])
 
   const rows = useMemo(() => Array.isArray(people) && cc ? teamRows(people, [market], todayET(), cc.shifts, cc.kpi, nameMatches) : [], [people, cc, market])
   const tiles = useMemo(() => teamTiles(rows), [rows])
+  // Eric's scorecard is THE team KPI (Jon 12-17). Owner/admin get his per-person rows; everyone else keeps the
+  // within-KPI-today column until Jon turns the scores on for the team.
+  const eric = sc && sc.connected && sc.people ? sc.people : null
+  const ericOf = (name: string) => (eric ? eric.find(p => nameMatches(p.name, name)) || null : null)
 
   if (people === 'denied') return <p className="rounded-2xl border border-line bg-white p-4 text-[13px] text-slate-600">{t('Team numbers need Training edit access.')}</p>
   return (
     <div className="flex flex-col gap-4">
+      {sc && sc.connected && sc.team ? <EricKpis team={sc.team} period={sc.period} es={es} /> : null}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {tiles.map(x => <div key={x.key} className="rounded-2xl border border-line bg-white p-3">
+        {tiles.filter(x => !(eric && x.key === 'kpi')).map(x => <div key={x.key} className="rounded-2xl border border-line bg-white p-3">
           <div className="text-[12px] font-semibold text-slate-600">{es ? x.es : x.en}</div>
           <div className={'mt-0.5 text-[24px] font-bold ' + 'text-[#0A175F]'}>{people === null || !cc ? '…' : x.value}</div>
           {x.sub && <div className="text-[11.5px] text-slate-500">{es ? x.sub.es : x.sub.en}</div>}
@@ -63,7 +68,7 @@ export function MarketTeam({ market, markets, lang }: { market: string; markets:
         <section className="min-w-0 flex-1 overflow-x-auto rounded-2xl border border-line bg-white">
           <table className="w-full text-left text-[13px]">
             <thead><tr className="border-b border-line text-[11.5px] uppercase tracking-wide text-slate-500">
-              {['Person', 'Today', 'Within KPI', 'Inspections', 'Portal training', ''].map(h => <th key={h} className="px-3 py-2 font-semibold">{h ? t(h) : ''}</th>)}
+              {['Person', 'Today', eric ? 'Score' : 'Within KPI', 'Inspections', 'Portal training', ''].map(h => <th key={h} className="px-3 py-2 font-semibold">{h ? t(h) : ''}</th>)}
             </tr></thead>
             <tbody>
               {people === null || !cc ? <tr><td colSpan={6} className="px-3 py-4 text-slate-500">…</td></tr>
@@ -71,7 +76,8 @@ export function MarketTeam({ market, markets, lang }: { market: string; markets:
                 : rows.map(r => <tr key={r.key} className="border-b border-line/60 last:border-0">
                   <td className="px-3 py-2"><button type="button" onClick={() => setOpen(r)} className="text-left font-semibold text-[#0A175F] hover:underline">{r.name}</button><div className="text-[11.5px] text-slate-500">{[r.title, r.tenure && (es ? r.tenure.es : r.tenure.en)].filter(Boolean).join(' · ')}</div></td>
                   <td className="px-3 py-2 text-slate-700">{r.shift || <span className="text-slate-400">{t('Off')}</span>}</td>
-                  <td className="px-3 py-2" title={r.kpiPct == null ? t('No finished cleans yet') : undefined}>{r.kpiPct == null ? <span className="text-slate-400">—</span> : <span className="font-semibold text-[#0A175F]">{r.kpiPct}%</span>}</td>
+                  {eric ? <EricCell p={ericOf(r.name)} es={es} />
+                    : <td className="px-3 py-2" title={r.kpiPct == null ? t('No finished cleans yet') : undefined}>{r.kpiPct == null ? <span className="text-slate-400">—</span> : <span className="font-semibold text-[#0A175F]">{r.kpiPct}%</span>}</td>}
                   <td className="px-3 py-2">{r.inspPass == null ? <span className="text-slate-400">—</span> : r.inspPass + '%'}</td>
                   <td className="px-3 py-2"><span className={r.trainingLate > 0 ? 'font-bold text-[#0A175F]' : r.training.red ? 'font-semibold text-slate-500' : 'text-slate-700'}>{es ? r.training.es : r.training.en}</span>
                     {r.training.pct != null && <div className="mt-1 h-1 w-24 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full" style={{ width: r.training.pct + '%', background: NAVY }} /></div>}</td>
@@ -87,6 +93,44 @@ export function MarketTeam({ market, markets, lang }: { market: string; markets:
       </div>
       {open && <PersonPanel row={open} market={market} lang={lang} onClose={() => setOpen(null)} />}
     </div>
+  )
+}
+
+const IDX: Record<'good' | 'bad', string> = { good: 'text-emerald-700', bad: 'text-rose-700' }
+const idx = (x: number | null) => x == null ? '—' : x.toFixed(2)
+const pctOf = (x: number | null) => x == null ? '—' : Math.round(x * 100) + '%'
+
+/** Eric's team KPIs for this market: team score, minutes per clean, off-task and untimed shares, the supervisor's grade. */
+function EricKpis({ team, period, es }: { team: ScMarketKpis; period?: string; es: boolean }) {
+  const nt = noTaskTone(team.noTaskShare)
+  const cells: [string, string, string, string?][] = [
+    [es ? 'Puntaje del equipo' : 'Team score', team.score == null ? '—' : String(Math.round(team.score)), es ? '70 = en meta' : '70 = on target'],
+    [es ? 'Minutos por limpieza' : 'Minutes per clean', team.minutesPerClean == null ? '—' : String(Math.round(team.minutesPerClean)), es ? 'minutos-persona, Breezeway' : 'person-minutes, Breezeway'],
+    [es ? 'Fuera de tarea' : 'Off-task', pctOf(team.noTaskShare), es ? 'horas marcadas sin tarea' : 'clocked hours not in a task', nt === 'good' ? 'text-emerald-700' : nt === 'bad' ? 'text-rose-700' : nt === 'mid' ? 'text-amber-700' : undefined],
+    [es ? 'Sin temporizador' : 'Untimed cleans', pctOf(team.untimedShare), es ? '20% o más = 0 puntos' : '20% or more scores 0'],
+  ]
+  if (team.supervisor) cells.push([es ? 'Nota del supervisor' : 'Supervisor grade', team.supervisor.grade == null ? '—' : String(Math.round(team.supervisor.grade)),
+    `${team.supervisor.name} · ${es ? 'equipo' : 'team'} ${team.supervisor.teamScore == null ? '—' : Math.round(team.supervisor.teamScore)} + ${(team.supervisor.bonus ?? 0).toFixed(1)}`])
+  return (
+    <section className="rounded-2xl border border-line bg-white p-3">
+      <div className="flex items-center gap-2 text-[12px] font-semibold text-slate-600"><Trophy size={13} style={{ color: NAVY }} />{es ? 'KPIs de Eric' : "Eric's KPIs"}{period && <span className="ml-auto font-normal text-slate-500">{period} · {team.cleaners} {es ? 'en ranking' : 'ranked'}</span>}</div>
+      <div className="mt-2 grid grid-cols-2 gap-3 md:grid-cols-5">
+        {cells.map(([k, v, sub, tone]) => <div key={k}><div className="text-[11.5px] text-slate-500">{k}</div><div className={'text-[22px] font-bold ' + (tone || 'text-[#0A175F]')}>{v}</div><div className="text-[11px] text-slate-500">{sub}</div></div>)}
+      </div>
+    </section>
+  )
+}
+
+/** A person's Eric score with the two speed indexes under it (lower is better; ≤0.90 green, ≥1.10 red). */
+function EricCell({ p, es }: { p: ScPerson | null; es: boolean }) {
+  if (!p) return <td className="px-3 py-2 text-slate-400" title={es ? 'No está en la tabla de Eric' : "Not on Eric's scorecard"}>—</td>
+  const n = indexTone(p.vsNorm), b = indexTone(p.vsBudget)
+  return (
+    <td className="px-3 py-2 whitespace-nowrap">
+      <span className="font-semibold text-[#0A175F]">{p.score ?? '—'}</span>
+      {p.ranked && p.rank ? <span className="ml-1 text-[11px] text-slate-500">#{p.rank}</span> : <span className="ml-1 text-[11px] text-slate-400">{es ? 'sin ranking' : 'not ranked'}</span>}
+      <div className="text-[11px] text-slate-500">{es ? 'unidad' : 'unit'} <span className={n ? IDX[n] : ''}>{idx(p.vsNorm)}</span> · {es ? 'presup.' : 'budget'} <span className={b ? IDX[b] : ''}>{idx(p.vsBudget)}</span></div>
+    </td>
   )
 }
 

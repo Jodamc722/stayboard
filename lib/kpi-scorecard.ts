@@ -16,8 +16,14 @@ export type ScHousekeeper = {
   turns?: number; turnsOnTime?: number; untimed?: number; untimedShare?: number; noTaskShare?: number
   reviews?: number; measureStars?: number; points?: ScPoints; score?: number
 }
-export type ScMeta = { weights?: Record<string, number>; minCleans?: number; team?: { score?: number } }
-export type ScDoc = { version?: string; builtAt?: string; from?: string; to?: string; housekeepers: ScHousekeeper[]; meta: ScMeta }
+export type ScTeam = { score?: number; minutesPerClean?: number; noTaskShare?: number; untimedShare?: number }
+export type ScMeta = { weights?: Record<string, number>; minCleans?: number; team?: ScTeam; teamPoints?: ScPoints }
+/** Eric's supervisor grade (guide: grade = the county team's clean-weighted score + 1 point per own clean a week, ≤ 5). */
+export type ScSupervisor = {
+  name: string; region: string; score?: number; teamScore?: number; bonus?: number; ownPerWeek?: number
+  ranked?: number; cleaners?: number; cleans?: number; lowSample?: boolean; points?: ScPoints
+}
+export type ScDoc = { version?: string; builtAt?: string; from?: string; to?: string; housekeepers: ScHousekeeper[]; supervisors: ScSupervisor[]; meta: ScMeta }
 
 export const SC_PARTS = ['budget', 'norm', 'reviews', 'noTask', 'timer', 'turns'] as const
 export type ScPart = typeof SC_PARTS[number]
@@ -42,10 +48,14 @@ export function scorecardOf(row: any): ScDoc | null {
   const hk = parse(row.housekeepers)
   if (!Array.isArray(hk)) return null
   const meta = parse(row.meta) || {}
-  const housekeepers: ScHousekeeper[] = hk.filter((h: any) => h && typeof h.name === 'string' && h.name.trim()).map((h: any) => {
-    const p = h.points && typeof h.points === 'object' ? h.points : {}
+  const pointsOf = (raw: any): ScPoints => {
+    const p = raw && typeof raw === 'object' ? raw : {}
     const points: ScPoints = {}
     for (const k of SC_PARTS) { const v = num(p[k]); if (v != null) points[k] = v }
+    return points
+  }
+  const housekeepers: ScHousekeeper[] = hk.filter((h: any) => h && typeof h.name === 'string' && h.name.trim()).map((h: any) => {
+    const points = pointsOf(h.points)
     return {
       name: String(h.name).trim(), region: String(h.region || ''), shared: bool(h.shared), ranked: bool(h.ranked),
       cleans: num(h.cleans), minutesPerClean: num(h.minutesPerClean), efficiency: num(h.efficiency), vsBudget: num(h.vsBudget),
@@ -53,11 +63,86 @@ export function scorecardOf(row: any): ScDoc | null {
       noTaskShare: num(h.noTaskShare), reviews: num(h.reviews), measureStars: num(h.measureStars), points, score: num(h.score),
     }
   })
+  const supRaw = parse(row.supervisors)
+  const supervisors: ScSupervisor[] = (Array.isArray(supRaw) ? supRaw : []).filter((s: any) => s && typeof s.name === 'string' && s.name.trim()).map((s: any) => ({
+    name: String(s.name).trim(), region: String(s.region || ''), score: num(s.score), teamScore: num(s.teamScore), bonus: num(s.bonus),
+    ownPerWeek: num(s.ownPerWeek), ranked: num(s.ranked), cleaners: num(s.cleaners), cleans: num(s.cleans), lowSample: bool(s.lowSample),
+    points: pointsOf(s.parts),
+  }))
+  const t = meta.team && typeof meta.team === 'object' ? meta.team : {}
+  const team: ScTeam = { score: num(t.score), minutesPerClean: num(t.minutesPerClean), noTaskShare: num(t.noTaskShare), untimedShare: num(t.untimedShare) }
   return {
     version: row.version != null ? String(row.version) : undefined,
     builtAt: row.built_at || row.builtAt || undefined, from: row.from || undefined, to: row.to || undefined,
-    housekeepers, meta: { weights: meta.weights, minCleans: num(meta.minCleans), team: meta.team },
+    housekeepers, supervisors, meta: { weights: meta.weights, minCleans: num(meta.minCleans), team, teamPoints: pointsOf(meta.teamPoints) },
   }
+}
+
+/** Eric's index colours (guide, Dec 17 update): time taken ÷ what it should take, lower is better.
+ *  0.90 or under is good, 1.10 or over is bad, anything within 10% has no colour. */
+export function indexTone(x: number | null | undefined): 'good' | 'bad' | null {
+  if (x == null || !Number.isFinite(x)) return null
+  if (x <= 0.9 + 1e-9) return 'good'
+  if (x >= 1.1 - 1e-9) return 'bad'
+  return null
+}
+
+/** Eric's share bands for "clocked but not in a task" (guide, Trends heat map): ≤20% good, 20–30% mid, >30% bad. */
+export function noTaskTone(share: number | null | undefined): 'good' | 'mid' | 'bad' | null {
+  if (share == null || !Number.isFinite(share)) return null
+  return share <= 0.2 ? 'good' : share <= 0.3 ? 'mid' : 'bad'
+}
+
+export type ScMarketKpis = {
+  market: string; score: number | null; minutesPerClean: number | null; noTaskShare: number | null; untimedShare: number | null
+  cleaners: number; cleans: number; points: ScPoints
+  supervisor: null | { name: string; grade: number | null; teamScore: number | null; bonus: number | null; ownPerWeek: number | null }
+}
+/** The team KPIs for one market as Eric's scorecard has them. 'All' (or '') is his whole-team line; a market is its
+ *  supervisor's team score where he grades one (Broward, Miami), else the clean-weighted mean of the market's ranked,
+ *  non-shared cleaners, the same way he builds a team score. Minutes / shares are clean-weighted over those cleaners. */
+export function marketKpis(doc: ScDoc | null, market: string): ScMarketKpis | null {
+  if (!doc) return null
+  const all = !market || /^all$/i.test(market)
+  const pool = doc.housekeepers.filter(h => h.ranked && !h.shared && (all || sameMarket(h.region, market)))
+  const wmean = (pick: (h: ScHousekeeper) => number | undefined) => {
+    let s = 0, w = 0
+    for (const h of pool) { const v = pick(h), c = h.cleans ?? 0; if (v != null && c > 0) { s += v * c; w += c } }
+    return w ? s / w : null
+  }
+  const points: ScPoints = {}
+  for (const k of SC_PARTS) { const v = wmean(h => h.points?.[k]); if (v != null) points[k] = v }
+  const sup = all ? null : doc.supervisors.find(s => sameMarket(s.region, market)) || null
+  const cleans = pool.reduce((s, h) => s + (h.cleans ?? 0), 0)
+  if (all) {
+    const t = doc.meta.team || {}
+    return {
+      market: 'All', score: t.score ?? wmean(h => h.score), minutesPerClean: t.minutesPerClean ?? wmean(h => h.minutesPerClean),
+      noTaskShare: t.noTaskShare ?? wmean(h => h.noTaskShare), untimedShare: t.untimedShare ?? wmean(h => h.untimedShare),
+      cleaners: pool.length, cleans, points: Object.keys(doc.meta.teamPoints || {}).length ? doc.meta.teamPoints! : points, supervisor: null,
+    }
+  }
+  return {
+    market: marketOfRegion(market), score: sup?.teamScore ?? wmean(h => h.score),
+    minutesPerClean: wmean(h => h.minutesPerClean), noTaskShare: wmean(h => h.noTaskShare), untimedShare: wmean(h => h.untimedShare),
+    cleaners: pool.length, cleans, points: sup && Object.keys(sup.points || {}).length ? sup.points! : points,
+    supervisor: sup ? { name: sup.name, grade: sup.score ?? null, teamScore: sup.teamScore ?? null, bonus: sup.bonus ?? null, ownPerWeek: sup.ownPerWeek ?? null } : null,
+  }
+}
+
+export type ScPerson = { name: string; market: string; ranked: boolean; rank: number | null; score: number | null; cleans: number; vsNorm: number | null; vsBudget: number | null; noTaskShare: number | null; untimedShare: number | null }
+/** Every non-shared person in a market (or 'All') with Eric's score, rank in their market and the two speed indexes.
+ *  Full names: this list is for owner/admin screens only (the route never sends it to anyone else). */
+export function peopleOf(doc: ScDoc | null, market: string): ScPerson[] {
+  if (!doc) return []
+  const all = !market || /^all$/i.test(market)
+  const ranks = new Map<string, number>()
+  for (const m of Array.from(new Set(doc.housekeepers.map(h => marketOfRegion(h.region))))) for (const r of leaderboard(doc, m)) ranks.set(r.key, r.rank)
+  return doc.housekeepers.filter(h => !h.shared && (all || sameMarket(h.region, market))).map(h => ({
+    name: h.name, market: marketOfRegion(h.region), ranked: !!h.ranked, rank: ranks.get(h.name) ?? null,
+    score: scoreOf(h, doc.meta), cleans: h.cleans ?? 0, vsNorm: h.efficiency ?? null, vsBudget: h.vsBudget ?? null,
+    noTaskShare: h.noTaskShare ?? null, untimedShare: h.untimedShare ?? null,
+  })).sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.name.localeCompare(b.name))
 }
 
 /** MIAMI / BROWARD / PALMBEACH (the DRR's regions) → the Lighthouse market names. */
