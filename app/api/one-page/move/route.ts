@@ -53,7 +53,10 @@ export async function POST(req: Request) {
     if (refusal) return NextResponse.json({ ok: false, error: refusal }, { status: 400 })
   }
   const w = await updateBreezewayTask(taskId, plan.patch)
-  if (!w.ok) return NextResponse.json({ ok: false, error: `Breezeway ${w.status}: ${w.text.slice(0, 200)}` }, { status: 502 })
+  if (!w.ok) {
+    console.error('one-page move: Breezeway', w.status, w.text.slice(0, 500))
+    return NextResponse.json({ ok: false, error: `Breezeway didn't take the change (status ${w.status}).` }, { status: 502 })
+  }
   // VERIFY + WRITE THROUGH (same as /api/breezeway/assign): read the task back and stamp the mirror, so the board's
   // reload shows the move instead of the pre-move row until the 30-minute sync.
   let assignees: string[] = [], date = target

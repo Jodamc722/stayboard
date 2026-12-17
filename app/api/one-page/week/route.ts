@@ -8,6 +8,7 @@ import { liveListings } from '@/lib/multical-data'
 import { pageRows } from '@/lib/db-page'
 import { taskTabOf, isDoneStatus } from '@/lib/task-tabs-rules'
 import { noCodes } from '@/lib/briefs/field-recap'
+import { cleanText } from '@/lib/api-v1-text'
 import { weekDays, type WeekCard } from '@/lib/one-page-move-rules'
 
 export const dynamic = 'force-dynamic'
@@ -44,7 +45,7 @@ export async function GET(req: NextRequest) {
       const names: string[] = asg.map((a: any) => str(a?.name)).filter(Boolean)
       const ids: number[] = asg.map((a: any) => Number(a?.id ?? a?.assignee_id)).filter((n: number) => Number.isFinite(n) && n > 0)
       const done = isDoneStatus(t.status, t.finished_at)
-      cards.push({ id: str(t.id), unit: noCodes(place.unit), name: noCodes(str(t.name)).slice(0, 80), kind: taskTabOf(str(t.name), t.type_department), date: str(t.scheduled_date).slice(0, 10),
+      cards.push({ id: str(t.id), unit: noCodes(place.unit), name: (noCodes(cleanText(str(t.name)) || '') || 'Task').slice(0, 80), kind: taskTabOf(str(t.name), t.type_department), date: str(t.scheduled_date).slice(0, 10),
         done, started: !done && (!!t.started_at || /progress|start/i.test(str(t.status))),
         // A row whose ids don't line up with its names can't be dragged safely (we'd drop someone): no ids, read-only.
         assigneeIds: ids.length === names.length ? ids : [], assignees: names.length ? names : (str(t.assignee_name) ? [str(t.assignee_name)] : []), market: place.market })
