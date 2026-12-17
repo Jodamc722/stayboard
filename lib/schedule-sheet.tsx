@@ -42,7 +42,7 @@ type Clean = {
   sameDayTurn: boolean; vendor: string | null; assignedNames: string[]
   guestOut?: string | null; nights?: number | null
   extended?: boolean; movedFrom?: string | null; blocked?: boolean; walkInRisk?: boolean; rebook?: boolean
-  nextArrival?: string | null; guestyOnly?: boolean
+  nextArrival?: string | null; guestyOnly?: boolean; unplaced?: boolean
 }
 
 const INK = '#0b0b0b'
@@ -187,7 +187,10 @@ export async function buildScheduleSheet(opts: SheetOpts): Promise<{
   // A Botanica row can never be assigned to anyone on it, so it only ever read as a clean nobody
   // picked up. The vendor's own work is still on the board under the Vendor tab.
   const ours = all.filter(c => !c.vendor)
-  const cleans = ours.filter(c => market === 'all' || String(c.market || '').toLowerCase() === market)
+  // A PER-MARKET SHEET CARRIES ONLY CLEANS WE CAN PLACE IN THAT MARKET (Jon, 2026-12-17: "when I went to
+  // push the Miami schedule, it had 906 on that push"). A clean nothing places (lib/schedule-build
+  // `unplaced`) shows on the whole-day sheet only, never on a market's sheet or in its channel.
+  const cleans = ours.filter(c => market === 'all' || (!c.unplaced && String(c.market || '').toLowerCase() === market))
 
   // ── ONE ROW PER CLEAN, PER PERSON ON IT ──────────────────────────────────────────────────────
   // A clean with two names gets a row under each of them. They are both going, and a sheet that
