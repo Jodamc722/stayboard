@@ -59,6 +59,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { code: stri
     const st = r.steps.find(s => s.key === 'call'); if (st && r.call.at && st.status === 'todo') { st.status = 'doing'; st.date = r.call.at.slice(0, 10) }
   }
   if (typeof b.archived === 'boolean') r.archived = b.archived
+  // Mark complete / reopen (Jon 12-17): moves the onboarding to Completed; who and when are kept.
+  if (typeof b.completed === 'boolean') { if (b.completed) { r.completedAt = new Date().toISOString(); r.completedBy = String(g.access.email || '').slice(0, 160) } else { delete r.completedAt; delete r.completedBy } }
   // the live date and the management fee (lib/owner-onboard OODeal)
   if (b.deal && typeof b.deal === 'object') r.deal = cleanDeal(b.deal, r.deal)
   // THE ADDRESS FOLLOWS THE BUILDING (Jon, 2026-12-10): a new or changed building or unit fills the address from the

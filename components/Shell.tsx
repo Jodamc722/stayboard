@@ -547,7 +547,7 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
           {/* STAY REBRAND (12-17): white STAY logo on the navy rail; the old mark stays for the Paper/Legacy themes. */}
           <div className="lh-stay-logo">
             <img src="/stay-logo-white.svg" alt="Stay" width={84} height={40} className="block" />
-            <span className="block mt-1.5 font-semibold text-[10px] tracking-[0.3em] text-ink/80">LIGHTHOUSE</span>
+            <span className="mt-1.5 flex items-center gap-1.5 font-semibold text-[10px] tracking-[0.3em] text-ink/80"><LighthouseMark size={16} className="!text-ink" />LIGHTHOUSE</span>
           </div>
           <div className="lh-old-logo flex items-center gap-2.5">
             <LighthouseMark size={24} />
@@ -677,6 +677,7 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
             <div className="px-4 pt-4 pb-3 flex items-center gap-2.5 border-b border-line">
               {business === 'garden' ? <GardenBrand compact /> : <>
               <img src="/stay-logo-white.svg" alt="Stay" width={64} height={31} className="lh-stay-logo" />
+              <span className="lh-stay-logo"><span className="inline-flex items-center gap-1.5 font-semibold text-[10px] tracking-[0.3em] text-ink/80"><LighthouseMark size={16} className="!text-ink" />LIGHTHOUSE</span></span>
               <span className="lh-old-logo flex items-center gap-2.5"><LighthouseMark size={22} />
               <span className="font-bold text-[12px] tracking-[0.22em] text-ink">LIGHTHOUSE</span></span></>}
               <button type="button" onClick={() => setDrawerOpen(false)} aria-label="Close menu"
