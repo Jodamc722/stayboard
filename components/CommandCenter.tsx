@@ -11,7 +11,7 @@ import { DayPrompt } from '@/components/DayPrompt'
 import { DispatchBoard } from '@/components/DispatchBoard'
 import { lanesOf, numbersOf, toneOf, ccT, esTask, typeTagOf, unassignedCleans, type CcTask } from '@/lib/command-center-rules'
 
-type Data = { ok: boolean; error?: string; date: string; today: string; tasks: CcTask[]; onShift: Record<string, { label: string; market: string }>; people: string[]; slack: { id: string; summary: string; urgent: boolean; owner: string; channel: string; since: string; market: string }[]; shiftsKnown: boolean; dashV2?: boolean; shiftMin?: number }
+type Data = { ok: boolean; error?: string; date: string; today: string; tasks: CcTask[]; onShift: Record<string, { label: string; market: string }>; people: string[]; slack: { id: string; summary: string; urgent: boolean; owner: string; channel: string; since: string; market: string }[]; shiftsKnown: boolean; dashV2?: boolean; kpiView?: boolean; shiftMin?: number }
 const MARKETS = ['All', 'Miami', 'Broward', 'North']
 const KINDS: { k: string; label: string }[] = [{ k: 'all', label: 'All tasks' }, { k: 'departures', label: 'Cleans' }, { k: 'inspections', label: 'Inspections' }, { k: 'strips', label: 'Strips' }, { k: 'maintenance', label: 'Maintenance' }, { k: 'other', label: 'Other' }]
 const TONE: Record<string, string> = {
@@ -205,7 +205,7 @@ export function CommandCenter({ initialMarket, embedded = false, lang: langProp 
       <div className="flex flex-wrap items-start gap-4">
         {v2 && <div className="min-w-0" style={{ flex: '999 1 620px' }}>
           <DispatchBoard tasks={tasks} onShift={data?.onShift || {}} roster={roster} market={market} kind={kind} lang={lang} date={date || data?.today || ''}
-            arrivals={brief?.arrivals ?? null} vipUnits={(brief?.vip || []).map(v => v.title)} shiftMin={data?.shiftMin} onChanged={() => load(date)}
+            arrivals={brief?.arrivals ?? null} vipUnits={(brief?.vip || []).map(v => v.title)} shiftMin={data?.shiftMin} kpiView={!!data?.kpiView} onChanged={() => load(date)}
             reportHref={x => x.reportUrl || schedHref(x.kind)} />
         </div>}
         {/* THE DAY BY PERSON */}

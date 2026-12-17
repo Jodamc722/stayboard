@@ -18,7 +18,13 @@ export type DispatchColumn = {
   tasks: DispatchTask[]; open: number; done: number; cleans: number; openKpiMin: number; load: LoadState
 }
 
-export function mergeDashV2(raw: any): { on: boolean } { return { on: !!(raw && typeof raw === 'object' && raw.on === true) } }
+export function mergeDashV2(raw: any): { on: boolean; kpiToTeam: boolean } {
+  const o = raw && typeof raw === 'object' ? raw : {}
+  return { on: o.on === true, kpiToTeam: o.kpiToTeam === true }
+}
+/** Per-cleaner KPI pace (actual vs KPI per person, and the started/finished times behind it) is Jon's only (rule
+ *  12-13) until he turns on market_dash_v2.kpiToTeam: owner/admin see it, everyone else gets no actuals at all. */
+export function kpiVisible(isAdmin: boolean, cfg: { kpiToTeam: boolean }): boolean { return isAdmin || cfg.kpiToTeam === true }
 
 const norm = (s: string) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
 

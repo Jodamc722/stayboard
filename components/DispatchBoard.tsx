@@ -16,7 +16,7 @@ type Toast = { text: string; undo?: { taskId: string; assigneeIds: number[] }; e
 export function DispatchBoard(p: {
   tasks: DispatchTask[]; onShift: Record<string, { label: string; market: string }>; roster: RosterPerson[]
   market: string; kind: string; lang: 'en' | 'es'; date: string; arrivals: number | null; vipUnits: string[]; shiftMin?: number
-  onChanged: () => void; reportHref: (x: DispatchTask) => string
+  onChanged: () => void; reportHref: (x: DispatchTask) => string; kpiView?: boolean
 }) {
   const t0 = ccT(p.lang), td = dispT(p.lang)
   const t = (s: string) => { const a = td(s); return a !== s ? a : t0(s) }
@@ -202,10 +202,10 @@ export function DispatchBoard(p: {
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-[15px] font-bold text-[#0A175F]">{t('Scheduling')}</h2>
         <span className="ml-auto inline-flex overflow-hidden rounded-lg border border-line" role="tablist">
-          {(['board', 'kpi', 'timeline'] as const).map(v => <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={'h-8 px-3 text-[12.5px] font-semibold ' + (view === v ? 'text-white' : 'text-[#5E6470] bg-white')} style={view === v ? { background: NAVY } : undefined}>{t(v === 'board' ? 'Ops board' : v === 'kpi' ? 'Departure cleans · KPI' : 'Timeline')}</button>)}
+          {(p.kpiView ? ['board', 'kpi', 'timeline'] as const : ['board', 'timeline'] as const).map(v => <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={'h-8 px-3 text-[12.5px] font-semibold ' + (view === v ? 'text-white' : 'text-[#5E6470] bg-white')} style={view === v ? { background: NAVY } : undefined}>{t(v === 'board' ? 'Ops board' : v === 'kpi' ? 'Departure cleans · KPI' : 'Timeline')}</button>)}
         </span>
       </div>
-      {view === 'kpi' && <KpiView />}
+      {view === 'kpi' && p.kpiView && <KpiView />}
       {view === 'timeline' && <TimelineView />}
       {view === 'board' && <>
       <div className="flex gap-3 overflow-x-auto pb-2" style={{ scrollSnapType: 'x proximity' }}>
