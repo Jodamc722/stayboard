@@ -198,7 +198,7 @@ export function isPaid(money: any): boolean {
 
 /** Is the split already on this folio (any Revenue Fee or Cleaning fee line, at any amount)? */
 export function isSplit(items: any[]): boolean {
-  const ls = (Array.isArray(items) ? items : []).map(lineOf)
+  const ls: Line[] = (Array.isArray(items) ? items : []).map(lineOf)
   return ls.some(l => isRevFee(l) || isCleaning(l))
 }
 
@@ -216,7 +216,7 @@ export function planSplit(r: SplitInput, s: SplitSettings): Plan | Refusal {
   if (['confirmed', 'checked_in', 'checked_out', 'closed'].indexOf(str(r.status).toLowerCase()) < 0) return no('not_confirmed', 'booking is ' + (r.status || 'of no status'))
   const m = r.money || {}
   const raw: any[] = Array.isArray(m.invoiceItems) ? m.invoiceItems : []
-  const lines = raw.map(lineOf)
+  const lines: Line[] = raw.map(lineOf)
   if (isSplit(raw)) return no('already_split', 'already split (a Revenue Fee or Cleaning fee line is on the folio)')
   const svc = lines.filter(isService)
   if (svc.length !== 1 || svc[0].amount <= 0) return no('no_service', svc.length > 1 ? 'more than one Service line' : svc.length ? 'Service is already $0' : 'no Service line to split')
@@ -319,7 +319,7 @@ export function planSplit(r: SplitInput, s: SplitSettings): Plan | Refusal {
  * is not on the folio the way the plan expects.
  */
 export function taxBody(op: Extract<Op, { kind: 'tax' }>, reservationId: string, checkIn: string, liveItems: any[]): { body: any; amount: number; lineId: string | null } | { error: string } {
-  const lines = (Array.isArray(liveItems) ? liveItems : []).map(lineOf)
+  const lines: Line[] = (Array.isArray(liveItems) ? liveItems : []).map(lineOf)
   const realize = [{ date: checkIn }]
   const name = op.tax.toLowerCase()
   if (op.target === 'add') {
@@ -340,7 +340,7 @@ export function taxBody(op: Extract<Op, { kind: 'tax' }>, reservationId: string,
 
 /** After steps 2-4: the fee lines must be what the plan said before any tax is touched. */
 export function checkFees(plan: Plan, liveItems: any[]): string[] {
-  const ls = (Array.isArray(liveItems) ? liveItems : []).map(lineOf)
+  const ls: Line[] = (Array.isArray(liveItems) ? liveItems : []).map(lineOf)
   const out: string[] = []
   const svc = ls.filter(isService)
   if (svc.length !== 1 || !same(svc[0].amount, 0)) out.push('Service reads ' + svc.map(l => l.amount.toFixed(2)).join(', ') + ', expected 0.00')
@@ -353,7 +353,7 @@ export function checkFees(plan: Plan, liveItems: any[]): string[] {
 
 /** The final check: balance 0, the folio total equal to what was paid, and every line as the plan said. */
 export function verifyFolio(plan: Plan, money: any): { ok: boolean; problems: string[]; lines: Line[] } {
-  const ls = (Array.isArray(money?.invoiceItems) ? money.invoiceItems : []).map(lineOf)
+  const ls: Line[] = (Array.isArray(money?.invoiceItems) ? money.invoiceItems : []).map(lineOf)
   const problems: string[] = []
   if (!same(num(money?.balanceDue), 0)) problems.push('balance due is ' + cents(num(money?.balanceDue)).toFixed(2))
   const total = folioTotal(ls)
@@ -384,7 +384,7 @@ export function wasSplit(r: SplitInput): boolean {
 }
 
 export function auditSplit(r: AuditInput, s: SplitSettings): AuditRow {
-  const ls = (Array.isArray(r.money?.invoiceItems) ? r.money.invoiceItems : []).map(lineOf)
+  const ls: Line[] = (Array.isArray(r.money?.invoiceItems) ? r.money.invoiceItems : []).map(lineOf)
   const issues: AuditRow['issues'] = []
   const svc = cents(ls.filter(isService).reduce((t, l) => t + l.amount, 0))
   if (!same(svc, 0)) issues.push({ kind: 'service', text: 'Service is $' + svc.toFixed(2) + ', not $0' })

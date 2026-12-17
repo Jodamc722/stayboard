@@ -108,7 +108,7 @@ export async function splitQueue(o: { month?: string; building?: string } = {}):
     if (!p.ok && p.code === 'not_paid') { unpaid++; continue }
     buildings.add(r.building)
     if (o.building && r.building !== o.building) continue
-    const ls = (r.money?.invoiceItems || []).map(lineOf)
+    const ls: Line[] = (r.money?.invoiceItems || []).map(lineOf)
     out.push({
       id: r.id, code: r.code, unit: r.unit, building: r.building, guest: r.guest, checkIn: r.checkIn, unitType: typeKey(r.building, r.bedrooms),
       paid: cents(Number(r.money?.totalPaid) || 0), service: cents(ls.filter((l: Line) => l.secondIdentifier === 'SERVICE').reduce((t: number, l: Line) => t + l.amount, 0)),
@@ -145,7 +145,7 @@ export async function cleaningProposals(): Promise<FeeProposal[]> {
     .order('id').range(a, b), 10)
   const samples: { building: string; bedrooms: number | null; cleaning: number; checkIn: string }[] = []
   for (const r of rows) {
-    const ls = (Array.isArray(r.inv) ? r.inv : []).map(lineOf)
+    const ls: Line[] = (Array.isArray(r.inv) ? r.inv : []).map(lineOf)
     const cf = ls.filter((l: Line) => l.normalType === 'CF').reduce((t: number, l: Line) => t + l.amount, 0)
     if (!(cf > 0)) continue
     const l = lm.get(str(r.listing_id))
@@ -209,7 +209,7 @@ export async function runSplit(id: string, fingerprint: string, by: string): Pro
     entry.status = status; entry.reason = reason
     let folio: SplitResult['folio']
     if (live) {
-      const ls = (Array.isArray(live.invoiceItems) ? live.invoiceItems : []).map(lineOf)
+      const ls: Line[] = (Array.isArray(live.invoiceItems) ? live.invoiceItems : []).map(lineOf)
       entry.after = lineView(ls); entry.balanceAfter = cents(Number(live.balanceDue) || 0)
       folio = { lines: entry.after, balanceDue: entry.balanceAfter, totalPaid: cents(Number(live.totalPaid) || 0), total: folioTotal(ls) }
     }
