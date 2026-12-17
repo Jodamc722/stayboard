@@ -139,16 +139,26 @@ export function isVendorManaged(building?: string | null, name?: string | null):
   return !!defFor(building, name)?.vendor
 }
 
-/** Building first (a building sits in one market), then city, then Miami-Dade as the default. */
-export function marketOf(building?: string | null, city?: string | null, name?: string | null): Market {
+/**
+ * The market when something actually says so (a known building, or a Broward / North city), else
+ * null. Miami-Dade cities still count as an answer. Used where a wrong guess goes out to staff: the
+ * housekeeping sheet pushed to one market's channel (Jon, 2026-12-17, 906 on the Miami push).
+ */
+export function marketKnown(building?: string | null, city?: string | null, name?: string | null): Market | null {
   const d = defFor(building, name)
   if (d) return d.market
   const c = norm(city)
   if (c) {
     if (NORTH_CITIES.some(n => c.includes(n))) return 'North'
     if (BROWARD_CITIES.some(n => c.includes(n))) return 'Broward'
+    return 'Miami'
   }
-  return 'Miami'
+  return null
+}
+
+/** Building first (a building sits in one market), then city, then Miami-Dade as the default. */
+export function marketOf(building?: string | null, city?: string | null, name?: string | null): Market {
+  return marketKnown(building, city, name) || 'Miami'
 }
 
 export function tierOf(lux: boolean): 'Lux' | 'Other' { return lux ? 'Lux' : 'Other' }
