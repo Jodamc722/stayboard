@@ -640,7 +640,8 @@ function flagsOf(raw: any): Record<string, string> {
   if (raw && typeof raw === 'object') for (const k of FLAG_KEYS) { const v = clean((raw as any)[k], 40); if (v) out[k] = v }
   return out
 }
-const photoOff = (raw: any) => { const f = flagsOf(raw); return !!(f._hide || f._block) }
+/** Hidden by the person (_hide) or a manager (_block): every reader of staff photos uses this. */
+export const photoOff = (raw: any) => { const f = flagsOf(raw); return !!(f._hide || f._block) }
 const SHIRTS = ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL']
 function answersOf(raw: any): Record<string, string> {
   const out: Record<string, string> = {}
