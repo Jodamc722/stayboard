@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { CommandCenter } from '@/components/CommandCenter'
+import { MarketDashboard } from '@/components/MarketDashboard'
 import { MARKET_PLAN, marketLabel, type DeskMarket } from '@/lib/market-heads-rules'
 
 type Tab = 'today' | 'plan' | 'brief'
@@ -13,7 +14,14 @@ type Section = { key: string; title: string; rows?: Row[]; groups?: { name: stri
 type Plan = { name: string; dayLabel: string; tiles: Tile[]; sections: Section[]; note?: string }
 const tone = (t?: string) => t === 'red' ? 'text-rose-700' : t === 'amber' ? 'text-amber-700' : t === 'green' ? 'text-emerald-700' : 'text-ink'
 
-export function MarketDesk({ markets, mine, heads }: { markets: DeskMarket[]; mine: boolean; heads: Record<string, string[]> }) {
+export function MarketDesk({ markets, mine, heads, v2 = false, name = '' }: { markets: DeskMarket[]; mine: boolean; heads: Record<string, string[]>; v2?: boolean; name?: string }) {
+  const [preview, setPreview] = useState<boolean | null>(null)
+  useEffect(() => { try { setPreview(new URLSearchParams(window.location.search).get('v2') === '1') } catch { setPreview(false) } }, [])
+  if (v2 || preview) return <MarketDashboard markets={markets} heads={heads} name={name} />
+  return <ClassicDesk markets={markets} mine={mine} heads={heads} />
+}
+
+function ClassicDesk({ markets, mine, heads }: { markets: DeskMarket[]; mine: boolean; heads: Record<string, string[]> }) {
   const [market, setMarket] = useState<DeskMarket>(markets[0])
   const [tab, setTab] = useState<Tab>('today')
   const [brief, setBrief] = useState<{ m: DeskMarket; plan?: Plan; error?: string } | null>(null)
