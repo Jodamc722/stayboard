@@ -144,7 +144,7 @@ export function periodLabel(doc: ScDoc | null, lang: ScLang = 'en'): string {
 }
 
 export const SC_ES: Record<string, string> = {
-  'Team score': 'Puntaje del equipo', 'Top of the team': 'Top del equipo', 'Not connected yet': 'Sin conexión todavía',
+  'Team score': 'Puntaje del equipo', 'Top of the team': 'Top del equipo', 'Not connected yet': 'Sin conexión todavía', 'Shown to Jon only for now.': 'Por ahora solo lo ve Jon.',
   'Score': 'Puntaje', 'Rank': 'Puesto', 'Cleans': 'Limpiezas', 'Not ranked yet': 'Aún sin ranking',
   "Eric's scorecard isn't shared with Lighthouse yet.": 'La tabla de Eric aún no está compartida con Lighthouse.',
   'Nobody ranked in this market yet.': 'Aún no hay nadie en el ranking de este mercado.', 'Pick a person to see their bars.': 'Elige a una persona para ver sus barras.',
