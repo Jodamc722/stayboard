@@ -9,7 +9,7 @@ import { ArrowRight } from 'lucide-react'
 import { CommandDayList } from '@/components/CommandDayList'
 import { CommandCenter } from '@/components/CommandCenter'
 import { MarketTeam } from '@/components/MarketTeam'
-import { OP_MARKETS, OP_SUBS, OP_TABS, OP_TAB_LABEL, boardMarket, briefPlan, readOpQuery, type OpMarket, type OpSub, type OpTab } from '@/lib/one-page-rules'
+import { OP_MARKETS, OP_SUBS, OP_TABS, OP_TAB_LABEL, boardMarket, briefPlan, readOpQuery, type RailStay, type OpMarket, type OpSub, type OpTab } from '@/lib/one-page-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB'
 const getJson = (u: string) => fetch(u, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
@@ -52,6 +52,13 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
     })
   }, [plan])
 
+  const [stays, setStays] = useState<{ key: string; rows: RailStay[] } | null | false>(null)
+  useEffect(() => {
+    setStays(null)
+    getJson('/api/one-page/stays?market=' + bm).then(j => setStays(j && j.ok ? { key: bm, rows: j.stays || [] } : false))
+  }, [bm])
+  const todayYmd = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+
   const pill = (on: boolean) => 'h-8 rounded-full px-3 text-[12.5px] font-semibold border ' + (on ? 'border-transparent text-[#0A175F]' : 'border-white/30 text-white/85 hover:text-white')
   const briefBox = (
     <section className="rounded-2xl border border-line bg-white p-4">
@@ -64,11 +71,25 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
     </section>)
   const rail = (
     <aside className="flex flex-col gap-3 w-full lg:w-[300px] shrink-0">
-      {/* A placeholder looks like one (Mia): the solid navy box comes back when real stays fill it. */}
-      <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-4">
-        <h3 className="text-[14px] font-bold text-ink">VIP, big and owner stays</h3>
-        <p className="mt-1 text-[12.5px] text-slate-600">Coming in the next update: today&apos;s VIP, large-group and owner stays for this market.</p>
-      </section>
+      {/* Solid navy once real stays fill it (Mia); quiet white when there are none or it can't be read. */}
+      {stays && stays.key === bm && stays.rows.length ? (
+        <section className="rounded-2xl p-4 text-white" style={{ background: NAVY }}>
+          <h3 className="text-[14px] font-bold">VIP, big and owner stays</h3>
+          <ul className="mt-2 flex flex-col gap-1.5">
+            {stays.rows.slice(0, 8).map(r => (
+              <li key={r.id} className="flex items-center gap-2 text-[12.5px]">
+                <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: SAND, color: NAVY }}>{r.kind}</span>
+                <span className="min-w-0 flex-1 truncate">{r.unit} · {r.guest}</span>
+                <span className="shrink-0 text-white/75">{r.checkIn === todayYmd ? 'Today' : 'Tomorrow'}{r.inspected ? ' · inspected' : ''}</span>
+              </li>))}
+          </ul>
+          {stays.rows.length > 8 ? <p className="mt-1.5 text-[11.5px] text-white/70">+{stays.rows.length - 8} more</p> : null}
+        </section>
+      ) : (
+        <section className="rounded-2xl border border-line bg-white p-4">
+          <h3 className="text-[14px] font-bold text-ink">VIP, big and owner stays</h3>
+          <p className="mt-1 text-[12.5px] text-slate-600">{stays === false ? 'Could not read the stays.' : !stays || stays.key !== bm ? 'Loading…' : 'None arriving today or tomorrow.'}</p>
+        </section>)}
       {briefBox}
     </aside>)
 
@@ -101,7 +122,8 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
       {tab === 'today' && (
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
           <div className="min-w-0 flex-1">
-            <CommandDayList />
+            {bm !== 'All' ? <p className="mb-2 text-[12px] text-slate-600">Showing {bm === 'North' ? 'Palm Beach' : bm} rows only. The day line and Eve stay company-wide.</p> : null}
+            <CommandDayList market={bm} />
           </div>
           {rail}
         </div>)}

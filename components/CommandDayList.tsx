@@ -57,6 +57,7 @@ import { dueState, type Post as BoardPost } from '@/lib/bulletin'
 import { EveInboxToday, useEveInboxToday } from '@/components/EveInboxToday'
 import { CommandHub, ApprovalRow, SecHead } from '@/components/command/Hub'
 import { TodayAsk } from '@/components/command/TodayAsk'
+import { filterDayByMarket, type DayMarket } from '@/lib/day-market'
 
 type Sev = NextItem['severity']
 type Ranked = { key: string; sev: Sev; rank: number; node: ReactNode }
@@ -132,8 +133,10 @@ function fixLabel(i: NextItem): string {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
-export function CommandDayList() {
-  const { data, loading, error, refresh } = useCachedFetch<CommandDay & { error?: string }>(DAY_URL, { ttl: 60_000, persist: true })
+export function CommandDayList({ market }: { market?: DayMarket | 'All' | null } = {}) {
+  const { data: raw, loading, error, refresh } = useCachedFetch<CommandDay & { error?: string }>(DAY_URL, { ttl: 60_000, persist: true })
+  // ONE MARKET (one-page desk, 2026-12-17): the same read, filtered to the market's rows (lib/day-market).
+  const data = useMemo(() => (raw && raw.ok ? filterDayByMarket(raw, market) as CommandDay & { error?: string } : raw), [raw, market])
   // The day first, everything else behind it (2026-10-01, load time): these two used to race the day read.
   const { data: rosterRes } = useCachedFetch<{ people: Roster[] }>(data ? '/api/breezeway/people' : null, { ttl: 10 * 60_000 })
   // Vendor visits live on the task board (leadership): read only by people who open it (Lighthouse revamp PR 0).
