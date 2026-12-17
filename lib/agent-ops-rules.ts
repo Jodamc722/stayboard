@@ -120,14 +120,17 @@ export function glArchiveRefusal(l: any, reservations: number | null, linkedBy: 
 /** guesty_listing_update (Jon 2026-12-13: "optimize it in lighthouse and it should push to Guesty"). A Jon-approved
  *  copy fix on a LIVE listing: title and description sections (set, or find/replace inside them), amenities add or
  *  remove, accommodates, and the unit number in the address (Eve/Lola 12-13: Elser 4102's address said 2403, so guests
- *  go to the wrong door). Never prices, channels, photos, the calendar, house rules, or any other part of the address. The dry run
+ *  go to the wrong door). House rules too, as a section (Lola/Ray 12-17, Amrit 1101: the 4,387-character template replaced
+ *  by a reviewed short text; the write still sends every live publicDescription key). Never prices, channels, photos,
+ *  the calendar, or any other part of the address. The dry run
  *  returns the before/after diff; a live run refuses when a find is no longer in Guesty's text (the copy changed
  *  since review), writes, then reads Guesty back. */
-export const LU_SECTIONS = ['summary', 'space', 'access', 'neighborhood', 'transit', 'notes'] as const
+export const LU_SECTIONS = ['summary', 'space', 'access', 'neighborhood', 'transit', 'notes', 'houseRules'] as const
 export type LuSection = typeof LU_SECTIONS[number]
 export type LuField = 'title' | LuSection
 export const LU_FIELDS: readonly LuField[] = ['title', ...LU_SECTIONS]
-export const LU_MAX_TITLE = 100, LU_MAX_SECTION = 5000, LU_MAX_REPLACE = 20, LU_MAX_AMENITY_CHANGES = 30
+// LU_MAX_HOUSE_RULES: Jon 12-09, house rules stay short (600 characters at most).
+export const LU_MAX_TITLE = 100, LU_MAX_SECTION = 5000, LU_MAX_HOUSE_RULES = 600, LU_MAX_REPLACE = 20, LU_MAX_AMENITY_CHANGES = 30
 export type LuReplace = { field: LuField; find: string; with: string; all: boolean }
 export type LuArgs = { listingId: string; set: Partial<Record<LuField, string>>; replace: LuReplace[]; amenitiesAdd: string[]; amenitiesRemove: string[]; accommodates?: number; unit?: string }
 export type LuLive = { title: string; sections: Partial<Record<LuSection, string>>; amenities: string[]; accommodates: number | null; address?: Record<string, any> | null }
@@ -144,6 +147,7 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
     const v = s(inSet[k])
     if (!v) return { ok: false, error: `set.${k} is empty` }
     if (v.length > (k === 'title' ? LU_MAX_TITLE : LU_MAX_SECTION) || /[<>]/.test(v)) return { ok: false, error: `set.${k} is too long or has < >` }
+    if (k === 'houseRules' && v.length > LU_MAX_HOUSE_RULES) return { ok: false, error: `set.houseRules is over ${LU_MAX_HOUSE_RULES} characters` }
     set[k as LuField] = v
   }
   const inRep = Array.isArray(o.replace) ? o.replace : []
@@ -155,6 +159,7 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
     if (set[field] !== undefined) return { ok: false, error: `${field} is both set and replaced; pick one` }
     if (!find.trim() || find.length > 1000) return { ok: false, error: 'replace.find is empty or over 1000 characters' }
     if (w === null || w.length > 2000 || /[<>]/.test(w)) return { ok: false, error: 'replace.with is missing, over 2000 characters, or has < >' }
+    if (field === 'houseRules' && w.length > LU_MAX_HOUSE_RULES) return { ok: false, error: `replace.with for houseRules is over ${LU_MAX_HOUSE_RULES} characters` }
     replace.push({ field, find, with: w, all: r?.all === true })
   }
   const list = (x: any) => (Array.isArray(x) ? x.map((y: any) => s(y)).filter(Boolean) : [])
@@ -301,7 +306,8 @@ export function luPlan(a: LuArgs, live: LuLive): { ok: true; text: Partial<Recor
   for (const f of LU_FIELDS) {
     const v = text[f]
     if (v === undefined) continue
-    if (v.length > (f === 'title' ? LU_MAX_TITLE : LU_MAX_SECTION)) return { ok: false, error: `${f} would be over ${f === 'title' ? LU_MAX_TITLE : LU_MAX_SECTION} characters` }
+    const max = f === 'title' ? LU_MAX_TITLE : f === 'houseRules' ? LU_MAX_HOUSE_RULES : LU_MAX_SECTION
+    if (v.length > max) return { ok: false, error: `${f} would be over ${max} characters` }
     if (v.trim() === now(f).trim()) { delete text[f]; continue }
     changes.push({ field: f, before: now(f), after: v })
   }
