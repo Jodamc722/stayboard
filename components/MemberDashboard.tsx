@@ -15,7 +15,8 @@ import { ChevronRight, ClipboardCheck, Check, X, GraduationCap, TrendingUp, Tren
 import type { Profile, Lang } from '@/components/MemberProfile'
 import { taskName } from '@/components/MemberPortal'
 
-const serif: React.CSSProperties = { fontFamily: "var(--font-display, 'Julius Sans One'), 'Montserrat', sans-serif", fontWeight: 400, letterSpacing: '0.01em' }
+// v3 (Mia 12-17): Julius only for greetings and page titles; card titles are Montserrat semibold.
+const serif: React.CSSProperties = { fontFamily: "'Montserrat', system-ui, sans-serif", fontWeight: 600, letterSpacing: '0' }
 const H = ({ children, right }: { children: ReactNode; right?: ReactNode }) => <div className="flex items-baseline justify-between mb-2 mt-5 px-1"><h2 className="text-[17px] font-semibold text-ink">{children}</h2>{right}</div>
 const Card = ({ children, className = '' }: { children: ReactNode; className?: string }) => <div className={`rounded-2xl bg-white border border-line ${className}`}>{children}</div>
 const pct = (n: number | null | undefined) => n == null ? '—' : `${Math.round(n * 100)}%`
@@ -245,7 +246,7 @@ export function NoticeCards({ notices, lang, onTraining, onRead, onAll }: { noti
   return (
     <div className="mt-3 rounded-2xl bg-white border border-line border-l-4 border-l-brand-600 px-4 py-3.5">
       <div className="flex items-center gap-2">
-        <span className="text-[10.5px] font-bold uppercase tracking-wider text-brand-600">{!n.read ? t.fresh : t.todo}{n.dueOn ? ` · ${t.due} ${day(n.dueOn, lang)}` : ''}</span>
+        <span className="text-[12px] font-bold text-brand-600">{!n.read ? t.fresh : t.todo}{n.dueOn ? ` · ${t.due} ${day(n.dueOn, lang)}` : ''}</span>
         {open.length > 1 ? <button type="button" onClick={onAll} className="ml-auto text-[12px] font-semibold text-brand-600">{t.all} · {open.length}</button> : null}
       </div>
       <div className="text-[18px] leading-snug mt-1 text-ink" style={serif}>{two(n.title, lang)}</div>

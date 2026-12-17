@@ -151,7 +151,10 @@ export function AboutForm({ data, lang, mode, act, onChanged }: { data: Profile;
       <H>{es ? 'Sobre mí' : mode === 'manager' ? 'About them' : 'About me'}</H>
       <div className="rounded-3xl bg-white border border-line px-4 py-5">
         <div className="flex items-center gap-4">
-          <PhotoButton data={data} lang={lang} act={act} onChanged={onChanged} />
+          <span className="inline-flex flex-col items-center gap-1.5">
+            <PhotoButton data={data} lang={lang} act={act} onChanged={onChanged} />
+            {mode === 'manager' ? <HidePhoto data={data} act={act} onChanged={onChanged} /> : null}
+          </span>
           <div className="min-w-0">
             <div className="text-[19px] font-semibold text-ink leading-tight" style={serif}>{es ? 'Cuéntanos de ti' : mode === 'manager' ? data.person.name : 'Tell us about you'}</div>
             <p className="text-[12.5px] text-muted mt-1 leading-snug">{es ? 'Dos minutos. Así sabemos cómo celebrarte. Toca la cámara para poner tu foto.' : mode === 'manager' ? 'Fill this in for them, or they can from their own portal. Tap the camera to add a photo.' : 'Two minutes. It is how we know what to bring you and when to celebrate you. Tap the camera to add your photo.'}</p>
@@ -184,6 +187,21 @@ export function AboutForm({ data, lang, mode, act, onChanged }: { data: Profile;
         {msg ? <p className={`text-[13px] mt-2 text-center ${msg.ok ? 'text-emerald-700' : 'text-rose-600'}`}>{msg.text}</p> : null}
       </div>
     </>
+  )
+}
+
+/** MANAGER: HIDE A PHOTO (Jon, 2026-12-17: "give me the ability to hide a photo"). Hidden = initials for everyone;
+ *  only a manager can show it again. Also says when the person switched their own photo off. */
+function HidePhoto({ data, act, onChanged }: { data: Profile; act: Act; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const a = data.portal.about
+  if (!a?.photoUrl && !a?.blocked) return null
+  const flip = async () => { setBusy(true); try { await act({ action: 'photo.hide', hide: !a?.blocked }); onChanged() } catch { /* stays as is */ } finally { setBusy(false) } }
+  return (
+    <span className="flex flex-col items-center gap-0.5">
+      <button type="button" onClick={flip} disabled={busy} className="text-[12px] font-semibold text-brand-600 underline underline-offset-2 disabled:opacity-50">{a?.blocked ? 'Show photo' : 'Hide photo'}</button>
+      {a?.blocked ? <span className="text-[11px] text-muted">Hidden: initials show</span> : a?.hidden ? <span className="text-[11px] text-muted">They turned it off</span> : null}
+    </span>
   )
 }
 
