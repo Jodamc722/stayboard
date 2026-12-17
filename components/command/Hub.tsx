@@ -848,9 +848,11 @@ function Lane({ area, items, focused, empty, right, hide }: { area: Area; items:
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
-export function CommandHub({ d, live, roster, fixRows, claims, links, approvals, onCleared, onChanged, needs, needsCount = 0 }: {
+export function CommandHub({ d, live, roster, fixRows, claims, links, approvals, onCleared, onChanged, needs, needsCount = 0, personal = false }: {
   d: CommandDay; live: NextItem[]; roster: Roster[]; fixRows: NextItem[]; claims: NextItem[]; links: NextItem[]; approvals: GuestDeskRow[]
   onCleared: (key: string) => void; onChanged: () => void
+  /** The one-page desk (2026-12-17): every row gets "Not important" / "Done" that hide it for THIS person today only. */
+  personal?: boolean
   /** Eve's asks and Slack posts waiting to send (CommandDayList's DecideBand rows), drawn inside Needs you. */
   needs?: ReactNode; needsCount?: number
 }) {
@@ -1013,6 +1015,17 @@ export function CommandHub({ d, live, roster, fixRows, claims, links, approvals,
 
   // NOW: the top of everything, across areas — but only rows that clear the bar.
   // Decisions stay in Needs you; Now is the work (2026-11-10).
+  // PER-PERSON DISMISS (one-page desk only): hidden rows leave every list; "Show N dismissed" brings them back.
+  const mineHidden = usePersonalHidden(personal)
+  if (personal) {
+    const kept: HubItem[] = []
+    for (const it of items) {
+      const h = mineHidden.hidden[it.key]
+      if (h && !mineHidden.showAll) continue
+      kept.push({ ...it, node: <PersonalRow itemKey={it.key} hidden={h || null} act={mineHidden.act}>{it.node}</PersonalRow> })
+    }
+    items.splice(0, items.length, ...kept)
+  }
   const nowAll = items.filter(i => i.score >= NOW_MIN && i.sub !== 'Needs you').sort((a, b) => b.score - a.score)
   // Everything that clears the bar is drawn (2026-11-10: "open, not collapsible").
   const now = nowAll
@@ -1057,6 +1070,10 @@ export function CommandHub({ d, live, roster, fixRows, claims, links, approvals,
       {/* THE DAY IN SIX NUMBERS — done against needed; the other counts sit under More. */}
       <DayKpis d={d} live={live} roster={roster} can={{ assign: can.assign, plan: can.plan, calls: can.calls, glitchApprove: acc.atLeast('glitches', 'full') }} onChanged={onChanged} />
 
+      {personal && Object.keys(mineHidden.hidden).length > 0 ? (
+        <button onClick={() => mineHidden.setShowAll(v => !v)} className="-mb-6 text-[12.5px] font-semibold text-[#0A175F] hover:underline">
+          {mineHidden.showAll ? 'Hide dismissed' : 'Show ' + Object.keys(mineHidden.hidden).length + ' dismissed'}
+        </button>) : null}
       {/* NEEDS YOU — the calls only you make, at the top, always here. */}
       <section id="needs" className="scroll-mt-4">
         <SecHead title="Your decisions" count={needsN} note={needsN ? 'approvals, refunds, claims, Eve’s asks and Slack posts waiting to send' : 'nothing waiting on your decision'} />
@@ -1150,4 +1167,42 @@ function withLane(i: HubItem): ReactNode {
 }
 export function tomorrowOf(ymd: string): string {
   const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10)
+}
+
+// ── PER-PERSON DISMISS (one-page desk, Jon 2026-12-17) ──────────────────────────────────────────
+const OP_DISMISS_URL = '/api/one-page/dismiss'
+type PersonalHidden = Record<string, { outcome: 'skipped' | 'done'; at: string }>
+function usePersonalHidden(on: boolean) {
+  const q = useCachedFetch<{ ok: boolean; hidden: PersonalHidden }>(on ? OP_DISMISS_URL : null, { ttl: 60_000 })
+  const [local, setLocal] = useState<PersonalHidden | null>(null)
+  const [showAll, setShowAll] = useState(false)
+  useEffect(() => { setLocal(null) }, [q.data])
+  const hidden: PersonalHidden = local || (q.data && q.data.ok ? q.data.hidden || {} : {})
+  const act = async (key: string, outcome: 'skipped' | 'done' | null) => {
+    const prev = hidden
+    const next = { ...hidden }
+    if (outcome) next[key] = { outcome, at: new Date().toISOString() }; else delete next[key]
+    setLocal(next)
+    try {
+      const r = await fetch(OP_DISMISS_URL, { method: outcome ? 'POST' : 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, outcome }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok || !j.ok) throw new Error('save')
+      setLocal(j.hidden || next); invalidateCache(OP_DISMISS_URL)
+    } catch { setLocal(prev) }
+  }
+  return { hidden, act, showAll, setShowAll }
+}
+/** A Today row with this person's own "Not important" / "Done" under it; a dismissed row shown again offers "Bring back". */
+export function PersonalRow({ itemKey, hidden, act, children, lane }: { itemKey: string; hidden: { outcome: 'skipped' | 'done' } | null; act: (k: string, o: 'skipped' | 'done' | null) => void; children: ReactNode; lane?: string }) {
+  const child = lane && isValidElement(children) ? cloneElement(children as any, { lane }) : children
+  return (
+    <div className={hidden ? 'opacity-60' : undefined}>
+      {child}
+      <div className="flex items-center justify-end gap-3 px-3 pb-1.5 -mt-1 text-[11.5px]">
+        {hidden
+          ? <><span className="text-muted">{hidden.outcome === 'done' ? 'You marked this done' : 'You marked this not important'}</span><button onClick={() => act(itemKey, null)} className="font-semibold text-[#0A175F] hover:underline">Bring back</button></>
+          : <><button onClick={() => act(itemKey, 'skipped')} title="Hide it for you, for today" className="text-muted hover:text-ink">Not important</button><button onClick={() => act(itemKey, 'done')} title="Hide it for you, for today" className="font-semibold text-[#0A175F] hover:underline">Done</button></>}
+      </div>
+    </div>
+  )
 }

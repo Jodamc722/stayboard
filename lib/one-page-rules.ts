@@ -37,3 +37,24 @@ export function railStays(rows: { reservation_id: string; unit_name: string; gue
     .map(r => ({ id: r.reservation_id, unit: r.unit_name, guest: (r.guest_name || 'Guest').split(/\s+/)[0], checkIn: String(r.check_in).slice(0, 10), kind: KIND[r.reason], inspected: /finished|done|complete/i.test(String(r.status || '')) }))
     .sort((a, b) => a.checkIn.localeCompare(b.checkIn) || a.unit.localeCompare(b.unit))
 }
+
+// ── PER-PERSON DISMISS (Jon, 2026-12-17: "Not important" / "Done" hides a row for that person that day,
+// "Show N dismissed" brings them back, and we log who). Stored in app_settings `op_dismissed` as
+// { 'YYYY-MM-DD': { email: { rowKey: { outcome, at } } } }, the last 7 days kept.
+export const OP_DISMISS_KEY = 'op_dismissed'
+export type OpDismissEntry = { outcome: 'skipped' | 'done'; at: string }
+export type OpDismissStore = Record<string, Record<string, Record<string, OpDismissEntry>>>
+export function applyOpDismiss(store: unknown, day: string, email: string, key: string, change: { outcome: 'skipped' | 'done'; at: string } | null, keepFrom: string): OpDismissStore {
+  const cur = (store && typeof store === 'object' && !Array.isArray(store) ? store : {}) as OpDismissStore
+  const out: OpDismissStore = {}
+  for (const d of Object.keys(cur)) if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d >= keepFrom) out[d] = { ...cur[d] }
+  const mine = { ...((out[day] || {})[email] || {}) }
+  if (change) mine[key] = { outcome: change.outcome, at: change.at }
+  else delete mine[key]
+  out[day] = { ...(out[day] || {}), [email]: mine }
+  return out
+}
+export function myOpDismissed(store: unknown, day: string, email: string): Record<string, OpDismissEntry> {
+  const s = (store && typeof store === 'object' ? store : {}) as OpDismissStore
+  return { ...(((s[day] || {})[email]) || {}) }
+}
