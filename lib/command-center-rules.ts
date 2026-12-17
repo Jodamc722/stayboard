@@ -27,6 +27,9 @@ export type CcTask = {
   assigneeIds?: number[]
   /** KPI minutes for a departure clean (lib/clean-rates priceClean); null when unknown. */
   kpiMin?: number | null
+  /** Breezeway start / finish stamps (ISO), for actual minutes against KPI. */
+  startedAt?: string | null
+  finishedAt?: string | null
 }
 export type CcLane = { person: string; market: string; onShift: boolean; shift: string; tasks: CcTask[]; flag: string }
 export type CcFilter = { market: string; person: string; kind: string }

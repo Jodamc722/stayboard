@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check, GripVertical, Undo2, X } from 'lucide-react'
 import { ccT, esTask, typeTagOf } from '@/lib/command-center-rules'
-import { boardOf, planMove, applyMove, stripOf, quietTag, dispT, fmtH, plural, SHIFT_MIN, type DispatchTask, type DispatchColumn, type RosterPerson } from '@/lib/dispatch-rules'
+import { kpiTiles, kpiByCleaner, timelineBlocks, TL_START, TL_END, boardOf, planMove, applyMove, quietTag, isGenericName, estMinOf, dispT, fmtH, plural, SHIFT_MIN, type DispatchTask, type DispatchColumn, type RosterPerson } from '@/lib/dispatch-rules'
 
 const NAVY = '#0A175F'
 type Toast = { text: string; undo?: { taskId: string; assigneeIds: number[] }; error?: boolean }
@@ -31,8 +31,12 @@ export function DispatchBoard(p: {
   useEffect(() => { if (!toast || toast.error) return; const h = setTimeout(() => setToast(null), 8000); return () => clearTimeout(h) }, [toast])
 
   const shiftMin = p.shiftMin || SHIFT_MIN
+  const [view, setView] = useState<'board' | 'kpi' | 'timeline'>('board')
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => { const h = setInterval(() => setNowMs(Date.now()), 60_000); return () => clearInterval(h) }, [])
+  const tiles = useMemo(() => kpiTiles(tasks, p.market, nowMs), [tasks, p.market, nowMs])
+  const kpiPeople = useMemo(() => kpiByCleaner(tasks, p.market, nowMs), [tasks, p.market, nowMs])
   const { tray, columns } = useMemo(() => boardOf(tasks, p.onShift, p.roster, { market: p.market, kind: p.kind }), [tasks, p.onShift, p.roster, p.market, p.kind])
-  const strip = stripOf(tasks.filter(x => p.market === 'All' || x.market === p.market), columns, p.arrivals)
   const vip = useMemo(() => new Set(p.vipUnits.map(u => u.toLowerCase())), [p.vipUnits])
   const rosterName = (id: number | null) => (id == null ? '' : p.roster.find(r => r.id === id)?.name || '')
 
@@ -97,19 +101,19 @@ export function DispatchBoard(p: {
         onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && !x.done) { e.preventDefault(); setPicked(isPicked ? null : { id: x.id, from }) } }}
         title={[x.name, x.offShift.length ? 'Not on shift: ' + x.offShift.join(', ') : ''].filter(Boolean).join('\n')}
         className={'group relative rounded-xl border bg-white px-2.5 py-2 text-left transition ' +
-          (x.done ? 'opacity-50 border-line' : needsNow ? 'border-[#B42318]/50 shadow-[inset_3px_0_0_#B42318] cursor-grab' : 'border-line cursor-grab hover:shadow-sm') +
+          (x.done ? 'opacity-50 border-line' : needsNow ? 'border-line shadow-[inset_3px_0_0_#B42318] cursor-grab' : 'border-line cursor-grab hover:shadow-sm') +
           (isPicked ? ' ring-2 ring-[#0A175F]' : '') + (busy === x.id ? ' animate-pulse' : '')}>
         <div className="flex items-start gap-1">
           {!x.done && <GripVertical size={13} className="mt-0.5 shrink-0 text-slate-300 group-hover:text-slate-500" aria-hidden />}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               {x.done && <Check size={13} className="text-[#1F6B45]" aria-label={t('Done')} />}
-              <b className="truncate text-[13px] text-ink">{x.unit}</b>
-              {tag && <span className={'ml-auto shrink-0 rounded px-1.5 py-px text-[9.5px] font-bold uppercase tracking-wide ' + tag.cls}>{es ? tag.es : tag.label}</span>}
+              <b className="text-[13px] leading-snug text-[#0A175F] break-words">{x.unit}</b>
             </div>
-            {x.kind !== 'departures' && <div className="truncate text-[11px] text-slate-500">{es ? esTask(x.name) : x.name}</div>}
+            {x.kind !== 'departures' && !isGenericName(x.name) && <div className="truncate text-[11px] text-[#5E6470]">{es ? esTask(x.name) : x.name}</div>}
             <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] font-bold">
-              {x.kpiMin ? <span className="text-slate-500 font-semibold">{t('est.')} {fmtH(x.kpiMin)}</span> : null}
+              {tag && <span className={'rounded px-1.5 py-px text-[9.5px] font-bold uppercase tracking-wide ' + tag.cls}>{es ? tag.es : tag.label}</span>}
+              {estMinOf(x) ? <span className="font-semibold text-[#5E6470]">{t('est.')} {fmtH(estMinOf(x))}</span> : null}
               {x.sameDay && !x.done ? <span className={'rounded px-1 ' + (needsNow ? 'bg-[#B42318] text-white' : 'bg-[#0A175F]/10 text-[#0A175F]')}>{t('Same-day')}</span> : null}
               {vip.has(x.unit.toLowerCase()) ? <span className="rounded bg-[#0A175F] px-1 text-white">{t('VIP')}</span> : null}
               {x.started && !x.done ? <span className="rounded bg-[#1F6B45]/10 px-1 text-[#1F6B45]">{t('In progress')}</span> : null}
@@ -120,32 +124,94 @@ export function DispatchBoard(p: {
       </div>)
   }
 
+  const STATE: Record<string, { en: string; es: string; cls: string; bar: string }> = {
+    done: { en: '✓ Done', es: '✓ Hecha', cls: 'text-[#1F6B45]', bar: 'bg-[#1F6B45]' }, over: { en: '▲ Over', es: '▲ Pasada', cls: 'text-[#5E6470]', bar: 'bg-slate-500' },
+    running: { en: 'Running', es: 'En curso', cls: 'text-[#0A175F]', bar: 'bg-[#0A175F]' }, risk: { en: 'At risk', es: 'En riesgo', cls: 'text-[#B42318] font-bold', bar: 'bg-[#B42318]' },
+    notStarted: { en: 'Not started', es: 'Sin empezar', cls: 'text-slate-400', bar: 'bg-slate-200' },
+  }
+  const PILL = { on: { en: 'On KPI', es: 'En KPI', cls: 'bg-[#1F6B45]/10 text-[#1F6B45]' }, over: { en: 'Over KPI', es: 'Sobre KPI', cls: 'bg-slate-100 text-[#5E6470]' }, risk: { en: 'About to miss', es: 'A punto de pasarse', cls: 'bg-[#B42318] text-white' } }
+  const KpiView = () => !kpiPeople.length ? <div className="py-6 text-center text-[13px] text-slate-500">{t('No departure cleans assigned yet.')}</div> : (
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {kpiPeople.map(c => (
+        <div key={c.person} className="rounded-xl border border-line p-3">
+          <div className="flex items-center gap-2">
+            <b className="truncate text-[13.5px] text-[#0A175F]">{c.person}</b>
+            <span className={'ml-auto shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-bold ' + PILL[c.pill].cls}>{es ? PILL[c.pill].es : PILL[c.pill].en}</span>
+          </div>
+          <div className="mt-1 flex flex-wrap gap-x-3 text-[11.5px] text-[#5E6470]">
+            <span>{t('KPI hours')} <b className="text-[#0A175F]">{fmtH(c.kpiMin)}</b></span>
+            <span>{t('Actual so far')} <b className="text-[#0A175F]">{fmtH(c.actualMin)}</b></span>
+            {c.finishedDelta != null && <span>{t('vs KPI on finished')} <b className={c.finishedDelta > 0 ? 'text-[#5E6470]' : 'text-[#1F6B45]'}>{c.finishedDelta > 0 ? '▲ ' : '▼ '}{fmtH(Math.abs(c.finishedDelta))}</b></span>}
+          </div>
+          <div className="mt-2 flex flex-col gap-1.5">
+            {c.rows.map(r => { const s = STATE[r.state], pct = r.kpiMin && r.actualMin != null ? Math.min(100, Math.round((r.actualMin / r.kpiMin) * 100)) : 0
+              return (
+                <div key={r.id} className="grid grid-cols-[1fr_auto] items-center gap-x-2">
+                  <span className="truncate text-[12.5px] font-semibold text-[#0A175F]">{r.unit}</span>
+                  <span className={'text-[11px] ' + s.cls}>{es ? s.es : s.en}</span>
+                  <div className="col-span-2 flex items-center gap-2">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100"><div className={'h-full rounded-full ' + s.bar} style={{ width: pct + '%' }} /></div>
+                    <span className="w-[74px] shrink-0 text-right text-[10.5px] text-[#5E6470]">{r.actualMin != null ? fmtH(r.actualMin) : '—'} / {r.kpiMin ? fmtH(r.kpiMin) : '—'}</span>
+                  </div>
+                </div>) })}
+          </div>
+        </div>))}
+    </div>)
+  const TimelineView = () => {
+    const hours = Array.from({ length: (TL_END - TL_START) / 60 + 1 }, (_, i) => TL_START / 60 + i)
+    const people = kpiPeople.map(c => c.person)
+    return !people.length ? <div className="py-6 text-center text-[13px] text-slate-500">{t('No departure cleans assigned yet.')}</div> : (
+      <div className="overflow-x-auto">
+        <div className="min-w-[640px]">
+          <div className="ml-[130px] mr-[94px] flex justify-between text-[10px] text-slate-400">{hours.map(h => <span key={h}>{h > 12 ? h - 12 : h}{h >= 12 ? 'p' : 'a'}</span>)}</div>
+          {people.map(person => { const bl = timelineBlocks(tasks, person, nowMs), waiting = (kpiPeople.find(c => c.person === person)?.rows || []).filter(r => r.state === 'notStarted')
+            return (
+              <div key={person} className="flex items-center gap-2 border-t border-line/60 py-1.5">
+                <span className="w-[122px] shrink-0 truncate text-[12.5px] font-semibold text-[#0A175F]">{person}</span>
+                <div className="relative h-7 flex-1 rounded-md bg-[#FBF7F4]">
+                  {bl.map(b => <div key={b.id} title={b.unit} className={'absolute top-1 bottom-1 overflow-hidden rounded px-1 text-[10px] font-semibold leading-5 text-white ' + STATE[b.state].bar} style={{ left: b.left + '%', width: b.width + '%' }}>{b.unit}</div>)}
+                  {!bl.length && <span className="absolute inset-y-0 left-2 text-[11px] leading-7 text-slate-400">{t('Nothing started yet.')}</span>}
+                </div>
+                <span className="w-[86px] shrink-0 text-[10.5px] text-[#5E6470]">{waiting.length > 0 ? `+${waiting.length} ${t('Not started').toLowerCase()}` : ''}</span>
+              </div>) })}
+        </div>
+      </div>)
+  }
+
   const MoveHere = ({ to, label }: { to: number | null; label?: string }) => picked ? (
     <button onClick={() => (to == null ? setConfirm(picked) : move(picked.id, to, picked.from))}
       className="w-full rounded-lg border-2 border-dashed border-[#0A175F]/40 bg-[#0A175F]/5 py-1.5 text-[12px] font-bold text-[#0A175F]">{label || t('Move here')}</button>) : null
 
-  const kpi = (n: number | string, label: string, red = false) => (
-    <div className="rounded-xl border border-line bg-white px-3 py-2 min-w-[104px] flex-1">
-      <div className={'text-[20px] font-bold leading-tight ' + (red ? 'text-[#B42318]' : 'text-[#0A175F]')}>{n}</div>
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>
-    </div>)
 
   return (
-    <div className="flex flex-col gap-3">
-      {/* KPI STRIP */}
-      <div className="flex flex-wrap gap-2">
-        {kpi(`${strip.cleansDone}/${strip.cleans}`, t('Cleans done'))}
-        {kpi(strip.toAssign, t('To assign'), strip.toAssign > 0)}
-        {kpi(strip.sameDayOpen, t('Same-day not started'), strip.sameDayOpen > 0)}
-        {kpi(strip.loadPct == null ? '—' : strip.loadPct + '%', t('Team load'))}
-        {kpi(strip.arrivals == null ? '—' : strip.arrivals, t('Arrivals'))}
+    <div className="flex flex-col gap-3" style={{ fontFamily: 'Montserrat, var(--font-ui), system-ui, sans-serif' }}>
+      {/* SIX TILES (Jon 12-17 1:00 PM, artboard 0). Only To assign goes red. */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+        {tiles.map(k => (
+          <div key={k.key} className="rounded-xl border border-line bg-white px-3 py-2">
+            <div className={'text-[19px] font-bold leading-tight ' + (k.red ? 'text-[#B42318]' : 'text-[#0A175F]')}>{k.value}</div>
+            <div className="text-[10.5px] font-semibold uppercase tracking-wide text-[#5E6470]">{es ? k.es : k.en}</div>
+            <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-slate-100">{k.pct != null && <div className="h-full rounded-full bg-[#0A175F]" style={{ width: Math.max(0, Math.min(100, k.pct)) + '%' }} />}</div>
+            {k.note && <div className="mt-0.5 text-[10px] text-slate-400">{es ? k.note.es : k.note.en}</div>}
+          </div>))}
       </div>
 
+      {/* SCHEDULING: one card, three views */}
+      <section className="rounded-2xl border border-line bg-white p-3 flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-[15px] font-bold text-[#0A175F]">{t('Scheduling')}</h2>
+        <span className="ml-auto inline-flex overflow-hidden rounded-lg border border-line" role="tablist">
+          {(['board', 'kpi', 'timeline'] as const).map(v => <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={'h-8 px-3 text-[12.5px] font-semibold ' + (view === v ? 'text-white' : 'text-[#5E6470] bg-white')} style={view === v ? { background: NAVY } : undefined}>{t(v === 'board' ? 'Ops board' : v === 'kpi' ? 'Departure cleans · KPI' : 'Timeline')}</button>)}
+        </span>
+      </div>
+      {view === 'kpi' && <KpiView />}
+      {view === 'timeline' && <TimelineView />}
+      {view === 'board' && <>
       <div className="flex gap-3 overflow-x-auto pb-2" style={{ scrollSnapType: 'x proximity' }}>
         {/* TO ASSIGN TRAY */}
         <section aria-label={t('To assign')}
           onDragOver={e => { e.preventDefault(); setDragOver('tray') }} onDragLeave={() => setDragOver(null)} onDrop={drop(null, 'tray')}
-          className={'w-[230px] shrink-0 rounded-2xl border p-2.5 flex flex-col gap-2 ' + (dragOver === 'tray' ? 'border-[#0A175F] bg-[#0A175F]/5' : tray.length ? 'border-[#B42318]/30 bg-[#FBF7F4]' : 'border-line bg-[#FBF7F4]')}
+          className={'w-[230px] shrink-0 rounded-2xl border p-2.5 flex flex-col gap-2 ' + (dragOver === 'tray' ? 'border-[#0A175F] bg-[#0A175F]/5' : 'border-line bg-[#FBF7F4]')}
           style={{ scrollSnapAlign: 'start' }}>
           <div className="flex items-baseline justify-between">
             <h3 className="text-[13px] font-bold text-ink">{t('To assign')}</h3>
@@ -174,7 +240,7 @@ export function DispatchBoard(p: {
                   <span className={'absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ' + (c.onShift ? 'bg-[#1F6B45]' : 'bg-slate-300')} title={c.onShift ? c.shift || t('on shift') : ''} />
                 </div>
                 <div className="min-w-0">
-                  <div className="truncate text-[13.5px] font-bold text-ink">{c.person}</div>
+                  <div className="truncate text-[13.5px] font-bold text-[#0A175F]">{c.person}</div>
                   <div className="truncate text-[11px] text-slate-500">{[c.market, plural(c.cleans, t('clean'), t('cleans')), c.done ? `${c.done} ${t('done')}` : ''].filter(Boolean).join(' · ')}</div>
                 </div>
               </header>
@@ -184,15 +250,15 @@ export function DispatchBoard(p: {
               </div>
               {canDrop && picked && !(picked.from === c.rosterId) ? <MoveHere to={c.rosterId} /> : null}
               {openTasks.map(x => <Card key={x.id + c.key} x={x} col={c} />)}
-              {doneTasks.length > 0 && (openTasks.length > 3
-                ? <div className="rounded-lg bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-500"><Check size={11} className="inline text-[#1F6B45]" /> {doneTasks.length} {t('done')}</div>
-                : doneTasks.map(x => <Card key={x.id + c.key} x={x} col={c} />))}
+              {doneTasks.length > 0 && <div className="rounded-lg bg-slate-50 px-2 py-1 text-[11px] font-semibold text-[#5E6470]" title={doneTasks.map(x => x.unit).join(', ')}><Check size={11} className="inline text-[#1F6B45]" /> {doneTasks.length} {t('done')}</div>}
               {!canDrop && <div className="text-[10.5px] text-slate-400">{es ? 'No está en la lista de Breezeway' : 'Not on the Breezeway roster'}</div>}
             </section>)
         })}
         {!columns.length && <div className="self-center px-4 text-[13px] text-slate-500">{t('Nobody on shift yet')}</div>}
       </div>
       <div className="text-[11.5px] text-slate-500">{t('Tap a card, then "Move here" on a person.')}</div>
+      </>}
+      </section>
 
       {/* CONFIRM UNASSIGN */}
       {confirm && (
