@@ -21,7 +21,7 @@ import { EMPTY_ADDR, applyPick, checkShipAddr, formatShipTo, fromGuestyGuest, is
 import { DEFAULT_MARKUP_PCT, PACKAGES, estimateShipping, zipFromShipTo, type PackageKey } from '@/lib/lost-found-ship'
 
 type ShipItem = {
-  id: string; category: string; reservation_id: string | null; guest_name: string | null; ship_to?: string | null
+  id: string; market?: string | null; category: string; reservation_id: string | null; guest_name: string | null; ship_to?: string | null
   shipping_paid: boolean; shipping_cost: number | null; sent_at?: string | null; status: string
   ship_estimate?: { pkg?: string; lbs?: number; total?: number; markupPct?: number; at?: string } | null
 }
@@ -31,7 +31,7 @@ type Run = (body: any) => Promise<void>
 const inp = 'text-[16px] sm:text-[12.5px] border border-line rounded-lg px-2.5 py-2 sm:py-1.5 bg-white w-full focus:outline-none focus:ring-2 focus:ring-brand-200'
 const btn = 'inline-flex items-center justify-center gap-1.5 min-h-[36px] text-[12.5px] font-semibold rounded-lg px-3 py-1.5 border border-line bg-white text-ink hover:bg-slate-50 disabled:opacity-50'
 const btnP = 'inline-flex items-center justify-center gap-1.5 min-h-[36px] text-[12.5px] font-semibold rounded-lg px-3 py-1.5 bg-brand-700 text-white hover:bg-brand-800 disabled:opacity-50'
-const lab = 'text-[10.5px] uppercase tracking-wide text-muted'
+const lab = 'text-[13px] font-semibold text-slate-600'
 const fmt$ = (n: number) => '$' + n.toFixed(2)
 
 export function ShipToEditor({ i, run, busy }: { i: ShipItem; run: Run; busy: boolean }) {
@@ -124,12 +124,15 @@ export function ShipToEditor({ i, run, busy }: { i: ShipItem; run: Run; busy: bo
   )
 }
 
-// The markup setting, read once per page load.
-let _markup: Promise<number> | null = null
-function markupSetting(): Promise<number> {
-  if (!_markup) _markup = fetch('/api/lost-found?shipcfg=1', { cache: 'no-store' }).then(r => r.json()).then(j => Number(j?.markupPct ?? DEFAULT_MARKUP_PCT)).catch(() => DEFAULT_MARKUP_PCT)
-  return _markup
+// The markup setting (and whether live carrier quotes are on, and where parcels ship from), read once per page load.
+type ShipCfg = { markupPct: number; live: boolean; from: Record<string, any> | null }
+let _cfg: Promise<ShipCfg> | null = null
+function shipCfg(): Promise<ShipCfg> {
+  if (!_cfg) _cfg = fetch('/api/lost-found?shipcfg=1', { cache: 'no-store' }).then(r => r.json()).then(j => ({ markupPct: Number(j?.markupPct ?? DEFAULT_MARKUP_PCT), live: !!j?.live, from: j?.from || null })).catch(() => ({ markupPct: DEFAULT_MARKUP_PCT, live: false, from: null }))
+  return _cfg
 }
+type Live = { provider: string; service: string; days: number | null; postage: number; markupPct: number; markup: number; total: number; others: { provider: string; service: string; amount: number; days: number | null }[] }
+const daysTxt = (d: number | null) => d ? ' · ' + d + (d === 1 ? ' day' : ' days') : ''
 const pkgFor = (category: string): PackageKey => /jewelry|keys_cards|documents/.test(category) ? 'envelope' : /clothing/.test(category) ? 'medium' : 'small'
 
 export function ShipEstimate({ i, run, busy, canSetMarkup }: { i: ShipItem; run: Run; busy: boolean; canSetMarkup: boolean }) {
@@ -140,7 +143,38 @@ export function ShipEstimate({ i, run, busy, canSetMarkup }: { i: ShipItem; run:
   const [editMk, setEditMk] = useState(false)
   const [mkDraft, setMkDraft] = useState('')
   const [err, setErr] = useState('')
-  useEffect(() => { let off = false; markupSetting().then(n => { if (!off) setMarkup(n) }); return () => { off = true } }, [])
+  const [cfg, setCfg] = useState<ShipCfg | null>(null)
+  const [live, setLive] = useState<Live | null>(null)
+  const [liveMsg, setLiveMsg] = useState('')
+  const [quoting, setQuoting] = useState(false)
+  const [editFrom, setEditFrom] = useState(false)
+  const [fromDraft, setFromDraft] = useState('')
+  useEffect(() => { let off = false; shipCfg().then(c => { if (!off) { setMarkup(c.markupPct); setCfg(c) } }); return () => { off = true } }, [])
+  useEffect(() => { setLive(null); setLiveMsg('') }, [pkg, lbs, i.ship_to])
+  const market = String(i.market || 'Miami')
+  const from = cfg?.from ? (cfg.from[market] || cfg.from.Miami) : null
+  const getQuote = async () => {
+    setQuoting(true); setLiveMsg(''); setLive(null)
+    try {
+      const j = await fetch('/api/lost-found?quote=' + encodeURIComponent(i.id) + '&pkg=' + pkg + '&lbs=' + encodeURIComponent(lbs), { cache: 'no-store' }).then(r => r.json())
+      if (j?.quote) setLive(j.quote as Live); else setLiveMsg(j?.reason || j?.error || 'No quote came back.')
+    } catch { setLiveMsg('Could not reach the carrier service — try again.') } finally { setQuoting(false) }
+  }
+  const saveFrom = async () => {
+    const a = parseShipTo(fromDraft)
+    const j = await fetch('/api/lost-found', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from: { market, ...a, name: 'Stay Hospitality' } }) }).then(r => r.json()).catch(() => null)
+    if (!j?.ok) { setErr(j?.error || 'Could not save the address.'); return }
+    const c = { ...(cfg as ShipCfg), from: j.from }; _cfg = Promise.resolve(c); setCfg(c); setEditFrom(false); setLive(null)
+  }
+  const [keyDraft, setKeyDraft] = useState('')
+  const [keyOpen, setKeyOpen] = useState(false)
+  const saveKey = async () => {
+    const j = await fetch('/api/lost-found', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shippoKey: keyDraft }) }).then(r => r.json()).catch(() => null)
+    setKeyDraft('')
+    if (!j?.ok) { setErr(j?.error || 'Could not save the key.'); return }
+    const c = { ...(cfg as ShipCfg), live: true }; _cfg = Promise.resolve(c); setCfg(c); setKeyOpen(false); setErr('')
+  }
+  const fromLine = from ? [from.street, from.city, [from.state, from.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ') : ''
   const country = parseShipTo(i.ship_to || '').country
   const zip = zipFromShipTo(i.ship_to)
   const est = estimateShipping({ zip, country, pkg, lbs: Number(lbs) || null, markupPct: markup })
@@ -152,12 +186,12 @@ export function ShipEstimate({ i, run, busy, canSetMarkup }: { i: ShipItem; run:
     if (!Number.isFinite(n) || n < 0 || n > 200) { setErr('The markup should be a percent between 0 and 200.'); return }
     const j = await fetch('/api/lost-found', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ markupPct: n }) }).then(r => r.json()).catch(() => null)
     if (!j?.ok) { setErr(j?.error || 'Could not save the markup.'); return }
-    _markup = Promise.resolve(Number(j.markupPct)); setMarkup(Number(j.markupPct)); setEditMk(false); setErr('')
+    const c = { ...(cfg || { live: false, from: null }), markupPct: Number(j.markupPct) } as ShipCfg; _cfg = Promise.resolve(c); setCfg(c); setMarkup(Number(j.markupPct)); setEditMk(false); setErr('')
   }
 
   return (
     <div className="rounded-lg border border-line bg-white px-2.5 py-2 space-y-1.5">
-      <div className={lab + ' flex items-center gap-1'}><Calculator size={11} /> Estimated cost to ship it back</div>
+      <div className={lab + ' flex items-center gap-1'}><Calculator size={11} /> {cfg?.live ? 'Cost to ship it back' : 'Estimated cost to ship it back'}</div>
       <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Package">
         {PACKAGES.map(p => <button key={p.key} type="button" role="radio" aria-checked={pkg === p.key} title={p.hint} disabled={locked} onClick={() => pickPkg(p.key)} className={'min-h-[36px] px-2.5 rounded-lg border text-[12px] font-semibold ' + (pkg === p.key ? 'bg-ink text-white border-ink' : 'bg-white border-line text-muted hover:text-ink')}>{p.label}</button>)}
       </div>
@@ -165,18 +199,45 @@ export function ShipEstimate({ i, run, busy, canSetMarkup }: { i: ShipItem; run:
         <label className="block w-28"><span className={lab}>Weight (lb)</span><input value={lbs} disabled={locked} onChange={e => setLbs(e.target.value.replace(/[^0-9.]/g, ''))} inputMode="decimal" className={inp} /></label>
         <div className="text-[11.5px] text-muted pb-2">{(PACKAGES.find(p => p.key === pkg) || PACKAGES[1]).hint}</div>
       </div>
-      {est.ok ? (
+      {cfg?.live && (
+        <div className="space-y-1.5">
+          <div className="text-[11.5px] text-muted">Ships from {fromLine || 'the ' + market + ' hub'} ({market} hub){canSetMarkup && !editFrom && <button type="button" onClick={() => { setFromDraft(fromLine); setEditFrom(true) }} className="ml-1 underline hover:text-ink">change</button>}</div>
+          {editFrom && <div className="flex items-center gap-1.5 flex-wrap text-[12.5px]"><input value={fromDraft} onChange={e => setFromDraft(e.target.value)} placeholder="Street, City, FL 33139" className={inp + ' flex-1 min-w-[14rem]'} aria-label="Ship-from address" /><button type="button" onClick={saveFrom} className={btnP}>Save</button><button type="button" onClick={() => setEditFrom(false)} className={btn}>Cancel</button></div>}
+          {!locked && <button type="button" disabled={quoting || !i.ship_to} onClick={getQuote} className={btnP}>{quoting ? 'Asking the carriers…' : live ? 'Quote again' : 'Get the carrier price'}</button>}
+          {!i.ship_to && <div className="text-[12px] text-muted">Add the ship-to address first.</div>}
+          {liveMsg && <div className="text-[12px] text-muted">{liveMsg}</div>}
+          {live && (
+            <div className="text-[12.5px] space-y-0.5">
+              <div className="flex justify-between gap-2"><span>{live.provider} {live.service}<span className="text-muted">{daysTxt(live.days)} · cheapest quote</span></span><b>{fmt$(live.postage)}</b></div>
+              <div className="flex justify-between gap-2"><span>Markup for our time ({live.markupPct}%)</span><b>{fmt$(live.markup)}</b></div>
+              <div className="flex justify-between gap-2 border-t border-line pt-1"><span className="font-semibold">Total to charge the guest</span><b className="text-[14px]">{fmt$(live.total)}</b></div>
+              {live.others.length > 0 && <div className="text-[11.5px] text-muted">Also: {live.others.map(o => o.provider + ' ' + o.service + ' ' + fmt$(o.amount) + daysTxt(o.days)).join(' · ')}</div>}
+              {!locked && <div className="flex flex-wrap gap-1.5 pt-1"><button type="button" disabled={busy} onClick={() => save(true)} className={btnP}><Check size={13} /> Use {fmt$(live.total)} as the shipping cost</button></div>}
+              <div className="text-[11px] text-muted">A live carrier price (USPS, UPS, FedEx). Saving asks the carriers again, so the saved price is the current one.</div>
+            </div>
+          )}
+        </div>
+      )}
+      {!cfg?.live && (est.ok ? (
         <div className="text-[12.5px] space-y-0.5">
           <div className="flex justify-between gap-2"><span>Shipping estimate <span className="text-muted">· zone {est.zone}, ~{est.miles} mi to {est.zip}{est.billable > est.lbs ? ' · billed as ' + est.billable + ' lb for its size' : ''}</span></span><b>{fmt$(est.postage)}</b></div>
           <div className="flex justify-between gap-2"><span>Markup for our time ({est.markupPct}%)
             {canSetMarkup && !editMk && <button type="button" onClick={() => { setMkDraft(String(est.markupPct)); setEditMk(true) }} className="ml-1 underline text-muted hover:text-ink">change</button>}</span><b>{fmt$(est.markup)}</b></div>
           <div className="flex justify-between gap-2 border-t border-line pt-1"><span className="font-semibold">Total to charge the guest</span><b className="text-[14px]">{fmt$(est.total)}</b></div>
         </div>
-      ) : <div className="text-[12px] text-muted">{est.reason}</div>}
+      ) : <div className="text-[12px] text-muted">{est.reason}</div>)}
       {editMk && <div className="flex items-center gap-1.5 flex-wrap text-[12.5px]">Markup for every item <input value={mkDraft} onChange={e => setMkDraft(e.target.value)} inputMode="decimal" className={inp + ' w-20'} aria-label="Markup percent" /> % <button type="button" onClick={saveMarkup} className={btnP}>Save</button><button type="button" onClick={() => setEditMk(false)} className={btn}>Cancel</button></div>}
-      <div className="text-[11px] text-muted">An estimate from a built-in table (USPS Ground Advantage retail, from South Florida) — not a carrier quote. <a href="https://postcalc.usps.com/" target="_blank" rel="noreferrer" className="underline inline-flex items-center gap-0.5">Exact price on USPS <ExternalLink size={9} /></a></div>
+      {!cfg?.live && <div className="text-[11px] text-muted">An estimate from a built-in table (USPS Ground Advantage retail, from South Florida) — not a carrier quote. <a href="https://postcalc.usps.com/" target="_blank" rel="noreferrer" className="underline inline-flex items-center gap-0.5">Exact price on USPS <ExternalLink size={9} /></a>
+        {canSetMarkup && cfg && !keyOpen && <> · <button type="button" onClick={() => setKeyOpen(true)} className="underline hover:text-ink">Turn on live carrier prices</button></>}</div>}
+      {canSetMarkup && cfg && !cfg.live && keyOpen && (
+        <div className="flex items-center gap-1.5 flex-wrap text-[12.5px]">
+          <input type="password" autoComplete="off" value={keyDraft} onChange={e => setKeyDraft(e.target.value)} placeholder="Shippo live token (shippo_live_…)" className={inp + ' flex-1 min-w-[14rem]'} aria-label="Shippo live API token" />
+          <button type="button" disabled={!keyDraft.trim()} onClick={saveKey} className={btnP}>Save</button><button type="button" onClick={() => { setKeyOpen(false); setKeyDraft('') }} className={btn}>Cancel</button>
+          <div className="basis-full text-[11px] text-muted">Paste it here only. It is saved on the server and never shown again; don't send it in Slack or email.</div>
+        </div>
+      )}
       {err && <div role="alert" className="text-[12px] text-amber-800">{err}</div>}
-      {est.ok && !locked && (
+      {!cfg?.live && est.ok && !locked && (
         <div className="flex flex-wrap gap-1.5">
           <button type="button" disabled={busy} onClick={() => save(true)} className={btnP}><Check size={13} /> Use {fmt$(est.total)} as the shipping cost</button>
           <button type="button" disabled={busy} onClick={() => save(false)} className={btn}>Save estimate</button>
