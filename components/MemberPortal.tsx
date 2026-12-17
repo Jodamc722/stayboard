@@ -15,9 +15,12 @@ import { CalendarDays, Clock, ListChecks, Check, Loader2, FileText, Upload, Exte
 import type { Profile, Lang, Act, ReportRow } from '@/components/MemberProfile'
 import { BirthdayPicker, birthdayLong } from '@/components/MemberAbout'
 
-const serif: React.CSSProperties = { fontFamily: "'Playfair Display','Iowan Old Style','Palatino Linotype',Georgia,ui-serif,serif", letterSpacing: '-0.01em' }
-const Card = ({ children, className = '' }: { children: ReactNode; className?: string }) => <div className={`rounded-2xl bg-white border border-neutral-200 ${className}`}>{children}</div>
-const H = ({ children, n }: { children: ReactNode; n?: number }) => <h2 className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 mb-2 mt-5 px-1">{children}{n != null ? ` · ${n}` : ''}</h2>
+// STAY BRAND (Jon 12-17): titles in the display face (Julius Sans One in the Stay theme), one weight only, never
+// faux-bold; numbers stay in Montserrat (see `figure`).
+const serif: React.CSSProperties = { fontFamily: "var(--font-display, 'Julius Sans One'), 'Montserrat', sans-serif", fontWeight: 400, letterSpacing: '0.01em' }
+const figure: React.CSSProperties = { fontFamily: "'Montserrat', system-ui, sans-serif", fontVariantNumeric: 'tabular-nums lining-nums', letterSpacing: '-0.01em' }
+const Card = ({ children, className = '' }: { children: ReactNode; className?: string }) => <div className={`rounded-2xl bg-white border border-line ${className}`}>{children}</div>
+const H = ({ children, n }: { children: ReactNode; n?: number }) => <h2 className="text-[11px] font-bold uppercase tracking-wider text-muted mb-2 mt-5 px-1">{children}{n != null ? ` · ${n}` : ''}</h2>
 const day = (ymd: string | null, lang: Lang, wd = false) => ymd ? new Date(ymd.slice(0, 10) + 'T12:00:00').toLocaleDateString(lang === 'es' ? 'es-US' : 'en-US', wd ? { weekday: 'short', month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric' }) : ''
 const time = (iso: string | null) => iso ? new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) : ''
 const pct = (n: number | null) => n == null ? '—' : `${Math.round(n * 100)}%`
@@ -62,8 +65,8 @@ export function PersonHeader({ data, lang }: { data: Profile; lang: Lang }) {
   const ten = tenure(d.hiredOn, data.today, lang)
   const bits = [d.title || data.onboarding.trackLabel, data.person.market, d.agency].filter(Boolean)
   return (
-    <div className="flex items-center gap-3 rounded-2xl bg-neutral-900 text-white px-4 py-3.5 mb-3">
-      <span className="shrink-0 w-12 h-12 rounded-full bg-white text-neutral-900 inline-flex items-center justify-center text-[17px] font-bold" style={serif}>{ini}</span>
+    <div className="flex items-center gap-3 rounded-2xl bg-brand-600 text-white px-4 py-3.5 mb-3">
+      <span className="shrink-0 w-12 h-12 rounded-full bg-white text-ink inline-flex items-center justify-center text-[17px] font-bold" style={figure}>{ini}</span>
       <span className="min-w-0 flex-1">
         <span className="block text-[20px] font-semibold leading-tight truncate" style={serif}>{data.person.name}</span>
         <span className="block text-[12.5px] text-white/70 truncate">{bits.join(' · ') || 'Stay Hospitality'}</span>
@@ -76,9 +79,9 @@ export function PersonHeader({ data, lang }: { data: Profile; lang: Lang }) {
 function Kpi({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: 'bad' | 'good' }) {
   return (
     <Card className="px-4 py-3">
-      <div className="text-[11px] font-semibold text-neutral-500 uppercase tracking-wide">{label}</div>
-      <div className={`text-[24px] font-semibold tabular-nums mt-0.5 leading-none ${tone === 'bad' ? 'text-rose-700' : tone === 'good' ? 'text-emerald-700' : 'text-neutral-900'}`} style={serif}>{value}</div>
-      {sub ? <div className="text-[11.5px] text-neutral-500 mt-1 leading-snug">{sub}</div> : null}
+      <div className="text-[11px] font-semibold text-muted uppercase tracking-wide">{label}</div>
+      <div className={`text-[24px] font-semibold tabular-nums mt-0.5 leading-none ${tone === 'bad' ? 'text-ink' : tone === 'good' ? 'text-emerald-700' : 'text-ink'}`} style={figure}>{value}</div>
+      {sub ? <div className="text-[11.5px] text-muted mt-1 leading-snug">{sub}</div> : null}
     </Card>
   )
 }
@@ -98,9 +101,9 @@ export function KpiBoard({ data, lang }: { data: Profile; lang: Lang }) {
 
 const TONE: Record<string, { cls: string; icon: ReactNode }> = {
   bad: { cls: 'bg-rose-50 border-rose-200 text-rose-900', icon: <AlertTriangle size={14} className="text-rose-600 shrink-0 mt-0.5" /> },
-  warn: { cls: 'bg-amber-50 border-amber-200 text-amber-900', icon: <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" /> },
+  warn: { cls: 'bg-brand-50 border-brand-100 text-brand-700', icon: <AlertTriangle size={14} className="text-brand-500 shrink-0 mt-0.5" /> },
   good: { cls: 'bg-emerald-50 border-emerald-200 text-emerald-900', icon: <ThumbsUp size={14} className="text-emerald-600 shrink-0 mt-0.5" /> },
-  info: { cls: 'bg-white border-neutral-200 text-neutral-700', icon: <Info size={14} className="text-neutral-400 shrink-0 mt-0.5" /> },
+  info: { cls: 'bg-white border-line text-ink/80', icon: <Info size={14} className="text-muted/80 shrink-0 mt-0.5" /> },
 }
 export function Signals({ data, lang }: { data: Profile; lang: Lang }) {
   const s = data.portal.signals
@@ -131,28 +134,28 @@ export function CleansTab({ data, lang }: { data: Profile; lang: Lang }) {
       </div>
       {k.topMisses.length ? <>
         <H>{t.topMiss}</H>
-        <Card className="divide-y divide-neutral-100">{k.topMisses.map((m, i) => <div key={i} className="flex items-center gap-3 px-4 py-2 text-[13px]"><span className="flex-1">{lang === 'es' && m.es ? m.es : m.en}</span><span className="shrink-0 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold px-2 py-0.5">×{m.n}</span></div>)}</Card>
+        <Card className="divide-y divide-line/70">{k.topMisses.map((m, i) => <div key={i} className="flex items-center gap-3 px-4 py-2 text-[13px]"><span className="flex-1">{lang === 'es' && m.es ? m.es : m.en}</span><span className="shrink-0 rounded-full bg-brand-50 text-brand-600 text-[11px] font-bold px-2 py-0.5">×{m.n}</span></div>)}</Card>
       </> : null}
       <H n={rows.length}>{t.cleansTitle}</H>
-      {!rows.length ? <p className="text-[13px] text-neutral-500 px-1">{t.noCleans}</p> : (
+      {!rows.length ? <p className="text-[13px] text-muted px-1">{t.noCleans}</p> : (
         // One heading per day, the cleans under it (2026-12-08: the date beside every row wrapped on a phone).
         <div className="space-y-3">{groupByDay(rows).map(g => (
         <div key={g.day}>
-        <div className="flex items-baseline justify-between px-1 mb-1"><span className="text-[12.5px] font-bold text-neutral-800">{(d => d.charAt(0).toUpperCase() + d.slice(1))(day(g.day, lang, true))}</span><span className="text-[11.5px] text-neutral-500">{g.rows.length}</span></div>
-        <Card className="divide-y divide-neutral-100">
+        <div className="flex items-baseline justify-between px-1 mb-1"><span className="text-[12.5px] font-bold text-ink">{(d => d.charAt(0).toUpperCase() + d.slice(1))(day(g.day, lang, true))}</span><span className="text-[11.5px] text-muted">{g.rows.length}</span></div>
+        <Card className="divide-y divide-line/70">
           {g.rows.map(c => {
             const i = c.inspection, isOpen = open === c.id
             return (
               <div key={c.id}>
                 <button type="button" onClick={() => i && setOpen(isOpen ? null : c.id)} className={`w-full text-left flex items-center gap-2.5 px-4 py-2.5 text-[13.5px] ${i ? '' : 'cursor-default'}`}>
-                  <span className="flex-1 min-w-0"><span className="block truncate font-medium text-neutral-900">{c.unit || '—'}</span><span className="block text-[11.5px] text-neutral-500">{c.finishedAt ? time(c.finishedAt) : ''}{c.arrival ? ` · ${t.arr}` : ''}</span></span>
-                  {c.late ? <span className="shrink-0 rounded-full bg-rose-100 text-rose-700 text-[11px] font-semibold px-2 py-0.5">{t.lateTag}</span> : null}
-                  {i ? <span className={`shrink-0 inline-flex items-center gap-1 rounded-full text-[11px] font-semibold px-2 py-0.5 ${i.misses.length ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'}`}><ClipboardCheck size={11} />{i.passRate != null ? pct(i.passRate) : i.score != null ? `${i.score}/5` : t.inspected}</span>
-                    : <span className="shrink-0 rounded-full bg-neutral-100 text-neutral-500 text-[11px] font-semibold px-2 py-0.5">{t.notInspected}</span>}
+                  <span className="flex-1 min-w-0"><span className="block truncate font-medium text-ink">{c.unit || '—'}</span><span className="block text-[11.5px] text-muted">{c.finishedAt ? time(c.finishedAt) : ''}{c.arrival ? ` · ${t.arr}` : ''}</span></span>
+                  {c.late ? <span className="shrink-0 rounded-full border border-line bg-white text-ink/80 text-[11px] font-semibold px-2 py-0.5">{t.lateTag}</span> : null}
+                  {i ? <span className={`shrink-0 inline-flex items-center gap-1 rounded-full text-[11px] font-semibold px-2 py-0.5 ${i.misses.length ? 'bg-brand-50 text-brand-600' : 'bg-emerald-100 text-emerald-700'}`}><ClipboardCheck size={11} />{i.passRate != null ? pct(i.passRate) : i.score != null ? `${i.score}/5` : t.inspected}</span>
+                    : <span className="shrink-0 rounded-full bg-brand-50 text-muted text-[11px] font-semibold px-2 py-0.5">{t.notInspected}</span>}
                 </button>
                 {i && isOpen ? (
-                  <div className="px-4 pb-3 -mt-1 text-[12.5px] text-neutral-700">
-                    <p className="text-neutral-500">{t.inspected} {day(i.at, lang)} {time(i.at)}{i.inspector ? ` · ${t.by} ${i.inspector}` : ''}{i.score != null ? ` · ${i.score}/5` : ''}</p>
+                  <div className="px-4 pb-3 -mt-1 text-[12.5px] text-ink/80">
+                    <p className="text-muted">{t.inspected} {day(i.at, lang)} {time(i.at)}{i.inspector ? ` · ${t.by} ${i.inspector}` : ''}{i.score != null ? ` · ${i.score}/5` : ''}</p>
                     {i.misses.length ? <ul className="mt-1.5 space-y-1">{i.misses.map((m, j) => <li key={j} className="flex items-start gap-1.5"><X size={13} className="text-rose-500 shrink-0 mt-0.5" /><span><b>{t.missed}:</b> {lang === 'es' && m.es ? m.es : m.en}</span></li>)}</ul> : <p className="mt-1 flex items-center gap-1.5 text-emerald-700"><Check size={13} /> 100%</p>}
                   </div>
                 ) : null}
@@ -198,20 +201,20 @@ export function DocsTab({ data, lang, mode, act, onChanged }: { data: Profile; l
   return (
     <>
       <H n={docs.length}>{t.docs}</H>
-      {!docs.length ? <p className="text-[13px] text-neutral-500 px-1">{t.noDocs}</p> : (
-        <Card className="divide-y divide-neutral-100">{docs.map(d => (
+      {!docs.length ? <p className="text-[13px] text-muted px-1">{t.noDocs}</p> : (
+        <Card className="divide-y divide-line/70">{docs.map(d => (
           <div key={d.id} className="flex items-center gap-2.5 px-4 py-2.5 text-[13.5px] flex-wrap">
-            <FileText size={16} className="text-neutral-500 shrink-0" />
+            <FileText size={16} className="text-muted shrink-0" />
             <span className="flex-1 min-w-[9rem]">
-              <span className="block font-medium text-neutral-900 break-words">{d.title}</span>
-              <span className="block text-[11.5px] text-neutral-500">{t.kinds[d.kind] || d.kind} · {day(d.createdAt, lang)}{d.expiresOn ? ` · ${t.expires} ${day(d.expiresOn, lang)}` : ''}{mode === 'manager' ? (d.bySelf ? ' · uploaded by them' : d.uploadedBy ? ` · ${d.uploadedBy}` : '') : d.bySelf ? ` · ${t.yours}` : ''}</span>
+              <span className="block font-medium text-ink break-words">{d.title}</span>
+              <span className="block text-[11.5px] text-muted">{t.kinds[d.kind] || d.kind} · {day(d.createdAt, lang)}{d.expiresOn ? ` · ${t.expires} ${day(d.expiresOn, lang)}` : ''}{mode === 'manager' ? (d.bySelf ? ' · uploaded by them' : d.uploadedBy ? ` · ${d.uploadedBy}` : '') : d.bySelf ? ` · ${t.yours}` : ''}</span>
             </span>
             {d.expiresOn && d.expiresOn < data.today ? <span className="rounded-full bg-rose-100 text-rose-700 text-[11px] font-semibold px-2 py-0.5">expired</span> : null}
-            {mode === 'manager' && !d.bySelf ? <button type="button" disabled={!!busy} onClick={() => run('sh' + d.id, { action: 'doc.share', id: d.id, shared: !d.shared })} title={d.shared ? 'They can see this on their portal. Tap to make it managers only.' : 'Only managers see this. Tap to show it on their portal.'} className={`shrink-0 inline-flex items-center gap-1 rounded-full text-[11px] font-semibold px-2.5 py-1 border ${d.shared ? 'bg-sky-50 border-sky-200 text-sky-800' : 'bg-white border-neutral-200 text-neutral-500'}`}>{d.shared ? <Eye size={12} /> : <EyeOff size={12} />}{d.shared ? t.shareOn : t.shareOff}</button> : null}
-            {d.url ? <a href={d.url} target="_blank" rel="noopener noreferrer" className="shrink-0 inline-flex items-center gap-1 rounded-xl bg-neutral-900 text-white text-[12px] font-semibold px-3 py-1.5"><ExternalLink size={12} /> Open</a> : null}
+            {mode === 'manager' && !d.bySelf ? <button type="button" disabled={!!busy} onClick={() => run('sh' + d.id, { action: 'doc.share', id: d.id, shared: !d.shared })} title={d.shared ? 'They can see this on their portal. Tap to make it managers only.' : 'Only managers see this. Tap to show it on their portal.'} className={`shrink-0 inline-flex items-center gap-1 rounded-full text-[11px] font-semibold px-2.5 py-1 border ${d.shared ? 'bg-brand-50 border-brand-100 text-brand-700' : 'bg-white border-line text-muted'}`}>{d.shared ? <Eye size={12} /> : <EyeOff size={12} />}{d.shared ? t.shareOn : t.shareOff}</button> : null}
+            {d.url ? <a href={d.url} target="_blank" rel="noopener noreferrer" className="shrink-0 inline-flex items-center gap-1 rounded-xl bg-brand-600 text-white text-[12px] font-semibold px-3 py-1.5"><ExternalLink size={12} /> Open</a> : null}
             {mode === 'manager' ? (arm === d.id
-              ? <span className="inline-flex items-center gap-1.5 text-[12px]"><b className="text-rose-700">{t.sure}</b><button type="button" onClick={() => run('rm' + d.id, { action: 'doc.remove', id: d.id })} className="rounded-lg bg-rose-600 text-white font-semibold px-2 py-1">{t.yes}</button><button type="button" onClick={() => setArm(null)} className="rounded-lg border border-neutral-200 px-2 py-1">No</button></span>
-              : <button type="button" onClick={() => setArm(d.id)} className="shrink-0 text-[12px] font-semibold text-neutral-400 hover:text-rose-600">{t.takeOff}</button>) : null}
+              ? <span className="inline-flex items-center gap-1.5 text-[12px]"><b className="text-rose-700">{t.sure}</b><button type="button" onClick={() => run('rm' + d.id, { action: 'doc.remove', id: d.id })} className="rounded-lg bg-rose-600 text-white font-semibold px-2 py-1">{t.yes}</button><button type="button" onClick={() => setArm(null)} className="rounded-lg border border-line px-2 py-1">No</button></span>
+              : <button type="button" onClick={() => setArm(d.id)} className="shrink-0 text-[12px] font-semibold text-muted/80 hover:text-rose-600">{t.takeOff}</button>) : null}
           </div>
         ))}</Card>
       )}
@@ -219,22 +222,22 @@ export function DocsTab({ data, lang, mode, act, onChanged }: { data: Profile; l
         <input ref={input} type="file" accept=".pdf,.jpg,.jpeg,.png,.heic,.webp,.doc,.docx,image/*,application/pdf" className="hidden" onChange={e => { const f = e.target.files?.[0] || null; e.target.value = ''; if (!f) return; if (mode === 'self') { upload(f); return } setFile(f); if (!title) setTitle(f.name.replace(/\.[a-z0-9]+$/i, '')) }} />
         {mode === 'self' ? <>
           {/* Their own page: say what it is, then pick the file — picking it saves it. */}
-          <p className="text-[12.5px] font-semibold text-neutral-700">{lang === 'es' ? '¿Qué vas a subir?' : 'What are you adding?'}</p>
-          <div className="flex flex-wrap gap-1.5">{kinds.map(k => <button key={k} type="button" onClick={() => setKind(k)} className={`rounded-full border px-2.5 py-1 text-[12px] font-semibold ${kind === k ? 'bg-neutral-900 border-neutral-900 text-white' : 'bg-white border-neutral-200 text-neutral-600'}`}>{t.kinds[k]}</button>)}</div>
-          <button type="button" disabled={busy === 'up'} onClick={() => input.current?.click()} className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-neutral-900 text-white py-3 text-[13.5px] font-semibold disabled:opacity-50">{busy === 'up' ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />} {busy === 'up' ? (lang === 'es' ? 'Subiendo…' : 'Uploading…') : t.upload}</button>
-          <p className="text-[11.5px] text-neutral-500 text-center">{t.fileRule}</p>
+          <p className="text-[12.5px] font-semibold text-ink/80">{lang === 'es' ? '¿Qué vas a subir?' : 'What are you adding?'}</p>
+          <div className="flex flex-wrap gap-1.5">{kinds.map(k => <button key={k} type="button" onClick={() => setKind(k)} className={`rounded-full border px-2.5 py-1 text-[12px] font-semibold ${kind === k ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-line text-ink/70'}`}>{t.kinds[k]}</button>)}</div>
+          <button type="button" disabled={busy === 'up'} onClick={() => input.current?.click()} className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-brand-600 text-white py-3 text-[13.5px] font-semibold disabled:opacity-50">{busy === 'up' ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />} {busy === 'up' ? (lang === 'es' ? 'Subiendo…' : 'Uploading…') : t.upload}</button>
+          <p className="text-[11.5px] text-muted text-center">{t.fileRule}</p>
         </> : !file ? <>
-          <button type="button" onClick={() => input.current?.click()} className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-dashed border-neutral-300 py-3 text-[13.5px] font-semibold text-neutral-700 hover:bg-neutral-50"><Upload size={15} /> {t.upload}</button>
-          <p className="text-[11.5px] text-neutral-500 text-center">{t.fileRule}</p>
+          <button type="button" onClick={() => input.current?.click()} className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-dashed border-ink/20 py-3 text-[13.5px] font-semibold text-ink/80 hover:bg-app"><Upload size={15} /> {t.upload}</button>
+          <p className="text-[11.5px] text-muted text-center">{t.fileRule}</p>
         </> : <>
-          <p className="text-[12.5px] text-neutral-500 truncate">{file.name} · {(file.size / 1024 / 1024).toFixed(1)} MB</p>
-          <input value={title} onChange={e => setTitle(e.target.value)} placeholder={t.docName} className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-[14px]" />
-          <div className="flex flex-wrap gap-1.5">{kinds.map(k => <button key={k} type="button" onClick={() => setKind(k)} className={`rounded-full border px-2.5 py-1 text-[12px] font-semibold ${kind === k ? 'bg-neutral-900 border-neutral-900 text-white' : 'bg-white border-neutral-200 text-neutral-600'}`}>{t.kinds[k]}</button>)}</div>
+          <p className="text-[12.5px] text-muted truncate">{file.name} · {(file.size / 1024 / 1024).toFixed(1)} MB</p>
+          <input value={title} onChange={e => setTitle(e.target.value)} placeholder={t.docName} className="w-full rounded-xl border border-ink/20 px-3 py-2 text-[14px]" />
+          <div className="flex flex-wrap gap-1.5">{kinds.map(k => <button key={k} type="button" onClick={() => setKind(k)} className={`rounded-full border px-2.5 py-1 text-[12px] font-semibold ${kind === k ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-line text-ink/70'}`}>{t.kinds[k]}</button>)}</div>
           {mode === 'manager' ? <div className="flex items-center gap-2 flex-wrap">
-            <div className="inline-flex rounded-xl border border-neutral-300 overflow-hidden text-[12.5px] font-semibold">{[false, true].map(v => <button key={String(v)} type="button" onClick={() => setShared(v)} className={`px-3 py-1.5 ${shared === v ? 'bg-neutral-900 text-white' : 'bg-white text-neutral-500'}`}>{v ? t.shareOn : t.shareOff}</button>)}</div>
-            <label className="text-[12px] text-neutral-500 inline-flex items-center gap-1.5">{t.expires} <input type="date" value={expires} onChange={e => setExpires(e.target.value)} className="rounded-lg border border-neutral-300 px-2 py-1 text-[12.5px]" /></label>
+            <div className="inline-flex rounded-xl border border-ink/20 overflow-hidden text-[12.5px] font-semibold">{[false, true].map(v => <button key={String(v)} type="button" onClick={() => setShared(v)} className={`px-3 py-1.5 ${shared === v ? 'bg-brand-600 text-white' : 'bg-white text-muted'}`}>{v ? t.shareOn : t.shareOff}</button>)}</div>
+            <label className="text-[12px] text-muted inline-flex items-center gap-1.5">{t.expires} <input type="date" value={expires} onChange={e => setExpires(e.target.value)} className="rounded-lg border border-ink/20 px-2 py-1 text-[12.5px]" /></label>
           </div> : null}
-          <div className="flex gap-2"><button type="button" onClick={() => setFile(null)} className="rounded-xl border border-neutral-200 px-3 py-2 text-[13px] font-semibold text-neutral-600">{t.cancel}</button><button type="button" disabled={!!busy} onClick={() => upload()} className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-neutral-900 text-white py-2 text-[13.5px] font-semibold disabled:opacity-50">{busy === 'up' ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} {t.add}</button></div>
+          <div className="flex gap-2"><button type="button" onClick={() => setFile(null)} className="rounded-xl border border-line px-3 py-2 text-[13px] font-semibold text-ink/70">{t.cancel}</button><button type="button" disabled={!!busy} onClick={() => upload()} className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-brand-600 text-white py-2 text-[13.5px] font-semibold disabled:opacity-50">{busy === 'up' ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} {t.add}</button></div>
         </>}
         {err ? <p className="text-[12.5px] text-rose-600">{err}</p> : null}
       </Card>
@@ -257,15 +260,15 @@ export function DetailsCard({ data, lang, mode, act, onChanged }: { data: Profil
     [t.f.email, p.email], [t.f.phone, p.phone], [t.f.hired, d.hiredOn ? day(d.hiredOn, lang) + ' ' + d.hiredOn.slice(0, 4) : null], [t.f.start, day(data.onboarding.startDate, lang)], [t.f.bday, d.birthday ? birthdayLong(d.birthday, lang) : null], [t.f.lang, p.lang === 'es' ? 'Español' : 'English'],
   ]
   if (mode === 'manager') rows.push([t.f.notes, d.notes])
-  const inp = 'w-full rounded-xl border border-neutral-300 px-3 py-2 text-[13.5px] bg-white'
-  const Pick = ({ k, opts }: { k: string; opts: { v: string; label: string }[] }) => <div className="flex flex-wrap gap-1.5">{opts.map(o => <button key={o.v} type="button" onClick={() => set(k, (f as any)[k] === o.v && k !== 'lang' ? '' : o.v)} className={`rounded-full border px-2.5 py-1 text-[12px] font-semibold ${(f as any)[k] === o.v ? 'bg-neutral-900 border-neutral-900 text-white' : 'bg-white border-neutral-200 text-neutral-600'}`}>{o.label}</button>)}</div>
-  const Lb = ({ children }: { children: ReactNode }) => <span className="block text-[11px] font-semibold uppercase tracking-wider text-neutral-500 mb-1">{children}</span>
+  const inp = 'w-full rounded-xl border border-ink/20 px-3 py-2 text-[13.5px] bg-white'
+  const Pick = ({ k, opts }: { k: string; opts: { v: string; label: string }[] }) => <div className="flex flex-wrap gap-1.5">{opts.map(o => <button key={o.v} type="button" onClick={() => set(k, (f as any)[k] === o.v && k !== 'lang' ? '' : o.v)} className={`rounded-full border px-2.5 py-1 text-[12px] font-semibold ${(f as any)[k] === o.v ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-line text-ink/70'}`}>{o.label}</button>)}</div>
+  const Lb = ({ children }: { children: ReactNode }) => <span className="block text-[11px] font-semibold uppercase tracking-wider text-muted mb-1">{children}</span>
   return (
     <>
-      <div className="flex items-center mt-5 mb-2 px-1"><h2 className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">{t.details}</h2>{mode === 'manager' && !edit ? <button type="button" onClick={() => { setF(blank()); setEdit(true) }} className="ml-auto inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-[12px] font-semibold text-neutral-700"><Pencil size={12} /> {t.edit}</button> : null}</div>
+      <div className="flex items-center mt-5 mb-2 px-1"><h2 className="text-[11px] font-bold uppercase tracking-wider text-muted">{t.details}</h2>{mode === 'manager' && !edit ? <button type="button" onClick={() => { setF(blank()); setEdit(true) }} className="ml-auto inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink/80"><Pencil size={12} /> {t.edit}</button> : null}</div>
       {!edit ? (
-        <Card className="divide-y divide-neutral-100">{rows.map(([k, v]) => (
-          <div key={k} className="flex items-start gap-3 px-4 py-2.5 text-[13.5px]"><span className="w-36 shrink-0 text-neutral-500">{k}</span><span className={`flex-1 break-words ${v ? 'text-neutral-900' : 'text-neutral-300'}`}>{v || '—'}</span></div>
+        <Card className="divide-y divide-line/70">{rows.map(([k, v]) => (
+          <div key={k} className="flex items-start gap-3 px-4 py-2.5 text-[13.5px]"><span className="w-36 shrink-0 text-muted">{k}</span><span className={`flex-1 break-words ${v ? 'text-ink' : 'text-muted/50'}`}>{v || '—'}</span></div>
         ))}</Card>
       ) : (
         <Card className="px-4 py-3 space-y-3">
@@ -284,7 +287,7 @@ export function DetailsCard({ data, lang, mode, act, onChanged }: { data: Profil
           </div>
           <label className="block"><Lb>{t.f.notes}</Lb><textarea value={f.notes} onChange={e => set('notes', e.target.value)} rows={3} className={inp} /></label>
           {err ? <p className="text-[12.5px] text-rose-600">{err}</p> : null}
-          <div className="flex gap-2 justify-end"><button type="button" onClick={() => setEdit(false)} className="rounded-xl border border-neutral-200 px-3 py-2 text-[13px] font-semibold text-neutral-600">{t.cancel}</button><button type="button" disabled={busy} onClick={save} className="inline-flex items-center gap-2 rounded-xl bg-neutral-900 text-white px-4 py-2 text-[13.5px] font-semibold disabled:opacity-50">{busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} {t.save}</button></div>
+          <div className="flex gap-2 justify-end"><button type="button" onClick={() => setEdit(false)} className="rounded-xl border border-line px-3 py-2 text-[13px] font-semibold text-ink/70">{t.cancel}</button><button type="button" disabled={busy} onClick={save} className="inline-flex items-center gap-2 rounded-xl bg-brand-600 text-white px-4 py-2 text-[13.5px] font-semibold disabled:opacity-50">{busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} {t.save}</button></div>
         </Card>
       )}
     </>
@@ -303,20 +306,20 @@ function ReportList({ title, rows, lang, showCleaner }: { title: string; rows: R
   return (
     <>
       <H n={rows.length}>{title} · {t.d90}</H>
-      {!rows.length ? <p className="text-[13px] text-neutral-500 px-1">{t.none}</p> : (
-        <Card className="divide-y divide-neutral-100">
+      {!rows.length ? <p className="text-[13px] text-muted px-1">{t.none}</p> : (
+        <Card className="divide-y divide-line/70">
           {shown.map(r => (
             <div key={r.id} className="flex items-center gap-2.5 px-4 py-2 text-[13.5px]">
-              <span className="w-14 shrink-0 text-neutral-500">{day(r.at, lang)}</span>
+              <span className="w-14 shrink-0 text-muted">{day(r.at, lang)}</span>
               <span className="flex-1 min-w-0">
-                <span className="block truncate font-medium text-neutral-900">{r.unit || '—'}</span>
-                <span className="block truncate text-[11.5px] text-neutral-500">{r.name}{showCleaner ? (r.cleaner ? ` · ${t.cleaned} ${r.cleaner}` : '') : (r.inspector ? ` · ${t.by} ${r.inspector}` : '')}</span>
+                <span className="block truncate font-medium text-ink">{r.unit || '—'}</span>
+                <span className="block truncate text-[11.5px] text-muted">{r.name}{showCleaner ? (r.cleaner ? ` · ${t.cleaned} ${r.cleaner}` : '') : (r.inspector ? ` · ${t.by} ${r.inspector}` : '')}</span>
               </span>
-              {r.passRate != null ? <span className={`shrink-0 rounded-full text-[11px] font-semibold px-2 py-0.5 ${r.misses ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'}`}>{pct(r.passRate)}{r.misses ? ` · ${t.misses(r.misses)}` : ''}</span> : null}
-              {r.url ? <a href={r.url} target="_blank" rel="noopener noreferrer" className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-white text-neutral-800 text-[12px] font-semibold px-2.5 py-1 hover:bg-neutral-50"><ExternalLink size={12} /> {t.open}</a> : null}
+              {r.passRate != null ? <span className={`shrink-0 rounded-full text-[11px] font-semibold px-2 py-0.5 ${r.misses ? 'bg-brand-50 text-brand-600' : 'bg-emerald-100 text-emerald-700'}`}>{pct(r.passRate)}{r.misses ? ` · ${t.misses(r.misses)}` : ''}</span> : null}
+              {r.url ? <a href={r.url} target="_blank" rel="noopener noreferrer" aria-label={t.open} className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-line bg-white text-ink text-[12px] font-semibold px-2 py-1.5 hover:bg-app"><ExternalLink size={12} /><span className="hidden sm:inline">{t.open}</span></a> : null}
             </div>
           ))}
-          {!all && rows.length > shown.length ? <button type="button" onClick={() => setAll(true)} className="w-full py-2 text-[12.5px] font-semibold text-neutral-600 hover:bg-neutral-50">{t.more} ({rows.length})</button> : null}
+          {!all && rows.length > shown.length ? <button type="button" onClick={() => setAll(true)} className="w-full py-2 text-[12.5px] font-semibold text-ink/70 hover:bg-app">{t.more} ({rows.length})</button> : null}
         </Card>
       )}
     </>
@@ -327,9 +330,9 @@ export function ReportsTab({ data, lang, mode }: { data: Profile; lang: Lang; mo
   return (
     <>
       <ReportList title={t.ofCleans} rows={r.ofTheirCleans} lang={lang} showCleaner={false} />
-      {mode === 'self' && !r.ofTheirCleans.length ? <p className="text-[12px] text-neutral-500 px-1 mt-1">{t.selfNote}</p> : null}
+      {mode === 'self' && !r.ofTheirCleans.length ? <p className="text-[12px] text-muted px-1 mt-1">{t.selfNote}</p> : null}
       {r.theyDid.length ? <ReportList title={t.did} rows={r.theyDid} lang={lang} showCleaner /> : null}
-      <p className="text-[11.5px] text-neutral-500 px-1 mt-2">{t.rule}</p>
+      <p className="text-[11.5px] text-muted px-1 mt-2">{t.rule}</p>
     </>
   )
 }
@@ -346,7 +349,7 @@ export function TodayCard({ data, lang }: { data: Profile; lang: Lang }) {
   const tasks = data.tasks.today.length
   const first = data.person.name.split(/\s+/)[0]
   return (
-    <div className="rounded-2xl bg-neutral-900 text-white px-5 py-4">
+    <div className="rounded-2xl bg-brand-600 text-white px-5 py-4">
       <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-white/50">{new Date(data.today + 'T12:00:00').toLocaleDateString(es ? 'es-US' : 'en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</div>
       <div className="text-[24px] font-semibold leading-tight mt-1" style={serif}>
         {!days.length ? (es ? `Hola, ${first}` : `Hi, ${first}`) : working ? (es ? 'Trabajas hoy' : 'You work today') : (es ? 'Hoy descansas' : 'You are off today')}

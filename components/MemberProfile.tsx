@@ -97,13 +97,16 @@ const T = {
     stepsLabel: 'pasos', module: 'Módulo', more: 'Más capacitación', next: 'Lo siguiente', cont: 'Continuar', allDone: 'Curso completo', lessons: 'lecciones',
   },
 }
-const serif: React.CSSProperties = { fontFamily: "'Iowan Old Style','Palatino Linotype',Palatino,'New York',Georgia,ui-serif,serif", letterSpacing: '-0.01em' }
+// STAY BRAND (Jon 12-17): titles in the display face (Julius Sans One in the Stay theme), one weight only, never
+// faux-bold; numbers stay in Montserrat (see `figure`).
+const serif: React.CSSProperties = { fontFamily: "var(--font-display, 'Julius Sans One'), 'Montserrat', sans-serif", fontWeight: 400, letterSpacing: '0.01em' }
+const figure: React.CSSProperties = { fontFamily: "'Montserrat', system-ui, sans-serif", fontVariantNumeric: 'tabular-nums lining-nums', letterSpacing: '-0.01em' }
 const day = (ymd: string | null, lang: Lang, wd = false) => ymd ? new Date(ymd.slice(0, 10) + 'T12:00:00').toLocaleDateString(lang === 'es' ? 'es-US' : 'en-US', wd ? { weekday: 'short', month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric' }) : ''
 const time = (iso: string | null) => iso ? new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) : ''
 const pct = (n: number | null) => n == null ? '—' : `${Math.round(n * 100)}%`
 const tx = (o: { en: string | null; es: string | null }, lang: Lang) => (lang === 'es' && o.es ? o.es : o.en) || ''
-const H = ({ children, n }: { children: ReactNode; n?: number }) => <h2 className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 mb-2 mt-5 px-1">{children}{n != null ? ` · ${n}` : ''}</h2>
-const Card = ({ children, className = '' }: { children: ReactNode; className?: string }) => <div className={`rounded-2xl bg-white border border-neutral-200 ${className}`}>{children}</div>
+const H = ({ children, n }: { children: ReactNode; n?: number }) => <h2 className="text-[11px] font-bold uppercase tracking-wider text-muted mb-2 mt-5 px-1">{children}{n != null ? ` · ${n}` : ''}</h2>
+const Card = ({ children, className = '' }: { children: ReactNode; className?: string }) => <div className={`rounded-2xl bg-white border border-line ${className}`}>{children}</div>
 
 export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }: { data: Profile; lang: Lang; mode: 'self' | 'manager'; act: Act; onChanged: () => void; managerSlot?: ReactNode }) {
   const t = T[lang]
@@ -133,11 +136,11 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
   return (
     <div className={self ? 'pb-24' : ''}>
       {self ? (
-        <nav className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-neutral-200" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+        <nav className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-line" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
           <div className="max-w-xl mx-auto grid grid-cols-5">
             {BAR.map(b => (
-              <button key={b.k} type="button" onClick={() => go(b.k)} className={`flex flex-col items-center gap-0.5 pt-2 pb-1.5 text-[10.5px] font-semibold ${barOn(b.k) ? 'text-neutral-900' : 'text-neutral-400'}`}>
-                <span className={`inline-flex items-center justify-center w-11 h-7 rounded-full ${barOn(b.k) ? 'bg-neutral-900 text-white' : ''}`}>{b.icon}</span>
+              <button key={b.k} type="button" onClick={() => go(b.k)} className={`flex flex-col items-center gap-0.5 pt-2 pb-1.5 text-[10.5px] font-semibold ${barOn(b.k) ? 'text-ink' : 'text-muted/80'}`}>
+                <span className={`inline-flex items-center justify-center w-11 h-7 rounded-full ${barOn(b.k) ? 'bg-brand-600 text-white' : ''}`}>{b.icon}</span>
                 {lang === 'es' ? b.es : b.en}
               </button>
             ))}
@@ -145,22 +148,22 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
         </nav>
       ) : null}
       {self && MORE.indexOf(tab) >= 0 ? (
-        <button type="button" onClick={() => go('more')} className="inline-flex items-center gap-1 text-[13px] font-semibold text-neutral-500 mb-1"><ChevronLeft size={16} />{lang === 'es' ? 'Más' : 'More'}</button>
+        <button type="button" onClick={() => go('more')} className="inline-flex items-center gap-1 text-[13px] font-semibold text-muted mb-1"><ChevronLeft size={16} />{lang === 'es' ? 'Más' : 'More'}</button>
       ) : null}
       {self && tab === 'more' ? (
         <div className="mt-1">
           <H>{lang === 'es' ? 'Más' : 'More'}</H>
-          <Card className="divide-y divide-neutral-100 overflow-hidden">
+          <Card className="divide-y divide-line/70 overflow-hidden">
             {([
               ['inspections', <ClipboardCheck key="i" size={19} />, lang === 'es' ? 'Mis reportes' : 'My reports', lang === 'es' ? 'Las inspecciones de tus limpiezas' : 'Inspections of your cleans'],
               ['score', <BarChart3 key="s" size={19} />, lang === 'es' ? 'Mis meses' : 'My months', lang === 'es' ? 'Tus limpiezas y horas, mes a mes' : 'Your cleans and hours, month by month'],
               ['docs', <FileText key="d" size={19} />, lang === 'es' ? 'Documentos' : 'Documents', data.portal.docs.length ? `${data.portal.docs.length} ${lang === 'es' ? 'archivos' : 'files'}` : (lang === 'es' ? 'Sube tus documentos' : 'Upload your documents')],
               ['profile', <UserRound key="p" size={19} />, lang === 'es' ? 'Sobre mí' : 'About me', lang === 'es' ? 'Tu foto, cumpleaños y datos' : 'Your photo, birthday and details'],
             ] as [TabKey, ReactNode, string, string][]).map(([k, icon, title, sub]) => (
-              <button key={k} type="button" onClick={() => go(k)} className="w-full flex items-center gap-3.5 px-4 py-3.5 text-left hover:bg-neutral-50">
-                <span className="w-10 h-10 rounded-full bg-neutral-100 text-neutral-700 inline-flex items-center justify-center shrink-0">{icon}</span>
-                <span className="flex-1 min-w-0"><span className="block text-[15px] font-semibold text-neutral-900">{title}</span><span className="block text-[12.5px] text-neutral-500 truncate">{sub}</span></span>
-                <ChevronRight size={18} className="text-neutral-300 shrink-0" />
+              <button key={k} type="button" onClick={() => go(k)} className="w-full flex items-center gap-3.5 px-4 py-3.5 text-left hover:bg-app">
+                <span className="w-10 h-10 rounded-full bg-brand-50 text-ink/80 inline-flex items-center justify-center shrink-0">{icon}</span>
+                <span className="flex-1 min-w-0"><span className="block text-[15px] font-semibold text-ink">{title}</span><span className="block text-[12.5px] text-muted truncate">{sub}</span></span>
+                <ChevronRight size={18} className="text-muted/50 shrink-0" />
               </button>
             ))}
           </Card>
@@ -168,7 +171,7 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
       ) : null}
       <div className={self ? 'hidden' : 'flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1'}>
         {tabs.map(k => (
-          <button key={k} type="button" onClick={() => setTab(k)} className={`shrink-0 rounded-full px-3 py-1.5 text-[12.5px] font-semibold ${tab === k ? 'bg-neutral-900 text-white' : 'bg-white border border-neutral-200 text-neutral-600'}`}>
+          <button key={k} type="button" onClick={() => setTab(k)} className={`shrink-0 rounded-full px-3 py-1.5 text-[12.5px] font-semibold ${tab === k ? 'bg-brand-600 text-white' : 'bg-white border border-line text-ink/70'}`}>
             {k === 'score' && mode === 'self' ? (lang === 'es' ? 'Mis meses' : 'My months') : t.tabs[k]}{k === 'record' && s.openIssues ? ` · ${s.openIssues}` : ''}{k === 'docs' && data.portal.docs.length ? ` · ${data.portal.docs.length}` : ''}
           </button>
         ))}
@@ -212,11 +215,11 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
       {tab === 'schedule' ? <ScheduleList data={data} lang={lang} /> : null}
       {tab === 'schedule' ? <>
         <H>{t.hours}</H>
-        {!data.hours.ok ? <p className="text-[13px] text-neutral-500 px-1">{t.hoursErr}</p> : <>
+        {!data.hours.ok ? <p className="text-[13px] text-muted px-1">{t.hoursErr}</p> : <>
           <div className="grid grid-cols-2 gap-2"><Stat label={t.thisWeek} value={`${data.hours.thisWeek} h`} /><Stat label={t.lastWeek} value={`${data.hours.lastWeek} h`} /></div>
-          {data.hours.days.length ? <Card className="mt-2 divide-y divide-neutral-100">{data.hours.days.map(d => (
-            <div key={d.date + (d.clockIn || '')} className="flex items-center gap-3 px-4 py-2 text-[13.5px]"><span className="w-28 text-neutral-700">{day(d.date, lang, true)}</span><span className="flex-1 text-neutral-500">{time(d.clockIn)}{d.clockOut ? ` – ${time(d.clockOut)}` : d.open ? ' – …' : ''}</span><span className="font-semibold tabular-nums">{d.hours} h</span></div>
-          ))}</Card> : <p className="text-[13px] text-neutral-500 px-1 mt-2">{t.noHours}</p>}
+          {data.hours.days.length ? <Card className="mt-2 divide-y divide-line/70">{data.hours.days.map(d => (
+            <div key={d.date + (d.clockIn || '')} className="flex items-center gap-3 px-4 py-2 text-[13.5px]"><span className="w-28 text-ink/80">{day(d.date, lang, true)}</span><span className="flex-1 text-muted">{time(d.clockIn)}{d.clockOut ? ` – ${time(d.clockOut)}` : d.open ? ' – …' : ''}</span><span className="font-semibold tabular-nums">{d.hours} h</span></div>
+          ))}</Card> : <p className="text-[13px] text-muted px-1 mt-2">{t.noHours}</p>}
         </>}
       </> : null}
       {tab === 'inspections' ? <><ReportsTab data={data} lang={lang} mode={mode} />{data.inspections.reports.length || data.inspections.rows.length ? <Inspections data={data} lang={lang} mode={mode} /> : null}</> : null}
@@ -228,7 +231,7 @@ export function MemberProfile({ data, lang, mode, act, onChanged, managerSlot }:
 }
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return <Card className="px-4 py-3"><div className="text-[11px] font-semibold text-neutral-500 uppercase tracking-wide">{label}</div><div className="text-[22px] font-bold tabular-nums mt-0.5" style={serif}>{value}</div>{sub ? <div className="text-[11.5px] text-neutral-500">{sub}</div> : null}</Card>
+  return <Card className="px-4 py-3"><div className="text-[11px] font-semibold text-muted uppercase tracking-wide">{label}</div><div className="text-[22px] font-bold tabular-nums mt-0.5" style={figure}>{value}</div>{sub ? <div className="text-[11.5px] text-muted">{sub}</div> : null}</Card>
 }
 
 /** Nothing done yet on the job: no clean, no task and no hours on record. */
@@ -254,16 +257,16 @@ function FirstWeek({ data, lang, go }: { data: Profile; lang: Lang; go: (k: TabK
   return (
     <>
       <H>{es ? 'Tu primera semana' : 'Your first week'}</H>
-      <Card className="divide-y divide-neutral-100">
+      <Card className="divide-y divide-line/70">
         {rows.map(r => (
           <button key={r.title} type="button" disabled={!r.to} onClick={() => r.to && go(r.to)} className="w-full text-left flex items-center gap-3 px-4 py-3">
-            <span className={`shrink-0 w-7 h-7 rounded-full inline-flex items-center justify-center ${r.done ? 'bg-emerald-600 text-white' : 'border border-neutral-300 text-transparent'}`}><Check size={14} /></span>
-            <span className="flex-1 min-w-0"><span className={`block text-[14.5px] font-semibold ${r.done ? 'text-neutral-500' : 'text-neutral-900'}`}>{r.title}</span><span className="block text-[12px] text-neutral-500">{r.sub}</span></span>
-            {r.to ? <ChevronRight size={17} className="text-neutral-300 shrink-0" /> : null}
+            <span className={`shrink-0 w-7 h-7 rounded-full inline-flex items-center justify-center ${r.done ? 'bg-emerald-600 text-white' : 'border border-ink/20 text-transparent'}`}><Check size={14} /></span>
+            <span className="flex-1 min-w-0"><span className={`block text-[14.5px] font-semibold ${r.done ? 'text-muted' : 'text-ink'}`}>{r.title}</span><span className="block text-[12px] text-muted">{r.sub}</span></span>
+            {r.to ? <ChevronRight size={17} className="text-muted/50 shrink-0" /> : null}
           </button>
         ))}
       </Card>
-      {n ? <p className="text-[12.5px] text-neutral-500 px-1 mt-2 leading-snug">{es
+      {n ? <p className="text-[12.5px] text-muted px-1 mt-2 leading-snug">{es
         ? `Tus primeras ${n} limpiezas las revisa un supervisor. Así entrenamos a todos: te mostrará lo que falte.`
         : `A supervisor checks your first ${n} cleans. That is how we train everyone: they will show you anything missed.`}</p> : null}
     </>
@@ -286,16 +289,16 @@ function NextUp({ data, lang, onGo }: { data: Profile; lang: Lang; onGo: () => v
   else if (!data.onboarding.ack && data.migrated) { title = t.handbook; sub = t.signIntro }
   if (!title) {
     if (!data.training.length) return null
-    return <div className="mt-4 rounded-2xl bg-emerald-600 text-white px-4 py-4 flex items-center gap-3"><Check size={22} /><span className="text-[17px] font-bold" style={serif}>{t.allDone}</span></div>
+    return <div className="mt-4 rounded-2xl bg-emerald-600 text-white px-4 py-4 flex items-center gap-3"><Check size={22} /><span className="text-[18px]" style={serif}>{t.allDone}</span></div>
   }
   return (
-    <button type="button" onClick={onGo} className="mt-4 w-full text-left rounded-2xl bg-white border border-neutral-200 border-l-4 border-l-amber-500 px-4 py-3.5 flex items-center gap-3">
+    <button type="button" onClick={onGo} className="mt-4 w-full text-left rounded-2xl bg-white border border-line border-l-4 border-l-brand-600 px-4 py-3.5 flex items-center gap-3">
       <span className="flex-1 min-w-0">
-        <span className="block text-[10.5px] font-bold uppercase tracking-wider text-amber-700">{t.next}</span>
-        <span className="block text-[17px] font-bold leading-snug mt-0.5 text-neutral-900" style={serif}>{title}</span>
-        {sub ? <span className="block text-[12.5px] text-neutral-500 mt-0.5 leading-snug line-clamp-2">{sub}</span> : null}
+        <span className="block text-[10.5px] font-bold uppercase tracking-wider text-brand-600">{t.next}</span>
+        <span className="block text-[18px] leading-snug mt-0.5 text-ink" style={serif}>{title}</span>
+        {sub ? <span className="block text-[12.5px] text-muted mt-0.5 leading-snug line-clamp-2">{sub}</span> : null}
       </span>
-      <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-neutral-900 text-white px-3.5 py-2 text-[13px] font-bold">{t.cont}<ChevronRight size={15} /></span>
+      <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-brand-600 text-white px-3.5 py-2 text-[13px] font-bold">{t.cont}<ChevronRight size={15} /></span>
     </button>
   )
 }
@@ -304,10 +307,10 @@ function Onboarding({ data, lang, onGo }: { data: Profile; lang: Lang; onGo: () 
   const t = T[lang]
   return (
     <Card className="mt-4 px-4 py-3">
-      <div className="flex items-center gap-2"><GraduationCap size={16} className="text-neutral-700" /><span className="font-semibold text-[14px]">{t.onboarding}</span><span className="ml-auto text-[12px] text-neutral-500">{data.onboarding.percent}%</span></div>
-      <div className="h-1.5 rounded-full bg-neutral-100 mt-2 overflow-hidden"><div className="h-full bg-emerald-500" style={{ width: `${data.onboarding.percent}%` }} /></div>
+      <div className="flex items-center gap-2"><GraduationCap size={16} className="text-ink/80" /><span className="font-semibold text-[14px]">{t.onboarding}</span><span className="ml-auto text-[12px] text-muted">{data.onboarding.percent}%</span></div>
+      <div className="h-1.5 rounded-full bg-brand-50 mt-2 overflow-hidden"><div className="h-full bg-emerald-500" style={{ width: `${data.onboarding.percent}%` }} /></div>
       <ol className="mt-3 space-y-1.5">{data.onboarding.steps.map((st, i) => (
-        <li key={st.key} className="flex items-center gap-2 text-[13.5px]">{st.done ? <Check size={15} className="text-emerald-600" /> : <Circle size={15} className="text-neutral-300" />}<span className={st.done ? 'text-neutral-500' : 'text-neutral-900 font-medium'}>{i + 1}. {st.label[lang]}</span></li>
+        <li key={st.key} className="flex items-center gap-2 text-[13.5px]">{st.done ? <Check size={15} className="text-emerald-600" /> : <Circle size={15} className="text-muted/50" />}<span className={st.done ? 'text-muted' : 'text-ink font-medium'}>{i + 1}. {st.label[lang]}</span></li>
       ))}</ol>
     </Card>
   )
@@ -323,11 +326,11 @@ function ScheduleList({ data, lang, compact }: { data: Profile; lang: Lang; comp
   return (
     <>
       <H>{t.schedule}</H>
-      {!weeks.length ? <p className="text-[13px] text-neutral-500 px-1">{t.noSchedule}</p> : weeks.map(w => (
-        <Card key={w.weekStart + w.market} className="mb-2 divide-y divide-neutral-100">
+      {!weeks.length ? <p className="text-[13px] text-muted px-1">{t.noSchedule}</p> : weeks.map(w => (
+        <Card key={w.weekStart + w.market} className="mb-2 divide-y divide-line/70">
           {w.days.map(d => {
             const off = d.status === 'OFF' || d.status === 'REQ OFF'
-            return <div key={d.date} className={`flex items-center gap-3 px-4 py-2 text-[13.5px] ${d.date === data.today ? 'bg-amber-50' : ''}`}><CalendarDays size={14} className="text-neutral-400" /><span className="w-28 text-neutral-700">{day(d.date, lang, true)}</span><span className={`flex-1 ${off ? 'text-neutral-400' : 'font-semibold text-neutral-900'}`}>{off ? t.off : (d.shift || d.status)}</span></div>
+            return <div key={d.date} className={`flex items-center gap-3 px-4 py-2 text-[13.5px] ${d.date === data.today ? 'bg-brand-50' : ''}`}><CalendarDays size={14} className="text-muted/80" /><span className="w-28 text-ink/80">{day(d.date, lang, true)}</span><span className={`flex-1 ${off ? 'text-muted/80' : 'font-semibold text-ink'}`}>{off ? t.off : (d.shift || d.status)}</span></div>
           })}
         </Card>
       ))}
@@ -340,12 +343,12 @@ function TaskList({ title, rows, lang, noDate }: { title: string; rows: Task[]; 
   return (
     <>
       <H n={rows.length}>{title}</H>
-      {!rows.length ? <p className="text-[13px] text-neutral-500 px-1">{t.noTasks}</p> : (
-        <Card className="divide-y divide-neutral-100">{rows.map(r => (
+      {!rows.length ? <p className="text-[13px] text-muted px-1">{t.noTasks}</p> : (
+        <Card className="divide-y divide-line/70">{rows.map(r => (
           <div key={r.id} className="flex items-center gap-3 px-4 py-2 text-[13.5px]">
-            {noDate ? <span className={`w-2 h-2 rounded-full shrink-0 ${r.status === 'done' ? 'bg-emerald-500' : r.status === 'in progress' ? 'bg-sky-500' : 'bg-neutral-300'}`} /> : <span className="w-16 text-neutral-500 shrink-0">{day(r.date, lang)}</span>}
-            <span className="flex-1 min-w-0"><span className="block font-semibold truncate">{r.unit || '—'}</span><span className="block text-[12px] text-neutral-500 truncate">{r.name}</span></span>
-            <span className={`shrink-0 text-[11px] font-semibold rounded-full px-2 py-0.5 ${r.status === 'done' ? 'bg-emerald-100 text-emerald-700' : r.status === 'in progress' ? 'bg-sky-100 text-sky-700' : 'bg-neutral-100 text-neutral-600'}`}>{lang === 'es' ? (r.status === 'done' ? 'listo' : r.status === 'in progress' ? 'en curso' : 'programado') : r.status}</span>
+            {noDate ? <span className={`w-2 h-2 rounded-full shrink-0 ${r.status === 'done' ? 'bg-emerald-500' : r.status === 'in progress' ? 'bg-brand-500' : 'bg-muted/40'}`} /> : <span className="w-16 text-muted shrink-0">{day(r.date, lang)}</span>}
+            <span className="flex-1 min-w-0"><span className="block font-semibold truncate">{r.unit || '—'}</span><span className="block text-[12px] text-muted truncate">{r.name}</span></span>
+            <span className={`shrink-0 text-[11px] font-semibold rounded-full px-2 py-0.5 ${r.status === 'done' ? 'bg-emerald-100 text-emerald-700' : r.status === 'in progress' ? 'bg-brand-50 text-brand-600' : 'bg-brand-50 text-ink/70'}`}>{lang === 'es' ? (r.status === 'done' ? 'listo' : r.status === 'in progress' ? 'en curso' : 'programado') : r.status}</span>
           </div>
         ))}</Card>
       )}
@@ -359,17 +362,17 @@ function Inspections({ data, lang, mode }: { data: Profile; lang: Lang; mode: 's
   return (
     <>
       <H n={reports.length}>{t.inspections}</H>
-      {!reports.length ? <p className="text-[13px] text-neutral-500 px-1">{t.noInsp}</p> : (
-        <Card className="divide-y divide-neutral-100">{reports.map(r => (
+      {!reports.length ? <p className="text-[13px] text-muted px-1">{t.noInsp}</p> : (
+        <Card className="divide-y divide-line/70">{reports.map(r => (
           <a key={r.code} href={'/ir/' + r.code} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 px-4 py-2.5 text-[13.5px]">
-            <ClipboardCheck size={15} className="text-neutral-500" />
-            <span className="flex-1"><span className="block font-semibold">{day(r.createdAt, lang)} · {r.count}</span><span className="block text-[12px] text-neutral-500">{t.score} {r.avgScore ?? '—'} · {t.pass} {pct(r.avgPassRate)}{mode === 'manager' && !r.sentAt ? ' · not sent yet' : ''}</span></span>
-            <ExternalLink size={14} className="text-neutral-400" />
+            <ClipboardCheck size={15} className="text-muted" />
+            <span className="flex-1"><span className="block font-semibold">{day(r.createdAt, lang)} · {r.count}</span><span className="block text-[12px] text-muted">{t.score} {r.avgScore ?? '—'} · {t.pass} {pct(r.avgPassRate)}{mode === 'manager' && !r.sentAt ? ' · not sent yet' : ''}</span></span>
+            <ExternalLink size={14} className="text-muted/80" />
           </a>
         ))}</Card>
       )}
-      {rows.length ? <Card className="mt-2 divide-y divide-neutral-100">{rows.map(r => (
-        <div key={r.taskId} className="flex items-center gap-3 px-4 py-2 text-[13px]"><span className="w-16 text-neutral-500">{day(r.date, lang)}</span><span className="flex-1 truncate">{r.unit || '—'}</span><span className="tabular-nums">{r.score ?? '—'}/5</span><span className={`tabular-nums w-12 text-right ${r.passRate != null && r.passRate < 0.8 ? 'text-rose-600' : 'text-neutral-600'}`}>{pct(r.passRate)}</span></div>
+      {rows.length ? <Card className="mt-2 divide-y divide-line/70">{rows.map(r => (
+        <div key={r.taskId} className="flex items-center gap-3 px-4 py-2 text-[13px]"><span className="w-16 text-muted">{day(r.date, lang)}</span><span className="flex-1 truncate">{r.unit || '—'}</span><span className="tabular-nums">{r.score ?? '—'}/5</span><span className={`tabular-nums w-12 text-right ${r.passRate != null && r.passRate < 0.8 ? 'text-rose-600' : 'text-ink/70'}`}>{pct(r.passRate)}</span></div>
       ))}</Card> : null}
     </>
   )
@@ -385,23 +388,23 @@ function Record({ data }: { data: Profile }) {
   return (
     <>
       <H n={data.issues.length}>Issues + retraining</H>
-      {!data.issues.length ? <p className="text-[13px] text-neutral-500 px-1">None logged.</p> : (
-        <Card className="divide-y divide-neutral-100">{data.issues.map(i => (
+      {!data.issues.length ? <p className="text-[13px] text-muted px-1">None logged.</p> : (
+        <Card className="divide-y divide-line/70">{data.issues.map(i => (
           <div key={i.id} className="px-4 py-2.5 text-[13px]">
-            <div className="flex items-center gap-2"><AlertTriangle size={14} className={i.kind === 'red_button' ? 'text-rose-600' : 'text-amber-600'} /><b>{KIND[i.kind] || i.kind}</b><span className="text-neutral-500">· {day(i.createdAt, 'en')} · {i.createdBy || ''}</span>
-              <span className={`ml-auto text-[11px] font-semibold rounded-full px-2 py-0.5 ${i.status === 'retraining' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'}`}>{i.status === 'retraining' ? 'Retraining' : i.status === 'retrained' ? 'Retrained' : 'Logged'}</span></div>
-            {i.note ? <p className="text-neutral-700 mt-1">{i.note}</p> : null}
-            {i.itemIds.length ? <p className="text-neutral-500 mt-1 text-[12px]"><RotateCcw size={11} className="inline mr-1" />{i.itemIds.map(titleOf).join(' · ')}</p> : null}
+            <div className="flex items-center gap-2"><AlertTriangle size={14} className={i.kind === 'red_button' ? 'text-rose-600' : 'text-brand-500'} /><b>{KIND[i.kind] || i.kind}</b><span className="text-muted">· {day(i.createdAt, 'en')} · {i.createdBy || ''}</span>
+              <span className={`ml-auto text-[11px] font-semibold rounded-full px-2 py-0.5 ${i.status === 'retraining' ? 'bg-brand-50 text-brand-600' : 'bg-emerald-100 text-emerald-700'}`}>{i.status === 'retraining' ? 'Retraining' : i.status === 'retrained' ? 'Retrained' : 'Logged'}</span></div>
+            {i.note ? <p className="text-ink/80 mt-1">{i.note}</p> : null}
+            {i.itemIds.length ? <p className="text-muted mt-1 text-[12px]"><RotateCcw size={11} className="inline mr-1" />{i.itemIds.map(titleOf).join(' · ')}</p> : null}
           </div>
         ))}</Card>
       )}
       <H n={acts.length}>Everything they did</H>
-      {!acts.length ? <p className="text-[13px] text-neutral-500 px-1">Nothing yet.</p> : (
-        <Card className="divide-y divide-neutral-100">{acts.map((a, i) => (
+      {!acts.length ? <p className="text-[13px] text-muted px-1">Nothing yet.</p> : (
+        <Card className="divide-y divide-line/70">{acts.map((a, i) => (
           <div key={i} className="flex items-center gap-3 px-4 py-1.5 text-[12.5px]">
-            <span className="w-24 text-neutral-500 shrink-0">{day(a.at, 'en')} {time(a.at)}</span>
+            <span className="w-24 text-muted shrink-0">{day(a.at, 'en')} {time(a.at)}</span>
             <span className="flex-1 min-w-0 truncate">{ACT[a.kind] || a.kind}{a.kind === 'quiz' ? ` · ${a.detail?.score}/${a.detail?.total}${a.detail?.passed ? ' passed' : ''}` : ''}{a.kind === 'step' ? ` · ${a.detail?.app}` : ''}{a.kind === 'access' ? ` · ${a.detail?.returned ? 'returned' : 'given'} · ${a.detail?.kind} · ${a.detail?.place}${a.detail?.label ? ' · ' + a.detail.label : ''}` : ''}{a.kind === 'training_inspection' ? ` · clean ${a.detail?.n}/${a.detail?.of} · ${a.detail?.unit}` : ''}{a.kind === 'reset' ? ` · ${(a.detail?.items || []).map(titleOf).join(', ')}` : ''}{a.detail?.itemId ? ` · ${titleOf(a.detail.itemId)}` : ''}</span>
-            <span className="text-neutral-400 shrink-0">{a.by || 'them'}</span>
+            <span className="text-muted/80 shrink-0">{a.by || 'them'}</span>
           </div>
         ))}</Card>
       )}
