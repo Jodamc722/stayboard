@@ -191,6 +191,7 @@ export function DispatchBoard(p: {
           <div key={k.key} className="rounded-xl border border-line bg-white px-3 py-2">
             <div className={'text-[19px] font-bold leading-tight ' + (k.red ? 'text-[#B42318]' : 'text-[#0A175F]')}>{k.value}</div>
             <div className="text-[10.5px] font-semibold uppercase tracking-wide text-[#5E6470]">{es ? k.es : k.en}</div>
+            {k.sub && <div className="text-[10px] text-[#5E6470]">{es ? k.sub.es : k.sub.en}</div>}
             <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-slate-100">{k.pct != null && <div className="h-full rounded-full bg-[#0A175F]" style={{ width: Math.max(0, Math.min(100, k.pct)) + '%' }} />}</div>
             {k.note && <div className="mt-0.5 text-[10px] text-slate-400">{es ? k.note.es : k.note.en}</div>}
           </div>))}

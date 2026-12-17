@@ -211,7 +211,7 @@ export function kpiByCleaner(tasks: DispatchTask[], market: string, nowMs: numbe
   return out.sort((a, b) => Number(b.pill === 'risk') - Number(a.pill === 'risk') || Number(b.pill === 'over') - Number(a.pill === 'over') || a.person.localeCompare(b.person))
 }
 
-export type Tile = { key: string; en: string; es: string; value: string; pct: number | null; red: boolean; note?: { en: string; es: string } }
+export type Tile = { key: string; en: string; es: string; value: string; pct: number | null; red: boolean; note?: { en: string; es: string }; sub?: { en: string; es: string } }
 /** The six tiles. A number we cannot work out yet is '—' with "Not connected yet", never a guess. */
 export function kpiTiles(tasks: DispatchTask[], market: string, nowMs: number, extra: { readyPct?: number | null; inspPassPct?: number | null } = {}): Tile[] {
   const ts = tasks.filter(t => !market || market === 'All' || t.market === market)
@@ -231,7 +231,7 @@ export function kpiTiles(tasks: DispatchTask[], market: string, nowMs: number, e
       ? { key: 'hpc', en: 'Hours / clean vs KPI', es: 'Horas / limpieza vs KPI', value: '—', pct: null, red: false, note: { en: 'No finished cleans yet', es: 'Aún no hay limpiezas terminadas' } }
       : { key: 'hpc', en: 'Hours / clean vs KPI', es: 'Horas / limpieza vs KPI', value: `${fmtH(avgA)} / ${fmtH(avgK)}`, pct: Math.min(100, Math.round((avgK / Math.max(avgA, 1)) * 100)), red: false },
     within == null ? { key: 'within', en: 'Within KPI', es: 'Dentro del KPI', value: '—', pct: null, red: false, note: { en: 'No finished cleans yet', es: 'Aún no hay limpiezas terminadas' } } : { key: 'within', en: 'Within KPI', es: 'Dentro del KPI', value: within + '%', pct: within, red: false },
-    pctTile('ready', 'Ready by check-in (7 days)', 'Listas para la llegada (7 días)', extra.readyPct),
+    { ...pctTile('ready', 'Ready by check-in', 'Listas para la llegada', extra.readyPct), sub: { en: '7 days', es: '7 días' } },
     pctTile('insp', 'Inspections passed', 'Inspecciones aprobadas', extra.inspPassPct),
   ]
 }
