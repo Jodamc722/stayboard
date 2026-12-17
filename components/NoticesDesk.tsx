@@ -21,7 +21,7 @@ const chip = (on: boolean) => `rounded-full px-3 py-1.5 text-[12.5px] font-semib
 const Label = ({ children }: { children: React.ReactNode }) => <div className="text-[11px] font-semibold uppercase tracking-wider text-muted mb-1">{children}</div>
 const when = (s: string) => new Date(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })
 
-const EMPTY = { title: '', body: '', titleEs: '', bodyEs: '', roles: [] as string[], markets: [] as string[], agency: false, itemIds: [] as string[], dueOn: '' }
+const EMPTY = { title: '', body: '', titleEs: '', bodyEs: '', roles: [] as string[], markets: [] as string[], agency: false, everyone: false, itemIds: [] as string[], dueOn: '' }
 
 export function NoticesDesk({ items, say }: { items: Item[]; say: (m: string) => void }) {
   const [rows, setRows] = useState<Row[] | null>(null)
@@ -39,7 +39,7 @@ export function NoticesDesk({ items, say }: { items: Item[]; say: (m: string) =>
   }, [])
   useEffect(() => { load() }, [load])
 
-  const notice = () => ({ title: f.title, body: f.body, titleEs: f.titleEs || null, bodyEs: f.bodyEs || null, itemIds: f.itemIds, dueOn: f.dueOn || null, audience: { roles: f.roles, markets: f.markets, agency: f.agency } })
+  const notice = () => ({ title: f.title, body: f.body, titleEs: f.titleEs || null, bodyEs: f.bodyEs || null, itemIds: f.itemIds, dueOn: f.dueOn || null, audience: { roles: f.roles, markets: f.markets, agency: f.agency, everyone: f.everyone } })
   const post = (body: any) => fetch('/api/training/notices', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json())
   const preview = async () => {
     setBusy('preview')
@@ -88,7 +88,8 @@ export function NoticesDesk({ items, say }: { items: Item[]; say: (m: string) =>
           <div className="flex flex-wrap gap-1.5 mt-1.5">{MARKETS.map(m => <button key={m} type="button" className={chip(f.markets.indexOf(m) >= 0)} onClick={() => toggle('markets', m)}>{m}</button>)}
             <label className="inline-flex items-center gap-1.5 text-[12.5px] text-ink/80 ml-1"><input type="checkbox" checked={f.agency} onChange={e => set('agency', e.target.checked)} />Include agency staff</label>
           </div>
-          <p className="text-[11.5px] text-muted mt-1">No role or market picked = everyone active.</p>
+          <label className="mt-1.5 inline-flex items-center gap-1.5 text-[12.5px] text-ink/80"><input type="checkbox" checked={f.everyone} onChange={e => set('everyone', e.target.checked)} />Everyone (all roles, all markets)</label>
+          <p className="text-[11.5px] text-muted mt-1">Pick roles and markets, or tick everyone. A blank pick reaches nobody.</p>
         </div>
         <div className="mt-3"><Label>Lessons they must finish</Label>
           <select className={input} value="" onChange={e => { if (e.target.value) toggle('itemIds', e.target.value) }}>
