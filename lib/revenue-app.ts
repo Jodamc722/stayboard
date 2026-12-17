@@ -30,12 +30,12 @@ import { csvOf, recordsOf } from './drr-feeds'
 
 export const REVENUE_APP_FEEDS = [
   'snapshots', 'eom', 'official-prior', 'budget', 'owner-map', 'building-config',
-  'unit-month', 'pnl', 'assumptions', 'reservations', 'projections', 'unit-roster', 'status',
+  'unit-month', 'pnl', 'assumptions', 'reservations', 'projections', 'unit-roster', 'status', 'kpi-scorecard',
 ] as const
 export type Feed = typeof REVENUE_APP_FEEDS[number]
 
 /** Feeds the DRR serves (Eric's walkthrough, 2026-12-10). unit-month is computed from its reservation exports. */
-export const FEEDS_LIVE: Feed[] = ['snapshots', 'eom', 'official-prior', 'budget', 'owner-map', 'building-config', 'unit-month', 'pnl', 'assumptions', 'reservations', 'projections', 'unit-roster']
+export const FEEDS_LIVE: Feed[] = ['snapshots', 'eom', 'official-prior', 'budget', 'owner-map', 'building-config', 'unit-month', 'pnl', 'assumptions', 'reservations', 'projections', 'unit-roster', 'kpi-scorecard']
 export const FEEDS_REQUESTED: Feed[] = ['status']
 
 /** Lighthouse feed → the DRR's sync-csv type, where the names differ. */
