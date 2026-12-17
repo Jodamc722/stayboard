@@ -8,13 +8,20 @@
 
 export const MOVE_DAYS_AHEAD = 13
 
-export type MoveTask = { id: string; name: string; kind: string; date: string; done: boolean; started: boolean; listingId: string | null; assigneeIds: number[] }
-export type MoveAsk = { date?: string | null; assigneeIds?: number[] | null }
+export type MoveTask = { id: string; name: string; kind: string; date: string; time?: string | null; done: boolean; started: boolean; listingId: string | null; assigneeIds: number[] }
+export type MoveAsk = { date?: string | null; assigneeIds?: number[] | null; time?: string | null }
 export type MovePlan =
-  | { ok: true; patch: { scheduled_date?: string; assignments?: number[] }; dateChanged: boolean; peopleChanged: boolean; undo: { taskId: string; date: string; assigneeIds: number[] } }
+  | { ok: true; patch: { scheduled_date?: string; assignments?: number[]; scheduled_time?: string }; dateChanged: boolean; peopleChanged: boolean; timeChanged: boolean; undo: { taskId: string; date: string; assigneeIds: number[]; time?: string } }
   | { ok: false; reason: string; es: string }
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/
+/** "9:05", "09:05" or "09:05:00" → "09:05"; anything else → '' (no time). */
+export function hhmm(v: unknown): string {
+  const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(String(v ?? '').trim())
+  if (!m) return ''
+  const h = Number(m[1]), mi = Number(m[2])
+  return h < 24 && mi < 60 ? String(h).padStart(2, '0') + ':' + m[2] : ''
+}
 export function addDays(ymd: string, n: number): string {
   const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10)
 }
@@ -32,7 +39,12 @@ export function planDeskMove(t: MoveTask, ask: MoveAsk, today: string): MovePlan
   const wantIds = ask.assigneeIds == null ? prevIds : cleanIds(ask.assigneeIds)
   const dateChanged = wantDate !== t.date
   const peopleChanged = !sameSet(prevIds, wantIds)
-  if (!dateChanged && !peopleChanged) return { ok: false, reason: 'Nothing to change.', es: 'No hay nada que cambiar.' }
+  const prevTime = hhmm(t.time)
+  const wantTime = ask.time == null || ask.time === '' ? prevTime : hhmm(ask.time)
+  if (ask.time != null && ask.time !== '' && !wantTime) return { ok: false, reason: 'Pick a time like 10:30.', es: 'Elige una hora como 10:30.' }
+  const timeChanged = wantTime !== prevTime
+  if (t.done && timeChanged) return { ok: false, reason: 'Done tasks stay where they are.', es: 'Las tareas terminadas no se mueven.' }
+  if (!dateChanged && !peopleChanged && !timeChanged) return { ok: false, reason: 'Nothing to change.', es: 'No hay nada que cambiar.' }
   if (dateChanged) {
     if (isDepartureClean(t)) return { ok: false, reason: 'A departure clean stays on its checkout day. Move the person instead.', es: 'La limpieza de salida se queda en el día del checkout. Cambia la persona.' }
     if (t.started) return { ok: false, reason: 'It has started, so it stays on its day.', es: 'Ya empezó, se queda en su día.' }
@@ -40,10 +52,11 @@ export function planDeskMove(t: MoveTask, ask: MoveAsk, today: string): MovePlan
     if (wantDate > addDays(today, MOVE_DAYS_AHEAD)) return { ok: false, reason: 'Two weeks out at most.', es: 'Dos semanas como máximo.' }
   }
   // Taking everyone off is allowed (back to To assign); Breezeway's own never-assign check still runs in the route.
-  const patch: { scheduled_date?: string; assignments?: number[] } = {}
+  const patch: { scheduled_date?: string; assignments?: number[]; scheduled_time?: string } = {}
   if (dateChanged) patch.scheduled_date = wantDate
   if (peopleChanged) patch.assignments = wantIds
-  return { ok: true, patch, dateChanged, peopleChanged, undo: { taskId: t.id, date: t.date, assigneeIds: prevIds } }
+  if (timeChanged) patch.scheduled_time = wantTime + ':00'
+  return { ok: true, patch, dateChanged, peopleChanged, timeChanged, undo: { taskId: t.id, date: t.date, assigneeIds: prevIds, ...(timeChanged && prevTime ? { time: prevTime } : {}) } }
 }
 
 /** What the guard's verdict means for this move. A new day that doesn't fit is refused. A task that already sits on
@@ -58,13 +71,14 @@ export function guardOutcome(v: { level: 'ok' | 'warn' | 'block'; reason: string
 
 /** Does this move need the guard? Taking everyone off a task on its own day never does (that can only help). */
 export function needsGuard(plan: { dateChanged: boolean; patch: { assignments?: number[] } }): boolean {
-  return plan.dateChanged || !(Array.isArray(plan.patch.assignments) && plan.patch.assignments.length === 0)
+  // A new time on the same day doesn't change what the day allows; a new day or a new person does.
+  return plan.dateChanged || (Array.isArray(plan.patch.assignments) && plan.patch.assignments.length > 0)
 }
 
 /** The 7 days of the Schedule week starting at `from`. */
 export function weekDays(from: string): string[] { return Array.from({ length: 7 }, (_, i) => addDays(from, i)) }
 
-export type WeekCard = { id: string; unit: string; name: string; kind: string; date: string; done: boolean; started: boolean; assigneeIds: number[]; assignees: string[] }
+export type WeekCard = { id: string; unit: string; name: string; kind: string; date: string; time?: string | null; listingId?: string | null; done: boolean; started: boolean; assigneeIds: number[]; assignees: string[] }
 export type WeekRow = { key: string; personId: number | null; person: string; byDay: Record<string, WeekCard[]>; count: number; readOnly?: boolean }
 
 /** Rows for the Schedule week: "To assign" first, then one row per person holding something that week (by name),

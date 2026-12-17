@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
     const db = supabaseAdmin()
     const [units, r, props] = await Promise.all([
       liveListings(),
-      pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at,started_at')
+      pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at,started_at,sched:raw->>scheduled_time')
         .gte('scheduled_date', days[0]).lte('scheduled_date', days[6]).neq('status', 'deleted').order('id').range(a, b), 20),
       db.from('breezeway_properties').select('home_id,reference_property_id,name').limit(3000),
     ])
@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
       const names: string[] = asg.map((a: any) => str(a?.name)).filter(Boolean)
       const ids: number[] = asg.map((a: any) => Number(a?.id ?? a?.assignee_id)).filter((n: number) => Number.isFinite(n) && n > 0)
       const done = isDoneStatus(t.status, t.finished_at)
-      cards.push({ id: str(t.id), unit: noCodes(place.unit), name: (noCodes(cleanText(str(t.name)) || '') || 'Task').slice(0, 80), kind: taskTabOf(str(t.name), t.type_department), date: str(t.scheduled_date).slice(0, 10),
+      cards.push({ id: str(t.id), unit: noCodes(place.unit), name: (noCodes(cleanText(str(t.name)) || '') || 'Task').slice(0, 80), kind: taskTabOf(str(t.name), t.type_department), date: str(t.scheduled_date).slice(0, 10), time: str(t.sched) || null, listingId: lid || null,
         done, started: !done && (!!t.started_at || /progress|start/i.test(str(t.status))),
         // A row whose ids don't line up with its names can't be dragged safely (we'd drop someone): no ids, read-only.
         assigneeIds: ids.length === names.length ? ids : [], assignees: names.length ? names : (str(t.assignee_name) ? [str(t.assignee_name)] : []), market: place.market })

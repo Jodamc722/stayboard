@@ -8,11 +8,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, GripVertical, Undo2, X } from 'lucide-react'
 import { weekRows, idsAfterDrop, addDays, isDepartureClean, type WeekCard } from '@/lib/one-page-move-rules'
 import type { RosterPerson } from '@/lib/dispatch-rules'
+import { TaskSheet } from '@/components/TaskSheet'
 
 const NAVY = '#0A175F'
 type Week = { ok: boolean; from: string; today: string; days: string[]; cards: WeekCard[]; error?: string }
 type Ask = { card: WeekCard; fromPerson: number | null; toPerson: number | null; toDate: string }
-type Toast = { text: string; error?: boolean; undo?: { taskId: string; date: string; assigneeIds: number[] }; confirm?: Ask }
+type Toast = { text: string; error?: boolean; undo?: { taskId: string; date: string; assigneeIds: number[]; time?: string }; confirm?: Ask }
 
 const dayLabel = (ymd: string) => {
   const d = new Date(ymd + 'T12:00:00Z')
@@ -27,6 +28,7 @@ export function OnePageSchedule(p: { market: string }) {
   const [toast, setToast] = useState<Toast | null>(null)
   const [picked, setPicked] = useState<{ card: WeekCard; fromPerson: number | null } | null>(null)
   const [over, setOver] = useState<string | null>(null)
+  const [sheet, setSheet] = useState<WeekCard | null>(null)
   const [roster, setRoster] = useState<RosterPerson[]>([])
   const [extra, setExtra] = useState<{ id: number; name: string }[]>([])
   useEffect(() => { if (!toast || toast.error || toast.confirm) return; const h = setTimeout(() => setToast(null), 8000); return () => clearTimeout(h) }, [toast])
@@ -63,7 +65,7 @@ export function OnePageSchedule(p: { market: string }) {
       setWeek(before); setToast({ text: `Could not move ${a.card.unit}: ${String(e?.message || e).slice(0, 140)}`, error: true })
     } finally { setBusy(null) }
   }
-  const undo = async (u: { taskId: string; date: string; assigneeIds: number[] }) => {
+  const undo = async (u: { taskId: string; date: string; assigneeIds: number[]; time?: string }) => {
     setToast(null); setBusy(u.taskId)
     try {
       const r = await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...u, confirm: true }) })
@@ -100,7 +102,7 @@ export function OnePageSchedule(p: { market: string }) {
           <button aria-label="Later" disabled={week.from >= addDays(today, 7)} onClick={() => setFrom(addDays(week.from, 7))} className="h-8 px-2 text-slate-600 disabled:opacity-30"><ChevronRight size={15} /></button>
         </div>
         {week.from !== today && <button onClick={() => setFrom(today)} className="text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>This week</button>}
-        <span className="text-[12px] text-[#6D7480]">Drag a card to a person or a day. Departure cleans stay on checkout day.</span>
+        <span className="text-[12px] text-[#6D7480]">Tap a card to edit it, or drag it to a person or a day.</span>
         {addable.length > 0 && (
           <select aria-label="Add a person row" value="" onChange={e => { const id = Number(e.target.value); const r = roster.find(x => x.id === id); if (r) setExtra(x => [...x, { id: r.id, name: r.name }]) }}
             className="ml-auto h-8 rounded-lg border border-line bg-white px-2 text-[12.5px] text-ink">
@@ -140,9 +142,9 @@ export function OnePageSchedule(p: { market: string }) {
                           return (
                             <div key={c.id + r.key} draggable={movable}
                               onDragStart={e => { e.dataTransfer.setData('application/json', JSON.stringify({ id: c.id, fromPerson: r.personId })); e.dataTransfer.effectAllowed = 'move' }}
-                              onClick={() => movable && setPicked(isPicked ? null : { card: c, fromPerson: r.personId })}
-                              role="button" tabIndex={movable ? 0 : -1} aria-pressed={isPicked}
-                              onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && movable) { e.preventDefault(); setPicked(isPicked ? null : { card: c, fromPerson: r.personId }) } }}
+                              onClick={() => setSheet(c)}
+                              role="button" tabIndex={0} aria-pressed={isPicked}
+                              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSheet(c) } }}
                               title={c.name}
                               className={'group rounded-lg border border-line bg-white px-1.5 py-1 text-left ' + (c.done ? 'opacity-50' : 'cursor-grab hover:shadow-sm') + (isPicked ? ' ring-2 ring-[#0A175F]' : '') + (busy === c.id ? ' animate-pulse' : '')}>
                               <div className="flex items-start gap-1">
@@ -169,6 +171,8 @@ export function OnePageSchedule(p: { market: string }) {
           </tbody>
         </table>
       </div>
+      {sheet && <TaskSheet task={sheet} roster={roster} onShift={[]} today={today} onClose={() => setSheet(null)}
+        onSaved={(text, u) => { setSheet(null); setToast({ text, undo: u || undefined }); load(from) }} />}
       {toast && (
         <div role="status" className={'fixed bottom-4 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-[13px] shadow-lg ' + (toast.error ? 'bg-white text-[#B42318] border border-[#B42318]/40' : 'text-white')} style={toast.error ? undefined : { background: NAVY }}>
           <span>{toast.text}</span>
