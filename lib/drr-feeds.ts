@@ -328,3 +328,17 @@ export function budgetPortfolioKpis(drivers: any): { nights_sold: number | null;
   if (!any) return { nights_sold: null, adr: null, occupancy: null }
   return { nights_sold: r2(nights), adr: nights ? r2(net / nights) : null, occupancy: avail ? Math.round((nights / avail) * 10000) / 10000 : null }
 }
+
+// ---- kpi-scorecard (Eric's housekeeper score, Jon 2026-12-17) ----
+
+/** Where the sync keeps Eric's scorecard: ONE document, overwritten in place on every good pull (never deleted,
+ *  so a failed or empty pull leaves the last good copy). Reader: app/api/scorecards/kpi only (owner/admin). */
+export const KPI_SCORECARD_DOC = { feed: 'doc:kpi-scorecard', month: '', row_key: 'doc' } as const
+
+/** The pull to keep: a document with a non-empty housekeepers list, else null (keep the last good copy). */
+export function scorecardDocToKeep(doc: any): { doc: any; people: number } | null {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null
+  const hk = doc.housekeepers
+  if (!Array.isArray(hk) || !hk.length) return null
+  return { doc, people: hk.length }
+}

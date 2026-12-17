@@ -27,7 +27,7 @@ import {
   fetchFeed, fetchType, parseFeed, parseJson, rowKey, pick, num, bool, coverage, monthsBack,
   FEEDS_LIVE, FEEDS_REQUESTED, revenueAppConfig, type Feed, type Row,
 } from '@/lib/revenue-app'
-import { unitMonthsFromReservations, budgetRows, budgetYears, pnlLines, paceProjections, planDocKeys, rosterUnits, listingIdFor, nightsAvailable, shortListing, qbActuals, type UnitMonth, type RosterUnit } from '@/lib/drr-feeds'
+import { unitMonthsFromReservations, budgetRows, budgetYears, pnlLines, paceProjections, planDocKeys, rosterUnits, listingIdFor, nightsAvailable, shortListing, qbActuals, scorecardDocToKeep, KPI_SCORECARD_DOC, type UnitMonth, type RosterUnit } from '@/lib/drr-feeds'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -187,7 +187,20 @@ const GUEST_KEY = /^(guest|guest_name|guest_email|guest_phone|email|phone|phone_
 
 async function syncFeed(feed: Feed, month: string, today: string): Promise<FeedReport> {
   const res = await fetchFeed(feed, month ? { month } : {})
-  if (!res.ok) return { feed, month: month || undefined, status: res.missing ? 'missing' : 'error', items: 0, ms: res.ms, http: res.status, error: res.error }
+  // kpi-scorecard (Eric's housekeeper score, 12-17) is new: until he shares it with our read key a 401/403 means
+  // "not shared yet", not a broken key, so it reads as missing and the hourly run stays green. The code is kept.
+  const notShared = feed === 'kpi-scorecard' && !res.ok && (res.status === 401 || res.status === 403)
+  if (!res.ok) return { feed, month: month || undefined, status: res.missing || notShared ? 'missing' : 'error', items: 0, ms: res.ms, http: res.status, error: notShared ? 'not shared with this key yet' : res.error }
+  if (feed === 'kpi-scorecard') {
+    // One document, overwritten in place (Vic 12-17: never delete, so an empty pull can't wipe the last good copy).
+    // Stored under 'doc:kpi-scorecard', which only app/api/scorecards/kpi reads (owner/admin).
+    const keep = scorecardDocToKeep(parseJson(res))
+    if (!keep) return { feed, status: 'error', items: 0, ms: res.ms, http: res.status, error: 'no housekeepers in the scorecard; kept the last copy' }
+    const d = KPI_SCORECARD_DOC
+    const { error } = await supabaseAdmin().from('rev_feed_row').upsert({ ...d, row_no: 0, row: keep.doc, synced_at: new Date().toISOString() }, { onConflict: 'feed,month,row_key' })
+    if (error) throw new Error('rev_feed_row: ' + error.message)
+    return { feed, status: 'ok', items: keep.people, ms: res.ms, http: res.status }
+  }
   const rows = parseFeed(res)
   // Reservation exports name the guest. Nothing here reads that, and the DRR and Guesty keep it: don't store it.
   if (feed === 'reservations' || feed === 'eom' || feed === 'official-prior') for (const r of rows) for (const k of Object.keys(r)) if (GUEST_KEY.test(k)) delete r[k]
@@ -306,7 +319,7 @@ async function run(req: NextRequest) {
   if (want('eom') || unitMonth) for (const m of closed) jobs.push(() => syncFeed('eom', m, today))
   if (want('pnl')) jobs.push(() => syncFeed('pnl', '', today))
   if (want('budget')) jobs.push(() => syncBudget(today))
-  for (const f of ['projections', 'unit-roster', 'owner-map', 'building-config', 'official-prior', 'assumptions'] as Feed[]) if (want(f)) jobs.push(() => syncFeed(f, '', today))
+  for (const f of ['projections', 'unit-roster', 'owner-map', 'building-config', 'official-prior', 'assumptions', 'kpi-scorecard'] as Feed[]) if (want(f)) jobs.push(() => syncFeed(f, '', today))
 
   // Last, so the feeds the boards read never wait on it.
   if (want('plan-docs' as Feed)) jobs.push(() => syncPlanDocs(today))
