@@ -105,7 +105,7 @@ export function DayPrompt({ day, lang = 'en', onCreated }: { day: string; lang?:
         <input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') ask() }} placeholder={listening ? t('Listening…') : t('Say or type what to schedule today…')}
           className="flex-1 min-w-0 bg-transparent outline-none text-[13px] text-ink placeholder:text-muted" aria-label="Ask the scheduler" />
         {canSpeak && <button onClick={speak} aria-label={listening ? 'Stop' : 'Speak'} className={'h-7 w-7 grid place-items-center rounded-lg ' + (listening ? 'bg-rose-600 text-white' : 'text-muted hover:text-ink')}>{listening ? <MicOff size={14} /> : <Mic size={14} />}</button>}
-        <button onClick={ask} disabled={busy || text.trim().length < 4} className="rounded-lg bg-ink text-white px-2.5 py-1 text-[12px] font-bold disabled:opacity-40 inline-flex items-center gap-1">{busy && <Loader2 size={11} className="animate-spin" />}{busy ? t('Thinking…') : t('Go')}</button>
+        <button onClick={ask} disabled={busy || text.trim().length < 4} className="rounded-lg bg-[#0A175F] text-white px-2.5 py-1 text-[12px] font-bold disabled:opacity-40 inline-flex items-center gap-1">{busy && <Loader2 size={11} className="animate-spin" />}{busy ? t('Thinking…') : t('Go')}</button>
       </div>
       {err && <p className="mt-1.5 text-[12px] text-rose-700">{err}</p>}
       {plan && (

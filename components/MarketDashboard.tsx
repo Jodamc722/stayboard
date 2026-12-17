@@ -10,7 +10,7 @@ import Link from 'next/link'
 import { CalendarDays, ClipboardCheck, Sparkles, Wrench, ArrowRight, MessageCircle } from 'lucide-react'
 import { CommandCenter } from '@/components/CommandCenter'
 import { MARKET_PLAN, marketLabel, type DeskMarket } from '@/lib/market-heads-rules'
-import { ocLine, upkeepCards, inspectionsToday, greeting, marketPill, dashT, DASH_TABS, DASH_TAB_LABEL, type DashTab, type OcLite, type UpCard, type InspLite } from '@/lib/market-dash-rules'
+import { ocLine, ocItems, upkeepCards, inspectionsToday, greeting, marketPill, dashT, DASH_TABS, DASH_TAB_LABEL, type DashTab, type OcLite, type UpCard, type InspLite } from '@/lib/market-dash-rules'
 
 const NAVY = '#0A175F'
 const etHour = () => Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(new Date())) % 24
@@ -55,6 +55,7 @@ export function MarketDashboard({ markets, heads, name }: { markets: DeskMarket[
   }, [market])
 
   const line = useMemo(() => ocLine(oc?.open ?? null, oc?.close ?? null, etMin(), lang), [oc, lang])
+  const items = useMemo(() => ocItems(oc?.open ?? null, oc?.close ?? null, etMin(), lang), [oc, lang])
   const who = (heads[market] || []).join(' · ')
   const today = new Date().toLocaleDateString(es ? 'es-US' : 'en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'America/New_York' })
 
@@ -102,8 +103,8 @@ export function MarketDashboard({ markets, heads, name }: { markets: DeskMarket[
       </section>
       <section className="rounded-2xl border border-line bg-white p-4">
         <h3 className="text-[14px] font-bold text-ink">{t('Opening checklist')}</h3>
-        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100"><div className={'h-full rounded-full ' + (line.tone === 'late' ? 'bg-[#B42318]' : line.tone === 'done' ? 'bg-[#1F6B45]' : 'bg-[#0A175F]')} style={{ width: line.pct + '%' }} /></div>
-        <div className={'mt-1 text-[12px] ' + (line.tone === 'late' ? 'font-semibold text-[#B42318]' : 'text-slate-600')}>{line.text}</div>
+        {items.length ? <ul className="mt-1.5 flex flex-col gap-1">{items.map(it => <li key={it.key}><Link href={it.link} className={'flex items-center gap-2 text-[12.5px] hover:underline ' + (it.state === 'now' ? 'font-semibold text-[#B42318]' : it.state === 'done' ? 'text-slate-500' : 'text-[#0A175F]')}><span className="w-3 shrink-0 text-center">{it.state === 'done' ? '✓' : '○'}</span><span className="truncate">{it.label}</span></Link></li>)}</ul>
+          : <div className="mt-1 text-[12px] text-slate-600">{line.text}</div>}
         <Link href="/checklist" className="mt-2 inline-block text-[12px] font-semibold hover:underline" style={{ color: NAVY }}>{t('Open the checklist')}</Link>
       </section>
     </aside>)
@@ -116,12 +117,13 @@ export function MarketDashboard({ markets, heads, name }: { markets: DeskMarket[
         <img src="/stay-logo-white.svg" alt="Stay" className="h-7 w-auto" />
         <div className="min-w-0">
           <div className="text-[11px] uppercase tracking-[0.2em] text-white/60">Lighthouse</div>
-          <h1 className="text-[22px] leading-tight" style={{ fontFamily: '"Julius Sans One", var(--font-display), serif' }}>{greeting(etHour(), name, lang)}</h1>
+          <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Julius+Sans+One&display=swap" />
+          <h1 className="text-[22px] leading-tight" style={{ fontFamily: '"Julius Sans One", var(--font-ui), sans-serif' }}>{greeting(etHour(), name, lang)}</h1>
           <div className="text-[12.5px] text-white/70"><span className="capitalize">{today}</span>{who && !(heads[market] || []).some(h => name && h.toLowerCase() === name.split(/\s+/)[0].toLowerCase()) ? ` · ${t('Run by')} ${who}` : ''}</div>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {markets.length > 1 ? markets.map(m => <button key={m} onClick={() => setMarket(m)} aria-pressed={market === m} className={'h-8 rounded-full px-3 text-[12.5px] font-semibold border ' + (market === m ? 'bg-white text-[#0A175F] border-white' : 'border-white/30 text-white hover:border-white/60')}>{marketLabel(m)}</button>)
-            : <span className="h-8 rounded-full bg-white/10 px-3 text-[12.5px] font-semibold leading-8">{marketPill(markets)}</span>}
+          {markets.length > 1 ? markets.map(m => <button key={m} onClick={() => setMarket(m)} aria-pressed={market === m} className={'h-8 rounded-full px-3 text-[12.5px] font-semibold border ' + (market === m ? 'bg-[#F3EADB] text-[#0A175F] border-[#F3EADB]' : 'border-white text-white hover:bg-white/10')}>{marketLabel(m)}</button>)
+            : <span className="h-8 rounded-full bg-[#F3EADB] px-3 text-[12.5px] font-semibold leading-8 text-[#0A175F]">{marketPill(markets)}</span>}
           <span className="inline-flex overflow-hidden rounded-lg border border-white/30">
             {(['en', 'es'] as const).map(l => <button key={l} onClick={() => setLang(l)} aria-pressed={lang === l} className={'h-8 px-2.5 text-[12px] font-semibold ' + (lang === l ? 'bg-white text-[#0A175F]' : 'text-white/80')}>{l.toUpperCase()}</button>)}
           </span>
