@@ -63,7 +63,7 @@ export function glitchKpis(rows: GlitchRow[], r: Range): Kpi[] {
     { key: 'opened', label: 'Opened', value: a.opened, prior: b.opened, unit: 'count' },
     { key: 'closed', label: 'Closed', value: a.closed, prior: b.closed, unit: 'count', sub: pct == null ? undefined : pct + '% of opened' },
     { key: 'closeHrs', label: 'Avg time to close', value: a.closeHrs, prior: b.closeHrs, unit: 'hours' },
-    { key: 'taskHrs', label: 'Avg time to task', sub: 'Breezeway task opened', value: a.taskHrs, prior: b.taskHrs, unit: 'hours' },
+    { key: 'taskHrs', label: 'Time to task', sub: 'Breezeway task opened', value: a.taskHrs, prior: b.taskHrs, unit: 'hours' },
     { key: 'refunds', label: 'Refunds given', value: a.refundUsd, prior: b.refundUsd, unit: 'usd', sub: a.refundN + (a.refundN === 1 ? ' refund' : ' refunds') },
     { key: 'reopened', label: 'Reopened', value: a.reopened, prior: b.reopened, unit: 'count' },
   ]
@@ -82,16 +82,19 @@ function claimPeriod(rows: ClaimRow[], r: Range) {
 
 export function claimKpis(rows: ClaimRow[], r: Range): Kpi[] {
   const a = claimPeriod(rows, r), b = claimPeriod(rows, priorRange(r))
-  const open = rows.filter(c => c.stage !== 'closed' && c.stage !== 'decided' && c.stage !== 'settle')
+  // Same rule as the board header (claimTotals in lib/claims.ts): open = anything not closed, so the tile and the list agree.
+  const open = rows.filter(c => c.stage !== 'closed')
+  // A receipt only matters before the channel decides.
+  const preDecision = open.filter(c => c.stage !== 'decided' && c.stage !== 'settle')
   const waiting = rows.filter(c => (c.outcome === 'won' || c.outcome === 'partial') && !c.paid_on)
-  const noReceipt = open.filter(c => !c.receipts).length
+  const noReceipt = preDecision.filter(c => !c.receipts).length
   return [
-    { key: 'open', label: 'Open now', value: open.length, unit: 'count' },
+    { key: 'open', label: 'Open', value: open.length, unit: 'count' },
     { key: 'filed', label: 'Filed', value: a.filed, prior: b.filed, unit: 'count' },
     { key: 'closed', label: 'Decided', value: a.closed, prior: b.closed, unit: 'count', sub: `${a.won} won · ${a.lost} lost` },
     { key: 'paid', label: 'Paid out', value: a.paidUsd, prior: b.paidUsd, unit: 'usd', sub: a.paidN + (a.paidN === 1 ? ' claim' : ' claims') },
-    { key: 'waiting', label: 'Awaiting payment', value: Math.round(waiting.reduce((s, c) => s + Number(c.amount_sought || 0), 0)), unit: 'usd', sub: waiting.length + (waiting.length === 1 ? ' claim' : ' claims') },
-    { key: 'receipt', label: 'Missing receipt', value: noReceipt, unit: 'count', alert: noReceipt > 0, sub: 'open claims' },
+    { key: 'waiting', label: 'Awaiting payout', value: Math.round(waiting.reduce((s, c) => s + Number(c.amount_sought || 0), 0)), unit: 'usd', sub: waiting.length + (waiting.length === 1 ? ' claim' : ' claims') },
+    { key: 'receipt', label: 'Missing receipt', value: noReceipt, unit: 'count', alert: noReceipt > 0, sub: 'not decided yet' },
   ]
 }
 
