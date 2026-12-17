@@ -10,7 +10,7 @@ import { requireLevel } from '@/lib/access'
 import { bustBoards } from '@/lib/bust'
 import { neverAssignRefusal } from '@/lib/never-assign'
 import { loadMultiCal } from '@/lib/multical-data'
-import { inspectionRefusal, isInspectionTask } from '@/lib/occupancy-rules'
+import { guardInspectionDate, isInspectionTask } from '@/lib/occupancy-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -99,11 +99,9 @@ async function handlePost(req: NextRequest) {
     // to assign an inspection"). Re-checked here against the calendar's own data (lib/multical-data), whatever the
     // page sent: a stayover, an owner stay or an owner block on the date refuses the inspection. Unreadable → refused.
     if (listingId && isInspectionTask(title, department)) {
-      let why: string | null = null
-      try {
-        const mc = await loadMultiCal({ start: date, days: 1, listingIds: [listingId] })
-        why = inspectionRefusal({ title, department, date, unit: mc.units[0]?.unit || null, stays: mc.stays, blocks: mc.blocks })
-      } catch { why = 'Could not check whether a guest is in the unit on ' + date + ' — the inspection was not created. Try again.' }
+      let calendar: any = null
+      try { const mc = await loadMultiCal({ start: date, days: 1, listingIds: [listingId] }); calendar = { unit: mc.units[0]?.unit || null, stays: mc.stays, blocks: mc.blocks } } catch { calendar = 'error' }
+      const why = guardInspectionDate({ title, department, date, listingId, calendar })
       if (why) return NextResponse.json({ ok: false, occupied: true, error: why }, { status: 409 })
     }
     if (listingId && department === 'inspection' && INSPECTION_TITLE.test(title) && body?.force !== true) {

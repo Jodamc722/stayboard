@@ -10,6 +10,7 @@
 // writes; the proposal waits for a person to press Yes.
 import { matchRoster, type RosterPerson } from './roster-match'
 import { chooseDate, isInspectionTask, plusDay, shortDay, type PickBlock, type PickStay, type DayInfo } from './occupancy-rules'
+import { taskTabOf, withLabel, TAB_NOUN, type PlanTab, type TabTemplate } from './task-tabs-rules'
 
 // ── TASK TYPES: the team's own task names (the same ones the Add task sheet offers) ──────────────
 export type TaskTypeKey = 'inspection' | 'audit' | 'scoring' | 'pest' | 'pm' | 'refresh' | 'batteries' | 'maintenance' | 'clean'
@@ -28,7 +29,9 @@ export const TASK_TYPES: { key: TaskTypeKey; words: RegExp; title: string; depar
 export const taskTypeOf = (k: any) => TASK_TYPES.find(t => t.key === k) || null
 
 export type When = { kind: 'next' | 'date' | 'this_week' | 'next_week' | 'range'; date?: string; from?: string; to?: string }
-export type Intent = { taskType: TaskTypeKey | null; title: string | null; building: string | null; units: string[]; assignee: string | null; when: When }
+export type Intent = { taskType: TaskTypeKey | null; title: string | null; building: string | null; units: string[]; assignee: string | null; when: When
+  /** A label to put after the template's name ("Unit Check / long stay arrival"). */
+  label?: string | null }
 
 const isYmd = (v: any) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v)).trim()
@@ -38,7 +41,7 @@ export function intentPrompt(today: string, buildings: string[]): string {
   return [
     'You read one scheduling request from a vacation-rental operations team and return ONLY a JSON object, no prose.',
     `Today is ${today} (America/New_York). Weeks run Sunday to Saturday.`,
-    'Shape: {"taskType": one of ' + TASK_TYPES.map(t => '"' + t.key + '"').join(', ') + ' or null, "title": a specific task title only if the person named one else null, "building": the building or property group named (as written) or null, "units": [unit numbers named, e.g. "403"], "assignee": the person named or null, "when": {"kind": "next"|"date"|"this_week"|"next_week"|"range", "date": "YYYY-MM-DD"?, "from": "YYYY-MM-DD"?, "to": "YYYY-MM-DD"?}}',
+    'Shape: {"label": the label or name suffix the person asked for ("label it X", "call them X") or null, "taskType": one of ' + TASK_TYPES.map(t => '"' + t.key + '"').join(', ') + ' or null, "title": a specific task title only if the person named one else null, "building": the building or property group named (as written) or null, "units": [unit numbers named, e.g. "403"], "assignee": the person named or null, "when": {"kind": "next"|"date"|"this_week"|"next_week"|"range", "date": "YYYY-MM-DD"?, "from": "YYYY-MM-DD"?, "to": "YYYY-MM-DD"?}}',
     '"next" means the next suitable day (no date given). "every unit at X" means building X with units [].',
     'Known buildings: ' + buildings.slice(0, 80).join(', '),
     'Never invent a person, a unit or a date the request does not contain.',
@@ -61,6 +64,7 @@ export function normalizeIntent(raw: any, today: string): Intent | null {
     title: str(raw.title) ? str(raw.title).slice(0, 120) : null,
     building: str(raw.building) ? str(raw.building).slice(0, 60) : null,
     units, assignee: str(raw.assignee) ? str(raw.assignee).slice(0, 60) : null, when,
+    label: str(raw.label) ? str(raw.label).slice(0, 60) : null,
   }
   if (!intent.taskType && !intent.title && !intent.building && !intent.units.length) return null
   return intent
@@ -72,7 +76,9 @@ const STOP = /^(next|this|the|a|an|every|all|each|on|at|in|for|by|tomorrow|today
 
 export function keywordParse(prompt: string, today: string): Intent {
   const p = ' ' + String(prompt || '').replace(/\s+/g, ' ').trim() + ' '
-  const tt = TASK_TYPES.find(t => t.words.test(p))
+  // The task type is read from the sentence WITHOUT its label ("labelled check ac filter" is not a PM task).
+  const noLabel = p.replace(/\b(?:label(?:l?ed)?|call(?:ed)?|named?)\s+(?:it|them|each)?\s*["“']?[^"”',.;]+?["”']?(?=\s+(?:and|to|for|assign|next|this|on|at|by|tomorrow|today)\b|[,.;]|\s*$)/i, ' ')
+  const tt = TASK_TYPES.find(t => t.words.test(noLabel))
   // When
   let when: When = { kind: 'next' }
   const iso = p.match(/\b(\d{4}-\d{2}-\d{2})\b/)
@@ -102,14 +108,23 @@ export function keywordParse(prompt: string, today: string): Intent {
   }
   // Where: after "at" / "in"
   let building: string | null = null
-  const bm = p.match(/\b(?:at|in)\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9 '&-]*?)(?=\s+(?:to|for|on|next|this|by|tomorrow|today|and|unit|units|building|during|before|after)\b|[,.?!]|\s*$)/i)
+  const bm = p.match(/\b(?:at|in)\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9 '&-]*?)(?=\s+(?:to|for|on|next|this|by|tomorrow|today|and|label|labelled|labeled|called|named|assign|checking|unit|units|building|during|before|after)\b|[,.?!;]|\s*$)/i)
   if (bm && !/^\d{3,4}$/.test(bm[1].trim())) building = bm[1].trim()
+  // "every 17 West unit", then "for 17 West" when nothing said "at"/"in".
+  const END = '(?=\\s+(?:to|for|on|next|this|by|tomorrow|today|and|label|labelled|labeled|assign|checking|unit|units|building|during|before|after)\\b|[,.?!;]|\\s*$)'
+  if (!building) { const em = p.match(new RegExp('\\bevery\\s+(?:the\\s+)?([A-Za-z0-9][A-Za-z0-9 \'&-]*?)\\s+units?\\b', 'i')); if (em && !/^(single|one|each)$/i.test(em[1].trim())) building = em[1].trim() }
+  if (!building) { const fm = p.match(new RegExp('\\bfor\\s+(?:all\\s+(?:of\\s+)?|the\\s+)?(\\d+\\s*[A-Za-z][A-Za-z0-9 \'&-]*?|[A-Z][A-Za-z0-9 \'&-]*?)' + END)); if (fm && !STOP.test(fm[1].trim()) && !/^\d{3,4}$/.test(fm[1].trim())) building = fm[1].trim() }
   // Units: 3–4 digit numbers that are not part of a date
   const units: string[] = []
   const noDates = p.replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ').replace(/\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b/gi, ' ')
   const um = noDates.match(/\b\d{3,4}[a-z]?\b/gi) || []
   for (const u of um) if (units.indexOf(u) < 0) units.push(u)
-  return { taskType: tt ? tt.key : null, title: null, building, units, assignee, when }
+  if (building) building = building.replace(/(\s+\d{3,4}[a-z]?)+$/i, '').trim() || null
+  // Label: "label (it|them) X", "labelled X", "call them X" — up to the next clause.
+  const lm = p.match(/\b(?:label(?:l?ed)?|call(?:ed)?|name(?:d)?)\s+(?:it|them|each)?\s*["“']?([^"”',.;]+?)["”']?(?=\s+(?:and|to|for|assign|next|this|on|at|by|tomorrow|today)\b|[,.;]|\s*$)/i)
+  const label = lm && lm[1].trim() && !/^(to|for|it|them)$/i.test(lm[1].trim()) ? lm[1].trim().slice(0, 60) : null
+  // A building named right after a label ("label X at 17 West") is still the building.
+  return { taskType: tt ? tt.key : null, title: null, building, units, assignee, when, label }
 }
 
 /**
@@ -175,11 +190,12 @@ export function resolveUnits(units: readonly PlanUnit[], building: string | null
 // ── DEDUPE: an open task of the same kind already in the window ────────────────────────────────
 export type OpenTask = { id: string; name: string | null; status: string | null; scheduled_date: string | null; reference_property_id: string | null; type_department: string | null; finished_at?: string | null }
 const DONE = /complet|finish|close|approv|cancel|delet|void/i
-export function findOpenDupe(tasks: readonly OpenTask[], listingId: string, department: string, window: readonly string[]): OpenTask | null {
+export function findOpenDupe(tasks: readonly OpenTask[], listingId: string, department: string, window: readonly string[], tab?: PlanTab | null): OpenTask | null {
   if (!window.length) return null
   const a = window[0], b = window[window.length - 1]
+  // On a task tab, "the same kind" is the tab (a strip is not deduped against a departure clean, both housekeeping).
   return tasks.find(t => String(t.reference_property_id || '') === listingId
-    && String(t.type_department || '').toLowerCase() === department
+    && (tab ? taskTabOf(t.name, t.type_department) === tab : String(t.type_department || '').toLowerCase() === department)
     && !t.finished_at && !DONE.test(String(t.status || ''))
     && !!t.scheduled_date && String(t.scheduled_date).slice(0, 10) >= a && String(t.scheduled_date).slice(0, 10) <= b) || null
 }
@@ -194,6 +210,8 @@ export type Proposal = {
   ok: true
   question: string
   taskType: TaskTypeKey | null; title: string; department: string; priority: string; noun: string
+  /** The Breezeway template the tab creates from (its checklist travels with the task), or null. */
+  templateId: number | null; tab: PlanTab | null
   assignee: { id: number; name: string } | null; assigneeNote: string | null
   window: { from: string; to: string; label: string }
   rows: ProposalRow[]
@@ -204,15 +222,20 @@ export function buildProposal(input: {
   intent: Intent; today: string; units: readonly PlanUnit[]
   stays: readonly (PickStay & { listingId: string })[]; blocks: readonly (PickBlock & { listingId: string })[]
   openTasks: readonly OpenTask[]; roster: readonly RosterPerson[]; notes?: string[]
+  /** A task tab: its template decides the task (the "format we want"); the prompt only adds a label. */
+  tab?: PlanTab | null; template?: TabTemplate | null
 }): Proposal | { ok: false; error: string; notes: string[] } {
   const { intent, today } = input
   const notes = (input.notes || []).slice()
+  const tab = input.tab || null
+  const tpl = input.template || null
   const tt = taskTypeOf(intent.taskType)
-  if (!tt && !intent.title) return { ok: false, error: 'Say what kind of task (inspection, audit, pest control, preventative maintenance, refresh…).', notes }
-  const title = intent.title || tt!.title
-  const department = tt ? tt.department : 'maintenance'
-  const priority = tt ? tt.priority : 'normal'
-  const noun = tt ? tt.noun : 'task'
+  if (!tpl && !tt && !intent.title) return { ok: false, error: 'Say what kind of task (inspection, audit, pest control, preventative maintenance, refresh…).', notes }
+  const title = tpl ? withLabel(tpl.title, intent.label) : withLabel(intent.title || tt!.title, intent.label)
+  const department = tpl ? tpl.department : tt ? tt.department : 'maintenance'
+  const priority = tpl ? tpl.priority : tt ? tt.priority : 'normal'
+  const noun = tab && tab !== 'other' ? TAB_NOUN[tab] : tt ? tt.noun : 'task'
+  const strips = tab === 'strips'
   const res = resolveUnits(input.units, intent.building, intent.units)
   if (res.error) return { ok: false, error: res.error, notes }
   if (res.unknown.length) notes.push('Not found: ' + res.unknown.join(', ') + '.')
@@ -225,16 +248,16 @@ export function buildProposal(input: {
   } else assigneeNote = 'Nobody was named — pick a person below, or the tasks go out unassigned.'
   const rows: ProposalRow[] = res.matched.map(u => {
     const base = { listingId: u.listingId, unit: u.unit, unitNo: unitNo(u.unit) }
-    const dupe = findOpenDupe(input.openTasks, u.listingId, department, window)
-    if (dupe) return { ...base, date: null, why: '', warn: null, fit: null, skip: 'already has an open ' + department + ' task: "' + (dupe.name || 'task') + '" on ' + shortDay(String(dupe.scheduled_date).slice(0, 10)) + ' (#' + dupe.id + ')' }
+    const dupe = findOpenDupe(input.openTasks, u.listingId, department, window, tab)
+    if (dupe) return { ...base, date: null, why: '', warn: null, fit: null, skip: 'already has an open ' + (tab && tab !== 'other' ? noun : department) + ' task: "' + (dupe.name || 'task') + '" on ' + shortDay(String(dupe.scheduled_date).slice(0, 10)) + ' (#' + dupe.id + ')' }
     const ss = input.stays.filter(s => s.listingId === u.listingId)
     const bs = input.blocks.filter(b => b.listingId === u.listingId)
-    const c = chooseDate(ss, bs, window, today, { inspection: isInspectionTask(title, department) })
+    const c = chooseDate(ss, bs, window, today, { inspection: isInspectionTask(title, department), checkoutOnly: strips })
     if (c.date === null) return { ...base, date: null, why: '', warn: null, fit: null, skip: c.reason }
     return { ...base, date: c.date, why: c.info.why, warn: c.info.warn, fit: c.info.fit, skip: null }
   })
   const p: Proposal = {
-    ok: true, question: '', taskType: tt ? tt.key : null, title, department, priority, noun, assignee, assigneeNote,
+    ok: true, question: '', taskType: tt ? tt.key : null, title, department, priority, noun, templateId: tpl ? tpl.templateId : null, tab, assignee, assigneeNote,
     window: { from: window[0], to: window[window.length - 1], label: windowLabel(intent.when, window) }, rows, notes,
   }
   p.question = questionFor(p, intent.building)

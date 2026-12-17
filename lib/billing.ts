@@ -125,9 +125,9 @@ export type RoutineKind = 'unit_check' | 'strip'
  * the reason and a suggested amount the reviewer can take with one click). A human price, note,
  * exclusion, ops approval or cost line always wins over the automation.
  */
-export const isUnitCheckName = (s: string) => /unit[\s\-_]*check/i.test(String(s || ''))
-// "Strip & Walkthrough", "Unit strip", "Strip beds" — not "weather strip" inside a maintenance title.
-export const isStripName = (s: string) => /(^|[^a-z])(?<!weather[\s-]?)(unit\s*)?strip\s*(&|and|\/|beds?|walk|linen|:|-|$)/i.test(String(s || ''))
+// isUnitCheckName / isStripName live in lib/task-names (pure, shared with the scheduler's task tabs).
+import { isUnitCheckName, isStripName } from './task-names'
+export { isUnitCheckName, isStripName }
 // A "Departure clean / unit check" is the clean, not the check — the clean rule owns it.
 export const routineKindOf = (name: string): RoutineKind | null =>
   isDepartureCleanName(name) ? null : isUnitCheckName(name) ? 'unit_check' : isStripName(name) ? 'strip' : null

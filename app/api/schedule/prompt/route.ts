@@ -7,6 +7,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { planFromPrompt } from '@/lib/schedule-prompt'
+import { getTabTemplates } from '@/lib/task-templates'
+import { PLAN_TABS, type PlanTab } from '@/lib/task-tabs-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -26,7 +28,10 @@ export async function POST(req: NextRequest) {
   if (hits.length >= 12) return NextResponse.json({ ok: false, error: 'Too many requests in a minute — wait a moment.' }, { status: 429 })
   hits.push(now); RECENT.set(who, hits)
   try {
-    const plan = await planFromPrompt(prompt)
+    // On a scheduler task tab (Inspections, Strips, Maintenance, Other) the tab's template is the format.
+    const tab = PLAN_TABS.indexOf(body?.tab) >= 0 ? body.tab as PlanTab : null
+    const template = tab ? (await getTabTemplates()).templates[tab] : null
+    const plan = await planFromPrompt(prompt, { tab, template })
     return NextResponse.json(plan, { status: plan.ok ? 200 : 422 })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
