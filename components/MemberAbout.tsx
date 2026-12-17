@@ -286,5 +286,5 @@ export function BirthdayLine({ data, lang }: { data: Profile; lang: Lang }) {
   const b = data.portal.details.birthday
   if (!b || b.slice(0, 2) !== data.today.slice(5, 7)) return null
   const today = b === data.today.slice(5)
-  return <div className="mt-3 rounded-2xl bg-brand-50 border border-brand-100 text-brand-700 px-4 py-3 text-[14px] flex items-center gap-2.5"><Cake size={18} className="shrink-0" /><span>{today ? (lang === 'es' ? '¡Feliz cumpleaños de parte de todo el equipo!' : 'Happy birthday from the whole team!') : (lang === 'es' ? `Tu cumpleaños es este mes: ${birthdayText(b, lang)}.` : `Your birthday is this month: ${birthdayText(b, lang)}.`)}</span></div>
+  return <div className="mt-3 rounded-2xl bg-[#F3EADB] border border-line text-brand-600 px-4 py-3 text-[14px] flex items-center gap-2.5"><Cake size={18} className="shrink-0" /><span>{today ? (lang === 'es' ? '¡Feliz cumpleaños de parte de todo el equipo!' : 'Happy birthday from the whole team!') : (lang === 'es' ? `Tu cumpleaños es este mes: ${birthdayText(b, lang)}.` : `Your birthday is this month: ${birthdayText(b, lang)}.`)}</span></div>
 }

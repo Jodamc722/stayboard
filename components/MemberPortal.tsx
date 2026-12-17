@@ -25,6 +25,13 @@ const day = (ymd: string | null, lang: Lang, wd = false) => ymd ? new Date(ymd.s
 const time = (iso: string | null) => iso ? new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) : ''
 const pct = (n: number | null) => n == null ? '—' : `${Math.round(n * 100)}%`
 
+// Breezeway task names are English; on the Spanish page the common ones read in Spanish (Mia 12-17, Joy to confirm).
+const TASK_ES: [RegExp, string][] = [
+  [/departure\s*clean(ing)?/i, 'Limpieza de salida'], [/mid[\s-]*stay\s*(clean|refresh)(ing)?/i, 'Repaso a mitad de estadía'],
+  [/deep\s*clean(ing)?/i, 'Limpieza profunda'], [/touch[\s-]*up/i, 'Retoque'], [/inspection/i, 'Inspección'], [/maintenance/i, 'Mantenimiento'],
+]
+export const taskName = (name: string, lang: Lang) => lang === 'es' ? TASK_ES.reduce((n, [re, es]) => n.replace(re, es), name) : name
+
 const L = {
   en: {
     cleans: 'Departure cleans', d30: 'last 30 days', onTime: 'Ready by 4 pm', lateN: (n: number) => `${n} after 4 pm`, turnsN: (n: number) => `${n} same-day arrivals`, noTurns: 'no same-day arrivals', arr: 'arrival that day', tasks: 'Tasks finished', insp: 'Inspection pass', inspN: (n: number) => `${n} inspected by a supervisor`, noInsp: 'none inspected yet',
@@ -313,7 +320,7 @@ function ReportList({ title, rows, lang, showCleaner }: { title: string; rows: R
               <span className="w-14 shrink-0 text-muted">{day(r.at, lang)}</span>
               <span className="flex-1 min-w-0">
                 <span className="block truncate font-medium text-ink">{r.unit || '—'}</span>
-                <span className="block truncate text-[11.5px] text-muted">{r.name}{showCleaner ? (r.cleaner ? ` · ${t.cleaned} ${r.cleaner}` : '') : (r.inspector ? ` · ${t.by} ${r.inspector}` : '')}</span>
+                <span className="block truncate text-[11.5px] text-muted">{taskName(r.name, lang)}{showCleaner ? (r.cleaner ? ` · ${t.cleaned} ${r.cleaner}` : '') : (r.inspector ? ` · ${t.by} ${r.inspector}` : '')}</span>
               </span>
               {r.passRate != null ? <span className={`shrink-0 rounded-full text-[11px] font-semibold px-2 py-0.5 ${r.misses ? 'bg-brand-50 text-brand-600' : 'bg-emerald-100 text-emerald-700'}`}>{pct(r.passRate)}{r.misses ? ` · ${t.misses(r.misses)}` : ''}</span> : null}
               {r.url ? <a href={r.url} target="_blank" rel="noopener noreferrer" aria-label={t.open} className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-line bg-white text-ink text-[12px] font-semibold px-2 py-1.5 hover:bg-app"><ExternalLink size={12} /><span className="hidden sm:inline">{t.open}</span></a> : null}

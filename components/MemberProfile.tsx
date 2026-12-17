@@ -8,7 +8,7 @@
 // 'manager' — read the same page, plus the issues and the activity log). Tabs are buttons, never
 // a drop-down. English / Spanish throughout.
 import { useState, type ReactNode } from 'react'
-import { KpiBoard, Signals, CleansTab, DocsTab, DetailsCard, ReportsTab, TodayCard } from '@/components/MemberPortal'
+import { KpiBoard, Signals, CleansTab, DocsTab, DetailsCard, ReportsTab, TodayCard, taskName } from '@/components/MemberPortal'
 import { CourseView } from '@/components/CourseView'
 import { ScoreHistory } from '@/components/TeamScorecards'
 import { AboutForm, AboutPrompt, AboutTags, StoryCard, BirthdayLine } from '@/components/MemberAbout'
@@ -330,7 +330,7 @@ function ScheduleList({ data, lang, compact }: { data: Profile; lang: Lang; comp
         <Card key={w.weekStart + w.market} className="mb-2 divide-y divide-line/70">
           {w.days.map(d => {
             const off = d.status === 'OFF' || d.status === 'REQ OFF'
-            return <div key={d.date} className={`flex items-center gap-3 px-4 py-2 text-[13.5px] ${d.date === data.today ? 'bg-brand-50' : ''}`}><CalendarDays size={14} className="text-muted/80" /><span className="w-28 text-ink/80">{day(d.date, lang, true)}</span><span className={`flex-1 ${off ? 'text-muted/80' : 'font-semibold text-ink'}`}>{off ? t.off : (d.shift || d.status)}</span></div>
+            return <div key={d.date} className={`flex items-center gap-3 px-4 py-2 text-[13.5px] ${d.date === data.today ? 'bg-[#F3EADB]' : ''}`}><CalendarDays size={14} className="text-muted/80" /><span className="w-28 text-ink/80">{day(d.date, lang, true)}</span><span className={`flex-1 ${off ? 'text-muted/80' : 'font-semibold text-ink'}`}>{off ? t.off : (d.shift || d.status)}</span></div>
           })}
         </Card>
       ))}
@@ -346,8 +346,8 @@ function TaskList({ title, rows, lang, noDate }: { title: string; rows: Task[]; 
       {!rows.length ? <p className="text-[13px] text-muted px-1">{t.noTasks}</p> : (
         <Card className="divide-y divide-line/70">{rows.map(r => (
           <div key={r.id} className="flex items-center gap-3 px-4 py-2 text-[13.5px]">
-            {noDate ? <span className={`w-2 h-2 rounded-full shrink-0 ${r.status === 'done' ? 'bg-emerald-500' : r.status === 'in progress' ? 'bg-brand-500' : 'bg-muted/40'}`} /> : <span className="w-16 text-muted shrink-0">{day(r.date, lang)}</span>}
-            <span className="flex-1 min-w-0"><span className="block font-semibold truncate">{r.unit || '—'}</span><span className="block text-[12px] text-muted truncate">{r.name}</span></span>
+            {noDate ? <span className={`w-2 h-2 rounded-full shrink-0 ${r.status === 'done' ? 'bg-emerald-500' : r.status === 'in progress' ? 'bg-brand-500' : 'bg-[#6D7480]'}`} /> : <span className="w-16 text-muted shrink-0">{day(r.date, lang)}</span>}
+            <span className="flex-1 min-w-0"><span className="block font-semibold truncate">{r.unit || '—'}</span><span className="block text-[12px] text-muted truncate">{taskName(r.name, lang)}</span></span>
             <span className={`shrink-0 text-[11px] font-semibold rounded-full px-2 py-0.5 ${r.status === 'done' ? 'bg-emerald-100 text-emerald-700' : r.status === 'in progress' ? 'bg-brand-50 text-brand-600' : 'bg-brand-50 text-ink/70'}`}>{lang === 'es' ? (r.status === 'done' ? 'listo' : r.status === 'in progress' ? 'en curso' : 'programado') : r.status}</span>
           </div>
         ))}</Card>
