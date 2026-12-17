@@ -2,6 +2,7 @@
 //   GET                         → new units: listings with no major OTA channel, newest first
 //   GET ?listingId=…            → that unit: live date, the guard, launch checks (yes/no), sibling amenity photos
 //   POST { op:'fetch', url }    → the photos on a SwiftPix/Aryeo delivery page (nothing is stored)
+//   POST { op:'pricelabs', listingId, done } → mark (or unmark) the unit's pricing as set up in PriceLabs (launch check)
 //   POST { op:'push', listingId, own:[url], amenity:[url] } → host the unit's photos, write Guesty's pictures
 //        (own first, then building amenity photos from a sibling), put "optimize" on Revenue's desk lane.
 // Reading needs Photo library view; the push needs edit on Listings or the Optimizer (the same bar as hero/push).
@@ -12,6 +13,7 @@ import { picUrls } from '@/lib/pic-url'
 import { listRecords, readRecord } from '@/lib/owner-onboard-server'
 import { unitsOf } from '@/lib/owner-onboard'
 import { cleanText } from '@/lib/api-v1-text'
+import { priceLabsMark, setPriceLabsMark } from '@/lib/pricelabs-setup'
 import { deliveryUrl, imageUrl, parseImageLinks, isAmenityCaption, cleanCaption, majorChannels, pushBlock, picturesFor, launchChecks, fieldFilled, unitNumberOf, PROGRAM_CODE_FIELD, MAX_IMPORT, MAX_IMAGE_BYTES } from '@/lib/photo-import-rules'
 
 export const dynamic = 'force-dynamic'
@@ -68,19 +70,20 @@ export async function GET(req: NextRequest) {
   const u = await unitOf(id)
   if (!u) return NextResponse.json({ ok: false, error: 'Listing not found.' }, { status: 404 })
   const title = String(u.raw.title || '').trim()
-  const [liveDate, sib, bz, sibs, dup] = await Promise.all([
+  const [liveDate, sib, bz, sibs, dup, pl] = await Promise.all([
     liveDateFor(id),
     siblingAmenities(id, u.row.building || null),
     sb.from('breezeway_properties').select('reference_property_id').eq('reference_property_id', id).limit(1).then((r: any) => !!(r.data || []).length, () => false),
     // Siblings in the building: their ids (copied photos), unit numbers (address) and whether any uses a program code.
     u.row.building ? sb.from('guesty_listings').select('id,nickname,cf:raw->customFields').eq('building', u.row.building).neq('id', id).limit(300).then((r: any) => (r.data || []) as any[], () => [] as any[]) : Promise.resolve([] as any[]),
     title ? sb.from('guesty_listings').select('id').eq('title', title).neq('id', id).limit(1).then((r: any) => !!(r.data || []).length, () => false) : Promise.resolve(false),
+    priceLabsMark(id).catch(() => null),
   ])
   const block = pushBlock({ channels: u.channels, liveDate, today: todayET() })
   return NextResponse.json({
     ok: true, listing: { id, nickname: txt(u.row.nickname, 60), building: txt(u.row.building, 40), photos: Array.isArray(u.raw.pictures) ? u.raw.pictures.length : 0 },
-    liveDate, channels: u.channels, block, amenity: sib,
-    checks: launchChecks(u.raw, { breezeway: bz, titleTaken: dup, siblingIds: sibs.map(x => String(x.id)), siblingUnits: sibs.map(x => unitNumberOf(x.nickname)).filter(Boolean), siblingHasProgram: sibs.some(x => fieldFilled({ customFields: x.cf }, PROGRAM_CODE_FIELD)) }),
+    liveDate, channels: u.channels, block, amenity: sib, pricelabs: pl ? { at: pl.at, by: pl.by.split('@')[0] } : null,
+    checks: launchChecks(u.raw, { breezeway: bz, pricelabs: !!pl, titleTaken: dup, siblingIds: sibs.map(x => String(x.id)), siblingUnits: sibs.map(x => unitNumberOf(x.nickname)).filter(Boolean), siblingHasProgram: sibs.some(x => fieldFilled({ customFields: x.cf }, PROGRAM_CODE_FIELD)) }),
   })
 }
 
@@ -120,6 +123,12 @@ export async function POST(req: NextRequest) {
     if (!page.ok) return NextResponse.json({ ok: false, error: 'The delivery page ' + page.error + '.' }, { status: 502 })
     const images = parseImageLinks(page.bytes.toString('utf8'), url)
     return NextResponse.json({ ok: true, images, note: images.length ? '' : 'No photos found on that page. If the delivery needs a sign-in, download the photos and use the Photo library upload instead.' })
+  }
+  if (b.op === 'pricelabs') {
+    const g = await requireAnyLevel(['optimize', 'listings'], 'edit'); if (!g.ok) return g.res
+    const listingId = String(b.listingId || '')
+    const r = await setPriceLabsMark(listingId, b.done !== false, String(g.access.email || 'team'))
+    return NextResponse.json(r, { status: r.ok ? 200 : 400 })
   }
   if (b.op !== 'push') return NextResponse.json({ ok: false, error: 'Nothing to do.' }, { status: 400 })
   const g = await requireAnyLevel(['optimize', 'listings'], 'edit'); if (!g.ok) return g.res
