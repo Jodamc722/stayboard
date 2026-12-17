@@ -118,7 +118,8 @@ export function CommandCenter({ initialMarket, embedded = false, lang: langProp 
 
   return (
     <div className="flex flex-col gap-4">
-      {/* HEADER: date, market, person, type, language */}
+      {/* HEADER: date, market, person, type, language. Embedded: one slim row (pager, add, task type, person). */}
+      <div className={embedded ? 'flex flex-wrap items-center gap-2' : 'contents'}>
       <div className={'flex flex-wrap items-end gap-3 ' + (embedded ? '' : 'justify-between')}>
         <div className={embedded ? 'hidden' : ''}>
           <h1 className="text-[22px] font-bold text-ink leading-tight">{date ? niceDay(date, lang) : '…'}</h1>
@@ -149,6 +150,7 @@ export function CommandCenter({ initialMarket, embedded = false, lang: langProp 
           <option value="Unassigned">{t('Unassigned')}</option>
           {people.map(p => <option key={p} value={p}>{p}</option>)}
         </select>
+      </div>
       </div>
 
       {data && !data.ok ? <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[13px] text-rose-800">{data.error}</div> : null}
@@ -203,7 +205,8 @@ export function CommandCenter({ initialMarket, embedded = false, lang: langProp 
           </div>) })()}
 
       <div className="flex flex-wrap items-start gap-4">
-        {v2 && <div className="min-w-0" style={{ flex: '999 1 620px' }}>
+        {/* The new board takes the full width; Ask the scheduler and Slack wrap below it. */}
+        {v2 && <div className="min-w-0" style={{ flex: '1 1 100%' }}>
           <DispatchBoard tasks={tasks} onShift={data?.onShift || {}} roster={roster} market={market} kind={kind} lang={lang} date={date || data?.today || ''}
             arrivals={brief?.arrivals ?? null} vipUnits={(brief?.vip || []).map(v => v.title)} shiftMin={data?.shiftMin} kpiView={!!data?.kpiView} onChanged={() => load(date)}
             reportHref={x => x.reportUrl || schedHref(x.kind)} />
