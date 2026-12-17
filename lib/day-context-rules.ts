@@ -120,3 +120,13 @@ export function dateLock(today: string, asked: string): string | null {
   const tomorrow = new Date(Date.parse(today + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10)
   return asked === today || asked === tomorrow ? null : 'This desk plans today and tomorrow. Switch the day to ' + asked + ' to plan it.'
 }
+
+/** Which board market a named building belongs to (Miami | Broward | North), from every live unit. Null when no
+ *  building matches or it spans markets. Ask AI uses it to move the desk when a building is on another desk. */
+export function marketOfBuilding(units: readonly { building: string; unit: string; market: string | null }[], name: string | null | undefined): string | null {
+  const b = norm(name || '')
+  if (!b) return null
+  const hits = units.filter(u => norm(u.building).includes(b) || b.includes(norm(u.building)) || norm(u.unit).startsWith(b))
+  const ms = Array.from(new Set(hits.map(u => u.market).filter(Boolean))) as string[]
+  return ms.length === 1 ? ms[0] : null
+}

@@ -21,7 +21,7 @@ async function j(url: string, init?: RequestInit) {
   return b
 }
 
-export function OnePageBulk({ market }: { market: string }) {
+export function OnePageBulk({ market, onSwitchMarket }: { market: string; onSwitchMarket?: (boardMarket: string) => void }) {
   const [units, setUnits] = useState<Unit[] | null>(null)
   const [presets, setPresets] = useState<BulkPreset[]>([])
   const [people, setPeople] = useState<Person[]>([])
@@ -36,6 +36,7 @@ export function OnePageBulk({ market }: { market: string }) {
   const [aiWhy, setAiWhy] = useState<Record<string, string>>({})
   // A preset picked with nothing ticked: the guard reads every unit in view and offers the eligible ones.
   const [eligible, setEligible] = useState<Verdict[] | null>(null)
+  const [switchTo, setSwitchTo] = useState<string | null>(null)
   const [ai, setAi] = useState(''), [aiNote, setAiNote] = useState('')
   const [checks, setChecks] = useState<Verdict[] | null>(null)
   const [busy, setBusy] = useState(''), [err, setErr] = useState(''), [done, setDone] = useState<{ text: string; runId: string | null } | null>(null)
@@ -86,9 +87,11 @@ export function OnePageBulk({ market }: { market: string }) {
     setSel(n); setChecks(eligible); setEligible(null)
   }
   const askAi = async () => {
-    setBusy('ai'); setErr(''); setAiNote('')
+    setBusy('ai'); setErr(''); setAiNote(''); setSwitchTo(null)
     try {
-      const b = await j('/api/one-page/bulk-draft', { method: 'POST', body: JSON.stringify({ prompt: ai, market }) })
+      const r = await fetch('/api/one-page/bulk-draft', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: ai, market }) })
+      const b = await r.json().catch(() => ({}))
+      if (!r.ok || b.ok === false) { if (b.switchMarket) setSwitchTo(String(b.switchMarket)); throw new Error(b.error || 'Something went wrong.') }
       const who = b.draft.person ? people.find(p => p.name.toLowerCase() === String(b.draft.person).toLowerCase()) || people.find(p => p.name.toLowerCase().startsWith(String(b.draft.person).toLowerCase().split(/\s+/)[0])) : null
       startTask({ name: b.draft.name, department: b.draft.department, date: b.draft.date, assigneeId: who ? who.id : null })
       // The AI picked units from the day: tick them (blocked ones stay unticked), and show the guard's verdicts.
@@ -196,6 +199,7 @@ export function OnePageBulk({ market }: { market: string }) {
             <div className="px-4 py-3 flex flex-wrap items-center gap-2">
               <input value={ai} onChange={e => setAi(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && ai.trim()) askAi() }} placeholder="e.g. strip these units Friday, Guillermo" className="h-8 min-w-[260px] flex-1 rounded-lg border border-line px-2.5 text-[12.5px]" />
               <button onClick={askAi} disabled={!ai.trim() || !!busy} className={btn + ' text-white disabled:opacity-50'} style={{ background: NAVY }}>{busy === 'ai' ? 'Reading…' : 'Draft it'}</button>
+              {switchTo && onSwitchMarket ? <button onClick={() => { onSwitchMarket(switchTo); setSwitchTo(null); setErr('') }} className={btn + ' border border-line'} style={{ color: NAVY }}>Switch to {switchTo === 'North' ? 'Palm Beach' : switchTo}</button> : null}
               <p className="basis-full text-[11.5px] text-slate-600">The AI only drafts. You check the units and press Confirm.</p>
             </div>) : null}
           {panel === 'task' && task ? (

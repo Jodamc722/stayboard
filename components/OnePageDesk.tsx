@@ -10,7 +10,7 @@ import { CommandDayList } from '@/components/CommandDayList'
 import { CommandCenter } from '@/components/CommandCenter'
 import { MarketTeam } from '@/components/MarketTeam'
 import { OnePageBulk } from '@/components/OnePageBulk'
-import { OP_MARKETS, OP_SUBS, OP_TABS, OP_TAB_LABEL, boardMarket, briefPlan, readOpQuery, type RailStay, type OpMarket, type OpSub, type OpTab } from '@/lib/one-page-rules'
+import { OP_MARKETS, OP_SUBS, OP_TABS, OP_TAB_LABEL, boardMarket, briefPlan, deskOfBoardMarket, readOpQuery, type RailStay, type OpMarket, type OpSub, type OpTab } from '@/lib/one-page-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB'
 const getJson = (u: string) => fetch(u, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
@@ -131,7 +131,7 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
           </div>
           {rail}
         </div>)}
-      {(tab === 'board' || tab === 'schedule') && <OnePageBulk market={bm} />}
+      {(tab === 'board' || tab === 'schedule') && <OnePageBulk market={bm} onSwitchMarket={x => { const d = deskOfBoardMarket(x); setM(d.m); setSub(d.sub) }} />}
       {tab === 'board' && <CommandCenter key={bm} initialMarket={bm === 'All' ? undefined : bm} embedded />}
       {tab === 'team' && (bm === 'All' ? <p className="text-[13px] text-slate-600">Pick Miami or North to see that team.</p> : <MarketTeam market={bm} markets={[bm]} lang="en" />)}
       {tab === 'brief' && <div className="max-w-2xl">{briefBox}<Link href="/briefs" className="mt-2 inline-block text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>All briefs</Link></div>}

@@ -14,6 +14,13 @@ export function boardMarket(m: OpMarket, sub: OpSub): 'All' | 'Miami' | 'Broward
   if (m === 'Miami') return 'Miami'
   return sub === 'Palm Beach' ? 'North' : 'Broward'
 }
+/** The desk that shows a board market: Broward and Palm Beach ('North') both live on the North desk. */
+export function deskOfBoardMarket(bm: string): { m: OpMarket; sub: OpSub } {
+  if (bm === 'Miami') return { m: 'Miami', sub: 'Broward' }
+  if (bm === 'North') return { m: 'North', sub: 'Palm Beach' }
+  if (bm === 'Broward') return { m: 'North', sub: 'Broward' }
+  return { m: 'All', sub: 'Broward' }
+}
 /** The morning brief plan for the rail: none on All (two markets, two briefs). */
 export function briefPlan(m: OpMarket, sub: OpSub): 'miami' | 'broward' | 'north' | null {
   const b = boardMarket(m, sub)

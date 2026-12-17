@@ -5,9 +5,9 @@
 import { NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { taskTypeOf, windowFor, keywordParse } from '@/lib/schedule-prompt-rules'
-import { ymdET } from '@/lib/multical-data'
+import { ymdET, liveListings } from '@/lib/multical-data'
 import { dayContext, askDay } from '@/lib/day-context'
-import { draftReason, freest, candidateUnits, resolvePerson, hoursAfter, dateLock } from '@/lib/day-context-rules'
+import { marketOfBuilding, draftReason, freest, candidateUnits, resolvePerson, hoursAfter, dateLock } from '@/lib/day-context-rules'
 import { guardTypeOf } from '@/lib/task-guard-rules'
 import { OTHER_TASK } from '@/lib/capacity'
 import { checkTasks } from '@/lib/task-guard'
@@ -43,6 +43,11 @@ export async function POST(req: Request) {
     // fall back to the whole market), then the guard's whitelist keeps only the eligible ones.
     const type = guardTypeOf(name)
     const cands = candidateUnits(ctx, { building: r.intent.building, units: r.intent.units }, type !== 'other')
+    // A building on another desk (e.g. 17 West asked from the North desk): ask to switch to its market.
+    if (!cands.length && r.intent.building && market !== 'All') {
+      const other = marketOfBuilding(await liveListings(), r.intent.building)
+      if (other && other !== market) return NextResponse.json({ ok: false, error: noCodes(String(r.intent.building).slice(0, 40)) + ' is on the ' + (other === 'North' ? 'Palm Beach' : other) + ' desk. Switch to it and ask again?', switchMarket: other }, { status: 409 })
+    }
     const v = cands.length ? await checkTasks(cands.map(u => ({ listingId: u.id, name, date }))) : []
     const unitIds = cands.filter((_, i) => v[i].level !== 'block').map(u => u.id)
     const why: Record<string, string> = {}
