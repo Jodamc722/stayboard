@@ -4,7 +4,9 @@
 // English / Español, Ask the scheduler, urgent Slack, and a way into every page that owns the work. The filters live in
 // the URL (?date= &market= &person= &kind= &lang=), so any page can link straight to "Broward, tomorrow, inspections".
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, RefreshCw, ExternalLink } from 'lucide-react'
+import { ChevronLeft, ChevronRight, RefreshCw, ExternalLink, Plus } from 'lucide-react'
+import { AddTaskSheet, type AddTaskSeed } from '@/components/AddTaskSheet'
+import { BulkTaskSheet } from '@/components/BulkTaskSheet'
 import { SchedulePrompt } from '@/components/SchedulePrompt'
 import { lanesOf, numbersOf, toneOf, ccT, type CcTask } from '@/lib/command-center-rules'
 
@@ -26,6 +28,9 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
   const [lang, setLang] = useState<'en' | 'es'>('en')
   const [data, setData] = useState<Data | null>(null)
   const [busy, setBusy] = useState(false)
+  // ADD TASK (Jon, 2026-12-17: "Add button for tasks in ops board"): one unit, or many at once.
+  const [addFor, setAddFor] = useState<AddTaskSeed | null>(null)
+  const [bulk, setBulk] = useState(false)
   const t = ccT(lang)
 
   useEffect(() => {
@@ -68,8 +73,7 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
       {/* HEADER: date, market, person, type, language */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <div className="text-[11.5px] font-bold uppercase tracking-wider text-muted">{t('Ops command center')}</div>
-          <h1 className="text-[26px] font-bold text-ink leading-tight">{date ? niceDay(date, lang) : '…'}</h1>
+          <h1 className="text-[22px] font-bold text-ink leading-tight">{date ? niceDay(date, lang) : '…'}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button aria-label="Previous day" onClick={() => setDate(addDays(date || data?.today || '', -1))} className="h-9 w-9 grid place-items-center rounded-lg border border-line bg-white"><ChevronLeft size={16} /></button>
@@ -82,12 +86,15 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
             <button onClick={() => setLang('es')} aria-pressed={lang === 'es'} className={'h-9 px-2.5 text-[12.5px] font-semibold ' + (lang === 'es' ? 'bg-ink text-white' : 'bg-white text-muted')}>ES</button>
           </span>
           <button aria-label="Refresh" onClick={() => load(date)} className="h-9 w-9 grid place-items-center rounded-lg border border-line bg-white"><RefreshCw size={14} className={busy ? 'animate-spin' : ''} /></button>
+          <button onClick={() => setAddFor({ date: date || undefined })} className="h-9 px-3 inline-flex items-center gap-1 rounded-lg bg-brand-600 text-white text-[13px] font-semibold"><Plus size={14} />{lang === 'es' ? 'Tarea' : 'Add task'}</button>
+          <button onClick={() => setBulk(true)} className="h-9 px-3 rounded-lg border border-line bg-white text-[13px] font-semibold text-ink" title="One task on many units at once (e.g. strips), assigned in one go">{lang === 'es' ? 'Varias' : 'Add to many'}</button>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {MARKETS.map(m => <button key={m} onClick={() => { setMarket(m); setPerson('all') }} aria-pressed={market === m} className={chip(market === m)}>{m === 'All' ? t('All markets') : m}</button>)}
-        <span className="mx-1 h-6 w-px bg-line" />
-        {KINDS.map(k => <button key={k.k} onClick={() => setKind(k.k)} aria-pressed={kind === k.k} className={chip(kind === k.k)}>{t(k.label)}</button>)}
+        <select aria-label={t('All tasks')} value={kind} onChange={e => setKind(e.target.value)} className="h-9 rounded-full border border-line bg-white px-3 text-[13px] font-semibold">
+          {KINDS.map(k => <option key={k.k} value={k.k}>{t(k.label)}</option>)}
+        </select>
         <label className="sr-only" htmlFor="cc-person">{t('Person')}</label>
         <select id="cc-person" value={person} onChange={e => setPerson(e.target.value)} className="h-9 rounded-full border border-line bg-white px-3 text-[13px] font-semibold">
           <option value="all">{t('All people')}</option>
@@ -98,12 +105,12 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
 
       {data && !data.ok ? <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[13px] text-rose-800">{data.error}</div> : null}
 
-      {/* FOUR NUMBERS */}
-      <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
-        <Num label={t('Cleans done')} value={`${nums.cleansDone} / ${nums.cleans}`} note={nums.sameDayOpen ? `${nums.sameDayOpen} ${t('same-day turns not started')}` : ''} red={nums.sameDayOpen > 0} />
-        <Num label={t('Held by people who are off')} value={String(nums.offShift)} red={nums.offShift > 0} note={data && !data.shiftsKnown ? 'Homebase shifts not loaded' : ''} />
-        <Num label={t('With nobody on them')} value={String(nums.unassigned)} red={nums.unassigned > 0} />
-        <Num label={t('Made by AI today')} value={String(nums.aiMade)} violet />
+      {/* THE DAY IN ONE LINE (was four big tiles). Red only when it needs someone. */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
+        <span><b className="text-ink">{nums.cleansDone}/{nums.cleans}</b> <span className="text-muted">{t('Cleans done')}</span>{nums.sameDayOpen ? <span className="font-semibold text-rose-700"> · {nums.sameDayOpen} {t('same-day turns not started')}</span> : null}</span>
+        {nums.unassigned > 0 && <span className="font-semibold text-rose-700">{nums.unassigned} {t('With nobody on them')}</span>}
+        {nums.offShift > 0 && <span className="font-semibold text-rose-700">{nums.offShift} {t('Held by people who are off')}</span>}
+        {nums.aiMade > 0 && <span className="text-violet-700"><b>{nums.aiMade}</b> {t('Made by AI today')}</span>}
       </div>
 
       <div className="flex flex-wrap items-start gap-4">
@@ -111,17 +118,15 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
         <div className="min-w-0 rounded-2xl border border-line bg-white overflow-hidden" style={{ flex: '999 1 620px' }}>
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-line">
             <h2 className="text-[16px] font-bold text-ink">{t('The day, by person')}</h2>
-            <div className="flex flex-wrap gap-3 text-[12px] text-muted">
-              <Legend cls="bg-white border-line" text={t('Made by the team')} />
-              <Legend cls="bg-violet-50 border-violet-400" text={t('Made or suggested by AI')} />
-              <Legend cls="bg-rose-50 border-rose-400" text={t('Needs a person now')} />
-            </div>
           </div>
           {!lanes.length ? <div className="px-4 py-6 text-[13px] text-muted">{busy ? '…' : t('Nothing here for this filter.')}</div> : null}
           {lanes.map(l => (
             <div key={l.person} className="flex flex-wrap gap-3 px-4 py-3 border-b border-line/60 last:border-b-0">
               <div className="w-[150px] shrink-0">
-                <button onClick={() => setPerson(person === l.person ? 'all' : l.person)} className="text-left text-[14px] font-semibold text-ink hover:underline">{l.person === 'Unassigned' ? t('Unassigned') : l.person}</button>
+                <div className="flex items-center gap-1">
+                  <button onClick={() => setPerson(person === l.person ? 'all' : l.person)} className="text-left text-[14px] font-semibold text-ink hover:underline">{l.person === 'Unassigned' ? t('Unassigned') : l.person}</button>
+                  {l.person !== 'Unassigned' && <button aria-label={'Add a task for ' + l.person} title={'Add a task for ' + l.person} onClick={() => setAddFor({ assigneeName: l.person, date: date || undefined })} className="h-5 w-5 grid place-items-center rounded-full border border-line text-muted hover:text-ink hover:border-ink/40"><Plus size={11} /></button>}
+                </div>
                 <div className="text-[11.5px] text-muted">{[l.market, l.person === 'Unassigned' ? '' : l.onShift ? l.shift || t('on shift') : t('not on shift'), `${l.tasks.filter(x => !x.done).length} ${t('open')}`].filter(Boolean).join(' · ')}</div>
                 {l.flag ? <div className="mt-1 inline-block rounded-md bg-rose-50 px-1.5 py-0.5 text-[11px] font-bold text-rose-700">{l.flag.replace('Off today, still holds', t('Off today, still holds')).replace('with nobody on them', t('with nobody on them'))}</div> : null}
               </div>
@@ -158,36 +163,18 @@ export function CommandCenter({ initialMarket }: { initialMarket?: string } = {}
             <h2 className="mb-2 text-[15px] font-bold text-ink">{t('Ask the scheduler')}</h2>
             <SchedulePrompt tab={kind !== 'all' && kind !== 'departures' ? (kind as any) : undefined} placeholder={lang === 'es' ? 'Dale a Paola las dos limpiezas de Arya de Yunisleidi' : "Give Yunisleidi's two Arya cleans to Paola"} onCreated={() => load(date)} />
           </div>
-          <div className="rounded-2xl border border-line bg-white p-4">
+          {slack.length > 0 && <div className="rounded-2xl border border-line bg-white p-4">
             <h2 className="mb-1 text-[15px] font-bold text-ink">{t('Urgent in Slack')} <span className="font-medium text-muted">· {slack.length}</span></h2>
-            {slack.slice(0, 6).map(s => (
+            {slack.slice(0, 4).map(s => (
               <div key={s.id} className="border-t border-line/60 py-2 first:border-t-0">
                 <div className={'text-[13px] font-semibold ' + (s.urgent ? 'text-rose-800' : 'text-ink')}>{s.summary}</div>
                 <div className="text-[11.5px] text-muted">{[s.channel, s.owner || 'nobody on it'].join(' · ')}</div>
               </div>))}
-            {!slack.length ? <div className="text-[12.5px] text-muted">{t('nothing open')}</div> : null}
-          </div>
-          <div className="rounded-2xl border border-line bg-white p-4">
-            <h2 className="mb-2 text-[15px] font-bold text-ink">{t('Go to')}</h2>
-            <div className="flex flex-wrap gap-2 text-[13px]">
-              {[['Schedule', schedHref(kind)], ['Glitches', '/glitches'], ['Inbox', '/inbox'], ['Briefs', '/briefs']].map(([l, h]) => <a key={l} href={h} className="rounded-lg border border-line px-3 py-1.5 font-semibold text-ink hover:bg-app">{t(l)}</a>)}
-            </div>
-          </div>
+          </div>}
         </div>
       </div>
+      {addFor && <AddTaskSheet key={JSON.stringify(addFor)} seed={addFor} boardDate={date || undefined} onClose={() => setAddFor(null)} onDone={() => { setAddFor(null); load(date) }} />}
+      {bulk && <BulkTaskSheet date={date || undefined} onClose={() => setBulk(false)} onDone={() => { setBulk(false); load(date) }} />}
     </div>
   )
-}
-
-function Num({ label, value, note, red, violet }: { label: string; value: string; note?: string; red?: boolean; violet?: boolean }) {
-  return (
-    <div className="rounded-2xl border border-line bg-white px-4 py-3">
-      <div className="text-[12.5px] font-medium text-muted">{label}</div>
-      <div className={'mt-0.5 text-[26px] font-bold ' + (red ? 'text-rose-700' : violet ? 'text-violet-700' : 'text-ink')}>{value}</div>
-      {note ? <div className={'text-[12px] ' + (red ? 'font-semibold text-rose-700' : 'text-muted')}>{note}</div> : null}
-    </div>
-  )
-}
-function Legend({ cls, text }: { cls: string; text: string }) {
-  return <span className="inline-flex items-center gap-1.5"><span className={'h-3 w-3 rounded border-2 ' + cls} />{text}</span>
 }
