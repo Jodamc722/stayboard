@@ -92,7 +92,7 @@ export function MarketDashboard({ markets, heads, name }: { markets: DeskMarket[
       <section className="rounded-2xl p-4 text-white" style={{ background: NAVY }}>
         <div className="flex items-center gap-2"><MessageCircle size={15} /><h3 className="text-[14px] font-bold">{t('Your agent')}</h3></div>
         <p className="mt-1 text-[12px] text-white/75">{t('Coming soon: name your agent and ask it anything about your market.')}</p>
-        <input disabled placeholder={t('Ask about your market, team or schedule…')} className="mt-2 w-full rounded-lg bg-white/10 px-3 py-2 text-[12.5px] placeholder:text-white/50" />
+        <div aria-disabled="true" className="mt-2 w-full rounded-lg bg-white/10 px-3 py-2 text-[12.5px] leading-snug text-white/50">{t('Ask about your market, team or schedule…')}</div>
       </section>
       <section className="rounded-2xl border border-line bg-white p-4">
         <h3 className="text-[14px] font-bold text-ink">{t("This morning's brief")}</h3>
@@ -117,7 +117,7 @@ export function MarketDashboard({ markets, heads, name }: { markets: DeskMarket[
         <div className="min-w-0">
           <div className="text-[11px] uppercase tracking-[0.2em] text-white/60">Lighthouse</div>
           <h1 className="text-[22px] leading-tight" style={{ fontFamily: '"Julius Sans One", var(--font-display), serif' }}>{greeting(etHour(), name, lang)}</h1>
-          <div className="text-[12.5px] text-white/70"><span className="capitalize">{today}</span>{who ? ` · ${t('Run by')} ${who}` : ''}</div>
+          <div className="text-[12.5px] text-white/70"><span className="capitalize">{today}</span>{who && !(heads[market] || []).some(h => name && h.toLowerCase() === name.split(/\s+/)[0].toLowerCase()) ? ` · ${t('Run by')} ${who}` : ''}</div>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {markets.length > 1 ? markets.map(m => <button key={m} onClick={() => setMarket(m)} aria-pressed={market === m} className={'h-8 rounded-full px-3 text-[12.5px] font-semibold border ' + (market === m ? 'bg-white text-[#0A175F] border-white' : 'border-white/30 text-white hover:border-white/60')}>{marketLabel(m)}</button>)
@@ -137,8 +137,8 @@ export function MarketDashboard({ markets, heads, name }: { markets: DeskMarket[
       {tab === 'today' && (
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
           <div className="flex min-w-0 flex-1 flex-col gap-4">
+            <CommandCenter key={market} initialMarket={market} embedded lang={lang} />
             <div className="flex flex-wrap gap-3">{deepCard}{pmCard}{inspCard}</div>
-            <CommandCenter key={market} initialMarket={market} />
           </div>
           {rail}
         </div>)}
