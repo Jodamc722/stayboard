@@ -177,7 +177,7 @@ export function trackItems(items: TrainingItem[], track: Track | null, modIds?: 
 export type ModuleRow = { id: string; title: { en: string; es: string | null }; summary: { en: string | null; es: string | null }; itemIds: string[]; done: number; total: number }
 
 // ---------------------------------------------------------------- work, hours, schedule, inspections
-export type TaskRow = { id: string; date: string; unit: string; name: string; status: 'done' | 'in progress' | 'scheduled'; clean: boolean; finishedAt: string | null; listingId: string | null }
+export type TaskRow = { id: string; date: string; unit: string; name: string; status: 'done' | 'in progress' | 'scheduled'; clean: boolean; finishedAt: string | null; listingId: string | null; cleaner?: string | null }
 const taskCache: { at: number; from: string; rows: any[] } = { at: 0, from: '', rows: [] }
 async function windowTasks(from: string, to: string): Promise<any[]> {
   if (taskCache.from === from + to && Date.now() - taskCache.at < 5 * 60 * 1000) return taskCache.rows
@@ -221,6 +221,27 @@ async function tasksFor(name: string, from: string, to: string): Promise<TaskRow
     for (const l of (data || []) as any[]) names[str(l.id)] = str(l.nickname || l.title)
   }
   return rows.map(t => ({ id: str(t.id), date: str(t.scheduled_date).slice(0, 10), unit: names[str(t.reference_property_id)] || '', name: str(t.name), status: statusOf(t), clean: isDepartureCleanName(t.name), finishedAt: t.finished_at ?? null, listingId: str(t.reference_property_id) || null }))
+}
+
+/** SUPERVISORS SEE WHOSE CLEAN THEY INSPECT (Mia, portal v2 review 12-17: "Crosby 606 · Ana R."). For today's
+ *  inspection tasks only: the departure clean on the same unit and day, its first assignee as "First L.".
+ *  Supervisors already see cleaner names on the inspections they file; nothing else about the cleaner is added. */
+async function withCleaners(rows: TaskRow[], today: string): Promise<TaskRow[]> {
+  const insp = rows.filter(t => t.date === today && t.listingId && /inspect/i.test(t.name))
+  if (!insp.length) return rows
+  const ids = Array.from(new Set(insp.map(t => t.listingId as string)))
+  const { data } = await supabaseAdmin().from('breezeway_tasks_sync').select('reference_property_id,name,assignees,status')
+    .in('reference_property_id', ids).eq('scheduled_date', today).limit(500)
+  const by: Record<string, string> = {}
+  for (const t of (data || []) as any[]) {
+    if (str(t.status).toLowerCase() === 'deleted' || !isDepartureCleanName(t.name)) continue
+    const who = assigneesOf(t)[0]
+    if (!who || by[str(t.reference_property_id)]) continue
+    const [first, ...rest] = who.split(/\s+/)
+    const last = rest.length ? rest[rest.length - 1] : ''
+    by[str(t.reference_property_id)] = last ? `${first} ${last[0].toUpperCase()}.` : first
+  }
+  return rows.map(t => insp.indexOf(t) >= 0 ? { ...t, cleaner: by[t.listingId as string] || null } : t)
 }
 
 type DayHours = { date: string; hours: number; clockIn: string | null; clockOut: string | null; open: boolean }
@@ -413,7 +434,7 @@ export async function profileFor(p: Person, opts: { manager: boolean }): Promise
   // Everything that does not depend on anything else, read side by side; any one failing leaves a hole, not an error.
   const [tp, tasks, hours, schedule, insp, details, docs, about, company, history] = await Promise.all([
     trainingPart(p),
-    tasksFor(p.name, addDays(today, -30), addDays(today, 7)).catch(() => [] as TaskRow[]),
+    tasksFor(p.name, addDays(today, -30), addDays(today, 7)).then(r => withCleaners(r, today).catch(() => r)).catch(() => [] as TaskRow[]),
     hoursFor(p.name, hoursFrom, today),
     scheduleFor(p.name, p.market).catch(() => [] as ScheduleWeek[]),
     inspectionsFor(p.key, !opts.manager),

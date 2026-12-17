@@ -4,6 +4,7 @@
 // (sort by Cleaner). Row checkboxes + bulk assign; each picker is pre-filled with whoever is already on the
 // Breezeway task. Botanica is hotel-staff (vendor) so its rows are tagged. NOTHING writes to Breezeway until
 // you click Push. The schedule is cached and only re-pulls on the morning/noon cron or when you hit Sync.
+import { splitSelection } from '@/lib/schedule-select'
 import { useEffect, useMemo, useState, useRef, Fragment, type ReactNode } from 'react'
 import { HomebaseWeek } from '@/components/HomebaseWeek'
 import { createPortal } from 'react-dom'
@@ -537,13 +538,12 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
   // task behind them, so including them only ever meant a push that silently did nothing.
   function setSelectMany(cleans: Clean[], on: boolean) { setSelected(prev => { const n = { ...prev }; for (const c of cleans) { if (c.vendor || c.movedTo) continue; const k = keyOf(c); if (on) n[k] = true; else delete n[k] } return n }) }
   function bulkAssign(p: Person | null) {
-    const keys = Object.keys(selected).filter(k => selected[k] && cleanByKey[k])
+    // Only the cleans on the tab being looked at (lib/schedule-select: the 906-on-Miami push).
+    const keys = selectedKeys
     setOverrides(prev => { const n = { ...prev }; for (const k of keys) { if (p) n[k] = p; else delete n[k] } return n })
     setCleared(prev => { const n = { ...prev }; for (const k of keys) { if (p) delete n[k]; else n[k] = true } return n })
     for (const bk of keys) { const bx = bk.lastIndexOf('__'); stageSave(bk.slice(0, bx), bk.slice(bx + 2), p, cleanByKey[bk] ? cleanByKey[bk].unit : undefined) }
   }
-
-  const selectedKeys = Object.keys(selected).filter(k => selected[k] && cleanByKey[k])
 
   const visibleMarkets = (market === 'all' || market === 'vendor') ? [...MARKETS] : [market]
   const dayCleans = useMemo(() => { const all: Clean[] = []; const _seen = new Set<string>(); visibleMarkets.forEach(m => (data?.days?.[0]?.markets[m] || []).forEach(c => { const _k = keyOf(c); if (_seen.has(_k)) return; _seen.add(_k); all.push(c) })); return market === 'vendor' ? all.filter((c) => c.vendor) : (market === 'all' ? all : all.filter((c) => !c.vendor)) }, [data, market])
@@ -553,6 +553,10 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
   // selected or pushed from here — the work is on the day it moved to. (The server's own day count
   // already left them out; the KPI hours and the cleaner hours did not.)
   const activeCleans = useMemo(() => dayCleans.filter(c => !c.movedTo), [dayCleans])
+  // THE PUSH BAR ACTS ON THIS TAB ONLY (Jon, 2026-12-17: the Miami push carried a 906 clean picked on
+  // another tab). Picks on other tabs stay ticked and are counted, never pushed from here.
+  const visibleKeys = useMemo(() => new Set(dayCleans.map(c => keyOf(c))), [dayCleans])
+  const { shown: selectedKeys, hidden: hiddenSelected } = splitSelection(selected, k => !!cleanByKey[k], visibleKeys)
   const boardDate = (data && data.weekStart) || date
   // Non-admins receive the rates already in hours (payPerHour = 1 there), so dollars only for admins.
   const PAY = (cleanRates && rateDollars && cleanRates.payPerHour) || 20
@@ -1568,7 +1572,8 @@ async function pushBlocks() {
             {selectedKeys.length > 0 && (
               <>
                 <div className="flex items-center gap-3">
-                  <span className="text-[13px] font-semibold text-ink inline-flex items-center gap-1.5"><Users size={14} className="text-brand-600" /> {selectedKeys.length} selected</span>
+                  <span className="text-[13px] font-semibold text-ink inline-flex items-center gap-1.5"><Users size={14} className="text-brand-600" /> {selectedKeys.length} selected{market !== 'all' && market !== 'vendor' ? ' in ' + market : ''}</span>
+                  {hiddenSelected.length > 0 && <span className="text-[11.5px] text-muted" title="Ticked on another market tab. Not pushed from this tab.">+{hiddenSelected.length} on other tabs, not pushed</span>}
                   <button onClick={() => setSelected({})} className="ml-auto sm:ml-0 text-[12px] text-muted hover:text-ink">Clear</button>
                 </div>
                 <div className="flex items-center gap-2">

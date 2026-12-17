@@ -57,6 +57,7 @@ import { dueState, type Post as BoardPost } from '@/lib/bulletin'
 import { EveInboxToday, useEveInboxToday } from '@/components/EveInboxToday'
 import { CommandHub, ApprovalRow, SecHead } from '@/components/command/Hub'
 import { TodayAsk } from '@/components/command/TodayAsk'
+import { filterDayByMarket, type DayMarket } from '@/lib/day-market'
 
 type Sev = NextItem['severity']
 type Ranked = { key: string; sev: Sev; rank: number; node: ReactNode }
@@ -132,8 +133,10 @@ function fixLabel(i: NextItem): string {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
-export function CommandDayList() {
-  const { data, loading, error, refresh } = useCachedFetch<CommandDay & { error?: string }>(DAY_URL, { ttl: 60_000, persist: true })
+export function CommandDayList({ market }: { market?: DayMarket | 'All' | null } = {}) {
+  const { data: raw, loading, error, refresh } = useCachedFetch<CommandDay & { error?: string }>(DAY_URL, { ttl: 60_000, persist: true })
+  // ONE MARKET (one-page desk, 2026-12-17): the same read, filtered to the market's rows (lib/day-market).
+  const data = useMemo(() => (raw && raw.ok ? filterDayByMarket(raw, market) as CommandDay & { error?: string } : raw), [raw, market])
   // The day first, everything else behind it (2026-10-01, load time): these two used to race the day read.
   const { data: rosterRes } = useCachedFetch<{ people: Roster[] }>(data ? '/api/breezeway/people' : null, { ttl: 10 * 60_000 })
   // Vendor visits live on the task board (leadership): read only by people who open it (Lighthouse revamp PR 0).
@@ -203,7 +206,7 @@ export function CommandDayList() {
           every row actionable in place, no drop-downs. components/command/Hub.tsx. */}
       {/* Eve's inbox head, reminders and Slack posts waiting to send now sit INSIDE the Hub's "Needs you",
           right under the strip (Today revamp, 2026-11-10) — they used to be at the very bottom. */}
-      <CommandHub d={data} live={live} roster={roster} fixRows={fixRows} claims={claims} links={links} approvals={approvals} onCleared={hide} onChanged={reload}
+      <CommandHub personal={!!market} d={data} live={live} roster={roster} fixRows={fixRows} claims={claims} links={links} approvals={approvals} onCleared={hide} onChanged={reload}
         needsCount={decideN} needs={<DecideBand d={data} claims={[]} links={[]} approvals={[]} onCleared={hide} onChanged={reload} bare onCount={setDecideN} />} />
       <ClearBand d={data} dups={dups} vendorNotes={vendorNotes} backlog={backlog} onCleared={hide} onChanged={reload} />
       {/* "Eve is thinking about N things" lived here until 2026-11-10: her thoughts are a filter of

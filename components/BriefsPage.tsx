@@ -12,7 +12,7 @@
 // days from the calendar. A note written on tomorrow's plan tonight is on it when it sends in the morning.
 // PREVIEW ("have a preview button so we can see"): the email exactly as it would be sent, drawn from the
 // plan on the page with the rows left out removed.
-import { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { Loader2, Mail, RefreshCw, Send, X, Undo2, Plus, Eye, CalendarDays } from 'lucide-react'
 import { LeanHead, LeanTabs, Tag, Pill } from '@/components/lean'
 import { PLAN_KEYS, PLAN_NAMES, DAYS_AHEAD, sectionCount, addDays, daysBetween, dayWord, asSent, planEmailHtml, planSubject, type Plan, type PlanKey, type PlanRow, type PlanSection, type PlanSetting, type PlanTag } from '@/lib/brief-plan-rules'
@@ -25,7 +25,7 @@ const TAG: Record<string, any> = { red: 'rose', amber: 'amber', green: 'emerald'
 const bar = (t?: string) => (t === 'red' ? 'border-l-rose-500' : t === 'amber' ? 'border-l-amber-500' : t === 'green' ? 'border-l-emerald-500' : 'border-l-transparent')
 const OLD = [['Ops morning', 'ops'], ['GM morning', 'gm'], ['Admin morning', 'admin'], ['Maintenance run', 'maint'], ['Field Run · Miami', 'field-miami'], ['Field Run · Broward', 'field-broward']]
 
-export function BriefsPage() {
+export function BriefsPage({ fieldRun }: { fieldRun?: React.ReactNode } = {}) {
   const [key, setKey] = useState<PlanKey>(PLAN_KEYS[0])
   const [data, setData] = useState<Res | null>(null)
   const [loading, setLoading] = useState(true)
@@ -63,9 +63,16 @@ export function BriefsPage() {
   const saved = (s?.to || []).join(', ')
   return (
     <div>
-      <LeanHead title="Briefs" sub="The morning plan for each team. What you see is what is sent; change it here before it goes out.">
+      <LeanHead title="Briefs" sub="At the top: the Field Run each market gets at 7 AM, exactly as sent. Below: draft plans, which are not sent today.">
         <button className={btn} onClick={() => load(key, day)} disabled={loading} title="Build this plan again from the day as it stands now">{loading ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Refresh</button>
       </LeanHead>
+      {fieldRun}
+      {/* NOT WHAT THE TEAM GETS (Jon 12-17): no plan below sends itself today (brief_plan_settings is empty); the
+          morning email is the Field Run above. Labelled so nobody reads a draft as the real brief. */}
+      <div className="mb-2 flex items-center gap-2">
+        <h2 className="text-[15px] font-bold text-ink">Draft plans</h2>
+        <span className="rounded-full bg-[#F3EADB] px-2 py-0.5 text-[11.5px] font-semibold text-[#0A175F]">Not sent</span>
+      </div>
       <LeanTabs tabs={PLAN_KEYS.map(k => ({ key: k, label: PLAN_NAMES[k] }))} value={key} onChange={pick}
         right={
           <span className="inline-flex items-center gap-1.5">
