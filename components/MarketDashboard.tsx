@@ -10,6 +10,7 @@ import Link from 'next/link'
 import { CalendarDays, ClipboardCheck, Sparkles, Wrench, ArrowRight, MessageCircle } from 'lucide-react'
 import { CommandCenter } from '@/components/CommandCenter'
 import { MARKET_PLAN, marketLabel, type DeskMarket } from '@/lib/market-heads-rules'
+import { MarketTeam } from '@/components/MarketTeam'
 import { ocLine, ocItems, upkeepCards, inspectionsToday, greeting, marketPill, dashT, DASH_TABS, DASH_TAB_LABEL, type DashTab, type OcLite, type UpCard, type InspLite } from '@/lib/market-dash-rules'
 
 const NAVY = '#0A175F'
@@ -123,11 +124,11 @@ export function MarketDashboard({ markets, heads, name }: { markets: DeskMarket[
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {markets.length > 1 ? markets.map(m => <button key={m} onClick={() => setMarket(m)} aria-pressed={market === m} className={'h-8 rounded-full px-3 text-[12.5px] font-semibold border ' + (market === m ? 'bg-[#F3EADB] text-[#0A175F] border-[#F3EADB]' : 'border-white text-white hover:bg-white/10')}>{marketLabel(m)}</button>)
-            : <span className="h-8 rounded-full bg-[#F3EADB] px-3 text-[12.5px] font-semibold leading-8 text-[#0A175F]">{marketPill(markets)}</span>}
+            : <span className="inline-flex h-8 items-center rounded-full bg-[#F3EADB] px-3 text-[12.5px] font-semibold text-[#0A175F]">{marketPill(markets)}</span>}
           <span className="inline-flex overflow-hidden rounded-lg border border-white/30">
             {(['en', 'es'] as const).map(l => <button key={l} onClick={() => setLang(l)} aria-pressed={lang === l} className={'h-8 px-2.5 text-[12px] font-semibold ' + (lang === l ? 'bg-white text-[#0A175F]' : 'text-white/80')}>{l.toUpperCase()}</button>)}
           </span>
-          <Link href="/checklist" className={'h-8 rounded-lg px-3 text-[12.5px] font-semibold leading-8 ' + (line.tone === 'late' ? 'bg-[#B42318] text-white' : 'bg-white text-[#0A175F]')}>{line.text}</Link>
+          <Link href="/checklist" className={'inline-flex h-8 items-center rounded-lg px-3 text-[12.5px] font-semibold ' + (line.tone === 'late' ? 'bg-[#B42318] text-white' : 'bg-white text-[#0A175F]')}>{line.text}</Link>
         </div>
       </header>
 
@@ -155,11 +156,7 @@ export function MarketDashboard({ markets, heads, name }: { markets: DeskMarket[
       {tab === 'deep' && <div className="flex flex-wrap gap-3 max-w-3xl">{deepCard}</div>}
       {tab === 'maintenance' && <div className="flex flex-wrap gap-3 max-w-3xl">{pmCard}</div>}
       {tab === 'inspections' && <div className="flex flex-wrap gap-3 max-w-3xl">{inspCard}</div>}
-      {tab === 'team' && (
-        <section className="rounded-2xl border border-line bg-white p-5 flex flex-col gap-2 max-w-xl">
-          <p className="text-[13px] text-slate-600">{t('Team load, roster and scorecards for this market.')} {t('See the board on Today for each person\'s load.')}</p>
-          <div className="flex flex-wrap gap-2"><Link href="/scoreboard" className="rounded-lg border border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink">{t('Scorecards')}</Link><Link href="/team" className="rounded-lg border border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink">{DASH_TAB_LABEL.team[lang]}</Link></div>
-        </section>)}
+      {tab === 'team' && <MarketTeam market={market} markets={markets} lang={lang} />}
       {tab === 'brief' && (
         <section className="rounded-2xl border border-line bg-white p-5 max-w-2xl">
           <h2 className="text-[15px] font-bold text-ink">{t("This morning's brief")} · {marketLabel(market)}</h2>
