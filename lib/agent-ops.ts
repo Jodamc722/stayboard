@@ -499,19 +499,19 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
   if (a.op === 'bz_task_comment') {
     // One plain-text comment on one Breezeway task (rules: bzCommentRefusal). The task is read live first; the comment
     // goes once (skipped when the same text is already on the task), and the admin log keeps task id and length only.
-    const { retrieveBreezewayTask, createBreezewayComment, listBreezewayComments } = await import('@/lib/breezeway')
+    const { retrieveBreezewayTask, createBreezewayComment, listBreezewayComments, breezewayPersonName } = await import('@/lib/breezeway')
+    // Breezeway answers 422 without an author (12-18). The author is the exact person id on the row, checked live.
+    const postingAs = await breezewayPersonName(a.authorId).catch(() => null)
+    if (!postingAs) return { status: 'refused', result: { error: 'no Breezeway person with authorId ' + a.authorId } }
     const t = await retrieveBreezewayTask(a.taskId)
     if (!t.ok) return { status: 'failed', result: { error: 'Breezeway task not found or not readable (HTTP ' + t.status + ')' } }
     const text = a.body
-    if (row.dry) return { status: 'done', result: { dry: true, taskId: a.taskId, chars: text.length } }
+    if (row.dry) return { status: 'done', result: { dry: true, taskId: a.taskId, chars: text.length, postingAs } }
     const prior = await listBreezewayComments(a.taskId).catch(() => ({ ok: false, comments: [] as { body: string }[] }))
     if (prior.comments.some(c => String(c.body || '').trim() === text)) return { status: 'done', result: { taskId: a.taskId, already: true } }
-    // Breezeway answers 422 without an author (12-18): post as the approver's Breezeway person when one matches.
-    const { matchBreezewayPerson } = await import('@/lib/breezeway')
-    const who = await matchBreezewayPerson(String(row.approved_by || '')).catch(() => null)
-    const r = await createBreezewayComment(a.taskId, text, who)
-    await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: 'agent-op-comment', target: String(a.taskId), detail: { via: by, chars: text.length, ok: r.ok, author: who } }).catch(() => {})
-    return r.ok && r.status >= 200 && r.status < 300 ? { status: 'done', result: { taskId: a.taskId, commented: true } } : { status: 'failed', result: { error: ('HTTP ' + r.status).slice(0, 40), author: who } }
+    const r = await createBreezewayComment(a.taskId, text, a.authorId)
+    await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: 'agent-op-comment', target: String(a.taskId), detail: { via: by, chars: text.length, ok: r.ok, author: a.authorId } }).catch(() => {})
+    return r.ok && r.status >= 200 && r.status < 300 ? { status: 'done', result: { taskId: a.taskId, commented: true, postingAs } } : { status: 'failed', result: { error: ('HTTP ' + r.status).slice(0, 40), postingAs } }
   }
   if (a.op === 'bz_task_close') {
     // Close stale duplicates (Jon via Gus 12-14): finished, never deleted. Each one is re-read live first and skipped

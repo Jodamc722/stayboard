@@ -35,7 +35,7 @@ export type CleanArgs =
   | { op: 'guesty_reservation_create'; listingId: string; checkIn: string; checkOut: string; guestId: string | null; guestFromCode: string | null; fareAccommodation: number; fareCleaning: number; source: string }
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
   | { op: 'bz_task_delete'; tasks: BzCloseItem[] }
-  | { op: 'bz_task_comment'; taskId: number; body: string }
+  | { op: 'bz_task_comment'; taskId: number; body: string; authorId: number }
   | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null; allowRemove: boolean; baths: { full: number; half: number } | null }
   | { op: 'onboard_record_create' } & OcArgs
 
@@ -685,7 +685,11 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       // open-page link (/join, /onboard, ...); Breezeway report pages can be public.
       if (o.walkCodes != null) return { ok: false, error: 'walkCodes is not supported: walk sheet links carry the owner code; send them through the desk' }
       const why = bzCommentRefusal(body)
-      return why ? { ok: false, error: why } : { ok: true, args: { op, taskId, body } }
+      if (why) return { ok: false, error: why }
+      // The crew app shows who posted it, so the author is named exactly (Vic, PR 499): a Breezeway person id, never a guess.
+      const authorId = Number(o.authorId ?? o.author_id)
+      if (!Number.isInteger(authorId) || authorId <= 0) return { ok: false, error: 'authorId must be the Breezeway person id the comment posts as (Breezeway needs an author)' }
+      return { ok: true, args: { op, taskId, body, authorId } }
     }
     case 'guesty_rooms_set': {
       // BEDS PER BEDROOM ON ONE LISTING (Jon 2026-12-18, Amrit 1101 "master looks like a king ... second bedroom has two
