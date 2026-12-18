@@ -139,7 +139,7 @@ Our rules are not paperwork. Each one protects a guest, a teammate or you:
 • We tell the team early when we're running late, so customer care can tell the guest before they arrive.
 
 HOW WE TALK
-The team talks in Slack. Tag your manager, and tag @ccs (our customer care team) when you need information. Writing in Spanish is fine — tag @Eve at the end of your message and she translates it.
+The team talks in Slack. Tag your manager, and tag @ccs (our customer care team) when you need information. Writing in Spanish is fine — end your message with @Eve translate (or react 🌐 to any message) and she translates it. Tag @Eve on its own to ask her something.
 
 RED-BUTTON ISSUES
 Some mistakes cannot be undone. We call them red-button issues. The first one you will learn is walking in on a guest. A red-button issue can lead to disciplinary action or termination. When you are not sure — stop and ask.`,
@@ -156,7 +156,7 @@ Nuestras reglas no son trámites. Cada una protege a un huésped, a un compañer
 • Avisamos temprano si vamos tarde, para que atención al cliente le avise al huésped antes de que llegue.
 
 CÓMO NOS COMUNICAMOS
-El equipo habla por Slack. Etiqueta a tu gerente, y etiqueta a @ccs (nuestro equipo de atención al cliente) cuando necesites información. Puedes escribir en español — etiqueta a @Eve al final de tu mensaje y ella lo traduce.
+El equipo habla por Slack. Etiqueta a tu gerente, y etiqueta a @ccs (nuestro equipo de atención al cliente) cuando necesites información. Puedes escribir en español — termina tu mensaje con @Eve traduce (o reacciona 🌐 a cualquier mensaje) y ella lo traduce. Etiqueta a @Eve sola para hacerle una pregunta.
 
 PROBLEMAS DE BOTÓN ROJO
 Algunos errores no se pueden deshacer. Los llamamos problemas de botón rojo. El primero que aprenderás es entrar cuando hay un huésped adentro. Un problema de botón rojo puede llevar a una acción disciplinaria o al despido. Si no estás seguro — detente y pregunta.`,
@@ -243,7 +243,7 @@ Reply, or react with a check mark or a thumbs up. On your day off you do not hav
 • You do not need to post when a unit is ready, unless it is close to 4 pm.
 
 5. NEED A TRANSLATION
-Tag @Eve at the end of your message and she translates it.
+End your message with @Eve translate, or react 🌐 to any message, and she translates it. Tagging @Eve without the word asks her a question.
 
 6. YOUR PROFILE
 Add your photo, your role, your email and your phone number.
@@ -273,7 +273,7 @@ Contesta, o reacciona con una marca de verificación o un pulgar arriba. En tu d
 • No necesitas avisar cuando una unidad está lista, a menos que sea cerca de las 4 pm.
 
 5. NECESITAS UNA TRADUCCIÓN
-Etiqueta a @Eve al final de tu mensaje y ella lo traduce.
+Termina tu mensaje con @Eve traduce, o reacciona 🌐 a cualquier mensaje, y ella lo traduce. Etiquetar a @Eve sin la palabra es hacerle una pregunta.
 
 6. TU PERFIL
 Agrega tu foto, tu puesto, tu correo y tu número de teléfono.
@@ -284,7 +284,7 @@ Nunca discutas en Slack ni por mensaje. Toma el teléfono y habla. Somos el mism
         { q: { en: 'Who does @ccs reach?', es: '¿A quién llega @ccs?' }, options: { en: ['One person', 'Our whole customer care team', 'Everyone in the company'], es: ['A una persona', 'A todo nuestro equipo de atención al cliente', 'A toda la empresa'] }, answer: 1 },
         { q: { en: 'You are running behind on a clean. By what time do you post in Slack?', es: 'Vas atrasado en una limpieza. ¿Antes de qué hora publicas en Slack?' }, options: { en: ['3:15 pm', '4:00 pm', '6:00 pm'], es: ['3:15 pm', '4:00 pm', '6:00 pm'] }, answer: 0 },
         { q: { en: 'Where do housekeepers post damage they find?', es: '¿Dónde publican los daños las personas de limpieza?' }, options: { en: ['In their own housekeeping channel', 'In the damage reports channel', 'In a direct message to the guest'], es: ['En su propio canal de limpieza', 'En el canal de reportes de daños', 'En un mensaje directo al huésped'] }, answer: 0 },
-        { q: { en: 'How do you get a Spanish message translated?', es: '¿Cómo traduces un mensaje en español?' }, options: { en: ['Tag @Eve at the end of the message', 'Tag @Eve at the start', 'Ask a coworker'], es: ['Etiqueta a @Eve al final del mensaje', 'Etiqueta a @Eve al inicio', 'Pregúntale a un compañero'] }, answer: 0 },
+        { q: { en: 'How do you get a Spanish message translated?', es: '¿Cómo traduces un mensaje en español?' }, options: { en: ['End it with @Eve translate, or react 🌐', 'Tag @Eve anywhere in the message', 'Ask a coworker'], es: ['Termínalo con @Eve traduce, o reacciona 🌐', 'Etiqueta a @Eve en cualquier parte del mensaje', 'Pregúntale a un compañero'] }, answer: 0 },
       ],
     }],
   },

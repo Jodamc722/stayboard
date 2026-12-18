@@ -51,3 +51,51 @@ export function tagPosition(rawText: string, botUserId: string): TagPosition {
   if (tail.endsWith(tag)) return 'end'
   return 'middle'
 }
+
+// ── THE TRANSLATE TRIGGER IS ITS OWN WORD NOW (Jon, 2026-12-18) ──────────────────────────────────
+// "Eve keeps responding as if it's something else. When we tag Eve at the end, it only translates.
+// I'm okay to come up with a different symbol to translate … and then @Eve is actually talking to
+// the agent." So WHERE the tag sits no longer decides anything: @Eve anywhere is a message to her and
+// she answers. Translation is asked for out loud, with the word right next to her tag at the END:
+//
+//   "Ya terminé el 401 @Eve translate"     "401 is done @Eve traduce"     "listo 401 @Eve tr"
+//   "Ya terminé el 401 translate @Eve"     "listo 401 @Eve tr ✅"          "listo 401 @Eve traducir gracias"
+//
+// "@Eve translate" with nothing else, as a reply in a thread, translates the message just above it.
+// (Or, without typing anything: react 🌐 to the message — handled in the Slack events route.)
+// The word has to TOUCH the tag and the pair has to be the last thing said, so "@Eve translate the
+// house rules for 401 into Spanish" is still a request to her, not a translation of her own name.
+export type TranslateAsk = { translate: boolean; text: string }
+
+// The full words go on either side of the tag; the short forms ("tr", "trad") only AFTER it, so a
+// sentence that happens to end "… tr @Eve" is not taken for an ask.
+const TRANSLATE_WORD = '(?:translate|translation|traduce|traducir|traduc[ei]lo|traducci[oó]n)'
+const TRANSLATE_SHORT = '(?:tr|trad|transl)'
+
+export function translateAsk(rawText: string, botUserId: string): TranslateAsk {
+  const raw = String(rawText || '')
+  if (!botUserId) return { translate: false, text: raw }
+  const tag = `<@${botUserId}>`
+  const t = raw.replace(/\s+/g, ' ').trim()
+  if (!t.includes(tag)) return { translate: false, text: raw }
+  const others = `<@(?!${botUserId}>)[A-Z0-9]+>`
+  // Peel off the tail exactly as tagPosition does: punctuation, emoji, "gracias", other people's tags.
+  const tailRe = new RegExp(`(?:[${TAIL_CHARS}]|:[a-z0-9_+-]+:|[\\uD800-\\uDFFF].|${others}|\\b(?:${THANKS})\\b)+$`, 'i')
+  const m = t.match(tailRe)
+  let core = m ? t.slice(0, m.index) : t
+  const tail = m ? t.slice(m.index) : ''
+  // A colon, comma or dash between the tag and the word is fine ("@Eve: translate", "translate - @Eve").
+  const sep = '[\\s:,\\-–—]*'
+  const pair = new RegExp(`(?:^|\\s)(?:${tag}${sep}(?:${TRANSLATE_WORD}|${TRANSLATE_SHORT})|${TRANSLATE_WORD}${sep}${tag})[\\s:,.!\\-]*$`, 'i')
+  // The tail regex can eat a trailing "." or "!" that belonged to the word; trimming is enough.
+  core = core.trim()
+  if (!pair.test(core)) return { translate: false, text: raw }
+  const body = (core.replace(pair, '') + tail).replace(/\s+/g, ' ').trim()
+  return { translate: true, text: body }
+}
+
+// The reactions that mean "translate this message" — no typing at all, and they work on anyone's post.
+export const TRANSLATE_REACTIONS: ReadonlySet<string> = new Set(['globe_with_meridians', 'earth_americas', 'earth_africa', 'earth_asia'])
+export function isTranslateReaction(name: unknown): boolean {
+  return TRANSLATE_REACTIONS.has(String(name || ''))
+}

@@ -38,7 +38,7 @@
 // to translate -- a bare link, a number, an emoji -- because there is no translation of "401".
 import { anthropicMessages, textOf } from '@/lib/anthropic-call'
 import { modelPairFor } from '@/lib/ai-models'
-import { tagPosition, type TagPosition } from './tag-position'
+import { tagPosition, translateAsk, isTranslateReaction, type TagPosition, type TranslateAsk } from './tag-position'
 import { stripBoltedOn, hasBoltedOn } from './translate-check'
 
 export type Lang = 'es' | 'en'
@@ -47,8 +47,8 @@ export type Lang = 'es' | 'en'
 // translates and says nothing else; middle = answers; none = the caller decides. The rule lives in
 // lib/eve/tag-position.ts (no imports, so lib/eve/__tests__/tag-position.test.mjs runs it with plain
 // node and the rule cannot regress unseen).
-export { tagPosition }
-export type { TagPosition }
+export { tagPosition, translateAsk, isTranslateReaction }
+export type { TagPosition, TranslateAsk }
 
 // Function words common in Spanish and rare-to-absent in English operational chatter.
 // Deliberately excludes what the two languages share or borrow (no, si, hotel, total, final).
