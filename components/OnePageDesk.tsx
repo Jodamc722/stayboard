@@ -11,14 +11,16 @@ import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
 import { CommandDayList } from '@/components/CommandDayList'
 import { CommandCenter } from '@/components/CommandCenter'
-import { ScheduleBoard } from '@/components/ScheduleBoard'
+import { ScheduleMultiCal } from '@/components/ScheduleMultiCal'
+import { OnePageScheduleList } from '@/components/OnePageScheduleList'
+import { OnePageDash } from '@/components/OnePageDash'
 import { MarketTeam } from '@/components/MarketTeam'
 import { OnePageBulk } from '@/components/OnePageBulk'
 import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
 import { DeskInspections, DeskNewProps } from '@/components/OnePageTabs'
 import { DeskGm } from '@/components/OnePageGm'
 import { OnePageToday } from '@/components/OnePageToday'
-import { OP_MARKETS, OP_SUBS, OP_TAB_LABEL, tabsFor, boardMarket, briefPlan, deskOfBoardMarket, readOpQuery, type RailStay, type OpMarket, type OpSub, type OpTab } from '@/lib/one-page-rules'
+import { OP_MARKETS, OP_SUBS, OP_TAB_LABEL, tabsFor, deskTab, boardMarket, briefPlan, deskOfBoardMarket, readOpQuery, type RailStay, type OpMarket, type OpSub, type OpTab } from '@/lib/one-page-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB'
 const getJson = (u: string) => fetch(u, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
@@ -34,6 +36,7 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
   const [tab, setTab] = useState<OpTab>('today')
   // On All → Today: the classic list, or the GM split (Miami | North side by side). Jon 12-17 20:24Z.
   const [view, setView] = useState<'list' | 'markets'>('list')
+  const [bulkOpen, setBulkOpen] = useState(false)
   const [brief, setBrief] = useState<{ key: string; lines: string[] } | null | false>(null)
 
   useEffect(() => {
@@ -143,10 +146,21 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
           </div>
           {bm === 'All' && view === 'markets' ? null : rail}
         </div>)}
-      {tab === 'board' && <OnePageBulk market={bm} onSwitchMarket={x => { const d = deskOfBoardMarket(x); setM(d.m); setSub(d.sub) }} />}
+      {/* ROUND 3 (Jon 12-18 "I don't like all of the units there"): the board shows the day's work only; the all-units
+          picker for bulk tasks opens on demand. */}
+      {tab === 'board' && (bulkOpen
+        ? <div className="flex flex-col gap-2"><button onClick={() => setBulkOpen(false)} className="self-start text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>Hide the unit picker</button>
+            <OnePageBulk market={bm} onSwitchMarket={x => { const d = deskOfBoardMarket(x); setM(d.m); setSub(d.sub) }} /></div>
+        : <button onClick={() => setBulkOpen(true)} className="self-start rounded-lg border border-line bg-white px-3 py-1.5 text-[12.5px] font-semibold" style={{ color: NAVY }}>+ Add a task to many units</button>)}
       {tab === 'board' && <CommandCenter key={bm} initialMarket={bm === 'All' ? undefined : bm} embedded />}
-      {/* SCHEDULE = THE REAL SCHEDULER (Jon 12-18): the whole board, held on this desk's market. Drag to assign lives on the Day board. */}
-      {tab === 'schedule' && <div className="mt-3"><ScheduleBoard key={bm} lockMarket={bm === 'All' ? undefined : bm} /></div>}
+      {/* ROUND 3 (Jon 12-18): Schedule = a LIST (to assign on top, cleaners on the right, drag to assign). The full
+          Scheduler stays one tap away. Dashboard = KPIs over a date range. Calendar = the market's multi-calendar. */}
+      {tab === 'dashboard' && <OnePageDash key={bm} market={bm} onTab={t => setTab(deskTab(m, t))} />}
+      {tab === 'schedule' && <div className="flex flex-col gap-2">
+        <OnePageScheduleList key={bm} market={bm} />
+        <Link href="/schedule" className="self-start text-[12px] font-semibold hover:underline" style={{ color: NAVY }}>Open the full Scheduler</Link>
+      </div>}
+      {tab === 'calendar' && <ScheduleMultiCal key={bm} lockMarket={bm === 'All' ? undefined : bm as 'Miami' | 'Broward' | 'North'} />}
       {tab === 'team' && (bm === 'All' ? <p className="text-[13px] text-slate-600">Pick Miami or North to see that team.</p> : <MarketTeam market={bm} markets={[bm]} lang="en" />)}
       {tab === 'upkeep' && <DeskUpkeep key={bm} market={bm} />}
       {tab === 'inventory' && <DeskInventory key={bm} market={bm} />}

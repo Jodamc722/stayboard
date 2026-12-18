@@ -93,7 +93,7 @@ type Drawer = { type: 'stay'; s: McStay } | { type: 'block'; b: McBlock } | { ty
  *   · 2 / 4 / 6 weeks, compact rows; both remembered on the device
  *   · the toolbar is one row, with Block nights on it
  */
-export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: string[] | null; onView?: (v: MultiCalView) => void; embedded?: boolean; pick?: MultiCalPick | null } = {}) {
+export function ScheduleMultiCal({ only, onView, embedded, pick, lockMarket }: { only?: string[] | null; onView?: (v: MultiCalView) => void; embedded?: boolean; pick?: MultiCalPick | null; lockMarket?: 'Miami' | 'Broward' | 'North' } = {}) {
   const [start, setStart] = useState('')
   const [span, setSpanRaw] = useState(28)
   const [compact, setCompactRaw] = useState(false)
@@ -112,7 +112,9 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
   const days = d ? d.days : []
   const today = d ? d.today : ''
 
-  const [market, setMarket] = useState<(typeof MARKETS)[number]>('All')
+  // lockMarket (ops desk Calendar tab, Jon 12-18): held on the desk's market, the market buttons hide.
+  const [marketRaw, setMarket] = useState<(typeof MARKETS)[number]>('All')
+  const market = lockMarket || marketRaw
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<DayState | 'all'>('all')
   const [focusRaw, setFocus] = useState('')
@@ -295,9 +297,9 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
         <div className="mc-seg" title="How many weeks to show">
           {SPANS.map(([n, label]) => <button key={n} className={span === n ? 'on' : ''} onClick={() => setSpan(n)} title={'Show ' + label}>{n / 7} wk</button>)}
         </div>
-        <div className="mc-seg">
+        {!lockMarket && <div className="mc-seg">
           {MARKETS.map(m => <button key={m} className={market === m ? 'on' : ''} onClick={() => setMarket(m)} title={m === 'All' ? 'Every market' : m + ' only'}>{m}</button>)}
-        </div>
+        </div>}
         <input className="mc-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Find a unit or building" />
         <button className={'mc-btn' + (gapsOn ? ' mc-on' : '')} onClick={() => setGapsOn(!gapsOn)}
           title="Open nights squeezed between two bookings (1 to 3 nights). On: they are marked, and only the units that have one are listed.">

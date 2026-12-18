@@ -1,6 +1,6 @@
 'use client'
 // OPS TODAY on a market desk (Jon, 2026-12-18 8:34 AM ET: "the ops view of today"; mockup "0 · Today board").
-// Six tiles, then Turns first · To assign · Running late · Inspections · Field issues, and a rail with the team on
+// Round 3: one counts line, then the work by building (late first, then by guest arrival), field issues, and a rail with the team on
 // shift (KPI load of the shift), open / close and the brief card. No guest messages, claims, refunds or Eve here:
 // those stay on the classic list under All markets. Tap a row → the task sheet (assign goes through the guard).
 // Rules: lib/one-page-today-rules. Data: /api/command-center + /api/one-page/today.
@@ -9,7 +9,7 @@ import Link from 'next/link'
 import { TaskSheet } from '@/components/TaskSheet'
 import type { CcTask } from '@/lib/command-center-rules'
 import type { RosterPerson } from '@/lib/dispatch-rules'
-import { inMarket, todayTiles, turnsFirst, toAssign, runningLate, inspectionsDue, loads, fieldIssues, unitLabel, type TodayExtra, type CleanState } from '@/lib/one-page-today-rules'
+import { inMarket, todayCounts, workByBuilding, loads, fieldIssues, unitLabel, type TodayExtra, type CleanState } from '@/lib/one-page-today-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB', RED = '#B42318', SLATE = '#6D7480'
 type Cc = { ok: boolean; today: string; tasks: CcTask[]; onShift: Record<string, { label: string; market: string }>; kpiView?: boolean; shiftMin?: number; error?: string }
@@ -57,45 +57,36 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
   const tasks = useMemo(() => cc?.ok ? inMarket(cc.tasks || [], market) : [], [cc, market])
   const nowMin = etNow()
   const v = useMemo(() => ({
-    tiles: todayTiles(tasks, ex, !!cc?.kpiView), turns: turnsFirst(tasks, ex), assign: toAssign(tasks, ex),
-    late: runningLate(tasks, ex, nowMin, Date.now()), insp: inspectionsDue(tasks), issues: fieldIssues(ex), team: loads(tasks, cc?.shiftMin || 480),
+    counts: todayCounts(tasks, ex), work: workByBuilding(tasks, ex, nowMin, Date.now()), issues: fieldIssues(ex), team: loads(tasks, cc?.shiftMin || 480),
   }), [tasks, extra, cc]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!cc) return <p className="text-[13px] text-slate-500">Loading the day…</p>
   if (!cc.ok) return <p className="text-[13px] text-slate-600">{cc.error || 'Could not load the day.'}</p>
   const open = (t: CcTask) => setSheet(t)
-  const who = (t: CcTask) => t.assignees.length ? t.assignees.map(a => a.split(/\s+/)[0]).join(' + ') : 'No one yet'
   const oc = ex.openClose
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-        {v.tiles.map(t => (
-          <div key={t.key} className="rounded-xl border border-line bg-white px-3 py-2.5">
-            <div className="text-[28px] font-bold leading-none" style={{ color: t.now ? RED : NAVY }}>{t.value}</div>
-            <div className="mt-1 text-[13px] font-semibold" style={{ color: SLATE }}>{t.label}</div>
-            {t.sub ? <div className="text-[11.5px] text-slate-500 truncate">{t.sub}</div> : null}
-          </div>))}
-      </div>
+      {/* ROUND 3 (Jon 12-18): one counts line, then the day's work by building. KPIs live on the Dashboard tab. */}
+      <p className="text-[13.5px] text-ink" aria-label="Today in numbers">
+        <b>{v.counts.departures}</b> departures · <b>{v.counts.arrivals}</b> arrivals · turns ready <b>{v.counts.turnsReady} of {v.counts.turns}</b> ·{' '}
+        <span style={v.counts.unassigned ? { color: RED, fontWeight: 700 } : undefined}>{v.counts.unassigned} to assign</span> · inspections <b>{v.counts.inspDone} of {v.counts.insp}</b>
+      </p>
 
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-        <div className="min-w-0 flex-1 grid gap-3 items-start xl:grid-cols-2">
-          <Section title="Turns first" count={v.turns.length} empty="No same-day turns today.">
-            {v.turns.map(r => <Row key={r.id} onClick={() => open(r.task)} left={r.unit} sub={`Guest at ${r.time} · ${r.who || 'No one yet'}`} right={<StateTag s={r.state} />} />)}
-          </Section>
-          <Section title="To assign" count={v.assign.length} empty="Every departure clean has someone.">
-            {v.assign.map(t => <Row key={t.id} onClick={() => open(t)} left={unitLabel(t)} sub={t.sameDay || (t.listingId && ex.arrivals[t.listingId] != null) ? 'Guest arrives today' : 'Departure clean'}
-              right={<span className="shrink-0 rounded-lg px-2.5 py-1 text-[12px] font-semibold text-white" style={{ background: NAVY }}>Assign</span>} />)}
-          </Section>
-          <Section title="Running late" count={v.late.length} empty="Nothing running late.">
-            {v.late.map(r => <Row key={r.id} onClick={() => open(r.task)} left={r.unit} sub={`${r.why} · ${r.who}`} right={<span className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ background: RED }} aria-label="now" />} />)}
-          </Section>
-          <Section title="Inspections due" count={v.insp.length} empty="No inspections left today.">
-            {v.insp.map(t => <Row key={t.id} onClick={() => open(t)} left={unitLabel(t)} sub={`${t.name} · ${who(t)}`} right={<StateTag s={t.started ? 'in progress' : 'not started'} />} />)}
-          </Section>
-          <Section title="Field issues" count={v.issues.length} empty="No maintenance issues on today's turns.">
+        <div className="min-w-0 flex-1 flex flex-col gap-3">
+          {v.work.length ? v.work.map(g => (
+            <section key={g.building} className="rounded-2xl border border-line bg-white p-4">
+              <h3 className="text-[13px] font-semibold text-ink">{g.building} <span className="ml-1 font-normal text-slate-500">{g.rows.filter(r => r.state !== 'done').length} open</span></h3>
+              <ul className="mt-1 divide-y divide-[#EEF0F4]">
+                {g.rows.map(r => <Row key={r.id} onClick={() => open(r.task)} left={r.unit}
+                  sub={<>{r.late ? <b style={{ color: NAVY }}>{r.late}</b> : r.what}{' · '}{r.who || <span style={{ color: r.state === 'done' ? SLATE : RED }}>No one yet</span>}</>}
+                  right={r.late ? <span className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ background: RED }} aria-label="now" /> : <StateTag s={r.state} />} />)}
+              </ul>
+            </section>)) : <p className="text-[13px] text-slate-500">No work on the board today.</p>}
+          {v.issues.length ? <Section title="Field issues" count={v.issues.length} empty="">
             {v.issues.map(i => <Row key={i.id} left={i.unit} sub={`${i.category} · open since ${i.since.slice(5).replace('-', '/')}`} />)}
-          </Section>
+          </Section> : null}
         </div>
 
         <aside className="flex w-full flex-col gap-3 lg:w-[300px] shrink-0">

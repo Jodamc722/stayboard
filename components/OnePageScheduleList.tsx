@@ -1,0 +1,174 @@
+'use client'
+// ROUND 3 SCHEDULE TAB (Jon, 2026-12-18 10:36 AM ET: "I'd rather do it in a list format ... cleaners on the right
+// column. Tasks at top need to be assigned, and then from there you can drag the tasks where you need them").
+// One day at a time. Left: To assign on top, then each cleaner's tasks. Right: the cleaners holding work that day
+// (plus anyone added), each a drop target. Drag a task onto a cleaner (or back onto To assign); it goes to Breezeway
+// through /api/one-page/move, the same guarded move as the week board (task guard, "check" asks first, Undo toast).
+// Tap a task for the edit sheet (assign on a phone). Desk only, behind market_dash_v2. Rules: lib/one-page-move-rules.
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Check, ChevronLeft, ChevronRight, GripVertical, Undo2, X } from 'lucide-react'
+import { guardSentence, weekRows, idsAfterDrop, addDays, isDepartureClean, MOVE_DAYS_AHEAD, type WeekCard, type WeekRow } from '@/lib/one-page-move-rules'
+import type { RosterPerson } from '@/lib/dispatch-rules'
+import { TaskSheet } from '@/components/TaskSheet'
+
+const NAVY = '#0A175F', SAND = '#F3EADB', SLATE = '#6D7480', RED = '#B42318'
+type Week = { ok: boolean; from: string; today: string; days: string[]; cards: WeekCard[]; error?: string }
+type Ask = { card: WeekCard; fromPerson: number | null; toPerson: number | null }
+type Undo = { taskId: string; date: string; assigneeIds: number[]; time?: string }
+type Toast = { text: string; error?: boolean; undo?: Undo; confirm?: Ask }
+
+const dayName = (ymd: string, today: string) => {
+  if (ymd === today) return 'Today'
+  if (ymd === addDays(today, 1)) return 'Tomorrow'
+  const d = new Date(ymd + 'T12:00:00Z')
+  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric', timeZone: 'UTC' })
+}
+const kindWord = (c: WeekCard) => isDepartureClean(c) ? 'Departure clean' : c.name
+
+export function OnePageScheduleList(p: { market: string }) {
+  const [day, setDay] = useState('')
+  const [week, setWeek] = useState<Week | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [toast, setToast] = useState<Toast | null>(null)
+  const [dragging, setDragging] = useState<WeekCard | null>(null)
+  const [over, setOver] = useState<string | null>(null)
+  const [sheet, setSheet] = useState<WeekCard | null>(null)
+  const [roster, setRoster] = useState<RosterPerson[]>([])
+  const [extra, setExtra] = useState<{ id: number; name: string }[]>([])
+  useEffect(() => { if (!toast || toast.error || toast.confirm) return; const h = setTimeout(() => setToast(null), 8000); return () => clearTimeout(h) }, [toast])
+
+  const load = useCallback((d: string) => {
+    fetch('/api/one-page/week?' + new URLSearchParams({ market: p.market, ...(d ? { from: d } : {}) }).toString(), { cache: 'no-store' })
+      .then(r => r.json()).then((j: Week) => { setWeek(j); if (j.ok && !d) setDay(j.from) })
+      .catch(() => setWeek({ ok: false, error: 'Could not load the day.' } as Week))
+  }, [p.market])
+  useEffect(() => { load(day) }, [load, day])
+  useEffect(() => { fetch('/api/breezeway/people', { cache: 'no-store' }).then(r => r.json()).then(j => setRoster(Array.isArray(j.people) ? j.people : [])).catch(() => {}) }, [])
+
+  const rows: WeekRow[] = useMemo(() => week?.ok && day ? weekRows(week.cards, [day], extra) : [], [week, day, extra])
+  const tray = rows[0], people = rows.slice(1)
+  const nameOf = (id: number) => roster.find(r => r.id === id)?.name || people.find(r => r.personId === id)?.person || ''
+
+  const send = async (a: Ask, confirm: boolean) => {
+    if (!week) return
+    const ids = idsAfterDrop(a.card.assigneeIds, a.fromPerson, a.toPerson)
+    const before = week
+    setWeek({ ...week, cards: week.cards.map(c => c.id === a.card.id ? { ...c, assigneeIds: ids, assignees: ids.map(nameOf) } : c) })
+    setBusy(a.card.id); setDragging(null); setToast(null)
+    try {
+      const r = await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: a.card.id, assigneeIds: ids, confirm }) })
+      const j = await r.json().catch(() => null)
+      if (r.status === 409 && j?.needsConfirm) { setWeek(before); setToast({ text: guardSentence(a.card.unit, dayName(a.card.date, week.today), String(j.reason || '')), confirm: a }); return }
+      if (!r.ok || !j?.ok) { setWeek(before); setToast({ text: `Could not assign ${a.card.unit}: ${j?.reason || j?.error || 'Breezeway did not answer'}`, error: true }); return }
+      setToast({ text: `${a.card.unit} → ${ids.length ? ids.map(nameOf).filter(Boolean).join(', ') : 'To assign'} · sent to Breezeway`, undo: j.undo })
+      load(day)
+    } catch (e: any) {
+      setWeek(before); setToast({ text: `Could not assign ${a.card.unit}: ${String(e?.message || e).slice(0, 140)}`, error: true })
+    } finally { setBusy(null) }
+  }
+  const undo = async (u: Undo) => {
+    setToast(null); setBusy(u.taskId)
+    try {
+      const r = await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...u, confirm: true }) })
+      const j = await r.json().catch(() => null)
+      setToast(r.ok && j?.ok ? { text: 'Undone' } : { text: 'Could not undo: ' + (j?.reason || j?.error || 'Breezeway did not answer'), error: true })
+      load(day)
+    } finally { setBusy(null) }
+  }
+  const dropOn = (personId: number | null, key: string) => ({
+    onDragOver: (e: React.DragEvent) => { e.preventDefault(); setOver(key) },
+    onDragLeave: () => setOver(o => (o === key ? null : o)),
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault(); setOver(null)
+      try {
+        const d = JSON.parse(e.dataTransfer.getData('application/json') || '{}')
+        const card = week?.cards.find(c => c.id === d.id); if (!card) return
+        const fromPerson = d.fromPerson ?? null
+        if (fromPerson === personId || (personId != null && card.assigneeIds.includes(personId))) return
+        send({ card, fromPerson, toPerson: personId }, false)
+      } catch { /* not ours */ }
+    },
+  })
+
+  if (!week) return <p className="text-[13px] text-slate-500">Loading the day…</p>
+  if (!week.ok) return <p className="text-[13px]" style={{ color: RED }}>{week.error || 'Could not load the day.'}</p>
+  const today = week.today
+  const addable = roster.filter(r => !people.some(x => x.personId === r.id))
+
+  const Card = ({ c, fromPerson, readOnly }: { c: WeekCard; fromPerson: number | null; readOnly?: boolean }) => {
+    const movable = !c.done && busy !== c.id && !readOnly
+    return (
+      <li draggable={movable} onDragEnd={() => setDragging(null)}
+        onDragStart={e => { setDragging(c); e.dataTransfer.setData('application/json', JSON.stringify({ id: c.id, fromPerson })); e.dataTransfer.effectAllowed = 'move' }}
+        onClick={() => setSheet(c)} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSheet(c) } }}
+        title={c.name}
+        className={'group flex items-center gap-2 rounded-lg px-2 py-2 hover:bg-[#FBF7F4] ' + (c.done ? 'opacity-50' : movable ? 'cursor-grab' : '') + (busy === c.id ? ' animate-pulse' : '')}>
+        {movable ? <GripVertical size={14} className="shrink-0 text-slate-300 group-hover:text-slate-500" aria-hidden /> : c.done ? <Check size={14} className="shrink-0" style={{ color: SLATE }} aria-label="Done" /> : <span className="w-[14px]" />}
+        <span className="min-w-0 flex-1">
+          <b className="block text-[13.5px] leading-tight break-words" style={{ color: NAVY }}>{c.unit}</b>
+          <span className="block truncate text-[12px]" style={{ color: SLATE }}>{kindWord(c)}{c.time ? ' · ' + c.time.slice(0, 5) : ''}</span>
+        </span>
+        {c.started ? <span className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: SAND, color: NAVY }}>In progress</span> : null}
+      </li>)
+  }
+
+  return (
+    <div className="relative">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="flex items-center rounded-lg border border-line bg-white">
+          <button aria-label="Day before" disabled={day <= today} onClick={() => setDay(addDays(day, -1))} className="h-8 px-2 text-slate-600 disabled:opacity-30"><ChevronLeft size={15} /></button>
+          <span className="min-w-[90px] px-1 text-center text-[13px] font-semibold text-ink">{dayName(day, today)}</span>
+          <button aria-label="Next day" disabled={day >= addDays(today, MOVE_DAYS_AHEAD - 6)} onClick={() => setDay(addDays(day, 1))} className="h-8 px-2 text-slate-600 disabled:opacity-30"><ChevronRight size={15} /></button>
+        </div>
+        {day !== today && <button onClick={() => setDay(today)} className="text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>Today</button>}
+        <span className="text-[12px]" style={{ color: SLATE }}>Drag a task onto a cleaner on the right, or tap it to edit.</span>
+      </div>
+
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+        <div className="min-w-0 flex-1 flex flex-col gap-3">
+          <section {...dropOn(null, 'tray')} className={'rounded-2xl border bg-white p-4 ' + (over === 'tray' ? 'border-[#0A175F]' : 'border-line')} style={over === 'tray' ? { background: SAND } : undefined}>
+            <h3 className="text-[13px] font-semibold text-ink">To assign <span className="ml-1 font-normal" style={{ color: tray?.count ? RED : SLATE }}>{tray?.count || 0}</span></h3>
+            {tray && tray.byDay[day].length ? <ul className="mt-1 divide-y divide-[#EEF0F4]">{tray.byDay[day].map(c => <Card key={c.id} c={c} fromPerson={null} />)}</ul>
+              : <p className="mt-1 text-[12.5px] text-slate-500">Everything on this day has someone.</p>}
+          </section>
+          {people.filter(r => r.count).map(r => (
+            <section key={r.key} {...(r.readOnly ? {} : dropOn(r.personId, 'l' + r.key))} className={'rounded-2xl border bg-white p-4 ' + (over === 'l' + r.key ? 'border-[#0A175F]' : 'border-line')}>
+              <h3 className="text-[13px] font-semibold text-ink">{r.person} <span className="ml-1 font-normal text-slate-500">{r.count} {r.count === 1 ? 'task' : 'tasks'}{r.readOnly ? ' · change in Breezeway' : ''}</span></h3>
+              <ul className="mt-1 divide-y divide-[#EEF0F4]">{r.byDay[day].map(c => <Card key={c.id + r.key} c={c} fromPerson={r.personId} readOnly={r.readOnly} />)}</ul>
+            </section>))}
+        </div>
+
+        <aside className="flex w-full flex-col gap-2 lg:sticky lg:top-3 lg:w-[280px] shrink-0" aria-label="Cleaners">
+          <h3 className="text-[13px] font-semibold text-ink">Cleaners</h3>
+          {people.filter(r => !r.readOnly).map(r => {
+            const open = r.byDay[day].filter(c => !c.done).length, deps = r.byDay[day].filter(isDepartureClean).length
+            return (
+              <div key={r.key} {...dropOn(r.personId, 'r' + r.key)}
+                className={'rounded-xl border px-3 py-2.5 transition-colors ' + (over === 'r' + r.key ? 'border-[#0A175F] text-white' : dragging ? 'border-dashed border-[#0A175F]/50 bg-white' : 'border-line bg-white')}
+                style={over === 'r' + r.key ? { background: NAVY } : undefined}>
+                <div className="text-[13.5px] font-semibold">{r.person}</div>
+                <div className={'text-[12px] ' + (over === 'r' + r.key ? 'text-white/80' : 'text-slate-500')}>{deps} {deps === 1 ? 'clean' : 'cleans'} · {open} open</div>
+              </div>)
+          })}
+          {addable.length > 0 && (
+            <select aria-label="Add a cleaner" value="" onChange={e => { const id = Number(e.target.value); const r = roster.find(x => x.id === id); if (r) setExtra(x => [...x, { id: r.id, name: r.name }]) }}
+              className="h-9 rounded-lg border border-line bg-white px-2 text-[12.5px] text-ink">
+              <option value="">+ Add a cleaner</option>
+              {addable.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </select>)}
+        </aside>
+      </div>
+
+      {sheet && <TaskSheet task={sheet} roster={roster} onShift={[]} today={today} onClose={() => setSheet(null)}
+        onSaved={(text, u) => { setSheet(null); setToast({ text, undo: u || undefined }); load(day) }} />}
+      {toast && (
+        <div role="status" className={'fixed bottom-4 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-[13px] shadow-lg ' + (toast.error ? 'bg-white border border-[#B42318]/40' : 'text-white')} style={toast.error ? { color: RED } : { background: NAVY }}>
+          <span>{toast.text}</span>
+          {toast.confirm && <button onClick={() => setToast(null)} className="rounded-md bg-white px-2 py-1 text-[12px] font-semibold" style={{ color: NAVY }}>Cancel</button>}
+          {toast.confirm && <button onClick={() => send(toast.confirm!, true)} className="rounded-md border border-white/60 px-2 py-1 text-[12px] font-semibold text-white">Assign anyway</button>}
+          {toast.undo && <button onClick={() => undo(toast.undo!)} className="flex items-center gap-1 font-semibold underline"><Undo2 size={13} />Undo</button>}
+          {!toast.confirm && <button aria-label="Close" onClick={() => setToast(null)} className="opacity-80"><X size={14} /></button>}
+        </div>)}
+    </div>
+  )
+}

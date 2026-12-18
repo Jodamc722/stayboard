@@ -4,9 +4,9 @@
 // A market desk's Today is the OPS view of the day (Jon 8:34 AM ET: "the today board you're showing is really the
 // customer service board"); the classic Today list (guest messages, claims, Eve) lives only under All markets for Jon
 // and CCS. The brief is a rail card, not a tab.
-export const OP_TABS = ['today', 'board', 'schedule', 'inspections', 'upkeep', 'inventory', 'newprops', 'team', 'openclose'] as const
+export const OP_TABS = ['today', 'dashboard', 'board', 'schedule', 'calendar', 'inspections', 'upkeep', 'inventory', 'newprops', 'team', 'openclose'] as const
 export type OpTab = typeof OP_TABS[number]
-export const OP_TAB_LABEL: Record<OpTab, string> = { today: 'Today', board: 'Day board', schedule: 'Schedule', inspections: 'Inspections', upkeep: 'Upkeep', inventory: 'Inventory', newprops: 'New properties', team: 'Team', openclose: 'Open / close' }
+export const OP_TAB_LABEL: Record<OpTab, string> = { today: 'Today', dashboard: 'Dashboard', board: 'Day board', schedule: 'Schedule', calendar: 'Calendar', inspections: 'Inspections', upkeep: 'Upkeep', inventory: 'Inventory', newprops: 'New properties', team: 'Team', openclose: 'Open / close' }
 /** The tabs a desk shows (same set everywhere; Today is the classic list on All, the ops view on a market). */
 export function tabsFor(_m: OpMarket): OpTab[] { return [...OP_TABS] }
 /** A tab the desk can't show (an old ?tab=brief link) falls back to Today. */
