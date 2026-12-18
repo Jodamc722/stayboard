@@ -35,8 +35,8 @@ export type CleanArgs =
   | { op: 'guesty_reservation_create'; listingId: string; checkIn: string; checkOut: string; guestId: string | null; guestFromCode: string | null; fareAccommodation: number; fareCleaning: number; source: string }
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
   | { op: 'bz_task_delete'; tasks: BzCloseItem[] }
-  | { op: 'bz_task_comment'; taskId: number; body: string }
-  | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null; allowRemove: boolean }
+  | { op: 'bz_task_comment'; taskId: number; body: string; authorId: number }
+  | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null; allowRemove: boolean; baths: { full: number; half: number } | null }
   | { op: 'onboard_record_create' } & OcArgs
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
@@ -685,7 +685,11 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       // open-page link (/join, /onboard, ...); Breezeway report pages can be public.
       if (o.walkCodes != null) return { ok: false, error: 'walkCodes is not supported: walk sheet links carry the owner code; send them through the desk' }
       const why = bzCommentRefusal(body)
-      return why ? { ok: false, error: why } : { ok: true, args: { op, taskId, body } }
+      if (why) return { ok: false, error: why }
+      // The crew app shows who posted it, so the author is named exactly (Vic, PR 499): a Breezeway person id, never a guess.
+      const authorId = Number(o.authorId ?? o.author_id)
+      if (!Number.isInteger(authorId) || authorId <= 0) return { ok: false, error: 'authorId must be the Breezeway person id the comment posts as (Breezeway needs an author)' }
+      return { ok: true, args: { op, taskId, body, authorId } }
     }
     case 'guesty_rooms_set': {
       // BEDS PER BEDROOM ON ONE LISTING (Jon 2026-12-18, Amrit 1101 "master looks like a king ... second bedroom has two
@@ -709,7 +713,14 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       let accommodates: number | null = null
       if (o.accommodates !== undefined && o.accommodates !== null) { const v = Number(o.accommodates); if (!Number.isInteger(v) || v < 1 || v > 30) return { ok: false, error: 'accommodates must be a whole number 1-30' }; accommodates = v }
       if (o.allowRemove !== undefined && typeof o.allowRemove !== 'boolean') return { ok: false, error: 'allowRemove must be true or false' }
-      return { ok: true, args: { op, listingId, bedrooms, accommodates, allowRemove: o.allowRemove === true } }
+      // Bathrooms are spaces too: Guesty does not take bathrooms on PUT /listings (12-18, Salato 603 read back 2 for 3.5).
+      let baths: { full: number; half: number } | null = null
+      if (o.bathrooms !== undefined && o.bathrooms !== null) {
+        const v = Number(o.bathrooms)
+        if (!Number.isFinite(v) || v < 0.5 || v > 10 || (v * 2) % 1 !== 0) return { ok: false, error: 'bathrooms must be 0.5-10 in halves (3.5 = 3 full + 1 half)' }
+        baths = { full: Math.floor(v), half: v % 1 ? 1 : 0 }
+      }
+      return { ok: true, args: { op, listingId, bedrooms, accommodates, allowRemove: o.allowRemove === true, baths } }
     }
     case 'guesty_listing_update': {
       const r = cleanLu(o)
@@ -1314,7 +1325,7 @@ export const GR_BED_TYPES = ['KING_BED', 'QUEEN_BED', 'DOUBLE_BED', 'SINGLE_BED'
 export type GrBedType = typeof GR_BED_TYPES[number]
 export type GrBeds = Partial<Record<GrBedType, number>>
 export type GrSpace = { _id: string; type: string; roomNumber?: number; name?: string; beds?: Record<string, number> }
-export type GrStep = { kind: 'edit'; spaceId: string; beds: Record<string, number> } | { kind: 'add'; name: string; beds: GrBeds } | { kind: 'remove'; spaceId: string; name: string; hasBeds: boolean }
+export type GrStep = { kind: 'edit'; spaceId: string; beds: Record<string, number> } | { kind: 'add'; name: string; beds: GrBeds } | { kind: 'remove'; spaceId: string; name: string; hasBeds: boolean } | { kind: 'addBath'; name: string; type: 'FULL_BATHROOM' | 'HALF_BATHROOM' }
 const bedsOf = (sp: GrSpace) => Object.fromEntries(Object.entries(sp.beds || {}).filter(([, n]) => Number(n) > 0).map(([t, n]) => [t, Number(n)]))
 const sameBeds = (a: Record<string, number>, b: Record<string, number>) => { const ka = Object.keys(a).sort(), kb = Object.keys(b).sort(); return ka.join() === kb.join() && ka.every(k => a[k] === b[k]) }
 export function grPlan(spaces: GrSpace[], want: GrBeds[]): GrStep[] {
@@ -1330,6 +1341,17 @@ export function grPlan(spaces: GrSpace[], want: GrBeds[]): GrStep[] {
     steps.push({ kind: 'edit', spaceId: sp._id, beds: body })
   })
   for (const sp of beds.slice(want.length)) steps.push({ kind: 'remove', spaceId: sp._id, name: sp.name || 'room ' + (sp.roomNumber ?? '?'), hasBeds: Object.keys(bedsOf(sp)).length > 0 })
+  return steps
+}
+/** Bathroom spaces to add or remove so the listing has `full` full and `half` half bathrooms (extras go last-first). */
+export function grBathPlan(spaces: GrSpace[], want: { full: number; half: number } | null): GrStep[] {
+  if (!want) return []
+  const steps: GrStep[] = []
+  for (const [type, n, label] of [['FULL_BATHROOM', want.full, 'Bathroom'], ['HALF_BATHROOM', want.half, 'Half bath']] as const) {
+    const have = spaces.filter(x => x && x.type === type).sort((a, b) => (a.roomNumber ?? 999) - (b.roomNumber ?? 999))
+    for (let i = have.length; i < n; i++) steps.push({ kind: 'addBath', name: label + ' ' + (i + 1), type })
+    for (const sp of have.slice(n)) steps.push({ kind: 'remove', spaceId: sp._id, name: sp.name || type, hasBeds: false })
+  }
   return steps
 }
 /** True when the listing's bedrooms (roomNumber order) hold exactly the wanted beds. */

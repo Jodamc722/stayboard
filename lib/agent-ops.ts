@@ -499,16 +499,19 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
   if (a.op === 'bz_task_comment') {
     // One plain-text comment on one Breezeway task (rules: bzCommentRefusal). The task is read live first; the comment
     // goes once (skipped when the same text is already on the task), and the admin log keeps task id and length only.
-    const { retrieveBreezewayTask, createBreezewayComment, listBreezewayComments } = await import('@/lib/breezeway')
+    const { retrieveBreezewayTask, createBreezewayComment, listBreezewayComments, breezewayPersonName } = await import('@/lib/breezeway')
+    // Breezeway answers 422 without an author (12-18). The author is the exact person id on the row, checked live.
+    const postingAs = await breezewayPersonName(a.authorId).catch(() => null)
+    if (!postingAs) return { status: 'refused', result: { error: 'no Breezeway person with authorId ' + a.authorId } }
     const t = await retrieveBreezewayTask(a.taskId)
     if (!t.ok) return { status: 'failed', result: { error: 'Breezeway task not found or not readable (HTTP ' + t.status + ')' } }
     const text = a.body
-    if (row.dry) return { status: 'done', result: { dry: true, taskId: a.taskId, chars: text.length } }
+    if (row.dry) return { status: 'done', result: { dry: true, taskId: a.taskId, chars: text.length, postingAs } }
     const prior = await listBreezewayComments(a.taskId).catch(() => ({ ok: false, comments: [] as { body: string }[] }))
     if (prior.comments.some(c => String(c.body || '').trim() === text)) return { status: 'done', result: { taskId: a.taskId, already: true } }
-    const r = await createBreezewayComment(a.taskId, text)
-    await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: 'agent-op-comment', target: String(a.taskId), detail: { via: by, chars: text.length, ok: r.ok } }).catch(() => {})
-    return r.ok && r.status >= 200 && r.status < 300 ? { status: 'done', result: { taskId: a.taskId, commented: true } } : { status: 'failed', result: { error: ('HTTP ' + r.status).slice(0, 40) } }
+    const r = await createBreezewayComment(a.taskId, text, a.authorId)
+    await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: 'agent-op-comment', target: String(a.taskId), detail: { via: by, chars: text.length, ok: r.ok, author: a.authorId } }).catch(() => {})
+    return r.ok && r.status >= 200 && r.status < 300 ? { status: 'done', result: { taskId: a.taskId, commented: true, postingAs } } : { status: 'failed', result: { error: ('HTTP ' + r.status).slice(0, 40), postingAs } }
   }
   if (a.op === 'bz_task_close') {
     // Close stale duplicates (Jon via Gus 12-14): finished, never deleted. Each one is re-read live first and skipped
@@ -585,13 +588,13 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
   if (a.op === 'guesty_rooms_set') {
     // Beds per bedroom (Jon 2026-12-18, Amrit 1101). Read live, plan, write, read back, then refresh the Lighthouse row.
     const { guestyGet, guestyWrite, mapListing } = await import('@/lib/guesty')
-    const { grPlan, grMatches } = await import('@/lib/agent-ops-rules')
+    const { grPlan, grMatches, grBathPlan } = await import('@/lib/agent-ops-rules')
     const l: any = await guestyGet('/listings/' + a.listingId)
     if (!l?._id) return { status: 'failed', result: { error: 'no such Guesty listing' } }
     if (l.active === false) return { status: 'refused', result: { error: 'listing is archived', nickname: l.nickname } }
     const spacesOf = (r: any): any[] => (Array.isArray(r?.spaces) ? r.spaces : Array.isArray(r?.data?.spaces) ? r.data.spaces : Array.isArray(r) ? r : [])
     const before = spacesOf(await guestyGet('/properties/spaces/unit-type/' + a.listingId))
-    const steps = grPlan(before, a.bedrooms)
+    const steps = [...grPlan(before, a.bedrooms), ...grBathPlan(before, a.baths)]
     const listPatch: Record<string, number> = {}
     if (a.accommodates != null && l.accommodates !== a.accommodates) listPatch.accommodates = a.accommodates
     if (l.bedrooms !== a.bedrooms.length) listPatch.bedrooms = a.bedrooms.length
@@ -606,6 +609,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     for (const st of steps) {
       try {
         if (st.kind === 'edit') await guestyWrite('/properties/spaces/space/' + st.spaceId + '/edit', { beds: st.beds }, 'POST')
+        else if (st.kind === 'addBath') await guestyWrite('/properties/spaces/unit-type/' + a.listingId + '/add', { type: st.type, name: st.name }, 'POST')
         else if (st.kind === 'add') await guestyWrite('/properties/spaces/unit-type/' + a.listingId + '/add', { type: 'BEDROOM', name: st.name, beds: st.beds }, 'POST')
         else await guestyWrite('/properties/spaces/space/' + st.spaceId + '/remove', undefined, 'POST')
       } catch (e: any) { errors.push(st.kind + ': ' + String(e?.message || e).slice(0, 120)) }
@@ -615,8 +619,8 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const now: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
     if (now?._id) await db.from('guesty_listings').upsert([mapListing(now)], { onConflict: 'id' })
     await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-rooms-set', target: a.listingId, detail: { steps: steps.length, listPatch, via: by } }).catch(() => {})
-    const ok = grMatches(after, a.bedrooms) && (a.accommodates == null || now?.accommodates === a.accommodates) && !errors.length
-    return { status: ok ? 'done' : 'unknown', result: { nickname: l.nickname, before: print(before), after: print(after), accommodates: now?.accommodates ?? null, bedrooms: now?.bedrooms ?? null, synced: !!now?._id, ...(errors.length ? { errors } : {}) } }
+    const ok = grMatches(after, a.bedrooms) && !grBathPlan(after, a.baths).length && (a.accommodates == null || now?.accommodates === a.accommodates) && !errors.length
+    return { status: ok ? 'done' : 'unknown', result: { nickname: l.nickname, before: print(before), after: print(after), accommodates: now?.accommodates ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null, synced: !!now?._id, ...(errors.length ? { errors } : {}) } }
   }
   if (a.op === 'guesty_listing_set') {
     const { guestyGet, guestyWrite, mapListing } = await import('@/lib/guesty')
