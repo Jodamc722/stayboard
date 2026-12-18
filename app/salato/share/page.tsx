@@ -7,8 +7,9 @@ type ViewData = { ok: boolean; fullName?: string | null; unit?: string | null; s
 
 const SEEN_KEY = 'salato_share_seen_v1'
 type TabKey = 'verify' | 'arrivals' | 'departures' | 'active' | 'past'
+function addDaysIso(iso: string, n: number) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 const TABS: { key: TabKey; label: string }[] = [
-  { key: 'verify', label: 'Verify' },
+  { key: 'verify', label: 'Needs verification' },
   { key: 'arrivals', label: 'Arrivals' },
   { key: 'departures', label: 'Departure cleans' },
   { key: 'active', label: 'In-house' },
@@ -86,7 +87,7 @@ export default function SalatoShare() {
       setPast(j)
     } catch (e: any) { setErr(String(e?.message || e)) } finally { setPastLoading(false) }
   }, [])
-  useEffect(() => { if (tab === 'past' && !past && !pastLoading) loadPast() }, [tab, past, pastLoading, loadPast])
+  useEffect(() => { if ((tab === 'past' || tab === 'verify') && !past && !pastLoading) loadPast() }, [tab, past, pastLoading, loadPast])
 
   // Send the guest their own link (text, email, AirDrop) — so a desk on a computer does not need a webcam.
   const [sentId, setSentId] = useState<string | null>(null)
@@ -125,9 +126,14 @@ export default function SalatoShare() {
   // "Verify" lists everyone a front desk checks in: upcoming arrivals + in-house guests.
   // Verify tab = everyone the desk checks in (upcoming arrivals + in-house), unverified first.
   // Everyone the desk might meet: arriving, in house, and leaving today (Jon, 2026-10-29: verify works any time).
-  const verifyRows = data ? uniqById(data.arrivals.concat(data.active, data.departures.filter(r => r.checkOut === data.today))) : []
+  const verifyAll = data ? uniqById(data.arrivals.concat(data.active, data.departures.filter(r => r.checkOut === data.today))) : []
+  // NEEDS VERIFICATION (Jon, 2026-12-18: "Needs verifications should show as a tab"): only the guests
+  // still to verify — arriving, in house, leaving today, and recent checkouts never verified, so the
+  // desk can follow up after the stay too. Verified guests stay on Arrivals / In-house / Past.
+  const recentPastUnverified = (past && data) ? past.past.filter(r => !r.verified && !r.canceled && !!r.verifyToken && r.checkOut >= addDaysIso(data.today, -30)) : []
+  const verifyRows = data ? uniqById(verifyAll.concat(recentPastUnverified)).filter(r => !r.verified) : []
   const pastRows = past ? (pastOnlyUnverified ? past.past.filter(r => !r.verified && !r.canceled) : past.past) : []
-  const rows = data ? (tab === 'verify' ? verifyRows.slice().sort((a, b) => (a.verified === b.verified ? 0 : a.verified ? 1 : -1)) : tab === 'past' ? pastRows : data[tab]) : []
+  const rows = data ? (tab === 'verify' ? verifyRows.slice().sort((a, b) => a.checkIn.localeCompare(b.checkIn)) : tab === 'past' ? pastRows : data[tab]) : []
   const dateOf = (r: Row) => (tab === 'departures' || tab === 'past') ? r.checkOut : r.checkIn
   const groups = tab === 'past' ? groupByDay(rows, dateOf).reverse() : groupByDay(rows, dateOf)
   // Everyone must be verified: an in-house guest who is not is already overdue.
@@ -269,7 +275,7 @@ export default function SalatoShare() {
         {tab === 'past' && pastLoading && !past && <div className='text-neutral-400 text-sm py-10 text-center'>Loading past guests…</div>}
         {loading && !data && <div className='text-neutral-400 text-sm py-10 text-center'>Loading…</div>}
         {err && <div className='text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3'>{err}</div>}
-        {data && rows.length === 0 && !loading && !(tab === 'past' && !past) && <div className='text-neutral-400 text-sm py-10 text-center'>Nothing here right now.</div>}
+        {data && rows.length === 0 && !loading && !(tab === 'past' && !past) && <div className='text-neutral-400 text-sm py-10 text-center'>{tab === 'verify' ? 'Everyone is verified.' : 'Nothing here right now.'}</div>}
 
         {/* Grouped under one heading per day, so the desk reads "who is arriving today" at a
             glance instead of re-reading the date on every card. */}

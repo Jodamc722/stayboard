@@ -2,8 +2,8 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
 
 type Row = { id?: string; unit: string; checkIn: string; checkOut: string; nights: number | null; bedrooms: number | null; doorCode: string | null; checkInTime: string | null; checkOutTime: string | null; guests: number | null; source: string | null; sameDayTurn: boolean; extended?: boolean; extendedTo?: string | null; cleanDay?: string | null; guestName: string | null; phone: string | null; confirmationCode: string | null; notes: string | null; resNotes?: string; customFields?: { label: string; value: string }[]; verified?: boolean; verifyToken?: string; verifiedAt?: string | null; idUrl?: string | null; selfieUrl?: string | null; signatureUrl?: string | null; emailedTo?: string[]; emailedCc?: string[]; emailError?: string | null }
-type Data = { ok: boolean; label?: string; today?: string; start?: string; end?: string; unitCount?: number; verifyEnabled?: boolean; isAppUser?: boolean; bannerImage?: string | null; bannerOverride?: string | null; bannerOptions?: { name: string; url: string }[]; lastSync?: string | null; arrivals: Row[]; departures: Row[]; active: Row[]; upcoming: Row[]; past?: Row[]; error?: string }
-type TabKey = 'arrivals' | 'departures' | 'active' | 'upcoming' | 'past' | 'rules'
+type Data = { ok: boolean; label?: string; today?: string; start?: string; end?: string; unitCount?: number; verifyEnabled?: boolean; isAppUser?: boolean; bannerImage?: string | null; bannerOverride?: string | null; bannerOptions?: { name: string; url: string }[]; lastSync?: string | null; arrivals: Row[]; departures: Row[]; active: Row[]; upcoming: Row[]; past?: Row[]; needsVerify?: Row[]; error?: string }
+type TabKey = 'needsVerify' | 'arrivals' | 'departures' | 'active' | 'upcoming' | 'past' | 'rules'
 
 // 'rules' is intentionally NOT a day tab — it opens from the header (Rules button), gated to
 // signed-in users or the rules password.
@@ -272,7 +272,7 @@ export default function VendorPage({ params }: { params: { v: string } }) {
 
         {tab !== 'rules' && (
         <div className="flex gap-1 mb-4 bg-white border border-neutral-200 rounded-xl p-1 shadow-sm print:hidden overflow-x-auto">
-          {TABS.map(t => { const n = ((data as any)[t.key] || []).length; return (
+          {(data.verifyEnabled ? [{ key: 'needsVerify' as TabKey, label: 'Needs verification' }].concat(TABS) : TABS).map(t => { const n = ((data as any)[t.key] || []).length; return (
             <button key={t.key} onClick={() => setTab(t.key)} className={'flex-1 whitespace-nowrap text-sm font-medium px-3 py-2 rounded-lg transition-colors ' + (tab === t.key ? 'bg-neutral-900 text-white' : 'text-neutral-500 hover:bg-neutral-100')}>{t.label}<span className={'ml-1.5 text-xs ' + (tab === t.key ? 'text-neutral-300' : 'text-neutral-400')}>{n}</span></button>
           )})}
         </div>
@@ -319,7 +319,7 @@ export default function VendorPage({ params }: { params: { v: string } }) {
             )}
           </div>
         ) : (<>
-        {rows.length === 0 && <div className="text-neutral-400 text-sm py-10 text-center">{tab === 'upcoming' ? 'No upcoming reservations in the next 30 days.' : tab === 'past' ? 'No checkouts in the last 30 days.' : 'Nothing here this week.'}</div>}
+        {rows.length === 0 && <div className="text-neutral-400 text-sm py-10 text-center">{tab === 'needsVerify' ? 'Everyone is verified.' : tab === 'upcoming' ? 'No upcoming reservations in the next 30 days.' : tab === 'past' ? 'No checkouts in the last 30 days.' : 'Nothing here this week.'}</div>}
 
         <div className="space-y-5">
           {dayKeys.map(day => (
@@ -327,7 +327,7 @@ export default function VendorPage({ params }: { params: { v: string } }) {
               <div className="flex items-baseline gap-2 mb-2 px-1">
                 <h2 className="text-sm font-bold text-neutral-900">{fmtDate(day)}</h2>
                 {relDay(day, data.today || '') && <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-neutral-900 text-white">{relDay(day, data.today || '')}</span>}
-                <span className="text-xs text-neutral-400">{byDay[day].length} {tab === 'departures' ? 'cleans' : (tab === 'arrivals' || tab === 'upcoming') ? 'arrivals' : tab === 'past' ? 'departed' : 'staying'}</span>
+                <span className="text-xs text-neutral-400">{byDay[day].length} {tab === 'needsVerify' ? 'to verify' : tab === 'departures' ? 'cleans' : (tab === 'arrivals' || tab === 'upcoming') ? 'arrivals' : tab === 'past' ? 'departed' : 'staying'}</span>
               </div>
               <div className="space-y-2">
                 {byDay[day].map((r, i) => {
@@ -344,7 +344,7 @@ export default function VendorPage({ params }: { params: { v: string } }) {
                             {tab === 'departures' && r.sameDayTurn && <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 border border-rose-200">Same-day turn</span>}
                             {r.extended && <span title="Guest extended - this unit is still occupied. Do not clean." className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500 text-white">Extended {'\u00b7'} do not clean</span>}
                             {(r.resNotes || r.notes) && <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">Note</span>}
-                            {data.verifyEnabled && (tab === 'arrivals' || tab === 'active' || tab === 'upcoming' || tab === 'departures' || tab === 'past') && (r.verified
+                            {data.verifyEnabled && (tab === 'needsVerify' || tab === 'arrivals' || tab === 'active' || tab === 'upcoming' || tab === 'departures' || tab === 'past') && (r.verified
                               ? <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 border border-emerald-200">Verified</span>
                               : ((tab === 'past' || tab === 'departures')
                                 ? <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-500 border border-neutral-200">Not verified</span>
@@ -354,7 +354,7 @@ export default function VendorPage({ params }: { params: { v: string } }) {
                         </div>
                         <div className="text-right shrink-0">
                           {time && <div className="text-sm font-medium text-emerald-700">{(tab === 'departures' || tab === 'past') ? 'out ' : 'in '}{fmtTime(time)}</div>}
-                          {(tab === 'active' || tab === 'upcoming') && <div className="text-xs text-neutral-400">out {fmtDate(r.checkOut)}</div>}
+                          {(tab === 'active' || tab === 'upcoming' || tab === 'needsVerify') && <div className="text-xs text-neutral-400">out {fmtDate(r.checkOut)}</div>}
                         </div>
                         <span className="text-neutral-300 text-xs">{open ? '▲' : '▼'}</span>
                       </button>
@@ -378,7 +378,7 @@ export default function VendorPage({ params }: { params: { v: string } }) {
                               </div>
                             </div>
                           )}
-                          {data.verifyEnabled && (tab === 'arrivals' || tab === 'active' || tab === 'upcoming' || tab === 'departures' || tab === 'past') && r.id && (
+                          {data.verifyEnabled && (tab === 'needsVerify' || tab === 'arrivals' || tab === 'active' || tab === 'upcoming' || tab === 'departures' || tab === 'past') && r.id && (
                             <div className="col-span-2 mt-1 print:hidden">
                               <div className="text-xs uppercase tracking-wide text-neutral-400 mb-1">ID verification</div>
                               {r.verified ? (
