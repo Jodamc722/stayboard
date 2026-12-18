@@ -13,11 +13,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { getMailchimp, setMailchimp, publicMailchimp, probe, syncContacts, dcFromKey } from '@/lib/mailchimp'
+import { AUTO_SYNC_WINDOW_DAYS, pickAutoSync, ymdMinus } from '@/lib/mailchimp-guard'
 import { loadContacts } from '@/lib/contacts-load'
 import type { Contact } from '@/lib/guest-contacts'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 120
+// 300, not 120 (2026-12-18): the first push to a fresh audience reads two years of stays and the whole
+// audience before it writes, and timed out at 120s, which the browser saw as a non-JSON error page.
+export const maxDuration = 300
 
 const str = (v: any) => typeof v === 'string' ? v : (v == null ? '' : String(v))
 
@@ -86,8 +89,17 @@ export async function POST(req: NextRequest) {
     if (op === 'sync') {
       const conn = await getMailchimp()
       if (!conn) return NextResponse.json({ ok: false, error: 'Connect Mailchimp first.' }, { status: 400 })
-      const { contacts } = await loadContacts()
+      const { contacts, today } = await loadContacts()
       const seg = str(body.seg)
+      // 'ota-recent' is exactly what the daily push sends (OTA guests, last 60 days), for "send it now".
+      if (seg === 'ota-recent') {
+        const picked = pickAutoSync(contacts, ymdMinus(today, AUTO_SYNC_WINDOW_DAYS))
+        const result = await syncContacts(conn, picked, { dryRun: body.dryRun === true })
+        if (body.dryRun !== true) {
+          await setMailchimp({ ...conn, lastSyncAt: new Date().toISOString(), lastSyncCount: result.created + result.updated }, actor)
+        }
+        return NextResponse.json({ ok: true, result, mailchimp: publicMailchimp(await getMailchimp()) })
+      }
       const pick = (c: Contact) =>
         seg === 'direct' ? c.everDirect
         : seg === 'repeat' ? c.stays >= 2

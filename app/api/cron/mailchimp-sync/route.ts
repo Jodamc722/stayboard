@@ -13,7 +13,7 @@ import { AUTO_SYNC_WINDOW_DAYS, pickAutoSync, ymdMinus } from '@/lib/mailchimp-g
 import { loadContacts } from '@/lib/contacts-load'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 120
+export const maxDuration = 300
 
 async function run(req: NextRequest) {
   const gate = await requireCron(req)

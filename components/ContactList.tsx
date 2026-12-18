@@ -332,8 +332,16 @@ function MailchimpPanel({ mc, setMc, seg, onClose }: { mc: Mc | null; setMc: (m:
       const r = await fetch('/api/integrations/mailchimp', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       })
-      const j = await r.json()
-      if (!r.ok || !j.ok) throw new Error(j?.message || j?.error || 'That did not work.')
+      // A timeout or crash comes back as Vercel's plain-text page ("An error occurred..."), not JSON.
+      // Say what happened instead of showing a JSON parse error.
+      const text = await r.text()
+      let j: any = null
+      try { j = JSON.parse(text) } catch {
+        throw new Error(r.status === 504 || /timed? ?out|FUNCTION_INVOCATION_TIMEOUT/i.test(text)
+          ? 'Mailchimp took too long to answer and the push stopped part-way. Nothing is duplicated: press it again to finish.'
+          : 'The server answered with an error (' + r.status + '). Try again, and tell Claude if it repeats.')
+      }
+      if (!r.ok || !j?.ok) throw new Error(j?.message || j?.error || 'That did not work.')
       setBusy('')
       return j
     } catch (e: any) { setErr(String(e?.message || e)); setBusy(''); return null }
@@ -455,6 +463,20 @@ function MailchimpPanel({ mc, setMc, seg, onClose }: { mc: Mc | null; setMc: (m:
               <p className="text-[12px] text-ink leading-relaxed mt-2.5" title="Wrong list? Disconnect above and reconnect to pick another.">
                 Destination: <b>{mc.audienceName}</b>
               </p>
+              {/* SEND WHAT THE DAILY PUSH SENDS, NOW (2026-12-18). The plain Push below sends the whole current
+                  filter, which on "Everyone" is every guest of two years, direct bookers included. Into
+                  "OTA Guests" that is the wrong list, and it is also what timed out. This button is the
+                  same pick as the morning run: OTA guests who checked in during the last 60 days. */}
+              <div className="mt-2">
+                <button disabled={!!busy}
+                  onClick={async () => { setArmed(false); const j = await call({ op: 'sync', seg: 'ota-recent' }, 'ota'); if (j) { setResult(j.result); setDry(false); setMc(j.mailchimp); setMsg('Sent recent OTA guests to ' + mc.audienceName + '.') } }}
+                  className="h-9 px-4 rounded-xl bg-emerald-700 text-white text-[12.5px] font-bold disabled:bg-line disabled:text-faint inline-flex items-center gap-1.5">
+                  {busy === 'ota' ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+                  Send recent OTA guests now (last 60 days)
+                </button>
+                <p className="text-[11.5px] text-muted mt-1">The same guests the daily push sends each morning. Can take a minute or two the first time.</p>
+              </div>
+              <p className="text-[11.5px] text-muted mt-3">Or push the current filter ({SEGS.find(x => x.key === seg)?.label || 'Everyone'}):</p>
               <div className="flex gap-2 flex-wrap mt-2">
                 <button disabled={!!busy}
                   onClick={async () => { setArmed(false); const j = await call({ op: 'sync', seg, dryRun: true }, 'dry'); if (j) { setResult(j.result); setDry(true); setMsg('Checked the audience — nothing was sent.') } }}
