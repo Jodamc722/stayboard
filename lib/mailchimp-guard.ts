@@ -20,3 +20,26 @@ export function markAudiences<T extends { name: string }>(list: T[]): (T & { blo
   return list.map(a => ({ ...a, blocked: guestAudienceProblem(a.name) }))
     .sort((a, b) => Number(!!a.blocked) - Number(!!b.blocked))
 }
+
+// ── THE DAILY OTA PUSH (Eric, 2026-12-18) ───────────────────────────────────────────────────────
+// The OTA guest emails in Mailchimp start the push to get OTA guests to book direct next time, so
+// the "OTA Guests" audience has to fill on its own, not when someone remembers to press Push.
+// Once a day, guests whose latest booking came through an OTA and who checked in inside the window
+// go up. The window is rolling, not "since the last run", so a missed day or a broken key heals on
+// the next good run. Mailchimp keys members by email, so a guest seen yesterday is an update, not a
+// second contact, and a journey that triggers on "joined the audience" fires once per guest.
+// Every other gate (relays, channel rules, unhappy guests, opt-outs, owners' audiences) still
+// applies inside syncContacts.
+export const AUTO_SYNC_WINDOW_DAYS = 60
+
+/** YYYY-MM-DD, `days` before `todayYmd`. */
+export function ymdMinus(todayYmd: string, days: number): string {
+  const d = new Date(todayYmd + 'T12:00:00Z')
+  d.setUTCDate(d.getUTCDate() - days)
+  return d.toISOString().slice(0, 10)
+}
+
+/** The contacts the daily push sends: latest booking via an OTA, checked in on or after `sinceYmd`. */
+export function pickAutoSync<T extends { family: string; lastStay: string }>(contacts: T[], sinceYmd: string): T[] {
+  return contacts.filter(c => c.family === 'ota' && !!c.lastStay && c.lastStay >= sinceYmd)
+}
