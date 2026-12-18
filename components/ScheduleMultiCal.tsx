@@ -414,7 +414,7 @@ export function ScheduleMultiCal({ only, onView, embedded, pick, lockMarket }: {
                                     style={{ left: L + 2, width: R - L - 4 }}
                                     title={b.label + ' · ' + short(b.from) + ' → ' + short(plus(b.to, 1)) + (b.note ? '\n✎ ' + b.note : '')}
                                     onClick={e => { e.stopPropagation(); openDrawer({ type: 'block', b }); setSel(null) }}>
-                                    {R - L > 70 ? <><span className="tag">{b.kind === 'owner' ? 'Owner' : 'Blocked'}</span> {b.label}{b.note ? <span className="bn">✎{showNotes ? ' ' + lastLine(b.note) : ''}</span> : null}</> : null}
+                                    {R - L > 70 ? <><span className="tag">{b.kind === 'owner' ? 'Owner' : 'Blocked'}</span> {lockMarket && b.kind === 'owner' && /^owner/i.test(b.label.trim()) ? '· ' + (Math.round((Date.parse(b.to) - Date.parse(b.from)) / 86400000) + 1) + 'n' : b.label}{b.note ? <span className="bn">✎{showNotes ? ' ' + lastLine(b.note) : ''}</span> : null}</> : null}
                                   </div>
                                 )
                               })}
@@ -556,6 +556,8 @@ const DESK_CSS = `
 .mc-desk .mc-band, .mc-desk .mc-band .u { background:#F3EADB; }
 .mc-desk .mc-band .u b { color:#0A175F; font-size:14px; font-weight:600; letter-spacing:0; text-transform:none; }
 .mc-desk .mc-band .u span { color:#6D7480; }
+.mc-desk .mc-band .u { width:auto; min-width:var(--unitw); }
+.mc-desk .mc-band .u b { overflow:visible; text-overflow:clip; }
 .mc-desk .mc-row.occ, .mc-desk .mc-row.occ .u { background:#fff; }
 .mc-desk .mc-row.occ .u span { text-transform:none; letter-spacing:0; font-size:12px; color:#6D7480; }
 .mc-desk .mc-row.occ .d span { color:#0A175F; font-size:13px; font-weight:600; }
