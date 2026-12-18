@@ -58,7 +58,7 @@ export function OnePageSchedule(p: { market: string }) {
       if (!r.ok || !j?.ok) { setWeek(before); setToast({ text: `Could not move ${a.card.unit}: ${j?.reason || j?.error || 'Breezeway did not answer'}`, error: true }); return }
       const who = ids.length ? ids.map(nameOf).filter(Boolean).join(', ') : 'To assign'
       const when = a.toDate !== a.card.date ? ' · ' + dayLabel(a.toDate).wd + ' ' + dayLabel(a.toDate).md : ''
-      setToast({ text: `${a.card.unit} → ${who}${when} · sent to Breezeway`, undo: j.undo })
+      setToast({ text: `${a.card.unit} → ${who}${when} · staged, Push to send`, undo: j.undo })
       load(from)
     } catch (e: any) {
       setWeek(before); setToast({ text: `Could not move ${a.card.unit}: ${String(e?.message || e).slice(0, 140)}`, error: true })

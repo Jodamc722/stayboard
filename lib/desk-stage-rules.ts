@@ -1,0 +1,96 @@
+// OPS DESK RETHINK, PIECE 2 (Jon 12-18 20:42Z: "I don't know if any of the pushes actually took place"): ONE save model.
+// Every desk change (drag to a person, a day or a time; bulk assign) is STAGED first, the same way the Scheduler
+// stages a cleaner pick, and only reaches Breezeway when someone presses Push. The desk shows "N changes not pushed"
+// and "Last push <time> by <name>". Pure, so tests run it (lib/__tests__/desk-stage.test.mjs).
+//
+// Stored in app_settings `desk_staged` = { [taskId]: StagedEntry } (capped) and `desk_push_log` = PushLogEntry[]
+// (newest first, capped). `before` is what Breezeway said when the task was first staged; `patch` is only what
+// differs from it, so dragging a task back to where it was un-stages it.
+
+export const DESK_STAGED_KEY = 'desk_staged'
+export const DESK_PUSH_LOG_KEY = 'desk_push_log'
+export const DESK_STAGED_CAP = 400
+export const DESK_PUSH_LOG_CAP = 100
+export const DESK_PUSH_MAX = 60
+
+export type StagePatch = { scheduled_date?: string; assignments?: number[]; scheduled_time?: string }
+export type StageState = { date: string; ids: number[]; time: string }
+export type StagedEntry = {
+  taskId: string; listingId: string | null; name: string; kind: string; market: string
+  before: StageState; after: StageState; names: string[]; by: string; at: string
+}
+export type PushLogEntry = { at: string; by: string; market: string; tried: number; pushed: number; failed: number }
+
+const sameSet = (a: number[], b: number[]) => a.length === b.length && a.every(x => b.includes(x))
+const YMD = /^\d{4}-\d{2}-\d{2}$/
+
+/** Read the stored map back, dropping anything malformed. */
+export function readStaged(v: unknown): Record<string, StagedEntry> {
+  const out: Record<string, StagedEntry> = {}
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out
+  for (const [k, e] of Object.entries(v as Record<string, any>)) {
+    if (!/^\d{1,15}$/.test(k) || !e || typeof e !== 'object') continue
+    const st = (s: any): StageState | null => s && YMD.test(String(s.date)) ? { date: String(s.date), ids: Array.isArray(s.ids) ? s.ids.map(Number).filter((n: number) => Number.isFinite(n) && n > 0) : [], time: String(s.time || '') } : null
+    const before = st(e.before), after = st(e.after)
+    if (!before || !after) continue
+    out[k] = { taskId: k, listingId: e.listingId ? String(e.listingId) : null, name: String(e.name || ''), kind: String(e.kind || ''), market: String(e.market || ''),
+      before, after, names: Array.isArray(e.names) ? e.names.map(String).slice(0, 3) : [], by: String(e.by || ''), at: String(e.at || '') }
+  }
+  return out
+}
+
+/** The task as the desk should show it: Breezeway's state with any staged change on top. */
+export function currentOf(mirror: StageState, staged: StagedEntry | undefined): StageState {
+  return staged ? { ...staged.after } : { ...mirror }
+}
+
+/** The Breezeway patch a staged entry stands for (only what differs from `before`). */
+export function patchOf(e: Pick<StagedEntry, 'before' | 'after'>): StagePatch {
+  const p: StagePatch = {}
+  if (e.after.date !== e.before.date) p.scheduled_date = e.after.date
+  if (!sameSet(e.after.ids, e.before.ids)) p.assignments = e.after.ids
+  if (e.after.time !== e.before.time && e.after.time) p.scheduled_time = e.after.time + ':00'
+  return p
+}
+
+/** Stage a change. `mirror` = what Breezeway says now (only used the first time a task is staged). A change that puts
+ *  the task back where Breezeway has it removes the entry. The map is capped (oldest dropped). */
+export function stageChange(store: Record<string, StagedEntry>, x: { taskId: string; listingId: string | null; name: string; kind: string; market: string; mirror: StageState; after: StageState; names: string[]; by: string; at: string }, cap = DESK_STAGED_CAP): { store: Record<string, StagedEntry>; staged: boolean } {
+  const out = { ...store }
+  const prev = out[x.taskId]
+  const before = prev ? prev.before : x.mirror
+  delete out[x.taskId]
+  const entry: StagedEntry = { taskId: x.taskId, listingId: x.listingId, name: x.name, kind: x.kind, market: x.market, before, after: x.after, names: x.names.slice(0, 3), by: x.by, at: x.at }
+  if (!Object.keys(patchOf(entry)).length) return { store: out, staged: false }
+  const keys = Object.keys(out).sort((a, b) => out[a].at.localeCompare(out[b].at))
+  for (const k of keys.slice(0, Math.max(0, keys.length - cap + 1))) delete out[k]
+  out[x.taskId] = entry
+  return { store: out, staged: true }
+}
+
+/** The entries a Push takes: one market (or All), optionally only some tasks, oldest first, at most DESK_PUSH_MAX. */
+export function pushBatch(store: Record<string, StagedEntry>, market: string, taskIds?: string[] | null): StagedEntry[] {
+  const want = taskIds && taskIds.length ? new Set(taskIds) : null
+  return Object.values(store)
+    .filter(e => (market === 'All' || e.market === market || (market === 'NorthAll' && (e.market === 'Broward' || e.market === 'North'))) && (!want || want.has(e.taskId)))
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .slice(0, DESK_PUSH_MAX)
+}
+
+/** Add one push to the log (newest first, capped). */
+export function logPush(log: unknown, e: PushLogEntry, cap = DESK_PUSH_LOG_CAP): PushLogEntry[] {
+  const cur = Array.isArray(log) ? log.filter(x => x && typeof x === 'object' && typeof x.at === 'string') as PushLogEntry[] : []
+  return [e, ...cur].slice(0, cap)
+}
+
+/** The stamp under the Push button: "Last push 3:12 PM by Ana · 14 of 15 in Breezeway". */
+export function lastPushLine(log: PushLogEntry[], market: string, nowYmd: string): string {
+  const e = log.find(x => market === 'All' || x.market === market || x.market === 'All')
+  if (!e) return 'No desk push yet'
+  const d = new Date(e.at)
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })
+  const when = day === nowYmd ? time : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' }) + ' ' + time
+  const who = e.by.split('@')[0].split(/[._\s]/)[0] || 'someone'
+  return `Last push ${when} by ${who[0].toUpperCase() + who.slice(1)} · ${e.pushed} of ${e.tried} in Breezeway`
+}

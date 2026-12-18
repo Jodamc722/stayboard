@@ -156,7 +156,7 @@ export const estMinOf = (t: DispatchTask): number => (t.kind === 'departures' ? 
 
 export const DISPATCH_ES: Record<string, string> = {
   'To assign': 'Por asignar', 'Drop here to unassign': 'Suelta aquí para quitar la asignación', 'Move here': 'Mover aquí', 'Cancel': 'Cancelar',
-  'Undo': 'Deshacer', 'sent to Breezeway': 'enviado a Breezeway', 'Could not move': 'No se pudo mover', 'Unassign': 'Quitar asignación',
+  'Undo': 'Deshacer', 'sent to Breezeway': 'enviado a Breezeway', 'staged, Push to send': 'pendiente, toca Enviar', 'Could not move': 'No se pudo mover', 'Unassign': 'Quitar asignación',
   'Take it off this person?': '¿Quitarla de esta persona?', 'Yes, unassign': 'Sí, quitar', 'Cleans done': 'Limpiezas hechas',
   'Same-day not started': 'Mismo día sin empezar', 'Team load': 'Carga del equipo', 'Arrivals': 'Llegadas', 'Nothing to assign': 'Nada por asignar',
   'Tap a card, then "Move here" on a person.': 'Toca una tarjeta y luego "Mover aquí" en una persona.', 'Drag a card onto a person to assign it, or tap it to edit.': 'Arrastra una tarjeta a una persona para asignarla, o tócala para editarla.', 'on shift': 'en turno', 'VIP': 'VIP',

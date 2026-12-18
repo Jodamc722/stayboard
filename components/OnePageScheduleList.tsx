@@ -10,10 +10,11 @@ import { Check, ChevronLeft, ChevronRight, GripVertical, Undo2, X } from 'lucide
 import { guardSentence, weekRows, idsAfterDrop, addDays, isDepartureClean, MOVE_DAYS_AHEAD, type WeekCard, type WeekRow } from '@/lib/one-page-move-rules'
 import type { RosterPerson } from '@/lib/dispatch-rules'
 import { TaskSheet } from '@/components/TaskSheet'
+import { DeskPushBar } from '@/components/DeskPushBar'
 import { clock, minsOf } from '@/lib/one-page-today-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB', SLATE = '#6D7480', RED = '#B42318'
-type Week = { ok: boolean; from: string; today: string; days: string[]; cards: WeekCard[]; error?: string }
+type Week = { ok: boolean; from: string; today: string; days: string[]; cards: WeekCard[]; pending?: number; lastPush?: string; error?: string }
 type Ask = { card: WeekCard; fromPerson: number | null; toPerson: number | null }
 type Undo = { taskId: string; date: string; assigneeIds: number[]; time?: string }
 type Toast = { text: string; error?: boolean; undo?: Undo; confirm?: Ask }
@@ -60,8 +61,8 @@ export function OnePageScheduleList(p: { market: string }) {
       const r = await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: a.card.id, assigneeIds: ids, confirm }) })
       const j = await r.json().catch(() => null)
       if (r.status === 409 && j?.needsConfirm) { setWeek(before); setToast({ text: guardSentence(a.card.unit, dayName(a.card.date, week.today), String(j.reason || '')), confirm: a }); return }
-      if (!r.ok || !j?.ok) { setWeek(before); setToast({ text: `Could not assign ${a.card.unit}: ${j?.reason || j?.error || 'Breezeway did not answer'}`, error: true }); return }
-      setToast({ text: `${a.card.unit} → ${ids.length ? ids.map(nameOf).filter(Boolean).join(', ') : 'To assign'} · sent to Breezeway`, undo: j.undo })
+      if (!r.ok || !j?.ok) { setWeek(before); setToast({ text: `Could not assign ${a.card.unit}: ${j?.reason || j?.error || 'it did not save'}`, error: true }); return }
+      setToast({ text: j.staged === false ? `${a.card.unit} is back as Breezeway has it` : `${a.card.unit} → ${ids.length ? ids.map(nameOf).filter(Boolean).join(', ') : 'To assign'} · staged, Push to send`, undo: j.undo })
       load(day)
     } catch (e: any) {
       setWeek(before); setToast({ text: `Could not assign ${a.card.unit}: ${String(e?.message || e).slice(0, 140)}`, error: true })
@@ -72,7 +73,7 @@ export function OnePageScheduleList(p: { market: string }) {
     try {
       const r = await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...u, confirm: true }) })
       const j = await r.json().catch(() => null)
-      setToast(r.ok && j?.ok ? { text: 'Undone' } : { text: 'Could not undo: ' + (j?.reason || j?.error || 'Breezeway did not answer'), error: true })
+      setToast(r.ok && j?.ok ? { text: 'Undone' } : { text: 'Could not undo: ' + (j?.reason || j?.error || 'it did not save'), error: true })
       load(day)
     } finally { setBusy(null) }
   }
@@ -109,6 +110,7 @@ export function OnePageScheduleList(p: { market: string }) {
           <b className="block text-[13.5px] leading-tight break-words" style={{ color: NAVY }}>{c.unit}</b>
           <span className="block truncate text-[12px]" style={{ color: SLATE }}>{kindWord(c)}{c.time ? ' · ' + clock(minsOf(c.time)) : ''}</span>
         </span>
+        {c.staged ? <span className="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold" style={{ borderColor: NAVY, color: NAVY, background: SAND }} title="Not pushed to Breezeway yet">Staged</span> : null}
         {c.started ? <span className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white" style={{ background: NAVY }}>In progress</span> : null}
       </li>)
   }
@@ -122,8 +124,9 @@ export function OnePageScheduleList(p: { market: string }) {
           <button aria-label="Next day" disabled={day >= addDays(today, MOVE_DAYS_AHEAD - 6)} onClick={() => setDay(addDays(day, 1))} className="h-8 px-2 text-slate-600 disabled:opacity-30"><ChevronRight size={15} /></button>
         </div>
         {day !== today && <button onClick={() => setDay(today)} className="text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>Today</button>}
-        <span className="text-[12px]" style={{ color: SLATE }}>Drag a task onto a cleaner on the right, or tap it to edit.</span>
+        <span className="text-[12px]" style={{ color: SLATE }}>Drag a task onto a cleaner on the right, or tap it to edit. Changes are staged until you push.</span>
       </div>
+      <div className="mb-3"><DeskPushBar market={p.market} pending={week.pending || 0} lastPush={week.lastPush} onPushed={text => { setToast({ text }); load(day) }} /></div>
 
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         <div className="min-w-0 flex-1 flex flex-col gap-3">
