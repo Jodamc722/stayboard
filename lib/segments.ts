@@ -240,3 +240,76 @@ export const KNOWN_BUILDINGS: { label: string; market: Market; lux: boolean; ven
 
 /** A Guesty listing kept for testing or as a placeholder: its nickname starts with "!" (Lighthouse revamp PR 0, 2026-12-10). */
 export const isTestListing = (nickname: unknown): boolean => /^\s*!/.test(String(nickname ?? ''))
+
+// ── OPS DESK DISPLAY LABELS (Mia live-data review 12-18, Pillar: Absolute clarity) ─────────────────────
+// Staff should see "Elser 4506", not the Guesty nickname, and "Guest issue: AC is leaking", not the raw Breezeway
+// title. Display only: ids, guards and pushes keep the raw strings.
+
+const SIZE = /^(\d+\s*(br|bd|ba|bed|beds|bath)s?|studio|stu|suite|loft|full|king|queen|penthouse|ph|apt|unit|luxury|spacious|cozy|modern|the|and|&|-|·|:)$/i
+const COMMON = /^(building|property|exterior|common|lobby)$/i
+
+/** The unit part alone: "4506", "405", "1418/2", "4", "Mango House". "Common areas" for building-wide homes. */
+export function unitOnly(unit?: string | null, building?: string | null): string {
+  const label = unitLabel(unit, building)
+  const disp = buildingDisplay(building, unit) || ''
+  let rest = disp && label.toLowerCase().startsWith(disp.toLowerCase()) ? label.slice(disp.length) : label
+  rest = rest.replace(/^[\s·:\-|]+/, '').replace(/\((full|do not assign)\)/ig, '').replace(/do not assign/ig, '').trim()
+  if (!rest) return disp ? 'Common areas' : label
+  const parts = rest.split('|').map(s => s.trim()).filter(Boolean)
+  for (const p of parts) {
+    const num = p.split(/[\s,]+/).find(w => /^\d+[A-Za-z]?(\/\d+)?$/.test(w) && !/^\d+\s*(br|bd|ba)$/i.test(w))
+    if (num) return num
+  }
+  const words = (parts[0] || rest).split(/[\s,]+/).filter(w => w && !SIZE.test(w) && !/^\d+(br|bd|ba)$/i.test(w))
+  if (!words.length || words.every(w => COMMON.test(w))) return 'Common areas'
+  return words.slice(0, 3).join(' ')
+}
+/** Building as people read it: "Pompano 906", "17 West", "Miami Rd 2023"; else the raw building. */
+export function deskBuilding(building?: string | null, unit?: string | null): string {
+  return buildingDisplay(building, unit) || String(building || unit || 'Other').trim() || 'Other'
+}
+/** Short unit with its building first: "Elser 4506", "17 West 405", "Pompano 906 · 4", "Oasis Mango House". */
+export function deskUnit(unit?: string | null, building?: string | null): string {
+  const b = buildingDisplay(building, unit)
+  const u = unitOnly(unit, building)
+  if (!b) return u
+  if (u === 'Common areas') return b + ' common areas'
+  return b + (/\d$/.test(b) && /^\d/.test(u) ? ' · ' : ' ') + u
+}
+
+const PREFIX: [RegExp, string][] = [
+  [/^guest\s*reported\s*\/?\s*glitch\s*[-:]?\s*/i, 'Guest issue: '],
+  [/^the guest has reported that\s*/i, 'Guest issue: '],
+  [/^guest\s*requested\s*[-:]\s*/i, 'Guest request: '],
+  [/^field\s*reported\s*priority\s*[\/\-:]\s*/i, 'Field issue: '],
+  [/^preventative maintenance task\s*[\/\-:]\s*/i, 'PM: '],
+]
+/** Clean a Breezeway task title for a row. Drops a trailing "— <same unit>", picks English in "ES || EN", cuts at a word. */
+export function deskTitle(name?: string | null, unit?: string | null, building?: string | null, max = 60): string {
+  let s = String(name || '').replace(/⚠.*$/, '').replace(/\s+/g, ' ').trim()
+  if (s.includes('||')) s = s.split('||').map(x => x.trim()).filter(Boolean).pop() || s
+  s = s.replace(/\s+HK$/i, '')
+  if (/^departure clean( checklist)?$/i.test(s)) return 'Departure clean'
+  if (/^arrival inspection$/i.test(s)) return 'Arrival inspection'
+  let pre = ''
+  for (const [re, w] of PREFIX) if (re.test(s)) { pre = w; s = s.replace(re, ''); break }
+  // "A/C filter change — Capri 111 - Studio": drop the unit repeated after a dash.
+  const b = (buildingDisplay(building, unit) || '').toLowerCase()
+  const u = unitOnly(unit, building).toLowerCase()
+  s = s.replace(/\s+[—–]\s+(.+)$/, (m, tail: string) => { const t = tail.toLowerCase(); return (b && t.includes(b.split(' ')[0])) || (u && /\d/.test(u) && t.includes(u)) ? '' : m })
+  s = s.replace(/^[\s\-/:]+/, '').trim()
+  if (pre) s = s.charAt(0).toUpperCase() + s.slice(1)
+  let out = pre + s
+  if (out.length > max) { const cut = out.slice(0, max); const sp = cut.lastIndexOf(' '); out = (sp > max * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s,;:\-—]+$/, '') + '…' }
+  return out || 'Task'
+}
+/** "yessica" -> "Yessica", "mary ann" -> "Mary Ann". Leaves "McKay" alone. */
+export const personName = (n?: string | null) => String(n || '').trim().split(/\s+/).map(w => w ? w.charAt(0).toUpperCase() + w.slice(1) : w).join(' ')
+/** Guest-reported or door/lock maintenance: belongs in Needs you (Mia 12-18). */
+export function urgentIssue(kind: string, name?: string | null, state?: string): string {
+  if (kind !== 'maintenance' || state === 'done') return ''
+  const s = String(name || '')
+  if (/\b(door|lock|locking|locked out)\b/i.test(s)) return 'Door or lock'
+  if (state === 'not started' && /guest\s*reported|glitch|guest has reported|^guest issue:/i.test(s)) return 'Guest issue · not started'
+  return ''
+}

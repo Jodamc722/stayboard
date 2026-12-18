@@ -6,6 +6,7 @@
 // Assign to (one person, the ticked units' open departure cleans, or every open task), Move date, Add task (the bulk
 // bar with those units ticked: presets, guard, Undo). Assign and Move go through /api/one-page/move one task at a time,
 // so each is guarded and STAGED like every other desk edit (Push sends). Rules: lib/one-page-byprop-rules.
+import { deskUnit, deskTitle, personName } from '@/lib/segments'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react'
 import { addDays, guardSentence, isDepartureClean, type WeekCard } from '@/lib/one-page-move-rules'
@@ -95,16 +96,16 @@ export function OnePageByProperty(p: { market: string }) {
       {actionable(r) ? <input type="checkbox" className="mt-1 h-4 w-4 accent-[#0A175F]" checked={!!tick[r.id]} onChange={e => setTick(t => ({ ...t, [r.id]: e.target.checked }))} aria-label={'Select ' + r.unit} /> : <span className="w-4 shrink-0" />}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className="text-[13.5px] font-semibold" style={{ color: NAVY }}>{r.unit}</span>
+          <span className="text-[13.5px] font-semibold" style={{ color: NAVY }}>{deskUnit(r.unit, r.building)}</span>
           {arrivalWord(r) ? <span className="text-[11.5px]" style={{ color: r.arriving && r.state === 'departure' ? NAVY : SLATE, fontWeight: r.arriving && r.state === 'departure' ? 600 : 400 }}>{arrivalWord(r)}</span> : null}
         </div>
         {r.tasks.length ? <ul className="mt-0.5 space-y-0.5">
           {r.tasks.map(c => (
             <li key={c.id} className={'flex flex-wrap items-baseline gap-x-2 text-[12.5px] ' + (c.done ? 'opacity-50' : '')}>
-              <span className="text-slate-700">{isDepartureClean(c) ? 'Departure clean' : c.name}</span>
+              <span className="text-slate-700">{isDepartureClean(c) ? 'Departure clean' : deskTitle(c.name, c.unit, r.building)}</span>
               {c.time ? <span style={{ color: SLATE }}>{clock(minsOf(c.time))}</span> : null}
               {c.done ? <span style={{ color: SLATE }}>done</span>
-                : c.assignees.length ? <span className="font-medium" style={{ color: NAVY }}>{c.assignees.join(' + ')}</span>
+                : c.assignees.length ? <span className="font-medium" style={{ color: NAVY }}>{c.assignees.map(personName).join(' + ')}</span>
                 : <span className="font-semibold" style={{ color: day === week.today ? RED : SLATE }}>No one</span>}
               {c.staged ? <span className="rounded px-1 text-[10.5px] font-semibold" style={{ background: SAND, color: NAVY }}>Staged</span> : null}
             </li>))}
@@ -158,7 +159,7 @@ export function OnePageByProperty(p: { market: string }) {
             {panel === 'assign' ? <>
               <select value={who} onChange={e => setWho(e.target.value)} className="rounded-md px-2 py-1 text-[12.5px] text-slate-800" aria-label="Assign to">
                 <option value="">Choose a person</option>
-                {roster.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+                {roster.map(r => <option key={r.id} value={r.id}>{personName(r.name)}</option>)}
               </select>
               <button onClick={assign} disabled={busy || !who || !targets.length} className="rounded-md bg-white px-2.5 py-1 text-[12.5px] font-semibold disabled:opacity-50" style={{ color: NAVY }}>{busy ? 'Staging…' : 'Assign ' + targets.length + (who ? ' to ' + nameOf(Number(who)).split(' ')[0] : '')}</button>
             </> : panel === 'move' ? <>

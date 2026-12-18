@@ -5,6 +5,7 @@
 // (plus anyone added), each a drop target. Drag a task onto a cleaner (or back onto To assign); it goes to Breezeway
 // through /api/one-page/move, the same guarded move as the week board (task guard, "check" asks first, Undo toast).
 // Tap a task for the edit sheet (assign on a phone). Desk only, behind market_dash_v2. Rules: lib/one-page-move-rules.
+import { deskUnit, deskTitle, personName } from '@/lib/segments'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, GripVertical, Undo2, X } from 'lucide-react'
 import { guardSentence, weekRows, idsAfterDrop, addDays, isDepartureClean, MOVE_DAYS_AHEAD, type WeekCard, type WeekRow } from '@/lib/one-page-move-rules'
@@ -26,7 +27,7 @@ const dayName = (ymd: string, today: string) => {
   const d = new Date(ymd + 'T12:00:00Z')
   return d.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric', timeZone: 'UTC' })
 }
-const kindWord = (c: WeekCard) => isDepartureClean(c) ? 'Departure clean' : c.name
+const kindWord = (c: WeekCard) => isDepartureClean(c) ? 'Departure clean' : deskTitle(c.name, c.unit, null)
 
 export function OnePageScheduleList(p: { market: string }) {
   const [day, setDay] = useState('')
@@ -55,7 +56,7 @@ export function OnePageScheduleList(p: { market: string }) {
 
   const rows: WeekRow[] = useMemo(() => week?.ok && day ? weekRows(filterTypes(week.cards, types), [day], extra) : [], [week, day, extra, types])
   const tray = rows[0], people = rows.slice(1)
-  const nameOf = (id: number) => roster.find(r => r.id === id)?.name || people.find(r => r.personId === id)?.person || ''
+  const nameOf = (id: number) => personName(roster.find(r => r.id === id)?.name || people.find(r => r.personId === id)?.person || '')
 
   const send = async (a: Ask, confirm: boolean) => {
     if (!week) return
@@ -135,7 +136,7 @@ export function OnePageScheduleList(p: { market: string }) {
         {pickable && !c.done ? <input type="checkbox" className="h-4 w-4 shrink-0 accent-[#0A175F]" checked={!!pick[c.id]} onClick={e => e.stopPropagation()} onChange={e => setPick(x => ({ ...x, [c.id]: e.target.checked }))} aria-label={'Select ' + c.unit} /> : null}
         {movable ? <GripVertical size={14} className="shrink-0 text-slate-300 group-hover:text-slate-500" aria-hidden /> : c.done ? <Check size={14} className="shrink-0" style={{ color: SLATE }} aria-label="Done" /> : <span className="w-[14px]" />}
         <span className="min-w-0 flex-1">
-          <b className="block text-[13.5px] leading-tight break-words" style={{ color: NAVY }}>{c.unit}</b>
+          <b className="block text-[13.5px] leading-tight break-words" style={{ color: NAVY }}>{deskUnit(c.unit, null)}</b>
           <span className="block truncate text-[12px]" style={{ color: SLATE }}>{kindWord(c)}{c.time ? ' · ' + clock(minsOf(c.time)) : ''}{pickable && !c.done ? <> · <b style={{ color: c.date === today ? RED : SLATE }}>No one</b></> : null}</span>
         </span>
         {c.staged ? <span className="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold" style={{ borderColor: NAVY, color: NAVY, background: SAND }} title="Not pushed to Breezeway yet">Staged</span> : null}
@@ -170,8 +171,8 @@ export function OnePageScheduleList(p: { market: string }) {
                 <span className="text-[12px]" style={{ color: SLATE }}>{Object.values(pick).filter(Boolean).length} picked</span>
                 <select aria-label="Assign picked to" value={bulkWho} onChange={e => setBulkWho(e.target.value)} className="h-8 rounded-lg border border-line bg-white px-2 text-[12.5px] text-ink">
                   <option value="">Choose a person</option>
-                  <optgroup label="Working today">{people.filter(r => r.personId != null && !r.readOnly).map(r => <option key={r.key} value={r.personId!}>{r.person}</option>)}</optgroup>
-                  <optgroup label="Others">{addable.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</optgroup>
+                  <optgroup label="Working today">{people.filter(r => r.personId != null && !r.readOnly).map(r => <option key={r.key} value={r.personId!}>{personName(r.person)}</option>)}</optgroup>
+                  <optgroup label="Others">{addable.map(r => <option key={r.id} value={r.id}>{personName(r.name)}</option>)}</optgroup>
                 </select>
                 <button disabled={!bulkWho || busy === 'bulk'} onClick={() => bulkAssign()} className="h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white disabled:opacity-50" style={{ background: NAVY }}>{busy === 'bulk' ? 'Staging…' : 'Assign'}</button>
                 <button aria-label="Clear picks" onClick={() => setPick({})} className="text-slate-500"><X size={14} /></button>
@@ -182,7 +183,7 @@ export function OnePageScheduleList(p: { market: string }) {
           </section>
           {people.filter(r => r.count || extra.some(x => x.id === r.personId)).map(r => (
             <section key={r.key} {...(r.readOnly ? {} : dropOn(r.personId, 'l' + r.key))} className={'rounded-2xl border bg-white p-4 ' + (over === 'l' + r.key ? 'border-[#0A175F]' : 'border-line')}>
-              <h3 className="text-[13px] font-semibold text-ink">{r.person} <span className="ml-1 font-normal text-slate-500">{((n: number) => n + (n === 1 ? ' clean' : ' cleans'))(r.byDay[day].filter(isDepartureClean).length)} · {r.byDay[day].filter(c => !c.done).length} open{r.readOnly ? ' · change in Breezeway' : dragging ? ' · drop here' : ''}</span></h3>
+              <h3 className="text-[13px] font-semibold text-ink">{personName(r.person)} <span className="ml-1 font-normal text-slate-500">{((n: number) => n + (n === 1 ? ' clean' : ' cleans'))(r.byDay[day].filter(isDepartureClean).length)} · {r.byDay[day].filter(c => !c.done).length} open{r.readOnly ? ' · change in Breezeway' : dragging ? ' · drop here' : ''}</span></h3>
               <ul className="mt-1 divide-y divide-[#EEF0F4]">{r.byDay[day].map(c => <Card key={c.id + r.key} c={c} fromPerson={r.personId} readOnly={r.readOnly} />)}</ul>
             </section>))}
           {/* Mia 12-18: no separate cleaners rail; each lane header is the drop target. Add someone with no work yet here. */}
@@ -190,7 +191,7 @@ export function OnePageScheduleList(p: { market: string }) {
             <select aria-label="Add a cleaner" value="" onChange={e => { const id = Number(e.target.value); const r = roster.find(x => x.id === id); if (r) setExtra(x => [...x, { id: r.id, name: r.name }]) }}
               className="h-9 self-start rounded-lg border border-line bg-white px-2 text-[12.5px] text-ink">
               <option value="">+ Add a cleaner</option>
-              {addable.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+              {addable.map(r => <option key={r.id} value={r.id}>{personName(r.name)}</option>)}
             </select>)}
         </div>
 
