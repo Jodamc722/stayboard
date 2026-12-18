@@ -2,7 +2,7 @@
 // One Haiku call per Spanish brief; no key, over budget, an error or a bad reply → the English stays.
 import { anthropicMessages, textOf } from '@/lib/anthropic-call'
 import { modelPairFor } from '@/lib/ai-models'
-import { parseTranslations, sameShape, TRANSLATE_SYSTEM } from '@/lib/brief-free-text-rules'
+import { parseTranslations, safeTranslation, TRANSLATE_SYSTEM } from '@/lib/brief-free-text-rules'
 
 const TASK = 'brief-translate'
 
@@ -21,6 +21,6 @@ export async function translateFreeText(list: string[]): Promise<(string | null)
     if (!r.ok) return null
     const out = parseTranslations(textOf(r.data), items.length)
     if (!out) return null
-    return list.map((s, i) => (i < out.length && out[i] && sameShape(s, out[i]) ? out[i] : null))
+    return list.map((s, i) => (i < out.length ? safeTranslation(s, out[i]) : null))
   } catch { return null }
 }

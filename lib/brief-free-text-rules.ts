@@ -52,6 +52,27 @@ export function sameShape(src: string, out: string): boolean {
   return tags(src) === tags(out) && nums(src) === nums(out)
 }
 
+/** Plain text back to escaped HTML (the five characters esc() handles). */
+const escText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+const unescText = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&')
+const count = (s: string, ch: string) => s.split(ch).length - 1
+
+/**
+ * The translation as it may go into the HTML, or null (Vic, PR 487: the output is put in raw and some sources are
+ * guest-written). A source with no tag is plain escaped text: the output is decoded and escaped again, so nothing in it
+ * can become markup. A source with tags must keep the same tags, the same numbers and the same count of '<', '>' and '&'.
+ */
+export function safeTranslation(src: string, out: string): string | null {
+  const o = String(out ?? '')
+  if (!o.trim()) return null
+  if (!src.includes('<')) {
+    const plain = escText(unescText(o))
+    return sameShape(src, plain) ? plain : null
+  }
+  if (count(o, '<') !== count(src, '<') || count(o, '>') !== count(src, '>') || count(o, '&') !== count(src, '&')) return null
+  return sameShape(src, o) ? o : null
+}
+
 /** Spanish short days for the brief: "sáb, 19 dic" and "19 dic". */
 export function esDay(ymd: string, weekday = true): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd || ''))
