@@ -195,9 +195,9 @@ export function commissionBase(m: any): number | null {
 /** A listing's usual rate from its recent bookings: the most common commission / base, if clear. Pass-through
  *  units (Stay keeps the rent, about 1.0) count too; anything above 1.1 is junk. */
 export function usualRate(samples: { commission: any; base: any }[]): number | null {
-  // `samples` come NEWEST FIRST. The most common rate wins when it is clear (60% of 3 or more); otherwise, if the
-  // three newest agree, that rate (an owner's new rate shows there first: on 604 upcoming bookings this filled 10
-  // more, all exact).
+  // `samples` come NEWEST FIRST. If the three newest agree, that is the rate (an owner's new rate shows there first);
+  // otherwise the most common rate when it is clear (60% of 3 or more). Checked on 604 upcoming bookings using only
+  // bookings made before each one: 548 exact this way, 540 with the majority first.
   const counts = new Map<number, number>()
   const order: number[] = []
   for (const x of samples) {
@@ -210,10 +210,27 @@ export function usualRate(samples: { commission: any; base: any }[]): number | n
   }
   const n = order.length
   if (n < 3) return null
+  if (order[0] === order[1] && order[1] === order[2]) return order[0]
   let best = 0, bestN = 0
   counts.forEach((k, r) => { if (k > bestN) { best = r; bestN = k } })
-  if (bestN / n >= 0.6) return best
-  return order[0] === order[1] && order[1] === order[2] ? order[0] : null
+  return bestN / n >= 0.6 ? best : null
+}
+/** The owner's rate for a unit with none of its own: only when every sibling unit with a clear rate agrees, and
+ *  never a pass-through-like rate (0.5 or more). */
+export function ownerRateOf(siblingRates: (number | null)[]): number | null {
+  const clear = siblingRates.filter((r): r is number => r !== null && Number.isFinite(r))
+  if (!clear.length) return null
+  if (!clear.every(r => r === clear[0])) return null
+  return clear[0] < 0.5 ? clear[0] : null
+}
+/** Commission sources a unit's own rate may be learned from: real figures only, never a guess (owner rate,
+ *  formula) or anything held over from one. */
+export function rateSampleOk(src: any, heldFrom: any): boolean {
+  if (src === null || src === undefined || src === '') return true      // a row the old feed wrote
+  const s = String(src)
+  if (s === 'ledger' || s === 'rate') return true
+  if (s === 'held') return ['ledger', 'rate', 'legacy'].includes(String(heldFrom || 'legacy'))
+  return false
 }
 export const HOLDABLE_COMMISSION = new Set(['ledger', 'rate', 'owner-rate', 'legacy'])
 /** Is a statement total believable for this booking? Never above 1.1x the base (pass-through is ~1.0),
@@ -227,18 +244,18 @@ function ledgerBelievable(ledger: number, base: number | null, rate: number | nu
 /**
  * Stay's PM commission for one booking. Order: the owner statement (if believable); what we held before
  * when the price has not moved and that figure came from the statements, a rate or the old feed; the
- * listing's usual rate on today's base; the owner's usual rate across their units (13 of 18 exact where the
- * unit had none); what we held before; Guesty's formula.
+ * listing's usual rate on today's base; what we held before; the owner's rate when all their other units agree;
+ * Guesty's formula.
  */
 export function pmCommission(m: any, f: CommissionFacts | null | undefined, formula: number | null): { value: number | null; source: string } {
   const base = commissionBase(m)
-  if (f && isNum(f.ledger) && ledgerBelievable(Number(f.ledger), base, isNum(f.rate) ? f.rate : f.ownerRate)) return { value: r2(Number(f.ledger)), source: 'ledger' }
+  if (f && isNum(f.ledger) && ledgerBelievable(Number(f.ledger), base, f.rate)) return { value: r2(Number(f.ledger)), source: 'ledger' }
   const prior = f?.prior && isNum(f.prior.commission) ? Number(f.prior.commission) : null
   const priorFrom = String(f?.prior?.from || 'legacy')
   if (prior !== null && base !== null && isNum(f?.prior?.base) && Math.abs(Number(f!.prior!.base) - base) < 0.015 && HOLDABLE_COMMISSION.has(priorFrom)) return { value: prior, source: 'held' }
   if (f && isNum(f.rate) && base !== null) return { value: base > 0 ? r2(Number(f.rate) * base) : 0, source: 'rate' }
-  if (f && isNum(f.ownerRate) && base !== null) return { value: base > 0 ? r2(Number(f.ownerRate) * base) : 0, source: 'owner-rate' }
   if (prior !== null) return { value: prior, source: 'held-stale' }
+  if (f && isNum(f.ownerRate) && base !== null) return { value: base > 0 ? r2(Number(f.ownerRate) * base) : 0, source: 'owner-rate' }
   return { value: formula, source: formula === null ? 'none' : 'formula' }
 }
 /** Where a stored row's commission first came from, for the next run's hold rule. */
@@ -694,7 +711,8 @@ export function rehearsalAggregates(pairs: RehearsalPair[], today: string): {
     if (carried) cf.notSent++
     else {
       cf.sent++
-      const key = (x: any) => JSON.stringify((Array.isArray(x) ? x : []).map((f: any) => [String(f?.fieldId ?? f?._id ?? ''), f?.value ?? null]).sort())
+      const fid = (f: any) => { const v = f?.fieldId ?? f?._id ?? ''; return String(v && typeof v === 'object' ? (v._id ?? v.id ?? '') : v) }
+      const key = (x: any) => JSON.stringify((Array.isArray(x) ? x : []).map((f: any) => [fid(f), f?.value ?? null]).sort())
       if (key(a?.customFields) === key(b?.customFields)) cf.same++; else cf.different++
     }
   }

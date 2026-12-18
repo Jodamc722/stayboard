@@ -49,8 +49,11 @@ export async function GET(req: NextRequest) {
   if (sp.get('rehearsal') === 'run') {
     // Owner only: the whole nightly rehearsal now (reads Guesty, about 3 calls per 100 bookings; writes only its summary).
     if (!isSuperadmin(gate.access.email)) return NextResponse.json({ error: 'Only the owner can run the rehearsal.' }, { status: 403 })
+    // Only while the old feed still writes our rows: with sync 'on' there is nothing independent to compare with.
+    if (readSwitches(await getSettingFresh<any>(V3_SWITCHES_KEY, null)).sync !== 'shadow') return NextResponse.json({ error: 'The rehearsal only runs while guesty_v3.sync is shadow.' }, { status: 409 })
     const { rehearsalV3 } = await import('@/lib/guesty-v3')
-    try { return NextResponse.json({ ok: true, rehearsal: await rehearsalV3({ budgetMs: 100_000 }) }) }
+    // 60 s of this route's 120: one slow Guesty call can take 40 s, and a killed run saves nothing.
+    try { return NextResponse.json({ ok: true, rehearsal: await rehearsalV3({ budgetMs: 60_000 }) }) }
     catch (e: any) { return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 502 }) }
   }
   const [sw, shadow, rehearsal] = await Promise.all([getSettingFresh<any>(V3_SWITCHES_KEY, null), getSettingFresh<any>(V3_SHADOW_KEY, null), getSettingFresh<any>(V3_REHEARSAL_KEY, null)])
