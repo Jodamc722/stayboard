@@ -165,13 +165,17 @@ export function workByBuilding(tasks: CcTask[], extra: TodayExtra, nowMin: numbe
 export type NeedRow = { id: string; unit: string; why: string; row: WorkRow | null; mins: number; late: boolean }
 /** Mia 12-18: also a same-day job held only by people who are off shift ("Jorge is off shift"), and an open field
  *  issue on a unit with a guest arriving today ("Open issue · guest 4 PM"). */
-export function needsYou(groups: WorkGroup[], opts: { onShift?: Record<string, unknown> | null; issues?: TodayExtra['issues']; arrivals?: Record<string, string> } = {}): NeedRow[] {
+/** Mia live review 12-18: opts.urgent(row) names a reason a job always needs a lead (a guest-reported issue not started,
+ *  a door or lock). Those rows sort right after the late ones. */
+export function needsYou(groups: WorkGroup[], opts: { onShift?: Record<string, unknown> | null; issues?: TodayExtra['issues']; arrivals?: Record<string, string>; urgent?: (r: WorkRow) => string } = {}): NeedRow[] {
   const out: NeedRow[] = []
   const shift = opts.onShift || null
   for (const g of groups) for (const r of g.rows) {
     if (r.state === 'done') continue
     const base = { id: r.id, unit: r.unit, row: r, mins: r.mins }
+    const urgent = opts.urgent ? opts.urgent(r) : ''
     if (r.late) out.push({ ...base, why: r.late, late: true })
+    else if (urgent) out.push({ ...base, why: urgent + (r.who ? '' : ' · no one'), late: true })
     else if (!r.who) out.push({ ...base, why: 'No one' + (r.when ? ' · by ' + r.when : ''), late: false })
     else if (shift && r.task.assignees.length && r.task.assignees.every(p => !shift[p])) out.push({ ...base, why: r.task.assignees.map(p => p.split(/\s+/)[0]).join(' + ') + (r.task.assignees.length > 1 ? ' are' : ' is') + ' off shift', late: false })
   }
