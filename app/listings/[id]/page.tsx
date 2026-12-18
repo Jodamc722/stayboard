@@ -464,7 +464,8 @@ export default async function ListingDetailPage({ params }: { params: { id: stri
             // cover shot is the single highest-impact photo decision on a listing; it belongs where
             // somebody is already looking at the photos. Organiser first — that is the bulk work.
             <div className="space-y-3">
-              <PhotoOrderPanel listingId={listing.id} pictures={Array.isArray(raw.pictures) && raw.pictures.length ? raw.pictures : pictures} />
+              <PhotoOrderPanel listingId={listing.id} pictures={Array.isArray(raw.pictures) && raw.pictures.length ? raw.pictures : pictures}
+                quality={Object.fromEntries(Object.entries((raw._photoIndex && typeof raw._photoIndex === 'object') ? raw._photoIndex : {}).filter(([, v]: [string, any]) => typeof v?.quality === 'number').map(([k, v]: [string, any]) => [k, v.quality]))} />
               <PhotoOrganizer listingId={listing.id} name={name} />
               <HeroCollage listingId={listing.id} name={name} city={listing.address_city || ''} building={buildingName} pictures={Array.isArray(raw.pictures) && raw.pictures.length ? raw.pictures : pictures} amenities={amenities} />
             </div>

@@ -57,7 +57,9 @@ export const WEEKLY_EXEMPT: ReadonlySet<string> = new Set(['eve-review', 'qualit
 // daily, monthly and hourly caps apply to it.
 // 'ad-script' (2026-11-12): writing an Ad Studio script is also someone pressing a button and waiting.
 // 'adx-*' (2026-11-20): the rebuilt Ad Studio's three steps, each a person pressing a button and waiting.
-export const INTERACTIVE: ReadonlySet<string> = new Set(['eve', 'eve-fast', 'eve-vision', 'eve-investigate', 'listing-copy', 'review-reply', 'reports', 'guidebook', 'project-plan', 'expectations', 'guest-reply', 'translate', 'memory-recall', 'ad-image', 'ad-script', 'adx-concept', 'adx-copy', 'adx-compose', 'adx-mia', 'adx-chat'])
+// 'photo-ai' (2026-12-18): Pro enhance on a listing photo (OpenAI image edit, app/api/photo-enhance/ai). A person presses
+// it and waits; its dollars land in the same ledger and caps.
+export const INTERACTIVE: ReadonlySet<string> = new Set(['eve', 'eve-fast', 'eve-vision', 'eve-investigate', 'listing-copy', 'review-reply', 'reports', 'guidebook', 'project-plan', 'expectations', 'guest-reply', 'translate', 'memory-recall', 'ad-image', 'ad-script', 'adx-concept', 'adx-copy', 'adx-compose', 'adx-mia', 'adx-chat', 'photo-ai'])
 
 /** A person's task key → the key its scheduled caller bills under. Each twin runs on its parent's model (lib/ai-models `inherit`). */
 export const AUTO_TWIN: Readonly<Record<string, string>> = { 'guest-reply': 'guest-reply-auto', 'eve-investigate': 'eve-investigate-auto', expectations: 'expectations-auto' }
