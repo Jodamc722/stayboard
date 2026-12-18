@@ -338,6 +338,7 @@ export function luPlan(a: LuArgs, live: LuLive): { ok: true; text: Partial<Recor
     if (v === undefined) continue
     const cap = f === 'title' ? LU_MAX_TITLE : f === 'houseRules' ? LU_MAX_RULES : LU_MAX_SECTION
     if (v.length > cap) return { ok: false, error: `${f} would be over ${cap} characters` }
+    if (f === 'houseRules' && /\d{4,}/.test(v)) return { ok: false, error: 'houseRules would hold a run of 4+ digits; set the whole text instead' }
     if (v.trim() === now(f).trim()) { delete text[f]; continue }
     changes.push({ field: f, before: now(f), after: v })
   }
