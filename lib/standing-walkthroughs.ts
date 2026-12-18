@@ -45,7 +45,7 @@ export const TARGETS: Target[] = [
   { key: 'pelican', label: 'Pelican', unitRe: /^pelican\b/i },
 ]
 // Who completes it. Breezeway names are matched on the first word.
-const ANY_MARKET = [/^gehron\b/i /* Ronnie */, /^roberto\b/i, /^jon\b|^jonathan\b/i]
+const ANY_MARKET = [/^gehron\b/i /* Ronnie */, /^jon\b|^jonathan\b/i]
 const BY_MARKET: Record<string, RegExp[]> = { Miami: [/^yoslenis\b/i, /^ernesto\b/i], Broward: [/^guillermo\b/i, /^oscar\b/i] }
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
