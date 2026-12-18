@@ -28,8 +28,7 @@ export const dynamic = 'force-dynamic'
 
 export default async function OpsPlanPage({ searchParams }: { searchParams?: Record<string, string | string[] | undefined> }) {
   // THE ONE-PAGE OPS DESK (Jon, 2026-12-17), behind market_dash_v2 or ?v2=1. Flag off: the classic board, unchanged.
-  // While the flag is off, ?v2=1 is the OWNER's preview only (12-18: the desk names the market heads, whose roles are not
-  // announced yet); anyone else asking for it gets the classic board.
+  // While the flag is off, ?v2=1 is an owner-only preview; everyone else gets the classic board.
   const flagOn = mergeDashV2(await getSettingFresh<unknown>(DASH_V2_KEY, null).catch(() => null)).on
   const a = await getAccess()
   const v2 = flagOn || (searchParams?.v2 === '1' && isSuperadmin(a.email))
