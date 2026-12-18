@@ -37,12 +37,12 @@ export async function GET(req: NextRequest) {
       getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null),
       getSetting<any>(DASH_V2_KEY, null).catch(() => null),
       getSetting<any>(MARKET_HEADS_KEY, null).catch(() => null),
-      // Heads see per-cleaner ACTUALS only once Jon switches this on (Vic 509: the 12-13 rule keeps them Jon/admin-only).
-      getSetting<any>('desk_heads_kpi', false).catch(() => false),
+      // Heads see per-cleaner ACTUALS only when this row is {"on":true} (getSetting reads JSON objects only). Jon said yes 12-18 22:08Z (Vic 509: the 12-13 rule keeps them Jon/admin-only).
+      getSetting<any>('desk_heads_kpi', null).catch(() => null),
     ])
     const scope = SCOPE[market]
     // RETHINK (Jon 12-18 20:42Z): a market head sees the KPI hours of the markets they run (All stays owner/admin).
-    const kpiOk = kpiVisible(isSuperadmin(str(g.access.email)) || g.access.role === 'admin', mergeDashV2(dashCfg)) || (headsKpi === true && headSeesKpi(str(g.access.email), cleanHeads(headsRaw), scope))
+    const kpiOk = kpiVisible(isSuperadmin(str(g.access.email)) || g.access.role === 'admin', mergeDashV2(dashCfg)) || (headsKpi?.on === true && headSeesKpi(str(g.access.email), cleanHeads(headsRaw), scope))
     const mine = new Map(units.filter(u => !scope || scope.includes(u.market)).map(u => [u.listingId, u]))
     const rates = resolveCleanRates(rateCfg)
     const kpiOf = (lid: string): number | null => {
