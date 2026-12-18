@@ -135,8 +135,8 @@ export function OnePageScheduleList(p: { market: string }) {
         {pickable && !c.done ? <input type="checkbox" className="h-4 w-4 shrink-0 accent-[#0A175F]" checked={!!pick[c.id]} onClick={e => e.stopPropagation()} onChange={e => setPick(x => ({ ...x, [c.id]: e.target.checked }))} aria-label={'Select ' + c.unit} /> : null}
         {movable ? <GripVertical size={14} className="shrink-0 text-slate-300 group-hover:text-slate-500" aria-hidden /> : c.done ? <Check size={14} className="shrink-0" style={{ color: SLATE }} aria-label="Done" /> : <span className="w-[14px]" />}
         <span className="min-w-0 flex-1">
-          <b className="block text-[13.5px] leading-tight break-words" style={{ color: pickable && !c.done && c.date === today ? RED : NAVY }}>{c.unit}</b>
-          <span className="block truncate text-[12px]" style={{ color: SLATE }}>{kindWord(c)}{c.time ? ' · ' + clock(minsOf(c.time)) : ''}</span>
+          <b className="block text-[13.5px] leading-tight break-words" style={{ color: NAVY }}>{c.unit}</b>
+          <span className="block truncate text-[12px]" style={{ color: SLATE }}>{kindWord(c)}{c.time ? ' · ' + clock(minsOf(c.time)) : ''}{pickable && !c.done ? <> · <b style={{ color: c.date === today ? RED : SLATE }}>No one</b></> : null}</span>
         </span>
         {c.staged ? <span className="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold" style={{ borderColor: NAVY, color: NAVY, background: SAND }} title="Not pushed to Breezeway yet">Staged</span> : null}
         {c.started ? <span className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white" style={{ background: NAVY }}>In progress</span> : null}
@@ -182,7 +182,7 @@ export function OnePageScheduleList(p: { market: string }) {
           </section>
           {people.filter(r => r.count || extra.some(x => x.id === r.personId)).map(r => (
             <section key={r.key} {...(r.readOnly ? {} : dropOn(r.personId, 'l' + r.key))} className={'rounded-2xl border bg-white p-4 ' + (over === 'l' + r.key ? 'border-[#0A175F]' : 'border-line')}>
-              <h3 className="text-[13px] font-semibold text-ink">{r.person} <span className="ml-1 font-normal text-slate-500">{((n: number) => n + (n === 1 ? ' clean' : ' cleans'))(r.byDay[day].filter(isDepartureClean).length)} · {r.byDay[day].filter(c => !c.done).length} open{r.readOnly ? ' · change in Breezeway' : ' · drop here'}</span></h3>
+              <h3 className="text-[13px] font-semibold text-ink">{r.person} <span className="ml-1 font-normal text-slate-500">{((n: number) => n + (n === 1 ? ' clean' : ' cleans'))(r.byDay[day].filter(isDepartureClean).length)} · {r.byDay[day].filter(c => !c.done).length} open{r.readOnly ? ' · change in Breezeway' : dragging ? ' · drop here' : ''}</span></h3>
               <ul className="mt-1 divide-y divide-[#EEF0F4]">{r.byDay[day].map(c => <Card key={c.id + r.key} c={c} fromPerson={r.personId} readOnly={r.readOnly} />)}</ul>
             </section>))}
           {/* Mia 12-18: no separate cleaners rail; each lane header is the drop target. Add someone with no work yet here. */}
