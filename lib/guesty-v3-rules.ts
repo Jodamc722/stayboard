@@ -650,3 +650,54 @@ export function settleMisses(c: Completeness, v3Stamp: Map<string, string | null
   }
   return out
 }
+
+// ─── THE NIGHTLY REHEARSAL (Jon, 12-18: "Fix it") ────────────────────────────────────────────────
+// Every booking in the window, rebuilt through v3 and set beside the legacy row we hold: per field, per
+// channel, and the totals the screens show. Reads only; the summary lives in app_settings `guesty_v3_rehearsal`.
+export const V3_REHEARSAL_KEY = 'guesty_v3_rehearsal'
+const LIVE = /^(confirmed|checked_?in|checked_?out)$/i
+const MONEY_TOTALS = ['fareAccommodationAdjusted', 'hostServiceFeeIncTax', 'commission', 'fareCleaning', 'totalTaxes', 'hostPayout'] as const
+export type RehearsalPair = { id: string; legacy: any; v3: any }
+/**
+ * The screen-level check. For live bookings present both ways: money totals by check-in month (Revenue,
+ * owner reports), arrivals and departures per day for the next 14 days (Today, Schedule), and the custom
+ * fields v3 actually sent (door codes, welcome-call flags). Each says where old and new would differ.
+ */
+export function rehearsalAggregates(pairs: RehearsalPair[], today: string): {
+  months: Record<string, { bookings: number; legacy: Record<string, number>; v3: Record<string, number>; differs: string[] }>
+  days: Record<string, { arrLegacy: number; arrV3: number; depLegacy: number; depV3: number; unitMoved: number }>
+  customFields: { sent: number; same: number; different: number; notSent: number }
+} {
+  const months: any = {}, days: any = {}
+  const cf = { sent: 0, same: 0, different: 0, notSent: 0 }
+  const end = new Date(Date.parse(today + 'T12:00:00Z') + 14 * 86_400_000).toISOString().slice(0, 10)
+  const day = (k: string) => (days[k] ||= { arrLegacy: 0, arrV3: 0, depLegacy: 0, depV3: 0, unitMoved: 0 })
+  const num0 = (v: any) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? 0 : Number(v))
+  for (const { legacy: a, v3: b } of pairs) {
+    const liveA = LIVE.test(String(a?.status || '')), liveB = LIVE.test(String(b?.status || ''))
+    if (liveA || liveB) {
+      const k = String(b?.checkInDateLocalized || a?.checkInDateLocalized || '').slice(0, 7)
+      if (k) {
+        const m = (months[k] ||= { bookings: 0, legacy: Object.fromEntries(MONEY_TOTALS.map(f => [f, 0])), v3: Object.fromEntries(MONEY_TOTALS.map(f => [f, 0])), differs: [] })
+        m.bookings++
+        for (const f of MONEY_TOTALS) { if (liveA) m.legacy[f] = r2(m.legacy[f] + num0(a?.money?.[f])); if (liveB) m.v3[f] = r2(m.v3[f] + num0(b?.money?.[f])) }
+      }
+    }
+    const ai = String(a?.checkInDateLocalized || '').slice(0, 10), bi = String(b?.checkInDateLocalized || '').slice(0, 10)
+    const ao = String(a?.checkOutDateLocalized || '').slice(0, 10), bo = String(b?.checkOutDateLocalized || '').slice(0, 10)
+    if (liveA && ai >= today && ai < end) day(ai).arrLegacy++
+    if (liveB && bi >= today && bi < end) day(bi).arrV3++
+    if (liveA && ao >= today && ao < end) day(ao).depLegacy++
+    if (liveB && bo >= today && bo < end) day(bo).depV3++
+    if (liveA && liveB && ai >= today && ai < end && String(a?.listingId || '') !== String(b?.listingId || '')) day(ai).unitMoved++
+    const carried = Array.isArray(b?._v3?.carried) && b._v3.carried.includes('customFields')
+    if (carried) cf.notSent++
+    else {
+      cf.sent++
+      const key = (x: any) => JSON.stringify((Array.isArray(x) ? x : []).map((f: any) => [String(f?.fieldId ?? f?._id ?? ''), f?.value ?? null]).sort())
+      if (key(a?.customFields) === key(b?.customFields)) cf.same++; else cf.different++
+    }
+  }
+  for (const m of Object.values(months) as any[]) for (const f of MONEY_TOTALS) if (Math.abs(m.legacy[f] - m.v3[f]) >= 0.5) m.differs.push(f)
+  return { months, days, customFields: cf }
+}
