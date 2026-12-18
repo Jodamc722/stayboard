@@ -1,0 +1,58 @@
+// Server side of lib/staffing-rules: gathers Breezeway assignments (30 days), Homebase timecards (45 days), employees,
+// shifts (next 7 days), the staff table and the salaried list, then derives one row per person. Cached 30 minutes per
+// instance (Homebase is rate-limited). Never returns wages, phones or emails.
+import { supabaseAdmin } from '@/lib/supabase-admin'
+import { liveListings } from '@/lib/multical-data'
+import { pageRows } from '@/lib/db-page'
+import { taskTabOf } from '@/lib/task-tabs-rules'
+import { getTimecardsAudited } from '@/lib/homebase-labor'
+import { getEmployees, getShifts } from '@/lib/homebase'
+import { nameMatches } from '@/lib/person-name'
+import { getSalaried } from '@/lib/salary'
+import { deriveStaffing, type StaffingRow, type StShift } from '@/lib/staffing-rules'
+
+const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
+const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+const add = (ymd: string, n: number) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
+
+export type Staffing = { builtAt: string; from: string; to: string; complete: boolean; rows: StaffingRow[] }
+let cache: { at: number; v: Staffing } | null = null
+
+export async function getStaffing(): Promise<Staffing> {
+  if (cache && Date.now() - cache.at < 30 * 60_000) return cache.v
+  const today = todayET(), from = add(today, -30)
+  const db = supabaseAdmin()
+  const [units, props, tasks, staff, salaried, employees, tc] = await Promise.all([
+    liveListings(),
+    db.from('breezeway_properties').select('home_id,reference_property_id').limit(3000),
+    pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,scheduled_date,reference_property_id,home_id,assignees,assignee_name')
+      .gte('scheduled_date', from).lte('scheduled_date', today).neq('status', 'deleted').order('id').range(a, b), 40),
+    db.from('staff').select('name,role,agency,active').limit(1000),
+    getSalaried().catch(() => []),
+    getEmployees().catch(() => []),
+    getTimecardsAudited(add(today, -45), today).catch(() => ({ cards: [], complete: false } as any)),
+  ])
+  const marketOf = new Map(units.map(u => [u.listingId, u.market]))
+  const byHome: Record<string, string> = {}
+  for (const p of ((props.data || []) as any[])) byHome[String(p.home_id)] = str(p.reference_property_id)
+  const assignments = []
+  for (const t of tasks.rows as any[]) {
+    const lid = str(t.reference_property_id) || byHome[String(t.home_id)] || ''
+    const kind = taskTabOf(str(t.name), t.type_department)
+    const names = Array.isArray(t.assignees) && t.assignees.length ? t.assignees.map((a: any) => str(a?.name)) : [str(t.assignee_name)]
+    for (const name of names.filter(Boolean)) assignments.push({ name, market: marketOf.get(lid) || '', kind, date: str(t.scheduled_date).slice(0, 10) })
+  }
+  const shifts: StShift[] = []
+  let shiftsOk = true
+  for (let i = 0; i < 7; i++) { try { shifts.push(...(await getShifts(add(today, i)))) } catch { shiftsOk = false } }
+  const rows = deriveStaffing({
+    today, assignments, shifts, same: nameMatches,
+    cards: (tc.cards || []).map((c: any) => ({ name: c.name, date: c.date, hours: c.hours, role: c.role })),
+    staff: ((staff.data || []) as any[]).map(s => ({ name: str(s.name), role: s.role, agency: s.agency, active: s.active })),
+    employees: (employees as any[]).map(e => ({ name: e.name, role: e.role, hiredOn: e.hiredOn, active: e.active })),
+    salaried: (salaried as any[]).filter(s => s.active !== false).map(s => str(s.name)),
+  })
+  const v = { builtAt: new Date().toISOString(), from, to: today, complete: !!tc.complete && shiftsOk && !tasks.truncated, rows }
+  cache = { at: Date.now(), v }
+  return v
+}

@@ -46,7 +46,7 @@ export function shortName(name: string): string {
   return /^[A-Za-zÀ-ÿ]\.$/.test(last) ? p.join(' ') : `${p[0]} ${last.charAt(0).toUpperCase()}.`
 }
 
-export type DrrPerson = { name: string; market: string; cleans: number; hoursClocked: number | null; minPerClean: number | null; vsBudget: number | null; score: number | null; slow: boolean; shared: boolean }
+export type DrrPerson = { name: string; market: string; cleans: number; hoursClocked: number | null; minPerClean: number | null; vsBudget: number | null; score: number | null; slow: boolean; shared: boolean; counted: boolean }
 export type DrrTeam = { people: number; cleans: number; hoursClocked: number | null; minPerClean: number | null; vsBudget: number | null; score: number | null; slow: boolean }
 /** Speed vs budget is actual ÷ budget: 1.00 = on budget, lower is faster. At or over this it is flagged (navy bold, never red). */
 export const SLOW_AT = 1.1
@@ -56,7 +56,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100
 /** The housekeepers in the given desk markets (null = all), each person's window numbers, and the team line:
  *  clocked hours and cleans summed, minutes per clean weighted by cleans, speed weighted by budgeted cleans, score
  *  weighted by cleans over ranked people. Shared (agency) logins count in the team totals but show as one line. */
-export function drrTeam(housekeepers: unknown, markets: string[] | null): { people: DrrPerson[]; team: DrrTeam } {
+export function drrTeam(housekeepers: unknown, markets: string[] | null, counts?: (name: string, shared: boolean) => boolean): { people: DrrPerson[]; team: DrrTeam } {
   const people: DrrPerson[] = []
   let cl = 0, hrs = 0, anyH = false, mpcW = 0, mpcN = 0, vbW = 0, vbN = 0, scW = 0, scN = 0
   for (const h of arr(housekeepers)) {
@@ -69,7 +69,11 @@ export function drrTeam(housekeepers: unknown, markets: string[] | null): { peop
     const bc = num(h?.budgetCleans) ?? cleans
     const shared = h?.shared === true || h?.shared === 'true'
     const ranked = h?.ranked === true || h?.ranked === 'true'
-    people.push({ name: shared ? name : shortName(name), market, cleans, hoursClocked, minPerClean: mpc != null ? Math.round(mpc) : null, vsBudget: vb != null ? r2(vb) : null, score: sc != null && ranked && !shared ? Math.round(sc) : null, slow: vb != null && vb >= SLOW_AT, shared })
+    // Staffing (Jon 22:54Z): who the KPI applies to comes from our scheduling; a person it doesn't apply to stays listed but
+    // leaves the team totals.
+    const counted = counts ? counts(name, shared) : true
+    people.push({ name: shared ? name : shortName(name), market, cleans, hoursClocked, minPerClean: mpc != null ? Math.round(mpc) : null, vsBudget: vb != null ? r2(vb) : null, score: sc != null && ranked && !shared ? Math.round(sc) : null, slow: vb != null && vb >= SLOW_AT, shared, counted })
+    if (!counted) continue
     cl += cleans
     if (hoursClocked != null) { hrs += hc as number; anyH = true }
     if (mpc != null && cleans > 0) { mpcW += mpc * cleans; mpcN += cleans }
