@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { DASH_PRESETS, type DashPreset, type DashTile, type TeamRow } from '@/lib/one-page-dash-rules'
 import type { NewProp } from '@/lib/one-page-tabs-rules'
 
-const NAVY = '#0A175F', SAND = '#F3EADB', SLATE = '#6D7480'
+const NAVY = '#0A175F', SLATE = '#6D7480'
 type Dash = { ok: boolean; from: string; to: string; today: string; kpiView: boolean; tiles: DashTile[]; team: TeamRow[]; truncated?: boolean; error?: string }
 const md = (ymd: string) => { const [, m, d] = ymd.split('-').map(Number); return `${m}/${d}` }
 
@@ -31,15 +31,23 @@ function Column({ title, market, preset, from, to, onTab, compact }: { title?: s
             {d.tiles.map(t => (
               <button key={t.key} onClick={() => t.tab && onTab(t.tab)} className="rounded-xl border border-line bg-white px-3 py-2.5 text-left hover:shadow-sm">
                 <div className="text-[28px] font-bold leading-none" style={{ color: NAVY }}>{t.value}</div>
-                <div className="mt-1 text-[13px] font-semibold" style={{ color: SLATE }}>{t.label}{t.draft ? <span className="ml-1 rounded px-1 text-[10px] font-bold uppercase" style={{ background: SAND, color: NAVY }}>draft</span> : null}</div>
+                <div className="mt-1 text-[13px] font-semibold" style={{ color: SLATE }}>{t.label}{t.draft ? <span className="ml-1 rounded border px-1 text-[10.5px] font-semibold" style={{ borderColor: SLATE, color: SLATE }}>Draft</span> : null}</div>
                 {t.sub ? <div className="truncate text-[11.5px] text-slate-500">{t.sub}</div> : null}
               </button>))}
           </div>
           <section className="rounded-2xl border border-line bg-white p-4">
             <h3 className="text-[13px] font-semibold text-ink">Team performance <span className="ml-1 font-normal text-slate-500">{d.from === d.to ? md(d.from) : `${md(d.from)} – ${md(d.to)}`}</span></h3>
             {d.team.length ? (
-              <div className="mt-2 overflow-x-auto">
-                <table className="w-full min-w-[420px] text-left text-[12.5px]">
+              <div className="mt-2">
+                {/* phone: one card per person (Mia 12-18) */}
+                <ul className="flex flex-col gap-2 sm:hidden">
+                  {d.team.map(r => (
+                    <li key={r.name} className="rounded-xl border border-line px-3 py-2 text-[12.5px]">
+                      <div className="font-semibold text-ink">{r.name}</div>
+                      <div className="text-slate-600">{r.cleans} {r.cleans === 1 ? 'clean' : 'cleans'}{r.hours != null ? ` · ${r.hours} h per clean (KPI ${r.kpiHours})` : ''}{r.withinPct != null ? ` · ${r.withinPct}% within KPI` : ''}{r.inspections ? ` · ${r.inspections} inspections` : ''}{r.other ? ` · ${r.other} other` : ''}</div>
+                    </li>))}
+                </ul>
+                <table className="hidden w-full text-left text-[12.5px] sm:table">
                   <thead><tr className="text-[11.5px]" style={{ color: SLATE }}>
                     <th className="py-1 pr-2 font-semibold">Name</th><th className="py-1 pr-2 font-semibold">Cleans</th><th className="py-1 pr-2 font-semibold">Hours / clean</th>
                     <th className="py-1 pr-2 font-semibold">KPI</th><th className="py-1 pr-2 font-semibold">Within KPI</th><th className="py-1 pr-2 font-semibold">Inspections</th><th className="py-1 font-semibold">Other</th>

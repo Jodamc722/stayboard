@@ -140,8 +140,8 @@ export function stripOf(tasks: DispatchTask[], columns: DispatchColumn[], arriva
 export function quietTag(tag: { key: string; label: string; es: string; cls: string }): { label: string; es: string; cls: string } | null {
   if (tag.key === 'departure') return null
   // Mia 12-17: on-palette only. The special jobs get a sand chip with navy text; the rest a slate outline.
-  if (['strip', 'inspection', 'deep', 'maintenance'].includes(tag.key)) return { label: tag.label, es: tag.es, cls: 'bg-[#F3EADB] text-[#0A175F]' }
-  return { label: tag.label, es: tag.es, cls: 'border border-slate-300 text-[#5E6470] bg-white' }
+  // Mia 12-18: sentence-case slate words, no chips (the In progress chip is the one navy mark on a card).
+  return { label: tag.label, es: tag.es, cls: 'text-[#5E6470]' }
 }
 
 /** A task name that only repeats its type ("Strip Unit", "Quality Inspection") adds nothing under the tag (Mia 12-17). */
@@ -159,7 +159,7 @@ export const DISPATCH_ES: Record<string, string> = {
   'Undo': 'Deshacer', 'sent to Breezeway': 'enviado a Breezeway', 'Could not move': 'No se pudo mover', 'Unassign': 'Quitar asignación',
   'Take it off this person?': '¿Quitarla de esta persona?', 'Yes, unassign': 'Sí, quitar', 'Cleans done': 'Limpiezas hechas',
   'Same-day not started': 'Mismo día sin empezar', 'Team load': 'Carga del equipo', 'Arrivals': 'Llegadas', 'Nothing to assign': 'Nada por asignar',
-  'Tap a card, then "Move here" on a person.': 'Toca una tarjeta y luego "Mover aquí" en una persona.', 'on shift': 'en turno', 'VIP': 'VIP',
+  'Tap a card, then "Move here" on a person.': 'Toca una tarjeta y luego "Mover aquí" en una persona.', 'Drag a card onto a person to assign it, or tap it to edit.': 'Arrastra una tarjeta a una persona para asignarla, o tócala para editarla.', 'on shift': 'en turno', 'VIP': 'VIP',
   'Same-day': 'Mismo día', 'In progress': 'En curso', 'Done': 'Hecha', 'clean': 'limpieza', 'cleans': 'limpiezas', 'done': 'hechas', 'est.': 'est.',
   'Nobody on shift yet': 'Nadie en turno todavía', 'New board (preview)': 'Tablero nuevo (vista previa)', 'Moving…': 'Moviendo…', 'Undone': 'Deshecho',
 }

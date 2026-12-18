@@ -10,6 +10,7 @@ import { Check, ChevronLeft, ChevronRight, GripVertical, Undo2, X } from 'lucide
 import { guardSentence, weekRows, idsAfterDrop, addDays, isDepartureClean, MOVE_DAYS_AHEAD, type WeekCard, type WeekRow } from '@/lib/one-page-move-rules'
 import type { RosterPerson } from '@/lib/dispatch-rules'
 import { TaskSheet } from '@/components/TaskSheet'
+import { clock, minsOf } from '@/lib/one-page-today-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB', SLATE = '#6D7480', RED = '#B42318'
 type Week = { ok: boolean; from: string; today: string; days: string[]; cards: WeekCard[]; error?: string }
@@ -106,9 +107,9 @@ export function OnePageScheduleList(p: { market: string }) {
         {movable ? <GripVertical size={14} className="shrink-0 text-slate-300 group-hover:text-slate-500" aria-hidden /> : c.done ? <Check size={14} className="shrink-0" style={{ color: SLATE }} aria-label="Done" /> : <span className="w-[14px]" />}
         <span className="min-w-0 flex-1">
           <b className="block text-[13.5px] leading-tight break-words" style={{ color: NAVY }}>{c.unit}</b>
-          <span className="block truncate text-[12px]" style={{ color: SLATE }}>{kindWord(c)}{c.time ? ' · ' + c.time.slice(0, 5) : ''}</span>
+          <span className="block truncate text-[12px]" style={{ color: SLATE }}>{kindWord(c)}{c.time ? ' · ' + clock(minsOf(c.time)) : ''}</span>
         </span>
-        {c.started ? <span className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: SAND, color: NAVY }}>In progress</span> : null}
+        {c.started ? <span className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white" style={{ background: NAVY }}>In progress</span> : null}
       </li>)
   }
 
@@ -138,13 +139,14 @@ export function OnePageScheduleList(p: { market: string }) {
             </section>))}
         </div>
 
-        <aside className="flex w-full flex-col gap-2 lg:sticky lg:top-3 lg:w-[280px] shrink-0" aria-label="Cleaners">
-          <h3 className="text-[13px] font-semibold text-ink">Cleaners</h3>
+        {/* On a phone the cleaners ride as a sticky row of chips above the list (Mia 12-18); on a desk, the right column. */}
+        <aside className="order-first sticky top-0 z-10 -mx-1 flex w-auto flex-row gap-2 overflow-x-auto bg-[#FBF7F4] px-1 py-2 lg:order-none lg:top-3 lg:mx-0 lg:w-[280px] lg:flex-col lg:overflow-visible lg:bg-transparent lg:p-0 shrink-0" aria-label="Cleaners">
+          <h3 className="hidden text-[13px] font-semibold text-ink lg:block">Cleaners</h3>
           {people.filter(r => !r.readOnly).map(r => {
             const open = r.byDay[day].filter(c => !c.done).length, deps = r.byDay[day].filter(isDepartureClean).length
             return (
               <div key={r.key} {...dropOn(r.personId, 'r' + r.key)}
-                className={'rounded-xl border px-3 py-2.5 transition-colors ' + (over === 'r' + r.key ? 'border-[#0A175F] text-white' : dragging ? 'border-dashed border-[#0A175F]/50 bg-white' : 'border-line bg-white')}
+                className={'shrink-0 rounded-xl border px-3 py-2 lg:py-2.5 transition-colors ' + (over === 'r' + r.key ? 'border-[#0A175F] text-white' : dragging ? 'border-dashed border-[#0A175F]/50 bg-white' : 'border-line bg-white')}
                 style={over === 'r' + r.key ? { background: NAVY } : undefined}>
                 <div className="text-[13.5px] font-semibold">{r.person}</div>
                 <div className={'text-[12px] ' + (over === 'r' + r.key ? 'text-white/80' : 'text-slate-500')}>{deps} {deps === 1 ? 'clean' : 'cleans'} · {open} open</div>
@@ -152,7 +154,7 @@ export function OnePageScheduleList(p: { market: string }) {
           })}
           {addable.length > 0 && (
             <select aria-label="Add a cleaner" value="" onChange={e => { const id = Number(e.target.value); const r = roster.find(x => x.id === id); if (r) setExtra(x => [...x, { id: r.id, name: r.name }]) }}
-              className="h-9 rounded-lg border border-line bg-white px-2 text-[12.5px] text-ink">
+              className="h-9 shrink-0 self-center rounded-lg border border-line bg-white px-2 text-[12.5px] text-ink lg:self-auto">
               <option value="">+ Add a cleaner</option>
               {addable.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>)}
