@@ -224,6 +224,17 @@ export function gettingIn(s: any): { steps: Step[]; notes: string[] } {
   return { steps: steps.slice(0, 6), notes }
 }
 
+/**
+ * THE HELP NOTE UNDER "GETTING IN" (2026-12-18 audit): "Code not working?" only when the steps use a code, keypad
+ * or lock. A front-desk or keycard building (Arya, the Elser) gets a plain "Trouble getting in?" instead of a
+ * note about a code the guest never had.
+ */
+export function entryHelp(steps: { title?: string; body?: string }[]): { title: string; body: string } {
+  const text = steps.map(x => (x.title || '') + ' ' + (x.body || '')).join(' ')
+  if (/\b(code|keypad|key ?pad|pin|passcode|lockbox|lock ?box|smart ?lock|door lock)\b/i.test(text)) return { title: 'Code not working?', body: 'Try it once more, slowly. Still locked? Message us in your booking app right away. We answer 24/7, and we\u2019ll get you in fast.' }
+  return { title: 'Trouble getting in?', body: 'Message us in your booking app right away. We answer 24/7, and we\u2019ll get you in fast.' }
+}
+
 /** "1. A 2. B 3. C" → [A, B, C]. Markers must count up from 1, so "the elevator to 5." is not a step. */
 export function splitNumbered(t: string): string[] {
   const out: string[] = []

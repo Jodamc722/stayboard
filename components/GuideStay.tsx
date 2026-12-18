@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from 'react'
 import StayLogo from '@/components/StayLogo'
 import { Wifi, MapPin, MessageSquare, KeyRound, LogOut, Copy, Check, Car, Waves, Trash2, Shirt, Snowflake, Flame, Umbrella, ShoppingBasket, Info, AlarmSmoke, Users } from 'lucide-react'
 import { guideData } from '@/components/GuideMobile'
-import { stayHeading, otaChoices, normTime, goodToKnow, rulesShort, gettingIn, checkoutList, nearby, aboutText, clean, safeHttps, photoSet } from '@/lib/guide-stay-rules'
+import { stayHeading, otaChoices, normTime, goodToKnow, rulesShort, gettingIn, checkoutList, nearby, aboutText, clean, safeHttps, photoSet, entryHelp } from '@/lib/guide-stay-rules'
 
 const NAVY = '#0A175F', BTN = '#07185F', DEEP = '#080F3B', INK = '#142143', SAND = '#FBF7F4', SLATE = '#6D7480', LINE = '#E6E2DA', DISC = '#EEF0F7', GREY = '#C7C9D7'
 const mapsUrl = (q: string) => 'https://maps.google.com/?q=' + encodeURIComponent(q)
@@ -19,13 +19,13 @@ const CSS = `
 .gs *{box-sizing:border-box}
 .gs .h{font-family:'Julius Sans One',Helvetica,sans-serif;text-transform:uppercase;letter-spacing:.08em;font-weight:400}
 .gs .col{max-width:520px;margin:0 auto}
-.gs .hero{position:relative;height:330px;background:${NAVY} center/cover no-repeat}
+.gs .hero{position:relative;height:380px;background:${NAVY} center/cover no-repeat}
 .gs .hero:before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,15,59,.55) 0%,rgba(8,15,59,0) 25%)}
-.gs .hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,15,59,0) 40%,rgba(8,15,59,.92) 100%)}
+.gs .hero:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,15,59,0) 30%,rgba(8,15,59,.5) 58%,rgba(8,15,59,.94) 100%)}
 .gs .hero>*{position:relative;z-index:1}
 .gs .hero.nophoto{height:220px}
 .gs .logo{position:absolute;top:16px;left:20px}
-.gs .ht{position:absolute;left:20px;right:20px;bottom:56px;color:#fff}
+.gs .ht{position:absolute;left:20px;right:20px;bottom:58px;color:#fff;text-shadow:0 1px 14px rgba(8,15,59,.45)}
 .gs .ht .k{font-size:11px;letter-spacing:.28em;color:rgba(255,255,255,.85)}
 .gs .ht h1{font-size:30px;line-height:1.12;margin:6px 0 0;letter-spacing:.06em}
 .gs .ht p{font-size:13px;margin:6px 0 0;opacity:.9;font-weight:500}
@@ -211,7 +211,7 @@ export function GuideStay({ gb }: { gb: any }) {
             <section className="card">
               {gi.steps.map((st, i) => <div key={i} className="step"><div className="num">{i + 1}</div><div className="m">{st.title ? <b>{st.title}</b> : null}{st.body ? <p style={st.title ? undefined : { fontSize: 14.5, color: INK, margin: 0 }}>{st.body}</p> : null}</div>{(() => { const u = ph.allow(st.photo) || (i === 0 ? ph.entry : null); return u ? <div className="thumb" style={{ backgroundImage: `url("${u}")` }} /> : null })()}</div>)}
               {gi.notes.map((t, i) => <div key={'n' + i} className="note"><Info size={18} style={{ flexShrink: 0, marginTop: 1 }} /><div>{t}</div></div>)}
-              <div className="note"><MessageSquare size={18} style={{ flexShrink: 0, marginTop: 1 }} /><div><b>Code not working?</b> Try it once more, slowly. Still locked? Message us in your booking app right away. We answer 24/7, and we&apos;ll get you in fast.</div></div>
+              {(() => { const h = entryHelp(gi.steps); return <div className="note"><MessageSquare size={18} style={{ flexShrink: 0, marginTop: 1 }} /><div><b>{h.title}</b> {h.body}</div></div> })()}
             </section>
           </> : null}
 
