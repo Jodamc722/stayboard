@@ -47,10 +47,13 @@ export function firstNameOnly(s?: string | null): string | null {
 
 /** Homes still onboarding for one desk market ('All' = every market). Finished and archived ones leave. Earliest
  *  go-live first (late ones lead), no date last. */
-export function newPropsFor(rows: NewPropIn[], market: string): NewProp[] {
+export function newPropsFor(rows: NewPropIn[], market: string, showOwner = false): NewProp[] {
+  // key is an opaque position, never the onboarding code: the code is the path of the owner's own page (Vic, PR 491).
+  // The owner's first name only for people who can see owner onboarding (owner PII); everyone else gets null.
   return rows
     .filter(r => !r.complete && r.status.key !== 'archived')
     .filter(r => market === 'All' || !r.market || r.market === market)
-    .map(r => ({ key: r.code, name: r.name || 'New home', liveDate: r.liveDate || null, stage: r.stage || '—', status: r.status.label, late: r.status.key === 'late', next: r.next.text, nextWho: r.next.who, owner: firstNameOnly(r.ownerName), market: r.market, units: Math.max(1, Number(r.units) || 1) }))
+    .map(r => ({ key: '', name: r.name || 'New home', liveDate: r.liveDate || null, stage: r.stage || '—', status: r.status.label, late: r.status.key === 'late', next: r.next.text, nextWho: r.next.who, owner: showOwner ? firstNameOnly(r.ownerName) : null, market: r.market, units: Math.max(1, Number(r.units) || 1) }))
     .sort((a, b) => (a.liveDate || '9999').localeCompare(b.liveDate || '9999') || a.name.localeCompare(b.name))
+    .map((r, i) => ({ ...r, key: 'np' + i }))
 }
