@@ -1,5 +1,5 @@
 // ONE-PAGE DESK, PIECE 3: move one Breezeway task to another person and/or day (drag on the Board or Schedule tab).
-// POST { taskId, assigneeIds?, date?, confirm? } → { ok, taskId, date, assigneeIds, assignees, undo }
+// POST { taskId, assigneeIds?, date?, time? (HH:MM), confirm? } → { ok, taskId, date, assigneeIds, assignees, undo }
 //   409 { guard: 'block' | 'check', reason, needsConfirm } when the task guard says the day doesn't fit.
 // Rules (pure, tested): lib/one-page-move-rules. The guard (lib/task-guard) judges the day the task lands on; a
 // departure clean never changes day. Same write gate as the scheduler's own assign (schedule:edit).
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
   const taskId = str(body?.taskId).trim()
   if (!/^\d{1,15}$/.test(taskId)) return NextResponse.json({ ok: false, error: 'taskId required' }, { status: 400 })
   const db = supabaseAdmin()
-  const { data: row, error } = await db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,finished_at,started_at').eq('id', taskId).maybeSingle()
+  const { data: row, error } = await db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,finished_at,started_at,sched:raw->>scheduled_time').eq('id', taskId).maybeSingle()
   if (error) return NextResponse.json({ ok: false, error: 'Could not read the task.' }, { status: 500 })
   if (!row) return NextResponse.json({ ok: false, error: 'Task not found. It may have been deleted in Breezeway.' }, { status: 404 })
   let lid = str(row.reference_property_id)
@@ -37,9 +37,9 @@ export async function POST(req: Request) {
   }
   const done = isDoneStatus(row.status, row.finished_at)
   const prevIds: number[] = Array.isArray(row.assignees) ? row.assignees.map((a: any) => Number(a?.id ?? a?.assignee_id)).filter((n: number) => Number.isFinite(n) && n > 0) : []
-  const task = { id: taskId, name: str(row.name), kind: taskTabOf(str(row.name), row.type_department), date: str(row.scheduled_date).slice(0, 10), done,
+  const task = { id: taskId, name: str(row.name), kind: taskTabOf(str(row.name), row.type_department), date: str(row.scheduled_date).slice(0, 10), time: str((row as any).sched) || null, done,
     started: !done && (!!row.started_at || /progress|start/i.test(str(row.status))), listingId: lid || null, assigneeIds: prevIds }
-  const plan = planDeskMove(task, { date: body?.date ?? null, assigneeIds: Array.isArray(body?.assigneeIds) ? body.assigneeIds : null }, todayET())
+  const plan = planDeskMove(task, { date: body?.date ?? null, assigneeIds: Array.isArray(body?.assigneeIds) ? body.assigneeIds : null, time: body?.time ?? null }, todayET())
   if (!plan.ok) return NextResponse.json({ ok: false, error: plan.reason, es: plan.es }, { status: 400 })
   const target = plan.patch.scheduled_date || task.date
   // THE GUARD has the final say on the day the task lands on. No unit (a building common area) = nothing to judge.

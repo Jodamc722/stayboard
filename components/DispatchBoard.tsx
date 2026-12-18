@@ -7,6 +7,7 @@
 // Behind app_settings market_dash_v2 { on } (off), or ?v2=1 for a preview. Mockup: artboard 3A.
 import { useEffect, useMemo, useState } from 'react'
 import { Check, GripVertical, Undo2, X } from 'lucide-react'
+import { TaskSheet } from '@/components/TaskSheet'
 import { ccT, esTask, typeTagOf } from '@/lib/command-center-rules'
 import { kpiTiles, kpiByCleaner, timelineBlocks, TL_START, TL_END, boardOf, planMove, applyMove, quietTag, isGenericName, estMinOf, dispT, fmtH, plural, SHIFT_MIN, type DispatchTask, type DispatchColumn, type RosterPerson } from '@/lib/dispatch-rules'
 
@@ -29,6 +30,7 @@ export function DispatchBoard(p: {
   const [dragOver, setDragOver] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
+  const [sheet, setSheet] = useState<DispatchTask | null>(null)
   const [confirm, setConfirm] = useState<{ id: string; from: number | null } | null>(null)
   useEffect(() => { if (!toast || toast.error || toast.confirm) return; const h = setTimeout(() => setToast(null), 8000); return () => clearTimeout(h) }, [toast])
 
@@ -104,9 +106,9 @@ export function DispatchBoard(p: {
       <div
         draggable={!x.done && busy !== x.id}
         onDragStart={e => { e.dataTransfer.setData('application/json', JSON.stringify({ id: x.id, from, fromName: col?.person || '' })); e.dataTransfer.effectAllowed = 'move' }}
-        onClick={() => !x.done && setPicked(isPicked ? null : { id: x.id, from })}
-        role="button" tabIndex={x.done ? -1 : 0} aria-pressed={isPicked}
-        onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && !x.done) { e.preventDefault(); setPicked(isPicked ? null : { id: x.id, from }) } }}
+        onClick={() => setSheet(x)}
+        role="button" tabIndex={0} aria-pressed={isPicked}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSheet(x) } }}
         title={[x.name, x.offShift.length ? 'Not on shift: ' + x.offShift.join(', ') : ''].filter(Boolean).join('\n')}
         className={'group relative rounded-xl border bg-white px-2.5 py-2 text-left transition ' +
           (x.done ? 'opacity-50 border-line' : needsNow ? 'border-line shadow-[inset_3px_0_0_#B42318] cursor-grab' : 'border-line cursor-grab hover:shadow-sm') +
@@ -283,6 +285,9 @@ export function DispatchBoard(p: {
         </div>)}
 
       {/* TOAST */}
+      {sheet && <TaskSheet task={{ id: sheet.id, unit: sheet.unit, name: sheet.name, kind: sheet.kind, date: p.date, done: sheet.done, started: sheet.started, listingId: sheet.listingId, assigneeIds: sheet.assigneeIds || [], assignees: sheet.assignees, reportUrl: sheet.reportUrl }}
+        roster={p.roster} onShift={Object.keys(p.onShift)} today={p.date} onClose={() => setSheet(null)}
+        onSaved={(text, u) => { setSheet(null); setToast({ text, undo: u && !u.time && u.date === p.date ? { taskId: u.taskId, assigneeIds: u.assigneeIds } : undefined }); p.onChanged() }} />}
       {toast && (
         <div role="status" className={'fixed bottom-4 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-[13px] font-semibold text-white shadow-lg ' + (toast.error ? 'bg-[#B42318]' : '')} style={toast.error ? undefined : { background: NAVY }}>
           <span className="truncate">{toast.text}</span>
