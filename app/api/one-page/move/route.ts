@@ -6,6 +6,8 @@
 // Rules (pure, tested): lib/one-page-move-rules. The guard (lib/task-guard) judges the day the task lands on; a
 // departure clean never changes day. Same write gate as the scheduler's own assign (schedule:edit).
 import { NextResponse } from 'next/server'
+import { noCodes } from '@/lib/briefs/field-recap'
+import { cleanText } from '@/lib/api-v1-text'
 import { requireLevel } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { neverAssignRefusal } from '@/lib/never-assign'
@@ -62,7 +64,7 @@ export async function POST(req: Request) {
   let market = ''
   if (lid) { try { market = (await liveListings()).find(u => u.listingId === lid)?.market || '' } catch { /* push groups it under All */ } }
   const after = { date: plan.patch.scheduled_date || cur.date, ids: plan.patch.assignments ?? cur.ids, time: plan.patch.scheduled_time ? hhmm(plan.patch.scheduled_time) : cur.time }
-  const next = stageChange(store, { taskId, listingId: lid || null, name: str(row.name).slice(0, 120), kind, market, mirror, after, names: [], by: str(gate.access.email), at: new Date().toISOString() })
+  const next = stageChange(store, { taskId, listingId: lid || null, name: (noCodes(cleanText(str(row.name)) || '') || '').slice(0, 120), kind, market, mirror, after, names: [], by: str(gate.access.email), at: new Date().toISOString() })
   const w = await setSetting(DESK_STAGED_KEY, next.store, str(gate.access.email) || null)
   if (!w.ok) return NextResponse.json({ ok: false, error: 'Could not save the change. Try again.' }, { status: 500 })
   return NextResponse.json({ ok: true, staged: next.staged, taskId, date: after.date, assigneeIds: after.ids, pending: Object.keys(next.store).length, undo: plan.undo })
