@@ -1,0 +1,56 @@
+// ONE-PAGE DESK, ROUND 2 pieces D + E (Jon 2026-12-18: the desk keeps "their scheduler, their inventory, any new
+// properties coming online"). Pure, tested (lib/__tests__/one-page-tabs.test.mjs).
+//   Inspections tab   this week's Breezeway inspection tasks for the market, from /api/one-page/week (kind =
+//                     'inspections', the scheduler's one classifier). Read-only list; a tap opens the task sheet.
+//                     Breezeway's mirror carries no pass / fail, so the tab shows done / due / late only.
+//   New properties    homes still onboarding in the market (the owner-onboarding list), with go-live date, stage,
+//                     status and next step. Owner = first name only. Rows whose market can't be told show on
+//                     every desk, marked, so nobody misses a new home.
+import type { WeekCard } from './one-page-move-rules'
+
+export type InspState = 'done' | 'started' | 'late' | 'due'
+export type InspRow = WeekCard & { state: InspState }
+export type InspDay = { date: string; rows: InspRow[] }
+export type InspView = { tiles: { today: number; todayDone: number; week: number; late: number; open: number }; days: InspDay[] }
+
+export function inspState(c: Pick<WeekCard, 'done' | 'started' | 'date'>, today: string): InspState {
+  if (c.done) return 'done'
+  if (c.started) return 'started'
+  return c.date < today ? 'late' : 'due'
+}
+
+/** This week's inspections, by day (today first), open ones before done ones inside a day. Unassigned
+ *  inspections count as open, so they can be picked up from the sheet. */
+export function inspectionsView(cards: WeekCard[], today: string): InspView {
+  const rows: InspRow[] = cards.filter(c => c.kind === 'inspections').map(c => ({ ...c, state: inspState(c, today) }))
+  const order: Record<InspState, number> = { late: 0, started: 1, due: 2, done: 3 }
+  const byDay = new Map<string, InspRow[]>()
+  for (const r of rows) { const a = byDay.get(r.date) || []; a.push(r); byDay.set(r.date, a) }
+  const days = Array.from(byDay.keys()).sort().map(date => ({ date, rows: byDay.get(date)!.sort((a, b) => order[a.state] - order[b.state] || (a.time || '99').localeCompare(b.time || '99') || a.unit.localeCompare(b.unit)) }))
+  const td = rows.filter(r => r.date === today)
+  return {
+    tiles: { today: td.length, todayDone: td.filter(r => r.state === 'done').length, week: rows.length, late: rows.filter(r => r.state === 'late').length, open: rows.filter(r => !r.assignees.length && r.state !== 'done').length },
+    days,
+  }
+}
+
+// ── NEW PROPERTIES ────────────────────────────────────────────────────────────────────────────────
+export type NewProp = { key: string; name: string; liveDate: string | null; stage: string; status: string; late: boolean; next: string; nextWho: 'us' | 'owner' | 'none'; owner: string | null; market: string | null; units: number }
+export type NewPropIn = { code: string; name: string; liveDate?: string; stage?: string; status: { key: string; label: string }; next: { text: string; who: 'us' | 'owner' | 'none' }; complete: boolean; ownerName?: string; market: string | null; units?: number }
+
+/** First name only: "Ana María López" → "Ana". Nothing that looks like an email. */
+export function firstNameOnly(s?: string | null): string | null {
+  const w = String(s || '').trim().split(/\s+/)[0] || ''
+  if (!w || /[@\d]/.test(w)) return null
+  return w.slice(0, 24)
+}
+
+/** Homes still onboarding for one desk market ('All' = every market). Finished and archived ones leave. Earliest
+ *  go-live first (late ones lead), no date last. */
+export function newPropsFor(rows: NewPropIn[], market: string): NewProp[] {
+  return rows
+    .filter(r => !r.complete && r.status.key !== 'archived')
+    .filter(r => market === 'All' || !r.market || r.market === market)
+    .map(r => ({ key: r.code, name: r.name || 'New home', liveDate: r.liveDate || null, stage: r.stage || '—', status: r.status.label, late: r.status.key === 'late', next: r.next.text, nextWho: r.next.who, owner: firstNameOnly(r.ownerName), market: r.market, units: Math.max(1, Number(r.units) || 1) }))
+    .sort((a, b) => (a.liveDate || '9999').localeCompare(b.liveDate || '9999') || a.name.localeCompare(b.name))
+}
