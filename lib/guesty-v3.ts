@@ -19,7 +19,7 @@ import {
   type V3Switches, type SearchOpts, type FieldDiff,
   commissionBase, usualRate, commissionOrigin, type CommissionFacts,
   foldCompleteness, missesDue, settleMisses, MATERIAL_COLS, materialChange,
-  V3_REHEARSAL_KEY, rehearsalAggregates, type RehearsalPair,
+  V3_REHEARSAL_KEY, rehearsalAggregates, type RehearsalPair, ownerRateOf, rateSampleOk,
 } from './guesty-v3-rules'
 
 const BASE = process.env.GUESTY_BASE_URL || 'https://open-api.guesty.com/v1'
@@ -149,7 +149,7 @@ export type AssembleOpts = { payments?: 'matters' | 'all' | 'none'; errors?: str
  *    leaving out rows whose commission was Guesty's formula or a stale hold. Owners' rates change for new
  *    bookings (one listing went 14% -> 13% from late Oct), so the newest bookings decide, not old stays.
  *    Checked on 412 upcoming bookings: 392 get a rate, 361 exact, total within 0.2% of Guesty's.
- *  - for a unit with no clear rate, its owner's rate from the 20 newest bookings on their other units.
+ *  - for a unit with no clear rate, its owner's rate, only when every other unit of that owner with a clear rate agrees.
  * Read-only and database-only (no Guesty calls), so no deadline cuts it. A failed read is recorded in `errors`
  * and leaves that fact out; the booking then falls to the next source.
  */
@@ -199,58 +199,72 @@ async function commissionFactsFor(results: any[], errors: string[]): Promise<{ l
   try {
     const lids = Array.from(new Set(results.map(lidOf).filter(Boolean)))
     const self = new Set(results.map(r => String(r?.reservationId || r?._id || '')).filter(Boolean))
-    const since = new Date(Date.now() - 365 * 86_400_000).toISOString()
-    for (const ch of chunk(lids, 5)) {
-      const { data, error } = await sb.from('guesty_reservations')
-        .select('id, listing_id, created_at, c:raw->money->>commission, faa:raw->money->>fareAccommodationAdjusted, fi:raw->money->>hostServiceFeeIncTax, f:raw->money->>hostServiceFee, src:raw->money->_v3->from->>commission')
-        .in('listing_id', ch).in('status', ['confirmed', 'checked_in', 'checked_out']).gte('created_at', since)
-        .order('created_at', { ascending: false }).limit(1000)
-      if (error) { errors.push('rate read: ' + String(error.message).slice(0, 120)); continue }
-      const by = new Map<string, { commission: any; base: any }[]>()
-      const n = (v: any) => (v === null || v === undefined || v === '' ? null : Number(v))
-      for (const x of (data || []) as any[]) {   // newest first
-        if (self.has(String(x.id))) continue   // a booking never sets its own rate
-        if (x.src && !GOOD_COMMISSION_SOURCES.includes(String(x.src))) continue   // Guesty's formula or a stale hold
-        const base = commissionBase({ fareAccommodationAdjusted: n(x.faa), hostServiceFeeIncTax: n(x.fi), hostServiceFee: n(x.f) })
-        if (base === null || base < 50 || n(x.c) === null) continue
-        const k = String(x.listing_id); if (!by.has(k)) by.set(k, [])
-        if (by.get(k)!.length < 10) by.get(k)!.push({ commission: x.c, base })
-      }
-      by.forEach((xs, k) => { const r = usualRate(xs); if (r !== null) rate.set(k, r) })
-    }
+    unitRates(lids, self, errors, await rateSamples(lids, self, errors)).forEach((r, k) => rate.set(k, r))
   } catch (e: any) { errors.push('rate read: ' + errMsg(e).slice(0, 120)) }
-  // A unit with no clear rate of its own (new, or mixed): the owner's rate across their other units.
+  // A unit with no clear rate of its own (new, or mixed): its owner's rate, only when every other unit of that
+  // owner with a clear rate agrees, and the unit belongs to exactly one owner.
   try {
     const need = Array.from(new Set(results.map(lidOf).filter(l => l && !rate.has(l))))
     if (need.length) {
-      const { data: owners, error: oErr } = await sb.from('guesty_owners').select('id, listing_ids')
-      if (oErr) throw new Error(String(oErr.message))
+      const owners = await ownersCached()
       const self = new Set(results.map(r => String(r?.reservationId || r?._id || '')).filter(Boolean))
+      const siblingsOf = new Map<string, string[]>()
       for (const lid of need) {
-        const o = ((owners || []) as any[]).find(x => Array.isArray(x.listing_ids) && x.listing_ids.map(String).includes(lid))
-        const others = o ? (o.listing_ids as any[]).map(String).filter((x: string) => x && x !== lid) : []
-        if (!others.length) continue
-        const { data, error } = await sb.from('guesty_reservations')
-          .select('id, c:raw->money->>commission, faa:raw->money->>fareAccommodationAdjusted, fi:raw->money->>hostServiceFeeIncTax, f:raw->money->>hostServiceFee, src:raw->money->_v3->from->>commission')
-          .in('listing_id', others.slice(0, 60)).in('status', ['confirmed', 'checked_in', 'checked_out'])
-          .gte('created_at', new Date(Date.now() - 365 * 86_400_000).toISOString()).order('created_at', { ascending: false }).limit(60)
-        if (error) { errors.push('owner rate read: ' + String(error.message).slice(0, 120)); continue }
-        const n = (v: any) => (v === null || v === undefined || v === '' ? null : Number(v))
-        const xs: { commission: any; base: any }[] = []
-        for (const x of (data || []) as any[]) {
-          if (self.has(String(x.id))) continue
-          if (x.src && !GOOD_COMMISSION_SOURCES.includes(String(x.src))) continue
-          const base = commissionBase({ fareAccommodationAdjusted: n(x.faa), hostServiceFeeIncTax: n(x.fi), hostServiceFee: n(x.f) })
-          if (base === null || base < 50 || n(x.c) === null) continue
-          if (xs.length < 20) xs.push({ commission: x.c, base })
-        }
-        const r = usualRate(xs); if (r !== null) ownerRate.set(lid, r)
+        const mine = owners.filter(o => o.listings.includes(lid))
+        if (mine.length !== 1) continue
+        const others = mine[0].listings.filter(x => x !== lid).slice(0, 30)
+        if (others.length) siblingsOf.set(lid, others)
       }
+      const all = Array.from(new Set(Array.from(siblingsOf.values()).flat()))
+      const sib = all.length ? unitRates(all, self, errors, await rateSamples(all, self, errors)) : new Map<string, number>()
+      siblingsOf.forEach((others, lid) => {
+        const r = ownerRateOf(others.map(x => sib.get(x) ?? null))
+        if (r !== null) ownerRate.set(lid, r)
+      })
     }
   } catch (e: any) { errors.push('owner rate read: ' + errMsg(e).slice(0, 120)) }
   return { ledger, rate, ownerRate }
 }
-const GOOD_COMMISSION_SOURCES = ['ledger', 'rate', 'owner-rate', 'held']
+type RateSample = { lid: string; commission: any; base: number | null }
+/** The newest stored bookings (last year) of these units that may teach a rate (rateSampleOk), newest first. */
+async function rateSamples(lids: string[], self: Set<string>, errors: string[]): Promise<RateSample[]> {
+  const out: RateSample[] = []
+  const since = new Date(Date.now() - 365 * 86_400_000).toISOString()
+  const n = (v: any) => (v === null || v === undefined || v === '' ? null : Number(v))
+  for (const ch of chunk(lids, 5)) {
+    const { data, error } = await supabaseAdmin().from('guesty_reservations')
+      .select('id, listing_id, c:raw->money->>commission, faa:raw->money->>fareAccommodationAdjusted, fi:raw->money->>hostServiceFeeIncTax, f:raw->money->>hostServiceFee, src:raw->money->_v3->from->>commission, hf:raw->money->_v3->>commissionHeldFrom')
+      .in('listing_id', ch).in('status', ['confirmed', 'checked_in', 'checked_out']).gte('created_at', since)
+      .order('created_at', { ascending: false }).limit(1000)
+    if (error) { errors.push('rate read: ' + String(error.message).slice(0, 120)); continue }
+    for (const x of (data || []) as any[]) {
+      if (self.has(String(x.id))) continue                 // a booking never sets its own rate
+      if (!rateSampleOk(x.src, x.hf)) continue             // never learn from a guess or the formula
+      out.push({ lid: String(x.listing_id), commission: x.c, base: commissionBase({ fareAccommodationAdjusted: n(x.faa), hostServiceFeeIncTax: n(x.fi), hostServiceFee: n(x.f) }) })
+    }
+  }
+  return out
+}
+function unitRates(lids: string[], _self: Set<string>, _errors: string[], samples: RateSample[]): Map<string, number> {
+  const by = new Map<string, { commission: any; base: any }[]>()
+  for (const x of samples) {
+    if (x.base === null || x.base < 50 || x.commission === null || x.commission === undefined || x.commission === '') continue
+    if (!by.has(x.lid)) by.set(x.lid, [])
+    if (by.get(x.lid)!.length < 10) by.get(x.lid)!.push({ commission: x.commission, base: x.base })
+  }
+  const out = new Map<string, number>()
+  for (const lid of lids) { const r = usualRate(by.get(lid) || []); if (r !== null) out.set(lid, r) }
+  return out
+}
+let ownersCache: { at: number; rows: { id: string; listings: string[] }[] } | null = null
+async function ownersCached(): Promise<{ id: string; listings: string[] }[]> {
+  if (ownersCache && Date.now() - ownersCache.at < 10 * 60_000) return ownersCache.rows
+  const { data, error } = await supabaseAdmin().from('guesty_owners').select('id, listing_ids')
+  if (error) throw new Error(String(error.message))
+  const rows = ((data || []) as any[]).map(o => ({ id: String(o.id), listings: Array.isArray(o.listing_ids) ? o.listing_ids.map(String).filter(Boolean) : [] }))
+  ownersCache = { at: Date.now(), rows }
+  return rows
+}
 
 export async function assemble(results: any[], o: AssembleOpts = {}): Promise<any[]> {
   const errors = o.errors || []
@@ -649,24 +663,49 @@ export async function rehearsalV3(o: { budgetMs?: number; windowDays?: number; p
   const windowFrom = new Date(Date.now() - windowDays * 86_400_000).toISOString().slice(0, 10)
   // 1. What we hold (the legacy feed's rows) for the same window.
   const legacy = new Map<string, any>()
+  let legacyPartial = false
   for (let from = 0; from < 20_000; from += 1000) {
     const { data, error } = await supabaseAdmin().from('guesty_reservations').select('id, raw').gte('check_out', windowFrom).order('id').range(from, from + 999)
-    if (error) { errors.push('legacy read: ' + String(error.message).slice(0, 120)); break }
+    if (error) { errors.push('legacy read: ' + String(error.message).slice(0, 120)); legacyPartial = true; break }
     for (const r of (data || []) as any[]) legacy.set(String(r.id), r.raw)
     if ((data || []).length < 1000) break
+    if (from + 1000 >= 20_000) legacyPartial = true
   }
-  // 2. The same window through v3.
-  const rebuilt: any[] = []
-  let pages = 0, partial = false
-  for (let page = 0; page < 60; page++) {
+  // 2. The same window through v3. Each page waits at least 3 s (about 60 Guesty calls a minute at most from
+  // here, leaving room for the 5-minute sync and the screens, which share the 120-a-minute budget).
+  const byId = new Map<string, any>()
+  let pages = 0, partial = false, carriedPages = 0
+  for (let page = 0; ; page++) {
+    if (page >= 60) { partial = true; errors.push('stopped at 60 pages with more to read'); break }
     if (late(deadline)) { partial = true; break }
-    let res: { results: any[]; hasMore: boolean }
-    try { res = await searchPage({ checkOutFrom: windowFrom, skip: page * 100, limit: 100 }) } catch (e: any) { errors.push('search page ' + page + ': ' + errMsg(e).slice(0, 120)); partial = true; break }
-    pages++
-    if (!res.results.length) break
-    rebuilt.push(...await assemble(res.results, { payments: 'matters', payCap: o.payCapPerPage ?? 5, errors, deadline, guestReads: false }))
-    if (!res.hasMore || res.results.length < 100) break
+    const t0 = Date.now()
+    try {
+      const res = await searchPage({ checkOutFrom: windowFrom, skip: page * 100, limit: 100 })
+      pages++
+      if (!res.results.length) break
+      if (late(deadline)) { partial = true; break }
+      const rows = await assemble(res.results, { payments: 'matters', payCap: o.payCapPerPage ?? 5, errors, deadline, guestReads: false })
+      if (rows.some(r => r?.money?._v3?.carried)) carriedPages++
+      for (const r of rows) byId.set(String(r._id), r)          // pages can overlap on equal check-out times
+      if (!res.hasMore || res.results.length < 100) break
+    } catch (e: any) { errors.push('page ' + page + ': ' + errMsg(e).slice(0, 120)); partial = true; break }
+    const wait = 3000 - (Date.now() - t0)
+    if (wait > 0) await new Promise(r => setTimeout(r, wait))
   }
+  // Anything we hold that the paging did not return is asked for by id before it is called missing
+  // (offset paging on a sort with ties can skip a booking between pages).
+  if (!partial && !legacyPartial) {
+    const unseen = Array.from(legacy.keys()).filter(id => !byId.has(id))
+    for (const ch of chunk(unseen, 100)) {
+      if (late(deadline)) { partial = true; break }
+      try {
+        const { results } = await searchPage({ ids: ch, limit: 100 })
+        if (results.length) for (const r of await assemble(results, { payments: 'none', errors, deadline, guestReads: false })) byId.set(String(r._id), r)
+      } catch (e: any) { errors.push('missing re-check: ' + errMsg(e).slice(0, 120)); partial = true; break }
+      await new Promise(r => setTimeout(r, 1500))
+    }
+  }
+  const rebuilt = Array.from(byId.values())
   // 3. Booking by booking.
   const pairs: RehearsalPair[] = []
   const per: { id: string; channel: string; status: string; diffs: FieldDiff[] }[] = []
@@ -675,13 +714,13 @@ export async function rehearsalV3(o: { budgetMs?: number; windowDays?: number; p
     const id = String(b._id), a = legacy.get(id)
     if (!a) continue
     pairs.push({ id, legacy: a, v3: b })
-    const diffs: FieldDiff[] = diffReservation(a, b).filter(d => d.source !== 'carried')
+    const diffs: FieldDiff[] = [...diffReservation(a, b), ...((b._v3?.carried || []) as string[]).map(f => ({ field: '(not from v3) ' + f, legacy: 'present', v3: 'carried' }) as FieldDiff)].filter(d => d.source !== 'carried')
     const fr = b.money?._v3?.commissionFresh, lc = a?.money?.commission
     if (fr && lc !== undefined && lc !== null && (fr.value === null || Math.abs(Number(fr.value) - Number(lc)) >= 0.02)) diffs.push({ field: 'money.commission (fresh)', legacy: lc, v3: fr.value, source: fr.source } as FieldDiff)
     per.push({ id, channel: String(a?.source || b?.source || '?').toLowerCase(), status: String(a?.status || ''), diffs: diffs.map(d => hide(d.field) ? { field: d.field, legacy: '(differs)', v3: '(differs)' } : d) })
   }
   const got = new Set(rebuilt.map(b => String(b._id)))
-  const missingInV3 = partial ? [] : Array.from(legacy.keys()).filter(id => !got.has(id) && String(legacy.get(id)?.checkOutDateLocalized || legacy.get(id)?.checkOut || '').slice(0, 10) >= windowFrom)
+  const missingInV3 = partial || legacyPartial ? [] : Array.from(legacy.keys()).filter(id => !got.has(id) && String(legacy.get(id)?.checkOutDateLocalized || legacy.get(id)?.checkOut || '').slice(0, 10) >= windowFrom)
   const extraInV3 = rebuilt.map(b => String(b._id)).filter(id => !legacy.has(id))
   const tally: Record<string, number> = {}, examples: Record<string, any[]> = {}
   const byChannel: Record<string, { compared: number; clean: number; fields: Record<string, number> }> = {}
@@ -706,10 +745,10 @@ export async function rehearsalV3(o: { budgetMs?: number; windowDays?: number; p
   }
   const agg = rehearsalAggregates(pairs, today)
   const summary = {
-    at: new Date().toISOString(), ms: Date.now() - started, windowFrom, partial, pages,
+    at: new Date().toISOString(), ms: Date.now() - started, windowFrom, partial, legacyPartial, pages, carriedPages,
     legacyRows: legacy.size, v3Rows: rebuilt.length, compared: per.length,
     clean: per.filter(b => !b.diffs.some(d => d.field !== 'lastUpdatedAt')).length,
-    missingInV3: { count: missingInV3.length, byStatus: missingInV3.reduce((m: Record<string, number>, id) => { const k = String(legacy.get(id)?.status || '?'); m[k] = (m[k] || 0) + 1; return m }, {}), ids: missingInV3.slice(0, 25) },
+    missingInV3: { count: partial || legacyPartial ? null : missingInV3.length, byStatus: missingInV3.reduce((m: Record<string, number>, id) => { const k = String(legacy.get(id)?.status || '?'); m[k] = (m[k] || 0) + 1; return m }, {}), ids: missingInV3.slice(0, 25) },
     extraInV3: { count: extraInV3.length, ids: extraInV3.slice(0, 25) },
     tally, byChannel, commissionSources, examples,
     months: agg.months, monthsDiffering: Object.entries(agg.months).filter(([, m]: any) => m.differs.length).map(([k, m]: any) => ({ month: k, fields: m.differs })),
@@ -721,8 +760,9 @@ export async function rehearsalV3(o: { budgetMs?: number; windowDays?: number; p
     const { getSettingFresh, setSetting } = await import('./app-settings')
     const prev: any = await getSettingFresh<any>(V3_REHEARSAL_KEY, null)
     // The last 14 nights' headline numbers, so a trend can be read without re-running anything.
-    const history = [{ at: summary.at, compared: summary.compared, clean: summary.clean, missingInV3: summary.missingInV3.count, extraInV3: summary.extraInV3.count, partial, errors: errors.length }, ...((prev?.history as any[]) || [])].slice(0, 14)
-    await setSetting(V3_REHEARSAL_KEY, { ...summary, history }, 'guesty-v3-rehearsal')
-  } catch (e: any) { console.error('[guesty-v3] rehearsal save failed', errMsg(e).slice(0, 200)) }
+    const history = [{ at: summary.at, compared: summary.compared, clean: summary.clean, missingInV3: summary.missingInV3.count, extraInV3: summary.extraInV3.count, partial: partial || legacyPartial, errors: errors.length }, ...((prev?.history as any[]) || [])].slice(0, 14)
+    const w = await setSetting(V3_REHEARSAL_KEY, { ...summary, history }, 'guesty-v3-rehearsal')
+    if (!w.ok) { (summary as any).saveError = String(w.error || 'not saved').slice(0, 200); console.error('[guesty-v3] rehearsal save failed', w.error) }
+  } catch (e: any) { (summary as any).saveError = errMsg(e).slice(0, 200); console.error('[guesty-v3] rehearsal save failed', errMsg(e).slice(0, 200)) }
   return summary
 }
