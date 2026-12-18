@@ -11,6 +11,9 @@ import { noCodes } from '@/lib/briefs/field-recap'
 import { cleanText } from '@/lib/api-v1-text'
 import { unitLabel } from '@/lib/segments'
 import { weekDays, type WeekCard } from '@/lib/one-page-move-rules'
+import { getSettingFresh } from '@/lib/app-settings'
+import { listBreezewayPeople } from '@/lib/breezeway'
+import { DESK_STAGED_KEY, DESK_PUSH_LOG_KEY, readStaged, pushBatch, lastPushLine, type PushLogEntry } from '@/lib/desk-stage-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -33,6 +36,17 @@ export async function GET(req: NextRequest) {
         .gte('scheduled_date', days[0]).lte('scheduled_date', days[6]).neq('status', 'deleted').order('id').range(a, b), 20),
       db.from('breezeway_properties').select('home_id,reference_property_id,name').limit(3000),
     ])
+    // RETHINK PIECE 2: staged desk changes show on top of Breezeway (a task staged INTO this week is read too).
+    const [stagedRaw, logRaw] = await Promise.all([getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null), getSettingFresh<unknown>(DESK_PUSH_LOG_KEY, null).catch(() => null)])
+    const staged = readStaged(stagedRaw)
+    const have = new Set((r.rows as any[]).map(t => str(t.id)))
+    const pull = Object.values(staged).filter(e => !have.has(e.taskId) && e.after.date >= days[0] && e.after.date <= days[6]).map(e => e.taskId).slice(0, 200)
+    if (pull.length) {
+      const { data } = await db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at,started_at,sched:raw->>scheduled_time').in('id', pull).neq('status', 'deleted')
+      for (const t of (data || []) as any[]) (r.rows as any[]).push(t)
+    }
+    const roster: Record<number, string> = {}
+    if (Object.keys(staged).length) { try { for (const p of await listBreezewayPeople()) roster[Number((p as any).id)] = str((p as any).name) } catch { /* names fall back */ } }
     const byL: Record<string, { unit: string; market: string }> = {}
     for (const u of units) byL[u.listingId] = { unit: unitLabel(u.unit, u.building), market: u.market }
     const byHome: Record<string, { lid: string; name: string }> = {}
@@ -50,8 +64,12 @@ export async function GET(req: NextRequest) {
         done, started: !done && (!!t.started_at || /progress|start/i.test(str(t.status))),
         // A row whose ids don't line up with its names can't be dragged safely (we'd drop someone): no ids, read-only.
         assigneeIds: ids.length === names.length ? ids : [], assignees: names.length ? names : (str(t.assignee_name) ? [str(t.assignee_name)] : []), market: place.market })
+      const e = staged[str(t.id)], c = cards[cards.length - 1]
+      if (e && !done) { c.date = e.after.date; c.time = e.after.time || c.time; c.assigneeIds = e.after.ids; c.assignees = e.after.ids.map(id => roster[id] || 'Someone'); c.staged = true }
     }
-    return NextResponse.json({ ok: true, from, today, days, market, cards, truncated: !!r.truncated })
+    const inWeek = cards.filter(c => c.date >= days[0] && c.date <= days[6])
+    const log = (Array.isArray(logRaw) ? logRaw : []) as PushLogEntry[]
+    return NextResponse.json({ ok: true, from, today, days, market, cards: inWeek, pending: pushBatch(staged, market).length, lastPush: lastPushLine(log, market, today), truncated: !!r.truncated })
   } catch (e: any) {
     console.error('one-page week', e)
     return NextResponse.json({ ok: false, error: 'Could not load the week.' }, { status: 500 })

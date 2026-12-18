@@ -1,18 +1,23 @@
 // ONE-PAGE DESK, PIECE 3: move one Breezeway task to another person and/or day (drag on the Board or Schedule tab).
-// POST { taskId, assigneeIds?, date?, time? (HH:MM), confirm? } → { ok, taskId, date, assigneeIds, assignees, undo }
+// RETHINK PIECE 2 (Jon 12-18 20:42Z, one save model): the move is STAGED (app_settings desk_staged), not written to
+// Breezeway. /api/one-page/push sends staged moves. POST { taskId, assigneeIds?, date?, time? (HH:MM), confirm? }
+// → { ok, staged, taskId, date, assigneeIds, pending, undo }
 //   409 { guard: 'block' | 'check', reason, needsConfirm } when the task guard says the day doesn't fit.
 // Rules (pure, tested): lib/one-page-move-rules. The guard (lib/task-guard) judges the day the task lands on; a
 // departure clean never changes day. Same write gate as the scheduler's own assign (schedule:edit).
 import { NextResponse } from 'next/server'
+import { noCodes } from '@/lib/briefs/field-recap'
+import { cleanText } from '@/lib/api-v1-text'
 import { requireLevel } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { breezewayConfigured, updateBreezewayTask, retrieveBreezewayTask } from '@/lib/breezeway'
 import { neverAssignRefusal } from '@/lib/never-assign'
-import { bustBoards } from '@/lib/bust'
+import { getSettingFresh, setSetting } from '@/lib/app-settings'
+import { liveListings } from '@/lib/multical-data'
+import { DESK_STAGED_KEY, readStaged, currentOf, stageChange } from '@/lib/desk-stage-rules'
 import { checkTasks } from '@/lib/task-guard'
 import { resolveGuardType } from '@/lib/task-guard-rules'
 import { taskTabOf, isDoneStatus } from '@/lib/task-tabs-rules'
-import { planDeskMove, guardOutcome, needsGuard } from '@/lib/one-page-move-rules'
+import { planDeskMove, guardOutcome, needsGuard, hhmm } from '@/lib/one-page-move-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -22,7 +27,6 @@ const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_
 export async function POST(req: Request) {
   const gate = await requireLevel('schedule', 'edit')
   if (!gate.ok) return gate.res
-  if (!breezewayConfigured()) return NextResponse.json({ ok: false, error: 'Breezeway not configured.' }, { status: 503 })
   const body = await req.json().catch(() => ({} as any))
   const taskId = str(body?.taskId).trim()
   if (!/^\d{1,15}$/.test(taskId)) return NextResponse.json({ ok: false, error: 'taskId required' }, { status: 400 })
@@ -37,8 +41,13 @@ export async function POST(req: Request) {
   }
   const done = isDoneStatus(row.status, row.finished_at)
   const prevIds: number[] = Array.isArray(row.assignees) ? row.assignees.map((a: any) => Number(a?.id ?? a?.assignee_id)).filter((n: number) => Number.isFinite(n) && n > 0) : []
-  const task = { id: taskId, name: str(row.name), kind: taskTabOf(str(row.name), row.type_department), date: str(row.scheduled_date).slice(0, 10), time: str((row as any).sched) || null, done,
-    started: !done && (!!row.started_at || /progress|start/i.test(str(row.status))), listingId: lid || null, assigneeIds: prevIds }
+  // The desk shows staged changes on top of Breezeway, so a second drag starts from the staged state.
+  const store = readStaged(await getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null))
+  const mirror = { date: str(row.scheduled_date).slice(0, 10), ids: prevIds, time: hhmm((row as any).sched) }
+  const cur = currentOf(mirror, store[taskId])
+  const kind = taskTabOf(str(row.name), row.type_department)
+  const task = { id: taskId, name: str(row.name), kind, date: cur.date, time: cur.time || null, done,
+    started: !done && (!!row.started_at || /progress|start/i.test(str(row.status))), listingId: lid || null, assigneeIds: cur.ids }
   const plan = planDeskMove(task, { date: body?.date ?? null, assigneeIds: Array.isArray(body?.assigneeIds) ? body.assigneeIds : null, time: body?.time ?? null }, todayET())
   if (!plan.ok) return NextResponse.json({ ok: false, error: plan.reason, es: plan.es }, { status: 400 })
   const target = plan.patch.scheduled_date || task.date
@@ -52,23 +61,11 @@ export async function POST(req: Request) {
     const refusal = await neverAssignRefusal({ ids: plan.patch.assignments })
     if (refusal) return NextResponse.json({ ok: false, error: refusal }, { status: 400 })
   }
-  const w = await updateBreezewayTask(taskId, plan.patch)
-  if (!w.ok) {
-    console.error('one-page move: Breezeway', w.status, w.text.slice(0, 500))
-    return NextResponse.json({ ok: false, error: `Breezeway didn't take the change (status ${w.status}).` }, { status: 502 })
-  }
-  // VERIFY + WRITE THROUGH (same as /api/breezeway/assign): read the task back and stamp the mirror, so the board's
-  // reload shows the move instead of the pre-move row until the 30-minute sync.
-  let assignees: string[] = [], date = target
-  try {
-    const back = await retrieveBreezewayTask(taskId)
-    const t: any = back.ok && back.data ? (back.data.task || back.data) : null
-    const asg = Array.isArray(t?.assignments) ? t.assignments : []
-    const people = asg.map((a: any) => ({ id: a?.assignee_id ?? a?.id ?? null, name: a?.name ?? null })).filter((a: any) => a.id || a.name)
-    assignees = people.map((p: any) => str(p.name)).filter(Boolean)
-    if (t?.scheduled_date) date = str(t.scheduled_date).slice(0, 10)
-    await db.from('breezeway_tasks_sync').update({ assignees: people, scheduled_date: date }).eq('id', taskId)
-  } catch { /* the sync catches up; the write itself succeeded */ }
-  bustBoards()
-  return NextResponse.json({ ok: true, taskId, date, assigneeIds: plan.patch.assignments ?? prevIds, assignees, undo: plan.undo })
+  let market = ''
+  if (lid) { try { market = (await liveListings()).find(u => u.listingId === lid)?.market || '' } catch { /* push groups it under All */ } }
+  const after = { date: plan.patch.scheduled_date || cur.date, ids: plan.patch.assignments ?? cur.ids, time: plan.patch.scheduled_time ? hhmm(plan.patch.scheduled_time) : cur.time }
+  const next = stageChange(store, { taskId, listingId: lid || null, name: (noCodes(cleanText(str(row.name)) || '') || '').slice(0, 120), kind, market, mirror, after, names: [], by: str(gate.access.email), at: new Date().toISOString() })
+  const w = await setSetting(DESK_STAGED_KEY, next.store, str(gate.access.email) || null)
+  if (!w.ok) return NextResponse.json({ ok: false, error: 'Could not save the change. Try again.' }, { status: 500 })
+  return NextResponse.json({ ok: true, staged: next.staged, taskId, date: after.date, assigneeIds: after.ids, pending: Object.keys(next.store).length, undo: plan.undo })
 }

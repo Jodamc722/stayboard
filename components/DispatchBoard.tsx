@@ -72,7 +72,7 @@ export function DispatchBoard(p: {
         if (!r.ok || !j?.ok) throw new Error(String(j?.reason || j?.error || 'Breezeway did not answer'))
       } else await post(m.url, m.body)
       const who = to == null ? t('To assign') : rosterName(to)
-      setToast({ text: `${x.unit} → ${who} · ${t('sent to Breezeway')}`, undo: m.undo })
+      setToast({ text: `${x.unit} → ${who} · ${t('staged, Push to send')}`, undo: m.undo })
       p.onChanged()
     } catch (e: any) {
       setTasks(before)
