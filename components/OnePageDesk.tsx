@@ -12,6 +12,9 @@ import { ArrowRight } from 'lucide-react'
 import { CommandDayList } from '@/components/CommandDayList'
 import { ScheduleMultiCal } from '@/components/ScheduleMultiCal'
 import { OnePageScheduleList } from '@/components/OnePageScheduleList'
+import { OnePageSchedule } from '@/components/OnePageSchedule'
+import { ScheduleBoard } from '@/components/ScheduleBoard'
+import { DeskPushBar } from '@/components/DeskPushBar'
 import { OnePageDash } from '@/components/OnePageDash'
 import { MarketTeam } from '@/components/MarketTeam'
 import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
@@ -33,7 +36,7 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
   const [sub, setSub] = useState<OpSub>('Broward')
   const [tab, setTab] = useState<OpTab>('dashboard')
   const [more, setMore] = useState(false)
-  const [schedView, setSchedView] = useState<'list' | 'calendar'>('list')
+  const [schedView, setSchedView] = useState<'day' | 'week' | 'list' | 'calendar'>('list')
   // On All → Today: the classic list, or the GM split (Miami | North side by side). Jon 12-17 20:24Z.
   const [view, setView] = useState<'list' | 'markets'>('list')
   const [brief, setBrief] = useState<{ key: string; lines: string[] } | null | false>(null)
@@ -150,12 +153,18 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
         </div>)}
       {tab === 'dashboard' && <OnePageDash key={bm} market={bm} onTab={t => setTab(deskTab(m, t))} />}
       {/* Schedule: the list (assign) or the market's multi-calendar. The full Scheduler engine comes next (RETHINK piece 3). */}
+      {/* RETHINK (Jon 12-18 20:47Z): one Scheduler, several views. Day = the real Scheduler (same picker, notes, tags,
+          Staged → Push); Week = drag to a person and a day; List = assign from a list; Calendar = the market's stays.
+          Every view stages; one Push sends it all (DeskPushBar). */}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
         <div className="inline-flex self-start rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
-          {(['list', 'calendar'] as const).map(v => <button key={v} onClick={() => setSchedView(v)} aria-pressed={schedView === v} className={'rounded-md px-3 py-1 ' + (schedView === v ? 'text-white' : 'text-slate-600')} style={schedView === v ? { background: NAVY } : undefined}>{v === 'list' ? 'List' : 'Calendar'}</button>)}
+          {(['day', 'week', 'list', 'calendar'] as const).map(v => <button key={v} onClick={() => setSchedView(v)} aria-pressed={schedView === v} className={'rounded-md px-3 py-1 ' + (schedView === v ? 'text-white' : 'text-slate-600')} style={schedView === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'week' ? 'Week' : v === 'list' ? 'List' : 'Calendar'}</button>)}
         </div>
-        {schedView === 'list' ? <OnePageScheduleList key={bm} market={bm} /> : <ScheduleMultiCal key={bm} lockMarket={bm === 'All' ? undefined : bm as 'Miami' | 'Broward' | 'North'} />}
-        <Link href="/schedule" className="self-start text-[12px] font-semibold hover:underline" style={{ color: NAVY }}>Open the full Scheduler</Link>
+        {schedView !== 'list' ? <DeskPushBar key={bm + schedView} market={bm} onPushed={() => { /* the view reloads on its own Sync */ }} /> : null}
+        {schedView === 'day' && <ScheduleBoard key={bm} lockMarket={bm === 'All' ? undefined : bm as 'Miami' | 'Broward' | 'North'} />}
+        {schedView === 'week' && <OnePageSchedule key={bm} market={bm} />}
+        {schedView === 'list' && <OnePageScheduleList key={bm} market={bm} />}
+        {schedView === 'calendar' && <ScheduleMultiCal key={bm} lockMarket={bm === 'All' ? undefined : bm as 'Miami' | 'Broward' | 'North'} />}
       </div>}
       {tab === 'team' && (bm === 'All' ? <p className="text-[13px] text-slate-600">Pick Miami or North to see that team.</p> : <MarketTeam market={bm} markets={[bm]} lang="en" />)}
       {tab === 'upkeep' && <DeskUpkeep key={bm} market={bm} />}
