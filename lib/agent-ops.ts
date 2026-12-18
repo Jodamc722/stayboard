@@ -596,6 +596,10 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     if (a.accommodates != null && l.accommodates !== a.accommodates) listPatch.accommodates = a.accommodates
     if (l.bedrooms !== a.bedrooms.length) listPatch.bedrooms = a.bedrooms.length
     const print = (sp: any[]) => sp.filter(x => x?.type === 'BEDROOM').sort((x, y) => (x.roomNumber ?? 999) - (y.roomNumber ?? 999)).map(x => Object.entries(x.beds || {}).filter(([, n]) => Number(n) > 0).map(([t, n]) => n + ' ' + t).join(' + ') || '(empty)')
+    // A bedroom that has beds is removed only when the row says allowRemove:true (Vic, PR 498): a short list must not
+    // quietly delete a real bedroom on the channels.
+    const blocked = steps.filter(x => x.kind === 'remove' && x.hasBeds)
+    if (blocked.length && !a.allowRemove) return { status: 'refused', result: { error: `would remove ${blocked.length} bedroom(s) that have beds; list every bedroom, or set allowRemove:true`, nickname: l.nickname, bedroomsNow: print(before), steps } }
     if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, bedroomsNow: print(before), steps, listPatch } }
     if (!steps.length && !Object.keys(listPatch).length) return { status: 'done', result: { unchanged: true, nickname: l.nickname, bedrooms: print(before) } }
     const errors: string[] = []

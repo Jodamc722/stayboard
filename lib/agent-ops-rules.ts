@@ -36,7 +36,7 @@ export type CleanArgs =
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
   | { op: 'bz_task_delete'; tasks: BzCloseItem[] }
   | { op: 'bz_task_comment'; taskId: number; body: string }
-  | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null }
+  | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null; allowRemove: boolean }
   | { op: 'onboard_record_create' } & OcArgs
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
@@ -708,7 +708,8 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       }
       let accommodates: number | null = null
       if (o.accommodates !== undefined && o.accommodates !== null) { const v = Number(o.accommodates); if (!Number.isInteger(v) || v < 1 || v > 30) return { ok: false, error: 'accommodates must be a whole number 1-30' }; accommodates = v }
-      return { ok: true, args: { op, listingId, bedrooms, accommodates } }
+      if (o.allowRemove !== undefined && typeof o.allowRemove !== 'boolean') return { ok: false, error: 'allowRemove must be true or false' }
+      return { ok: true, args: { op, listingId, bedrooms, accommodates, allowRemove: o.allowRemove === true } }
     }
     case 'guesty_listing_update': {
       const r = cleanLu(o)
@@ -1313,7 +1314,7 @@ export const GR_BED_TYPES = ['KING_BED', 'QUEEN_BED', 'DOUBLE_BED', 'SINGLE_BED'
 export type GrBedType = typeof GR_BED_TYPES[number]
 export type GrBeds = Partial<Record<GrBedType, number>>
 export type GrSpace = { _id: string; type: string; roomNumber?: number; name?: string; beds?: Record<string, number> }
-export type GrStep = { kind: 'edit'; spaceId: string; beds: Record<string, number> } | { kind: 'add'; name: string; beds: GrBeds } | { kind: 'remove'; spaceId: string; name: string }
+export type GrStep = { kind: 'edit'; spaceId: string; beds: Record<string, number> } | { kind: 'add'; name: string; beds: GrBeds } | { kind: 'remove'; spaceId: string; name: string; hasBeds: boolean }
 const bedsOf = (sp: GrSpace) => Object.fromEntries(Object.entries(sp.beds || {}).filter(([, n]) => Number(n) > 0).map(([t, n]) => [t, Number(n)]))
 const sameBeds = (a: Record<string, number>, b: Record<string, number>) => { const ka = Object.keys(a).sort(), kb = Object.keys(b).sort(); return ka.join() === kb.join() && ka.every(k => a[k] === b[k]) }
 export function grPlan(spaces: GrSpace[], want: GrBeds[]): GrStep[] {
@@ -1328,7 +1329,7 @@ export function grPlan(spaces: GrSpace[], want: GrBeds[]): GrStep[] {
     for (const t of Object.keys(have)) if (!(t in body)) body[t] = 0
     steps.push({ kind: 'edit', spaceId: sp._id, beds: body })
   })
-  for (const sp of beds.slice(want.length)) steps.push({ kind: 'remove', spaceId: sp._id, name: sp.name || 'room ' + (sp.roomNumber ?? '?') })
+  for (const sp of beds.slice(want.length)) steps.push({ kind: 'remove', spaceId: sp._id, name: sp.name || 'room ' + (sp.roomNumber ?? '?'), hasBeds: Object.keys(bedsOf(sp)).length > 0 })
   return steps
 }
 /** True when the listing's bedrooms (roomNumber order) hold exactly the wanted beds. */
