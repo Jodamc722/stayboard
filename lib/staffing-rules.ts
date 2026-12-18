@@ -82,7 +82,7 @@ export function deriveStaffing(o: {
     // isn't housekeeping, or departures under a fifth of their Breezeway work when the role is unknown.
     const hkRole = /housekeep|cleaner|limpieza|hk\b/i.test(role)
     const notHk = role && !hkRole ? true : !role && total > 0 && dc / total < 0.2
-    const why = shared ? 'shared login' : salaried ? 'salaried' : !dc ? 'no departure cleans in 30 days' : notHk ? (role ? `role: ${role}` : 'mostly other work') : gone ? 'no longer working' : 'holds departure cleans'
+    const why = shared ? 'shared login' : salaried ? 'not on hourly KPI' : !dc ? 'no departure cleans in 30 days' : notHk ? (role ? `role: ${role}` : 'mostly other work') : gone ? 'no longer working' : 'holds departure cleans'
     const p = planned.get(k) || {}
     const ph = Object.values(p)
     return {
