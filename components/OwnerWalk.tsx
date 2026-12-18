@@ -39,7 +39,7 @@ const CSS = `
 .ow-closed .ow-qty,.ow-closed .ow-yn{pointer-events:none;opacity:.55}
 .ow-err{color:var(--bad);font-size:14px}.ow-ok{color:var(--ok);font-weight:600}
 `
-export function OwnerWalk({ code, k }: { code: string; k: string }) {
+export function OwnerWalk({ api, k = '' }: { api: string; k?: string }) {
   const [d, setD] = useState<Sheet | null>(null); const [err, setErr] = useState('')
   const [counts, setCounts] = useState<Record<string, number>>({}); const [note, setNote] = useState(''); const [by, setBy] = useState('')
   // LINEN, ITS OWN SECTION (Jon, 2026-11-17: "we should be able to do the same for linen. Its own section"): the same
@@ -47,8 +47,8 @@ export function OwnerWalk({ code, k }: { code: string; k: string }) {
   const [sec, setSec] = useState<'supplies' | 'linen'>('supplies')
   const [ui, setUi] = useState(0); const [saving, setSaving] = useState(false); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState('')
   const pend = useRef<Record<string, number>>({}); const timer = useRef<any>(null)
-  const call = (method: string, body?: unknown) => fetch('/api/join/' + code + '/walk' + (method === 'GET' ? '?k=' + encodeURIComponent(k) : ''), { method, cache: 'no-store', headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify({ k, ...(body as object) }) : undefined }).then(r => r.json()).catch(() => null)
-  useEffect(() => { call('GET').then(x => { if (!x?.ok) { setErr(x?.error || 'Could not open the walkthrough. Check your connection.'); return } setD(x); setCounts(x.counts || {}); setNote(x.note || ''); setBy(x.by || '') }) /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [code, k])
+  const call = (method: string, body?: unknown) => fetch(api + (method === 'GET' && k ? '?k=' + encodeURIComponent(k) : ''), { method, cache: 'no-store', headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(k ? { k, ...(body as object) } : body) : undefined }).then(r => r.json()).catch(() => null)
+  useEffect(() => { call('GET').then(x => { if (!x?.ok) { setErr(x?.error || 'Could not open the walkthrough. Check your connection.'); return } setD(x); setCounts(x.counts || {}); setNote(x.note || ''); setBy(x.by || '') }) /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [api, k])
   async function flush(extra: Record<string, unknown> = {}) {
     clearTimeout(timer.current); const c = pend.current; pend.current = {}
     setSaving(true); const x = await call('PATCH', { counts: c, note, by, ...extra }); setSaving(false)

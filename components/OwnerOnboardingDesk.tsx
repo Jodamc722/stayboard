@@ -252,7 +252,7 @@ function InventoryReview({ rec, sup, units, uLabel, onApply, onMsg }: { rec: Any
   useEffect(() => { fetch('/api/owner-onboarding/settings').then(r => r.json()).then(d => setTeam(d?.settings?.walkTo || [])).catch(() => {}) }, [])
   const w = rec.walk || null
   const host = typeof window !== 'undefined' ? window.location.origin : ''
-  const link = w?.key ? `${host}/join/${rec.code}/walk?k=${w.key}` : ''
+  const link = w?.key ? `${host}/inv/${w.key}` : ''
   async function post(path: string, body: Any, tag: string) {
     setBusy(tag); setNote('')
     const d = await fetch(`/api/owner-onboarding/${rec.code}${path}`, { method: path ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json()).catch(() => null)

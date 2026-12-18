@@ -4,6 +4,7 @@
 // Sent through the app's mail (Resend) with Jon as reply-to and copied. The W-9 and the bank details are NEVER in
 // the email: it links to the onboarding page, where a signed-in teammate downloads the filled forms. The signed
 // agreement goes as an attachment. Recipients are a setting (app_settings 'oo_settings'). Server-only.
+import { noCodes } from '@/lib/briefs/field-recap'
 import 'server-only'
 import { getSettingFresh, setSetting } from './app-settings'
 import { sendResendEmail, type MailAttachment } from './resend-send'
@@ -260,8 +261,8 @@ export async function sendWalkRequest(r: OORecord, origin: string, to: string[],
     eyebrow: 'Walkthrough needed', heading: `Walk ${where} and count the inventory`,
     paragraphs: ['Hello,', `We are onboarding <b>${escHtml(where)}</b>${r.custom.ownerName ? ' for ' + escHtml(r.custom.ownerName) : ''}. ${said} Before we order anything, please walk the unit and record what is actually there.`],
     list: ['Open the count sheet on your phone (no sign-in needed)', 'For each item, enter how many are there, or tap Yes or No for single items', 'Tap Finish when you are done; it saves as you go'], ordered: true,
-    cta: { label: 'Start the walkthrough', url: `${site}/join/${r.code}/walk?k=${r.walk.key}` },
-    details: { title: 'The home', rows: [['Property', r.attach.property], ...units.map((h, i) => [units.length > 1 ? unitName(h, i) : 'Address', [units.length > 1 ? '' : unitWord(h.unit), h.address, h.access ? 'Access: ' + h.access : ''].filter(Boolean).join(' · ')] as [string, string])] },
+    cta: { label: 'Start the walkthrough', url: `${site}/inv/${r.walk.key}` },
+    details: { title: 'The home', rows: [['Property', r.attach.property], ...units.map((h, i) => [units.length > 1 ? unitName(h, i) : 'Address', [units.length > 1 ? '' : unitWord(h.unit), h.address, h.access ? 'Access: ' + noCodes(h.access) : ''].filter(Boolean).join(' · ')] as [string, string])] },
     sign: { name: by.split('@')[0].replace(/^./, c => c.toUpperCase()) || 'Stay Hospitality', email: by || undefined }, footer: 'Sent by Lighthouse for Stay Hospitality · Owner onboarding',
   })
   const res = await sendOnboardingMail({ to: list, subject: `Walkthrough needed: ${where}`, html })
