@@ -6,7 +6,8 @@
 // confirmation of a time booked."
 //
 // Three things, all here:
-//  1. HOLIDAYS. No booking link offers a time on a major US holiday, whatever its days and hours say.
+//  1. HOLIDAYS AND WEEKENDS. No booking link offers a time on a US holiday or a weekend, whatever its days and hours say
+//     (weekends and every holiday: Jon, 2026-12-18).
 //  2. DAYS OFF. An all-day "Out of office" on the host's calendar closes those days even when Google has
 //     it marked Free. Google marks every new all-day event Free, so free/busy alone never sees it: that
 //     is exactly how his week off (on the calendar since Nov 11) was still being offered.
@@ -22,24 +23,49 @@ function nth(y: number, m: number, weekday: number, n: number): number {
   return last - ((ld - weekday + 7) % 7)
 }
 /**
- * The name of the US holiday on this day (YYYY-MM-DD), or ''. The six a hospitality office is closed
- * for meetings on: New Year's Day, Memorial Day, Independence Day, Labor Day, Thanksgiving, Christmas
- * Day, plus Christmas Eve. The Friday after Thanksgiving and the smaller federal holidays stay open;
- * a host who is off those days blocks them on the calendar.
+ * The name of the US holiday on this day (YYYY-MM-DD), or ''. ANY HOLIDAY (Jon, 2026-12-18: "make sure they can't pick
+ * a date on the weekends or any holidays"): every federal holiday, plus Christmas Eve, New Year's Eve and the Friday
+ * after Thanksgiving. A fixed-date holiday that falls on a weekend also closes the weekday it is observed on (the
+ * Friday before a Saturday, the Monday after a Sunday), as the federal calendar does.
  */
 export function usHoliday(day: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''))
   if (!m) return ''
   const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3])
+  const on = holidayOn(y, mo, d)
+  if (on) return on
+  // observed: Friday for a Saturday holiday, Monday for a Sunday one (New Year's Day of next year included)
+  const w = dow(y, mo, d)
+  const fixedAt = (n: number) => { const t = new Date(Date.UTC(y, mo - 1, d + n)); return FIXED(t.getUTCMonth() + 1, t.getUTCDate()) }
+  const obs = w === 5 ? fixedAt(1) : w === 1 ? fixedAt(-1) : ''
+  if (obs) return obs + ' (observed)'
+  return ''
+}
+/** The fixed-date holidays (they move to a weekday when they fall on a weekend). */
+function FIXED(mo: number, d: number): string {
   if (mo === 1 && d === 1) return "New Year's Day"
-  if (mo === 5 && d === nth(y, 5, 1, -1)) return 'Memorial Day'
+  if (mo === 6 && d === 19) return 'Juneteenth'
   if (mo === 7 && d === 4) return 'Independence Day'
-  if (mo === 9 && d === nth(y, 9, 1, 1)) return 'Labor Day'
-  if (mo === 11 && d === nth(y, 11, 4, 4)) return 'Thanksgiving'
-  if (mo === 12 && d === 24) return 'Christmas Eve'
+  if (mo === 11 && d === 11) return 'Veterans Day'
   if (mo === 12 && d === 25) return 'Christmas Day'
   return ''
 }
+function holidayOn(y: number, mo: number, d: number): string {
+  const f = FIXED(mo, d)
+  if (f) return f
+  if (mo === 1 && d === nth(y, 1, 1, 3)) return 'Martin Luther King Jr. Day'
+  if (mo === 2 && d === nth(y, 2, 1, 3)) return "Presidents' Day"
+  if (mo === 5 && d === nth(y, 5, 1, -1)) return 'Memorial Day'
+  if (mo === 9 && d === nth(y, 9, 1, 1)) return 'Labor Day'
+  if (mo === 10 && d === nth(y, 10, 1, 2)) return 'Columbus Day'
+  if (mo === 11 && d === nth(y, 11, 4, 4)) return 'Thanksgiving'
+  if (mo === 11 && d === nth(y, 11, 4, 4) + 1) return 'Day after Thanksgiving'
+  if (mo === 12 && d === 24) return 'Christmas Eve'
+  if (mo === 12 && d === 31) return "New Year's Eve"
+  return ''
+}
+/** NO WEEKENDS (Jon, 2026-12-18): no booking link offers a Saturday or Sunday, whatever its days say. */
+export const isWeekend = (day: string) => { const t = new Date(String(day) + 'T12:00:00Z'); const w = t.getUTCDay(); return Number.isFinite(t.getTime()) && (w === 0 || w === 6) }
 
 // ── 2. Days off on the calendar ─────────────────────────────────────────────────────────────────
 /** The few fields of a Google Calendar event this reads. */
