@@ -118,3 +118,17 @@ export function idsAfterDrop(prev: number[], fromPersonId: number | null, toPers
   const kept = prev.filter(n => n !== fromPersonId && n !== toPersonId)
   return [...kept, toPersonId].slice(0, 3)
 }
+
+/**
+ * The guard's "check" as one sentence for the confirm toast (Mia 12-17: no stacked colons). "turn day: done before
+ * arrival" → "17 West 305 is a turn day on Sat 12/19 (done before arrival)."; anything else → "Unit on Day (reason)."
+ * "today" in the reason means the target day here.
+ */
+export function guardSentence(unit: string, day: string, reason: string): string {
+  const r = String(reason || '').replace(/\btoday\b/g, 'that day').trim()
+  const m = /^turn day\s*:?\s*(.*)$/i.exec(r)
+  if (m) return `${unit} is a turn day on ${day}` + (m[1] ? ` (${m[1]}).` : '.')
+  const i = r.indexOf(':')
+  const words = i > 0 ? `${r.slice(0, i).trim()}, ${r.slice(i + 1).trim()}` : r
+  return words ? `${unit} on ${day} needs a check (${words}).` : `${unit} on ${day} needs a check.`
+}

@@ -6,7 +6,7 @@
 // Behind market_dash_v2 / ?v2=1 like the rest of the desk. Rules: lib/one-page-move-rules.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, GripVertical, Undo2, X } from 'lucide-react'
-import { weekRows, idsAfterDrop, addDays, isDepartureClean, type WeekCard } from '@/lib/one-page-move-rules'
+import { guardSentence, weekRows, idsAfterDrop, addDays, isDepartureClean, type WeekCard } from '@/lib/one-page-move-rules'
 import type { RosterPerson } from '@/lib/dispatch-rules'
 import { TaskSheet } from '@/components/TaskSheet'
 
@@ -54,7 +54,7 @@ export function OnePageSchedule(p: { market: string }) {
       const r = await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ taskId: a.card.id, assigneeIds: ids, ...(a.toDate !== a.card.date ? { date: a.toDate } : {}), confirm }) })
       const j = await r.json().catch(() => null)
-      if (r.status === 409 && j?.needsConfirm) { setWeek(before); setToast({ text: `${a.card.unit} on ${dayLabel(a.toDate).wd} ${dayLabel(a.toDate).md}: ${String(j.reason || '').replace(/\btoday\b/g, 'that day')}`, confirm: a }); return }
+      if (r.status === 409 && j?.needsConfirm) { setWeek(before); setToast({ text: guardSentence(a.card.unit, `${dayLabel(a.toDate).wd} ${dayLabel(a.toDate).md}`, String(j.reason || '')), confirm: a }); return }
       if (!r.ok || !j?.ok) { setWeek(before); setToast({ text: `Could not move ${a.card.unit}: ${j?.reason || j?.error || 'Breezeway did not answer'}`, error: true }); return }
       const who = ids.length ? ids.map(nameOf).filter(Boolean).join(', ') : 'To assign'
       const when = a.toDate !== a.card.date ? ' · ' + dayLabel(a.toDate).wd + ' ' + dayLabel(a.toDate).md : ''
