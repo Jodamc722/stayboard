@@ -9,7 +9,7 @@
 
 /** "Jon's AI assistant (Remi, reviews):" at the top, or the line Slack's Claude connector adds at the bottom. */
 const LABEL = /^[>\s*_~`]*Jon['’]s AI assistant \(/i
-const SENT_USING = /^[\s>*_~`]*(?:sent using|enviado (?:usando|con))\b.*claude.*$/gim
+const SENT_USING = /^[\s>*_~`]*(?:sent (?:using|from|via|with)|enviado (?:usando|con|desde|por|mediante|v[ií]a))(?![a-záéíóúñ]).*claude.*$/gim
 /** A line that is a note to Jon, not to the room: "For Jon: …", "Jon: waiting on your yes". */
 const FOR_JON = /^[\s>*_~`]*(?:for jon|para jon|note for jon|jon only)\b[:\s-]/i
 
@@ -30,6 +30,13 @@ export function forRoom(text: string): string {
     if (!skipping) out.push(l)
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+/** The translation as posted: a "Sent using/from Claude" line the model carried over (or wrote in Spanish) is
+ *  taken out too (Bree 12-14: "*Enviado desde* @Claude"). */
+export function stripSentLine(text: string): string {
+  SENT_USING.lastIndex = 0
+  return String(text || '').replace(SENT_USING, '').replace(/\n{3,}/g, '\n\n').trim()
 }
 
 /** Nothing worth translating: a thank-you or "done" once the label, tags and emoji are taken out. */

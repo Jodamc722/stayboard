@@ -110,11 +110,12 @@ function slackText(a: Alert, who: string): string {
  * The cron's job (every 5 minutes, from /api/cron/eve-reminders): fire what is due, nag the people
  * who haven't confirmed, close what is done. Returns a short tally for the run log.
  */
-export async function runHandoffs(): Promise<{ fired: number; nagged: number; closed: number; notes: string[] }> {
+export async function runHandoffs(): Promise<{ fired: number; nagged: number; closed: number; notes: string[]; held: string[] }> {
   const alerts = await readAlerts()
   const now = Date.now()
   let fired = 0, nagged = 0, closed = 0
   const notes: string[] = []
+  const held: string[] = []
   let changed = false
   const { postToChannel, postThreadReply } = await import('./slack')
   // NOTHING BETWEEN 8PM AND 7AM ET (Jon, 2026-11-05) from Eve's alerts: the bell has it at once, the
@@ -138,7 +139,7 @@ export async function runHandoffs(): Promise<{ fired: number; nagged: number; cl
     if (isDue(a, now)) {
       a.recipients = await recipientsFor(a)
       a.firedAt = new Date(now).toISOString()
-      if (a.channel && a.source === 'eve' && !open) { a.slackHeld = true; notes.push(a.title + ': Slack post held until 7am ET') }
+      if (a.channel && a.source === 'eve' && !open) { a.slackHeld = true; held.push(a.title + ': Slack post held until 7am ET') }
       // A quiet alert tags nobody — unless it was raised WITH names (a safety matter tags Jon and
       // Roberto in the one customer-care post rather than getting a second post in #leadership).
       else if (a.channel) await post(a)
@@ -155,7 +156,8 @@ export async function runHandoffs(): Promise<{ fired: number; nagged: number; cl
     if (shouldClose(a, now)) { a.closedAt = new Date(now).toISOString(); a.closedBy = 'auto'; closed++; changed = true }
   }
   if (changed) await writeAlerts(alerts, 'cron')
-  return { fired, nagged, closed, notes }
+  // A quiet-hours hold is expected, not a failure (Vic 12-14): it is reported apart from notes, which are real errors.
+  return { fired, nagged, closed, notes, held }
 }
 
 /**
