@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -35,6 +35,7 @@ export type CleanArgs =
   | { op: 'guesty_reservation_create'; listingId: string; checkIn: string; checkOut: string; guestId: string | null; guestFromCode: string | null; fareAccommodation: number; fareCleaning: number; source: string }
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
   | { op: 'bz_task_delete'; tasks: BzCloseItem[] }
+  | { op: 'bz_task_comment'; taskId: number; body: string; walkCodes?: string[] }
   | { op: 'onboard_record_create' } & OcArgs
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
@@ -674,6 +675,18 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       const r = cleanBzClose(o)
       return r.ok ? { ok: true, args: { op, tasks: r.tasks } } : r
     }
+    case 'bz_task_comment': {
+      // ONE COMMENT ON ONE BREEZEWAY TASK (Jon 2026-12-18, Salato pre-walk: "add inventory links ... attach to breezeway
+      // tasks ... also add keys duplicate"). Plain text, the crew sees it in the app. Rules: bzCommentRefusal.
+      const taskId = Number(o.taskId ?? o.task_id), body = String(o.body ?? o.text ?? '').replace(/\r/g, '').trim()
+      if (!Number.isInteger(taskId) || taskId <= 0 || String(taskId).length > 15) return { ok: false, error: 'taskId must be a Breezeway task id' }
+      // walkCodes: owner-onboarding records whose walkthrough count sheet link the runner makes (if missing) and adds
+      // under the text, one line per home. The link's key is made and read on the server, never carried in the row.
+      const walkCodes = Array.isArray(o.walkCodes) ? o.walkCodes.map((x: any) => String(x || '').trim()) : []
+      if (walkCodes.length > 4 || walkCodes.some((c: string) => !/^[a-z0-9]{6,40}$/i.test(c))) return { ok: false, error: 'walkCodes must be up to 4 onboarding codes' }
+      const why = bzCommentRefusal(body)
+      return why ? { ok: false, error: why } : { ok: true, args: { op, taskId, body, ...(walkCodes.length ? { walkCodes } : {}) } }
+    }
     case 'guesty_listing_update': {
       const r = cleanLu(o)
       return r.ok ? { ok: true, args: { op, ...r.args } } : r
@@ -1249,4 +1262,22 @@ export function ocSteps(done: string[], today: string): { key: string; status: '
   const out = OC_STEPS.map(k => ({ key: k as string, status: (done.includes(k) ? 'done' : 'todo') as 'todo' | 'doing' | 'done', date: done.includes(k) ? today : '', note: done.includes(k) ? 'Set when the record was made from Guesty' : '' }))
   const next = out.find(x => x.status !== 'done'); if (next) next.status = 'doing'
   return out
+}
+
+/** bz_task_comment text: 1-1500 characters, no HTML, nothing that looks like a door or Wi-Fi code, money, a phone number
+ *  or an email address (the crew's app is shared), and links only to Lighthouse or Google Docs / Sheets / Drive. */
+export const BZ_COMMENT_MAX = 1500
+export const BZ_COMMENT_HOSTS = ['lighthouse-stay.vercel.app', 'docs.google.com', 'drive.google.com']
+export function bzCommentRefusal(body: string): string | null {
+  if (!body) return 'body is empty'
+  if (body.length > BZ_COMMENT_MAX) return `body is over ${BZ_COMMENT_MAX} characters`
+  if (/[<>]/.test(body)) return 'body has < >'
+  const links = body.match(/https?:\/\/[^\s)]+/gi) || []
+  for (const l of links) {
+    let host = ''
+    try { const u = new URL(l); if (u.protocol !== 'https:') return 'links must be https'; host = u.hostname.toLowerCase() } catch { return 'a link is malformed' }
+    if (BZ_COMMENT_HOSTS.indexOf(host) < 0) return 'links may only point to Lighthouse or Google Docs, Sheets or Drive'
+  }
+  const why = tsTextRefusal(body.replace(/https?:\/\/[^\s)]+/gi, ' '))
+  return why && why !== 'contains a link' ? 'body ' + why : null
 }
