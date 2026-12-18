@@ -206,7 +206,7 @@ export function ScheduleBoard({ embedded, tab: tabProp, tabs: tabsSlot }: { embe
   // DRAG A CLEAN ONTO A PERSON (Jon 2026-12-17: "the cards on the scheduler can be moved and dragged"). Drop a day-view
   // row on a name in the working rail = the same pick as the cleaner dropdown (staged, then Push), with Undo.
   const [dragKey, setDragKey] = useState<string | null>(null)
-  const [dropNote, setDropNote] = useState<{ text: string; undo: () => void } | null>(null)
+  const [dropNote, setDropNote] = useState<{ id: number; text: string; undo: () => void } | null>(null)
   const [market, setMarket] = useState<'all' | 'vendor' | typeof MARKETS[number]>('all')
   const [sortBy, setSortBy] = useState<'building' | 'area' | 'unit' | 'checkout' | 'nights' | 'cleaner'>('building')
   const [overrides, setOverrides] = useState<Record<string, Person>>({})
@@ -546,8 +546,9 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
     const before = mainOf(c)
     if (before && before.id === p.id) return
     setPerson(c, p)
-    setDropNote({ text: shortTeamName(tidyName(p.name)) + ' on ' + c.unit + ' (staged, Push to send)', undo: () => { setPerson(c, before); setDropNote(null) } })
-    setTimeout(() => setDropNote(n => (n && n.text.endsWith(c.unit + ' (staged, Push to send)') ? null : n)), 8000)
+    const id = Date.now()
+    setDropNote({ id, text: shortTeamName(tidyName(p.name)) + ' on ' + c.unit + ' (staged, Push to send)', undo: () => { setPerson(c, before); setDropNote(null) } })
+    setTimeout(() => setDropNote(n => (n && n.id === id ? null : n)), 8000)
   }
   function toggleSelect(c: Clean, on?: boolean) { const k = keyOf(c); setSelected(prev => { const n = { ...prev }; const v = on === undefined ? !n[k] : on; if (v) n[k] = true; else delete n[k]; return n }) }
   // Vendor rows never join a bulk selection: there is nobody of ours to assign and no Breezeway
@@ -1409,7 +1410,7 @@ async function pushBlocks() {
               sheet that sat under it is in the More menu. */}
           {!embedded && (
           <div className="space-y-3">
-            <WorkingRail head={view === 'day' ? <ScheduleCrewPill date={boardDate} today={todayForHead} short={headShort} open={capOpen} onToggle={() => setCapOpen(o => !o)} /> : null} rosters={rosters} date={boardDate} dayLabel={((data.days[0] && data.days[0].dow) || '') + ' ' + fmtDate(boardDate)} docs={teamDocs} markets={stripMarkets} saveState={teamSave} staff={boardStaff} crew={boardCrew} skipped={boardSkipped} shiftHours={SHIFT_H} growth={Number(GROWTH) || 0} load={cleanerLoad} dollars={rateDollars} payPerHour={PAY} isPast={boardIsPast} moveTo={moveTo} offToday={boardIsPast ? undefined : isOffToday} onPunched={(d, names) => setPunched({ date: d, list: names.map(name => ({ name })) })} onSet={setTeamCell} onAdd={addTeamMember} onRemove={removeTeamMember} dragging={!!dragKey && view === 'day'} onDropClean={dropOnPerson} />
+            <WorkingRail head={view === 'day' ? <ScheduleCrewPill date={boardDate} today={todayForHead} short={headShort} open={capOpen} onToggle={() => setCapOpen(o => !o)} /> : null} rosters={rosters} date={boardDate} dayLabel={((data.days[0] && data.days[0].dow) || '') + ' ' + fmtDate(boardDate)} docs={teamDocs} markets={stripMarkets} saveState={teamSave} staff={boardStaff} crew={boardCrew} skipped={boardSkipped} shiftHours={SHIFT_H} growth={Number(GROWTH) || 0} load={cleanerLoad} dollars={rateDollars} payPerHour={PAY} isPast={boardIsPast} moveTo={moveTo} offToday={boardIsPast ? undefined : isOffToday} onPunched={(d, names) => setPunched({ date: d, list: names.map(name => ({ name })) })} onSet={setTeamCell} onAdd={addTeamMember} onRemove={removeTeamMember} dragging={!!dragKey && view === 'day' && !boardIsPast} onDropClean={dropOnPerson} />
           </div>
           )}
           <div className="space-y-2 min-w-0">
@@ -1448,8 +1449,8 @@ async function pushBlocks() {
                     const newBuilding = (sortBy === 'building' && (i === 0 || rows[i - 1].hub !== c.hub || (!!rows[i - 1].vendor !== !!c.vendor))) || (sortBy === 'area' && (i === 0 || (rows[i - 1].city || '') !== (c.city || '')))
                     return (
                       <Fragment key={keyOf(c)}>
-                      <tr draggable={view === 'day' && !!data.breezeway && !c.movedTo && !c.vendor} onDragStart={ev => { ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', keyOf(c)); setDragKey(keyOf(c)) }} onDragEnd={() => setDragKey(null)}
-                        title={view === 'day' && data.breezeway && !c.movedTo && !c.vendor ? 'Drag onto a name in the working list to assign' : undefined}
+                      <tr draggable={view === 'day' && !boardIsPast && !!data.breezeway && !c.movedTo && !c.vendor} onDragStart={ev => { ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', keyOf(c)); setDragKey(keyOf(c)) }} onDragEnd={() => setDragKey(null)}
+                        title={view === 'day' && !boardIsPast && data.breezeway && !c.movedTo && !c.vendor ? 'Drag onto a name in the working list to assign' : undefined}
                         className={`group flex flex-wrap items-center sm:table-row hover:brightness-95 transition border-t ${newBuilding ? 'border-line/80 border-t-2' : 'border-line'} ${c.movedTo ? 'opacity-60' : blockStaged[keyOf(c)] ? 'bg-red-100' : selected[keyOf(c)] ? 'bg-brand-50/40' : isUnassigned(c) ? 'bg-rose-50/40' : (!e.label && !overrides[keyOf(c)] && !c.vendor) ? 'bg-amber-50/40' : ''}`}>
                         <td className="order-1 shrink-0 sm:table-cell px-2.5 py-1.5 align-middle">{!c.movedTo && <input type="checkbox" checked={!!selected[keyOf(c)]} onChange={ev => toggleSelect(c, ev.target.checked)} className="accent-brand-600" />}{c.syncStatus === 'guesty-only' && !c.guestyOnly && <span title="In Guesty but not synced to Breezeway yet"><AlertTriangle size={12} className="inline text-amber-500 ml-0.5" /></span>}</td>
                         <td className="order-4 grow basis-44 min-w-0 sm:table-cell px-2.5 py-1.5 align-middle">{c.vendor ? (
@@ -1772,8 +1773,8 @@ function WorkingRail({ dragging = false, onDropClean, head, date, dayLabel, docs
                 const notCounted = ACTIVE.test(eff(r)) && !counted && !NON_CLEANERS[r.mem]
                 return (
                   <div key={r.mem} className={'group py-0.5' + (dragging && ACTIVE.test(eff(r)) ? ' rounded-md outline-dashed outline-1 outline-brand-300 px-1 -mx-1' : '')}
-                    onDragOver={dragging && onDropClean ? ev => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move' } : undefined}
-                    onDrop={dragging && onDropClean ? ev => { ev.preventDefault(); onDropClean(r.mem) } : undefined}>
+                    onDragOver={dragging && onDropClean && ACTIVE.test(eff(r)) ? ev => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move' } : undefined}
+                    onDrop={dragging && onDropClean && ACTIVE.test(eff(r)) ? ev => { ev.preventDefault(); onDropClean(r.mem) } : undefined}>
                     {/* TWO LINES (2026-11-16 audit): name and status on the first, the clock and the load on the second. On one
                         line the 280px rail left the name three letters ("Al…") or none at all. */}
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
