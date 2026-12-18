@@ -11,7 +11,9 @@ export const LANES: ReadonlyArray<Lane> = [
   { key: 'builder', name: 'Builder', takes: 'a Lighthouse bug, a missing feature, anything that needs code or a new button', area: 'app' },
   { key: 'service', name: 'Customer Service', takes: 'a guest case: claim, refund or compensation, escalation, a reservation problem, a guest-affecting glitch', area: 'guests' },
   { key: 'guests', name: 'Guests', takes: 'routine guest messaging and reviews', area: 'guests' },
-  { key: 'money', name: 'Owners & Money', takes: 'owners, owner statements, billables, payouts, invoices', area: 'statements' },
+  { key: 'money', name: 'Owners & Money', takes: 'owners, owner statements, owner reports, payouts, 1099s and QuickBooks', area: 'statements' },
+  // Penny's assistant (Jon, 2026-12-16: "Looks like Penny is being overloaded, give her an agent assistant.").
+  { key: 'billing', name: 'Bea · Billables', takes: 'billables, Breezeway billable tasks, invoices, reimbursements and bill-backs to owners', area: 'billables' },
   { key: 'revenue', name: 'Revenue', takes: 'pricing, listings, house rules, pacing', area: 'revenue' },
   { key: 'adam', name: 'Adam', takes: 'Cloudbeds and the Garden Hotel (Botanica)', area: 'ops' },
   { key: 'team', name: 'Team', takes: 'crews, staffing, hiring, labor and payroll questions', area: 'team' },

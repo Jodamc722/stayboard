@@ -38,14 +38,24 @@ export const isDeskReview = (v: unknown): v is DeskReview => v === 'pending' || 
 
 const PROJECT = 'https://claude.ai/code/project/chan_01TLkxVSaMyT8E9pjAAXLsWq?thread='
 
+/** chat: the agent's thread in the Agents project, or '' while it has none (the desk then says "Chat not set up yet"). */
 export type DeskAgent = { key: string; name: string; role: string; runs: string; chat: string }
+/** An agent's chat link, or null when it has none yet (only https links count). */
+export const deskChat = (key: string): string | null => {
+  const c = DESK_AGENTS.find(a => a.key === key)?.chat || ''
+  return /^https:\/\//.test(c) ? c : null
+}
 
 export const DESK_AGENTS: DeskAgent[] = [
   { key: 'eve', name: 'Eve · Chief of Staff', role: 'Your front door: hands out work, Friday scorecards', runs: 'Fri 2:19 pm · weekdays 7:47 am', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqTJPZAdojWUvYCgG11TdeGg' },
   { key: 'builder', name: 'Max · Builder', role: 'The only agent that writes Lighthouse code', runs: 'On request', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqYPsu3mHbo3xPmgan9Hmb5B' },
   { key: 'guests', name: 'Lucy · Guests', role: 'Guest experience and reviews', runs: 'Mon 3:41 pm', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqFReYhjEGcpVZhuRznuDgGq' },
   { key: 'revenue', name: 'Ray · Revenue', role: 'Listings, pricing and pacing', runs: 'Tue 1:37 pm', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqVxwE1qeHmHuqQbVVcJDJNG' },
-  { key: 'money', name: 'Penny · Owners & Money', role: 'Owner reports, billables and payouts', runs: 'Tue 3:12 pm', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqBWeoDYk8yXDhK9VbuRVZ7n' },
+  // Penny hands billables to Bea (Jon, 2026-12-16: "Looks like Penny is being overloaded, give her an agent assistant.").
+  { key: 'money', name: 'Penny · Owners & Money', role: 'Owner statements, owner reports and payouts', runs: 'Tue 3:12 pm', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqBWeoDYk8yXDhK9VbuRVZ7n' },
+  // Bea, Penny's assistant (Jon, 2026-12-16: "Looks like Penny is being overloaded, give her an agent assistant. Can be
+  // another agent."). No chat thread yet: chat '' shows "Chat not set up yet" on the desk until Jon makes one.
+  { key: 'billing', name: 'Bea · Billables', role: 'Billables, invoices and reimbursements (helps Penny)', runs: 'On request', chat: '' },
   { key: 'sales', name: 'Cole · Sales', role: 'Sales and owner onboarding', runs: 'Wed 1:44 pm', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWq9paS3AHHAT1iyQgW6sBsy8' },
   { key: 'marketing', name: 'Mia · Marketing', role: 'Ads, Ad Studio, visuals and campaigns', runs: 'Mon 1:38 pm', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqMyjFCyKXB6C4bYTGmdXZ17' },
   { key: 'properties', name: 'Hank · Properties', role: 'One page per building', runs: 'Wed 3:28 pm', chat: PROJECT + 'cmsg_01TLkxVSaMyT8E9pjAAXLsWqKE4z9AHYSntnqwJk6TCxYs' },
