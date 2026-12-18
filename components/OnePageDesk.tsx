@@ -11,7 +11,7 @@ import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
 import { CommandDayList } from '@/components/CommandDayList'
 import { CommandCenter } from '@/components/CommandCenter'
-import { OnePageSchedule } from '@/components/OnePageSchedule'
+import { ScheduleBoard } from '@/components/ScheduleBoard'
 import { MarketTeam } from '@/components/MarketTeam'
 import { OnePageBulk } from '@/components/OnePageBulk'
 import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
@@ -144,9 +144,10 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
           </div>
           {bm === 'All' && view === 'markets' ? null : rail}
         </div>)}
-      {(tab === 'board' || tab === 'schedule') && <OnePageBulk market={bm} onSwitchMarket={x => { const d = deskOfBoardMarket(x); setM(d.m); setSub(d.sub) }} />}
+      {tab === 'board' && <OnePageBulk market={bm} onSwitchMarket={x => { const d = deskOfBoardMarket(x); setM(d.m); setSub(d.sub) }} />}
       {tab === 'board' && <CommandCenter key={bm} initialMarket={bm === 'All' ? undefined : bm} embedded />}
-      {tab === 'schedule' && <div className="mt-3"><OnePageSchedule key={bm} market={bm} /><Link href="/schedule" className="mt-2 inline-block text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>Full scheduler</Link></div>}
+      {/* SCHEDULE = THE REAL SCHEDULER (Jon 12-18): the whole board, held on this desk's market. Drag to assign lives on the Day board. */}
+      {tab === 'schedule' && <div className="mt-3"><ScheduleBoard key={bm} lockMarket={bm === 'All' ? undefined : bm} /></div>}
       {tab === 'team' && (bm === 'All' ? <p className="text-[13px] text-slate-600">Pick Miami or North to see that team.</p> : <MarketTeam market={bm} markets={[bm]} lang="en" />)}
       {tab === 'upkeep' && <DeskUpkeep key={bm} market={bm} />}
       {tab === 'inventory' && <DeskInventory key={bm} market={bm} />}
