@@ -38,6 +38,11 @@ export type PropertyEmail = {
   autoCreate: boolean
   autoBuildForm: boolean
   attachPdf: boolean    // Elser only today
+  // PHOTO IDS RIDE ALONG (Jon, 2026-12-02, The Crosby: "Photo IDs for all occupants must be submitted to the
+  // Association before check-in"; "add ids if you can pull from check in form or messages, if not add need to
+  // add"). On: the draft carries the ID photos from the guest's completed check-in form, or the ID they
+  // uploaded through our own link, and says in red what is still missing. Off everywhere else.
+  attachIds?: boolean
   folder: string        // where the generated document files
   extraLines: string    // appended to the body — e.g. Salato's front-desk link
   // WHAT THE FILE IS CALLED when it downloads, when it files, and on the attachment line of the
@@ -205,6 +210,7 @@ function mergeOne(stored: any, base?: PropertyEmail): PropertyEmail {
     autoCreate: typeof s.autoCreate === 'boolean' ? s.autoCreate : b.autoCreate,
     autoBuildForm: typeof s.autoBuildForm === 'boolean' ? s.autoBuildForm : b.autoBuildForm,
     attachPdf: typeof s.attachPdf === 'boolean' ? s.attachPdf : b.attachPdf,
+    attachIds: typeof s.attachIds === 'boolean' ? s.attachIds : !!b.attachIds,
     folder: str(s.folder, b.folder, 200),
     extraLines: str(s.extraLines, b.extraLines, 2000),
     docName: str(s.docName, b.docName || DEFAULT_DOC_NAME, 200),
