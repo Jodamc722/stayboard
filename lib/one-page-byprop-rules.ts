@@ -46,3 +46,21 @@ export function bulkTargets(rows: PropRow[], ticked: Record<string, boolean>, al
 }
 
 export const STATE_WORD: Record<PropState, string> = { departure: 'Departure', vacant: 'Vacant', inhouse: 'Guest in house', owner: 'Owner block', unknown: 'Not read' }
+
+// SCHEDULE TYPE FILTERS (Jon, 2026-12-18 20:48Z: "right now it's only showing departure cleans and that should be the
+// default for scheduling, but then you should be able to select Inspections or maintenance and they should populate
+// with the person they're assigned to"). Strips ride with departure cleans; anything else is "Other".
+export type TypeKey = 'departures' | 'inspections' | 'maintenance' | 'other'
+export const TYPE_FILTERS: { key: TypeKey; label: string }[] = [
+  { key: 'departures', label: 'Departure cleans' }, { key: 'inspections', label: 'Inspections' }, { key: 'maintenance', label: 'Maintenance' }, { key: 'other', label: 'Other' },
+]
+export const DEFAULT_TYPES: TypeKey[] = ['departures']
+export function typeKey(c: { kind: string }): TypeKey {
+  if (c.kind === 'departures' || c.kind === 'strips') return 'departures'
+  if (c.kind === 'inspections' || c.kind === 'maintenance') return c.kind
+  return 'other'
+}
+export function filterTypes<T extends { kind: string }>(cards: T[], on: TypeKey[]): T[] {
+  const s = new Set(on.length ? on : DEFAULT_TYPES)
+  return cards.filter(c => s.has(typeKey(c)))
+}
