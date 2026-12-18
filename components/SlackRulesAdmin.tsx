@@ -341,8 +341,8 @@ export function SlackRulesAdmin({ isOwner }: { isOwner: boolean }) {
           <h4 className="text-[13px] font-bold text-ink">Who may ask Eve a question in Slack</h4>
           <p className="mt-0.5 text-[12px] text-muted">
             Tagging <b>@Eve</b> anywhere in a message asks her something. Tick who is allowed to.
-            Anyone else gets one short line back. Translating (<b>@Eve translate</b> at the end, or a
-            <b>🌐</b> reaction) stays open to everyone.
+            Anyone else gets one short line back. Translating (<b>@Eve translate</b> at the end) stays open
+            to everyone.
           </p>
         </div>
         <div className="px-3.5 py-3">
