@@ -231,7 +231,7 @@ export async function GET(req: NextRequest) {
     const verifyEnabled = v === 'salato'
     if (verifyEnabled) {
       try {
-        const guestRows: any[] = arrivals.concat(active).concat(upcoming).concat(past)
+        const guestRows: any[] = arrivals.concat(active).concat(upcoming).concat(departures).concat(past)
         const rids: string[] = []
         for (const r of guestRows) { if (r.id && rids.indexOf(r.id) < 0) rids.push(r.id) }
         if (rids.length) {

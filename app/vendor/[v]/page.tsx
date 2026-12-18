@@ -344,9 +344,9 @@ export default function VendorPage({ params }: { params: { v: string } }) {
                             {tab === 'departures' && r.sameDayTurn && <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 border border-rose-200">Same-day turn</span>}
                             {r.extended && <span title="Guest extended - this unit is still occupied. Do not clean." className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500 text-white">Extended {'\u00b7'} do not clean</span>}
                             {(r.resNotes || r.notes) && <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">Note</span>}
-                            {data.verifyEnabled && (tab === 'arrivals' || tab === 'active' || tab === 'upcoming' || tab === 'past') && (r.verified
+                            {data.verifyEnabled && (tab === 'arrivals' || tab === 'active' || tab === 'upcoming' || tab === 'departures' || tab === 'past') && (r.verified
                               ? <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 border border-emerald-200">Verified</span>
-                              : (tab === 'past'
+                              : ((tab === 'past' || tab === 'departures')
                                 ? <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-500 border border-neutral-200">Not verified</span>
                                 : <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">Needs verification</span>))}
                           </div>
@@ -378,7 +378,7 @@ export default function VendorPage({ params }: { params: { v: string } }) {
                               </div>
                             </div>
                           )}
-                          {data.verifyEnabled && (tab === 'arrivals' || tab === 'active' || tab === 'upcoming' || tab === 'past') && r.id && (
+                          {data.verifyEnabled && (tab === 'arrivals' || tab === 'active' || tab === 'upcoming' || tab === 'departures' || tab === 'past') && r.id && (
                             <div className="col-span-2 mt-1 print:hidden">
                               <div className="text-xs uppercase tracking-wide text-neutral-400 mb-1">ID verification</div>
                               {r.verified ? (
@@ -422,9 +422,13 @@ export default function VendorPage({ params }: { params: { v: string } }) {
                                     )}
                                   </div>
                                 </div>
-                              ) : (tab === 'past'
-                                ? <div className="text-neutral-400 text-[13px]">No verification on file for this stay.</div>
-                                : <a href={'/salato/verify/' + (r.verifyToken || '')} target="_blank" rel="noopener noreferrer" className="inline-flex items-center px-3 py-2 rounded-lg text-sm font-semibold bg-neutral-900 text-white hover:bg-neutral-800 transition-colors">Start verification</a>
+                              ) : (
+                                /* Open after check-in and after checkout too (Jon, 2026-12-18): the desk
+                                   follows up with a guest it could not verify on arrival night. */
+                                <div>
+                                  {tab === 'past' && <div className="text-neutral-400 text-[13px] mb-2">No verification on file for this stay.</div>}
+                                  {r.verifyToken && <a href={'/salato/verify/' + r.verifyToken} target="_blank" rel="noopener noreferrer" className="inline-flex items-center px-3 py-2 rounded-lg text-sm font-semibold bg-neutral-900 text-white hover:bg-neutral-800 transition-colors">{tab === 'past' ? 'Verify now' : 'Start verification'}</a>}
+                                </div>
                               )}
                             </div>
                           )}
