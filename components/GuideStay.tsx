@@ -175,7 +175,7 @@ export function GuideStay({ gb }: { gb: any }) {
             </div> : null}
             {d.wifiNet ? <div className="row">
               <div className="ic"><Wifi size={18} /></div>
-              <div className="m"><div className="s">Wi-Fi</div><div className="v">{d.wifiNet}</div>
+              <div className="m"><div className="s">Wi-Fi</div><div className="v" style={String(d.wifiNet).length > 34 ? { fontWeight: 400, fontSize: 14 } : undefined}>{d.wifiNet}</div>
                 {d.wifiPw ? <div className="s">Password <button type="button" onClick={() => setShowPw(v => !v)} style={{ background: 'none', border: 0, padding: 0, font: 'inherit', color: INK, fontWeight: 600, cursor: 'pointer' }}>{showPw ? d.wifiPw : <>••••••••<span style={{ fontWeight: 400, color: '#5B6478' }}> (tap to show)</span></>}</button></div> : null}</div>
               {d.wifiPw ? <button type="button" className="pill" onClick={copyPw} aria-label="Copy the Wi-Fi password">{copied ? <><Check size={14} /> Copied</> : <><Copy size={14} /> Copy</>}</button> : null}
             </div> : null}
