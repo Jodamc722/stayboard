@@ -208,14 +208,16 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
 }
 
 /** guesty_listing_photos_reorder (Ray/Jon 2026-12-13: every Elser listing shows the pool, or a building shot with the
- *  pool, in its first 5 photos). Moves a few of a LIVE listing's own photos to new places. Order only: it never
- *  deletes, uploads, re-captions or swaps a photo, and the count must be the same after. A move names its photo by
+ *  pool, in its first 5 photos). Moves a few of a LIVE listing's own photos to new places. It never
+ *  deletes, uploads or swaps a photo (captions: by picture id only, below), and the count must be the same after. A move names its photo by
  *  Guesty picture id or by a caption match (case ignored, must hit exactly one photo). toIndex is 1-based (#1 = cover).
  *  The dry run returns the first 10 before and after; a live run PUTs the listing's own picture objects, reordered
  *  (the write the Lighthouse photo-order route uses), and reads the listing back. */
 export const PR_MAX_MOVES = 10, PR_MAX_INDEX = 100, PR_SHOW = 10
 export type PrMove = { pictureId?: string; caption?: string; toIndex: number }
-export type PrArgs = { listingId: string; moves: PrMove[] }
+export type PrCaption = { pictureId: string; caption: string }
+export type PrArgs = { listingId: string; moves: PrMove[]; captions?: PrCaption[] }
+export const PR_MAX_CAPTION = 250
 export type PrPic = { id: string; caption: string }
 export type PrRow = { n: number; id: string; caption: string }
 
@@ -224,7 +226,21 @@ function cleanPr(o: any): { ok: true; args: PrArgs } | { ok: false; error: strin
   if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
   for (const k of ['pictures', 'photos', 'delete', 'remove', 'upload', 'add', 'url', 'original', 'order']) if (o[k] !== undefined) return { ok: false, error: `${k}: this op only moves photos already on the listing` }
   const inMoves = Array.isArray(o.moves) ? o.moves : []
-  if (!inMoves.length || inMoves.length > PR_MAX_MOVES) return { ok: false, error: `moves: 1-${PR_MAX_MOVES} per row` }
+  // CAPTIONS (Ray/Jon 12-18, Amrit 1101: three captions said "two twin beds" after the beds were fixed). A row may
+  // re-caption up to 10 of the listing's own photos, by picture id only, with or without moves. Plain text: no < >,
+  // no 4+ digit runs (a caption is guest-facing; never a code).
+  const inCaps = Array.isArray(o.captions) ? o.captions : []
+  if (inCaps.length > PR_MAX_MOVES) return { ok: false, error: `captions: at most ${PR_MAX_MOVES} per row` }
+  const captions: PrCaption[] = []
+  for (const c of inCaps) {
+    const pictureId = s(c?.pictureId), caption = s(c?.caption).trim()
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(pictureId)) return { ok: false, error: 'each caption names its photo by pictureId' }
+    if (!caption || caption.length > PR_MAX_CAPTION) return { ok: false, error: `caption: 1-${PR_MAX_CAPTION} characters` }
+    if (/[<>]/.test(caption) || /\d{4,}/.test(caption)) return { ok: false, error: 'caption: plain words only (no < >, no 4+ digit numbers)' }
+    if (captions.some(x => x.pictureId === pictureId)) return { ok: false, error: `photo ${pictureId} is captioned twice` }
+    captions.push({ pictureId, caption })
+  }
+  if ((!inMoves.length && !captions.length) || inMoves.length > PR_MAX_MOVES) return { ok: false, error: `moves: 0-${PR_MAX_MOVES} per row, and a row needs moves or captions` }
   const moves: PrMove[] = []
   for (const m of inMoves) {
     if (!m || typeof m !== 'object') return { ok: false, error: 'each move is { pictureId or caption, toIndex }' }
@@ -237,7 +253,7 @@ function cleanPr(o: any): { ok: true; args: PrArgs } | { ok: false; error: strin
     moves.push({ ...(pictureId ? { pictureId } : { caption }), toIndex })
   }
   if (new Set(moves.map(m => m.toIndex)).size !== moves.length) return { ok: false, error: 'two moves go to the same place' }
-  return { ok: true, args: { listingId, moves } }
+  return { ok: true, args: { listingId, moves, ...(captions.length ? { captions } : {}) } }
 }
 
 /** The new order of every photo id. Refuses (never guesses) when a photo is not found, a caption matches more than
@@ -246,6 +262,8 @@ function cleanPr(o: any): { ok: true; args: PrArgs } | { ok: false; error: strin
 export function prPlan(moves: PrMove[], pics: PrPic[]): { ok: true; order: string[]; changed: boolean; before: PrRow[]; after: PrRow[] } | { ok: false; error: string } {
   if (!pics.length) return { ok: false, error: 'the listing has no photos' }
   if (new Set(pics.map(p => p.id)).size !== pics.length || pics.some(p => !p.id)) return { ok: false, error: 'Guesty returned photos without unique ids; fix by hand' }
+  // Captions-only rows (no moves) pass through after the unique-id check, so the PUT can never send one photo twice (Vic).
+  if (!moves.length) { const rows = pics.slice(0, PR_SHOW).map((p, i) => ({ n: i + 1, id: p.id, caption: p.caption.slice(0, 80) })); return { ok: true, order: pics.map(p => p.id), changed: false, before: rows, after: rows } }
   const at = new Map<number, string>()
   const picked = new Set<string>()
   for (const m of moves) {
@@ -270,6 +288,17 @@ export function prPlan(moves: PrMove[], pics: PrPic[]): { ok: true; order: strin
   const rows = (ids: string[]) => ids.slice(0, PR_SHOW).map((id, i) => ({ n: i + 1, id, caption: String(cap.get(id) || '').slice(0, 80) }))
   const was = pics.map(p => p.id)
   return { ok: true, order, changed: order.some((id, i) => id !== was[i]), before: rows(was), after: rows(order) }
+}
+
+/** The caption changes against the live photos: refuses an id not on the listing; drops ones already equal. Pure. */
+export function prCaptionPlan(captions: PrCaption[] | undefined, pics: PrPic[]): { ok: true; changes: { id: string; n: number; before: string; after: string }[] } | { ok: false; error: string } {
+  const changes: { id: string; n: number; before: string; after: string }[] = []
+  for (const c of captions || []) {
+    const i = pics.findIndex(p => p.id === c.pictureId)
+    if (i < 0) return { ok: false, error: `photo ${c.pictureId} is not on this listing` }
+    if (pics[i].caption !== c.caption) changes.push({ id: c.pictureId, n: i + 1, before: pics[i].caption, after: c.caption })
+  }
+  return { ok: true, changes }
 }
 
 /** Read-back: the listing's photo ids now, against the wanted order. Same count, same photos, same order. */
