@@ -30,7 +30,8 @@ export type OOSettings = { to: string[]; cc: string[]; replyTo: string; vendorTo
   /** ONE PHONE NUMBER ON EVERY ONBOARDING EMAIL (welcome, portal, sign-in, reminders; 2026-12-11). '' = each email keeps
    *  the signer's own number, as before. */
   phone: string }
-export const OO_SETTINGS_DEFAULT: OOSettings = { phone: '', welcomeCc: INTRO_TEAM.slice(), to: ['bethany@stay-hospitality.com'], cc: ['bernadette@stay-hospitality.com', 'jon@stay-hospitality.com'], replyTo: 'jon@stay-hospitality.com', walkTo: ['roberto@stay-hospitality.com', 'karla@stay-hospitality.com'], teamCc: ['bernadette@stay-hospitality.com', 'bethany@stay-hospitality.com', 'roberto@stay-hospitality.com', 'karla@stay-hospitality.com'], vendorTo: [], vendorCc: ['jon@stay-hospitality.com', 'roberto@stay-hospitality.com'] }
+// ROBERTO OFF (Jon, 2026-12-18: "Remove Roberto today and Karla the 28th"): the market supervisors walk new units.
+export const OO_SETTINGS_DEFAULT: OOSettings = { phone: '', welcomeCc: INTRO_TEAM.slice(), to: ['bethany@stay-hospitality.com'], cc: ['bernadette@stay-hospitality.com', 'jon@stay-hospitality.com'], replyTo: 'jon@stay-hospitality.com', walkTo: ['guillermo.stayhospitality@gmail.com', 'rhyosenis575@gmail.com', 'karla@stay-hospitality.com'], teamCc: ['bernadette@stay-hospitality.com', 'bethany@stay-hospitality.com', 'karla@stay-hospitality.com'], vendorTo: [], vendorCc: ['jon@stay-hospitality.com'] }
 const emails = (v: any) => (Array.isArray(v) ? v : String(v || '').split(/[,;\s]+/)).map((x: any) => String(x || '').trim().toLowerCase()).filter((x: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)).slice(0, 10)
 /** Until Jon sets the list: exactly who the welcome has copied so far (the intro team plus the team on every email). */
 const welcomeDefault = (team: string[]) => Array.from(new Set([...INTRO_TEAM, ...team].map(x => x.toLowerCase())))
