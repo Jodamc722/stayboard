@@ -11,7 +11,7 @@ import { dedupeRecipients } from './mail-recipients'
 import { sendGmail } from './gmail-send'
 import { fileBytes } from './owner-onboard-files'
 import type { OORecord, OOItem, OOHome } from './owner-onboard'
-import { feeLabel, liveLabel, entityPayouts, entityOfHome, unitsOf } from './owner-onboard'
+import { feeLabel, liveLabel, entityPayouts, entityOfHome, unitsOf, unitName, unitWord } from './owner-onboard'
 import { stayEmail, escHtml } from './email-layout'
 import { homeWhere, unitPhrase } from './owner-onboard-where'
 import { saveRecord, listRecords, readRecord } from './owner-onboard-server'
@@ -261,7 +261,7 @@ export async function sendWalkRequest(r: OORecord, origin: string, to: string[],
     paragraphs: ['Hello,', `We are onboarding <b>${escHtml(where)}</b>${r.custom.ownerName ? ' for ' + escHtml(r.custom.ownerName) : ''}. ${said} Before we order anything, please walk the unit and record what is actually there.`],
     list: ['Open the count sheet on your phone (no sign-in needed)', 'For each item, enter how many are there, or tap Yes or No for single items', 'Tap Finish when you are done; it saves as you go'], ordered: true,
     cta: { label: 'Start the walkthrough', url: `${site}/join/${r.code}/walk?k=${r.walk.key}` },
-    details: { title: 'The home', rows: [['Property', r.attach.property], ...units.map((h, i) => [units.length > 1 ? 'Unit ' + (h.unit || i + 1) : 'Address', [units.length > 1 ? '' : (h.unit ? 'Unit ' + h.unit : ''), h.address, h.access ? 'Access: ' + h.access : ''].filter(Boolean).join(' · ')] as [string, string])] },
+    details: { title: 'The home', rows: [['Property', r.attach.property], ...units.map((h, i) => [units.length > 1 ? unitName(h, i) : 'Address', [units.length > 1 ? '' : unitWord(h.unit), h.address, h.access ? 'Access: ' + h.access : ''].filter(Boolean).join(' · ')] as [string, string])] },
     sign: { name: by.split('@')[0].replace(/^./, c => c.toUpperCase()) || 'Stay Hospitality', email: by || undefined }, footer: 'Sent by Lighthouse for Stay Hospitality · Owner onboarding',
   })
   const res = await sendOnboardingMail({ to: list, subject: `Walkthrough needed: ${where}`, html })

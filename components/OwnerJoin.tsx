@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Minus, Plus, Lock, Phone, Mail, ChevronRight, ChevronLeft } from 'lucide-react'
 import { NeedPicture } from '@/components/NeedIcons'
 import { greetingName } from '@/lib/onboard-intake-review'
-import { OO_BEDS, OO_APPLIANCES, OO_APPLIANCE_LABEL, OO_STEPS, OO_TAX_CLASS, DEFAULT_HOME, gmOf, routingOk, type OOHome, type OOItem, type OOMark, orderTierLabel } from '@/lib/owner-onboard'
+import { OO_BEDS, OO_APPLIANCES, OO_APPLIANCE_LABEL, OO_STEPS, OO_TAX_CLASS, DEFAULT_HOME, gmOf, routingOk, bareUnit, unitWord, unitName, type OOHome, type OOItem, type OOMark, orderTierLabel } from '@/lib/owner-onboard'
 
 type Any = any
 /** The two forms, filling in as the owner types (Jon, 2026-11-13: "ACH and W9 forms should show them as they fill
@@ -102,7 +102,7 @@ export function OwnerJoin({ code }: { code: string }) {
   const pending = useRef<Record<string, OOMark>>({})
   const timer = useRef<any>(null)
 
-  const apply = (d: Any) => { setRec(d.record); setItems(d.items || []); setMarks(d.record.marks || {}); setCnts(d.record.counts || {}); if (d.record.home) setHomes([d.record.home, ...(d.record.more || [])]); else { const u = String(d.record.attach?.unitLabel || ''); setHomes([{ ...DEFAULT_HOME, address: d.record.place?.address || '', unit: /\bunits\b/i.test(u) ? '' : u }]) } setNotes(d.record.ownerNotes || ''); setEnts((d.record.entities || []).map((e: Any) => ({ id: e.id, name: e.name, guestyEmail: e.guestyEmail }))) }
+  const apply = (d: Any) => { setRec(d.record); setItems(d.items || []); setMarks(d.record.marks || {}); setCnts(d.record.counts || {}); if (d.record.home) setHomes([d.record.home, ...(d.record.more || [])]); else { const u = String(d.record.attach?.unitLabel || ''); setHomes([{ ...DEFAULT_HOME, address: d.record.place?.address || '', unit: /\bunits\b/i.test(u) ? '' : bareUnit(u) }]) } setNotes(d.record.ownerNotes || ''); setEnts((d.record.entities || []).map((e: Any) => ({ id: e.id, name: e.name, guestyEmail: e.guestyEmail }))) }
   // SIGN-IN (lib/owner-onboard-auth): an emailed magic link signs in once; then a password.
   const [viewer, setViewer] = useState<'owner' | 'team'>('owner')
   const [em, setEm] = useState('')
@@ -180,7 +180,7 @@ export function OwnerJoin({ code }: { code: string }) {
   // HOME DETAILS ARE REQUIRED, UNIT BY UNIT (Jon, 2026-12-14: "they should fill out their home details, meaning unit, bed
   // sizes, etc."): every unit needs its unit number (when there is more than one) and at least one bed. The first unit
   // missing something opens, and the message names each one.
-  const unitName = (h: OOHome, i: number) => (h.unit ? 'Unit ' + h.unit : 'Unit ' + (i + 1))
+  const addUnit = () => { setHomes(hs => [...hs, { ...DEFAULT_HOME, address: hs[0].address, uid: Math.random().toString(36).slice(2, 8) }]); setUi(homes.length); setMsg('') }
   const missingOf = (h: OOHome, many: boolean) => [many && !String(h.unit || '').trim() ? 'unit number' : '', !OO_BEDS.some(b => (h.beds as Any)[b]) ? 'beds' : ''].filter(Boolean)
   async function saveHome() {
     const many = homes.length > 1
@@ -218,7 +218,7 @@ export function OwnerJoin({ code }: { code: string }) {
   // "Dr Ajit Challa" → "Dr Challa", never a bare "Dr" (lib/onboard-intake-review greetingName)
   const first = (n => (n === 'there' ? '' : n))(greetingName(flags.ownerName || ''))
   const place = rec?.place || {}
-  const unitShown = rec?.attach?.unitLabel && !/\bunits\b/i.test(rec.attach.unitLabel) ? 'Unit ' + rec.attach.unitLabel : rec?.attach?.unitLabel || ''
+  const unitShown = rec?.attach?.unitLabel && !/\bunits\b/i.test(rec.attach.unitLabel) ? unitWord(rec.attach.unitLabel) : rec?.attach?.unitLabel || ''
 
   const shell = (inner: React.ReactNode) => <main className="oj"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&display=swap" /><style>{CSS}</style><div className="oj-wrap oj-auth"><img src="/stay-logo.png" alt="Stay Hospitality" className="oj-logo" />{inner}</div></main>
   if (gate) return shell(<>
@@ -276,7 +276,7 @@ export function OwnerJoin({ code }: { code: string }) {
     <main className="oj">
       <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&display=swap" />
       <style>{CSS}</style>
-      <header className="oj-top"><div className="oj-wrap oj-top-in"><img src="/stay-logo.png" alt="Stay Hospitality" className="oj-logo" /><span>{viewer === 'team' ? 'Team preview · ' : ''}{[rec.attach.property, rec.attach.unitLabel ? 'Unit ' + rec.attach.unitLabel : ''].filter(Boolean).join(' · ') || 'Owner portal'}{viewer === 'owner' && rec.me?.name && rec.coOwners?.length ? ' · ' + rec.me.name : ''}{viewer === 'owner' && rec.hasPassword ? <button type="button" className="oj-out" onClick={async () => { await auth({ signOut: 1 }); window.location.href = '/portal' }}>Sign out</button> : null}</span></div>
+      <header className="oj-top"><div className="oj-wrap oj-top-in"><img src="/stay-logo.png" alt="Stay Hospitality" className="oj-logo" /><span>{viewer === 'team' ? 'Team preview · ' : ''}{[rec.attach.property, rec.attach.unitLabel ? (/\bunits\b/i.test(rec.attach.unitLabel) ? rec.attach.unitLabel : unitWord(rec.attach.unitLabel)) : ''].filter(Boolean).join(' · ') || 'Owner portal'}{viewer === 'owner' && rec.me?.name && rec.coOwners?.length ? ' · ' + rec.me.name : ''}{viewer === 'owner' && rec.hasPassword ? <button type="button" className="oj-out" onClick={async () => { await auth({ signOut: 1 }); window.location.href = '/portal' }}>Sign out</button> : null}</span></div>
         <div className="oj-wrap"><nav className="oj-tabs">{tabs.map((t, i) => <button key={t} type="button" className={(t === tab ? 'on ' : '') + (tabs.indexOf(tab) > i ? 'past' : '')} onClick={() => go(t)}><em>{i + 1}</em>{({ welcome: 'Welcome', home: 'Your home', supplies: 'Supplies', order: 'Order list', payout: 'Payouts and tax', timeline: 'Timeline' } as Record<Tab, string>)[t]}</button>)}</nav></div>
       </header>
 
@@ -312,13 +312,22 @@ export function OwnerJoin({ code }: { code: string }) {
           <section>
             <p className="oj-kick">Step {tabs.indexOf('home') + 1}</p>
             <h1>Tell us about <em>{homes.length > 1 ? 'each unit.' : 'the home.'}</em></h1>
-            <p className="oj-p">This builds the list of everything the home needs, sized to its beds, baths and kitchen. More than one unit with us? Add each one.</p>
-            <div className="oj-units">
-              {homes.map((h, i) => { const m = missingOf(h, homes.length > 1); return <button key={i} type="button" className={i === ui ? 'on' : ''} onClick={() => setUi(i)}>{unitName(h, i)}{homes.length > 1 ? <small> · {m.length ? 'needs ' + m.join(' and ') : 'done'}</small> : null}</button> })}
-              <button type="button" className="add" onClick={() => { setHomes(hs => [...hs, { ...DEFAULT_HOME, address: hs[0].address, uid: Math.random().toString(36).slice(2, 8) }]); setUi(homes.length) }}><Plus size={13} /> Add another unit</button>
-              {ui > 0 ? <button type="button" className="rm" onClick={() => { setHomes(hs => hs.filter((_, i) => i !== ui)); setUi(ui - 1) }}>Remove this unit</button> : null}
-            </div>
-            {homes.length > 1 ? <p className="oj-p"><b>{unitName(home, ui)}</b>, {ui + 1} of {homes.length}. {homes.filter(h => !missingOf(h, true).length).length} of {homes.length} units done.</p> : null}
+            <p className="oj-p">This builds the list of everything {homes.length > 1 ? 'each unit' : 'the home'} needs, sized to its beds, baths and kitchen.</p>
+            {homes.length === 1 ? (
+              <div className="oj-multi">
+                <div><b>Do you have more than one unit with us?</b><span>Add each one here. Every unit gets its own supply list, and they all stay on this page.</span></div>
+                <button type="button" className="oj-cta" onClick={addUnit}><Plus size={15} /> Yes, add another unit</button>
+              </div>
+            ) : (
+              <div className="oj-multi many">
+                <p className="oj-lab">Your units · {homes.length}</p>
+                <div className="oj-units">
+                  {homes.map((h, i) => { const m = missingOf(h, true); return <button key={i} type="button" className={i === ui ? 'on' : ''} onClick={() => setUi(i)}>{m.length ? null : <Check size={13} />}{unitName(h, i)}<small> · {m.length ? 'needs ' + m.join(' and ') : 'done'}</small></button> })}
+                  <button type="button" className="add" onClick={addUnit}><Plus size={13} /> Add another unit</button>
+                </div>
+                <p className="oj-small">Editing <b>{unitName(home, ui)}</b>, {ui + 1} of {homes.length}. {homes.filter(h => !missingOf(h, true).length).length} of {homes.length} units done.{ui > 0 ? <> <button type="button" className="oj-rm" onClick={() => { setHomes(hs => hs.filter((_, i) => i !== ui)); setUi(ui - 1) }}>Remove this unit</button></> : null}</p>
+              </div>
+            )}
             {ui > 0 ? <button type="button" className="oj-ghost" onClick={() => { const src = homes[ui - 1]; setHome({ ...src, unit: home.unit, uid: (home as Any).uid, wifiName: home.wifiName || '', wifiPass: home.wifiPass || '', entity: home.entity }) }}>Same layout as {unitName(homes[ui - 1], ui - 1)}: copy its beds, baths and kitchen</button> : null}
             <div className="oj-sec">
               <p className="oj-sec-h"><em>1</em> The basics</p>
@@ -651,6 +660,7 @@ const CSS = `
 .oj-ol>span{display:grid;gap:2px}.oj-ol b{font-weight:600}.oj-od{display:block;color:var(--mut);font-size:12.5px}.oj-od a{color:var(--acc);font-weight:600}.oj-ol.off>span{opacity:.45;text-decoration:line-through}.oj-total{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:2px 16px;margin-top:6px}.oj-total b{font:400 30px "Instrument Serif",Georgia,serif;color:var(--ink)}.oj-total small{grid-column:1/-1;color:var(--mut);font-size:12.5px}
 .oj-docs{margin:6px 0 16px}.oj-docbtns{display:flex;flex-wrap:wrap;gap:8px}.oj-docbtns .oj-ghost{height:40px;text-decoration:none;font-size:13px}
 .oj-units{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 4px}.oj-units button{height:36px;padding:0 14px;border-radius:99px;border:1px solid var(--rule);background:#fff;color:var(--ink);font:600 13px Inter,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:4px}.oj-units button.on{background:var(--navy);border-color:var(--navy);color:#fff}.oj-units button.add{border-style:dashed;color:var(--acc)}.oj-units button.rm{border:0;background:none;color:var(--bad);font-weight:500}.oj-units small{font-weight:400;opacity:.8}
+.oj-multi{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px 20px;margin:18px 0 22px;padding:18px 20px;background:#fff;border:1px solid var(--rule);border-left:4px solid var(--acc);border-radius:16px}.oj-multi > div{display:grid;gap:4px;flex:1 1 260px}.oj-multi b{color:var(--ink);font-size:16px}.oj-multi span{font-size:13.5px;color:var(--mut)}.oj-multi.many{display:block}.oj-multi.many .oj-lab{margin:0}.oj-multi.many .oj-units{margin:10px 0 8px}.oj-multi.many .oj-units button{height:42px;font-size:14px}.oj-multi.many .oj-small{margin:0}.oj-multi.many .oj-small b{font-size:inherit}.oj-rm{border:0;background:none;padding:0;color:var(--bad);font:500 12.5px Inter,sans-serif;text-decoration:underline;cursor:pointer}
 .oj-match{display:inline-flex;align-items:center;gap:4px;color:var(--ok);font-weight:600;font-size:12px}
 .oj-apps{padding:12px 0;border-bottom:1px solid var(--rule)}
 .oj-apps>span{font:600 11px Inter,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--mut)}
