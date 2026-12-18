@@ -400,17 +400,22 @@ export const DEFAULT_TEMPLATE: OnboardingTemplate = {
   // team, numbers for Roberto and I"). The saved template in app_settings is what a generated
   // deck actually uses and it already carries these, so this is the floor rather than the source:
   // if that row is ever cleared or reset, an owner still gets four reachable people instead of
-  // four names. Phone numbers only for Jon and Roberto, deliberately -- the other two are reached
+  // four names. Phone numbers only for Jon, deliberately -- the others are reached
   // by email, and publishing a mobile to every owner is a decision each person gets to make.
   //
-  // THE FOUR PEOPLE AN OWNER MEETS (Jon, 2026-09-16: "the about the team should be Roberto,
-  // Karla, Jonathan (me) and Bernadette"). Written once here rather than pulled from the staff
-  // roster: the roster is a payroll list of 58 and it was seeding the deck with whoever happened
-  // to sort first. Edit these four in settings and every future deck follows.
+  // THE PEOPLE AN OWNER MEETS, BY MARKET (Jon, 2026-12-18: "change from Roberto to Guillermo if it's
+  // Broward, and if it's a Miami property to a picture of Yoslenis. We also have to get rid of Carla for now.
+  // In Miami, add Ernesto and keep Bernadette"). Before this: Roberto, Karla, Jonathan and Bernadette
+  // (Jon, 2026-09-16). A person with a `market` shows only on a deck for that market; North rides with
+  // Miami's supervisor (lib/auto-inspections), so Yoslenis is listed for it too. Written once here
+  // rather than pulled from the staff roster: the roster is a payroll list and it was seeding the deck
+  // with whoever happened to sort first. Edit these in settings and every future deck follows.
   team: [
     { name: 'Jonathan McGill', role: 'General Manager', blurb: 'Runs Stay Hospitality day to day. On your onboarding call, and the person to call when something matters more than a ticket.', photo: null, phone: '(954) 391-2116', email: 'jon@stay-hospitality.com' },
-    { name: 'Roberto Chiriboga', role: 'Operations Manager', blurb: 'Owns what happens in the unit \u2014 turnovers, inspections and the maintenance calendar. Your day-to-day answer.', photo: null, phone: '(954) 465-0095', email: 'roberto@stay-hospitality.com' },
-    { name: 'Karla Valle', role: 'Field Coordinator', blurb: 'Coordinates what happens on the ground \u2014 turnovers, inspections and the daily schedule across every unit.', photo: null, phone: '', email: 'karla@stay-hospitality.com' },
+    { name: 'Guillermo Hernandez', role: 'Operations Supervisor, Broward', blurb: 'Runs the field team in Broward: turnovers, inspections and the daily schedule on your unit. Your day-to-day answer.', photo: null, phone: '', email: '', market: 'Broward' },
+    { name: 'Yoslenis Rodr\u00edguez', role: 'Supervisor, Miami', blurb: 'Leads the field team in Miami: every turnover cleaned, inspected and guest-ready. Your day-to-day answer.', photo: null, phone: '', email: '', market: 'Miami' },
+    { name: 'Yoslenis Rodr\u00edguez', role: 'Supervisor', blurb: 'Leads the field team: every turnover cleaned, inspected and guest-ready. Your day-to-day answer.', photo: null, phone: '', email: '', market: 'North' },
+    { name: 'Ernesto Torres', role: 'Maintenance Supervisor, Miami', blurb: 'Handles maintenance in Miami: repairs, preventive work and anything that needs fixing between stays.', photo: null, phone: '', email: '', market: 'Miami' },
     // "Administration and team support" is the job; "Administration Lead" is the title, because
     // a card that lists two functions reads as someone who does neither.
     { name: 'Bernadette Tan', role: 'Administration Lead', blurb: 'Owner paperwork, statements and payouts, and keeping the field team scheduled and supplied.', photo: null, phone: '', email: 'bernadette@stay-hospitality.com' },
@@ -900,7 +905,10 @@ export function buildOnboardingContent(t: OnboardingTemplate, i: BuildInput): On
       asks: asks('season'),
     },
     team: (() => {
+      // A deck with no market shows everyone, once each (Yoslenis is listed for Miami and for North).
+      const seen = new Set<string>()
       const people = t.team.filter(p => !p.market || !i.market || String(p.market).toLowerCase() === String(i.market).toLowerCase())
+        .filter(p => { const k = String(p.name || '').trim().toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true })
         .map(p => ({ name: p.name, role: p.role, blurb: p.blurb, photo: p.photo || null, phone: p.phone || '', email: p.email || '' }))
       return {
       headline: 'Meet your team',
