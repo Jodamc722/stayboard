@@ -180,6 +180,7 @@ export type MoneyParts = {
 export type CommissionFacts = {
   ledger?: number | null                          // net CMS on the owner statements for this booking
   rate?: number | null                            // this listing's usual rate (usualRate)
+  ownerRate?: number | null                       // the owner's usual rate across their units, when the unit has none
   // What we stored before, on what base, and where that figure first came from ('legacy' for a row the
   // old feed wrote). Only a figure that came from the statements, a rate or the old feed is held over.
   prior?: { commission: any; base: number | null; from?: string | null } | null
@@ -194,22 +195,27 @@ export function commissionBase(m: any): number | null {
 /** A listing's usual rate from its recent bookings: the most common commission / base, if clear. Pass-through
  *  units (Stay keeps the rent, about 1.0) count too; anything above 1.1 is junk. */
 export function usualRate(samples: { commission: any; base: any }[]): number | null {
+  // `samples` come NEWEST FIRST. The most common rate wins when it is clear (60% of 3 or more); otherwise, if the
+  // three newest agree, that rate (an owner's new rate shows there first: on 604 upcoming bookings this filled 10
+  // more, all exact).
   const counts = new Map<number, number>()
-  let n = 0
+  const order: number[] = []
   for (const x of samples) {
     if (!isNum(x?.commission) || !isNum(x?.base)) continue
     const c = Number(x.commission), b = Number(x.base)
     if (b < 50 || c < 0) continue
     const r = Math.round((c / b) * 100) / 100
     if (r <= 0 || r > 1.1) continue
-    counts.set(r, (counts.get(r) || 0) + 1); n++
+    counts.set(r, (counts.get(r) || 0) + 1); order.push(r)
   }
+  const n = order.length
   if (n < 3) return null
   let best = 0, bestN = 0
   counts.forEach((k, r) => { if (k > bestN) { best = r; bestN = k } })
-  return bestN / n >= 0.6 ? best : null
+  if (bestN / n >= 0.6) return best
+  return order[0] === order[1] && order[1] === order[2] ? order[0] : null
 }
-export const HOLDABLE_COMMISSION = new Set(['ledger', 'rate', 'legacy'])
+export const HOLDABLE_COMMISSION = new Set(['ledger', 'rate', 'owner-rate', 'legacy'])
 /** Is a statement total believable for this booking? Never above 1.1x the base (pass-through is ~1.0),
  *  never far above what the listing's rate says (a double-counted mirror line reads 2-3x). */
 function ledgerBelievable(ledger: number, base: number | null, rate: number | null | undefined): boolean {
@@ -221,15 +227,17 @@ function ledgerBelievable(ledger: number, base: number | null, rate: number | nu
 /**
  * Stay's PM commission for one booking. Order: the owner statement (if believable); what we held before
  * when the price has not moved and that figure came from the statements, a rate or the old feed; the
- * listing's usual rate on today's base; what we held before; Guesty's formula.
+ * listing's usual rate on today's base; the owner's usual rate across their units (13 of 18 exact where the
+ * unit had none); what we held before; Guesty's formula.
  */
 export function pmCommission(m: any, f: CommissionFacts | null | undefined, formula: number | null): { value: number | null; source: string } {
   const base = commissionBase(m)
-  if (f && isNum(f.ledger) && ledgerBelievable(Number(f.ledger), base, f.rate)) return { value: r2(Number(f.ledger)), source: 'ledger' }
+  if (f && isNum(f.ledger) && ledgerBelievable(Number(f.ledger), base, isNum(f.rate) ? f.rate : f.ownerRate)) return { value: r2(Number(f.ledger)), source: 'ledger' }
   const prior = f?.prior && isNum(f.prior.commission) ? Number(f.prior.commission) : null
   const priorFrom = String(f?.prior?.from || 'legacy')
   if (prior !== null && base !== null && isNum(f?.prior?.base) && Math.abs(Number(f!.prior!.base) - base) < 0.015 && HOLDABLE_COMMISSION.has(priorFrom)) return { value: prior, source: 'held' }
   if (f && isNum(f.rate) && base !== null) return { value: base > 0 ? r2(Number(f.rate) * base) : 0, source: 'rate' }
+  if (f && isNum(f.ownerRate) && base !== null) return { value: base > 0 ? r2(Number(f.ownerRate) * base) : 0, source: 'owner-rate' }
   if (prior !== null) return { value: prior, source: 'held-stale' }
   return { value: formula, source: formula === null ? 'none' : 'formula' }
 }
