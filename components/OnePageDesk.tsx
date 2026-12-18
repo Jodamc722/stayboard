@@ -12,6 +12,7 @@ import { OnePageSchedule } from '@/components/OnePageSchedule'
 import { MarketTeam } from '@/components/MarketTeam'
 import { OnePageBulk } from '@/components/OnePageBulk'
 import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
+import { DeskGm } from '@/components/OnePageGm'
 import { OP_MARKETS, OP_SUBS, OP_TABS, OP_TAB_LABEL, boardMarket, briefPlan, deskOfBoardMarket, readOpQuery, type RailStay, type OpMarket, type OpSub, type OpTab } from '@/lib/one-page-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB'
@@ -26,19 +27,22 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
   const [m, setM] = useState<OpMarket>(defaultMarket)
   const [sub, setSub] = useState<OpSub>('Broward')
   const [tab, setTab] = useState<OpTab>('today')
+  // On All → Today: the classic list, or the GM split (Miami | North side by side). Jon 12-17 20:24Z.
+  const [view, setView] = useState<'list' | 'markets'>('list')
   const [brief, setBrief] = useState<{ key: string; lines: string[] } | null | false>(null)
 
   useEffect(() => {
-    try { const sp = new URLSearchParams(window.location.search); const q = readOpQuery({ m: sp.get('m'), sub: sp.get('sub'), tab: sp.get('tab') }, defaultMarket); setM(q.m); setSub(q.sub); setTab(q.tab) } catch { /* defaults */ }
+    try { const sp = new URLSearchParams(window.location.search); const q = readOpQuery({ m: sp.get('m'), sub: sp.get('sub'), tab: sp.get('tab') }, defaultMarket); setM(q.m); setSub(q.sub); setTab(q.tab); if (sp.get('view') === 'markets') setView('markets') } catch { /* defaults */ }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     try {
       const u = new URL(window.location.href)
       u.searchParams.set('m', m); if (m === 'North') u.searchParams.set('sub', sub); else u.searchParams.delete('sub')
       if (tab === 'today') u.searchParams.delete('tab'); else u.searchParams.set('tab', tab)
+      if (m === 'All' && tab === 'today' && view === 'markets') u.searchParams.set('view', 'markets'); else u.searchParams.delete('view')
       window.history.replaceState(null, '', u.toString())
     } catch { /* fine */ }
-  }, [m, sub, tab])
+  }, [m, sub, tab, view])
   const plan = briefPlan(m, sub), bm = boardMarket(m, sub)
   useEffect(() => {
     if (!plan) { setBrief(null); return }
@@ -126,9 +130,13 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
           <div className="min-w-0 flex-1">
             {bm !== 'All' ? <p className="mb-2 text-[12px] text-slate-600">Showing {bm === 'North' ? 'Palm Beach' : bm} rows only. The day line and Eve stay company-wide.</p> : null}
-            <CommandDayList market={bm} />
+            {bm === 'All' ? (
+              <div className="mb-3 inline-flex rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="View">
+                {(['list', 'markets'] as const).map(v => <button key={v} onClick={() => setView(v)} aria-pressed={view === v} className={'rounded-md px-3 py-1 ' + (view === v ? 'text-white' : 'text-slate-600')} style={view === v ? { background: NAVY } : undefined}>{v === 'list' ? 'List' : 'Markets side by side'}</button>)}
+              </div>) : null}
+            {bm === 'All' && view === 'markets' ? <DeskGm onOpen={x => { setM(x); setSub('Broward') }} /> : <CommandDayList market={bm} />}
           </div>
-          {rail}
+          {bm === 'All' && view === 'markets' ? null : rail}
         </div>)}
       {(tab === 'board' || tab === 'schedule') && <OnePageBulk market={bm} onSwitchMarket={x => { const d = deskOfBoardMarket(x); setM(d.m); setSub(d.sub) }} />}
       {tab === 'board' && <CommandCenter key={bm} initialMarket={bm === 'All' ? undefined : bm} embedded />}

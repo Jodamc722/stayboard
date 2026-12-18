@@ -48,16 +48,16 @@ export function DeskUpkeep({ market }: { market: DeskMarket }) {
       <p className="mt-2 text-[12px]" style={{ color: SLATE }}>View only. Booking from here comes back once the upkeep data is cleaned up. Numbers are a draft until then.</p>
 
       <section className="mt-3 overflow-hidden rounded-xl border border-line bg-white">
-        <div className="grid grid-cols-[1fr_repeat(4,76px)] gap-2 border-b border-line px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wide" style={{ color: SLATE }}>
-          <span>Program</span><span className="text-right">Overdue</span><span className="text-right">Due 14d</span><span className="text-right">Booked</span><span className="text-right">No record</span>
+        <div className="grid grid-cols-[1fr_repeat(4,96px)] gap-2 border-b border-line px-4 py-2 text-[13px] font-semibold" style={{ color: SLATE }}>
+          <span>Program</span><span className="text-right">Overdue</span><span className="text-right">Due in 14 days</span><span className="text-right">Booked</span><span className="text-right">No record</span>
         </div>
         {list.length === 0 ? <p className="px-4 py-3 text-[13px] text-slate-600">No programs are on for {where(market)}.</p> : list.map(p => (
-          <div key={p.key} className="grid grid-cols-[1fr_repeat(4,76px)] items-center gap-2 border-b border-line px-4 py-2 text-[13px] last:border-0">
+          <div key={p.key} className="grid grid-cols-[1fr_repeat(4,96px)] items-center gap-2 border-b border-line px-4 py-2 text-[13px] last:border-0">
             <span className="truncate font-semibold text-ink">{p.label}</span>
             <span className="text-right font-bold" style={{ color: p.late ? NAVY : SLATE }}>{p.late}</span>
             <span className="text-right" style={{ color: SLATE }}>{p.soon}</span>
             <span className="text-right" style={{ color: SLATE }}>{p.booked}</span>
-            <span className="text-right" style={{ color: SLATE }}>{p.none}</span>
+            <span className={'text-right' + (p.none ? ' font-bold' : '')} style={{ color: p.none ? NAVY : SLATE }}>{p.none}</span>
           </div>))}
       </section>
       <Link href="/upkeep" className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>Full Upkeep page <ArrowRight size={13} /></Link>
@@ -89,7 +89,7 @@ export function DeskInventory({ market }: { market: DeskMarket }) {
               <div className="mt-1 text-[12.5px]" style={{ color: SLATE }}>{h.counted} of {h.items} items counted</div>
               {h.low.length ? (
                 <div className="mt-3">
-                  <div className="text-[12px] font-semibold uppercase tracking-wide" style={{ color: SLATE }}>At or under the low mark</div>
+                  <div className="text-[13px] font-semibold" style={{ color: SLATE }}>At or under the low mark</div>
                   <ul className="mt-1 space-y-0.5 text-[13px]">
                     {h.low.slice(0, 8).map(l => <li key={l.name} className="flex justify-between gap-2"><span className="truncate text-ink">{l.name}</span><span className="shrink-0 font-semibold" style={{ color: NAVY }}>{l.expected} <span className="font-normal" style={{ color: SLATE }}>/ low {l.lowAt}</span></span></li>)}
                   </ul>
