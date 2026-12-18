@@ -1,4 +1,5 @@
 'use client'
+import { kpiSourceLine } from '@/lib/drr-kpi-rules'
 // OPS TODAY on a market desk (Jon, 2026-12-18 8:34 AM ET: "the ops view of today"; mockup "0 · Today board").
 // RETHINK (12-18 20:42Z): date + counts strip, Needs you, one line per job (done folded). Round 3: one counts line, then the work by building (late first, then by guest arrival), field issues, and a rail with the team on
 // shift (KPI load of the shift), open / close and the brief card. No guest messages, claims, refunds or Eve here:
@@ -14,7 +15,7 @@ import { kpiDays, hrs, roomWord } from '@/lib/one-page-kpi-rules'
 import { inMarket, todayCounts, workByBuilding, needsYou, fieldIssues, unitLabel, type TodayExtra, type CleanState } from '@/lib/one-page-today-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB', RED = '#B42318', SLATE = '#6D7480'
-type Cc = { ok: boolean; today: string; tasks: CcTask[]; onShift: Record<string, { label: string; market: string }>; kpiView?: boolean; shiftMin?: number; error?: string }
+type Cc = { ok: boolean; today: string; tasks: CcTask[]; onShift: Record<string, { label: string; market: string }>; kpiView?: boolean; shiftMin?: number; kpiSource?: 'drr' | 'estimate' | 'mixed' | null; error?: string }
 const etNow = () => { const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date()); const g = (k: string) => Number(p.find(x => x.type === k)?.value || 0); return g('hour') * 60 + g('minute') }
 
 /** "Pompano 906 · 4" under "Pompano 906" → "4"; "Eden common areas" → "Common areas". */
@@ -137,6 +138,7 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
                   <div className="mt-0.5 flex justify-between gap-2 text-[11.5px] text-slate-500"><span>{p.cleans} {p.cleans === 1 ? 'clean' : 'cleans'}{p.other ? ` · +${p.other} other` : ''}</span>{room.text ? <span style={room.over ? { color: NAVY, fontWeight: 700 } : undefined}>{room.text}</span> : null}</div>
                 </li>) })}
             </ul> : <p className="mt-1 text-[12.5px] text-slate-500">No one holds work here yet.</p>}
+            {v.team.length && kpiSourceLine(cc.kpiSource) ? <p className="mt-2 text-[11px] text-slate-500">{kpiSourceLine(cc.kpiSource)}</p> : null}
           </section>
           <section className="rounded-2xl border border-line bg-white p-4">
             <h3 className="text-[14px] font-bold text-ink">Open / close</h3>

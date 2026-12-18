@@ -1,4 +1,5 @@
 'use client'
+import { kpiSourceLine } from '@/lib/drr-kpi-rules'
 // ROUND 3 SCHEDULE TAB (Jon, 2026-12-18 10:36 AM ET: "I'd rather do it in a list format ... cleaners on the right
 // column. Tasks at top need to be assigned, and then from there you can drag the tasks where you need them").
 // One day at a time. Left: To assign on top, then each cleaner's tasks. Right: the cleaners holding work that day
@@ -17,7 +18,7 @@ import { clock, minsOf } from '@/lib/one-page-today-rules'
 import { TYPE_FILTERS, DEFAULT_TYPES, filterTypes, type TypeKey } from '@/lib/one-page-byprop-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB', SLATE = '#6D7480', RED = '#B42318'
-type Week = { ok: boolean; from: string; today: string; days: string[]; cards: WeekCard[]; pending?: number; lastPush?: string; error?: string }
+type Week = { ok: boolean; from: string; today: string; days: string[]; cards: WeekCard[]; pending?: number; lastPush?: string; kpiSource?: 'drr' | 'estimate' | 'mixed' | null; error?: string }
 type Ask = { card: WeekCard; fromPerson: number | null; toPerson: number | null }
 type Undo = { taskId: string; date: string; assigneeIds: number[]; time?: string }
 type Toast = { text: string; error?: boolean; undo?: Undo; confirm?: Ask; bulk?: WeekCard[] }
@@ -161,7 +162,7 @@ export function OnePageScheduleList(p: { market: string }) {
             <button key={t.key} aria-pressed={on} onClick={() => { setPick({}); setTypes(x => on ? (x.length > 1 ? x.filter(k => k !== t.key) : x) : [...x, t.key]) }}
               className={'h-7 shrink-0 rounded-full border px-2.5 text-[12px] font-semibold ' + (on ? 'text-white' : 'bg-white text-slate-600')} style={on ? { background: NAVY, borderColor: NAVY } : undefined}>{t.label}</button>) })}
         </div>
-        <span className="text-[12px]" style={{ color: SLATE }}>Drag or tick to assign. Changes wait until you push.</span>
+        <span className="text-[12px]" style={{ color: SLATE }}>Drag or tick to assign. Changes wait until you push.{kpiSourceLine(week.kpiSource) ? ' ' + kpiSourceLine(week.kpiSource) + '.' : ''}</span>
       </div>
       <div className="mb-3"><DeskPushBar market={p.market} pending={week.pending || 0} lastPush={week.lastPush} onPushed={text => { setToast({ text }); load(day) }} /></div>
 
