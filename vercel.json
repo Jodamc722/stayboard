@@ -49,6 +49,10 @@
       "schedule": "28 * * * *"
     },
     {
+      "path": "/api/cron/breezeway-properties",
+      "schedule": "20 */2 * * *"
+    },
+    {
       "path": "/api/cron/breezeway-tasks",
       "schedule": "4,34 * * * *"
     },
