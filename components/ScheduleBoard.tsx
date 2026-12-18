@@ -179,7 +179,9 @@ function writeBoardCopy(v: string, d: string, data: any) {
   } catch { /* quota or private mode */ }
 }
 
-export function ScheduleBoard({ embedded, tab: tabProp, tabs: tabsSlot }: { embedded?: ScheduleEmbed; tab?: 'board' | 'gelog' | 'planner'; tabs?: ReactNode } = {}) {
+// LOCKED MARKET (ops desk round 2, Jon 12-18: "the scheduler should look like the actual scheduler we have"): the desk's
+// Schedule tab is this whole board, held on the desk's market, with the market chips hidden. Everything else is unchanged.
+export function ScheduleBoard({ embedded, tab: tabProp, tabs: tabsSlot, lockMarket }: { embedded?: ScheduleEmbed; tab?: 'board' | 'gelog' | 'planner'; tabs?: ReactNode; lockMarket?: 'Miami' | 'Broward' | 'North' } = {}) {
   const presets = useOpsPresets()
   const NON_CLEANERS = presets.roster.nonCleaners
   const DEFAULT_RATE = presets.roster.rate
@@ -443,6 +445,7 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [embedded?.date])
   useEffect(() => { if (embedded && embedded.market) setMarket(embedded.market) }, [embedded?.market])
+  useEffect(() => { if (lockMarket) setMarket(lockMarket) }, [lockMarket])
 
   async function sync() {
     setSyncing(true); setError(null)
@@ -1346,7 +1349,7 @@ async function pushBlocks() {
             <span className={'inline-block w-1.5 h-1.5 rounded-full ' + (onlyUnassignedOn ? 'bg-white' : 'bg-rose-500')} />{unassignedCount} unassigned{onlyUnassignedOn ? ' · showing' : ''}
           </button>
         )}
-        {(['all', ...MARKETS, 'vendor'] as const).map(m => (
+        {!lockMarket && (['all', ...MARKETS, 'vendor'] as const).map(m => (
           <button key={m} onClick={() => setMarket(m)} className={`lh-tab text-[12px] font-semibold px-3 py-1.5 rounded-lg border ${market === m ? 'lh-tab-on bg-ink text-white border-ink' : 'bg-white text-muted border-line hover:text-ink'}`}>{m === 'all' ? 'All markets' : m === 'vendor' ? 'Vendor' : m}{data && m !== 'all' && m !== 'vendor' ? (() => { const _e = data.totals.byMarket.find(x => x.market === m); return ' · ' + (_e?.count ?? 0) + (_e?.fee ? ' · $' + Math.round(_e.fee).toLocaleString() : '') })() : ''}</button>
         ))}
         {data && <span className="text-[12px] text-ink font-semibold ml-1">{data.totals.cleans} cleans{(() => {

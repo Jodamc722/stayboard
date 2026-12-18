@@ -1,4 +1,7 @@
 'use client'
+// OPS ONLY (Jon 12-18): a market desk shows field tabs only (Today = the ops view of the day, Day board, Schedule,
+// Inspections, Upkeep, Inventory, New properties, Team, Open/close); guest messages, claims and Eve stay on the classic
+// Today list under All markets.
 // THE ONE-PAGE OPS DESK, SKELETON (Jon, 2026-12-17: "market desk replaces ops board, keep all tabs" and "get the
 // interface skeleton built"). Behind market_dash_v2 (or /plan?v2=1). One market switch (All | Miami | North, North =
 // Broward + Palm Beach), the tabs, and on Today the classic list with a right rail. Board is the market's dispatch
@@ -8,12 +11,13 @@ import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
 import { CommandDayList } from '@/components/CommandDayList'
 import { CommandCenter } from '@/components/CommandCenter'
-import { OnePageSchedule } from '@/components/OnePageSchedule'
+import { ScheduleBoard } from '@/components/ScheduleBoard'
 import { MarketTeam } from '@/components/MarketTeam'
 import { OnePageBulk } from '@/components/OnePageBulk'
 import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
 import { DeskGm } from '@/components/OnePageGm'
-import { OP_MARKETS, OP_SUBS, OP_TABS, OP_TAB_LABEL, boardMarket, briefPlan, deskOfBoardMarket, readOpQuery, type RailStay, type OpMarket, type OpSub, type OpTab } from '@/lib/one-page-rules'
+import { OnePageToday } from '@/components/OnePageToday'
+import { OP_MARKETS, OP_SUBS, OP_TAB_LABEL, tabsFor, boardMarket, briefPlan, deskOfBoardMarket, readOpQuery, type RailStay, type OpMarket, type OpSub, type OpTab } from '@/lib/one-page-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB'
 const getJson = (u: string) => fetch(u, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
@@ -21,6 +25,8 @@ const getJson = (u: string) => fetch(u, { cache: 'no-store' }).then(r => (r.ok ?
 /** Where each tab's work is done today, until its panel is built here. */
 const LATER: Partial<Record<OpTab, { href: string; label: string }>> = {
   openclose: { href: '/checklist', label: 'Open the checklist' },
+  inspections: { href: '/walks', label: 'Open inspections' },
+  newprops: { href: '/onboarding', label: 'Open onboarding' },
 }
 
 export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarket }) {
@@ -71,10 +77,10 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
         : brief === false ? <p className="mt-1 text-[12.5px] text-slate-600">Not connected yet</p>
         : !brief || brief.key !== plan ? <p className="mt-1 text-[12.5px] text-slate-400">Loading…</p>
         : <ul className="mt-1 flex flex-col gap-1">{brief.lines.map((l, i) => <li key={i} className="text-[12.5px] text-slate-700 truncate">{l}</li>)}</ul>}
-      {plan ? <button onClick={() => setTab('brief')} className="mt-2 text-[12px] font-semibold hover:underline" style={{ color: NAVY }}>Full brief</button> : null}
+      {plan ? <Link href="/briefs" className="mt-2 inline-block text-[12px] font-semibold hover:underline" style={{ color: NAVY }}>Full brief</Link> : null}
     </section>)
-  const rail = (
-    <aside className="flex flex-col gap-3 w-full lg:w-[300px] shrink-0">
+  const staysBox = (
+    <>
       {/* Solid navy once real stays fill it (Mia); quiet white when there are none or it can't be read. */}
       {stays && stays.key === bm && stays.rows.length ? (
         <section className="rounded-2xl p-4 text-white" style={{ background: NAVY }}>
@@ -97,8 +103,8 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
           <h3 className="text-[14px] font-bold text-ink">VIP, big and owner stays</h3>
           <p className="mt-1 text-[12.5px] text-slate-600">{stays === false ? 'Could not read the stays.' : !stays || stays.key !== bm ? 'Loading…' : 'None arriving today or tomorrow.'}</p>
         </section>)}
-      {briefBox}
-    </aside>)
+    </>)
+  const rail = <aside className="flex flex-col gap-3 w-full lg:w-[300px] shrink-0">{staysBox}{briefBox}</aside>
 
   return (
     <div className="flex flex-col gap-4">
@@ -120,16 +126,16 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
 
       <div className="relative self-start max-w-full">
       <nav className="flex gap-1 overflow-x-auto rounded-xl border border-line bg-white p-1 pr-6 max-w-full" aria-label="Desk tabs">
-        {OP_TABS.map(k => <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k} className={'shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-semibold ' + (tab === k ? 'text-white' : 'text-slate-600 hover:text-ink')} style={tab === k ? { background: NAVY } : undefined}>{OP_TAB_LABEL[k]}</button>)}
+        {tabsFor(m).map(k => <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k} className={'shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-semibold ' + (tab === k ? 'text-white' : 'text-slate-600 hover:text-ink')} style={tab === k ? { background: NAVY } : undefined}>{OP_TAB_LABEL[k]}</button>)}
       </nav>
       {/* the tabs scroll on a phone: a soft sand fade says there is more (Mia) */}
       <div aria-hidden className="pointer-events-none absolute inset-y-px right-px w-8 rounded-r-xl sm:hidden" style={{ background: 'linear-gradient(to right, rgba(251,247,244,0), #F3EADB)' }} />
       </div>
 
-      {tab === 'today' && (
+      {tab === 'today' && bm !== 'All' && <OnePageToday key={bm} market={bm} briefCard={<>{staysBox}{briefBox}</>} />}
+      {tab === 'today' && bm === 'All' && (
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
           <div className="min-w-0 flex-1">
-            {bm !== 'All' ? <p className="mb-2 text-[12px] text-slate-600">Showing {bm === 'North' ? 'Palm Beach' : bm} rows only. The day line and Eve stay company-wide.</p> : null}
             {bm === 'All' ? (
               <div className="mb-3 inline-flex rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="View">
                 {(['list', 'markets'] as const).map(v => <button key={v} onClick={() => setView(v)} aria-pressed={view === v} className={'rounded-md px-3 py-1 ' + (view === v ? 'text-white' : 'text-slate-600')} style={view === v ? { background: NAVY } : undefined}>{v === 'list' ? 'List' : 'Markets side by side'}</button>)}
@@ -138,13 +144,13 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
           </div>
           {bm === 'All' && view === 'markets' ? null : rail}
         </div>)}
-      {(tab === 'board' || tab === 'schedule') && <OnePageBulk market={bm} onSwitchMarket={x => { const d = deskOfBoardMarket(x); setM(d.m); setSub(d.sub) }} />}
+      {tab === 'board' && <OnePageBulk market={bm} onSwitchMarket={x => { const d = deskOfBoardMarket(x); setM(d.m); setSub(d.sub) }} />}
       {tab === 'board' && <CommandCenter key={bm} initialMarket={bm === 'All' ? undefined : bm} embedded />}
-      {tab === 'schedule' && <div className="mt-3"><OnePageSchedule key={bm} market={bm} /><Link href="/schedule" className="mt-2 inline-block text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>Full scheduler</Link></div>}
+      {/* SCHEDULE = THE REAL SCHEDULER (Jon 12-18): the whole board, held on this desk's market. Drag to assign lives on the Day board. */}
+      {tab === 'schedule' && <div className="mt-3"><ScheduleBoard key={bm} lockMarket={bm === 'All' ? undefined : bm} /></div>}
       {tab === 'team' && (bm === 'All' ? <p className="text-[13px] text-slate-600">Pick Miami or North to see that team.</p> : <MarketTeam market={bm} markets={[bm]} lang="en" />)}
       {tab === 'upkeep' && <DeskUpkeep key={bm} market={bm} />}
       {tab === 'inventory' && <DeskInventory key={bm} market={bm} />}
-      {tab === 'brief' && <div className="max-w-2xl">{briefBox}<Link href="/briefs" className="mt-2 inline-block text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>All briefs</Link></div>}
       {LATER[tab] ? (
         <section className="rounded-2xl border border-line bg-white p-5 max-w-xl">
           <h2 className="text-[15px] font-bold text-ink">{OP_TAB_LABEL[tab]}</h2>
