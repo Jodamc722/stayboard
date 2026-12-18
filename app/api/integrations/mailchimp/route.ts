@@ -7,6 +7,7 @@
 // POST { op:'probe', apiKey }          verify a key, list its audiences — stores nothing
 // POST { op:'connect', apiKey, audienceId, audienceName, consentConfirmed }
 // POST { op:'consent', on }            flip the marketing-consent declaration
+// POST { op:'auto', on }               switch the daily OTA push on or off (app/api/cron/mailchimp-sync)
 // POST { op:'sync', seg?, dryRun? }    push contacts into the audience
 // POST { op:'disconnect' }
 import { NextRequest, NextResponse } from 'next/server'
@@ -57,6 +58,8 @@ export async function POST(req: NextRequest) {
         apiKey, dc: dcFromKey(apiKey), audienceId, audienceName: picked.name,
         accountName: info.accountName, connectedBy: actor, connectedAt: new Date().toISOString(),
         consentConfirmed: body.consentConfirmed === true, lastSyncAt: null, lastSyncCount: null,
+        // The daily OTA push is on from connect (Eric, 2026-12-18): the audience should fill on its own.
+        autoSync: body.autoSync !== false, lastAutoAt: null, lastAutoCount: null,
       }, actor)
       return NextResponse.json({ ok: true, mailchimp: publicMailchimp(await getMailchimp()) })
     }
@@ -65,6 +68,13 @@ export async function POST(req: NextRequest) {
       const conn = await getMailchimp()
       if (!conn) return NextResponse.json({ ok: false, error: 'Mailchimp is not connected.' }, { status: 400 })
       await setMailchimp({ ...conn, consentConfirmed: body.on === true }, actor)
+      return NextResponse.json({ ok: true, mailchimp: publicMailchimp(await getMailchimp()) })
+    }
+
+    if (op === 'auto') {
+      const conn = await getMailchimp()
+      if (!conn) return NextResponse.json({ ok: false, error: 'Mailchimp is not connected.' }, { status: 400 })
+      await setMailchimp({ ...conn, autoSync: body.on === true }, actor)
       return NextResponse.json({ ok: true, mailchimp: publicMailchimp(await getMailchimp()) })
     }
 
