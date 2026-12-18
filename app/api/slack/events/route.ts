@@ -49,7 +49,7 @@ import { resolveLighthouseEmail, identityHint } from '@/lib/slack-identity'
 import { accessForEmail } from '@/lib/access'
 import { tierFor, tierNote, isEveRoom } from '@/lib/eve/slack-tier'
 import { postProvenance } from '@/lib/eve/provenance'
-import { tagPosition, translateAsk, isTranslateReaction, translateChecked, worthTranslating } from '@/lib/eve/slack-triage'
+import { tagPosition } from '@/lib/eve/slack-triage'
 import { handleApprovalReply } from '@/lib/eve/slack-approvals'
 import { getEveAskers, canAskEve } from '@/lib/eve/slack-askers'
 import { supabaseAdmin } from '@/lib/supabase-admin'
@@ -273,12 +273,6 @@ export async function POST(req: NextRequest) {
   }
 
   const ev = body?.event
-  // A 🌐 REACTION ON ANY MESSAGE MEANS "TRANSLATE THIS" (Jon, 2026-12-18). The no-typing way to ask for a
-  // translation, on anyone's post; it never reaches the grading below. Same reaction_added subscription.
-  if (ev && ev.type === 'reaction_added' && isTranslateReaction(ev.reaction)) {
-    waitUntil(handleTranslateReaction(ev).catch(e => console.error('[slack-events] translate reaction', String(e?.message || e).slice(0, 300))))
-    return ok()
-  }
   // A REACTION ON ONE OF HER ANSWERS IS A GRADE (Jon, 2026-12-08 — lib/eve/feedback-rules.ts). Needs the
   // Slack app subscribed to reaction_added / reaction_removed with the reactions:read scope; without it
   // nothing arrives here and everything else is unchanged.
@@ -428,7 +422,7 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
   if (!(await botToken())) {
     // The one silent path left, and now it is not silent: no token means the Slack connection could
     // not be read (a database blip on a cold instance is the usual reason). The receipt says so.
-    await recordRun({ name: translateAsk(String(ev.text || ''), me).translate ? 'slack-translate' : 'slack-eve', ok: false, error: 'no bot token — the Slack connection could not be read', detail: { channel, ts: String(ev.ts || '') } })
+    await recordRun({ name: 'slack-eve', ok: false, error: 'no bot token — the Slack connection could not be read', detail: { channel, ts: String(ev.ts || '') } })
     return ok()
   }
 
@@ -450,19 +444,15 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
     return ok()
   }
 
-  // ---- @EVE TALKS TO EVE; TRANSLATION IS ASKED FOR BY NAME (Jon, 2026-12-18) ------------------
-  // "Eve keeps responding as if it's something else. When we tag Eve at the end, it only translates.
-  // … come up with a different symbol to translate … and then @Eve is actually talking to the agent."
+  // ---- @EVE TALKS TO EVE. TRANSLATING IS @TRANSLATE'S JOB (Jon, 2026-12-18) --------------------
+  // "Eve keeps responding as if it's something else. When we tag Eve at the end, it only translates."
+  // and then: "we need to figure out a different @tag that actually is a tag that will translate it.
+  // Period. I don't think it should be @Eve."
   //
-  // Until today the POSITION of the tag was the instruction: a tag at the end translated, anywhere
-  // else answered (2026-09-22 → 2026-10-01). That made "can you check 401 @Eve" come back as Spanish,
-  // and a correction typed after her answer get translated back at the person. So position no longer
-  // decides anything. @Eve anywhere is a message to her and she answers. A translation is asked for
-  // one of two ways (lib/eve/tag-position.ts):
-  //   1. the word next to her tag, at the end: "Ya terminé el 401 @Eve translate" (or traduce / tr);
-  //      "@Eve translate" alone as a thread reply translates the message just above it;
-  //   2. a 🌐 reaction on any message (handleTranslateReaction, below).
-  // Still ahead of runEve, still one Haiku call, still translates in every channel and for everyone.
+  // Until today the POSITION of her tag was the instruction: at the very end it translated, anywhere
+  // else it answered (2026-09-22 → 2026-10-01). So "can you check 401 @Eve" came back as Spanish. Now
+  // @Eve anywhere is a message to her and she answers. Translation is a separate Slack bot, @Translate,
+  // with its own webhook: app/api/slack/translate/route.ts.
   const last = await lastExchange(channel, ev, me).catch(() => null)
   // AGENT POSTS: NOT ANSWERED, NOT TRANSLATED (Jon, 2026-12-13 and 2026-12-14, quiet plan). A post from Jon's
   // account that is one of his agents' is already in both languages; a tag on it (the old translator tag the
@@ -473,18 +463,6 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
   if (agentPost) {
     await finish(eventId)
     await recordRun({ name: 'slack-translate', ok: true, itemCount: 0, detail: { channel, ts: String(ev.ts || ''), outcome: isShortThanks(String(ev.text || '')) ? 'agent post: nothing to translate' : 'agent post: not translated (one bilingual message)' } })
-    return ok()
-  }
-  const ask = translateAsk(String(ev.text || ''), me)
-  if (!viaReply && ask.translate) {
-    let source = ask.text
-    let how = 'tag'
-    // "@Eve translate" on its own, under somebody's message: translate the message just above.
-    if (!worthTranslating(source) && ev.thread_ts && String(ev.thread_ts) !== String(ev.ts)) {
-      const above = await messageAbove(channel, ev, me)
-      if (above) { source = above; how = 'tag: message above' }
-    }
-    await translateAndPost({ channel, threadTs, text: source, eventId, isRetry, how, ts: String(ev.ts || '') })
     return ok()
   }
 
@@ -521,8 +499,8 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
   // "can we have it where only select user can ask eve questions? in slack". An editable list of
   // named people in /users -> App settings, and one short line back to anyone not on it.
   //
-  // ANSWERING ONLY. The translate path returned above this point, so a tag at the END still works
-  // for everyone -- that is the crews making their own messages readable and it reveals nothing.
+  // ANSWERING ONLY. Translating is @Translate's (app/api/slack/translate) and is open to everyone --
+  // that is the crews making their own messages readable and it reveals nothing.
   //
   // An EMPTY list means everyone, which is the safe default rather than a clever one: the other way
   // round, shipping this would switch Eve off for the whole company and look exactly like an
@@ -531,11 +509,11 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
     const askers = await getEveAskers()
     const verdict = canAskEve(askers, user, email)
     if (!verdict.allowed) {
-      // THE OLD HABIT, KEPT FOR THOSE WHO CANNOT ASK HER ANYWAY (2026-12-18). The crews were trained to
-      // tag @Eve at the end to translate. Someone not on the askers list who still does that gets the
-      // translation they meant, plus the new way to ask for it, instead of a refusal.
+      // THE OLD HABIT (2026-12-18). The crews were trained to tag @Eve at the end to translate. Someone
+      // not on the askers list who still does that is pointed at @Translate instead of refused.
       if (!viaReply && tagPosition(String(ev.text || ''), me) === 'end') {
-        await translateAndPost({ channel, threadTs, text: String(ev.text || ''), eventId, isRetry, how: 'old end tag (not an asker)', ts: String(ev.ts || '') })
+        await say(channel, threadTs, 'To translate a message, tag @Translate instead of me. / Para traducir un mensaje, etiqueta a @Translate en lugar de a mí.', { raw: true })
+        await finish(eventId)
         return ok()
       }
       await say(channel, threadTs, verdict.line)
@@ -712,85 +690,6 @@ async function rememberPost(chatId: string, channel: string, ts: string): Promis
     const usage = (data as any)?.usage && typeof (data as any).usage === 'object' ? (data as any).usage : {}
     await db.from('eve_chats').update({ usage: { ...usage, slack: { channel, ts } } }).eq('id', chatId)
   } catch { /* the answer stands; only its grade is lost */ }
-}
-
-/**
- * Translate `text` and post it in the thread, with a receipt. The one translation path: the tag with the
- * word, the 🌐 reaction and the old end tag all come here.
- *
- * People's tags ride through the translation as placeholders and come back as real tags
- * (lib/eve/slack-mentions): the person named in the original is named — and pinged — in the translation.
- * THE RECEIPT: every ask writes one (automation_runs, 'slack-translate'), so "is the translation working?"
- * is answered by the Health page and by Eve herself — when it ran, whether it posted, whether it fell back
- * to the apology line, the Slack error if the post failed. Never the message text.
- */
-async function translateAndPost(o: { channel: string; threadTs: string; text: string; eventId: string; isRetry: boolean; how: string; ts: string }): Promise<void> {
-  const t0 = Date.now()
-  const me = await selfId()
-  const kept = protectMentions(o.text, me)
-  const out = await translateChecked(kept.text)
-  let posted: { ok: boolean; error?: string } = { ok: true }
-  if (out) posted = await say(o.channel, o.threadTs, kept.restore(out.text), { raw: true })
-  if (posted.ok) await finish(o.eventId)
-  await recordRun({
-    name: 'slack-translate', ok: posted.ok && !(out && out.fallback), itemCount: out && posted.ok ? 1 : 0, ms: Date.now() - t0,
-    detail: { channel: o.channel, ts: o.ts, chars: kept.text.length, how: o.how, outcome: !out ? 'nothing to translate' : out.fallback ? 'fallback line' : 'translated', retry: o.isRetry },
-    error: !posted.ok ? 'Slack post failed: ' + posted.error : out && out.fallback ? 'translation failed twice — posted the fallback line' : null,
-  })
-}
-
-/** The last message before `ev` in its thread that is not hers — what a bare "@Eve translate" points at. */
-async function messageAbove(channel: string, ev: any, me: string): Promise<string | null> {
-  try {
-    const t = await slackGet('conversations.replies', { channel, ts: String(ev.thread_ts), limit: '100' })
-    const msgs: any[] = (t && t.ok && t.messages) || []
-    const before = msgs.filter(m => m && m.type === 'message' && !m.subtype && String(m.user || '') !== me && Number(m.ts) < Number(ev.ts))
-    const m = before[before.length - 1]
-    return m && m.text ? String(m.text) : null
-  } catch { return null }
-}
-
-/** One message by its ts, a thread reply or a top-level post. */
-async function messageAt(channel: string, ts: string): Promise<any | null> {
-  try {
-    const r = await slackGet('conversations.replies', { channel, ts, limit: '1' })
-    const hit = ((r && r.ok && r.messages) || []).find((m: any) => String(m.ts) === ts)
-    if (hit) return hit
-  } catch { /* try the channel history */ }
-  try {
-    const h = await slackGet('conversations.history', { channel, latest: ts, oldest: ts, inclusive: 'true', limit: '1' })
-    return ((h && h.ok && h.messages) || []).find((m: any) => String(m.ts) === ts) || null
-  } catch { return null }
-}
-
-/**
- * 🌐 on a message: translate it in its thread. Once per message, whoever reacts and however many do — the
- * same replay table as the tags, keyed on the message. Her own posts and the agents' bilingual posts are skipped.
- */
-async function handleTranslateReaction(ev: any): Promise<void> {
-  const item = ev?.item || {}
-  if (item.type !== 'message' || !item.ts || !item.channel || !ev.user) return
-  const me = await selfId()
-  if (me && ev.item_user && String(ev.item_user) === me) return
-  const channel = String(item.channel), ts = String(item.ts)
-  const key = 'tr-react:' + channel + ':' + ts
-  const state = await claim(key)
-  if (state === 'done' || state === 'running') return
-  if (!(await botToken())) {
-    await recordRun({ name: 'slack-translate', ok: false, error: 'no bot token — the Slack connection could not be read', detail: { channel, ts, how: 'reaction' } })
-    return
-  }
-  const msg = await messageAt(channel, ts)
-  if (!msg || !msg.text) {
-    await recordRun({ name: 'slack-translate', ok: false, error: 'could not read the message that was reacted to', detail: { channel, ts, how: 'reaction' } })
-    return
-  }
-  const { isAgentPost } = await import('@/lib/eve/agent-post')
-  const { JON_SLACK_ID } = await import('@/lib/slack-rules')
-  if (String(msg.user || '') === JON_SLACK_ID && isAgentPost(String(msg.text))) { await finish(key); return }
-  // A post that itself asked for a translation is translated without the ask in it.
-  const ask = translateAsk(String(msg.text), me)
-  await translateAndPost({ channel, threadTs: String(msg.thread_ts || msg.ts), text: ask.translate ? ask.text : String(msg.text), eventId: key, isRetry: false, how: 'reaction', ts })
 }
 
 /**

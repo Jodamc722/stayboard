@@ -334,14 +334,14 @@ export function SlackRulesAdmin({ isOwner }: { isOwner: boolean }) {
           Jon, 2026-09-22: "can we have it where only select user can ask eve questions? in slack".
           Tick the people who may. EMPTY = everyone, and the card says so, because a list that
           reads as a restriction while behaving as an open door is how a permission is
-          misunderstood. Asking Eve to translate ("@Eve translate" or a 🌐 reaction) is NOT gated here —
+          misunderstood. Translating is the separate @Translate bot and is NOT gated here —
           that stays open to the whole team on purpose. */}
       <div className="rounded-xl border border-line bg-white overflow-hidden">
         <div className="px-3.5 py-2.5 bg-app/60 border-b border-line">
           <h4 className="text-[13px] font-bold text-ink">Who may ask Eve a question in Slack</h4>
           <p className="mt-0.5 text-[12px] text-muted">
             Tagging <b>@Eve</b> anywhere in a message asks her something. Tick who is allowed to.
-            Anyone else gets one short line back. Translating (<b>@Eve translate</b> at the end) stays open
+            Anyone else gets one short line back. Translating is the separate <b>@Translate</b> tag and stays open
             to everyone.
           </p>
         </div>
