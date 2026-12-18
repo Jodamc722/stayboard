@@ -33,13 +33,13 @@ export async function GET(req: Request) {
         who[k] = Array.from(new Set((who[k] || []).concat(names.filter(Boolean))))
       }
     }
-    let state: Record<string, PropState> | null = null
+    let state: Record<string, PropState> | null = null, arriving: Record<string, boolean> = {}
     if (date && ids.length) {
       const f = await factsFor(ids, [date]).catch(() => null)
-      if (f) { state = {}; for (const id of ids) state[id] = propState(f[id]?.[date]) }
+      if (f) { state = {}; for (const id of ids) { state[id] = propState(f[id]?.[date]); arriving[id] = !!f[id]?.[date]?.arriving } }
     }
     const presets = readBulkPresets(await getSetting<unknown>(BULK_PRESETS_KEY, null).catch(() => null))
-    return NextResponse.json({ ok: true, presets, units: units.map(u => ({ id: u.listingId, unit: u.unit, building: u.building, people: who[u.listingId] || [], ...(date ? { state: state ? state[u.listingId] : null } : {}) })).sort((a, b) => a.building.localeCompare(b.building) || a.unit.localeCompare(b.unit, undefined, { numeric: true })) })
+    return NextResponse.json({ ok: true, presets, units: units.map(u => ({ id: u.listingId, unit: u.unit, building: u.building, people: who[u.listingId] || [], ...(date ? { state: state ? state[u.listingId] : null, arriving: state ? arriving[u.listingId] : null } : {}) })).sort((a, b) => a.building.localeCompare(b.building) || a.unit.localeCompare(b.unit, undefined, { numeric: true })) })
   } catch (e: any) {
     console.error('one-page units', e)
     return NextResponse.json({ ok: false, error: 'Could not load units.' }, { status: 500 })

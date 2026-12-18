@@ -6,7 +6,7 @@ import type { WeekCard } from './one-page-move-rules'
 
 export type PropState = 'departure' | 'vacant' | 'inhouse' | 'owner' | 'unknown'
 export type PropFacts = { inHouse: boolean; departing: boolean; ownerBlock: boolean; carryOver: boolean; gapNights: number }
-export type PropUnit = { id: string; unit: string; building: string; state?: PropState | null }
+export type PropUnit = { id: string; unit: string; building: string; state?: PropState | null; arriving?: boolean | null }
 export type PropRow = PropUnit & { state: PropState; tasks: WeekCard[]; open: WeekCard[] }
 export type PropGroup = { key: 'departure' | 'vacant' | 'rest'; label: string; rows: PropRow[] }
 
@@ -45,6 +45,16 @@ export function bulkTargets(rows: PropRow[], ticked: Record<string, boolean>, al
   return rows.filter(r => ticked[r.id]).flatMap(r => r.open.filter(c => all || isDep(c)))
 }
 
+/** Can a bulk action do anything here? Departure rows need an open task; vacant rows can take a new task. */
+export const actionable = (r: PropRow) => r.open.length > 0 || r.state === 'vacant'
+/** The line after the unit: what decides priority (Mia 12-18), not the group name again. */
+export function arrivalWord(r: PropRow): string {
+  if (r.state === 'inhouse') return 'Guest in house'
+  if (r.state === 'owner') return 'Owner block'
+  if (r.arriving === true) return 'Next guest today'
+  if (r.arriving === false) return 'No arrival today'
+  return ''
+}
 export const STATE_WORD: Record<PropState, string> = { departure: 'Departure', vacant: 'Vacant', inhouse: 'Guest in house', owner: 'Owner block', unknown: 'Not read' }
 
 // SCHEDULE TYPE FILTERS (Jon, 2026-12-18 20:48Z: "right now it's only showing departure cleans and that should be the

@@ -163,8 +163,8 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
           Staged → Push); Week = drag to a person and a day; List = assign from a list; Calendar = the market's stays.
           Every view stages; one Push sends it all (DeskPushBar). */}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
-        <div className="inline-flex self-start rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
-          {(['day', 'week', 'list', 'property', 'calendar'] as const).map(v => <button key={v} onClick={() => setSchedView(v)} aria-pressed={schedView === v} className={'rounded-md px-3 py-1 ' + (schedView === v ? 'text-white' : 'text-slate-600')} style={schedView === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'week' ? 'Week' : v === 'list' ? 'By cleaner' : v === 'property' ? 'By property' : 'Calendar'}</button>)}
+        <div className="inline-flex max-w-full self-start overflow-x-auto whitespace-nowrap rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
+          {(['day', 'week', 'list', 'property', 'calendar'] as const).map(v => <button key={v} onClick={() => setSchedView(v)} aria-pressed={schedView === v} className={'shrink-0 rounded-md px-3 py-1 ' + (schedView === v ? 'text-white' : 'text-slate-600')} style={schedView === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'week' ? 'Week' : v === 'list' ? 'By cleaner' : v === 'property' ? 'By property' : 'Calendar'}</button>)}
         </div>
         {schedView !== 'list' && schedView !== 'property' ? <DeskPushBar key={bm + schedView} market={bm} onPushed={() => { /* the view reloads on its own Sync */ }} /> : null}
         {schedView === 'day' && <ScheduleBoard key={bm} lockMarket={bm === 'All' ? undefined : bm as 'Miami' | 'Broward' | 'North'} />}

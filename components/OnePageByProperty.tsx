@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react'
 import { addDays, guardSentence, isDepartureClean, type WeekCard } from '@/lib/one-page-move-rules'
-import { propGroups, bulkTargets, STATE_WORD, type PropUnit, type PropRow } from '@/lib/one-page-byprop-rules'
+import { propGroups, bulkTargets, actionable, arrivalWord, type PropUnit, type PropRow } from '@/lib/one-page-byprop-rules'
 import type { RosterPerson } from '@/lib/dispatch-rules'
 import { DeskPushBar } from '@/components/DeskPushBar'
 import { OnePageBulk } from '@/components/OnePageBulk'
@@ -92,11 +92,11 @@ export function OnePageByProperty(p: { market: string }) {
 
   const row = (r: PropRow) => (
     <li key={r.id} className="flex items-start gap-2 border-t border-line px-3 py-2 first:border-t-0">
-      <input type="checkbox" className="mt-1 h-4 w-4 accent-[#0A175F]" checked={!!tick[r.id]} onChange={e => setTick(t => ({ ...t, [r.id]: e.target.checked }))} aria-label={'Select ' + r.unit} />
+      {actionable(r) ? <input type="checkbox" className="mt-1 h-4 w-4 accent-[#0A175F]" checked={!!tick[r.id]} onChange={e => setTick(t => ({ ...t, [r.id]: e.target.checked }))} aria-label={'Select ' + r.unit} /> : <span className="w-4 shrink-0" />}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <span className="text-[13.5px] font-semibold" style={{ color: NAVY }}>{r.unit}</span>
-          <span className="text-[11.5px]" style={{ color: SLATE }}>{STATE_WORD[r.state]}</span>
+          {arrivalWord(r) ? <span className="text-[11.5px]" style={{ color: r.arriving && r.state === 'departure' ? NAVY : SLATE, fontWeight: r.arriving && r.state === 'departure' ? 600 : 400 }}>{arrivalWord(r)}</span> : null}
         </div>
         {r.tasks.length ? <ul className="mt-0.5 space-y-0.5">
           {r.tasks.map(c => (
@@ -105,7 +105,7 @@ export function OnePageByProperty(p: { market: string }) {
               {c.time ? <span style={{ color: SLATE }}>{clock(minsOf(c.time))}</span> : null}
               {c.done ? <span style={{ color: SLATE }}>done</span>
                 : c.assignees.length ? <span className="font-medium" style={{ color: NAVY }}>{c.assignees.join(' + ')}</span>
-                : <span className="font-semibold" style={{ color: isDepartureClean(c) && day === week.today ? RED : SLATE }}>No one</span>}
+                : <span className="font-semibold" style={{ color: day === week.today ? RED : SLATE }}>No one</span>}
               {c.staged ? <span className="rounded px-1 text-[10.5px] font-semibold" style={{ background: SAND, color: NAVY }}>Staged</span> : null}
             </li>))}
         </ul> : <p className="text-[12px]" style={{ color: SLATE }}>No tasks this day</p>}
@@ -126,11 +126,11 @@ export function OnePageByProperty(p: { market: string }) {
       {groups.map(g => {
         if (g.key === 'rest' && !g.rows.length) return null
         const open = g.key !== 'rest' || showRest
-        const all = g.rows.length > 0 && g.rows.every(r => tick[r.id])
+        const act = g.rows.filter(actionable), all = act.length > 0 && act.every(r => tick[r.id])
         return (
           <section key={g.key} className="rounded-2xl border border-line bg-white">
             <header className="flex items-center gap-2 px-3 py-2" style={{ background: g.key === 'departure' ? SAND : undefined, borderTopLeftRadius: 16, borderTopRightRadius: 16 }}>
-              {open && g.rows.length ? <input type="checkbox" className="h-4 w-4 accent-[#0A175F]" checked={all} onChange={e => setTick(t => ({ ...t, ...Object.fromEntries(g.rows.map(r => [r.id, e.target.checked])) }))} aria-label={'Select all ' + g.label} /> : null}
+              {open && act.length ? <input type="checkbox" className="h-4 w-4 accent-[#0A175F]" checked={all} onChange={e => setTick(t => ({ ...t, ...Object.fromEntries(act.map(r => [r.id, e.target.checked])) }))} aria-label={'Select all ' + g.label} /> : null}
               <h3 className="text-[13px] font-semibold" style={{ color: NAVY }}>{g.label} <span className="font-normal" style={{ color: SLATE }}>· {g.rows.length}</span></h3>
               {g.key === 'rest' ? <button onClick={() => setShowRest(v => !v)} className="ml-auto inline-flex items-center gap-1 text-[12px] font-semibold" style={{ color: NAVY }}>{showRest ? 'Hide' : 'Show'} <ChevronDown className={'h-3.5 w-3.5 ' + (showRest ? 'rotate-180' : '')} /></button> : null}
             </header>
@@ -150,14 +150,14 @@ export function OnePageByProperty(p: { market: string }) {
       </div> : null}
 
       {ticked.length ? (
-        <div className="sticky bottom-2 z-20 flex flex-wrap items-center gap-2 rounded-2xl px-3 py-2 text-white shadow-lg" style={{ background: NAVY }}>
+        <div className="fixed inset-x-2 bottom-2 z-30 flex sm:sticky sm:inset-x-auto sm:bottom-2 sm:z-20 flex-wrap items-center gap-2 rounded-2xl px-3 py-2 text-white shadow-lg" style={{ background: NAVY }}>
           <span className="text-[13px] font-semibold">{ticked.length} unit{ticked.length === 1 ? '' : 's'}</span>
           <span className="text-[12px] opacity-80">{targets.length} open {allTypes ? 'task' : 'departure clean'}{targets.length === 1 ? '' : 's'}</span>
-          <label className="flex items-center gap-1 text-[12px] opacity-90"><input type="checkbox" className="h-3.5 w-3.5" checked={allTypes} onChange={e => setAllTypes(e.target.checked)} /> all task types</label>
+          <label className="flex items-center gap-1.5 rounded-md bg-white px-2 py-0.5 text-[12px] font-medium" style={{ color: NAVY }}><input type="checkbox" className="h-3.5 w-3.5 accent-[#0A175F]" checked={allTypes} onChange={e => setAllTypes(e.target.checked)} /> Include inspections and other tasks</label>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             {panel === 'assign' ? <>
               <select value={who} onChange={e => setWho(e.target.value)} className="rounded-md px-2 py-1 text-[12.5px] text-slate-800" aria-label="Assign to">
-                <option value="">Pick a person</option>
+                <option value="">Choose a person</option>
                 {roster.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
               <button onClick={assign} disabled={busy || !who || !targets.length} className="rounded-md bg-white px-2.5 py-1 text-[12.5px] font-semibold disabled:opacity-50" style={{ color: NAVY }}>{busy ? 'Staging…' : 'Assign ' + targets.length + (who ? ' to ' + nameOf(Number(who)).split(' ')[0] : '')}</button>

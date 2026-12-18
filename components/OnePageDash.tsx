@@ -30,7 +30,7 @@ function Column({ title, market, preset, from, to, onTab, compact }: { title?: s
           <div className={'grid grid-cols-2 gap-2 ' + (compact ? 'xl:grid-cols-3' : 'sm:grid-cols-3 xl:grid-cols-4')}>
             {d.tiles.map(t => (
               <button key={t.key} onClick={() => t.tab && onTab(t.tab)} className="rounded-xl border border-line bg-white px-3 py-2.5 text-left hover:shadow-sm">
-                <div className="text-[28px] font-bold leading-none" style={{ color: NAVY }}>{t.value}</div>
+                <div className="text-[28px] font-bold leading-none" style={{ color: t.alert ? '#B42318' : NAVY }}>{t.value}</div>
                 <div className="mt-1 text-[13px] font-semibold" style={{ color: SLATE }}>{t.label}{t.draft ? <span className="ml-1 rounded border px-1 text-[10.5px] font-semibold" style={{ borderColor: SLATE, color: SLATE }}>Draft</span> : null}</div>
                 {t.sub ? <div className="truncate text-[11.5px] text-slate-500">{t.sub}</div> : null}
               </button>))}

@@ -34,7 +34,7 @@ export type DashTask = {
   kind: string; name: string; date: string; listingId: string | null; done: boolean
   startedAt: string | null; finishedAt: string | null; kpiMin: number | null; assignees: string[]
 }
-export type DashTile = { key: string; label: string; value: string; sub?: string; tab?: string; draft?: boolean }
+export type DashTile = { key: string; label: string; value: string; sub?: string; tab?: string; draft?: boolean; /** Red: something to act on now (Mia 12-18). */ alert?: boolean }
 export type TeamRow = { name: string; cleans: number; hours: number | null; kpiHours: number | null; withinPct: number | null; inspections: number; other: number }
 
 /** Minutes after midnight, Eastern, of an ISO stamp. */
@@ -80,7 +80,7 @@ export function dashRoll(tasks: DashTask[], arrivals: Record<string, number>, kp
     { key: 'cleans', label: 'Cleans done', tab: 'schedule', value: `${done.length} / ${dep.length}` },
     { key: 'ready', label: 'Turns ready by check-in', tab: 'today', value: turns.length ? pct(ready.length, turns.length) + '%' : '—', sub: turns.length ? `${ready.length} of ${turns.length}` : 'No same-day turns' },
     { key: 'insp', label: 'Inspections done', tab: 'inspections', value: `${insp.filter(t => t.done).length} / ${insp.length}` },
-    { key: 'assign', label: 'Departures to assign', tab: 'schedule', value: String(dep.filter(t => !t.done && !t.assignees.length).length), sub: `${dep.length} departure${dep.length === 1 ? '' : 's'} in range` },
+    { key: 'assign', label: 'Departures to assign', tab: 'schedule', value: String(dep.filter(t => !t.done && !t.assignees.length).length), sub: `${dep.length} departure${dep.length === 1 ? '' : 's'} in range`, alert: turns.some(t => !t.done && !t.assignees.length) },
   ]
   const by = new Map<string, { cleans: number; a: number; k: number; n: number; within: number; inspections: number; other: number }>()
   const row = (n: string) => { const k = first(n); if (!by.has(k)) by.set(k, { cleans: 0, a: 0, k: 0, n: 0, within: 0, inspections: 0, other: 0 }); return by.get(k)! }
