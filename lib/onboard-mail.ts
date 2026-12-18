@@ -207,8 +207,7 @@ export async function scanOnboardMail(opts: { force?: boolean; by?: string; budg
                 agreementAdded = true
               }
             }
-            // Bethany hears about every new owner (Jon, 2026-12-09), once, and only after the agreement from this email is
-            // attached, so her note does not mark it Missing (12-11). A failed note never stops the intake.
+            // The team hears about every new owner in the once-a-day email (Jon, 2026-12-18); noteOnce only leaves it for that.
             if (action === 'created') await noteOnce(r1, () => sendNewOwnerNote(r1, origin, x!.salesName || x!.salesEmail || addressOf(h.from))).catch(() => null)
             // THE WELCOME EMAIL TO THE OWNER, FROM JON, ONCE (Jon, 2026-12-08). Staff only on the copy line.
             // NEVER SENT FROM HERE (Jon, 2026-12-10: "the welcome email needs to get approved by me. It could sit in my
