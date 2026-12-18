@@ -4,13 +4,17 @@
 // A market desk's Today is the OPS view of the day (Jon 8:34 AM ET: "the today board you're showing is really the
 // customer service board"); the classic Today list (guest messages, claims, Eve) lives only under All markets for Jon
 // and CCS. The brief is a rail card, not a tab.
-export const OP_TABS = ['today', 'dashboard', 'board', 'schedule', 'calendar', 'inspections', 'upkeep', 'inventory', 'newprops', 'team', 'openclose'] as const
+export const OP_TABS = ['dashboard', 'today', 'schedule', 'inspections', 'inventory', 'team', 'upkeep', 'newprops', 'openclose'] as const
 export type OpTab = typeof OP_TABS[number]
-export const OP_TAB_LABEL: Record<OpTab, string> = { today: 'Today', dashboard: 'Dashboard', board: 'Day board', schedule: 'Schedule', calendar: 'Calendar', inspections: 'Inspections', upkeep: 'Upkeep', inventory: 'Inventory', newprops: 'New properties', team: 'Team', openclose: 'Open / close' }
+export const OP_TAB_LABEL: Record<OpTab, string> = { dashboard: 'Dashboard', today: 'Today', schedule: 'Schedule', inspections: 'Inspections', inventory: 'Inventory', team: 'Team', upkeep: 'Upkeep', newprops: 'New properties', openclose: 'Open / close' }
+/** RETHINK (Jon 12-18 20:42Z): the day starts on the Dashboard, then Today, then Schedule. Less used tabs sit under More. */
+export const OP_MORE: readonly OpTab[] = ['upkeep', 'newprops', 'openclose']
 /** The tabs a desk shows (same set everywhere; Today is the classic list on All, the ops view on a market). */
 export function tabsFor(_m: OpMarket): OpTab[] { return [...OP_TABS] }
-/** A tab the desk can't show (an old ?tab=brief link) falls back to Today. */
-export function deskTab(m: OpMarket, tab: OpTab | string | null | undefined): OpTab { const ts = tabsFor(m); return ts.includes(tab as OpTab) ? tab as OpTab : ts[0] }
+/** Old links: the Day board folded into Today, the Calendar into Schedule, the brief into the rail. */
+const OP_ALIAS: Record<string, OpTab> = { board: 'today', calendar: 'schedule', brief: 'today' }
+/** A tab the desk can't show falls back to its new home, or the Dashboard. */
+export function deskTab(m: OpMarket, tab: OpTab | string | null | undefined): OpTab { const ts = tabsFor(m); return ts.includes(tab as OpTab) ? tab as OpTab : OP_ALIAS[String(tab)] || ts[0] }
 /** The switch at the top: All, Miami, or North (Broward + Palm Beach, with a sub-filter). */
 export type OpMarket = 'All' | 'Miami' | 'North'
 export type OpSub = 'Broward' | 'Palm Beach'

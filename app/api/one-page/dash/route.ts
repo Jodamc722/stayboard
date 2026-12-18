@@ -1,7 +1,7 @@
 // OPS DESK DASHBOARD (Jon 2026-12-18). GET ?market=Miami|Broward|North|NorthAll|All&preset=today|yesterday|week|last7|last30|custom&from&to
 // → { ok, from, to, kpiView, tiles[], team[] }. Read-only, plan:view (the desk). The market's Breezeway tasks over the
 // window (the mirror) + same-day arrivals (Guesty). Team rows are FIRST NAMES only. Actual minutes come only where
-// kpiVisible (owner/admin, or kpiToTeam on) — same rule as /api/command-center. Rules: lib/one-page-dash-rules.
+// kpiVisible (owner/admin, or kpiToTeam on) or a market head for that market (RETHINK) — same rule as /api/command-center. Rules: lib/one-page-dash-rules.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel, isSuperadmin } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
@@ -13,6 +13,7 @@ import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from '@/lib/clean-rate
 import { DASH_V2_KEY, mergeDashV2, kpiVisible } from '@/lib/dispatch-rules'
 import { minsOf } from '@/lib/one-page-today-rules'
 import { dashRange, dashRoll, type DashPreset, type DashTask } from '@/lib/one-page-dash-rules'
+import { MARKET_HEADS_KEY, cleanHeads, headSeesKpi } from '@/lib/market-heads-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -31,13 +32,15 @@ export async function GET(req: NextRequest) {
   const { from, to } = dashRange(preset, today, str(sp.get('from')), str(sp.get('to')))
   try {
     const db = supabaseAdmin()
-    const [units, rateCfg, dashCfg] = await Promise.all([
+    const [units, rateCfg, dashCfg, headsRaw] = await Promise.all([
       liveListings(),
       getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null),
       getSetting<any>(DASH_V2_KEY, null).catch(() => null),
+      getSetting<any>(MARKET_HEADS_KEY, null).catch(() => null),
     ])
-    const kpiOk = kpiVisible(isSuperadmin(str(g.access.email)) || g.access.role === 'admin', mergeDashV2(dashCfg))
     const scope = SCOPE[market]
+    // RETHINK (Jon 12-18 20:42Z): a market head sees the KPI hours of the markets they run (All stays owner/admin).
+    const kpiOk = kpiVisible(isSuperadmin(str(g.access.email)) || g.access.role === 'admin', mergeDashV2(dashCfg)) || headSeesKpi(str(g.access.email), cleanHeads(headsRaw), scope)
     const mine = new Map(units.filter(u => !scope || scope.includes(u.market)).map(u => [u.listingId, u]))
     const rates = resolveCleanRates(rateCfg)
     const kpiOf = (lid: string): number | null => {

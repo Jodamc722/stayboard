@@ -154,3 +154,15 @@ export function workByBuilding(tasks: CcTask[], extra: TodayExtra, nowMin: numbe
   for (const g of Array.from(groups.values())) g.rows.sort((a, b) => rank(a) - rank(b) || a.mins - b.mins || a.unit.localeCompare(b.unit))
   return Array.from(groups.values()).sort((a, b) => Number(b.late > 0) - Number(a.late > 0) || a.first - b.first || a.building.localeCompare(b.building))
 }
+/** RETHINK (Jon 12-18 20:42Z "too long"): the "Needs you" box = running late, or open with no one on it. Turns
+ *  (a guest arriving) first by arrival, then the rest. Each says why in a few words: "No one · by 4 PM". */
+export type NeedRow = { id: string; unit: string; why: string; row: WorkRow }
+export function needsYou(groups: WorkGroup[]): NeedRow[] {
+  const out: NeedRow[] = []
+  for (const g of groups) for (const r of g.rows) {
+    if (r.state === 'done') continue
+    if (r.late) out.push({ id: r.id, unit: r.unit, why: r.late, row: r })
+    else if (!r.who) out.push({ id: r.id, unit: r.unit, why: 'No one' + (r.when ? ' · by ' + r.when : ''), row: r })
+  }
+  return out.sort((a, b) => Number(!!b.row.late) - Number(!!a.row.late) || Number(!!b.row.when) - Number(!!a.row.when) || a.row.mins - b.row.mins || a.unit.localeCompare(b.unit))
+}

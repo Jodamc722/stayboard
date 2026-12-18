@@ -1,6 +1,6 @@
 'use client'
-// OPS ONLY (Jon 12-18): a market desk shows field tabs only (Today = the ops view of the day, Day board, Schedule,
-// Inspections, Upkeep, Inventory, New properties, Team, Open/close); guest messages, claims and Eve stay on the classic
+// OPS ONLY (Jon 12-18): a market desk shows field tabs only (RETHINK 12-18 20:42Z: Dashboard, Today, Schedule,
+// Inspections, Inventory, Team, More = Upkeep, New properties, Open/close; Day board folded into Today); guest messages, claims and Eve stay on the classic
 // Today list under All markets.
 // THE ONE-PAGE OPS DESK, SKELETON (Jon, 2026-12-17: "market desk replaces ops board, keep all tabs" and "get the
 // interface skeleton built"). Behind market_dash_v2 (or /plan?v2=1). One market switch (All | Miami | North, North =
@@ -10,17 +10,15 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
 import { CommandDayList } from '@/components/CommandDayList'
-import { CommandCenter } from '@/components/CommandCenter'
 import { ScheduleMultiCal } from '@/components/ScheduleMultiCal'
 import { OnePageScheduleList } from '@/components/OnePageScheduleList'
 import { OnePageDash } from '@/components/OnePageDash'
 import { MarketTeam } from '@/components/MarketTeam'
-import { OnePageBulk } from '@/components/OnePageBulk'
 import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
 import { DeskInspections, DeskNewProps } from '@/components/OnePageTabs'
 import { DeskGm } from '@/components/OnePageGm'
 import { OnePageToday } from '@/components/OnePageToday'
-import { OP_MARKETS, OP_SUBS, OP_TAB_LABEL, tabsFor, deskTab, boardMarket, briefPlan, deskOfBoardMarket, readOpQuery, type RailStay, type OpMarket, type OpSub, type OpTab } from '@/lib/one-page-rules'
+import { OP_MARKETS, OP_SUBS, OP_TAB_LABEL, OP_MORE, tabsFor, deskTab, boardMarket, briefPlan, readOpQuery, type RailStay, type OpMarket, type OpSub, type OpTab } from '@/lib/one-page-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB'
 const getJson = (u: string) => fetch(u, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
@@ -33,10 +31,11 @@ const LATER: Partial<Record<OpTab, { href: string; label: string }>> = {
 export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarket }) {
   const [m, setM] = useState<OpMarket>(defaultMarket)
   const [sub, setSub] = useState<OpSub>('Broward')
-  const [tab, setTab] = useState<OpTab>('today')
+  const [tab, setTab] = useState<OpTab>('dashboard')
+  const [more, setMore] = useState(false)
+  const [schedView, setSchedView] = useState<'list' | 'calendar'>('list')
   // On All → Today: the classic list, or the GM split (Miami | North side by side). Jon 12-17 20:24Z.
   const [view, setView] = useState<'list' | 'markets'>('list')
-  const [bulkOpen, setBulkOpen] = useState(false)
   const [brief, setBrief] = useState<{ key: string; lines: string[] } | null | false>(null)
 
   useEffect(() => {
@@ -46,7 +45,7 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
     try {
       const u = new URL(window.location.href)
       u.searchParams.set('m', m); if (m === 'North') u.searchParams.set('sub', sub); else u.searchParams.delete('sub')
-      if (tab === 'today') u.searchParams.delete('tab'); else u.searchParams.set('tab', tab)
+      if (tab === 'dashboard') u.searchParams.delete('tab'); else u.searchParams.set('tab', tab)
       if (m === 'All' && tab === 'today' && view === 'markets') u.searchParams.set('view', 'markets'); else u.searchParams.delete('view')
       window.history.replaceState(null, '', u.toString())
     } catch { /* fine */ }
@@ -126,12 +125,15 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
         </div>
       </header>
 
-      <div className="relative self-start max-w-full">
-      <nav className="flex gap-1 overflow-x-auto rounded-xl border border-line bg-white p-1 pr-6 max-w-full" aria-label="Desk tabs">
-        {tabsFor(m).map(k => <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k} className={'shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-semibold ' + (tab === k ? 'text-white' : 'text-slate-600 hover:text-ink')} style={tab === k ? { background: NAVY } : undefined}>{OP_TAB_LABEL[k]}</button>)}
+      {/* RETHINK (Jon 12-18 20:42Z): Dashboard, Today, Schedule first; the less used tabs sit under More. */}
+      <div className="relative self-start max-w-full flex items-center gap-1">
+      <nav className="flex gap-1 overflow-x-auto rounded-xl border border-line bg-white p-1 max-w-full" aria-label="Desk tabs">
+        {tabsFor(m).filter(k => !OP_MORE.includes(k)).map(k => <button key={k} onClick={() => { setTab(k); setMore(false) }} aria-pressed={tab === k} className={'shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-semibold ' + (tab === k ? 'text-white' : 'text-slate-600 hover:text-ink')} style={tab === k ? { background: NAVY } : undefined}>{OP_TAB_LABEL[k]}</button>)}
+        <button onClick={() => setMore(v => !v)} aria-expanded={more} aria-pressed={OP_MORE.includes(tab)} className={'shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-semibold ' + (OP_MORE.includes(tab) ? 'text-white' : 'text-slate-600 hover:text-ink')} style={OP_MORE.includes(tab) ? { background: NAVY } : undefined}>{OP_MORE.includes(tab) ? OP_TAB_LABEL[tab] : 'More'} ▾</button>
       </nav>
-      {/* the tabs scroll on a phone: a soft sand fade says there is more (Mia) */}
-      <div aria-hidden className="pointer-events-none absolute inset-y-px right-px w-8 rounded-r-xl sm:hidden" style={{ background: 'linear-gradient(to right, rgba(251,247,244,0), #F3EADB)' }} />
+      {more ? <div role="menu" className="absolute right-0 top-full z-30 mt-1 w-48 rounded-xl border border-line bg-white p-1 shadow-lg">
+        {OP_MORE.map(k => <button key={k} role="menuitem" onClick={() => { setTab(k); setMore(false) }} className={'block w-full rounded-lg px-3 py-2 text-left text-[13px] font-semibold ' + (tab === k ? 'text-white' : 'text-slate-700 hover:bg-[#FBF7F4]')} style={tab === k ? { background: NAVY } : undefined}>{OP_TAB_LABEL[k]}</button>)}
+      </div> : null}
       </div>
 
       {tab === 'today' && bm !== 'All' && <OnePageToday key={bm} market={bm} briefCard={<>{staysBox}{briefBox}</>} />}
@@ -146,21 +148,15 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
           </div>
           {bm === 'All' && view === 'markets' ? null : rail}
         </div>)}
-      {/* ROUND 3 (Jon 12-18 "I don't like all of the units there"): the board shows the day's work only; the all-units
-          picker for bulk tasks opens on demand. */}
-      {tab === 'board' && (bulkOpen
-        ? <div className="flex flex-col gap-2"><button onClick={() => setBulkOpen(false)} className="self-start text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>Hide the unit picker</button>
-            <OnePageBulk market={bm} onSwitchMarket={x => { const d = deskOfBoardMarket(x); setM(d.m); setSub(d.sub) }} /></div>
-        : <button onClick={() => setBulkOpen(true)} className="self-start rounded-lg border border-line bg-white px-3 py-1.5 text-[12.5px] font-semibold" style={{ color: NAVY }}>+ Add a task to many units</button>)}
-      {tab === 'board' && <CommandCenter key={bm} initialMarket={bm === 'All' ? undefined : bm} embedded />}
-      {/* ROUND 3 (Jon 12-18): Schedule = a LIST (to assign on top, cleaners on the right, drag to assign). The full
-          Scheduler stays one tap away. Dashboard = KPIs over a date range. Calendar = the market's multi-calendar. */}
       {tab === 'dashboard' && <OnePageDash key={bm} market={bm} onTab={t => setTab(deskTab(m, t))} />}
+      {/* Schedule: the list (assign) or the market's multi-calendar. The full Scheduler engine comes next (RETHINK piece 3). */}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
-        <OnePageScheduleList key={bm} market={bm} />
+        <div className="inline-flex self-start rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
+          {(['list', 'calendar'] as const).map(v => <button key={v} onClick={() => setSchedView(v)} aria-pressed={schedView === v} className={'rounded-md px-3 py-1 ' + (schedView === v ? 'text-white' : 'text-slate-600')} style={schedView === v ? { background: NAVY } : undefined}>{v === 'list' ? 'List' : 'Calendar'}</button>)}
+        </div>
+        {schedView === 'list' ? <OnePageScheduleList key={bm} market={bm} /> : <ScheduleMultiCal key={bm} lockMarket={bm === 'All' ? undefined : bm as 'Miami' | 'Broward' | 'North'} />}
         <Link href="/schedule" className="self-start text-[12px] font-semibold hover:underline" style={{ color: NAVY }}>Open the full Scheduler</Link>
       </div>}
-      {tab === 'calendar' && <ScheduleMultiCal key={bm} lockMarket={bm === 'All' ? undefined : bm as 'Miami' | 'Broward' | 'North'} />}
       {tab === 'team' && (bm === 'All' ? <p className="text-[13px] text-slate-600">Pick Miami or North to see that team.</p> : <MarketTeam market={bm} markets={[bm]} lang="en" />)}
       {tab === 'upkeep' && <DeskUpkeep key={bm} market={bm} />}
       {tab === 'inventory' && <DeskInventory key={bm} market={bm} />}
