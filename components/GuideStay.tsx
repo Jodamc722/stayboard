@@ -6,7 +6,7 @@
 // The classic look (components/GuideMobile) stays at /g/<id>?classic=1 while the content is moved over.
 import { useEffect, useMemo, useState } from 'react'
 import StayLogo from '@/components/StayLogo'
-import { Wifi, MapPin, MessageSquare, KeyRound, LogOut, Copy, Check, Car, Waves, Trash2, Shirt, Snowflake, Flame, Umbrella, ShoppingBasket, Info, AlarmSmoke, Users } from 'lucide-react'
+import { Wifi, MapPin, MessageSquare, KeyRound, LogOut, Copy, Check, Car, Waves, Trash2, Shirt, Snowflake, Flame, Umbrella, ShoppingBasket, Info, AlarmSmoke, Users, CalendarHeart } from 'lucide-react'
 import { guideData } from '@/components/GuideMobile'
 import { stayHeading, otaChoices, normTime, goodToKnow, rulesShort, gettingIn, checkoutList, nearby, aboutText, clean, safeHttps, photoSet, entryHelp } from '@/lib/guide-stay-rules'
 
@@ -106,6 +106,23 @@ const CSS = `
 .gs .bar a,.gs .bar button{color:#fff;text-decoration:none;font-size:11px;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:4px;opacity:.92;min-height:44px;justify-content:center}
 .gs a,.gs button{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 @media print{.gs .bar,.gs .chips{display:none}}
+.gs .bookband{background:${NAVY};color:#fff;border-radius:18px;padding:20px 18px;margin-bottom:14px;position:relative;overflow:hidden}
+.gs .bookband .lab{color:${GREY}}
+.gs .bookband h3{font-family:'Julius Sans One',Helvetica,sans-serif;text-transform:uppercase;letter-spacing:.06em;font-weight:400;font-size:20px;line-height:1.2;margin:6px 0 6px}
+.gs .bookband p{font-size:13.5px;color:#D9DCEA;margin:0 0 14px}
+.gs .bookband .go{display:flex;align-items:center;justify-content:center;gap:8px;height:46px;border-radius:14px;background:#fff;color:${NAVY};font-weight:700;font-size:14px;text-decoration:none}
+.gs .homes{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding-left:14px;margin:0 -14px;padding:2px 14px 6px;scrollbar-width:none}
+.gs .homes::-webkit-scrollbar{display:none}
+.gs .home{flex:0 0 72%;scroll-snap-align:start;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 1px 2px rgba(8,15,59,.06),0 8px 24px rgba(8,15,59,.06);text-decoration:none;color:${INK}}
+.gs .home .ph{aspect-ratio:4/3;background:${NAVY} center/cover no-repeat;display:flex;align-items:flex-end;padding:10px}
+.gs .home .ph span{font-size:10px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:#fff;background:rgba(8,15,59,.7);border-radius:12px;padding:4px 8px}
+.gs .home .tx{padding:12px 14px 14px}
+.gs .home b{font-family:'Julius Sans One',Helvetica,sans-serif;text-transform:uppercase;letter-spacing:.06em;font-weight:400;font-size:17px;color:${NAVY};display:block}
+.gs .home .s{margin-top:2px}
+.gs .home .lk{display:inline-flex;margin-top:10px;font-size:12.5px;font-weight:700;color:${NAVY}}
+.gs .bar .in.five{grid-template-columns:repeat(5,1fr)}
+.gs .home.more .ph{align-items:center;justify-content:center;text-align:center;background:linear-gradient(160deg,${NAVY},${DEEP})}
+.gs .home.more .ph p{color:#D9DCEA;font-size:12.5px;margin:10px 0 0}
 `
 
 export function GuideStay({ gb }: { gb: any }) {
@@ -123,6 +140,8 @@ export function GuideStay({ gb }: { gb: any }) {
   const places = nearby(s)
   const about = aboutText(s)
   const hospital = d.hospitals[0]
+  const bookUrl = d.bookUrl || 'https://stay-hospitality.com'
+  const featured: any[] = Array.isArray(gb?._featured) ? gb._featured : []
   const addrLines = d.address ? [d.address.split(',')[0], d.address.split(',').slice(1).join(',').trim()] : []
 
   const [slide, setSlide] = useState(0)
@@ -145,6 +164,7 @@ export function GuideStay({ gb }: { gb: any }) {
     good.length ? { id: 'good', label: 'Good to know' } : null,
     places.length ? { id: 'todo', label: 'Things to do' } : null,
     { id: 'checkout', label: 'Checkout' },
+    { id: 'book', label: 'Book direct' },
   ].filter(Boolean) as { id: string; label: string }[]
   const [active, setActive] = useState('glance')
   useEffect(() => {
@@ -187,6 +207,14 @@ export function GuideStay({ gb }: { gb: any }) {
             <div className="cta">
               <button type="button" className="p" onClick={() => setMsg(true)}><MessageSquare size={18} />Message us</button>
             </div>
+          </section>
+
+          {/* BOOK DIRECT, EARLY (Jon 12-18: "book your next stay with us is a very important thing"). */}
+          <section className="bookband" aria-label="Book direct">
+            <div className="lab">Stay Hospitality · Book direct</div>
+            <h3>Book your next stay directly with us</h3>
+            <p>Better rates and no booking fees, with the same local team looking after you.</p>
+            <a className="go" href="#gs-book">See our homes</a>
           </section>
 
           <nav className="chips" aria-label="Sections">
@@ -234,6 +262,23 @@ export function GuideStay({ gb }: { gb: any }) {
             {outList.map((t, i) => <li key={i} onClick={() => tick(i)}><span className={'box' + (ticked[i] ? ' on' : '')}>{ticked[i] ? <Check size={13} /> : null}</span>{t}</li>)}
           </ul></section> : null}
 
+          <div className="sec" id="gs-book"><div className="k">{secNo()} · Come back soon</div><h2 className="h">Book direct &amp; save</h2></div>
+          {featured.length ? <div className="homes" aria-label="Our homes">
+            {featured.map((h: any, i: number) => <a key={i} className="home" href={h.url || bookUrl} target="_blank" rel="noreferrer">
+              <div className="ph" style={h.photo ? { backgroundImage: `url("${h.photo}")` } : undefined}><span>Stay Hospitality</span></div>
+              <div className="tx"><b>{h.name}</b><div className="s">{h.city}</div><span className="lk">View &amp; book →</span></div>
+            </a>)}
+            {/* Jon 12-18: "see more" at the end of the homes, straight to the direct site. */}
+            <a className="home more" href={bookUrl} target="_blank" rel="noreferrer">
+              <div className="ph"><div><StayLogo width={92} color="#FFFFFF" /><p>{featured.length ? 'More homes across South Florida' : 'Our homes across South Florida'}</p></div></div>
+              <div className="tx"><b>See more</b><div className="s">stay-hospitality.com</div><span className="lk">Browse &amp; book direct →</span></div>
+            </a>
+          </div> : null}
+          <section className="card" style={{ marginTop: 12 }}>
+            <p className="about" style={{ fontSize: 14 }}>Loved it here? Book your next stay directly with us at <b>stay-hospitality.com</b>. You get better rates, pay no booking fees, and have the same team on call.</p>
+            <div className="cta"><a className="p" href={bookUrl} target="_blank" rel="noreferrer">Book your next stay</a></div>
+          </section>
+
           {rules.length ? <>
             <div className="sec"><div className="k">{secNo()} · House rules</div><h2 className="h">The short version</h2></div>
             <section className="card">{rules.map((r, i) => <div key={i} className="rule"><b>{r.label}</b><span>{r.value}</span></div>)}</section>
@@ -260,11 +305,12 @@ export function GuideStay({ gb }: { gb: any }) {
         {otas.map(o => <a key={o.key} className="ota" href={o.url} target="_blank" rel="noreferrer">Open {o.label}</a>)}
         <button type="button" className="x" onClick={() => setMsg(false)}>Close</button>
       </div></div> : null}
-      <nav className="bar" aria-label="Quick links"><div className="in">
+      <nav className="bar" aria-label="Quick links"><div className="in five">
         <a href="#top" onClick={e => { e.preventDefault(); window.scrollTo({ top: 0, behavior: 'smooth' }) }}><Wifi size={20} />Wi-Fi</a>
         <a href={gi.steps.length ? '#gs-getin' : '#gs-glance'}><KeyRound size={20} />Get in</a>
         <button type="button" onClick={() => setMsg(true)}><MessageSquare size={20} />Message</button>
         <a href="#gs-checkout"><LogOut size={20} />Checkout</a>
+        <a href="#gs-book"><CalendarHeart size={20} />Book</a>
       </div></nav>
     </div>
   )
