@@ -1,8 +1,16 @@
 // THE ONE-PAGE OPS DESK (Jon, 2026-12-17: "market desk replaces ops board, keep all tabs"): the rules only, no imports
 // of React, so tests run them directly. Behind app_settings market_dash_v2 (or /plan?v2=1 to preview).
-export const OP_TABS = ['today', 'board', 'schedule', 'team', 'openclose', 'brief', 'upkeep', 'inventory'] as const
+// OPS ONLY (Jon 12-18 8:32 AM ET: "strictly for operations... the day board, inspections, operations, inventory").
+// A market desk's Today is the OPS view of the day (Jon 8:34 AM ET: "the today board you're showing is really the
+// customer service board"); the classic Today list (guest messages, claims, Eve) lives only under All markets for Jon
+// and CCS. The brief is a rail card, not a tab.
+export const OP_TABS = ['today', 'board', 'schedule', 'inspections', 'upkeep', 'inventory', 'newprops', 'team', 'openclose'] as const
 export type OpTab = typeof OP_TABS[number]
-export const OP_TAB_LABEL: Record<OpTab, string> = { today: 'Today', board: 'Board', schedule: 'Schedule', team: 'Team', openclose: 'Open / close', brief: 'Brief', upkeep: 'Upkeep', inventory: 'Inventory' }
+export const OP_TAB_LABEL: Record<OpTab, string> = { today: 'Today', board: 'Day board', schedule: 'Schedule', inspections: 'Inspections', upkeep: 'Upkeep', inventory: 'Inventory', newprops: 'New properties', team: 'Team', openclose: 'Open / close' }
+/** The tabs a desk shows (same set everywhere; Today is the classic list on All, the ops view on a market). */
+export function tabsFor(_m: OpMarket): OpTab[] { return [...OP_TABS] }
+/** A tab the desk can't show (an old ?tab=brief link) falls back to Today. */
+export function deskTab(m: OpMarket, tab: OpTab | string | null | undefined): OpTab { const ts = tabsFor(m); return ts.includes(tab as OpTab) ? tab as OpTab : ts[0] }
 /** The switch at the top: All, Miami, or North (Broward + Palm Beach, with a sub-filter). */
 export type OpMarket = 'All' | 'Miami' | 'North'
 export type OpSub = 'Broward' | 'Palm Beach'
@@ -30,8 +38,7 @@ export function briefPlan(m: OpMarket, sub: OpSub): 'miami' | 'broward' | 'north
 export function readOpQuery(q: { m?: string | null; sub?: string | null; tab?: string | null }, fallback: OpMarket = 'All'): { m: OpMarket; sub: OpSub; tab: OpTab } {
   const m = (OP_MARKETS as string[]).includes(String(q.m)) ? q.m as OpMarket : fallback
   const sub = (OP_SUBS as string[]).includes(String(q.sub)) ? q.sub as OpSub : 'Broward'
-  const tab = (OP_TABS as readonly string[]).includes(String(q.tab)) ? q.tab as OpTab : 'today'
-  return { m, sub, tab }
+  return { m, sub, tab: deskTab(m, q.tab) }
 }
 
 /** The rail's stays: big / VIP / owner arrivals (the auto-inspection reasons), one market, soonest first. */
