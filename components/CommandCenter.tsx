@@ -272,7 +272,7 @@ export function CommandCenter({ initialMarket, embedded = false, lang: langProp 
         </div>
       </div>
       {addFor && <AddTaskSheet key={JSON.stringify(addFor)} seed={addFor} boardDate={date || undefined} onClose={() => setAddFor(null)} onDone={() => { setAddFor(null); load(date) }} />}
-      {bulk && <BulkTaskSheet date={date || undefined} onClose={() => setBulk(false)} onDone={() => { setBulk(false); load(date) }} />}
+      {bulk && <BulkTaskSheet date={date || undefined} departures={Array.from(new Map(inMarket.filter(x => x.kind === 'departures' && x.listingId).map(x => [x.listingId as string, { listingId: x.listingId as string, unit: x.unit, who: x.assignees.join(', ') }])).values())} onClose={() => setBulk(false)} onDone={() => { setBulk(false); load(date) }} />}
     </div>
   )
 }

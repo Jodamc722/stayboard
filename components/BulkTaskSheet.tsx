@@ -18,7 +18,10 @@ const PRESETS: { k: string; title: string; dept: string }[] = [
 const DEPTS = ['housekeeping', 'inspection', 'maintenance', 'safety']
 const nameOf = (u: Unit) => u.nickname || u.title || u.id
 
-export function BulkTaskSheet({ date: date0, onClose, onDone }: { date?: string; onClose: () => void; onDone: () => void }) {
+/** `departures`: the board's departure cleans for the day (Jon, 2026-12-17: "it should have today's departure cleans there,
+ *  where you can add multiple cleans very quickly from what's currently on the board"). They open as the list. */
+export function BulkTaskSheet({ date: date0, departures = [], onClose, onDone }: { date?: string; departures?: { listingId: string; unit: string; who?: string }[]; onClose: () => void; onDone: () => void }) {
+  const [onlyDep, setOnlyDep] = useState(departures.length > 0)
   const [units, setUnits] = useState<Unit[]>([])
   const [people, setPeople] = useState<Person[]>([])
   const [q, setQ] = useState('')
@@ -41,9 +44,13 @@ export function BulkTaskSheet({ date: date0, onClose, onDone }: { date?: string;
   }, [])
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase()
+    if (onlyDep) {
+      const dep: Unit[] = departures.map(d => units.find(u => u.id === d.listingId) || { id: d.listingId, nickname: d.unit })
+      return (s ? dep.filter(u => (nameOf(u) + ' ' + (u.building || '')).toLowerCase().includes(s)) : dep).sort((a, b) => nameOf(a).localeCompare(nameOf(b)))
+    }
     const list = s ? units.filter(u => (nameOf(u) + ' ' + (u.building || '')).toLowerCase().includes(s)) : units
     return list.slice().sort((a, b) => nameOf(a).localeCompare(nameOf(b))).slice(0, 120)
-  }, [units, q])
+  }, [units, q, onlyDep, departures])
   const toggle = (id: string) => setSel(s => s.includes(id) ? s.filter(x => x !== id) : s.concat(id))
   const allShown = shown.length > 0 && shown.every(u => sel.includes(u.id))
   const pickPreset = (k: string) => { const p = PRESETS.find(x => x.k === k); setPreset(k); if (p) { setTitle(p.title); setDept(p.dept) } }
@@ -80,6 +87,12 @@ export function BulkTaskSheet({ date: date0, onClose, onDone }: { date?: string;
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <div className={cap}>Units · {sel.length} picked</div>
+            {departures.length > 0 && (
+              <div className="inline-flex self-start rounded-lg border border-line overflow-hidden text-[12px] font-semibold">
+                <button onClick={() => setOnlyDep(true)} aria-pressed={onlyDep} className={'px-2.5 py-1 ' + (onlyDep ? 'bg-ink text-white' : 'bg-white text-muted')}>Today's departures · {departures.length}</button>
+                <button onClick={() => setOnlyDep(false)} aria-pressed={!onlyDep} className={'px-2.5 py-1 border-l border-line ' + (!onlyDep ? 'bg-ink text-white' : 'bg-white text-muted')}>All units</button>
+              </div>
+            )}
             <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search a unit or building (e.g. Elser)" className={fld} />
             <div className="flex items-center justify-between text-[11.5px]">
               <button onClick={() => setSel(s => allShown ? s.filter(id => !shown.some(u => u.id === id)) : Array.from(new Set(s.concat(shown.map(u => u.id)))))} className="font-semibold text-brand-700 hover:underline">{allShown ? 'Unpick these' : 'Pick all ' + shown.length + ' shown'}</button>
@@ -90,7 +103,7 @@ export function BulkTaskSheet({ date: date0, onClose, onDone }: { date?: string;
               {shown.map(u => (
                 <label key={u.id} className="flex items-center gap-2 px-2.5 py-1.5 text-[12.5px] cursor-pointer hover:bg-app">
                   <input type="checkbox" checked={sel.includes(u.id)} onChange={() => toggle(u.id)} />
-                  <span className="flex-1 truncate">{nameOf(u)}</span>
+                  <span className="flex-1 truncate">{nameOf(u)}{onlyDep ? (() => { const d = departures.find(x => x.listingId === u.id); return d && d.who ? <span className="text-muted"> · {d.who}</span> : null })() : null}</span>
                   {run && run[u.id] && (run[u.id] === 'wait' ? <Loader2 size={13} className="animate-spin text-muted" /> : run[u.id] === 'ok' ? <Check size={13} className="text-emerald-600" /> : <span className="text-[10.5px] text-rose-700 truncate max-w-[120px]" title={run[u.id]}>{run[u.id]}</span>)}
                 </label>
               ))}
