@@ -19,7 +19,7 @@
 //                        or active:false alone (archive a new, unlisted, channel-less, never-booked, unlinked listing) (dry: reads it, writes nothing)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
-//   guesty_listing_photos_reorder → Guesty PUT /listings/{id} { pictures } = the live picture objects, reordered (order only: never deletes, uploads or edits one); read back after (dry: first 10 before/after)
+//   guesty_listing_photos_reorder → Guesty PUT /listings/{id} { pictures } = the live picture objects, reordered and/or re-captioned by picture id (never deletes, uploads or swaps one); read back after (dry: first 10 before/after)
 //   training_seed → seedStarter: load the role course (new role modules as drafts); dry lists the modules it would add
 //   guesty_price_adjust → Guesty POST /price-adjustments/manual-total-amount: move existing lines of one booking by set amounts (dry: before/after lines)
 //   guesty_reservation_create → Guesty POST /reservations: one confirmed booking on an existing guest, every night free on the live calendar (dry: checks + body, creates nothing)
@@ -28,7 +28,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, GL_BLOCKED_BODY, glRulesPrint, glPriceRefusal, glPriceBody, glPricesPrint, glPriceExtras, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, GL_BLOCKED_BODY, glRulesPrint, glPriceRefusal, glPriceBody, glPricesPrint, glPriceExtras, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, prCaptionPlan, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -768,14 +768,18 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     if (!live) return { status: 'failed', result: { error: 'no such Guesty listing' } }
     const plan = prPlan(a.moves, live.pics)
     if (!plan.ok) return { status: 'refused', result: { error: plan.error, nickname: live.nickname } }
-    if (!plan.changed) return { status: 'done', result: { unchanged: true, nickname: live.nickname, first: plan.before } }
+    const caps = prCaptionPlan(a.captions, live.pics)
+    if (!caps.ok) return { status: 'refused', result: { error: caps.error, nickname: live.nickname } }
+    if (!plan.changed && !caps.changes.length) return { status: 'done', result: { unchanged: true, nickname: live.nickname, first: plan.before } }
+    const newCap = new Map(caps.changes.map(c => [c.id, c.after]))
     // The same write Lighthouse's photo-order route has used since August: PUT the listing's own picture objects,
     // exactly as Guesty just returned them, in the new order. prPlan made `order` a permutation of these ids, so the
     // body holds every photo once and nothing else. (Guesty's photo-order endpoint uses other ids: 12-13 dry runs.)
     const byId = new Map(live.raw.map((p: any) => [String(p._id || p.id || ''), p]))
-    const pictures = plan.order.map(id => byId.get(id))
+    // Captions: the same picture object, only its caption replaced (every other key as Guesty returned it).
+    const pictures = plan.order.map(id => { const p = byId.get(id); return p && newCap.has(id) ? { ...p, caption: newCap.get(id) } : p })
     if (pictures.length !== live.raw.length || pictures.some(p => !p)) return { status: 'refused', result: { error: 'could not rebuild the photo list from Guesty; not reordered', nickname: live.nickname } }
-    if (row.dry) return { status: 'done', result: { dry: true, nickname: live.nickname, count: live.pics.length, before: plan.before, after: plan.after } }
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: live.nickname, count: live.pics.length, before: plan.before, after: plan.after, ...(caps.changes.length ? { captions: caps.changes } : {}) } }
     // A photo added or removed in Guesty since the read would be lost by the PUT: read the ids again right before it (Vic).
     const again = await read()
     if (!again || again.pics.map(p => p.id).join() !== live.pics.map(p => p.id).join()) return { status: 'refused', result: { error: 'the photos changed in Guesty while this row ran; queue it again', nickname: live.nickname } }
@@ -784,9 +788,10 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { error: String(e?.message || e).slice(0, 200), via: by } }).catch(() => {})
       return { status: 'unknown', result: { nickname: live.nickname, error: String(e?.message || e).slice(0, 240) } }
     }
-    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { moves: a.moves.length, via: by } }).catch(() => {})
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { moves: a.moves.length, captions: caps.changes.length, via: by } }).catch(() => {})
     const now = await read()
-    const off = now ? prMismatch(plan.order, now.pics.map(p => p.id)) : 'could not read the listing back'
+    const capOff = now ? caps.changes.filter(c => now.pics.find(p => p.id === c.id)?.caption !== c.after).map(c => '#' + c.n) : []
+    const off = now ? (prMismatch(plan.order, now.pics.map(p => p.id)) || (capOff.length ? 'caption not taken on ' + capOff.join(', ') : null)) : 'could not read the listing back'
     if (now && !off) {
       try {
         const { data: m } = await db.from('guesty_listings').select('raw,pictures').eq('id', a.listingId).maybeSingle()
@@ -797,7 +802,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
         await db.from('guesty_listings').update(upd).eq('id', a.listingId)
       } catch { /* the mirror is best-effort; the next sync fixes it */ }
     }
-    return { status: off ? 'unknown' : 'done', result: { nickname: live.nickname, before: plan.before, after: plan.after, ...(off ? { notTaken: off } : { readBack: 'matches' }) } }
+    return { status: off ? 'unknown' : 'done', result: { nickname: live.nickname, before: plan.before, after: plan.after, ...(caps.changes.length ? { captions: caps.changes } : {}), ...(off ? { notTaken: off } : { readBack: 'matches' }) } }
   }
   if (a.op === 'guesty_listing_create') {
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
