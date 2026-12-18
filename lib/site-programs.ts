@@ -32,6 +32,7 @@ import { buildingOf } from './segments'
 import { isBuildingHome } from './building-home'
 import { lighthouseCreatedIds, removeOwnDuplicate } from './own-tasks'
 import { isTaskDone, isTaskGone } from './task-categories'
+import { handMadeWalkThisWeek, namedForTemplate } from './walk-letter'
 import {
   createBreezewayTask, updateBreezewayTask, cancelBreezewayTask, breezewayConfigured, breezewayPeopleLite, mapBreezewayTask,
 } from './breezeway'
@@ -535,6 +536,16 @@ export async function planPrograms(day = ymdET(new Date()), only?: string): Prom
       .gte('scheduled_date', shift(day, -LOOKBACK_DAYS)).lte('scheduled_date', shift(day, 14)).limit(3000)
     keep(data)
   }
+  // Walks made BY HAND from a program's checklist ("Eden Walk Weekly 1.0") at its places, this week
+  // and next: they carry the template's name, not the program's title, so the read above misses them.
+  for (const p of programs) {
+    if (!p.templateName) continue
+    const homes = Array.from(new Set(resolved.filter(x => x.p.id === p.id).flatMap(x => x.r.homeIds.concat(x.r.homeId != null ? [x.r.homeId] : []))))
+    if (!homes.length) continue
+    const { data } = await db.from('breezeway_tasks_sync').select(COLS).in('home_id', homes.slice(0, 150))
+      .gte('scheduled_date', shift(day, -7)).lte('scheduled_date', shift(day, 7)).limit(1000)
+    keep(((data || []) as any[]).filter(t => namedForTemplate(bareName(t.name), p.templateName)))
+  }
   const plans: PlacePlan[] = []
   for (const { p, place, r } of resolved) {
     const base = { programId: p.id, placeId: place.id, label: place.label, kind: place.kind, schedule: scheduleLine(place), homeId: r.homeId, where: r.where }
@@ -604,7 +615,14 @@ export async function planPrograms(day = ymdET(new Date()), only?: string): Prom
     const late = dueDay ? Math.max(0, dayNum(day) - dayNum(dueDay)) : 0
     const people = place.people && place.people.length ? place.people : p.people
     let action: PlacePlan['action'] = 'none', note = ''
-    if (r.homeId == null && !todayT && !carry) { action = 'skip'; note = place.kind === 'unit' ? 'unit not in Breezeway' : 'no Breezeway property at this building yet' }
+    // THE WEEK'S WALK MADE BY HAND (2026-12-15): a walk filed by hand from the program's checklist at
+    // this place this week is the week's walk. Nothing new is filed, and the hand-made one is never
+    // moved, renamed or cancelled: it belongs to whoever made it.
+    const byHand = p.templateName && !todayT && !carry && !ahead
+      ? handMadeWalkThisWeek(here.filter(t => str(t.name).indexOf(titlePrefix(p)) !== 0).map(t => ({ id: str(t.id), name: bareName(t.name), date: str(t.scheduled_date), done: isTaskDone(t.status, t.finished_at), gone: isTaskGone(t.status) })), p.templateName, day)
+      : null
+    if (byHand) { action = 'none'; note = 'this week’s walk ' + byHand.id + ' (' + byHand.date + ') was made by hand' + (byHand.state === 'done' ? ' and is done' : '') + ' — nothing new filed' }
+    else if (r.homeId == null && !todayT && !carry) { action = 'skip'; note = place.kind === 'unit' ? 'unit not in Breezeway' : 'no Breezeway property at this building yet' }
     else if (todayT) { action = 'add'; note = 'today’s task is on the board' }
     else if (carry) { action = 'move'; note = 'not done on ' + carry.date + ' — moves to today' }
     else if (ahead) { action = 'none'; note = 'scheduled for ' + ahead.date }
