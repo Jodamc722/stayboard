@@ -18,6 +18,8 @@ import { nameMatchesRoster } from '@/lib/person-name'
 import { kpiDays, fullNamesByFirst, gapWord, hrs } from '@/lib/one-page-kpi-rules'
 import { MARKET_HEADS_KEY, cleanHeads, headSeesKpi } from '@/lib/market-heads-rules'
 import { getDrrKpi } from '@/lib/drr-kpi'
+import { getStaffing } from '@/lib/staffing-derived'
+import { nameMatches } from '@/lib/person-name'
 import { kpiMinutesFor, drrTeam, srcSummary, type KpiSrc } from '@/lib/drr-kpi-rules'
 
 export const dynamic = 'force-dynamic'
@@ -122,7 +124,11 @@ export async function GET(req: NextRequest) {
     // ERIC'S SCORECARD (Jon 12-18 22:37Z: "pull the data directly from Erick's app"; KPI per person AND per team). The DRR's own
     // window (about a month), not the date picker: clocked hours, cleans, minutes per clean, speed vs budget, score. Same
     // gate as the actuals above (kpiOk). Names are first name + last initial (scorecard rule).
-    const drrOut = kpiOk && drr.housekeepers ? (() => { const t = drrTeam(drr.housekeepers, scope); return t.people.length ? { from: drr.from, to: drr.to, syncedAt: drr.syncedAt, ...t } : null })() : null
+    // Who counts (Jon 22:54Z): our staffing (lib/staffing, from Homebase shifts + Breezeway assignments). Waits at most 15 s
+    // on a cold cache; without it every DRR person counts and the card says so.
+    const staffing = kpiOk && drr.housekeepers ? await Promise.race([getStaffing(), new Promise<null>(r => setTimeout(() => r(null), 15_000))]).catch(() => null) : null
+    const counts = staffing ? (name: string, shared: boolean) => { if (shared) return false; const s = staffing.rows.find(x => x.name === name || nameMatches(x.name, name)); return s ? s.kpiApplies : true } : undefined
+    const drrOut = kpiOk && drr.housekeepers ? (() => { const t = drrTeam(drr.housekeepers, scope, counts); return t.people.length ? { from: drr.from, to: drr.to, syncedAt: drr.syncedAt, staffing: !!staffing, ...t } : null })() : null
     return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, clockedAt, ...out, kpiSource: srcSummary(kpiSrcs), drr: drrOut, truncated: !!(r.truncated || res.truncated) })
   } catch (e: any) {
     console.error('one-page dash', e)

@@ -9,7 +9,7 @@ import { kpiSourceLine, type DrrPerson, type DrrTeam } from '@/lib/drr-kpi-rules
 
 const NAVY = '#0A175F', SLATE = '#6D7480'
 type Dash = { ok: boolean; from: string; to: string; today: string; kpiView: boolean; clockedAt?: string | null; tiles: DashTile[]; team: TeamRow[]; kpiSource?: 'drr' | 'estimate' | 'mixed' | null; drr?: Drr | null; truncated?: boolean; error?: string }
-type Drr = { from: string | null; to: string | null; syncedAt: string | null; people: DrrPerson[]; team: DrrTeam }
+type Drr = { from: string | null; to: string | null; syncedAt: string | null; staffing?: boolean; people: DrrPerson[]; team: DrrTeam }
 const md = (ymd: string) => { const [, m, d] = ymd.split('-').map(Number); return `${m}/${d}` }
 
 function useDash(market: string, preset: DashPreset, from: string, to: string) {
@@ -94,7 +94,7 @@ function DrrCard({ drr }: { drr: Drr }) {
       </div>
       <ul className="mt-2 flex flex-col gap-1.5 sm:hidden">
         {drr.people.map(p => (
-          <li key={p.name} className="text-[12.5px]"><span className="font-semibold text-ink">{p.name}</span> <span className="text-slate-600">· {p.score ?? '—'} · {p.cleans} cleans · {p.hoursClocked == null ? '—' : p.hoursClocked + ' h'} · <span style={p.slow ? { color: NAVY, fontWeight: 700 } : undefined}>{fmtX(p.vsBudget)}</span></span></li>))}
+          <li key={p.name} className="text-[12.5px]"><span className="font-semibold text-ink">{p.name}</span>{p.counted === false ? <span className="text-slate-500"> · not counted</span> : null} <span className="text-slate-600">· {p.score ?? '—'} · {p.cleans} cleans · {p.hoursClocked == null ? '—' : p.hoursClocked + ' h'} · <span style={p.slow ? { color: NAVY, fontWeight: 700 } : undefined}>{fmtX(p.vsBudget)}</span></span></li>))}
       </ul>
       <table className="mt-2 hidden w-full text-left text-[12.5px] sm:table">
         <thead><tr className="text-[11.5px]" style={{ color: SLATE }}>
@@ -103,13 +103,13 @@ function DrrCard({ drr }: { drr: Drr }) {
         <tbody className="divide-y divide-[#EEF0F4]">
           {drr.people.map(p => (
             <tr key={p.name} className="text-ink">
-              <td className="py-1.5 pr-2 font-semibold">{p.name}</td><td className="py-1.5 pr-2">{p.score ?? '—'}</td><td className="py-1.5 pr-2">{p.cleans}</td>
+              <td className="py-1.5 pr-2 font-semibold">{p.name}{p.counted === false ? <span className="ml-1 font-normal text-slate-500">· not counted</span> : null}</td><td className="py-1.5 pr-2">{p.score ?? '—'}</td><td className="py-1.5 pr-2">{p.cleans}</td>
               <td className="py-1.5 pr-2">{p.hoursClocked == null ? '—' : p.hoursClocked + ' h'}</td><td className="py-1.5 pr-2">{p.minPerClean ?? '—'}</td>
               <td className="py-1.5" style={p.slow ? { color: NAVY, fontWeight: 700 } : undefined}>{fmtX(p.vsBudget)}</td>
             </tr>))}
         </tbody>
       </table>
-      <p className="mt-1 text-[11.5px] text-slate-500">From Eric's KPI scorecard{drr.syncedAt ? ' · synced ' + stamp(drr.syncedAt) : ''}. Speed 1.00× is on budget; lower is faster.</p>
+      <p className="mt-1 text-[11.5px] text-slate-500">From Eric's KPI scorecard{drr.syncedAt ? ' · synced ' + stamp(drr.syncedAt) : ''}. Speed 1.00× is on budget; lower is faster. {drr.staffing ? 'Team totals count only people the KPI applies to (from our Homebase shifts and Breezeway assignments).' : 'Staffing not loaded yet: everyone counts.'}</p>
     </section>)
 }
 

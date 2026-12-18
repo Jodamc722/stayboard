@@ -73,6 +73,7 @@ export const V1_ENDPOINTS: { path: string; feature: string; what: string; params
   { path: '/api/v1/glitches', feature: 'glitches', what: 'Guest issues.', params: 'status=open|closed|all (default open), since=YYYY-MM-DD' },
   { path: '/api/v1/tasks', feature: 'schedule', what: 'Breezeway tasks: kind (clean, maintenance, inspection), unit, confirmation code, who, start, finish, minutes.', params: 'date=YYYY-MM-DD (default today) or from=&to= (at most 31 days), kind=clean|maintenance|inspection' },
   { path: '/api/v1/inspections', feature: 'schedule', what: 'Scored inspections: pass rate, passed, who inspected, who was audited.', params: 'date= or from=&to= (at most 31 days)' },
+  { path: '/api/v1/staffing', feature: 'schedule', what: 'Who the housekeeping KPI applies to, from Homebase shifts and Breezeway assignments: home market, role, kpiApplies + why, start/end, planned hours per day (next 7 days). Rebuilt every 30 min.', params: 'market=Miami|Broward|North' },
   { path: '/api/v1/staff', feature: 'schedule', what: 'The staff roster: name, role, area, agency.', params: 'all=1 to include inactive' },
   { path: '/api/v1/calls', feature: 'welcome-calls', what: 'The calls desk for one day: welcome and follow-up calls with status.', params: 'date=YYYY-MM-DD (default today)' },
   { path: '/api/v1/reviews', feature: 'reviews', what: 'Guest reviews.', params: 'since=YYYY-MM-DD (default 30d), min=, max= (stars)' },
