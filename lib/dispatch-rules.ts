@@ -164,7 +164,7 @@ export const DISPATCH_ES: Record<string, string> = {
   'Nobody on shift yet': 'Nadie en turno todavía', 'New board (preview)': 'Tablero nuevo (vista previa)', 'Moving…': 'Moviendo…', 'Undone': 'Deshecho',
 }
 Object.assign(DISPATCH_ES, {
-  'Scheduling': 'Programación', 'Ops board': 'Tablero', 'Departure cleans · KPI': 'Limpiezas de salida · KPI', 'Timeline': 'Línea de tiempo',
+  'Scheduling': 'Programación', 'Ops board': 'Tablero', 'Departure cleans · KPI': 'Limpiezas de salida · KPI', 'Cleans · KPI': 'Limpiezas · KPI', 'Timeline': 'Línea de tiempo',
   'On KPI': 'En KPI', 'Over KPI': 'Sobre KPI', 'About to miss': 'A punto de pasarse', 'Running': 'En curso', 'At risk': 'En riesgo', 'Not started': 'Sin empezar',
   'Over': 'Pasada', 'KPI hours': 'Horas KPI', 'Actual so far': 'Real hasta ahora', 'vs KPI on finished': 'vs KPI en terminadas', 'No departure cleans assigned yet.': 'Aún no hay limpiezas de salida asignadas.',
   'Not started yet': 'Aún sin empezar', 'Nothing started yet.': 'Nada empezado todavía.',

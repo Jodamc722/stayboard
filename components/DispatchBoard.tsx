@@ -118,7 +118,7 @@ export function DispatchBoard(p: {
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               {x.done && <Check size={13} className="text-[#1F6B45]" aria-label={t('Done')} />}
-              <b className="text-[13px] leading-snug text-[#0A175F] break-words">{x.unit}</b>
+              <b className="min-w-0 truncate text-[13px] leading-snug text-[#0A175F]" title={x.unit}>{x.unit}</b>
             </div>
             {x.kind !== 'departures' && !isGenericName(x.name) && <div className="truncate text-[11px] text-[#5E6470]">{es ? esTask(x.name) : x.name}</div>}
             <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] font-bold">
@@ -126,8 +126,8 @@ export function DispatchBoard(p: {
               {estMinOf(x) ? <span className="font-semibold text-[#5E6470]">{t('est.')} {fmtH(estMinOf(x))}</span> : null}
               {x.sameDay && !x.done ? <span className={'rounded px-1 ' + (needsNow ? 'bg-[#B42318] text-white' : 'bg-[#0A175F]/10 text-[#0A175F]')}>{t('Same-day')}</span> : null}
               {vip.has(x.unit.toLowerCase()) ? <span className="rounded bg-[#0A175F] px-1 text-white">{t('VIP')}</span> : null}
-              {x.started && !x.done ? <span className="rounded bg-[#1F6B45]/10 px-1 text-[#1F6B45]">{t('In progress')}</span> : null}
-              {x.reportUrl || x.kind !== 'departures' ? <a href={p.reportHref(x)} target={x.reportUrl ? '_blank' : undefined} rel="noreferrer" onClick={e => e.stopPropagation()} className="ml-auto font-semibold text-slate-400 hover:text-ink">↗</a> : null}
+              {x.started && !x.done ? <span className="rounded bg-[#F3EADB] px-1 text-[#0A175F]">{t('In progress')}</span> : null}
+              {!p.guarded && (x.reportUrl || x.kind !== 'departures') ? <a href={p.reportHref(x)} target={x.reportUrl ? '_blank' : undefined} rel="noreferrer" onClick={e => e.stopPropagation()} className="ml-auto font-semibold text-slate-400 hover:text-ink">↗</a> : null}
             </div>
           </div>
         </div>
@@ -196,7 +196,8 @@ export function DispatchBoard(p: {
   return (
     <div className="flex flex-col gap-3">
       {/* SIX TILES (Jon 12-17 1:00 PM, artboard 0). Only To assign goes red. */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+      {/* On the ops desk the tiles live on Today (round 2), so the Day board is just the lanes. */}
+      {!p.guarded && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
         {tiles.map(k => (
           <div key={k.key} className="rounded-xl border border-line bg-white px-3 py-2">
             <div className={'text-[19px] font-bold leading-tight ' + (k.red ? 'text-[#B42318]' : 'text-[#0A175F]')}>{k.value}</div>
@@ -205,24 +206,26 @@ export function DispatchBoard(p: {
             <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-slate-100">{k.pct != null && <div className="h-full rounded-full bg-[#0A175F]" style={{ width: Math.max(0, Math.min(100, k.pct)) + '%' }} />}</div>
             {k.note && <div className="mt-0.5 text-[10px] text-slate-400">{es ? k.note.es : k.note.en}</div>}
           </div>))}
-      </div>
+      </div>}
 
       {/* SCHEDULING: one card, three views */}
       <section className="rounded-2xl border border-line bg-white p-3 flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-[15px] font-bold text-[#0A175F]">{t('Scheduling')}</h2>
         <span className="ml-auto inline-flex overflow-hidden rounded-lg border border-line" role="tablist">
-          {(p.kpiView ? ['board', 'kpi', 'timeline'] as const : ['board', 'timeline'] as const).map(v => <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={'h-8 px-3 text-[12.5px] font-semibold ' + (view === v ? 'text-white' : 'text-[#5E6470] bg-white')} style={view === v ? { background: NAVY } : undefined}>{t(v === 'board' ? 'Ops board' : v === 'kpi' ? 'Departure cleans · KPI' : 'Timeline')}</button>)}
+          {(p.kpiView ? ['board', 'kpi', 'timeline'] as const : ['board', 'timeline'] as const).map(v => <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={'h-8 whitespace-nowrap px-2.5 text-[12px] sm:px-3 sm:text-[12.5px] font-semibold ' + (view === v ? 'text-white' : 'text-[#5E6470] bg-white')} style={view === v ? { background: NAVY } : undefined}>{t(v === 'board' ? 'Ops board' : v === 'kpi' ? 'Cleans · KPI' : 'Timeline')}</button>)}
         </span>
       </div>
       {view === 'kpi' && p.kpiView && <KpiView />}
       {view === 'timeline' && <TimelineView />}
       {view === 'board' && <>
-      <div className="flex gap-3 overflow-x-auto pb-2" style={{ scrollSnapType: 'x proximity' }}>
+      {/* EQUAL LANES (round 2, Jon 12-18 "the board looks a little out of whack"): one grid, every lane the same width,
+          filling the card; past ~5 people it scrolls sideways. On a phone each lane is most of the screen and snaps. */}
+      <div className="grid grid-flow-col gap-3 overflow-x-auto pb-2 [grid-auto-columns:74vw] sm:[grid-auto-columns:minmax(220px,1fr)]" style={{ scrollSnapType: 'x proximity' }}>
         {/* TO ASSIGN TRAY */}
         <section aria-label={t('To assign')}
           onDragOver={e => { e.preventDefault(); setDragOver('tray') }} onDragLeave={() => setDragOver(null)} onDrop={drop(null, 'tray')}
-          className={'w-[230px] shrink-0 rounded-2xl border p-2.5 flex flex-col gap-2 ' + (dragOver === 'tray' ? 'border-[#0A175F] bg-[#0A175F]/5' : 'border-line bg-[#FBF7F4]')}
+          className={'min-w-0 rounded-2xl border p-2.5 flex flex-col gap-2 ' + (dragOver === 'tray' ? 'border-[#0A175F] bg-[#0A175F]/5' : 'border-line bg-[#FBF7F4]')}
           style={{ scrollSnapAlign: 'start' }}>
           <div className="flex items-baseline justify-between">
             <h3 className="text-[13px] font-bold text-ink">{t('To assign')}</h3>
@@ -243,7 +246,7 @@ export function DispatchBoard(p: {
           return (
             <section key={c.key} aria-label={c.person}
               onDragOver={e => { if (canDrop) { e.preventDefault(); setDragOver(c.key) } }} onDragLeave={() => setDragOver(null)} onDrop={canDrop ? drop(c.rosterId, c.key) : undefined}
-              className={'w-[230px] shrink-0 rounded-2xl border bg-white p-2.5 flex flex-col gap-2 ' + (dragOver === c.key ? 'border-[#0A175F] ring-2 ring-[#0A175F]/20' : 'border-line')}
+              className={'min-w-0 rounded-2xl border bg-white p-2.5 flex flex-col gap-2 ' + (dragOver === c.key ? 'border-[#0A175F] ring-2 ring-[#0A175F]/20' : 'border-line')}
               style={{ scrollSnapAlign: 'start' }}>
               <header className="flex items-center gap-2">
                 <div className="relative grid h-8 w-8 shrink-0 place-items-center rounded-full text-[12px] font-bold text-white" style={{ background: NAVY }}>
