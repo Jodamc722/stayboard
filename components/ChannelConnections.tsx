@@ -110,7 +110,7 @@ export function ChannelConnections({ canRun, embedded }: { canRun: boolean; embe
   const [sel, setSel] = useState<{ l: ListingHealth; key: string } | null>(null)
   // The matrix ("All channels") keeps its own controls.
   const [mxChannel, setMxChannel] = useState<string>(() => { const c = params.get('channel') || ''; return CHANNELS.some(x => x.key === c) && (MAJOR_KEYS as string[]).indexOf(c) < 0 ? c : 'all' })
-  const [onlyProblems, setOnlyProblems] = useState(false)
+  const [onlyProblems, setOnlyProblems] = useState(params.get('problems') === '1')
   const [showInactive, setShowInactive] = useState(false)
   const focusRef = useRef<HTMLTableRowElement | null>(null)
 
