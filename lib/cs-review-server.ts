@@ -1,5 +1,5 @@
 // Server side of the Customer Service review (lib/cs-review for the rules). Reads and writes cs_reviews (migration
-// 197) with the service key. Every read fails open before the migration: no row, nothing held.
+// 198) with the service key. Every read fails open before the migration: no row, nothing held.
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { keyFromRequest, accessForApiKey, keyIdFor } from './api-keys'
@@ -78,7 +78,7 @@ export async function saveReview(type: CsEntity, id: string, b: any): Promise<{ 
     row.decision = null; row.decision_note = null; row.decided_by = null; row.decided_at = null
   }
   const { data, error } = await supabaseAdmin().from('cs_reviews').upsert(row, { onConflict: 'entity_type,entity_id' }).select(CS_COLS).single()
-  if (error) return { ok: false, error: notReady(error) ? 'run migration 197 first' : error.message }
+  if (error) return { ok: false, error: notReady(error) ? 'run migration 198 (cs_reviews) first' : error.message }
   return { ok: true, review: data as any }
 }
 

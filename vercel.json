@@ -246,7 +246,7 @@
     },
     {
       "path": "/api/cron/mail-review",
-      "schedule": "8,18,28,38,48,58 * * * *"
+      "schedule": "8,38 * * * *"
     },
     {
       "path": "/api/cron/ops-board",
@@ -262,7 +262,7 @@
     },
     {
       "path": "/api/cron/cos-mail",
-      "schedule": "4,14,24,34,44,54 * * * *"
+      "schedule": "4,34 * * * *"
     },
     {
       "path": "/api/cron/lost-found",

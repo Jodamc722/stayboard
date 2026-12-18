@@ -284,7 +284,7 @@ export const AUTOMATIONS: AutomationDef[] = [
     receipt: 'automation_runs',
     notes: 'Verdicts and fixes are the fee_watch_learned setting. lib/fee-watch.ts, rules in lib/fee-watch-rules.ts. One Slack event with its own switch in Users → Slack alerts: Booking audit. Who gets the email, and whether it sends, is the fee_watch_email setting ({ auto, to }). The same list is on the Listing desk. Calls no model and does not call Guesty.' },
   { key: 'mail-review', label: 'Email review', area: 'ops', path: '/api/cron/mail-review',
-    what: 'Every 10 minutes: reads mail forwarded, copied or bcc\'d to jon+review@stay-hospitality.com with its attachments, and answers in the same conversation: what the email is, what each document is, and the steps needed. The answer goes to the person who emailed it when they are at Stay, with Jon copied; to Jon alone when he sent it or the sender is outside Stay. Nobody else on the email is answered.',
+    what: 'Every 30 minutes: reads mail forwarded, copied or bcc\'d to jon+review@stay-hospitality.com with its attachments, and answers in the same conversation: what the email is, what each document is, and the steps needed. The answer goes to the person who emailed it when they are at Stay, with Jon copied; to Jon alone when he sent it or the sender is outside Stay. Nobody else on the email is answered.',
     configKey: 'mail_review', enabledPath: 'on', defaultOn: false, receipt: 'automation_runs',
     notes: 'lib/mail-review.ts. Off until switched on from My account. At most 25 emails a day.' },
   { key: 'onboard-mail', label: 'Onboarding by email', area: 'ops', path: '/api/cron/onboard-mail',

@@ -7,11 +7,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireCron } from '@/lib/cron-auth'
 import { sendWeekly } from '@/lib/onboarding-weekly'
 import { siteOrigin } from '@/lib/site-origin'
+import { withRouteReceipt } from '@/lib/automation-runs'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const gate = await requireCron(req)
   if (!gate.ok) return gate.res
   const sp = req.nextUrl.searchParams
@@ -24,3 +25,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(r, { status: r.ok ? 200 : 500 })
   } catch (e: any) { return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 }) }
 }
+// Run receipt (automation audit, 2026-12-18): this weekly email wrote none. A preview is not a run.
+const receipted = withRouteReceipt<NextRequest>('onboarding-weekly', run, { skipWhen: (req) => req.nextUrl.searchParams.get('preview') === '1', count: (b) => (typeof b.owners === 'number' ? b.owners : undefined) })
+export async function GET(req: NextRequest) { return receipted(req) }

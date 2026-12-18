@@ -68,7 +68,18 @@ export async function subscribe(origin: string): Promise<{ added: string[]; fail
   return { added, failed, existing: kept.size, renewed }
 }
 
-/** A Cloudbeds event arrived: note it, and sync if the last event-driven sync was over a minute ago. */
+/**
+ * A Cloudbeds event arrived: note it, nothing more. The webhook calls this one (automation audit, 2026-12-18): a full
+ * syncGarden takes 7-23 minutes and the webhook function gets 120 seconds, so the event-driven sync was killed on
+ * nearly every event (303 timeouts in one day) and never finished. The half-hourly ride on breezeway-tasks does the
+ * full sync; the webhook keeps the fast calendar-link check.
+ */
+export async function noteEvent(): Promise<void> {
+  const h = await hookState()
+  await setSetting('garden_cb_webhook', { ...h, lastEventAt: new Date().toISOString(), events: (h.events || 0) + 1 }, 'realtime')
+}
+
+/** A Cloudbeds event arrived: note it, and sync if the last event-driven sync was over a minute ago. Not called by the webhook any more (see noteEvent). */
 export async function onEvent(): Promise<{ synced: boolean }> {
   const h = await hookState()
   const now = Date.now()
