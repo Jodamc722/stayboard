@@ -32,7 +32,7 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
     // THE NEW-OWNER NOTE, HELD FOR THE AGREEMENT (see POST /api/owner-onboarding): sent once, after the upload, whether it worked or not
     if (b?.newOwnerNote) {
       const n = await noteOnce(r, () => sendNewOwnerNote(r, siteOrigin(req.nextUrl.origin), String(g.access.email || 'the team')))
-      return NextResponse.json({ ok: true, newOwnerNote: n.ok ? 'sent' : n.error === 'already' ? 'already sent' : 'failed' })
+      return NextResponse.json({ ok: true, newOwnerNote: n.error === 'daily' ? 'in the daily email' : n.ok ? 'sent' : n.error === 'already' ? 'already sent' : 'failed' })
     }
     return NextResponse.json({ ok: false, error: 'Nothing to do.' }, { status: 400 })
   } catch (e: any) { return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 }) }

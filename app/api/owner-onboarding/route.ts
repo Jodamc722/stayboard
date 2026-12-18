@@ -30,12 +30,13 @@ export async function POST(req: NextRequest) {
   }
   try {
     const r = await createRecord(b, String(g.access.email || ''))
-    // NEW OWNER → BETHANY (Jon, 2026-12-09: "send Bethany a notification anytime a new owner is added"). The link is made either way.
+    // NEW OWNER → THE TEAM, ONCE A DAY (Jon, 2026-12-18; was one email per owner from 2026-12-09). noteOnce sends nothing
+    // now: the owner goes in the evening digest (lib/owner-onboard-mail sendNewOwnerDigest). The link is made either way.
     // When the signed agreement is uploading right after, the note waits for it, so it goes with the agreement attached
     // (the desk then calls the agreement route with { newOwnerNote: true }, upload or not).
     if (b?.agreementComing) return NextResponse.json({ ok: true, code: r.code, newOwnerNote: 'after-agreement' })
     const note = await noteOnce(r, () => sendNewOwnerNote(r, siteOrigin(req.nextUrl.origin), String(g.access.email || 'the team')))
-    return NextResponse.json({ ok: true, code: r.code, newOwnerNote: note.ok ? 'sent' : 'failed' })
+    return NextResponse.json({ ok: true, code: r.code, newOwnerNote: note.error === 'daily' ? 'in the daily email' : note.ok ? 'sent' : 'failed' })
   }
   catch (e: any) { return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 }) }
 }

@@ -11,7 +11,6 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireCron } from '@/lib/cron-auth'
 import { runReminders } from '@/lib/owner-onboard-remind-run'
 import { siteOrigin } from '@/lib/site-origin'
-import { sweepNewOwnerNotes } from '@/lib/owner-onboard-mail'
 import { runAutoLive } from '@/lib/owner-onboard-autolive-run'
 
 export const dynamic = 'force-dynamic'
@@ -28,8 +27,8 @@ export async function GET(req: NextRequest) {
   const autoLive = gate.viaSecret || preview || force ? await runAutoLive({ dry: preview }).catch((e: any) => ({ ok: false, error: String(e?.message || e).slice(0, 300) })) : null
   if (!preview && !force && !rightTime) return NextResponse.json({ ok: true, autoLive, skipped: 'Reminders go out at 10am Eastern on weekdays.' })
   try {
-    const notes = preview ? 0 : await sweepNewOwnerNotes(siteOrigin(req.nextUrl.origin)).catch(() => 0)
-    return NextResponse.json({ ok: true, autoLive, newOwnerNotes: notes, ...(await runReminders({ origin: siteOrigin(req.nextUrl.origin), preview })) })
+    // New-owner notes are no longer swept here: they go out once a day in the digest (/api/cron/new-owner-digest).
+    return NextResponse.json({ ok: true, autoLive, ...(await runReminders({ origin: siteOrigin(req.nextUrl.origin), preview })) })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 })
   }
