@@ -11,6 +11,7 @@ import { CommandCenter } from '@/components/CommandCenter'
 import { OnePageSchedule } from '@/components/OnePageSchedule'
 import { MarketTeam } from '@/components/MarketTeam'
 import { OnePageBulk } from '@/components/OnePageBulk'
+import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
 import { OP_MARKETS, OP_SUBS, OP_TABS, OP_TAB_LABEL, boardMarket, briefPlan, deskOfBoardMarket, readOpQuery, type RailStay, type OpMarket, type OpSub, type OpTab } from '@/lib/one-page-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB'
@@ -19,8 +20,6 @@ const getJson = (u: string) => fetch(u, { cache: 'no-store' }).then(r => (r.ok ?
 /** Where each tab's work is done today, until its panel is built here. */
 const LATER: Partial<Record<OpTab, { href: string; label: string }>> = {
   openclose: { href: '/checklist', label: 'Open the checklist' },
-  upkeep: { href: '/upkeep', label: 'Open Upkeep' },
-  inventory: { href: '/inventory', label: 'Open Inventory' },
 }
 
 export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarket }) {
@@ -135,6 +134,8 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
       {tab === 'board' && <CommandCenter key={bm} initialMarket={bm === 'All' ? undefined : bm} embedded />}
       {tab === 'schedule' && <div className="mt-3"><OnePageSchedule key={bm} market={bm} /><Link href="/schedule" className="mt-2 inline-block text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>Full scheduler</Link></div>}
       {tab === 'team' && (bm === 'All' ? <p className="text-[13px] text-slate-600">Pick Miami or North to see that team.</p> : <MarketTeam market={bm} markets={[bm]} lang="en" />)}
+      {tab === 'upkeep' && <DeskUpkeep key={bm} market={bm} />}
+      {tab === 'inventory' && <DeskInventory key={bm} market={bm} />}
       {tab === 'brief' && <div className="max-w-2xl">{briefBox}<Link href="/briefs" className="mt-2 inline-block text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>All briefs</Link></div>}
       {LATER[tab] ? (
         <section className="rounded-2xl border border-line bg-white p-5 max-w-xl">
