@@ -12,12 +12,13 @@ import type { RosterPerson } from '@/lib/dispatch-rules'
 import { TaskSheet } from '@/components/TaskSheet'
 import { DeskPushBar } from '@/components/DeskPushBar'
 import { clock, minsOf } from '@/lib/one-page-today-rules'
+import { TYPE_FILTERS, DEFAULT_TYPES, filterTypes, type TypeKey } from '@/lib/one-page-byprop-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB', SLATE = '#6D7480', RED = '#B42318'
 type Week = { ok: boolean; from: string; today: string; days: string[]; cards: WeekCard[]; pending?: number; lastPush?: string; error?: string }
 type Ask = { card: WeekCard; fromPerson: number | null; toPerson: number | null }
 type Undo = { taskId: string; date: string; assigneeIds: number[]; time?: string }
-type Toast = { text: string; error?: boolean; undo?: Undo; confirm?: Ask }
+type Toast = { text: string; error?: boolean; undo?: Undo; confirm?: Ask; bulk?: WeekCard[] }
 
 const dayName = (ymd: string, today: string) => {
   if (ymd === today) return 'Today'
@@ -37,7 +38,12 @@ export function OnePageScheduleList(p: { market: string }) {
   const [sheet, setSheet] = useState<WeekCard | null>(null)
   const [roster, setRoster] = useState<RosterPerson[]>([])
   const [extra, setExtra] = useState<{ id: number; name: string }[]>([])
-  useEffect(() => { if (!toast || toast.error || toast.confirm) return; const h = setTimeout(() => setToast(null), 8000); return () => clearTimeout(h) }, [toast])
+  // Departure cleans by default; Inspections / Maintenance / Other add those tasks on their assignee's row (Jon 20:48Z).
+  const [types, setTypes] = useState<TypeKey[]>(DEFAULT_TYPES)
+  // Unassigned tasks: drag, or tick a few and "Assign to" one person (Jon 20:48Z).
+  const [pick, setPick] = useState<Record<string, boolean>>({})
+  const [bulkWho, setBulkWho] = useState('')
+  useEffect(() => { if (!toast || toast.error || toast.confirm || toast.bulk) return; const h = setTimeout(() => setToast(null), 8000); return () => clearTimeout(h) }, [toast])
 
   const load = useCallback((d: string) => {
     fetch('/api/one-page/week?' + new URLSearchParams({ market: p.market, ...(d ? { from: d } : {}) }).toString(), { cache: 'no-store' })
@@ -47,7 +53,7 @@ export function OnePageScheduleList(p: { market: string }) {
   useEffect(() => { load(day) }, [load, day])
   useEffect(() => { fetch('/api/breezeway/people', { cache: 'no-store' }).then(r => r.json()).then(j => setRoster(Array.isArray(j.people) ? j.people : [])).catch(() => {}) }, [])
 
-  const rows: WeekRow[] = useMemo(() => week?.ok && day ? weekRows(week.cards, [day], extra) : [], [week, day, extra])
+  const rows: WeekRow[] = useMemo(() => week?.ok && day ? weekRows(filterTypes(week.cards, types), [day], extra) : [], [week, day, extra, types])
   const tray = rows[0], people = rows.slice(1)
   const nameOf = (id: number) => roster.find(r => r.id === id)?.name || people.find(r => r.personId === id)?.person || ''
 
@@ -77,6 +83,27 @@ export function OnePageScheduleList(p: { market: string }) {
       load(day)
     } finally { setBusy(null) }
   }
+  const bulkAssign = async (confirm = false, only?: WeekCard[]) => {
+    const id = Number(bulkWho); if (!id || !week) return
+    const cards = only || (tray?.byDay[day] || []).filter(c => pick[c.id] && !c.done)
+    if (!cards.length) return
+    setBusy('bulk'); setToast(null)
+    let ok = 0; const checks: WeekCard[] = [], failed: string[] = []
+    for (const c of cards) {
+      try {
+        const r = await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: c.id, assigneeIds: [id], confirm }) })
+        const j = await r.json().catch(() => null)
+        if (r.status === 409 && j?.needsConfirm) checks.push(c)
+        else if (!r.ok || !j?.ok) failed.push(c.unit)
+        else ok++
+      } catch { failed.push(c.unit) }
+    }
+    setBusy(null); setPick({})
+    const who = nameOf(id).split(' ')[0]
+    const text = [ok ? `${ok} → ${who} · staged, Push to send` : '', checks.length ? `${checks.length} need a check (${checks.slice(0, 3).map(c => c.unit).join(', ')})` : '', failed.length ? `${failed.length} not assigned (${failed.slice(0, 3).join(', ')})` : ''].filter(Boolean).join(' · ')
+    setToast({ text: text || 'Nothing to assign', error: !ok && failed.length > 0, ...(checks.length && !confirm ? { bulk: checks } : {}) })
+    load(day)
+  }
   const dropOn = (personId: number | null, key: string) => ({
     onDragOver: (e: React.DragEvent) => { e.preventDefault(); setOver(key) },
     onDragLeave: () => setOver(o => (o === key ? null : o)),
@@ -97,7 +124,7 @@ export function OnePageScheduleList(p: { market: string }) {
   const today = week.today
   const addable = roster.filter(r => !people.some(x => x.personId === r.id))
 
-  const Card = ({ c, fromPerson, readOnly }: { c: WeekCard; fromPerson: number | null; readOnly?: boolean }) => {
+  const Card = ({ c, fromPerson, readOnly, pickable }: { c: WeekCard; fromPerson: number | null; readOnly?: boolean; pickable?: boolean }) => {
     const movable = !c.done && busy !== c.id && !readOnly
     return (
       <li draggable={movable} onDragEnd={() => setDragging(null)}
@@ -105,6 +132,7 @@ export function OnePageScheduleList(p: { market: string }) {
         onClick={() => setSheet(c)} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSheet(c) } }}
         title={c.name}
         className={'group flex items-center gap-2 rounded-lg px-2 py-2 hover:bg-[#FBF7F4] ' + (c.done ? 'opacity-50' : movable ? 'cursor-grab' : '') + (busy === c.id ? ' animate-pulse' : '')}>
+        {pickable && !c.done ? <input type="checkbox" className="h-4 w-4 shrink-0 accent-[#0A175F]" checked={!!pick[c.id]} onClick={e => e.stopPropagation()} onChange={e => setPick(x => ({ ...x, [c.id]: e.target.checked }))} aria-label={'Select ' + c.unit} /> : null}
         {movable ? <GripVertical size={14} className="shrink-0 text-slate-300 group-hover:text-slate-500" aria-hidden /> : c.done ? <Check size={14} className="shrink-0" style={{ color: SLATE }} aria-label="Done" /> : <span className="w-[14px]" />}
         <span className="min-w-0 flex-1">
           <b className="block text-[13.5px] leading-tight break-words" style={{ color: NAVY }}>{c.unit}</b>
@@ -124,15 +152,31 @@ export function OnePageScheduleList(p: { market: string }) {
           <button aria-label="Next day" disabled={day >= addDays(today, MOVE_DAYS_AHEAD - 6)} onClick={() => setDay(addDays(day, 1))} className="h-8 px-2 text-slate-600 disabled:opacity-30"><ChevronRight size={15} /></button>
         </div>
         {day !== today && <button onClick={() => setDay(today)} className="text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>Today</button>}
-        <span className="text-[12px]" style={{ color: SLATE }}>Drag a task onto a cleaner on the right, or tap it to edit. Changes are staged until you push.</span>
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Task types">
+          {TYPE_FILTERS.map(t => { const on = types.includes(t.key); return (
+            <button key={t.key} aria-pressed={on} onClick={() => { setPick({}); setTypes(x => on ? (x.length > 1 ? x.filter(k => k !== t.key) : x) : [...x, t.key]) }}
+              className={'h-7 rounded-full border px-2.5 text-[12px] font-semibold ' + (on ? 'text-white' : 'bg-white text-slate-600')} style={on ? { background: NAVY, borderColor: NAVY } : undefined}>{t.label}</button>) })}
+        </div>
+        <span className="text-[12px]" style={{ color: SLATE }}>Drag a task onto a cleaner, tick a few to assign together, or tap one to edit. Changes are staged until you push.</span>
       </div>
       <div className="mb-3"><DeskPushBar market={p.market} pending={week.pending || 0} lastPush={week.lastPush} onPushed={text => { setToast({ text }); load(day) }} /></div>
 
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         <div className="min-w-0 flex-1 flex flex-col gap-3">
           <section {...dropOn(null, 'tray')} className={'rounded-2xl border bg-white p-4 ' + (over === 'tray' ? 'border-[#0A175F]' : 'border-line')} style={over === 'tray' ? { background: SAND } : undefined}>
-            <h3 className="text-[13px] font-semibold text-ink">To assign <span className="ml-1 font-normal" style={{ color: tray?.count ? RED : SLATE }}>{tray?.count || 0}</span></h3>
-            {tray && tray.byDay[day].length ? <ul className="mt-1 divide-y divide-[#EEF0F4]">{tray.byDay[day].map(c => <Card key={c.id} c={c} fromPerson={null} />)}</ul>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-[13px] font-semibold text-ink">To assign <span className="ml-1 font-normal" style={{ color: tray?.count ? RED : SLATE }}>{tray?.count || 0}</span></h3>
+              {Object.values(pick).some(Boolean) ? <div className="ml-auto flex items-center gap-1.5">
+                <span className="text-[12px]" style={{ color: SLATE }}>{Object.values(pick).filter(Boolean).length} picked</span>
+                <select aria-label="Assign picked to" value={bulkWho} onChange={e => setBulkWho(e.target.value)} className="h-8 rounded-lg border border-line bg-white px-2 text-[12.5px] text-ink">
+                  <option value="">Assign to…</option>
+                  {roster.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+                </select>
+                <button disabled={!bulkWho || busy === 'bulk'} onClick={() => bulkAssign()} className="h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white disabled:opacity-50" style={{ background: NAVY }}>{busy === 'bulk' ? 'Staging…' : 'Assign'}</button>
+                <button aria-label="Clear picks" onClick={() => setPick({})} className="text-slate-500"><X size={14} /></button>
+              </div> : null}
+            </div>
+            {tray && tray.byDay[day].length ? <ul className="mt-1 divide-y divide-[#EEF0F4]">{tray.byDay[day].map(c => <Card key={c.id} c={c} fromPerson={null} pickable />)}</ul>
               : <p className="mt-1 text-[12.5px] text-slate-500">Everything on this day has someone.</p>}
           </section>
           {people.filter(r => r.count).map(r => (
@@ -171,6 +215,7 @@ export function OnePageScheduleList(p: { market: string }) {
           <span>{toast.text}</span>
           {toast.confirm && <button onClick={() => setToast(null)} className="rounded-md bg-white px-2 py-1 text-[12px] font-semibold" style={{ color: NAVY }}>Cancel</button>}
           {toast.confirm && <button onClick={() => send(toast.confirm!, true)} className="rounded-md border border-white/60 px-2 py-1 text-[12px] font-semibold text-white">Assign anyway</button>}
+          {toast.bulk && <button onClick={() => bulkAssign(true, toast.bulk)} className="rounded-md border border-white/60 px-2 py-1 text-[12px] font-semibold text-white">Assign those anyway</button>}
           {toast.undo && <button onClick={() => undo(toast.undo!)} className="flex items-center gap-1 font-semibold underline"><Undo2 size={13} />Undo</button>}
           {!toast.confirm && <button aria-label="Close" onClick={() => setToast(null)} className="opacity-80"><X size={14} /></button>}
         </div>)}
