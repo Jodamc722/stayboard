@@ -1,0 +1,48 @@
+// ONE-PAGE DESK, SCHEDULE "BY PROPERTY" (Jon, 2026-12-18 21:25Z: "my property should only show ones with a departure
+// clean first and then it should show vacant ones so that you can add tasks"). Pure: groups the market's units for
+// one day from the guard's day facts and that day's tasks. Order: departure-clean units, then vacant units, then the
+// rest (in house / owner block / unknown), folded by default.
+import type { WeekCard } from './one-page-move-rules'
+
+export type PropState = 'departure' | 'vacant' | 'inhouse' | 'owner' | 'unknown'
+export type PropFacts = { inHouse: boolean; departing: boolean; ownerBlock: boolean; carryOver: boolean; gapNights: number }
+export type PropUnit = { id: string; unit: string; building: string; state?: PropState | null }
+export type PropRow = PropUnit & { state: PropState; tasks: WeekCard[]; open: WeekCard[] }
+export type PropGroup = { key: 'departure' | 'vacant' | 'rest'; label: string; rows: PropRow[] }
+
+/** The unit's state that day. A departure clean on the board counts even when the booking read failed. */
+export function propState(f: PropFacts | null | undefined, hasDepartureTask = false): PropState {
+  if (hasDepartureTask) return 'departure'
+  if (!f) return 'unknown'
+  if (f.departing || f.carryOver) return 'departure'
+  if (f.ownerBlock) return 'owner'
+  if (f.inHouse) return 'inhouse'
+  return 'vacant'
+}
+
+const isDep = (c: WeekCard) => c.kind === 'departures'
+/** Tasks a bulk Assign / Move may touch: not done, not started. */
+export const isOpen = (c: WeekCard) => !c.done && !c.started
+
+export function propGroups(units: PropUnit[], cards: WeekCard[], date: string): PropGroup[] {
+  const byL = new Map<string, WeekCard[]>()
+  for (const c of cards) if (c.listingId && c.date === date) byL.set(c.listingId, (byL.get(c.listingId) || []).concat(c))
+  const rows: PropRow[] = units.map(u => {
+    const tasks = (byL.get(u.id) || []).slice().sort((a, b) => Number(isDep(b)) - Number(isDep(a)) || (a.time || '').localeCompare(b.time || ''))
+    const st = tasks.some(isDep) ? 'departure' : (u.state || 'unknown')
+    return { ...u, state: st, tasks, open: tasks.filter(isOpen) }
+  })
+  const by = (a: PropRow, b: PropRow) => a.building.localeCompare(b.building) || a.unit.localeCompare(b.unit, undefined, { numeric: true })
+  return [
+    { key: 'departure' as const, label: 'Departure cleans', rows: rows.filter(r => r.state === 'departure').sort(by) },
+    { key: 'vacant' as const, label: 'Vacant', rows: rows.filter(r => r.state === 'vacant').sort(by) },
+    { key: 'rest' as const, label: 'In house or blocked', rows: rows.filter(r => r.state !== 'departure' && r.state !== 'vacant').sort(by) },
+  ]
+}
+
+/** The open tasks a bulk action works on, for the ticked units. Departure cleans only unless `all`. */
+export function bulkTargets(rows: PropRow[], ticked: Record<string, boolean>, all = false): WeekCard[] {
+  return rows.filter(r => ticked[r.id]).flatMap(r => r.open.filter(c => all || isDep(c)))
+}
+
+export const STATE_WORD: Record<PropState, string> = { departure: 'Departure', vacant: 'Vacant', inhouse: 'Guest in house', owner: 'Owner block', unknown: 'Not read' }
