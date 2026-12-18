@@ -412,7 +412,7 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
                                     style={{ left: L + 2, width: R - L - 4 }}
                                     title={b.label + ' · ' + short(b.from) + ' → ' + short(plus(b.to, 1)) + (b.note ? '\n✎ ' + b.note : '')}
                                     onClick={e => { e.stopPropagation(); openDrawer({ type: 'block', b }); setSel(null) }}>
-                                    {R - L > 70 ? <><span className="tag">{b.kind === 'owner' ? 'Owner' : 'Blocked'}</span> {b.label}{b.note ? <span className="bn">✎{showNotes ? ' ' + lastLine(b.note) : ''}</span> : null}</> : null}
+                                    {R - L > 70 ? <><span className="tag">{b.kind === 'owner' ? 'Owner' : 'Blocked'}</span> {b.kind === 'owner' && /^owner/i.test(b.label.trim()) ? '· ' + (Math.round((Date.parse(b.to) - Date.parse(b.from)) / 86400000) + 1) + 'n' : b.label}{b.note ? <span className="bn">✎{showNotes ? ' ' + lastLine(b.note) : ''}</span> : null}</> : null}
                                   </div>
                                 )
                               })}
@@ -606,10 +606,10 @@ const CSS = `
 .mc-row.head .d.today .n { color:#fff; background: var(--brass); border-radius:999px; width:26px; height:26px; display:grid; place-items:center; font-weight:700; }
 .mc-row.head .d.focus { background: var(--brass-100); }
 .mc-row.head .d.today::after { display:none; }
-.mc-band { display:flex; height:30px; background: rgb(var(--c-rail)); border-bottom:1px solid var(--line); }
-.mc-band .u { position:sticky; left:0; z-index:3; background: rgb(var(--c-rail)); width:var(--unitw); flex:0 0 auto; padding:0 12px; display:flex; align-items:center; justify-content:space-between; gap:8px; border-right:1px solid var(--line); white-space:nowrap; }
-.mc-band .u b { font-size:11px; letter-spacing:.14em; text-transform:uppercase; overflow:hidden; text-overflow:ellipsis; }
-.mc-band .u span { font-size:11px; color:var(--muted); }
+.mc-band { display:flex; height:30px; background:#F3EADB; border-bottom:1px solid var(--line); }
+.mc-band .u { position:sticky; left:0; z-index:3; background:#F3EADB; min-width:var(--unitw); flex:0 0 auto; padding:0 12px; display:flex; align-items:center; justify-content:space-between; gap:8px; border-right:1px solid var(--line); white-space:nowrap; }
+.mc-band .u b { font-size:14px; font-weight:600; color:#0A175F; }
+.mc-band .u span { font-size:11px; color:#6D7480; }
 .mc-band .fill { flex:1; }
 .mc-b { position:absolute; top:7px; height:30px; border-radius:7px; display:flex; align-items:center; gap:6px; padding:0 9px; font-size:12.5px; font-weight:600; white-space:nowrap; overflow:hidden; z-index:2; cursor:pointer; }
 .mc-b:hover { filter: brightness(.97); outline: 1px solid rgba(0,0,0,.18); }
@@ -629,8 +629,8 @@ const CSS = `
 .mc-legend i.dot { width:8px; height:8px; border-radius:8px; margin-right:3px; vertical-align:0; }
 .mc-legend i.dot:last-of-type { margin-right:6px; }
 .mc-gapline { font-size:12.5px; color: var(--ink); margin:0 0 8px; }
-.mc-row.occ { position:sticky; top:66px; z-index:4; height:26px; background: rgb(var(--c-rail)); border-bottom:1px solid var(--line); }
-.mc-row.occ .u { background: rgb(var(--c-rail)); justify-content:center; }
+.mc-row.occ { position:sticky; top:66px; z-index:4; height:26px; background:#fff; border-bottom:1px solid var(--line); }
+.mc-row.occ .u { background:#fff; justify-content:center; }
 .mc-row.occ .u span { font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; font-weight:600; opacity:1; }
 .mc-row.occ .d { display:flex; align-items:center; justify-content:center; padding-bottom:3px; }
 .mc-row.occ .d span { font-size:10.5px; font-weight:600; font-variant-numeric: tabular-nums; color: var(--ink); }
