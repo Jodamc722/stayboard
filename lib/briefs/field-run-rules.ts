@@ -119,7 +119,11 @@ export function firstNamesOnly(text: string): string {
 export function visibleNames(list: string[], hidden: string[]): string[] {
   const norm = (s: string) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean)
   const hid = hidden.map(norm).filter(h => h.length)
-  return list.filter(n => { const t = norm(n); return !hid.some(h => h.every(p => t.includes(p))) })
+  // A full match (every part of the hidden name), or a short form of it (Bree 12-14: auto-inspection rows store first
+  // names only; Breezeway may print "First L."): the same first name, and every other word an initial or
+  // a part of the hidden name. Another person with the same first name alone is hidden too: the safe direction.
+  const short = (t: string[], h: string[]) => t.length > 0 && t[0] === h[0] && t.slice(1).every(w => h.slice(1).some(p => p === w || (w.length === 1 && p.startsWith(w))))
+  return list.filter(n => { const t = norm(n); return !hid.some(h => h.every(p => t.includes(p)) || short(t, h)) })
 }
 
 /**

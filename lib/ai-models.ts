@@ -130,6 +130,11 @@ export const AI_TASKS: AiTask[] = [
   { key: 'safety-check', title: 'Guest issue — is it a safety incident now?', group: 'Operations', def: 'haiku', background: true,
     what: 'Reads a guest issue that mentions a safety word and decides if it is one of injury, lockout, leak, fire, walk-in or security happening now.',
     matters: 'A wrong no could leave a real emergency as an ordinary issue, so if the check cannot run the old word rule decides. A wrong yes pages customer care for nothing.' },
+  // SPANISH BRIEF FREE TEXT (Bree, 2026-12-18; lib/brief-free-text.ts): one call per Spanish Field Run for the lines
+  // written in English (recap, inspection reason, DECIDE why, guest issue).
+  { key: 'brief-translate', title: 'Spanish Field Run — translate the free text', group: 'Operations', def: 'haiku', background: true,
+    what: 'Translates the free-text lines of a Spanish morning brief (recap, reasons, issue notes) in one batch, keeping units, names and numbers as written.',
+    matters: 'The Spanish readers act on these lines. A bad or failed reply leaves that line in English; a line whose tags or numbers changed is not used.' },
   { key: 'board-route', title: 'Board card — pick the agent for a job', group: 'Operations', def: 'haiku', background: true,
     what: 'When a job typed on a board card matches no work-type word, picks which agent should take it and says why in a few words.',
     matters: 'A wrong pick costs one tap on Change. A few hundred tokens a call, only on the jobs the word table missed.' },

@@ -63,9 +63,9 @@ export function headline(_a: Accent, html: string, links?: { label: string; href
 export type Line = { tone?: 'red' | 'amber' | 'green' | 'none'; html: string; sub?: string }
 
 /** A section: a small-cap title with a count, then lines. Lines over the cap collapse into "+N more". */
-export function section(title: string, lines: Line[], opts: { cap?: number; more?: string; note?: string; accent?: Accent } = {}): string {
+export function section(title: string, lines: Line[], opts: { cap?: number; more?: string; moreWord?: string; note?: string; accent?: Accent } = {}): string {
   if (!lines.length) return ''
-  return sheet(eyebrow(title, lines.length) + lineRows(lines, { cap: opts.cap, more: opts.more })
+  return sheet(eyebrow(title, lines.length) + lineRows(lines, { cap: opts.cap, more: opts.more, moreWord: opts.moreWord })
     + (opts.note ? `<p style="margin:8px 0 0;font-size:11.5px;line-height:1.5;color:${FAINT}">${opts.note}</p>` : ''))
 }
 
@@ -73,7 +73,7 @@ export function section(title: string, lines: Line[], opts: { cap?: number; more
  * The lines of a section without its title — for a block that holds more than one list (the GM
  * morning's Labor block). Over the cap: "+N more {more}", where `more` carries the board link.
  */
-export function lineRows(lines: Line[], opts: { cap?: number; more?: string } = {}): string {
+export function lineRows(lines: Line[], opts: { cap?: number; more?: string; moreWord?: string } = {}): string {
   if (!lines.length) return ''
   const cap = opts.cap ?? 8
   const shown = lines.slice(0, cap)
@@ -81,7 +81,7 @@ export function lineRows(lines: Line[], opts: { cap?: number; more?: string } = 
   const bar = (t?: Line['tone']) => t === 'red' ? RED : t === 'amber' ? AMBER : t === 'green' ? GREEN : 'transparent'
   return `<table width="100%" cellspacing="0" cellpadding="0">
       ${shown.map((l, i) => `<tr><td style="width:3px;background:${bar(l.tone)};font-size:0;line-height:0">&nbsp;</td><td style="padding:8px 0 8px 11px;font-size:13.5px;line-height:1.5;color:${INK};${i ? `border-top:1px solid ${RULE}` : ''}">${l.html}${l.sub ? `<div style="margin-top:1px;font-size:12px;line-height:1.5;color:${MUTED}">${l.sub}</div>` : ''}</td></tr>`).join('')}
-    </table>${rest > 0 ? `<p style="margin:6px 0 0;padding-left:14px;font-size:11.5px;color:${FAINT}">+${rest} more ${opts.more || 'on the board'}</p>` : ''}`
+    </table>${rest > 0 ? `<p style="margin:6px 0 0;padding-left:14px;font-size:11.5px;color:${FAINT}">+${rest} ${opts.moreWord || 'more'} ${opts.more || 'on the board'}</p>` : ''}`
 }
 
 /** A person's block inside a run: name line, then numbered rows (the run) and bullets (the rest). */

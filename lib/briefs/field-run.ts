@@ -16,6 +16,8 @@ import { upcomingAutoInspections } from '@/lib/auto-inspections'
 import { getNoService, skipsInspectionsIn } from '@/lib/no-service'
 import { getShifts, nameMatches } from '@/lib/homebase'
 import { translator, type BriefLang } from '@/lib/brief-lang'
+import { freeText, fillTokens, esDay } from '@/lib/brief-free-text-rules'
+import { translateFreeText } from '@/lib/brief-free-text'
 import { cleanText } from '@/lib/api-v1-text'
 import { recapSection, recapTaskIds, dayBefore, unitNumbersOf, cutWords, type RecapRow } from './field-recap'
 import { inHouseUntil, extensionAsks, recentReviewWalks, isDefaultCheckIn, shortDay, daysBefore, stripAccess, mergeCleansByUnit, firstNamesOnly, visibleNames, hideInRows } from './field-run-rules'
@@ -37,6 +39,11 @@ const money0 = (n: number) => '$' + Math.round(n).toLocaleString('en-US')
 
 export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en'): Promise<Built> {
   const { t, pick } = translator(lang)
+  // FREE TEXT (Bree 2026-12-18): English lines written by agents or rules go through tx() and are translated in one call
+  // at the end for a Spanish brief (lib/brief-free-text-rules). Day names follow the brief's language.
+  const { tx, list: freeList } = freeText(lang)
+  const day = (ymd: string) => lang === 'es' ? esDay(ymd) : niceDay(ymd)
+  const sday = (ymd: string) => lang === 'es' ? esDay(ymd, false) : shortDay(ymd)
   const A = ACCENTS.field
   const d = await gather(market)
   const sheet: any = d.sheet || {}
@@ -61,12 +68,12 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const marketUnits = recapRow ? await Promise.resolve(supabaseAdmin().from('guesty_listings').select('nickname,building,address_city').limit(1000)).then(r => unitNumbersOf(((r.data || []) as any[]).filter(l => marketOf(l.building, l.address_city, l.nickname) === market).map(l => str(l.nickname)))).catch(() => null) : null
   const recap = recapSection(recapRow, recapStatus, esc, 6, cleanText, marketUnits)
   const recapHtml = recap ? block(pick('Yesterday — what needs follow-up', 'Ayer — pendientes'),
-    (recap.lines.length || recap.extra ? recap.lines.map(l => `<p style="margin:6px 0 0;font-size:13px;line-height:1.45">${l.html}</p>`).join('') : `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${pick('Nothing left open from yesterday.', 'Nada pendiente de ayer.')}</span></p>`)
+    (recap.lines.length || recap.extra ? recap.lines.map(l => `<p style="margin:6px 0 0;font-size:13px;line-height:1.45">${tx(l.html)}</p>`).join('') : `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${pick('Nothing left open from yesterday.', 'Nada pendiente de ayer.')}</span></p>`)
     + (recap.extra ? `<p style="margin:6px 0 0;font-size:12px;${T.muted}">+${recap.extra} ${pick('more on the board', 'más en el tablero')}</p>` : '')
     + (recap.closedOvernight ? `<p style="margin:6px 0 0;font-size:12px;${T.muted}">${recap.closedOvernight} ${pick('closed overnight', 'cerrados anoche')}</p>` : '')
-    + (recap.doneLine ? `<p style="margin:8px 0 0;font-size:12.5px"><b>${pick('Done', 'Hecho')}:</b> ${recap.doneLine}</p>` : '')
-    + (recap.comingLine ? `<p style="margin:6px 0 0;font-size:12.5px"><b>${pick('Coming up', 'Próximo')}:</b> ${recap.comingLine}</p>` : '')
-    + (recap.note ? `<p style="margin:6px 0 0;font-size:12px;${T.muted}">${recap.note}</p>` : ''), A, recap.lines.length + recap.extra, true) : ''
+    + (recap.doneLine ? `<p style="margin:8px 0 0;font-size:12.5px"><b>${pick('Done', 'Hecho')}:</b> ${tx(recap.doneLine)}</p>` : '')
+    + (recap.comingLine ? `<p style="margin:6px 0 0;font-size:12.5px"><b>${pick('Coming up', 'Próximo')}:</b> ${tx(recap.comingLine)}</p>` : '')
+    + (recap.note ? `<p style="margin:6px 0 0;font-size:12px;${T.muted}">${tx(recap.note)}</p>` : ''), A, recap.lines.length + recap.extra, true) : ''
 
   // No-inspection buildings (Jon, 2026-11-06: "We do not need to do any inspections or welcome calls
   // for any Botanica units.") — a VIP landing there is still listed, never with "walk it".
@@ -124,7 +131,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   for (const lid of Array.from(extensionLids)) if (!cleanLidList.includes(lid)) extensionLids.delete(lid)
   const toAssign = unassigned.filter(c => !stayUntil[str(c.lid)])
   const toConfirm = unassigned.filter(c => !!stayUntil[str(c.lid)])
-  const inHouseNote = (lid: string) => `${pick('guest in house to', 'huésped hasta el')} ${esc(shortDay(stayUntil[lid]))}`
+  const inHouseNote = (lid: string) => `${pick('guest in house to', 'huésped hasta el')} ${esc(sday(stayUntil[lid]))}`
   const sameDay = cleans.filter(c => c.sameDayArrival && c.state !== 'done')
   const walkIns = arrivals.filter(a => a.bookedToday || a.bookedAfterSync)
   const flags: Record<string, GuestFlag> = (d as any).todayFlags || {}
@@ -160,10 +167,10 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     const lid = str(i.listing_id); seenInsp.add(lid + '|arrival')
     const reason = str(i.reason)
     const kind = /owner/i.test(reason) ? pill('OWNER', 'blue') : /big|vip|long/i.test(reason) ? pill(pick('VIP ARRIVAL', 'LLEGADA VIP'), 'amber') : /review|★/i.test(reason) ? pill(pick('BAD REVIEW', 'MALA RESEÑA'), 'red') : pill(pick('ARRIVAL', 'LLEGADA'), 'blue')
-    inspLines.push({ tone: str(i.check_in) <= today ? 'red' : 'amber', html: `${kind} <b>${esc(unitShort(str(i.unit_name)))}</b> · ${esc(reason)} · ${esc(first(i.guest_name))} ${t('lands')} ${str(i.check_in) <= today ? landsAt(lid) : esc(niceDay(str(i.check_in)))}`, sub: (i.assignees?.length ? `${t('With')} ${i.assignees.map(first).map(esc).join(', ')}` : `<span style="${T.red}">${t('Not assigned — pick it up.')}</span>`) + (/progress|start/i.test(str(i.status)) ? ` · ${t('in progress')}` : ` · ${pick('open', 'pendiente')}`) })
+    inspLines.push({ tone: str(i.check_in) <= today ? 'red' : 'amber', html: `${kind} <b>${esc(unitShort(str(i.unit_name)))}</b> · ${tx(esc(reason))} · ${esc(first(i.guest_name))} ${t('lands')} ${str(i.check_in) <= today ? landsAt(lid) : esc(day(str(i.check_in)))}`, sub: (i.assignees?.length ? `${t('With')} ${i.assignees.map(first).map(esc).join(', ')}` : `<span style="${T.red}">${t('Not assigned — pick it up.')}</span>`) + (/progress|start/i.test(str(i.status)) ? ` · ${t('in progress')}` : ` · ${pick('open', 'pendiente')}`) })
   }
   for (const i of reviewInsp) {
-    inspLines.push({ tone: i.check_in <= today ? 'red' : 'amber', html: `${pill(pick('BAD REVIEW', 'MALA RESEÑA'), 'red')} <b>${esc(unitShort(i.unit_name))}</b> · ${esc(i.reason)} · ${i.check_in <= today ? pick('unit is empty — walk it today', 'la unidad está vacía — revísala hoy') : pick('on the checkout', 'en la salida') + ' ' + esc(niceDay(i.check_in))}`, sub: (i.assignees?.length ? `${t('With')} ${i.assignees.map(first).map(esc).join(', ')}` : `<span style="${T.red}">${t('Not assigned — pick it up.')}</span>`) + ` · ${pick('open', 'pendiente')}` })
+    inspLines.push({ tone: i.check_in <= today ? 'red' : 'amber', html: `${pill(pick('BAD REVIEW', 'MALA RESEÑA'), 'red')} <b>${esc(unitShort(i.unit_name))}</b> · ${tx(esc(i.reason))} · ${i.check_in <= today ? pick('unit is empty — walk it today', 'la unidad está vacía — revísala hoy') : pick('on the checkout', 'en la salida') + ' ' + esc(day(i.check_in))}`, sub: (i.assignees?.length ? `${t('With')} ${i.assignees.map(first).map(esc).join(', ')}` : `<span style="${T.red}">${t('Not assigned — pick it up.')}</span>`) + ` · ${pick('open', 'pendiente')}` })
   }
   for (const o of boardInsp) {
     if (seenInsp.has(o.lid + '|arrival') && /llegada|arrival/i.test(o.task)) continue
@@ -208,10 +215,10 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     seenExc.add(str(e.unit))
     if (toConfirm.some(c => unitShort(c.unit) === unitShort(str(e.unit)))) continue // already its own line above
     if (excLabel(e) === pick('GUEST IN UNIT', 'HUÉSPED DENTRO')) { inHouse.push(unitShort(str(e.unit))); continue }
-    P(excLabel(e), 'amber', `<b>${esc(unitShort(str(e.unit)))}</b> — ${esc(str(e.detail))}`, esc(str(e.action)), 'amber')
+    P(excLabel(e), 'amber', `<b>${esc(unitShort(str(e.unit)))}</b> — ${tx(esc(str(e.detail)))}`, tx(esc(str(e.action))), 'amber')
   }
   if (inHouse.length) P(pick('GUEST IN UNIT', 'HUÉSPED DENTRO'), 'amber', `<b>${inHouse.length}</b> ${pick('units have work booked while a guest is inside', 'unidades tienen trabajo con el huésped dentro')} — ${inHouse.map(esc).join(', ')}`, t('Call or message the guest before anyone enters.'), 'amber')
-  for (const g of glitches.slice(0, 3)) P(pick('OPEN ISSUE', 'PROBLEMA ABIERTO'), 'amber', `<b>${esc(unitShort(str(g.unit)))}</b> — ${t('open guest issue')}${str(g.created_at) ? ` ${pick('since', 'desde')} ${esc(str(g.created_at).slice(5, 10))}` : ''}`, esc(cleanOverview(g.overview)), 'amber')
+  for (const g of glitches.slice(0, 3)) P(pick('OPEN ISSUE', 'PROBLEMA ABIERTO'), 'amber', `<b>${esc(unitShort(str(g.unit)))}</b> — ${t('open guest issue')}${str(g.created_at) ? ` ${pick('since', 'desde')} ${esc(str(g.created_at).slice(5, 10))}` : ''}`, tx(esc(cleanOverview(g.overview))), 'amber')
   // RUNNING LATE (Jon, 2026-11-19: "if one of the exterior checks is running late, should mention
   // it"): a recurring program still open and already rolled forward at least a day.
   const lateWork = other.filter(o => (o.late || 0) > 0 && o.state !== 'done').sort((x, y) => (y.late || 0) - (x.late || 0))
@@ -223,7 +230,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     const { maintenanceLists } = await import('@/lib/maintenance-lists')
     const ml = await maintenanceLists({ today })
     const mine = ml.escalations.filter(e => e.market === market).map(e => ({ ...e, assignees: shown(e.assignees) }))
-    for (const e of mine.slice(0, 4)) P(pick('DECIDE', 'DECIDIR'), 'red', `<b>${esc(unitShort(e.unit))}</b> — ${esc(cleanTitle(e.name, lang))} · ${esc(e.why)}`, pick('Owner + date needed before the 8:00 huddle.', 'Responsable + fecha antes de la reunión de las 8:00.') + (e.assignees.length ? ` ${t('With')} ${esc(e.assignees.slice(0, 3).map((a: any) => personName(first(a))).join(' + '))}.` : ''), 'red')
+    for (const e of mine.slice(0, 4)) P(pick('DECIDE', 'DECIDIR'), 'red', `<b>${esc(unitShort(e.unit))}</b> — ${esc(cleanTitle(e.name, lang))} · ${tx(esc(e.why))}`, pick('Owner + date needed before the 8:00 huddle.', 'Responsable + fecha antes de la reunión de las 8:00.') + (e.assignees.length ? ` ${t('With')} ${esc(e.assignees.slice(0, 3).map((a: any) => personName(first(a))).join(' + '))}.` : ''), 'red')
     if (mine.length > 4) P(pick('DECIDE', 'DECIDIR'), 'red', `<b>+${mine.length - 4}</b> ${pick('overdue repairs', 'reparaciones atrasadas')} — <a href="${APP_URL}/maintenance#decide" style="color:inherit">${pick('see them on Maintenance', 'verlas en Mantenimiento')}</a>`, undefined, 'red')
     const dow = new Date(today + 'T12:00:00Z').getUTCDay()
     const del = ml.deleted.filter(x => x.market === market)
@@ -244,7 +251,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     if (insp) return `${pick('Pre-arrival inspection', 'Inspección previa')}: ${insp.assignees?.length ? esc(insp.assignees.map(first).join(', ')) : `<span style="${T.red}">${pick('not assigned', 'sin asignar')}</span>`} · ${/progress|start/i.test(str(insp.status)) ? t('in progress') : pick('open', 'pendiente')}`
     return (noSvc && skipsInspectionsIn(noSvc, unit)) ? '' : pick('Walk it before 3pm — no inspection is on the board.', 'Revísala antes de las 3pm — no hay inspección en el tablero.')
   }
-  const guests = guestsToKnow({ arrivals, flags, ownerStays, forward: ((d as any).forward || []) as any[], today, pick, niceDay, subFor: inspSub })
+  const guests = guestsToKnow({ arrivals, flags, ownerStays, forward: ((d as any).forward || []) as any[], today, pick, niceDay: day, subFor: inspSub })
   const prioNumbered: Line[] = prio.map((l, i) => ({ ...l, html: `<span style="display:inline-block;min-width:18px;font-weight:700;color:${A.ink}">${i + 1}</span> ${l.html}` }))
 
   // ---- DEPARTURE CLEANS — BY CLEANER (Jon, 2026-10-05: "organize by cleaner so that it's just
@@ -372,20 +379,24 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // yesterday recap. The agents' field_run_inputs are not shown in this layout.
   void steps; void arrivalsTable; void walkIns
   const parts = [
-    { html: masthead(A, pick('Field Run', 'Ruta del día') + ' — ' + market, pick('Field coordinator', 'Coordinador de campo'), niceDay(today)) },
+    { html: masthead(A, pick('Field Run', 'Ruta del día') + ' — ' + market, pick('Field coordinator', 'Coordinador de campo'), day(today)) },
     { html: headline(A, head, links) },
     { html: recapHtml, optional: true },
-    { html: prioNumbered.length ? section(pick('Top priorities — in order', 'Prioridades — en orden'), prioNumbered, { cap: 8, accent: A, more: pick('on the board', 'en el tablero') }) : block(pick('Top priorities', 'Prioridades'), `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${t('Nothing on fire.')}</span> <span style="${T.muted}">${pick('Run the list, keep 4pm in sight.', 'Siga la lista, con las 4pm en mente.')}</span></p>`, A) },
+    { html: prioNumbered.length ? section(pick('Top priorities — in order', 'Prioridades — en orden'), prioNumbered, { cap: 8, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : block(pick('Top priorities', 'Prioridades'), `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${t('Nothing on fire.')}</span> <span style="${T.muted}">${pick('Run the list, keep 4pm in sight.', 'Siga la lista, con las 4pm en mente.')}</span></p>`, A) },
     { html: guests.todayLines.length ? section(pick('VIPs, big bookings and owners — today', 'VIP, reservas grandes y propietarios — hoy'), guests.todayLines, { cap: 8, accent: A }) : '', optional: true },
-    { html: guests.aheadLines.length ? section(pick(`Coming up — next ${(d as any).lookaheadDays || 7} days`, `Próximos ${(d as any).lookaheadDays || 7} días`), guests.aheadLines, { cap: 6, accent: A, more: pick('on the board', 'en el tablero') }) : '', optional: true },
+    { html: guests.aheadLines.length ? section(pick(`Coming up — next ${(d as any).lookaheadDays || 7} days`, `Próximos ${(d as any).lookaheadDays || 7} días`), guests.aheadLines, { cap: 6, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : '', optional: true },
     { html: block(pick('Departure cleans — by cleaner, same-day turns first', 'Limpiezas de salida — por persona, primero los del mismo día'), cleansTable, A, cleans.length) },
-    { html: inspLines.length ? section(pick('Inspections — pending', 'Inspecciones — pendientes'), inspLines, { cap: 8, accent: A, more: pick('on the board', 'en el tablero') }) : '', optional: true },
+    { html: inspLines.length ? section(pick('Inspections — pending', 'Inspecciones — pendientes'), inspLines, { cap: 8, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : '', optional: true },
     { html: otherBlocks.length ? block(pick('Supervisor tasks', 'Tareas de supervisión'), otherBlocks.join(''), A) : '', optional: true },
     // SCORECARDS (Jon, 2026-11-20): a link in the footer only. The Field Runs were just cut down at his request, so nothing else is added.
     { html: footer(pick('All arrivals and the maintenance board are on the live board. Confirm access before entering any unit.', 'Todas las llegadas y el mantenimiento están en el tablero en vivo. Confirme acceso antes de entrar a una unidad.') + `<br><a href="${APP_URL}/scoreboard?team=housekeeping" style="color:#6D7480">${pick('Scorecards', 'Marcadores')}</a><br>` + pick('Field Run · every morning at 7', 'Ruta del día · cada mañana a las 7')) },
   ]
+  if (freeList.length) {
+    const out = await translateFreeText(freeList)
+    for (const p of parts) p.html = fillTokens(p.html, freeList, out)
+  }
   const { html } = fit(parts, 80_000)
   // PLAIN SUBJECTS (Jon, 2026-11-05): the brief, the market, the day, two numbers.
-  const subject = `${pick('Field Run', 'Ruta del día')} · ${market} · ${niceDay(today)} · ${cleans.length} ${cleans.length === 1 ? t('clean') : t('cleans')} · ${toAssign.length} ${pick('unassigned', 'sin asignar')}`
+  const subject = `${pick('Field Run', 'Ruta del día')} · ${market} · ${day(today)} · ${cleans.length} ${cleans.length === 1 ? t('clean') : t('cleans')} · ${toAssign.length} ${pick('unassigned', 'sin asignar')}`
   return { subject, html, words: words(html), gate: { today, unassigned: toAssign.map(c => ({ lid: str(c.lid), unit: unitShort(c.unit) })) }, counts: { cleans: cleans.length, sameDay: sameDay.length, unassigned: toAssign.length, toConfirm: toConfirm.length, extension: extensionLids.size, arrivals: arrivals.length, departures: departures.length, priorities: prio.length, inspections: inspToday, vip: vipArr.length } }
 }
