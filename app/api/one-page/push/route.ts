@@ -11,6 +11,8 @@ import { buildSchedule } from '@/lib/schedule-build'
 import { descFor } from '@/lib/schedule-desc'
 import { liveListings } from '@/lib/multical-data'
 import { POST as schedulerAssign } from '@/app/api/schedule/assign/route'
+import { noCodes } from '@/lib/briefs/field-recap'
+import { cleanText } from '@/lib/api-v1-text'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { breezewayConfigured, updateBreezewayTask, retrieveBreezewayTask } from '@/lib/breezeway'
 import { neverAssignRefusal } from '@/lib/never-assign'
@@ -20,6 +22,8 @@ import { resolveGuardType } from '@/lib/task-guard-rules'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
 import { DESK_STAGED_KEY, DESK_PUSH_LOG_KEY, readStaged, pushBatch, patchOf, logPush, lastPushLine } from '@/lib/desk-stage-rules'
 
+// Names leave the server masked (door codes, guest surnames), also for rows staged before the mask (Vic 510).
+const safeName = (n: string) => (noCodes(cleanText(n) || '') || '').slice(0, 120)
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -54,18 +58,18 @@ export async function POST(req: Request) {
     if (!Object.keys(patch).length) { sent.push(e.taskId); continue }
     try {
       const { data: row } = await db.from('breezeway_tasks_sync').select('status,finished_at').eq('id', e.taskId).maybeSingle()
-      if (!row || /deleted/i.test(str(row.status))) { failed.push({ taskId: e.taskId, name: e.name, reason: 'It is gone from Breezeway.' }); continue }
-      if (row.finished_at || /finish|complete|done|closed/i.test(str(row.status))) { failed.push({ taskId: e.taskId, name: e.name, reason: 'It is already done.' }); continue }
+      if (!row || /deleted/i.test(str(row.status))) { failed.push({ taskId: e.taskId, name: safeName(e.name), reason: 'It is gone from Breezeway.' }); continue }
+      if (row.finished_at || /finish|complete|done|closed/i.test(str(row.status))) { failed.push({ taskId: e.taskId, name: safeName(e.name), reason: 'It is already done.' }); continue }
       if (e.listingId && (patch.scheduled_date || (patch.assignments && patch.assignments.length))) {
         const [v] = await checkTasks([{ listingId: e.listingId, date: e.after.date, name: e.name, type: resolveGuardType(e.name, null) }])
-        if (v && v.level === 'block') { failed.push({ taskId: e.taskId, name: e.name, reason: v.reason }); continue }
+        if (v && v.level === 'block') { failed.push({ taskId: e.taskId, name: safeName(e.name), reason: v.reason }); continue }
       }
       if (patch.assignments?.length) {
         const refusal = await neverAssignRefusal({ ids: patch.assignments })
-        if (refusal) { failed.push({ taskId: e.taskId, name: e.name, reason: refusal }); continue }
+        if (refusal) { failed.push({ taskId: e.taskId, name: safeName(e.name), reason: refusal }); continue }
       }
       const w = await updateBreezewayTask(e.taskId, patch)
-      if (!w.ok) { console.error('desk push: Breezeway', e.taskId, w.status, w.text.slice(0, 300)); failed.push({ taskId: e.taskId, name: e.name, reason: `Breezeway said no (status ${w.status}).` }); continue }
+      if (!w.ok) { console.error('desk push: Breezeway', e.taskId, w.status, w.text.slice(0, 300)); failed.push({ taskId: e.taskId, name: safeName(e.name), reason: `Breezeway said no (status ${w.status}).` }); continue }
       sent.push(e.taskId)
       // Read back and stamp the mirror, so the desk shows Breezeway's word without waiting for the 30-minute sync.
       try {
@@ -76,7 +80,7 @@ export async function POST(req: Request) {
         await db.from('breezeway_tasks_sync').update({ assignees: people, scheduled_date: t?.scheduled_date ? str(t.scheduled_date).slice(0, 10) : e.after.date }).eq('id', e.taskId)
       } catch { /* the sync catches up */ }
     } catch (err: any) {
-      failed.push({ taskId: e.taskId, name: e.name, reason: 'Could not send it. Try again.' })
+      failed.push({ taskId: e.taskId, name: safeName(e.name), reason: 'Could not send it. Try again.' })
     }
   }
   if (deps.length) {
