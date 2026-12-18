@@ -153,6 +153,10 @@
       "schedule": "35 9 * * *"
     },
     {
+      "path": "/api/cron/guesty-v3-rehearsal",
+      "schedule": "7 8 * * *"
+    },
+    {
       "path": "/api/cron/eve-metrics",
       "schedule": "50 7,8,9 * * *"
     },

@@ -19,6 +19,7 @@ import {
   type V3Switches, type SearchOpts, type FieldDiff,
   commissionBase, usualRate, commissionOrigin, type CommissionFacts,
   foldCompleteness, missesDue, settleMisses, MATERIAL_COLS, materialChange,
+  V3_REHEARSAL_KEY, rehearsalAggregates, type RehearsalPair,
 } from './guesty-v3-rules'
 
 const BASE = process.env.GUESTY_BASE_URL || 'https://open-api.guesty.com/v1'
@@ -91,7 +92,7 @@ export async function paymentsFor(reservationId: string): Promise<any> {
 }
 
 /** Guests: reuse what our table already holds for the same guest id; only unknown guests are read from Guesty. */
-async function guestsFor(guestIds: string[], errors: string[], deadline?: number): Promise<Map<string, any>> {
+async function guestsFor(guestIds: string[], errors: string[], deadline?: number, remote = true): Promise<Map<string, any>> {
   const out = new Map<string, any>()
   const want = Array.from(new Set(guestIds.filter(Boolean)))
   if (!want.length) return out
@@ -106,7 +107,7 @@ async function guestsFor(guestIds: string[], errors: string[], deadline?: number
   // Read from Guesty when we have never seen the guest, or our copy lacks a phone or email (an inquiry's guest
   // gains them when the booking confirms — a cached inquiry copy would otherwise stay contact-less for good).
   for (const id of want.filter(id => !out.get(id)?.phone || !out.get(id)?.email)) {
-    if (late(deadline)) break
+    if (!remote || late(deadline)) break
     try { await pace(); const g = await guestyGet<any>('/guests/' + encodeURIComponent(id)); const v = g?.data ?? g; if (v && typeof v === 'object') out.set(id, { ...(out.get(id) || {}), ...v }) }
     catch (e: any) { errors.push('guest ' + id + ': ' + errMsg(e).slice(0, 120)) }
   }
@@ -131,7 +132,7 @@ export function moneyMatters(res: any, nowMs = Date.now()): boolean {
   return ci <= nowMs + 14 * 86_400_000 && co >= nowMs - 3 * 86_400_000
 }
 
-export type AssembleOpts = { payments?: 'matters' | 'all' | 'none'; errors?: string[]; payCap?: number; deadline?: number }
+export type AssembleOpts = { payments?: 'matters' | 'all' | 'none'; errors?: string[]; payCap?: number; deadline?: number; guestReads?: boolean }
 /**
  * v3 search results → legacy-shaped bookings (what lib/guesty.ts mapReservation reads).
  * Where /payments was not read, the money-in fields are carried over from the row we already hold,
@@ -261,7 +262,7 @@ export async function assemble(results: any[], o: AssembleOpts = {}): Promise<an
   const [folio, lines, guests, listings] = await Promise.all([
     folioOverview(ids, errors),
     folioItems(ids, errors),
-    guestsFor(results.map(r => String(r?.guestId || r?.bookerId || '')), errors, o.deadline),
+    guestsFor(results.map(r => String(r?.guestId || r?.bookerId || '')), errors, o.deadline, o.guestReads !== false),
     listingsFor(results.map(r => String((Array.isArray(r?.stay) && r.stay[0]?.listingId) || r?.listingId || ''))),
   ])
   const mode = o.payments || 'matters'
@@ -630,4 +631,98 @@ export async function shadowCompleteness(since: string, changed: Map<string, str
   } catch (e: any) {
     console.error('[guesty-v3] completeness check failed', errMsg(e).slice(0, 200))
   }
+}
+
+// ─── THE NIGHTLY REHEARSAL (Jon, 12-18: "Fix it") ───────────────────────────────────────────────────────────────
+/**
+ * Every booking checking out from 30 days ago on, read through v3, rebuilt, and set beside the legacy row we
+ * hold: field by field, by channel, and the totals the screens show (rehearsalAggregates). Also: bookings we
+ * hold that v3 never returned, and the other way round. Reads Guesty (about 3 calls per 100 bookings plus a
+ * few balance reads), writes only the summary row `guesty_v3_rehearsal`. Guest contact values never stored.
+ */
+export async function rehearsalV3(o: { budgetMs?: number; windowDays?: number; payCapPerPage?: number } = {}): Promise<any> {
+  const started = Date.now()
+  const deadline = started + (o.budgetMs ?? 250_000)
+  const windowDays = o.windowDays ?? 30
+  const errors: string[] = []
+  const today = new Date().toISOString().slice(0, 10)
+  const windowFrom = new Date(Date.now() - windowDays * 86_400_000).toISOString().slice(0, 10)
+  // 1. What we hold (the legacy feed's rows) for the same window.
+  const legacy = new Map<string, any>()
+  for (let from = 0; from < 20_000; from += 1000) {
+    const { data, error } = await supabaseAdmin().from('guesty_reservations').select('id, raw').gte('check_out', windowFrom).order('id').range(from, from + 999)
+    if (error) { errors.push('legacy read: ' + String(error.message).slice(0, 120)); break }
+    for (const r of (data || []) as any[]) legacy.set(String(r.id), r.raw)
+    if ((data || []).length < 1000) break
+  }
+  // 2. The same window through v3.
+  const rebuilt: any[] = []
+  let pages = 0, partial = false
+  for (let page = 0; page < 60; page++) {
+    if (late(deadline)) { partial = true; break }
+    let res: { results: any[]; hasMore: boolean }
+    try { res = await searchPage({ checkOutFrom: windowFrom, skip: page * 100, limit: 100 }) } catch (e: any) { errors.push('search page ' + page + ': ' + errMsg(e).slice(0, 120)); partial = true; break }
+    pages++
+    if (!res.results.length) break
+    rebuilt.push(...await assemble(res.results, { payments: 'matters', payCap: o.payCapPerPage ?? 5, errors, deadline, guestReads: false }))
+    if (!res.hasMore || res.results.length < 100) break
+  }
+  // 3. Booking by booking.
+  const pairs: RehearsalPair[] = []
+  const per: { id: string; channel: string; status: string; diffs: FieldDiff[] }[] = []
+  const hide = (f: string) => REDACT.has(f) || f.startsWith('guest.')
+  for (const b of rebuilt) {
+    const id = String(b._id), a = legacy.get(id)
+    if (!a) continue
+    pairs.push({ id, legacy: a, v3: b })
+    const diffs: FieldDiff[] = diffReservation(a, b).filter(d => d.source !== 'carried')
+    const fr = b.money?._v3?.commissionFresh, lc = a?.money?.commission
+    if (fr && lc !== undefined && lc !== null && (fr.value === null || Math.abs(Number(fr.value) - Number(lc)) >= 0.02)) diffs.push({ field: 'money.commission (fresh)', legacy: lc, v3: fr.value, source: fr.source } as FieldDiff)
+    per.push({ id, channel: String(a?.source || b?.source || '?').toLowerCase(), status: String(a?.status || ''), diffs: diffs.map(d => hide(d.field) ? { field: d.field, legacy: '(differs)', v3: '(differs)' } : d) })
+  }
+  const got = new Set(rebuilt.map(b => String(b._id)))
+  const missingInV3 = partial ? [] : Array.from(legacy.keys()).filter(id => !got.has(id) && String(legacy.get(id)?.checkOutDateLocalized || legacy.get(id)?.checkOut || '').slice(0, 10) >= windowFrom)
+  const extraInV3 = rebuilt.map(b => String(b._id)).filter(id => !legacy.has(id))
+  const tally: Record<string, number> = {}, examples: Record<string, any[]> = {}
+  const byChannel: Record<string, { compared: number; clean: number; fields: Record<string, number> }> = {}
+  const commissionSources: Record<string, number> = {}
+  for (const b of per) {
+    const ch = (byChannel[b.channel] ||= { compared: 0, clean: 0, fields: {} })
+    ch.compared++
+    const material = b.diffs.filter(d => d.field !== 'lastUpdatedAt')
+    if (!material.length) ch.clean++
+    for (const d of material) {
+      tally[d.field] = (tally[d.field] || 0) + 1
+      ch.fields[d.field] = (ch.fields[d.field] || 0) + 1
+      const xs = examples[d.field] || []
+      if (xs.length < 5) examples[d.field] = [...xs, { id: b.id, channel: b.channel, status: b.status, legacy: d.legacy, v3: d.v3, ...(d.source ? { source: d.source } : {}) }]
+    }
+  }
+  for (const b of rebuilt) {
+    if (!legacy.has(String(b._id))) continue
+    const h = String(b.money?._v3?.from?.commission || 'unknown'), f = String(b.money?._v3?.commissionFresh?.source || 'unknown')
+    commissionSources['used:' + h] = (commissionSources['used:' + h] || 0) + 1
+    commissionSources['fresh:' + f] = (commissionSources['fresh:' + f] || 0) + 1
+  }
+  const agg = rehearsalAggregates(pairs, today)
+  const summary = {
+    at: new Date().toISOString(), ms: Date.now() - started, windowFrom, partial, pages,
+    legacyRows: legacy.size, v3Rows: rebuilt.length, compared: per.length,
+    clean: per.filter(b => !b.diffs.some(d => d.field !== 'lastUpdatedAt')).length,
+    missingInV3: { count: missingInV3.length, byStatus: missingInV3.reduce((m: Record<string, number>, id) => { const k = String(legacy.get(id)?.status || '?'); m[k] = (m[k] || 0) + 1; return m }, {}), ids: missingInV3.slice(0, 25) },
+    extraInV3: { count: extraInV3.length, ids: extraInV3.slice(0, 25) },
+    tally, byChannel, commissionSources, examples,
+    months: agg.months, monthsDiffering: Object.entries(agg.months).filter(([, m]: any) => m.differs.length).map(([k, m]: any) => ({ month: k, fields: m.differs })),
+    days: agg.days, daysDiffering: Object.entries(agg.days).filter(([, d]: any) => d.arrLegacy !== d.arrV3 || d.depLegacy !== d.depV3 || d.unitMoved).map(([k]) => k),
+    customFields: agg.customFields,
+    errors: errors.slice(0, 30),
+  }
+  try {
+    const { getSettingFresh, setSetting } = await import('./app-settings')
+    const prev: any = await getSettingFresh<any>(V3_REHEARSAL_KEY, null)
+    // The last 14 nights' headline numbers, so a trend can be read without re-running anything.
+    const history = [{ at: summary.at, compared: summary.compared, clean: summary.clean, missingInV3: summary.missingInV3.count, extraInV3: summary.extraInV3.count, partial, errors: errors.length }, ...((prev?.history as any[]) || [])].slice(0, 14)
+    await setSetting(V3_REHEARSAL_KEY, { ...summary, history }, 'guesty-v3-rehearsal')
+  } catch (e: any) { console.error('[guesty-v3] rehearsal save failed', errMsg(e).slice(0, 200)) }
+  return summary
 }

@@ -7,12 +7,14 @@
 //                             Reads only — nothing is written to Guesty or to our tables. Costs about
 //                             2 calls per booking against Guesty's shared 120/minute budget, so n ≤ 20.
 //                             The latest report is kept in app_settings `guesty_v3_audit` (contact values redacted).
+//   GET ?rehearsal=run        owner only: runs the nightly rehearsal now (every booking in the window, read-only on
+//                             Guesty; summary kept in app_settings `guesty_v3_rehearsal`, also shown on plain GET).
 //   POST {customFields?, payments?, sync?, webhooks?}
 //                             owner only: flips a switch. Each one moves ONE piece to v3; off returns it
 //                             to the legacy path at once (the legacy code is untouched).
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin, isSuperadmin } from '@/lib/access'
-import { V3_SWITCHES_KEY, V3_SHADOW_KEY, readSwitches } from '@/lib/guesty-v3-rules'
+import { V3_SWITCHES_KEY, V3_SHADOW_KEY, V3_REHEARSAL_KEY, readSwitches } from '@/lib/guesty-v3-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -44,8 +46,15 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 502 })
     }
   }
-  const [sw, shadow] = await Promise.all([getSettingFresh<any>(V3_SWITCHES_KEY, null), getSettingFresh<any>(V3_SHADOW_KEY, null)])
-  return NextResponse.json({ ok: true, switches: readSwitches(sw), shadow })
+  if (sp.get('rehearsal') === 'run') {
+    // Owner only: the whole nightly rehearsal now (reads Guesty, about 3 calls per 100 bookings; writes only its summary).
+    if (!isSuperadmin(gate.access.email)) return NextResponse.json({ error: 'Only the owner can run the rehearsal.' }, { status: 403 })
+    const { rehearsalV3 } = await import('@/lib/guesty-v3')
+    try { return NextResponse.json({ ok: true, rehearsal: await rehearsalV3({ budgetMs: 100_000 }) }) }
+    catch (e: any) { return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 502 }) }
+  }
+  const [sw, shadow, rehearsal] = await Promise.all([getSettingFresh<any>(V3_SWITCHES_KEY, null), getSettingFresh<any>(V3_SHADOW_KEY, null), getSettingFresh<any>(V3_REHEARSAL_KEY, null)])
+  return NextResponse.json({ ok: true, switches: readSwitches(sw), shadow, rehearsal })
 }
 
 export async function POST(req: NextRequest) {
