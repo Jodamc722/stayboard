@@ -7,7 +7,7 @@ import { extensionFlags } from '@/lib/extension-moves'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { cleanText } from '@/lib/api-v1-text'
 import { NextRequest, NextResponse } from 'next/server'
-import { requireLevel, isSuperadmin } from '@/lib/access'
+import { requireLevel, isSuperadmin, doorCodePolicy } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { liveListings } from '@/lib/multical-data'
 import { pageRows } from '@/lib/db-page'
@@ -26,6 +26,11 @@ const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_
 
 export async function GET(req: NextRequest) {
   const g = await requireLevel('schedule', 'view'); if (!g.ok) return g.res
+  // Vic 12-18: Breezeway report pages are public and old HK/inspection checklists ask "Door Code:". The raw report link
+  // goes only to people allowed codes (doorCodePolicy 'direct'); everyone else gets it on maintenance tasks only and the
+  // page falls back to the Scheduler / Breezeway link.
+  const codesOk = doorCodePolicy(g.access) === 'direct'
+  const reportOk = (kind: string) => codesOk || kind === 'maintenance'
   const today = todayET()
   const qd = str(req.nextUrl.searchParams.get('date'))
   const date = /^\d{4}-\d{2}-\d{2}$/.test(qd) ? qd : today
@@ -86,7 +91,7 @@ export async function GET(req: NextRequest) {
       tasks.push({ id: str(t.id), name: noCodes(cleanText(str(t.name)) || '') || 'Task', guestReported: /customer care/i.test(str(t.cby)), kind, unit: place.unit, building: place.building, market: place.market, listingId: lid || null,
         assignees: asg, status: str(t.status), done, started: !done && (!!t.started_at || /progress|start/i.test(str(t.status))),
         sameDay: kind === 'departures' && !!lid && arriving.has(lid), movedFrom: ext[str(t.id)]?.from || null, ai: !!made[str(t.id)], aiSource: made[str(t.id)] ? (AI_SOURCE_LABEL[made[str(t.id)]] || made[str(t.id)]) : null,
-        offShift: shiftNames.length ? off : [], reportUrl: t.report_url || null,
+        offShift: shiftNames.length ? off : [], reportUrl: reportOk(kind) ? t.report_url || null : null,
         assigneeIds: asgIds.length === asg.length ? asgIds : [], kpiMin: kind === 'departures' && lid ? kpiOf(lid) : null,
         startedAt: kpiOk ? t.started_at || null : null, finishedAt: kpiOk ? t.finished_at || null : null } as CcTask)
     }
