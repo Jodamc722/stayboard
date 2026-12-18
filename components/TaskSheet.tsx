@@ -39,16 +39,14 @@ export function TaskSheet(p: { task: SheetTask; roster: RosterPerson[]; onShift:
   const save = async (confirm: boolean) => {
     setBusy(true); setMsg(null)
     try {
-      const firstOnClean = isDepartureClean(t) && !t.assigneeIds.length && ids.length > 0 && date === t.date && time === hhmm(t.time) && t.listingId
-      const r = firstOnClean
-        ? await fetch('/api/schedule/assign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ listingId: t.listingId, date: t.date, taskId: t.id, assigneeIds: ids }] }) })
-        : await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: t.id, assigneeIds: ids, ...(date !== t.date ? { date } : {}), ...(time && time !== hhmm(t.time) ? { time } : {}), confirm }) })
+      // RETHINK PIECE 2 (Jon 12-18, one save model): every change is staged; Push on the desk sends it to Breezeway.
+      const r = await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: t.id, assigneeIds: ids, ...(date !== t.date ? { date } : {}), ...(time && time !== hhmm(t.time) ? { time } : {}), confirm }) })
       const j = await r.json().catch(() => null)
       if (r.status === 409 && j?.needsConfirm) { setMsg({ text: 'Check: ' + j.reason, confirm: true }); return }
-      const err = !r.ok || !j || j.ok === false || (firstOnClean && !j.pushed) ? (j?.reason || j?.error || j?.results?.[0]?.error || 'Breezeway did not answer') : null
+      const err = !r.ok || !j || j.ok === false ? (j?.reason || j?.error || 'Could not save the change') : null
       if (err) { setMsg({ text: String(err), error: true }); return }
       const who = ids.length ? ids.map(nameOf).filter(Boolean).join(', ') : 'To assign'
-      p.onSaved(`${t.unit} → ${who} · sent to Breezeway`, firstOnClean ? { taskId: t.id, date: t.date, assigneeIds: [] } : j.undo || null)
+      p.onSaved(j.staged === false ? `${t.unit} is back as Breezeway has it` : `${t.unit} → ${who} · staged, Push to send`, j.undo || null)
     } catch (e: any) { setMsg({ text: String(e?.message || e).slice(0, 140), error: true }) }
     finally { setBusy(false) }
   }

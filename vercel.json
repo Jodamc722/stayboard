@@ -9,6 +9,10 @@
       "schedule": "52 */2 * * *"
     },
     {
+      "path": "/api/cron/mailchimp-sync",
+      "schedule": "17 13 * * *"
+    },
+    {
       "path": "/api/cron/faq-rebuild",
       "schedule": "13 8 * * *"
     },
@@ -299,6 +303,10 @@
     {
       "path": "/api/cron/owner-arrivals",
       "schedule": "15 12,13 * * *"
+    },
+    {
+      "path": "/api/cron/new-owner-digest",
+      "schedule": "5 21,22 * * *"
     },
     {
       "path": "/api/cron/owner-onboarding-reminders",

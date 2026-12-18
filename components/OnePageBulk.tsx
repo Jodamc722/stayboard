@@ -21,7 +21,7 @@ async function j(url: string, init?: RequestInit) {
   return b
 }
 
-export function OnePageBulk({ market, onSwitchMarket }: { market: string; onSwitchMarket?: (boardMarket: string) => void }) {
+export function OnePageBulk({ market, onSwitchMarket, preselect, date }: { market: string; onSwitchMarket?: (boardMarket: string) => void; preselect?: string[]; date?: string }) {
   const [units, setUnits] = useState<Unit[] | null>(null)
   const [presets, setPresets] = useState<BulkPreset[]>([])
   const [people, setPeople] = useState<Person[]>([])
@@ -45,6 +45,9 @@ export function OnePageBulk({ market, onSwitchMarket }: { market: string; onSwit
     setUnits(null); setSel({}); setChecks(null); setDone(null)
     j('/api/one-page/units?market=' + encodeURIComponent(market)).then(b => { setUnits(b.units || []); setPresets(b.presets || []) }).catch(() => setUnits([]))
   }, [market])
+  // From the Schedule "By property" view: the units ticked there come in ticked here.
+  const preKey = (preselect || []).join(',')
+  useEffect(() => { if (preselect?.length) { setSel(Object.fromEntries(preselect.map(id => [id, true]))); setChecks(null); setDone(null) } }, [preKey]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { j('/api/breezeway/people').then(b => setPeople(Array.isArray(b.people) ? b.people : [])).catch(() => {}) }, [])
 
   const options = useMemo(() => {
@@ -67,7 +70,7 @@ export function OnePageBulk({ market, onSwitchMarket }: { market: string; onSwit
   const allOn = shown.length > 0 && shown.every(u => sel[u.id])
 
   const startTask = (t: { name: string; department: BulkPreset['department']; date?: string; assigneeId?: number | null; id?: string }) => {
-    const next = { name: t.name, department: t.department, date: t.date || ymdET(new Date()), assigneeId: t.assigneeId ?? task?.assigneeId ?? null, presetId: t.id }
+    const next = { name: t.name, department: t.department, date: t.date || date || ymdET(new Date()), assigneeId: t.assigneeId ?? task?.assigneeId ?? null, presetId: t.id }
     setTask(next); setPanel('task'); setChecks(null); setErr(''); setShowWhy(false); setEligible(null)
     if (!chosen.length && t.name && t.id) findEligible(next)
   }

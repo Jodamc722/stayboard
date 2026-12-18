@@ -101,27 +101,77 @@ async function agreementFile(r: OORecord): Promise<MailAttachment[]> {
   return b ? [{ filename: r.agreement.name, content: b, contentType: /\.pdf$/i.test(r.agreement.name) ? 'application/pdf' : undefined }] : []
 }
 
-/** The new-owner note goes once per owner: stamped on the record when it goes. */
-export async function noteOnce(r: OORecord, send: () => Promise<{ ok: boolean; error?: string }>): Promise<{ ok: boolean; error?: string }> {
-  if (r.newOwnerNoteAt) return { ok: false, error: 'already' }
-  const n = await send().catch((e: any) => ({ ok: false, error: String(e?.message || e) }))
-  if (n.ok) { r.newOwnerNoteAt = new Date().toISOString(); await saveRecord(r, null).catch(() => null) }
-  return n
+/** ONE DAILY EMAIL, NOT ONE PER OWNER (Jon, 2026-12-18: "instead of every time a new owner is added ... it should just
+ *  send one email daily to our team about all the new owners that have been added. Because they're already copied in the
+ *  welcome email"). Adding an owner no longer sends anything: the record waits, unstamped, for the evening digest
+ *  (sendNewOwnerDigest, cron /api/cron/new-owner-digest), which stamps newOwnerNoteAt on every owner it lists.
+ *  Kept with the same signature so every place that adds an owner stays as it was. */
+export async function noteOnce(r: OORecord, _send?: () => Promise<{ ok: boolean; error?: string }>): Promise<{ ok: boolean; error?: string }> {
+  return { ok: false, error: r.newOwnerNoteAt ? 'already' : 'daily' }
 }
 
-/** NOTES THAT NEVER WENT (Security, PR 185): a note held for the agreement upload is lost if the browser closes first.
- *  The weekday reminder run sends any still unsent, for owners added since this shipped and at least 15 minutes ago. */
+/** Owners counted from when the per-owner note stopped being the rule; older ones were each told already. */
 const NOTE_SINCE = '2026-12-10T00:00:00Z'
-export async function sweepNewOwnerNotes(origin: string): Promise<number> {
-  let sent = 0
+const DIGEST_TO_MAX = 20
+
+/** Owners not yet in a digest: active, added since NOTE_SINCE, at least 15 minutes ago (so a record still being typed,
+ *  or waiting for its agreement upload, goes in tomorrow's rather than half-made). Oldest first. */
+async function digestOwners(now = Date.now()): Promise<OORecord[]> {
+  const out: OORecord[] = []
   for (const row of await listRecords().catch(() => [])) {
     if ((row as any).archived) continue
     const r = await readRecord(row.code).catch(() => null)
-    if (!r || r.newOwnerNoteAt || r.createdAt < NOTE_SINCE || Date.now() - Date.parse(r.createdAt) < 15 * 60000) continue
-    const n = await noteOnce(r, () => sendNewOwnerNote(r, origin, r.createdBy || 'the team'))
-    if (n.ok) sent++
+    if (!r || r.newOwnerNoteAt || r.createdAt < NOTE_SINCE || now - Date.parse(r.createdAt) < 15 * 60000) continue
+    out.push(r)
   }
-  return sent
+  return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+}
+
+/** THE DAILY NEW-OWNER EMAIL. To: the handoff list (Settings: To). Copied: everyone the per-owner note copied, for every
+ *  owner in it (team list, salespeople, Eric, each area's supervisor), once each. One row per owner: name, home, units,
+ *  live date, onboarding type, added by, details still Missing, and a link into Lighthouse. No fee, no owner email or
+ *  phone, no agreement attached: the details and the signed agreement are behind the link. Nothing goes when nobody new
+ *  was added. preview = what would go, nothing sent or stamped. */
+export async function sendNewOwnerDigest(origin: string, opts: { preview?: boolean } = {}): Promise<{ ok: boolean; error?: string; owners: number; to: string[]; cc: string[]; preview?: { subject: string; owners: string[] } }> {
+  const rs = await digestOwners()
+  const s = await readOOSettings()
+  const to = s.to
+  if (!rs.length) return { ok: true, owners: 0, to, cc: [] }
+  if (!to.length) return { ok: false, error: 'No handoff address in the onboarding settings.', owners: rs.length, to, cc: [] }
+  const base = origin.replace(/\/$/, '')
+  const cc = Array.from(new Set(rs.flatMap(r => { const w = homeWhere(r); return newOwnerCc([r.home?.address, r.deal?.address, w.where].filter(Boolean).join(' '), to, s.replyTo, s.teamCc) }))).slice(0, DIGEST_TO_MAX)
+  const rows = rs.map(r => {
+    const w = homeWhere(r), d = r.deal || ({} as any)
+    const missing = keyRows(r).filter(([, v]) => v.startsWith(MISSING)).length
+    const live = d.liveDate ? liveLabel(d.liveDate, new Date(0)) : d.liveTbd ? 'Not known yet' : 'Missing'
+    return [
+      `<a href="${escHtml(base + '/owner-onboarding/' + r.code)}" style="color:#0A175F;font-weight:600">${escHtml(r.custom.ownerName || 'New owner')}</a>`,
+      escHtml(w.where || r.attach.property || r.home?.address || 'Home not entered'),
+      escHtml(String(w.n || 1)),
+      escHtml(live),
+      escHtml(r.custom.paperworkOnly ? 'Paperwork only' : 'Full'),
+      escHtml(String(r.custom.sales?.name || r.createdBy || 'the team').split('@')[0]),
+      missing ? escHtml(missing + ' missing') : 'All in',
+    ]
+  })
+  const n = rs.length
+  const day = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())
+  const subject = `New owners added: ${n} · ${day}`
+  if (opts.preview) return { ok: true, owners: n, to, cc, preview: { subject, owners: rs.map(r => r.custom.ownerName || r.code) } }
+  const html = stayEmail({
+    origin, preheader: `${n} new ${n === 1 ? 'owner was' : 'owners were'} added to owner onboarding.`,
+    eyebrow: 'Owner onboarding · daily', heading: n === 1 ? 'New owner added' : `${n} new owners added`,
+    paragraphs: ['Hi team,', `${n === 1 ? 'This owner was' : 'These owners were'} added to owner onboarding since the last update. Open one for the full details and the signed agreement. The setup handoff, with the W-9 and ACH, still follows for each owner once they send them.`],
+    table: { head: ['Owner', 'Home', 'Units', 'Live', 'Onboarding', 'Added by', 'Details'], rows, alignRight: [2] },
+    cta: { label: 'Open owner onboarding', url: base + '/owner-onboarding' },
+    footer: 'Sent by Lighthouse for Stay Hospitality · Owner onboarding · once a day',
+  })
+  const res = await sendOnboardingMail({ to, cc, subject, html })
+  if (res.ok) {
+    const at = new Date().toISOString()
+    for (const r of rs) { r.newOwnerNoteAt = at; await saveRecord(r, null).catch(() => null) }
+  }
+  return { ok: res.ok, error: res.error, owners: n, to, cc }
 }
 
 /** A NEW OWNER IN ONBOARDING (Jon, 2026-12-09: "send Bethany a notification anytime a new owner is added to lighthouse

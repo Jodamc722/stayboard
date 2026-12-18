@@ -4,6 +4,7 @@
 // (sort by Cleaner). Row checkboxes + bulk assign; each picker is pre-filled with whoever is already on the
 // Breezeway task. Botanica is hotel-staff (vendor) so its rows are tagged. NOTHING writes to Breezeway until
 // you click Push. The schedule is cached and only re-pulls on the morning/noon cron or when you hit Sync.
+import { descFor } from '@/lib/schedule-desc'
 import { splitSelection } from '@/lib/schedule-select'
 import { useEffect, useMemo, useState, useRef, Fragment, type ReactNode } from 'react'
 import { HomebaseWeek } from '@/components/HomebaseWeek'
@@ -128,17 +129,6 @@ function fmtDate(iso: string) { const d = new Date(iso + 'T12:00:00'); return d.
 // block's opening line ("DEADLINE: next guest arrives TODAY at 4pm"). The name carries it at a
 // glance and the deadline line carries the detail, so the middle copy was pure repetition — and a
 // description whose first half repeats the title is how people learn to skip descriptions.
-function descFor(c: Clean): string {
-  const parts = [`${c.unit}`]
-  if (c.vendor) parts.push(`VENDOR CLEAN — ${c.vendor} hotel staff`)
-  // The cleaner needs this before they travel, not after they knock.
-  if (c.rebook) parts.push(`RE-BOOK — ${c.guestOut || 'the same guest'} checks out and straight back in today. Nobody leaves. Do NOT strip the unit — knock and ask before doing anything.`)
-  if (c.doorCode) parts.push(`Door code: ${c.doorCode}`)
-  // Generated "new code to set" removed from pushes (Jon 2026-07-09) — it was a suggestion, not a
-  // real lock code. TODO: include the real PROGRAMMING CODE here once we know its Guesty field.
-  if (c.guestOut) parts.push(`Guest out: ${c.guestOut}`)
-  return parts.join(' | ')
-}
 
 // EMBEDDED (Open & Close, 2026-10-19): the same board — same table, same cleaner picker, same
 // Staged → Pushed, same bulk assign and push — drawn inside another page for ONE day, filtered to

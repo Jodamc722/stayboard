@@ -152,14 +152,15 @@ export function glArchiveRefusal(l: any, reservations: number | null, linkedBy: 
 /** guesty_listing_update (Jon 2026-12-13: "optimize it in lighthouse and it should push to Guesty"). A Jon-approved
  *  copy fix on a LIVE listing: title and description sections (set, or find/replace inside them), amenities add or
  *  remove, accommodates, and the unit number in the address (Eve/Lola 12-13: Elser 4102's address said 2403, so guests
- *  go to the wrong door). Never prices, channels, photos, the calendar, house rules, or any other part of the address. The dry run
+ *  go to the wrong door), and the house rules text (Ray/Jon 12-18: short rules, at most 600 characters, no 4+ digit runs
+ *  so no door codes). Never prices, channels, photos, the calendar, or any other part of the address. The dry run
  *  returns the before/after diff; a live run refuses when a find is no longer in Guesty's text (the copy changed
  *  since review), writes, then reads Guesty back. */
-export const LU_SECTIONS = ['summary', 'space', 'access', 'neighborhood', 'transit', 'notes'] as const
+export const LU_SECTIONS = ['summary', 'space', 'access', 'neighborhood', 'transit', 'notes', 'houseRules'] as const
 export type LuSection = typeof LU_SECTIONS[number]
 export type LuField = 'title' | LuSection
 export const LU_FIELDS: readonly LuField[] = ['title', ...LU_SECTIONS]
-export const LU_MAX_TITLE = 100, LU_MAX_SECTION = 5000, LU_MAX_REPLACE = 20, LU_MAX_AMENITY_CHANGES = 30
+export const LU_MAX_TITLE = 100, LU_MAX_SECTION = 5000, LU_MAX_RULES = 600, LU_MAX_REPLACE = 20, LU_MAX_AMENITY_CHANGES = 30
 export type LuReplace = { field: LuField; find: string; with: string; all: boolean }
 export type LuArgs = { listingId: string; set: Partial<Record<LuField, string>>; replace: LuReplace[]; amenitiesAdd: string[]; amenitiesRemove: string[]; accommodates?: number; unit?: string }
 export type LuLive = { title: string; sections: Partial<Record<LuSection, string>>; amenities: string[]; accommodates: number | null; address?: Record<string, any> | null }
@@ -175,7 +176,8 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
     if (!(LU_FIELDS as readonly string[]).includes(k)) return { ok: false, error: `set.${k}: only ${LU_FIELDS.join(', ')}` }
     const v = s(inSet[k])
     if (!v) return { ok: false, error: `set.${k} is empty` }
-    if (v.length > (k === 'title' ? LU_MAX_TITLE : LU_MAX_SECTION) || /[<>]/.test(v)) return { ok: false, error: `set.${k} is too long or has < >` }
+    if (v.length > (k === 'title' ? LU_MAX_TITLE : k === 'houseRules' ? LU_MAX_RULES : LU_MAX_SECTION) || /[<>]/.test(v)) return { ok: false, error: `set.${k} is too long or has < >` }
+    if (k === 'houseRules' && /\d{4,}/.test(v)) return { ok: false, error: 'set.houseRules: no runs of 4+ digits (codes never go in house rules)' }
     set[k as LuField] = v
   }
   const inRep = Array.isArray(o.replace) ? o.replace : []
@@ -187,6 +189,7 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
     if (set[field] !== undefined) return { ok: false, error: `${field} is both set and replaced; pick one` }
     if (!find.trim() || find.length > 1000) return { ok: false, error: 'replace.find is empty or over 1000 characters' }
     if (w === null || w.length > 2000 || /[<>]/.test(w)) return { ok: false, error: 'replace.with is missing, over 2000 characters, or has < >' }
+    if (field === 'houseRules' && /\d{4,}/.test(w)) return { ok: false, error: 'replace.with: no runs of 4+ digits in house rules' }
     replace.push({ field, find, with: w, all: r?.all === true })
   }
   const list = (x: any) => (Array.isArray(x) ? x.map((y: any) => s(y)).filter(Boolean) : [])
@@ -205,14 +208,16 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
 }
 
 /** guesty_listing_photos_reorder (Ray/Jon 2026-12-13: every Elser listing shows the pool, or a building shot with the
- *  pool, in its first 5 photos). Moves a few of a LIVE listing's own photos to new places. Order only: it never
- *  deletes, uploads, re-captions or swaps a photo, and the count must be the same after. A move names its photo by
+ *  pool, in its first 5 photos). Moves a few of a LIVE listing's own photos to new places. It never
+ *  deletes, uploads or swaps a photo (captions: by picture id only, below), and the count must be the same after. A move names its photo by
  *  Guesty picture id or by a caption match (case ignored, must hit exactly one photo). toIndex is 1-based (#1 = cover).
  *  The dry run returns the first 10 before and after; a live run PUTs the listing's own picture objects, reordered
  *  (the write the Lighthouse photo-order route uses), and reads the listing back. */
 export const PR_MAX_MOVES = 10, PR_MAX_INDEX = 100, PR_SHOW = 10
 export type PrMove = { pictureId?: string; caption?: string; toIndex: number }
-export type PrArgs = { listingId: string; moves: PrMove[] }
+export type PrCaption = { pictureId: string; caption: string }
+export type PrArgs = { listingId: string; moves: PrMove[]; captions?: PrCaption[] }
+export const PR_MAX_CAPTION = 250
 export type PrPic = { id: string; caption: string }
 export type PrRow = { n: number; id: string; caption: string }
 
@@ -221,7 +226,21 @@ function cleanPr(o: any): { ok: true; args: PrArgs } | { ok: false; error: strin
   if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
   for (const k of ['pictures', 'photos', 'delete', 'remove', 'upload', 'add', 'url', 'original', 'order']) if (o[k] !== undefined) return { ok: false, error: `${k}: this op only moves photos already on the listing` }
   const inMoves = Array.isArray(o.moves) ? o.moves : []
-  if (!inMoves.length || inMoves.length > PR_MAX_MOVES) return { ok: false, error: `moves: 1-${PR_MAX_MOVES} per row` }
+  // CAPTIONS (Ray/Jon 12-18, Amrit 1101: three captions said "two twin beds" after the beds were fixed). A row may
+  // re-caption up to 10 of the listing's own photos, by picture id only, with or without moves. Plain text: no < >,
+  // no 4+ digit runs (a caption is guest-facing; never a code).
+  const inCaps = Array.isArray(o.captions) ? o.captions : []
+  if (inCaps.length > PR_MAX_MOVES) return { ok: false, error: `captions: at most ${PR_MAX_MOVES} per row` }
+  const captions: PrCaption[] = []
+  for (const c of inCaps) {
+    const pictureId = s(c?.pictureId), caption = s(c?.caption).trim()
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(pictureId)) return { ok: false, error: 'each caption names its photo by pictureId' }
+    if (!caption || caption.length > PR_MAX_CAPTION) return { ok: false, error: `caption: 1-${PR_MAX_CAPTION} characters` }
+    if (/[<>]/.test(caption) || /\d{4,}/.test(caption)) return { ok: false, error: 'caption: plain words only (no < >, no 4+ digit numbers)' }
+    if (captions.some(x => x.pictureId === pictureId)) return { ok: false, error: `photo ${pictureId} is captioned twice` }
+    captions.push({ pictureId, caption })
+  }
+  if ((!inMoves.length && !captions.length) || inMoves.length > PR_MAX_MOVES) return { ok: false, error: `moves: 0-${PR_MAX_MOVES} per row, and a row needs moves or captions` }
   const moves: PrMove[] = []
   for (const m of inMoves) {
     if (!m || typeof m !== 'object') return { ok: false, error: 'each move is { pictureId or caption, toIndex }' }
@@ -234,7 +253,7 @@ function cleanPr(o: any): { ok: true; args: PrArgs } | { ok: false; error: strin
     moves.push({ ...(pictureId ? { pictureId } : { caption }), toIndex })
   }
   if (new Set(moves.map(m => m.toIndex)).size !== moves.length) return { ok: false, error: 'two moves go to the same place' }
-  return { ok: true, args: { listingId, moves } }
+  return { ok: true, args: { listingId, moves, ...(captions.length ? { captions } : {}) } }
 }
 
 /** The new order of every photo id. Refuses (never guesses) when a photo is not found, a caption matches more than
@@ -243,6 +262,8 @@ function cleanPr(o: any): { ok: true; args: PrArgs } | { ok: false; error: strin
 export function prPlan(moves: PrMove[], pics: PrPic[]): { ok: true; order: string[]; changed: boolean; before: PrRow[]; after: PrRow[] } | { ok: false; error: string } {
   if (!pics.length) return { ok: false, error: 'the listing has no photos' }
   if (new Set(pics.map(p => p.id)).size !== pics.length || pics.some(p => !p.id)) return { ok: false, error: 'Guesty returned photos without unique ids; fix by hand' }
+  // Captions-only rows (no moves) pass through after the unique-id check, so the PUT can never send one photo twice (Vic).
+  if (!moves.length) { const rows = pics.slice(0, PR_SHOW).map((p, i) => ({ n: i + 1, id: p.id, caption: p.caption.slice(0, 80) })); return { ok: true, order: pics.map(p => p.id), changed: false, before: rows, after: rows } }
   const at = new Map<number, string>()
   const picked = new Set<string>()
   for (const m of moves) {
@@ -267,6 +288,17 @@ export function prPlan(moves: PrMove[], pics: PrPic[]): { ok: true; order: strin
   const rows = (ids: string[]) => ids.slice(0, PR_SHOW).map((id, i) => ({ n: i + 1, id, caption: String(cap.get(id) || '').slice(0, 80) }))
   const was = pics.map(p => p.id)
   return { ok: true, order, changed: order.some((id, i) => id !== was[i]), before: rows(was), after: rows(order) }
+}
+
+/** The caption changes against the live photos: refuses an id not on the listing; drops ones already equal. Pure. */
+export function prCaptionPlan(captions: PrCaption[] | undefined, pics: PrPic[]): { ok: true; changes: { id: string; n: number; before: string; after: string }[] } | { ok: false; error: string } {
+  const changes: { id: string; n: number; before: string; after: string }[] = []
+  for (const c of captions || []) {
+    const i = pics.findIndex(p => p.id === c.pictureId)
+    if (i < 0) return { ok: false, error: `photo ${c.pictureId} is not on this listing` }
+    if (pics[i].caption !== c.caption) changes.push({ id: c.pictureId, n: i + 1, before: pics[i].caption, after: c.caption })
+  }
+  return { ok: true, changes }
 }
 
 /** Read-back: the listing's photo ids now, against the wanted order. Same count, same photos, same order. */
@@ -333,7 +365,9 @@ export function luPlan(a: LuArgs, live: LuLive): { ok: true; text: Partial<Recor
   for (const f of LU_FIELDS) {
     const v = text[f]
     if (v === undefined) continue
-    if (v.length > (f === 'title' ? LU_MAX_TITLE : LU_MAX_SECTION)) return { ok: false, error: `${f} would be over ${f === 'title' ? LU_MAX_TITLE : LU_MAX_SECTION} characters` }
+    const cap = f === 'title' ? LU_MAX_TITLE : f === 'houseRules' ? LU_MAX_RULES : LU_MAX_SECTION
+    if (v.length > cap) return { ok: false, error: `${f} would be over ${cap} characters` }
+    if (f === 'houseRules' && /\d{4,}/.test(v)) return { ok: false, error: 'houseRules would hold a run of 4+ digits; set the whole text instead' }
     if (v.trim() === now(f).trim()) { delete text[f]; continue }
     changes.push({ field: f, before: now(f), after: v })
   }

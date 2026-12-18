@@ -93,7 +93,7 @@ type Drawer = { type: 'stay'; s: McStay } | { type: 'block'; b: McBlock } | { ty
  *   · 2 / 4 / 6 weeks, compact rows; both remembered on the device
  *   · the toolbar is one row, with Block nights on it
  */
-export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: string[] | null; onView?: (v: MultiCalView) => void; embedded?: boolean; pick?: MultiCalPick | null } = {}) {
+export function ScheduleMultiCal({ only, onView, embedded, pick, lockMarket }: { only?: string[] | null; onView?: (v: MultiCalView) => void; embedded?: boolean; pick?: MultiCalPick | null; lockMarket?: 'Miami' | 'Broward' | 'North' } = {}) {
   const [start, setStart] = useState('')
   const [span, setSpanRaw] = useState(28)
   const [compact, setCompactRaw] = useState(false)
@@ -112,7 +112,9 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
   const days = d ? d.days : []
   const today = d ? d.today : ''
 
-  const [market, setMarket] = useState<(typeof MARKETS)[number]>('All')
+  // lockMarket (ops desk Calendar tab, Jon 12-18): held on the desk's market, the market buttons hide.
+  const [marketRaw, setMarket] = useState<(typeof MARKETS)[number]>('All')
+  const market = lockMarket || marketRaw
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<DayState | 'all'>('all')
   const [focusRaw, setFocus] = useState('')
@@ -267,8 +269,8 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
   // Under a map, someone who may not read the calendar sees the map alone, not an error under it.
   if (embedded && failed) return null
   return (
-    <div className={'mc' + (full ? ' mc-full' : '') + (compact ? ' mc-compact' : '') + (embedded ? ' mc-embed' : '')}>
-      <style dangerouslySetInnerHTML={{ __html: CSS }} />
+    <div className={'mc' + (full ? ' mc-full' : '') + (compact ? ' mc-compact' : '') + (embedded ? ' mc-embed' : '') + (lockMarket ? ' mc-desk' : '')}>
+      <style dangerouslySetInnerHTML={{ __html: CSS + (lockMarket ? DESK_CSS : '') }} />
 
       {/* THE DAY'S NUMBERS — also the filters. One slim row (Jon, 2026-11-10: "need more space"). */}
       <div className="mc-strip">
@@ -295,9 +297,9 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
         <div className="mc-seg" title="How many weeks to show">
           {SPANS.map(([n, label]) => <button key={n} className={span === n ? 'on' : ''} onClick={() => setSpan(n)} title={'Show ' + label}>{n / 7} wk</button>)}
         </div>
-        <div className="mc-seg">
+        {!lockMarket && <div className="mc-seg">
           {MARKETS.map(m => <button key={m} className={market === m ? 'on' : ''} onClick={() => setMarket(m)} title={m === 'All' ? 'Every market' : m + ' only'}>{m}</button>)}
-        </div>
+        </div>}
         <input className="mc-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Find a unit or building" />
         <button className={'mc-btn' + (gapsOn ? ' mc-on' : '')} onClick={() => setGapsOn(!gapsOn)}
           title="Open nights squeezed between two bookings (1 to 3 nights). On: they are marked, and only the units that have one are listed.">
@@ -396,11 +398,11 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
                                     {wide ? (
                                       <>
                                         {s.isNew ? <span className="new">New booking</span> : null}
-                                        {nb.sentiment ? <span className="sent" style={{ background: SENTIMENT_DOT[nb.sentiment] }} title={'Guest sentiment: ' + nb.sentiment} /> : null}
+                                        {nb.sentiment ? <span className={'sent s-' + nb.sentiment} style={{ background: SENTIMENT_DOT[nb.sentiment] }} title={'Guest sentiment: ' + nb.sentiment} /> : null}
                                         {s.owner ? <span className="tag">Owner</span> : <>{guestShort(s.guest)} <span className="nts">{s.nights}n</span></>}
                                         {showNotes && nb.line ? <span className="bn">✎ {nb.line}</span> : null}
                                       </>
-                                    ) : (s.isNew ? <span className="new dot" /> : nb.sentiment === 'Sensitive' || nb.sentiment === 'Frustrated' ? <span className="sent" style={{ background: SENTIMENT_DOT[nb.sentiment] }} title={'Guest sentiment: ' + nb.sentiment} /> : null)}
+                                    ) : (s.isNew ? <span className="new dot" /> : nb.sentiment === 'Sensitive' || nb.sentiment === 'Frustrated' ? <span className={'sent s-' + nb.sentiment} style={{ background: SENTIMENT_DOT[nb.sentiment] }} title={'Guest sentiment: ' + nb.sentiment} /> : null)}
                                   </div>
                                 )
                               })}
@@ -412,7 +414,7 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
                                     style={{ left: L + 2, width: R - L - 4 }}
                                     title={b.label + ' · ' + short(b.from) + ' → ' + short(plus(b.to, 1)) + (b.note ? '\n✎ ' + b.note : '')}
                                     onClick={e => { e.stopPropagation(); openDrawer({ type: 'block', b }); setSel(null) }}>
-                                    {R - L > 70 ? <><span className="tag">{b.kind === 'owner' ? 'Owner' : 'Blocked'}</span> {b.label}{b.note ? <span className="bn">✎{showNotes ? ' ' + lastLine(b.note) : ''}</span> : null}</> : null}
+                                    {R - L > 70 ? <><span className="tag">{b.kind === 'owner' ? 'Owner' : 'Blocked'}</span> {b.kind === 'owner' && /^owner/i.test(b.label.trim()) ? '· ' + (Math.round((Date.parse(b.to) - Date.parse(b.from)) / 86400000) + 1) + 'n' : b.label}{b.note ? <span className="bn">✎{showNotes ? ' ' + lastLine(b.note) : ''}</span> : null}</> : null}
                                   </div>
                                 )
                               })}
@@ -433,6 +435,14 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
               </div>
             )}
           </div>
+          {lockMarket ? (
+          <div className="mc-legend">
+            <span><i style={{ background: '#EEF0F4', boxShadow: 'inset 3px 0 0 rgba(10,23,95,.35)' }} />Guest stay</span>
+            <span><i style={{ background: 'repeating-linear-gradient(135deg,#F3EADB 0 5px,#FBF7F4 5px 9px)', boxShadow: 'inset 0 0 0 1px #E6D9C2' }} />Owner stay</span>
+            <span><i style={{ background: 'repeating-linear-gradient(135deg,#E4E6EB 0 5px,#F4F5F7 5px 9px)' }} />Blocked</span>
+            <span><i className="dot" style={{ background: '#B42318' }} />Guest frustrated or sensitive</span>
+            <span style={{ marginLeft: 'auto' }}>{rows.length} of {d ? d.units.length : 0} units</span>
+          </div>) : (
           <div className="mc-legend">
             <span><i style={{ background: '#e7ecf3', boxShadow: 'inset 3px 0 0 #9fb2cc' }} />Guest stay (edge = channel)</span>
             <span><i style={{ background: 'repeating-linear-gradient(135deg,#f3ead8 0 5px,#f8f2e5 5px 9px)', boxShadow: 'inset 0 0 0 1px #e2d2ad' }} />Owner stay</span>
@@ -442,7 +452,7 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
             <span><i className="dot" style={{ background: SENTIMENT_DOT.Happy }} /><i className="dot" style={{ background: SENTIMENT_DOT.Neutral }} /><i className="dot" style={{ background: SENTIMENT_DOT.Frustrated }} /><i className="dot" style={{ background: SENTIMENT_DOT.Sensitive }} />Guest sentiment: happy, neutral, frustrated, sensitive</span>
             <span><b className="mc-newchip">New booking</b></span>
             <span style={{ marginLeft: 'auto' }}>{rows.length} of {d ? d.units.length : 0} units</span>
-          </div>
+          </div>)}
         </div>
 
         {/* SIDE PANEL */}
@@ -539,6 +549,40 @@ export function ScheduleMultiCal({ only, onView, embedded, pick }: { only?: stri
   )
 }
 
+// THE OPS DESK LOOK (Mia 12-18, desk Calendar tab only; the Scheduler's calendar is unchanged): navy only on the
+// header and the picked day, sand building bands, white occupied row, slate stays with navy text, sand-hatched owner
+// stays, slate-hatched blocks, sentence case, no coloured dots; red only for a frustrated / sensitive guest.
+const DESK_CSS = `
+.mc-desk .mc-band, .mc-desk .mc-band .u { background:#F3EADB; }
+.mc-desk .mc-band .u b { color:#0A175F; font-size:14px; font-weight:600; letter-spacing:0; text-transform:none; }
+.mc-desk .mc-band .u span { color:#6D7480; }
+.mc-desk .mc-band .u { width:auto; min-width:var(--unitw); }
+.mc-desk .mc-band .u b { overflow:visible; text-overflow:clip; }
+.mc-desk .mc-row.occ, .mc-desk .mc-row.occ .u { background:#fff; }
+.mc-desk .mc-row.occ .u span { text-transform:none; letter-spacing:0; font-size:12px; color:#6D7480; }
+.mc-desk .mc-row.occ .d span { color:#0A175F; font-size:13px; font-weight:600; }
+.mc-desk .mc-row.occ .d i { background:#0A175F; opacity:.3; }
+.mc-desk .mc-row.head .u span { text-transform:none; letter-spacing:0; font-size:12px; }
+.mc-desk .mc-row.head .d .m { color:#0A175F; }
+.mc-desk .mc-row.head .d.today .n { background:#0A175F; }
+.mc-desk .mc-row .d.focus, .mc-desk .mc-row.head .d.focus { background: rgba(243,234,219,.6); }
+.mc-desk .mc-row .d.today::after { background:#0A175F; opacity:.35; }
+.mc-desk .mc-b.guest { background:#EEF0F4; color:#0A175F; box-shadow: inset 3px 0 0 rgba(10,23,95,.35); }
+.mc-desk .mc-b.owner { background: repeating-linear-gradient(135deg,#F3EADB 0 7px,#FBF7F4 7px 12px); color:#0A175F; box-shadow: inset 0 0 0 1px #E6D9C2; }
+.mc-desk .mc-b .tag { text-transform:none; letter-spacing:0; }
+.mc-desk .mc-b.block { background: repeating-linear-gradient(135deg,#E4E6EB 0 7px,#F4F5F7 7px 12px); color:#6D7480; box-shadow:none; }
+.mc-desk .mc-b .sent { display:none; }
+.mc-desk .mc-b .sent.s-Frustrated, .mc-desk .mc-b .sent.s-Sensitive { display:inline-block; background:#B42318 !important; }
+.mc-desk .mc-b .new, .mc-desk .mc-newchip { background:#0A175F; text-transform:none; letter-spacing:0; }
+.mc-desk .mc-mark.out, .mc-desk .mc-mark.in { background:#0A175F; opacity:.45; }
+.mc-desk .mc-seg button.on { background:#0A175F; }
+.mc-desk .mc-stat .sw { display:none; }
+.mc-desk .mc-stat .k { text-transform:none; letter-spacing:0; font-size:12.5px; color:#6D7480; }
+.mc-desk .mc-stat .n { color:#0A175F; }
+.mc-desk .mc-stat.on { border-color:#0A175F; box-shadow: inset 0 0 0 1px #0A175F; background:#F3EADB; }
+.mc-desk .mc-btn.mc-on { background:#F3EADB; border-color:#E6D9C2; }
+`
+
 const CSS = `
 .mc { --stay:#e7ecf3; --stay-ink:#24364f; --owner:#f3ead8; --owner-ink:#6b5226; --block:#ecebe7; --block-ink:#55554f; --wk:#f6f5f1;
   --ink: rgb(var(--c-ink)); --muted: rgb(var(--c-muted)); --line: rgb(var(--c-line)); --line2: rgb(var(--c-line) / .55);
@@ -606,10 +650,10 @@ const CSS = `
 .mc-row.head .d.today .n { color:#fff; background: var(--brass); border-radius:999px; width:26px; height:26px; display:grid; place-items:center; font-weight:700; }
 .mc-row.head .d.focus { background: var(--brass-100); }
 .mc-row.head .d.today::after { display:none; }
-.mc-band { display:flex; height:30px; background: rgb(var(--c-rail)); border-bottom:1px solid var(--line); }
-.mc-band .u { position:sticky; left:0; z-index:3; background: rgb(var(--c-rail)); width:var(--unitw); flex:0 0 auto; padding:0 12px; display:flex; align-items:center; justify-content:space-between; gap:8px; border-right:1px solid var(--line); white-space:nowrap; }
-.mc-band .u b { font-size:11px; letter-spacing:.14em; text-transform:uppercase; overflow:hidden; text-overflow:ellipsis; }
-.mc-band .u span { font-size:11px; color:var(--muted); }
+.mc-band { display:flex; height:30px; background:#F3EADB; border-bottom:1px solid var(--line); }
+.mc-band .u { position:sticky; left:0; z-index:3; background:#F3EADB; min-width:var(--unitw); flex:0 0 auto; padding:0 12px; display:flex; align-items:center; justify-content:space-between; gap:8px; border-right:1px solid var(--line); white-space:nowrap; }
+.mc-band .u b { font-size:14px; font-weight:600; color:#0A175F; }
+.mc-band .u span { font-size:11px; color:#6D7480; }
 .mc-band .fill { flex:1; }
 .mc-b { position:absolute; top:7px; height:30px; border-radius:7px; display:flex; align-items:center; gap:6px; padding:0 9px; font-size:12.5px; font-weight:600; white-space:nowrap; overflow:hidden; z-index:2; cursor:pointer; }
 .mc-b:hover { filter: brightness(.97); outline: 1px solid rgba(0,0,0,.18); }
@@ -629,8 +673,8 @@ const CSS = `
 .mc-legend i.dot { width:8px; height:8px; border-radius:8px; margin-right:3px; vertical-align:0; }
 .mc-legend i.dot:last-of-type { margin-right:6px; }
 .mc-gapline { font-size:12.5px; color: var(--ink); margin:0 0 8px; }
-.mc-row.occ { position:sticky; top:66px; z-index:4; height:26px; background: rgb(var(--c-rail)); border-bottom:1px solid var(--line); }
-.mc-row.occ .u { background: rgb(var(--c-rail)); justify-content:center; }
+.mc-row.occ { position:sticky; top:66px; z-index:4; height:26px; background:#fff; border-bottom:1px solid var(--line); }
+.mc-row.occ .u { background:#fff; justify-content:center; }
 .mc-row.occ .u span { font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; font-weight:600; opacity:1; }
 .mc-row.occ .d { display:flex; align-items:center; justify-content:center; padding-bottom:3px; }
 .mc-row.occ .d span { font-size:10.5px; font-weight:600; font-variant-numeric: tabular-nums; color: var(--ink); }
