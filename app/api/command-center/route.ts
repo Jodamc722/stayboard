@@ -4,6 +4,8 @@
 // (lib/multical-data), marked AI when an automation or agent made it (task_creations), same-day when a guest arrives
 // that day, and off-shift when its person has no Homebase shift. Filtering by market / person / type is the page's.
 import { extensionFlags } from '@/lib/extension-moves'
+import { noCodes } from '@/lib/briefs/field-recap'
+import { cleanText } from '@/lib/api-v1-text'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel, isSuperadmin } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
@@ -31,7 +33,7 @@ export async function GET(req: NextRequest) {
     const db = supabaseAdmin()
     const [units, r, props, shifts, arrivals, slackRows, rateCfg, dashCfg] = await Promise.all([
       liveListings(),
-      pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,report_url,finished_at,started_at')
+      pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,report_url,finished_at,started_at,cby:raw->created_by->>name')
         .eq('scheduled_date', date).neq('status', 'deleted').order('id').range(a, b), 10),
       db.from('breezeway_properties').select('home_id,reference_property_id,name').limit(3000),
       getShifts(date).catch(() => []),
@@ -79,7 +81,9 @@ export async function GET(req: NextRequest) {
       for (const p of asg) { const s = onShiftOf(p); if (s) onShift[p] = { label: s.label, market: '' }; else off.push(p) }
       const kind = taskTabOf(str(t.name), t.type_department)
       const done = isDoneStatus(t.status, t.finished_at)
-      tasks.push({ id: str(t.id), name: str(t.name), kind, unit: place.unit, building: place.building, market: place.market, listingId: lid || null,
+      // Vic rule: task names leaving the server go through noCodes(cleanText()) (titles like "change door code to ####").
+      // guestReported: Customer Care made the task (Mia 12-18: guest issues belong in Needs you).
+      tasks.push({ id: str(t.id), name: noCodes(cleanText(str(t.name)) || '') || 'Task', guestReported: /customer care/i.test(str(t.cby)), kind, unit: place.unit, building: place.building, market: place.market, listingId: lid || null,
         assignees: asg, status: str(t.status), done, started: !done && (!!t.started_at || /progress|start/i.test(str(t.status))),
         sameDay: kind === 'departures' && !!lid && arriving.has(lid), movedFrom: ext[str(t.id)]?.from || null, ai: !!made[str(t.id)], aiSource: made[str(t.id)] ? (AI_SOURCE_LABEL[made[str(t.id)]] || made[str(t.id)]) : null,
         offShift: shiftNames.length ? off : [], reportUrl: t.report_url || null,

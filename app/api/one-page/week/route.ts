@@ -20,6 +20,8 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+/** Mia 12-18: a cut title ends in "…" so it never reads as a typo. */
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s)
 const MARKETS = ['All', 'Miami', 'Broward', 'North']
 
 export async function GET(req: NextRequest) {
@@ -72,7 +74,7 @@ export async function GET(req: NextRequest) {
       const ids: number[] = asg.map((a: any) => Number(a?.id ?? a?.assignee_id)).filter((n: number) => Number.isFinite(n) && n > 0)
       const done = isDoneStatus(t.status, t.finished_at)
       const kind = taskTabOf(str(t.name), t.type_department)
-      cards.push({ id: str(t.id), kpiMin: kind === 'departures' && lid ? (kpiBy[lid] ?? null) : null, unit: noCodes(place.unit), name: (noCodes(cleanText(str(t.name)) || '') || 'Task').slice(0, 80), kind, date: str(t.scheduled_date).slice(0, 10), time: str(t.sched) || null, listingId: lid || null,
+      cards.push({ id: str(t.id), kpiMin: kind === 'departures' && lid ? (kpiBy[lid] ?? null) : null, unit: noCodes(place.unit), name: clip(noCodes(cleanText(str(t.name)) || '') || 'Task', 80), kind, date: str(t.scheduled_date).slice(0, 10), time: str(t.sched) || null, listingId: lid || null,
         done, started: !done && (!!t.started_at || /progress|start/i.test(str(t.status))),
         // A row whose ids don't line up with its names can't be dragged safely (we'd drop someone): no ids, read-only.
         assigneeIds: ids.length === names.length ? ids : [], assignees: names.length ? names : (str(t.assignee_name) ? [str(t.assignee_name)] : []), market: place.market })

@@ -175,7 +175,8 @@ export function needsYou(groups: WorkGroup[], opts: { onShift?: Record<string, u
     const base = { id: r.id, unit: r.unit, row: r, mins: r.mins }
     const urgent = opts.urgent ? opts.urgent(r) : ''
     if (r.late) out.push({ ...base, why: r.late, late: true })
-    else if (urgent) out.push({ ...base, why: urgent + (r.who ? '' : ' · no one'), late: true })
+    // Mia 12-18: the reason says who holds it and the state, not the title again: "Door/lock · Ernesto · not started".
+    else if (urgent) out.push({ ...base, why: [urgent === 'Door/lock' ? urgent : '', r.who ? r.who.split(/\s+/)[0] : 'No one', r.state].filter(Boolean).join(' · '), late: true })
     else if (!r.who) out.push({ ...base, why: 'No one' + (r.when ? ' · by ' + r.when : ''), late: false })
     else if (shift && r.task.assignees.length && r.task.assignees.every(p => !shift[p])) out.push({ ...base, why: r.task.assignees.map(p => p.split(/\s+/)[0]).join(' + ') + (r.task.assignees.length > 1 ? ' are' : ' is') + ' off shift', late: false })
   }

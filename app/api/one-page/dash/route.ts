@@ -86,9 +86,12 @@ export async function GET(req: NextRequest) {
     // KPI DAY (Jon 12-18 22:27Z): track each cleaner's TOTAL Homebase clocked hours (other tasks included) against the
     // KPI hours they earned (done departure cleans, split when shared). Only where actuals are visible (kpiOk); names stay
     // first names. Homebase failing or an incomplete range leaves the columns blank rather than wrong.
+    // Jon 12-18 22:34Z ("punches can be updated"): nothing is stored. Clocked hours are read live from Homebase on every load
+    // (lib/homebase-labor caches a week for 4-15 min only), so edited punches show on the next load. clockedAt stamps it.
+    let clockedAt: string | null = null
     if (kpiOk && out.team.length) {
       let cards: { name: string; hours: number | null }[] | null = null
-      try { const tc = await getTimecardsAudited(from, to); cards = tc.complete ? tc.cards : null } catch { cards = null }
+      try { const tc = await getTimecardsAudited(from, to); cards = tc.complete ? tc.cards : null; if (cards) clockedAt = new Date().toISOString() } catch { cards = null }
       const earned = new Map<string, number>()
       for (const d of kpiDays(tasks.filter(t => t.done))) { const f = d.person.split(/\s+/)[0]; earned.set(f, (earned.get(f) || 0) + d.kpiMin) }
       const fulls = fullNamesByFirst(tasks.flatMap(t => t.assignees))
@@ -109,7 +112,7 @@ export async function GET(req: NextRequest) {
       }
       if (any) { const g = gapWord(cSum, eSum); out.tiles.splice(2, 0, { key: 'clocked', label: 'Clocked vs KPI hours', tab: 'team', value: `${hrs(cSum)} / ${hrs(eSum)}`, sub: g?.text || undefined }) }
     }
-    return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, ...out, truncated: !!(r.truncated || res.truncated) })
+    return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, clockedAt, ...out, truncated: !!(r.truncated || res.truncated) })
   } catch (e: any) {
     console.error('one-page dash', e)
     return NextResponse.json({ ok: false, error: 'Could not load the dashboard.' }, { status: 500 })

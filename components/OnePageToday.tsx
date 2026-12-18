@@ -66,7 +66,7 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
     counts: todayCounts(tasks, ex), work: workByBuilding(tasks, ex, nowMin, Date.now()), need: [] as ReturnType<typeof needsYou>, issues: fieldIssues(ex), team: kpiDays(tasks),
   }), [tasks, extra, cc]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  v.need = needsYou(v.work, { onShift: cc?.onShift || null, issues: v.issues, arrivals: ex.arrivals, urgent: r => urgentIssue(r.task.kind, r.task.name, r.state) })
+  v.need = needsYou(v.work, { onShift: cc?.onShift || null, issues: v.issues, arrivals: ex.arrivals, urgent: r => urgentIssue(r.task.kind, r.task.name, r.state, r.task.guestReported) })
   if (!cc) return <p className="text-[13px] text-slate-500">Loading the day…</p>
   if (!cc.ok) return <p className="text-[13px] text-slate-600">{cc.error || 'Could not load the day.'}</p>
   const open = (t: CcTask) => setSheet(t)

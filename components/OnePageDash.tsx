@@ -7,7 +7,7 @@ import { DASH_PRESETS, type DashPreset, type DashTile, type TeamRow } from '@/li
 import type { NewProp } from '@/lib/one-page-tabs-rules'
 
 const NAVY = '#0A175F', SLATE = '#6D7480'
-type Dash = { ok: boolean; from: string; to: string; today: string; kpiView: boolean; tiles: DashTile[]; team: TeamRow[]; truncated?: boolean; error?: string }
+type Dash = { ok: boolean; from: string; to: string; today: string; kpiView: boolean; clockedAt?: string | null; tiles: DashTile[]; team: TeamRow[]; truncated?: boolean; error?: string }
 const md = (ymd: string) => { const [, m, d] = ymd.split('-').map(Number); return `${m}/${d}` }
 
 function useDash(market: string, preset: DashPreset, from: string, to: string) {
@@ -68,6 +68,7 @@ function Column({ title, market, preset, from, to, onTab, compact }: { title?: s
                   </tbody>
                 </table>
                 {!d.kpiView ? <p className="mt-1 text-[11.5px] text-slate-500">Hours show once KPIs go to the team.</p> : null}
+                {hasClock && d.clockedAt ? <p className="mt-1 text-[11.5px] text-slate-500">Clocked hours read live from Homebase · refreshed {new Date(d.clockedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. Edited punches show on the next load.</p> : null}
               </div>) : <p className="mt-1 text-[12.5px] text-slate-500">No finished work in this window.</p>}
           </section>
         </>)}
