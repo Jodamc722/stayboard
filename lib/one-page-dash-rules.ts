@@ -35,7 +35,9 @@ export type DashTask = {
   startedAt: string | null; finishedAt: string | null; kpiMin: number | null; assignees: string[]
 }
 export type DashTile = { key: string; label: string; value: string; sub?: string; tab?: string; draft?: boolean; /** Red: something to act on now (Mia 12-18). */ alert?: boolean }
-export type TeamRow = { name: string; cleans: number; hours: number | null; kpiHours: number | null; withinPct: number | null; inspections: number; other: number }
+export type TeamRow = { name: string; cleans: number; hours: number | null; kpiHours: number | null; withinPct: number | null; inspections: number; other: number
+  /** KPI DAY (Jon 12-18 22:27Z): Homebase total clocked hours vs KPI hours earned (done cleans) over the range. kpiView only. */
+  clockedH?: number | null; earnedH?: number | null; gap?: { text: string; over: boolean } | null }
 
 /** Minutes after midnight, Eastern, of an ISO stamp. */
 export function etMinutes(iso: string): number | null {

@@ -296,7 +296,10 @@ export function deskTitle(name?: string | null, unit?: string | null, building?:
   // "A/C filter change — Capri 111 - Studio": drop the unit repeated after a dash.
   const b = (buildingDisplay(building, unit) || '').toLowerCase()
   const u = unitOnly(unit, building).toLowerCase()
-  s = s.replace(/\s+[—–]\s+(.+)$/, (m, tail: string) => { const t = tail.toLowerCase(); return (b && t.includes(b.split(' ')[0])) || (u && /\d/.test(u) && t.includes(u)) ? '' : m })
+  const w0 = String(unit || '').trim().split(/\s+/)[0]?.toLowerCase() || ''
+  s = s.replace(/\s+[—–]\s+(.+)$/, (m, tail: string) => { const t = tail.toLowerCase(); return (b && t.includes(b.split(' ')[0])) || (u && /\d/.test(u) && t.includes(u)) || (w0.length > 2 && t.includes(w0)) ? '' : m })
+  // "Onboarding Clean" → "Onboarding clean" (Mia 12-18): a short all-Title-Case title reads as a label, not a name.
+  if (/^[A-Z][a-z]+( [A-Z][a-z]+){1,3}$/.test(s) && !(b && s.toLowerCase().includes(b.split(' ')[0]))) s = s.charAt(0) + s.slice(1).toLowerCase()
   s = s.replace(/^[\s\-/:]+/, '').trim()
   if (pre) s = s.charAt(0).toUpperCase() + s.slice(1)
   let out = pre + s
@@ -305,11 +308,12 @@ export function deskTitle(name?: string | null, unit?: string | null, building?:
 }
 /** "yessica" -> "Yessica", "mary ann" -> "Mary Ann". Leaves "McKay" alone. */
 export const personName = (n?: string | null) => String(n || '').trim().split(/\s+/).map(w => w ? w.charAt(0).toUpperCase() + w.slice(1) : w).join(' ')
-/** Guest-reported or door/lock maintenance: belongs in Needs you (Mia 12-18). */
-export function urgentIssue(kind: string, name?: string | null, state?: string): string {
+/** Guest-reported (made by Customer Care, or titled so) or door/lock maintenance: belongs in Needs you (Mia 12-18).
+ *  Returns the tag the reason line leads with: 'Door/lock' or 'Guest issue' ('' = not urgent). */
+export function urgentIssue(kind: string, name?: string | null, state?: string, guestReported?: boolean): '' | 'Door/lock' | 'Guest issue' {
   if (kind !== 'maintenance' || state === 'done') return ''
   const s = String(name || '')
-  if (/\b(door|lock|locking|locked out)\b/i.test(s)) return 'Door or lock'
-  if (state === 'not started' && /guest\s*reported|glitch|guest has reported|^guest issue:/i.test(s)) return 'Guest issue · not started'
+  if (/\b(door|lock|locking|locked out)\b/i.test(s)) return 'Door/lock'
+  if (state === 'not started' && (guestReported || /guest\s*reported|glitch|guest has reported|^guest issue:/i.test(s))) return 'Guest issue'
   return ''
 }

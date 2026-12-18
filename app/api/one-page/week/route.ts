@@ -11,7 +11,8 @@ import { noCodes } from '@/lib/briefs/field-recap'
 import { cleanText } from '@/lib/api-v1-text'
 import { unitLabel } from '@/lib/segments'
 import { weekDays, type WeekCard } from '@/lib/one-page-move-rules'
-import { getSettingFresh } from '@/lib/app-settings'
+import { getSettingFresh, getSetting } from '@/lib/app-settings'
+import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from '@/lib/clean-rates'
 import { listBreezewayPeople } from '@/lib/breezeway'
 import { DESK_STAGED_KEY, DESK_PUSH_LOG_KEY, readStaged, pushBatch, lastPushLine, type PushLogEntry } from '@/lib/desk-stage-rules'
 
@@ -19,6 +20,8 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+/** Mia 12-18: a cut title ends in "…" so it never reads as a typo. */
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s)
 const MARKETS = ['All', 'Miami', 'Broward', 'North']
 
 export async function GET(req: NextRequest) {
@@ -30,11 +33,12 @@ export async function GET(req: NextRequest) {
   const days = weekDays(from)
   try {
     const db = supabaseAdmin()
-    const [units, r, props] = await Promise.all([
+    const [units, r, props, rateCfg] = await Promise.all([
       liveListings(),
       pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at,started_at,sched:raw->>scheduled_time')
         .gte('scheduled_date', days[0]).lte('scheduled_date', days[6]).neq('status', 'deleted').order('id').range(a, b), 20),
       db.from('breezeway_properties').select('home_id,reference_property_id,name').limit(3000),
+      getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null),
     ])
     // RETHINK PIECE 2: staged desk changes show on top of Breezeway (a task staged INTO this week is read too).
     const [stagedRaw, logRaw] = await Promise.all([getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null), getSettingFresh<unknown>(DESK_PUSH_LOG_KEY, null).catch(() => null)])
@@ -51,6 +55,11 @@ export async function GET(req: NextRequest) {
     }
     const roster: Record<number, string> = {}
     if (Object.keys(staged).length) { try { for (const p of await listBreezewayPeople()) roster[Number((p as any).id)] = str((p as any).name) } catch { /* names fall back */ } }
+    // KPI DAY (Jon 12-18 22:27Z): each departure carries its KPI minutes (same priceClean as the Scheduler and /api/hk-kpi;
+    // 0 when outsourced, owner-cleaned or unpriced) so a cleaner's row can show their KPI day. Targets, not actuals.
+    const rates = resolveCleanRates(rateCfg)
+    const kpiBy: Record<string, number> = {}
+    for (const u of units) { const pc = priceClean(rates, { building: u.building, name: u.unit, bedrooms: u.beds, market: u.market }); kpiBy[u.listingId] = pc.source === 'none' || pc.outsourced || pc.ownerCleans ? 0 : Math.round(pc.hours * 60) }
     const byL: Record<string, { unit: string; market: string }> = {}
     for (const u of units) byL[u.listingId] = { unit: unitLabel(u.unit, u.building), market: u.market }
     const byHome: Record<string, { lid: string; name: string }> = {}
@@ -64,7 +73,8 @@ export async function GET(req: NextRequest) {
       const names: string[] = asg.map((a: any) => str(a?.name)).filter(Boolean)
       const ids: number[] = asg.map((a: any) => Number(a?.id ?? a?.assignee_id)).filter((n: number) => Number.isFinite(n) && n > 0)
       const done = isDoneStatus(t.status, t.finished_at)
-      cards.push({ id: str(t.id), unit: noCodes(place.unit), name: (noCodes(cleanText(str(t.name)) || '') || 'Task').slice(0, 80), kind: taskTabOf(str(t.name), t.type_department), date: str(t.scheduled_date).slice(0, 10), time: str(t.sched) || null, listingId: lid || null,
+      const kind = taskTabOf(str(t.name), t.type_department)
+      cards.push({ id: str(t.id), kpiMin: kind === 'departures' && lid ? (kpiBy[lid] ?? null) : null, unit: noCodes(place.unit), name: clip(noCodes(cleanText(str(t.name)) || '') || 'Task', 80), kind, date: str(t.scheduled_date).slice(0, 10), time: str(t.sched) || null, listingId: lid || null,
         done, started: !done && (!!t.started_at || /progress|start/i.test(str(t.status))),
         // A row whose ids don't line up with its names can't be dragged safely (we'd drop someone): no ids, read-only.
         assigneeIds: ids.length === names.length ? ids : [], assignees: names.length ? names : (str(t.assignee_name) ? [str(t.assignee_name)] : []), market: place.market })

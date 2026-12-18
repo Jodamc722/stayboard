@@ -13,6 +13,9 @@ import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from '@/lib/clean-rate
 import { DASH_V2_KEY, mergeDashV2, kpiVisible } from '@/lib/dispatch-rules'
 import { minsOf } from '@/lib/one-page-today-rules'
 import { dashRange, dashRoll, type DashPreset, type DashTask } from '@/lib/one-page-dash-rules'
+import { getTimecardsAudited } from '@/lib/homebase-labor'
+import { nameMatchesRoster } from '@/lib/person-name'
+import { kpiDays, fullNamesByFirst, gapWord, hrs } from '@/lib/one-page-kpi-rules'
 import { MARKET_HEADS_KEY, cleanHeads, headSeesKpi } from '@/lib/market-heads-rules'
 
 export const dynamic = 'force-dynamic'
@@ -80,7 +83,36 @@ export async function GET(req: NextRequest) {
     const arrivals: Record<string, number> = {}
     for (const x of arrRows) arrivals[str(x.listing_id) + '|' + str(x.check_in).slice(0, 10)] = minsOf(ci[str(x.listing_id)] || '16:00')
     const out = dashRoll(tasks, arrivals, kpiOk)
-    return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, ...out, truncated: !!(r.truncated || res.truncated) })
+    // KPI DAY (Jon 12-18 22:27Z): track each cleaner's TOTAL Homebase clocked hours (other tasks included) against the
+    // KPI hours they earned (done departure cleans, split when shared). Only where actuals are visible (kpiOk); names stay
+    // first names. Homebase failing or an incomplete range leaves the columns blank rather than wrong.
+    // Jon 12-18 22:34Z ("punches can be updated"): nothing is stored. Clocked hours are read live from Homebase on every load
+    // (lib/homebase-labor caches a week for 4-15 min only), so edited punches show on the next load. clockedAt stamps it.
+    let clockedAt: string | null = null
+    if (kpiOk && out.team.length) {
+      let cards: { name: string; hours: number | null }[] | null = null
+      try { const tc = await getTimecardsAudited(from, to); cards = tc.complete ? tc.cards : null; if (cards) clockedAt = new Date().toISOString() } catch { cards = null }
+      const earned = new Map<string, number>()
+      for (const d of kpiDays(tasks.filter(t => t.done))) { const f = d.person.split(/\s+/)[0]; earned.set(f, (earned.get(f) || 0) + d.kpiMin) }
+      const fulls = fullNamesByFirst(tasks.flatMap(t => t.assignees))
+      const roster = cards ? Array.from(new Set(cards.map(c => c.name))) : []
+      let cSum = 0, eSum = 0, any = false
+      for (const row of out.team) {
+        const e = earned.get(row.name) ?? 0
+        let clocked: number | null = null
+        if (cards) {
+          const hit = new Set<string>()
+          for (const full of fulls[row.name] || []) { const m = nameMatchesRoster(full, roster); if (m) hit.add(m) }
+          if (hit.size) clocked = Math.round(60 * cards.filter(c => hit.has(c.name)).reduce((a, c) => a + (c.hours || 0), 0))
+        }
+        row.earnedH = Math.round(e / 6) / 10
+        row.clockedH = clocked == null ? null : Math.round(clocked / 6) / 10
+        row.gap = gapWord(clocked, e)
+        if (clocked != null) { cSum += clocked; eSum += e; any = true }
+      }
+      if (any) { const g = gapWord(cSum, eSum); out.tiles.splice(2, 0, { key: 'clocked', label: 'Clocked vs KPI hours', tab: 'team', value: `${hrs(cSum)} / ${hrs(eSum)}`, sub: g?.text || undefined }) }
+    }
+    return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, clockedAt, ...out, truncated: !!(r.truncated || res.truncated) })
   } catch (e: any) {
     console.error('one-page dash', e)
     return NextResponse.json({ ok: false, error: 'Could not load the dashboard.' }, { status: 500 })

@@ -10,7 +10,8 @@ import { TaskSheet } from '@/components/TaskSheet'
 import type { CcTask } from '@/lib/command-center-rules'
 import type { RosterPerson } from '@/lib/dispatch-rules'
 import { deskUnit, deskBuilding, deskTitle, personName, urgentIssue } from '@/lib/segments'
-import { inMarket, todayCounts, workByBuilding, needsYou, loads, fieldIssues, unitLabel, type TodayExtra, type CleanState } from '@/lib/one-page-today-rules'
+import { kpiDays, hrs, roomWord } from '@/lib/one-page-kpi-rules'
+import { inMarket, todayCounts, workByBuilding, needsYou, fieldIssues, unitLabel, type TodayExtra, type CleanState } from '@/lib/one-page-today-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB', RED = '#B42318', SLATE = '#6D7480'
 type Cc = { ok: boolean; today: string; tasks: CcTask[]; onShift: Record<string, { label: string; market: string }>; kpiView?: boolean; shiftMin?: number; error?: string }
@@ -62,10 +63,10 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
   const tasks = useMemo(() => cc?.ok ? inMarket(cc.tasks || [], market).map(t => ({ ...t, unit: deskUnit(t.unit, t.building), building: deskBuilding(t.building, t.unit), name: deskTitle(t.name, t.unit, t.building) })) : [], [cc, market])
   const nowMin = etNow()
   const v = useMemo(() => ({
-    counts: todayCounts(tasks, ex), work: workByBuilding(tasks, ex, nowMin, Date.now()), need: [] as ReturnType<typeof needsYou>, issues: fieldIssues(ex), team: loads(tasks, cc?.shiftMin || 480),
+    counts: todayCounts(tasks, ex), work: workByBuilding(tasks, ex, nowMin, Date.now()), need: [] as ReturnType<typeof needsYou>, issues: fieldIssues(ex), team: kpiDays(tasks),
   }), [tasks, extra, cc]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  v.need = needsYou(v.work, { onShift: cc?.onShift || null, issues: v.issues, arrivals: ex.arrivals, urgent: r => urgentIssue(r.task.kind, r.task.name, r.state) })
+  v.need = needsYou(v.work, { onShift: cc?.onShift || null, issues: v.issues, arrivals: ex.arrivals, urgent: r => urgentIssue(r.task.kind, r.task.name, r.state, r.task.guestReported) })
   if (!cc) return <p className="text-[13px] text-slate-500">Loading the day…</p>
   if (!cc.ok) return <p className="text-[13px] text-slate-600">{cc.error || 'Could not load the day.'}</p>
   const open = (t: CcTask) => setSheet(t)
@@ -127,12 +128,14 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
         <aside className="flex w-full flex-col gap-3 lg:w-[300px] shrink-0">
           <section className="rounded-2xl border border-line bg-white p-4">
             <h3 className="text-[14px] font-bold text-ink">Team today</h3>
-            {v.team.length ? <ul className="mt-2 flex flex-col gap-2">
-              {v.team.map(p => (
+            {/* KPI DAY (Jon 12-18 22:27Z): a person's day = the KPI hours of their cleans; other tasks show apart. Over is navy bold, never red. */}
+            {v.team.length ? <ul className="mt-2 flex flex-col gap-2.5">
+              {v.team.map(p => { const shift = cc.shiftMin || 480; const room = roomWord(p.kpiMin, shift); return (
                 <li key={p.person} className="text-[12.5px]">
-                  <div className="flex items-baseline justify-between gap-2"><span className="font-semibold text-ink truncate">{personName(p.person.split(/\s+/)[0])}{cc.onShift[p.person] ? '' : ' · off shift'}</span><span className="text-slate-500 shrink-0">{(p.kpiMin / 60).toFixed(1)} of {((cc.shiftMin || 480) / 60).toFixed(0)} h</span></div>
-                  <div className="mt-1 h-1.5 rounded-full" style={{ background: '#EEF0F4' }}><div className="h-1.5 rounded-full" style={{ width: Math.min(100, p.pct) + '%', background: NAVY }} /></div>
-                </li>))}
+                  <div className="flex items-baseline justify-between gap-2"><span className="font-semibold text-ink truncate">{personName(p.person.split(/\s+/)[0])}{cc.onShift[p.person] ? '' : ' · off shift'}</span><span className="text-slate-700 shrink-0">KPI day <b className="text-ink">{hrs(p.kpiMin)}</b></span></div>
+                  <div className="mt-1 h-1.5 rounded-full" style={{ background: '#EEF0F4' }}><div className="h-1.5 rounded-full" style={{ width: Math.min(100, Math.round(100 * p.kpiMin / shift)) + '%', background: NAVY }} /></div>
+                  <div className="mt-0.5 flex justify-between gap-2 text-[11.5px] text-slate-500"><span>{p.cleans} {p.cleans === 1 ? 'clean' : 'cleans'}{p.other ? ` · +${p.other} other` : ''}</span>{room.text ? <span style={room.over ? { color: NAVY, fontWeight: 700 } : undefined}>{room.text}</span> : null}</div>
+                </li>) })}
             </ul> : <p className="mt-1 text-[12.5px] text-slate-500">No one holds work here yet.</p>}
           </section>
           <section className="rounded-2xl border border-line bg-white p-4">
