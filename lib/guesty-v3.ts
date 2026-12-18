@@ -148,11 +148,12 @@ export type AssembleOpts = { payments?: 'matters' | 'all' | 'none'; errors?: str
  *    leaving out rows whose commission was Guesty's formula or a stale hold. Owners' rates change for new
  *    bookings (one listing went 14% -> 13% from late Oct), so the newest bookings decide, not old stays.
  *    Checked on 412 upcoming bookings: 392 get a rate, 361 exact, total within 0.2% of Guesty's.
- * Read-only. A failed or cut-short read leaves that fact out and the booking falls to the next source.
+ *  - for a unit with no clear rate, its owner's rate from the 20 newest bookings on their other units.
+ * Read-only and database-only (no Guesty calls), so no deadline cuts it. A failed read is recorded in `errors`
+ * and leaves that fact out; the booking then falls to the next source.
  */
-async function commissionFactsFor(results: any[], errors: string[], deadline?: number): Promise<{ ledger: Map<string, number>; rate: Map<string, number> }> {
-  const ledger = new Map<string, number>(), rate = new Map<string, number>()
-  if (late(deadline)) return { ledger, rate }
+async function commissionFactsFor(results: any[], errors: string[]): Promise<{ ledger: Map<string, number>; rate: Map<string, number>; ownerRate: Map<string, number> }> {
+  const ledger = new Map<string, number>(), rate = new Map<string, number>(), ownerRate = new Map<string, number>()
   const sb = supabaseAdmin()
   const lidOf = (r: any) => String((Array.isArray(r?.stay) && r.stay[0]?.listingId) || r?.listingId || '')
   try {
@@ -175,7 +176,6 @@ async function commissionFactsFor(results: any[], errors: string[], deadline?: n
       if (monthsOf(a, b).every(k => done.has(k))) want.add(code)
     }
     for (const ch of chunk(Array.from(want), 10)) {
-      if (late(deadline)) break
       const seen = new Set<string>(), sum = new Map<string, number>()
       let ok = true
       for (let from = 0; ; from += 1000) {
@@ -200,7 +200,6 @@ async function commissionFactsFor(results: any[], errors: string[], deadline?: n
     const self = new Set(results.map(r => String(r?.reservationId || r?._id || '')).filter(Boolean))
     const since = new Date(Date.now() - 365 * 86_400_000).toISOString()
     for (const ch of chunk(lids, 5)) {
-      if (late(deadline)) break
       const { data, error } = await sb.from('guesty_reservations')
         .select('id, listing_id, created_at, c:raw->money->>commission, faa:raw->money->>fareAccommodationAdjusted, fi:raw->money->>hostServiceFeeIncTax, f:raw->money->>hostServiceFee, src:raw->money->_v3->from->>commission')
         .in('listing_id', ch).in('status', ['confirmed', 'checked_in', 'checked_out']).gte('created_at', since)
@@ -210,7 +209,7 @@ async function commissionFactsFor(results: any[], errors: string[], deadline?: n
       const n = (v: any) => (v === null || v === undefined || v === '' ? null : Number(v))
       for (const x of (data || []) as any[]) {   // newest first
         if (self.has(String(x.id))) continue   // a booking never sets its own rate
-        if (x.src && !['ledger', 'rate', 'held'].includes(String(x.src))) continue   // Guesty's formula or a stale hold
+        if (x.src && !GOOD_COMMISSION_SOURCES.includes(String(x.src))) continue   // Guesty's formula or a stale hold
         const base = commissionBase({ fareAccommodationAdjusted: n(x.faa), hostServiceFeeIncTax: n(x.fi), hostServiceFee: n(x.f) })
         if (base === null || base < 50 || n(x.c) === null) continue
         const k = String(x.listing_id); if (!by.has(k)) by.set(k, [])
@@ -219,13 +218,46 @@ async function commissionFactsFor(results: any[], errors: string[], deadline?: n
       by.forEach((xs, k) => { const r = usualRate(xs); if (r !== null) rate.set(k, r) })
     }
   } catch (e: any) { errors.push('rate read: ' + errMsg(e).slice(0, 120)) }
-  return { ledger, rate }
+  // A unit with no clear rate of its own (new, or mixed): the owner's rate across their other units.
+  try {
+    const need = Array.from(new Set(results.map(lidOf).filter(l => l && !rate.has(l))))
+    if (need.length) {
+      const { data: owners, error: oErr } = await sb.from('guesty_owners').select('id, listing_ids')
+      if (oErr) throw new Error(String(oErr.message))
+      const self = new Set(results.map(r => String(r?.reservationId || r?._id || '')).filter(Boolean))
+      for (const lid of need) {
+        const o = ((owners || []) as any[]).find(x => Array.isArray(x.listing_ids) && x.listing_ids.map(String).includes(lid))
+        const others = o ? (o.listing_ids as any[]).map(String).filter((x: string) => x && x !== lid) : []
+        if (!others.length) continue
+        const { data, error } = await sb.from('guesty_reservations')
+          .select('id, c:raw->money->>commission, faa:raw->money->>fareAccommodationAdjusted, fi:raw->money->>hostServiceFeeIncTax, f:raw->money->>hostServiceFee, src:raw->money->_v3->from->>commission')
+          .in('listing_id', others.slice(0, 60)).in('status', ['confirmed', 'checked_in', 'checked_out'])
+          .gte('created_at', new Date(Date.now() - 365 * 86_400_000).toISOString()).order('created_at', { ascending: false }).limit(60)
+        if (error) { errors.push('owner rate read: ' + String(error.message).slice(0, 120)); continue }
+        const n = (v: any) => (v === null || v === undefined || v === '' ? null : Number(v))
+        const xs: { commission: any; base: any }[] = []
+        for (const x of (data || []) as any[]) {
+          if (self.has(String(x.id))) continue
+          if (x.src && !GOOD_COMMISSION_SOURCES.includes(String(x.src))) continue
+          const base = commissionBase({ fareAccommodationAdjusted: n(x.faa), hostServiceFeeIncTax: n(x.fi), hostServiceFee: n(x.f) })
+          if (base === null || base < 50 || n(x.c) === null) continue
+          if (xs.length < 20) xs.push({ commission: x.c, base })
+        }
+        const r = usualRate(xs); if (r !== null) ownerRate.set(lid, r)
+      }
+    }
+  } catch (e: any) { errors.push('owner rate read: ' + errMsg(e).slice(0, 120)) }
+  return { ledger, rate, ownerRate }
 }
+const GOOD_COMMISSION_SOURCES = ['ledger', 'rate', 'owner-rate', 'held']
 
 export async function assemble(results: any[], o: AssembleOpts = {}): Promise<any[]> {
   const errors = o.errors || []
   const ids = results.map(r => String(r?.reservationId || r?._id || '')).filter(Boolean)
   if (!ids.length) return []
+  // Stay's commission facts come from our own tables only, so they start at once, beside the Guesty reads, and
+  // are never cut short by a run's deadline (Dec 17: skipping them late sent 69 of 626 compares to the formula).
+  const cfP = commissionFactsFor(results, errors).catch((e: any) => { errors.push('commission facts: ' + errMsg(e).slice(0, 120)); return { ledger: new Map<string, number>(), rate: new Map<string, number>(), ownerRate: new Map<string, number>() } })
   const [folio, lines, guests, listings] = await Promise.all([
     folioOverview(ids, errors),
     folioItems(ids, errors),
@@ -247,7 +279,7 @@ export async function assemble(results: any[], o: AssembleOpts = {}): Promise<an
     const { data } = await supabaseAdmin().from('guesty_reservations').select('id, m:raw->money, tags:raw->tags, g:raw->guest, L:raw->listing, cf:raw->customFields').in('id', ch)
     for (const r of (data || []) as any[]) prior.set(String(r.id), { m: r.m, tags: r.tags, g: r.g, L: r.L, cf: r.cf })
   }
-  const cf = await commissionFactsFor(results, errors, o.deadline)
+  const cf = await cfP
   const out: any[] = []
   let skipped = 0, carriedLive = 0
   for (const r of results) {
@@ -265,6 +297,7 @@ export async function assemble(results: any[], o: AssembleOpts = {}): Promise<an
       commission: {
         ledger: cf.ledger.get(String(r?.confirmationCode || '').trim() + '|' + String((Array.isArray(r?.stay) && r.stay[0]?.listingId) || r?.listingId || '')) ?? null,
         rate: cf.rate.get(String((Array.isArray(r?.stay) && r.stay[0]?.listingId) || r?.listingId || '')) ?? null,
+        ownerRate: cf.ownerRate.get(String((Array.isArray(r?.stay) && r.stay[0]?.listingId) || r?.listingId || '')) ?? null,
         prior: p?.m ? { commission: p.m.commission, base: commissionBase(p.m), from: commissionOrigin(p.m) } : null,
       } as CommissionFacts,
     })
