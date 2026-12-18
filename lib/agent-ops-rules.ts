@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -36,6 +36,7 @@ export type CleanArgs =
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
   | { op: 'bz_task_delete'; tasks: BzCloseItem[] }
   | { op: 'bz_task_comment'; taskId: number; body: string }
+  | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null; allowRemove: boolean }
   | { op: 'onboard_record_create' } & OcArgs
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
@@ -686,6 +687,30 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       const why = bzCommentRefusal(body)
       return why ? { ok: false, error: why } : { ok: true, args: { op, taskId, body } }
     }
+    case 'guesty_rooms_set': {
+      // BEDS PER BEDROOM ON ONE LISTING (Jon 2026-12-18, Amrit 1101 "master looks like a king ... second bedroom has two
+      // full beds and a twin ... sleep seven"). Guesty Spaces API; shared spaces and bathrooms are never touched.
+      const listingId = s(o.listingId)
+      if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
+      const rooms = Array.isArray(o.bedrooms) ? o.bedrooms : null
+      if (!rooms || rooms.length < 1 || rooms.length > 8) return { ok: false, error: 'bedrooms must list 1-8 rooms, each { BED_TYPE: count }' }
+      const bedrooms: GrBeds[] = []
+      for (const [i, r] of rooms.entries()) {
+        if (!r || typeof r !== 'object' || Array.isArray(r)) return { ok: false, error: `bedrooms[${i}] must be { BED_TYPE: count }` }
+        const b: GrBeds = {}
+        for (const [t, n] of Object.entries(r)) {
+          if (!(GR_BED_TYPES as readonly string[]).includes(t)) return { ok: false, error: `bedrooms[${i}]: ${t} is not a Guesty bed type (${GR_BED_TYPES.join(', ')})` }
+          const v = Number(n); if (!Number.isInteger(v) || v < 0 || v > 6) return { ok: false, error: `bedrooms[${i}].${t} must be 0-6` }
+          if (v) b[t as GrBedType] = v
+        }
+        if (!Object.keys(b).length) return { ok: false, error: `bedrooms[${i}] has no beds` }
+        bedrooms.push(b)
+      }
+      let accommodates: number | null = null
+      if (o.accommodates !== undefined && o.accommodates !== null) { const v = Number(o.accommodates); if (!Number.isInteger(v) || v < 1 || v > 30) return { ok: false, error: 'accommodates must be a whole number 1-30' }; accommodates = v }
+      if (o.allowRemove !== undefined && typeof o.allowRemove !== 'boolean') return { ok: false, error: 'allowRemove must be true or false' }
+      return { ok: true, args: { op, listingId, bedrooms, accommodates, allowRemove: o.allowRemove === true } }
+    }
     case 'guesty_listing_update': {
       const r = cleanLu(o)
       return r.ok ? { ok: true, args: { op, ...r.args } } : r
@@ -1281,3 +1306,31 @@ export function bzCommentRefusal(body: string): string | null {
   const why = tsTextRefusal(body.replace(/https?:\/\/[^\s)]+/gi, ' '))
   return why && why !== 'contains a link' ? 'body ' + why : null
 }
+
+/** guesty_rooms_set (Jon 2026-12-18): Guesty bed types (Spaces API) and the plan that brings a listing's BEDROOM spaces to
+ *  the wanted beds. Bedrooms are matched in roomNumber order; the first N are edited (every other bed type on them set
+ *  to 0), missing ones are added as "Bedroom n", and extra bedrooms are removed. Shared spaces and bathrooms stay. */
+export const GR_BED_TYPES = ['KING_BED', 'QUEEN_BED', 'DOUBLE_BED', 'SINGLE_BED', 'SOFA_BED', 'AIR_MATTRESS', 'BUNK_BED'] as const
+export type GrBedType = typeof GR_BED_TYPES[number]
+export type GrBeds = Partial<Record<GrBedType, number>>
+export type GrSpace = { _id: string; type: string; roomNumber?: number; name?: string; beds?: Record<string, number> }
+export type GrStep = { kind: 'edit'; spaceId: string; beds: Record<string, number> } | { kind: 'add'; name: string; beds: GrBeds } | { kind: 'remove'; spaceId: string; name: string; hasBeds: boolean }
+const bedsOf = (sp: GrSpace) => Object.fromEntries(Object.entries(sp.beds || {}).filter(([, n]) => Number(n) > 0).map(([t, n]) => [t, Number(n)]))
+const sameBeds = (a: Record<string, number>, b: Record<string, number>) => { const ka = Object.keys(a).sort(), kb = Object.keys(b).sort(); return ka.join() === kb.join() && ka.every(k => a[k] === b[k]) }
+export function grPlan(spaces: GrSpace[], want: GrBeds[]): GrStep[] {
+  const beds = spaces.filter(x => x && x.type === 'BEDROOM').sort((a, b) => (a.roomNumber ?? 999) - (b.roomNumber ?? 999))
+  const steps: GrStep[] = []
+  want.forEach((w, i) => {
+    const sp = beds[i]
+    if (!sp) { steps.push({ kind: 'add', name: 'Bedroom ' + (i + 1), beds: w }); return }
+    const have = bedsOf(sp)
+    if (sameBeds(have, w as Record<string, number>)) return
+    const body: Record<string, number> = { ...(w as Record<string, number>) }
+    for (const t of Object.keys(have)) if (!(t in body)) body[t] = 0
+    steps.push({ kind: 'edit', spaceId: sp._id, beds: body })
+  })
+  for (const sp of beds.slice(want.length)) steps.push({ kind: 'remove', spaceId: sp._id, name: sp.name || 'room ' + (sp.roomNumber ?? '?'), hasBeds: Object.keys(bedsOf(sp)).length > 0 })
+  return steps
+}
+/** True when the listing's bedrooms (roomNumber order) hold exactly the wanted beds. */
+export function grMatches(spaces: GrSpace[], want: GrBeds[]): boolean { return grPlan(spaces, want).length === 0 }

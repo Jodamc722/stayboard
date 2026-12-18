@@ -11,6 +11,7 @@
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
 //   onboard_record_create → one owner-onboarding record for units already in Guesty (dry: checks only); invite to DRAFTS only
 //   bz_task_close → finish stale duplicate Breezeway tasks (still open, later task done), comment first; never delete
+//   guesty_rooms_set → Guesty Spaces API: beds per bedroom (edit/add/remove BEDROOM spaces) + accommodates/bedrooms count, then the mirror row (dry: the plan)
 //   bz_task_comment → one plain-text comment on one Breezeway task (links only to Google Docs / Drive)
 //   bz_task_delete → delete them instead, same guard, only on Jon's per-row yes (Jon 12-15); what was deleted is logged
 //   guesty_block_nights → Guesty calendar PUT status unavailable over from..to (block only; refused if any night is booked)
@@ -580,6 +581,42 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: row.dry ? 'agent-op-delete-dry' : 'agent-op-delete', target: String(a.tasks.length), detail: { via: by, deleted, skipped: skipped.map(x => [x.taskId, x.why]), failed } }).catch(() => {})
     const res = { ...(row.dry ? { dry: true, wouldDelete: deleted.length } : { deleted: deleted.length }), skipped: skipped.length, failed: failed.length, deletedList: deleted, skippedList: skipped, failedList: failed, ...(notReached.length ? { notReached, note: 'out of time; queue these again' } : {}) }
     return { status: failed.length && !deleted.length ? 'failed' : 'done', result: res }
+  }
+  if (a.op === 'guesty_rooms_set') {
+    // Beds per bedroom (Jon 2026-12-18, Amrit 1101). Read live, plan, write, read back, then refresh the Lighthouse row.
+    const { guestyGet, guestyWrite, mapListing } = await import('@/lib/guesty')
+    const { grPlan, grMatches } = await import('@/lib/agent-ops-rules')
+    const l: any = await guestyGet('/listings/' + a.listingId)
+    if (!l?._id) return { status: 'failed', result: { error: 'no such Guesty listing' } }
+    if (l.active === false) return { status: 'refused', result: { error: 'listing is archived', nickname: l.nickname } }
+    const spacesOf = (r: any): any[] => (Array.isArray(r?.spaces) ? r.spaces : Array.isArray(r?.data?.spaces) ? r.data.spaces : Array.isArray(r) ? r : [])
+    const before = spacesOf(await guestyGet('/properties/spaces/unit-type/' + a.listingId))
+    const steps = grPlan(before, a.bedrooms)
+    const listPatch: Record<string, number> = {}
+    if (a.accommodates != null && l.accommodates !== a.accommodates) listPatch.accommodates = a.accommodates
+    if (l.bedrooms !== a.bedrooms.length) listPatch.bedrooms = a.bedrooms.length
+    const print = (sp: any[]) => sp.filter(x => x?.type === 'BEDROOM').sort((x, y) => (x.roomNumber ?? 999) - (y.roomNumber ?? 999)).map(x => Object.entries(x.beds || {}).filter(([, n]) => Number(n) > 0).map(([t, n]) => n + ' ' + t).join(' + ') || '(empty)')
+    // A bedroom that has beds is removed only when the row says allowRemove:true (Vic, PR 498): a short list must not
+    // quietly delete a real bedroom on the channels.
+    const blocked = steps.filter(x => x.kind === 'remove' && x.hasBeds)
+    if (blocked.length && !a.allowRemove) return { status: 'refused', result: { error: `would remove ${blocked.length} bedroom(s) that have beds; list every bedroom, or set allowRemove:true`, nickname: l.nickname, bedroomsNow: print(before), steps } }
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, bedroomsNow: print(before), steps, listPatch } }
+    if (!steps.length && !Object.keys(listPatch).length) return { status: 'done', result: { unchanged: true, nickname: l.nickname, bedrooms: print(before) } }
+    const errors: string[] = []
+    for (const st of steps) {
+      try {
+        if (st.kind === 'edit') await guestyWrite('/properties/spaces/space/' + st.spaceId + '/edit', { beds: st.beds }, 'POST')
+        else if (st.kind === 'add') await guestyWrite('/properties/spaces/unit-type/' + a.listingId + '/add', { type: 'BEDROOM', name: st.name, beds: st.beds }, 'POST')
+        else await guestyWrite('/properties/spaces/space/' + st.spaceId + '/remove', undefined, 'POST')
+      } catch (e: any) { errors.push(st.kind + ': ' + String(e?.message || e).slice(0, 120)) }
+    }
+    if (Object.keys(listPatch).length) { try { await guestyWrite('/listings/' + a.listingId, listPatch, 'PUT') } catch (e: any) { errors.push('listing: ' + String(e?.message || e).slice(0, 120)) } }
+    const after = spacesOf(await guestyGet('/properties/spaces/unit-type/' + a.listingId).catch(() => null))
+    const now: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
+    if (now?._id) await db.from('guesty_listings').upsert([mapListing(now)], { onConflict: 'id' })
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-rooms-set', target: a.listingId, detail: { steps: steps.length, listPatch, via: by } }).catch(() => {})
+    const ok = grMatches(after, a.bedrooms) && (a.accommodates == null || now?.accommodates === a.accommodates) && !errors.length
+    return { status: ok ? 'done' : 'unknown', result: { nickname: l.nickname, before: print(before), after: print(after), accommodates: now?.accommodates ?? null, bedrooms: now?.bedrooms ?? null, synced: !!now?._id, ...(errors.length ? { errors } : {}) } }
   }
   if (a.op === 'guesty_listing_set') {
     const { guestyGet, guestyWrite, mapListing } = await import('@/lib/guesty')
