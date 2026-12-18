@@ -1,4 +1,4 @@
-// THE CHIEF OF STAFF EMAIL, EVERY 10 MINUTES (lib/cos-mail). Reads team mail sent to eve@stay-hospitality.com,
+// THE CHIEF OF STAFF EMAIL, EVERY 30 MINUTES (lib/cos-mail; was every 10 until the 2026-12-18 automation audit: 1,008 runs a week, nothing read). Reads team mail sent to eve@stay-hospitality.com,
 // puts each on the right agent's lane of the Agent desk, and passes owner handoffs to the onboarding intake.
 // OFF until Jon turns it on; the switch is GET/POST /api/cos-mail.
 // BARE PATH ON PURPOSE — a Vercel cron pointed at a path WITH A QUERY STRING never fires.

@@ -1,6 +1,6 @@
 // THE CHIEF OF STAFF EMAIL (Jon, 2026-12-10: "Can we have chief of staff email, that way it goes to one and she
 // delegates to proper agent"). The team sends anything to eve@stay-hospitality.com, a Google alias into jon@.
-// Lighthouse reads it every 10 minutes (lib/cos-mail.ts) through jon@'s own Google connection, the same way it
+// Lighthouse reads it every 30 minutes (lib/cos-mail.ts) through jon@'s own Google connection, the same way it
 // reads jon+onboarding@, and puts each email on the Agent desk for the right agent. Owner handoffs go on to the
 // onboarding intake (jon+onboarding@). Photo deliveries are not taken here: they have their own address.
 //

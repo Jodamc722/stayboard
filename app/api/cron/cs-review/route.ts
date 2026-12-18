@@ -15,7 +15,7 @@ async function run(req: NextRequest) {
   const gate = await requireCron(req)
   if (!gate.ok) return gate.res
   const q = await csQueue(500)
-  if (!q.ready) return NextResponse.json({ ok: true, skipped: 'migration 197 not applied' })
+  if (!q.ready) return NextResponse.json({ ok: true, skipped: 'migration 198 (cs_reviews) not applied' })
   const open = q.rows.filter((r: any) => r.verdict === 'open').length
   const held = q.rows.length - open
   const db = supabaseAdmin()

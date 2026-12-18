@@ -1,4 +1,4 @@
-// EMAIL REVIEW, EVERY 10 MINUTES (lib/mail-review). Reads mail forwarded, copied or bcc'd to
+// EMAIL REVIEW, EVERY 30 MINUTES (lib/mail-review; was every 10 until the 2026-12-18 automation audit: 1,008 runs a week, nothing read). Reads mail forwarded, copied or bcc'd to
 // jon+review@stay-hospitality.com and answers the person who emailed it (one of ours) and Jon: what the email is, what each document is, and
 // the steps needed. Does nothing until the switch on My account is on.
 // BARE PATH ON PURPOSE — a Vercel cron pointed at a path WITH A QUERY STRING never fires.

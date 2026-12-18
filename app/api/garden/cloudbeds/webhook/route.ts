@@ -1,10 +1,11 @@
 // CLOUDBEDS WEBHOOK (lib/garden/realtime). Cloudbeds sends X-Garden-Token, set when Lighthouse
 // subscribed. Answers at once and syncs after the response, as Cloudbeds asks.
-//   POST (Cloudbeds)                        → 200, incremental sync in the background
+//   POST (Cloudbeds)                        → 200, calendar-link check in the background (the full sync rides
+//                                             breezeway-tasks every half hour: it is far longer than this function's 120s)
 //   PUT  { op: 'subscribe' } (signed in)    → subscribe every event Lighthouse uses
 import { NextRequest, NextResponse } from 'next/server'
 import { waitUntil } from '@vercel/functions'
-import { hookState, onEvent, subscribe } from '@/lib/garden/realtime'
+import { hookState, noteEvent, subscribe } from '@/lib/garden/realtime'
 import { requireGarden } from '@/lib/garden/access'
 import { safeEqual } from '@/lib/signing'
 
@@ -18,7 +19,7 @@ export async function POST(req: NextRequest) {
   // The message is only ever a hint about WHICH NIGHTS to look at first; both systems are read again before anything is written.
   const body: any = await req.json().catch(() => ({}))
   const hint = { from: String(body?.startDate || body?.checkIn || body?.checkInDate || '').slice(0, 10), to: String(body?.endDate || body?.checkOut || body?.checkOutDate || '').slice(0, 10) }
-  waitUntil(onEvent().catch(() => {}))
+  waitUntil(noteEvent().catch(() => {}))
   // The calendar link: a booking or a block changed in Cloudbeds, so linked rooms are checked against Guesty at once.
   waitUntil(import('@/lib/garden/calendar-link').then(m => m.onCloudbedsEvent(hint)).catch(() => {}))
   return NextResponse.json({ ok: true })
