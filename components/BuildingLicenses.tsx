@@ -96,6 +96,8 @@ export function BuildingLicenses({ building }: { building: string }) {
           ) : null}
         </div>
       ))}
+      {/* Every building's licenses, with units, inspections and what is due (Jon, 2026-12-16: the Licenses page). */}
+      <a href={'/licenses?building=' + encodeURIComponent(building)} className="inline-block mr-2 text-[12px] font-semibold text-brand-700 hover:underline">Open on the Licenses page →</a>
       {canEdit && !edit ? <button onClick={() => setEdit({ building, remind_days: 60 })} className="text-[12px] font-semibold px-2.5 py-1 rounded-lg bg-neutral-900 text-white">Add license</button> : null}
       {canEdit && edit ? (
         <div className="rounded-2xl border border-line bg-white p-3 sm:p-4 space-y-2">

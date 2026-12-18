@@ -21,6 +21,7 @@ import { pageRows } from '@/lib/db-page'
 import { resolveAmenity } from '@/lib/guesty-amenities'
 import { otaLinksFrom } from '@/lib/ota-links'
 import { isCurrentChannelReview } from '@/lib/channel-current-review'
+import { licenseBadge, BADGE_LABEL, type Badge } from '@/lib/building-licenses-rules'
 
 export const dynamic = 'force-dynamic'
 
@@ -158,6 +159,17 @@ export default async function BuildingPage({ params }: { params: { slug: string 
   const avg = activeScores.length ? Math.round(activeScores.reduce((s, n) => s + n, 0) / activeScores.length) : null
   const ui = avg != null ? bandUi(band(avg)) : null
 
+  // LICENSES (Jon, 2026-12-16: "Attach licensing somehow in a tab and organize it somewhere in Lighthouse that's easily
+  // accessible."): this building's licenses, worst status first, as a link to /licenses?building=. Fail-quiet.
+  let licTag: { n: number; worst: Badge | null } = { n: 0, worst: null }
+  try {
+    const { data: lic } = await supabaseAdmin().from('building_licenses').select('*').eq('active', true).ilike('building', buildingName)
+    const todayET = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+    const order: Badge[] = ['expired', 'expiring', 'unverified', 'current']
+    const badges = ((lic || []) as any[]).map(l => licenseBadge(l, todayET).badge)
+    licTag = { n: badges.length, worst: order.find(b => badges.includes(b)) || null }
+  } catch { /* the link still shows */ }
+
   return (
     <Shell>
       <Link href="/buildings" className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink mb-4"><ArrowLeft size={15} /> Back to Properties</Link>
@@ -170,6 +182,10 @@ export default async function BuildingPage({ params }: { params: { slug: string 
             {city && <span className="inline-flex items-center gap-1"><MapPin size={12} /> {city}</span>}
             {/* CLEAN-UP (Jon, 2026-11-20): "1 units"; and the count is the live units, with the retired ones named. */}
             <span>{live.length} {live.length === 1 ? 'unit' : 'units'}{units.length > live.length ? ` · ${units.length - live.length} inactive` : ''}</span>
+            <Link href={'/licenses?building=' + encodeURIComponent(buildingName)} title="This building's licenses: status, units, inspections, what is due"
+              className={'font-semibold hover:underline ' + (licTag.worst === 'expired' ? 'text-rose-700' : licTag.worst === 'expiring' ? 'text-amber-800' : 'text-brand-700')}>
+              {licTag.n ? `Licenses (${licTag.n}) · ${BADGE_LABEL[licTag.worst as Badge]}` : 'Licenses · none on file'} →
+            </Link>
           </p>
           {bChan.length ? (
             <div className="mt-3 flex flex-wrap items-center gap-2">

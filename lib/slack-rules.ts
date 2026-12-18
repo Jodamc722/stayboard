@@ -59,6 +59,8 @@ export type EventKey =
   | 'saver_inactivity'
   // Botanica checkouts (hotel / Airbnb) and stayover cleans, one morning post (Jon, 2026-12-16). Own switch: garden_botanica_slack.
   | 'botanica_turnover'
+  // Building license renewals (Jon, 2026-12-16, the Licenses page): a DM to the person responsible for the renewal.
+  | 'license_renewal'
 
 export const EVENT_LABELS: Record<EventKey, string> = {
   late_cleans: 'Cleans running behind',
@@ -91,6 +93,7 @@ export const EVENT_LABELS: Record<EventKey, string> = {
   ops_duty: 'Ops board — a duty due, then its backup and the approvals room when still open',
   hk_kpi: 'Housekeeping KPI — cleans running long, same-day turns at risk, team running high (DM)',
   botanica_turnover: 'Botanica — today\'s checkouts (hotel / Airbnb) and stayover cleans, one morning post',
+  license_renewal: 'Building license renewals — 60 days before expiry, then weekly while expired (DM to the responsible person)',
   saver_inactivity: 'Board inactivity — clocked in with no task activity for an hour, or a task running twice as long (DM to Jon + supervisor)',
 }
 
@@ -398,6 +401,9 @@ export const DEFAULT_RULES: SlackRules = {
     booking_audit: { enabled: true, approval: false, quietStart: 7 * 60, quietEnd: 20 * 60, cooldownMin: 0 },
     // Ships OFF and needs approval: no staff Slack from the Ops board until Jon says so (2026-12-10).
     ops_duty: { enabled: false, approval: true, quietStart: 7 * 60, quietEnd: 20 * 60, cooldownMin: 0 },
+    // LICENSE RENEWALS (Jon, 2026-12-16). Ships OFF and needs approval, and each license row has its own reminders_on
+    // (the rows seeded from the DBPR review start off). The group key carries the license, step and date: no cooldown.
+    license_renewal: { enabled: false, approval: true, quietStart: 8 * 60, quietEnd: 18 * 60, cooldownMin: 0 },
     // The real switch is app_settings hk_kpi_alerts.mode (ships 'off'; 'calibration' = Jon only). The group key carries
     // the market, day and half hour, and lib/hk-kpi keeps its own once-a-day log, so no cooldown here.
     hk_kpi: { enabled: true, approval: false, quietStart: 8 * 60 + 30, quietEnd: 17 * 60 + 30, cooldownMin: 0 },
