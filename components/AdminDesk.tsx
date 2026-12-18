@@ -5,10 +5,14 @@
 // live, last optimized, photo analysis; "think of the perfect dashboard for administrative staff";
 // "a review tab, filters by date and window, stats, top issue, directional feedback").
 //
-// Three tabs, one truth:
-//   Desk      Stopped selling (most bookings lost first) · by channel · Do now (every line a verb and
-//             a deep link, worst first) · all counts (each tile is a filter) · admin projects ·
-//             listings offline in Guesty
+// REVAMP (Jon, 2026-12-18: "cleaner … make more sense … easier to manage what's important and what's
+// not. Being off Airbnb is the most important, and our best, highest profitable buildings should be on
+// all OTAs, and all new buildings should be managed as well"). Five tabs: Desk, Listings, Channels,
+// Reviews, and Tools (Base rates, Copy audit, Guidebooks behind one picker; old ?tab= links still work).
+//   Desk      the three priorities, in his order: 1 off Airbnb · 2 top (High-income) buildings missing
+//             a channel · 3 new buildings still being set up. Then money leaks (no cleaning fee, the
+//             booking audit, other channels that stopped, Expedia promotions). Everything else — by
+//             channel, Do now, all counts, admin projects, offline in Guesty — under one button.
 //   Listings  one row per listing — channel chips, score, last optimized, photos, reviews, blocked —
 //             with search, market / building / quick-view buttons
 //   Copy audit  every listing's copy: over the channel limits, wrong facts, empty sections, Regenerate
@@ -29,7 +33,7 @@ import { LeanHead, Pill, Tag, LeanTabs, LeanSection, LeanList, LeanRow, LeanEmpt
 import { TILES, tileCounts, rowInTile, worklist, channelCounts, rowWeight, optimizeState, photoFlags, performance, coverVerdict, agoShort, RULES, channelLabel, type AdminRow, type TileKey, type WorkItem, type Severity } from '@/lib/admin-desk-shared'
 import { VERDICT_LABEL, type CellVerdict } from '@/lib/channel-types'
 import { tierRank } from '@/lib/signal'
-import { isMajorChannel, noCleaningFee } from '@/lib/admin-desk-shared'
+import { isMajorChannel, noCleaningFee, offAirbnbRows, topBuildingGaps, newBuildings } from '@/lib/admin-desk-shared'
 import { CopyAuditTab } from '@/components/CopyAuditTab'
 import { AdminBaseRates } from '@/components/AdminBaseRates'
 import type { XStudy } from '@/lib/expedia-watch-rules'
@@ -61,6 +65,7 @@ const ghost = 'inline-flex items-center gap-1 rounded-lg border border-line bg-w
 // ?problems= the Channels page reads.
 type TabKey = 'desk' | 'listings' | 'rates' | 'channels' | 'copy' | 'reviews' | 'guidebooks'
 const TAB_KEYS: TabKey[] = ['desk', 'listings', 'rates', 'channels', 'copy', 'reviews', 'guidebooks']
+const TOOL_TABS: TabKey[] = ['rates', 'copy', 'guidebooks']
 const tabOf = (v: string | null): TabKey => (TAB_KEYS as string[]).indexOf(String(v || '')) >= 0 ? (v as TabKey) : 'desk'
 const tileOf = (v: string | null): TileKey | null => v === 'all' || TILES.some(t => t.key === v) ? (v as TileKey) : null
 const here = (href: string) => href === '/channels' ? '/admin?tab=channels' : href.indexOf('/channels?') === 0 ? '/admin?tab=channels&' + href.slice('/channels?'.length) : href
@@ -115,6 +120,9 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
   }, [desk.data, blocked.data])
 
   const counts = useMemo(() => tileCounts(rows, today), [rows, today])
+  const [lastTool, setLastTool] = useState<TabKey>(() => TOOL_TABS.indexOf(tabOf(params.get('tab'))) >= 0 ? tabOf(params.get('tab')) : 'rates')
+  // The Desk tab's number is the three priorities: listings off Airbnb, top-building units missing a channel, new units not ready.
+  const deskN = desk.data ? counts.offAirbnb + counts.topGap + counts.newSetup : 0
   const work = useMemo(() => worklist(rows, today), [rows, today])
   const strip = useMemo(() => channelCounts(rows, (desk.data?.channels || []).filter(c => c.major || c.key === 'googleVacationRentals').map(c => c.key)), [rows, desk.data])
   const offline = useMemo(() => rows.filter(r => !r.active), [rows])
@@ -144,25 +152,35 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
             morning email's words. "Not connected", "never optimized" and "blocked" were here AND on the
             tiles below; they are standing work, so they stay on the tiles only. Nothing is printed
             before the rows arrive (it read "0 not for sale" in green while loading). */}
-        {desk.data && <Pill tone={counts.notForSale ? 'rose' : 'emerald'} title="Was selling on Airbnb, Booking.com, Vrbo or Expedia and stopped: page removed, suspended, failed or disconnected. Each one is lost bookings." onClick={() => openTile('notForSale')}>{counts.notForSale} stopped selling</Pill>}
+        {desk.data && <Pill tone={counts.offAirbnb ? 'rose' : 'emerald'} title={TILES.find(t => t.key === 'offAirbnb')!.hint} onClick={() => openTile('offAirbnb')}>{counts.offAirbnb} off Airbnb</Pill>}
         {/* NO CLEANING FEE (Jon, 2026-11-24: "that should be red urgent"). Only drawn when there is one. */}
         {desk.data && counts.noCleaningFee > 0 && <Pill tone="rose" title={TILES.find(t => t.key === 'noCleaningFee')!.hint} onClick={() => openTile('noCleaningFee')}>{counts.noCleaningFee} no cleaning fee</Pill>}
-        {desk.data && counts.replyOwed > 0 && <Pill tone="amber" title={TILES.find(t => t.key === 'replyOwed')!.hint} onClick={() => openTile('replyOwed')}>{counts.replyOwed} reply owed</Pill>}
         {canEdit && <IconBtn title={refreshing ? 'Rebuilding…' : 'Rebuild the desk now (otherwise every 5 minutes)'} onClick={refresh} disabled={refreshing}><RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} /></IconBtn>}
       </LeanHead>
 
-      <LeanTabs value={tab} onChange={setTab} tabs={[
-        { key: 'desk', label: 'Desk', n: work.filter(w => w.severity === 'high').length || null },
+      {/* FOUR TABS AND A TOOLS SHELF (Jon, 2026-12-18: "cleaner … make more sense"): the daily work is
+          Desk, Listings, Channels and Reviews. Base rates, Copy audit and Guidebooks are tools you open
+          on purpose, so they share one tab with a picker. Every old address (?tab=rates, ?tab=copy,
+          ?tab=guidebooks) still lands on the same view. */}
+      <LeanTabs value={TOOL_TABS.indexOf(tab) >= 0 ? 'tools' : tab} onChange={(k: string) => setTab(k === 'tools' ? lastTool : k as TabKey)} tabs={[
+        { key: 'desk', label: 'Desk', n: deskN || null },
         { key: 'listings', label: 'Listings', n: rows.length || null },
-        { key: 'rates', label: 'Base rates' },
         { key: 'channels', label: 'Channels' },
-        { key: 'copy', label: 'Copy audit' },
         { key: 'reviews', label: 'Reviews' },
-        { key: 'guidebooks', label: 'Guidebooks' },
+        { key: 'tools', label: 'Tools' },
       ]} />
+      {TOOL_TABS.indexOf(tab) >= 0 && (
+        <div className="mb-3 -mt-1">
+          <LeanPick size="sm" value={tab} onPick={(k: TabKey) => { setLastTool(k); setTab(k) }} options={[
+            { v: 'rates' as TabKey, label: 'Base rates', title: 'Base nightly rates by building and unit' },
+            { v: 'copy' as TabKey, label: 'Copy audit', title: 'Every listing\'s title and description against the channel limits and the facts' },
+            { v: 'guidebooks' as TabKey, label: 'Guidebooks', title: 'Approve guidebooks property by property' },
+          ]} />
+        </div>
+      )}
 
       {tab === 'desk' && (
-        <DeskTab work={work} rows={rows} counts={counts} strip={strip} offline={offline} projects={adminProjects} projectsLoading={projects.loading} loading={desk.loading && !desk.data} blockedState={blocked.error ? 'error' : blocked.data ? 'ok' : 'loading'} onTile={openTile} onChannels={() => setTab('channels')} channelCheckedAt={desk.data?.channelCheckedAt || null} onExemptFee={canEdit ? exemptFee : undefined} expedia={desk.data?.expedia?.study || null} fees={desk.data?.fees?.study || null} onLearn={canEdit ? learnAudit : undefined} />
+        <DeskTab today={today} work={work} rows={rows} counts={counts} strip={strip} offline={offline} projects={adminProjects} projectsLoading={projects.loading} loading={desk.loading && !desk.data} blockedState={blocked.error ? 'error' : blocked.data ? 'ok' : 'loading'} onTile={openTile} onChannels={() => setTab('channels')} channelCheckedAt={desk.data?.channelCheckedAt || null} onExemptFee={canEdit ? exemptFee : undefined} expedia={desk.data?.expedia?.study || null} fees={desk.data?.fees?.study || null} onLearn={canEdit ? learnAudit : undefined} />
       )}
       {tab === 'listings' && (
         <ListingsTab rows={rows} today={today} tile={tile} setTile={setTile} counts={counts} channels={(desk.data?.channels || []).filter(c => c.major || c.key === 'googleVacationRentals')} loading={desk.loading && !desk.data} />
@@ -183,8 +201,8 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
 // each one is lost bookings today; the ones that were booking there come first. Then the per-channel
 // picture (where "not connected" is the standing gap, in plain text), then the rest of the work, and
 // only then the twelve counts. The order used to be: counts, one long list, channels.
-function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading, loading, blockedState, onTile, onChannels, channelCheckedAt, onExemptFee, expedia, fees, onLearn }: {
-  work: WorkItem[]; rows: AdminRow[]; counts: Record<TileKey, number>; strip: ReturnType<typeof channelCounts>; offline: AdminRow[]
+function DeskTab({ today, work, rows, counts, strip, offline, projects, projectsLoading, loading, blockedState, onTile, onChannels, channelCheckedAt, onExemptFee, expedia, fees, onLearn }: {
+  today: string; work: WorkItem[]; rows: AdminRow[]; counts: Record<TileKey, number>; strip: ReturnType<typeof channelCounts>; offline: AdminRow[]
   projects: any[]; projectsLoading: boolean; loading: boolean; blockedState: 'ok' | 'loading' | 'error'; onTile: (k: TileKey) => void; onChannels: () => void; channelCheckedAt: string | null; onExemptFee?: (id: string, on?: boolean) => Promise<void>; expedia?: XStudy | null; fees?: FStudy | null; onLearn?: (body: { key: string; verdict?: Verdict | null; note?: string; fixed?: boolean }) => Promise<boolean>
 }) {
   // EXPEDIA (Jon, 2026-12-01): the buildings where Expedia bookings jumped, or carry a promotion, this week.
@@ -211,7 +229,10 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
       || String(b.cell?.lastBookingAt || '').localeCompare(String(a.cell?.lastBookingAt || ''))
       || a.w.building.localeCompare(b.w.building) || a.w.name.localeCompare(b.w.name, undefined, { numeric: true }))
   }, [work, rows])
-  const stoppedShown = allStopped ? stopped : stopped.slice(0, 30)
+  // Airbnb has its own section at the top (priority 1); this list is the other channels.
+  // High-income buildings' gaps are priority 2 above, so this is the rest of the book.
+  const stoppedOther = useMemo(() => stopped.filter(x => x.w.channel !== 'airbnb2' && x.tier !== 'high'), [stopped])
+  const stoppedShown = allStopped ? stoppedOther : stoppedOther.slice(0, 30)
   // The rest of the work. "Not connected" lines are not in it: a channel that was never set up is a
   // standing gap the Channels section counts, not forty amber lines ahead of a review reply.
   const rest = useMemo(() => work.filter(w => !isStopped(w) && !isChannelGap(w) && w.kind !== 'fee'), [work])
@@ -225,32 +246,25 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
   const top = useMemo(() => {
     const out: { key: string; tone: 'rose' | 'amber'; name: string; meta: string; n: string; go: { section?: string; tile?: TileKey } }[] = []
     const names = (xs: string[], max = 3) => xs.slice(0, max).join(', ') + (xs.length > max ? ' and ' + (xs.length - max) + ' more' : '')
-    const air = stopped.filter(x => x.w.channel === 'airbnb2'), other = stopped.filter(x => x.w.channel !== 'airbnb2')
-    const lost = (xs: typeof stopped) => xs.reduce((a, x) => a + (x.cell?.bookings90d || 0), 0)
-    if (air.length) out.push({ key: 'airbnb', tone: 'rose', name: 'Listings off Airbnb', meta: names(air.map(x => x.w.name)) + (lost(air) ? ' · Airbnb sent these ' + lost(air) + ' bookings in the last 90 days' : ''), n: String(air.length), go: { section: 'Stopped selling' } })
     if (noFee.length) out.push({ key: 'nofee', tone: 'rose', name: 'Listings with no cleaning fee', meta: names(noFee.map(x => x.w.name)) + ' · every booking made meanwhile loses the fee', n: String(noFee.length), go: { section: 'No cleaning fee' } })
     if (fees && fees.counts.fee) out.push({ key: 'fee', tone: 'rose', name: 'Cleaning fee undercharged on bookings', meta: names(fees.groups.filter(g => g.kind === 'fee').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')) + ' · last ' + FEE_DAYS + ' days', n: usd(Math.round(fees.short)) + ' short', go: { section: 'Booking audit' } })
     // What we net against what we push (Jon, 2026-12-02): first the channels whose markup does not cover their fee, then the bookings that fell well under even that.
     const under = fees ? fees.channels.filter(c => c.net != null && c.net < 0.995 && c.netGap > 0) : []
     if (under.length) out.push({ key: 'netchan', tone: 'rose', name: 'Channels netting under what we push', meta: under.map(c => c.channel + ' nets ' + (Math.round((c.net as number) * 1000) / 10) + '% (' + usd(Math.round(c.netGap)) + ' under in ' + FEE_DAYS + ' days)').join(' · '), n: usd(Math.round(under.reduce((a, c) => a + c.netGap, 0))) + ' under', go: { section: 'Booking audit' } })
     if (fees && fees.counts.net) out.push({ key: 'net', tone: 'rose', name: 'Bookings netting well under what we pushed', meta: names(fees.groups.filter(g => g.kind === 'net').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')), n: String(fees.counts.net), go: { section: 'Booking audit' } })
-    if (other.length) {
-      const by: Record<string, number> = {}
-      for (const x of other) { const c = channelLabel(x.w.channel || ''); by[c] = (by[c] || 0) + 1 }
-      out.push({ key: 'ota', tone: 'amber', name: 'Listings off other channels', meta: Object.entries(by).sort((a, b) => b[1] - a[1]).map(([c, n]) => c + ' ' + n).join(' · ') + (lost(other) ? ' · ' + lost(other) + ' bookings in the last 90 days' : ''), n: String(other.length), go: { section: 'Stopped selling' } })
-    }
     if (fees && fees.counts.tax) out.push({ key: 'tax', tone: 'rose', name: 'Bookings with no tax or low tax', meta: names(fees.groups.filter(g => g.kind === 'tax').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')), n: String(fees.counts.tax), go: { section: 'Booking audit' } })
     const expPromo = expLines.reduce((a, b) => a + (b.onPromo || 0), 0)
     const bigPromo = fees ? fees.counts.promo : 0
     if (expPromo || bigPromo) out.push({ key: 'promo', tone: 'amber', name: 'Promotions on bookings', meta: [expPromo ? expPromo + ' Expedia bookings this week on ' + names((expedia?.promos || []).filter(p => p.week > 0).map(p => p.name), 2) : '', bigPromo ? bigPromo + ' with 20% or more off' : '', fees && fees.promos.length ? 'in ' + FEE_DAYS + ' days: ' + fees.promos.slice(0, 3).map(promoText).join(', ') : ''].filter(Boolean).join(' · '), n: String(expPromo + bigPromo), go: { section: expPromo ? 'Expedia promotions' : 'Booking audit' } })
     if (fees && fees.counts.rate) out.push({ key: 'rate', tone: 'amber', name: 'Bookings at under half the usual rate', meta: names(fees.groups.filter(g => g.kind === 'rate').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')), n: String(fees.counts.rate), go: { section: 'Booking audit' } })
     if (fees && fees.counts.revfee) out.push({ key: 'revfee', tone: 'amber', name: 'Bookings with no Revenue Fee', meta: names(fees.groups.filter(g => g.kind === 'revfee').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')), n: String(fees.counts.revfee), go: { section: 'Booking audit' } })
-    // Added beside what he listed: the three other counts on this desk that cost bookings or reviews.
-    if (counts.replyOwed) out.push({ key: 'reply', tone: 'amber', name: 'Reviews waiting for a reply', meta: 'a reply is owed on these listings', n: String(counts.replyOwed), go: { tile: 'replyOwed' } })
-    if (counts.lowReviews) out.push({ key: 'low', tone: 'amber', name: 'Listings with recent low reviews', meta: 'a low review in the last 30 days', n: String(counts.lowReviews), go: { tile: 'lowReviews' } })
-    if (counts.blocked) out.push({ key: 'blocked', tone: 'amber', name: 'Listings with the calendar blocked', meta: 'not bookable on those nights on any channel', n: String(counts.blocked), go: { tile: 'blocked' } })
     return out
-  }, [stopped, noFee, fees, expLines, expedia, counts])
+  }, [noFee, fees, expLines, expedia])
+  const [more, setMore] = useState(false)
+  const offAir = useMemo(() => offAirbnbRows(rows), [rows])
+  const topGaps = useMemo(() => topBuildingGaps(rows), [rows])
+  const fresh = useMemo(() => newBuildings(rows, today), [rows, today])
+  const [allOffAir, setAllOffAir] = useState(false)
   const goTo = (go: { section?: string; tile?: TileKey }) => {
     if (go.tile) { onTile(go.tile); return }
     const h = Array.from(document.querySelectorAll('h2')).find(el => (el.textContent || '').trim().toLowerCase().startsWith(String(go.section).toLowerCase()))
@@ -258,8 +272,108 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
   }
   return (
     <div className="space-y-5">
-      {!loading && top.length > 0 && (
-        <LeanSection title="Top issues" n={top.length} tone="rose" right={<span className="text-[11px] text-muted">most costly first · click one to open it</span>}>
+      {/* THE THREE PRIORITIES (Jon, 2026-12-18: "being off Airbnb is the most important, and our best,
+          highest profitable buildings should be on all OTAs, and all new buildings should be managed as
+          well"). The desk opens on these three, in his order; each card jumps to its list below. The
+          rules are lib/admin-desk-shared offAirbnbRows / topBuildingGaps / newBuildings (tested). */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <PriorityCard n={1} label="Off Airbnb" value={loading ? null : offAir.length} tone={offAir.length ? 'rose' : 'ok'}
+          sub={offAir.length ? (offAir.reduce((a, r) => a + r.channels.airbnb2.bookings90d, 0) || 'no') + ' Airbnb bookings in the last 90 days on these' : 'every active listing is selling on Airbnb'}
+          onClick={() => goTo({ section: '1 · Off Airbnb' })} />
+        <PriorityCard n={2} label="Top buildings missing a channel" value={loading ? null : topGaps.reduce((a, b) => a + b.gaps.length, 0)} tone={topGaps.length ? 'amber' : 'ok'}
+          sub={topGaps.length ? topGaps.length + ' High-income building' + (topGaps.length === 1 ? '' : 's') + ' not on every OTA' : 'every High-income unit is on Airbnb, Booking.com, Vrbo and Expedia'}
+          onClick={() => goTo({ section: '2 · Top buildings' })} />
+        <PriorityCard n={3} label="New buildings to finish" value={loading ? null : fresh.reduce((a, b) => a + b.units.length - b.ready, 0)} tone={fresh.length ? 'amber' : 'ok'}
+          sub={fresh.length ? 'units in ' + fresh.length + ' building' + (fresh.length === 1 ? '' : 's') + ' added in the last ' + RULES.newListingDays + ' days, not ready yet' : 'every unit added in the last ' + RULES.newListingDays + ' days is set up'}
+          onClick={() => goTo({ section: '3 · New buildings' })} />
+      </div>
+
+      {/* 1 · OFF AIRBNB */}
+      <LeanSection title="1 · Off Airbnb" n={loading ? undefined : offAir.length} tone={offAir.length ? 'rose' : undefined}
+        right={offAir.length ? <span className="text-[11px] text-muted">most Airbnb bookings lost first</span> : undefined}>
+        {loading ? <LeanEmpty>Reading the portfolio…</LeanEmpty> : offAir.length === 0 ? <LeanEmpty>Every active listing is selling on Airbnb.</LeanEmpty> : (
+          <LeanList>
+            {(allOffAir ? offAir : offAir.slice(0, 20)).map(r => {
+              const c = r.channels.airbnb2
+              const url = c.url || (r.links || {}).airbnb2 || ''
+              return (
+                <LeanRow key={'air:' + r.id} tint="rose"
+                  lead={<Link href={'/admin?tab=channels&listing=' + encodeURIComponent(r.id) + '&problems=1'} className={btn} title="Open this listing on the Channels tab">Fix</Link>}
+                  name={r.name} meta={<>{r.building} · Airbnb {VERDICT_LABEL[c.verdict].toLowerCase()}{c.since ? ' since ' + shortDay(c.since) : ''}</>}
+                  tags={<>
+                    {r.tier === 'high' ? <Tag tone="emerald" title="High-income building: $150 a night or more over the last 12 months, or flagged">Top building</Tag> : null}
+                    <Tag tone={c.bookings90d ? 'rose' : 'slate'} title={'Bookings Airbnb sent this listing in the last 90 days' + (c.lastBookingAt ? ' · last one ' + String(c.lastBookingAt).slice(0, 10) : ' · none in 12 months')}>{c.bookings90d ? c.bookings90d + ' booked in 90d' : c.lastBookingAt ? 'last booked ' + shortDay(c.lastBookingAt) : 'never booked there'}</Tag>
+                  </>}
+                  actions={<>
+                    {url ? <IconBtn title="Open the Airbnb page" href={url}><ExternalLink size={14} /></IconBtn> : null}
+                    <IconBtn title="Open the unit page" href={'/listings/' + encodeURIComponent(r.id)}><Home size={14} /></IconBtn>
+                  </>} />
+              )
+            })}
+            {offAir.length > 20 && !allOffAir && <li className="px-4 py-2 text-center"><button onClick={() => setAllOffAir(true)} className="text-[12.5px] font-semibold text-muted hover:text-ink">Show all {offAir.length}</button></li>}
+          </LeanList>
+        )}
+      </LeanSection>
+
+      {/* 2 · TOP BUILDINGS ON EVERY CHANNEL */}
+      <LeanSection title="2 · Top buildings on every channel" n={loading ? undefined : topGaps.length}
+        right={<span className="text-[11px] text-muted">High-income buildings · units not selling on Booking.com, Vrbo or Expedia (or Airbnb never set up)</span>}>
+        {loading ? <LeanEmpty>Reading the portfolio…</LeanEmpty> : topGaps.length === 0 ? <LeanEmpty>Every High-income unit is on every channel.</LeanEmpty> : (
+          <LeanList>
+            {topGaps.map(b => (
+              <LeanRow key={'top:' + b.building} tint="amber"
+                lead={<Link href={'/admin?tab=channels&channel=' + encodeURIComponent(b.byChannel[0].channel) + '&problems=1'} className={btn} title={'Open ' + channelLabel(b.byChannel[0].channel) + ' on the Channels tab'}>List</Link>}
+                name={b.building} meta={<>{b.units} unit{b.units === 1 ? '' : 's'} · {b.gaps.length} channel{b.gaps.length === 1 ? '' : 's'} to add</>}
+                tags={<>{b.byChannel.map(x => <Tag key={x.channel} tone="amber" title={x.n + ' of ' + b.units + ' units are not selling on ' + channelLabel(x.channel)}>{channelLabel(x.channel)} {x.n}</Tag>)}</>}
+                actions={b.slug ? <IconBtn title="Open the building page" href={'/buildings/' + b.slug}><Home size={14} /></IconBtn> : undefined}>
+                <ul className="space-y-0.5 text-[12.5px]">
+                  {Array.from(new Set(b.gaps.map(g => g.listingId))).map(id => {
+                    const gs = b.gaps.filter(g => g.listingId === id)
+                    return (
+                      <li key={id} className="flex flex-wrap items-baseline gap-x-2">
+                        <Link href={'/admin?tab=channels&listing=' + encodeURIComponent(id)} className="font-semibold text-ink hover:underline">{gs[0].name}</Link>
+                        <span className="text-muted">{gs.map(g => channelLabel(g.channel) + (g.verdict === 'missing' ? ' (never set up)' : ' (' + VERDICT_LABEL[g.verdict].toLowerCase() + ')')).join(' · ')}</span>
+                      </li>
+                    )
+                  })}
+                </ul>
+                <p className="text-[11.5px] text-muted">Kept off a channel on purpose? Tick it off on the Channels tab and it leaves this list.</p>
+              </LeanRow>
+            ))}
+          </LeanList>
+        )}
+      </LeanSection>
+
+      {/* 3 · NEW BUILDINGS */}
+      <LeanSection title="3 · New buildings" n={loading ? undefined : fresh.length}
+        right={<span className="text-[11px] text-muted">units added in the last {RULES.newListingDays} days · every channel, cleaning fee, optimized, {RULES.minPhotos}+ captioned photos</span>}>
+        {loading ? <LeanEmpty>Reading the portfolio…</LeanEmpty> : fresh.length === 0 ? <LeanEmpty>Every unit added in the last {RULES.newListingDays} days is fully set up.</LeanEmpty> : (
+          <LeanList>
+            {fresh.map(b => (
+              <LeanRow key={'new:' + b.building} tint="amber"
+                name={b.building} meta={<>{b.newBuilding ? 'new building' : 'new units'} · since {shortDay(b.since)} · {b.ready}/{b.units.length} ready</>}
+                tags={<>
+                  <Tag tone={b.stepsDone / Math.max(1, b.stepsAll) >= 0.8 ? 'emerald' : 'amber'} title={b.stepsDone + ' of ' + b.stepsAll + ' setup steps done across its new units'}>{Math.round(100 * b.stepsDone / Math.max(1, b.stepsAll))}% set up</Tag>
+                  {(() => { const n: Record<string, number> = {}; for (const u of b.units) for (const m of u.missing) n[m.label] = (n[m.label] || 0) + 1; return Object.entries(n).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([k, v]) => <Tag key={k} title={v + ' unit' + (v === 1 ? '' : 's') + ' still need this'}>{k.replace(/^On /, '')} {v}</Tag>) })()}
+                </>}
+                actions={b.slug ? <IconBtn title="Open the building page" href={'/buildings/' + b.slug}><Home size={14} /></IconBtn> : undefined}>
+                <ul className="space-y-0.5 text-[12.5px]">
+                  {b.units.map(u => (
+                    <li key={u.row.id} className="flex flex-wrap items-baseline gap-x-2">
+                      <Link href={'/listings/' + encodeURIComponent(u.row.id)} className="font-semibold text-ink hover:underline">{u.row.name}</Link>
+                      {u.missing.length ? <span className="text-amber-800">needs {u.missing.map(m => m.label.replace(/^On /, '').replace(/^\d+\+ captioned photos$/, 'photos')).join(' · ')}</span> : <span className="text-emerald-700">ready</span>}
+                    </li>
+                  ))}
+                </ul>
+              </LeanRow>
+            ))}
+          </LeanList>
+        )}
+      </LeanSection>
+
+      {/* Only worth a summary when there is more than one kind of leak; one kind is the section below. */}
+      {!loading && top.length > 1 && (
+        <LeanSection title="Money leaks" n={top.length} tone="rose" right={<span className="text-[11px] text-muted">most costly first · click one to open it</span>}>
           <LeanList>
             {top.map((t, i) => (
               <LeanRow key={'top:' + t.key} tint={t.tone}
@@ -298,10 +412,11 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
         </LeanSection>
       )}
 
-      {/* STOPPED SELLING */}
-      <LeanSection title="Stopped selling" n={loading ? undefined : counts.notForSale} tone={stopped.length ? 'rose' : undefined}
-        right={stopped.length ? <span className="text-[11px] text-muted">{stopped.length !== counts.notForSale ? stopped.length + ' channel connections on ' + counts.notForSale + ' listings · ' : ''}most bookings lost first</span> : undefined}>
-        {loading ? <LeanEmpty>Reading the portfolio…</LeanEmpty> : stopped.length === 0 ? <LeanEmpty>Nothing that was selling has stopped.</LeanEmpty> : (
+      {/* STOPPED ON OTHER CHANNELS — Booking.com, Vrbo, Expedia (Airbnb is priority 1 above). */}
+      {!loading && stoppedOther.length > 0 && (
+      <LeanSection title="Stopped on Booking.com, Vrbo, Expedia" n={stoppedOther.length} tone="rose"
+        right={<span className="text-[11px] text-muted">other buildings · most bookings lost first</span>}>
+        {(
           <LeanList>
             {stoppedShown.map(({ w, cell, url, tier }) => (
               <LeanRow key={w.listingId + ':' + (w.channel || '')}
@@ -315,10 +430,11 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
                 <p className="text-[12.5px] text-ink/85">{w.why}</p>
               </LeanRow>
             ))}
-            {stopped.length > stoppedShown.length && <li className="px-4 py-2 text-center"><button onClick={() => setAllStopped(true)} className="text-[12.5px] font-semibold text-muted hover:text-ink">Show all {stopped.length}</button></li>}
+            {stoppedOther.length > stoppedShown.length && <li className="px-4 py-2 text-center"><button onClick={() => setAllStopped(true)} className="text-[12.5px] font-semibold text-muted hover:text-ink">Show all {stoppedOther.length}</button></li>}
           </LeanList>
         )}
       </LeanSection>
+      )}
 
       {/* THE BOOKING AUDIT (Jon, 2026-12-02: "an auditor that checks this daily and looks for issues,
           flags them … promotions, low rates, missing fees, taxes"). Each booking made in the last 30
@@ -410,6 +526,15 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
         </LeanSection>
       )}
 
+      {/* EVERYTHING ELSE (Jon, 2026-12-18: "easier to manage what's important and what's not"): the
+          standing work — reviews, optimizing, photos, the per-channel picture, the counts, projects and
+          offline listings — folded under one button, so the page above is only what costs money. */}
+      <button onClick={() => setMore(m => !m)} className="w-full rounded-2xl border border-line bg-white px-4 py-2.5 text-left text-[13px] font-semibold text-ink hover:border-ink/30 flex items-center gap-2">
+        {more ? 'Hide' : 'Show'} everything else
+        <span className="text-[12px] font-medium text-muted">{loading ? '' : [nSev('high') ? nSev('high') + ' to do now' : '', rest.length + ' smaller jobs (reviews, optimizing, photos)', 'channels, counts, projects, offline'].filter(Boolean).join(' · ')}</span>
+        <span className="ml-auto text-muted">{more ? '▲' : '▼'}</span>
+      </button>
+      {more && <>
       {/* BY CHANNEL — "not connected" is the standing gap: counted here, in plain text. */}
       <LeanSection title="By channel" right={<button onClick={onChannels} className="text-[11.5px] font-semibold text-muted hover:text-ink">Open Channels →</button>}>
         <LeanList>
@@ -508,7 +633,23 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
           </LeanList>
         )}
       </LeanSection>
+      </>}
     </div>
+  )
+}
+
+/** One of the three priorities at the head of the desk: its number, what it counts, one line of why. */
+function PriorityCard({ n, label, value, sub, tone, onClick }: { n: number; label: string; value: number | null; sub: string; tone: 'rose' | 'amber' | 'ok'; onClick: () => void }) {
+  const ring = value == null ? 'border-line' : tone === 'rose' ? 'border-rose-300 bg-rose-50/50' : tone === 'amber' ? 'border-amber-300 bg-amber-50/40' : 'border-emerald-200 bg-emerald-50/30'
+  const num = value == null ? 'text-muted/60' : tone === 'rose' ? 'text-rose-700' : tone === 'amber' ? 'text-amber-800' : 'text-emerald-700'
+  return (
+    <button onClick={onClick} className={'text-left rounded-2xl border bg-white px-3.5 py-3 hover:border-ink/40 transition ' + ring}>
+      <span className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-muted">
+        <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-ink text-white text-[10px]">{n}</span>{label}
+      </span>
+      <span className={'block mt-1.5 text-[28px] leading-none font-bold tabular-nums ' + num}>{value == null ? '…' : value}</span>
+      <span className="block mt-1 text-[11.5px] text-muted">{sub}</span>
+    </button>
   )
 }
 

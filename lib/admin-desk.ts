@@ -36,6 +36,8 @@ import { getTiers, tierOfListing } from './property-tier'
 export const ADMIN_DESK_CACHE_TAG = 'admin-desk'
 /** app_settings: { [listingId]: { by, at } } — listings with no cleaning fee on purpose. */
 export const FEE_EXEMPT_KEY = 'cleaning_fee_exempt'
+/** app_settings: { [listingId]: { [channelKey]: { by, at } } } — channels a listing is kept off on purpose (written by the Channels tab). */
+export const CHANNEL_OFF_KEY = 'channel_off_on_purpose'
 
 const str = (v: any) => (v == null ? '' : String(v)).trim()
 const ymd = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
@@ -76,7 +78,7 @@ async function assemble(): Promise<AdminDesk> {
   const listings: any[] = []
   for (let from = 0; from < 5000; from += 1000) {
     const { data, error } = await sb.from('guesty_listings')
-      .select('id, title, nickname, building, unit, status, address_city, amenities, pictures, last_optimized, photo_score, lastOpt:raw->>_lastOptimized, pics:raw->pictures, pidx:raw->_photoIndex, rawPub:raw->publicDescription, rawPubs:raw->publicDescriptions, rawTerms:raw->terms, rawPrices:raw->prices, rawFinFee:raw->financials->cleaningFee, rawListed:raw->>isListed, rawInts:raw->integrations, rawIb:raw->instantBookable, rawIb2:raw->instantBook, rawCi:raw->>defaultCheckInTime, rawCi2:raw->>checkInTime, rawCo:raw->>defaultCheckOutTime, rawCo2:raw->>checkOutTime, rawPs:raw->_photoScore, rawCp:raw->>cancellationPolicy, rawAirbnb:raw->airbnb, rawBcom:raw->bookingcom, rawTitle:raw->>title, rawMinN:raw->defaultListingMinNights, rawAmen:raw->amenities')
+      .select('id, title, nickname, building, unit, status, address_city, amenities, pictures, last_optimized, photo_score, lastOpt:raw->>_lastOptimized, pics:raw->pictures, pidx:raw->_photoIndex, rawPub:raw->publicDescription, rawPubs:raw->publicDescriptions, rawTerms:raw->terms, rawPrices:raw->prices, rawFinFee:raw->financials->cleaningFee, rawListed:raw->>isListed, rawInts:raw->integrations, rawIb:raw->instantBookable, rawIb2:raw->instantBook, rawCi:raw->>defaultCheckInTime, rawCi2:raw->>checkInTime, rawCo:raw->>defaultCheckOutTime, rawCo2:raw->>checkOutTime, rawPs:raw->_photoScore, rawCp:raw->>cancellationPolicy, rawAirbnb:raw->airbnb, rawBcom:raw->bookingcom, rawTitle:raw->>title, rawMinN:raw->defaultListingMinNights, rawAmen:raw->amenities, rawCreated:raw->>createdAt')
       .order('id').range(from, from + 999)
     if (error) throw new Error('guesty_listings: ' + error.message)
     listings.push(...(data || []))
@@ -214,6 +216,8 @@ async function assemble(): Promise<AdminDesk> {
 
   // Listings a person marked "no cleaning fee on purpose" (the Not needed button on the desk).
   const feeExempt = await getSettingFresh<Record<string, any>>(FEE_EXEMPT_KEY, {}).catch(() => ({} as Record<string, any>)) || {}
+  // Channels a person keeps a listing off ON PURPOSE (the Channels tab's tick boxes): { [listingId]: { [channelKey]: { by, at } } }.
+  const offMap = await getSettingFresh<Record<string, Record<string, any>>>(CHANNEL_OFF_KEY, {}).catch(() => ({} as Record<string, Record<string, any>>)) || {}
 
   const rows: AdminRow[] = listings.map((l: any) => {
     const id = str(l.id)
@@ -244,6 +248,8 @@ async function assemble(): Promise<AdminDesk> {
       score,
       cleaningFee: cleaningFeeOf(l.rawPrices, l.rawFinFee),
       ...(feeExempt[id] ? { feeExempt: true } : {}),
+      createdAt: str(l.rawCreated) || null,
+      offOnPurpose: offMap[id] && typeof offMap[id] === 'object' ? Object.keys(offMap[id]).filter(k => offMap[id][k]) : [],
       listed: str(l.rawListed) !== 'false',
       buildingSlug: buildingSlug(building),
       lastOptimized: lastOptimizedOf(slim).at,

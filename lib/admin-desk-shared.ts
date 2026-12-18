@@ -46,6 +46,9 @@ export const RULES = {
    *  distribution decision, not one to-do per listing: Do now carries ONE line for the channel. */
   channelRolloutShare: 0.25,
   channelRolloutMin: 10,
+  /** NEW (Jon, 2026-12-18: "all new buildings should be managed as well"): a listing created in
+   *  Guesty this many days ago or less is new, and stays on the desk's setup list until it is ready. */
+  newListingDays: 90,
 } as const
 
 export type Severity = 'high' | 'medium' | 'low'
@@ -93,6 +96,11 @@ export type AdminRow = {
   buildingSlug?: string
   /** Filled in by the page from /api/blocked-units; null until then or when the unit is open. */
   blocked?: { nights: number; reason: string; openEnded: boolean; from: string; linked: boolean } | null
+  /** When the listing was created in Guesty (raw.createdAt); null when Guesty does not say. */
+  createdAt?: string | null
+  /** Major channels this listing is kept off ON PURPOSE (app setting channel_off_on_purpose, set on the
+   *  Channels tab). Never a gap, never "off Airbnb", never a setup step. */
+  offOnPurpose?: string[]
 }
 
 export type WorkKind = 'channel' | 'fee' | 'reply' | 'refresh' | 'optimize' | 'photos' | 'blocked'
@@ -254,8 +262,11 @@ export function refreshSteps(r: AdminRow, today: string): string[] {
 }
 
 // ── The tiles. Each key is a rule; rowInTile() is the ONLY test, used both to count and to filter. ─
-export type TileKey = 'all' | 'liveAll' | 'notForSale' | 'noCleaningFee' | 'notConnected' | 'offline' | 'replyOwed' | 'lowReviews' | 'refresh' | 'neverOptimized' | 'staleOptimized' | 'captions' | 'unanalyzed' | 'blocked'
+export type TileKey = 'all' | 'offAirbnb' | 'topGap' | 'newSetup' | 'liveAll' | 'notForSale' | 'noCleaningFee' | 'notConnected' | 'offline' | 'replyOwed' | 'lowReviews' | 'refresh' | 'neverOptimized' | 'staleOptimized' | 'captions' | 'unanalyzed' | 'blocked'
 export const TILES: { key: TileKey; label: string; hint: string }[] = [
+  { key: 'offAirbnb', label: 'Off Airbnb', hint: 'Active in Guesty and Airbnb is not selling it (page removed, suspended, failed or disconnected), not kept off on purpose — priority 1' },
+  { key: 'topGap', label: 'Top building gap', hint: 'A High-income building\'s unit that is not selling on Airbnb, Booking.com, Vrbo or Expedia (off on purpose excluded) — priority 2' },
+  { key: 'newSetup', label: 'New, still setting up', hint: `Created in Guesty in the last ${RULES.newListingDays} days and not ready yet: a channel, the cleaning fee, the optimizer or the photos — priority 3` },
   { key: 'liveAll', label: 'Live everywhere', hint: 'Active in Guesty and live (or simply quiet) on every major channel: Airbnb, Booking.com, Vrbo, Expedia' },
   { key: 'notForSale', label: 'Not for sale', hint: 'Active in Guesty but suspended, failed or disconnected on a major channel — the listing exists there and is not selling' },
   { key: 'noCleaningFee', label: 'No cleaning fee', hint: 'Active in Guesty with no cleaning fee: guests are charged nothing for the clean on every booking made while it is empty' },
@@ -273,10 +284,13 @@ export const TILES: { key: TileKey; label: string; hint: string }[] = [
 export function rowInTile(r: AdminRow, tile: TileKey, today: string): boolean {
   switch (tile) {
     case 'all': return true
-    case 'liveAll': return r.active && !MAJORS.some(k => r.channels[k] && PROBLEM.indexOf(r.channels[k].verdict) >= 0)
-    case 'notForSale': return r.active && MAJORS.some(k => r.channels[k] && NOT_FOR_SALE.indexOf(r.channels[k].verdict) >= 0)
+    case 'offAirbnb': return airbnbOffline(r) && !offOnPurpose(r, 'airbnb2')
+    case 'topGap': return r.active && r.tier === 'high' && !isTestListing(r.name) && MAJORS.some(k => !sells(r.channels[k]) && !offOnPurpose(r, k) && !(k === 'airbnb2' && airbnbOffline(r)))
+    case 'newSetup': return isNewListing(r, today) && setupSteps(r, today).some(x => !x.done)
+    case 'liveAll': return r.active && !MAJORS.some(k => r.channels[k] && PROBLEM.indexOf(r.channels[k].verdict) >= 0 && !offOnPurpose(r, k))
+    case 'notForSale': return r.active && MAJORS.some(k => r.channels[k] && NOT_FOR_SALE.indexOf(r.channels[k].verdict) >= 0 && !offOnPurpose(r, k))
     case 'noCleaningFee': return noCleaningFee(r)
-    case 'notConnected': return r.active && MAJORS.some(k => r.channels[k] && r.channels[k].verdict === 'missing')
+    case 'notConnected': return r.active && MAJORS.some(k => r.channels[k] && r.channels[k].verdict === 'missing' && !offOnPurpose(r, k))
     case 'offline': return !r.active
     case 'replyOwed': return r.active && r.reviews.owed > 0
     case 'lowReviews': return r.active && r.reviews.low30 > 0
@@ -291,7 +305,7 @@ export function rowInTile(r: AdminRow, tile: TileKey, today: string): boolean {
 }
 export function tileCounts(rows: AdminRow[], today: string): Record<TileKey, number> {
   const out = {} as Record<TileKey, number>
-  const keys: TileKey[] = ['all', 'liveAll', 'notForSale', 'noCleaningFee', 'notConnected', 'offline', 'replyOwed', 'lowReviews', 'refresh', 'neverOptimized', 'staleOptimized', 'captions', 'unanalyzed', 'blocked']
+  const keys: TileKey[] = ['all', 'offAirbnb', 'topGap', 'newSetup', 'liveAll', 'notForSale', 'noCleaningFee', 'notConnected', 'offline', 'replyOwed', 'lowReviews', 'refresh', 'neverOptimized', 'staleOptimized', 'captions', 'unanalyzed', 'blocked']
   for (const k of keys) out[k] = rows.filter(r => rowInTile(r, k, today)).length
   return out
 }
@@ -327,7 +341,7 @@ export function worklist(rows: AdminRow[], today: string): WorkItem[] {
   // decision for the portfolio, not 130 lines that bury the seven listings that stopped selling.
   const activeN = rows.filter(r => r.active).length
   const missingBy: Record<string, number> = {}
-  for (const r of rows) { if (!r.active) continue; for (const k of MAJORS) if (r.channels[k] && r.channels[k].verdict === 'missing') missingBy[k] = (missingBy[k] || 0) + 1 }
+  for (const r of rows) { if (!r.active) continue; for (const k of MAJORS) if (r.channels[k] && r.channels[k].verdict === 'missing' && !offOnPurpose(r, k)) missingBy[k] = (missingBy[k] || 0) + 1 }
   const rollout = new Set(MAJORS.filter(k => (missingBy[k] || 0) >= RULES.channelRolloutMin && (missingBy[k] || 0) / Math.max(1, activeN) >= RULES.channelRolloutShare))
   for (const k of Array.from(rollout)) {
     out.push({
@@ -342,6 +356,7 @@ export function worklist(rows: AdminRow[], today: string): WorkItem[] {
     const base = { listingId: r.id, name: r.name, building: r.building, market: r.market }
     for (const k of MAJORS) {
       const c = r.channels[k]; if (!c || PROBLEM.indexOf(c.verdict) < 0) continue
+      if (offOnPurpose(r, k)) continue
       if (c.verdict === 'missing' && rollout.has(k)) continue
       const sinceTxt = c.since ? ' · since ' + String(c.since).slice(0, 10) : ''
       const detail = c.verdict === 'delisted' ? 'Guesty says connected, but the ' + channelLabel(k) + ' page for this listing is gone. Check it in the ' + channelLabel(k) + ' host account'
@@ -426,6 +441,102 @@ export function worklist(rows: AdminRow[], today: string): WorkItem[] {
 }
 
 /** How much a row needs a person — the board's default sort. */
+// ── THE THREE PRIORITIES (Jon, 2026-12-18) ─────────────────────────────────────────────────────────
+// "Being off Airbnb is the most important, and our best, highest profitable buildings should be on all
+// OTAs, and all new buildings should be managed as well." The desk opens on exactly these three, in
+// this order; everything else on the page is second.
+export const offOnPurpose = (r: Pick<AdminRow, 'offOnPurpose'>, k: string) => (r.offOnPurpose || []).indexOf(k) >= 0
+/** Whether a major channel is selling this listing: live, or connected and simply quiet. */
+const sells = (c: ChannelCellLite | undefined) => !!c && (c.verdict === 'live' || c.verdict === 'stale')
+
+/** 1 · OFF AIRBNB: active, Airbnb stopped selling it, not kept off on purpose. Most bookings lost first, then High buildings. */
+export function offAirbnbRows(rows: AdminRow[]): AdminRow[] {
+  return rows.filter(r => airbnbOffline(r) && !offOnPurpose(r, 'airbnb2'))
+    .sort((a, b) => (b.channels.airbnb2.bookings90d - a.channels.airbnb2.bookings90d)
+      || (a.tier === 'high' ? 0 : 1) - (b.tier === 'high' ? 0 : 1)
+      || String(b.channels.airbnb2.lastBookingAt || '').localeCompare(String(a.channels.airbnb2.lastBookingAt || ''))
+      || a.building.localeCompare(b.building) || a.name.localeCompare(b.name, undefined, { numeric: true }))
+}
+
+export type ChannelGap = { listingId: string; name: string; channel: string; verdict: CellVerdict }
+export type TopBuilding = { building: string; slug?: string; units: number; gaps: ChannelGap[]; byChannel: { channel: string; n: number }[] }
+/**
+ * 2 · TOP BUILDINGS ON EVERY CHANNEL: each High-income building's active units that are not selling on
+ * Airbnb, Booking.com, Vrbo or Expedia (never connected, or connected and broken), skipping what is off
+ * on purpose. An Airbnb outage is already priority 1, so it is not counted again here. Most gaps first.
+ */
+export function topBuildingGaps(rows: AdminRow[]): TopBuilding[] {
+  const by = new Map<string, TopBuilding>()
+  for (const r of rows) {
+    if (!r.active || r.tier !== 'high' || isTestListing(r.name)) continue
+    const b = by.get(r.building) || { building: r.building, slug: r.buildingSlug, units: 0, gaps: [], byChannel: [] }
+    b.units++
+    for (const k of MAJORS) {
+      const c = r.channels[k]
+      if (sells(c) || offOnPurpose(r, k)) continue
+      if (k === 'airbnb2' && airbnbOffline(r)) continue
+      b.gaps.push({ listingId: r.id, name: r.name, channel: k, verdict: c ? c.verdict : 'missing' })
+    }
+    by.set(r.building, b)
+  }
+  const out = Array.from(by.values()).filter(b => b.gaps.length > 0)
+  for (const b of out) {
+    const n: Record<string, number> = {}
+    for (const g of b.gaps) n[g.channel] = (n[g.channel] || 0) + 1
+    b.byChannel = MAJORS.filter(k => n[k]).map(k => ({ channel: k, n: n[k] }))
+  }
+  return out.sort((a, b) => b.gaps.length - a.gaps.length || a.building.localeCompare(b.building))
+}
+
+export type SetupStep = { key: string; label: string; done: boolean }
+/** What a new listing needs before it is ready: every major channel selling (unless off on purpose), a cleaning fee, an optimizer pass, 15+ captioned photos. */
+export function setupSteps(r: AdminRow, today: string): SetupStep[] {
+  const out: SetupStep[] = []
+  for (const k of MAJORS) if (!offOnPurpose(r, k)) out.push({ key: k, label: 'On ' + channelLabel(k), done: sells(r.channels[k]) })
+  out.push({ key: 'fee', label: 'Cleaning fee', done: !noCleaningFee(r) })
+  out.push({ key: 'optimized', label: 'Optimized', done: optimizeState(r, today) !== 'never' })
+  const pf = photoFlags(r.photos, today)
+  out.push({ key: 'photos', label: RULES.minPhotos + '+ captioned photos', done: r.photos.count >= RULES.minPhotos && pf.indexOf('captions') < 0 })
+  return out
+}
+export function isNewListing(r: Pick<AdminRow, 'active' | 'name' | 'createdAt'>, today: string): boolean {
+  if (!r.active || isTestListing(r.name)) return false
+  const d = daysSince(r.createdAt, today)
+  return d != null && d >= 0 && d <= RULES.newListingDays
+}
+export type NewUnit = { row: AdminRow; steps: SetupStep[]; missing: SetupStep[] }
+export type NewBuilding = { building: string; slug?: string; newBuilding: boolean; since: string; units: NewUnit[]; ready: number; stepsDone: number; stepsAll: number }
+/**
+ * 3 · NEW BUILDINGS: listings created in the last 90 days, grouped by building, each with what it still
+ * needs. `newBuilding` is true when every active unit in the building is new (a building we just took
+ * on, not one more unit in a building we run). Most still to do first; a building drops off once every
+ * unit is ready.
+ */
+export function newBuildings(rows: AdminRow[], today: string): NewBuilding[] {
+  const activeBy: Record<string, number> = {}
+  for (const r of rows) if (r.active && !isTestListing(r.name)) activeBy[r.building] = (activeBy[r.building] || 0) + 1
+  const by = new Map<string, NewBuilding>()
+  for (const r of rows) {
+    if (!isNewListing(r, today)) continue
+    const steps = setupSteps(r, today)
+    const b = by.get(r.building) || { building: r.building, slug: r.buildingSlug, newBuilding: false, since: String(r.createdAt || '').slice(0, 10), units: [], ready: 0, stepsDone: 0, stepsAll: 0 }
+    const missing = steps.filter(s => !s.done)
+    b.units.push({ row: r, steps, missing })
+    if (!missing.length) b.ready++
+    b.stepsDone += steps.length - missing.length
+    b.stepsAll += steps.length
+    const day = String(r.createdAt || '').slice(0, 10)
+    if (day && (!b.since || day < b.since)) b.since = day
+    by.set(r.building, b)
+  }
+  const out = Array.from(by.values()).filter(b => b.ready < b.units.length)
+  for (const b of out) {
+    b.newBuilding = b.units.length >= (activeBy[b.building] || 0)
+    b.units.sort((x, y) => y.missing.length - x.missing.length || x.row.name.localeCompare(y.row.name, undefined, { numeric: true }))
+  }
+  return out.sort((a, b) => (b.stepsAll - b.stepsDone) - (a.stepsAll - a.stepsDone) || b.since.localeCompare(a.since) || a.building.localeCompare(b.building))
+}
+
 export function rowWeight(r: AdminRow, today: string): number {
   let w = 0
   if (!r.active) return -1
