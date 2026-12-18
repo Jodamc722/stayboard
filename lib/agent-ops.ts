@@ -11,6 +11,7 @@
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
 //   onboard_record_create → one owner-onboarding record for units already in Guesty (dry: checks only); invite to DRAFTS only
 //   bz_task_close → finish stale duplicate Breezeway tasks (still open, later task done), comment first; never delete
+//   bz_task_comment → one plain-text comment on one Breezeway task (links only to Google Docs / Drive)
 //   bz_task_delete → delete them instead, same guard, only on Jon's per-row yes (Jon 12-15); what was deleted is logged
 //   guesty_block_nights → Guesty calendar PUT status unavailable over from..to (block only; refused if any night is booked)
 //   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, calendarBlocked (default BLOCKED via /availability-settings), onboarding-tagged only;
@@ -493,6 +494,20 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     }
     await logAdmin({ email: String(row.approved_by || ''), area: 'owner-onboarding', action: 'agent-op-create', target: r.code, detail: { units: units.length, stepsDone: a.stepsDone, draftId, via: by } }).catch(() => {})
     return { status: 'done', result: { code: r.code, units, draftId, ...(draftId ? { draftNote: r.auth?.pass ? 'the draft carries a one-time link that stops working 7 days from now' : 'the draft carries the owner\'s setup link: it works until they set a password; the draft sits in Gmail drafts until a person sends it' } : {}), ...(draftError ? { draftError } : {}) } }
+  }
+  if (a.op === 'bz_task_comment') {
+    // One plain-text comment on one Breezeway task (rules: bzCommentRefusal). The task is read live first; the comment
+    // goes once (skipped when the same text is already on the task), and the admin log keeps task id and length only.
+    const { retrieveBreezewayTask, createBreezewayComment, listBreezewayComments } = await import('@/lib/breezeway')
+    const t = await retrieveBreezewayTask(a.taskId)
+    if (!t.ok) return { status: 'failed', result: { error: 'Breezeway task not found or not readable (HTTP ' + t.status + ')' } }
+    const text = a.body
+    if (row.dry) return { status: 'done', result: { dry: true, taskId: a.taskId, chars: text.length } }
+    const prior = await listBreezewayComments(a.taskId).catch(() => ({ ok: false, comments: [] as { body: string }[] }))
+    if (prior.comments.some(c => String(c.body || '').trim() === text)) return { status: 'done', result: { taskId: a.taskId, already: true } }
+    const r = await createBreezewayComment(a.taskId, text)
+    await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: 'agent-op-comment', target: String(a.taskId), detail: { via: by, chars: text.length, ok: r.ok } }).catch(() => {})
+    return r.ok && r.status >= 200 && r.status < 300 ? { status: 'done', result: { taskId: a.taskId, commented: true } } : { status: 'failed', result: { error: ('HTTP ' + r.status).slice(0, 40) } }
   }
   if (a.op === 'bz_task_close') {
     // Close stale duplicates (Jon via Gus 12-14): finished, never deleted. Each one is re-read live first and skipped
