@@ -79,6 +79,12 @@ export function toAssign(tasks: CcTask[], extra: TodayExtra): CcTask[] {
  * Running late: a turn (guest arrives today) that is not started by noon, not started within 3 h of check-in, or in
  * progress longer than its KPI minutes.
  */
+/** "25 min over KPI", "1 h 5 min over KPI"; past 2 h the start stamp is likely wrong (Mia 12-18). */
+export function overWord(min: number): string {
+  if (min > 120) return '2 h+ over, check time'
+  if (min >= 60) return `${Math.floor(min / 60)} h${min % 60 ? ' ' + (min % 60) + ' min' : ''} over KPI`
+  return `${min} min over KPI`
+}
 export function runningLate(tasks: CcTask[], extra: TodayExtra, nowMin: number, nowMs: number): LateRow[] {
   const out: LateRow[] = []
   for (const t of tasks) {
@@ -88,7 +94,7 @@ export function runningLate(tasks: CcTask[], extra: TodayExtra, nowMin: number, 
     const ci = minsOf(arr)
     let why = ''
     if (!t.started && (nowMin >= 12 * 60 || nowMin >= ci - 180)) why = `Not started · guest at ${clock(ci)}`
-    else if (t.started && t.startedAt && t.kpiMin) { const ran = Math.round((nowMs - Date.parse(t.startedAt)) / 60000); if (ran > t.kpiMin) why = `${ran - t.kpiMin} min over KPI · guest at ${clock(ci)}` }
+    else if (t.started && t.startedAt && t.kpiMin) { const ran = Math.round((nowMs - Date.parse(t.startedAt)) / 60000); if (ran > t.kpiMin) why = `${overWord(ran - t.kpiMin)} · guest at ${clock(ci)}` }
     if (why) out.push({ id: t.id, unit: unitLabel(t), why, who: whoOf(t) || 'No one', task: t })
   }
   return out
@@ -156,13 +162,27 @@ export function workByBuilding(tasks: CcTask[], extra: TodayExtra, nowMin: numbe
 }
 /** RETHINK (Jon 12-18 20:42Z "too long"): the "Needs you" box = running late, or open with no one on it. Turns
  *  (a guest arriving) first by arrival, then the rest. Each says why in a few words: "No one · by 4 PM". */
-export type NeedRow = { id: string; unit: string; why: string; row: WorkRow }
-export function needsYou(groups: WorkGroup[]): NeedRow[] {
+export type NeedRow = { id: string; unit: string; why: string; row: WorkRow | null; mins: number; late: boolean }
+/** Mia 12-18: also a same-day job held only by people who are off shift ("Jorge is off shift"), and an open field
+ *  issue on a unit with a guest arriving today ("Open issue · guest 4 PM"). */
+export function needsYou(groups: WorkGroup[], opts: { onShift?: Record<string, unknown> | null; issues?: TodayExtra['issues']; arrivals?: Record<string, string> } = {}): NeedRow[] {
   const out: NeedRow[] = []
+  const shift = opts.onShift || null
   for (const g of groups) for (const r of g.rows) {
     if (r.state === 'done') continue
-    if (r.late) out.push({ id: r.id, unit: r.unit, why: r.late, row: r })
-    else if (!r.who) out.push({ id: r.id, unit: r.unit, why: 'No one' + (r.when ? ' · by ' + r.when : ''), row: r })
+    const base = { id: r.id, unit: r.unit, row: r, mins: r.mins }
+    if (r.late) out.push({ ...base, why: r.late, late: true })
+    else if (!r.who) out.push({ ...base, why: 'No one' + (r.when ? ' · by ' + r.when : ''), late: false })
+    else if (shift && r.task.assignees.length && r.task.assignees.every(p => !shift[p])) out.push({ ...base, why: r.task.assignees.map(p => p.split(/\s+/)[0]).join(' + ') + (r.task.assignees.length > 1 ? ' are' : ' is') + ' off shift', late: false })
   }
-  return out.sort((a, b) => Number(!!b.row.late) - Number(!!a.row.late) || Number(!!b.row.when) - Number(!!a.row.when) || a.row.mins - b.row.mins || a.unit.localeCompare(b.unit))
+  for (const i of opts.issues || []) {
+    const at = i.listingId && opts.arrivals ? opts.arrivals[i.listingId] : undefined
+    if (at == null) continue
+    const m = minsOf(at)
+    // One row per unit (Mia 12-18): an issue on a unit already listed joins that row's reason.
+    const same = out.find(n => n.row?.task.listingId === i.listingId)
+    if (same) { if (!/open issue/.test(same.why)) same.why += ' · open issue'; continue }
+    out.push({ id: 'issue-' + i.id, unit: i.unit, why: 'Open issue · guest ' + clock(m), row: null, mins: m, late: false })
+  }
+  return out.sort((a, b) => Number(b.late) - Number(a.late) || a.mins - b.mins || a.unit.localeCompare(b.unit))
 }

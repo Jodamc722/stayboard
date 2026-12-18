@@ -124,12 +124,7 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
             {OP_SUBS.map(s2 => <button key={s2} onClick={() => setSub(s2)} aria-pressed={sub === s2} className={'h-6 rounded-full px-2.5 text-[11.5px] font-semibold border ' + (sub === s2 ? 'border-transparent text-[#0A175F]' : 'border-white/30 text-white/85 hover:text-white')} style={sub === s2 ? { background: SAND } : undefined}>{s2}</button>)}
           </div> : null}
         </div>
-        {/* ASK LUZ (Jon 12-18 15:37Z): the lead's agent lives in this header, reads the open tab and stages that tab's
-            actions for an OK. Placeholder until the agent build (spec: market-dashboards Agent board). */}
-        <div className="ml-auto hidden md:flex h-9 min-w-[260px] items-center gap-2 rounded-full border border-white/25 bg-white/10 px-3 text-[13px] text-white/70" title="Coming soon" aria-label="Ask Luz, coming soon">
-          <span className="font-semibold text-white">Ask Luz</span><span className="truncate">· about this tab, coming soon</span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Market">
+        <div className="ml-auto flex flex-wrap items-center gap-2" role="group" aria-label="Market">
           {OP_MARKETS.map(x => <button key={x} onClick={() => setM(x)} aria-pressed={m === x} className={pill(m === x)} style={m === x ? { background: SAND } : undefined}>{x === 'All' ? 'All markets' : x}</button>)}
         </div>
       </header>
@@ -163,8 +158,8 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
           Staged → Push); Week = drag to a person and a day; List = assign from a list; Calendar = the market's stays.
           Every view stages; one Push sends it all (DeskPushBar). */}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
-        <div className="inline-flex self-start rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
-          {(['day', 'week', 'list', 'property', 'calendar'] as const).map(v => <button key={v} onClick={() => setSchedView(v)} aria-pressed={schedView === v} className={'rounded-md px-3 py-1 ' + (schedView === v ? 'text-white' : 'text-slate-600')} style={schedView === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'week' ? 'Week' : v === 'list' ? 'By cleaner' : v === 'property' ? 'By property' : 'Calendar'}</button>)}
+        <div className="inline-flex max-w-full self-start overflow-x-auto whitespace-nowrap rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
+          {(['day', 'week', 'list', 'property', 'calendar'] as const).map(v => <button key={v} onClick={() => setSchedView(v)} aria-pressed={schedView === v} className={'shrink-0 rounded-md px-3 py-1 ' + (schedView === v ? 'text-white' : 'text-slate-600')} style={schedView === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'week' ? 'Week' : v === 'list' ? 'By cleaner' : v === 'property' ? 'By property' : 'Calendar'}</button>)}
         </div>
         {schedView !== 'list' && schedView !== 'property' ? <DeskPushBar key={bm + schedView} market={bm} onPushed={() => { /* the view reloads on its own Sync */ }} /> : null}
         {schedView === 'day' && <ScheduleBoard key={bm} lockMarket={bm === 'All' ? undefined : bm as 'Miami' | 'Broward' | 'North'} />}

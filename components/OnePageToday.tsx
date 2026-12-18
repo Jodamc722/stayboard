@@ -61,7 +61,7 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
     counts: todayCounts(tasks, ex), work: workByBuilding(tasks, ex, nowMin, Date.now()), need: [] as ReturnType<typeof needsYou>, issues: fieldIssues(ex), team: loads(tasks, cc?.shiftMin || 480),
   }), [tasks, extra, cc]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  v.need = needsYou(v.work)
+  v.need = needsYou(v.work, { onShift: cc?.onShift || null, issues: v.issues, arrivals: ex.arrivals })
   if (!cc) return <p className="text-[13px] text-slate-500">Loading the day…</p>
   if (!cc.ok) return <p className="text-[13px] text-slate-600">{cc.error || 'Could not load the day.'}</p>
   const open = (t: CcTask) => setSheet(t)
@@ -83,8 +83,10 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
             <section className="rounded-2xl border p-3" style={{ borderColor: RED, background: '#FFFFFF' }} aria-label="Needs you">
               <h3 className="text-[13px] font-bold" style={{ color: RED }}>Needs you <span className="font-normal">{v.need.length}</span></h3>
               <ul className="mt-1">
-                {v.need.slice(0, 6).map(n => <li key={n.id}><button type="button" onClick={() => open(n.row.task)} className="flex w-full items-baseline gap-2 rounded-md px-1 py-1 text-left text-[13px] hover:bg-[#FBF7F4]">
-                  <span className="font-semibold text-ink shrink-0">{n.unit}</span><span className="truncate text-slate-600">{n.row.what.replace(/ · guest at .*/, '')}</span><span className="ml-auto shrink-0 font-semibold" style={{ color: RED }}>{n.why}</span></button></li>)}
+                {v.need.slice(0, 6).map(n => <li key={n.id}><button type="button" onClick={() => { if (n.row) open(n.row.task) }} className="flex w-full flex-wrap items-baseline gap-x-2 rounded-md px-1 py-1 text-left text-[13px] hover:bg-[#FBF7F4] sm:flex-nowrap">
+                  <span className="font-semibold text-ink shrink-0">{n.unit}</span>{n.row ? <span className="min-w-0 truncate text-slate-600">{n.row.what.replace(/ · guest at .*/, '')}</span> : null}
+                  {/* Phone: the reason gets its own line so it never runs past the box (Mia 12-18). */}
+                  <span className="basis-full font-semibold sm:ml-auto sm:basis-auto sm:shrink-0" style={{ color: RED }}>{n.why}</span></button></li>)}
               </ul>
               {v.need.length > 6 ? <p className="px-1 text-[12px] text-slate-500">+{v.need.length - 6} more below</p> : null}
             </section>) : null}
@@ -94,18 +96,20 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
             <section key={g.building} className="rounded-2xl border border-line bg-white px-3 py-2">
               <h3 className="flex items-baseline gap-2 py-1 text-[13px] font-semibold text-ink">{g.building}<span className="font-normal text-slate-500">{open1.length} open</span></h3>
               <ul className="divide-y divide-[#EEF0F4]">
-                {(showDone[g.building] ? g.rows : open1).map(r => <li key={r.id}><button type="button" onClick={() => open(r.task)} className="flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left text-[13px] hover:bg-[#FBF7F4]" style={r.state === 'done' ? { opacity: 0.55 } : undefined}>
-                  <span className="w-[92px] shrink-0 truncate font-semibold text-ink">{r.unit.replace(g.building, '').trim() || r.unit}</span>
-                  <span className="min-w-0 flex-1 truncate text-slate-600">{r.what.replace(/ · guest at .*/, '')}{r.when ? <> · <b className="text-ink">guest {r.when}</b></> : null}</span>
-                  <span className="shrink-0 font-semibold" style={{ color: r.who || r.state === 'done' ? NAVY : RED }}>{r.who || 'No one'}</span>
+                {(showDone[g.building] ? g.rows : open1).map(r => <li key={r.id}><button type="button" onClick={() => open(r.task)} className="flex w-full flex-wrap items-center gap-x-2 rounded-md px-1 py-1.5 text-left text-[13px] hover:bg-[#FBF7F4] sm:flex-nowrap" style={r.state === 'done' ? { opacity: 0.55 } : undefined}>
+                  {/* Phone: unit + job on line 1, person + state on line 2; the job is never cut (Mia 12-18). */}
+                  <span className="shrink-0 font-semibold text-ink sm:w-[92px] sm:truncate">{r.unit.replace(g.building, '').trim() || r.unit}</span>
+                  <span className="min-w-0 flex-1 text-slate-600 sm:truncate">{r.what.replace(/ · guest at .*/, '')}{r.when ? <> · <b className="text-ink">guest {r.when}</b></> : null}</span>
+                  <span className="basis-full sm:hidden" aria-hidden />
+                  <span className="shrink-0 font-semibold" style={{ color: r.who || r.state === 'done' ? NAVY : RED }}>{r.who ? r.who + (cc.onShift && r.task.assignees.length && r.task.assignees.every(p => !cc.onShift[p]) && r.state !== 'done' ? ' (off)' : '') : 'No one'}</span>
                   {r.late ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: RED }} aria-label="now" /> : <StateTag s={r.state} />}
                 </button></li>)}
               </ul>
               {done1.length ? <button type="button" onClick={() => setShowDone(x => ({ ...x, [g.building]: !x[g.building] }))} className="px-1 py-1 text-[12px] font-semibold hover:underline" style={{ color: SLATE }}>{showDone[g.building] ? 'Hide done' : `${done1.length} done`}</button> : null}
             </section>)
           }) : <p className="text-[13px] text-slate-500">No work on the board today.</p>}
-          {v.issues.length ? <Section title="Field issues" count={v.issues.length} empty="">
-            {v.issues.map(i => <Row key={i.id} left={i.unit} sub={`${i.category} · open since ${i.since.slice(5).replace('-', '/')}`} />)}
+          {v.issues.filter(i => !(i.listingId && ex.arrivals[i.listingId] != null)).length ? <Section title="Field issues" count={v.issues.filter(i => !(i.listingId && ex.arrivals[i.listingId] != null)).length} empty="">
+            {v.issues.filter(i => !(i.listingId && ex.arrivals[i.listingId] != null)).map(i => <Row key={i.id} left={i.unit} sub={`${i.category} · open since ${i.since.slice(5).replace('-', '/')}`} />)}
           </Section> : null}
         </div>
 
