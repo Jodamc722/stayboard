@@ -5,7 +5,7 @@ import { emailMagicLink } from './owner-onboard-auth'
 import { remindState, REMIND_LABEL, type RemindPlan } from './owner-onboard-remind'
 import { notify } from './notify'
 import type { OORecord } from './owner-onboard'
-import { readBooking, INTRO_CALL } from './booking'
+import { readBooking, INTRO_CALL, ONBOARDING_CALL } from './booking'
 import { unitPhrase } from './owner-onboard-where'
 
 const push = (r: OORecord, e: NonNullable<OORecord['remind']>['log'][number]) => { r.remind = { ...(r.remind || {}), log: [...(r.remind?.log || []), e].slice(-120) } }
@@ -17,29 +17,35 @@ export async function sendReminder(r: OORecord, p: RemindPlan, origin: string): 
   return s
 }
 
-/** The daily pass: every open onboarding, every owner on it, whatever is due. `preview` sends nothing. */
-export async function runReminders(o: { origin: string; preview?: boolean; now?: number }): Promise<{ checked: number; sent: any[]; escalated: any[]; failed: any[]; upcoming: any[] }> {
+const CALL_KINDS = new Set(['call', 'ocall'])
+/** One pass: every open onboarding, every owner on it, whatever is due. `preview` sends nothing.
+ *  `calls` / `others`: whether this run may send the call reminders (every 36 hours, in the daytime window) and the
+ *  rest (the weekday 10am run). Left out, both. What may not go this run waits in `upcoming`, still due. */
+export async function runReminders(o: { origin: string; preview?: boolean; now?: number; calls?: boolean; others?: boolean }): Promise<{ checked: number; sent: any[]; escalated: any[]; failed: any[]; upcoming: any[] }> {
   const now = o.now || Date.now()
   const rows = (await listRecords()).filter(x => !x.archived && x.stage !== 'Live').slice(0, 400)
   const sent: any[] = [], escalated: any[] = [], failed: any[] = [], upcoming: any[] = []
   // the daily intro-call reminder only while the intro-call booking link is switched on (its button is that link)
-  const introCallOn = (await readBooking().catch(() => null))?.types.some(t => t.slug === INTRO_CALL && t.on) ?? false
+  // and the onboarding-call reminder only while that booking link is on (Jon, 2026-12-18)
+  const types = (await readBooking().catch(() => null))?.types || []
+  const introCallOn = types.some(t => t.slug === INTRO_CALL && t.on), onboardingCallOn = types.some(t => t.slug === ONBOARDING_CALL && t.on)
   for (const x of rows) {
     if (sent.length >= 40) break                                    // a ceiling on one run, whatever the data says
     const r = await readRecord(x.code)
     if (!r) continue
-    const st = remindState(r, now, { introCallOn })
+    const st = remindState(r, now, { introCallOn, onboardingCallOn })
     if (!st.on) continue
     let dirty = false
     const where = [r.attach.property, unitPhrase(r.attach.unitLabel)].filter(Boolean).join(' · ')
     for (const p of st.plans) {
       const row = { code: r.code, owner: p.name, to: p.email, kind: p.kind, n: p.n, where }
-      if (!p.due) { upcoming.push({ ...row, dueAt: new Date(p.dueAt).toISOString() }); continue }
+      const mayGo = CALL_KINDS.has(p.kind) ? o.calls !== false : o.others !== false
+      if (!p.due || !mayGo) { upcoming.push({ ...row, dueAt: new Date(p.dueAt).toISOString(), ...(p.due ? { waiting: 'for its send window' } : {}) }); continue }
       if (o.preview) { sent.push({ ...row, preview: true }); continue }
       const s = await sendReminder(r, p, o.origin)
       if (s.ok) { sent.push(row); dirty = true } else failed.push({ ...row, error: s.error })
     }
-    for (const e of st.escalate) {
+    for (const e of o.others === false ? [] : st.escalate) {          // the team hears in the morning run, not at 8pm
       const row = { code: r.code, owner: e.name, kind: e.kind, where }
       escalated.push(o.preview ? { ...row, preview: true } : row)
       if (o.preview) continue

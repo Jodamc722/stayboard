@@ -302,7 +302,7 @@
     },
     {
       "path": "/api/cron/owner-onboarding-reminders",
-      "schedule": "7 14,15 * * *"
+      "schedule": "7 * * * *"
     },
     {
       "path": "/api/cron/onboarding-weekly",

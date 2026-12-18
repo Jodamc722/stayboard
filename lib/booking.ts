@@ -21,7 +21,7 @@ import 'server-only'
 import { getSettingFresh, setSetting } from './app-settings'
 import { accessTokenFor, forgetToken } from './gmail-send'
 import { eastern } from './owner-onboard-calendar'
-import { usHoliday, offDays, holdMinutes, upgradeCall, eventSummary, phoneLine, type CalEvent } from './booking-rules'
+import { usHoliday, isWeekend, offDays, holdMinutes, upgradeCall, eventSummary, phoneLine, type CalEvent } from './booking-rules'
 
 export const BOOKING_KEY = 'booking_links'
 const TZ = 'America/New_York'
@@ -144,9 +144,9 @@ export async function openSlots(t: BookingType, only?: string): Promise<{ ok: bo
   for (const day of Array.from(new Set(days))) {
     const dow = new Date(day + 'T12:00:00Z').getUTCDay()
     if (t.days.indexOf(dow) < 0) continue
-    // Never on a major US holiday, and never on a day the host's calendar says they are off
-    // (Jon, 2026-11-24: "Why did you have Thanksgiving open").
-    if (usHoliday(day) || off.has(day)) continue
+    // Never on a US holiday or a weekend, and never on a day the host's calendar says they are off
+    // (Jon, 2026-11-24: "Why did you have Thanksgiving open"; 2026-12-18: "block weekends ... or any holidays").
+    if (isWeekend(day) || usHoliday(day) || off.has(day)) continue
     const times: DaySlots['times'] = []
     // a short call is offered every 15 minutes, anything longer on the half hour
     // the whole hold must fit and be free, not just the call (a 30-minute call held for an hour)
