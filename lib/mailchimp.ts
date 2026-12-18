@@ -36,6 +36,10 @@ export type MailchimpConnection = {
   consentConfirmed?: boolean
   lastSyncAt?: string | null
   lastSyncCount?: number | null
+  /** Daily push of recent OTA guests (app/api/cron/mailchimp-sync). On when connected; off from the panel. */
+  autoSync?: boolean
+  lastAutoAt?: string | null
+  lastAutoCount?: number | null
 }
 
 export type PublicMailchimp = {
@@ -44,6 +48,7 @@ export type PublicMailchimp = {
   connectedBy?: string; connectedAt?: string
   consentConfirmed?: boolean
   lastSyncAt?: string | null; lastSyncCount?: number | null
+  autoSync?: boolean; lastAutoAt?: string | null; lastAutoCount?: number | null
   /** Last four of the key, so an admin can tell which key is installed without seeing it. */
   keyHint?: string
 }
@@ -89,6 +94,7 @@ export function publicMailchimp(c: MailchimpConnection | null): PublicMailchimp 
     connectedBy: c.connectedBy, connectedAt: c.connectedAt,
     consentConfirmed: !!c.consentConfirmed,
     lastSyncAt: c.lastSyncAt || null, lastSyncCount: c.lastSyncCount ?? null,
+    autoSync: !!c.autoSync, lastAutoAt: c.lastAutoAt || null, lastAutoCount: c.lastAutoCount ?? null,
     keyHint: '••••' + String(c.apiKey).slice(-4),
   }
 }

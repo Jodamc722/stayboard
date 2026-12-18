@@ -34,6 +34,7 @@ type Mc = {
   connected: boolean; audienceId?: string; audienceName?: string; accountName?: string
   connectedBy?: string; connectedAt?: string; consentConfirmed?: boolean
   lastSyncAt?: string | null; lastSyncCount?: number | null; keyHint?: string
+  autoSync?: boolean; lastAutoAt?: string | null; lastAutoCount?: number | null
 }
 
 const usd = (n: number) => '$' + Math.round(n).toLocaleString('en-US')
@@ -423,6 +424,15 @@ function MailchimpPanel({ mc, setMc, seg, onClose }: { mc: Mc | null; setMc: (m:
               <input type="checkbox" checked={!!mc.consentConfirmed} className="mt-0.5"
                 onChange={async e => { const j = await call({ op: 'consent', on: e.target.checked }, 'consent'); if (j) setMc(j.mailchimp) }} />
               <span>Add new contacts as <b>subscribed</b> (I confirm these guests consented to marketing). Off = transactional.</span>
+            </label>
+
+            <label className="flex items-start gap-2 text-[12px] text-muted leading-relaxed">
+              <input type="checkbox" checked={!!mc.autoSync} className="mt-0.5"
+                onChange={async e => { const j = await call({ op: 'auto', on: e.target.checked }, 'auto'); if (j) setMc(j.mailchimp) }} />
+              <span>
+                <b>Daily push</b>: every morning, OTA guests who checked in during the last 60 days go into {mc.audienceName}.
+                {mc.lastAutoAt ? ' Last run ' + new Date(mc.lastAutoAt).toLocaleString() + ' — ' + (mc.lastAutoCount ?? 0).toLocaleString() + ' contacts.' : ' Not run yet.'}
+              </span>
             </label>
 
             <div className="rounded-xl bg-app ring-1 ring-line px-3.5 py-3">
