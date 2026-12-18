@@ -361,7 +361,7 @@ export const OPEN_PREFIXES = [
   // /audit: the code resolves to one onboarding unit, the API checks it on every call.
   '/onboard/',
   '/join/',
-  // CREW WALKTHROUGH LINK (Vic 12-18): /inv/<walk key>, the count sheet without the owner's code; /api/inv checks the key.
+  // CREW WALKTHROUGH LINK (Vic 12-18): /inv/<walk key>, the count sheet without the owner code; /api/inv checks the key.
   '/inv/',
   // BOOKING LINKS (Jon, 2026-11-19: "a link where it can function like a Calendly"). /book/<type> is the page a
   // guest or owner picks a time on (lib/booking). No sign-in: the link is the invitation.
