@@ -108,8 +108,8 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
               {done1.length ? <button type="button" onClick={() => setShowDone(x => ({ ...x, [g.building]: !x[g.building] }))} className="px-1 py-1 text-[12px] font-semibold hover:underline" style={{ color: SLATE }}>{showDone[g.building] ? 'Hide done' : `${done1.length} done`}</button> : null}
             </section>)
           }) : <p className="text-[13px] text-slate-500">No work on the board today.</p>}
-          {v.issues.length ? <Section title="Field issues" count={v.issues.length} empty="">
-            {v.issues.map(i => <Row key={i.id} left={i.unit} sub={`${i.category} · open since ${i.since.slice(5).replace('-', '/')}`} />)}
+          {v.issues.filter(i => !(i.listingId && ex.arrivals[i.listingId] != null)).length ? <Section title="Field issues" count={v.issues.filter(i => !(i.listingId && ex.arrivals[i.listingId] != null)).length} empty="">
+            {v.issues.filter(i => !(i.listingId && ex.arrivals[i.listingId] != null)).map(i => <Row key={i.id} left={i.unit} sub={`${i.category} · open since ${i.since.slice(5).replace('-', '/')}`} />)}
           </Section> : null}
         </div>
 

@@ -179,6 +179,9 @@ export function needsYou(groups: WorkGroup[], opts: { onShift?: Record<string, u
     const at = i.listingId && opts.arrivals ? opts.arrivals[i.listingId] : undefined
     if (at == null) continue
     const m = minsOf(at)
+    // One row per unit (Mia 12-18): an issue on a unit already listed joins that row's reason.
+    const same = out.find(n => n.row?.task.listingId === i.listingId)
+    if (same) { if (!/open issue/.test(same.why)) same.why += ' · open issue'; continue }
     out.push({ id: 'issue-' + i.id, unit: i.unit, why: 'Open issue · guest ' + clock(m), row: null, mins: m, late: false })
   }
   return out.sort((a, b) => Number(b.late) - Number(a.late) || a.mins - b.mins || a.unit.localeCompare(b.unit))
