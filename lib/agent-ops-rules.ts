@@ -258,8 +258,9 @@ function cleanPr(o: any): { ok: true; args: PrArgs } | { ok: false; error: strin
  *  toIndex; the rest keep their order around them. Pure. */
 export function prPlan(moves: PrMove[], pics: PrPic[]): { ok: true; order: string[]; changed: boolean; before: PrRow[]; after: PrRow[] } | { ok: false; error: string } {
   if (!pics.length) return { ok: false, error: 'the listing has no photos' }
-  if (!moves.length) { const rows = pics.slice(0, PR_SHOW).map((p, i) => ({ n: i + 1, id: p.id, caption: p.caption.slice(0, 80) })); return { ok: true, order: pics.map(p => p.id), changed: false, before: rows, after: rows } }
   if (new Set(pics.map(p => p.id)).size !== pics.length || pics.some(p => !p.id)) return { ok: false, error: 'Guesty returned photos without unique ids; fix by hand' }
+  // Captions-only rows (no moves) pass through after the unique-id check, so the PUT can never send one photo twice (Vic).
+  if (!moves.length) { const rows = pics.slice(0, PR_SHOW).map((p, i) => ({ n: i + 1, id: p.id, caption: p.caption.slice(0, 80) })); return { ok: true, order: pics.map(p => p.id), changed: false, before: rows, after: rows } }
   const at = new Map<number, string>()
   const picked = new Set<string>()
   for (const m of moves) {
