@@ -11,6 +11,7 @@ import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
 import { CommandDayList } from '@/components/CommandDayList'
 import { ScheduleMultiCal } from '@/components/ScheduleMultiCal'
+import { OnePageByProperty } from '@/components/OnePageByProperty'
 import { OnePageScheduleList } from '@/components/OnePageScheduleList'
 import { OnePageSchedule } from '@/components/OnePageSchedule'
 import { ScheduleBoard } from '@/components/ScheduleBoard'
@@ -36,7 +37,7 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
   const [sub, setSub] = useState<OpSub>('Broward')
   const [tab, setTab] = useState<OpTab>('dashboard')
   const [more, setMore] = useState(false)
-  const [schedView, setSchedView] = useState<'day' | 'week' | 'list' | 'calendar'>('list')
+  const [schedView, setSchedView] = useState<'day' | 'week' | 'list' | 'property' | 'calendar'>('list')
   // On All → Today: the classic list, or the GM split (Miami | North side by side). Jon 12-17 20:24Z.
   const [view, setView] = useState<'list' | 'markets'>('list')
   const [brief, setBrief] = useState<{ key: string; lines: string[] } | null | false>(null)
@@ -158,12 +159,13 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
           Every view stages; one Push sends it all (DeskPushBar). */}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
         <div className="inline-flex self-start rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
-          {(['day', 'week', 'list', 'calendar'] as const).map(v => <button key={v} onClick={() => setSchedView(v)} aria-pressed={schedView === v} className={'rounded-md px-3 py-1 ' + (schedView === v ? 'text-white' : 'text-slate-600')} style={schedView === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'week' ? 'Week' : v === 'list' ? 'List' : 'Calendar'}</button>)}
+          {(['day', 'week', 'list', 'property', 'calendar'] as const).map(v => <button key={v} onClick={() => setSchedView(v)} aria-pressed={schedView === v} className={'rounded-md px-3 py-1 ' + (schedView === v ? 'text-white' : 'text-slate-600')} style={schedView === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'week' ? 'Week' : v === 'list' ? 'By cleaner' : v === 'property' ? 'By property' : 'Calendar'}</button>)}
         </div>
-        {schedView !== 'list' ? <DeskPushBar key={bm + schedView} market={bm} onPushed={() => { /* the view reloads on its own Sync */ }} /> : null}
+        {schedView !== 'list' && schedView !== 'property' ? <DeskPushBar key={bm + schedView} market={bm} onPushed={() => { /* the view reloads on its own Sync */ }} /> : null}
         {schedView === 'day' && <ScheduleBoard key={bm} lockMarket={bm === 'All' ? undefined : bm as 'Miami' | 'Broward' | 'North'} />}
         {schedView === 'week' && <OnePageSchedule key={bm} market={bm} />}
         {schedView === 'list' && <OnePageScheduleList key={bm} market={bm} />}
+        {schedView === 'property' && <OnePageByProperty key={bm} market={bm} />}
         {schedView === 'calendar' && <ScheduleMultiCal key={bm} lockMarket={bm === 'All' ? undefined : bm as 'Miami' | 'Broward' | 'North'} />}
       </div>}
       {tab === 'team' && (bm === 'All' ? <p className="text-[13px] text-slate-600">Pick Miami or North to see that team.</p> : <MarketTeam market={bm} markets={[bm]} lang="en" />)}
