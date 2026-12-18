@@ -30,7 +30,7 @@ function Pane({ title, sub, d, onOpen }: { title: string; sub: string; d: PaneDa
             </div>))}
         </div>
         {d.pane.missing ? <p className="mt-1 text-[12px]" style={{ color: SLATE }}>Part of this market's brief didn't load.</p> : null}
-        <div className="mt-3 text-[12px] font-semibold uppercase tracking-wide" style={{ color: SLATE }}>Needs attention</div>
+        <div className="mt-3 text-[13px] font-semibold" style={{ color: SLATE }}>Needs attention</div>
         {d.pane.attention.length ? (
           <ul className="mt-1 divide-y divide-line">
             {d.pane.attention.map(a => (

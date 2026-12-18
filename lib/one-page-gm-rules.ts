@@ -9,6 +9,8 @@ export type BriefPlanLite = { tiles?: BriefTile[]; sections?: { key?: string; ti
 export type GmPane = { tiles: { label: string; value: string; now: boolean }[]; attention: { id: string; title: string; meta: string; now: boolean }[]; missing: number }
 
 const num = (v: string) => (/^\d+$/.test(String(v).trim()) ? Number(v) : null)
+/** Red on the GM card only for "nobody on it" counts (Mia 12-18): a same-day turn alone is normal work, not an alarm. */
+const NOW_LABEL = /not assigned|unassigned|delayed/i
 
 /**
  * Tiles: the same label across briefs adds up when both are whole numbers; otherwise the first one's value stands.
@@ -18,10 +20,10 @@ export function gmTiles(plans: (BriefPlanLite | null)[]): GmPane['tiles'] {
   const out: { label: string; value: string; now: boolean }[] = []
   for (const p of plans) for (const t of (p?.tiles || [])) {
     const have = out.find(x => x.label === t.label)
-    if (!have) { out.push({ label: t.label, value: String(t.value), now: t.tone === 'red' && num(String(t.value)) !== 0 }); continue }
+    if (!have) { out.push({ label: t.label, value: String(t.value), now: t.tone === 'red' && NOW_LABEL.test(t.label) && num(String(t.value)) !== 0 }); continue }
     const a = num(have.value), b = num(String(t.value))
     if (a !== null && b !== null) have.value = String(a + b)
-    have.now = (have.now || t.tone === 'red') && num(have.value) !== 0
+    have.now = (have.now || (t.tone === 'red' && NOW_LABEL.test(t.label))) && num(have.value) !== 0
   }
   return out.slice(0, 4)
 }
@@ -33,7 +35,7 @@ export function gmAttention(plans: (BriefPlanLite | null)[], prefixes: string[] 
     const mine: GmPane['attention'] = []
     for (const s of (p?.sections || [])) for (const r of (s.rows || [])) {
       if (r.hidden) continue
-      const row = { id: i + ':' + r.id, title: (prefixes[i] ? prefixes[i] + ' · ' : '') + r.title, meta: r.meta || s.title || '', now: r.tone === 'red' }
+      const row = { id: i + ':' + r.id, title: (prefixes[i] ? prefixes[i] + ' · ' : '') + r.title, meta: [s.title, r.meta].filter(Boolean).join(' · '), now: r.tone === 'red' }
       if (row.now) red.push(row); else mine.push(row)
     }
     rest.push(mine)
