@@ -1,6 +1,6 @@
 'use client'
 // OPS TODAY on a market desk (Jon, 2026-12-18 8:34 AM ET: "the ops view of today"; mockup "0 · Today board").
-// Round 3: one counts line, then the work by building (late first, then by guest arrival), field issues, and a rail with the team on
+// RETHINK (12-18 20:42Z): date + counts strip, Needs you, one line per job (done folded). Round 3: one counts line, then the work by building (late first, then by guest arrival), field issues, and a rail with the team on
 // shift (KPI load of the shift), open / close and the brief card. No guest messages, claims, refunds or Eve here:
 // those stay on the classic list under All markets. Tap a row → the task sheet (assign goes through the guard).
 // Rules: lib/one-page-today-rules. Data: /api/command-center + /api/one-page/today.
@@ -9,7 +9,7 @@ import Link from 'next/link'
 import { TaskSheet } from '@/components/TaskSheet'
 import type { CcTask } from '@/lib/command-center-rules'
 import type { RosterPerson } from '@/lib/dispatch-rules'
-import { inMarket, todayCounts, workByBuilding, loads, fieldIssues, unitLabel, type TodayExtra, type CleanState } from '@/lib/one-page-today-rules'
+import { inMarket, todayCounts, workByBuilding, needsYou, loads, fieldIssues, unitLabel, type TodayExtra, type CleanState } from '@/lib/one-page-today-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB', RED = '#B42318', SLATE = '#6D7480'
 type Cc = { ok: boolean; today: string; tasks: CcTask[]; onShift: Record<string, { label: string; market: string }>; kpiView?: boolean; shiftMin?: number; error?: string }
@@ -46,6 +46,7 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
   const [roster, setRoster] = useState<RosterPerson[]>([])
   const [sheet, setSheet] = useState<CcTask | null>(null)
   const [toast, setToast] = useState('')
+  const [showDone, setShowDone] = useState<Record<string, boolean>>({})
   const load = useCallback(() => {
     fetch('/api/command-center', { cache: 'no-store' }).then(r => r.json()).then(setCc).catch(() => setCc({ ok: false, error: 'Could not load the day.' } as Cc))
     fetch('/api/one-page/today?market=' + encodeURIComponent(market), { cache: 'no-store' }).then(r => r.json()).then(setExtra).catch(() => setExtra(null))
@@ -57,9 +58,10 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
   const tasks = useMemo(() => cc?.ok ? inMarket(cc.tasks || [], market) : [], [cc, market])
   const nowMin = etNow()
   const v = useMemo(() => ({
-    counts: todayCounts(tasks, ex), work: workByBuilding(tasks, ex, nowMin, Date.now()), issues: fieldIssues(ex), team: loads(tasks, cc?.shiftMin || 480),
+    counts: todayCounts(tasks, ex), work: workByBuilding(tasks, ex, nowMin, Date.now()), need: [] as ReturnType<typeof needsYou>, issues: fieldIssues(ex), team: loads(tasks, cc?.shiftMin || 480),
   }), [tasks, extra, cc]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  v.need = needsYou(v.work)
   if (!cc) return <p className="text-[13px] text-slate-500">Loading the day…</p>
   if (!cc.ok) return <p className="text-[13px] text-slate-600">{cc.error || 'Could not load the day.'}</p>
   const open = (t: CcTask) => setSheet(t)
@@ -67,23 +69,41 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
 
   return (
     <div className="flex flex-col gap-4">
-      {/* ROUND 3 (Jon 12-18): one counts line, then the day's work by building. KPIs live on the Dashboard tab. */}
+      {/* RETHINK (Jon 12-18 20:42Z "too long, too texty"): the date and one count strip, a short "Needs you" box, then one
+          line per job by building with the done ones folded away. KPIs live on the Dashboard. */}
       <p className="text-[13.5px] text-ink" aria-label="Today in numbers">
-        <b>{v.counts.departures}</b> departures · <b>{v.counts.arrivals}</b> arrivals · turns ready <b>{v.counts.turnsReady} of {v.counts.turns}</b> ·{' '}
-        <span style={v.counts.unassigned ? { color: RED, fontWeight: 700 } : undefined}>{v.counts.unassigned} to assign</span> · inspections <b>{v.counts.inspDone} of {v.counts.insp}</b>
+        <b>{new Date(cc.today + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })}</b>{' · '}
+        <b>{v.counts.departures}</b> departures · <b>{v.counts.arrivals}</b> arrivals · turns ready <b>{v.counts.turnsReady}/{v.counts.turns}</b> ·{' '}
+        <span style={v.counts.unassigned ? { color: RED, fontWeight: 700 } : undefined}>{v.counts.unassigned} to assign</span> · inspections <b>{v.counts.inspDone}/{v.counts.insp}</b>
       </p>
 
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         <div className="min-w-0 flex-1 flex flex-col gap-3">
-          {v.work.length ? v.work.map(g => (
-            <section key={g.building} className="rounded-2xl border border-line bg-white p-4">
-              <h3 className="text-[13px] font-semibold text-ink">{g.building} <span className="ml-1 font-normal text-slate-500">{g.rows.filter(r => r.state !== 'done').length} open</span></h3>
-              <ul className="mt-1 divide-y divide-[#EEF0F4]">
-                {g.rows.map(r => <Row key={r.id} onClick={() => open(r.task)} left={r.unit}
-                  sub={<>{r.late ? <b style={{ color: NAVY }}>{r.late}</b> : r.what}{' · '}{r.who || <span style={{ color: r.state === 'done' ? SLATE : RED }}>No one yet</span>}</>}
-                  right={r.late ? <span className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ background: RED }} aria-label="now" /> : <StateTag s={r.state} />} />)}
+          {v.need.length ? (
+            <section className="rounded-2xl border p-3" style={{ borderColor: RED, background: '#FFFFFF' }} aria-label="Needs you">
+              <h3 className="text-[13px] font-bold" style={{ color: RED }}>Needs you <span className="font-normal">{v.need.length}</span></h3>
+              <ul className="mt-1">
+                {v.need.slice(0, 6).map(n => <li key={n.id}><button type="button" onClick={() => open(n.row.task)} className="flex w-full items-baseline gap-2 rounded-md px-1 py-1 text-left text-[13px] hover:bg-[#FBF7F4]">
+                  <span className="font-semibold text-ink shrink-0">{n.unit}</span><span className="truncate text-slate-600">{n.row.what.replace(/ · guest at .*/, '')}</span><span className="ml-auto shrink-0 font-semibold" style={{ color: RED }}>{n.why}</span></button></li>)}
               </ul>
-            </section>)) : <p className="text-[13px] text-slate-500">No work on the board today.</p>}
+              {v.need.length > 6 ? <p className="px-1 text-[12px] text-slate-500">+{v.need.length - 6} more below</p> : null}
+            </section>) : null}
+          {v.work.length ? v.work.map(g => {
+            const open1 = g.rows.filter(r => r.state !== 'done'), done1 = g.rows.filter(r => r.state === 'done')
+            return (
+            <section key={g.building} className="rounded-2xl border border-line bg-white px-3 py-2">
+              <h3 className="flex items-baseline gap-2 py-1 text-[13px] font-semibold text-ink">{g.building}<span className="font-normal text-slate-500">{open1.length} open</span></h3>
+              <ul className="divide-y divide-[#EEF0F4]">
+                {(showDone[g.building] ? g.rows : open1).map(r => <li key={r.id}><button type="button" onClick={() => open(r.task)} className="flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left text-[13px] hover:bg-[#FBF7F4]" style={r.state === 'done' ? { opacity: 0.55 } : undefined}>
+                  <span className="w-[92px] shrink-0 truncate font-semibold text-ink">{r.unit.replace(g.building, '').trim() || r.unit}</span>
+                  <span className="min-w-0 flex-1 truncate text-slate-600">{r.what.replace(/ · guest at .*/, '')}{r.when ? <> · <b className="text-ink">guest {r.when}</b></> : null}</span>
+                  <span className="shrink-0 font-semibold" style={{ color: r.who || r.state === 'done' ? NAVY : RED }}>{r.who || 'No one'}</span>
+                  {r.late ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: RED }} aria-label="now" /> : <StateTag s={r.state} />}
+                </button></li>)}
+              </ul>
+              {done1.length ? <button type="button" onClick={() => setShowDone(x => ({ ...x, [g.building]: !x[g.building] }))} className="px-1 py-1 text-[12px] font-semibold hover:underline" style={{ color: SLATE }}>{showDone[g.building] ? 'Hide done' : `${done1.length} done`}</button> : null}
+            </section>)
+          }) : <p className="text-[13px] text-slate-500">No work on the board today.</p>}
           {v.issues.length ? <Section title="Field issues" count={v.issues.length} empty="">
             {v.issues.map(i => <Row key={i.id} left={i.unit} sub={`${i.category} · open since ${i.since.slice(5).replace('-', '/')}`} />)}
           </Section> : null}

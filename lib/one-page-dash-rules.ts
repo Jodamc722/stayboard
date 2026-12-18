@@ -72,8 +72,6 @@ export function dashRoll(tasks: DashTask[], arrivals: Record<string, number>, kp
     return fd < t.date || (fd === t.date && fm != null && fm <= ci)
   })
   const insp = tasks.filter(t => t.kind === 'inspections')
-  const pm = tasks.filter(t => t.kind === 'maintenance' && PM_NAME.test(t.name))
-  const deep = tasks.filter(t => DEEP_NAME.test(t.name))
   const sumA = timed.reduce((s, x) => s + x.a, 0), sumK = timed.reduce((s, x) => s + x.k, 0)
   const tiles: DashTile[] = [
     { key: 'hours', label: 'Hours per turn', tab: 'team', value: timed.length ? h1(sumA / timed.length) + ' h' : '—',
@@ -82,8 +80,7 @@ export function dashRoll(tasks: DashTask[], arrivals: Record<string, number>, kp
     { key: 'cleans', label: 'Cleans done', tab: 'schedule', value: `${done.length} / ${dep.length}` },
     { key: 'ready', label: 'Turns ready by check-in', tab: 'today', value: turns.length ? pct(ready.length, turns.length) + '%' : '—', sub: turns.length ? `${ready.length} of ${turns.length}` : 'No same-day turns' },
     { key: 'insp', label: 'Inspections done', tab: 'inspections', value: `${insp.filter(t => t.done).length} / ${insp.length}` },
-    { key: 'pm', label: 'PM on time', tab: 'upkeep', draft: true, value: pm.length ? pct(pm.filter(t => t.done).length, pm.length) + '%' : '—', sub: pm.length ? `${pm.filter(t => t.done).length} of ${pm.length} done` : 'None in range' },
-    { key: 'deep', label: 'Deep cleans on schedule', tab: 'upkeep', draft: true, value: deep.length ? pct(deep.filter(t => t.done).length, deep.length) + '%' : '—', sub: deep.length ? `${deep.filter(t => t.done).length} of ${deep.length} done` : 'None in range' },
+    { key: 'assign', label: 'Departures to assign', tab: 'schedule', value: String(dep.filter(t => !t.done && !t.assignees.length).length), sub: `${dep.length} departure${dep.length === 1 ? '' : 's'} in range` },
   ]
   const by = new Map<string, { cleans: number; a: number; k: number; n: number; within: number; inspections: number; other: number }>()
   const row = (n: string) => { const k = first(n); if (!by.has(k)) by.set(k, { cleans: 0, a: 0, k: 0, n: 0, within: 0, inspections: 0, other: 0 }); return by.get(k)! }
