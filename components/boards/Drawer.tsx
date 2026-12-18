@@ -264,49 +264,55 @@ function Plain({ children }: { children: ReactNode }) {
   return <p className="text-[13.5px] text-ink">{children}</p>
 }
 
-/** Give the card to an agent, or answer the agent it is with. */
+/** Hand the card off, or answer the agent it is with. Jon 12-14: "you shouldn't have to select it". Hand it off routes
+ *  like the Ask box (the work type from the card's words, else Eve, who passes it on); Change moves it afterwards. */
 function AgentSection({ c, board, flush, onError, reload }: { c: AgentCard; board: Board; flush: () => void; onError: (s: string) => void; reload: () => void }) {
-  const [pick, setPick] = useState<string | null>(null)
-  // The Ask box routes on its own; the full agent list opens only when asked (one tap, still buttons, never a drop-down).
-  const [openPick, setOpenPick] = useState(false)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState('')
+  const [moving, setMoving] = useState(false)
   const a = c.agent && c.agent.state !== 'done' ? c.agent : null
   if (c.done && !a) return null
   const badge = agentBadge(a)
-  const name = a ? a.name : HANDOFF_AGENTS.find(x => x.key === pick)?.name || ''
   const go = async () => {
-    if (busy || (a ? !text.trim() : !pick)) return
+    if (busy || (a && !text.trim())) return
     flush() // the title and notes typed so far go with it
     setBusy(true)
-    const r = await send('/api/boards/cards', a ? { action: 'reply', board: board.id, id: c.id, text } : { action: 'handoff', board: board.id, id: c.id, agent: pick, text })
+    const r = await send('/api/boards/cards', a ? { action: 'reply', board: board.id, id: c.id, text } : { action: 'handoff', board: board.id, id: c.id, agent: 'auto', text })
     setBusy(false)
     if (!r.ok) { onError(r.error || 'That did not reach the agent desk.'); return }
-    setText(''); setPick(null); setSent(a ? 'Sent to ' + name + '.' : 'Given to ' + name + '. It shows here as "With ' + name + '" while they work on it.')
+    const to = a ? a.name : (HANDOFF_AGENTS.find(x => x.key === r.agent)?.name || 'Eve')
+    setText(''); setSent(a ? 'Sent to ' + to + '.' : 'Given to ' + to + (r.why ? ' (' + String(r.why) + ')' : '') + '. It shows here as "With ' + to + '" while they work on it.')
     reload()
+  }
+  const move = async (agent: string) => {
+    if (busy) return
+    setBusy(true)
+    const r = await send('/api/boards/cards', { action: 'reroute', board: board.id, id: c.id, agent })
+    setBusy(false)
+    if (!r.ok) { onError(r.error || 'That could not be moved.'); return }
+    setSent(String(r.line || '')); setMoving(false); reload()
   }
   return (
     <div className="rounded-xl border border-line bg-[#FAF6EF] p-3">
-      <div className={LABEL + ' mb-1.5 flex items-center gap-1'}><Bot className="w-3.5 h-3.5 text-[#0A175F]" />{a ? 'Reply to ' + a.name : 'Give to an agent'}
+      <div className={LABEL + ' mb-1.5 flex items-center gap-1'}><Bot className="w-3.5 h-3.5 text-[#0A175F]" />{a ? 'Reply to ' + a.name : 'Hand it off'}
         {badge ? <span className={`ml-auto rounded-md px-1.5 py-0.5 text-[11.5px] font-semibold ${badge.tone === 'amber' ? 'bg-amber-100 text-amber-800' : 'bg-[#F3EADB] text-[#0A175F]'}`}>{badge.label}</span> : null}
       </div>
-      {a ? (
-        <p className="text-[12px] text-muted mb-1.5">{a.state === 'needs' ? a.name + ' is waiting on you. Your answer goes to the agent desk; the card stays here, with them, until they ask again.' : a.name + ' is on it. Their updates land on this card. Anything you add goes to them on the agent desk.'}</p>
-      ) : !openPick ? (
-        <button type="button" className="text-[12.5px] font-semibold text-[#0A175F] underline" aria-expanded={false} onClick={() => setOpenPick(true)}>Or pick an agent yourself</button>
-      ) : (
-        <div className="flex flex-wrap gap-1.5 mb-1.5" role="group" aria-label="Which agent">
-          {HANDOFF_AGENTS.map(x => <button type="button" key={x.key} title={x.role} className={chip(pick === x.key)} aria-pressed={pick === x.key} onClick={() => setPick(pick === x.key ? null : x.key)}>{x.name}</button>)}
+      <p className="text-[12px] text-muted mb-1.5">{a
+        ? (a.state === 'needs' ? a.name + ' is waiting on you. Your answer goes to the agent desk; the card stays here, with them, until they ask again.' : a.name + ' is on it. Their updates land on this card. Anything you add goes to them on the agent desk.')
+        : 'It goes to the right agent for the work, or to Eve, who passes it on.'}
+        {a ? <button type="button" className="ml-1.5 underline text-[#0A175F]" aria-expanded={moving} onClick={() => setMoving(!moving)}>Change</button> : null}
+      </p>
+      {a && moving ? (
+        <div className="flex flex-wrap gap-1.5 mb-1.5" role="group" aria-label="Move to">
+          {HANDOFF_AGENTS.map(x => <button type="button" key={x.key} title={x.role} className={chip(a.key === x.key)} aria-pressed={a.key === x.key} disabled={busy} onClick={() => move(x.key)}>{x.name}</button>)}
         </div>
-      )}
-      {a || pick ? (
-        <form onSubmit={e => { e.preventDefault(); go() }} className="space-y-1.5">
-          <textarea value={text} onChange={e => setText(e.target.value)} rows={a ? 3 : 2} maxLength={2000} className={FIELD} aria-label={a ? 'Reply' : 'Instruction (optional)'}
-            placeholder={a ? 'Your answer for ' + a.name : 'What should ' + name + ' do? (optional: the card and its notes go with it)'} />
-          <button className={BTN_DARK} disabled={busy || (a ? !text.trim() : !pick)}>{busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}{a ? 'Reply to ' + a.name : 'Send to ' + name}</button>
-        </form>
       ) : null}
+      <form onSubmit={e => { e.preventDefault(); go() }} className="space-y-1.5">
+        <textarea value={text} onChange={e => setText(e.target.value)} rows={a ? 3 : 2} maxLength={2000} className={FIELD} aria-label={a ? 'Reply' : 'Instruction (optional)'}
+          placeholder={a ? 'Your answer for ' + a.name : 'Anything to add? (optional: the card and its notes go with it)'} />
+        <button className={BTN_DARK} disabled={busy || (a ? !text.trim() : false)}>{busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}{a ? 'Reply to ' + a.name : 'Hand it off'}</button>
+      </form>
       {sent ? <p role="status" className="mt-1.5 text-[12px] text-emerald-800">{sent}</p> : null}
     </div>
   )
