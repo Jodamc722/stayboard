@@ -1077,6 +1077,9 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
     if (!d?.ok) { setMsg(d?.error || 'Not saved. Check your connection.'); load() }
   }
   const [eu, setEu] = useState(0)
+  // the unit card in view in the slider (Jon 12-17: "on that page you can slide like cards")
+  const [cur, setCur] = useState(0)
+  const slider = useRef<HTMLDivElement>(null)
   async function linen(action: string, extra: Any = {}) { setBusy('linen'); const d = await fetch(`/api/owner-onboarding/${code}/linen`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...extra }) }).then(r => r.json()).catch(() => null); if (d?.record) setRec(d.record); if (Array.isArray(d?.items)) setItems(d.items); if (d?.ok && (action === 'save' || action === 'reset')) setLinEdit(null); setMsg(d?.ok ? (action === 'send' ? 'Sent to the vendor.' : 'Saved.') : (d?.error || 'Not saved.')); setBusy('') }
   const agree = useRef<HTMLInputElement>(null)
   const apply = (d: Any) => { setRec(d.record); setItems(d.items || []); setCanDelete(!!d.canDelete) }
@@ -1119,7 +1122,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
 
   return (
     <div className="max-w-[1200px] mx-auto oo-report">
-      <style>{`/* a folded section's own card and title give way to the Fold's */.oo-fold-body>section{border:0;padding:0;border-radius:0;background:transparent}.oo-fold-body h2{display:none}@media print{.oo-noprint{display:none!important}.oo-report{max-width:none}.oo-fold-body[hidden]{display:block!important}}`}</style>
+      <style>{`/* a folded section's own card and title give way to the Fold's */.oo-fold-body>section{border:0;padding:0;border-radius:0;background:transparent}.oo-fold-body h2{display:none}@media print{.oo-units{display:block!important;overflow:visible!important}.oo-units>div{width:100%!important;margin-bottom:12px}.oo-noprint{display:none!important}.oo-report{max-width:none}.oo-fold-body[hidden]{display:block!important}}`}</style>
       <a href="/owner-onboarding" className="oo-noprint inline-flex items-center gap-1 text-[13px] font-semibold text-ink mb-4">← All owners</a>
       <header className="flex flex-wrap items-end gap-3 pb-5 mb-6 border-b border-line">
         <div className="mr-auto min-w-0">
@@ -1157,21 +1160,53 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
           <Fold code={code} id="home" title={units.length > 1 ? units.length + ' units' : 'The home'} done={units.length > 0 && !!units[0].address} summary={units.length ? units.map((u, i) => [uLabel(i), u.bedrooms === 0 ? 'studio' : u.bedrooms + ' bed', u.bathrooms + ' bath', 'sleeps ' + u.guests].join(' · ')).slice(0, 2).join('  |  ') + (units.length > 2 ? '  | +' + (units.length - 2) + ' more' : '') : 'Not filled in yet'}>
           <section className={card}>
             <div className="flex items-center gap-2 mb-3"><h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mr-auto">{units.length > 1 ? units.length + ' units' : 'The home'}</h2>
-              <button type="button" onClick={() => { const list = [...units, { ...DEFAULT_HOME, address: units[0]?.address || '' }]; setRec({ ...rec, home: list[0], more: list.slice(1) }); setEditHome(true); setEu(list.length - 1) }} className="oo-noprint text-[12.5px] font-semibold text-ink">+ Add a unit</button></div>
+              <button type="button" onClick={() => { const list = [...units, { ...DEFAULT_HOME, address: units[0]?.address || '' }]; setRec({ ...rec, home: list[0], more: list.slice(1) }); setEditHome(true); setEu(list.length - 1); setCur(list.length - 1); setTimeout(() => { const el = slider.current?.lastElementChild as HTMLElement | null; if (el && slider.current) slider.current.scrollTo({ left: el.offsetLeft - slider.current.offsetLeft, behavior: 'smooth' }) }, 60) }} className="oo-noprint text-[12.5px] font-semibold text-ink">+ Add a unit</button></div>
             {units.length ? <MatchUnits units={units} attachListingId={rec.attach.listingId} property={rec.attach.property} uLabel={uLabel} onApply={applyMatches} /> : null}
-            {!units.length ? <div><p className="text-[13px] text-muted mb-2">The owner has not filled in the home yet. If you already know the details, fill them in for the owner: they will see them on their portal and can correct anything.</p><button type="button" onClick={() => { const list = [{ ...DEFAULT_HOME, unit: rec.attach?.unitLabel || '' }]; setRec({ ...rec, home: list[0], more: [] }); setEditHome(true); setEu(0) }} className="oo-noprint rounded-xl bg-ink text-white px-3 py-2 text-[13px] font-semibold">Fill in the home for the owner</button></div> : units.map((u, i) => (
-              <div key={i} className={'py-3 ' + (i ? 'border-t border-line' : '')}>
-                <div className="flex items-center gap-2 mb-2"><p className="text-[14px] font-semibold text-ink mr-auto">{uLabel(i)}</p>
-                  <button type="button" onClick={() => { setEu(i); setEditHome(e => (eu === i ? !e : true)) }} className="oo-noprint text-[12.5px] font-semibold text-ink">{editHome && eu === i ? 'Close' : 'Edit'}</button>
-                  {i > 0 ? <button type="button" onClick={() => saveUnits(units.filter((_, j) => j !== i))} className="oo-noprint text-[12.5px] text-muted hover:text-red-700">Remove</button> : null}</div>
-                <UnitListing id={unitListing(rec.attach.listingId, u, i)} hint={[rec.attach.property, u.unit].filter(Boolean).join(' ')} onSet={id => setUnitListing(i, id)} />
-                {editHome && eu === i ? <><HomeEditor home={u} set={nh => { const list = units.map((x, j) => (j === i ? nh : x)); setRec({ ...rec, home: list[0], more: list.slice(1) }) }} /><button type="button" onClick={() => { saveUnits(units); setEditHome(false) }} className="mt-3 rounded-xl bg-ink text-white px-4 py-2 text-[13px] font-semibold">Save</button></> : (
-                  <dl className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3 text-[13.5px]">
-                    {([['Address', u.address], ['Size', u.sqft ? u.sqft.toLocaleString() + ' SF' : '—'], ['Bedrooms', u.bedrooms === 0 ? 'Studio' : String(u.bedrooms)], ['Bathrooms', String(u.bathrooms)], ['Sleeps', String(u.guests)], ['Beds', Object.entries(u.beds).filter(([, n]) => n).map(([k, n]) => n + ' ' + k).join(', ') + (u.sleeper ? ', sofa bed' : '') || '—'], ['Kitchen', u.kitchen ? OO_APPLIANCES.filter(a => u.appliances[a]).map(a => OO_APPLIANCE_LABEL[a]).join(', ') || 'Yes, no appliances ticked' : 'None'], ['Wi-Fi network', u.wifiName || '—'], ['Wi-Fi password', u.wifiPass || '—'], ['Washer and dryer', u.washer ? 'Yes' : 'No'], ['Parking', u.parking || '—'], ['Access', u.access || '—']] as [string, string][]).map(([k, v]) => <div key={k} className={k === 'Address' || k === 'Kitchen' || k === 'Access' || k === 'Beds' ? 'col-span-2' : ''}><dt className={lab}>{k}</dt><dd className="text-ink mt-0.5">{v || '—'}</dd></div>)}
-                  </dl>
-                )}
-              </div>
-            ))}
+            {!units.length ? <div><p className="text-[13px] text-muted mb-2">The owner has not filled in the home yet. If you already know the details, fill them in for the owner: they will see them on their portal and can correct anything.</p><button type="button" onClick={() => { const list = [{ ...DEFAULT_HOME, unit: rec.attach?.unitLabel || '' }]; setRec({ ...rec, home: list[0], more: [] }); setEditHome(true); setEu(0) }} className="oo-noprint rounded-xl bg-ink text-white px-3 py-2 text-[13px] font-semibold">Fill in the home for the owner</button></div> : (() => {
+              /* UNITS AS CARDS YOU SLIDE (Jon 12-17: "when you open up the units… it's just so many, there's no delineation
+                 between the units"; "instead of opening it to a full long list… you can slide like cards"). One card per
+                 unit, side by side in a row that scrolls and snaps; arrows, the unit chips and swiping move between them,
+                 and the counter says which one is in view. One unit is just its card. */
+              const bedWord = (u: OOHome) => (u.bedrooms === 0 ? 'Studio' : u.bedrooms + ' bed')
+              const facts = (u: OOHome) => [bedWord(u), u.bathrooms + ' bath', 'sleeps ' + u.guests, u.sqft ? u.sqft.toLocaleString() + ' SF' : ''].filter(Boolean).join(' · ')
+              const at = Math.min(cur, units.length - 1)
+              const go = (i: number) => { const n = Math.max(0, Math.min(units.length - 1, i)); setCur(n); const el = slider.current?.children[n] as HTMLElement | undefined; if (el && slider.current) slider.current.scrollTo({ left: el.offsetLeft - slider.current.offsetLeft, behavior: 'smooth' }) }
+              const onScroll = () => { const box = slider.current; if (!box) return; const kids = Array.from(box.children) as HTMLElement[]; let best = 0, d = Infinity; kids.forEach((k, i) => { const x = Math.abs(k.offsetLeft - box.offsetLeft - box.scrollLeft); if (x < d) { d = x; best = i } }); if (best !== cur) setCur(best) }
+              const many = units.length > 1
+              return (<>
+                {many ? (
+                  <div className="oo-noprint mb-3 flex flex-wrap items-center gap-1.5">
+                    {units.map((u, i) => { const lid = unitListing(rec.attach.listingId, u, i); return (
+                      <button key={i} type="button" onClick={() => go(i)} aria-current={i === at} className={'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12.5px] font-semibold ' + (i === at ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-slate-300 text-ink hover:border-ink')}>
+                        <i className={'block w-1.5 h-1.5 rounded-full ' + (lid ? 'bg-emerald-500' : 'bg-amber-500')} />{uLabel(i)}</button>) })}
+                    <span className="ml-auto inline-flex items-center gap-1.5">
+                      <span className="text-[12.5px] font-semibold text-ink tabular-nums mr-1">{at + 1} of {units.length}</span>
+                      <button type="button" aria-label="Previous unit" disabled={at === 0} onClick={() => go(at - 1)} className="grid place-items-center w-8 h-8 rounded-full border border-slate-300 bg-white text-ink disabled:opacity-30 hover:border-ink"><ChevronDown size={16} className="rotate-90" /></button>
+                      <button type="button" aria-label="Next unit" disabled={at === units.length - 1} onClick={() => go(at + 1)} className="grid place-items-center w-8 h-8 rounded-full border border-slate-300 bg-white text-ink disabled:opacity-30 hover:border-ink"><ChevronDown size={16} className="-rotate-90" /></button>
+                    </span>
+                    <span className="basis-full text-[11.5px] text-slate-700">Green dot: attached to its Guesty listing. Amber: not attached yet.</span>
+                  </div>
+                ) : null}
+                <div ref={slider} onScroll={onScroll} className={'oo-units flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-2 ' + (many ? '-mx-1 px-1' : '')} style={{ scrollbarWidth: 'thin' }}>
+                  {units.map((u, i) => (
+                    <div key={i} className={'snap-start shrink-0 rounded-xl border bg-white overflow-hidden ' + (many ? 'w-[88%] sm:w-[78%] ' : 'w-full ') + (i === at && many ? 'border-brand-300 shadow-soft' : 'border-slate-300/70')}>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5 bg-app border-b border-slate-200">
+                        <span className="inline-grid place-items-center w-7 h-7 shrink-0 rounded-full bg-brand-600 text-white text-[12.5px] font-bold tabular-nums">{i + 1}</span>
+                        <span className="min-w-0 mr-auto"><span className="block text-[15px] font-semibold text-ink leading-tight">{uLabel(i)}{many ? <span className="font-normal text-slate-700 text-[12.5px]"> · {i + 1} of {units.length}</span> : null}</span><span className="block text-[12.5px] text-slate-700">{facts(u)}</span></span>
+                        <button type="button" onClick={() => { setEu(i); setEditHome(e => (eu === i ? !e : true)) }} className="oo-noprint rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[12.5px] font-semibold text-ink hover:border-ink">{editHome && eu === i ? 'Close' : 'Edit'}</button>
+                        {i > 0 ? <button type="button" onClick={() => { saveUnits(units.filter((_, j) => j !== i)); setCur(c => Math.max(0, Math.min(c, units.length - 2))) }} className="oo-noprint text-[12.5px] text-muted hover:text-red-700">Remove</button> : null}
+                      </div>
+                      <div className="px-3.5 py-3">
+                        <UnitListing id={unitListing(rec.attach.listingId, u, i)} hint={[rec.attach.property, u.unit].filter(Boolean).join(' ')} onSet={id => setUnitListing(i, id)} />
+                        {editHome && eu === i ? <><HomeEditor home={u} set={nh => { const list = units.map((x, j) => (j === i ? nh : x)); setRec({ ...rec, home: list[0], more: list.slice(1) }) }} /><button type="button" onClick={() => { saveUnits(units); setEditHome(false) }} className="mt-3 rounded-xl bg-ink text-white px-4 py-2 text-[13px] font-semibold">Save</button></> : (
+                          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-[13.5px]">
+                            {([['Address', u.address], ['Beds', Object.entries(u.beds).filter(([, n]) => n).map(([k, n]) => n + ' ' + k).join(', ') + (u.sleeper ? ', sofa bed' : '') || '—'], ['Kitchen', u.kitchen ? OO_APPLIANCES.filter(a => u.appliances[a]).map(a => OO_APPLIANCE_LABEL[a]).join(', ') || 'Yes, no appliances ticked' : 'None'], ['Access', u.access || '—'], ['Wi-Fi network', u.wifiName || '—'], ['Wi-Fi password', u.wifiPass || '—'], ['Washer and dryer', u.washer ? 'Yes' : 'No'], ['Parking', u.parking || '—']] as [string, string][]).map(([k, v]) => <div key={k} className={k === 'Address' || k === 'Kitchen' || k === 'Access' || k === 'Beds' ? 'col-span-2' : ''}><dt className={lab}>{k}</dt><dd className="text-ink mt-0.5 break-words">{v || '—'}</dd></div>)}
+                          </dl>
+                        )}
+                      </div>
+                    </div>))}
+                </div>
+              </>) })()}
           </section>
           </Fold>
 
