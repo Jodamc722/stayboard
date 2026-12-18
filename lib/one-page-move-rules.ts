@@ -78,7 +78,7 @@ export function needsGuard(plan: { dateChanged: boolean; patch: { assignments?: 
 /** The 7 days of the Schedule week starting at `from`. */
 export function weekDays(from: string): string[] { return Array.from({ length: 7 }, (_, i) => addDays(from, i)) }
 
-export type WeekCard = { id: string; unit: string; name: string; kind: string; date: string; time?: string | null; listingId?: string | null; done: boolean; started: boolean; assigneeIds: number[]; assignees: string[]; staged?: boolean }
+export type WeekCard = { id: string; unit: string; name: string; kind: string; date: string; time?: string | null; listingId?: string | null; done: boolean; started: boolean; assigneeIds: number[]; assignees: string[]; staged?: boolean; /** KPI minutes of a departure clean (target). */ kpiMin?: number | null }
 export type WeekRow = { key: string; personId: number | null; person: string; byDay: Record<string, WeekCard[]>; count: number; readOnly?: boolean }
 
 /** Rows for the Schedule week: "To assign" first, then one row per person holding something that week (by name),

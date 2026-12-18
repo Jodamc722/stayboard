@@ -5,6 +5,7 @@
 // (plus anyone added), each a drop target. Drag a task onto a cleaner (or back onto To assign); it goes to Breezeway
 // through /api/one-page/move, the same guarded move as the week board (task guard, "check" asks first, Undo toast).
 // Tap a task for the edit sheet (assign on a phone). Desk only, behind market_dash_v2. Rules: lib/one-page-move-rules.
+import { kpiDays, hrs, roomWord } from '@/lib/one-page-kpi-rules'
 import { deskUnit, deskTitle, personName } from '@/lib/segments'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, GripVertical, Undo2, X } from 'lucide-react'
@@ -27,6 +28,8 @@ const dayName = (ymd: string, today: string) => {
   const d = new Date(ymd + 'T12:00:00Z')
   return d.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric', timeZone: 'UTC' })
 }
+/** A full housekeeping day; shift data per person isn't on this view yet. */
+const SHIFT_MIN = 480
 const kindWord = (c: WeekCard) => isDepartureClean(c) ? 'Departure clean' : deskTitle(c.name, c.unit, null)
 
 export function OnePageScheduleList(p: { market: string }) {
@@ -184,6 +187,10 @@ export function OnePageScheduleList(p: { market: string }) {
           {people.filter(r => r.count || extra.some(x => x.id === r.personId)).map(r => (
             <section key={r.key} {...(r.readOnly ? {} : dropOn(r.personId, 'l' + r.key))} className={'rounded-2xl border bg-white p-4 ' + (over === 'l' + r.key ? 'border-[#0A175F]' : 'border-line')}>
               <h3 className="text-[13px] font-semibold text-ink">{personName(r.person)} <span className="ml-1 font-normal text-slate-500">{((n: number) => n + (n === 1 ? ' clean' : ' cleans'))(r.byDay[day].filter(isDepartureClean).length)} · {r.byDay[day].filter(c => !c.done).length} open{r.readOnly ? ' · change in Breezeway' : dragging ? ' · drop here' : ''}</span></h3>
+              {/* KPI DAY (Jon 12-18 22:27Z): schedule to the KPI hours of their cleans; other tasks counted apart. Over = navy bold. */}
+              {(() => { const d = kpiDays(r.byDay[day].map(c => ({ kind: isDepartureClean(c) ? 'departures' : c.kind, done: c.done, kpiMin: c.kpiMin ?? null, assignees: c.assignees.length ? c.assignees : [r.person] })))
+                .find(x => x.person === r.person) || { kpiMin: 0, other: 0 }; const room = roomWord(d.kpiMin, SHIFT_MIN)
+                return <p className="text-[12px] text-slate-600">KPI day <b className="text-ink">{hrs(d.kpiMin)}</b>{d.other ? ` · +${d.other} other` : ''}{room.text ? <> · <span style={room.over ? { color: NAVY, fontWeight: 700 } : undefined}>{room.text}</span></> : null}</p> })()}
               <ul className="mt-1 divide-y divide-[#EEF0F4]">{r.byDay[day].map(c => <Card key={c.id + r.key} c={c} fromPerson={r.personId} readOnly={r.readOnly} />)}</ul>
             </section>))}
           {/* Mia 12-18: no separate cleaners rail; each lane header is the drop target. Add someone with no work yet here. */}
