@@ -115,3 +115,42 @@ export function fieldIssues(extra: TodayExtra): TodayExtra['issues'] { return ex
 
 /** Is this glitch a field issue? Maintenance or safety categories only; never guest-service, cleanliness or refund rows. */
 export const FIELD_CATEGORY = /^(maintenance|safety)/i
+
+// ROUND 3 (Jon 2026-12-18 10:39 AM ET: "the today page should also be very clean"). Today = one counts line, then the
+// day's work by building, time-ordered, the at-risk ones first. KPIs moved to the Dashboard tab.
+export type CountsLine = { departures: number; arrivals: number; turnsReady: number; turns: number; unassigned: number; inspDone: number; insp: number }
+export function todayCounts(tasks: CcTask[], extra: TodayExtra): CountsLine {
+  const dep = tasks.filter(isDep)
+  const turns = dep.filter(t => t.sameDay || (t.listingId && extra.arrivals[t.listingId] != null))
+  const insp = tasks.filter(t => t.kind === 'inspections')
+  return { departures: dep.length, arrivals: Object.keys(extra.arrivals).length, turnsReady: turns.filter(t => t.done).length, turns: turns.length,
+    unassigned: tasks.filter(t => !t.done && !t.assignees.length).length, inspDone: insp.filter(t => t.done).length, insp: insp.length }
+}
+
+export type WorkRow = { id: string; unit: string; what: string; when: string; mins: number; who: string; state: CleanState; late: string; task: CcTask }
+export type WorkGroup = { building: string; late: number; first: number; rows: WorkRow[] }
+const KIND_WORD: Record<string, string> = { departures: 'Departure clean', strips: 'Strip' }
+/**
+ * The day's work grouped by building. Inside a building: late rows first, then open rows by guest arrival (turns) or
+ * 11 AM, then done rows. Buildings: any with a late row first, then by their earliest open row.
+ */
+export function workByBuilding(tasks: CcTask[], extra: TodayExtra, nowMin: number, nowMs: number): WorkGroup[] {
+  const lateBy = new Map(runningLate(tasks, extra, nowMin, nowMs).map(r => [r.id, r.why]))
+  const groups = new Map<string, WorkGroup>()
+  for (const t of tasks) {
+    const arr = t.listingId ? extra.arrivals[t.listingId] : undefined
+    const turn = isDep(t) && (t.sameDay || arr != null)
+    const mins = turn ? minsOf(arr) : 11 * 60
+    const b = t.building || unitLabel(t)
+    const g = groups.get(b) || { building: b, late: 0, first: 24 * 60, rows: [] }
+    const late = lateBy.get(t.id) || ''
+    if (late) g.late++
+    if (!t.done) g.first = Math.min(g.first, mins)
+    g.rows.push({ id: t.id, unit: unitLabel(t), what: (KIND_WORD[t.kind] || t.name || (t.kind === 'inspections' ? 'Inspection' : 'Task')) + (turn ? ' · guest at ' + clock(mins) : ''), when: turn ? clock(mins) : '', mins,
+      who: whoOf(t), state: stateOf(t), late, task: t })
+    groups.set(b, g)
+  }
+  const rank = (r: WorkRow) => (r.late ? 0 : r.state === 'done' ? 2 : 1)
+  for (const g of Array.from(groups.values())) g.rows.sort((a, b) => rank(a) - rank(b) || a.mins - b.mins || a.unit.localeCompare(b.unit))
+  return Array.from(groups.values()).sort((a, b) => Number(b.late > 0) - Number(a.late > 0) || a.first - b.first || a.building.localeCompare(b.building))
+}
