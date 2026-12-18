@@ -15,6 +15,7 @@ import { ScheduleBoard } from '@/components/ScheduleBoard'
 import { MarketTeam } from '@/components/MarketTeam'
 import { OnePageBulk } from '@/components/OnePageBulk'
 import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
+import { DeskInspections, DeskNewProps } from '@/components/OnePageTabs'
 import { DeskGm } from '@/components/OnePageGm'
 import { OnePageToday } from '@/components/OnePageToday'
 import { OP_MARKETS, OP_SUBS, OP_TAB_LABEL, tabsFor, boardMarket, briefPlan, deskOfBoardMarket, readOpQuery, type RailStay, type OpMarket, type OpSub, type OpTab } from '@/lib/one-page-rules'
@@ -25,8 +26,6 @@ const getJson = (u: string) => fetch(u, { cache: 'no-store' }).then(r => (r.ok ?
 /** Where each tab's work is done today, until its panel is built here. */
 const LATER: Partial<Record<OpTab, { href: string; label: string }>> = {
   openclose: { href: '/checklist', label: 'Open the checklist' },
-  inspections: { href: '/walks', label: 'Open inspections' },
-  newprops: { href: '/onboarding', label: 'Open onboarding' },
 }
 
 export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarket }) {
@@ -151,6 +150,8 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
       {tab === 'team' && (bm === 'All' ? <p className="text-[13px] text-slate-600">Pick Miami or North to see that team.</p> : <MarketTeam market={bm} markets={[bm]} lang="en" />)}
       {tab === 'upkeep' && <DeskUpkeep key={bm} market={bm} />}
       {tab === 'inventory' && <DeskInventory key={bm} market={bm} />}
+      {tab === 'inspections' && <DeskInspections key={bm} market={bm} />}
+      {tab === 'newprops' && <DeskNewProps key={bm} market={bm} />}
       {LATER[tab] ? (
         <section className="rounded-2xl border border-line bg-white p-5 max-w-xl">
           <h2 className="text-[15px] font-bold text-ink">{OP_TAB_LABEL[tab]}</h2>

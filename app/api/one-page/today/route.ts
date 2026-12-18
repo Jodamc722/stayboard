@@ -15,7 +15,9 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 30
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
-const first = (s: string | null | undefined) => (str(s).split(/[\s@]+/)[0] || '') || null
+// A display name gives its first word; an email (or anything with digits) gives no name at all, so a personal
+// address's local part never shows as a "first name" (Vic, PR 489).
+const first = (s: string | null | undefined) => { const v = str(s).trim(); if (!v || /[@\d]/.test(v)) return null; return v.split(/\s+/)[0].slice(0, 24) || null }
 
 export async function GET(req: Request) {
   const g = await requireLevel('schedule', 'view'); if (!g.ok) return g.res
