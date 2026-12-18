@@ -5,7 +5,7 @@
 // set (respects sections.omit + empty content), Salato-style hairline accents, page numbers, and
 // print-exact US Letter (8.5x11) output (@page, exact colors, no app chrome).
 import { themeForBook, THEME_CHOICES, SMART } from '@/lib/guide-themes'
-import { stayHeading } from '@/lib/guide-stay-rules'
+import { stayHeading, photoRules } from '@/lib/guide-stay-rules'
 import { guideFaq } from '@/components/GuideMobile'
 import { printPrefs, isCommonSense, howtoShown, isMapItem, splitSteps, dedupeHowtos } from '@/lib/guide-print'
 import { guideSignoff, guideHostLabel, guideHostName, guideBrand, flyerSignoffDefault, FLYER_WELCOME_DEFAULT, FLYER_WELCOME_MAX } from '@/lib/guide-voice'
@@ -99,7 +99,11 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
   const _paRaw = s._photoAssign || {}
   const pa: any = {}
   for (const _k of Object.keys(_paRaw)) pa[_k] = purl(_paRaw[_k])
-  const photos: string[] = (Array.isArray(s._photos) ? s._photos : []).map(purl).filter(Boolean) as string[]
+  // Reading the book, never a photo with text on it, a collage or a lock, and the best one first
+  // (lib/guide-stay-rules photoRules — the same rule as the digital guide). Edit mode shows the saved list.
+  const rules = photoRules(s)
+  const photos: string[] = ((Array.isArray(s._photos) ? s._photos : []).map(purl).filter(Boolean) as string[]).filter(u => edit || rules.clean(u))
+  if (!edit) for (const u of rules.ranked) if (photos.indexOf(u) < 0) photos.push(u)
   // VARIETY IN THE MAGAZINE (Jon, 2026-10-29: the printed book is the magazine left in the unit).
   // The generator often gave four pages four shots of the same room — the kitchen on the cover, the
   // about page, the highlights and the arrival. Reading the book (not editing it), a page whose photo
@@ -109,6 +113,11 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
     const metaArr: any[] = Array.isArray(s._photoMeta) ? s._photoMeta : []
     const catOf: Record<string, string> = {}, texty: Record<string, boolean> = {}
     for (const m of metaArr) { const u = purl(m && m.url); if (u) { catOf[u] = String(m.category || ''); if (m.hasText) texty[u] = true } }
+    // Every saved page photo goes through the rule first: a blocked one is swapped for the best clean one.
+    { const used: string[] = []; for (const k of Object.keys(pa)) { if (!pa[k]) continue; pa[k] = k === 'cover' ? rules.cover(pa[k]) : rules.slot(pa[k], used); if (pa[k]) used.push(pa[k]) } }
+    if (!pa.cover) pa.cover = rules.cover(null)
+    for (const u of Object.keys(texty)) if (rules.clean(u)) delete texty[u]
+    for (const m of metaArr) { const u = purl(m && m.url); if (u && !rules.clean(u)) texty[u] = true }
     const usedU: string[] = [], usedC: string[] = []
     const take = (u: string | null) => { if (!u) return; usedU.push(u); const c = catOf[u]; if (c) usedC.push(c) }
     take(pa.cover || photos[0] || null)
@@ -950,7 +959,7 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
         {(() => {
           const n = ++pageNo
           const used = new Set(Object.values(pa).filter(Boolean))
-          const scene = (s._photoMeta || []).find((x: any) => ['living', 'bedroom', 'view', 'beach', 'pool', 'kitchen', 'dining', 'exterior', 'amenity'].includes(x.category) && !x.hasText && !used.has(x.url))
+          const scene = (s._photoMeta || []).find((x: any) => ['living', 'bedroom', 'view', 'beach', 'pool', 'kitchen', 'dining', 'exterior', 'amenity'].includes(x.category) && rules.clean(x.url) && !used.has(x.url))
           const wifiPhoto = pa.wifi || scene?.url || pa.about || null
           return (
         <Page num={n} id="wifi" noFooter>

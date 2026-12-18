@@ -94,6 +94,52 @@ export function blocksPhoto(p: any): boolean {
   if (typeof p.overlayText === 'boolean') return p.overlayText
   return p.hasText === true
 }
+/**
+ * ONE PHOTO RULE FOR EVERY VERSION (Jon, 2026-12-18: "Should have photos and best photos, never use photos with
+ * tags or collages"). The digital guide, the magazine, the 1-pager and the classic guide all place photos
+ * through this:
+ *   · clean(u): never a photo blocksPhoto refuses (text over it, a collage, a lock or code), never a map, logo
+ *     or appliance close-up on a page, never one rated 1–2. A photo the tagger never saw is refused too
+ *     whenever the book has tags at all.
+ *   · ranked: every clean photo, best first (room and view shots, then cover-worthy, then the tagger's rating).
+ *   · cover(assigned): the saved cover only when it is clean AND cover-worthy (or nothing cover-worthy exists);
+ *     otherwise the best cover-worthy clean photo, else the best clean one.
+ *   · slot(u, used): the saved photo when clean, else the best clean photo not used yet.
+ */
+const SCENE_CATS = ['bedroom', 'living', 'kitchen', 'dining', 'bathroom', 'pool', 'beach', 'view', 'exterior', 'amenity']
+const NOT_ON_A_PAGE = ['map', 'logo', 'appliance']
+export function photoRules(s: any): { clean: (u: unknown) => boolean; ranked: string[]; cover: (assigned?: unknown) => string | null; slot: (u: unknown, used: string[]) => string | null } {
+  const metaArr: any[] = Array.isArray(s?._photoMeta) ? s._photoMeta : []
+  const byUrl: Record<string, any> = {}
+  for (const m of metaArr) if (m && typeof m.url === 'string') byUrl[m.url] = m
+  const tagged = metaArr.length > 0
+  const clean = (u: unknown): boolean => {
+    const v = safeHttps(u)
+    if (!v) return false
+    const m = byUrl[v] || byUrl[String(u)]
+    if (!m) return !tagged
+    if (blocksPhoto(m) || m.dead === true) return false
+    if (NOT_ON_A_PAGE.indexOf(String(m.category || '')) >= 0) return false
+    return Number(m.quality ?? 3) > 2
+  }
+  const score = (m: any) => (SCENE_CATS.indexOf(String(m.category || '')) >= 0 ? 100 : 0) + (m.coverWorthy ? 10 : 0) + Number(m.quality ?? 3)
+  const cleanMeta = metaArr.filter(m => m && clean(m.url)).sort((a, b) => score(b) - score(a))
+  const ranked = cleanMeta.map(m => String(m.url))
+  if (!tagged) for (const p of (Array.isArray(s?._photos) ? s._photos : [])) { const v = safeHttps(typeof p === 'string' ? p : p?.url || p?.original); if (v && ranked.indexOf(v) < 0) ranked.push(v) }
+  const worthy = cleanMeta.filter(m => m.coverWorthy).map(m => String(m.url))
+  const cover = (assigned?: unknown): string | null => {
+    const a = safeHttps(assigned)
+    if (a && clean(a) && (!tagged || byUrl[a]?.coverWorthy || !worthy.length)) return a
+    return worthy[0] || ranked[0] || null
+  }
+  const slot = (u: unknown, used: string[]): string | null => {
+    const v = safeHttps(u)
+    if (v && clean(v)) return v
+    return ranked.find(x => used.indexOf(x) < 0) || null
+  }
+  return { clean, ranked, cover, slot }
+}
+
 const okPhoto = (p: any): p is PhotoMeta => !!p && typeof p.url === 'string' && !!safeHttps(p.url) && !blocksPhoto(p)
 /** Row key → photo categories that may illustrate it. */
 export const ROW_PHOTO: Record<string, string[]> = { pool: ['pool'], beach: ['beach'], laundry: ['laundry', 'appliance', 'kitchen'], parking: ['exterior'] }
@@ -104,12 +150,12 @@ export const ROW_PHOTO: Record<string, string[]> = { pool: ['pool'], beach: ['be
  * Never a photo that blocksPhoto refuses (overlay text, a lock or code, a collage).
  */
 export function photoSet(s: any): { cover: string | null; strip: string[]; rows: Record<string, string>; entry: string | null; allow: (u: unknown) => string | null } {
-  const meta: PhotoMeta[] = (Array.isArray(s?._photoMeta) ? s._photoMeta : []).filter(okPhoto)
+  const rules = photoRules(s)
+  const meta: PhotoMeta[] = (Array.isArray(s?._photoMeta) ? s._photoMeta : []).filter(okPhoto).filter((p: PhotoMeta) => rules.clean(p.url))
   const bad = new Set((Array.isArray(s?._photoMeta) ? s._photoMeta : []).filter((p: any) => p && typeof p.url === 'string' && blocksPhoto(p)).map((p: any) => p.url))
   const best = (xs: PhotoMeta[]) => xs.slice().sort((a, b) => (b.quality || 0) - (a.quality || 0))
-  const assigned = typeof s?._photoAssign?.cover === 'string' && !!safeHttps(s._photoAssign.cover) && !bad.has(s._photoAssign.cover) ? safeHttps(s._photoAssign.cover) : null
   const worthy = best(meta.filter(p => p.coverWorthy))
-  const cover = assigned || (worthy[0] ? worthy[0].url : null)
+  const cover = rules.cover(s?._photoAssign?.cover)
   const rest = worthy.filter(p => p.url !== cover)
   const seen = new Set<string>(), first: PhotoMeta[] = [], again: PhotoMeta[] = []
   for (const p of rest) { const c = p.category || 'other'; if (seen.has(c)) again.push(p); else { seen.add(c); first.push(p) } }

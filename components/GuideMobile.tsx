@@ -25,7 +25,7 @@ import {
 } from 'lucide-react'
 import { DEFAULT_EMERGENCY_CONTACTS, keepContact } from '@/lib/emergency'
 import { themeForBook } from '@/lib/guide-themes'
-import { stayHeading, stayUnit } from '@/lib/guide-stay-rules'
+import { stayHeading, stayUnit, photoRules } from '@/lib/guide-stay-rules'
 import { GuideFlyer } from '@/components/GuideFlyer'
 import { printPrefs, howtoShown, isMapItem, splitSteps, dedupeHowtos } from '@/lib/guide-print'
 import { guideSignoff, guideBrand } from '@/lib/guide-voice'
@@ -76,7 +76,19 @@ export function guideData(gb: any) {
   const lbl = (k: string, def: string) => { const o = (s._labels || {})[k]; return typeof o === 'string' && o.trim() ? o : def }
   const pa: Record<string, string | null> = {}
   for (const k of Object.keys(s._photoAssign || {})) pa[k] = purl(s._photoAssign[k])
-  const photos: string[] = (Array.isArray(s._photos) ? s._photos : []).map(purl).filter(Boolean) as string[]
+  // Never a photo with text on it, a collage or a lock, and the best one first (lib/guide-stay-rules photoRules).
+  const rules = photoRules(s)
+  const photos: string[] = ((Array.isArray(s._photos) ? s._photos : []).map(purl).filter(Boolean) as string[]).filter(u => rules.clean(u))
+  for (const u of rules.ranked) if (photos.indexOf(u) < 0) photos.push(u)
+  {
+    const used: string[] = []
+    for (const k of Object.keys(pa)) {
+      if (!pa[k]) continue
+      if (k === 'cover') pa[k] = rules.cover(pa[k])
+      else pa[k] = rules.slot(pa[k], used)
+      if (pa[k]) used.push(pa[k] as string)
+    }
+  }
   const em = s.emergency || {}
   // Tidy the address (2026-11-06 polish): "4621 North Ocean Boulevard, 33435 Boynton Beach" reads backwards —
   // it becomes "4621 North Ocean Boulevard, Boynton Beach, FL 33435".
@@ -102,7 +114,7 @@ export function guideData(gb: any) {
       return parts.filter((p, i) => !parts.some((q, j) => j !== i && q.length > p.length && q.toLowerCase().includes(p.toLowerCase()))).join(' · ')
     })(),
     line1: str(s.cover?.line1), line2: str(s.cover?.line2),
-    cover: pa.cover || photos[0] || null,
+    cover: pa.cover || rules.cover(null),
     wifiNet: str(s.wifi?.network), wifiPw: str(s.wifi?.password),
     checkIn: str(s.arrival?.checkIn), checkOut: str(s.arrival?.checkOut),
     entry: str(s.arrival?.entry), parking: str(s.arrival?.parking),
