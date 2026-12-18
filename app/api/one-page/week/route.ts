@@ -39,6 +39,10 @@ export async function GET(req: NextRequest) {
     // RETHINK PIECE 2: staged desk changes show on top of Breezeway (a task staged INTO this week is read too).
     const [stagedRaw, logRaw] = await Promise.all([getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null), getSettingFresh<unknown>(DESK_PUSH_LOG_KEY, null).catch(() => null)])
     const staged = readStaged(stagedRaw)
+    // RETHINK PIECE 3: departure picks staged in the Scheduler (schedule_staged) are the same pending work.
+    const { data: sched } = await db.from('schedule_staged').select('listing_id,date,cleaner_id,cleaner_name,helper_ids,helper_names').gte('date', today).not('cleaner_id', 'is', null).limit(500)
+    const schedBy = new Map<string, any>()
+    for (const x of (sched || []) as any[]) schedBy.set(str(x.listing_id) + '|' + str(x.date).slice(0, 10), x)
     const have = new Set((r.rows as any[]).map(t => str(t.id)))
     const pull = Object.values(staged).filter(e => !have.has(e.taskId) && e.after.date >= days[0] && e.after.date <= days[6]).map(e => e.taskId).slice(0, 200)
     if (pull.length) {
@@ -66,10 +70,16 @@ export async function GET(req: NextRequest) {
         assigneeIds: ids.length === names.length ? ids : [], assignees: names.length ? names : (str(t.assignee_name) ? [str(t.assignee_name)] : []), market: place.market })
       const e = staged[str(t.id)], c = cards[cards.length - 1]
       if (e && !done) { c.date = e.after.date; c.time = e.after.time || c.time; c.assigneeIds = e.after.ids; c.assignees = e.after.ids.map(id => roster[id] || 'Someone'); c.staged = true }
+      const sx = !done && c.kind === 'departures' && lid ? schedBy.get(lid + '|' + c.date) : null
+      if (sx) {
+        const hIds = Array.isArray(sx.helper_ids) ? sx.helper_ids.map(Number).filter((n: number) => Number.isFinite(n) && n > 0) : []
+        const hNames = Array.isArray(sx.helper_names) ? sx.helper_names.map(String) : []
+        c.assigneeIds = [Number(sx.cleaner_id), ...hIds]; c.assignees = [str(sx.cleaner_name) || 'Someone', ...hIds.map((_: number, i: number) => hNames[i] || 'Someone')]; c.staged = true
+      }
     }
     const inWeek = cards.filter(c => c.date >= days[0] && c.date <= days[6])
     const log = (Array.isArray(logRaw) ? logRaw : []) as PushLogEntry[]
-    return NextResponse.json({ ok: true, from, today, days, market, cards: inWeek, pending: pushBatch(staged, market).length, lastPush: lastPushLine(log, market, today), truncated: !!r.truncated })
+    return NextResponse.json({ ok: true, from, today, days, market, cards: inWeek, pending: pushBatch(staged, market).length + Array.from(schedBy.keys()).filter(k => market === 'All' || byL[k.split('|')[0]]?.market === market).length, lastPush: lastPushLine(log, market, today), truncated: !!r.truncated })
   } catch (e: any) {
     console.error('one-page week', e)
     return NextResponse.json({ ok: false, error: 'Could not load the week.' }, { status: 500 })

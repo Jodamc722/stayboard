@@ -2,14 +2,21 @@
 // OPS DESK RETHINK, PIECE 2 (Jon 12-18 20:42Z: "I don't know if any of the pushes actually took place"): the one place
 // the desk says what is staged and what reached Breezeway. "N changes not pushed" + Push, and under it the last push
 // ("Last push 3:12 PM by Ana · 14 of 15 in Breezeway"). Push → /api/one-page/push (guard again, then Breezeway).
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { UploadCloud, RefreshCw } from 'lucide-react'
 
 const NAVY = '#0A175F', SAND = '#F3EADB', RED = '#B42318'
 type Failed = { taskId: string; name: string; reason: string }
 
-export function DeskPushBar({ market, pending, lastPush, onPushed }: { market: string; pending: number; lastPush?: string; onPushed: (text: string) => void }) {
+export function DeskPushBar({ market, pending: given, lastPush: givenLast, onPushed, refresh = 0 }: { market: string; pending?: number; lastPush?: string; onPushed: (text: string) => void; refresh?: number }) {
   const [busy, setBusy] = useState(false)
+  // Without counts from the caller (the Scheduler's Day view, the calendar), the bar reads its own.
+  const [own, setOwn] = useState<{ pending: number; lastPush?: string } | null>(null)
+  useEffect(() => {
+    if (given != null) return
+    fetch('/api/one-page/push?market=' + encodeURIComponent(market), { cache: 'no-store' }).then(r => r.json()).then(j => setOwn(j && j.ok ? { pending: j.pending || 0, lastPush: j.lastPush } : null)).catch(() => setOwn(null))
+  }, [market, given, refresh, busy])
+  const pending = given ?? own?.pending ?? 0, lastPush = givenLast ?? own?.lastPush
   const [failed, setFailed] = useState<Failed[]>([])
   const push = async () => {
     setBusy(true); setFailed([])

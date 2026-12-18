@@ -11,6 +11,8 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { neverAssignRefusal } from '@/lib/never-assign'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
 import { liveListings } from '@/lib/multical-data'
+import { listBreezewayPeople } from '@/lib/breezeway'
+import { bustDay } from '@/lib/bust'
 import { DESK_STAGED_KEY, readStaged, currentOf, stageChange } from '@/lib/desk-stage-rules'
 import { checkTasks } from '@/lib/task-guard'
 import { resolveGuardType } from '@/lib/task-guard-rules'
@@ -42,8 +44,12 @@ export async function POST(req: Request) {
   // The desk shows staged changes on top of Breezeway, so a second drag starts from the staged state.
   const store = readStaged(await getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null))
   const mirror = { date: str(row.scheduled_date).slice(0, 10), ids: prevIds, time: hhmm((row as any).sched) }
-  const cur = currentOf(mirror, store[taskId])
   const kind = taskTabOf(str(row.name), row.type_department)
+  let cur = currentOf(mirror, store[taskId])
+  if (kind === 'departures' && lid) {
+    const { data: sr } = await db.from('schedule_staged').select('cleaner_id').eq('listing_id', lid).eq('date', mirror.date).maybeSingle()
+    if (sr && sr.cleaner_id != null) cur = { ...cur, ids: [Number(sr.cleaner_id)] }
+  }
   const task = { id: taskId, name: str(row.name), kind, date: cur.date, time: cur.time || null, done,
     started: !done && (!!row.started_at || /progress|start/i.test(str(row.status))), listingId: lid || null, assigneeIds: cur.ids }
   const plan = planDeskMove(task, { date: body?.date ?? null, assigneeIds: Array.isArray(body?.assigneeIds) ? body.assigneeIds : null, time: body?.time ?? null }, todayET())
@@ -62,6 +68,23 @@ export async function POST(req: Request) {
   let market = ''
   if (lid) { try { market = (await liveListings()).find(u => u.listingId === lid)?.market || '' } catch { /* push groups it under All */ } }
   const after = { date: plan.patch.scheduled_date || cur.date, ids: plan.patch.assignments ?? cur.ids, time: plan.patch.scheduled_time ? hhmm(plan.patch.scheduled_time) : cur.time }
+  // RETHINK PIECE 3 (one engine): a departure clean handed to ONE person is staged where the Scheduler stages it
+  // (schedule_staged, listing + checkout day), so the real Scheduler shows it as Staged and the push carries the
+  // Scheduler's own note (door code, re-book, guest out) and intel block. Anything else stays in desk_staged.
+  if (kind === 'departures' && lid && !plan.dateChanged && !plan.timeChanged && after.ids.length <= 1 && !(after.ids.length === 0 && mirror.ids.length > 0)) {
+    const backToMirror = after.ids.length === mirror.ids.length && after.ids.every(x => mirror.ids.includes(x))
+    let res: { error: any }
+    if (backToMirror || !after.ids.length) res = await db.from('schedule_staged').delete().eq('listing_id', lid).eq('date', mirror.date) as any
+    else {
+      let name: string | null = null
+      try { name = (await listBreezewayPeople()).find(p => Number(p.id) === after.ids[0])?.name || null } catch { /* name is display only */ }
+      res = await db.from('schedule_staged').upsert({ listing_id: lid, date: mirror.date, cleaner_id: after.ids[0], cleaner_name: name, updated_at: new Date().toISOString(), updated_by: str(gate.access.email) || null }, { onConflict: 'listing_id,date' }) as any
+    }
+    if (res.error) return NextResponse.json({ ok: false, error: 'Could not save the change. Try again.' }, { status: 500 })
+    if (store[taskId]) { const rest = { ...store }; delete rest[taskId]; await setSetting(DESK_STAGED_KEY, rest, str(gate.access.email) || null) }
+    bustDay()
+    return NextResponse.json({ ok: true, staged: !backToMirror, taskId, date: mirror.date, assigneeIds: after.ids, undo: plan.undo })
+  }
   const next = stageChange(store, { taskId, listingId: lid || null, name: str(row.name).slice(0, 120), kind, market, mirror, after, names: [], by: str(gate.access.email), at: new Date().toISOString() })
   const w = await setSetting(DESK_STAGED_KEY, next.store, str(gate.access.email) || null)
   if (!w.ok) return NextResponse.json({ ok: false, error: 'Could not save the change. Try again.' }, { status: 500 })

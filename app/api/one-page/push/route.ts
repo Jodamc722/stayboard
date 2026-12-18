@@ -5,8 +5,12 @@
 // read-back into the mirror. Sent ones leave the staged list; failed ones stay with their reason. One line goes to
 // app_settings desk_push_log so the desk can say "Last push 3:12 PM by Ana · 14 of 15 in Breezeway".
 // Same write gate as the move itself (schedule:edit).
-import { NextResponse } from 'next/server'
-import { requireLevel } from '@/lib/access'
+import { NextRequest, NextResponse } from 'next/server'
+import { requireLevel, doorCodePolicy } from '@/lib/access'
+import { buildSchedule } from '@/lib/schedule-build'
+import { descFor } from '@/lib/schedule-desc'
+import { liveListings } from '@/lib/multical-data'
+import { POST as schedulerAssign } from '@/app/api/schedule/assign/route'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { breezewayConfigured, updateBreezewayTask, retrieveBreezewayTask } from '@/lib/breezeway'
 import { neverAssignRefusal } from '@/lib/never-assign'
@@ -20,6 +24,7 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const MARKETS = ['All', 'Miami', 'Broward', 'North', 'NorthAll']
+const inMarket = (m: string, want: string) => want === 'All' || m === want || (want === 'NorthAll' && (m === 'Broward' || m === 'North'))
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 
 export async function POST(req: Request) {
@@ -31,8 +36,18 @@ export async function POST(req: Request) {
   const ids = Array.isArray(body?.taskIds) ? body.taskIds.map(str).filter((x: string) => /^\d{1,15}$/.test(x)).slice(0, 200) : null
   const by = str(gate.access.email)
   const batch = pushBatch(readStaged(await getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null)), market, ids)
-  if (!batch.length) return NextResponse.json({ ok: true, tried: 0, pushed: 0, failed: [] })
   const db = supabaseAdmin()
+  // RETHINK PIECE 3: departure picks staged on the desk or in the Scheduler (schedule_staged) go out through the
+  // SCHEDULER'S OWN push (/api/schedule/assign): same note (descFor), same intel block, same staged-row cleanup.
+  const today = todayET()
+  const { data: schedRows } = ids ? { data: [] as any[] } : await db.from('schedule_staged').select('listing_id,date,cleaner_id,helper_ids').gte('date', today).not('cleaner_id', 'is', null).order('date').limit(200)
+  let deps: any[] = []
+  if ((schedRows || []).length) {
+    const units = await liveListings().catch(() => [])
+    const mk = new Map(units.map(u => [u.listingId, u.market]))
+    deps = ((schedRows || []) as any[]).filter(r => inMarket(mk.get(str(r.listing_id)) || '', market)).slice(0, 80)
+  }
+  if (!batch.length && !deps.length) return NextResponse.json({ ok: true, tried: 0, pushed: 0, failed: [] })
   const sent: string[] = [], failed: { taskId: string; name: string; reason: string }[] = []
   for (const e of batch) {
     const patch = patchOf(e)
@@ -64,13 +79,65 @@ export async function POST(req: Request) {
       failed.push({ taskId: e.taskId, name: e.name, reason: 'Could not send it. Try again.' })
     }
   }
+  if (deps.length) {
+    const direct = doorCodePolicy(gate.access) === 'direct'
+    const byDay = new Map<string, any[]>()
+    for (const d of Array.from(new Set(deps.map(r => str(r.date).slice(0, 10))))) {
+      try {
+        const p = await buildSchedule('day', d)
+        const day = (p?.days || []).find((x: any) => x.date === d) || (p?.days || [])[0]
+        byDay.set(d, Object.values(day?.markets || {}).flat() as any[])
+      } catch { byDay.set(d, []) }
+    }
+    const items: any[] = []
+    for (const r of deps) {
+      const d = str(r.date).slice(0, 10), lid = str(r.listing_id)
+      const c = (byDay.get(d) || []).find((x: any) => str(x.listingId) === lid)
+      const hIds = Array.isArray(r.helper_ids) ? r.helper_ids.map(Number).filter((n: number) => Number.isFinite(n) && n > 0) : []
+      if (!c) { failed.push({ taskId: lid + '|' + d, name: 'Departure clean ' + d, reason: 'Not on the Scheduler for that day any more.' }); continue }
+      items.push({ listingId: lid, date: d, assigneeIds: [Number(r.cleaner_id), ...hIds], description: descFor({ unit: str(c.unit), vendor: c.vendor, rebook: !!c.rebook, doorCode: direct ? c.doorCode : null, guestOut: c.guestOut }), taskId: c.breezewayTaskId || null, sameDayTurn: !!c.sameDayTurn, _unit: str(c.unit) })
+    }
+    if (items.length) {
+      try {
+        const res = await schedulerAssign(new NextRequest(new URL('/api/schedule/assign', req.url), { method: 'POST', headers: { 'Content-Type': 'application/json', cookie: req.headers.get('cookie') || '' }, body: JSON.stringify({ items: items.map(({ _unit, ...x }) => x) }) }))
+        const j: any = await res.json().catch(() => null)
+        const results: any[] = Array.isArray(j?.results) ? j.results : []
+        for (const it of items) {
+          const rr = results.find(x => str(x.listingId) === it.listingId && str(x.date) === it.date)
+          if (rr && rr.ok) sent.push(it.listingId + '|' + it.date)
+          else failed.push({ taskId: it.listingId + '|' + it.date, name: it._unit, reason: str(rr?.error || j?.error || 'The Scheduler push did not answer.').slice(0, 160) })
+        }
+      } catch { for (const it of items) failed.push({ taskId: it.listingId + '|' + it.date, name: it._unit, reason: 'Could not send it. Try again.' }) }
+    }
+  }
   // Re-read before removing: someone may have staged more while this ran. Only what was sent leaves the list.
   const now = readStaged(await getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null))
   for (const id of sent) { const cur = now[id], was = batch.find(x => x.taskId === id); if (cur && was && cur.at === was.at) delete now[id] }
   const s1 = await setSetting(DESK_STAGED_KEY, now, by || null)
-  const entry = { at: new Date().toISOString(), by, market, tried: batch.length, pushed: sent.length, failed: failed.length }
+  const tried = batch.length + deps.length
+  const entry = { at: new Date().toISOString(), by, market, tried, pushed: sent.length, failed: failed.length }
   const log = logPush(await getSettingFresh<unknown>(DESK_PUSH_LOG_KEY, null).catch(() => null), entry)
   await setSetting(DESK_PUSH_LOG_KEY, log, by || null)
   if (sent.length) bustBoards()
-  return NextResponse.json({ ok: s1.ok, tried: batch.length, pushed: sent.length, failed, lastPush: lastPushLine(log, market, todayET()), ...(s1.ok ? {} : { error: 'Sent, but the staged list could not be cleared. Refresh before pushing again.' }) })
+  return NextResponse.json({ ok: s1.ok, tried, pushed: sent.length, failed, lastPush: lastPushLine(log, market, today), ...(s1.ok ? {} : { error: 'Sent, but the staged list could not be cleared. Refresh before pushing again.' }) })
+}
+
+// GET ?market= → { ok, pending, lastPush }: the push bar's own read (views that don't load the week).
+export async function GET(req: NextRequest) {
+  const gate = await requireLevel('schedule', 'view')
+  if (!gate.ok) return gate.res
+  const m = str(req.nextUrl.searchParams.get('market'))
+  const market = MARKETS.includes(m) ? m : 'All'
+  const today = todayET()
+  try {
+    const [stagedRaw, logRaw, sched, units] = await Promise.all([
+      getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null),
+      getSettingFresh<unknown>(DESK_PUSH_LOG_KEY, null).catch(() => null),
+      supabaseAdmin().from('schedule_staged').select('listing_id').gte('date', today).not('cleaner_id', 'is', null).limit(500),
+      liveListings().catch(() => []),
+    ])
+    const mk = new Map(units.map(u => [u.listingId, u.market]))
+    const deps = ((sched.data || []) as any[]).filter(r => inMarket(mk.get(str(r.listing_id)) || '', market)).length
+    return NextResponse.json({ ok: true, pending: pushBatch(readStaged(stagedRaw), market).length + deps, lastPush: lastPushLine((Array.isArray(logRaw) ? logRaw : []) as any[], market, today) })
+  } catch { return NextResponse.json({ ok: false, pending: 0 }) }
 }
