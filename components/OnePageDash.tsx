@@ -5,9 +5,11 @@
 import { useEffect, useState } from 'react'
 import { DASH_PRESETS, type DashPreset, type DashTile, type TeamRow } from '@/lib/one-page-dash-rules'
 import type { NewProp } from '@/lib/one-page-tabs-rules'
+import { kpiSourceLine, type DrrPerson, type DrrTeam } from '@/lib/drr-kpi-rules'
 
 const NAVY = '#0A175F', SLATE = '#6D7480'
-type Dash = { ok: boolean; from: string; to: string; today: string; kpiView: boolean; clockedAt?: string | null; tiles: DashTile[]; team: TeamRow[]; truncated?: boolean; error?: string }
+type Dash = { ok: boolean; from: string; to: string; today: string; kpiView: boolean; clockedAt?: string | null; tiles: DashTile[]; team: TeamRow[]; kpiSource?: 'drr' | 'estimate' | 'mixed' | null; drr?: Drr | null; truncated?: boolean; error?: string }
+type Drr = { from: string | null; to: string | null; syncedAt: string | null; people: DrrPerson[]; team: DrrTeam }
 const md = (ymd: string) => { const [, m, d] = ymd.split('-').map(Number); return `${m}/${d}` }
 
 function useDash(market: string, preset: DashPreset, from: string, to: string) {
@@ -68,11 +70,47 @@ function Column({ title, market, preset, from, to, onTab, compact }: { title?: s
                   </tbody>
                 </table>
                 {!d.kpiView ? <p className="mt-1 text-[11.5px] text-slate-500">Hours show once KPIs go to the team.</p> : null}
+                {kpiSourceLine(d.kpiSource) ? <p className="mt-1 text-[11.5px] text-slate-500">{kpiSourceLine(d.kpiSource)}. Clocked hours: Lighthouse, from Homebase.</p> : null}
                 {hasClock && d.clockedAt ? <p className="mt-1 text-[11.5px] text-slate-500">Clocked hours read live from Homebase · refreshed {new Date(d.clockedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. Edited punches show on the next load.</p> : null}
               </div>) : <p className="mt-1 text-[12.5px] text-slate-500">No finished work in this window.</p>}
           </section>
+          {d.drr ? <DrrCard drr={d.drr} /> : null}
         </>)}
     </div>)
+}
+
+// ERIC'S KPI SCORECARD (Jon 12-18 22:37Z). Person and team lines straight from the DRR document, over the DRR's own window.
+// Speed vs budget = actual ÷ budget (1.00 on budget, lower is faster); at 1.10 or more it is navy bold, never red.
+const fmtX = (n: number | null) => (n == null ? '—' : n.toFixed(2) + '×')
+const stamp = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '')
+function DrrCard({ drr }: { drr: Drr }) {
+  const t = drr.team
+  return (
+    <section className="rounded-2xl border border-line bg-white p-4">
+      <h3 className="text-[13px] font-semibold text-ink">KPI scorecard <span className="ml-1 font-normal text-slate-500">{drr.from && drr.to ? `${md(drr.from)} – ${md(drr.to)}` : ''}</span></h3>
+      <div className="mt-2 grid grid-cols-2 gap-2 text-[12.5px] sm:grid-cols-5">
+        {[['Team score', t.score == null ? '—' : String(t.score)], ['Cleans', String(t.cleans)], ['Clocked', t.hoursClocked == null ? '—' : t.hoursClocked + ' h'], ['Min / clean', t.minPerClean == null ? '—' : String(t.minPerClean)], ['Speed vs budget', fmtX(t.vsBudget)]].map(([k, v], i) => (
+          <div key={k} className="rounded-lg border border-line px-2.5 py-1.5"><div className="text-[18px] font-bold leading-tight" style={{ color: NAVY, ...(i === 4 && t.slow ? { fontWeight: 800 } : {}) }}>{v}</div><div className="text-[11.5px]" style={{ color: SLATE }}>{k}</div></div>))}
+      </div>
+      <ul className="mt-2 flex flex-col gap-1.5 sm:hidden">
+        {drr.people.map(p => (
+          <li key={p.name} className="text-[12.5px]"><span className="font-semibold text-ink">{p.name}</span> <span className="text-slate-600">· {p.score ?? '—'} · {p.cleans} cleans · {p.hoursClocked == null ? '—' : p.hoursClocked + ' h'} · <span style={p.slow ? { color: NAVY, fontWeight: 700 } : undefined}>{fmtX(p.vsBudget)}</span></span></li>))}
+      </ul>
+      <table className="mt-2 hidden w-full text-left text-[12.5px] sm:table">
+        <thead><tr className="text-[11.5px]" style={{ color: SLATE }}>
+          <th className="py-1 pr-2 font-semibold">Name</th><th className="py-1 pr-2 font-semibold">Score</th><th className="py-1 pr-2 font-semibold">Cleans</th><th className="py-1 pr-2 font-semibold">Clocked</th><th className="py-1 pr-2 font-semibold">Min / clean</th><th className="py-1 font-semibold">Speed vs budget</th>
+        </tr></thead>
+        <tbody className="divide-y divide-[#EEF0F4]">
+          {drr.people.map(p => (
+            <tr key={p.name} className="text-ink">
+              <td className="py-1.5 pr-2 font-semibold">{p.name}</td><td className="py-1.5 pr-2">{p.score ?? '—'}</td><td className="py-1.5 pr-2">{p.cleans}</td>
+              <td className="py-1.5 pr-2">{p.hoursClocked == null ? '—' : p.hoursClocked + ' h'}</td><td className="py-1.5 pr-2">{p.minPerClean ?? '—'}</td>
+              <td className="py-1.5" style={p.slow ? { color: NAVY, fontWeight: 700 } : undefined}>{fmtX(p.vsBudget)}</td>
+            </tr>))}
+        </tbody>
+      </table>
+      <p className="mt-1 text-[11.5px] text-slate-500">From Eric's KPI scorecard{drr.syncedAt ? ' · synced ' + stamp(drr.syncedAt) : ''}. Speed 1.00× is on budget; lower is faster.</p>
+    </section>)
 }
 
 function NewProps({ market, onTab }: { market: string; onTab: (t: string) => void }) {

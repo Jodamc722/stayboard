@@ -17,6 +17,8 @@ import { isAiSource, AI_SOURCE_LABEL, CC_CHANNEL_MARKET as CHANNEL_MARKET, type 
 import { marketOf } from '@/lib/segments'
 import { getSetting } from '@/lib/app-settings'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from '@/lib/clean-rates'
+import { getDrrKpi } from '@/lib/drr-kpi'
+import { kpiMinutesFor, srcSummary, type KpiSrc } from '@/lib/drr-kpi-rules'
 import { DASH_V2_KEY, mergeDashV2, kpiVisible } from '@/lib/dispatch-rules'
 
 export const dynamic = 'force-dynamic'
@@ -53,13 +55,18 @@ export async function GET(req: NextRequest) {
     const em = String(g.access.email || '')
     const kpiOk = kpiVisible(isSuperadmin(em) || g.access.role === 'admin', mergeDashV2(dashCfg))
     const rates = resolveCleanRates(rateCfg)
+    const drr = await getDrrKpi()
     const unitById = new Map(units.map(u => [u.listingId, u]))
     const kpiOf = (lid: string): number | null => {
       const u = unitById.get(lid)
       if (!u) return null
       const pc = priceClean(rates, { building: u.building, name: u.unit, bedrooms: u.beds, market: u.market })
-      return pc.source === 'none' || pc.outsourced || pc.ownerCleans ? 0 : Math.round(pc.hours * 60)
+      // Jon 12-18 22:37Z: the clean's KPI minutes come from Eric's DRR scorecard (unit budget); priceClean is the labelled fallback.
+      const k = kpiMinutesFor(u.unit, drr.unitMin, { minutes: pc.source === 'none' ? null : Math.round(pc.hours * 60), skip: !!(pc.outsourced || pc.ownerCleans) })
+      kpiSrcs.push(k.src)
+      return k.min
     }
+    const kpiSrcs: KpiSrc[] = []
     const byL: Record<string, { unit: string; building: string; market: string }> = {}
     for (const u of units) byL[u.listingId] = { unit: u.unit, building: u.building, market: u.market }
     const byHome: Record<string, { lid: string; name: string }> = {}
@@ -112,7 +119,7 @@ export async function GET(req: NextRequest) {
         if (es) x.summary = es
       }))
     }
-    return NextResponse.json({ ok: true, date, today, tasks, onShift, people, slack, truncated: !!r.truncated, shiftsKnown: shiftNames.length > 0, dashV2: mergeDashV2(dashCfg).on, kpiView: kpiOk, shiftMin: Math.round((Number(rates.shiftHours) || 8) * 60) })
+    return NextResponse.json({ ok: true, date, today, tasks, onShift, people, slack, truncated: !!r.truncated, shiftsKnown: shiftNames.length > 0, dashV2: mergeDashV2(dashCfg).on, kpiView: kpiOk, shiftMin: Math.round((Number(rates.shiftHours) || 8) * 60), kpiSource: srcSummary(kpiSrcs), kpiSyncedAt: drr.syncedAt })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
   }

@@ -17,6 +17,8 @@ import { getTimecardsAudited } from '@/lib/homebase-labor'
 import { nameMatchesRoster } from '@/lib/person-name'
 import { kpiDays, fullNamesByFirst, gapWord, hrs } from '@/lib/one-page-kpi-rules'
 import { MARKET_HEADS_KEY, cleanHeads, headSeesKpi } from '@/lib/market-heads-rules'
+import { getDrrKpi } from '@/lib/drr-kpi'
+import { kpiMinutesFor, drrTeam, srcSummary, type KpiSrc } from '@/lib/drr-kpi-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -48,11 +50,16 @@ export async function GET(req: NextRequest) {
     const kpiOk = kpiVisible(isSuperadmin(str(g.access.email)) || g.access.role === 'admin', mergeDashV2(dashCfg)) || (headsKpi?.on === true && Array.isArray(headsKpi?.heads) && headsKpi.heads.map((h: unknown) => str(h).trim().toLowerCase()).includes(str(g.access.email).trim().toLowerCase()) && headSeesKpi(str(g.access.email), cleanHeads(headsRaw), scope))
     const mine = new Map(units.filter(u => !scope || scope.includes(u.market)).map(u => [u.listingId, u]))
     const rates = resolveCleanRates(rateCfg)
+    const drr = await getDrrKpi()
     const kpiOf = (lid: string): number | null => {
       const u = mine.get(lid); if (!u) return null
       const pc = priceClean(rates, { building: u.building, name: u.unit, bedrooms: u.beds, market: u.market })
-      return pc.source === 'none' || pc.outsourced || pc.ownerCleans ? 0 : Math.round(pc.hours * 60)
+      // Jon 12-18 22:37Z: unit budget minutes from Eric's DRR scorecard first; priceClean only as the labelled fallback.
+      const k = kpiMinutesFor(u.unit, drr.unitMin, { minutes: pc.source === 'none' ? null : Math.round(pc.hours * 60), skip: !!(pc.outsourced || pc.ownerCleans) })
+      kpiSrcs.push(k.src)
+      return k.min
     }
+    const kpiSrcs: KpiSrc[] = []
     const [r, props, res] = await Promise.all([
       pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at,started_at')
         .gte('scheduled_date', from).lte('scheduled_date', to).neq('status', 'deleted').order('id').range(a, b), 30),
@@ -112,7 +119,11 @@ export async function GET(req: NextRequest) {
       }
       if (any) { const g = gapWord(cSum, eSum); out.tiles.splice(2, 0, { key: 'clocked', label: 'Clocked vs KPI hours', tab: 'team', value: `${hrs(cSum)} / ${hrs(eSum)}`, sub: g?.text || undefined }) }
     }
-    return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, clockedAt, ...out, truncated: !!(r.truncated || res.truncated) })
+    // ERIC'S SCORECARD (Jon 12-18 22:37Z: "pull the data directly from Erick's app"; KPI per person AND per team). The DRR's own
+    // window (about a month), not the date picker: clocked hours, cleans, minutes per clean, speed vs budget, score. Same
+    // gate as the actuals above (kpiOk). Names are first name + last initial (scorecard rule).
+    const drrOut = kpiOk && drr.housekeepers ? (() => { const t = drrTeam(drr.housekeepers, scope); return t.people.length ? { from: drr.from, to: drr.to, syncedAt: drr.syncedAt, ...t } : null })() : null
+    return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, clockedAt, ...out, kpiSource: srcSummary(kpiSrcs), drr: drrOut, truncated: !!(r.truncated || res.truncated) })
   } catch (e: any) {
     console.error('one-page dash', e)
     return NextResponse.json({ ok: false, error: 'Could not load the dashboard.' }, { status: 500 })

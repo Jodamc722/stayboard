@@ -13,6 +13,8 @@ import { unitLabel } from '@/lib/segments'
 import { weekDays, type WeekCard } from '@/lib/one-page-move-rules'
 import { getSettingFresh, getSetting } from '@/lib/app-settings'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from '@/lib/clean-rates'
+import { getDrrKpi } from '@/lib/drr-kpi'
+import { kpiMinutesFor, srcSummary, type KpiSrc } from '@/lib/drr-kpi-rules'
 import { listBreezewayPeople } from '@/lib/breezeway'
 import { DESK_STAGED_KEY, DESK_PUSH_LOG_KEY, readStaged, pushBatch, lastPushLine, type PushLogEntry } from '@/lib/desk-stage-rules'
 
@@ -59,7 +61,10 @@ export async function GET(req: NextRequest) {
     // 0 when outsourced, owner-cleaned or unpriced) so a cleaner's row can show their KPI day. Targets, not actuals.
     const rates = resolveCleanRates(rateCfg)
     const kpiBy: Record<string, number> = {}
-    for (const u of units) { const pc = priceClean(rates, { building: u.building, name: u.unit, bedrooms: u.beds, market: u.market }); kpiBy[u.listingId] = pc.source === 'none' || pc.outsourced || pc.ownerCleans ? 0 : Math.round(pc.hours * 60) }
+    // Jon 12-18 22:37Z: unit budget minutes from Eric's DRR scorecard first; priceClean only as the labelled fallback.
+    const drr = await getDrrKpi()
+    const srcBy: Record<string, KpiSrc> = {}
+    for (const u of units) { const pc = priceClean(rates, { building: u.building, name: u.unit, bedrooms: u.beds, market: u.market }); const k = kpiMinutesFor(u.unit, drr.unitMin, { minutes: pc.source === 'none' ? null : Math.round(pc.hours * 60), skip: !!(pc.outsourced || pc.ownerCleans) }); kpiBy[u.listingId] = k.min; srcBy[u.listingId] = k.src }
     const byL: Record<string, { unit: string; market: string }> = {}
     for (const u of units) byL[u.listingId] = { unit: unitLabel(u.unit, u.building), market: u.market }
     const byHome: Record<string, { lid: string; name: string }> = {}
@@ -89,7 +94,7 @@ export async function GET(req: NextRequest) {
     }
     const inWeek = cards.filter(c => c.date >= days[0] && c.date <= days[6])
     const log = (Array.isArray(logRaw) ? logRaw : []) as PushLogEntry[]
-    return NextResponse.json({ ok: true, from, today, days, market, cards: inWeek, pending: pushBatch(staged, market).length + Array.from(schedBy.keys()).filter(k => market === 'All' || byL[k.split('|')[0]]?.market === market).length, lastPush: lastPushLine(log, market, today), truncated: !!r.truncated })
+    return NextResponse.json({ ok: true, from, today, days, market, cards: inWeek, pending: pushBatch(staged, market).length + Array.from(schedBy.keys()).filter(k => market === 'All' || byL[k.split('|')[0]]?.market === market).length, lastPush: lastPushLine(log, market, today), truncated: !!r.truncated, kpiSource: srcSummary(inWeek.filter((c: any) => c.kpiMin != null && c.listingId).map((c: any) => srcBy[c.listingId] || 'none')), kpiSyncedAt: drr.syncedAt })
   } catch (e: any) {
     console.error('one-page week', e)
     return NextResponse.json({ ok: false, error: 'Could not load the week.' }, { status: 500 })
