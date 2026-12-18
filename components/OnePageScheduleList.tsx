@@ -135,7 +135,7 @@ export function OnePageScheduleList(p: { market: string }) {
         {pickable && !c.done ? <input type="checkbox" className="h-4 w-4 shrink-0 accent-[#0A175F]" checked={!!pick[c.id]} onClick={e => e.stopPropagation()} onChange={e => setPick(x => ({ ...x, [c.id]: e.target.checked }))} aria-label={'Select ' + c.unit} /> : null}
         {movable ? <GripVertical size={14} className="shrink-0 text-slate-300 group-hover:text-slate-500" aria-hidden /> : c.done ? <Check size={14} className="shrink-0" style={{ color: SLATE }} aria-label="Done" /> : <span className="w-[14px]" />}
         <span className="min-w-0 flex-1">
-          <b className="block text-[13.5px] leading-tight break-words" style={{ color: NAVY }}>{c.unit}</b>
+          <b className="block text-[13.5px] leading-tight break-words" style={{ color: pickable && !c.done && c.date === today ? RED : NAVY }}>{c.unit}</b>
           <span className="block truncate text-[12px]" style={{ color: SLATE }}>{kindWord(c)}{c.time ? ' · ' + clock(minsOf(c.time)) : ''}</span>
         </span>
         {c.staged ? <span className="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold" style={{ borderColor: NAVY, color: NAVY, background: SAND }} title="Not pushed to Breezeway yet">Staged</span> : null}
@@ -152,16 +152,16 @@ export function OnePageScheduleList(p: { market: string }) {
           <button aria-label="Next day" disabled={day >= addDays(today, MOVE_DAYS_AHEAD - 6)} onClick={() => setDay(addDays(day, 1))} className="h-8 px-2 text-slate-600 disabled:opacity-30"><ChevronRight size={15} /></button>
         </div>
         {day !== today && <button onClick={() => setDay(today)} className="text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>Today</button>}
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Task types">
+        <div className="flex max-w-full items-center gap-1 overflow-x-auto whitespace-nowrap" role="group" aria-label="Task types">
           {TYPE_FILTERS.map(t => { const on = types.includes(t.key); return (
             <button key={t.key} aria-pressed={on} onClick={() => { setPick({}); setTypes(x => on ? (x.length > 1 ? x.filter(k => k !== t.key) : x) : [...x, t.key]) }}
-              className={'h-7 rounded-full border px-2.5 text-[12px] font-semibold ' + (on ? 'text-white' : 'bg-white text-slate-600')} style={on ? { background: NAVY, borderColor: NAVY } : undefined}>{t.label}</button>) })}
+              className={'h-7 shrink-0 rounded-full border px-2.5 text-[12px] font-semibold ' + (on ? 'text-white' : 'bg-white text-slate-600')} style={on ? { background: NAVY, borderColor: NAVY } : undefined}>{t.label}</button>) })}
         </div>
-        <span className="text-[12px]" style={{ color: SLATE }}>Drag a task onto a cleaner, tick a few to assign together, or tap one to edit. Changes are staged until you push.</span>
+        <span className="text-[12px]" style={{ color: SLATE }}>Drag or tick to assign. Changes wait until you push.</span>
       </div>
       <div className="mb-3"><DeskPushBar market={p.market} pending={week.pending || 0} lastPush={week.lastPush} onPushed={text => { setToast({ text }); load(day) }} /></div>
 
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+      <div className="flex flex-col gap-4">
         <div className="min-w-0 flex-1 flex flex-col gap-3">
           <section {...dropOn(null, 'tray')} className={'rounded-2xl border bg-white p-4 ' + (over === 'tray' ? 'border-[#0A175F]' : 'border-line')} style={over === 'tray' ? { background: SAND } : undefined}>
             <div className="flex flex-wrap items-center gap-2">
@@ -169,8 +169,9 @@ export function OnePageScheduleList(p: { market: string }) {
               {Object.values(pick).some(Boolean) ? <div className="ml-auto flex items-center gap-1.5">
                 <span className="text-[12px]" style={{ color: SLATE }}>{Object.values(pick).filter(Boolean).length} picked</span>
                 <select aria-label="Assign picked to" value={bulkWho} onChange={e => setBulkWho(e.target.value)} className="h-8 rounded-lg border border-line bg-white px-2 text-[12.5px] text-ink">
-                  <option value="">Assign to…</option>
-                  {roster.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+                  <option value="">Choose a person</option>
+                  <optgroup label="Working today">{people.filter(r => r.personId != null && !r.readOnly).map(r => <option key={r.key} value={r.personId!}>{r.person}</option>)}</optgroup>
+                  <optgroup label="Others">{addable.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</optgroup>
                 </select>
                 <button disabled={!bulkWho || busy === 'bulk'} onClick={() => bulkAssign()} className="h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white disabled:opacity-50" style={{ background: NAVY }}>{busy === 'bulk' ? 'Staging…' : 'Assign'}</button>
                 <button aria-label="Clear picks" onClick={() => setPick({})} className="text-slate-500"><X size={14} /></button>
@@ -179,33 +180,20 @@ export function OnePageScheduleList(p: { market: string }) {
             {tray && tray.byDay[day].length ? <ul className="mt-1 divide-y divide-[#EEF0F4]">{tray.byDay[day].map(c => <Card key={c.id} c={c} fromPerson={null} pickable />)}</ul>
               : <p className="mt-1 text-[12.5px] text-slate-500">Everything on this day has someone.</p>}
           </section>
-          {people.filter(r => r.count).map(r => (
+          {people.filter(r => r.count || extra.some(x => x.id === r.personId)).map(r => (
             <section key={r.key} {...(r.readOnly ? {} : dropOn(r.personId, 'l' + r.key))} className={'rounded-2xl border bg-white p-4 ' + (over === 'l' + r.key ? 'border-[#0A175F]' : 'border-line')}>
-              <h3 className="text-[13px] font-semibold text-ink">{r.person} <span className="ml-1 font-normal text-slate-500">{r.count} {r.count === 1 ? 'task' : 'tasks'}{r.readOnly ? ' · change in Breezeway' : ''}</span></h3>
+              <h3 className="text-[13px] font-semibold text-ink">{r.person} <span className="ml-1 font-normal text-slate-500">{((n: number) => n + (n === 1 ? ' clean' : ' cleans'))(r.byDay[day].filter(isDepartureClean).length)} · {r.byDay[day].filter(c => !c.done).length} open{r.readOnly ? ' · change in Breezeway' : ' · drop here'}</span></h3>
               <ul className="mt-1 divide-y divide-[#EEF0F4]">{r.byDay[day].map(c => <Card key={c.id + r.key} c={c} fromPerson={r.personId} readOnly={r.readOnly} />)}</ul>
             </section>))}
-        </div>
-
-        {/* On a phone the cleaners ride as a sticky row of chips above the list (Mia 12-18); on a desk, the right column. */}
-        <aside className="order-first sticky top-0 z-10 -mx-1 flex w-auto flex-row gap-2 overflow-x-auto bg-[#FBF7F4] px-1 py-2 lg:order-none lg:top-3 lg:mx-0 lg:w-[280px] lg:flex-col lg:overflow-visible lg:bg-transparent lg:p-0 shrink-0" aria-label="Cleaners">
-          <h3 className="hidden text-[13px] font-semibold text-ink lg:block">Cleaners</h3>
-          {people.filter(r => !r.readOnly).map(r => {
-            const open = r.byDay[day].filter(c => !c.done).length, deps = r.byDay[day].filter(isDepartureClean).length
-            return (
-              <div key={r.key} {...dropOn(r.personId, 'r' + r.key)}
-                className={'shrink-0 rounded-xl border px-3 py-2 lg:py-2.5 transition-colors ' + (over === 'r' + r.key ? 'border-[#0A175F] text-white' : dragging ? 'border-dashed border-[#0A175F]/50 bg-white' : 'border-line bg-white')}
-                style={over === 'r' + r.key ? { background: NAVY } : undefined}>
-                <div className="text-[13.5px] font-semibold">{r.person}</div>
-                <div className={'text-[12px] ' + (over === 'r' + r.key ? 'text-white/80' : 'text-slate-500')}>{deps} {deps === 1 ? 'clean' : 'cleans'} · {open} open</div>
-              </div>)
-          })}
+          {/* Mia 12-18: no separate cleaners rail; each lane header is the drop target. Add someone with no work yet here. */}
           {addable.length > 0 && (
             <select aria-label="Add a cleaner" value="" onChange={e => { const id = Number(e.target.value); const r = roster.find(x => x.id === id); if (r) setExtra(x => [...x, { id: r.id, name: r.name }]) }}
-              className="h-9 shrink-0 self-center rounded-lg border border-line bg-white px-2 text-[12.5px] text-ink lg:self-auto">
+              className="h-9 self-start rounded-lg border border-line bg-white px-2 text-[12.5px] text-ink">
               <option value="">+ Add a cleaner</option>
               {addable.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>)}
-        </aside>
+        </div>
+
       </div>
 
       {sheet && <TaskSheet task={sheet} roster={roster} onShift={[]} today={today} onClose={() => setSheet(null)}

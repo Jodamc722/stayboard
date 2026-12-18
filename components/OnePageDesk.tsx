@@ -124,12 +124,7 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
             {OP_SUBS.map(s2 => <button key={s2} onClick={() => setSub(s2)} aria-pressed={sub === s2} className={'h-6 rounded-full px-2.5 text-[11.5px] font-semibold border ' + (sub === s2 ? 'border-transparent text-[#0A175F]' : 'border-white/30 text-white/85 hover:text-white')} style={sub === s2 ? { background: SAND } : undefined}>{s2}</button>)}
           </div> : null}
         </div>
-        {/* ASK LUZ (Jon 12-18 15:37Z): the lead's agent lives in this header, reads the open tab and stages that tab's
-            actions for an OK. Placeholder until the agent build (spec: market-dashboards Agent board). */}
-        <div className="ml-auto hidden md:flex h-9 min-w-[260px] items-center gap-2 rounded-full border border-white/25 bg-white/10 px-3 text-[13px] text-white/70" title="Coming soon" aria-label="Ask Luz, coming soon">
-          <span className="font-semibold text-white">Ask Luz</span><span className="truncate">· about this tab, coming soon</span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Market">
+        <div className="ml-auto flex flex-wrap items-center gap-2" role="group" aria-label="Market">
           {OP_MARKETS.map(x => <button key={x} onClick={() => setM(x)} aria-pressed={m === x} className={pill(m === x)} style={m === x ? { background: SAND } : undefined}>{x === 'All' ? 'All markets' : x}</button>)}
         </div>
       </header>
