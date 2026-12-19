@@ -11,7 +11,7 @@ import { NAVY, SLATE, RED, SAND, getJson, Box } from '@/components/ops-v3-ui'
 type Preset = { id: string; name: string; department: 'housekeeping' | 'inspection' | 'maintenance'; priority: string }
 type Unit = { id: string; unit: string; building: string; state?: string | null }
 type Verdict = { id: string; level: 'ok' | 'warn' | 'block'; reason: string }
-type StagedRow = { key: string; unit: string; name: string; date: string; time: string | null; assignee: string | null; warn: string | null }
+type StagedRow = { key: string; listingId: string; unit: string; name: string; date: string; time: string | null; assignee: string | null; warn: string | null }
 const STATE_WORD: Record<string, string> = { departure: 'departure today', vacant: 'vacant', inhouse: 'guest in house', owner: 'owner stay' }
 
 export function OpsAddTasks({ desks, date, people, kpiNow, shiftMin, idOf, onStaged, onClose }: {
@@ -48,7 +48,8 @@ export function OpsAddTasks({ desks, date, people, kpiNow, shiftMin, idOf, onSta
 
   const blds = useMemo(() => Array.from(new Set((units || []).map(u => u.building))).sort(), [units])
   const shown = (units || []).filter(u => u.building === bld)
-  const ids = Array.from(picked)
+  const dupIds = new Set(staged.filter(r => r.date === day && r.name.trim().toLowerCase() === name.trim().toLowerCase()).map(r => r.listingId))
+  const ids = Array.from(picked).filter(id => !dupIds.has(id))
   const blocked = verdicts ? ids.filter(i => verdicts[i]?.level === 'block').length : 0 // 0 after a check (blocked units are unticked)
   // Blocked units never get a task, so they don't count toward the person's day.
   const add = addMinutes(dept, name) * (ids.length - blocked)
@@ -102,11 +103,13 @@ export function OpsAddTasks({ desks, date, people, kpiNow, shiftMin, idOf, onSta
             <select value={bld} onChange={e => { setBld(e.target.value); setPicked(new Set()); reset() }} className={field + ' mt-1 w-full'}><option value="">{units ? 'Pick a building' : 'Loading…'}</option>{blds.map(b => <option key={b} value={b}>{b}</option>)}</select></label>
           {bld ? <div className="flex flex-col gap-1">
             <div className="flex items-center gap-2 text-[12px]" style={{ color: SLATE }}>{shown.length} units<button onClick={() => { setPicked(new Set(shown.map(u => u.id))); reset() }} className="font-semibold underline">All</button><button onClick={() => { setPicked(new Set()); reset() }} className="font-semibold underline">None</button></div>
-            <div className="grid max-h-[240px] grid-cols-2 gap-1 overflow-y-auto">{shown.map(u => {
+            <div className="grid max-h-[260px] auto-rows-min grid-cols-2 gap-1 overflow-y-auto pb-1">{shown.map(u => {
               const v = verdicts?.[u.id], on = picked.has(u.id)
-              return <label key={u.id} className="flex items-start gap-1.5 rounded-lg border px-2 py-1 text-[12.5px]" style={{ borderColor: v?.level === 'block' ? RED : on ? NAVY : '#E3E5EA' }}>
-                <input type="checkbox" className="mt-0.5" checked={on} disabled={v?.level === 'block'} onChange={() => { setPicked(p => { const n = new Set(p); if (on) n.delete(u.id); else n.add(u.id); return n }); reset() }} />
-                <span className="min-w-0"><b className="text-ink">{unitOnly(u.unit, u.building)}</b> <span style={{ color: SLATE }}>{u.state ? STATE_WORD[u.state] || u.state : ''}</span>
+              // The same task already staged on this unit for this day: locked, so nobody books it twice.
+              const dup = staged.find(r => r.listingId === u.id && r.date === day && r.name.trim().toLowerCase() === name.trim().toLowerCase())
+              return <label key={u.id} className="flex items-start gap-1.5 rounded-lg border px-2 py-1 text-[12.5px]" style={{ borderColor: on && !dup ? NAVY : v?.level === 'block' ? '#B9BDC7' : '#E3E5EA' }}>
+                <input type="checkbox" className="mt-0.5" checked={on && !dup} disabled={v?.level === 'block' || !!dup} onChange={() => { setPicked(p => { const n = new Set(p); if (on) n.delete(u.id); else n.add(u.id); return n }); reset() }} />
+                <span className="min-w-0">{dup ? <span className="block text-[11.5px]" style={{ color: SLATE }}>Already staged{dup.assignee ? ' · ' + dup.assignee : ''}</span> : null}<b className="text-ink">{unitOnly(u.unit, u.building)}</b> <span style={{ color: SLATE }}>{u.state ? STATE_WORD[u.state] || u.state : ''}</span>
                   {v && v.level !== 'ok' ? <span className="block text-[11.5px]" style={{ color: v.level === 'block' ? RED : NAVY }}>{v.level === 'block' ? 'Not allowed: ' : 'Check: '}{v.reason}</span> : v ? <span className="block text-[11.5px]" style={{ color: SLATE }}>OK</span> : null}</span>
               </label>
             })}</div>
