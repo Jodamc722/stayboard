@@ -413,7 +413,8 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
       const r = await fetch(`/api/schedule?${qs.toString()}`)
       const raw = await r.text(); let j: any = null; try { j = raw ? JSON.parse(raw) : null } catch { j = null }
       if (my !== loadSeq.current) return
-      if (!r.ok || !j) throw new Error((j && j.error) || 'Could not load the schedule.')
+      // A 200 without the board shape (e.g. {ok:false}) is an error, not data: the render reads data.totals/days directly.
+      if (!r.ok || !j || !j.totals || !Array.isArray(j.days)) throw new Error((j && j.error) || 'Could not load the schedule.')
       setData(j); setDate(prev => (d || j.weekStart) === prev ? prev : (d || j.weekStart)); setCopyAt(null)
       if (v === 'day' && !embedded && d) writeBoardCopy(v, d, j)
       // Keep row selections across day nav (they're keyed by listingId__date so only matching rows light up); overrides/cleared re-derive from the server staged overlay.

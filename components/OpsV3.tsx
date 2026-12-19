@@ -3,7 +3,7 @@
 // market-dashboards/v3/build-list-v3.md). PR A = shell + Board + Dashboard. Schedule Day (smart order, suggestions),
 // + Add tasks and the new Week / By property come in the next PRs; until then those tabs embed today's desk views.
 // The team's desk (/plan) is untouched. Rules: lib/ops-v3-rules.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ScheduleBoard } from '@/components/ScheduleBoard'
 import { OnePageSchedule } from '@/components/OnePageSchedule'
 import { OnePageByProperty } from '@/components/OnePageByProperty'
@@ -11,16 +11,12 @@ import { DeskPushBar } from '@/components/DeskPushBar'
 import { MarketTeam } from '@/components/MarketTeam'
 import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
 import { DeskInspections, DeskNewProps } from '@/components/OnePageTabs'
-import { deskUnit, deskBuilding, unitOnly } from '@/lib/segments'
+import { OpsScheduleDay } from '@/components/OpsV3Schedule'
+import { NAVY, SAND, SLATE, RED, getJson, todayET, STATE, LABEL, STATE_ORDER, Box, borderOf, useDay, useStage, type LTask } from '@/components/ops-v3-ui'
 import {
-  readiness, needsNow, suggestPerson, unitState, groupUnits, layDay, arrivalWord, clock, isClean, toMin, DAY_START,
+  readiness, needsNow, suggestPerson, leadOf, unitState, groupUnits, layDay, arrivalWord, clock, isClean, toMin, DAY_START,
   type V3Task, type V3Stay, type UnitState, type V3Tile, type V3Person,
 } from '@/lib/ops-v3-rules'
-
-const NAVY = '#0A175F', SAND = '#F3EADB', SLATE = '#6D7480', RED = '#B42318'
-const getJson = (u: string) => fetch(u, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
-const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
-const nowMinET = () => { const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date()); return Number(p.find(x => x.type === 'hour')?.value || 0) * 60 + Number(p.find(x => x.type === 'minute')?.value || 0) }
 
 type Mk = 'All' | 'Miami' | 'North'
 type Sub = 'Both' | 'Broward' | 'Palm Beach'
@@ -35,25 +31,13 @@ function scopeOf(m: Mk, sub: Sub): { api: string; markets: string[] | null; desk
 }
 const deskName = (d: string) => (d === 'North' ? 'Palm Beach' : d)
 
-// Mia 12-19: one fill per state, the same on tiles and timeline blocks. bar = the strip's segment colour.
-const STATE: Record<UnitState, { label: string; bg: string; fg: string; border: string; bar: string }> = {
-  atRisk: { label: 'At risk', bg: '#FFFFFF', fg: NAVY, border: RED, bar: RED },
-  toClean: { label: 'To clean', bg: '#FFFFFF', fg: NAVY, border: SLATE, bar: '#C4C8D0' },
-  cleaning: { label: 'Cleaning', bg: SAND, fg: NAVY, border: SAND, bar: '#E2CFAE' },
-  clean: { label: 'Clean', bg: '#FFFFFF', fg: NAVY, border: NAVY, bar: SLATE },
-  inspected: { label: 'Inspected ✓', bg: NAVY, fg: '#FFFFFF', border: NAVY, bar: NAVY },
-  noWork: { label: 'No work', bg: '#F4F5F7', fg: SLATE, border: '#F4F5F7', bar: '#F4F5F7' },
-}
-const LABEL = 'text-[14px] font-semibold'
-const STATE_ORDER: UnitState[] = ['atRisk', 'toClean', 'cleaning', 'clean', 'inspected', 'noWork']
-
 export function OpsV3() {
   const [m, setM] = useState<Mk>('All')
   const [sub, setSub] = useState<Sub>('Both')
   const [tab, setTab] = useState<Tab>('board')
   const [more, setMore] = useState(false)
   const [date, setDate] = useState(todayET())
-  const [sched, setSched] = useState<'day' | 'week' | 'property'>('day')
+  const [sched, setSched] = useState<'day' | 'classic' | 'week' | 'property'>('day')
   const [bump, setBump] = useState(0)
   const sc = scopeOf(m, sub)
   const pill = (on: boolean) => 'h-8 rounded-full px-3 text-[12.5px] font-semibold border ' + (on ? 'border-transparent text-[#0A175F]' : 'border-white/30 text-white/85 hover:text-white')
@@ -97,9 +81,10 @@ export function OpsV3() {
       {tab === 'dashboard' && <Dashboard key={sc.api} api={sc.api} />}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
         <div className="inline-flex self-start rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
-          {(['day', 'week', 'property'] as const).map(v => <button key={v} onClick={() => setSched(v)} aria-pressed={sched === v} className={'rounded-md px-3 py-1 ' + (sched === v ? 'text-white' : 'text-slate-600')} style={sched === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'week' ? 'Week' : 'By property'}</button>)}
+          {(['day', 'classic', 'week', 'property'] as const).map(v => <button key={v} onClick={() => setSched(v)} aria-pressed={sched === v} className={'rounded-md px-3 py-1 ' + (sched === v ? 'text-white' : 'text-slate-600')} style={sched === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'classic' ? 'Classic' : v === 'week' ? 'Week' : 'By property'}</button>)}
         </div>
-        {perDesk(d => sched === 'day' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} /> : <OnePageByProperty key={d} market={d} />)}
+        {/* Jon 12-19 15:58Z: keep the classic Scheduler (quick clean assigning) next to the new Day (whole day, every task type). */}
+        {sched === 'day' ? <OpsScheduleDay key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} /> : perDesk(d => sched === 'classic' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} /> : <OnePageByProperty key={d} market={d} />)}
       </div>}
       {tab === 'inspections' && perDesk(d => <DeskInspections key={d} market={d} />)}
       {tab === 'inventory' && perDesk(d => <DeskInventory key={d} market={d} />)}
@@ -111,48 +96,15 @@ export function OpsV3() {
 }
 
 // ---------------------------------------------------------------- BOARD
-type CcResp = { ok: boolean; tasks: (V3Task & { market: string })[]; onShift: Record<string, { label: string }>; shiftMin: number; shiftsKnown: boolean }
-/** A task with the labels people read (Mia 12-19, PR 517 helpers): unit "17 West 405", building "Pompano 906", tile "4". */
-type LTask = V3Task & { market: string; short: string }
-type Staged = Record<string, { state: 'busy' | 'staged' | 'check' | 'error'; person: string; msg?: string }>
 function Board({ api, markets, date, onStaged }: { api: string; markets: string[] | null; date: string; onStaged: () => void }) {
-  const [cc, setCc] = useState<CcResp | null | false>(null)
-  const [stays, setStays] = useState<Record<string, V3Stay> | null | false>(null)
-  const [roster, setRoster] = useState<{ id: number; name: string }[]>([])
-  const [staged, setStaged] = useState<Staged>({})
-  const [now, setNow] = useState(nowMinET())
-  useEffect(() => {
-    getJson('/api/command-center?date=' + date).then(j => setCc(j && j.ok ? j : false))
-    getJson(`/api/ops-v3/stays?market=${api}&date=${date}`).then(j => setStays(j && j.ok ? j.stays : false))
-    const t = setInterval(() => setNow(nowMinET()), 60_000); return () => clearInterval(t)
-  }, [api, date])
-  useEffect(() => { getJson('/api/breezeway/people').then(j => setRoster(j && Array.isArray(j.people) ? j.people : [])) }, [])
-  const isToday = date === todayET()
-  // A past or future day is read as start-of-day (nothing has happened) or end (all happened) by the done flags alone.
-  const nowMin = isToday ? now : date < todayET() ? 24 * 60 : toMin(DAY_START)!
-  const tasks: LTask[] = useMemo(() => (cc ? cc.tasks.filter(t => !markets || markets.includes(t.market)).map(t => ({ ...t, unit: deskUnit(t.unit, t.building), building: deskBuilding(t.building, t.unit), short: unitOnly(t.unit, t.building) })) : []), [cc, markets])
+  const { cc, stays, roster, tasks, people, nowMin, isToday } = useDay(api, markets, date)
+  const { staged, give } = useStage(roster, tasks, onStaged)
   if (cc === false || stays === false) return <Box><p className="text-[13px] text-slate-600">Could not read the day. Try again in a minute.</p></Box>
   if (!cc || !stays) return <Box><p className="text-[13px] text-slate-400">Loading the day…</p></Box>
-  const label = (t: V3Task) => t.unit
-  const people = Object.keys(cc.onShift).filter(p => !markets || tasks.some(t => t.assignees.includes(p)))
+  const label = (t: { unit: string }) => t.unit
   const shiftMin: Record<string, number> = {}; for (const p of people) shiftMin[p] = cc.shiftMin
   const r = readiness(tasks, stays, nowMin, shiftMin)
   const nn = needsNow(tasks, stays, nowMin, label)
-  const idOf = (name: string) => {
-    const k = (x: string) => x.toLowerCase().replace(/[^a-z ]/g, '').trim()
-    return roster.find(p => k(p.name) === k(name))?.id ?? tasks.flatMap(t => t.assignees.map((a, i) => [a, t.assigneeIds?.[i]] as const)).find(([a, id]) => a === name && id)?.[1] ?? null
-  }
-  // One tap (Mia #4): stage the suggested person through the desk's guarded move (task guard runs there); Push sends it.
-  const give = async (taskId: string, person: string, confirm = false) => {
-    const id = idOf(person)
-    if (!id) { setStaged(s => ({ ...s, [taskId]: { state: 'error', person, msg: 'No Breezeway id for this person.' } })); return }
-    setStaged(s => ({ ...s, [taskId]: { state: 'busy', person } }))
-    const res = await fetch('/api/one-page/move', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId, assigneeIds: [id], confirm }) }).catch(() => null)
-    const j = res ? await res.json().catch(() => null) : null
-    if (res?.ok && j?.ok) { setStaged(s => ({ ...s, [taskId]: { state: 'staged', person } })); onStaged(); return }
-    if (res?.status === 409 && j?.needsConfirm) { setStaged(s => ({ ...s, [taskId]: { state: 'check', person, msg: String(j.reason || 'Check this day first.') } })); return }
-    setStaged(s => ({ ...s, [taskId]: { state: 'error', person, msg: String(j?.reason || j?.error || 'Could not stage it.') } }))
-  }
   return (
     <div className="flex flex-col gap-4">
       <Readiness r={r} />
@@ -174,7 +126,7 @@ function Board({ api, markets, date, onStaged }: { api: string; markets: string[
                   </span>
                   {st?.state === 'staged' ? <span className="text-[12.5px] font-semibold" style={{ color: NAVY }}>Staged for {st.person} · Push to send</span>
                     : st?.state === 'check' ? <span className="flex flex-wrap items-center gap-2 text-[12px]" style={{ color: SLATE }}>{st.msg}<button onClick={() => give(x.taskId, st.person, true)} className="rounded-lg px-2.5 py-1 text-[12px] font-semibold text-white" style={{ background: NAVY }}>Give anyway</button></span>
-                    : pick ? <button disabled={st?.state === 'busy'} onClick={() => give(x.taskId, pick.person)} className="self-start rounded-lg px-3 py-1.5 text-left text-[12.5px] font-semibold text-white disabled:opacity-60" style={{ background: NAVY }}>
+                    : pick ? <button disabled={st?.state === 'busy'} onClick={() => give(x.taskId, pick.person)} className="self-start rounded-lg px-3 py-1.5 text-left text-[12.5px] font-semibold text-white disabled:!bg-[#C4C7CE]" style={{ background: NAVY }}>
                         {x.action === 'Move' ? 'Move to' : 'Give'} {pick.person.split(/\s+/)[0]} · {pick.why}</button>
                     : <span className="text-[12px]" style={{ color: SLATE }}>Nobody on shift has room. Open Schedule to rearrange.</span>}
                   {st?.state === 'error' ? <span className="text-[12px]" style={{ color: RED }}>{st.msg}</span> : null}
@@ -186,10 +138,6 @@ function Board({ api, markets, date, onStaged }: { api: string; markets: string[
       </div>
     </div>
   )
-}
-
-function Box({ title, right, children }: { title?: string; right?: React.ReactNode; children: React.ReactNode }) {
-  return <section className="rounded-2xl border border-line bg-white p-4">{title ? <div className="mb-2 flex items-center gap-2"><h2 className="text-[14px] font-bold text-ink">{title}</h2><div className="ml-auto">{right}</div></div> : null}{children}</section>
 }
 
 function Readiness({ r }: { r: ReturnType<typeof readiness> }) {
@@ -225,8 +173,8 @@ function Dispatch({ tasks, stays, nowMin, people, showNow }: { tasks: V3Task[]; 
   const blockState = (t: V3Task, late: boolean): UnitState => t.done ? (unitState(byUnit.get(t.listingId || '') || [t], undefined, nowMin) === 'inspected' ? 'inspected' : 'clean') : t.started ? 'cleaning' : late ? 'atRisk' : 'toClean'
   const cleans = tasks.filter(t => isClean(t.kind))
   const tray = cleans.filter(t => !t.assignees.length && !t.done)
-  const names = Array.from(new Set([...people, ...cleans.flatMap(t => t.assignees)])).sort()
-  const rows = names.map(p => ({ p, blocks: layDay(cleans.filter(t => t.assignees.includes(p)), stays, nowMin) })).filter(x => x.blocks.length || people.includes(x.p))
+  const names = Array.from(new Set([...people, ...cleans.map(leadOf).filter(Boolean)])).sort()
+  const rows = names.map(p => ({ p, blocks: layDay(cleans.filter(t => leadOf(t) === p), stays, nowMin) })).filter(x => x.blocks.length || people.includes(x.p))
   // The axis runs to the latest planned end (at least 7 PM) so no clean runs off the right edge.
   const T1 = Math.max(19 * 60, Math.ceil((Math.max(0, ...rows.flatMap(r => r.blocks.map(b => b.end))) + 30) / 60) * 60)
   const pos = (min: number) => `${Math.max(0, Math.min(100, 100 * (min - T0) / (T1 - T0)))}%`
@@ -253,12 +201,12 @@ function Dispatch({ tasks, stays, nowMin, people, showNow }: { tasks: V3Task[]; 
             <div className="relative h-11 flex-1 rounded-md" style={{ background: '#F7F8FA' }}>
               {showNow ? <div className="absolute inset-y-0 w-px" style={{ left: pos(nowMin), background: RED }} aria-hidden /> : null}
               {blocks.map(b => {
-                const s = b.task.listingId ? stays[b.task.listingId] : undefined, st = STATE[blockState(b.task, b.late)]
+                const s = b.task.listingId ? stays[b.task.listingId] : undefined, bs = blockState(b.task, b.late), st = STATE[bs]
                 return <div key={b.task.id}>
                   {b.waitFrom != null ? <div className="absolute inset-y-1 rounded" title="Waiting for checkout" style={{ left: pos(b.waitFrom), width: `calc(${pos(b.start)} - ${pos(b.waitFrom)})`, background: 'repeating-linear-gradient(135deg,#E7E9EF 0 4px,#F7F8FA 4px 8px)' }} /> : null}
                   <div className="absolute inset-y-1 overflow-hidden rounded px-1.5 py-0.5 text-[11px] leading-[1.25]" title={`${b.task.unit} · ${clock(b.start)}–${clock(b.end)} · ${arrivalWord(s)}`}
-                    style={{ left: pos(b.start), width: `calc(${pos(b.end)} - ${pos(b.start)})`, background: st.bg, color: st.fg, border: `1.5px solid ${st.border}` }}>
-                    <div className="truncate font-bold">{b.task.unit}</div><div className="truncate" style={{ opacity: 0.8 }}>{arrivalWord(s)}</div>
+                    style={{ left: pos(b.start), width: `calc(${pos(b.end)} - ${pos(b.start)})`, background: st.bg, color: st.fg, border: borderOf(bs, b.late) }}>
+                    <div className="truncate font-bold">{b.task.unit}{b.task.assignees.length > 1 ? ' + ' + b.task.assignees.slice(1).map(x => x.split(/\s+/)[0]).join(', ') : ''}</div><div className="truncate" style={{ opacity: 0.8 }}>{arrivalWord(s)}</div>
                   </div>
                 </div>
               })}
@@ -287,7 +235,7 @@ function UnitTiles({ tasks, stays, nowMin }: { tasks: V3Task[]; stays: Record<st
           <div className={'mb-1 ' + LABEL} style={{ color: SLATE }}>{b} · {us.length}</div>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-1.5">
             {us.sort((x, y) => STATE_ORDER.indexOf(x.st) - STATE_ORDER.indexOf(y.st) || x.short.localeCompare(y.short, undefined, { numeric: true })).map(u => (
-              <div key={u.lid} className="rounded-lg px-2 py-1.5" style={{ background: STATE[u.st].bg, color: STATE[u.st].fg, border: `1.5px solid ${STATE[u.st].border}` }}>
+              <div key={u.lid} className="rounded-lg px-2 py-1.5" style={{ background: STATE[u.st].bg, color: STATE[u.st].fg, border: borderOf(u.st) }}>
                 <div className="truncate text-[13px] font-bold">{u.short}</div>
                 <div className="truncate text-[11.5px]" style={{ color: u.st === 'inspected' ? '#FFFFFF' : u.st === 'atRisk' ? RED : SLATE }}>{STATE[u.st].label} · {u.s?.in ? `in ${clock(u.s.in)}` : u.s?.occupied ? 'guest in house' : 'no arrival'}</div>
               </div>))}
