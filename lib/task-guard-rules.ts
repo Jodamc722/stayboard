@@ -114,6 +114,7 @@ export function judgeFacts(type: GuardType, f: DayFacts): GuardVerdict {
       if (f.inHouse) return CHECK('guest in house: needs CCS permission to enter')
       if (f.ownerBlock) return CHECK('owner block: check with the owner first')
       if (f.departing && f.arriving) return CHECK('turn day: after checkout, before arrival')
+      if (f.departing) return CHECK('after checkout')
       if (f.arriving) return CHECK('finish before check-in')
       return OK()
     case 'hk_audit':
@@ -191,6 +192,7 @@ export function isOutsideGuesty(building: string, nickname: string, list: string
 export function judgeOutsideGuesty(type: GuardType): GuardVerdict {
   if (type === 'other') return { level: 'warn', reason: 'not a planned type: check the unit' }
   if (type === 'inspection') return { level: 'warn', reason: 'bookings are in Cloudbeds: check who is in house' }
+  if (type === 'maintenance') return { level: 'warn', reason: 'bookings are in Cloudbeds: check who is in house, CCS permission to enter' }
   return { level: 'block', reason: 'bookings are in Cloudbeds: Lighthouse can\'t see if a guest is in house' }
 }
 export const guardLabel = (t: GuardType) => LABEL[t]
