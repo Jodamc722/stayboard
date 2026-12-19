@@ -27,7 +27,7 @@ export default async function ReviewOne({ params }: { params: { id: string } }) 
   // Next in the queue: the next draft in the same building (by unit), else the next draft anywhere.
   let nextId = ''
   try {
-    const { data: drafts } = await db.from('guidebooks').select('id, listing_id, status, listing_name').neq('status', 'live').neq('status', 'approved').order('listing_name').limit(500)
+    const { data: drafts } = await db.from('guidebooks').select('id, listing_id, status, listing_name').not('status', 'in', '(live,approved,superseded)').order('listing_name').limit(500)
     const ids = Array.from(new Set((drafts || []).map((d: any) => d.listing_id).filter(Boolean)))
     const { data: ls } = ids.length ? await db.from('guesty_listings').select('id, nickname, building, unit').in('id', ids) : { data: [] as any[] }
     const lb: Record<string, any> = {}

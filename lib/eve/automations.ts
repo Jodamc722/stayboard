@@ -78,6 +78,8 @@ export const AUTOMATIONS: AutomationDef[] = [
     what: 'At 6:20 AM ET, builds the Miami and Broward Field Runs without sending them and checks them: no masked value printed, section counts match, no clean called unassigned while a confirmed guest stays past today. Result in app_settings ops_brief_gate. The 7 AM send is unchanged.', receipt: 'automation_runs' },
   { key: 'agent-ops', label: 'Approved agent actions', area: 'ops', path: '/api/cron/agent-ops',
     what: 'Every 5 minutes, runs Jon-approved one-off actions queued in agent_ops (review replies, agreement attach from Drive, Botanica ports and reconciles, the bot joining a public Slack channel) once each, through the same functions the buttons use. Dry rows change nothing; live rows need a named approver.', receipt: 'automation_runs' },
+  { key: 'guidebook-refresh', label: 'Guidebook auto-write', area: 'guests', path: '/api/cron/guidebook-refresh',
+    what: 'Every two hours, writes a draft guidebook for each active unit that has none, and a new draft for any unit whose Guesty facts changed since its book was written (two books a run). Drafts only: the Guesty link changes only when someone approves the draft in Review.', receipt: 'automation_runs' },
   { key: 'faq-rebuild', label: 'Property FAQ rebuild', area: 'ops', path: '/api/cron/faq-rebuild',
     what: 'Nightly at about 3 AM ET, rebuilds /faq from Guesty (the same build as the Rebuild from Guesty button). Keeps the quirks, contacts and owners people wrote.', receipt: 'automation_runs' },
   { key: 'revenue-sync', label: 'Revenue app mirror', area: 'money', path: '/api/cron/revenue-sync',

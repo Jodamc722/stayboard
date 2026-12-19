@@ -7,10 +7,17 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
 const BASE = process.env.GUESTY_BASE_URL || 'https://open-api.guesty.com/v1'
+/** The only statuses whose link may reach Guesty. */
+const PUSHABLE = ['approved', 'live']
 
 // Writes each guidebook's guest shareable link (/g/<id>) into the property-level
 // "Guidebook" custom field in Guesty, per listing. Uses the dedicated
 // /custom-fields endpoint so it only updates that one field.
+//
+// APPROVED BOOKS ONLY (Jon, 2026-12-18: "link does not push to guesty until approved"). Only a book
+// whose status is approved or live is ever written — whichever way this is called ({ all: true } from
+// the Guidebooks page, or { bookIds } from Review's approve). A draft is skipped and listed in
+// `skippedDrafts`, so the newest APPROVED book per listing is the one Guesty gets.
 export async function POST(req: NextRequest) {
   const gate = await requireLevel('guidebooks', 'edit')
   if (!gate.ok) return gate.res
@@ -84,8 +91,16 @@ export async function POST(req: NextRequest) {
   // only the newest 1,000 (every generation adds a row), so a listing whose newest book sits further
   // down is skipped. Widening it widens a Guesty write — held for Jon (2026-09-29 fix pass).
   let q = sb.from('guidebooks').select('id, listing_id, listing_name, updated_at').not('sections', 'is', null).order('updated_at', { ascending: false }).limit(1000) // deliberate cap: Jon to decide — paging this widens the Guesty write to every listing's newest book
+  q = q.in('status', PUSHABLE)
   if (!all && bookIds.length) q = q.in('id', bookIds)
+  else if (!all) return NextResponse.json({ error: 'bookIds or all required' }, { status: 400 })
   const { data: books } = await q
+  // Asked for by id but not approved: say so instead of quietly doing nothing.
+  let skippedDrafts: string[] = []
+  if (!all && bookIds.length) {
+    const got = new Set((books || []).map((b: any) => String(b.id)))
+    skippedDrafts = bookIds.filter((id) => !got.has(id))
+  }
   const seen = new Set<string>()
   const rows = (books || []).filter((b: any) => {
     if (!b?.listing_id) return false
@@ -114,5 +129,5 @@ export async function POST(req: NextRequest) {
   }
 
   const pushed = results.filter((x) => x.ok).length
-  return NextResponse.json({ ok: true, pushed, total: results.length, fieldId, results: results.slice(0, 60) })
+  return NextResponse.json({ ok: true, pushed, total: results.length, fieldId, results: results.slice(0, 60), ...(skippedDrafts.length ? { skippedDrafts } : {}) })
 }
