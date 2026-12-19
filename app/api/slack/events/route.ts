@@ -49,7 +49,7 @@ import { resolveLighthouseEmail, identityHint } from '@/lib/slack-identity'
 import { accessForEmail } from '@/lib/access'
 import { tierFor, tierNote, isEveRoom } from '@/lib/eve/slack-tier'
 import { postProvenance } from '@/lib/eve/provenance'
-import { tagPosition, translateChecked } from '@/lib/eve/slack-triage'
+import { tagPosition } from '@/lib/eve/slack-triage'
 import { handleApprovalReply } from '@/lib/eve/slack-approvals'
 import { getEveAskers, canAskEve } from '@/lib/eve/slack-askers'
 import { supabaseAdmin } from '@/lib/supabase-admin'
@@ -422,7 +422,7 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
   if (!(await botToken())) {
     // The one silent path left, and now it is not silent: no token means the Slack connection could
     // not be read (a database blip on a cold instance is the usual reason). The receipt says so.
-    await recordRun({ name: tagPosition(String(ev.text || ''), me) === 'end' ? 'slack-translate' : 'slack-eve', ok: false, error: 'no bot token — the Slack connection could not be read', detail: { channel, ts: String(ev.ts || '') } })
+    await recordRun({ name: 'slack-eve', ok: false, error: 'no bot token — the Slack connection could not be read', detail: { channel, ts: String(ev.ts || '') } })
     return ok()
   }
 
@@ -444,72 +444,25 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
     return ok()
   }
 
-  // ---- THE TAG'S POSITION IS THE INSTRUCTION (Jon, 2026-09-22) -------------------------------
-  // Tagged at the FRONT, she was asked something and answers it. Tagged at the END, the message
-  // was not addressed to her at all -- it was posted for the room, and the tag is a request to
-  // make it readable by the other half of the team. Spanish becomes English, English becomes
-  // Spanish, translation only.
+  // ---- @EVE TALKS TO EVE. TRANSLATING IS @TRANSLATE'S JOB (Jon, 2026-12-18) --------------------
+  // "Eve keeps responding as if it's something else. When we tag Eve at the end, it only translates."
+  // and then: "we need to figure out a different @tag that actually is a tag that will translate it.
+  // Period. I don't think it should be @Eve."
   //
-  // This sits AHEAD of runEve deliberately. A tag at the end used to spend a whole Eve turn (~100k
-  // tokens of tool schemas, atlas and memories) answering a question nobody asked. Now it is one
-  // Haiku call, and a message with nothing to translate costs nothing at all.
-  //
-  // IT TRANSLATES REGARDLESS, AND IN EVERY CHANNEL. Jon, 2026-09-22: "As long as Eve is tagged at
-  // the very end of the message, then Eve translates it... This should work across all channels."
-  // An earlier cut gated this on a local language heuristic and stayed silent when it could not
-  // tell, which is the worst failure available: a real message tagged, nothing back, and no way to
-  // tell that from Eve being broken. The heuristic is only a hint to the translator now; the model
-  // decides the language. The one case still skipped is a message with nothing to translate — a
-  // bare link, a unit number, an emoji — because there is no translation of "401".
-  //
-  // STRICT, BOTH WAYS (Jon, 2026-09-28: "make sure that rule always works"). The tag at the very
-  // END translates and never asks a question; the tag at the FRONT answers. A tag in the middle of
-  // a sentence is a sentence addressed to her and answers too (it used to translate). The
-  // translation is checked for direction and for stray questions, retried once, and a failure
-  // posts one plain line instead of nothing — see translateChecked.
-  // A REPLY TO HER ANSWER IS ADDRESSED TO HER (2026-09-30 audit). "rustic 23 is an extension @Eve"
-  // under her answer about Rustic 23 was translated into Spanish; the correction was lost and Jon had
-  // to repeat it. In a thread where her previous message was an answer, a tag at the end is a reply to
-  // that answer and goes to the answer path — with the previous exchange, so a correction is captured.
-  // A TAG AT THE END ALWAYS TRANSLATES — NO EXCEPTIONS (Jon, 2026-10-01: "Make sure it works 100% of
-  // the time. Very important."). The 2026-09-30 exception that sent an end-tag under her answer to the
-  // answer path made the rule unpredictable in exactly the threads people use most; it is gone. To
-  // correct her or ask a follow-up, tag her at the FRONT. The previous exchange is still read below for
-  // the answer path.
+  // Until today the POSITION of her tag was the instruction: at the very end it translated, anywhere
+  // else it answered (2026-09-22 → 2026-10-01). So "can you check 401 @Eve" came back as Spanish. Now
+  // @Eve anywhere is a message to her and she answers. Translation is a separate Slack bot, @Translate,
+  // with its own webhook: app/api/slack/translate/route.ts.
   const last = await lastExchange(channel, ev, me).catch(() => null)
-  // AGENT POSTS: TRANSLATE ONLY (Jon, 2026-12-13, Slack noise audit). A post from Jon's account that is one of his
-  // agents' ("Jon's AI assistant (…)" or the "Sent using Claude" line) is never answered, wherever the tag sits: it is
-  // translated, with the "For Jon:" notes and the Claude line taken out first, and a bare thank-you is not translated.
-  const { isAgentPost, forRoom, isShortThanks } = await import('@/lib/eve/agent-post')
+  // AGENT POSTS: NOT ANSWERED, NOT TRANSLATED (Jon, 2026-12-13 and 2026-12-14, quiet plan). A post from Jon's
+  // account that is one of his agents' is already in both languages; a tag on it (the old translator tag the
+  // agents still append) is ignored. (Posts sent from the Eve bot itself never reach here: bot messages are dropped above.)
+  const { isAgentPost, isShortThanks } = await import('@/lib/eve/agent-post')
   const { JON_SLACK_ID } = await import('@/lib/slack-rules')
   const agentPost = user === JON_SLACK_ID && isAgentPost(String(ev.text || ''))
-  // NO TRANSLATION OF AGENT POSTS AT ALL (Jon 2026-12-14, quiet plan: "Approve all 6 changes"). Agents now write
-  // English and Spanish in ONE message, so the second, translated copy is gone even when the old tag is still on it.
-  // (Posts sent from the Eve bot itself never reach here: bot messages are dropped above.)
   if (agentPost) {
     await finish(eventId)
     await recordRun({ name: 'slack-translate', ok: true, itemCount: 0, detail: { channel, ts: String(ev.ts || ''), outcome: isShortThanks(String(ev.text || '')) ? 'agent post: nothing to translate' : 'agent post: not translated (one bilingual message)' } })
-    return ok()
-  }
-  if (agentPost || (!viaReply && tagPosition(String(ev.text || ''), me) === 'end')) {
-    const t0 = Date.now()
-    // People's tags ride through the translation as placeholders and come back as real tags
-    // (lib/eve/slack-mentions): the person named in the original is named — and pinged — in the
-    // translation, instead of appearing as a raw user id.
-    const kept = protectMentions(agentPost ? forRoom(String(ev.text || '')) : String(ev.text || ''), me)
-    const out = await translateChecked(kept.text)
-    let posted: { ok: boolean; error?: string } = { ok: true }
-    if (out) posted = await say(channel, threadTs, kept.restore(out.text), { raw: true })
-    if (posted.ok) await finish(eventId)
-    // THE RECEIPT. Every back-tag writes one (automation_runs, 'slack-translate'), so "is the
-    // translation working?" is answered by the Health page and by Eve herself, not by guessing:
-    // when it ran, whether it posted, whether it fell back to the apology line, and the Slack error
-    // if the post failed. Never the message text.
-    await recordRun({
-      name: 'slack-translate', ok: posted.ok && !(out && out.fallback), itemCount: out && posted.ok ? 1 : 0, ms: Date.now() - t0,
-      detail: { channel, ts: String(ev.ts || ''), chars: kept.text.length, outcome: !out ? 'nothing to translate' : out.fallback ? 'fallback line' : 'translated', retry: isRetry },
-      error: !posted.ok ? 'Slack post failed: ' + posted.error : out && out.fallback ? 'translation failed twice — posted the fallback line' : null,
-    })
     return ok()
   }
 
@@ -546,8 +499,8 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
   // "can we have it where only select user can ask eve questions? in slack". An editable list of
   // named people in /users -> App settings, and one short line back to anyone not on it.
   //
-  // ANSWERING ONLY. The translate path returned above this point, so a tag at the END still works
-  // for everyone -- that is the crews making their own messages readable and it reveals nothing.
+  // ANSWERING ONLY. Translating is @Translate's (app/api/slack/translate) and is open to everyone --
+  // that is the crews making their own messages readable and it reveals nothing.
   //
   // An EMPTY list means everyone, which is the safe default rather than a clever one: the other way
   // round, shipping this would switch Eve off for the whole company and look exactly like an
@@ -556,6 +509,13 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
     const askers = await getEveAskers()
     const verdict = canAskEve(askers, user, email)
     if (!verdict.allowed) {
+      // THE OLD HABIT (2026-12-18). The crews were trained to tag @Eve at the end to translate. Someone
+      // not on the askers list who still does that is pointed at @Translate instead of refused.
+      if (!viaReply && tagPosition(String(ev.text || ''), me) === 'end') {
+        await say(channel, threadTs, 'To translate a message, tag @Translate instead of me. / Para traducir un mensaje, etiqueta a @Translate en lugar de a mí.', { raw: true })
+        await finish(eventId)
+        return ok()
+      }
       await say(channel, threadTs, verdict.line)
       return ok()
     }
