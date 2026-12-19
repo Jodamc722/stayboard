@@ -38,7 +38,9 @@ export async function getStaffing(): Promise<Staffing> {
     getSetting<any>('market_heads', null).catch(() => null),
   ])
   const listOf = (v: any): (string | number)[] => [...(Array.isArray(v?.names) ? v.names.map(str) : []), ...(Array.isArray(v?.ids) ? v.ids.map(Number).filter(Number.isFinite) : [])]
-  const managers = heads && typeof heads === 'object' ? Object.values(heads).map((h: any) => str(h?.name)).filter(Boolean) : []
+  // Market heads are keyed by email; their full names come from the Homebase employee with that email (never first names).
+  const headEmails = new Set(heads && typeof heads === 'object' ? Object.keys(heads).map(e => e.trim().toLowerCase()) : [])
+  const managers = (employees as any[]).filter(e => e.email && headEmails.has(str(e.email).trim().toLowerCase())).map(e => str(e.name)).filter(n => /\s/.test(n))
   const marketOf = new Map(units.map(u => [u.listingId, u.market]))
   const byHome: Record<string, string> = {}
   for (const p of ((props.data || []) as any[])) byHome[String(p.home_id)] = str(p.reference_property_id)

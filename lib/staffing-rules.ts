@@ -36,7 +36,7 @@ export function deriveStaffing(o: {
   today: string; assignments: StAssign[]; cards: StCard[]; shifts: StShift[]; staff: StStaff[]; employees: StEmployee[]; salaried: string[]
   /** app_settings kpi_staff_include / kpi_staff_exclude: names or Breezeway person ids. Win over every rule. */
   include?: (string | number)[]; exclude?: (string | number)[]
-  /** Ops managers (app_settings market_heads names): never on the housekeeping KPI. */
+  /** Full names of people never on the housekeeping KPI (the market heads, matched by email to Homebase). */
   managers?: string[]
   same: (a: string, b: string) => boolean
 }): StaffingRow[] {
@@ -89,11 +89,11 @@ export function deriveStaffing(o: {
     // Jon 12-19 03:27Z: a housekeeping supervisor who cleans counts (no 1/5 threshold). Ops managers never do.
     const hkRole = /housekeep|cleaner|limpieza|hk\b|supervis/i.test(role)
     const notHk = role && !hkRole ? true : !role && total > 0 && dc / total < 0.2
-    const firstTok = (x: string) => String(x || '').trim().toLowerCase().split(/\s+/)[0]
-    const manager = (o.managers || []).some(m => { const n = String(m || '').trim(); return !!n && (/\s/.test(n) ? (n === k || o.same(n, k)) : firstTok(n) === firstTok(k)) })
+    // Full names only (Vic): a first name alone could drop a cleaner who shares it.
+    const manager = (o.managers || []).some(m => { const n = String(m || '').trim(); return /\s/.test(n) && (n === k || o.same(n, k)) })
     const listed = (list?: (string | number)[]) => (list || []).some(v => typeof v === 'number' || /^\d+$/.test(String(v)) ? !!ids.get(k)?.has(Number(v)) : (String(v).trim() === k || o.same(String(v).trim(), k)))
     const why = listed(o.exclude) ? 'excluded by override' : listed(o.include) ? 'included by override'
-      : shared ? 'shared login' : manager ? 'ops manager' : salaried ? 'not on hourly KPI' : !dc ? 'no departure cleans in 30 days' : notHk ? (role ? `role: ${role}` : 'mostly other work') : gone ? 'no longer working' : 'holds departure cleans'
+      : shared ? 'shared login' : manager ? 'not on housekeeping KPI' : salaried ? 'not on hourly KPI' : !dc ? 'no departure cleans in 30 days' : notHk ? (role ? `role: ${role}` : 'mostly other work') : gone ? 'no longer working' : 'holds departure cleans'
     const p = planned.get(k) || {}
     const ph = Object.values(p)
     return {
