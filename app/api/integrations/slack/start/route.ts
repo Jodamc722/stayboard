@@ -61,6 +61,11 @@ const SCOPES = [
   // HK damage reports → claims (2026-10-07): the photos housekeepers post in #vr-hkdamagereports are
   // copied into the claim as evidence. Slack only hands over file bytes with this scope.
   'files:read',
+  // THE SCHEDULER'S PUSH TO SLACK (2026-12-18). The day sheet is a picture uploaded with
+  // files.getUploadURLExternal, and Slack refuses that without files:write. It was never on this list, so
+  // every push since September came back `missing_scope` and nothing reached the crew channels. A reconnect
+  // after this merge grants it.
+  'files:write',
 ].join(',')
 
 export async function GET(req: NextRequest) {
