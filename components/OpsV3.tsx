@@ -88,7 +88,7 @@ export function OpsV3() {
         {sched === 'day' ? <OpsScheduleDay key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} /> : perDesk(d => sched === 'classic' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} /> : <OnePageByProperty key={d} market={d} />)}
       </div>}
       {tab === 'inspections' && <div className="flex flex-col gap-3">
-        <InspectionsDay key={sc.api + date} api={sc.api} markets={sc.markets} date={date} />
+        <InspectionsDay key={sc.api + date} api={sc.api} markets={sc.markets} date={date} onStaged={() => setBump(n => n + 1)} />
         <h2 className="text-[14px] font-semibold" style={{ color: SLATE }}>This week</h2>
         {perDesk(d => <DeskInspections key={d} market={d} />)}
       </div>}
@@ -106,23 +106,42 @@ export function OpsV3() {
 const INSP_TAG: Record<string, { label: string; color: string; bold?: boolean }> = {
   late: { label: 'Late', color: RED, bold: true }, started: { label: 'Started', color: NAVY, bold: true }, due: { label: 'Due', color: SLATE }, done: { label: 'Done', color: SLATE },
 }
-function InspectionsDay({ api, markets, date }: { api: string; markets: string[] | null; date: string }) {
-  const { cc, stays, tasks, nowMin, isToday } = useDay(api, markets, date)
+function InspectionsDay({ api, markets, date, onStaged }: { api: string; markets: string[] | null; date: string; onStaged: () => void }) {
+  const { cc, stays, roster, tasks, people, nowMin, isToday } = useDay(api, markets, date)
+  const { staged, give } = useStage(roster, tasks, onStaged)
+  const [showDone, setShowDone] = useState(false)
   if (cc === null || stays === null) return <Box title="Inspections today"><p className="text-[12.5px]" style={{ color: SLATE }}>Loading…</p></Box>
   if (cc === false) return <Box title="Inspections today"><p className="text-[12.5px]" style={{ color: SLATE }}>Inspections did not load. Try again in a minute.</p></Box>
   const rows = inspOrder(tasks, stays || {}, nowMin, isToday)
+  // The chain that matters: an inspection can't start until the unit's clean is done.
+  const cleanOf = (lid: string | null) => (lid ? tasks.find(x => isClean(x.kind) && x.listingId === lid) : undefined)
+  const open = rows.filter(r => r.state !== 'done'), done = rows.filter(r => r.state === 'done')
+  const waiting = open.filter(r => { const c = cleanOf(r.t.listingId); return !!c && !c.done }).length
+  const first = (n: string) => n.split(/\s+/)[0]
+  const unitLabel = (u: string) => u.replace(/\/\d+$/, '')
   return (
     <Box title={`Inspections ${isToday ? 'today' : 'this day'} · ${rows.length}`} right={<span className="text-[12px]" style={{ color: SLATE }}>In check-in order · late first</span>}>
-      {!rows.length ? <p className="text-[12.5px]" style={{ color: SLATE }}>No inspections on this day.</p> : <ul className="flex flex-col">{rows.map(({ t, state }) => {
-        const tag = INSP_TAG[state], s = t.listingId ? (stays || {})[t.listingId] : undefined
-        return <li key={t.id} className={'flex items-center gap-3 border-t border-line py-2 first:border-t-0' + (state === 'done' ? ' opacity-60' : '')}>
+      <p className="mb-1 text-[12.5px]" style={{ color: SLATE }}>{open.length} due · {done.length} done{waiting ? <> · <b style={{ color: NAVY }}>{waiting} waiting on the clean</b></> : null}</p>
+      {!rows.length ? <p className="text-[12.5px]" style={{ color: SLATE }}>No inspections on this day.</p> : <ul className="flex flex-col">{open.map(({ t, state }) => {
+        const tag = INSP_TAG[state], s = t.listingId ? (stays || {})[t.listingId] : undefined, c = cleanOf(t.listingId)
+        const wait = !!c && !c.done, st = c ? staged[c.id] : undefined
+        const cleanWord = !c ? null : c.done ? 'Clean done' : (c.started ? 'Cleaning' : 'To clean') + (c.assignees.length ? ' · ' + first(c.assignees[0]) : ': not assigned')
+        return <li key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line py-2 first:border-t-0">
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13.5px] font-semibold text-ink">{t.unit}</div>
-            <div className="truncate text-[12px]" style={{ color: SLATE }}>{arrivalWord(s)} · {t.assignees.length ? t.assignees.map(n => n.split(/\s+/)[0]).join(', ') : 'Nobody assigned'}</div>
+            <div className="truncate text-[13.5px] font-semibold text-ink">{unitLabel(t.unit)} <span className="font-normal" style={{ color: SLATE }}>· {arrivalWord(s)}</span></div>
+            <div className="truncate text-[12px]" style={{ color: SLATE }}>Inspector {t.assignees.length ? t.assignees.map(first).join(', ') : 'not assigned'}{cleanWord ? <> · <span style={wait ? { color: NAVY, fontWeight: 700 } : undefined}>{cleanWord}</span></> : null}</div>
           </div>
-          <span className="text-[12px]" style={{ color: tag.color, fontWeight: tag.bold ? 700 : 600 }}>{tag.label}</span>
+          {wait && !c.done ? <select aria-label="Reassign the clean" value="" disabled={st?.state === 'busy'} onChange={e => { if (e.target.value) give(c.id, e.target.value) }} className="h-8 rounded-lg border border-line bg-white px-2 text-[12.5px]">
+            <option value="">{st?.state === 'staged' ? 'Clean staged' : 'Reassign clean…'}</option>{people.map(p => <option key={p} value={p}>{p}</option>)}
+          </select> : null}
+          <a href={'https://app.breezeway.io/task/' + encodeURIComponent(t.id)} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-lg border px-3 text-[12.5px] font-semibold" style={{ borderColor: NAVY, color: NAVY }}>Open</a>
+          <span className="w-[86px] text-right text-[12px]" style={{ color: tag.color, fontWeight: tag.bold ? 700 : 600 }}>{wait && state !== 'late' ? 'Waiting on clean' : tag.label}</span>
         </li>
       })}</ul>}
+      {done.length ? <div className="border-t border-line pt-2">
+        <button onClick={() => setShowDone(v => !v)} aria-expanded={showDone} className="text-[12.5px] font-semibold" style={{ color: SLATE }}>{done.length} done {showDone ? '▾' : '▸'}</button>
+        {showDone ? <ul className="mt-1 flex flex-col opacity-60">{done.map(({ t }) => <li key={t.id} className="truncate py-1 text-[12.5px]" style={{ color: SLATE }}>{unitLabel(t.unit)} · Inspector {t.assignees.length ? t.assignees.map(first).join(', ') : 'not assigned'}</li>)}</ul> : null}
+      </div> : null}
     </Box>
   )
 }
