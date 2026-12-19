@@ -12,17 +12,18 @@ import { MarketTeam } from '@/components/MarketTeam'
 import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
 import { DeskInspections, DeskNewProps } from '@/components/OnePageTabs'
 import { OpsScheduleDay } from '@/components/OpsV3Schedule'
+import { OpenClose } from '@/components/OpenClose'
 import { NAVY, SAND, SLATE, RED, getJson, todayET, STATE, LABEL, STATE_ORDER, Box, borderOf, useDay, useStage, type LTask } from '@/components/ops-v3-ui'
 import {
-  readiness, needsNow, suggestPerson, leadOf, unitState, groupUnits, layDay, arrivalWord, clock, isClean, toMin, DAY_START,
+  readiness, needsNow, inspOrder, suggestPerson, leadOf, unitState, groupUnits, layDay, arrivalWord, clock, isClean, toMin, DAY_START,
   type V3Task, type V3Stay, type UnitState, type V3Tile, type V3Person,
 } from '@/lib/ops-v3-rules'
 
 type Mk = 'All' | 'Miami' | 'North'
 type Sub = 'Both' | 'Broward' | 'Palm Beach'
-type Tab = 'board' | 'dashboard' | 'schedule' | 'inspections' | 'inventory' | 'team' | 'newprops' | 'upkeep'
+type Tab = 'board' | 'dashboard' | 'schedule' | 'inspections' | 'inventory' | 'team' | 'newprops' | 'upkeep' | 'openclose'
 const TABS: { k: Tab; label: string }[] = [{ k: 'board', label: 'Board' }, { k: 'dashboard', label: 'Dashboard' }, { k: 'schedule', label: 'Schedule' }, { k: 'inspections', label: 'Inspections' }, { k: 'inventory', label: 'Inventory' }, { k: 'team', label: 'Team' }]
-const MORE: { k: Tab; label: string }[] = [{ k: 'newprops', label: 'New properties' }, { k: 'upkeep', label: 'Upkeep (view only)' }]
+const MORE: { k: Tab; label: string }[] = [{ k: 'newprops', label: 'New properties' }, { k: 'upkeep', label: 'Upkeep (view only)' }, { k: 'openclose', label: 'Open / close' }]
 /** API scope key, the task markets it covers, and the single desk markets the embedded tabs take. */
 function scopeOf(m: Mk, sub: Sub): { api: string; markets: string[] | null; desk: ('Miami' | 'Broward' | 'North')[] } {
   if (m === 'Miami') return { api: 'Miami', markets: ['Miami'], desk: ['Miami'] }
@@ -86,12 +87,43 @@ export function OpsV3() {
         {/* Jon 12-19 15:58Z: keep the classic Scheduler (quick clean assigning) next to the new Day (whole day, every task type). */}
         {sched === 'day' ? <OpsScheduleDay key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} /> : perDesk(d => sched === 'classic' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} /> : <OnePageByProperty key={d} market={d} />)}
       </div>}
-      {tab === 'inspections' && perDesk(d => <DeskInspections key={d} market={d} />)}
+      {tab === 'inspections' && <div className="flex flex-col gap-3">
+        <InspectionsDay key={sc.api + date} api={sc.api} markets={sc.markets} date={date} />
+        <h2 className="text-[14px] font-semibold" style={{ color: SLATE }}>This week</h2>
+        {perDesk(d => <DeskInspections key={d} market={d} />)}
+      </div>}
       {tab === 'inventory' && perDesk(d => <DeskInventory key={d} market={d} />)}
       {tab === 'team' && perDesk(d => <MarketTeam key={d} market={d} markets={[d]} lang="en" />)}
       {tab === 'newprops' && perDesk(d => <DeskNewProps key={d} market={d} />)}
       {tab === 'upkeep' && perDesk(d => <DeskUpkeep key={d} market={d} />)}
+      {tab === 'openclose' && <OpenClose />}
     </div>
+  )
+}
+
+// ---------------------------------------------------------------- INSPECTIONS (build list 7)
+// The day's inspections in check-in order: late (guest due in, not done) first, then by arrival, done at the bottom.
+const INSP_TAG: Record<string, { label: string; color: string; bold?: boolean }> = {
+  late: { label: 'Late', color: RED, bold: true }, started: { label: 'Started', color: NAVY, bold: true }, due: { label: 'Due', color: SLATE }, done: { label: 'Done', color: SLATE },
+}
+function InspectionsDay({ api, markets, date }: { api: string; markets: string[] | null; date: string }) {
+  const { cc, stays, tasks, nowMin, isToday } = useDay(api, markets, date)
+  if (cc === null || stays === null) return <Box title="Inspections today"><p className="text-[12.5px]" style={{ color: SLATE }}>Loading…</p></Box>
+  if (cc === false) return <Box title="Inspections today"><p className="text-[12.5px]" style={{ color: SLATE }}>Inspections did not load. Try again in a minute.</p></Box>
+  const rows = inspOrder(tasks, stays || {}, nowMin, isToday)
+  return (
+    <Box title={`Inspections ${isToday ? 'today' : 'this day'} · ${rows.length}`} right={<span className="text-[12px]" style={{ color: SLATE }}>In check-in order · late first</span>}>
+      {!rows.length ? <p className="text-[12.5px]" style={{ color: SLATE }}>No inspections on this day.</p> : <ul className="flex flex-col">{rows.map(({ t, state }) => {
+        const tag = INSP_TAG[state], s = t.listingId ? (stays || {})[t.listingId] : undefined
+        return <li key={t.id} className={'flex items-center gap-3 border-t border-line py-2 first:border-t-0' + (state === 'done' ? ' opacity-60' : '')}>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[13.5px] font-semibold text-ink">{t.unit}</div>
+            <div className="truncate text-[12px]" style={{ color: SLATE }}>{arrivalWord(s)} · {t.assignees.length ? t.assignees.map(n => n.split(/\s+/)[0]).join(', ') : 'Nobody assigned'}</div>
+          </div>
+          <span className="text-[12px]" style={{ color: tag.color, fontWeight: tag.bold ? 700 : 600 }}>{tag.label}</span>
+        </li>
+      })}</ul>}
+    </Box>
   )
 }
 

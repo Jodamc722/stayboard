@@ -134,7 +134,7 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
                     </div>
                   })}
                   {ghosts.map(({ b, lead }) => (
-                    <div key={'g' + b.task.id} className="absolute overflow-hidden rounded px-1.5 py-0.5 text-[11px] leading-[1.25]" title={`${(b.task as LTask).unit} · ${clock(b.start)}–${clock(b.end)} · with ${lead}`}
+                    <div key={'g' + b.task.id} className="absolute overflow-hidden rounded px-1.5 py-0.5 text-[11px] leading-[1.25]" title={`${(b.task as LTask).unit} · ${clock(b.start)}–${clock(b.end)} · with ${lead} · ${arrivalWord((b.task as LTask).listingId ? stays[(b.task as LTask).listingId!] : undefined)}`}
                       style={{ ...vpos('g' + b.task.id), left: pos(b.start), width: `calc(${pos(b.end)} - ${pos(b.start)})`, background: 'rgba(255,255,255,0.75)', color: SLATE, border: '1.5px dashed #B9BDC7' }}>
                       <div className="truncate font-bold">{b.end - b.start < 45 ? tiny((b.task as LTask).short) : (b.task as LTask).unit}</div>
                       {b.end - b.start < 45 ? null : <div className="truncate">with {lead.split(/\s+/)[0]}</div>}
