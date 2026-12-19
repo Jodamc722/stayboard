@@ -3,12 +3,22 @@
 // support comes back null and the strip says "Not tracked yet". Pillar: Absolute clarity.
 //
 //   First reply time      median minutes from the guest message that opens a wait today to the next
-//                         reply a person sent (Guesty templates don't count as an answer).
-//   Messages answered     waits opened today that a person has answered / waits opened today.
+//                         reply a person sent (Guesty templates don't count as an answer). Guesty and guest texts.
+//   Messages answered     waits opened today that a person has answered / (those + waits opened today that are
+//                         still waiting). "Still waiting" is not worked out here: it is the Messages waiting
+//                         tile's own list (lib/inbox-data inboxWaiting), the ones whose wait began today, so the
+//                         top of Today and the board can never disagree (today audit, Jon 2026-12-19).
+//   A channel's own notice ("your reservation has been updated", an Airbnb email filed as the guest's) is
+//   neither a question nor an answer, and neither is a log or note row — the same rules as lib/response-times.
 //   Missed calls returned inbound missed / hung-up callers today that we called back (or who got through
 //                         on a later call) / missed callers today.
 
-export type CsMsg = { conversation_id: string; sender: string; is_automated?: boolean | null; sent_at: string }
+export type CsMsg = { conversation_id: string; sender: string; is_automated?: boolean | null; sent_at: string; sent_by?: string | null; module?: string | null }
+
+/** Guesty's own rows that are not a message (lib/response-times NOT_A_MESSAGE). */
+const NOT_A_MESSAGE = new Set(['log', 'note', 'notes', 'internal', 'internal_note', 'activity', 'system'])
+/** A post the channel or Guesty made, filed under the guest. */
+export const isChannelNotice = (m: CsMsg): boolean => { const by = String(m.sent_by || '').toLowerCase(); return by === 'channel' || by === 'guesty' }
 export type CsCall = { direction: string; result: string | null; call_at: string; external_number: string }
 
 const ms = (v: any) => { const n = Date.parse(String(v || '')); return Number.isFinite(n) ? n : NaN }
@@ -32,7 +42,11 @@ export function waitsToday(msgs: CsMsg[], dayStartMs: number): { opened: number;
     for (const m of list) {
       const t = ms(m.sent_at)
       if (!Number.isFinite(t)) continue
-      const who = String(m.sender || '').toLowerCase()
+      if (m.module && NOT_A_MESSAGE.has(String(m.module).toLowerCase())) continue
+      let who = String(m.sender || '').toLowerCase()
+      // Typed in the channel's own app by us: Guesty files it under the guest with sentBy 'host'.
+      if (who === 'guest' && String(m.sent_by || '').toLowerCase() === 'host') who = 'host'
+      if (who === 'guest' && isChannelNotice(m)) continue
       if (who === 'guest') { if (from == null) { from = t; if (t >= dayStartMs) opened++ } }
       else if (who === 'host' && m.is_automated !== true && from != null) {
         if (from >= dayStartMs) { answered++; gapsMs.push(t - from) }
