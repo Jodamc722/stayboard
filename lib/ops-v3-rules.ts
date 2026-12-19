@@ -110,6 +110,18 @@ export function smartOrder<T extends { listingId: string | null; building: strin
   return [...rows].sort((a, b) => (firstArr.get(a.building)! - firstArr.get(b.building)!) || a.building.localeCompare(b.building) || arr(a) - arr(b))
 }
 
+/** Inspections tab (build list 7): the day's inspections in check-in order. Late (guest due in, not done) lead,
+ *  then by the unit's arrival time, no arrival last; done ones sink to the bottom. */
+export type InspRowState = 'late' | 'started' | 'due' | 'done'
+export function inspOrder<T extends V3Task>(tasks: T[], stays: Record<string, V3Stay>, nowMin: number, isToday: boolean): { t: T; state: InspRowState; arrive: number | null }[] {
+  const rank: Record<InspRowState, number> = { late: 0, started: 1, due: 2, done: 3 }
+  return tasks.filter(t => isInspection(t.kind)).map(t => {
+    const arrive = toMin(t.listingId ? stays[t.listingId]?.in : null)
+    const state: InspRowState = t.done ? 'done' : isToday && arrive != null && nowMin >= arrive - 30 ? 'late' : t.started ? 'started' : 'due'
+    return { t, state, arrive }
+  }).sort((a, b) => rank[a.state] - rank[b.state] || (a.arrive ?? 9999) - (b.arrive ?? 9999) || a.t.unit.localeCompare(b.t.unit, undefined, { numeric: true }))
+}
+
 /** A cleaner's day laid out: each clean starts at max(previous end, unit free time). */
 export type Block = { task: V3Task; start: number; end: number; waitFrom: number | null; late: boolean }
 export function layDay(cleans: V3Task[], stays: Record<string, V3Stay>, nowMin: number): Block[] {

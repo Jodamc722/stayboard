@@ -18,11 +18,10 @@ import { breezewayConfigured, updateBreezewayTask, retrieveBreezewayTask, create
 import { neverAssignRefusal } from '@/lib/never-assign'
 import { bustBoards } from '@/lib/bust'
 import { checkTasks } from '@/lib/task-guard'
-import { resolveGuardType, type GuardType } from '@/lib/task-guard-rules'
+import { resolveGuardType, GUARD_TYPES, type GuardType } from '@/lib/task-guard-rules'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
 import { DESK_STAGED_KEY, DESK_PUSH_LOG_KEY, readStaged, pushBatch, patchOf, logPush, lastPushLine } from '@/lib/desk-stage-rules'
 import { DESK_CREATES_KEY, readCreates, createsFor } from '@/lib/ops-v3-add-rules'
-const GUARD_TYPES = ['strip', 'deep_clean', 'hk_audit', 'pm_vacant', 'stayover', 'departure', 'unit_check', 'inspection', 'onboarding', 'other'] as const
 
 // Names leave the server masked (door codes, guest surnames), also for rows staged before the mask (Vic 510).
 const safeName = (n: string) => (noCodes(cleanText(n) || '') || '').slice(0, 120)
