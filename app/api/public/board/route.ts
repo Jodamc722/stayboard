@@ -112,7 +112,7 @@ export async function GET(req: NextRequest) {
     } catch {}
     const bannerImage = bannerOverride || autoBanner
     const ids = Object.keys(match)
-    if (!ids.length) return NextResponse.json({ ok: true, label: scope.label, today, start, end, unitCount: 0, bannerImage, bannerOverride, bannerOptions, arrivals: [], departures: [], active: [], upcoming: [], past: [] })
+    if (!ids.length) return NextResponse.json({ ok: true, label: scope.label, today, start, end, unitCount: 0, bannerImage, bannerOverride, bannerOptions, arrivals: [], departures: [], active: [], upcoming: [], past: [], needsVerify: [] })
     // custom-field id -> human name (for the parking / details list). Resolves from the table first,
     // falls back to Guesty's live definitions, cached 1h — so names work even if the table is unpopulated.
     const cfNameById = await customFieldNameMap()
@@ -231,7 +231,7 @@ export async function GET(req: NextRequest) {
     const verifyEnabled = v === 'salato'
     if (verifyEnabled) {
       try {
-        const guestRows: any[] = arrivals.concat(active).concat(upcoming).concat(past)
+        const guestRows: any[] = arrivals.concat(active).concat(upcoming).concat(departures).concat(past)
         const rids: string[] = []
         for (const r of guestRows) { if (r.id && rids.indexOf(r.id) < 0) rids.push(r.id) }
         if (rids.length) {
@@ -259,10 +259,24 @@ export async function GET(req: NextRequest) {
       } catch {}
     }
 
+    // NEEDS VERIFICATION (Jon, 2026-12-18: "Needs verifications should show as a tab"). Every Salato
+    // guest the desk still has to verify, in one list: in house, arriving this week, leaving, and
+    // anyone who checked out in the last 30 days without a verification on file.
+    const needsVerify: any[] = []
+    if (verifyEnabled) {
+      const seen: Record<string, boolean> = {}
+      for (const r of (active.concat(arrivals).concat(departures).concat(past) as any[])) {
+        if (!r.id || seen[r.id] || r.verified || r.extended) continue
+        seen[r.id] = true
+        needsVerify.push(r)
+      }
+      needsVerify.sort((a, b) => a.checkIn.localeCompare(b.checkIn) || byUnitDate(a, b))
+    }
+
     // when the reservation mirror was last pulled from Guesty (drives 'last synced' + the 30-min resync throttle)
     const { data: syncSt } = await db.from('guesty_sync_status').select('last_sync_at').eq('entity', 'reservations').maybeSingle()
     const lastSync = syncSt && syncSt.last_sync_at ? String(syncSt.last_sync_at) : null
-    return NextResponse.json({ ok: true, label: scope.label, today, start, end, farEnd, pastStart, unitCount: ids.length, verifyEnabled, isAppUser, bannerImage, bannerOverride, bannerOptions, lastSync, arrivals, departures, active, upcoming, past })
+    return NextResponse.json({ ok: true, label: scope.label, today, start, end, farEnd, pastStart, unitCount: ids.length, verifyEnabled, isAppUser, bannerImage, bannerOverride, bannerOptions, lastSync, arrivals, departures, active, upcoming, past, needsVerify })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
   }
