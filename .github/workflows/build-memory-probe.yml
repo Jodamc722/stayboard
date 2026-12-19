@@ -1,0 +1,46 @@
+# TEMPORARY (2026-12-19): measure `next build` memory inside an 8 GB limit, the size of Vercel's
+# standard build machine. Not for merging.
+name: Build memory probe
+on:
+  push:
+    branches: [build-memory-probe]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [warmcache, warmcache_rmcache]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - name: Warm the cache without a limit (like the large machine)
+        env: { VERCEL: '1', NODE_OPTIONS: --max-old-space-size=8192 }
+        run: npx next build > /tmp/warm.log 2>&1; tail -5 /tmp/warm.log; du -sh .next/cache/webpack || true
+      - name: Drop the old output, keep the cache
+        run: |
+          find .next -mindepth 1 -maxdepth 1 ! -name cache -exec rm -rf {} +
+          case '${{ matrix.variant }}' in *rmcache*) rm -rf .next/cache/webpack;; esac
+          du -sh .next/cache 2>/dev/null || true
+      - name: Build in 8 GB
+        run: |
+          cat > /tmp/run.sh <<'SH'
+          cd "$GITHUB_WORKSPACE"
+          cg=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+          ( while true; do echo "$(date +%T) $(( $(cat $cg/memory.current) / 1048576 )) MB"; sleep 3; done ) > /tmp/mem.log &
+          s=$(date +%s)
+          npx next build > /tmp/build.log 2>&1; rc=$?
+          echo "exit=$rc seconds=$(( $(date +%s) - s )) peak_MB=$(( $(cat $cg/memory.peak) / 1048576 ))" > /tmp/result.txt
+          exit 0
+          SH
+          chmod +x /tmp/run.sh
+          sudo systemd-run --scope --quiet -p MemoryMax=8G -p MemorySwapMax=0 \
+            --setenv=GITHUB_WORKSPACE="$GITHUB_WORKSPACE" --setenv=PATH="$PATH" --setenv=VERCEL_ENV=production --setenv=VERCEL=1 --setenv=NODE_OPTIONS=--max-old-space-size=4096 \
+            --uid=$(id -u) --gid=$(id -g) bash /tmp/run.sh || true
+          echo "== ${{ matrix.variant }}"; cat /tmp/result.txt
+          echo "== build log tail"; tail -40 /tmp/build.log
+          echo "== memory (every 3s)"; cat /tmp/mem.log
+          { echo "### ${{ matrix.variant }}"; cat /tmp/result.txt; } >> "$GITHUB_STEP_SUMMARY"
