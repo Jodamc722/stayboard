@@ -279,6 +279,8 @@ export async function optOutsAcrossAudiences(conn: MailchimpConnection): Promise
   const lists = await mc(conn, '/lists?count=1000&fields=lists.id,lists.name,total_items')
   const all: { id: string; name: string }[] = (lists?.lists || []).map((l: any) => ({ id: String(l.id), name: String(l.name || l.id) }))
   if (Number(lists?.total_items) > all.length) out.partial = true
+  // The connected audience must be among them, or the account was not read the way we think.
+  if (!all.some(l => l.id === conn.audienceId)) out.partial = true
   out.audiences = all.length
   const jobs: { id: string; name: string; status: string }[] = []
   for (const l of all) for (const st of OPT_OUT_STATUSES) jobs.push({ ...l, status: st })
@@ -296,7 +298,10 @@ export async function optOutsAcrossAudiences(conn: MailchimpConnection): Promise
           if (e && !out.emails.has(e)) out.emails.set(e, j.status + ' in ' + j.name)
         }
         offset += rows.length
-        if (rows.length < MEMBER_PAGE || offset >= (Number(r?.total_items) || 0)) return
+        // Stop on a short page. A full page with total_items reached also ends it; a full page without
+        // total_items just reads one more (empty) page rather than guessing.
+        const total = Number(r?.total_items)
+        if (rows.length < MEMBER_PAGE || (Number.isFinite(total) && total > 0 && offset >= total)) return
       }
     } catch {
       out.partial = true
@@ -448,7 +453,9 @@ export async function syncContacts(conn: MailchimpConnection, contacts: Contact[
   } catch (e: any) {
     out.errors.push({ email: 'opt-out check', reason: 'Could not read the other audiences (' + String(e?.message || e).slice(0, 160) + '), so new guests went in as transactional this run.' })
   }
-  out.newStatus = newContactStatus(conn, out.optOutCheckDone)
+  // Subscribed also needs the connected audience's own read to be whole: without it the archived
+  // check cannot run, and an archived guest could come back in as Subscribed.
+  out.newStatus = newContactStatus(conn, out.optOutCheckDone && !!index && !index.partial)
 
   const list: Contact[] = []
   const retag: { email: string; ops: { name: string; status: 'active' | 'inactive' }[] }[] = []
