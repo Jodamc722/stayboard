@@ -2,6 +2,13 @@
 //
 //   GET  ?market=Miami[&person=<full name>]  → that market's leaderboard (first name + initial, score + rank)
 //                                               and, with person, that person's own six bars
+//                                               owner/admin also get Eric's team KPIs for the market (team score,
+//                                               minutes per clean, no-task and untimed shares), the supervisor's
+//                                               grade, and `people` (full names, score, rank, vs unit norm, vs budget)
+//   GET  ?market=All                         → the whole team: Eric's team line + every person (owner/admin only)
+//
+// Jon 2026-12-17 ("use that on the dashboards and we will use that as kpis"): Eric's scorecard is THE team KPI
+// everywhere in Lighthouse. Names, scores and supervisor grades stay owner/admin only, as on Eric's own tab.
 //
 // Reads the one copy the hourly revenue-sync keeps (rev_feed_row 'doc:kpi-scorecard'). Lighthouse computes nothing:
 // no copy yet, or a feed the DRR key can't read, is { connected: false } and the page says "Not connected yet".
@@ -14,14 +21,14 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel, isSuperadmin } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getSettingFresh } from '@/lib/app-settings'
-import { scorecardOf, leaderboard, ownCard, periodLabel, marketOfRegion, type ScLang } from '@/lib/kpi-scorecard'
+import { scorecardOf, leaderboard, ownCard, periodLabel, marketOfRegion, marketKpis, peopleOf, type ScLang } from '@/lib/kpi-scorecard'
 import { DASH_V2_KEY, mergeDashV2, kpiVisible } from '@/lib/dispatch-rules'
 import { MARKET_HEADS_KEY, cleanHeads } from '@/lib/market-heads-rules'
 
 export const dynamic = 'force-dynamic'
 
 /** Lighthouse market (Miami / Broward / North) ↔ the DRR's region names. */
-const deskOf = (m: string) => { const k = marketOfRegion(m); return k === 'Palm Beach' ? 'North' : k }
+const deskOf = (m: string) => { if (/^all$/i.test(m.trim())) return 'All'; const k = marketOfRegion(m); return k === 'Palm Beach' ? 'North' : k }
 
 export async function GET(req: NextRequest) {
   const gate = await requireLevel('scorecards', 'view')
@@ -50,7 +57,7 @@ export async function GET(req: NextRequest) {
       const http = (st as any)?.http_status ?? null
       return NextResponse.json({ ok: true, connected: false, reason: http === 401 || http === 403 ? 'not_shared' : st ? 'no_data' : 'not_synced', board: [], me: null })
     }
-    const marketOk = !!market && (!allowed || allowed.has(market))
+    const marketOk = !!market && market !== 'All' && (!allowed || allowed.has(market))
     let me = null
     if (person) {
       const card = ownCard(doc, person, lang)
@@ -60,6 +67,8 @@ export async function GET(req: NextRequest) {
       ok: true, connected: true, builtAt: doc.builtAt || null, period: periodLabel(doc, lang), syncedAt: rows?.[0]?.synced_at || null,
       board: marketOk ? leaderboard(doc, market).map(({ key, ...r }) => r) : [],
       me,
+      // Owner/admin only: the team KPIs, the supervisor grade and full-name rows (Eric: visible to Eric and Jon only).
+      ...(admin && market ? { team: marketKpis(doc, market), people: peopleOf(doc, market) } : {}),
     })
   } catch (e: any) {
     console.error('scorecards/kpi', e)
