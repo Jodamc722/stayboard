@@ -3,9 +3,9 @@
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { drrUnitMinutes } from '@/lib/drr-kpi-rules'
 
-export type DrrDoc = { ok: boolean; unitMin: Map<string, number>; housekeepers: unknown; from: string | null; to: string | null; syncedAt: string | null }
+export type DrrDoc = { ok: boolean; unitMin: Map<string, number>; housekeepers: unknown; meta: unknown; from: string | null; to: string | null; syncedAt: string | null }
 let cache: { at: number; doc: DrrDoc } | null = null
-const EMPTY: DrrDoc = { ok: false, unitMin: new Map(), housekeepers: [], from: null, to: null, syncedAt: null }
+const EMPTY: DrrDoc = { ok: false, unitMin: new Map(), housekeepers: [], meta: null, from: null, to: null, syncedAt: null }
 
 export async function getDrrKpi(): Promise<DrrDoc> {
   if (cache && Date.now() - cache.at < 5 * 60_000) return cache.doc
@@ -14,7 +14,7 @@ export async function getDrrKpi(): Promise<DrrDoc> {
     const row = (data?.[0] as any)?.row
     if (!row || typeof row !== 'object') return EMPTY
     const unitMin = drrUnitMinutes(row.units)
-    const doc: DrrDoc = { ok: unitMin.size > 0, unitMin, housekeepers: row.housekeepers, from: row.from ? String(row.from).slice(0, 10) : null, to: row.to ? String(row.to).slice(0, 10) : null, syncedAt: (data?.[0] as any)?.synced_at || null }
+    const doc: DrrDoc = { ok: unitMin.size > 0, unitMin, housekeepers: row.housekeepers, meta: row.meta ?? null, from: row.from ? String(row.from).slice(0, 10) : null, to: row.to ? String(row.to).slice(0, 10) : null, syncedAt: (data?.[0] as any)?.synced_at || null }
     cache = { at: Date.now(), doc }
     return doc
   } catch { return EMPTY }
