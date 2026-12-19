@@ -15,7 +15,6 @@ const T0 = 8 * 60
 export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: string; markets: string[] | null; desks: string[]; date: string; onStaged: () => void }) {
   const { cc, stays, roster, tasks, people, nowMin, isToday, shiftMin } = useDay(api, markets, date)
   const { staged, give, idOf } = useStage(roster, tasks, onStaged)
-  const [adding, setAdding] = useState(false)
   const [types, setTypes] = useState<Set<TypeKey>>(new Set<TypeKey>(['clean']))
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [to, setTo] = useState('')
@@ -67,10 +66,7 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
           {TYPES.map(x => { const on = types.has(x.k); return <button key={x.k} aria-pressed={on} onClick={() => setTypes(s => { const n = new Set(s); if (on && n.size > 1) n.delete(x.k); else n.add(x.k); return n })} className="h-8 rounded-full border px-3 text-[12.5px] font-semibold" style={on ? { background: NAVY, color: '#fff', borderColor: NAVY } : { background: '#fff', color: SLATE, borderColor: '#D5D8E0' }}>{x.label} <span className="opacity-70">{tasks.filter(t => typeOf(t.kind) === x.k).length}</span></button> })}
         </div>
         <span className="ml-auto hidden md:inline text-[12px]" style={{ color: SLATE }}>Earliest arrival first · one building per cleaner · striped = waiting for checkout</span>
-        <button onClick={() => setAdding(v => !v)} aria-expanded={adding} className="h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white" style={{ background: NAVY }}>+ Add tasks</button>
       </div>
-      {adding ? <OpsAddTasks desks={desks} date={date} people={names} shiftMin={shiftMin} idOf={idOf} onStaged={onStaged} onClose={() => setAdding(false)}
-        kpiNow={p => rows.find(r => r.p === p)?.kpi ?? 0} /> : null}
 
       {sugs.length ? <section className="rounded-2xl p-3" style={{ background: SAND }}>
         <div className="mb-1.5 text-[13px] font-bold" style={{ color: NAVY }}>Suggestions</div>
@@ -147,4 +143,14 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
       </Box>
     </div>
   )
+}
+
+/** "+ Add tasks" for every Schedule view (Day, Classic, Week, By property): Jon 12-19 "I should be able to add
+ *  inspections, etc." from the Schedule tab whichever view is open. Same panel, guard and staging as before. */
+export function ScheduleAdd({ api, markets, desks, date, onStaged, onClose }: { api: string; markets: string[] | null; desks: string[]; date: string; onStaged: () => void; onClose: () => void }) {
+  const { roster, tasks, people, shiftMin } = useDay(api, markets, date)
+  const { idOf } = useStage(roster, tasks, onStaged)
+  const names = Array.from(new Set([...people, ...tasks.flatMap(t => t.assignees)])).sort()
+  const kpiNow = (p: string) => tasks.filter(t => isClean(t.kind) && t.assignees.includes(p)).reduce((a, t) => a + (t.kpiMin || 120), 0)
+  return <OpsAddTasks desks={desks} date={date} people={names} shiftMin={shiftMin} idOf={idOf} onStaged={onStaged} onClose={onClose} kpiNow={kpiNow} />
 }
