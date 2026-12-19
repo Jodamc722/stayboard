@@ -11,7 +11,7 @@
 export const STEP_KEYS = ['details', 'supplies', 'paperwork', 'photos', 'listing', 'guesty', 'call', 'live'] as const
 export const STEP_LABELS = ['Your home', 'Supplies check', 'Payouts and tax', 'Photos', 'Listing', 'Booking system', 'Onboarding call', 'Live']
 /** What the team does next for each step (team-facing, short). The first three are the owner's to do. */
-const STEP_NEXT = ["Waiting on the owner's home details", "Waiting on the owner's supplies check", "Waiting on the owner's W-9 and bank details", 'Book and shoot the photos', 'Write the listing', 'Set the unit up in Guesty', 'Hold the onboarding call', 'Turn the listing on']
+const STEP_NEXT = ["Waiting on the owner's home details", "Waiting on the owner's supplies check", "Waiting on the owner's W-9 and bank details", 'Book and shoot the photos', 'Write the listing', 'Set the unit up in Guesty; Kyle at Pacer sets the pricing', 'Hold the onboarding call', 'Turn the listing on']
 const OWNER_STEPS = 3
 /** The steps as said in a sentence (talking points; Hospitality 12-10). */
 const STEP_WORDS = ['home details', 'supplies check', 'payouts and tax', 'photos', 'listing', 'booking system', 'onboarding call', 'live']

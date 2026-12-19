@@ -130,7 +130,8 @@ export function launchChecks(raw: any, extra: LaunchExtra): LaunchCheck[] {
     { key: 'base', label: 'Base price set', ok: Number(r.prices?.basePrice) > 0 },
     // PRICELABS BEFORE LIVE (Jon, 2026-12-16: "before live, we get pricing setup in pricelabs"). PriceLabs has no API here,
     // so a person marks it on the launch checks; the mark is stored in app_settings 'pricelabs_setup'.
-    { key: 'pricelabs', label: 'Pricing set up in PriceLabs', ok: extra.pricelabs === true },
+    // OWNED BY KYLE AT PACER (Jon, 2026-12-19): the check names who sets it (same words as lib/pricing-owner; no import, so node tests load this file).
+    { key: 'pricelabs', label: 'Pricing set up in PriceLabs by Kyle at Pacer', ok: extra.pricelabs === true },
     { key: 'taxes', label: 'Taxes set', ok: taxes, note: taxes ? (ownTaxes ? 'listing-specific' : 'account default') : undefined },
     { key: 'wifi', label: 'Wi-Fi name and password in Guesty', ok: has(r.wifiName) && has(r.wifiPassword) },
     { key: 'door', label: 'Door code in Guesty', ok: fieldFilled(r, DOOR_CODE_FIELD) },

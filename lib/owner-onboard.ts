@@ -2,6 +2,7 @@ import { NEED_ITEMS } from './need-list'
 import { greetingName } from './onboard-intake-review'
 import { homeWhere } from './owner-onboard-where'
 import { welcomeHtml } from './owner-welcome-email'
+import { PRICING_OWNER_NOTE } from './pricing-owner'
 // OWNER ONBOARDING, FROM SCRATCH (Jon, 2026-11-12: "a simple onboarding process for owners… it's been very
 // clunky in the past… start fresh"). One link per owner:
 //   1. The team makes a link for an owner (customized: greeting, contact, what to ask) and can attach it to a
@@ -38,7 +39,7 @@ export const OO_STEPS: { key: OOStepKey; label: string; owner: string; team: str
   { key: 'paperwork', label: 'Payouts and tax', owner: 'Your W-9 and the bank account for your payouts, sent securely.', team: 'W-9 and ACH in; handed to accounting for Guesty.' },
   { key: 'photos', label: 'Photos', owner: 'Our photographer shoots the home.', team: 'Book and shoot the listing photos.' },
   { key: 'listing', label: 'Listing', owner: 'We write the listing and load the photos.', team: 'Write the listing; photos in order.' },
-  { key: 'guesty', label: 'Booking system', owner: 'We set the home up in Guesty, our booking and pricing system, and connect the booking sites.', team: 'Create and connect the unit in Guesty.' },
+  { key: 'guesty', label: 'Booking system', owner: 'We set the home up in Guesty, our booking and pricing system, and connect the booking sites.', team: 'Create and connect the unit in Guesty. ' + PRICING_OWNER_NOTE },
   { key: 'call', label: 'Onboarding call', owner: 'Once the photos are done, we walk you through the listing and the pricing strategy.', team: 'Once photos are done: the pricing strategy call.' },
   { key: 'live', label: 'Live', owner: 'The home goes live and takes bookings.', team: 'Listing live on every channel.' },
 ]
