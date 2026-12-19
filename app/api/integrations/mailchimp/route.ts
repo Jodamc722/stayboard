@@ -6,7 +6,8 @@
 // GET                                  connection status (no secret)
 // POST { op:'probe', apiKey }          verify a key, list its audiences — stores nothing
 // POST { op:'connect', apiKey, audienceId, audienceName, consentConfirmed }
-// POST { op:'consent', on }            flip the marketing-consent declaration
+// POST { op:'consent', on }            legacy alias of subscribeNew
+// POST { op:'subscribeNew', on }       new guests go in as Subscribed (after the all-audience opt-out check)
 // POST { op:'auto', on }               switch the daily OTA push on or off (app/api/cron/mailchimp-sync)
 // POST { op:'sync', seg?, dryRun? }    push contacts into the audience
 // POST { op:'disconnect' }
@@ -60,17 +61,18 @@ export async function POST(req: NextRequest) {
       await setMailchimp({
         apiKey, dc: dcFromKey(apiKey), audienceId, audienceName: picked.name,
         accountName: info.accountName, connectedBy: actor, connectedAt: new Date().toISOString(),
-        consentConfirmed: body.consentConfirmed === true, lastSyncAt: null, lastSyncCount: null,
+        subscribeNew: body.subscribeNew === true || body.consentConfirmed === true, lastSyncAt: null, lastSyncCount: null,
         // The daily OTA push is on from connect (Eric, 2026-12-18): the audience should fill on its own.
         autoSync: body.autoSync !== false, lastAutoAt: null, lastAutoCount: null,
       }, actor)
       return NextResponse.json({ ok: true, mailchimp: publicMailchimp(await getMailchimp()) })
     }
 
-    if (op === 'consent') {
+    if (op === 'subscribeNew' || op === 'consent') {
       const conn = await getMailchimp()
       if (!conn) return NextResponse.json({ ok: false, error: 'Mailchimp is not connected.' }, { status: 400 })
-      await setMailchimp({ ...conn, consentConfirmed: body.on === true }, actor)
+      // One switch from now on (Eric, 2026-12-19). The old consent box is folded into it and cleared.
+      await setMailchimp({ ...conn, subscribeNew: body.on === true, consentConfirmed: false }, actor)
       return NextResponse.json({ ok: true, mailchimp: publicMailchimp(await getMailchimp()) })
     }
 

@@ -32,7 +32,7 @@ type Summary = {
 }
 type Mc = {
   connected: boolean; audienceId?: string; audienceName?: string; accountName?: string
-  connectedBy?: string; connectedAt?: string; consentConfirmed?: boolean
+  connectedBy?: string; connectedAt?: string; consentConfirmed?: boolean; subscribeNew?: boolean
   lastSyncAt?: string | null; lastSyncCount?: number | null; keyHint?: string
   autoSync?: boolean; lastAutoAt?: string | null; lastAutoCount?: number | null
 }
@@ -481,13 +481,13 @@ function MailchimpPanel({ mc, setMc, seg, onClose }: { mc: Mc | null; setMc: (m:
                   </select>
                   <label className="flex items-start gap-2 text-[12px] text-muted leading-relaxed">
                     <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} className="mt-0.5" />
-                    <span title="Off = transactional: they land in the audience but are not marketing opt-ins (the safe default). Anyone who unsubscribed is never re-subscribed either way.">
-                      Add new contacts as <b>subscribed</b> (guests consented). Off = <b>transactional</b>.
+                    <span title="Lighthouse first checks every audience in the account and skips anyone who unsubscribed or bounced in any of them. Existing contacts keep their status either way.">
+                      Add new guests as <b>Subscribed</b> (marketing's call). Off = <b>transactional</b>.
                     </span>
                   </label>
                   <button disabled={!pick || !!busy}
                     onClick={async () => {
-                      const j = await call({ op: 'connect', apiKey: apiKey.trim(), audienceId: pick, consentConfirmed: consent }, 'connect')
+                      const j = await call({ op: 'connect', apiKey: apiKey.trim(), audienceId: pick, subscribeNew: consent }, 'connect')
                       if (j) { setMc(j.mailchimp); setApiKey(''); setAuds(null); setMsg('Connected.') }
                     }}
                     className="h-9 px-4 rounded-xl bg-ink text-white text-[12.5px] font-bold disabled:bg-line disabled:text-faint inline-flex items-center gap-1.5">
@@ -518,9 +518,14 @@ function MailchimpPanel({ mc, setMc, seg, onClose }: { mc: Mc | null; setMc: (m:
             </div>
 
             <label className="flex items-start gap-2 text-[12px] text-muted leading-relaxed">
-              <input type="checkbox" checked={!!mc.consentConfirmed} className="mt-0.5"
-                onChange={async e => { const j = await call({ op: 'consent', on: e.target.checked }, 'consent'); if (j) setMc(j.mailchimp) }} />
-              <span>Add new contacts as <b>subscribed</b> (I confirm these guests consented to marketing). Off = transactional.</span>
+              <input type="checkbox" checked={!!(mc.subscribeNew || mc.consentConfirmed)} className="mt-0.5"
+                onChange={async e => { const j = await call({ op: 'subscribeNew', on: e.target.checked }, 'consent'); if (j) setMc(j.mailchimp) }} />
+              <span>
+                Add new guests as <b>Subscribed</b> (marketing's call, Eric 2026-12-19). Off = transactional.
+                Before anyone goes in as Subscribed, Lighthouse checks every audience in the account and skips anyone who
+                unsubscribed or bounced in any of them; if that check can't finish, new guests go in as transactional that day.
+                Existing contacts always keep their status.
+              </span>
             </label>
 
             <label className="flex items-start gap-2 text-[12px] text-muted leading-relaxed">
@@ -614,7 +619,7 @@ function MailchimpPanel({ mc, setMc, seg, onClose }: { mc: Mc | null; setMc: (m:
  * already there (updated in place, never duplicated), and who we deliberately did not touch.
  */
 function SyncReport({ r, dry }: { r: any; dry: boolean }) {
-  const held = (r.skippedUnsubscribed || 0) + (r.skippedCleaned || 0) + (r.skippedArchived || 0)
+  const held = (r.skippedUnsubscribed || 0) + (r.skippedCleaned || 0) + (r.skippedArchived || 0) + (r.skippedOptedOutElsewhere || 0)
   const Stat = ({ n, label, tone }: { n: number; label: string; tone?: string }) => (
     <div className="flex-1 min-w-[92px]">
       <p className={'text-[17px] font-bold leading-none ' + (tone || 'text-ink')}>{n.toLocaleString()}</p>
@@ -637,6 +642,9 @@ function SyncReport({ r, dry }: { r: any; dry: boolean }) {
         {r.skippedRestricted ? r.skippedRestricted.toLocaleString() + ' are held back by a channel rule. ' : ''}
         {r.skippedUnhappy ? r.skippedUnhappy.toLocaleString() + ' left us three stars or fewer and are never mailed. ' : ''}
         {r.skippedDuplicate ? r.skippedDuplicate.toLocaleString() + ' were the same address twice. ' : ''}
+        {r.newStatus ? 'New contacts ' + (dry ? 'would go' : 'went') + ' in as ' + r.newStatus + '. ' : ''}
+        {r.optOutAudiences ? r.optOutAudiences + ' audiences checked for opt-outs' + (r.optOutCheckDone ? '. ' : ' (not finished, so new contacts stay transactional). ') : ''}
+        {r.subscribedHereOptedOutElsewhere ? r.subscribedHereOptedOutElsewhere.toLocaleString() + ' are Subscribed here but opted out elsewhere — set them to unsubscribed in Mailchimp. ' : ''}
       </p>
 
       {r.tagsStale ? (
@@ -656,6 +664,7 @@ function SyncReport({ r, dry }: { r: any; dry: boolean }) {
             r.skippedUnsubscribed ? r.skippedUnsubscribed.toLocaleString() + ' unsubscribed' : '',
             r.skippedCleaned ? r.skippedCleaned.toLocaleString() + ' hard-bounced' : '',
             r.skippedArchived ? r.skippedArchived.toLocaleString() + ' archived out of the audience' : '',
+            r.skippedOptedOutElsewhere ? r.skippedOptedOutElsewhere.toLocaleString() + ' unsubscribed or bounced in another audience' : '',
           ].filter(Boolean).join(' · ')}. Pushing an archived contact back is the one thing here that really does
           add a contact you did not ask for, so it never happens.
         </p>
