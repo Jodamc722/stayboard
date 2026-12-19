@@ -163,9 +163,9 @@ export function dashTiles(o: {
   const timer = o.untimedShare == null ? null : 100 - pct(o.untimedShare)!
   const noTask = pct(o.noTaskShare)
   const t: V3Tile[] = [
-    { key: 'labor', label: 'Labor vs KPI', value: labor == null ? '—' : labor + '%', sub: labor == null ? 'no clocked hours yet' : `${Math.round(clocked)} clocked / ${Math.round(kpi)} KPI h · ${Math.abs(Math.round(clocked - kpi))} h ${clocked >= kpi ? 'over' : 'under'}`, goal: "goal ≤ 100% · Eric's budget hours", flag: labor != null && labor > 105 },
+    { key: 'labor', label: 'Labor vs KPI', value: labor == null ? '—' : labor + '%', sub: labor == null ? 'no clocked hours yet' : `${Math.round(clocked)} of ${Math.round(kpi)} h · ${Math.abs(Math.round(clocked - kpi))} h ${clocked >= kpi ? 'over' : 'under'}`, goal: "goal ≤ 100% · Eric's budget hours", flag: labor != null && labor > 105 },
     { key: 'speed', label: 'Speed index', value: speed == null ? '—' : speed.toFixed(2), sub: 'time ÷ usual · lower is better', goal: 'good ≤ 0.90 · flag ≥ 1.10', flag: speed != null && speed >= 1.1 },
-    { key: 'turns', label: 'Turns ready before check-in', value: turnsPct == null ? '—' : turnsPct + '%', sub: `${o.turnsOnTime} of ${o.turns}${o.turns - o.turnsOnTime ? ' · ' + (o.turns - o.turnsOnTime) + ' late' : ''}`, goal: 'goal 100%', flag: turnsPct != null && turnsPct < 95 },
+    { key: 'turns', label: 'Turns ready before check-in', value: turnsPct == null ? '—' : turnsPct + '%', sub: `${o.turnsOnTime} of ${o.turns}${o.turns - o.turnsOnTime ? ' · ' + (o.turns - o.turnsOnTime) + ' late' : ''}`, goal: 'goal 100%', flag: turnsPct != null && turnsPct < 100 },
     { key: 'insp', label: 'Inspections passed', value: insp == null ? '—' : insp + '%', sub: `${o.inspPassed} of ${o.inspTotal}${o.reclean ? ' · ' + o.reclean + ' with misses' : ''}`, goal: 'goal ≥ 90% · Breezeway arrival + post-clean', flag: insp != null && insp < 90 },
     { key: 'timer', label: 'Clean timer used', value: timer == null ? '—' : timer + '%', sub: o.untimedShare == null ? '' : `${pct(o.untimedShare)}% untimed`, goal: 'goal ≥ 90%', flag: timer != null && timer < 90 },
     { key: 'notask', label: 'Clocked time with no task', value: noTask == null ? '—' : noTask + '%', sub: '', goal: 'goal ≤ 20%', flag: noTask != null && noTask > 20 },
@@ -208,4 +208,20 @@ export function v3People(housekeepers: unknown, markets: string[] | null, owner:
   people.sort((a, b) => Number(b.counted) - Number(a.counted) || b.cleans - a.cleans || a.name.localeCompare(b.name))
   const r1 = (x: number) => Math.round(x * 10) / 10
   return { people, team: { turns, turnsOnTime: onTime, untimedShare: wN ? unW / wN : null, noTaskShare: wN ? ntW / wN : null, stars: rv ? r1(stW / rv) : null, norm: rv ? r1(nmW / rv) : null, reviews: rv, score: owner && scN ? Math.round(scW / scN) : null } }
+}
+
+/** NEEDS ACTION, one tap (Mia 12-19): who should take this clean. Same building first (one building per cleaner),
+ *  then someone with nothing booked, then the least booked; only people with room for its KPI time in their shift. */
+export type Pick = { person: string; why: string }
+export function suggestPerson(t: V3Task, people: string[], tasks: V3Task[], shiftMin: number): Pick | null {
+  const need = t.kpiMin || 120
+  const cands = people.filter(p => !t.assignees.includes(p)).map(p => {
+    const mine = tasks.filter(x => isClean(x.kind) && !x.done && x.assignees.includes(p))
+    const booked = mine.reduce((a, x) => a + (x.kpiMin || 120), 0)
+    return { p, booked, same: mine.some(x => x.building === t.building), free: !mine.length }
+  }).filter(c => c.booked + need <= shiftMin)
+  if (!cands.length) return null
+  cands.sort((a, b) => Number(b.same) - Number(a.same) || Number(b.free) - Number(a.free) || a.booked - b.booked || a.p.localeCompare(b.p))
+  const c = cands[0], h = Math.round(c.booked / 6) / 10
+  return { person: c.p, why: c.same ? `same building · ${h} h booked` : c.free ? 'free all day' : `${h} h booked` }
 }
