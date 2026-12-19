@@ -84,7 +84,7 @@ export function OpsV3() {
           {(['day', 'classic', 'week', 'property'] as const).map(v => <button key={v} onClick={() => setSched(v)} aria-pressed={sched === v} className={'rounded-md px-3 py-1 ' + (sched === v ? 'text-white' : 'text-slate-600')} style={sched === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'classic' ? 'Classic' : v === 'week' ? 'Week' : 'By property'}</button>)}
         </div>
         {/* Jon 12-19 15:58Z: keep the classic Scheduler (quick clean assigning) next to the new Day (whole day, every task type). */}
-        {sched === 'day' ? <OpsScheduleDay key={sc.api + date} api={sc.api} markets={sc.markets} date={date} onStaged={() => setBump(n => n + 1)} /> : perDesk(d => sched === 'classic' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} /> : <OnePageByProperty key={d} market={d} />)}
+        {sched === 'day' ? <OpsScheduleDay key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} /> : perDesk(d => sched === 'classic' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} /> : <OnePageByProperty key={d} market={d} />)}
       </div>}
       {tab === 'inspections' && perDesk(d => <DeskInspections key={d} market={d} />)}
       {tab === 'inventory' && perDesk(d => <DeskInventory key={d} market={d} />)}

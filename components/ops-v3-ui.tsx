@@ -73,5 +73,5 @@ export function useStage(roster: { id: number; name: string }[], tasks: V3Task[]
     setStaged(s => ({ ...s, [taskId]: { state: 'error', person, msg: res?.status === 409 ? String(j?.reason || 'The task guard blocked it.') : 'Could not stage it. Try again.' } }))
     return false
   }
-  return { staged, give }
+  return { staged, give, idOf }
 }

@@ -6,7 +6,7 @@
 // app_settings desk_push_log so the desk can say "Last push 3:12 PM by Ana · 14 of 15 in Breezeway".
 // Same write gate as the move itself (schedule:edit).
 import { NextRequest, NextResponse } from 'next/server'
-import { requireLevel, doorCodePolicy } from '@/lib/access'
+import { requireLevel, doorCodePolicy, isSuperadmin } from '@/lib/access'
 import { buildSchedule } from '@/lib/schedule-build'
 import { descFor } from '@/lib/schedule-desc'
 import { liveListings } from '@/lib/multical-data'
@@ -14,13 +14,14 @@ import { POST as schedulerAssign } from '@/app/api/schedule/assign/route'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { cleanText } from '@/lib/api-v1-text'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { breezewayConfigured, updateBreezewayTask, retrieveBreezewayTask } from '@/lib/breezeway'
+import { breezewayConfigured, updateBreezewayTask, retrieveBreezewayTask, createBreezewayTask } from '@/lib/breezeway'
 import { neverAssignRefusal } from '@/lib/never-assign'
 import { bustBoards } from '@/lib/bust'
 import { checkTasks } from '@/lib/task-guard'
 import { resolveGuardType } from '@/lib/task-guard-rules'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
 import { DESK_STAGED_KEY, DESK_PUSH_LOG_KEY, readStaged, pushBatch, patchOf, logPush, lastPushLine } from '@/lib/desk-stage-rules'
+import { DESK_CREATES_KEY, readCreates, createsFor } from '@/lib/ops-v3-add-rules'
 
 // Names leave the server masked (door codes, guest surnames), also for rows staged before the mask (Vic 510).
 const safeName = (n: string) => (noCodes(cleanText(n) || '') || '').slice(0, 120)
@@ -51,7 +52,10 @@ export async function POST(req: Request) {
     const mk = new Map(units.map(u => [u.listingId, u.market]))
     deps = ((schedRows || []) as any[]).filter(r => inMarket(mk.get(str(r.listing_id)) || '', market)).slice(0, 80)
   }
-  if (!batch.length && !deps.length) return NextResponse.json({ ok: true, tried: 0, pushed: 0, failed: [] })
+  // OPS v3 + Add tasks: new tasks staged on the ops board (app_settings desk_staged_creates), at most 40 a press.
+  // Preview: only the owner's Push sends them (the team's desk Push leaves them alone).
+  const creates = ids || !isSuperadmin(by) ? [] : createsFor(readCreates(await getSettingFresh<unknown>(DESK_CREATES_KEY, null).catch(() => null)), market).slice(0, 40)
+  if (!batch.length && !deps.length && !creates.length) return NextResponse.json({ ok: true, tried: 0, pushed: 0, failed: [] })
   const sent: string[] = [], failed: { taskId: string; name: string; reason: string }[] = []
   for (const e of batch) {
     const patch = patchOf(e)
@@ -81,6 +85,35 @@ export async function POST(req: Request) {
       } catch { /* the sync catches up */ }
     } catch (err: any) {
       failed.push({ taskId: e.taskId, name: safeName(e.name), reason: 'Could not send it. Try again.' })
+    }
+  }
+  const madeKeys: string[] = []
+  if (creates.length) {
+    const { data: homes } = await db.from('breezeway_properties').select('home_id,reference_property_id').in('reference_property_id', Array.from(new Set(creates.map(c => c.listingId))))
+    const homeOf: Record<string, number> = {}
+    for (const h of (homes || []) as any[]) homeOf[str(h.reference_property_id)] = Number(h.home_id)
+    for (const c of creates) {
+      const tag = 'new:' + c.key, label = safeName(c.name) + ' · ' + c.unit
+      try {
+        // Things may have changed since it was staged: the guard again (a confirmed "check" stands, a block stops it).
+        const [v] = await checkTasks([{ listingId: c.listingId, date: c.date, name: c.name, type: resolveGuardType(c.name, null) }])
+        if (v && v.level === 'block') { failed.push({ taskId: tag, name: label, reason: v.reason }); continue }
+        if (c.assigneeId) { const refusal = await neverAssignRefusal({ ids: [c.assigneeId] }); if (refusal) { failed.push({ taskId: tag, name: label, reason: refusal }); continue } }
+        if (!homeOf[c.listingId]) { failed.push({ taskId: tag, name: label, reason: 'This unit is not in Breezeway.' }); continue }
+        const body: Record<string, any> = { home_id: homeOf[c.listingId], name: c.name, type_department: c.department, type_priority: c.priority, scheduled_date: c.date,
+          description: (c.note ? c.note + '\n' : '') + 'Added on the ops board.' + (c.warn ? ' Note: ' + c.warn + '.' : ''), source: 'ops-v3-add', by: c.by || by }
+        if (c.time) body.scheduled_time = c.time + ':00'
+        if (c.assigneeId) body.assignments = [c.assigneeId]
+        const r = await createBreezewayTask(body)
+        if (!r.ok || !r.data?.id) { console.error('desk push: create', c.listingId, r.status, str(r.text).slice(0, 300)); failed.push({ taskId: tag, name: label, reason: `Breezeway said no (status ${r.status}).` }); continue }
+        sent.push(tag); madeKeys.push(c.key)
+      } catch { failed.push({ taskId: tag, name: label, reason: 'Could not send it. Try again.' }) }
+    }
+    if (madeKeys.length) {
+      const cur = readCreates(await getSettingFresh<unknown>(DESK_CREATES_KEY, null).catch(() => null))
+      for (const k of madeKeys) delete cur[k]
+      const w = await setSetting(DESK_CREATES_KEY, cur, by || null)
+      if (!w.ok) console.error('desk push: creates list', w.error)
     }
   }
   if (deps.length) {
@@ -118,7 +151,7 @@ export async function POST(req: Request) {
   const now = readStaged(await getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null))
   for (const id of sent) { const cur = now[id], was = batch.find(x => x.taskId === id); if (cur && was && cur.at === was.at) delete now[id] }
   const s1 = await setSetting(DESK_STAGED_KEY, now, by || null)
-  const tried = batch.length + deps.length
+  const tried = batch.length + deps.length + creates.length
   const entry = { at: new Date().toISOString(), by, market, tried, pushed: sent.length, failed: failed.length }
   const log = logPush(await getSettingFresh<unknown>(DESK_PUSH_LOG_KEY, null).catch(() => null), entry)
   await setSetting(DESK_PUSH_LOG_KEY, log, by || null)
@@ -134,14 +167,15 @@ export async function GET(req: NextRequest) {
   const market = MARKETS.includes(m) ? m : 'All'
   const today = todayET()
   try {
-    const [stagedRaw, logRaw, sched, units] = await Promise.all([
+    const [stagedRaw, logRaw, sched, units, createsRaw] = await Promise.all([
       getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null),
       getSettingFresh<unknown>(DESK_PUSH_LOG_KEY, null).catch(() => null),
       supabaseAdmin().from('schedule_staged').select('listing_id').gte('date', today).not('cleaner_id', 'is', null).limit(500),
       liveListings().catch(() => []),
+      getSettingFresh<unknown>(DESK_CREATES_KEY, null).catch(() => null),
     ])
     const mk = new Map(units.map(u => [u.listingId, u.market]))
     const deps = ((sched.data || []) as any[]).filter(r => inMarket(mk.get(str(r.listing_id)) || '', market)).length
-    return NextResponse.json({ ok: true, pending: pushBatch(readStaged(stagedRaw), market).length + deps, lastPush: lastPushLine((Array.isArray(logRaw) ? logRaw : []) as any[], market, today) })
+    return NextResponse.json({ ok: true, pending: pushBatch(readStaged(stagedRaw), market).length + deps + (isSuperadmin(str(gate.access.email)) ? createsFor(readCreates(createsRaw), market).length : 0), lastPush: lastPushLine((Array.isArray(logRaw) ? logRaw : []) as any[], market, today) })
   } catch { return NextResponse.json({ ok: false, pending: 0 }) }
 }

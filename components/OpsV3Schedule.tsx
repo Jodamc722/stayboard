@@ -4,16 +4,18 @@
 // several and Assign to), and same-building fill suggestions (Apply / Ignore). Everything stages through the desk's
 // guarded move; Push sends it. Rules: lib/ops-v3-rules (layLane, suggestFill, smartOrder).
 import { useState } from 'react'
-import { layLane, suggestFill, unitState, groupUnits, arrivalWord, clock, isClean, typeOf, leadOf, smartOrder, type TypeKey, type UnitState, type Block } from '@/lib/ops-v3-rules'
+import { layLane, suggestFill, unitState, groupUnits, arrivalWord, clock, isClean, typeOf, leadOf, smartOrder, durOf, type TypeKey, type UnitState, type Block } from '@/lib/ops-v3-rules'
+import { OpsAddTasks } from '@/components/OpsV3Add'
 import { NAVY, SAND, SLATE, RED, STATE, borderOf, Box, useDay, useStage, type LTask } from '@/components/ops-v3-ui'
 
 const TYPES: { k: TypeKey; label: string }[] = [{ k: 'clean', label: 'Departures' }, { k: 'inspection', label: 'Inspections' }, { k: 'maintenance', label: 'Maintenance' }, { k: 'other', label: 'Other tasks' }]
 const TAG: Record<TypeKey, string> = { clean: '', inspection: 'Insp · ', maintenance: 'Maint · ', other: 'Task · ' }
 const T0 = 8 * 60
 
-export function OpsScheduleDay({ api, markets, date, onStaged }: { api: string; markets: string[] | null; date: string; onStaged: () => void }) {
+export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: string; markets: string[] | null; desks: string[]; date: string; onStaged: () => void }) {
   const { cc, stays, roster, tasks, people, nowMin, isToday, shiftMin } = useDay(api, markets, date)
-  const { staged, give } = useStage(roster, tasks, onStaged)
+  const { staged, give, idOf } = useStage(roster, tasks, onStaged)
+  const [adding, setAdding] = useState(false)
   const [types, setTypes] = useState<Set<TypeKey>>(new Set<TypeKey>(['clean']))
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [to, setTo] = useState('')
@@ -52,7 +54,10 @@ export function OpsScheduleDay({ api, markets, date, onStaged }: { api: string; 
           {TYPES.map(x => { const on = types.has(x.k); return <button key={x.k} aria-pressed={on} onClick={() => setTypes(s => { const n = new Set(s); if (on && n.size > 1) n.delete(x.k); else n.add(x.k); return n })} className="h-8 rounded-full border px-3 text-[12.5px] font-semibold" style={on ? { background: NAVY, color: '#fff', borderColor: NAVY } : { background: '#fff', color: SLATE, borderColor: '#D5D8E0' }}>{x.label} <span className="opacity-70">{tasks.filter(t => typeOf(t.kind) === x.k).length}</span></button> })}
         </div>
         <span className="ml-auto hidden md:inline text-[12px]" style={{ color: SLATE }}>Earliest arrival first · one building per cleaner · striped = waiting for checkout</span>
+        <button onClick={() => setAdding(v => !v)} aria-expanded={adding} className="h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white" style={{ background: NAVY }}>+ Add tasks</button>
       </div>
+      {adding ? <OpsAddTasks desks={desks} date={date} people={names} shiftMin={shiftMin} idOf={idOf} onStaged={onStaged} onClose={() => setAdding(false)}
+        kpiNow={p => tasks.filter(t => leadOf(t) === p && !t.done).reduce((a, t) => a + durOf(t), 0)} /> : null}
 
       {sugs.length ? <section className="rounded-2xl p-3" style={{ background: SAND }}>
         <div className="mb-1.5 text-[13px] font-bold" style={{ color: NAVY }}>Suggestions</div>
