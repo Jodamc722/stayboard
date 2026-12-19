@@ -84,7 +84,7 @@ export function OpsV3() {
           {(['day', 'classic', 'week', 'property'] as const).map(v => <button key={v} onClick={() => setSched(v)} aria-pressed={sched === v} className={'rounded-md px-3 py-1 ' + (sched === v ? 'text-white' : 'text-slate-600')} style={sched === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'classic' ? 'Classic' : v === 'week' ? 'Week' : 'By property'}</button>)}
         </div>
         {/* Jon 12-19 15:58Z: keep the classic Scheduler (quick clean assigning) next to the new Day (whole day, every task type). */}
-        {sched === 'day' ? <OpsScheduleDay key={sc.api + date} api={sc.api} markets={sc.markets} date={date} onStaged={() => setBump(n => n + 1)} /> : perDesk(d => sched === 'classic' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} /> : <OnePageByProperty key={d} market={d} />)}
+        {sched === 'day' ? <OpsScheduleDay key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} /> : perDesk(d => sched === 'classic' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} /> : <OnePageByProperty key={d} market={d} />)}
       </div>}
       {tab === 'inspections' && perDesk(d => <DeskInspections key={d} market={d} />)}
       {tab === 'inventory' && perDesk(d => <DeskInventory key={d} market={d} />)}
@@ -126,7 +126,7 @@ function Board({ api, markets, date, onStaged }: { api: string; markets: string[
                   </span>
                   {st?.state === 'staged' ? <span className="text-[12.5px] font-semibold" style={{ color: NAVY }}>Staged for {st.person} · Push to send</span>
                     : st?.state === 'check' ? <span className="flex flex-wrap items-center gap-2 text-[12px]" style={{ color: SLATE }}>{st.msg}<button onClick={() => give(x.taskId, st.person, true)} className="rounded-lg px-2.5 py-1 text-[12px] font-semibold text-white" style={{ background: NAVY }}>Give anyway</button></span>
-                    : pick ? <button disabled={st?.state === 'busy'} onClick={() => give(x.taskId, pick.person)} className="self-start rounded-lg px-3 py-1.5 text-left text-[12.5px] font-semibold text-white disabled:opacity-60" style={{ background: NAVY }}>
+                    : pick ? <button disabled={st?.state === 'busy'} onClick={() => give(x.taskId, pick.person)} className="self-start rounded-lg px-3 py-1.5 text-left text-[12.5px] font-semibold text-white disabled:!bg-[#C4C7CE]" style={{ background: NAVY }}>
                         {x.action === 'Move' ? 'Move to' : 'Give'} {pick.person.split(/\s+/)[0]} · {pick.why}</button>
                     : <span className="text-[12px]" style={{ color: SLATE }}>Nobody on shift has room. Open Schedule to rearrange.</span>}
                   {st?.state === 'error' ? <span className="text-[12px]" style={{ color: RED }}>{st.msg}</span> : null}
