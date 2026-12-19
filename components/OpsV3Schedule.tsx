@@ -28,15 +28,20 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
   const shown = tasks.filter(t => types.has(typeOf(t.kind)))
   const tray = smartOrder(shown.filter(t => !t.assignees.length && !t.done), stays)
   const byUnit = groupUnits(tasks)
-  const names = Array.from(new Set([...people, ...shown.map(leadOf).filter(Boolean)])).sort()
+  const helpersOf = (t: LTask) => t.assignees.slice(1)
+  const names = Array.from(new Set([...people, ...shown.map(leadOf).filter(Boolean), ...shown.flatMap(helpersOf)])).sort()
+  const lanes = new Map(names.map(p => [p, layLane(shown.filter(t => leadOf(t) === p), stays, nowMin)] as const))
   const rows = names.map(p => {
-    const mine = shown.filter(t => leadOf(t) === p)
-    const cleans = tasks.filter(t => isClean(t.kind) && leadOf(t) === p)
+    const blocks = lanes.get(p) || []
+    // Paired cleans: the helper's row shows the lead's block faded ("with <lead>"), and the hours count for both.
+    const ghosts = shown.filter(t => helpersOf(t).includes(p)).map(t => ({ b: (lanes.get(leadOf(t)) || []).find(x => x.task.id === t.id), lead: leadOf(t) })).filter((g): g is { b: Block; lead: string } => !!g.b)
+    const cleans = tasks.filter(t => isClean(t.kind) && (leadOf(t) === p || helpersOf(t).includes(p)))
     const kpi = cleans.reduce((a, t) => a + (t.kpiMin || 120), 0)
-    const sug = isToday ? suggestFill(p, layLane(cleans, stays, nowMin), tasks.filter(t => isClean(t.kind) && !t.assignees.length && !t.done), stays, nowMin, label) : null
-    return { p, blocks: layLane(mine, stays, nowMin), kpi, sug: sug && !ignored.has(p + sug.taskId) && !staged[sug.taskId] ? sug : null }
-  }).filter(r => r.blocks.length || people.includes(r.p))
-  const T1 = Math.max(19 * 60, Math.ceil((Math.max(0, ...rows.flatMap(r => r.blocks.map(b => b.end))) + 30) / 60) * 60)
+    const busy = [...blocks, ...ghosts.map(g => g.b)].reduce((a, b) => a + (b.end - b.start), 0)
+    const sug = isToday ? suggestFill(p, layLane(cleans.filter(t => leadOf(t) === p), stays, nowMin), tasks.filter(t => isClean(t.kind) && !t.assignees.length && !t.done), stays, nowMin, label) : null
+    return { p, blocks, ghosts, kpi, busy, sug: sug && !ignored.has(p + sug.taskId) && !staged[sug.taskId] ? sug : null }
+  }).filter(r => r.blocks.length || r.ghosts.length || people.includes(r.p))
+  const T1 = Math.max(19 * 60, Math.ceil((Math.max(0, ...rows.flatMap(r => [...r.blocks, ...r.ghosts.map(g => g.b)].map(b => b.end))) + 30) / 60) * 60)
   const pos = (min: number) => `${Math.max(0, Math.min(100, 100 * (min - T0) / (T1 - T0)))}%`
   const hours = Array.from({ length: (T1 - T0) / 60 + 1 }, (_, i) => T0 + i * 60)
   const stateOf = (b: Block): UnitState => {
@@ -45,6 +50,7 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
     return t.done ? (unitState(byUnit.get(t.listingId || '') || [t], undefined, nowMin) === 'inspected' ? 'inspected' : 'clean') : t.started ? 'cleaning' : b.late ? 'atRisk' : 'toClean'
   }
   const sugs = rows.filter(r => r.sug)
+  function hrs(min: number) { return String(Math.round(min / 6) / 10) }
   const assignPicked = async () => { for (const id of Array.from(picked)) await give(id, to); setPicked(new Set()) }
 
   return (
@@ -71,7 +77,7 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
 
       <Box title={`Not assigned · ${tray.length}`} right={tray.length ? <div className="flex items-center gap-2">
         <select value={to} onChange={e => setTo(e.target.value)} aria-label="Assign to" className="h-8 rounded-lg border border-line bg-white px-2 text-[12.5px]"><option value="">Assign to…</option>{names.map(n => <option key={n} value={n}>{n}</option>)}</select>
-        <button disabled={!to || !picked.size} onClick={assignPicked} className="h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white disabled:opacity-40" style={{ background: NAVY }}>Assign {picked.size || ''}</button>
+        <button disabled={!to || !picked.size} onClick={assignPicked} className="h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white disabled:!bg-[#C4C7CE]" style={{ background: NAVY }}>Assign {picked.size || ''}</button>
       </div> : null}>
         {tray.length ? <div className="flex flex-wrap gap-1.5">{tray.map(t => {
           const s = t.listingId ? stays[t.listingId] : undefined, st = staged[t.id], on = picked.has(t.id)
@@ -87,14 +93,17 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
       <Box title="Day">
         <div className="overflow-x-auto"><div className="min-w-[820px]">
           <div className="relative ml-[172px] h-5 text-[10.5px]" style={{ color: SLATE }}>{hours.map(h => <span key={h} className="absolute -translate-x-1/2" style={{ left: pos(h) }}>{clock(h).replace(' ', '')}</span>)}</div>
-          {rows.length ? <ul className="flex flex-col">{rows.map(({ p, blocks, kpi, sug }) => {
+          {rows.length ? <ul className="flex flex-col">{rows.map(({ p, blocks, ghosts, kpi, busy, sug }) => {
             const pct = Math.min(100, Math.round(100 * kpi / (shiftMin || 480)))
             return (
               <li key={p} className="flex items-center gap-2 border-t border-line py-1.5" onDragOver={e => { e.preventDefault(); setOver(p) }} onDragLeave={() => setOver(o => (o === p ? null : o))} onDrop={e => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/plain'); if (id) give(id, p) }} style={over === p ? { background: '#FBF7F4' } : undefined}>
                 <div className="w-[164px] shrink-0">
                   <div className="truncate text-[12.5px] font-bold text-ink">{p}</div>
-                  <div className="text-[11px]" style={{ color: SLATE }}>{Math.round(kpi / 6) / 10} of {Math.round((shiftMin || 480) / 6) / 10} KPI h</div>
-                  <div className="mt-0.5 h-1.5 w-[140px] rounded-full" style={{ background: '#EEF0F4' }}><div className="h-1.5 rounded-full" style={{ width: pct + '%', background: kpi > shiftMin ? RED : NAVY }} /></div>
+                  <div className="truncate text-[11px]" style={{ color: SLATE }}>{hrs(kpi)} of {hrs(shiftMin || 480)} KPI h · {blocks.length + ghosts.length} task{blocks.length + ghosts.length === 1 ? '' : 's'} · {hrs(busy)} h</div>
+                  <div className="mt-0.5 flex items-center gap-1.5">
+                    <div className="h-1.5 w-[120px] rounded-full" style={{ background: '#EEF0F4' }}><div className="h-1.5 rounded-full" style={{ width: pct + '%', background: NAVY }} /></div>
+                    {kpi > (shiftMin || 480) ? <span className="text-[11px] font-bold" style={{ color: NAVY }}>+{hrs(kpi - (shiftMin || 480))} h</span> : null}
+                  </div>
                 </div>
                 <div className="relative h-12 flex-1 rounded-md" style={{ background: '#F7F8FA' }}>
                   {isToday ? <div className="absolute inset-y-0 w-px" style={{ left: pos(nowMin), background: RED }} aria-hidden /> : null}
@@ -105,7 +114,7 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
                       {b.waitFrom != null ? <div className="absolute inset-y-1 rounded" title="Waiting for checkout" style={{ left: pos(b.waitFrom), width: `calc(${pos(b.start)} - ${pos(b.waitFrom)})`, background: 'repeating-linear-gradient(135deg,#E7E9EF 0 4px,#F7F8FA 4px 8px)' }} /> : null}
                       <div className="absolute inset-y-1 overflow-hidden rounded px-1.5 py-0.5 text-[11px] leading-[1.25]" title={`${TAG[ty]}${t.unit} · ${clock(b.start)}–${clock(b.end)} · ${arrivalWord(s)}`}
                         style={{ left: pos(b.start), width: `calc(${pos(b.end)} - ${pos(b.start)})`, background: ty === 'clean' ? st.bg : bs === 'cleaning' ? SAND : '#EEF0F6', color: ty === 'clean' ? st.fg : NAVY, border: ty === 'clean' ? borderOf(bs, b.late) : `1.5px solid ${b.late ? RED : '#EEF0F6'}`, borderLeft: ty === 'clean' ? undefined : `4px solid ${ty === 'inspection' ? NAVY : SLATE}` }}>
-                        {ty === 'clean' ? <>
+                        {b.end - b.start < 45 ? <div className="truncate font-bold">{t.short}</div> : ty === 'clean' ? <>
                           <div className="truncate font-bold">{t.unit}{more.length ? ` + ${more.join(', ')}` : ''}</div>
                           <div className="truncate" style={{ opacity: 0.8 }}>{arrivalWord(s)}</div>
                         </> : <>
@@ -116,6 +125,12 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
                       </div>
                     </div>
                   })}
+                  {ghosts.map(({ b, lead }) => (
+                    <div key={'g' + b.task.id} className="absolute inset-y-1 overflow-hidden rounded px-1.5 py-0.5 text-[11px] leading-[1.25]" title={`${(b.task as LTask).unit} · ${clock(b.start)}–${clock(b.end)} · with ${lead}`}
+                      style={{ left: pos(b.start), width: `calc(${pos(b.end)} - ${pos(b.start)})`, background: 'rgba(255,255,255,0.75)', color: SLATE, border: '1.5px dashed #B9BDC7' }}>
+                      <div className="truncate font-bold">{b.end - b.start < 45 ? (b.task as LTask).short : (b.task as LTask).unit}</div>
+                      {b.end - b.start < 45 ? null : <div className="truncate">with {lead.split(/\s+/)[0]}</div>}
+                    </div>))}
                   {sug ? <div className="absolute inset-y-1 rounded px-1.5 py-0.5 text-[11px]" title="Suggested" style={{ left: pos(sug.start), width: `calc(${pos(sug.start + (tasks.find(x => x.id === sug.taskId)?.kpiMin || 120))} - ${pos(sug.start)})`, border: `1.5px dashed ${NAVY}`, color: NAVY, background: 'rgba(255,255,255,0.7)' }}><b className="block truncate">{sug.unit}</b><span className="block truncate opacity-80">suggested</span></div> : null}
                 </div>
               </li>)

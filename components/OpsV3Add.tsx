@@ -119,7 +119,7 @@ export function OpsAddTasks({ desks, date, people, kpiNow, shiftMin, idOf, onSta
           <label className="text-[12.5px] font-semibold" style={{ color: SLATE }}>Note (one for all)<textarea value={note} onChange={e => setNote(e.target.value)} maxLength={300} rows={2} className="mt-1 w-full rounded-lg border border-line bg-white px-2 py-1 text-[13px]" /></label>
           <div className="flex flex-wrap items-center gap-2">
             <button disabled={!ready || busy} onClick={check} className="h-9 rounded-lg border px-3 text-[13px] font-semibold disabled:opacity-40" style={{ borderColor: NAVY, color: NAVY }}>Check {ids.length || ''} unit{ids.length === 1 ? '' : 's'}</button>
-            <button disabled={!ready || busy || !verdicts || blocked === ids.length} onClick={stage} className="h-9 rounded-lg px-3 text-[13px] font-semibold text-white disabled:opacity-40" style={{ background: NAVY }}>Stage {verdicts ? ids.length - blocked : ''}</button>
+            <button disabled={!ready || busy || !verdicts || blocked === ids.length} onClick={stage} className="h-9 rounded-lg px-3 text-[13px] font-semibold text-white disabled:!bg-[#C4C7CE]" style={{ background: NAVY }}>Stage {verdicts ? ids.length - blocked : ''}</button>
             {verdicts && blocked ? <span className="text-[12px]" style={{ color: RED }}>{blocked} not allowed, left out</span> : null}
           </div>
           {msg ? <p className="text-[12.5px]" style={{ color: msg.bad ? RED : NAVY }}>{msg.text}</p> : null}
