@@ -57,7 +57,8 @@ export async function POST(req: Request) {
   try {
     const presets = readBulkPresets(await getSetting<unknown>(BULK_PRESETS_KEY, null).catch(() => null))
     const preset = presets.find(p => p.id === str(b?.presetId)) || null
-    const verdicts = await checkTasks(ids.map(listingId => ({ listingId, name, date, type: resolveGuardType(name, preset) })))
+    const guardType = resolveGuardType(name, preset)
+    const verdicts = await checkTasks(ids.map(listingId => ({ listingId, name, date, type: guardType })))
     const units = new Map((await liveListings()).map(u => [u.listingId, u]))
     const staged: { id: string; unit: string }[] = [], blocked: { id: string; unit: string; reason: string }[] = [], warn: { id: string; unit: string; reason: string }[] = []
     const items: any[] = []
@@ -67,7 +68,7 @@ export async function POST(req: Request) {
       if (!u) { blocked.push({ id, unit, reason: 'Not a live unit.' }); return }
       if (v.level === 'block') { blocked.push({ id, unit, reason: v.reason }); return }
       if (v.level === 'warn') { warn.push({ id, unit, reason: v.reason }); if (b?.confirm !== true) return }
-      items.push({ listingId: id, unit, market: u.market, name, department, priority, date, time, assigneeId, assignee: assigneeId ? str(b?.assignee).slice(0, 80) || null : null, note, warn: v.level === 'warn' ? v.reason : null, by: g.by, at })
+      items.push({ listingId: id, unit, market: u.market, name, department, priority, date, time, assigneeId, assignee: assigneeId ? str(b?.assignee).slice(0, 80) || null : null, note, warn: v.level === 'warn' ? v.reason : null, by: g.by, at, guardType })
       staged.push({ id, unit })
     })
     if (warn.length && b?.confirm !== true) return NextResponse.json({ ok: true, staged: [], blocked, warn, needsConfirm: true })

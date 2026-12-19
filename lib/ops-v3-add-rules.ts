@@ -7,6 +7,8 @@ export type StagedCreate = {
   key: string; listingId: string; unit: string; market: string; name: string; department: 'housekeeping' | 'inspection' | 'maintenance'
   priority: 'urgent' | 'high' | 'normal' | 'low'; date: string; time: string | null; assigneeId: number | null; assignee: string | null
   note: string; warn: string | null; by: string; at: string
+  /** The guard type decided at staging (from the preset); Push re-checks with the same one. Absent on old rows. */
+  guardType?: string | null
 }
 const DEPTS = ['housekeeping', 'inspection', 'maintenance'] as const
 const PRIOS = ['urgent', 'high', 'normal', 'low'] as const
@@ -27,7 +29,7 @@ export function readCreates(raw: unknown): Record<string, StagedCreate> {
       priority: (PRIOS as readonly string[]).includes(e.priority) ? e.priority : 'normal', date: s(e.date),
       time: /^\d{2}:\d{2}$/.test(s(e.time)) ? s(e.time) : null, assigneeId: Number(e.assigneeId) > 0 ? Number(e.assigneeId) : null,
       assignee: e.assignee ? s(e.assignee).slice(0, 80) : null, note: s(e.note).slice(0, 300), warn: e.warn ? s(e.warn).slice(0, 200) : null,
-      by: s(e.by), at: s(e.at),
+      by: s(e.by), at: s(e.at), guardType: /^[a-z_]{2,20}$/.test(s(e.guardType)) ? s(e.guardType) : null,
     }
   }
   return out

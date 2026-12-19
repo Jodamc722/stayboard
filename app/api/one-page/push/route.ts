@@ -18,10 +18,11 @@ import { breezewayConfigured, updateBreezewayTask, retrieveBreezewayTask, create
 import { neverAssignRefusal } from '@/lib/never-assign'
 import { bustBoards } from '@/lib/bust'
 import { checkTasks } from '@/lib/task-guard'
-import { resolveGuardType } from '@/lib/task-guard-rules'
+import { resolveGuardType, type GuardType } from '@/lib/task-guard-rules'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
 import { DESK_STAGED_KEY, DESK_PUSH_LOG_KEY, readStaged, pushBatch, patchOf, logPush, lastPushLine } from '@/lib/desk-stage-rules'
 import { DESK_CREATES_KEY, readCreates, createsFor } from '@/lib/ops-v3-add-rules'
+const GUARD_TYPES = ['strip', 'deep_clean', 'hk_audit', 'pm_vacant', 'stayover', 'departure', 'unit_check', 'inspection', 'onboarding', 'other'] as const
 
 // Names leave the server masked (door codes, guest surnames), also for rows staged before the mask (Vic 510).
 const safeName = (n: string) => (noCodes(cleanText(n) || '') || '').slice(0, 120)
@@ -95,9 +96,14 @@ export async function POST(req: Request) {
     for (const c of creates) {
       const tag = 'new:' + c.key, label = safeName(c.name) + ' · ' + c.unit
       try {
-        // Things may have changed since it was staged: the guard again (a confirmed "check" stands, a block stops it).
-        const [v] = await checkTasks([{ listingId: c.listingId, date: c.date, name: c.name, type: resolveGuardType(c.name, null) }])
+        // A row written outside the route: refuse anything that looks like a code.
+        if (noCodes(c.name) !== c.name || noCodes(c.note) !== c.note) { failed.push({ taskId: tag, name: label, reason: 'The name or note looks like it holds a code. Remove it and stage again.' }); continue }
+        // Things may have changed since it was staged: the guard again, with the type chosen at staging. A block stops it;
+        // a "check" goes out only if it is the same one that was confirmed at staging (a new one needs a fresh look).
+        const gt = (GUARD_TYPES as readonly string[]).includes(c.guardType || '') ? c.guardType as GuardType : resolveGuardType(c.name, null)
+        const [v] = await checkTasks([{ listingId: c.listingId, date: c.date, name: c.name, type: gt }])
         if (v && v.level === 'block') { failed.push({ taskId: tag, name: label, reason: v.reason }); continue }
+        if (v && v.level === 'warn' && v.reason !== c.warn) { failed.push({ taskId: tag, name: label, reason: v.reason + ' (this changed since it was staged; check it and stage it again)' }); continue }
         if (c.assigneeId) { const refusal = await neverAssignRefusal({ ids: [c.assigneeId] }); if (refusal) { failed.push({ taskId: tag, name: label, reason: refusal }); continue } }
         if (!homeOf[c.listingId]) { failed.push({ taskId: tag, name: label, reason: 'This unit is not in Breezeway.' }); continue }
         const body: Record<string, any> = { home_id: homeOf[c.listingId], name: c.name, type_department: c.department, type_priority: c.priority, scheduled_date: c.date,

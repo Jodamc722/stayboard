@@ -49,7 +49,7 @@ export function OpsAddTasks({ desks, date, people, kpiNow, shiftMin, idOf, onSta
   const blds = useMemo(() => Array.from(new Set((units || []).map(u => u.building))).sort(), [units])
   const shown = (units || []).filter(u => u.building === bld)
   const ids = Array.from(picked)
-  const blocked = verdicts ? ids.filter(i => verdicts[i]?.level === 'block').length : 0
+  const blocked = verdicts ? ids.filter(i => verdicts[i]?.level === 'block').length : 0 // 0 after a check (blocked units are unticked)
   // Blocked units never get a task, so they don't count toward the person's day.
   const add = addMinutes(dept, name) * (ids.length - blocked)
   const before = person ? kpiNow(person) : 0
@@ -62,7 +62,11 @@ export function OpsAddTasks({ desks, date, people, kpiNow, shiftMin, idOf, onSta
     const j = await fetch('/api/one-page/guard', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, date: day, listingIds: ids, presetId: preset || undefined }) }).then(r => r.json()).catch(() => null)
     setBusy(false)
     if (!j?.ok) { setMsg({ text: 'Could not check the units. Try again.', bad: true }); return }
-    setVerdicts(Object.fromEntries((j.verdicts as Verdict[]).map(v => [v.id, v])))
+    const vs = j.verdicts as Verdict[]
+    setVerdicts(Object.fromEntries(vs.map(v => [v.id, v])))
+    // A unit the guard says no to is unticked (and its box locked) so the count on Stage is what will be staged.
+    const no = new Set(vs.filter(v => v.level === 'block').map(v => v.id))
+    if (no.size) setPicked(p => new Set(Array.from(p).filter(id => !no.has(id))))
   }
   const stage = async () => {
     const pid = person ? idOf(person) : null
@@ -101,7 +105,7 @@ export function OpsAddTasks({ desks, date, people, kpiNow, shiftMin, idOf, onSta
             <div className="grid max-h-[240px] grid-cols-2 gap-1 overflow-y-auto">{shown.map(u => {
               const v = verdicts?.[u.id], on = picked.has(u.id)
               return <label key={u.id} className="flex items-start gap-1.5 rounded-lg border px-2 py-1 text-[12.5px]" style={{ borderColor: v?.level === 'block' ? RED : on ? NAVY : '#E3E5EA' }}>
-                <input type="checkbox" className="mt-0.5" checked={on} onChange={() => { setPicked(p => { const n = new Set(p); if (on) n.delete(u.id); else n.add(u.id); return n }); reset() }} />
+                <input type="checkbox" className="mt-0.5" checked={on} disabled={v?.level === 'block'} onChange={() => { setPicked(p => { const n = new Set(p); if (on) n.delete(u.id); else n.add(u.id); return n }); reset() }} />
                 <span className="min-w-0"><b className="text-ink">{unitOnly(u.unit, u.building)}</b> <span style={{ color: SLATE }}>{u.state ? STATE_WORD[u.state] || u.state : ''}</span>
                   {v && v.level !== 'ok' ? <span className="block text-[11.5px]" style={{ color: v.level === 'block' ? RED : NAVY }}>{v.level === 'block' ? 'Not allowed: ' : 'Check: '}{v.reason}</span> : v ? <span className="block text-[11.5px]" style={{ color: SLATE }}>OK</span> : null}</span>
               </label>
@@ -115,7 +119,7 @@ export function OpsAddTasks({ desks, date, people, kpiNow, shiftMin, idOf, onSta
           </div>
           <label className="text-[12.5px] font-semibold" style={{ color: SLATE }}>Person
             <select value={person} onChange={e => setPerson(e.target.value)} className={field + ' mt-1 w-full'}><option value="">Leave unassigned</option>{people.map(p => <option key={p} value={p}>{p}</option>)}</select></label>
-          {person && ids.length ? <p className="rounded-lg px-3 py-2 text-[12.5px]" style={{ background: SAND, color: NAVY }}>{person}: {h(before)} h → <b style={{ color: before + add > shiftMin ? RED : NAVY }}>{h(before + add)} h</b> of {h(shiftMin)} h KPI day</p> : null}
+          {person && ids.length ? <p className="rounded-lg px-3 py-2 text-[12.5px]" style={{ background: SAND, color: NAVY }}>{person}: {h(before)} h → <b>{h(before + add)} h</b> of {h(shiftMin)} h KPI day{before + add > shiftMin ? <b> · +{h(before + add - shiftMin)} h over</b> : null}</p> : null}
           <label className="text-[12.5px] font-semibold" style={{ color: SLATE }}>Note (one for all)<textarea value={note} onChange={e => setNote(e.target.value)} maxLength={300} rows={2} className="mt-1 w-full rounded-lg border border-line bg-white px-2 py-1 text-[13px]" /></label>
           <div className="flex flex-wrap items-center gap-2">
             <button disabled={!ready || busy} onClick={check} className="h-9 rounded-lg border px-3 text-[13px] font-semibold disabled:opacity-40" style={{ borderColor: NAVY, color: NAVY }}>Check {ids.length || ''} unit{ids.length === 1 ? '' : 's'}</button>

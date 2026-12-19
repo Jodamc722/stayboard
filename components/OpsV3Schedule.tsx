@@ -4,7 +4,7 @@
 // several and Assign to), and same-building fill suggestions (Apply / Ignore). Everything stages through the desk's
 // guarded move; Push sends it. Rules: lib/ops-v3-rules (layLane, suggestFill, smartOrder).
 import { useState } from 'react'
-import { layLane, suggestFill, unitState, groupUnits, arrivalWord, clock, isClean, typeOf, leadOf, smartOrder, durOf, type TypeKey, type UnitState, type Block } from '@/lib/ops-v3-rules'
+import { layLane, suggestFill, unitState, groupUnits, arrivalWord, clock, isClean, typeOf, leadOf, smartOrder, type TypeKey, type UnitState, type Block } from '@/lib/ops-v3-rules'
 import { OpsAddTasks } from '@/components/OpsV3Add'
 import { NAVY, SAND, SLATE, RED, STATE, borderOf, Box, useDay, useStage, type LTask } from '@/components/ops-v3-ui'
 
@@ -63,7 +63,7 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
         <button onClick={() => setAdding(v => !v)} aria-expanded={adding} className="h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white" style={{ background: NAVY }}>+ Add tasks</button>
       </div>
       {adding ? <OpsAddTasks desks={desks} date={date} people={names} shiftMin={shiftMin} idOf={idOf} onStaged={onStaged} onClose={() => setAdding(false)}
-        kpiNow={p => tasks.filter(t => leadOf(t) === p && !t.done).reduce((a, t) => a + durOf(t), 0)} /> : null}
+        kpiNow={p => rows.find(r => r.p === p)?.kpi ?? 0} /> : null}
 
       {sugs.length ? <section className="rounded-2xl p-3" style={{ background: SAND }}>
         <div className="mb-1.5 text-[13px] font-bold" style={{ color: NAVY }}>Suggestions</div>
