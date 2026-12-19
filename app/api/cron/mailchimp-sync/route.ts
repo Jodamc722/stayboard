@@ -35,9 +35,12 @@ async function run(req: NextRequest) {
   const blocked = result.errors.find(e => e.email === 'audience')
   return NextResponse.json({
     ok: !blocked && !(result.failed && !count), ran: true, count,
-    since, picked: picked.length, created: result.created, updated: result.updated, failed: result.failed,
+    since, picked: picked.length, newStatus: result.newStatus,
+    optOutCheck: { audiences: result.optOutAudiences, done: result.optOutCheckDone, subscribedHereOptedOutElsewhere: result.subscribedHereOptedOutElsewhere },
+    created: result.created, updated: result.updated, failed: result.failed,
     skipped: { restricted: result.skippedRestricted, notMailable: result.skippedNotMailable, unhappy: result.skippedUnhappy,
-      unsubscribed: result.skippedUnsubscribed, cleaned: result.skippedCleaned, archived: result.skippedArchived },
+      unsubscribed: result.skippedUnsubscribed, cleaned: result.skippedCleaned, archived: result.skippedArchived,
+      optedOutElsewhere: result.skippedOptedOutElsewhere },
     ...(result.errors.length ? { error: result.errors.slice(0, 5).map(e => e.email + ': ' + e.reason).join(' | ') } : {}),
   })
 }

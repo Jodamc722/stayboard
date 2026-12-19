@@ -12,15 +12,16 @@
 // and an Airbnb terms problem, and a guard that exists in one place is a guard that gets refactored
 // away.
 //
-// STATUS. New contacts go up as `subscribed` only when the operator has confirmed they have consent
-// (that is a human decision, not ours to assume); otherwise `transactional`, which parks the contact
-// in the audience without treating it as marketing opt-in. Existing members are never downgraded:
-// upsert writes status_if_new, so someone who already unsubscribed stays unsubscribed.
+// STATUS. New contacts go up as `subscribed` when marketing has switched that on (subscribeNew,
+// Eric 2026-12-19) AND the opt-out read across every audience in the account finished; otherwise
+// `transactional`. Existing members are never re-statused: the batch body carries only
+// status_if_new (lib/mailchimp-guard.ts batchMember), so subscribed stays subscribed and
+// unsubscribed stays unsubscribed. Anyone unsubscribed or bounced in ANY audience is skipped.
 import 'server-only'
 import { createHash } from 'crypto'
 import { getSetting, getSettingFresh, setSetting } from './app-settings'
 import type { Contact } from './guest-contacts'
-import { guestAudienceProblem, markAudiences } from './mailchimp-guard'
+import { guestAudienceProblem, markAudiences, newContactStatus, batchMember, OPT_OUT_STATUSES } from './mailchimp-guard'
 
 export const MAILCHIMP_KEY = 'integration_mailchimp'
 
@@ -32,8 +33,11 @@ export type MailchimpConnection = {
   accountName?: string
   connectedBy: string
   connectedAt: string
-  /** Set by the operator when they confirm these guests consented to marketing. */
+  /** Legacy (before 2026-12-19): the old "guests consented" box. Still honoured; no longer written. */
   consentConfirmed?: boolean
+  /** Marketing's decision (Eric, 2026-12-19): new guests go in as Subscribed, after the all-audience
+   *  opt-out check. A sending status, not a claim that the guest opted in. */
+  subscribeNew?: boolean
   lastSyncAt?: string | null
   lastSyncCount?: number | null
   /** Daily push of recent OTA guests (app/api/cron/mailchimp-sync). On when connected; off from the panel. */
@@ -47,6 +51,7 @@ export type PublicMailchimp = {
   audienceId?: string; audienceName?: string; accountName?: string; dc?: string
   connectedBy?: string; connectedAt?: string
   consentConfirmed?: boolean
+  subscribeNew?: boolean
   lastSyncAt?: string | null; lastSyncCount?: number | null
   autoSync?: boolean; lastAutoAt?: string | null; lastAutoCount?: number | null
   /** Last four of the key, so an admin can tell which key is installed without seeing it. */
@@ -93,6 +98,7 @@ export function publicMailchimp(c: MailchimpConnection | null): PublicMailchimp 
     audienceId: c.audienceId, audienceName: c.audienceName, accountName: c.accountName, dc: c.dc,
     connectedBy: c.connectedBy, connectedAt: c.connectedAt,
     consentConfirmed: !!c.consentConfirmed,
+    subscribeNew: !!(c.subscribeNew || c.consentConfirmed),
     lastSyncAt: c.lastSyncAt || null, lastSyncCount: c.lastSyncCount ?? null,
     autoSync: !!c.autoSync, lastAutoAt: c.lastAutoAt || null, lastAutoCount: c.lastAutoCount ?? null,
     keyHint: '••••' + String(c.apiKey).slice(-4),
@@ -254,6 +260,51 @@ export async function audienceIndex(conn: MailchimpConnection): Promise<Audience
   return index
 }
 
+// ── OPTED OUT ANYWHERE (Eric, 2026-12-19) ──────────────────────────────────────────────────────
+// "Before adding anyone as Subscribed, check them against all our Mailchimp audiences and skip
+// anyone who has unsubscribed or bounced in any of them." Each audience is read twice, once for
+// unsubscribed and once for cleaned (hard-bounced), with the status filter so only those members
+// come back, not the whole list. Owners' audiences are read too: this is only a read, and someone
+// who opted out of the owner newsletter has still opted out of Stay.
+export type OptOutIndex = {
+  /** lowercased email -> where they opted out, e.g. "unsubscribed in Stay Newsletter" */
+  emails: Map<string, string>
+  audiences: number
+  /** A read failed or hit the page cap — the set is a floor, so nobody may be added as Subscribed. */
+  partial: boolean
+}
+
+export async function optOutsAcrossAudiences(conn: MailchimpConnection): Promise<OptOutIndex> {
+  const out: OptOutIndex = { emails: new Map(), audiences: 0, partial: false }
+  const lists = await mc(conn, '/lists?count=1000&fields=lists.id,lists.name,total_items')
+  const all: { id: string; name: string }[] = (lists?.lists || []).map((l: any) => ({ id: String(l.id), name: String(l.name || l.id) }))
+  if (Number(lists?.total_items) > all.length) out.partial = true
+  out.audiences = all.length
+  const jobs: { id: string; name: string; status: string }[] = []
+  for (const l of all) for (const st of OPT_OUT_STATUSES) jobs.push({ ...l, status: st })
+  await pool(jobs, 4, async j => {
+    try {
+      const base = '/lists/' + encodeURIComponent(j.id) + '/members?status=' + j.status
+        + '&count=' + MEMBER_PAGE + '&fields=total_items,members.email_address'
+      let offset = 0
+      for (let page = 0; ; page++) {
+        if (page >= MEMBER_PAGE_CAP) { out.partial = true; return }
+        const r = await mc(conn, base + '&offset=' + offset)
+        const rows: any[] = Array.isArray(r?.members) ? r.members : []
+        for (const m of rows) {
+          const e = String(m?.email_address || '').trim().toLowerCase()
+          if (e && !out.emails.has(e)) out.emails.set(e, j.status + ' in ' + j.name)
+        }
+        offset += rows.length
+        if (rows.length < MEMBER_PAGE || offset >= (Number(r?.total_items) || 0)) return
+      }
+    } catch {
+      out.partial = true
+    }
+  })
+  return out
+}
+
 // ── TAGS GO STALE, AND STALE TAGS ARE WHAT BREAK SEGMENTS ───────────────────────────────────────
 //
 // The batch endpoint's `tags` array is applied when a member is CREATED. On a member that already
@@ -303,6 +354,15 @@ export type SyncResult = {
   skippedUnsubscribed: number
   skippedCleaned: number
   skippedArchived: number
+  /** Unsubscribed or bounced in another audience of the account — never added or updated (Eric, 2026-12-19). */
+  skippedOptedOutElsewhere: number
+  /** Of those, how many are still Subscribed in the connected audience — for marketing to set back by hand. */
+  subscribedHereOptedOutElsewhere: number
+  /** Status new contacts got (or would get) this run. */
+  newStatus: 'subscribed' | 'transactional'
+  /** Audiences checked for opt-outs, and whether that check finished. */
+  optOutAudiences: number
+  optOutCheckDone: boolean
   /** Existing members whose tags no longer match what Lighthouse knows. */
   tagsStale: number
   /** How many of those we actually corrected this run. */
@@ -340,6 +400,8 @@ export async function syncContacts(conn: MailchimpConnection, contacts: Contact[
     skippedNotMailable: 0, skippedRestricted: 0, skippedUnhappy: 0, skippedDuplicate: 0,
     willCreate: 0, alreadyInAudience: 0,
     skippedUnsubscribed: 0, skippedCleaned: 0, skippedArchived: 0,
+    skippedOptedOutElsewhere: 0, subscribedHereOptedOutElsewhere: 0,
+    newStatus: 'transactional', optOutAudiences: 0, optOutCheckDone: false,
     tagsStale: 0, tagsRefreshed: 0, tagsDeferred: 0,
     audienceTotal: 0, audiencePartial: false, errors: [],
   }
@@ -375,6 +437,19 @@ export async function syncContacts(conn: MailchimpConnection, contacts: Contact[
     out.errors.push({ email: 'audience read', reason: String(e?.message || e).slice(0, 200) })
   }
 
+  // OPTED OUT ANYWHERE. A failed or partial read does not stop the push (transactional contacts get no
+  // marketing), but it does stop anyone new going in as Subscribed this run — see newContactStatus.
+  let optOuts: OptOutIndex | null = null
+  try {
+    optOuts = await optOutsAcrossAudiences(conn)
+    out.optOutAudiences = optOuts.audiences
+    out.optOutCheckDone = !optOuts.partial
+    if (optOuts.partial) out.errors.push({ email: 'opt-out check', reason: 'Not every audience could be read, so new guests went in as transactional this run.' })
+  } catch (e: any) {
+    out.errors.push({ email: 'opt-out check', reason: 'Could not read the other audiences (' + String(e?.message || e).slice(0, 160) + '), so new guests went in as transactional this run.' })
+  }
+  out.newStatus = newContactStatus(conn, out.optOutCheckDone)
+
   const list: Contact[] = []
   const retag: { email: string; ops: { name: string; status: 'active' | 'inactive' }[] }[] = []
   for (const c of Array.from(byEmail.values())) {
@@ -384,6 +459,11 @@ export async function syncContacts(conn: MailchimpConnection, contacts: Contact[
     if (state === 'unsubscribed') { out.skippedUnsubscribed++; continue }
     if (state === 'cleaned') { out.skippedCleaned++; continue }
     if (state === 'archived') { out.skippedArchived++; continue }
+    if (optOuts && optOuts.emails.has(c.email!)) {
+      out.skippedOptedOutElsewhere++
+      if (state === 'subscribed') out.subscribedHereOptedOutElsewhere++
+      continue
+    }
     if (held) {
       out.alreadyInAudience++
       const ops = tagDelta(held.tags, tagsFor(c))
@@ -407,20 +487,14 @@ export async function syncContacts(conn: MailchimpConnection, contacts: Contact[
   if (opts?.dryRun) { out.tagsDeferred = out.tagsStale; return out }
   if (!list.length) return out
 
-  const statusIfNew = conn.consentConfirmed ? 'subscribed' : 'transactional'
+  const statusIfNew = out.newStatus
 
   const slices: Contact[][] = []
   for (let i = 0; i < list.length; i += 500) slices.push(list.slice(i, i + 500))
 
   await pool(slices, 3, async slice => {
     const body = {
-      members: slice.map(c => ({
-        email_address: c.email,
-        email_type: 'html',
-        status_if_new: statusIfNew,
-        merge_fields: mergeFields(c),
-        tags: tagsFor(c),
-      })),
+      members: slice.map(c => batchMember(c.email!, statusIfNew, mergeFields(c), tagsFor(c))),
       update_existing: true,
       skip_merge_validation: true,
     }
