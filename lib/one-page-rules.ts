@@ -101,6 +101,9 @@ export const DEFAULT_BULK_PRESETS: BulkPreset[] = [
   { id: 'strip', name: 'Strip unit', department: 'housekeeping', priority: 'normal' },
   { id: 'inspection', name: 'Inspection', department: 'inspection', priority: 'normal' },
   { id: 'hk-audit', name: 'HK audit', department: 'inspection', priority: 'normal' },
+  { id: 'maintenance', name: 'Maintenance', department: 'maintenance', priority: 'normal' },
+  { id: 'unit-check', name: 'Unit check', department: 'inspection', priority: 'normal' },
+  { id: 'deep-clean', name: 'Deep clean', department: 'housekeeping', priority: 'normal' },
   { id: 'onboarding-clean', name: 'Onboarding clean', department: 'housekeeping', priority: 'normal' },
   { id: 'onboarding-task', name: 'Onboarding task', department: 'maintenance', priority: 'normal' },
 ]

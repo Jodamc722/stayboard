@@ -11,7 +11,7 @@ import { DeskPushBar } from '@/components/DeskPushBar'
 import { MarketTeam } from '@/components/MarketTeam'
 import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
 import { DeskInspections, DeskNewProps } from '@/components/OnePageTabs'
-import { OpsScheduleDay } from '@/components/OpsV3Schedule'
+import { OpsScheduleDay, ScheduleAdd } from '@/components/OpsV3Schedule'
 import { OpenClose } from '@/components/OpenClose'
 import { NAVY, SAND, SLATE, RED, getJson, todayET, STATE, LABEL, STATE_ORDER, Box, borderOf, useDay, useStage, type LTask } from '@/components/ops-v3-ui'
 import {
@@ -37,6 +37,7 @@ export function OpsV3() {
   const [sub, setSub] = useState<Sub>('Both')
   const [tab, setTab] = useState<Tab>('board')
   const [more, setMore] = useState(false)
+  const [adding, setAdding] = useState(false)
   const [date, setDate] = useState(todayET())
   const [sched, setSched] = useState<'day' | 'classic' | 'week' | 'property'>('day')
   const [bump, setBump] = useState(0)
@@ -81,9 +82,13 @@ export function OpsV3() {
       {tab === 'board' && <Board key={sc.api + date} api={sc.api} markets={sc.markets} date={date} onStaged={() => setBump(n => n + 1)} />}
       {tab === 'dashboard' && <Dashboard key={sc.api} api={sc.api} />}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
-        <div className="inline-flex self-start rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
+        <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
           {(['day', 'classic', 'week', 'property'] as const).map(v => <button key={v} onClick={() => setSched(v)} aria-pressed={sched === v} className={'rounded-md px-3 py-1 ' + (sched === v ? 'text-white' : 'text-slate-600')} style={sched === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'classic' ? 'Classic' : v === 'week' ? 'Week' : 'By property'}</button>)}
         </div>
+          <button onClick={() => setAdding(v => !v)} aria-expanded={adding} className="ml-auto h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white" style={{ background: NAVY }}>+ Add tasks</button>
+        </div>
+        {adding ? <ScheduleAdd key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} onClose={() => setAdding(false)} /> : null}
         {/* Jon 12-19 15:58Z: keep the classic Scheduler (quick clean assigning) next to the new Day (whole day, every task type). */}
         {sched === 'day' ? <OpsScheduleDay key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} /> : perDesk(d => sched === 'classic' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} /> : <OnePageByProperty key={d} market={d} />)}
       </div>}
