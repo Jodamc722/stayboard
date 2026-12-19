@@ -225,3 +225,27 @@ export function suggestPerson(t: V3Task, people: string[], tasks: V3Task[], shif
   const c = cands[0], h = Math.round(c.booked / 6) / 10
   return { person: c.p, why: c.same ? `same building · ${h} h booked` : c.free ? 'free all day' : `${h} h booked` }
 }
+
+// ---- Schedule · Day (build list 4) ----
+export type TypeKey = 'clean' | 'inspection' | 'maintenance' | 'other'
+export const typeOf = (kind: string): TypeKey => (isClean(kind) ? 'clean' : isInspection(kind) ? 'inspection' : kind === 'maintenance' ? 'maintenance' : 'other')
+/** Planned minutes: a clean its KPI time (2 h when unknown), an inspection 30, maintenance 60, anything else 45. */
+export const durOf = (t: V3Task) => (isClean(t.kind) ? t.kpiMin || 120 : isInspection(t.kind) ? 30 : t.kind === 'maintenance' ? 60 : 45)
+/** Paired cleans show once, on the lead (first assignee), with "+ others" (Mia 12-19). */
+export const leadOf = (t: V3Task) => t.assignees[0] || ''
+/** One person's day, every selected type: cleans in smart order wait for their unit; an inspection waits for that unit's
+ *  clean on the same row; the rest follow in order. Same Block shape as layDay. */
+export function layLane(tasks: V3Task[], stays: Record<string, V3Stay>, nowMin: number): Block[] {
+  const cleans = layDay(tasks.filter(t => isClean(t.kind)), stays, nowMin)
+  const doneAt = new Map<string, number>(); for (const b of cleans) if (b.task.listingId) doneAt.set(b.task.listingId, b.end)
+  let cur = cleans.length ? cleans[cleans.length - 1].end : toMin(DAY_START)!
+  const rest = smartOrder(tasks.filter(t => !isClean(t.kind)), stays).sort((a, b) => Number(isInspection(b.kind)) - Number(isInspection(a.kind)))
+  const out = [...cleans]
+  for (const t of rest) {
+    const after = t.listingId ? doneAt.get(t.listingId) : undefined
+    const start = Math.max(cur, after ?? 0), end = start + durOf(t), arrive = toMin(t.listingId ? stays[t.listingId]?.in : null)
+    out.push({ task: t, start, end, waitFrom: null, late: isInspection(t.kind) && arrive != null && end > arrive && !t.done })
+    cur = end
+  }
+  return out
+}

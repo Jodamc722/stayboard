@@ -1,0 +1,122 @@
+'use client'
+// OPS BOARD v3.3 · Schedule · Day (build list 4; owner-only preview at /ops). Every selected task type on its
+// assignee's row through the day, each person's KPI day bar, the tray of unassigned work (drag onto a row, or tick
+// several and Assign to), and same-building fill suggestions (Apply / Ignore). Everything stages through the desk's
+// guarded move; Push sends it. Rules: lib/ops-v3-rules (layLane, suggestFill, smartOrder).
+import { useState } from 'react'
+import { layLane, suggestFill, unitState, groupUnits, arrivalWord, clock, isClean, typeOf, leadOf, smartOrder, type TypeKey, type UnitState, type Block } from '@/lib/ops-v3-rules'
+import { NAVY, SAND, SLATE, RED, STATE, borderOf, Box, useDay, useStage, type LTask } from '@/components/ops-v3-ui'
+
+const TYPES: { k: TypeKey; label: string }[] = [{ k: 'clean', label: 'Departures' }, { k: 'inspection', label: 'Inspections' }, { k: 'maintenance', label: 'Maintenance' }, { k: 'other', label: 'Other tasks' }]
+const TAG: Record<TypeKey, string> = { clean: '', inspection: 'Insp · ', maintenance: 'Maint · ', other: 'Task · ' }
+const T0 = 8 * 60
+
+export function OpsScheduleDay({ api, markets, date, onStaged }: { api: string; markets: string[] | null; date: string; onStaged: () => void }) {
+  const { cc, stays, roster, tasks, people, nowMin, isToday, shiftMin } = useDay(api, markets, date)
+  const { staged, give } = useStage(roster, tasks, onStaged)
+  const [types, setTypes] = useState<Set<TypeKey>>(new Set<TypeKey>(['clean']))
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [to, setTo] = useState('')
+  const [ignored, setIgnored] = useState<Set<string>>(new Set())
+  const [over, setOver] = useState<string | null>(null)
+  if (cc === false || stays === false) return <Box><p className="text-[13px] text-slate-600">Could not read the day. Try again in a minute.</p></Box>
+  if (!cc || !stays) return <Box><p className="text-[13px] text-slate-400">Loading the day…</p></Box>
+
+  const label = (t: { unit: string }) => t.unit
+  const shown = tasks.filter(t => types.has(typeOf(t.kind)))
+  const tray = smartOrder(shown.filter(t => !t.assignees.length && !t.done), stays)
+  const byUnit = groupUnits(tasks)
+  const names = Array.from(new Set([...people, ...shown.map(leadOf).filter(Boolean)])).sort()
+  const rows = names.map(p => {
+    const mine = shown.filter(t => leadOf(t) === p)
+    const cleans = tasks.filter(t => isClean(t.kind) && leadOf(t) === p)
+    const kpi = cleans.reduce((a, t) => a + (t.kpiMin || 120), 0)
+    const sug = isToday ? suggestFill(p, layLane(cleans, stays, nowMin), tasks.filter(t => isClean(t.kind) && !t.assignees.length && !t.done), stays, nowMin, label) : null
+    return { p, blocks: layLane(mine, stays, nowMin), kpi, sug: sug && !ignored.has(p + sug.taskId) && !staged[sug.taskId] ? sug : null }
+  }).filter(r => r.blocks.length || people.includes(r.p))
+  const T1 = Math.max(19 * 60, Math.ceil((Math.max(0, ...rows.flatMap(r => r.blocks.map(b => b.end))) + 30) / 60) * 60)
+  const pos = (min: number) => `${Math.max(0, Math.min(100, 100 * (min - T0) / (T1 - T0)))}%`
+  const hours = Array.from({ length: (T1 - T0) / 60 + 1 }, (_, i) => T0 + i * 60)
+  const stateOf = (b: Block): UnitState => {
+    const t = b.task
+    if (!isClean(t.kind)) return t.done ? 'clean' : t.started ? 'cleaning' : 'toClean'
+    return t.done ? (unitState(byUnit.get(t.listingId || '') || [t], undefined, nowMin) === 'inspected' ? 'inspected' : 'clean') : t.started ? 'cleaning' : b.late ? 'atRisk' : 'toClean'
+  }
+  const sugs = rows.filter(r => r.sug)
+  const assignPicked = async () => { for (const id of Array.from(picked)) await give(id, to); setPicked(new Set()) }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex flex-wrap gap-1" role="group" aria-label="Task types">
+          {TYPES.map(x => { const on = types.has(x.k); return <button key={x.k} aria-pressed={on} onClick={() => setTypes(s => { const n = new Set(s); if (on && n.size > 1) n.delete(x.k); else n.add(x.k); return n })} className="h-8 rounded-full border px-3 text-[12.5px] font-semibold" style={on ? { background: NAVY, color: '#fff', borderColor: NAVY } : { background: '#fff', color: SLATE, borderColor: '#D5D8E0' }}>{x.label} <span className="opacity-70">{tasks.filter(t => typeOf(t.kind) === x.k).length}</span></button> })}
+        </div>
+        <span className="ml-auto hidden md:inline text-[12px]" style={{ color: SLATE }}>Earliest arrival first · one building per cleaner · striped = waiting for checkout</span>
+      </div>
+
+      {sugs.length ? <section className="rounded-2xl p-3" style={{ background: SAND }}>
+        <div className="mb-1.5 text-[13px] font-bold" style={{ color: NAVY }}>Suggestions</div>
+        <ul className="flex flex-col gap-1.5">{sugs.slice(0, 4).map(r => (
+          <li key={r.p} className="flex flex-wrap items-center gap-2 text-[12.5px]" style={{ color: NAVY }}>
+            <span className="min-w-0 flex-1"><b>{r.p.split(/\s+/)[0]}</b> has {r.sug!.why}: add <b>{r.sug!.unit}</b> at {clock(r.sug!.start)}</span>
+            <button onClick={() => give(r.sug!.taskId, r.p)} className="rounded-lg px-3 py-1 text-[12px] font-semibold text-white" style={{ background: NAVY }}>Apply</button>
+            <button onClick={() => setIgnored(s => new Set(s).add(r.p + r.sug!.taskId))} className="rounded-lg border px-3 py-1 text-[12px] font-semibold" style={{ borderColor: NAVY, color: NAVY }}>Ignore</button>
+          </li>))}</ul>
+      </section> : null}
+
+      <Box title={`Not assigned · ${tray.length}`} right={tray.length ? <div className="flex items-center gap-2">
+        <select value={to} onChange={e => setTo(e.target.value)} aria-label="Assign to" className="h-8 rounded-lg border border-line bg-white px-2 text-[12.5px]"><option value="">Assign to…</option>{names.map(n => <option key={n} value={n}>{n}</option>)}</select>
+        <button disabled={!to || !picked.size} onClick={assignPicked} className="h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white disabled:opacity-40" style={{ background: NAVY }}>Assign {picked.size || ''}</button>
+      </div> : null}>
+        {tray.length ? <div className="flex flex-wrap gap-1.5">{tray.map(t => {
+          const s = t.listingId ? stays[t.listingId] : undefined, st = staged[t.id], on = picked.has(t.id)
+          return <label key={t.id} draggable onDragStart={e => e.dataTransfer.setData('text/plain', t.id)} className="flex cursor-grab items-center gap-1.5 rounded-lg border bg-white px-2 py-1 text-[12px]" style={{ borderColor: on ? NAVY : '#D5D8E0', borderStyle: isClean(t.kind) ? 'dashed' : 'solid' }}>
+            <input type="checkbox" checked={on} onChange={() => setPicked(p => { const n = new Set(p); if (on) n.delete(t.id); else n.add(t.id); return n })} />
+            <b className="text-ink">{TAG[typeOf(t.kind)]}{t.unit}</b><span style={{ color: SLATE }}>· {arrivalWord(s)}</span>
+            {st ? <span className="font-semibold" style={{ color: st.state === 'error' ? RED : NAVY }}>{st.state === 'staged' ? `→ ${st.person.split(/\s+/)[0]}` : st.state === 'busy' ? '…' : st.msg}</span> : null}
+          </label>
+        })}</div> : <p className="text-[12.5px] text-slate-600">Everything shown is assigned.</p>}
+        {tray.length ? <p className="mt-2 text-[11.5px]" style={{ color: SLATE }}>Drag a job onto a person, or tick several and Assign. Changes wait for Push.</p> : null}
+      </Box>
+
+      <Box title="Day">
+        <div className="overflow-x-auto"><div className="min-w-[820px]">
+          <div className="relative ml-[172px] h-5 text-[10.5px]" style={{ color: SLATE }}>{hours.map(h => <span key={h} className="absolute -translate-x-1/2" style={{ left: pos(h) }}>{clock(h).replace(' ', '')}</span>)}</div>
+          {rows.length ? <ul className="flex flex-col">{rows.map(({ p, blocks, kpi, sug }) => {
+            const pct = Math.min(100, Math.round(100 * kpi / (shiftMin || 480)))
+            return (
+              <li key={p} className="flex items-center gap-2 border-t border-line py-1.5" onDragOver={e => { e.preventDefault(); setOver(p) }} onDragLeave={() => setOver(o => (o === p ? null : o))} onDrop={e => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/plain'); if (id) give(id, p) }} style={over === p ? { background: '#FBF7F4' } : undefined}>
+                <div className="w-[164px] shrink-0">
+                  <div className="truncate text-[12.5px] font-bold text-ink">{p}</div>
+                  <div className="text-[11px]" style={{ color: SLATE }}>{Math.round(kpi / 6) / 10} of {Math.round((shiftMin || 480) / 6) / 10} KPI h</div>
+                  <div className="mt-0.5 h-1.5 w-[140px] rounded-full" style={{ background: '#EEF0F4' }}><div className="h-1.5 rounded-full" style={{ width: pct + '%', background: kpi > shiftMin ? RED : NAVY }} /></div>
+                </div>
+                <div className="relative h-12 flex-1 rounded-md" style={{ background: '#F7F8FA' }}>
+                  {isToday ? <div className="absolute inset-y-0 w-px" style={{ left: pos(nowMin), background: RED }} aria-hidden /> : null}
+                  {blocks.map(b => {
+                    const t = b.task as LTask, s = t.listingId ? stays[t.listingId] : undefined, bs = stateOf(b), st = STATE[bs], ty = typeOf(t.kind)
+                    const more = t.assignees.slice(1).map(x => x.split(/\s+/)[0])
+                    return <div key={t.id}>
+                      {b.waitFrom != null ? <div className="absolute inset-y-1 rounded" title="Waiting for checkout" style={{ left: pos(b.waitFrom), width: `calc(${pos(b.start)} - ${pos(b.waitFrom)})`, background: 'repeating-linear-gradient(135deg,#E7E9EF 0 4px,#F7F8FA 4px 8px)' }} /> : null}
+                      <div className="absolute inset-y-1 overflow-hidden rounded px-1.5 py-0.5 text-[11px] leading-[1.25]" title={`${TAG[ty]}${t.unit} · ${clock(b.start)}–${clock(b.end)} · ${arrivalWord(s)}`}
+                        style={{ left: pos(b.start), width: `calc(${pos(b.end)} - ${pos(b.start)})`, background: ty === 'clean' ? st.bg : bs === 'cleaning' ? SAND : '#EEF0F6', color: ty === 'clean' ? st.fg : NAVY, border: ty === 'clean' ? borderOf(bs, b.late) : `1.5px solid ${b.late ? RED : '#EEF0F6'}`, borderLeft: ty === 'clean' ? undefined : `4px solid ${ty === 'inspection' ? NAVY : SLATE}` }}>
+                        {ty === 'clean' ? <>
+                          <div className="truncate font-bold">{t.unit}{more.length ? ` + ${more.join(', ')}` : ''}</div>
+                          <div className="truncate" style={{ opacity: 0.8 }}>{arrivalWord(s)}</div>
+                        </> : <>
+                          {/* Short blocks (30-60 min): the type and the unit's own number, so they stay readable. */}
+                          <div className="truncate font-bold">{TAG[ty].replace(' · ', '')}</div>
+                          <div className="truncate">{t.short}</div>
+                        </>}
+                      </div>
+                    </div>
+                  })}
+                  {sug ? <div className="absolute inset-y-1 rounded px-1.5 py-0.5 text-[11px]" title="Suggested" style={{ left: pos(sug.start), width: `calc(${pos(sug.start + (tasks.find(x => x.id === sug.taskId)?.kpiMin || 120))} - ${pos(sug.start)})`, border: `1.5px dashed ${NAVY}`, color: NAVY, background: 'rgba(255,255,255,0.7)' }}><b className="block truncate">{sug.unit}</b><span className="block truncate opacity-80">suggested</span></div> : null}
+                </div>
+              </li>)
+          })}</ul> : <p className="text-[12.5px] text-slate-600">No one on shift or assigned for this day.</p>}
+        </div></div>
+      </Box>
+    </div>
+  )
+}
