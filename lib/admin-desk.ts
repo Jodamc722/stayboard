@@ -36,6 +36,8 @@ import { getTiers, tierOfListing } from './property-tier'
 export const ADMIN_DESK_CACHE_TAG = 'admin-desk'
 /** app_settings: { [listingId]: { by, at } } — listings with no cleaning fee on purpose. */
 export const FEE_EXEMPT_KEY = 'cleaning_fee_exempt'
+/** app_settings: { [listingId]: { [channelKey]: { by, at } } } — channels a listing is kept off on purpose (written by the Channels tab). */
+export const CHANNEL_OFF_KEY = 'channel_off_on_purpose'
 
 const str = (v: any) => (v == null ? '' : String(v)).trim()
 const ymd = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
@@ -76,7 +78,7 @@ async function assemble(): Promise<AdminDesk> {
   const listings: any[] = []
   for (let from = 0; from < 5000; from += 1000) {
     const { data, error } = await sb.from('guesty_listings')
-      .select('id, title, nickname, building, unit, status, address_city, amenities, pictures, last_optimized, photo_score, lastOpt:raw->>_lastOptimized, pics:raw->pictures, pidx:raw->_photoIndex, rawPub:raw->publicDescription, rawPubs:raw->publicDescriptions, rawTerms:raw->terms, rawPrices:raw->prices, rawFinFee:raw->financials->cleaningFee, rawListed:raw->>isListed, rawInts:raw->integrations, rawIb:raw->instantBookable, rawIb2:raw->instantBook, rawCi:raw->>defaultCheckInTime, rawCi2:raw->>checkInTime, rawCo:raw->>defaultCheckOutTime, rawCo2:raw->>checkOutTime, rawPs:raw->_photoScore, rawCp:raw->>cancellationPolicy, rawAirbnb:raw->airbnb, rawBcom:raw->bookingcom, rawTitle:raw->>title, rawMinN:raw->defaultListingMinNights, rawAmen:raw->amenities')
+      .select('id, title, nickname, building, unit, status, address_city, amenities, pictures, last_optimized, photo_score, lastOpt:raw->>_lastOptimized, pics:raw->pictures, pidx:raw->_photoIndex, rawPub:raw->publicDescription, rawPubs:raw->publicDescriptions, rawTerms:raw->terms, rawPrices:raw->prices, rawFinFee:raw->financials->cleaningFee, rawListed:raw->>isListed, rawInts:raw->integrations, rawIb:raw->instantBookable, rawIb2:raw->instantBook, rawCi:raw->>defaultCheckInTime, rawCi2:raw->>checkInTime, rawCo:raw->>defaultCheckOutTime, rawCo2:raw->>checkOutTime, rawPs:raw->_photoScore, rawCp:raw->>cancellationPolicy, rawAirbnb:raw->airbnb, rawBcom:raw->bookingcom, rawTitle:raw->>title, rawMinN:raw->defaultListingMinNights, rawAmen:raw->amenities, rawCreated:raw->>createdAt')
       .order('id').range(from, from + 999)
     if (error) throw new Error('guesty_listings: ' + error.message)
     listings.push(...(data || []))
@@ -214,6 +216,8 @@ async function assemble(): Promise<AdminDesk> {
 
   // Listings a person marked "no cleaning fee on purpose" (the Not needed button on the desk).
   const feeExempt = await getSettingFresh<Record<string, any>>(FEE_EXEMPT_KEY, {}).catch(() => ({} as Record<string, any>)) || {}
+  // Channels a person keeps a listing off ON PURPOSE (the Channels tab's tick boxes): { [listingId]: { [channelKey]: { by, at } } }.
+  const offMap = await getSettingFresh<Record<string, Record<string, any>>>(CHANNEL_OFF_KEY, {}).catch(() => ({} as Record<string, Record<string, any>>)) || {}
 
   const rows: AdminRow[] = listings.map((l: any) => {
     const id = str(l.id)
@@ -244,6 +248,8 @@ async function assemble(): Promise<AdminDesk> {
       score,
       cleaningFee: cleaningFeeOf(l.rawPrices, l.rawFinFee),
       ...(feeExempt[id] ? { feeExempt: true } : {}),
+      createdAt: str(l.rawCreated) || null,
+      offOnPurpose: offMap[id] && typeof offMap[id] === 'object' ? Object.keys(offMap[id]).filter(k => offMap[id][k]) : [],
       listed: str(l.rawListed) !== 'false',
       buildingSlug: buildingSlug(building),
       lastOptimized: lastOptimizedOf(slim).at,
@@ -276,3 +282,28 @@ async function assemble(): Promise<AdminDesk> {
 
 /** The desk, cached five minutes; POST /api/admin-desk/refresh (or any channel refresh) busts it. */
 export const buildAdminDesk = unstable_cache(assemble, ['admin-desk-v1'], { tags: [ADMIN_DESK_CACHE_TAG, CHANNELS_CACHE_TAG], revalidate: 300 })
+
+// ── GUIDEBOOKS WAITING (Jon, 2026-12-19: "guidebook reviews … should be all part of the admin desk") ──
+// The newest book per active listing that is still a draft, counted per building. Light read: three
+// columns of guidebooks; the books themselves stay on the Guidebooks tool.
+export async function guidebookQueue(rows: AdminRow[]): Promise<{ building: string; n: number; listingIds: string[] }[]> {
+  try {
+    const sb = supabaseAdmin()
+    const { rows: books } = await pageRows<any>((a, b) => sb.from('guidebooks').select('id, listing_id, status, updated_at').order('updated_at', { ascending: false }).order('id').range(a, b), 6)
+    const newest: Record<string, string> = {}
+    for (const b of books) { const k = str(b.listing_id); if (k && !(k in newest)) newest[k] = str(b.status) || 'draft' }
+    const by: Record<string, string[]> = {}
+    for (const r of rows) {
+      if (!r.active || /\bfull\b/i.test(r.name)) continue
+      const st = newest[r.id]
+      if (!st || st === 'approved' || st === 'live') continue
+      ;(by[r.building] = by[r.building] || []).push(r.id)
+    }
+    return Object.keys(by).map(b => ({ building: b, n: by[b].length, listingIds: by[b] })).sort((a, b) => b.n - a.n)
+  } catch { return [] }
+}
+
+/** app_settings: { [taskKey]: { until, by, at } } — desk tasks snoozed for a day or a few. */
+export const DESK_SNOOZE_KEY = 'admin_desk_snooze'
+/** app_settings: { [YYYY-MM-DD]: { [kpi]: n } } — the admin KPIs once a day, for the Tracking tab's trend. */
+export const DESK_KPI_KEY = 'admin_desk_kpi_history'
