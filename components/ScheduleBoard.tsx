@@ -363,6 +363,9 @@ export function ScheduleBoard({ embedded, tab: tabProp, tabs: tabsSlot, lockMark
   const [offerSheet, setOfferSheet] = useState(false)
   // Push to Slack by market: the first press shows where each sheet goes; Confirm sends (no browser pop-up).
   const [slackAsk, setSlackAsk] = useState(false)
+  // WHICH SCHEDULES GO (Jon, 2026-12-18: "You should also be able to select which schedule you're sending").
+  // Ticked by default: the market you are looking at (or the desk's locked market), otherwise all three.
+  const [slackPick, setSlackPick] = useState<string[]>(['miami', 'broward', 'north'])
   const [blocking, setBlocking] = useState<Record<string, boolean>>({})
   const [blockStaged, setBlockStaged] = useState<Record<string, boolean>>({})
 const [taskAct, setTaskAct] = useState<Record<string, boolean>>({})
@@ -955,11 +958,18 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
     } catch (e: any) { setError(e.message || String(e)) } finally { setSheetBusy('') }
   }
 
+  function openSlackPick() {
+    const own = String(lockMarket || (market !== 'all' && market !== 'vendor' ? market : '')).toLowerCase()
+    setSlackPick(own ? [own] : ['miami', 'broward', 'north'])
+    setSlackAsk(true)
+  }
+  const toggleSlackPick = (m: string) => setSlackPick(p => p.includes(m) ? p.filter(x => x !== m) : [...p, m])
+
   async function postByMarket() {
-    if (sheetBusy) return
+    if (sheetBusy || !slackPick.length) return
     setSheetBusy('slack'); setError(null); setPushMsg(null); setPushWarn(false)
     try {
-      const r = await fetch('/api/schedule/sheet?' + new URLSearchParams({ date: (view === 'day' ? date : (data?.weekStart || date)) || '', market: 'all' }).toString(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ byMarket: true }) })
+      const r = await fetch('/api/schedule/sheet?' + new URLSearchParams({ date: (view === 'day' ? date : (data?.weekStart || date)) || '', market: 'all' }).toString(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ byMarket: true, markets: slackPick }) })
       const j = await r.json().catch(() => null)
       const rows: any[] = (j && j.byMarket) || []
       if (!rows.length) throw new Error((j && j.error) ? 'Slack: ' + j.error : 'Could not post to Slack.')
@@ -1284,11 +1294,16 @@ async function pushBlocks() {
           {data && view === 'day' && data.breezeway && (adding ? (<span className="inline-flex items-center gap-1.5"><input list="sched-units" value={addUnit} onChange={e => setAddUnit(e.target.value)} placeholder={unitList ? 'Unit name...' : 'Loading units…'} className="text-[12px] border border-line rounded-lg px-2.5 py-1.5 outline-none w-44" /><datalist id="sched-units">{(unitList || []).map(u => <option key={u.id} value={u.name} />)}</datalist><button onClick={addClean} className="text-[12px] font-semibold px-2.5 py-1.5 rounded-lg bg-brand-600 text-white hover:bg-brand-700">Add</button><button onClick={() => { setAdding(false); setAddUnit('') }} className="text-[12px] text-muted hover:text-ink">Cancel</button></span>) : (<button onClick={() => setAdding(true)} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1.5 rounded-lg border border-line bg-white text-ink hover:bg-app" title="Add a clean/task for any unit on this day">+ Add clean</button>))}
           {data && view === 'day' && (slackAsk
             ? (<span className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 px-2 py-1 text-[12px] text-ink">
-                <span>Miami → Miami HK · Broward → Broward HK · North → North HK</span>
-                <button onClick={postByMarket} disabled={!!sheetBusy} className="inline-flex items-center gap-1 rounded-md bg-ink text-white px-2.5 py-1 font-bold disabled:opacity-50">{sheetBusy === 'slack' ? <RefreshCw size={12} className="animate-spin" /> : <MessageSquare size={12} />} Confirm push</button>
+                <span className="font-semibold">Send</span>
+                {([['miami', 'Miami'], ['broward', 'Broward'], ['north', 'North']] as const).map(([k, label]) => (
+                  <label key={k} className="inline-flex items-center gap-1 cursor-pointer" title={label + ' sheet goes to the ' + label + ' housekeeping channel'}>
+                    <input type="checkbox" checked={slackPick.includes(k)} onChange={() => toggleSlackPick(k)} className="accent-current" /> {label}
+                  </label>
+                ))}
+                <button onClick={postByMarket} disabled={!!sheetBusy || !slackPick.length} className="inline-flex items-center gap-1 rounded-md bg-ink text-white px-2.5 py-1 font-bold disabled:opacity-50">{sheetBusy === 'slack' ? <RefreshCw size={12} className="animate-spin" /> : <MessageSquare size={12} />} Confirm push</button>
                 <button onClick={() => setSlackAsk(false)} className="font-semibold text-muted hover:text-ink">Cancel</button>
               </span>)
-            : (<button onClick={() => setSlackAsk(true)} disabled={!!sheetBusy} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1.5 rounded-lg bg-ink text-white hover:opacity-90 disabled:opacity-50" title="Post each market's day sheet to its own housekeeping Slack channel"><MessageSquare size={12} /> Push to Slack</button>))}
+            : (<button onClick={openSlackPick} disabled={!!sheetBusy} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1.5 rounded-lg bg-ink text-white hover:opacity-90 disabled:opacity-50" title="Pick which markets' day sheets to send, each to its own housekeeping Slack channel"><MessageSquare size={12} /> Push to Slack</button>))}
 
 {data && view === 'day' && (<div className="relative"><button onClick={() => setMoreOpen(o => !o)} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1.5 rounded-lg border border-line bg-white text-ink hover:bg-app" title="Sync, audit ideas, export and the day sheet">{syncing && <RefreshCw size={12} className="animate-spin" />}More ▾</button>{moreOpen && (<><div className="fixed inset-0 z-20" onClick={() => setMoreOpen(false)} /><div className="absolute right-0 mt-1 z-30 min-w-[180px] rounded-xl border border-line bg-white shadow-lg p-1 flex flex-col"><button onClick={() => { setMoreOpen(false); sync() }} disabled={syncing || loading} title="Re-pull from reservations + Breezeway" className="text-left text-[12px] font-medium px-2.5 py-2 rounded-lg hover:bg-app text-ink inline-flex items-center gap-1.5 disabled:opacity-50"><RefreshCw size={13} className={syncing ? 'animate-spin' : ''} />{syncing ? 'Syncing…' : 'Sync now'}</button>{data.breezeway && <button onClick={() => { setMoreOpen(false); loadSuggestions() }} className="text-left text-[12px] font-medium px-2.5 py-2 rounded-lg hover:bg-violet-50 text-violet-700">Audit ideas</button>}<button onClick={() => { setMoreOpen(false); exportCsv() }} className="text-left text-[12px] font-medium px-2.5 py-2 rounded-lg hover:bg-app text-ink inline-flex items-center gap-1.5"><Download size={13} />Export CSV{sheetMkt === 'all' ? '' : ' · ' + sheetMkt}</button>
 {/* THE DAY SHEET lives here now (2026-11-09): one picture of the day per cleaner, to download or
@@ -1609,10 +1624,10 @@ async function pushBlocks() {
       {offerSheet && (
         <div className="rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2.5 text-[13px] text-brand-900 flex items-center gap-2 flex-wrap">
           <UploadCloud size={14} className="shrink-0" />
-          <span>Schedule pushed. Send each market's crew its day sheet (Miami, Broward, North)?</span>
-          <button onClick={postByMarket} disabled={!!sheetBusy}
+          <span>Schedule pushed. Send the crews their day sheets in Slack?</span>
+          <button onClick={() => { setOfferSheet(false); openSlackPick() }} disabled={!!sheetBusy}
             className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-ink text-white px-3 py-1.5 text-[12px] font-bold disabled:opacity-50">
-            {sheetBusy === 'slack' ? <RefreshCw size={12} className="animate-spin" /> : <MessageSquare size={12} />} Push each market to its channel
+            <MessageSquare size={12} /> Choose which to send
           </button>
           <button onClick={() => setOfferSheet(false)} className="text-[12px] font-semibold text-muted hover:text-ink">Not now</button>
         </div>
