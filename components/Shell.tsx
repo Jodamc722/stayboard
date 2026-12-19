@@ -15,6 +15,7 @@ import { DESKS, ARCHIVE, isArchived, deskForPath, menuViews, type DeskView } fro
 import { EveFloat } from '@/components/EveFloat'
 import { InboxFloater } from '@/components/InboxFloater'
 import { AddTaskHost, openAddTask } from '@/components/AddTaskSheet'
+import { FixHost, FixButton } from '@/components/FixThis'
 import { BUSINESSES, businessForPath, businessDef, GARDEN_NAV, GARDEN_SECTIONS, GARDEN_ICON, LAST_VR_PATH_KEY, type BusinessKey } from '@/lib/business'
 import { AdamFloat } from '@/components/AdamFloat'
 import { forgetAllCached } from '@/lib/swr'
@@ -603,6 +604,7 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
               <Plus size={18} />
             </button>
           )}
+          <FixButton compact />
           <button type="button" onClick={() => setPaletteOpen(true)} aria-label="Jump to a tab"
             className={(canSee('/plan') || business !== 'garden' ? '' : 'ml-auto ') + 'w-10 h-10 rounded-lg border border-line grid place-items-center text-muted hover:text-ink active:bg-app'}>
             <Search size={17} />
@@ -614,6 +616,8 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
         {!full && (
           <div className="hidden lg:flex items-center h-[46px] flex-shrink-0 border-b border-line/70 bg-app px-8 print:hidden">
             <span className="lh-crumb text-[12px] font-semibold uppercase tracking-[0.14em] text-muted">{currentLabel}</span>
+            {/* THE FIX BUTTON (Jon, 2026-12-19): point at a wrong number, say what is off; the agent finds why. */}
+            <FixButton />
           </div>
         )}
         {/* until a person has connected their Google account (email and calendar): one line, on every page */}
@@ -647,6 +651,8 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
 
         {/* One mount for the whole app; openAddTask() from anywhere raises it. */}
         {canSee('/plan') && <AddTaskHost />}
+        {/* One mount for the Fix panel; FixButton / openFix() from anywhere raises it (components/FixThis). */}
+        <FixHost pageLabel={currentLabel} />
 
         {/* Mobile bottom bar — the first four desks (the hotel: its first four pages). One thumb.
             It renders unconditionally: it used to be gated on `pinned.length > 0`, which meant a

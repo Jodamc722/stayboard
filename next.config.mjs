@@ -6,6 +6,13 @@ checkTabs()
 
 const nextConfig = {
   reactStrictMode: true,
+  // THE FIX AGENT READS THE CODE (2026-12-19, lib/fix/code.ts): the source ships with the /api/fix function
+  // only, so the agent can find how a wrong number is computed without a GitHub token. Read only.
+  experimental: {
+    outputFileTracingIncludes: {
+      '/api/fix': ['./app/**/*.{ts,tsx}', './lib/**/*.{ts,tsx,mjs}', './components/**/*.tsx', './supabase/migrations/*.sql', './middleware.ts'],
+    },
+  },
   images: {
     // Security scan 1 (2026-12-09): no page imports next/image, so the optimizer only served as an open
     // proxy for any *.supabase.co file, and it carries the image-optimizer RCE advisories. Off.

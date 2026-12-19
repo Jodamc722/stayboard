@@ -441,6 +441,12 @@ export const AI_TASKS: AiTask[] = [
     matters: 'Decides whether a routine visit reaches an owner statement. Called once per task, a couple of dozen a month; a human still approves every dollar.' },  { key: 'maintenance-troubleshoot', title: 'Maintenance — troubleshoot checklist', group: 'Operations', def: 'haiku',
     what: 'Writes 4–6 safe first-check steps for a reported maintenance issue, added to the Breezeway task description (lib/troubleshoot). A few hundred tokens per task.',
     matters: 'Read by the tech on site before calling a vendor. Capped at 6 s; a keyword library takes over when the model is slow, so a bad or missing answer only costs specificity.' },
+  // THE FIX BUTTON (Jon, 2026-12-19, lib/fix/agent.ts): someone flags a wrong number on any page and says
+  // what is off; the agent reads the page's own API answer, the data and the code behind it, says why,
+  // and proposes a data fix (applied only when an admin approves) or a code fix (built by Claude as a PR).
+  { key: 'fix-agent', title: 'Fix button — finding why a number is wrong', group: 'Operations', def: 'opus',
+    what: 'Reads what the person flagged, the API answer the page showed, the database (one SELECT at a time) and the code that computes the number, then says what is wrong and why and proposes the fix. Up to about twenty model calls per report.',
+    matters: 'Jon wants every number exact. A weak model blames the data when two pages count differently, or proposes the wrong row; every proposed change still waits for an admin\'s Approve.' },
 ]
 
 const TASK_KEYS = new Set(AI_TASKS.map(t => t.key))
