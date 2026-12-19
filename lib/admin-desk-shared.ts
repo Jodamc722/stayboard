@@ -551,3 +551,227 @@ export function rowWeight(r: AdminRow, today: string): number {
   for (const f of photoFlags(r.photos, today)) w += f === 'few' ? 15 : f === 'captions' ? 8 : 5
   return w
 }
+
+// ── ONE SMART TO-DO LIST, AND THE ADMIN KPIs (Jon, 2026-12-19) ──────────────────────────────────────
+// "Listings that are not live, fees that are missing, new promotions on the listings, specifically for
+// Expedia, low rates … channels being offline. Airbnb flagged as the most urgent. Booking, Vrbo,
+// Expedia as the next most important, and then all the other auxiliary channels should be rated and
+// weighed differently, and it should be smart enough to prioritize certain tasks … snooze for a day or
+// 2 days or 3 days … listing optimizations, guidebook reviews, answering reviews."
+//
+// Every task carries a SCORE: what it is (the base), made bigger by what is at stake (bookings that
+// channel sent, a High-income building, a unit we just took on) and smaller for a partner building.
+// The list is sorted by it; nothing else decides the order. A task has a stable key so a snooze holds
+// across rebuilds; a snoozed task drops out until its day, then comes back where its score puts it.
+export type TaskGroup = 'channels' | 'money' | 'setup' | 'reviews' | 'listing' | 'guidebooks'
+export type DeskTask = {
+  key: string
+  group: TaskGroup
+  /** Short kind word for the tag: Airbnb, Booking.com, Fee, Promotion, Low rate, Reply, Optimize… */
+  label: string
+  score: number
+  urgent: boolean
+  title: string
+  sub: string
+  verb: string
+  href: string
+  listingId?: string
+  building?: string
+  /** Lines shown when the task is opened (units of a building, bookings of an audit line). */
+  lines?: { text: string; note?: string; href?: string }[]
+}
+export const TASK_GROUPS: { key: TaskGroup; label: string; hint: string }[] = [
+  { key: 'channels', label: 'Channels', hint: 'A listing not selling on a channel: Airbnb first, then Booking.com, Vrbo, Expedia, then the small channels' },
+  { key: 'money', label: 'Money', hint: 'No cleaning fee, fees or tax short on bookings, low rates, promotions (Expedia first)' },
+  { key: 'setup', label: 'New & top buildings', hint: 'New buildings still being set up, and top buildings missing a channel' },
+  { key: 'reviews', label: 'Reviews', hint: 'Reviews waiting for a reply' },
+  { key: 'listing', label: 'Listings', hint: 'Optimizing, photos, underperformers, long blocks' },
+  { key: 'guidebooks', label: 'Guidebooks', hint: 'Guidebooks waiting for review and approval' },
+]
+/** THE WEIGHTS, in one place. Airbnb > Booking.com/Vrbo/Expedia > the small channels; money next to Airbnb. */
+export const WEIGHTS = {
+  channel: { airbnb2: 100, bookingCom: 62, homeaway2: 58, expedia: 60, aux: 18 } as Record<string, number>,
+  /** Never set up on Airbnb (and not off on purpose) — a standing gap, still the biggest channel. */
+  airbnbNever: 55,
+  perBooking: 4, maxBookings: 40,
+  highTier: 1.5, partnerTier: 0.5, newUnit: 10,
+  noFee: 90,
+  audit: { fee: 78, net: 74, tax: 72, rate: 55, promo: 48, revfee: 40 } as Record<string, number>,
+  expediaPromo: 66,
+  replyLow: 60, reply: 34,
+  newBuilding: 45, topGap: 42,
+  refresh: 38, optimizeNever: 30, optimizeLow: 26, optimizeStale: 12, photosFew: 20, photosCaptions: 10, blockedLong: 24,
+  guidebook: 14,
+  /** At or over this the task is red. */
+  urgentAt: 70,
+}
+const tierMul = (t?: string) => t === 'high' ? WEIGHTS.highTier : t === 'partner' ? WEIGHTS.partnerTier : 1
+const roundScore = (n: number) => Math.round(n)
+
+/** Outside data the list also reads: the booking audit, the Expedia watch, guidebooks waiting. All optional. */
+export type TaskExtras = {
+  fees?: { groups: { key: string; kind: string; building: string; channel: string; n: number; short: number; verdict?: string; fix?: { state: string } }[] } | null
+  expedia?: { promos: { name: string; week: number; total: number; first: string }[]; buildings: { building: string; onPromo: number; promos: { name: string; count: number }[] }[] } | null
+  guidebooks?: { building: string; n: number; listingIds: string[] }[] | null
+}
+const AUX_LABEL: Record<string, string> = { googleVacationRentals: 'Google VR', hopper: 'Hopper', bluegroundNestpick: 'Blueground', whimstay: 'Whimstay', homesVillasByMarriott: 'Marriott HVMI' }
+
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+/** "Dec 12" from an ISO stamp or Y-M-D; '' when there is no date. */
+export const niceDay = (iso?: string | null) => { const s = String(iso || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? MON[+s.slice(5, 7) - 1] + ' ' + (+s.slice(8, 10)) : '' }
+export function deskTasks(rows: AdminRow[], today: string, x: TaskExtras = {}): DeskTask[] {
+  const out: DeskTask[] = []
+  const push = (t: Omit<DeskTask, 'urgent' | 'score'> & { score: number }) => out.push({ ...t, score: roundScore(t.score), urgent: t.score >= WEIGHTS.urgentAt })
+  const fresh = new Set(rows.filter(r => isNewListing(r, today)).map(r => r.id))
+  for (const r of rows) {
+    if (!r.active || isTestListing(r.name)) continue
+    const unit = { listingId: r.id, building: r.building }
+    const mul = tierMul(r.tier)
+    // CHANNELS: every channel that stopped selling this listing, weighted by the channel.
+    for (const k of Object.keys(r.channels)) {
+      const c = r.channels[k]
+      if (!c || offOnPurpose(r, k)) continue
+      const major = MAJORS.indexOf(k) >= 0
+      const name = channelLabel(k) || AUX_LABEL[k] || k
+      if (NOT_FOR_SALE.indexOf(c.verdict) >= 0) {
+        const base = major ? WEIGHTS.channel[k] : WEIGHTS.channel.aux
+        const lost = Math.min(WEIGHTS.maxBookings, (c.bookings90d || 0) * WEIGHTS.perBooking)
+        push({ ...unit, key: 'ch:' + r.id + ':' + k, group: 'channels', label: name,
+          score: (base + lost) * mul + (fresh.has(r.id) ? WEIGHTS.newUnit : 0),
+          title: r.name + ' is off ' + name, sub: r.building + ' · ' + VERDICT_WORD[c.verdict] + (c.since ? ' since ' + niceDay(c.since) : '') + (c.bookings90d ? ' · ' + plural(c.bookings90d, 'booking') + ' there in 90 days' : c.lastBookingAt ? ' · last booked ' + niceDay(c.lastBookingAt) : ''),
+          verb: 'Fix', href: '/admin?tab=channels&listing=' + encodeURIComponent(r.id) + '&problems=1' })
+      } else if (k === 'airbnb2' && c.verdict === 'missing') {
+        push({ ...unit, key: 'ch:' + r.id + ':airbnb2:never', group: 'channels', label: 'Airbnb',
+          score: WEIGHTS.airbnbNever * mul + (fresh.has(r.id) ? WEIGHTS.newUnit : 0),
+          title: r.name + ' is not on Airbnb', sub: r.building + ' · never set up there (tick "off on purpose" on Channels if that is the plan)',
+          verb: 'List', href: '/admin?tab=channels&channel=airbnb2' })
+      }
+    }
+    if (noCleaningFee(r)) push({ ...unit, key: 'fee:' + r.id, group: 'money', label: 'No fee', score: WEIGHTS.noFee,
+      title: r.name + ' has no cleaning fee', sub: r.building + ' · every booking made meanwhile is charged nothing for the clean', verb: 'Set fee',
+      href: r.buildingSlug ? '/buildings/' + r.buildingSlug : '/listings/' + encodeURIComponent(r.id) })
+    if (r.reviews.owed > 0) push({ ...unit, key: 'reply:' + r.id, group: 'reviews', label: 'Reply',
+      score: (r.reviews.owedLow ? WEIGHTS.replyLow : WEIGHTS.reply) + r.reviews.owed * 2,
+      title: plural(r.reviews.owed, 'review') + ' to answer on ' + r.name, sub: r.building + (r.reviews.owedLow ? ' · ' + plural(r.reviews.owedLow, 'low review') : '') + ' · replies close about ' + RULES.replyWindowDays + ' days after the review',
+      verb: 'Reply', href: '/listings/' + encodeURIComponent(r.id) + '#reviews' })
+    const perf = performance(r)
+    if (perf.state === 'poor') push({ ...unit, key: 'refresh:' + r.id, group: 'listing', label: 'Refresh', score: WEIGHTS.refresh * mul,
+      title: 'Refresh ' + r.name, sub: r.building + ' · ' + perf.why, verb: 'Refresh', href: '/listings/' + encodeURIComponent(r.id) + '#photos',
+      lines: refreshSteps(r, today).map(s => ({ text: s })) })
+    const os = optimizeState(r, today)
+    if (os !== 'ok') push({ ...unit, key: 'opt:' + r.id, group: 'listing', label: 'Optimize',
+      score: (os === 'never' ? WEIGHTS.optimizeNever : os === 'low' ? WEIGHTS.optimizeLow : WEIGHTS.optimizeStale) * mul,
+      title: 'Optimize ' + r.name, sub: r.building + ' · ' + (os === 'never' ? 'never optimized' : os === 'low' ? 'score ' + r.score : 'last pass ' + agoShort(r.lastOptimized, today) + ' ago'),
+      verb: 'Optimize', href: '/listings/' + encodeURIComponent(r.id) + '#content' })
+    const pf = photoFlags(r.photos, today)
+    if (pf.indexOf('few') >= 0 || pf.indexOf('captions') >= 0) push({ ...unit, key: 'photos:' + r.id, group: 'listing', label: 'Photos',
+      score: (pf.indexOf('few') >= 0 ? WEIGHTS.photosFew : WEIGHTS.photosCaptions) * mul,
+      title: 'Photos on ' + r.name, sub: r.building + ' · ' + [pf.indexOf('few') >= 0 ? 'only ' + plural(r.photos.count, 'photo') : '', pf.indexOf('captions') >= 0 ? r.photos.noCaption + ' without a caption' : ''].filter(Boolean).join(', '),
+      verb: 'Photos', href: '/listings/' + encodeURIComponent(r.id) + '#photos' })
+    if (r.blocked && !r.blocked.linked && r.blocked.nights >= RULES.longBlockNights) push({ ...unit, key: 'block:' + r.id, group: 'listing', label: 'Blocked', score: WEIGHTS.blockedLong * mul,
+      title: r.name + ' blocked ' + (r.blocked.openEnded ? 'with no end date' : plural(r.blocked.nights, 'night')), sub: r.building + ' · ' + r.blocked.reason + ' · since ' + niceDay(r.blocked.from), verb: 'Review', href: '/blocked' })
+  }
+  // NEW BUILDINGS and TOP BUILDINGS, one task per building.
+  for (const b of newBuildings(rows, today)) {
+    const left = b.stepsAll - b.stepsDone
+    push({ key: 'new:' + b.building, group: 'setup', label: b.newBuilding ? 'New building' : 'New units', building: b.building, score: WEIGHTS.newBuilding + 2 * left,
+      title: 'Finish setting up ' + b.building, sub: b.ready + ' of ' + plural(b.units.length, 'unit') + ' ready · ' + left + ' steps left · since ' + b.since,
+      verb: 'Open', href: b.slug ? '/buildings/' + b.slug : '/admin?tab=listings&show=newSetup',
+      lines: b.units.filter(u => u.missing.length).map(u => ({ text: u.row.name, note: 'needs ' + u.missing.map(m => m.label.replace(/^On /, '')).join(' · '), href: '/listings/' + encodeURIComponent(u.row.id) })) })
+  }
+  for (const b of topBuildingGaps(rows)) push({ key: 'top:' + b.building, group: 'setup', label: 'Top building', building: b.building,
+    score: WEIGHTS.topGap + 3 * b.gaps.length,
+    title: 'Put ' + b.building + ' on every channel', sub: b.byChannel.map(c => channelLabel(c.channel) + ' ' + c.n).join(' · ') + ' of ' + plural(b.units, 'unit'),
+    verb: 'List', href: '/admin?tab=channels&channel=' + encodeURIComponent(b.byChannel[0].channel) + '&problems=1',
+    lines: Array.from(new Set(b.gaps.map(g => g.listingId))).map(id => { const gs = b.gaps.filter(g => g.listingId === id); return { text: gs[0].name, note: gs.map(g => channelLabel(g.channel) + (g.verdict === 'missing' ? ' (never set up)' : ' (' + VERDICT_WORD[g.verdict] + ')')).join(' · '), href: '/admin?tab=channels&listing=' + encodeURIComponent(id) } }) })
+  // MONEY from the booking audit: open lines only (not marked expected / false alarm, not fixed).
+  for (const g of (x.fees && x.fees.groups) || []) {
+    if (g.verdict === 'expected' || g.verdict === 'false') continue
+    if (g.fix && (g.fix.state === 'verified' || g.fix.state === 'waiting' || g.fix.state === 'looks-fixed')) continue
+    const base = WEIGHTS.audit[g.kind]; if (base == null) continue
+    const label = g.kind === 'rate' ? 'Low rate' : g.kind === 'promo' ? 'Promotion' : g.kind === 'tax' ? 'Tax' : g.kind === 'revfee' ? 'Revenue Fee' : g.kind === 'net' ? 'Net short' : 'Fee short'
+    const what = g.kind === 'rate' ? 'booked at under half the usual rate' : g.kind === 'promo' ? 'booked with 20% or more off' : g.kind === 'tax' ? 'no tax or low tax' : g.kind === 'revfee' ? 'no Revenue Fee' : g.kind === 'net' ? 'netting well under what we pushed' : 'cleaning fee undercharged'
+    push({ key: 'audit:' + g.key, group: 'money', label, building: g.building, score: base + Math.min(20, (g.short || 0) / 25) + Math.min(10, g.n),
+      title: g.building + ' on ' + g.channel + ': ' + what, sub: plural(g.n, 'booking') + (g.short ? ' · $' + Math.round(g.short) + ' short' : '') + ' · last 30 days',
+      verb: 'Review', href: '/admin#booking-audit' })
+  }
+  // EXPEDIA PROMOTIONS this week, one task per building (Jon: "new promotions … specifically for Expedia").
+  for (const b of (x.expedia && x.expedia.buildings) || []) {
+    if (!b.onPromo) continue
+    push({ key: 'xpromo:' + b.building + ':' + b.promos.map(p => p.name).sort().join('|'), group: 'money', label: 'Expedia promo', building: b.building,
+      score: WEIGHTS.expediaPromo + Math.min(15, b.onPromo * 3),
+      title: 'Expedia promotion on ' + b.building, sub: plural(b.onPromo, 'booking') + ' this week on ' + b.promos.map(p => p.name + ' (' + p.count + ')').join(', ') + ' · set in Expedia Partner Central, not Guesty',
+      verb: 'Check', href: 'https://www.expediapartnercentral.com/' })
+  }
+  // GUIDEBOOKS waiting for review, one task per building.
+  for (const gb of x.guidebooks || []) {
+    if (!gb.n) continue
+    push({ key: 'guide:' + gb.building, group: 'guidebooks', label: 'Guidebook', building: gb.building, score: WEIGHTS.guidebook + Math.min(10, gb.n),
+      title: 'Review ' + plural(gb.n, 'guidebook') + ' in ' + gb.building, sub: 'drafts waiting for approval before they reach Guesty', verb: 'Review', href: '/admin?tab=guidebooks' })
+  }
+  return out.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title, undefined, { numeric: true }))
+}
+
+/** Snoozes: { [taskKey]: { until: 'YYYY-MM-DD', by, at } }. A task is hidden while today is before `until`. */
+export type SnoozeMap = Record<string, { until: string; by?: string; at?: string }>
+export const isSnoozed = (m: SnoozeMap | null | undefined, key: string, today: string) => !!(m && m[key] && String(m[key].until) > today)
+export function addDays(day: string, n: number): string {
+  const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10)
+}
+
+// ── THE ADMIN KPIs — what the Tracking tab keeps tabs on, and what is saved once a day for the trend ──
+export type KpiKey = 'offAirbnb' | 'offOta' | 'offAux' | 'noFee' | 'expediaPromo' | 'lowRate' | 'feeShort' | 'topGap' | 'newSetup' | 'replyOwed' | 'optimize' | 'guidebooks'
+export const KPIS: { key: KpiKey; label: string; hint: string; tone: 'rose' | 'amber' | 'slate'; group: TaskGroup }[] = [
+  { key: 'offAirbnb', label: 'Off Airbnb', hint: 'Active listings Airbnb is not selling (page removed, suspended, failed, disconnected), off-on-purpose excluded. The most urgent number on the desk.', tone: 'rose', group: 'channels' },
+  { key: 'offOta', label: 'Off Booking.com, Vrbo, Expedia', hint: 'Listing × channel pairs that stopped selling on Booking.com, Vrbo or Expedia', tone: 'rose', group: 'channels' },
+  { key: 'offAux', label: 'Off a small channel', hint: 'Stopped on Google VR, Hopper, Blueground, Whimstay or Marriott — counted, weighed lower', tone: 'slate', group: 'channels' },
+  { key: 'noFee', label: 'Missing cleaning fee', hint: 'Active listings with no cleaning fee in Guesty', tone: 'rose', group: 'money' },
+  { key: 'expediaPromo', label: 'Expedia bookings on a promotion', hint: 'This week\'s Expedia bookings that carry a promotion (set in Partner Central, not Guesty)', tone: 'amber', group: 'money' },
+  { key: 'lowRate', label: 'Low-rate bookings', hint: 'Bookings in the last 30 days at under half the listing\'s usual rate', tone: 'amber', group: 'money' },
+  { key: 'feeShort', label: 'Fee or tax short', hint: 'Bookings in the last 30 days with the cleaning fee undercharged, no or low tax, or netting well under what we pushed', tone: 'rose', group: 'money' },
+  { key: 'topGap', label: 'Top-building channel gaps', hint: 'High-income units not selling on Airbnb, Booking.com, Vrbo or Expedia', tone: 'amber', group: 'setup' },
+  { key: 'newSetup', label: 'New units not ready', hint: 'Units added in the last 90 days still missing a channel, the fee, the optimizer or photos', tone: 'amber', group: 'setup' },
+  { key: 'replyOwed', label: 'Reviews to answer', hint: 'Reviews from the last 30 days with no reply', tone: 'amber', group: 'reviews' },
+  { key: 'optimize', label: 'Listings to optimize', hint: 'Never optimized, a score under 60, or last pass over 90 days ago', tone: 'slate', group: 'listing' },
+  { key: 'guidebooks', label: 'Guidebooks to review', hint: 'Guidebooks still in draft, waiting for approval', tone: 'slate', group: 'guidebooks' },
+]
+export function kpiValues(rows: AdminRow[], today: string, x: TaskExtras = {}): Record<KpiKey, number> {
+  const act = rows.filter(r => r.active && !isTestListing(r.name))
+  let offOta = 0, offAux = 0
+  for (const r of act) for (const k of Object.keys(r.channels)) {
+    const c = r.channels[k]; if (!c || offOnPurpose(r, k) || NOT_FOR_SALE.indexOf(c.verdict) < 0 || k === 'airbnb2') continue
+    if (MAJORS.indexOf(k) >= 0) offOta++; else offAux++
+  }
+  const open = ((x.fees && x.fees.groups) || []).filter(g => g.verdict !== 'expected' && g.verdict !== 'false')
+  const sum = (kinds: string[]) => open.filter(g => kinds.indexOf(g.kind) >= 0).reduce((a, g) => a + g.n, 0)
+  return {
+    offAirbnb: offAirbnbRows(rows).length,
+    offOta, offAux,
+    noFee: act.filter(noCleaningFee).length,
+    expediaPromo: ((x.expedia && x.expedia.buildings) || []).reduce((a, b) => a + (b.onPromo || 0), 0),
+    lowRate: sum(['rate']),
+    feeShort: sum(['fee', 'tax', 'net']),
+    topGap: topBuildingGaps(rows).reduce((a, b) => a + b.gaps.length, 0),
+    newSetup: newBuildings(rows, today).reduce((a, b) => a + b.units.length - b.ready, 0),
+    replyOwed: act.reduce((a, r) => a + r.reviews.owed, 0),
+    optimize: act.filter(r => optimizeState(r, today) !== 'ok').length,
+    guidebooks: (x.guidebooks || []).reduce((a, g) => a + g.n, 0),
+  }
+}
+/** The daily history: { [day]: values }, newest kept, at most `keep` days. */
+export type KpiHistory = Record<string, Partial<Record<KpiKey, number>>>
+export function withToday(h: KpiHistory | null | undefined, today: string, v: Record<KpiKey, number>, keep = 90): KpiHistory {
+  const out: KpiHistory = { ...(h || {}), [today]: v }
+  const days = Object.keys(out).sort().reverse().slice(0, keep)
+  const kept: KpiHistory = {}
+  for (const d of days.reverse()) kept[d] = out[d]
+  return kept
+}
+/** The value `days` ago (the closest saved day on or before it), or null when the history is younger. */
+export function kpiAgo(h: KpiHistory | null | undefined, key: KpiKey, today: string, days: number): number | null {
+  const target = addDays(today, -days)
+  const ds = Object.keys(h || {}).filter(d => d <= target).sort()
+  const d = ds[ds.length - 1]
+  const v = d ? (h as KpiHistory)[d][key] : undefined
+  return v == null ? null : v
+}

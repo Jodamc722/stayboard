@@ -282,3 +282,28 @@ async function assemble(): Promise<AdminDesk> {
 
 /** The desk, cached five minutes; POST /api/admin-desk/refresh (or any channel refresh) busts it. */
 export const buildAdminDesk = unstable_cache(assemble, ['admin-desk-v1'], { tags: [ADMIN_DESK_CACHE_TAG, CHANNELS_CACHE_TAG], revalidate: 300 })
+
+// ── GUIDEBOOKS WAITING (Jon, 2026-12-19: "guidebook reviews … should be all part of the admin desk") ──
+// The newest book per active listing that is still a draft, counted per building. Light read: three
+// columns of guidebooks; the books themselves stay on the Guidebooks tool.
+export async function guidebookQueue(rows: AdminRow[]): Promise<{ building: string; n: number; listingIds: string[] }[]> {
+  try {
+    const sb = supabaseAdmin()
+    const { rows: books } = await pageRows<any>((a, b) => sb.from('guidebooks').select('id, listing_id, status, updated_at').order('updated_at', { ascending: false }).order('id').range(a, b), 6)
+    const newest: Record<string, string> = {}
+    for (const b of books) { const k = str(b.listing_id); if (k && !(k in newest)) newest[k] = str(b.status) || 'draft' }
+    const by: Record<string, string[]> = {}
+    for (const r of rows) {
+      if (!r.active || /\bfull\b/i.test(r.name)) continue
+      const st = newest[r.id]
+      if (!st || st === 'approved' || st === 'live') continue
+      ;(by[r.building] = by[r.building] || []).push(r.id)
+    }
+    return Object.keys(by).map(b => ({ building: b, n: by[b].length, listingIds: by[b] })).sort((a, b) => b.n - a.n)
+  } catch { return [] }
+}
+
+/** app_settings: { [taskKey]: { until, by, at } } — desk tasks snoozed for a day or a few. */
+export const DESK_SNOOZE_KEY = 'admin_desk_snooze'
+/** app_settings: { [YYYY-MM-DD]: { [kpi]: n } } — the admin KPIs once a day, for the Tracking tab's trend. */
+export const DESK_KPI_KEY = 'admin_desk_kpi_history'
