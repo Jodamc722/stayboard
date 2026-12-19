@@ -2,7 +2,8 @@
 // guests in them, we don't do stayover clean... make it smart"). One judge for every path that files a
 // task on a unit: the one-page bulk bar, Ask AI drafts, drag/assign and Eve's board-route task creation.
 // Server side (reads the reservations): lib/task-guard.ts. Tested in lib/__tests__/task-guard.test.mjs.
-export type GuardType = 'strip' | 'deep_clean' | 'hk_audit' | 'pm_vacant' | 'stayover' | 'departure' | 'unit_check' | 'inspection' | 'onboarding' | 'other'
+export const GUARD_TYPES = ['strip', 'deep_clean', 'hk_audit', 'pm_vacant', 'stayover', 'departure', 'unit_check', 'inspection', 'onboarding', 'other'] as const
+export type GuardType = typeof GUARD_TYPES[number]
 export type GuardVerdict = { level: 'ok' | 'warn' | 'block'; reason: string }
 /** A confirmed stay on the unit: dates are YYYY-MM-DD, check-out is the morning the guest leaves. */
 export type GuardStay = { checkIn: string; checkOut: string }

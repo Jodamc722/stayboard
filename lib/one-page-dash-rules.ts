@@ -1,0 +1,106 @@
+// OPS DESK DASHBOARD (Jon, 2026-12-18 10:39 AM ET: "they should have a dashboard ... KPIs, inspections completed,
+// their team performance ... new properties in the onboarding process"). Pure, so tests run it. Input = the market's
+// Breezeway tasks over a date range (the mirror) plus same-day arrivals; output = the tiles and the team table.
+// KPI minutes per departure clean = lib/clean-rates priceClean (P&L labor $ / $20 an hour), the same as Today.
+// Actual minutes need Breezeway start/finish stamps, which only show where kpiVisible (owner/admin, or kpiToTeam).
+
+export type DashPreset = 'today' | 'yesterday' | 'week' | 'last7' | 'last30' | 'custom'
+export const DASH_PRESETS: { key: DashPreset; label: string }[] = [
+  { key: 'today', label: 'Today' }, { key: 'yesterday', label: 'Yesterday' }, { key: 'week', label: 'This week' },
+  { key: 'last7', label: 'Last 7 days' }, { key: 'last30', label: 'Last 30 days' }, { key: 'custom', label: 'Pick dates' },
+]
+export const DASH_MAX_DAYS = 92
+
+const addDays = (ymd: string, n: number) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
+const YMD = /^\d{4}-\d{2}-\d{2}$/
+
+/** The window for a preset. "This week" starts Monday. Custom is clamped to DASH_MAX_DAYS and never after today. */
+export function dashRange(preset: DashPreset, today: string, from?: string, to?: string): { from: string; to: string } {
+  if (preset === 'yesterday') return { from: addDays(today, -1), to: addDays(today, -1) }
+  if (preset === 'week') { const wd = (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7; return { from: addDays(today, -wd), to: today } }
+  if (preset === 'last7') return { from: addDays(today, -6), to: today }
+  if (preset === 'last30') return { from: addDays(today, -29), to: today }
+  if (preset === 'custom' && from && YMD.test(from)) {
+    let t = to && YMD.test(to) ? to : from
+    if (t > today) t = today
+    let f = from > t ? t : from
+    if (addDays(f, DASH_MAX_DAYS - 1) < t) f = addDays(t, -(DASH_MAX_DAYS - 1))
+    return { from: f, to: t }
+  }
+  return { from: today, to: today }
+}
+
+export type DashTask = {
+  kind: string; name: string; date: string; listingId: string | null; done: boolean
+  startedAt: string | null; finishedAt: string | null; kpiMin: number | null; assignees: string[]
+}
+export type DashTile = { key: string; label: string; value: string; sub?: string; tab?: string; draft?: boolean; /** Red: something to act on now (Mia 12-18). */ alert?: boolean }
+export type TeamRow = { name: string; cleans: number; hours: number | null; kpiHours: number | null; withinPct: number | null; inspections: number; other: number
+  /** KPI DAY (Jon 12-18 22:27Z): Homebase total clocked hours vs KPI hours earned (done cleans) over the range. kpiView only. */
+  clockedH?: number | null; earnedH?: number | null; gap?: { text: string; over: boolean } | null }
+
+/** Minutes after midnight, Eastern, of an ISO stamp. */
+export function etMinutes(iso: string): number | null {
+  const ms = Date.parse(iso); if (!Number.isFinite(ms)) return null
+  const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date(ms))
+  const g = (k: string) => Number(p.find(x => x.type === k)?.value || 0)
+  return g('hour') * 60 + g('minute')
+}
+export function etDay(iso: string): string { const ms = Date.parse(iso); return Number.isFinite(ms) ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(ms)) : '' }
+/** Actual minutes of a finished task, when both stamps exist and make sense (5 min to 12 h). */
+export function actualMinutes(t: Pick<DashTask, 'startedAt' | 'finishedAt'>): number | null {
+  if (!t.startedAt || !t.finishedAt) return null
+  const m = Math.round((Date.parse(t.finishedAt) - Date.parse(t.startedAt)) / 60000)
+  return Number.isFinite(m) && m >= 5 && m <= 720 ? m : null
+}
+const first = (n: string) => String(n || '').trim().split(/\s+/)[0] || ''
+const h1 = (m: number) => Math.round(m / 6) / 10
+const pct = (a: number, b: number) => (b ? Math.round((100 * a) / b) : null)
+export const PM_NAME = /\b(pm|preventive|preventative|filter|coil)\b/i
+export const DEEP_NAME = /\bdeep\b/i
+
+/**
+ * Tiles and team table. `arrivals` = "listingId|YYYY-MM-DD" → check-in minutes (ET) for a stay starting that day.
+ * A turn is a departure clean on a day its unit has an arrival; it is ready when it finished before check-in.
+ */
+export function dashRoll(tasks: DashTask[], arrivals: Record<string, number>, kpiOk: boolean): { tiles: DashTile[]; team: TeamRow[] } {
+  const dep = tasks.filter(t => t.kind === 'departures')
+  const done = dep.filter(t => t.done)
+  const timed = kpiOk ? done.map(t => ({ t, a: actualMinutes(t), k: t.kpiMin || 0 })).filter(x => x.a != null && x.k > 0) as { t: DashTask; a: number; k: number }[] : []
+  const turns = dep.filter(t => t.listingId && arrivals[t.listingId + '|' + t.date] != null)
+  const ready = turns.filter(t => {
+    if (!t.done || !t.finishedAt) return false
+    const ci = arrivals[t.listingId + '|' + t.date], fd = etDay(t.finishedAt), fm = etMinutes(t.finishedAt)
+    return fd < t.date || (fd === t.date && fm != null && fm <= ci)
+  })
+  const insp = tasks.filter(t => t.kind === 'inspections')
+  const sumA = timed.reduce((s, x) => s + x.a, 0), sumK = timed.reduce((s, x) => s + x.k, 0)
+  const tiles: DashTile[] = [
+    { key: 'hours', label: 'Hours per turn', tab: 'team', value: timed.length ? h1(sumA / timed.length) + ' h' : '—',
+      sub: timed.length ? 'KPI ' + h1(sumK / timed.length) + ' h' : kpiOk ? 'No timed cleans yet' : 'Shows once KPIs go to the team' },
+    { key: 'within', label: 'Cleans within KPI', tab: 'team', value: timed.length ? pct(timed.filter(x => x.a <= x.k).length, timed.length) + '%' : '—', sub: timed.length ? `${timed.length} timed` : undefined },
+    { key: 'cleans', label: 'Cleans done', tab: 'schedule', value: `${done.length} / ${dep.length}` },
+    { key: 'ready', label: 'Turns ready by check-in', tab: 'today', value: turns.length ? pct(ready.length, turns.length) + '%' : '—', sub: turns.length ? `${ready.length} of ${turns.length}` : 'No same-day turns' },
+    { key: 'insp', label: 'Inspections done', tab: 'inspections', value: `${insp.filter(t => t.done).length} / ${insp.length}` },
+    { key: 'assign', label: 'Departures to assign', tab: 'schedule', value: String(dep.filter(t => !t.done && !t.assignees.length).length), sub: `${dep.length} departure${dep.length === 1 ? '' : 's'} in range`, alert: turns.some(t => !t.done && !t.assignees.length) },
+  ]
+  const by = new Map<string, { cleans: number; a: number; k: number; n: number; within: number; inspections: number; other: number }>()
+  const row = (n: string) => { const k = first(n); if (!by.has(k)) by.set(k, { cleans: 0, a: 0, k: 0, n: 0, within: 0, inspections: 0, other: 0 }); return by.get(k)! }
+  for (const t of tasks) {
+    if (!t.done) continue
+    for (const p of t.assignees) {
+      if (!first(p)) continue
+      const r = row(p)
+      if (t.kind === 'departures') {
+        r.cleans++
+        const a = kpiOk ? actualMinutes(t) : null
+        if (a != null && (t.kpiMin || 0) > 0) { r.n++; r.a += a; r.k += t.kpiMin!; if (a <= t.kpiMin!) r.within++ }
+      } else if (t.kind === 'inspections') r.inspections++
+      else r.other++
+    }
+  }
+  const team: TeamRow[] = Array.from(by.entries()).map(([name, r]) => ({ name, cleans: r.cleans, inspections: r.inspections, other: r.other,
+    hours: r.n ? h1(r.a / r.n) : null, kpiHours: r.n ? h1(r.k / r.n) : null, withinPct: r.n ? pct(r.within, r.n) : null }))
+    .sort((a, b) => b.cleans - a.cleans || b.inspections - a.inspections || a.name.localeCompare(b.name))
+  return { tiles, team }
+}

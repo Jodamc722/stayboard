@@ -9,7 +9,8 @@ import { requireUser } from '@/lib/access'
 import { atLeast } from '@/lib/features'
 import { etStartMs } from '@/lib/bulletin-today'
 import { rangeFor, glitchKpis } from '@/lib/board-kpis-rules'
-import { waitsToday, missedToday, medianOf, type CsKpis } from '@/lib/today-cs-kpis'
+import { waitsToday, missedToday, medianOf, type CsKpis, type CsMsg } from '@/lib/today-cs-kpis'
+import { inboxWaiting } from '@/lib/inbox-data'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -27,17 +28,22 @@ export async function GET() {
   const db = supabaseAdmin()
   const out: CsKpis = { firstReplyMin: null, answered: null, missedReturned: null, glitchesClosed: null }
   try {
-    const [msgs, calls, gls] = await Promise.all([
+    const [msgs, texts, waiting, calls, gls] = await Promise.all([
       // 12 hours before midnight too, so a wait opened late last night isn't read as opened today
-      canMsg ? db.from('guesty_messages').select('conversation_id,sender,is_automated,sent_at').gte('sent_at', iso(t0 - 12 * 3600_000)).in('sender', ['guest', 'host']).order('sent_at').limit(8000) : Promise.resolve({ data: null }),
+      canMsg ? db.from('guesty_messages').select('conversation_id,sender,is_automated,sent_at,module,sent_by:raw->>sentBy').gte('sent_at', iso(t0 - 12 * 3600_000)).in('sender', ['guest', 'host']).order('sent_at').limit(8000) : Promise.resolve({ data: null }),
+      // Texts from booked guests count too: their numbers are the conversations matched to a booking.
+      canMsg ? guestTexts(db, iso(t0 - 12 * 3600_000)) : Promise.resolve(null),
+      // STILL WAITING = the Messages waiting tile's own list (today audit, Jon 2026-12-19: "it needs to be exact").
+      canMsg ? inboxWaiting() : Promise.resolve(null),
       canMsg ? db.from('talkroute_calls').select('direction,result,call_at,external_number').gte('call_at', iso(t0)).limit(3000) : Promise.resolve({ data: null }),
       canGl ? db.from('glitches').select('created_at,closed_at,closed_at_estimated,status,history').or(`closed_at.gte.${iso(t0)},created_at.gte.${iso(t0)}`).limit(2000) : Promise.resolve({ data: null }),
     ])
-    if (canMsg && msgs.data) {
-      const w = waitsToday(msgs.data as any[], t0)
+    if (canMsg && msgs.data && waiting) {
+      const w = waitsToday((msgs.data as CsMsg[]).concat(texts || []), t0)
       const med = medianOf(w.gapsMs)
       out.firstReplyMin = med == null ? null : Math.round(med / 60000)
-      out.answered = { done: w.answered, total: w.opened }
+      const stillWaiting = waiting.filter(r => Date.parse(r.awaitingSince) >= t0).length
+      out.answered = { done: w.answered, total: w.answered + stillWaiting }
     }
     if (canMsg && calls.data) { const m = missedToday(calls.data as any[], t0); out.missedReturned = { done: m.returned, total: m.missed } }
     if (canGl && gls.data) {
@@ -49,4 +55,15 @@ export async function GET() {
     console.error('kpis/today', e)
     return NextResponse.json({ ok: false, error: 'Could not read the numbers.' }, { status: 500 })
   }
+}
+
+/** Texts with booked guests since `fromIso`, in the shape the reply rules read: incoming = the guest, outgoing = us. */
+async function guestTexts(db: any, fromIso: string): Promise<CsMsg[]> {
+  const { data: cs } = await db.from('talkroute_conversations').select('id').not('reservation_id', 'is', null).gte('last_message_at', fromIso).limit(1000)
+  const ids = ((cs as any[]) || []).map(c => String(c.id))
+  if (!ids.length) return []
+  const { data: ts, error } = await db.from('talkroute_texts').select('conversation_id,direction,sent_at').in('conversation_id', ids).gte('sent_at', fromIso).order('sent_at').limit(3000)
+  if (error) throw new Error(error.message)
+  return ((ts as any[]) || []).filter(m => m.direction === 'incoming' || m.direction === 'outgoing')
+    .map(m => ({ conversation_id: 'p:' + m.conversation_id, sender: m.direction === 'incoming' ? 'guest' : 'host', is_automated: false, sent_at: String(m.sent_at) }))
 }

@@ -7,10 +7,10 @@
 // upload four thousand dead OTA relays to Mailchimp by accident from this page.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Loader2, Download, Search, RefreshCw, Mail, MailX, Star, Repeat, Send,
+  Loader2, Download, Search, RefreshCw, Mail, MailX, Send,
   CheckCircle2, Link2, Trash2, X, Ban,
 } from 'lucide-react'
-import { LeanHead, Pill, Tag, LeanList, LeanRow, LeanEmpty, IconBtn, Tip } from '@/components/lean'
+import { LeanHead, Pill, Tag, LeanEmpty, IconBtn, Tip } from '@/components/lean'
 
 type Contact = {
   key: string; first: string; last: string; name: string
@@ -34,6 +34,7 @@ type Mc = {
   connected: boolean; audienceId?: string; audienceName?: string; accountName?: string
   connectedBy?: string; connectedAt?: string; consentConfirmed?: boolean
   lastSyncAt?: string | null; lastSyncCount?: number | null; keyHint?: string
+  autoSync?: boolean; lastAutoAt?: string | null; lastAutoCount?: number | null
 }
 
 const usd = (n: number) => '$' + Math.round(n).toLocaleString('en-US')
@@ -44,14 +45,39 @@ const usd = (n: number) => '$' + Math.round(n).toLocaleString('en-US')
 const SEGS = [
   { key: '', label: 'Everyone' },
   { key: 'mailable', label: 'Can email' },
-  { key: 'restricted', label: 'Channel blocked' },
-  { key: 'relay', label: 'Relay address' },
-  { key: 'noemail', label: 'No email' },
+  { key: 'ota', label: 'OTA guests' },
   { key: 'direct', label: 'Booked direct' },
   { key: 'repeat', label: 'Repeat' },
   { key: 'vip', label: 'VIP' },
+  { key: 'restricted', label: 'Channel blocked' },
+  { key: 'relay', label: 'Relay address' },
+  { key: 'noemail', label: 'No email' },
   { key: 'unhappy', label: 'Left a low rating' },
 ]
+// EASIER TO SORT (Jon, 2026-12-18: "make it better and cleaner and easier to use ... so Eric and
+// them can better sort that out"). The rows were a wall of tags; the questions marketing asks are
+// "who stayed lately, where, through what, and who is worth the most". So: a table with sortable
+// columns, a "stayed in the last" window and a building filter next to channel and segment, and the
+// Mailchimp destination stated at the top. The CSV follows every filter on screen.
+const WINDOWS = [
+  { key: 0, label: 'Any time' },
+  { key: 30, label: 'Last 30 days' },
+  { key: 60, label: 'Last 60 days' },
+  { key: 90, label: 'Last 90 days' },
+  { key: 365, label: 'Last 12 months' },
+]
+const SORTS = [
+  { key: 'recent', label: 'Most recent stay' },
+  { key: 'stays', label: 'Most stays' },
+  { key: 'value', label: 'Highest value' },
+  { key: 'rating', label: 'Best rating' },
+  { key: 'name', label: 'Name A–Z' },
+]
+const fmtDay = (ymd: string | null) => {
+  if (!ymd) return '—'
+  const d = new Date(ymd + 'T12:00:00')
+  return isNaN(+d) ? ymd : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' })
+}
 
 export function ContactList() {
   const [data, setData] = useState<{ contacts: Contact[]; summary: Summary; shown: number; truncated?: boolean; shortReads?: string[]; restrictedChannels?: string[] } | null>(null)
@@ -61,21 +87,29 @@ export function ContactList() {
   const [typed, setTyped] = useState('')
   const [seg, setSeg] = useState('')
   const [chan, setChan] = useState('')
+  const [since, setSince] = useState(0)
+  const [building, setBuilding] = useState('')
+  const [sort, setSort] = useState('recent')
+  const [open, setOpen] = useState('')
   const [mc, setMc] = useState<Mc | null>(null)
   const [showMc, setShowMc] = useState(false)
   const [showRules, setShowRules] = useState(false)
 
+  const params = useMemo(
+    () => 'q=' + encodeURIComponent(q) + '&seg=' + seg + '&channel=' + encodeURIComponent(chan)
+      + '&since=' + since + '&building=' + encodeURIComponent(building) + '&sort=' + sort,
+    [q, seg, chan, since, building, sort])
+
   const load = useCallback(async (fresh?: boolean) => {
     setBusy(true); setErr('')
     try {
-      const r = await fetch('/api/contacts?q=' + encodeURIComponent(q) + '&seg=' + seg + '&channel=' + encodeURIComponent(chan)
-        + (fresh ? '&fresh=1' : ''), { cache: 'no-store' })
+      const r = await fetch('/api/contacts?' + params + (fresh ? '&fresh=1' : ''), { cache: 'no-store' })
       const j = await r.json()
       if (!r.ok || !j.ok) throw new Error(j?.message || j?.error || 'Could not load the contacts.')
       setData(j)
     } catch (e: any) { setErr(String(e?.message || e)) }
     setBusy(false)
-  }, [q, seg, chan])
+  }, [params])
   useEffect(() => { load() }, [load])
   useEffect(() => {
     fetch('/api/integrations/mailchimp', { cache: 'no-store' })
@@ -86,39 +120,51 @@ export function ContactList() {
   useEffect(() => { const t = setTimeout(() => setQ(typed.trim()), 350); return () => clearTimeout(t) }, [typed])
 
   const s = data?.summary
-  const exportHref = useMemo(
-    () => '/api/contacts?format=csv&seg=' + seg + '&channel=' + encodeURIComponent(chan) + '&q=' + encodeURIComponent(q)
-      + (seg === 'relay' || seg === 'restricted' || seg === 'noemail' ? '&all=1' : ''),
-    [seg, q, chan])
+  const exportHref = '/api/contacts?format=csv&' + params
+    + (seg === 'relay' || seg === 'restricted' || seg === 'noemail' ? '&all=1' : '')
+  const filtered = !!(q || seg || chan || since || building)
+  const clear = () => { setTyped(''); setQ(''); setSeg(''); setChan(''); setSince(0); setBuilding('') }
 
-  const blockedNames = (data?.restrictedChannels || []).join(', ') || 'No channels'
   const sel = 'text-[12px] py-1 pl-2 pr-6 rounded-lg border border-line bg-white text-ink'
+  // Clicking a column header sorts by it; the dropdown and the headers are the same state.
+  const Th = ({ k, label, right }: { k?: string; label: string; right?: boolean }) => (
+    <th className={'px-3 py-2 text-[11px] font-bold uppercase tracking-wide text-muted whitespace-nowrap ' + (right ? 'text-right' : 'text-left')}>
+      {k ? <button onClick={() => setSort(k)} className={'hover:text-ink ' + (sort === k ? 'text-ink underline underline-offset-4' : '')}>{label}</button> : label}
+    </th>
+  )
   return (
     <div className="space-y-3">
       <LeanHead title="Email list">
         {s ? <>
           <Pill title={'Every guest of the last two years as a mailing list · ' + s.withPhone.toLocaleString() + ' with a phone number'}>{s.contacts.toLocaleString()} contacts</Pill>
-          <Pill tone="emerald" title={s.contacts ? Math.round((s.mailable / s.contacts) * 100) + '% of the list can be emailed' : 'Can be emailed'}>{(s.mailableAfterUnhappy ?? s.mailable).toLocaleString()} will email</Pill>
-          <Pill tone="amber" title={[s.restricted ? s.restricted.toLocaleString() + ' channel-blocked' : '', s.relay ? s.relay.toLocaleString() + ' relay' : '', s.noEmail ? s.noEmail.toLocaleString() + ' no address' : ''].filter(Boolean).join(' · ')}>{(s.restricted + s.relay + s.noEmail).toLocaleString()} cannot</Pill>
-          <Pill title={s.everDirect.toLocaleString() + ' have booked direct'}>{s.repeat.toLocaleString()} repeat</Pill>
-          {/* WHO IS OFF LIMITS, AND WHY — the reasons live in the hover; the fix differs per reason. */}
+          <Pill tone="emerald" onClick={() => setSeg('mailable')} title={s.contacts ? Math.round((s.mailable / s.contacts) * 100) + '% of the list can be emailed. Click to show them.' : 'Can be emailed'}>{(s.mailableAfterUnhappy ?? s.mailable).toLocaleString()} can email</Pill>
+          <Pill tone="amber" title={[s.restricted ? s.restricted.toLocaleString() + ' channel-blocked' : '', s.relay ? s.relay.toLocaleString() + ' relay address only' : '', s.noEmail ? s.noEmail.toLocaleString() + ' no address' : ''].filter(Boolean).join(' · ') + '. Never mailed.'}>{(s.restricted + s.relay + s.noEmail).toLocaleString()} cannot</Pill>
+          <Pill onClick={() => setSeg('repeat')} title={s.everDirect.toLocaleString() + ' have booked direct. Click to show repeat guests.'}>{s.repeat.toLocaleString()} repeat</Pill>
           {s.unhappy > 0 ? <Pill tone="rose" onClick={() => setSeg('unhappy')}
-            title={'Lowest rating 3 stars or fewer — never pushed or in the default export. The test is their LOWEST rating, not the average: winning them back is a phone call, not a campaign. Click to see who.'}>
+            title={'Lowest rating 3 stars or fewer: never pushed or in the default export. Click to see who.'}>
             {s.unhappy.toLocaleString()} low rating</Pill> : null}
         </> : null}
       </LeanHead>
 
-      {s && (s.restricted > 0 || s.relay > 0) ? (
-        <div className="flex items-center gap-1.5 flex-wrap text-[12px] text-muted">
-          {s.restricted > 0 ? <Tag tone="amber" title={blockedNames + ' forbid marketing to guests booked through them (the address alone cannot tell you). Never sent to Mailchimp or the default CSV. A guest who later books direct is yours again.'}>
-            {s.restricted.toLocaleString()} channel-blocked</Tag> : null}
-          {s.relay > 0 ? <Tag tone="amber" title="Only ever gave a channel forwarding address (a1b2c3@guest.airbnb.com and the like). They bounce once the booking closes. Kept for front-desk lookup, never uploaded.">
-            {s.relay.toLocaleString()} relay only</Tag> : null}
-          <span>never mailed · hover for why</span>
-        </div>
+      {/* WHERE THE LIST GOES — stated up top, so nobody has to open the panel to find out. */}
+      {mc ? (
+        <button onClick={() => setShowMc(v => !v)}
+          className="w-full text-left rounded-xl ring-1 ring-line bg-white px-3.5 py-2 text-[12.5px] text-muted flex items-center gap-2 flex-wrap hover:ring-ink/25">
+          <Send size={13} className={mc.connected ? 'text-emerald-600' : 'text-muted'} />
+          {mc.connected ? <>
+            <span>Mailchimp → <b className="text-ink">{mc.audienceName}</b></span>
+            <span>·</span>
+            <span className={mc.autoSync ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
+              {mc.autoSync ? 'Daily push on (OTA guests, last 60 days)' : 'Daily push off'}</span>
+            <span>·</span>
+            <span>{mc.lastAutoAt || mc.lastSyncAt
+              ? 'last sent ' + new Date(String([mc.lastAutoAt, mc.lastSyncAt].filter(Boolean).sort().pop())).toLocaleString()
+              : 'nothing sent yet'}</span>
+          </> : <span>Mailchimp is not connected. Click to connect.</span>}
+        </button>
       ) : null}
 
-      {/* controls — one line */}
+      {/* filters — search, then who / when / where / how sorted */}
       <div className="flex items-center gap-2 flex-wrap">
         <div className="relative flex-1 min-w-[200px] max-w-md">
           <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
@@ -133,20 +179,33 @@ export function ContactList() {
             className="w-full py-1.5 pl-8 pr-3 rounded-lg border border-line bg-white text-base sm:text-[12.5px] focus:outline-none focus:ring-2 focus:ring-brand-200"
           />
         </div>
+        <select value={seg} onChange={e => setSeg(e.target.value)} className={sel} title="Show">
+          {SEGS.map(x => <option key={x.key} value={x.key}>{x.label}</option>)}
+        </select>
         {/* TWO AXES: channel (who they are) and segment (whether we may email them) are separate
             filters, so "which Airbnb guests can I email?" is one pick in each. */}
         <select value={chan} onChange={e => setChan(e.target.value)} className={sel} title="Booking channel">
           <option value="">All channels</option>
           {(s?.channels || []).map(c => {
             const blocked = (data?.restrictedChannels || []).some(r => r.toLowerCase() === c.label.toLowerCase())
-            return <option key={c.label} value={c.label}>{c.label} · {c.count.toLocaleString()}{blocked ? ' (blocked)' : ' · ' + c.mailable.toLocaleString() + ' mailable'}</option>
+            return <option key={c.label} value={c.label}>{c.label} · {c.count.toLocaleString()}{blocked ? ' (blocked)' : ' · ' + c.mailable.toLocaleString() + ' can email'}</option>
           })}
           {chan && !(s?.channels || []).some(c => c.label === chan) ? <option value={chan}>{chan}</option> : null}
         </select>
-        <select value={seg} onChange={e => setSeg(e.target.value)} className={sel} title="Show">
-          {SEGS.map(x => <option key={x.key} value={x.key}>{x.label}</option>)}
+        <select value={since} onChange={e => setSince(Number(e.target.value))} className={sel} title="Stayed (latest check-in)">
+          {WINDOWS.map(x => <option key={x.key} value={x.key}>{x.key ? 'Stayed: ' + x.label.toLowerCase() : 'Stayed: any time'}</option>)}
         </select>
-        <a href={exportHref} download title="Download the current filter as CSV (every match, not just those shown)"
+        <select value={building} onChange={e => setBuilding(e.target.value)} className={sel} title="Building">
+          <option value="">All buildings</option>
+          {(s?.buildings || []).map(b => <option key={b.label} value={b.label}>{b.label} · {b.count.toLocaleString()}</option>)}
+          {building && !(s?.buildings || []).some(b => b.label === building) ? <option value={building}>{building}</option> : null}
+        </select>
+        <select value={sort} onChange={e => setSort(e.target.value)} className={sel} title="Sort">
+          {SORTS.map(x => <option key={x.key} value={x.key}>Sort: {x.label}</option>)}
+        </select>
+        {filtered ? <button onClick={clear} className="text-[12px] font-semibold text-muted hover:text-ink px-1">Clear</button> : null}
+        <span className="flex-1" />
+        <a href={exportHref} download title="Download exactly what is filtered here as CSV (every match, not just those shown)"
           className="py-1 px-2.5 inline-flex items-center gap-1 rounded-lg bg-ink text-white text-[12px] font-bold">
           <Download size={12} /> CSV
         </a>
@@ -182,57 +241,88 @@ export function ContactList() {
       {busy && !data ? (
         <LeanEmpty><Loader2 className="w-4 h-4 animate-spin inline mr-2" /> Building the contact list…</LeanEmpty>
       ) : !data?.contacts.length ? (
-        <LeanEmpty>Nobody matches that.</LeanEmpty>
+        <LeanEmpty>Nobody matches that.{filtered ? <> <button onClick={clear} className="underline">Clear the filters</button></> : null}</LeanEmpty>
       ) : (
         <>
-          <LeanList>
-            {data.contacts.map(c => <Row key={c.key} c={c} />)}
-          </LeanList>
-          {data.shown > data.contacts.length ? (
-            <p className="text-[12px] text-muted px-1">Showing {data.contacts.length.toLocaleString()} of {data.shown.toLocaleString()} — the CSV has every match.</p>
-          ) : null}
+          <p className="text-[12px] text-muted px-1">
+            {data.shown.toLocaleString()} {data.shown === 1 ? 'person matches' : 'people match'}
+            {data.shown > data.contacts.length ? ' · showing the first ' + data.contacts.length.toLocaleString() + ' (the CSV has every match)' : ''}
+            {' · click a row for details'}
+          </p>
+          <div className="rounded-2xl border border-line bg-white overflow-x-auto">
+            <table className="w-full text-[12.5px]">
+              <thead className="border-b border-line bg-app/60">
+                <tr>
+                  <Th k="name" label="Guest" />
+                  <Th label="Email" />
+                  <Th label="Channel" />
+                  <Th k="recent" label="Last stay" />
+                  <Th label="Building" />
+                  <Th k="stays" label="Stays" right />
+                  <Th k="value" label="Value" right />
+                  <Th k="rating" label="Rating" right />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line/70">
+                {data.contacts.map(c => <Row key={c.key} c={c} open={open === c.key} onToggle={() => setOpen(o => o === c.key ? '' : c.key)} />)}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
     </div>
   )
 }
 
-function Row({ c }: { c: Contact }) {
-  const mailTag = c.mail === 'mailable'
-    ? <Tag tone="emerald" title="Can be emailed">Mailable</Tag>
-    // The address may be fine — the channel is the problem, so the tag names the channel.
-    : c.mail === 'restricted' ? <Tag tone="amber" title={c.mailReason}>{c.channel} · no marketing</Tag>
-      : c.email ? <Tag tone="amber" title={c.mailReason}>Not mailable</Tag>
-        : <Tag title="No email address on file">No email</Tag>
+function Row({ c, open, onToggle }: { c: Contact; open: boolean; onToggle: () => void }) {
+  const status = c.mail === 'mailable'
+    ? (c.unhappy ? <Tag tone="rose" title="Left a rating of 3 stars or fewer: never mailed">Low rating</Tag> : null)
+    : c.mail === 'restricted' ? <Tag tone="amber" title={c.mailReason}>No marketing</Tag>
+      : c.email ? <Tag tone="amber" title={c.mailReason}>Not mailable</Tag> : null
   return (
-    <LeanRow
-      name={`${c.first} ${c.last}`}
-      meta={c.email || c.phone || undefined}
-      tags={<>
-        {c.vip ? <Tag tone="violet">VIP</Tag> : null}
-        {c.inHouse ? <Tag tone="emerald">In house</Tag> : null}
-        {mailTag}
-        {c.channel ? <Tag title="Booking channel">{c.channel}</Tag> : null}
-        <Tag title={`${c.stays} stay${c.stays === 1 ? '' : 's'} · ${c.nights} night${c.nights === 1 ? '' : 's'}`}>{c.stays}× · {usd(c.value)}</Tag>
-        {c.reviews ? <Tag tone={c.unhappy ? 'rose' : 'slate'} title={c.reviews + ' review' + (c.reviews === 1 ? '' : 's') + (c.reviewLow != null ? ' · lowest ' + c.reviewLow : '')}>{c.reviewAvg ? c.reviewAvg + '★' : c.reviews + ' rev'}</Tag> : null}
-        {c.tags.map(t => <Tag key={t}>{t}</Tag>)}
-      </>}>
-      <div className="text-[12.5px] text-ink space-y-1">
-        <p className="flex items-center gap-3 flex-wrap text-muted">
-          {c.email ? <span className={'inline-flex items-center gap-1 ' + (c.mail === 'mailable' ? 'text-ink' : c.mail === 'restricted' ? '' : 'line-through decoration-amber-400/60')}>
-            {c.mail === 'mailable' ? <Mail size={11} className="text-emerald-600" /> : <MailX size={11} className="text-amber-600" />}{c.email}</span>
-            : <span className="inline-flex items-center gap-1"><MailX size={11} /> no email</span>}
-          {c.phone ? <span>{c.phone}</span> : null}
-        </p>
-        {c.mail !== 'mailable' && c.email ? <p className="text-[11.5px] text-amber-700">{c.mailReason}</p> : null}
-        <p className="text-muted">
-          <Repeat size={11} className="inline mr-1" />{c.stays} stay{c.stays === 1 ? '' : 's'} · {c.nights} night{c.nights === 1 ? '' : 's'} · {usd(c.value)}
-          {' · '}<Star size={10} className={'inline ' + (c.reviews ? 'text-amber-500' : 'text-line')} />{' '}
-          {c.reviews ? c.reviews + ' review' + (c.reviews === 1 ? '' : 's') + (c.reviewAvg ? ' · avg ' + c.reviewAvg : '') : 'no reviews'}
-        </p>
-        <p className="text-muted">Last unit {c.lastUnit || '—'}{c.units.length > 1 ? ' · all: ' + c.units.join(', ') : ''}</p>
-      </div>
-    </LeanRow>
+    <>
+      <tr onClick={onToggle} className={'cursor-pointer hover:bg-app/60 ' + (open ? 'bg-app/60' : '')}>
+        <td className="px-3 py-2 whitespace-nowrap">
+          <span className="font-semibold text-ink">{c.first} {c.last}</span>
+          {c.vip ? <span className="ml-1.5"><Tag tone="violet">VIP</Tag></span> : null}
+          {c.inHouse ? <span className="ml-1.5"><Tag tone="emerald">In house</Tag></span> : null}
+        </td>
+        <td className="px-3 py-2 max-w-[260px]">
+          <span className="flex items-center gap-1.5 min-w-0">
+            {c.email
+              ? (c.mail === 'mailable' && !c.unhappy ? <Mail size={12} className="text-emerald-600 shrink-0" /> : <MailX size={12} className="text-amber-600 shrink-0" />)
+              : <MailX size={12} className="text-muted shrink-0" />}
+            <span className={'truncate ' + (c.mail === 'mailable' ? 'text-ink' : 'text-muted')} title={c.email || 'No email on file'}>{c.email || 'no email'}</span>
+            {status}
+          </span>
+        </td>
+        <td className="px-3 py-2 whitespace-nowrap text-muted">{c.channel || '—'}{c.everDirect && c.family !== 'direct' ? <span title="Has booked direct before" className="ml-1 text-emerald-700">· direct before</span> : null}</td>
+        <td className="px-3 py-2 whitespace-nowrap text-muted">{fmtDay(c.lastStay)}</td>
+        <td className="px-3 py-2 whitespace-nowrap text-muted max-w-[180px] truncate" title={c.lastBuilding || ''}>{c.lastBuilding || '—'}</td>
+        <td className="px-3 py-2 text-right tabular-nums">{c.stays}</td>
+        <td className="px-3 py-2 text-right tabular-nums">{usd(c.value)}</td>
+        <td className={'px-3 py-2 text-right tabular-nums ' + (c.unhappy ? 'text-rose-700 font-semibold' : 'text-muted')}>
+          {c.reviewAvg != null ? c.reviewAvg + '★' : '—'}
+        </td>
+      </tr>
+      {open ? (
+        <tr className="bg-app/40">
+          <td colSpan={8} className="px-4 py-3 text-[12.5px] text-muted">
+            <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
+              <p><b className="text-ink">Email:</b> {c.email || 'none'}{c.mail !== 'mailable' && c.email ? ' — ' + c.mailReason : ''}</p>
+              <p><b className="text-ink">Phone:</b> {c.phone || 'none'}</p>
+              <p><b className="text-ink">Stays:</b> {c.stays} · {c.nights} night{c.nights === 1 ? '' : 's'} · {usd(c.value)}</p>
+              <p><b className="text-ink">First / last / next stay:</b> {fmtDay(c.firstStay)} · {fmtDay(c.lastStay)} · {fmtDay(c.nextStay)}</p>
+              <p><b className="text-ink">Channels used:</b> {c.channels.join(', ') || c.channel || '—'}</p>
+              <p><b className="text-ink">Units:</b> {c.units.join(', ') || c.lastUnit || '—'}</p>
+              <p><b className="text-ink">Reviews:</b> {c.reviews ? c.reviews + (c.reviewAvg != null ? ' · avg ' + c.reviewAvg : '') + (c.reviewLow != null ? ' · lowest ' + c.reviewLow : '') : 'none'}</p>
+              <p><b className="text-ink">Markets:</b> {c.markets.join(', ') || '—'}</p>
+              {c.tags.length ? <p className="sm:col-span-2 flex items-center gap-1 flex-wrap"><b className="text-ink">Tags:</b> {c.tags.map(t => <Tag key={t}>{t}</Tag>)}</p> : null}
+            </div>
+          </td>
+        </tr>
+      ) : null}
+    </>
   )
 }
 
@@ -331,8 +421,16 @@ function MailchimpPanel({ mc, setMc, seg, onClose }: { mc: Mc | null; setMc: (m:
       const r = await fetch('/api/integrations/mailchimp', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       })
-      const j = await r.json()
-      if (!r.ok || !j.ok) throw new Error(j?.message || j?.error || 'That did not work.')
+      // A timeout or crash comes back as Vercel's plain-text page ("An error occurred..."), not JSON.
+      // Say what happened instead of showing a JSON parse error.
+      const text = await r.text()
+      let j: any = null
+      try { j = JSON.parse(text) } catch {
+        throw new Error(r.status === 504 || /timed? ?out|FUNCTION_INVOCATION_TIMEOUT/i.test(text)
+          ? 'Mailchimp took too long to answer and the push stopped part-way. Nothing is duplicated: press it again to finish.'
+          : 'The server answered with an error (' + r.status + '). Try again, and tell Claude if it repeats.')
+      }
+      if (!r.ok || !j?.ok) throw new Error(j?.message || j?.error || 'That did not work.')
       setBusy('')
       return j
     } catch (e: any) { setErr(String(e?.message || e)); setBusy(''); return null }
@@ -425,6 +523,15 @@ function MailchimpPanel({ mc, setMc, seg, onClose }: { mc: Mc | null; setMc: (m:
               <span>Add new contacts as <b>subscribed</b> (I confirm these guests consented to marketing). Off = transactional.</span>
             </label>
 
+            <label className="flex items-start gap-2 text-[12px] text-muted leading-relaxed">
+              <input type="checkbox" checked={!!mc.autoSync} className="mt-0.5"
+                onChange={async e => { const j = await call({ op: 'auto', on: e.target.checked }, 'auto'); if (j) setMc(j.mailchimp) }} />
+              <span>
+                <b>Daily push</b>: every morning, OTA guests who checked in during the last 60 days go into {mc.audienceName}.
+                {mc.lastAutoAt ? ' Last run ' + new Date(mc.lastAutoAt).toLocaleString() + ' — ' + (mc.lastAutoCount ?? 0).toLocaleString() + ' contacts.' : ' Not run yet.'}
+              </span>
+            </label>
+
             <div className="rounded-xl bg-app ring-1 ring-line px-3.5 py-3">
               {/* Relays and channel-blocked guests are filtered here, again in the API and again in the
                   Mailchimp client — three gates, because one that gets refactored away is how a blocked
@@ -445,6 +552,20 @@ function MailchimpPanel({ mc, setMc, seg, onClose }: { mc: Mc | null; setMc: (m:
               <p className="text-[12px] text-ink leading-relaxed mt-2.5" title="Wrong list? Disconnect above and reconnect to pick another.">
                 Destination: <b>{mc.audienceName}</b>
               </p>
+              {/* SEND WHAT THE DAILY PUSH SENDS, NOW (2026-12-18). The plain Push below sends the whole current
+                  filter, which on "Everyone" is every guest of two years, direct bookers included. Into
+                  "OTA Guests" that is the wrong list, and it is also what timed out. This button is the
+                  same pick as the morning run: OTA guests who checked in during the last 60 days. */}
+              <div className="mt-2">
+                <button disabled={!!busy}
+                  onClick={async () => { setArmed(false); const j = await call({ op: 'sync', seg: 'ota-recent' }, 'ota'); if (j) { setResult(j.result); setDry(false); setMc(j.mailchimp); setMsg('Sent recent OTA guests to ' + mc.audienceName + '.') } }}
+                  className="h-9 px-4 rounded-xl bg-emerald-700 text-white text-[12.5px] font-bold disabled:bg-line disabled:text-faint inline-flex items-center gap-1.5">
+                  {busy === 'ota' ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+                  Send recent OTA guests now (last 60 days)
+                </button>
+                <p className="text-[11.5px] text-muted mt-1">The same guests the daily push sends each morning. Can take a minute or two the first time.</p>
+              </div>
+              <p className="text-[11.5px] text-muted mt-3">Or push the current filter ({SEGS.find(x => x.key === seg)?.label || 'Everyone'}):</p>
               <div className="flex gap-2 flex-wrap mt-2">
                 <button disabled={!!busy}
                   onClick={async () => { setArmed(false); const j = await call({ op: 'sync', seg, dryRun: true }, 'dry'); if (j) { setResult(j.result); setDry(true); setMsg('Checked the audience — nothing was sent.') } }}

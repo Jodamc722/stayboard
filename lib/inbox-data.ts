@@ -10,7 +10,7 @@ import { createClient } from '@/lib/supabase-server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { listPhoneThreads, type PhoneThreadSummary } from '@/lib/phone-threads'
 import { talkrouteConfigured } from '@/lib/talkroute'
-import { awaitingSet, median, SLA_RULE_TEXT, AWAITING_HORIZON_H } from '@/lib/response-times'
+import { awaitingSet, median, SLA_RULE_TEXT, AWAITING_HORIZON_H, freshenResponseStats } from '@/lib/response-times'
 import type { InboxItem, WaitInfo, LastInfo, StayInfo } from '@/components/MessagesInbox'
 import { cleanGuestName } from '@/lib/guest-name'
 import { readInboxState } from '@/lib/inbox-state'
@@ -160,19 +160,30 @@ export async function inboxCount(): Promise<{ reply: number; unread: number }> {
 }
 
 /**
- * WHO IS WAITING ON US, ROW BY ROW (Today v2, Jon 2026-12-10: "add unanswered message threads"). The same set and
- * rules as inboxCount's `reply` number (awaitingSet minus channel notices, then done/snoozed/archived marks; phone
- * threads whose last word is the guest's), with when the guest last wrote, so Today can say how many are past an hour.
+ * WHO IS WAITING ON US, ROW BY ROW (Today v2, Jon 2026-12-10: "add unanswered message threads"). Today's
+ * "Messages waiting" tile and the "still waiting" count in "How we're doing today" both read this, so the two
+ * can never disagree (today audit, Jon 2026-12-19: "it needs to be exact"):
+ *   · Guesty threads: awaitingSet minus settled channel notices, then done / snoozed / archived marks — the
+ *     Inbox's own set — read after freshenResponseStats, so a reply sent a minute ago is not still "waiting"
+ *     and a guest who wrote a minute ago is not missing.
+ *   · Talkroute texts from a guest (a number matched to a booking) whose last word is theirs, inside the same
+ *     72-hour horizon. Airbnb alerts, verification codes and vendor texts are not a guest waiting.
+ *   · Missed calls and voicemails are NOT messages: they are the Missed calls tile (lib/today-waiting). They
+ *     used to be counted here too, back to the newest 100 numbers (three days), so the same callers showed twice.
+ * `awaitingSince` is when the wait began (the first unanswered message), the clock for "past 1 hour" and for
+ * "from today"; `since` is the guest's latest message.
  */
-export type WaitingThread = { key: string; kind: 'guesty' | 'phone'; href: string; since: string; reservationId: string; listingId: string; name: string; channel: string }
+export type WaitingThread = { key: string; kind: 'guesty' | 'phone'; href: string; since: string; awaitingSince: string; reservationId: string; listingId: string; name: string; channel: string }
 export async function inboxWaiting(): Promise<WaitingThread[]> {
   const sb = supabaseAdmin(), now = Date.now()
+  await freshenResponseStats(sb, now).catch(() => null)
   const [{ data: convos }, waitingAll, phone, state] = await Promise.all([
     sb.from('guesty_conversations').select('id,last_message_at').order('last_message_at', { ascending: false }).limit(100),
     awaitingSet({ db: sb, now, includeParked: true }),
     phoneThreads(sb),
     readInboxState(),
   ])
+  if (waitingAll.error) throw new Error(waitingAll.error)
   const real = await dropChannelNotices(sb, waitingAll.rows).catch(() => ({ rows: waitingAll.rows, dropped: 0 }))
   const atOf: Record<string, string> = {}
   for (const c of ((convos || []) as any[])) atOf[String(c.id)] = String(c.last_message_at || '')
@@ -180,14 +191,37 @@ export async function inboxWaiting(): Promise<WaitingThread[]> {
   for (const r of real.rows as any[]) {
     const id = String(r.conversation_id), e = effectiveState(state['g:' + id], markTime(atOf[id] || String(r.last_guest_at || ''), r.last_guest_at), now)
     if (e.archived || e.done || e.snoozed) continue
-    out.push({ key: 'g:' + id, kind: 'guesty', href: '/inbox/' + id, since: String(r.last_guest_at || ''), reservationId: String(r.reservation_id || ''), listingId: String(r.listing_id || ''), name: '', channel: String(r.channel || '') })
+    const last = String(r.last_guest_at || '')
+    out.push({ key: 'g:' + id, kind: 'guesty', href: '/inbox/' + id, since: last, awaitingSince: String(r.awaiting_since || last), reservationId: String(r.reservation_id || ''), listingId: String(r.listing_id || ''), name: '', channel: String(r.channel || '') })
   }
-  for (const t of phone.list) {
+  const horizon = now - AWAITING_HORIZON_H * 3600_000
+  const texts = phone.list.filter(t => t.lastKind === 'sms' && t.awaiting && !!t.reservationId && Date.parse(t.lastAt) >= horizon)
+  const startOf = await textRunStarts(sb, texts.map(t => t.number), horizon).catch(() => ({} as Record<string, string>))
+  for (const t of texts) {
     const e = effectiveState(state['p:' + t.number], markTime(t.lastAt), now)
-    if (e.archived || !t.awaiting || e.done || e.snoozed) continue
-    out.push({ key: 'p:' + t.number, kind: 'phone', href: '/inbox/phone/' + t.number, since: t.lastAt, reservationId: t.reservationId, listingId: t.listingId, name: t.guestName || t.display, channel: t.lastKind === 'sms' ? 'Text' : t.lastKind === 'voicemail' ? 'Voicemail' : 'Call' })
+    if (e.archived || e.done || e.snoozed) continue
+    out.push({ key: 'p:' + t.number, kind: 'phone', href: '/inbox/phone/' + t.number, since: t.lastAt, awaitingSince: startOf[t.number] || t.lastAt, reservationId: t.reservationId, listingId: t.listingId, name: t.guestName || t.display, channel: 'Text' })
   }
-  return out.sort((a, b) => Date.parse(a.since || '') - Date.parse(b.since || ''))
+  return out.sort((a, b) => Date.parse(a.awaitingSince || '') - Date.parse(b.awaitingSince || ''))
+}
+
+/** For each number: when its current run of unanswered texts began (the first incoming text after our last outgoing one). */
+async function textRunStarts(sb: any, numbers: string[], horizon: number): Promise<Record<string, string>> {
+  if (!numbers.length) return {}
+  const { data: cs } = await sb.from('talkroute_conversations').select('id,contact_number').in('contact_number', numbers)
+  const numOf: Record<string, string> = {}
+  for (const c of ((cs as any[]) || [])) numOf[String(c.id)] = String(c.contact_number || '')
+  const ids = Object.keys(numOf)
+  if (!ids.length) return {}
+  const { data: ts } = await sb.from('talkroute_texts').select('conversation_id,direction,sent_at').in('conversation_id', ids)
+    .gte('sent_at', new Date(horizon - AWAITING_HORIZON_H * 3600_000).toISOString()).order('sent_at', { ascending: true }).limit(2000)
+  const out: Record<string, string> = {}
+  for (const m of ((ts as any[]) || [])) {
+    const n = numOf[String(m.conversation_id)]; if (!n) continue
+    if (m.direction === 'outgoing') delete out[n]
+    else if (m.direction === 'incoming' && !out[n]) out[n] = String(m.sent_at)
+  }
+  return out
 }
 
 export async function loadInbox(): Promise<InboxData> {

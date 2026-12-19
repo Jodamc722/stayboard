@@ -107,3 +107,6 @@ export type ChannelHealth = {
 }
 
 export const emptyTotals = (): Record<CellVerdict, number> => ({ delisted: 0, suspended: 0, failed: 0, disconnected: 0, missing: 0, unknown: 0, stale: 0, live: 0 })
+
+/** Channels a listing is kept off ON PURPOSE (lib/channel-off.ts): { [listingId]: { [channelKey]: { by, at } } }. */
+export type OffMap = Record<string, Record<string, { by: string; at: string }>>

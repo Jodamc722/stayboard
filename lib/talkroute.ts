@@ -129,7 +129,8 @@ export type TrCallRecord = {
 }
 export type TrPagination = { total?: number; count?: number; perPage?: number; currentPage?: number; totalPages?: number }
 export type TrPage<T> = { data: T[]; pagination?: TrPagination }
-export type TrTextMessage = { id: string; body?: string | null; read?: boolean; userEmail?: string | null; direction?: string; createdAt?: string; attachments?: any[] }
+// Talkroute's API sends the snake_case names (message_direction, created_at, user_email); the camelCase ones are kept for older payloads.
+export type TrTextMessage = { id: string; body?: string | null; read?: boolean; userEmail?: string | null; user_email?: string | null; direction?: string; message_direction?: string; createdAt?: string; created_at?: string; attachments?: any[] }
 export type TrTextConversation = { conversation_id: string; talkroute_number?: string; contact_number?: string; last_message_at?: string; last_message?: TrTextMessage | null; messages_count?: number }
 export type TrVoiceMessage = {
   id: string; read?: boolean; phoneNumber?: string; callResult?: string; callerName?: string; callerNumber?: string

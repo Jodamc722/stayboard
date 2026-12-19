@@ -16,7 +16,8 @@ import { unstable_cache } from 'next/cache'
 import { requireLevel } from '@/lib/access'
 import { buildChannelHealth, readSnapshot } from '@/lib/channel-health'
 import { CHANNELS_CACHE_TAG } from '@/lib/channel-check'
-import { isProblem } from '@/lib/channel-types'
+import { isProblem, MAJOR_KEYS } from '@/lib/channel-types'
+import { getChannelOff, isOff } from '@/lib/channel-off'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 45
@@ -28,16 +29,19 @@ export async function GET(req: NextRequest) {
   if (!g.ok) return g.res
   try {
     if (req.nextUrl.searchParams.get('slim')) {
-      const health = await cachedHealth()
-      const listings = health.listings.filter(l => isProblem(l.verdict)).map(l => {
-        const cells: Record<string, { verdict: string; status: string | null }> = {}
-        for (const k of Object.keys(l.cells || {})) { const c = l.cells[k]; if (c && c.verdict !== 'live') cells[k] = { verdict: c.verdict, status: c.status } }
-        return { id: l.id, name: l.name, building: l.building, verdict: l.verdict, missingMajor: l.missingMajor, cells }
-      })
+      const [health, off] = await Promise.all([cachedHealth(), getChannelOff()])
+      // A channel a unit is kept off on purpose is not a problem (lib/channel-off.ts).
+      const listings = health.listings
+        .filter(l => MAJOR_KEYS.some(k => l.cells[k] && isProblem(l.cells[k].verdict) && !isOff(off, l.id, k)))
+        .map(l => {
+          const cells: Record<string, { verdict: string; status: string | null }> = {}
+          for (const k of Object.keys(l.cells || {})) { const c = l.cells[k]; if (c && c.verdict !== 'live' && !isOff(off, l.id, k)) cells[k] = { verdict: c.verdict, status: c.status } }
+          return { id: l.id, name: l.name, building: l.building, verdict: l.verdict, missingMajor: l.missingMajor.filter(k => !isOff(off, l.id, k)), cells }
+        })
       return NextResponse.json({ ok: true, at: health.at, total: health.listings.length, listings })
     }
-    const [health, snap] = await Promise.all([cachedHealth(), readSnapshot()])
-    return NextResponse.json({ ok: true, ...health, snapshotAt: snap ? snap.at : null })
+    const [health, snap, off] = await Promise.all([cachedHealth(), readSnapshot(), getChannelOff(true)])
+    return NextResponse.json({ ok: true, ...health, snapshotAt: snap ? snap.at : null, offOnPurpose: off })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e) }, { status: 500 })
   }

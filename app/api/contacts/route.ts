@@ -53,6 +53,11 @@ export async function GET(req: NextRequest) {
   const q = str(sp.get('q')).trim().toLowerCase()
   const seg = str(sp.get('seg')).trim()          // mailable | restricted | relay | direct | repeat | vip | noemail | unhappy
   const chan = str(sp.get('channel')).trim()    // exact channel label, e.g. "Expedia Group"
+  // EASIER TO SORT (Jon, 2026-12-18: "so Eric and them can better sort that out"). Three more
+  // questions marketing asks every week: who stayed recently, where, and who matters most.
+  const sinceDays = Math.max(0, Math.min(3650, Number(sp.get('since')) || 0))   // stayed in the last N days
+  const building = str(sp.get('building')).trim()                              // any stay in this building
+  const sort = str(sp.get('sort')).trim() || 'recent'                          // recent | stays | value | rating | name
   const wantCsv = str(sp.get('format')) === 'csv'
   // The snapshot is cached for five minutes (lib/contacts-load). The Refresh button asks for a real
   // read; a filter chip does not, because filtering is a question about rows we already have.
@@ -86,7 +91,18 @@ export async function GET(req: NextRequest) {
   // Channel filter is a SEPARATE axis from the segment, so "Airbnb" + "can email" is one question.
   const inChannel = (c: Contact) => !chan || c.channel === chan
 
-  const picked = all.filter(c => inSeg(c) && inChannel(c) && matches(c, q))
+  const sinceYmd = sinceDays ? ymdET(new Date(Date.now() - sinceDays * 86_400_000)) : ''
+  const inWindow = (c: Contact) => !sinceYmd || (!!c.lastStay && c.lastStay >= sinceYmd)
+  const inBuilding = (c: Contact) => !building || c.lastBuilding === building || c.buildings.includes(building)
+
+  const picked = all.filter(c => inSeg(c) && inChannel(c) && inWindow(c) && inBuilding(c) && matches(c, q))
+  const byName = (a: Contact, b: Contact) => (a.last + ' ' + a.first).localeCompare(b.last + ' ' + b.first)
+  picked.sort(
+    sort === 'stays' ? (a, b) => b.stays - a.stays || b.value - a.value
+    : sort === 'value' ? (a, b) => b.value - a.value
+    : sort === 'rating' ? (a, b) => (b.reviewAvg ?? -1) - (a.reviewAvg ?? -1) || b.reviews - a.reviews
+    : sort === 'name' ? byName
+    : (a, b) => (b.lastStay || '').localeCompare(a.lastStay || '') || byName(a, b))
 
   if (wantCsv) {
     // The export defaults to what you may actually mail — which excludes channel-restricted
@@ -107,7 +123,7 @@ export async function GET(req: NextRequest) {
       c.lastUnit, c.lastBuilding || '', c.units.join(' | '), c.reviews, c.reviewAvg ?? '', c.reviewLow ?? '',
       c.unhappy ? 'yes' : 'no', c.vip ? 'yes' : 'no', c.tags.join(' | '),
     ])
-    const name = 'contacts-' + ymdET(new Date()) + (seg ? '-' + seg : '') + '.csv'
+    const name = 'contacts-' + ymdET(new Date()) + (seg ? '-' + seg : '') + (sinceDays ? '-last' + sinceDays + 'd' : '') + '.csv'
     return new NextResponse('﻿' + csv([head, ...body]), {
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
@@ -118,9 +134,9 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
-    q, seg, chan, truncated, shortReads, restrictedChannels,
+    q, seg, chan, sinceDays, building, sort, truncated, shortReads, restrictedChannels,
     summary: audienceSummary(all),
     shown: picked.length,
-    contacts: picked.slice(0, q || seg ? 1000 : 500),
+    contacts: picked.slice(0, q || seg || chan || building || sinceDays ? 1000 : 500),
   })
 }
