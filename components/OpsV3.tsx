@@ -1,0 +1,293 @@
+'use client'
+// OPS BOARD v3.3, owner-only preview at /ops (Jon 2026-12-19 14:40Z GO on the mock "OPS BOARD v3.1"; build list
+// market-dashboards/v3/build-list-v3.md). PR A = shell + Board + Dashboard. Schedule Day (smart order, suggestions),
+// + Add tasks and the new Week / By property come in the next PRs; until then those tabs embed today's desk views.
+// The team's desk (/plan) is untouched. Rules: lib/ops-v3-rules.
+import { useEffect, useMemo, useState } from 'react'
+import { ScheduleBoard } from '@/components/ScheduleBoard'
+import { OnePageSchedule } from '@/components/OnePageSchedule'
+import { OnePageByProperty } from '@/components/OnePageByProperty'
+import { DeskPushBar } from '@/components/DeskPushBar'
+import { MarketTeam } from '@/components/MarketTeam'
+import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
+import { DeskInspections, DeskNewProps } from '@/components/OnePageTabs'
+import {
+  readiness, needsNow, unitState, groupUnits, layDay, arrivalWord, clock, isClean, toMin, DAY_START,
+  type V3Task, type V3Stay, type UnitState, type V3Tile, type V3Person,
+} from '@/lib/ops-v3-rules'
+
+const NAVY = '#0A175F', SAND = '#F3EADB', SLATE = '#6D7480', RED = '#B42318'
+const getJson = (u: string) => fetch(u, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
+const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+const nowMinET = () => { const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date()); return Number(p.find(x => x.type === 'hour')?.value || 0) * 60 + Number(p.find(x => x.type === 'minute')?.value || 0) }
+
+type Mk = 'All' | 'Miami' | 'North'
+type Sub = 'Both' | 'Broward' | 'Palm Beach'
+type Tab = 'board' | 'dashboard' | 'schedule' | 'inspections' | 'inventory' | 'team' | 'newprops' | 'upkeep'
+const TABS: { k: Tab; label: string }[] = [{ k: 'board', label: 'Board' }, { k: 'dashboard', label: 'Dashboard' }, { k: 'schedule', label: 'Schedule' }, { k: 'inspections', label: 'Inspections' }, { k: 'inventory', label: 'Inventory' }, { k: 'team', label: 'Team' }]
+const MORE: { k: Tab; label: string }[] = [{ k: 'newprops', label: 'New properties' }, { k: 'upkeep', label: 'Upkeep (view only)' }]
+/** API scope key, the task markets it covers, and the single desk markets the embedded tabs take. */
+function scopeOf(m: Mk, sub: Sub): { api: string; markets: string[] | null; desk: ('Miami' | 'Broward' | 'North')[] } {
+  if (m === 'Miami') return { api: 'Miami', markets: ['Miami'], desk: ['Miami'] }
+  if (m === 'North') return sub === 'Broward' ? { api: 'Broward', markets: ['Broward'], desk: ['Broward'] } : sub === 'Palm Beach' ? { api: 'PalmBeach', markets: ['North'], desk: ['North'] } : { api: 'North', markets: ['Broward', 'North'], desk: ['Broward', 'North'] }
+  return { api: 'All', markets: null, desk: ['Miami', 'Broward', 'North'] }
+}
+const deskName = (d: string) => (d === 'North' ? 'Palm Beach' : d)
+
+const STATE: Record<UnitState, { label: string; bg: string; fg: string; border?: string }> = {
+  atRisk: { label: 'At risk', bg: '#FDECEA', fg: RED, border: RED },
+  toClean: { label: 'To clean', bg: '#FFFFFF', fg: NAVY, border: '#D5D8E0' },
+  cleaning: { label: 'Cleaning', bg: SAND, fg: NAVY },
+  clean: { label: 'Clean', bg: '#DDE2F0', fg: NAVY },
+  inspected: { label: 'Inspected ✓', bg: NAVY, fg: '#FFFFFF' },
+  noWork: { label: 'No work', bg: '#F4F5F7', fg: SLATE },
+}
+const STATE_ORDER: UnitState[] = ['atRisk', 'toClean', 'cleaning', 'clean', 'inspected', 'noWork']
+
+export function OpsV3() {
+  const [m, setM] = useState<Mk>('All')
+  const [sub, setSub] = useState<Sub>('Both')
+  const [tab, setTab] = useState<Tab>('board')
+  const [more, setMore] = useState(false)
+  const [date, setDate] = useState(todayET())
+  const [sched, setSched] = useState<'day' | 'week' | 'property'>('day')
+  const sc = scopeOf(m, sub)
+  const pill = (on: boolean) => 'h-8 rounded-full px-3 text-[12.5px] font-semibold border ' + (on ? 'border-transparent text-[#0A175F]' : 'border-white/30 text-white/85 hover:text-white')
+  const perDesk = (f: (d: 'Miami' | 'Broward' | 'North') => React.ReactNode) => (
+    <div className="flex flex-col gap-5">{sc.desk.map(d => <div key={d}>{sc.desk.length > 1 ? <h3 className="mb-2 text-[13px] font-bold uppercase tracking-wide" style={{ color: SLATE }}>{deskName(d)}</h3> : null}{f(d)}</div>)}</div>)
+
+  return (
+    <div className="flex flex-col gap-4">
+      <header className="rounded-2xl px-5 py-4 text-white flex flex-wrap items-center gap-4" style={{ background: NAVY }}>
+        <div className="min-w-0">
+          <div className="text-[11px] uppercase tracking-[0.2em] text-white/70">Ops board · owner preview</div>
+          <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Julius+Sans+One&display=swap" />
+          <h1 className="text-[22px] leading-tight" style={{ fontFamily: '"Julius Sans One", var(--font-ui), sans-serif' }}>{m === 'All' ? 'All markets' : m === 'Miami' ? 'Miami' : sub === 'Both' ? 'North' : `North · ${sub}`}</h1>
+          {m === 'North' ? <div className="mt-1.5 inline-flex gap-1" role="group" aria-label="North area">
+            {(['Both', 'Broward', 'Palm Beach'] as Sub[]).map(s => <button key={s} onClick={() => setSub(s)} aria-pressed={sub === s} className={'h-6 rounded-full px-2.5 text-[11.5px] font-semibold border ' + (sub === s ? 'border-transparent text-[#0A175F]' : 'border-white/30 text-white/85 hover:text-white')} style={sub === s ? { background: SAND } : undefined}>{s === 'Both' ? 'Broward + Palm Beach' : s}</button>)}
+          </div> : null}
+        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="flex gap-2" role="group" aria-label="Market">
+            {(['All', 'Miami', 'North'] as Mk[]).map(x => <button key={x} onClick={() => setM(x)} aria-pressed={m === x} className={pill(m === x)} style={m === x ? { background: SAND } : undefined}>{x === 'All' ? 'All markets' : x}</button>)}
+          </div>
+          <input type="date" value={date} onChange={e => e.target.value && setDate(e.target.value)} aria-label="Day" className="h-8 rounded-full border border-white/30 bg-transparent px-3 text-[12.5px] font-semibold text-white [color-scheme:dark]" />
+        </div>
+      </header>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative max-w-full">
+          <nav className="flex gap-1 overflow-x-auto rounded-xl border border-line bg-white p-1" aria-label="Ops tabs">
+            {TABS.map(t => <button key={t.k} onClick={() => { setTab(t.k); setMore(false) }} aria-pressed={tab === t.k} className={'shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-semibold ' + (tab === t.k ? 'text-white' : 'text-slate-600 hover:text-ink')} style={tab === t.k ? { background: NAVY } : undefined}>{t.label}</button>)}
+            <button onClick={() => setMore(v => !v)} aria-expanded={more} className={'shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-semibold ' + (MORE.some(x => x.k === tab) ? 'text-white' : 'text-slate-600 hover:text-ink')} style={MORE.some(x => x.k === tab) ? { background: NAVY } : undefined}>{MORE.find(x => x.k === tab)?.label || 'More'} ▾</button>
+          </nav>
+          {more ? <div role="menu" className="absolute right-0 top-full z-30 mt-1 w-52 rounded-xl border border-line bg-white p-1 shadow-lg">
+            {MORE.map(x => <button key={x.k} role="menuitem" onClick={() => { setTab(x.k); setMore(false) }} className="block w-full rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-slate-700 hover:bg-[#FBF7F4]">{x.label}</button>)}
+          </div> : null}
+        </div>
+        {/* One save model: every desk change is staged; one Push sends it to Breezeway with a stamp. */}
+        <div className="ml-auto">{sc.desk.length === 1 ? <DeskPushBar key={sc.api} market={sc.desk[0]} onPushed={() => { /* views reload on their own */ }} /> : null}</div>
+      </div>
+
+      {tab === 'board' && <Board key={sc.api + date} api={sc.api} markets={sc.markets} date={date} onTab={setTab} />}
+      {tab === 'dashboard' && <Dashboard key={sc.api} api={sc.api} />}
+      {tab === 'schedule' && <div className="flex flex-col gap-2">
+        <div className="inline-flex self-start rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
+          {(['day', 'week', 'property'] as const).map(v => <button key={v} onClick={() => setSched(v)} aria-pressed={sched === v} className={'rounded-md px-3 py-1 ' + (sched === v ? 'text-white' : 'text-slate-600')} style={sched === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'week' ? 'Week' : 'By property'}</button>)}
+        </div>
+        {perDesk(d => sched === 'day' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} /> : <OnePageByProperty key={d} market={d} />)}
+      </div>}
+      {tab === 'inspections' && perDesk(d => <DeskInspections key={d} market={d} />)}
+      {tab === 'inventory' && perDesk(d => <DeskInventory key={d} market={d} />)}
+      {tab === 'team' && perDesk(d => <MarketTeam key={d} market={d} markets={[d]} lang="en" />)}
+      {tab === 'newprops' && perDesk(d => <DeskNewProps key={d} market={d} />)}
+      {tab === 'upkeep' && perDesk(d => <DeskUpkeep key={d} market={d} />)}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- BOARD
+type CcResp = { ok: boolean; tasks: (V3Task & { market: string })[]; onShift: Record<string, { label: string }>; shiftMin: number; shiftsKnown: boolean }
+function Board({ api, markets, date, onTab }: { api: string; markets: string[] | null; date: string; onTab: (t: Tab) => void }) {
+  const [cc, setCc] = useState<CcResp | null | false>(null)
+  const [stays, setStays] = useState<Record<string, V3Stay> | null | false>(null)
+  const [now, setNow] = useState(nowMinET())
+  useEffect(() => {
+    getJson('/api/command-center?date=' + date).then(j => setCc(j && j.ok ? j : false))
+    getJson(`/api/ops-v3/stays?market=${api}&date=${date}`).then(j => setStays(j && j.ok ? j.stays : false))
+    const t = setInterval(() => setNow(nowMinET()), 60_000); return () => clearInterval(t)
+  }, [api, date])
+  const isToday = date === todayET()
+  // A past or future day is read as start-of-day (nothing has happened) or end (all happened) by the done flags alone.
+  const nowMin = isToday ? now : date < todayET() ? 24 * 60 : toMin(DAY_START)!
+  const tasks = useMemo(() => (cc ? cc.tasks.filter(t => !markets || markets.includes(t.market)) : []), [cc, markets])
+  if (cc === false || stays === false) return <Box><p className="text-[13px] text-slate-600">Could not read the day. Try again in a minute.</p></Box>
+  if (!cc || !stays) return <Box><p className="text-[13px] text-slate-400">Loading the day…</p></Box>
+  const label = (t: V3Task) => t.unit
+  const people = Object.keys(cc.onShift).filter(p => !markets || tasks.some(t => t.assignees.includes(p)))
+  const shiftMin: Record<string, number> = {}; for (const p of people) shiftMin[p] = cc.shiftMin
+  const r = readiness(tasks, stays, nowMin, shiftMin)
+  const nn = needsNow(tasks, stays, nowMin, label)
+  return (
+    <div className="flex flex-col gap-4">
+      <Readiness r={r} />
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
+        <div className="min-w-0 flex-1 flex flex-col gap-4">
+          <Dispatch tasks={tasks} stays={stays} nowMin={nowMin} people={people} showNow={isToday} />
+          <UnitTiles tasks={tasks} stays={stays} nowMin={nowMin} />
+        </div>
+        <aside className="w-full xl:w-[320px] shrink-0">
+          <Box title="Needs action now">
+            {nn.length ? <ul className="flex flex-col divide-y divide-line">{nn.map(x => (
+              <li key={x.key} className="flex items-center gap-3 py-2">
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13px] font-bold text-ink truncate">{x.unit}</span>
+                  <span className="block text-[12px]" style={{ color: x.late ? RED : SLATE }}>{x.line}</span>
+                </span>
+                <button onClick={() => onTab('schedule')} className="shrink-0 rounded-lg px-3 py-1.5 text-[12px] font-semibold text-white" style={{ background: NAVY }}>{x.action}</button>
+              </li>))}</ul>
+              : <p className="text-[12.5px] text-slate-600">Nothing needs you right now.</p>}
+          </Box>
+        </aside>
+      </div>
+    </div>
+  )
+}
+
+function Box({ title, right, children }: { title?: string; right?: React.ReactNode; children: React.ReactNode }) {
+  return <section className="rounded-2xl border border-line bg-white p-4">{title ? <div className="mb-2 flex items-center gap-2"><h2 className="text-[14px] font-bold text-ink">{title}</h2><div className="ml-auto">{right}</div></div> : null}{children}</section>
+}
+
+function Readiness({ r }: { r: ReturnType<typeof readiness> }) {
+  const total = STATE_ORDER.reduce((a, k) => a + r.byState[k], 0) || 1
+  const cell = (n: string | number, l: string, red = false) => <div className="min-w-[96px]"><div className="text-[24px] font-bold leading-none" style={{ color: red ? RED : NAVY }}>{n}</div><div className="mt-1 text-[11.5px] font-semibold uppercase tracking-wide" style={{ color: SLATE }}>{l}</div></div>
+  const h = (m: number) => Math.round(m / 6) / 10
+  return (
+    <section className="rounded-2xl border border-line bg-white p-4">
+      <div className="flex flex-wrap gap-6">
+        {cell(r.checkIns, 'Check-ins today')}
+        {cell(`${r.ready} of ${r.checkIns}`, 'Ready')}
+        {cell(r.atRisk, 'At risk', r.atRisk > 0)}
+        {cell(r.unassigned, 'Unassigned cleans')}
+        {cell(r.capacity ? `${h(r.kpiBooked)} / ${h(r.capacity)} h` : `${h(r.kpiBooked)} h`, r.capacity ? 'KPI hours booked / on shift' : 'KPI hours booked')}
+      </div>
+      <div className="mt-3 flex h-2.5 overflow-hidden rounded-full" style={{ background: '#F4F5F7' }} aria-hidden>
+        {STATE_ORDER.map(k => r.byState[k] ? <div key={k} style={{ width: `${100 * r.byState[k] / total}%`, background: k === 'toClean' ? '#C9CEDB' : STATE[k].bg === '#FFFFFF' ? '#C9CEDB' : k === 'atRisk' ? RED : STATE[k].bg }} /> : null)}
+      </div>
+      <div className="mt-1.5 flex flex-wrap gap-3 text-[11.5px]" style={{ color: SLATE }}>
+        {STATE_ORDER.map(k => <span key={k}>{STATE[k].label} {r.byState[k]}</span>)}
+      </div>
+    </section>
+  )
+}
+
+const T0 = 8 * 60
+function Dispatch({ tasks, stays, nowMin, people, showNow }: { tasks: V3Task[]; stays: Record<string, V3Stay>; nowMin: number; people: string[]; showNow: boolean }) {
+  const cleans = tasks.filter(t => isClean(t.kind))
+  const tray = cleans.filter(t => !t.assignees.length && !t.done)
+  const names = Array.from(new Set([...people, ...cleans.flatMap(t => t.assignees)])).sort()
+  const rows = names.map(p => ({ p, blocks: layDay(cleans.filter(t => t.assignees.includes(p)), stays, nowMin) })).filter(x => x.blocks.length || people.includes(x.p))
+  // The axis runs to the latest planned end (at least 7 PM) so no clean runs off the right edge.
+  const T1 = Math.max(19 * 60, Math.ceil((Math.max(0, ...rows.flatMap(r => r.blocks.map(b => b.end))) + 30) / 60) * 60)
+  const pos = (min: number) => `${Math.max(0, Math.min(100, 100 * (min - T0) / (T1 - T0)))}%`
+  const hours = Array.from({ length: (T1 - T0) / 60 + 1 }, (_, i) => T0 + i * 60)
+  return (
+    <Box title="People and hours" right={<span className="hidden sm:inline text-[12px]" style={{ color: SLATE }}>Each clean starts when its unit is free · striped = waiting for checkout</span>}>
+      {tray.length ? <div className="mb-3 rounded-xl p-2.5" style={{ background: '#FBF7F4' }}>
+        <div className="mb-1.5 text-[12px] font-bold" style={{ color: NAVY }}>Not assigned · {tray.length}</div>
+        <div className="flex flex-wrap gap-1.5">{tray.map(t => { const s = t.listingId ? stays[t.listingId] : undefined; return <span key={t.id} className="rounded-lg border bg-white px-2 py-1 text-[12px]" style={{ borderColor: '#D5D8E0' }}><b className="text-ink">{t.unit}</b> <span style={{ color: SLATE }}>· {arrivalWord(s)}</span></span> })}</div>
+      </div> : null}
+      <div className="overflow-x-auto"><div className="min-w-[760px]">
+      <div className="relative ml-[132px] h-5 text-[10.5px]" style={{ color: SLATE }}>{hours.map(h => <span key={h} className="absolute -translate-x-1/2" style={{ left: pos(h) }}>{clock(h).replace(' ', '')}</span>)}</div>
+      {rows.length ? <ul className="flex flex-col">{rows.map(({ p, blocks }) => {
+        const kpi = blocks.reduce((a, b) => a + (b.end - b.start), 0)
+        return (
+          <li key={p} className="flex items-center gap-2 border-t border-line py-1.5">
+            <div className="w-[124px] shrink-0"><div className="truncate text-[12.5px] font-bold text-ink">{p}</div><div className="text-[11px]" style={{ color: SLATE }}>{Math.round(kpi / 6) / 10} KPI h · {blocks.length} clean{blocks.length === 1 ? '' : 's'}</div></div>
+            <div className="relative h-11 flex-1 rounded-md" style={{ background: '#F7F8FA' }}>
+              {showNow ? <div className="absolute inset-y-0 w-px" style={{ left: pos(nowMin), background: RED }} aria-hidden /> : null}
+              {blocks.map(b => {
+                const s = b.task.listingId ? stays[b.task.listingId] : undefined
+                return <div key={b.task.id}>
+                  {b.waitFrom != null ? <div className="absolute inset-y-1 rounded" title="Waiting for checkout" style={{ left: pos(b.waitFrom), width: `calc(${pos(b.start)} - ${pos(b.waitFrom)})`, background: 'repeating-linear-gradient(135deg,#E7E9EF 0 4px,#F7F8FA 4px 8px)' }} /> : null}
+                  <div className="absolute inset-y-1 overflow-hidden rounded px-1.5 py-0.5 text-[11px] leading-[1.25]" title={`${b.task.unit} · ${clock(b.start)}–${clock(b.end)} · ${arrivalWord(s)}`}
+                    style={{ left: pos(b.start), width: `calc(${pos(b.end)} - ${pos(b.start)})`, background: b.task.done ? '#DDE2F0' : b.task.started ? SAND : NAVY, color: b.task.done || b.task.started ? NAVY : '#FFFFFF', outline: b.late ? `2px solid ${RED}` : undefined }}>
+                    <div className="truncate font-bold">{b.task.unit}</div><div className="truncate opacity-80">{arrivalWord(s)}</div>
+                  </div>
+                </div>
+              })}
+            </div>
+          </li>)
+      })}</ul> : <p className="text-[12.5px] text-slate-600">No cleaners on shift or assigned for this day.</p>}
+      </div></div>
+    </Box>
+  )
+}
+
+function UnitTiles({ tasks, stays, nowMin }: { tasks: V3Task[]; stays: Record<string, V3Stay>; nowMin: number }) {
+  const [all, setAll] = useState(false)
+  const byUnit = groupUnits(tasks)
+  type U = { lid: string; unit: string; building: string; st: UnitState; s?: V3Stay }
+  const units: U[] = []
+  for (const [lid, ts] of Array.from(byUnit)) units.push({ lid, unit: ts[0].unit, building: ts[0].building, st: unitState(ts, stays[lid], nowMin), s: stays[lid] })
+  // Arrivals with no task still matter (a check-in on a unit nobody is cleaning): shown as No work, ready.
+  const shown = all ? units : units.filter(u => u.st !== 'noWork')
+  const byB = new Map<string, U[]>(); for (const u of shown) { const a = byB.get(u.building) || []; a.push(u); byB.set(u.building, a) }
+  const blds = Array.from(byB.entries()).sort((a, b) => a[0].localeCompare(b[0]))
+  return (
+    <Box title="Units by building" right={<label className="flex items-center gap-1.5 text-[12px]" style={{ color: SLATE }}><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} /> Show units with no work</label>}>
+      {blds.length ? <div className="flex flex-col gap-3">{blds.map(([b, us]) => (
+        <div key={b}>
+          <div className="mb-1 text-[12px] font-bold uppercase tracking-wide" style={{ color: SLATE }}>{b} · {us.length}</div>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-1.5">
+            {us.sort((x, y) => STATE_ORDER.indexOf(x.st) - STATE_ORDER.indexOf(y.st) || x.unit.localeCompare(y.unit)).map(u => (
+              <div key={u.lid} className="rounded-lg px-2 py-1.5" style={{ background: STATE[u.st].bg, color: STATE[u.st].fg, border: `1px solid ${STATE[u.st].border || 'transparent'}` }}>
+                <div className="truncate text-[12.5px] font-bold">{u.unit}</div>
+                <div className="truncate text-[11px] opacity-85">{STATE[u.st].label} · {u.s?.in ? `in ${clock(u.s.in)}` : u.s?.occupied ? 'guest in house' : 'no arrival'}</div>
+              </div>))}
+          </div>
+        </div>))}</div>
+        : <p className="text-[12.5px] text-slate-600">No unit has a clean or inspection on this day.</p>}
+    </Box>
+  )
+}
+
+// ---------------------------------------------------------------- DASHBOARD
+function Dashboard({ api }: { api: string }) {
+  const [d, setD] = useState<{ tiles: V3Tile[]; people: V3Person[]; source: { from: string | null; to: string | null; syncedAt: string | null; staffing: boolean } | null } | null | false>(null)
+  useEffect(() => { getJson('/api/ops-v3/kpi?market=' + api).then(j => setD(j && j.ok ? j : false)) }, [api])
+  if (d === false) return <Box><p className="text-[13px] text-slate-600">Could not read Eric&apos;s KPI feed.</p></Box>
+  if (!d) return <Box><p className="text-[13px] text-slate-400">Loading KPIs…</p></Box>
+  if (!d.source) return <Box><p className="text-[13px] text-slate-600">Eric&apos;s KPI scorecard has no housekeepers yet.</p></Box>
+  const f = (s: string | null) => (s ? new Date(s + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '?')
+  const v = (n: number | null, suf = '') => (n == null ? '—' : n + suf)
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-[12.5px]" style={{ color: SLATE }}>Eric&apos;s KPI scorecard · {f(d.source.from)} – {f(d.source.to)}{d.source.syncedAt ? ` · synced ${new Date(d.source.syncedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}{d.source.staffing ? '' : ' · staffing not read, everyone counted'}</p>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
+        {d.tiles.map(t => (
+          <section key={t.key} className="rounded-2xl border border-line bg-white p-4">
+            <div className="text-[11.5px] font-semibold uppercase tracking-wide" style={{ color: SLATE }}>{t.label}{t.ownerOnly ? ' · only you' : ''}</div>
+            <div className="mt-1 text-[28px] leading-none" style={{ color: NAVY, fontWeight: t.flag ? 800 : 600 }}>{t.value}</div>
+            {t.sub ? <div className="mt-1 text-[12px] text-slate-700">{t.sub}</div> : null}
+            <div className="mt-1.5 text-[11.5px]" style={{ color: SLATE }}>{t.goal}</div>
+          </section>))}
+      </div>
+      <Box title="Per cleaner">
+        <div className="overflow-x-auto">
+          <table className="w-full text-[12.5px]">
+            <thead><tr className="text-left" style={{ color: SLATE }}>{['Name', 'Cleans', 'Clocked h', 'KPI h', 'Labor vs KPI', 'Speed', 'Untimed', 'No task', 'Turns on time', 'Score'].map(h => <th key={h} className="py-1.5 pr-3 font-semibold">{h}</th>)}</tr></thead>
+            <tbody>{d.people.map(p => (
+              <tr key={p.name} className="border-t border-line" style={{ opacity: p.counted ? 1 : 0.55 }}>
+                <td className="py-1.5 pr-3 font-semibold text-ink">{p.name}{p.counted ? '' : <span className="ml-1 text-[11px] font-normal" style={{ color: SLATE }}>not counted</span>}</td>
+                <td className="pr-3">{p.cleans}</td><td className="pr-3">{v(p.clockedH)}</td><td className="pr-3">{v(p.kpiH)}</td>
+                <td className="pr-3" style={{ color: NAVY, fontWeight: p.laborPct != null && p.laborPct > 105 ? 800 : 400 }}>{v(p.laborPct, '%')}</td>
+                <td className="pr-3" style={{ color: NAVY, fontWeight: p.speed != null && p.speed >= 1.1 ? 800 : 400 }}>{p.speed == null ? '—' : p.speed.toFixed(2)}</td>
+                <td className="pr-3">{v(p.untimedPct, '%')}</td><td className="pr-3">{v(p.noTaskPct, '%')}</td><td className="pr-3">{p.turns}</td><td className="pr-3">{v(p.score)}</td>
+              </tr>))}</tbody>
+          </table>
+        </div>
+      </Box>
+    </div>
+  )
+}
