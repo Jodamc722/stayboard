@@ -43,12 +43,14 @@ export default function OwnerCalendarPreview() {
   const [cal, setCal] = useState<Cal | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const [ownersCanSee, setOwnersCanSee] = useState(false)
+  const [ask, setAsk] = useState(false)
 
   const loadList = useCallback(async () => {
     setErr('')
     try {
       const j = await get('/api/owner-portal/calendar')
-      setPortals(j.portals || [])
+      setPortals(j.portals || []); setOwnersCanSee(!!j.ownersCanSee)
       const want = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('code') || '' : ''
       setCode(c => c || want || (j.portals || []).find((p: Portal) => !p.archived && p.units.some(u => u.listingId))?.code || '')
     } catch (e: any) { setErr(e.message); setPortals([]) }
@@ -76,8 +78,13 @@ export default function OwnerCalendarPreview() {
         <header className="flex flex-wrap items-center gap-2 mb-3">
           <div className="mr-auto">
             <h1 className="font-serif text-[30px] leading-none text-ink">Owner calendars</h1>
-            <p className="text-[13px] text-muted mt-1.5 flex items-center gap-1.5"><Lock size={12} /> Preview for you only. Owners can’t see this yet.</p>
+            <p className="text-[13px] text-muted mt-1.5 flex items-center gap-1.5"><Lock size={12} /> {ownersCanSee ? 'Live owners see their own calendar on their Overview tab.' : 'Preview for you only. Owners can’t see this yet.'}</p>
           </div>
+          {/* THE SWITCH: off until Jon turns it on; asks once before it shows to owners */}
+          {ask ? <span className="inline-flex items-center gap-2 rounded-lg border border-line bg-white px-3 py-1.5 text-[12.5px] text-ink">{ownersCanSee ? 'Hide calendars from owners?' : 'Show each live owner their calendar?'}
+            <button className="font-semibold underline" onClick={async () => { setAsk(false); try { const r = await fetch('/api/owner-portal/calendar', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ownersCanSee: !ownersCanSee }) }); const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || j.message || 'Could not change it.'); setOwnersCanSee(!!j.ownersCanSee) } catch (e: any) { setErr(e.message) } }}>Yes</button>
+            <button className="text-muted underline" onClick={() => setAsk(false)}>Cancel</button></span>
+            : <button onClick={() => setAsk(true)} className={btn}>{ownersCanSee ? 'Shown to owners · Hide' : 'Hidden from owners · Show'}</button>}
           <a href="/owner-onboarding" className={btn}>All onboardings</a>
           <button onClick={() => { setPortals(null); loadList() }} aria-label="Reload" title="Reload" className={btn + ' px-2'}><RefreshCw size={14} /></button>
         </header>
