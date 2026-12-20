@@ -20,13 +20,13 @@ const card = 'rounded-2xl border border-slate-300/70 bg-white p-5'
 /* ── COLOUR THAT CARRIES MEANING (Jon 12-17: "kind of hard to see… make it easier for me to see what's going on").
    One colour per lane, used the same way everywhere on these pages: the pipeline tiles, the lane headers, the status
    pill, the owner's at-a-glance panel. Red = past the live date, navy = our move, amber = the owner's move, green =
-   live, grey = completed. Steps: green done, amber in progress, grey to do. Theme tokens only (app/globals.css). ── */
+   live, deep green = complete and onboarded. Steps: green done, amber in progress, grey to do. Theme tokens only (app/globals.css). ── */
 const LANE_TONE: Record<Lane, { dot: string; text: string; soft: string; edge: string; blurb: string }> = {
   late: { dot: 'bg-rose-600', text: 'text-rose-700', soft: 'bg-rose-50', edge: 'border-rose-300', blurb: 'Past the planned live date' },
   us: { dot: 'bg-brand-600', text: 'text-brand-700', soft: 'bg-brand-50', edge: 'border-brand-300', blurb: 'Our move next' },
   owner: { dot: 'bg-amber-500', text: 'text-amber-800', soft: 'bg-amber-50', edge: 'border-amber-300', blurb: 'The owner has something to do' },
   live: { dot: 'bg-emerald-600', text: 'text-emerald-700', soft: 'bg-emerald-50', edge: 'border-emerald-300', blurb: 'Taking guests, loose ends left' },
-  done: { dot: 'bg-slate-500', text: 'text-slate-700', soft: 'bg-slate-100', edge: 'border-slate-300', blurb: 'Finished' },
+  done: { dot: 'bg-emerald-800', text: 'text-emerald-800', soft: 'bg-emerald-100', edge: 'border-emerald-500', blurb: 'Live and fully set up; the owner portal stays open' },
 }
 const STEP_TONE = { done: 'bg-emerald-600', doing: 'bg-amber-400', todo: 'bg-slate-300' }
 const STEP_WORD = { done: 'Done', doing: 'In progress', todo: 'To do' }
@@ -801,11 +801,13 @@ export function OwnerOnboardingDesk() {
   const laneBy = new Map(reads.map(x => [x.row.code, laneOf(x)]))
   const counts: Record<'open' | Lane, number> = { open: 0, late: 0, us: 0, owner: 0, live: 0, done: 0 }
   for (const x of reads) { const k = laneBy.get(x.row.code); if (!k) continue; counts[k]++; if (k !== 'done') counts.open++ }
-  const inView = (x: Read) => { const k = laneBy.get(x.row.code); return chip === 'open' ? !!k && k !== 'done' : k === chip }
-  // ALWAYS BY LIVE DATE (Jon 12-14), inside each lane; Completed is its own filter, never in the default Open view.
+  // COMPLETE OWNERS STAY ON THE LIST (Jon 12-20: "They should stay on the on boarding list, but they should be marked as
+  // complete"): the default view shows every lane, with Complete · onboarded last; the Open count stays in-progress only.
+  const inView = (x: Read) => { const k = laneBy.get(x.row.code); return chip === 'open' ? !!k : k === chip }
+  // ALWAYS BY LIVE DATE (Jon 12-14), inside each lane; the Complete lane reads newest launch first.
   // Archived rows show only with the Archived box ticked, after the rest.
   const laneRank = (x: Read) => { const k = laneBy.get(x.row.code); return k ? LANE_ORDER.indexOf(k) : 99 }
-  const shown = [...reads.filter(x => inView(x) || (showArch && x.status.key === 'archived'))].sort((a, b) => laneRank(a) - laneRank(b) || byLive(a, b, chip === 'done'))
+  const shown = [...reads.filter(x => inView(x) || (showArch && x.status.key === 'archived'))].sort((a, b) => laneRank(a) - laneRank(b) || byLive(a, b, laneBy.get(a.row.code) === 'done'))
   const TILES: ('open' | Lane)[] = ['open', 'late', 'us', 'owner', 'live', 'done']
   const hovX = hov ? shown.find(x => x.row.code === hov.code) : undefined
   const peekX = peek ? shown.find(x => x.row.code === peek) : undefined
@@ -900,9 +902,9 @@ export function OwnerOnboardingDesk() {
             <button key={k} type="button" role="tab" aria-selected={on} onClick={() => setChip(k)}
               className={'relative overflow-hidden rounded-xl border bg-white px-3.5 pt-3 pb-2.5 text-left transition ' + (on ? 'border-ink ring-1 ring-ink shadow-soft' : 'border-slate-300/70 hover:border-ink/40')}>
               <i className={'absolute inset-x-0 top-0 h-1 ' + (t ? t.dot : 'bg-ink')} />
-              <span className={'block text-[28px] leading-none font-semibold tabular-nums ' + (t && counts[k] && k === 'late' ? t.text : 'text-ink')}>{counts[k]}</span>
-              <span className="block mt-1.5 text-[13px] font-semibold text-ink">{k === 'open' ? 'All open' : LANE_TITLES[k]}</span>
-              <span className="block text-[11.5px] text-muted leading-snug">{k === 'open' ? 'Every onboarding in progress' : t!.blurb}</span>
+              <span className={'block text-[28px] leading-none font-semibold tabular-nums ' + (t && counts[k] && k === 'late' ? t.text : 'text-ink')}>{k === 'open' ? counts.open + counts.done : counts[k]}</span>
+              <span className="block mt-1.5 text-[13px] font-semibold text-ink">{k === 'open' ? 'All onboardings' : LANE_TITLES[k]}</span>
+              <span className="block text-[11.5px] text-muted leading-snug">{k === 'open' ? counts.open + ' in progress, ' + counts.done + ' complete' : t!.blurb}</span>
             </button>) })}
         </div>
       ) : null}
@@ -910,12 +912,12 @@ export function OwnerOnboardingDesk() {
       {sum ? <div className="mb-4 flex gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3"><span className="mt-0.5 shrink-0 text-[11px] font-bold uppercase tracking-wider text-brand-700">Today</span><p className="text-[13.5px] text-ink leading-relaxed">{sum.text}</p></div> : null}
       <section className="rounded-2xl border border-slate-300/70 bg-white">
         <div className="flex flex-wrap items-center gap-2 p-4 border-b border-slate-200">
-          <h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mr-auto">{chip === 'open' ? 'Open onboardings' : LANE_TITLES[chip]} <span className="text-muted font-normal text-[15px] tabular-nums">{shown.length}</span></h2>
+          <h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mr-auto">{chip === 'open' ? 'Onboardings' : LANE_TITLES[chip]} <span className="text-muted font-normal text-[15px] tabular-nums">{shown.length}</span></h2>
           <span className="hidden lg:inline-flex items-center gap-3 text-[11.5px] text-muted mr-2" aria-hidden><span className="inline-flex items-center gap-1"><i className={'block h-2 w-3 rounded-[2px] ' + STEP_TONE.done} />Done</span><span className="inline-flex items-center gap-1"><i className={'block h-2 w-3 rounded-[2px] ' + STEP_TONE.doing} />In progress</span><span className="inline-flex items-center gap-1"><i className={'block h-2 w-3 rounded-[2px] ' + STEP_TONE.todo} />To do</span></span>
           <label className="inline-flex items-center gap-1.5 text-[12.5px] text-muted" title="Show archived links at the end of the list"><input type="checkbox" checked={showArch} onChange={e => setShowArch(e.target.checked)} /> Archived</label>
           <label className="flex items-center gap-2 rounded-xl border border-slate-300 px-3 py-2 w-full sm:w-64"><Search size={14} className="text-muted" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Find an owner or property" className="w-full min-w-0 text-[13px] bg-transparent outline-none" /></label>
         </div>
-        {!links ? <p className="py-10 text-center text-muted"><Loader2 size={15} className="inline animate-spin" /></p> : !shown.length ? <p className="p-5 text-[13px] text-muted">{inScope.length ? (chip === 'us' ? 'Nothing needs us right now.' : chip === 'late' ? 'Nobody is past their live date.' : chip === 'owner' ? 'Nobody is waiting on an owner.' : chip === 'done' ? 'No completed onboardings yet.' : chip === 'open' ? 'Every onboarding is complete.' : 'No owners here.') : 'No owner links yet. Make the first with “New owner”.'}</p> : (
+        {!links ? <p className="py-10 text-center text-muted"><Loader2 size={15} className="inline animate-spin" /></p> : !shown.length ? <p className="p-5 text-[13px] text-muted">{inScope.length ? (chip === 'us' ? 'Nothing needs us right now.' : chip === 'late' ? 'Nobody is past their live date.' : chip === 'owner' ? 'Nobody is waiting on an owner.' : chip === 'done' ? 'No completed onboardings yet.' : chip === 'open' ? 'No onboardings to show.' : 'No owners here.') : 'No owner links yet. Make the first with “New owner”.'}</p> : (
           <>
           {/* ON A PHONE (2026-12-16): one card per owner instead of a table that scrolls sideways. */}
           <ul className="md:hidden">{shown.map((x, i) => { const l = x.row as unknown as OOIndexRow; const head = headAt(i); const ln = laneBy.get(l.code) || null; return (
@@ -1138,7 +1140,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
         </div>
       </header>
       {msg ? <p className="oo-noprint text-[12.5px] text-muted -mt-3 mb-3">{msg}</p> : null}
-      <AtAGlance rec={rec} onStep={setStep} onComplete={() => patch({ completed: !rec.completedAt }, rec.completedAt ? 'Back on the open list.' : 'Marked complete: it now shows under Completed.')} />
+      <AtAGlance rec={rec} onStep={setStep} onComplete={() => patch({ completed: !rec.completedAt }, rec.completedAt ? 'Reopened: back in progress on the list.' : 'Marked complete: it stays on the list as Complete · onboarded, and the owner portal stays open.')} />
       <OwnerInfo rec={rec} onRec={setRec} />
       {/* PAPERWORK ONLY (Jon, 2026-12-09: "Have a way to bypass all the emails, all we need is ACH and w9") */}
       <div className="oo-noprint mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-white px-3 py-2 text-[12.5px]">
@@ -1381,7 +1383,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
           </section>
 
           {/* MARK COMPLETE (Jon 12-17): live and active, off the open list even if an item like the agreement file is still missing. */}
-          <button type="button" onClick={() => patch({ completed: !rec.completedAt }, rec.completedAt ? 'Back on the open list.' : 'Marked complete: it now shows under Completed.')} className="oo-noprint inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-brand-700 hover:text-ink mr-4">{rec.completedAt ? 'Reopen this onboarding' : 'Mark complete'}</button>
+          <button type="button" onClick={() => patch({ completed: !rec.completedAt }, rec.completedAt ? 'Reopened: back in progress on the list.' : 'Marked complete: it stays on the list as Complete · onboarded, and the owner portal stays open.')} className="oo-noprint inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-brand-700 hover:text-ink mr-4">{rec.completedAt ? 'Reopen this onboarding' : 'Mark complete'}</button>
           <button type="button" onClick={() => patch({ archived: !rec.archived }, rec.archived ? 'Restored.' : 'Archived: the owner link no longer opens.')} className="oo-noprint inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-muted hover:text-ink"><Archive size={13} /> {rec.archived ? 'Restore this link' : 'Archive this link'}</button>
           {canDelete ? (delAsk ? <div className="oo-noprint rounded-xl border border-red-200 bg-red-50 p-3 text-[12.5px] text-ink"><p><b>Delete this onboarding for good?</b> The owner’s answers, the W-9 and ACH details, the agreement, the order list and the linen quote are removed, and the owner’s link stops working. This cannot be undone.</p><div className="flex items-center gap-3 mt-2"><button type="button" disabled={busy === 'del'} onClick={remove} className="rounded-lg bg-red-700 text-white px-3 py-1.5 font-semibold disabled:opacity-50">{busy === 'del' ? 'Deleting…' : 'Yes, delete it'}</button><button type="button" onClick={() => setDelAsk(false)} className="underline text-muted">Keep it</button></div></div>
             : <button type="button" onClick={() => setDelAsk(true)} className="oo-noprint inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-red-700">Delete this onboarding</button>) : null}

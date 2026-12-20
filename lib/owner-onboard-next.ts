@@ -125,16 +125,26 @@ export function statusOf(r: NextRow, today: string, next?: Next): Status {
  *  leaves it and shows only under "Completed". */
 export type Chip = 'open' | 'us' | 'owner' | 'live' | 'done'
 export type Read = { row: NextRow; status: Status; next: Next; progress: ReturnType<typeof progressOf> }
+/** COMPLETE AND ONBOARDED (Jon 12-20: "at the units live and everything is done they should be complete and on
+ *  boarded"; they stay on the list, never archived, and the owner portal stays open). Finished when the team marked it
+ *  complete, or when the home is live, all eight steps are ticked, the agreement is on file and no W-9 or bank details
+ *  are owed. Leftovers that are not onboarding steps (a walkthrough flag, a second owner who has not signed in to the
+ *  portal yet) do not hold a live, fully set up owner open. */
+export const COMPLETE_LABEL = 'Complete · onboarded'
+function finished(r: NextRow, status: Status, next: Next): boolean {
+  if (status.key === 'archived') return false
+  if (r.completed) return true
+  return status.key === 'live' && next.text === 'Done' && progressOf(r.steps).done === STEP_KEYS.length && r.agreement !== false
+}
 export function readRow(r: NextRow, today: string, now: number): Read {
   const next = nextStep(r, now)
-  return { row: r, status: statusOf(r, today, next), next, progress: progressOf(r.steps) }
+  const status = statusOf(r, today, next)
+  if (finished(r, status, next)) return { row: r, status: { key: 'live', label: COMPLETE_LABEL }, next: { text: 'Done', who: 'none' }, progress: progressOf(r.steps) }
+  return { row: r, status, next, progress: progressOf(r.steps) }
 }
-/** FINISHED (Jon 12-14 "if the onboarding process is complete, it should be removed from the initial open page"):
- *  the home is live, the next step reads Done (stage Live or every step ticked) and nothing is pending. */
+/** FINISHED: see finished() above. A complete owner sits in the Completed lane, which the list shows last. */
 export function isComplete(x: Read): boolean {
-  // Marked complete by the team (Jon 12-17): live and active, the leftovers are not a reason to keep it open.
-  if (x.row.completed && x.status.key !== 'archived') return true
-  return x.status.key === 'live' && x.next.text === 'Done' && pendingOf(x.row, 0).open.length === 0
+  return x.status.key !== 'archived' && (x.status.label === COMPLETE_LABEL || finished(x.row, x.status, x.next))
 }
 /** Which chip a row sits under (exactly one of us / owner / live / done; Open = us + owner + live). */
 export function chipOf(x: Read): Exclude<Chip, 'open'> | null {
@@ -173,7 +183,7 @@ export type OOSumFacts = {
   soon?: { name: string; live: string }[]
 }
 export function summaryFacts(xs: Read[], now: number): OOSumFacts {
-  const act = xs.filter(x => x.status.key !== 'archived')
+  const act = xs.filter(x => x.status.key !== 'archived' && !isComplete(x))
   const late = act.filter(x => x.status.key === 'late').sort((a, b) => (b.status.daysLate || 0) - (a.status.daysLate || 0))
   const paper = act.filter(x => x.row.remind && x.row.remind.kind === 'paperwork')
   const soonest = paper.map(x => x.row.remind!.dueAt).sort()[0] || ''
@@ -280,7 +290,7 @@ export type Brief = {
 const BRIEF_TITLES: Record<BriefGroupKey, string> = { late: 'Past the live date', soon: 'Going live in the next 30 days', us: 'In progress, with us', owner: 'Waiting on the owner', live: 'Live' }
 /** Groups (each owner in one), newest-first activity over the last `days`, and counts for the model. Pure. */
 export function briefOf(xs: Read[], today: string, now: number, days = 7): Brief {
-  const act = xs.filter(x => x.status.key !== 'archived')
+  const act = xs.filter(x => x.status.key !== 'archived' && !isComplete(x))
   const homeOf = (r: NextRow) => [r.property, r.unitLabel].filter(Boolean).join(' · ') + ((r.units || 0) > 1 ? ' (' + r.units + ' units)' : '')
   const liveOf = (x: Read) => x.row.liveSince ? 'live since ' + shortDate(x.row.liveSince) : x.row.liveDate ? shortDate(x.row.liveDate) : 'no date'
   const toRow = (x: Read): BriefRow => ({ code: x.row.code, name: x.row.ownerName || '—', home: homeOf(x.row), live: liveOf(x), next: x.next.text, who: x.next.who })
@@ -349,7 +359,7 @@ export function plainBrief(f: OOSumFacts): string {
 /** The lanes of the Open view, most urgent first. Past the live date is pulled out of "Needs us" so it leads. */
 export type Lane = 'late' | 'us' | 'owner' | 'live' | 'done'
 export const LANE_ORDER: Lane[] = ['late', 'us', 'owner', 'live', 'done']
-export const LANE_TITLES: Record<Lane, string> = { late: 'Past the live date', us: 'Needs us', owner: 'Waiting on the owner', live: 'Live, finishing up', done: 'Completed' }
+export const LANE_TITLES: Record<Lane, string> = { late: 'Past the live date', us: 'Needs us', owner: 'Waiting on the owner', live: 'Live, finishing up', done: 'Complete · onboarded' }
 export function laneOf(x: Read): Lane | null {
   const k = chipOf(x)
   if (!k) return null
@@ -363,6 +373,15 @@ export function stepStates(steps?: string): { key: string; label: string; state:
   return STEP_KEYS.map((k, i) => ({ key: k, label: STEP_LABELS[i], state: s[i] === 'd' ? 'done' : s[i] === 'g' ? 'doing' : 'todo' }))
 }
 
+/** The unit walkthrough: needed once supplies are in, then sent, then done. Never "needed" once the onboarding is
+ *  finished (every step ticked, or marked complete): a live, set-up home is not waiting on a walkthrough (Jon 12-20). */
+export function walkOf(rec: any, marks: number): 'needed' | 'sent' | 'done' | '' {
+  if (rec?.walk?.doneAt) return 'done'
+  if (rec?.walk?.sentAt) return 'sent'
+  const steps: any[] = Array.isArray(rec?.steps) ? rec.steps : []
+  if (rec?.completedAt || (steps.length > 0 && steps.every(x => x?.status === 'done'))) return ''
+  return rec?.submittedAt || rec?.stock || marks ? 'needed' : ''
+}
 /** A full record read as a list row, so the owner's page says the same status and next step as the list.
  *  Mirrors lib/owner-onboard-server indexRow + lib/owner-onboard-list listWithNext (without liveSince, which needs
  *  Guesty). `rs` is remindState(rec) from lib/owner-onboard-remind, passed in to keep this file pure. */
@@ -378,7 +397,7 @@ export function rowOfRecord(rec: any, rs: { on: boolean; why: string; plans: { k
     steps: st, liveDate: rec?.deal?.liveDate || '', archived: !!rec?.archived,
     ...(rec?.completedAt ? { completed: String(rec.completedAt).slice(0, 10) } : {}),
     agreement: !!rec?.agreement,
-    walk: rec?.walk?.doneAt ? 'done' : rec?.walk?.sentAt ? 'sent' : rec?.submittedAt || rec?.stock || marks ? 'needed' : '',
+    walk: walkOf(rec, marks),
     callAt: rec?.call?.at || '', track: rec?.track || undefined,
     remind: plan ? { kind: plan.kind, n: plan.n, dueAt: new Date(plan.dueAt).toISOString(), due: plan.due } : null,
     remindOff: rs && !rs.on ? rs.why : '',
