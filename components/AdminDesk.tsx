@@ -183,6 +183,7 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
 // each one is lost bookings today; the ones that were booking there come first. Then the per-channel
 // picture (where "not connected" is the standing gap, in plain text), then the rest of the work, and
 // only then the twelve counts. The order used to be: counts, one long list, channels.
+// Since 2026-12-19 (Jon): the counts board is first again, and every list below it is a closed bar.
 function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading, loading, blockedState, onTile, onChannels, channelCheckedAt, onExemptFee, expedia, fees, onLearn }: {
   work: WorkItem[]; rows: AdminRow[]; counts: Record<TileKey, number>; strip: ReturnType<typeof channelCounts>; offline: AdminRow[]
   projects: any[]; projectsLoading: boolean; loading: boolean; blockedState: 'ok' | 'loading' | 'error'; onTile: (k: TileKey) => void; onChannels: () => void; channelCheckedAt: string | null; onExemptFee?: (id: string, on?: boolean) => Promise<void>; expedia?: XStudy | null; fees?: FStudy | null; onLearn?: (body: { key: string; verdict?: Verdict | null; note?: string; fixed?: boolean }) => Promise<boolean>
@@ -254,12 +255,38 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
   const goTo = (go: { section?: string; tile?: TileKey }) => {
     if (go.tile) { onTile(go.tile); return }
     const h = Array.from(document.querySelectorAll('h2')).find(el => (el.textContent || '').trim().toLowerCase().startsWith(String(go.section).toLowerCase()))
-    if (h) h.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    if (!h) return
+    // A closed section opens first, so the line lands on its list and not on a shut bar.
+    const shut = h.querySelector('button[aria-expanded="false"]') as HTMLButtonElement | null
+    if (shut) shut.click()
+    h.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
   return (
-    <div className="space-y-5">
+    <div className="space-y-2">
+      {/* THE BOARD ON TOP (Jon, 2026-12-19: "that board should be at the very top of the desk and all
+          the other noise should basically disappear unless you click a tab"). Every section under it
+          is a closed bar with its count; tap one to open it.
+          THE NUMBERS — each one is the filter its click applies on the Listings tab. Colour only where
+          a person has to act (stopped selling, replies, low reviews); the rest are plain counts. */}
+      <LeanSection title="All counts" right={<span className="text-[11px] text-muted">click one to see those listings</span>}>
+        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-6 gap-1.5">
+          {TILES.map(t => {
+            const n = counts[t.key]
+            const pending = loading || (t.key === 'blocked' && blockedState !== 'ok')
+            const tone = n === 0 ? 'text-muted/60' : (t.key === 'notForSale' || t.key === 'noCleaningFee') ? 'text-rose-700' : (t.key === 'replyOwed' || t.key === 'lowReviews') ? 'text-amber-800' : 'text-ink'
+            return (
+              <button key={t.key} onClick={() => onTile(t.key)} title={t.hint + (t.key === 'blocked' && blockedState !== 'ok' ? (blockedState === 'error' ? ' — the calendar could not be read' : ' — reading the calendar…') : '') + ' — click to see these listings'}
+                className="text-left rounded-xl border border-line bg-white px-2.5 py-2 min-w-0 hover:border-ink/30 transition">
+                <span className={'block text-[20px] leading-none font-bold tabular-nums ' + (pending ? 'text-muted/60' : tone)}>{pending ? '…' : n}</span>
+                <span className="block mt-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted truncate">{TILE_LABEL[t.key] || t.label}</span>
+              </button>
+            )
+          })}
+        </div>
+      </LeanSection>
+
       {!loading && top.length > 0 && (
-        <LeanSection title="Top issues" n={top.length} tone="rose" right={<span className="text-[11px] text-muted">most costly first · click one to open it</span>}>
+        <LeanSection fold="closed" title="Top issues" n={top.length} tone="rose" right={<span className="text-[11px] text-muted">most costly first · click one to open it</span>}>
           <LeanList>
             {top.map((t, i) => (
               <LeanRow key={'top:' + t.key} tint={t.tone}
@@ -274,7 +301,7 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
           urgent"). First on the desk, and only there when a listing has none: every booking made while
           the fee is empty loses it. Eve names the same listings in the leadership room. */}
       {!loading && (noFee.length > 0 || feeExcused.length > 0) && (
-        <LeanSection title="No cleaning fee" n={noFee.length} tone={noFee.length ? 'rose' : undefined} right={<span className="text-[11px] text-muted">guests are charged nothing for the clean</span>}>
+        <LeanSection fold="closed" title="No cleaning fee" n={noFee.length} tone={noFee.length ? 'rose' : undefined} right={<span className="text-[11px] text-muted">guests are charged nothing for the clean</span>}>
           {noFee.length > 0 && <LeanList>
             {noFee.map(({ w, r }) => (
               <LeanRow key={'fee:' + w.listingId} tint="rose"
@@ -299,7 +326,7 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
       )}
 
       {/* STOPPED SELLING */}
-      <LeanSection title="Stopped selling" n={loading ? undefined : counts.notForSale} tone={stopped.length ? 'rose' : undefined}
+      <LeanSection fold="closed" title="Stopped selling" n={loading ? undefined : counts.notForSale} tone={stopped.length ? 'rose' : undefined}
         right={stopped.length ? <span className="text-[11px] text-muted">{stopped.length !== counts.notForSale ? stopped.length + ' channel connections on ' + counts.notForSale + ' listings · ' : ''}most bookings lost first</span> : undefined}>
         {loading ? <LeanEmpty>Reading the portfolio…</LeanEmpty> : stopped.length === 0 ? <LeanEmpty>Nothing that was selling has stopped.</LeanEmpty> : (
           <LeanList>
@@ -326,7 +353,7 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
           drawn when there is one. The same list goes to the leadership room and into the morning
           email (lib/fee-watch). */}
       {fees && fees.flags.length > 0 && (
-        <LeanSection title="Booking audit" n={fees.groups.length}
+        <LeanSection fold="closed" title="Booking audit" n={fees.groups.length}
           right={<span className="text-[11px] text-muted">{headline2(fees)} · {fees.looked.toLocaleString()} bookings made {shortDay(fees.from)} to {shortDay(fees.to)}</span>}>
           {/* ONE LIST, BIGGEST FIRST (Jon, 2026-12-03: "needs to be easier to read … actionable steps …
               organized by importance or impact"): each line says where and what is wrong, what it costs,
@@ -394,7 +421,7 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
           watch found a promotion on this week's bookings or a building well above its typical week.
           The same lines go to the leadership room (lib/expedia-watch). */}
       {expedia && expLines.length > 0 && (
-        <LeanSection title="Expedia promotions" n={expLines.length}
+        <LeanSection fold="closed" title="Expedia promotions" n={expLines.length}
           right={<span className="text-[11px] text-muted">{expedia.week} bookings made {shortDay(expedia.from)} to {shortDay(expedia.to)} · a typical week is {expedia.typical}</span>}>
           <LeanList>
             {expLines.map(b => (
@@ -411,7 +438,7 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
       )}
 
       {/* BY CHANNEL — "not connected" is the standing gap: counted here, in plain text. */}
-      <LeanSection title="By channel" right={<button onClick={onChannels} className="text-[11.5px] font-semibold text-muted hover:text-ink">Open Channels →</button>}>
+      <LeanSection fold="closed" title="By channel" right={<button onClick={onChannels} className="text-[11.5px] font-semibold text-muted hover:text-ink">Open Channels →</button>}>
         <LeanList>
           {strip.map(c => (
             <LeanRow key={c.key} name={c.label} meta={<>{c.live + c.stale} live{c.stale ? ` (${c.stale} quiet)` : ''} of {c.live + c.stale + c.delisted + c.suspended + c.failed + c.disconnected + c.missing + c.unknown} active listings</>}
@@ -432,7 +459,7 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
       </LeanSection>
 
       {/* DO NOW — everything that is not a channel */}
-      <LeanSection title="Do now" n={loading ? undefined : nSev('high')} tone={nSev('high') ? 'rose' : undefined}
+      <LeanSection fold="closed" title="Do now" n={loading ? undefined : nSev('high')} tone={nSev('high') ? 'rose' : undefined}
         right={<span className="text-[11px] text-muted">{[nSev('medium') ? nSev('medium') + ' this week' : '', nSev('low') ? nSev('low') + ' when you can' : '', 'worst first'].filter(Boolean).join(' · ')}</span>}>
         {loading ? <LeanEmpty>Reading the portfolio…</LeanEmpty> : rest.length === 0 ? <LeanEmpty>Nothing else needs an administrator right now.</LeanEmpty> : (
           <LeanList>
@@ -455,29 +482,9 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
         )}
       </LeanSection>
 
-      {/* THE NUMBERS — each one is the filter its click applies on the Listings tab. Colour only where
-          a person has to act (stopped selling, replies, low reviews); the rest are plain counts. */}
-      <LeanSection title="All counts" right={<span className="text-[11px] text-muted">click one to see those listings</span>}>
-        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-6 gap-1.5">
-          {TILES.map(t => {
-            const n = counts[t.key]
-            const pending = loading || (t.key === 'blocked' && blockedState !== 'ok')
-            const tone = n === 0 ? 'text-muted/60' : (t.key === 'notForSale' || t.key === 'noCleaningFee') ? 'text-rose-700' : (t.key === 'replyOwed' || t.key === 'lowReviews') ? 'text-amber-800' : 'text-ink'
-            return (
-              <button key={t.key} onClick={() => onTile(t.key)} title={t.hint + (t.key === 'blocked' && blockedState !== 'ok' ? (blockedState === 'error' ? ' — the calendar could not be read' : ' — reading the calendar…') : '') + ' — click to see these listings'}
-                className="text-left rounded-xl border border-line bg-white px-2.5 py-2 min-w-0 hover:border-ink/30 transition">
-                <span className={'block text-[20px] leading-none font-bold tabular-nums ' + (pending ? 'text-muted/60' : tone)}>{pending ? '…' : n}</span>
-                <span className="block mt-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted truncate">{TILE_LABEL[t.key] || t.label}</span>
-              </button>
-            )
-          })}
-        </div>
-      </LeanSection>
 
-      {/* BELOW THE COUNTS (Jon, 2026-12-19: "should be all closed out unless you click on a tab it opens
-          up"): each section here is one bar with its count, and opens only when tapped. */}
       {/* ADMIN PROJECTS */}
-      <LeanSection title="Admin projects" n={projects.length} fold="closed" right={<Link href="/projects" className="text-[11.5px] font-semibold text-muted hover:text-ink">All projects →</Link>}>
+      <LeanSection fold="closed" title="Admin projects" n={projects.length} right={<Link href="/projects" className="text-[11.5px] font-semibold text-muted hover:text-ink">All projects →</Link>}>
         {projectsLoading && !projects.length ? <LeanEmpty>Reading projects…</LeanEmpty> : projects.length === 0 ? <LeanEmpty>No open onboarding, offboarding or rollout project.</LeanEmpty> : (
           <LeanList>
             {projects.slice(0, 12).map((p: any) => (
@@ -495,7 +502,7 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
       </LeanSection>
 
       {/* OFFLINE IN GUESTY */}
-      <LeanSection title="Offline in Guesty" n={offline.length} fold="closed" right={<span className="hidden sm:inline text-[11px] text-muted">not active in Guesty — off every channel</span>}>
+      <LeanSection fold="closed" title="Offline in Guesty" n={offline.length} right={<span className="text-[11px] text-muted">not active in Guesty — off every channel</span>}>
         {offline.length === 0 ? <LeanEmpty>Every listing in Guesty is active.</LeanEmpty> : (
           <LeanList>
             {offline.slice(0, 40).map(r => {
