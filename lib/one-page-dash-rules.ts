@@ -59,6 +59,14 @@ const pct = (a: number, b: number) => (b ? Math.round((100 * a) / b) : null)
 export const PM_NAME = /\b(pm|preventive|preventative|filter|coil)\b/i
 export const DEEP_NAME = /\bdeep\b/i
 
+/** "3 still open, all assigned" · "3 still open, 1 with nobody" · "all 5 done" · "No departures". */
+export function assignSub(dep: Pick<DashTask, 'done' | 'assignees'>[]): string {
+  if (!dep.length) return 'No departures in range'
+  const open = dep.filter(t => !t.done), nobody = open.filter(t => !t.assignees.length).length
+  if (!open.length) return `All ${dep.length} done`
+  return `${open.length} still open, ${nobody ? nobody + ' with nobody' : 'all assigned'}`
+}
+
 /**
  * Tiles and team table. `arrivals` = "listingId|YYYY-MM-DD" → check-in minutes (ET) for a stay starting that day.
  * A turn is a departure clean on a day its unit has an arrival; it is ready when it finished before check-in.
@@ -82,7 +90,9 @@ export function dashRoll(tasks: DashTask[], arrivals: Record<string, number>, kp
     { key: 'cleans', label: 'Cleans done', tab: 'schedule', value: `${done.length} / ${dep.length}` },
     { key: 'ready', label: 'Turns ready by check-in', tab: 'today', value: turns.length ? pct(ready.length, turns.length) + '%' : '—', sub: turns.length ? `${ready.length} of ${turns.length}` : 'No same-day turns' },
     { key: 'insp', label: 'Inspections done', tab: 'inspections', value: `${insp.filter(t => t.done).length} / ${insp.length}` },
-    { key: 'assign', label: 'Departures to assign', tab: 'schedule', value: String(dep.filter(t => !t.done && !t.assignees.length).length), sub: `${dep.length} departure${dep.length === 1 ? '' : 's'} in range`, alert: turns.some(t => !t.done && !t.assignees.length) },
+    // SAYS WHAT IS LEFT (today audit, Jon 2026-12-19: "how does this make any sense"): "0 to assign · 5 in range" beside
+    // "2 / 5 cleans done" read as a contradiction. The 3 not done were assigned; the line now says so.
+    { key: 'assign', label: 'Departures to assign', tab: 'schedule', value: String(dep.filter(t => !t.done && !t.assignees.length).length), sub: assignSub(dep), alert: turns.some(t => !t.done && !t.assignees.length) },
   ]
   const by = new Map<string, { cleans: number; a: number; k: number; n: number; within: number; inspections: number; other: number }>()
   const row = (n: string) => { const k = first(n); if (!by.has(k)) by.set(k, { cleans: 0, a: 0, k: 0, n: 0, within: 0, inspections: 0, other: 0 }); return by.get(k)! }

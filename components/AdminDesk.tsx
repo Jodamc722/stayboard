@@ -221,9 +221,11 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
 // or 3 days … listing optimizations, guidebook reviews, answering reviews … all part of the admin
 // desk"). The desk is ONE to-do list, ranked by lib/admin-desk-shared deskTasks (Airbnb first, then
 // Booking.com / Vrbo / Expedia, then the small channels; money beside Airbnb; then setup, reviews,
-// listings, guidebooks). The three cards on top are his three priorities and filter the list. Each
-// task can be snoozed 1, 2 or 3 days. The booking audit stays below it (it is where a line is taught),
-// and the standing counts, projects and offline listings sit under one button.
+// listings, guidebooks). Each task can be snoozed 1, 2 or 3 days. Since 2026-12-19 (Jon: "all the other
+// noise should basically disappear unless you click"): the counts board is first, the To-do list under
+// it, and the booking audit, admin projects and offline listings are closed bars.
+/** The counts that are also To-do groups open that group on the Desk; the rest open their listings on the Listings tab. */
+const TILE_GROUP: Partial<Record<TileKey, TaskGroup>> = { offAirbnb: 'channels', notForSale: 'channels', topGap: 'setup', newSetup: 'setup', noCleaningFee: 'money', replyOwed: 'reviews' }
 const SCORE_WORD = (t: DeskTask) => t.urgent ? 'Urgent' : t.score >= 40 ? 'Next' : 'Later'
 const SCORE_TONE = (t: DeskTask): Tone => t.urgent ? 'roseSolid' : t.score >= 40 ? 'amber' : 'slate'
 function DeskTab({ today, rows, counts, offline, projects, projectsLoading, loading, blockedState, onTile, onExemptFee, fees, onLearn, tasks, snooze, onSnooze, canEdit, group, setGroup }: {
@@ -231,14 +233,10 @@ function DeskTab({ today, rows, counts, offline, projects, projectsLoading, load
   projects: any[]; projectsLoading: boolean; loading: boolean; blockedState: 'ok' | 'loading' | 'error'; onTile: (k: TileKey) => void; onExemptFee?: (id: string, on?: boolean) => Promise<void>; fees?: FStudy | null; onLearn?: (body: { key: string; verdict?: Verdict | null; note?: string; fixed?: boolean }) => Promise<boolean>
   tasks: DeskTask[]; snooze: SnoozeMap; onSnooze: (key: string, days: number) => Promise<void>; canEdit: boolean; group: TaskGroup | 'all'; setGroup: (g: TaskGroup | 'all') => void
 }) {
-  const [more, setMore] = useState(false)
   const [all, setAll] = useState(false)
   const [showSnoozed, setShowSnoozed] = useState(false)
   const [busy, setBusy] = useState('')
   const [exempting, setExempting] = useState('')
-  const offAir = useMemo(() => offAirbnbRows(rows), [rows])
-  const topGaps = useMemo(() => topBuildingGaps(rows), [rows])
-  const fresh = useMemo(() => newBuildings(rows, today), [rows, today])
   const awake = useMemo(() => tasks.filter(t => !isSnoozed(snooze, t.key, today)), [tasks, snooze, today])
   const asleep = useMemo(() => tasks.filter(t => isSnoozed(snooze, t.key, today)), [tasks, snooze, today])
   const byGroup = useMemo(() => { const n: Record<string, number> = {}; for (const t of awake) n[t.group] = (n[t.group] || 0) + 1; return n }, [awake])
@@ -250,18 +248,25 @@ function DeskTab({ today, rows, counts, offline, projects, projectsLoading, load
   const pick = (g: TaskGroup | 'all') => { setGroup(g); setAll(false); const el = document.getElementById('desk-todo'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
   return (
     <div className="space-y-5">
-      {/* THE THREE PRIORITIES (Jon, 2026-12-18). Each card filters the list below to its kind of work. */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-        <PriorityCard n={1} label="Off Airbnb" value={loading ? null : offAir.length} tone={offAir.length ? 'rose' : 'ok'}
-          sub={offAir.length ? (offAir.reduce((a, r) => a + r.channels.airbnb2.bookings90d, 0) || 'no') + ' Airbnb bookings in the last 90 days on these' : 'every active listing is selling on Airbnb'}
-          onClick={() => pick('channels')} />
-        <PriorityCard n={2} label="Top buildings missing a channel" value={loading ? null : topGaps.reduce((a, b) => a + b.gaps.length, 0)} tone={topGaps.length ? 'amber' : 'ok'}
-          sub={topGaps.length ? topGaps.length + ' High-income building' + (topGaps.length === 1 ? '' : 's') + ' not on every OTA' : 'every High-income unit is on Airbnb, Booking.com, Vrbo and Expedia'}
-          onClick={() => pick('setup')} />
-        <PriorityCard n={3} label="New buildings to finish" value={loading ? null : fresh.reduce((a, b) => a + b.units.length - b.ready, 0)} tone={fresh.length ? 'amber' : 'ok'}
-          sub={fresh.length ? 'units in ' + fresh.length + ' building' + (fresh.length === 1 ? '' : 's') + ' added in the last ' + RULES.newListingDays + ' days, not ready yet' : 'every unit added in the last ' + RULES.newListingDays + ' days is set up'}
-          onClick={() => pick('setup')} />
-      </div>
+      {/* THE NUMBERS — each one is the filter its click applies on the Listings tab. Colour only where
+          a person has to act (stopped selling, replies, low reviews); the rest are plain counts. */}
+      <LeanSection title="All counts" right={<span className="text-[11px] text-muted">click one to open its work</span>}>
+        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-6 gap-1.5">
+          {TILES.map(t => {
+            const n = counts[t.key]
+            const pending = loading || (t.key === 'blocked' && blockedState !== 'ok')
+            const tone = n === 0 ? 'text-muted/60' : (t.key === 'notForSale' || t.key === 'noCleaningFee') ? 'text-rose-700' : (t.key === 'replyOwed' || t.key === 'lowReviews') ? 'text-amber-800' : 'text-ink'
+            return (
+              <button key={t.key} onClick={() => TILE_GROUP[t.key] ? pick(TILE_GROUP[t.key]!) : onTile(t.key)} title={t.hint + (t.key === 'blocked' && blockedState !== 'ok' ? (blockedState === 'error' ? ' — the calendar could not be read' : ' — reading the calendar…') : '') + ' — click to see these listings'}
+                className="text-left rounded-xl border border-line bg-white px-2.5 py-2 min-w-0 hover:border-ink/30 transition">
+                <span className={'block text-[20px] leading-none font-bold tabular-nums ' + (pending ? 'text-muted/60' : tone)}>{pending ? '…' : n}</span>
+                <span className="block mt-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted truncate">{TILE_LABEL[t.key] || t.label}</span>
+              </button>
+            )
+          })}
+        </div>
+      </LeanSection>
+
 
       {/* THE TO-DO LIST — one ranked list, every kind of work, snoozable. */}
       <div id="desk-todo">
@@ -330,7 +335,7 @@ function DeskTab({ today, rows, counts, offline, projects, projectsLoading, load
           drawn when there is one. The same list goes to the leadership room and into the morning
           email (lib/fee-watch). */}
       {fees && fees.flags.length > 0 && (
-        <LeanSection title="Booking audit" n={fees.groups.length}
+        <LeanSection title="Booking audit" n={fees.groups.length} fold="closed"
           right={<span className="text-[11px] text-muted">{headline2(fees)} · {fees.looked.toLocaleString()} bookings made {shortDay(fees.from)} to {shortDay(fees.to)}</span>}>
           {/* ONE LIST, BIGGEST FIRST (Jon, 2026-12-03: "needs to be easier to read … actionable steps …
               organized by importance or impact"): each line says where and what is wrong, what it costs,
@@ -395,34 +400,8 @@ function DeskTab({ today, rows, counts, offline, projects, projectsLoading, load
 
       </div>
 
-      {/* EVERYTHING ELSE: the standing counts, projects and offline listings, under one button. */}
-      <button onClick={() => setMore(m => !m)} className="w-full rounded-2xl border border-line bg-white px-4 py-2.5 text-left text-[13px] font-semibold text-ink hover:border-ink/30 flex items-center gap-2">
-        {more ? 'Hide' : 'Show'} everything else
-        <span className="text-[12px] font-medium text-muted">all counts · admin projects · offline in Guesty</span>
-        <span className="ml-auto text-muted">{more ? '▲' : '▼'}</span>
-      </button>
-      {more && <>
-      {/* THE NUMBERS — each one is the filter its click applies on the Listings tab. Colour only where
-          a person has to act (stopped selling, replies, low reviews); the rest are plain counts. */}
-      <LeanSection title="All counts" right={<span className="text-[11px] text-muted">click one to see those listings</span>}>
-        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-6 gap-1.5">
-          {TILES.map(t => {
-            const n = counts[t.key]
-            const pending = loading || (t.key === 'blocked' && blockedState !== 'ok')
-            const tone = n === 0 ? 'text-muted/60' : (t.key === 'notForSale' || t.key === 'noCleaningFee') ? 'text-rose-700' : (t.key === 'replyOwed' || t.key === 'lowReviews') ? 'text-amber-800' : 'text-ink'
-            return (
-              <button key={t.key} onClick={() => onTile(t.key)} title={t.hint + (t.key === 'blocked' && blockedState !== 'ok' ? (blockedState === 'error' ? ' — the calendar could not be read' : ' — reading the calendar…') : '') + ' — click to see these listings'}
-                className="text-left rounded-xl border border-line bg-white px-2.5 py-2 min-w-0 hover:border-ink/30 transition">
-                <span className={'block text-[20px] leading-none font-bold tabular-nums ' + (pending ? 'text-muted/60' : tone)}>{pending ? '…' : n}</span>
-                <span className="block mt-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted truncate">{TILE_LABEL[t.key] || t.label}</span>
-              </button>
-            )
-          })}
-        </div>
-      </LeanSection>
-
       {/* ADMIN PROJECTS */}
-      <LeanSection title="Admin projects" n={projects.length} right={<Link href="/projects" className="text-[11.5px] font-semibold text-muted hover:text-ink">All projects →</Link>}>
+      <LeanSection title="Admin projects" n={projects.length} fold="closed" right={<Link href="/projects" className="text-[11.5px] font-semibold text-muted hover:text-ink">All projects →</Link>}>
         {projectsLoading && !projects.length ? <LeanEmpty>Reading projects…</LeanEmpty> : projects.length === 0 ? <LeanEmpty>No open onboarding, offboarding or rollout project.</LeanEmpty> : (
           <LeanList>
             {projects.slice(0, 12).map((p: any) => (
@@ -440,7 +419,7 @@ function DeskTab({ today, rows, counts, offline, projects, projectsLoading, load
       </LeanSection>
 
       {/* OFFLINE IN GUESTY */}
-      <LeanSection title="Offline in Guesty" n={offline.length} right={<span className="text-[11px] text-muted">not active in Guesty — off every channel</span>}>
+      <LeanSection title="Offline in Guesty" n={offline.length} fold="closed" right={<span className="text-[11px] text-muted">not active in Guesty — off every channel</span>}>
         {offline.length === 0 ? <LeanEmpty>Every listing in Guesty is active.</LeanEmpty> : (
           <LeanList>
             {offline.slice(0, 40).map(r => {
@@ -455,7 +434,6 @@ function DeskTab({ today, rows, counts, offline, projects, projectsLoading, load
           </LeanList>
         )}
       </LeanSection>
-      </>}
     </div>
   )
 }
@@ -571,20 +549,6 @@ function Spark({ pts, days }: { pts: (number | null)[]; days: string[] }) {
   )
 }
 
-/** One of the three priorities at the head of the desk: its number, what it counts, one line of why. */
-function PriorityCard({ n, label, value, sub, tone, onClick }: { n: number; label: string; value: number | null; sub: string; tone: 'rose' | 'amber' | 'ok'; onClick: () => void }) {
-  const ring = value == null ? 'border-line' : tone === 'rose' ? 'border-rose-300 bg-rose-50/50' : tone === 'amber' ? 'border-amber-300 bg-amber-50/40' : 'border-emerald-200 bg-emerald-50/30'
-  const num = value == null ? 'text-muted/60' : tone === 'rose' ? 'text-rose-700' : tone === 'amber' ? 'text-amber-800' : 'text-emerald-700'
-  return (
-    <button onClick={onClick} className={'text-left rounded-2xl border bg-white px-3.5 py-3 hover:border-ink/40 transition ' + ring}>
-      <span className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-muted">
-        <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-ink text-white text-[10px]">{n}</span>{label}
-      </span>
-      <span className={'block mt-1.5 text-[28px] leading-none font-bold tabular-nums ' + num}>{value == null ? '…' : value}</span>
-      <span className="block mt-1 text-[11.5px] text-muted">{sub}</span>
-    </button>
-  )
-}
 
 // ── LISTINGS ────────────────────────────────────────────────────────────────────────────────────
 function ListingsTab({ rows, today, tile, setTile, counts, channels, loading }: {

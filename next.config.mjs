@@ -4,8 +4,26 @@
 import { checkTabs } from './scripts/check-tabs.mjs'
 checkTabs()
 
+// FITS VERCEL'S STANDARD BUILD MACHINE (2026-12-19). Jon moved builds from the 60 GB machine to the
+// standard 4-core 8 GB one to save money, and the build died there. Measured in an 8 GB limit: Node's
+// default heap on that machine (~2 GB) is too small to compile, and the type-check + lint step at the
+// end of `next build` is what pushes memory to the 8 GB ceiling. So on Vercel only, the build skips its
+// own type-check and lint (vercel.json raises the heap to 4 GB). Nothing ships unchecked: the
+// "Type-check and build" job in .github/workflows/audit.yml runs tsc and a full `next build` on every
+// pull request and every push to main, and a local `next build` still checks everything.
+const onVercel = process.env.VERCEL === '1'
+
 const nextConfig = {
   reactStrictMode: true,
+  typescript: { ignoreBuildErrors: onVercel },
+  eslint: { ignoreDuringBuilds: onVercel },
+  // THE FIX AGENT READS THE CODE (2026-12-19, lib/fix/code.ts): the source ships with the /api/fix function
+  // only, so the agent can find how a wrong number is computed without a GitHub token. Read only.
+  experimental: {
+    outputFileTracingIncludes: {
+      '/api/fix': ['./app/**/*.{ts,tsx}', './lib/**/*.{ts,tsx,mjs}', './components/**/*.tsx', './supabase/migrations/*.sql', './middleware.ts'],
+    },
+  },
   images: {
     // Security scan 1 (2026-12-09): no page imports next/image, so the optimizer only served as an open
     // proxy for any *.supabase.co file, and it carries the image-optimizer RCE advisories. Off.

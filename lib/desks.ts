@@ -278,6 +278,7 @@ export const DESKS: Desk[] = [
       { to: '/system-health', label: 'Health', hint: 'Is everything working: syncs, feeds and the daily self-audit', jump: true },
       { to: '/links', label: 'Share links', hint: 'Every share link and passcode in one list', jump: true },
       { to: '/vault', label: 'Vault', hint: 'Credentials and paperwork, revealed after unlock', jump: true },
+      { to: '/fixes', label: 'Fixes', hint: 'Wrong numbers reported with the Fix button: what the agent found, and data or code fixes waiting for an admin to approve', jump: true },
       { to: '/api-keys', label: 'API keys', hint: 'Your personal read-only keys for the API', jump: true },
     ],
     also: ['/integrations', '/settings/labor', '/stay-window'],

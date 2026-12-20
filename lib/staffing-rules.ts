@@ -8,7 +8,7 @@
 // not salaried, not a shared login. Staffing-agency people (atlantic, opal…) DO count: agency is kept as a field only.
 // Pure: names are matched by the `same` function the caller passes (lib/person-name in the app), so tests run in node.
 
-export type StAssign = { name: string; market: string; kind: string; date: string }
+export type StAssign = { name: string; market: string; kind: string; date: string; id?: number | null }
 export type StCard = { name: string; date: string | null; hours: number | null; role?: string | null }
 export type StShift = { name: string; startAt: string | null; endAt: string | null; open?: boolean }
 export type StStaff = { name: string; role?: string | null; agency?: string | null; active?: boolean | null }
@@ -34,6 +34,10 @@ const etDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Ame
 
 export function deriveStaffing(o: {
   today: string; assignments: StAssign[]; cards: StCard[]; shifts: StShift[]; staff: StStaff[]; employees: StEmployee[]; salaried: string[]
+  /** app_settings kpi_staff_include / kpi_staff_exclude: names or Breezeway person ids. Win over every rule. */
+  include?: (string | number)[]; exclude?: (string | number)[]
+  /** Full names of people never on the housekeeping KPI (the market heads, matched by email to Homebase). */
+  managers?: string[]
   same: (a: string, b: string) => boolean
 }): StaffingRow[] {
   // One person = one key. Homebase names first (payroll spelling), Breezeway names joined to them when they match.
@@ -46,8 +50,10 @@ export function deriveStaffing(o: {
   for (const e of o.employees) keyOf(e.name)
   for (const c of o.cards) keyOf(c.name)
   const markets = new Map<string, Record<string, number>>(), deps = new Map<string, number>()
+  const ids = new Map<string, Set<number>>()
   for (const a of o.assignments) {
     const k = keyOf(a.name); if (!k) continue
+    if (a.id != null && Number.isFinite(Number(a.id))) { const set = ids.get(k) || new Set<number>(); set.add(Number(a.id)); ids.set(k, set) }
     if (a.market) { const m = markets.get(k) || {}; m[a.market] = (m[a.market] || 0) + 1; markets.set(k, m) }
     if (a.kind === 'departures') deps.set(k, (deps.get(k) || 0) + 1)
   }
@@ -80,14 +86,19 @@ export function deriveStaffing(o: {
     const total = Object.values(m).reduce((a, b) => a + b, 0)
     // Supervisors, maintenance and office people who pick up the odd clean are not on the housekeeping KPI: a role that
     // isn't housekeeping, or departures under a fifth of their Breezeway work when the role is unknown.
-    const hkRole = /housekeep|cleaner|limpieza|hk\b/i.test(role)
+    // Jon 12-19 03:27Z: a housekeeping supervisor who cleans counts (no 1/5 threshold). Ops managers never do.
+    const hkRole = /housekeep|cleaner|limpieza|hk\b|supervis/i.test(role)
     const notHk = role && !hkRole ? true : !role && total > 0 && dc / total < 0.2
-    const why = shared ? 'shared login' : salaried ? 'not on hourly KPI' : !dc ? 'no departure cleans in 30 days' : notHk ? (role ? `role: ${role}` : 'mostly other work') : gone ? 'no longer working' : 'holds departure cleans'
+    // Full names only (Vic): a first name alone could drop a cleaner who shares it.
+    const manager = (o.managers || []).some(m => { const n = String(m || '').trim(); return /\s/.test(n) && (n === k || o.same(n, k)) })
+    const listed = (list?: (string | number)[]) => (list || []).some(v => typeof v === 'number' || /^\d+$/.test(String(v)) ? !!ids.get(k)?.has(Number(v)) : (String(v).trim() === k || o.same(String(v).trim(), k)))
+    const why = listed(o.exclude) ? 'excluded by override' : listed(o.include) ? 'included by override'
+      : shared ? 'shared login' : manager ? 'not on housekeeping KPI' : salaried ? 'not on hourly KPI' : !dc ? 'no departure cleans in 30 days' : notHk ? (role ? `role: ${role}` : 'mostly other work') : gone ? 'no longer working' : 'holds departure cleans'
     const p = planned.get(k) || {}
     const ph = Object.values(p)
     return {
       name: k, homeMarket, markets: m, role, agency: st?.agency ? String(st.agency) : null,
-      kpiApplies: why === 'holds departure cleans', why, departureCleans: dc,
+      kpiApplies: why === 'holds departure cleans' || why === 'included by override', why, departureCleans: dc,
       start: day(em?.hiredOn) || first.get(k) || null, end: gone ? lastDay : null, active: !gone,
       plannedHours: p, plannedPerDay: ph.length ? Math.round(10 * ph.reduce((a, b) => a + b, 0) / ph.length) / 10 : null,
     }

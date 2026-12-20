@@ -675,7 +675,7 @@ export function deskTasks(rows: AdminRow[], today: string, x: TaskExtras = {}): 
   for (const b of newBuildings(rows, today)) {
     const left = b.stepsAll - b.stepsDone
     push({ key: 'new:' + b.building, group: 'setup', label: b.newBuilding ? 'New building' : 'New units', building: b.building, score: WEIGHTS.newBuilding + 2 * left,
-      title: 'Finish setting up ' + b.building, sub: b.ready + ' of ' + plural(b.units.length, 'unit') + ' ready · ' + left + ' steps left · since ' + b.since,
+      title: 'Finish setting up ' + b.building, sub: b.ready + ' of ' + plural(b.units.length, 'unit') + ' ready · ' + plural(left, 'step') + ' left · since ' + niceDay(b.since),
       verb: 'Open', href: b.slug ? '/buildings/' + b.slug : '/admin?tab=listings&show=newSetup',
       lines: b.units.filter(u => u.missing.length).map(u => ({ text: u.row.name, note: 'needs ' + u.missing.map(m => m.label.replace(/^On /, '')).join(' · '), href: '/listings/' + encodeURIComponent(u.row.id) })) })
   }

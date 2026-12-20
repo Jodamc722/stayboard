@@ -311,13 +311,73 @@ export async function refreshResponseStats(opts: { sinceHours?: number; limit?: 
       .gte('last_message_at', since)
       .order('last_message_at', { ascending: false }).order('id', { ascending: true })
       .range(a, Math.min(b, limit - 1)), Math.ceil(limit / 1000))
-    const list = (convPage.rows as ConvRow[]).slice(0, limit)
+    // THE MESSAGES MOVE, NOT ALWAYS THE CONVERSATION ROW (today audit, Jon 2026-12-19: "it needs to be exact").
+    // guesty_conversations.last_message_at lagged the messages on 121 of the 332 threads active in the last
+    // 72 hours, so a thread we had answered stayed "waiting" and a new guest message was missed until the row
+    // caught up. Every thread with a message in the window is recomputed, whatever its conversation row says.
+    const listed = new Set((convPage.rows as any[]).map(c => String(c.id)))
+    const moved = await movedConversationIds(db, Date.parse(since)).catch(() => [] as string[])
+    const extra = moved.filter(id => !listed.has(id))
+    const more = extra.length ? await convRowsById(db, extra) : []
+    const list = (convPage.rows as ConvRow[]).concat(more).slice(0, limit + more.length)
     if (!list.length) return convPage.truncated ? { conversations: 0, written: 0, error: 'could not read conversations' } : { conversations: 0, written: 0 }
     const r = await storeStats(db, list)
     return { conversations: list.length, written: r.written, skipped: r.skipped || undefined, slaColumns: r.slaColumns, error: r.error }
   } catch (e: any) {
     return { conversations: 0, written: 0, error: String(e?.message || e) }
   }
+}
+
+/** Conversations with any message since `sinceMs`, newest first, each once. Read from the messages themselves. */
+async function movedConversationIds(db: any, sinceMs: number): Promise<string[]> {
+  const page = await pageRows<{ conversation_id: string; sent_at: string; id: string }>((a, b) => db.from('guesty_messages')
+    .select('id,conversation_id,sent_at').gte('sent_at', new Date(sinceMs).toISOString())
+    .order('sent_at', { ascending: false }).order('id', { ascending: true }).range(a, b), 10)
+  const seen = new Set<string>(), out: string[] = []
+  for (const m of page.rows) { const id = String(m.conversation_id || ''); if (id && !seen.has(id)) { seen.add(id); out.push(id) } }
+  return out
+}
+async function convRowsById(db: any, ids: string[]): Promise<ConvRow[]> {
+  const out: ConvRow[] = []
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data } = await db.from('guesty_conversations').select('id,reservation_id,listing_id,channel').in('id', ids.slice(i, i + 200))
+    for (const c of ((data as any[]) || [])) out.push(c as ConvRow)
+  }
+  return out
+}
+
+/**
+ * BRING THE WAITING SET UP TO THE MINUTE before a screen counts it (today audit, 2026-12-19). The stored
+ * stats are rewritten by the guest-comms sync, so between runs a thread we just answered still reads
+ * "waiting" and a guest who just wrote does not. This finds every thread whose newest message (inside the
+ * waiting horizon) is newer than its stored stats, and recomputes just those — usually a handful.
+ * Best effort: a failed read leaves the stored stats as they were.
+ */
+export async function freshenResponseStats(db: any = supabaseAdmin(), now: number = Date.now()): Promise<{ checked: number; recomputed: number }> {
+  const page = await pageRows<{ conversation_id: string; sent_at: string; synced_at: string | null; id: string }>((a, b) => db.from('guesty_messages')
+    .select('id,conversation_id,sent_at,synced_at').gte('sent_at', new Date(now - AWAITING_HORIZON_H * 3600_000).toISOString())
+    .order('sent_at', { ascending: false }).order('id', { ascending: true }).range(a, b), 10)
+  // When our copy last changed: a message can land in our table minutes after it was sent.
+  const newest: Record<string, number> = {}
+  for (const m of page.rows) {
+    const id = String(m.conversation_id || '')
+    const t = Math.max(Date.parse(String(m.sent_at)) || 0, Date.parse(String(m.synced_at || '')) || 0)
+    if (id && t > 0 && !(newest[id] >= t)) newest[id] = t
+  }
+  const ids = Object.keys(newest)
+  if (!ids.length) return { checked: 0, recomputed: 0 }
+  const computed: Record<string, number> = {}
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await db.from('conversation_response').select('conversation_id,computed_at').in('conversation_id', ids.slice(i, i + 200))
+    if (error) return { checked: ids.length, recomputed: 0 }
+    for (const r of ((data as any[]) || [])) computed[String(r.conversation_id)] = Date.parse(String(r.computed_at || ''))
+  }
+  // Stats written before the newest message landed (or never written) are stale.
+  const stale = ids.filter(id => !(computed[id] >= newest[id]))
+  if (!stale.length) return { checked: ids.length, recomputed: 0 }
+  const rows = await convRowsById(db, stale)
+  const r = await storeStats(db, rows)
+  return { checked: ids.length, recomputed: r.written }
 }
 
 /**
