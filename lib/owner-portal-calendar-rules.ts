@@ -87,3 +87,31 @@ export function buildRows(units: PortalUnit[], stays: OwnerStay[], blocks: Owner
     return { label: u.label, listingId: u.listingId, nights, booked: count('booked'), owner: count('owner'), held: count('maintenance') + count('blocked'), open: count('open') }
   })
 }
+
+// ── THE OWNER'S OVERVIEW (Jon, 2026-12-20: "keep that portal active … a more complete place for owners"; "Don't put the
+// Owner statements at all"). After go-live the portal opens on an overview: the work coming up at their units and who to
+// call; the calendar only once it is switched on for owners. No statements, payouts or money of any kind.
+
+/** The unit is live: the Live step is done, or the team marked the onboarding complete. */
+export const isLiveOwner = (r: { steps?: { key: string; status: string }[]; completedAt?: string }) =>
+  !!r.completedAt || (r.steps || []).some(s => s.key === 'live' && s.status === 'done')
+
+/** What a Breezeway job is called on an owner's page. Task names are the team's own words (guest complaints, Spanish
+ *  notes, "12 days late"), so they never reach the owner: only one of these plain labels does. Housekeeping turnovers
+ *  and the arrival inspection before each guest are routine and left out (null). */
+export function workLabel(department: unknown, name: unknown): string | null {
+  const d = String(department || '').toLowerCase(), n = String(name || '').toLowerCase()
+  if (d === 'housekeeping') return /deep/.test(n) ? 'Deep clean' : null
+  if (/llegada|arrival|pre-arrival|check-?in/.test(n)) return null
+  if (/deep clean/.test(n)) return 'Deep clean'
+  if (/pest|fumig/.test(n)) return 'Pest control'
+  if (/\ba\/?c\b|hvac|coil|air filter|ac filter/.test(n)) return 'A/C service'
+  if (/batter/.test(n)) return 'Lock and smoke detector batteries'
+  if (/\bpm\b|preventive|preventative/.test(n)) return 'Preventive maintenance'
+  if (d === 'inspection') return 'Unit inspection'
+  if (d === 'maintenance') return 'Maintenance visit'
+  return null
+}
+
+/** Only jobs still to happen show as upcoming. */
+export const isOpenJob = (status: unknown) => /^(created|scheduled|assigned|in_progress|started|paused)$/i.test(String(status || ''))

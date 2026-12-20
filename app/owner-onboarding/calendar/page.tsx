@@ -43,12 +43,15 @@ export default function OwnerCalendarPreview() {
   const [cal, setCal] = useState<Cal | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const [ownersCanSee, setOwnersCanSee] = useState(false)
+  const [ask, setAsk] = useState<'' | 'overviewOn' | 'ownersCanSee'>('')
+  const [overviewOn, setOverviewOn] = useState(false)
 
   const loadList = useCallback(async () => {
     setErr('')
     try {
       const j = await get('/api/owner-portal/calendar')
-      setPortals(j.portals || [])
+      setPortals(j.portals || []); setOwnersCanSee(!!j.ownersCanSee); setOverviewOn(!!j.overviewOn)
       const want = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('code') || '' : ''
       setCode(c => c || want || (j.portals || []).find((p: Portal) => !p.archived && p.units.some(u => u.listingId))?.code || '')
     } catch (e: any) { setErr(e.message); setPortals([]) }
@@ -76,8 +79,17 @@ export default function OwnerCalendarPreview() {
         <header className="flex flex-wrap items-center gap-2 mb-3">
           <div className="mr-auto">
             <h1 className="font-serif text-[30px] leading-none text-ink">Owner calendars</h1>
-            <p className="text-[13px] text-muted mt-1.5 flex items-center gap-1.5"><Lock size={12} /> Preview for you only. Owners can’t see this yet.</p>
+            <p className="text-[13px] text-muted mt-1.5 flex items-center gap-1.5"><Lock size={12} /> {overviewOn && ownersCanSee ? 'Live owners see their own calendar on their Overview tab.' : overviewOn ? 'Live owners see their Overview tab, without the calendar.' : 'Preview for you only. Owners can’t see the Overview tab or the calendar yet.'}</p>
           </div>
+          {/* THE SWITCHES (Jon, 2026-12-20: "Keep it off but built"): the owners' Overview tab and its calendar, both off
+              until Jon turns them on; each asks once before it changes */}
+          {ask ? <span className="inline-flex items-center gap-2 rounded-lg border border-line bg-white px-3 py-1.5 text-[12.5px] text-ink">{ask === 'overviewOn' ? (overviewOn ? 'Hide the Overview tab from owners?' : 'Show live owners their Overview tab?') : (ownersCanSee ? 'Hide calendars from owners?' : 'Show each live owner their calendar?')}
+            <button className="font-semibold underline" onClick={async () => { const k = ask; setAsk(''); try { const r = await fetch('/api/owner-portal/calendar', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [k]: k === 'overviewOn' ? !overviewOn : !ownersCanSee }) }); const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || j.message || 'Could not change it.'); setOwnersCanSee(!!j.ownersCanSee); setOverviewOn(!!j.overviewOn) } catch (e: any) { setErr(e.message) } }}>Yes</button>
+            <button className="text-muted underline" onClick={() => setAsk('')}>Cancel</button></span>
+            : <>
+              <button onClick={() => setAsk('overviewOn')} className={btn}>{overviewOn ? 'Overview shown to owners · Hide' : 'Overview hidden from owners · Show'}</button>
+              <button onClick={() => setAsk('ownersCanSee')} className={btn}>{ownersCanSee ? 'Calendar shown to owners · Hide' : 'Calendar hidden from owners · Show'}</button>
+            </>}
           <a href="/owner-onboarding" className={btn}>All onboardings</a>
           <button onClick={() => { setPortals(null); loadList() }} aria-label="Reload" title="Reload" className={btn + ' px-2'}><RefreshCw size={14} /></button>
         </header>

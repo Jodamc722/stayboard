@@ -5,6 +5,7 @@ import { AddressInput } from './AddressInput'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Minus, Plus, Lock, Phone, Mail, ChevronRight, ChevronLeft } from 'lucide-react'
 import { NeedPicture } from '@/components/NeedIcons'
+import { OwnerOverview, fetchOverview } from '@/components/OwnerOverview'
 import { greetingName } from '@/lib/onboard-intake-review'
 import { OO_BEDS, OO_APPLIANCES, OO_APPLIANCE_LABEL, OO_STEPS, OO_TAX_CLASS, DEFAULT_HOME, gmOf, routingOk, bareUnit, unitWord, unitName, type OOHome, type OOItem, type OOMark, orderTierLabel } from '@/lib/owner-onboard'
 
@@ -49,7 +50,7 @@ function PayoutPreview({ pay, rec }: { pay: Any; rec: Any }) {
   )
 }
 
-type Tab = 'welcome' | 'home' | 'supplies' | 'order' | 'payout' | 'timeline'
+type Tab = 'overview' | 'welcome' | 'home' | 'supplies' | 'order' | 'payout' | 'timeline'
 
 function Step({ label, value, set, min, max, step = 1, show }: { label: string; value: number; set: (v: number) => void; min: number; max: number; step?: number; show?: (v: number) => string }) {
   return (
@@ -69,6 +70,8 @@ export function OwnerJoin({ code }: { code: string }) {
   const [items, setItems] = useState<OOItem[]>([])
   const [err, setErr] = useState('')
   const [tab, setTab] = useState<Tab>('welcome')
+  // THE OVERVIEW (Jon, 2026-12-20): once the home is live the portal opens on it; onboarding stays in the other tabs
+  const [ov, setOv] = useState<Any>(null)
   // SEVERAL UNITS (Jon, 2026-11-13): one form per unit; the first is the link's home, the rest are "more".
   const [homes, setHomes] = useState<OOHome[]>([DEFAULT_HOME])
   const [ui, setUi] = useState(0)          // the unit being edited
@@ -134,6 +137,8 @@ export function OwnerJoin({ code }: { code: string }) {
       // through"). It used to jump to Supplies whenever the home was already filled in, which is every link the team
       // pre-fills. Only two things skip the welcome: an order list waiting for review, and a finished form.
       setTab(r.order && r.order.status === 'sent' ? 'order' : wantHome && !r.paperworkOnly && !r.custom?.paperworkOnly ? 'home' : r.submittedAt ? 'timeline' : 'welcome')
+      // a live home opens on its overview, unless the owner came for something else (an order to review, the home step)
+      fetchOverview(code).then(o => { if (!o?.live) return; setOv(o); if (!(r.order && r.order.status === 'sent') && !wantHome) setTab('overview') }).catch(() => null)
       if (r.entities?.length >= 2) { const first = r.entities.find((e: Any) => !e.payout) || r.entities[0]; setPe(first.id); fillPay(first.payout, first.name) }
       else if (r.payout) setPay((p: Any) => ({ ...p, w9: { ...p.w9, ...r.payout.w9, tin: '' }, ach: { ...p.ach, ...r.payout.ach, routing: '', account: '' }, sign: { name: r.payout.sign.name, agree: true } }))
     }
@@ -172,7 +177,8 @@ export function OwnerJoin({ code }: { code: string }) {
   }
   const flags = rec?.custom || {}
   // PAPERWORK ONLY (Jon, 2026-12-09): an owner already with us is asked for the W-9 and ACH and nothing else
-  const tabs: Tab[] = flags.paperworkOnly ? ['welcome', 'payout', 'timeline'] : (['welcome', 'home', ...(flags.askSupplies || flags.askLinen ? ['supplies'] : []), ...(rec?.order ? ['order'] : []), ...(flags.askPayout !== false ? ['payout'] : []), 'timeline'] as Tab[])
+  const steps: Tab[] = flags.paperworkOnly ? ['welcome', 'payout', 'timeline'] : (['welcome', 'home', ...(flags.askSupplies || flags.askLinen ? ['supplies'] : []), ...(rec?.order ? ['order'] : []), ...(flags.askPayout !== false ? ['payout'] : []), 'timeline'] as Tab[])
+  const tabs: Tab[] = ov?.live ? ['overview', ...steps] : steps
   const go = (t: Tab) => { setTab(t); setMsg(''); if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' }) }
   const next = () => go(tabs[Math.min(tabs.length - 1, tabs.indexOf(tab) + 1)])
   const back = () => go(tabs[Math.max(0, tabs.indexOf(tab) - 1)])
@@ -277,10 +283,12 @@ export function OwnerJoin({ code }: { code: string }) {
       <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&display=swap" />
       <style>{CSS}</style>
       <header className="oj-top"><div className="oj-wrap oj-top-in"><img src="/stay-logo.png" alt="Stay Hospitality" className="oj-logo" /><span>{viewer === 'team' ? 'Team preview · ' : ''}{[rec.attach.property, rec.attach.unitLabel ? (/\bunits\b/i.test(rec.attach.unitLabel) ? rec.attach.unitLabel : unitWord(rec.attach.unitLabel)) : ''].filter(Boolean).join(' · ') || 'Owner portal'}{viewer === 'owner' && rec.me?.name && rec.coOwners?.length ? ' · ' + rec.me.name : ''}{viewer === 'owner' && rec.hasPassword ? <button type="button" className="oj-out" onClick={async () => { await auth({ signOut: 1 }); window.location.href = '/portal' }}>Sign out</button> : null}</span></div>
-        <div className="oj-wrap"><nav className="oj-tabs">{tabs.map((t, i) => <button key={t} type="button" className={(t === tab ? 'on ' : '') + (tabs.indexOf(tab) > i ? 'past' : '')} onClick={() => go(t)}><em>{i + 1}</em>{({ welcome: 'Welcome', home: 'Your home', supplies: 'Supplies', order: 'Order list', payout: 'Payouts and tax', timeline: 'Timeline' } as Record<Tab, string>)[t]}</button>)}</nav></div>
+        <div className="oj-wrap"><nav className="oj-tabs">{tabs.map(t => { const i = steps.indexOf(t); return <button key={t} type="button" className={(t === tab ? 'on ' : '') + (i >= 0 && steps.indexOf(tab) > i ? 'past' : '')} onClick={() => go(t)}>{i >= 0 ? <em>{i + 1}</em> : null}{({ overview: 'Overview', welcome: 'Welcome', home: 'Your home', supplies: 'Supplies', order: 'Order list', payout: 'Payouts and tax', timeline: 'Timeline' } as Record<Tab, string>)[t]}</button> })}</nav></div>
       </header>
 
       <div className="oj-wrap oj-body">
+        {tab === 'overview' && ov ? <OwnerOverview code={code} first={first} initial={ov} /> : null}
+
         {tab === 'welcome' ? (
           <section className="oj-grid">
             <div>
