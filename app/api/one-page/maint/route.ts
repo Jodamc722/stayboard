@@ -14,7 +14,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { getSetting } from '@/lib/app-settings'
 import { laborEconomics } from '@/lib/labor-econ'
-import { dashRange, type DashPreset } from '@/lib/one-page-dash-rules'
+import { dashRange, DASH_PRESET_KEYS, type DashPreset } from '@/lib/one-page-dash-rules'
 import { deskKpiOk } from '@/lib/one-page-dash-access'
 import { maintRows } from '@/lib/one-page-maint-rules'
 
@@ -23,14 +23,13 @@ export const maxDuration = 300
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 const SCOPE: Record<string, string[] | null> = { All: null, Miami: ['Miami'], Broward: ['Broward'], North: ['North'], NorthAll: ['Broward', 'North'] }
-const PRESETS = ['today', 'yesterday', 'week', 'last7', 'last30', 'custom']
 
 export async function GET(req: NextRequest) {
   const g = await requireLevel('plan', 'view'); if (!g.ok) return g.res
   const sp = req.nextUrl.searchParams
   const market = str(sp.get('market')) || 'All'
   if (!(market in SCOPE)) return NextResponse.json({ ok: false, error: 'Unknown market.' }, { status: 400 })
-  const preset = (PRESETS.includes(str(sp.get('preset'))) ? str(sp.get('preset')) : 'today') as DashPreset
+  const preset = (DASH_PRESET_KEYS.includes(str(sp.get('preset'))) ? str(sp.get('preset')) : 'today') as DashPreset
   const today = todayET()
   const { from, to } = dashRange(preset, today, str(sp.get('from')), str(sp.get('to')))
   const scope = SCOPE[market]

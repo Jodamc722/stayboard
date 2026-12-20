@@ -12,7 +12,7 @@ import { taskTabOf, isDoneStatus } from '@/lib/task-tabs-rules'
 import { getSetting } from '@/lib/app-settings'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from '@/lib/clean-rates'
 import { minsOf } from '@/lib/one-page-today-rules'
-import { dashRange, dashRoll, type DashPreset, type DashTask } from '@/lib/one-page-dash-rules'
+import { dashRange, DASH_PRESET_KEYS, dashRoll, type DashPreset, type DashTask } from '@/lib/one-page-dash-rules'
 import { getTimecardsAudited } from '@/lib/homebase-labor'
 import { nameMatchesRoster } from '@/lib/person-name'
 import { kpiDays, fullNamesByFirst, gapWord, hrs } from '@/lib/one-page-kpi-rules'
@@ -26,14 +26,13 @@ export const maxDuration = 60
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 const SCOPE: Record<string, string[] | null> = { All: null, Miami: ['Miami'], Broward: ['Broward'], North: ['North'], NorthAll: ['Broward', 'North'] }
-const PRESETS = ['today', 'yesterday', 'week', 'last7', 'last30', 'custom']
 
 export async function GET(req: NextRequest) {
   const g = await requireLevel('plan', 'view'); if (!g.ok) return g.res
   const sp = req.nextUrl.searchParams
   const market = str(sp.get('market')) || 'All'
   if (!(market in SCOPE)) return NextResponse.json({ ok: false, error: 'Unknown market.' }, { status: 400 })
-  const preset = (PRESETS.includes(str(sp.get('preset'))) ? str(sp.get('preset')) : 'today') as DashPreset
+  const preset = (DASH_PRESET_KEYS.includes(str(sp.get('preset'))) ? str(sp.get('preset')) : 'today') as DashPreset
   const today = todayET()
   const { from, to } = dashRange(preset, today, str(sp.get('from')), str(sp.get('to')))
   try {

@@ -261,3 +261,46 @@ export function layLane(tasks: V3Task[], stays: Record<string, V3Stay>, nowMin: 
   }
   return out
 }
+
+// ---- Board · Departures to schedule (Jon 2026-12-19 23:22 ET: "make it very clear and easy for the team to schedule the
+// departures, which is the most important part of the schedule because it's the one thing that you can influence") ----
+/** A departure clean is the turnover itself: departures and strips. Deep cleans and the rest are planned work, not turns. */
+export const isDeparture = (k: string) => k === 'departures' || k === 'strips'
+export type DepStatus = 'toAssign' | 'assigned' | 'cleaning' | 'done'
+export type DepRow<T extends V3Task = V3Task> = { t: T; turn: boolean; status: DepStatus; arrive: number | null; out: number | null; late: boolean }
+export type DepSummary = { total: number; turns: number; toAssign: number; turnsToAssign: number; done: number; atRisk: number }
+/** The day's departure cleans in the order to schedule them: same-day turns (a guest arrives) first by check-in time, then
+ *  the rest by check-out time; within a time, the ones nobody holds first. Done ones go last. */
+export function departureQueue<T extends V3Task>(tasks: T[], stays: Record<string, V3Stay>, nowMin: number): { rows: DepRow<T>[]; sum: DepSummary } {
+  const rows: DepRow<T>[] = tasks.filter(t => isDeparture(t.kind)).map(t => {
+    const s = t.listingId ? stays[t.listingId] : undefined
+    const status: DepStatus = t.done ? 'done' : t.started ? 'cleaning' : t.assignees.length ? 'assigned' : 'toAssign'
+    return { t, turn: !!s?.in, status, arrive: toMin(s?.in), out: toMin(s?.out), late: !t.done && atRisk([t], s, nowMin) }
+  })
+  const rank = (r: DepRow<T>) => (r.status === 'done' ? 2 : r.turn ? 0 : 1)
+  const at = (r: DepRow<T>) => (r.turn ? r.arrive : r.out) ?? 24 * 60
+  rows.sort((a, b) => rank(a) - rank(b) || at(a) - at(b) || Number(b.status === 'toAssign') - Number(a.status === 'toAssign') || a.t.unit.localeCompare(b.t.unit, undefined, { numeric: true }))
+  const open = rows.filter(r => r.status !== 'done')
+  return { rows, sum: { total: rows.length, turns: rows.filter(r => r.turn).length, toAssign: open.filter(r => r.status === 'toAssign').length,
+    turnsToAssign: open.filter(r => r.turn && r.status === 'toAssign').length, done: rows.length - open.length, atRisk: open.filter(r => r.late).length } }
+}
+/** "12 departures · 8 same-day turns · 3 to assign" (the line over the list). */
+export function depLine(s: DepSummary): string {
+  if (!s.total) return 'No departures on this day'
+  const parts = [`${s.total} departure${s.total === 1 ? '' : 's'}`, `${s.turns} same-day turn${s.turns === 1 ? '' : 's'}`]
+  parts.push(s.toAssign ? `${s.toAssign} to assign` : s.done === s.total ? 'all done' : 'all assigned')
+  return parts.join(' · ')
+}
+
+// ---- Board · Maintenance and supervisors (Jon 2026-12-19: "be able to assign our maintenance team supervisors tasks") ----
+export type CrewPerson = { name: string; dept: 'maintenance' | 'supervision' }
+/** The day's work for the maintenance crew and supervisors: anything that is not a clean or an inspection. Nobody holding
+ *  it first, then not started, then by unit; done last. `load` = open tasks each crew member holds that day. */
+export function crewQueue<T extends V3Task>(tasks: T[], crew: CrewPerson[]): { rows: T[]; load: Record<string, number> } {
+  const rows = tasks.filter(t => !isClean(t.kind) && !isInspection(t.kind))
+  const rank = (t: T) => (t.done ? 3 : !t.assignees.length ? 0 : t.started ? 2 : 1)
+  rows.sort((a, b) => rank(a) - rank(b) || a.unit.localeCompare(b.unit, undefined, { numeric: true }))
+  const load: Record<string, number> = {}
+  for (const p of crew) load[p.name] = tasks.filter(t => !t.done && t.assignees.includes(p.name)).length
+  return { rows, load }
+}

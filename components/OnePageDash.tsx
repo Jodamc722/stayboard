@@ -73,7 +73,10 @@ function MaintCard({ market, preset, from, to }: { market: string; preset: DashP
     </section>)
 }
 
-function Column({ title, market, preset, from, to, onTab, compact }: { title?: string; market: string; preset: DashPreset; from: string; to: string; onTab: (t: string) => void; compact?: boolean }) {
+/** Also used by the ops board preview (/ops) Dashboard, which shows Today and the KPI week side by side and keeps Eric's
+ *  scorecard once, below them (noDrr). */
+export function DashColumn(p: { title?: string; market: string; preset: DashPreset; from: string; to: string; onTab: (t: string) => void; compact?: boolean; noDrr?: boolean }) { return <Column {...p} /> }
+function Column({ title, market, preset, from, to, onTab, compact, noDrr }: { title?: string; market: string; preset: DashPreset; from: string; to: string; onTab: (t: string) => void; compact?: boolean; noDrr?: boolean }) {
   const d = useDash(market, preset, from, to)
   const hasClock = !!d?.ok && d.team.some(r => r.clockedH != null)
   return (
@@ -126,7 +129,7 @@ function Column({ title, market, preset, from, to, onTab, compact }: { title?: s
               </div>) : <p className="mt-1 text-[12.5px] text-slate-500">No finished work in this window.</p>}
           </section>
           {d.kpiView ? <MaintCard market={market} preset={preset} from={from} to={to} /> : null}
-          {d.drr ? <DrrCard drr={d.drr} /> : null}
+          {d.drr && !noDrr ? <DrrCard drr={d.drr} /> : null}
         </>)}
     </div>)
 }
