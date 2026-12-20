@@ -10,7 +10,7 @@
 // per-role permission already set against it carries over untouched.
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase-server'
-import { getAccess } from '@/lib/access'
+import { getAccess, isSuperadmin } from '@/lib/access'
 import { atLeast } from '@/lib/features'
 import { getSettingFresh } from '@/lib/app-settings'
 import { DASH_V2_KEY, mergeDashV2 } from '@/lib/dispatch-rules'
@@ -28,16 +28,20 @@ export default async function RootPage() {
   // Broward/Palm Beach; several markets incl. Miami -> All).
   if (await headHome()) redirect('/plan')
   // ADMINS OPEN ON THE LISTING DESK (Jon, 2026-12-19: "make this the opening page on lighthouse for admin
-  // like Bernadette"). Anyone with the Admin role lands on /admin; Today stays one tap away in the nav.
-  if (await adminHome()) redirect('/admin')
+  // like Bernadette"), and the GM on his own page ("As GM I should open on my page"): the owner's logins
+  // land on GM home, every other admin on /admin. Today stays one tap away in the nav.
+  const home = await adminHome()
+  if (home) redirect(home)
   redirect('/command')
 }
 
-async function adminHome(): Promise<boolean> {
+async function adminHome(): Promise<string | null> {
   try {
     const a = await getAccess()
-    return (a.role === 'admin' || a.accessRole === 'admin') && atLeast(a.levels['admin-desk'], 'view')
-  } catch { return false }
+    if (!(a.role === 'admin' || a.accessRole === 'admin')) return null
+    if (isSuperadmin(a.email) && atLeast(a.levels['gm'], 'view')) return '/gm'
+    return atLeast(a.levels['admin-desk'], 'view') ? '/admin' : null
+  } catch { return null }
 }
 
 async function headHome(): Promise<boolean> {
