@@ -40,6 +40,7 @@ type BlockedRes = { ok: boolean; error?: string; runs?: any[]; linkedRuns?: any[
 type ProjectsRes = { ok?: boolean; projects?: any[] }
 
 const DESK_URL = '/api/admin-desk'
+const BLOCKED_URL = '/api/blocked-units?days=14&cached=desk'
 const SEV_TONE: Record<Severity, Tone> = { high: 'rose', medium: 'amber', low: 'slate' }
 const SEV_WORD: Record<Severity, string> = { high: 'Now', medium: 'This week', low: 'When you can' }
 const VERDICT_TONE: Record<CellVerdict, Tone> = { delisted: 'roseSolid', suspended: 'roseSolid', failed: 'rose', disconnected: 'rose', missing: 'amber', unknown: 'amber', stale: 'sky', live: 'emerald' }
@@ -85,14 +86,17 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
     setTabState(tabOf(p.get('tab')))
     const t = tileOf(p.get('show')); if (t) setTile(t)
   }, [qs])
-  const desk = useCachedFetch<DeskRes>(DESK_URL, { ttl: 300_000 })
+  // PRELOADED (Jon, 2026-12-19): the desk and its blocked walk are a saved copy on the server, rebuilt
+  // at 6 AM, noon and 5 PM Eastern (lib/desk-sync). Opening the page reads that copy (this device's
+  // own copy paints first); Sync rebuilds it now.
+  const desk = useCachedFetch<DeskRes>(DESK_URL, { ttl: 900_000 })
   // Blocks walk Guesty's live calendar — slow, and a Guesty hiccup must never blank the rest.
   // SPEED (Jon, 2026-11-20): the calendar walk and the projects list feed the Desk and Listings tabs
   // only. Opening /admin?tab=channels (or Reviews, Copy audit, …) no longer starts them; they start
   // the first time one of those two tabs is shown, and stay loaded after that.
   const [wantLists, setWantLists] = useState(tab === 'desk' || tab === 'listings')
   useEffect(() => { if (tab === 'desk' || tab === 'listings') setWantLists(true) }, [tab])
-  const blocked = useCachedFetch<BlockedRes>(wantLists ? '/api/blocked-units?days=14' : null, { ttl: 600_000 })
+  const blocked = useCachedFetch<BlockedRes>(wantLists ? BLOCKED_URL : null, { ttl: 900_000 })
   const projects = useCachedFetch<ProjectsRes>(wantLists ? '/api/projects' : null, { ttl: 300_000 })
   const [refreshing, setRefreshing] = useState(false)
   const today = desk.data?.today || todayET()
@@ -134,12 +138,16 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
   }
   const refresh = async () => {
     setRefreshing(true)
-    try { await fetch(DESK_URL + '?refresh=1', { cache: 'no-store' }); invalidateCache(DESK_URL); await desk.refresh() } finally { setRefreshing(false) }
+    try {
+      await fetch(DESK_URL + '?refresh=1', { cache: 'no-store' }); invalidateCache(DESK_URL)
+      invalidateCache(BLOCKED_URL)
+      await Promise.all([desk.refresh(), blocked.refresh()])
+    } finally { setRefreshing(false) }
   }
 
   return (
     <div>
-      <LeanHead title="Listing desk" sub={desk.data ? `${counts.all - counts.offline} active listings · ${counts.offline} offline in Guesty · updated ${agoText(desk.data.at)}` : desk.error ? 'Could not load: ' + desk.error : 'Reading the portfolio…'}>
+      <LeanHead title="Listing desk" sub={desk.data ? `${counts.all - counts.offline} active listings · ${counts.offline} offline in Guesty · synced ${agoText(desk.data.at)}` : desk.error ? 'Could not load: ' + desk.error : 'Reading the portfolio…'}>
         {/* CLEAN-UP (Jon, 2026-11-20): the header carries the two counts with a clock on them, in the
             morning email's words. "Not connected", "never optimized" and "blocked" were here AND on the
             tiles below; they are standing work, so they stay on the tiles only. Nothing is printed
@@ -148,7 +156,10 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
         {/* NO CLEANING FEE (Jon, 2026-11-24: "that should be red urgent"). Only drawn when there is one. */}
         {desk.data && counts.noCleaningFee > 0 && <Pill tone="rose" title={TILES.find(t => t.key === 'noCleaningFee')!.hint} onClick={() => openTile('noCleaningFee')}>{counts.noCleaningFee} no cleaning fee</Pill>}
         {desk.data && counts.replyOwed > 0 && <Pill tone="amber" title={TILES.find(t => t.key === 'replyOwed')!.hint} onClick={() => openTile('replyOwed')}>{counts.replyOwed} reply owed</Pill>}
-        {canEdit && <IconBtn title={refreshing ? 'Rebuilding…' : 'Rebuild the desk now (otherwise every 5 minutes)'} onClick={refresh} disabled={refreshing}><RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} /></IconBtn>}
+        {canEdit && <button type="button" onClick={refresh} disabled={refreshing} title="The desk refreshes itself at 6 AM, noon and 5 PM. Sync rebuilds it now."
+          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[12px] font-semibold text-ink hover:border-ink/30 disabled:opacity-60">
+          <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} />{refreshing ? 'Syncing…' : 'Sync'}
+        </button>}
       </LeanHead>
 
       <LeanTabs value={tab} onChange={setTab} tabs={[

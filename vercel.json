@@ -93,6 +93,10 @@
       "schedule": "7 14 * * *"
     },
     {
+      "path": "/api/cron/desk-sync",
+      "schedule": "41 11,17,22 * * *"
+    },
+    {
       "path": "/api/cron/expedia-watch",
       "schedule": "17 * * * *"
     },
