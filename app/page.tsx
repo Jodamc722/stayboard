@@ -27,7 +27,17 @@ export default async function RootPage() {
   // everyone while the flag is off, keeps /command. /plan then opens on their own market (Miami, or North for
   // Broward/Palm Beach; several markets incl. Miami -> All).
   if (await headHome()) redirect('/plan')
+  // ADMINS OPEN ON THE LISTING DESK (Jon, 2026-12-19: "make this the opening page on lighthouse for admin
+  // like Bernadette"). Anyone with the Admin role lands on /admin; Today stays one tap away in the nav.
+  if (await adminHome()) redirect('/admin')
   redirect('/command')
+}
+
+async function adminHome(): Promise<boolean> {
+  try {
+    const a = await getAccess()
+    return (a.role === 'admin' || a.accessRole === 'admin') && atLeast(a.levels['admin-desk'], 'view')
+  } catch { return false }
 }
 
 async function headHome(): Promise<boolean> {
