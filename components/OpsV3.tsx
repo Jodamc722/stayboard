@@ -13,6 +13,9 @@ import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
 import { DeskInspections, DeskNewProps } from '@/components/OnePageTabs'
 import { OpsScheduleDay, ScheduleAdd } from '@/components/OpsV3Schedule'
 import { OpenClose } from '@/components/OpenClose'
+import { DeparturesCard, CrewCard } from '@/components/OpsV3Board'
+import { DashColumn } from '@/components/OnePageDash'
+import { kpiWeek } from '@/lib/one-page-dash-rules'
 import { NAVY, SAND, SLATE, RED, getJson, todayET, STATE, LABEL, STATE_ORDER, Box, borderOf, useDay, useStage, type LTask } from '@/components/ops-v3-ui'
 import {
   readiness, needsNow, inspOrder, suggestPerson, leadOf, unitState, groupUnits, layDay, arrivalWord, clock, isClean, toMin, DAY_START,
@@ -76,11 +79,13 @@ export function OpsV3() {
           </div> : null}
         </div>
         {/* One save model: every desk change is staged; one Push sends it to Breezeway with a stamp. */}
-        <div className="ml-auto">{sc.desk.length === 1 ? <DeskPushBar key={sc.api} market={sc.desk[0]} refresh={bump} onPushed={() => { /* views reload on their own */ }} /> : null}</div>
+        {/* Jon 12-19 23:22 ET (schedule clearly and easily): Push shows on every scope. Assigning on "All markets" staged changes
+            that had no Push on screen until a single market was picked; /api/one-page/push takes All and NorthAll. */}
+        <div className="ml-auto"><DeskPushBar key={sc.api} market={sc.desk.length === 1 ? sc.desk[0] : sc.desk.length === 2 ? 'NorthAll' : 'All'} refresh={bump} onPushed={() => { /* views reload on their own */ }} /></div>
       </div>
 
-      {tab === 'board' && <Board key={sc.api + date} api={sc.api} markets={sc.markets} date={date} onStaged={() => setBump(n => n + 1)} />}
-      {tab === 'dashboard' && <Dashboard key={sc.api} api={sc.api} />}
+      {tab === 'board' && <Board key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} />}
+      {tab === 'dashboard' && <Dashboard key={sc.api} api={sc.api} onTab={t => setTab(t === 'today' ? 'board' : t === 'team' ? 'team' : t === 'inspections' ? 'inspections' : t === 'newprops' ? 'newprops' : 'schedule')} />}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
@@ -152,9 +157,9 @@ function InspectionsDay({ api, markets, date, onStaged }: { api: string; markets
 }
 
 // ---------------------------------------------------------------- BOARD
-function Board({ api, markets, date, onStaged }: { api: string; markets: string[] | null; date: string; onStaged: () => void }) {
+function Board({ api, markets, desks, date, onStaged }: { api: string; markets: string[] | null; desks: string[]; date: string; onStaged: () => void }) {
   const { cc, stays, roster, tasks, people, nowMin, isToday } = useDay(api, markets, date)
-  const { staged, give } = useStage(roster, tasks, onStaged)
+  const { staged, give, idOf } = useStage(roster, tasks, onStaged)
   if (cc === false || stays === false) return <Box><p className="text-[13px] text-slate-600">Could not read the day. Try again in a minute.</p></Box>
   if (!cc || !stays) return <Box><p className="text-[13px] text-slate-400">Loading the day…</p></Box>
   const label = (t: { unit: string }) => t.unit
@@ -166,6 +171,10 @@ function Board({ api, markets, date, onStaged }: { api: string; markets: string[
       <Readiness r={r} />
       <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
         <div className="min-w-0 flex-1 flex flex-col gap-4">
+          {/* Jon 12-19 23:22 ET: departures first (the part of the schedule the team can influence), then the maintenance
+              crew and supervisors' work to assign. The timeline and the unit tiles follow. */}
+          <DeparturesCard tasks={tasks} stays={stays} nowMin={nowMin} people={people} shiftMin={cc.shiftMin} staged={staged} give={give} isToday={isToday} />
+          <CrewCard api={api} desks={desks} date={date} tasks={tasks} staged={staged} give={give} idOf={idOf} shiftMin={cc.shiftMin} onStaged={onStaged} />
           <Dispatch tasks={tasks} stays={stays} nowMin={nowMin} people={people} showNow={isToday} />
           <UnitTiles tasks={tasks} stays={stays} nowMin={nowMin} />
         </div>
@@ -303,7 +312,38 @@ function UnitTiles({ tasks, stays, nowMin }: { tasks: V3Task[]; stays: Record<st
 }
 
 // ---------------------------------------------------------------- DASHBOARD
-function Dashboard({ api }: { api: string }) {
+// Jon 2026-12-19 23:22 ET: "very clear KPI data for them to review ... default to the day and the KPI week, which is Sunday
+// to Saturday". Today and the KPI week sit side by side (the desk's own numbers, /api/one-page/dash: cleans done, turns
+// ready by check-in, hours per turn against KPI, inspections, departures to assign, the team, maintenance billed vs
+// clocked); the second column can switch to the last full KPI week. Eric's DRR scorecard keeps its own window below.
+const DASH_MARKET: Record<string, string> = { All: 'All', Miami: 'Miami', Broward: 'Broward', North: 'NorthAll', PalmBeach: 'North' }
+function Dashboard({ api, onTab }: { api: string; onTab: (t: string) => void }) {
+  const [second, setSecond] = useState<'week' | 'lastweek'>('week')
+  const today = todayET()
+  const md = (ymd: string, wd = false) => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { ...(wd ? { weekday: 'short' as const } : {}), month: 'short', day: 'numeric' })
+  const wk = kpiWeek(today), prev = kpiWeek(new Date(Date.parse(wk.from + 'T12:00:00Z') - 86400000).toISOString().slice(0, 10))
+  const dm = DASH_MARKET[api] || 'All'
+  const weekTitle = second === 'week' ? `KPI week · ${md(wk.from, true)} – ${md(wk.to, true)}${today < wk.to ? ' (so far)' : ''}` : `Last KPI week · ${md(prev.from, true)} – ${md(prev.to, true)}`
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-[12.5px]" style={{ color: SLATE }}>The KPI week runs Sunday to Saturday. Tap a tile to open the tab behind it.</p>
+        <div className="ml-auto inline-flex rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Second column">
+          {(['week', 'lastweek'] as const).map(k => <button key={k} onClick={() => setSecond(k)} aria-pressed={second === k} className={'rounded-md px-3 py-1 ' + (second === k ? 'text-white' : 'text-slate-600')} style={second === k ? { background: NAVY } : undefined}>{k === 'week' ? 'This KPI week' : 'Last KPI week'}</button>)}
+        </div>
+      </div>
+      <div className="flex flex-col gap-6 xl:flex-row xl:items-start">
+        <DashColumn key={'t' + dm} title={`Today · ${md(today, true)}`} market={dm} preset="today" from="" to="" onTab={onTab} compact noDrr />
+        <DashColumn key={second + dm} title={weekTitle} market={dm} preset={second} from="" to="" onTab={onTab} compact noDrr />
+      </div>
+      <details className="rounded-2xl border border-line bg-white p-4">
+        <summary className="cursor-pointer text-[14px] font-bold text-ink">Eric&apos;s KPI scorecard <span className="font-normal" style={{ color: SLATE }}>· its own date window, from the DRR</span></summary>
+        <div className="mt-3"><EricScorecard api={api} /></div>
+      </details>
+    </div>
+  )
+}
+function EricScorecard({ api }: { api: string }) {
   const [d, setD] = useState<{ tiles: V3Tile[]; people: V3Person[]; source: { from: string | null; to: string | null; syncedAt: string | null; staffing: boolean } | null } | null | false>(null)
   useEffect(() => { getJson('/api/ops-v3/kpi?market=' + api).then(j => setD(j && j.ok ? j : false)) }, [api])
   if (d === false) return <Box><p className="text-[13px] text-slate-600">Could not read Eric&apos;s KPI feed.</p></Box>
