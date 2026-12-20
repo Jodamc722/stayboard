@@ -194,23 +194,27 @@ export function LeanRow({ lead, name, meta, tags, actions, children, tint, open:
 }
 
 /** Section label above a LeanList. */
-// FOLD (Jon, 2026-12-19: "Should be all closed out unless you click on a tab it opens up"). A section
-// given `fold` draws as one tappable bar (title, count, chevron) and shows its list only once opened.
-// 'closed' starts shut, 'open' starts open; leave it off for a plain, always-open section.
+// FOLD (Jon, 2026-12-19: "all the other noise should basically disappear unless you click a tab"). A
+// section given `fold` draws as one tappable bar (chevron, title, count) and shows its list only once
+// opened. 'closed' starts shut, 'open' starts open; leave it off for a plain, always-open section.
+// On a phone the bar carries no side note (it would squeeze the title); the note shows once opened.
 export function LeanSection({ title, n, tone, right, fold, children }: { title: ReactNode; n?: number; tone?: 'rose'; right?: ReactNode; fold?: 'closed' | 'open'; children: ReactNode }) {
   const [open, setOpen] = useState(fold !== 'closed')
   if (fold) return (
-    <section className="mb-4">
+    <section className="mb-2">
       <h2 className={`flex items-center gap-2 rounded-xl border border-line bg-white pr-3 text-[11px] font-bold uppercase tracking-wider ${tone === 'rose' ? 'text-rose-700' : 'text-muted'}`}>
         <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
-          className="flex min-w-0 flex-1 items-center gap-2 py-2.5 pl-3 text-left uppercase tracking-wider hover:text-ink">
+          className="flex min-w-0 flex-1 items-center gap-2 py-3 pl-3 text-left uppercase tracking-wider hover:text-ink">
           <ChevronDown size={14} className={`shrink-0 transition-transform ${open ? '' : '-rotate-90'}`} />
           <span className="truncate">{title}</span>
           {n != null ? <span className="tabular-nums">{n}</span> : null}
         </button>
-        {right ? <span className="ml-auto min-w-0 truncate normal-case tracking-normal font-medium">{right}</span> : null}
+        {right ? <span className="ml-auto hidden min-w-0 truncate normal-case tracking-normal font-medium sm:block">{right}</span> : null}
       </h2>
-      {open ? <div className="mt-1.5">{children}</div> : null}
+      {open ? <div className="mt-1.5 mb-3">
+        {right ? <div className="mb-1.5 px-1 sm:hidden">{right}</div> : null}
+        {children}
+      </div> : null}
     </section>
   )
   return (
