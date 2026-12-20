@@ -44,6 +44,7 @@ export function OwnerOverview({ code, first, initial }: { code: string; first: s
   return (
     <section className="ov">
       <style>{CSS}</style>
+      {d.preview ? <p className="oj-small" style={{ background: 'var(--soft)', borderRadius: 10, padding: '8px 12px' }}>Preview for you only. Owners don’t see this tab until it is switched on in Owner calendars.</p> : null}
       <p className="oj-kick">Your home with Stay</p>
       <h1>{first ? <>Welcome back, <em>{first}.</em></> : <>Welcome <em>back.</em></>}</h1>
       <p className="oj-p">{many ? 'Your ' + d.units.length + ' homes are live and taking bookings.' : 'Your home is live and taking bookings.'} This page shows the work we have planned at {many ? 'your homes' : 'your home'}, and your onboarding is still here in the other tabs.</p>

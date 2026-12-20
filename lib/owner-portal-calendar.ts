@@ -17,6 +17,15 @@ export async function calendarOpenToOwners(fresh = false): Promise<boolean> {
 }
 export async function setCalendarOpenToOwners(on: boolean, by: string | null) { return setSetting(CAL_KEY, { owners: on, at: new Date().toISOString() }, by) }
 
+/** THE OVERVIEW'S OWN SWITCH (Jon, 2026-12-20: "Don't show them. Keep it off but built"). Off until Jon turns it on;
+ *  while off, live owners' portals stay as they were and only a superadmin sees the Overview, marked as a preview. */
+const OV_KEY = 'oo_portal_overview'
+export async function overviewOpenToOwners(fresh = false): Promise<boolean> {
+  const v = await (fresh ? getSettingFresh : getSetting)<{ owners?: boolean }>(OV_KEY, { owners: false })
+  return v?.owners === true
+}
+export async function setOverviewOpenToOwners(on: boolean, by: string | null) { return setSetting(OV_KEY, { owners: on, at: new Date().toISOString() }, by) }
+
 export const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 
 /** The owner's units with their listing nicknames as labels. */
