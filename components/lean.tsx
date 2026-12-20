@@ -194,7 +194,25 @@ export function LeanRow({ lead, name, meta, tags, actions, children, tint, open:
 }
 
 /** Section label above a LeanList. */
-export function LeanSection({ title, n, tone, right, children }: { title: ReactNode; n?: number; tone?: 'rose'; right?: ReactNode; children: ReactNode }) {
+// FOLD (Jon, 2026-12-19: "Should be all closed out unless you click on a tab it opens up"). A section
+// given `fold` draws as one tappable bar (title, count, chevron) and shows its list only once opened.
+// 'closed' starts shut, 'open' starts open; leave it off for a plain, always-open section.
+export function LeanSection({ title, n, tone, right, fold, children }: { title: ReactNode; n?: number; tone?: 'rose'; right?: ReactNode; fold?: 'closed' | 'open'; children: ReactNode }) {
+  const [open, setOpen] = useState(fold !== 'closed')
+  if (fold) return (
+    <section className="mb-4">
+      <h2 className={`flex items-center gap-2 rounded-xl border border-line bg-white pr-3 text-[11px] font-bold uppercase tracking-wider ${tone === 'rose' ? 'text-rose-700' : 'text-muted'}`}>
+        <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-2 py-2.5 pl-3 text-left uppercase tracking-wider hover:text-ink">
+          <ChevronDown size={14} className={`shrink-0 transition-transform ${open ? '' : '-rotate-90'}`} />
+          <span className="truncate">{title}</span>
+          {n != null ? <span className="tabular-nums">{n}</span> : null}
+        </button>
+        {right ? <span className="ml-auto min-w-0 truncate normal-case tracking-normal font-medium">{right}</span> : null}
+      </h2>
+      {open ? <div className="mt-1.5">{children}</div> : null}
+    </section>
+  )
   return (
     <section className="mb-4">
       <h2 className={`text-[11px] font-bold uppercase tracking-wider mb-1.5 px-1 flex items-center gap-2 ${tone === 'rose' ? 'text-rose-700' : 'text-muted'}`}>

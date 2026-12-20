@@ -474,8 +474,10 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
         </div>
       </LeanSection>
 
+      {/* BELOW THE COUNTS (Jon, 2026-12-19: "should be all closed out unless you click on a tab it opens
+          up"): each section here is one bar with its count, and opens only when tapped. */}
       {/* ADMIN PROJECTS */}
-      <LeanSection title="Admin projects" n={projects.length} right={<Link href="/projects" className="text-[11.5px] font-semibold text-muted hover:text-ink">All projects →</Link>}>
+      <LeanSection title="Admin projects" n={projects.length} fold="closed" right={<Link href="/projects" className="text-[11.5px] font-semibold text-muted hover:text-ink">All projects →</Link>}>
         {projectsLoading && !projects.length ? <LeanEmpty>Reading projects…</LeanEmpty> : projects.length === 0 ? <LeanEmpty>No open onboarding, offboarding or rollout project.</LeanEmpty> : (
           <LeanList>
             {projects.slice(0, 12).map((p: any) => (
@@ -493,7 +495,7 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
       </LeanSection>
 
       {/* OFFLINE IN GUESTY */}
-      <LeanSection title="Offline in Guesty" n={offline.length} right={<span className="text-[11px] text-muted">not active in Guesty — off every channel</span>}>
+      <LeanSection title="Offline in Guesty" n={offline.length} fold="closed" right={<span className="hidden sm:inline text-[11px] text-muted">not active in Guesty — off every channel</span>}>
         {offline.length === 0 ? <LeanEmpty>Every listing in Guesty is active.</LeanEmpty> : (
           <LeanList>
             {offline.slice(0, 40).map(r => {
