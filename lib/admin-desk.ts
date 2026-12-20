@@ -280,8 +280,14 @@ async function assemble(): Promise<AdminDesk> {
   }
 }
 
-/** The desk, cached five minutes; POST /api/admin-desk/refresh (or any channel refresh) busts it. */
-export const buildAdminDesk = unstable_cache(assemble, ['admin-desk-v1'], { tags: [ADMIN_DESK_CACHE_TAG, CHANNELS_CACHE_TAG], revalidate: 300 })
+// PRELOADED (Jon, 2026-12-19: "have it preloaded … it loads it three times a day … you could have a
+// manual sync"). The desk is built by the desk-sync cron at 6 AM, noon and 5 PM Eastern and kept
+// until the next one; Sync on the page (GET /api/admin-desk?refresh=1) rebuilds it at once, and so
+// does marking a listing's fee "not needed". It no longer rebuilds every five minutes, nor when a
+// channel check runs: channel news shows at the next sync. The eight-hour limit only matters if a
+// scheduled sync is missed.
+export const DESK_SYNC_SECONDS = 8 * 3600
+export const buildAdminDesk = unstable_cache(assemble, ['admin-desk-v1'], { tags: [ADMIN_DESK_CACHE_TAG], revalidate: DESK_SYNC_SECONDS })
 
 // ── GUIDEBOOKS WAITING (Jon, 2026-12-19: "guidebook reviews … should be all part of the admin desk") ──
 // The newest book per active listing that is still a draft, counted per building. Light read: three
