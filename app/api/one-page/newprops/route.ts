@@ -17,7 +17,7 @@ const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_
 export async function GET(req: Request) {
   const g = await requireLevel('plan', 'view'); if (!g.ok) return g.res
   const market = new URL(req.url).searchParams.get('market') || 'All'
-  if (!['All', 'Miami', 'Broward', 'North'].includes(market)) return NextResponse.json({ ok: false, error: 'Unknown market.' }, { status: 400 })
+  if (!['All', 'Miami', 'Broward', 'North', 'NorthAll'].includes(market)) return NextResponse.json({ ok: false, error: 'Unknown market.' }, { status: 400 })
   try {
     const rows = await listWithNext()
     const today = todayET(), now = Date.now()

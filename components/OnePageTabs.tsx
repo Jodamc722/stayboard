@@ -12,7 +12,7 @@ import { inspectionsView, type InspRow, type NewProp } from '@/lib/one-page-tabs
 const NAVY = '#0A175F', SLATE = '#6D7480', SAND = '#F3EADB', RED = '#B42318'
 const getJson = (u: string) => fetch(u, { cache: 'no-store' }).then(async r => ({ status: r.status, j: r.ok ? await r.json() : null })).catch(() => ({ status: 0, j: null }))
 const yesterdayNY = () => { const d = new Date(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date()) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10) }
-const where = (m: string) => (m === 'All' ? 'all markets' : m === 'North' ? 'Palm Beach' : m)
+const where = (m: string) => (m === 'All' ? 'all markets' : m === 'North' ? 'Palm Beach' : m === 'NorthAll' ? 'Broward + Palm Beach' : m)
 const dayLabel = (d: string, today: string) => d === today ? 'Today' : new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 const clock = (t?: string | null) => { if (!t) return ''; const [h, m] = t.split(':').map(Number); if (!Number.isFinite(h)) return ''; return ((h % 12) || 12) + (m ? ':' + String(m).padStart(2, '0') : '') + (h < 12 ? ' AM' : ' PM') }
 

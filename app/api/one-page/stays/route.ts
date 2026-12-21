@@ -13,7 +13,7 @@ export async function GET(req: Request) {
   const gate = await requireLevel('plan', 'view')
   if (!gate.ok) return gate.res
   const q = new URL(req.url).searchParams.get('market') || 'All'
-  if (!['All', 'Miami', 'Broward', 'North'].includes(q)) return NextResponse.json({ ok: true, stays: [] })
+  if (!['All', 'Miami', 'Broward', 'North', 'NorthAll'].includes(q)) return NextResponse.json({ ok: true, stays: [] })
   const m = q
   try {
     const rows = await upcomingAutoInspections(1)

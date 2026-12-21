@@ -62,7 +62,7 @@ export function DeskGm({ onOpen }: { onOpen: (m: 'Miami' | 'North') => void }) {
   return (
     <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
       <Pane title="Miami" sub="Miami only" d={miami} onOpen={() => onOpen('Miami')} />
-      <Pane title="North" sub="Broward + Palm Beach" d={north} onOpen={() => onOpen('North')} />
+      <Pane title="Broward" sub="Broward + Palm Beach" d={north} onOpen={() => onOpen('North')} />
     </div>
   )
 }
