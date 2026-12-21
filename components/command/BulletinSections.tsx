@@ -18,7 +18,7 @@ export type TodayRes = {
   buildings: BuildingDay[]
   wins: Win[]
   avg30: number | null; reviews30: number; reviewsLive?: boolean
-  named: { who: string; unit: string; quote: string }[]
+  named: { who: string; unit: string; quote: string; guest?: string }[]
   top: { who: string; n: number }[]
   love: { id: string; quote: string; guest: string; unit: string; channel: string; date: string }[]
   needs: Hand[]
