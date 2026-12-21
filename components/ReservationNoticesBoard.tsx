@@ -16,6 +16,8 @@ import {
 import { ReservationEmailsAdmin } from './ReservationEmailsAdmin'
 import { LeanHead, LeanTabs, LeanList, LeanRow, LeanSection, LeanEmpty, Pill, Tag, IconBtn, Tip } from '@/components/lean'
 import type { NoticeCheck } from '@/lib/notice-checks'
+import { PortalStep, type PortalInfo } from '@/components/PortalStep'
+import { TASK_DONE, TASK_LABEL } from '@/lib/portal-rules'
 
 type NTab = 'today' | 'upcoming' | 'sent'
 
@@ -39,8 +41,11 @@ type Row = {
   // (Jon, 2026-10-07). Null on the Sent tab, where it is history rather than work.
   check?: NoticeCheck | null
   attach: boolean; autoBuild?: boolean; propertyOrder?: number; hasRecipient: boolean; draft: Draft | null
+  // Set when the building is registered on its own portal instead of being emailed (Icon Brickell).
+  portal?: PortalInfo | null
+  portal_registered?: { removed?: boolean } | null
 }
-type Property = { id: string; name: string; enabled: boolean; attachPdf: boolean; leadHours: number; to: string; timing?: string }
+type Property = { id: string; name: string; enabled: boolean; attachPdf: boolean; leadHours: number; to: string; timing?: string; tellBy?: string; portalUrl?: string }
 type Counts = { toSend: number; sentToday: number; upcoming: number; upcomingToSend: number; late: number; due: number; blocked: number }
 
 const field = 'w-full rounded-lg border border-line px-2.5 py-1.5 text-[13px] bg-white'
@@ -422,6 +427,10 @@ export function ReservationNoticesBoard({ isOwner = false }: { isOwner?: boolean
    */
   async function markSent(r: Row) {
     setErr(null); setMsg(null)
+    const p = r.portal
+    // Registering one name of two is how a guest gets stopped at the desk, so it is asked, not blocked.
+    if (p && p.task !== 'remove' && p.guests != null && p.names.length < p.guests
+      && !window.confirm('Only ' + p.names.length + ' of ' + p.guests + ' guests are named. Mark it ' + TASK_DONE[p.task].toLowerCase() + ' anyway?')) return
     const last = (() => { try { return localStorage.getItem('rn_initials') || '' } catch { return '' } })()
     const initials = (window.prompt('Your initials — recorded against ' + r.guest_name + ' · ' + r.propertyName + ' ' + r.unit_no, last) || '').trim()
     if (!initials) return
@@ -432,9 +441,22 @@ export function ReservationNoticesBoard({ isOwner = false }: { isOwner?: boolean
         body: JSON.stringify({ id: r.id, initials }),
       }).then(x => x.json())
       if (!j.ok) throw new Error(j.error || 'Could not mark it sent.')
-      setMsg('Marked sent by ' + j.initials + '.' + (j.guesty?.ok ? ' Guesty updated.' : ' Guesty not updated — ' + (j.guesty?.note || 'unknown reason') + '.'))
+      setMsg((j.portalDone ? j.portalDone + ' in the portal, by ' : 'Marked sent by ') + j.initials + '.' + (j.guesty?.ok ? ' Guesty updated.' : ' Guesty not updated — ' + (j.guesty?.note || 'unknown reason') + '.'))
       load()
     } catch (e: any) { setErr(e.message || String(e)) }
+  }
+
+  /** The guests to register at a portal building, one per line. */
+  async function saveNames(id: string, guestNames: string): Promise<boolean> {
+    setErr(null)
+    try {
+      const j = await fetch('/api/reservation-notices', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, guestNames }),
+      }).then(x => x.json())
+      if (!j.ok) throw new Error(j.error || 'Could not save the names.')
+      await load({ check: false })
+      return true
+    } catch (e: any) { setErr(e.message || String(e)); return false }
   }
 
   /** Undo — puts the notice back on the list as work. */
@@ -649,7 +671,7 @@ export function ReservationNoticesBoard({ isOwner = false }: { isOwner?: boolean
                   <span className={lbl}>Building *</span>
                   <select value={form.property_id} onChange={e => setForm({ ...form, property_id: e.target.value })} className={field}>
                     <option value="">Choose…</option>
-                    {props.map(p => <option key={p.id} value={p.id}>{p.name}{p.to.trim() ? '' : ' (no recipient yet)'}</option>)}
+                    {props.map(p => <option key={p.id} value={p.id}>{p.name}{p.tellBy === 'portal' ? ' (portal)' : p.to.trim() ? '' : ' (no recipient yet)'}</option>)}
                   </select>
                 </div>
                 <div><span className={lbl}>Unit *</span><input value={form.unit_no} onChange={e => setForm({ ...form, unit_no: e.target.value })} className={field} placeholder="e.g. 4418" /></div>
@@ -745,9 +767,9 @@ export function ReservationNoticesBoard({ isOwner = false }: { isOwner?: boolean
       <LeanRow key={r.id} tint={r.sent_at ? 'emerald' : r.urgency === 'late' ? 'rose' : undefined}
         open={open} onToggle={() => setOpenDraft(open ? null : r.id)}
         lead={r.sent_at ? undefined : (
-          <Tip label={'Mark sent — asks for your initials and ticks it in Guesty'}>
+          <Tip label={r.portal ? 'Done in the building’s portal — asks for your initials and notes it in Guesty' : 'Mark sent — asks for your initials and ticks it in Guesty'}>
             <button onClick={() => markSent(r)} className="shrink-0 inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-white text-emerald-700 px-2.5 h-8 text-[12px] font-semibold hover:bg-emerald-50">
-              <Check size={13} /> Mark sent
+              <Check size={13} /> {r.portal ? TASK_DONE[r.portal.task] : 'Mark sent'}
             </button>
           </Tip>
         )}
@@ -755,8 +777,10 @@ export function ReservationNoticesBoard({ isOwner = false }: { isOwner?: boolean
         meta={`${r.propertyName} ${r.unit_no} · ${fmt(r.arrival_date)}${r.departure_date ? '–' + fmt(r.departure_date) : ''}`}
         tags={<>
           {r.check ? <CheckTags c={r.check} /> : null}
-          {!r.sent_at && r.urgency === 'late' && <Tag tone="roseSolid" title={URGENCY.late.text}>Arriving · unsent</Tag>}
-          {!r.sent_at && r.urgency === 'due' && <Tag tone="amber" title={URGENCY.due.text}>Past cutoff</Tag>}
+          {!r.sent_at && r.portal && <Tag tone={r.portal.task === 'register' ? 'violet' : 'amber'} title={r.portal.note || 'This building takes registrations on its own portal, not by email'}>{TASK_LABEL[r.portal.task]}</Tag>}
+          {!r.sent_at && r.portal && r.portal.task !== 'remove' && r.portal.guests != null && r.portal.names.length < r.portal.guests && <Tag tone="amber" title="The building wants every guest's name. Open the row to add the others.">{r.portal.names.length} of {r.portal.guests} names</Tag>}
+          {!r.sent_at && r.urgency === 'late' && <Tag tone="roseSolid" title={r.portal ? 'Guest arriving and the portal step is not done' : URGENCY.late.text}>{r.portal ? 'Arriving · not done' : 'Arriving · unsent'}</Tag>}
+          {!r.sent_at && r.urgency === 'due' && <Tag tone="amber" title={r.portal ? 'Arriving within a day: do the portal step now' : URGENCY.due.text}>Past cutoff</Tag>}
           {r.attach && <Tag tone={r.doc_path ? 'slate' : 'amber'} title={pdfTitle}>{r.doc_path ? 'Form filed' : 'Needs form'}</Tag>}
           {r.propertyMissing && <Tag tone="rose" title="This building is not in Settings">Not configured</Tag>}
           {!r.hasRecipient && !r.propertyMissing && <Tag tone="amber" title="Add a recipient for this building in Settings">No recipient</Tag>}
@@ -766,7 +790,7 @@ export function ReservationNoticesBoard({ isOwner = false }: { isOwner?: boolean
               go out (see closePastArrivals in lib/support-drafts). */}
           {r.sent_at && (String(r.sent_by || '') === 'PAST'
             ? <Tag tone="slate" title={'Arrival date passed — closed on ' + when(r.sent_at) + '. No record of the notice being sent.'}>Closed · arrival passed</Tag>
-            : <Tag tone="emerald" title={'Sent ' + when(r.sent_at)}>Sent {fmt(String(r.sent_at).slice(0, 10))}{r.sent_by ? ' · ' + r.sent_by : ''}</Tag>)}
+            : <Tag tone="emerald" title={(r.portal ? 'Done in the portal ' : 'Sent ') + when(r.sent_at)}>{r.portal ? (r.portal_registered?.removed ? 'Removed' : 'Registered') : 'Sent'} {fmt(String(r.sent_at).slice(0, 10))}{r.sent_by ? ' · ' + r.sent_by : ''}</Tag>)}
         </>}
         actions={<>
           {r.reservation_id && (
@@ -785,7 +809,7 @@ export function ReservationNoticesBoard({ isOwner = false }: { isOwner?: boolean
           {(r.adults || r.children) ? <span>{r.adults || 0} adult{r.adults === 1 ? '' : 's'}{r.children ? ' · ' + r.children + ' child' + (r.children === 1 ? '' : 'ren') : ''}</span> : null}
           {r.pets && <span>Pet: {r.pets}{r.pet_breed ? ' (' + r.pet_breed + ')' : ''}</span>}
           {r.confirmation_code && <span>{r.channel ? r.channel + ' ' : ''}{r.confirmation_code}</span>}
-          {r.sent_at && <span>Sent {when(r.sent_at)}{r.sent_by ? ' by ' + r.sent_by : ''}</span>}
+          {r.sent_at && <span>{!r.portal ? 'Sent' : r.sent_by === 'PAST' ? 'Closed' : r.portal_registered?.removed ? 'Removed' : 'Registered'} {when(r.sent_at)}{r.sent_by ? ' by ' + r.sent_by : ''}</span>}
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           {r.attach && !r.sent_at && (
@@ -800,7 +824,12 @@ export function ReservationNoticesBoard({ isOwner = false }: { isOwner?: boolean
           <button onClick={() => remove(r.id, r.guest_name)} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1 rounded-lg border border-line text-muted hover:text-rose-600"><Trash2 size={12} /> Delete</button>
         </div>
 
-        {(r.draft || r.sent_body) && (() => {
+        {r.portal && (
+          <PortalStep building={r.propertyName} portal={r.portal} done={!!r.sent_at}
+            onDone={() => markSent(r)} onSaveNames={v => saveNames(r.id, v)} onSettings={() => { setShowSettings(true); window.scrollTo({ top: 0, behavior: 'smooth' }) }} onError={setErr} />
+        )}
+
+        {!r.portal && (r.draft || r.sent_body) && (() => {
           // A SENT NOTICE SHOWS WHAT WENT OUT, NOT WHAT WOULD GO OUT NOW. The snapshot is frozen at
           // mark-sent; re-rendering from the current template would quietly rewrite history every
           // time somebody edits a recipient or a line of wording.

@@ -11,9 +11,10 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { getSetting } from './app-settings'
-import { RESERVATION_EMAILS_KEY, mergeProperties, matchesProperty, type PropertyEmail } from './reservation-emails'
+import { RESERVATION_EMAILS_KEY, mergeProperties, matchesProperty, isPortal, type PropertyEmail } from './reservation-emails'
 import { dupeKeyFor } from './reservation-draft'
 import { customFieldNameMap, filledCustomFields } from './custom-fields'
+import { syncPortalNotices, type PortalSync } from './portal-notices'
 
 const TABLE = 'reservation_notices'
 
@@ -27,6 +28,8 @@ export type PullResult = {
   alreadySent: number
   byProperty: Record<string, number>
   properties: string[]
+  /** Portal buildings: rows corrected, put back on the list or retired because the booking changed. */
+  portal?: PortalSync
   error?: string
   needsMigration?: boolean
 }
@@ -116,6 +119,12 @@ export async function pullNotices(days = 30): Promise<PullResult> {
     .from('guesty_listings').select('id,building,nickname,title,unit').limit(1000) // deliberate cap: one row per listing, ~290 in the portfolio
   if (lErr) return { ...empty, error: lErr.message }
 
+  // Portal rows first: a cancelled or moved booking gives its dates back before new ones are filed.
+  const portal = await syncPortalNotices(all, (listingRows || []) as any[], from)
+    .catch((e: any): PortalSync => ({ checked: 0, corrected: 0, reopened: 0, retired: 0, errors: [String(e?.message || e).slice(0, 120)] }))
+  if (portal.errors.length) console.error('reservation-pull: portal sync', portal.errors.slice(0, 3).join(' | '))
+  if (portal.checked || portal.errors.length) empty.portal = portal
+
   const propOf = new Map<string, PropertyEmail>()
   const unitOf = new Map<string, string>()
   for (const l of (listingRows || []) as any[]) {
@@ -195,7 +204,8 @@ export async function pullNotices(days = 30): Promise<PullResult> {
 
     const raw = (r && typeof r.raw === 'object' && r.raw) ? r.raw : {}
     const { adults, children } = guestSplit(raw)
-    const sent = markedSentInGuesty(r, nameMap)
+    // Guesty's flag means an EMAIL went out. At a portal building that is not a registration.
+    const sent = !isPortal(p) && markedSentInGuesty(r, nameMap)
 
     const row: Record<string, any> = {
       ...fields,

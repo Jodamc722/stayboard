@@ -8,6 +8,8 @@ import { isVrLogin, hotelOnlyRes } from '@/lib/vr-gate'
 import { createGmailDraft, type GmailAttachment } from '@/lib/gmail-send'
 import { watchSupportDraft, checkSupportDrafts, sweepSentInGmail, sweepGuestyFlag, closePastArrivals } from '@/lib/support-drafts'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import { getSetting } from '@/lib/app-settings'
+import { RESERVATION_EMAILS_KEY, mergeProperties, portalIds } from '@/lib/reservation-emails'
 
 export const dynamic = 'force-dynamic'
 // The reconcile asks Gmail once per unsent notice; the platform default cut it off mid-sweep.
@@ -47,6 +49,10 @@ export async function POST(req: NextRequest) {
   let attachedName = ''
   let formMissing = false
   if (noticeId) {
+    // A portal building does not take these by email any more; the server says so too.
+    const { data: at } = await supabaseAdmin().from('reservation_notices').select('property_id').eq('id', noticeId).maybeSingle()
+    const portals = portalIds(mergeProperties(await getSetting<any>(RESERVATION_EMAILS_KEY, null).catch(() => null)))
+    if (at && portals.has(String((at as any).property_id))) return NextResponse.json({ error: 'This building is registered on its portal, not by email.' }, { status: 400 })
     try {
       const db = supabaseAdmin()
       const { data: notice, error: nErr } = await db.from('reservation_notices')

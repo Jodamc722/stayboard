@@ -87,13 +87,13 @@ export function ArrivalsLane() {
               <Row key={a.reservationId} dot={a.ready ? null : noticeOpen && a.notice?.form ? 'rose' : 'amber'} title={a.guest || 'Guest'}
                 tags={<>
                   {a.mandatory && <Tag tone="violet" title="A call the house always makes (VIP, long stay, high value or first-timer)">must call</Tag>}
-                  {a.notice && <Tag tone={a.notice.sent ? 'emerald' : a.notice.form ? 'rose' : 'amber'} title={a.notice.sent ? `Building notice sent${a.notice.sentBy ? ' by ' + a.notice.sentBy : ''}` : a.notice.form ? 'The building needs its registration form before this guest arrives' : 'The building notice has not gone out yet'}>{a.notice.sent ? 'notice sent' : a.notice.form ? 'form due' : 'notice due'}</Tag>}
+                  {a.notice && <Tag tone={a.notice.sent ? 'emerald' : a.notice.form ? 'rose' : 'amber'} title={a.notice.portal ? (a.notice.sent ? `Registered in the building's portal${a.notice.sentBy ? ' by ' + a.notice.sentBy : ''}` : 'Register this guest in the building\'s portal: open Front-desk notices') : a.notice.sent ? `Building notice sent${a.notice.sentBy ? ' by ' + a.notice.sentBy : ''}` : a.notice.form ? 'The building needs its registration form before this guest arrives' : 'The building notice has not gone out yet'}>{a.notice.portal ? (a.notice.sent ? 'registered' : 'portal due') : a.notice.sent ? 'notice sent' : a.notice.form ? 'form due' : 'notice due'}</Tag>}
                   <Tag tone={a.call.done ? 'emerald' : callOpen ? 'amber' : 'slate'} title={a.call.done ? `Welcome call ${a.call.outcome}${a.call.by ? ' · ' + a.call.by : ''}` : callOpen ? 'Welcome call still owed' : 'No call owed on this one'}>{a.call.done ? 'called' : callOpen ? 'call owed' : 'no call'}</Tag>
                   {a.ready && <Tag tone="emerald" title="Notice sent and call made">ready</Tag>}
                 </>}
                 meta={`${shortUnit(a.unit)} · ${CH(a.channel)}${a.nights ? ` · ${a.nights} night${a.nights === 1 ? '' : 's'}` : ''}${a.phone ? ' · ' + a.phone : ''}`}
                 actions={<>
-                  {!a.ready && noticeOpen && data?.canSend && <button onClick={() => markSent(a)} disabled={!!busy} className={GHOST} title="The building has its notice — record who sent it">{b ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} Sent</button>}
+                  {!a.ready && noticeOpen && data?.canSend && <button onClick={() => markSent(a)} disabled={!!busy} className={GHOST} title={a.notice?.portal ? 'The guest is in the building\'s portal — record who registered them' : 'The building has its notice — record who sent it'}>{b ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} {a.notice?.portal ? 'Registered' : 'Sent'}</button>}
                   {!a.ready && callOpen && data?.canCall && <>
                     <button onClick={() => call(a, 'no_answer')} disabled={!!busy} className={GHOST} title="No answer — try again later"><PhoneOff size={12} /></button>
                     <button onClick={() => call(a, 'voicemail')} disabled={!!busy} className={GHOST} title="Left a voicemail"><Voicemail size={12} /></button>
