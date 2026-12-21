@@ -84,7 +84,7 @@ export async function runBotanicaPacer(site: string, opts: { preview?: boolean; 
   const live = code ? await getLink(code) : null
   const linkReady = !!(live && live.kind === 'botanica' && linkUsable(live))
   if (!opts.preview && code && !linkReady) {
-    await note(from, 'Botanica Pacer email held today', 'The Botanica daily pickup email to Pacer did not go out because their report link was revoked or has expired in the link hub. To give them a new link and passcode, an admin opens /api/cron/botanica-pacer?rotate=1, then the next send mints it.')
+    await note(from, 'Botanica Pacer email held today', 'The Botanica daily pickup email to Pacer did not go out because their report link was revoked or has expired in the link hub. To give them a new link and passcode, an admin POSTs /api/cron/botanica-pacer?rotate=1, then the next send mints it.')
     return { ok: true, skipped: 'Held: the Pacer report link is revoked or expired.' }
   }
   if (!opts.preview && !code) {
@@ -118,6 +118,7 @@ export async function rotatePacerLink(): Promise<{ ok: boolean; revoked: boolean
   if (cfg.linkCode) {
     const { error } = await supabaseAdmin().from('share_links').update({ revoked_at: new Date().toISOString() }).eq('code', cfg.linkCode).eq('kind', 'botanica').is('revoked_at', null)
     revoked = !error
+    if (!revoked) return { ok: false, revoked }  // keep the code: never mint a second live link beside the old one
   }
   const { linkCode, passcodeSentAt, ...rest } = cfg
   const r = await setSetting(PACER_KEY, rest, 'botanica-pacer-rotate')
