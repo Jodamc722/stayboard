@@ -163,7 +163,7 @@ export async function GET(req: NextRequest) {
           for (const row of out.team) for (const b of Array.from(bzIdsByFirst[row.name] || [])) { const h = hbOf.get(b); if (h) (hbIdsByFirst[row.name] ||= new Set()).add(h) }
         }
       }
-      let cSum = 0, cleaners = 0, unmatched = 0
+      let cSum = 0, cleaners = 0, unmatched = 0, idMatched = 0, nameMatched = 0
       const unmatchedNames: string[] = []
       for (const row of out.team) {
         const bm = budget.get(row.name) ?? 0
@@ -174,6 +174,7 @@ export async function GET(req: NextRequest) {
           const hit = new Set<string>(byId.map(c => c.name))
           for (const full of fulls[row.name] || []) { const m = nameMatchesRoster(full, roster); if (m) hit.add(m) }
           clocked = hit.size ? Math.round(60 * cards.filter(c => hit.has(c.name)).reduce((a, c) => a + (c.hours || 0), 0)) : null
+          if (byId.length) idMatched++; else if (hit.size) nameMatched++
           if (bm && clocked == null) unmatchedNames.push((fulls[row.name] || [row.name])[0].split(/\s+/).map((w, i) => i ? w.charAt(0) + '.' : w).join(' '))
         }
         row.budgetH = bm ? Math.round(bm / 6) / 10 : null
@@ -182,6 +183,9 @@ export async function GET(req: NextRequest) {
         if (bm) { if (clocked != null) { cSum += clocked; cleaners++ } else if (cards) unmatched++ }
       }
       unmatchedNamesOut = unmatchedNames
+      // PROOF LINE (12-21): one log per load, counts only (no names, no hours), so a head's normal load shows in prod logs
+      // whether Homebase was read in full and how people matched.
+      console.log('[desk-hours] ' + JSON.stringify({ market, from, to, cards: cards ? cards.length : null, missing: clockedMissing.length, team: out.team.length, idMatched, nameMatched, unmatched: unmatchedNames.length }))
       // Cleaners only: people with departure cleans assigned. Inspectors and maintenance are on their own rows, not in the sum.
       const live = to >= today ? ' so far' : ''
       const w = cards ? budgetWord(cSum, budgetAll) : null
