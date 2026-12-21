@@ -174,6 +174,9 @@ export type HoursFlag = {
   untracked: number
   /** Share of the clock that sits on a task, 0 to 100. */
   coveragePct: number
+  /** Which rule put them here, for the page to word in its own language (lib/weekly-meeting-words). */
+  reasons: ('fewTasks' | 'lowCoverage')[]
+  /** The same reasons in English. */
   why: string[]
 }
 
@@ -197,11 +200,11 @@ export function hoursFlags(people: HoursPerson[], o?: { minHours?: number; tasks
     if (!p?.name || hours < minHours) continue
     const coverage = Math.max(0, Math.min(100, Math.round((taskHours / hours) * 100)))
     const rate = tasks / (hours / 8)
-    const why: string[] = []
-    if (rate < perShift) why.push(tasks === 0 ? `No tasks closed in ${r1(hours)} hours` : `${tasks} task${tasks === 1 ? '' : 's'} closed in ${r1(hours)} hours`)
-    if (coverage < cov) why.push(`Task time covers ${coverage}% of the clock`)
+    const why: string[] = [], reasons: HoursFlag['reasons'] = []
+    if (rate < perShift) { reasons.push('fewTasks'); why.push(tasks === 0 ? `No tasks closed in ${r1(hours)} hours` : `${tasks} task${tasks === 1 ? '' : 's'} closed in ${r1(hours)} hours`) }
+    if (coverage < cov) { reasons.push('lowCoverage'); why.push(`Task time covers ${coverage}% of the clock`) }
     if (!why.length) continue
-    out.push({ name: String(p.name), dept: String(p.dept || 'other'), hours: r1(hours), tasks, taskHours: r1(taskHours), untracked: r1(Math.max(0, hours - taskHours)), coveragePct: coverage, why })
+    out.push({ reasons, name: String(p.name), dept: String(p.dept || 'other'), hours: r1(hours), tasks, taskHours: r1(taskHours), untracked: r1(Math.max(0, hours - taskHours)), coveragePct: coverage, why })
   }
   return out.sort((a, b) => b.untracked - a.untracked || b.hours - a.hours)
 }

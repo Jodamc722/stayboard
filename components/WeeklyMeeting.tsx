@@ -8,7 +8,8 @@
 //   6. Action items, with an owner and a due date    → kept on this page; open ones carry to next Monday
 // Every number is the owning board's number. A block that cannot load says so and the rest of the page still works.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Loader2, Plus, Printer, RefreshCw, Trash2, Check, Undo2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Loader2, Plus, Printer, RefreshCw, Trash2, Check, Undo2, Presentation } from 'lucide-react'
+import { WeeklyDeck } from '@/components/WeeklyDeck'
 import { kpiRows, fmtValue, fmtDelta, type KpiRow } from '@/lib/gm-kpis'
 import {
   meetingWeek, billView, hoursFlags, parseBillLines, parseAmount, parseDue, mkId, dayWords, isYmd,
@@ -64,6 +65,7 @@ export function WeeklyMeeting() {
   const [meta, setMeta] = useState<{ today: string; canEdit: boolean; pending: Any } | null>(null)
   const [err, setErr] = useState('')
   const [saving, setSaving] = useState(false)
+  const [presenting, setPresenting] = useState(false)
   const rev = useRef(0)
   // The newest copy, for two changes made before the page repaints (the second must build on the first).
   const latest = useRef<MeetingDoc | null>(null)
@@ -130,8 +132,10 @@ export function WeeklyMeeting() {
           <button className={btn} onClick={() => setBack(b => Math.max(0, b - 1))} disabled={back === 0} title="The week after">Later <ChevronRight size={14} /></button>
           <button className={btn} onClick={() => setTick(t => t + 1)} title="Read every number again"><RefreshCw size={13} /> Refresh</button>
           <button className={btn} onClick={() => window.print()} title="Print or save as a PDF"><Printer size={13} /> Print</button>
+          <button className={'inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-[12.5px] font-semibold text-white hover:bg-brand-800'} onClick={() => setPresenting(true)} title="Open this meeting as slides, in English or Spanish"><Presentation size={14} /> Present</button>
         </div>
       </div>
+      {presenting ? <WeeklyDeck onClose={() => setPresenting(false)} data={{ today, week, doc, rows, showMoney, labor: labor.d, laborErr: labor.err, flags, bills, onboarding: ob, queue: pq, day: day.d, blocked: blocked.d }} /> : null}
       {err ? <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700">{err}</p> : null}
       {!can ? <p className={sub}>You can read this page. Changing bills, topics and action items needs edit access on Weekly meeting.</p> : null}
 
