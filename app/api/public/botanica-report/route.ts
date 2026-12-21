@@ -14,7 +14,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { linkGate } from '@/lib/passcode-gate'
-import { loadStays, inScope, roomsOn } from '@/lib/garden/segments'
+import { loadStays, inScope, roomsOn, sellableRooms } from '@/lib/garden/segments'
 import { BOTANICA_BASIS, BOTANICA_CUTOVER } from '@/lib/garden/botanica-rule'
 
 export const dynamic = 'force-dynamic'
@@ -78,7 +78,7 @@ export async function GET(req: NextRequest) {
     const all = await loadStays(OPEN_DATE, addDays(today, 400))
     const live = all.stays.filter(x => x.status !== 'canceled' && x.status !== 'no_show')
     const resv = live.map(st => inScope(st, 'botanica')).filter((x): x is NonNullable<typeof x> => !!x)
-    const hotelRooms = all.rooms.length
+    const hotelRooms = sellableRooms(all.rooms)   // 155 less the rooms blocked in Cloudbeds
 
     const rns: Record<string, number> = {}
     const rev: Record<string, number> = {}

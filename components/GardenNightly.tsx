@@ -85,7 +85,7 @@ function SplitBars({ sides }: { sides: { k: Scope; a: Agg }[] }) {
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 rounded-xl border border-white/15 bg-black/20 p-4">
       {bar('Occupancy', all.inv ? pct1(all.occ) : '—', b.rns, g.rns, all.inv || 1, n => (all.inv ? pct1(n / all.inv) : '—'))}
       {bar('Revenue', money0(all.rev), b.rev, g.rev, all.rev || 1, n => money0(n) + (all.rev ? ' · ' + Math.round((n / all.rev) * 100) + '%' : ''))}
-      <div className="sm:col-span-2 text-[11px] text-neutral-400">Botanica is the hotel&apos;s Airbnb bookings (never HotelTonight); Garden is every other channel. Both share the hotel&apos;s rooms, so they add up to the hotel. ADR: Botanica {b.rns ? money(b.adr) : '—'} · Garden {g.rns ? money(g.adr) : '—'}.</div>
+      <div className="sm:col-span-2 text-[11px] text-neutral-400">Botanica is the hotel&apos;s Airbnb bookings (never HotelTonight); Garden is every other channel. Both share the hotel&apos;s sellable rooms, so they add up to the hotel. Occupancy divides by the hotel&apos;s sellable rooms: every room less the ones blocked in Cloudbeds. Lighthouse does not keep a night-by-night history of blocks, so every night uses today&apos;s count. ADR: Botanica {b.rns ? money(b.adr) : '—'} · Garden {g.rns ? money(g.adr) : '—'}.</div>
     </div>
   )
 }

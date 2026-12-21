@@ -178,7 +178,7 @@ export default function BotanicaReportPage() {
   }, [rows])
 
   const downloadCsv = () => {
-    const lines = ['Date,Day,Hotel Rooms,Botanica Room Nights,Botanica Share of Hotel %,Revenue,Cleaning Revenue,ADR']
+    const lines = ['Date,Day,Sellable Hotel Rooms,Botanica Room Nights,Botanica Share of Hotel %,Revenue,Cleaning Revenue,ADR']
     for (const d of rows) {
       const occ = d.inv > 0 ? (Math.round((d.rns / d.inv) * 1000) / 10) + '%' : ''
       const adr = d.rns - (d.unpriced || 0) > 0 ? (d.rev / (d.rns - (d.unpriced || 0))).toFixed(2) : ''
@@ -259,7 +259,7 @@ export default function BotanicaReportPage() {
               <HeroStat label="Average ADR" value={total.rns - total.unpriced > 0 ? money(total.adr) : '—'} sub={'includes cleaning' + (total.unpriced ? ' · ' + total.unpriced + ' nights with no rate left out' : '')} />
               <HeroStat label="Hotel occupancy" value={total.inv > 0 ? pct1(total.hotelOcc) : '—'} sub={total.inv > 0 ? 'Botanica ' + pct1(total.occ) + ' + Garden ' + pct1(total.hotelOcc - total.occ) + ' · ' + total.rns + ' of ' + total.hotelRns + ' nights are Botanica' : ''} />
             </div>
-            <p className="text-[11px] text-neutral-400 mt-3 max-w-2xl">Botanica is the hotel&apos;s Airbnb bookings (never HotelTonight); every other channel is the Garden. Both share the hotel&apos;s {rows[0]?.inv || ''} rooms, so their occupancy adds up to the hotel&apos;s.{data.basis ? ' Revenue: ' + data.basis + '.' : ''}</p>
+            <p className="text-[11px] text-neutral-400 mt-3 max-w-2xl">Botanica is the hotel&apos;s Airbnb bookings (never HotelTonight); every other channel is the Garden. Both share the hotel&apos;s {rows[0]?.inv || ''} sellable rooms, so their occupancy adds up to the hotel&apos;s. Occupancy divides by the hotel&apos;s sellable rooms: every room less the ones blocked in Cloudbeds. Lighthouse does not keep a night-by-night history of blocks, so every night uses today&apos;s count.{data.basis ? ' Revenue: ' + data.basis + '.' : ''}</p>
             {pickerOpen && bannerOpts.length > 0 && (
               <div className="mt-4 print:hidden">
                 <div className="text-[10px] uppercase tracking-widest text-neutral-400 font-semibold mb-1.5">Banner photo{savingBanner ? ' · saving…' : ' · saved for everyone on this link'}</div>
@@ -319,7 +319,7 @@ export default function BotanicaReportPage() {
               <thead>
                 <tr className="text-[11px] uppercase tracking-wide text-neutral-400 border-b border-neutral-200">
                   <th className="px-3 py-2 text-left font-semibold">Date</th>
-                  <th className="px-3 py-2 text-right font-semibold">Hotel rooms</th>
+                  <th className="px-3 py-2 text-right font-semibold">Sellable rooms</th>
                   <th className="px-3 py-2 text-right font-semibold">Botanica nights</th>
                   <th className="px-3 py-2 text-right font-semibold">Share of hotel</th>
                   <th className="px-3 py-2 text-right font-semibold">Revenue</th>

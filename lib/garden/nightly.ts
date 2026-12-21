@@ -10,7 +10,7 @@
 // and how far ahead it was booked, for average length of stay and booking window.
 import 'server-only'
 import { supabaseAdmin } from '../supabase-admin'
-import { loadStays, narrow, leadDays, roomsOn, type Scope } from './segments'
+import { loadStays, narrow, leadDays, roomsOn, sellableRooms, type Scope } from './segments'
 import { channelName } from './revenue'
 
 /** `unpriced` = room nights of stays whose rate is missing in Cloudbeds (about $0): in `rns`, kept out of ADR (adrNights). */
@@ -38,9 +38,9 @@ export async function gardenNightly(opts: { from?: string; to?: string } = {}) {
   const days: Record<string, NightlyDay[]> = {}, rooms: Record<string, number> = {}
   for (const scope of ['all', 'garden', 'botanica'] as Scope[]) {
     const N = narrow(all, scope, null, channelName)
-    rooms[scope] = N.rooms.length
+    rooms[scope] = sellableRooms(N.rooms)
     const by: Record<string, NightlyDay> = {}
-    for (let t = lo; t < hi; t += DAY) { const d = iso(t); by[d] = { date: d, dow: DOW[new Date(t).getUTCDay()], inv: N.rooms.length, rns: 0, rev: 0, cleaning: 0, arr: 0, arrNights: 0, arrLead: 0, arrLeadCnt: 0, unpriced: 0 } }
+    for (let t = lo; t < hi; t += DAY) { const d = iso(t); by[d] = { date: d, dow: DOW[new Date(t).getUTCDay()], inv: rooms[scope], rns: 0, rev: 0, cleaning: 0, arr: 0, arrNights: 0, arrLead: 0, arrLeadCnt: 0, unpriced: 0 } }
     for (const x of N.stays) {
       if (x.status === 'canceled' || x.status === 'no_show') continue
       const perNight = x.total / x.nights, cleanNight = x.fees / x.nights

@@ -82,6 +82,9 @@ const s = (v: any) => (v == null ? '' : String(v))
 const num = (v: any) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 export const roomNumber = (name: string) => (s(name).match(/\b(\d{3,4})\b/) || [])[1] || ''
 export const wingOf = (name: string) => { const d = s(name).replace(/\D/g, ''); return d.length >= 4 ? d[0] + '000s' : d.length === 3 ? d[0] + '00s' : 'Other' }
+/** The hotel's SELLABLE rooms: every room less the ones blocked in Cloudbeds (Jon 2026-12-21: occupancy = nights sold ÷
+ *  (155 − blocked) × days). Every side divides by these, so Botanica + Garden = the hotel. */
+export const sellableRooms = (rooms: SegRoom[]) => rooms.filter(r => !r.blocked).length
 export const SEGMENT_LABEL: Record<Scope, string> = { all: 'Whole property', garden: 'Garden', botanica: 'Botanica' }
 
 /** Every physical room with its segment. */
