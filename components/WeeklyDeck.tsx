@@ -11,7 +11,7 @@
 // Every slide is drawn on a 1280 × 720 stage and scaled to where it is shown: a thumbnail, a laptop, a TV, a call.
 // EN / ES switches the furniture (lib/weekly-meeting-words): labels translate; names, units and anything somebody
 // typed, a slide they added included, stay exactly as written.
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { isValidElement, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Maximize2, X } from 'lucide-react'
 import { kpiRows, fmtValue, fmtDelta, type KpiRow } from '@/lib/gm-kpis'
 import { ComposedSlide } from '@/components/report/ComposedSlide'
@@ -23,14 +23,14 @@ export const STAGE_W = 1280, STAGE_H = 720
 const LANG_KEY = 'lh.weekly.lang'
 // STAY BRAND (Jon, 2026-12-21: "rebrand it to look more like Stay Hospitality"; lib/brand rules: navy, sand, white,
 // Julius Sans One for titles, Montserrat for everything else, no gold). Set inline so every theme draws the same deck.
-const INK = '#1B1F2E', NAVY = '#0A175F', SAND = '#FBF7F4', SAND2 = '#F3EADB', LINE = '#E6DCCD', SLATE = '#5B6170', GREEN = '#1F6B45', RED = '#B42318'
+const INK = '#1B1F2E', NAVY = '#0A175F', SAND = '#FBF7F4', SAND2 = '#F3EADB', LINE = '#E6DCCD', SLATE = '#5B6170', RED = '#B42318'
 const DISPLAY = "'Julius Sans One', 'Montserrat', sans-serif", UI = "'Montserrat', system-ui, sans-serif"
 const LOGO_NAVY = '/stay-logo-navy.svg', LOGO_WHITE = '/stay-logo-white.svg'
 const usd = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? '—' : '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
 const r1 = (n: Any) => (typeof n === 'number' && Number.isFinite(n) ? String(Math.round(n * 10) / 10) : '—')
 const numOr = (n: Any) => (typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('en-US') : '—')
 /** A table shows this many rows on a slide. More rows make more slides; nothing is dropped. */
-const ROWS = 8
+const ROWS = 6   // Mia 12-21: at most six rows a slide, in type a room can read
 const pages = <T,>(xs: T[], n: number): T[][] => { const out: T[][] = []; for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n)); return out.length ? out : [[]] }
 
 /** The numbers a GM update opens with, and the shorter set a market update opens with (keys from lib/gm-kpis). */
@@ -59,6 +59,8 @@ export type SlideDef = {
   key: string; title: string; body: ReactNode; dark?: boolean
   /** A navy slide with its own layout (the cover and the section openers): no heading, no footer line. */
   bare?: boolean
+  /** Nothing to show this week: left out of the deck, named on the "All clear" slide instead (Mia 12-21). */
+  empty?: boolean
   section?: Section
   /** Set on a slide somebody added: the page can edit, move and delete it. */
   custom?: CustomSlide
@@ -85,7 +87,7 @@ export function Stage({ slide, width, lang, model, at, n }: { slide: SlideDef; w
         <div className="relative h-full w-full overflow-hidden flex flex-col" style={{ background: dark ? NAVY : SAND, color: dark ? '#fff' : INK, padding: s.bare ? 0 : '40px 64px 64px' }}>
           {s.bare ? s.body : <>
             <div className="flex items-center" style={{ flex: 'none', gap: 16 }}>
-              <p className="uppercase truncate" style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '0.16em', color: dark ? 'rgba(255,255,255,0.7)' : SLATE, marginRight: 'auto' }}>{head}</p>
+              <p className="truncate" style={{ fontSize: 16, fontWeight: 600, color: dark ? 'rgba(255,255,255,0.7)' : SLATE, marginRight: 'auto' }}>{head}</p>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={dark ? LOGO_WHITE : LOGO_NAVY} alt="Stay Hospitality" style={{ height: 30, width: 'auto', flex: 'none' }} />
             </div>
@@ -95,9 +97,9 @@ export function Stage({ slide, width, lang, model, at, n }: { slide: SlideDef; w
             </> : null}
             <div className="flex flex-col" style={{ flex: '1 1 auto', minHeight: 0, marginTop: s.custom ? 10 : 0 }}>{s.body}</div>
             <div className="absolute" style={{ left: 64, right: 64, bottom: 40, height: 1, background: dark ? 'rgba(255,255,255,0.2)' : LINE }} />
-            <p className="absolute uppercase" style={{ left: 64, bottom: 16, fontSize: 11.5, fontWeight: 600, letterSpacing: '0.16em', color: dark ? 'rgba(255,255,255,0.6)' : SLATE }}>{foot}</p>
+            <p className="absolute" style={{ left: 64, bottom: 14, fontSize: 14, fontWeight: 600, color: dark ? 'rgba(255,255,255,0.6)' : SLATE }}>{foot}</p>
           </>}
-          {n ? <p className="absolute tabular-nums" style={{ right: 64, bottom: 16, fontSize: 12.5, fontWeight: 600, color: dark ? 'rgba(255,255,255,0.6)' : SLATE }}>{(at || 0) + 1} / {n}</p> : null}
+          {n ? <p className="absolute tabular-nums" style={{ right: 64, bottom: 14, fontSize: 14, fontWeight: 600, color: dark ? 'rgba(255,255,255,0.6)' : SLATE }}>{(at || 0) + 1} / {n}</p> : null}
         </div>
       </div>
     </div>
@@ -124,22 +126,26 @@ export function CustomBody({ cs, edit, set, pick }: { cs: CustomSlide; edit?: bo
 
 // ---- The slides ----------------------------------------------------------------------------------------------------
 
-const th = 'text-left font-semibold uppercase'
-const thS = { fontSize: 12, letterSpacing: '0.08em', padding: '0 14px 10px 0', color: SLATE } as const
-const tdS = { fontSize: 18, padding: '10px 14px 10px 0', lineHeight: 1.3, borderTop: '1px solid ' + LINE } as const
+const th = 'text-left font-semibold'
+const thS = { fontSize: 16, padding: '0 16px 10px 0', color: SLATE } as const
+const tdS = { fontSize: 21, padding: '13px 16px 13px 0', lineHeight: 1.3, borderTop: '1px solid ' + LINE } as const
 const rowCls = 'align-top'
 
 function Tile({ label, value, sub, tone, small }: { label: string; value: string; sub?: string; tone?: 'good' | 'bad' | 'warn' | null; small?: boolean }) {
+  // Mia 12-21: a look-back deck has no green, amber or red; what moved is navy bold, the rest slate. No value, no tile.
+  if (value == null || value === '' || value === '—') return null
   return (
-    <div style={{ background: '#fff', border: '1px solid ' + LINE, borderRadius: 14, padding: small ? '12px 14px' : '16px 18px', boxShadow: 'inset 0 3px 0 ' + NAVY }}>
-      <p className="uppercase" style={{ fontSize: small ? 11 : 12, fontWeight: 600, letterSpacing: '0.08em', lineHeight: 1.25, minHeight: small ? 28 : 30, color: SLATE }}>{label}</p>
-      <p className="tabular-nums" style={{ fontSize: small ? 27 : 34, fontWeight: 600, lineHeight: 1.1, marginTop: 4, color: NAVY }}>{value}</p>
-      <p className="tabular-nums" style={{ fontSize: small ? 12.5 : 14.5, marginTop: 4, minHeight: small ? 17 : 20, fontWeight: tone === 'bad' ? 600 : 400, color: tone === 'good' ? GREEN : tone === 'bad' ? RED : tone === 'warn' ? '#8A5A00' : SLATE }}>{sub || ' '}</p>
+    <div style={{ background: '#fff', border: '1px solid ' + LINE, borderRadius: 14, padding: small ? '14px 16px' : '18px 20px', boxShadow: 'inset 0 3px 0 ' + NAVY }}>
+      <p style={{ fontSize: small ? 15 : 16, fontWeight: 600, lineHeight: 1.25, minHeight: small ? 38 : 40, color: SLATE }}>{label}</p>
+      <p className="tabular-nums" style={{ fontSize: small ? 42 : 50, fontWeight: 600, lineHeight: 1.05, marginTop: 6, color: NAVY, whiteSpace: 'nowrap' }}>{value}</p>
+      <p className="tabular-nums" style={{ fontSize: small ? 15 : 16, marginTop: 6, minHeight: small ? 20 : 22, fontWeight: tone === 'good' || tone === 'bad' ? 600 : 400, color: tone === 'good' || tone === 'bad' ? NAVY : SLATE }}>{sub || ' '}</p>
     </div>
   )
 }
 const Empty = ({ children }: { children: ReactNode }) => <p style={{ fontSize: 22, marginTop: 8, color: SLATE }}>{children}</p>
-const Foot = ({ children }: { children: ReactNode }) => <p style={{ fontSize: 14, marginTop: 12, color: SLATE }}>{children}</p>
+/** "Nothing this week": a slide whose whole body is this is left out and named on the All clear slide. */
+const None = ({ children }: { children: ReactNode }) => <Empty>{children}</Empty>
+const Foot = ({ children }: { children: ReactNode }) => <p style={{ fontSize: 15, marginTop: 14, color: SLATE }}>{children}</p>
 const DEPT: Record<string, string> = { housekeeping: 'Housekeeping', supervision: 'Supervision', maintenance: 'Maintenance', inspection: 'Inspection' }
 
 function kpiTiles(lang: DeckLang, keys: string[], kpi: Any | null, rev: Any | null, day: Any | null, small?: boolean): ReactNode[] | null {
@@ -149,8 +155,8 @@ function kpiTiles(lang: DeckLang, keys: string[], kpi: Any | null, rev: Any | nu
   const rows = keys.map(k => all.find(r => r.key === k)).filter((r): r is KpiRow => !!r && !r.hidden)
   return rows.map(r => (
     <Tile key={r.key} small={small} label={kpiLabel(lang, r.key, r.label)} value={fmtValue(r.fmt, r.value)}
-      sub={r.delta == null ? (r.prev == null ? '' : tr(lang, 'no change')) : `${fmtDelta(r, r.delta)} ${tr(lang, 'vs')} ${fmtValue(r.fmt, r.prev)}`}
-      tone={r.trend === 1 ? 'good' : r.trend === -1 ? 'bad' : null} />
+      sub={r.delta == null || r.delta === 0 ? (r.prev == null ? '' : tr(lang, 'no change')) : `${r.delta > 0 ? '▲' : '▼'} ${fmtDelta(r, r.delta).replace(/^[+-]/, '')} ${tr(lang, 'vs')} ${fmtValue(r.fmt, r.prev)}`}
+      tone={null} />
   ))
 }
 
@@ -175,7 +181,7 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
         </div>
       </div>
       <div className="flex flex-col justify-center" style={{ width: '50%', paddingLeft: 56, borderLeft: '1px solid rgba(255,255,255,0.18)' }}>
-        <p className="uppercase" style={{ fontSize: 13, fontWeight: 600, letterSpacing: '0.2em', marginBottom: 16, color: SAND2 }}>{t('Agenda')}</p>
+        <p style={{ fontSize: 17, fontWeight: 600, marginBottom: 16, color: SAND2 }}>{t('Agenda')}</p>
         <ol style={{ fontSize: agenda.length > 11 ? 18 : 21, lineHeight: 1.55 }}>
           {agenda.slice(0, 14).map((a, k) => <li key={k} className="flex" style={{ gap: 14 }}><span className="tabular-nums" style={{ width: 28, flex: 'none', color: 'rgba(255,255,255,0.5)' }}>{String(k + 1).padStart(2, '0')}</span><span className="truncate">{a}</span></li>)}
         </ol>
@@ -187,19 +193,21 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
   const lab = d.labor
   const loading = <Empty>{t('Loading…')}</Empty>
 
-  secs.forEach((sec, si) => {
-    const push = (key: string, title: string, body: ReactNode) => out.push({ key: sec.id + ':' + key, title, body, section: sec })
+  let opened = 0
+  secs.forEach(sec => {
+    const push = (key: string, title: string, body: ReactNode) => out.push({ key: sec.id + ':' + key, title, body, section: sec, empty: isValidElement(body) && body.type === None })
     // Each section opens on its own navy slide: the number, the name, who presents it.
     const where = sec.kind === 'market' && sec.markets.length ? sec.markets.map(marketWords).join(' + ') : ''
-    out.push({ key: sec.id + ':open', title: t(sec.title), dark: true, bare: true, section: sec, body: (
+    // Mia 12-21: full navy openers only for the presenters' sections (GM and the markets); the rest carry the small section label.
+    if (sec.kind === 'gm' || sec.kind === 'market') out.push({ key: sec.id + ':open', title: t(sec.title), dark: true, bare: true, section: sec, body: (
       <div className="flex flex-col h-full" style={{ padding: '56px 72px' }}>
         <div className="flex items-center">
-          <p className="uppercase" style={{ fontSize: 13, fontWeight: 600, letterSpacing: '0.2em', color: SAND2, marginRight: 'auto' }}>{t('Weekly market meeting')} · {day(d.week.from)} {t('to')} {day(d.week.to)}</p>
+          <p style={{ fontSize: 17, fontWeight: 600, color: SAND2, marginRight: 'auto' }}>{t('Weekly market meeting')} · {day(d.week.from)} {t('to')} {day(d.week.to)}</p>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={LOGO_WHITE} alt="Stay Hospitality" style={{ height: 34, width: 'auto' }} />
         </div>
         <div style={{ marginTop: 'auto', marginBottom: 'auto' }}>
-          <p className="tabular-nums" style={{ fontFamily: DISPLAY, fontSize: 120, lineHeight: 1, color: 'rgba(255,255,255,0.22)' }}>{String(si + 1).padStart(2, '0')}</p>
+          <p className="tabular-nums" style={{ fontFamily: DISPLAY, fontSize: 120, lineHeight: 1, color: 'rgba(255,255,255,0.22)' }}>{String(++opened).padStart(2, '0')}</p>
           <h2 style={{ fontFamily: DISPLAY, fontWeight: 400, fontSize: 64, lineHeight: 1.08, marginTop: 8 }}>{t(sec.title)}</h2>
           <div style={{ height: 3, width: 72, margin: '22px 0', background: SAND2 }} />
           <p style={{ fontSize: 24 }}>{sec.lead ? t('Presented by {name}', { name: sec.lead }) : ''}{sec.lead && where ? ' · ' : ''}{where}</p>
@@ -208,13 +216,13 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
     ) })
 
     if (sec.kind === 'gm') {
-      const tiles = kpiTiles(lang, GM_KPIS.slice(0, lab ? 10 : 12), d.kpi.all, d.rev.all, d.day)
+      const tiles = kpiTiles(lang, GM_KPIS.slice(0, lab ? 10 : 12), d.kpi.all, d.rev.all, d.day, true)
       if (tiles && lab) {
         const showMoney = d.kpi.all ? d.kpi.all.moneyHidden !== true : true
-        tiles.push(<Tile key="hpc" label={t('Hours per clean')} value={r1(lab.hoursPerClean)} sub={showMoney && typeof lab.costPerClean === 'number' ? `${usd(lab.costPerClean)} ${t('labor a clean')}` : ''} />)
-        tiles.push(<Tile key="hrs" label={t('Hours on the clock')} value={r1(lab.totals?.hours)} sub={`${r1(lab.totals?.overtime)} ${t('overtime')} · ${lab.totals?.people ?? '—'} ${t('people')}`} tone={(lab.totals?.overtime || 0) > 0 ? 'warn' : null} />)
+        tiles.push(<Tile small key="hpc" label={t('Hours per clean')} value={r1(lab.hoursPerClean)} sub={showMoney && typeof lab.costPerClean === 'number' ? `${usd(lab.costPerClean)} ${t('labor a clean')}` : ''} />)
+        tiles.push(<Tile small key="hrs" label={t('Hours on the clock')} value={r1(lab.totals?.hours)} sub={`${r1(lab.totals?.overtime)} ${t('overtime')} · ${lab.totals?.people ?? '—'} ${t('people')}`} tone={(lab.totals?.overtime || 0) > 0 ? 'warn' : null} />)
       }
-      push('kpis', t('Last week in numbers'), tiles && tiles.length ? <><div className="grid grid-cols-4" style={{ gap: 14 }}>{tiles}</div><Foot>{t('The change is against the week before')}</Foot></> : loading)
+      push('kpis', t('Last week in numbers'), tiles && tiles.length ? <><div className="grid grid-cols-6" style={{ gap: 12 }}>{tiles}</div><Foot>{t('The change is against the week before')}</Foot></> : loading)
     }
 
     if (sec.kind === 'market') {
@@ -239,7 +247,7 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
       const tiles = hkTiles(dash?.tiles)
       const hkTeam: Any[] = Array.isArray(dash?.team) ? (dash.team as Any[]).filter(r => (r.cleans || 0) + (r.toClean || 0) > 0).sort((a, b) => (b.cleans || 0) - (a.cleans || 0)) : []
       push('hk', t('Housekeeping KPIs'), !ops || ops.dash === null && !ops.err.length ? loading : !dash ? <Empty>{t('Could not load')}: {ops.err.join(' · ')}</Empty> : <>
-        <div className="grid grid-cols-5" style={{ gap: 12 }}>{tiles.map((x: Any) => <Tile key={x.key} small label={x.label} value={String(x.value ?? '—')} sub={x.sub || ''} tone={x.alert ? 'bad' : null} />)}</div>
+        <div className="grid grid-cols-5" style={{ gap: 12 }}>{tiles.map((x: Any) => <Tile key={x.key} small label={x.label} value={String(x.value ?? '—')} sub={x.sub || ''} />)}</div>
         {hkTeam.length && dash.kpiView ? <table className="w-full" style={{ marginTop: 18 }}>
           <thead><tr>
             <th className={th} style={thS}>{t('Housekeeper')}</th><th className={th + ' text-right'} style={thS}>{t('Departure cleans')}</th>
@@ -248,12 +256,12 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
           </tr></thead>
           <tbody>{hkTeam.slice(0, 6).map(r => (
             <tr key={r.name} className={rowCls}>
-              <td className="font-semibold whitespace-nowrap" style={{ ...tdS, fontSize: 17, padding: '8px 14px 8px 0', color: INK }}>{r.name}</td>
-              <td className="text-right tabular-nums" style={{ ...tdS, fontSize: 17, padding: '8px 14px 8px 0' }}>{r.cleans}</td>
-              <td className="text-right tabular-nums" style={{ ...tdS, fontSize: 17, padding: '8px 14px 8px 0' }}>{r.hours == null ? '—' : Number(r.hours).toFixed(1) + ' h'}</td>
-              <td className="text-right tabular-nums font-semibold" style={{ ...tdS, fontSize: 17, padding: '8px 14px 8px 0', color: r.withinPct == null ? SLATE : r.withinPct >= 80 ? GREEN : r.withinPct < 60 ? RED : INK }}>{r.withinPct == null ? '—' : r.withinPct + '%'}</td>
-              <td className="text-right tabular-nums" style={{ ...tdS, fontSize: 17, padding: '8px 14px 8px 0' }}>{r.clockedH == null ? '—' : r1(r.clockedH) + ' h'}</td>
-              <td className="text-right tabular-nums" style={{ ...tdS, fontSize: 17, padding: '8px 0' }}>{r.budgetH == null ? '—' : r1(r.budgetH) + ' h'}</td>
+              <td className="font-semibold whitespace-nowrap" style={{ ...tdS, color: INK }}>{r.name}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS }}>{r.cleans}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS }}>{r.hours == null ? '—' : Number(r.hours).toFixed(1) + ' h'}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS, color: r.withinPct == null ? SLATE : INK }}>{r.withinPct == null ? '—' : r.withinPct + '%'}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS }}>{r.clockedH == null ? '—' : r1(r.clockedH) + ' h'}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS, paddingRight: 0 }}>{r.budgetH == null ? '—' : r1(r.budgetH) + ' h'}</td>
             </tr>
           ))}</tbody>
         </table> : null}
@@ -263,12 +271,12 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
       // BILLABLE LABOR: maintenance hours billed to owners against hours on the clock (the desk's Maintenance card).
       const maint = ops?.maint
       const mRows: Any[] = Array.isArray(maint?.rows) ? maint.rows : []
-      push('billable', t('Billable labor'), !ops || ops.maint === null && !ops.err.length ? loading : !maint ? <Empty>{t('Could not load')}: {ops.err.join(' · ')}</Empty> : maint.hidden ? <Empty>{t('Hours are shown to admins and the market lead only.')}</Empty> : <>
+      push('billable', t('Billable labor'), !ops || ops.maint === null && !ops.err.length ? loading : !maint ? <Empty>{t('Could not load')}: {ops.err.join(' · ')}</Empty> : maint.hidden ? <Empty>{t('Hours are shown to admins and the market lead only.')}</Empty> : !mRows.length && !(maint.total && (maint.total.clockedH || maint.total.billedH)) ? <None>{t('No maintenance hours in this market last week.')}</None> : <>
         {maint.total ? <div className="grid grid-cols-4" style={{ gap: 14, marginBottom: 16 }}>
           <Tile label={t('Hours billed')} value={r1(maint.total.billedH) + ' h'} sub={t('charges on finished tasks')} />
           <Tile label={t('Hours on the clock')} value={r1(maint.total.clockedH) + ' h'} sub={t('maintenance team, Homebase')} />
-          <Tile label={t('Billed share')} value={maint.total.pct == null ? '—' : maint.total.pct + '%'} sub={t('billed hours over clocked hours')} tone={maint.total.pct == null ? null : maint.total.pct >= 60 ? 'good' : maint.total.pct < 40 ? 'bad' : null} />
-          <Tile label={t('Tasks closed, no charge')} value={numOr(maint.total.noCharge)} sub={`${t('of')} ${numOr(maint.total.tasks)} ${t('tasks closed')}`} tone={maint.total.noCharge ? 'warn' : null} />
+          <Tile label={t('Billed share')} value={maint.total.pct == null ? '—' : maint.total.pct + '%'} sub={t('billed hours over clocked hours')} />
+          <Tile label={t('Tasks closed, no charge')} value={numOr(maint.total.noCharge)} sub={`${t('of')} ${numOr(maint.total.tasks)} ${t('tasks closed')}`} />
         </div> : null}
         {!mRows.length ? <Empty>{t('No maintenance hours in this market last week.')}</Empty> : <table className="w-full">
           <thead><tr><th className={th} style={thS}>{t('Person')}</th><th className={th + ' text-right'} style={thS}>{t('Clocked')}</th><th className={th + ' text-right'} style={thS}>{t('Billed')}</th><th className={th + ' text-right'} style={thS}>{t('Billed share')}</th><th className={th + ' text-right'} style={thS}>{t('Tasks closed')}</th><th className={th + ' text-right'} style={{ ...thS, paddingRight: 0 }}>{t('No charge')}</th></tr></thead>
@@ -277,9 +285,9 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
               <td className="font-semibold" style={{ ...tdS, color: INK }}>{r.name}</td>
               <td className="text-right tabular-nums" style={tdS}>{r1(r.clockedH)} h</td>
               <td className="text-right tabular-nums" style={tdS}>{r1(r.billedH)} h</td>
-              <td className="text-right tabular-nums font-semibold" style={{ ...tdS, color: r.pct == null ? SLATE : r.pct >= 60 ? GREEN : r.pct < 40 ? RED : INK }}>{r.pct == null ? '—' : r.pct + '%'}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS, color: r.pct == null ? SLATE : INK }}>{r.pct == null ? '—' : r.pct + '%'}</td>
               <td className="text-right tabular-nums" style={tdS}>{r.tasks}</td>
-              <td className="text-right tabular-nums" style={{ ...tdS, paddingRight: 0, color: r.noCharge ? '#8A5A00' : SLATE }}>{r.noCharge}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS, paddingRight: 0, color: r.noCharge ? INK : SLATE }}>{r.noCharge}</td>
             </tr>
           ))}</tbody>
         </table>}
@@ -288,27 +296,26 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
 
       // Completion by team member, for this section's markets
       const mine = d.team ? d.team.filter(r => !sec.markets.length || sec.markets.indexOf(r.market) >= 0) : null
-      const chunks = mine ? pages(mine, ROWS + 1) : [[]]
+      const chunks = mine ? pages(mine, ROWS) : [[]]
       chunks.forEach((chunk, ci) => push('team' + ci, t('Completion by team member') + (chunks.length > 1 ? ` · ${ci + 1}/${chunks.length}` : ''), !mine
         ? <Empty>{d.teamErr ? `${t('Could not load')}: ${d.teamErr}` : t('Loading…')}</Empty>
-        : !mine.length ? <Empty>{t('No tasks were scheduled for this market in the week.')}</Empty> : <>
+        : !mine.length ? <None>{t('No tasks were scheduled for this market in the week.')}</None> : <>
           <table className="w-full">
             <thead><tr>
               <th className={th} style={thS}>{t('Person')}</th><th className={th} style={thS}>{t('Team')}</th>
               <th className={th + ' text-right'} style={thS}>{t('Assigned')}</th><th className={th + ' text-right'} style={thS}>{t('Finished')}</th>
               <th className={th + ' text-right'} style={thS}>{t('Completion')}</th><th className={th + ' text-right'} style={thS}>{t('Still open')}</th>
-              <th className={th + ' text-right'} style={thS}>{t('Hours')}</th><th className={th + ' text-right'} style={{ ...thS, paddingRight: 0 }}>{t('Hours with no task')}</th>
+              <th className={th + ' text-right'} style={{ ...thS, paddingRight: 0 }}>{t('Hours')}</th>
             </tr></thead>
             <tbody>{chunk.map(r => (
               <tr key={r.name} className={rowCls}>
                 <td className="font-semibold text-ink whitespace-nowrap" style={tdS}>{r.name}{!one ? <span className="text-muted font-normal" style={{ fontSize: 14 }}> · {marketWords(r.market)}</span> : null}</td>
-                <td className="whitespace-nowrap" style={{ ...tdS, fontSize: 16 }}>{t(DEPT[r.dept] || 'Other')}</td>
+                <td className="whitespace-nowrap" style={tdS}>{t(DEPT[r.dept] || 'Other')}</td>
                 <td className="text-right tabular-nums" style={tdS}>{r.assigned}</td>
                 <td className="text-right tabular-nums" style={tdS}>{r.finished}</td>
-                <td className={'text-right tabular-nums font-semibold ' + (r.pct == null ? 'text-muted' : r.pct >= 95 ? 'text-emerald-700' : r.pct < 80 ? 'text-rose-700' : 'text-ink')} style={tdS}>{r.pct == null ? '—' : r.pct + '%'}</td>
-                <td className={'text-right tabular-nums ' + (r.open ? 'text-rose-700 font-semibold' : 'text-muted')} style={tdS}>{r.open}</td>
-                <td className="text-right tabular-nums" style={tdS}>{r.hours == null ? '—' : r.hours}</td>
-                <td className={'text-right tabular-nums ' + (r.flagged ? 'text-rose-700 font-semibold' : '')} style={{ ...tdS, paddingRight: 0 }}>{r.noTask == null ? '—' : r.noTask}</td>
+                <td className={'text-right tabular-nums ' + (r.pct == null ? 'text-muted' : 'text-ink')} style={tdS}>{r.pct == null ? '—' : r.pct + '%'}</td>
+                <td className={'text-right tabular-nums ' + (r.open ? 'text-ink' : 'text-muted')} style={tdS}>{r.open}</td>
+                <td className="text-right tabular-nums" style={{ ...tdS, paddingRight: 0 }}>{r.hours == null ? '—' : r.hours}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -317,20 +324,20 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
 
       // PROJECTS AND ONBOARDING: the homes coming online in this market (the desk's New properties).
       const props: Any[] = Array.isArray(ops?.props?.rows) ? ops!.props.rows : []
-      push('projects', t('Projects and onboarding'), !ops || ops.props === null && !ops.err.length ? loading : !ops.props ? <Empty>{t('Could not load')}: {ops.err.join(' · ')}</Empty> : !props.length ? <Empty>{t('No homes are onboarding in this market.')}</Empty> : <>
+      push('projects', t('Projects and onboarding'), !ops || ops.props === null && !ops.err.length ? loading : !ops.props ? <Empty>{t('Could not load')}: {ops.err.join(' · ')}</Empty> : !props.length ? <None>{t('No homes are onboarding in this market.')}</None> : <>
         <p className="tabular-nums" style={{ fontSize: 20, marginBottom: 12 }}><b style={{ color: NAVY }}>{props.length}</b> {t(props.length === 1 ? 'home coming online' : 'homes coming online')}</p>
         <table className="w-full">
           <thead><tr><th className={th} style={thS}>{t('Home')}</th><th className={th} style={thS}>{t('Live date')}</th><th className={th} style={thS}>{t('Stage')}</th><th className={th} style={{ ...thS, paddingRight: 0 }}>{t('Next step')}</th></tr></thead>
-          <tbody>{props.slice(0, 7).map((r, k) => (
+          <tbody>{props.slice(0, 6).map((r, k) => (
             <tr key={r.key || k} className={rowCls}>
-              <td className="font-semibold" style={{ ...tdS, fontSize: 17, color: INK }}>{r.name || '—'}</td>
-              <td className="whitespace-nowrap" style={{ ...tdS, fontSize: 16 }}>{r.liveDate && isYmd(r.liveDate) ? day(r.liveDate) : t('not set')}</td>
-              <td className="whitespace-nowrap" style={{ ...tdS, fontSize: 16 }}>{r.stage ? t(String(r.stage)) : '—'}</td>
-              <td style={{ ...tdS, fontSize: 15, paddingRight: 0, color: SLATE }}>{r.next || r.status || '—'}</td>
+              <td className="font-semibold" style={{ ...tdS, color: INK }}>{r.name || '—'}</td>
+              <td className="whitespace-nowrap" style={tdS}>{r.liveDate && isYmd(r.liveDate) ? day(r.liveDate) : t('not set')}</td>
+              <td className="whitespace-nowrap" style={tdS}>{r.stage ? t(String(r.stage)) : '—'}</td>
+              <td style={{ ...tdS, paddingRight: 0, color: SLATE }}>{r.next || r.status || '—'}</td>
             </tr>
           ))}</tbody>
         </table>
-        {props.length > 7 ? <Foot>+{props.length - 7} {t('more on the Ops desk')}</Foot> : null}
+        {props.length > 6 ? <Foot>+{props.length - 6} {t('more on the Ops desk')}</Foot> : null}
       </>)
 
       // GUEST REVIEWS: last week's reviews per market, and the units closest to a line.
@@ -342,18 +349,18 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
               {!one ? <p className="font-semibold" style={{ fontSize: 18, marginBottom: 8, color: INK }}>{marketWords(m)}</p> : null}
               {!r ? loading : !h ? <Empty>{t('Could not load')}</Empty> : <div className="grid grid-cols-5" style={{ gap: one ? 14 : 10 }}>
                 <Tile small={!one} label={t('Reviews')} value={numOr(h.n)} />
-                <Tile small={!one} label={t('Average')} value={h.avg == null ? '—' : String(h.avg)} sub={h.prevAvg == null ? '' : `${t('week before')} ${h.prevAvg}`} tone={h.avg != null && h.prevAvg != null ? (h.avg > h.prevAvg ? 'good' : h.avg < h.prevAvg ? 'bad' : null) : null} />
+                <Tile small={!one} label={t('Average')} value={h.avg == null ? '—' : String(h.avg)} sub={h.prevAvg == null ? '' : `${t('week before')} ${h.prevAvg}`} />
                 <Tile small={!one} label={t('Five-star share')} value={h.fiveShare == null ? '—' : h.fiveShare + '%'} sub={h.prevFiveShare == null ? '' : `${t('week before')} ${h.prevFiveShare}%`} />
-                <Tile small={!one} label={t('Low reviews')} value={numOr(h.lowCount)} tone={h.lowCount ? 'bad' : null} />
-                <Tile small={!one} label={t('Waiting for a reply')} value={numOr(h.awaitingReply)} tone={h.awaitingReply ? 'warn' : null} />
+                <Tile small={!one} label={t('Low reviews')} value={numOr(h.lowCount)} />
+                <Tile small={!one} label={t('Waiting for a reply')} value={numOr(h.awaitingReply)} />
               </div>}
             </div>
           )
         })}
         {(() => {
-          const risk: Any[] = mks.flatMap(m => (d.rev[m]?.atRisk || []) as Any[]).slice(0, one ? 5 : 3)
+          const risk: Any[] = mks.flatMap(m => (d.rev[m]?.atRisk || []) as Any[]).slice(0, one ? 5 : 2)
           return risk.length ? <>
-            <p className="uppercase" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', color: SLATE, marginTop: 18, marginBottom: 6 }}>{t('Units to watch')}</p>
+            <p style={{ fontSize: 16, fontWeight: 600, color: SLATE, marginTop: 18, marginBottom: 6 }}>{t('Units to watch')}</p>
             <ul>{risk.map((u, k) => (
               <li key={k} className="flex" style={{ gap: 14, padding: '7px 0', borderTop: '1px solid ' + LINE, fontSize: 17 }}>
                 <span className="font-semibold" style={{ color: INK, minWidth: 220 }}>{u.unit}</span>
@@ -362,22 +369,21 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
             ))}</ul>
           </> : null
         })()}
-        <Foot>{t('Reviews written in the week, Airbnb arrives in Guesty about two weeks late.')}</Foot>
+        {one ? <Foot>{t('Reviews written in the week, Airbnb arrives in Guesty about two weeks late.')}</Foot> : null}
       </>)
 
       // PMs AND DEEP CLEANS: the recurring programs for this market (Upkeep).
       const lines = ops?.upkeep ? upkeepLines(ops.upkeep) : null
-      push('upkeep', t('PMs and deep cleans'), !ops || !lines && !ops.err.length ? loading : !lines ? <Empty>{t('Could not load')}: {ops.err.join(' · ')}</Empty> : !lines.length ? <Empty>{t('No PM or deep-clean programs are set up for this market.')}</Empty> : <>
+      push('upkeep', t('PMs and deep cleans'), !ops || !lines && !ops.err.length ? loading : !lines ? <Empty>{t('Could not load')}: {ops.err.join(' · ')}</Empty> : !lines.length ? <None>{t('No PM or deep-clean programs are set up for this market.')}</None> : <>
         <table className="w-full">
-          <thead><tr><th className={th} style={thS}>{t('Program')}</th><th className={th + ' text-right'} style={thS}>{t('Late')}</th><th className={th + ' text-right'} style={thS}>{t('Over 90 days late')}</th><th className={th + ' text-right'} style={thS}>{t('Due in 14 days')}</th><th className={th + ' text-right'} style={thS}>{t('On track')}</th><th className={th + ' text-right'} style={{ ...thS, paddingRight: 0 }}>{t('Current')}</th></tr></thead>
-          <tbody>{lines.slice(0, 8).map(l => (
+          <thead><tr><th className={th} style={thS}>{t('Program')}</th><th className={th + ' text-right'} style={thS}>{t('Late')}</th><th className={th + ' text-right'} style={thS}>{t('Over 90 days late')}</th><th className={th + ' text-right'} style={thS}>{t('Due in 14 days')}</th><th className={th + ' text-right'} style={{ ...thS, paddingRight: 0 }}>{t('On track')}</th></tr></thead>
+          <tbody>{lines.slice(0, 6).map(l => (
             <tr key={l.key} className={rowCls}>
               <td className="font-semibold" style={{ ...tdS, color: INK }}>{l.label}</td>
-              <td className="text-right tabular-nums font-semibold" style={{ ...tdS, color: l.late ? RED : SLATE }}>{l.late}</td>
-              <td className="text-right tabular-nums" style={{ ...tdS, color: l.late90plus ? RED : SLATE }}>{l.late90plus}</td>
+              <td className="text-right tabular-nums font-semibold" style={{ ...tdS, color: l.late ? NAVY : SLATE }}>{l.late}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS, fontWeight: l.late90plus ? 600 : 400, color: l.late90plus ? NAVY : SLATE }}>{l.late90plus}</td>
               <td className="text-right tabular-nums" style={tdS}>{l.soon}</td>
-              <td className="text-right tabular-nums" style={tdS}>{l.ok + l.booked}</td>
-              <td className="text-right tabular-nums font-semibold" style={{ ...tdS, paddingRight: 0, color: l.healthPct == null ? SLATE : l.healthPct >= 90 ? GREEN : l.healthPct < 70 ? RED : INK }}>{l.healthPct == null ? '—' : l.healthPct + '%'}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS, paddingRight: 0 }}>{l.ok + l.booked}</td>
             </tr>
           ))}</tbody>
         </table>
@@ -389,17 +395,17 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
       const ob = d.onboarding
       const open: Any[] = ob ? (ob.rows as Any[]).filter(r => !r.live) : []
       const chunks = pages(open, ROWS)
-      chunks.forEach((chunk, ci) => push('pipe' + ci, t('Onboarding pipeline') + (chunks.length > 1 ? ` · ${ci + 1}/${chunks.length}` : ''), !ob ? <Empty>{t('Could not load')}</Empty> : !open.length ? <Empty>{t('No owner onboardings are open.')}</Empty> : <>
-        {ci === 0 ? <p className="tabular-nums" style={{ fontSize: 21, marginBottom: 12 }}><b>{ob.open}</b> {t('open')}{ob.late ? <span className="text-rose-700 font-semibold">{'   '}{ob.late} {t('past live date')}</span> : null}</p> : null}
+      chunks.forEach((chunk, ci) => push('pipe' + ci, t('Onboarding pipeline') + (chunks.length > 1 ? ` · ${ci + 1}/${chunks.length}` : ''), !ob ? <Empty>{t('Could not load')}</Empty> : !open.length ? <None>{t('No owner onboardings are open.')}</None> : <>
+        {ci === 0 ? <p className="tabular-nums" style={{ fontSize: 21, marginBottom: 12 }}><b>{ob.open}</b> {t('open')}{ob.late ? <span className="font-semibold" style={{ color: NAVY }}>{'   '}{ob.late} {t('past live date')}</span> : null}</p> : null}
         <table className="w-full">
           <thead><tr><th className={th} style={thS}>{t('Onboarding')}</th><th className={th} style={thS}>{t('Owner')}</th><th className={th} style={thS}>{t('Stage')}</th><th className={th} style={thS}>{t('Live date')}</th><th className={th} style={thS}>{t('Still missing')}</th></tr></thead>
           <tbody>{chunk.map(r => (
             <tr key={r.code} className={rowCls}>
-              <td className="font-semibold text-ink" style={{ ...tdS, fontSize: 17, padding: '9px 14px 9px 0' }}>{r.property || '—'}</td>
-              <td style={{ ...tdS, fontSize: 16, padding: '9px 14px 9px 0' }}>{r.owner}</td>
-              <td className="whitespace-nowrap" style={{ ...tdS, fontSize: 16, padding: '9px 14px 9px 0' }}>{t(r.stage)}</td>
-              <td className={'whitespace-nowrap ' + (r.late ? 'text-rose-700 font-semibold' : !r.liveDate ? 'text-amber-700' : '')} style={{ ...tdS, fontSize: 16, padding: '9px 14px 9px 0' }}>{r.liveDate ? day(r.liveDate) + (r.late ? ` · ${Math.abs(r.daysToLive)} ${t(Math.abs(r.daysToLive) === 1 ? 'day late' : 'days late')}` : '') : t('not set')}</td>
-              <td className="text-muted" style={{ ...tdS, fontSize: 15, padding: '9px 0' }}>{(r.missing as string[]).filter(m => m !== 'Live date').map(m => t(m)).join(', ') || '—'}</td>
+              <td className="font-semibold text-ink" style={{ ...tdS }}>{r.property || '—'}</td>
+              <td style={{ ...tdS }}>{r.owner}</td>
+              <td className="whitespace-nowrap" style={{ ...tdS }}>{t(r.stage)}</td>
+              <td className={'whitespace-nowrap ' + (r.late ? 'font-semibold' : !r.liveDate ? 'text-muted' : '')} style={{ ...tdS }}>{r.liveDate ? day(r.liveDate) + (r.late ? ` · ${Math.abs(r.daysToLive)} ${t(Math.abs(r.daysToLive) === 1 ? 'day late' : 'days late')}` : '') : t('not set')}</td>
+              <td className="text-muted" style={{ ...tdS, paddingRight: 0 }}>{(r.missing as string[]).filter(m => m !== 'Live date').map(m => t(m)).join(', ') || '—'}</td>
             </tr>
           ))}</tbody>
         </table>
@@ -407,10 +413,10 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
     }
 
     if (sec.kind === 'team') {
-      const chunks = pages(d.flags, ROWS - 1)
-      chunks.forEach((chunk, ci) => push('hours' + ci, t('A lot of hours, very few tasks') + (chunks.length > 1 ? ` · ${ci + 1}/${chunks.length}` : ''), !lab
+      const chunks = pages(d.flags, ROWS)
+      chunks.forEach((chunk, ci) => push('hours' + ci, t('Hours vs tasks') + (chunks.length > 1 ? ` · ${ci + 1}/${chunks.length}` : ''), !lab
         ? <Empty>{d.laborErr ? `${t('Could not load')}: ${d.laborErr}` : t('Loading…')}</Empty>
-        : !d.flags.length ? <Empty>{t('Nobody stands out this week.')}</Empty> : <>
+        : !d.flags.length ? <None>{t('Nobody stands out this week.')}</None> : <>
           <table className="w-full">
             <thead><tr>
               <th className={th} style={thS}>{t('Person')}</th><th className={th} style={thS}>{t('Team')}</th>
@@ -423,8 +429,8 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
                 <td className="whitespace-nowrap" style={tdS}>{t(DEPT[f.dept] || 'Other')}</td>
                 <td className="text-right tabular-nums" style={tdS}>{f.hours}</td>
                 <td className="text-right tabular-nums" style={tdS}>{f.tasks}</td>
-                <td className="text-right tabular-nums text-rose-700 font-semibold" style={tdS}>{f.untracked}</td>
-                <td className="text-muted" style={{ ...tdS, fontSize: 16, paddingLeft: 18 }}>{flagWhy(lang, f)}</td>
+                <td className="text-right tabular-nums text-ink" style={tdS}>{f.untracked}</td>
+                <td className="text-muted" style={{ ...tdS, paddingLeft: 18 }}>{flagWhy(lang, f)}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -435,10 +441,10 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
     if (sec.kind === 'bills') {
       const b = d.bills
       const chunks = pages(b.open, ROWS)
-      chunks.forEach((chunk, ci) => push('bills' + ci, t('Bills') + (chunks.length > 1 ? ` · ${ci + 1}/${chunks.length}` : ''), <>
+      chunks.forEach((chunk, ci) => push('bills' + ci, t('Bills') + (chunks.length > 1 ? ` · ${ci + 1}/${chunks.length}` : ''), !b.openCount && !b.open.length ? <None>{t('No open bills on the list.')}</None> : <>
         {ci === 0 ? <p style={{ fontSize: 22, marginBottom: 14 }} className="tabular-nums">
           <b>{b.openCount}</b> {t('open')} · <b>{usd(b.openTotal)}</b>
-          {b.overdueCount ? <span className="text-rose-700 font-semibold">{'   '}{b.overdueCount} {t('past due')} · {usd(b.overdueTotal)}</span> : null}
+          {b.overdueCount ? <span className="font-semibold" style={{ color: RED }}>{'   '}{b.overdueCount} {t('past due')} · {usd(b.overdueTotal)}</span> : null}
           {b.noAmount ? <span className="text-muted" style={{ fontSize: 16 }}>{'   '}{b.noAmount} {t('with no amount')}</span> : null}
         </p> : null}
         {!b.open.length ? <Empty>{t('No open bills on the list.')}</Empty> : (
@@ -447,10 +453,10 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
             <tbody>{chunk.map(x => (
               <tr key={x.id} className={rowCls}>
                 <td className="font-semibold text-ink" style={tdS}>{x.vendor}</td>
-                <td style={{ ...tdS, fontSize: 16 }}>{x.invoice || '—'}</td>
+                <td style={tdS}>{x.invoice || '—'}</td>
                 <td className="text-right tabular-nums whitespace-nowrap" style={tdS}>{usd(x.amount)}</td>
-                <td className={'whitespace-nowrap ' + (x.overdue ? 'text-rose-700 font-semibold' : '')} style={{ ...tdS, fontSize: 16, paddingLeft: 18 }}>{x.due ? day(x.due) + (x.daysLate ? ` · ${x.daysLate} ${t(x.daysLate === 1 ? 'day late' : 'days late')}` : '') : '—'}</td>
-                <td className="text-muted" style={{ ...tdS, fontSize: 15 }}>{x.note || '—'}</td>
+                <td className={'whitespace-nowrap ' + (x.overdue ? 'font-semibold' : '')} style={{ ...tdS, paddingLeft: 18 }}>{x.due ? day(x.due) + (x.daysLate ? ` · ${x.daysLate} ${t(x.daysLate === 1 ? 'day late' : 'days late')}` : '') : '—'}</td>
+                <td className="text-muted" style={tdS}>{x.note || '—'}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -460,17 +466,19 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
 
     if (sec.kind === 'pending') {
       const ob = d.onboarding, q = d.queue, tl = d.day?.tiles
-      push('pending', t('Pending items'), (
-        <div className="grid grid-cols-4" style={{ gap: 14 }}>
-          <Tile label={t('Onboardings open')} value={numOr(ob?.open)} sub={ob?.late ? `${ob.late} ${t('past live date')}` : ''} tone={ob?.late ? 'bad' : null} />
-          <Tile label={t('Units blocked now')} value={numOr(d.blocked?.liveNow)} sub={d.blocked ? `${numOr(d.blocked.nightsBlocked)} ${t('nights in 30 days')}` : ''} />
-          <Tile label={t('Guest issues open')} value={numOr(tl?.glitches?.open)} sub={tl?.glitches?.overdue ? `${tl.glitches.overdue} ${t('overdue')}` : ''} tone={tl?.glitches?.overdue ? 'bad' : null} />
-          <Tile label={t('Claims open')} value={numOr(tl?.claims?.open)} sub={tl?.claims?.dueSoon ? `${tl.claims.dueSoon} ${t('due soon')}` : ''} tone={tl?.claims?.dueSoon ? 'bad' : null} />
-          <Tile label={t('Tasks & Projects open')} value={numOr(q?.tasks?.open)} sub={q?.tasks?.overdue ? `${q.tasks.overdue} ${t('overdue')}` : ''} tone={q?.tasks?.overdue ? 'bad' : null} />
-          <Tile label={t('Field tasks overdue')} value={numOr(tl?.overdue?.total)} />
-          <Tile label={t('Unpaid stays')} value={numOr(q?.unpaid?.count)} sub={q?.unpaid ? `${q.unpaid.inHouse} ${t('in house')}` : ''} />
-          <Tile label={t('Statement items flagged')} value={q?.statements ? numOr(q.statements.review + q.statements.action) : '—'} />
-        </div>
+      const pend = [
+          <Tile key="p1" label={t('Onboardings open')} value={numOr(ob?.open)} sub={ob?.late ? `${ob.late} ${t('past live date')}` : ''} tone={ob?.late ? 'bad' : null} />,
+          <Tile key="p2" label={t('Units blocked now')} value={numOr(d.blocked?.liveNow)} sub={d.blocked ? `${numOr(d.blocked.nightsBlocked)} ${t('nights in 30 days')}` : ''} />,
+          <Tile key="p3" label={t('Guest issues open')} value={numOr(tl?.glitches?.open)} sub={tl?.glitches?.overdue ? `${tl.glitches.overdue} ${t('overdue')}` : ''} tone={tl?.glitches?.overdue ? 'bad' : null} />,
+          <Tile key="p4" label={t('Claims open')} value={numOr(tl?.claims?.open)} sub={tl?.claims?.dueSoon ? `${tl.claims.dueSoon} ${t('due soon')}` : ''} tone={tl?.claims?.dueSoon ? 'bad' : null} />,
+          <Tile key="p5" label={t('Tasks & Projects open')} value={numOr(q?.tasks?.open)} sub={q?.tasks?.overdue ? `${q.tasks.overdue} ${t('overdue')}` : ''} tone={q?.tasks?.overdue ? 'bad' : null} />,
+          <Tile key="p6" label={t('Field tasks overdue')} value={numOr(tl?.overdue?.total)} />,
+          <Tile key="p7" label={t('Unpaid stays')} value={numOr(q?.unpaid?.count)} sub={q?.unpaid ? `${q.unpaid.inHouse} ${t('in house')}` : ''} />,
+          <Tile key="p8" label={t('Statement items flagged')} value={q?.statements ? numOr(q.statements.review + q.statements.action) : '—'} />,
+      ].filter(Boolean)
+      const shown = pend.filter((x: Any) => { const v = x?.props?.value; return v != null && v !== '' && v !== '—' })
+      push('pending', t('Pending items'), !(ob || q || tl) ? loading : !shown.length ? <None>{t('Nothing is pending.')}</None> : (
+        <div className="grid grid-cols-4" style={{ gap: 14 }}>{shown}</div>
       ))
     }
 
@@ -479,16 +487,16 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
         <div className="flex" style={{ gap: 40 }}>
           <div className="lh-display text-brand-200 tabular-nums" style={{ fontSize: 150, lineHeight: 0.9, width: 190, flex: 'none' }}>{String(k + 1).padStart(2, '0')}</div>
           <div className="flex-1 min-w-0">
-            <p className="font-semibold uppercase text-muted" style={{ fontSize: 13, letterSpacing: '0.12em', marginBottom: 10 }}>{t('Notes and decisions')}</p>
-            {tp.note ? <p className="text-ink whitespace-pre-wrap" style={{ fontSize: tp.note.length > 500 ? 19 : tp.note.length > 220 ? 23 : 28, lineHeight: 1.42, maxHeight: 430, overflow: 'hidden' }}>{tp.note}</p> : <Empty>{t('No notes yet.')}</Empty>}
+            {tp.note ? <p className="font-semibold text-muted" style={{ fontSize: 16, marginBottom: 10 }}>{t('Notes and decisions')}</p> : null}
+            {tp.note ? <p className="text-ink whitespace-pre-wrap" style={{ fontSize: tp.note.length > 500 ? 19 : tp.note.length > 220 ? 23 : 28, lineHeight: 1.42, maxHeight: 430, overflow: 'hidden' }}>{tp.note}</p> : null}
           </div>
         </div>
       )))
     }
 
     if (sec.kind === 'upcoming') {
-      const chunks = pages(d.doc.upcoming, ROWS + 1)
-      chunks.forEach((chunk, ci) => push('up' + ci, t('Coming up') + (chunks.length > 1 ? ` · ${ci + 1}/${chunks.length}` : ''), !d.doc.upcoming.length ? <Empty>{t('Nothing is on the list for a future meeting.')}</Empty> : (
+      const chunks = pages(d.doc.upcoming, ROWS)
+      chunks.forEach((chunk, ci) => push('up' + ci, t('Coming up') + (chunks.length > 1 ? ` · ${ci + 1}/${chunks.length}` : ''), !d.doc.upcoming.length ? <None>{t('Nothing is on the list for a future meeting.')}</None> : (
         <ul>{chunk.map(u => (
           <li key={u.id} className="flex items-start border-t border-line first:border-t-0" style={{ gap: 14, padding: '11px 0' }}>
             <span className="bg-brand-600 rounded-full" style={{ width: 9, height: 9, marginTop: 10, flex: 'none' }} />
@@ -503,16 +511,16 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
       const acts = d.doc.actions.filter(a => !a.doneAt).sort((a, c) => (a.due || '9').localeCompare(c.due || '9'))
       const done = d.doc.actions.filter(a => !!a.doneAt)
       const list = [...acts, ...done]
-      const chunks = pages(list, ROWS + 1)
-      chunks.forEach((chunk, ci) => push('act' + ci, t('Action items') + (chunks.length > 1 ? ` · ${ci + 1}/${chunks.length}` : ''), !list.length ? <Empty>{t('No action items yet.')}</Empty> : (
+      const chunks = pages(list, ROWS)
+      chunks.forEach((chunk, ci) => push('act' + ci, t('Action items') + (chunks.length > 1 ? ` · ${ci + 1}/${chunks.length}` : ''), !list.length ? <None>{t('No action items yet.')}</None> : (
         <ul>{chunk.map(a => {
           const late = !a.doneAt && isYmd(a.due) && a.due < d.today
           return (
             <li key={a.id} className="flex items-start border-t border-line first:border-t-0" style={{ gap: 14, padding: '11px 0' }}>
-              <span className={'inline-flex items-center justify-center rounded-md border-2 ' + (a.doneAt ? 'bg-emerald-700 border-emerald-700 text-white' : 'border-ink/40')} style={{ width: 24, height: 24, marginTop: 3, fontSize: 15, flex: 'none' }}>{a.doneAt ? '✓' : ''}</span>
+              <span className={'inline-flex items-center justify-center rounded-md border-2 ' + (a.doneAt ? 'bg-brand-600 border-brand-600 text-white' : 'border-ink/40')} style={{ width: 24, height: 24, marginTop: 3, fontSize: 15, flex: 'none' }}>{a.doneAt ? '✓' : ''}</span>
               <span className={'mr-auto ' + (a.doneAt ? 'text-muted line-through' : 'text-ink')} style={{ fontSize: 21, lineHeight: 1.3 }}>{a.text}</span>
-              <span className={'whitespace-nowrap ' + (a.owner ? 'font-semibold text-ink' : 'text-amber-700')} style={{ fontSize: 17, marginTop: 3 }}>{a.owner || t('no owner')}</span>
-              <span className={'whitespace-nowrap text-right ' + (late ? 'text-rose-700 font-semibold' : 'text-muted')} style={{ fontSize: 16, width: 150, marginTop: 4, flex: 'none' }}>{a.doneAt ? `${t('done')} ${day(String(a.doneAt).slice(0, 10))}` : a.due ? `${t(late ? 'was due' : 'due')} ${day(a.due)}` : t('no date')}</span>
+              <span className={'whitespace-nowrap ' + (a.owner ? 'font-semibold text-ink' : 'text-muted')} style={{ fontSize: 17, marginTop: 3 }}>{a.owner || t('no owner')}</span>
+              <span className={'whitespace-nowrap text-right ' + (late ? 'font-semibold text-ink' : 'text-muted')} style={{ fontSize: 16, width: 150, marginTop: 4, flex: 'none' }}>{a.doneAt ? `${t('done')} ${day(String(a.doneAt).slice(0, 10))}` : a.due ? `${t(late ? 'was due' : 'due')} ${day(a.due)}` : t('no date')}</span>
             </li>
           )
         })}</ul>
@@ -530,12 +538,12 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
             const v = st[m]
             return (
               <div key={m} style={{ background: '#fff', border: '1px solid ' + LINE, boxShadow: 'inset 0 3px 0 ' + NAVY, borderRadius: 14, padding: '14px 16px', minHeight: 0, overflow: 'hidden' }}>
-                <p style={{ fontFamily: DISPLAY, fontSize: 24, color: NAVY }}>{marketWords(m)}</p>
-                <p className="tabular-nums" style={{ fontSize: 14, color: SLATE, marginTop: 2 }}>{v.active} {t('working')} · {numOr(v.plannedHours)} {t('h planned next 7 days')}{v.cleansPerHk != null ? ` · ${v.cleansPerHk} ${t('cleans a housekeeper, 30 days')}` : ''}</p>
+                <p style={{ fontFamily: DISPLAY, fontSize: 30, color: NAVY }}>{marketWords(m)}</p>
+                <p className="tabular-nums" style={{ fontSize: 18, color: SLATE, marginTop: 4 }}>{v.active} {t('working')} · {numOr(v.plannedHours)} {t('h planned next 7 days')}{v.cleansPerHk != null ? ` · ${v.cleansPerHk} ${t('cleans a housekeeper, 30 days')}` : ''}</p>
                 {(v.groups as Any[]).map(g => (
-                  <div key={g.key} style={{ marginTop: 10 }}>
-                    <p className="uppercase" style={{ fontSize: 11.5, fontWeight: 600, letterSpacing: '0.08em', color: SLATE }}>{t(g.label)} · {g.people.length}</p>
-                    <p style={{ fontSize: 14.5, lineHeight: 1.4, color: INK }}>{(g.people as string[]).slice(0, 14).join(', ')}{g.people.length > 14 ? ` +${g.people.length - 14}` : ''}</p>
+                  <div key={g.key} style={{ marginTop: 14 }}>
+                    <p style={{ fontSize: 18, fontWeight: 600, color: SLATE }}>{t(g.label)} · {g.people.length}</p>
+                    <p style={{ fontSize: 18, lineHeight: 1.4, color: INK }}>{(g.people as string[]).slice(0, 14).join(', ')}{g.people.length > 14 ? ` +${g.people.length - 14}` : ''}</p>
                   </div>
                 ))}
               </div>
@@ -568,14 +576,14 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
           <div style={{ width: '58%', flex: 'none' }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/weekly-uniform-proposal.jpg" alt={t('Uniform concept: housekeeping and supervisors')} style={{ width: '100%', height: 'auto', borderRadius: 14, border: '1px solid ' + LINE }} />
-            <p style={{ fontSize: 13, color: SLATE, marginTop: 8 }}>{t('Concept mockup by Ernesto Torres. The final shirts carry the official Stay Hospitality logo.')}</p>
+            <p style={{ fontSize: 18, color: SLATE, marginTop: 8 }}>{t('Concept mockup by Ernesto Torres. The final shirts carry the official Stay Hospitality logo.')}</p>
           </div>
           <div className="flex-1 min-w-0">
-            <p className="uppercase" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', color: SLATE }}>{t('Housekeeping')}</p>
+            <p style={{ fontSize: 18, fontWeight: 600, color: SLATE }}>{t('Housekeeping')}</p>
             <p style={{ fontSize: 18, color: INK, marginTop: 2 }}>{t('Navy tunic with white piping, matching navy trousers.')}</p>
-            <p className="uppercase" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', color: SLATE, marginTop: 14 }}>{t('Supervisors')}</p>
+            <p style={{ fontSize: 18, fontWeight: 600, color: SLATE, marginTop: 14 }}>{t('Supervisors')}</p>
             <p style={{ fontSize: 18, color: INK, marginTop: 2 }}>{t('White blouse or dress shirt, navy dress trousers.')}</p>
-            <p className="uppercase" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', color: SLATE, marginTop: 14 }}>{t('Why')}</p>
+            <p style={{ fontSize: 18, fontWeight: 600, color: SLATE, marginTop: 14 }}>{t('Why')}</p>
             <ul style={{ marginTop: 4 }}>{[t('A sharper look that sets us apart'), t('The logo on the chest at every property'), t('Buildings ask staff to arrive identified'), t('One look across the team')].map((b, k) => (
               <li key={k} className="flex" style={{ gap: 10, fontSize: 17, lineHeight: 1.35, padding: '4px 0', color: INK }}><span style={{ width: 7, height: 7, borderRadius: 9, background: NAVY, marginTop: 9, flex: 'none' }} />{b}</li>
             ))}</ul>
@@ -585,18 +593,18 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
       push('plan', t('Uniforms: the plan'), (
         <div className="grid grid-cols-3" style={{ gap: 16 }}>
           <div style={{ background: '#fff', border: '1px solid ' + LINE, boxShadow: 'inset 0 3px 0 ' + NAVY, borderRadius: 14, padding: '18px 20px' }}>
-            <p className="uppercase" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', color: SLATE }}>{t('Today, every shift')}</p>
+            <p style={{ fontSize: 18, fontWeight: 600, color: SLATE }}>{t('Today, every shift')}</p>
             <ul style={{ marginTop: 8 }}>{[t('Black or navy shirt'), t('Black pants'), t('Name tag')].map((b, k) => <li key={k} style={{ fontSize: 20, padding: '5px 0', color: INK }}>{b}</li>)}</ul>
           </div>
           <div style={{ background: '#fff', border: '1px solid ' + LINE, boxShadow: 'inset 0 3px 0 ' + NAVY, borderRadius: 14, padding: '18px 20px' }}>
-            <p className="uppercase" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', color: SLATE }}>{t('Two ways to go')}</p>
+            <p style={{ fontSize: 18, fontWeight: 600, color: SLATE }}>{t('Two ways to go')}</p>
             <p style={{ fontSize: 18, fontWeight: 600, color: NAVY, marginTop: 8 }}>{t('A. Full uniform')}</p>
-            <p style={{ fontSize: 16, color: SLATE }}>{t('The proposal as designed. Needs vendor quotes.')}</p>
+            <p style={{ fontSize: 18, color: SLATE }}>{t('The proposal as designed. Needs vendor quotes.')}</p>
             <p style={{ fontSize: 18, fontWeight: 600, color: NAVY, marginTop: 12 }}>{t('B. Plain shirts plus our logo')}</p>
-            <p style={{ fontSize: 16, color: SLATE }}>{t('One solid color the team buys, with the logo added. Ernesto is testing one shirt to check the look and the cost.')}</p>
+            <p style={{ fontSize: 18, color: SLATE }}>{t('One solid color the team buys, with the logo added. Ernesto is testing one shirt to check the look and the cost.')}</p>
           </div>
           <div style={{ background: NAVY, color: '#fff', borderRadius: 14, padding: '18px 20px' }}>
-            <p className="uppercase" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', color: SAND2 }}>{t('Next steps')}</p>
+            <p style={{ fontSize: 18, fontWeight: 600, color: SAND2 }}>{t('Next steps')}</p>
             <ul style={{ marginTop: 8 }}>{[t('Ernesto\'s test shirt: look and cost'), t('Vendors and quotes'), t('Pick the direction'), t('Roll out in January')].map((b, k) => <li key={k} className="flex" style={{ gap: 10, fontSize: 18, padding: '5px 0' }}><span className="tabular-nums" style={{ color: SAND2, width: 22 }}>{k + 1}</span>{b}</li>)}</ul>
           </div>
         </div>
@@ -618,8 +626,8 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
           {places.map(([name, path, what], k) => (
             <div key={k} style={{ background: '#fff', border: '1px solid ' + LINE, boxShadow: 'inset 0 3px 0 ' + NAVY, borderRadius: 14, padding: '16px 18px' }}>
               <p style={{ fontSize: 22, fontWeight: 600, color: NAVY }}>{name}</p>
-              <p className="tabular-nums" style={{ fontSize: 13, color: SLATE, marginTop: 2 }}>lighthouse-stay.vercel.app{path}</p>
-              <p style={{ fontSize: 16.5, lineHeight: 1.4, color: INK, marginTop: 8 }}>{what}</p>
+              <p className="tabular-nums" style={{ fontSize: 18, color: SLATE, marginTop: 2 }}>lighthouse-stay.vercel.app{path}</p>
+              <p style={{ fontSize: 19, lineHeight: 1.4, color: INK, marginTop: 8 }}>{what}</p>
             </div>
           ))}
         </div>
@@ -629,7 +637,18 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
     // The slides people added to this section, in their order.
     for (const cs of sec.slides) out.push({ key: sec.id + ':c:' + cs.id, title: cs.title || t('Slide'), section: sec, custom: cs, body: <CustomBody cs={cs} /> })
   })
-  return out
+  // Mia 12-21: a slide with nothing on it is left out; one "All clear" slide names them, so nothing silently disappears.
+  const clear = out.filter(x => x.empty)
+  const kept = out.filter(x => !x.empty)
+  if (clear.length) kept.push({ key: 'clear', title: t('All clear this week'), body: (
+    <ul>{clear.map(x => (
+      <li key={x.key} className="flex items-baseline" style={{ gap: 14, padding: '10px 0', borderTop: '1px solid ' + LINE, fontSize: 21 }}>
+        <span className="font-semibold" style={{ color: INK, minWidth: 330 }}>{x.section ? t(x.section.title) : ''}</span>
+        <span style={{ color: SLATE }}>{x.section && x.title !== t(x.section.title) ? x.title + ': ' : ''}{t('nothing this week')}</span>
+      </li>
+    ))}</ul>
+  ) })
+  return kept
 }
 
 // ---- Presenting ----------------------------------------------------------------------------------------------------
