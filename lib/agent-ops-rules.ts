@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set', 'set_pacer_insights'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -38,6 +38,7 @@ export type CleanArgs =
   | { op: 'bz_task_comment'; taskId: number; body: string; authorId: number }
   | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null; allowRemove: boolean; baths: { full: number; half: number } | null }
   | { op: 'onboard_record_create' } & OcArgs
+  | { op: 'set_pacer_insights'; date: string; items: string[]; by: string }
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
  *  Breezeway imports it, no channels, no price, and the calendar is closed from today to blockUntil so nothing can
@@ -552,6 +553,18 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       const l = spLint(String(o.text ?? ''))
       if (!l.ok) return { ok: false, error: l.error }
       return { ok: true, args: { op: 'slack_update', channel, ts, threadTs, text: l.text, agent: l.agent } }
+    }
+    case 'set_pacer_insights': {
+      // THE AGENT'S NOTES IN THE PACER EMAIL (Jon 2026-12-21 21:40Z: "an agent reviewing each of these emails … making
+      // suggestions about rate and pricing"). Writes app_settings botanica_pacer_insights and nothing else; the 7 AM
+      // email shows them only on that date. Phones and emails refused here; codes re-checked in the runner.
+      const date = s(o.date), by = s(o.by).slice(0, 40) || 'agent'
+      if (!YMD.test(date)) return { ok: false, error: 'date must be YYYY-MM-DD' }
+      if (!Array.isArray(o.items) || !o.items.length || o.items.length > 3) return { ok: false, error: 'items must be 1 to 3 strings' }
+      const items = o.items.map((x: unknown) => String(x == null ? '' : x).replace(/\s+/g, ' ').trim())
+      if (items.some((x: string) => !x || x.length > 300)) return { ok: false, error: 'each item must be 1 to 300 characters' }
+      for (const x of items) { const no = spDetailsRefusal(x, false); if (no) return { ok: false, error: no } }
+      return { ok: true, args: { op, date, items, by } }
     }
     case 'slack_join': {
       // The bot adds itself to a PUBLIC channel (scope channels:join). Private channels need a person's /invite.
@@ -1151,7 +1164,8 @@ export function spQuietRefusal(etHour: number, threadTs: string | null, now: boo
 // from his account to the Eve bot, with the posting rules checked on every row (spLint) and the code check in the runner.
 // slack_update / slack_delete (Jon 12-14, one current version of a message): the bot's own messages only.
 // slack_join: public channels only, adds the bot and nothing else (every agent's first post needs it).
-export const STANDING_OPS: readonly string[] = ['training_sync', 'slack_post', 'slack_update', 'slack_delete', 'slack_join']
+// set_pacer_insights (Jon 2026-12-21 21:40Z, the revenue agent's daily notes in the Pacer email): one settings key only.
+export const STANDING_OPS: readonly string[] = ['training_sync', 'slack_post', 'slack_update', 'slack_delete', 'slack_join', 'set_pacer_insights']
 export type Standing = Record<string, { by?: string; ref?: string } | undefined>
 
 /** OPS THE TEAM APPROVES (Jon 2026-12-14: "Blocks should be approved by team", "I can override but they need to check
