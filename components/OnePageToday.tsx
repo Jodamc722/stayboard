@@ -49,13 +49,15 @@ function Row({ onClick, left, right, sub }: { onClick?: () => void; left: ReactN
  *  A team NOTE on the task shows under it (team feedback 12-21: "unit is clean, we delete the task in BW"). */
 function JobRow({ r, label, onOpen, hideWho }: { r: WorkRow; label: string; onOpen: (t: CcTask) => void; hideWho?: boolean }) {
   return (
-    <li><button type="button" onClick={() => onOpen(r.task)} className="flex w-full flex-wrap items-center gap-x-2 rounded-md px-1 py-1.5 text-left text-[13px] hover:bg-[#FBF7F4] sm:flex-nowrap" style={r.state === 'done' ? { opacity: 0.5 } : undefined}>
-      {label ? <span className="shrink-0 font-semibold text-ink sm:min-w-[110px] sm:max-w-[200px] sm:truncate">{label}</span> : null}
-      <span className="min-w-0 flex-1 text-slate-600 sm:truncate">{r.what.replace(/ · guest at .*/, '')}{r.when ? <> · <b className="text-ink">guest {r.when}</b></> : null}</span>
-      <span className="basis-full sm:hidden" aria-hidden />
-      {hideWho ? null : <span className="shrink-0 font-semibold" style={{ color: r.who || r.state === 'done' ? NAVY : RED }}>{r.who ? r.task.assignees.map(a => personName(a.split(/\s+/)[0])).join(' + ') : 'No one'}</span>}
-      {r.late ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: RED }} aria-label="now" /> : <StateTag s={r.state} />}
-      {r.task.note ? <span className={'basis-full text-[12px] italic text-slate-600 ' + (label ? 'sm:pl-[118px]' : '')}>Note · {r.task.note}</span> : null}
+    <li><button type="button" onClick={() => onOpen(r.task)} className="block w-full rounded-md px-1 py-1.5 text-left text-[13px] hover:bg-[#FBF7F4]" style={r.state === 'done' ? { opacity: 0.5 } : undefined}>
+      <span className="flex w-full flex-wrap items-center gap-x-2 sm:flex-nowrap">
+        {label ? <span className="shrink-0 font-semibold text-ink sm:min-w-[110px] sm:max-w-[200px] sm:truncate">{label}</span> : null}
+        <span className="min-w-0 flex-1 text-slate-600 sm:truncate">{r.what.replace(/ · guest at .*/, '')}{r.when ? <> · <b className="text-ink">guest {r.when}</b></> : null}</span>
+        <span className="basis-full sm:hidden" aria-hidden />
+        {hideWho ? null : <span className="shrink-0 font-semibold" style={{ color: r.who || r.state === 'done' ? NAVY : RED }}>{r.who ? r.task.assignees.map(a => personName(a.split(/\s+/)[0])).join(' + ') : 'No one'}</span>}
+        {r.late ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: RED }} aria-label="now" /> : <StateTag s={r.state} />}
+      </span>
+      {r.task.note ? <span className={'mt-0.5 block text-[12px] italic text-slate-600 ' + (label ? 'sm:pl-[118px]' : '')}>Note · {r.task.note}</span> : null}
     </button></li>)
 }
 

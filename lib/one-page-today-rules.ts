@@ -193,10 +193,9 @@ export function needsYou(groups: WorkGroup[], opts: { onShift?: Record<string, u
 }
 
 /* ── Today in place (Jon 12-21 "Mefge" on the ops thread's list): grouped by team member by default, By property as
-   a switch. Housekeepers first (anyone holding a departure clean or strip today), then everyone else; the jobs with
+   a switch. Housekeepers first (anyone holding a departure clean today, most cleans first), then everyone else; the jobs with
    no one on them sit in a tray on top. Finished jobs stay, faded, at the bottom of each card. ── */
-export type PersonGroup = { person: string; hk: boolean; open: number; done: number; rows: WorkRow[] }
-const isClean = (t: CcTask) => t.kind === 'departures' || t.kind === 'strips'
+export type PersonGroup = { person: string; hk: boolean; cleans: number; open: number; done: number; rows: WorkRow[] }
 const rowRank = (r: WorkRow) => (r.late ? 0 : r.state === 'done' ? 2 : 1)
 const byTime = (a: WorkRow, b: WorkRow) => rowRank(a) - rowRank(b) || a.mins - b.mins || a.unit.localeCompare(b.unit)
 /** Rows by person. A shared job sits under each person on it. `unassigned` = open jobs with no one (done ones drop). */
@@ -206,8 +205,8 @@ export function workByPerson(groups: WorkGroup[]): { unassigned: WorkRow[]; peop
   for (const g of groups) for (const r of g.rows) {
     if (!r.task.assignees.length) { if (r.state !== 'done') unassigned.push(r); continue }
     for (const p of r.task.assignees) {
-      const pg = map.get(p) || { person: p, hk: false, open: 0, done: 0, rows: [] }
-      if (isClean(r.task)) pg.hk = true
+      const pg = map.get(p) || { person: p, hk: false, cleans: 0, open: 0, done: 0, rows: [] }
+      if (r.task.kind === 'departures') { pg.hk = true; pg.cleans++ }
       if (r.state === 'done') pg.done++; else pg.open++
       pg.rows.push(r)
       map.set(p, pg)
@@ -216,8 +215,9 @@ export function workByPerson(groups: WorkGroup[]): { unassigned: WorkRow[]; peop
   const people = Array.from(map.values())
   for (const p of people) p.rows.sort(byTime)
   unassigned.sort(byTime)
-  // Housekeepers first; inside each, people with a late job, then most open work, then name.
-  people.sort((a, b) => Number(b.hk) - Number(a.hk) || Number(b.rows.some(r => r.late)) - Number(a.rows.some(r => r.late)) || b.open - a.open || a.person.localeCompare(b.person))
+  // People with open work first (all-done cards sink), then housekeepers (most departure cleans first: a supervisor helping on one clean comes after the cleaners), then
+  // people with a late job, then most open work, then name.
+  people.sort((a, b) => Number(b.open > 0) - Number(a.open > 0) || b.cleans - a.cleans || Number(b.rows.some(r => r.late)) - Number(a.rows.some(r => r.late)) || b.open - a.open || a.person.localeCompare(b.person))
   return { unassigned, people }
 }
 export type UnitGroup = { unit: string; rows: WorkRow[]; done: boolean }
