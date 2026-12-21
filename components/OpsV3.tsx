@@ -55,14 +55,14 @@ export function OpsV3() {
         <div className="min-w-0">
           <div className="text-[11px] uppercase tracking-[0.2em] text-white/70">Ops board · owner preview</div>
           <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Julius+Sans+One&display=swap" />
-          <h1 className="text-[22px] leading-tight" style={{ fontFamily: '"Julius Sans One", var(--font-ui), sans-serif' }}>{m === 'All' ? 'All markets' : m === 'Miami' ? 'Miami' : sub === 'Both' ? 'North' : `North · ${sub}`}</h1>
-          {m === 'North' ? <div className="mt-1.5 inline-flex gap-1" role="group" aria-label="North area">
-            {(['Both', 'Broward', 'Palm Beach'] as Sub[]).map(s => <button key={s} onClick={() => setSub(s)} aria-pressed={sub === s} className={'h-6 rounded-full px-2.5 text-[11.5px] font-semibold border ' + (sub === s ? 'border-transparent text-[#0A175F]' : 'border-white/30 text-white/85 hover:text-white')} style={sub === s ? { background: SAND } : undefined}>{s === 'Both' ? 'Broward + Palm Beach' : s}</button>)}
+          <h1 className="text-[22px] leading-tight" style={{ fontFamily: '"Julius Sans One", var(--font-ui), sans-serif' }}>{m === 'All' ? 'All markets' : m === 'Miami' ? 'Miami' : sub === 'Both' ? 'Broward' : sub === 'Broward' ? 'Broward only' : `Broward · ${sub}`}</h1>
+          {m === 'North' ? <div className="mt-1.5 inline-flex gap-1" role="group" aria-label="Broward area">
+            {(['Both', 'Broward', 'Palm Beach'] as Sub[]).map(s => <button key={s} onClick={() => setSub(s)} aria-pressed={sub === s} className={'h-6 rounded-full px-2.5 text-[11.5px] font-semibold border ' + (sub === s ? 'border-transparent text-[#0A175F]' : 'border-white/30 text-white/85 hover:text-white')} style={sub === s ? { background: SAND } : undefined}>{s === 'Both' ? 'Broward + Palm Beach' : s === 'Broward' ? 'Broward only' : s}</button>)}
           </div> : null}
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <div className="flex gap-2" role="group" aria-label="Market">
-            {(['All', 'Miami', 'North'] as Mk[]).map(x => <button key={x} onClick={() => setM(x)} aria-pressed={m === x} className={pill(m === x)} style={m === x ? { background: SAND } : undefined}>{x === 'All' ? 'All markets' : x}</button>)}
+            {(['All', 'Miami', 'North'] as Mk[]).map(x => <button key={x} onClick={() => setM(x)} aria-pressed={m === x} className={pill(m === x)} style={m === x ? { background: SAND } : undefined}>{x === 'All' ? 'All markets' : x === 'North' ? 'Broward' : x}</button>)}
           </div>
           <input type="date" value={date} onChange={e => e.target.value && setDate(e.target.value)} aria-label="Day" className="h-8 rounded-full border border-white/30 bg-transparent px-3 text-[12.5px] font-semibold text-white [color-scheme:dark]" />
         </div>
