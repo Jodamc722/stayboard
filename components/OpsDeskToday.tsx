@@ -5,9 +5,9 @@
 // brief rail. Every change is STAGED through the desk's guarded move (task guard) and only Push sends it to Breezeway.
 import { useEffect, useMemo, useState } from 'react'
 import { OpsAddTasks } from '@/components/OpsV3Add'
-import { NAVY, SAND, SLATE, RED, getJson, Box, useStage, type useDay, type LTask } from '@/components/ops-v3-ui'
+import { NAVY, SAND, SLATE, RED, getJson, todayET, Box, useStage, type useDay, type LTask } from '@/components/ops-v3-ui'
 import { clock, type V3Task } from '@/lib/ops-v3-rules'
-import { cleanerRows, suggestMoves, kpiStrip, briefToday, inspectorFor, laborPct, type R2Row, type R2Chip, type ChipLook } from '@/lib/ops-desk-r2-rules'
+import { cleanerRows, suggestMoves, kpiStrip, briefToday, inspectorFor, laborPct, ownerPrepDay, onboardCleanDay, dayWord, type R2Row, type R2Chip, type ChipLook } from '@/lib/ops-desk-r2-rules'
 
 type Day = ReturnType<typeof useDay>
 const first = (n: string) => n.split(/\s+/)[0]
@@ -137,7 +137,8 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
             <span className="min-w-0 flex-1 text-ink"><b>Guest request</b> · {q.name} · {q.unit}</span>
             <span className="shrink-0 text-[12px]" style={{ color: q.who.length ? SLATE : RED }}>{q.who.length ? q.who.map(first).join(' + ') : 'Nobody'}</span>
           </li>)}</ul> : null}
-          <p className="mt-3 text-[12px]" style={{ color: SLATE }}>Owner arrivals and new units coming online land here next.</p>
+          <OwnerArrivals api={api} date={date} onStaged={onStaged} />
+          <NewUnits api={api} onStaged={onStaged} />
         </aside>
       </div>
     </div>
@@ -199,5 +200,94 @@ function InspList({ brief, tasks, staged, give, stageNote }: { brief: ReturnType
         : <span className="shrink-0 text-[12px] font-semibold" style={{ color: RED }}>Nobody</span>}
     </li>)}</ul>
     {open.length > 6 ? <button onClick={() => setAll(v => !v)} className="mt-1 text-[12.5px] font-semibold" style={{ color: NAVY }}>{all ? 'Show fewer' : `Show all ${open.length}`}</button> : null}
+  </div>
+}
+
+// ---- Field brief: owner arrivals + new units (round 2, piece B). Both STAGE creates through /api/ops-v3/add (task guard per
+// unit; a warn needs a second tap; Push sends them). Nothing writes to Breezeway from here.
+type AddRes = { state: 'busy' | 'staged' | 'check' | 'error'; msg?: string }
+async function stageCreate(body: Record<string, unknown>): Promise<AddRes> {
+  const res = await fetch('/api/ops-v3/add', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
+  const j = res ? await res.json().catch(() => null) : null
+  if (res?.ok && j?.ok && (j.staged || []).length) return { state: 'staged' }
+  if (j?.needsConfirm) return { state: 'check', msg: String(j.warn?.[0]?.reason || 'Check this day first.') }
+  return { state: 'error', msg: String(j?.blocked?.[0]?.reason || j?.error || 'Could not stage it.') }
+}
+function AddNote({ r, onAnyway }: { r: AddRes; onAnyway: () => void }) {
+  if (r.state === 'staged') return <span className="text-[12.5px] font-semibold" style={{ color: NAVY }}>Staged · Push to send</span>
+  if (r.state === 'busy') return <span className="text-[12.5px]" style={{ color: SLATE }}>Staging…</span>
+  if (r.state === 'check') return <span className="flex flex-wrap items-center gap-2 text-[12px]" style={{ color: SLATE }}>{r.msg}<button onClick={onAnyway} className="rounded-lg px-2.5 py-1 text-[12px] font-semibold text-white" style={{ background: NAVY }}>Add anyway</button></span>
+  return <span className="text-[12px]" style={{ color: RED }}>{r.msg}</span>
+}
+const deskOf = (api: string) => (api === 'North' ? 'NorthAll' : api === 'PalmBeach' ? 'North' : api)
+
+function OwnerArrivals({ api, date, onStaged }: { api: string; date: string; onStaged: () => void }) {
+  const [rows, setRows] = useState<{ listingId: string; unit: string; checkIn: string; nights: number | null }[] | null | false>(null)
+  const [st, setSt] = useState<Record<string, AddRes>>({})
+  useEffect(() => { setRows(null); getJson(`/api/ops-v3/owners?market=${api}&date=${date}`).then(j => setRows(j && j.ok ? j.owners : false)) }, [api, date])
+  const today = todayET()
+  // Two creates; a retry after a warn ("Add anyway") never stages the unit check twice.
+  const [checkDone, setCheckDone] = useState<Record<string, boolean>>({})
+  const both = async (id: string, checkIn: string, confirm = false) => {
+    const day = ownerPrepDay(checkIn, today), note = 'Owner arrives ' + checkIn
+    setSt(s => ({ ...s, [id]: { state: 'busy' } }))
+    let a: AddRes = { state: 'staged' }
+    if (!checkDone[id]) {
+      a = await stageCreate({ name: 'Unit check · owner arriving', department: 'housekeeping', priority: 'high', date: day, listingIds: [id], note, confirm })
+      if (a.state === 'staged') { setCheckDone(c => ({ ...c, [id]: true })); onStaged() }
+    }
+    const b = a.state === 'staged' ? await stageCreate({ name: 'Inspection · owner arriving', department: 'inspection', priority: 'high', date: day, listingIds: [id], note, confirm }) : a
+    if (b.state === 'staged' && a.state === 'staged') onStaged()
+    setSt(s => ({ ...s, [id]: b }))
+  }
+  return <div className="mt-4 border-t border-line pt-3">
+    <h3 className="text-[12.5px] font-bold" style={{ color: NAVY }}>Owner arrivals · this week</h3>
+    {rows === null ? <p className="mt-1 text-[12.5px]" style={{ color: SLATE }}>Loading…</p>
+      : rows === false ? <p className="mt-1 text-[12.5px]" style={{ color: SLATE }}>Owner stays did not load.</p>
+      : !rows.length ? <p className="mt-1 text-[12.5px]" style={{ color: SLATE }}>No owner stays in the next 7 days.</p>
+      : <ul className="mt-1 flex flex-col divide-y divide-line">{rows.map(r => {
+        const prep = ownerPrepDay(r.checkIn, today), s = st[r.listingId]
+        return <li key={r.listingId + r.checkIn} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 text-[13px]">
+          <span className="min-w-0 flex-1 text-ink"><b>{r.unit}</b> · {dayWord(r.checkIn, today)}{r.nights ? <span style={{ color: SLATE }}> · {r.nights} {r.nights === 1 ? 'night' : 'nights'}</span> : null}
+            <span className="block text-[12px]" style={{ color: SLATE }}>Owner prep: unit check + inspection {dayWord(prep, today)}</span></span>
+          {s ? <AddNote r={s} onAnyway={() => both(r.listingId, r.checkIn, true)} />
+            : <button onClick={() => both(r.listingId, r.checkIn)} className="h-8 shrink-0 rounded-lg px-3 text-[12.5px] font-semibold text-white" style={{ background: NAVY }}>Add both · {dayWord(prep, today)}</button>}
+        </li>
+      })}</ul>}
+  </div>
+}
+
+type NewUnit = { key: string; name: string; liveDate: string | null; late: boolean; next: string; steps: { label: string; state: 'done' | 'doing' | 'todo' }[]; listingId: string | null }
+function NewUnits({ api, onStaged }: { api: string; onStaged: () => void }) {
+  const [rows, setRows] = useState<NewUnit[] | null | false>(null)
+  const [st, setSt] = useState<Record<string, AddRes>>({})
+  useEffect(() => { setRows(null); getJson(`/api/one-page/newprops?market=${deskOf(api)}`).then(j => setRows(j && j.ok ? j.rows : false)) }, [api])
+  const today = todayET()
+  const stage = async (u: NewUnit, confirm = false) => {
+    if (!u.listingId) return
+    setSt(s => ({ ...s, [u.key]: { state: 'busy' } }))
+    const r = await stageCreate({ name: 'Onboarding clean', department: 'housekeeping', priority: 'normal', date: onboardCleanDay(u.liveDate, today), listingIds: [u.listingId], confirm })
+    setSt(s => ({ ...s, [u.key]: r })); if (r.state === 'staged') onStaged()
+  }
+  const chip = (x: NewUnit['steps'][number]) => <span key={x.label} className="rounded-md px-1.5 py-0.5 text-[12px] font-semibold" style={x.state === 'done' ? { background: NAVY, color: '#FFFFFF', border: `1.5px solid ${NAVY}` } : x.state === 'doing' ? { background: SAND, color: NAVY, border: `1.5px solid ${SAND}` } : { color: NAVY, border: `1.5px dashed ${SLATE}` }}>{x.state === 'done' ? '✓ ' : ''}{x.label}</span>
+  return <div className="mt-4 border-t border-line pt-3">
+    <h3 className="text-[12.5px] font-bold" style={{ color: NAVY }}>New units coming online</h3>
+    {rows === null ? <p className="mt-1 text-[12.5px]" style={{ color: SLATE }}>Loading…</p>
+      : rows === false ? <p className="mt-1 text-[12.5px]" style={{ color: SLATE }}>New units did not load.</p>
+      : !rows.length ? <p className="mt-1 text-[12.5px]" style={{ color: SLATE }}>No new units onboarding in this market.</p>
+      : <ul className="mt-1 flex flex-col divide-y divide-line">{rows.slice(0, 5).map(u => {
+        const s = st[u.key], day = onboardCleanDay(u.liveDate, today)
+        return <li key={u.key} className="flex flex-col gap-1.5 py-2">
+          <div className="flex items-baseline gap-2 text-[13px]"><b className="min-w-0 flex-1 truncate text-ink">{u.name}</b>
+            <span className="shrink-0 text-[12.5px] font-bold" style={{ color: NAVY }}>{u.liveDate ? (u.late ? 'Was due ' : 'Live ') + dayWord(u.liveDate, today) : 'No live date'}</span></div>
+          <div className="flex flex-wrap gap-1">{u.steps.map(chip)}</div>
+          <div className="flex flex-wrap items-center gap-2 text-[12px]" style={{ color: SLATE }}>
+            <span className="min-w-0 flex-1">Next: {u.next}</span>
+            {!u.listingId ? <span>No Guesty listing yet</span> : s ? <AddNote r={s} onAnyway={() => stage(u, true)} />
+              : <button onClick={() => stage(u)} className="h-7 shrink-0 rounded-md border px-2 text-[12.5px] font-semibold" style={{ borderColor: NAVY, color: NAVY }}>Stage onboarding clean · {dayWord(day, today)}</button>}
+          </div>
+        </li>
+      })}</ul>}
+    {rows && rows.length > 5 ? <p className="mt-1 text-[12px]" style={{ color: SLATE }}>+{rows.length - 5} more under More → New properties</p> : null}
   </div>
 }

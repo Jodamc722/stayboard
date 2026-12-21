@@ -35,14 +35,23 @@ export function inspectionsView(cards: WeekCard[], today: string): InspView {
 }
 
 // ── NEW PROPERTIES ────────────────────────────────────────────────────────────────────────────────
-export type NewProp = { key: string; name: string; liveDate: string | null; stage: string; status: string; late: boolean; next: string; nextWho: 'us' | 'owner' | 'none'; owner: string | null; market: string | null; units: number }
-export type NewPropIn = { code: string; name: string; liveDate?: string; stage?: string; status: { key: string; label: string }; next: { text: string; who: 'us' | 'owner' | 'none' }; complete: boolean; ownerName?: string; market: string | null; units?: number }
+export type NewProp = { key: string; name: string; liveDate: string | null; stage: string; status: string; late: boolean; next: string; nextWho: 'us' | 'owner' | 'none'; owner: string | null; market: string | null; units: number
+  /** Round 2 brief: the onboarding steps as chips, and the Guesty skeleton listing (to stage its first task). */
+  steps: { label: string; state: 'done' | 'doing' | 'todo' }[]; listingId: string | null }
+export type NewPropIn = { code: string; name: string; liveDate?: string; stage?: string; status: { key: string; label: string }; next: { text: string; who: 'us' | 'owner' | 'none' }; complete: boolean; ownerName?: string; market: string | null; units?: number; steps?: string; listingId?: string }
 
 /** First name only: "Ana María López" → "Ana". Nothing that looks like an email. */
 export function firstNameOnly(s?: string | null): string | null {
   const w = String(s || '').trim().split(/\s+/)[0] || ''
   if (!w || /[@\d]/.test(w)) return null
   return w.slice(0, 24)
+}
+
+/** The onboarding record's step letters (OO_STEPS order; d done, g in progress, t to do) as labelled chips. */
+const STEP_CHIP_LABELS = ['Home details', 'Supplies check', 'W-9 + bank', 'Photos', 'Listing', 'Guesty', 'Onboarding call', 'Live']
+export function stepChips(steps?: string): { label: string; state: 'done' | 'doing' | 'todo' }[] {
+  const s = String(steps || '')
+  return STEP_CHIP_LABELS.map((label, i) => ({ label, state: s[i] === 'd' ? 'done' : s[i] === 'g' ? 'doing' : 'todo' }))
 }
 
 /** Homes still onboarding for one desk market ('All' = every market). Finished and archived ones leave. Earliest
@@ -53,7 +62,8 @@ export function newPropsFor(rows: NewPropIn[], market: string, showOwner = false
   return rows
     .filter(r => !r.complete && r.status.key !== 'archived')
     .filter(r => market === 'All' || !r.market || r.market === market || (market === 'NorthAll' && (r.market === 'Broward' || r.market === 'North')))
-    .map(r => ({ key: '', name: r.name || 'New home', liveDate: r.liveDate || null, stage: r.stage || '—', status: r.status.label, late: r.status.key === 'late', next: r.next.text, nextWho: r.next.who, owner: showOwner ? firstNameOnly(r.ownerName) : null, market: r.market, units: Math.max(1, Number(r.units) || 1) }))
+    .map(r => ({ key: '', name: r.name || 'New home', liveDate: r.liveDate || null, stage: r.stage || '—', status: r.status.label, late: r.status.key === 'late', next: r.next.text, nextWho: r.next.who, owner: showOwner ? firstNameOnly(r.ownerName) : null, market: r.market, units: Math.max(1, Number(r.units) || 1),
+      steps: stepChips(r.steps), listingId: /^[A-Za-z0-9]{6,40}$/.test(String(r.listingId || '')) ? String(r.listingId) : null }))
     .sort((a, b) => (a.liveDate || '9999').localeCompare(b.liveDate || '9999') || a.name.localeCompare(b.name))
     .map((r, i) => ({ ...r, key: 'np' + i }))
 }
