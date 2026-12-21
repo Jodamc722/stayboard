@@ -12,7 +12,7 @@ import type { CcTask } from '@/lib/command-center-rules'
 import type { RosterPerson } from '@/lib/dispatch-rules'
 import { deskUnit, deskBuilding, deskTitle, personName, urgentIssue } from '@/lib/segments'
 import { kpiDays, hrs, roomWord } from '@/lib/one-page-kpi-rules'
-import { inMarket, todayCounts, workByBuilding, needsYou, fieldIssues, unitLabel, type TodayExtra, type CleanState } from '@/lib/one-page-today-rules'
+import { inMarket, todayCounts, workByBuilding, workByPerson, unitsOf, needsYou, fieldIssues, unitLabel, type TodayExtra, type CleanState, type WorkRow } from '@/lib/one-page-today-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB', RED = '#B42318', SLATE = '#6D7480'
 type Cc = { ok: boolean; today: string; tasks: CcTask[]; onShift: Record<string, { label: string; market: string }>; kpiView?: boolean; shiftMin?: number; kpiSource?: 'drr' | 'estimate' | 'mixed' | null; error?: string }
@@ -45,6 +45,22 @@ function Row({ onClick, left, right, sub }: { onClick?: () => void; left: ReactN
     </li>)
 }
 
+/** One job line. Phone: label + job on line 1, person + state on line 2; the job is never cut (Mia 12-18). Done = faded.
+ *  A team NOTE on the task shows under it (team feedback 12-21: "unit is clean, we delete the task in BW"). */
+function JobRow({ r, label, onOpen, hideWho }: { r: WorkRow; label: string; onOpen: (t: CcTask) => void; hideWho?: boolean }) {
+  return (
+    <li><button type="button" onClick={() => onOpen(r.task)} className="block w-full rounded-md px-1 py-1.5 text-left text-[13px] hover:bg-[#FBF7F4]" style={r.state === 'done' ? { opacity: 0.5 } : undefined}>
+      <span className="flex w-full flex-wrap items-center gap-x-2 sm:flex-nowrap">
+        {label ? <span className="shrink-0 font-semibold text-ink sm:min-w-[110px] sm:max-w-[200px] sm:truncate">{label}</span> : null}
+        <span className="min-w-0 flex-1 text-slate-600 sm:truncate">{r.what.replace(/ · guest at .*/, '')}{r.when ? <> · <b className="text-ink">guest {r.when}</b></> : null}</span>
+        <span className="basis-full sm:hidden" aria-hidden />
+        {hideWho ? null : <span className="shrink-0 font-semibold" style={{ color: r.who || r.state === 'done' ? NAVY : RED }}>{r.who ? r.task.assignees.map(a => personName(a.split(/\s+/)[0])).join(' + ') : 'No one'}</span>}
+        {r.late ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: RED }} aria-label="now" /> : <StateTag s={r.state} />}
+      </span>
+      {r.task.note ? <span className={'mt-0.5 block text-[12px] italic text-slate-600 ' + (label ? 'sm:pl-[118px]' : '')}>Note · {r.task.note}</span> : null}
+    </button></li>)
+}
+
 export function OnePageToday({ market, briefCard }: { market: string; briefCard?: ReactNode }) {
   const [cc, setCc] = useState<Cc | null>(null)
   const [extra, setExtra] = useState<(TodayExtra & { ok: boolean }) | null>(null)
@@ -52,6 +68,10 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
   const [sheet, setSheet] = useState<CcTask | null>(null)
   const [toast, setToast] = useState('')
   const [showDone, setShowDone] = useState<Record<string, boolean>>({})
+  // Jon 12-21: Today groups by team member by default; By property (building > unit > tasks) is the switch.
+  const [by, setBy] = useState<'person' | 'property'>('person')
+  useEffect(() => { try { const v = localStorage.getItem('desk-today-by'); if (v === 'property') setBy('property') } catch {} }, [])
+  const pickBy = (v: 'person' | 'property') => { setBy(v); try { localStorage.setItem('desk-today-by', v) } catch {} }
   const load = useCallback(() => {
     fetch('/api/command-center', { cache: 'no-store' }).then(r => r.json()).then(setCc).catch(() => setCc({ ok: false, error: 'Could not load the day.' } as Cc))
     fetch('/api/one-page/today?market=' + encodeURIComponent(market), { cache: 'no-store' }).then(r => r.json()).then(setExtra).catch(() => setExtra(null))
@@ -64,10 +84,11 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
   const tasks = useMemo(() => cc?.ok ? inMarket(cc.tasks || [], market).map(t => ({ ...t, unit: deskUnit(t.unit, t.building), building: deskBuilding(t.building, t.unit), name: deskTitle(t.name, t.unit, t.building) })) : [], [cc, market])
   const nowMin = etNow()
   const v = useMemo(() => ({
-    counts: todayCounts(tasks, ex), work: workByBuilding(tasks, ex, nowMin, Date.now()), need: [] as ReturnType<typeof needsYou>, issues: fieldIssues(ex), team: kpiDays(tasks),
+    counts: todayCounts(tasks, ex), work: workByBuilding(tasks, ex, nowMin, Date.now()), people: { unassigned: [] as WorkRow[], people: [] as ReturnType<typeof workByPerson>['people'] }, need: [] as ReturnType<typeof needsYou>, issues: fieldIssues(ex), team: kpiDays(tasks),
   }), [tasks, extra, cc]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  v.need = needsYou(v.work, { onShift: cc?.onShift || null, issues: v.issues, arrivals: ex.arrivals, urgent: r => urgentIssue(r.task.kind, r.task.name, r.state, r.task.guestReported) })
+  v.people = workByPerson(v.work)
+  v.need = needsYou(v.work, { onShift: cc?.onShift || null, issues: v.issues, arrivals: ex.arrivals, nowMin, urgent: r => urgentIssue(r.task.kind, r.task.name, r.state, r.task.guestReported) })
   if (!cc) return <p className="text-[13px] text-slate-500">Loading the day…</p>
   if (!cc.ok) return <p className="text-[13px] text-slate-600">{cc.error || 'Could not load the day.'}</p>
   const open = (t: CcTask) => setSheet(t)
@@ -86,37 +107,56 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         <div className="min-w-0 flex-1 flex flex-col gap-3">
           {v.need.length ? (
-            <section className="rounded-2xl border p-3" style={{ borderColor: RED, background: '#FFFFFF' }} aria-label="Needs you">
-              <h3 className="text-[13px] font-bold" style={{ color: RED }}>Needs you <span className="font-normal">{v.need.length}</span></h3>
+            <section className="rounded-2xl border border-line bg-white p-3" aria-label="Needs you">
+              {/* Mia 12-21: a white card with a navy title; red stays only on the lines that are "now". */}
+              <h3 className="text-[13px] font-bold" style={{ color: NAVY }}>Needs you <span className="font-normal text-slate-500">{v.need.length}</span></h3>
               <ul className="mt-1">
-                {v.need.slice(0, 6).map(n => <li key={n.id}><button type="button" onClick={() => { if (n.row) open(n.row.task) }} className="flex w-full flex-wrap items-baseline gap-x-2 rounded-md px-1 py-1 text-left text-[13px] hover:bg-[#FBF7F4] sm:flex-nowrap">
+                {v.need.slice(0, 5).map(n => <li key={n.id}><button type="button" onClick={() => { if (n.row) open(n.row.task) }} className="flex w-full flex-wrap items-baseline gap-x-2 rounded-md px-1 py-1 text-left text-[13px] hover:bg-[#FBF7F4] sm:flex-nowrap">
                   <span className="font-semibold text-ink shrink-0">{n.unit}</span>{n.row ? <span className="min-w-0 truncate text-slate-600">{n.row.what.replace(/ · guest at .*/, '')}</span> : null}
                   {/* Phone: the reason gets its own line so it never runs past the box (Mia 12-18). */}
-                  <span className="basis-full font-semibold sm:ml-auto sm:basis-auto sm:shrink-0" style={{ color: RED }}>{n.why}</span></button></li>)}
+                  <span className="basis-full font-semibold sm:ml-auto sm:basis-auto sm:shrink-0" style={{ color: n.late ? RED : NAVY }}>{n.why}</span></button></li>)}
               </ul>
-              {v.need.length > 6 ? <p className="px-1 text-[12px] text-slate-500">+{v.need.length - 6} more below</p> : null}
+              {v.need.length > 5 ? <p className="px-1 text-[12px] text-slate-500">+{v.need.length - 5} more below</p> : null}
             </section>) : null}
+          {v.work.length ? <div className="inline-flex self-start rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Group by">
+            {(['person', 'property'] as const).map(k => <button key={k} type="button" onClick={() => pickBy(k)} aria-pressed={by === k} className={'rounded-md px-3 py-1 ' + (by === k ? 'text-white' : 'text-slate-600')} style={by === k ? { background: NAVY } : undefined}>{k === 'person' ? 'By team member' : 'By property'}</button>)}
+          </div> : null}
+          {by === 'person' ? <>
+            {v.people.unassigned.length ? (
+              <section className="rounded-2xl border bg-white px-3 py-2" style={{ borderColor: RED }} aria-label="No one on it">
+                <h3 className="flex items-baseline gap-2 py-1 text-[13px] font-semibold" style={{ color: RED }}>No one on it<span className="font-normal">{v.people.unassigned.length}</span></h3>
+                <ul className="divide-y divide-[#EEF0F4]">{v.people.unassigned.map(r => <JobRow key={r.id} r={r} label={r.unit} onOpen={open} />)}</ul>
+              </section>) : null}
+            {v.people.people.map(p => {
+              const key = 'p:' + p.person, rows = showDone[key] ? p.rows : p.rows.filter(r => r.state !== 'done')
+              return (
+              <section key={p.person} className="rounded-2xl border border-line bg-white px-3 py-2">
+                <h3 className="flex items-baseline gap-2 py-1 text-[13px] font-semibold text-ink">{personName(p.person)}
+                  <span className="font-normal text-slate-500">{p.open} open{p.done ? ` · ${p.done} done` : ''}{cc.onShift && !cc.onShift[p.person] && p.open ? ' · off shift' : ''}</span>
+                  {!p.hk ? <span className="ml-auto text-[11px] font-semibold" style={{ color: SLATE }}>Other work</span> : null}</h3>
+                {rows.length ? <ul className="divide-y divide-[#EEF0F4]">{rows.map(r => <JobRow key={r.id} r={r} label={r.unit} onOpen={open} hideWho={r.task.assignees.length < 2} />)}</ul> : <p className="px-1 pb-1 text-[12.5px] text-slate-500">All done.</p>}
+                {p.done ? <button type="button" onClick={() => setShowDone(x => ({ ...x, [key]: !x[key] }))} className="px-1 py-1 text-[12px] font-semibold hover:underline" style={{ color: SLATE }}>{showDone[key] ? 'Hide done' : `Show ${p.done} done`}</button> : null}
+              </section>) })}
+          </> : <>
           {v.work.filter(g => g.rows.some(r => r.state !== 'done')).map(g => {
-            const open1 = g.rows.filter(r => r.state !== 'done'), done1 = g.rows.filter(r => r.state === 'done')
+            const units = unitsOf(g), openU = units.filter(u => !u.done), doneU = units.filter(u => u.done)
+            const open1 = g.rows.filter(r => r.state !== 'done')
             return (
             <section key={g.building} className="rounded-2xl border border-line bg-white px-3 py-2">
               <h3 className="flex items-baseline gap-2 py-1 text-[13px] font-semibold text-ink">{g.building}<span className="font-normal text-slate-500">{open1.length} open</span></h3>
               <ul className="divide-y divide-[#EEF0F4]">
-                {(showDone[g.building] ? g.rows : open1).map(r => <li key={r.id}><button type="button" onClick={() => open(r.task)} className="flex w-full flex-wrap items-center gap-x-2 rounded-md px-1 py-1.5 text-left text-[13px] hover:bg-[#FBF7F4] sm:flex-nowrap" style={r.state === 'done' ? { opacity: 0.55 } : undefined}>
-                  {/* Phone: unit + job on line 1, person + state on line 2; the job is never cut (Mia 12-18). */}
-                  <span className="shrink-0 font-semibold text-ink sm:min-w-[92px] sm:max-w-[200px] sm:truncate">{unitPart(r.unit, g.building)}</span>
-                  <span className="min-w-0 flex-1 text-slate-600 sm:truncate">{r.what.replace(/ · guest at .*/, '')}{r.when ? <> · <b className="text-ink">guest {r.when}</b></> : null}</span>
-                  <span className="basis-full sm:hidden" aria-hidden />
-                  <span className="shrink-0 font-semibold" style={{ color: r.who || r.state === 'done' ? NAVY : RED }}>{r.who ? personName(r.who) + (cc.onShift && r.task.assignees.length && r.task.assignees.every(p => !cc.onShift[p]) && r.state !== 'done' ? ' (off)' : '') : 'No one'}</span>
-                  {r.late ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: RED }} aria-label="now" /> : <StateTag s={r.state} />}
-                </button></li>)}
+                {(showDone[g.building] ? units : openU).map(u => <li key={u.unit} className="py-1">
+                  <div className="px-1 pt-0.5 text-[12.5px] font-bold text-ink" style={u.done ? { opacity: 0.55 } : undefined}>{unitPart(u.unit, g.building)}</div>
+                  <ul>{u.rows.map(r => <JobRow key={r.id} r={r} label="" onOpen={open} />)}</ul>
+                </li>)}
               </ul>
-              {done1.length ? <button type="button" onClick={() => setShowDone(x => ({ ...x, [g.building]: !x[g.building] }))} className="px-1 py-1 text-[12px] font-semibold hover:underline" style={{ color: SLATE }}>{showDone[g.building] ? 'Hide done' : `${done1.length} done`}</button> : null}
+              {doneU.length ? <button type="button" onClick={() => setShowDone(x => ({ ...x, [g.building]: !x[g.building] }))} className="px-1 py-1 text-[12px] font-semibold hover:underline" style={{ color: SLATE }}>{showDone[g.building] ? 'Hide done' : `${doneU.length} ${doneU.length === 1 ? 'unit' : 'units'} done`}</button> : null}
             </section>)
           })}
           {/* Mia live review 12-18: buildings with everything done fold into one line. */}
           {(() => { const done = v.work.filter(g => g.rows.every(r => r.state === 'done')); return done.length ? (
             <p className="rounded-2xl border border-line bg-white px-4 py-2.5 text-[12.5px] text-slate-600"><b className="text-ink">All done</b> · {done.map(g => `${g.building} (${g.rows.length})`).join(' · ')}</p>) : null })()}
+          </>}
           {!v.work.length ? <section className="rounded-2xl border border-line bg-white px-6 py-10 text-center" aria-label="Nothing today">
             <p className="text-[15px] font-semibold text-ink">Nothing on the board today</p>
             <p className="mt-1 text-[12.5px] text-slate-500">No cleans, inspections or tasks are scheduled for this market. Check the Schedule for upcoming days.</p>
@@ -149,7 +189,7 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
         </aside>
       </div>
 
-      {sheet && <TaskSheet task={{ id: sheet.id, unit: unitLabel(sheet), name: sheet.name, kind: sheet.kind, date: cc.today, done: sheet.done, started: sheet.started, listingId: sheet.listingId, assigneeIds: sheet.assigneeIds || [], assignees: sheet.assignees, reportUrl: sheet.reportUrl }}
+      {sheet && <TaskSheet task={{ id: sheet.id, unit: unitLabel(sheet), name: sheet.name, kind: sheet.kind, date: cc.today, done: sheet.done, started: sheet.started, listingId: sheet.listingId, assigneeIds: sheet.assigneeIds || [], assignees: sheet.assignees, reportUrl: sheet.reportUrl, note: sheet.note }}
         roster={roster} onShift={Object.keys(cc.onShift || {})} today={cc.today} onClose={() => setSheet(null)}
         onSaved={text => { setSheet(null); setToast(text); setTimeout(() => setToast(''), 4000); load() }} />}
       {toast ? <div role="status" className="fixed bottom-4 left-1/2 z-50 max-w-[92vw] -translate-x-1/2 rounded-xl px-4 py-2.5 text-[13px] font-semibold text-white shadow-lg" style={{ background: NAVY }}>{toast}</div> : null}

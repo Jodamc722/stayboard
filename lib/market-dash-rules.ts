@@ -172,5 +172,8 @@ Object.assign(DASH_ES, {
   'Send portal link': 'Enviar enlace del portal', 'Open portal': 'Abrir portal', 'Cleans (30 days)': 'Limpiezas (30 días)', 'Hours per clean': 'Horas por limpieza',
   'Inspection pass': 'Inspecciones aprobadas', 'Training': 'Capacitación', 'Overdue': 'Atrasada', 'No finished cleans yet': 'Aún sin limpiezas terminadas', 'Pick the lessons to redo': 'Elige las lecciones a repetir',
   'What happened (optional)': 'Qué pasó (opcional)', 'Due': 'Vence', 'Send retraining': 'Enviar recapacitación', 'Sent': 'Enviado', 'Close': 'Cerrar',
+  'Assign training': 'Asignar capacitación', 'Assign': 'Asignar', 'Not given yet': 'Sin asignar', 'Tick lessons above: new ones or ones to redo': 'Marca lecciones arriba: nuevas o para repetir',
+  'Last 7 days': 'Últimos 7 días', 'Clocked vs KPI budget': 'Horas marcadas vs presupuesto KPI', 'No departure cleans in the last 7 days.': 'Sin limpiezas de salida en los últimos 7 días.',
+  'clean finished': 'limpieza terminada', 'cleans finished': 'limpiezas terminadas',
   'Nobody on this market yet.': 'Aún no hay nadie en este mercado.', 'Team numbers need Training edit access.': 'Los números del equipo necesitan acceso de edición en Capacitación.',
 })

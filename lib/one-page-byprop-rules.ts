@@ -65,6 +65,14 @@ export const TYPE_FILTERS: { key: TypeKey; label: string }[] = [
   { key: 'departures', label: 'Departure cleans' }, { key: 'inspections', label: 'Inspections' }, { key: 'maintenance', label: 'Maintenance' }, { key: 'other', label: 'Other' },
 ]
 export const DEFAULT_TYPES: TypeKey[] = ['departures']
+/** SCHEDULE SECTIONS (Jon 12-21, ops thread list: "Departure cleans / Housekeeping / Maintenance / Inspections"): one
+ *  pick on the Schedule tab that every desk view follows. Housekeeping = the housekeeping work that is not a departure
+ *  clean or strip (stayovers, deep cleans, audits: the 'other' bucket). Departure cleans stay the default. */
+export type Section = 'all' | TypeKey
+export const SECTIONS: { key: Section; label: string }[] = [
+  { key: 'departures', label: 'Departure cleans' }, { key: 'other', label: 'Housekeeping' }, { key: 'maintenance', label: 'Maintenance' }, { key: 'inspections', label: 'Inspections' }, { key: 'all', label: 'All' },
+]
+export const sectionTypes = (s: Section): TypeKey[] => s === 'all' ? ['departures', 'other', 'maintenance', 'inspections'] : [s]
 export function typeKey(c: { kind: string }): TypeKey {
   if (c.kind === 'departures' || c.kind === 'strips') return 'departures'
   if (c.kind === 'inspections' || c.kind === 'maintenance') return c.kind

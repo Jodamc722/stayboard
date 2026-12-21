@@ -167,18 +167,27 @@ export type NeedRow = { id: string; unit: string; why: string; row: WorkRow | nu
  *  issue on a unit with a guest arriving today ("Open issue · guest 4 PM"). */
 /** Mia live review 12-18: opts.urgent(row) names a reason a job always needs a lead (a guest-reported issue not started,
  *  a door or lock). Those rows sort right after the late ones. */
-export function needsYou(groups: WorkGroup[], opts: { onShift?: Record<string, unknown> | null; issues?: TodayExtra['issues']; arrivals?: Record<string, string>; urgent?: (r: WorkRow) => string } = {}): NeedRow[] {
-  const out: NeedRow[] = []
+/** Minutes before a guest arrives that a not-started same-day turn turns red in Needs you. */
+export const AT_RISK_MIN = 180
+export function needsYou(groups: WorkGroup[], opts: { onShift?: Record<string, unknown> | null; issues?: TodayExtra['issues']; arrivals?: Record<string, string>; urgent?: (r: WorkRow) => string; nowMin?: number } = {}): NeedRow[] {
+  // ORDER (ops thread 12-21): 0 running late or a same-day turn not started (the only red lines), 1 a job with no one
+  // on it, 2 a guest/door issue not started (navy), 3 off-shift holders and open issues on arrival units.
+  const out: (NeedRow & { rank: number })[] = []
   const shift = opts.onShift || null
   for (const g of groups) for (const r of g.rows) {
     if (r.state === 'done') continue
     const base = { id: r.id, unit: r.unit, row: r, mins: r.mins }
     const urgent = opts.urgent ? opts.urgent(r) : ''
-    if (r.late) out.push({ ...base, why: r.late, late: true })
+    if (r.late) out.push({ ...base, why: r.late, late: true, rank: 0 })
+    // A same-day turn not started with the guest due within 3 hours is at risk (red, first).
+    else if (opts.nowMin != null && r.when && r.state === 'not started' && isDep(r.task) && r.mins - opts.nowMin <= AT_RISK_MIN) {
+      const off = shift && r.task.assignees.length && r.task.assignees.every(p => !shift[p])
+      out.push({ ...base, why: (!r.who ? 'No one' : off ? r.who + (r.task.assignees.length > 1 ? ' are' : ' is') + ' off shift' : r.who.split(/\s+/)[0] + ' · not started') + ' · guest ' + r.when, late: true, rank: 0 })
+    }
+    else if (!r.who) out.push({ ...base, why: 'No one' + (r.when ? ' · by ' + r.when : ''), late: false, rank: 1 })
     // Mia 12-18: the reason says who holds it and the state, not the title again: "Door/lock · Ernesto · not started".
-    else if (urgent) out.push({ ...base, why: [urgent === 'Door/lock' ? urgent : '', r.who ? r.who.split(/\s+/)[0] : 'No one', r.state].filter(Boolean).join(' · '), late: true })
-    else if (!r.who) out.push({ ...base, why: 'No one' + (r.when ? ' · by ' + r.when : ''), late: false })
-    else if (shift && r.task.assignees.length && r.task.assignees.every(p => !shift[p])) out.push({ ...base, why: r.task.assignees.map(p => p.split(/\s+/)[0]).join(' + ') + (r.task.assignees.length > 1 ? ' are' : ' is') + ' off shift', late: false })
+    else if (urgent) out.push({ ...base, why: [urgent === 'Door/lock' ? urgent : '', r.who.split(/\s+/)[0], r.state].filter(Boolean).join(' · '), late: false, rank: 2 })
+    else if (shift && r.task.assignees.length && r.task.assignees.every(p => !shift[p])) out.push({ ...base, why: r.task.assignees.map(p => p.split(/\s+/)[0]).join(' + ') + (r.task.assignees.length > 1 ? ' are' : ' is') + ' off shift', late: false, rank: 3 })
   }
   for (const i of opts.issues || []) {
     const at = i.listingId && opts.arrivals ? opts.arrivals[i.listingId] : undefined
@@ -187,7 +196,50 @@ export function needsYou(groups: WorkGroup[], opts: { onShift?: Record<string, u
     // One row per unit (Mia 12-18): an issue on a unit already listed joins that row's reason.
     const same = out.find(n => n.row?.task.listingId === i.listingId)
     if (same) { if (!/open issue/.test(same.why)) same.why += ' · open issue'; continue }
-    out.push({ id: 'issue-' + i.id, unit: i.unit, why: 'Open issue · guest ' + clock(m), row: null, mins: m, late: false })
+    out.push({ id: 'issue-' + i.id, unit: i.unit, why: 'Open issue · guest ' + clock(m), row: null, mins: m, late: false, rank: 3 })
   }
-  return out.sort((a, b) => Number(b.late) - Number(a.late) || a.mins - b.mins || a.unit.localeCompare(b.unit))
+  return out.sort((a, b) => a.rank - b.rank || a.mins - b.mins || a.unit.localeCompare(b.unit)).map(({ rank: _r, ...n }) => n)
+}
+
+/* ── Today in place (Jon 12-21 "Mefge" on the ops thread's list): grouped by team member by default, By property as
+   a switch. Housekeepers first (anyone holding a departure clean today, most cleans first), then everyone else; the jobs with
+   no one on them sit in a tray on top. Finished jobs stay, faded, at the bottom of each card. ── */
+export type PersonGroup = { person: string; hk: boolean; cleans: number; open: number; done: number; rows: WorkRow[] }
+const rowRank = (r: WorkRow) => (r.late ? 0 : r.state === 'done' ? 2 : 1)
+const byTime = (a: WorkRow, b: WorkRow) => rowRank(a) - rowRank(b) || a.mins - b.mins || a.unit.localeCompare(b.unit)
+/** Rows by person. A shared job sits under each person on it. `unassigned` = open jobs with no one (done ones drop). */
+export function workByPerson(groups: WorkGroup[]): { unassigned: WorkRow[]; people: PersonGroup[] } {
+  const unassigned: WorkRow[] = []
+  const map = new Map<string, PersonGroup>()
+  for (const g of groups) for (const r of g.rows) {
+    if (!r.task.assignees.length) { if (r.state !== 'done') unassigned.push(r); continue }
+    for (const p of r.task.assignees) {
+      const pg = map.get(p) || { person: p, hk: false, cleans: 0, open: 0, done: 0, rows: [] }
+      if (r.task.kind === 'departures') { pg.hk = true; pg.cleans++ }
+      if (r.state === 'done') pg.done++; else pg.open++
+      pg.rows.push(r)
+      map.set(p, pg)
+    }
+  }
+  const people = Array.from(map.values())
+  for (const p of people) p.rows.sort(byTime)
+  unassigned.sort(byTime)
+  // People with open work first (all-done cards sink), then housekeepers (most departure cleans first: a supervisor helping on one clean comes after the cleaners), then
+  // people with a late job, then most open work, then name.
+  people.sort((a, b) => Number(b.open > 0) - Number(a.open > 0) || b.cleans - a.cleans || Number(b.rows.some(r => r.late)) - Number(a.rows.some(r => r.late)) || b.open - a.open || a.person.localeCompare(b.person))
+  return { unassigned, people }
+}
+export type UnitGroup = { unit: string; rows: WorkRow[]; done: boolean }
+/** By property: inside a building, one entry per unit with its jobs (building > unit > tasks). Units keep the
+ *  building's order (late, then guest arrival); a unit with everything done goes last. */
+export function unitsOf(g: WorkGroup): UnitGroup[] {
+  const map = new Map<string, UnitGroup>()
+  for (const r of g.rows) { const u = map.get(r.unit) || { unit: r.unit, rows: [], done: true }; u.rows.push(r); if (r.state !== 'done') u.done = false; map.set(r.unit, u) }
+  return Array.from(map.values()).sort((a, b) => Number(a.done) - Number(b.done))
+}
+/** A team-written Breezeway note ("NOTE (ana, Dec 21, 9:10 AM): unit already clean") from the task description.
+ *  Only NOTE lines come back (never the rest of the description, which can hold codes); the newest first line. */
+export function noteOf(description: string | null | undefined): string {
+  const line = String(description || '').split('\n').find(l => /^NOTE \([^)]*\):/.test(l.trim()))
+  return line ? line.trim().replace(/^NOTE \(([^,)]*)[^)]*\):\s*/, (_m, who) => (who ? who.charAt(0).toUpperCase() + who.slice(1) + ': ' : '')).slice(0, 160) : ''
 }

@@ -4,6 +4,7 @@
 // /api/one-page/move, which runs the task guard on the day it lands on. A departure clean only changes person.
 // The move shows at once with an Undo toast; on a refusal the card snaps back with the reason; a "check" asks first.
 // Behind market_dash_v2 / ?v2=1 like the rest of the desk. Rules: lib/one-page-move-rules.
+import { filterTypes, type TypeKey } from '@/lib/one-page-byprop-rules'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, GripVertical, Undo2, X } from 'lucide-react'
 import { guardSentence, weekRows, idsAfterDrop, addDays, isDepartureClean, type WeekCard } from '@/lib/one-page-move-rules'
@@ -20,7 +21,7 @@ const dayLabel = (ymd: string) => {
   return { wd: d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }), md: (d.getUTCMonth() + 1) + '/' + d.getUTCDate() }
 }
 
-export function OnePageSchedule(p: { market: string }) {
+export function OnePageSchedule(p: { market: string; types?: TypeKey[] }) {
   const [from, setFrom] = useState<string>('')
   const [week, setWeek] = useState<Week | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -40,7 +41,7 @@ export function OnePageSchedule(p: { market: string }) {
   useEffect(() => { load(from) }, [load, from])
   useEffect(() => { fetch('/api/breezeway/people', { cache: 'no-store' }).then(r => r.json()).then(j => setRoster(Array.isArray(j.people) ? j.people : [])).catch(() => {}) }, [])
 
-  const rows = useMemo(() => week?.ok ? weekRows(week.cards, week.days, extra) : [], [week, extra])
+  const rows = useMemo(() => week?.ok ? weekRows(p.types ? filterTypes(week.cards, p.types) : week.cards, week.days, extra) : [], [week, extra, p.types])
   const nameOf = (id: number) => roster.find(r => r.id === id)?.name || rows.find(r => r.personId === id)?.person || ''
 
   const send = async (a: Ask, confirm: boolean) => {

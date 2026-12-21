@@ -32,6 +32,8 @@ export type CcTask = {
   /** Breezeway start / finish stamps (ISO), for actual minutes against KPI. */
   startedAt?: string | null
   finishedAt?: string | null
+  /** The newest team NOTE on the Breezeway task (lib/one-page-today-rules noteOf; codes masked). */
+  note?: string
 }
 export type CcLane = { person: string; market: string; onShift: boolean; shift: string; tasks: CcTask[]; flag: string }
 export type CcFilter = { market: string; person: string; kind: string }
