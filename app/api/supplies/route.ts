@@ -2,10 +2,11 @@
 // per-unit overrides. Every write is logged in supply_change_log (lib/supplies.ts). Nothing here orders or messages.
 //   GET                 config + buildings (with their unit count and setting) + unmapped units
 //   GET ?hub=<id>       one hub's shelf: last count, drawn since, expected, par
-//   POST { action: 'rule' | 'delete_rule' | 'property' | 'par' | 'override', ... }
+//   GET ?report=buildings&days=28   per building: checkouts by unit type, what they used, what it cost
+//   POST { action: 'rule' | 'delete_rule' | 'property' | 'par' | 'override' | 'item' | 'profile', ... }
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
-import { isVendorManaged, loadSupplyConfig, loadUnits, hubShelf, saveRule, deleteRule, saveProperty, savePar, saveOverride } from '@/lib/supplies'
+import { isVendorManaged, loadSupplyConfig, loadUnits, hubShelf, saveRule, deleteRule, saveProperty, savePar, saveOverride, saveItem, saveProfile, buildingReport } from '@/lib/supplies'
 import { settingFor, SLUG_RE } from '@/lib/supplies-rules'
 
 export const dynamic = 'force-dynamic'
@@ -15,6 +16,10 @@ export async function GET(req: NextRequest) {
   const g = await requireAdmin('admin')
   if (!g.ok) return g.res
   try {
+    if (req.nextUrl.searchParams.get('report') === 'buildings') {
+      const r = await buildingReport(Number(req.nextUrl.searchParams.get('days') || 28))
+      return NextResponse.json({ ok: true, ...r })
+    }
     const cfg = await loadSupplyConfig()
     const hub = String(req.nextUrl.searchParams.get('hub') || '')
     if (hub) {
@@ -54,6 +59,8 @@ export async function POST(req: NextRequest) {
     : a === 'property' ? await saveProperty(actor, body)
     : a === 'par' ? await savePar(actor, body)
     : a === 'override' ? await saveOverride(actor, body)
+    : a === 'item' ? await saveItem(actor, body)
+    : a === 'profile' ? await saveProfile(actor, body)
     : { ok: false, error: 'unknown action' }
   return NextResponse.json(r, { status: r.ok ? 200 : 400 })
 }

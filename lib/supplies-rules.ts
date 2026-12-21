@@ -8,15 +8,33 @@
 // A per-unit override replaces the rules for that item. The kit is drawn from the hub the property points at.
 // Expected on hand = last count − draws since that count. The gap at the next count is the waste signal.
 
-export type Basis = 'per_unit' | 'per_bath' | 'per_bedroom' | 'per_guest'
+export type Basis = 'per_unit' | 'per_bath' | 'per_bedroom' | 'per_guest' | 'by_unit_type'
 export type Condition = 'dishwasher' | 'washer' | 'drip_coffee' | 'nespresso'
-export const BASES: Basis[] = ['per_unit', 'per_bath', 'per_bedroom', 'per_guest']
+export const BASES: Basis[] = ['per_unit', 'per_bath', 'per_bedroom', 'per_guest', 'by_unit_type']
+
+// BY UNIT TYPE (Jon, 2026-12-21: "we'll decide by unit type how much consumables we use ... a two bedroom might use more
+// than a studio or one bedroom. Once we built those calculations, every turnover ... deduct those consumables from our
+// inventory"). A by_unit_type rule carries one quantity per type; the unit's bedrooms pick the column. 3BR+ covers 3 and up.
+export type UnitType = 'studio' | '1br' | '2br' | '3br'
+export const UNIT_TYPES: UnitType[] = ['studio', '1br', '2br', '3br']
+export const UNIT_TYPE_LABEL: Record<UnitType, string> = { studio: 'Studio', '1br': '1BR', '2br': '2BR', '3br': '3BR+' }
+export function unitTypeOf(bedrooms: unknown): UnitType {
+  const b = Math.floor(Number(bedrooms) || 0)
+  return b <= 0 ? 'studio' : b === 1 ? '1br' : b === 2 ? '2br' : '3br'
+}
 export const CONDITIONS: Condition[] = ['dishwasher', 'washer', 'drip_coffee', 'nespresso']
 export const CATEGORIES = ['consumable', 'bath', 'cleaning', 'laundry', 'tool', 'parts'] as const
 export const SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,40}$/
 export const SUPPLY_SCOPE_RE = /^supplies:([a-z0-9][a-z0-9_-]{1,40})$/
 
-export type KitRule = { id?: string; item_id: string; profile_id: string | null; basis: Basis; qty: number; condition: Condition | null; active: boolean }
+export type KitRule = {
+  id?: string; item_id: string; profile_id: string | null; basis: Basis; qty: number; condition: Condition | null; active: boolean
+  qty_studio?: number | null; qty_1br?: number | null; qty_2br?: number | null; qty_3br?: number | null
+}
+/** The quantity a by_unit_type rule gives one unit type (blank = 0). */
+export function typeQty(rule: Pick<KitRule, 'qty_studio' | 'qty_1br' | 'qty_2br' | 'qty_3br'>, t: UnitType): number {
+  return n0(t === 'studio' ? rule.qty_studio : t === '1br' ? rule.qty_1br : t === '2br' ? rule.qty_2br : rule.qty_3br)
+}
 export type UnitOverride = { listing_id: string; item_id: string; qty: number }
 export type PropertySetting = { building: string | null; listing_id: string | null; hub_id: string; profile_id: string }
 export type UnitFacts = { listingId: string; label?: string; building: string | null; bedrooms: number; bathrooms: number; guests: number; amenities: string[] }
@@ -59,6 +77,7 @@ export function kitFor(unit: UnitFacts, profileId: string, rules: KitRule[], ove
     if (!r.active) continue
     if (r.profile_id && r.profile_id !== profileId) continue
     if (r.condition && !hasCondition(unit.amenities, r.condition, words)) continue
+    if (r.basis === 'by_unit_type') { qtyBy[r.item_id] = (qtyBy[r.item_id] || 0) + typeQty(r, unitTypeOf(unit.bedrooms)); continue }
     const mult = r.basis === 'per_bath' ? Math.max(1, n0(unit.bathrooms))
       : r.basis === 'per_bedroom' ? Math.max(1, n0(unit.bedrooms)) // a studio still gets one bedroom's worth
       : r.basis === 'per_guest' ? Math.max(1, n0(unit.guests))
@@ -84,16 +103,63 @@ export function packsToOrder(o: { expected: number | null; par: number | null; n
 }
 
 /** Clean the editor's input for a rule. Returns an error string or the row. */
-export function cleanRule(x: any): { ok: true; row: Omit<KitRule, 'id'> } | { ok: false; error: string } {
+export function cleanRule(x: any): { ok: true; row: Omit<KitRule, 'id'> & Record<'qty_studio' | 'qty_1br' | 'qty_2br' | 'qty_3br', number | null> } | { ok: false; error: string } {
   const item_id = String(x?.item_id || '')
   if (!/^[0-9a-f-]{36}$/i.test(item_id)) return { ok: false, error: 'Pick an item.' }
   const basis = String(x?.basis || '') as Basis
-  if (!BASES.includes(basis)) return { ok: false, error: 'Pick per unit, per bath, per bedroom or per guest.' }
-  const qty = Number(x?.qty)
+  if (!BASES.includes(basis)) return { ok: false, error: 'Pick per unit, per bath, per bedroom, per guest or by unit type.' }
+  const byType: Record<'qty_studio' | 'qty_1br' | 'qty_2br' | 'qty_3br', number | null> = { qty_studio: null, qty_1br: null, qty_2br: null, qty_3br: null }
+  if (basis === 'by_unit_type') {
+    for (const k of Object.keys(byType) as (keyof typeof byType)[]) {
+      const raw = x?.[k]
+      if (raw === '' || raw === null || raw === undefined) { byType[k] = 0; continue }
+      const v = Number(raw)
+      if (!Number.isFinite(v) || v < 0 || v > 1000) return { ok: false, error: 'Each unit type quantity must be 0 to 1000.' }
+      byType[k] = Math.round(v * 1000) / 1000
+    }
+  }
+  const qty = basis === 'by_unit_type' ? Number(byType.qty_1br) : Number(x?.qty)
   if (!Number.isFinite(qty) || qty < 0 || qty > 1000) return { ok: false, error: 'Quantity must be 0 to 1000.' }
   const condition = x?.condition ? String(x.condition) as Condition : null
   if (condition && !CONDITIONS.includes(condition)) return { ok: false, error: 'Unknown condition.' }
   const profile_id = x?.profile_id ? String(x.profile_id) : null
   if (profile_id && !SLUG_RE.test(profile_id)) return { ok: false, error: 'Unknown supply type.' }
-  return { ok: true, row: { item_id, profile_id, basis, qty: Math.round(qty * 1000) / 1000, condition, active: x?.active !== false } }
+  return { ok: true, row: { item_id, profile_id, basis, qty: Math.round(qty * 1000) / 1000, condition, active: x?.active !== false, ...byType } }
+}
+
+// ── COST (Jon, 2026-12-21: "how much inventory we're using and how much cost it actually cost") ────────────────────────
+
+/** One single's cost: the pack price over the singles in a pack. No price = null (unknown, never $0). */
+export function costEach(item: { last_price_usd: number | null; units_per_pack: number }): number | null {
+  const p = item.last_price_usd
+  if (p === null || p === undefined || !Number.isFinite(Number(p))) return null
+  return Number(p) / Math.max(1, Math.floor(Number(item.units_per_pack) || 1))
+}
+
+/** What a kit costs: priced lines summed, plus the items that have no price yet (named, so a total is never silently low). */
+export function kitCost(lines: KitLine[], items: { id: string; last_price_usd: number | null; units_per_pack: number }[]): { cost: number; unpriced: string[] } {
+  let cost = 0
+  const unpriced: string[] = []
+  for (const l of lines) {
+    const it = items.find(i => i.id === l.itemId)
+    const each = it ? costEach(it) : null
+    if (each === null) { unpriced.push(l.itemId); continue }
+    cost += each * l.qty
+  }
+  return { cost: Math.round(cost * 100) / 100, unpriced }
+}
+
+/**
+ * The kit for a unit type, as the Kits page shows it. Per-bath / per-bedroom / per-guest rules are read for a typical
+ * unit of that type (baths 1, 1, 2, 3; guests 2, 2, 4, 6). `has` = which conditions the unit has (default: all of them,
+ * so the page shows the most a clean can draw).
+ */
+export const TYPICAL: Record<UnitType, { bedrooms: number; bathrooms: number; guests: number }> = {
+  studio: { bedrooms: 0, bathrooms: 1, guests: 2 }, '1br': { bedrooms: 1, bathrooms: 1, guests: 2 },
+  '2br': { bedrooms: 2, bathrooms: 2, guests: 4 }, '3br': { bedrooms: 3, bathrooms: 3, guests: 6 },
+}
+export function kitForType(t: UnitType, profileId: string, rules: KitRule[], has: Condition[] = CONDITIONS): KitLine[] {
+  const words = {} as Record<Condition, string[]>
+  for (const c of CONDITIONS) words[c] = ['has:' + c]
+  return kitFor({ listingId: '', building: null, ...TYPICAL[t], amenities: has.map(c => 'has:' + c) }, profileId, rules, [], words)
 }
