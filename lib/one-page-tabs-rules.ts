@@ -42,7 +42,9 @@ export type NewPropIn = { code: string; name: string; liveDate?: string; stage?:
   /** First check-in once the live date passed (lib/owner-onboard-list): already taking guests. */
   liveSince?: string
   /** Eric's DRR unit roster `since` month (YYYY-MM) for this listing: his plan for when it goes live. */
-  planSince?: string | null }
+  planSince?: string | null
+  /** Eric's DRR unit roster lists this listing as live (status live). */
+  planLive?: boolean }
 
 /** First name only: "Ana María López" → "Ana". Nothing that looks like an email. */
 export function firstNameOnly(s?: string | null): string | null {
@@ -67,7 +69,9 @@ export const monthWord = (ym: string) => { const [y, m] = ym.split('-').map(Numb
  *  start Eric's plan moved past this month (NoMad 718: Feb 2027) shows that month as its target, not "N days behind". */
 export function planAdjust(rows: NewPropIn[], today: string): NewPropIn[] {
   const month = today.slice(0, 7)
-  return rows.filter(r => !r.liveSince).map(r => r.planSince && /^\d{4}-\d{2}$/.test(r.planSince) && r.planSince > month && (!r.liveDate || r.liveDate.slice(0, 7) < r.planSince)
+  // Jon 12-21 ("Arya is live, all of them"): a unit that is live is never "coming online". Live = a stay already began, or
+  // Eric's roster lists it live from this month or earlier (no later start planned).
+  return rows.filter(r => !r.liveSince && !(r.planLive && (!r.planSince || r.planSince <= month))).map(r => r.planSince && /^\d{4}-\d{2}$/.test(r.planSince) && r.planSince > month && (!r.liveDate || r.liveDate.slice(0, 7) < r.planSince)
     ? { ...r, liveDate: r.planSince + '-01', status: { key: 'planned', label: 'Planned ' + monthWord(r.planSince) + " (Eric's plan)" } }
     : r)
 }
