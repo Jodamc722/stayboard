@@ -413,8 +413,8 @@ export const DEFAULT_TEMPLATE: OnboardingTemplate = {
   team: [
     { name: 'Jonathan McGill', role: 'General Manager', blurb: 'Runs Stay Hospitality day to day. On your onboarding call, and the person to call when something matters more than a ticket.', photo: null, phone: '(954) 391-2116', email: 'jon@stay-hospitality.com' },
     { name: 'Guillermo Hernandez', role: 'Operations Manager', blurb: 'Runs the field team in Broward: turnovers, inspections and the daily schedule on your unit. Your day-to-day answer.', photo: null, phone: '', email: '', market: 'Broward' },
-    { name: 'Yoslenis Rodr\u00edguez', role: 'Operations Manager', blurb: 'Leads the field team in Miami: every turnover cleaned, inspected and guest-ready. Your day-to-day answer.', photo: null, phone: '', email: '', market: 'Miami' },
-    { name: 'Yoslenis Rodr\u00edguez', role: 'Operations Manager', blurb: 'Leads the field team: every turnover cleaned, inspected and guest-ready. Your day-to-day answer.', photo: null, phone: '', email: '', market: 'North' },
+    { name: 'Yoslenis Rodr\u00edguez', role: 'Operations Manager', blurb: 'Leads the field team in Miami: every turnover cleaned, inspected and guest-ready. Your day-to-day answer.', photo: '/deck-img/yoslenis-rodriguez.jpg', phone: '', email: '', market: 'Miami' },
+    { name: 'Yoslenis Rodr\u00edguez', role: 'Operations Manager', blurb: 'Leads the field team: every turnover cleaned, inspected and guest-ready. Your day-to-day answer.', photo: '/deck-img/yoslenis-rodriguez.jpg', phone: '', email: '', market: 'North' },
     { name: 'Ernesto Torres', role: 'Maintenance Supervisor, Miami', blurb: 'Handles maintenance in Miami: repairs, preventive work and anything that needs fixing between stays.', photo: null, phone: '', email: '', market: 'Miami' },
     // "Administration and team support" is the job; "Administration Lead" is the title, because
     // a card that lists two functions reads as someone who does neither.
