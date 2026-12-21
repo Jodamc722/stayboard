@@ -97,16 +97,22 @@ export function keyRows(r: OORecord): [string, string][] {
 }
 const norm = (v: any) => String(v || '').trim().toLowerCase()
 const digits = (v: any) => String(v || '').replace(/\D/g, '').slice(-10)
-/** Second and later owners: never a repeat of Owner 1 (same name, email or phone) or of each other, never an empty row
- *  (Cole 12-21: Gale 2008's email showed Owner 1 again as "Owner 2"). */
+/** Second and later owners: never a repeat of Owner 1 or of each other, never an empty row (Cole 12-21: Gale 2008's
+ *  email showed Owner 1 again as "Owner 2"). A repeat = the same name, or (with no name of its own) nothing but Owner 1's
+ *  email/phone, or the same email AND phone. Couples who share one email or one phone but have their own names stay (Vic). */
 export function otherOwners(r: Pick<OORecord, 'custom' | 'owners'>): { name?: string; email?: string; phone?: string }[] {
-  const seen = { n: new Set([norm(r.custom?.ownerName)]), e: new Set([norm(r.custom?.ownerEmail)]), p: new Set([digits(r.custom?.ownerPhone)]) }
+  const key = (n: string, e: string, p: string) => ({ n, e, p: p.length >= 7 ? p : '' })
+  const seen = [key(norm(r.custom?.ownerName), norm(r.custom?.ownerEmail), digits(r.custom?.ownerPhone))]
+  const same = (a: ReturnType<typeof key>, b: ReturnType<typeof key>) =>
+    (a.n && a.n === b.n) ||
+    (!a.n && (!a.e || a.e === b.e) && (!a.p || a.p === b.p) && !!(a.e || a.p)) ||
+    (a.e && a.p && a.e === b.e && a.p === b.p)
   const out: { name?: string; email?: string; phone?: string }[] = []
   for (const o of (r.owners || []) as any[]) {
-    const n = norm(o?.name), e = norm(o?.email), p = digits(o?.phone)
-    if (!n && !e && !p) continue
-    if ((n && seen.n.has(n)) || (e && seen.e.has(e)) || (p && p.length >= 7 && seen.p.has(p))) continue
-    if (n) seen.n.add(n); if (e) seen.e.add(e); if (p) seen.p.add(p)
+    const k = key(norm(o?.name), norm(o?.email), digits(o?.phone))
+    if (!k.n && !k.e && !k.p) continue
+    if (seen.some(s => same(k, s))) continue
+    seen.push(k)
     out.push(o)
   }
   return out
