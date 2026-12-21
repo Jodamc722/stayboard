@@ -70,7 +70,7 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
   return (
     <div className="flex flex-col gap-4">
       {/* 1. KPI strip */}
-      <section className="grid grid-cols-2 gap-4 rounded-2xl border border-line bg-white p-4 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr]">
+      <section className="grid grid-cols-2 gap-4 rounded-2xl border border-line bg-white p-4 lg:grid-cols-[2fr_1fr_1fr_1.2fr_1.2fr]">
         <div className="col-span-2 min-w-0 lg:col-span-1">
           <div className="text-[12px]" style={{ color: SLATE }}>Cleaner time vs KPI · this day</div>
           <div className="text-ink"><span className="text-[26px] font-bold" style={{ color: NAVY }}>{h1(strip.kpiMin)}</span> <span className="text-[14px] font-semibold">KPI h booked of {h1(strip.capMin)} h on shift</span></div>
@@ -82,8 +82,11 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
         </div>
         <Stat big={strip.pctOnKpi == null ? '—' : strip.pctOnKpi + '%'} sub="Shift time on KPI cleans" />
         <Stat big={lp == null ? (week === null ? '…' : '—') : lp + '%'} sub="Labor vs KPI · this week" note={lp != null && lp > 100 ? `+${lp - 100}% over · goal 100% or less` : 'Goal 100% or less'} strong={lp != null && lp > 100} />
-        <Stat big={`${strip.turnsHeld} of ${strip.turns}`} sub="Turns with a cleaner" />
-        <Stat big={String(strip.withRoom.length)} sub="Cleaners with room" note={strip.withRoom.slice(0, 3).map(x => `${first(x.person)} ${x.h} h`).join(' · ')} />
+        {/* Mia fix 6: plain text labels, so the strip doesn't compete with Suggested moves. */}
+        <div className="col-span-2 min-w-0 self-center text-[13px] text-ink lg:col-span-2">
+          <p><b style={{ color: NAVY }}>{strip.turnsHeld} of {strip.turns}</b> turns have a cleaner</p>
+          <p className="mt-1"><b style={{ color: NAVY }}>{strip.withRoom.length} {strip.withRoom.length === 1 ? 'cleaner' : 'cleaners'} with room</b>{strip.withRoom.length ? <span style={{ color: SLATE }}> · {strip.withRoom.slice(0, 4).map(x => `${first(x.person)} ${x.h} h`).join(' · ')}</span> : null}</p>
+        </div>
       </section>
 
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">

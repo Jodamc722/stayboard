@@ -26,12 +26,29 @@ export function chipLook(t: V3Task, unitTasks: V3Task[], s: V3Stay | undefined, 
 
 /** What a chip says: a departure its unit ("17 West 405"); a strip or deep clean "Strip 405"-style with the unit; anything
  *  else the task's own short name ("Garage water check"), since the unit alone doesn't say what the job is. */
-export function chipLabel(t: V3Task, label: (t: V3Task) => string): string {
+export function chipLabel(t: V3Task & { guestReported?: boolean }, label: (t: V3Task) => string): string {
   if (isKpiClean(t.kind)) return label(t)
   if (t.kind === 'strips') return 'Strip · ' + label(t)
   if (t.kind === 'deep') return 'Deep · ' + label(t)
-  const n = String(t.name || '').replace(/^(guest|field)\s+reported\s*(\/\s*glitch)?\s*[-–:]?\s*/i, '').replace(/\s*checklist$/i, '').replace(/[:\s]+$/, '').trim() || 'Task'
+  // Mia 12-21: short task type + unit; the full text is for the edit sheet (title on hover).
+  if (isInspection(t.kind)) return 'Inspect · ' + label(t)
+  if (t.kind === 'maintenance' || t.guestReported || /^(guest|field)\s+reported/i.test(t.name)) return 'Fix · ' + label(t)
+  const n = shortTask(t.name)
   return n.length > 26 ? n.slice(0, 25).trimEnd() + '…' : n
+}
+const shortTask = (name: string) => String(name || '').replace(/^(guest|field)\s+reported\s*(\/\s*glitch)?\s*(priority)?\s*[-–:/]?\s*/i, '').replace(/\s*checklist$/i, '').replace(/[:\s]+$/, '').trim() || 'Task'
+
+/** Field brief names (Mia 12-21): plain words, not Breezeway titles. "Inspección de Llegada de HK || Arrival Inspection HK"
+ *  → "Arrival inspection"; "DBPR State Inspection - meet inspector 9 AM - Elser 4708" → "DBPR state inspection · 9 AM";
+ *  a guest request loses its "Guest Reported / Glitch -" prefix. The unit is shown next to it by the caller. */
+export function briefName(name: string): string {
+  const n = String(name || '')
+  const at = /\b(\d{1,2}(?::\d{2})?\s?(?:AM|PM))\b/i.exec(n)?.[1]?.toUpperCase().replace(/\s?(AM|PM)/, ' $1')
+  const kind = /dbpr|state inspection/i.test(n) ? 'DBPR state inspection' : /pre-?arrival/i.test(n) ? 'Pre-arrival inspection' : /arrival inspection|inspecci[oó]n de llegada/i.test(n) ? 'Arrival inspection'
+    : /quality inspection/i.test(n) ? 'Quality inspection' : /audit/i.test(n) ? 'HK audit' : /unit check/i.test(n) ? 'Unit check' : /inspection/i.test(n) ? 'Inspection' : null
+  if (kind) return kind + (at ? ' · ' + at : '')
+  const s = shortTask(n.replace(/^\[moved[^\]]*\]\s*/i, ''))
+  return s.length > 60 ? s.slice(0, 59).trimEnd() + '…' : s
 }
 
 /** Most of a person's tasks are in this building (one building per cleaner). */
@@ -42,7 +59,7 @@ export function homeBuilding(tasks: V3Task[]): string {
 
 /** One row per person on shift: their day in time order (layLane), KPI minutes (departures they lead; a shared clean is split),
  *  other minutes, and the room left in the shift. Rows sort by building, then name. */
-export function cleanerRows(tasks: V3Task[], stays: Record<string, V3Stay>, people: string[], nowMin: number, shiftMin: number, label: (t: V3Task) => string): R2Row[] {
+export function cleanerRows(tasks: (V3Task & { guestReported?: boolean })[], stays: Record<string, V3Stay>, people: string[], nowMin: number, shiftMin: number, label: (t: V3Task) => string): R2Row[] {
   const byUnit = new Map<string, V3Task[]>(); for (const t of tasks) { const k = t.listingId || t.unit; byUnit.set(k, [...(byUnit.get(k) || []), t]) }
   return people.map(p => {
     const mine = tasks.filter(t => t.assignees.includes(p))
@@ -50,7 +67,7 @@ export function cleanerRows(tasks: V3Task[], stays: Record<string, V3Stay>, peop
     const kpiMin = Math.round(mine.filter(t => isKpiClean(t.kind)).reduce((a, t) => a + share(t), 0))
     const otherMin = Math.round(mine.filter(t => !isKpiClean(t.kind)).reduce((a, t) => a + share(t), 0))
     const chips = layLane(mine, stays, nowMin).map(b => {
-      const t = b.task, s = t.listingId ? stays[t.listingId] : undefined
+      const t = b.task as V3Task & { guestReported?: boolean }, s = t.listingId ? stays[t.listingId] : undefined
       return { taskId: t.id, label: chipLabel(t, label), look: chipLook(t, byUnit.get(t.listingId || t.unit) || [], s, nowMin), kpi: isKpiClean(t.kind),
         hours: isKpiClean(t.kind) || t.kind === 'deep' ? h1(durOf(t)) : null, guestIn: isKpiClean(t.kind) ? toMin(s?.in) : null, done: t.done, title: `${t.name} · ${label(t)}` }
     })
@@ -113,9 +130,9 @@ export type R2Brief = { checkIns: number; turns: number; firstIn: number | null;
 export function briefToday(tasks: (V3Task & { guestReported?: boolean })[], stays: Record<string, V3Stay>, label: (t: V3Task) => string): R2Brief {
   const ins = Object.values(stays).map(s => toMin(s.in)).filter((x): x is number => x != null)
   const turns = new Set(tasks.filter(t => isKpiClean(t.kind) && t.listingId && stays[t.listingId]?.in).map(t => t.listingId))
-  const insp = tasks.filter(t => isInspection(t.kind)).map(t => ({ taskId: t.id, unit: label(t), name: t.name, who: t.assignees, guestIn: toMin(t.listingId ? stays[t.listingId]?.in : null), done: t.done }))
+  const insp = tasks.filter(t => isInspection(t.kind)).map(t => ({ taskId: t.id, unit: label(t), name: briefName(t.name), who: t.assignees, guestIn: toMin(t.listingId ? stays[t.listingId]?.in : null), done: t.done }))
     .sort((a, b) => Number(a.done) - Number(b.done) || Number(a.who.length > 0) - Number(b.who.length > 0) || (a.guestIn ?? 9999) - (b.guestIn ?? 9999))
-  const requests = tasks.filter(t => t.guestReported && !t.done).map(t => ({ taskId: t.id, unit: label(t), name: t.name, who: t.assignees }))
+  const requests = tasks.filter(t => t.guestReported && !t.done).map(t => ({ taskId: t.id, unit: label(t), name: briefName(t.name), who: t.assignees }))
   return { checkIns: ins.length, turns: turns.size, firstIn: ins.length ? Math.min(...ins) : null, insp, requests }
 }
 
