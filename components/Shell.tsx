@@ -454,8 +454,8 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
         {jumpBox(onNavigate)}
         <div className="space-y-0.5 mb-2">{top.map(x => <div key={x.desk.key} className="space-y-0.5">{x.desk.key === 'eve' ? x.views.map(v => viewRow(v, onNavigate)) : deskRow(x, onNavigate)}</div>)}
           {/* OPS DESK PREVIEW (Jon 2026-12-17 9:01 PM ET: "put it as a tab"): the one-page desk, owner only while
-              market_dash_v2 is off. Not in lib/desks (no new page: it is /plan with ?v2=1); the classic /plan stays everyone's. */}
-          {isOwner ? viewRow({ to: '/plan?v2=1', label: 'Ops desk (preview)', hint: 'The new one-page ops desk by market: Today, Board, Schedule, Team, Upkeep, Inventory' }, onNavigate) : null}
+              market_dash_v2 is off, plus anyone given app_users.features.ops_desk_preview (Karla, Jon 2026-12-21). Not in lib/desks (no new page: it is /plan with ?v2=1); the classic /plan stays everyone's. */}
+          {isOwner || (features as any)?.ops_desk_preview ? viewRow({ to: '/plan?v2=1', label: 'Ops desk (preview)', hint: 'The new one-page ops desk by market: Today, Board, Schedule, Team, Upkeep, Inventory' }, onNavigate) : null}
         </div>
         <div className="space-y-0.5 pt-2 border-t border-line">{main.map(x => <div key={x.desk.key}>{deskSection(x, onNavigate)}</div>)}</div>
         {admin ? <div className="mt-3 pt-3 border-t border-line">{deskSection(admin, onNavigate)}</div> : null}
