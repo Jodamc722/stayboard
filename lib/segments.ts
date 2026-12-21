@@ -311,6 +311,8 @@ export function deskTitle(name?: string | null, unit?: string | null, building?:
   if (/^[A-Z][a-z]+( [A-Z][a-z]+){1,3}$/.test(s) && !(b && s.toLowerCase().includes(b.split(' ')[0]))) s = s.charAt(0) + s.slice(1).toLowerCase()
   s = s.replace(/^[\s\-/:]+/, '').trim()
   if (pre) s = s.charAt(0).toUpperCase() + s.slice(1)
+  // Mia 12-21: no trailing period on a row title ("Broken cabinet latch." -> "Broken cabinet latch").
+  s = s.replace(/(?<!\.)\.\s*$/, '')
   let out = pre + s
   if (out.length > max) { const cut = out.slice(0, max); const sp = cut.lastIndexOf(' '); out = (sp > max * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s,;:\-—]+$/, '') + '…' }
   return out || 'Task'
