@@ -61,11 +61,7 @@ export async function runBotanicaPacer(site: string, opts: { preview?: boolean; 
   const age = await syncAgeMin()
   if (age == null || age > MAX_SYNC_AGE_MIN) {
     const why = age == null ? 'the Cloudbeds sync time could not be read' : `the Cloudbeds sync is ${Math.round(age / 6) / 10} hours old`
-    if (!opts.preview && cfg.on) {
-      await sendGmail({ fromEmail: from, to: [from], subject: 'Botanica Pacer email held today', source: 'botanica-pacer',
-        html: `<p style="font-family:Arial,sans-serif;font-size:15px;">The Botanica daily pickup email to Pacer did not go out this morning because ${esc(why)}. It will try again tomorrow at 7 AM, or an admin can send it from /api/cron/botanica-pacer?force=1 once the sync has caught up.</p>`,
-        text: `The Botanica daily pickup email to Pacer did not go out this morning because ${why}.` }).catch(() => undefined)
-    }
+    if (!opts.preview && cfg.on) await note(from, 'Botanica Pacer email held today', `The Botanica daily pickup email to Pacer did not go out this morning because ${why}. It will try again tomorrow at 7 AM, or an admin can send it from /api/cron/botanica-pacer?force=1 once the sync has caught up.`)
     return { ok: true, skipped: 'Held: ' + why + '.' }
   }
 
@@ -82,17 +78,23 @@ export async function runBotanicaPacer(site: string, opts: { preview?: boolean; 
   if (partial && !opts.preview) return { ok: true, skipped: 'Held: the on-the-books read was incomplete.' }
 
   // Pacer's own link (minted once; the passcode email goes first, before the first daily email).
+  // Minted ONLY when no code is stored (Vic 12-21): a link revoked or expired in the hub stays off; the send holds
+  // until an admin rotates on purpose (?rotate=1 clears the code, the next send mints a new one and its passcode).
   let code = cfg.linkCode || ''
   const live = code ? await getLink(code) : null
   const linkReady = !!(live && live.kind === 'botanica' && linkUsable(live))
-  if (!opts.preview && !linkReady) {
+  if (!opts.preview && code && !linkReady) {
+    await note(from, 'Botanica Pacer email held today', 'The Botanica daily pickup email to Pacer did not go out because their report link was revoked or has expired in the link hub. To give them a new link and passcode, an admin opens /api/cron/botanica-pacer?rotate=1, then the next send mints it.')
+    return { ok: true, skipped: 'Held: the Pacer report link is revoked or expired.' }
+  }
+  if (!opts.preview && !code) {
     const minted = await mintPacerLink(cfg, to, from, site)
     if (!minted.ok) return { ok: false, error: minted.error }
     code = minted.code
   }
   const link = site + '/report/botanica' + (code ? '?k=' + encodeURIComponent(code) : '')
 
-  const mail = buildPacerEmail({ today, yday, site, link, yRows, yPick, cxl, week, weekFrom, otb })
+  const mail = buildPacerEmail({ today, yday, site, link, greeting: cfg.greeting, yRows, yPick, cxl, week, weekFrom, otb })
   const numbers = { sellable, yesterday: yPick, newRows: yRows.length, cancellations: cxl, week, onTheBooks: otb, syncAgeMin: age }
   if (opts.preview) return { ok: true, preview: true, to, cc, subject: mail.subject, html: mail.html, numbers, linkReady }
 
@@ -100,6 +102,26 @@ export async function runBotanicaPacer(site: string, opts: { preview?: boolean; 
   if (!(r as any)?.ok) return { ok: false, error: 'The Gmail send failed.' }
   await setSetting(PACER_KEY, { ...cfg, linkCode: code, lastSent: today }, 'botanica-pacer')
   return { ok: true, sent: true, to, cc, subject: mail.subject, numbers }
+}
+
+/** One internal note to the sender (a held send). Best effort. */
+async function note(from: string, subject: string, body: string) {
+  await sendGmail({ fromEmail: from, to: [from], subject, source: 'botanica-pacer', text: body,
+    html: `<p style="font-family:Arial,sans-serif;font-size:15px;">${esc(body)}</p>` }).catch(() => undefined)
+}
+
+/** ROTATE (admin only): forget the stored link code so the next send mints a new link and emails its new passcode.
+ *  The old row is revoked here, so the old passcode stops working at once. */
+export async function rotatePacerLink(): Promise<{ ok: boolean; revoked: boolean }> {
+  const cfg: PacerSettings = { ...PACER_DEFAULT, ...(await getSettingFresh<PacerSettings>(PACER_KEY, PACER_DEFAULT)) }
+  let revoked = false
+  if (cfg.linkCode) {
+    const { error } = await supabaseAdmin().from('share_links').update({ revoked_at: new Date().toISOString() }).eq('code', cfg.linkCode).eq('kind', 'botanica').is('revoked_at', null)
+    revoked = !error
+  }
+  const { linkCode, passcodeSentAt, ...rest } = cfg
+  const r = await setSetting(PACER_KEY, rest, 'botanica-pacer-rotate')
+  return { ok: r.ok, revoked }
 }
 
 /** Mint Pacer's own Botanica link and send its passcode, once, in a short email of its own. */
@@ -115,12 +137,12 @@ async function mintPacerLink(cfg: PacerSettings, to: string[], from: string, sit
   const link = site + '/report/botanica?k=' + code
   const FONT = 'font-family:Arial,Helvetica,sans-serif;'
   const html = `<div style="${FONT}font-size:15px;line-height:1.6;color:#142143;max-width:560px;">`
-    + '<p>Hi Kyle and Justin,</p><p>Here is your access to the Botanica report that the daily pickup email links to.</p>'
+    + `<p>${esc(cfg.greeting || 'Hello,')}</p><p>Here is your access to the Botanica report that the daily pickup email links to.</p>`
     + `<p><a href="${esc(link)}" style="color:#0A175F;font-weight:bold;">Open the Botanica report</a></p>`
     + `<p>Passcode: <strong style="font-family:Consolas,Menlo,monospace;font-size:17px;letter-spacing:1px;">${esc(pw)}</strong></p>`
     + '<p>This passcode is for your team only. Let me know if you need it changed.</p><p>Thanks,<br>Jon McGill</p></div>'
   const r = await sendGmail({ fromEmail: from, to, subject: 'Your access to the Botanica report', html, source: 'botanica-pacer',
-    text: `Hi Kyle and Justin,\n\nHere is your access to the Botanica report.\n\n${link}\nPasscode: ${pw}\n\nThis passcode is for your team only.\n\nThanks,\nJon McGill` })
+    text: `${cfg.greeting || 'Hello,'}\n\nHere is your access to the Botanica report.\n\n${link}\nPasscode: ${pw}\n\nThis passcode is for your team only.\n\nThanks,\nJon McGill` })
   if (!(r as any)?.ok) {
     await db.from('share_links').update({ revoked_at: now }).eq('code', code)
     return { ok: false, error: 'The passcode email failed, so the new link was turned off again.' }

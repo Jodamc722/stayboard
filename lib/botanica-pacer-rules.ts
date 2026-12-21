@@ -7,8 +7,9 @@
 import { isBotanicaSource } from './garden/botanica-rule'
 
 export const PACER_KEY = 'botanica_pacer_daily'
-export type PacerSettings = { on?: boolean; to?: string[]; cc?: string[]; from?: string; linkCode?: string; passcodeSentAt?: string; lastSent?: string }
-export const PACER_DEFAULT: PacerSettings = { on: false, to: ['kyle@pacerrev.com', 'justin@pacerrev.com'], cc: ['eric@stay-hospitality.com'], from: 'jon@stay-hospitality.com' }
+export type PacerSettings = { on?: boolean; to?: string[]; cc?: string[]; greeting?: string; from?: string; linkCode?: string; passcodeSentAt?: string; lastSent?: string }
+export const PACER_DEFAULT: PacerSettings = { on: false, to: [], cc: [], greeting: 'Hello,', from: 'jon@stay-hospitality.com' }
+// Recipients and the greeting live in app_settings only (public repo: no partner addresses or names in code).
 /** The Cloudbeds read must be this fresh to send (Adam 12-21: skip and alert when the sync is over 2 hours old). */
 export const MAX_SYNC_AGE_MIN = 120
 /** Under this a night is the known too-low Airbnb rate (rate issue with the Cloudbeds integration team). */
@@ -113,7 +114,7 @@ function table(head: string[], rows: string[][], align: string[]) {
 }
 
 export type PacerData = {
-  today: string; yday: string; site: string; link: string
+  today: string; yday: string; site: string; link: string; greeting?: string
   yRows: NewRow[]; yPick: Pickup; cxl: { bookings: number; nights: number }
   week: Pickup; weekFrom: string
   otb: { label: string; nights: number; adr: number | null; revenue: number; share: number | null; hotelOcc: number | null }[]
@@ -135,7 +136,7 @@ export function buildPacerEmail(d: PacerData): { subject: string; html: string; 
   const cxlLine = d.cxl.bookings ? `<strong>Cancellations:</strong> ${plural(d.cxl.bookings, 'booking')}, ${plural(d.cxl.nights, 'night')} (${esc(md(d.yday))}).` : '<strong>Cancellations:</strong> none.'
   const weekNote = d.week.low > 0 ? `${d.week.low} of the ${d.week.bookings} bookings came in under $${LOW_RATE} a night (rate issue under review).${d.week.adrWithoutLow != null ? ' Without them, ADR is ' + usd(d.week.adrWithoutLow) + '.' : ''}` : ''
   const occ = d.otb.filter(o => o.hotelOcc != null).map(o => pct(o.hotelOcc as number) + ' ' + o.label).join(' · ')
-  const body = para('Hi Kyle and Justin,') + para("Here's Botanica's pickup from yesterday and what's on the books.")
+  const body = para(esc(d.greeting || 'Hello,')) + para("Here's Botanica's pickup from yesterday and what's on the books.")
     + label('Yesterday, ' + shortDay(d.yday)) + tiles(tileSet(d.yPick))
     + (d.yRows.length ? label('New reservations') + table(['Room', 'Dates', 'Nights', 'Nightly', 'Total'], d.yRows.map(r => [r.room, r.dates, String(r.nights), usd(r.nightly), usd(r.total)]), ['left', 'left', 'center', 'right', 'right']) : para('No new Botanica reservations yesterday.'))
     + para(cxlLine)
