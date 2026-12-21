@@ -16,7 +16,7 @@ import { storablePasscode } from './passcode-gate'
 import { loadStays, inScope, sellableRooms } from './garden/segments'
 import {
   PACER_KEY, PACER_DEFAULT, MAX_SYNC_AGE_MIN, type PacerSettings, type Res, type BookStay,
-  newRows, cancelled, pickup, onTheBooks, periods, addDays, buildPacerEmail, esc,
+  INSIGHTS_KEY, pickInsights, newRows, cancelled, pickup, onTheBooks, periods, addDays, buildPacerEmail, esc,
 } from './botanica-pacer-rules'
 
 const etToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
@@ -94,8 +94,9 @@ export async function runBotanicaPacer(site: string, opts: { preview?: boolean; 
   }
   const link = site + '/report/botanica' + (code ? '?k=' + encodeURIComponent(code) : '')
 
-  const mail = buildPacerEmail({ today, yday, site, link, greeting: cfg.greeting, yRows, yPick, cxl, week, weekFrom, otb })
-  const numbers = { sellable, yesterday: yPick, newRows: yRows.length, cancellations: cxl, week, onTheBooks: otb, syncAgeMin: age }
+  const insights = pickInsights(await getSettingFresh<unknown>(INSIGHTS_KEY, null).catch(() => null), today)  // missing or stale = no block
+  const mail = buildPacerEmail({ today, yday, site, link, greeting: cfg.greeting, insights, yRows, yPick, cxl, week, weekFrom, otb })
+  const numbers = { insights: insights.length, sellable, yesterday: yPick, newRows: yRows.length, cancellations: cxl, week, onTheBooks: otb, syncAgeMin: age }
   if (opts.preview) return { ok: true, preview: true, to, cc, subject: mail.subject, html: mail.html, numbers, linkReady }
 
   const r = await sendGmail({ fromEmail: from, to, cc, subject: mail.subject, html: mail.html, text: mail.text, source: 'botanica-pacer' })

@@ -6,6 +6,7 @@
 //   garden_reconcile  → lib/garden/calendar-link reconcileRoom (its own dry mode)
 //   garden_status     → lib/garden/calendar-link readRoom (read-only: nights, reservations and blocks on one room)
 //   slack_update / slack_delete → chat.update / chat.delete on a message the Eve bot itself posted (dry: shows the message)
+//   set_pacer_insights → app_settings botanica_pacer_insights {date, items, by} for the 7 AM Pacer email (date must be today or tomorrow ET)
 //   slack_join        → Slack conversations.join for the bot, public channels only (dry: conversations.info)
 //   guidebook_retag   → lib/guidebook-photo-tags tagPhotos on one book's photos; live replaces sections._photoMeta only (dry: tags, writes nothing)
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
@@ -398,6 +399,18 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     if (!p.ok) return { status: 'failed', result: { error: String(p.error || 'post failed'), name: ch.name } }
     await markSaid({ channel: a.channel, threadTs: a.threadTs, text: a.text, subject: null, by: 'agent-ops:' + by, ts: p.ts ? String(p.ts) : null }).catch(() => null)
     return { status: 'done', result: { ts: p.ts || null, channel: a.channel, name: ch.name, thread: a.threadTs, agent: a.agent, ...doneLog } }
+  }
+  if (a.op === 'set_pacer_insights') {
+    const { insightOk, INSIGHTS_KEY } = await import('@/lib/botanica-pacer-rules')
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+    const tomorrow = new Date(Date.parse(today + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10)
+    if (a.date !== today && a.date !== tomorrow) return { status: 'refused', result: { error: 'date must be today or tomorrow (Eastern)' } }
+    const bad = a.items.findIndex(x => !insightOk(x))
+    if (bad >= 0) return { status: 'refused', result: { error: 'item ' + (bad + 1) + ' looks like it carries a code, phone or confirmation number' } }
+    if (row.dry) return { status: 'done', result: { dry: true, wouldSet: { date: a.date, items: a.items.length, by: a.by } } }
+    const { setSetting } = await import('@/lib/app-settings')
+    const r = await setSetting(INSIGHTS_KEY, { date: a.date, items: a.items, by: a.by }, 'agent-ops:' + row.id)
+    return { status: r.ok ? 'done' : 'failed', result: r.ok ? { set: true, date: a.date, items: a.items.length } : { error: 'could not save' } }
   }
   if (a.op === 'slack_join') {
     const { slackGet, slackApi } = await import('@/lib/slack')

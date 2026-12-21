@@ -5,6 +5,8 @@
 // never HotelTonight (lib/garden/botanica-rule). Money = Cloudbeds ROOM revenue, before cleaning and taxes, whole dollars.
 // NEVER a guest name, phone, email or code: rows carry room, dates, nights and money only.
 import { isBotanicaSource } from './garden/botanica-rule'
+import { spDetailsRefusal } from './agent-ops-rules'
+import { noCodes } from './briefs/field-recap'
 
 export const PACER_KEY = 'botanica_pacer_daily'
 export type PacerSettings = { on?: boolean; to?: string[]; cc?: string[]; greeting?: string; from?: string; linkCode?: string; passcodeSentAt?: string; lastSent?: string }
@@ -93,6 +95,31 @@ export function periods(today: string): { label: string; from: string; toExcl: s
 export const longDate = (d: string) => DAY[new Date(D(d)).getUTCDay()] + ', ' + MONTH[Number(d.slice(5, 7)) - 1] + ' ' + Number(d.slice(8, 10))
 export const shortDay = (d: string) => DOW[new Date(D(d)).getUTCDay()] + ' ' + md(d)
 
+
+// ── WHAT WE'RE WATCHING (Jon 2026-12-21 21:40Z: "genuinely smart insights … an agent reviewing each of these emails …
+// making suggestions about rate and pricing"). Ray writes app_settings 'botanica_pacer_insights' {date, items, by} at 6:30 AM
+// ET; the 7 AM email shows them only when date = today. At most 3, each cut to ~300 characters. An item that carries a
+// phone, an email, a door code or a confirmation-code-like token is DROPPED (never masked into the email).
+export const INSIGHTS_KEY = 'botanica_pacer_insights'
+export const MAX_INSIGHTS = 3, INSIGHT_CHARS = 300
+const CONF_RE = /\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{8,14}\b/  // Airbnb HM…, Cloudbeds/Booking style codes
+export function insightOk(x: string): boolean {
+  const t = String(x || '')
+  return !!t.trim() && !spDetailsRefusal(t, false) && noCodes(t) === t && !CONF_RE.test(t)
+}
+export function pickInsights(v: unknown, today: string): string[] {
+  const o = (v && typeof v === 'object' ? v : {}) as { date?: unknown; items?: unknown }
+  if (String(o.date || '') !== today || !Array.isArray(o.items)) return []
+  const out: string[] = []
+  for (const raw of o.items) {
+    const s1 = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim()
+    if (!insightOk(s1)) continue
+    out.push(s1.length > INSIGHT_CHARS ? s1.slice(0, INSIGHT_CHARS - 1).replace(/\s+\S*$/, '') + '…' : s1)
+    if (out.length >= MAX_INSIGHTS) break
+  }
+  return out
+}
+
 // ── HTML (ported from the approved draft builder) ──────────────────────────────────────────────────────────────────
 const NAVY = '#0A175F', BUTTON = '#07185F', SAND = '#F3EADB', ON_NAVY = '#C9CFE6', PAPER = '#FBF7F4', RULE = '#E6E1D6', COAL = '#142143', SLATE = '#6D7480', INK = '#142143'
 const FONT = 'font-family:Arial,Helvetica,sans-serif;'
@@ -114,7 +141,7 @@ function table(head: string[], rows: string[][], align: string[]) {
 }
 
 export type PacerData = {
-  today: string; yday: string; site: string; link: string; greeting?: string
+  today: string; yday: string; site: string; link: string; greeting?: string; insights?: string[]
   yRows: NewRow[]; yPick: Pickup; cxl: { bookings: number; nights: number }
   week: Pickup; weekFrom: string
   otb: { label: string; nights: number; adr: number | null; revenue: number; share: number | null; hotelOcc: number | null }[]
@@ -144,6 +171,7 @@ export function buildPacerEmail(d: PacerData): { subject: string; html: string; 
     + (weekNote ? small(esc(weekNote)) : '')
     + label('On the books') + table(['Period', 'Nights', 'ADR', 'Revenue', 'Share'], d.otb.map(o => [o.label, String(o.nights), o.adr == null ? '—' : usd(o.adr), usd(o.revenue), o.share == null ? '—' : pct(o.share)]), ['left', 'center', 'right', 'right', 'right'])
     + small('Share = Botanica nights as a share of the hotel&#39;s sellable rooms.' + (occ ? ' Hotel occupancy, all channels: ' + esc(occ) + '.' : ''))
+    + (d.insights && d.insights.length ? label("What we're watching") + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 22px 0;"><tr><td bgcolor="${SAND}" style="background:${SAND};border-left:3px solid ${NAVY};border-radius:4px;padding:12px 16px;">${d.insights.map(x => `<p style="margin:0 0 6px 0;${FONT}font-size:14px;line-height:1.5;color:${COAL};">${esc(x)}</p>`).join('')}</td></tr></table>` : '')
     + btn('Open the Botanica report', d.link) + note
     + `<p style="margin:0 0 4px 0;${FONT}font-size:15px;line-height:1.6;color:${COAL};">Thanks,</p>` + sig
   const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
@@ -159,6 +187,7 @@ export function buildPacerEmail(d: PacerData): { subject: string; html: string; 
     .concat(d.yRows.map(r => `  ${r.room}  ${r.dates}  ${r.nights} nights  ${usd(r.nightly)}/night  ${usd(r.total)}`))
     .concat([`Cancellations: ${d.cxl.bookings} bookings, ${d.cxl.nights} nights`, '', `Last 7 days: ${d.week.bookings} bookings, ${d.week.nights} nights, ${usd(d.week.revenue)}, ADR ${d.week.adr == null ? '—' : usd(d.week.adr)}`].concat(weekNote ? [weekNote] : []))
     .concat(['', 'On the books:'], d.otb.map(o => `  ${o.label}: ${o.nights} nights, ADR ${o.adr == null ? '—' : usd(o.adr)}, ${usd(o.revenue)}, share ${o.share == null ? '—' : pct(o.share)}`))
+    .concat(d.insights && d.insights.length ? ['', "What we're watching:", ...d.insights.map(x => '  - ' + x)] : [])
     .concat(['', 'Botanica report: ' + d.link, '', ...notes, '', 'Jon McGill · Stay Hospitality']).join('\n')
   return { subject: `Botanica daily pickup · ${shortDay(d.today).replace(/^\w+ /, '')}`, html, text }
 }
