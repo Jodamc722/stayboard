@@ -161,7 +161,7 @@ export function teamTiles(rows: TeamRow[]): { key: string; en: string; es: strin
   return [
     { key: 'team', en: 'On the team', es: 'En el equipo', value: String(rows.length), sub: { en: `${on} on today · ${rows.length - on} off · ${isNew} new`, es: `${on} hoy · ${rows.length - on} libres · ${isNew} nuevos` } },
     { key: 'kpi', en: 'Within KPI today', es: 'Dentro del KPI hoy', value: kp.length ? Math.round(kp.reduce((n, r) => n + (r.kpiPct as number), 0) / kp.length) + '%' : '—' },
-    { key: 'insp', en: 'Inspections passed (30 days)', es: 'Inspecciones aprobadas (30 días)', value: ins.length ? Math.round(ins.reduce((n, r) => n + (r.inspPass as number), 0) / ins.length) + '%' : '—' },
+    { key: 'insp', en: 'Inspections passed', es: 'Inspecciones aprobadas', value: ins.length ? Math.round(ins.reduce((n, r) => n + (r.inspPass as number), 0) / ins.length) + '%' : '—', sub: { en: 'Last 30 days', es: 'Últimos 30 días' } },
     { key: 'train', en: 'Training done', es: 'Capacitación hecha', value: tTot ? Math.round((tDone / tTot) * 100) + '%' : '—', red: rows.some(r => r.trainingLate > 0) },
   ]
 }
@@ -174,6 +174,6 @@ Object.assign(DASH_ES, {
   'What happened (optional)': 'Qué pasó (opcional)', 'Due': 'Vence', 'Send retraining': 'Enviar recapacitación', 'Sent': 'Enviado', 'Close': 'Cerrar',
   'Assign training': 'Asignar capacitación', 'Assign': 'Asignar', 'Not given yet': 'Sin asignar', 'Tick lessons above: new ones or ones to redo': 'Marca lecciones arriba: nuevas o para repetir',
   'Last 7 days': 'Últimos 7 días', 'Clocked vs KPI budget': 'Horas marcadas vs presupuesto KPI', 'No departure cleans in the last 7 days.': 'Sin limpiezas de salida en los últimos 7 días.',
-  'clean finished': 'limpieza terminada', 'cleans finished': 'limpiezas terminadas',
+  'clean finished': 'limpieza terminada', 'No inspections yet': 'Aún sin inspecciones', 'cleans finished': 'limpiezas terminadas',
   'Nobody on this market yet.': 'Aún no hay nadie en este mercado.', 'Team numbers need Training edit access.': 'Los números del equipo necesitan acceso de edición en Capacitación.',
 })

@@ -20,10 +20,11 @@ const etNow = () => { const p = new Intl.DateTimeFormat('en-US', { timeZone: 'Am
 
 /** "Pompano 906 · 4" under "Pompano 906" → "4"; "Eden common areas" → "Common areas". */
 const unitPart = (u: string, b: string) => { const r = u.startsWith(b) ? u.slice(b.length).replace(/^[\s·]+/, '') : u; return r ? r.charAt(0).toUpperCase() + r.slice(1) : u }
-const STATE_STYLE: Record<CleanState, { bg: string; fg: string }> = { 'not started': { bg: '#FFFFFF', fg: SLATE }, 'in progress': { bg: SAND, fg: NAVY }, done: { bg: NAVY, fg: '#FFFFFF' } }
+// Mia 12-21 chip spec: To clean = dashed slate outline; In progress = sand; Done = slate check on a faded row (no fill).
 function StateTag({ s }: { s: CleanState }) {
-  const st = STATE_STYLE[s]
-  return <span className="shrink-0 rounded-full border border-line px-2 py-0.5 text-[11px] font-semibold" style={{ background: st.bg, color: st.fg }}>{s[0].toUpperCase() + s.slice(1)}</span>
+  if (s === 'done') return <span className="shrink-0 text-[11px] font-semibold" style={{ color: SLATE }}>✓ Done</span>
+  if (s === 'in progress') return <span className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: SAND, color: NAVY }}>In progress</span>
+  return <span className="shrink-0 rounded-full border border-dashed px-2 py-0.5 text-[11px] font-semibold" style={{ borderColor: SLATE, color: SLATE }}>Not started</span>
 }
 function Section({ title, count, children, empty }: { title: string; count: number; children: ReactNode; empty: string }) {
   return (
@@ -52,7 +53,8 @@ function JobRow({ r, label, onOpen, hideWho }: { r: WorkRow; label: string; onOp
     <li><button type="button" onClick={() => onOpen(r.task)} className="block w-full rounded-md px-1 py-1.5 text-left text-[13px] hover:bg-[#FBF7F4]" style={r.state === 'done' ? { opacity: 0.5 } : undefined}>
       <span className="flex w-full flex-wrap items-center gap-x-2 sm:flex-nowrap">
         {label ? <span className="shrink-0 font-semibold text-ink sm:min-w-[110px] sm:max-w-[200px] sm:truncate">{label}</span> : null}
-        <span className="min-w-0 flex-1 text-slate-600 sm:truncate">{r.what.replace(/ · guest at .*/, '')}{r.when ? <> · <b className="text-ink">guest {r.when}</b></> : null}</span>
+        {/* Mia 12-21: departure cleans are the default, so they carry no word; only a turn says so. Exceptions keep their name. */}
+        <span className="min-w-0 flex-1 text-slate-600 sm:truncate">{r.task.kind === 'departures' ? (r.when ? <>Turn · <b className="text-ink">guest {r.when}</b></> : null) : <>{r.what.replace(/ · guest at .*/, '')}{r.when ? <> · <b className="text-ink">guest {r.when}</b></> : null}</>}</span>
         <span className="basis-full sm:hidden" aria-hidden />
         {hideWho ? null : <span className="shrink-0 font-semibold" style={{ color: r.who || r.state === 'done' ? NAVY : RED }}>{r.who ? r.task.assignees.map(a => personName(a.split(/\s+/)[0])).join(' + ') : 'No one'}</span>}
         {r.late ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: RED }} aria-label="now" /> : <StateTag s={r.state} />}
@@ -88,7 +90,7 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
   }), [tasks, extra, cc]) // eslint-disable-line react-hooks/exhaustive-deps
 
   v.people = workByPerson(v.work)
-  v.need = needsYou(v.work, { onShift: cc?.onShift || null, issues: v.issues, arrivals: ex.arrivals, nowMin, urgent: r => urgentIssue(r.task.kind, r.task.name, r.state, r.task.guestReported) })
+  v.need = needsYou(v.work, { onShift: cc?.onShift || null, issues: v.issues, arrivals: ex.arrivals, nowMin, occupied: ex.occupied, urgent: r => urgentIssue(r.task.kind, r.task.name, r.state, r.task.guestReported) })
   if (!cc) return <p className="text-[13px] text-slate-500">Loading the day…</p>
   if (!cc.ok) return <p className="text-[13px] text-slate-600">{cc.error || 'Could not load the day.'}</p>
   const open = (t: CcTask) => setSheet(t)
@@ -171,11 +173,12 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
             <h3 className="text-[14px] font-bold text-ink">Team today</h3>
             {/* KPI DAY (Jon 12-18 22:27Z): a person's day = the KPI hours of their cleans; other tasks show apart. Over is navy bold, never red. */}
             {v.team.length ? <ul className="mt-2 flex flex-col gap-2.5">
-              {v.team.map(p => { const shift = cc.shiftMin || 480; const room = roomWord(p.kpiMin, shift); return (
+              {/* Mia 12-21: most KPI room first, so the free person is on top. */}
+              {v.team.slice().sort((a, b) => a.kpiMin - b.kpiMin || a.person.localeCompare(b.person)).map(p => { const shift = cc.shiftMin || 480; const room = roomWord(p.kpiMin, shift); return (
                 <li key={p.person} className="text-[12.5px]">
                   <div className="flex items-baseline justify-between gap-2"><span className="font-semibold text-ink truncate">{personName(p.person.split(/\s+/)[0])}{cc.onShift[p.person] ? '' : ' · off shift'}</span><span className="text-slate-700 shrink-0">KPI day <b className="text-ink">{hrs(p.kpiMin)}</b></span></div>
                   <div className="mt-1 h-1.5 rounded-full" style={{ background: '#EEF0F4' }}><div className="h-1.5 rounded-full" style={{ width: Math.min(100, Math.round(100 * p.kpiMin / shift)) + '%', background: NAVY }} /></div>
-                  <div className="mt-0.5 flex justify-between gap-2 text-[11.5px] text-slate-500"><span>{p.cleans} {p.cleans === 1 ? 'clean' : 'cleans'}{p.other ? ` · +${p.other} other` : ''}</span>{room.text ? <span style={room.over ? { color: NAVY, fontWeight: 700 } : undefined}>{room.text}</span> : null}</div>
+                  <div className="mt-0.5 flex justify-between gap-2 text-[11.5px] text-slate-500"><span>{p.cleans} {p.cleans === 1 ? 'clean' : 'cleans'}{p.other ? ` · +${p.other} other` : ''}</span>{room.text ? <span style={room.over ? { color: NAVY, fontWeight: 700 } : undefined}>{room.over ? room.text : 'KPI ' + room.text.replace(/^room for /, 'room ')}</span> : null}</div>
                 </li>) })}
             </ul> : <p className="mt-1 text-[12.5px] text-slate-500">No one holds work here yet.</p>}
             {v.team.length && kpiSourceLine(cc.kpiSource) ? <p className="mt-2 text-[11px] text-slate-500">{kpiSourceLine(cc.kpiSource)}</p> : null}
