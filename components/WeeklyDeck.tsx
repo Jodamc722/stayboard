@@ -15,13 +15,17 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, 
 import { ChevronLeft, ChevronRight, Maximize2, X } from 'lucide-react'
 import { kpiRows, fmtValue, fmtDelta, type KpiRow } from '@/lib/gm-kpis'
 import { ComposedSlide } from '@/components/report/ComposedSlide'
-import { isYmd, marketWords, type MeetingDoc, type Meeting, type MeetingWeek, type HoursFlag, type BillView, type CompletionRow, type CustomSlide, type Section } from '@/lib/weekly-meeting-rules'
+import { isYmd, marketWords, deskScope, hkTiles, upkeepLines, MARKET_KEYS, type MeetingDoc, type Meeting, type MeetingWeek, type HoursFlag, type BillView, type CompletionRow, type CustomSlide, type Section } from '@/lib/weekly-meeting-rules'
 import { tr, kpiLabel, dayIn, flagWhy, asDeckLang, type DeckLang } from '@/lib/weekly-meeting-words'
 
 type Any = any
 export const STAGE_W = 1280, STAGE_H = 720
 const LANG_KEY = 'lh.weekly.lang'
-const INK = '#1B1F2E', NAVY = '#0A175F'
+// STAY BRAND (Jon, 2026-12-21: "rebrand it to look more like Stay Hospitality"; lib/brand rules: navy, sand, white,
+// Julius Sans One for titles, Montserrat for everything else, no gold). Set inline so every theme draws the same deck.
+const INK = '#1B1F2E', NAVY = '#0A175F', SAND = '#FBF7F4', SAND2 = '#F3EADB', LINE = '#E6DCCD', SLATE = '#5B6170', GREEN = '#1F6B45', RED = '#B42318'
+const DISPLAY = "'Julius Sans One', 'Montserrat', sans-serif", UI = "'Montserrat', system-ui, sans-serif"
+const LOGO_NAVY = '/stay-logo-navy.svg', LOGO_WHITE = '/stay-logo-white.svg'
 const usd = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? '—' : '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
 const r1 = (n: Any) => (typeof n === 'number' && Number.isFinite(n) ? String(Math.round(n * 10) / 10) : '—')
 const numOr = (n: Any) => (typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('en-US') : '—')
@@ -43,10 +47,18 @@ export type DeckModel = {
   team: CompletionRow[] | null; teamErr: string | null
   bills: BillView
   onboarding: Any | null; queue: Any | null; blocked: Any | null
+  /** The ops desk's answers for each market update, keyed by lib/weekly-meeting-rules deskScope (Miami, NorthAll…):
+   *  dash = housekeeping KPI tiles + team (/api/one-page/dash), maint = billed vs clocked maintenance hours,
+   *  props = homes coming online, upkeep = PM and deep-clean programs (one answer per market). Null while loading. */
+  ops: Record<string, { dash: Any | null; maint: Any | null; props: Any | null; upkeep: Any[] | null; err: string[] }>
+  /** /api/weekly/staffing: who works in each market now, by role. */
+  staffing: Any | null; staffingErr: string | null
 }
 
 export type SlideDef = {
   key: string; title: string; body: ReactNode; dark?: boolean
+  /** A navy slide with its own layout (the cover and the section openers): no heading, no footer line. */
+  bare?: boolean
   section?: Section
   /** Set on a slide somebody added: the page can edit, move and delete it. */
   custom?: CustomSlide
@@ -64,19 +76,28 @@ export const useDeckLang = (): [DeckLang, (l: DeckLang) => void] => {
 export function Stage({ slide, width, lang, model, at, n }: { slide: SlideDef; width: number; lang: DeckLang; model: DeckModel; at?: number; n?: number }) {
   const scale = width / STAGE_W
   const s = slide
-  const head = [tr(lang, 'Weekly meeting'), `${dayIn(lang, model.week.from)} ${tr(lang, 'to')} ${dayIn(lang, model.week.to)}`, s.section ? tr(lang, s.section.title) : '', s.section?.lead || ''].filter(Boolean).join(' · ')
+  const head = [s.section ? tr(lang, s.section.title) : tr(lang, 'Weekly market meeting'), s.section?.lead || ''].filter(Boolean).join(' · ')
+  const foot = `${tr(lang, 'Weekly market meeting')} · ${dayIn(lang, model.week.from)} ${tr(lang, 'to')} ${dayIn(lang, model.week.to)}`
+  const dark = !!s.dark
   return (
     <div style={{ width, height: STAGE_H * scale, position: 'relative', overflow: 'hidden' }}>
-      <div style={{ width: STAGE_W, height: STAGE_H, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
-        <div className={'relative h-full w-full overflow-hidden flex flex-col ' + (s.dark ? 'bg-brand-700 text-white' : 'bg-app text-ink')} style={{ padding: '48px 64px 52px' }}>
-          {!s.dark ? <p className="text-brand-600 font-semibold uppercase" style={{ fontSize: 13, letterSpacing: '0.16em', flex: 'none' }}>{head}</p> : null}
-          {!s.dark && !s.custom ? <>
-            <h2 className="lh-display text-ink" style={{ fontSize: 40, lineHeight: 1.15, marginTop: 6, flex: 'none' }}>{s.title}</h2>
-            <div className="bg-brand-600" style={{ height: 3, width: 72, marginTop: 14, marginBottom: 20, flex: 'none' }} />
-          </> : null}
-          <div className="flex flex-col" style={{ flex: '1 1 auto', minHeight: 0, marginTop: s.custom ? 8 : 0 }}>{s.body}</div>
-          {n ? <p className={'absolute tabular-nums ' + (s.dark ? 'text-white/60' : 'text-muted')} style={{ right: 64, bottom: 20, fontSize: 13 }}>{(at || 0) + 1} / {n}</p> : null}
-          <p className={'absolute font-semibold uppercase ' + (s.dark ? 'text-white/60' : 'text-muted')} style={{ left: 64, bottom: 20, fontSize: 12, letterSpacing: '0.18em' }}>Stay Hospitality</p>
+      <div style={{ width: STAGE_W, height: STAGE_H, transform: `scale(${scale})`, transformOrigin: 'top left', fontFamily: UI }}>
+        <div className="relative h-full w-full overflow-hidden flex flex-col" style={{ background: dark ? NAVY : SAND, color: dark ? '#fff' : INK, padding: s.bare ? 0 : '40px 64px 64px' }}>
+          {s.bare ? s.body : <>
+            <div className="flex items-center" style={{ flex: 'none', gap: 16 }}>
+              <p className="uppercase truncate" style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '0.16em', color: dark ? 'rgba(255,255,255,0.7)' : SLATE, marginRight: 'auto' }}>{head}</p>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={dark ? LOGO_WHITE : LOGO_NAVY} alt="Stay Hospitality" style={{ height: 30, width: 'auto', flex: 'none' }} />
+            </div>
+            {!s.custom ? <>
+              <h2 style={{ fontFamily: DISPLAY, fontWeight: 400, fontSize: 38, lineHeight: 1.12, letterSpacing: '0.01em', marginTop: 10, flex: 'none', color: dark ? '#fff' : NAVY }}>{s.title}</h2>
+              <div style={{ height: 3, width: 64, marginTop: 14, marginBottom: 22, flex: 'none', background: dark ? 'rgba(255,255,255,0.75)' : NAVY }} />
+            </> : null}
+            <div className="flex flex-col" style={{ flex: '1 1 auto', minHeight: 0, marginTop: s.custom ? 10 : 0 }}>{s.body}</div>
+            <div className="absolute" style={{ left: 64, right: 64, bottom: 40, height: 1, background: dark ? 'rgba(255,255,255,0.2)' : LINE }} />
+            <p className="absolute uppercase" style={{ left: 64, bottom: 16, fontSize: 11.5, fontWeight: 600, letterSpacing: '0.16em', color: dark ? 'rgba(255,255,255,0.6)' : SLATE }}>{foot}</p>
+          </>}
+          {n ? <p className="absolute tabular-nums" style={{ right: 64, bottom: 16, fontSize: 12.5, fontWeight: 600, color: dark ? 'rgba(255,255,255,0.6)' : SLATE }}>{(at || 0) + 1} / {n}</p> : null}
         </div>
       </div>
     </div>
@@ -96,29 +117,29 @@ export const SlideText: ComponentType<{ v: string; set: (s: string) => void; edi
 export function CustomBody({ cs, edit, set, pick }: { cs: CustomSlide; edit?: boolean; set?: (field: string, v: Any) => void; pick?: (j: number) => void }) {
   return (
     <ComposedSlide cs={cs} edit={!!edit} set={set || (() => { /* shown, not edited */ })} pick={pick || (() => { /* shown, not edited */ })} Ed={SlideText as Any}
-      ink={INK} accent={NAVY} serif="var(--font-display)" tint={(a: number) => `rgba(27,31,46,${a})`} noEyebrow
-      heading={(node: ReactNode) => <><h2 className="lh-display text-ink" style={{ fontSize: 38, lineHeight: 1.15, margin: 0 }}>{node}</h2><div className="bg-brand-600" style={{ height: 3, width: 72, marginTop: 12, marginBottom: 4 }} /></>} />
+      ink={INK} accent={NAVY} serif={DISPLAY} tint={(a: number) => `rgba(27,31,46,${a})`} noEyebrow
+      heading={(node: ReactNode) => <><h2 style={{ fontFamily: DISPLAY, fontWeight: 400, color: NAVY, fontSize: 36, lineHeight: 1.12, margin: 0 }}>{node}</h2><div style={{ height: 3, width: 64, marginTop: 12, marginBottom: 4, background: NAVY }} /></>} />
   )
 }
 
 // ---- The slides ----------------------------------------------------------------------------------------------------
 
-const th = 'text-left font-semibold text-muted uppercase'
-const thS = { fontSize: 12.5, letterSpacing: '0.06em', padding: '0 14px 10px 0' } as const
-const tdS = { fontSize: 18, padding: '10px 14px 10px 0', lineHeight: 1.3 } as const
-const rowCls = 'border-t border-line align-top'
+const th = 'text-left font-semibold uppercase'
+const thS = { fontSize: 12, letterSpacing: '0.08em', padding: '0 14px 10px 0', color: SLATE } as const
+const tdS = { fontSize: 18, padding: '10px 14px 10px 0', lineHeight: 1.3, borderTop: '1px solid ' + LINE } as const
+const rowCls = 'align-top'
 
 function Tile({ label, value, sub, tone, small }: { label: string; value: string; sub?: string; tone?: 'good' | 'bad' | 'warn' | null; small?: boolean }) {
   return (
-    <div className="rounded-2xl border border-line bg-white" style={{ padding: small ? '12px 14px' : '16px 18px' }}>
-      <p className="font-semibold uppercase text-muted" style={{ fontSize: small ? 11.5 : 12.5, letterSpacing: '0.06em', lineHeight: 1.25, minHeight: small ? 29 : 32 }}>{label}</p>
-      <p className="font-semibold text-ink tabular-nums" style={{ fontSize: small ? 28 : 36, lineHeight: 1.1, marginTop: 4 }}>{value}</p>
-      <p className={'tabular-nums ' + (tone === 'good' ? 'text-emerald-700' : tone === 'bad' ? 'text-rose-700 font-semibold' : tone === 'warn' ? 'text-amber-700' : 'text-muted')} style={{ fontSize: small ? 13 : 15, marginTop: 4, minHeight: small ? 17 : 20 }}>{sub || ' '}</p>
+    <div style={{ background: '#fff', border: '1px solid ' + LINE, borderRadius: 14, padding: small ? '12px 14px' : '16px 18px', boxShadow: 'inset 0 3px 0 ' + NAVY }}>
+      <p className="uppercase" style={{ fontSize: small ? 11 : 12, fontWeight: 600, letterSpacing: '0.08em', lineHeight: 1.25, minHeight: small ? 28 : 30, color: SLATE }}>{label}</p>
+      <p className="tabular-nums" style={{ fontSize: small ? 27 : 34, fontWeight: 600, lineHeight: 1.1, marginTop: 4, color: NAVY }}>{value}</p>
+      <p className="tabular-nums" style={{ fontSize: small ? 12.5 : 14.5, marginTop: 4, minHeight: small ? 17 : 20, fontWeight: tone === 'bad' ? 600 : 400, color: tone === 'good' ? GREEN : tone === 'bad' ? RED : tone === 'warn' ? '#8A5A00' : SLATE }}>{sub || ' '}</p>
     </div>
   )
 }
-const Empty = ({ children }: { children: ReactNode }) => <p className="text-muted" style={{ fontSize: 22, marginTop: 8 }}>{children}</p>
-const Foot = ({ children }: { children: ReactNode }) => <p className="text-muted" style={{ fontSize: 14.5, marginTop: 12 }}>{children}</p>
+const Empty = ({ children }: { children: ReactNode }) => <p style={{ fontSize: 22, marginTop: 8, color: SLATE }}>{children}</p>
+const Foot = ({ children }: { children: ReactNode }) => <p style={{ fontSize: 14, marginTop: 12, color: SLATE }}>{children}</p>
 const DEPT: Record<string, string> = { housekeeping: 'Housekeeping', supervision: 'Supervision', maintenance: 'Maintenance', inspection: 'Inspection' }
 
 function kpiTiles(lang: DeckLang, keys: string[], kpi: Any | null, rev: Any | null, day: Any | null, small?: boolean): ReactNode[] | null {
@@ -139,23 +160,26 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
   const out: SlideDef[] = []
   const secs = d.meeting.sections
 
-  // Title and agenda
+  // The cover: navy, the white Stay mark, the week, and the agenda (one line a section).
   const agenda = secs.map(s => t(s.title) + (s.lead ? ' · ' + s.lead : ''))
-  out.push({ key: 'title', title: t('Weekly meeting'), dark: true, body: (
-    <div className="flex h-full">
-      <div className="flex flex-col justify-center" style={{ width: '52%' }}>
-        <p className="font-semibold uppercase text-white/70" style={{ fontSize: 15, letterSpacing: '0.2em' }}>Stay Hospitality</p>
-        <h1 className="lh-display" style={{ fontSize: 68, lineHeight: 1.08, marginTop: 14 }}>{t('Weekly meeting')}</h1>
-        <div className="bg-white/70" style={{ height: 3, width: 84, margin: '22px 0' }} />
-        <p style={{ fontSize: 26 }}>{t('Week of')} {day(d.week.from)} {t('to')} {day(d.week.to)}</p>
-        <p className="text-white/65" style={{ fontSize: 17, marginTop: 6 }}>{t('against')} {day(d.week.prevFrom)} {t('to')} {day(d.week.prevTo)}</p>
+  out.push({ key: 'title', title: t('Weekly market meeting'), dark: true, bare: true, body: (
+    <div className="flex h-full" style={{ padding: '64px 72px' }}>
+      <div className="flex flex-col" style={{ width: '50%' }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={LOGO_WHITE} alt="Stay Hospitality" style={{ width: 220, height: 'auto' }} />
+        <div style={{ marginTop: 'auto' }}>
+          <h1 style={{ fontFamily: DISPLAY, fontWeight: 400, fontSize: 60, lineHeight: 1.08, letterSpacing: '0.01em' }}>{t('Weekly market meeting')}</h1>
+          <div style={{ height: 3, width: 72, margin: '22px 0', background: SAND2 }} />
+          <p style={{ fontSize: 24, fontWeight: 500 }}>{t('Week of')} {day(d.week.from)} {t('to')} {day(d.week.to)}</p>
+          <p style={{ fontSize: 16, marginTop: 6, color: 'rgba(255,255,255,0.65)' }}>{t('against')} {day(d.week.prevFrom)} {t('to')} {day(d.week.prevTo)}</p>
+        </div>
       </div>
-      <div className="flex flex-col justify-center border-l border-white/20" style={{ width: '48%', paddingLeft: 56 }}>
-        <p className="font-semibold uppercase text-white/70" style={{ fontSize: 14, letterSpacing: '0.18em', marginBottom: 14 }}>{t('Agenda')}</p>
-        <ol style={{ fontSize: agenda.length > 10 ? 19 : 22, lineHeight: 1.5 }}>
-          {agenda.slice(0, 13).map((a, k) => <li key={k} className="flex gap-3"><span className="text-white/55 tabular-nums" style={{ width: 30, flex: 'none' }}>{k + 1}</span><span className="truncate">{a}</span></li>)}
+      <div className="flex flex-col justify-center" style={{ width: '50%', paddingLeft: 56, borderLeft: '1px solid rgba(255,255,255,0.18)' }}>
+        <p className="uppercase" style={{ fontSize: 13, fontWeight: 600, letterSpacing: '0.2em', marginBottom: 16, color: SAND2 }}>{t('Agenda')}</p>
+        <ol style={{ fontSize: agenda.length > 11 ? 18 : 21, lineHeight: 1.55 }}>
+          {agenda.slice(0, 14).map((a, k) => <li key={k} className="flex" style={{ gap: 14 }}><span className="tabular-nums" style={{ width: 28, flex: 'none', color: 'rgba(255,255,255,0.5)' }}>{String(k + 1).padStart(2, '0')}</span><span className="truncate">{a}</span></li>)}
         </ol>
-        {agenda.length > 13 ? <p className="text-white/60" style={{ fontSize: 16, marginTop: 8 }}>+{agenda.length - 13} {t('more')}</p> : null}
+        {agenda.length > 14 ? <p style={{ fontSize: 15, marginTop: 8, color: 'rgba(255,255,255,0.6)' }}>+{agenda.length - 14} {t('more')}</p> : null}
       </div>
     </div>
   ) })
@@ -163,8 +187,25 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
   const lab = d.labor
   const loading = <Empty>{t('Loading…')}</Empty>
 
-  for (const sec of secs) {
+  secs.forEach((sec, si) => {
     const push = (key: string, title: string, body: ReactNode) => out.push({ key: sec.id + ':' + key, title, body, section: sec })
+    // Each section opens on its own navy slide: the number, the name, who presents it.
+    const where = sec.kind === 'market' && sec.markets.length ? sec.markets.map(marketWords).join(' + ') : ''
+    out.push({ key: sec.id + ':open', title: t(sec.title), dark: true, bare: true, section: sec, body: (
+      <div className="flex flex-col h-full" style={{ padding: '56px 72px' }}>
+        <div className="flex items-center">
+          <p className="uppercase" style={{ fontSize: 13, fontWeight: 600, letterSpacing: '0.2em', color: SAND2, marginRight: 'auto' }}>{t('Weekly market meeting')} · {day(d.week.from)} {t('to')} {day(d.week.to)}</p>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={LOGO_WHITE} alt="Stay Hospitality" style={{ height: 34, width: 'auto' }} />
+        </div>
+        <div style={{ marginTop: 'auto', marginBottom: 'auto' }}>
+          <p className="tabular-nums" style={{ fontFamily: DISPLAY, fontSize: 120, lineHeight: 1, color: 'rgba(255,255,255,0.22)' }}>{String(si + 1).padStart(2, '0')}</p>
+          <h2 style={{ fontFamily: DISPLAY, fontWeight: 400, fontSize: 64, lineHeight: 1.08, marginTop: 8 }}>{t(sec.title)}</h2>
+          <div style={{ height: 3, width: 72, margin: '22px 0', background: SAND2 }} />
+          <p style={{ fontSize: 24 }}>{sec.lead ? t('Presented by {name}', { name: sec.lead }) : ''}{sec.lead && where ? ' · ' : ''}{where}</p>
+        </div>
+      </div>
+    ) })
 
     if (sec.kind === 'gm') {
       const tiles = kpiTiles(lang, GM_KPIS.slice(0, lab ? 10 : 12), d.kpi.all, d.rev.all, d.day)
@@ -191,6 +232,60 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
         })}
         <Foot>{t('The change is against the week before')}</Foot>
       </>)
+      // HOUSEKEEPING KPIs (the ops desk's own numbers over the meeting's week: hours vs the KPI budget, cleans, speed).
+      const scope = deskScope(sec.markets)
+      const ops = d.ops[scope] || null
+      const dash = ops?.dash
+      const tiles = hkTiles(dash?.tiles)
+      const hkTeam: Any[] = Array.isArray(dash?.team) ? (dash.team as Any[]).filter(r => (r.cleans || 0) + (r.toClean || 0) > 0).sort((a, b) => (b.cleans || 0) - (a.cleans || 0)) : []
+      push('hk', t('Housekeeping KPIs'), !ops || ops.dash === null && !ops.err.length ? loading : !dash ? <Empty>{t('Could not load')}: {ops.err.join(' · ')}</Empty> : <>
+        <div className="grid grid-cols-5" style={{ gap: 12 }}>{tiles.map((x: Any) => <Tile key={x.key} small label={x.label} value={String(x.value ?? '—')} sub={x.sub || ''} tone={x.alert ? 'bad' : null} />)}</div>
+        {hkTeam.length && dash.kpiView ? <table className="w-full" style={{ marginTop: 18 }}>
+          <thead><tr>
+            <th className={th} style={thS}>{t('Housekeeper')}</th><th className={th + ' text-right'} style={thS}>{t('Departure cleans')}</th>
+            <th className={th + ' text-right'} style={thS}>{t('Hours per turn')}</th><th className={th + ' text-right'} style={thS}>{t('Within KPI')}</th>
+            <th className={th + ' text-right'} style={thS}>{t('Clocked')}</th><th className={th + ' text-right'} style={{ ...thS, paddingRight: 0 }}>{t('KPI budget')}</th>
+          </tr></thead>
+          <tbody>{hkTeam.slice(0, 6).map(r => (
+            <tr key={r.name} className={rowCls}>
+              <td className="font-semibold whitespace-nowrap" style={{ ...tdS, fontSize: 17, padding: '8px 14px 8px 0', color: INK }}>{r.name}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS, fontSize: 17, padding: '8px 14px 8px 0' }}>{r.cleans}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS, fontSize: 17, padding: '8px 14px 8px 0' }}>{r.hours == null ? '—' : Number(r.hours).toFixed(1) + ' h'}</td>
+              <td className="text-right tabular-nums font-semibold" style={{ ...tdS, fontSize: 17, padding: '8px 14px 8px 0', color: r.withinPct == null ? SLATE : r.withinPct >= 80 ? GREEN : r.withinPct < 60 ? RED : INK }}>{r.withinPct == null ? '—' : r.withinPct + '%'}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS, fontSize: 17, padding: '8px 14px 8px 0' }}>{r.clockedH == null ? '—' : r1(r.clockedH) + ' h'}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS, fontSize: 17, padding: '8px 0' }}>{r.budgetH == null ? '—' : r1(r.budgetH) + ' h'}</td>
+            </tr>
+          ))}</tbody>
+        </table> : null}
+        <Foot>{hkTeam.length > 6 ? t('Top 6 by cleans. ') : ''}{t('KPI hours come from each unit\'s budget in the DRR scorecard. Clocked hours are Homebase.')}</Foot>
+      </>)
+
+      // BILLABLE LABOR: maintenance hours billed to owners against hours on the clock (the desk's Maintenance card).
+      const maint = ops?.maint
+      const mRows: Any[] = Array.isArray(maint?.rows) ? maint.rows : []
+      push('billable', t('Billable labor'), !ops || ops.maint === null && !ops.err.length ? loading : !maint ? <Empty>{t('Could not load')}: {ops.err.join(' · ')}</Empty> : maint.hidden ? <Empty>{t('Hours are shown to admins and the market lead only.')}</Empty> : <>
+        {maint.total ? <div className="grid grid-cols-4" style={{ gap: 14, marginBottom: 16 }}>
+          <Tile label={t('Hours billed')} value={r1(maint.total.billedH) + ' h'} sub={t('charges on finished tasks')} />
+          <Tile label={t('Hours on the clock')} value={r1(maint.total.clockedH) + ' h'} sub={t('maintenance team, Homebase')} />
+          <Tile label={t('Billed share')} value={maint.total.pct == null ? '—' : maint.total.pct + '%'} sub={t('billed hours over clocked hours')} tone={maint.total.pct == null ? null : maint.total.pct >= 60 ? 'good' : maint.total.pct < 40 ? 'bad' : null} />
+          <Tile label={t('Tasks closed, no charge')} value={numOr(maint.total.noCharge)} sub={`${t('of')} ${numOr(maint.total.tasks)} ${t('tasks closed')}`} tone={maint.total.noCharge ? 'warn' : null} />
+        </div> : null}
+        {!mRows.length ? <Empty>{t('No maintenance hours in this market last week.')}</Empty> : <table className="w-full">
+          <thead><tr><th className={th} style={thS}>{t('Person')}</th><th className={th + ' text-right'} style={thS}>{t('Clocked')}</th><th className={th + ' text-right'} style={thS}>{t('Billed')}</th><th className={th + ' text-right'} style={thS}>{t('Billed share')}</th><th className={th + ' text-right'} style={thS}>{t('Tasks closed')}</th><th className={th + ' text-right'} style={{ ...thS, paddingRight: 0 }}>{t('No charge')}</th></tr></thead>
+          <tbody>{mRows.slice(0, 6).map(r => (
+            <tr key={r.name} className={rowCls}>
+              <td className="font-semibold" style={{ ...tdS, color: INK }}>{r.name}</td>
+              <td className="text-right tabular-nums" style={tdS}>{r1(r.clockedH)} h</td>
+              <td className="text-right tabular-nums" style={tdS}>{r1(r.billedH)} h</td>
+              <td className="text-right tabular-nums font-semibold" style={{ ...tdS, color: r.pct == null ? SLATE : r.pct >= 60 ? GREEN : r.pct < 40 ? RED : INK }}>{r.pct == null ? '—' : r.pct + '%'}</td>
+              <td className="text-right tabular-nums" style={tdS}>{r.tasks}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS, paddingRight: 0, color: r.noCharge ? '#8A5A00' : SLATE }}>{r.noCharge}</td>
+            </tr>
+          ))}</tbody>
+        </table>}
+        <Foot>{t('Billed hours = charges entered on finished Breezeway tasks ÷ the hourly charge rate. 17 West is unbilled by design.')}</Foot>
+      </>)
+
       // Completion by team member, for this section's markets
       const mine = d.team ? d.team.filter(r => !sec.markets.length || sec.markets.indexOf(r.market) >= 0) : null
       const chunks = mine ? pages(mine, ROWS + 1) : [[]]
@@ -219,6 +314,75 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
           </table>
           <Foot>{t('Tasks are Breezeway, scheduled in the week. Hours are Homebase. A dash means no timecard matched the name.')}</Foot>
         </>))
+
+      // PROJECTS AND ONBOARDING: the homes coming online in this market (the desk's New properties).
+      const props: Any[] = Array.isArray(ops?.props?.rows) ? ops!.props.rows : []
+      push('projects', t('Projects and onboarding'), !ops || ops.props === null && !ops.err.length ? loading : !ops.props ? <Empty>{t('Could not load')}: {ops.err.join(' · ')}</Empty> : !props.length ? <Empty>{t('No homes are onboarding in this market.')}</Empty> : <>
+        <p className="tabular-nums" style={{ fontSize: 20, marginBottom: 12 }}><b style={{ color: NAVY }}>{props.length}</b> {t(props.length === 1 ? 'home coming online' : 'homes coming online')}</p>
+        <table className="w-full">
+          <thead><tr><th className={th} style={thS}>{t('Home')}</th><th className={th} style={thS}>{t('Live date')}</th><th className={th} style={thS}>{t('Stage')}</th><th className={th} style={{ ...thS, paddingRight: 0 }}>{t('Next step')}</th></tr></thead>
+          <tbody>{props.slice(0, 7).map((r, k) => (
+            <tr key={r.key || k} className={rowCls}>
+              <td className="font-semibold" style={{ ...tdS, fontSize: 17, color: INK }}>{r.name || '—'}</td>
+              <td className="whitespace-nowrap" style={{ ...tdS, fontSize: 16 }}>{r.liveDate && isYmd(r.liveDate) ? day(r.liveDate) : t('not set')}</td>
+              <td className="whitespace-nowrap" style={{ ...tdS, fontSize: 16 }}>{r.stage ? t(String(r.stage)) : '—'}</td>
+              <td style={{ ...tdS, fontSize: 15, paddingRight: 0, color: SLATE }}>{r.next || r.status || '—'}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+        {props.length > 7 ? <Foot>+{props.length - 7} {t('more on the Ops desk')}</Foot> : null}
+      </>)
+
+      // GUEST REVIEWS: last week's reviews per market, and the units closest to a line.
+      push('reviews', t('Guest reviews'), <>
+        {mks.map(m => {
+          const r = d.rev[m], h = r?.headline
+          return (
+            <div key={m} style={{ marginBottom: one ? 0 : 14 }}>
+              {!one ? <p className="font-semibold" style={{ fontSize: 18, marginBottom: 8, color: INK }}>{marketWords(m)}</p> : null}
+              {!r ? loading : !h ? <Empty>{t('Could not load')}</Empty> : <div className="grid grid-cols-5" style={{ gap: one ? 14 : 10 }}>
+                <Tile small={!one} label={t('Reviews')} value={numOr(h.n)} />
+                <Tile small={!one} label={t('Average')} value={h.avg == null ? '—' : String(h.avg)} sub={h.prevAvg == null ? '' : `${t('week before')} ${h.prevAvg}`} tone={h.avg != null && h.prevAvg != null ? (h.avg > h.prevAvg ? 'good' : h.avg < h.prevAvg ? 'bad' : null) : null} />
+                <Tile small={!one} label={t('Five-star share')} value={h.fiveShare == null ? '—' : h.fiveShare + '%'} sub={h.prevFiveShare == null ? '' : `${t('week before')} ${h.prevFiveShare}%`} />
+                <Tile small={!one} label={t('Low reviews')} value={numOr(h.lowCount)} tone={h.lowCount ? 'bad' : null} />
+                <Tile small={!one} label={t('Waiting for a reply')} value={numOr(h.awaitingReply)} tone={h.awaitingReply ? 'warn' : null} />
+              </div>}
+            </div>
+          )
+        })}
+        {(() => {
+          const risk: Any[] = mks.flatMap(m => (d.rev[m]?.atRisk || []) as Any[]).slice(0, one ? 5 : 3)
+          return risk.length ? <>
+            <p className="uppercase" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', color: SLATE, marginTop: 18, marginBottom: 6 }}>{t('Units to watch')}</p>
+            <ul>{risk.map((u, k) => (
+              <li key={k} className="flex" style={{ gap: 14, padding: '7px 0', borderTop: '1px solid ' + LINE, fontSize: 17 }}>
+                <span className="font-semibold" style={{ color: INK, minWidth: 220 }}>{u.unit}</span>
+                <span style={{ color: SLATE }}>{u.topTheme ? t('Guests mention: {theme}', { theme: String(u.topTheme) }) : ''}{u.awaiting ? ' · ' + t('{n} waiting for a reply', { n: u.awaiting }) : ''}</span>
+              </li>
+            ))}</ul>
+          </> : null
+        })()}
+        <Foot>{t('Reviews written in the week, Airbnb arrives in Guesty about two weeks late.')}</Foot>
+      </>)
+
+      // PMs AND DEEP CLEANS: the recurring programs for this market (Upkeep).
+      const lines = ops?.upkeep ? upkeepLines(ops.upkeep) : null
+      push('upkeep', t('PMs and deep cleans'), !ops || !lines && !ops.err.length ? loading : !lines ? <Empty>{t('Could not load')}: {ops.err.join(' · ')}</Empty> : !lines.length ? <Empty>{t('No PM or deep-clean programs are set up for this market.')}</Empty> : <>
+        <table className="w-full">
+          <thead><tr><th className={th} style={thS}>{t('Program')}</th><th className={th + ' text-right'} style={thS}>{t('Late')}</th><th className={th + ' text-right'} style={thS}>{t('Over 90 days late')}</th><th className={th + ' text-right'} style={thS}>{t('Due in 14 days')}</th><th className={th + ' text-right'} style={thS}>{t('On track')}</th><th className={th + ' text-right'} style={{ ...thS, paddingRight: 0 }}>{t('Current')}</th></tr></thead>
+          <tbody>{lines.slice(0, 8).map(l => (
+            <tr key={l.key} className={rowCls}>
+              <td className="font-semibold" style={{ ...tdS, color: INK }}>{l.label}</td>
+              <td className="text-right tabular-nums font-semibold" style={{ ...tdS, color: l.late ? RED : SLATE }}>{l.late}</td>
+              <td className="text-right tabular-nums" style={{ ...tdS, color: l.late90plus ? RED : SLATE }}>{l.late90plus}</td>
+              <td className="text-right tabular-nums" style={tdS}>{l.soon}</td>
+              <td className="text-right tabular-nums" style={tdS}>{l.ok + l.booked}</td>
+              <td className="text-right tabular-nums font-semibold" style={{ ...tdS, paddingRight: 0, color: l.healthPct == null ? SLATE : l.healthPct >= 90 ? GREEN : l.healthPct < 70 ? RED : INK }}>{l.healthPct == null ? '—' : l.healthPct + '%'}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+        <Foot>{t('From Upkeep: each unit\'s last finished Breezeway task for the program. Numbers are units, as of today.')}</Foot>
+      </>)
     }
 
     if (sec.kind === 'onboarding') {
@@ -355,9 +519,116 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
       )))
     }
 
+    if (sec.kind === 'staffing') {
+      // STAFFING NEEDS (Jon, 2026-12-21: "we're gonna discuss staffing needs this first meeting"): who works in each
+      // market now, by role, then the questions to answer together.
+      const st = d.staffing?.byMarket || null
+      const cols = MARKET_KEYS.filter(m => st && st[m])
+      push('who', t('Who is on the team today'), !st ? (d.staffingErr ? <Empty>{t('Could not load')}: {d.staffingErr}</Empty> : loading) : (
+        <div className="grid grid-cols-3" style={{ gap: 16 }}>
+          {cols.map(m => {
+            const v = st[m]
+            return (
+              <div key={m} style={{ background: '#fff', border: '1px solid ' + LINE, boxShadow: 'inset 0 3px 0 ' + NAVY, borderRadius: 14, padding: '14px 16px', minHeight: 0, overflow: 'hidden' }}>
+                <p style={{ fontFamily: DISPLAY, fontSize: 24, color: NAVY }}>{marketWords(m)}</p>
+                <p className="tabular-nums" style={{ fontSize: 14, color: SLATE, marginTop: 2 }}>{v.active} {t('working')} · {numOr(v.plannedHours)} {t('h planned next 7 days')}{v.cleansPerHk != null ? ` · ${v.cleansPerHk} ${t('cleans a housekeeper, 30 days')}` : ''}</p>
+                {(v.groups as Any[]).map(g => (
+                  <div key={g.key} style={{ marginTop: 10 }}>
+                    <p className="uppercase" style={{ fontSize: 11.5, fontWeight: 600, letterSpacing: '0.08em', color: SLATE }}>{t(g.label)} · {g.people.length}</p>
+                    <p style={{ fontSize: 14.5, lineHeight: 1.4, color: INK }}>{(g.people as string[]).slice(0, 14).join(', ')}{g.people.length > 14 ? ` +${g.people.length - 14}` : ''}</p>
+                  </div>
+                ))}
+              </div>
+            )
+          })}
+        </div>
+      ))
+      push('ask', t('Staffing needs: what we decide today'), (
+        <div className="grid grid-cols-2" style={{ gap: 18 }}>
+          {[
+            [t('Where are we short?'), t('Market by market: housekeepers, supervisors, maintenance.')],
+            [t('Which days?'), t('Weekends, turn-heavy days, holidays coming up.')],
+            [t('How do we fill it?'), t('Hire, agency, move shifts, or cross-train.')],
+            [t('Who owns it, and by when?'), t('Each need gets an owner and a date in the action items.')],
+          ].map(([q, a], k) => (
+            <div key={k} style={{ background: '#fff', border: '1px solid ' + LINE, borderRadius: 14, padding: '20px 22px' }}>
+              <p className="tabular-nums" style={{ fontFamily: DISPLAY, fontSize: 30, color: 'rgba(10,23,95,0.3)' }}>{String(k + 1).padStart(2, '0')}</p>
+              <p style={{ fontSize: 24, fontWeight: 600, color: NAVY, marginTop: 4 }}>{q}</p>
+              <p style={{ fontSize: 17, color: SLATE, marginTop: 6 }}>{a}</p>
+            </div>
+          ))}
+        </div>
+      ))
+    }
+
+    if (sec.kind === 'uniforms') {
+      // UNIFORMS: Ernesto's proposal (Slack, Dec 20) and where it stands. The mockup is his concept image.
+      push('proposal', t('Uniform proposal'), (
+        <div className="flex h-full" style={{ gap: 32, minHeight: 0 }}>
+          <div style={{ width: '58%', flex: 'none' }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/weekly-uniform-proposal.jpg" alt={t('Uniform concept: housekeeping and supervisors')} style={{ width: '100%', height: 'auto', borderRadius: 14, border: '1px solid ' + LINE }} />
+            <p style={{ fontSize: 13, color: SLATE, marginTop: 8 }}>{t('Concept mockup by Ernesto Torres. The final shirts carry the official Stay Hospitality logo.')}</p>
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="uppercase" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', color: SLATE }}>{t('Housekeeping')}</p>
+            <p style={{ fontSize: 18, color: INK, marginTop: 2 }}>{t('Navy tunic with white piping, matching navy trousers.')}</p>
+            <p className="uppercase" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', color: SLATE, marginTop: 14 }}>{t('Supervisors')}</p>
+            <p style={{ fontSize: 18, color: INK, marginTop: 2 }}>{t('White blouse or dress shirt, navy dress trousers.')}</p>
+            <p className="uppercase" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', color: SLATE, marginTop: 14 }}>{t('Why')}</p>
+            <ul style={{ marginTop: 4 }}>{[t('A sharper look that sets us apart'), t('The logo on the chest at every property'), t('Buildings ask staff to arrive identified'), t('One look across the team')].map((b, k) => (
+              <li key={k} className="flex" style={{ gap: 10, fontSize: 17, lineHeight: 1.35, padding: '4px 0', color: INK }}><span style={{ width: 7, height: 7, borderRadius: 9, background: NAVY, marginTop: 9, flex: 'none' }} />{b}</li>
+            ))}</ul>
+          </div>
+        </div>
+      ))
+      push('plan', t('Uniforms: the plan'), (
+        <div className="grid grid-cols-3" style={{ gap: 16 }}>
+          <div style={{ background: '#fff', border: '1px solid ' + LINE, boxShadow: 'inset 0 3px 0 ' + NAVY, borderRadius: 14, padding: '18px 20px' }}>
+            <p className="uppercase" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', color: SLATE }}>{t('Today, every shift')}</p>
+            <ul style={{ marginTop: 8 }}>{[t('Black or navy shirt'), t('Black pants'), t('Name tag')].map((b, k) => <li key={k} style={{ fontSize: 20, padding: '5px 0', color: INK }}>{b}</li>)}</ul>
+          </div>
+          <div style={{ background: '#fff', border: '1px solid ' + LINE, boxShadow: 'inset 0 3px 0 ' + NAVY, borderRadius: 14, padding: '18px 20px' }}>
+            <p className="uppercase" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', color: SLATE }}>{t('Two ways to go')}</p>
+            <p style={{ fontSize: 18, fontWeight: 600, color: NAVY, marginTop: 8 }}>{t('A. Full uniform')}</p>
+            <p style={{ fontSize: 16, color: SLATE }}>{t('The proposal as designed. Needs vendor quotes.')}</p>
+            <p style={{ fontSize: 18, fontWeight: 600, color: NAVY, marginTop: 12 }}>{t('B. Plain shirts plus our logo')}</p>
+            <p style={{ fontSize: 16, color: SLATE }}>{t('One solid color the team buys, with the logo added. Ernesto is testing one shirt to check the look and the cost.')}</p>
+          </div>
+          <div style={{ background: NAVY, color: '#fff', borderRadius: 14, padding: '18px 20px' }}>
+            <p className="uppercase" style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', color: SAND2 }}>{t('Next steps')}</p>
+            <ul style={{ marginTop: 8 }}>{[t('Ernesto\'s test shirt: look and cost'), t('Vendors and quotes'), t('Pick the direction'), t('Roll out in January')].map((b, k) => <li key={k} className="flex" style={{ gap: 10, fontSize: 18, padding: '5px 0' }}><span className="tabular-nums" style={{ color: SAND2, width: 22 }}>{k + 1}</span>{b}</li>)}</ul>
+          </div>
+        </div>
+      ))
+    }
+
+    if (sec.kind === 'lighthouse') {
+      // LIGHTHOUSE: where the market teams work, one card a place.
+      const places: [string, string, string][] = [
+        [t('Ops desk'), '/plan', t('Dashboard, today\'s work, the schedule and inspections, by market.')],
+        [t('KPI budget'), '/plan', t('Cleaning hours clocked against the KPI budget of the day\'s cleans, per housekeeper.')],
+        [t('Upkeep'), '/upkeep', t('PMs, deep cleans and A/C programs: what is late and what is due.')],
+        [t('Team portal'), '/learn', t('Training by role, in each person\'s own portal.')],
+        [t('Weekly meeting'), '/weekly', t('This deck. Leads add their own slides, or ask the AI to build them.')],
+        [t('Ask AI'), '/weekly', t('Type what you want to show, like a chat. It builds the slides from last week\'s numbers.')],
+      ]
+      push('places', t('Lighthouse: where we work'), (
+        <div className="grid grid-cols-3" style={{ gap: 14 }}>
+          {places.map(([name, path, what], k) => (
+            <div key={k} style={{ background: '#fff', border: '1px solid ' + LINE, boxShadow: 'inset 0 3px 0 ' + NAVY, borderRadius: 14, padding: '16px 18px' }}>
+              <p style={{ fontSize: 22, fontWeight: 600, color: NAVY }}>{name}</p>
+              <p className="tabular-nums" style={{ fontSize: 13, color: SLATE, marginTop: 2 }}>lighthouse-stay.vercel.app{path}</p>
+              <p style={{ fontSize: 16.5, lineHeight: 1.4, color: INK, marginTop: 8 }}>{what}</p>
+            </div>
+          ))}
+        </div>
+      ))
+    }
+
     // The slides people added to this section, in their order.
     for (const cs of sec.slides) out.push({ key: sec.id + ':c:' + cs.id, title: cs.title || t('Slide'), section: sec, custom: cs, body: <CustomBody cs={cs} /> })
-  }
+  })
   return out
 }
 
@@ -426,4 +697,46 @@ export function LangSwitch({ lang, pick, dark }: { lang: DeckLang; pick: (l: Dec
       ))}
     </div>
   )
+}
+
+// ---- The meeting's numbers, as text, for Ask AI ---------------------------------------------------------------------
+
+/** Everything the meeting shows, one fact a line, for app/api/weekly/ask. Built only from what this page already read
+ *  for this person, so the AI sees no more than they do. Labels in English; names and figures as the boards gave them. */
+export function factsOf(d: DeckModel): string {
+  const L: string[] = []
+  const add = (s: string) => { if (s) L.push(s) }
+  add(`Week reviewed: ${d.week.from} to ${d.week.to} (Sunday to Saturday), compared with ${d.week.prevFrom} to ${d.week.prevTo}.`)
+  const scopes = Object.keys(d.kpi)
+  for (const m of scopes) {
+    const kpi = d.kpi[m], rev = d.rev[m]
+    if (!kpi && !rev) continue
+    const rows = kpiRows({ kpi, rev, day: m === 'all' ? d.day : null }, null, { showMoney: kpi ? kpi.moneyHidden !== true : true }).filter(r => !r.hidden && r.value != null)
+    const name = m === 'all' ? 'Portfolio' : marketWords(m)
+    for (const r of rows) add(`${name} · ${r.label}: ${fmtValue(r.fmt, r.value)}${r.prev != null ? ` (week before ${fmtValue(r.fmt, r.prev)})` : ''}`)
+    const h = rev?.headline
+    if (h) add(`${name} · Reviews: ${h.n} reviews, average ${h.avg ?? 'n/a'}, five-star share ${h.fiveShare ?? 'n/a'}%, low reviews ${h.lowCount ?? 0}, waiting for a reply ${h.awaitingReply ?? 0}`)
+    for (const u of ((rev?.atRisk || []) as Any[]).slice(0, 5)) add(`${name} · Unit to watch: ${u.unit}${u.topTheme ? ' (guests mention ' + u.topTheme + ')' : ''}`)
+  }
+  for (const sc of Object.keys(d.ops)) {
+    const o = d.ops[sc], name = sc === 'NorthAll' ? 'Broward and Palm Beach' : sc === 'North' ? 'Palm Beach' : sc
+    for (const t of hkTiles(o.dash?.tiles)) add(`${name} · Housekeeping · ${t.label}: ${t.value}${t.sub ? ' (' + t.sub + ')' : ''}`)
+    for (const r of ((o.dash?.team || []) as Any[]).filter(r => r.cleans > 0).slice(0, 14)) add(`${name} · Housekeeper ${r.name}: ${r.cleans} departure cleans${r.withinPct != null ? ', ' + r.withinPct + '% within KPI' : ''}${r.clockedH != null ? ', ' + r1(r.clockedH) + ' h clocked' : ''}${r.budgetH != null ? ', KPI budget ' + r1(r.budgetH) + ' h' : ''}`)
+    const mt = o.maint?.total
+    if (mt) add(`${name} · Billable labor (maintenance): ${r1(mt.billedH)} h billed of ${r1(mt.clockedH)} h clocked${mt.pct != null ? ' = ' + mt.pct + '%' : ''}; ${mt.tasks} tasks closed, ${mt.noCharge} with no charge`)
+    for (const r of ((o.maint?.rows || []) as Any[]).slice(0, 8)) add(`${name} · Maintenance ${r.name}: ${r1(r.billedH)} h billed of ${r1(r.clockedH)} h clocked`)
+    for (const r of ((o.props?.rows || []) as Any[]).slice(0, 10)) add(`${name} · Onboarding ${r.name}: live date ${r.liveDate || 'not set'}, stage ${r.stage || 'n/a'}${r.next ? ', next: ' + r.next : ''}`)
+    if (o.upkeep) for (const l of upkeepLines(o.upkeep)) add(`${name} · ${l.label}: ${l.late} late (${l.late90plus} over 90 days), ${l.soon} due in 14 days, ${l.ok + l.booked} on track`)
+  }
+  for (const m of Object.keys(d.staffing?.byMarket || {})) {
+    const v = d.staffing.byMarket[m]
+    add(`${marketWords(m)} · Staffing: ${v.active} working; ${(v.groups as Any[]).map(g => g.people.length + ' ' + g.label.toLowerCase()).join(', ')}; ${v.plannedHours} h planned next 7 days`)
+  }
+  for (const r of (d.team || []).slice(0, 30)) add(`Completion · ${r.name} (${marketWords(r.market)}): ${r.finished} of ${r.assigned} tasks finished${r.pct != null ? ' = ' + r.pct + '%' : ''}, ${r.open} still open`)
+  for (const f of d.flags.slice(0, 10)) add(`Hours flag · ${f.name}: ${f.hours} h, ${f.tasks} tasks closed`)
+  if (d.onboarding) add(`Owner onboardings: ${d.onboarding.open} open, ${d.onboarding.late} past their live date`)
+  add(`Bills: ${d.bills.openCount} open, ${usd(d.bills.openTotal)}; ${d.bills.overdueCount} past due`)
+  for (const a of d.doc.actions.filter(a => !a.doneAt).slice(0, 15)) add(`Action item: ${a.text}${a.owner ? ' · owner ' + a.owner : ''}${a.due ? ' · due ' + a.due : ''}`)
+  for (const tp of d.doc.topics) add(`Topic: ${tp.title}${tp.note ? ' · ' + tp.note.replace(/\s+/g, ' ').slice(0, 200) : ''}`)
+  return L.join('\n').slice(0, 16000)
 }

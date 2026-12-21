@@ -251,8 +251,8 @@ export type CustomSlide = {
   prompt: string; details: string
   addedBy: string; addedAt: string
 }
-export type SectionKind = 'gm' | 'market' | 'onboarding' | 'team' | 'bills' | 'pending' | 'topics' | 'upcoming' | 'actions'
-export const SECTION_KINDS: SectionKind[] = ['gm', 'market', 'onboarding', 'team', 'bills', 'pending', 'topics', 'upcoming', 'actions']
+export type SectionKind = 'gm' | 'market' | 'onboarding' | 'team' | 'bills' | 'pending' | 'topics' | 'upcoming' | 'actions' | 'staffing' | 'uniforms' | 'lighthouse'
+export const SECTION_KINDS: SectionKind[] = ['gm', 'market', 'onboarding', 'team', 'bills', 'pending', 'topics', 'upcoming', 'actions', 'staffing', 'uniforms', 'lighthouse']
 export type Section = {
   id: string; kind: SectionKind; title: string
   /** Who presents it, as the team says the name. */
@@ -281,6 +281,9 @@ export const DEFAULT_SECTIONS: SectionSeed[] = [
   { kind: 'gm', title: 'GM update', lead: 'Jon' },
   { kind: 'market', title: 'Miami', lead: 'Yoslenis', markets: ['Miami'] },
   { kind: 'market', title: 'Broward and Palm Beach', lead: 'Guillermo', markets: ['Broward', 'North'] },
+  { kind: 'staffing', title: 'Staffing needs' },
+  { kind: 'uniforms', title: 'Uniforms' },
+  { kind: 'lighthouse', title: 'Lighthouse' },
   { kind: 'onboarding', title: 'Onboarding' },
   { kind: 'team', title: 'Team: hours and completion' },
   { kind: 'bills', title: 'Bills' },
@@ -289,6 +292,94 @@ export const DEFAULT_SECTIONS: SectionSeed[] = [
   { kind: 'upcoming', title: 'Coming up' },
   { kind: 'actions', title: 'Action items' },
 ]
+
+/** A figure may appear on an AI slide only if its digits are in what the person typed or in the meeting's numbers
+ *  (app/api/weekly/ask). "$4,860" is known when "4860" is in `given` (commas already taken out of `given`). */
+export function figureKnown(value: string, given: string): boolean {
+  const n = String(value || '').replace(/,/g, '').replace(/[^\d.]/g, '').replace(/^\.+|\.+$/g, '')
+  return !n || given.replace(/,/g, '').indexOf(n) >= 0
+}
+
+/** The pre-built team-wide sections (Jon, 2026-12-21: "staffing needs this first meeting… a uniform slide… we're
+ *  gonna talk about Lighthouse"). A meeting made before they existed does not have them; the page offers to add the
+ *  ones it is missing, in one click, right after the market updates. */
+export const STANDARD_ADDONS: SectionSeed[] = DEFAULT_SECTIONS.filter(s => s.kind === 'staffing' || s.kind === 'uniforms' || s.kind === 'lighthouse')
+export const missingAddons = (m: Meeting): SectionSeed[] => STANDARD_ADDONS.filter(a => !m.sections.some(s => s.kind === a.kind))
+/** `m` with the missing pre-built sections put in after its last market update (or at the end). */
+export function withAddons(m: Meeting, mkSectionId: (k: number) => string): Meeting {
+  const add = missingAddons(m)
+  if (!add.length) return m
+  let at = -1
+  m.sections.forEach((s, k) => { if (s.kind === 'market' || s.kind === 'gm') at = k })
+  const secs = m.sections.slice()
+  secs.splice(at + 1, 0, ...add.map((a, k) => ({ id: mkSectionId(k), kind: a.kind, title: a.title, lead: a.lead || '', editors: [], markets: [], slides: [] } as Section)))
+  return { ...m, sections: secs }
+}
+
+/** The desk's market key for a section's markets (app/api/one-page: Miami | Broward | North | NorthAll | All). */
+export function deskScope(markets: string[]): string {
+  const m = Array.from(new Set(markets)).sort().join('+')
+  if (!m) return 'All'
+  if (m === 'Broward+North') return 'NorthAll'
+  if (MARKET_KEYS.indexOf(m) >= 0) return m
+  return 'All'
+}
+
+// ---- The pre-built market slides: small pure pickers over what the desk APIs answer ------------------------------
+
+/** The housekeeping KPI tiles a market update shows, in this order, from /api/one-page/dash (tiles[].key). The
+ *  "to assign" and "ready by check-in" tiles are about a day in progress, not a week that has ended. */
+export const HK_TILE_KEYS = ['clocked', 'cleans', 'hours', 'within', 'insp']
+export function hkTiles(tiles: any[] | null | undefined): any[] {
+  const list = Array.isArray(tiles) ? tiles : []
+  return HK_TILE_KEYS.map(k => list.find(t => t && t.key === k)).filter(Boolean)
+}
+
+/** The upkeep programs that are PMs and deep cleans (lib/cadences keys and groups), summed across markets. */
+export type UpkeepLine = { key: string; label: string; late: number; late90plus: number; soon: number; ok: number; booked: number; none: number; units: number; healthPct: number | null }
+export function upkeepLines(answers: any[]): UpkeepLine[] {
+  const by = new Map<string, UpkeepLine>()
+  for (const a of answers) for (const p of (a && Array.isArray(a.programs) ? a.programs : [])) {
+    if (!p || p.inert) continue
+    const k = String(p.key || ''), grp = String(p.group || ''), lbl = String(p.label || k)
+    if (!(k === 'deep_clean' || grp === 'maintenance' || /deep clean|\bpm\b|preventive/i.test(lbl))) continue
+    const cur = by.get(k) || { key: k, label: lbl, late: 0, late90plus: 0, soon: 0, ok: 0, booked: 0, none: 0, units: 0, healthPct: null }
+    for (const f of ['late', 'late90plus', 'soon', 'ok', 'booked', 'none', 'units'] as const) cur[f] += Number(p[f]) || 0
+    by.set(k, cur)
+  }
+  const out = Array.from(by.values()).filter(l => l.units > 0)
+  for (const l of out) { const known = l.late + l.soon + l.ok + l.booked; l.healthPct = known ? Math.round((100 * (l.ok + l.booked + l.soon)) / known) : null }
+  // Deep cleans first, then the most late.
+  return out.sort((a, b) => (a.key === 'deep_clean' ? -1 : b.key === 'deep_clean' ? 1 : 0) || b.late - a.late || a.label.localeCompare(b.label))
+}
+
+/** Staffing for the meeting: head counts by role and the week ahead's planned hours, from lib/staffing-rules rows. */
+export type StaffingRowIn = { name: string; homeMarket: string; role: string; agency: string | null; kpiApplies: boolean; departureCleans: number; active: boolean; plannedHours: Record<string, number> }
+export type StaffGroup = { key: string; label: string; people: string[] }
+export type StaffingView = { market: string; groups: StaffGroup[]; active: number; plannedHours: number; departureCleans30: number; cleansPerHk: number | null }
+const firstAndInitial = (n: string): string => { const w = String(n || '').trim().split(/\s+/).filter(Boolean); return w.length ? w[0] + (w.length > 1 ? ' ' + w[w.length - 1][0] + '.' : '') : '' }
+export function staffGroupOf(r: StaffingRowIn): string {
+  const role = String(r.role || '').toLowerCase()
+  if (/manager/.test(role)) return 'managers'
+  if (/supervis|inspect|coordinat/.test(role)) return 'supervisors'
+  if (/mainten|handy|tech|engineer/.test(role)) return 'maintenance'
+  if (r.agency) return 'agency'
+  if (r.kpiApplies || /house|clean|hk/.test(role)) return 'housekeepers'
+  return 'other'
+}
+const GROUP_LABEL: Record<string, string> = { housekeepers: 'Housekeepers', agency: 'Agency cleaners', supervisors: 'Supervisors and inspectors', maintenance: 'Maintenance', managers: 'Managers', other: 'Other' }
+export function staffingView(rows: StaffingRowIn[], markets: string[]): StaffingView {
+  const want = markets.map(m => m.toLowerCase())
+  const mine = rows.filter(r => r && r.active && (!want.length || want.indexOf(String(r.homeMarket || '').toLowerCase()) >= 0))
+  const groups: StaffGroup[] = ['housekeepers', 'agency', 'supervisors', 'maintenance', 'managers', 'other'].map(k => ({
+    key: k, label: GROUP_LABEL[k],
+    people: mine.filter(r => staffGroupOf(r) === k).map(r => firstAndInitial(r.name)).filter(Boolean).sort(),
+  })).filter(g => g.people.length)
+  const plannedHours = Math.round(mine.reduce((a, r) => a + Object.values(r.plannedHours || {}).reduce((x, h) => x + (Number(h) || 0), 0), 0))
+  const dc = mine.reduce((a, r) => a + (Number(r.departureCleans) || 0), 0)
+  const hk = mine.filter(r => { const g = staffGroupOf(r); return g === 'housekeepers' || g === 'agency' }).length
+  return { market: markets.join('+') || 'All', groups, active: mine.length, plannedHours, departureCleans30: dc, cleansPerHk: hk ? Math.round((dc / hk) * 10) / 10 : null }
+}
 
 const email = (v: any): string => { const s = String(v == null ? '' : v).trim().toLowerCase(); return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s) ? s.slice(0, 120) : '' }
 const httpUrl = (v: any): string => { const s = String(v == null ? '' : v).trim(); return /^https:\/\/[^\s"'<>]+$/.test(s) ? s.slice(0, 600) : '' }
