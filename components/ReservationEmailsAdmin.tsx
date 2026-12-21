@@ -170,6 +170,10 @@ export function ReservationEmailsAdmin({ isOwner }: { isOwner: boolean }) {
                           <input value={p.portalUrl} disabled={!isOwner} placeholder="https://"
                             onChange={e => patch(p.id, { portalUrl: e.target.value })} className={field} />
                           <span className="text-[11px] text-muted mt-1 block">Opens from every notice for this building. Must start with https. Never put a password here.</span>
+                          <span className={label + ' mt-3 block'}>Where the login is</span>
+                          <input value={p.portalLogin || ''} disabled={!isOwner} maxLength={200} placeholder="Which account to use, and where its password is kept"
+                            onChange={e => patch(p.id, { portalLogin: e.target.value })} className={field} />
+                          <span className="text-[11px] text-muted mt-1 block">Shown to the team above the portal button. Say where the password is kept, never the password itself.</span>
                         </div>
                       )}
                     </div>

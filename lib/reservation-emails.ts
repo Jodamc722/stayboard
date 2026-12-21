@@ -52,6 +52,7 @@ export type PropertyEmail = {
   docName: string
   tellBy: TellBy
   portalUrl: string     // portal buildings: where the desk registers the guest. https only; '' until known
+  portalLogin?: string  // portal buildings: which login to use and where its password is kept. Never the password itself
 }
 
 export const RESERVATION_EMAILS_KEY = 'reservation_emails'
@@ -249,6 +250,7 @@ function mergeOne(stored: any, base?: PropertyEmail): PropertyEmail {
     docName: str(s.docName, b.docName || DEFAULT_DOC_NAME, 200),
     tellBy: (s.tellBy === 'portal' || s.tellBy === 'email') ? s.tellBy : b.tellBy,
     portalUrl: typeof s.portalUrl === 'string' ? cleanPortalUrl(s.portalUrl) : b.portalUrl,
+    portalLogin: str(s.portalLogin, b.portalLogin || '', 200).trim(),
   }
 }
 

@@ -6,10 +6,10 @@
 //
 // This fills nothing in by itself. A person signs in to the portal and marks the row done after.
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Check, Copy, ExternalLink, Loader2, Settings } from 'lucide-react'
+import { AlertTriangle, Check, Copy, ExternalLink, KeyRound, Loader2, Settings } from 'lucide-react'
 import { TASK_DONE, TASK_LABEL, type PortalField, type PortalTask } from '@/lib/portal-rules'
 
-export type PortalInfo = { url: string; task: PortalTask; note: string; fields: PortalField[]; names: string[]; guests: number | null }
+export type PortalInfo = { url: string; login?: string; task: PortalTask; note: string; fields: PortalField[]; names: string[]; guests: number | null }
 
 const BTN = 'inline-flex items-center gap-1.5 text-[12px] font-semibold px-2.5 py-1 rounded-lg '
 const QUIET = BTN + 'border border-line text-muted hover:text-ink'
@@ -46,6 +46,10 @@ export function PortalStep({ building, portal, done, canSave = true, onDone, onS
           <button onClick={onSettings} className={BTN + 'border border-amber-300 bg-amber-50 text-amber-800'} title="The owner can paste the portal link in Settings"><Settings size={12} /> No portal link yet</button>
         )}
       </div>
+
+      {portal.login && !done && (
+        <div className="px-3 py-1.5 border-b border-line text-[12.5px] text-muted flex items-start gap-1.5"><KeyRound size={13} className="mt-0.5 shrink-0" /> <span className="min-w-0 break-words">{portal.login}</span></div>
+      )}
 
       {portal.note && !done && (
         <div className="px-3 py-2 border-b border-line text-[12.5px] text-amber-900 bg-amber-50 flex items-start gap-1.5"><AlertTriangle size={13} className="mt-0.5 shrink-0" /> <span>{portal.note}</span></div>

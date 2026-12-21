@@ -131,7 +131,7 @@ export async function GET(req: NextRequest) {
       // A PORTAL BUILDING GETS A STEP, NOT A LETTER (Jon, 2026-12-21): the link, the details to copy
       // in, and what the row is asking for (register, update, or take a guest back out).
       const portal = p && viaPortal ? {
-        url: p.portalUrl, task: portalTask(r), note: r.portal_change ? str(r.portal_change.note) : '',
+        url: p.portalUrl, login: p.portalLogin || '', task: portalTask(r), note: r.portal_change ? str(r.portal_change.note) : '',
         fields: portalFields(r, renderBody(p, tokensForNotice(p, r as Notice))),
         names: portalNames(r), guests: guestTotal(r),
       } : null
