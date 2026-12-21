@@ -72,6 +72,7 @@ export type V3Kpi = { key: string; label: string; value: number | null; prior: n
 export function changeLine(k: V3Kpi, priorWord: string): { text: string; bad: boolean } {
   const fmt = (v: number) => k.unit === 'stars' ? v.toFixed(2) : k.unit === 'pct' ? v + '%' : k.unit === 'days' ? v.toFixed(1) : String(v)
   if (k.unit === 'ratio') {
+    if (!k.pair) return { text: 'could not be read', bad: false }
     if (!k.priorPair) return { text: 'no ' + priorWord + ' to compare', bad: false }
     const [c, o] = k.pair || [0, 0], [pc, po] = k.priorPair
     return { text: `${pc} / ${po} ${priorWord}`, bad: c < o && pc >= po }
@@ -86,24 +87,28 @@ export function changeLine(k: V3Kpi, priorWord: string): { text: string; bad: bo
 export function kpisOf(a: {
   rating: { now: number | null; prior: number | null; n: number }
   replied: { now: number | null; prior: number | null }
-  answered: { now: number | null; prior: number | null }
-  glitch: { closed: number; opened: number; pClosed: number; pOpened: number }
+  answered: { now: number | null; prior: number | null; n?: number; of?: number }
+  /** null = the glitch read failed: the tile shows "—", never 0 / 0 */
+  glitch: { closed: number; opened: number; pClosed: number; pOpened: number } | null
   close: { now: number | null; prior: number | null }
   occ: { now: number | null; prior: number | null }
 }): V3Kpi[] {
   return [
     { key: 'rating', label: 'Guest rating', value: a.rating.now, prior: a.rating.prior, unit: 'stars', up: true, sub: a.rating.n + (a.rating.n === 1 ? ' review' : ' reviews') },
     { key: 'replied', label: 'Guests replied to within 1h', value: a.replied.now, prior: a.replied.prior, unit: 'pct', up: true },
-    { key: 'answered', label: 'Calls answered', value: a.answered.now, prior: a.answered.prior, unit: 'pct', up: true },
-    { key: 'issues', label: 'Guest issues closed / opened', value: a.glitch.closed, prior: a.glitch.pClosed, unit: 'ratio', up: true, pair: [a.glitch.closed, a.glitch.opened], priorPair: [a.glitch.pClosed, a.glitch.pOpened] },
+    { key: 'answered', label: 'Calls answered', value: a.answered.now, prior: a.answered.prior, unit: 'pct', up: true, sub: a.answered.of ? `${a.answered.n ?? 0} of ${a.answered.of} calls` : undefined },
+    a.glitch
+      ? { key: 'issues', label: 'Guest issues closed / opened', value: a.glitch.closed, prior: a.glitch.pClosed, unit: 'ratio', up: true, pair: [a.glitch.closed, a.glitch.opened], priorPair: [a.glitch.pClosed, a.glitch.pOpened] }
+      : { key: 'issues', label: 'Guest issues closed / opened', value: null, prior: null, unit: 'ratio', up: true },
     { key: 'close', label: 'Days to close an issue', value: a.close.now, prior: a.close.prior, unit: 'days', up: false },
     { key: 'occ', label: 'Occupancy', value: a.occ.now, prior: a.occ.prior, unit: 'pct', up: true },
   ]
 }
 
-/** Watch: only what the tiles above don't already say, each with who owns it. */
-export function watchOf(c: { lowReviews: number }, rangeWord: string): string[] {
-  const out: string[] = []
-  if (c.lowReviews > 0) out.push(`${c.lowReviews} ${c.lowReviews === 1 ? 'review' : 'reviews'} at 3★ or under ${rangeWord} · Reviews desk to reply`)
+/** Watch: only what the tiles above don't already say, each with who owns it and a link to that desk. */
+export type Watch = { text: string; href: string }
+export function watchOf(c: { lowReviews: number }, rangeWord: string): Watch[] {
+  const out: Watch[] = []
+  if (c.lowReviews > 0) out.push({ text: `${c.lowReviews} ${c.lowReviews === 1 ? 'review' : 'reviews'} at 3★ or under ${rangeWord} · Reviews desk to reply`, href: '/reviews' })
   return out
 }

@@ -59,6 +59,9 @@ async function build(today: string, preset: '7d' | '30d') {
   const gv = (k: string, p = false) => { const x = gk?.find(y => y.key === k); return x ? (p ? x.prior : x.value) ?? null : null }
   const ck = callR ? callKpis((callR.rows as any[]).map(c => ({ direction: c.direction, result: c.result, call_at: c.call_at, external_number: String(c.external_number || '') })), range, null, null) : null
   const ans = ck?.find(k => k.key === 'answered')
+  // the counts under the % ("284 of 372 calls"): inbound calls in the range, and how many were answered
+  const inb = callR ? (callR.rows as any[]).filter(c => String(c.direction).toLowerCase() === 'inbound' && Date.parse(c.call_at) >= Date.parse(range.from) && Date.parse(c.call_at) < Date.parse(range.to)) : []
+  const inbAns = inb.filter(c => String(c.result || '').toLowerCase() === 'answered').length
   const conv = (convR?.rows || null) as any[] | null
   const days = (h: number | null) => (h == null ? null : Math.round((h / 24) * 10) / 10)
   const occ = (o: any, v: any) => (o?.count == null || v?.count == null ? null : occupancyPct({ occupied: o.count, vacant: v.count }))
@@ -66,8 +69,8 @@ async function build(today: string, preset: '7d' | '30d') {
   const kpis = kpisOf({
     rating: { now: revR ? rNow.avg : null, prior: revR ? rPrior.avg : null, n: rNow.n },
     replied: { now: conv ? repliedPct(conv, range, now) : null, prior: conv ? repliedPct(conv, prior, now) : null },
-    answered: { now: ans?.value ?? null, prior: ans?.prior ?? null },
-    glitch: { closed: gv('closed') ?? 0, opened: gv('opened') ?? 0, pClosed: gv('closed', true) ?? 0, pOpened: gv('opened', true) ?? 0 },
+    answered: { now: ans?.value ?? null, prior: ans?.prior ?? null, n: inbAns, of: inb.length },
+    glitch: gk ? { closed: gv('closed') ?? 0, opened: gv('opened') ?? 0, pClosed: gv('closed', true) ?? 0, pOpened: gv('opened', true) ?? 0 } : null,
     close: { now: days(gv('closeHrs')), prior: days(gv('closeHrs', true)) },
     occ: { now: occ(oN, vN), prior: occ(poN, pvN) },
   })

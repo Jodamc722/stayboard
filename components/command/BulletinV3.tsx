@@ -9,12 +9,13 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { MoreHorizontal } from 'lucide-react'
 import { useCachedFetch } from '@/lib/swr'
 import { useHealth } from './health-bus'
-import { changeLine, type Alert, type V3Kpi } from '@/lib/bulletin-v3-rules'
+import Link from 'next/link'
+import { changeLine, type Alert, type V3Kpi, type Watch } from '@/lib/bulletin-v3-rules'
 import type { TodayRes } from './BulletinSections'
 import type { Post } from '@/lib/bulletin'
 
 const NAVY = '#0A175F', SAND = '#F3EADB', SLATE = '#6D7480', RED = '#B42318'
-type V3Res = { ok: boolean; asOf: string; preset: '7d' | '30d'; alerts: Alert[]; unread: string[]; kpis: V3Kpi[]; five: number | null; watch: string[]; error?: string }
+type V3Res = { ok: boolean; asOf: string; preset: '7d' | '30d'; alerts: Alert[]; unread: string[]; kpis: V3Kpi[]; five: number | null; watch: Watch[]; error?: string }
 
 export function BulletinV3(p: {
   today: TodayRes | null; posts: Post[]; canPost: boolean; posting: boolean; onPost: () => void
@@ -127,6 +128,7 @@ export function BulletinV3(p: {
               <div key={k.key} className="rounded-xl px-3.5 py-3" style={{ background: '#FBF7F4' }}>
                 <div className="text-[28px] font-bold leading-none tabular-nums" style={{ color: NAVY }}>{fmtKpi(k)}</div>
                 <div className="mt-1.5 text-[12.5px] font-semibold leading-snug" style={{ color: NAVY }}>{k.label}</div>
+                {k.sub ? <div className="text-[12px]" style={{ color: SLATE }}>{k.sub}</div> : null}
                 <div className={'mt-0.5 text-[12px] ' + (ch.bad ? 'font-bold' : '')} style={{ color: ch.bad ? NAVY : SLATE }}>{ch.text}</div>
               </div>)
           })}
@@ -140,7 +142,7 @@ export function BulletinV3(p: {
           {highlight ? <div>{label('Highlight')}<div className="mt-2">{highlight}</div></div> : <div />}
           {v?.watch.length ? (
             <div>{label('Watch')}
-              <ul className="mt-2 flex flex-col gap-1.5">{v.watch.map(w => <li key={w} className="text-[13.5px] leading-snug" style={{ color: NAVY }}>{w}</li>)}</ul>
+              <ul className="mt-2 flex flex-col gap-1.5">{v.watch.map(w => <li key={w.text}><Link href={w.href} className="text-[13.5px] leading-snug hover:underline" style={{ color: NAVY }}>{w.text} →</Link></li>)}</ul>
             </div>) : null}
         </div>) : null}
     </section>)
