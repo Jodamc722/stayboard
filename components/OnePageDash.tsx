@@ -114,7 +114,7 @@ function Column({ title, market, preset, from, to, onTab, compact, noDrr }: { ti
                 </ul>
                 <div className="hidden overflow-x-auto sm:block"><table className="w-full whitespace-nowrap text-left text-[12.5px]">
                   <thead><tr className="text-[11.5px]" style={{ color: SLATE }}>
-                    <th className="py-1 pr-2 font-semibold">Name</th><th className="py-1 pr-2 font-semibold" title="Departure cleans: done · cleaning now · still to clean">Cleans</th><th className="py-1 pr-2 font-semibold" title="Average hours per finished clean">h / clean</th>
+                    <th className="py-1 pr-2 font-semibold">Name</th><th className="py-1 pr-2 font-semibold">Done</th><th className="py-1 pr-2 font-semibold">Cleaning</th><th className="py-1 pr-2 font-semibold">To clean</th><th className="py-1 pr-2 font-semibold" title="Average hours per finished clean">h / clean</th>
                     <th className="py-1 pr-2 font-semibold">KPI</th><th className="py-1 pr-2 font-semibold" title="Finished cleans within KPI time">In KPI</th><th className="py-1 pr-2 font-semibold" title="Finished inspections and other tasks">Other tasks</th>
                     {hasClock ? <><th className="py-1 pr-2 font-semibold">Clocked</th><th className="py-1 pr-2 font-semibold" title="KPI hours of every departure clean assigned to them; split when two people share a clean">Budget</th><th className="py-1 font-semibold">Left</th></> : null}
                   </tr></thead>
@@ -122,7 +122,7 @@ function Column({ title, market, preset, from, to, onTab, compact, noDrr }: { ti
                     {d.team.map(r => (
                       <tr key={r.name} className="text-ink">
                         <td className="py-1.5 pr-2 font-semibold">{r.name}</td>
-                        <td className="py-1.5 pr-2">{r.cleans} · <span style={r.cleaning ? { color: NAVY, fontWeight: 700 } : undefined}>{r.cleaning || 0}</span> · {r.toClean || 0}</td>
+                        <td className="py-1.5 pr-2">{r.cleans}</td><td className="py-1.5 pr-2" style={r.cleaning ? { color: NAVY, fontWeight: 700 } : undefined}>{r.cleaning || 0}</td><td className="py-1.5 pr-2">{r.toClean || 0}</td>
                         <td className="py-1.5 pr-2" style={r.hours != null && r.kpiHours != null && r.hours > r.kpiHours ? { color: NAVY, fontWeight: 700 } : undefined}>{r.hours ?? '—'}</td>
                         <td className="py-1.5 pr-2" title="Average KPI time per finished clean">{r.kpiHours ?? '—'}</td><td className="py-1.5 pr-2">{r.withinPct == null ? '—' : r.withinPct + '%'}</td>
                         <td className="py-1.5 pr-2">{r.inspections + r.other}</td>
@@ -130,7 +130,7 @@ function Column({ title, market, preset, from, to, onTab, compact, noDrr }: { ti
                       </tr>))}
                   </tbody>
                 </table></div>
-                <p className="mt-1 text-[11.5px] text-slate-500">{d.kpiView ? 'Housekeepers with work in range (KPI applies to housekeepers only' + (d.notKpi ? `; ${d.notKpi} other ${d.notKpi === 1 ? 'person' : 'people'} with tasks not shown` : '') + (d.staffingKnown === false ? '; staff list not loaded, everyone shown' : '') + '). Cleans = done · cleaning now · still to clean. Budget = KPI hours of their assigned cleans; Left = budget minus clocked.' : 'Everyone with a task in range.'} h / clean, KPI and In KPI count finished cleans only.{d.to >= d.today ? ' The day is not over: cleaning now and to clean fill in as the team works.' : ''}</p>
+                <p className="mt-1 text-[11.5px] text-slate-500">{d.kpiView ? 'Housekeepers with work in range (KPI applies to housekeepers only' + (d.notKpi ? `; ${d.notKpi} other ${d.notKpi === 1 ? 'person' : 'people'} with tasks not shown` : '') + (d.staffingKnown === false ? '; staff list not loaded, everyone shown' : '') + '). Budget = KPI hours of their assigned cleans; Left = budget minus clocked.' : 'Everyone with a task in range.'} h / clean, KPI and In KPI count finished cleans only.{d.to >= d.today ? ' The day is not over: cleaning now and to clean fill in as the team works.' : ''}</p>
                 {!d.kpiView ? <p className="mt-1 text-[11.5px] text-slate-500">Hours show once KPIs go to the team.</p> : null}
                 {kpiSourceLine(d.kpiSource) ? <p className="mt-1 text-[11.5px] text-slate-500">{kpiSourceLine(d.kpiSource)}. Clocked hours: Lighthouse, from Homebase.</p> : null}
                 {hasClock && d.clockedAt ? <p className="mt-1 text-[11.5px] text-slate-500">Clocked hours read live from Homebase · refreshed {new Date(d.clockedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. Edited punches show on the next load.</p> : null}

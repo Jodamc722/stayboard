@@ -8,7 +8,7 @@ import { OpsAddTasks } from '@/components/OpsV3Add'
 import { NAVY, SAND, SLATE, RED, getJson, todayET, Box, useStage, type useDay, type LTask } from '@/components/ops-v3-ui'
 import { clock, type V3Task } from '@/lib/ops-v3-rules'
 import { budgetWord } from '@/lib/one-page-kpi-rules'
-import { cleanerRows, suggestMoves, kpiStrip, briefToday, inspectorFor, laborPct, ownerPrepDay, onboardCleanDay, dayWord, type R2Row, type R2Chip, type ChipLook } from '@/lib/ops-desk-r2-rules'
+import { cleanerRows, suggestMoves, kpiStrip, briefToday, inspectorFor, laborPct, ownerPrepDay, onboardCleanDay, dayWord, weekOf, routinePlan, routineDept, type RoutineIn, type Routine, type R2Row, type R2Chip, type ChipLook } from '@/lib/ops-desk-r2-rules'
 
 type Day = ReturnType<typeof useDay>
 const first = (n: string) => n.split(/\s+/)[0]
@@ -73,8 +73,8 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
 
   return (
     <div className="flex flex-col gap-4">
-      {/* 1. KPI strip */}
-      <section className="grid grid-cols-2 gap-4 rounded-2xl border border-line bg-white p-4 lg:grid-cols-[2fr_1fr_1fr_1.2fr_1.2fr]">
+      {/* 1. KPI strip (on a phone it follows Suggested moves: build list, phone = one column, moves first) */}
+      <section className="order-2 grid grid-cols-2 gap-4 rounded-2xl lg:order-1 border border-line bg-white p-4 lg:grid-cols-[2fr_1fr_1fr_1.2fr_1.2fr]">
         <div className="col-span-2 min-w-0 lg:col-span-1">
           <div className="text-[12px]" style={{ color: SLATE }}>Cleaner time vs KPI · this day</div>
           <div className="text-ink"><span className="text-[26px] font-bold" style={{ color: NAVY }}>{h1(strip.kpiMin)}</span> <span className="text-[14px] font-semibold">KPI h booked of {h1(strip.capMin)} h on shift</span></div>
@@ -93,7 +93,7 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
         </div>
       </section>
 
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+      <div className="order-1 flex flex-col gap-4 lg:order-2 lg:flex-row lg:items-start">
         {/* 2. Schedule cleaners to KPI (~60%) */}
         <section className="min-w-0 rounded-2xl border border-line bg-white p-4 lg:basis-3/5">
           <div className="flex flex-wrap items-baseline gap-2">
@@ -145,6 +145,8 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
           <NewUnits api={api} onStaged={onStaged} />
         </aside>
       </div>
+      {/* 4. Routines this week (full width) */}
+      <div className="order-3"><RoutinesWeek api={api} date={date} onStaged={onStaged} /></div>
     </div>
   )
 }
@@ -296,4 +298,84 @@ function NewUnits({ api, onStaged }: { api: string; onStaged: () => void }) {
       })}</ul>}
     {rows && rows.length > 5 ? <p className="mt-1 text-[12px]" style={{ color: SLATE }}>+{rows.length - 5} more under More → New properties</p> : null}
   </div>
+}
+
+// ---- Routines this week (round 2, piece C). Upkeep's recurring programs (PM, AC filters, deep cleans... Gus + Hazel's
+// cadences, lib/pm-calendar) due by Sunday. Suggested on Upkeep's smart day or the lightest day (dashed); Accept turns a cell
+// sand; tapping another day moves it; "Lock week plan" STAGES every accepted one through /api/ops-v3/add (task guard per
+// unit) and Push sends them. Booked ones show as "Locked · in Breezeway". Nothing here writes to Breezeway.
+const upkeepKeys = (api: string) => (api === 'All' ? ['all'] : api === 'North' ? ['Broward', 'North'] : api === 'PalmBeach' ? ['North'] : [api])
+// Staged UNASSIGNED: Jon's 12-17 rule is no assigning from Upkeep (Vic 12-21). The plan's person shows only as a hint.
+export function RoutinesWeek({ api, date, onStaged }: { api: string; date: string; onStaged: () => void }) {
+  const [rows, setRows] = useState<RoutineIn[] | null | false>(null)
+  const [pick, setPick] = useState<Record<string, string>>({})
+  const [acc, setAcc] = useState<Set<string>>(new Set())
+  const [locked, setLocked] = useState<Record<string, AddRes>>({})
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    setRows(null); setPick({}); setAcc(new Set()); setLocked({})
+    Promise.all(upkeepKeys(api).map(m => Promise.all([getJson('/api/upkeep?market=' + m), getJson('/api/upkeep?rows=all&market=' + m)]).then(([sum, rs]) => {
+      if (!sum?.ok || !rs?.ok) return null
+      const on = new Set(((sum.programs || []) as { key: string; mode: string; setup: string | null }[]).filter(p => p.mode !== 'off' && !p.setup).map(p => p.key))
+      return Object.entries((rs.rows || {}) as Record<string, RoutineIn[]>).filter(([k]) => on.has(k)).flatMap(([, v]) => v)
+    }))).then(parts => setRows(parts.some(x => x === null) ? false : (parts as RoutineIn[][]).flat()))
+  }, [api])
+  const week = weekOf(date), today = todayET()
+  const plan = useMemo(() => (rows ? routinePlan(rows, week, today) : null), [rows, week.join(), today])
+  if (rows === false) return <Box title="Routines this week"><p className="text-[12.5px]" style={{ color: SLATE }}>Upkeep did not load. Try again in a minute.</p></Box>
+  if (!plan) return <Box title="Routines this week"><p className="text-[12.5px]" style={{ color: SLATE }}>Loading routines…</p></Box>
+  const dayOf = (r: Routine) => pick[r.key] || r.suggest
+  const waiting = plan.list.filter(r => !r.booked && !acc.has(r.key) && !locked[r.key]).length
+  const toLock = plan.list.filter(r => acc.has(r.key) && locked[r.key]?.state !== 'staged')
+  const lockAll = async () => {
+    setBusy(true)
+    for (const r of toLock) {
+      const d = dayOf(r); if (!d) continue
+      setLocked(m => ({ ...m, [r.key]: { state: 'busy' } }))
+      const res = await stageCreate({ name: r.label, department: routineDept(r.dept), priority: r.daysLate ? 'high' : 'normal', date: d, listingIds: [r.listingId], note: 'Week plan · due ' + r.dueOn })
+      setLocked(m => ({ ...m, [r.key]: res }))
+    }
+    setBusy(false); onStaged()
+  }
+  const wd = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', timeZone: 'UTC' })
+  return (
+    <section className="rounded-2xl border border-line bg-white p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1"><h2 className="text-[16px] font-bold text-ink">Routines this week</h2>
+          <p className="text-[12px]" style={{ color: SLATE }}>Suggested on the lightest day, or the day someone of the trade is already there. Accept, move, then lock the plan.</p></div>
+        <span className="text-[12.5px]" style={{ color: SLATE }}>{waiting} {waiting === 1 ? 'suggestion' : 'suggestions'} waiting</span>
+        <button disabled={busy || !toLock.length} onClick={lockAll} className="h-9 rounded-lg px-3 text-[13px] font-semibold text-white disabled:!bg-[#C4C7CE]" style={{ background: NAVY }}>{busy ? 'Locking…' : `Lock week plan${toLock.length ? ' · ' + toLock.length : ''}`}</button>
+      </div>
+      {!plan.list.length ? <p className="mt-2 text-[12.5px]" style={{ color: SLATE }}>No routines are due this week.</p> : <div className="mt-3 overflow-x-auto">
+        <table className="w-full min-w-[760px] table-fixed border-collapse text-[12.5px]">
+          <thead><tr className="text-left" style={{ color: SLATE }}><th className="w-[230px] py-1 font-semibold">Routine</th>{week.map(d => <th key={d} className="py-1 font-semibold" style={d === today ? { color: NAVY } : undefined}>{wd(d)}</th>)}</tr></thead>
+          <tbody>{plan.list.map(r => {
+            const d = dayOf(r), lk = locked[r.key], isAcc = acc.has(r.key)
+            return <tr key={r.key} className="border-t border-line align-top">
+              <td className="py-2 pr-2"><div className="font-semibold text-ink">{r.label} · {r.unit}</div>
+                <div className="text-[12px]" style={r.daysLate ? { color: NAVY, fontWeight: 700 } : { color: SLATE }}>{r.daysLate ? `${r.daysLate} ${r.daysLate === 1 ? 'day' : 'days'} late` : 'Due ' + dayWord(r.dueOn, today)}</div>
+                {lk && lk.state !== 'staged' && lk.state !== 'busy' ? <div className="mt-1"><AddNote r={lk} onAnyway={async () => { setAcc(a => new Set(a).add(r.key)); const res = await stageCreate({ name: r.label, department: routineDept(r.dept), date: d, listingIds: [r.listingId], note: 'Week plan · due ' + r.dueOn, confirm: true }); setLocked(m => ({ ...m, [r.key]: res })); if (res.state === 'staged') onStaged() }} /></div> : null}</td>
+              {week.map(day => {
+                const here = r.booked ? r.booked === day : d === day
+                const past = day < today
+                if (!here) return <td key={day} className="py-2">{!r.booked && !past && lk?.state !== 'staged' ? <button aria-label={`Move to ${wd(day)}`} onClick={() => setPick(p => ({ ...p, [r.key]: day }))} className="h-7 w-full rounded-md hover:bg-[#FBF7F4]" /> : null}</td>
+                const who = r.booked && r.person ? first(r.person) : 'Unassigned'
+                const style: React.CSSProperties = r.booked || lk?.state === 'staged' ? { background: NAVY, color: '#FFFFFF', border: `1.5px solid ${NAVY}` } : isAcc ? { background: SAND, color: NAVY, border: `1.5px solid ${SAND}` } : { color: NAVY, border: `1.5px dashed ${SLATE}`, background: '#FFFFFF' }
+                return <td key={day} className="py-2"><button disabled={!!r.booked || lk?.state === 'staged'} onClick={() => setAcc(a => { const n = new Set(a); if (n.has(r.key)) n.delete(r.key); else n.add(r.key); return n })} aria-pressed={isAcc}
+                  title={(r.booked ? 'Locked · in Breezeway' : lk?.state === 'staged' ? 'Staged · Push to send' : isAcc ? 'Accepted · tap to undo' : 'Suggested · tap to accept') + (!r.booked && r.person ? ' · Upkeep plan names ' + first(r.person) : '')}
+                  className="h-7 max-w-full truncate rounded-md px-2 text-[12.5px] font-semibold" style={style}>{who}</button></td>
+              })}
+            </tr>
+          })}</tbody>
+        </table>
+        {plan.more ? <p className="mt-1 text-[12px]" style={{ color: SLATE }}>+{plan.more} more due this week in More → Upkeep</p> : null}
+      </div>}
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px]" style={{ color: SLATE }}>
+        <span className="rounded-md px-2 py-0.5" style={{ color: NAVY, border: `1.5px dashed ${SLATE}` }}>Suggested</span>
+        <span className="rounded-md px-2 py-0.5" style={{ background: SAND, color: NAVY }}>Accepted</span>
+        <span className="rounded-md px-2 py-0.5" style={{ background: NAVY, color: '#FFFFFF' }}>Locked · in Breezeway or staged</span>
+        <span className="ml-auto">Tap an empty day to move a suggestion</span>
+      </div>
+    </section>
+  )
 }

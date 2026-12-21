@@ -121,7 +121,9 @@ export function dashRoll(tasks: DashTask[], arrivals: Record<string, number>, kp
   const sumA = timed.reduce((s, x) => s + x.a, 0), sumK = timed.reduce((s, x) => s + x.k, 0)
   // NEVER A BARE DASH (Jon 12-21 "some of the stats aren't showing"): before the first timed clean, say when one is due.
   const dueAt = kpiOk ? dep.filter(t => !t.done && t.startedAt && (t.kpiMin || 0) > 0).map(t => { const m = etMinutes(t.startedAt!); return m == null ? null : m + t.kpiMin! }).filter((x): x is number => x != null) : []
-  const firstDue = dueAt.length ? Math.min(...dueAt) : null
+  // Never a time already past (Ops thread 12-21): only due times still ahead count; after that, how many are cleaning.
+  const ahead = live ? dueAt.filter(m => m > live.nowMin) : dueAt
+  const firstDue = ahead.length ? Math.min(...ahead) : null
   const notYet = firstDue != null ? `First clean due to finish ~${clockWord(firstDue)}` : doing.length ? `${doing.length} cleaning now` : dep.length ? 'No clean started yet' : 'No departures in range'
   const left = dep.length - done.length - doing.length
   const tiles: DashTile[] = [
