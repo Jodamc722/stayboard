@@ -92,9 +92,17 @@ export async function GET(req: NextRequest) {
     // Jon 12-18 22:34Z ("punches can be updated"): nothing is stored. Clocked hours are read live from Homebase on every load
     // (lib/homebase-labor caches a week for 4-15 min only), so edited punches show on the next load. clockedAt stamps it.
     let clockedAt: string | null = null
+    // Staffing starts now, alongside the punches, and waits at most 5 s (it was 15 s, after the punches): a person is
+    // looking at this page. Without it every DRR person counts and the card says so.
+    const staffingP: Promise<Awaited<ReturnType<typeof getStaffing>> | null> = kpiOk && drr.housekeepers
+      ? Promise.race([getStaffing(), new Promise<null>(r => setTimeout(() => r(null), 5_000))]).catch(() => null) : Promise.resolve(null)
     if (kpiOk && out.team.length) {
       let cards: { name: string; hours: number | null }[] | null = null
-      try { const tc = await getTimecardsAudited(from, to); cards = tc.complete ? tc.cards : null; if (cards) clockedAt = new Date().toISOString() } catch { cards = null }
+      // fast: one try per week, and skip Homebase for 30 s after a 429 (columns blank, not a 30 s wait). Capped at 8 s.
+      try {
+        const tc = await Promise.race([getTimecardsAudited(from, to, { fast: true }), new Promise<null>(r => setTimeout(() => r(null), 8_000))])
+        cards = tc && tc.complete ? tc.cards : null; if (cards) clockedAt = new Date().toISOString()
+      } catch { cards = null }
       const earned = new Map<string, number>()
       for (const d of kpiDays(tasks.filter(t => t.done))) { const f = d.person.split(/\s+/)[0]; earned.set(f, (earned.get(f) || 0) + d.kpiMin) }
       const fulls = fullNamesByFirst(tasks.flatMap(t => t.assignees))
@@ -128,7 +136,7 @@ export async function GET(req: NextRequest) {
     // gate as the actuals above (kpiOk). Names are first name + last initial (scorecard rule).
     // Who counts (Jon 22:54Z): our staffing (lib/staffing, from Homebase shifts + Breezeway assignments). Waits at most 15 s
     // on a cold cache; without it every DRR person counts and the card says so.
-    const staffing = kpiOk && drr.housekeepers ? await Promise.race([getStaffing(), new Promise<null>(r => setTimeout(() => r(null), 15_000))]).catch(() => null) : null
+    const staffing = await staffingP
     const counts = staffing ? (name: string, shared: boolean) => { if (shared) return false; const s = staffing.rows.find(x => x.name === name || nameMatches(x.name, name)); return s ? s.kpiApplies : true } : undefined
     const drrOut = kpiOk && drr.housekeepers ? (() => { const t = drrTeam(drr.housekeepers, scope, counts); return t.people.length ? { from: drr.from, to: drr.to, syncedAt: drr.syncedAt, staffing: !!staffing, ...t } : null })() : null
     return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, clockedAt, ...out, kpiSource: srcSummary(kpiSrcs), drr: drrOut, truncated: !!(r.truncated || res.truncated) })
