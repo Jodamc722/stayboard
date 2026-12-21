@@ -3,10 +3,10 @@
 //   GET                 config + buildings (with their unit count and setting) + unmapped units
 //   GET ?hub=<id>       one hub's shelf: last count, drawn since, expected, par
 //   GET ?report=buildings&days=28   per building: checkouts by unit type, what they used, what it cost
-//   POST { action: 'rule' | 'delete_rule' | 'property' | 'par' | 'override' | 'item' | 'profile', ... }
+//   POST { action: 'rule' | 'delete_rule' | 'property' | 'par' | 'override' | 'item' | 'profile' | 'loss_buffer', ... }
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
-import { isVendorManaged, loadSupplyConfig, loadUnits, hubShelf, saveRule, deleteRule, saveProperty, savePar, saveOverride, saveItem, saveProfile, buildingReport } from '@/lib/supplies'
+import { isVendorManaged, loadSupplyConfig, loadUnits, hubShelf, saveRule, deleteRule, saveProperty, savePar, saveOverride, saveItem, saveProfile, buildingReport, loadLossBuffer, saveLossBuffer } from '@/lib/supplies'
 import { settingFor, SLUG_RE } from '@/lib/supplies-rules'
 
 export const dynamic = 'force-dynamic'
@@ -39,7 +39,7 @@ export async function GET(req: NextRequest) {
     }
     const unitOverrides = cfg.settings.filter(s => s.listing_id).map(s => ({ ...s, label: units.find(u => u.listingId === s.listing_id)?.label || s.listing_id }))
     return NextResponse.json({
-      ok: true, items: cfg.items, hubs: cfg.hubs, profiles: cfg.profiles, rules: cfg.rules, overrides: cfg.overrides, words: cfg.words,
+      ok: true, bufferPct: await loadLossBuffer(), items: cfg.items, hubs: cfg.hubs, profiles: cfg.profiles, rules: cfg.rules, overrides: cfg.overrides, words: cfg.words,
       buildings: Object.values(buildings).sort((a, b) => a.building.localeCompare(b.building)), unitSettings: unitOverrides,
       unmapped: unmapped.sort((a, b) => a.label.localeCompare(b.label)),
     })
@@ -61,6 +61,7 @@ export async function POST(req: NextRequest) {
     : a === 'override' ? await saveOverride(actor, body)
     : a === 'item' ? await saveItem(actor, body)
     : a === 'profile' ? await saveProfile(actor, body)
+    : a === 'loss_buffer' ? await saveLossBuffer(actor, body)
     : { ok: false, error: 'unknown action' }
   return NextResponse.json(r, { status: r.ok ? 200 : 400 })
 }

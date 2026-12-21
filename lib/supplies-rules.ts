@@ -163,3 +163,18 @@ export function kitForType(t: UnitType, profileId: string, rules: KitRule[], has
   for (const c of CONDITIONS) words[c] = ['has:' + c]
   return kitFor({ listingId: '', building: null, ...TYPICAL[t], amenities: has.map(c => 'has:' + c) }, profileId, rules, [], words)
 }
+
+// ── LOSS BUFFER, KEPT SEPARATE (Jon, 2026-12-21: "maybe 10 to 12% buffer to account for loss but that should be built
+// separately"). The kit cost is only what the unit's checkout uses; the buffer is its own line on top, never folded in.
+export const LOSS_BUFFER_DEFAULT = 10
+export function cleanBufferPct(v: unknown): number | null {
+  const n = Number(v)
+  if (!Number.isFinite(n) || n < 0 || n > 50) return null
+  return Math.round(n * 10) / 10
+}
+/** Kit cost, the buffer on it, and the two together. Rounded to cents. */
+export function withBuffer(kitCost: number, pct: number): { kit: number; buffer: number; total: number } {
+  const kit = Math.round((Number(kitCost) || 0) * 100) / 100
+  const buffer = Math.round(kit * (Number(pct) || 0)) / 100
+  return { kit, buffer, total: Math.round((kit + buffer) * 100) / 100 }
+}

@@ -4,7 +4,7 @@
 // with cost), Buildings (what each building's checkouts used and cost, Jon 12-21), Properties (building or unit → hub +
 // supply type), Shelf (par per hub and what we expect is there). Admin only.
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
-import { UNIT_TYPES, UNIT_TYPE_LABEL, costEach, kitCost, kitForType, type UnitType, type Condition } from '@/lib/supplies-rules'
+import { UNIT_TYPES, UNIT_TYPE_LABEL, costEach, kitCost, kitForType, withBuffer, type UnitType, type Condition } from '@/lib/supplies-rules'
 
 type Item = { id: string; name: string; category: string; pack_label: string | null; units_per_pack: number; vendor_sku?: string | null; last_price_usd: number | null; pack_confirmed?: boolean; fast_mover: boolean; active: boolean }
 type Hub = { id: string; name: string; market: string; active: boolean }
@@ -12,7 +12,7 @@ type Profile = { id: string; name: string; active: boolean }
 type Rule = { id: string; item_id: string; profile_id: string | null; basis: string; qty: number; condition: string | null; active: boolean; note: string | null; qty_studio?: number | null; qty_1br?: number | null; qty_2br?: number | null; qty_3br?: number | null }
 type Building = { building: string; units: number; setting: { hub_id: string; profile_id: string } | null }
 type Unit = { listingId: string; label: string; building: string | null }
-type Cfg = { items: Item[]; hubs: Hub[]; profiles: Profile[]; rules: Rule[]; buildings: Building[]; unitSettings: (Unit & { listing_id: string; hub_id: string; profile_id: string })[]; unmapped: Unit[] }
+type Cfg = { bufferPct: number; items: Item[]; hubs: Hub[]; profiles: Profile[]; rules: Rule[]; buildings: Building[]; unitSettings: (Unit & { listing_id: string; hub_id: string; profile_id: string })[]; unmapped: Unit[] }
 type Line = { item: Item; counted: number | null; countedAt: string | null; countedBy: string | null; par: number | null; lowAt: number | null; drawnSince: number; expected: number | null }
 
 const BASIS: Record<string, string> = { per_unit: 'per unit', per_bath: 'per bath', per_bedroom: 'per bedroom', per_guest: 'per guest', by_unit_type: 'by unit type' }
@@ -243,7 +243,7 @@ function KitsByType({ cfg, save }: { cfg: Cfg; save: (b: any) => Promise<void> }
           {cfg.profiles.filter(p => p.active).map(p => <option key={p.id} value={p.id}>{p.name} (adds to every building)</option>)}
         </select>
       </div>
-      <p className="text-[12px] text-neutral-500 mt-2">How many of each item one departure clean uses, by unit type. A building&apos;s checkouts use the Every building list plus its own supply type&apos;s list. A blank is zero. Pack sizes marked est. still need checking against an Allure invoice.</p>
+      <p className="text-[12px] text-neutral-500 mt-2">How many of each item one departure clean uses, by unit type. A building&apos;s checkouts use the Every building list plus its own supply type&apos;s list. A blank is zero, and a fraction is an average (0.36 = about one every three cleans). The starting amounts come from what Allure actually shipped per departure clean in 2026; the weekly count shows where they are off. Pack sizes marked est. still need checking against an Allure invoice. The loss buffer is kept out of these numbers.</p>
       <div className="overflow-x-auto">
         <table className="w-full mt-3 text-[13px] min-w-[860px]">
           <thead>
@@ -263,6 +263,10 @@ function KitsByType({ cfg, save }: { cfg: Cfg; save: (b: any) => Promise<void> }
             <tr className="text-neutral-600">
               <td className="py-1" colSpan={4}><span className="text-[11px]">without dishwasher or washer</span></td>
               {bare.map((c, n) => <td key={n} className="text-right tabular-nums">{money(c.cost)}</td>)}<td colSpan={2} />
+            </tr>
+            <tr className="text-neutral-500 border-t border-neutral-200">
+              <td className="py-1" colSpan={4}><span className="text-[11px]">Loss buffer, {cfg.bufferPct}%, kept separate (set it on the Buildings tab)</span></td>
+              {full.map((c, n) => <td key={n} className="text-right tabular-nums text-[12px]">+{money(withBuffer(c.cost, cfg.bufferPct).buffer)}</td>)}<td colSpan={2} />
             </tr>
           </tfoot>
         </table>
@@ -295,7 +299,7 @@ function TypeRow({ item, rule, prof, save }: { item: Item; rule: Rule | null; pr
   const inp = 'border rounded px-1.5 py-0.5 text-right tabular-nums'
   return (
     <tr className={'border-t border-neutral-100 ' + (rule && !rule.active ? 'text-neutral-400' : '')}>
-      <td className="py-1.5 pr-2">{item.name}<div className="text-[11px] text-neutral-400">{item.vendor_sku || ''}{item.pack_label ? ' · ' + item.pack_label : ''}</div></td>
+      <td className="py-1.5 pr-2">{item.name}<div className="text-[11px] text-neutral-400">{item.vendor_sku || ''}{item.pack_label ? ' · ' + item.pack_label : ''}{rule?.note ? ' · ' + rule.note : ''}</div></td>
       <td className="text-right whitespace-nowrap">
         <input value={v.upp} onChange={e => setV({ ...v, upp: num(e.target.value) })} className={inp + ' w-16'} />
         <button title="Mark the pack size as checked" onClick={() => save({ action: 'item', id: item.id, pack_confirmed: !item.pack_confirmed })} className={'ml-1 text-[11px] ' + (item.pack_confirmed ? 'text-emerald-700' : 'text-amber-700')}>{item.pack_confirmed ? 'checked' : 'est.'}</button>
@@ -318,12 +322,19 @@ type BuildingUse = {
   units: Record<UnitType, number>; checkouts: Record<UnitType, number>; totalCheckouts: number
   cost: number; costPerCheckout: number | null; costByType: Record<UnitType, number | null>
   items: { itemId: string; name: string; used: number; cost: number | null }[]; unpricedItems: string[]
+  unitRows: { listingId: string; label: string; type: UnitType; kitCost: number | null; checkouts: number; cost: number; unpriced: number }[]
 }
 
 function Buildings({ cfg, onErr }: { cfg: Cfg; onErr: (e: string) => void }) {
   const [days, setDays] = useState(28)
-  const [data, setData] = useState<{ buildings: BuildingUse[]; unmappedUnits: number; truncated: boolean } | null>(null)
+  const [data, setData] = useState<{ buildings: BuildingUse[]; unmappedUnits: number; truncated: boolean; bufferPct: number } | null>(null)
   const [open, setOpen] = useState<string>('')
+  const [pct, setPct] = useState<string>(String(cfg.bufferPct))
+  const [savedPct, setSavedPct] = useState<number>(cfg.bufferPct)
+  const savePct = async () => {
+    const e = await post({ action: 'loss_buffer', pct })
+    if (e) onErr(e); else setSavedPct(Number(pct))
+  }
   useEffect(() => {
     let off = false
     setData(null)
@@ -338,20 +349,24 @@ function Buildings({ cfg, onErr }: { cfg: Cfg; onErr: (e: string) => void }) {
   const prof = (id: string | null) => id ? (cfg.profiles.find(p => p.id === id)?.name || id) : null
   const rows = data?.buildings || []
   const tot = rows.reduce((a, b) => ({ c: a.c + b.totalCheckouts, cost: a.cost + b.cost }), { c: 0, cost: 0 })
+  const buf = (n: number) => withBuffer(n, savedPct)
   return (
     <div className="mt-5">
       <div className="flex items-center gap-2 text-[14px]">
         <span className="text-neutral-500">Checkouts in the last</span>
         <select value={days} onChange={e => setDays(Number(e.target.value))} className="border rounded-lg px-2 py-1.5">{[7, 14, 28, 60, 90].map(d => <option key={d} value={d}>{d} days</option>)}</select>
+        <span className="ml-4 text-neutral-500">Loss buffer</span>
+        <input value={pct} onChange={e => setPct(e.target.value.replace(/[^0-9.]/g, ''))} className="w-14 border rounded-lg px-2 py-1.5 text-right" /><span className="text-neutral-500">%</span>
+        {Number(pct) !== savedPct && pct !== '' ? <button onClick={savePct} className="rounded-lg bg-neutral-900 text-white px-2.5 py-1 text-[13px]">Save</button> : null}
       </div>
-      <p className="text-[12px] text-neutral-500 mt-2">Each finished departure clean uses its unit type&apos;s kit (Kits tab). Cost is that kit at the pack price and pack size on the Kits tab, so it is an estimate until pack sizes are checked. Vendor-cleaned buildings use the vendor&apos;s supplies and are left out.</p>
+      <p className="text-[12px] text-neutral-500 mt-2">Each finished departure clean uses its own unit&apos;s kit: the unit&apos;s type, and whether it has a dishwasher or washer. Kit cost is that kit at Allure&apos;s pack price and pack size (Kits tab). The loss buffer is its own column on top, never inside the kit cost. Open a building to see each unit. Vendor-cleaned buildings use the vendor&apos;s supplies and are left out.</p>
       {data?.unmappedUnits ? <div className="mt-3 rounded-xl px-3 py-2 text-[13px] bg-amber-50 text-amber-900">{data.unmappedUnits} units with checkouts have no supply room, so their checkouts used nothing here. Set their building on the Properties tab.</div> : null}
       {data?.truncated ? <div className="mt-2 text-[12px] text-amber-800">Too many cleans to read at once; the oldest days may be short. Pick fewer days.</div> : null}
       {!data ? <div className="mt-4 text-neutral-500 text-[14px]">Loading…</div> : (
         <div className="overflow-x-auto">
-          <table className="w-full mt-4 text-[13px] min-w-[760px]">
+          <table className="w-full mt-4 text-[13px] min-w-[980px]">
             <thead><tr className="text-left text-neutral-500 text-[11px] uppercase tracking-wide">
-              <th className="py-2">Building</th><th>Supply room · type</th><th className="text-right">Units S/1/2/3+</th><th className="text-right">Checkouts</th><th className="text-right">Cost</th><th className="text-right">Per checkout</th>
+              <th className="py-2">Building</th><th>Supply room · type</th><th className="text-right">Units S/1/2/3+</th><th className="text-right">Checkouts</th><th className="text-right">Kit cost</th><th className="text-right">Loss buffer {savedPct}%</th><th className="text-right">With buffer</th><th className="text-right">Kit per checkout</th>
               {UNIT_TYPES.map(t => <th key={t} className="text-right">{UNIT_TYPE_LABEL[t]}</th>)}
             </tr></thead>
             <tbody>
@@ -363,18 +378,25 @@ function Buildings({ cfg, onErr }: { cfg: Cfg; onErr: (e: string) => void }) {
                     <td className="text-right tabular-nums text-neutral-600">{UNIT_TYPES.map(t => b.units[t]).join(' / ')}</td>
                     <td className="text-right tabular-nums">{b.totalCheckouts}</td>
                     <td className="text-right tabular-nums">{money(b.cost, 0)}</td>
+                    <td className="text-right tabular-nums text-neutral-500">{money(buf(b.cost).buffer, 0)}</td>
+                    <td className="text-right tabular-nums">{money(buf(b.cost).total, 0)}</td>
                     <td className="text-right tabular-nums">{money(b.costPerCheckout)}</td>
                     {UNIT_TYPES.map(t => <td key={t} className="text-right tabular-nums text-neutral-600">{b.checkouts[t] ? money(b.costByType[t]) : ''}</td>)}
                   </tr>
                   {open === b.building ? (
                     <tr className="bg-neutral-50">
-                      <td colSpan={6 + UNIT_TYPES.length} className="px-3 py-2">
+                      <td colSpan={8 + UNIT_TYPES.length} className="px-3 py-2">
+                        <div className="text-[11px] uppercase tracking-wide text-neutral-500 mb-1">Each unit</div>
+                        <table className="w-full text-[12px] mb-3"><thead><tr className="text-left text-neutral-500"><th className="py-0.5">Unit</th><th>Type</th><th className="text-right">Kit per checkout</th><th className="text-right">Checkouts</th><th className="text-right">Kit cost</th><th className="text-right">With buffer</th></tr></thead><tbody>
+                          {b.unitRows.map(u => <tr key={u.listingId}><td className="py-0.5">{u.label}</td><td>{UNIT_TYPE_LABEL[u.type]}</td><td className="text-right tabular-nums">{u.kitCost === null ? 'no supply room' : money(u.kitCost)}{u.unpriced ? ' *' : ''}</td><td className="text-right tabular-nums">{u.checkouts}</td><td className="text-right tabular-nums">{money(u.cost)}</td><td className="text-right tabular-nums">{money(buf(u.cost).total)}</td></tr>)}
+                        </tbody></table>
+                        <div className="text-[11px] uppercase tracking-wide text-neutral-500 mb-1">What the checkouts used</div>
                         {b.items.length ? (
                           <table className="w-full text-[12px]"><tbody>
                             {b.items.map(i => <tr key={i.itemId}><td className="py-0.5">{i.name}</td><td className="text-right tabular-nums w-24">{i.used} used</td><td className="text-right tabular-nums w-24">{money(i.cost)}</td></tr>)}
                           </tbody></table>
                         ) : <div className="text-[12px] text-neutral-500">No checkouts drew anything here in this window.</div>}
-                        {b.unpricedItems.length ? <div className="text-[11px] text-amber-800 mt-1">No price: {b.unpricedItems.join(', ')}</div> : null}
+                        {b.unpricedItems.length ? <div className="text-[11px] text-amber-800 mt-1">* No price yet, so not in the cost: {b.unpricedItems.join(', ')}</div> : null}
                       </td>
                     </tr>
                   ) : null}
@@ -382,7 +404,7 @@ function Buildings({ cfg, onErr }: { cfg: Cfg; onErr: (e: string) => void }) {
               ))}
             </tbody>
             <tfoot><tr className="border-t-2 border-neutral-300 font-semibold">
-              <td className="py-2">All buildings</td><td /><td /><td className="text-right tabular-nums">{tot.c}</td><td className="text-right tabular-nums">{money(tot.cost, 0)}</td><td className="text-right tabular-nums">{tot.c ? money(tot.cost / tot.c) : '—'}</td><td colSpan={UNIT_TYPES.length} />
+              <td className="py-2">All buildings</td><td /><td /><td className="text-right tabular-nums">{tot.c}</td><td className="text-right tabular-nums">{money(tot.cost, 0)}</td><td className="text-right tabular-nums text-neutral-500">{money(buf(tot.cost).buffer, 0)}</td><td className="text-right tabular-nums">{money(buf(tot.cost).total, 0)}</td><td className="text-right tabular-nums">{tot.c ? money(tot.cost / tot.c) : '—'}</td><td colSpan={UNIT_TYPES.length} />
             </tr></tfoot>
           </table>
         </div>
