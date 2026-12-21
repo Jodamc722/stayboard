@@ -88,7 +88,7 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
   }), [tasks, extra, cc]) // eslint-disable-line react-hooks/exhaustive-deps
 
   v.people = workByPerson(v.work)
-  v.need = needsYou(v.work, { onShift: cc?.onShift || null, issues: v.issues, arrivals: ex.arrivals, urgent: r => urgentIssue(r.task.kind, r.task.name, r.state, r.task.guestReported) })
+  v.need = needsYou(v.work, { onShift: cc?.onShift || null, issues: v.issues, arrivals: ex.arrivals, nowMin, urgent: r => urgentIssue(r.task.kind, r.task.name, r.state, r.task.guestReported) })
   if (!cc) return <p className="text-[13px] text-slate-500">Loading the day…</p>
   if (!cc.ok) return <p className="text-[13px] text-slate-600">{cc.error || 'Could not load the day.'}</p>
   const open = (t: CcTask) => setSheet(t)
@@ -113,7 +113,7 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
                 {v.need.slice(0, 5).map(n => <li key={n.id}><button type="button" onClick={() => { if (n.row) open(n.row.task) }} className="flex w-full flex-wrap items-baseline gap-x-2 rounded-md px-1 py-1 text-left text-[13px] hover:bg-[#FBF7F4] sm:flex-nowrap">
                   <span className="font-semibold text-ink shrink-0">{n.unit}</span>{n.row ? <span className="min-w-0 truncate text-slate-600">{n.row.what.replace(/ · guest at .*/, '')}</span> : null}
                   {/* Phone: the reason gets its own line so it never runs past the box (Mia 12-18). */}
-                  <span className="basis-full font-semibold sm:ml-auto sm:basis-auto sm:shrink-0" style={{ color: RED }}>{n.why}</span></button></li>)}
+                  <span className="basis-full font-semibold sm:ml-auto sm:basis-auto sm:shrink-0" style={{ color: n.late ? RED : NAVY }}>{n.why}</span></button></li>)}
               </ul>
               {v.need.length > 5 ? <p className="px-1 text-[12px] text-slate-500">+{v.need.length - 5} more below</p> : null}
             </section>) : null}
