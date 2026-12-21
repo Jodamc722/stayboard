@@ -32,10 +32,10 @@ const LATER: Partial<Record<OpTab, { href: string; label: string }>> = {
   openclose: { href: '/checklist', label: 'Open the checklist' },
 }
 
-export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarket }) {
+export function OnePageDesk({ defaultMarket = 'All', defaultTab = 'dashboard' }: { defaultMarket?: OpMarket; defaultTab?: OpTab }) {
   const [m, setM] = useState<OpMarket>(defaultMarket)
   const [sub, setSub] = useState<OpSub>('Both')
-  const [tab, setTab] = useState<OpTab>('dashboard')
+  const [tab, setTab] = useState<OpTab>(defaultTab)
   const [more, setMore] = useState(false)
   const [schedView, setSchedView] = useState<'day' | 'week' | 'list' | 'property' | 'calendar'>('list')
   // On All → Today: the classic list, or the GM split (Miami | Broward side by side). Jon 12-17 20:24Z.
@@ -43,13 +43,13 @@ export function OnePageDesk({ defaultMarket = 'All' }: { defaultMarket?: OpMarke
   const [brief, setBrief] = useState<{ key: string; lines: string[] } | null | false>(null)
 
   useEffect(() => {
-    try { const sp = new URLSearchParams(window.location.search); const q = readOpQuery({ m: sp.get('m'), sub: sp.get('sub'), tab: sp.get('tab') }, defaultMarket); setM(q.m); setSub(q.sub); setTab(q.tab); if (sp.get('view') === 'markets') setView('markets') } catch { /* defaults */ }
+    try { const sp = new URLSearchParams(window.location.search); const q = readOpQuery({ m: sp.get('m'), sub: sp.get('sub'), tab: sp.get('tab') }, defaultMarket); setM(q.m); setSub(q.sub); setTab(sp.get('tab') ? q.tab : defaultTab); if (sp.get('view') === 'markets') setView('markets') } catch { /* defaults */ }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     try {
       const u = new URL(window.location.href)
       u.searchParams.set('m', m); if (m === 'North') u.searchParams.set('sub', sub); else u.searchParams.delete('sub')
-      if (tab === 'dashboard') u.searchParams.delete('tab'); else u.searchParams.set('tab', tab)
+      if (tab === defaultTab) u.searchParams.delete('tab'); else u.searchParams.set('tab', tab)
       if (m === 'All' && tab === 'today' && view === 'markets') u.searchParams.set('view', 'markets'); else u.searchParams.delete('view')
       window.history.replaceState(null, '', u.toString())
     } catch { /* fine */ }

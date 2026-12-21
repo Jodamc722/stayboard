@@ -22,7 +22,7 @@ import { getAccess, isSuperadmin } from '@/lib/access'
 import { getSettingFresh } from '@/lib/app-settings'
 import { DASH_V2_KEY, mergeDashV2 } from '@/lib/dispatch-rules'
 import { MARKET_HEADS_KEY, cleanHeads, marketsFor } from '@/lib/market-heads-rules'
-import type { OpMarket } from '@/lib/one-page-rules'
+import type { OpMarket, OpTab } from '@/lib/one-page-rules'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,7 +38,10 @@ export default async function OpsPlanPage({ searchParams }: { searchParams?: Rec
     const { markets, mine } = marketsFor(a.email, heads, a.accessRole === 'admin')
     const own = mine && markets.length ? markets : []
     const def: OpMarket = own.length === 1 ? (own[0] === 'Miami' ? 'Miami' : 'North') : own.length && own.every(x => x !== 'Miami') ? 'North' : 'All'
-    return <Shell><OnePageDesk defaultMarket={def} /></Shell>
+    // CUSTOMER SERVICE OPENS ON TODAY (Jon 2026-12-21: "all customer service agents should default to the today page"):
+    // the cs roles land on the desk's Today (the classic list under All markets), not the ops Dashboard.
+    const tab: OpTab = a.accessRole === 'cs' || a.accessRole === 'cs_manager' ? 'today' : 'dashboard'
+    return <Shell><OnePageDesk defaultMarket={def} defaultTab={tab} /></Shell>
   }
   return (
     <Shell>
