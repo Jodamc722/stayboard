@@ -83,6 +83,8 @@ export type Timecard = {
   open: boolean              // clocked in, not yet out
   /** `hours` is time elapsed since clock-in on a card that is still running, not a settled figure. */
   hoursSoFar?: boolean
+  /** Every Homebase id the card names its person by (user_id, employee_id, employee id/uuid): matched to person_xref.homebase_id. */
+  userIds?: string[]
 }
 
 // HOMEBASE CAPS ONE TIMECARD RESPONSE, SILENTLY.
@@ -193,10 +195,10 @@ const slimRow = (t: Json): Json => {
   const nested = (t && (t.employee || t.user)) || null
   const lab = t && t.labor && typeof t.labor === 'object' ? t.labor : null
   const keep = (o: Json, ks: string[]) => { const r: Json = {}; for (const k of ks) if (o?.[k] != null && o[k] !== '') r[k] = o[k]; return r }
-  const out = keep(t, ['id', 'first_name', 'last_name', 'date', 'shift_date', 'clock_in', 'clock_in_at', 'start_at', 'clockIn', 'clock_out', 'clock_out_at', 'end_at', 'clockOut',
+  const out = keep(t, ['id', 'user_id', 'employee_id', 'first_name', 'last_name', 'date', 'shift_date', 'clock_in', 'clock_in_at', 'start_at', 'clockIn', 'clock_out', 'clock_out_at', 'end_at', 'clockOut',
     'hours', 'total_hours', 'worked_hours', 'duration_hours', 'regular_hours', 'regularHours', 'overtime_hours', 'overtimeHours', 'wage_rate', 'wage', 'hourly_wage', 'rate',
     'labor_cost', 'estimated_wages', 'total_wages', 'cost', 'role', 'position', 'department'])
-  if (nested) out.employee = keep(nested, ['name', 'full_name', 'first_name', 'last_name'])
+  if (nested) out.employee = keep(nested, ['id', 'uuid', 'name', 'full_name', 'first_name', 'last_name'])
   if (lab) out.labor = keep(lab, ['paid_hours', 'regular_hours', 'weekly_overtime', 'daily_overtime', 'double_overtime', 'wage_rate', 'costs'])
   return out
 }
@@ -221,8 +223,8 @@ async function fetchWeekShared(a: string, b: string): Promise<WeekRows> {
   }
   throw new Error(lastErr || 'Homebase week failed')
 }
-const weekClosed = unstable_cache(fetchWeekShared, ['hb-week-v1-closed'], { revalidate: 3600, tags: ['homebase-week'] })
-const weekOpen = unstable_cache(fetchWeekShared, ['hb-week-v1-open'], { revalidate: 240, tags: ['homebase-week'] })
+const weekClosed = unstable_cache(fetchWeekShared, ['hb-week-v2-closed'], { revalidate: 3600, tags: ['homebase-week'] })
+const weekOpen = unstable_cache(fetchWeekShared, ['hb-week-v2-open'], { revalidate: 240, tags: ['homebase-week'] })
 const weekFlight: Map<string, Promise<WeekRows>> = new Map()
 function readWeek(a: string, b: string): Promise<WeekRows> {
   const k = a + '..' + b
@@ -259,10 +261,10 @@ async function sharedAudited(from: string, to: string, deadlineMs: number): Prom
 
 // CLOCKED HOURS FOR A RANGE (desk Dashboard). Built from the shared week cache above. Partial is returned, never blanked:
 // `missing` lists the dates Homebase has not given us yet, and the page says so. Only name + hours leave this function.
-export type ClockedHours = { at: string; complete: boolean; missing: string[]; cards: { name: string; hours: number | null }[] }
+export type ClockedHours = { at: string; complete: boolean; missing: string[]; cards: { name: string; hours: number | null; userIds: string[] }[] }
 export async function getTimecardsCached(from: string, to: string, deadlineMs = 7_000): Promise<ClockedHours> {
   const a = await sharedAudited(from, to, deadlineMs)
-  return { at: a.at || new Date().toISOString(), complete: a.complete, missing: a.missing || [], cards: a.cards.map(c => ({ name: c.name, hours: c.hours })) }
+  return { at: a.at || new Date().toISOString(), complete: a.complete, missing: a.missing || [], cards: a.cards.map(c => ({ name: c.name, hours: c.hours, userIds: c.userIds || [] })) }
 }
 
 // Back-compat: everything that only wants the cards. New code should use getTimecardsAudited and
@@ -339,8 +341,9 @@ function mergeTimecards(pages: Json[][]): Timecard[] {
       const reg = Math.max(0, hours - ot - dot)
       laborCost = round2(wageRate * (ot > 0 || dot > 0 ? reg + ot * 1.5 + dot * 2 : hours))
     }
+    const userIds = Array.from(new Set([t.user_id, t.employee_id, nested?.id, nested?.uuid].filter(v => v != null && v !== '').map(v => String(v))))
     return {
-      name,
+      name, userIds,
       role: pick(t, 'role', 'position', 'department'),
       date: (pick(t, 'date', 'shift_date') || clockIn || '').slice(0, 10) || null,
       clockIn, clockOut, hours, regularHours, overtimeHours, wageRate, laborCost,

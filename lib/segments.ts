@@ -202,6 +202,15 @@ export function marketKnown(building?: string | null, city?: string | null, name
   return null
 }
 
+/** A Breezeway home that is a BUILDING, not a Guesty unit ("17 West Property", "Eden Building", "Rustic Exterior": common areas,
+ *  pool, trash, weekly walks). Data check 12-21 (Dana): these tasks belonged to no market. Returns the known building and its
+ *  market, or null when the name is not a building we know (it never guesses a market). Callers use it only for homes with no
+ *  Guesty listing, and keep these tasks out of the departure KPI budget. */
+export function buildingHome(name?: string | null): { building: string; market: Market } | null {
+  const d = defFor(null, name)
+  return d ? { building: d.label, market: d.market } : null
+}
+
 /** Building first (a building sits in one market), then city, then Miami-Dade as the default. */
 export function marketOf(building?: string | null, city?: string | null, name?: string | null): Market {
   return marketKnown(building, city, name) || 'Miami'

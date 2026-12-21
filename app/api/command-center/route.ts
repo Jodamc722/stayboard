@@ -16,7 +16,7 @@ import { pageRows } from '@/lib/db-page'
 import { getShifts, nameMatches } from '@/lib/homebase'
 import { taskTabOf, isDoneStatus } from '@/lib/task-tabs-rules'
 import { isAiSource, AI_SOURCE_LABEL, CC_CHANNEL_MARKET as CHANNEL_MARKET, type CcTask } from '@/lib/command-center-rules'
-import { marketOf } from '@/lib/segments'
+import { marketOf, buildingHome } from '@/lib/segments'
 import { getSetting } from '@/lib/app-settings'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from '@/lib/clean-rates'
 import { getDrrKpi } from '@/lib/drr-kpi'
@@ -100,7 +100,11 @@ export async function GET(req: NextRequest) {
     const tasks: CcTask[] = []
     for (const t of (r.rows as any[])) {
       const lid = str(t.reference_property_id) || byHome[String(t.home_id)]?.lid || ''
-      const place = byL[lid] || { unit: byHome[String(t.home_id)]?.name || 'Breezeway home ' + str(t.home_id), building: 'Other', market: '' }
+      // A building's own home (common areas, pool, trash, weekly walk) has no Guesty listing: it goes on its building's row, in
+      // that building's market (Dana 12-21). Unknown homes stay 'Other' with no market.
+      const hName = byHome[String(t.home_id)]?.name || ''
+      const bh = byL[lid] ? null : buildingHome(hName)
+      const place = byL[lid] || (bh ? { unit: 'Building · ' + (hName || bh.building), building: bh.building, market: bh.market } : { unit: hName || 'Breezeway home ' + str(t.home_id), building: 'Other', market: '' })
       const asg: string[] = Array.isArray(t.assignees) ? t.assignees.map((a: any) => str(a?.name)).filter(Boolean) : []
       if (!asg.length && str(t.assignee_name)) asg.push(str(t.assignee_name))
       const asgIds: number[] = Array.isArray(t.assignees) ? t.assignees.map((a: any) => Number(a?.id ?? a?.assignee_id)).filter((n: number) => Number.isFinite(n) && n > 0) : []

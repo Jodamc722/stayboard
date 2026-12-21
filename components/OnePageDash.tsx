@@ -10,7 +10,7 @@ import type { MaintRow } from '@/lib/one-page-maint-rules'
 import { missingWord } from '@/lib/one-page-kpi-rules'
 
 const NAVY = '#0A175F', SLATE = '#6D7480'
-type Dash = { ok: boolean; from: string; to: string; today: string; kpiView: boolean; clockedAt?: string | null; clockedMissing?: string[]; notKpi?: number; staffingKnown?: boolean | null; tiles: DashTile[]; team: TeamRow[]; kpiSource?: 'drr' | 'estimate' | 'mixed' | null; drr?: Drr | null; truncated?: boolean; error?: string }
+type Dash = { ok: boolean; from: string; to: string; today: string; kpiView: boolean; clockedAt?: string | null; clockedMissing?: string[]; unmatched?: string[]; notKpi?: number; staffingKnown?: boolean | null; tiles: DashTile[]; team: TeamRow[]; kpiSource?: 'drr' | 'estimate' | 'mixed' | null; drr?: Drr | null; truncated?: boolean; error?: string }
 type Drr = { from: string | null; to: string | null; syncedAt: string | null; staffing?: boolean; people: DrrPerson[]; team: DrrTeam }
 const md = (ymd: string) => { const [, m, d] = ymd.split('-').map(Number); return `${m}/${d}` }
 
@@ -135,6 +135,7 @@ function Column({ title, market, preset, from, to, onTab, compact, noDrr }: { ti
                 {!d.kpiView ? <p className="mt-1 text-[11.5px] text-slate-500">Hours show once KPIs go to the team.</p> : null}
                 {kpiSourceLine(d.kpiSource) ? <p className="mt-1 text-[11.5px] text-slate-500">{kpiSourceLine(d.kpiSource)}. Clocked hours: Lighthouse, from Homebase.</p> : null}
                 {hasClock && d.clockedAt ? <p className="mt-1 text-[11.5px] text-slate-500">Clocked hours read live from Homebase · refreshed {new Date(d.clockedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. Edited punches show on the next load.</p> : null}
+                {hasClock && d.unmatched && d.unmatched.length ? <p className="mt-1 text-[11.5px] text-slate-600">No Homebase hours found for {d.unmatched.join(', ')}: not clocked in yet, or their Homebase and Breezeway profiles aren't linked. <a href="/team" className="font-semibold text-[#0A175F] underline">Fix links on Team</a></p> : null}
                 {hasClock && d.clockedMissing && d.clockedMissing.length ? <p className="mt-1 text-[11.5px] text-slate-600">Homebase partly read: missing {missingWord(d.clockedMissing)}. Those days fill in on the next load; the rest is shown.</p> : null}
               </div>) : <p className="mt-1 text-[12.5px] text-slate-500">Nobody has work assigned in this window.</p>}
           </section>
