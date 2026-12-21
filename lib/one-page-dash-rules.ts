@@ -83,12 +83,12 @@ const pct = (a: number, b: number) => (b ? Math.round((100 * a) / b) : null)
 export const PM_NAME = /\b(pm|preventive|preventative|filter|coil)\b/i
 export const DEEP_NAME = /\bdeep\b/i
 
-/** "3 still open, all assigned" · "3 still open, 1 with nobody" · "all 5 done" · "No departures". */
+/** "All 3 open cleans have someone" · "3 still open, 1 with nobody" · "all 5 done" · "No departures". */
 export function assignSub(dep: Pick<DashTask, 'done' | 'assignees'>[]): string {
   if (!dep.length) return 'No departures in range'
   const open = dep.filter(t => !t.done), nobody = open.filter(t => !t.assignees.length).length
   if (!open.length) return `All ${dep.length} done`
-  return `${open.length} still open, ${nobody ? nobody + ' with nobody' : 'all assigned'}`
+  return nobody ? `${open.length} still open, ${nobody} with nobody` : `All ${open.length} open ${open.length === 1 ? 'clean has' : 'cleans have'} someone`
 }
 
 /**
@@ -143,9 +143,13 @@ export function dashRoll(tasks: DashTask[], arrivals: Record<string, number>, kp
     { key: 'insp', label: 'Inspections done', tab: 'inspections', value: `${insp.filter(t => t.done).length} / ${insp.length}`, what: 'Finished of all inspections in range' },
     // SAYS WHAT IS LEFT (today audit, Jon 2026-12-19: "how does this make any sense"): "0 to assign · 5 in range" beside
     // "2 / 5 cleans done" read as a contradiction. The 3 not done were assigned; the line now says so.
-    { key: 'assign', label: 'Departures to assign', tab: 'schedule', value: String(dep.filter(t => !t.done && !t.assignees.length).length), sub: assignSub(dep), alert: turns.some(t => !t.done && !t.assignees.length),
-      what: 'Departure cleans with nobody on them' },
   ]
+  // DATA CHECK 12-21 (Dana): "0 departures to assign" over "16 still open, all assigned" read as a contradiction. The tile now
+  // shows only when a departure clean has nobody; otherwise the cleans tile says "All 16 open cleans have someone".
+  const unassigned = dep.filter(t => !t.done && !t.assignees.length).length
+  if (unassigned) tiles.push({ key: 'assign', label: 'Departures to assign', tab: 'schedule', value: String(unassigned), sub: assignSub(dep), alert: turns.some(t => !t.done && !t.assignees.length),
+    what: 'Departure cleans with nobody on them' })
+  else { const c = tiles.find(t => t.key === 'cleans'); if (c && dep.some(t => !t.done)) { c.sub = (c.sub ? c.sub + ' · ' : '') + 'all have someone'; c.what = (c.what || '') + ' · ' + assignSub(dep) } }
   // EVERYONE WITH WORK (Jon 12-21): the table listed only people who had FINISHED something, so mid-morning Miami showed
   // one name. Now every assignee in range is listed, with cleans done, cleaning now and still to clean.
   const by = new Map<string, { cleans: number; cleaning: number; toClean: number; shared: boolean; a: number; k: number; n: number; within: number; inspections: number; other: number }>()

@@ -18,6 +18,7 @@ import { nameMatchesRoster } from '@/lib/person-name'
 import { kpiDays, fullNamesByFirst, budgetWord, hrs, missingWord } from '@/lib/one-page-kpi-rules'
 import { getDrrKpi } from '@/lib/drr-kpi'
 import { getStaffing } from '@/lib/staffing-derived'
+import { buildingHome } from '@/lib/segments'
 import { nameMatches } from '@/lib/person-name'
 import { kpiMinutesFor, drrTeam, srcSummary, type KpiSrc } from '@/lib/drr-kpi-rules'
 
@@ -62,22 +63,29 @@ export async function GET(req: NextRequest) {
     const [r, props, res] = await Promise.all([
       pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at,started_at')
         .gte('scheduled_date', from).lte('scheduled_date', to).neq('status', 'deleted').order('id').range(a, b), 30),
-      db.from('breezeway_properties').select('home_id,reference_property_id').limit(3000),
+      db.from('breezeway_properties').select('home_id,reference_property_id,name').limit(3000),
       pageRows<any>((a, b) => db.from('guesty_reservations').select('listing_id,check_in').gte('check_in', from).lte('check_in', to + 'T23:59:59')
         .in('status', ['confirmed', 'checked_in', 'checked_out']).order('check_in').range(a, b), 10),
     ])
     const byHome: Record<string, string> = {}
-    for (const p of ((props.data || []) as any[])) byHome[String(p.home_id)] = str(p.reference_property_id)
+    const homeName: Record<string, string> = {}
+    for (const p of ((props.data || []) as any[])) { byHome[String(p.home_id)] = str(p.reference_property_id); homeName[String(p.home_id)] = str(p.name) }
     const tasks: DashTask[] = []
+    const bzIdsByFirst: Record<string, Set<string>> = {}
     for (const t of (r.rows as any[])) {
       const lid = str(t.reference_property_id) || byHome[String(t.home_id)] || ''
-      if (!mine.has(lid)) continue
-      const kind = taskTabOf(str(t.name), t.type_department)
+      // Building homes (17 West / Eden common areas, pool, trash, weekly walk: no Guesty listing) count in their building's
+      // market (Dana 12-21), never as a departure clean and never in the KPI budget.
+      const bh = mine.has(lid) ? null : buildingHome(homeName[String(t.home_id)])
+      if (!mine.has(lid) && !(bh && (!scope || scope.includes(bh.market)))) continue
+      const kind0 = taskTabOf(str(t.name), t.type_department)
+      const kind = bh && kind0 === 'departures' ? 'other' : kind0
       const asg = Array.isArray(t.assignees) ? t.assignees.map((a: any) => str(a?.name)).filter(Boolean) : []
+      if (Array.isArray(t.assignees)) for (const a of t.assignees) { const id = str(a?.id ?? a?.assignee_id), f = str(a?.name).trim().split(/\s+/)[0]; if (id && f) { (bzIdsByFirst[f] ||= new Set()).add(id) } }
       const done = isDoneStatus(t.status, t.finished_at)
-      tasks.push({ kind, name: str(t.name).slice(0, 120), date: str(t.scheduled_date).slice(0, 10), listingId: lid, done,
+      tasks.push({ kind, name: str(t.name).slice(0, 120), date: str(t.scheduled_date).slice(0, 10), listingId: bh ? null : lid, done,
         started: !done && (str(t.status).toLowerCase() === 'in_progress' || !!t.started_at),
-        startedAt: kpiOk ? t.started_at || null : null, finishedAt: t.finished_at || null, kpiMin: kind === 'departures' ? kpiOf(lid) : null,
+        startedAt: kpiOk ? t.started_at || null : null, finishedAt: t.finished_at || null, kpiMin: kind === 'departures' && !bh ? kpiOf(lid) : null,
         assignees: asg.length ? asg : (str(t.assignee_name) ? [str(t.assignee_name)] : []) })
     }
     // Same-day arrivals: unit + day → the listing's default check-in (4 PM when unset).
@@ -101,6 +109,7 @@ export async function GET(req: NextRequest) {
     // a minute and a half. clockedAt stamps it.
     let clockedAt: string | null = null
     let clockedMissing: string[] = []
+    let unmatchedNamesOut: string[] = []
     let notKpi = 0
     // Staffing starts now, alongside the punches, and waits at most 5 s (it was 15 s, after the punches): a person is
     // looking at this page. Without it every DRR person counts and the card says so.
@@ -108,7 +117,7 @@ export async function GET(req: NextRequest) {
     const staffingP: Promise<Awaited<ReturnType<typeof getStaffing>> | null> = kpiOk
       ? Promise.race([getStaffing(), new Promise<null>(r => setTimeout(() => r(null), 5_000))]).catch(() => null) : Promise.resolve(null)
     if (kpiOk) {
-      let cards: { name: string; hours: number | null }[] | null = null
+      let cards: { name: string; hours: number | null; userIds?: string[] }[] | null = null
       // fast: one try per week, and skip Homebase for 30 s after a 429 (columns blank, not a 30 s wait). Capped at 8 s.
       // Hotfix 12-21 (Jon: "I picked seven days and nothing is populating"): weeks come from the shared week cache and a
       // range Homebase only partly returned is SHOWN with its missing dates named, never blanked. Waits at most 7 s; weeks
@@ -143,20 +152,36 @@ export async function GET(req: NextRequest) {
       out.team = out.team.filter(r => onKpi(r.name))
       notKpi = before - out.team.length
       const roster = cards ? Array.from(new Set(cards.map(c => c.name))) : []
+      // MATCH BY ID FIRST (Dana 12-21: Mirian, Paola, Leana, Maria S. had no hours). Breezeway person id -> person_xref ->
+      // Homebase id, compared with the ids on each timecard. The name match stays as the fallback for people not linked yet.
+      const hbIdsByFirst: Record<string, Set<string>> = {}
+      if (cards) {
+        const bzAll = Array.from(new Set(out.team.flatMap(r => Array.from(bzIdsByFirst[r.name] || []))))
+        if (bzAll.length) {
+          const { data: xr } = await db.from('person_xref').select('breezeway_id,homebase_id').in('breezeway_id', bzAll).not('homebase_id', 'is', null)
+          const hbOf = new Map<string, string>(); for (const x of (xr || []) as any[]) hbOf.set(str(x.breezeway_id), str(x.homebase_id))
+          for (const row of out.team) for (const b of Array.from(bzIdsByFirst[row.name] || [])) { const h = hbOf.get(b); if (h) (hbIdsByFirst[row.name] ||= new Set()).add(h) }
+        }
+      }
       let cSum = 0, cleaners = 0, unmatched = 0
+      const unmatchedNames: string[] = []
       for (const row of out.team) {
         const bm = budget.get(row.name) ?? 0
         let clocked: number | null = null
         if (cards) {
-          const hit = new Set<string>()
+          const ids = hbIdsByFirst[row.name]
+          const byId = ids && ids.size ? cards.filter(c => (c.userIds || []).some((u: string) => ids.has(u))) : []
+          const hit = new Set<string>(byId.map(c => c.name))
           for (const full of fulls[row.name] || []) { const m = nameMatchesRoster(full, roster); if (m) hit.add(m) }
           clocked = hit.size ? Math.round(60 * cards.filter(c => hit.has(c.name)).reduce((a, c) => a + (c.hours || 0), 0)) : null
+          if (bm && clocked == null) unmatchedNames.push((fulls[row.name] || [row.name])[0].split(/\s+/).map((w, i) => i ? w.charAt(0) + '.' : w).join(' '))
         }
         row.budgetH = bm ? Math.round(bm / 6) / 10 : null
         row.clockedH = clocked == null ? null : Math.round(clocked / 6) / 10
         row.gap = bm ? budgetWord(clocked, bm) : null
         if (bm) { if (clocked != null) { cSum += clocked; cleaners++ } else if (cards) unmatched++ }
       }
+      unmatchedNamesOut = unmatchedNames
       // Cleaners only: people with departure cleans assigned. Inspectors and maintenance are on their own rows, not in the sum.
       const live = to >= today ? ' so far' : ''
       const w = cards ? budgetWord(cSum, budgetAll) : null
@@ -175,7 +200,7 @@ export async function GET(req: NextRequest) {
     const staffing = await staffingP
     const counts = staffing ? (name: string, shared: boolean) => { if (shared) return false; const s = staffing.rows.find(x => x.name === name || nameMatches(x.name, name)); return s ? s.kpiApplies : true } : undefined
     const drrOut = kpiOk && drr.housekeepers && !noDrr ? (() => { const t = drrTeam(drr.housekeepers, scope, counts); return t.people.length ? { from: drr.from, to: drr.to, syncedAt: drr.syncedAt, staffing: !!staffing, ...t } : null })() : null
-    return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, clockedAt, clockedMissing, notKpi, staffingKnown: kpiOk ? !!(await staffingP) : null, ...out, kpiSource: srcSummary(kpiSrcs), drr: drrOut, truncated: !!(r.truncated || res.truncated) })
+    return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, clockedAt, clockedMissing, unmatched: kpiOk ? unmatchedNamesOut : [], notKpi, staffingKnown: kpiOk ? !!(await staffingP) : null, ...out, kpiSource: srcSummary(kpiSrcs), drr: drrOut, truncated: !!(r.truncated || res.truncated) })
   } catch (e: any) {
     console.error('one-page dash', e)
     return NextResponse.json({ ok: false, error: 'Could not load the dashboard.' }, { status: 500 })
