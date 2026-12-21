@@ -12,7 +12,7 @@ import { dedupeRecipients } from './mail-recipients'
 import { sendGmail } from './gmail-send'
 import { fileBytes } from './owner-onboard-files'
 import type { OORecord, OOItem, OOHome } from './owner-onboard'
-import { feeLabel, liveLabel, entityPayouts, entityOfHome, unitsOf, unitName, unitWord } from './owner-onboard'
+import { feeLabel, DEFAULT_FEE, liveLabel, entityPayouts, entityOfHome, unitsOf, unitName, unitWord } from './owner-onboard'
 import { stayEmail, escHtml } from './email-layout'
 import { homeWhere, unitPhrase } from './owner-onboard-where'
 import { saveRecord, listRecords, readRecord } from './owner-onboard-server'
@@ -84,7 +84,7 @@ export function keyRows(r: OORecord): [string, string][] {
     ['Owner LLC', d.llc || (ents.length ? ents.join(', ') : 'None entered (owner is a person)')],
     ['Owner email', r.custom.ownerEmail || MISSING],
     ['Owner phone', r.custom.ownerPhone || MISSING],
-    ...(r.owners || []).map((o, i) => ['Owner ' + (i + 2), [o.name || 'name Missing', o.email || 'email Missing', o.phone || 'phone Missing'].filter(Boolean).join(' · ')] as [string, string]),
+    ...otherOwners(r).map((o, i) => ['Owner ' + (i + 2), [o.name || 'name Missing', o.email || 'email Missing', o.phone || 'phone Missing'].filter(Boolean).join(' · ')] as [string, string]),
     ['Property', r.attach.property || MISSING],
     ['Address', r.home?.address || d.address || MISSING],
     ['Number of units', w.n ? String(w.n) : MISSING],
@@ -92,8 +92,32 @@ export function keyRows(r: OORecord): [string, string][] {
     ['Management fee', feeLabel(d.fee) || MISSING],
     ['Live date', d.liveDate ? liveLabel(d.liveDate, new Date(0)) : d.liveTbd ? 'Not known yet' : MISSING],
     ['Management agreement', r.agreement ? 'Attached: ' + r.agreement.name : MISSING + ' (not uploaded yet)'],
-    ['Special terms', d.terms ? cleanText(d.terms) || 'None entered' : 'None entered'],
+    ['Special terms', specialTerms(d)],
   ]
+}
+const norm = (v: any) => String(v || '').trim().toLowerCase()
+const digits = (v: any) => String(v || '').replace(/\D/g, '').slice(-10)
+/** Second and later owners: never a repeat of Owner 1 (same name, email or phone) or of each other, never an empty row
+ *  (Cole 12-21: Gale 2008's email showed Owner 1 again as "Owner 2"). */
+export function otherOwners(r: Pick<OORecord, 'custom' | 'owners'>): { name?: string; email?: string; phone?: string }[] {
+  const seen = { n: new Set([norm(r.custom?.ownerName)]), e: new Set([norm(r.custom?.ownerEmail)]), p: new Set([digits(r.custom?.ownerPhone)]) }
+  const out: { name?: string; email?: string; phone?: string }[] = []
+  for (const o of (r.owners || []) as any[]) {
+    const n = norm(o?.name), e = norm(o?.email), p = digits(o?.phone)
+    if (!n && !e && !p) continue
+    if ((n && seen.n.has(n)) || (e && seen.e.has(e)) || (p && p.length >= 7 && seen.p.has(p))) continue
+    if (n) seen.n.add(n); if (e) seen.e.add(e); if (p) seen.p.add(p)
+    out.push(o)
+  }
+  return out
+}
+/** The agreement's special terms. A fee other than the standard one needs its exhibit condition: when none was entered,
+ *  say so, so the reader knows why the fee differs (Cole 12-21: 12% fee, "None entered"). */
+export function specialTerms(d: { fee?: number | null; terms?: string | null }): string {
+  const t = d.terms ? String(cleanText(d.terms) || '').trim() : ''
+  if (t) return t
+  if (typeof d.fee === 'number' && d.fee !== DEFAULT_FEE) return MISSING + `: fee is ${feeLabel(d.fee)}, not ${feeLabel(DEFAULT_FEE)}; add the exhibit condition`
+  return 'None entered'
 }
 /** The signed agreement as an email attachment, when there is one and it can be read. */
 async function agreementFile(r: OORecord): Promise<MailAttachment[]> {
