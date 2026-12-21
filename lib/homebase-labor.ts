@@ -121,7 +121,14 @@ const weekTtl = (weekEnd: string) => {
   return weekEnd < today ? 15 * 60 * 1000 : 4 * 60 * 1000
 }
 
-export async function getTimecardsAudited(startDate: string, endDate: string): Promise<TimecardAudit> {
+// 429 COOL-DOWN (2026-12-21: Jon's desk Dashboard sat on "Loading…" at 7 AM while the ops-brief cron and the page both
+// hit Homebase's rate limit; every week retried 3x with backoff, so one page load waited ~30 s). After a 429 anyone
+// asking with { fast: true } (pages a person is waiting on) skips Homebase for 30 s and gets the honest "incomplete"
+// answer at once; crons keep the patient retries.
+let hbCoolUntil = 0
+const is429 = (msg: string) => /\b429\b/.test(msg)
+
+export async function getTimecardsAudited(startDate: string, endDate: string, opts: { fast?: boolean } = {}): Promise<TimecardAudit> {
   // EVERY LOCATION. The roster got this fix in August (Jon: "Aljenador is someone I don't see")
   // and the punches never did — on a multi-location account every timecard at locations 2..n was
   // invisible, with `complete: true`. Same rule here now: one paged pull per location, merged.
@@ -143,13 +150,15 @@ export async function getTimecardsAudited(startDate: string, endDate: string): P
     if (hit && Date.now() - hit.at < weekTtl(b)) { pages.push(hit.page); continue }
     let got: Json[] | null = null
     let lastErr = ''
-    for (let attempt = 0; attempt < 3 && got == null; attempt++) {
+    if (opts.fast && Date.now() < hbCoolUntil) { failedWeeks.push(`${a}..${b}`); pages.push([]); continue }
+    for (let attempt = 0; attempt < (opts.fast ? 1 : 3) && got == null; attempt++) {
       try {
         const merged: Json[] = []
         for (const loc of locs) merged.push(...await hbAllPages(`/locations/${loc}/timecards?start_date=${a}&end_date=${b}`))
         got = merged
       } catch (e: any) {
         lastErr = String(e?.message || e)
+        if (is429(lastErr)) hbCoolUntil = Date.now() + 30_000
         // A config error will not heal itself — do not burn 11s of backoff proving it.
         if (/key not configured/.test(lastErr)) break
         // Back off harder each attempt — 429 means "slow down", so we do. Never after the last try.
@@ -159,7 +168,7 @@ export async function getTimecardsAudited(startDate: string, endDate: string): P
     if (got == null && lastErr) console.error('[homebase] week ' + a + '..' + b + ' failed: ' + lastErr)
     if (got == null) { failedWeeks.push(`${a}..${b}`); pages.push([]) }
     else { pages.push(got); weekCache.set(ck, { at: Date.now(), page: got }) }
-    await sleep(150)   // breathe between weeks; sequential + spaced is what keeps 429s away
+    await sleep(opts.fast ? 50 : 150)   // breathe between weeks; sequential + spaced is what keeps 429s away
   }
   const cards = mergeTimecards(pages)
   return { cards, weeks: spans.length, failedWeeks, complete: failedWeeks.length === 0 }

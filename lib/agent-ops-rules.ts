@@ -1390,3 +1390,18 @@ export function grBathPlan(spaces: GrSpace[], want: { full: number; half: number
 }
 /** True when the listing's bedrooms (roomNumber order) hold exactly the wanted beds. */
 export function grMatches(spaces: GrSpace[], want: GrBeds[]): boolean { return grPlan(spaces, want).length === 0 }
+
+/** CONTACT DETAILS AND AMOUNTS IN A BOT POST (Tess audit 12-21). The code scrubber in spContentRefusal masks door codes
+ *  only: phones, emails and dollar figures passed it (rows 376-378 posted "$134.81"-style lines on Jon's own yes).
+ *  Phones and emails are refused on every post. Amounts are refused under the standing yes (no person read the text);
+ *  a row Jon approved himself may carry them, since he saw the figures. */
+const SP_PHONE_RE = /(?<![\w.\/-])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?![\w-])/  // not inside ids like EXP-1234567890-1AB
+const SP_EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/
+const SP_MONEY_RE = /(?:US)?\$\s?\d|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars|usd|bucks)\b|\bUSD\s?\d/i
+export function spDetailsRefusal(text: string, viaStanding: boolean): string | null {
+  const t = String(text || '')
+  if (SP_PHONE_RE.test(t)) return 'the text contains a phone number; take it out and queue again'
+  if (SP_EMAIL_RE.test(t)) return 'the text contains an email address; take it out and queue again'
+  if (viaStanding && SP_MONEY_RE.test(t)) return 'the text contains a dollar amount; under the standing yes amounts need Jon\'s own yes on the row'
+  return null
+}

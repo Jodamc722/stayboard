@@ -28,7 +28,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, GL_BLOCKED_BODY, glRulesPrint, glPriceRefusal, glPriceBody, glPricesPrint, glPriceExtras, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, prCaptionPlan, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, GL_BLOCKED_BODY, glRulesPrint, glPriceRefusal, glPriceBody, glPricesPrint, glPriceExtras, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, prCaptionPlan, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint, spDetailsRefusal } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -39,9 +39,12 @@ import { markGuestySkeleton } from '@/lib/owner-onboard'
 type Outcome = { status: 'done' | 'failed' | 'unknown' | 'refused'; result: Record<string, any> }
 
 /** Content + private-term checks for any text the bot posts or edits under a standing yes (Vic 12-14). */
-async function spContentRefusal(text: string): Promise<Outcome | null> {
-  // 1. CONTENT: the shared scrubber (phones, emails, money, addresses) and the code mask must leave it unchanged.
-  if (!replyTextOk(text, noCodes(cleanText(text) || ''))) return { status: 'refused', result: { error: 'the text contains something the redactors mask (a code, phone, email, address or amount); rewrite it and queue again' } }
+async function spContentRefusal(text: string, viaStanding: boolean): Promise<Outcome | null> {
+  // 1. CODES: the stored-text scrubber and the code mask must leave it unchanged (they mask door codes only).
+  if (!replyTextOk(text, noCodes(cleanText(text) || ''))) return { status: 'refused', result: { error: 'the text contains something the code mask hides (a door code or code-like number); rewrite it and queue again' } }
+  // 1b. CONTACT DETAILS AND AMOUNTS (Tess 12-21): phones and emails always; dollar amounts under the standing yes.
+  const det = spDetailsRefusal(text, viaStanding)
+  if (det) return { status: 'refused', result: { error: det } }
   // 2. PRIVATE NAMES AND TERMS (settings only; refused while the terms are not set).
   const hide = await getSetting<any>('brief_hide_people', null).then(v => (Array.isArray(v?.names) ? v.names : [])).catch(() => null)
   const extra = await getSetting<any>('training_private_terms', null).then(v => (Array.isArray(v?.terms) ? v.terms : [])).catch(() => null)
@@ -321,7 +324,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
   if (a.op === 'slack_update' || a.op === 'slack_delete') {
     // ONE CURRENT VERSION (Jon 12-14). Only a message the Eve bot itself posted; never a person's, never Jon's account.
     const { slackGet, slackApi, readMessage, updateMessage, deleteMessage } = await import('@/lib/slack')
-    if (a.op === 'slack_update') { const bad = await spContentRefusal(a.text); if (bad) return bad }
+    if (a.op === 'slack_update') { const bad = await spContentRefusal(a.text, viaStanding); if (bad) return bad }
     const info = await slackGet('conversations.info', { channel: a.channel })
     if (!info?.ok) return { status: 'failed', result: { error: String(info?.error || 'conversations.info failed') } }
     const ch = info.channel || {}
@@ -348,7 +351,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
   if (a.op === 'slack_post') {
     // From the Eve bot, never Jon's account (quiet plan, Jon 12-14). A standing yes means no person sees the row first,
     // so every check runs here (Vic 12-14): content, private terms, where, volume, quiet hours.
-    const bad = await spContentRefusal(a.text)
+    const bad = await spContentRefusal(a.text, viaStanding)
     if (bad) return bad
     // 2b. DONE-CHECK (Jon 12-15: "audit every message slack before it goes out, to make sure the work was not completed").
     // Every post names the work it asks about (refs, [] for none); each is read live now, done items come out, and
