@@ -142,7 +142,7 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
         </aside>
       </div>
       {/* 4. Routines this week (full width) */}
-      <div className="order-3"><RoutinesWeek api={api} date={date} idOf={idOf} onStaged={onStaged} /></div>
+      <div className="order-3"><RoutinesWeek api={api} date={date} onStaged={onStaged} /></div>
     </div>
   )
 }
@@ -299,7 +299,8 @@ function NewUnits({ api, onStaged }: { api: string; onStaged: () => void }) {
 // sand; tapping another day moves it; "Lock week plan" STAGES every accepted one through /api/ops-v3/add (task guard per
 // unit) and Push sends them. Booked ones show as "Locked · in Breezeway". Nothing here writes to Breezeway.
 const upkeepKeys = (api: string) => (api === 'All' ? ['all'] : api === 'North' ? ['Broward', 'North'] : api === 'PalmBeach' ? ['North'] : [api])
-export function RoutinesWeek({ api, date, idOf, onStaged }: { api: string; date: string; idOf: (n: string) => number | 'many' | null; onStaged: () => void }) {
+// Staged UNASSIGNED: Jon's 12-17 rule is no assigning from Upkeep (Vic 12-21). The plan's person shows only as a hint.
+export function RoutinesWeek({ api, date, onStaged }: { api: string; date: string; onStaged: () => void }) {
   const [rows, setRows] = useState<RoutineIn[] | null | false>(null)
   const [pick, setPick] = useState<Record<string, string>>({})
   const [acc, setAcc] = useState<Set<string>>(new Set())
@@ -324,9 +325,8 @@ export function RoutinesWeek({ api, date, idOf, onStaged }: { api: string; date:
     setBusy(true)
     for (const r of toLock) {
       const d = dayOf(r); if (!d) continue
-      const id = r.person ? idOf(r.person) : null
       setLocked(m => ({ ...m, [r.key]: { state: 'busy' } }))
-      const res = await stageCreate({ name: r.label, department: routineDept(r.dept), priority: r.daysLate ? 'high' : 'normal', date: d, listingIds: [r.listingId], ...(typeof id === 'number' ? { assigneeId: id, assignee: r.person } : {}), note: 'Week plan · due ' + r.dueOn })
+      const res = await stageCreate({ name: r.label, department: routineDept(r.dept), priority: r.daysLate ? 'high' : 'normal', date: d, listingIds: [r.listingId], note: 'Week plan · due ' + r.dueOn })
       setLocked(m => ({ ...m, [r.key]: res }))
     }
     setBusy(false); onStaged()
@@ -353,10 +353,10 @@ export function RoutinesWeek({ api, date, idOf, onStaged }: { api: string; date:
                 const here = r.booked ? r.booked === day : d === day
                 const past = day < today
                 if (!here) return <td key={day} className="py-2">{!r.booked && !past && lk?.state !== 'staged' ? <button aria-label={`Move to ${wd(day)}`} onClick={() => setPick(p => ({ ...p, [r.key]: day }))} className="h-7 w-full rounded-md hover:bg-[#FBF7F4]" /> : null}</td>
-                const who = r.person ? first(r.person) : 'Unassigned'
+                const who = r.booked && r.person ? first(r.person) : 'Unassigned'
                 const style: React.CSSProperties = r.booked || lk?.state === 'staged' ? { background: NAVY, color: '#FFFFFF', border: `1.5px solid ${NAVY}` } : isAcc ? { background: SAND, color: NAVY, border: `1.5px solid ${SAND}` } : { color: NAVY, border: `1.5px dashed ${SLATE}`, background: '#FFFFFF' }
                 return <td key={day} className="py-2"><button disabled={!!r.booked || lk?.state === 'staged'} onClick={() => setAcc(a => { const n = new Set(a); if (n.has(r.key)) n.delete(r.key); else n.add(r.key); return n })} aria-pressed={isAcc}
-                  title={r.booked ? 'Locked · in Breezeway' : lk?.state === 'staged' ? 'Staged · Push to send' : isAcc ? 'Accepted · tap to undo' : 'Suggested · tap to accept'}
+                  title={(r.booked ? 'Locked · in Breezeway' : lk?.state === 'staged' ? 'Staged · Push to send' : isAcc ? 'Accepted · tap to undo' : 'Suggested · tap to accept') + (!r.booked && r.person ? ' · Upkeep plan names ' + first(r.person) : '')}
                   className="h-7 max-w-full truncate rounded-md px-2 text-[12.5px] font-semibold" style={style}>{who}</button></td>
               })}
             </tr>

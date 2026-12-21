@@ -98,7 +98,7 @@ export function OpsV3() {
       </div>
 
       {tab === 'today' && <OpsDeskToday day={day} api={sc.api} desks={sc.desk} date={date} onStaged={onStaged} />}
-      {tab === 'week' && <div className="flex flex-col gap-4"><WeekRoutines day={day} api={sc.api} date={date} onStaged={onStaged} /><h2 className="text-[14px] font-semibold" style={{ color: SLATE }}>This week by cleaner</h2>{perDesk(d => <OnePageSchedule key={d} market={d} />)}</div>}
+      {tab === 'week' && <div className="flex flex-col gap-4"><RoutinesWeek api={sc.api} date={date} onStaged={onStaged} /><h2 className="text-[14px] font-semibold" style={{ color: SLATE }}>This week by cleaner</h2>{perDesk(d => <OnePageSchedule key={d} market={d} />)}</div>}
       {tab === 'maintenance' && <div className="flex flex-col gap-4"><Maintenance day={day} api={sc.api} desks={sc.desk} date={date} onStaged={onStaged} />{perDesk(d => <DeskUpkeep key={d} market={d} />)}</div>}
       {tab === 'kpis' && <Dashboard key={sc.api} api={sc.api} onTab={t => setTab(t === 'today' ? 'today' : t === 'team' ? 'team' : t === 'inspections' ? 'inspections' : t === 'newprops' ? 'newprops' : 'schedule')} />}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
@@ -171,10 +171,6 @@ function InspectionsDay({ api, markets, date, onStaged }: { api: string; markets
   )
 }
 
-function WeekRoutines({ day, api, date, onStaged }: { day: ReturnType<typeof useDay>; api: string; date: string; onStaged: () => void }) {
-  const { idOf } = useStage(day.roster, day.tasks, onStaged)
-  return <RoutinesWeek api={api} date={date} idOf={idOf} onStaged={onStaged} />
-}
 
 // ---------------------------------------------------------------- MAINTENANCE (round 2: its own tab, out of Today)
 function Maintenance({ day, api, desks, date, onStaged }: { day: ReturnType<typeof useDay>; api: string; desks: string[]; date: string; onStaged: () => void }) {
