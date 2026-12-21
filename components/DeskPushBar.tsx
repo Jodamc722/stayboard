@@ -8,7 +8,7 @@ import { UploadCloud, RefreshCw } from 'lucide-react'
 const NAVY = '#0A175F', SAND = '#F3EADB', RED = '#B42318'
 type Failed = { taskId: string; name: string; reason: string }
 
-export function DeskPushBar({ market, pending: given, lastPush: givenLast, onPushed, refresh = 0 }: { market: string; pending?: number; lastPush?: string; onPushed: (text: string) => void; refresh?: number }) {
+export function DeskPushBar({ market, pending: given, lastPush: givenLast, onPushed, refresh = 0, floatWhenPending = false }: { market: string; pending?: number; lastPush?: string; onPushed: (text: string) => void; refresh?: number; floatWhenPending?: boolean }) {
   const [busy, setBusy] = useState(false)
   // Without counts from the caller (the Scheduler's Day view, the calendar), the bar reads its own.
   const [own, setOwn] = useState<{ pending: number; lastPush?: string } | null>(null)
@@ -29,7 +29,7 @@ export function DeskPushBar({ market, pending: given, lastPush: givenLast, onPus
     } catch { onPushed('Push failed. Nothing was lost: the changes are still staged.') } finally { setBusy(false) }
   }
   return (
-    <section className="rounded-xl border px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1" style={{ borderColor: pending ? NAVY : '#E6E1D8', background: pending ? SAND : '#FFFFFF' }} aria-label="Push">
+    <section className={(floatWhenPending && pending ? 'fixed inset-x-3 bottom-3 z-30 shadow-lg sm:static sm:shadow-none ' : '') + "rounded-xl border px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1"} style={{ borderColor: pending ? NAVY : '#E6E1D8', background: pending ? SAND : '#FFFFFF' }} aria-label="Push">
       <span className="text-[13px] font-semibold" style={{ color: NAVY }}>{pending ? `${pending} change${pending === 1 ? '' : 's'} not pushed` : 'Everything is in Breezeway'}</span>
       {lastPush ? <span className="text-[12px] text-slate-600">{lastPush}</span> : null}
       {pending ? <button onClick={push} disabled={busy} className="ml-auto inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-semibold text-white disabled:opacity-50" style={{ background: NAVY }}>
