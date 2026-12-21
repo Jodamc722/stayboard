@@ -139,6 +139,12 @@ export const FEATURES: Feature[] = [
   // BRIEFS (Jon, 2026-11-25): the morning plans page. Its own key so sending can be limited; its level
   // follows Open & Close until a role sets it (LEVEL_FALLBACK): view reads, edit changes and sends.
   { key: 'briefs',        label: 'Briefs',            path: '/briefs', group: 'Operations' },
+  // WEEKLY MEETING (Jon, 2026-12-21: "a team report I can create every Monday for our weekly meeting… review last
+  // week's KPIs, bills, pending items"). Last week's numbers from the boards that own them, who has a lot of hours
+  // against very few tasks, the bills, what is pending, the topics and the action items. A new key on purpose, with
+  // no fallback: it names owners in onboarding and lists vendor bills, so out of the box it is the Admin role's
+  // ('*') and the owner's. View reads; edit changes bills, topics and action items.
+  { key: 'weekly',        label: 'Weekly meeting',    path: '/weekly', group: 'Operations' },
   // THE BOARD (Jon, 2026-11-06 as "Leadership"; renamed and rebuilt 2026-11-25): tasks, projects, vendors,
   // future projects and the offline listings Lighthouse adds. The key stays 'leadership' so every role
   // keeps the level it had; only the name and the address changed (/leadership redirects).
