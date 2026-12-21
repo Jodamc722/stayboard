@@ -124,8 +124,8 @@ export function guestNameSet(names: (string | null | undefined)[]): Set<string> 
 const namesIn = (text: string, names: Set<string>) => String(text || '').toLowerCase().split(/[^a-z\u00c0-\u024f'-]+/).some(w => w && names.has(w))
 /** The notes are the agent's, never Jon's (Jon 12-21 22:41Z: "Please mention your name as this is your recommendation"). */
 export function insightCredit(by?: string | null): string {
-  const n = String(by || '').trim().replace(/[^A-Za-z -]/g, '').slice(0, 30)
-  const name = n ? n.charAt(0).toUpperCase() + n.slice(1) : 'Ray'
+  // Agent names only (Vic 12-21): a person's name in `by` must never print as the author.
+  const name = ({ ray: 'Ray', eve: 'Eve' } as Record<string, string>)[String(by || '').trim().toLowerCase()] || 'Ray'
   return 'From ' + name + ", Stay Hospitality's AI revenue assistant"
 }
 export function pickInsights(v: unknown, today: string, names: Set<string> = new Set()): string[] {
