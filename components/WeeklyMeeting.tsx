@@ -15,10 +15,11 @@
 // The slides themselves: components/WeeklyDeck.tsx. Rules: lib/weekly-meeting-rules.ts. Data: app/api/weekly.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, ChevronLeft, Loader2, Plus, RefreshCw, Trash2, Check, Undo2, Presentation, Sparkles, Pencil, Settings2, X, ImagePlus } from 'lucide-react'
-import { WeeklyDeck, Stage, CustomBody, LangSwitch, buildSlides, useDeckLang, type DeckModel, type SlideDef } from '@/components/WeeklyDeck'
+import { WeeklyDeck, Stage, CustomBody, LangSwitch, buildSlides, useDeckLang, factsOf, type DeckModel, type SlideDef } from '@/components/WeeklyDeck'
 import { tr, type DeckLang } from '@/lib/weekly-meeting-words'
 import {
   meetingWeek, weekFrom, billView, hoursFlags, completionRows, parseBillLines, parseAmount, parseDue, mkId, dayWords, isYmd, mayEditSection, marketWords,
+  deskScope, missingAddons, withAddons,
   MARKET_KEYS, SLIDE_LAYOUTS, MAX_SLIDES_PER_SECTION,
   type MeetingDoc, type Meeting, type MeetingIndexRow, type Section, type CustomSlide, type Bill, type Action, type Topic, type Upcoming, type WeekTask,
 } from '@/lib/weekly-meeting-rules'
@@ -217,8 +218,18 @@ function MeetingEditor({ id, base, lists, back }: { id: string; base: Base; list
     u['kpi:all'] = `/api/kpi?${q}`; u['rev:all'] = `/api/reviews/kpi?part=head&${q}`
     for (const m of markets) { u['kpi:' + m] = `/api/kpi?${q}&market=${encodeURIComponent(m)}`; u['rev:' + m] = `/api/reviews/kpi?part=head&${q}&market=${encodeURIComponent(m)}` }
     u.labor = `/api/labor/report?${q}`; u.team = `/api/weekly/team?${q}`; u.day = '/api/command/day'; u.blocked = '/api/blocked-units?cached=1'
+    // The pre-built market slides read the Ops desk over the meeting's week (one set per market update).
+    for (const sec of meeting?.sections || []) {
+      if (sec.kind !== 'market') continue
+      const sc = deskScope(sec.markets)
+      u['ops:dash:' + sc] = `/api/one-page/dash?market=${sc}&preset=custom&${q}&noDrr=1`
+      u['ops:maint:' + sc] = `/api/one-page/maint?market=${sc}&preset=custom&${q}`
+      u['ops:props:' + sc] = `/api/one-page/newprops?market=${sc}`
+      for (const m of sec.markets.length ? sec.markets : ['all']) u['ops:upkeep:' + m] = `/api/upkeep?market=${encodeURIComponent(m)}`
+    }
+    if ((meeting?.sections || []).some(s => s.kind === 'staffing')) u.staffing = `/api/weekly/staffing?markets=${MARKET_KEYS.join(',')}`
     return u
-  }, [week, markets])
+  }, [week, markets, meeting])
   const blocks = useBlocks(urls, tick)
 
   const model: DeckModel | null = useMemo(() => {
@@ -232,6 +243,15 @@ function MeetingEditor({ id, base, lists, back }: { id: string; base: Base; list
       labor: blocks.labor?.d || null, laborErr: blocks.labor?.err || null, flags: hoursFlags(people),
       team: tasks ? completionRows(tasks, blocks.labor?.d ? people : null) : null, teamErr: blocks.team?.err || null,
       bills: billView(doc.bills, base.today), onboarding: base.pending?.onboarding || null, queue: base.pending?.queue || null, blocked: blocks.blocked?.d || null,
+      ops: Object.fromEntries(meeting.sections.filter(s => s.kind === 'market').map(sec => {
+        const sc = deskScope(sec.markets)
+        const ups = (sec.markets.length ? sec.markets : ['all']).map(m => blocks['ops:upkeep:' + m])
+        const b = (k: string) => blocks['ops:' + k + ':' + sc]
+        const err = [['dash', 'Housekeeping'], ['maint', 'Maintenance'], ['props', 'New properties']].filter(([k]) => b(k)?.err).map(([k, w]) => w + ': ' + b(k).err)
+          .concat(ups.filter(x => x?.err).map(x => 'Upkeep: ' + x.err))
+        return [sc, { dash: b('dash')?.d || null, maint: b('maint')?.d || null, props: b('props')?.d || null, upkeep: ups.every(x => x?.d) ? ups.map(x => x.d) : null, err }]
+      })),
+      staffing: blocks.staffing?.d || null, staffingErr: blocks.staffing?.err || null,
     }
   }, [meeting, week, doc, blocks, base])
   const slides = useMemo(() => (model ? buildSlides(model, lang) : []), [model, lang])
@@ -267,6 +287,14 @@ function MeetingEditor({ id, base, lists, back }: { id: string; base: Base; list
       {errs.map((e, k) => <p key={k} className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700">{e}</p>)}
       {failed.length ? <p className="text-[12px] text-amber-700">Some numbers could not be read, so their slides are blank: {failed.join(' · ')}</p> : null}
       {!canEdit ? <p className={sub}>You can read this meeting. Adding slides needs edit access on Weekly meeting.</p> : null}
+      {me.admin && canEdit && missingAddons(meeting).length ? (
+        <div className={card + ' p-3 flex flex-wrap items-center gap-2 border-brand-600/40'}>
+          <span className="text-[13px] text-ink mr-auto"><b>Pre-built sections this meeting does not have yet:</b> {missingAddons(meeting).map(a => a.title).join(', ')}. They go in right after the market updates.</span>
+          <button className={btnPrimary} onClick={() => saved.commit(m => withAddons(m, k => mkId('sec') + k))}><Plus size={13} /> Add them</button>
+        </div>
+      ) : null}
+      {canEdit && meeting.sections.some(s => mayEditSection(s, me)) ? <AskPanel model={model} lang={lang} me={me} sections={meeting.sections.filter(s => mayEditSection(s, me))}
+        onAdd={(sid, sl) => putSlide(sid, sl)} /> : null}
 
       <div ref={grid} />
       {meeting.sections.map((sec, si) => {
@@ -458,6 +486,82 @@ function AiForm({ lang, section, current, me, onBuilt, onClose }: { lang: DeckLa
         </div>
       </div>
     </div>
+  )
+}
+
+// ---- Ask AI: prompt the meeting like a chat (Jon, 2026-12-21: "I need the same abilities to prompt like this in there") --
+
+type AskTurn = { q: string; a: string; drafts: { section: string; slide: CustomSlide; added: boolean }[] }
+
+function AskPanel({ model, lang, me, sections, onAdd }: { model: DeckModel; lang: DeckLang; me: Me; sections: Section[]; onAdd: (sid: string, s: CustomSlide) => void }) {
+  const [q, setQ] = useState('')
+  const [turns, setTurns] = useState<AskTurn[]>([])
+  const [busy, setBusy] = useState(false), [err, setErr] = useState('')
+  const [write, setWrite] = useState<DeckLang>(lang)
+  const [w, setW] = useState(300)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => { const fit = () => { const x = box.current?.clientWidth || 0; if (x) setW(x < 560 ? x - 4 : Math.floor((x - 24) / 3)) }; fit(); window.addEventListener('resize', fit); return () => window.removeEventListener('resize', fit) }, [])
+  const ask = async () => {
+    const prompt = q.trim(); if (!prompt || busy) return
+    setBusy(true); setErr('')
+    try {
+      const r = await fetch('/api/weekly/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        prompt, lang: write, facts: factsOf(model), history: turns.slice(-4).map(t => ({ q: t.q, a: t.a })),
+        sections: sections.map(s => ({ id: s.id, title: s.title, kind: s.kind, lead: s.lead })),
+      }) })
+      const j = await r.json().catch(() => null)
+      if (!r.ok || !j?.ok) throw new Error((j && (j.message || j.error)) || 'The AI did not answer.')
+      const now = new Date().toISOString()
+      setTurns(ts => [...ts, { q: prompt, a: String(j.reply || ''), drafts: (j.slides || []).map((x: Any) => ({ section: x.section, added: false, slide: { ...x.slide, id: mkId('s'), addedBy: me.email, addedAt: now } as CustomSlide })) }])
+      setQ('')
+    } catch (e: any) { setErr(String(e?.message || e)) } finally { setBusy(false) }
+  }
+  const add = (ti: number, di: number) => {
+    const d = turns[ti]?.drafts[di]
+    if (!d || d.added) return
+    onAdd(d.section, d.slide)
+    setTurns(ts => ts.map((t, i) => i !== ti ? t : { ...t, drafts: t.drafts.map((x, k) => (k === di ? { ...x, added: true } : x)) }))
+  }
+  const move = (ti: number, di: number, sid: string) => setTurns(ts => ts.map((t, i) => i !== ti ? t : { ...t, drafts: t.drafts.map((d, k) => (k === di ? { ...d, section: sid } : d)) }))
+  const secTitle = (id: string) => sections.find(s => s.id === id)?.title || ''
+  return (
+    <section ref={box} className={card + ' p-3 space-y-3'}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Sparkles size={16} className="text-brand-600" />
+        <h2 className="text-[15px] font-semibold text-ink mr-auto">Ask AI</h2>
+        <span className={sub}>Answers and slides in</span><LangSwitch lang={write} pick={setWrite} />
+      </div>
+      {turns.map((t, ti) => (
+        <div key={ti} className="space-y-2">
+          <p className="text-[13px] text-ink"><span className="font-semibold">You:</span> {t.q}</p>
+          {t.a ? <p className="text-[13px] text-ink rounded-lg bg-app px-3 py-2">{t.a}</p> : null}
+          {t.drafts.length ? <div className="flex flex-wrap gap-3">{t.drafts.map((d, di) => {
+            const def: SlideDef = { key: 'ask' + ti + '-' + di, title: d.slide.title, section: sections.find(s => s.id === d.section), custom: d.slide, body: <CustomBody cs={d.slide} /> }
+            return (
+              <div key={di} style={{ width: w }} className="space-y-1">
+                <div className="rounded-lg overflow-hidden border border-line"><Stage slide={def} width={w - 2} lang={lang} model={model} /></div>
+                <div className="flex items-center gap-1.5">
+                  <select className={inp + ' !py-0.5 !text-[12px] min-w-0 flex-1'} value={d.section} disabled={d.added} onChange={e => move(ti, di, e.target.value)} aria-label="Section">
+                    {sections.map(s => <option key={s.id} value={s.id}>{s.title}</option>)}
+                  </select>
+                  {d.added ? <span className="text-[12px] text-emerald-700 font-semibold whitespace-nowrap"><Check size={12} className="inline" /> Added to {secTitle(d.section)}</span>
+                    : <button className={mini} onClick={() => add(ti, di)}><Plus size={11} /> Add</button>}
+                </div>
+              </div>
+            )
+          })}</div> : null}
+          {t.drafts.filter(d => !d.added).length > 1 ? <button className={btn} onClick={() => t.drafts.forEach((d, di) => { if (!d.added) add(ti, di) })}><Plus size={13} /> Add all {t.drafts.filter(d => !d.added).length}</button> : null}
+        </div>
+      ))}
+      <div className="flex items-end gap-2">
+        <textarea className={inp + ' flex-1 min-h-[64px]'} value={q} onChange={e => setQ(e.target.value)} disabled={busy}
+          onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ask() } }}
+          placeholder={'Ask like a chat. "Build me 3 slides on Miami: what went well, what didn\'t, and our focus this week." "Which housekeepers were under KPI?" "A slide on deep cleans that are late, by market."'} />
+        <button className={btnPrimary + ' self-stretch'} onClick={ask} disabled={busy || !q.trim()}>{busy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />} Ask</button>
+      </div>
+      {err ? <p className="text-[12.5px] text-red-700">{err}</p> : null}
+      <p className={sub}>It uses last week&apos;s numbers on this page and what you type, nothing else. Slides it drafts are only added when you press Add, and every word can be edited after.</p>
+    </section>
   )
 }
 
