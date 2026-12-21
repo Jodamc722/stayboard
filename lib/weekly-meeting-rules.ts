@@ -535,3 +535,31 @@ export function completionRows(tasks: WeekTask[], people?: HoursPerson[] | null)
   const mi = (m: string) => { const k = MARKET_KEYS.indexOf(m); return k < 0 ? 9 : k }
   return out.sort((a, b) => mi(a.market) - mi(b.market) || (a.pct ?? 101) - (b.pct ?? 101) || b.assigned - a.assigned || a.name.localeCompare(b.name))
 }
+
+/** Property photos for the deck's cover and market openers (Jon, 2026-12-21: "more Stay looks"): one hero photo for
+ *  each of a market's biggest buildings, our own homes, from the Guesty listing's cover picture. */
+export type DeckPhoto = { url: string; building: string }
+export type PhotoRowIn = { building: string; market: string; url: string }
+export function deckPhotos(rows: PhotoRowIn[], perMarket = 4): Record<string, DeckPhoto[]> {
+  const ok = (u: string) => /^https:\/\/[^\s"'<>]+$/.test(u)
+  const byMarket: Record<string, Map<string, { n: number; url: string }>> = {}
+  for (const r of rows) {
+    const b = String(r?.building || '').trim(), m = String(r?.market || '').trim(), u = String(r?.url || '').trim()
+    if (!b || !m || !ok(u) || /^\d+$/.test(b)) continue   // a building known only by its street number is not a name to show
+    const mm = (byMarket[m] = byMarket[m] || new Map())
+    const e = mm.get(b)
+    if (e) e.n++; else mm.set(b, { n: 1, url: u })
+  }
+  const out: Record<string, DeckPhoto[]> = {}
+  for (const m of Object.keys(byMarket)) {
+    out[m] = Array.from(byMarket[m].entries()).sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0])).slice(0, perMarket).map(([building, e]) => ({ building, url: e.url }))
+  }
+  out.all = Object.keys(out).flatMap(m => out[m].slice(0, 2))
+  return out
+}
+/** The same week always shows the same photo; the next week shows the next one. */
+export function photoOfWeek(list: DeckPhoto[] | null | undefined, from: string, salt = 0): DeckPhoto | null {
+  if (!list || !list.length) return null
+  const wk = Math.floor(Date.parse(String(from) + 'T12:00:00Z') / (7 * 86_400_000)) || 0
+  return list[Math.abs(wk + salt) % list.length]
+}

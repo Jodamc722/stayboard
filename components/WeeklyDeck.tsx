@@ -15,7 +15,7 @@ import { isValidElement, useCallback, useEffect, useMemo, useRef, useState, type
 import { ChevronLeft, ChevronRight, Maximize2, X } from 'lucide-react'
 import { kpiRows, fmtValue, fmtDelta, type KpiRow } from '@/lib/gm-kpis'
 import { ComposedSlide } from '@/components/report/ComposedSlide'
-import { isYmd, marketWords, deskScope, hkTiles, upkeepLines, MARKET_KEYS, type MeetingDoc, type Meeting, type MeetingWeek, type HoursFlag, type BillView, type CompletionRow, type CustomSlide, type Section } from '@/lib/weekly-meeting-rules'
+import { isYmd, addDays, photoOfWeek, type DeckPhoto, marketWords, deskScope, hkTiles, upkeepLines, MARKET_KEYS, type MeetingDoc, type Meeting, type MeetingWeek, type HoursFlag, type BillView, type CompletionRow, type CustomSlide, type Section } from '@/lib/weekly-meeting-rules'
 import { tr, kpiLabel, dayIn, flagWhy, asDeckLang, type DeckLang } from '@/lib/weekly-meeting-words'
 
 type Any = any
@@ -53,6 +53,8 @@ export type DeckModel = {
   ops: Record<string, { dash: Any | null; maint: Any | null; props: Any | null; upkeep: Any[] | null; err: string[] }>
   /** /api/weekly/staffing: who works in each market now, by role. */
   staffing: Any | null; staffingErr: string | null
+  /** /api/weekly/photos: our own homes, a few per market, for the cover and the market openers. */
+  photos?: Record<string, DeckPhoto[]> | null
 }
 
 export type SlideDef = {
@@ -160,33 +162,52 @@ function kpiTiles(lang: DeckLang, keys: string[], kpi: Any | null, rev: Any | nu
   ))
 }
 
+/** A full-bleed photo of one of our homes, with the building and market set small in the corner. */
+function Photo({ p, where, style, cap = 'bl' }: { p: DeckPhoto; where?: string; style?: Record<string, Any>; cap?: 'bl' | 'tr' | 'none' }) {
+  return (
+    <div className="relative overflow-hidden" style={{ backgroundImage: `url("${p.url}")`, backgroundSize: 'cover', backgroundPosition: 'center', backgroundColor: '#1a2470', ...style }}>
+      {cap === 'none' ? null : <p className="absolute" style={{ ...(cap === 'tr' ? { right: 28, top: 26 } : { left: 28, bottom: 22 }), fontSize: 15, fontWeight: 600, color: '#fff', background: 'rgba(10,23,95,0.72)', padding: '6px 12px', borderRadius: 999 }}>{p.building}{where ? ' · ' + where : ''}</p>}
+    </div>
+  )
+}
+
 export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
   const t = (en: string, vars?: Record<string, string | number>) => tr(lang, en, vars)
   const day = (ymd: string) => dayIn(lang, ymd)
   const out: SlideDef[] = []
   const secs = d.meeting.sections
 
-  // The cover: navy, the white Stay mark, the week, and the agenda (one line a section).
-  const agenda = secs.map(s => t(s.title) + (s.lead ? ' · ' + s.lead : ''))
+  // The cover (Jon, 2026-12-21: "more Stay looks"): one of our homes full-bleed under a navy wash, the white Stay
+  // mark, the meeting and the week. The agenda follows on its own slide.
+  const agenda = secs.map(s => ({ title: t(s.title), lead: s.lead || '' }))
+  const hero = photoOfWeek(d.photos?.all, d.week.from)
   out.push({ key: 'title', title: t('Weekly market meeting'), dark: true, bare: true, body: (
-    <div className="flex h-full" style={{ padding: '64px 72px' }}>
-      <div className="flex flex-col" style={{ width: '50%' }}>
+    <div className="relative h-full w-full">
+      {hero ? <Photo p={hero} cap="tr" style={{ position: 'absolute', inset: 0 }} /> : null}
+      <div className="absolute inset-0" style={{ background: hero ? 'linear-gradient(90deg, rgba(10,23,95,0.97) 0%, rgba(10,23,95,0.92) 42%, rgba(10,23,95,0.35) 75%, rgba(10,23,95,0.05) 100%)' : NAVY }} />
+      <div className="relative flex flex-col h-full" style={{ padding: '64px 72px', width: hero ? '60%' : '100%' }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={LOGO_WHITE} alt="Stay Hospitality" style={{ width: 220, height: 'auto' }} />
+        <img src={LOGO_WHITE} alt="Stay Hospitality" style={{ width: 230, height: 'auto' }} />
         <div style={{ marginTop: 'auto' }}>
-          <h1 style={{ fontFamily: DISPLAY, fontWeight: 400, fontSize: 60, lineHeight: 1.08, letterSpacing: '0.01em' }}>{t('Weekly market meeting')}</h1>
-          <div style={{ height: 3, width: 72, margin: '22px 0', background: SAND2 }} />
-          <p style={{ fontSize: 24, fontWeight: 500 }}>{t('Week of')} {day(d.week.from)} {t('to')} {day(d.week.to)}</p>
-          <p style={{ fontSize: 16, marginTop: 6, color: 'rgba(255,255,255,0.65)' }}>{t('against')} {day(d.week.prevFrom)} {t('to')} {day(d.week.prevTo)}</p>
+          <h1 style={{ fontFamily: DISPLAY, fontWeight: 400, fontSize: 68, lineHeight: 1.06, letterSpacing: '0.01em' }}>{t('Weekly market meeting')}</h1>
+          <div style={{ height: 3, width: 72, margin: '26px 0', background: SAND2 }} />
+          <p style={{ fontSize: 26, fontWeight: 500 }}>{t('Week of')} {day(d.week.from)} {t('to')} {day(d.week.to)}</p>
+          <p style={{ fontSize: 17, marginTop: 8, color: 'rgba(255,255,255,0.7)' }}>{t('against')} {day(d.week.prevFrom)} {t('to')} {day(d.week.prevTo)}</p>
         </div>
       </div>
-      <div className="flex flex-col justify-center" style={{ width: '50%', paddingLeft: 56, borderLeft: '1px solid rgba(255,255,255,0.18)' }}>
-        <p style={{ fontSize: 17, fontWeight: 600, marginBottom: 16, color: SAND2 }}>{t('Agenda')}</p>
-        <ol style={{ fontSize: agenda.length > 11 ? 18 : 21, lineHeight: 1.55 }}>
-          {agenda.slice(0, 14).map((a, k) => <li key={k} className="flex" style={{ gap: 14 }}><span className="tabular-nums" style={{ width: 28, flex: 'none', color: 'rgba(255,255,255,0.5)' }}>{String(k + 1).padStart(2, '0')}</span><span className="truncate">{a}</span></li>)}
-        </ol>
-        {agenda.length > 14 ? <p style={{ fontSize: 15, marginTop: 8, color: 'rgba(255,255,255,0.6)' }}>+{agenda.length - 14} {t('more')}</p> : null}
-      </div>
+    </div>
+  ) })
+  const half = Math.ceil(Math.min(agenda.length, 14) / 2)
+  out.push({ key: 'agenda', title: t('Agenda'), body: (
+    <div className="grid grid-cols-2" style={{ columnGap: 56 }}>
+      {[agenda.slice(0, half), agenda.slice(half, 14)].map((col, c) => (
+        <ol key={c}>{col.map((a, k) => (
+          <li key={k} className="flex items-baseline" style={{ gap: 18, padding: '11px 0', borderTop: '1px solid ' + LINE }}>
+            <span className="tabular-nums" style={{ fontFamily: DISPLAY, fontSize: 30, width: 44, flex: 'none', color: NAVY }}>{String(c * half + k + 1).padStart(2, '0')}</span>
+            <span style={{ fontSize: 22, color: INK }}>{a.title}{a.lead ? <span style={{ color: SLATE, fontSize: 18 }}> · {a.lead}</span> : null}</span>
+          </li>
+        ))}</ol>
+      ))}
     </div>
   ) })
 
@@ -199,19 +220,24 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
     // Each section opens on its own navy slide: the number, the name, who presents it.
     const where = sec.kind === 'market' && sec.markets.length ? sec.markets.map(marketWords).join(' + ') : ''
     // Mia 12-21: full navy openers only for the presenters' sections (GM and the markets); the rest carry the small section label.
+    // Each presenter's section opens on navy, with one of that market's homes beside it (Jon, 2026-12-21: "more Stay looks").
+    const opPic = sec.kind === 'market' && sec.markets.length ? photoOfWeek(d.photos?.[sec.markets[0]], d.week.from, opened) : sec.kind === 'gm' ? photoOfWeek(d.photos?.all, d.week.from, 1) : null
     if (sec.kind === 'gm' || sec.kind === 'market') out.push({ key: sec.id + ':open', title: t(sec.title), dark: true, bare: true, section: sec, body: (
-      <div className="flex flex-col h-full" style={{ padding: '56px 72px' }}>
-        <div className="flex items-center">
-          <p style={{ fontSize: 17, fontWeight: 600, color: SAND2, marginRight: 'auto' }}>{t('Weekly market meeting')} · {day(d.week.from)} {t('to')} {day(d.week.to)}</p>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={LOGO_WHITE} alt="Stay Hospitality" style={{ height: 34, width: 'auto' }} />
+      <div className="flex h-full">
+        <div className="flex flex-col h-full" style={{ padding: '56px 64px 56px 72px', width: opPic ? '52%' : '100%' }}>
+          <div className="flex items-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={LOGO_WHITE} alt="Stay Hospitality" style={{ height: 34, width: 'auto' }} />
+          </div>
+          <div style={{ marginTop: 'auto', marginBottom: 'auto' }}>
+            <p className="tabular-nums" style={{ fontFamily: DISPLAY, fontSize: 110, lineHeight: 1, color: 'rgba(255,255,255,0.22)' }}>{String(++opened).padStart(2, '0')}</p>
+            <h2 style={{ fontFamily: DISPLAY, fontWeight: 400, fontSize: 60, lineHeight: 1.08, marginTop: 8 }}>{t(sec.title)}</h2>
+            <div style={{ height: 3, width: 72, margin: '22px 0', background: SAND2 }} />
+            <p style={{ fontSize: 24 }}>{sec.lead ? t('Presented by {name}', { name: sec.lead }) : ''}{sec.lead && where ? ' · ' : ''}{where}</p>
+          </div>
+          <p style={{ fontSize: 15, fontWeight: 600, color: 'rgba(255,255,255,0.6)' }}>{t('Weekly market meeting')} · {day(d.week.from)} {t('to')} {day(d.week.to)}</p>
         </div>
-        <div style={{ marginTop: 'auto', marginBottom: 'auto' }}>
-          <p className="tabular-nums" style={{ fontFamily: DISPLAY, fontSize: 120, lineHeight: 1, color: 'rgba(255,255,255,0.22)' }}>{String(++opened).padStart(2, '0')}</p>
-          <h2 style={{ fontFamily: DISPLAY, fontWeight: 400, fontSize: 64, lineHeight: 1.08, marginTop: 8 }}>{t(sec.title)}</h2>
-          <div style={{ height: 3, width: 72, margin: '22px 0', background: SAND2 }} />
-          <p style={{ fontSize: 24 }}>{sec.lead ? t('Presented by {name}', { name: sec.lead }) : ''}{sec.lead && where ? ' · ' : ''}{where}</p>
-        </div>
+        {opPic ? <Photo p={opPic} where={sec.kind === 'market' ? marketWords(sec.markets[0]) : ''} style={{ width: '48%', height: '100%' }} /> : null}
       </div>
     ) })
 
@@ -647,6 +673,20 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
         <span style={{ color: SLATE }}>{x.section && x.title !== t(x.section.title) ? x.title + ': ' : ''}{t('nothing this week')}</span>
       </li>
     ))}</ul>
+  ) })
+  // The close: the Stay mark, thank you, and the next meeting (a week from this one, the Monday after the KPI week).
+  kept.push({ key: 'close', title: t('Thank you'), dark: true, bare: true, body: (
+    <div className="relative h-full w-full">
+      {hero ? <Photo p={photoOfWeek(d.photos?.all, d.week.from, 2) || hero} cap="none" style={{ position: 'absolute', inset: 0 }} /> : null}
+      <div className="absolute inset-0" style={{ background: hero ? 'rgba(10,23,95,0.84)' : NAVY }} />
+      <div className="relative flex flex-col items-center justify-center h-full text-center">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={LOGO_WHITE} alt="Stay Hospitality" style={{ width: 260, height: 'auto' }} />
+        <h2 style={{ fontFamily: DISPLAY, fontWeight: 400, fontSize: 64, marginTop: 48 }}>{t('Thank you')}</h2>
+        <div style={{ height: 3, width: 72, margin: '24px 0', background: SAND2 }} />
+        <p style={{ fontSize: 24 }}>{t('Next meeting')}: {t('Monday')} {day(addDays(d.week.to, 9))}</p>
+      </div>
+    </div>
   ) })
   return kept
 }

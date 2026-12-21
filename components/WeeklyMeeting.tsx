@@ -227,6 +227,7 @@ function MeetingEditor({ id, base, lists, back }: { id: string; base: Base; list
       u['ops:props:' + sc] = `/api/one-page/newprops?market=${sc}`
       for (const m of sec.markets.length ? sec.markets : ['all']) u['ops:upkeep:' + m] = `/api/upkeep?market=${encodeURIComponent(m)}`
     }
+    u.photos = '/api/weekly/photos'
     if ((meeting?.sections || []).some(s => s.kind === 'staffing')) u.staffing = `/api/weekly/staffing?markets=${MARKET_KEYS.join(',')}`
     return u
   }, [week, markets, meeting])
@@ -252,6 +253,7 @@ function MeetingEditor({ id, base, lists, back }: { id: string; base: Base; list
         return [sc, { dash: b('dash')?.d || null, maint: b('maint')?.d || null, props: b('props')?.d || null, upkeep: ups.every(x => x?.d) ? ups.map(x => x.d) : null, err }]
       })),
       staffing: blocks.staffing?.d || null, staffingErr: blocks.staffing?.err || null,
+      photos: blocks.photos?.d?.byMarket || null,
     }
   }, [meeting, week, doc, blocks, base])
   const slides = useMemo(() => (model ? buildSlides(model, lang) : []), [model, lang])
