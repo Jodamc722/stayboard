@@ -15,7 +15,7 @@ import { minsOf } from '@/lib/one-page-today-rules'
 import { dashRange, DASH_PRESET_KEYS, dashRoll, type DashPreset, type DashTask } from '@/lib/one-page-dash-rules'
 import { getTimecardsCached } from '@/lib/homebase-labor'
 import { nameMatchesRoster } from '@/lib/person-name'
-import { kpiDays, fullNamesByFirst, budgetWord, hrs } from '@/lib/one-page-kpi-rules'
+import { kpiDays, fullNamesByFirst, budgetWord, hrs, missingWord } from '@/lib/one-page-kpi-rules'
 import { getDrrKpi } from '@/lib/drr-kpi'
 import { getStaffing } from '@/lib/staffing-derived'
 import { nameMatches } from '@/lib/person-name'
@@ -100,6 +100,7 @@ export async function GET(req: NextRequest) {
     // 90 s per date range (getTimecardsCached), so the today/week columns reuse one pull and edited punches show within
     // a minute and a half. clockedAt stamps it.
     let clockedAt: string | null = null
+    let clockedMissing: string[] = []
     let notKpi = 0
     // Staffing starts now, alongside the punches, and waits at most 5 s (it was 15 s, after the punches): a person is
     // looking at this page. Without it every DRR person counts and the card says so.
@@ -109,9 +110,13 @@ export async function GET(req: NextRequest) {
     if (kpiOk) {
       let cards: { name: string; hours: number | null }[] | null = null
       // fast: one try per week, and skip Homebase for 30 s after a 429 (columns blank, not a 30 s wait). Capped at 8 s.
+      // Hotfix 12-21 (Jon: "I picked seven days and nothing is populating"): weeks come from the shared week cache and a
+      // range Homebase only partly returned is SHOWN with its missing dates named, never blanked. Waits at most 7 s; weeks
+      // still loading keep loading in the background for the next view.
       if (out.team.length) try {
-        const tc = await Promise.race([getTimecardsCached(from, to), new Promise<null>(r => setTimeout(() => r(null), 8_000))])
-        cards = tc && tc.complete ? tc.cards : null; if (cards) clockedAt = tc!.at   // when Homebase was read, not when served
+        const tc = await Promise.race([getTimecardsCached(from, to, 7_000), new Promise<null>(r => setTimeout(() => r(null), 8_500))])
+        if (tc && (tc.complete || tc.cards.length)) { cards = tc.cards; clockedAt = tc.at; clockedMissing = tc.missing }
+        else clockedMissing = tc ? tc.missing : [from === to ? from : from + '..' + to]
       } catch { cards = null }
       // KPI BUDGET (Jon 2026-12-21 12:25 PM ET: "if we have 10 cleans in Broward at two hours per clean ... we have 20 hours of
       // cleaning hours allocated for that day"). The day's KPI is fixed up front: the KPI hours of every departure clean
@@ -156,8 +161,9 @@ export async function GET(req: NextRequest) {
       const live = to >= today ? ' so far' : ''
       const w = cards ? budgetWord(cSum, budgetAll) : null
       const sub = !budgetAll ? 'No departure cleans scheduled'
-        : !cards ? `${hrs(budgetAll)} budget · Homebase not read yet`
-        : [`${hrs(cSum)} clocked${live} of ${hrs(budgetAll)} budget`, w?.text || '', unmatched ? `${unmatched} not found in Homebase` : ''].filter(Boolean).join(' · ')
+        : !cards ? `${hrs(budgetAll)} budget · Homebase still loading, refresh in a minute`
+        : [`${hrs(cSum)} clocked${live} of ${hrs(budgetAll)} budget`, w?.text || '', unmatched ? `${unmatched} not found in Homebase` : '',
+           clockedMissing.length ? `Homebase partly read, missing ${missingWord(clockedMissing)}, retrying` : ''].filter(Boolean).join(' · ')
       out.tiles.splice(2, 0, { key: 'clocked', label: 'Cleaning hours: clocked vs KPI budget', tab: 'team', value: `${cards ? hrs(cSum) : '—'} / ${hrs(budgetAll)}`, sub, strong: !!w?.over,
         what: `KPI hours of every departure clean scheduled · ${cleaners} ${cleaners === 1 ? 'cleaner' : 'cleaners'} clocked` })
     }
@@ -169,7 +175,7 @@ export async function GET(req: NextRequest) {
     const staffing = await staffingP
     const counts = staffing ? (name: string, shared: boolean) => { if (shared) return false; const s = staffing.rows.find(x => x.name === name || nameMatches(x.name, name)); return s ? s.kpiApplies : true } : undefined
     const drrOut = kpiOk && drr.housekeepers && !noDrr ? (() => { const t = drrTeam(drr.housekeepers, scope, counts); return t.people.length ? { from: drr.from, to: drr.to, syncedAt: drr.syncedAt, staffing: !!staffing, ...t } : null })() : null
-    return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, clockedAt, notKpi, staffingKnown: kpiOk ? !!(await staffingP) : null, ...out, kpiSource: srcSummary(kpiSrcs), drr: drrOut, truncated: !!(r.truncated || res.truncated) })
+    return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, clockedAt, clockedMissing, notKpi, staffingKnown: kpiOk ? !!(await staffingP) : null, ...out, kpiSource: srcSummary(kpiSrcs), drr: drrOut, truncated: !!(r.truncated || res.truncated) })
   } catch (e: any) {
     console.error('one-page dash', e)
     return NextResponse.json({ ok: false, error: 'Could not load the dashboard.' }, { status: 500 })

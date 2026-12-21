@@ -51,3 +51,13 @@ export function fullNamesByFirst(names: string[]): Record<string, string[]> {
   for (const n of names) { const f = String(n || '').trim().split(/\s+/)[0]; if (!f) continue; (out[f] ||= []); if (!out[f].includes(n)) out[f].push(n) }
   return out
 }
+/** Missing Homebase date spans ("2026-12-15..2026-12-16") as short words ("Dec 15–16", "Dec 20"). */
+export function missingWord(spans: string[]): string {
+  const md = (iso: string) => { const d = new Date(iso + 'T12:00:00Z'); return { m: d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' }), d: d.getUTCDate() } }
+  return spans.map(s => {
+    const [a, b] = s.split('..'); const x = md(a)
+    if (!b || b === a) return `${x.m} ${x.d}`
+    const y = md(b)
+    return x.m === y.m ? `${x.m} ${x.d}–${y.d}` : `${x.m} ${x.d}–${y.m} ${y.d}`
+  }).join(', ')
+}
