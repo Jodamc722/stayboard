@@ -27,17 +27,18 @@ export async function GET(req: NextRequest) {
     const ids = units.map(u => u.listingId)
     if (!ids.length) return NextResponse.json({ ok: true, day, stays: {} })
     const live = ['confirmed', 'checked_in', 'checked_out']
+    // Both chunked reads run at once, every chunk in parallel (they were two sequential loops).
+    const chunks: string[][] = []
+    for (let i = 0; i < ids.length; i += 200) chunks.push(ids.slice(i, i + 200))
+    const [resParts, timeParts] = await Promise.all([
+      Promise.all(chunks.map(c => db.from('guesty_reservations').select('listing_id,check_in,check_out,status').in('listing_id', c)
+        .in('status', live).lte('check_in', add(day, 30)).gte('check_out', day).limit(5000))),
+      Promise.all(chunks.map(c => db.from('guesty_listings').select('id,ci:raw->>defaultCheckInTime,co:raw->>defaultCheckOutTime').in('id', c))),
+    ])
     const rows: any[] = []
-    for (let i = 0; i < ids.length; i += 200) {
-      const { data } = await db.from('guesty_reservations').select('listing_id,check_in,check_out,status').in('listing_id', ids.slice(i, i + 200))
-        .in('status', live).lte('check_in', add(day, 30)).gte('check_out', day).limit(5000)
-      rows.push(...((data || []) as any[]))
-    }
+    for (const { data } of resParts) rows.push(...((data || []) as any[]))
     const times: Record<string, { ci: string; co: string }> = {}
-    for (let i = 0; i < ids.length; i += 200) {
-      const { data } = await db.from('guesty_listings').select('id,ci:raw->>defaultCheckInTime,co:raw->>defaultCheckOutTime').in('id', ids.slice(i, i + 200))
-      for (const l of (data || []) as any[]) times[str(l.id)] = { ci: t5(str(l.ci), '16:00'), co: t5(str(l.co), '11:00') }
-    }
+    for (const { data } of timeParts) for (const l of (data || []) as any[]) times[str(l.id)] = { ci: t5(str(l.ci), '16:00'), co: t5(str(l.co), '11:00') }
     const stays: Record<string, V3Stay> = {}
     for (const id of ids) stays[id] = { out: null, checkedOut: false, in: null, nextIn: null, occupied: false }
     for (const r of rows) {

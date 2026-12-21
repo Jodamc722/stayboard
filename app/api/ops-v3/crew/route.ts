@@ -48,7 +48,11 @@ export async function GET(req: NextRequest) {
       bzPeople().catch(() => [] as Awaited<ReturnType<typeof listBreezewayPeople>>),
       liveListings(),
       pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at')
-        .gte('scheduled_date', add(day, -30)).lt('scheduled_date', day).neq('status', 'deleted').order('scheduled_date').range(a, b), 10),
+        // Open maintenance only, in SQL (it read every type for 30 days and dropped most in JS). type_department is stored
+        // lower case by mapBreezewayTask; ilike without wildcards is a case-insensitive equals, the same test taskTabOf
+        // makes. finished_at is a timestamptz, so "is null" is isDoneStatus's finishedAt half. Both checks still run below.
+        .gte('scheduled_date', add(day, -30)).lt('scheduled_date', day).neq('status', 'deleted')
+        .ilike('type_department', 'maintenance').is('finished_at', null).order('scheduled_date').range(a, b), 10),
       db.from('breezeway_properties').select('home_id,reference_property_id').limit(3000),
     ])
     const names = roster.map(p => p.name)
