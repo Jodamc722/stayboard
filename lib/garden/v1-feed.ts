@@ -38,6 +38,10 @@ export function sideOf(name: string, botanica: Set<string>): GardenScope {
   return k && botanica.has(k) ? 'botanica' : 'garden'
 }
 
+/** A reservation's side by its channel: Airbnb (never HotelTonight) is Botanica. Same test as lib/garden/botanica-rule
+ *  isBotanicaSource, kept inline because this file has no imports. */
+export function sideBySource(source: unknown): GardenScope { const x = s(source); return /airbnb/i.test(x) && !/hotel\s*tonight/i.test(x) ? 'botanica' : 'garden' }
+
 /** One Cloudbeds reservation, as the feed gives it. `clean` is lib/api-v1-text cleanText. */
 export function shapeGardenRes(r: any, rooms: Map<string, RoomInfo>, botanica: Set<string>, canMoney: boolean, clean: (x: string) => string) {
   const ids: string[] = Array.isArray(r.room_ids) ? r.room_ids.map(s) : []
@@ -47,12 +51,13 @@ export function shapeGardenRes(r: any, rooms: Map<string, RoomInfo>, botanica: S
     const name = info?.name || names[i] || ''
     return { name: clean(name), type: clean(info?.type || ''), virtual: info ? info.virtual : null, side: info?.side || sideOf(name, botanica) }
   })
-  const sides = Array.from(new Set(list.map(x => x.side)))
   const money = (v: unknown) => (canMoney ? n(v) : null)
   return {
     id: s(r.id), status: s(r.status), check_in: s(r.check_in).slice(0, 10), check_out: s(r.check_out).slice(0, 10), nights: n(r.nights),
     room_names: list.map(x => x.name), room_types: list.map(x => x.type), virtual: list.map(x => x.virtual),
-    scope: sides.length === 1 ? sides[0] : sides.length ? 'mixed' : 'garden',
+    // BY CHANNEL since 2026-12-21 (Jon: "Botanica is Airbnb"; lib/garden/botanica-rule): an Airbnb booking is
+    // 'botanica', HotelTonight and every other channel 'garden', whatever room it is in. It was by room number.
+    scope: sideBySource(r.source),
     source: clean(s(r.source)), third_party_id: clean(s(r.tpi)) || null,
     total: money(r.total), room_revenue: money(r.room_revenue), taxes_fees: money(r.taxes_fees), balance: money(r.balance),
     booked_at: r.booked_at || null, modified_at: r.modified_at || null,
@@ -74,13 +79,17 @@ export function oooByDay(blocks: { room_ids?: unknown; room_names?: unknown; kin
   return out
 }
 
-/** One day of the nightly report as the feed gives it: rooms, sold, occupancy, ADR, RevPAR, room revenue, OOO. */
-export function dailyRow(d: { date: string; inv: number; rns: number; rev: number; cleaning: number }, ooo: number, canMoney: boolean) {
+/** One day of the nightly report as the feed gives it: rooms, sold, occupancy, ADR, RevPAR, room revenue, OOO.
+ *  `unpriced` = room nights whose rate is missing in Cloudbeds: in rooms_sold, never in ADR. `hotelSold` (Botanica rows)
+ *  gives Botanica's share of the hotel's room nights. */
+export function dailyRow(d: { date: string; inv: number; rns: number; rev: number; cleaning: number; unpriced?: number }, ooo: number, canMoney: boolean, hotelSold?: number) {
   const rev = Math.round(d.rev * 100) / 100
+  const priced = Math.max(0, d.rns - (d.unpriced || 0))
   return {
-    date: d.date, rooms_available: d.inv, rooms_sold: d.rns, ooo,
+    date: d.date, rooms_available: d.inv, rooms_sold: d.rns, ooo, rate_missing_nights: d.unpriced || 0,
+    ...(hotelSold != null ? { share_of_hotel_nights: hotelSold ? Math.round((d.rns / hotelSold) * 1000) / 10 : null } : {}),
     occupancy: d.inv ? Math.round((d.rns / d.inv) * 1000) / 10 : null,
-    adr: canMoney && d.rns ? Math.round((rev / d.rns) * 100) / 100 : null,
+    adr: canMoney && priced ? Math.round((rev / priced) * 100) / 100 : null,
     revpar: canMoney && d.inv ? Math.round((rev / d.inv) * 100) / 100 : null,
     room_revenue: canMoney ? rev : null, cleaning: canMoney ? Math.round(d.cleaning * 100) / 100 : null,
   }

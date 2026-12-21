@@ -11,7 +11,7 @@
 import 'server-only'
 import { supabaseAdmin } from '../supabase-admin'
 import { cbGet, cloudbedsConfigured } from './cloudbeds'
-import { loadStays, loadBooked, narrow, filterActive, type Scope, type StayFilter, roomNights, roomsOn } from './segments'
+import { loadStays, loadBooked, narrow, filterActive, type Scope, type StayFilter, roomNights, roomsOn, sellableRooms } from './segments'
 
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
 const addDays = (s: string, n: number) => ymd(new Date(Date.parse(s + 'T12:00:00Z') + n * 86400000))
@@ -96,7 +96,8 @@ export async function gardenRevenue(opts: { from?: string; to?: string; ahead?: 
   // calendar carries what is left per night, not the type's size, so the size comes from here.
   const RM = ((roomsQ.data || []) as any[]).filter(r => r.virtual !== true && r.virtual !== 'true')
   const segRooms = N.rooms
-  const rooms = segRooms.length
+  // Sellable rooms (less the ones blocked in Cloudbeds): the hotel's one occupancy denominator, the same for every side.
+  const rooms = sellableRooms(segRooms)
   const unitsOf: Record<string, number> = {}
   for (const r of RM) unitsOf[String(r.room_type_id)] = (unitsOf[String(r.room_type_id)] || 0) + 1
 
