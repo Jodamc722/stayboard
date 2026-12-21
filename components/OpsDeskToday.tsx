@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { OpsAddTasks } from '@/components/OpsV3Add'
 import { NAVY, SAND, SLATE, RED, getJson, todayET, Box, useStage, type useDay, type LTask } from '@/components/ops-v3-ui'
 import { clock, type V3Task } from '@/lib/ops-v3-rules'
+import { budgetWord } from '@/lib/one-page-kpi-rules'
 import { cleanerRows, suggestMoves, kpiStrip, briefToday, inspectorFor, laborPct, ownerPrepDay, onboardCleanDay, dayWord, weekOf, routinePlan, routineDept, type RoutineIn, type Routine, type R2Row, type R2Chip, type ChipLook } from '@/lib/ops-desk-r2-rules'
 
 type Day = ReturnType<typeof useDay>
@@ -34,13 +35,16 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
   const [week, setWeek] = useState<{ value: string; sub: string } | null | false>(null)
   const [adding, setAdding] = useState<string | null>(null)
   const [changing, setChanging] = useState<string | null>(null)
+  // KPI BUDGET (Jon 12-21 12:25 PM ET): the day's KPI = KPI hours of every clean scheduled; clocked hours count against it.
+  const [dayBudget, setDayBudget] = useState<{ value: string; sub: string; over: boolean } | false | null>(null)
   // One round of side reads, all at once (speed audit A: no waterfall): the crew (they are not cleaner rows), today's clocked
   // hours per first name and this week's labor vs KPI, both from the desk dashboard (Homebase live, the PR 518 source).
   useEffect(() => {
-    setCrew(null); setToday({}); setWeek(null)
+    setCrew(null); setToday({}); setWeek(null); setDayBudget(null)
     getJson(`/api/ops-v3/crew?market=${api}&date=${date}`).then(j => setCrew(new Set(j && j.ok ? (j.crew as { name: string }[]).map(p => p.name) : [])))
     getJson(`/api/one-page/dash?market=${dashKey(api)}&preset=custom&from=${date}&to=${date}&noDrr=1`).then(j => {
       const m: Record<string, number | null> = {}; for (const r of (j?.team || []) as { name: string; clockedH?: number | null }[]) m[r.name] = r.clockedH ?? null; setToday(m)
+      const t = ((j?.tiles || []) as { key: string; value: string; sub: string; strong?: boolean }[]).find(x => x.key === 'clocked'); setDayBudget(t ? { value: t.value, sub: t.sub, over: !!t.strong } : false)
     })
     getJson(`/api/one-page/dash?market=${dashKey(api)}&preset=week&noDrr=1`).then(j => {
       const t = ((j?.tiles || []) as { key: string; value: string; sub: string }[]).find(x => x.key === 'clocked'); setWeek(t ? { value: t.value, sub: t.sub } : false)
@@ -80,7 +84,7 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
           </div>
           <div className="mt-1 text-[12px]" style={{ color: SLATE }}>Navy = KPI cleans · grey = other tasks {h1(strip.otherMin)} h · {h1(Math.max(0, strip.capMin - strip.kpiMin - strip.otherMin))} h open</div>
         </div>
-        <Stat big={strip.pctOnKpi == null ? '—' : strip.pctOnKpi + '%'} sub="Shift time on KPI cleans" />
+        <Stat big={dayBudget ? dayBudget.value : dayBudget === null ? '…' : '—'} sub="Cleaning hours: clocked vs KPI budget" note={dayBudget ? dayBudget.sub : dayBudget === false ? 'Could not read Homebase' : undefined} strong={!!dayBudget && dayBudget.over} />
         <Stat big={lp == null ? (week === null ? '…' : '—') : lp + '%'} sub="Labor vs KPI · this week" note={lp != null && lp > 100 ? `+${lp - 100}% over · goal 100% or less` : 'Goal 100% or less'} strong={lp != null && lp > 100} />
         {/* Mia fix 6: plain text labels, so the strip doesn't compete with Suggested moves. */}
         <div className="col-span-2 min-w-0 self-center text-[13px] text-ink lg:col-span-2">
@@ -112,7 +116,7 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
             })}</ul> : <p className="mt-1.5 text-[12.5px]" style={{ color: SLATE }}>{tasks.some(t => t.kind === 'departures' && !t.done && !t.assignees.length) ? 'Nobody on shift has room for the cleans nobody holds. Open Schedule to rearrange.' : 'Every departure has a cleaner and nobody is over their shift.'}</p>}
           </div>
 
-          <div className="mt-3 hidden grid-cols-[150px_1fr_150px] gap-3 border-b border-line pb-1.5 text-[12px] sm:grid" style={{ color: SLATE }}><span>Cleaner</span><span>Their day, in order</span><span className="text-right">KPI h of {h1(shiftMin)} · clocked</span></div>
+          <div className="mt-3 hidden grid-cols-[150px_1fr_150px] gap-3 border-b border-line pb-1.5 text-[12px] sm:grid" style={{ color: SLATE }}><span>Cleaner</span><span>Their day, in order</span><span className="text-right">KPI budget h · clocked</span></div>
           {rows.length ? <ul className="flex flex-col">{rows.map(r => <CleanerRow key={r.person} r={r} shiftMin={shiftMin} clocked={today[first(r.person)]} staged={staged} adding={adding === r.person} onAdd={() => setAdding(adding === r.person ? null : r.person)}>
             {adding === r.person ? <OpsAddTasks desks={desks} date={date} people={cleaners} startPerson={r.person} shiftMin={shiftMin} idOf={idOf} onStaged={onStaged} onClose={() => setAdding(null)} kpiNow={p => rows.find(x => x.person === p)?.kpiMin ?? 0} /> : null}
           </CleanerRow>)}</ul> : <p className="py-3 text-[12.5px]" style={{ color: SLATE }}>Nobody on shift holds work in this market on this day.</p>}
@@ -149,7 +153,7 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
 
 // Over KPI is navy bold, never red (build list: red only for "now").
 function Stat({ big, sub, note, strong }: { big: string; sub: string; note?: string; strong?: boolean }) {
-  return <div className="min-w-0"><div className="text-[26px] font-bold leading-tight" style={{ color: NAVY }}>{big}</div><div className="text-[12.5px] font-semibold text-ink">{sub}</div>{note ? <div className="truncate text-[12px]" style={strong ? { color: NAVY, fontWeight: 700 } : { color: SLATE }}>{note}</div> : null}</div>
+  return <div className="min-w-0"><div className="text-[26px] font-bold leading-tight" style={{ color: NAVY }}>{big}</div><div className="text-[12.5px] font-semibold text-ink">{sub}</div>{note ? <div className="line-clamp-2 text-[12px]" style={strong ? { color: NAVY, fontWeight: 700 } : { color: SLATE }}>{note}</div> : null}</div>
 }
 
 function PersonPick({ rows, not, onPick }: { rows: R2Row[]; not: string | null; onPick: (p: string) => void }) {
@@ -172,7 +176,9 @@ function CleanerRow({ r, shiftMin, clocked, staged, adding, onAdd, children }: {
       <div className="sm:text-right">
         <div className="text-[13px] font-bold" style={{ color: NAVY }}>{h1(r.kpiMin)} of {h1(shiftMin)}{r.otherMin ? <span className="font-semibold" style={{ color: SLATE }}> · +{h1(r.otherMin)} other</span> : null}</div>
         <div className="ml-auto mt-1 flex h-1.5 w-full max-w-[150px] overflow-hidden rounded-full bg-[#F4F5F7] sm:w-[150px]" aria-hidden><span style={{ width: pct(r.kpiMin), background: NAVY }} /><span style={{ width: pct(r.otherMin), background: '#C4C8D0' }} /></div>
-        <div className="mt-0.5 text-[12px]" style={{ color: SLATE }}>{clocked == null ? 'clocked —' : `${clocked} h clocked`}</div>
+        {/* Their budget = KPI hours of the cleans on their row (Jon 12-21); clocked counts against it. */}
+        {(() => { const w = clocked == null || !r.kpiMin ? null : budgetWord(Math.round(clocked * 60), r.kpiMin)
+          return <div className="mt-0.5 text-[12px]" style={{ color: SLATE }}>{clocked == null ? 'clocked: not read yet' : `${clocked} h clocked`}{w ? <> · <span style={w.over ? { color: NAVY, fontWeight: 700 } : undefined}>{w.text}</span></> : null}</div> })()}
       </div>
     </div>
     {adding ? <div className="mt-2">{children}</div> : null}

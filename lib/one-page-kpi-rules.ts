@@ -37,6 +37,14 @@ export function gapWord(clockedMin: number | null, earnedMin: number | null): { 
   if (Math.abs(gap) < 15) return { text: 'on KPI', over: false }
   return gap > 0 ? { text: hrs(gap) + ' over KPI', over: true } : { text: hrs(-gap) + ' under KPI', over: false }
 }
+/** KPI BUDGET (Jon 2026-12-21 12:25 PM ET): the day's KPI is fixed up front = the KPI hours of every clean scheduled that
+ *  day (10 cleans x 2 h = 20 h). Clocked hours count against it: "1 h left", or "+N h over budget" once past. */
+export function budgetWord(clockedMin: number | null, budgetMin: number | null): { text: string; over: boolean } | null {
+  if (clockedMin == null || budgetMin == null) return null
+  const left = budgetMin - clockedMin
+  if (Math.abs(left) < 15) return { text: 'at budget', over: false }
+  return left > 0 ? { text: hrs(left) + ' left', over: false } : { text: '+' + hrs(-left) + ' over budget', over: true }
+}
 /** First-name key the desk tables use, plus every full spelling seen, so Homebase names can be matched. */
 export function fullNamesByFirst(names: string[]): Record<string, string[]> {
   const out: Record<string, string[]> = {}
