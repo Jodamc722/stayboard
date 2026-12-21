@@ -140,10 +140,12 @@ export const FEATURES: Feature[] = [
   // follows Open & Close until a role sets it (LEVEL_FALLBACK): view reads, edit changes and sends.
   { key: 'briefs',        label: 'Briefs',            path: '/briefs', group: 'Operations' },
   // WEEKLY MEETING (Jon, 2026-12-21: "a team report I can create every Monday for our weekly meeting… review last
-  // week's KPIs, bills, pending items"). Last week's numbers from the boards that own them, who has a lot of hours
-  // against very few tasks, the bills, what is pending, the topics and the action items. A new key on purpose, with
-  // no fallback: it names owners in onboarding and lists vendor bills, so out of the box it is the Admin role's
-  // ('*') and the owner's. View reads; edit changes bills, topics and action items.
+  // week's KPIs, bills, pending items" · "operate a lot like the owner reports… an overview GM update and [one] from
+  // Yoslenis and Guillermo, so market updates where they get to fill in the data"). Generate a meeting for the week,
+  // then each lead adds slides to their own section. Follows Labor until a role sets it (LEVEL_FALLBACK): the page
+  // shows the same people and hours the Labor board does, and the market managers who fill in their sections hold
+  // Labor. View reads; edit lets a person change the sections they are named on, the action items and the coming-up
+  // list. Generating or deleting a meeting, the bills, the topics and other people's sections are admins only (the API).
   { key: 'weekly',        label: 'Weekly meeting',    path: '/weekly', group: 'Operations' },
   // THE BOARD (Jon, 2026-11-06 as "Leadership"; renamed and rebuilt 2026-11-25): tasks, projects, vendors,
   // future projects and the offline listings Lighthouse adds. The key stays 'leadership' so every role
@@ -477,7 +479,7 @@ export type RoleDef = {
 // leadership → projects (2026-11-06): the Leadership board REPLACED Projects, so whoever could see
 // Projects sees the board until a role says otherwise.
 // scorecards → training (2026-11-20): the Scorecards page follows the inspection scoreboard's gate.
-const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', 'owner-notes': 'owner-onboarding', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command', 'ops-board': 'checklist', 'cs-review': 'claims' }
+const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', 'owner-notes': 'owner-onboarding', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command', 'ops-board': 'checklist', 'cs-review': 'claims', weekly: 'labor' }
 export function roleLevel(role: RoleDef | null | undefined, featureKey: string): Level {
   if (!role || !role.perms || typeof role.perms !== 'object') return 'off'
   // The fallback is followed up to three steps (owner-notes → owner-onboarding → sales), so a page that borrows a

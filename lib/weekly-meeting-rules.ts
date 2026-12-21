@@ -27,12 +27,15 @@ export type MeetingDoc = {
   /** Goes up by one on every save; a save built on an older number is refused (two people editing). */
   rev: number
   topics: Topic[]; bills: Bill[]; actions: Action[]
+  /** Things to bring to a future meeting (Jon, 2026-12-21: "future and upcoming things to discuss"). */
+  upcoming: Upcoming[]
   updatedAt: string | null; updatedBy: string | null
 }
+export type Upcoming = { id: string; text: string; by: string; addedAt: string }
 
 /** A paid bill or a finished action stays on the page this long, so last week's closes are still there to read out. */
 export const KEEP_DONE_DAYS = 14
-export const MAX_TOPICS = 30, MAX_BILLS = 200, MAX_ACTIONS = 200
+export const MAX_TOPICS = 30, MAX_BILLS = 200, MAX_ACTIONS = 200, MAX_UPCOMING = 100
 
 /** The topics every meeting starts with (Jon, 2026-12-21). Edited on the page from then on. */
 export const DEFAULT_TOPICS: string[] = ['Onboarding and go-lives', 'Linen and inventory', 'Team and hiring', 'Hours and tasks', 'Uniforms']
@@ -46,13 +49,18 @@ export const dayWords = (ymd: string): string => (isYmd(ymd) ? `${MON[+ymd.slice
 export type MeetingWeek = { from: string; to: string; prevFrom: string; prevTo: string; label: string }
 
 /**
- * The week the meeting reviews: the last full Monday to Sunday before `today` (an Eastern date). On Monday Dec 21
- * that is Dec 14 to Dec 20. `back` steps further into the past, one week at a time.
+ * The week the meeting reviews: the last full KPI week before `today` (an Eastern date). The KPI week runs Sunday to
+ * Saturday, the same week the Ops desk and the Labor board count (labor_settings week_start), so on Monday Dec 21
+ * that is Sunday Dec 13 to Saturday Dec 19. `back` steps further into the past, one week at a time.
  */
 export function meetingWeek(today: string, back = 0): MeetingWeek {
   const t = isYmd(today) ? today : new Date().toISOString().slice(0, 10)
-  const dow = (new Date(t + 'T12:00:00Z').getUTCDay() + 6) % 7 // Monday = 0
+  const dow = new Date(t + 'T12:00:00Z').getUTCDay() // Sunday = 0
   const from = addDays(t, -dow - 7 - 7 * Math.max(0, Math.round(back) || 0))
+  return weekFrom(from)
+}
+/** The Sunday-to-Saturday week that starts on `from`. */
+export function weekFrom(from: string): MeetingWeek {
   const to = addDays(from, 6)
   return { from, to, prevFrom: addDays(from, -7), prevTo: addDays(from, -1), label: `${dayWords(from)} to ${dayWords(to)}` }
 }
@@ -104,7 +112,7 @@ export function cleanDoc(raw: any, nowIso: string): MeetingDoc {
   const now = Date.parse(nowIso) || Date.now()
   const stale = (at: string | null) => !!at && now - Date.parse(at) > KEEP_DONE_DAYS * DAY
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.topics)) {
-    return { rev: 0, topics: DEFAULT_TOPICS.map((title, i) => ({ id: 't' + i, title, note: '' })), bills: [], actions: [], updatedAt: null, updatedBy: null }
+    return { rev: 0, topics: DEFAULT_TOPICS.map((title, i) => ({ id: 't' + i, title, note: '' })), bills: [], actions: [], upcoming: [], updatedAt: null, updatedBy: null }
   }
   const seen = new Set<string>()
   const uniq = (id: string, p: string, i: number) => { let x = id; while (seen.has(x)) x = p + i + 'x' + seen.size; seen.add(x); return x }
@@ -117,8 +125,11 @@ export function cleanDoc(raw: any, nowIso: string): MeetingDoc {
     id: uniq(idOf(a?.id, i, 'a'), 'a', i), text: line(a?.text, 300), owner: line(a?.owner, 80), due: isYmd(a?.due) ? String(a.due) : '',
     doneAt: iso(a?.doneAt), addedAt: iso(a?.addedAt) || new Date(now).toISOString(),
   })).filter(a => a.text && !stale(a.doneAt))
+  const upcoming: Upcoming[] = (Array.isArray(raw.upcoming) ? raw.upcoming as any[] : []).slice(0, MAX_UPCOMING).map((u, i) => ({
+    id: uniq(idOf(u?.id, i, 'u'), 'u', i), text: line(u?.text, 300), by: line(u?.by, 80), addedAt: iso(u?.addedAt) || new Date(now).toISOString(),
+  })).filter(u => u.text)
   const rev = Number.isInteger(raw.rev) && raw.rev >= 0 ? raw.rev : 0
-  return { rev, topics, bills, actions, updatedAt: iso(raw.updatedAt), updatedBy: line(raw.updatedBy, 120) || null }
+  return { rev, topics, bills, actions, upcoming, updatedAt: iso(raw.updatedAt), updatedBy: line(raw.updatedBy, 120) || null }
 }
 
 /**
@@ -207,4 +218,228 @@ export function hoursFlags(people: HoursPerson[], o?: { minHours?: number; tasks
     out.push({ reasons, name: String(p.name), dept: String(p.dept || 'other'), hours: r1(hours), tasks, taskHours: r1(taskHours), untracked: r1(Math.max(0, hours - taskHours)), coveragePct: coverage, why })
   }
   return out.sort((a, b) => b.untracked - a.untracked || b.hours - a.hours)
+}
+
+/**
+ * A save of the running lists from someone who is not an admin: they may add to and tick off the action items and
+ * the list of things coming up, because that is taking part in the meeting. Bills and the standing topics stay as
+ * they are; those are the general manager's.
+ */
+export function mergeDocEdit(cur: MeetingDoc, next: MeetingDoc, admin: boolean): MeetingDoc {
+  return admin ? next : { ...cur, actions: next.actions, upcoming: next.upcoming }
+}
+
+// ---- A meeting ---------------------------------------------------------------------------------------------------
+// (Jon, 2026-12-21: "the weekly meeting should operate a lot like the owner reports, where you generate a new meeting
+// and then from there you're able to update and edit the slides or add slides. We should have an overview GM update
+// and [one] from Yoslenis and Guillermo, so market updates where they get to fill in the data, but it should start with
+// their last week's KPIs… and then below is where they can add stuff and build their own custom slides… AI generated
+// slides… track completion [by] team members, and then future and upcoming things to discuss. Definitely have
+// onboarding as a big topic.")
+//
+// A meeting is a week and an ordered list of sections. Each section draws its own slides from live data (a section's
+// `kind` says which) and then the slides people added to it. Only the added slides, and who may add them, are saved.
+
+export type SlideLayout = 'feature' | 'gallery' | 'stats' | 'list' | 'quote' | 'text'
+export const SLIDE_LAYOUTS: SlideLayout[] = ['feature', 'gallery', 'stats', 'list', 'quote', 'text']
+/** A slide somebody added: the shape components/report/ComposedSlide draws (the owner reports' "Build a slide"). */
+export type CustomSlide = {
+  id: string; kind: 'composed'; layout: SlideLayout
+  eyebrow: string; title: string; body: string; bullets: string[]; stats: { value: string; label: string }[]
+  quote: string; by: string; photos: string[]; caps: string[]
+  /** What the AI was asked, kept so Rebuild can start from it. Empty on a slide written by hand. */
+  prompt: string; details: string
+  addedBy: string; addedAt: string
+}
+export type SectionKind = 'gm' | 'market' | 'onboarding' | 'team' | 'bills' | 'pending' | 'topics' | 'upcoming' | 'actions'
+export const SECTION_KINDS: SectionKind[] = ['gm', 'market', 'onboarding', 'team', 'bills', 'pending', 'topics', 'upcoming', 'actions']
+export type Section = {
+  id: string; kind: SectionKind; title: string
+  /** Who presents it, as the team says the name. */
+  lead: string
+  /** Logins that may add and change this section's slides, besides the admins. Lower case. */
+  editors: string[]
+  /** The markets a market update covers (lib/segments MARKETS: Miami, Broward, North). Empty = the whole portfolio. */
+  markets: string[]
+  slides: CustomSlide[]
+}
+export type Meeting = {
+  id: string; from: string; to: string; rev: number
+  createdAt: string; createdBy: string; updatedAt: string | null; updatedBy: string | null
+  sections: Section[]
+}
+export type MeetingIndexRow = { id: string; from: string; to: string; createdAt: string; createdBy: string; updatedAt: string | null; added: number }
+
+export const MARKET_KEYS = ['Miami', 'Broward', 'North']
+/** What a market is called in front of the team: "North" is Palm Beach (lib/segments). */
+export const marketWords = (m: string): string => (m === 'North' ? 'Palm Beach' : m)
+export const MAX_SECTIONS = 24, MAX_SLIDES_PER_SECTION = 20
+
+export type SectionSeed = { kind: SectionKind; title: string; lead?: string; editors?: string[]; markets?: string[] }
+/** The sections a first meeting starts with. Later meetings copy the one before (titles, leads, who may edit). */
+export const DEFAULT_SECTIONS: SectionSeed[] = [
+  { kind: 'gm', title: 'GM update', lead: 'Jon' },
+  { kind: 'market', title: 'Miami', lead: 'Yoslenis', markets: ['Miami'] },
+  { kind: 'market', title: 'Broward and Palm Beach', lead: 'Guillermo', markets: ['Broward', 'North'] },
+  { kind: 'onboarding', title: 'Onboarding' },
+  { kind: 'team', title: 'Team: hours and completion' },
+  { kind: 'bills', title: 'Bills' },
+  { kind: 'pending', title: 'Pending items' },
+  { kind: 'topics', title: 'Topics' },
+  { kind: 'upcoming', title: 'Coming up' },
+  { kind: 'actions', title: 'Action items' },
+]
+
+const email = (v: any): string => { const s = String(v == null ? '' : v).trim().toLowerCase(); return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s) ? s.slice(0, 120) : '' }
+const httpUrl = (v: any): string => { const s = String(v == null ? '' : v).trim(); return /^https:\/\/[^\s"'<>]+$/.test(s) ? s.slice(0, 600) : '' }
+
+/** A slide as it may be saved: known layout, bounded text, https photos only. */
+export function cleanSlide(raw: any, i: number, nowIso: string): CustomSlide | null {
+  if (!raw || typeof raw !== 'object') return null
+  const photos = (Array.isArray(raw.photos) ? raw.photos : []).map(httpUrl).slice(0, 8)
+  const caps = (Array.isArray(raw.caps) ? raw.caps : []).map((c: any) => line(c, 120)).slice(0, 8)
+  const keep = photos.map((u: string, k: number) => ({ u, c: caps[k] || '' })).filter((x: { u: string }) => x.u)
+  const s: CustomSlide = {
+    id: idOf(raw.id, i, 's'), kind: 'composed',
+    layout: (SLIDE_LAYOUTS as string[]).indexOf(String(raw.layout)) >= 0 ? raw.layout : 'text',
+    eyebrow: line(raw.eyebrow, 40), title: line(raw.title, 120), body: text(raw.body, 1200),
+    bullets: (Array.isArray(raw.bullets) ? raw.bullets : []).map((b: any) => line(b, 160)).filter(Boolean).slice(0, 8),
+    stats: (Array.isArray(raw.stats) ? raw.stats : []).map((x: any) => ({ value: line(x?.value, 24), label: line(x?.label, 60) })).filter((x: { value: string; label: string }) => x.value || x.label).slice(0, 4),
+    quote: text(raw.quote, 400), by: line(raw.by, 80),
+    photos: keep.map((x: { u: string }) => x.u), caps: keep.map((x: { c: string }) => x.c),
+    prompt: text(raw.prompt, 2000), details: text(raw.details, 6000),
+    addedBy: line(raw.addedBy, 120), addedAt: iso(raw.addedAt) || nowIso,
+  }
+  return s
+}
+
+function cleanSection(raw: any, i: number, nowIso: string, seen: Set<string>): Section | null {
+  if (!raw || typeof raw !== 'object' || (SECTION_KINDS as string[]).indexOf(String(raw.kind)) < 0) return null
+  let id = idOf(raw.id, i, 'sec'); while (seen.has(id)) id = 'sec' + i + 'x' + seen.size; seen.add(id)
+  const ids = new Set<string>()
+  const slides = (Array.isArray(raw.slides) ? raw.slides : []).slice(0, MAX_SLIDES_PER_SECTION).map((x: any, k: number) => cleanSlide(x, k, nowIso)).filter(Boolean) as CustomSlide[]
+  for (const sl of slides) { while (ids.has(sl.id)) sl.id = sl.id + 'x'; ids.add(sl.id) }
+  return {
+    id, kind: raw.kind, title: line(raw.title, 80) || 'Section', lead: line(raw.lead, 60),
+    editors: Array.from(new Set((Array.isArray(raw.editors) ? raw.editors : []).map(email).filter(Boolean))).slice(0, 8) as string[],
+    markets: raw.kind === 'market' ? (Array.from(new Set((Array.isArray(raw.markets) ? raw.markets : []).map((m: any) => String(m)).filter((m: string) => MARKET_KEYS.indexOf(m) >= 0))) as string[]) : [],
+    slides,
+  }
+}
+
+/** A meeting as it may be saved; null when it is not one (no id, or no real week). */
+export function cleanMeeting(raw: any, nowIso: string): Meeting | null {
+  if (!raw || typeof raw !== 'object' || !isYmd(raw.from)) return null
+  const id = String(raw.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24)
+  if (!id) return null
+  const seen = new Set<string>()
+  const sections = (Array.isArray(raw.sections) ? raw.sections : []).slice(0, MAX_SECTIONS).map((x: any, i: number) => cleanSection(x, i, nowIso, seen)).filter(Boolean) as Section[]
+  return {
+    id, from: String(raw.from), to: addDays(String(raw.from), 6), rev: Number.isInteger(raw.rev) && raw.rev >= 0 ? raw.rev : 0,
+    createdAt: iso(raw.createdAt) || nowIso, createdBy: line(raw.createdBy, 120), updatedAt: iso(raw.updatedAt), updatedBy: line(raw.updatedBy, 120) || null, sections,
+  }
+}
+
+/** A new meeting for the week that starts on `from`. It takes its sections from the meeting before, without that
+ *  meeting's added slides; with no meeting before, the standing sections with `leads` filled in by title. */
+export function newMeeting(o: { id: string; from: string; by: string; nowIso: string; previous?: Meeting | null; editorsByTitle?: Record<string, string[]> }): Meeting {
+  const seeds: SectionSeed[] = o.previous && o.previous.sections.length
+    ? o.previous.sections.map(s => ({ kind: s.kind, title: s.title, lead: s.lead, editors: s.editors, markets: s.markets }))
+    : DEFAULT_SECTIONS.map(s => ({ ...s, editors: (o.editorsByTitle || {})[s.title] || [] }))
+  const m = cleanMeeting({ id: o.id, from: o.from, rev: 0, createdAt: o.nowIso, createdBy: o.by, sections: seeds.map((s, i) => ({ id: 'sec' + i, ...s, slides: [] })) }, o.nowIso)
+  return m as Meeting
+}
+
+export const mayEditSection = (s: Section, who: { email: string; admin: boolean }): boolean => who.admin || s.editors.indexOf(String(who.email || '').trim().toLowerCase()) >= 0
+
+/**
+ * A save from `who`. An admin's save is taken whole. Anyone else changes only the added slides of the sections they
+ * are named on; every other section, and the meeting's own shape (which sections, their titles, who may edit),
+ * stays as it is saved.
+ */
+export function mergeMeetingEdit(cur: Meeting, next: Meeting, who: { email: string; admin: boolean }): Meeting {
+  if (who.admin) return { ...next, id: cur.id, from: cur.from, to: cur.to, createdAt: cur.createdAt, createdBy: cur.createdBy }
+  const byId = new Map(next.sections.map(s => [s.id, s]))
+  return { ...cur, sections: cur.sections.map(s => { const n = byId.get(s.id); return n && mayEditSection(s, who) ? { ...s, slides: n.slides } : s }) }
+}
+
+export const indexRow = (m: Meeting): MeetingIndexRow => ({ id: m.id, from: m.from, to: m.to, createdAt: m.createdAt, createdBy: m.createdBy, updatedAt: m.updatedAt, added: m.sections.reduce((a, s) => a + s.slides.length, 0) })
+
+// ---- Completion by team member -------------------------------------------------------------------------------------
+
+/** One Breezeway task scheduled in the week (deleted ones are left out before this). */
+export type WeekTask = { assignees: string[]; status: string; market: string; dept: string; minutes: number | null }
+export type CompletionRow = {
+  name: string; market: string; dept: string
+  assigned: number; finished: number
+  /** Not finished and not closed: still open after the week ended. */
+  open: number
+  /** Closed without being finished. */
+  closed: number
+  /** Finished over assigned, 0 to 100; null with nothing assigned. */
+  pct: number | null
+  /** Hours logged on the tasks they finished. */
+  taskHours: number
+  /** Homebase hours for the week; null when the person has no timecard (a vendor, or a name that did not match). */
+  hours: number | null
+  /** Hours on the clock with no task time against them; null without hours. */
+  noTask: number | null
+  /** The hours-against-tasks rule (hoursFlags) put them on the list. */
+  flagged: boolean
+  reasons: HoursFlag['reasons']
+}
+
+const nameKey = (s: any): string => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim()
+/** The same person under two spellings: the same name, or the same first name and the same first letter of the last. */
+export function samePerson(a: string, b: string): boolean {
+  const x = nameKey(a), y = nameKey(b)
+  if (!x || !y) return false
+  if (x === y) return true
+  const xs = x.split(' '), ys = y.split(' ')
+  if (xs[0] !== ys[0]) return false
+  if (xs.length === 1 || ys.length === 1) return false
+  return xs[xs.length - 1][0] === ys[ys.length - 1][0] || xs[1][0] === ys[1][0]
+}
+
+/**
+ * Each person's week: what they were assigned, what they finished, and (when `people` is given) their hours on the
+ * clock against it. A task held by two people counts for both. A person's market and team are where most of their
+ * tasks were. Sorted by market, then the lowest completion first, so the rows to talk about are at the top.
+ */
+export function completionRows(tasks: WeekTask[], people?: HoursPerson[] | null): CompletionRow[] {
+  type Acc = { name: string; assigned: number; finished: number; open: number; closed: number; min: number; mk: Record<string, number>; dp: Record<string, number> }
+  const by = new Map<string, Acc>()
+  for (const t of Array.isArray(tasks) ? tasks : []) {
+    const st = String(t?.status || '').toLowerCase()
+    if (st === 'deleted') continue
+    for (const raw of Array.from(new Set((t.assignees || []).map(a => String(a || '').trim()).filter(Boolean)))) {
+      const k = nameKey(raw); if (!k) continue
+      const r = by.get(k) || { name: raw, assigned: 0, finished: 0, open: 0, closed: 0, min: 0, mk: {}, dp: {} }
+      r.assigned++
+      if (st === 'finished') { r.finished++; r.min += Math.max(0, Number(t.minutes) || 0) } else if (st === 'closed') r.closed++; else r.open++
+      r.mk[t.market || ''] = (r.mk[t.market || ''] || 0) + 1
+      r.dp[t.dept || 'other'] = (r.dp[t.dept || 'other'] || 0) + 1
+      by.set(k, r)
+    }
+  }
+  const top = (o: Record<string, number>) => Object.keys(o).sort((a, b) => o[b] - o[a] || a.localeCompare(b))[0] || ''
+  const r1 = (n: number) => Math.round(n * 10) / 10
+  const ppl = Array.isArray(people) ? people : []
+  const used = new Set<number>()
+  const out: CompletionRow[] = []
+  for (const r of Array.from(by.values())) {
+    const i = ppl.findIndex((p, k) => !used.has(k) && samePerson(p.name, r.name))
+    const p = i >= 0 ? ppl[i] : null
+    if (i >= 0) used.add(i)
+    const taskHours = r1(r.min / 60)
+    const hours = p ? r1(Number(p.hours) || 0) : null
+    const f = hours != null ? hoursFlags([{ name: r.name, hours, tasks: r.finished, taskHours }])[0] : undefined
+    out.push({
+      name: r.name, market: top(r.mk), dept: (p && p.dept) || top(r.dp) || 'other', assigned: r.assigned, finished: r.finished, open: r.open, closed: r.closed,
+      pct: r.assigned ? Math.round((r.finished / r.assigned) * 100) : null, taskHours, hours, noTask: hours != null ? r1(Math.max(0, hours - taskHours)) : null,
+      flagged: !!f, reasons: f ? f.reasons : [],
+    })
+  }
+  const mi = (m: string) => { const k = MARKET_KEYS.indexOf(m); return k < 0 ? 9 : k }
+  return out.sort((a, b) => mi(a.market) - mi(b.market) || (a.pct ?? 101) - (b.pct ?? 101) || b.assigned - a.assigned || a.name.localeCompare(b.name))
 }
