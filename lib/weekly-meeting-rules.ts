@@ -360,18 +360,19 @@ export type StaffingView = { market: string; groups: StaffGroup[]; active: numbe
 const firstAndInitial = (n: string): string => { const w = String(n || '').trim().split(/\s+/).filter(Boolean); return w.length ? w[0] + (w.length > 1 ? ' ' + w[w.length - 1][0] + '.' : '') : '' }
 export function staffGroupOf(r: StaffingRowIn): string {
   const role = String(r.role || '').toLowerCase()
-  if (/manager/.test(role)) return 'managers'
-  if (/supervis|inspect|coordinat/.test(role)) return 'supervisors'
+  // Titles of the market leads stay out of the deck (Vic 12-21, as PR 530): managers and coordinators are one neutral group.
+  if (/manager|coordinat/.test(role)) return 'leads'
+  if (/supervis|inspect/.test(role)) return 'supervisors'
   if (/mainten|handy|tech|engineer/.test(role)) return 'maintenance'
   if (r.agency) return 'agency'
   if (r.kpiApplies || /house|clean|hk/.test(role)) return 'housekeepers'
   return 'other'
 }
-const GROUP_LABEL: Record<string, string> = { housekeepers: 'Housekeepers', agency: 'Agency cleaners', supervisors: 'Supervisors and inspectors', maintenance: 'Maintenance', managers: 'Managers', other: 'Other' }
+const GROUP_LABEL: Record<string, string> = { housekeepers: 'Housekeepers', agency: 'Agency cleaners', supervisors: 'Supervisors and inspectors', maintenance: 'Maintenance', leads: 'Leads (not on housekeeping KPI)', other: 'Other' }
 export function staffingView(rows: StaffingRowIn[], markets: string[]): StaffingView {
   const want = markets.map(m => m.toLowerCase())
   const mine = rows.filter(r => r && r.active && (!want.length || want.indexOf(String(r.homeMarket || '').toLowerCase()) >= 0))
-  const groups: StaffGroup[] = ['housekeepers', 'agency', 'supervisors', 'maintenance', 'managers', 'other'].map(k => ({
+  const groups: StaffGroup[] = ['housekeepers', 'agency', 'supervisors', 'maintenance', 'leads', 'other'].map(k => ({
     key: k, label: GROUP_LABEL[k],
     people: mine.filter(r => staffGroupOf(r) === k).map(r => firstAndInitial(r.name)).filter(Boolean).sort(),
   })).filter(g => g.people.length)

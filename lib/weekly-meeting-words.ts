@@ -122,7 +122,7 @@ export const WORDS: Record<string, string> = {
   'Housekeepers': 'Camaristas',
   'Agency cleaners': 'Limpieza de agencia',
   'Supervisors and inspectors': 'Supervisores e inspectores',
-  'Managers': 'Gerentes',
+  'Leads (not on housekeeping KPI)': 'Líderes (fuera del KPI de limpieza)',
   'Weekly meeting': 'Reunión semanal',
   'Week of': 'Semana del',
   'to': 'al',

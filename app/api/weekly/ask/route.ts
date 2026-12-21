@@ -15,12 +15,18 @@ import { modelFor } from '@/lib/ai-models'
 import { aiFetch } from '@/lib/ai-usage'
 import { requireLevel } from '@/lib/access'
 import { SLIDE_LAYOUTS, figureKnown, type SlideLayout } from '@/lib/weekly-meeting-rules'
+import { cleanText } from '@/lib/api-v1-text'
+import { noCodes } from '@/lib/briefs/field-recap'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const clip = (s: any, n: number) => str(s).replace(/\s+/g, ' ').trim().slice(0, n)
+// Free text (action items, topic notes, onboarding next steps, the prompt) can hold door or gate codes typed by staff:
+// it is masked before it goes to the AI, and everything the AI returns is masked again (Vic 12-21).
+const mask = (s: any): string => noCodes(str(cleanText(str(s)) ?? ''))
+const mclip = (s: any, n: number) => mask(clip(s, n))
 const MAX_SLIDES = 6
 
 async function anthropic(payload: any): Promise<string | null> {
@@ -42,12 +48,12 @@ function parseJson(text: string | null): any | null {
 export async function POST(req: NextRequest) {
   const gate = await requireLevel('weekly', 'edit'); if (!gate.ok) return gate.res
   const body = await req.json().catch(() => ({} as any))
-  const prompt = str(body?.prompt).slice(0, 3000).trim()
-  const facts = str(body?.facts).slice(0, 16000).trim()
+  const prompt = mask(str(body?.prompt).slice(0, 3000)).trim()
+  const facts = mask(str(body?.facts).slice(0, 16000)).trim()
   const lang = body?.lang === 'es' ? 'es' : 'en'
   const sections: { id: string; title: string; kind: string; lead: string }[] = (Array.isArray(body?.sections) ? body.sections : []).slice(0, 24)
     .map((s: any) => ({ id: clip(s?.id, 24), title: clip(s?.title, 80), kind: clip(s?.kind, 20), lead: clip(s?.lead, 60) })).filter((s: any) => s.id)
-  const history: { q: string; a: string }[] = (Array.isArray(body?.history) ? body.history : []).slice(-4).map((h: any) => ({ q: clip(h?.q, 600), a: clip(h?.a, 900) }))
+  const history: { q: string; a: string }[] = (Array.isArray(body?.history) ? body.history : []).slice(-4).map((h: any) => ({ q: mclip(h?.q, 600), a: mclip(h?.a, 900) }))
   if (!prompt) return NextResponse.json({ ok: false, error: 'Type what you want.' }, { status: 400 })
   if (!sections.length) return NextResponse.json({ ok: false, error: 'You cannot add slides to any section of this meeting.' }, { status: 403 })
   if (!process.env.ANTHROPIC_API_KEY) return NextResponse.json({ ok: false, error: 'The AI is not set up on this deployment.' }, { status: 503 })
@@ -78,18 +84,18 @@ export async function POST(req: NextRequest) {
   const ids = new Set(sections.map(s => s.id))
   const slides = (Array.isArray(j.slides) ? j.slides : []).slice(0, MAX_SLIDES).map((x: any) => {
     let layout: SlideLayout = (['stats', 'list', 'text', 'quote'] as string[]).includes(str(x?.layout)) && (SLIDE_LAYOUTS as string[]).includes(str(x?.layout)) ? x.layout : 'text'
-    const stats = (Array.isArray(x?.stats) ? x.stats : []).slice(0, 4).map((s: any) => ({ value: clip(s?.value, 16), label: clip(s?.label, 40) })).filter((s: any) => s.value && figureKnown(s.value, given))
+    const stats = (Array.isArray(x?.stats) ? x.stats : []).slice(0, 4).map((s: any) => ({ value: clip(s?.value, 16), label: mclip(s?.label, 40) })).filter((s: any) => s.value && figureKnown(s.value, given))
     if (layout === 'stats' && stats.length < 2) layout = 'list'
-    if (layout === 'quote' && !clip(x?.quote, 400)) layout = 'text'
-    const bullets = (Array.isArray(x?.bullets) ? x.bullets : []).map((b: any) => clip(b, 110)).filter(Boolean).filter((b: string) => !stats.some((st: any) => st.value && b.indexOf(st.value) >= 0)).slice(0, 8)
+    if (layout === 'quote' && !mclip(x?.quote, 400)) layout = 'text'
+    const bullets = (Array.isArray(x?.bullets) ? x.bullets : []).map((b: any) => mclip(b, 110)).filter(Boolean).filter((b: string) => !stats.some((st: any) => st.value && b.indexOf(st.value) >= 0)).slice(0, 8)
     if (layout === 'list' && !bullets.length) layout = 'text'
     return {
       section: ids.has(str(x?.section)) ? str(x.section) : sections[0].id,
       slide: {
-        kind: 'composed', layout, eyebrow: clip(x?.eyebrow, 40), title: clip(x?.title, 90) || (lang === 'es' ? 'Nueva diapositiva' : 'New slide'), body: clip(x?.body, 480),
-        bullets, stats, quote: clip(x?.quote, 400), by: clip(x?.by, 60), photos: [], caps: [], prompt, details: '',
+        kind: 'composed', layout, eyebrow: mclip(x?.eyebrow, 40), title: mclip(x?.title, 90) || (lang === 'es' ? 'Nueva diapositiva' : 'New slide'), body: mclip(x?.body, 480),
+        bullets, stats, quote: mclip(x?.quote, 400), by: mclip(x?.by, 60), photos: [], caps: [], prompt, details: '',
       },
     }
   })
-  return NextResponse.json({ ok: true, reply: clip(j.reply, 900) || (slides.length ? '' : (lang === 'es' ? 'No tengo una respuesta.' : 'I do not have an answer for that.')), slides })
+  return NextResponse.json({ ok: true, reply: mclip(j.reply, 900) || (slides.length ? '' : (lang === 'es' ? 'No tengo una respuesta.' : 'I do not have an answer for that.')), slides })
 }
