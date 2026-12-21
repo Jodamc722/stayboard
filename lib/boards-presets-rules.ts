@@ -299,7 +299,7 @@ export function waitingCards(rows: WaitingRow[], ix: UnitIndex, ms: Market[], to
 }
 
 /** A reservation email owed to a building's front desk (reservation_notices). property_id is the building's slug. */
-export type NoticeRow = { id: string; property_id?: string | null; listing_id?: string | null; unit_no?: string | null; arrival_date?: string | null; sent_at?: string | null; deleted_at?: string | null }
+export type NoticeRow = { id: string; property_id?: string | null; listing_id?: string | null; unit_no?: string | null; arrival_date?: string | null; sent_at?: string | null; deleted_at?: string | null; portal?: boolean }
 /** RESERVATION EMAILS TO SEND, arrivals up to tomorrow, one card per market for today. Building, unit and day only. */
 export function noticeCards(rows: NoticeRow[], ix: UnitIndex, ms: Market[], today: string): SourceCard[] {
   const tomorrow = addDays(today, 1)
@@ -311,7 +311,7 @@ export function noticeCards(rows: NoticeRow[], ix: UnitIndex, ms: Market[], toda
   })
   return byMarket(open, x => x.m, ms).map(([m, xs]) => ({
     key: marketKey(m, 'notices', today), title: plural(xs.length, 'reservation email', 'reservation emails') + ' to send · ' + mname(m),
-    notes: listOf(xs.map(x => x.name + ' (arrives ' + (str(x.r.arrival_date).slice(0, 10) === today ? 'today' : str(x.r.arrival_date).slice(0, 10) === tomorrow ? 'tomorrow' : dayLabel(str(x.r.arrival_date).slice(0, 10))) + ')')),
+    notes: listOf(xs.map(x => x.name + ' (' + (x.r.portal ? 'register in the building portal, ' : '') + 'arrives ' + (str(x.r.arrival_date).slice(0, 10) === today ? 'today' : str(x.r.arrival_date).slice(0, 10) === tomorrow ? 'tomorrow' : dayLabel(str(x.r.arrival_date).slice(0, 10))) + ')')),
     due_on: today, summary: null, links: [{ id: 'notices', label: 'Reservation emails', url: '/reservation-emails' }], src: 'Front desk · ' + mname(m), bucket: 'high',
   } as SourceCard))
 }

@@ -27,6 +27,7 @@ import {
 } from './boards-sources-rules'
 import { cleanPreset, feedsOf, presetCards, unitIndex, type Preset, type PresetInput, type UnitIndex } from './boards-presets-rules'
 import { awaitingSet } from './response-times'
+import { RESERVATION_EMAILS_KEY, mergeProperties, portalIds } from './reservation-emails'
 import { pageRows } from './db-page'
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -322,7 +323,9 @@ async function presetReads(p: Preset, shared: WorkShared, glitches: any[], today
     const r = await (shared.notices = shared.notices || read(db.from('reservation_notices').select('id,property_id,listing_id,unit_no,arrival_date,sent_at,deleted_at')
       .is('sent_at', null).is('deleted_at', null).gte('arrival_date', addDays(today, -3)).lte('arrival_date', addDays(today, 1)).limit(500), [] as any[])) // deliberate cap: a few days of unsent notices
     if (!r.ok) return null
-    out.notices = r.data
+    // Portal buildings are registered on their site, not emailed: the card says which is which.
+    const portals = portalIds(mergeProperties(await getSetting<any>(RESERVATION_EMAILS_KEY, null).catch(() => null)))
+    out.notices = r.data.map((n: any) => (portals.has(String(n.property_id)) ? { ...n, portal: true } : n))
   }
   return out
 }
