@@ -141,6 +141,8 @@ export const WORDS: Record<string, string> = {
   'Hours vs tasks': 'Horas y tareas',
   'All clear this week': 'Todo en orden esta semana',
   'nothing this week': 'nada esta semana',
+  'Open for discussion': 'Para conversar',
+  'Tasks and projects open': 'Tareas y proyectos abiertos',
   'Nothing is pending.': 'No hay nada pendiente.',
   'A question to ask, not a verdict. A timer that was never started, or work done outside Breezeway, looks the same from here.': 'Es una pregunta, no un veredicto. Un cronómetro que no se inició, o trabajo hecho fuera de Breezeway, se ve igual desde aquí.',
   'Nobody stands out this week.': 'Nadie destaca esta semana.',

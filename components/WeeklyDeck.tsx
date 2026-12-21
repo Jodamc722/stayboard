@@ -471,7 +471,7 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
           <Tile key="p2" label={t('Units blocked now')} value={numOr(d.blocked?.liveNow)} sub={d.blocked ? `${numOr(d.blocked.nightsBlocked)} ${t('nights in 30 days')}` : ''} />,
           <Tile key="p3" label={t('Guest issues open')} value={numOr(tl?.glitches?.open)} sub={tl?.glitches?.overdue ? `${tl.glitches.overdue} ${t('overdue')}` : ''} tone={tl?.glitches?.overdue ? 'bad' : null} />,
           <Tile key="p4" label={t('Claims open')} value={numOr(tl?.claims?.open)} sub={tl?.claims?.dueSoon ? `${tl.claims.dueSoon} ${t('due soon')}` : ''} tone={tl?.claims?.dueSoon ? 'bad' : null} />,
-          <Tile key="p5" label={t('Tasks & Projects open')} value={numOr(q?.tasks?.open)} sub={q?.tasks?.overdue ? `${q.tasks.overdue} ${t('overdue')}` : ''} tone={q?.tasks?.overdue ? 'bad' : null} />,
+          <Tile key="p5" label={t('Tasks and projects open')} value={numOr(q?.tasks?.open)} sub={q?.tasks?.overdue ? `${q.tasks.overdue} ${t('overdue')}` : ''} tone={q?.tasks?.overdue ? 'bad' : null} />,
           <Tile key="p6" label={t('Field tasks overdue')} value={numOr(tl?.overdue?.total)} />,
           <Tile key="p7" label={t('Unpaid stays')} value={numOr(q?.unpaid?.count)} sub={q?.unpaid ? `${q.unpaid.inHouse} ${t('in house')}` : ''} />,
           <Tile key="p8" label={t('Statement items flagged')} value={q?.statements ? numOr(q.statements.review + q.statements.action) : '—'} />,
@@ -488,7 +488,7 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
           <div className="lh-display text-brand-200 tabular-nums" style={{ fontSize: 150, lineHeight: 0.9, width: 190, flex: 'none' }}>{String(k + 1).padStart(2, '0')}</div>
           <div className="flex-1 min-w-0">
             {tp.note ? <p className="font-semibold text-muted" style={{ fontSize: 16, marginBottom: 10 }}>{t('Notes and decisions')}</p> : null}
-            {tp.note ? <p className="text-ink whitespace-pre-wrap" style={{ fontSize: tp.note.length > 500 ? 19 : tp.note.length > 220 ? 23 : 28, lineHeight: 1.42, maxHeight: 430, overflow: 'hidden' }}>{tp.note}</p> : null}
+            {tp.note ? <p className="text-ink whitespace-pre-wrap" style={{ fontSize: tp.note.length > 500 ? 19 : tp.note.length > 220 ? 23 : 28, lineHeight: 1.42, maxHeight: 430, overflow: 'hidden' }}>{tp.note}</p> : <p style={{ fontSize: 28, lineHeight: 1.4, color: SLATE, marginTop: 40 }}>{t('Open for discussion')}</p>}
           </div>
         </div>
       )))
