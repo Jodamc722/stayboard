@@ -15,33 +15,53 @@ export function tabsFor(_m: OpMarket): OpTab[] { return [...OP_TABS] }
 const OP_ALIAS: Record<string, OpTab> = { board: 'today', calendar: 'schedule', brief: 'today' }
 /** A tab the desk can't show falls back to its new home, or the Dashboard. */
 export function deskTab(m: OpMarket, tab: OpTab | string | null | undefined): OpTab { const ts = tabsFor(m); return ts.includes(tab as OpTab) ? tab as OpTab : OP_ALIAS[String(tab)] || ts[0] }
-/** The switch at the top: All, Miami, or North (Broward + Palm Beach, with a sub-filter). */
+/** The switch at the top: All, Miami, or the Broward desk (Broward + Palm Beach, with a sub-filter). The key stays
+ *  'North' (links, heads routing); the LABEL is "Broward" (Jon 12-21: "should be Broward not North... the Broward view
+ *  should include West Palm"). Default sub = Both, so that desk opens on Broward AND Palm Beach together. */
 export type OpMarket = 'All' | 'Miami' | 'North'
-export type OpSub = 'Broward' | 'Palm Beach'
+export type OpSub = 'Both' | 'Broward' | 'Palm Beach'
 export const OP_MARKETS: OpMarket[] = ['All', 'Miami', 'North']
-export const OP_SUBS: OpSub[] = ['Broward', 'Palm Beach']
-/** The market the existing boards understand (lib/segments MARKETS: Miami | Broward | North, where North = Palm Beach). */
-export function boardMarket(m: OpMarket, sub: OpSub): 'All' | 'Miami' | 'Broward' | 'North' {
+export const OP_SUBS: OpSub[] = ['Both', 'Broward', 'Palm Beach']
+export const opMarketLabel = (m: OpMarket) => (m === 'All' ? 'All markets' : m === 'North' ? 'Broward' : m)
+export const opSubLabel = (s: OpSub) => (s === 'Both' ? 'Broward + Palm Beach' : s === 'Broward' ? 'Broward only' : s)
+/** The desk title: "Broward" for both areas, "Broward · Palm Beach" for one. */
+export function opTitle(m: OpMarket, sub: OpSub): string {
+  return m !== 'North' ? opMarketLabel(m) : sub === 'Both' ? 'Broward' : sub === 'Broward' ? 'Broward only' : 'Broward · Palm Beach'
+}
+/** The market the existing boards understand (lib/segments MARKETS: Miami | Broward | North, where North = Palm Beach);
+ *  NorthAll = Broward + Palm Beach (dash, push, stays, new homes take it). */
+export function boardMarket(m: OpMarket, sub: OpSub): 'All' | 'Miami' | 'Broward' | 'North' | 'NorthAll' {
   if (m === 'All') return 'All'
   if (m === 'Miami') return 'Miami'
-  return sub === 'Palm Beach' ? 'North' : 'Broward'
+  return sub === 'Palm Beach' ? 'North' : sub === 'Broward' ? 'Broward' : 'NorthAll'
 }
+/** The single-market boards a desk scope covers (NorthAll shows Broward, then Palm Beach). */
+export function boardMarkets(bm: string): ('All' | 'Miami' | 'Broward' | 'North')[] {
+  return bm === 'NorthAll' ? ['Broward', 'North'] : [bm as 'All' | 'Miami' | 'Broward' | 'North']
+}
+export const boardLabel = (bm: string) => (bm === 'North' ? 'Palm Beach' : bm === 'NorthAll' ? 'Broward + Palm Beach' : bm === 'All' ? 'All markets' : bm)
 /** The desk that shows a board market: Broward and Palm Beach ('North') both live on the North desk. */
 export function deskOfBoardMarket(bm: string): { m: OpMarket; sub: OpSub } {
-  if (bm === 'Miami') return { m: 'Miami', sub: 'Broward' }
+  if (bm === 'Miami') return { m: 'Miami', sub: 'Both' }
   if (bm === 'North') return { m: 'North', sub: 'Palm Beach' }
   if (bm === 'Broward') return { m: 'North', sub: 'Broward' }
-  return { m: 'All', sub: 'Broward' }
+  if (bm === 'NorthAll') return { m: 'North', sub: 'Both' }
+  return { m: 'All', sub: 'Both' }
 }
-/** The morning brief plan for the rail: none on All (two markets, two briefs). */
-export function briefPlan(m: OpMarket, sub: OpSub): 'miami' | 'broward' | 'north' | null {
+/** The morning brief plans for the rail: none on All; Broward + Palm Beach shows both. */
+export function briefPlans(m: OpMarket, sub: OpSub): ('miami' | 'broward' | 'north')[] {
   const b = boardMarket(m, sub)
-  return b === 'All' ? null : b === 'Miami' ? 'miami' : b === 'Broward' ? 'broward' : 'north'
+  return b === 'All' ? [] : b === 'Miami' ? ['miami'] : b === 'Broward' ? ['broward'] : b === 'North' ? ['north'] : ['broward', 'north']
+}
+/** One brief plan, or null when there are none or two. */
+export function briefPlan(m: OpMarket, sub: OpSub): 'miami' | 'broward' | 'north' | null {
+  const ps = briefPlans(m, sub)
+  return ps.length === 1 ? ps[0] : null
 }
 /** Read ?m= / ?sub= / ?tab= back; anything unknown falls to the defaults. */
 export function readOpQuery(q: { m?: string | null; sub?: string | null; tab?: string | null }, fallback: OpMarket = 'All'): { m: OpMarket; sub: OpSub; tab: OpTab } {
   const m = (OP_MARKETS as string[]).includes(String(q.m)) ? q.m as OpMarket : fallback
-  const sub = (OP_SUBS as string[]).includes(String(q.sub)) ? q.sub as OpSub : 'Broward'
+  const sub = (OP_SUBS as string[]).includes(String(q.sub)) ? q.sub as OpSub : 'Both'
   return { m, sub, tab: deskTab(m, q.tab) }
 }
 
@@ -49,9 +69,9 @@ export function readOpQuery(q: { m?: string | null; sub?: string | null; tab?: s
 export type RailStay = { id: string; unit: string; guest: string; checkIn: string; kind: 'Big' | 'VIP' | 'Owner'; inspected: boolean }
 export function railStays(rows: { reservation_id: string; unit_name: string; guest_name: string; check_in: string; reason: string; market: string; status?: string | null; task_id?: string | null }[], market: string): RailStay[] {
   const KIND: Record<string, RailStay['kind']> = { 'big arrival': 'Big', VIP: 'VIP', 'owner stay': 'Owner' }
-  const m = market === 'All' ? null : market
+  const m = market === 'All' ? null : market === 'NorthAll' ? ['Broward', 'North'] : [market]
   return rows
-    .filter(r => KIND[r.reason] && (!m || r.market === m))
+    .filter(r => KIND[r.reason] && (!m || m.includes(r.market)))
     .map(r => ({ id: r.reservation_id, unit: r.unit_name, guest: (r.guest_name || 'Guest').split(/\s+/)[0], checkIn: String(r.check_in).slice(0, 10), kind: KIND[r.reason], inspected: /finished|done|complete/i.test(String(r.status || '')) }))
     .sort((a, b) => a.checkIn.localeCompare(b.checkIn) || a.unit.localeCompare(b.unit))
 }

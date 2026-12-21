@@ -1,7 +1,7 @@
 'use client'
 // OPS DESK DASHBOARD TAB (Jon, 2026-12-18 10:39 AM ET). A date picker (Today, Yesterday, This week, Last 7, Last 30,
 // pick dates), the KPI tiles (each opens its tab), the team table (first names) and the homes coming online.
-// Under All markets: Miami | North side by side. Data: /api/one-page/dash + /api/one-page/newprops. Read-only.
+// Under All markets: Miami | Broward (+ Palm Beach) side by side. Data: /api/one-page/dash + /api/one-page/newprops. Read-only.
 import { useEffect, useState } from 'react'
 import { DASH_PRESETS, type DashPreset, type DashTile, type TeamRow } from '@/lib/one-page-dash-rules'
 import type { NewProp } from '@/lib/one-page-tabs-rules'
@@ -205,7 +205,7 @@ export function OnePageDash({ market, onTab }: { market: string; onTab: (t: stri
       {preset === 'custom' && !from ? <p className="text-[13px] text-slate-500">Pick a start date.</p> : all ? (
         <div className="flex flex-col gap-6 xl:flex-row xl:items-start">
           <Column title="Miami" market="Miami" preset={preset} from={from} to={to} onTab={onTab} compact />
-          <Column title="North" market="NorthAll" preset={preset} from={from} to={to} onTab={onTab} compact />
+          <Column title="Broward" market="NorthAll" preset={preset} from={from} to={to} onTab={onTab} compact />
         </div>
       ) : (
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start">

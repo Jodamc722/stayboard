@@ -52,7 +52,7 @@ export function newPropsFor(rows: NewPropIn[], market: string, showOwner = false
   // The owner's first name only for people who can see owner onboarding (owner PII); everyone else gets null.
   return rows
     .filter(r => !r.complete && r.status.key !== 'archived')
-    .filter(r => market === 'All' || !r.market || r.market === market)
+    .filter(r => market === 'All' || !r.market || r.market === market || (market === 'NorthAll' && (r.market === 'Broward' || r.market === 'North')))
     .map(r => ({ key: '', name: r.name || 'New home', liveDate: r.liveDate || null, stage: r.stage || '—', status: r.status.label, late: r.status.key === 'late', next: r.next.text, nextWho: r.next.who, owner: showOwner ? firstNameOnly(r.ownerName) : null, market: r.market, units: Math.max(1, Number(r.units) || 1) }))
     .sort((a, b) => (a.liveDate || '9999').localeCompare(b.liveDate || '9999') || a.name.localeCompare(b.name))
     .map((r, i) => ({ ...r, key: 'np' + i }))
