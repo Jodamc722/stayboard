@@ -1134,6 +1134,8 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
           <CopyBtn text={ownerLink(code)} label="Copy owner link" />
           <CopyBtn text={origin() + '/owner-onboarding/' + code} label="Copy team link" />
           <a href={'/join/' + code} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2 text-[13px] font-semibold text-ink"><ExternalLink size={13} /> Owner view</a>
+          {/* the owner's multi-calendar: built, shown to the superadmins only (Jon, 2026-12-20) */}
+          {canDelete ? <a href={'/owner-onboarding/calendar?code=' + encodeURIComponent(code)} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2 text-[13px] font-semibold text-ink">Calendar</a> : null}
           <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2 text-[13px] font-semibold text-ink"><Printer size={13} /> Print</button>
         </div>
       </header>

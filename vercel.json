@@ -1,6 +1,6 @@
 {
   "framework": "nextjs",
-  "buildCommand": "next build",
+  "buildCommand": "NODE_OPTIONS=--max-old-space-size=4096 next build",
   "devCommand": "next dev",
   "installCommand": "npm install",
   "crons": [
@@ -91,6 +91,10 @@
     {
       "path": "/api/cron/listing-watch",
       "schedule": "7 14 * * *"
+    },
+    {
+      "path": "/api/cron/desk-sync",
+      "schedule": "41 11,17,22 * * *"
     },
     {
       "path": "/api/cron/expedia-watch",

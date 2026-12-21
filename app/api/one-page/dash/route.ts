@@ -3,20 +3,19 @@
 // window (the mirror) + same-day arrivals (Guesty). Team rows are FIRST NAMES only. Actual minutes come only where
 // kpiVisible (owner/admin, or kpiToTeam on) or a market head for that market (RETHINK) — same rule as /api/command-center. Rules: lib/one-page-dash-rules.
 import { NextRequest, NextResponse } from 'next/server'
-import { requireLevel, isSuperadmin } from '@/lib/access'
+import { requireLevel } from '@/lib/access'
+import { deskKpiOk } from '@/lib/one-page-dash-access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { liveListings } from '@/lib/multical-data'
 import { pageRows } from '@/lib/db-page'
 import { taskTabOf, isDoneStatus } from '@/lib/task-tabs-rules'
 import { getSetting } from '@/lib/app-settings'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from '@/lib/clean-rates'
-import { DASH_V2_KEY, mergeDashV2, kpiVisible } from '@/lib/dispatch-rules'
 import { minsOf } from '@/lib/one-page-today-rules'
-import { dashRange, dashRoll, type DashPreset, type DashTask } from '@/lib/one-page-dash-rules'
+import { dashRange, DASH_PRESET_KEYS, dashRoll, type DashPreset, type DashTask } from '@/lib/one-page-dash-rules'
 import { getTimecardsAudited } from '@/lib/homebase-labor'
 import { nameMatchesRoster } from '@/lib/person-name'
 import { kpiDays, fullNamesByFirst, gapWord, hrs } from '@/lib/one-page-kpi-rules'
-import { MARKET_HEADS_KEY, cleanHeads, headSeesKpi } from '@/lib/market-heads-rules'
 import { getDrrKpi } from '@/lib/drr-kpi'
 import { getStaffing } from '@/lib/staffing-derived'
 import { nameMatches } from '@/lib/person-name'
@@ -27,29 +26,24 @@ export const maxDuration = 60
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 const SCOPE: Record<string, string[] | null> = { All: null, Miami: ['Miami'], Broward: ['Broward'], North: ['North'], NorthAll: ['Broward', 'North'] }
-const PRESETS = ['today', 'yesterday', 'week', 'last7', 'last30', 'custom']
 
 export async function GET(req: NextRequest) {
   const g = await requireLevel('plan', 'view'); if (!g.ok) return g.res
   const sp = req.nextUrl.searchParams
   const market = str(sp.get('market')) || 'All'
   if (!(market in SCOPE)) return NextResponse.json({ ok: false, error: 'Unknown market.' }, { status: 400 })
-  const preset = (PRESETS.includes(str(sp.get('preset'))) ? str(sp.get('preset')) : 'today') as DashPreset
+  const preset = (DASH_PRESET_KEYS.includes(str(sp.get('preset'))) ? str(sp.get('preset')) : 'today') as DashPreset
   const today = todayET()
   const { from, to } = dashRange(preset, today, str(sp.get('from')), str(sp.get('to')))
   try {
     const db = supabaseAdmin()
-    const [units, rateCfg, dashCfg, headsRaw, headsKpi] = await Promise.all([
+    const scope = SCOPE[market]
+    const [units, rateCfg, kpiOk] = await Promise.all([
       liveListings(),
       getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null),
-      getSetting<any>(DASH_V2_KEY, null).catch(() => null),
-      getSetting<any>(MARKET_HEADS_KEY, null).catch(() => null),
-      // Heads see per-cleaner ACTUALS only when this row is {"on":true,"heads":[emails]} and the caller is listed (emails live in the DB only) (getSetting reads JSON objects only). Jon said yes 12-18 22:08Z (Vic 509: the 12-13 rule keeps them Jon/admin-only).
-      getSetting<any>('desk_heads_kpi', null).catch(() => null),
+      // RETHINK (Jon 12-18 20:42Z): a market head sees the KPI hours of the markets they run (All stays owner/admin). lib/one-page-dash-access.
+      deskKpiOk(g.access as any, scope),
     ])
-    const scope = SCOPE[market]
-    // RETHINK (Jon 12-18 20:42Z): a market head sees the KPI hours of the markets they run (All stays owner/admin).
-    const kpiOk = kpiVisible(isSuperadmin(str(g.access.email)) || g.access.role === 'admin', mergeDashV2(dashCfg)) || (headsKpi?.on === true && Array.isArray(headsKpi?.heads) && headsKpi.heads.map((h: unknown) => str(h).trim().toLowerCase()).includes(str(g.access.email).trim().toLowerCase()) && headSeesKpi(str(g.access.email), cleanHeads(headsRaw), scope))
     const mine = new Map(units.filter(u => !scope || scope.includes(u.market)).map(u => [u.listingId, u]))
     const rates = resolveCleanRates(rateCfg)
     const drr = await getDrrKpi()
@@ -105,7 +99,7 @@ export async function GET(req: NextRequest) {
       for (const d of kpiDays(tasks.filter(t => t.done))) { const f = d.person.split(/\s+/)[0]; earned.set(f, (earned.get(f) || 0) + d.kpiMin) }
       const fulls = fullNamesByFirst(tasks.flatMap(t => t.assignees))
       const roster = cards ? Array.from(new Set(cards.map(c => c.name))) : []
-      let cSum = 0, eSum = 0, any = false
+      let cSum = 0, eSum = 0, any = false, cleaners = 0
       for (const row of out.team) {
         const e = earned.get(row.name) ?? 0
         let clocked: number | null = null
@@ -117,9 +111,17 @@ export async function GET(req: NextRequest) {
         row.earnedH = Math.round(e / 6) / 10
         row.clockedH = clocked == null ? null : Math.round(clocked / 6) / 10
         row.gap = gapWord(clocked, e)
-        if (clocked != null) { cSum += clocked; eSum += e; any = true }
+        if (clocked != null) { any = true; if (row.cleans > 0) { cSum += clocked; eSum += e; cleaners++ } }
       }
-      if (any) { const g = gapWord(cSum, eSum); out.tiles.splice(2, 0, { key: 'clocked', label: 'Clocked vs KPI hours', tab: 'team', value: `${hrs(cSum)} / ${hrs(eSum)}`, sub: g?.text || undefined }) }
+      // CLEANERS ONLY (today audit, Jon 2026-12-19: "22 h / 4.1 h — how does this make any sense"). The tile summed the whole
+      // shift of everyone on the team table, inspectors and supervisors included, against KPI hours that only departure cleans
+      // earn. It now adds up the people who finished a departure clean in the window; their rows below still show everyone.
+      // On a range that includes today the day is not over: cleans still in progress earn nothing yet, and the line says so.
+      if (any && cleaners) {
+        const g = gapWord(cSum, eSum)
+        const sub = [g?.text || '', `${cleaners} ${cleaners === 1 ? 'cleaner' : 'cleaners'}`, to >= today ? 'today so far' : ''].filter(Boolean).join(' · ')
+        out.tiles.splice(2, 0, { key: 'clocked', label: 'Clocked vs KPI hours', tab: 'team', value: `${hrs(cSum)} / ${hrs(eSum)}`, sub })
+      }
     }
     // ERIC'S SCORECARD (Jon 12-18 22:37Z: "pull the data directly from Erick's app"; KPI per person AND per team). The DRR's own
     // window (about a month), not the date picker: clocked hours, cleans, minutes per clean, speed vs budget, score. Same

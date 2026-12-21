@@ -5,12 +5,14 @@
 // ?raw=1    admins only: the raw Guesty calendar days, for checking the shape by eye
 // ?cached=1 the Today tile and the board's first paint: the same report, at most 10 minutes old
 //           (the board then re-reads live behind it)
+// ?cached=desk the Listing desk's saved copy (lib/desk-sync): rebuilt three times a day and on Sync
 import { NextRequest, NextResponse } from 'next/server'
 import { unstable_cache } from 'next/cache'
 import { requireLevel } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getMultiCalendar } from '@/lib/guesty'
 import { blockedUnits } from '@/lib/blocked-units'
+import { deskBlocked } from '@/lib/desk-sync'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 90
@@ -41,7 +43,8 @@ export async function GET(req: NextRequest) {
       const cal = await getMultiCalendar(((data || []) as any[]).map(l => String(l.id)), today, ymd(to))
       return NextResponse.json({ ok: true, sampled: cal.length, sample: cal.slice(0, 40).map(d => d.raw) })
     }
-    const report = sp.get('cached') ? await cachedBlocked(days) : await stamped(days)
+    const c = sp.get('cached')
+    const report = c === 'desk' ? await deskBlocked(days) : c ? await cachedBlocked(days) : await stamped(days)
     return NextResponse.json({ ok: true, ...report })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e) }, { status: 500 })

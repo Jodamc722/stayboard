@@ -14,8 +14,10 @@ type Verdict = { id: string; level: 'ok' | 'warn' | 'block'; reason: string }
 type StagedRow = { key: string; listingId: string; unit: string; name: string; date: string; time: string | null; assignee: string | null; warn: string | null }
 const STATE_WORD: Record<string, string> = { departure: 'departure today', vacant: 'vacant', inhouse: 'guest in house', owner: 'owner stay' }
 
-export function OpsAddTasks({ desks, date, people, kpiNow, shiftMin, idOf, onStaged, onClose }: {
+export function OpsAddTasks({ desks, date, people, kpiNow, shiftMin, idOf, onStaged, onClose, startDept }: {
   desks: string[]; date: string; people: string[]; kpiNow: (person: string) => number; shiftMin: number
+  /** Open on the first preset of this department (the Board's Maintenance and supervisors card opens on maintenance). */
+  startDept?: Preset['department']
   idOf: (name: string) => number | 'many' | null; onStaged: () => void; onClose: () => void
 }) {
   const [units, setUnits] = useState<Unit[] | null>(null)
@@ -41,7 +43,8 @@ export function OpsAddTasks({ desks, date, people, kpiNow, shiftMin, idOf, onSta
       const ok = rs.filter(Boolean)
       setUnits(ok.flatMap((j: any) => (j.units || []) as Unit[]).map(u => ({ ...u, building: deskBuilding(u.building, u.unit) })))
       const ps: Preset[] = (ok[0] as any)?.presets || []
-      setPresets(ps); if (!preset && ps[0]) { setPreset(ps[0].id); setName(ps[0].name); setDept(ps[0].department) }
+      const p0 = (startDept && ps.find(p => p.department === startDept)) || ps[0]
+      setPresets(ps); if (!preset && p0) { setPreset(p0.id); setName(p0.name); setDept(p0.department) }
     })
     loadStaged()
   }, [desks.join(','), day]) // eslint-disable-line react-hooks/exhaustive-deps

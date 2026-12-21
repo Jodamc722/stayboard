@@ -45,7 +45,7 @@ export async function checkTasks(asks: GuardAsk[]): Promise<GuardVerdict[]> {
   if (!asks.length) return []
   const ids = Array.from(new Set(asks.map(a => String(a.listingId || '')).filter(Boolean)))
   const types = asks.map(a => a.type || guardTypeOf(a.name || ''))
-  const failClosed = (why: string) => types.map(t => t === 'other' ? { level: 'warn' as const, reason: 'not a planned type: check the unit' } : { level: 'block' as const, reason: why })
+  const failClosed = (why: string) => types.map(t => t === 'other' || t === 'maintenance' ? { level: 'warn' as const, reason: t === 'maintenance' ? 'could not read the unit: check who is in house first' : 'not a planned type: check the unit' } : { level: 'block' as const, reason: why })
   const facts = await factsFor(ids, asks.map(a => a.date).filter(Boolean), { live: types.includes('onboarding') })
   // FAIL CLOSED: if the stays or tasks can't be read, nothing planned goes through.
   if (!facts) return failClosed('could not read the bookings')

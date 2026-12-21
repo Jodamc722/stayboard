@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { DASH_PRESETS, type DashPreset, type DashTile, type TeamRow } from '@/lib/one-page-dash-rules'
 import type { NewProp } from '@/lib/one-page-tabs-rules'
 import { kpiSourceLine, type DrrPerson, type DrrTeam } from '@/lib/drr-kpi-rules'
+import type { MaintRow } from '@/lib/one-page-maint-rules'
 
 const NAVY = '#0A175F', SLATE = '#6D7480'
 type Dash = { ok: boolean; from: string; to: string; today: string; kpiView: boolean; clockedAt?: string | null; tiles: DashTile[]; team: TeamRow[]; kpiSource?: 'drr' | 'estimate' | 'mixed' | null; drr?: Drr | null; truncated?: boolean; error?: string }
@@ -16,13 +17,66 @@ function useDash(market: string, preset: DashPreset, from: string, to: string) {
   const [d, setD] = useState<Dash | null>(null)
   useEffect(() => {
     setD(null)
+    // ONLY THE ANSWER TO THE LAST TAP (today audit, Jon 2026-12-19: "Yesterday" showed today's numbers under a 12/19
+    // header). Every date tap starts a read; a slower earlier one (Today, with its Homebase hours) landed after the
+    // Yesterday one and replaced it. A read that is no longer the current one is cancelled and its answer dropped.
+    const ac = new AbortController()
+    let live = true
     const q = new URLSearchParams({ market, preset, ...(preset === 'custom' ? { from, to } : {}) })
-    fetch('/api/one-page/dash?' + q.toString(), { cache: 'no-store' }).then(r => r.json()).then(setD).catch(() => setD({ ok: false, error: 'Could not load the dashboard.' } as Dash))
+    fetch('/api/one-page/dash?' + q.toString(), { cache: 'no-store', signal: ac.signal }).then(r => r.json())
+      .then(j => { if (live) setD(j) }).catch(() => { if (live) setD({ ok: false, error: 'Could not load the dashboard.' } as Dash) })
+    return () => { live = false; ac.abort() }
   }, [market, preset, from, to])
   return d
 }
 
-function Column({ title, market, preset, from, to, onTab, compact }: { title?: string; market: string; preset: DashPreset; from: string; to: string; onTab: (t: string) => void; compact?: boolean }) {
+type Maint = { ok: boolean; hidden?: boolean; from: string; to: string; today?: string; rate?: number; rows: MaintRow[]; total: MaintRow | null; error?: string }
+function useMaint(market: string, preset: DashPreset, from: string, to: string) {
+  const [d, setD] = useState<Maint | null>(null)
+  useEffect(() => {
+    setD(null)
+    const ac = new AbortController()
+    let live = true
+    const q = new URLSearchParams({ market, preset, ...(preset === 'custom' ? { from, to } : {}) })
+    fetch('/api/one-page/maint?' + q.toString(), { cache: 'no-store', signal: ac.signal }).then(r => r.json())
+      .then(j => { if (live) setD(j) }).catch(() => { if (live) setD({ ok: false, error: 'Could not read maintenance hours.' } as Maint) })
+    return () => { live = false; ac.abort() }
+  }, [market, preset, from, to])
+  return d
+}
+
+// MAINTENANCE: BILLED vs CLOCKED (Jon 2026-12-19: "billable time versus maintenance hours"). The maintenance crew only.
+function MaintCard({ market, preset, from, to }: { market: string; preset: DashPreset; from: string; to: string }) {
+  const m = useMaint(market, preset, from, to)
+  if (m && m.ok && m.hidden) return null
+  const pctCell = (r: MaintRow) => (r.pct == null ? '—' : r.pct + '%')
+  return (
+    <section className="rounded-2xl border border-line bg-white p-4">
+      <h3 className="text-[13px] font-semibold text-ink">Maintenance: billed vs clocked {m && m.ok ? <span className="ml-1 font-normal text-slate-500">{m.from === m.to ? md(m.from) : `${md(m.from)} – ${md(m.to)}`}</span> : null}</h3>
+      {!m ? <p className="mt-1 text-[12.5px] text-slate-400">Loading…</p> : !m.ok ? <p className="mt-1 text-[12.5px] text-slate-600">{m.error || 'Could not read maintenance hours.'}</p>
+        : !m.rows.length ? <p className="mt-1 text-[12.5px] text-slate-500">No maintenance hours in this window.</p> : (
+          <>
+            <table className="mt-2 w-full text-left text-[12.5px]">
+              <thead><tr className="text-[11.5px]" style={{ color: SLATE }}>
+                <th className="py-1 pr-2 font-semibold">Name</th><th className="py-1 pr-2 font-semibold">Clocked</th><th className="py-1 pr-2 font-semibold">Billed</th><th className="py-1 pr-2 font-semibold">Billed share</th><th className="py-1 font-semibold">Closed, no charge</th>
+              </tr></thead>
+              <tbody className="divide-y divide-[#EEF0F4]">
+                {m.rows.concat(m.total && m.rows.length > 1 ? [m.total] : []).map(r => (
+                  <tr key={r.name} className={'text-ink ' + (r === m.total ? 'font-semibold' : '')}>
+                    <td className="py-1.5 pr-2 font-semibold">{r.name}</td><td className="py-1.5 pr-2">{r.clockedH} h</td><td className="py-1.5 pr-2">{r.billedH} h</td>
+                    <td className="py-1.5 pr-2">{pctCell(r)}</td><td className="py-1.5">{r.noCharge} of {r.tasks}</td>
+                  </tr>))}
+              </tbody>
+            </table>
+            <p className="mt-1 text-[11.5px] text-slate-500">Clocked: Homebase. Billed: charges entered on finished Breezeway tasks at ${m.rate || 40} an hour. 17WEST work is not billed by design.{m.today && m.to >= m.today ? ' Today is not over yet.' : ''}</p>
+          </>)}
+    </section>)
+}
+
+/** Also used by the ops board preview (/ops) Dashboard, which shows Today and the KPI week side by side and keeps Eric's
+ *  scorecard once, below them (noDrr). */
+export function DashColumn(p: { title?: string; market: string; preset: DashPreset; from: string; to: string; onTab: (t: string) => void; compact?: boolean; noDrr?: boolean }) { return <Column {...p} /> }
+function Column({ title, market, preset, from, to, onTab, compact, noDrr }: { title?: string; market: string; preset: DashPreset; from: string; to: string; onTab: (t: string) => void; compact?: boolean; noDrr?: boolean }) {
   const d = useDash(market, preset, from, to)
   const hasClock = !!d?.ok && d.team.some(r => r.clockedH != null)
   return (
@@ -74,7 +128,8 @@ function Column({ title, market, preset, from, to, onTab, compact }: { title?: s
                 {hasClock && d.clockedAt ? <p className="mt-1 text-[11.5px] text-slate-500">Clocked hours read live from Homebase · refreshed {new Date(d.clockedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. Edited punches show on the next load.</p> : null}
               </div>) : <p className="mt-1 text-[12.5px] text-slate-500">No finished work in this window.</p>}
           </section>
-          {d.drr ? <DrrCard drr={d.drr} /> : null}
+          {d.kpiView ? <MaintCard market={market} preset={preset} from={from} to={to} /> : null}
+          {d.drr && !noDrr ? <DrrCard drr={d.drr} /> : null}
         </>)}
     </div>)
 }

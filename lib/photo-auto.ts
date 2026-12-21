@@ -19,7 +19,7 @@
 //   7. size           a source under 1600 px on the long side is upscaled (Lanczos) to 2048, so it clears the size
 //                     the booking sites ask for. Resampling only.
 // Strength (Subtle 0.6 · Standard 1 · Stronger 1.3) scales every step.
-import sharp from 'sharp'
+import sharp, { type Metadata, type Sharp } from 'sharp'
 
 export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 
@@ -38,15 +38,15 @@ export function toneLut(gamma: number, lift: number, roll = 0): Uint8Array {
   return lut
 }
 
-export type AutoResult = { pipe: sharp.Sharp; why: string; upscaled: boolean }
+export type AutoResult = { pipe: Sharp; why: string; upscaled: boolean }
 
 /**
  * `src` is the photo as downloaded; `base` is it already turned / flipped as wanted (no resize yet).
  * Returns a pipeline ready for the sRGB JPEG encode.
  */
-export async function autoEnhance(src: Buffer, base: sharp.Sharp, strength = 1): Promise<AutoResult> {
+export async function autoEnhance(src: Buffer, base: Sharp, strength = 1): Promise<AutoResult> {
   const s = clamp(strength, 0.4, 1.4)
-  const meta = await sharp(src, { failOn: 'none' }).metadata().catch(() => ({} as sharp.Metadata))
+  const meta = await sharp(src, { failOn: 'none' }).metadata().catch(() => ({} as Metadata))
   const longSide = Math.max(Number(meta.width) || 0, Number(meta.height) || 0)
   const upscaled = longSide > 0 && longSide < 1600
   const sized = upscaled

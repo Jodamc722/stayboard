@@ -34,7 +34,7 @@ import { requireLevel } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { loadListingAi } from '@/lib/listing-ai-server'
 import { presetByKey, NONE_PRESET, clampPreset, type EnhancePreset } from '@/lib/listing-ai'
-import sharp from 'sharp'
+import sharp, { type Metadata, type Sharp } from 'sharp'
 import { autoEnhance, clamp } from '@/lib/photo-auto'
 
 export const dynamic = 'force-dynamic'
@@ -58,7 +58,7 @@ async function ensureBucket(sb: ReturnType<typeof supabaseAdmin>) {
 // invents pixels. Contrast uses sharp's linear(a, b) with the offset derived from the multiplier
 // so mid-tones hold (this reproduces the old 1.06 / -6 exactly). Warmth is a mild white-balance
 // shift: red up, blue down by the same fraction, which is why it never tints toward monochrome.
-function applyPreset(pipe: sharp.Sharp, p: EnhancePreset): sharp.Sharp {
+function applyPreset(pipe: Sharp, p: EnhancePreset): Sharp {
   let out = pipe
   if (p.brightness !== 1 || p.saturation !== 1) out = out.modulate({ brightness: p.brightness, saturation: p.saturation })
   // Contrast pivots on mid-grey (128): y = a·x + 128·(1 − a). The old offset −(a − 1)·100 pivoted at
@@ -97,7 +97,7 @@ async function renderVersion(sb: ReturnType<typeof supabaseAdmin>, listingId: st
   // Turn after the EXIF auto-orient, as its own step (sharp applies one rotate per pipeline).
   if (turn) base = sharp(await base.toBuffer(), { failOn: 'none' }).rotate(turn)
   if (flip) base = base.flop()
-  let piped: sharp.Sharp, why = ''
+  let piped: Sharp, why = ''
   if (preset.key === 'auto') {
     try { const a = await autoEnhance(buf, base.clone(), strength); piped = a.pipe; why = a.why }
     catch { piped = applyPreset(base.resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true }), preset) }
@@ -176,10 +176,10 @@ async function processOne(
   if (preset.key === 'none') return { _id: id, mirroredUrl, preset: 'none', presetName: 'None', bytesBefore: buf.length }
 
   // 2) ENHANCE with the chosen preset — deliberately gentle: real-estate honest, never fake-looking.
-  const meta = await sharp(buf, { failOn: 'none' }).metadata().catch(() => ({} as sharp.Metadata))
+  const meta = await sharp(buf, { failOn: 'none' }).metadata().catch(() => ({} as Metadata))
   const raw0 = sharp(buf, { failOn: 'none' }).rotate()
   const base = raw0.clone().resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true })
-  let piped: sharp.Sharp, autoWhy = ''
+  let piped: Sharp, autoWhy = ''
   if (preset.key === 'auto') {
     try { const a = await autoEnhance(buf, raw0, strength); piped = a.pipe; autoWhy = a.why } catch { piped = applyPreset(base, preset) }
   } else piped = applyPreset(base, preset)

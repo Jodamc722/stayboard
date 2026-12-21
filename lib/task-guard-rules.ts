@@ -2,7 +2,7 @@
 // guests in them, we don't do stayover clean... make it smart"). One judge for every path that files a
 // task on a unit: the one-page bulk bar, Ask AI drafts, drag/assign and Eve's board-route task creation.
 // Server side (reads the reservations): lib/task-guard.ts. Tested in lib/__tests__/task-guard.test.mjs.
-export const GUARD_TYPES = ['strip', 'deep_clean', 'hk_audit', 'pm_vacant', 'stayover', 'departure', 'unit_check', 'inspection', 'onboarding', 'other'] as const
+export const GUARD_TYPES = ['strip', 'deep_clean', 'hk_audit', 'pm_vacant', 'stayover', 'departure', 'unit_check', 'inspection', 'maintenance', 'onboarding', 'other'] as const
 export type GuardType = typeof GUARD_TYPES[number]
 export type GuardVerdict = { level: 'ok' | 'warn' | 'block'; reason: string }
 /** A confirmed stay on the unit: dates are YYYY-MM-DD, check-out is the morning the guest leaves. */
@@ -22,6 +22,7 @@ export function guardTypeOf(nameOrId: string): GuardType {
   if (/unit\s*check|walk\s*-?\s*through/.test(s)) return 'unit_check'
   if (/inspect/.test(s)) return 'inspection'
   if (/vacant|prevent(a)?tive maint|\bpm\b/.test(s)) return 'pm_vacant'
+  if (/maintenance|^maint\b/.test(s)) return 'maintenance'
   return 'other'
 }
 
@@ -108,6 +109,14 @@ export function judgeFacts(type: GuardType, f: DayFacts): GuardVerdict {
       if (f.departing && f.arriving) return CHECK('turn day: after the departure clean, before arrival')
       if (f.departing) return f.depClean === 'done' ? OK('after the departure clean') : CHECK('after the departure clean')
       return OK()
+    case 'maintenance':
+      // Jon 12-14: maintenance in an occupied unit needs the guest's permission to enter (PTE) through CCS first.
+      if (f.inHouse) return CHECK('guest in house: needs CCS permission to enter')
+      if (f.ownerBlock) return CHECK('owner block: check with the owner first')
+      if (f.departing && f.arriving) return CHECK('turn day: after checkout, before arrival')
+      if (f.departing) return CHECK('after checkout')
+      if (f.arriving) return CHECK('finish before check-in')
+      return OK()
     case 'hk_audit':
       if (f.cleanDoneToday) return OK()
       if (f.cleanToday) return CHECK('after today\'s clean is finished')
@@ -131,7 +140,7 @@ export function judgeTask(type: GuardType, date: string, stays: GuardStay[]): Gu
   return judgeFacts(type, factsOf(date, stays))
 }
 
-const LABEL: Record<GuardType, string> = { strip: 'Strip', deep_clean: 'Deep clean', hk_audit: 'HK audit', pm_vacant: 'This work', stayover: 'Stayover clean', departure: 'Departure clean', unit_check: 'Unit check', inspection: 'Inspection', onboarding: 'Onboarding work', other: 'Task' }
+const LABEL: Record<GuardType, string> = { strip: 'Strip', deep_clean: 'Deep clean', hk_audit: 'HK audit', pm_vacant: 'This work', stayover: 'Stayover clean', departure: 'Departure clean', unit_check: 'Unit check', inspection: 'Inspection', maintenance: 'Maintenance', onboarding: 'Onboarding work', other: 'Task' }
 
 /** The rule table as built, for the people who check it. */
 export const GUARD_RULES: { type: GuardType; allowed: string }[] = [
@@ -143,6 +152,7 @@ export const GUARD_RULES: { type: GuardType; allowed: string }[] = [
   { type: 'inspection', allowed: 'vacant, or after today\'s departure clean and before arrival. Occupied or owner block = check (CCS entry).' },
   { type: 'hk_audit', allowed: 'a clean finished today (a clean still open = check).' },
   { type: 'pm_vacant', allowed: 'vacant; arrival or checkout day = check.' },
+  { type: 'maintenance', allowed: 'vacant; occupied or owner block = check (CCS entry first); arrival day = check (finish before check-in).' },
   { type: 'onboarding', allowed: 'unit not live yet (never had a guest).' },
   { type: 'other', allowed: 'anything else is "to check".' },
 ]
@@ -182,6 +192,7 @@ export function isOutsideGuesty(building: string, nickname: string, list: string
 export function judgeOutsideGuesty(type: GuardType): GuardVerdict {
   if (type === 'other') return { level: 'warn', reason: 'not a planned type: check the unit' }
   if (type === 'inspection') return { level: 'warn', reason: 'bookings are in Cloudbeds: check who is in house' }
+  if (type === 'maintenance') return { level: 'warn', reason: 'bookings are in Cloudbeds: check who is in house, CCS permission to enter' }
   return { level: 'block', reason: 'bookings are in Cloudbeds: Lighthouse can\'t see if a guest is in house' }
 }
 export const guardLabel = (t: GuardType) => LABEL[t]

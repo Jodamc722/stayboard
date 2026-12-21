@@ -4,20 +4,30 @@
 // KPI minutes per departure clean = lib/clean-rates priceClean (P&L labor $ / $20 an hour), the same as Today.
 // Actual minutes need Breezeway start/finish stamps, which only show where kpiVisible (owner/admin, or kpiToTeam).
 
-export type DashPreset = 'today' | 'yesterday' | 'week' | 'last7' | 'last30' | 'custom'
+// KPI WEEK (Jon 2026-12-19 23:22 ET: "the KPI week, which is Sunday to Saturday"). "week" is the KPI week so far (Sunday
+// through today) and "lastweek" the last full one, Sunday to Saturday. Before this, "This week" started on Monday.
+export type DashPreset = 'today' | 'yesterday' | 'week' | 'lastweek' | 'last7' | 'last30' | 'custom'
 export const DASH_PRESETS: { key: DashPreset; label: string }[] = [
-  { key: 'today', label: 'Today' }, { key: 'yesterday', label: 'Yesterday' }, { key: 'week', label: 'This week' },
+  { key: 'today', label: 'Today' }, { key: 'yesterday', label: 'Yesterday' }, { key: 'week', label: 'KPI week' }, { key: 'lastweek', label: 'Last KPI week' },
   { key: 'last7', label: 'Last 7 days' }, { key: 'last30', label: 'Last 30 days' }, { key: 'custom', label: 'Pick dates' },
 ]
+export const DASH_PRESET_KEYS: string[] = DASH_PRESETS.map(p => p.key)
 export const DASH_MAX_DAYS = 92
 
 const addDays = (ymd: string, n: number) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 const YMD = /^\d{4}-\d{2}-\d{2}$/
 
-/** The window for a preset. "This week" starts Monday. Custom is clamped to DASH_MAX_DAYS and never after today. */
+/** The KPI week (Sunday to Saturday) that holds `day`. */
+export function kpiWeek(day: string): { from: string; to: string } {
+  const sun = addDays(day, -new Date(day + 'T12:00:00Z').getUTCDay())
+  return { from: sun, to: addDays(sun, 6) }
+}
+/** The window for a preset. "week" is the KPI week so far (Sunday to today); "lastweek" the last full Sunday to Saturday.
+ *  Custom is clamped to DASH_MAX_DAYS and never after today. */
 export function dashRange(preset: DashPreset, today: string, from?: string, to?: string): { from: string; to: string } {
   if (preset === 'yesterday') return { from: addDays(today, -1), to: addDays(today, -1) }
-  if (preset === 'week') { const wd = (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7; return { from: addDays(today, -wd), to: today } }
+  if (preset === 'week') return { from: kpiWeek(today).from, to: today }
+  if (preset === 'lastweek') return kpiWeek(addDays(kpiWeek(today).from, -1))
   if (preset === 'last7') return { from: addDays(today, -6), to: today }
   if (preset === 'last30') return { from: addDays(today, -29), to: today }
   if (preset === 'custom' && from && YMD.test(from)) {
@@ -59,6 +69,14 @@ const pct = (a: number, b: number) => (b ? Math.round((100 * a) / b) : null)
 export const PM_NAME = /\b(pm|preventive|preventative|filter|coil)\b/i
 export const DEEP_NAME = /\bdeep\b/i
 
+/** "3 still open, all assigned" · "3 still open, 1 with nobody" · "all 5 done" · "No departures". */
+export function assignSub(dep: Pick<DashTask, 'done' | 'assignees'>[]): string {
+  if (!dep.length) return 'No departures in range'
+  const open = dep.filter(t => !t.done), nobody = open.filter(t => !t.assignees.length).length
+  if (!open.length) return `All ${dep.length} done`
+  return `${open.length} still open, ${nobody ? nobody + ' with nobody' : 'all assigned'}`
+}
+
 /**
  * Tiles and team table. `arrivals` = "listingId|YYYY-MM-DD" → check-in minutes (ET) for a stay starting that day.
  * A turn is a departure clean on a day its unit has an arrival; it is ready when it finished before check-in.
@@ -82,7 +100,9 @@ export function dashRoll(tasks: DashTask[], arrivals: Record<string, number>, kp
     { key: 'cleans', label: 'Cleans done', tab: 'schedule', value: `${done.length} / ${dep.length}` },
     { key: 'ready', label: 'Turns ready by check-in', tab: 'today', value: turns.length ? pct(ready.length, turns.length) + '%' : '—', sub: turns.length ? `${ready.length} of ${turns.length}` : 'No same-day turns' },
     { key: 'insp', label: 'Inspections done', tab: 'inspections', value: `${insp.filter(t => t.done).length} / ${insp.length}` },
-    { key: 'assign', label: 'Departures to assign', tab: 'schedule', value: String(dep.filter(t => !t.done && !t.assignees.length).length), sub: `${dep.length} departure${dep.length === 1 ? '' : 's'} in range`, alert: turns.some(t => !t.done && !t.assignees.length) },
+    // SAYS WHAT IS LEFT (today audit, Jon 2026-12-19: "how does this make any sense"): "0 to assign · 5 in range" beside
+    // "2 / 5 cleans done" read as a contradiction. The 3 not done were assigned; the line now says so.
+    { key: 'assign', label: 'Departures to assign', tab: 'schedule', value: String(dep.filter(t => !t.done && !t.assignees.length).length), sub: assignSub(dep), alert: turns.some(t => !t.done && !t.assignees.length) },
   ]
   const by = new Map<string, { cleans: number; a: number; k: number; n: number; within: number; inspections: number; other: number }>()
   const row = (n: string) => { const k = first(n); if (!by.has(k)) by.set(k, { cleans: 0, a: 0, k: 0, n: 0, within: 0, inspections: 0, other: 0 }); return by.get(k)! }
