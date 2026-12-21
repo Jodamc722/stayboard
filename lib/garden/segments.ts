@@ -122,12 +122,16 @@ export async function hasRoomRevenue(): Promise<boolean> {
 // Guesty is only read for nights before the cutover: a stay must check in before it.
 const BEFORE_CUTOVER = '2026-12-07'
 /** Add to `held` every Guesty confirmation code Cloudbeds holds under its thirdPartyIdentifier, whatever its dates. */
-async function holdCodes(held: CbHeld, codes: unknown[]) {
+/** false when a read failed: a ported stay could then count twice, so the caller marks the numbers partial (Vic 12-21). */
+async function holdCodes(held: CbHeld, codes: unknown[]): Promise<boolean> {
   const want = Array.from(new Set(codes.map(codeKey).filter(c => c && !held.codes.has(c))))
+  let ok = true
   for (let i = 0; i < want.length; i += 150) {
-    const { data } = await supabaseAdmin().from('garden_reservations').select('tpi:raw->>thirdPartyIdentifier').in('raw->>thirdPartyIdentifier', want.slice(i, i + 150)).limit(1000)
+    const { data, error } = await supabaseAdmin().from('garden_reservations').select('tpi:raw->>thirdPartyIdentifier').in('raw->>thirdPartyIdentifier', want.slice(i, i + 150)).limit(1000)
+    if (error) { ok = false; continue }
     for (const r of ((data || []) as any[])) { const c = codeKey(r.tpi); if (c) held.codes.add(c) }
   }
+  return ok
 }
 
 export async function loadStays(from: string, to: string): Promise<{ rooms: SegRoom[]; stays: SegStay[]; partial: boolean }> {
@@ -147,10 +151,10 @@ export async function loadStays(from: string, to: string): Promise<{ rooms: SegR
   const stays: SegStay[] = []
   for (const r of (cb.rows as any[])) { const st = fromCb(r, botanica); if (st) { holdCb(held, r); stays.push(st) } }
   // A ported Guesty stay can sit in Cloudbeds under a check-in outside this window: also hold every code Cloudbeds has for these.
-  await holdCodes(held, (gy.rows as any[]).map(r => r.confirmation_code))
+  const matched = await holdCodes(held, (gy.rows as any[]).map(r => r.confirmation_code))
   for (const r of (gy.rows as any[])) { const st = fromGy(r, listingRoom, held); if (st) stays.push(st) }
-  // partial = a read stopped early (an error or the page ceiling): the numbers would be short, so say so.
-  return { rooms, stays, partial: !!(cb as any).truncated || !!(gy as any).truncated }
+  // partial = a read stopped early (an error or the page ceiling) or the code match failed: say so.
+  return { rooms, stays, partial: !!(cb as any).truncated || !!(gy as any).truncated || !matched }
 }
 
 /** Bookings MADE in [from, to], for any stay date (Cloudbeds by its created date, Guesty Botanica by
@@ -166,16 +170,17 @@ export async function loadBooked(from: string, to: string): Promise<{ stays: Seg
     ids.length ? pageRows<any>((a, b) => db.from('guesty_reservations').select(GY_COLS).in('listing_id', ids).lte('check_in', BEFORE_CUTOVER).gte('created_at', from).lt('created_at', end).order('id').range(a, b), 20) : Promise.resolve({ rows: [] as any[], truncated: false }),
   ])
   const held = emptyHeld(), stays: SegStay[] = []
+  let matchFailed = false
   for (const r of (cb.rows as any[])) { const st = fromCb(r, botanica); if (st) { holdCb(held, r); stays.push(st) } }
   // A Guesty stay Cloudbeds holds may have been created outside this window there: check by code, then guest + arrival.
   const gyRows = gy.rows as any[]
   if (gyRows.length) {
-    await holdCodes(held, gyRows.map(r => r.confirmation_code))
+    if (!(await holdCodes(held, gyRows.map(r => r.confirmation_code)))) matchFailed = true
     const cis = Array.from(new Set(gyRows.map(r => s(r.check_in).slice(0, 10)).filter(Boolean)))
-    for (let i = 0; i < cis.length; i += 150) { const { data } = await db.from('garden_reservations').select('guest_name,check_in').in('check_in', cis.slice(i, i + 150)).limit(1000); for (const r of ((data || []) as any[])) held.names.add(nameKey(r.guest_name, s(r.check_in).slice(0, 10))) }
+    for (let i = 0; i < cis.length; i += 150) { const { data, error } = await db.from('garden_reservations').select('guest_name,check_in').in('check_in', cis.slice(i, i + 150)).limit(1000); if (error) matchFailed = true; for (const r of ((data || []) as any[])) held.names.add(nameKey(r.guest_name, s(r.check_in).slice(0, 10))) }
   }
   for (const r of gyRows) { const st = fromGy(r, listingRoom, held); if (st) stays.push(st) }
-  return { stays, partial: !!(cb as any).truncated || !!(gy as any).truncated }
+  return { stays, partial: !!(cb as any).truncated || !!(gy as any).truncated || matchFailed }
 }
 
 /** A stay as one scope sees it: only its rooms in the scope, with their share of the money. null = not in scope. */

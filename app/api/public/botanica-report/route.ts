@@ -148,6 +148,7 @@ export async function GET(req: NextRequest) {
     }
     return NextResponse.json({ ok: true, label: 'Botanica', rule: 'Airbnb bookings only (never HotelTonight). Guesty before ' + BOTANICA_CUTOVER + ', Cloudbeds from it.', basis: BOTANICA_BASIS, rateMissingStays, partial: all.partial, openedOn: PHASES[0].from, today, through: lastDay, bannerImage, bannerOverride, bannerOptions, lastSync, hotelRooms, days, reconcile })
   } catch (e: any) {
-    return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
+    console.error('[botanica-report]', e)
+    return NextResponse.json({ ok: false, error: 'The report could not be built. Try again.' }, { status: 500 })
   }
 }
