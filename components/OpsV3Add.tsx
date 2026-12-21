@@ -14,10 +14,12 @@ type Verdict = { id: string; level: 'ok' | 'warn' | 'block'; reason: string }
 type StagedRow = { key: string; listingId: string; unit: string; name: string; date: string; time: string | null; assignee: string | null; warn: string | null }
 const STATE_WORD: Record<string, string> = { departure: 'departure today', vacant: 'vacant', inhouse: 'guest in house', owner: 'owner stay' }
 
-export function OpsAddTasks({ desks, date, people, kpiNow, shiftMin, idOf, onStaged, onClose, startDept }: {
+export function OpsAddTasks({ desks, date, people, kpiNow, shiftMin, idOf, onStaged, onClose, startDept, startPerson }: {
   desks: string[]; date: string; people: string[]; kpiNow: (person: string) => number; shiftMin: number
   /** Open on the first preset of this department (the Board's Maintenance and supervisors card opens on maintenance). */
   startDept?: Preset['department']
+  /** Open with this person picked (a cleaner row's "+ Task" on the round 2 Today). */
+  startPerson?: string
   idOf: (name: string) => number | 'many' | null; onStaged: () => void; onClose: () => void
 }) {
   const [units, setUnits] = useState<Unit[] | null>(null)
@@ -29,7 +31,7 @@ export function OpsAddTasks({ desks, date, people, kpiNow, shiftMin, idOf, onSta
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [day, setDay] = useState(date)
   const [time, setTime] = useState('')
-  const [person, setPerson] = useState('')
+  const [person, setPerson] = useState(startPerson || '')
   const [note, setNote] = useState('')
   const [verdicts, setVerdicts] = useState<Record<string, Verdict> | null>(null)
   const [busy, setBusy] = useState(false)

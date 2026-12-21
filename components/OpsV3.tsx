@@ -3,30 +3,38 @@
 // market-dashboards/v3/build-list-v3.md). PR A = shell + Board + Dashboard. Schedule Day (smart order, suggestions),
 // + Add tasks and the new Week / By property come in the next PRs; until then those tabs embed today's desk views.
 // The team's desk (/plan) is untouched. Rules: lib/ops-v3-rules.
-import { useEffect, useState } from 'react'
-import { ScheduleBoard } from '@/components/ScheduleBoard'
-import { OnePageSchedule } from '@/components/OnePageSchedule'
-import { OnePageByProperty } from '@/components/OnePageByProperty'
+// ROUND 2 (Jon 2026-12-21 15:26Z "radical revamp"): Board replaced by Today (components/OpsDeskToday, lib/ops-desk-r2-rules).
+import { useEffect, useMemo, useState } from 'react'
+import dynamic from 'next/dynamic'
 import { DeskPushBar } from '@/components/DeskPushBar'
-import { MarketTeam } from '@/components/MarketTeam'
-import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
-import { DeskInspections, DeskNewProps } from '@/components/OnePageTabs'
-import { OpsScheduleDay, ScheduleAdd } from '@/components/OpsV3Schedule'
-import { OpenClose } from '@/components/OpenClose'
-import { DeparturesCard, CrewCard } from '@/components/OpsV3Board'
+import { OpsScheduleDay } from '@/components/OpsV3Schedule'
+import { CrewCard } from '@/components/OpsV3Board'
+import { OpsDeskToday } from '@/components/OpsDeskToday'
 import { DashColumn } from '@/components/OnePageDash'
 import { kpiWeek } from '@/lib/one-page-dash-rules'
-import { NAVY, SAND, SLATE, RED, getJson, todayET, STATE, LABEL, STATE_ORDER, Box, borderOf, useDay, useStage, type LTask } from '@/components/ops-v3-ui'
-import {
-  readiness, needsNow, inspOrder, suggestPerson, leadOf, unitState, groupUnits, layDay, arrivalWord, clock, isClean, toMin, DAY_START,
-  type V3Task, type V3Stay, type UnitState, type V3Tile, type V3Person,
-} from '@/lib/ops-v3-rules'
+import { NAVY, SAND, SLATE, RED, getJson, todayET, LABEL, Box, useDay, useStage } from '@/components/ops-v3-ui'
+import { inspOrder, arrivalWord, isClean, type V3Tile, type V3Person } from '@/lib/ops-v3-rules'
+
+// SPEED (audit 12-21, C): the other tabs load only when opened (ScheduleBoard alone is ~1,900 lines).
+const ld = <div className="rounded-2xl border border-line bg-white p-4 text-[13px] text-slate-400">Loading…</div>
+const ScheduleBoard = dynamic(() => import('@/components/ScheduleBoard').then(m => m.ScheduleBoard), { loading: () => ld })
+const OnePageSchedule = dynamic(() => import('@/components/OnePageSchedule').then(m => m.OnePageSchedule), { loading: () => ld })
+const OnePageByProperty = dynamic(() => import('@/components/OnePageByProperty').then(m => m.OnePageByProperty), { loading: () => ld })
+const MarketTeam = dynamic(() => import('@/components/MarketTeam').then(m => m.MarketTeam), { loading: () => ld })
+const DeskUpkeep = dynamic(() => import('@/components/OnePageUpkeep').then(m => m.DeskUpkeep), { loading: () => ld })
+const DeskInventory = dynamic(() => import('@/components/OnePageUpkeep').then(m => m.DeskInventory), { loading: () => ld })
+const DeskInspections = dynamic(() => import('@/components/OnePageTabs').then(m => m.DeskInspections), { loading: () => ld })
+const DeskNewProps = dynamic(() => import('@/components/OnePageTabs').then(m => m.DeskNewProps), { loading: () => ld })
+const OpenClose = dynamic(() => import('@/components/OpenClose').then(m => m.OpenClose), { loading: () => ld })
+const ScheduleAdd = dynamic(() => import('@/components/OpsV3Schedule').then(m => m.ScheduleAdd), { loading: () => ld })
 
 type Mk = 'All' | 'Miami' | 'North'
 type Sub = 'Both' | 'Broward' | 'Palm Beach'
-type Tab = 'board' | 'dashboard' | 'schedule' | 'inspections' | 'inventory' | 'team' | 'newprops' | 'upkeep' | 'openclose'
-const TABS: { k: Tab; label: string }[] = [{ k: 'board', label: 'Board' }, { k: 'dashboard', label: 'Dashboard' }, { k: 'schedule', label: 'Schedule' }, { k: 'inspections', label: 'Inspections' }, { k: 'inventory', label: 'Inventory' }, { k: 'team', label: 'Team' }]
-const MORE: { k: Tab; label: string }[] = [{ k: 'newprops', label: 'New properties' }, { k: 'upkeep', label: 'Upkeep (view only)' }, { k: 'openclose', label: 'Open / close' }]
+// ROUND 2 (Jon 2026-12-21): Today · Week plan · Schedule (Classic kept, Jon 12-19) · Inspections · Maintenance (out of Today)
+// · KPIs (the old Dashboard). The rest under More.
+type Tab = 'today' | 'week' | 'schedule' | 'inspections' | 'maintenance' | 'kpis' | 'inventory' | 'team' | 'newprops' | 'upkeep' | 'openclose'
+const TABS: { k: Tab; label: string }[] = [{ k: 'today', label: 'Today' }, { k: 'week', label: 'Week plan' }, { k: 'schedule', label: 'Schedule' }, { k: 'inspections', label: 'Inspections' }, { k: 'maintenance', label: 'Maintenance' }, { k: 'kpis', label: 'KPIs' }]
+const MORE: { k: Tab; label: string }[] = [{ k: 'inventory', label: 'Inventory' }, { k: 'team', label: 'Team' }, { k: 'newprops', label: 'New properties' }, { k: 'upkeep', label: 'Upkeep (view only)' }, { k: 'openclose', label: 'Open / close' }]
 /** API scope key, the task markets it covers, and the single desk markets the embedded tabs take. */
 function scopeOf(m: Mk, sub: Sub): { api: string; markets: string[] | null; desk: ('Miami' | 'Broward' | 'North')[] } {
   if (m === 'Miami') return { api: 'Miami', markets: ['Miami'], desk: ['Miami'] }
@@ -38,13 +46,18 @@ const deskName = (d: string) => (d === 'North' ? 'Palm Beach' : d)
 export function OpsV3() {
   const [m, setM] = useState<Mk>('All')
   const [sub, setSub] = useState<Sub>('Both')
-  const [tab, setTab] = useState<Tab>('board')
+  const [tab, setTab] = useState<Tab>('today')
   const [more, setMore] = useState(false)
   const [adding, setAdding] = useState(false)
   const [date, setDate] = useState(todayET())
   const [sched, setSched] = useState<'day' | 'classic' | 'week' | 'property'>('day')
   const [bump, setBump] = useState(0)
-  const sc = scopeOf(m, sub)
+  // SPEED (audit D): one scope object per market pick, so the day's task filter isn't rebuilt every render.
+  const sc = useMemo(() => scopeOf(m, sub), [m, sub])
+  // SPEED (audit A): one day read for Today and Maintenance, kept across tab and market switches.
+  const [pushed, setPushed] = useState(0)
+  const day = useDay(sc.api, sc.markets, date, pushed)
+  const onStaged = () => setBump(n => n + 1)
   const pill = (on: boolean) => 'h-8 rounded-full px-3 text-[12.5px] font-semibold border ' + (on ? 'border-transparent text-[#0A175F]' : 'border-white/30 text-white/85 hover:text-white')
   const perDesk = (f: (d: 'Miami' | 'Broward' | 'North') => React.ReactNode) => (
     <div className="flex flex-col gap-5">{sc.desk.map(d => <div key={d}>{sc.desk.length > 1 ? <h3 className={'mb-2 ' + LABEL} style={{ color: SLATE }}>{deskName(d)}</h3> : null}{f(d)}</div>)}</div>)
@@ -81,11 +94,13 @@ export function OpsV3() {
         {/* One save model: every desk change is staged; one Push sends it to Breezeway with a stamp. */}
         {/* Jon 12-19 23:22 ET (schedule clearly and easily): Push shows on every scope. Assigning on "All markets" staged changes
             that had no Push on screen until a single market was picked; /api/one-page/push takes All and NorthAll. */}
-        <div className="ml-auto"><DeskPushBar key={sc.api} market={sc.desk.length === 1 ? sc.desk[0] : sc.desk.length === 2 ? 'NorthAll' : 'All'} refresh={bump} onPushed={() => { /* views reload on their own */ }} /></div>
+        <div className="ml-auto"><DeskPushBar key={sc.api} market={sc.desk.length === 1 ? sc.desk[0] : sc.desk.length === 2 ? 'NorthAll' : 'All'} refresh={bump} onPushed={() => setPushed(n => n + 1)} /></div>
       </div>
 
-      {tab === 'board' && <Board key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} />}
-      {tab === 'dashboard' && <Dashboard key={sc.api} api={sc.api} onTab={t => setTab(t === 'today' ? 'board' : t === 'team' ? 'team' : t === 'inspections' ? 'inspections' : t === 'newprops' ? 'newprops' : 'schedule')} />}
+      {tab === 'today' && <OpsDeskToday day={day} api={sc.api} desks={sc.desk} date={date} onStaged={onStaged} />}
+      {tab === 'week' && <div className="flex flex-col gap-2"><p className="text-[12.5px]" style={{ color: SLATE }}>This week by cleaner. The routines grid with Lock week plan comes here next.</p>{perDesk(d => <OnePageSchedule key={d} market={d} />)}</div>}
+      {tab === 'maintenance' && <div className="flex flex-col gap-4"><Maintenance day={day} api={sc.api} desks={sc.desk} date={date} onStaged={onStaged} />{perDesk(d => <DeskUpkeep key={d} market={d} />)}</div>}
+      {tab === 'kpis' && <Dashboard key={sc.api} api={sc.api} onTab={t => setTab(t === 'today' ? 'today' : t === 'team' ? 'team' : t === 'inspections' ? 'inspections' : t === 'newprops' ? 'newprops' : 'schedule')} />}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
@@ -156,159 +171,12 @@ function InspectionsDay({ api, markets, date, onStaged }: { api: string; markets
   )
 }
 
-// ---------------------------------------------------------------- BOARD
-function Board({ api, markets, desks, date, onStaged }: { api: string; markets: string[] | null; desks: string[]; date: string; onStaged: () => void }) {
-  const { cc, stays, roster, tasks, people, nowMin, isToday } = useDay(api, markets, date)
-  const { staged, give, idOf } = useStage(roster, tasks, onStaged)
-  if (cc === false || stays === false) return <Box><p className="text-[13px] text-slate-600">Could not read the day. Try again in a minute.</p></Box>
-  if (!cc || !stays) return <Box><p className="text-[13px] text-slate-400">Loading the day…</p></Box>
-  const label = (t: { unit: string }) => t.unit
-  const shiftMin: Record<string, number> = {}; for (const p of people) shiftMin[p] = cc.shiftMin
-  const r = readiness(tasks, stays, nowMin, shiftMin)
-  const nn = needsNow(tasks, stays, nowMin, label)
-  return (
-    <div className="flex flex-col gap-4">
-      <Readiness r={r} />
-      <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
-        <div className="min-w-0 flex-1 flex flex-col gap-4">
-          {/* Jon 12-19 23:22 ET: departures first (the part of the schedule the team can influence), then the maintenance
-              crew and supervisors' work to assign. The timeline and the unit tiles follow. */}
-          <DeparturesCard tasks={tasks} stays={stays} nowMin={nowMin} people={people} shiftMin={cc.shiftMin} staged={staged} give={give} isToday={isToday} />
-          <CrewCard api={api} desks={desks} date={date} tasks={tasks} staged={staged} give={give} idOf={idOf} shiftMin={cc.shiftMin} onStaged={onStaged} />
-          <Dispatch tasks={tasks} stays={stays} nowMin={nowMin} people={people} showNow={isToday} />
-          <UnitTiles tasks={tasks} stays={stays} nowMin={nowMin} />
-        </div>
-        <aside className="w-full xl:w-[340px] shrink-0">
-          <Box title="Needs action now">
-            {nn.length ? <ul className="flex flex-col divide-y divide-line">{nn.map(x => {
-              const t = tasks.find(y => y.id === x.taskId)!
-              const pick = suggestPerson(t, people, tasks, cc.shiftMin), st = staged[x.taskId]
-              return (
-                <li key={x.key} className="flex flex-col gap-1.5 py-2.5">
-                  <span>
-                    <span className="block text-[13.5px] font-bold text-ink">{x.unit}</span>
-                    <span className="block text-[12px]" style={{ color: x.late ? RED : SLATE }}>{x.line}</span>
-                  </span>
-                  {st?.state === 'staged' ? <span className="text-[12.5px] font-semibold" style={{ color: NAVY }}>Staged for {st.person} · Push to send</span>
-                    : st?.state === 'check' ? <span className="flex flex-wrap items-center gap-2 text-[12px]" style={{ color: SLATE }}>{st.msg}<button onClick={() => give(x.taskId, st.person, true)} className="rounded-lg px-2.5 py-1 text-[12px] font-semibold text-white" style={{ background: NAVY }}>Give anyway</button></span>
-                    : pick ? <button disabled={st?.state === 'busy'} onClick={() => give(x.taskId, pick.person)} className="self-start rounded-lg px-3 py-1.5 text-left text-[12.5px] font-semibold text-white disabled:!bg-[#C4C7CE]" style={{ background: NAVY }}>
-                        {x.action === 'Move' ? 'Move to' : 'Give'} {pick.person.split(/\s+/)[0]} · {pick.why}</button>
-                    : <span className="text-[12px]" style={{ color: SLATE }}>Nobody on shift has room. Open Schedule to rearrange.</span>}
-                  {st?.state === 'error' ? <span className="text-[12px]" style={{ color: RED }}>{st.msg}</span> : null}
-                </li>)
-            })}</ul>
-              : <p className="text-[12.5px] text-slate-600">Nothing needs you right now.</p>}
-          </Box>
-        </aside>
-      </div>
-    </div>
-  )
-}
-
-function Readiness({ r }: { r: ReturnType<typeof readiness> }) {
-  // The bar is UNITS with work today (Mia: not check-ins); units with no work stay out of it.
-  const BAR = STATE_ORDER.filter(k => k !== 'noWork')
-  const units = BAR.reduce((a, k) => a + r.byState[k], 0), total = units || 1
-  const cell = (n: string | number, l: string, red = false) => <div className="min-w-[96px]"><div className="text-[24px] font-bold leading-none" style={{ color: red ? RED : NAVY }}>{n}</div><div className={'mt-1 ' + LABEL} style={{ color: SLATE }}>{l}</div></div>
-  const h = (m: number) => Math.round(m / 6) / 10
-  return (
-    <section className="rounded-2xl border border-line bg-white p-4">
-      <div className="flex flex-wrap gap-6">
-        {cell(r.checkIns, 'Check-ins today')}
-        {cell(`${r.ready} of ${r.checkIns}`, 'Ready')}
-        {cell(r.atRisk, 'At risk', r.atRisk > 0)}
-        {cell(r.unassigned, 'Unassigned cleans')}
-        {cell(r.capacity ? `${h(r.kpiBooked)} / ${h(r.capacity)} h` : `${h(r.kpiBooked)} h`, r.capacity ? 'KPI hours booked / on shift' : 'KPI hours booked')}
-      </div>
-      <div className="mt-3 flex h-2.5 overflow-hidden rounded-full" style={{ background: '#F4F5F7' }} aria-hidden>
-        {BAR.map(k => r.byState[k] ? <div key={k} style={{ width: `${100 * r.byState[k] / total}%`, background: STATE[k].bar }} /> : null)}
-      </div>
-      <div className="mt-1.5 flex flex-wrap gap-3 text-[12px]" style={{ color: SLATE }}>
-        <span className="font-semibold">Units with work today · {units}</span>
-        {BAR.map(k => <span key={k} className="inline-flex items-center gap-1"><i className="inline-block h-2 w-2 rounded-full" style={{ background: STATE[k].bar }} />{STATE[k].label} {r.byState[k]}</span>)}
-      </div>
-    </section>
-  )
-}
-
-const T0 = 8 * 60
-function Dispatch({ tasks, stays, nowMin, people, showNow }: { tasks: V3Task[]; stays: Record<string, V3Stay>; nowMin: number; people: string[]; showNow: boolean }) {
-  const byUnit = groupUnits(tasks)
-  // A block wears its unit's state (same fills as the tiles): done → clean or inspected, started → cleaning, late → at risk.
-  const blockState = (t: V3Task, late: boolean): UnitState => t.done ? (unitState(byUnit.get(t.listingId || '') || [t], undefined, nowMin) === 'inspected' ? 'inspected' : 'clean') : t.started ? 'cleaning' : late ? 'atRisk' : 'toClean'
-  const cleans = tasks.filter(t => isClean(t.kind))
-  const tray = cleans.filter(t => !t.assignees.length && !t.done)
-  const names = Array.from(new Set([...people, ...cleans.map(leadOf).filter(Boolean)])).sort()
-  const rows = names.map(p => ({ p, blocks: layDay(cleans.filter(t => leadOf(t) === p), stays, nowMin) })).filter(x => x.blocks.length || people.includes(x.p))
-  // The axis runs to the latest planned end (at least 7 PM) so no clean runs off the right edge.
-  const T1 = Math.max(19 * 60, Math.ceil((Math.max(0, ...rows.flatMap(r => r.blocks.map(b => b.end))) + 30) / 60) * 60)
-  const pos = (min: number) => `${Math.max(0, Math.min(100, 100 * (min - T0) / (T1 - T0)))}%`
-  const hours = Array.from({ length: (T1 - T0) / 60 + 1 }, (_, i) => T0 + i * 60)
-  return (
-    <Box title="People and hours" right={<span className="hidden sm:inline text-[12px]" style={{ color: SLATE }}>Each clean starts when its unit is free · striped = waiting for checkout</span>}>
-      {tray.length ? <div className="mb-3 rounded-xl p-2.5" style={{ background: '#FBF7F4' }}>
-        <div className="mb-1.5 text-[12px] font-bold" style={{ color: NAVY }}>Not assigned · {tray.length}</div>
-        <div className="flex flex-wrap gap-1.5">{tray.map(t => { const s = t.listingId ? stays[t.listingId] : undefined; return <span key={t.id} className="rounded-lg border bg-white px-2 py-1 text-[12px]" style={{ borderColor: '#D5D8E0' }}><b className="text-ink">{t.unit}</b> <span style={{ color: SLATE }}>· {arrivalWord(s)}</span></span> })}</div>
-      </div> : null}
-      {/* Phone (Mia #5): one line per person instead of the timeline. */}
-      <ul className="flex flex-col sm:hidden">{rows.map(({ p, blocks }) => {
-        const next = blocks.find(b => !b.task.done), s = next?.task.listingId ? stays[next.task.listingId] : undefined
-        const kpi = Math.round(blocks.reduce((a, b) => a + (b.end - b.start), 0) / 6) / 10
-        return <li key={p} className="border-t border-line py-2 text-[13px]"><b className="text-ink">{p}</b> <span style={{ color: SLATE }}>· {kpi} KPI h · {next ? `next ${next.task.unit}, ${s?.in ? 'guest ' + clock(s.in) : 'no arrival today'}` : blocks.length ? 'all done' : 'free'}</span></li>
-      })}</ul>
-      <div className="hidden sm:block overflow-x-auto"><div className="min-w-[760px]">
-      <div className="relative ml-[132px] h-5 text-[10.5px]" style={{ color: SLATE }}>{hours.map(h => <span key={h} className="absolute -translate-x-1/2" style={{ left: pos(h) }}>{clock(h).replace(' ', '')}</span>)}</div>
-      {rows.length ? <ul className="flex flex-col">{rows.map(({ p, blocks }) => {
-        const kpi = blocks.reduce((a, b) => a + (b.end - b.start), 0)
-        return (
-          <li key={p} className="flex items-center gap-2 border-t border-line py-1.5">
-            <div className="w-[124px] shrink-0"><div className="truncate text-[12.5px] font-bold text-ink">{p}</div><div className="text-[11px]" style={{ color: SLATE }}>{Math.round(kpi / 6) / 10} KPI h · {blocks.length} clean{blocks.length === 1 ? '' : 's'}</div></div>
-            <div className="relative h-11 flex-1 rounded-md" style={{ background: '#F7F8FA' }}>
-              {showNow ? <div className="absolute inset-y-0 w-px" style={{ left: pos(nowMin), background: RED }} aria-hidden /> : null}
-              {blocks.map(b => {
-                const s = b.task.listingId ? stays[b.task.listingId] : undefined, bs = blockState(b.task, b.late), st = STATE[bs]
-                return <div key={b.task.id}>
-                  {b.waitFrom != null ? <div className="absolute inset-y-1 rounded" title="Waiting for checkout" style={{ left: pos(b.waitFrom), width: `calc(${pos(b.start)} - ${pos(b.waitFrom)})`, background: 'repeating-linear-gradient(135deg,#E7E9EF 0 4px,#F7F8FA 4px 8px)' }} /> : null}
-                  <div className="absolute inset-y-1 overflow-hidden rounded px-1.5 py-0.5 text-[11px] leading-[1.25]" title={`${b.task.unit} · ${clock(b.start)}–${clock(b.end)} · ${arrivalWord(s)}`}
-                    style={{ left: pos(b.start), width: `calc(${pos(b.end)} - ${pos(b.start)})`, background: st.bg, color: st.fg, border: borderOf(bs, b.late) }}>
-                    <div className="truncate font-bold">{b.task.unit}{b.task.assignees.length > 1 ? ' + ' + b.task.assignees.slice(1).map(x => x.split(/\s+/)[0]).join(', ') : ''}</div><div className="truncate" style={{ opacity: 0.8 }}>{arrivalWord(s)}</div>
-                  </div>
-                </div>
-              })}
-            </div>
-          </li>)
-      })}</ul> : <p className="text-[12.5px] text-slate-600">No cleaners on shift or assigned for this day.</p>}
-      </div></div>
-    </Box>
-  )
-}
-
-function UnitTiles({ tasks, stays, nowMin }: { tasks: V3Task[]; stays: Record<string, V3Stay>; nowMin: number }) {
-  const [all, setAll] = useState(false)
-  const byUnit = groupUnits(tasks)
-  type U = { lid: string; unit: string; short: string; building: string; st: UnitState; s?: V3Stay }
-  const units: U[] = []
-  for (const [lid, ts] of Array.from(byUnit)) units.push({ lid, unit: ts[0].unit, short: (ts[0] as LTask).short || ts[0].unit, building: ts[0].building, st: unitState(ts, stays[lid], nowMin), s: stays[lid] })
-  // Arrivals with no task still matter (a check-in on a unit nobody is cleaning): shown as No work, ready.
-  const shown = all ? units : units.filter(u => u.st !== 'noWork')
-  const byB = new Map<string, U[]>(); for (const u of shown) { const a = byB.get(u.building) || []; a.push(u); byB.set(u.building, a) }
-  const blds = Array.from(byB.entries()).sort((a, b) => a[0].localeCompare(b[0]))
-  return (
-    <Box title="Units by building" right={<label className="flex items-center gap-1.5 text-[12px]" style={{ color: SLATE }}><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} /> Show units with no work</label>}>
-      {blds.length ? <div className="flex flex-col gap-3">{blds.map(([b, us]) => (
-        <div key={b}>
-          <div className={'mb-1 ' + LABEL} style={{ color: SLATE }}>{b} · {us.length}</div>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-1.5">
-            {us.sort((x, y) => STATE_ORDER.indexOf(x.st) - STATE_ORDER.indexOf(y.st) || x.short.localeCompare(y.short, undefined, { numeric: true })).map(u => (
-              <div key={u.lid} className="rounded-lg px-2 py-1.5" style={{ background: STATE[u.st].bg, color: STATE[u.st].fg, border: borderOf(u.st) }}>
-                <div className="truncate text-[13px] font-bold">{u.short}</div>
-                <div className="truncate text-[11.5px]" style={{ color: u.st === 'inspected' ? '#FFFFFF' : u.st === 'atRisk' ? RED : SLATE }}>{STATE[u.st].label} · {u.s?.in ? `in ${clock(u.s.in)}` : u.s?.occupied ? 'guest in house' : 'no arrival'}</div>
-              </div>))}
-          </div>
-        </div>))}</div>
-        : <p className="text-[12.5px] text-slate-600">No unit has a clean or inspection on this day.</p>}
-    </Box>
-  )
+// ---------------------------------------------------------------- MAINTENANCE (round 2: its own tab, out of Today)
+function Maintenance({ day, api, desks, date, onStaged }: { day: ReturnType<typeof useDay>; api: string; desks: string[]; date: string; onStaged: () => void }) {
+  const { staged, give, idOf } = useStage(day.roster, day.tasks, onStaged)
+  if (day.cc === false) return <Box><p className="text-[13px] text-slate-600">Could not read the day. Try again in a minute.</p></Box>
+  if (!day.cc) return <Box><p className="text-[13px] text-slate-400">Loading the day…</p></Box>
+  return <CrewCard api={api} desks={desks} date={date} tasks={day.tasks} staged={staged} give={give} idOf={idOf} shiftMin={day.shiftMin} onStaged={onStaged} />
 }
 
 // ---------------------------------------------------------------- DASHBOARD

@@ -30,18 +30,29 @@ export function Box({ title, right, children }: { title?: string; right?: React.
 export type LTask = V3Task & { market: string; short: string }
 type CcResp = { ok: boolean; tasks: (V3Task & { market: string })[]; onShift: Record<string, { label: string }>; shiftMin: number; shiftsKnown: boolean }
 
+const DAY_TTL = 30_000
+const dayCache = new Map<string, { at: number; p: Promise<any> }>()
+/** One read per URL for 30 s, shared by every tab; a failed read is not kept. `reload` (after a Push) skips the cache. */
+export function dayJson(url: string, reload = 0): Promise<any> {
+  const k = url + '#' + reload, hit = dayCache.get(k)
+  if (hit && Date.now() - hit.at < DAY_TTL) return hit.p
+  const p = getJson(url).then(j => { if (!j || j.ok === false) dayCache.delete(k); return j })
+  dayCache.set(k, { at: Date.now(), p }); return p
+}
+
 /** The day on screen: tasks (labelled, market-scoped), unit stays, people on shift, roster ids, and "now". */
 export function useDay(api: string, markets: string[] | null, date: string, reload = 0) {
   const [cc, setCc] = useState<CcResp | null | false>(null)
   const [stays, setStays] = useState<Record<string, V3Stay> | null | false>(null)
   const [roster, setRoster] = useState<{ id: number; name: string }[]>([])
   const [now, setNow] = useState(nowMinET())
-  useEffect(() => {
-    getJson('/api/command-center?date=' + date).then(j => setCc(j && j.ok ? j : false))
-    getJson(`/api/ops-v3/stays?market=${api}&date=${date}`).then(j => setStays(j && j.ok ? j.stays : false))
-    const t = setInterval(() => setNow(nowMinET()), 60_000); return () => clearInterval(t)
-  }, [api, date, reload])
-  useEffect(() => { getJson('/api/breezeway/people').then(j => setRoster(j && Array.isArray(j.people) ? j.people : [])) }, [])
+  // SPEED (audit 12-21, A): the day's tasks don't depend on the market (it filters on the client), so a market switch reads
+  // only the stays again; every tab shares one read per URL for 30 s (dayJson), so changing tabs doesn't refetch the day.
+  // lite=1: /ops doesn't use command-center's Slack items or translations.
+  useEffect(() => { setCc(null); dayJson(`/api/command-center?date=${date}&lite=1`, reload).then(j => setCc(j && j.ok ? j : false)) }, [date, reload])
+  useEffect(() => { setStays(null); dayJson(`/api/ops-v3/stays?market=${api}&date=${date}`, reload).then(j => setStays(j && j.ok ? j.stays : false)) }, [api, date, reload])
+  useEffect(() => { const t = setInterval(() => setNow(nowMinET()), 60_000); return () => clearInterval(t) }, [])
+  useEffect(() => { dayJson('/api/breezeway/people').then(j => setRoster(j && Array.isArray(j.people) ? j.people : [])) }, [])
   const isToday = date === todayET()
   // A past day reads as all happened, a future day as nothing yet; the done flags carry the rest.
   const nowMin = isToday ? now : date < todayET() ? 24 * 60 : toMin(DAY_START)!

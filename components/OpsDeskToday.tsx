@@ -1,0 +1,200 @@
+'use client'
+// OPS DESK ROUND 2 · Today (Jon 2026-12-21 15:26Z: "radical revamp, it's really really bad"). Owner preview /ops only;
+// the team's /plan desk is untouched. Mock: board 4 "Round 2"; build list ops-desk-audit/2026-12-21/build-list-round2.md.
+// Top to bottom: KPI strip, "Schedule cleaners to KPI" (suggested moves first, then one row per cleaner), and the field
+// brief rail. Every change is STAGED through the desk's guarded move (task guard) and only Push sends it to Breezeway.
+import { useEffect, useMemo, useState } from 'react'
+import { OpsAddTasks } from '@/components/OpsV3Add'
+import { NAVY, SAND, SLATE, RED, getJson, Box, useStage, type useDay, type LTask } from '@/components/ops-v3-ui'
+import { clock, type V3Task } from '@/lib/ops-v3-rules'
+import { cleanerRows, suggestMoves, kpiStrip, briefToday, inspectorFor, laborPct, type R2Row, type R2Chip, type ChipLook } from '@/lib/ops-desk-r2-rules'
+
+type Day = ReturnType<typeof useDay>
+const first = (n: string) => n.split(/\s+/)[0]
+const h1 = (min: number) => { const h = Math.round(min / 6) / 10; return Number.isInteger(h) ? String(h) : h.toFixed(1) }
+/** The desk dashboard's market keys differ from the ops keys: ops North = Broward + Palm Beach, ops PalmBeach = dash North. */
+const dashKey = (api: string) => (api === 'North' ? 'NorthAll' : api === 'PalmBeach' ? 'North' : api)
+const label = (t: V3Task) => t.unit
+
+// Chip spec (Mia, build list): 13 px text, hours 12 px.
+const LOOK: Record<ChipLook, React.CSSProperties> = {
+  toClean: { border: `1.5px dashed ${SLATE}`, background: '#FFFFFF', color: NAVY },
+  started: { border: `1.5px solid ${SAND}`, background: SAND, color: NAVY },
+  clean: { border: `1.5px solid ${NAVY}`, background: '#FFFFFF', color: NAVY },
+  inspected: { border: `1.5px solid ${NAVY}`, background: NAVY, color: '#FFFFFF' },
+  atRisk: { border: `1.5px solid ${RED}`, background: '#FFFFFF', color: NAVY },
+  other: { border: '1.5px solid #ECEDF0', background: '#ECEDF0', color: '#3D4351' },
+}
+
+export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; api: string; desks: string[]; date: string; onStaged: () => void }) {
+  const { cc, stays, roster, tasks, people, nowMin } = day
+  const { staged, give, idOf } = useStage(roster, tasks, onStaged)
+  const [crew, setCrew] = useState<Set<string> | null>(null)
+  const [today, setToday] = useState<Record<string, number | null>>({})
+  const [week, setWeek] = useState<{ value: string; sub: string } | null | false>(null)
+  const [adding, setAdding] = useState<string | null>(null)
+  const [changing, setChanging] = useState<string | null>(null)
+  // One round of side reads, all at once (speed audit A: no waterfall): the crew (they are not cleaner rows), today's clocked
+  // hours per first name and this week's labor vs KPI, both from the desk dashboard (Homebase live, the PR 518 source).
+  useEffect(() => {
+    setCrew(null); setToday({}); setWeek(null)
+    getJson(`/api/ops-v3/crew?market=${api}&date=${date}`).then(j => setCrew(new Set(j && j.ok ? (j.crew as { name: string }[]).map(p => p.name) : [])))
+    getJson(`/api/one-page/dash?market=${dashKey(api)}&preset=custom&from=${date}&to=${date}&noDrr=1`).then(j => {
+      const m: Record<string, number | null> = {}; for (const r of (j?.team || []) as { name: string; clockedH?: number | null }[]) m[r.name] = r.clockedH ?? null; setToday(m)
+    })
+    getJson(`/api/one-page/dash?market=${dashKey(api)}&preset=week&noDrr=1`).then(j => {
+      const t = ((j?.tiles || []) as { key: string; value: string; sub: string }[]).find(x => x.key === 'clocked'); setWeek(t ? { value: t.value, sub: t.sub } : false)
+    })
+  }, [api, date])
+
+  const shiftMin = cc ? cc.shiftMin : 480
+  const cleaners = useMemo(() => (crew ? people.filter(p => !crew.has(p)) : people), [people, crew])
+  const rows = useMemo(() => (stays ? cleanerRows(tasks, stays, cleaners, nowMin, shiftMin, label) : []), [tasks, stays, cleaners, nowMin, shiftMin])
+  const done = useMemo(() => new Set(Object.entries(staged).filter(([, v]) => v.state === 'staged').map(([k]) => k)), [staged])
+  const moves = useMemo(() => (stays ? suggestMoves(tasks, stays, rows, shiftMin, label, done) : []), [tasks, stays, rows, shiftMin, done])
+  const strip = useMemo(() => (stays ? kpiStrip(rows, tasks, stays, shiftMin) : null), [rows, tasks, stays, shiftMin])
+  const brief = useMemo(() => (stays ? briefToday(tasks as (LTask & { guestReported?: boolean })[], stays, label) : null), [tasks, stays])
+
+  if (cc === false || stays === false) return <Box><p className="text-[13px] text-slate-600">Could not read the day. Try again in a minute.</p></Box>
+  if (!cc || !stays || !strip || !brief) return <Box><p className="text-[13px] text-slate-400">Loading the day…</p></Box>
+
+  const lp = week ? laborPct(week.value) : null
+  const stageNote = (id: string) => {
+    const st = staged[id]; if (!st) return null
+    if (st.state === 'staged') return <span className="text-[12.5px] font-semibold" style={{ color: NAVY }}>Staged for {first(st.person)} · Push to send</span>
+    if (st.state === 'busy') return <span className="text-[12.5px]" style={{ color: SLATE }}>Staging…</span>
+    if (st.state === 'check') return <span className="flex flex-wrap items-center gap-2 text-[12px]" style={{ color: SLATE }}>{st.msg}<button onClick={() => give(id, st.person, true)} className="rounded-lg px-2.5 py-1 text-[12px] font-semibold text-white" style={{ background: NAVY }}>Give anyway</button></span>
+    return <span className="text-[12px]" style={{ color: RED }}>{st.msg}</span>
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* 1. KPI strip */}
+      <section className="grid grid-cols-2 gap-4 rounded-2xl border border-line bg-white p-4 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr]">
+        <div className="col-span-2 min-w-0 lg:col-span-1">
+          <div className="text-[12px]" style={{ color: SLATE }}>Cleaner time vs KPI · this day</div>
+          <div className="text-ink"><span className="text-[26px] font-bold" style={{ color: NAVY }}>{h1(strip.kpiMin)}</span> <span className="text-[14px] font-semibold">KPI h booked of {h1(strip.capMin)} h on shift</span></div>
+          <div className="mt-1.5 flex h-2 w-full overflow-hidden rounded-full bg-[#F4F5F7]" aria-hidden>
+            <span style={{ width: `${strip.capMin ? Math.min(100, (100 * strip.kpiMin) / strip.capMin) : 0}%`, background: NAVY }} />
+            <span style={{ width: `${strip.capMin ? Math.min(100, (100 * strip.otherMin) / strip.capMin) : 0}%`, background: '#C4C8D0' }} />
+          </div>
+          <div className="mt-1 text-[12px]" style={{ color: SLATE }}>Navy = KPI cleans · grey = other tasks {h1(strip.otherMin)} h · {h1(Math.max(0, strip.capMin - strip.kpiMin - strip.otherMin))} h open</div>
+        </div>
+        <Stat big={strip.pctOnKpi == null ? '—' : strip.pctOnKpi + '%'} sub="Shift time on KPI cleans" />
+        <Stat big={lp == null ? (week === null ? '…' : '—') : lp + '%'} sub="Labor vs KPI · this week" note={lp != null && lp > 100 ? `+${lp - 100}% over · goal 100% or less` : 'Goal 100% or less'} strong={lp != null && lp > 100} />
+        <Stat big={`${strip.turnsHeld} of ${strip.turns}`} sub="Turns with a cleaner" />
+        <Stat big={String(strip.withRoom.length)} sub="Cleaners with room" note={strip.withRoom.slice(0, 3).map(x => `${first(x.person)} ${x.h} h`).join(' · ')} />
+      </section>
+
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+        {/* 2. Schedule cleaners to KPI (~60%) */}
+        <section className="min-w-0 rounded-2xl border border-line bg-white p-4 lg:basis-3/5">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h2 className="text-[16px] font-bold text-ink">Schedule cleaners to KPI</h2>
+            <span className="ml-auto text-[12px]" style={{ color: SLATE }}>Fill each day to {h1(shiftMin)} KPI hours · one building per cleaner · turns first</span>
+          </div>
+          <div className="mt-3 rounded-xl p-3" style={{ background: SAND }}>
+            <div className="flex flex-wrap items-baseline gap-2"><h3 className="text-[13px] font-bold" style={{ color: NAVY }}>Suggested moves</h3><span className="ml-auto text-[12px]" style={{ color: SLATE }}>From who has room, building and check-in times</span></div>
+            {moves.length ? <ul className="mt-2 flex flex-col gap-2">{moves.map(mv => {
+              const st = staged[mv.taskId]
+              return <li key={mv.taskId} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-white p-2.5">
+                <div className="min-w-[220px] flex-1 text-[13px] text-ink"><b>Give {mv.unit} ({mv.hours} h) to {first(mv.to)}</b> <span style={{ color: SLATE }}>· {mv.why}</span></div>
+                {st && st.state !== 'error' ? stageNote(mv.taskId) : <span className="flex items-center gap-3">
+                  <button onClick={() => give(mv.taskId, mv.to)} className="h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white" style={{ background: NAVY }}>Apply</button>
+                  <button onClick={() => setChanging(changing === mv.taskId ? null : mv.taskId)} aria-expanded={changing === mv.taskId} className="text-[12.5px] font-semibold underline" style={{ color: NAVY }}>Change</button>
+                </span>}
+                {changing === mv.taskId ? <PersonPick rows={rows} not={mv.from} onPick={p => { setChanging(null); give(mv.taskId, p) }} /> : null}
+                {st?.state === 'error' ? <div className="basis-full">{stageNote(mv.taskId)}</div> : null}
+              </li>
+            })}</ul> : <p className="mt-1.5 text-[12.5px]" style={{ color: SLATE }}>{tasks.some(t => t.kind === 'departures' && !t.done && !t.assignees.length) ? 'Nobody on shift has room for the cleans nobody holds. Open Schedule to rearrange.' : 'Every departure has a cleaner and nobody is over their shift.'}</p>}
+          </div>
+
+          <div className="mt-3 hidden grid-cols-[150px_1fr_150px] gap-3 border-b border-line pb-1.5 text-[12px] sm:grid" style={{ color: SLATE }}><span>Cleaner</span><span>Their day, in order</span><span className="text-right">KPI h of {h1(shiftMin)} · clocked</span></div>
+          {rows.length ? <ul className="flex flex-col">{rows.map(r => <CleanerRow key={r.person} r={r} shiftMin={shiftMin} clocked={today[first(r.person)]} staged={staged} adding={adding === r.person} onAdd={() => setAdding(adding === r.person ? null : r.person)}>
+            {adding === r.person ? <OpsAddTasks desks={desks} date={date} people={cleaners} startPerson={r.person} shiftMin={shiftMin} idOf={idOf} onStaged={onStaged} onClose={() => setAdding(null)} kpiNow={p => rows.find(x => x.person === p)?.kpiMin ?? 0} /> : null}
+          </CleanerRow>)}</ul> : <p className="py-3 text-[12.5px]" style={{ color: SLATE }}>Nobody on shift holds work in this market on this day.</p>}
+
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px]" style={{ color: SLATE }}>
+            <span className="rounded-md px-2 py-0.5" style={LOOK.toClean}>To clean</span>
+            <span className="rounded-md px-2 py-0.5" style={LOOK.clean}>Clean</span>
+            <span className="rounded-md px-2 py-0.5" style={LOOK.inspected}>✓ Inspected</span>
+            <span className="rounded-md px-2 py-0.5" style={LOOK.atRisk}>Guest at risk</span>
+            <span className="rounded-md px-2 py-0.5" style={LOOK.other}>Other task (not KPI)</span>
+            <span className="ml-auto">Changes wait for Push</span>
+          </div>
+        </section>
+
+        {/* 3. Field brief rail (~40%) */}
+        <aside className="w-full rounded-2xl border border-line bg-white p-4 lg:basis-2/5">
+          <h2 className="text-[16px] font-bold text-ink">Field brief</h2>
+          <h3 className="mt-3 text-[12.5px] font-bold" style={{ color: NAVY }}>Today</h3>
+          <p className="mt-1 text-[13px] text-ink"><b>{brief.checkIns} check-ins</b>, {brief.turns} same-day turns{brief.firstIn != null ? ` · first guest ${clock(brief.firstIn)}` : ''}</p>
+          <InspList brief={brief} tasks={tasks} staged={staged} give={give} stageNote={stageNote} />
+          {brief.requests.length ? <ul className="mt-2 flex flex-col divide-y divide-line">{brief.requests.slice(0, 6).map(q => <li key={q.taskId} className="flex items-baseline gap-2 py-1.5 text-[13px]">
+            <span className="min-w-0 flex-1 text-ink"><b>Guest request</b> · {q.name} · {q.unit}</span>
+            <span className="shrink-0 text-[12px]" style={{ color: q.who.length ? SLATE : RED }}>{q.who.length ? q.who.map(first).join(' + ') : 'Nobody'}</span>
+          </li>)}</ul> : null}
+          <p className="mt-3 text-[12px]" style={{ color: SLATE }}>Owner arrivals and new units coming online land here next.</p>
+        </aside>
+      </div>
+    </div>
+  )
+}
+
+// Over KPI is navy bold, never red (build list: red only for "now").
+function Stat({ big, sub, note, strong }: { big: string; sub: string; note?: string; strong?: boolean }) {
+  return <div className="min-w-0"><div className="text-[26px] font-bold leading-tight" style={{ color: NAVY }}>{big}</div><div className="text-[12.5px] font-semibold text-ink">{sub}</div>{note ? <div className="truncate text-[12px]" style={strong ? { color: NAVY, fontWeight: 700 } : { color: SLATE }}>{note}</div> : null}</div>
+}
+
+function PersonPick({ rows, not, onPick }: { rows: R2Row[]; not: string | null; onPick: (p: string) => void }) {
+  const list = rows.filter(r => r.person !== not).sort((a, b) => b.room - a.room)
+  return <select aria-label="Give to" defaultValue="" onChange={e => e.target.value && onPick(e.target.value)} className="h-8 basis-full rounded-lg border border-line bg-white px-2 text-[12.5px] sm:basis-auto">
+    <option value="">Give to…</option>
+    {list.map(r => <option key={r.person} value={r.person}>{r.person} · {r.building || 'no building'} · {h1(r.room)} h open</option>)}
+  </select>
+}
+
+function CleanerRow({ r, shiftMin, clocked, staged, adding, onAdd, children }: { r: R2Row; shiftMin: number; clocked: number | null | undefined; staged: ReturnType<typeof useStage>['staged']; adding: boolean; onAdd: () => void; children: React.ReactNode }) {
+  const pct = (m: number) => `${Math.min(100, (100 * m) / shiftMin)}%`
+  return <li className="border-b border-line py-2.5 last:border-b-0">
+    <div className="grid gap-2 sm:grid-cols-[150px_1fr_150px] sm:gap-3">
+      <div className="min-w-0"><div className="truncate text-[13.5px] font-bold text-ink">{r.person.split(/\s+/).slice(0, 2).map((w, i) => (i ? w[0] + '.' : w)).join(' ')}</div><div className="truncate text-[12px]" style={{ color: SLATE }}>{r.building}</div></div>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {r.chips.map(c => <Chip key={c.taskId} c={c} staged={staged[c.taskId]?.state === 'staged'} />)}
+        <button onClick={onAdd} aria-expanded={adding} className="h-7 rounded-md border border-line px-2 text-[12.5px] font-semibold" style={{ color: NAVY }}>+ Task</button>
+      </div>
+      <div className="sm:text-right">
+        <div className="text-[13px] font-bold" style={{ color: NAVY }}>{h1(r.kpiMin)} of {h1(shiftMin)}{r.otherMin ? <span className="font-semibold" style={{ color: SLATE }}> · +{h1(r.otherMin)} other</span> : null}</div>
+        <div className="ml-auto mt-1 flex h-1.5 w-full max-w-[150px] overflow-hidden rounded-full bg-[#F4F5F7] sm:w-[150px]" aria-hidden><span style={{ width: pct(r.kpiMin), background: NAVY }} /><span style={{ width: pct(r.otherMin), background: '#C4C8D0' }} /></div>
+        <div className="mt-0.5 text-[12px]" style={{ color: SLATE }}>{clocked == null ? 'clocked —' : `${clocked} h clocked`}</div>
+      </div>
+    </div>
+    {adding ? <div className="mt-2">{children}</div> : null}
+  </li>
+}
+
+function Chip({ c, staged }: { c: R2Chip; staged: boolean }) {
+  return <span className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[13px] font-semibold" style={{ ...LOOK[c.look], ...(c.look === 'other' ? { fontWeight: 500, opacity: c.done ? 0.55 : 1 } : null), ...(staged ? { outlineOffset: 2, outline: `1.5px dotted ${NAVY}` } : null) }} title={c.title + (c.done ? ' · done' : '') + (staged ? ' · staged, Push to send' : '')}>
+    {c.look === 'inspected' ? '✓ ' : ''}{c.label}
+    {c.guestIn != null ? <span className="inline-flex items-center gap-0.5 text-[12px] font-semibold"><span aria-hidden className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: c.look === 'inspected' ? '#FFFFFF' : NAVY }} />{clock(c.guestIn)}</span> : null}
+    {c.hours != null ? <span className="text-[12px] font-normal">{c.hours} h</span> : null}
+  </span>
+}
+
+function InspList({ brief, tasks, staged, give, stageNote }: { brief: ReturnType<typeof briefToday>; tasks: V3Task[]; staged: ReturnType<typeof useStage>['staged']; give: (id: string, p: string) => Promise<boolean>; stageNote: (id: string) => React.ReactNode }) {
+  const [all, setAll] = useState(false)
+  const open = brief.insp.filter(x => !x.done), inspector = inspectorFor(tasks)
+  if (!brief.insp.length) return <p className="mt-1 text-[12.5px]" style={{ color: SLATE }}>No inspections on this day.</p>
+  const shown = all ? open : open.slice(0, 6)
+  return <div className="mt-1">
+    <p className="text-[12.5px]" style={{ color: SLATE }}>{brief.insp.length} inspections · {brief.insp.length - open.length} done{open.filter(x => !x.who.length).length ? ` · ${open.filter(x => !x.who.length).length} with nobody` : ''}</p>
+    <ul className="flex flex-col divide-y divide-line">{shown.map(x => <li key={x.taskId} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 text-[13px]">
+      <span className="min-w-0 flex-1 text-ink"><b>{x.name}</b> · {x.unit}{x.guestIn != null ? ` · guest ${clock(x.guestIn)}` : ''}</span>
+      {x.who.length ? <span className="shrink-0 text-[12px]" style={{ color: SLATE }}>{x.who.map(first).join(' + ')}</span>
+        : staged[x.taskId] ? stageNote(x.taskId)
+        : inspector ? <button onClick={() => give(x.taskId, inspector)} className="h-7 shrink-0 rounded-md border px-2 text-[12.5px] font-semibold" style={{ borderColor: NAVY, color: NAVY }}>Give {first(inspector)}</button>
+        : <span className="shrink-0 text-[12px] font-semibold" style={{ color: RED }}>Nobody</span>}
+    </li>)}</ul>
+    {open.length > 6 ? <button onClick={() => setAll(v => !v)} className="mt-1 text-[12.5px] font-semibold" style={{ color: NAVY }}>{all ? 'Show fewer' : `Show all ${open.length}`}</button> : null}
+  </div>
+}
