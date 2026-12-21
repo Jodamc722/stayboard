@@ -5,7 +5,7 @@
 // beside the AI images (lib/ad-studio saveAiImage) — so the piece points at a same-origin address that never expires
 // and the canvas can export it. Transparency is kept (PNG out); anything opaque is stored as JPEG. No model is called.
 import { NextRequest, NextResponse } from 'next/server'
-import sharp from 'sharp'
+import sharp, { type Metadata } from 'sharp'
 import { requireLevel } from '@/lib/access'
 import { saveAiImage } from '@/lib/ad-studio'
 
@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
     const buf = Buffer.from(await req.arrayBuffer())
     if (buf.length < 100) return NextResponse.json({ ok: false, error: 'No image came through. Try again.' }, { status: 400 })
     if (buf.length > MAX_BYTES) return NextResponse.json({ ok: false, error: 'That image is too large. Use one under 4 MB.' }, { status: 413 })
-    let meta: sharp.Metadata
+    let meta: Metadata
     try { meta = await sharp(buf).metadata() } catch { return NextResponse.json({ ok: false, error: 'That file is not an image we can use. Add a PNG, JPEG or WebP.' }, { status: 400 }) }
     if (['png', 'jpeg', 'webp'].indexOf(String(meta.format)) < 0 || !meta.width || !meta.height) return NextResponse.json({ ok: false, error: 'Add a PNG, JPEG or WebP image.' }, { status: 400 })
     const alpha = !!meta.hasAlpha
