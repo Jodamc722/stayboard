@@ -4,6 +4,11 @@
 // High-level tiles for the selected date range + per-night detail, always live from the mirror.
 import { Fragment, useEffect, useMemo, useState, useCallback } from 'react'
 
+// WHICH LINK (2026-12-21): a partner's own Botanica link opens here as ?k=<its code>, with its own passcode.
+// Every call below carries it; without it the page is the standing 'botanica-report' link.
+function linkK(): string { if (typeof window === 'undefined') return ''; const k = new URLSearchParams(window.location.search).get('k') || ''; return /^[0-9a-f]{16}$/.test(k) ? k : '' }
+const withK = (u: string) => { const k = linkK(); return k ? u + (u.indexOf('?') >= 0 ? '&' : '?') + 'k=' + k : u }
+
 // ONE HOTEL (Jon, 2026-12-21): `inv` is the hotel's rooms, `rns` Botanica's (Airbnb) nights, hotelRns every channel's.
 // Botanica's occupancy is its share of the hotel; Garden = hotel − Botanica. `unpriced` nights have no rate in Cloudbeds:
 // counted as nights, left out of ADR.
@@ -102,7 +107,7 @@ export default function BotanicaReportPage() {
   const load = useCallback(async () => {
     try {
       setErr('')
-      const res = await fetch('/api/public/botanica-report', { cache: 'no-store' })
+      const res = await fetch(withK('/api/public/botanica-report'), { cache: 'no-store' })
       const j: Data = await res.json()
       if (res.status === 401 || (j as any).needsPassword) { setNeedsPw(true); setLoading(false); return }
       if (!res.ok || j.ok === false) { setErr(j.error || 'Failed to load'); setLoading(false); return }
@@ -145,7 +150,7 @@ export default function BotanicaReportPage() {
     e.preventDefault()
     setPwBusy(true); setPwErr('')
     try {
-      const r = await fetch('/api/public/link-auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: 'botanica-report', password: pw }) })
+      const r = await fetch('/api/public/link-auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: linkK() || 'botanica-report', password: pw }) })
       const jr = await r.json()
       if (!r.ok || !jr.ok) { setPwErr(jr.error || 'Wrong password'); setPwBusy(false); return }
       setNeedsPw(false); setPw(''); setLoading(true); await load()
@@ -297,7 +302,7 @@ export default function BotanicaReportPage() {
         <div className="flex flex-wrap items-center gap-1.5 mt-2 text-xs print:hidden">
           <span className="text-neutral-400 font-semibold uppercase tracking-wide text-[10px] mr-1">Room exports · Guesty history to Dec 7</span>
           {EXPORTS.map(x => (
-            <a key={x.view} title={x.hint} href={'/api/public/botanica-occupancy?view=' + x.view + '&format=csv&from=' + range.from + '&to=' + range.to}
+            <a key={x.view} title={x.hint} href={withK('/api/public/botanica-occupancy?view=' + x.view + '&format=csv&from=' + range.from + '&to=' + range.to)}
               className="px-2.5 py-1 rounded-full border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100 transition-colors">{x.label}</a>
           ))}
         </div>

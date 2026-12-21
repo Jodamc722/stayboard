@@ -94,7 +94,7 @@ export function pathFor(kind: string, code: string): string {
     case 'salato-desk': return '/salato/share'
     case 'marketing': return '/report/marketing'
     case 'owner-audit': return '/report/owner-audit'
-    case 'botanica': return '/report/botanica'
+    case 'botanica': return code && code !== 'botanica-report' ? '/report/botanica?k=' + code : '/report/botanica'
     case 'botanica-bookings': return '/report/botanica-bookings'
     case 'surfside-guests': return '/report/surfside-guests'
     case 'garden-revenue': return '/report/garden-revenue'
@@ -225,4 +225,13 @@ export function stripMoney<T>(v: T, depth = 0): T {
     else out[k] = stripMoney(x, depth + 1)
   }
   return out
+}
+
+/** WHICH BOTANICA LINK (Pacer, 2026-12-21): the report opens on the long-standing 'botanica-report' row, or on another
+ *  'botanica' row's own code passed as ?k= (each with its own passcode and revoke). Anything not a minted code shape
+ *  falls back to the standing row; the gate still checks the row's kind. */
+export const BOTANICA_REPORT_CODE = 'botanica-report'
+export function botanicaCode(k: string | null | undefined): string {
+  const c = String(k || '').trim()
+  return /^[0-9a-f]{16}$/.test(c) ? c : BOTANICA_REPORT_CODE
 }
