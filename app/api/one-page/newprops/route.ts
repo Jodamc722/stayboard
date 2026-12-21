@@ -24,7 +24,7 @@ export async function GET(req: Request) {
     const ins: NewPropIn[] = rows.filter(r => !r.archived).map(r => {
       const x = readRow(r, today, now)
       return { code: r.code, name: [r.property, r.unitLabel].filter(Boolean).join(' · '), liveDate: r.liveSince ? undefined : r.liveDate, stage: r.stage, status: x.status, next: x.next, complete: isComplete(x),
-        ownerName: r.ownerName, market: marketKnown(r.property, r.address, r.unitLabel), units: r.units }
+        ownerName: r.ownerName, market: marketKnown(r.property, r.address, r.unitLabel), units: r.units, steps: r.steps, listingId: r.listingId }
     })
     return NextResponse.json({ ok: true, market, today, rows: newPropsFor(ins, market, atLeast(g.access.levels['owner-onboarding'], 'view')) })
   } catch (e: any) {

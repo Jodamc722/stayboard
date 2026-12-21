@@ -152,3 +152,16 @@ export function laborPct(value: string | null | undefined): number | null {
   const c = Number(m[1]), e = Number(m[2])
   return e > 0 && Number.isFinite(c) ? Math.round((100 * c) / e) : null
 }
+
+const addDays = (ymd: string, n: number) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
+/** Owner arrival prep (build list 3): the unit check + inspection go the day before the owner arrives, never before today. */
+export function ownerPrepDay(checkIn: string, today: string): string { const d = addDays(checkIn, -1); return d < today ? today : d }
+/** A new unit's onboarding clean: two days before its live date (never before today); no date = tomorrow. */
+export function onboardCleanDay(liveDate: string | null, today: string): string { if (!liveDate) return addDays(today, 1); const d = addDays(liveDate, -2); return d < today ? today : d }
+/** "Sat", "Dec 27" (more than six days out). */
+export function dayWord(ymd: string, today: string): string {
+  const d = new Date(ymd + 'T12:00:00Z'), diff = Math.round((d.getTime() - new Date(today + 'T12:00:00Z').getTime()) / 86400000)
+  if (diff === 0) return 'today'
+  if (diff === 1) return 'tomorrow'
+  return d.toLocaleDateString('en-US', diff > 0 && diff < 7 ? { weekday: 'short', timeZone: 'UTC' } : { month: 'short', day: 'numeric', timeZone: 'UTC' })
+}
