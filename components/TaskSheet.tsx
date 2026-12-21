@@ -11,7 +11,7 @@ import type { RosterPerson } from '@/lib/dispatch-rules'
 
 const NAVY = '#0A175F'
 export type SheetTask = { id: string; unit: string; name: string; kind: string; date: string; time?: string | null; done: boolean; started: boolean
-  listingId?: string | null; assigneeIds: number[]; assignees: string[]; reportUrl?: string | null }
+  listingId?: string | null; assigneeIds: number[]; assignees: string[]; reportUrl?: string | null; note?: string }
 export type SheetUndo = { taskId: string; date: string; assigneeIds: number[]; time?: string }
 
 export function TaskSheet(p: { task: SheetTask; roster: RosterPerson[]; onShift: string[]; today: string; onClose: () => void; onSaved: (text: string, undo: SheetUndo | null) => void }) {
@@ -34,6 +34,21 @@ export function TaskSheet(p: { task: SheetTask; roster: RosterPerson[]; onShift:
   const toggle = (id: number) => setIds(cur => cur.includes(id) ? cur.filter(x => x !== id) : cur.length >= 3 ? cur : [...cur, id])
   const changed = date !== t.date || time !== hhmm(t.time) || ids.length !== t.assigneeIds.length || ids.some(x => !t.assigneeIds.includes(x))
   const status = t.done ? 'Done' : t.started ? 'In progress' : 'Not started'
+  // ROW NOTE (team feedback via Jon 12-21: "add a note in the schedule"): same NOTE the Scheduler writes onto the
+  // Breezeway task (/api/schedule/note, schedule edit), shown on the Today row. Saved straight away, not staged.
+  const [note, setNote] = useState('')
+  const [noteNow, setNoteNow] = useState(t.note || '')
+  const [noteBusy, setNoteBusy] = useState(false)
+  const addNote = async () => {
+    const n = note.trim(); if (!n) return
+    setNoteBusy(true); setMsg(null)
+    try {
+      const r = await fetch('/api/schedule/note', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: t.id, note: n }) })
+      const j = await r.json().catch(() => null)
+      if (!r.ok || !j?.ok) { setMsg({ text: String(j?.error || 'Could not add the note'), error: true }); return }
+      setNoteNow(n); setNote('')
+    } finally { setNoteBusy(false) }
+  }
   const nameOf = (id: number) => p.roster.find(r => r.id === id)?.name || ''
 
   const save = async (confirm: boolean) => {
@@ -92,6 +107,16 @@ export function TaskSheet(p: { task: SheetTask; roster: RosterPerson[]; onShift:
               <input type="time" value={time} disabled={t.done} onChange={e => setTime(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-line px-2 text-[13px] text-ink disabled:bg-[#FBF7F4]" />
             </label>
             {dayLocked && !t.done && <p className="col-span-2 text-[11.5px] text-[#6D7480]">{isDepartureClean(t) ? 'A departure clean stays on its checkout day.' : 'It has started, so it stays on its day.'}</p>}
+          </section>
+
+          <section>
+            <h3 className="mb-1 text-[12px] font-semibold uppercase tracking-wide text-[#6D7480]">Note</h3>
+            {noteNow ? <p className="mb-1.5 rounded-lg bg-[#F3EADB] px-2.5 py-1.5 text-[12.5px] text-ink">{noteNow}</p> : null}
+            <div className="flex gap-2">
+              <input value={note} onChange={e => setNote(e.target.value.slice(0, 300))} onKeyDown={e => { if (e.key === 'Enter') addNote() }} placeholder="e.g. Unit already clean, task removed" className="h-9 min-w-0 flex-1 rounded-lg border border-line px-2 text-[13px]" />
+              <button disabled={!note.trim() || noteBusy} onClick={addNote} className="h-9 shrink-0 rounded-lg border px-3 text-[12.5px] font-semibold disabled:opacity-40" style={{ borderColor: NAVY, color: NAVY }}>{noteBusy ? 'Adding…' : 'Add note'}</button>
+            </div>
+            <p className="mt-1 text-[11px] text-[#6D7480]">Goes on the Breezeway task now, so the cleaner sees it too. No door codes.</p>
           </section>
 
           {msg && <div className={'rounded-lg px-3 py-2 text-[12.5px] ' + (msg.error ? 'border border-[#B42318]/40 text-[#B42318]' : 'bg-[#F3EADB] text-ink')}>{msg.text}

@@ -33,7 +33,7 @@ const dayName = (ymd: string, today: string) => {
 const SHIFT_MIN = 480
 const kindWord = (c: WeekCard) => isDepartureClean(c) ? 'Departure clean' : deskTitle(c.name, c.unit, null)
 
-export function OnePageScheduleList(p: { market: string }) {
+export function OnePageScheduleList(p: { market: string; types?: TypeKey[] }) {
   const [day, setDay] = useState('')
   const [week, setWeek] = useState<Week | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -44,7 +44,9 @@ export function OnePageScheduleList(p: { market: string }) {
   const [roster, setRoster] = useState<RosterPerson[]>([])
   const [extra, setExtra] = useState<{ id: number; name: string }[]>([])
   // Departure cleans by default; Inspections / Maintenance / Other add those tasks on their assignee's row (Jon 20:48Z).
-  const [types, setTypes] = useState<TypeKey[]>(DEFAULT_TYPES)
+  const [ownTypes, setTypes] = useState<TypeKey[]>(DEFAULT_TYPES)
+  // The Schedule tab's section pick (Jon 12-21) wins when the desk passes one; the chips below then hide.
+  const types = p.types || ownTypes
   // Unassigned tasks: drag, or tick a few and "Assign to" one person (Jon 20:48Z).
   const [pick, setPick] = useState<Record<string, boolean>>({})
   const [bulkWho, setBulkWho] = useState('')
@@ -157,11 +159,11 @@ export function OnePageScheduleList(p: { market: string }) {
           <button aria-label="Next day" disabled={day >= addDays(today, MOVE_DAYS_AHEAD - 6)} onClick={() => setDay(addDays(day, 1))} className="h-8 px-2 text-slate-600 disabled:opacity-30"><ChevronRight size={15} /></button>
         </div>
         {day !== today && <button onClick={() => setDay(today)} className="text-[12.5px] font-semibold hover:underline" style={{ color: NAVY }}>Today</button>}
-        <div className="flex max-w-full items-center gap-1 overflow-x-auto whitespace-nowrap" role="group" aria-label="Task types">
+        {p.types ? null : <div className="flex max-w-full items-center gap-1 overflow-x-auto whitespace-nowrap" role="group" aria-label="Task types">
           {TYPE_FILTERS.map(t => { const on = types.includes(t.key); return (
             <button key={t.key} aria-pressed={on} onClick={() => { setPick({}); setTypes(x => on ? (x.length > 1 ? x.filter(k => k !== t.key) : x) : [...x, t.key]) }}
               className={'h-7 shrink-0 rounded-full border px-2.5 text-[12px] font-semibold ' + (on ? 'text-white' : 'bg-white text-slate-600')} style={on ? { background: NAVY, borderColor: NAVY } : undefined}>{t.label}</button>) })}
-        </div>
+        </div>}
         <span className="text-[12px]" style={{ color: SLATE }}>Drag or tick to assign. Changes wait until you push.{kpiSourceLine(week.kpiSource) ? ' ' + kpiSourceLine(week.kpiSource) + '.' : ''}</span>
       </div>
       <div className="mb-3"><DeskPushBar market={p.market} pending={week.pending || 0} lastPush={week.lastPush} onPushed={text => { setToast({ text }); load(day) }} /></div>

@@ -10,6 +10,7 @@ import { deskUnit, deskTitle, personName } from '@/lib/segments'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react'
 import { addDays, guardSentence, isDepartureClean, type WeekCard } from '@/lib/one-page-move-rules'
+import { filterTypes, type TypeKey } from '@/lib/one-page-byprop-rules'
 import { propGroups, bulkTargets, actionable, arrivalWord, type PropUnit, type PropRow } from '@/lib/one-page-byprop-rules'
 import type { RosterPerson } from '@/lib/dispatch-rules'
 import { DeskPushBar } from '@/components/DeskPushBar'
@@ -26,7 +27,7 @@ const dayName = (ymd: string, today: string) => {
   return new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric', timeZone: 'UTC' })
 }
 
-export function OnePageByProperty(p: { market: string }) {
+export function OnePageByProperty(p: { market: string; types?: TypeKey[] }) {
   const [day, setDay] = useState('')
   const [week, setWeek] = useState<Week | null>(null)
   const [units, setUnits] = useState<PropUnit[] | null>(null)
@@ -60,6 +61,8 @@ export function OnePageByProperty(p: { market: string }) {
   const rows = useMemo(() => groups.flatMap(g => g.rows), [groups])
   const ticked = rows.filter(r => tick[r.id])
   const targets = bulkTargets(rows, tick, allTypes)
+  // Schedule section (Jon 12-21): the unit list and its order stay; only the tasks listed under each unit follow the pick.
+  const shown = (r: PropRow) => p.types ? filterTypes(r.tasks, p.types) : r.tasks
   const nameOf = (id: number) => roster.find(r => r.id === id)?.name || ''
 
   // One task at a time through the guarded, staged move. "Check" verdicts come back as a list to confirm together.
@@ -99,8 +102,8 @@ export function OnePageByProperty(p: { market: string }) {
           <span className="text-[13.5px] font-semibold" style={{ color: NAVY }}>{deskUnit(r.unit, r.building)}</span>
           {arrivalWord(r) ? <span className="text-[11.5px]" style={{ color: r.arriving && r.state === 'departure' ? NAVY : SLATE, fontWeight: r.arriving && r.state === 'departure' ? 600 : 400 }}>{arrivalWord(r)}</span> : null}
         </div>
-        {r.tasks.length ? <ul className="mt-0.5 space-y-0.5">
-          {r.tasks.map(c => (
+        {shown(r).length ? <ul className="mt-0.5 space-y-0.5">
+          {shown(r).map(c => (
             <li key={c.id} className={'flex flex-wrap items-baseline gap-x-2 text-[12.5px] ' + (c.done ? 'opacity-50' : '')}>
               <span className="text-slate-700">{isDepartureClean(c) ? 'Departure clean' : deskTitle(c.name, c.unit, r.building)}</span>
               {c.time ? <span style={{ color: SLATE }}>{clock(minsOf(c.time))}</span> : null}

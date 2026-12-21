@@ -6,6 +6,7 @@
 // that day, and off-shift when its person has no Homebase shift. Filtering by market / person / type is the page's.
 import { extensionFlags } from '@/lib/extension-moves'
 import { noCodes } from '@/lib/briefs/field-recap'
+import { noteOf } from '@/lib/one-page-today-rules'
 import { cleanText } from '@/lib/api-v1-text'
 import { NextRequest, NextResponse } from 'next/server'
 import { unstable_cache } from 'next/cache'
@@ -53,7 +54,7 @@ export async function GET(req: NextRequest) {
     // Every read that depends only on the date starts at once (getDrrKpi and the extension flags used to wait behind it).
     const [units, r, props, shifts, arrivals, slackRows, rateCfg, dashCfg, drr, ext] = await Promise.all([
       liveListings(),
-      pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,report_url,finished_at,started_at,cby:raw->created_by->>name')
+      pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,report_url,finished_at,started_at,cby:raw->created_by->>name,dsc:raw->>description')
         .eq('scheduled_date', date).neq('status', 'deleted').order('id').range(a, b), 10),
       db.from('breezeway_properties').select('home_id,reference_property_id,name').limit(3000),
       cachedShifts(date).catch(() => [] as CcShift[]),
@@ -114,7 +115,7 @@ export async function GET(req: NextRequest) {
       const done = isDoneStatus(t.status, t.finished_at)
       // Vic rule: task names leaving the server go through noCodes(cleanText()) (titles like "change door code to ####").
       // guestReported: Customer Care made the task (Mia 12-18: guest issues belong in Needs you).
-      tasks.push({ id: str(t.id), name: noCodes(cleanText(str(t.name)) || '') || 'Task', guestReported: /customer care/i.test(str(t.cby)), kind, unit: place.unit, building: place.building, market: place.market, listingId: lid || null,
+      tasks.push({ id: str(t.id), name: noCodes(cleanText(str(t.name)) || '') || 'Task', guestReported: /customer care/i.test(str(t.cby)), note: noCodes(cleanText(noteOf(t.dsc)) || '') || undefined, kind, unit: place.unit, building: place.building, market: place.market, listingId: lid || null,
         assignees: asg, status: str(t.status), done, started: !done && (!!t.started_at || /progress|start/i.test(str(t.status))),
         sameDay: kind === 'departures' && !!lid && arriving.has(lid), movedFrom: ext[str(t.id)]?.from || null, ai: !!made[str(t.id)], aiSource: made[str(t.id)] ? (AI_SOURCE_LABEL[made[str(t.id)]] || made[str(t.id)]) : null,
         offShift: shiftNames.length ? off : [], reportUrl: reportOk(kind) ? t.report_url || null : null,

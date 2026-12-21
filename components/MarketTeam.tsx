@@ -118,6 +118,18 @@ function PersonPanel({ row, market, lang, onClose }: { row: TeamRow; market: str
   const [due, setDue] = useState('')
   const [sent, setSent] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // PERSON STATS (Jon 12-21, ops thread list): last 7 days from the desk Dashboard's own read, so the numbers match it:
+  // Homebase clocked vs the KPI budget of their departure cleans, and % of finished cleans within KPI. Housekeepers only
+  // (the Dashboard leaves everyone else out); hours only where the Dashboard shows hours to this viewer.
+  const [kpi, setKpi] = useState<{ budgetH: number | null; clockedH: number | null; gap: { text: string; over: boolean } | null; withinPct: number | null; cleans: number } | null | 'none'>(null)
+  useEffect(() => {
+    setKpi(null)
+    const first = row.name.trim().split(/\s+/)[0].toLowerCase()
+    getJson('/api/one-page/dash?' + new URLSearchParams({ market, preset: 'last7' }).toString()).then(({ j }) => {
+      const hit = j && j.ok && Array.isArray(j.team) ? j.team.find((r: any) => String(r.name || '').trim().split(/\s+/)[0].toLowerCase() === first) : null
+      setKpi(hit ? { budgetH: hit.budgetH ?? null, clockedH: hit.clockedH ?? null, gap: hit.gap ?? null, withinPct: hit.withinPct ?? null, cleans: hit.cleans || 0 } : 'none')
+    })
+  }, [row.name, market])
   useEffect(() => {
     getJson('/api/training/member?key=' + encodeURIComponent(row.key)).then(({ j }) => setProf(j && j.ok ? j : false))
     getJson('/api/scorecards/kpi?market=' + encodeURIComponent(market) + '&person=' + encodeURIComponent(row.name) + '&lang=' + lang).then(({ j }) => setMe(j && j.ok && j.reason === 'jon_only' ? 'hidden' : j && j.ok && j.me ? j.me : 'none'))
@@ -148,6 +160,18 @@ function PersonPanel({ row, market, lang, onClose }: { row: TeamRow; market: str
             </>}
         </section>}
 
+        <section className="mt-4 rounded-xl border border-line p-3">
+          <h3 className="text-[13px] font-bold text-ink">{t('Last 7 days')}</h3>
+          {kpi === null ? <p className="text-[12.5px] text-slate-500">…</p> : kpi === 'none' ? <p className="text-[12.5px] text-slate-600">{t('No departure cleans in the last 7 days.')}</p> : <div className="mt-1 grid grid-cols-2 gap-2">
+            <div><div className="text-[11px] text-slate-500">{t('Clocked vs KPI budget')}</div>
+              <div className="text-[16px] font-bold text-[#0A175F]">{kpi.budgetH == null ? '—' : `${kpi.clockedH == null ? '—' : kpi.clockedH + ' h'} / ${kpi.budgetH} h`}</div>
+              {kpi.gap ? <div className="text-[11.5px]" style={kpi.gap.over ? { color: NAVY, fontWeight: 700 } : { color: '#6D7480' }}>{kpi.gap.text}</div> : null}</div>
+            <div><div className="text-[11px] text-slate-500">{t('Within KPI')}</div>
+              <div className="text-[16px] font-bold text-[#0A175F]">{kpi.withinPct == null ? '—' : kpi.withinPct + '%'}</div>
+              <div className="text-[11.5px] text-slate-500">{kpi.cleans} {kpi.cleans === 1 ? t('clean finished') : t('cleans finished')}</div></div>
+          </div>}
+        </section>
+
         <section className="mt-5 grid grid-cols-3 gap-2">
           {[['Cleans (30 days)', s?.cleans30], ['Hours per clean', s?.hoursPerClean], ['Inspection pass', s?.avgPassRate != null ? Math.round(s.avgPassRate) + '%' : null]].map(([k, v]) =>
             <div key={k as string} className="rounded-xl border border-line p-2"><div className="text-[11px] text-slate-500">{t(k as string)}</div><div className="text-[16px] font-bold text-[#0A175F]">{prof === null ? '…' : v ?? '—'}</div></div>)}
@@ -156,23 +180,25 @@ function PersonPanel({ row, market, lang, onClose }: { row: TeamRow; market: str
         <section className="mt-5">
           <h3 className="text-[13px] font-bold text-ink">{t('Training')}</h3>
           {prof === null ? <p className="text-[12.5px] text-slate-500">…</p> : prof === false ? <p className="text-[12.5px] text-slate-600">{st('Not connected yet')}</p>
-            : <ul className="mt-1 flex flex-col gap-1">{training.filter(x => x.assignment).map(x => {
-              const done = !!x.assignment.completedAt, late = !done && x.assignment.dueOn && x.assignment.dueOn < todayET()
+            : <ul className="mt-1 flex max-h-[300px] flex-col gap-1 overflow-y-auto">{training.slice().sort((a, b) => Number(!!b.assignment) - Number(!!a.assignment)).map(x => {
+              // ASSIGN TRAINING (Jon 12-21): lessons not given yet are listed too (hollow, slate), so a lead can assign a new one.
+              const given = !!x.assignment, done = given && !!x.assignment.completedAt, late = given && !done && x.assignment.dueOn && x.assignment.dueOn < todayET()
               const on = pick.includes(x.id)
               return <li key={x.id}><button type="button" aria-pressed={on} title={t('Pick the lessons to redo')} onClick={() => setPick(p => on ? p.filter(y => y !== x.id) : [...p, x.id])}
                 className={'flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-[12.5px] ' + (on ? 'bg-[#F3EADB]' : 'hover:bg-slate-50')}>
                 <span aria-hidden className={'w-3 shrink-0 font-bold ' + (done ? 'text-[#0A175F]' : 'text-slate-400')}>{done ? '✓' : '○'}</span>
-                <span className={'truncate ' + (late ? 'font-bold text-[#0A175F]' : done ? 'text-slate-500' : 'text-[#0A175F]')}>{(es && x.title.es) || x.title.en}</span>
+                <span className={'truncate ' + (late ? 'font-bold text-[#0A175F]' : done || !given ? 'text-slate-500' : 'text-[#0A175F]')}>{(es && x.title.es) || x.title.en}</span>
+                {!given && <span className="ml-auto shrink-0 text-[11px] text-slate-400">{t('Not given yet')}</span>}
                 {late && <span className="ml-auto shrink-0 text-[11px] font-bold text-[#0A175F]">{t('Overdue')}</span>}</button></li>
             })}</ul>}
         </section>
 
         <section className="mt-5 rounded-xl border border-line p-3">
-          <h3 className="text-[13px] font-bold text-ink">{t('Assign retraining')}</h3>
-          <p className="text-[11.5px] text-slate-500">{t('Pick the lessons to redo')}</p>
+          <h3 className="text-[13px] font-bold text-ink">{t('Assign training')}</h3>
+          <p className="text-[11.5px] text-slate-500">{t('Tick lessons above: new ones or ones to redo')}</p>
           <textarea value={note} onChange={e => setNote(e.target.value.slice(0, 500))} placeholder={t('What happened (optional)')} className="mt-2 h-16 w-full rounded-lg border border-line p-2 text-[12.5px]" />
           <label className="mt-1 flex items-center gap-2 text-[12px] text-slate-600">{t('Due')}<input type="date" value={due} onChange={e => setDue(e.target.value)} className="rounded-lg border border-line px-2 py-1 text-[12px]" /></label>
-          <button disabled={busy || !pick.length} onClick={() => post({ action: 'retrain', personKey: row.key, kind: 'other', note: note || null, itemIds: pick, dueOn: due || null }, t('Sent'))} className="mt-2 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold text-white disabled:opacity-40" style={{ background: NAVY }}>{t('Send retraining')}</button>
+          <button disabled={busy || !pick.length} onClick={() => post({ action: 'retrain', personKey: row.key, kind: 'other', note: note || null, itemIds: pick, dueOn: due || null }, t('Sent'))} className="mt-2 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold text-white disabled:opacity-40" style={{ background: NAVY }}>{t('Assign')}{pick.length ? ' (' + pick.length + ')' : ''}</button>
         </section>
 
         <div className="mt-4 flex flex-wrap gap-2">
