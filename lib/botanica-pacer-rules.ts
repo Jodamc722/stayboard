@@ -122,6 +122,12 @@ export function guestNameSet(names: (string | null | undefined)[]): Set<string> 
   return out
 }
 const namesIn = (text: string, names: Set<string>) => String(text || '').toLowerCase().split(/[^a-z\u00c0-\u024f'-]+/).some(w => w && names.has(w))
+/** The notes are the agent's, never Jon's (Jon 12-21 22:41Z: "Please mention your name as this is your recommendation"). */
+export function insightCredit(by?: string | null): string {
+  const n = String(by || '').trim().replace(/[^A-Za-z -]/g, '').slice(0, 30)
+  const name = n ? n.charAt(0).toUpperCase() + n.slice(1) : 'Ray'
+  return 'From ' + name + ", Stay Hospitality's AI revenue assistant"
+}
 export function pickInsights(v: unknown, today: string, names: Set<string> = new Set()): string[] {
   const o = (v && typeof v === 'object' ? v : {}) as { date?: unknown; items?: unknown }
   if (String(o.date || '') !== today || !Array.isArray(o.items)) return []
@@ -156,7 +162,7 @@ function table(head: string[], rows: string[][], align: string[]) {
 }
 
 export type PacerData = {
-  today: string; yday: string; site: string; link: string; greeting?: string; insights?: string[]
+  today: string; yday: string; site: string; link: string; greeting?: string; insights?: string[]; insightsBy?: string
   yRows: NewRow[]; yPick: Pickup; cxl: { bookings: number; nights: number }
   week: Pickup; weekFrom: string
   otb: { label: string; nights: number; adr: number | null; revenue: number; share: number | null; hotelOcc: number | null }[]
@@ -186,7 +192,7 @@ export function buildPacerEmail(d: PacerData): { subject: string; html: string; 
     + (weekNote ? small(esc(weekNote)) : '')
     + label('On the books') + table(['Period', 'Nights', 'ADR', 'Revenue', 'Share'], d.otb.map(o => [o.label, String(o.nights), o.adr == null ? '—' : usd(o.adr), usd(o.revenue), o.share == null ? '—' : pct(o.share)]), ['left', 'center', 'right', 'right', 'right'])
     + small('Share = Botanica nights as a share of the hotel&#39;s sellable rooms.' + (occ ? ' Hotel occupancy, all channels: ' + esc(occ) + '.' : ''))
-    + (d.insights && d.insights.length ? label("What we're watching") + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 22px 0;"><tr><td bgcolor="${SAND}" style="background:${SAND};border-left:3px solid ${NAVY};border-radius:4px;padding:12px 16px;">${d.insights.map(x => `<p style="margin:0 0 6px 0;${FONT}font-size:14px;line-height:1.5;color:${COAL};">${esc(x)}</p>`).join('')}</td></tr></table>` : '')
+    + (d.insights && d.insights.length ? label("What we're watching") + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 22px 0;"><tr><td bgcolor="${SAND}" style="background:${SAND};border-left:3px solid ${NAVY};border-radius:4px;padding:12px 16px;"><p style="margin:0 0 8px 0;${FONT}font-size:13px;line-height:1.5;color:${SLATE};">${esc(insightCredit(d.insightsBy))}</p>${d.insights.map(x => `<p style="margin:0 0 6px 0;${FONT}font-size:14px;line-height:1.5;color:${COAL};">${esc(x)}</p>`).join('')}</td></tr></table>` : '')
     + btn('Open the Botanica report', d.link) + note
     + `<p style="margin:0 0 4px 0;${FONT}font-size:15px;line-height:1.6;color:${COAL};">Thanks,</p>` + sig
   const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
@@ -202,7 +208,7 @@ export function buildPacerEmail(d: PacerData): { subject: string; html: string; 
     .concat(d.yRows.map(r => `  ${r.room}  ${r.dates}  ${r.nights} nights  ${usd(r.nightly)}/night  ${usd(r.total)}`))
     .concat([`Cancellations: ${d.cxl.bookings} bookings, ${d.cxl.nights} nights`, '', `Last 7 days: ${d.week.bookings} bookings, ${d.week.nights} nights, ${usd(d.week.revenue)}, ADR ${d.week.adr == null ? '—' : usd(d.week.adr)}`].concat(weekNote ? [weekNote] : []))
     .concat(['', 'On the books:'], d.otb.map(o => `  ${o.label}: ${o.nights} nights, ADR ${o.adr == null ? '—' : usd(o.adr)}, ${usd(o.revenue)}, share ${o.share == null ? '—' : pct(o.share)}`))
-    .concat(d.insights && d.insights.length ? ['', "What we're watching:", ...d.insights.map(x => '  - ' + x)] : [])
+    .concat(d.insights && d.insights.length ? ['', "What we're watching:", insightCredit(d.insightsBy), ...d.insights.map(x => '  - ' + x)] : [])
     .concat(['', 'Botanica report: ' + d.link, '', ...notes, '', 'Jon McGill · Stay Hospitality']).join('\n')
   return { subject: `Botanica daily pickup · ${shortDay(d.today).replace(/^\w+ /, '')}`, html, text }
 }

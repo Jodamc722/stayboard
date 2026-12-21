@@ -96,8 +96,9 @@ export async function runBotanicaPacer(site: string, opts: { preview?: boolean; 
 
   // Missing or stale = no block. An item naming any guest in the rows read here is dropped (Vic 12-21).
   const names = guestNameSet([...rows.map(r => (r as any).guest_name), ...stays.map(st => st.guest)])
-  const insights = pickInsights(await getSettingFresh<unknown>(INSIGHTS_KEY, null).catch(() => null), today, names)
-  const mail = buildPacerEmail({ today, yday, site, link, greeting: cfg.greeting, insights, yRows, yPick, cxl, week, weekFrom, otb })
+  const insRow = await getSettingFresh<any>(INSIGHTS_KEY, null).catch(() => null)
+  const insights = pickInsights(insRow, today, names)
+  const mail = buildPacerEmail({ today, yday, site, link, greeting: cfg.greeting, insights, insightsBy: insRow?.by, yRows, yPick, cxl, week, weekFrom, otb })
   const numbers = { insights: insights.length, sellable, yesterday: yPick, newRows: yRows.length, cancellations: cxl, week, onTheBooks: otb, syncAgeMin: age }
   if (opts.preview) return { ok: true, preview: true, to, cc, subject: mail.subject, html: mail.html, numbers, linkReady }
 
