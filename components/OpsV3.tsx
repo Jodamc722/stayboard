@@ -66,7 +66,7 @@ export function OpsV3() {
     <div className="flex flex-col gap-4 pb-20 sm:pb-0">
       <header className="rounded-2xl px-5 py-4 text-white flex flex-wrap items-center gap-4" style={{ background: NAVY }}>
         <div className="min-w-0">
-          <div className="text-[11px] uppercase tracking-[0.2em] text-white/70">Ops board · owner preview</div>
+          <div className="text-[12px] text-white/70">Ops board · owner preview</div>
           <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Julius+Sans+One&display=swap" />
           <h1 className="text-[22px] leading-tight" style={{ fontFamily: '"Julius Sans One", var(--font-ui), sans-serif' }}>{m === 'All' ? 'All markets' : m === 'Miami' ? 'Miami' : sub === 'Both' ? 'Broward' : sub === 'Broward' ? 'Broward only' : `Broward · ${sub}`}</h1>
           {m === 'North' ? <div className="mt-1.5 inline-flex gap-1" role="group" aria-label="Broward area">

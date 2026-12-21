@@ -73,8 +73,8 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
 
   return (
     <div className="flex flex-col gap-4">
-      {/* 1. KPI strip (on a phone it follows Suggested moves: build list, phone = one column, moves first) */}
-      <section className="order-2 grid grid-cols-2 gap-4 rounded-2xl lg:order-1 border border-line bg-white p-4 lg:grid-cols-[2fr_1fr_1fr_1.2fr_1.2fr]">
+      {/* 1. KPI strip. Phone order (Mia 12-21): strip, then the field brief, then the cleaners. */}
+      <section className="grid grid-cols-2 gap-4 rounded-2xl border border-line bg-white p-4 lg:grid-cols-[2fr_1fr_1fr_1.2fr_1.2fr]">
         <div className="col-span-2 min-w-0 lg:col-span-1">
           <div className="text-[12px]" style={{ color: SLATE }}>Cleaner time vs KPI · this day</div>
           <div className="text-ink"><span className="text-[26px] font-bold" style={{ color: NAVY }}>{h1(strip.kpiMin)}</span> <span className="text-[14px] font-semibold">KPI h booked of {h1(strip.capMin)} h on shift</span></div>
@@ -93,14 +93,16 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
         </div>
       </section>
 
-      <div className="order-1 flex flex-col gap-4 lg:order-2 lg:flex-row lg:items-start">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         {/* 2. Schedule cleaners to KPI (~60%) */}
-        <section className="min-w-0 rounded-2xl border border-line bg-white p-4 lg:basis-3/5">
+        <section className="order-2 min-w-0 rounded-2xl border border-line bg-white p-4 lg:order-1 lg:basis-3/5">
           <div className="flex flex-wrap items-baseline gap-2">
             <h2 className="text-[16px] font-bold text-ink">Schedule cleaners to KPI</h2>
             <span className="ml-auto text-[12px]" style={{ color: SLATE }}>Fill each day to {h1(shiftMin)} KPI hours · one building per cleaner · turns first</span>
           </div>
-          <div className="mt-3 rounded-xl p-3" style={{ background: SAND }}>
+          {/* Mia 12-21: with nothing to suggest, one slate line instead of an empty sand card. */}
+          {!moves.length ? <p className="mt-2 text-[12.5px]" style={{ color: SLATE }}>{tasks.some(t => t.kind === 'departures' && !t.done && !t.assignees.length) ? 'No moves found: nobody on shift has room for the cleans nobody holds. Open Schedule to rearrange.' : 'No moves needed: every departure has a cleaner and nobody is over their shift.'}</p> : null}
+          {moves.length ? <div className="mt-3 rounded-xl p-3" style={{ background: SAND }}>
             <div className="flex flex-wrap items-baseline gap-2"><h3 className="text-[13px] font-bold" style={{ color: NAVY }}>Suggested moves</h3><span className="ml-auto text-[12px]" style={{ color: SLATE }}>From who has room, building and check-in times</span></div>
             {moves.length ? <ul className="mt-2 flex flex-col gap-2">{moves.map(mv => {
               const st = staged[mv.taskId]
@@ -113,8 +115,8 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
                 {changing === mv.taskId ? <PersonPick rows={rows} not={mv.from} onPick={p => { setChanging(null); give(mv.taskId, p) }} /> : null}
                 {st?.state === 'error' ? <div className="basis-full">{stageNote(mv.taskId)}</div> : null}
               </li>
-            })}</ul> : <p className="mt-1.5 text-[12.5px]" style={{ color: SLATE }}>{tasks.some(t => t.kind === 'departures' && !t.done && !t.assignees.length) ? 'Nobody on shift has room for the cleans nobody holds. Open Schedule to rearrange.' : 'Every departure has a cleaner and nobody is over their shift.'}</p>}
-          </div>
+            })}</ul> : null}
+          </div> : null}
 
           <div className="mt-3 hidden grid-cols-[150px_1fr_150px] gap-3 border-b border-line pb-1.5 text-[12px] sm:grid" style={{ color: SLATE }}><span>Cleaner</span><span>Their day, in order</span><span className="text-right">KPI budget h · clocked</span></div>
           {rows.length ? <ul className="flex flex-col">{rows.map(r => <CleanerRow key={r.person} r={r} shiftMin={shiftMin} clocked={today[first(r.person)]} staged={staged} adding={adding === r.person} onAdd={() => setAdding(adding === r.person ? null : r.person)}>
@@ -132,13 +134,14 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
         </section>
 
         {/* 3. Field brief rail (~40%) */}
-        <aside className="w-full rounded-2xl border border-line bg-white p-4 lg:basis-2/5">
+        <aside className="order-1 w-full rounded-2xl border border-line bg-white p-4 lg:order-2 lg:basis-2/5">
           <h2 className="text-[16px] font-bold text-ink">Field brief</h2>
           <h3 className="mt-3 text-[12.5px] font-bold" style={{ color: NAVY }}>Today</h3>
           <p className="mt-1 text-[13px] text-ink"><b>{brief.checkIns} check-ins</b>, {brief.turns} same-day turns{brief.firstIn != null ? ` · first guest ${clock(brief.firstIn)}` : ''}</p>
           <InspList brief={brief} tasks={tasks} staged={staged} give={give} stageNote={stageNote} />
           {brief.requests.length ? <ul className="mt-2 flex flex-col divide-y divide-line">{brief.requests.slice(0, 6).map(q => <li key={q.taskId} className="flex items-baseline gap-2 py-1.5 text-[13px]">
-            <span className="min-w-0 flex-1 text-ink"><b>Guest request</b> · {q.name} · {q.unit}</span>
+            {/* Not started yet = it's "now" for the guest (Mia 12-21): red dot; the rest stay plain. */}
+            <span className="min-w-0 flex-1 text-ink">{!q.started ? <span className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle" style={{ background: RED }} aria-label="Not started" /> : null}<b>Guest request</b> · {q.line}</span>
             <span className="shrink-0 text-[12px]" style={{ color: q.who.length ? SLATE : RED }}>{q.who.length ? q.who.map(first).join(' + ') : 'Nobody'}</span>
           </li>)}</ul> : null}
           <OwnerArrivals api={api} date={date} onStaged={onStaged} />
@@ -146,7 +149,7 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
         </aside>
       </div>
       {/* 4. Routines this week (full width) */}
-      <div className="order-3"><RoutinesWeek api={api} date={date} onStaged={onStaged} /></div>
+      <div><RoutinesWeek api={api} date={date} onStaged={onStaged} /></div>
     </div>
   )
 }
@@ -165,17 +168,30 @@ function PersonPick({ rows, not, onPick }: { rows: R2Row[]; not: string | null; 
 }
 
 function CleanerRow({ r, shiftMin, clocked, staged, adding, onAdd, children }: { r: R2Row; shiftMin: number; clocked: number | null | undefined; staged: ReturnType<typeof useStage>['staged']; adding: boolean; onAdd: () => void; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const overShift = r.kpiMin + r.otherMin - shiftMin
   const pct = (m: number) => `${Math.min(100, (100 * m) / shiftMin)}%`
   return <li className="border-b border-line py-2.5 last:border-b-0">
     <div className="grid gap-2 sm:grid-cols-[150px_1fr_150px] sm:gap-3">
       <div className="min-w-0"><div className="truncate text-[13.5px] font-bold text-ink">{r.person.split(/\s+/).slice(0, 2).map((w, i) => (i ? w[0] + '.' : w)).join(' ')}</div><div className="truncate text-[12px]" style={{ color: SLATE }}>{r.building}</div></div>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        {r.chips.map(c => <Chip key={c.taskId} c={c} staged={staged[c.taskId]?.state === 'staged'} />)}
+        {/* Mia 12-21: above 4 grey "other" chips, fold them into one "+ N other tasks · X h" that opens. */}
+        {(() => {
+          const other = r.chips.filter(c => c.look === 'other'), main = r.chips.filter(c => c.look !== 'other')
+          const fold = other.length > 4 && !open
+          return <>{main.map(c => <Chip key={c.taskId} c={c} staged={staged[c.taskId]?.state === 'staged'} />)}
+            {(fold ? [] : other).map(c => <Chip key={c.taskId} c={c} staged={staged[c.taskId]?.state === 'staged'} />)}
+            {other.length > 4 ? <button onClick={() => setOpen(!open)} aria-expanded={open} className="h-7 rounded-md bg-[#F4F5F7] px-2 text-[12.5px] font-semibold" style={{ color: SLATE }}>{open ? 'Fewer' : `+ ${other.length} other tasks · ${h1(r.otherMin)} h`}</button> : null}</>
+        })()}
         <button onClick={onAdd} aria-expanded={adding} className="h-7 rounded-md border border-line px-2 text-[12.5px] font-semibold" style={{ color: NAVY }}>+ Task</button>
       </div>
       <div className="sm:text-right">
-        <div className="text-[13px] font-bold" style={{ color: NAVY }}>{h1(r.kpiMin)} of {h1(shiftMin)}{r.otherMin ? <span className="font-semibold" style={{ color: SLATE }}> · +{h1(r.otherMin)} other</span> : null}</div>
-        <div className="ml-auto mt-1 flex h-1.5 w-full max-w-[150px] overflow-hidden rounded-full bg-[#F4F5F7] sm:w-[150px]" aria-hidden><span style={{ width: pct(r.kpiMin), background: NAVY }} /><span style={{ width: pct(r.otherMin), background: '#C4C8D0' }} /></div>
+        {/* Mia 12-21: the count sits on the same line as its bar; over a shift says so in navy bold. */}
+        <div className="flex items-center gap-2 sm:justify-end">
+          <span className="whitespace-nowrap text-[13px] font-bold" style={{ color: NAVY }}>{h1(r.kpiMin)} of {h1(shiftMin)}</span>
+          <span className="flex h-1.5 w-full max-w-[150px] overflow-hidden rounded-full bg-[#F4F5F7] sm:w-[90px]" aria-hidden><span style={{ width: pct(r.kpiMin), background: NAVY }} /><span style={{ width: pct(r.otherMin), background: '#C4C8D0' }} /></span>
+        </div>
+        {r.otherMin ? <div className="text-[12px]" style={overShift >= 15 ? { color: NAVY, fontWeight: 700 } : { color: SLATE }}>{overShift >= 15 ? `+${h1(overShift)} h over shift` : `+${h1(r.otherMin)} h other`}</div> : null}
         {/* Their budget = KPI hours of the cleans on their row (Jon 12-21); clocked counts against it. */}
         {(() => { const w = clocked == null || !r.kpiMin ? null : budgetWord(Math.round(clocked * 60), r.kpiMin)
           return <div className="mt-0.5 text-[12px]" style={{ color: SLATE }}>{clocked == null ? 'clocked: not read yet' : `${clocked} h clocked`}{w ? <> · <span style={w.over ? { color: NAVY, fontWeight: 700 } : undefined}>{w.text}</span></> : null}</div> })()}
@@ -359,8 +375,10 @@ export function RoutinesWeek({ api, date, onStaged }: { api: string; date: strin
                 const here = r.booked ? r.booked === day : d === day
                 const past = day < today
                 if (!here) return <td key={day} className="py-2">{!r.booked && !past && lk?.state !== 'staged' ? <button aria-label={`Move to ${wd(day)}`} onClick={() => setPick(p => ({ ...p, [r.key]: day }))} className="h-7 w-full rounded-md hover:bg-[#FBF7F4]" /> : null}</td>
-                const who = r.booked && r.person ? first(r.person) : 'Unassigned'
-                const style: React.CSSProperties = r.booked || lk?.state === 'staged' ? { background: NAVY, color: '#FFFFFF', border: `1.5px solid ${NAVY}` } : isAcc ? { background: SAND, color: NAVY, border: `1.5px solid ${SAND}` } : { color: NAVY, border: `1.5px dashed ${SLATE}`, background: '#FFFFFF' }
+                // Mia 12-21: "Locked" + "Unassigned" read as a contradiction. Locked with nobody = "Needs a person", red outline.
+                const lockedNobody = (!!r.booked && !r.person) || lk?.state === 'staged'
+                const who = r.booked && r.person ? first(r.person) : lockedNobody ? 'Needs a person' : 'Unassigned'
+                const style: React.CSSProperties = lockedNobody ? { background: '#FFFFFF', color: RED, border: `1.5px solid ${RED}` } : r.booked ? { background: NAVY, color: '#FFFFFF', border: `1.5px solid ${NAVY}` } : isAcc ? { background: SAND, color: NAVY, border: `1.5px solid ${SAND}` } : { color: NAVY, border: `1.5px dashed ${SLATE}`, background: '#FFFFFF' }
                 return <td key={day} className="py-2"><button disabled={!!r.booked || lk?.state === 'staged'} onClick={() => setAcc(a => { const n = new Set(a); if (n.has(r.key)) n.delete(r.key); else n.add(r.key); return n })} aria-pressed={isAcc}
                   title={(r.booked ? 'Locked · in Breezeway' : lk?.state === 'staged' ? 'Staged · Push to send' : isAcc ? 'Accepted · tap to undo' : 'Suggested · tap to accept') + (!r.booked && r.person ? ' · Upkeep plan names ' + first(r.person) : '')}
                   className="h-7 max-w-full truncate rounded-md px-2 text-[12.5px] font-semibold" style={style}>{who}</button></td>

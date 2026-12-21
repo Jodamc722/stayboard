@@ -51,7 +51,7 @@ function MaintCard({ market, preset, from, to }: { market: string; preset: DashP
   if (m && m.ok && m.hidden) return null
   // Charges go on at the end of the job, so a bare 0% mid-day reads as failure (Jon 12-21).
   const open = !!(m && m.ok && m.today && m.to >= m.today)
-  const pctCell = (r: MaintRow) => (open && !r.billedH ? 'billed at end of day' : r.pct == null ? '—' : r.pct + '%')
+  const pctCell = (r: MaintRow) => (open && !r.billedH ? '—' : r.pct == null ? '—' : r.pct + '%')
   return (
     <section className="rounded-2xl border border-line bg-white p-4">
       <h3 className="text-[13px] font-semibold text-ink">Maintenance: billed vs clocked {m && m.ok ? <span className="ml-1 font-normal text-slate-500">{m.from === m.to ? md(m.from) : `${md(m.from)} – ${md(m.to)}`}</span> : null}</h3>
@@ -70,7 +70,7 @@ function MaintCard({ market, preset, from, to }: { market: string; preset: DashP
                   </tr>))}
               </tbody>
             </table>
-            <p className="mt-1 text-[11.5px] text-slate-500">Clocked: Homebase. Billed: charges entered on finished Breezeway tasks at ${m.rate || 40} an hour. 17WEST work is not billed by design.{m.today && m.to >= m.today ? ' Today is not over yet.' : ''}</p>
+            <p className="mt-1 text-[11.5px] text-slate-500">Clocked: Homebase. Billed: charges entered on finished Breezeway tasks at ${m.rate || 40} an hour. 17WEST work is not billed by design.{open ? ' Charges go on as jobs finish, so today\'s billed share fills in by end of day.' : ''}</p>
           </>)}
     </section>)
 }
@@ -81,22 +81,35 @@ export function DashColumn(p: { title?: string; market: string; preset: DashPres
 function Column({ title, market, preset, from, to, onTab, compact, noDrr }: { title?: string; market: string; preset: DashPreset; from: string; to: string; onTab: (t: string) => void; compact?: boolean; noDrr?: boolean }) {
   const d = useDash(market, preset, from, to)
   const hasClock = !!d?.ok && d.team.some(r => r.clockedH != null)
+  const timed = !!d?.ok && d.team.some(r => r.hours != null)
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-3">
       {title ? <h2 className="text-[15px] font-bold" style={{ color: NAVY }}>{title}</h2> : null}
       {!d ? <p className="text-[13px] text-slate-500">Loading…</p> : !d.ok ? <p className="text-[13px] text-slate-600">{d.error || 'Could not load the dashboard.'}</p> : (
         <>
-          <div className={'grid grid-cols-2 gap-2 ' + (compact ? 'xl:grid-cols-3' : 'sm:grid-cols-3 xl:grid-cols-4')}>
-            {d.tiles.map(t => (
-              <button key={t.key} onClick={() => t.tab && onTab(t.tab)} className="rounded-xl border border-line bg-white px-3 py-2.5 text-left hover:shadow-sm">
-                <div className="text-[28px] font-bold leading-none" style={{ color: t.alert ? '#B42318' : NAVY }}>{t.value}</div>
-                <div className="mt-1 text-[13px] font-semibold" style={{ color: SLATE }}>{t.label}{t.draft ? <span className="ml-1 rounded border px-1 text-[10.5px] font-semibold" style={{ borderColor: SLATE, color: SLATE }}>Draft</span> : null}</div>
-                {t.bar && t.bar.total ? <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-[#EEF0F4]" aria-hidden>
-                  <span style={{ width: `${(100 * t.bar.done) / t.bar.total}%`, background: NAVY }} /><span style={{ width: `${(100 * t.bar.doing) / t.bar.total}%`, background: NAVY, opacity: 0.4 }} />
-                </div> : null}
-                {t.sub ? <div className="line-clamp-2 text-[11.5px] leading-snug" style={t.strong ? { color: NAVY, fontWeight: 700 } : { color: '#475467' }} title={t.sub}>{t.sub}</div> : null}
-                {t.what ? <div className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-400" title={t.what}>{t.what}</div> : null}
-              </button>))}
+          {/* MIA 12-21: the KPI budget tile leads (wide); empty values stay quiet; label + one line, the explainer in ⓘ;
+              "Departures to assign" folds into the Departure cleans tile, so rows stay full. */}
+          <div className={'grid grid-cols-2 gap-2 ' + (compact ? '' : 'xl:grid-cols-4')}>
+            {(() => {
+              const assign = d.tiles.find(t => t.key === 'assign')
+              const order = ['clocked', 'hours', 'within', 'cleans', 'ready', 'insp']
+              const list = d.tiles.filter(t => t.key !== 'assign').sort((a, b) => (order.indexOf(a.key) + 99) % 99 - (order.indexOf(b.key) + 99) % 99)
+              return list.map(t => {
+                const wide = t.key === 'clocked' || t.key === 'cleans'
+                const empty = t.value === 'Not yet' || t.value === '—'
+                return (
+                  <button key={t.key} onClick={() => t.tab && onTab(t.tab)} className={'rounded-xl border border-line bg-white px-3 py-2.5 text-left hover:shadow-sm ' + (wide ? 'col-span-2' : '')}>
+                    {empty ? <div className="text-[18px] font-semibold leading-tight" style={{ color: SLATE }}>{t.key === 'hours' || t.key === 'within' ? 'No finished cleans yet' : 'Nothing yet'}</div>
+                      : <div className="text-[28px] font-bold leading-none" style={{ color: t.alert ? '#B42318' : NAVY }}>{t.value}</div>}
+                    {t.hero ? <div className="mt-1 text-[15px] font-bold" style={{ color: NAVY }}>{t.hero}</div> : null}
+                    <div className="mt-1 text-[13px] font-semibold" style={{ color: SLATE }}>{t.label}{t.what ? <span className="ml-1 cursor-help font-normal" title={t.what} aria-label={t.what}>ⓘ</span> : null}{t.draft ? <span className="ml-1 rounded border px-1 text-[10.5px] font-semibold" style={{ borderColor: SLATE, color: SLATE }}>Draft</span> : null}</div>
+                    {t.bar && t.bar.total ? <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-[#EEF0F4]" aria-hidden>
+                      <span style={{ width: `${(100 * t.bar.done) / t.bar.total}%`, background: NAVY }} /><span style={{ width: `${(100 * t.bar.doing) / t.bar.total}%`, background: '#D9C7A6' }} />
+                    </div> : null}
+                    {t.sub && !(empty && (t.key === 'hours' || t.key === 'within') && /^No /.test(t.sub)) ? <div className="truncate text-[12px] leading-snug" style={{ color: '#475467' }} title={t.sub}>{t.sub}{t.key === 'cleans' && assign ? <> · <span style={assign.alert ? { color: '#B42318', fontWeight: 700 } : undefined}>{assign.value} unassigned</span></> : null}</div> : null}
+                  </button>)
+              })
+            })()}
           </div>
           <section className="rounded-2xl border border-line bg-white p-4">
             <h3 className="text-[13px] font-semibold text-ink">Team performance <span className="ml-1 font-normal text-slate-500">{d.from === d.to ? md(d.from) : `${md(d.from)} – ${md(d.to)}`}</span></h3>
@@ -114,8 +127,7 @@ function Column({ title, market, preset, from, to, onTab, compact, noDrr }: { ti
                 </ul>
                 <div className="hidden overflow-x-auto sm:block"><table className="w-full whitespace-nowrap text-left text-[12.5px]">
                   <thead><tr className="text-[11.5px]" style={{ color: SLATE }}>
-                    <th className="py-1 pr-2 font-semibold">Name</th><th className="py-1 pr-2 font-semibold">Done</th><th className="py-1 pr-2 font-semibold">Cleaning</th><th className="py-1 pr-2 font-semibold">To clean</th><th className="py-1 pr-2 font-semibold" title="Average hours per finished clean">h / clean</th>
-                    <th className="py-1 pr-2 font-semibold">KPI</th><th className="py-1 pr-2 font-semibold" title="Finished cleans within KPI time">In KPI</th><th className="py-1 pr-2 font-semibold" title="Finished inspections and other tasks">Other tasks</th>
+                    <th className="py-1 pr-2 font-semibold">Name</th><th className="py-1 pr-2 font-semibold">Done</th><th className="py-1 pr-2 font-semibold">Cleaning</th><th className="py-1 pr-2 font-semibold">To clean</th>{timed ? <><th className="py-1 pr-2 font-semibold" title="Average hours per finished clean (its KPI time)">h / clean (KPI)</th><th className="py-1 pr-2 font-semibold" title="Finished cleans within KPI time">In KPI</th></> : null}<th className="py-1 pr-2 font-semibold" title="Finished inspections and other tasks">Other tasks</th>
                     {hasClock ? <><th className="py-1 pr-2 font-semibold">Clocked</th><th className="py-1 pr-2 font-semibold" title="KPI hours of every departure clean assigned to them; split when two people share a clean">Budget</th><th className="py-1 font-semibold">Left</th></> : null}
                   </tr></thead>
                   <tbody className="divide-y divide-[#EEF0F4]">
@@ -123,17 +135,18 @@ function Column({ title, market, preset, from, to, onTab, compact, noDrr }: { ti
                       <tr key={r.name} className="text-ink">
                         <td className="py-1.5 pr-2 font-semibold">{r.name}</td>
                         <td className="py-1.5 pr-2">{r.cleans}</td><td className="py-1.5 pr-2" style={r.cleaning ? { color: NAVY, fontWeight: 700 } : undefined}>{r.cleaning || 0}</td><td className="py-1.5 pr-2">{r.toClean || 0}</td>
-                        <td className="py-1.5 pr-2" style={r.hours != null && r.kpiHours != null && r.hours > r.kpiHours ? { color: NAVY, fontWeight: 700 } : undefined}>{r.hours ?? '—'}</td>
-                        <td className="py-1.5 pr-2" title="Average KPI time per finished clean">{r.kpiHours ?? '—'}</td><td className="py-1.5 pr-2">{r.withinPct == null ? '—' : r.withinPct + '%'}</td>
+                        {timed ? <><td className="py-1.5 pr-2"><span style={r.hours != null && r.kpiHours != null && r.hours > r.kpiHours ? { color: NAVY, fontWeight: 700 } : undefined}>{r.hours ?? '—'}</span>{r.kpiHours != null ? <span className="text-slate-500"> ({r.kpiHours})</span> : null}</td><td className="py-1.5 pr-2">{r.withinPct == null ? '—' : r.withinPct + '%'}</td></> : null}
                         <td className="py-1.5 pr-2">{r.inspections + r.other}</td>
                         {hasClock ? <><td className="py-1.5 pr-2">{r.clockedH == null ? '—' : r.clockedH + ' h'}</td><td className="py-1.5 pr-2" title={r.shared ? 'Some cleans were shared: KPI hours split between the cleaners' : undefined}>{r.budgetH == null ? '—' : r.budgetH + ' h'}{r.shared && r.budgetH != null ? <span className="ml-1 text-slate-500">(shared)</span> : null}</td><td className="py-1.5" style={r.gap?.over ? { color: NAVY, fontWeight: 700 } : undefined}>{r.gap?.text || '—'}</td></> : null}
                       </tr>))}
                   </tbody>
                 </table></div>
-                <p className="mt-1 text-[11.5px] text-slate-500">{d.kpiView ? 'Housekeepers with work in range (KPI applies to housekeepers only' + (d.notKpi ? `; ${d.notKpi} other ${d.notKpi === 1 ? 'person' : 'people'} with tasks not shown` : '') + (d.staffingKnown === false ? '; staff list not loaded, everyone shown' : '') + '). Budget = KPI hours of their assigned cleans; Left = budget minus clocked.' : 'Everyone with a task in range.'} h / clean, KPI and In KPI count finished cleans only.{d.to >= d.today ? ' The day is not over: cleaning now and to clean fill in as the team works.' : ''}</p>
-                {!d.kpiView ? <p className="mt-1 text-[11.5px] text-slate-500">Hours show once KPIs go to the team.</p> : null}
-                {kpiSourceLine(d.kpiSource) ? <p className="mt-1 text-[11.5px] text-slate-500">{kpiSourceLine(d.kpiSource)}. Clocked hours: Lighthouse, from Homebase.</p> : null}
-                {hasClock && d.clockedAt ? <p className="mt-1 text-[11.5px] text-slate-500">Clocked hours read live from Homebase · refreshed {new Date(d.clockedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. Edited punches show on the next load.</p> : null}
+                {/* Mia 12-21: one footnote line; the long version sits in ⓘ. */}
+                {(() => {
+                  const long = (d.kpiView ? 'Housekeepers with work in range: the KPI applies to housekeepers only' + (d.notKpi ? ` (${d.notKpi} other ${d.notKpi === 1 ? 'person' : 'people'} with tasks not shown)` : '') + (d.staffingKnown === false ? '; staff list not loaded, so everyone is shown' : '') + '. Budget = KPI hours of their assigned cleans; Left = budget minus clocked. ' : '') + 'h / clean and In KPI count finished cleans only.' + (d.to >= d.today ? ' The day is not over: cleaning and to clean fill in as the team works.' : '') + (hasClock ? ' Edited punches show on the next load.' : '')
+                  const parts = [kpiSourceLine(d.kpiSource) ? 'KPI: ' + (d.kpiSource === 'estimate' ? 'Lighthouse estimate' : "Eric's scorecard") : '', hasClock && d.clockedAt ? 'Clocked: Homebase, ' + new Date(d.clockedAt).toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) : '', !d.kpiView ? 'Hours show once KPIs go to the team' : '', d.notKpi ? 'Housekeepers only' : ''].filter(Boolean)
+                  return <p className="mt-1 text-[11.5px] text-slate-500">{parts.join(' · ')} <span className="cursor-help" title={long} aria-label={long}>ⓘ</span></p>
+                })()}
               </div>) : <p className="mt-1 text-[12.5px] text-slate-500">Nobody has work assigned in this window.</p>}
           </section>
           {d.kpiView ? <MaintCard market={market} preset={preset} from={from} to={to} /> : null}

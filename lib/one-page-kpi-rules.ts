@@ -42,7 +42,7 @@ export function gapWord(clockedMin: number | null, earnedMin: number | null): { 
 export function budgetWord(clockedMin: number | null, budgetMin: number | null): { text: string; over: boolean } | null {
   if (clockedMin == null || budgetMin == null) return null
   const left = budgetMin - clockedMin
-  if (Math.abs(left) < 15) return { text: 'at budget', over: false }
+  if (Math.abs(left) < 15) return { text: '0 h left', over: false }
   return left > 0 ? { text: hrs(left) + ' left', over: false } : { text: '+' + hrs(-left) + ' over budget', over: true }
 }
 /** First-name key the desk tables use, plus every full spelling seen, so Homebase names can be matched. */

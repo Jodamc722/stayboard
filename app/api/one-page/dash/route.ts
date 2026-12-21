@@ -157,9 +157,9 @@ export async function GET(req: NextRequest) {
       const w = cards ? budgetWord(cSum, budgetAll) : null
       const sub = !budgetAll ? 'No departure cleans scheduled'
         : !cards ? `${hrs(budgetAll)} budget · Homebase not read yet`
-        : [`${hrs(cSum)} clocked${live} of ${hrs(budgetAll)} budget`, w?.text || '', unmatched ? `${unmatched} not found in Homebase` : ''].filter(Boolean).join(' · ')
-      out.tiles.splice(2, 0, { key: 'clocked', label: 'Cleaning hours: clocked vs KPI budget', tab: 'team', value: `${cards ? hrs(cSum) : '—'} / ${hrs(budgetAll)}`, sub, strong: !!w?.over,
-        what: `KPI hours of every departure clean scheduled · ${cleaners} ${cleaners === 1 ? 'cleaner' : 'cleaners'} clocked` })
+        : [`${hrs(cSum)} clocked${live} of ${hrs(budgetAll)} budget`, `${cleaners} ${cleaners === 1 ? 'cleaner' : 'cleaners'}`, unmatched ? `${unmatched} not in Homebase` : ''].filter(Boolean).join(' · ')
+      out.tiles.splice(2, 0, { key: 'clocked', label: 'Cleaning hours: clocked vs KPI budget', tab: 'team', value: `${cards ? hrs(cSum) : '—'} / ${hrs(budgetAll)}`, sub, strong: !!w?.over, hero: w?.text,
+        what: 'Budget = KPI hours of every departure clean scheduled (Eric\'s unit hours). Clocked = housekeepers\' Homebase hours.' })
     }
     // ERIC'S SCORECARD (Jon 12-18 22:37Z: "pull the data directly from Erick's app"; KPI per person AND per team). The DRR's own
     // window (about a month), not the date picker: clocked hours, cleans, minutes per clean, speed vs budget, score. Same

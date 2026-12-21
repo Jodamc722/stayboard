@@ -51,6 +51,8 @@ export type DashTile = { key: string; label: string; value: string; sub?: string
   what?: string
   /** Done / in progress / left, for a progress bar. */
   bar?: { done: number; doing: number; total: number }
+  /** A short navy bold line under the value ("5.6 h left", "+2 h over budget"). */
+  hero?: string
   /** Navy bold sub line (over budget). Never red. */
   strong?: boolean }
 export type TeamRow = { name: string; cleans: number; hours: number | null; kpiHours: number | null; withinPct: number | null; inspections: number; other: number

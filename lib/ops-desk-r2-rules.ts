@@ -35,7 +35,7 @@ export function chipLabel(t: V3Task & { guestReported?: boolean }, label: (t: V3
   if (isInspection(t.kind)) return 'Inspect · ' + lab(t)
   if (t.kind === 'maintenance' || t.guestReported || /^(guest|field)\s+reported/i.test(t.name)) return 'Fix · ' + lab(t)
   const n = shortTask(t.name)
-  return n.length > 26 ? n.slice(0, 25).trimEnd() + '…' : n
+  return cutWord(n, 26)
 }
 const shortTask = (name: string) => String(name || '').replace(/^(guest|field)\s+reported\s*(\/\s*glitch)?\s*(priority)?\s*[-–:/]?\s*/i, '').replace(/\s*checklist$/i, '').replace(/[:\s]+$/, '').trim() || 'Task'
 
@@ -50,6 +50,30 @@ export function briefName(name: string): string {
   if (kind) return kind + (at ? ' · ' + at : '')
   const s = shortTask(n.replace(/^\[moved[^\]]*\]\s*/i, ''))
   return s.length > 60 ? s.slice(0, 59).trimEnd() + '…' : s
+}
+
+/** Cut at a word boundary, no dangling colon or dash (Mia 12-21: "Water Check:", "put fresh t…"). */
+export function cutWord(n: string, max: number): string {
+  const clean = (x: string) => x.replace(/[\s:;,\-–·]+$/, '')
+  const t = clean(String(n || '').trim())
+  if (t.length <= max) return t
+  const cut = t.slice(0, max - 1), sp = cut.lastIndexOf(' ')
+  return clean(sp > max * 0.5 ? cut.slice(0, sp) : cut) + '…'
+}
+
+/** Guest request line (Mia 12-21): sentence case unless the text is shouting an acronym, no trailing period. */
+export function sentence(t: string): string {
+  let s = String(t || '').trim().replace(/[.\s]+$/, '')
+  const words = s.split(/\s+/)
+  const caps = words.filter(w => /^[A-Z][a-z]/.test(w)).length
+  if (words.length > 2 && caps >= Math.ceil(words.length * 0.6)) s = words.map((w, i) => (i && /^[A-Z][a-z]+$/.test(w) ? w.toLowerCase() : w)).join(' ')
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
+const letters = (x: string) => x.toLowerCase().replace(/&|\band\b/g, '').replace(/[^a-z0-9]/g, '')
+/** "Trash & Common Area · Trash Common Area" says the same thing twice: show it once. */
+export function requestLine(name: string, unit: string): string {
+  const n = sentence(name)
+  return letters(n) && letters(n) === letters(unit) ? unit : n + ' · ' + unit
 }
 
 /** Most of a person's tasks are in this building (one building per cleaner). */
@@ -127,13 +151,14 @@ export function kpiStrip(rows: R2Row[], tasks: V3Task[], stays: Record<string, V
 /** FIELD BRIEF · Today. Check-ins (units in scope with a guest arriving), same-day turns, the first guest; inspections (each with
  *  the unit's check-in, nobody-holds first); guest requests (Customer Care made the task, still open). */
 export type R2Insp = { taskId: string; unit: string; name: string; who: string[]; guestIn: number | null; done: boolean }
-export type R2Brief = { checkIns: number; turns: number; firstIn: number | null; insp: R2Insp[]; requests: { taskId: string; unit: string; name: string; who: string[] }[] }
+export type R2Brief = { checkIns: number; turns: number; firstIn: number | null; insp: R2Insp[]; requests: { taskId: string; unit: string; name: string; line: string; who: string[]; started: boolean }[] }
 export function briefToday(tasks: (V3Task & { guestReported?: boolean })[], stays: Record<string, V3Stay>, label: (t: V3Task) => string): R2Brief {
   const ins = Object.values(stays).map(s => toMin(s.in)).filter((x): x is number => x != null)
   const turns = new Set(tasks.filter(t => isKpiClean(t.kind) && t.listingId && stays[t.listingId]?.in).map(t => t.listingId))
   const insp = tasks.filter(t => isInspection(t.kind)).map(t => ({ taskId: t.id, unit: label(t), name: briefName(t.name), who: t.assignees, guestIn: toMin(t.listingId ? stays[t.listingId]?.in : null), done: t.done }))
     .sort((a, b) => Number(a.done) - Number(b.done) || Number(a.who.length > 0) - Number(b.who.length > 0) || (a.guestIn ?? 9999) - (b.guestIn ?? 9999))
-  const requests = tasks.filter(t => t.guestReported && !t.done).map(t => ({ taskId: t.id, unit: label(t), name: briefName(t.name), who: t.assignees }))
+  const requests = tasks.filter(t => t.guestReported && !t.done).map(t => ({ taskId: t.id, unit: label(t), name: briefName(t.name), line: requestLine(briefName(t.name), label(t)), who: t.assignees, started: t.started }))
+    .sort((a, b) => Number(a.started) - Number(b.started))
   return { checkIns: ins.length, turns: turns.size, firstIn: ins.length ? Math.min(...ins) : null, insp, requests }
 }
 
