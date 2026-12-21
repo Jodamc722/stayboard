@@ -144,6 +144,7 @@ export const WORDS: Record<string, string> = {
   'Open for discussion': 'Para conversar',
   'Tasks and projects open': 'Tareas y proyectos abiertos',
   'Thank you': 'Gracias',
+  'all clear': 'todo en orden',
   'Next meeting': 'Próxima reunión',
   'Monday': 'lunes',
   'Nothing is pending.': 'No hay nada pendiente.',

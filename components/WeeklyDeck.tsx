@@ -163,10 +163,12 @@ function kpiTiles(lang: DeckLang, keys: string[], kpi: Any | null, rev: Any | nu
 }
 
 /** A full-bleed photo of one of our homes, with the building and market set small in the corner. */
-function Photo({ p, where, style, cap = 'bl' }: { p: DeckPhoto; where?: string; style?: Record<string, Any>; cap?: 'bl' | 'tr' | 'none' }) {
+function Photo({ p, where, style, cap = 'bl', capLeft = 28, mute = 0.85 }: { p: DeckPhoto; where?: string; style?: Record<string, Any>; cap?: 'bl' | 'none'; capLeft?: number | string; mute?: number }) {
   return (
-    <div className="relative overflow-hidden" style={{ backgroundImage: `url("${p.url}")`, backgroundSize: 'cover', backgroundPosition: 'center', backgroundColor: '#1a2470', ...style }}>
-      {cap === 'none' ? null : <p className="absolute" style={{ ...(cap === 'tr' ? { right: 28, top: 26 } : { left: 28, bottom: 22 }), fontSize: 15, fontWeight: 600, color: '#fff', background: 'rgba(10,23,95,0.72)', padding: '6px 12px', borderRadius: 999 }}>{p.building}{where ? ' · ' + where : ''}</p>}
+    <div className="relative overflow-hidden" style={{ backgroundColor: '#1a2470', ...style }}>
+      {/* A little less colour under the navy, so a sunset does not turn the wash violet (Mia 12-21). */}
+      <div className="absolute inset-0" style={{ backgroundImage: `url("${p.url}")`, backgroundSize: 'cover', backgroundPosition: 'center', filter: mute < 1 ? `saturate(${mute})` : undefined }} />
+      {cap === 'none' ? null : <p className="absolute" style={{ left: capLeft, bottom: 22, zIndex: 2, fontSize: 15, fontWeight: 600, color: '#fff', background: 'rgba(10,23,95,0.78)', padding: '6px 12px', borderRadius: 999 }}>{p.building}{where ? ' · ' + where : ''}</p>}
     </div>
   )
 }
@@ -183,8 +185,8 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
   const hero = photoOfWeek(d.photos?.all, d.week.from)
   out.push({ key: 'title', title: t('Weekly market meeting'), dark: true, bare: true, body: (
     <div className="relative h-full w-full">
-      {hero ? <Photo p={hero} cap="tr" style={{ position: 'absolute', inset: 0 }} /> : null}
-      <div className="absolute inset-0" style={{ background: hero ? 'linear-gradient(90deg, rgba(10,23,95,0.97) 0%, rgba(10,23,95,0.92) 42%, rgba(10,23,95,0.35) 75%, rgba(10,23,95,0.05) 100%)' : NAVY }} />
+      {hero ? <Photo p={hero} capLeft="62%" style={{ position: 'absolute', inset: 0 }} /> : null}
+      <div className="absolute inset-0" style={{ background: hero ? 'linear-gradient(90deg, rgba(10,23,95,0.92) 0%, rgba(10,23,95,0.9) 40%, rgba(10,23,95,0.2) 100%)' : NAVY, pointerEvents: 'none' }} />
       <div className="relative flex flex-col h-full" style={{ padding: '64px 72px', width: hero ? '60%' : '100%' }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={LOGO_WHITE} alt="Stay Hospitality" style={{ width: 230, height: 'auto' }} />
@@ -197,19 +199,7 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
       </div>
     </div>
   ) })
-  const half = Math.ceil(Math.min(agenda.length, 14) / 2)
-  out.push({ key: 'agenda', title: t('Agenda'), body: (
-    <div className="grid grid-cols-2" style={{ columnGap: 56 }}>
-      {[agenda.slice(0, half), agenda.slice(half, 14)].map((col, c) => (
-        <ol key={c}>{col.map((a, k) => (
-          <li key={k} className="flex items-baseline" style={{ gap: 18, padding: '11px 0', borderTop: '1px solid ' + LINE }}>
-            <span className="tabular-nums" style={{ fontFamily: DISPLAY, fontSize: 30, width: 44, flex: 'none', color: NAVY }}>{String(c * half + k + 1).padStart(2, '0')}</span>
-            <span style={{ fontSize: 22, color: INK }}>{a.title}{a.lead ? <span style={{ color: SLATE, fontSize: 18 }}> · {a.lead}</span> : null}</span>
-          </li>
-        ))}</ol>
-      ))}
-    </div>
-  ) })
+  out.push({ key: 'agenda', title: t('Agenda'), body: null })   // filled in at the end, once we know which sections are all clear
 
   const lab = d.labor
   const loading = <Empty>{t('Loading…')}</Empty>
@@ -237,7 +227,7 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
           </div>
           <p style={{ fontSize: 15, fontWeight: 600, color: 'rgba(255,255,255,0.6)' }}>{t('Weekly market meeting')} · {day(d.week.from)} {t('to')} {day(d.week.to)}</p>
         </div>
-        {opPic ? <Photo p={opPic} where={sec.kind === 'market' ? marketWords(sec.markets[0]) : ''} style={{ width: '48%', height: '100%' }} /> : null}
+        {opPic ? <Photo p={opPic} mute={1} where={sec.kind === 'market' ? marketWords(sec.markets[0]) : ''} style={{ width: '48%', height: '100%' }} /> : null}
       </div>
     ) })
 
@@ -666,6 +656,23 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
   // Mia 12-21: a slide with nothing on it is left out; one "All clear" slide names them, so nothing silently disappears.
   const clear = out.filter(x => x.empty)
   const kept = out.filter(x => !x.empty)
+  // The agenda, now that we know which sections have nothing this week: those stay listed, in slate, "all clear" (Mia 12-21).
+  const live = new Set(kept.filter(x => x.section && !x.bare).map(x => x.section!.id))
+  const ag = agenda.map((a, k) => ({ ...a, clear: !live.has(secs[k].id) }))
+  const half = Math.ceil(Math.min(ag.length, 14) / 2)
+  const agSlide = kept.find(x => x.key === 'agenda')
+  if (agSlide) agSlide.body = (
+    <div className="grid grid-cols-2" style={{ columnGap: 56 }}>
+      {[ag.slice(0, half), ag.slice(half, 14)].map((col, c) => (
+        <ol key={c}>{col.map((a, k) => (
+          <li key={k} className="flex items-baseline" style={{ gap: 18, padding: '11px 0', borderTop: '1px solid ' + LINE }}>
+            <span className="tabular-nums" style={{ fontFamily: DISPLAY, fontSize: 30, width: 44, flex: 'none', color: a.clear ? SLATE : NAVY, opacity: a.clear ? 0.55 : 1 }}>{String(c * half + k + 1).padStart(2, '0')}</span>
+            <span style={{ fontSize: 22, color: a.clear ? SLATE : INK }}>{a.title}{a.lead && !a.clear ? <span style={{ color: SLATE, fontSize: 18 }}> · {a.lead}</span> : null}{a.clear ? <span style={{ fontSize: 18 }}> · {t('all clear')}</span> : null}</span>
+          </li>
+        ))}</ol>
+      ))}
+    </div>
+  )
   if (clear.length) kept.push({ key: 'clear', title: t('All clear this week'), body: (
     <ul>{clear.map(x => (
       <li key={x.key} className="flex items-baseline" style={{ gap: 14, padding: '10px 0', borderTop: '1px solid ' + LINE, fontSize: 21 }}>
@@ -677,8 +684,8 @@ export function buildSlides(d: DeckModel, lang: DeckLang): SlideDef[] {
   // The close: the Stay mark, thank you, and the next meeting (a week from this one, the Monday after the KPI week).
   kept.push({ key: 'close', title: t('Thank you'), dark: true, bare: true, body: (
     <div className="relative h-full w-full">
-      {hero ? <Photo p={photoOfWeek(d.photos?.all, d.week.from, 2) || hero} cap="none" style={{ position: 'absolute', inset: 0 }} /> : null}
-      <div className="absolute inset-0" style={{ background: hero ? 'rgba(10,23,95,0.84)' : NAVY }} />
+      {hero ? <Photo p={photoOfWeek(d.photos?.all, d.week.from, 2) || hero} cap="none" mute={0.6} style={{ position: 'absolute', inset: 0 }} /> : null}
+      <div className="absolute inset-0" style={{ background: hero ? 'rgba(10,23,95,0.88)' : NAVY }} />
       <div className="relative flex flex-col items-center justify-center h-full text-center">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={LOGO_WHITE} alt="Stay Hospitality" style={{ width: 260, height: 'auto' }} />

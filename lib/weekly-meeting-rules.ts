@@ -539,16 +539,27 @@ export function completionRows(tasks: WeekTask[], people?: HoursPerson[] | null)
 /** Property photos for the deck's cover and market openers (Jon, 2026-12-21: "more Stay looks"): one hero photo for
  *  each of a market's biggest buildings, our own homes, from the Guesty listing's cover picture. */
 export type DeckPhoto = { url: string; building: string }
-export type PhotoRowIn = { building: string; market: string; url: string }
+export type PhotoRowIn = { building: string; market: string; url: string; score?: number }
+/** Which of a listing's photos may open a slide (Mia 12-21): the outside, the view, the pool, the beach. Never a
+ *  door, a keypad or lock, a parking lot, a car or people, and never a room shot. 0 = do not use. Read off the
+ *  Guesty caption, which every listing photo carries. */
+const PHOTO_GOOD: [RegExp, number][] = [[/\b(ocean|beach|bay|waterfront|intracoastal|skyline|sunset)\b/i, 4], [/\b(pool|rooftop|terrace)\b/i, 3], [/\b(view|views|balcony|exterior|building|facade|aerial)\b/i, 2]]
+const PHOTO_BAD = /\b(door|doors|keypad|lock|lockbox|key|code|parking|garage|car|cars|plate|people|person|guest|guests|bed|bedroom|bath|bathroom|shower|vanity|kitchen|kitchenette|toilet|closet|sign|map|floor ?plan|laundry|washer|tv)\b/i
+export function photoScore(caption: string): number {
+  const c = String(caption || '')
+  if (!c.trim() || PHOTO_BAD.test(c)) return 0
+  return PHOTO_GOOD.reduce((a, [re, n]) => a + (re.test(c) ? n : 0), 0)
+}
 export function deckPhotos(rows: PhotoRowIn[], perMarket = 4): Record<string, DeckPhoto[]> {
   const ok = (u: string) => /^https:\/\/[^\s"'<>\\()]+$/.test(u)   // nothing that could leave a CSS url("…") (Vic 12-21)
-  const byMarket: Record<string, Map<string, { n: number; url: string }>> = {}
+  const byMarket: Record<string, Map<string, { n: number; url: string; score: number }>> = {}
   for (const r of rows) {
-    const b = String(r?.building || '').trim(), m = String(r?.market || '').trim(), u = String(r?.url || '').trim()
-    if (!b || !m || !ok(u) || /^\d+$/.test(b)) continue   // a building known only by its street number is not a name to show
+    const b = String(r?.building || '').trim().replace(/\s+\d+[A-Za-z]?$/, ''), m = String(r?.market || '').trim(), u = String(r?.url || '').trim(), sc = Number(r?.score ?? 1) || 0
+    if (!b || !m || !ok(u) || sc <= 0 || /^\d+$/.test(b)) continue   // a building known only by its street number is not a name to show
     const mm = (byMarket[m] = byMarket[m] || new Map())
     const e = mm.get(b)
-    if (e) e.n++; else mm.set(b, { n: 1, url: u })
+    if (!e) mm.set(b, { n: 1, url: u, score: sc })
+    else { e.n++; if (sc > e.score) { e.url = u; e.score = sc } }
   }
   const out: Record<string, DeckPhoto[]> = {}
   for (const m of Object.keys(byMarket)) {
