@@ -31,7 +31,8 @@ export default async function OpsPlanPage({ searchParams }: { searchParams?: Rec
   // While the flag is off, ?v2=1 is an owner-only preview; everyone else gets the classic board.
   const flagOn = mergeDashV2(await getSettingFresh<unknown>(DASH_V2_KEY, null).catch(() => null)).on
   const a = await getAccess()
-  const v2 = flagOn || (searchParams?.v2 === '1' && isSuperadmin(a.email))
+  // Owners, and anyone handed the preview (app_users.features.ops_desk_preview: Karla, Jon 2026-12-21).
+  const v2 = flagOn || (searchParams?.v2 === '1' && (isSuperadmin(a.email) || (a.features as any)?.ops_desk_preview === true))
   if (v2) {
     // A market head opens on their own market; everyone else on All. No access changes: the same people see /plan.
     const heads = cleanHeads(await getSettingFresh<unknown>(MARKET_HEADS_KEY, null).catch(() => null))

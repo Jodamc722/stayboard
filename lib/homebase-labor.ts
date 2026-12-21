@@ -8,6 +8,7 @@
 
 import { getLocationUuids, nameMatches, type Shift } from '@/lib/homebase'
 import { fetchWithTimeout } from '@/lib/fetch-timeout'
+import { unstable_cache } from 'next/cache'
 
 const BASE = process.env.HOMEBASE_BASE_URL || 'https://app.joinhomebase.com/api/public'
 const OT_WEEKLY_HOURS = 40 // FL: overtime is federal FLSA — over 40h/workweek
@@ -172,6 +173,21 @@ export async function getTimecardsAudited(startDate: string, endDate: string, op
   }
   const cards = mergeTimecards(pages)
   return { cards, weeks: spans.length, failedWeeks, complete: failedWeeks.length === 0 }
+}
+
+// CLOCKED HOURS PER RANGE, SHARED 90 s (ops speed S1). The desk Dashboard asks for the same range from several columns
+// and several people; one fast pull now serves them all across instances. Only name + hours are kept (no wages in the
+// shared cache). An incomplete pull is never cached: it is returned to this caller and the next one tries again.
+export type ClockedHours = { at: string; complete: boolean; cards: { name: string; hours: number | null }[] }
+const cachedClocked = unstable_cache(async (from: string, to: string): Promise<ClockedHours> => {
+  const a = await getTimecardsAudited(from, to, { fast: true })
+  const v: ClockedHours = { at: new Date().toISOString(), complete: a.complete, cards: a.cards.map(c => ({ name: c.name, hours: c.hours })) }
+  if (!v.complete) { const e: any = new Error('clocked hours not cached: incomplete'); e.uncached = v; throw e }
+  return v
+}, ['hb-clocked-v1'], { revalidate: 90, tags: ['homebase-clocked'] })
+export async function getTimecardsCached(from: string, to: string): Promise<ClockedHours> {
+  try { return await cachedClocked(from, to) }
+  catch (e: any) { if (e && e.uncached) return e.uncached as ClockedHours; throw e }
 }
 
 // Back-compat: everything that only wants the cards. New code should use getTimecardsAudited and

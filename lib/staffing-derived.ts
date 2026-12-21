@@ -1,6 +1,7 @@
 // Server side of lib/staffing-rules: gathers Breezeway assignments (30 days), Homebase timecards (45 days), employees,
-// shifts (next 7 days), the staff table and the salaried list, then derives one row per person. Cached 30 minutes per
-// instance (Homebase is rate-limited). Never returns wages, phones or emails.
+// shifts (next 7 days), the staff table and the salaried list, then derives one row per person. Cached 30 minutes across
+// instances (unstable_cache, tag 'staffing') and per instance (Homebase is rate-limited). Never returns wages, phones or emails.
+import { unstable_cache } from 'next/cache'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { liveListings } from '@/lib/multical-data'
 import { pageRows } from '@/lib/db-page'
@@ -21,7 +22,25 @@ let cache: { at: number; v: Staffing } | null = null
 
 export async function getStaffing(): Promise<Staffing> {
   if (cache && Date.now() - cache.at < 30 * 60_000) return cache.v
-  const today = todayET(), from = add(today, -30)
+  let v: Staffing
+  // A cold lambda used to rebuild from scratch (45 days of timecards, 7 days of shifts); the shared cache lets every
+  // instance reuse one build. Keyed by the ET day so a new day never reads yesterday's rows.
+  try { v = await cachedStaffing(todayET()) }
+  catch (e: any) { if (e && e.uncached) v = e.uncached as Staffing; else throw e }
+  cache = { at: Date.now(), v }
+  return v
+}
+
+// Only a complete build is shared: an incomplete one (Homebase or a shifts day missing) stays on this instance for
+// 30 minutes, as before, and another instance may still get a complete one.
+const cachedStaffing = unstable_cache(async (today: string): Promise<Staffing> => {
+  const v = await buildStaffing(today)
+  if (!v.complete) { const e: any = new Error('staffing not cached: incomplete'); e.uncached = v; throw e }
+  return v
+}, ['staffing-v1'], { revalidate: 30 * 60, tags: ['staffing'] })
+
+async function buildStaffing(today: string): Promise<Staffing> {
+  const from = add(today, -30)
   const db = supabaseAdmin()
   const [units, props, tasks, staff, salaried, employees, tc, incl, excl, heads] = await Promise.all([
     liveListings(),
@@ -53,7 +72,9 @@ export async function getStaffing(): Promise<Staffing> {
   }
   const shifts: StShift[] = []
   let shiftsOk = true
-  for (let i = 0; i < 7; i++) { try { shifts.push(...(await getShifts(add(today, i)))) } catch { shiftsOk = false } }
+  // The 7 days in parallel (they were sequential); getShifts keeps its own 4-minute per-day cache.
+  const days = await Promise.all(Array.from({ length: 7 }, (_, i) => getShifts(add(today, i)).catch(() => null)))
+  for (const d of days) { if (d) shifts.push(...d); else shiftsOk = false }
   const rows = deriveStaffing({
     today, assignments, shifts, same: nameMatches, include: listOf(incl), exclude: listOf(excl), managers,
     cards: (tc.cards || []).map((c: any) => ({ name: c.name, date: c.date, hours: c.hours, role: c.role })),
@@ -61,7 +82,5 @@ export async function getStaffing(): Promise<Staffing> {
     employees: (employees as any[]).map(e => ({ name: e.name, role: e.role, hiredOn: e.hiredOn, active: e.active })),
     salaried: (salaried as any[]).filter(s => s.active !== false).map(s => str(s.name)),
   })
-  const v = { builtAt: new Date().toISOString(), from, to: today, complete: !!tc.complete && shiftsOk && !tasks.truncated, rows }
-  cache = { at: Date.now(), v }
-  return v
+  return { builtAt: new Date().toISOString(), from, to: today, complete: !!tc.complete && shiftsOk && !tasks.truncated, rows }
 }

@@ -13,7 +13,7 @@ import { getSetting } from '@/lib/app-settings'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from '@/lib/clean-rates'
 import { minsOf } from '@/lib/one-page-today-rules'
 import { dashRange, DASH_PRESET_KEYS, dashRoll, type DashPreset, type DashTask } from '@/lib/one-page-dash-rules'
-import { getTimecardsAudited } from '@/lib/homebase-labor'
+import { getTimecardsCached } from '@/lib/homebase-labor'
 import { nameMatchesRoster } from '@/lib/person-name'
 import { kpiDays, fullNamesByFirst, gapWord, hrs } from '@/lib/one-page-kpi-rules'
 import { getDrrKpi } from '@/lib/drr-kpi'
@@ -35,6 +35,9 @@ export async function GET(req: NextRequest) {
   const preset = (DASH_PRESET_KEYS.includes(str(sp.get('preset'))) ? str(sp.get('preset')) : 'today') as DashPreset
   const today = todayET()
   const { from, to } = dashRange(preset, today, str(sp.get('from')), str(sp.get('to')))
+  // noDrr=1: the caller does not show Eric's scorecard, so skip getStaffing and the scorecard build (the slowest cold
+  // reads here). getDrrKpi still runs: its unit budgets set kpiMin on every departure clean.
+  const noDrr = sp.get('noDrr') === '1'
   try {
     const db = supabaseAdmin()
     const scope = SCOPE[market]
@@ -89,19 +92,20 @@ export async function GET(req: NextRequest) {
     // KPI DAY (Jon 12-18 22:27Z): track each cleaner's TOTAL Homebase clocked hours (other tasks included) against the
     // KPI hours they earned (done departure cleans, split when shared). Only where actuals are visible (kpiOk); names stay
     // first names. Homebase failing or an incomplete range leaves the columns blank rather than wrong.
-    // Jon 12-18 22:34Z ("punches can be updated"): nothing is stored. Clocked hours are read live from Homebase on every load
-    // (lib/homebase-labor caches a week for 4-15 min only), so edited punches show on the next load. clockedAt stamps it.
+    // Jon 12-18 22:34Z ("punches can be updated"): nothing is stored. Clocked hours are read from Homebase and shared for
+    // 90 s per date range (getTimecardsCached), so the today/week columns reuse one pull and edited punches show within
+    // a minute and a half. clockedAt stamps it.
     let clockedAt: string | null = null
     // Staffing starts now, alongside the punches, and waits at most 5 s (it was 15 s, after the punches): a person is
     // looking at this page. Without it every DRR person counts and the card says so.
-    const staffingP: Promise<Awaited<ReturnType<typeof getStaffing>> | null> = kpiOk && drr.housekeepers
+    const staffingP: Promise<Awaited<ReturnType<typeof getStaffing>> | null> = kpiOk && drr.housekeepers && !noDrr
       ? Promise.race([getStaffing(), new Promise<null>(r => setTimeout(() => r(null), 5_000))]).catch(() => null) : Promise.resolve(null)
     if (kpiOk && out.team.length) {
       let cards: { name: string; hours: number | null }[] | null = null
       // fast: one try per week, and skip Homebase for 30 s after a 429 (columns blank, not a 30 s wait). Capped at 8 s.
       try {
-        const tc = await Promise.race([getTimecardsAudited(from, to, { fast: true }), new Promise<null>(r => setTimeout(() => r(null), 8_000))])
-        cards = tc && tc.complete ? tc.cards : null; if (cards) clockedAt = new Date().toISOString()
+        const tc = await Promise.race([getTimecardsCached(from, to), new Promise<null>(r => setTimeout(() => r(null), 8_000))])
+        cards = tc && tc.complete ? tc.cards : null; if (cards) clockedAt = tc!.at   // when Homebase was read, not when served
       } catch { cards = null }
       const earned = new Map<string, number>()
       for (const d of kpiDays(tasks.filter(t => t.done))) { const f = d.person.split(/\s+/)[0]; earned.set(f, (earned.get(f) || 0) + d.kpiMin) }
@@ -138,7 +142,7 @@ export async function GET(req: NextRequest) {
     // on a cold cache; without it every DRR person counts and the card says so.
     const staffing = await staffingP
     const counts = staffing ? (name: string, shared: boolean) => { if (shared) return false; const s = staffing.rows.find(x => x.name === name || nameMatches(x.name, name)); return s ? s.kpiApplies : true } : undefined
-    const drrOut = kpiOk && drr.housekeepers ? (() => { const t = drrTeam(drr.housekeepers, scope, counts); return t.people.length ? { from: drr.from, to: drr.to, syncedAt: drr.syncedAt, staffing: !!staffing, ...t } : null })() : null
+    const drrOut = kpiOk && drr.housekeepers && !noDrr ? (() => { const t = drrTeam(drr.housekeepers, scope, counts); return t.people.length ? { from: drr.from, to: drr.to, syncedAt: drr.syncedAt, staffing: !!staffing, ...t } : null })() : null
     return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, clockedAt, ...out, kpiSource: srcSummary(kpiSrcs), drr: drrOut, truncated: !!(r.truncated || res.truncated) })
   } catch (e: any) {
     console.error('one-page dash', e)

@@ -20,6 +20,7 @@
 // planned arrival/departure when Guesty has one. The calendar ignores them ("arrival we know is
 // always 4pm"); the picker shows them, so "checkout 11am" is the reservation's, not a guess.
 import 'server-only'
+import { unstable_cache } from 'next/cache'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { pageRows } from '@/lib/db-page'
 import { getMultiCalendar, isOpsBlock } from '@/lib/guesty'
@@ -46,10 +47,23 @@ export type MultiCalCore = { today: string; start: string; days: string[]; units
 const NEW_MS = 36 * 3600_000
 
 /** Every live VR listing, with its market — the same exclusions the owner reports use. */
+// Shared 5 minutes across instances (ops speed S1: one /ops load read it 5-8 times). Plain strings and numbers only,
+// so the JSON round trip in unstable_cache returns the same shape. A short (failed page) or empty read is never
+// shared: it goes to this caller only and the next one reads again.
 export async function liveListings(): Promise<McUnit[]> {
+  try { return await cachedLiveListings() }
+  catch (e: any) { if (e && e.uncached) return e.uncached as McUnit[]; throw e }
+}
+const cachedLiveListings = unstable_cache(async (): Promise<McUnit[]> => {
+  const { units, truncated } = await readLiveListings()
+  if (truncated || !units.length) { const e: any = new Error('live listings not cached: short read'); e.uncached = units; throw e }
+  return units
+}, ['live-listings-v1'], { revalidate: 300, tags: ['listings'] })
+
+async function readLiveListings(): Promise<{ units: McUnit[]; truncated: boolean }> {
   const db = supabaseAdmin()
   const r = await pageRows<any>((a, b) => db.from('guesty_listings').select('id,nickname,title,building,unit,bedrooms,status,address_city').order('id').range(a, b), 3)
-  return (r.rows as any[]).filter(l => {
+  const units = (r.rows as any[]).filter(l => {
     const st = str(l.status).toLowerCase()
     if (['inactive', 'disabled', 'archived', 'deleted'].indexOf(st) >= 0) return false
     return !/\bfull\b/i.test(str(l.nickname || l.title))
@@ -63,6 +77,7 @@ export async function liveListings(): Promise<McUnit[]> {
     market: marketOf(l.building, l.address_city, l.nickname || l.title),
     beds: l.bedrooms == null ? null : Number(l.bedrooms),
   }))
+  return { units, truncated: !!r.truncated }
 }
 
 /** Guesty notes come as a string or as { guest, other, … }; one readable line either way. */
