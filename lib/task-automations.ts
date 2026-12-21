@@ -103,6 +103,18 @@ export const TASK_CREATORS: TaskCreatorDef[] = [
     note: 'Each program has its own pause button on the Property programs tab. The receipt counts creates + moves + updates together.',
   },
   {
+    // EVERY NEW LISTING'S ONBOARDING CLEAN (lib/onboarding-auto; Jon, 2026-12-21).
+    key: 'onboarding-cleans', group: 'Programs', label: 'Onboarding clean for a new listing', kind: 'auto',
+    makes: 'One “Onboarding clean” on each new Guesty listing, two days before its live date (filed up to a week ahead). When it is finished, the listing’s own cleaning fee goes on it as the owner charge. Not done → the same task moves to today.',
+    schedule: 'Four times a day, with the property programs', runName: 'site-programs', countIsMade: false,
+    configKey: TASK_CREATORS_KEY, enabledPath: 'onboardingCleans', toggle: true,
+    cap: () => 'One per listing, ever · 15 a run',
+    who: () => 'Unassigned: housekeeping picks',
+    guard: 'Any onboarding clean already on the home, open or finished, made by anybody, counts as the one. A charge already on it (a Breezeway line, or a price or approval in Billable Hours) is never added to.',
+    noService: 'A clean, not an inspection: made everywhere except Botanica and the Garden (bookings outside Guesty).',
+    note: 'Starts with listings that go live from Dec 22, 2026. No live date → it waits until the listing is switched on in Guesty. No cleaning fee → the clean is made and the charge waits for the fee. 17 West is not billed.',
+  },
+  {
     key: 'walk-fix', group: 'Programs', label: 'Fix tasks from a finished walk', kind: 'auto',
     makes: 'One maintenance task per failed line of a program walk that has an owner report, with the photo and note.',
     schedule: 'When such a walk is finished in Breezeway (checked three times a day)', runName: 'walk-reports', countIsMade: false,
