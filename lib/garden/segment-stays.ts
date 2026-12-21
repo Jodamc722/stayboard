@@ -23,7 +23,7 @@ export function fromCb(r: any, _botanica?: Set<string>): SegStay | null {
   const other = net != null && r.taxes_fees != null ? Math.max(0, Math.round((num(r.total) - net - num(r.taxes_fees)) * 100) / 100) : 0
   const seg: Segment = isBotanicaSource(r.source) ? 'botanica' : 'garden'
   const fees = seg === 'botanica' && net != null ? Math.round(num(r.taxes_fees) * 100) / 100 : 0, total = rent + fees
-  const missing = seg === 'botanica' && net != null && rateMissing(net)
+  const missing = seg === 'botanica' && net != null && rateMissing(net, nightsOf(ci, co, r.nights))
   const k = Math.max(1, names.length)
   let parts: StayPart[] = names.length ? names.map(nm => ({ room: nm, segment: seg, total: total / k, rent: rent / k, fees: fees / k, other: other / k })) : [{ room: '', segment: seg, total, rent, fees, other }]
   // ROOM BY ROOM, EACH ON ITS OWN NIGHTS (2026-11-25, checked against the GM's Cloudbeds occupancy report: counting

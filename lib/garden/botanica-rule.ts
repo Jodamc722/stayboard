@@ -16,9 +16,12 @@
 //             source, Botanica share + Garden share = hotel, all over the same rooms. No separate Botanica occupancy.
 
 export const BOTANICA_CUTOVER = '2026-12-08'
-export const BOTANICA_BASIS = 'Cloudbeds room revenue + fees before taxes from Dec 8 2026; Guesty accommodation + cleaning before'
-/** Under this much room revenue a Cloudbeds stay has no real rate (the near-zero rate issue), not a cheap one. */
-export const RATE_MISSING_UNDER = 1
+// Cloudbeds "fees" is its taxes-and-fees field: on Airbnb stays that is the cleaning fee (Airbnb remits the tax). On other
+// channels it holds real taxes, so this basis is Botanica's only; the Garden stays on room revenue.
+export const BOTANICA_BASIS = 'Botanica: Cloudbeds room revenue + its fee (the cleaning fee; Airbnb remits the tax) from Dec 8 2026, Guesty accommodation + cleaning before, spread by night. Garden: Cloudbeds room revenue'
+/** Under this much room revenue PER NIGHT a Cloudbeds stay has no real rate (the near-zero rate issue, e.g. $3.37 for a
+ *  night, Dana 12-21), not a cheap one. */
+export const RATE_MISSING_UNDER = 5
 
 const s = (v: unknown) => (v == null ? '' : String(v))
 
@@ -47,7 +50,7 @@ export function heldInCloudbeds(g: { code?: unknown; guest?: unknown; checkIn: s
 }
 
 /** A Cloudbeds stay whose room revenue is missing (about $0): shown, flagged, kept out of ADR. */
-export const rateMissing = (roomRevenue: unknown) => roomRevenue != null && s(roomRevenue) !== '' && Number(roomRevenue) < RATE_MISSING_UNDER
+export const rateMissing = (roomRevenue: unknown, nights = 1) => roomRevenue != null && s(roomRevenue) !== '' && Number(roomRevenue) / Math.max(1, Number(nights) || 1) < RATE_MISSING_UNDER
 
 /** Guesty portfolio reports drop Botanica from the cutover on: the stay as it should be read there, or null.
  *  The stay keeps its own night count, so money per night stays right; only the nights on or after the cutover go. */
