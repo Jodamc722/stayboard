@@ -28,11 +28,12 @@ export function chipLook(t: V3Task, unitTasks: V3Task[], s: V3Stay | undefined, 
  *  else the task's own short name ("Garage water check"), since the unit alone doesn't say what the job is. */
 export function chipLabel(t: V3Task & { guestReported?: boolean }, label: (t: V3Task) => string): string {
   if (isKpiClean(t.kind)) return label(t)
-  if (t.kind === 'strips') return 'Strip · ' + label(t)
-  if (t.kind === 'deep') return 'Deep · ' + label(t)
+  const lab = (x: V3Task) => label(x).replace(/[\s:;,\-–]+$/, '')
+  if (t.kind === 'strips') return 'Strip · ' + lab(t)
+  if (t.kind === 'deep') return 'Deep · ' + lab(t)
   // Mia 12-21: short task type + unit; the full text is for the edit sheet (title on hover).
-  if (isInspection(t.kind)) return 'Inspect · ' + label(t)
-  if (t.kind === 'maintenance' || t.guestReported || /^(guest|field)\s+reported/i.test(t.name)) return 'Fix · ' + label(t)
+  if (isInspection(t.kind)) return 'Inspect · ' + lab(t)
+  if (t.kind === 'maintenance' || t.guestReported || /^(guest|field)\s+reported/i.test(t.name)) return 'Fix · ' + lab(t)
   const n = shortTask(t.name)
   return n.length > 26 ? n.slice(0, 25).trimEnd() + '…' : n
 }
@@ -165,3 +166,41 @@ export function dayWord(ymd: string, today: string): string {
   if (diff === 1) return 'tomorrow'
   return d.toLocaleDateString('en-US', diff > 0 && diff < 7 ? { weekday: 'short', timeZone: 'UTC' } : { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
+
+// ---- Routines this week (round 2, piece C) ----
+/** Monday-to-Sunday week holding the day. */
+export function weekOf(ymd: string): string[] {
+  const d = new Date(ymd + 'T12:00:00Z'), dow = (d.getUTCDay() + 6) % 7
+  const mon = addDays(ymd, -dow)
+  return Array.from({ length: 7 }, (_, i) => addDays(mon, i))
+}
+/** The Upkeep row fields the grid reads (/api/upkeep programs[].rows). */
+export type RoutineIn = { id: string; listingId: string; unit: string; building: string; state: string; dueOn: string; daysOver: number; dept: string; label: string; minutes: number
+  task: { id: string; date: string } | null; plan?: { date: string; person: string } | null }
+export type Routine = { key: string; label: string; unit: string; building: string; listingId: string; dept: string; dueOn: string; daysLate: number
+  person: string | null; booked: string | null; suggest: string | null }
+/** One grid row per routine due by the end of the week (late first, then by due day). Booked ones sit on their task's day
+ *  ("Locked · in Breezeway"). The rest get a suggested day: Upkeep's own smart pick (someone of the trade is already there)
+ *  when it falls this week from today on, else the LIGHTEST day this week (fewest routines already placed), earliest on a tie,
+ *  never before today. At most `max` rows. */
+export function routinePlan(rows: RoutineIn[], week: string[], today: string, max = 30): { list: Routine[]; more: number } {
+  const end = week[6], open = week.filter(d => d >= today)
+  const due = rows.filter(r => r.listingId && (r.state === 'late' || r.state === 'soon' || r.state === 'booked') && r.dueOn <= end && (r.state !== 'booked' || (r.task && week.includes(r.task.date))))
+    .sort((a, b) => b.daysOver - a.daysOver || a.dueOn.localeCompare(b.dueOn) || a.unit.localeCompare(b.unit, undefined, { numeric: true }))
+  const load = new Map<string, number>(week.map(d => [d, 0]))
+  const out: Routine[] = []
+  for (const r of due.slice(0, max)) {
+    const booked = r.state === 'booked' && r.task ? r.task.date : null
+    let suggest: string | null = null
+    if (!booked && open.length) {
+      const smart = r.plan?.date && open.includes(r.plan.date) ? r.plan.date : null
+      suggest = smart || open.slice().sort((a, b) => (load.get(a) || 0) - (load.get(b) || 0) || a.localeCompare(b))[0]
+    }
+    const day = booked || suggest; if (day) load.set(day, (load.get(day) || 0) + 1)
+    out.push({ key: r.id, label: r.label, unit: r.unit, building: r.building, listingId: r.listingId, dept: r.dept, dueOn: r.dueOn, daysLate: Math.max(0, r.daysOver),
+      person: r.plan?.person || null, booked, suggest })
+  }
+  return { list: out, more: Math.max(0, due.length - max) }
+}
+/** Breezeway department for a routine's create (/api/ops-v3/add takes housekeeping | inspection | maintenance). */
+export const routineDept = (d: string) => (/housekeep|clean/i.test(d) ? 'housekeeping' : /inspect/i.test(d) ? 'inspection' : 'maintenance')

@@ -9,7 +9,7 @@ import dynamic from 'next/dynamic'
 import { DeskPushBar } from '@/components/DeskPushBar'
 import { OpsScheduleDay } from '@/components/OpsV3Schedule'
 import { CrewCard } from '@/components/OpsV3Board'
-import { OpsDeskToday } from '@/components/OpsDeskToday'
+import { OpsDeskToday, RoutinesWeek } from '@/components/OpsDeskToday'
 import { DashColumn } from '@/components/OnePageDash'
 import { kpiWeek } from '@/lib/one-page-dash-rules'
 import { NAVY, SAND, SLATE, RED, getJson, todayET, LABEL, Box, useDay, useStage } from '@/components/ops-v3-ui'
@@ -63,7 +63,7 @@ export function OpsV3() {
     <div className="flex flex-col gap-5">{sc.desk.map(d => <div key={d}>{sc.desk.length > 1 ? <h3 className={'mb-2 ' + LABEL} style={{ color: SLATE }}>{deskName(d)}</h3> : null}{f(d)}</div>)}</div>)
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 pb-20 sm:pb-0">
       <header className="rounded-2xl px-5 py-4 text-white flex flex-wrap items-center gap-4" style={{ background: NAVY }}>
         <div className="min-w-0">
           <div className="text-[11px] uppercase tracking-[0.2em] text-white/70">Ops board · owner preview</div>
@@ -94,11 +94,11 @@ export function OpsV3() {
         {/* One save model: every desk change is staged; one Push sends it to Breezeway with a stamp. */}
         {/* Jon 12-19 23:22 ET (schedule clearly and easily): Push shows on every scope. Assigning on "All markets" staged changes
             that had no Push on screen until a single market was picked; /api/one-page/push takes All and NorthAll. */}
-        <div className="ml-auto"><DeskPushBar key={sc.api} market={sc.desk.length === 1 ? sc.desk[0] : sc.desk.length === 2 ? 'NorthAll' : 'All'} refresh={bump} onPushed={() => setPushed(n => n + 1)} /></div>
+        <div className="sm:ml-auto"><DeskPushBar floatWhenPending key={sc.api} market={sc.desk.length === 1 ? sc.desk[0] : sc.desk.length === 2 ? 'NorthAll' : 'All'} refresh={bump} onPushed={() => setPushed(n => n + 1)} /></div>
       </div>
 
       {tab === 'today' && <OpsDeskToday day={day} api={sc.api} desks={sc.desk} date={date} onStaged={onStaged} />}
-      {tab === 'week' && <div className="flex flex-col gap-2"><p className="text-[12.5px]" style={{ color: SLATE }}>This week by cleaner. The routines grid with Lock week plan comes here next.</p>{perDesk(d => <OnePageSchedule key={d} market={d} />)}</div>}
+      {tab === 'week' && <div className="flex flex-col gap-4"><WeekRoutines day={day} api={sc.api} date={date} onStaged={onStaged} /><h2 className="text-[14px] font-semibold" style={{ color: SLATE }}>This week by cleaner</h2>{perDesk(d => <OnePageSchedule key={d} market={d} />)}</div>}
       {tab === 'maintenance' && <div className="flex flex-col gap-4"><Maintenance day={day} api={sc.api} desks={sc.desk} date={date} onStaged={onStaged} />{perDesk(d => <DeskUpkeep key={d} market={d} />)}</div>}
       {tab === 'kpis' && <Dashboard key={sc.api} api={sc.api} onTab={t => setTab(t === 'today' ? 'today' : t === 'team' ? 'team' : t === 'inspections' ? 'inspections' : t === 'newprops' ? 'newprops' : 'schedule')} />}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
@@ -169,6 +169,11 @@ function InspectionsDay({ api, markets, date, onStaged }: { api: string; markets
       </div> : null}
     </Box>
   )
+}
+
+function WeekRoutines({ day, api, date, onStaged }: { day: ReturnType<typeof useDay>; api: string; date: string; onStaged: () => void }) {
+  const { idOf } = useStage(day.roster, day.tasks, onStaged)
+  return <RoutinesWeek api={api} date={date} idOf={idOf} onStaged={onStaged} />
 }
 
 // ---------------------------------------------------------------- MAINTENANCE (round 2: its own tab, out of Today)
