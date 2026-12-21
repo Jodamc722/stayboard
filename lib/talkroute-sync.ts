@@ -405,6 +405,18 @@ async function matchByPhone(sb: any, phone: string, around: string): Promise<Res
   return m ? m.res : null
 }
 
+/** 'incoming' | 'outgoing' | null — Talkroute's `message_direction` (older payloads: `direction`). */
+export function textDirection(m: any): 'incoming' | 'outgoing' | null {
+  const d = String(m?.message_direction ?? m?.direction ?? '').toLowerCase()
+  return d === 'incoming' || d === 'outgoing' ? d : null
+}
+/** ISO time of a text — Talkroute's `created_at` (older payloads: `createdAt`), or null. */
+export function textSentAt(m: any): string | null {
+  const v = m?.created_at ?? m?.createdAt
+  const t = v ? Date.parse(String(v)) : NaN
+  return Number.isFinite(t) ? new Date(t).toISOString() : null
+}
+
 export async function syncTalkrouteTexts(sb: any, opts: { since?: string; full?: boolean; deadline?: number } = {}): Promise<SyncReport['texts'] & { errors: string[] }> {
   const deadline = opts.deadline || (Date.now() + 40_000)
   const errors: string[] = []
@@ -426,6 +438,10 @@ export async function syncTalkrouteTexts(sb: any, opts: { since?: string; full?:
     try {
       const contact = phoneDigits(c.contact_number)
       const lastAt = c.last_message_at ? new Date(c.last_message_at).toISOString() : null
+      // TALKROUTE SENDS SNAKE_CASE (today audit, 2026-12-19): `message_direction`, `created_at`, `user_email`.
+      // This read `direction` / `createdAt` / `userEmail`, so every text was stored with no direction and no
+      // time, and no texting guest ever showed as waiting. Both spellings are read.
+      const lastDir = textDirection(c.last_message)
       const { data: prevRow } = await sb.from('talkroute_conversations').select('reservation_id,messages_count,last_message_at').eq('id', c.conversation_id).maybeSingle()
       let res: ResLite | null = null
       if (!prevRow?.reservation_id && contact) res = await matchByPhone(sb, contact, ymdET(new Date(lastAt || Date.now())))
@@ -433,8 +449,8 @@ export async function syncTalkrouteTexts(sb: any, opts: { since?: string; full?:
       await sb.from('talkroute_conversations').upsert({
         id: c.conversation_id, talkroute_number: phoneDigits(c.talkroute_number) || null, contact_number: contact || null,
         last_message_at: lastAt, last_message_preview: String(c.last_message?.body || '').slice(0, 240) || null,
-        last_direction: c.last_message?.direction || null, messages_count: Number(c.messages_count) || 0,
-        unread: c.last_message ? c.last_message.read === false && c.last_message.direction === 'incoming' : false,
+        last_direction: lastDir, messages_count: Number(c.messages_count) || 0,
+        unread: c.last_message ? c.last_message.read === false && lastDir === 'incoming' : false,
         ...(res ? { reservation_id: res.id, guest_name: res.guest_name, listing_id: res.listing_id } : {}),
         raw: c, synced_at: new Date().toISOString(),
       }, { onConflict: 'id' })
@@ -447,8 +463,8 @@ export async function syncTalkrouteTexts(sb: any, opts: { since?: string; full?:
         const msgs = Array.isArray(r?.data) ? r.data : []
         if (msgs.length) {
           const { error } = await sb.from('talkroute_texts').upsert(msgs.map(m => ({
-            id: String(m.id), conversation_id: c.conversation_id, direction: m.direction || null, body: m.body || null,
-            user_email: m.userEmail || null, read: !!m.read, sent_at: m.createdAt ? new Date(m.createdAt).toISOString() : null,
+            id: String(m.id), conversation_id: c.conversation_id, direction: textDirection(m), body: m.body || null,
+            user_email: textDirection(m) === 'outgoing' ? (m.userEmail || m.user_email || null) : null, read: !!m.read, sent_at: textSentAt(m),
             attachments: m.attachments || null, raw: m, synced_at: new Date().toISOString(),
           })), { onConflict: 'id' })
           if (error) errors.push('texts: ' + error.message); else rep.messages += msgs.length

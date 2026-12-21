@@ -397,7 +397,9 @@ async function channelBroken(env: WatchEnv): Promise<Prepared[]> {
   const { readSnapshot, problemsFromSnapshot } = await import('@/lib/channel-health')
   const { CHANNEL_LABEL, VERDICT_LABEL } = await import('@/lib/channel-types')
   const snap = await readSnapshot()
-  const probs = problemsFromSnapshot(snap)
+  const { getChannelOff, isOff } = await import('@/lib/channel-off')
+  const off = await getChannelOff()
+  const probs = problemsFromSnapshot(snap).filter(p => !isOff(off, p.listingId, p.platform))
   if (!probs.length) return []
   const byListing: Record<string, typeof probs> = {}
   for (const p of probs) (byListing[p.listingId] ||= []).push(p)

@@ -13,6 +13,7 @@ export async function GET(req: NextRequest) {
   if (limited(ip)) return NextResponse.json({ ok: false, error: 'Too many lookups. Wait a moment.' }, { status: 429 })
   const v = req.nextUrl.searchParams.get('verify')
   if (v != null) { const hit = await verify(v); return NextResponse.json({ ok: true, hit }, { headers: { 'Cache-Control': 'private, max-age=300' } }) }
-  const hitsOut = await suggest(req.nextUrl.searchParams.get('q') || '')
+  // ?world=1: addresses outside the US too (a Lost & Found guest abroad, 2026-12-16)
+  const hitsOut = await suggest(req.nextUrl.searchParams.get('q') || '', { world: req.nextUrl.searchParams.get('world') === '1' })
   return NextResponse.json({ ok: true, hits: hitsOut }, { headers: { 'Cache-Control': 'private, max-age=300' } })
 }

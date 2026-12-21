@@ -19,11 +19,15 @@
 // find, and Held / Contacted items 30 days past the find with nothing requested are Discarded
 // automatically (lib/lost-found-cleanup) — those then wait under "Hold ended" until someone says
 // the thing itself was tossed or donated.
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react'
 import { Shell } from '@/components/Shell'
 import { RefreshCw, Search, ExternalLink, Plus, X, Camera, Ban, CheckSquare, Square, Link2, Slack, Settings2, Phone, Mail, Truck, Check, Trash2, Gift, PackageCheck, DollarSign, Send, ClipboardList, ImagePlus, RotateCcw } from 'lucide-react'
-import { QUOTE_CHASE_DAYS, QUOTE_EXPIRE_DAYS, SHIPPED_CLOSE_DAYS, isValuable, holdDaysLeft, trackingSentAt } from '@/lib/lost-found-rules'
-import { LeanHead, LeanTabs, Pill, Tag, LeanList, LeanRow, LeanSection, LeanEmpty, Tip, type Tone } from '@/components/lean'
+import { QUOTE_CHASE_DAYS, QUOTE_EXPIRE_DAYS, SHIPPED_CLOSE_DAYS, isValuable, holdDaysLeft, trackingSentAt, inHandAt, payBlockedReason, stepOf, LF_STEPS, type LfStep } from '@/lib/lost-found-rules'
+import { BoardKpis } from '@/components/BoardKpis'
+import { unitLabel } from '@/lib/segments'
+import { LeanTabs, Pill, Tag, LeanList, LeanRow, LeanSection, LeanEmpty, Tip, type Tone } from '@/components/lean'
+import { ShipToEditor, ShipEstimate } from '@/components/LostFoundShip'
+import { useAccess } from '@/lib/useAccess'
 
 type Stay = { reservationId: string; listingId: string; unit: string; market: string; guestName: string; guestPhone: string | null; guestEmail: string | null; checkIn: string; checkOut: string; channel: string | null; confirmationCode: string | null; guestyUrl: string }
 type Item = {
@@ -32,6 +36,8 @@ type Item = {
   reservation_id: string | null; guest_name: string | null; guest_phone: string | null; guest_email: string | null; check_in: string | null; check_out: string | null
   status: string; contacted_at: string | null; contact_note: string | null; shipping_carrier: string | null; tracking: string | null; shipping_cost: number | null; shipping_paid: boolean
   ship_to?: string | null; pay_requested_at?: string | null; pay_requested_via?: string | null; paid_at?: string | null; paid_by?: string | null; paid_via?: string | null
+  // The last shipping estimate (migration 246, optional — lib/lost-found-ship).
+  ship_estimate?: { pkg?: string; lbs?: number; total?: number; markupPct?: number; at?: string } | null
   folio_item_ids?: string[]; breezeway_task_id?: string | null; breezeway_error?: string | null; receipts?: string[]; sent_at?: string | null; sent_by?: string | null
   // Where the Breezeway delivery task stands (read from the mirror with the list; absent right after it is created).
   delivery?: { status: string; date: string | null; assignees: string[] }
@@ -55,16 +61,16 @@ type GroupKey = 'ship' | 'you' | 'decide' | 'guest' | 'shipped' | 'closed'
 const STAGE: Record<StageKey, { label: string; tone: Tone; group: GroupKey; next: string }> = {
   paid_no_task:     { label: 'Paid · no delivery task', tone: 'rose', group: 'ship', next: 'The guest paid, but the delivery task was not created. Create it so the team ships it.' },
   task_cancelled:   { label: 'Paid · task cancelled', tone: 'rose', group: 'ship', next: 'The guest paid, but the delivery task was cancelled in Breezeway. Create a new one so the team ships it.' },
-  quote_expired:    { label: 'Quote expired', tone: 'amber', group: 'you', next: 'The guest was asked to pay ' + QUOTE_EXPIRE_DAYS + ' or more days ago and has not. Close it — or mark it paid if the money did come in. Nothing is sent to the guest.' },
-  hold_decision:    { label: 'Hold ended · decide', tone: 'amber', group: 'decide', next: 'The 30-day hold has ended. Valuables are never discarded automatically — decide: keep holding, donate or discard.' },
-  sent_tell:        { label: 'Shipped · send tracking', tone: 'amber', group: 'you', next: 'It shipped and the tracking number is in. Send it to the guest.' },
+  quote_expired:    { label: 'Quote expired', tone: 'brand', group: 'you', next: 'The guest was asked to pay ' + QUOTE_EXPIRE_DAYS + ' or more days ago and has not. Close it — or mark it paid if the money did come in. Nothing is sent to the guest.' },
+  hold_decision:    { label: 'Hold ended · decide', tone: 'brand', group: 'decide', next: 'The 30-day hold has ended. Valuables are never discarded automatically — decide: keep holding, donate or discard.' },
+  sent_tell:        { label: 'Shipped · send tracking', tone: 'brand', group: 'you', next: 'It shipped and the tracking number is in. Send it to the guest.' },
   paid_waiting:     { label: 'Paid · not shipped', tone: 'rose', group: 'ship', next: 'The guest paid and is waiting. The team ships it on delivery day — add the tracking number when it goes out.' },
-  sent_no_tracking: { label: 'Shipped · no tracking', tone: 'amber', group: 'you', next: 'It has shipped. Add the tracking number so there is a record for the guest.' },
-  sent:             { label: 'Shipped', tone: 'emerald', group: 'shipped', next: 'Shipped, and the guest has the tracking number. It closes on its own ' + SHIPPED_CLOSE_DAYS + ' days after shipping — or close it now.' },
-  no_stay:          { label: 'No stay attached', tone: 'amber', group: 'you', next: 'Attach the stay this belongs to, so the guest can be contacted.' },
-  contact:          { label: 'Contact guest', tone: 'amber', group: 'you', next: 'Tell the guest we have it and ask whether they want it back.' },
-  quote:            { label: 'Guest waiting on a quote', tone: 'amber', group: 'you', next: 'The guest wants it back. Work out the shipping cost, then ask them to pay.' },
-  awaiting_pay:     { label: 'Waiting on payment', tone: 'sky', group: 'guest', next: 'The guest has been asked to pay. Once they have, mark it paid — that sends the delivery task.' },
+  sent_no_tracking: { label: 'Shipped · no tracking', tone: 'brand', group: 'you', next: 'It has shipped. Add the tracking number so there is a record for the guest.' },
+  sent:             { label: 'Shipped', tone: 'slate', group: 'shipped', next: 'Shipped, and the guest has the tracking number. It closes on its own ' + SHIPPED_CLOSE_DAYS + ' days after shipping — or close it now.' },
+  no_stay:          { label: 'No stay attached', tone: 'brand', group: 'you', next: 'Attach the stay this belongs to, so the guest can be contacted.' },
+  contact:          { label: 'Contact guest', tone: 'brand', group: 'you', next: 'Tell the guest we have it and ask whether they want it back.' },
+  quote:            { label: 'Guest waiting on a quote', tone: 'brand', group: 'you', next: 'The guest wants it back. Work out the shipping cost, then ask them to pay.' },
+  awaiting_pay:     { label: 'Waiting on payment', tone: 'slate', group: 'guest', next: 'The guest has been asked to pay. Once they have, mark it paid — that sends the delivery task.' },
   waiting_guest:    { label: 'Waiting on guest', tone: 'slate', group: 'guest', next: 'The guest has been told. When they answer, record it here.' },
   closed:           { label: 'Closed', tone: 'slate', group: 'closed', next: '' },
 }
@@ -100,7 +106,8 @@ const inp = 'text-[16px] sm:text-[12.5px] border border-line rounded-lg px-2.5 p
 const btn = 'inline-flex items-center justify-center gap-1.5 min-h-[36px] text-[12.5px] font-semibold rounded-lg px-3 py-1.5 border border-line bg-white text-ink hover:bg-slate-50 disabled:opacity-50'
 const btnP = 'inline-flex items-center justify-center gap-1.5 min-h-[36px] text-[12.5px] font-semibold rounded-lg px-3 py-1.5 bg-brand-700 text-white hover:bg-brand-800 disabled:opacity-50'
 const tool = 'shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-lg border border-line bg-white text-muted hover:text-ink hover:bg-slate-50 disabled:opacity-40'
-const cap = 'text-[10.5px] uppercase tracking-wide text-muted font-semibold'
+// Field labels in an open row: sentence case, 13/600 slate, same as the KPI labels (Mia 12-17).
+const cap = 'text-[13px] font-semibold text-slate-600'
 
 // ── uploads: shrink on the phone, say so when one fails ─────────────────────────────────────────
 // A phone photo is 3–12 MB; sent as-is it was refused ("Image too large") and the failure was
@@ -141,6 +148,7 @@ async function uploadAll(files: File[], itemId: string, prefix: string): Promise
 }
 
 export default function LostFoundPage() {
+  const canDelete = useAccess().atLeast('lost-found', 'full')
   const [tab, setTab] = useState<'open' | 'resolved' | 'all'>('open')
   const [items, setItems] = useState<Item[]>([])
   const [tossQueue, setTossQueue] = useState<Item[]>([])
@@ -271,6 +279,12 @@ export default function LostFoundPage() {
     g.you.sort(oldest); g.decide.sort(oldest); g.guest.sort(oldest)
     return g
   }, [rows, today])
+  const lanes = useMemo(() => {
+    const L: Record<'contact' | 'guest' | 'way', Item[]> = { contact: [], guest: [], way: [] }
+    const where = (sk: StageKey) => (sk === 'no_stay' || sk === 'contact' || sk === 'hold_decision') ? 'contact' : (sk === 'waiting_guest' || sk === 'quote' || sk === 'awaiting_pay' || sk === 'quote_expired') ? 'guest' : 'way'
+    for (const k of ['ship', 'you', 'decide', 'guest', 'shipped'] as GroupKey[]) for (const i of groups[k]) L[where(stageOf(i, today))].push(i)
+    return L
+  }, [groups, today])
 
   // The same find logged twice (once by hand, once from Slack): same unit, a day apart at most, and a word in common.
   const dupIds = useMemo(() => {
@@ -304,17 +318,20 @@ export default function LostFoundPage() {
   const slackBad = !!slack?.state?.lastError
   return (
     <Shell>
-      <LeanHead title="Lost & Found" sub={tab === 'open' && !loading ? (nOpen ? nOpen + ' open · ' + (nShip + n.no_stay + n.contact + n.quote + n.sent_no_tracking + n.sent_tell + n.quote_expired + n.hold_decision) + ' need you' : 'Nothing open') : undefined}>
+      {/* BOARD 10 (Jon 12-17): navy band with the title and range only, the numbers as white tiles below (Mia). */}
+      <BoardKpis board="lost_found" band={{ eyebrow: 'Guests', title: 'Lost & Found' }} />
+      <div className="flex items-center gap-2 flex-wrap mb-3">
+        {tab === 'open' && !loading && <span className="text-[12.5px] text-muted mr-1">{nOpen ? nOpen + ' open · ' + (nShip + n.no_stay + n.contact + n.quote + n.sent_no_tracking + n.sent_tell + n.quote_expired + n.hold_decision) + ' need you' : 'Nothing open'}</span>}
         <button onClick={() => { setAdding(true); try { window.scrollTo({ top: 0, behavior: 'smooth' }) } catch { /* fine */ } }} className={btnP + ' lh-primary'}><Camera size={14} /> Log a find</button>
-        {tab === 'open' && nShip > 0 && <Pill tone="rose" onClick={() => jump('lf-sec-ship')} title="The guest paid and is waiting for it to ship">{nShip} paid, not shipped</Pill>}
-        {tab === 'open' && n.quote > 0 && <Pill tone="amber" onClick={() => jump('lf-sec-you')} title="The guest wants it back — work out the shipping cost and ask them to pay">{n.quote} waiting on a quote</Pill>}
-        {tab === 'open' && n.contact > 0 && <Pill tone="amber" onClick={() => jump('lf-sec-you')} title="Stay attached, guest not told yet">{n.contact} to contact</Pill>}
-        {tab === 'open' && n.quote_expired > 0 && <Pill tone="amber" onClick={() => jump('lf-sec-you')} title={'Asked to pay ' + QUOTE_EXPIRE_DAYS + '+ days ago and still unpaid — close it'}>{n.quote_expired} quote expired</Pill>}
-        {tab === 'open' && n.hold_decision > 0 && <Pill tone="amber" onClick={() => jump('lf-sec-decide')} title="The hold ended on something valuable — it is never discarded automatically">{n.hold_decision} need a decision</Pill>}
-        {tab === 'open' && n.no_stay > 0 && <Pill tone="amber" onClick={() => jump('lf-sec-you')} title="Nobody knows whose it is yet">{n.no_stay} with no stay</Pill>}
+        {tab === 'open' && nShip > 0 && <Pill tone="roseLine" onClick={() => jump('lf-sec-ship')} title="The guest paid and is waiting for it to ship">{nShip} paid, not shipped</Pill>}
+        {tab === 'open' && n.quote > 0 && <Pill tone="brand" onClick={() => jump('lf-sec-you')} title="The guest wants it back — work out the shipping cost and ask them to pay">{n.quote} waiting on a quote</Pill>}
+        {tab === 'open' && n.contact > 0 && <Pill tone="brand" onClick={() => jump('lf-sec-you')} title="Stay attached, guest not told yet">{n.contact} to contact</Pill>}
+        {tab === 'open' && n.quote_expired > 0 && <Pill tone="brand" onClick={() => jump('lf-sec-you')} title={'Asked to pay ' + QUOTE_EXPIRE_DAYS + '+ days ago and still unpaid — close it'}>{n.quote_expired} quote expired</Pill>}
+        {tab === 'open' && n.hold_decision > 0 && <Pill tone="brand" onClick={() => jump('lf-sec-decide')} title="The hold ended on something valuable — it is never discarded automatically">{n.hold_decision} need a decision</Pill>}
+        {tab === 'open' && n.no_stay > 0 && <Pill tone="brand" onClick={() => jump('lf-sec-you')} title="Nobody knows whose it is yet">{n.no_stay} with no stay</Pill>}
         {tab === 'open' && tossQueue.length > 0 && <Pill tone="slate" onClick={() => jump('lf-sec-toss')} title={'Past the ' + holdDays + '-day hold with nothing requested — toss or donate'}>{tossQueue.length} hold ended</Pill>}
-        {slackBad && <Pill tone="amber" onClick={() => setSlackOpen(true)} title={String(slack.state.lastError)}>Slack not reading</Pill>}
-      </LeanHead>
+        {slackBad && <Pill tone="brand" onClick={() => setSlackOpen(true)} title={String(slack.state.lastError)}>Slack not reading</Pill>}
+      </div>
 
       <LeanTabs value={tab} onChange={setTab}
         tabs={[
@@ -343,7 +360,7 @@ export default function LostFoundPage() {
           </button>
           <span className="flex-1" />
           <button disabled={!picked.size} onClick={() => closeNotLF(Array.from(picked))} className={btn}><Ban size={13} /> Not lost &amp; found</button>
-          <button disabled={!picked.size} onClick={() => remove(Array.from(picked))} className={btn}><Trash2 size={13} /> Delete</button>
+          {canDelete && <button disabled={!picked.size} onClick={() => remove(Array.from(picked))} className={btn}><Trash2 size={13} /> Delete</button>}
         </div>
       )}
 
@@ -366,11 +383,12 @@ export default function LostFoundPage() {
             : tab === 'resolved' ? 'Nothing closed yet.' : 'No items yet.'}</LeanEmpty>
         ) : tab === 'open' ? (
           <>
-            {groups.ship.length > 0 && <div id="lf-sec-ship" className="scroll-mt-4"><LeanSection title="Paid — ship it" n={groups.ship.length} tone="rose" right="The guest has paid and is waiting">{list(groups.ship)}</LeanSection></div>}
-            {groups.you.length > 0 && <div id="lf-sec-you" className="scroll-mt-4"><LeanSection title="Needs you" n={groups.you.length} right="Oldest find first">{list(groups.you)}</LeanSection></div>}
-            {groups.decide.length > 0 && <div id="lf-sec-decide" className="scroll-mt-4"><LeanSection title="Hold ended — needs a decision" n={groups.decide.length} right="Valuables are never discarded automatically">{list(groups.decide)}</LeanSection></div>}
-            {groups.guest.length > 0 && <LeanSection title="Waiting on the guest" n={groups.guest.length}>{list(groups.guest)}</LeanSection>}
-            {groups.shipped.length > 0 && <LeanSection title="Shipped" n={groups.shipped.length} right={'Closes on its own ' + SHIPPED_CLOSE_DAYS + ' days after shipping'}>{list(groups.shipped)}</LeanSection>}
+            {/* THREE LANES (board 10): to contact / waiting on the guest / on its way. Within a lane, the stage order of
+                each item's next step is kept (lanes below); the anchors the pills jump to stay. */}
+            <Lane id="lf-sec-you" title="To contact" n={lanes.contact.length} right="Needs someone · oldest find first">{lanes.contact.length ? list(lanes.contact) : <LaneEmpty>Nobody to contact.</LaneEmpty>}</Lane>
+            <span id="lf-sec-decide" />
+            <Lane title="Waiting on guest" n={lanes.guest.length} right="Quote, ask to pay, mark paid">{lanes.guest.length ? list(lanes.guest) : <LaneEmpty>No guest to wait on.</LaneEmpty>}</Lane>
+            <Lane id="lf-sec-ship" title="On its way" n={lanes.way.length} right={'Paid → Tuesday delivery → shipped · closes ' + SHIPPED_CLOSE_DAYS + ' days after shipping'}>{lanes.way.length ? list(lanes.way) : <LaneEmpty>Nothing paid or shipped right now.</LaneEmpty>}</Lane>
             {groups.closed.length > 0 && <LeanSection title="Closed just now" n={groups.closed.length}>{list(groups.closed)}</LeanSection>}
             {tossQueue.length > 0 && !q.trim() && (
               <div id="lf-sec-toss" className="scroll-mt-4">
@@ -394,10 +412,24 @@ export default function LostFoundPage() {
           </>
         ) : list(rows)}
 
-      <p className="text-[11.5px] text-muted mt-3 px-1">Items nobody collects or asks for within {holdDays} days of the find — or of the last contact with the guest — are closed as Discarded automatically and listed under “Hold ended” until someone confirms. Valuables (electronics, jewellery, documents, wallets, IDs) and anything a guest asked for are never tossed automatically. Shipped items close {SHIPPED_CLOSE_DAYS} days after shipping.</p>
+      <details className="text-[11.5px] text-muted mt-3 px-1"><summary className="cursor-pointer">Unclaimed items close as Discarded after {holdDays} days; valuables and anything a guest asked for never do.</summary><p className="mt-1">Items nobody collects or asks for within {holdDays} days of the find — or of the last contact with the guest — are closed as Discarded automatically and listed under “Hold ended” until someone confirms. Valuables (electronics, jewellery, documents, wallets, IDs) and anything a guest asked for are never tossed automatically. Shipped items close {SHIPPED_CLOSE_DAYS} days after shipping.</p></details>
     </Shell>
   )
 }
+
+function Lane({ id, title, n, right, children }: { id?: string; title: string; n: number; right?: string; children: ReactNode }) {
+  return (
+    <section id={id} className="scroll-mt-4 rounded-2xl bg-[#F3EADB] p-2.5 sm:p-3 mb-3">
+      <div className="flex items-baseline gap-2 px-1 pb-2">
+        <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.12em] text-ink">{title}</h2>
+        <span className="text-[12px] font-semibold text-muted">{n}</span>
+        {right && <span className="ml-auto text-[11.5px] text-muted text-right">{right}</span>}
+      </div>
+      {children}
+    </section>
+  )
+}
+function LaneEmpty({ children }: { children: ReactNode }) { return <div className="rounded-xl bg-white/70 px-3 py-2.5 text-[12.5px] text-muted">{children}</div> }
 
 function Thumb({ i }: { i: Item }) {
   return i.photos?.length
@@ -406,43 +438,8 @@ function Thumb({ i }: { i: Item }) {
 }
 
 // ── found → contacted → quoted → paid → shipped ─────────────────────────────────────────────────
-function Timeline({ i }: { i: Item }) {
-  const closed = RESOLVED.includes(i.status)
-  const shipped = !!i.sent_at || i.status === 'shipping'
-  const quoted = !!i.pay_requested_at || i.shipping_paid
-  const contacted = !!i.contacted_at || quoted || shipped || i.status === 'contacted' || i.status === 'claimed'
-  const cost = i.shipping_cost != null ? fmt$(Number(i.shipping_cost)) : ''
-  const steps: { label: string; done: boolean; when: string }[] = [
-    { label: 'Found', done: true, when: fmtShort(i.found_date) },
-    { label: 'Contacted', done: contacted, when: i.contacted_at ? fmtShort(i.contacted_at) : '' },
-  ]
-  // An item closed without shipping (picked up, donated, discarded) ends there; everything else walks the paid-shipping path.
-  if (closed && !quoted && !shipped) steps.push({ label: STATUS[i.status] || 'Closed', done: true, when: fmtShort(i.resolved_at) })
-  else {
-    steps.push({ label: 'Quoted', done: quoted, when: i.pay_requested_at ? [cost, fmtShort(i.pay_requested_at)].filter(Boolean).join(' · ') : quoted ? cost : '' })
-    steps.push({ label: 'Paid', done: i.shipping_paid, when: i.shipping_paid ? (i.paid_at ? fmtShort(i.paid_at) : cost) : '' })
-    steps.push({ label: 'Shipped', done: shipped, when: shipped ? (i.sent_at ? fmtShort(i.sent_at) : i.tracking ? 'tracking added' : '') : '' })
-    if (closed) steps.push({ label: STATUS[i.status] || 'Closed', done: true, when: fmtShort(i.resolved_at) })
-  }
-  const nextIdx = closed ? -1 : steps.findIndex(s => !s.done)
-  return (
-    <ol className="flex items-start" aria-label="Progress">
-      {steps.map((s, k) => (
-        <li key={s.label + k} className="flex-1 min-w-0">
-          <div className="flex items-center">
-            <span className={'w-2.5 h-2.5 rounded-full shrink-0 ' + (s.done ? 'bg-emerald-500' : k === nextIdx ? 'bg-white ring-2 ring-brand-500' : 'bg-slate-200')} />
-            {k < steps.length - 1 && <span className={'h-0.5 flex-1 mx-1 rounded ' + (steps[k + 1].done ? 'bg-emerald-300' : 'bg-slate-200')} />}
-          </div>
-          <div className={'mt-1 text-[11px] font-semibold truncate pr-1 ' + (s.done ? 'text-ink' : k === nextIdx ? 'text-brand-700' : 'text-muted')}>{s.label}</div>
-          <div className="text-[10.5px] text-muted truncate pr-1 min-h-[14px]">{s.when}</div>
-        </li>
-      ))}
-    </ol>
-  )
-}
-
-// ── one item ────────────────────────────────────────────────────────────────────────────────────
 function ItemRow({ i, today, holdDays, patch, focus, dup, listings, onErr, onDelete, onNotLF }: { i: Item; today: string; holdDays: number; patch: Patch; focus?: boolean; dup: boolean; listings: Listing[]; onErr: (e: string) => void; onDelete: () => void; onNotLF: () => void }) {
+  const canDelete = useAccess().atLeast('lost-found', 'full')
   const sk = stageOf(i, today)
   const sm = STAGE[sk]
   const open = sk !== 'closed'
@@ -499,23 +496,25 @@ function ItemRow({ i, today, holdDays, patch, focus, dup, listings, onErr, onDel
   return (
     <LeanRow
       open={isOpen} onToggle={() => setIsOpen(o => !o)}
-      tint={sm.group === 'ship' ? 'rose' : undefined}
       lead={<Thumb i={i} />}
       name={i.item}
-      meta={<>{i.unit} · found {fmtShort(i.found_date)}{i.guest_name ? ' · ' + i.guest_name : ''}</>}
+      meta={<>{unitLabel(i.unit)} · found {fmtShort(i.found_date)}{i.guest_name ? ' · ' + i.guest_name : ''}</>}
       tags={<>
-        <Tag tone={open ? sm.tone : 'slate'}>{open ? sm.label : (STATUS[i.status] || 'Closed')}</Tag>
-        {waited != null && waited >= 1 && <Tag tone={sm.group === 'ship' ? 'rose' : waited >= 3 ? 'amber' : 'slate'} title={sk === 'awaiting_pay' ? 'When the guest was asked to pay' : sk === 'waiting_guest' ? 'When the guest was contacted' : 'When the guest paid'}>{sk === 'awaiting_pay' ? (waited >= QUOTE_CHASE_DAYS ? 'chase · asked ' : 'asked ') : sk === 'waiting_guest' ? 'told ' : 'paid '}{ago(waited)}</Tag>}
+        <Tag tone={open ? (sm.group === 'ship' ? 'roseLine' : 'outline') : 'slate'}>{open ? (sm.group === 'ship' && waited != null && waited >= 1 ? sm.label.replace(/^Paid/, 'Paid ' + ago(waited)) : sm.label) : (STATUS[i.status] || 'Closed')}</Tag>
+        {waited != null && waited >= 1 && sm.group !== 'ship' && <Tag tone="outline" title={sk === 'awaiting_pay' ? 'When the guest was asked to pay' : sk === 'waiting_guest' ? 'When the guest was contacted' : 'When the guest paid'}>{sk === 'awaiting_pay' ? (waited >= QUOTE_CHASE_DAYS ? 'chase · asked ' : 'asked ') : sk === 'waiting_guest' ? 'told ' : 'paid '}{ago(waited)}</Tag>}
         {open && onClock && holdLeft <= 7 && <Tag tone="amber" title={'Not collected or requested within ' + holdDays + ' days of the find or the last contact → ' + (valuable ? 'needs a decision (valuables are never discarded automatically)' : 'closed as Discarded')}>{holdLeft <= 0 ? 'hold ended' : 'hold ends in ' + holdLeft + 'd'}</Tag>}
         {open && !onClock && age > holdDays && sm.group !== 'ship' && sm.group !== 'shipped' && <Tag title="The guest asked for it, so it is never tossed — but it has been a while">found {age}d ago</Tag>}
+        <StepChips i={i} compact />
         {dup && open && <Tag title="Another open item from the same unit, found within a day, with a similar name — close one as Not lost & found if it is the same thing">possible duplicate</Tag>}
       </>}
       actions={<button disabled={busy} onClick={e => { e.stopPropagation(); pGo() }} className={(open ? btnP : btn) + ' whitespace-nowrap'}>{busy ? 'Saving…' : pLabel}</button>}
     >
+      <StepChips i={i} />
       {/* NEXT STEP — what to do, and the controls to do it */}
       {open && (
-        <div className={'rounded-xl border px-3 py-2.5 space-y-2 ' + (sm.group === 'ship' ? 'border-rose-200 bg-rose-50/50' : 'border-brand-200 bg-brand-50/40')}>
+        <div className={'rounded-xl border px-3 py-2.5 space-y-2 ' + (sm.group === 'ship' ? 'border-rose-300 bg-white' : 'border-brand-200 bg-brand-50/40')}>
           <div><div className={cap}>Next step</div><div className="text-[13px] font-semibold text-ink">{sm.next}</div></div>
+          {sm.group !== 'ship' && sm.group !== 'shipped' && !i.shipping_paid && <InHand i={i} run={run} busy={busy} />}
           {sk === 'hold_decision' && (
             <div className="flex flex-wrap gap-1.5">
               <button disabled={busy} onClick={() => run({ action: 'extend_hold' })} className={btnP}><RotateCcw size={13} /> Keep holding {holdDays} more days</button>
@@ -549,8 +548,6 @@ function ItemRow({ i, today, holdDays, patch, focus, dup, listings, onErr, onDel
           </div>
         </div>
       )}
-
-      <Timeline i={i} />
 
       <div className="grid sm:grid-cols-2 gap-3 text-[12.5px]">
         <div className="space-y-1.5">
@@ -602,7 +599,7 @@ function ItemRow({ i, today, holdDays, patch, focus, dup, listings, onErr, onDel
         {open && !i.shipping_paid && !i.sent_at && i.status !== 'shipping' && <button disabled={busy} title="A goodwill shipment: we pay the postage. Asks for the reason." onClick={shipFree} className={btn}><Truck size={13} /> Shipped at no charge</button>}
         {open && <button disabled={busy} title="Not a lost & found item — close it and keep the record" onClick={onNotLF} className={btn}><Ban size={13} /> Not lost &amp; found</button>}
         {!open && <button disabled={busy} onClick={() => run({ status: 'held', note: 'Reopened' })} className={btn}><RotateCcw size={13} /> Reopen</button>}
-        <button title="Delete for good" onClick={onDelete} className={btn + ' text-muted'}><Trash2 size={13} /> Delete</button>
+        {canDelete && <button title="Delete for good" onClick={onDelete} className={btn + ' text-muted'}><Trash2 size={13} /> Delete</button>}
       </div>
 
       {Array.isArray(i.history) && i.history.length > 0 && (
@@ -615,12 +612,50 @@ function ItemRow({ i, today, holdDays, patch, focus, dup, listings, onErr, onDel
   )
 }
 
+// THE STEPS (board 10): Found > In our hands > Guest contacted > Paid > Shipped > Returned. Done steps navy, the rest slate.
+const STEP_LABEL: Record<LfStep, string> = { found: 'Found', in_hand: 'In our hands', contacted: 'Guest contacted', paid: 'Paid', shipped: 'Shipped', returned: 'Returned' }
+// In the list a row shows one line ("Step 3 of 6 · Guest contacted"); the full pills show once the row is open (Mia 12-17).
+function StepChips({ i, compact }: { i: Item; compact?: boolean }) {
+  if (['donated', 'discarded', 'not_lost_found'].includes(i.status)) return null
+  const at = LF_STEPS.indexOf(stepOf(i))
+  const inHand = !!inHandAt(i) || at >= 3
+  if (compact) return <span className="shrink-0 whitespace-nowrap text-[11px] font-semibold text-muted">Step {at + 1} of {LF_STEPS.length} · {STEP_LABEL[LF_STEPS[at]]}</span>
+  return (
+    <span className="inline-flex items-center gap-0.5 flex-wrap" aria-label={'Step: ' + STEP_LABEL[LF_STEPS[at]]}>
+      {LF_STEPS.map((s, k) => {
+        const done = s === 'in_hand' ? inHand : k <= at
+        return <span key={s} className={'text-[10.5px] font-semibold rounded-full px-1.5 py-0.5 border ' + (done ? 'bg-brand-700 border-brand-700 text-white' : 'border-slate-300 text-slate-600 bg-white')}>{STEP_LABEL[s]}</span>
+      })}
+    </span>
+  )
+}
+
+// "WE HAVE IT" (Jon 2026-12-17: confirm possession before the guest pays). Who + when live in the history.
+function InHand({ i, run, busy }: { i: Item; run: (body: any) => Promise<void>; busy: boolean }) {
+  const hit = inHandAt(i)
+  const [where, setWhere] = useState(i.storage_location || '')
+  if (hit) return (
+    <div className="text-[12.5px] flex items-center gap-2 flex-wrap"><PackageCheck size={13} className="text-brand-700" />
+      <span><b className="text-ink">In our hands</b> · {hit.who.replace(/@.*/, '')} · {fmtWhen(hit.at)}{(hit.where || i.storage_location) ? ' · kept at ' + (hit.where || i.storage_location) : ''}</span>
+      {!i.pay_requested_at && <button disabled={busy} onClick={() => { const why = (prompt('It is not in the office after all? Say what happened (kept on the item):') || '').trim(); if (why) void run({ action: 'not_in_hand', note: why }) }} className="underline text-muted hover:text-ink py-1">not here?</button>}
+    </div>
+  )
+  return (
+    <div className="flex items-end gap-1.5 flex-wrap rounded-lg border border-line bg-white p-2">
+      <label className="flex-1 min-w-[12rem]"><span className={cap}>Do we have it? Where is it kept?</span>
+        <input value={where} onChange={e => setWhere(e.target.value)} placeholder="Broward office, bin 3" aria-label="Where it is kept" className={inp} /></label>
+      <button disabled={busy} onClick={() => run({ action: 'in_hand', where: where.trim() })} className={btn}><PackageCheck size={13} /> We have it</button>
+      <div className="basis-full text-[11.5px] text-muted">The guest is only asked to pay once someone confirms the item is in the office.</div>
+    </div>
+  )
+}
+
 function InlineField({ label, value, onSave, placeholder, inputMode }: { label: string; value: string | null | undefined; onSave: (v: string) => void; placeholder?: string; inputMode?: 'text' | 'decimal' }) {
   const [v, setV] = useState(value || '')
   useEffect(() => { setV(value || '') }, [value])
   return (
     <label className="block">
-      <span className="text-[10.5px] uppercase tracking-wide text-muted">{label}</span>
+      <span className="text-[13px] font-semibold text-slate-600">{label}</span>
       <input value={v} inputMode={inputMode} onChange={e => setV(e.target.value)} onBlur={() => { if (v !== (value || '')) onSave(v) }} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} placeholder={placeholder} className={inp} />
     </label>
   )
@@ -655,7 +690,7 @@ function StayPicker({ listingId, unit, date, onPick, onClose, auto }: { listingI
   useEffect(() => {
     const ctrl = new AbortController()
     const url = mode === 'unit' && listingId ? '/api/lost-found?stays=1&listing=' + encodeURIComponent(listingId) + '&date=' + date
-      : guest.trim().length >= 2 ? '/api/lost-found?stays=1&guest=' + encodeURIComponent(guest.trim()) : null
+      : guest.trim().length >= 3 ? '/api/lost-found?stays=1&guest=' + encodeURIComponent(guest.trim()) : null
     setFailed(false)
     if (!url) { setStays([]); return }
     setStays(null)
@@ -779,11 +814,11 @@ function NewItemForm({ listings, existing, onDone, onErr }: { listings: Listing[
 
       {more ? (
         <div className="grid sm:grid-cols-2 gap-2">
-          <label className="block"><span className="text-[10.5px] uppercase tracking-wide text-muted">Where in the unit</span><input value={f.foundWhere} onChange={e => set('foundWhere', e.target.value)} placeholder="Closet shelf" className={inp} /></label>
-          <label className="block"><span className="text-[10.5px] uppercase tracking-wide text-muted">Kept at</span><input value={f.storageLocation} onChange={e => set('storageLocation', e.target.value)} placeholder="Broward office, bin 3" className={inp} /></label>
-          <label className="block"><span className="text-[10.5px] uppercase tracking-wide text-muted">Found by</span><input value={f.foundBy} onChange={e => set('foundBy', e.target.value)} placeholder="Cleaner / inspector" className={inp} /></label>
-          <label className="block"><span className="text-[10.5px] uppercase tracking-wide text-muted">Found on</span><input type="date" value={f.foundDate} max={todayISO()} onChange={e => set('foundDate', e.target.value || todayISO())} className={inp} /></label>
-          <label className="block sm:col-span-2"><span className="text-[10.5px] uppercase tracking-wide text-muted">Details</span><input value={f.description} onChange={e => set('description', e.target.value)} placeholder="Anything that identifies it" className={inp} /></label>
+          <label className="block"><span className="text-[13px] font-semibold text-slate-600">Where in the unit</span><input value={f.foundWhere} onChange={e => set('foundWhere', e.target.value)} placeholder="Closet shelf" className={inp} /></label>
+          <label className="block"><span className="text-[13px] font-semibold text-slate-600">Kept at</span><input value={f.storageLocation} onChange={e => set('storageLocation', e.target.value)} placeholder="Broward office, bin 3" className={inp} /></label>
+          <label className="block"><span className="text-[13px] font-semibold text-slate-600">Found by</span><input value={f.foundBy} onChange={e => set('foundBy', e.target.value)} placeholder="Cleaner / inspector" className={inp} /></label>
+          <label className="block"><span className="text-[13px] font-semibold text-slate-600">Found on</span><input type="date" value={f.foundDate} max={todayISO()} onChange={e => set('foundDate', e.target.value || todayISO())} className={inp} /></label>
+          <label className="block sm:col-span-2"><span className="text-[13px] font-semibold text-slate-600">Details</span><input value={f.description} onChange={e => set('description', e.target.value)} placeholder="Anything that identifies it" className={inp} /></label>
         </div>
       ) : <button onClick={() => setMore(true)} className="text-[12.5px] text-brand-700 font-semibold underline py-1">Add where it was, where it is kept, who found it (optional)</button>}
 
@@ -839,12 +874,15 @@ function ShipPay({ i, run, busy, onErr }: { i: Item; run: (body: any) => Promise
   const [paying, setPaying] = useState(false)
   const [via, setVia] = useState(PAID_VIA[0])
   const [telling, setTelling] = useState(false)
+  const canMarkup = useAccess().atLeast('lost-found', 'full')
   const toldAt = trackingSentAt(i)
   const cost = i.shipping_cost != null ? Number(i.shipping_cost) : null
   const closed = RESOLVED.includes(i.status)
   const shipped = !!i.sent_at || i.status === 'shipping'
   const cancelled = !!i.delivery && /cancel|delet/i.test(i.delivery.status)
   const zip = (String(i.ship_to || '').match(/\b\d{5}(?:-\d{4})?\b(?!.*\b\d{5}\b)/) || [])[0]
+  // IN OUR HANDS FIRST (Jon 2026-12-17): no ask, no "paid", until a person confirmed we have it. The server says the same.
+  const blocked = payBlockedReason(i)
   const markPaid = async () => {
     if (!String(i.ship_to || '').trim() && !confirm('There is no ship-to address yet, so the delivery task will say ADDRESS MISSING. Mark it paid anyway?')) return
     await run({ action: 'paid', via }); setPaying(false)
@@ -861,12 +899,17 @@ function ShipPay({ i, run, busy, onErr }: { i: Item; run: (body: any) => Promise
           Weigh and measure it, then
           <a href="https://postcalc.usps.com/" target="_blank" rel="noreferrer" className="text-brand-700 font-semibold hover:underline inline-flex items-center gap-0.5 py-1">get the price on USPS <ExternalLink size={10} /></a>
           {zip ? <span>· destination ZIP <b className="text-ink">{zip}</b></span> : <span>· add the ship-to address for the destination ZIP</span>}
+          <span>· or use the estimate below</span>
         </div>
       )}
-      <InlineField label="Ship to" value={i.ship_to} onSave={v => run({ shipTo: v })} placeholder="Name, street, city, state, ZIP" />
+      {/* THE ADDRESS IN PARTS, LOOKED UP AS IT IS TYPED, AND THE ESTIMATE WITH OUR MARKUP (Jon, 2026-12-16:
+          "have address connection, meaning as you type the address it populates, etc." and "estimated cost with
+          20% markup for our time") — components/LostFoundShip. */}
+      <ShipToEditor i={i} run={run} busy={busy} />
+      {!i.shipping_paid && !closed && !shipped && <ShipEstimate i={i} run={run} busy={busy} canSetMarkup={canMarkup} />}
       <div className="grid grid-cols-2 gap-1.5">
         {i.shipping_paid
-          ? <div><span className="text-[10.5px] uppercase tracking-wide text-muted">Shipping cost</span><div className="py-1.5 font-semibold">{cost != null ? fmt$(cost) : 'not recorded'}</div></div>
+          ? <div><span className="text-[13px] font-semibold text-slate-600">Shipping cost</span><div className="py-1.5 font-semibold">{cost != null ? fmt$(cost) : 'not recorded'}</div></div>
           : <InlineField label="Shipping cost $ (from USPS)" inputMode="decimal" value={cost != null ? String(cost) : ''} onSave={v => run({ shippingCost: v })} placeholder="18.50" />}
         <InlineField label="Carrier" value={i.shipping_carrier} onSave={v => run({ shippingCarrier: v })} placeholder="USPS" />
       </div>
@@ -875,6 +918,7 @@ function ShipPay({ i, run, busy, onErr }: { i: Item; run: (body: any) => Promise
       {!i.shipping_paid && !closed && !shipped && (
         i.pay_requested_at
           ? <div className="text-[12.5px] text-muted">Asked {fmtWhen(i.pay_requested_at)} · {i.pay_requested_via}{cost != null ? ' · ' + fmt$(cost) : ''} <button onClick={() => setAsking(a => !a)} className="underline hover:text-ink ml-1 py-1">{asking ? 'cancel' : 'send a reminder'}</button></div>
+          : blocked ? <div className="text-[12.5px] text-ink flex items-center gap-1.5"><DollarSign size={13} className="text-muted" /> <span><b>Ask guest to pay</b> opens once we have it · {blocked}</span></div>
           : <span className="flex gap-1.5 flex-wrap"><button disabled={busy || !cost} onClick={() => setAsking(a => !a)} className={btnP}><DollarSign size={13} /> {cost ? 'Ask guest to pay ' + fmt$(cost) : 'Type the cost to ask the guest'}</button>
             {cost ? <button disabled={busy} onClick={() => run({ action: 'request_pay', amount: cost, via: 'by hand' })} title="The team already messaged the guest (Guesty, phone, text)" className={btn}><Check size={13} /> Already asked</button> : null}</span>
       )}
@@ -889,7 +933,7 @@ function ShipPay({ i, run, busy, onErr }: { i: Item; run: (body: any) => Promise
             <button disabled={busy} onClick={markPaid} className={btnP}><Check size={13} /> {busy ? 'Saving…' : 'Paid — send the delivery task'}</button>
             <button onClick={() => setPaying(false)} className={btn}>Cancel</button>
           </div>
-        ) : cost ? <button disabled={busy} onClick={() => setPaying(true)} className={i.pay_requested_at ? btnP : btn}><Check size={13} /> Mark paid</button> : null
+        ) : cost && !blocked ? <button disabled={busy} onClick={() => setPaying(true)} className={i.pay_requested_at ? btnP : btn}><Check size={13} /> Mark paid</button> : null
       ) : (
         <div className="text-[12.5px] text-emerald-700">Paid{cost != null ? ' ' + fmt$(cost) : ''} · {i.paid_via}{i.paid_at ? ' · ' + fmtWhen(i.paid_at) : ''}{i.paid_by ? ' · ' + i.paid_by.replace(/@.*/, '') : ''}</div>
       )}
@@ -922,7 +966,7 @@ function ShipPay({ i, run, busy, onErr }: { i: Item; run: (body: any) => Promise
       {/* RECEIPTS (Jon, 2026-11-05: "can we also have receipt attached") — the payment confirmation
           and the postage receipt, photos or PDFs, kept on the item. */}
       <div className="flex items-center gap-2 flex-wrap text-[12.5px]">
-        <span className="text-[10.5px] uppercase tracking-wide text-muted">Receipts</span>
+        <span className="text-[13px] font-semibold text-slate-600">Receipts</span>
         {(i.receipts || []).map((p, k) => <a key={p} href={photoSrc(p)} target="_blank" rel="noreferrer" className="text-brand-700 hover:underline inline-flex items-center gap-0.5 py-1">{/\.pdf$/i.test(p) ? 'PDF' : 'Receipt'} {k + 1} <ExternalLink size={10} /></a>)}
         <FilePick label="Attach receipt" icon={<Plus size={13} />} accept="image/*,application/pdf" max={4} itemId={i.id} prefix="receipt_" onErr={onErr} onAdded={paths => run({ addReceipts: paths })} />
       </div>
@@ -947,7 +991,7 @@ function PayAsk({ i, cost, run, onDone }: { i: Item; cost: number; run: (body: a
       const amt = '$' + cost.toFixed(2)
       setText('Hi ' + first + ',\n\nOur housekeeping team found your ' + i.item.toLowerCase() + ' in ' + i.unit + ' after your stay, and we have it safe. We can ship it to you — shipping is ' + amt + '. '
         + (j.airbnb ? 'We will send the ' + amt + ' as a payment request through Airbnb; once it is accepted, it goes out.' : 'We have added it to your booking — you can pay with the card on file or the payment link we send you; once it is paid, it goes out.')
-        + (i.ship_to ? '\n\nWe will send it to: ' + i.ship_to + ' — let us know if that should change.' : '\n\nPlease reply with the full address you would like it sent to.')
+        + (i.ship_to && i.ship_to !== '(address on file)' ? '\n\nWe will send it to: ' + i.ship_to + ' — let us know if that should change.' : '\n\nPlease reply with the full address you would like it sent to.')
         + '\n\n' + (j.signOff || 'Stay Hospitality'))
     }).catch(() => setMsg('Could not read the booking — check the connection.'))
   }, [i.reservation_id, i.unit, i.item, i.ship_to, i.guest_name, cost, onFolio])

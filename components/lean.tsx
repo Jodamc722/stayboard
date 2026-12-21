@@ -25,7 +25,7 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
 
-export type Tone = 'slate' | 'rose' | 'roseSolid' | 'amber' | 'emerald' | 'violet' | 'brand' | 'sky'
+export type Tone = 'slate' | 'rose' | 'roseSolid' | 'amber' | 'emerald' | 'violet' | 'brand' | 'sky' | 'outline' | 'roseLine'
 const TONE: Record<Tone, string> = {
   slate: 'bg-slate-100 text-slate-600',
   rose: 'bg-rose-100 text-rose-700',
@@ -35,6 +35,9 @@ const TONE: Record<Tone, string> = {
   violet: 'bg-violet-100 text-violet-700',
   brand: 'bg-brand-50 text-brand-700',
   sky: 'bg-sky-100 text-sky-700',
+  // Stay calm tones (Mia 12-17): a slate outline for a plain next step, a red outline only when a guest is waiting.
+  outline: 'bg-white text-slate-600 ring-1 ring-inset ring-slate-300',
+  roseLine: 'bg-white text-rose-700 ring-1 ring-inset ring-rose-300',
 }
 
 /** A small flag on a row. Two or three words at most. */
@@ -191,7 +194,29 @@ export function LeanRow({ lead, name, meta, tags, actions, children, tint, open:
 }
 
 /** Section label above a LeanList. */
-export function LeanSection({ title, n, tone, right, children }: { title: ReactNode; n?: number; tone?: 'rose'; right?: ReactNode; children: ReactNode }) {
+// FOLD (Jon, 2026-12-19: "all the other noise should basically disappear unless you click a tab"). A
+// section given `fold` draws as one tappable bar (chevron, title, count) and shows its list only once
+// opened. 'closed' starts shut, 'open' starts open; leave it off for a plain, always-open section.
+// On a phone the bar carries no side note (it would squeeze the title); the note shows once opened.
+export function LeanSection({ title, n, tone, right, fold, children }: { title: ReactNode; n?: number; tone?: 'rose'; right?: ReactNode; fold?: 'closed' | 'open'; children: ReactNode }) {
+  const [open, setOpen] = useState(fold !== 'closed')
+  if (fold) return (
+    <section className="mb-2">
+      <h2 className={`flex items-center gap-2 rounded-xl border border-line bg-white pr-3 text-[11px] font-bold uppercase tracking-wider ${tone === 'rose' ? 'text-rose-700' : 'text-muted'}`}>
+        <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-2 py-3 pl-3 text-left uppercase tracking-wider hover:text-ink">
+          <ChevronDown size={14} className={`shrink-0 transition-transform ${open ? '' : '-rotate-90'}`} />
+          <span className="truncate">{title}</span>
+          {n != null ? <span className="tabular-nums">{n}</span> : null}
+        </button>
+        {right ? <span className="ml-auto hidden min-w-0 truncate normal-case tracking-normal font-medium sm:block">{right}</span> : null}
+      </h2>
+      {open ? <div className="mt-1.5 mb-3">
+        {right ? <div className="mb-1.5 px-1 sm:hidden">{right}</div> : null}
+        {children}
+      </div> : null}
+    </section>
+  )
   return (
     <section className="mb-4">
       <h2 className={`text-[11px] font-bold uppercase tracking-wider mb-1.5 px-1 flex items-center gap-2 ${tone === 'rose' ? 'text-rose-700' : 'text-muted'}`}>

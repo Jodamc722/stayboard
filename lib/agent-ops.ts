@@ -11,13 +11,15 @@
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
 //   onboard_record_create → one owner-onboarding record for units already in Guesty (dry: checks only); invite to DRAFTS only
 //   bz_task_close → finish stale duplicate Breezeway tasks (still open, later task done), comment first; never delete
+//   guesty_rooms_set → Guesty Spaces API: beds per bedroom (edit/add/remove BEDROOM spaces) + accommodates/bedrooms count, then the mirror row (dry: the plan)
+//   bz_task_comment → one plain-text comment on one Breezeway task (links only to Google Docs / Drive)
 //   bz_task_delete → delete them instead, same guard, only on Jon's per-row yes (Jon 12-15); what was deleted is logged
 //   guesty_block_nights → Guesty calendar PUT status unavailable over from..to (block only; refused if any night is booked)
 //   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, calendarBlocked (default BLOCKED via /availability-settings), onboarding-tagged only;
 //                        or active:false alone (archive a new, unlisted, channel-less, never-booked, unlinked listing) (dry: reads it, writes nothing)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
-//   guesty_listing_photos_reorder → Guesty PUT /listings/{id} { pictures } = the live picture objects, reordered (order only: never deletes, uploads or edits one); read back after (dry: first 10 before/after)
+//   guesty_listing_photos_reorder → Guesty PUT /listings/{id} { pictures } = the live picture objects, reordered and/or re-captioned by picture id (never deletes, uploads or swaps one); read back after (dry: first 10 before/after)
 //   training_seed → seedStarter: load the role course (new role modules as drafts); dry lists the modules it would add
 //   guesty_price_adjust → Guesty POST /price-adjustments/manual-total-amount: move existing lines of one booking by set amounts (dry: before/after lines)
 //   guesty_reservation_create → Guesty POST /reservations: one confirmed booking on an existing guest, every night free on the live calendar (dry: checks + body, creates nothing)
@@ -26,7 +28,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, GL_BLOCKED_BODY, glRulesPrint, glPriceRefusal, glPriceBody, glPricesPrint, glPriceExtras, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, GL_BLOCKED_BODY, glRulesPrint, glPriceRefusal, glPriceBody, glPricesPrint, glPriceExtras, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, prCaptionPlan, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint, spDetailsRefusal } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -37,9 +39,12 @@ import { markGuestySkeleton } from '@/lib/owner-onboard'
 type Outcome = { status: 'done' | 'failed' | 'unknown' | 'refused'; result: Record<string, any> }
 
 /** Content + private-term checks for any text the bot posts or edits under a standing yes (Vic 12-14). */
-async function spContentRefusal(text: string): Promise<Outcome | null> {
-  // 1. CONTENT: the shared scrubber (phones, emails, money, addresses) and the code mask must leave it unchanged.
-  if (!replyTextOk(text, noCodes(cleanText(text) || ''))) return { status: 'refused', result: { error: 'the text contains something the redactors mask (a code, phone, email, address or amount); rewrite it and queue again' } }
+async function spContentRefusal(text: string, viaStanding: boolean): Promise<Outcome | null> {
+  // 1. CODES: the stored-text scrubber and the code mask must leave it unchanged (they mask door codes only).
+  if (!replyTextOk(text, noCodes(cleanText(text) || ''))) return { status: 'refused', result: { error: 'the text contains something the code mask hides (a door code or code-like number); rewrite it and queue again' } }
+  // 1b. CONTACT DETAILS AND AMOUNTS (Tess 12-21): phones and emails always; dollar amounts under the standing yes.
+  const det = spDetailsRefusal(text, viaStanding)
+  if (det) return { status: 'refused', result: { error: det } }
   // 2. PRIVATE NAMES AND TERMS (settings only; refused while the terms are not set).
   const hide = await getSetting<any>('brief_hide_people', null).then(v => (Array.isArray(v?.names) ? v.names : [])).catch(() => null)
   const extra = await getSetting<any>('training_private_terms', null).then(v => (Array.isArray(v?.terms) ? v.terms : [])).catch(() => null)
@@ -319,7 +324,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
   if (a.op === 'slack_update' || a.op === 'slack_delete') {
     // ONE CURRENT VERSION (Jon 12-14). Only a message the Eve bot itself posted; never a person's, never Jon's account.
     const { slackGet, slackApi, readMessage, updateMessage, deleteMessage } = await import('@/lib/slack')
-    if (a.op === 'slack_update') { const bad = await spContentRefusal(a.text); if (bad) return bad }
+    if (a.op === 'slack_update') { const bad = await spContentRefusal(a.text, viaStanding); if (bad) return bad }
     const info = await slackGet('conversations.info', { channel: a.channel })
     if (!info?.ok) return { status: 'failed', result: { error: String(info?.error || 'conversations.info failed') } }
     const ch = info.channel || {}
@@ -346,7 +351,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
   if (a.op === 'slack_post') {
     // From the Eve bot, never Jon's account (quiet plan, Jon 12-14). A standing yes means no person sees the row first,
     // so every check runs here (Vic 12-14): content, private terms, where, volume, quiet hours.
-    const bad = await spContentRefusal(a.text)
+    const bad = await spContentRefusal(a.text, viaStanding)
     if (bad) return bad
     // 2b. DONE-CHECK (Jon 12-15: "audit every message slack before it goes out, to make sure the work was not completed").
     // Every post names the work it asks about (refs, [] for none); each is read live now, done items come out, and
@@ -494,6 +499,23 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     await logAdmin({ email: String(row.approved_by || ''), area: 'owner-onboarding', action: 'agent-op-create', target: r.code, detail: { units: units.length, stepsDone: a.stepsDone, draftId, via: by } }).catch(() => {})
     return { status: 'done', result: { code: r.code, units, draftId, ...(draftId ? { draftNote: r.auth?.pass ? 'the draft carries a one-time link that stops working 7 days from now' : 'the draft carries the owner\'s setup link: it works until they set a password; the draft sits in Gmail drafts until a person sends it' } : {}), ...(draftError ? { draftError } : {}) } }
   }
+  if (a.op === 'bz_task_comment') {
+    // One plain-text comment on one Breezeway task (rules: bzCommentRefusal). The task is read live first; the comment
+    // goes once (skipped when the same text is already on the task), and the admin log keeps task id and length only.
+    const { retrieveBreezewayTask, createBreezewayComment, listBreezewayComments, breezewayPersonName } = await import('@/lib/breezeway')
+    // Breezeway answers 422 without an author (12-18). The author is the exact person id on the row, checked live.
+    const postingAs = await breezewayPersonName(a.authorId).catch(() => null)
+    if (!postingAs) return { status: 'refused', result: { error: 'no Breezeway person with authorId ' + a.authorId } }
+    const t = await retrieveBreezewayTask(a.taskId)
+    if (!t.ok) return { status: 'failed', result: { error: 'Breezeway task not found or not readable (HTTP ' + t.status + ')' } }
+    const text = a.body
+    if (row.dry) return { status: 'done', result: { dry: true, taskId: a.taskId, chars: text.length, postingAs } }
+    const prior = await listBreezewayComments(a.taskId).catch(() => ({ ok: false, comments: [] as { body: string }[] }))
+    if (prior.comments.some(c => String(c.body || '').trim() === text)) return { status: 'done', result: { taskId: a.taskId, already: true } }
+    const r = await createBreezewayComment(a.taskId, text, a.authorId)
+    await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: 'agent-op-comment', target: String(a.taskId), detail: { via: by, chars: text.length, ok: r.ok, author: a.authorId } }).catch(() => {})
+    return r.ok && r.status >= 200 && r.status < 300 ? { status: 'done', result: { taskId: a.taskId, commented: true, postingAs } } : { status: 'failed', result: { error: ('HTTP ' + r.status).slice(0, 40), postingAs } }
+  }
   if (a.op === 'bz_task_close') {
     // Close stale duplicates (Jon via Gus 12-14): finished, never deleted. Each one is re-read live first and skipped
     // unless it is still open and its later task is done. The comment goes on before the close so the crew sees why.
@@ -565,6 +587,43 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: row.dry ? 'agent-op-delete-dry' : 'agent-op-delete', target: String(a.tasks.length), detail: { via: by, deleted, skipped: skipped.map(x => [x.taskId, x.why]), failed } }).catch(() => {})
     const res = { ...(row.dry ? { dry: true, wouldDelete: deleted.length } : { deleted: deleted.length }), skipped: skipped.length, failed: failed.length, deletedList: deleted, skippedList: skipped, failedList: failed, ...(notReached.length ? { notReached, note: 'out of time; queue these again' } : {}) }
     return { status: failed.length && !deleted.length ? 'failed' : 'done', result: res }
+  }
+  if (a.op === 'guesty_rooms_set') {
+    // Beds per bedroom (Jon 2026-12-18, Amrit 1101). Read live, plan, write, read back, then refresh the Lighthouse row.
+    const { guestyGet, guestyWrite, mapListing } = await import('@/lib/guesty')
+    const { grPlan, grMatches, grBathPlan } = await import('@/lib/agent-ops-rules')
+    const l: any = await guestyGet('/listings/' + a.listingId)
+    if (!l?._id) return { status: 'failed', result: { error: 'no such Guesty listing' } }
+    if (l.active === false) return { status: 'refused', result: { error: 'listing is archived', nickname: l.nickname } }
+    const spacesOf = (r: any): any[] => (Array.isArray(r?.spaces) ? r.spaces : Array.isArray(r?.data?.spaces) ? r.data.spaces : Array.isArray(r) ? r : [])
+    const before = spacesOf(await guestyGet('/properties/spaces/unit-type/' + a.listingId))
+    const steps = [...grPlan(before, a.bedrooms), ...grBathPlan(before, a.baths)]
+    const listPatch: Record<string, number> = {}
+    if (a.accommodates != null && l.accommodates !== a.accommodates) listPatch.accommodates = a.accommodates
+    if (l.bedrooms !== a.bedrooms.length) listPatch.bedrooms = a.bedrooms.length
+    const print = (sp: any[]) => sp.filter(x => x?.type === 'BEDROOM').sort((x, y) => (x.roomNumber ?? 999) - (y.roomNumber ?? 999)).map(x => Object.entries(x.beds || {}).filter(([, n]) => Number(n) > 0).map(([t, n]) => n + ' ' + t).join(' + ') || '(empty)')
+    // A bedroom that has beds is removed only when the row says allowRemove:true (Vic, PR 498): a short list must not
+    // quietly delete a real bedroom on the channels.
+    const blocked = steps.filter(x => x.kind === 'remove' && x.hasBeds)
+    if (blocked.length && !a.allowRemove) return { status: 'refused', result: { error: `would remove ${blocked.length} bedroom(s) that have beds; list every bedroom, or set allowRemove:true`, nickname: l.nickname, bedroomsNow: print(before), steps } }
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, bedroomsNow: print(before), steps, listPatch } }
+    if (!steps.length && !Object.keys(listPatch).length) return { status: 'done', result: { unchanged: true, nickname: l.nickname, bedrooms: print(before) } }
+    const errors: string[] = []
+    for (const st of steps) {
+      try {
+        if (st.kind === 'edit') await guestyWrite('/properties/spaces/space/' + st.spaceId + '/edit', { beds: st.beds }, 'POST')
+        else if (st.kind === 'addBath') await guestyWrite('/properties/spaces/unit-type/' + a.listingId + '/add', { type: st.type, name: st.name }, 'POST')
+        else if (st.kind === 'add') await guestyWrite('/properties/spaces/unit-type/' + a.listingId + '/add', { type: 'BEDROOM', name: st.name, beds: st.beds }, 'POST')
+        else await guestyWrite('/properties/spaces/space/' + st.spaceId + '/remove', undefined, 'POST')
+      } catch (e: any) { errors.push(st.kind + ': ' + String(e?.message || e).slice(0, 120)) }
+    }
+    if (Object.keys(listPatch).length) { try { await guestyWrite('/listings/' + a.listingId, listPatch, 'PUT') } catch (e: any) { errors.push('listing: ' + String(e?.message || e).slice(0, 120)) } }
+    const after = spacesOf(await guestyGet('/properties/spaces/unit-type/' + a.listingId).catch(() => null))
+    const now: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
+    if (now?._id) await db.from('guesty_listings').upsert([mapListing(now)], { onConflict: 'id' })
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-rooms-set', target: a.listingId, detail: { steps: steps.length, listPatch, via: by } }).catch(() => {})
+    const ok = grMatches(after, a.bedrooms) && !grBathPlan(after, a.baths).length && (a.accommodates == null || now?.accommodates === a.accommodates) && !errors.length
+    return { status: ok ? 'done' : 'unknown', result: { nickname: l.nickname, before: print(before), after: print(after), accommodates: now?.accommodates ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null, synced: !!now?._id, ...(errors.length ? { errors } : {}) } }
   }
   if (a.op === 'guesty_listing_set') {
     const { guestyGet, guestyWrite, mapListing } = await import('@/lib/guesty')
@@ -712,14 +771,18 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     if (!live) return { status: 'failed', result: { error: 'no such Guesty listing' } }
     const plan = prPlan(a.moves, live.pics)
     if (!plan.ok) return { status: 'refused', result: { error: plan.error, nickname: live.nickname } }
-    if (!plan.changed) return { status: 'done', result: { unchanged: true, nickname: live.nickname, first: plan.before } }
+    const caps = prCaptionPlan(a.captions, live.pics)
+    if (!caps.ok) return { status: 'refused', result: { error: caps.error, nickname: live.nickname } }
+    if (!plan.changed && !caps.changes.length) return { status: 'done', result: { unchanged: true, nickname: live.nickname, first: plan.before } }
+    const newCap = new Map(caps.changes.map(c => [c.id, c.after]))
     // The same write Lighthouse's photo-order route has used since August: PUT the listing's own picture objects,
     // exactly as Guesty just returned them, in the new order. prPlan made `order` a permutation of these ids, so the
     // body holds every photo once and nothing else. (Guesty's photo-order endpoint uses other ids: 12-13 dry runs.)
     const byId = new Map(live.raw.map((p: any) => [String(p._id || p.id || ''), p]))
-    const pictures = plan.order.map(id => byId.get(id))
+    // Captions: the same picture object, only its caption replaced (every other key as Guesty returned it).
+    const pictures = plan.order.map(id => { const p = byId.get(id); return p && newCap.has(id) ? { ...p, caption: newCap.get(id) } : p })
     if (pictures.length !== live.raw.length || pictures.some(p => !p)) return { status: 'refused', result: { error: 'could not rebuild the photo list from Guesty; not reordered', nickname: live.nickname } }
-    if (row.dry) return { status: 'done', result: { dry: true, nickname: live.nickname, count: live.pics.length, before: plan.before, after: plan.after } }
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: live.nickname, count: live.pics.length, before: plan.before, after: plan.after, ...(caps.changes.length ? { captions: caps.changes } : {}) } }
     // A photo added or removed in Guesty since the read would be lost by the PUT: read the ids again right before it (Vic).
     const again = await read()
     if (!again || again.pics.map(p => p.id).join() !== live.pics.map(p => p.id).join()) return { status: 'refused', result: { error: 'the photos changed in Guesty while this row ran; queue it again', nickname: live.nickname } }
@@ -728,9 +791,10 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { error: String(e?.message || e).slice(0, 200), via: by } }).catch(() => {})
       return { status: 'unknown', result: { nickname: live.nickname, error: String(e?.message || e).slice(0, 240) } }
     }
-    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { moves: a.moves.length, via: by } }).catch(() => {})
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { moves: a.moves.length, captions: caps.changes.length, via: by } }).catch(() => {})
     const now = await read()
-    const off = now ? prMismatch(plan.order, now.pics.map(p => p.id)) : 'could not read the listing back'
+    const capOff = now ? caps.changes.filter(c => now.pics.find(p => p.id === c.id)?.caption !== c.after).map(c => '#' + c.n) : []
+    const off = now ? (prMismatch(plan.order, now.pics.map(p => p.id)) || (capOff.length ? 'caption not taken on ' + capOff.join(', ') : null)) : 'could not read the listing back'
     if (now && !off) {
       try {
         const { data: m } = await db.from('guesty_listings').select('raw,pictures').eq('id', a.listingId).maybeSingle()
@@ -741,7 +805,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
         await db.from('guesty_listings').update(upd).eq('id', a.listingId)
       } catch { /* the mirror is best-effort; the next sync fixes it */ }
     }
-    return { status: off ? 'unknown' : 'done', result: { nickname: live.nickname, before: plan.before, after: plan.after, ...(off ? { notTaken: off } : { readBack: 'matches' }) } }
+    return { status: off ? 'unknown' : 'done', result: { nickname: live.nickname, before: plan.before, after: plan.after, ...(caps.changes.length ? { captions: caps.changes } : {}), ...(off ? { notTaken: off } : { readBack: 'matches' }) } }
   }
   if (a.op === 'guesty_listing_create') {
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })

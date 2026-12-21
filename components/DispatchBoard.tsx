@@ -7,16 +7,20 @@
 // Behind app_settings market_dash_v2 { on } (off), or ?v2=1 for a preview. Mockup: artboard 3A.
 import { useEffect, useMemo, useState } from 'react'
 import { Check, GripVertical, Undo2, X } from 'lucide-react'
+import { TaskSheet } from '@/components/TaskSheet'
 import { ccT, esTask, typeTagOf } from '@/lib/command-center-rules'
 import { kpiTiles, kpiByCleaner, timelineBlocks, TL_START, TL_END, boardOf, planMove, applyMove, quietTag, isGenericName, estMinOf, dispT, fmtH, plural, SHIFT_MIN, type DispatchTask, type DispatchColumn, type RosterPerson } from '@/lib/dispatch-rules'
 
 const NAVY = '#0A175F'
-type Toast = { text: string; undo?: { taskId: string; assigneeIds: number[] }; error?: boolean }
+const sentence = (s: string) => { const l = String(s || '').toLowerCase(); return l.charAt(0).toUpperCase() + l.slice(1) }
+type Toast = { text: string; undo?: { taskId: string; assigneeIds: number[] }; error?: boolean; confirm?: () => void }
 
 export function DispatchBoard(p: {
   tasks: DispatchTask[]; onShift: Record<string, { label: string; market: string }>; roster: RosterPerson[]
   market: string; kind: string; lang: 'en' | 'es'; date: string; arrivals: number | null; vipUnits: string[]; shiftMin?: number
   onChanged: () => void; reportHref: (x: DispatchTask) => string; kpiView?: boolean
+  /** One-page desk (piece 3): hand-offs go through /api/one-page/move, so the task guard checks the day first. */
+  guarded?: boolean
 }) {
   const t0 = ccT(p.lang), td = dispT(p.lang)
   const t = (s: string) => { const a = td(s); return a !== s ? a : t0(s) }
@@ -27,8 +31,9 @@ export function DispatchBoard(p: {
   const [dragOver, setDragOver] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
+  const [sheet, setSheet] = useState<DispatchTask | null>(null)
   const [confirm, setConfirm] = useState<{ id: string; from: number | null } | null>(null)
-  useEffect(() => { if (!toast || toast.error) return; const h = setTimeout(() => setToast(null), 8000); return () => clearTimeout(h) }, [toast])
+  useEffect(() => { if (!toast || toast.error || toast.confirm) return; const h = setTimeout(() => setToast(null), 8000); return () => clearTimeout(h) }, [toast])
 
   const shiftMin = p.shiftMin || SHIFT_MIN
   const [view, setView] = useState<'board' | 'kpi' | 'timeline'>('board')
@@ -48,7 +53,7 @@ export function DispatchBoard(p: {
     return j
   }
 
-  const move = async (taskId: string, to: number | null, from: number | null) => {
+  const move = async (taskId: string, to: number | null, from: number | null, confirmed = false) => {
     setPicked(null); setConfirm(null)
     const x = tasks.find(y => y.id === taskId)
     if (!x) return
@@ -59,9 +64,15 @@ export function DispatchBoard(p: {
     setTasks(applyMove(tasks, taskId, ids, p.roster))
     setBusy(taskId)
     try {
-      await post(m.url, m.body)
+      if (p.guarded && m.kind === 'reassign') {
+        // The task guard (lib/task-guard) on the task's own day: a task that doesn't fit its day asks before it changes hands.
+        const r = await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId, assigneeIds: m.body.assigneeIds, confirm: confirmed }) })
+        const j = await r.json().catch(() => null)
+        if (r.status === 409 && j?.needsConfirm) { setTasks(before); setToast({ text: `${x.unit}: ${j.reason}`, confirm: () => move(taskId, to, from, true) }); return }
+        if (!r.ok || !j?.ok) throw new Error(String(j?.reason || j?.error || 'Breezeway did not answer'))
+      } else await post(m.url, m.body)
       const who = to == null ? t('To assign') : rosterName(to)
-      setToast({ text: `${x.unit} → ${who} · ${t('sent to Breezeway')}`, undo: m.undo })
+      setToast({ text: `${x.unit} → ${who} · ${t('staged, Push to send')}`, undo: m.undo })
       p.onChanged()
     } catch (e: any) {
       setTasks(before)
@@ -96,9 +107,9 @@ export function DispatchBoard(p: {
       <div
         draggable={!x.done && busy !== x.id}
         onDragStart={e => { e.dataTransfer.setData('application/json', JSON.stringify({ id: x.id, from, fromName: col?.person || '' })); e.dataTransfer.effectAllowed = 'move' }}
-        onClick={() => !x.done && setPicked(isPicked ? null : { id: x.id, from })}
-        role="button" tabIndex={x.done ? -1 : 0} aria-pressed={isPicked}
-        onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && !x.done) { e.preventDefault(); setPicked(isPicked ? null : { id: x.id, from }) } }}
+        onClick={() => setSheet(x)}
+        role="button" tabIndex={0} aria-pressed={isPicked}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSheet(x) } }}
         title={[x.name, x.offShift.length ? 'Not on shift: ' + x.offShift.join(', ') : ''].filter(Boolean).join('\n')}
         className={'group relative rounded-xl border bg-white px-2.5 py-2 text-left transition ' +
           (x.done ? 'opacity-50 border-line' : needsNow ? 'border-line shadow-[inset_3px_0_0_#B42318] cursor-grab' : 'border-line cursor-grab hover:shadow-sm') +
@@ -107,17 +118,17 @@ export function DispatchBoard(p: {
           {!x.done && <GripVertical size={13} className="mt-0.5 shrink-0 text-slate-300 group-hover:text-slate-500" aria-hidden />}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              {x.done && <Check size={13} className="text-[#1F6B45]" aria-label={t('Done')} />}
-              <b className="text-[13px] leading-snug text-[#0A175F] break-words">{x.unit}</b>
+              {x.done && <Check size={13} className="text-[#5E6470]" aria-label={t('Done')} />}
+              <b className="min-w-0 truncate text-[13px] leading-snug text-[#0A175F]" title={x.unit}>{x.unit}</b>
             </div>
             {x.kind !== 'departures' && !isGenericName(x.name) && <div className="truncate text-[11px] text-[#5E6470]">{es ? esTask(x.name) : x.name}</div>}
             <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] font-bold">
-              {tag && <span className={'rounded px-1.5 py-px text-[9.5px] font-bold uppercase tracking-wide ' + tag.cls}>{es ? tag.es : tag.label}</span>}
+              {tag && <span className={'text-[11px] font-semibold ' + tag.cls}>{sentence(es ? tag.es : tag.label)}</span>}
               {estMinOf(x) ? <span className="font-semibold text-[#5E6470]">{t('est.')} {fmtH(estMinOf(x))}</span> : null}
-              {x.sameDay && !x.done ? <span className={'rounded px-1 ' + (needsNow ? 'bg-[#B42318] text-white' : 'bg-[#0A175F]/10 text-[#0A175F]')}>{t('Same-day')}</span> : null}
+              {x.sameDay && !x.done ? <span className={needsNow ? 'rounded border border-[#B42318] px-1 text-[#B42318]' : 'text-[#5E6470]'}>{t('Same-day')}</span> : null}
               {vip.has(x.unit.toLowerCase()) ? <span className="rounded bg-[#0A175F] px-1 text-white">{t('VIP')}</span> : null}
-              {x.started && !x.done ? <span className="rounded bg-[#1F6B45]/10 px-1 text-[#1F6B45]">{t('In progress')}</span> : null}
-              {x.reportUrl || x.kind !== 'departures' ? <a href={p.reportHref(x)} target={x.reportUrl ? '_blank' : undefined} rel="noreferrer" onClick={e => e.stopPropagation()} className="ml-auto font-semibold text-slate-400 hover:text-ink">↗</a> : null}
+              {x.started && !x.done ? <span className="rounded px-1 text-white" style={{ background: NAVY }}>{t('In progress')}</span> : null}
+              {!p.guarded && (x.reportUrl || x.kind !== 'departures') ? <a href={p.reportHref(x)} target={x.reportUrl ? '_blank' : undefined} rel="noreferrer" onClick={e => e.stopPropagation()} className="ml-auto font-semibold text-slate-400 hover:text-ink">↗</a> : null}
             </div>
           </div>
         </div>
@@ -125,11 +136,11 @@ export function DispatchBoard(p: {
   }
 
   const STATE: Record<string, { en: string; es: string; cls: string; bar: string }> = {
-    done: { en: '✓ Done', es: '✓ Hecha', cls: 'text-[#1F6B45]', bar: 'bg-[#1F6B45]' }, over: { en: '▲ Over', es: '▲ Pasada', cls: 'text-[#5E6470]', bar: 'bg-slate-500' },
+    done: { en: '✓ Done', es: '✓ Hecha', cls: 'text-[#0A175F]', bar: 'bg-[#0A175F]' }, over: { en: '▲ Over', es: '▲ Pasada', cls: 'text-[#5E6470]', bar: 'bg-slate-500' },
     running: { en: 'Running', es: 'En curso', cls: 'text-[#0A175F]', bar: 'bg-[#0A175F]' }, risk: { en: 'At risk', es: 'En riesgo', cls: 'text-[#B42318] font-bold', bar: 'bg-[#B42318]' },
     notStarted: { en: 'Not started', es: 'Sin empezar', cls: 'text-slate-400', bar: 'bg-slate-200' },
   }
-  const PILL = { on: { en: 'On KPI', es: 'En KPI', cls: 'bg-[#1F6B45]/10 text-[#1F6B45]' }, over: { en: 'Over KPI', es: 'Sobre KPI', cls: 'bg-slate-100 text-[#5E6470]' }, risk: { en: 'About to miss', es: 'A punto de pasarse', cls: 'bg-[#B42318] text-white' } }
+  const PILL = { on: { en: 'On KPI', es: 'En KPI', cls: 'bg-[#0A175F]/10 text-[#0A175F]' }, over: { en: 'Over KPI', es: 'Sobre KPI', cls: 'bg-slate-100 text-[#5E6470]' }, risk: { en: 'About to miss', es: 'A punto de pasarse', cls: 'bg-[#B42318] text-white' } }
   const KpiView = () => !kpiPeople.length ? <div className="py-6 text-center text-[13px] text-slate-500">{t('No departure cleans assigned yet.')}</div> : (
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
       {kpiPeople.map(c => (
@@ -141,7 +152,7 @@ export function DispatchBoard(p: {
           <div className="mt-1 flex flex-wrap gap-x-3 text-[11.5px] text-[#5E6470]">
             <span>{t('KPI hours')} <b className="text-[#0A175F]">{fmtH(c.kpiMin)}</b></span>
             <span>{t('Actual so far')} <b className="text-[#0A175F]">{fmtH(c.actualMin)}</b></span>
-            {c.finishedDelta != null && <span>{t('vs KPI on finished')} <b className={c.finishedDelta > 0 ? 'text-[#5E6470]' : 'text-[#1F6B45]'}>{c.finishedDelta > 0 ? '▲ ' : '▼ '}{fmtH(Math.abs(c.finishedDelta))}</b></span>}
+            {c.finishedDelta != null && <span>{t('vs KPI on finished')} <b className={c.finishedDelta > 0 ? 'text-[#5E6470]' : 'text-[#0A175F]'}>{c.finishedDelta > 0 ? '▲ ' : '▼ '}{fmtH(Math.abs(c.finishedDelta))}</b></span>}
           </div>
           <div className="mt-2 flex flex-col gap-1.5">
             {c.rows.map(r => { const s = STATE[r.state], pct = r.kpiMin && r.actualMin != null ? Math.min(100, Math.round((r.actualMin / r.kpiMin) * 100)) : 0
@@ -186,7 +197,8 @@ export function DispatchBoard(p: {
   return (
     <div className="flex flex-col gap-3">
       {/* SIX TILES (Jon 12-17 1:00 PM, artboard 0). Only To assign goes red. */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+      {/* On the ops desk the tiles live on Today (round 2), so the Day board is just the lanes. */}
+      {!p.guarded && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
         {tiles.map(k => (
           <div key={k.key} className="rounded-xl border border-line bg-white px-3 py-2">
             <div className={'text-[19px] font-bold leading-tight ' + (k.red ? 'text-[#B42318]' : 'text-[#0A175F]')}>{k.value}</div>
@@ -195,24 +207,26 @@ export function DispatchBoard(p: {
             <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-slate-100">{k.pct != null && <div className="h-full rounded-full bg-[#0A175F]" style={{ width: Math.max(0, Math.min(100, k.pct)) + '%' }} />}</div>
             {k.note && <div className="mt-0.5 text-[10px] text-slate-400">{es ? k.note.es : k.note.en}</div>}
           </div>))}
-      </div>
+      </div>}
 
       {/* SCHEDULING: one card, three views */}
       <section className="rounded-2xl border border-line bg-white p-3 flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-[15px] font-bold text-[#0A175F]">{t('Scheduling')}</h2>
         <span className="ml-auto inline-flex overflow-hidden rounded-lg border border-line" role="tablist">
-          {(p.kpiView ? ['board', 'kpi', 'timeline'] as const : ['board', 'timeline'] as const).map(v => <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={'h-8 px-3 text-[12.5px] font-semibold ' + (view === v ? 'text-white' : 'text-[#5E6470] bg-white')} style={view === v ? { background: NAVY } : undefined}>{t(v === 'board' ? 'Ops board' : v === 'kpi' ? 'Departure cleans · KPI' : 'Timeline')}</button>)}
+          {(p.kpiView ? ['board', 'kpi', 'timeline'] as const : ['board', 'timeline'] as const).map(v => <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={'h-8 whitespace-nowrap px-2.5 text-[12px] sm:px-3 sm:text-[12.5px] font-semibold ' + (view === v ? 'text-white' : 'text-[#5E6470] bg-white')} style={view === v ? { background: NAVY } : undefined}>{t(v === 'board' ? 'Ops board' : v === 'kpi' ? 'Cleans · KPI' : 'Timeline')}</button>)}
         </span>
       </div>
       {view === 'kpi' && p.kpiView && <KpiView />}
       {view === 'timeline' && <TimelineView />}
       {view === 'board' && <>
-      <div className="flex gap-3 overflow-x-auto pb-2" style={{ scrollSnapType: 'x proximity' }}>
+      {/* EQUAL LANES (round 2, Jon 12-18 "the board looks a little out of whack"): one grid, every lane the same width,
+          filling the card; past ~5 people it scrolls sideways. On a phone each lane is most of the screen and snaps. */}
+      <div className="grid grid-flow-col gap-3 overflow-x-auto pb-2 [grid-auto-columns:74vw] sm:[grid-auto-columns:minmax(220px,1fr)]" style={{ scrollSnapType: 'x proximity' }}>
         {/* TO ASSIGN TRAY */}
         <section aria-label={t('To assign')}
           onDragOver={e => { e.preventDefault(); setDragOver('tray') }} onDragLeave={() => setDragOver(null)} onDrop={drop(null, 'tray')}
-          className={'w-[230px] shrink-0 rounded-2xl border p-2.5 flex flex-col gap-2 ' + (dragOver === 'tray' ? 'border-[#0A175F] bg-[#0A175F]/5' : 'border-line bg-[#FBF7F4]')}
+          className={'min-w-0 rounded-2xl border p-2.5 flex flex-col gap-2 ' + (dragOver === 'tray' ? 'border-[#0A175F] bg-[#0A175F]/5' : 'border-line bg-[#FBF7F4]')}
           style={{ scrollSnapAlign: 'start' }}>
           <div className="flex items-baseline justify-between">
             <h3 className="text-[13px] font-bold text-ink">{t('To assign')}</h3>
@@ -227,18 +241,17 @@ export function DispatchBoard(p: {
         {/* ONE COLUMN PER PERSON */}
         {columns.map(c => {
           const tone = c.load.tone
-          const bar = tone === 'over' ? 'bg-slate-500' : tone === 'offHolds' ? 'bg-[#B42318]' : tone === 'full' ? 'bg-[#0A175F]' : 'bg-[#1F6B45]'
+          const bar = tone === 'over' ? 'bg-slate-500' : tone === 'offHolds' ? 'bg-[#B42318]' : 'bg-[#0A175F]'
           const doneTasks = c.tasks.filter(x => x.done), openTasks = c.tasks.filter(x => !x.done)
           const canDrop = c.rosterId != null
           return (
             <section key={c.key} aria-label={c.person}
               onDragOver={e => { if (canDrop) { e.preventDefault(); setDragOver(c.key) } }} onDragLeave={() => setDragOver(null)} onDrop={canDrop ? drop(c.rosterId, c.key) : undefined}
-              className={'w-[230px] shrink-0 rounded-2xl border bg-white p-2.5 flex flex-col gap-2 ' + (dragOver === c.key ? 'border-[#0A175F] ring-2 ring-[#0A175F]/20' : 'border-line')}
+              className={'min-w-0 rounded-2xl border bg-white p-2.5 flex flex-col gap-2 ' + (dragOver === c.key ? 'border-[#0A175F] ring-2 ring-[#0A175F]/20' : 'border-line')}
               style={{ scrollSnapAlign: 'start' }}>
               <header className="flex items-center gap-2">
                 <div className="relative grid h-8 w-8 shrink-0 place-items-center rounded-full text-[12px] font-bold text-white" style={{ background: NAVY }}>
                   {c.person.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase()}
-                  <span className={'absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ' + (c.onShift ? 'bg-[#1F6B45]' : 'bg-slate-300')} title={c.onShift ? c.shift || t('on shift') : ''} />
                 </div>
                 <div className="min-w-0">
                   <div className="truncate text-[13.5px] font-bold text-[#0A175F]">{c.person}</div>
@@ -246,18 +259,18 @@ export function DispatchBoard(p: {
                 </div>
               </header>
               <div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100"><div className={'h-full rounded-full ' + bar} style={{ width: Math.min(100, Math.round((c.openKpiMin / shiftMin) * 100)) + '%' }} /></div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#F3EADB]"><div className={'h-full rounded-full ' + bar} style={{ width: Math.min(100, Math.round((c.openKpiMin / shiftMin) * 100)) + '%' }} /></div>
                 <div className={'mt-0.5 text-[11px] font-semibold ' + (tone === 'offHolds' ? 'text-[#B42318]' : tone === 'over' ? 'text-slate-600' : 'text-slate-500')}>{es ? c.load.es : c.load.en}{c.openKpiMin ? ` · ${fmtH(c.openKpiMin)}` : ''}</div>
               </div>
               {canDrop && picked && !(picked.from === c.rosterId) ? <MoveHere to={c.rosterId} /> : null}
               {openTasks.map(x => <Card key={x.id + c.key} x={x} col={c} />)}
-              {doneTasks.length > 0 && <div className="rounded-lg bg-slate-50 px-2 py-1 text-[11px] font-semibold text-[#5E6470]" title={doneTasks.map(x => x.unit).join(', ')}><Check size={11} className="inline text-[#1F6B45]" /> {doneTasks.length} {t('done')}</div>}
+              {doneTasks.length > 0 && <div className="rounded-lg bg-slate-50 px-2 py-1 text-[11px] font-semibold text-[#5E6470]" title={doneTasks.map(x => x.unit).join(', ')}><Check size={11} className="inline text-[#5E6470]" /> {doneTasks.length} {t('done')}</div>}
               {!canDrop && <div className="text-[10.5px] text-slate-400">{es ? 'No está en la lista de Breezeway' : 'Not on the Breezeway roster'}</div>}
             </section>)
         })}
         {!columns.length && <div className="self-center px-4 text-[13px] text-slate-500">{t('Nobody on shift yet')}</div>}
       </div>
-      <div className="text-[11.5px] text-slate-500">{t('Tap a card, then "Move here" on a person.')}</div>
+      <div className="text-[11.5px] text-slate-500">{t('Drag a card onto a person to assign it, or tap it to edit.')}</div>
       </>}
       </section>
 
@@ -275,9 +288,13 @@ export function DispatchBoard(p: {
         </div>)}
 
       {/* TOAST */}
+      {sheet && <TaskSheet task={{ id: sheet.id, unit: sheet.unit, name: sheet.name, kind: sheet.kind, date: p.date, done: sheet.done, started: sheet.started, listingId: sheet.listingId, assigneeIds: sheet.assigneeIds || [], assignees: sheet.assignees, reportUrl: sheet.reportUrl }}
+        roster={p.roster} onShift={Object.keys(p.onShift)} today={p.date} onClose={() => setSheet(null)}
+        onSaved={(text, u) => { setSheet(null); setToast({ text, undo: u && !u.time && u.date === p.date ? { taskId: u.taskId, assigneeIds: u.assigneeIds } : undefined }); p.onChanged() }} />}
       {toast && (
         <div role="status" className={'fixed bottom-4 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-[13px] font-semibold text-white shadow-lg ' + (toast.error ? 'bg-[#B42318]' : '')} style={toast.error ? undefined : { background: NAVY }}>
           <span className="truncate">{toast.text}</span>
+          {toast.confirm && <button onClick={() => { const c = toast.confirm!; setToast(null); c() }} className="rounded-md bg-white px-2 py-1" style={{ color: NAVY }}>{es ? 'Mover igual' : 'Move anyway'}</button>}
           {toast.undo && <button onClick={() => undo(toast.undo!)} className="inline-flex items-center gap-1 rounded-md bg-white/15 px-2 py-1 hover:bg-white/25"><Undo2 size={13} />{t('Undo')}</button>}
           <button aria-label="Close" onClick={() => setToast(null)} className="opacity-70 hover:opacity-100"><X size={14} /></button>
         </div>)}

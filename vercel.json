@@ -1,9 +1,13 @@
 {
   "framework": "nextjs",
-  "buildCommand": "next build",
+  "buildCommand": "NODE_OPTIONS=--max-old-space-size=4096 next build",
   "devCommand": "next dev",
   "installCommand": "npm install",
   "crons": [
+    {
+      "path": "/api/cron/mailchimp-sync",
+      "schedule": "17 13 * * *"
+    },
     {
       "path": "/api/cron/faq-rebuild",
       "schedule": "13 8 * * *"
@@ -87,6 +91,10 @@
     {
       "path": "/api/cron/listing-watch",
       "schedule": "7 14 * * *"
+    },
+    {
+      "path": "/api/cron/desk-sync",
+      "schedule": "41 11,17,22 * * *"
     },
     {
       "path": "/api/cron/expedia-watch",
@@ -246,7 +254,7 @@
     },
     {
       "path": "/api/cron/mail-review",
-      "schedule": "8,18,28,38,48,58 * * * *"
+      "schedule": "8,38 * * * *"
     },
     {
       "path": "/api/cron/ops-board",
@@ -262,7 +270,7 @@
     },
     {
       "path": "/api/cron/cos-mail",
-      "schedule": "4,14,24,34,44,54 * * * *"
+      "schedule": "4,34 * * * *"
     },
     {
       "path": "/api/cron/lost-found",
@@ -295,6 +303,10 @@
     {
       "path": "/api/cron/owner-arrivals",
       "schedule": "15 12,13 * * *"
+    },
+    {
+      "path": "/api/cron/new-owner-digest",
+      "schedule": "5 21,22 * * *"
     },
     {
       "path": "/api/cron/owner-onboarding-reminders",

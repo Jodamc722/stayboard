@@ -6,11 +6,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireCron } from '@/lib/cron-auth'
 import { runOwnerArrivalCheck } from '@/lib/owner-arrival-check'
+import { withRouteReceipt } from '@/lib/automation-runs'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const gate = await requireCron(req)
   if (!gate.ok) return gate.res
   const sp = req.nextUrl.searchParams
@@ -23,3 +24,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 })
   }
 }
+// Run receipt (automation audit, 2026-12-18): this job wrote none. A preview is not a run.
+const receipted = withRouteReceipt<NextRequest>('owner-arrivals', run, { skipWhen: (req) => req.nextUrl.searchParams.get('preview') === '1', count: (b) => (typeof b.owners === 'number' ? b.owners : 0) })
+export async function GET(req: NextRequest) { return receipted(req) }

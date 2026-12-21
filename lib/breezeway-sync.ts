@@ -2,6 +2,7 @@ import { bzApi, mapBreezewayTask, breezewayConfigured } from '@/lib/breezeway'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { pageRows } from '@/lib/db-page'
 import { getSetting, setSetting } from '@/lib/app-settings'
+import { buildingHome } from '@/lib/segments'
 
 // Mirror refresh for breezeway_tasks_sync. Pulls each relevant property's Breezeway
 // tasks (including assignees) and upserts them, so the scheduler shows current
@@ -30,7 +31,7 @@ function addDays(iso: string, n: number): string {
 
 export async function syncBreezewayTasks(
   budgetMs = 250000
-): Promise<{ ok: boolean; upserted: number; properties: number; total: number; done: boolean; reason?: string; error?: string; failedCalls?: number; upsertErrors?: number; sweepFrom?: number; sweepSize?: number }> {
+): Promise<{ ok: boolean; upserted: number; properties: number; total: number; done: boolean; reason?: string; error?: string; failedCalls?: number; upsertErrors?: number; pruned?: number; sweepFrom?: number; sweepSize?: number }> {
   if (!breezewayConfigured()) return { ok: false, upserted: 0, properties: 0, total: 0, done: false, reason: 'not configured' }
   const db = supabaseAdmin()
 
@@ -82,6 +83,11 @@ export async function syncBreezewayTasks(
   }
   // Fallback: if we somehow found none, refresh everything.
   if (!ordered.length) ordered = active
+  // BUILDING HOMES (12-21): 17 West / Eden / Rustic common areas have no Guesty listing, so the window above never reached
+  // them and tasks deleted there stayed on the boards. Known building homes are pulled every run, scoped like the window.
+  const bRows = await db.from('breezeway_properties').select('home_id, reference_property_id, status, name').is('reference_property_id', null).eq('status', 'active').limit(200)
+  const buildingHomes = ((bRows.data || []) as any[]).filter(h => buildingHome(String(h.name || '')))
+  ordered = buildingHomes.concat(ordered)
 
   // COVERAGE SWEEP.
   // The window above only touches units with a checkout in the next three weeks, so a unit that has
@@ -126,6 +132,7 @@ export async function syncBreezewayTasks(
   // schema drift in mapBreezewayTask recorded a green receipt with nothing written.
   let failedCalls = 0
   let upsertErrors = 0
+  let pruned = 0
   let firstError = ''
   for (; i < ordered.length; i++) {
     if (Date.now() - started > budgetMs) break
@@ -145,6 +152,16 @@ export async function syncBreezewayTasks(
       continue
     }
     const arr = asArray(r.data)
+    const scopedPull = windowed.has(String(p.home_id))
+    // DELETED IN BREEZEWAY (team feedback 12-21: "we delete the task in BW but it still shows in Lighthouse"). Breezeway's
+    // task list leaves deleted tasks out, and this sync only ever upserted, so a task deleted in Breezeway kept its last
+    // status ('created') in the mirror forever. After a COMPLETE pull (under the 500 cap, no next page) any open mirror row
+    // of this home inside the pulled range that Breezeway no longer lists is checked one by one: a 404 or a 'deleted'
+    // status marks it deleted. Anything else (an error, a task that still exists) is left alone.
+    if (arr.length < 500 && !(r.data && r.data.next)) {
+      try { pruned += await pruneGone(db, p.home_id, new Set(arr.map((t: any) => String(t?.id ?? '')).filter(Boolean)), scopedPull ? [dISO(-60), dISO(60)] : null, started, budgetMs) }
+      catch (e: any) { if (!firstError) firstError = 'prune: ' + String(e?.message || e).slice(0, 160) }
+    }
     if (!arr.length) continue
     const now = new Date().toISOString()
     const rows = arr
@@ -182,7 +199,33 @@ export async function syncBreezewayTasks(
       (firstError ? ' — first: ' + firstError : '')
   return {
     ok, upserted, properties: i, total: ordered.length, done: i >= ordered.length,
-    failedCalls, upsertErrors, ...(ok ? {} : { reason, error: reason }),
+    failedCalls, upsertErrors, pruned, ...(ok ? {} : { reason, error: reason }),
     sweepFrom: cursor, sweepSize: SWEEP,
   }
+}
+
+/** Open statuses a deleted task could be stuck on in the mirror. */
+const OPEN = ['created', 'in_progress', 'pending', 'scheduled']
+/**
+ * Mirror rows of one home that Breezeway's complete list no longer has: confirm each with a single-task read and mark the
+ * deleted ones. At most 15 checks per home per run (a big gap heals over a few runs). Returns how many were marked.
+ */
+async function pruneGone(db: any, homeId: any, listed: Set<string>, range: [string, string] | null, started: number, budgetMs: number): Promise<number> {
+  let q = db.from('breezeway_tasks_sync').select('id').eq('home_id', homeId).in('status', OPEN)
+  if (range) q = q.gte('scheduled_date', range[0]).lte('scheduled_date', range[1])
+  const { data, error } = await q.limit(400)
+  if (error) throw new Error(error.message)
+  const gone = ((data || []) as any[]).map(x => String(x.id)).filter(id => !listed.has(id)).slice(0, 15)
+  let n = 0
+  for (const id of gone) {
+    if (Date.now() - started > budgetMs) break
+    const one = await bzApi('/task/' + encodeURIComponent(id)).catch(() => null)
+    if (!one) continue
+    const st = String(one.data?.type_task_status?.code || one.data?.status || '').toLowerCase()
+    if (one.status === 404 || (one.ok && st === 'deleted')) {
+      const { error: e2 } = await db.from('breezeway_tasks_sync').update({ status: 'deleted', synced_at: new Date().toISOString() }).eq('id', id).in('status', OPEN)
+      if (!e2) n++
+    }
+  }
+  return n
 }

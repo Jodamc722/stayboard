@@ -96,3 +96,49 @@ export function trackingSentAt(i: LfRuleItem): string | null {
   for (const h of Array.isArray(i.history) ? i.history : []) if (h && h.at && String(h.what || '') === 'tracking sent' && (!at || ms(h.at) > ms(at))) at = String(h.at)
   return at || null
 }
+
+// ── IN OUR HANDS (Jon, 2026-12-17: "the team needs to confirm they have it in possession before we have the
+// guest pay for it"). A person presses "We have it" on the item; the line is kept in the history (no column,
+// no migration) and read back here. The guest is only asked to pay, and only marked paid, once this is set.
+// An item already asked or paid before this rule shipped keeps going (payRequestedAt / shipping_paid).
+export type LfPossessionItem = LfRuleItem & { pay_requested_at?: string | null; shipping_paid?: boolean | null }
+
+/** When a person confirmed the item is in our hands (ISO), or null. A later "not in hand" line clears it. */
+export function inHandAt(i: LfRuleItem): { at: string; who: string; where: string } | null {
+  let hit: { at: string; who: string; where: string } | null = null
+  for (const h of Array.isArray(i.history) ? i.history : []) {
+    if (!h || !h.at) continue
+    const what = String(h.what || '')
+    if (what === 'in hand' && String(h.who || '') !== 'Lighthouse') { if (!hit || ms(h.at) >= ms(hit.at)) hit = { at: String(h.at), who: String(h.who || ''), where: String(h.note || '') } }
+    else if (what === 'not in hand' && hit && ms(h.at) >= ms(hit.at)) hit = null
+  }
+  return hit
+}
+
+/** Why the guest cannot be asked to pay yet, or null when they can. */
+export function payBlockedReason(i: LfPossessionItem): string | null {
+  if (i.shipping_paid || i.pay_requested_at) return null              // asked before the rule: carries on
+  if (!inHandAt(i)) return 'Confirm we have it first — press “We have it” once the item is in the office.'
+  return null
+}
+
+/** The step the item is on, for the chips on the page: found → in hand → contacted → paid → shipped → returned. */
+export const LF_STEPS = ['found', 'in_hand', 'contacted', 'paid', 'shipped', 'returned'] as const
+export type LfStep = typeof LF_STEPS[number]
+export function stepOf(i: LfPossessionItem & { status?: string | null; sent_at?: string | null }): LfStep {
+  const s = String(i.status || '')
+  if (s === 'returned') return 'returned'
+  if (s === 'shipping' || i.sent_at) return 'shipped'
+  if (i.shipping_paid) return 'paid'
+  if (i.contacted_at || s === 'contacted' || s === 'claimed' || i.pay_requested_at) return 'contacted'
+  if (inHandAt(i)) return 'in_hand'
+  return 'found'
+}
+
+/** Morning brief (Jon 12-17: "a line in the brief"): paid items not shipped yet are due on the coming Tuesday,
+ *  so they show on Monday and Tuesday. `today` is YYYY-MM-DD Eastern. */
+export function briefDeliveries<T extends LfPossessionItem & { status?: string | null; sent_at?: string | null }>(items: T[], today: string): T[] {
+  const dow = new Date(today + 'T12:00:00Z').getUTCDay()
+  if (dow !== 1 && dow !== 2) return []
+  return items.filter(i => !!i.shipping_paid && !i.sent_at && !['shipping', 'returned', 'donated', 'discarded', 'not_lost_found'].includes(String(i.status || '')))
+}

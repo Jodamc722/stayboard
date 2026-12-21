@@ -11,9 +11,10 @@ import { getAccess, isSuperadmin , requireLevel} from '@/lib/access'
 import { isVrLogin, hotelOnlyRes } from '@/lib/vr-gate'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getSetting } from '@/lib/app-settings'
-import { RESERVATION_EMAILS_KEY, mergeProperties } from '@/lib/reservation-emails'
-import { buildDraft, dupeKeyFor, urgencyOf, type Notice } from '@/lib/reservation-draft'
+import { RESERVATION_EMAILS_KEY, mergeProperties, renderBody, isPortal } from '@/lib/reservation-emails'
+import { buildDraft, dupeKeyFor, tokensForNotice, urgencyOf, type Notice } from '@/lib/reservation-draft'
 import { pageRows } from '@/lib/db-page'
+import { guestTotal, portalFields, portalNames, portalTask } from '@/lib/portal-rules'
 import { checksForNotices } from '@/lib/notice-checks'
 
 export const dynamic = 'force-dynamic'
@@ -125,7 +126,15 @@ export async function GET(req: NextRequest) {
       const p = byId[r.property_id]
       // A notice whose building was renamed or removed from the config must still be visible and
       // still say which building it was for — it just cannot be drafted until the config is fixed.
-      const draft = p ? buildDraft(p, r as Notice) : null
+      const viaPortal = isPortal(p)
+      const draft = p && !viaPortal ? buildDraft(p, r as Notice) : null
+      // A PORTAL BUILDING GETS A STEP, NOT A LETTER (Jon, 2026-12-21): the link, the details to copy
+      // in, and what the row is asking for (register, update, or take a guest back out).
+      const portal = p && viaPortal ? {
+        url: p.portalUrl, task: portalTask(r), note: r.portal_change ? str(r.portal_change.note) : '',
+        fields: portalFields(r, renderBody(p, tokensForNotice(p, r as Notice))),
+        names: portalNames(r), guests: guestTotal(r),
+      } : null
       return {
         ...r,
         propertyName: p ? p.name : r.property_id,
@@ -136,8 +145,9 @@ export async function GET(req: NextRequest) {
         // Only auto-build where the building actually wants a form AND auto-build is left on.
         autoBuild: !!(p && p.attachPdf && p.autoBuildForm),
         propertyOrder: p ? properties.findIndex(x => x.id === p.id) : 999,
-        hasRecipient: !!(p && p.to.trim()),
-        draft,
+        // Nobody to write to is only a gap where somebody is written to.
+        hasRecipient: !!(p && (viaPortal || p.to.trim())),
+        draft, portal,
       }
     })
 
@@ -248,6 +258,20 @@ export async function PATCH(req: NextRequest) {
   // the desk, and it records WHO said so.
   if (b.markSent === true) { patch.sent_at = new Date().toISOString(); patch.sent_by = access.email || null }
   else if (b.markSent === false) { patch.sent_at = null; patch.sent_by = null }
+
+  // Every guest to register at a portal building, one per line. Guesty only knows the lead guest.
+  if (typeof b.guestNames === 'string') patch.guest_names = portalNames({ guest_name: '', guest_names: b.guestNames.slice(0, 2400) }).join('\n') || null
+
+  // "Not registered after all" also forgets what we thought the portal held.
+  if (b.markSent === false) {
+    const { data: was } = await supabaseAdmin().from(TABLE).select('*').eq('id', id).maybeSingle()
+    const reg = was ? (was as any).portal_registered : null
+    if (reg && reg.removed) {
+      // Undoing a removal: the guest is still in the portal, so the row asks for the removal again.
+      patch.portal_registered = { ...reg, removed: false }
+      patch.portal_change = { kind: 'cancelled', at: patch.updated_at, note: 'The portal still has ' + str(reg.unit_no) + ', and the booking is gone.' }
+    } else if (reg) { patch.portal_registered = null; patch.portal_change = null }
+  }
 
   if (b.fields && typeof b.fields === 'object') {
     const f = fieldsFrom(b.fields)

@@ -27,7 +27,7 @@ import { personByKey } from '@/lib/training'
 import { profileFor, onboard, onboardMany, inviteMany, sendInvite, setApp, retrain, saveQuiz, quizzesFor, pushSchedule, pushesFor } from '@/lib/team-member'
 
 import { resetLessons, addAccess, returnAccess, savePath, getPaths, teamLog, shirtList, accessFor } from '@/lib/team-admin'
-import { saveDetails, fillDetails, signDocUpload, addDoc, setDocShared, removeDoc, teamOverview, saveAbout, signPhotoUpload, setPhoto } from '@/lib/team-portal'
+import { saveDetails, fillDetails, signDocUpload, addDoc, setDocShared, removeDoc, teamOverview, saveAbout, signPhotoUpload, setPhoto, setPhotoHidden } from '@/lib/team-portal'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -88,6 +88,7 @@ export async function POST(req: NextRequest) {
       case 'about.save': return reply(await saveAbout(String(body.personKey || ''), { answers: body.answers, birthday: body.birthday, hiredOn: body.hiredOn }, by, false))
       case 'photo.sign': return reply(await signPhotoUpload(String(body.personKey || '')))
       case 'photo.done': return reply(await setPhoto(String(body.personKey || ''), String(body.path || ''), by, false))
+      case 'photo.hide': return reply(await setPhotoHidden(String(body.personKey || ''), body.hide === true, by, false))
       case 'reset': return reply(await resetLessons(String(body.personKey || ''), Array.isArray(body.itemIds) ? body.itemIds : [], by))
       case 'access.add': return reply(await addAccess({ personKey: String(body.personKey || ''), kind: String(body.kind || ''), place: String(body.place || ''), label: body.label, givenOn: body.givenOn, note: body.note }, by))
       case 'access.return': return reply(await returnAccess(String(body.id || ''), by, body.undo === true))

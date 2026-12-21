@@ -4,6 +4,7 @@
 import 'server-only'
 import { getSettingFresh, setSetting, getSetting } from './app-settings'
 import { supabaseAdmin } from './supabase-admin'
+import crypto from 'crypto'
 import { needList, NEED_ROOMS } from './need-list'
 import { itemsFor as kitItemsFor, lineFor, KIT_ITEMS, type KitSize, type KitSelection } from './starter-kit'
 const KIT_ITEMS_ORDER = () => KIT_ITEMS.map(k => k.key)
@@ -401,4 +402,19 @@ export function mergeCounts(into: Record<string, number>, v: any): Record<string
     const num = Math.round(Number(x)); if (Number.isFinite(num)) out[key] = Math.max(0, Math.min(999, num))
   }
   return out
+}
+
+/** The onboarding record whose walkthrough key is `k` (the crew link /inv/<key>, Vic 12-18), or null. The key is 24
+ *  random hex characters; the record is found by a text match and then the key itself is compared in constant time. */
+export async function readRecordByWalkKey(k: string): Promise<OORecord | null> {
+  if (!/^[a-f0-9]{24}$/.test(k)) return null
+  const { data, error } = await supabaseAdmin().from('app_settings').select('key, value').like('key', OO_PREFIX + '%').like('value', `%${k}%`).limit(5)
+  if (error || !data) return null
+  for (const row of data as any[]) {
+    let r: any = row.value
+    if (typeof r === 'string') { try { r = JSON.parse(r) } catch { continue } }
+    const want = String(r?.walk?.key || '')
+    if (want.length === k.length && crypto.timingSafeEqual(Buffer.from(want), Buffer.from(k)) && String(row.key) === OO_PREFIX + r.code) return r as OORecord
+  }
+  return null
 }

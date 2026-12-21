@@ -1,7 +1,8 @@
 // THE ADMIN DESK — the data behind /admin (Jon, 2026-10-26).
 //
 // GET  → one row per listing (channels, score, last optimized, photos, reviews) and when it was
-//        built. Cached five minutes in lib/admin-desk; ?refresh=1 (edit level) rebuilds it now.
+//        built. A saved copy, rebuilt three times a day (lib/desk-sync); ?refresh=1 (edit level) is
+//        the page's Sync button: it rebuilds the desk and expires the saved blocked-units walk too.
 // POST { op: 'fee-exempt', id, on } (edit level) → marks a listing as having no cleaning fee on purpose
 //        (or takes the mark off): it leaves the red "No cleaning fee" list and Eve's Slack message.
 // The GET also carries the Expedia watch's last picture (lib/expedia-watch), drawn on the Desk tab.
@@ -11,6 +12,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidateTag } from 'next/cache'
 import { requireLevel } from '@/lib/access'
 import { buildAdminDesk, ADMIN_DESK_CACHE_TAG, FEE_EXEMPT_KEY } from '@/lib/admin-desk'
+import { expireDesk } from '@/lib/desk-sync'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
 import { expediaDeskView } from '@/lib/expedia-watch'
 import { feeDeskView, learnFromDesk } from '@/lib/fee-watch'
@@ -25,7 +27,7 @@ export async function GET(req: NextRequest) {
     if (req.nextUrl.searchParams.get('refresh') === '1') {
       const e = await requireLevel('admin-desk', 'edit')
       if (!e.ok) return e.res
-      revalidateTag(ADMIN_DESK_CACHE_TAG)
+      expireDesk()
     }
     const [desk, expedia, fees] = await Promise.all([buildAdminDesk(), expediaDeskView(), feeDeskView()])
     return NextResponse.json({ ok: true, ...desk, expedia, fees })

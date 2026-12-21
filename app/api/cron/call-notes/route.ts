@@ -45,10 +45,14 @@ export async function GET(req: NextRequest) {
     } catch (e: any) { briefs = { ok: false, error: String(e?.message || e).slice(0, 200) } }
 
     try {
-      await supabaseAdmin().from('automation_runs').insert({ name: 'call-notes', ok: r.errors.length === 0, item_count: r.transcribed + r.notesPushed, detail: r, ms: Date.now() - t0 })
+      await supabaseAdmin().from('automation_runs').insert({ name: 'call-notes', ok: r.errors.length === 0, item_count: r.transcribed + r.notesPushed, detail: r, ms: Date.now() - t0,
+        // The error column was left empty, so 23 failed runs in a week (automation audit, 2026-12-18) said nothing about why.
+        error: r.errors.length ? r.errors.slice(0, 3).join(' · ').slice(0, 500) : null })
     } catch { /* ledger best-effort */ }
     return NextResponse.json({ ok: true, ...r, guestIssues: heard, guestBriefs: briefs, ms: Date.now() - t0 })
   } catch (e: any) {
-    return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 })
+    const error = String(e?.message || e).slice(0, 300)
+    try { await supabaseAdmin().from('automation_runs').insert({ name: 'call-notes', ok: false, error, ms: Date.now() - t0 }) } catch { /* ledger best-effort */ }
+    return NextResponse.json({ ok: false, error }, { status: 500 })
   }
 }

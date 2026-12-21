@@ -136,7 +136,7 @@ export function CommandCenter({ initialMarket, embedded = false, lang: langProp 
           </span>
           <button aria-label="Refresh" onClick={() => load(date)} className="h-9 w-9 grid place-items-center rounded-lg border border-line bg-white"><RefreshCw size={14} className={busy ? 'animate-spin' : ''} /></button>
           <button onClick={() => setAddFor({ date: date || undefined })} className={"h-9 px-3 inline-flex items-center gap-1 rounded-lg text-white text-[13px] font-semibold " + (v2 ? 'bg-[#0A175F]' : 'bg-brand-600')}><Plus size={14} />{t('Add task')}</button>
-          <button onClick={() => setBulk(true)} className="h-9 px-3 rounded-lg border border-line bg-white text-[13px] font-semibold text-ink" title={t('One task on many units at once (e.g. strips), assigned in one go')}>{t('Add to many')}</button>
+          {!embedded && <button onClick={() => setBulk(true)} className="h-9 px-3 rounded-lg border border-line bg-white text-[13px] font-semibold text-ink" title={t('One task on many units at once (e.g. strips), assigned in one go')}>{t('Add to many')}</button>}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -165,7 +165,8 @@ export function CommandCenter({ initialMarket, embedded = false, lang: langProp 
       </div>
       {/* VIPs, BIG BOOKINGS AND OWNERS (2026-12-17 pass: was a block of run-on lines). One small card each: the unit,
           its tags as pills, who and when, and the clean's state in colour. Four show; the rest open on tap. */}
-      {brief && brief.vip.length > 0 && (
+      {/* On the ops desk VIPs sit in Today's rail (round 2). */}
+      {!embedded && brief && brief.vip.length > 0 && (
         <div className="flex flex-wrap items-stretch gap-2">
           <span className={'self-center text-[11px] font-bold uppercase tracking-wider mr-1 ' + (v2 ? 'text-[#0A175F]' : 'text-amber-800')}>{t('VIPs, big bookings and owners')}</span>
           {(vipAll ? brief.vip : brief.vip.slice(0, 4)).map(v => (
@@ -207,7 +208,7 @@ export function CommandCenter({ initialMarket, embedded = false, lang: langProp 
       <div className="flex flex-wrap items-start gap-4">
         {/* The new board takes the full width; Ask the scheduler and Slack wrap below it. */}
         {v2 && <div className="min-w-0" style={{ flex: '1 1 100%' }}>
-          <DispatchBoard tasks={tasks} onShift={data?.onShift || {}} roster={roster} market={market} kind={kind} lang={lang} date={date || data?.today || ''}
+          <DispatchBoard guarded={embedded} tasks={tasks} onShift={data?.onShift || {}} roster={roster} market={market} kind={kind} lang={lang} date={date || data?.today || ''}
             arrivals={brief?.arrivals ?? null} vipUnits={(brief?.vip || []).map(v => v.title)} shiftMin={data?.shiftMin} kpiView={!!data?.kpiView} onChanged={() => load(date)}
             reportHref={x => x.reportUrl || schedHref(x.kind)} />
         </div>}
@@ -255,8 +256,8 @@ export function CommandCenter({ initialMarket, embedded = false, lang: langProp 
           </div>
         </div>
 
-        {/* SIDE: ask, slack, pages */}
-        <div className="flex min-w-0 flex-col gap-3" style={{ flex: '1 1 320px' }}>
+        {/* SIDE: ask, slack, pages. Not on the ops desk (round 2: ops only; the desk's bulk bar has Ask AI). */}
+        {!embedded && <div className="flex min-w-0 flex-col gap-3" style={{ flex: '1 1 320px' }}>
           <div className="rounded-2xl border border-line bg-white p-4">
             <h2 className="mb-2 text-[15px] font-bold text-ink">{t('Ask the scheduler')}</h2>
             <DayPrompt day={date || data?.today || ''} lang={lang} onCreated={() => load(date)} />
@@ -269,7 +270,7 @@ export function CommandCenter({ initialMarket, embedded = false, lang: langProp 
                 <div className="text-[11.5px] text-muted">{[s.channel, s.owner || 'nobody on it'].join(' · ')}</div>
               </div>))}
           </div>}
-        </div>
+        </div>}
       </div>
       {addFor && <AddTaskSheet key={JSON.stringify(addFor)} seed={addFor} boardDate={date || undefined} onClose={() => setAddFor(null)} onDone={() => { setAddFor(null); load(date) }} />}
       {bulk && <BulkTaskSheet date={date || undefined} onClose={() => setBulk(false)} onDone={() => { setBulk(false); load(date) }} />}

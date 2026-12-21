@@ -130,6 +130,11 @@ export const AI_TASKS: AiTask[] = [
   { key: 'safety-check', title: 'Guest issue — is it a safety incident now?', group: 'Operations', def: 'haiku', background: true,
     what: 'Reads a guest issue that mentions a safety word and decides if it is one of injury, lockout, leak, fire, walk-in or security happening now.',
     matters: 'A wrong no could leave a real emergency as an ordinary issue, so if the check cannot run the old word rule decides. A wrong yes pages customer care for nothing.' },
+  // SPANISH BRIEF FREE TEXT (Bree, 2026-12-18; lib/brief-free-text.ts): one call per Spanish Field Run for the lines
+  // written in English (recap, inspection reason, DECIDE why, guest issue).
+  { key: 'brief-translate', title: 'Spanish Field Run — translate the free text', group: 'Operations', def: 'haiku', background: true,
+    what: 'Translates the free-text lines of a Spanish morning brief (recap, reasons, issue notes) in one batch, keeping units, names and numbers as written.',
+    matters: 'The Spanish readers act on these lines. A bad or failed reply leaves that line in English; a line whose tags or numbers changed is not used.' },
   { key: 'board-route', title: 'Board card — pick the agent for a job', group: 'Operations', def: 'haiku', background: true,
     what: 'When a job typed on a board card matches no work-type word, picks which agent should take it and says why in a few words.',
     matters: 'A wrong pick costs one tap on Change. A few hundred tokens a call, only on the jobs the word table missed.' },
@@ -436,6 +441,12 @@ export const AI_TASKS: AiTask[] = [
     matters: 'Decides whether a routine visit reaches an owner statement. Called once per task, a couple of dozen a month; a human still approves every dollar.' },  { key: 'maintenance-troubleshoot', title: 'Maintenance — troubleshoot checklist', group: 'Operations', def: 'haiku',
     what: 'Writes 4–6 safe first-check steps for a reported maintenance issue, added to the Breezeway task description (lib/troubleshoot). A few hundred tokens per task.',
     matters: 'Read by the tech on site before calling a vendor. Capped at 6 s; a keyword library takes over when the model is slow, so a bad or missing answer only costs specificity.' },
+  // THE FIX BUTTON (Jon, 2026-12-19, lib/fix/agent.ts): someone flags a wrong number on any page and says
+  // what is off; the agent reads the page's own API answer, the data and the code behind it, says why,
+  // and proposes a data fix (applied only when an admin approves) or a code fix (built by Claude as a PR).
+  { key: 'fix-agent', title: 'Fix button — finding why a number is wrong', group: 'Operations', def: 'opus',
+    what: 'Reads what the person flagged, the API answer the page showed, the database (one SELECT at a time) and the code that computes the number, then says what is wrong and why and proposes the fix. Up to about twenty model calls per report.',
+    matters: 'Jon wants every number exact. A weak model blames the data when two pages count differently, or proposes the wrong row; every proposed change still waits for an admin\'s Approve.' },
 ]
 
 const TASK_KEYS = new Set(AI_TASKS.map(t => t.key))

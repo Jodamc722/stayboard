@@ -21,8 +21,9 @@ import { getAccess , requireLevel} from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getToken } from '@/lib/guesty'
 import { getSetting } from '@/lib/app-settings'
-import { RESERVATION_EMAILS_KEY, mergeProperties } from '@/lib/reservation-emails'
+import { RESERVATION_EMAILS_KEY, mergeProperties, isPortal } from '@/lib/reservation-emails'
 import { buildDraft } from '@/lib/reservation-draft'
+import { portalTask, registeredFrom, TASK_DONE } from '@/lib/portal-rules'
 import { writeCustomFields, readCustomFields, fieldIdOf } from '@/lib/guesty-custom-fields'
 
 export const dynamic = 'force-dynamic'
@@ -60,13 +61,15 @@ async function writeGuesty(
   reservationId: string,
   building: string,
   initials: string,
+  // Portal buildings: what was done there. The email flag is left alone, because no email went out.
+  portalDone?: string,
 ): Promise<{ ok: boolean; note?: string }> {
   try {
     const token = await getToken().catch(() => '')
     if (!token) return { ok: false, note: 'no Guesty token' }
 
     const stamp = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
-    const line = '[' + stamp + '] ' + (building || 'Building') + ' arrival email sent by ' + initials
+    const line = '[' + stamp + '] ' + (building || 'Building') + (portalDone ? ' portal: ' + portalDone.toLowerCase() + ' by ' : ' arrival email sent by ') + initials
 
     // The prior note text has to come from Guesty, not our mirror — appending to a stale copy
     // would drop whatever the front desk typed in between.
@@ -79,7 +82,7 @@ async function writeGuesty(
     const notesId = existingNote ? (fieldIdOf(existingNote) || RES_NOTES_FIELD) : RES_NOTES_FIELD
 
     const res = await writeCustomFields(reservationId, token, [
-      { fieldId: EMAIL_SENT_FIELD, value: true },
+      ...(portalDone ? [] : [{ fieldId: EMAIL_SENT_FIELD, value: true }]),
       { fieldId: notesId, value: newNotes },
     ])
     if (!res.ok) return { ok: false, note: res.note }
@@ -124,6 +127,7 @@ export async function POST(req: NextRequest) {
     // slug precisely so a renamed building doesn't orphan it, so resolve the label at write time.
     let building = str((notice as any).property_id)
     let draft: any = null
+    let portalDone = ''
     try {
       const props = mergeProperties(await getSetting<any>(RESERVATION_EMAILS_KEY, null))
       const hit = props.find((p) => p.id === (notice as any).property_id)
@@ -131,7 +135,8 @@ export async function POST(req: NextRequest) {
       // FREEZE THE EMAIL. From here on the Sent list shows this copy, not one re-rendered from
       // whatever the template happens to say next month. A record that moves when you edit a
       // setting is not a record.
-      if (hit) draft = buildDraft(hit, notice as any)
+      if (isPortal(hit)) portalDone = TASK_DONE[portalTask(notice as any)]
+      else if (hit) draft = buildDraft(hit, notice as any)
     } catch { /* slug is a perfectly readable fallback, and an unfrozen email beats a failed send */ }
 
     const now = new Date()
@@ -145,10 +150,15 @@ export async function POST(req: NextRequest) {
       patch.sent_body = str(draft.body)
       patch.sent_doc_name = str((notice as any).doc_name) || (draft.attach ? str(draft.attachName) : '')
     }
+    if (portalDone) {
+      // Freeze what the portal was told; a later change to the booking is measured against this.
+      patch.portal_registered = registeredFrom(notice as any, initials, now.toISOString())
+      patch.portal_change = null
+    }
     let { error: updErr } = await db.from(TABLE).update(patch).eq('id', id)
     // Migration 016 adds the snapshot columns. Until it is run, still record the send rather than
     // refusing it — losing the fact that a building was told is far worse than losing the copy.
-    if (updErr && /column .* does not exist|schema cache|sent_body/i.test(String(updErr.message || ''))) {
+    if (updErr && /column .* does not exist|schema cache|sent_body|portal_/i.test(String(updErr.message || ''))) {
       const retry = await db.from(TABLE)
         .update({ sent_at: patch.sent_at, sent_by: initials, updated_at: patch.updated_at }).eq('id', id)
       updErr = retry.error as any
@@ -157,10 +167,10 @@ export async function POST(req: NextRequest) {
 
     let guesty: { ok: boolean; note?: string } = { ok: false, note: 'no Guesty reservation linked to this notice' }
     if ((notice as any).reservation_id) {
-      guesty = await writeGuesty(String((notice as any).reservation_id), building, initials)
+      guesty = await writeGuesty(String((notice as any).reservation_id), building, initials, portalDone || undefined)
     }
 
-    return NextResponse.json({ ok: true, initials, guesty })
+    return NextResponse.json({ ok: true, initials, guesty, portalDone: portalDone || null })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
   }

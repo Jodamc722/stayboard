@@ -6,7 +6,7 @@
 // Pillar: Absolute clarity.
 
 export type Range = { from: string; to: string } // ISO instants, [from, to)
-export type Kpi = { /** 'channels': drawn as the small row under the tiles */ row?: 'channels'; key: string; label: string; value: number | null; prior?: number | null; unit?: 'count' | 'hours' | 'usd' | 'pct' | 'stars'; sub?: string; alert?: boolean; note?: string }
+export type Kpi = { /** 'channels': drawn as the small row under the tiles */ row?: 'channels'; key: string; label: string; value: number | null; prior?: number | null; unit?: 'count' | 'hours' | 'usd' | 'pct' | 'stars' | 'sec'; sub?: string; alert?: boolean; note?: string }
 
 const t = (v: any): number => { const n = Date.parse(String(v || '')); return Number.isFinite(n) ? n : NaN }
 const inR = (v: any, r: Range) => { const n = t(v); return Number.isFinite(n) && n >= t(r.from) && n < t(r.to) }
@@ -144,4 +144,64 @@ export function channelKpis(rows: ReviewRow[], r: Range): Kpi[] {
   const avg = (v: number[]) => v.length ? Math.round((v.reduce((s, x) => s + x, 0) / v.length) * 100) / 100 : null
   return Array.from(by.entries()).sort((x, y) => y[1].a.length - x[1].a.length || y[1].b.length - x[1].b.length || x[0].localeCompare(y[0]))
     .map(([ch, e]) => ({ row: 'channels' as const, key: 'ch:' + ch, label: ch, value: avg(e.a), prior: avg(e.b), unit: 'stars' as const, sub: e.a.length + (e.a.length === 1 ? ' review' : ' reviews') }))
+}
+
+// ── CALLS DESK (board 9, Jon 2026-12-17) ────────────────────────────────────────────────────────────
+// Phones from talkroute_calls; welcome / after-stay calls from the guest_calls log (done = reached or voicemail,
+// counted on the day the call was due). answerSec is Talkroute's ring-to-answer, when its events carry it.
+export type CallKpiRow = { direction: string | null; result: string | null; call_at: string; external_number: string; answerSec?: number | null }
+export type CallTallyIn = { done: number; due: number }
+const numK = (s: any) => String(s || '').replace(/\D/g, '').slice(-10)
+function callPeriod(rows: CallKpiRow[], r: Range) {
+  const inb = rows.filter(c => String(c.direction).toLowerCase() === 'inbound' && inR(c.call_at, r))
+  const answered = inb.filter(c => String(c.result || '').toLowerCase() === 'answered')
+  const waits = answered.map(c => c.answerSec).filter((x): x is number => typeof x === 'number' && Number.isFinite(x))
+  const missed = inb.filter(c => /^(missed|hangup)$/i.test(String(c.result || '')))
+  let back = 0
+  for (const m of missed) {
+    const k = numK(m.external_number), at = t(m.call_at)
+    if (k.length < 7) continue
+    if (rows.some(c => numK(c.external_number) === k && t(c.call_at) > at && t(c.call_at) - at <= 3600e3 && (String(c.direction).toLowerCase() === 'outbound' || String(c.result || '').toLowerCase() === 'answered'))) back++
+  }
+  const missedK = missed.filter(m => numK(m.external_number).length >= 7).length
+  return { inbound: inb.length, answered: answered.length, waitSec: mean(waits), missed: missedK, back }
+}
+export function callKpis(rows: CallKpiRow[], r: Range, welcome: CallTallyIn | null, post: CallTallyIn | null): Kpi[] {
+  const a = callPeriod(rows, r), b = callPeriod(rows, priorRange(r))
+  const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : null)
+  return [
+    { key: 'in', label: 'Calls in', value: a.inbound, prior: b.inbound, unit: 'count' },
+    { key: 'answered', label: 'Answered', value: pct(a.answered, a.inbound), prior: pct(b.answered, b.inbound), unit: 'pct', sub: (a.inbound - a.answered) + ' not answered' },
+    { key: 'wait', label: 'Avg time to answer', value: a.waitSec == null ? null : Math.round(a.waitSec), prior: b.waitSec == null ? null : Math.round(b.waitSec), unit: 'sec', note: a.waitSec == null ? 'Talkroute did not log ring times' : undefined },
+    { key: 'back', label: 'Missed calls returned', value: pct(a.back, a.missed), prior: pct(b.back, b.missed), unit: 'pct', sub: a.missed ? a.back + ' of ' + a.missed + ' within 1 hour' : 'no missed calls' },
+    { key: 'welcome', label: 'Welcome calls done', value: welcome ? welcome.done : null, unit: 'count', sub: welcome ? 'of ' + welcome.due + ' due' : undefined, note: welcome ? undefined : 'Not tracked yet' },
+    { key: 'post', label: 'After-stay calls done', value: post ? post.done : null, unit: 'count', sub: post ? 'of ' + post.due + ' due' : undefined, note: post ? undefined : 'Not tracked yet' },
+  ]
+}
+
+// ── LOST & FOUND (board 10, Jon 12-17: KPIs on top). Real columns only; "held over 30 days" is as of now, not the range.
+export type LfKpiRow = { created_at?: string | null; found_date?: string | null; contacted_at?: string | null; sent_at?: string | null; status?: string | null; resolved_at?: string | null; paid_at?: string | null; shipping_paid?: boolean | null; shipping_cost?: number | string | null }
+const LF_CLOSED = ['returned', 'donated', 'discarded', 'not_lost_found']
+function lfPeriod(rows: LfKpiRow[], r: Range) {
+  const found = rows.filter(x => inR(x.created_at, r))
+  const contacted = found.filter(x => !!x.contacted_at)
+  const waits = contacted.map(x => hrs(x.created_at, x.contacted_at)).filter(h => Number.isFinite(h) && h >= 0)
+  const back = rows.filter(x => inR(x.sent_at, r) || (String(x.status || '') === 'returned' && !x.sent_at && inR(x.resolved_at, r))).length
+  const paid = rows.filter(x => x.shipping_paid && inR(x.paid_at, r))
+  const usd = paid.reduce((a, x) => a + (Number(x.shipping_cost) || 0), 0)
+  return { found: found.length, contacted: contacted.length, wait: mean(waits), back, paid: paid.length, usd }
+}
+export function lostFoundKpis(rows: LfKpiRow[], r: Range, nowISO: string): Kpi[] {
+  const a = lfPeriod(rows, r), b = lfPeriod(rows, priorRange(r))
+  const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : null)
+  const cutoff = t(nowISO) - 30 * 86400e3
+  const old = rows.filter(x => !LF_CLOSED.includes(String(x.status || '')) && !x.sent_at && t(String(x.found_date || '').slice(0, 10) + 'T12:00:00Z') < cutoff).length
+  return [
+    { key: 'found', label: 'Items found', value: a.found, prior: b.found, unit: 'count' },
+    { key: 'contacted', label: 'Guest contacted', value: pct(a.contacted, a.found), prior: pct(b.contacted, b.found), unit: 'pct', sub: a.found ? a.contacted + ' of ' + a.found : 'nothing found' },
+    { key: 'wait', label: 'Avg time to contact', value: r1(a.wait), prior: r1(b.wait), unit: 'hours', note: a.wait == null ? 'No guest contacted in this range' : undefined },
+    { key: 'back', label: 'Returned', value: a.back, prior: b.back, unit: 'count', sub: 'shipped or picked up' },
+    { key: 'usd', label: 'Shipping paid by guests', value: Math.round(a.usd * 100) / 100, prior: Math.round(b.usd * 100) / 100, unit: 'usd', sub: a.paid + ' paid' },
+    { key: 'old', label: 'Held over 30 days', value: old, unit: 'count', sub: 'right now' },
+  ]
 }

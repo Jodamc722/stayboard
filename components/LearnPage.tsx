@@ -3,10 +3,10 @@
 // the link they get by email is the key. Onboarding (apps, training + quizzes, the handbook), their
 // schedule once it is pushed, hours, tasks, the inspections a supervisor has sent them, and their
 // profile. English or Spanish, one tap, remembered.
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
-import { MemberProfile, type Profile, type Lang } from '@/components/MemberProfile'
-import { greetLine } from '@/components/MemberDashboard'
+import type { Profile, Lang } from '@/components/MemberProfile'
+import { PortalApp } from '@/components/PortalApp'
 
 const BAD = { en: 'This link is not valid. Ask your supervisor for a new one.', es: 'Este enlace no es válido. Pide uno nuevo a tu supervisor.' }
 // STAY BRAND (Jon 12-17): titles in the display face (Julius Sans One in the Stay theme), one weight only, never
@@ -51,26 +51,6 @@ export function LearnPage({ code, preview = false }: { code: string; preview?: b
   if (loading) return <div className="min-h-[100dvh] bg-app flex items-center justify-center text-muted"><Loader2 className="animate-spin" /></div>
   if (!data) return <div className="min-h-[100dvh] bg-app px-6 py-16 text-center text-[15px] text-ink/80">{BAD.en}<br /><span className="text-muted">{BAD.es}</span></div>
 
-  return (
-    <div className="min-h-[100dvh] bg-app text-ink" style={{ fontFamily: "'Montserrat',system-ui,sans-serif" }}>
-      {preview ? <div className="sticky top-0 z-20 bg-brand-600 text-white text-center text-[12.5px] font-semibold px-3 py-2">Preview of {data.person.name}'s portal. This is what they see. Nothing you tap here is saved.</div> : null}
-      {/* v2 header (Mia 12-17, Jon approved): one 56px navy bar with the logo and EN/ES; the greeting is one line below. */}
-      <div className="bg-brand-600">
-        <div className="max-w-md mx-auto px-4 h-14 flex items-center justify-between">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/stay-logo-white.png" alt="Stay Hospitality" className="h-7 w-auto" />
-          <div className="inline-flex rounded-full bg-white/15 p-0.5 text-[12px] font-bold">
-            {(['en', 'es'] as Lang[]).map(l => <button key={l} type="button" onClick={() => pickLang(l)} aria-pressed={lang === l} className={`rounded-full px-3 py-1 ${lang === l ? 'bg-white text-brand-600' : 'text-white/80'}`}>{l === 'en' ? 'EN' : 'ES'}</button>)}
-          </div>
-        </div>
-      </div>
-      <div className="max-w-md mx-auto px-4 pt-3.5 pb-16">
-        <div className="mb-1">
-          <h1 className="text-[22px] font-semibold leading-tight text-brand-600">{lang === 'es' ? 'Hola' : 'Hi'}, {data.portal?.about?.answers?.nickname || data.person.name.split(' ')[0]}</h1>
-          <p className="text-[14px] text-ink/70 mt-0.5">{greetLine(data, lang).map((x, i) => <Fragment key={i}>{i ? ' · ' : ''}<span className="whitespace-nowrap">{x}</span></Fragment>)}</p>
-        </div>
-        <MemberProfile data={data} lang={lang} mode="self" act={act} onChanged={() => load()} />
-      </div>
-    </div>
-  )
+  // v3 (Jon 12-17, approved mock): the whole app (tabs, headers, first sign-in) lives in PortalApp.
+  return <PortalApp data={data} lang={lang} onLang={pickLang} act={act} onChanged={() => load()} preview={preview} />
 }

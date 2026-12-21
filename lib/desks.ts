@@ -132,6 +132,8 @@ export const DESKS: Desk[] = [
       // Open & Close (Jon, 2026-10-19): the opening and closing roadmap — gates with their real rows, carry-over, handover, print sheet.
       // Briefs (Jon, 2026-11-25: "Need market plans… This should be in ops" · "We should have a briefs page").
       { to: '/briefs', label: 'Briefs', hint: 'The morning plan for Ops, Broward, Miami, North and Customer Care: top priorities, the schedule, arrivals, VIPs, cleans, cleans not assigned, glitches, claims. Add a note or change it before it goes out' },
+      // Weekly meeting (Jon, 2026-12-21): the Monday team report. Drawn only for whoever may open it (admins until a role is given it).
+      { to: '/weekly', label: 'Weekly meeting', hint: 'The Monday team report: last week\'s KPIs, hours against tasks, bills, pending items, topics and action items' },
       // OFF THE SIDEBAR 2026-12-07 (Jon: "get rid of open and close and week plan"). Still in Jump and at its link.
       { to: '/checklist', label: 'Open & Close', hint: 'Opening and closing roadmap: who is in, every clean has a person, extensions, arrivals, glitches — sign off, carry to tomorrow, print', jump: true },
       { to: '/ops-board', label: 'Ops board', hint: 'Who owns each recurring ops duty, today\'s duties to tick, and reminders to the owner and backup', jump: true },
@@ -158,8 +160,9 @@ export const DESKS: Desk[] = [
       { to: '/glitches', label: 'Glitches', hint: 'Guest-reported problems: fix, refund advice, vendor, history and patterns', match: ['/refunds'] },
       { to: '/cs-review', label: 'CS review', hint: 'Claims and glitches waiting on Customer Service, and its Flags and Denies to override or act on' },
       { to: '/claims', label: 'Claims', hint: 'Damage claims with the filing countdown per channel' },
-      // OFF THE SIDEBAR 2026-12-07 (same read: no opens by anyone in 14 days). Still in Jump and at its link.
-      { to: '/lost-found', label: 'Lost & Found', hint: 'Items found in units, read from the lost-and-found Slack channel: attach the stay, contact the guest, ship or close', jump: true },
+      // BACK ON THE SIDEBAR (Jon, 2026-12-16: "Also ensure the Lost and Found tab is in the panel"). It went to Jump
+      // only on 2026-12-07; it is a Guests row again, for everyone (lib/features EVERYONE_EDIT_PAGES).
+      { to: '/lost-found', label: 'Lost & Found', hint: 'Items found in units, read from the lost-and-found Slack channel: attach the stay, contact the guest, ship (address lookup, shipping estimate) or close' },
       { to: '/reviews', label: 'Reviews', hint: 'Reply, see failing units and buildings, and the jobs feedback created' },
       // Parking (Jon, 2026-10-26): the lots we sell and enforce ourselves — Eden first.
       { to: '/lots', label: 'Parking', hint: 'Our lots: the calendar of spots, who is parked where, the staff link, and the cars that should not be there' },
@@ -277,6 +280,7 @@ export const DESKS: Desk[] = [
       { to: '/system-health', label: 'Health', hint: 'Is everything working: syncs, feeds and the daily self-audit', jump: true },
       { to: '/links', label: 'Share links', hint: 'Every share link and passcode in one list', jump: true },
       { to: '/vault', label: 'Vault', hint: 'Credentials and paperwork, revealed after unlock', jump: true },
+      { to: '/fixes', label: 'Fixes', hint: 'Wrong numbers reported with the Fix button: what the agent found, and data or code fixes waiting for an admin to approve', jump: true },
       { to: '/api-keys', label: 'API keys', hint: 'Your personal read-only keys for the API', jump: true },
     ],
     also: ['/integrations', '/settings/labor', '/stay-window'],

@@ -6,17 +6,22 @@
 // GET                                  connection status (no secret)
 // POST { op:'probe', apiKey }          verify a key, list its audiences — stores nothing
 // POST { op:'connect', apiKey, audienceId, audienceName, consentConfirmed }
-// POST { op:'consent', on }            flip the marketing-consent declaration
+// POST { op:'consent', on }            legacy alias of subscribeNew
+// POST { op:'subscribeNew', on }       new guests go in as Subscribed (after the all-audience opt-out check)
+// POST { op:'auto', on }               switch the daily OTA push on or off (app/api/cron/mailchimp-sync)
 // POST { op:'sync', seg?, dryRun? }    push contacts into the audience
 // POST { op:'disconnect' }
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { getMailchimp, setMailchimp, publicMailchimp, probe, syncContacts, dcFromKey } from '@/lib/mailchimp'
+import { AUTO_SYNC_WINDOW_DAYS, pickAutoSync, ymdMinus } from '@/lib/mailchimp-guard'
 import { loadContacts } from '@/lib/contacts-load'
 import type { Contact } from '@/lib/guest-contacts'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 120
+// 300, not 120 (2026-12-18): the first push to a fresh audience reads two years of stays and the whole
+// audience before it writes, and timed out at 120s, which the browser saw as a non-JSON error page.
+export const maxDuration = 300
 
 const str = (v: any) => typeof v === 'string' ? v : (v == null ? '' : String(v))
 
@@ -56,15 +61,25 @@ export async function POST(req: NextRequest) {
       await setMailchimp({
         apiKey, dc: dcFromKey(apiKey), audienceId, audienceName: picked.name,
         accountName: info.accountName, connectedBy: actor, connectedAt: new Date().toISOString(),
-        consentConfirmed: body.consentConfirmed === true, lastSyncAt: null, lastSyncCount: null,
+        subscribeNew: body.subscribeNew === true || body.consentConfirmed === true, lastSyncAt: null, lastSyncCount: null,
+        // The daily OTA push is on from connect (Eric, 2026-12-18): the audience should fill on its own.
+        autoSync: body.autoSync !== false, lastAutoAt: null, lastAutoCount: null,
       }, actor)
       return NextResponse.json({ ok: true, mailchimp: publicMailchimp(await getMailchimp()) })
     }
 
-    if (op === 'consent') {
+    if (op === 'subscribeNew' || op === 'consent') {
       const conn = await getMailchimp()
       if (!conn) return NextResponse.json({ ok: false, error: 'Mailchimp is not connected.' }, { status: 400 })
-      await setMailchimp({ ...conn, consentConfirmed: body.on === true }, actor)
+      // One switch from now on (Eric, 2026-12-19). The old consent box is folded into it and cleared.
+      await setMailchimp({ ...conn, subscribeNew: body.on === true, consentConfirmed: false }, actor)
+      return NextResponse.json({ ok: true, mailchimp: publicMailchimp(await getMailchimp()) })
+    }
+
+    if (op === 'auto') {
+      const conn = await getMailchimp()
+      if (!conn) return NextResponse.json({ ok: false, error: 'Mailchimp is not connected.' }, { status: 400 })
+      await setMailchimp({ ...conn, autoSync: body.on === true }, actor)
       return NextResponse.json({ ok: true, mailchimp: publicMailchimp(await getMailchimp()) })
     }
 
@@ -76,8 +91,17 @@ export async function POST(req: NextRequest) {
     if (op === 'sync') {
       const conn = await getMailchimp()
       if (!conn) return NextResponse.json({ ok: false, error: 'Connect Mailchimp first.' }, { status: 400 })
-      const { contacts } = await loadContacts()
+      const { contacts, today } = await loadContacts()
       const seg = str(body.seg)
+      // 'ota-recent' is exactly what the daily push sends (OTA guests, last 60 days), for "send it now".
+      if (seg === 'ota-recent') {
+        const picked = pickAutoSync(contacts, ymdMinus(today, AUTO_SYNC_WINDOW_DAYS))
+        const result = await syncContacts(conn, picked, { dryRun: body.dryRun === true })
+        if (body.dryRun !== true) {
+          await setMailchimp({ ...conn, lastSyncAt: new Date().toISOString(), lastSyncCount: result.created + result.updated }, actor)
+        }
+        return NextResponse.json({ ok: true, result, mailchimp: publicMailchimp(await getMailchimp()) })
+      }
       const pick = (c: Contact) =>
         seg === 'direct' ? c.everDirect
         : seg === 'repeat' ? c.stays >= 2

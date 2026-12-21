@@ -341,3 +341,50 @@ export function plainBrief(f: OOSumFacts): string {
   if (f.soon?.length) out.push('Going live soon: ' + f.soon.map(x => x.name + ' (' + x.live + ')').join(', ') + '.')
   return out.join(' ')
 }
+
+// ── ONE PLACE TO SEE IT ALL (Jon 12-17: "hard to see, and the data is kind of all over the place… centralize the data
+// and make it easier for me to see what's going on"). The list groups the Open view into lanes, each row carries an
+// eight-step tracker, and the owner's page opens on an at-a-glance panel read by the same rules as the list. ──
+
+/** The lanes of the Open view, most urgent first. Past the live date is pulled out of "Needs us" so it leads. */
+export type Lane = 'late' | 'us' | 'owner' | 'live' | 'done'
+export const LANE_ORDER: Lane[] = ['late', 'us', 'owner', 'live', 'done']
+export const LANE_TITLES: Record<Lane, string> = { late: 'Past the live date', us: 'Needs us', owner: 'Waiting on the owner', live: 'Live, finishing up', done: 'Completed' }
+export function laneOf(x: Read): Lane | null {
+  const k = chipOf(x)
+  if (!k) return null
+  return k === 'us' && x.status.key === 'late' ? 'late' : k
+}
+
+/** Each of the eight steps with its state, for the step tracker (list row and owner's page). */
+export type StepState = 'done' | 'doing' | 'todo'
+export function stepStates(steps?: string): { key: string; label: string; state: StepState }[] {
+  const s = String(steps || '')
+  return STEP_KEYS.map((k, i) => ({ key: k, label: STEP_LABELS[i], state: s[i] === 'd' ? 'done' : s[i] === 'g' ? 'doing' : 'todo' }))
+}
+
+/** A full record read as a list row, so the owner's page says the same status and next step as the list.
+ *  Mirrors lib/owner-onboard-server indexRow + lib/owner-onboard-list listWithNext (without liveSince, which needs
+ *  Guesty). `rs` is remindState(rec) from lib/owner-onboard-remind, passed in to keep this file pure. */
+export function rowOfRecord(rec: any, rs: { on: boolean; why: string; plans: { kind: string; n: number; dueAt: number; due: boolean }[]; escalate: unknown[] } | null): NextRow {
+  const steps: any[] = Array.isArray(rec?.steps) ? rec.steps : []
+  const st = steps.map(s => (s?.status === 'done' ? 'd' : s?.status === 'doing' ? 'g' : 't')).join('')
+  const marks = Object.values(rec?.marks || {}).filter(Boolean).length
+  const plan = rs ? rs.plans.slice().sort((a, b) => a.dueAt - b.dueAt)[0] || null : null
+  const told = (rec?.remind?.log || []).some((l: any) => l?.kind === 'escalate' && (!plan || l.about === plan.kind))
+  return {
+    code: String(rec?.code || ''), ownerName: rec?.custom?.ownerName || '',
+    stage: steps.length && steps.every(s => s?.status === 'done') ? 'Live' : '',
+    steps: st, liveDate: rec?.deal?.liveDate || '', archived: !!rec?.archived,
+    ...(rec?.completedAt ? { completed: String(rec.completedAt).slice(0, 10) } : {}),
+    agreement: !!rec?.agreement,
+    walk: rec?.walk?.doneAt ? 'done' : rec?.walk?.sentAt ? 'sent' : rec?.submittedAt || rec?.stock || marks ? 'needed' : '',
+    callAt: rec?.call?.at || '', track: rec?.track || undefined,
+    remind: plan ? { kind: plan.kind, n: plan.n, dueAt: new Date(plan.dueAt).toISOString(), due: plan.due } : null,
+    remindOff: rs && !rs.on ? rs.why : '',
+    escalate: !!rs && (rs.escalate.length > 0 || (!!plan && plan.n > 3 && told)),
+    paperworkOnly: !!rec?.custom?.paperworkOnly,
+    property: rec?.attach?.property || '', unitLabel: rec?.attach?.unitLabel || '',
+    units: rec?.home ? 1 + (Array.isArray(rec?.more) ? rec.more.length : 0) : 0,
+  }
+}

@@ -14,8 +14,15 @@ import { getGoogleReadGrant } from './google-read'
 import { supabaseAdmin } from './supabase-admin'
 import { getToken } from './guesty'
 import { writeCustomFields, readCustomFields, fieldIdOf } from './guesty-custom-fields'
-import { mergeProperties, RESERVATION_EMAILS_KEY, type PropertyEmail } from './reservation-emails'
+import { mergeProperties, RESERVATION_EMAILS_KEY, isPortal, portalIds, type PropertyEmail } from './reservation-emails'
 import { buildDraft, type Notice } from './reservation-draft'
+import { closePastPortal } from './portal-notices'
+
+/** Buildings registered on their own portal. No mail and no Guesty email flag says anything about them. */
+async function portalBuildings(): Promise<string[]> {
+  return Array.from(portalIds(mergeProperties(await getSetting<any>(RESERVATION_EMAILS_KEY, null).catch(() => null))))
+}
+const inList = (ids: string[]) => '(' + ids.map(x => '"' + x + '"').join(',') + ')'
 
 const KEY = 'support_draft_watch'
 const SUPPORT_FROM = 'support@stay-hospitality.com'
@@ -168,7 +175,7 @@ export async function sweepSentInGmail(opts: { backDays?: number; aheadDays?: nu
       out.scanned++
       try {
         const p0 = pById[String(n.property_id || '')]
-        if (!p0) continue
+        if (!p0 || isPortal(p0)) continue   // nothing is emailed there, so no mail can prove it
         let subject = String(n.sent_subject || '').trim()
         if (!subject) { try { subject = String(buildDraft(p0, n as Notice).subject || '').trim() } catch { subject = '' } }
         if (!subject) continue
@@ -223,7 +230,10 @@ export async function sweepGuestyFlag(opts: { backDays?: number; aheadDays?: num
   const day = (n: number) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10)
   try {
     const db = supabaseAdmin()
-    const { data: rows, error } = await db.from(TABLE).select('id,reservation_id,property_id,arrival_date')
+    const portals = await portalBuildings()
+    let read = db.from(TABLE).select('id,reservation_id,property_id,arrival_date')
+    if (portals.length) read = read.not('property_id', 'in', inList(portals))
+    const { data: rows, error } = await read
       .is('sent_at', null).is('deleted_at', null).not('reservation_id', 'is', null)
       .gte('arrival_date', day(-back)).lte('arrival_date', day(ahead))
       .order('arrival_date', { ascending: true })
@@ -279,7 +289,13 @@ export async function closePastArrivals(opts: { graceDays?: number; backDays?: n
   const day = (n: number) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10)
   try {
     const db = supabaseAdmin()
-    const { data: rows, error } = await db.from(TABLE).select('id,arrival_date')
+    // A guest already in a portal building still needs registering (the pool and gym check the same
+    // list), so those rows close when the stay is over, not the day after check-in.
+    const portals = await portalBuildings()
+    out.closed += await closePastPortal(portals, day(0)).catch(() => 0)
+    let read = db.from(TABLE).select('id,arrival_date')
+    if (portals.length) read = read.not('property_id', 'in', inList(portals))
+    const { data: rows, error } = await read
       .is('sent_at', null).is('deleted_at', null)
       .gte('arrival_date', day(-back)).lt('arrival_date', day(-grace))
       .limit(opts.limit == null ? 200 : opts.limit)

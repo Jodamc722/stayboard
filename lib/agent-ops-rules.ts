@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -35,6 +35,8 @@ export type CleanArgs =
   | { op: 'guesty_reservation_create'; listingId: string; checkIn: string; checkOut: string; guestId: string | null; guestFromCode: string | null; fareAccommodation: number; fareCleaning: number; source: string }
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
   | { op: 'bz_task_delete'; tasks: BzCloseItem[] }
+  | { op: 'bz_task_comment'; taskId: number; body: string; authorId: number }
+  | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null; allowRemove: boolean; baths: { full: number; half: number } | null }
   | { op: 'onboard_record_create' } & OcArgs
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
@@ -150,14 +152,15 @@ export function glArchiveRefusal(l: any, reservations: number | null, linkedBy: 
 /** guesty_listing_update (Jon 2026-12-13: "optimize it in lighthouse and it should push to Guesty"). A Jon-approved
  *  copy fix on a LIVE listing: title and description sections (set, or find/replace inside them), amenities add or
  *  remove, accommodates, and the unit number in the address (Eve/Lola 12-13: Elser 4102's address said 2403, so guests
- *  go to the wrong door). Never prices, channels, photos, the calendar, house rules, or any other part of the address. The dry run
+ *  go to the wrong door), and the house rules text (Ray/Jon 12-18: short rules, at most 600 characters, no 4+ digit runs
+ *  so no door codes). Never prices, channels, photos, the calendar, or any other part of the address. The dry run
  *  returns the before/after diff; a live run refuses when a find is no longer in Guesty's text (the copy changed
  *  since review), writes, then reads Guesty back. */
-export const LU_SECTIONS = ['summary', 'space', 'access', 'neighborhood', 'transit', 'notes'] as const
+export const LU_SECTIONS = ['summary', 'space', 'access', 'neighborhood', 'transit', 'notes', 'houseRules'] as const
 export type LuSection = typeof LU_SECTIONS[number]
 export type LuField = 'title' | LuSection
 export const LU_FIELDS: readonly LuField[] = ['title', ...LU_SECTIONS]
-export const LU_MAX_TITLE = 100, LU_MAX_SECTION = 5000, LU_MAX_REPLACE = 20, LU_MAX_AMENITY_CHANGES = 30
+export const LU_MAX_TITLE = 100, LU_MAX_SECTION = 5000, LU_MAX_RULES = 600, LU_MAX_REPLACE = 20, LU_MAX_AMENITY_CHANGES = 30
 export type LuReplace = { field: LuField; find: string; with: string; all: boolean }
 export type LuArgs = { listingId: string; set: Partial<Record<LuField, string>>; replace: LuReplace[]; amenitiesAdd: string[]; amenitiesRemove: string[]; accommodates?: number; unit?: string }
 export type LuLive = { title: string; sections: Partial<Record<LuSection, string>>; amenities: string[]; accommodates: number | null; address?: Record<string, any> | null }
@@ -173,7 +176,8 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
     if (!(LU_FIELDS as readonly string[]).includes(k)) return { ok: false, error: `set.${k}: only ${LU_FIELDS.join(', ')}` }
     const v = s(inSet[k])
     if (!v) return { ok: false, error: `set.${k} is empty` }
-    if (v.length > (k === 'title' ? LU_MAX_TITLE : LU_MAX_SECTION) || /[<>]/.test(v)) return { ok: false, error: `set.${k} is too long or has < >` }
+    if (v.length > (k === 'title' ? LU_MAX_TITLE : k === 'houseRules' ? LU_MAX_RULES : LU_MAX_SECTION) || /[<>]/.test(v)) return { ok: false, error: `set.${k} is too long or has < >` }
+    if (k === 'houseRules' && /\d{4,}/.test(v)) return { ok: false, error: 'set.houseRules: no runs of 4+ digits (codes never go in house rules)' }
     set[k as LuField] = v
   }
   const inRep = Array.isArray(o.replace) ? o.replace : []
@@ -185,6 +189,7 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
     if (set[field] !== undefined) return { ok: false, error: `${field} is both set and replaced; pick one` }
     if (!find.trim() || find.length > 1000) return { ok: false, error: 'replace.find is empty or over 1000 characters' }
     if (w === null || w.length > 2000 || /[<>]/.test(w)) return { ok: false, error: 'replace.with is missing, over 2000 characters, or has < >' }
+    if (field === 'houseRules' && /\d{4,}/.test(w)) return { ok: false, error: 'replace.with: no runs of 4+ digits in house rules' }
     replace.push({ field, find, with: w, all: r?.all === true })
   }
   const list = (x: any) => (Array.isArray(x) ? x.map((y: any) => s(y)).filter(Boolean) : [])
@@ -203,14 +208,16 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
 }
 
 /** guesty_listing_photos_reorder (Ray/Jon 2026-12-13: every Elser listing shows the pool, or a building shot with the
- *  pool, in its first 5 photos). Moves a few of a LIVE listing's own photos to new places. Order only: it never
- *  deletes, uploads, re-captions or swaps a photo, and the count must be the same after. A move names its photo by
+ *  pool, in its first 5 photos). Moves a few of a LIVE listing's own photos to new places. It never
+ *  deletes, uploads or swaps a photo (captions: by picture id only, below), and the count must be the same after. A move names its photo by
  *  Guesty picture id or by a caption match (case ignored, must hit exactly one photo). toIndex is 1-based (#1 = cover).
  *  The dry run returns the first 10 before and after; a live run PUTs the listing's own picture objects, reordered
  *  (the write the Lighthouse photo-order route uses), and reads the listing back. */
 export const PR_MAX_MOVES = 10, PR_MAX_INDEX = 100, PR_SHOW = 10
 export type PrMove = { pictureId?: string; caption?: string; toIndex: number }
-export type PrArgs = { listingId: string; moves: PrMove[] }
+export type PrCaption = { pictureId: string; caption: string }
+export type PrArgs = { listingId: string; moves: PrMove[]; captions?: PrCaption[] }
+export const PR_MAX_CAPTION = 250
 export type PrPic = { id: string; caption: string }
 export type PrRow = { n: number; id: string; caption: string }
 
@@ -219,7 +226,21 @@ function cleanPr(o: any): { ok: true; args: PrArgs } | { ok: false; error: strin
   if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
   for (const k of ['pictures', 'photos', 'delete', 'remove', 'upload', 'add', 'url', 'original', 'order']) if (o[k] !== undefined) return { ok: false, error: `${k}: this op only moves photos already on the listing` }
   const inMoves = Array.isArray(o.moves) ? o.moves : []
-  if (!inMoves.length || inMoves.length > PR_MAX_MOVES) return { ok: false, error: `moves: 1-${PR_MAX_MOVES} per row` }
+  // CAPTIONS (Ray/Jon 12-18, Amrit 1101: three captions said "two twin beds" after the beds were fixed). A row may
+  // re-caption up to 10 of the listing's own photos, by picture id only, with or without moves. Plain text: no < >,
+  // no 4+ digit runs (a caption is guest-facing; never a code).
+  const inCaps = Array.isArray(o.captions) ? o.captions : []
+  if (inCaps.length > PR_MAX_MOVES) return { ok: false, error: `captions: at most ${PR_MAX_MOVES} per row` }
+  const captions: PrCaption[] = []
+  for (const c of inCaps) {
+    const pictureId = s(c?.pictureId), caption = s(c?.caption).trim()
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(pictureId)) return { ok: false, error: 'each caption names its photo by pictureId' }
+    if (!caption || caption.length > PR_MAX_CAPTION) return { ok: false, error: `caption: 1-${PR_MAX_CAPTION} characters` }
+    if (/[<>]/.test(caption) || /\d{4,}/.test(caption)) return { ok: false, error: 'caption: plain words only (no < >, no 4+ digit numbers)' }
+    if (captions.some(x => x.pictureId === pictureId)) return { ok: false, error: `photo ${pictureId} is captioned twice` }
+    captions.push({ pictureId, caption })
+  }
+  if ((!inMoves.length && !captions.length) || inMoves.length > PR_MAX_MOVES) return { ok: false, error: `moves: 0-${PR_MAX_MOVES} per row, and a row needs moves or captions` }
   const moves: PrMove[] = []
   for (const m of inMoves) {
     if (!m || typeof m !== 'object') return { ok: false, error: 'each move is { pictureId or caption, toIndex }' }
@@ -232,7 +253,7 @@ function cleanPr(o: any): { ok: true; args: PrArgs } | { ok: false; error: strin
     moves.push({ ...(pictureId ? { pictureId } : { caption }), toIndex })
   }
   if (new Set(moves.map(m => m.toIndex)).size !== moves.length) return { ok: false, error: 'two moves go to the same place' }
-  return { ok: true, args: { listingId, moves } }
+  return { ok: true, args: { listingId, moves, ...(captions.length ? { captions } : {}) } }
 }
 
 /** The new order of every photo id. Refuses (never guesses) when a photo is not found, a caption matches more than
@@ -241,6 +262,8 @@ function cleanPr(o: any): { ok: true; args: PrArgs } | { ok: false; error: strin
 export function prPlan(moves: PrMove[], pics: PrPic[]): { ok: true; order: string[]; changed: boolean; before: PrRow[]; after: PrRow[] } | { ok: false; error: string } {
   if (!pics.length) return { ok: false, error: 'the listing has no photos' }
   if (new Set(pics.map(p => p.id)).size !== pics.length || pics.some(p => !p.id)) return { ok: false, error: 'Guesty returned photos without unique ids; fix by hand' }
+  // Captions-only rows (no moves) pass through after the unique-id check, so the PUT can never send one photo twice (Vic).
+  if (!moves.length) { const rows = pics.slice(0, PR_SHOW).map((p, i) => ({ n: i + 1, id: p.id, caption: p.caption.slice(0, 80) })); return { ok: true, order: pics.map(p => p.id), changed: false, before: rows, after: rows } }
   const at = new Map<number, string>()
   const picked = new Set<string>()
   for (const m of moves) {
@@ -265,6 +288,17 @@ export function prPlan(moves: PrMove[], pics: PrPic[]): { ok: true; order: strin
   const rows = (ids: string[]) => ids.slice(0, PR_SHOW).map((id, i) => ({ n: i + 1, id, caption: String(cap.get(id) || '').slice(0, 80) }))
   const was = pics.map(p => p.id)
   return { ok: true, order, changed: order.some((id, i) => id !== was[i]), before: rows(was), after: rows(order) }
+}
+
+/** The caption changes against the live photos: refuses an id not on the listing; drops ones already equal. Pure. */
+export function prCaptionPlan(captions: PrCaption[] | undefined, pics: PrPic[]): { ok: true; changes: { id: string; n: number; before: string; after: string }[] } | { ok: false; error: string } {
+  const changes: { id: string; n: number; before: string; after: string }[] = []
+  for (const c of captions || []) {
+    const i = pics.findIndex(p => p.id === c.pictureId)
+    if (i < 0) return { ok: false, error: `photo ${c.pictureId} is not on this listing` }
+    if (pics[i].caption !== c.caption) changes.push({ id: c.pictureId, n: i + 1, before: pics[i].caption, after: c.caption })
+  }
+  return { ok: true, changes }
 }
 
 /** Read-back: the listing's photo ids now, against the wanted order. Same count, same photos, same order. */
@@ -331,7 +365,9 @@ export function luPlan(a: LuArgs, live: LuLive): { ok: true; text: Partial<Recor
   for (const f of LU_FIELDS) {
     const v = text[f]
     if (v === undefined) continue
-    if (v.length > (f === 'title' ? LU_MAX_TITLE : LU_MAX_SECTION)) return { ok: false, error: `${f} would be over ${f === 'title' ? LU_MAX_TITLE : LU_MAX_SECTION} characters` }
+    const cap = f === 'title' ? LU_MAX_TITLE : f === 'houseRules' ? LU_MAX_RULES : LU_MAX_SECTION
+    if (v.length > cap) return { ok: false, error: `${f} would be over ${cap} characters` }
+    if (f === 'houseRules' && /\d{4,}/.test(v)) return { ok: false, error: 'houseRules would hold a run of 4+ digits; set the whole text instead' }
     if (v.trim() === now(f).trim()) { delete text[f]; continue }
     changes.push({ field: f, before: now(f), after: v })
   }
@@ -673,6 +709,52 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       // bz_task_close; never on a standing yes (it is not in STANDING_OPS), always a per-row approval.
       const r = cleanBzClose(o)
       return r.ok ? { ok: true, args: { op, tasks: r.tasks } } : r
+    }
+    case 'bz_task_comment': {
+      // ONE COMMENT ON ONE BREEZEWAY TASK (Jon 2026-12-18, Salato pre-walk: "add inventory links ... attach to breezeway
+      // tasks ... also add keys duplicate"). Plain text, the crew sees it in the app. Rules: bzCommentRefusal.
+      const taskId = Number(o.taskId ?? o.task_id), body = String(o.body ?? o.text ?? '').replace(/\r/g, '').trim()
+      if (!Number.isInteger(taskId) || taskId <= 0 || String(taskId).length > 15) return { ok: false, error: 'taskId must be a Breezeway task id' }
+      // No Lighthouse links (Vic, PR 496): a crew-wide comment must never carry an owner's onboarding code or any
+      // open-page link (/join, /onboard, ...); Breezeway report pages can be public.
+      if (o.walkCodes != null) return { ok: false, error: 'walkCodes is not supported: walk sheet links carry the owner code; send them through the desk' }
+      const why = bzCommentRefusal(body)
+      if (why) return { ok: false, error: why }
+      // The crew app shows who posted it, so the author is named exactly (Vic, PR 499): a Breezeway person id, never a guess.
+      const authorId = Number(o.authorId ?? o.author_id)
+      if (!Number.isInteger(authorId) || authorId <= 0) return { ok: false, error: 'authorId must be the Breezeway person id the comment posts as (Breezeway needs an author)' }
+      return { ok: true, args: { op, taskId, body, authorId } }
+    }
+    case 'guesty_rooms_set': {
+      // BEDS PER BEDROOM ON ONE LISTING (Jon 2026-12-18, Amrit 1101 "master looks like a king ... second bedroom has two
+      // full beds and a twin ... sleep seven"). Guesty Spaces API; shared spaces and bathrooms are never touched.
+      const listingId = s(o.listingId)
+      if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
+      const rooms = Array.isArray(o.bedrooms) ? o.bedrooms : null
+      if (!rooms || rooms.length < 1 || rooms.length > 8) return { ok: false, error: 'bedrooms must list 1-8 rooms, each { BED_TYPE: count }' }
+      const bedrooms: GrBeds[] = []
+      for (const [i, r] of rooms.entries()) {
+        if (!r || typeof r !== 'object' || Array.isArray(r)) return { ok: false, error: `bedrooms[${i}] must be { BED_TYPE: count }` }
+        const b: GrBeds = {}
+        for (const [t, n] of Object.entries(r)) {
+          if (!(GR_BED_TYPES as readonly string[]).includes(t)) return { ok: false, error: `bedrooms[${i}]: ${t} is not a Guesty bed type (${GR_BED_TYPES.join(', ')})` }
+          const v = Number(n); if (!Number.isInteger(v) || v < 0 || v > 6) return { ok: false, error: `bedrooms[${i}].${t} must be 0-6` }
+          if (v) b[t as GrBedType] = v
+        }
+        if (!Object.keys(b).length) return { ok: false, error: `bedrooms[${i}] has no beds` }
+        bedrooms.push(b)
+      }
+      let accommodates: number | null = null
+      if (o.accommodates !== undefined && o.accommodates !== null) { const v = Number(o.accommodates); if (!Number.isInteger(v) || v < 1 || v > 30) return { ok: false, error: 'accommodates must be a whole number 1-30' }; accommodates = v }
+      if (o.allowRemove !== undefined && typeof o.allowRemove !== 'boolean') return { ok: false, error: 'allowRemove must be true or false' }
+      // Bathrooms are spaces too: Guesty does not take bathrooms on PUT /listings (12-18, Salato 603 read back 2 for 3.5).
+      let baths: { full: number; half: number } | null = null
+      if (o.bathrooms !== undefined && o.bathrooms !== null) {
+        const v = Number(o.bathrooms)
+        if (!Number.isFinite(v) || v < 0.5 || v > 10 || (v * 2) % 1 !== 0) return { ok: false, error: 'bathrooms must be 0.5-10 in halves (3.5 = 3 full + 1 half)' }
+        baths = { full: Math.floor(v), half: v % 1 ? 1 : 0 }
+      }
+      return { ok: true, args: { op, listingId, bedrooms, accommodates, allowRemove: o.allowRemove === true, baths } }
     }
     case 'guesty_listing_update': {
       const r = cleanLu(o)
@@ -1249,4 +1331,77 @@ export function ocSteps(done: string[], today: string): { key: string; status: '
   const out = OC_STEPS.map(k => ({ key: k as string, status: (done.includes(k) ? 'done' : 'todo') as 'todo' | 'doing' | 'done', date: done.includes(k) ? today : '', note: done.includes(k) ? 'Set when the record was made from Guesty' : '' }))
   const next = out.find(x => x.status !== 'done'); if (next) next.status = 'doing'
   return out
+}
+
+/** bz_task_comment text: 1-1500 characters, no HTML, nothing that looks like a door or Wi-Fi code, money, a phone number
+ *  or an email address (the crew's app is shared), and links only to Google Docs / Sheets / Drive (never Lighthouse:
+ *  its open pages carry owner codes and keys, Vic PR 496). */
+export const BZ_COMMENT_MAX = 1500
+export const BZ_COMMENT_HOSTS = ['docs.google.com', 'drive.google.com']
+export function bzCommentRefusal(body: string): string | null {
+  if (!body) return 'body is empty'
+  if (body.length > BZ_COMMENT_MAX) return `body is over ${BZ_COMMENT_MAX} characters`
+  if (/[<>]/.test(body)) return 'body has < >'
+  const links = body.match(/https?:\/\/[^\s)]+/gi) || []
+  for (const l of links) {
+    let host = ''
+    try { const u = new URL(l); if (u.protocol !== 'https:') return 'links must be https'; host = u.hostname.toLowerCase() } catch { return 'a link is malformed' }
+    if (BZ_COMMENT_HOSTS.indexOf(host) < 0) return 'links may only point to Google Docs, Sheets or Drive'
+  }
+  const why = tsTextRefusal(body.replace(/https?:\/\/[^\s)]+/gi, ' '))
+  return why && why !== 'contains a link' ? 'body ' + why : null
+}
+
+/** guesty_rooms_set (Jon 2026-12-18): Guesty bed types (Spaces API) and the plan that brings a listing's BEDROOM spaces to
+ *  the wanted beds. Bedrooms are matched in roomNumber order; the first N are edited (every other bed type on them set
+ *  to 0), missing ones are added as "Bedroom n", and extra bedrooms are removed. Shared spaces and bathrooms stay. */
+export const GR_BED_TYPES = ['KING_BED', 'QUEEN_BED', 'DOUBLE_BED', 'SINGLE_BED', 'SOFA_BED', 'AIR_MATTRESS', 'BUNK_BED'] as const
+export type GrBedType = typeof GR_BED_TYPES[number]
+export type GrBeds = Partial<Record<GrBedType, number>>
+export type GrSpace = { _id: string; type: string; roomNumber?: number; name?: string; beds?: Record<string, number> }
+export type GrStep = { kind: 'edit'; spaceId: string; beds: Record<string, number> } | { kind: 'add'; name: string; beds: GrBeds } | { kind: 'remove'; spaceId: string; name: string; hasBeds: boolean } | { kind: 'addBath'; name: string; type: 'FULL_BATHROOM' | 'HALF_BATHROOM' }
+const bedsOf = (sp: GrSpace) => Object.fromEntries(Object.entries(sp.beds || {}).filter(([, n]) => Number(n) > 0).map(([t, n]) => [t, Number(n)]))
+const sameBeds = (a: Record<string, number>, b: Record<string, number>) => { const ka = Object.keys(a).sort(), kb = Object.keys(b).sort(); return ka.join() === kb.join() && ka.every(k => a[k] === b[k]) }
+export function grPlan(spaces: GrSpace[], want: GrBeds[]): GrStep[] {
+  const beds = spaces.filter(x => x && x.type === 'BEDROOM').sort((a, b) => (a.roomNumber ?? 999) - (b.roomNumber ?? 999))
+  const steps: GrStep[] = []
+  want.forEach((w, i) => {
+    const sp = beds[i]
+    if (!sp) { steps.push({ kind: 'add', name: 'Bedroom ' + (i + 1), beds: w }); return }
+    const have = bedsOf(sp)
+    if (sameBeds(have, w as Record<string, number>)) return
+    const body: Record<string, number> = { ...(w as Record<string, number>) }
+    for (const t of Object.keys(have)) if (!(t in body)) body[t] = 0
+    steps.push({ kind: 'edit', spaceId: sp._id, beds: body })
+  })
+  for (const sp of beds.slice(want.length)) steps.push({ kind: 'remove', spaceId: sp._id, name: sp.name || 'room ' + (sp.roomNumber ?? '?'), hasBeds: Object.keys(bedsOf(sp)).length > 0 })
+  return steps
+}
+/** Bathroom spaces to add or remove so the listing has `full` full and `half` half bathrooms (extras go last-first). */
+export function grBathPlan(spaces: GrSpace[], want: { full: number; half: number } | null): GrStep[] {
+  if (!want) return []
+  const steps: GrStep[] = []
+  for (const [type, n, label] of [['FULL_BATHROOM', want.full, 'Bathroom'], ['HALF_BATHROOM', want.half, 'Half bath']] as const) {
+    const have = spaces.filter(x => x && x.type === type).sort((a, b) => (a.roomNumber ?? 999) - (b.roomNumber ?? 999))
+    for (let i = have.length; i < n; i++) steps.push({ kind: 'addBath', name: label + ' ' + (i + 1), type })
+    for (const sp of have.slice(n)) steps.push({ kind: 'remove', spaceId: sp._id, name: sp.name || type, hasBeds: false })
+  }
+  return steps
+}
+/** True when the listing's bedrooms (roomNumber order) hold exactly the wanted beds. */
+export function grMatches(spaces: GrSpace[], want: GrBeds[]): boolean { return grPlan(spaces, want).length === 0 }
+
+/** CONTACT DETAILS AND AMOUNTS IN A BOT POST (Tess audit 12-21). The code scrubber in spContentRefusal masks door codes
+ *  only: phones, emails and dollar figures passed it (rows 376-378 posted "$134.81"-style lines on Jon's own yes).
+ *  Phones and emails are refused on every post. Amounts are refused under the standing yes (no person read the text);
+ *  a row Jon approved himself may carry them, since he saw the figures. */
+const SP_PHONE_RE = /(?<![\w.\/-])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?![\w-])/  // not inside ids like EXP-1234567890-1AB
+const SP_EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/
+const SP_MONEY_RE = /(?:US)?\$\s?\d|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars|usd|bucks)\b|\bUSD\s?\d/i
+export function spDetailsRefusal(text: string, viaStanding: boolean): string | null {
+  const t = String(text || '')
+  if (SP_PHONE_RE.test(t)) return 'the text contains a phone number; take it out and queue again'
+  if (SP_EMAIL_RE.test(t)) return 'the text contains an email address; take it out and queue again'
+  if (viaStanding && SP_MONEY_RE.test(t)) return 'the text contains a dollar amount; under the standing yes amounts need Jon\'s own yes on the row'
+  return null
 }

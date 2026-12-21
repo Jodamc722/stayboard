@@ -80,6 +80,18 @@ export function usesSurname(draft: string, guestName?: string | null): string | 
   const re = new RegExp('(^|[^A-Za-zÀ-ÿ])' + last.replace(/[-'’]/g, '.') + '($|[^A-Za-zÀ-ÿ])', 'i')
   return re.test(String(draft || '')) ? last : null
 }
+/** A distance or walking-time claim (PR 365 bans them unless the guest said it; Joy 12-21: one 5-star reply still
+ *  posted "within walking distance"). Returns the phrase the reply uses that the guest's own review did not, or null. */
+const DISTANCE: RegExp[] = [/\bwithin (?:a )?(?:short |easy )?walk(?:ing)? distance\b/i, /\bwalk(?:ing)? to\b/i, /\bsteps (?:away )?from\b/i, /\b(?:a )?(?:few |couple of |\d+ )?minutes? (?:away )?from\b/i, /\b(?:a )?(?:short |quick |\d+[- ]minute )walk (?:from|to|away)\b/i,
+  /\bright next door\b|\bnext door\b/i, /\bclose by\b/i, /\b(?:a|one|two|\d+) blocks? (?:away )?from\b/i]
+export function distanceClaim(draft: string, ...guestTexts: (string | null | undefined)[]): string | null {
+  const g = guestTexts.map(t => String(t || '')).join(' \n ')
+  for (const re of DISTANCE) {
+    const m = String(draft || '').match(re)
+    if (m && !re.test(g)) return m[0]
+  }
+  return null
+}
 export type AutopostVerdict =
   | { act: 'post' }
   | { act: 'wait'; reason: string }        // still inside the hold, or the switch/cap says not now: nothing to tell Jon
@@ -100,6 +112,8 @@ export function autopostVerdict(x: AutopostInput, s: AutopostSettings, now: numb
   if ((x.style || []).length) return { act: 'hold', reason: 'reply wording: ' + x.style.map(f => f.label).join('; ') }
   // Never quote a code back in public (Security, 2026-12-10), and first names only (Hospitality rule).
   if (x.codeHit || hasDigitRun(x.draft)) return { act: 'hold', reason: 'reply contains a code or a run of digits' }
+  const dist = distanceClaim(x.draft, x.content, x.privateText)
+  if (dist) return { act: 'hold', reason: `reply claims a distance ("${dist}") the guest did not mention` }
   if (usesSurname(x.draft, x.guestName)) return { act: 'hold', reason: 'reply uses the guest\u2019s last name' }
   const w = wordCount(x.draft)
   if (!w) return { act: 'hold', reason: 'empty draft' }

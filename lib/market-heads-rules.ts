@@ -47,3 +47,10 @@ export function marketsFor(email: string | null | undefined, heads: Record<strin
 export function headsOf(m: DeskMarket, heads: Record<string, DeskMarket[]>, names: Record<string, string> = {}): string[] {
   return Object.entries(heads).filter(([, ms]) => ms.includes(m)).map(([e]) => names[e] || e.split('@')[0])
 }
+/** RETHINK (Jon 12-18 20:42Z: heads must see the KPI hours of their own market). True when this person is a market
+ *  head for EVERY market in the scope. All markets (null scope) stays owner/admin only. */
+export function headSeesKpi(email: string | null | undefined, heads: Record<string, DeskMarket[]>, scope: string[] | null): boolean {
+  if (!scope || !scope.length) return false
+  const own = heads[String(email || '').trim().toLowerCase()]
+  return !!own && scope.every(m => (own as string[]).includes(m))
+}

@@ -26,6 +26,7 @@ import { supabaseAdmin } from './supabase-admin'
 import { recordRun } from './automation-runs'
 import { draft } from './slack-queue'
 import { getSlackRules } from './slack-rules'
+import { getChannelOff, isOff } from './channel-off'
 import { CHANNEL_LABEL, VERDICT_LABEL, type CellVerdict } from './channel-types'
 import {
   buildChannelHealth, readSnapshot, writeSnapshot, snapshotOf, diffChannelHealth, problemsFromSnapshot,
@@ -71,7 +72,9 @@ export function channelFindings(s: ChannelSnapshot | null): { id: string; area: 
 async function writeAudits(next: ChannelSnapshot): Promise<{ opened: number; resolved: number; error?: string }> {
   const db = supabaseAdmin()
   const now = new Date().toISOString()
-  const findings = channelFindings(next)
+  // A channel a unit is kept off on purpose is not a finding; an open one for it resolves below.
+  const off = await getChannelOff(true)
+  const findings = channelFindings(next).filter(f => !isOff(off, f.evidence.listingId, f.evidence.platform))
   const ids = findings.map(f => f.id)
   let opened = 0, resolved = 0
   try {

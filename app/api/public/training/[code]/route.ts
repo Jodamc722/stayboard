@@ -10,7 +10,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { personByCode, recordView, updatePerson } from '@/lib/training'
 import { profileFor, markDone, submitQuiz, setApp, signHandbook, logActivity } from '@/lib/team-member'
 
-import { signDocUpload, addDoc, saveAbout, signPhotoUpload, setPhoto } from '@/lib/team-portal'
+import { signDocUpload, addDoc, saveAbout, signPhotoUpload, setPhoto, setPhotoHidden, markSetupDone } from '@/lib/team-portal'
 import { noticesFor, markRead } from '@/lib/team-notices'
 
 export const dynamic = 'force-dynamic'
@@ -89,6 +89,15 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
       }
       case 'photo.done': {
         const r = await setPhoto(p.key, String(body.path || ''), p.name, true)
+        return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+      }
+      // Their own photo switch (Me, first sign-in). A manager's hide is not lifted from here.
+      case 'photo.hide': {
+        const r = await setPhotoHidden(p.key, body.hide === true, p.name, true)
+        return NextResponse.json(r, { status: r.ok ? 200 : 400 })
+      }
+      case 'setup.done': {
+        const r = await markSetupDone(p.key)
         return NextResponse.json(r, { status: r.ok ? 200 : 400 })
       }
       default:

@@ -15,7 +15,7 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { getSetting } from './app-settings'
-import { mergeProperties, RESERVATION_EMAILS_KEY, type PropertyEmail } from './reservation-emails'
+import { mergeProperties, RESERVATION_EMAILS_KEY, isPortal, portalIds, type PropertyEmail } from './reservation-emails'
 import { buildDraft, type Notice } from './reservation-draft'
 import { draftGmail, draftStatus, deleteDraft, foundInSent, listGmailDrafts, inspectDraft, type GmailAttachment } from './gmail-send'
 import { getToken as getGuestyToken } from './guesty'
@@ -113,13 +113,15 @@ async function fetchLiveReservation(resId: string): Promise<LiveRes | null> {
  * draft deleted, its watch entry dropped, and the notice itself soft-deleted.
  * Returns the live lookups so the drafting pass reuses them instead of asking Guesty twice.
  */
-async function retireCanceledNotices(db: any, cfg: TaskAutomationCfg, today: string,
+async function retireCanceledNotices(db: any, cfg: TaskAutomationCfg, today: string, portal: Set<string>,
   out: { canceledRetired: number; errors: string[] }): Promise<Map<string, LiveRes>> {
   const seen = new Map<string, LiveRes>()
-  const { data: rows } = await db.from('reservation_notices').select('id,unit_no,reservation_id,draft_id')
+  const { data: rows } = await db.from('reservation_notices').select('id,property_id,unit_no,reservation_id,draft_id')
     .eq('arrival_date', today).is('deleted_at', null).is('sent_at', null).not('reservation_id', 'is', null)
     .limit(60)
   for (const n of (rows || []) as any[]) {
+    // A cancelled guest still in a building's portal has to be taken out of it, so that row stays (lib/portal-notices).
+    if (portal.has(str(n.property_id))) continue
     try {
       const live = await fetchLiveReservation(str(n.reservation_id))
       if (!live) continue
@@ -321,7 +323,7 @@ export async function runNoticeDrafts(opts: { dryRun?: boolean } = {}): Promise<
   const safety: any[] = []
   let liveById = new Map<string, LiveRes>()
   if (!opts.dryRun) {
-    try { liveById = await retireCanceledNotices(db, cfg, today, base) } catch { /* drafting still runs */ }
+    try { liveById = await retireCanceledNotices(db, cfg, today, portalIds(props), base) } catch { /* drafting still runs */ }
     try { await recreateTrashedDrafts(db, cfg, base) } catch { /* drafting still runs */ }
     try { const sw = await checkSupportDrafts(); base.sentDetected = sw.markedSent } catch { /* drafting still runs */ }
     // And the direct question: is it in Sent? This runs BEFORE the drafting pass below, so a
@@ -355,7 +357,8 @@ export async function runNoticeDrafts(opts: { dryRun?: boolean } = {}): Promise<
 
   for (const n0 of due) {
     const p = pById[str(n0.property_id)]
-    if (!p || !p.enabled || !str(p.to).trim()) { base.skipped++; continue }
+    // A portal building is never written to: the desk registers the guest on its site.
+    if (!p || !p.enabled || isPortal(p) || !str(p.to).trim()) { base.skipped++; continue }
     try {
       // Live enrichment: fill ETA / adults / children from Guesty when the notice is missing them
       // (Jon: "the form is missing the ETA field and the # of adults") and read the balance for

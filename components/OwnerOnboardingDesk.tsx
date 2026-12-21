@@ -7,16 +7,47 @@
 import { BookingLinksAdmin, OwnerBookingLinks } from '@/components/BookingLinksAdmin'
 import { remindState, REMIND_LABEL } from '@/lib/owner-onboard-remind'
 import { AddressInput } from './AddressInput'
-import { readRow, chipCounts, inChip, byLive, pendingOf, type Chip, type Read, type Pending } from '@/lib/owner-onboard-next'
+import { readRow, byLive, pendingOf, laneOf, stepStates, rowOfRecord, LANE_ORDER, LANE_TITLES, type Lane, type Read, type Pending, type Who } from '@/lib/owner-onboard-next'
 import { unitListing, matchUnits, type UnitMatch } from '@/lib/owner-onboard-listings'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Plus, Loader2, Copy, Check, Mail, Phone, MessageSquare, ExternalLink, FileUp, Download, Send, Lock, Printer, Search, Archive, Clock, ChevronDown } from 'lucide-react'
-import { OO_STEPS, OO_BEDS, OO_APPLIANCES, OO_APPLIANCE_LABEL, DEFAULT_GM, DEFAULT_SALES, DEFAULT_HOME, OO_DECISIONS, stockOf, orderTierLabel, linenLines, introEmail, withPhone, stepLabel, daysToLive, liveLabel, liveIn, feeLabel, DEFAULT_FEE, type OOIndexRow, type OOItem, type OOStepStatus, type OOHome, type OOTrack } from '@/lib/owner-onboard'
+import { OO_STEPS, OO_BEDS, OO_APPLIANCES, OO_APPLIANCE_LABEL, DEFAULT_GM, DEFAULT_SALES, DEFAULT_HOME, OO_DECISIONS, stockOf, orderTierLabel, linenLines, introEmail, withPhone, stepLabel, daysToLive, liveLabel, liveIn, feeLabel, DEFAULT_FEE, type OOIndexRow, type OOItem, type OOStepStatus, type OOHome } from '@/lib/owner-onboard'
 
 type Any = any
 const lab = 'text-[10.5px] uppercase tracking-[0.16em] text-muted font-semibold'
 const field = 'mt-1 w-full rounded-xl border border-line bg-white px-3 py-2 text-[13.5px] text-ink'
-const card = 'rounded-2xl border border-line bg-white p-5'
+const card = 'rounded-2xl border border-slate-300/70 bg-white p-5'
+/* ── COLOUR THAT CARRIES MEANING (Jon 12-17: "kind of hard to see… make it easier for me to see what's going on").
+   One colour per lane, used the same way everywhere on these pages: the pipeline tiles, the lane headers, the status
+   pill, the owner's at-a-glance panel. Red = past the live date, navy = our move, amber = the owner's move, green =
+   live, grey = completed. Steps: green done, amber in progress, grey to do. Theme tokens only (app/globals.css). ── */
+const LANE_TONE: Record<Lane, { dot: string; text: string; soft: string; edge: string; blurb: string }> = {
+  late: { dot: 'bg-rose-600', text: 'text-rose-700', soft: 'bg-rose-50', edge: 'border-rose-300', blurb: 'Past the planned live date' },
+  us: { dot: 'bg-brand-600', text: 'text-brand-700', soft: 'bg-brand-50', edge: 'border-brand-300', blurb: 'Our move next' },
+  owner: { dot: 'bg-amber-500', text: 'text-amber-800', soft: 'bg-amber-50', edge: 'border-amber-300', blurb: 'The owner has something to do' },
+  live: { dot: 'bg-emerald-600', text: 'text-emerald-700', soft: 'bg-emerald-50', edge: 'border-emerald-300', blurb: 'Taking guests, loose ends left' },
+  done: { dot: 'bg-slate-500', text: 'text-slate-700', soft: 'bg-slate-100', edge: 'border-slate-300', blurb: 'Finished' },
+}
+const STEP_TONE = { done: 'bg-emerald-600', doing: 'bg-amber-400', todo: 'bg-slate-300' }
+const STEP_WORD = { done: 'Done', doing: 'In progress', todo: 'To do' }
+/** Eight small blocks, one per step, in order: the whole onboarding at a glance. */
+function StepBar({ steps, wide }: { steps?: string; wide?: boolean }) {
+  const ss = stepStates(steps)
+  return (
+    <span className="inline-flex items-center gap-[3px]" role="img" aria-label={ss.map(s => s.label + ': ' + STEP_WORD[s.state]).join(', ')} title={ss.map(s => s.label + ': ' + STEP_WORD[s.state]).join('\n')}>
+      {ss.map(s => <i key={s.key} className={'block rounded-[3px] ' + (wide ? 'h-2.5 w-5 ' : 'h-2 w-3.5 ') + STEP_TONE[s.state]} />)}
+    </span>
+  )
+}
+/** Whose move it is, as a small tag. */
+function WhoTag({ who }: { who: Who }) {
+  if (who === 'none') return null
+  return <span className={'shrink-0 rounded-md px-1.5 py-px text-[11px] font-bold uppercase tracking-wide ' + (who === 'us' ? 'bg-brand-600 text-white' : 'bg-amber-100 text-amber-800')}>{who === 'us' ? 'Us' : 'Owner'}</span>
+}
+function StatusPill({ lane, label }: { lane: Lane | null; label: string }) {
+  const t = LANE_TONE[lane || 'done']
+  return <span className={'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[12px] font-semibold whitespace-nowrap ' + t.soft + ' ' + t.edge + ' ' + t.text}><i className={'block w-1.5 h-1.5 rounded-full ' + t.dot} />{label}</span>
+}
 const origin = () => (typeof window !== 'undefined' ? window.location.origin : '')
 const ownerLink = (code: string) => origin() + '/join/' + code
 
@@ -24,36 +55,7 @@ const ownerLink = (code: string) => origin() + '/join/' + code
 //    logged in… super visible in the main page and in the admin page… inventory finished and W-9 and ACH finished").
 //    One tag per thing, the same on the list and on the owner's page: green = done, amber = under way, red = not yet. ──
 const shortDay = (iso: string) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '')
-// QUIET ON PURPOSE (Jon, same day: "It looks noisy"): no coloured pills. On the list each thing is one narrow column
-// with a green tick, an amber "2/3" or clock, or a grey dash; on the owner's page it is one line of plain words.
-type TrackTone = 'ok' | 'wait' | 'no' | 'na'
-type TrackChip = { key: string; name: string; tone: TrackTone; /** a date or a count, when there is one */ detail: string; tip: string }
-function trackChips(t: OOTrack): TrackChip[] {
-  const all = (n: number) => n >= t.owners
-  const part = (n: number) => (t.owners > 1 ? `${n}/${t.owners}` : '')
-  return [
-    { key: 'intro', name: 'Intro email', tone: t.intro ? 'ok' : 'no', detail: shortDay(t.intro || t.introDraft || ''), tip: t.intro ? 'Introductory email sent ' + shortDay(t.intro) : t.introDraft ? 'Welcome email drafted for Jon to approve ' + shortDay(t.introDraft) : 'Introductory email not marked as sent' },
-    { key: 'portal', name: 'Portal email', tone: all(t.invited) ? 'ok' : t.invited ? 'wait' : 'no', detail: all(t.invited) ? shortDay(t.invitedAt) : t.invited ? part(t.invited) : '', tip: all(t.invited) ? 'Owner-portal email sent ' + shortDay(t.invitedAt) : t.invited ? `Owner-portal email sent to ${t.invited} of ${t.owners} owners` : 'Owner-portal email not sent (Send invite)' },
-    { key: 'signin', name: 'Signed in', tone: all(t.signedIn) ? 'ok' : t.signedIn || t.invited ? 'wait' : 'no', detail: all(t.signedIn) ? shortDay(t.seenAt) : t.signedIn ? part(t.signedIn) : '', tip: all(t.signedIn) ? 'Signed in to the portal, last ' + shortDay(t.seenAt) : t.signedIn ? `${t.signedIn} of ${t.owners} owners have signed in` : t.invited ? 'Portal email sent, not signed in yet' : 'Not signed in' },
-    { key: 'home', name: 'Home', tone: t.home ? 'ok' : 'no', detail: '', tip: t.home ? 'Home details are in' : 'Home details not filled in yet' },
-    { key: 'inventory', name: 'Inventory', tone: t.inventory === 'na' ? 'na' : t.inventory === 'done' ? 'ok' : t.inventory === 'started' ? 'wait' : 'no', detail: t.inventory === 'started' ? 'started' : '', tip: t.inventory === 'na' ? 'Not asked on this link' : t.inventory === 'done' ? 'Inventory finished' : t.inventory === 'started' ? 'Inventory started, not finished' : 'Inventory not started' },
-    { key: 'w9', name: 'W-9', tone: t.w9 === 'na' ? 'na' : t.w9 ? 'ok' : 'no', detail: '', tip: t.w9 === 'na' ? 'Not asked on this link' : t.w9 ? 'W-9 received' : 'W-9 not received' },
-    { key: 'ach', name: 'ACH', tone: t.ach === 'na' ? 'na' : t.ach ? 'ok' : 'no', detail: '', tip: t.ach === 'na' ? 'Not asked on this link' : t.ach ? 'ACH authorization received' : 'ACH authorization not received' },
-  ]
-}
-/** The owner's page: one line of plain words. */
-function TrackRow({ t }: { t: OOTrack }) {
-  return (
-    <div className="flex flex-wrap gap-x-6 gap-y-2">
-      {trackChips(t).filter(c => c.tone !== 'na').map(c => (
-        <span key={c.key} title={c.tip} className={'inline-flex items-center gap-1.5 text-[13.5px] whitespace-nowrap ' + (c.tone === 'no' ? 'text-muted' : 'text-ink')}>
-          {c.tone === 'ok' ? <Check size={15} className="text-emerald-600" /> : c.tone === 'wait' ? <Clock size={14} className="text-[#8C6D3A]" /> : <span className="inline-block w-[13px] h-[13px] rounded-full border border-line" />}
-          <span className={c.tone === 'no' ? '' : 'font-semibold'}>{c.name}</span>{c.detail ? <span className="text-muted text-[12.5px]">{c.detail}</span> : null}
-        </span>
-      ))}
-    </div>
-  )
-}
+// The owner's page now reads where the owner stands in the at-a-glance panel (AtAGlance, below), from pendingOf.
 const TRACK_TONE = { ok: 'bg-app text-ink border-line', no: 'bg-app text-muted border-line' }
 function copyText(t: string, done: () => void) {
   const fb = () => { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand('copy') } catch { /* */ } a.remove(); done() }
@@ -121,7 +123,7 @@ function Reminders({ rec, onRec }: { rec: Any; onRec: (r: Any) => void }) {
       {!st.on ? <p className="text-[13px] text-ink mt-1">{st.why}</p> : !st.plans.length ? <p className="text-[13px] text-ink mt-1">{st.why}</p> : (
         <ul className="mt-1 space-y-1.5">{st.plans.map(p => (
           <li key={p.owner} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink">
-            <span className="mr-auto"><b>{REMIND_LABEL[p.kind]}</b> · reminder {p.n} to {p.name || p.email} {p.due ? <span className="text-[#B4532A] font-semibold">goes out on the next weekday morning</span> : <>on or after <b>{day(p.dueAt)}</b></>}</span>
+            <span className="mr-auto"><b>{REMIND_LABEL[p.kind]}</b> · reminder {p.n} to {p.name || p.email} {p.due ? <span className="text-rose-700 font-semibold">goes out on the next weekday morning</span> : <>on or after <b>{day(p.dueAt)}</b></>}</span>
             {p.kind === 'call' ? <button type="button" disabled={!!busy} onClick={() => act({ action: 'call-done' }, 'cd')} className="oo-noprint rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink disabled:opacity-50">{busy === 'cd' ? 'Saving…' : 'Intro call done'}</button> : null}
             <button type="button" disabled={!!busy} onClick={() => act({ action: 'send', owner: p.owner }, 's' + p.owner)} className="oo-noprint rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink disabled:opacity-50">{busy === 's' + p.owner ? 'Sending…' : 'Send it now'}</button>
           </li>))}</ul>
@@ -154,7 +156,7 @@ function InviteOwner({ rec, onRec }: { rec: Any; onRec: (r: Any) => void }) {
   const chip = (a: Any) => <span className={'rounded-full px-2 py-0.5 text-[11.5px] font-semibold whitespace-nowrap ' + (a.hasPassword ? 'bg-emerald-50 text-emerald-800' : a.invitedAt ? 'bg-amber-50 text-amber-800' : 'bg-app text-muted')}>{a.hasPassword ? 'Active owner user' : a.invitedAt ? 'Invited, not set up yet' : 'Not invited'}</span>
   return (
     <section className={card}>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-1"><h2 className="font-serif text-[22px] leading-none text-ink mr-auto">{rows.length > 1 ? 'The owners’ portal accounts' : 'The owner’s portal account'} <Lock size={14} className="inline" /></h2></div>
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-1"><h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mr-auto">{rows.length > 1 ? 'The owners’ portal accounts' : 'The owner’s portal account'} <Lock size={14} className="inline" /></h2></div>
       <p className="text-[12.5px] text-muted mb-3">Each owner gets their own invite, with the team copied, and a second email to them alone with their private sign-in link: they click it, create their own password, and from then on sign in with their email and password, from the link or at <b className="text-ink">{host}/portal</b>. An owner account opens only this onboarding, never the rest of Lighthouse.</p>
       <ul className="divide-y divide-line border-y border-line">
         {rows.map((o, i) => { const a = o.access || {}; return (
@@ -202,7 +204,7 @@ function OwnerInfo({ rec, onRec }: { rec: Any; onRec: (r: Any) => void }) {
   const link = 'inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2 text-[13px] font-semibold text-ink hover:bg-app'
   return (
     <section className={card + ' mb-6'}>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-2"><h2 className="font-serif text-[22px] leading-none text-ink mr-auto">Owner information</h2>
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-2"><h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mr-auto">Owner information</h2>
         {!edit ? <button type="button" onClick={() => { setEdit(base()); setMsg('') }} className="oo-noprint text-[12.5px] font-semibold text-ink underline">Edit</button> : null}</div>
       {rec.business ? <p className="text-[13px] text-ink mb-2"><span className="text-muted">Owned by</span> <b>{rec.business}</b></p> : null}
       {!edit ? (
@@ -250,7 +252,7 @@ function InventoryReview({ rec, sup, units, uLabel, onApply, onMsg }: { rec: Any
   useEffect(() => { fetch('/api/owner-onboarding/settings').then(r => r.json()).then(d => setTeam(d?.settings?.walkTo || [])).catch(() => {}) }, [])
   const w = rec.walk || null
   const host = typeof window !== 'undefined' ? window.location.origin : ''
-  const link = w?.key ? `${host}/join/${rec.code}/walk?k=${w.key}` : ''
+  const link = w?.key ? `${host}/inv/${w.key}` : ''
   async function post(path: string, body: Any, tag: string) {
     setBusy(tag); setNote('')
     const d = await fetch(`/api/owner-onboarding/${rec.code}${path}`, { method: path ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json()).catch(() => null)
@@ -283,7 +285,7 @@ function InventoryReview({ rec, sup, units, uLabel, onApply, onMsg }: { rec: Any
       <div className="oo-noprint flex flex-wrap items-center gap-x-4 gap-y-2 mb-2 text-[12.5px]">
         {units.length > 1 ? <div className="inline-flex rounded-full bg-app p-0.5 font-semibold">{units.map((_, i) => <button key={i} type="button" onClick={() => setUi(i)} className={'rounded-full px-3 py-1 ' + (ui === i ? 'bg-white text-ink shadow-sm' : 'text-muted')}>{uLabel(i)}</button>)}</div> : null}
         <label className="inline-flex items-center gap-1.5 text-ink"><input type="checkbox" checked={short} onChange={e => setShort(e.target.checked)} /> Only what is short or decided</label>
-        <span className="text-muted ml-auto"><b className="text-[#B4532A]">{toBuy}</b> to buy · <b className="text-ink">{declined}</b> not buying · <b className="text-ink">{unknown}</b> not counted yet</span>
+        <span className="text-muted ml-auto"><b className="text-rose-700">{toBuy}</b> to buy · <b className="text-ink">{declined}</b> not buying · <b className="text-ink">{unknown}</b> not counted yet</span>
       </div>
       <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-[12.5px]">
         <thead><tr className="text-left text-[10.5px] uppercase tracking-wider text-muted border-b border-line"><th className="py-1.5 font-semibold">Item</th><th className="px-1 text-right font-semibold">Needs</th><th className="px-1 text-right font-semibold">Owner says</th><th className="px-1 text-right font-semibold">Walkthrough</th><th className="px-1 text-right font-semibold">To buy</th><th className="pl-2 font-semibold">Decision</th></tr></thead>
@@ -295,7 +297,7 @@ function InventoryReview({ rec, sup, units, uLabel, onApply, onMsg }: { rec: Any
             <td className="px-1 text-right">{i.qty > 1
               ? <input inputMode="numeric" defaultValue={s.walk == null ? '' : String(s.walk)} key={i.key + ':' + (s.walk ?? '')} placeholder="—" onBlur={e => { const v = e.target.value.replace(/\D/g, ''); if ((v === '' ? null : Number(v)) !== s.walk) save({ walkCounts: { [i.key]: v === '' ? null : Number(v) } }) }} className={inp + ' oo-noprint'} />
               : <select value={s.walk == null ? '' : s.walk >= 1 ? '1' : '0'} onChange={e => save({ walkCounts: { [i.key]: e.target.value === '' ? null : Number(e.target.value) } })} className="oo-noprint rounded-lg border border-line px-1.5 py-1 text-[12.5px] text-ink"><option value="">—</option><option value="1">Yes</option><option value="0">No</option></select>}</td>
-            <td className={'px-1 text-right tabular-nums font-semibold ' + (s.toBuy > 0 ? 'text-[#B4532A]' : 'text-emerald-700')}>{s.decision ? '0' : s.onHand == null ? <span className="text-muted font-normal">{i.qty}?</span> : s.toBuy}</td>
+            <td className={'px-1 text-right tabular-nums font-semibold ' + (s.toBuy > 0 ? 'text-rose-700' : 'text-emerald-700')}>{s.decision ? '0' : s.onHand == null ? <span className="text-muted font-normal">{i.qty}?</span> : s.toBuy}</td>
             <td className="pl-2"><select value={s.decision} onChange={e => save({ decisions: { [i.key]: e.target.value } })} className={'oo-noprint rounded-lg border border-line px-1.5 py-1 text-[12.5px] max-w-[190px] ' + (s.decision ? 'text-ink font-semibold bg-app' : 'text-muted')}><option value="">Buy what is short</option>{OO_DECISIONS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}</select></td>
           </tr>))])}</tbody>
       </table></div>
@@ -323,7 +325,7 @@ function Fold({ code, id, title, summary, done, children }: { code: string; id: 
   return (
     <section id={'oo-' + id} className={card + ' scroll-mt-4'}>
       <button type="button" onClick={() => put(!open)} aria-expanded={open} className="oo-fold-head flex w-full items-center gap-x-3 text-left">
-        <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mr-auto min-w-0"><span className="font-serif text-[22px] leading-none text-ink">{title}</span>{summary ? <span className="text-[12.5px] text-muted">{summary}</span> : null}</span>
+        <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mr-auto min-w-0"><span className="font-sans font-semibold text-[18px] leading-tight text-ink">{title}</span>{summary ? <span className="text-[12.5px] text-muted">{summary}</span> : null}</span>
         <ChevronDown size={18} className={'oo-noprint shrink-0 text-muted transition-transform ' + (open ? '' : '-rotate-90')} />
       </button>
       <div hidden={!open} className="oo-fold-body mt-3">{children}</div>
@@ -409,7 +411,7 @@ function OrderList({ rec, units, onRec }: { rec: Any; units: string[]; onRec: (r
     <section className={card}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <button type="button" onClick={toggleFold} aria-expanded={!fold} className="flex items-baseline gap-x-3 gap-y-1 flex-wrap text-left mr-auto min-w-0">
-          <h2 className="font-serif text-[22px] leading-none text-ink">Order list</h2>
+          <h2 className="font-sans font-semibold text-[18px] leading-tight text-ink">Order list</h2>
           <span className="text-[12.5px] text-muted">{summary}</span>
         </button>
         {o ? <span className={'rounded-full px-2 py-0.5 text-[11.5px] font-semibold ' + (o.status === 'approved' ? 'bg-emerald-50 text-emerald-800' : o.status === 'changes' ? 'bg-amber-50 text-amber-800' : o.status === 'sent' ? 'bg-app text-ink' : 'bg-app text-muted')}>{o.status === 'approved' ? (o.review?.self ? 'Owner is ordering it themselves' : 'Approved by the owner') : o.status === 'changes' ? 'Owner asked for changes' : o.status === 'sent' ? 'With the owner for review' : 'Draft'}</span> : null}
@@ -559,7 +561,7 @@ function IntroEmail({ rec, onRec }: { rec: Any; onRec?: (r: Any) => void }) {
   return (
     <section className={card}>
       <div className="flex flex-wrap items-center gap-2 mb-3">
-        <h2 className="font-serif text-[22px] leading-none text-ink">Introductory email</h2>
+        <h2 className="font-sans font-semibold text-[18px] leading-tight text-ink">Introductory email</h2>
         <span className={'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[12px] font-semibold mr-auto ' + (intro ? TRACK_TONE.ok : TRACK_TONE.no)}>{intro ? <Check size={12} className="text-emerald-600" /> : null}{intro ? 'Sent ' + shortDay(intro.at) + (intro.by ? ' by ' + intro.by.split('@')[0] : '') : rec.introDraft ? 'Drafted for Jon ' + shortDay(rec.introDraft.at) + ', waiting for his OK' : 'Not sent yet'}</span>
       </div>
       {rec.intakeReview?.lines?.length ? (
@@ -742,8 +744,8 @@ export function OwnerOnboardingDesk() {
   const [links, setLinks] = useState<OOIndexRow[] | null>(null)
   const [q, setQ] = useState('')
   const [showArch, setShowArch] = useState(false)
-  // FILTER CHIPS (revamp PR 4): Needs us (default) · Waiting on owner · Live · All.
-  const [chip, setChip] = useState<Chip>('open')
+  // THE PIPELINE (Jon 12-17): the tiles on top filter the list; Open shows every lane, grouped, most urgent first.
+  const [chip, setChip] = useState<'open' | Lane>('open')
   const [bookOpen, setBookOpen] = useState(false)
   const [peek, setPeek] = useState<string | null>(null)   // tapped owner name (mobile): its pending card stays open
   const [sum, setSum] = useState<{ text: string; at: string } | null>(null)
@@ -796,14 +798,19 @@ export function OwnerOnboardingDesk() {
   const todayYmd = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
   const nowMs = Date.now()
   const reads: Read[] = inScope.map(l => readRow(l as Any, todayYmd, nowMs))
-  const counts = chipCounts(reads)
-  // ALWAYS BY LIVE DATE (Jon 12-14); Completed is its own filter, never in the default Open view. Archived rows show
-  // only with the Archived box ticked, after the rest.
-  const shown = [...reads.filter(x => inChip(x, chip) || (showArch && x.status.key === 'archived'))].sort((a, b) => Number(a.status.key === 'archived') - Number(b.status.key === 'archived') || byLive(a, b, chip === 'done'))
-  const CHIPS: { key: Chip; label: string }[] = [{ key: 'open', label: 'Open' }, { key: 'us', label: 'Needs us' }, { key: 'owner', label: 'Waiting on owner' }, { key: 'live', label: 'Live, finishing up' }, { key: 'done', label: 'Completed' }]
+  const laneBy = new Map(reads.map(x => [x.row.code, laneOf(x)]))
+  const counts: Record<'open' | Lane, number> = { open: 0, late: 0, us: 0, owner: 0, live: 0, done: 0 }
+  for (const x of reads) { const k = laneBy.get(x.row.code); if (!k) continue; counts[k]++; if (k !== 'done') counts.open++ }
+  const inView = (x: Read) => { const k = laneBy.get(x.row.code); return chip === 'open' ? !!k && k !== 'done' : k === chip }
+  // ALWAYS BY LIVE DATE (Jon 12-14), inside each lane; Completed is its own filter, never in the default Open view.
+  // Archived rows show only with the Archived box ticked, after the rest.
+  const laneRank = (x: Read) => { const k = laneBy.get(x.row.code); return k ? LANE_ORDER.indexOf(k) : 99 }
+  const shown = [...reads.filter(x => inView(x) || (showArch && x.status.key === 'archived'))].sort((a, b) => laneRank(a) - laneRank(b) || byLive(a, b, chip === 'done'))
+  const TILES: ('open' | Lane)[] = ['open', 'late', 'us', 'owner', 'live', 'done']
   const hovX = hov ? shown.find(x => x.row.code === hov.code) : undefined
   const peekX = peek ? shown.find(x => x.row.code === peek) : undefined
-  const toneOf = (k: string) => (k === 'late' ? 'text-red-700 font-semibold' : k === 'live' ? 'text-emerald-700' : k === 'waiting' ? 'text-[#8C6D3A]' : 'text-muted')
+  // a lane header before the first row of each lane (Open view only; one lane needs no header)
+  const headAt = (i: number) => { if (chip !== 'open') return null; const k = laneBy.get(shown[i].row.code) || null; const prev = i ? laneBy.get(shown[i - 1].row.code) || null : undefined; return k !== prev ? k : undefined }
   const P = (k: 'gm' | 'sales', key: string, label: string) => <label className="block"><span className={lab}>{label}</span><input value={f[k][key]} onChange={e => setF({ ...f, [k]: { ...f[k], [key]: e.target.value } })} className={field} /></label>
 
   return (
@@ -885,38 +892,52 @@ export function OwnerOnboardingDesk() {
         </form>
       ) : null}
 
-      {/* THE SUMMARY ON TOP (revamp PR 4): 2-3 sentences from the same rules as the list, number-guarded, 10 min cache. */}
-      {sum ? <p className="mb-4 rounded-2xl border border-line bg-app px-4 py-3 text-[13.5px] text-ink leading-relaxed">{sum.text}</p> : null}
-      <section className="rounded-2xl border border-line bg-white">
-        <div className="flex flex-wrap items-center gap-2 p-4 border-b border-line">
-          <h2 className="font-serif text-[24px] leading-none text-ink mr-auto">Owners <span className="text-muted text-[15px]">{shown.length}</span></h2>
-                    <label className="inline-flex items-center gap-1.5 text-[12.5px] text-muted" title="Show archived links at the end of the list"><input type="checkbox" checked={showArch} onChange={e => setShowArch(e.target.checked)} /> Archived</label>
-          <label className="flex items-center gap-2 rounded-xl border border-line px-3 py-2 w-full sm:w-64"><Search size={14} className="text-muted" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Find an owner or property" className="w-full min-w-0 text-[13px] bg-transparent outline-none" /></label>
+      {/* THE PIPELINE (Jon 12-17: "centralize the data and make it easier for me to see what's going on"): one tile per
+          lane with its count; a tile filters the list below. Open = every lane still in progress. */}
+      {links && inScope.length ? (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mb-4" role="tablist" aria-label="Which owners">
+          {TILES.map(k => { const t = k === 'open' ? null : LANE_TONE[k]; const on = chip === k; return (
+            <button key={k} type="button" role="tab" aria-selected={on} onClick={() => setChip(k)}
+              className={'relative overflow-hidden rounded-xl border bg-white px-3.5 pt-3 pb-2.5 text-left transition ' + (on ? 'border-ink ring-1 ring-ink shadow-soft' : 'border-slate-300/70 hover:border-ink/40')}>
+              <i className={'absolute inset-x-0 top-0 h-1 ' + (t ? t.dot : 'bg-ink')} />
+              <span className={'block text-[28px] leading-none font-semibold tabular-nums ' + (t && counts[k] && k === 'late' ? t.text : 'text-ink')}>{counts[k]}</span>
+              <span className="block mt-1.5 text-[13px] font-semibold text-ink">{k === 'open' ? 'All open' : LANE_TITLES[k]}</span>
+              <span className="block text-[11.5px] text-muted leading-snug">{k === 'open' ? 'Every onboarding in progress' : t!.blurb}</span>
+            </button>) })}
         </div>
-        {links && inScope.length ? (
-          <div className="flex flex-wrap items-center gap-1.5 px-4 py-2.5 border-b border-line" role="tablist" aria-label="Which owners">
-            {CHIPS.map(c => <button key={c.key} type="button" role="tab" aria-selected={chip === c.key} onClick={() => setChip(c.key)} className={'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12.5px] ' + (chip === c.key ? 'bg-ink text-white border-ink font-semibold' : 'bg-white text-ink border-line')}>{c.label}<span className="tabular-nums font-semibold">{counts[c.key]}</span></button>)}
-          </div>
-        ) : null}
-        {!links ? <p className="py-10 text-center text-muted"><Loader2 size={15} className="inline animate-spin" /></p> : !shown.length ? <p className="p-5 text-[13px] text-muted">{inScope.length ? (chip === 'us' ? 'Nothing needs us right now.' : chip === 'owner' ? 'Nobody is waiting on an owner.' : chip === 'done' ? 'No completed onboardings yet.' : chip === 'open' ? 'Every onboarding is complete.' : 'No owners here.') : 'No owner links yet. Make the first with “New owner link”.'}</p> : (
+      ) : null}
+      {/* THE SUMMARY (revamp PR 4): 2-3 sentences from the same rules as the list, number-guarded, 10 min cache. */}
+      {sum ? <div className="mb-4 flex gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3"><span className="mt-0.5 shrink-0 text-[11px] font-bold uppercase tracking-wider text-brand-700">Today</span><p className="text-[13.5px] text-ink leading-relaxed">{sum.text}</p></div> : null}
+      <section className="rounded-2xl border border-slate-300/70 bg-white">
+        <div className="flex flex-wrap items-center gap-2 p-4 border-b border-slate-200">
+          <h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mr-auto">{chip === 'open' ? 'Open onboardings' : LANE_TITLES[chip]} <span className="text-muted font-normal text-[15px] tabular-nums">{shown.length}</span></h2>
+          <span className="hidden lg:inline-flex items-center gap-3 text-[11.5px] text-muted mr-2" aria-hidden><span className="inline-flex items-center gap-1"><i className={'block h-2 w-3 rounded-[2px] ' + STEP_TONE.done} />Done</span><span className="inline-flex items-center gap-1"><i className={'block h-2 w-3 rounded-[2px] ' + STEP_TONE.doing} />In progress</span><span className="inline-flex items-center gap-1"><i className={'block h-2 w-3 rounded-[2px] ' + STEP_TONE.todo} />To do</span></span>
+          <label className="inline-flex items-center gap-1.5 text-[12.5px] text-muted" title="Show archived links at the end of the list"><input type="checkbox" checked={showArch} onChange={e => setShowArch(e.target.checked)} /> Archived</label>
+          <label className="flex items-center gap-2 rounded-xl border border-slate-300 px-3 py-2 w-full sm:w-64"><Search size={14} className="text-muted" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Find an owner or property" className="w-full min-w-0 text-[13px] bg-transparent outline-none" /></label>
+        </div>
+        {!links ? <p className="py-10 text-center text-muted"><Loader2 size={15} className="inline animate-spin" /></p> : !shown.length ? <p className="p-5 text-[13px] text-muted">{inScope.length ? (chip === 'us' ? 'Nothing needs us right now.' : chip === 'late' ? 'Nobody is past their live date.' : chip === 'owner' ? 'Nobody is waiting on an owner.' : chip === 'done' ? 'No completed onboardings yet.' : chip === 'open' ? 'Every onboarding is complete.' : 'No owners here.') : 'No owner links yet. Make the first with “New owner”.'}</p> : (
           <>
           {/* ON A PHONE (2026-12-16): one card per owner instead of a table that scrolls sideways. */}
-          <ul className="md:hidden divide-y divide-line">{shown.map(x => { const l = x.row as unknown as OOIndexRow; return (
-            <li key={l.code}><a href={'/owner-onboarding/' + l.code} className="block px-4 py-3 active:bg-app">
-              <div className="flex items-baseline gap-2"><span className="font-semibold text-ink text-[14px] mr-auto">{l.ownerName || 'Owner'}</span><span className={'text-[12px] ' + toneOf(x.status.key)}>{x.status.label}</span></div>
-              <div className="text-[12.5px] text-muted mt-0.5">{[l.property, l.unitLabel].filter(Boolean).join(' · ') || 'No home yet'}{l.liveDate && !l.liveSince ? ' · live ' + liveLabel(l.liveDate) : ''}</div>
-              <div className="flex items-center gap-2 mt-1.5"><span className="inline-block w-12 h-1.5 rounded-full bg-line overflow-hidden shrink-0"><i className="block h-full bg-emerald-600" style={{ width: Math.round(100 * x.progress.done / x.progress.total) + '%' }} /></span><span className={'text-[12.5px] min-w-0 ' + (x.next.who === 'us' ? 'text-ink font-semibold' : 'text-muted')}>{x.next.text}</span></div>
-            </a></li>) })}</ul>
-          <div className="hidden md:block overflow-x-auto"><table className="w-full min-w-[880px] text-[13px]">
-            <thead><tr className="text-left text-[10.5px] uppercase tracking-[0.14em] text-muted border-b border-line"><th className="py-2.5 pl-4 pr-3 font-semibold">Owner</th><th className="pr-3 font-semibold">Home</th><th className="pr-3 font-semibold">Live date</th><th className="pr-3 font-semibold">Status</th><th className="pr-3 font-semibold">Progress</th><th className="pr-4 font-semibold">Next step</th></tr></thead>
-            <tbody>{shown.map(x => { const l = x.row as unknown as OOIndexRow; return (<Fragment key={l.code}>
-              <tr onClick={() => { window.location.href = '/owner-onboarding/' + l.code }} onMouseEnter={e => hoverRow(l.code, e.currentTarget)} onMouseLeave={() => hoverRow(l.code, null)} data-oo-row={l.code} className="border-b border-line last:border-0 cursor-pointer hover:bg-app align-top">
-                <td className="py-2.5 pl-4 pr-3 font-semibold text-ink"><button type="button" aria-expanded={peek === l.code} onClick={e => { e.stopPropagation(); setPeek(v => (v === l.code ? null : l.code)) }} className="text-left font-semibold text-ink underline decoration-dotted decoration-line underline-offset-4 hover:decoration-ink">{l.ownerName || '—'}</button>{l.archived ? <span className="ml-1 text-[11px] text-muted">(archived)</span> : null}{feeLabel(l.fee) ? <span className="block text-[11.5px] font-normal text-muted mt-0.5">{feeLabel(l.fee)} fee</span> : null}</td>
-                <td className="py-2.5 pr-3 text-ink">{[l.property, l.unitLabel].filter(Boolean).join(' · ') || <span className="text-muted">—</span>}{(l.units || 0) > 1 ? <span className="block text-[11.5px] text-muted mt-0.5">{l.units} units</span> : null}</td>
-                <td className="py-2.5 pr-3 whitespace-nowrap"><LiveCell liveDate={l.liveDate} liveSince={l.liveSince} /></td>
-                <td className="py-2.5 pr-3 whitespace-nowrap"><span className={'text-[12.5px] ' + toneOf(x.status.key)} title={l.liveDate ? 'Planned live date ' + liveLabel(l.liveDate) : 'No live date set'}>{x.status.label}</span></td>
-                <td className="py-2.5 pr-3 whitespace-nowrap"><span title={x.progress.tip} className="inline-flex items-center gap-2"><span className="inline-block w-14 h-1.5 rounded-full bg-line overflow-hidden"><i className="block h-full bg-emerald-600" style={{ width: Math.round(100 * x.progress.done / x.progress.total) + '%' }} /></span><span className="text-[12.5px] text-ink tabular-nums">{x.progress.label}</span></span></td>
-                <td className="py-2.5 pr-4"><div className="flex items-start gap-2"><span className={'text-[12.5px] min-w-0 ' + (x.next.who === 'us' ? 'text-ink font-semibold' : 'text-muted')}>{x.next.text}</span>{<a href={'/owner-onboarding/' + l.code} onClick={e => e.stopPropagation()} className="ml-auto shrink-0 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:border-ink/40">Open</a>}</div></td>
+          <ul className="md:hidden">{shown.map((x, i) => { const l = x.row as unknown as OOIndexRow; const head = headAt(i); const ln = laneBy.get(l.code) || null; return (
+            <Fragment key={l.code}>
+            {head !== undefined && head !== null ? <li className={'px-4 py-2 border-y border-slate-200 text-[12px] font-bold uppercase tracking-wider flex items-center gap-2 ' + LANE_TONE[head].soft + ' ' + LANE_TONE[head].text}><i className={'block w-2 h-2 rounded-full ' + LANE_TONE[head].dot} />{LANE_TITLES[head]} <span className="tabular-nums">{counts[head]}</span></li> : null}
+            <li className="border-b border-slate-200 last:border-0"><a href={'/owner-onboarding/' + l.code} className="block px-4 py-3 active:bg-app">
+              <div className="flex items-center gap-2"><span className="font-semibold text-ink text-[14.5px] mr-auto">{l.ownerName || 'Owner'}</span><StatusPill lane={ln} label={x.status.label} /></div>
+              <div className="text-[12.5px] text-slate-700 mt-0.5">{[l.property, l.unitLabel].filter(Boolean).join(' · ') || 'No home yet'}{l.liveDate && !l.liveSince ? ' · live ' + liveLabel(l.liveDate) : ''}</div>
+              <div className="flex items-center gap-2 mt-2"><StepBar steps={l.steps} /><span className="text-[12px] text-slate-700 tabular-nums">{x.progress.label}</span></div>
+              <div className="flex items-start gap-2 mt-1.5"><WhoTag who={x.next.who} /><span className="text-[13px] min-w-0 text-ink">{x.next.text}</span></div>
+            </a></li></Fragment>) })}</ul>
+          <div className="hidden md:block overflow-x-auto"><table className="w-full min-w-[920px] text-[13px]">
+            <thead><tr className="text-left text-[11px] uppercase tracking-[0.12em] text-slate-700 border-b border-slate-200 bg-app/60"><th className="py-2.5 pl-4 pr-3 font-bold">Owner</th><th className="pr-3 font-bold">Home</th><th className="pr-3 font-bold">Live date</th><th className="pr-3 font-bold">Status</th><th className="pr-3 font-bold">Steps</th><th className="pr-4 font-bold">Next step</th></tr></thead>
+            <tbody>{shown.map((x, i) => { const l = x.row as unknown as OOIndexRow; const head = headAt(i); const ln = laneBy.get(l.code) || null; return (<Fragment key={l.code}>
+              {head !== undefined && head !== null ? <tr><td colSpan={6} className={'px-4 py-2 border-y border-slate-200 ' + LANE_TONE[head].soft}><span className={'inline-flex items-center gap-2 text-[12px] font-bold uppercase tracking-wider ' + LANE_TONE[head].text}><i className={'block w-2 h-2 rounded-full ' + LANE_TONE[head].dot} />{LANE_TITLES[head]} <span className="tabular-nums">{counts[head]}</span><span className="normal-case tracking-normal font-normal text-slate-700">· {LANE_TONE[head].blurb}</span></span></td></tr> : null}
+              <tr onClick={() => { window.location.href = '/owner-onboarding/' + l.code }} onMouseEnter={e => hoverRow(l.code, e.currentTarget)} onMouseLeave={() => hoverRow(l.code, null)} data-oo-row={l.code} className="border-b border-slate-200 last:border-0 cursor-pointer hover:bg-app align-top">
+                <td className="py-3 pl-4 pr-3 font-semibold text-ink"><button type="button" aria-expanded={peek === l.code} onClick={e => { e.stopPropagation(); setPeek(v => (v === l.code ? null : l.code)) }} className="text-left text-[14px] font-semibold text-ink underline decoration-dotted decoration-slate-400 underline-offset-4 hover:decoration-ink">{l.ownerName || '—'}</button>{l.archived ? <span className="ml-1 text-[11px] text-muted">(archived)</span> : null}{feeLabel(l.fee) ? <span className="block text-[11.5px] font-normal text-slate-700 mt-0.5">{feeLabel(l.fee)} fee</span> : null}</td>
+                <td className="py-3 pr-3 text-ink">{[l.property, l.unitLabel].filter(Boolean).join(' · ') || <span className="text-muted">—</span>}{(l.units || 0) > 1 ? <span className="block text-[11.5px] text-slate-700 mt-0.5">{l.units} units</span> : null}</td>
+                <td className="py-3 pr-3 whitespace-nowrap"><LiveCell liveDate={l.liveDate} liveSince={l.liveSince} /></td>
+                <td className="py-3 pr-3"><span title={l.liveDate ? 'Planned live date ' + liveLabel(l.liveDate) : 'No live date set'}><StatusPill lane={ln} label={x.status.label} /></span></td>
+                <td className="py-3 pr-3 whitespace-nowrap"><span className="inline-flex flex-col gap-1"><StepBar steps={l.steps} /><span className="text-[11.5px] text-slate-700 tabular-nums">{x.progress.label} done</span></span></td>
+                <td className="py-3 pr-4"><div className="flex items-start gap-2"><WhoTag who={x.next.who} /><span className={'text-[13px] min-w-0 ' + (x.next.who === 'none' ? 'text-slate-700' : 'text-ink font-medium')}>{x.next.text}</span><a href={'/owner-onboarding/' + l.code} onClick={e => e.stopPropagation()} className="ml-auto shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:border-ink">Open</a></div></td>
               </tr>
             </Fragment>) })}</tbody>
           </table></div>
@@ -938,9 +959,9 @@ export function OwnerOnboardingDesk() {
 /** THE LIVE DATE, EASY TO SEE (Jon 12-14): the date, and how far off it is. */
 function LiveCell({ liveDate, liveSince }: { liveDate?: string; liveSince?: string }) {
   if (liveSince) return <span className="text-[12.5px] text-emerald-700 font-semibold">Live since {liveLabel(liveSince)}</span>
-  if (!liveDate) return <span className="text-[12.5px] text-muted">Not set</span>
+  if (!liveDate) return <span className="text-[12.5px] text-slate-700 italic">Not set</span>
   const d = daysToLive(liveDate)
-  return <span><span className="block text-[13px] font-semibold text-ink">{liveLabel(liveDate)}</span>{d != null ? <span className={'block text-[11.5px] ' + (d < 0 ? 'text-red-700' : d <= 14 ? 'text-amber-800' : 'text-muted')}>{liveIn(d)}</span> : null}</span>
+  return <span><span className="block text-[13px] font-semibold text-ink">{liveLabel(liveDate)}</span>{d != null ? <span className={'block text-[11.5px] font-semibold ' + (d < 0 ? 'text-rose-700' : d <= 14 ? 'text-amber-700' : 'text-slate-700 font-normal')}>{liveIn(d)}</span> : null}</span>
 }
 
 function HandoffSettings() {
@@ -969,6 +990,73 @@ function HandoffSettings() {
   )
 }
 
+// ── AT A GLANCE (Jon 12-17: "the data is kind of all over the place… centralize the data and make it easier for me to
+// see what's going on"). The first thing on an owner's page: status and whose move it is, the live date, the eight
+// steps, what is still open, the next reminder, and where each owner stands on the portal. Read with the same rules as
+// the list (lib/owner-onboard-next rowOfRecord → readRow), so both pages always say the same thing. Read-only. ──
+// MARK IT DONE BY HAND (Jon 12-17: "Should be able to mark done if i want"): each step tile has a Mark done / Undo
+// button, and the whole onboarding has Mark complete, right here, without going down to the timeline.
+function AtAGlance({ rec, onStep, onComplete }: { rec: Any; onStep: (k: string, status: OOStepStatus) => void; onComplete: () => void }) {
+  const now = Date.now()
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(now))
+  let rs: Any = null
+  try { rs = remindState(rec, now) } catch { rs = null }
+  const row = rowOfRecord(rec, rs)
+  const x = readRow(row, today, now)
+  const lane = laneOf(x)
+  const p = pendingOf(row, now)
+  const t = LANE_TONE[lane || 'done']
+  const d = row.liveDate ? daysToLive(row.liveDate) : null
+  const owners = [{ name: rec.custom.ownerName, a: rec.ownerAccess }, ...(rec.owners || []).map((o: Any) => ({ name: o.name, a: o.access }))]
+  return (
+    <section className={'mb-6 rounded-2xl border-2 bg-white overflow-hidden ' + t.edge}>
+      <div className={'flex flex-wrap items-center gap-x-5 gap-y-3 px-5 py-4 ' + t.soft}>
+        <div className="min-w-0 mr-auto">
+          <p className={lab}>Where it stands</p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2"><StatusPill lane={lane} label={x.status.label} />{lane ? <span className={'text-[12.5px] font-semibold ' + t.text}>{LANE_TITLES[lane]}</span> : null}</div>
+        </div>
+        <div className="min-w-0">
+          <p className={lab}>Next step</p>
+          <div className="mt-1.5 flex items-start gap-2"><WhoTag who={x.next.who} /><span className="text-[15px] font-semibold text-ink">{x.next.text}</span></div>
+        </div>
+        <div className="min-w-0 sm:text-right">
+          <p className={lab}>Live date</p>
+          <p className="mt-1.5 text-[15px] font-semibold text-ink">{row.liveDate ? liveLabel(row.liveDate) : <span className="text-rose-700">Not set</span>}{d != null && !row.stage ? <span className={'ml-2 text-[12.5px] ' + (d < 0 ? 'text-rose-700' : d <= 14 ? 'text-amber-700' : 'text-slate-700 font-normal')}>{d < 0 ? 'passed ' + liveIn(d) : liveIn(d)}</span> : null}</p>
+        </div>
+      </div>
+      <div className="px-5 py-4 border-t border-slate-200">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2.5"><p className={lab + ' mr-auto'}>The eight steps</p><span className="text-[12.5px] font-semibold text-ink tabular-nums">{x.progress.label} done</span>
+          <button type="button" onClick={onComplete} className={'oo-noprint rounded-lg px-3 py-1.5 text-[12.5px] font-semibold ' + (rec.completedAt ? 'border border-slate-300 bg-white text-ink hover:border-ink' : 'bg-emerald-600 text-white hover:bg-emerald-700')}>{rec.completedAt ? 'Reopen this onboarding' : <><Check size={13} className="inline -mt-0.5" /> Mark whole onboarding complete</>}</button></div>
+        <ol className="grid grid-cols-4 lg:grid-cols-8 gap-1.5">
+          {stepStates(row.steps).map((s, i) => (
+            <li key={s.key} className={'rounded-lg px-2 py-2 border ' + (s.state === 'done' ? 'bg-emerald-50 border-emerald-200' : s.state === 'doing' ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-300/70')}>
+              <span className={'block h-1.5 rounded-full mb-1.5 ' + STEP_TONE[s.state]} />
+              <span className="block text-[12px] font-semibold text-ink leading-tight">{i + 1}. {s.label}</span>
+              <span className={'block text-[11.5px] ' + (s.state === 'done' ? 'text-emerald-700' : s.state === 'doing' ? 'text-amber-800 font-semibold' : 'text-slate-700')}>{STEP_WORD[s.state]}</span>
+              <button type="button" onClick={() => onStep(s.key, s.state === 'done' ? 'todo' : 'done')} title={s.state === 'done' ? 'Set back to To do' : 'Mark this step done'}
+                className={'oo-noprint mt-1.5 w-full rounded-md px-1.5 py-1 text-[11.5px] font-semibold ' + (s.state === 'done' ? 'text-slate-700 hover:text-ink underline' : 'border border-emerald-600 text-emerald-700 bg-white hover:bg-emerald-600 hover:text-white')}>{s.state === 'done' ? 'Undo' : 'Mark done'}</button>
+            </li>))}
+        </ol>
+      </div>
+      <div className="grid gap-4 md:grid-cols-2 px-5 py-4 border-t border-slate-200">
+        <div>
+          <p className={lab}>Still open {p.open.length ? <span className="text-rose-700">· {p.open.length}</span> : null}</p>
+          {p.open.length ? <ul className="mt-1.5 space-y-1">{p.open.map(o => <li key={o.label} className="flex items-baseline gap-2 text-[13px]"><i className="block w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0 translate-y-[-1px]" /><span className="font-semibold text-ink">{o.label}</span><span className="text-slate-700 ml-auto text-right">{o.state}</span></li>)}</ul>
+            : <p className="mt-1.5 text-[13px] text-emerald-700 font-semibold"><Check size={13} className="inline" /> Nothing open</p>}
+          {p.doneLabels.length ? <p className="mt-2 text-[12px] text-emerald-800"><span className="font-semibold">Done</span> · {p.doneLabels.join(', ')}</p> : null}
+        </div>
+        <div>
+          <p className={lab}>Owner portal</p>
+          <ul className="mt-1.5 space-y-1">{owners.map((o: Any, i: number) => { const signed = !!(o.a?.lastSeenAt || o.a?.activatedAt); return (
+            <li key={i} className="flex items-baseline gap-2 text-[13px]"><i className={'block w-1.5 h-1.5 rounded-full shrink-0 translate-y-[-1px] ' + (signed ? 'bg-emerald-600' : o.a?.invitedAt ? 'bg-amber-500' : 'bg-slate-400')} /><span className="font-semibold text-ink truncate">{o.name || 'Owner ' + (i + 1)}</span>
+              <span className="text-slate-700 ml-auto text-right">{signed ? 'Signed in ' + shortDay(o.a.lastSeenAt || o.a.activatedAt) : o.a?.invitedAt ? 'Invited ' + shortDay(o.a.invitedAt) + ', not signed in' : 'Not invited'}</span></li>) })}</ul>
+          <p className="mt-2 text-[12.5px] text-ink"><span className="font-semibold">Reminders</span> · <span className="text-slate-700">{p.reminder || 'None planned'}</span></p>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 // ── one owner: the report ──
 export function OwnerOnboardingReport({ code }: { code: string }) {
   const [rec, setRec] = useState<Any>(null)
@@ -989,6 +1077,9 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
     if (!d?.ok) { setMsg(d?.error || 'Not saved. Check your connection.'); load() }
   }
   const [eu, setEu] = useState(0)
+  // the unit card in view in the slider (Jon 12-17: "on that page you can slide like cards")
+  const [cur, setCur] = useState(0)
+  const slider = useRef<HTMLDivElement>(null)
   async function linen(action: string, extra: Any = {}) { setBusy('linen'); const d = await fetch(`/api/owner-onboarding/${code}/linen`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...extra }) }).then(r => r.json()).catch(() => null); if (d?.record) setRec(d.record); if (Array.isArray(d?.items)) setItems(d.items); if (d?.ok && (action === 'save' || action === 'reset')) setLinEdit(null); setMsg(d?.ok ? (action === 'send' ? 'Sent to the vendor.' : 'Saved.') : (d?.error || 'Not saved.')); setBusy('') }
   const agree = useRef<HTMLInputElement>(null)
   const apply = (d: Any) => { setRec(d.record); setItems(d.items || []); setCanDelete(!!d.canDelete) }
@@ -1031,7 +1122,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
 
   return (
     <div className="max-w-[1200px] mx-auto oo-report">
-      <style>{`/* a folded section's own card and title give way to the Fold's */.oo-fold-body>section{border:0;padding:0;border-radius:0;background:transparent}.oo-fold-body h2{display:none}@media print{.oo-noprint{display:none!important}.oo-report{max-width:none}.oo-fold-body[hidden]{display:block!important}}`}</style>
+      <style>{`/* a folded section's own card and title give way to the Fold's */.oo-fold-body>section{border:0;padding:0;border-radius:0;background:transparent}.oo-fold-body h2{display:none}@media print{.oo-units{display:block!important;overflow:visible!important}.oo-units>div{width:100%!important;margin-bottom:12px}.oo-noprint{display:none!important}.oo-report{max-width:none}.oo-fold-body[hidden]{display:block!important}}`}</style>
       <a href="/owner-onboarding" className="oo-noprint inline-flex items-center gap-1 text-[13px] font-semibold text-ink mb-4">← All owners</a>
       <header className="flex flex-wrap items-end gap-3 pb-5 mb-6 border-b border-line">
         <div className="mr-auto min-w-0">
@@ -1043,10 +1134,13 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
           <CopyBtn text={ownerLink(code)} label="Copy owner link" />
           <CopyBtn text={origin() + '/owner-onboarding/' + code} label="Copy team link" />
           <a href={'/join/' + code} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2 text-[13px] font-semibold text-ink"><ExternalLink size={13} /> Owner view</a>
+          {/* the owner's multi-calendar: built, shown to the superadmins only (Jon, 2026-12-20) */}
+          {canDelete ? <a href={'/owner-onboarding/calendar?code=' + encodeURIComponent(code)} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2 text-[13px] font-semibold text-ink">Calendar</a> : null}
           <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2 text-[13px] font-semibold text-ink"><Printer size={13} /> Print</button>
         </div>
       </header>
       {msg ? <p className="oo-noprint text-[12.5px] text-muted -mt-3 mb-3">{msg}</p> : null}
+      <AtAGlance rec={rec} onStep={setStep} onComplete={() => patch({ completed: !rec.completedAt }, rec.completedAt ? 'Back on the open list.' : 'Marked complete: it now shows under Completed.')} />
       <OwnerInfo rec={rec} onRec={setRec} />
       {/* PAPERWORK ONLY (Jon, 2026-12-09: "Have a way to bypass all the emails, all we need is ACH and w9") */}
       <div className="oo-noprint mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-white px-3 py-2 text-[12.5px]">
@@ -1059,20 +1153,6 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
         <span className="ml-auto flex gap-3 text-muted"><button type="button" className="underline" onClick={() => window.dispatchEvent(new CustomEvent(FOLD_ALL, { detail: false }))}>Fold all</button><button type="button" className="underline" onClick={() => window.dispatchEvent(new CustomEvent(FOLD_ALL, { detail: true }))}>Open all</button></span>
       </nav>
       <DealCard rec={rec} onSave={deal => patch({ deal })} onAgreement={() => { window.dispatchEvent(new CustomEvent(FOLD_ALL, { detail: true })); setTimeout(() => document.getElementById('oo-paperwork')?.scrollIntoView({ behavior: 'smooth' }), 50) }} />
-      {rec.track ? (
-        <section className={card + ' oo-noprint mb-6'}>
-          <p className={lab + ' mb-2.5'}>Where the owner stands</p>
-          <TrackRow t={rec.track} />
-          {(rec.owners || []).length ? (
-            <div className="mt-3 pt-3 border-t border-line grid gap-1 text-[12.5px] text-ink">
-              {[{ name: rec.custom.ownerName, a: rec.ownerAccess }, ...(rec.owners || []).map((o: Any) => ({ name: o.name, a: o.access }))].map((o: Any, i: number) => (
-                <p key={i}><b>{o.name || 'Owner ' + (i + 1)}</b><span className="text-muted">{' · '}{o.a?.invitedAt ? 'portal email ' + shortDay(o.a.invitedAt) : 'portal email not sent'}{' · '}{o.a?.lastSeenAt || o.a?.activatedAt ? 'last signed in ' + shortDay(o.a.lastSeenAt || o.a.activatedAt) : 'not signed in yet'}</span></p>
-              ))}
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div className="space-y-6 min-w-0">
           {/* FIRST THINGS FIRST: the welcome email and the portal invite are how an onboarding starts, so they lead; once sent they fold to a line */}
@@ -1081,42 +1161,74 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
           {/* the units */}
           <Fold code={code} id="home" title={units.length > 1 ? units.length + ' units' : 'The home'} done={units.length > 0 && !!units[0].address} summary={units.length ? units.map((u, i) => [uLabel(i), u.bedrooms === 0 ? 'studio' : u.bedrooms + ' bed', u.bathrooms + ' bath', 'sleeps ' + u.guests].join(' · ')).slice(0, 2).join('  |  ') + (units.length > 2 ? '  | +' + (units.length - 2) + ' more' : '') : 'Not filled in yet'}>
           <section className={card}>
-            <div className="flex items-center gap-2 mb-3"><h2 className="font-serif text-[22px] leading-none text-ink mr-auto">{units.length > 1 ? units.length + ' units' : 'The home'}</h2>
-              <button type="button" onClick={() => { const list = [...units, { ...DEFAULT_HOME, address: units[0]?.address || '' }]; setRec({ ...rec, home: list[0], more: list.slice(1) }); setEditHome(true); setEu(list.length - 1) }} className="oo-noprint text-[12.5px] font-semibold text-ink">+ Add a unit</button></div>
+            <div className="flex items-center gap-2 mb-3"><h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mr-auto">{units.length > 1 ? units.length + ' units' : 'The home'}</h2>
+              <button type="button" onClick={() => { const list = [...units, { ...DEFAULT_HOME, address: units[0]?.address || '' }]; setRec({ ...rec, home: list[0], more: list.slice(1) }); setEditHome(true); setEu(list.length - 1); setCur(list.length - 1); setTimeout(() => { const el = slider.current?.lastElementChild as HTMLElement | null; if (el && slider.current) slider.current.scrollTo({ left: el.offsetLeft - slider.current.offsetLeft, behavior: 'smooth' }) }, 60) }} className="oo-noprint text-[12.5px] font-semibold text-ink">+ Add a unit</button></div>
             {units.length ? <MatchUnits units={units} attachListingId={rec.attach.listingId} property={rec.attach.property} uLabel={uLabel} onApply={applyMatches} /> : null}
-            {!units.length ? <div><p className="text-[13px] text-muted mb-2">The owner has not filled in the home yet. If you already know the details, fill them in for the owner: they will see them on their portal and can correct anything.</p><button type="button" onClick={() => { const list = [{ ...DEFAULT_HOME, unit: rec.attach?.unitLabel || '' }]; setRec({ ...rec, home: list[0], more: [] }); setEditHome(true); setEu(0) }} className="oo-noprint rounded-xl bg-ink text-white px-3 py-2 text-[13px] font-semibold">Fill in the home for the owner</button></div> : units.map((u, i) => (
-              <div key={i} className={'py-3 ' + (i ? 'border-t border-line' : '')}>
-                <div className="flex items-center gap-2 mb-2"><p className="text-[14px] font-semibold text-ink mr-auto">{uLabel(i)}</p>
-                  <button type="button" onClick={() => { setEu(i); setEditHome(e => (eu === i ? !e : true)) }} className="oo-noprint text-[12.5px] font-semibold text-ink">{editHome && eu === i ? 'Close' : 'Edit'}</button>
-                  {i > 0 ? <button type="button" onClick={() => saveUnits(units.filter((_, j) => j !== i))} className="oo-noprint text-[12.5px] text-muted hover:text-red-700">Remove</button> : null}</div>
-                <UnitListing id={unitListing(rec.attach.listingId, u, i)} hint={[rec.attach.property, u.unit].filter(Boolean).join(' ')} onSet={id => setUnitListing(i, id)} />
-                {editHome && eu === i ? <><HomeEditor home={u} set={nh => { const list = units.map((x, j) => (j === i ? nh : x)); setRec({ ...rec, home: list[0], more: list.slice(1) }) }} /><button type="button" onClick={() => { saveUnits(units); setEditHome(false) }} className="mt-3 rounded-xl bg-ink text-white px-4 py-2 text-[13px] font-semibold">Save</button></> : (
-                  <dl className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3 text-[13.5px]">
-                    {([['Address', u.address], ['Size', u.sqft ? u.sqft.toLocaleString() + ' SF' : '—'], ['Bedrooms', u.bedrooms === 0 ? 'Studio' : String(u.bedrooms)], ['Bathrooms', String(u.bathrooms)], ['Sleeps', String(u.guests)], ['Beds', Object.entries(u.beds).filter(([, n]) => n).map(([k, n]) => n + ' ' + k).join(', ') + (u.sleeper ? ', sofa bed' : '') || '—'], ['Kitchen', u.kitchen ? OO_APPLIANCES.filter(a => u.appliances[a]).map(a => OO_APPLIANCE_LABEL[a]).join(', ') || 'Yes, no appliances ticked' : 'None'], ['Wi-Fi network', u.wifiName || '—'], ['Wi-Fi password', u.wifiPass || '—'], ['Washer and dryer', u.washer ? 'Yes' : 'No'], ['Parking', u.parking || '—'], ['Access', u.access || '—']] as [string, string][]).map(([k, v]) => <div key={k} className={k === 'Address' || k === 'Kitchen' || k === 'Access' || k === 'Beds' ? 'col-span-2' : ''}><dt className={lab}>{k}</dt><dd className="text-ink mt-0.5">{v || '—'}</dd></div>)}
-                  </dl>
-                )}
-              </div>
-            ))}
+            {!units.length ? <div><p className="text-[13px] text-muted mb-2">The owner has not filled in the home yet. If you already know the details, fill them in for the owner: they will see them on their portal and can correct anything.</p><button type="button" onClick={() => { const list = [{ ...DEFAULT_HOME, unit: rec.attach?.unitLabel || '' }]; setRec({ ...rec, home: list[0], more: [] }); setEditHome(true); setEu(0) }} className="oo-noprint rounded-xl bg-ink text-white px-3 py-2 text-[13px] font-semibold">Fill in the home for the owner</button></div> : (() => {
+              /* UNITS AS CARDS YOU SLIDE (Jon 12-17: "when you open up the units… it's just so many, there's no delineation
+                 between the units"; "instead of opening it to a full long list… you can slide like cards"). One card per
+                 unit, side by side in a row that scrolls and snaps; arrows, the unit chips and swiping move between them,
+                 and the counter says which one is in view. One unit is just its card. */
+              const bedWord = (u: OOHome) => (u.bedrooms === 0 ? 'Studio' : u.bedrooms + ' bed')
+              const facts = (u: OOHome) => [bedWord(u), u.bathrooms + ' bath', 'sleeps ' + u.guests, u.sqft ? u.sqft.toLocaleString() + ' SF' : ''].filter(Boolean).join(' · ')
+              const at = Math.min(cur, units.length - 1)
+              const go = (i: number) => { const n = Math.max(0, Math.min(units.length - 1, i)); setCur(n); const el = slider.current?.children[n] as HTMLElement | undefined; if (el && slider.current) slider.current.scrollTo({ left: el.offsetLeft - slider.current.offsetLeft, behavior: 'smooth' }) }
+              const onScroll = () => { const box = slider.current; if (!box) return; const kids = Array.from(box.children) as HTMLElement[]; let best = 0, d = Infinity; kids.forEach((k, i) => { const x = Math.abs(k.offsetLeft - box.offsetLeft - box.scrollLeft); if (x < d) { d = x; best = i } }); if (best !== cur) setCur(best) }
+              const many = units.length > 1
+              return (<>
+                {many ? (
+                  <div className="oo-noprint mb-3 flex flex-wrap items-center gap-1.5">
+                    {units.map((u, i) => { const lid = unitListing(rec.attach.listingId, u, i); return (
+                      <button key={i} type="button" onClick={() => go(i)} aria-current={i === at} className={'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12.5px] font-semibold ' + (i === at ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-slate-300 text-ink hover:border-ink')}>
+                        <i className={'block w-1.5 h-1.5 rounded-full ' + (lid ? 'bg-emerald-500' : 'bg-amber-500')} />{uLabel(i)}</button>) })}
+                    <span className="ml-auto inline-flex items-center gap-1.5">
+                      <span className="text-[12.5px] font-semibold text-ink tabular-nums mr-1">{at + 1} of {units.length}</span>
+                      <button type="button" aria-label="Previous unit" disabled={at === 0} onClick={() => go(at - 1)} className="grid place-items-center w-8 h-8 rounded-full border border-slate-300 bg-white text-ink disabled:opacity-30 hover:border-ink"><ChevronDown size={16} className="rotate-90" /></button>
+                      <button type="button" aria-label="Next unit" disabled={at === units.length - 1} onClick={() => go(at + 1)} className="grid place-items-center w-8 h-8 rounded-full border border-slate-300 bg-white text-ink disabled:opacity-30 hover:border-ink"><ChevronDown size={16} className="-rotate-90" /></button>
+                    </span>
+                    <span className="basis-full text-[11.5px] text-slate-700">Green dot: attached to its Guesty listing. Amber: not attached yet.</span>
+                  </div>
+                ) : null}
+                <div ref={slider} onScroll={onScroll} className={'oo-units flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-2 ' + (many ? '-mx-1 px-1' : '')} style={{ scrollbarWidth: 'thin' }}>
+                  {units.map((u, i) => (
+                    <div key={i} className={'snap-start shrink-0 rounded-xl border bg-white overflow-hidden ' + (many ? 'w-[88%] sm:w-[78%] ' : 'w-full ') + (i === at && many ? 'border-brand-300 shadow-soft' : 'border-slate-300/70')}>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5 bg-app border-b border-slate-200">
+                        <span className="inline-grid place-items-center w-7 h-7 shrink-0 rounded-full bg-brand-600 text-white text-[12.5px] font-bold tabular-nums">{i + 1}</span>
+                        <span className="min-w-0 mr-auto"><span className="block text-[15px] font-semibold text-ink leading-tight">{uLabel(i)}{many ? <span className="font-normal text-slate-700 text-[12.5px]"> · {i + 1} of {units.length}</span> : null}</span><span className="block text-[12.5px] text-slate-700">{facts(u)}</span></span>
+                        <button type="button" onClick={() => { setEu(i); setEditHome(e => (eu === i ? !e : true)) }} className="oo-noprint rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[12.5px] font-semibold text-ink hover:border-ink">{editHome && eu === i ? 'Close' : 'Edit'}</button>
+                        {i > 0 ? <button type="button" onClick={() => { saveUnits(units.filter((_, j) => j !== i)); setCur(c => Math.max(0, Math.min(c, units.length - 2))) }} className="oo-noprint text-[12.5px] text-muted hover:text-red-700">Remove</button> : null}
+                      </div>
+                      <div className="px-3.5 py-3">
+                        <UnitListing id={unitListing(rec.attach.listingId, u, i)} hint={[rec.attach.property, u.unit].filter(Boolean).join(' ')} onSet={id => setUnitListing(i, id)} />
+                        {editHome && eu === i ? <><HomeEditor home={u} set={nh => { const list = units.map((x, j) => (j === i ? nh : x)); setRec({ ...rec, home: list[0], more: list.slice(1) }) }} /><button type="button" onClick={() => { saveUnits(units); setEditHome(false) }} className="mt-3 rounded-xl bg-ink text-white px-4 py-2 text-[13px] font-semibold">Save</button></> : (
+                          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-[13.5px]">
+                            {([['Address', u.address], ['Beds', Object.entries(u.beds).filter(([, n]) => n).map(([k, n]) => n + ' ' + k).join(', ') + (u.sleeper ? ', sofa bed' : '') || '—'], ['Kitchen', u.kitchen ? OO_APPLIANCES.filter(a => u.appliances[a]).map(a => OO_APPLIANCE_LABEL[a]).join(', ') || 'Yes, no appliances ticked' : 'None'], ['Access', u.access || '—'], ['Wi-Fi network', u.wifiName || '—'], ['Wi-Fi password', u.wifiPass || '—'], ['Washer and dryer', u.washer ? 'Yes' : 'No'], ['Parking', u.parking || '—']] as [string, string][]).map(([k, v]) => <div key={k} className={k === 'Address' || k === 'Kitchen' || k === 'Access' || k === 'Beds' ? 'col-span-2' : ''}><dt className={lab}>{k}</dt><dd className="text-ink mt-0.5 break-words">{v || '—'}</dd></div>)}
+                          </dl>
+                        )}
+                      </div>
+                    </div>))}
+                </div>
+              </>) })()}
           </section>
           </Fold>
 
           {/* the supplies: everything to buy, and what each unit needs */}
           <Fold code={code} id="supplies" title="Supplies" done={!!rec.walk?.doneAt} summary={!sup.length ? 'Waiting on the home' : [have.length + ' have', need.length + ' need', open.length ? open.length + ' not checked' : '', rec.walk?.doneAt ? 'inventory closed' : ''].filter(Boolean).join(' · ')}>
           <section className={card}>
-            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 mb-3"><h2 className="font-serif text-[22px] leading-none text-ink">Supplies</h2><div className="oo-noprint inline-flex rounded-full bg-app p-0.5 text-[12px] font-semibold mr-auto">{([['answers', 'Owner’s answers'], ['review', 'Inventory review']] as const).map(([k, l]) => <button key={k} type="button" onClick={() => setSupTab(k)} className={'rounded-full px-3 py-1 ' + (supTab === k ? 'bg-white text-ink shadow-sm' : 'text-muted')}>{l}{k === 'review' && !rec.walk?.doneAt && sup.length ? <span className="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-amber-500 align-middle" /> : null}</button>)}</div><span className="text-[13px]"><b className="text-ink">{have.length}</b> have · <b className="text-[#B4532A]">{need.length}</b> need · <b className="text-ink">{open.length}</b> not checked</span></div>
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 mb-3"><h2 className="font-sans font-semibold text-[18px] leading-tight text-ink">Supplies</h2><div className="oo-noprint inline-flex rounded-full bg-app p-0.5 text-[12px] font-semibold mr-auto">{([['answers', 'Owner’s answers'], ['review', 'Inventory review']] as const).map(([k, l]) => <button key={k} type="button" onClick={() => setSupTab(k)} className={'rounded-full px-3 py-1 ' + (supTab === k ? 'bg-white text-ink shadow-sm' : 'text-muted')}>{l}{k === 'review' && !rec.walk?.doneAt && sup.length ? <span className="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-amber-500 align-middle" /> : null}</button>)}</div><span className="text-[13px]"><b className="text-ink">{have.length}</b> have · <b className="text-rose-700">{need.length}</b> need · <b className="text-ink">{open.length}</b> not checked</span></div>
             {!sup.length ? <p className="text-[13px] text-muted">The list appears once the home is filled in.</p> : supTab === 'review' ? <InventoryReview rec={rec} sup={sup} units={units} uLabel={uLabel} onApply={apply} onMsg={setMsg} /> : (<>
               <div className="oo-noprint flex flex-wrap items-center gap-x-3 gap-y-1 mb-3 text-[12.5px]"><button type="button" onClick={() => setMarkEdit(m => !m)} className="rounded-xl border border-line px-3 py-1.5 font-semibold text-ink">{markEdit ? 'Done' : 'Fill in the supplies for the owner'}</button><span className="text-muted">{markEdit ? 'Tick Have or Need on each item, or a whole set at once. It saves as you go, and the owner sees it on their portal.' : 'If you already know what is in the home, tick it here so the owner does not have to.'}</span></div>
               {needRoll.length ? (
-                <div className="rounded-xl bg-[#FBF1EC] p-3 mb-4"><p className={lab + ' text-[#B4532A]'}>To buy{units.length > 1 ? ' · all ' + units.length + ' units' : ''} · what the owner marked Need</p>
+                <div className="rounded-xl bg-rose-50 p-3 mb-4"><p className={lab + ' text-rose-700'}>To buy{units.length > 1 ? ' · all ' + units.length + ' units' : ''} · what the owner marked Need</p>
                   <div className="overflow-x-auto"><table className="w-full text-[13px] mt-2"><thead><tr className="text-left text-[10.5px] uppercase tracking-wider text-muted"><th className="py-1 font-semibold">Item</th>{units.length > 1 ? units.map((_, i) => <th key={i} className="py-1 px-2 text-right font-semibold whitespace-nowrap">{uLabel(i)}</th>) : null}<th className="py-1 text-right font-semibold">Total</th></tr></thead>
-                    <tbody>{needRoll.map(e => <tr key={e.name + e.size} className="border-t border-[#F0DCD2]"><td className="py-1 text-ink">{e.name}{e.size ? <span className="text-muted"> · {e.size}</span> : null}</td>{units.length > 1 ? units.map((_, i) => <td key={i} className="py-1 px-2 text-right tabular-nums">{e.per[i] || ''}</td>) : null}<td className="py-1 text-right tabular-nums font-semibold">{e.total}</td></tr>)}</tbody></table></div>
+                    <tbody>{needRoll.map(e => <tr key={e.name + e.size} className="border-t border-rose-200"><td className="py-1 text-ink">{e.name}{e.size ? <span className="text-muted"> · {e.size}</span> : null}</td>{units.length > 1 ? units.map((_, i) => <td key={i} className="py-1 px-2 text-right tabular-nums">{e.per[i] || ''}</td>) : null}<td className="py-1 text-right tabular-nums font-semibold">{e.total}</td></tr>)}</tbody></table></div>
                 </div>
               ) : null}
               {units.map((_, ui) => { const mine = sup.filter(i => i.unit === ui); const gs = Array.from(new Set(mine.map(i => i.group))); return (
                 <details key={ui} className="mb-1" open={markEdit || undefined}><summary className="cursor-pointer text-[13px] font-semibold text-ink py-1">{units.length > 1 ? uLabel(ui) + ': the whole list' : 'The whole list, by set'} <span className="font-normal text-muted">· {mine.filter(i => rec.marks[i.key] === 'need').length} need, {mine.filter(i => !rec.marks[i.key]).length} not checked</span></summary>
                   <div className="mt-3 columns-1 md:columns-2 gap-6">{gs.map(g => (
-                    <div key={g} className="break-inside-avoid mb-4"><p className={lab}>{g}{markEdit ? <span className="oo-noprint normal-case tracking-normal font-normal"> · all: <button type="button" className="underline" onClick={() => mark(Object.fromEntries(mine.filter(i => i.group === g).map(i => [i.key, 'have'])))}>have</button> / <button type="button" className="underline" onClick={() => mark(Object.fromEntries(mine.filter(i => i.group === g).map(i => [i.key, 'need'])))}>need</button></span> : null}</p><ul className="text-[12.5px]">{mine.filter(i => i.group === g).map(i => <li key={i.key} className="flex justify-between gap-2 py-1 border-b border-line"><span className="text-ink">{i.name} <span className="text-muted">×{i.qty}</span></span>{markEdit ? <span className="oo-noprint inline-flex shrink-0 rounded-full border border-line overflow-hidden text-[11.5px] font-semibold">{(['have', 'need'] as const).map(v => <button key={v} type="button" onClick={() => mark({ [i.key]: rec.marks[i.key] === v ? '' : v })} className={'px-2 py-0.5 ' + (rec.marks[i.key] === v ? '' : 'text-muted')} style={rec.marks[i.key] === v ? { background: v === 'have' ? '#047857' : '#B4532A', color: '#fff' } : undefined}>{v === 'have' ? 'Have' : 'Need'}</button>)}</span>
-                      : <span className={rec.marks[i.key] === 'have' ? 'text-emerald-700 font-semibold' : rec.marks[i.key] === 'need' ? 'text-[#B4532A] font-semibold' : 'text-muted'}>{rec.marks[i.key] === 'have' ? 'Have' : rec.marks[i.key] === 'need' ? 'Need' : '—'}</span>}</li>)}</ul></div>
+                    <div key={g} className="break-inside-avoid mb-4"><p className={lab}>{g}{markEdit ? <span className="oo-noprint normal-case tracking-normal font-normal"> · all: <button type="button" className="underline" onClick={() => mark(Object.fromEntries(mine.filter(i => i.group === g).map(i => [i.key, 'have'])))}>have</button> / <button type="button" className="underline" onClick={() => mark(Object.fromEntries(mine.filter(i => i.group === g).map(i => [i.key, 'need'])))}>need</button></span> : null}</p><ul className="text-[12.5px]">{mine.filter(i => i.group === g).map(i => <li key={i.key} className="flex justify-between gap-2 py-1 border-b border-line"><span className="text-ink">{i.name} <span className="text-muted">×{i.qty}</span></span>{markEdit ? <span className="oo-noprint inline-flex shrink-0 rounded-full border border-line overflow-hidden text-[11.5px] font-semibold">{(['have', 'need'] as const).map(v => <button key={v} type="button" onClick={() => mark({ [i.key]: rec.marks[i.key] === v ? '' : v })} className={'px-2 py-0.5 ' + (rec.marks[i.key] === v ? '' : 'text-muted')} style={rec.marks[i.key] === v ? { background: v === 'have' ? 'rgb(var(--s-emerald-600))' : 'rgb(var(--s-rose-600))', color: '#fff' } : undefined}>{v === 'have' ? 'Have' : 'Need'}</button>)}</span>
+                      : <span className={rec.marks[i.key] === 'have' ? 'text-emerald-700 font-semibold' : rec.marks[i.key] === 'need' ? 'text-rose-700 font-semibold' : 'text-muted'}>{rec.marks[i.key] === 'have' ? 'Have' : rec.marks[i.key] === 'need' ? 'Need' : '—'}</span>}</li>)}</ul></div>
                   ))}</div>
                 </details>) })}
             </>)}
@@ -1129,7 +1241,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
           {/* THE LINEN, ours to specify (Jon, 2026-11-13): counts at par, per unit and in all; approve, then send to the vendor */}
           <Fold code={code} id="linen" title="Linen at par" done={!!rec.linen?.sentAt} summary={!lin.length ? 'Waiting on the home' : [lin.reduce((a, i) => a + i.qty, 0) + ' pieces', rec.linen?.sentAt ? 'sent to the vendor' : rec.linen?.approvedAt ? 'approved, not sent' : 'not approved yet'].join(' · ')}>
           <section className={card}>
-            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 mb-1"><h2 className="font-serif text-[22px] leading-none text-ink mr-auto">Linen at par</h2><span className="text-[13px]"><b className="text-ink">{lin.reduce((a, i) => a + i.qty, 0)}</b> pieces{units.length > 1 ? ' across ' + units.length + ' units' : ''}</span></div>
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 mb-1"><h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mr-auto">Linen at par</h2><span className="text-[13px]"><b className="text-ink">{lin.reduce((a, i) => a + i.qty, 0)}</b> pieces{units.length > 1 ? ' across ' + units.length + ' units' : ''}</span></div>
             <p className="text-[12.5px] text-muted mb-3">For the team only: the owner’s page never lists linen. {rec.linen?.rows ? <b className="text-ink">Edited by {String(rec.linen.editedBy || 'the team').split('@')[0]}{rec.linen.editedAt ? ' on ' + new Date(rec.linen.editedAt).toLocaleDateString() : ''}; it no longer follows the home’s beds and baths.</b> : 'Counted by the linen calculator from the saved linen standard and each unit’s beds and baths. Adjust it here before you email or download it.'}</p>
             {linEdit ? (<div className="oo-noprint">
               <div className="overflow-x-auto"><table className="w-full text-[13px]"><thead><tr className="text-left text-[10.5px] uppercase tracking-wider text-muted border-b border-line"><th className="py-1.5 font-semibold">Item</th><th className="font-semibold">Size</th>{units.map((_, i) => <th key={i} className="px-1 text-right font-semibold whitespace-nowrap">{units.length > 1 ? uLabel(i) : 'Qty'}</th>)}<th /></tr></thead>
@@ -1180,7 +1292,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
           {/* paperwork */}
           <Fold code={code} id="paperwork" title="Paperwork" done={(rec.entities?.length >= 2 ? rec.entities.every((x: Any) => x.payout) : !!rec.payout) && !!rec.agreement && !!rec.handoff && !rec.handoff.error} summary={[rec.entities?.length >= 2 ? rec.entities.filter((x: Any) => x.payout).length + ' of ' + rec.entities.length + ' LLCs: W-9 and ACH in' : rec.payout ? 'W-9 and ACH in' : rec.custom.askPayout === false ? 'W-9 not asked' : 'W-9 and ACH not sent', rec.agreement ? 'agreement in' : 'no agreement', rec.handoff && !rec.handoff.error ? 'handed to accounting' : 'not handed off'].join(' · ')}>
           <section className={card}>
-            <h2 className="font-serif text-[22px] leading-none text-ink mb-3">Paperwork</h2>
+            <h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mb-3">Paperwork</h2>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="rounded-xl border border-line p-3">
                 <p className={lab}>W-9 and ACH <Lock size={11} className="inline" /></p>
@@ -1226,10 +1338,10 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
         <div className="space-y-6 min-w-0">
           {/* the timeline */}
           <section className={card}>
-            <h2 className="font-serif text-[22px] leading-none text-ink mb-3">Timeline</h2>
+            <h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mb-3">Timeline</h2>
             <ol className="space-y-2">{OO_STEPS.map(s => { const st = rec.steps.find((x: Any) => x.key === s.key) || { status: 'todo' }; return (
               <li key={s.key} className="flex items-start gap-3">
-                <span className={'mt-0.5 w-5 h-5 rounded-full grid place-items-center shrink-0 ' + (st.status === 'done' ? 'bg-emerald-600 text-white' : st.status === 'doing' ? 'bg-[#8C6D3A] text-white' : 'border-2 border-line')}>{st.status === 'done' ? <Check size={11} /> : null}</span>
+                <span className={'mt-0.5 w-5 h-5 rounded-full grid place-items-center shrink-0 ' + (st.status === 'done' ? 'bg-emerald-600 text-white' : st.status === 'doing' ? 'bg-amber-500 text-white' : 'border-2 border-line')}>{st.status === 'done' ? <Check size={11} /> : null}</span>
                 <div className="min-w-0 flex-1"><p className="text-[13.5px] font-semibold text-ink">{s.label}</p><p className="text-[12px] text-muted">{s.team}{st.date ? ' · ' + st.date : ''}</p>
                   {s.key === 'guesty' && Array.isArray(rec.guestySkeletons) ? rec.guestySkeletons.map((k: Any) => { const day = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' }); return (
                     <div key={k.listingId} className="mt-1.5 space-y-1 text-[12px] text-ink">
@@ -1245,7 +1357,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
 
           {/* the onboarding call */}
           <section className={card}>
-            <h2 className="font-serif text-[22px] leading-none text-ink mb-1">Onboarding call</h2>
+            <h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mb-1">Onboarding call</h2>
             <p className="text-[12.5px] text-muted mb-3">About an hour, once the photos and the listing are done: a walk through the listing and the pricing strategy. The owner sees it on their timeline. You can also set it yourself below.</p>
             {/* the owner books it: the link goes on its own once Photos and Listing are done, or by hand from here */}
             {!rec.call?.at ? <div className="oo-noprint mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-app px-3 py-2.5 text-[12.5px] text-ink">
@@ -1258,13 +1370,13 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
 
           {/* attach + who */}
           <section className={card}>
-            <h2 className="font-serif text-[22px] leading-none text-ink mb-3">Property and unit</h2>
+            <h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mb-3">Property and unit</h2>
             <UnitPicker property={rec.attach.property} listingId={rec.attach.listingId} unitLabel={rec.attach.unitLabel} onPick={p => setRec({ ...rec, attach: p })} onAttach={p => { setRec({ ...rec, attach: p }); patch({ attach: p }, p.listingId ? 'Attached to the Guesty listing.' : 'Detached.') }} />
             <button type="button" onClick={() => patch({ attach: rec.attach }, 'Attached.')} className="oo-noprint mt-3 rounded-xl bg-ink text-white px-4 py-2 text-[13px] font-semibold">Save</button>
           </section>
 
           <section className={card}>
-            <h2 className="font-serif text-[22px] leading-none text-ink mb-2 flex items-baseline gap-3">Team notes
+            <h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mb-2 flex items-baseline gap-3">Team notes
               {/* OWNER NOTES (2026-12-16): the dated notes and to-dos on this owner live on their own page. */}
               <a href={'/owner-notes?owner=' + rec.code} className="oo-noprint font-sans text-[12.5px] font-semibold text-brand-700 hover:underline">Notes and to-dos</a></h2>
             <textarea rows={4} defaultValue={rec.teamNotes} onBlur={e => e.target.value !== rec.teamNotes && patch({ teamNotes: e.target.value })} className={field} placeholder="Never shown to the owner" />
@@ -1338,7 +1450,7 @@ function DealCard({ rec, onSave, onAgreement }: { rec: Any; onSave: (d: Any) => 
       <div className="grid gap-4 sm:grid-cols-3">
         <label className="block"><span className={lab}>Live date</span>
           <input type="date" value={day} onChange={e => { setDay(e.target.value); if (e.target.value !== (rec.deal?.liveDate || '')) onSave({ liveDate: e.target.value }) }} className={field + ' oo-noprint'} />
-          <span className={'block text-[12px] mt-1 ' + (d == null ? 'text-red-700 font-semibold' : live ? 'text-muted' : d < 0 ? 'text-red-700 font-semibold' : d <= 14 ? 'text-[#8C6D3A] font-semibold' : 'text-muted')}>{d == null ? (rec.deal?.liveTbd ? 'Not known yet. The owners list is worked by this date.' : 'Not set. The owners list is worked by this date.') : liveLabel(day) + ' · ' + (live ? 'live' : d < 0 ? 'passed ' + liveIn(d) : liveIn(d))}</span></label>
+          <span className={'block text-[12px] mt-1 ' + (d == null ? 'text-red-700 font-semibold' : live ? 'text-muted' : d < 0 ? 'text-red-700 font-semibold' : d <= 14 ? 'text-amber-700 font-semibold' : 'text-muted')}>{d == null ? (rec.deal?.liveTbd ? 'Not known yet. The owners list is worked by this date.' : 'Not set. The owners list is worked by this date.') : liveLabel(day) + ' · ' + (live ? 'live' : d < 0 ? 'passed ' + liveIn(d) : liveIn(d))}</span></label>
         <label className="block"><span className={lab}>Management fee (%)</span>
           <input type="number" inputMode="decimal" min={0} max={100} step={0.5} value={fee} placeholder={String(DEFAULT_FEE)} onChange={e => setFee(e.target.value)} onBlur={() => { if (!feeOk) return; const cur = rec.deal?.fee != null ? String(rec.deal.fee) : ''; if (fee !== cur) onSave({ fee: fee === '' ? null : Number(fee) }) }} className={field + ' oo-noprint'} />
           <span className={'block text-[12px] mt-1 ' + (!feeOk || fee === '' ? 'text-red-700 font-semibold' : 'text-muted')}>{!feeOk ? 'Between 0 and 100.' : fee === '' ? 'Not entered.' : feeLabel(Number(fee)) + ' of revenue, as on the agreement.'}</span></label>

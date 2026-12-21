@@ -22,6 +22,7 @@
 //
 // Numbers come from the same reads the rest of the page uses, so the strip and the lanes never
 // disagree. Nothing here completes a Breezeway task; a call is logged the way the Calls desk logs it.
+import { TASK_DONE, TASK_LABEL, type PortalTask } from '@/lib/portal-rules'
 import { useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react'
 import Link from 'next/link'
 import { ExternalLink, UserPlus, Loader2, Phone, PhoneCall, PhoneOff, Eye, Send } from 'lucide-react'
@@ -50,6 +51,8 @@ import { waited, WAIT_LATE_MS } from '@/lib/today-waiting'
 import { NeedsNow } from '@/components/command/NeedsNow'
 import { buildNeeds } from '@/lib/today-needs'
 import { nextStep, laneKey } from '@/lib/glitch-next'
+import { CsStrip, SmallTile, PanelFrame, ReviewDesk, ThreadDesk, LABEL, KPI_NUM, KPI_LABEL, KPI_META } from '@/components/command/TodayPanels'
+import { unitLabel } from '@/lib/segments'
 
 export const CALLS_URL = '/api/command/calls'
 type Key = 'team' | 'cleans' | 'insp' | 'welcome' | 'recovery' | 'maint' | 'unpaid' | 'glitches' | 'claims' | 'lostfound' | 'reviews' | 'notices' | 'checks' | 'blocked' | 'channels' | 'messages' | 'missed'
@@ -62,12 +65,19 @@ type Key = 'team' | 'cleans' | 'insp' | 'welcome' | 'recovery' | 'maint' | 'unpa
 // desk the viewer can't open stay hidden (tileOk, revamp PR 0). "Needs you now" sits under the tiles, folded.
 // TODAY v2 (Jon approved the mockup, 2026-12-10: "looks great"): 17 tiles in four labeled rows, guests waiting on us
 // first. Two new tiles: Messages waiting and Missed calls (/api/command/waiting, Messages access only).
-const GROUPS: { label: string; keys: Key[] }[] = [
-  { label: 'Guests waiting on us', keys: ['messages', 'missed', 'glitches', 'reviews', 'welcome', 'recovery'] },
-  { label: 'Field today', keys: ['cleans', 'insp', 'maint', 'team', 'lostfound'] },
-  { label: 'Arrivals & money', keys: ['checks', 'notices', 'unpaid', 'claims'] },
-  { label: 'Listings', keys: ['blocked', 'channels'] },
-]
+// TODAY = THE GUEST TEAM'S HOME (Jon 2026-12-17 4:00 PM ET, board 8): "How we're doing today" numbers on top, then
+// BIG tiles in the order the team works them, then SMALLER tiles, always visible. Every current tile stays; each opens
+// its own panel under the tiles (navy header, Open <page>, close X), and the work happens in the panel.
+const BIG: Key[] = ['messages', 'glitches', 'claims', 'unpaid', 'reviews', 'missed', 'welcome', 'notices', 'blocked', 'channels', 'lostfound']
+const SMALL: Key[] = ['checks', 'recovery', 'cleans', 'insp', 'maint', 'team']
+const PAGE_LINK: Record<Key, { href: string; label: string }> = {
+  team: { href: '/schedule', label: 'Open Schedule' }, cleans: { href: '/plan', label: 'Open Today board' }, insp: { href: '/plan', label: 'Open Today board' },
+  welcome: { href: '/welcome-calls', label: 'Open Calls desk' }, recovery: { href: '/welcome-calls', label: 'Open Calls desk' }, checks: { href: '/welcome-calls?tab=checks', label: 'Open ID & deposits' },
+  maint: { href: '/maintenance', label: 'Open Maintenance' }, unpaid: { href: '/reservations/unpaid', label: 'Open Unpaid board' }, glitches: { href: '/glitches', label: 'Open Glitches' },
+  claims: { href: '/claims', label: 'Open Claims' }, lostfound: { href: '/lost-found', label: 'Open Lost & Found' }, reviews: { href: '/reviews', label: 'Open Reviews' },
+  notices: { href: '/reservation-emails', label: 'Open Front-desk notices' }, blocked: { href: '/blocked', label: 'Open Blocked units' }, channels: { href: '/channels', label: 'Open Channels' },
+  messages: { href: '/inbox', label: 'Open Inbox' }, missed: { href: '/inbox', label: 'Open Inbox' },
+}
 const WAITING_URL = '/api/command/waiting'
 /** The desk each tile reads from, and the level its API asks for (Lighthouse revamp PR 0). Tiles not listed read the day itself. */
 const TILE_FEATURE: Partial<Record<Key, [string, 'view' | 'edit']>> = {
@@ -91,8 +101,8 @@ type BlockedRunT = { listingId: string; unit: string; building: string; market: 
 type ChannelListingT = { id: string; name: string; building: string; verdict: string; missingMajor: string[]; cells: Record<string, { verdict: string; status: string | null }> }
 const REVIEWS_URL = '/api/reviews?days=60&hub=1'
 const NOTICES_URL = '/api/reservation-notices?scope=today'
-type ReviewT = { id: string; rating: number | null; channel: string; guest: string; created_at: string; hasReply: boolean; listing_name: string; dismissed?: boolean; removed?: boolean }
-type NoticeT = { id: string; guest_name: string; unit_no: string; propertyName?: string; arrival_date: string; sent_at: string | null; sent_by?: string | null; urgency?: string; hasRecipient?: boolean }
+type ReviewT = { id: string; rating: number | null; channel: string; guest: string; created_at: string; hasReply: boolean; listing_name: string; dismissed?: boolean; removed?: boolean; content?: string; listingId?: string }
+type NoticeT = { id: string; guest_name: string; unit_no: string; propertyName?: string; arrival_date: string; sent_at: string | null; sent_by?: string | null; urgency?: string; hasRecipient?: boolean; portal?: { task: PortalTask } | null }
 const fiveStar = (r: number | null, ch: string) => r == null ? null : /booking/i.test(ch) && r > 5 ? Math.round((r / 2) * 10) / 10 : r
 // LOST & FOUND REPLACES THE CHECKLIST TILE (Jon, 2026-11-05: "remove the tab checklist in today page
 // and replace with lost and found"). The standing checklist still lives at /checklist and on the
@@ -273,40 +283,28 @@ function DayCallRowView({ r, canLog, callers, onChanged }: { r: DayCallRow; canL
 //     was a percentage of. The bar under the number still shows the split; hover a segment for its count.
 function Tile({ label, done, needed, segs, sub, on, onClick, title, state, big, word = 'done' }: { label: string; done: number; needed: number; segs: Seg[]; sub: string; on: boolean; onClick: () => void; title: string; state?: TileState; big?: { value: string; unit: string; tone: string }; word?: string }) {
   const off = !!state
-  // THREE TONES (Today v2): red = act now, brown = due today, grey = fine.
-  const level: 'now' | 'due' | 'fine' = big ? (/rose/.test(big.tone) ? 'now' : /amber/.test(big.tone) ? 'due' : 'fine')
+  // ONE KPI STYLE + ONE COLOUR RULE (Mia 12-17): red only for "now"; "due" is navy bold; nothing to do is a quiet
+  // slate number. No amber, gold or green anywhere on the board. Bars are navy on a sand track, red only for a now segment.
+  const level: 'now' | 'due' | 'fine' = big ? (/rose/.test(big.tone) ? 'now' : /amber/.test(big.tone) ? 'due' : (/ink/.test(big.tone) && big.value !== '0' && big.value !== '$0') ? 'due' : 'fine')
     : !needed || done === needed ? 'fine' : segs.some(s => s.n && /late|urgent|unassigned|missing|check|release/.test(s.filter)) ? 'now' : 'due'
-  // CALM TILES (design pass, 2026-12-11): the number is always ink. Urgency is one small dot by the label —
-  // rose = act now, amber = due today, none = fine — instead of a coloured stripe, a coloured number and a
-  // coloured bar all saying the same thing. The open tile is outlined in ink, not brass.
-  const tone = level === 'fine' ? 'text-ink/55' : 'text-ink'
-  const dot = level === 'now' ? 'bg-rose-500' : level === 'due' ? 'bg-amber-400' : ''
+  const numCls = level === 'now' ? 'text-rose-700' : level === 'due' ? 'text-brand-800' : 'text-slate-400'
+  const NAVY = ['bg-brand-800', 'bg-brand-500', 'bg-brand-300', 'bg-brand-200', 'bg-brand-100']
+  let nv = 0
+  const barCls = (s: Seg) => (s.tone === 'rose' && level === 'now') ? 'bg-rose-500' : NAVY[Math.min(nv++, NAVY.length - 1)]
   return (
     <button onClick={onClick} aria-pressed={on} aria-busy={state === 'loading'} title={title + (on ? '' : ' — click to open the list')}
-      className={'text-left rounded-xl border bg-white px-3 sm:px-3.5 py-2.5 sm:py-3 min-h-[76px] sm:min-h-[96px] transition flex flex-col gap-1.5 min-w-0 ' + (on ? 'border-ink ring-1 ring-ink' : 'border-line hover:border-ink/30')}>
-      <div className="flex items-center gap-1.5 min-w-0">
-        {dot && !off ? <span aria-hidden className={'w-1.5 h-1.5 rounded-full shrink-0 ' + dot} /> : null}
-        <span className="text-[12px] font-medium text-ink/80 truncate">{label}</span>
-        {state === 'loading' ? <Loader2 size={11} className="animate-spin text-muted shrink-0 ml-auto" /> : null}
+      className={'text-left rounded-2xl border bg-white px-3.5 py-3 transition flex flex-col min-w-0 ' + (on ? 'border-brand-800 ring-1 ring-brand-800' : 'border-line hover:border-ink/30')}>
+      <div className="flex items-baseline gap-1.5 min-w-0">
+        {off ? <span className={KPI_NUM + 'text-slate-300'}>—</span>
+          : big ? <span className={KPI_NUM + numCls}>{big.value}</span>
+          : <span className={KPI_NUM + numCls}>{done}<span className="text-[16px] font-semibold text-slate-400"> / {needed}</span></span>}
+        {state === 'loading' ? <Loader2 size={12} className="animate-spin text-muted shrink-0 ml-auto" /> : null}
       </div>
-      <div className="flex items-baseline gap-1">
-        {off ? <>
-          <span className="lh-display text-[24px] sm:text-[28px] leading-none text-muted/50">—</span>
-          <span className="text-[11px] text-muted ml-1">{state === 'loading' ? 'reading…' : ''}</span>
-        </> : big ? <>
-          <span className={'lh-display text-[24px] sm:text-[28px] leading-none tabular-nums ' + tone}>{big.value}</span>
-          <span className="text-[11px] text-muted ml-1 truncate">{big.unit}</span>
-        </> : <>
-          <span className={'lh-display text-[24px] sm:text-[28px] leading-none tabular-nums ' + tone}>{done}</span>
-          <span className="text-[13px] font-medium text-muted tabular-nums">/ {needed}</span>
-          <span className="text-[11px] text-muted ml-1">{needed ? word : 'none today'}</span>
-        </>}
+      <div className={KPI_LABEL}>{label}</div>
+      <div className={KPI_META + ' line-clamp-2'} title={state === 'loading' ? undefined : sub}>{state === 'loading' ? 'reading…' : big ? [big.unit, sub].filter(Boolean).join(' · ') : (needed ? sub || word : 'none today')}</div>
+      <div className="w-full h-[4px] rounded-full bg-[#F3EADB] overflow-hidden flex mt-2.5" aria-hidden>
+        {!off && needed > 0 && segs.filter(s => s.n > 0).map(s => <span key={s.filter} className={'block h-full ' + barCls(s)} style={{ width: (s.n / needed) * 100 + '%' }} title={s.n + ' ' + s.label} />)}
       </div>
-      <div className="w-full h-[3px] rounded-full bg-line/70 overflow-hidden flex mt-auto opacity-70" aria-hidden>
-        {!off && needed > 0 && segs.filter(s => s.n > 0).map(s => <span key={s.filter} className={'block h-full ' + s.cls} style={{ width: (s.n / needed) * 100 + '%' }} title={s.n + ' ' + s.label} />)}
-      </div>
-      {/* Two lines from tablet up, cut at a word, never mid-word (2026-11-09); one line on a phone, where the tiles are narrow. */}
-      <div className="text-[11px] leading-[1.3] text-muted w-full truncate sm:whitespace-normal sm:line-clamp-2 sm:min-h-[2.6em]" title={state === 'loading' ? undefined : sub}>{state === 'loading' ? ' ' : sub || ' '}</div>
     </button>
   )
 }
@@ -318,6 +316,8 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   // TABS, NOT DRAWERS (Jon, 2026-11-10: "I like tabs open not collapsible … and open with tab selected").
   // Departure cleans is selected when the page opens; a tile switches the list, it never closes it.
   const [open, setOpen] = useState<Key | null>('cleans')
+  // THE GUEST TEAM OPENS ON MESSAGES (board 8): someone with the inbox lands on Messages waiting; everyone else on cleans.
+  const touched = useRef(false)
   const [filter, setFilter] = useState<string>('all')
   // ONLY WHAT YOU CAN OPEN (Lighthouse revamp PR 0, 2026-12-10). Today asked every desk for its data whether or not the
   // viewer's role opens that desk: ~1,000 refused calls in 30 days (lost-found, channels, welcome calls, blocked,
@@ -326,6 +326,12 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   const acc = useAccess()
   const may = (f: string, need: 'view' | 'edit' = 'view') => !acc.loading && acc.atLeast(f, need)
   const tileOk = (k: Key): boolean => { const f = TILE_FEATURE[k]; return !f || acc.loading || acc.atLeast(f[0], f[1]) }
+  // On a phone the panel is a bottom sheet, so nothing opens by itself: the board shows first and a tap opens the sheet.
+  useEffect(() => {
+    if (touched.current) return
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches) { setOpen(null); return }
+    if (!acc.loading && acc.atLeast('messages', 'view')) setOpen(o => (o === 'cleans' ? 'messages' : o))
+  }, [acc.loading])   // eslint-disable-line react-hooks/exhaustive-deps
   const callsQ = useCachedFetch<DayCalls & { error?: string }>(may('welcome-calls') ? CALLS_URL : null, { ttl: 120_000 })
   const waitQ = useCachedFetch<DayWaiting & { error?: string }>(may('messages') ? WAITING_URL : null, { ttl: 120_000 })
   const wait = waitQ.data && waitQ.data.ok ? waitQ.data : null
@@ -522,14 +528,14 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   const msgN = wait?.messages.n || 0, msgLate = wait?.messages.late || 0, missN = wait?.missed.n || 0
   const missVm = wait ? wait.missed.rows.filter(r => r.voicemail).length : 0
   const tiles: { key: Key; label: string; done: number; needed: number; segs: Seg[]; sub: string; title: string; state?: TileState; word?: string; big?: { value: string; unit: string; tone: string }; chipLabels?: Record<string, string> }[] = [
-    { key: 'messages', label: 'Messages waiting', done: 0, needed: msgN, state: stateOf(waitQ), title: 'Guest threads still owed a reply: Guesty conversations and Talkroute texts whose last word is the guest’s (the Inbox’s own list, done and snoozed left out)',
+    { key: 'messages', label: 'Messages waiting', done: 0, needed: msgN, state: stateOf(waitQ), title: 'Guest messages still owed a reply: Guesty conversations and texts from a booked guest whose last word is the guest’s, in the last 72 hours (done and snoozed left out). Missed calls and voicemails are on the Missed calls tile. “From today” is the same count as “still waiting” at the top',
       big: { value: String(msgN), unit: 'waiting', tone: msgLate ? 'text-rose-700' : msgN ? 'text-amber-800' : 'text-slate-500' },
       segs: [{ label: 'past 1 hour', n: msgLate, cls: 'bg-rose-500', tone: 'rose', filter: 'late' }, { label: 'under 1 hour', n: Math.max(0, msgN - msgLate), cls: 'bg-amber-400', tone: 'amber', filter: 'new' }],
-      sub: waitQ.error ? (denied(waitQ.error) ? 'not on your role' : 'could not read the inbox') : wait?.messages.error ? 'could not read the inbox' : msgN ? [msgLate ? msgLate + ' past 1 hour' : 'all under 1 hour'].join(' · ') : 'nobody waiting' },
+      sub: waitQ.error ? (denied(waitQ.error) ? 'not on your role' : 'could not read the inbox') : wait?.messages.error ? 'could not read the inbox' : msgN ? [msgLate ? msgLate + ' past 1 hour' : 'all under 1 hour', (wait?.messages.today ?? 0) + ' from today'].join(' · ') : 'nobody waiting' },
     { key: 'missed', label: 'Missed calls', done: 0, needed: missN, state: stateOf(waitQ), title: 'Numbers that called in the last 24 hours and were missed or hung up, with no answered call or call back since (Talkroute)',
       big: { value: String(missN), unit: missN === 1 ? 'to call back' : 'to call back', tone: missN ? 'text-rose-700' : 'text-slate-500' },
       segs: [{ label: 'left a voicemail', n: missVm, cls: 'bg-rose-500', tone: 'rose', filter: 'vm' }, { label: 'no voicemail', n: Math.max(0, missN - missVm), cls: 'bg-amber-400', tone: 'amber', filter: 'novm' }],
-      sub: waitQ.error ? (denied(waitQ.error) ? 'not on your role' : 'could not read Talkroute') : wait?.missed.error ? 'could not read Talkroute' : missN ? [missVm ? missVm + ' left a voicemail' : '', 'last 24 hours'].filter(Boolean).join(' · ') : 'none in 24 hours' },
+      sub: waitQ.error ? (denied(waitQ.error) ? 'not on your role' : 'could not read Talkroute') : wait?.missed.error ? 'could not read Talkroute' : missN ? [missVm ? missVm + ' left a voicemail' : '', (wait?.missed.today ?? 0) + ' from today', 'last 24 hours'].filter(Boolean).join(' · ') : 'none in 24 hours' },
     { key: 'team', label: 'Who’s working', done: shCount('on'), needed: teamRead.length, title: 'The field team today (housekeeping, supervisors, maintenance, inspectors — not CCS or office): on shift, clocked out, not clocked in, starting later, from Homebase — and where each one probably is, from Breezeway',
       big: { value: String(shCount('on') + shCount('scheduled')), unit: shCount('scheduled') && !shCount('on') ? 'scheduled' : 'on shift', tone: shCount('late') ? 'text-amber-800' : 'text-ink' },
       segs: [{ label: 'on shift', n: shCount('on'), cls: 'bg-emerald-500', tone: 'emerald', filter: 'on' }, { label: 'not clocked in', n: shCount('late'), cls: 'bg-amber-400', tone: 'amber', filter: 'late' }, { label: 'starting later', n: shCount('later') + shCount('scheduled'), cls: 'bg-sky-400', tone: 'sky', filter: 'later' }, { label: 'clocked out', n: shCount('out'), cls: 'bg-slate-400', tone: 'slate', filter: 'out' }, { label: 'no shift', n: shCount('noshift'), cls: 'bg-slate-200', tone: 'slate', filter: 'noshift' }],
@@ -570,7 +576,7 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
     { key: 'reviews', label: 'Reviews', done: rvDone.length, needed: rvAll.length, state: stateOf(rvQ),
       // ONE CLEAR THING (2026-11-20): how many are waiting on a reply. "Reviews responded 212 / 240 done"
       // made the reader subtract, and its title was cut off ("REVIEWS RESPOND…").
-      big: { value: String(rvWait.length), unit: 'to answer', tone: rvLow.length ? 'text-rose-700' : rvWait.length ? 'text-ink' : 'text-emerald-700' },
+      big: { value: String(rvWait.length), unit: 'to answer', tone: rvLow.length ? 'text-amber-800' : rvWait.length ? 'text-ink' : 'text-emerald-700' },
       title: 'Reviews from the last 60 days: answered publicly (or set aside) against the ones still waiting on a reply — low scores first',
       segs: [{ label: 'responded', n: rvDone.length, cls: 'bg-emerald-500', tone: 'emerald', filter: 'done' }, { label: '3★ or under', n: rvLow.length, cls: 'bg-rose-500', tone: 'rose', filter: 'low' }, { label: 'waiting', n: Math.max(0, rvWait.length - rvLow.length), cls: 'bg-amber-400', tone: 'amber', filter: 'wait' }],
       sub: rvQ.error ? (denied(rvQ.error) ? 'not on your role' : 'could not read the reviews') : rvAll.length ? [rvLow.length ? rvLow.length + ' at 3★ or under' : '', rvDone.length + ' of ' + rvAll.length + ' answered in 60 days'].filter(Boolean).join(' · ') : 'no reviews in 60 days' },
@@ -611,8 +617,8 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
     if (open === 'glitches') for (const g of gl.rows) out.push({ key: 'gl:' + g.id, state: g.overdue ? 'overdue' : !g.hasTask ? 'notask' : 'covered', sort: g.overdue ? 0 : !g.hasTask ? 1 : 3, node: <GlitchRow g={g} canEdit={can.plan} canApprove={can.glitchApprove} onChanged={onChanged} /> })
     if (open === 'claims') for (const c of cl.rows) out.push({ key: 'cl:' + c.id, state: c.daysLeft != null && c.daysLeft <= 3 ? 'due' : 'ok', sort: c.daysLeft ?? 999, node: <Row dot={c.daysLeft != null && c.daysLeft <= 3 ? 'rose' : null} title={c.unit + (c.guest ? ' · ' + c.guest : '')} tags={<>{<Tag tone={c.daysLeft != null && c.daysLeft <= 3 ? 'rose' : 'slate'}>{c.daysLeft != null ? (c.daysLeft <= 0 ? 'due today' : c.daysLeft + 'd left') : c.stageLabel}</Tag>}{c.amount != null && <Tag>{money(c.amount)}</Tag>}</>} meta={[c.stageLabel, c.waitingOn ? 'waiting on ' + c.waitingOn : ''].filter(Boolean).join(' · ')} actions={<Link href={'/claims/' + c.id} prefetch={false} className={GHOST}>Open</Link>} /> })
     if (open === 'lostfound') for (const r of lfRows) { const st = lfState(r); out.push({ key: 'lf:' + r.id, state: st, sort: st === 'nostay' ? 0 : st === 'contact' ? 1 : st === 'holdover' ? 2 : 5, node: <Row dot={st === 'nostay' ? 'rose' : null} title={r.item + ' · ' + r.unit} tags={<>{st === 'nostay' ? <Tag tone="rose">no stay yet</Tag> : st === 'contact' ? <Tag tone="amber">contact guest</Tag> : st === 'holdover' ? <Tag>hold ended</Tag> : <Tag tone="emerald">{r.status}</Tag>}{r.guest_name ? <Tag>{r.guest_name}</Tag> : null}</>} meta={'found ' + lfAge(r) + 'd ago' + (r.storage_location ? ' · ' + r.storage_location : '')} actions={<Link href={'/lost-found?item=' + r.id} prefetch={false} className={GHOST}>Open</Link>} /> }) }
-    if (open === 'reviews') for (const r of rvAll) { const f = fiveStar(r.rating, r.channel); const low = f != null && f <= 3; const done = r.hasReply || r.dismissed; out.push({ key: 'rv:' + r.id, state: done ? 'done' : low ? 'low' : 'wait', sort: done ? 9 : low ? 0 : 2, node: <Row dot={!done && low ? 'rose' : null} title={(r.guest || 'Guest') + (r.listing_name ? ' · ' + r.listing_name : '')} tags={<>{f != null && <Tag tone={low ? 'rose' : f >= 4.5 ? 'emerald' : 'slate'}>{f}★</Tag>}<Tag>{String(r.channel || '').replace(/airbnb2?/i, 'Airbnb').replace(/bookingcom/i, 'Booking')}</Tag>{done ? <Tag tone="emerald">{r.hasReply ? 'responded' : 'set aside'}</Tag> : <Tag tone="amber">waiting</Tag>}</>} meta={new Date(r.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })} actions={!done ? <Link href="/reviews" prefetch={false} className={DARK}>Reply</Link> : null} /> }) }
-    if (open === 'notices') for (const n of ntToday) out.push({ key: 'nt:' + n.id, state: n.sent_at ? 'sent' : n.urgency === 'late' ? 'late' : n.urgency === 'due' ? 'due' : 'open', sort: n.sent_at ? 9 : n.urgency === 'late' ? 0 : n.urgency === 'due' ? 1 : 3, node: <Row dot={!n.sent_at && n.urgency === 'late' ? 'rose' : null} title={n.guest_name} tags={<>{n.propertyName && <Tag tone="violet">{n.propertyName}</Tag>}{n.sent_at ? <Tag tone="emerald">sent{n.sent_by ? ' · ' + n.sent_by : ''}</Tag> : n.urgency === 'late' ? <Tag tone="rose">late</Tag> : n.urgency === 'due' ? <Tag tone="amber">due now</Tag> : null}{!n.sent_at && n.hasRecipient === false && <Tag tone="amber">no recipient</Tag>}</>} meta={'Unit ' + n.unit_no + ' · arrives ' + String(n.arrival_date).slice(5)} actions={<>{!n.sent_at && <Link href="/reservation-emails" prefetch={false} className={GHOST}>Open</Link>}{!n.sent_at && <button onClick={() => sendNotice(n.id)} disabled={ntBusy === n.id} className={DARK}>{ntBusy === n.id ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} Sent</button>}</>} /> })
+    if (open === 'reviews') for (const r of rvAll) { const f = fiveStar(r.rating, r.channel); const low = f != null && f <= 3; const done = r.hasReply || r.dismissed; out.push({ key: 'rv:' + r.id, state: done ? 'done' : low ? 'low' : 'wait', sort: done ? 9 : low ? 0 : 2, node: <Row dot={null} title={(r.guest || 'Guest') + (r.listing_name ? ' · ' + r.listing_name : '')} tags={<>{f != null && <Tag tone={low ? 'brand' : 'slate'}>{f}★</Tag>}<Tag>{String(r.channel || '').replace(/airbnb2?/i, 'Airbnb').replace(/bookingcom/i, 'Booking')}</Tag>{done ? <Tag tone="emerald">{r.hasReply ? 'responded' : 'set aside'}</Tag> : <Tag tone="amber">waiting</Tag>}</>} meta={new Date(r.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })} actions={!done ? <Link href="/reviews" prefetch={false} className={DARK}>Reply</Link> : null} /> }) }
+    if (open === 'notices') for (const n of ntToday) out.push({ key: 'nt:' + n.id, state: n.sent_at ? 'sent' : n.urgency === 'late' ? 'late' : n.urgency === 'due' ? 'due' : 'open', sort: n.sent_at ? 9 : n.urgency === 'late' ? 0 : n.urgency === 'due' ? 1 : 3, node: <Row dot={!n.sent_at && n.urgency === 'late' ? 'rose' : null} title={n.guest_name} tags={<>{n.propertyName && <Tag tone="violet">{n.propertyName}</Tag>}{!n.sent_at && n.portal && <Tag tone="violet" title="This building takes registrations on its own portal. Open for the link and the details to copy.">{TASK_LABEL[n.portal.task]}</Tag>}{n.sent_at ? <Tag tone="emerald">{n.portal ? 'registered' : 'sent'}{n.sent_by ? ' · ' + n.sent_by : ''}</Tag> : n.urgency === 'late' ? <Tag tone="rose">late</Tag> : n.urgency === 'due' ? <Tag tone="amber">due now</Tag> : null}{!n.sent_at && n.hasRecipient === false && <Tag tone="amber">no recipient</Tag>}</>} meta={'Unit ' + n.unit_no + ' · arrives ' + String(n.arrival_date).slice(5)} actions={<>{!n.sent_at && <Link href="/reservation-emails" prefetch={false} className={GHOST}>Open</Link>}{!n.sent_at && <button onClick={() => sendNotice(n.id)} disabled={ntBusy === n.id} className={DARK}>{ntBusy === n.id ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} {n.portal ? TASK_DONE[n.portal.task] : 'Sent'}</button>}</>} /> })
     if (open === 'checks') for (const r of gcRows) {
       // ONE CHIP, ONE BUTTON (Jon, 2026-11-16: "This is so noisy"): the next step in plain words, the
       // facts in grey, one button for the next action — everything else is under Details.
@@ -654,8 +660,9 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
     if (open === 'channels') for (const l of chBad) out.push({ key: 'ch:' + l.id, state: l.verdict === 'missing' ? 'missing' : 'hard', sort: l.verdict === 'missing' ? 2 : 0, node: <Row dot={l.verdict !== 'missing' ? 'rose' : null} title={l.name} tags={<><Tag>{l.building}</Tag><Tag tone={l.verdict === 'missing' ? 'amber' : 'rose'}>{l.verdict === 'delisted' ? 'page removed' : l.verdict === 'missing' ? 'not connected' : l.verdict}</Tag>{l.missingMajor.map(k => <Tag key={k}>not on {k.replace(/airbnb2?/i, 'Airbnb').replace(/bookingcom/i, 'Booking.com')}</Tag>)}</>} meta={Object.entries(l.cells || {}).filter(([, c]) => c.verdict !== 'live').map(([k, c]) => k + ': ' + (c.status || c.verdict)).join(' · ')} actions={<Link href="/channels" prefetch={false} className={GHOST}>Channels</Link>} /> })
     if (open === 'unpaid') for (const r of unpaidRows) out.push({ key: 'unpaid:' + r.id, state: r.inGrace && r.tracking.status === 'open' ? 'grace' : r.tracking.status, sort: (r.bucket === 'in_house' ? 0 : r.bucket === 'today' ? 1 : 2) + (r.tracking.status === 'open' ? 0 : 0.5), node: <UnpaidRow r={r} today={unpaidQ.data?.today || d.today} canEdit={!!unpaidQ.data?.canEdit} onPatch={onUnpaidPatch} simple /> })
     if (open === 'messages' && wait) for (const m of wait.messages.rows) {
-      const late = nowMs - Date.parse(m.since) > WAIT_LATE_MS
-      out.push({ key: 'msg:' + m.key, state: late ? 'late' : 'new', sort: Date.parse(m.since) || 0, node: <Row dot={late ? 'rose' : null} title={m.name + (m.unit ? ' · ' + m.unit : '')} tags={<><Tag tone={late ? 'rose' : 'amber'}>waiting {waited(m.since, nowMs)}</Tag>{m.channel ? <Tag>{m.channel}</Tag> : null}</>} actions={<Link href={m.href} prefetch={false} className={DARK}>Reply</Link>} /> })
+      const from = m.awaitingSince || m.since
+      const late = nowMs - Date.parse(from) > WAIT_LATE_MS
+      out.push({ key: 'msg:' + m.key, state: late ? 'late' : 'new', sort: Date.parse(from) || 0, node: <Row dot={late ? 'rose' : null} title={m.name + (m.unit ? ' · ' + m.unit : '')} tags={<><Tag tone={late ? 'rose' : 'amber'}>waiting {waited(from, nowMs)}</Tag>{m.channel ? <Tag>{m.channel}</Tag> : null}</>} actions={<Link href={m.href} prefetch={false} className={DARK}>Reply</Link>} /> })
     }
     if (open === 'missed' && wait) for (const c of wait.missed.rows) out.push({ key: 'miss:' + c.number, state: c.voicemail ? 'vm' : 'novm', sort: -Date.parse(c.at) || 0, node: <Row dot={c.voicemail ? 'rose' : null} title={(c.name || c.display) + (c.unit ? ' · ' + c.unit : '')} tags={<><Tag tone="rose">{waited(c.at, nowMs)} ago</Tag>{c.tries > 1 ? <Tag>{c.tries} tries</Tag> : null}{c.voicemail ? <Tag tone="amber">voicemail</Tag> : null}{!c.reservationId ? <Tag>no booking match</Tag> : null}</>} meta={c.name ? c.display : undefined} actions={<><a href={'tel:+1' + c.number} className={DARK}>Call back</a><Link href={c.href} prefetch={false} className={GHOST}>Thread</Link></>} /> })
     if (open === 'recovery' && rc) for (const r of rc.rows.filter(x => x.today)) out.push({ key: r.kind + r.id, state: r.done ? 'done' : 'open', sort: r.done ? 9 : r.today ? 0 : 2, node: <DayCallRowView r={r} canLog={can.calls || !!calls?.canEdit} callers={calls?.callers || []} onChanged={changed} /> })
@@ -680,9 +687,9 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   const nudgePeople = new Set(shown.filter(i => i.taskId && i.who && i.state !== 'done').map(i => i.who)).size
   const toggle = (k: Key) => {
     // The Unpaid tile points at the list already on the page (under the checklist) rather than opening a second copy.
-    setOpen(k); setFilter('all')
+    touched.current = true; setOpen(k); setFilter('all')
   }
-  const headline = !tile ? '' : tile.state ? (tile.state === 'loading' ? 'reading…' : 'could not read') : (tile.key === 'lostfound' ? tile.needed + ' open' : tile.key === 'team' ? teamRead.length + ' field team · ' + shCount('on') + ' on shift · ' + shCount('out') + ' clocked out · ' + tmCount('at') + ' in a unit' : tile.key === 'unpaid' ? money(uOwed) + ' owed · ' + tile.done + ' of ' + tile.needed + ' contacted' : tile.key === 'glitches' || tile.key === 'claims' ? tile.needed + ' open' : tile.key === 'reviews' ? tile.done + ' of ' + tile.needed + ' responded' : tile.key === 'blocked' ? tile.needed + ' blocks in 30 days' : tile.key === 'channels' ? chHard + ' broken · ' + chMissing + ' not on every channel' : tile.key === 'checks' ? items.filter(i => i.state === 'done').length + ' of ' + items.length + ' guests ready' : tile.key === 'notices' ? tile.done + ' of ' + tile.needed + ' sent' : tile.done + ' of ' + tile.needed + ' done')
+  const headline = !tile ? '' : tile.state ? (tile.state === 'loading' ? 'reading…' : 'could not read') : (tile.key === 'messages' ? tile.needed + ' waiting' : tile.key === 'missed' ? tile.needed + ' to call back' : tile.key === 'lostfound' ? tile.needed + ' open' : tile.key === 'team' ? teamRead.length + ' field team · ' + shCount('on') + ' on shift · ' + shCount('out') + ' clocked out · ' + tmCount('at') + ' in a unit' : tile.key === 'unpaid' ? money(uOwed) + ' owed · ' + tile.done + ' of ' + tile.needed + ' contacted' : tile.key === 'glitches' || tile.key === 'claims' ? tile.needed + ' open' : tile.key === 'reviews' ? (tile.needed - tile.done) + ' to answer · ' + tile.done + ' of ' + tile.needed + ' answered in 60 days' : tile.key === 'blocked' ? tile.needed + ' blocks in 30 days' : tile.key === 'channels' ? chHard + ' broken · ' + chMissing + ' not on every channel' : tile.key === 'checks' ? items.filter(i => i.state === 'done').length + ' of ' + items.length + ' guests ready' : tile.key === 'notices' ? tile.done + ' of ' + tile.needed + ' sent' : tile.done + ' of ' + tile.needed + ' done')
 
   // ── OPS HEALTH (Jon, 2026-10-05: "a scorecard for the today board, like health of our operations").
   // One number from the same counts as the tiles — lib/ops-health — so it can never say something a
@@ -786,10 +793,10 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
       <div className="flex items-center gap-1 mb-5">
         <span className="inline-flex rounded-lg border border-line bg-white overflow-hidden">
           {([['tiles', 'By team'], ['plan', 'Today plan']] as const).map(([k, label]) => (
-            <button key={k} onClick={() => setView(k)} aria-pressed={view === k} className={'h-8 px-3 text-[12px] font-semibold ' + (view === k ? 'bg-ink text-white' : 'text-muted hover:text-ink')}>{label}</button>
+            <button key={k} onClick={() => setView(k)} aria-pressed={view === k} className={'h-8 px-3 text-[12px] font-semibold ' + (view === k ? 'bg-brand-800 text-white' : 'text-muted hover:text-ink')}>{label}</button>
           ))}
           {canLearn ? (
-            <button onClick={() => setView('learn')} aria-pressed={view === 'learn'} className={'h-8 px-3 text-[12px] font-semibold inline-flex items-center gap-1.5 ' + (view === 'learn' ? 'bg-ink text-white' : 'text-muted hover:text-ink')}>
+            <button onClick={() => setView('learn')} aria-pressed={view === 'learn'} className={'h-8 px-3 text-[12px] font-semibold inline-flex items-center gap-1.5 ' + (view === 'learn' ? 'bg-brand-800 text-white' : 'text-muted hover:text-ink')}>
               Teach Eve
               <span className={'inline-flex items-center rounded-full px-1.5 text-[10.5px] font-bold tabular-nums ' + (learn?.me?.met ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800')}>{learn?.me?.total ?? 0}/{learn?.target ?? 5}</span>
             </button>
@@ -832,49 +839,52 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
           })}
         </div>
       ) : null}
-      {/* EVERY TILE, ALWAYS (Jon, 2026-11-12: "I want to see all the tabs, not have to open or collapse").
-          Four labeled rows, 17 tiles (GROUPS, Today v2 2026-12-10). In the Today-plan
-          view the grid is not drawn at all (it used to be drawn and hidden). */}
+      {/* TODAY = THE GUEST TEAM'S HOME (board 8, Jon 2026-12-17): numbers on top, big tiles, small tiles, all visible.
+          In the Today-plan view the grid is not drawn at all. */}
       {view !== 'tiles' ? null : (
-        <div id="day-kpis-tiles" className="space-y-6">
-          {GROUPS.map(gp => {
-            const row = gp.keys.filter(k => tileOk(k)).map(k => tiles.find(x => x.key === k)).filter((x): x is typeof tiles[number] => !!x)
-            if (!row.length) return null
-            return (
-              <div key={gp.label}>
-                <h3 className="px-1 mb-2 text-[12.5px] font-medium text-muted">{gp.label}</h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                  {row.map(x => (
-                    <Tile key={x.key} label={x.label} done={x.done} needed={x.needed} segs={x.segs} sub={x.sub} on={open === x.key} onClick={() => toggle(x.key)} title={x.title} state={x.state} big={x.big} word={x.word} />
-                  ))}
-                </div>
-              </div>
-            )
-          })}
+        <div id="day-kpis-tiles">
+          <CsStrip unpaid={tileOk('unpaid') && unpaidQ.data ? { owed: uOwed, n: unpaidRows.length, arrivingToday: uToday } : null}
+            welcome={tileOk('welcome') && calls ? { done: wTodayDone, total: wToday.length } : null} />
+          <h3 className={LABEL + ' px-1 mb-2'}>Main board · tap a tile to work it here</h3>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2.5">
+            {BIG.filter(k => tileOk(k)).map(k => tiles.find(x => x.key === k)).filter((x): x is typeof tiles[number] => !!x).map(x => (
+              <Tile key={x.key} label={x.label} done={x.done} needed={x.needed} segs={x.segs} sub={x.sub} on={open === x.key} onClick={() => toggle(x.key)} title={x.title} state={x.state} big={x.big} word={x.word} />
+            ))}
+          </div>
+          <div className="mt-2.5 grid grid-cols-2 xl:grid-cols-3 gap-2">
+            {SMALL.filter(k => tileOk(k)).map(k => tiles.find(x => x.key === k)).filter((x): x is typeof tiles[number] => !!x).map(x => (
+              <SmallTile key={x.key} label={x.label} sub={x.state === 'loading' ? 'reading…' : x.sub} on={open === x.key} onClick={() => toggle(x.key)} title={x.title}
+                value={x.state ? '—' : x.big ? x.big.value : x.done + ' / ' + x.needed} quiet={!x.state && (x.big ? !/rose|amber/.test(x.big.tone) && (x.big.value === '0' || /emerald|slate/.test(x.big.tone)) : x.needed === 0 || x.done === x.needed)} now={!x.state && (x.big ? /rose/.test(x.big.tone) : x.needed > x.done && x.segs.some(s => s.n && /late|urgent|unassigned|missing|check|release/.test(s.filter)))} />
+            ))}
+          </div>
         </div>
       )}
       {view !== 'learn' && open && tile && (
-        <div className="mt-6 rounded-2xl border border-line bg-app/60 p-2 sm:p-3">
-          <div className="flex items-center gap-2 flex-wrap mb-2 px-1">
-            <h3 className="text-[14px] font-semibold text-ink">{tile.label}</h3>
-            <span className="text-[12px] text-muted tabular-nums mr-1">{headline}</span>
+        <PanelFrame title={tile.label} count={headline} link={PAGE_LINK[open]} onClose={() => { touched.current = true; setOpen(null) }}>
+          {open === 'reviews' ? <ReviewDesk reviews={rvAll} canSend={may('reviews', 'edit')} onPosted={() => { invalidateCache(REVIEWS_URL); rvQ.refresh() }} />
+          : open === 'messages' ? <ThreadDesk empty={tile.state === 'loading' ? 'Reading…' : 'Nobody is waiting on a reply.'} rows={(wait?.messages.rows || []).map(m => ({ key: m.key, href: m.href, title: m.name + (m.unit ? ' · ' + unitLabel(m.unit) : ''), sub: m.channel || 'Message', when: 'waiting ' + waited(m.awaitingSince || m.since, nowMs), late: nowMs - Date.parse(m.awaitingSince || m.since) > WAIT_LATE_MS }))} />
+          : open === 'missed' ? <ThreadDesk empty={tile.state === 'loading' ? 'Reading…' : 'No missed calls waiting on a call back.'} rows={(wait?.missed.rows || []).map(c => ({ key: 'p:' + c.number, href: c.href, call: c.number, title: (c.name || c.display) + (c.unit ? ' · ' + unitLabel(c.unit) : ''), sub: [c.name ? c.display : '', c.tries > 1 ? c.tries + ' tries' : '', c.voicemail ? 'left a voicemail' : '', !c.reservationId ? 'no booking match' : ''].filter(Boolean).join(' · ') || 'missed call', when: waited(c.at, nowMs) + ' ago', late: true }))} />
+          : (
+          <div className="p-2 sm:p-3">
+            <div className="flex items-center gap-2 flex-wrap mb-2 px-1">
             <div className="flex items-center gap-1 flex-wrap" role="group" aria-label={tile.label + ' filters'}>
               <button onClick={() => setFilter('all')} aria-pressed={pick === 'all'} className={'text-[11px] font-semibold px-2 py-0.5 rounded-full border ' + (pick === 'all' ? 'bg-ink text-white border-ink' : 'bg-white text-muted border-line hover:text-ink')}>All {items.length}</button>
               {chips.map(c => <button key={c.filter} onClick={() => setFilter(pick === c.filter ? 'all' : c.filter)} aria-pressed={pick === c.filter} className={'text-[11px] font-semibold px-2 py-0.5 rounded-full border tabular-nums ' + (pick === c.filter ? 'bg-ink text-white border-ink' : 'bg-white text-muted border-line hover:text-ink')}>{c.label} {c.n}</button>)}
             </div>
-            <span className="ml-auto flex items-center gap-2">
-              {(can.assign || can.plan) && (open === 'cleans' || open === 'insp' || open === 'maint') && nudgeIds.length > 0 && (
-                <NudgeBtn taskIds={nudgeIds} label={'Message the team · ' + nudgePeople} className={DARK} title={'One Slack message per person, listing their open ' + (open === 'cleans' ? 'cleans' : open === 'insp' ? 'inspections' : 'jobs') + ' in view — posted in the building’s channel tagging them, or a DM when the building has no channel'} />
-              )}
-              {open === 'team' ? <Link href="/schedule" className="text-[12px] font-medium text-muted hover:text-ink">Schedule →</Link> : open === 'checks' ? <Link href="/welcome-calls" className="text-[12px] font-medium text-muted hover:text-ink">Calls desk →</Link> : open === 'blocked' ? <Link href="/blocked" className="text-[12px] font-medium text-muted hover:text-ink">Blocked units →</Link> : open === 'channels' ? <Link href="/channels" className="text-[12px] font-medium text-muted hover:text-ink">Channels →</Link> : open === 'reviews' ? <Link href="/reviews" className="text-[12px] font-medium text-muted hover:text-ink">Reviews →</Link> : open === 'notices' ? <Link href="/reservation-emails" className="text-[12px] font-medium text-muted hover:text-ink">Front-desk notices →</Link> : open === 'glitches' ? <Link href="/glitches" className="text-[12px] font-medium text-muted hover:text-ink">Glitch board →</Link> : open === 'claims' ? <Link href="/claims" className="text-[12px] font-medium text-muted hover:text-ink">Claims →</Link> : open === 'lostfound' ? <span className="inline-flex items-center gap-3"><Link href="/lost-found?new=1" prefetch={false} className="text-[12px] font-semibold text-white bg-ink hover:bg-ink/85 rounded-md px-2 py-0.5">+ Log a find</Link><Link href="/lost-found" className="text-[12px] font-medium text-muted hover:text-ink">Lost &amp; Found →</Link></span> : open === 'unpaid' ? <Link href="/reservations/unpaid" className="text-[12px] font-medium text-muted hover:text-ink">Unpaid board →</Link> : open === 'welcome' || open === 'recovery' ? <Link href="/welcome-calls" className="text-[12px] font-medium text-muted hover:text-ink">Calls desk →</Link> : open === 'maint' ? <Link href="/maintenance" className="text-[12px] font-medium text-muted hover:text-ink">Maintenance →</Link> : <Link href="/plan" className="text-[12px] font-medium text-muted hover:text-ink">Today board →</Link>}
-
-            </span>
-          </div>
-          {open === 'team' && <div className={LIST + ' mb-2'}><TeamWhereStrip rows={fieldRows} /></div>}
+              <span className="ml-auto flex items-center gap-2">
+                {(can.assign || can.plan) && (open === 'cleans' || open === 'insp' || open === 'maint') && nudgeIds.length > 0 && (
+                  <NudgeBtn taskIds={nudgeIds} label={'Message the team · ' + nudgePeople} className={DARK} title={'One Slack message per person, listing their open ' + (open === 'cleans' ? 'cleans' : open === 'insp' ? 'inspections' : 'jobs') + ' in view — posted in the building’s channel tagging them, or a DM when the building has no channel'} />
+                )}
+                {open === 'lostfound' ? <Link href="/lost-found?new=1" prefetch={false} className={DARK}>+ Log a find</Link> : null}
+              </span>
+            </div>
+            {open === 'team' && <div className={LIST + ' mb-2'}><TeamWhereStrip rows={fieldRows} /></div>}
           {shown.length === 0
             ? <p className="px-2 py-3 text-[12.5px] text-muted">{tile.state === 'loading' ? 'Reading…' : tile.state === 'error' ? (tile.sub ? tile.sub[0].toUpperCase() + tile.sub.slice(1) + '.' : 'Could not read this list.') : 'Nothing here.'}</p>
             : <div className={LIST + ' max-h-[520px] overflow-y-auto'} onScroll={onListScroll}>{shown.slice(0, listLimit).map(i => <div key={i.key}>{i.node}</div>)}</div>}
         </div>
+          )}
+        </PanelFrame>
       )}
       {/* NEEDS YOU NOW, under the tiles and their list, folded to one line (Jon, 2026-12-10). */}
       {view === 'tiles' && <NeedsNow needs={needs} roster={roster} canAssign={can.assign} onChanged={changed} folded />}

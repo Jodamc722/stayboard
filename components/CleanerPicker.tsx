@@ -72,7 +72,9 @@ export function tidyName(n: string): string {
   return w.join(' ')
 }
 
-export default function CleanerPicker({ people, value, existing, onChange, disabled, placeholder, scheduled }: { people: Person[]; value: Person | null; existing?: string; onChange: (p: Person | null) => void; disabled?: boolean; placeholder?: string; scheduled?: Set<string> }) {
+// `hint` (optional) replaces the region on the right of each row, e.g. hours already on that day
+// (the week view's Assign, Jon 2026-12-17). `onLabel` renames the "Scheduled today" heading.
+export default function CleanerPicker({ people, value, existing, onChange, disabled, placeholder, scheduled, hint, onLabel }: { people: Person[]; value: Person | null; existing?: string; onChange: (p: Person | null) => void; disabled?: boolean; placeholder?: string; scheduled?: Set<string>; hint?: (p: Person) => string | null; onLabel?: string }) {
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
@@ -124,12 +126,12 @@ export default function CleanerPicker({ people, value, existing, onChange, disab
             {onToday.length === 0 && others.length === 0 ? <div className="text-[11px] text-muted px-2 py-2">No matches.</div> : null}
             {onToday.length > 0 && (
               <p className="flex items-center gap-1 text-[9.5px] uppercase tracking-wide font-bold text-emerald-700 px-2 pt-1 pb-0.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />Scheduled today
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />{onLabel || 'Scheduled today'}
               </p>
             )}
             {onToday.map(p => (
               <button key={'on' + p.id} onClick={() => { onChange(p); setOpen(false); setQ('') }} className="w-full text-left text-[12px] px-2.5 py-1.5 rounded hover:bg-app flex items-center justify-between gap-2">
-                <span className="text-ink truncate font-medium">{tidyName(p.name)}</span>{p.region && <span className="text-[10px] text-muted shrink-0">{p.region}</span>}
+                <span className="text-ink truncate font-medium">{tidyName(p.name)}</span>{(() => { const h = hint ? hint(p) : p.region; return h ? <span className="text-[10px] text-muted shrink-0">{h}</span> : null })()}
               </button>
             ))}
             {onToday.length > 0 && others.length > 0 && (
@@ -137,7 +139,7 @@ export default function CleanerPicker({ people, value, existing, onChange, disab
             )}
             {others.map(p => (
               <button key={p.id} onClick={() => { onChange(p); setOpen(false); setQ('') }} className="w-full text-left text-[12px] px-2.5 py-1.5 rounded hover:bg-app flex items-center justify-between gap-2">
-                <span className="text-ink truncate">{tidyName(p.name)}</span>{p.region && <span className="text-[10px] text-muted shrink-0">{p.region}</span>}
+                <span className="text-ink truncate">{tidyName(p.name)}</span>{(() => { const h = hint ? hint(p) : p.region; return h ? <span className="text-[10px] text-muted shrink-0">{h}</span> : null })()}
               </button>
             ))}
           </div>

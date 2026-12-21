@@ -34,8 +34,10 @@ export function taskTabOf(name: string | null | undefined, department: string | 
   const n = String(name || '')
   if (isDepartureCleanName(n)) return 'departures'
   if (isStripName(n)) return 'strips'
-  if (isInspectionTask(n, department)) return 'inspections'
+  // Department first (Dana 12-21): "Field reported: inspect unit" is a MAINTENANCE task; the name's "inspect" made it count as
+  // an inspection. A task filed under maintenance is maintenance whatever its name says.
   if (String(department || '').toLowerCase() === 'maintenance') return 'maintenance'
+  if (isInspectionTask(n, department)) return 'inspections'
   return 'other'
 }
 

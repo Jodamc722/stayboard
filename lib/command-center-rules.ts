@@ -21,6 +21,8 @@ export type CcTask = {
   id: string; name: string; kind: CcKind; unit: string; building: string; market: string; listingId: string | null
   assignees: string[]; status: string; done: boolean; started: boolean; sameDay: boolean; ai: boolean; aiSource: string | null
   offShift: string[]; reportUrl: string | null
+  /** Made by Customer Care (a guest-reported issue). */
+  guestReported?: boolean
   /** Moved to this day by a guest's extension (lib/extension-moves): the day it was on before. */
   movedFrom?: string | null
   /** Breezeway ids of the assignees, same order as `assignees` (empty when the mirror lacked an id). */
@@ -30,6 +32,8 @@ export type CcTask = {
   /** Breezeway start / finish stamps (ISO), for actual minutes against KPI. */
   startedAt?: string | null
   finishedAt?: string | null
+  /** The newest team NOTE on the Breezeway task (lib/one-page-today-rules noteOf; codes masked). */
+  note?: string
 }
 export type CcLane = { person: string; market: string; onShift: boolean; shift: string; tasks: CcTask[]; flag: string }
 export type CcFilter = { market: string; person: string; kind: string }
